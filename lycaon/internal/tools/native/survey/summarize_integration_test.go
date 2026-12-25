@@ -34,35 +34,35 @@ func TestSummarizeIntegrationPerStrategy(t *testing.T) {
 	cases := []struct {
 		name string
 		seed func(dir string)
-		args map[string]any
+		args SummarizeRequest
 	}{
 		{
 			name: "single inline",
 			seed: func(string) {},
-			args: map[string]any{
-				"task":    "explain",
-				"content": strings.Repeat("package inline\n", 30),
+			args: SummarizeRequest{
+				Task:    "explain",
+				Content: strings.Repeat("package inline\n", 30),
 			},
 		},
 		{
 			name: "single file",
 			seed: func(dir string) { writeFile(t, dir, "one/a.go", "package main\n") },
-			args: map[string]any{"task": "explain", "path": "one/a.go"},
+			args: SummarizeRequest{Task: "explain", Path: "one/a.go"},
 		},
 		{
 			name: "structure dir",
 			seed: func(dir string) { seedGoFiles(t, dir, "sel", 40) },
-			args: map[string]any{"task": "explain", "path": "sel"},
+			args: SummarizeRequest{Task: "explain", Path: "sel"},
 		},
 		{
 			name: "structure pattern",
 			seed: func(dir string) { seedGoFiles(t, dir, "wide", 80) },
-			args: map[string]any{"task": "explain", "path": "wide", "pattern": "package"},
+			args: SummarizeRequest{Task: "explain", Path: "wide", Pattern: "package"},
 		},
 		{
 			name: "large dir pack",
 			seed: func(dir string) { seedGoFiles(t, dir, "tree", 70) },
-			args: map[string]any{"task": "what lives here", "path": "tree"},
+			args: SummarizeRequest{Task: "what lives here", Path: "tree"},
 		},
 	}
 
@@ -72,7 +72,7 @@ func TestSummarizeIntegrationPerStrategy(t *testing.T) {
 			tc.seed(dir)
 			tool := integrationSummarizeTool(t, dir)
 
-			raw, err := tool.Run(context.Background(), tc.args, nativefixture.Context(dir))
+			raw, err := briefingJSON(context.Background(), tool, tc.args, nativefixture.Context(dir))
 			testutil.FailErr(t, "run", err)
 			resp := decodeSummarizeResponse(t, raw)
 

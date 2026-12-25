@@ -14,7 +14,6 @@ import (
 const nfsStatusBadType nfs.NFSStatus = 10007
 
 const (
-	createUnchecked = 0
 	createGuarded   = 1
 	createExclusive = 2
 )

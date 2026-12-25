@@ -34,8 +34,12 @@ func TestApplicationScanPassCoversEveryRoot(t *testing.T) {
 	alphaDir, err := scan.CanonicalPath(r.run.dir)
 	testutil.FailErr(t, "canonical folder", err)
 	var rootIDs []string
+	rootAt := map[string]string{}
 	for _, root := range project.Roots {
+		dir, err := scan.CanonicalPath(root.Path)
+		testutil.FailErr(t, "canonical root folder", err)
 		rootIDs = append(rootIDs, root.ID)
+		rootAt[dir] = root.ID
 	}
 	if len(rootIDs) != 2 {
 		t.Fatalf("project roots = %v, want alpha and beta", rootIDs)
@@ -51,25 +55,27 @@ func TestApplicationScanPassCoversEveryRoot(t *testing.T) {
 			"SELECT '"+db+" latest', pass_id || '|' || complete FROM "+db+".scan_latest_attempt",
 			"SELECT '"+db+" found', rule_id FROM "+db+".scan_findings ORDER BY rule_id")
 	}
-	sql = append(sql, "SELECT DISTINCT 'session', pass_id || '|' || state || '|' || complete || '|' || current_assessment || '|' || latest_attempt FROM db2.scan_status")
+	sql = append(sql, "SELECT DISTINCT 'session', pass_id || '|' || state || '|' || complete || '|' || current_assessment || '|' || latest_attempt FROM db2.scan_status",
+		"SELECT 'gap', relation || '|' || reason || '|' || subject FROM db2.coverage")
 	attach := []string{"beta.db", "records.db"}
 
 	type standing struct {
-		running                          bool
-		passes, current, latest, session []string
+		// gaps names each relation whose answer lacks something, why, and for
+		// which root or pass.
+		gaps, passes, current, latest, session []string
 	}
 	read := func(when string, want standing) []map[string][]string {
 		t.Helper()
 		out := recordsTurn(t, r.run, recordsShellStep("alpha", attach, sql), recordsPythonStep("alpha", attach, sql))
 		var all []map[string][]string
 		for i, tool := range []string{"command", "python"} {
-			// A running pass still owes results, so its reads say they are incomplete.
 			stdout := completedProbeStdout
-			if want.running {
+			if len(want.gaps) > 0 {
 				stdout = partialStdout
 			}
 			got := recordsRows(stdout(t, out[i], tool))
 			all = append(all, got)
+			joinsWant(t, when+": "+tool+" gaps", sorted(got["gap"]), sorted(want.gaps)...)
 			joinsWant(t, when+": "+tool+" session", sorted(got["session"]), sorted(want.session)...)
 			for _, db := range []string{"main", "db1"} {
 				what := when + ": " + tool + " " + db
@@ -98,11 +104,14 @@ func TestApplicationScanPassCoversEveryRoot(t *testing.T) {
 
 	first := startScanPass(t, r.run.h, sess.ProjectID)
 	read("requested", standing{
-		running: true, passes: []string{first + "|running|0"}, latest: []string{first + "|0"}, session: []string{first + "|running|0|0|1"},
+		gaps:   []string{"scan_findings|settling|" + rootIDs[0], "scan_findings|settling|" + rootIDs[1], "scan_status|settling|" + first},
+		passes: []string{first + "|running|0"}, latest: []string{first + "|0"}, session: []string{first + "|running|0|0|1"},
 	})
 	scanned := []string{r.run.h.SettleNextScan(t, first, wiring.FoundIn).CanonicalPath}
+	awaited := slices.DeleteFunc(slices.Clone(rootIDs), func(id string) bool { return id == rootAt[scanned[0]] })
 	read("one root settled", standing{
-		running: true, passes: []string{first + "|running|0"}, latest: []string{first + "|0"}, session: []string{first + "|running|0|0|1"},
+		gaps:   []string{"scan_findings|settling|" + awaited[0], "scan_status|settling|" + first},
+		passes: []string{first + "|running|0"}, latest: []string{first + "|0"}, session: []string{first + "|running|0|0|1"},
 	})
 	scanned = append(scanned, r.run.h.SettleNextScan(t, first, wiring.FoundIn).CanonicalPath)
 	for _, got := range read("both roots settled", standing{
@@ -120,9 +129,10 @@ func TestApplicationScanPassCoversEveryRoot(t *testing.T) {
 		joinsWrite(t, root.Path, map[string]string{"tracked.txt": "changed\n"})
 	}
 	second := startScanPass(t, r.run.h, sess.ProjectID)
-	r.run.h.SettleNextScan(t, second, nil)
+	failed := r.run.h.SettleNextScan(t, second, nil).CanonicalPath
 	r.run.h.SettleNextScan(t, second, wiring.FoundIn)
 	read("a later attempt failed in one root", standing{
+		gaps:    []string{"scan_findings|not_completed|" + rootAt[failed]},
 		passes:  []string{first + "|settled|1", second + "|settled|0"},
 		current: []string{first}, latest: []string{second + "|0"},
 		session: []string{first + "|settled|1|1|0", second + "|settled|0|0|1"},

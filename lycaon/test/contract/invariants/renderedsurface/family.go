@@ -18,7 +18,8 @@ var Family = invariants.Family{
 	Name: "rendered-surface",
 	Invariants: []invariants.Invariant{
 		{
-			Name: "host-content-sources-are-declared",
+			Name:  "host-content-sources-are-declared",
+			Claim: "Text the host adds to a message names a declared source, so its visibility to the model is decided in one place.",
 			Anchors: []invariants.Anchor{
 				invariants.Decl("pkg/api", "hostContentSources"),
 				invariants.Func("pkg/api", "HostContentSourceModelVisible"),
@@ -33,7 +34,8 @@ var Family = invariants.Family{
 			Check: checkHostContentSourcesAreDeclared,
 		},
 		{
-			Name: "model-projected-writers-are-scoped",
+			Name:  "model-projected-writers-are-scoped",
+			Claim: "Only the declared projection code marks request state as already projected for the model.",
 			Anchors: []invariants.Anchor{
 				invariants.Func("internal/llm/transcript", "ProjectFor"),
 			},
@@ -126,7 +128,7 @@ func checkHostContentSourcesAreDeclared(r *invariants.Run) {
 			if strings.Contains(filepath.Base(rel), ".generated.") {
 				continue
 			}
-			checked += scanFileForHostSources(r, prog.Fset, pkg, syntax, rel, prov)
+			checked += scanFileForHostSources(r, pkg, syntax, rel, prov)
 		}
 	}
 	r.Expect(checked, "MessageContentPart source checks")
@@ -160,14 +162,13 @@ func checkHostSourceRegistryParity(r *invariants.Run, prov apiProvenanceTypes) {
 	}
 	for c := range prov.hostSources {
 		if !registered[c] {
-			r.Report("pkg/api declares %s without registering it in hostContentSources", c.Name())
+			r.ReportAt(c.Pos(), c.Name(), "pkg/api declares %s without registering it in hostContentSources", c.Name())
 		}
 	}
 }
 
 func scanFileForHostSources(
 	r *invariants.Run,
-	fset *token.FileSet,
 	pkg *invariants.TypedPackage,
 	syntax *ast.File,
 	rel string,
@@ -188,9 +189,9 @@ func scanFileForHostSources(
 				return true
 			}
 			checked++
-			checkPartCompositeLit(r, pkg, node, stack, prov)
+			checkPartCompositeLit(r, pkg, node, stack, rel, prov)
 		case *ast.AssignStmt:
-			if checkPartSourceAssignment(r, fset, pkg, node, stack, rel, prov) {
+			if checkPartSourceAssignment(r, pkg, node, stack, rel, prov) {
 				checked++
 			}
 		}
@@ -204,6 +205,7 @@ func checkPartCompositeLit(
 	pkg *invariants.TypedPackage,
 	lit *ast.CompositeLit,
 	stack []ast.Node,
+	rel string,
 	prov apiProvenanceTypes,
 ) {
 	var originExpr, sourceExpr ast.Expr
@@ -241,13 +243,12 @@ func checkPartCompositeLit(
 		return
 	}
 	if !isDeclaredHostSourceExpr(pkg.Info, sourceExpr, prov.hostSources) {
-		r.ReportAt(sourceExpr.Pos(), "host-origin MessageContentPart.Source must use a declared pkg/api ContentSource* constant")
+		r.ReportAt(sourceExpr.Pos(), enclosingFuncKey(rel, stack), "host-origin MessageContentPart.Source must use a declared pkg/api ContentSource* constant")
 	}
 }
 
 func checkPartSourceAssignment(
 	r *invariants.Run,
-	fset *token.FileSet,
 	pkg *invariants.TypedPackage,
 	stmt *ast.AssignStmt,
 	stack []ast.Node,
@@ -275,11 +276,7 @@ func checkPartSourceAssignment(
 		if recvHasNonHostOriginInFunc(pkg.Info, sel.X, stack, prov) {
 			continue
 		}
-		if r.Exempt(enclosingFuncKey(rel, stack)) {
-			continue
-		}
-		_ = fset
-		r.ReportAt(rhs.Pos(), "MessageContentPart.Source assignment must use a declared pkg/api ContentSource* constant unless receiver origin is non-host")
+		r.ReportAt(rhs.Pos(), enclosingFuncKey(rel, stack), "MessageContentPart.Source assignment must use a declared pkg/api ContentSource* constant unless receiver origin is non-host")
 	}
 	return matched
 }
@@ -300,7 +297,7 @@ func checkModelProjectedWritersAreScoped(r *invariants.Run) {
 			continue
 		}
 		pkg := prog.Packages[pkgPath]
-		for _, syntax := range pkg.Syntax() {
+		for fileIndex, syntax := range pkg.Syntax() {
 			rel := relPath(r, prog.Fset, syntax.Pos())
 			if strings.Contains(filepath.Base(rel), ".generated.") {
 				continue
@@ -321,7 +318,7 @@ func checkModelProjectedWritersAreScoped(r *invariants.Run) {
 							continue
 						}
 						if !isBoolConst(pkg.Info, kv.Value, false) {
-							r.ReportAt(kv.Pos(), "requestframe.State.ModelProjected may only be set by declared projection owners")
+							r.ReportAt(kv.Pos(), pkg.Files[fileIndex].Site(kv.Pos()), "requestframe.State.ModelProjected may only be set by declared projection owners")
 						}
 					}
 				case *ast.AssignStmt:
@@ -337,7 +334,7 @@ func checkModelProjectedWritersAreScoped(r *invariants.Run) {
 						if i < len(node.Rhs) && isBoolConst(pkg.Info, node.Rhs[i], false) {
 							continue
 						}
-						r.ReportAt(lhs.Pos(), "requestframe.State.ModelProjected may only be assigned by declared projection owners")
+						r.ReportAt(lhs.Pos(), pkg.Files[fileIndex].Site(lhs.Pos()), "requestframe.State.ModelProjected may only be assigned by declared projection owners")
 					}
 				}
 				return true

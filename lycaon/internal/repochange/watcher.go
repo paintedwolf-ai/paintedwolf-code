@@ -50,8 +50,6 @@ type worktreeWatcher struct {
 	spent           int
 	truncated       int
 	policyUnwatched int
-	cred            credentialWatchState
-	lossEpoch       uint64
 	incarnation     uint64
 	scope           *sourcescope.Scope
 	reported        bool
@@ -205,7 +203,7 @@ func (w *worktreeWatcher) noteRegistrationFailureLocked(path string, err error) 
 
 // repriceDir keeps the budget aligned with kqueue as entries appear and
 // disappear. If a directory becomes too wide or the process budget is spent,
-// its watch is dropped and the polling path becomes authoritative.
+// its watch is dropped and it counts as unwatched.
 func (w *worktreeWatcher) repriceDir(path string, cost int) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -220,17 +218,12 @@ func (w *worktreeWatcher) repriceDir(path string, cost int) bool {
 	}
 	delta := cost - previous
 	if cost > descriptors.DirectoryCostCeiling() || (delta > 0 && !w.budget.Take(delta)) {
-		owners := w.consumersOfLocked(path)
 		_ = w.watcher.Remove(path)
 		delete(w.watched, path)
 		delete(w.watchOwners, path)
-		w.cred.deleteWatchedInfo(path)
 		w.refs.forget(path)
 		w.spent -= previous
 		w.budget.Give(previous)
-		if owners&watchConsumerCredential != 0 {
-			w.recordCredExhaustedLocked(path, true)
-		}
 		return false
 	}
 	if delta < 0 {
@@ -253,7 +246,6 @@ func (w *worktreeWatcher) forgetRemovedTree(path string) {
 		}
 		w.removeWatchLocked(watched, cost)
 	}
-	w.cred.forgetTree(path, prefix)
 }
 
 // removeWatchLocked drops one physical watch and returns its descriptor cost.
@@ -261,7 +253,6 @@ func (w *worktreeWatcher) removeWatchLocked(watched string, cost int) {
 	_ = w.watcher.Remove(watched)
 	delete(w.watched, watched)
 	delete(w.watchOwners, watched)
-	w.cred.deleteWatchedInfo(watched)
 	w.refs.forget(watched)
 	w.spent -= cost
 	w.budget.Give(cost)
@@ -330,7 +321,6 @@ func (w *worktreeWatcher) verifyRootHealth() bool {
 	w.mu.Lock()
 	if !w.closed && !w.faulted {
 		w.faulted = true
-		w.lossEpoch++
 		transitioned = true
 		w.vanished = rootMissing
 	}
@@ -529,7 +519,6 @@ func (w *worktreeWatcher) loop(ctx context.Context, initial <-chan struct{}) {
 			if !ok {
 				return
 			}
-			w.bumpLossEpoch()
 			w.debounce.NotifyWorktreeChangesWithCause(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherResync)
 			w.refs.reconcile(ctx, w.addRefDir)
 		case ack := <-w.syncCh:
@@ -546,7 +535,6 @@ func (w *worktreeWatcher) handleWatcherError(ctx context.Context, err error) {
 	overflow := errors.Is(err, fsnotify.ErrEventOverflow)
 	w.mu.Lock()
 	w.streamErrors++
-	w.lossEpoch++
 	if !overflow {
 		w.faulted = true
 	}
@@ -636,7 +624,6 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 		return
 	}
 	if w.scope.BoundaryPath(relSlash, false) != "" {
-		w.handleCredentialBoundaryEvent(ctx, ev, relSlash)
 		return
 	}
 	// A symlink is an entry of its parent; the tree it points at is
@@ -650,23 +637,8 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 	}
 	if ev.Op&fsnotify.Create != 0 && isDir && !w.recursive {
 		if w.scope.BoundaryDir(relSlash) == "" && !w.isWatchedBy(ev.Name, watchConsumerCatalog) {
-			changes, boundaryDirs := w.adoptCreatedTreeWithBoundaries(ev.Name, relSlash)
-			if w.isCredentialRegistered() {
-				for _, bd := range boundaryDirs {
-					credChanges := w.adoptCredentialTree(bd.abs, bd.rel)
-					if len(credChanges) > 0 && credChanges[0].Path == "." && credChanges[0].Kind == WorktreeChangeResync && w.cred.debounce != nil {
-						w.cred.debounce.NotifyWorktreeChanges(ctx, w.root, credChanges, SourceWatcher)
-					}
-				}
-			}
-			w.debounce.NotifyWorktreeChanges(ctx, w.root, changes, SourceWatcher)
+			w.debounce.NotifyWorktreeChanges(ctx, w.root, w.adoptCreatedTree(ev.Name, relSlash), SourceWatcher)
 			return
-		}
-		if w.scope.BoundaryDir(relSlash) != "" && w.isCredentialRegistered() && !w.credentialExcluded(relSlash) && !w.isWatchedBy(ev.Name, watchConsumerCredential) {
-			credChanges := w.adoptCredentialTree(ev.Name, relSlash)
-			if len(credChanges) > 0 && credChanges[0].Path == "." && credChanges[0].Kind == WorktreeChangeResync && w.cred.debounce != nil {
-				w.cred.debounce.NotifyWorktreeChanges(ctx, w.root, credChanges, SourceWatcher)
-			}
 		}
 	}
 	w.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: relSlash, Kind: classifyWatcherChange(ev.Op, isDir, statErr)}}, SourceWatcher)
@@ -729,7 +701,6 @@ func (w *worktreeWatcher) close() {
 		w.spent = 0
 		w.watched = map[string]int{}
 		w.watchOwners = map[string]watchConsumers{}
-		w.cred.clearAll()
 		w.mu.Unlock()
 		if w.budget != nil {
 			w.budget.Give(spent)

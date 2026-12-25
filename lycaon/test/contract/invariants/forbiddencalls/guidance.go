@@ -13,9 +13,8 @@ import (
 )
 
 var guidanceEmission = []invariants.Invariant{{
-	// Agent feedback is emitted through registered hint codes and templates,
-	// never as inline prose.
-	Name: "guidance-no-inline-emission",
+	Name:  "guidance-no-inline-emission",
+	Claim: "Agent feedback is emitted through registered hint codes and templates, never as inline prose.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/coordinator/kick", "KickEngine.QueuePendingText"),
 		invariants.Func("internal/guidance", "FormatCoordinatorNudge"),
@@ -23,15 +22,15 @@ var guidanceEmission = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		scan := invariants.GuidanceEmissionOf(r)
 		for _, site := range scan.QueuePendingTextSites {
-			r.Report("%s: QueuePendingText; queue a registered hint through the coordinator nudge", site)
+			r.ReportAt(site, "QueuePendingText", "queue a registered hint through the coordinator nudge")
 		}
 		for _, site := range scan.InlineCodeNudgeLiterals {
-			r.Report("%s: inline \"Code: …\" nudge literal; register a hint and template", site)
+			r.ReportAt(site, "inline-code", "inline \"Code: …\" nudge literal; register a hint and template")
 		}
 	},
 }, {
-	// Tool envelope packages carry hints by registered code.
 	Name:    "tool-envelope-no-inline-hint-consts",
+	Claim:   "Tool envelope packages carry hints by registered code.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/guidance", "EnvelopeHintMessage")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/scan", "internal/repomap") {
@@ -46,8 +45,8 @@ var guidanceEmission = []invariants.Invariant{{
 						if !strings.HasSuffix(name.Name, "Hint") || i >= len(value.Values) {
 							continue
 						}
-						if _, ok := invariants.StringLit(value.Values[i]); ok {
-							r.ReportAt(name.Pos(), "const %s holds hint prose; use the hint registry", name.Name)
+						if _, ok := invariants.LiteralString(value.Values[i]); ok {
+							r.ReportAt(name.Pos(), f.Site(name.Pos()), "const %s holds hint prose; use the hint registry", name.Name)
 						}
 					}
 				}
@@ -64,9 +63,8 @@ const catalogCopyWindow = 40
 var copyPlaceholderRE = regexp.MustCompile(`%[+\-# 0-9.]*[a-zA-Z]|\{\{.*?\}\}|\{%.*?%\}`)
 
 var catalogCopy = []invariants.Invariant{{
-	// Production Go renders catalog copy instead of restating it: nothing
-	// renders both, so two copies drift apart unnoticed.
 	Name:    "production-go-holds-no-catalog-copy",
+	Claim:   "Production Go renders catalog copy instead of restating it: nothing renders both, so two copies drift apart unnoticed.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/guidance/host_markers.go", Reason: "the single spelling of markers the host writes and reads back; the catalog and the constant are one vocabulary"},
@@ -76,8 +74,8 @@ var catalogCopy = []invariants.Invariant{{
 		windows := catalogCopyWindows(r)
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
-				if source, ok := matchCatalogCopy(value, windows); ok && !r.Exempt(f.Rel) {
-					r.ReportAt(lit.Pos(), "restates catalog copy from %s; render the catalog body", source)
+				if source, ok := matchCatalogCopy(value, windows); ok {
+					r.ReportAt(lit.Pos(), f.Rel, "restates catalog copy from %s; render the catalog body", source)
 				}
 			})
 		}
@@ -149,13 +147,13 @@ func normalizeCopy(text string) string {
 
 // Host decisions read declared codes and typed fields, never prose.
 var prose = []invariants.Invariant{{
-	// The MCP CallTool error bridge reads the declared code field.
 	Name:    "mcp-error-bridge-reads-codes",
+	Claim:   "The MCP CallTool error bridge reads the declared code field.",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/mcp/call_envelope.go")},
 	Check: func(r *invariants.Run) {
 		f := r.GoFile("internal/mcp/call_envelope.go")
 		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-			r.ReportAt(ref.Pos, "strings.%s classifies error prose", ref.Object.Name)
+			r.ReportAt(ref.Pos, f.Site(ref.Pos), "strings.%s classifies error prose", ref.Object.Name)
 		},
 			invariants.Identity{Pkg: "strings", Name: "Contains"},
 			invariants.Identity{Pkg: "strings", Name: "ContainsAny"},
@@ -172,8 +170,8 @@ var userTextProbes = []string{"Contains", "HasPrefix", "HasSuffix", "EqualFold",
 var userTextParams = []string{"userPrompt", "userMessage", "message", "text"}
 
 var userText = []invariants.Invariant{{
-	// Errors are classified by sentinel and errors.Is, never by their text.
 	Name:    "no-error-text-parsing-in-coordinator-packages",
+	Claim:   "Errors are classified by sentinel and errors.Is, never by their text.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/session"), invariants.Package("internal/coordinator/loopwake"), invariants.Package("internal/workflow")},
 	Check: func(r *invariants.Run) {
 		errType := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
@@ -190,11 +188,7 @@ var userText = []invariants.Invariant{{
 		for _, pkg := range r.TypedPackages(coordinatorScanRoots...) {
 			syntax := pkg.Syntax()
 			for i, f := range pkg.Files {
-				r.RefsTo(f, syntax[i], func(ref invariants.Reference) {
-					if ref.Use != invariants.RefCall {
-						return
-					}
-					call := ref.Node.(*ast.CallExpr)
+				r.CallsTo(f, syntax[i], invariants.AcceptUse("a matcher alone reads no error text"), func(call *ast.CallExpr, target invariants.Identity) {
 					for _, arg := range call.Args {
 						inner, ok := ast.Unparen(arg).(*ast.CallExpr)
 						if !ok || invariants.CalleeName(inner) != "Error" || len(inner.Args) != 0 {
@@ -205,7 +199,7 @@ var userText = []invariants.Invariant{{
 							continue
 						}
 						if t := pkg.Info.TypeOf(sel.X); t != nil && types.Implements(t, errType) {
-							r.ReportAt(call.Pos(), "%s over an error's text; use typed sentinels and errors.Is", ref.Object.Name)
+							r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s over an error's text; use typed sentinels and errors.Is", target.Name)
 						}
 					}
 				}, probeTargets...)
@@ -213,8 +207,8 @@ var userText = []invariants.Invariant{{
 		}
 	},
 }, {
-	// A string probe of the user's text never feeds a behavior sink.
 	Name:    "no-user-text-probe-to-behavior-sink",
+	Claim:   "A string probe of the user's text never feeds a behavior sink.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/session"), invariants.Package("internal/workflow")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, coordinatorScanRoots...) {
@@ -232,21 +226,44 @@ var userText = []invariants.Invariant{{
 					name := invariants.CalleeName(call)
 					probes = probes || slices.Contains(userTextProbes, name) && len(call.Args) > 0 &&
 						isUserText(r, f, call.Args[0], params) && !probesNewline(name, call)
-					sinks = sinks || name == "Emit"
+					sinks = sinks || deliversGuidance(r, f, call)
 				})
 				if probes && sinks {
-					r.ReportAt(fn.Pos(), "%s probes user text and reaches a behavior sink", fn.Name.Name)
+					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s probes user text and reaches a behavior sink", fn.Name.Name)
 				}
 			})
 		}
 	},
 }}
 
+// Interface methods, bound method values and renamed adapters share the
+// declared anchor ID and Envelope types. A metrics Emit has neither.
+func deliversGuidance(r *invariants.Run, f *invariants.GoFile, call *ast.CallExpr) bool {
+	pkg := r.Types().Packages[f.Pkg]
+	if pkg == nil {
+		return false
+	}
+	fn := pkg.Info.TypeOf(call.Fun)
+	if fn == nil {
+		return false
+	}
+	sig, ok := fn.Underlying().(*types.Signature)
+	if !ok || sig.Params().Len() < 2 {
+		return false
+	}
+	params := sig.Params()
+	isAnchor := func(i int, name string) bool {
+		t, ok := types.Unalias(params.At(i).Type()).(*types.Named)
+		return ok && t.Obj().Pkg() != nil && t.Obj().Pkg().Path() == "github.com/lycaon/lycaon/internal/coordinator/anchor" && t.Obj().Name() == name
+	}
+	return isAnchor(params.Len()-2, "ID") && isAnchor(params.Len()-1, "Envelope")
+}
+
 func probesNewline(name string, call *ast.CallExpr) bool {
 	if name != "Contains" || len(call.Args) < 2 {
 		return false
 	}
-	value, _ := invariants.StringLit(call.Args[1])
+	value, _ := invariants.LiteralString(call.Args[1])
 	return value == "\n"
 }
 

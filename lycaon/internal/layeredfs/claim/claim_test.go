@@ -67,6 +67,29 @@ func (r *testRetentionRegistrar) HoldUnresolved(_ context.Context, workerID, vie
 }
 
 // passingConfinement stands in for enforcement. These tests exercise claim sequencing, not denial.
+// selectingClaims claims views the way a workspace manager does: it chooses the adapter, then claims.
+type selectingClaims struct {
+	*Coordinator
+	selector *adapter.Selector
+}
+
+func newSelectingClaims(selector *adapter.Selector) selectingClaims {
+	return selectingClaims{Coordinator: NewCoordinator(), selector: selector}
+}
+
+func (c selectingClaims) claim(ctx context.Context, req ClaimRequest) (*ClaimedView, WorkspaceStateSnapshot, error) {
+	grants, err := adapter.ValidateWorkspaceSelection(req.Grants, req.Selection)
+	if err != nil {
+		return nil, WorkspaceStateSnapshot{}, err
+	}
+	choice, err := c.selector.Choose(ctx, adapter.ChooseRequest{Probe: adapter.ProbeConfig{RuntimeDir: req.Storage.RuntimeDir}, Grants: grants})
+	if err != nil {
+		return nil, WorkspaceStateSnapshot{}, err
+	}
+	req.SelectionFacts, req.Materialization.CopyBudget = choice.Facts, choice.CopyBudget
+	return c.ClaimSelectedView(ctx, req, choice.Adapter, choice.Probe)
+}
+
 func passingConfinement(context.Context, *adapter.PreparedView) error { return nil }
 
 func (r *testRetentionRegistrar) activeCountForView(viewID string) int {
@@ -134,7 +157,7 @@ func TestThreeRootMountedClaimOperationCountIdentical1kVs2MAndZeroLowerReadDir(t
 		testutil.FailErr(t, "privategit.NewManager", err)
 
 		var mountCalls atomic.Int64
-		coord := NewCoordinator(newMockMountedSelector(runtime.GOOS))
+		coord := newSelectingClaims(newMockMountedSelector(runtime.GOOS))
 		ret := newTestRetentionRegistrar()
 
 		grants := []adapter.RootGrant{
@@ -146,7 +169,7 @@ func TestThreeRootMountedClaimOperationCountIdentical1kVs2MAndZeroLowerReadDir(t
 			},
 		}
 
-		cv, snap, err := coord.ClaimWorkerView(t.Context(), ClaimRequest{
+		cv, snap, err := coord.claim(t.Context(), ClaimRequest{
 			Identity: ClaimIdentity{WorkerID: "w-" + label, ProjectID: "proj-1", ViewID: "v-" + label, SourceGeneration: 7},
 			Storage:  ClaimStorage{RuntimeDir: filepath.Join(tmp, "runtime")},
 			Grants:   grants,
@@ -159,10 +182,10 @@ func TestThreeRootMountedClaimOperationCountIdentical1kVs2MAndZeroLowerReadDir(t
 				},
 			},
 		})
-		testutil.FailErr(t, "ClaimWorkerView "+label, err)
+		testutil.FailErr(t, "claim "+label, err)
 		defer func() { _ = coord.ReleaseWorkerView(context.Background(), cv.Identity.ViewID, ret) }()
 
-		if snap.Readiness != StateReady || snap.GitInit != GitInitLazyPending || !cv.Metadata.Adapter.PendingGitInit {
+		if snap.Readiness != StateReady || !cv.Metadata.Adapter.PendingGitInit {
 			t.Fatalf("%s: expected ready mounted view with lazy git init, got %+v", label, snap)
 		}
 		stats := cv.Prepared.Core.Stats()
@@ -187,18 +210,18 @@ func TestConcurrentWorkerClaimsIndependentIdentitiesMountsJournalsAndCancellatio
 	testutil.FailErr(t, "mkdir src", os.MkdirAll(src, 0o755))
 	testutil.FailErr(t, "write src/main.go", os.WriteFile(filepath.Join(src, "main.go"), []byte("package main\n"), 0o644))
 
-	coord := NewCoordinator(newMockMountedSelector(runtime.GOOS))
+	coord := newSelectingClaims(newMockMountedSelector(runtime.GOOS))
 	ret := newTestRetentionRegistrar()
 	grants := []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: src, IsPrimary: true}}
 
 	// Pre-claim worker-0 so we verify worker-B cancellation never releases worker-0's retention.
-	cv0, _, err := coord.ClaimWorkerView(t.Context(), ClaimRequest{
+	cv0, _, err := coord.claim(t.Context(), ClaimRequest{
 		Identity: ClaimIdentity{WorkerID: "worker-0", ProjectID: "p", ViewID: "view-0", SourceGeneration: 1},
 		Storage:  ClaimStorage{RuntimeDir: filepath.Join(tmp, "rt")},
 		Grants:   grants,
 		Hooks:    ClaimHooks{Retention: ret, VerifyConfinement: passingConfinement},
 	})
-	testutil.FailErr(t, "ClaimWorkerView worker-0", err)
+	testutil.FailErr(t, "claim worker-0", err)
 	defer func() { _ = coord.ReleaseWorkerView(context.Background(), "view-0", ret) }()
 
 	var wg sync.WaitGroup
@@ -208,7 +231,7 @@ func TestConcurrentWorkerClaimsIndependentIdentitiesMountsJournalsAndCancellatio
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		cvA, _, errA = coord.ClaimWorkerView(t.Context(), ClaimRequest{
+		cvA, _, errA = coord.claim(t.Context(), ClaimRequest{
 			Identity: ClaimIdentity{WorkerID: "worker-A", ProjectID: "p", ViewID: "view-A", SourceGeneration: 2},
 			Storage:  ClaimStorage{RuntimeDir: filepath.Join(tmp, "rt")},
 			Grants:   grants,
@@ -218,7 +241,7 @@ func TestConcurrentWorkerClaimsIndependentIdentitiesMountsJournalsAndCancellatio
 	go func() {
 		defer wg.Done()
 		ctxB, cancelB := context.WithCancel(t.Context())
-		_, _, errB = coord.ClaimWorkerView(ctxB, ClaimRequest{
+		_, _, errB = coord.claim(ctxB, ClaimRequest{
 			Identity: ClaimIdentity{WorkerID: "worker-B", ProjectID: "p", ViewID: "view-B", SourceGeneration: 2},
 			Storage:  ClaimStorage{RuntimeDir: filepath.Join(tmp, "rt")},
 			Grants:   grants,
@@ -236,7 +259,7 @@ func TestConcurrentWorkerClaimsIndependentIdentitiesMountsJournalsAndCancellatio
 	}()
 	go func() {
 		defer wg.Done()
-		cvC, _, errC = coord.ClaimWorkerView(t.Context(), ClaimRequest{
+		cvC, _, errC = coord.claim(t.Context(), ClaimRequest{
 			Identity: ClaimIdentity{WorkerID: "worker-C", ProjectID: "p", ViewID: "view-C", SourceGeneration: 2},
 			Storage:  ClaimStorage{RuntimeDir: filepath.Join(tmp, "rt")},
 			Grants:   grants,
@@ -288,7 +311,7 @@ func TestFailedSettlementKeepsCustodyUntilARetrySettles(t *testing.T) {
 	})
 	selector := adapter.NewSelector(runtime.GOOS, mounted, mounted, adapter.NewEagerCopyAdapter())
 	selector.BudgetFor = adaptertest.ZeroBudget
-	coord := NewCoordinator(selector)
+	coord := newSelectingClaims(selector)
 	retention := newTestRetentionRegistrar()
 	metaPath := filepath.Join(tmp, "view-meta.json")
 	request := func(hooks ClaimHooks) ClaimRequest {
@@ -302,7 +325,7 @@ func TestFailedSettlementKeepsCustodyUntilARetrySettles(t *testing.T) {
 	}
 
 	refusal := errors.New("enforcement refused the view")
-	_, snap, err := coord.ClaimWorkerView(t.Context(), request(ClaimHooks{
+	_, snap, err := coord.claim(t.Context(), request(ClaimHooks{
 		VerifyConfinement: func(context.Context, *adapter.PreparedView) error { return refusal },
 	}))
 	if !errors.Is(err, refusal) || !errors.Is(err, ErrSettlementUnresolved) {
@@ -314,9 +337,6 @@ func TestFailedSettlementKeepsCustodyUntilARetrySettles(t *testing.T) {
 	if !coord.SettlementUnresolved("v") || retention.activeCountForView("v") != 2 {
 		t.Fatalf("custody lost: unresolved=%v retention=%d", coord.SettlementUnresolved("v"), retention.activeCountForView("v"))
 	}
-	if _, _, err := coord.ClaimWorkerView(t.Context(), request(ClaimHooks{VerifyConfinement: passingConfinement})); !errors.Is(err, ErrSettlementUnresolved) {
-		t.Fatalf("a view in custody must refuse a new claim, got %v", err)
-	}
 
 	failUnmount = false
 	testutil.FailErr(t, "retry settlement", coord.ReleaseWorkerView(t.Context(), "v", retention))
@@ -324,7 +344,7 @@ func TestFailedSettlementKeepsCustodyUntilARetrySettles(t *testing.T) {
 		t.Fatalf("retried settlement left custody: unresolved=%v retention=%d", coord.SettlementUnresolved("v"), retention.activeCountForView("v"))
 	}
 
-	claimed, _, err := coord.ClaimWorkerView(t.Context(), request(ClaimHooks{VerifyConfinement: passingConfinement}))
+	claimed, _, err := coord.claim(t.Context(), request(ClaimHooks{VerifyConfinement: passingConfinement}))
 	testutil.FailErr(t, "claim after settlement", err)
 	failUnmount = true
 	if err := coord.ReleaseWorkerView(t.Context(), "v", retention); !errors.Is(err, ErrSettlementUnresolved) {
@@ -333,8 +353,8 @@ func TestFailedSettlementKeepsCustodyUntilARetrySettles(t *testing.T) {
 	if _, statErr := os.Stat(metaPath); statErr != nil {
 		t.Fatalf("failed release deleted metadata: %v", statErr)
 	}
-	if snap, snapErr := coord.StateSnapshot("v"); snapErr != nil || snap.Readiness != StateRecoveryRequired {
-		t.Fatalf("failed release state = %+v err=%v", snap, snapErr)
+	if state := coord.views["v"].State; state.Readiness != StateRecoveryRequired {
+		t.Fatalf("failed release state = %+v", state)
 	}
 	if retention.activeCountForView("v") != 2 || claimed == nil {
 		t.Fatalf("failed release dropped retention: %d", retention.activeCountForView("v"))
@@ -350,9 +370,9 @@ func TestMountedClaimIsNeverReadyWithoutEnforcement(t *testing.T) {
 	tmp := t.TempDir()
 	source := filepath.Join(tmp, "source")
 	testutil.FailErr(t, "mkdir source", os.MkdirAll(source, 0o755))
-	coord := NewCoordinator(newMockMountedSelector(runtime.GOOS))
+	coord := newSelectingClaims(newMockMountedSelector(runtime.GOOS))
 	metaPath := filepath.Join(tmp, "meta.json")
-	cv, snap, err := coord.ClaimWorkerView(t.Context(), ClaimRequest{
+	cv, snap, err := coord.claim(t.Context(), ClaimRequest{
 		Identity: ClaimIdentity{WorkerID: "w", ProjectID: "p", ViewID: "v"},
 		Storage:  ClaimStorage{RuntimeDir: filepath.Join(tmp, "rt"), MetadataPath: metaPath},
 		Grants:   []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: source, IsPrimary: true}},

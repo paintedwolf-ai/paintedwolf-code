@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/nfsdarwin"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 )
@@ -38,8 +39,8 @@ func TestProbeAndPrepareNFSDarwin(t *testing.T) {
 	}
 
 	adp := nfsdarwin.New(nfsdarwin.Config{ConfinementCheckFn: confined})
-	if adp.ID() != adapter.AdapterNFSDarwin || adp.Name() != adapter.AdapterNFSDarwin {
-		t.Fatalf("expected adapter ID %q, got ID=%q Name=%q", adapter.AdapterNFSDarwin, adp.ID(), adp.Name())
+	if adp.ID() != adapter.AdapterNFSDarwin {
+		t.Fatalf("expected adapter ID %q, got %q", adapter.AdapterNFSDarwin, adp.ID())
 	}
 	if adp.Facts().CacheRevalidation.ExplicitInvalidation {
 		t.Fatalf("expected ExplicitInvalidation=false for NFSv3 loopback adapter")
@@ -207,8 +208,8 @@ func TestBarrierFailsOnDeadServerAndPreservesEarlierCheckpoints(t *testing.T) {
 		ViewID:          viewID,
 		BackingDir:      backingDir,
 		RuntimeDir:      runtimeDir,
-		QuiesceHook:     nfsdarwin.NoopQuiesceHook,
-		FlushClientHook: nfsdarwin.NoWritableMappingsFlushHook,
+		QuiesceHook:     adaptertest.NoHook,
+		FlushClientHook: adaptertest.NoHook,
 		Grants:          []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
 	})
 	if err != nil {
@@ -232,11 +233,7 @@ func TestBarrierFailsOnDeadServerAndPreservesEarlierCheckpoints(t *testing.T) {
 		ProjectID:        "proj-1",
 		SourceGeneration: "gen-1",
 		SelectedRoots:    []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: trunkDir, IsPrimary: true}},
-		Callbacks: checkpoint.BarrierCallbacks{
-			FlushClientDirtyData: func(ctx context.Context) error {
-				return adp.FlushClientData(ctx, viewID)
-			},
-		},
+		Callbacks:        adaptertest.BarrierCallbacks(adp, viewID),
 	})
 	if err != nil {
 		t.Fatalf("checkpoint.NewPublisher: %v", err)

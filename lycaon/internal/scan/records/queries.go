@@ -14,29 +14,25 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// statementPasses returns the authorized passes and pass-ID index for scope,
-// sharing bounded work only within an explicit SQL statement lifetime.
-func (p *Provider) statementPasses(ctx context.Context, scope RootScope, cache *statementScopeCache) ([]scanbase.PassRecord, map[string]bool, error) {
+// statementPasses returns the authorized passes for scope, sharing bounded work
+// only within an explicit SQL statement lifetime.
+func (p *Provider) statementPasses(ctx context.Context, scope RootScope, cache *statementScopeCache) ([]scanbase.PassRecord, error) {
 	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" || scope.CanonicalPath == "" {
-		return nil, nil, nil
+		return nil, nil
 	}
 	stmt := recordrelations.StatementScopeFrom(ctx)
 	if cache != nil && stmt != nil {
 		cache.mu.Lock()
 		if cache.stmt == stmt && cache.passesLoaded {
-			passes, allowed := cache.passes, cache.allowedPasses
+			passes := cache.passes
 			cache.mu.Unlock()
-			return passes, allowed, nil
+			return passes, nil
 		}
 		cache.mu.Unlock()
 	}
 	passes, err := p.loadRootPasses(ctx, scope)
 	if err != nil {
-		return nil, nil, err
-	}
-	allowed := make(map[string]bool, len(passes))
-	for _, pass := range passes {
-		allowed[pass.PassID] = true
+		return nil, err
 	}
 	if cache != nil && stmt != nil {
 		cache.mu.Lock()
@@ -45,11 +41,10 @@ func (p *Provider) statementPasses(ctx context.Context, scope RootScope, cache *
 			cache.scanPass = make(map[string]resolvedScanPass)
 		}
 		cache.passes = passes
-		cache.allowedPasses = allowed
 		cache.passesLoaded = true
 		cache.mu.Unlock()
 	}
-	return passes, allowed, nil
+	return passes, nil
 }
 
 // matchAuthorizedPassForScan queries the durable owner directly for the single
@@ -80,7 +75,6 @@ func (p *Provider) matchAuthorizedPassForScan(ctx context.Context, scope RootSco
 		if cache.stmt != stmt {
 			cache.stmt = stmt
 			cache.passes = nil
-			cache.allowedPasses = nil
 			cache.passesLoaded = false
 			cache.scanPass = make(map[string]resolvedScanPass)
 		}
@@ -320,7 +314,7 @@ func (p *Provider) completeScans(ctx context.Context, scope RootScope, cache *st
 		if scans, incomplete, err = p.listRootScans(ctx, scope, true); err != nil {
 			return nil, nil, err
 		}
-		passes, _, err := p.statementPasses(ctx, scope, cache)
+		passes, err := p.statementPasses(ctx, scope, cache)
 		if err != nil {
 			return nil, nil, err
 		}

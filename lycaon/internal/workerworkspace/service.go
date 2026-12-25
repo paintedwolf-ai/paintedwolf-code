@@ -486,7 +486,7 @@ func (s *Service) classifyLaneState(
 	volumePresent func(branchRoot string) bool,
 ) (State, string) {
 	if branchRoot != "" {
-		if snap, _, ok := workspace.BranchWorkspaceState(branchRoot); ok && snap.Readiness == claim.StateRecoveryRequired {
+		if snap, ok := workspace.BranchWorkspaceState(branchRoot); ok && snap.Readiness == claim.StateRecoveryRequired {
 			return StateRecovering, ""
 		}
 	}

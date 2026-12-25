@@ -2,7 +2,6 @@ package backgroundwork
 
 import (
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -26,7 +25,7 @@ func TestLongBackgroundWorkLeavesInteractiveCapacity(t *testing.T) {
 	}()
 	waitForPending(t, broker, 1)
 	interactive, err := broker.Acquire(t.Context(), Request{
-		Priority: PriorityInteractive, Resources: []Resource{ResourceCPU}, MaxWait: time.Second,
+		Priority: PriorityInteractive, Resources: []Resource{ResourceCPU},
 	})
 	testutil.FailErr(t, "admit interactive work without finishing the background job", err)
 	interactive()

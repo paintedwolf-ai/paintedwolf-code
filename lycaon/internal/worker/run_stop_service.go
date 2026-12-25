@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -89,22 +90,30 @@ func (s *RunStopService) SettleWorkerCancellationsByRunID(ctx context.Context, r
 	return errors.Join(errs...)
 }
 
-// HoldPendingWorkersByRunID moves pending jobs to held for a workflow run.
-func (s *RunStopService) HoldPendingWorkersByRunID(ctx context.Context, runID, occurrenceID string) error {
-	if s == nil || s.Queue == nil || s.Tasks == nil {
-		return nil
-	}
+// ReportWorkersHeldByPause tells the coordinator which workers the pause of
+// runID holds. The pause itself holds them.
+func (s *RunStopService) ReportWorkersHeldByPause(ctx context.Context, runID, occurrenceID string) error {
 	runID = strings.TrimSpace(runID)
-	if runID == "" {
+	if s == nil || s.Tasks == nil || s.Holds == nil || runID == "" {
 		return nil
 	}
-	tasks, err := s.Tasks.ListByWorkflowRunID(ctx, runID, api.WorkerStatusPending, api.WorkerStatusHeld)
+	tasks, err := s.Tasks.ListByWorkflowRunID(ctx, runID, api.WorkerStatusHeld)
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, task := range tasks {
-		if err := s.holdTask(ctx, task, occurrenceID); err != nil {
+		sessionID := strings.TrimSpace(task.ParentSessionID)
+		if task.HoldReason != string(workerstate.HeldByPause) || sessionID == "" {
+			continue
+		}
+		if err := s.Holds.Hold(ctx, sessionID, workerresults.HoldInput{
+			JobID:          task.ID,
+			AgentType:      task.AgentType,
+			ChildSessionID: task.ChildSessionID,
+			OccurrenceID:   occurrenceID,
+			Report:         BuildChangeReport(ctx, task, s.reports()),
+		}); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -176,29 +185,6 @@ func (s *RunStopService) releaseContext(ctx context.Context) (context.Context, c
 	return context.WithTimeout(ctx, timeout)
 }
 
-func (s *RunStopService) holdTask(ctx context.Context, task api.WorkerTask, occurrenceID string) error {
-	if task.Status != api.WorkerStatusPending && task.Status != api.WorkerStatusHeld {
-		return nil
-	}
-	if task.Status == api.WorkerStatusPending {
-		if err := s.Queue.Hold(ctx, task.ID); err != nil {
-			return err
-		}
-	}
-	sessionID := strings.TrimSpace(task.ParentSessionID)
-	if s.Holds == nil || sessionID == "" {
-		return nil
-	}
-	report := BuildChangeReport(ctx, task, s.reports())
-	return s.Holds.Hold(ctx, sessionID, workerresults.HoldInput{
-		JobID:          task.ID,
-		AgentType:      task.AgentType,
-		ChildSessionID: task.ChildSessionID,
-		OccurrenceID:   occurrenceID,
-		Report:         report,
-	})
-}
-
 func (s *RunStopService) reports() ChangeReportDeps {
 	if s == nil {
 		return ChangeReportDeps{}
@@ -209,7 +195,7 @@ func (s *RunStopService) reports() ChangeReportDeps {
 var _ interface {
 	CancelWorkersByRunID(ctx context.Context, runID, reason string) error
 	SettleWorkerCancellationsByRunID(ctx context.Context, runID, reason string) error
-	HoldPendingWorkersByRunID(ctx context.Context, runID, occurrenceID string) error
+	ReportWorkersHeldByPause(ctx context.Context, runID, occurrenceID string) error
 	WithdrawPlannedWorkersByRunID(ctx context.Context, runID string) error
 } = (*RunStopService)(nil)
 

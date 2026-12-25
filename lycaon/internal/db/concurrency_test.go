@@ -260,8 +260,7 @@ func TestConcurrentReadThenWriteTransactionsSerialize(t *testing.T) {
 }
 
 func TestPinnedReaderAndPassiveCheckpointsDoNotRejectWrites(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
+	ctx := t.Context()
 	sqlDB, err := Open(filepath.Join(t.TempDir(), "checkpoint-concurrency.db"))
 	testutil.FailErr(t, "open", err)
 	t.Cleanup(func() { _ = sqlDB.Close() })

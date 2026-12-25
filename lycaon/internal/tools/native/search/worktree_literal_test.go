@@ -125,9 +125,6 @@ func (d *draftTestDocuments) VisitAgentPublications(context.Context, string, sou
 func (d *draftTestDocuments) ApplyAgentEdit(context.Context, string, tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
 	return tools.EditorDocumentApplied{}, nil
 }
-func (d *draftTestDocuments) ApplyAgentEdits(context.Context, string, []tools.EditorDocumentEdit) ([]tools.EditorDocumentApplied, error) {
-	return nil, nil
-}
 
 func TestWorktreeLiteralLearningPrunesNegativesAndPreservesSemantics(t *testing.T) {
 	stats := contentSearchCapture(t)

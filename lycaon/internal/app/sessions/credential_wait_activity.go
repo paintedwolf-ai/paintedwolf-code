@@ -36,52 +36,6 @@ func newCredentialWaitActivity(index *credentialIndex, wait tools.CredentialWait
 	return &credentialWaitActivity{index: index, wait: wait, root: root}
 }
 
-func stepReasonForActivity(step credentialStep) api.CredentialIndexingStepReason {
-	switch {
-	case step.publication != nil || step.selectedScope == scopePublicationWait:
-		return api.CredentialIndexingStepReasonPublicationWait
-	case step.producerReason == reasonColdAdmit:
-		return api.CredentialIndexingStepReasonColdAdmit
-	case step.producerReason.repairsCoverage() || step.coverageCause.repairsCoverage():
-		return api.CredentialIndexingStepReasonCoverageRepair
-	case step.full || step.selectedScope == scopeWholeWalk:
-		return api.CredentialIndexingStepReasonFullRefresh
-	default:
-		return api.CredentialIndexingStepReasonDeltaRefresh
-	}
-}
-
-// repairsCoverage reports whether the producer only exists because coverage
-// was lost, expired or could not be proven.
-func (r credentialProducerReason) repairsCoverage() bool {
-	switch r {
-	case reasonCoverageExpired, reasonEpochGap, reasonResync,
-		reasonWatcherResync, reasonDebounceCollapse:
-		return true
-	case reasonNone, reasonColdAdmit, reasonFullRequested, reasonEpochMismatch, reasonWatcherEvent, reasonMutationEvent,
-		reasonGitHostEvent, reasonTTLEvent, reasonIndexOnly, reasonHeadMoved, reasonPublicationWait, reasonPendingOverflow,
-		reasonUnknown, reasonOpeningBind,
-		reasonCoverageResync, reasonMutationResync,
-		reasonWatcherOverflow, reasonWatcherDrop,
-		reasonMixed:
-		return false
-	}
-	return false
-}
-
-// repairsCoverage reports whether the cause is a repair of lost or expired
-// coverage rather than ordinary change.
-func (c credentialStepCause) repairsCoverage() bool {
-	switch c {
-	case causeExpired, causeTransientRepair:
-		return true
-	case causeNone, causeCold, causeGap, causeOverflow, causeResync, causeFullRequested, causeDeliberateRetry, causeProbeRecovered, causeCredentialDelta,
-		causeWorktreeDelta, causeIndexOnly, causeHeadCovered, causeOpeningSuppressed, causeIrrelevantContent, causePublicationWait:
-		return false
-	}
-	return false
-}
-
 // show opens the lease, or refreshes it when the counts or step changed. The
 // publisher rejects progress older than what it already holds.
 func (a *credentialWaitActivity) show(ctx context.Context) {

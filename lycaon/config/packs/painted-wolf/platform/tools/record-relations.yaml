@@ -157,6 +157,93 @@ relations:
       - { field: heldtools.resultPayload.codes, column: rejection_codes }
       - { field: heldtools.resultPayload.result, column: result_handle }
 
+  process_details:
+    database: records
+    kind: session
+    owner: processes
+    evidence: { kind: command, identity: [id], content: [exit_code] }
+    untrusted: [command, failure]
+    persistable: false
+    completeness: ledger_window
+    fields:
+      - { field: command.commandOutput.running, column: ended_at }
+      - { field: command.commandOutput.awaiting_approval, drop: related }
+      - { field: command.commandOutput.exit_code, column: exit_code }
+      - { field: command.commandOutput.termination_reason, column: reason }
+      - { field: command.commandOutputResult.program_stop_code, column: reason }
+      - { field: command.commandOutputResult.not_started, drop: unhomed }
+      - { field: command.commandOutputResult.not_started_count, drop: unhomed }
+      - { field: command.commandOutputResult.exec_failure, column: failure }
+      - { field: hostcmd.ExecFailure.kind, column: reason }
+      - { field: hostcmd.ExecFailure.detail, column: failure }
+  output:
+    database: records
+    kind: session
+    owner: processes
+    evidence: { kind: command, identity: [task_id, epoch, offset], content: [text] }
+    untrusted: [text]
+    persistable: false
+    completeness: retained_body
+    fields:
+      - { field: command.commandOutput.handle, column: task_id }
+      - { field: command.commandOutput.cursor, drop: paging }
+      - { field: command.commandOutput.next_cursor, column: end_offset }
+      - { field: command.commandOutput.chunks, column: text }
+      - { field: command.commandOutput.truncated, drop: derived }
+      - { field: bgprocess.OutputChunk.cursor, column: offset }
+      - { field: bgprocess.OutputChunk.stream, drop: unhomed }
+  network:
+    database: records
+    kind: session
+    owner: processes
+    evidence: { kind: none }
+    untrusted: [host, request_method, request_path, dial_error]
+    persistable: false
+    completeness: retained_body
+    fields:
+      - { field: command.commandOutputResult.network, column: host }
+      - { field: confine.EgressHost.Host, column: host }
+      - { field: confine.EgressHost.Port, column: port }
+      - { field: confine.EgressHost.Transport, column: transport }
+      - { field: confine.EgressHost.RequestMethod, column: request_method }
+      - { field: confine.EgressHost.RequestPath, column: request_path }
+      - { field: confine.EgressHost.ResponseStatus, column: response_status }
+      - { field: confine.EgressHost.Outcome, column: outcome }
+      - { field: confine.EgressHost.Allowed, column: allowed }
+      - { field: confine.EgressHost.Inherited, column: inherited }
+      - { field: confine.EgressHost.Attempts, column: attempts }
+      - { field: confine.EgressHost.DialError, column: dial_error }
+  confinement:
+    database: records
+    kind: session
+    owner: processes
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: retained_body
+    fields:
+      - { field: command.commandOutputResult.settled_processes, column: settled_processes }
+      - { field: confine.Report.sandbox_refusals_lost, column: sandbox_refusals_omitted }
+      - { field: confine.Report.sandbox_refusal_witness, column: refusal_witness }
+      - { field: confine.Report.remote_package_execution, column: remote_package_environment }
+      - { field: confine.RemotePackageExecutionBoundary.environment, column: remote_package_environment }
+      - { field: confine.RemotePackageExecutionBoundary.ambient_credentials_removed, drop: derived }
+      - { field: confine.RemotePackageExecutionBoundary.protected_reads_denied, drop: derived }
+      - { field: confine.RemotePackageExecutionBoundary.approved_read_paths, column: remote_package_read_paths }
+      - { field: confine.RemotePackageExecutionBoundary.network_scope, drop: derived }
+      - { field: confine.RemotePackageExecutionBoundary.allowed_hosts, column: remote_package_hosts }
+  sandbox_refusals:
+    database: records
+    kind: session
+    owner: processes
+    evidence: { kind: none }
+    untrusted: [target, process, grant]
+    persistable: false
+    completeness: retained_body
+    fields:
+      - { field: confine.Report.sandbox_refusals, column: target }
+      - { field: confine.SandboxRefusal.own_socket_reference_available, drop: derived }
+
   source_files:
     database: root
     kind: root
