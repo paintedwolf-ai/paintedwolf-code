@@ -12,13 +12,33 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
+// CopyTreeRecorder receives callbacks as CopyTreeExactRecorded writes entries
+// into destination, so callers can persist a host-owned record of complete and
+// in-progress writes.
+type CopyTreeRecorder struct {
+	OnRootCreated func(stageID string) error
+	OnDir         func(rel string) error
+	OnSymlink     func(rel, target string) error
+	OnFileStart   func(rel, fileID string, sourceSize int64) error
+	AfterChunk    func(rel string, written int64) error
+	OnFileDone    func(rel, sha256Hex string, size int64) error
+}
+
 // CopyTreeExact copies one complete tree without pruning or deleting the source.
 // The destination must not exist.
 func CopyTreeExact(ctx context.Context, source, destination string) error {
+	return CopyTreeExactRecorded(ctx, source, destination, nil)
+}
+
+// CopyTreeExactRecorded copies one complete tree without pruning or deleting
+// the source, notifying rec as entries are written. On error it leaves
+// destination in place rather than removing files that may have appeared there.
+func CopyTreeExactRecorded(ctx context.Context, source, destination string, rec *CopyTreeRecorder) error {
 	if _, err := os.Lstat(destination); err == nil {
 		return fmt.Errorf("destination already exists: %s", destination)
 	} else if !os.IsNotExist(err) {
@@ -26,6 +46,17 @@ func CopyTreeExact(ctx context.Context, source, destination string) error {
 	}
 	if err := os.Mkdir(destination, 0o700); err != nil {
 		return err
+	}
+	if rec != nil && rec.OnRootCreated != nil {
+		stageID, err := fspath.EntryIdentity(destination)
+		if err != nil {
+			_ = os.Remove(destination)
+			return err
+		}
+		if err := rec.OnRootCreated(stageID); err != nil {
+			_ = os.Remove(destination)
+			return err
+		}
 	}
 	sourceRoot, err := os.OpenRoot(source)
 	if err != nil {
@@ -39,15 +70,10 @@ func CopyTreeExact(ctx context.Context, source, destination string) error {
 		return err
 	}
 	defer func() { _ = destinationRoot.Close() }()
-	if err := copyTreeExact(ctx, source, sourceRoot, destinationRoot); err != nil {
-		_ = destinationRoot.Close()
-		_ = os.RemoveAll(destination)
-		return err
-	}
-	return nil
+	return copyTreeExact(ctx, source, sourceRoot, destinationRoot, rec)
 }
 
-func copyTreeExact(ctx context.Context, sourcePath string, source, destination *os.Root) error {
+func copyTreeExact(ctx context.Context, sourcePath string, source, destination *os.Root, rec *CopyTreeRecorder) error {
 	type directoryMode struct {
 		path string
 		mode os.FileMode
@@ -70,6 +96,11 @@ func copyTreeExact(ctx context.Context, sourcePath string, source, destination *
 			if err := destination.Mkdir(rel, 0o700); err != nil {
 				return sandbox.SurveyContinue, err
 			}
+			if rec != nil && rec.OnDir != nil {
+				if err := rec.OnDir(entry.Rel); err != nil {
+					return sandbox.SurveyContinue, err
+				}
+			}
 			directories = append(directories, directoryMode{path: rel, mode: info.Mode().Perm()})
 			return sandbox.SurveyContinue, nil
 		case info.Mode()&os.ModeSymlink != 0:
@@ -77,9 +108,15 @@ func copyTreeExact(ctx context.Context, sourcePath string, source, destination *
 			if err != nil {
 				return sandbox.SurveyContinue, err
 			}
-			return sandbox.SurveyContinue, destination.Symlink(link, rel)
+			if err := destination.Symlink(link, rel); err != nil {
+				return sandbox.SurveyContinue, err
+			}
+			if rec != nil && rec.OnSymlink != nil {
+				return sandbox.SurveyContinue, rec.OnSymlink(entry.Rel, link)
+			}
+			return sandbox.SurveyContinue, nil
 		case info.Mode().IsRegular():
-			return sandbox.SurveyContinue, copyRegularFileExact(source, destination, rel, info.Mode().Perm())
+			return sandbox.SurveyContinue, copyRegularFileExact(ctx, source, destination, rel, info.Mode().Perm(), info.Size(), rec)
 		default:
 			return sandbox.SurveyContinue, fmt.Errorf("unsupported file type: %s", rel)
 		}
@@ -96,7 +133,14 @@ func copyTreeExact(ctx context.Context, sourcePath string, source, destination *
 	return nil
 }
 
-func copyRegularFileExact(source, destination *os.Root, path string, mode os.FileMode) error {
+func copyRegularFileExact(
+	ctx context.Context,
+	source, destination *os.Root,
+	path string,
+	mode os.FileMode,
+	size int64,
+	rec *CopyTreeRecorder,
+) error {
 	input, err := source.Open(path)
 	if err != nil {
 		return err
@@ -106,15 +150,59 @@ func copyRegularFileExact(source, destination *os.Root, path string, mode os.Fil
 	if err != nil {
 		return err
 	}
-	_, copyErr := io.Copy(output, input)
-	closeErr := output.Close()
-	if copyErr != nil {
-		return copyErr
+	slashRel := filepath.ToSlash(path)
+	if rec != nil && rec.OnFileStart != nil {
+		fileID, idErr := fspath.FileIdentity(output)
+		if idErr != nil {
+			_ = output.Close()
+			return idErr
+		}
+		if err := rec.OnFileStart(slashRel, fileID, size); err != nil {
+			_ = output.Close()
+			return err
+		}
 	}
-	if closeErr != nil {
-		return closeErr
+	hasher := sha256.New()
+	var written int64
+	buf := make([]byte, 32*1024)
+	for {
+		n, readErr := input.Read(buf)
+		if n > 0 {
+			if _, writeErr := output.Write(buf[:n]); writeErr != nil {
+				_ = output.Close()
+				return writeErr
+			}
+			_, _ = hasher.Write(buf[:n])
+			written += int64(n)
+			if rec != nil && rec.AfterChunk != nil {
+				if err := rec.AfterChunk(slashRel, written); err != nil {
+					_ = output.Close()
+					return err
+				}
+			}
+		}
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			_ = output.Close()
+			return readErr
+		}
+		if err := ctx.Err(); err != nil {
+			_ = output.Close()
+			return err
+		}
 	}
-	return destination.Chmod(path, mode)
+	if err := output.Close(); err != nil {
+		return err
+	}
+	if err := destination.Chmod(path, mode); err != nil {
+		return err
+	}
+	if rec != nil && rec.OnFileDone != nil {
+		return rec.OnFileDone(slashRel, hex.EncodeToString(hasher.Sum(nil)), written)
+	}
+	return nil
 }
 
 // FlushTree makes a complete tree stable on its volume: every file, then every

@@ -1,6 +1,7 @@
 package project
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -124,8 +125,14 @@ func strandedCopy(promotion *Promotion) string {
 	if errors.Is(stage, os.ErrNotExist) {
 		return ""
 	}
-	if promotion.CancelRequested || promotion.RecoveryCode == PromotionRecoveryStepFailed {
+	if promotion.CancelRequested {
 		return promotion.StagePath
+	}
+	if promotion.RecoveryCode == PromotionRecoveryStepFailed {
+		if verifyPreparedCopy(context.Background(), promotion) != nil {
+			return promotion.StagePath
+		}
+		return ""
 	}
 	_, reservation := os.Lstat(promotion.ReservationPath)
 	_, destination := os.Lstat(promotion.DestinationPath)
