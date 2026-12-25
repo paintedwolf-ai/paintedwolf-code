@@ -59,7 +59,7 @@ func (p *deviceProbe) Open(ctx context.Context, path string, ro bool) (*shell.Le
 	}
 	p.leases.Add(1)
 	return &shell.Lease{RootID: "root", New: true, ReadOnly: true, Memory: true, Source: p,
-		Validate:  func(ctx context.Context, _ ...string) error { return ctx.Err() },
+		Validate:  func(ctx context.Context) error { return ctx.Err() },
 		Authorize: func(ctx context.Context, id string) error { return ctx.Err() },
 		Close:     func() error { p.leases.Add(-1); return nil }}, nil
 }

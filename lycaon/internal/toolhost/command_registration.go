@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/hostprocess"
-	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
@@ -399,7 +398,7 @@ func buildPortablePythonRequest(
 	door := native.NewPythonMutationDoor(tc, roots)
 	editorBridge := newEditorDocumentsBridge(ctx, tc, roots)
 
-	var workspaceHelp func(context.Context, string, string) (string, error)
+	var workspaceHelp func(context.Context, string, string, bool) (string, error)
 	if hasMatchedDatabaseRoot(tc.Host.Databases, roots) {
 		workspaceHelp = renderWorkspaceHelp
 	}

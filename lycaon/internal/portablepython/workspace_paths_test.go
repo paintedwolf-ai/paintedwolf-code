@@ -190,7 +190,7 @@ except OSError:
 				Roots:     map[string]string{"App.db": "private"},
 				Broker:    p,
 				Budget:    p,
-				Validate: func(ctx context.Context) error {
+				Validate: func(ctx context.Context, _ ...string) error {
 					if calls.Add(1) > 1 {
 						return errors.New("revoked")
 					}
