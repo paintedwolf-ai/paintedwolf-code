@@ -43,7 +43,7 @@ func openWorkspaceBootstrapGuest(t *testing.T) (*Service, string, func(string) *
 					Broker:    p,
 					Budget:    p,
 					Validate:  func(ctx context.Context) error { return ctx.Err() },
-					Refusal:   func(err error) string { return string(shell.Kind(err)) },
+					Refusal:   func(err error) (string, string) { return string(shell.Kind(err)), string(shell.Kind(err)) },
 				}
 			}},
 		})
@@ -195,7 +195,7 @@ except OSError:
 					}
 					return ctx.Err()
 				},
-				Refusal: func(err error) string { return string(shell.Kind(err)) },
+				Refusal: func(err error) (string, string) { return string(shell.Kind(err)), string(shell.Kind(err)) },
 			}
 		}},
 	})
@@ -235,7 +235,9 @@ print(open("db.txt").read())
 		CallID:  "unread", Actor: "agent", View: "primary", Surface: "agent",
 		Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
 		Databases: DatabaseAccess{Open: func(context.Context, string) Databases {
-			return Databases{Fault: workspace.ErrUnreadable, Refusal: func(err error) string { return "REFUSED " + string(shell.Kind(err)) }}
+			return Databases{Fault: workspace.ErrUnreadable, Refusal: func(err error) (code, text string) {
+				return "REFUSED", "REFUSED " + string(shell.Kind(err))
+			}}
 		}},
 	})
 	testutil.FailErr(t, "execute", err)

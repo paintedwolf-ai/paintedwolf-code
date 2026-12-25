@@ -3747,6 +3747,12 @@ func (v DatabaseCoverage) MarshalJSON() ([]byte, error) {
 	return literaljson.Marshal(value)
 }
 
+// DatabaseFileOutcome
+type DatabaseFileOutcome struct {
+	Path   string `json:"path"`
+	Result string `json:"result"`
+}
+
 // DatabaseGap A database this caller may see that the list could not read in full. Databases the caller may not see are never reported.
 type DatabaseGap struct {
 	RootID string            `json:"root_id"`
@@ -3765,12 +3771,16 @@ type DatabaseImpact struct {
 
 // DatabasePlan
 type DatabasePlan struct {
-	ProposalID     string           `json:"proposal_id"`
-	Digest         string           `json:"digest"`
-	Operation      string           `json:"operation"`
-	State          string           `json:"state"`
-	Files          int              `json:"files"`
-	Reason         string           `json:"reason"`
+	ProposalID string `json:"proposal_id"`
+	Digest     string `json:"digest"`
+	Operation  string `json:"operation"`
+	State      string `json:"state"`
+	Files      int    `json:"files"`
+	Reason     string `json:"reason,omitempty"`
+	// What became of each file, when some were not saved or it is not known whether they were.
+	Outcomes []DatabaseFileOutcome `json:"outcomes,omitempty"`
+	// What this caller can do with the proposal now. The review route refuses anything else.
+	AllowedActions []string         `json:"allowed_actions"`
 	Generation     int64            `json:"generation"`
 	ParameterCount int              `json:"parameter_count"`
 	Impacts        []DatabaseImpact `json:"impacts"`
@@ -3780,6 +3790,9 @@ type DatabasePlan struct {
 func (v DatabasePlan) MarshalJSON() ([]byte, error) {
 	type wire DatabasePlan
 	value := wire(v)
+	if value.AllowedActions == nil {
+		value.AllowedActions = []string{}
+	}
 	if value.Impacts == nil {
 		value.Impacts = []DatabaseImpact{}
 	}

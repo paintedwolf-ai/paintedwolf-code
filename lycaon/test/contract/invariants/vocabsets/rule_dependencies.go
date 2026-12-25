@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"gopkg.in/yaml.v3"
@@ -49,6 +50,10 @@ func dependencyReads(r *invariants.Run) policyDependencies {
 			}
 			steps[file.Rel] = catalog
 		}
+		passages, err := oarcopy.ParsePassages(r.Bytes("lycaon/config/" + string(config.PolicyPassages)))
+		if err != nil {
+			return result, err
+		}
 		for _, file := range files {
 			if match, _ := path.Match("*/policy/*.yaml", file.Rel); !match {
 				continue
@@ -84,6 +89,20 @@ func dependencyReads(r *invariants.Run) policyDependencies {
 						continue
 					}
 				}
+			}
+			// The host binds the pack's words outside the core rule.
+			var host struct {
+				Reasons *oarcopy.ReasonTable `yaml:"x-paintedwolf-reasons"`
+			}
+			if err := yaml.Unmarshal(file.Bytes(), &host); err != nil {
+				return result, fmt.Errorf("%s: %w", rel, err)
+			}
+			words := host.Reasons.References()
+			for name := range rule.Refs {
+				words = append(words, passages.References(name)...)
+			}
+			for _, name := range words {
+				rule.Refs[name] = true
 			}
 			if len(rule.RequiresFacts) == 0 {
 				continue

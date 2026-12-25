@@ -1,0 +1,35 @@
+# DatabaseReviewState: stored in the session ledger's reviews.state, read as
+# catalog.edit_plans.state and carried by DatabasePlan.state.
+name: DatabaseReviewState
+go_package: lycaon/internal/howl/workspace
+openapi: true
+go_type: ReviewState
+go_const_prefix: Review
+description: How far a proposal has come.
+groups:
+  answered: Publishing the proposal has a result, and approving it again returns that result.
+values:
+  - id: pending
+    comment: is a stored request that has no proposal yet.
+  - id: ready
+  - id: refused
+    comment: is a request the host could not turn into a proposal.
+  - id: canceled
+    comment: is a proposal a person declined, or that a newer one for the same target replaced.
+  - id: applying
+  - id: applied
+    groups: [answered]
+  - id: partial
+    comment: is a publication that saved some of its files and not the others.
+    groups: [answered]
+  - id: unconfirmed
+    comment: is a publication that may have saved more files than are known.
+    groups: [answered]
+  - id: failed
+    comment: is a proposal that changed no file.
+    groups: [answered]
+  - id: awaiting_approval
+    comment: is an SQL command that saved nothing and waits for a decision.
+  - id: authorized
+    comment: is an SQL command that may run once more, exactly as it was.
+  - id: declined

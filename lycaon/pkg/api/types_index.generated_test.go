@@ -249,6 +249,7 @@ var generatedDTOs = map[string]any{
 	"DatabaseArchiveRequest":                api.DatabaseArchiveRequest{},
 	"DatabaseArchiveResult":                 api.DatabaseArchiveResult{},
 	"DatabaseCoverage":                      api.DatabaseCoverage{},
+	"DatabaseFileOutcome":                   api.DatabaseFileOutcome{},
 	"DatabaseGap":                           api.DatabaseGap{},
 	"DatabaseImpact":                        api.DatabaseImpact{},
 	"DatabasePlan":                          api.DatabasePlan{},

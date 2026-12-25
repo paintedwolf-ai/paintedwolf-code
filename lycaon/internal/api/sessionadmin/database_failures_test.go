@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -22,7 +23,7 @@ import (
 // is left to the route, and only a cause that leaves the commit open says so.
 func TestDatabaseFailureHasOneAnswerForEachCause(t *testing.T) {
 	kind := func(kind shell.ErrorKind) error { return shell.Classify(kind, errors.New("cause")) }
-	source := func(reason workspace.SourceReason) error { return &workspace.SourceError{Reason: reason} }
+	source := func(reason relation.ReviewReason) error { return &workspace.SourceError{Reason: reason} }
 	for name, tc := range map[string]struct {
 		cause error
 		code  wire.ApiErrorCode
@@ -43,11 +44,11 @@ func TestDatabaseFailureHasOneAnswerForEachCause(t *testing.T) {
 		"failure after a commit":  {cause: workspace.Unconfirmed(errors.New("cause")), code: wire.ApiErrorCodeDatabaseCommitUnconfirmed, open: true},
 		"repeated commit":         {cause: kind(shell.AlreadyPublished), code: wire.ApiErrorCodeDatabaseCommitUnconfirmed, open: true},
 		"unknown failure":         {cause: errors.New("cause"), code: wire.ApiErrorCodeInternalError, open: true},
-		"file outside the scope":  {cause: source(workspace.SourceOutOfScope), code: wire.ApiErrorCodeDatabaseSourceRefused},
-		"read-only file":          {cause: source(workspace.SourceReadOnly), code: wire.ApiErrorCodeDatabaseSourceRefused},
-		"oversized file":          {cause: source(workspace.SourceTooLarge), code: wire.ApiErrorCodeDatabaseSourceRefused},
-		"file no longer offered":  {cause: source(workspace.SourceUnavailable), code: wire.ApiErrorCodeDatabaseSourceRefused},
-		"source not fully parsed": {cause: source(workspace.SourceIncomplete), code: wire.ApiErrorCodeDatabaseSourceRefused},
+		"file outside the scope":  {cause: source(relation.ReasonDestinationScope), code: wire.ApiErrorCodeDatabaseSourceRefused},
+		"read-only file":          {cause: source(relation.ReasonDestinationReadOnly), code: wire.ApiErrorCodeDatabaseSourceRefused},
+		"oversized file":          {cause: source(relation.ReasonDestinationTooLarge), code: wire.ApiErrorCodeDatabaseSourceRefused},
+		"file no longer offered":  {cause: source(relation.ReasonDestinationUnavailable), code: wire.ApiErrorCodeDatabaseSourceRefused},
+		"source not fully parsed": {cause: source(relation.ReasonIncompleteSource), code: wire.ApiErrorCodeDatabaseSourceRefused},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := Lifecycle{responses: &httpio.Responder{Logger: slog.New(slog.DiscardHandler)}}
@@ -71,25 +72,20 @@ func TestDatabaseFailureHasOneAnswerForEachCause(t *testing.T) {
 	}
 }
 
-// A person reads the notice, not the handler's own words. Each reason to leave
-// the source alone has a notice of its own, because each needs another step.
-func TestSourceRefusalNoticeSaysWhy(t *testing.T) {
+// The app words a refused source from its reason, so every reason that keeps a
+// proposal open travels with the answer.
+func TestSourceRefusalCarriesItsReason(t *testing.T) {
 	cfg, err := usernotice.LoadNoticeDir(filepath.Join("..", "..", "..", "config", "packs", "painted-wolf", "platform", "host", "user-notices"))
 	testutil.FailErr(t, "load notices", err)
 	s := Lifecycle{responses: &httpio.Responder{Logger: slog.New(slog.DiscardHandler), Notices: usernotice.NewCatalog(cfg)}}
-	said := map[string]workspace.SourceReason{}
-	for _, reason := range []workspace.SourceReason{"", workspace.SourceOutOfScope, workspace.SourceReadOnly, workspace.SourceTooLarge, workspace.SourceUnavailable, workspace.SourceIncomplete} {
+	for _, reason := range relation.ReviewReasonUndecidedValues() {
 		rec := httptest.NewRecorder()
 		s.databaseFailure(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil), &workspace.SourceError{Reason: reason})
 		var failure wire.ErrorResponse
 		testutil.FailErr(t, "decode answer", json.Unmarshal(rec.Body.Bytes(), &failure))
-		if failure.Message == "" || failure.Details["reason"] != string(reason) {
+		if failure.Code != wire.ApiErrorCodeDatabaseSourceRefused || failure.Message == "" || failure.Details["reason"] != string(reason) {
 			t.Errorf("reason %q: %s", reason, rec.Body.String())
 		}
-		if other, repeated := said[failure.Message]; repeated {
-			t.Errorf("reasons %q and %q read the same", reason, other)
-		}
-		said[failure.Message] = reason
 	}
 }
 

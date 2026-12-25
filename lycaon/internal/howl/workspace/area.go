@@ -23,6 +23,9 @@ type Scope struct{ Project, Session, Actor, Principal string }
 type Root struct {
 	ID, Label, Variable, Authority string
 	Visible, ReadOnly, Frozen      bool
+	// Unread says why a visible folder could not be checked. Its database is
+	// named and stays closed.
+	Unread string
 }
 
 // NameChange retires a spelling at a committed registry generation.
@@ -218,13 +221,18 @@ func (f *Frame) authorize(ctx context.Context, inv Inventory, keys []string) err
 		if !ok || !r.Visible {
 			return ErrStale
 		}
+		if r.Unread != "" {
+			return fmt.Errorf("%w: %s", ErrFolderUnread, r.Unread)
+		}
 		if inv.Generation < f.epoch || inv.Namespace != "" && inv.Namespace != f.namespace || inv.occupied(f.namespace) {
 			return ErrStale
 		}
 		if r.Frozen || e.root.Frozen {
 			return ErrMoving
 		}
-		if r != e.root {
+		captured := e.root
+		captured.Unread = ""
+		if r != captured {
 			return ErrStale
 		}
 	}

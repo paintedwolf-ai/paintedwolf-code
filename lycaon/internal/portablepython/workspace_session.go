@@ -158,15 +158,10 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 	if err != nil {
 		isError = true
 		s.usage.Refused++
-		reason := s.access.Refusal(err)
-		var code string
-		if s.access.RefusalCode != nil {
-			code = s.access.RefusalCode(err)
-		}
+		code, reason := s.access.Refusal(err)
 		if errors.Is(err, shell.ErrPartial) {
 			s.usage.Partial++
-			reason = "partial"
-			code = ""
+			code, reason = "", "partial"
 		}
 		reply = workspaceReply{Error: reason, Code: code}
 		guard = nil

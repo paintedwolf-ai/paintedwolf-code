@@ -1,6 +1,10 @@
 package workspace
 
-import "context"
+import (
+	"context"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+)
 
 // ObservePublication asks the original source owner about a durable operation.
 // Unresolved evidence is distinct from an observed non-publication.
@@ -28,20 +32,19 @@ func (r *Reviews) Reconcile(ctx context.Context, id, digest string, observe Obse
 		return Review{}, err
 	}
 	from := item.State
-	switch from {
-	case "applied", "failed":
+	if from == ReviewApplied || from == ReviewPartial || from == ReviewFailed {
 		return item, nil
-	case "applying", "partial":
-	default:
+	}
+	if !from.Offers(ActionReconcile) {
 		return Review{}, ErrStale
 	}
 	// A publisher must persist all operation references before its first effect.
-	item.State, item.Reason = "failed", "no_publication"
+	item.State, item.Reason = ReviewFailed, relation.ReasonNoPublication
 	if len(item.JournalIDs) > 0 {
 		if len(item.JournalIDs) != len(item.Bases) {
 			return Review{}, corrupt("invalid publication references")
 		}
-		commits, unresolved := 0, false
+		var results []FileResult
 		seen := map[string]bool{}
 		for _, journal := range item.JournalIDs {
 			if journal == "" || seen[journal] {
@@ -49,21 +52,18 @@ func (r *Reviews) Reconcile(ctx context.Context, id, digest string, observe Obse
 			}
 			seen[journal] = true
 			yes, settled := observe(ctx, journal)
-			if !settled {
-				unresolved = true
-			} else if yes {
-				commits++
+			switch {
+			case !settled:
+				results = append(results, FileUnknown)
+			case yes:
+				results = append(results, FileSaved)
+			default:
+				results = append(results, FileNotSaved)
 			}
 		}
-		switch {
-		case commits == len(item.Bases):
-			item.State, item.Reason = "applied", ""
-		case unresolved || commits > 0:
-			item.State, item.Reason = "partial", "inspect_source_ledger"
+		if !item.publish(results) {
+			item.State, item.Reason = ReviewFailed, relation.ReasonNoPublication
 		}
 	}
-	if err := r.save(ctx, item, from); err != nil {
-		return Review{}, err
-	}
-	return item, nil
+	return r.save(ctx, item, from)
 }

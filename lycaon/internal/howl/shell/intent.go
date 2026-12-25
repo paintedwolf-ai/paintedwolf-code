@@ -23,21 +23,21 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 	intent := relation.Intent{Origin: s.store.in.Origin, RootID: s.store.leases["main"].RootID, OperationID: s.store.in.OperationID, Ordinal: len(s.result.Commits) + 1, Statement: s.statements}
 	for _, src := range deps {
 		if src.Root != intent.RootID || src.Reason != "" {
-			return errors.New("request requires a complete single-root selection")
+			return fail(IncompleteSelection, "request requires a complete single-root selection")
 		}
 		if src.Relation == "snapshot" {
 			if intent.SnapshotID != "" && intent.SnapshotID != src.Snapshot {
-				return errors.New("mixed request generations")
+				return fail(IncompleteSelection, "mixed request generations")
 			}
 			intent.SnapshotID = src.Snapshot
 		}
 	}
 	if intent.SnapshotID == "" {
-		return errors.New("missing authorized snapshot")
+		return fail(IncompleteSelection, "missing authorized snapshot")
 	}
 	for _, src := range deps {
 		if src.Snapshot != "" && src.Snapshot != intent.SnapshotID {
-			return errors.New("historical request dependency")
+			return fail(IncompleteSelection, "historical request dependency")
 		}
 	}
 	// #nosec G202 -- quote escapes table names and any values use placeholders.
@@ -70,18 +70,18 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 			text[columns[i].Name] = x
 		}
 		if text["snapshot_id"] != intent.SnapshotID {
-			return errors.New("stale request snapshot")
+			return fail(IncompleteSelection, "stale request snapshot")
 		}
 		switch table {
 		case "rename_requests":
 			if intent.Rename != nil {
-				return errors.New("ambiguous rename")
+				return fail(IncompleteSelection, "ambiguous rename")
 			}
 			intent.Rename = &relation.Rename{DefinitionID: text["definition_id"], NewName: text["new_name"]}
 		case "retarget_requests":
 			site := text["site_id"]
 			if sites[site] || len(sites) >= 256 {
-				return errors.New("duplicate or excessive retarget selection")
+				return fail(IncompleteSelection, "duplicate or excessive retarget selection")
 			}
 			sites[site] = true
 			intent.Retarget = append(intent.Retarget, relation.Retarget{SiteID: site, ExpectedCalleeID: text["expected_callee_id"], ReplacementID: text["replacement_id"]})

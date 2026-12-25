@@ -58,6 +58,8 @@ type namespaceFixture struct {
 	writableCtx        context.Context
 	readOnlyCtx        context.Context
 	latest             tools.ToolContext
+	// peer is the parent of the second folder.
+	peer string
 	// recordsFault is why the chat's records cannot be bound, if they cannot.
 	recordsFault error
 }
@@ -86,7 +88,9 @@ func newNamespaceFixture(t *testing.T) *namespaceFixture {
 	n := &namespaceFixture{}
 	home2 := t.TempDir()
 	testdbseed.InsertProjectRootWithID(t, f.Database, testdbseed.DefaultProjectID, "django", f.Dir)
-	peer := t.TempDir()
+	n.peer = filepath.Join(t.TempDir(), "outer")
+	peer := filepath.Join(n.peer, "peer")
+	testutil.FailErr(t, "second folder", os.MkdirAll(peer, 0o700))
 	testdbseed.InsertProjectRootWithID(t, f.Database, testdbseed.DefaultProjectID, "peer", peer)
 	_, err := f.Database.ExecContext(ctx, "UPDATE project_roots SET variable=label WHERE project_id=? AND kind!='outside'", testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "assign project variables", err)
@@ -376,8 +380,8 @@ func TestDatabaseNamespaceInPortablePython(t *testing.T) {
 		}
 		unknown, err := run("import sqlite3\ntry:\n    sqlite3.connect(\"$db/djnago.db\")\nexcept sqlite3.DatabaseError as e:\n    print(e)\n")
 		testutil.FailErr(t, "unknown", err)
-		if unknown.Workspace.Refused != 1 || strings.TrimSpace(unknown.Stdout) != databaseGuestRefusal(shell.ErrUnknownName) {
-			t.Fatalf("%s: guest refusal %q refused=%d want %q", mode, unknown.Stdout, unknown.Workspace.Refused, databaseGuestRefusal(shell.ErrUnknownName))
+		if _, text := databaseGuestRefusal(shell.ErrUnknownName); unknown.Workspace.Refused != 1 || strings.TrimSpace(unknown.Stdout) != text {
+			t.Fatalf("%s: guest refusal %q refused=%d want %q", mode, unknown.Stdout, unknown.Workspace.Refused, text)
 		}
 		for _, attempt := range []string{
 			"open(os.environ[\"db\"] + \"/django.db\", \"rb\").read(16)",

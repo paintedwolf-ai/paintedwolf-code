@@ -1,0 +1,26 @@
+# DatabaseReviewAction: what a person can answer a proposal with.
+name: DatabaseReviewAction
+go_package: lycaon/internal/howl/workspace
+openapi: true
+go_type: ReviewAction
+go_const_prefix: Action
+description: What a person can do with a proposal.
+groups:
+  ready: A person can do it with a proposal whose changes were checked.
+  unsettled: A person can do it when a publication did not finish.
+  awaiting_approval: A person can do it with a write that waits for approval.
+values:
+  - id: inspect
+    comment: reads the exact source changes and changes nothing.
+    groups: [ready]
+  - id: apply
+    groups: [ready]
+  - id: cancel
+    groups: [ready]
+  - id: reconcile
+    comment: asks the source journal what a publication saved.
+    groups: [unsettled]
+  - id: authorize
+    groups: [awaiting_approval]
+  - id: decline
+    groups: [awaiting_approval]

@@ -253,5 +253,7 @@ func TestWorkspaceExchangeBounds(t *testing.T) {
 	}
 }
 
-// testRefusal stands in for the host's database stop token.
-func testRefusal(err error) string { return "TEST_REFUSED: " + string(shell.Kind(err)) }
+// testRefusal stands in for the host's database stop.
+func testRefusal(err error) (code, text string) {
+	return "TEST_REFUSED", "TEST_REFUSED: " + string(shell.Kind(err))
+}

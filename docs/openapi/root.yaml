@@ -1383,6 +1383,18 @@ components:
       $ref: components/schemas/session/databases.yaml#/components/schemas/DatabaseImpact
     DatabasePlan:
       $ref: components/schemas/session/databases.yaml#/components/schemas/DatabasePlan
+    DatabaseReviewAction:
+      $ref: components/schemas/database-review-action.generated.yaml#/components/schemas/DatabaseReviewAction
+    DatabaseFileResult:
+      $ref: components/schemas/database-file-result.generated.yaml#/components/schemas/DatabaseFileResult
+    DatabaseReviewOperation:
+      $ref: components/schemas/database-review-operation.generated.yaml#/components/schemas/DatabaseReviewOperation
+    DatabaseReviewReason:
+      $ref: components/schemas/database-review-reason.generated.yaml#/components/schemas/DatabaseReviewReason
+    DatabaseReviewState:
+      $ref: components/schemas/database-review-state.generated.yaml#/components/schemas/DatabaseReviewState
+    DatabaseWriteEffect:
+      $ref: components/schemas/database-write-effect.generated.yaml#/components/schemas/DatabaseWriteEffect
     DatabaseReviewRequest:
       $ref: components/schemas/session/databases.yaml#/components/schemas/DatabaseReviewRequest
     DatabaseReviewResult:

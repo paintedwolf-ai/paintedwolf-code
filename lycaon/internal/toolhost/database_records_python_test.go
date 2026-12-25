@@ -209,8 +209,8 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 			if cmdStop.Code != c.code || pyStop.Code != c.code {
 				t.Fatalf("codes differ: cmd=%q py=%q want=%q", cmdStop.Code, pyStop.Code, c.code)
 			}
-			if token := databaseGuestRefusal(c.err); token != c.code.String() {
-				t.Fatalf("guest exception token = %q, want %q", token, c.code)
+			if code, text := databaseGuestRefusal(c.err); code != c.code.String() || text != code {
+				t.Fatalf("guest exception = %q %q, want %q", code, text, c.code)
 			}
 			if !maps.EqualFunc(cmdStop.Data, pyStop.Data, equalFactValue) {
 				t.Fatalf("facts differ:\ncmd=%+v\npy=%+v", cmdStop.Data, pyStop.Data)

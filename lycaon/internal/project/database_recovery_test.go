@@ -55,7 +55,7 @@ func promoteDuringWrite(t *testing.T, reg *SQLRegistry, p *Project, engine *Prom
 		t.Helper()
 		dir := workspace.NewDirectory(private, nil)
 		view := r.DatabaseRegistry(scope, func(context.Context, *Project) (DatabaseRootView, error) {
-			return func(Root) (string, bool, bool) { return "actor", true, false }, nil
+			return func(Root) (string, bool, bool, error) { return "actor", true, false, nil }, nil
 		})
 		frame, err := dir.Capture(ctx, view, scope)
 		testutil.FailErr(t, "capture", err)

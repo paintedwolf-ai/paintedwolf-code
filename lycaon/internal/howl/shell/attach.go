@@ -49,7 +49,7 @@ func (s *session) admitAttach(tokens []string) (attachRequest, error) {
 			return attachRequest{}, fail(Syntax, "unexpected detach parameters")
 		}
 		if len(tokens) != 1 || s.store.leases[alias] == nil {
-			return attachRequest{}, fail(Missing, "unknown peer")
+			return attachRequest{}, fail(UnknownObject, "unknown peer")
 		}
 		return attachRequest{add: false, alias: alias}, nil
 	}

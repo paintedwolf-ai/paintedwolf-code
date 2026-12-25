@@ -307,7 +307,7 @@ func wireRecordsRecovery(t *testing.T, f *programtest.Fixture) *[]oar.ResolvedSt
 // that reason, changed nothing and offered no call to repeat it.
 func requireRecordsReadOnly(t *testing.T, what string, out command.ProgramOutcome, observed []oar.ResolvedSteps) {
 	t.Helper()
-	if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.Refusal == nil || out.Refusal.Code != policycode.CommandRecordsReadOnly.String() || out.Refusal.Details["database_kind"] != string(shell.RecordsReadOnly) || out.Refusal.Details["records_write_target"] != "forbidden" {
+	if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.Refusal == nil || out.Refusal.Code != policycode.CommandRecordsReadOnly.String() || out.Refusal.Details["records_write_target"] != "forbidden" {
 		t.Fatalf("%s: outcome=%+v refusal=%+v", what, out, out.Refusal)
 	}
 	for _, steps := range observed {
@@ -363,7 +363,7 @@ func verifyWritableRootAndNarrowedRecords(t *testing.T, ctx context.Context, py 
 	testutil.FailErr(t, "call missing table", err)
 	var missOut command.ProgramOutcome
 	testutil.FailErr(t, "decode missing table", json.Unmarshal([]byte(rawMiss), &missOut))
-	if missOut.Status == 0 || missOut.CompletedEffects != 0 || missOut.Refusal == nil || missOut.Refusal.Code != policycode.CommandDatabaseStopped.String() || missOut.Refusal.Details["database_kind"] != string(shell.UnknownObject) || len(*observed) != 1 || len((*observed)[0].Calls) != 1 {
+	if missOut.Status == 0 || missOut.CompletedEffects != 0 || missOut.Refusal == nil || missOut.Refusal.Code != policycode.CommandDatabaseStopped.String() || missOut.Refusal.Details["database_reason"] != string(shell.UnknownObject) || len(*observed) != 1 || len((*observed)[0].Calls) != 1 {
 		t.Fatalf("root live recovery: outcome=%+v refusal=%+v observed=%+v", missOut, missOut.Refusal, *observed)
 	}
 	recoveryCmd, _ := (*observed)[0].Calls[0].Args["command"].(string)

@@ -228,9 +228,9 @@ func TestProposalEndsOnlyWhenItsFileWasReadAndDiffers(t *testing.T) {
 		"text base differs":          {conflict(map[string]any{"text_base_changed": true}), workspace.ErrSourceChanged, workspace.ErrSourceChanged},
 		"text base was not read":     {conflict(nil), workspace.ErrUnreadable, workspace.ErrUnreadable},
 		"document moved":             {tools.ErrEditorDocumentMoved, workspace.ErrSourceChanged, workspace.ErrSourceChanged},
-		"file is read-only":          {rejectReadOnlyDestination(projectpaths.Resolved{Abs: locked}), workspace.SourceReadOnly, workspace.SourceReadOnly},
-		"file is too large":          {oversized, workspace.SourceTooLarge, workspace.SourceTooLarge},
-		"chat may not write there":   {refused, nil, workspace.SourceOutOfScope},
+		"file is read-only":          {rejectReadOnlyDestination(projectpaths.Resolved{Abs: locked}), relation.ReasonDestinationReadOnly, relation.ReasonDestinationReadOnly},
+		"file is too large":          {oversized, relation.ReasonDestinationTooLarge, relation.ReasonDestinationTooLarge},
+		"chat may not write there":   {refused, nil, relation.ReasonDestinationScope},
 		"disk failure":               {io.ErrUnexpectedEOF, workspace.ErrUnreadable, workspace.ErrUnreadable},
 		"answer with a meaning":      {workspace.ErrBusy, workspace.ErrBusy, workspace.ErrBusy},
 	} {
@@ -238,7 +238,7 @@ func TestProposalEndsOnlyWhenItsFileWasReadAndDiffers(t *testing.T) {
 			t.Helper()
 			var source *workspace.SourceError
 			switch want := want.(type) {
-			case workspace.SourceReason:
+			case relation.ReviewReason:
 				if !errors.As(got, &source) || source.Reason != want {
 					t.Errorf("%s, %s: %v, want %s", name, step, got, want)
 				}
@@ -266,14 +266,14 @@ func TestPathDecisionIsNotAFailedRead(t *testing.T) {
 		&projectpaths.PathError{Code: policycode.CommandOperandInvalid, Operand: "a.go", Cause: errors.New("outside")},
 	} {
 		var source *workspace.SourceError
-		if err := refusedOr(decision, workspace.SourceUnavailable); !errors.As(err, &source) || source.Reason != workspace.SourceUnavailable {
+		if err := refusedOr(decision, relation.ReasonDestinationUnavailable); !errors.As(err, &source) || source.Reason != relation.ReasonDestinationUnavailable {
 			t.Errorf("decision %v = %v", decision, err)
 		}
 	}
-	if err := refusedOr(io.ErrUnexpectedEOF, workspace.SourceUnavailable); shell.Kind(err) != shell.Unreadable {
+	if err := refusedOr(io.ErrUnexpectedEOF, relation.ReasonDestinationUnavailable); shell.Kind(err) != shell.Unreadable {
 		t.Errorf("failed read = %v", err)
 	}
-	if err := refusedOr(context.Canceled, workspace.SourceUnavailable); !errors.Is(err, context.Canceled) {
+	if err := refusedOr(context.Canceled, relation.ReasonDestinationUnavailable); !errors.Is(err, context.Canceled) {
 		t.Errorf("cancellation = %v", err)
 	}
 }
@@ -284,7 +284,7 @@ func TestProposalReadsOnlyFilesOfItsFolder(t *testing.T) {
 	for _, path := range []string{"", ".", "../a.go", "/a.go", `dir\a.go`, "a.go"} {
 		_, err := ExecutionRevisions{}.DatabaseBases(t.Context(), tools.ToolContext{}, workspace.Entry{}, relation.Preview{Hunks: []relation.Hunk{{Path: path}}})
 		var source *workspace.SourceError
-		if !errors.As(err, &source) || source.Reason != workspace.SourceUnavailable {
+		if !errors.As(err, &source) || source.Reason != relation.ReasonDestinationUnavailable {
 			t.Errorf("%q: %v", path, err)
 		}
 	}

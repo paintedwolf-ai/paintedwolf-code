@@ -13,13 +13,7 @@ import (
 // database, a changed assignment or a change this caller may not make. The
 // route names the field or proposal it concerns.
 func refusedDatabase(err error) bool {
-	switch shell.Kind(err) {
-	case shell.UnknownObject, shell.UnknownName, shell.Stale, shell.Missing, shell.Admission, shell.ReviewDenied,
-		shell.ReadOnly, shell.AttachRefused, shell.Unsupported, shell.Syntax:
-		return !errors.Is(err, workspace.ErrConflict)
-	default:
-		return false
-	}
+	return shell.Kind(err).IsRequest() && !errors.Is(err, workspace.ErrConflict)
 }
 
 // databaseFailure answers every cause that means the same on each database
@@ -105,17 +99,17 @@ func withoutDatabase(err error) bool {
 
 // gapReason names a failed read of a database the caller may see.
 func gapReason(cause error) wire.DatabaseGapReason {
-	if errors.Is(cause, workspace.ErrMoving) {
+	kind := shell.Kind(cause)
+	switch {
+	case errors.Is(cause, workspace.ErrMoving):
 		return wire.DatabaseGapBusy
-	}
-	switch shell.Kind(cause) {
-	case shell.Busy:
+	case kind == shell.Busy:
 		return wire.DatabaseGapWriting
-	case shell.Stale:
+	case kind == shell.Stale:
 		return wire.DatabaseGapChanged
-	case shell.Recovery:
+	case kind == shell.Recovery:
 		return wire.DatabaseGapRecovery
-	case shell.BudgetExceeded:
+	case kind == shell.BudgetExceeded:
 		return wire.DatabaseGapLimit
 	default:
 		return wire.DatabaseGapUnavailable

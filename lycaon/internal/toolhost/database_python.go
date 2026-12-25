@@ -4,7 +4,6 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -46,7 +45,7 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 		return nil
 	}
 	return func(ctx context.Context, execution string) portablepython.Databases {
-		grant := portablepython.Databases{Refusal: databaseGuestRefusal, RefusalCode: databaseGuestRefusalCode}
+		grant := portablepython.Databases{Refusal: databaseGuestRefusal}
 		if f == nil {
 			grant.Fault = tc.Host.DatabaseFault
 			return grant
@@ -71,7 +70,9 @@ func grantDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolConte
 		grant.Order = append(grant.Order, entry.Name)
 	}
 	for _, entry := range f.Entries() {
-		if slices.ContainsFunc(roots, func(root pythondocuments.HostRootConfig) bool { return root.ID == entry.RootID() }) {
+		// The caller's reach into a folder that cannot be checked is not known.
+		// Its database says so when it is opened.
+		if entry.Unread() || slices.ContainsFunc(roots, func(root pythondocuments.HostRootConfig) bool { return root.ID == entry.RootID() }) {
 			admit(entry)
 		}
 	}
@@ -105,29 +106,15 @@ func databaseMemory() (projectpaths.DatabaseBudget, error) {
 	return projectpaths.DatabaseBudget{Memory: memory}, err
 }
 
-func databaseGuestRefusalCode(err error) string {
-	return databaseGuestStop(err).Code.String()
-}
-
-func databaseGuestStop(err error) *toolrejection.ToolReject {
-	return projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{})
-}
-
-// databaseGuestRefusal is the token a guest exception carries: the database
-// stop's code and its classification facts, never a bare kind word.
-func databaseGuestRefusal(err error) string {
-	stop := databaseGuestStop(err)
-	var flags []string
-	for key, value := range stop.Data {
-		if value == true {
-			flags = append(flags, key)
-		}
+// databaseGuestRefusal is what a guest exception carries: the database stop's
+// code, and as text that code with the reason where its policy explains one.
+func databaseGuestRefusal(err error) (code, text string) {
+	stop := projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{})
+	code = stop.Code.String()
+	if reason, ok := stop.Data["database_reason"].(string); ok {
+		return code, code + ": " + reason
 	}
-	if len(flags) == 0 {
-		return stop.Code.String()
-	}
-	slices.Sort(flags)
-	return stop.Code.String() + ": " + strings.Join(flags, " ")
+	return code, code
 }
 
 // pythonRecordsStop builds the same DatabaseStop and live DatabaseRecovery

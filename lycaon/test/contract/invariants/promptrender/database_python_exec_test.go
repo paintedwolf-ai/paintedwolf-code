@@ -158,7 +158,7 @@ func runDatabaseProgram(t *testing.T, svc *portablepython.Service, p PythonProgr
 				Broker:    broker,
 				Budget:    budget,
 				Validate:  validate,
-				Refusal:   func(err error) string { return string(shell.Kind(err)) },
+				Refusal:   func(err error) (string, string) { return string(shell.Kind(err)), string(shell.Kind(err)) },
 			}
 		}},
 	})

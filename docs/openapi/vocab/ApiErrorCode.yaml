@@ -1697,7 +1697,7 @@ values:
     groups: [database_failure]
     status: 409
     comment: >-
-      A source file in the proposal cannot be changed or checked as it is. The proposal stays open.
+      A source file in the proposal cannot be changed or checked as it is; details.reason is the DatabaseReviewReason. The proposal stays open.
   - id: database_unreadable
     groups: [database_failure]
     status: 503

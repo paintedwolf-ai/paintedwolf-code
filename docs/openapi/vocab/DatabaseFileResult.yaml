@@ -1,0 +1,14 @@
+# DatabaseFileResult: what a publication did to one file. Stored in review
+# payloads and carried by DatabaseFileOutcome.result.
+name: DatabaseFileResult
+go_package: lycaon/internal/howl/workspace
+openapi: true
+go_type: FileResult
+go_const_prefix: File
+description: What an approved proposal did to one of its files.
+values:
+  - id: saved
+  - id: not_saved
+    comment: is a file that was not changed.
+  - id: unknown
+    comment: is a file that may have been changed.

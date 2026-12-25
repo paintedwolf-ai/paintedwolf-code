@@ -38,15 +38,15 @@ func destinationFailure(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, errReadOnlyDestination):
-		return &workspace.SourceError{Reason: workspace.SourceReadOnly}
+	case projectpaths.RefusedFor(err, projectpaths.OperandReadOnlyFile):
+		return &workspace.SourceError{Reason: relation.ReasonDestinationReadOnly}
 	case errors.Is(err, fs.ErrNotExist), conflictsWithPin(err) && (rejected == nil || rejected.Data["text_base_changed"] == true):
 		return workspace.ErrSourceChanged
 	case rejected == nil || rejected.Code == policycode.TextWriteConflict:
 		// A conflict without a changed base means that the base was not read.
 		return workspace.Unreadable(err)
 	case rejected.Code == policycode.EditFileTooLarge:
-		return &workspace.SourceError{Reason: workspace.SourceTooLarge}
+		return &workspace.SourceError{Reason: relation.ReasonDestinationTooLarge}
 	}
 	return workspace.ErrSourceChanged
 }
@@ -58,19 +58,20 @@ func publicationFailure(err error) error {
 		return err
 	}
 	var conflict *ExecutionRevisionConflict
-	rejected := toolrejection.AsToolReject(err)
-	if rejected == nil || errors.Is(err, errReadOnlyDestination) || errors.As(err, &conflict) || rejected.Code == policycode.TextWriteConflict || rejected.Code == policycode.EditFileTooLarge {
+	rejected := toolrejection.AsToolReject(projectpaths.PathOperationError("", err))
+	if rejected == nil || projectpaths.RefusedFor(err, projectpaths.OperandReadOnlyFile) || errors.As(err, &conflict) || rejected.Code == policycode.TextWriteConflict || rejected.Code == policycode.EditFileTooLarge {
 		return destinationFailure(err)
 	}
-	return &workspace.SourceError{Reason: workspace.SourceOutOfScope}
+	return &workspace.SourceError{Reason: relation.ReasonDestinationScope}
 }
 
 // refusedOr keeps a decision about a path and reports any other failure as a
 // failed read.
-func refusedOr(err error, reason workspace.SourceReason) error {
+func refusedOr(err error, reason relation.ReviewReason) error {
 	var rejected *toolrejection.ToolReject
 	var path *projectpaths.PathError
-	if errors.As(err, &rejected) || errors.As(err, &path) || errors.Is(err, projectroot.ErrPathEscape) {
+	decided := projectpaths.PathOperationError("", err)
+	if errors.As(decided, &rejected) || errors.As(decided, &path) || errors.Is(err, projectroot.ErrPathEscape) {
 		return &workspace.SourceError{Reason: reason}
 	}
 	return workspace.Unreadable(err)
@@ -112,27 +113,27 @@ func (e ExecutionRevisions) databaseBase(ctx context.Context, tc tools.ToolConte
 		}
 	}
 	if abs == "" {
-		return projectpaths.Resolved{}, sourceview.Text{}, toolcontract.ExecutionRevision{}, &workspace.SourceError{Reason: workspace.SourceUnavailable}
+		return projectpaths.Resolved{}, sourceview.Text{}, toolcontract.ExecutionRevision{}, &workspace.SourceError{Reason: relation.ReasonDestinationUnavailable}
 	}
 	resolved, err := projectpaths.ResolveReview(ctx, e.Boundary, tc, abs)
 	if canceled := ctx.Err(); canceled != nil {
 		return projectpaths.Resolved{}, sourceview.Text{}, toolcontract.ExecutionRevision{}, canceled
 	}
 	if err != nil {
-		return projectpaths.Resolved{}, sourceview.Text{}, toolcontract.ExecutionRevision{}, refusedOr(err, workspace.SourceUnavailable)
+		return projectpaths.Resolved{}, sourceview.Text{}, toolcontract.ExecutionRevision{}, refusedOr(err, relation.ReasonDestinationUnavailable)
 	}
 	if resolved.Root.ID != entry.RootID() || e.Boundary == nil {
-		return projectpaths.Resolved{}, sourceview.Text{}, toolcontract.ExecutionRevision{}, &workspace.SourceError{Reason: workspace.SourceUnavailable}
+		return projectpaths.Resolved{}, sourceview.Text{}, toolcontract.ExecutionRevision{}, &workspace.SourceError{Reason: relation.ReasonDestinationUnavailable}
 	}
 	if err := assertResolvedProfileWriteScope(ctx, e.Boundary, tc, resolved, h.Path, "command"); err != nil {
-		return projectpaths.Resolved{}, sourceview.Text{}, toolcontract.ExecutionRevision{}, refusedOr(err, workspace.SourceOutOfScope)
+		return projectpaths.Resolved{}, sourceview.Text{}, toolcontract.ExecutionRevision{}, refusedOr(err, relation.ReasonDestinationScope)
 	}
 	st, pin, err := captureDestinationRevision(ctx, tc, resolved)
 	if err != nil {
 		return projectpaths.Resolved{}, sourceview.Text{}, toolcontract.ExecutionRevision{}, destinationFailure(err)
 	}
 	if pin.Representation == toolcontract.OriginalEncodedBytes && pin.ContentBytes > readcaps.MaxMutationBytes {
-		return projectpaths.Resolved{}, sourceview.Text{}, toolcontract.ExecutionRevision{}, &workspace.SourceError{Reason: workspace.SourceTooLarge}
+		return projectpaths.Resolved{}, sourceview.Text{}, toolcontract.ExecutionRevision{}, &workspace.SourceError{Reason: relation.ReasonDestinationTooLarge}
 	}
 	if !capturedPin(pin, toolcontract.DestinationRevision) || pin.RootID != entry.RootID() || pin.Path != h.Path || pin.ContentSHA256 != h.Digest || h.Digest == "" {
 		return projectpaths.Resolved{}, sourceview.Text{}, toolcontract.ExecutionRevision{}, workspace.ErrSourceChanged

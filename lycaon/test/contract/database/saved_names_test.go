@@ -202,3 +202,76 @@ func TestChatRecoversDatabasesAfterAnUnreadableStart(t *testing.T) {
 		t.Errorf("readable databases projected as bound, unread = %v", got)
 	}
 }
+
+// A folder that cannot be checked is not gone. Its database stays named and
+// closed for that request, beside the others, and the next request asks again.
+func TestUncheckedFolderIsNotAMissingOne(t *testing.T) {
+	c := newSavedChat(t)
+	ctx := sandbox.WithSessionID(t.Context(), c.f.Session)
+	outer := filepath.Join(t.TempDir(), "outer")
+	folder, aside := filepath.Join(outer, "second"), outer+"-aside"
+	testutil.FailErr(t, "second folder", os.MkdirAll(folder, 0o700))
+	testdbseed.InsertProjectRootWithID(t, c.f.Database, testdbseed.DefaultProjectID, "second", folder)
+	_, err := c.f.Database.ExecContext(ctx, "UPDATE project_roots SET variable=label WHERE id='second'")
+	testutil.FailErr(t, "assign the folder's variable", err)
+	c.bind(t)
+	capture := func() (*workspace.Frame, workspace.Entry, workspace.Entry) {
+		t.Helper()
+		frame, err := c.service.DatabaseFrame(ctx, c.sess, "fixture")
+		testutil.FailErr(t, "database frame", err)
+		entries := frame.Entries()
+		if len(entries) != 2 || entries[1].RootID() != "second" {
+			t.Fatalf("databases %+v", entries)
+		}
+		return frame, entries[0], entries[1]
+	}
+	before, _, known := capture()
+
+	// A link that leads to itself keeps the folder from being read.
+	testutil.FailErr(t, "set the folder aside", os.Rename(outer, aside))
+	testutil.FailErr(t, "loop", os.Symlink(outer, outer))
+	during, first, unread := capture()
+	for name, seen := range map[string]struct {
+		frame *workspace.Frame
+		entry workspace.Entry
+	}{"captured before": {before, known}, "captured now": {during, unread}} {
+		if err := seen.frame.Authorize(ctx, seen.entry.Key); !errors.Is(err, workspace.ErrFolderUnread) {
+			t.Errorf("%s: an unchecked folder answered %v", name, err)
+		}
+		if err := seen.frame.Authorize(ctx, first.Key); err != nil {
+			t.Errorf("%s: the other folder answered %v", name, err)
+		}
+		if listed, err := seen.frame.Visible(ctx); err != nil || len(listed) != 3 {
+			t.Errorf("%s: listed %+v, %v", name, listed, err)
+		}
+	}
+	refs, err := c.service.Roots(ctx, c.sess)
+	testutil.FailErr(t, "folders", err)
+	rows, _ := prompts.WorkspaceRootRows(refs, c.sess.WorkspaceRootID)
+	for _, row := range c.service.ProjectDatabases(ctx, c.sess.ID, "fixture", rows) {
+		_, bound := row["database_candidate"]
+		if gone := row["id"] == "second"; bound == gone || (row["database_folder_unchecked"] == true) != gone {
+			t.Errorf("projected %+v", row)
+		}
+	}
+
+	testutil.FailErr(t, "remove the loop", os.Remove(outer))
+	if err := before.Authorize(ctx, known.Key); !errors.Is(err, workspace.ErrStale) {
+		t.Errorf("a missing folder answered %v", err)
+	}
+	testutil.FailErr(t, "bring the folder back", os.Rename(aside, outer))
+	if err := before.Authorize(ctx, known.Key); !errors.Is(err, workspace.ErrStale) {
+		t.Errorf("a folder that was gone answered %v", err)
+	}
+	testutil.FailErr(t, "a request that began while the folder was unread", during.Authorize(ctx, unread.Key))
+	during, _, again := capture()
+	testutil.FailErr(t, "use the folder again", during.Authorize(ctx, again.Key))
+	testutil.FailErr(t, "set the folder aside", os.Rename(outer, aside))
+	testutil.FailErr(t, "loop", os.Symlink(outer, outer))
+	if err := during.Authorize(ctx, again.Key); !errors.Is(err, workspace.ErrFolderUnread) {
+		t.Errorf("an unchecked folder answered %v", err)
+	}
+	testutil.FailErr(t, "remove the loop", os.Remove(outer))
+	testutil.FailErr(t, "bring the folder back", os.Rename(aside, outer))
+	testutil.FailErr(t, "the same request reads the folder again", during.Authorize(ctx, again.Key))
+}

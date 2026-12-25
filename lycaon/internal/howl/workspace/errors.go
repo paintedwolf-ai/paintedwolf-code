@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // Each result is decided once, where the fact is read, and callers pass it on.
@@ -17,6 +18,8 @@ var (
 	// ErrStale reports that the caller's assignment or permission changed
 	// after it was captured.
 	ErrStale = shell.Classify(shell.Stale, errors.New("database assignment or permission changed"))
+	// ErrReviewRequired reports a change that a person has been asked about.
+	ErrReviewRequired = shell.Classify(shell.ReviewRequired, errors.New("change awaits a person's review"))
 	// ErrNoReceipt answers a receipt check: the operation committed nothing.
 	ErrNoReceipt = shell.Classify(shell.Missing, errors.New("operation has no committed receipt"))
 	// ErrBusy reports a database another operation holds for now.
@@ -26,34 +29,17 @@ var (
 	// ErrUnreadable reports that the host could not read what it needed. It
 	// says nothing about the caller's authority or the saved data.
 	ErrUnreadable = shell.Classify(shell.Unreadable, errors.New("database could not be read"))
+	// ErrFolderUnread is the ErrUnreadable of one folder. Whether the caller
+	// may still use its database is not known now, and may be on the next try.
+	ErrFolderUnread = fmt.Errorf("%w: folder could not be checked", ErrUnreadable)
 	// ErrSourceChanged is the ErrStale of a source file that was read and no
 	// longer holds what a proposal was made from.
 	ErrSourceChanged = fmt.Errorf("%w: source file changed", ErrStale)
 )
 
-// SourceReason is why a proposal cannot change its source files as they are.
-type SourceReason string
-
-const (
-	SourceOutOfScope  SourceReason = "destination_scope"
-	SourceReadOnly    SourceReason = "destination_read_only"
-	SourceTooLarge    SourceReason = "destination_too_large"
-	SourceUnavailable SourceReason = "destination_unavailable"
-	SourceIncomplete  SourceReason = "incomplete_source"
-)
-
-// refuses reports a reason that says nothing about what the source holds.
-func (r SourceReason) refuses() bool {
-	switch r {
-	case SourceOutOfScope, SourceReadOnly, SourceTooLarge, SourceUnavailable, SourceIncomplete:
-		return true
-	}
-	return false
-}
-
 // SourceError reports files a proposal cannot change now. They were not shown
 // to differ from the proposal, so it stays open.
-type SourceError struct{ Reason SourceReason }
+type SourceError struct{ Reason relation.ReviewReason }
 
 func (e *SourceError) Error() string { return string(e.Reason) }
 func (e *SourceError) Unwrap() error { return errSourceRefused }

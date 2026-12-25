@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // dataPart is one -d, --data-raw, --data-binary or --data-urlencode value in
@@ -80,7 +81,7 @@ type options struct {
 }
 
 func usage(word, expected string) error {
-	return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{"command": "curl", "word": word, "reason": expected, "expected": expected, "expected_form": "curl [OPTIONS] URL"}}
+	return projectpaths.RefuseOperand("curl", "curl [OPTIONS] URL", word, expected)
 }
 
 // parseOptions reads the bound forms in argv order. Values are data: header

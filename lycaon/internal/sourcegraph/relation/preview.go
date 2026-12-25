@@ -56,21 +56,9 @@ type Planner interface {
 // intent. Each hunk has the SHA-256 of the original source file and a half-open
 // byte interval. Review must separately acquire actual editor bases.
 type Preview struct {
-	Digest, Reason string
-	Hunks          []Hunk
-}
-
-// The reasons of a preview whose source could not be read in full. Every other
-// refusal is about what the source holds.
-const (
-	IncompleteInventory = "incomplete_inventory"
-	IncompleteSource    = "incomplete_source"
-	IncompleteRecheck   = "incomplete_recheck"
-)
-
-// Incomplete reports a refusal that does not show what the source holds.
-func Incomplete(reason string) bool {
-	return reason == IncompleteInventory || reason == IncompleteSource || reason == IncompleteRecheck
+	Digest string
+	Reason ReviewReason
+	Hunks  []Hunk
 }
 
 type Hunk struct {

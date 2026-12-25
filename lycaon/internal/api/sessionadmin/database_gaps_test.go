@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -72,7 +73,7 @@ func TestDatabaseListAccountsForEveryVisibleDatabase(t *testing.T) {
 
 	check := func(f *workspace.Frame, entries []string, gaps map[string]wire.DatabaseGap) {
 		t.Helper()
-		out, err := listDatabases(ctx, f, open, budget)
+		out, err := listDatabases(ctx, f, open, budget, databaseReviewer{decides: true})
 		testutil.FailErr(t, "list", err)
 		if len(out.Entries) != len(entries) || len(out.Coverage.Gaps) != len(gaps) {
 			t.Fatalf("list = %+v, want entries %v gaps %v", out, entries, gaps)
@@ -96,6 +97,13 @@ func TestDatabaseListAccountsForEveryVisibleDatabase(t *testing.T) {
 	f := capture()
 	check(f, []string{"healthy"}, map[string]wire.DatabaseGap{"damaged": database(wire.DatabaseGapRecovery), "moving": database(wire.DatabaseGapBusy)})
 
+	// Whether the caller may still use this folder's database is not known.
+	reg.inv.Roots[moving].Frozen, reg.inv.Roots[moving].Unread = false, "input/output error"
+	for _, seen := range []*workspace.Frame{f, capture()} {
+		check(seen, []string{"healthy"}, map[string]wire.DatabaseGap{"damaged": database(wire.DatabaseGapRecovery), "moving": database(wire.DatabaseGapUnavailable)})
+	}
+	reg.inv.Roots[moving].Frozen, reg.inv.Roots[moving].Unread = true, ""
+
 	reg.inv.Roots[damaged].Visible, reg.inv.Roots[moving].Visible = false, false
 	check(f, []string{"healthy"}, nil)
 
@@ -115,11 +123,11 @@ func TestDatabaseListAccountsForEveryVisibleDatabase(t *testing.T) {
 
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if out, err := listDatabases(canceled, f, open, budget); !errors.Is(err, context.Canceled) || len(out.Entries)+len(out.Coverage.Gaps) != 0 {
+	if out, err := listDatabases(canceled, f, open, budget, databaseReviewer{decides: true}); !errors.Is(err, context.Canceled) || len(out.Entries)+len(out.Coverage.Gaps) != 0 {
 		t.Fatalf("canceled list = %+v, %v", out, err)
 	}
 	reg.err = errors.New("registry store failed")
-	if out, err := listDatabases(ctx, f, open, budget); !errors.Is(err, reg.err) || len(out.Entries)+len(out.Coverage.Gaps) != 0 {
+	if out, err := listDatabases(ctx, f, open, budget, databaseReviewer{decides: true}); !errors.Is(err, reg.err) || len(out.Entries)+len(out.Coverage.Gaps) != 0 {
 		t.Fatalf("list without a registry = %+v, %v", out, err)
 	}
 }
@@ -156,13 +164,13 @@ func TestDatabaseListKeepsAnApprovalWhosePeerCannotBeRead(t *testing.T) {
 		entries[e.RootID()], generations[e.RootID()] = e, meta.Generation
 	}
 	target, peer := entries["target"], entries["peer"]
-	write := shell.Write{RootID: target.Key, SQL: "DELETE FROM kept", Digest: "delete", Generation: generations["target"], Objects: []string{"kept"}, Effects: map[string]string{"kept": "delete"}, Peers: map[string]int64{peer.Key: generations["peer"]}, Destructive: true}
+	write := shell.Write{RootID: target.Key, SQL: "DELETE FROM kept", Digest: "delete", Generation: generations["target"], Objects: []string{"kept"}, Effects: map[string]schema.WriteEffect{"kept": schema.EffectDeleteAll}, Peers: map[string]int64{peer.Key: generations["peer"]}, Destructive: true}
 	if err := f.WriteGate(target, nil).Admit(ctx, write); err == nil {
 		t.Fatal("a destructive write passed without a person")
 	}
 	list := func() wire.SessionDatabases {
 		t.Helper()
-		out, err := listDatabases(ctx, f, open, budget)
+		out, err := listDatabases(ctx, f, open, budget, databaseReviewer{decides: true})
 		testutil.FailErr(t, "list", err)
 		return out
 	}
@@ -197,7 +205,7 @@ func TestDatabaseListRefusesASecondAccessChange(t *testing.T) {
 	testutil.FailErr(t, "capture", err)
 	reg.inv.Roots[0].Authority = "two"
 	again := func() (*workspace.Frame, error) { return nil, workspace.ErrStale }
-	if out, err := listDatabases(ctx, f, again, budget); !errors.Is(err, workspace.ErrStale) {
+	if out, err := listDatabases(ctx, f, again, budget, databaseReviewer{decides: true}); !errors.Is(err, workspace.ErrStale) {
 		t.Fatalf("list = %+v, %v", out, err)
 	}
 }

@@ -13,12 +13,14 @@ import (
 	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -403,53 +405,47 @@ func TestDatabaseOutputRecoversOnlyItsOwnConsumerStop(t *testing.T) {
 	}
 }
 
-// Each stop kind projects exactly one classification flag, and the operation
-// facts come from this invocation's result alone.
-func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
-	flags := map[shell.ErrorKind]string{
-		shell.ReadOnly: "database_readonly", shell.Syntax: "database_invalid", shell.UnknownObject: "database_invalid",
-		shell.Unsupported: "database_invalid", shell.AttachRefused: "database_attach", shell.UnknownName: "", shell.Uncertain: "database_uncertain", shell.AlreadyPublished: "database_replay",
-		shell.Stale: "database_stale", shell.Missing: "database_stale", shell.Recovery: "database_recovery",
-		shell.BudgetExceeded: "database_limit", shell.ReviewDenied: "database_denied", shell.Admission: "database_admission", shell.Execution: "database_execution", shell.Interrupted: "database_interrupted",
-		shell.Unreadable: "database_unreadable", shell.Busy: "database_busy", shell.SourceChanged: "database_source_changed",
-	}
-	classifications := map[string]bool{}
-	for _, flag := range flags {
-		if flag != "" {
-			classifications[flag] = true
-		}
-	}
+// noCommandStop lists the kinds only a copy between chats, a receipt check or a
+// restore meets.
+var noCommandStop = map[shell.ErrorKind]bool{shell.AlreadyPublished: true, shell.Missing: true}
+
+// Every stop a command can meet names its reason to a policy that explains it,
+// or raises a code of its own. The operation facts come from this invocation's
+// result alone.
+func TestDatabaseStopNamesOneExplainedReason(t *testing.T) {
+	policies, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load policies", err)
 	// A charged graph limit reached by a statement stops as a budget limit.
 	limit := &shell.StatementError{Index: 3, At: shell.Position{Line: 3, Text: "SELECT 1"}, Err: fmt.Errorf("graph view: %w", graph.ErrLimit)}
 	if kind := shell.Kind(limit); kind != shell.BudgetExceeded {
 		t.Fatalf("graph limit kind = %q", kind)
 	}
 	result := shell.Result{OutputTruncated: true, UnresolvedCalls: 14, LimitedFiles: 3, Commits: []shell.Commit{{Generation: 4}, {Generation: 7}}}
-	// A stop that leaves the saved state unverified must reach the person;
-	// every other database stop stays quiet.
-	// An unknown name has a code of its own, so it needs no classification flag.
-	unverified := map[shell.ErrorKind]bool{shell.Uncertain: true, shell.Stale: true, shell.Missing: true, shell.Recovery: true, shell.Unreadable: true}
-	for kind, want := range flags {
-		stop := projectpaths.DatabaseStop(kind, limit, result)
-		code, visibility := policycode.CommandDatabaseStopped, api.ToolResultUiVisibilityBenign
-		if unverified[kind] {
-			code, visibility = policycode.CommandDatabaseStateUnverified, api.ToolResultUiVisibilityNormal
+	for _, kind := range shell.AllErrorKindValues() {
+		if noCommandStop[kind] {
+			continue
 		}
-		if kind == shell.UnknownName {
-			code = policycode.CommandDatabaseNameUnknown
+		stopped := *limit
+		if kind == shell.RecordsCoded {
+			stopped.Err = &scan.DrilldownReject{Code: policycode.ScanNotFound}
 		}
-		if got := stop.Code.UIVisibility(); got != visibility {
-			t.Fatalf("%s: %s visibility = %s", kind, stop.Code, got)
+		stop := projectpaths.DatabaseStop(kind, &stopped, result)
+		// A stop that leaves the saved state unverified must reach the person.
+		if quiet := stop.Code.UIVisibility() == api.ToolResultUiVisibilityBenign; quiet == kind.IsStateUnverified() {
+			t.Fatalf("%s: %s quiet=%v", kind, stop.Code, quiet)
 		}
-		if stop.Code != code || !stop.NoFallback || stop.Data["database_kind"] != string(kind) ||
+		reason, _ := stop.Data["database_reason"].(string)
+		table := policies.HintCodes[stop.Code.String()].Reasons
+		if (table != nil) != (reason == string(kind)) || table == nil && reason != "" || table != nil && table.Words[reason].Cause == "" {
+			t.Fatalf("%s: %s reason %q, explained by %+v", kind, stop.Code, reason, table)
+		}
+		if asked, _ := stop.Data["database_query"].(bool); asked != (kind == shell.RecordsCoded) {
+			t.Fatalf("%s: %s says it answers a query: %v", kind, stop.Code, asked)
+		}
+		if !stop.NoFallback ||
 			stop.Data["database_commits"] != int64(2) || stop.Data["database_generation"] != int64(7) ||
 			stop.Data["database_partial"] != true || stop.Data["database_line"] != int64(3) || stop.Data["database_text"] != "`SELECT 1`" || stop.Data["database_unresolved_calls"] != int64(14) || stop.Data["database_limited_files"] != int64(3) || stop.Data["database_limited_prefix"] != true {
 			t.Fatalf("%s: facts %v", kind, stop.Data)
-		}
-		for flag := range classifications {
-			if _, set := stop.Data[flag]; set != (flag == want) {
-				t.Fatalf("%s: %s set=%v in %v", kind, flag, set, stop.Data)
-			}
 		}
 	}
 	bare := projectpaths.DatabaseStop(shell.Stale, errors.New("lease lost"), shell.Result{})

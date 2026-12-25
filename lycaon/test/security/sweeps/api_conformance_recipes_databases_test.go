@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	howlws "github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -200,7 +201,7 @@ func sessionPrepareReviewDatabase(ctx context.Context, s *conformanceSweep, _ *c
 		Generation:  meta.Generation,
 		Objects:     []string{"alpha"},
 		PriorRows:   map[string]int64{"alpha": 1},
-		Effects:     map[string]string{"alpha": "delete (unfiltered)"},
+		Effects:     map[string]schema.WriteEffect{"alpha": schema.EffectDeleteAll},
 		Destructive: true,
 	})
 	pending, err := frame.PendingWrites(scoped, entry, meta.Generation, budget)

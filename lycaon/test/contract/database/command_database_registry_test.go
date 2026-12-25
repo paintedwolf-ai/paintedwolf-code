@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -378,7 +379,7 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 		testutil.FailErr(t, "typed refusal", err)
 		var denied command.ProgramOutcome
 		testutil.FailErr(t, "decode denial", json.Unmarshal([]byte(raw), &denied))
-		if denied.Status == 0 || denied.CompletedEffects != 0 || denied.UncertainEffects != 0 || denied.Refusal == nil || denied.Refusal.Code != policycode.CommandDatabaseStopped.String() || denied.Refusal.Details["database_kind"] != string(shell.ReadOnly) {
+		if denied.Status == 0 || denied.CompletedEffects != 0 || denied.UncertainEffects != 0 || denied.Refusal == nil || denied.Refusal.Code != policycode.CommandDatabaseStopped.String() || denied.Refusal.Details["database_reason"] != string(shell.ReadOnly) {
 			t.Fatalf("read-only %s: %s", route, raw)
 		}
 	}
@@ -570,7 +571,7 @@ func (j *databaseReviewJourney) stdinConsent(t *testing.T, ctx context.Context) 
 	testutil.FailErr(t, "review generation", err)
 	pending, err := frame.PendingWrites(ctx, entry, meta.Generation, projectpaths.DatabaseBudget{Memory: memory})
 	testutil.FailErr(t, "review pending", err)
-	if len(pending) != 1 || len(pending[0].Impacts) != 1 || pending[0].Impacts[0].Table != "saved" || pending[0].Impacts[0].Effect != "drop table" || pending[0].Impacts[0].Rows != 2 {
+	if len(pending) != 1 || len(pending[0].Impacts) != 1 || pending[0].Impacts[0].Table != "saved" || pending[0].Impacts[0].Effect != schema.EffectDropTable || pending[0].Impacts[0].Rows != 2 {
 		t.Fatalf("drop challenge %+v", pending)
 	}
 	c := pending[0]
@@ -692,7 +693,7 @@ func (j *databaseReviewJourney) graphAuthorization(t *testing.T, ctx context.Con
 		testutil.FailErr(t, "graph generation", err)
 		queue, err := frame.PendingWrites(ctx, entry, m.Generation, budget)
 		testutil.FailErr(t, "graph receipt", err)
-		if len(queue) != 1 || len(queue[0].Impacts) != 1 || queue[0].Impacts[0].Table != "names" || !strings.HasPrefix(queue[0].Impacts[0].Effect, "update") {
+		if len(queue) != 1 || len(queue[0].Impacts) != 1 || queue[0].Impacts[0].Table != "names" || queue[0].Impacts[0].Effect != schema.EffectUpdateAll {
 			t.Fatalf("graph challenges %+v", queue)
 		}
 		_, err = frame.DecideWrite(ctx, entry, m.Generation, queue[0].ID, queue[0].Digest, true, budget)

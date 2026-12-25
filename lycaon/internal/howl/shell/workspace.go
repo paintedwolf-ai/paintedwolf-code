@@ -82,7 +82,7 @@ func privatePath(path string, readonly, create bool) (string, error) {
 			return "", classify(Unreadable, err)
 		}
 		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-			return "", fail(Missing, "missing read-only workspace")
+			return "", fail(Unreadable, "missing read-only workspace")
 		}
 		for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
 			_, err := os.Lstat(path + suffix)

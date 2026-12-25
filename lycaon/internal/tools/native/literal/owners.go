@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -157,7 +156,7 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, request commandprogra
 	}
 	bound, err := commandprogram.CatalogBinder{}.Bind(spec, request.Argv)
 	if err != nil {
-		return Prepared{}, argvRejection(err, spec)
+		return Prepared{}, projectpaths.RefuseArgv(err, spec)
 	}
 	review := bound.Review(o.ops[command])
 	review.PathTargets = []commandprogram.PathTarget{}
@@ -252,16 +251,4 @@ func (o *Owners) limit(id string) int64 {
 		}
 	}
 	return 0
-}
-
-// argvRejection maps a binder error to its catalog rejection.
-func argvRejection(err error, spec toolcontract.CommandSpecification) error {
-	var argvErr *commandprogram.ArgvError
-	if !errors.As(err, &argvErr) {
-		return err
-	}
-	return errors.Join(err, &toolrejection.ToolReject{Code: argvErr.Code, Data: map[string]any{
-		"command": spec.Name, "word": argvErr.Word, "expected": argvErr.Expected, "expected_form": spec.Argv,
-		"source_start_byte": argvErr.Span.StartByte, "source_end_byte": argvErr.Span.EndByte, "source_line": argvErr.Span.Line, "source_column": argvErr.Span.Column,
-	}})
 }

@@ -2043,7 +2043,7 @@ paths:
         - sessions
       operationId: reviewSessionDatabase
       x-person-action: record
-      summary: Inspect, explicitly apply or cancel one source edit proposal by digest
+      summary: Inspect, apply, cancel or reconcile one source proposal, or authorize or decline one SQL command, by digest
       parameters:
         - $ref: '#/components/parameters/SessionId'
       requestBody:
@@ -2073,6 +2073,8 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/UnprocessableContent'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
         default:
@@ -25729,7 +25731,8 @@ components:
         table:
           type: string
         effect:
-          type: string
+          x-go-type: string
+          $ref: '#/components/schemas/DatabaseWriteEffect'
         existing_rows:
           type: integer
           format: int64
@@ -25743,10 +25746,10 @@ components:
         - operation
         - state
         - files
-        - reason
         - impacts
         - generation
         - parameter_count
+        - allowed_actions
       properties:
         proposal_id:
           type: string
@@ -25755,13 +25758,27 @@ components:
         digest:
           type: string
         operation:
-          type: string
+          x-go-type: string
+          $ref: '#/components/schemas/DatabaseReviewOperation'
         state:
-          type: string
+          x-go-type: string
+          $ref: '#/components/schemas/DatabaseReviewState'
         files:
           type: integer
         reason:
-          type: string
+          x-go-type: string
+          $ref: '#/components/schemas/DatabaseReviewReason'
+        outcomes:
+          type: array
+          description: What became of each file, when some were not saved or it is not known whether they were.
+          items:
+            $ref: '#/components/schemas/DatabaseFileOutcome'
+        allowed_actions:
+          type: array
+          description: What this caller can do with the proposal now. The review route refuses anything else.
+          items:
+            x-go-type: string
+            $ref: '#/components/schemas/DatabaseReviewAction'
         generation:
           type: integer
           format: int64
@@ -25771,6 +25788,91 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DatabaseImpact'
+    DatabaseReviewAction:
+      type: string
+      description: What a person can do with a proposal.
+      enum:
+        - inspect
+        - apply
+        - cancel
+        - reconcile
+        - authorize
+        - decline
+    DatabaseFileResult:
+      type: string
+      description: What an approved proposal did to one of its files.
+      enum:
+        - saved
+        - not_saved
+        - unknown
+    DatabaseReviewOperation:
+      type: string
+      description: What a proposal waiting for a person would do.
+      enum:
+        - rename
+        - retarget
+        - sql
+    DatabaseReviewReason:
+      type: string
+      description: Why a source proposal came to nothing, or to less than it proposed.
+      enum:
+        - stale_snapshot
+        - incomplete_inventory
+        - incomplete_source
+        - unsafe_rename
+        - unsafe_retarget
+        - result_too_large
+        - binding_changed
+        - incomplete_recheck
+        - preview_too_large
+        - cannot_validate_source
+        - destination_scope
+        - destination_read_only
+        - destination_too_large
+        - destination_unavailable
+        - source_changed
+        - no_publication
+        - inspect_source_ledger
+    DatabaseReviewState:
+      type: string
+      description: How far a proposal has come.
+      enum:
+        - pending
+        - ready
+        - refused
+        - canceled
+        - applying
+        - applied
+        - partial
+        - unconfirmed
+        - failed
+        - awaiting_approval
+        - authorized
+        - declined
+    DatabaseWriteEffect:
+      type: string
+      description: What a statement does to one table.
+      enum:
+        - drop_table
+        - drop_view
+        - drop_index
+        - drop_column
+        - alter_table
+        - create_table
+        - create_view
+        - create_index
+        - insert_or_update
+        - replace
+        - delete_or_update
+        - delete_all
+        - delete_filtered
+        - delete
+        - update_or_replace
+        - update_all
+        - update_filtered
+        - update
+        - insert
+        - schema_change
     DatabaseReviewRequest:
       type: object
       x-go-generate: true
@@ -25796,8 +25898,8 @@ components:
           minLength: 64
           maxLength: 64
         action:
-          type: string
-          pattern: ^(inspect|apply|cancel|reconcile|authorize|decline)$
+          x-go-type: string
+          $ref: '#/components/schemas/DatabaseReviewAction'
     DatabaseReviewResult:
       type: object
       x-go-generate: true
@@ -37952,6 +38054,19 @@ components:
           type: integer
           minimum: 0
           description: Successful authenticated human reveals retained for this capability.
+    DatabaseFileOutcome:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - path
+        - result
+      properties:
+        path:
+          type: string
+        result:
+          x-go-type: string
+          $ref: '#/components/schemas/DatabaseFileResult'
     ArtifactReferenceKind:
       type: string
       description: |

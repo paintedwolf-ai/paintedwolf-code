@@ -87,7 +87,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					rejection.Data["database_relation"] = "hidden_table"
 					rejection.Data["database_roots"] = []string{"@db/hidden-label.db"}
 					rejection.Data["database_roots_more"] = 11
-					discoverable := !committed || variant.kind.RecoverySafeAfterCommit()
+					discoverable := !committed || variant.kind.IsRecoverySafe()
 					canSave := cell.Mode != api.SessionModeAsk && cell.Auth.Reader.Reachable()[toolcontract.ReachCommandMutation]
 					if discoverable && (variant.command != "" || len(variant.roots) > 0 || variant.fallback || variant.kind == shell.RecordsFilterRequired) {
 						rejection.DatabaseRecovery = func(context.Context, string, string) (toolrejection.DatabaseRecovery, bool) {
@@ -203,7 +203,7 @@ func databaseStops() ([]databaseStopCase, error) {
 		{kind: shell.RecordsCoded, coded: unknownVersion, relation: string(recordrelations.SourceChanges), command: versions, fallback: true},
 		{kind: shell.RecordsCoded, coded: &sourcerelations.VersionError{Path: "src/server.go", Version: "v_old", Lost: true}, relation: string(recordrelations.SourceChanges), command: versions, revoked: true},
 	}
-	for _, kind := range []shell.ErrorKind{shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownName, shell.AttachRefused, shell.Missing, shell.Stale, shell.Uncertain, shell.ReviewDenied, shell.Recovery, shell.AlreadyPublished, shell.Admission, shell.Execution, shell.Interrupted, shell.BudgetExceeded, shell.Busy, shell.Unreadable, shell.RecordsReadOnly, shell.RecordsCopyRefused} {
+	for _, kind := range slices.Concat(shell.ErrorKindStoppedValues(), shell.ErrorKindStateUnverifiedValues(), []shell.ErrorKind{shell.UnknownName, shell.RecordsReadOnly, shell.RecordsCopyRefused}) {
 		cases = append(cases, databaseStopCase{kind: kind})
 	}
 	capped := make([]string, toolrejection.DatabaseVisibleCap)

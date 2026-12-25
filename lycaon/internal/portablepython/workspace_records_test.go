@@ -127,21 +127,15 @@ func testGuestRefusalCode(err error) string {
 	}
 }
 
-func testGuestRefusalToken(err error) string {
-	if errors.Is(err, workspace.ErrUnavailable) || errors.Is(err, workspace.ErrStale) {
-		return "COMMAND_DATABASE_STATE_UNVERIFIED: database_stale"
-	}
-	switch shell.Kind(err) {
-	case shell.RecordsReadOnly:
-		return "COMMAND_RECORDS_READ_ONLY"
-	case shell.RecordsFilterRequired:
-		return "COMMAND_RECORDS_FILTER_REQUIRED"
-	case shell.RecordsNotAvailable:
-		return "COMMAND_RECORDS_NOT_AVAILABLE"
-	case shell.RecordsCopyRefused:
-		return "COMMAND_RECORDS_COPY_REFUSED"
+func testGuestRefusal(err error) (code, text string) {
+	code = testGuestRefusalCode(err)
+	switch code {
+	case "COMMAND_DATABASE_STATE_UNVERIFIED":
+		return code, code + ": stale"
+	case "COMMAND_DATABASE_STOPPED":
+		return code, code + ": " + string(shell.Kind(err))
 	default:
-		return "COMMAND_DATABASE_STOPPED: " + string(shell.Kind(err))
+		return code, code
 	}
 }
 
@@ -189,14 +183,13 @@ func TestWorkspaceRecordsDemoAttachAndTemp(t *testing.T) {
 			Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
 			Databases: DatabaseAccess{Open: func(context.Context, string) Databases {
 				return Databases{
-					Namespace:   "db",
-					Order:       []string{"records.db", "root.db"},
-					Roots:       map[string]string{"records.db": "records.db", "root.db": "root.db"},
-					Broker:      broker,
-					Budget:      p,
-					Validate:    func(ctx context.Context) error { return ctx.Err() },
-					Refusal:     testGuestRefusalToken,
-					RefusalCode: testGuestRefusalCode,
+					Namespace: "db",
+					Order:     []string{"records.db", "root.db"},
+					Roots:     map[string]string{"records.db": "records.db", "root.db": "root.db"},
+					Broker:    broker,
+					Budget:    p,
+					Validate:  func(ctx context.Context) error { return ctx.Err() },
+					Refusal:   testGuestRefusal,
 				}
 			}},
 		})
@@ -334,7 +327,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 				}
 				return ctx.Err()
 			},
-			Refusal: testGuestRefusalToken,
+			Refusal: testGuestRefusal,
 		}, pythonruntime.NewStopLatch(nil), p)
 		d := &workspaceDevice{session: s}
 		t.Cleanup(func() { _ = d.close() })
@@ -492,8 +485,7 @@ except sqlite3.DatabaseError as e:
 					}
 					return ctx.Err()
 				},
-				Refusal:     testGuestRefusalToken,
-				RefusalCode: testGuestRefusalCode,
+				Refusal: testGuestRefusal,
 			}
 		}},
 	})

@@ -1,13 +1,16 @@
 import { archives, DatabaseArchiveActions } from "./DatabaseArchiveActions.tsx";
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
-import type { DatabaseGap, DatabasePlan, DatabaseReviewResult, SessionDatabase } from "../../api/types.ts";
-import { DATABASE_GAP_SCOPE } from "../../api/vocab.generated.ts";
+import type { DatabaseGap, DatabasePlan, DatabaseReviewAction, DatabaseReviewResult, SessionDatabase } from "../../api/types.ts";
+import { DATABASE_GAP_SCOPE, DATABASE_REVIEW_ACTION, DATABASE_REVIEW_OPERATION } from "../../api/vocab.generated.ts";
 import { ApprovalFileChanges } from "../checkpoint/ApprovalFileChanges.tsx";
 import { formatBytes } from "../../format/format-bytes.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
-import { databaseFailureCopy } from "./database-failure-copy.ts";
+import { databaseFailureCopy, databaseMayHaveSaved } from "./database-failure-copy.ts";
 import { databaseGapCopy } from "./database-gap-copy.ts";
+import {
+  databaseReviewCopy, databaseReviewNextStep, databaseReviewOperationCopy, databaseWriteEffectCopy,
+} from "./database-review-copy.ts";
 import { copies, InvestigationActions } from "./InvestigationActions.tsx";
 import { requestKey } from "./pending-requests.ts";
 import { ReadOnlyRequestStatus } from "./ReadOnlyRequestStatus.tsx";
@@ -85,12 +88,9 @@ export function SessionDatabasesPanel(props: Props) {
     void refresh();
   }
 
-  async function decide(row: SessionDatabase, plan: DatabasePlan, action: "inspect" | "apply" | "cancel" | "reconcile" | "authorize" | "decline") {
-    const sql = action === "authorize" || action === "decline";
-    if (sql !== (plan.operation === "SQL")) return;
-    if (sql && (row.generation !== plan.generation || !plan.impacts.length)) return;
-    if (loaded !== scope() || client !== props.client || !entries().includes(row) || !row.plans.includes(plan) || busy() || row.read_only || (sql ? plan.state !== "approval" : action === "reconcile" ? plan.state !== "applying" && plan.state !== "partial" : plan.state !== "ready")) return;
-    if (action === "apply" && selection()?.plan.digest !== plan.digest) return;
+  async function decide(row: SessionDatabase, plan: DatabasePlan, action: DatabaseReviewAction) {
+    if (loaded !== scope() || client !== props.client || !entries().includes(row) || !row.plans.includes(plan) || busy() || !plan.allowed_actions.includes(action)) return;
+    if (action === DATABASE_REVIEW_ACTION.APPLY && selection()?.plan.digest !== plan.digest) return;
     setStatus("");
     const ticket = ++sequence;
     setBusy(true);
@@ -101,23 +101,28 @@ export function SessionDatabasesPanel(props: Props) {
         root_id: row.root_id, proposal_id: plan.proposal_id, digest: plan.digest, action,
       });
       if (ticket !== sequence || loaded !== scope() || client !== props.client) return;
-      if (action === "inspect") {
-        if (result.plan.proposal_id !== plan.proposal_id || result.plan.digest !== plan.digest ||
-            result.plan.state !== "ready" || result.changes.length !== plan.files || !plan.files) {
+      const same = result.plan.proposal_id === plan.proposal_id && result.plan.digest === plan.digest;
+      if (action === DATABASE_REVIEW_ACTION.INSPECT && (!same || result.plan.allowed_actions.includes(DATABASE_REVIEW_ACTION.APPLY))) {
+        if (!same || result.changes.length !== plan.files || !plan.files) {
           setError(unavailable);
           return;
         }
         setSelection(result);
       } else {
-        setStatus(result.plan.state === "partial"
-          ? "Some source changes may have applied. Check file history before retrying."
-          : result.plan.state === "failed"
-            ? "Source changes failed. Review current files before preparing another proposal."
-            : result.plan.state);
+        setStatus(databaseReviewCopy(result.plan));
         await refresh();
       }
     } catch (cause) {
-      if (ticket === sequence) setError(databaseFailureCopy(cause, unavailable));
+      if (ticket !== sequence) return;
+      const failure = databaseFailureCopy(cause, unavailable, databaseReviewNextStep(plan));
+      if (databaseMayHaveSaved(cause)) {
+        // The row shows how far the proposal came, beside what the host said.
+        const read = refresh();
+        const reading = sequence;
+        await read;
+        if (reading !== sequence) return;
+      }
+      setError(failure);
     } finally {
       if (ticket === sequence) setBusy(false);
     }
@@ -151,44 +156,55 @@ export function SessionDatabasesPanel(props: Props) {
               <InvestigationActions requestKey={key} client={props.client} sessionId={props.sessionId} rootId={row.root_id}
                 name={row.name} generation={row.generation} />
             </Show>}</Show>
-            <For each={row.plans}>{(plan) => (
-              <div>
-                <Show when={plan.operation === "SQL"} fallback={<p>{plan.operation} · {plan.files} files · {plan.state} {plan.reason}</p>}>
-                  <p>Generation {plan.generation} · Bound parameters {plan.parameter_count}</p>
-                  <For each={plan.impacts}>{(impact) => (
-                    <p><bdi>{impact.table}</bdi> · {impact.effect} · Existing rows {impact.existing_rows}</p>
-                  )}</For>
-                  <Show when={plan.state === "approval" && !row.read_only && row.generation === plan.generation && plan.impacts.length > 0}>
+            <For each={row.plans}>{(plan) => {
+              const offers = (action: DatabaseReviewAction) => plan.allowed_actions.includes(action);
+              return (
+                <div>
+                  <Show when={plan.operation === DATABASE_REVIEW_OPERATION.SQL} fallback={
+                    <p>
+                      {databaseReviewOperationCopy[plan.operation]} · {plan.files} {plan.files === 1 ? "file" : "files"} · {databaseReviewCopy(plan)}
+                    </p>
+                  }>
+                    <p>Generation {plan.generation} · Bound parameters {plan.parameter_count}</p>
+                    <For each={plan.impacts}>{(impact) => (
+                      <p><bdi>{impact.table}</bdi> · {databaseWriteEffectCopy[impact.effect]} · Existing rows {impact.existing_rows}</p>
+                    )}</For>
+                  </Show>
+                  <Show when={offers("authorize")}>
                     <DenButton variant="primary" compact disabled={busy()} onClick={() => void decide(row, plan, "authorize")}>
                       Authorize one retry
                     </DenButton>
+                  </Show>
+                  <Show when={offers("decline")}>
                     <DenButton variant="ghost" compact disabled={busy()} onClick={() => void decide(row, plan, "decline")}>
                       Decline
                     </DenButton>
                   </Show>
-                </Show>
-                <Show when={(plan.state === "applying" || plan.state === "partial") && !row.read_only}>
-                  <DenButton variant="ghost" compact disabled={busy()} onClick={() => void decide(row, plan, "reconcile")}>
-                    Check file history
-                  </DenButton>
-                </Show>
-                <Show when={plan.state === "ready" && !row.read_only}>
-                  <Show when={selection()?.plan.digest === plan.digest} fallback={
-                    <DenButton variant="ghost" compact disabled={busy()} onClick={() => void decide(row, plan, "inspect")}>
-                      Review source changes
-                    </DenButton>
-                  }>
-                    <ApprovalFileChanges projectId={props.projectId} checkpointId={plan.digest} changes={selection()?.changes} />
-                    <DenButton variant="primary" compact disabled={busy()} onClick={() => void decide(row, plan, "apply")}>
-                      Apply source changes
+                  <Show when={offers("reconcile")}>
+                    <DenButton variant="ghost" compact disabled={busy()} onClick={() => void decide(row, plan, "reconcile")}>
+                      Check file history
                     </DenButton>
                   </Show>
-                  <DenButton variant="ghost" compact disabled={busy()} onClick={() => void decide(row, plan, "cancel")}>
-                    Cancel
-                  </DenButton>
-                </Show>
-              </div>
-            )}</For>
+                  <Show when={offers("inspect")}>
+                    <Show when={selection()?.plan.digest === plan.digest} fallback={
+                      <DenButton variant="ghost" compact disabled={busy()} onClick={() => void decide(row, plan, "inspect")}>
+                        Review source changes
+                      </DenButton>
+                    }>
+                      <ApprovalFileChanges projectId={props.projectId} checkpointId={plan.digest} changes={selection()?.changes} />
+                      <DenButton variant="primary" compact disabled={busy()} onClick={() => void decide(row, plan, "apply")}>
+                        Apply source changes
+                      </DenButton>
+                    </Show>
+                  </Show>
+                  <Show when={offers("cancel")}>
+                    <DenButton variant="ghost" compact disabled={busy()} onClick={() => void decide(row, plan, "cancel")}>
+                      Cancel
+                    </DenButton>
+                  </Show>
+                </div>
+              );
+            }}</For>
           </section>
         )}</For>
       </Show>

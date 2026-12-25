@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -71,7 +72,9 @@ func selectNodes(a *analysis) *selection {
 
 func (b binding) location() location { return location{b.doc.unit.file.Path, b.index} }
 
-func refusal(reason string) (relation.Preview, error) { return relation.Preview{Reason: reason}, nil }
+func refusal(reason relation.ReviewReason) (relation.Preview, error) {
+	return relation.Preview{Reason: reason}, nil
+}
 
 // Preview reads a pinned source and verifies a private overlay. No step opens
 // an editor or publishes a file. The review owner must obtain its own bases.
@@ -83,16 +86,16 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 		return relation.Preview{}, err
 	}
 	if in.SnapshotID != s.id.SnapshotID || in.RootID != s.id.RootID {
-		return refusal("stale_snapshot")
+		return refusal(relation.ReasonStaleSnapshot)
 	}
 	if in.PlanID == "" || in.OperationID == "" || (in.Rename != nil) == (len(in.Retarget) > 0) || len(in.Retarget) > 4096 {
-		return refusal("invalid_selection")
+		return relation.Preview{}, errors.New("invalid edit intent")
 	}
 	if err := s.list(ctx); err != nil {
 		return relation.Preview{}, err
 	}
 	if s.partial {
-		return refusal(relation.IncompleteInventory)
+		return refusal(relation.ReasonIncompleteInventory)
 	}
 	before := NewSourceWithBudget(s.cache, overlay{View: s.view, files: s.inventory}, s.parser, s.transient)
 	defer func() { _ = before.Close() }()
@@ -113,34 +116,36 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	var scoped location
 	if !before.live.editable() {
 		if in.Rename == nil {
-			return refusal(relation.IncompleteSource)
+			return refusal(relation.ReasonIncompleteSource)
 		}
 		target := q.defs[in.Rename.DefinitionID]
 		if !q.privateTarget(before.live, target) {
-			return refusal(relation.IncompleteSource)
+			return refusal(relation.ReasonIncompleteSource)
 		}
 		scoped = target.location()
 	}
+	if !q.holds(in) {
+		return refusal(relation.ReasonStaleSnapshot)
+	}
 	if in.Rename != nil {
 		if !q.rename(before.live, *in.Rename) {
-			return refusal("unsafe_rename")
+			return refusal(relation.ReasonUnsafeRename)
 		}
 	} else {
 		for _, request := range in.Retarget {
 			if !q.retarget(request) {
-				return refusal("unsafe_retarget")
+				return refusal(relation.ReasonUnsafeRetarget)
 			}
 		}
-	}
-	if len(q.hunks) == 0 || len(q.hunks) > 4096 {
-		return refusal("invalid_edits")
 	}
 	slices.SortFunc(q.hunks, func(a, b relation.Hunk) int {
 		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Start, b.Start))
 	})
 	staged := overlay{View: s.view, files: slices.Clone(before.inventory), content: map[string]string{}}
-	if !staged.apply(before.live, q.hunks) {
-		return refusal("overlapping_or_stale")
+	if err := staged.apply(before.live, q.hunks); errors.Is(err, errResultTooLarge) {
+		return refusal(relation.ReasonResultTooLarge)
+	} else if err != nil {
+		return relation.Preview{}, err
 	}
 	after := NewSourceWithBudget(s.cache, staged, s.parser, s.transient)
 	defer func() { _ = after.Close() }()
@@ -150,18 +155,26 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	if err := after.charge(ctx, after.live.editBytes()); err != nil {
 		return relation.Preview{}, err
 	}
+	for _, gap := range after.live.omissions {
+		if gap.reason == "resource_limit" {
+			return refusal(relation.ReasonResultTooLarge)
+		}
+	}
+	if len(after.live.omissions) > 0 {
+		return refusal(relation.ReasonIncompleteRecheck)
+	}
 	checked := selectNodes(after.live)
 	if !q.preserved(checked) {
-		return refusal("binding_changed")
+		return refusal(relation.ReasonBindingChanged)
 	}
 	if scoped.path != "" {
 		d := checked.docs[scoped.path]
 		target := d.definitions[scoped.index]
 		if target.name != in.Rename.NewName || !checked.privateTarget(after.live, target) {
-			return refusal(relation.IncompleteRecheck)
+			return refusal(relation.ReasonIncompleteRecheck)
 		}
 	} else if !after.live.editable() {
-		return refusal(relation.IncompleteRecheck)
+		return refusal(relation.ReasonIncompleteRecheck)
 	}
 	digest := sha256.New()
 	enc := json.NewEncoder(digest)
@@ -174,6 +187,22 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 		return relation.Preview{}, err
 	}
 	return relation.Preview{Digest: hex.EncodeToString(digest.Sum(nil)), Hunks: q.hunks}, nil
+}
+
+// holds reports whether everything the request names is in this reading.
+func (q *selection) holds(in relation.Intent) bool {
+	if in.Rename != nil {
+		_, ok := q.defs[in.Rename.DefinitionID]
+		return ok
+	}
+	for _, request := range in.Retarget {
+		_, site := q.nodes[request.SiteID]
+		_, next := q.defs[request.ReplacementID]
+		if !site || !next {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *analysis) editable() bool {
@@ -215,9 +244,14 @@ func (o overlay) Read(ctx context.Context, f File) ([]byte, error) {
 	return o.View.Read(ctx, f)
 }
 
-func (o overlay) apply(a *analysis, edits []relation.Hunk) bool {
+var (
+	errResultTooLarge = errors.New("edited file exceeds the analysis limit")
+	errEditMismatch   = errors.New("edits do not match the analyzed source")
+)
+
+func (o overlay) apply(a *analysis, edits []relation.Hunk) error {
 	if len(a.docs) != len(o.files) {
-		return false
+		return errEditMismatch
 	}
 	for k, d := range a.docs {
 		if len(edits) == 0 {
@@ -231,7 +265,7 @@ func (o overlay) apply(a *analysis, edits []relation.Hunk) bool {
 		for len(edits) > 0 && edits[0].Path == d.unit.file.Path {
 			h := edits[0]
 			if h.Start < pos || h.End > len(d.unit.text) || h.Start >= h.End || d.unit.text[h.Start:h.End] != h.Original {
-				return false
+				return errEditMismatch
 			}
 			b.WriteString(d.unit.text[pos:h.Start])
 			b.WriteString(h.Replacement)
@@ -240,7 +274,7 @@ func (o overlay) apply(a *analysis, edits []relation.Hunk) bool {
 		}
 		b.WriteString(d.unit.text[pos:])
 		if b.Len() > MaxFileBytes {
-			return false
+			return errResultTooLarge
 		}
 		text := b.String()
 		hash := sha256.Sum256([]byte(text))
@@ -248,7 +282,10 @@ func (o overlay) apply(a *analysis, edits []relation.Hunk) bool {
 		o.files[k].Digest = hex.EncodeToString(hash[:])
 		o.files[k].Size = int64(len(text))
 	}
-	return len(edits) == 0
+	if len(edits) != 0 {
+		return errEditMismatch
+	}
+	return nil
 }
 
 func (q *selection) preserved(after *selection) bool {

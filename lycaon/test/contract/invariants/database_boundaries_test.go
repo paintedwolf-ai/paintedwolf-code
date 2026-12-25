@@ -122,3 +122,52 @@ func bypass(ctx context.Context, c *sql.Conn, db *sql.DB, tx *sql.Tx, name strin
 		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), control.want, control.n)
 	}
 }
+
+// A refusal of an operand made anywhere else, or without its reason, is found
+// in each form it can be written in.
+func TestOperandRefusalsDeclareTheirReason(t *testing.T) {
+	corpus, err := invariants.Shared()
+	contractcheck.FailErr(t, "invariants.Shared failed", err)
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "operand-refusals-declare-their-reason")
+	invariantstest.Expect(t, invariants.Evaluate(corpus, rule), invariantstest.Passes, 0)
+	files := map[string]string{
+		"lycaon/internal/policycode/codes.go":     "package policycode\ntype Code struct{ id string }\nvar CommandOperandInvalid, Other Code\n",
+		"lycaon/internal/commandprogram/argv.go":  "package commandprogram\nimport \"github.com/lycaon/lycaon/internal/policycode\"\ntype ArgvError struct{ Code policycode.Code }\n",
+		"lycaon/internal/toolrejection/reject.go": "package toolrejection\nimport \"github.com/lycaon/lycaon/internal/policycode\"\ntype ToolReject struct{ Code policycode.Code; Reason string }\nfunc RejectInvalidArguments(policycode.Code, map[string]any) *ToolReject { return nil }\n",
+		"lycaon/internal/tools/projectpaths/operand_refusal.go": `package projectpaths
+import ("github.com/lycaon/lycaon/internal/policycode"; "github.com/lycaon/lycaon/internal/toolrejection")
+type PathError struct{ Code policycode.Code; Reason string }
+func RefuseOperand() *toolrejection.ToolReject { return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid} }
+`,
+	}
+	const clean = `package native
+import ("github.com/lycaon/lycaon/internal/commandprogram"; "github.com/lycaon/lycaon/internal/policycode"; "github.com/lycaon/lycaon/internal/toolrejection"; "github.com/lycaon/lycaon/internal/tools/projectpaths")
+var _ = projectpaths.RefuseOperand()
+var _ = &toolrejection.ToolReject{Code: policycode.Other}
+var _ = toolrejection.RejectInvalidArguments(policycode.Other, nil)
+var _ = &projectpaths.PathError{Code: policycode.CommandOperandInvalid, Reason: "expected"}
+var _ = &projectpaths.PathError{Code: policycode.Other}
+var _ commandprogram.ArgvError
+`
+	const bypass = `
+func bypass(bound *commandprogram.ArgvError) {
+	_ = &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Reason: "text"}
+	_ = toolrejection.ToolReject{Code: bound.Code}
+	_ = toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, nil)
+	_ = toolrejection.RejectInvalidArguments(bound.Code, nil)
+	_ = projectpaths.PathError{Code: policycode.CommandOperandInvalid}
+}
+`
+	const producer = "lycaon/internal/tools/native/refuse.go"
+	for _, control := range []struct {
+		files map[string]string
+		want  invariantstest.Outcome
+		n     int
+	}{
+		{map[string]string{producer: clean}, invariantstest.Passes, 0},
+		{map[string]string{producer: clean + bypass}, invariantstest.Violates, 5},
+		{map[string]string{producer: clean, "lycaon/internal/commandprogram/argv.go": "package commandprogram\ntype ArgvError struct{}\n"}, invariantstest.MissesAnchor, 0},
+	} {
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, control.files)), rule), control.want, control.n)
+	}
+}

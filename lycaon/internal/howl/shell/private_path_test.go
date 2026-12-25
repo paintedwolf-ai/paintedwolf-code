@@ -24,7 +24,7 @@ func TestPrivateImageNativePath(t *testing.T) {
 
 func checkPrivateImage(t *testing.T, path string) {
 	t.Helper()
-	if _, err := privatePath(path, true, false); Kind(err) != Missing {
+	if _, err := privatePath(path, true, false); Kind(err) != Unreadable {
 		t.Fatalf("absent image: %v", err)
 	}
 	dsn, err := privatePath(path, false, true)

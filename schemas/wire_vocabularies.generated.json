@@ -1353,6 +1353,97 @@
         "publication_wait"
       ]
     },
+    "DatabaseErrorKind": {
+      "values": [
+        "read_only",
+        "unsupported",
+        "syntax",
+        "unknown_object",
+        "unknown_name",
+        "attach_refused",
+        "missing",
+        "recovery",
+        "stale",
+        "review_required",
+        "review_denied",
+        "admission",
+        "incomplete_selection",
+        "execution",
+        "uncertain",
+        "unreadable",
+        "busy",
+        "source_changed",
+        "interrupted",
+        "budget_exceeded",
+        "already_published",
+        "records_read_only",
+        "records_filter_required",
+        "records_not_available",
+        "records_copy_refused",
+        "records_coded"
+      ],
+      "groups": {
+        "recovery_safe": [
+          "unknown_name",
+          "attach_refused",
+          "records_read_only",
+          "records_filter_required",
+          "records_not_available",
+          "records_copy_refused",
+          "records_coded"
+        ],
+        "request": [
+          "read_only",
+          "unsupported",
+          "syntax",
+          "unknown_object",
+          "unknown_name",
+          "attach_refused",
+          "missing",
+          "stale",
+          "review_denied",
+          "admission",
+          "incomplete_selection"
+        ],
+        "state_unverified": [
+          "recovery",
+          "stale",
+          "uncertain",
+          "unreadable"
+        ],
+        "stopped": [
+          "read_only",
+          "unsupported",
+          "syntax",
+          "unknown_object",
+          "attach_refused",
+          "review_required",
+          "review_denied",
+          "admission",
+          "incomplete_selection",
+          "execution",
+          "busy",
+          "source_changed",
+          "interrupted",
+          "budget_exceeded"
+        ],
+        "undecided": [
+          "recovery",
+          "unreadable",
+          "busy",
+          "source_changed",
+          "interrupted",
+          "budget_exceeded"
+        ]
+      }
+    },
+    "DatabaseFileResult": {
+      "values": [
+        "saved",
+        "not_saved",
+        "unknown"
+      ]
+    },
     "DatabaseGapReason": {
       "values": [
         "recovery",
@@ -1368,6 +1459,133 @@
         "database",
         "plans"
       ]
+    },
+    "DatabaseReviewAction": {
+      "values": [
+        "inspect",
+        "apply",
+        "cancel",
+        "reconcile",
+        "authorize",
+        "decline"
+      ],
+      "groups": {
+        "awaiting_approval": [
+          "authorize",
+          "decline"
+        ],
+        "ready": [
+          "inspect",
+          "apply",
+          "cancel"
+        ],
+        "unsettled": [
+          "reconcile"
+        ]
+      }
+    },
+    "DatabaseReviewOperation": {
+      "values": [
+        "rename",
+        "retarget",
+        "sql"
+      ]
+    },
+    "DatabaseReviewReason": {
+      "values": [
+        "stale_snapshot",
+        "incomplete_inventory",
+        "incomplete_source",
+        "unsafe_rename",
+        "unsafe_retarget",
+        "result_too_large",
+        "binding_changed",
+        "incomplete_recheck",
+        "preview_too_large",
+        "cannot_validate_source",
+        "destination_scope",
+        "destination_read_only",
+        "destination_too_large",
+        "destination_unavailable",
+        "source_changed",
+        "no_publication",
+        "inspect_source_ledger"
+      ],
+      "groups": {
+        "undecided": [
+          "incomplete_inventory",
+          "incomplete_source",
+          "incomplete_recheck",
+          "destination_scope",
+          "destination_read_only",
+          "destination_too_large",
+          "destination_unavailable"
+        ]
+      }
+    },
+    "DatabaseReviewState": {
+      "values": [
+        "pending",
+        "ready",
+        "refused",
+        "canceled",
+        "applying",
+        "applied",
+        "partial",
+        "unconfirmed",
+        "failed",
+        "awaiting_approval",
+        "authorized",
+        "declined"
+      ],
+      "groups": {
+        "answered": [
+          "applied",
+          "partial",
+          "unconfirmed",
+          "failed"
+        ]
+      }
+    },
+    "DatabaseWriteEffect": {
+      "values": [
+        "drop_table",
+        "drop_view",
+        "drop_index",
+        "drop_column",
+        "alter_table",
+        "create_table",
+        "create_view",
+        "create_index",
+        "insert_or_update",
+        "replace",
+        "delete_or_update",
+        "delete_all",
+        "delete_filtered",
+        "delete",
+        "update_or_replace",
+        "update_all",
+        "update_filtered",
+        "update",
+        "insert",
+        "schema_change"
+      ],
+      "groups": {
+        "destructive": [
+          "drop_table",
+          "drop_column",
+          "insert_or_update",
+          "replace",
+          "delete_or_update",
+          "delete_all",
+          "delete_filtered",
+          "delete",
+          "update_or_replace",
+          "update_all",
+          "update_filtered",
+          "update"
+        ]
+      }
     },
     "DetectionPackRejectCode": {
       "values": [
@@ -2437,6 +2655,20 @@
       "values": [
         "catastrophic",
         "non_catastrophic"
+      ]
+    },
+    "OperandReason": {
+      "values": [
+        "arguments",
+        "expected",
+        "empty_or_nul",
+        "not_utf8",
+        "line_break",
+        "windows_path",
+        "windows_name",
+        "null_device",
+        "folder_changed",
+        "read_only_file"
       ]
     },
     "OutlineKind": {

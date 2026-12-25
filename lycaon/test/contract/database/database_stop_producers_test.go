@@ -3,6 +3,8 @@
 package database
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -25,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -100,7 +103,7 @@ func TestDatabaseStopsFromRealProducers(t *testing.T) {
 	}
 	for _, operand := range []string{`"$db/rot.db"`, `"$db/hidden.db"`, `"$db/root"`, `"$db/root.sqlite"`, `"$db/bindings.sqlite"`} {
 		unknown := stop(`sqlite3 ` + operand + ` 'SELECT 1'`)
-		if unknown.Refusal.Code != policycode.CommandDatabaseNameUnknown.String() || unknown.CompletedEffects != 0 || unknown.Refusal.Details["database_stale"] != nil {
+		if unknown.Refusal.Code != policycode.CommandDatabaseNameUnknown.String() || unknown.CompletedEffects != 0 || unknown.Refusal.Details["database_reason"] != nil {
 			t.Fatalf("unknown name %s: %+v details=%v", operand, unknown, unknown.Refusal.Details)
 		}
 	}
@@ -126,8 +129,123 @@ func TestDatabaseStopsFromRealProducers(t *testing.T) {
 
 	reg.Roots[0].Authority = "two"
 	stale := stop(`sqlite3 "$db/root.db" 'SELECT 1'`)
-	if stale.Refusal.Code != policycode.CommandDatabaseStateUnverified.String() || stale.CompletedEffects != 0 || stale.Refusal.Details["database_stale"] != true {
+	if stale.Refusal.Code != policycode.CommandDatabaseStateUnverified.String() || stale.CompletedEffects != 0 || stale.Refusal.Details["database_reason"] != string(shell.Stale) {
 		t.Fatalf("changed binding %+v details=%v", stale, stale.Refusal.Details)
+	}
+}
+
+// databaseWorld is what the host sees between two commands.
+type databaseWorld struct {
+	f   *databaseFixture
+	dir string
+	reg *databaseRegistry
+}
+
+// saved returns the path of the one database a command has written.
+func (w databaseWorld) saved(t *testing.T) string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(w.dir, "*.sqlite"))
+	testutil.FailErr(t, "stored databases", err)
+	files = slices.DeleteFunc(files, func(path string) bool { return filepath.Base(path) == "bindings.sqlite" })
+	if len(files) != 1 {
+		t.Fatalf("saved databases %v", files)
+	}
+	return files[0]
+}
+
+// databaseStopProducers holds a program for each reason a stop can give, after
+// an optional change to the host's world.
+var databaseStopProducers = map[shell.ErrorKind]struct {
+	script string
+	before func(*testing.T, databaseWorld)
+}{
+	shell.ReadOnly:       {script: `sqlite3 -readonly "$db/root.db" 'CREATE TABLE x(i)'`},
+	shell.Unsupported:    {script: `sqlite3 "$db/root.db" '.shell ls'`},
+	shell.Syntax:         {script: `sqlite3 "$db/root.db" 'SELECT ('`},
+	shell.UnknownObject:  {script: `sqlite3 "$db/root.db" 'SELECT i FROM absent'`},
+	shell.AttachRefused:  {script: `sqlite3 "$db/root.db" "ATTACH './other.db' AS other"`},
+	shell.ReviewRequired: {script: `sqlite3 "$db/root.db" 'DELETE FROM kept'`},
+	// A review shows at most 64 tables. One deletion here reaches 65.
+	shell.ReviewDenied: {script: `sqlite3 "$db/root.db" 'BEGIN; CREATE TABLE owner(id INTEGER PRIMARY KEY); ` + ownedTables(64) + `COMMIT; INSERT INTO owner VALUES(1); DELETE FROM owner'`},
+	shell.Admission:    {script: `sqlite3 "$db/root.db" 'DELETE FROM calls'`},
+	// The source has a call that resolves to no definition.
+	shell.IncompleteSelection: {script: `sqlite3 "$db/root.db" "INSERT INTO retarget_requests(snapshot_id,site_id,expected_callee_id,replacement_id) SELECT s.snapshot_id,c.site_id,c.callee_id,c.callee_id FROM calls c CROSS JOIN snapshot s"`},
+	shell.Execution:           {script: `sqlite3 "$db/root.db" 'INSERT INTO kept VALUES(1)'`},
+	shell.BudgetExceeded:      {script: `sqlite3 "$db/root.db" 'SELECT length(zeroblob(2000000000))'`},
+	// The first statement reads one file. The files change before the second
+	// reads the rest.
+	shell.SourceChanged: {script: `sqlite3 "$db/root.db" "SELECT count(*) FROM definitions WHERE path='source.go'; SELECT count(*) FROM definitions"`, before: func(_ *testing.T, w databaseWorld) {
+		profile := w.f.defaultProfile
+		w.f.Boundary.SetProfileSource(func(ctx context.Context, _ string) []sandbox.ToolProfile {
+			repochange.Notify(ctx, repochange.Event{ProjectDir: w.f.Dir, Kind: repochange.WorktreeChanged})
+			return []sandbox.ToolProfile{profile}
+		})
+	}},
+	// The first statement's evidence is incomplete, so output that nothing
+	// reads any more is not a clean end.
+	shell.Interrupted: {script: `sqlite3 "$db/root.db" 'SELECT count(*) FROM calls; WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<100000) SELECT i FROM n' | head -n 1`},
+	shell.Busy: {script: `sqlite3 "$db/root.db" 'INSERT INTO kept VALUES(2)'`, before: func(t *testing.T, w databaseWorld) {
+		other, err := sql.Open("sqlite", "file:"+w.saved(t)+"?_txlock=immediate")
+		testutil.FailErr(t, "open the saved database", err)
+		t.Cleanup(func() { testutil.FailErr(t, "close the saved database", other.Close()) })
+		held, err := other.BeginTx(t.Context(), nil)
+		testutil.FailErr(t, "hold its write lock", err)
+		t.Cleanup(func() { _ = held.Rollback() })
+	}},
+	shell.Recovery: {script: `sqlite3 "$db/root.db" 'SELECT i FROM kept'`, before: func(t *testing.T, w databaseWorld) {
+		testutil.FailErr(t, "empty the saved database", os.Truncate(w.saved(t), 0))
+	}},
+	shell.Unreadable: {script: `sqlite3 "$db/root.db" 'SELECT i FROM kept'`, before: func(t *testing.T, w databaseWorld) {
+		path := w.saved(t)
+		body, err := os.ReadFile(path)
+		testutil.FailErr(t, "read the saved database", err)
+		testutil.FailErr(t, "write a copy", os.WriteFile(path+".copy", body, 0600))
+		testutil.FailErr(t, "put the copy in its place", os.Rename(path+".copy", path))
+	}},
+	shell.Stale: {script: `sqlite3 "$db/root.db" 'SELECT i FROM kept'`, before: func(_ *testing.T, w databaseWorld) {
+		w.reg.Roots[0].Authority = "two"
+	}},
+}
+
+// Each reason a stop can give comes out of a real program, and the policy it
+// reaches explains it to the model.
+func TestEveryDatabaseStopReasonHasARealProducer(t *testing.T) {
+	for _, kind := range slices.Concat(shell.ErrorKindStoppedValues(), shell.ErrorKindStateUnverifiedValues()) {
+		if kind == shell.Uncertain {
+			t.Run(string(kind), uncertainPublication)
+			continue
+		}
+		t.Run(string(kind), func(t *testing.T) {
+			producer, ok := databaseStopProducers[kind]
+			if !ok {
+				t.Fatal("no program makes the host give this reason")
+			}
+			f := newComposedProgramFixture(t)
+			testutil.FailErr(t, "source with an unresolved call", os.WriteFile(filepath.Join(f.Dir, "source.go"), []byte("package src\nfunc Caller(){ elsewhere.Callee() }\n"), 0600))
+			w := databaseWorld{
+				f:   f,
+				dir: filepath.Join(t.TempDir(), "private", "session"),
+				reg: &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: f.Session, Actor: "agent"}, Roots: []workspace.Root{{ID: "r1", Label: "root", Variable: "root", Authority: "one", Visible: true}}}},
+			}
+			testutil.FailErr(t, "storage", os.MkdirAll(w.dir, 0700))
+			d := workspace.NewDirectory(w.dir, nil)
+			defer d.Close()
+			frame, err := d.Capture(t.Context(), w.reg, w.reg.Scope)
+			testutil.FailErr(t, "bind", err)
+			f.Configure = func(tc *tools.ToolContext) { tc.Host.Databases = frame }
+			f.Host.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), new(observedDatabaseGate)))
+			installDatabaseRecoveryPlane(t, f, nil)
+			if seed := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'CREATE TABLE kept(i UNIQUE); INSERT INTO kept VALUES(1)'`); seed.Status != 0 || seed.Refusal != nil {
+				t.Fatalf("seed %+v refusal=%+v", seed, seed.Refusal)
+			}
+			if producer.before != nil {
+				producer.before(t, w)
+			}
+			out := callComposedProgram(t, f, producer.script)
+			if out.Refusal == nil || out.Refusal.Feedback == "" || out.Refusal.DeliveryFailure != nil || out.Refusal.Details["database_reason"] != string(kind) {
+				t.Fatalf("outcome=%+v rejection=%+v", out, out.Refusal)
+			}
+		})
 	}
 }
 
@@ -138,13 +256,13 @@ const uncertainPublicationChildEnv = "PW_TOOLHOST_UNCERTAIN_PUBLICATION_CONFIRM"
 // recovery step, keep the earlier saved rows and expose none of the failed
 // unit. Only a disposable child process gets the file size limit that makes
 // the operating system refuse the commit's growth.
-func TestDatabaseUncertainPublicationFromRealProducer(t *testing.T) {
+func uncertainPublication(t *testing.T) {
 	confirm := os.Getenv(uncertainPublicationChildEnv)
 	if confirm == "" {
 		self, err := os.Executable()
 		testutil.FailErr(t, "test binary", err)
 		confirm = filepath.Join(t.TempDir(), "confirmed")
-		child := exec.CommandContext(t.Context(), self, "-test.run=^"+t.Name()+"$", "-test.v")
+		child := exec.CommandContext(t.Context(), self, "-test.run=^"+strings.ReplaceAll(t.Name(), "/", "$/^")+"$", "-test.v")
 		child.Env = append(os.Environ(), uncertainPublicationChildEnv+"="+confirm)
 		out, err := child.CombinedOutput()
 		if err != nil {
@@ -206,7 +324,7 @@ func TestDatabaseUncertainPublicationFromRealProducer(t *testing.T) {
 	if out.Refusal == nil || out.Refusal.Feedback == "" || out.Refusal.DeliveryFailure != nil {
 		t.Fatalf("outcome=%+v rejection=%+v", out, out.Refusal)
 	}
-	if out.Refusal.Code != policycode.CommandDatabaseStateUnverified.String() || out.Refusal.Details["database_uncertain"] != true || out.Refusal.Details["database_commits"] != float64(0) {
+	if out.Refusal.Code != policycode.CommandDatabaseStateUnverified.String() || out.Refusal.Details["database_reason"] != string(shell.Uncertain) || out.Refusal.Details["database_commits"] != float64(0) {
 		t.Fatalf("failed commit stop %s details=%v", out.Refusal.Code, out.Refusal.Details)
 	}
 	if got := policycode.CommandDatabaseStateUnverified.UIVisibility(); got != api.ToolResultUiVisibilityNormal {
@@ -237,6 +355,15 @@ func requireNoRecoveryStep(t *testing.T, code string, observations []oar.Resolve
 	}
 }
 
+// ownedTables declares tables whose rows go when their owner goes.
+func ownedTables(n int) string {
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, "CREATE TABLE owned%d(o REFERENCES owner(id) ON DELETE CASCADE); ", i)
+	}
+	return b.String()
+}
+
 // Every relation that requires a value stops with its own code, the value it
 // lacked and the example its catalog entry builds.
 func TestRecordsFilterRequiredFacts(t *testing.T) {
@@ -260,10 +387,10 @@ func TestRecordsFilterRequiredFacts(t *testing.T) {
 }
 
 func TestRecordsStopRecoveryTargetsAndPostCommitSafety(t *testing.T) {
-	if !shell.RecordsReadOnly.RecoverySafeAfterCommit() || !shell.RecordsFilterRequired.RecoverySafeAfterCommit() {
+	if !shell.RecordsReadOnly.IsRecoverySafe() || !shell.RecordsFilterRequired.IsRecoverySafe() {
 		t.Fatal("record stops must be recovery-safe after earlier commits")
 	}
-	if shell.ReadOnly.RecoverySafeAfterCommit() || shell.UnknownObject.RecoverySafeAfterCommit() {
+	if shell.ReadOnly.IsRecoverySafe() || shell.UnknownObject.IsRecoverySafe() {
 		t.Fatal("control failed: non-record stops must not be recovery-safe after earlier commits")
 	}
 	if rel, ok := shell.RecoveryTarget(shell.RecordsReadOnly, nil); !ok || rel != "" {

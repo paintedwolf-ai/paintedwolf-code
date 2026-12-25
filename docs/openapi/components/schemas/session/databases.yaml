@@ -7,20 +7,36 @@ components:
       required: [table, effect, existing_rows]
       properties:
         table: {type: string}
-        effect: {type: string}
+        effect: {x-go-type: "string", $ref: ../database-write-effect.generated.yaml#/components/schemas/DatabaseWriteEffect}
         existing_rows: {type: integer, format: int64}
+    DatabaseFileOutcome:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required: [path, result]
+      properties:
+        path: {type: string}
+        result: {x-go-type: "string", $ref: ../database-file-result.generated.yaml#/components/schemas/DatabaseFileResult}
     DatabasePlan:
       type: object
       x-go-generate: true
       additionalProperties: false
-      required: [proposal_id, digest, operation, state, files, reason, impacts, generation, parameter_count]
+      required: [proposal_id, digest, operation, state, files, impacts, generation, parameter_count, allowed_actions]
       properties:
         proposal_id: {type: string, pattern: '^[a-f0-9]{64}$', x-go-name: ProposalID}
         digest: {type: string}
-        operation: {type: string}
-        state: {type: string}
+        operation: {x-go-type: "string", $ref: ../database-review-operation.generated.yaml#/components/schemas/DatabaseReviewOperation}
+        state: {x-go-type: "string", $ref: ../database-review-state.generated.yaml#/components/schemas/DatabaseReviewState}
         files: {type: integer}
-        reason: {type: string}
+        reason: {x-go-type: "string", $ref: ../database-review-reason.generated.yaml#/components/schemas/DatabaseReviewReason}
+        outcomes:
+          type: array
+          description: What became of each file, when some were not saved or it is not known whether they were.
+          items: {$ref: '#/components/schemas/DatabaseFileOutcome'}
+        allowed_actions:
+          type: array
+          description: What this caller can do with the proposal now. The review route refuses anything else.
+          items: {x-go-type: "string", $ref: ../database-review-action.generated.yaml#/components/schemas/DatabaseReviewAction}
         generation: {type: integer, format: int64}
         parameter_count: {type: integer}
         impacts:
@@ -86,7 +102,7 @@ components:
         root_id: {type: string, format: uuid, x-go-name: RootID}
         proposal_id: {type: string, pattern: '^[a-f0-9]{64}$', x-go-name: ProposalID, minLength: 64, maxLength: 64}
         digest: {type: string, minLength: 64, maxLength: 64}
-        action: {type: string, pattern: '^(inspect|apply|cancel|reconcile|authorize|decline)$'}
+        action: {x-go-type: "string", $ref: ../database-review-action.generated.yaml#/components/schemas/DatabaseReviewAction}
     DatabaseReviewResult:
       type: object
       x-go-generate: true

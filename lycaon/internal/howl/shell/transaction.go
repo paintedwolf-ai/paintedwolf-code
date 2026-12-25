@@ -183,7 +183,9 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	if commit.Partial {
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: partial=true committed_generation=%d\n", commit.Generation)
 	}
-	return errors.Join(s.flush(ctx), s.store.deliverIntents(ctx))
+	// A proposal analyzes the source twice. It gets the room that the saved
+	// statement no longer needs.
+	return errors.Join(s.flush(ctx), s.settleTemp(context.WithoutCancel(ctx)), s.store.deliverIntents(ctx))
 }
 
 // commitFailure separates a commit that did not happen from one whose result

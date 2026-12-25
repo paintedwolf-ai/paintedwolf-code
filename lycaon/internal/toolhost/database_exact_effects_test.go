@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -18,18 +18,10 @@ import (
 
 // refusalToken is the guest's form of a delivered command refusal.
 func refusalToken(refusal *command.ProgramRefusal) string {
-	var flags []string
-	for key, value := range refusal.Details {
-		// Lost state belongs to the script, not to the refused address.
-		if value == true && strings.HasPrefix(key, "database_") && !strings.HasPrefix(key, "database_lost_") {
-			flags = append(flags, key)
-		}
+	if reason, ok := refusal.Details["database_reason"].(string); ok {
+		return refusal.Code + ": " + reason
 	}
-	if len(flags) == 0 {
-		return refusal.Code
-	}
-	slices.Sort(flags)
-	return refusal.Code + ": " + strings.Join(flags, " ")
+	return refusal.Code
 }
 
 // refused runs a script that must stop with one delivered refusal.
@@ -82,7 +74,7 @@ func TestDatabaseAttachRefusalFollowsTheAddress(t *testing.T) {
 			tokens := map[string]string{}
 			for route, script := range routes {
 				out := n.refused(t, fmt.Sprintf(script, address.operand))
-				if out.CompletedEffects != 0 || (out.Refusal.Details["database_attach"] == true) != address.unmanaged || (out.Refusal.Code == policycode.CommandDatabaseNameUnknown.String()) == address.unmanaged {
+				if out.CompletedEffects != 0 || (out.Refusal.Details["database_reason"] == string(shell.AttachRefused)) != address.unmanaged || (out.Refusal.Code == policycode.CommandDatabaseNameUnknown.String()) == address.unmanaged {
 					t.Errorf("%s %s %s: %+v %v", mode, route, address.operand, out.Refusal, out.Refusal.Details)
 				}
 				tokens[route] = refusalToken(out.Refusal)
