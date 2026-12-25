@@ -35,7 +35,7 @@ var ErrBranchRetained = errors.New("worker branch is retained")
 // EvictWorkerBranch is the retention path. A worker with a recovery journal evicts only from a
 // complete verified checkpoint; any other tree evicts on its sealed overlay record.
 func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) error {
-	jobID := jobIDForBranch(branchRoot)
+	jobID := BranchName(branchRoot)
 	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, os.ErrNotExist) || coord == nil {
 		if evictErr := EvictJobTree(ctx, branchRoot); evictErr != nil {

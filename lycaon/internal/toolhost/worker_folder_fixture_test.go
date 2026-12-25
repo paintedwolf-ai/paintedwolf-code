@@ -89,6 +89,7 @@ func newWorkerFolder(t *testing.T, mounted bool, sourceIDs ...string) *workerFol
 		}
 		tc.Source.SourceWorkspaceKind, tc.Identity.WorkerJobID = api.SourceWorkspaceKindWorker, job
 		tc.Source.WorkerBranchRoot, tc.Source.BranchWorkspace = binding.Root, writeLegWorkspace{}
+		tc.Source.WorkerBranchName = workspace.BranchName(binding.Root)
 		tc.Source.WorkerViewBoundary, tc.Source.RecordViewProcess = workspace.BranchViewBoundary(binding.Root), workspace.BranchProcessRecorder(binding.Root)
 	}
 	return &workerFolder{t: t, name: folder, root: binding.Root, mounted: mounted, manager: manager, program: program}

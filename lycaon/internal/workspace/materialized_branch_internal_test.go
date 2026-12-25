@@ -237,7 +237,16 @@ func TestAWorkspaceTheDiskCannotHoldIsRefused(t *testing.T) {
 	}
 }
 
+// A later process finds what a worker changed and committed, in a folder as first made and in one
+// rebuilt from its checkpoint.
 func TestRestartReDerivesChangesAndRepositoryState(t *testing.T) {
+	for name, rebuilt := range map[string]bool{"first folder": false, "rebuilt folder": true} {
+		t.Run(name, func(t *testing.T) { requireRestartReDerives(t, rebuilt) })
+	}
+}
+
+func requireRestartReDerives(t *testing.T, rebuilt bool) {
+	t.Helper()
 	source := materializedSource(t)
 	gittest.InitCommit(t, source, "initial")
 	branches := t.TempDir()
@@ -245,6 +254,16 @@ func TestRestartReDerivesChangesAndRepositoryState(t *testing.T) {
 	binding, err := first.CreateWorkerWorkspace(t.Context(), source, "job-restart")
 	testutil.FailErr(t, "create", err)
 	root := binding.Root
+	if rebuilt {
+		testutil.FailErr(t, "draft", os.WriteFile(filepath.Join(root, "main.go"), []byte("package draft\n"), 0o644))
+		if sealed, err := PublishBranchCheckpoint(t.Context(), root); err != nil || !sealed {
+			t.Fatalf("seal the folder: sealed=%t err=%v", sealed, err)
+		}
+		testutil.FailErr(t, "evict", first.EvictWorkerBranch(t.Context(), root))
+		if ok, err := first.RebuildRecoveredBranch(t.Context(), root, "job-restart"); err != nil || !ok {
+			t.Fatalf("rebuild the folder: rebuilt=%t err=%v", ok, err)
+		}
+	}
 	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(root, "main.go"), []byte("package edited\n"), 0o644))
 	gittest.Run(t, root, "add", "main.go")
 	gittest.Run(t, root, "commit", "-m", "worker commit")
