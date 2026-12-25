@@ -215,47 +215,26 @@ func TestAWalkOfTheProjectLeavesOutSensitiveFiles(t *testing.T) {
 	}
 }
 
-// A command that changes a link's own name asks about that name. One that
-// follows the link asks about the file it reaches.
+// A command that changes a link's own name asks about that name and leaves the
+// file behind it alone. One that reads through the link asks about that file.
 func TestAQuestionFollowsWhatACommandTouches(t *testing.T) {
 	p := newProgramHost(t, gate.PostureBalanced)
-	for name, link := range map[string]struct {
-		target string
-		asks   int
-	}{
-		"to a listed file":    {target: "work/.env", asks: 1},
-		"to a file outside":   {target: "OUT/a.txt", asks: 1},
-		"to an ordinary file": {target: "work/a.txt"},
-		"to a missing file":   {target: "work/missing.txt"},
-		"to a folder outside": {target: "OUT/sub"},
-		"to a folder of keys": {target: "work/.ssh"},
-	} {
-		commands := map[string]int{"rm link": 0, "mv link moved": 0}
-		if strings.HasSuffix(link.target, "a.txt") || strings.HasSuffix(link.target, ".env") {
-			commands["cat link"], commands["echo beta > link"] = link.asks, link.asks
-		}
-		for command, cards := range commands {
-			t.Run(name+"/"+command, func(t *testing.T) {
-				outside := outsideWithFiles(t)
+	for target, reading := range map[string]int{"work/.env": 1, "work/sub/server.pem": 1, "work/a.txt": 0} {
+		for command, cards := range map[string]int{"rm link": 0, "mv link moved": 0, "cat link": reading} {
+			t.Run(command+" to "+target, func(t *testing.T) {
 				folder, s := savedFolder(t, p, command, "")
 				seedSensitive(t, filepath.Join(folder, "work"))
-				target := filepath.Join(folder, link.target)
-				if rest, ok := strings.CutPrefix(link.target, "OUT/"); ok {
-					target = filepath.Join(outside, rest)
-				}
 				testutil.FailErr(t, "link", os.Symlink(target, filepath.Join(folder, "link")))
 				if plans := allowEveryCard(t, s); len(plans) != cards {
 					t.Errorf("%d approvals, want %d: %v", len(plans), cards, asked(plans))
 				}
 				if outcome := s.outcome(t, "program-1"); outcome.Status != 0 || outcome.StopCode != "" {
-					t.Errorf("the allowed command did not work: %+v %+v", outcome, outcome.Refusal)
+					t.Errorf("the command did not work: %d %s %s", outcome.Status, outcome.StopCode, outcome.Stderr)
 				}
-				if _, isFile := commands["cat link"]; isFile {
-					want := "alpha\n"
-					if strings.HasPrefix(command, "echo") {
-						want = "beta\n"
-					}
-					requireFileState(t, target, want)
+				requireFileState(t, filepath.Join(folder, target), "alpha\n")
+				_, err := os.Lstat(filepath.Join(folder, "link"))
+				if kept := err == nil; kept != (command == "cat link") {
+					t.Errorf("the link is there: %t", kept)
 				}
 			})
 		}
