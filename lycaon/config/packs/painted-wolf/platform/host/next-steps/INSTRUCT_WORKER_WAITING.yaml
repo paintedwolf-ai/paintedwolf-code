@@ -1,8 +1,15 @@
 steps:
-  - when: "paintedwolf.worker != ''"
+  - when: "paintedwolf.worker != '' && paintedwolf.rejection_reason != 'run_paused'"
     tool: "worker_cancel"
     args:
       worker: "{{ paintedwolf.worker }}"
     complete: true
     say: "It starts on its own when its prerequisite lands; to withdraw it instead, call {% if load %}{{ load }}, then {% endif %}{{ call }}."
     otherwise: "It starts on its own when its prerequisite lands."
+  - when: "paintedwolf.worker != '' && paintedwolf.rejection_reason == 'run_paused'"
+    tool: "worker_cancel"
+    args:
+      worker: "{{ paintedwolf.worker }}"
+    complete: true
+    say: "It goes on by itself when the pause ends; to withdraw it instead, call {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    otherwise: "It goes on by itself when the pause ends."

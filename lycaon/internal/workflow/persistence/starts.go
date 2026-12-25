@@ -171,9 +171,7 @@ func (s *Starts) ActivateStart(ctx context.Context, operationID, inputDigest str
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	if s.transactions.outbox != nil {
-		s.transactions.outbox.Notify()
-	}
+	s.transactions.announce()
 	return replaced, nil
 }
 
@@ -243,8 +241,6 @@ func (s *Starts) StartChild(ctx context.Context, parent, child *api.WorkflowRun,
 		return err
 	}
 	*parent = parentNext
-	if s.transactions.outbox != nil {
-		s.transactions.outbox.Notify()
-	}
+	s.transactions.announce()
 	return nil
 }

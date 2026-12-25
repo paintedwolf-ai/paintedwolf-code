@@ -5,15 +5,15 @@ on: tool.rejected
 selector:
   tools:
     - instruct_worker
-requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.worker]
+requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.worker]
 when: paintedwolf.rejection_code == "INSTRUCT_WORKER_WAITING"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:instruct_worker
-message: The worker has not started; it is waiting on a prerequisite.
-what: The worker has not started; it is waiting on a prerequisite.
-cause: Its prerequisite has not delivered and landed yet.
-why: 'A waiting worker''s brief is its instruction, and it starts on its own when the prerequisite lands.'
+message: '{% if paintedwolf.rejection_reason == "run_paused" %}The worker is held; its workflow run is paused.{% else %}The worker has not started; it is waiting on a prerequisite.{% endif %}'
+what: '{% if paintedwolf.rejection_reason == "run_paused" %}The worker is held; its workflow run is paused.{% else %}The worker has not started; it is waiting on a prerequisite.{% endif %}'
+cause: '{% if paintedwolf.rejection_reason == "run_paused" %}A paused run starts no worker.{% else %}Its prerequisite has not delivered and landed yet.{% endif %}'
+why: 'A waiting worker''s brief is its instruction, and it starts on its own when the {% if paintedwolf.rejection_reason == "run_paused" %}pause ends{% else %}prerequisite lands{% endif %}.'
 fix: '{{ paintedwolf.next_steps }}'
 instead: Branch on Code INSTRUCT_WORKER_WAITING; do not retry the same call
 x-paintedwolf-scenarios:
@@ -22,3 +22,10 @@ x-paintedwolf-scenarios:
       session_role: coordinator
       worker: parser-fix
       tool: instruct_worker
+      reason: prerequisite
+  - id: run_paused
+    vars:
+      session_role: coordinator
+      worker: parser-fix
+      tool: instruct_worker
+      reason: run_paused

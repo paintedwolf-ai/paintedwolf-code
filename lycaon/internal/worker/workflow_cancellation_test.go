@@ -14,6 +14,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// resumeRun lets the workers of the paused run go, as going on does.
+func resumeRun(t *testing.T, database db.Handle) error {
+	t.Helper()
+	_, err := database.ExecContext(t.Context(), `UPDATE workflow_runs SET status = 'running' WHERE id = 'run'`)
+	return err
+}
+
 func pauseHold(status api.WorkerStatus) workerstate.HoldReason {
 	if status == api.WorkerStatusHeld {
 		return workerstate.HeldByPause
@@ -66,7 +73,7 @@ func TestWorkflowCancellationPreservesClaimsUntilRuntimeSettlement(t *testing.T)
 			if won {
 				t.Fatal("workflow stop allowed retry")
 			}
-			testutil.FailErr(t, "resume held workflow workers", queries.ReleaseWorkflowWorkers(t.Context(), db.NullString("run")))
+			testutil.FailErr(t, "resume held workflow workers", resumeRun(t, database))
 			if scope == "running" {
 				// A resumed worker is outside the earlier pause's cancellation set.
 				claimCancellationWorker(t, q)

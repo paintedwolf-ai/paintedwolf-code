@@ -136,7 +136,7 @@ func (s *Commands) CommitCommand(ctx context.Context, run *api.WorkflowRun, muta
 		return fmt.Errorf("workflow worker mutation cannot cancel all and running-only")
 	}
 	if mutation.Workers.HoldPending {
-		if err = queries.SetWorkflowRunHoldsWorkers(ctx, db.SetWorkflowRunHoldsWorkersParams{HoldsWorkers: 1, ID: run.ID}); err == nil {
+		if err = queries.SetWorkflowRunHoldsWorkers(ctx, run.ID); err == nil {
 			err = queries.HoldWorkflowWorkers(ctx, db.NullString(run.ID))
 		}
 	}
@@ -150,15 +150,10 @@ func (s *Commands) CommitCommand(ctx context.Context, run *api.WorkflowRun, muta
 			RequestedAt: db.NullString(timelayout.Format(time.Now().UTC())), WorkflowRunID: db.NullString(run.ID),
 		})
 	}
-	if err == nil && mutation.Workers.ReleaseHeld {
-		if err = queries.SetWorkflowRunHoldsWorkers(ctx, db.SetWorkflowRunHoldsWorkersParams{HoldsWorkers: 0, ID: run.ID}); err == nil {
-			err = queries.ReleaseWorkflowWorkers(ctx, db.NullString(run.ID))
-		}
-	}
 	if err != nil {
 		return err
 	}
-	if mutation.Workers != (runstate.WorkerMutation{}) {
+	if mutation.Workers != (runstate.WorkerMutation{}) || endsPause(previous.Status, run.Status) {
 		// Publish worker events in the workflow transaction.
 		if err := s.transactions.jobs.EnqueueRunJobEventsTx(ctx, tx, s.transactions.outbox, run.ID); err != nil {
 			return err
@@ -193,12 +188,7 @@ func (s *Commands) CommitCommand(ctx context.Context, run *api.WorkflowRun, muta
 		return err
 	}
 	committed = true
-	if s.transactions.outbox != nil {
-		s.transactions.outbox.Notify()
-	}
-	if mutation.Workers.ReleaseHeld && s.transactions.workers != nil {
-		s.transactions.workers.NotifyRunnable()
-	}
+	s.transactions.announce()
 	return nil
 }
 
@@ -261,8 +251,6 @@ func (s *Commands) CancelActiveTree(ctx context.Context, target *api.WorkflowRun
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	if s.transactions.outbox != nil {
-		s.transactions.outbox.Notify()
-	}
+	s.transactions.announce()
 	return runs, nil
 }

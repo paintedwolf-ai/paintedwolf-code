@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -344,6 +345,30 @@ func TestParentReadingPrerequisitesAndDeliveryExclusion(t *testing.T) {
 		ws := r.WholeSetWait("")
 		if ws.Satisfied || ws.InterruptReason != workeroutcomes.WaitInterruptPrerequisiteAction || len(ws.ActionableDependents) != 1 {
 			t.Fatalf("failed producer must prompt prerequisite action, got %+v", ws)
+		}
+	})
+
+	t.Run("work_held_by_a_paused_run_is_outstanding", func(t *testing.T) {
+		f := newLifecycleFixture(t)
+		done := f.createWorker(t, "done", "c-done", "path-explorer", "read", "")
+		finished := f.enqueueAndAdmit(t, done, "job-done", api.WorkerStatusRunning, readScope, "", nil)
+		f.settleJob(t, done, 1, finished, api.WorkerStatusComplete, "complete", api.WorkerMergeStatus(""), "", true)
+		again := f.createWorker(t, "again", "c-again", "path-explorer", "read", "")
+		held := f.enqueueAndAdmit(t, again, "job-again", api.WorkerStatusHeld, readScope, "", nil)
+		for _, reason := range []workerstate.HoldReason{workerstate.HeldByPause, workerstate.HeldForRound} {
+			_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET hold_reason = ? WHERE id = ?`, string(reason), held)
+			testutil.FailErr(t, "set the hold", err)
+			r := f.read(t)
+			if ws := r.WholeSetWait(""); ws.Satisfied || ws.InterruptReason != workeroutcomes.WaitInterruptNone {
+				t.Errorf("held for %s: whole-set = %+v, want it to stay open", reason, ws)
+			}
+			if got, want := r.Work().RunPausedCount == 1, reason == workerstate.HeldByPause; got != want {
+				t.Errorf("held for %s: work = %+v", reason, r.Work())
+			}
+		}
+		f.settleJob(t, again, 1, held, api.WorkerStatusComplete, "complete", api.WorkerMergeStatus(""), "", true)
+		if ws := f.read(t).WholeSetWait(""); !ws.Satisfied {
+			t.Errorf("after the held work ended: whole-set = %+v, want it satisfied", ws)
 		}
 	})
 

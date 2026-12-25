@@ -24,13 +24,12 @@ func TestWorkflowReleaseWakesWorkerClaimerAfterCommit(t *testing.T) {
 	store.Transactions.SetWorkerRunnableNotifier(notifier)
 	run := &api.WorkflowRun{
 		SessionID: "session-release", WorkflowID: "plan", WorkflowVersion: "1",
-		Status: api.WorkflowRunStatusRunning, CurrentPhase: "work",
+		Status: api.WorkflowRunStatusPaused, CurrentPhase: "work",
 	}
 	testutil.FailErr(t, "create workflow run", store.State.CreateState(t.Context(), run, "", nil))
-	run.UpdatedAt = time.Now().UTC()
+	run.Status, run.UpdatedAt = api.WorkflowRunStatusRunning, time.Now().UTC()
 	err := store.Commands.CommitCommand(t.Context(), run, runstate.CommandMutation{
 		OperationID: "release-operation", Kind: "resume", InputDigest: "release-digest",
-		Workers: runstate.WorkerMutation{ReleaseHeld: true},
 	})
 	testutil.FailErr(t, "commit workflow release", err)
 	if notifier.calls != 1 {

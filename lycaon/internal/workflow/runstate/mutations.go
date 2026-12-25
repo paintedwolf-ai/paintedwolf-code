@@ -19,7 +19,6 @@ type WorkerMutation struct {
 	HoldPending   bool
 	CancelRunning bool
 	CancelAll     bool
-	ReleaseHeld   bool
 }
 
 type CommandRejection struct {

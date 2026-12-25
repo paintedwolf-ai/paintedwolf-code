@@ -286,7 +286,7 @@ func (m *Commands) Resume(ctx context.Context, runID string) (*api.WorkflowRun, 
 	run.UpdatedAt = time.Now().UTC()
 	sourceRevision := run.Revision
 	boundary := runstate.NewCommandBoundary(run, sourceRevision, "resumed", run.CurrentPhase, "")
-	if err := m.Journal.Commit(ctx, run, "resume", struct{}{}, nil, &boundary, "", runstate.WorkerMutation{ReleaseHeld: true}, nil); err != nil {
+	if err := m.Journal.Commit(ctx, run, "resume", struct{}{}, nil, &boundary, "", runstate.WorkerMutation{}, nil); err != nil {
 		return nil, err
 	}
 	m.Publication.PublishSession(ctx, run)
