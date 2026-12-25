@@ -5,19 +5,19 @@ import os
 from pathlib import Path
 import time
 
+import verification_resources as resources
 from verification_lifecycle.grants import allocated, minimum
 from verification_lifecycle.thinmint import scheduler_revision
-from verification_resources import capacity, explain_block, order_of
 
 MAX_REQUESTS = 32
 DEFAULT_MAX_ACTIVE_BATCHES = 8
-_EXPLAIN_SUPPORTS_LIMIT = "capacity_limit" in inspect.signature(explain_block).parameters
 
 
 def _explain_block(candidate, records, now=None, *, capacity_limit=None):
-    if _EXPLAIN_SUPPORTS_LIMIT and capacity_limit is not None:
-        return explain_block(candidate, records, now, capacity_limit=capacity_limit)
-    return explain_block(candidate, records, now)
+    fn = resources.explain_block
+    if capacity_limit is not None and "capacity_limit" in inspect.signature(fn).parameters:
+        return fn(candidate, records, now, capacity_limit=capacity_limit)
+    return fn(candidate, records, now)
 
 
 def _cgroup_memory_limit_bytes():
@@ -120,7 +120,8 @@ def request_admissions_list(entry):
 
 
 def request_waiting_admissions(entry):
-    return [{**spec, "ticket": entry["ticket"], "name": entry["name"], "state": "queued", "order": order_of(entry)}
+    return [{**spec, "ticket": entry["ticket"], "name": entry["name"], "state": "queued",
+             "order": resources.order_of(entry)}
             for spec in request_admissions_list(entry)]
 
 
@@ -136,7 +137,7 @@ def admission_block(entry, records, *, capacity_limit=None, now=None):
 
 def plan_batch_prefix(entries, operations, *, capacity_limit=None, batch_ceiling=None, pressure=None, now=None):
     """Batch membership is fixed before source capture. Invocations use their own reservations."""
-    limit = capacity() if capacity_limit is None else capacity_limit
+    limit = resources.capacity() if capacity_limit is None else capacity_limit
     max_batches = batch_limit(limit, pressure=pressure) if batch_ceiling is None else batch_ceiling
     running = [e for e in entries if e.get("state") == "running" and e.get("kind") == "batch"]
     if len(running) >= max_batches:
@@ -162,17 +163,20 @@ def plan_batch_prefix(entries, operations, *, capacity_limit=None, batch_ceiling
 
 
 def capture_request_spec(entry):
-    return {"ticket": "~", "locks": ["snapshot"], "workers": 1, "order": order_of(entry)}
+    return {"ticket": "~", "locks": ["snapshot"], "workers": 1, "order": resources.order_of(entry)}
 
 
 def can_start_batch(entries, operations, ticket, *, paused=False, capacity_limit=None,
-                    batch_ceiling=None, pressure=None, now=None):
+                    batch_ceiling=None, pressure=None, now=None, prefix_fn=None):
     """Return the batch prefix to launch when `ticket` is the eligible leader and capture is unblocked."""
     if paused:
         return []
-    limit = capacity() if capacity_limit is None else capacity_limit
-    members = plan_batch_prefix(entries, operations, capacity_limit=limit,
-                                batch_ceiling=batch_ceiling, pressure=pressure, now=now)
+    limit = resources.capacity() if capacity_limit is None else capacity_limit
+    if prefix_fn is not None:
+        members = prefix_fn(entries, operations)
+    else:
+        members = plan_batch_prefix(entries, operations, capacity_limit=limit,
+                                    batch_ceiling=batch_ceiling, pressure=pressure, now=now)
     if not members or members[0]["ticket"] != ticket:
         return []
     independent = independent_operations(operations)
@@ -184,7 +188,7 @@ def can_start_batch(entries, operations, ticket, *, paused=False, capacity_limit
 def host_snapshot(entries, operations, *, paused=False, capacity_limit=None, batch_ceiling=None,
                   memory=None, pressure=None, now=None, monotonic=None, revision=None):
     """Capture one consistent host-level resource and backlog snapshot for admission and status."""
-    limit = capacity() if capacity_limit is None else capacity_limit
+    limit = resources.capacity() if capacity_limit is None else capacity_limit
     max_batches = batch_limit(limit, pressure=pressure) if batch_ceiling is None else batch_ceiling
     independent = independent_operations(operations)
     reserved = sum(op["workers"] for op in independent if op.get("state") == "running")
@@ -230,7 +234,8 @@ def _decision_base(snapshot, *, effective_min, requested_max, current_grant):
 
 def decide_operation(candidate, operations, *, capacity_limit=None, paused=False, snapshot=None, now=None):
     """Evaluate admission for one stage or invocation reservation at a frozen instant."""
-    limit = (snapshot["workers"] if snapshot is not None else capacity()) if capacity_limit is None else capacity_limit
+    limit = ((snapshot["workers"] if snapshot is not None else resources.capacity())
+             if capacity_limit is None else capacity_limit)
     snap = snapshot or host_snapshot([], operations, paused=paused, capacity_limit=limit, now=now)
     resources = effective_operation_resources(candidate)
     base = _decision_base(snap, **resources)
@@ -261,7 +266,8 @@ def _request_bounds(entry):
 def decide_request(entry, entries, operations, *, paused=False, capacity_limit=None, batch_ceiling=None,
                    pressure=None, snapshot=None, now=None, assigned_batch=None):
     """Evaluate admission for one submitted request using the same path as execution and replay."""
-    limit = (snapshot["workers"] if snapshot is not None else capacity()) if capacity_limit is None else capacity_limit
+    limit = ((snapshot["workers"] if snapshot is not None else resources.capacity())
+             if capacity_limit is None else capacity_limit)
     snap = snapshot or host_snapshot(entries, operations, paused=paused, capacity_limit=limit,
                                      batch_ceiling=batch_ceiling, pressure=pressure, now=now)
     effective_min, requested_max, normalized = _request_bounds(entry)

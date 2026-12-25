@@ -142,13 +142,15 @@ def _operation_scope(op, run_kinds):
 def status_details(queue):
     status = queue.status()
     paused = bool(status["paused"])
+    cap_workers = (status.get("capacity") or {}).get("workers")
     snapshot = host_snapshot(status["runs"], status["operations"], paused=paused,
-                             capacity_limit=status["capacity"]["workers"],
+                             capacity_limit=cap_workers,
                              batch_ceiling=MAX_ACTIVE_BATCHES)
     status["sampled_at"] = snapshot["sampled_at"]
     status["sampled_monotonic"] = snapshot["sampled_monotonic"]
     status["scheduler_revision"] = snapshot["scheduler_revision"]
-    status["capacity"].update(
+    status.setdefault("capacity", {}).update(
+        workers=snapshot["workers"],
         reserved=snapshot["reserved_workers"],
         available=snapshot["available_workers"],
         memory_total_mib=snapshot["memory_total_mib"],
@@ -368,7 +370,8 @@ def subscribe(queue, lease_class, lock_file, root, binary, arguments, plan, envi
                         from verification_resources import entries as reservations
                         operations = reservations(queue, lock_file)
                         members = can_start_batch(entries, operations, lease.entry["ticket"],
-                                                  paused=paused, batch_ceiling=MAX_ACTIVE_BATCHES)
+                                                  paused=paused, batch_ceiling=MAX_ACTIVE_BATCHES,
+                                                  prefix_fn=batch_prefix)
                         if members:
                             supervisor = launch(queue, members, environment, lock_file)
                             assignment = read_json(assignment_path)
