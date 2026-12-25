@@ -122,10 +122,10 @@ var tableLifetimes = map[string]tableLifetime{
 	"source_snapshot_roots":      {Class: lifetimeCache, Reason: "snapshot root references"},
 	"source_snapshot_boundaries": {Class: lifetimeCache, Reason: "snapshot boundary markers"},
 
-	"invocation_program_revision_pins":          cascadeOwnedBy("invocation_program_executions"),
-	"invocation_program_revision_pin_segments":  cascadeOwnedBy("invocation_program_executions"),
-	"invocation_program_publication_pages":      cascadeOwnedBy("invocation_program_publications"),
-	"invocation_program_publication_fallbacks":  cascadeOwnedBy("invocation_program_publications"),
+	"invocation_program_revision_pins":         cascadeOwnedBy("invocation_program_executions"),
+	"invocation_program_revision_pin_segments": cascadeOwnedBy("invocation_program_executions"),
+	"invocation_program_publication_pages":     cascadeOwnedBy("invocation_program_publications"),
+	"invocation_program_publication_fallbacks": cascadeOwnedBy("invocation_program_publications"),
 
 	"artifact_refs":                   cascadeOwnedBy("artifacts"),
 	"artifacts":                       cascadeOwnedBy("projects"),
