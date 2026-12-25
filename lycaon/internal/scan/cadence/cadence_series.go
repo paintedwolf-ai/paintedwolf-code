@@ -125,6 +125,16 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 	return out, unread
 }
 
+// keepStoredWhenUnread lets callers that act on an already-known root continue
+// with its stored scanners while the selection file cannot be read.
+func keepStoredWhenUnread(series []scanbase.SeriesRow, err error) ([]scanbase.SeriesRow, error) {
+	var unread *scancatalog.UnreadSelectionError
+	if len(series) > 0 && errors.As(err, &unread) {
+		return series, nil
+	}
+	return series, err
+}
+
 func (p seriesPlanner) prepareSeriesRowsLocked(rows []*scanbase.SeriesRow) []scanbase.SeriesRow {
 	now := nowUTC(p.c)
 	stored := make([]scanbase.SeriesRow, 0, len(rows))

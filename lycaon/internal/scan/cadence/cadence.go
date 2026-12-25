@@ -93,7 +93,7 @@ func (c *Service) BaselineRoot(ctx context.Context, projectDir string) error {
 		return err
 	}
 	c.mu.Lock()
-	series, err := seriesPlanner{c: c}.syncLocked(ctx, canonical)
+	series, err := keepStoredWhenUnread(seriesPlanner{c: c}.syncLocked(ctx, canonical))
 	c.mu.Unlock()
 	if err != nil || len(series) == 0 {
 		return err
@@ -154,7 +154,7 @@ func (c *Service) NoteWrites(ctx context.Context, projectDir string, paths []str
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	series, err := planner.syncLocked(ctx, canonical)
+	series, err := keepStoredWhenUnread(planner.syncLocked(ctx, canonical))
 	if err != nil {
 		return err
 	}
@@ -185,7 +185,7 @@ func (c *Service) NoteTree(ctx context.Context, projectDir string, fileCount int
 	planner := seriesPlanner{c: c}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	series, err := planner.syncLocked(ctx, canonical)
+	series, err := keepStoredWhenUnread(planner.syncLocked(ctx, canonical))
 	if err != nil {
 		return err
 	}

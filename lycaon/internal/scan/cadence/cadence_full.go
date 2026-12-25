@@ -55,7 +55,7 @@ func (c *Service) RequestFull(ctx context.Context, projectDir string, scannerIDs
 }
 
 func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, scannerIDs []string, trigger api.ScanTrigger) (string, error) {
-	series, err := seriesPlanner(f).syncLocked(ctx, canonical)
+	series, err := keepStoredWhenUnread(seriesPlanner(f).syncLocked(ctx, canonical))
 	if err != nil {
 		return "", err
 	}
