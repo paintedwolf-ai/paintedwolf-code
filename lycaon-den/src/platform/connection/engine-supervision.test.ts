@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { INSTALLATION_STOPS, engineDown, engineState, parseEngineState, setEngineStateForTest } from "./engine-supervision.ts";
+import { engineDown, engineState, parseEngineState, setEngineStateForTest } from "./engine-supervision.ts";
 
 const exit = { signal: 9, description: "was killed by signal 9 (SIGKILL)" };
 
@@ -16,7 +16,7 @@ describe("engine supervision state", () => {
       .toEqual({ state: "stopped", exit, failure: "another engine is already serving this store" });
   });
 
-  it.each(INSTALLATION_STOPS)("keeps %s as the reason no engine can start", (installation) => {
+  it.each(["desktop_restart_required", "desktop_reinstall_required"] as const)("keeps %s as the reason no engine can start", (installation) => {
     expect(parseEngineState({ state: "stopped", exit, installation })).toEqual({ state: "stopped", exit, installation });
   });
 

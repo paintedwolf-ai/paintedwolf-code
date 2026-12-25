@@ -12,8 +12,8 @@ export type EngineExit = {
 };
 
 /** Mirrors `InstallationStop` in `src-tauri/src/sidecar/supervisor.rs`. */
-export const INSTALLATION_STOPS = ["desktop_restart_required", "desktop_reinstall_required"] as const;
-export type InstallationStop = (typeof INSTALLATION_STOPS)[number];
+const INSTALLATION_STOPS = ["desktop_restart_required", "desktop_reinstall_required"] as const;
+type InstallationStop = (typeof INSTALLATION_STOPS)[number];
 
 /** Mirrors `EngineState` in `src-tauri/src/sidecar/supervisor.rs`. */
 export type EngineState =

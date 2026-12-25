@@ -11,7 +11,7 @@ import {
 } from "../../test/source-corpus.ts";
 import { VITEST_REPOSITORY_SCAN_TIMEOUT_MS } from "../../test/vitest-timeouts.ts";
 import { START_FAILURES } from "../../notices/client-notices.generated.ts";
-import { INSTALLATION_STOPS } from "./engine-supervision.ts";
+import { parseEngineState } from "./engine-supervision.ts";
 import { UPDATE_ERROR_MESSAGES } from "../../settings/system/update-error.ts";
 
 const tauriSourceRoot = join(denRoot, "src-tauri", "src");
@@ -192,7 +192,14 @@ describe("Tauri IPC parity", { timeout: VITEST_REPOSITORY_SCAN_TIMEOUT_MS }, () 
     if (body === undefined) throw new Error("InstallationStop not found in sidecar/supervisor.rs");
     const codes = [...body.matchAll(/^\s*(\w+),/gm)]
       .map(([, variant]) => variant!.replace(/[A-Z]/g, (c, i: number) => (i > 0 ? "_" : "") + c.toLowerCase()));
-    expect([...INSTALLATION_STOPS].sort()).toEqual(codes.sort());
+    expect(codes).not.toEqual([]);
+    for (const code of codes) {
+      expect(parseEngineState({ state: "stopped", exit: { description: "stopped" }, installation: code })).toEqual({
+        state: "stopped",
+        exit: { description: "stopped" },
+        installation: code,
+      });
+    }
   });
 
   it("Den reads every EngineState the shell publishes", () => {
