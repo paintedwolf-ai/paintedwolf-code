@@ -3,14 +3,6 @@ package sandbox
 
 import "context"
 
-// ExecMode controls whether an agent profile may trigger host subprocess execution.
-type ExecMode string
-
-const (
-	ExecModeNone        ExecMode = "none"
-	ExecModeAllowlisted ExecMode = "allowlisted"
-)
-
 // ToolAccess is the workflow-declared breadth of an agent's tool surface.
 type ToolAccess string
 
@@ -35,7 +27,6 @@ type SandboxBoundary interface {
 	AssertReadScope(ctx context.Context, projectDir, relPath, profileID string) error
 	AssertWriteScope(ctx context.Context, projectDir, relPath, profileID string) error
 	AssertToolAllowed(ctx context.Context, profileID, toolName string, access ToolAccess) error
-	ExecMode(ctx context.Context, profileID string) ExecMode
 	// ToolDeferred reports whether the profile allows toolName but keeps its
 	// schema out of the upfront LLM surface (loaded on demand via request_tools).
 	ToolDeferred(profileID, toolName string, access ToolAccess) bool
