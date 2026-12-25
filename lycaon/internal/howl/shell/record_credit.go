@@ -218,11 +218,11 @@ func evidenceRelationsRead(p *admit.Plan, shape admit.SelectShape, servedBy func
 }
 
 // DirectRecordQuery returns an executable read-only sqlite3 query for rel's
-// identity and content columns, or "" if a database of dbKind does not serve rel
-// or rel requires table-valued function arguments. dbOperand is a quoted shell word.
-func DirectRecordQuery(rel recordrelations.Relation, dbKind recordrelations.Database, dbOperand string) string {
-	dbOperand = strings.TrimSpace(dbOperand)
-	if rel.Name == "" || dbOperand == "" || rel.Database != dbKind || len(rel.Arguments) > 0 || len(rel.Evidence.Identity) == 0 || len(rel.Evidence.Content) == 0 {
+// identity and content columns, or "" if a database of the given kind does not
+// serve rel or rel needs function arguments. operand is the quoted command word
+// for that database.
+func DirectRecordQuery(rel recordrelations.Relation, kind recordrelations.Database, operand string) string {
+	if rel.Name == "" || operand == "" || rel.Database != kind || len(rel.Arguments) > 0 || len(rel.Evidence.Identity) == 0 || len(rel.Evidence.Content) == 0 {
 		return ""
 	}
 	cols := make([]string, 0, len(rel.Evidence.Identity)+len(rel.Evidence.Content))
@@ -249,7 +249,7 @@ func DirectRecordQuery(rel recordrelations.Relation, dbKind recordrelations.Data
 		}
 		q += " WHERE " + strings.Join(preds, " AND ")
 	}
-	return `sqlite3 -readonly ` + dbOperand + ` "` + q + `"`
+	return "sqlite3 -readonly " + operand + ` "` + q + `"`
 }
 
 func newUncreditedRead(rel recordrelations.Relation, servedBy, reason string) UncreditedRecordRead {

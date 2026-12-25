@@ -44,18 +44,15 @@ type recordTarget struct {
 }
 
 func frameRecordTarget(frame *workspace.Frame, key string) recordTarget {
-	for _, entry := range frame.Entries() {
-		if entry.Key != key {
-			continue
-		}
-		target := recordTarget{kind: recordrelations.RootDatabase, rootID: entry.RootID()}
-		if entry.Records() {
-			target.kind = recordrelations.RecordsDatabase
-		}
-		target.operand, _, _ = frame.Operand(entry.RootID(), entry.Label)
-		return target
+	entry, operand, ok := frame.Served(key)
+	if !ok {
+		return recordTarget{}
 	}
-	return recordTarget{}
+	kind := recordrelations.RootDatabase
+	if entry.Records() {
+		kind = recordrelations.RecordsDatabase
+	}
+	return recordTarget{kind: kind, operand: operand, rootID: entry.RootID()}
 }
 
 func (t recordTarget) directQuery(rel recordrelations.Relation) string {
@@ -64,7 +61,7 @@ func (t recordTarget) directQuery(rel recordrelations.Relation) string {
 
 // recordDatabaseReads records which records reached stdout and which reads
 // earned no credit, each against the database that served it.
-func recordDatabaseReads(out *tools.ToolInvocationOut, result shell.Result, sink tools.RecordSink, pipe any, locate func(key string) recordTarget) {
+func recordDatabaseReads(out *tools.ToolInvocationOut, frame *workspace.Frame, result shell.Result, sink tools.RecordSink, pipe any) {
 	for _, pin := range result.RecordPins {
 		relName, id, ok := evidence.ParseRecordSourcePin(pin.Source.SourceID)
 		if !ok {
@@ -74,7 +71,7 @@ func recordDatabaseReads(out *tools.ToolInvocationOut, result shell.Result, sink
 		if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
 			continue
 		}
-		target := locate(pin.Root)
+		target := frameRecordTarget(frame, pin.Root)
 		out.AddEmittedRecordPin(tools.EmittedRecordPin{
 			SourceID:     pin.Source.SourceID,
 			Relation:     relName,
@@ -89,7 +86,7 @@ func recordDatabaseReads(out *tools.ToolInvocationOut, result shell.Result, sink
 	for _, u := range result.UncreditedRecordReads {
 		read := tools.UncreditedRecordRead{Relation: u.Relation, EvidenceKind: u.EvidenceKind, Reason: u.Reason}
 		if rel, ok := recordrelations.Lookup(u.Relation); ok {
-			target := locate(u.Root)
+			target := frameRecordTarget(frame, u.Root)
 			read.DirectQuery, read.RootID = target.directQuery(rel), target.rootID
 		}
 		out.AddUncreditedRecordRead(read)
@@ -115,10 +112,11 @@ func selectDatabaseOperationMode(ctx context.Context, boundary *sandbox.Boundary
 		return "", false
 	}
 	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-	recordsScoped := false
-	if reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{}); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
-		recordsScoped = true
+	reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{})
+	if !ok {
+		return "", false
 	}
+	recordsScoped := reach.CommandScope == recordrelations.CommandScopeRecords
 	return commandmode.SelectModeUnder(spec, bound, entry.Records() || recordsScoped || tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
 }
 
@@ -157,9 +155,11 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 		scope := command.DatabaseScopeFor(dispatch, request)
 		recordsScoped := false
 		if tc := paths.ToolContext(); boundary != nil {
-			if reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{}); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
-				recordsScoped = true
+			reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{})
+			if !ok {
+				return command.NativePrepared{}, recordaccess.ErrUnavailable
 			}
+			recordsScoped = reach.CommandScope == recordrelations.CommandScopeRecords
 		}
 		mode, known := commandmode.SelectModeUnder(spec, bound, entry.Records() || recordsScoped || !scope.Writable)
 		if !known {
@@ -229,7 +229,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				}
 				gate.Finish(ctx, result, err)
 				sink, pipe := tools.RecordSinkFromContext(ctx)
-				recordDatabaseReads(tc.Effects.Out, result, sink, pipe, func(key string) recordTarget { return frameRecordTarget(frame, key) })
+				recordDatabaseReads(tc.Effects.Out, frame, result, sink, pipe)
 				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.EffectNone}
 				if n := len(result.Commits); n != 0 {
 					receipt := result.Commits[n-1]
@@ -306,48 +306,12 @@ func incompleteReasons(result shell.Result) string {
 	return " records_incomplete_reason=" + strings.Join(reasons, ",")
 }
 
-// databaseBroker is shared by managed command and Portable Python. It never
-// derives an identity, view or storage decision from the guest environment.
+// databaseBroker is shared by managed command and Portable Python. It binds the
+// records this invocation may read to every database it opens.
 func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, frame *workspace.Frame, parser *sourceparse.Parser, budget relation.Budget, execution string, allow bool) (shell.Broker, error) {
-	if frame == nil || execution == "" || memory == nil || tc.Host.Databases != frame {
-		return nil, workspace.ErrUnavailable
-	}
-	retained, err := databaseCacheBudget()
+	base, err := sourceBroker(parent, tc, boundary, catalog, memory, frame, parser, budget, execution, allow)
 	if err != nil {
 		return nil, err
-	}
-	cache, err := frame.SyntaxCache(retained)
-	if err != nil {
-		return nil, err
-	}
-	attach := databaseAnalysis(parent, parser, frame)
-	base, err := frame.StoredBroker(projectpaths.DatabaseDir(tc), allow, func(ctx context.Context, key, rootID string) (relation.Source, io.Closer, error) {
-		for _, r := range tc.Source.Roots {
-			if r.ID != rootID || r.Outside {
-				continue
-			}
-			dir, err := tools.CallerRootDir(tc, r)
-			if err != nil {
-				return nil, nil, workspace.ErrUnavailable
-			}
-			r.Path = dir
-			scope, err := boundary.CompileReadScope(ctx, r.Path, tc.ProfileID())
-			if err != nil {
-				return nil, nil, workspace.ErrUnavailable
-			}
-			revisions := native.ExecutionRevisions{Boundary: boundary, Memory: memory}
-			capture, closeReads := revisions.InventorySources(tc, rootID)
-			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Capture: capture, PinnedAt: time.Now()}
-			source := graph.NewScopedSource(cache, view, parser, budget, attach)
-			return source, databaseRelease(func() error { err := source.Close(); view.Close(); closeReads(); return err }), nil
-		}
-		return nil, nil, workspace.ErrUnavailable
-	})
-	if err != nil {
-		return nil, err
-	}
-	if boundary == nil {
-		return nil, workspace.ErrUnavailable
 	}
 	if tc.Host.BindRecords != nil {
 		if err := tc.Host.BindRecords(parent, &tc); err != nil {
@@ -371,6 +335,46 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 			return nil
 		}
 		return tc.Host.RootRecordReaders(entry.RootID(), incarnation)
+	})
+}
+
+// sourceBroker opens stored databases over the source graph, without records.
+// It never derives an identity, view or storage decision from the guest
+// environment.
+func sourceBroker(parent context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, frame *workspace.Frame, parser *sourceparse.Parser, budget relation.Budget, execution string, allow bool) (shell.Broker, error) {
+	if boundary == nil || frame == nil || execution == "" || memory == nil || tc.Host.Databases != frame {
+		return nil, workspace.ErrUnavailable
+	}
+	retained, err := databaseCacheBudget()
+	if err != nil {
+		return nil, err
+	}
+	cache, err := frame.SyntaxCache(retained)
+	if err != nil {
+		return nil, err
+	}
+	attach := databaseAnalysis(parent, parser, frame)
+	return frame.StoredBroker(projectpaths.DatabaseDir(tc), allow, func(ctx context.Context, key, rootID string) (relation.Source, io.Closer, error) {
+		for _, r := range tc.Source.Roots {
+			if r.ID != rootID || r.Outside {
+				continue
+			}
+			dir, err := tools.CallerRootDir(tc, r)
+			if err != nil {
+				return nil, nil, workspace.ErrUnavailable
+			}
+			r.Path = dir
+			scope, err := boundary.CompileReadScope(ctx, r.Path, tc.ProfileID())
+			if err != nil {
+				return nil, nil, workspace.ErrUnavailable
+			}
+			revisions := native.ExecutionRevisions{Boundary: boundary, Memory: memory}
+			capture, closeReads := revisions.InventorySources(tc, rootID)
+			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Capture: capture, PinnedAt: time.Now()}
+			source := graph.NewScopedSource(cache, view, parser, budget, attach)
+			return source, databaseRelease(func() error { err := source.Close(); view.Close(); closeReads(); return err }), nil
+		}
+		return nil, nil, workspace.ErrUnavailable
 	})
 }
 

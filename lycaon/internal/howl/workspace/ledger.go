@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 )
 
 // Ledger uses a dedicated private SQLite handle owned and cleared by the
@@ -16,7 +19,7 @@ func OpenLedger(ctx context.Context, db *sql.DB) (*Ledger, error) {
 	if db == nil {
 		return nil, ErrUnavailable
 	}
-	_, err := db.ExecContext(ctx, `
+	err := sqlconn.Change(ctx, db, `
  CREATE TABLE IF NOT EXISTS activations (owner TEXT PRIMARY KEY,ready INTEGER NOT NULL CHECK(ready IN (0,1)));
  CREATE TABLE IF NOT EXISTS reviews (
     owner TEXT NOT NULL, authority TEXT NOT NULL, plan TEXT PRIMARY KEY, target TEXT NOT NULL,
@@ -233,7 +236,7 @@ func reserve(ctx context.Context, tx *sql.Tx, scope, key, label string) (string,
 	return "", ErrUnavailable
 }
 
-var validNamespace = regexp.MustCompile("^db(_([2-9]|[1-9][0-9]{1,8}))?$")
+var validNamespace = regexp.MustCompile("^(?:" + enginepaths.DatabaseVariablePattern + ")$")
 
 // ReadNamespace restores only a verified session reservation before mutation admission.
 func ReadNamespace(ctx context.Context, db *sql.DB, project, session string) (string, error) {

@@ -2,6 +2,7 @@ package sessionadmin
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -14,11 +15,34 @@ import (
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
+
+// databaseGone reports a database, review or worker that the request can no
+// longer reach. Any other error means that it was not read.
+func databaseGone(err error) bool {
+	return workspace.Withdrawn(err) || errors.Is(err, workspace.ErrUnavailable) || errors.Is(err, workspace.ErrStale) || errors.Is(err, workspace.ErrBusy)
+}
+
+// databaseRefused reports a decision about the request, against the current
+// state of the database, its rights or its sources.
+func databaseRefused(err error) bool {
+	var rejected *toolrejection.ToolReject
+	var changed *native.ExecutionRevisionConflict
+	if databaseGone(err) || errors.Is(err, native.ErrDatabaseDestinationScope) || errors.As(err, &rejected) || errors.As(err, &changed) {
+		return true
+	}
+	switch shell.Kind(err) {
+	case shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownObject, shell.UnknownName, shell.Missing, shell.Stale, shell.ReviewDenied, shell.Admission, shell.AlreadyPublished, shell.BudgetExceeded:
+		return true
+	case shell.Recovery, shell.Execution, shell.Uncertain, shell.Interrupted:
+	}
+	return false
+}
 
 func databaseBudget() (projectpaths.DatabaseBudget, error) {
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
@@ -84,6 +108,28 @@ func listDatabase(ctx context.Context, f *workspace.Frame, e workspace.Entry, bu
 	return row, nil
 }
 
+func listDatabases(ctx context.Context, f *workspace.Frame, budget projectpaths.DatabaseBudget) ([]wire.SessionDatabase, error) {
+	var rows []wire.SessionDatabase
+	var keys []string
+	for _, e := range f.Entries() {
+		row, err := listDatabase(ctx, f, e, budget)
+		// A database that left this chat, or whose folder is being moved, has
+		// nothing to list. Any other failure would hide what waits for review.
+		if workspace.Withdrawn(err) || errors.Is(err, workspace.ErrBusy) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, row)
+		keys = append(keys, e.Key)
+	}
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	return rows, f.Guard(ctx, keys, func() error { return nil })
+}
+
 func (s *Lifecycle) HandleListSessionDatabases(w http.ResponseWriter, r *http.Request) {
 	sess, profile, ok := s.databaseChat(w, r)
 	if !ok {
@@ -92,7 +138,11 @@ func (s *Lifecycle) HandleListSessionDatabases(w http.ResponseWriter, r *http.Re
 	ctx := sandbox.WithSessionID(r.Context(), sess.ID)
 	out := wire.SessionDatabases{}
 	w.Header().Set("Cache-Control", "no-store")
-	f := s.Sessions.Workspace.DatabaseFrame(ctx, sess, profile)
+	f, err := s.Sessions.Workspace.DatabaseFrame(ctx, sess, profile)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	if f == nil {
 		httpio.WriteJSON(w, http.StatusOK, out)
 		return
@@ -102,17 +152,9 @@ func (s *Lifecycle) HandleListSessionDatabases(w http.ResponseWriter, r *http.Re
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	var keys []string
-	for _, e := range f.Entries() {
-		row, err := listDatabase(ctx, f, e, budget)
-		if err != nil {
-			continue
-		}
-		out.Entries = append(out.Entries, row)
-		keys = append(keys, e.Key)
-	}
-	if len(keys) > 0 && f.Guard(ctx, keys, func() error { return nil }) != nil {
-		out.Entries = nil
+	if out.Entries, err = listDatabases(ctx, f, budget); err != nil {
+		s.responses.InternalError(w, r, err)
+		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, out)
 }
@@ -133,8 +175,12 @@ func (s *Lifecycle) HandleReviewSessionDatabase(w http.ResponseWriter, r *http.R
 	}
 	ctx := sandbox.WithSessionID(r.Context(), sess.ID)
 	out, err := s.reviewSessionDatabase(ctx, sess, profile, req)
-	if err != nil {
+	if databaseRefused(err) {
 		s.responses.Fail(w, wire.ApiErrorCodeNotFound, "proposal unavailable or changed")
+		return
+	}
+	if err != nil {
+		s.responses.InternalError(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -170,8 +216,11 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 		return out, workspace.ErrUnavailable
 	}
 	tc, err := s.Sessions.ToolContext.Build(ctx, sess, profile, inject.Machine{ProfileID: profile})
+	if err := errors.Join(err, tc.Host.DatabasesUnread); err != nil {
+		return out, err
+	}
 	f := tc.Host.Databases
-	if err != nil || f == nil || tc.Source.ReadOnly || tc.Source.AskMode {
+	if f == nil || tc.Source.ReadOnly || tc.Source.AskMode {
 		return out, workspace.ErrUnavailable
 	}
 	ctx = tools.SandboxScopeContext(ctx, tc)
@@ -203,7 +252,7 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 		prepare := runner.Preparation
 		history, err := prepare.History.Load(ctx, sess)
 		if err != nil {
-			return out, workspace.ErrUnavailable
+			return out, err
 		}
 		tc.Turn.TurnSurfaceID = prepare.Surface(ctx, sess, profile, prepare.History.ApplyView(ctx, sess, history))
 	}

@@ -27,7 +27,7 @@ type imageManifest struct {
 
 func (s *workspaceStore) withImage(ctx context.Context, b []byte, fn func(context.Context, *sql.Conn) error) (err error) {
 	if len(b) > ImageBytes {
-		return errors.New("transfer quota")
+		return ErrQuota
 	}
 	d := sqlite.NewPrivateDriver()
 	defer d.ReleasePrivateModules()
@@ -62,7 +62,7 @@ func (s *workspaceStore) withImage(ctx context.Context, b []byte, fn func(contex
 
 func (s *workspaceStore) snapshotTable(ctx context.Context, name string) ([]byte, proof, error) {
 	if s.policy.Reserved(name) {
-		return nil, nil, errors.New("protected table")
+		return nil, nil, fail(Unsupported, "protected table")
 	}
 	deps, err := s.objects(ctx, "main", name)
 	if err != nil {
@@ -72,7 +72,9 @@ func (s *workspaceStore) snapshotTable(ctx context.Context, name string) ([]byte
 		return nil, nil, err
 	}
 	var canonical string
-	if err := s.c.QueryRowContext(ctx, "SELECT name FROM main.howl_objects WHERE name=? AND kind='table'", name).Scan(&canonical); err != nil {
+	if err := s.c.QueryRowContext(ctx, "SELECT name FROM main.howl_objects WHERE name=? AND kind='table'", name).Scan(&canonical); errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, classify(UnknownObject, err)
+	} else if err != nil {
 		return nil, nil, err
 	}
 	m := imageManifest{s.leases["main"].RootID, canonical, schema.Digest(), s.generations["main"], deps.ordered()}
@@ -98,7 +100,7 @@ func (s *workspaceStore) snapshotTable(ctx context.Context, name string) ([]byte
 				return err
 			}
 			if len(image) == 0 || len(image) > ImageBytes {
-				return errors.New("transfer quota")
+				return ErrQuota
 			}
 			return nil
 		})
@@ -256,7 +258,7 @@ func createTable(ctx context.Context, to *sql.Conn, name string, policy admit.Po
 		if len(toks) < 3 || admit.Fold(toks[0]) != "create" || admit.Fold(toks[1]) != kind && !(kind == "index" && admit.Fold(toks[1]) == "unique" && admit.Fold(toks[2]) == "index") {
 			return nil, errors.New("invalid image declaration")
 		}
-		plan, err := policy.Compile(to, text, toks)
+		plan, err := policy.Compile(ctx, to, text, toks)
 		if err != nil {
 			return nil, err
 		}
@@ -275,7 +277,7 @@ func createTable(ctx context.Context, to *sql.Conn, name string, policy admit.Po
 		}
 	}
 	if table == nil {
-		return nil, errors.New("missing portable table")
+		return nil, fail(UnknownObject, "missing portable table")
 	}
 	return table, nil
 }
@@ -286,7 +288,7 @@ func independentLayout(ctx context.Context, from *sql.Conn, name string) ([]decl
 		return nil, err
 	}
 	if external {
-		return nil, errors.New("cross-table constraints require a grouped transfer")
+		return nil, fail(Unsupported, "cross-table constraints require a grouped transfer")
 	}
 	return declarations(ctx, from, name)
 }

@@ -3,14 +3,12 @@ package toolhost
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -22,117 +20,35 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/closeoutevidence"
 	"github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
-	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// emptyGraph is a root with no source, so a root query reads only its records.
-type emptyGraph struct{}
-
-func (emptyGraph) Load(context.Context, []string) (relation.Snapshot, error) {
-	return relation.Snapshot{ID: "empty", ContentDigest: "empty", Tables: map[string][][]any{
-		"snapshot": {{int64(relation.SchemaVersion), "empty", "root", nil, int64(0)}},
-	}}, nil
-}
-
-type pipelineRecordsBroker struct {
-	readers *recordrelations.Readers
-}
-
-func (b pipelineRecordsBroker) Open(_ context.Context, operand string, _ bool) (*shell.Lease, error) {
-	ok := func(context.Context) error { return nil }
-	auth := func(context.Context, string) error { return nil }
-	if filepath.Base(operand) != "records.db" {
-		return &shell.Lease{
-			RootID:        "root-1",
-			New:           true,
-			Memory:        true,
-			ReadOnly:      true,
-			Source:        emptyGraph{},
-			RecordReaders: b.readers,
-			Authorize:     auth,
-			Validate:      ok,
-			Close:         func() error { return nil },
-		}, nil
-	}
-	return &shell.Lease{
-		RootID:        "records",
-		New:           true,
-		Memory:        true,
-		ReadOnly:      true,
-		Records:       true,
-		RecordReaders: b.readers,
-		Authorize:     auth,
-		Validate:      ok,
-		Close:         func() error { return nil },
-	}, nil
-}
-
-func (b pipelineRecordsBroker) Guard(_ context.Context, _ []string, publish func() error) error {
-	return publish()
-}
-
+// wireRecordsSQLiteFixture serves readers from records.db and from the one
+// root database, behind the real sqlite3 and its workspace frame.
 func wireRecordsSQLiteFixture(t *testing.T, readers *recordrelations.Readers) *programtest.Fixture {
 	t.Helper()
-	f, _, _, _ := recordsFixture(t, nil)
+	f, _, _, _ := recordsFixture(t, []string{"root"})
+	serveRecords(t, f, readers, func(string) *recordrelations.Readers { return readers })
+	return f
+}
+
+func serveRecords(t *testing.T, f *programtest.Fixture, records *recordrelations.Readers, root func(rootID string) *recordrelations.Readers) {
+	t.Helper()
 	evidence.ClearUncreditedRecords(f.Session)
 	t.Cleanup(func() { evidence.ClearUncreditedRecords(f.Session) })
-
-	baseOwners := f.Runtime.Owners
-	f.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, spill tooloutput.SpillAdmission) (command.ProgramOwners, error) {
-		owners, err := baseOwners(tc, paths, memory, spill)
-		if err != nil {
-			return owners, err
-		}
-		owners.Natives["sqlite3"] = command.NativeOperation{
-			Tool:        "sqlite3",
-			ClosedForms: true,
-			SelectMode:  func(context.Context, commandprogram.Fields) (string, bool) { return "query", true },
-			Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
-				args := req.Argv.Values()[1:]
-				return command.NativePrepared{
-					Mode: "query",
-					Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-						out := &databaseOutput{sink: streams.Output}
-						res, err := shell.Run(ctx, shell.Invocation{
-							Args:        args,
-							Stdin:       streams.Input,
-							Stdout:      out,
-							Stderr:      io.Discard,
-							Broker:      pipelineRecordsBroker{readers: readers},
-							Budget:      projectpaths.DatabaseBudget{Memory: memory},
-							OperationID: req.Invocation.Identity.ExecutionID,
-						})
-						sink, pipe := tools.RecordSinkFromContext(ctx)
-						recordDatabaseReads(tc.Effects.Out, res, sink, pipe, func(key string) recordTarget {
-							if key == "records" {
-								return recordTarget{kind: recordrelations.RecordsDatabase, operand: `"$db/records.db"`}
-							}
-							return recordTarget{kind: recordrelations.RootDatabase, operand: `"$db/root.db"`, rootID: key}
-						})
-						if err != nil {
-							if witness := out.closure(err); witness != nil {
-								return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, witness
-							}
-							return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
-						}
-						return toolcontract.ProducerResult{Status: res.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
-					},
-				}, nil
-			},
-		}
-		return owners, nil
+	configure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		configure(tc)
+		tc.Host.RecordReaders = records
+		tc.Host.RootRecordReaders = func(rootID, _ string) *recordrelations.Readers { return root(rootID) }
 	}
-	return f
 }
 
 func runRecordsCommand(t *testing.T, f *programtest.Fixture, script string) (command.ProgramOutcome, []evidence.Record) {

@@ -257,7 +257,7 @@ func TestRecordCreditRejectsInferredIdentityAggregatesAndTransforms(t *testing.T
 				}
 			}
 			if !found {
-				t.Fatalf("uncredited=%+v want messages/recall/%s with DirectQuery", res.UncreditedRecordReads, tc.wantReason)
+				t.Fatalf("uncredited=%+v want messages/recall/%s", res.UncreditedRecordReads, tc.wantReason)
 			}
 		})
 	}
@@ -442,8 +442,8 @@ func TestDirectRecordQueryTargetsActualDatabaseOrOmits(t *testing.T) {
 	if !ok {
 		t.Fatal("messages relation missing from catalog")
 	}
-	if q := DirectRecordQuery(msgRel, recordrelations.RecordsDatabase, `"$db/records.db"`); !strings.Contains(q, ` "$db/records.db" `) {
-		t.Fatalf("DirectRecordQuery(messages) = %q, want $db/records.db", q)
+	if q := DirectRecordQuery(msgRel, recordrelations.RecordsDatabase, `"$db_2/records.db"`); !strings.HasPrefix(q, `sqlite3 -readonly "$db_2/records.db" "`) {
+		t.Fatalf("DirectRecordQuery(messages) = %q, want the given operand", q)
 	}
 	if q := DirectRecordQuery(msgRel, recordrelations.RootDatabase, `"$db/root.db"`); q != "" {
 		t.Fatalf("RecordsDatabase relation must not target RootDatabase, got %q", q)
@@ -458,7 +458,7 @@ func TestDirectRecordQueryTargetsActualDatabaseOrOmits(t *testing.T) {
 	if q := DirectRecordQuery(rootRel, recordrelations.RecordsDatabase, `"$db/records.db"`); q != "" {
 		t.Fatalf("RootDatabase relation must not target RecordsDatabase, got %q", q)
 	}
-	if q := DirectRecordQuery(rootRel, recordrelations.RootDatabase, `"$db/alpha.db"`); !strings.Contains(q, ` "$db/alpha.db" `) {
-		t.Fatalf("DirectRecordQuery(rootRel, RootDatabase, $db/alpha.db) = %q, want $db/alpha.db", q)
+	if q := DirectRecordQuery(rootRel, recordrelations.RootDatabase, `"$db/my app.db"`); !strings.HasPrefix(q, `sqlite3 -readonly "$db/my app.db" "`) {
+		t.Fatalf("DirectRecordQuery(rootRel) = %q, want the given operand", q)
 	}
 }

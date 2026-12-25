@@ -156,7 +156,12 @@ func DatabaseRecovery(tc tools.ToolContext, boundary *sandbox.Boundary, entry *w
 		hasWorkspaceRoot := false
 		var writable []string
 		writableMore := 0
+		discoveryReadOnly := false
 		for _, e := range visible {
+			// The records entry is offered only for a statement that read it.
+			if e.Records() {
+				continue
+			}
 			operand, _, entryReadOnly := frame.Operand(e.RootID(), e.Label)
 			if operand == "" {
 				continue
@@ -166,6 +171,9 @@ func DatabaseRecovery(tc tools.ToolContext, boundary *sandbox.Boundary, entry *w
 					hasWorkspaceRoot = true
 					break
 				}
+			}
+			if len(out.Visible) == 0 {
+				discoveryReadOnly = entryReadOnly
 			}
 			if len(out.Visible) < toolrejection.DatabaseVisibleCap {
 				out.Visible = append(out.Visible, operand)
@@ -189,7 +197,7 @@ func DatabaseRecovery(tc tools.ToolContext, boundary *sandbox.Boundary, entry *w
 		if out.Discovery == "" && len(out.Visible) > 0 {
 			out.Discovery = out.Visible[0]
 			if !recordsEntry {
-				_, _, readOnly = frame.Operand(visible[0].RootID(), visible[0].Label)
+				readOnly = discoveryReadOnly
 			}
 			out.Relation = ""
 		}

@@ -71,39 +71,15 @@ type RootEffectsQuery struct {
 	RootID    string
 	// Path, when non-empty, narrows the snapshot query to effects at that path.
 	Path string
-	// HeldEpoch, when non-empty, is compared by equality against the project's
-	// current epoch before filtering by AfterSeq.
-	HeldEpoch string
-	AfterSeq  int64
-	// PageSize bounds one explicit page when > 0. When <= 0, QueryRootEffects
-	// pages through the entire retained range within the single read transaction
-	// so no retained match is silently dropped.
-	PageSize int
 }
 
 // RootEffectsSnapshot is a single-transaction read of the project's opaque
 // source-history epoch, current ordinal revision, and ordered effects for one root.
 type RootEffectsSnapshot struct {
-	Epoch        string
-	Ordinal      int64
-	Effects      []Effect
-	HasMore      bool
-	NextAfterSeq int64
+	Epoch   string
+	Ordinal int64
+	Effects []Effect
 }
-
-// ResetCursorError reports that a caller's held epoch does not match the
-// project's current source-history epoch. Epochs are opaque and compared only
-// for equality, never ordered.
-type ResetCursorError struct {
-	HeldEpoch    string
-	CurrentEpoch string
-}
-
-func (e *ResetCursorError) Error() string {
-	return fmt.Sprintf("source history epoch reset: held %q, current %q", e.HeldEpoch, e.CurrentEpoch)
-}
-
-const rootEffectsInternalPageSize = 2000
 
 // ensureProjectEpochTx returns the project's opaque source-history epoch inside
 // the active write transaction, minting a new UUID when none is set yet.
@@ -145,10 +121,6 @@ func ensureProjectEpochQuery(ctx context.Context, q *db.Queries, cache *TxBatchC
 
 // QueryRootEffects reads the project's (epoch, ordinal) revision and ordered
 // source_effects for one root and branch within a single read transaction snapshot.
-// When q.HeldEpoch is non-empty and unequal to the current epoch, it returns
-// *ResetCursorError before filtering by q.AfterSeq.
-// When q.PageSize <= 0, it pages through the entire retained range within that
-// same snapshot so no retained row is truncated.
 func (s *History) QueryRootEffects(ctx context.Context, q RootEffectsQuery) (RootEffectsSnapshot, error) {
 	if s == nil || s.sqlDB == nil {
 		return RootEffectsSnapshot{}, fmt.Errorf("ledger not configured")
@@ -168,41 +140,8 @@ func (s *History) QueryRootEffects(ctx context.Context, q RootEffectsQuery) (Roo
 	if err != nil {
 		return RootEffectsSnapshot{}, fmt.Errorf("read source history snapshot revision: %w", err)
 	}
-	if q.HeldEpoch != "" && q.HeldEpoch != snap.Epoch {
-		return snap, &ResetCursorError{HeldEpoch: q.HeldEpoch, CurrentEpoch: snap.Epoch}
-	}
-
-	singlePage := q.PageSize > 0
-	pageLimit := q.PageSize
-	if !singlePage {
-		pageLimit = rootEffectsInternalPageSize
-	}
-	cursor := q.AfterSeq
-	for {
-		fetchLimit := pageLimit
-		if singlePage {
-			fetchLimit = pageLimit + 1
-		}
-		batch, err := queryRootEffectsPageTx(ctx, tx, q.ProjectID, q.RootID, q.Branch.String(), q.Path, snap.Epoch, cursor, fetchLimit)
-		if err != nil {
-			return RootEffectsSnapshot{}, err
-		}
-		if singlePage {
-			if len(batch) > pageLimit {
-				snap.HasMore = true
-				batch = batch[:pageLimit]
-			}
-			snap.Effects = batch
-			if len(batch) > 0 {
-				snap.NextAfterSeq = batch[len(batch)-1].Ordinal
-			}
-			break
-		}
-		snap.Effects = append(snap.Effects, batch...)
-		if len(batch) < pageLimit {
-			break
-		}
-		cursor = batch[len(batch)-1].Ordinal
+	if snap.Effects, err = rootEffectsTx(ctx, tx, q, snap.Epoch); err != nil {
+		return RootEffectsSnapshot{}, err
 	}
 	if len(snap.Effects) > 0 {
 		if err := s.walk.hydrateEffectAuthors(ctx, q.ProjectID, snap.Effects); err != nil {
@@ -212,59 +151,26 @@ func (s *History) QueryRootEffects(ctx context.Context, q RootEffectsQuery) (Roo
 	return snap, nil
 }
 
-func queryRootEffectsPageTx(
-	ctx context.Context,
-	tx *sql.Tx,
-	projectID, rootID, branchID, pathFilter, fallbackEpoch string,
-	afterSeq int64,
-	limit int,
-) ([]Effect, error) {
-	var (
-		rows *sql.Rows
-		err  error
-	)
-	if pathFilter != "" {
-		rows, err = tx.QueryContext(ctx, `
-			SELECT
-				e.id, e.project_id, e.operation_id, e.file_id,
-				COALESCE(e.before_version_id, ''), e.after_version_id,
-				e.root_id, e.path, e.from_root_id, e.from_path,
-				e.op, e.entry_kind, e.ordinal, e.epoch, e.change_class, e.created_ts,
-				o.branch_id, o.origin, o.cause, o.actor_label,
-				o.session_id, o.job_id, o.turn, o.tool_call_id, o.tool_name,
-				o.batch_id, o.capture_quality,
-				COALESCE(o.git_transition_id, ''), COALESCE(o.command_window_id, '')
-			FROM source_effects e
-			JOIN source_operations o ON o.id = e.operation_id
-			WHERE e.project_id = ?
-			  AND e.root_id = ?
-			  AND o.branch_id = ?
-			  AND e.path = ?
-			  AND e.ordinal > ?
-			ORDER BY e.ordinal ASC
-			LIMIT ?
-		`, projectID, rootID, branchID, pathFilter, afterSeq, limit)
-	} else {
-		rows, err = tx.QueryContext(ctx, `
-			SELECT
-				e.id, e.project_id, e.operation_id, e.file_id,
-				COALESCE(e.before_version_id, ''), e.after_version_id,
-				e.root_id, e.path, e.from_root_id, e.from_path,
-				e.op, e.entry_kind, e.ordinal, e.epoch, e.change_class, e.created_ts,
-				o.branch_id, o.origin, o.cause, o.actor_label,
-				o.session_id, o.job_id, o.turn, o.tool_call_id, o.tool_name,
-				o.batch_id, o.capture_quality,
-				COALESCE(o.git_transition_id, ''), COALESCE(o.command_window_id, '')
-			FROM source_effects e
-			JOIN source_operations o ON o.id = e.operation_id
-			WHERE e.project_id = ?
-			  AND e.root_id = ?
-			  AND o.branch_id = ?
-			  AND e.ordinal > ?
-			ORDER BY e.ordinal ASC
-			LIMIT ?
-		`, projectID, rootID, branchID, afterSeq, limit)
+func rootEffectsTx(ctx context.Context, tx *sql.Tx, q RootEffectsQuery, fallbackEpoch string) ([]Effect, error) {
+	args := []any{q.ProjectID, q.RootID, q.Branch.String()}
+	atPath := ""
+	if q.Path != "" {
+		atPath, args = " AND e.path = ?", append(args, q.Path)
 	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT
+			e.id, e.project_id, e.operation_id, e.file_id,
+			COALESCE(e.before_version_id, ''), e.after_version_id,
+			e.root_id, e.path, e.from_root_id, e.from_path,
+			e.op, e.entry_kind, e.ordinal, e.epoch, e.change_class, e.created_ts,
+			o.branch_id, o.origin, o.cause, o.actor_label,
+			o.session_id, o.job_id, o.turn, o.tool_call_id, o.tool_name,
+			o.batch_id, o.capture_quality,
+			COALESCE(o.git_transition_id, ''), COALESCE(o.command_window_id, '')
+		FROM source_effects e
+		JOIN source_operations o ON o.id = e.operation_id
+		WHERE e.project_id = ? AND e.root_id = ? AND o.branch_id = ?`+atPath+`
+		ORDER BY e.ordinal ASC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query root source effects: %w", err)
 	}

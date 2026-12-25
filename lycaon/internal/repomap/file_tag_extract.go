@@ -13,9 +13,6 @@ import (
 type FileTagOutcome struct {
 	Tags        []Tag
 	Definitions []DefinitionSpan
-	Calls       []CallReference
-	Units       []StructuralUnit
-	Callables   []CallableFact
 	Language    string
 	Failure     *tsparse.Failure
 	Skip        SkipStats
@@ -106,28 +103,15 @@ func definitionSpans(raw []gotreesitter.Tag) []DefinitionSpan {
 		if !strings.HasPrefix(tag.Kind, "definition.") {
 			continue
 		}
-		startByte := int(tag.Range.StartByte)
-		endByte := int(tag.Range.EndByte)
-		startRow := int(tag.Range.StartPoint.Row)
-		endRow := int(tag.Range.EndPoint.Row)
-		endCol := int(tag.Range.EndPoint.Column)
-		firstLine, lastLine := InclusiveLineSpan(startByte, endByte, startRow, endRow, endCol)
-		nameLine := int(tag.NameRange.StartPoint.Row) + 1
-		if tag.NameRange.EndByte <= tag.NameRange.StartByte {
-			nameLine = firstLine
-		}
 		out = append(out, DefinitionSpan{
 			Kind:      strings.TrimPrefix(tag.Kind, "definition."),
 			Name:      tag.Name,
-			StartByte: startByte,
-			EndByte:   endByte,
-			StartRow:  startRow,
+			StartByte: int(tag.Range.StartByte),
+			EndByte:   int(tag.Range.EndByte),
+			StartRow:  int(tag.Range.StartPoint.Row),
 			StartCol:  int(tag.Range.StartPoint.Column),
-			EndRow:    endRow,
-			EndCol:    endCol,
-			NameLine:  nameLine,
-			FirstLine: firstLine,
-			LastLine:  lastLine,
+			EndRow:    int(tag.Range.EndPoint.Row),
+			EndCol:    int(tag.Range.EndPoint.Column),
 		})
 	}
 	return out
@@ -171,8 +155,8 @@ func extractTagFromMatch(m gotreesitter.QueryMatch, source []byte) gotreesitter.
 	return tag
 }
 
-func tagSourceWithGrammarTree(ctx context.Context, rel string, src []byte, entry grammars.LangEntry, scope FactScope, retainTree bool) (FileTagOutcome, *gotreesitter.Tree) {
-	parsed := defaultTaggerCache.tagWithOptions(ctx, entry, src, scope, retainTree)
+func tagSourceWithGrammarTree(ctx context.Context, rel string, src []byte, entry grammars.LangEntry, retainTree bool) (FileTagOutcome, *gotreesitter.Tree) {
+	parsed := defaultTaggerCache.tagWithOptions(ctx, entry, src, retainTree)
 	if parsed.failure != nil {
 		skip := SkipStats{ParseFailed: 1}
 		if parsed.failure.Incomplete() {
@@ -183,8 +167,8 @@ func tagSourceWithGrammarTree(ctx context.Context, rel string, src []byte, entry
 	return parsed.facts.FileTags(rel, entry.Name, src), parsed.tree
 }
 
-// FileTags projects successful extraction into the same file-relative
-// navigation result used by TagsFromBytesWithGrammar. Pass the original source bytes.
+// FileTags projects successful extraction into the file-relative result of
+// TagsFromBytesWithGrammar. Pass the original source bytes.
 func (f TreeFacts) FileTags(rel, language string, src []byte) FileTagOutcome {
 	if !f.HasTagger {
 		return FileTagOutcome{Language: language, Skip: SkipStats{NoTagger: 1}}
@@ -192,9 +176,6 @@ func (f TreeFacts) FileTags(rel, language string, src []byte) FileTagOutcome {
 	out := FileTagOutcome{
 		Tags:        definitionTags(rel, language, f.Tags, src),
 		Definitions: f.Definitions,
-		Calls:       f.Calls,
-		Units:       f.Units,
-		Callables:   f.Callables,
 		Language:    language,
 	}
 	if len(out.Tags) == 0 {

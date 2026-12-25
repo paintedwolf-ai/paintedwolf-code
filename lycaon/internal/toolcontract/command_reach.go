@@ -83,11 +83,12 @@ type CommandReach struct {
 	aliasForm      map[string]string
 	commandAliases map[string][]string
 	externalForm   string
+	databaseForm   string
 	portablePython []string
 }
 
 // CommandReachCatalogError refuses command reach over a catalog that cannot
-// be read or does not declare its program selector validly.
+// be read or gives a sole-command role to more than one command.
 type CommandReachCatalogError struct{ Err error }
 
 func (e *CommandReachCatalogError) Error() string { return "command reach catalog: " + e.Err.Error() }
@@ -122,8 +123,16 @@ func BuildCommandReach(language LanguageCatalog) (*CommandReach, error) {
 // ProgramSelector returns the declared program selector command, or "".
 func (t *CommandReach) ProgramSelector() string { return t.externalForm }
 
+// SessionDatabaseCommand returns the command declared to operate on session
+// databases, or "".
+func (t *CommandReach) SessionDatabaseCommand() string { return t.databaseForm }
+
 func newCommandReach(language LanguageCatalog, identities map[string][]string) (*CommandReach, error) {
 	selector, _, err := language.ProgramSelector()
+	if err != nil {
+		return nil, &CommandReachCatalogError{Err: err}
+	}
+	databases, _, err := language.SessionDatabaseCommand()
 	if err != nil {
 		return nil, &CommandReachCatalogError{Err: err}
 	}
@@ -137,6 +146,7 @@ func newCommandReach(language LanguageCatalog, identities map[string][]string) (
 		aliasForm:      map[string]string{},
 		commandAliases: map[string][]string{},
 		externalForm:   selector.Name,
+		databaseForm:   databases.Name,
 	}
 	for _, spec := range language.Commands {
 		out.commands[spec.Name] = true
