@@ -2,6 +2,7 @@ package recovery
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,6 +72,11 @@ func NewCoordinator(cfg CoordinatorConfig) (*Coordinator, error) {
 		}
 	}
 	c.ensureSpaceReserve()
+	if c.cfg.GitStore != nil {
+		if err := reconcileOrphanedCheckpointLeases(context.Background(), c); err != nil {
+			return nil, err
+		}
+	}
 	return c, nil
 }
 
