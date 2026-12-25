@@ -29,13 +29,26 @@ var joiningForms = []string{
 	"f() { [[ $1 = go ]] || R; E; }; f go; f x & G", "f() { [[ $1 = go ]] || R; E; }; f go & f x; G",
 	"{ E & } > refused; F", "for x in 1 2; do [[ $x = 1 ]] || R; E & done; F", "{ for x in 1 2; do [[ $x = 1 ]] || R; E & done; F; } & G", "{ { E; F; } & } > refused", "{ E & F; } & R; G", "( E & R; F ) & G",
 	"for x in 1 2; do eval '[[ $x = 1 ]] || R; E'; done; F", "for x in 1 2; do eval '[[ $x = 1 ]] || R; E' & done; F",
-	"for x in 1 2; do if [[ $x = 1 ]]; then E; else R; F; fi; done", "eval \"trap 'E' 0\"; R; F", "( trap 'E' 0; R ); F", "trap 'E; R; F' 0; G", `trap "E; [[ x = \"x\" ]]; R; F" 0; G`,
+	"for x in 1 2; do if [[ $x = 1 ]]; then E; else R; F; fi; done", "eval \"trap 'E' 0\"; R; F", "( trap 'E' 0; R ); F", "f() { trap 'E' 0; F; }; f; f & R", "for x in 1 2; do { trap 'E' 0; [[ $x = 2 ]] || R; F; } & done; G", "trap 'E; R; F' 0; G", `trap "E; [[ x = \"x\" ]]; R; F" 0; G`,
 }
 
-// unitRecorder keeps the text of every source unit the program reaches.
+// unitRecorder keeps the text of every source unit the program reaches and the
+// nodes its ledger is told of.
 type unitRecorder struct {
-	mu    sync.Mutex
-	texts map[string]string
+	mu      sync.Mutex
+	texts   map[string]string
+	reached map[commandsurface.NodeID]bool
+}
+
+func newUnitRecorder(program string) *unitRecorder {
+	return &unitRecorder{texts: map[string]string{"program": program}, reached: map[commandsurface.NodeID]bool{}}
+}
+
+func (r *unitRecorder) ReachNode(_ context.Context, node commandsurface.NodeID) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.reached[node] = true
+	return nil
 }
 
 func (*unitRecorder) BeginExecution(context.Context, toolcontract.OperationInvocation, string) error {
@@ -56,7 +69,8 @@ func (r *unitRecorder) RegisterSourceUnit(_ context.Context, _ toolcontract.Oper
 // TestUnstartedStatementsLeaveNoTrace holds over every joining form: what a
 // program names as unstarted, neither it nor any of its jobs ever dispatches,
 // however many of the jobs had ended and been joined when it was asked; and
-// what a job names of itself, that job never dispatched.
+// what a job names of itself, that job never dispatched. The ledger never calls
+// a statement reached that the program names as unstarted.
 func TestUnstartedStatementsLeaveNoTrace(t *testing.T) {
 	t.Parallel()
 	expand := strings.NewReplacer("R", "rm x", "E", "echo one", "F", "echo two", "G", "echo three")
@@ -64,7 +78,7 @@ func TestUnstartedStatementsLeaveNoTrace(t *testing.T) {
 		t.Run(form, func(t *testing.T) {
 			t.Parallel()
 			f := newEvalFixture(t)
-			units := &unitRecorder{texts: map[string]string{"program": expand.Replace(form)}}
+			units := newUnitRecorder(expand.Replace(form))
 			f.ports.Executions = units
 			f.sources.files["unit.sh"] = expand.Replace("R; E")
 			out, _ := f.run(t, t.Context(), units.texts["program"])
@@ -88,8 +102,16 @@ func TestUnstartedStatementsLeaveNoTrace(t *testing.T) {
 				wantNoTrace(t, units.texts, f.jobs.starts[ended].Unstarted(), f.log.argv()[before:])
 				ended++
 			}
+			runs := append([]*StatementStarts{out.Starts}, f.jobs.starts...)
 			for _, named := range sentences {
 				wantNoTrace(t, units.texts, named, f.log.argv())
+				for _, run := range runs {
+					for key, left := range run.behind {
+						if units.reached[key.node] && slices.Contains(named, left.UnstartedStatement) {
+							t.Errorf("the ledger calls the unstarted %v reached", left)
+						}
+					}
+				}
 				seen := map[UnstartedStatement]bool{}
 				for _, left := range named {
 					if seen[left] {
@@ -130,11 +152,14 @@ func TestUnstartedStatementsAreComplete(t *testing.T) {
 		"f() { echo one; }; f; rm x; f":                                                             {"f"},
 		"f() { rm x; echo one; }; f; echo two":                                                      {"echo one", "echo two"},
 		"{ echo one; echo two; } > refused; echo three":                                             {"echo one", "echo two", "echo three"},
-		"{ { x=1; echo $x; }; echo two; } > refused":                                                {"x=1", "echo $x", "echo two"},
+		"{ { x=1; echo $x; }; echo two; } > refused":                                                {"{ x=1; echo $x; }", "echo two"},
+		"{ make; echo one; } > refused; echo two":                                                   {"make", "echo one", "echo two"},
+		"{ echo $(echo one); echo two; } > refused":                                                 {"echo two"},
+		"for x in 1 2; do echo $x; echo two; done > refused":                                        {"echo $x", "echo two"},
 		"{ echo one > kept; } > refused; echo two":                                                  {"echo one > kept", "echo two"},
 		"{ echo one 2> kept; } > refused; echo two":                                                 {"echo one 2> kept", "echo two"},
-		"f() { echo one; }; { f; } > refused; echo two":                                             {"echo one", "echo two"},
-		"f() { echo one; }; f; { f; } > refused; echo two":                                          {"echo two"},
+		"f() { echo one; }; { f; } > refused; echo two":                                             {"f", "echo two"},
+		"f() { echo one; }; f; { f; } > refused; echo two":                                          {"f", "echo two"},
 		"case a in b) echo one;; a) rm x; echo two;; esac; echo three":                              {"echo two", "echo three"},
 		"echo one & rm x; echo two":                                                                 {"echo two"},
 		"rm x":                                                                                      {},
@@ -191,6 +216,32 @@ func TestJobNamesItsOwnRest(t *testing.T) {
 				if !slices.Equal(got, want) {
 					t.Fatalf("named %q, want %q", got, want)
 				}
+			}
+		})
+	}
+}
+
+// TestRunningJobHidesOnlyWhatItCouldBegin covers a refused job the program
+// joined while an earlier job still runs.
+func TestRunningJobHidesOnlyWhatItCouldBegin(t *testing.T) {
+	t.Parallel()
+	for source, want := range map[string][]string{
+		"echo three & { rm x; echo one; } &":                                        {"echo one"},
+		"run() { rm x; echo one; }; echo three & { run; echo two; } &":              {"echo two"},
+		"for x in 1 2; do { [[ $x = 1 ]] || rm x; echo one; } & done":               {},
+		"for x in 1 2; do { trap 'echo one' 0; [[ $x = 1 ]] || rm x; pwd; } & done": {},
+	} {
+		t.Run(source, func(t *testing.T) {
+			t.Parallel()
+			f := newEvalFixture(t)
+			out, _ := f.run(t, t.Context(), source)
+			_, _ = f.jobs.runs[1](t.Context(), Streams{})
+			got := []string{}
+			for _, left := range out.Starts.Unstarted(JobStarts{Starts: f.jobs.starts[0]}, JobStarts{Starts: f.jobs.starts[1], Joined: true, Ended: true}) {
+				got = append(got, source[left.Span.StartByte:left.Span.EndByte])
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("named %q, want %q", got, want)
 			}
 		})
 	}

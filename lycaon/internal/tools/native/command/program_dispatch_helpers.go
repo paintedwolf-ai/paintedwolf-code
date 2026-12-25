@@ -126,6 +126,15 @@ func (d *ProgramDispatcher) RegisterSourceUnit(ctx context.Context, _ toolcontra
 	return d.run.recorder.RegisterSourceUnit(ctx, d.run.root.Identity.ProgramID, toolcontract.ProgramSource{UnitID: unitID, Pin: source.Pin, DetailReference: sourceRef}, nodes)
 }
 
+// ReachNode records in the program ledger that a run came to a statement or a
+// part of one.
+func (d *ProgramDispatcher) ReachNode(ctx context.Context, node commandsurface.NodeID) error {
+	if d.run.recorder == nil {
+		return nil
+	}
+	return d.run.recorder.ReachNode(context.WithoutCancel(ctx), d.run.root.Identity.ProgramID, string(node))
+}
+
 // BeginExecution records an execution the evaluator runs itself. A catalog
 // builtin (true, test, [[, export) also commits its owner-start marker; a
 // structural execution (pipeline, group, function, substitution, job,

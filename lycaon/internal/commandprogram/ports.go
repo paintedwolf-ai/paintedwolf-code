@@ -310,7 +310,11 @@ type NestedCommand interface {
 
 // ExecutionRecorder records an execution the evaluator runs itself before any
 // descendant is dispatched, and settles it with its record once.
+// ReachNode records that a run came to a statement or a part of one. An
+// execution does not show it: a branch or a loop has none, and one is prepared
+// before the files around its statement are open.
 type ExecutionRecorder interface {
+	ReachNode(context.Context, commandsurface.NodeID) error
 	BeginExecution(context.Context, toolcontract.OperationInvocation, string) error
 	SettleExecution(context.Context, toolcontract.OperationInvocation, ChildRecord) error
 }

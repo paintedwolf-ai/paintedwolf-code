@@ -282,8 +282,15 @@ func (f *frame) predicates() PredicateRuntime {
 }
 
 func (f *frame) testExpression(ctx context.Context, s commandsurface.Statement, c commandsurface.TestExpression) error {
-	return f.inProcess(ctx, s, "[[", func(ctx context.Context, inv toolcontract.OperationInvocation) (toolcontract.ProducerResult, error) {
+	// A word that could not be expanded leaves no answer to settle as a status.
+	var unexpanded error
+	err := f.inProcess(ctx, s, "[[", func(ctx context.Context, inv toolcontract.OperationInvocation) (toolcontract.ProducerResult, error) {
 		res, err := f.predicates().TestExpression(ctx, inv, c)
+		var substitution *SubstitutionError
+		if errors.As(err, &substitution) {
+			unexpanded = f.expansionRefusal(s.SyntaxLocation, err)
+			return ownerResult(err), unexpanded
+		}
 		var expErr *ExpansionError
 		if errors.As(err, &expErr) {
 			if expErr.Span.EndByte == 0 {
@@ -293,6 +300,10 @@ func (f *frame) testExpression(ctx context.Context, s commandsurface.Statement, 
 		}
 		return res, err
 	})
+	if err == nil {
+		err = unexpanded
+	}
+	return err
 }
 
 // inProcess runs a native host builtin as its own dynamic execution.

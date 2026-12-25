@@ -121,6 +121,9 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 	if op != "<(" && op != ">(" {
 		op = "<("
 	}
+	if err := f.reachPart(ctx, part.SyntaxLocation); err != nil {
+		return nil, err
+	}
 	run, err := f.beginRecorded(ctx, part.SyntaxLocation, op)
 	if err != nil {
 		return nil, err
@@ -340,7 +343,7 @@ func runArithmeticCommand(ctx context.Context, f *frame, s commandsurface.Statem
 }
 
 func runTrapCommand(f *frame, s commandsurface.Statement, c commandsurface.TrapCommand) error {
-	f.state.exitTrap = exitTrap{statements: c.Statements, unit: f.unit, sourceUnit: f.parent.SourceUnitID}
+	f.state.exitTrap = exitTrap{statements: c.Statements, unit: f.unit, sourceUnit: f.parent.SourceUnitID, shared: f.inSharedText()}
 	return f.builtinStatus(s.SyntaxLocation, "trap", 0)
 }
 
@@ -354,7 +357,7 @@ func runExitTrap(ctx context.Context, f *frame, bodyErr error) error {
 	g.unit, g.parent.SourceUnitID = trap.unit, trap.sourceUnit
 	if _, stopped := f.state.latch.Stop(); stopped || bodyErr != nil {
 		if g.halted(bodyErr) {
-			g.leaveAs(leftStatement{atExit: true}, trap.statements)
+			g.leaveAs(leftStatement{shared: trap.shared, atExit: true}, trap.statements)
 		}
 		// Trap bodies do not run when the program body already failed with a host or syntax error.
 		return nil

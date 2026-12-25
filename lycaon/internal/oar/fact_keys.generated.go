@@ -693,6 +693,7 @@ var (
 	KeyRulePattern                              = NewFactKey[string]("paintedwolf.rule_pattern", oarcore.TypeString)
 	KeyRuleScope                                = NewFactKey[string]("paintedwolf.rule_scope", oarcore.TypeString)
 	KeyRuleUnitID                               = NewFactKey[string]("paintedwolf.rule_unit_id", oarcore.TypeString)
+	KeyRunsAsWritten                            = NewFactKey[bool]("paintedwolf.runs_as_written", oarcore.TypeBool)
 	KeySameCallRun                              = NewFactKey[int64]("same_call_run", oarcore.TypeInt)
 	KeySameCodeRejectRun                        = NewFactKey[int64]("same_code_reject_run", oarcore.TypeInt)
 	KeySampleIdentifiers                        = NewFactKey[string]("paintedwolf.sample_identifiers", oarcore.TypeString)
