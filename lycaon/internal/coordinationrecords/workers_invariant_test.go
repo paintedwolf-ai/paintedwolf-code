@@ -2,8 +2,13 @@ package coordinationrecords_test
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
+	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -354,23 +359,93 @@ func (s *emptyStateSource) WorkerStates(ctx context.Context, sessionID string) (
 	return rows, nil
 }
 
-// TestReadWorkersStateNeverGuessesIdle verifies that (1) a worker closing
-// between ledger/board reads never produces an open/idle mismatch because
-// records.workers reads ledger and workerstate together, and (2) a missing or
-// failing state source returns an error instead of substituting idle.
+type observedConnector struct {
+	base    driver.Driver
+	dsn     string
+	onQuery func(query string)
+}
+
+func (c *observedConnector) Connect(context.Context) (driver.Conn, error) {
+	conn, err := c.base.Open(c.dsn)
+	if err != nil {
+		return nil, err
+	}
+	return &observedConn{Conn: conn, onQuery: c.onQuery}, nil
+}
+
+func (c *observedConnector) Driver() driver.Driver { return c.base }
+
+type observedConn struct {
+	driver.Conn
+	onQuery func(query string)
+}
+
+func (c *observedConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	qc, ok := c.Conn.(driver.QueryerContext)
+	if !ok {
+		return nil, driver.ErrSkip
+	}
+	rows, err := qc.QueryContext(ctx, query, args)
+	if err != nil {
+		return nil, err
+	}
+	return &observedRows{Rows: rows, query: query, onQuery: c.onQuery}, nil
+}
+
+func (c *observedConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	if bt, ok := c.Conn.(driver.ConnBeginTx); ok {
+		return bt.BeginTx(ctx, opts)
+	}
+	return c.Conn.Begin() //nolint:staticcheck // fallback for drivers without ConnBeginTx
+}
+
+type observedRows struct {
+	driver.Rows
+	query   string
+	onQuery func(query string)
+	fired   bool
+}
+
+func (r *observedRows) Next(dest []driver.Value) error {
+	err := r.Rows.Next(dest)
+	if err == nil && !r.fired && r.onQuery != nil {
+		r.fired = true
+		r.onQuery(r.query)
+	}
+	return err
+}
+
+func openObservedWorkerDB(t *testing.T, dbPath string, onQuery func(string)) *sql.DB {
+	t.Helper()
+	base, err := sql.Open("sqlite", dbPath)
+	testutil.FailErr(t, "open base sqlite", err)
+	drv := base.Driver()
+	_ = base.Close()
+	dsn := "file:" + dbPath + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)"
+	obs := sql.OpenDB(&observedConnector{base: drv, dsn: dsn, onQuery: onQuery})
+	t.Cleanup(func() { _ = obs.Close() })
+	return obs
+}
+
+// TestReadWorkersStateNeverGuessesIdle verifies that (1) a working worker that
+// settles and closes between the initial Workers list query and state
+// derivation inside one readers.Workers call is returned consistently as closed
+// with ended_at (never torn open+idle), and (2) a missing or empty state source
+// returns an error instead of substituting idle.
 func TestReadWorkersStateNeverGuessesIdle(t *testing.T) {
 	ctx := t.Context()
-	sqlDB := testdbfixture.Open(t, "workers-state-race.db")
-	testdbseed.InsertSession(t, sqlDB, "root", testdbseed.DefaultProjectID)
+	dbPath := filepath.Join(t.TempDir(), "workers-state-race.db")
+	writerDB := testdbfixture.OpenPath(t, dbPath)
+	testdbseed.InsertSession(t, writerDB, "root", testdbseed.DefaultProjectID)
 	ts := timelayout.Format(time.Now().UTC())
-	_, err := sqlDB.ExecContext(ctx, `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+	_, err := writerDB.ExecContext(ctx, `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
 		VALUES ('sess-w1', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'root', 'implementer', ?, ?, ?, 'root', NULL)`,
 		testdbseed.DefaultProjectID, ts, ts, ts)
 	testutil.FailErr(t, "insert child session", err)
 
-	recStore := workerrecords.New(sqlDB)
+	writerStore := workerrecords.New(writerDB)
 	rootActor := workerrecords.Actor{SessionID: "root", Role: workerrecords.RoleCoordinator, PrincipalID: "root"}
-	w1, err := recStore.CreateWorker(ctx, rootActor, workerrecords.Op{ID: "create-racer"}, workerrecords.WorkerSpec{
+	w1, err := writerStore.CreateWorker(ctx, rootActor, workerrecords.Op{ID: "create-racer"}, workerrecords.WorkerSpec{
 		Name:           "racer",
 		AgentType:      "implementer",
 		ScopeMode:      "write",
@@ -378,39 +453,58 @@ func TestReadWorkersStateNeverGuessesIdle(t *testing.T) {
 		Charter:        api.WorkerTaskCharter{Goal: "race test"},
 	})
 	testutil.FailErr(t, "create worker", err)
+	_, err = writerDB.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES ('job-racer', ?, 'root', 'sess-w1', 'implementer', 'running', 'p', 'b', ?)`,
+		testdbseed.DefaultProjectID, ts)
+	testutil.FailErr(t, "insert running job", err)
+	_, err = writerStore.AdmitRound(ctx, rootActor, workerrecords.Op{ID: "admit-racer"}, w1.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-racer", ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit running round", err)
 
+	var closeOnce sync.Once
+	var closedBetweenReads bool
+	obsDB := openObservedWorkerDB(t, dbPath, func(query string) {
+		// Intercept right after ListWorkersBySession returns the open worker
+		// row, before ReadStateSummary derives its state, and settle + close it.
+		if strings.Contains(query, "FROM workers") && strings.Contains(query, "session_id = ?") {
+			closeOnce.Do(func() {
+				_, sErr := db.New(writerDB).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
+					SettledAt: db.NullString(timelayout.Format(time.Now().UTC())),
+					JobID:     "job-racer",
+				})
+				testutil.FailErr(t, "settle round between reads", sErr)
+				_, cErr := writerStore.Close(ctx, rootActor, workerrecords.Op{ID: "close-racer"}, w1.WorkerID, "done")
+				testutil.FailErr(t, "close worker between reads", cErr)
+				closedBetweenReads = true
+			})
+		}
+	})
+
+	obsStore := workerrecords.New(obsDB)
 	roster := workerroster.Source{
 		Reader: workerops.Reader{
-			Records:   recStore,
+			Records:   obsStore,
 			Jobs:      noopJobs{},
 			Decisions: noopDecisions{},
 		},
 		Touches: noopTouches{},
 	}
-	src := &realRosterSource{records: recStore, roster: roster}
-
-	// Simulate a worker closing after a prior live read: records.workers reads
-	// ledger and workerstate together via WorkerStates, so it reports closed
-	// (with ended_at) rather than open+idle.
+	src := &realRosterSource{records: obsStore, roster: roster}
 	readers := &recordrelations.Readers{}
 	coordinationrecords.Bind(readers, coordinationrecords.Deps{
 		SessionID:     "root",
 		RootSessionID: "root",
 		Workers:       src,
 	})
-	beforeRows, _, err := readers.Workers(ctx, recordrelations.Request{})
-	testutil.FailErr(t, "read workers before close", err)
-	if len(beforeRows) != 1 || beforeRows[0].State != string(api.WorkerStateIdle) {
-		t.Fatalf("before close: got %+v, want 1 idle worker", beforeRows)
-	}
-
-	_, err = recStore.Close(ctx, rootActor, workerrecords.Op{ID: "close-racer"}, w1.WorkerID, "done")
-	testutil.FailErr(t, "close worker", err)
 
 	afterRows, _, err := readers.Workers(ctx, recordrelations.Request{})
-	testutil.FailErr(t, "read workers after close", err)
+	testutil.FailErr(t, "read workers with close between reads", err)
+	if !closedBetweenReads {
+		t.Fatal("interleaving hook did not fire on Workers query")
+	}
 	if len(afterRows) != 1 || afterRows[0].State != string(api.WorkerStateClosed) || afterRows[0].EndedAt == nil {
-		t.Fatalf("after close: got %+v, want 1 closed worker with ended_at", afterRows)
+		t.Fatalf("after close between reads: got %+v, want 1 closed worker with ended_at", afterRows)
 	}
 
 	// Missing/failing state source must fail the read rather than substituting idle.

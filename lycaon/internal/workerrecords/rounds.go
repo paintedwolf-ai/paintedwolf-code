@@ -538,8 +538,10 @@ func latestSettledResult(ctx context.Context, q *db.Queries, workerID string) (R
 }
 
 // StateSummary carries the bounded facts a worker's state and roster row
-// derive from without scanning every historical round.
+// derive from without scanning every historical round, captured alongside the
+// worker's ledger row in one read transaction.
 type StateSummary struct {
+	Worker               Worker
 	HasRounds            bool
 	HasSettledRound      bool
 	HasReviewerRound     bool
@@ -553,20 +555,29 @@ type StateSummary struct {
 	UnaccountedJobs      []string
 }
 
-// ReadStateSummary gathers a worker's state summary with bounded SQL queries.
+// ReadStateSummary gathers a worker's ledger row and state summary inside one
+// read transaction with bounded SQL queries.
 func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID string) (StateSummary, error) {
 	if err := actor.check(); err != nil {
 		return StateSummary{}, err
 	}
-	w, _, err := loadWorker(ctx, s.q, actor, workerID)
+	tx, err := s.beginReadTx(ctx)
 	if err != nil {
 		return StateSummary{}, err
 	}
-	raw, err := s.q.GetWorkerStateSummary(ctx, w.ID)
+	defer func() { _ = tx.Rollback() }()
+	q := s.q.WithTx(tx)
+
+	w, _, err := loadWorker(ctx, q, actor, workerID)
+	if err != nil {
+		return StateSummary{}, err
+	}
+	raw, err := q.GetWorkerStateSummary(ctx, w.ID)
 	if err != nil {
 		return StateSummary{}, err
 	}
 	out := StateSummary{
+		Worker:            w,
 		HasRounds:         raw.HasRounds != 0,
 		HasSettledRound:   raw.HasSettledRound != 0,
 		HasReviewerRound:  raw.HasReviewerRound != 0,
@@ -576,7 +587,7 @@ func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID stri
 	if !out.HasRounds {
 		return out, nil
 	}
-	latestRows, err := s.q.ListWorkerRoundsBefore(ctx, db.ListWorkerRoundsBeforeParams{
+	latestRows, err := q.ListWorkerRoundsBefore(ctx, db.ListWorkerRoundsBeforeParams{
 		WorkerID: w.ID, BeforeOrdinal: w.NextRoundOrdinal, PageLimit: 1,
 	})
 	if err != nil {
@@ -593,13 +604,13 @@ func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID stri
 		round.ResultID = r.ResultID
 		out.LatestRound = &round
 	}
-	if resRound, resDisp, ok, err := latestSettledResult(ctx, s.q, w.ID); err != nil {
+	if resRound, resDisp, ok, err := latestSettledResult(ctx, q, w.ID); err != nil {
 		return StateSummary{}, err
 	} else if ok {
 		out.LatestResult = &resRound
 		out.LatestResultDisp = resDisp
 	}
-	if changed, err := s.q.GetLatestSettledChangedWorkerRoundBefore(ctx, db.GetLatestSettledChangedWorkerRoundBeforeParams{
+	if changed, err := q.GetLatestSettledChangedWorkerRoundBefore(ctx, db.GetLatestSettledChangedWorkerRoundBeforeParams{
 		WorkerID: w.ID, BeforeOrdinal: w.NextRoundOrdinal,
 	}); err == nil {
 		out.LatestChangedSettled = &Round{
@@ -610,7 +621,7 @@ func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID stri
 	} else if !db.IsNoRows(err) {
 		return StateSummary{}, err
 	}
-	jobs, err := s.q.ListUnaccountedWorkerResultJobs(ctx, db.ListUnaccountedWorkerResultJobsParams{
+	jobs, err := q.ListUnaccountedWorkerResultJobs(ctx, db.ListUnaccountedWorkerResultJobsParams{
 		WorkerID: w.ID, PageLimit: maxUnaccountedScan,
 	})
 	if err != nil {

@@ -168,6 +168,7 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 	if err != nil {
 		return Snapshot{}, err
 	}
+	w = summary.Worker
 	snap := Snapshot{
 		Worker:               w,
 		Dispositions:         map[string]workerrecords.Disposition{},

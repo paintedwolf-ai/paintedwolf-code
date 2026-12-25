@@ -720,3 +720,13 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 		t.Fatalf("history has %d messages (%v), want every one back to the first", len(snap.Messages), err)
 	}
 }
+
+func TestAppWorkerRosterSourceWorkerStatesErrorsWhenUnwired(t *testing.T) {
+	src := appWorkerRosterSource{}
+	if rows, err := src.WorkerStates(t.Context(), "sess-root"); err == nil {
+		t.Fatalf("unwired WorkerStates returned rows=%+v err=nil, want error", rows)
+	}
+	if rows, err := src.WorkerStates(t.Context(), "   "); err != nil || len(rows) != 0 {
+		t.Fatalf("empty session WorkerStates returned rows=%+v err=%v, want nil, nil", rows, err)
+	}
+}
