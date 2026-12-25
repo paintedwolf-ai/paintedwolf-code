@@ -387,7 +387,7 @@ func (s *Lifecycle) HandleTransferSessionInvestigation(w http.ResponseWriter, r 
 	}
 	switch {
 	case err == nil && !matched && req.Action == "check":
-		s.responses.Fail(w, wire.ApiErrorCodeDatabaseCommitUnconfirmed, "the worker's database is no longer available to check")
+		s.responses.InvalidField(w, "owner", "the worker's database is no longer available to check")
 		return
 	case err != nil && refusedDatabase(err) && req.Action == "check" && !errors.Is(err, workspace.ErrNoReceipt):
 		s.accessChanged(w)
