@@ -25,7 +25,7 @@ func allowEveryCard(t *testing.T, s *commandProgramSession) []wire.ApprovalPlan 
 // between the first approval appearing and its answer.
 func answerEveryCard(t *testing.T, s *commandProgramSession, decline bool, whileOpen func()) []wire.ApprovalPlan {
 	t.Helper()
-	return answerCards(t, s, func(_ int, plan wire.ApprovalPlan) string {
+	return answerCards(t, s, func(_ string, plan wire.ApprovalPlan) string {
 		if decline {
 			return ""
 		}
@@ -33,8 +33,9 @@ func answerEveryCard(t *testing.T, s *commandProgramSession, decline bool, while
 	}, whileOpen)
 }
 
-// answerCards gives the n-th approval the option that choose names; none declines.
-func answerCards(t *testing.T, s *commandProgramSession, choose func(n int, plan wire.ApprovalPlan) string, whileOpen func()) []wire.ApprovalPlan {
+// answerCards gives the approval of each tool call the option that choose names;
+// none declines.
+func answerCards(t *testing.T, s *commandProgramSession, choose func(call string, plan wire.ApprovalPlan) string, whileOpen func()) []wire.ApprovalPlan {
 	t.Helper()
 	done := make(chan error, 1)
 	go func() { done <- s.prompt(t.Context()) }()
@@ -56,7 +57,7 @@ func answerCards(t *testing.T, s *commandProgramSession, choose func(n int, plan
 			if plans = append(plans, plan); len(plans) == 1 {
 				whileOpen()
 			}
-			option := choose(len(plans), plan)
+			option := choose(checkpoint.ToolApproval.ToolCallID, plan)
 			if option == "" {
 				_, err := s.h.Sessions.Checkpoints.ResolveCheckpoint(s.h.OwnerCtx(t, t.Context()), s.session, checkpoint.ID, kind, &hitl.DecisionResult{Approved: false}, nil)
 				testutil.FailErr(t, "decline approval", err)
