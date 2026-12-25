@@ -291,6 +291,29 @@ Path(os.environ["TEST_BUN_INSTALL"]).write_text(json.dumps([sys.argv[1:], Path("
             arch_lint_changes.unparam(self.repo, self.base, broken, ["./internal/store"])
         self.assertEqual(arch_lint_changes.unparam(self.repo, self.base, broken, []), [])
 
+    def test_a_tool_that_ends_without_a_message_reports_its_status_or_signal(self):
+        for ending, reported in (("exit 3", "exit status 3"), ("kill -KILL $$", "killed by signal 9")):
+            body = f"#!/bin/sh\n{ending}\n"
+            silent = self.executable("silent", body)
+            den = {**POLICY, "den": {"dir": "lycaon-den", "command": ["/bin/sh", "../silent-knip"]}}
+            (self.repo / "silent-knip").write_text(body)
+            path = self.tmp / "path"
+            path.mkdir(exist_ok=True)
+            (path / "go").unlink(missing_ok=True)
+            (path / "go").symlink_to(silent)
+            tools = {
+                "arch-lint": lambda: arch_lint_changes.checks(silent, self.repo, POLICY, go=False),
+                "golangci-lint": lambda: arch_lint_changes.unparam(self.repo, self.base, silent, ["./internal/store"]),
+                "knip": lambda: arch_lint_changes.knip(self.repo, den),
+                "go list": lambda: arch_lint_changes.host_packages(self.repo, ["./internal/store"]),
+            }
+            for tool, check in tools.items():
+                with self.subTest(tool=tool, ending=ending), \
+                        mock.patch.object(arch_lint_changes, "ROOT", self.repo), \
+                        mock.patch.dict(os.environ, {"PATH": f"{path}{os.pathsep}{os.environ['PATH']}"} if tool == "go list" else {}):
+                    with self.assertRaisesRegex(RuntimeError, reported):
+                        check()
+
     def test_den_check_passes_a_change_outside_den(self):
         scope = change_report.Scope(self.base, "test base", ["lycaon/internal/store/store.go"])
         header, findings, failed = arch_lint_changes.den_changes(self.repo, scope, POLICY, self.work)

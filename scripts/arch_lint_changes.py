@@ -20,6 +20,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -36,10 +37,18 @@ TITLE = "arch-lint"
 NOTICE_KINDS = frozenset({"retained-compatibility-fact"})
 
 
+def tool_error(name, result):
+    """How a tool ended and what it said; a killed tool says nothing itself."""
+    code = result.returncode
+    ended = f"exit status {code}" if code >= 0 else f"killed by signal {-code} ({signal.strsignal(-code)})"
+    said = result.stderr.strip()
+    return RuntimeError(f"{name}: {ended}" + (f": {said}" if said else ""))
+
+
 def run(args, cwd=None, env=None):
     result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True)
     if result.returncode != 0:
-        raise RuntimeError(f"{' '.join(map(str, args))}: {result.stderr.strip()}")
+        raise tool_error(" ".join(map(str, args)), result)
     return result.stdout
 
 
@@ -75,7 +84,7 @@ def knip(tree, policy):
     with tempfile.TemporaryFile(mode="w+") as out:
         result = subprocess.run(command, cwd=den_dir, stdout=out, stderr=subprocess.PIPE, text=True)
         if result.returncode != 0:
-            raise RuntimeError(f"knip: {result.stderr.strip()}")
+            raise tool_error("knip", result)
         out.seek(0)
         report = json.loads(out.read() or "{}")
     found = {}
@@ -218,7 +227,7 @@ def host_packages(root, dirs, goos=None, env=None):
     result = subprocess.run(["go", "list", "-e", "-f", "{{if .GoFiles}}{{.Dir}}{{end}}", *dirs],
                             cwd=root / "lycaon", capture_output=True, text=True, env=run_env)
     if result.returncode != 0:
-        raise RuntimeError(f"go list: {result.stderr.strip()}")
+        raise tool_error("go list", result)
     built = {str(Path(line).resolve()) for line in result.stdout.split()}
     return [d for d in dirs if str((root / "lycaon" / d).resolve()) in built]
 
@@ -234,7 +243,7 @@ def unparam(root, base, linter, packages, env=None):
          f"--new-from-rev={base}", "--output.json.path=stdout", "--output.text.path=stderr", *packages],
         cwd=root / "lycaon", capture_output=True, text=True, env=run_env)
     if result.returncode not in (0, 1):
-        raise RuntimeError(f"golangci-lint: {result.stderr.strip()}")
+        raise tool_error("golangci-lint", result)
     # The JSON report is the first document; golangci-lint may print a summary after it.
     report = json.JSONDecoder().raw_decode(result.stdout.strip() or "{}")[0]
     return [{"kind": "unparam", "key": issue["Text"],
