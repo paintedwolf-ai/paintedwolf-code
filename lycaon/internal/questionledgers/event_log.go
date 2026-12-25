@@ -41,21 +41,10 @@ type EventInput struct {
 	TaskOutcome      string
 	RequirementState string
 	Reason           string
-	PayloadJSON      string
 	// SessionID is required only for AudienceOwnedSession kinds; ignored for
 	// topology-derived kinds.
 	SessionID string
 	CreatedAt time.Time
-}
-
-// AppendedEvent reports the durable identity of an event written to event_log.
-// GlobalSeq is the private internal occurrence identity; SessionSeqs reports
-// the full-catalog basis seq allocated for each visible session.
-type AppendedEvent struct {
-	GlobalSeq   int64
-	Epoch       string
-	Inserted    bool
-	SessionSeqs map[string]int64
 }
 
 // ActiveEpochTx returns the active opaque ledger epoch of event_log if
@@ -228,20 +217,18 @@ func LookupVisibilityBasisTx(ctx context.Context, tx *sql.Tx, sessionID, ledgerE
 //
 // A repeated idempotency key is immutable: it never re-inserts the event and
 // never allocates a new session view.
-func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) (AppendedEvent, error) {
+func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) error {
 	if tx == nil {
-		return AppendedEvent{}, errors.New("questionledgers: transaction required")
+		return errors.New("questionledgers: transaction required")
 	}
 	spec, err := validateEventInput(&in)
 	if err != nil {
-		return AppendedEvent{}, err
+		return err
 	}
 	epoch, err := CurrentEpochTx(ctx, tx)
 	if err != nil {
-		return AppendedEvent{}, err
+		return err
 	}
-
-	fullBasis, _ := CanonicalBasis(nil)
 
 	var recorded int64
 	err = tx.QueryRowContext(ctx, `
@@ -250,33 +237,20 @@ func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) (AppendedEven
 		epoch, in.Kind, in.TaskID, in.Round, in.SourceRecordID,
 	).Scan(&recorded)
 	if err == nil {
-		seqs, err := existingFullBasisSeqsTx(ctx, tx, epoch, fullBasis, recorded)
-		if err != nil {
-			return AppendedEvent{}, err
-		}
-		return AppendedEvent{
-			GlobalSeq:   recorded,
-			Epoch:       epoch,
-			Inserted:    false,
-			SessionSeqs: seqs,
-		}, nil
+		return nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return AppendedEvent{}, fmt.Errorf("look up a recorded event: %w", err)
+		return fmt.Errorf("look up a recorded event: %w", err)
 	}
 
 	visibleSessions, err := resolveEventAudienceTx(ctx, tx, spec, in)
 	if err != nil {
-		return AppendedEvent{}, err
+		return err
 	}
 	if len(visibleSessions) == 0 {
-		return AppendedEvent{}, fmt.Errorf("questionledgers: no authoritative audience for %s (task=%q session=%q)", in.Kind, in.TaskID, in.SessionID)
+		return fmt.Errorf("questionledgers: no authoritative audience for %s (task=%q session=%q)", in.Kind, in.TaskID, in.SessionID)
 	}
 
-	payload := strings.TrimSpace(in.PayloadJSON)
-	if payload == "" {
-		payload = "{}"
-	}
 	ts := in.CreatedAt.UTC()
 	if ts.IsZero() {
 		ts = time.Now().UTC()
@@ -286,65 +260,55 @@ func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) (AppendedEven
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO event_log (
 			epoch, kind, task_id, requirement_id, round, source_record_id,
-			task_outcome, requirement_state, reason, payload_json, created_at
-		) VALUES (?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?)`,
+			task_outcome, requirement_state, reason, created_at
+		) VALUES (?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?)`,
 		epoch, in.Kind, in.TaskID, in.RequirementID,
 		in.Round, in.SourceRecordID,
 		in.TaskOutcome, in.RequirementState, in.Reason,
-		payload, createdAt,
+		createdAt,
 	)
 	if err != nil {
-		return AppendedEvent{}, fmt.Errorf("insert event_log: %w", err)
+		return fmt.Errorf("insert event_log: %w", err)
 	}
 	globalSeq, err := res.LastInsertId()
 	if err != nil {
-		return AppendedEvent{}, fmt.Errorf("event_log last insert id: %w", err)
+		return fmt.Errorf("event_log last insert id: %w", err)
 	}
 
 	allBases := CatalogPermissionBases()
-	sessionSeqs := make(map[string]int64, len(visibleSessions))
 	for _, sessionID := range visibleSessions {
 		// Ensure every catalog-derived visibility basis exists before adding
 		// the new audience row so each basis is stably numbered on first use
 		// and survives SQL kind filters and restarts.
 		for _, bk := range allBases {
 			if _, err := EnsureVisibilityBasisTx(ctx, tx, sessionID, epoch, bk); err != nil {
-				return AppendedEvent{}, err
+				return err
 			}
 		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO event_log_audience (global_seq, session_id) VALUES (?, ?)`,
 			globalSeq, sessionID,
 		); err != nil {
-			return AppendedEvent{}, fmt.Errorf("insert event_log_audience: %w", err)
+			return fmt.Errorf("insert event_log_audience: %w", err)
 		}
 
 		// Advance every materialized visibility basis for (sessionID, epoch)
 		// whose basis_key includes spec.PermissionKind.
 		bases, err := listVisibilityBasesTx(ctx, tx, sessionID, epoch)
 		if err != nil {
-			return AppendedEvent{}, err
+			return err
 		}
 		for _, b := range bases {
 			if !basisContainsPermission(b.basisKey, spec.PermissionKind) {
 				continue
 			}
-			seq, err := allocateVisibleSeqTx(ctx, tx, b.visibleEpoch, globalSeq)
-			if err != nil {
-				return AppendedEvent{}, err
-			}
-			if b.basisKey == fullBasis {
-				sessionSeqs[sessionID] = seq
+			if err := allocateVisibleSeqTx(ctx, tx, b.visibleEpoch, globalSeq); err != nil {
+				return err
 			}
 		}
 	}
 
-	return AppendedEvent{
-		GlobalSeq:   globalSeq,
-		Epoch:       epoch,
-		Inserted:    true,
-		SessionSeqs: sessionSeqs,
-	}, nil
+	return nil
 }
 
 // AttachScanAudienceTx binds a newly authorized session to an already-recorded
@@ -423,7 +387,7 @@ func AttachScanAudienceTx(ctx context.Context, tx *sql.Tx, scanID, sessionID str
 		if !basisContainsPermission(b.basisKey, spec.PermissionKind) {
 			continue
 		}
-		if _, err := allocateVisibleSeqTx(ctx, tx, b.visibleEpoch, globalSeq); err != nil {
+		if err := allocateVisibleSeqTx(ctx, tx, b.visibleEpoch, globalSeq); err != nil {
 			return false, err
 		}
 	}
@@ -456,51 +420,27 @@ func listVisibilityBasesTx(ctx context.Context, tx *sql.Tx, sessionID, ledgerEpo
 	return out, rows.Err()
 }
 
-func allocateVisibleSeqTx(ctx context.Context, tx *sql.Tx, visibleEpoch string, globalSeq int64) (int64, error) {
+func allocateVisibleSeqTx(ctx context.Context, tx *sql.Tx, visibleEpoch string, globalSeq int64) error {
 	var seq int64
 	if err := tx.QueryRowContext(ctx,
 		`SELECT next_seq FROM event_log_visibility_epochs WHERE visible_epoch = ?`,
 		visibleEpoch,
 	).Scan(&seq); err != nil {
-		return 0, fmt.Errorf("read visibility epoch cursor: %w", err)
+		return fmt.Errorf("read visibility epoch cursor: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE event_log_visibility_epochs SET next_seq = ? WHERE visible_epoch = ?`,
 		seq+1, visibleEpoch,
 	); err != nil {
-		return 0, fmt.Errorf("advance visibility epoch cursor: %w", err)
+		return fmt.Errorf("advance visibility epoch cursor: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO event_log_visible_seq (visible_epoch, seq, global_seq) VALUES (?, ?, ?)`,
 		visibleEpoch, seq, globalSeq,
 	); err != nil {
-		return 0, fmt.Errorf("insert event_log_visible_seq: %w", err)
+		return fmt.Errorf("insert event_log_visible_seq: %w", err)
 	}
-	return seq, nil
-}
-
-func existingFullBasisSeqsTx(ctx context.Context, tx *sql.Tx, ledgerEpoch, fullBasis string, globalSeq int64) (map[string]int64, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT ve.session_id, vs.seq
-		FROM event_log_visible_seq vs
-		JOIN event_log_visibility_epochs ve ON ve.visible_epoch = vs.visible_epoch
-		WHERE ve.ledger_epoch = ? AND ve.basis_key = ? AND vs.global_seq = ?`,
-		ledgerEpoch, fullBasis, globalSeq,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	out := map[string]int64{}
-	for rows.Next() {
-		var sid string
-		var seq int64
-		if err := rows.Scan(&sid, &seq); err != nil {
-			return nil, err
-		}
-		out[sid] = seq
-	}
-	return out, rows.Err()
+	return nil
 }
 
 func validateEventInput(in *EventInput) (EventKindSpec, error) {

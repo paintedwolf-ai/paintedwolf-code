@@ -187,7 +187,7 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 			return MessageReceipt{}, err
 		}
 		if round.Valid && jobID != "" {
-			if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+			if err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 				Kind:           "message",
 				TaskID:         jobID,
 				Round:          round.Int64,

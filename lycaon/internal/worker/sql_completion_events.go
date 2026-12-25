@@ -33,7 +33,7 @@ func appendWorkerCompletionEventsTx(ctx context.Context, qtx *db.Queries, tx *sq
 	}
 
 	now := time.Now().UTC()
-	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+	if err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind:           "worker_finished",
 		TaskID:         jobID,
 		Round:          subject.Round,
@@ -45,7 +45,7 @@ func appendWorkerCompletionEventsTx(ctx context.Context, qtx *db.Queries, tx *sq
 	}
 
 	if hasOverlay && strings.TrimSpace(resultStatus) == string(api.WorkerSummaryStatusComplete) {
-		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+		if err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 			Kind:           "result_published",
 			TaskID:         jobID,
 			Round:          subject.Round,
@@ -57,7 +57,7 @@ func appendWorkerCompletionEventsTx(ctx context.Context, qtx *db.Queries, tx *sq
 	}
 
 	if mergeStatus == api.WorkerMergeStatusPending && strings.TrimSpace(subject.ParentSessionID) != "" {
-		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+		if err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 			Kind:             "promotion_opened",
 			TaskID:           jobID,
 			RequirementID:    "promotion:" + resultID,
@@ -75,7 +75,7 @@ func appendWorkerCompletionEventsTx(ctx context.Context, qtx *db.Queries, tx *sq
 		if legSource == "" {
 			legSource = strings.TrimSpace(subject.DelegationID)
 		}
-		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+		if err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 			Kind:           "leg_finished",
 			TaskID:         jobID,
 			Round:          subject.Round,

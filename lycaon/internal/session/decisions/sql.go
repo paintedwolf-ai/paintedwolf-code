@@ -116,7 +116,7 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) (api.
 		if strings.TrimSpace(existing.DecisionID) == "" {
 			return api.WorkerDecisionRequest{}, fmt.Errorf("active decision for child %s missing decision_id", decision.ChildSessionID)
 		}
-		if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, existing.DecisionID, questionledgers.DecisionCleared, "", now); err != nil {
+		if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, existing.DecisionID, questionledgers.DecisionCleared, now); err != nil {
 			return api.WorkerDecisionRequest{}, err
 		}
 		if existing.WorkerID == decision.WorkerID {
@@ -244,7 +244,7 @@ func (s *SQL) Clear(ctx context.Context, childSessionID string) error {
 		return err
 	}
 	if activeDecisionID != "" {
-		if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, activeDecisionID, questionledgers.DecisionCleared, "", now); err != nil {
+		if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, activeDecisionID, questionledgers.DecisionCleared, now); err != nil {
 			return err
 		}
 	}

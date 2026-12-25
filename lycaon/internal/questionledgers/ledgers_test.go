@@ -76,6 +76,37 @@ func seedScanBinding(t *testing.T, store *db.Store, scanID, sessionID string) {
 	}
 }
 
+// placesOf returns the place of one recorded event in the sequence of every
+// session that may read all kinds of it.
+func placesOf(t *testing.T, tx *sql.Tx, kind, source string) map[string]int64 {
+	t.Helper()
+	basis, _ := questionledgers.CanonicalBasis(nil)
+	rows, err := tx.QueryContext(t.Context(), `
+		SELECT v.session_id, s.seq
+		FROM event_log e
+		JOIN event_log_visible_seq s ON s.global_seq = e.global_seq
+		JOIN event_log_visibility_epochs v ON v.visible_epoch = s.visible_epoch
+		WHERE e.kind = ? AND e.source_record_id = ? AND v.basis_key = ?`, kind, source, basis)
+	testutil.FailErr(t, "read the places of "+kind, err)
+	defer func() { _ = rows.Close() }()
+	places := map[string]int64{}
+	for rows.Next() {
+		var session string
+		var seq int64
+		testutil.FailErr(t, "scan a place of "+kind, rows.Scan(&session, &seq))
+		places[session] = seq
+	}
+	testutil.FailErr(t, "read the places of "+kind, rows.Err())
+	return places
+}
+
+func requirePlaces(t *testing.T, tx *sql.Tx, kind, source string, want map[string]int64) {
+	t.Helper()
+	if got := placesOf(t, tx, kind, source); !maps.Equal(got, want) {
+		t.Fatalf("places of %s %s = %v, want %v", kind, source, got, want)
+	}
+}
+
 func TestAppendEventRejectsUnknownKindsBlankSourceAndMismatchedShape(t *testing.T) {
 	ctx := context.Background()
 	store := openLedgerTestDB(t)
@@ -102,7 +133,7 @@ func TestAppendEventRejectsUnknownKindsBlankSourceAndMismatchedShape(t *testing.
 		{"unknown worker job topology", questionledgers.EventInput{Kind: "notice", TaskID: "job-missing", SourceRecordID: "n2"}},
 	}
 	for _, tc := range cases {
-		if _, err := questionledgers.AppendEventTx(ctx, tx, tc.in); err == nil {
+		if err := questionledgers.AppendEventTx(ctx, tx, tc.in); err == nil {
 			t.Fatalf("case %q: expected error, got nil", tc.name)
 		}
 	}
@@ -120,7 +151,7 @@ func TestEventLogAuthoritativeAudienceGaplessSeqAndImmutableRetry(t *testing.T) 
 	if err != nil {
 		testutil.FailErr(t, "begin tx", err)
 	}
-	ev1, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+	err = questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind:           "worker_finished",
 		TaskID:         "job-a",
 		Round:          1,
@@ -130,15 +161,11 @@ func TestEventLogAuthoritativeAudienceGaplessSeqAndImmutableRetry(t *testing.T) 
 	if err != nil {
 		testutil.FailErr(t, "append ev1", err)
 	}
-	if !ev1.Inserted || ev1.SessionSeqs["sess-a"] != 1 || ev1.SessionSeqs["child-a"] != 1 {
-		t.Fatalf("ev1 = %+v, want Inserted=true seq=1 for parent and child", ev1)
-	}
-	if _, leaked := ev1.SessionSeqs["sess-b"]; leaked {
-		t.Fatalf("ev1 leaked to unrelated sess-b: %+v", ev1.SessionSeqs)
-	}
+	first := map[string]int64{"sess-a": 1, "child-a": 1}
+	requirePlaces(t, tx, "worker_finished", "res-1", first)
 
 	// promotion_opened is coordinator-only (never allocated to child-a).
-	promoEv, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+	err = questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind:             "promotion_opened",
 		TaskID:           "job-a",
 		RequirementID:    "promotion:res-1",
@@ -149,12 +176,7 @@ func TestEventLogAuthoritativeAudienceGaplessSeqAndImmutableRetry(t *testing.T) 
 	if err != nil {
 		testutil.FailErr(t, "append promotion_opened", err)
 	}
-	if promoEv.SessionSeqs["sess-a"] != 2 {
-		t.Fatalf("promoEv sess-a seq = %d, want 2", promoEv.SessionSeqs["sess-a"])
-	}
-	if _, childSaw := promoEv.SessionSeqs["child-a"]; childSaw {
-		t.Fatalf("promotion_opened must not be visible to worker child-a: %+v", promoEv.SessionSeqs)
-	}
+	requirePlaces(t, tx, "promotion_opened", "res-1", map[string]int64{"sess-a": 2})
 
 	// Interleaved events for sess-b must not create gaps in sess-a or child-a.
 	for i := 0; i < 3; i++ {
@@ -167,7 +189,7 @@ func TestEventLogAuthoritativeAudienceGaplessSeqAndImmutableRetry(t *testing.T) 
 		if err != nil {
 			testutil.FailErr(t, "re-begin tx", err)
 		}
-		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+		if err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 			Kind:           "scan_finished",
 			TaskID:         scanID,
 			SourceRecordID: scanID,
@@ -178,7 +200,7 @@ func TestEventLogAuthoritativeAudienceGaplessSeqAndImmutableRetry(t *testing.T) 
 	}
 
 	// Notice on job-a: sess-a gets seq 3, child-a gets seq 2 (gapless!).
-	ev2, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+	err = questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind:           "notice",
 		TaskID:         "job-a",
 		Round:          1,
@@ -187,11 +209,9 @@ func TestEventLogAuthoritativeAudienceGaplessSeqAndImmutableRetry(t *testing.T) 
 	if err != nil {
 		testutil.FailErr(t, "append ev2", err)
 	}
-	if ev2.SessionSeqs["sess-a"] != 3 || ev2.SessionSeqs["child-a"] != 2 {
-		t.Fatalf("ev2 seqs = %+v, want sess-a=3 child-a=2", ev2.SessionSeqs)
-	}
+	requirePlaces(t, tx, "notice", "notice-1", map[string]int64{"sess-a": 3, "child-a": 2})
 
-	retry, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+	err = questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind:           "worker_finished",
 		TaskID:         "job-a",
 		Round:          1,
@@ -201,9 +221,7 @@ func TestEventLogAuthoritativeAudienceGaplessSeqAndImmutableRetry(t *testing.T) 
 	if err != nil {
 		testutil.FailErr(t, "retry", err)
 	}
-	if retry.Inserted || retry.GlobalSeq != ev1.GlobalSeq || !maps.Equal(retry.SessionSeqs, ev1.SessionSeqs) {
-		t.Fatalf("retry = %+v, want the first append %+v and nothing inserted", retry, ev1)
-	}
+	requirePlaces(t, tx, "worker_finished", "res-1", first)
 	if err := tx.Commit(); err != nil {
 		testutil.FailErr(t, "commit", err)
 	}
@@ -260,7 +278,7 @@ func TestAnEventEndsWithItsLastReader(t *testing.T) {
 	testutil.FailErr(t, "begin", err)
 	defer func() { _ = tx.Rollback() }()
 	for _, job := range []string{"job-1", "job-other"} {
-		_, err = questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{Kind: "notice", TaskID: job, SourceRecordID: job})
+		err = questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{Kind: "notice", TaskID: job, SourceRecordID: job})
 		testutil.FailErr(t, "append the event of "+job, err)
 	}
 	for _, step := range []struct {
@@ -289,16 +307,14 @@ func TestLateScanAudienceBindingSeparateFromReplayDeduplication(t *testing.T) {
 	testutil.FailErr(t, "begin tx", err)
 
 	// 1. Initial scan_finished records audience for sess-a only.
-	ev1, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+	err = questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind:           "scan_finished",
 		TaskID:         "scan-late",
 		SourceRecordID: "scan-late",
 		TaskOutcome:    string(questionledgers.OutcomeSucceeded),
 	})
 	testutil.FailErr(t, "append scan_finished", err)
-	if !ev1.Inserted || ev1.SessionSeqs["sess-a"] != 1 || ev1.SessionSeqs["sess-b"] != 0 {
-		t.Fatalf("initial scan_finished = %+v", ev1)
-	}
+	requirePlaces(t, tx, "scan_finished", "scan-late", map[string]int64{"sess-a": 1})
 
 	// 2. Unauthorized session cannot attach via AttachScanAudienceTx.
 	if _, err := questionledgers.AttachScanAudienceTx(ctx, tx, "scan-late", "sess-unauth"); err == nil {
@@ -312,16 +328,14 @@ func TestLateScanAudienceBindingSeparateFromReplayDeduplication(t *testing.T) {
 		time.Now().UTC().Format(time.RFC3339Nano))
 	testutil.FailErr(t, "bind sess-b to scan-late", err)
 
-	replay, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+	err = questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind:           "scan_finished",
 		TaskID:         "scan-late",
 		SourceRecordID: "scan-late",
 		TaskOutcome:    string(questionledgers.OutcomeSucceeded),
 	})
 	testutil.FailErr(t, "replay AppendEventTx", err)
-	if replay.Inserted || replay.SessionSeqs["sess-b"] != 0 {
-		t.Fatalf("replay AppendEventTx must stay deduplicated without widening audience: %+v", replay)
-	}
+	requirePlaces(t, tx, "scan_finished", "scan-late", map[string]int64{"sess-a": 1})
 
 	// 4. Explicit authorized late scan audience binding attaches sess-b once.
 	attached, err := questionledgers.AttachScanAudienceTx(ctx, tx, "scan-late", "sess-b")
@@ -335,13 +349,7 @@ func TestLateScanAudienceBindingSeparateFromReplayDeduplication(t *testing.T) {
 		t.Fatal("second AttachScanAudienceTx must be idempotent no-op")
 	}
 
-	var bAud int
-	testutil.FailErr(t, "count sess-b audience", tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM event_log_audience WHERE global_seq = ? AND session_id = 'sess-b'`,
-		ev1.GlobalSeq).Scan(&bAud))
-	if bAud != 1 {
-		t.Fatalf("sess-b audience rows = %d, want 1", bAud)
-	}
+	requirePlaces(t, tx, "scan_finished", "scan-late", map[string]int64{"sess-a": 1, "sess-b": 1})
 	testutil.FailErr(t, "commit", tx.Commit())
 }
 
@@ -357,7 +365,7 @@ func TestATaskSettlesAfterTheEventsItStartedBehindAreGone(t *testing.T) {
 	tx, err := store.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin", err)
 	defer func() { _ = tx.Rollback() }()
-	_, err = questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{Kind: "notice", TaskID: "job-other", SourceRecordID: "before"})
+	err = questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{Kind: "notice", TaskID: "job-other", SourceRecordID: "before"})
 	testutil.FailErr(t, "append event", err)
 	testutil.FailErr(t, "start task", questionledgers.RecordTaskStartedTx(ctx, tx, "worker", "job-1"))
 	_, err = tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = 'other'`)
@@ -386,8 +394,7 @@ func TestALaterViewHasTheSameTaskBounds(t *testing.T) {
 	events := 0
 	event := func() error {
 		events++
-		_, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{Kind: "notice", TaskID: "job-1", SourceRecordID: strconv.Itoa(events)})
-		return err
+		return questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{Kind: "notice", TaskID: "job-1", SourceRecordID: strconv.Itoa(events)})
 	}
 	start := func() error { return questionledgers.RecordTaskStartedTx(ctx, tx, "worker", "job-1") }
 	settle := func() error { return questionledgers.RecordTaskSettledTx(ctx, tx, "worker", "job-1") }
