@@ -3,7 +3,7 @@ use super::{daemon::*, diagnostics::*, layout::*, logging::*, process::*, startu
 use crate::test_support::TempDir;
 use std::{
     fs,
-    io::BufReader,
+    io::{BufReader, Write},
     process::Command,
     time::{Duration, Instant},
 };
@@ -253,7 +253,7 @@ exec sleep 1000000
         emitted.lock().unwrap().last().map(|event| event.phase),
         Some(StartupPhase::Providers)
     );
-    kill_child(&mut *state.process.lock().unwrap());
+    kill_child(&mut *state.process.lock().unwrap(), &EngineEnding::default());
 }
 
 #[test]
@@ -429,7 +429,7 @@ fn kill_child_reaps_the_spawned_process() {
     let pid = child.id() as i32;
     let mut slot = Some(child);
 
-    kill_child(&mut slot);
+    kill_child(&mut slot, &EngineEnding::default());
 
     assert!(slot.is_none(), "kill_child must consume the handle");
     assert!(
@@ -449,6 +449,64 @@ fn graceful_stop_writes_the_control_frame() {
 
     assert!(request_graceful_stop(&mut child));
     assert!(child.wait().expect("wait for control fixture").success());
+}
+
+/// The time an engine has to stop starts when its running change is finished.
+#[cfg(unix)]
+#[test]
+fn an_engine_that_finishes_a_change_is_not_killed() {
+    let state = SidecarState::new();
+    let record = |sequence: u32, kind: &str, port: &str| {
+        format!(
+            r#"printf '{{"protocol":1,"sequence":{sequence},"pid":%s,"kind":"{kind}","phase":"ready","elapsed_ms":1{port}}}\n' "$$""#
+        )
+    };
+    let script = [
+        record(1, "ready", r#","port":43123"#),
+        "read begin".into(),
+        record(2, "changing", ""),
+        "read line".into(),
+        "read released".into(),
+        record(3, "stopping", ""),
+        "exec sleep 1000000".into(),
+    ]
+    .join("\n");
+    let mut child = Command::new("sh")
+        .args(["-c", &script])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn engine fixture");
+    let pid = child.id();
+    let stdout = child.stdout.take().expect("fixture stdout");
+    let mut control = child.stdin.take().expect("fixture control pipe");
+    *state.process.lock().unwrap() = Some(child);
+    let (closed, _exit_watch) = std::sync::mpsc::channel();
+    await_child_ready(&state, pid, stdout, closed, &|_| {}).expect("engine ready");
+    let ending = state.ending.lock().unwrap().clone();
+    let asked = Instant::now();
+    let none = Duration::ZERO;
+    assert!(ending.deadline(asked, none).is_some());
+
+    control.write_all(b"begin\n").expect("begin a change");
+    while ending.deadline(asked, none).is_some() {
+        std::thread::sleep(GRACEFUL_STOP_POLL);
+    }
+    assert!(state.change_running());
+    control.write_all(b"shutdown\nreleased\n").expect("finish the change");
+    let stopping = loop {
+        if let Some(deadline) = ending.deadline(asked, none) {
+            break deadline;
+        }
+        std::thread::sleep(GRACEFUL_STOP_POLL);
+    };
+    assert!(stopping > asked, "the engine's time started before its change ended");
+
+    let mut slot = state.process.lock().unwrap();
+    let child = slot.as_mut().expect("engine fixture");
+    assert!(!wait_for_end(child, &ending, none), "the fixture ended by itself");
+    child.kill().expect("end the fixture");
+    child.wait().expect("reap the fixture");
 }
 
 /// Stands in for `launch_sidecar_locked`: a child whose output the shell holds

@@ -3,7 +3,9 @@ package gitexec
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitcredential"
 	"github.com/lycaon/lycaon/internal/githelper"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
 )
 
@@ -40,7 +43,7 @@ type Opts struct {
 	Identity *Identity // commit and tag metadata
 	// RemoteURL overrides the repository-derived credential target.
 	RemoteURL   string
-	Timeout     time.Duration // defaults to exec.DefaultGitTimeout
+	Timeout     time.Duration // see execution.limit for the default
 	MaxOutput   int64         // defaults to exec.DefaultMaxOutputBytes
 	ExtraConfig []string      // key=value overrides
 	// HostSign explicitly authorizes a host-launched commit or tag to use the
@@ -52,9 +55,16 @@ type Opts struct {
 	// Input carries a host-built Git plumbing protocol, never shell text. It
 	// streams to stdin, so its size follows the operation it describes.
 	Input []byte
+	// Started names the process that becomes Git once Started has returned. On
+	// an error, or if this program ends before, it never does. Git has no input
+	// then, so it does not go with Input.
+	Started func(pid int) error
 	// Offline refuses every Git transport, local paths included, whatever the
 	// subcommand or repository configuration.
 	Offline bool
+	// ReflogAction names the command Git records its ref updates under; empty
+	// keeps Git's own.
+	ReflogAction string
 }
 
 // hostConfigReader reads user transport and signing configuration.
@@ -132,6 +142,28 @@ func RunTo(ctx context.Context, projectDir string, args []string, opts Opts, std
 	return productionExecution().run(ctx, projectDir, args, opts, stdout)
 }
 
+// Change is Run for a command that changes a repository.
+func Change(effect gitstate.Effect, projectDir string, args []string, opts Opts) ([]byte, int, error) {
+	return Run(effect, projectDir, args, opts)
+}
+
+// ChangeTo is RunTo for a command that changes a repository.
+func ChangeTo(effect gitstate.Effect, projectDir string, args []string, opts Opts, stdout io.Writer) ([]byte, int, error) {
+	return RunTo(effect, projectDir, args, opts, stdout)
+}
+
+// limit is how long one invocation may take. A change that has begun has none,
+// not even one of its own: hooks, editors, prompts and repository programs are off and large files
+// were fetched before, so only the disk decides how long it takes, and Git cut
+// short leaves files half changed. A signature waits for a person or a key
+// device; cut short, the commit has changed nothing.
+func (e execution) limit(ctx context.Context, opts Opts) (time.Duration, bool) {
+	if gitstate.Changing(ctx) && !opts.HostSign {
+		return 0, false
+	}
+	return cmp.Or(opts.Timeout, e.timeLimit), true
+}
+
 func (e execution) run(ctx context.Context, projectDir string, args []string, opts Opts, stdout io.Writer) ([]byte, int, error) {
 	bin, err := e.binaryPath()
 	if err != nil {
@@ -203,10 +235,7 @@ func (e execution) run(ctx context.Context, projectDir string, args []string, op
 		started = func(pid int) { _ = service.bind(pid) }
 	}
 
-	timeout := opts.Timeout
-	if timeout <= 0 {
-		timeout = exec.DefaultGitTimeout
-	}
+	timeout, limited := e.limit(ctx, opts)
 	maxOut := int(opts.MaxOutput)
 	if maxOut <= 0 {
 		maxOut = exec.DefaultMaxOutputBytes
@@ -216,10 +245,35 @@ func (e execution) run(ctx context.Context, projectDir string, args []string, op
 	if len(opts.Input) > 0 {
 		stdin = &exec.StdinSpec{Reader: io.NopCloser(bytes.NewReader(opts.Input))}
 	}
+	var refused error
+	if opts.Started != nil {
+		if stdin != nil {
+			return nil, -1, errors.New("gitexec: a held start takes no input")
+		}
+		read, write, err := os.Pipe()
+		if err != nil {
+			return nil, -1, err
+		}
+		defer func() { _, _ = read.Close(), write.Close() }()
+		stdin = &exec.StdinSpec{Reader: read}
+		// Only a whole line starts Git; a pipe closed by our end does not.
+		bin, argv = "/bin/sh", append([]string{"-c", `read -r go && exec "$@"`, "git", bin}, argv...)
+		bind := started
+		started = func(pid int) {
+			if bind != nil {
+				bind(pid)
+			}
+			if refused = opts.Started(pid); refused == nil {
+				_, refused = write.WriteString("go\n")
+			}
+			_ = write.Close()
+		}
+	}
 	out, diagnostics, code, err := exec.RunSeparate(ctx, bin, argv, exec.ExecOpts{
 		Launch:         launch,
 		Dir:            cwd,
 		Timeout:        timeout,
+		NoTimeout:      !limited,
 		MaxOutputBytes: maxOut,
 		Stdout:         stdout,
 		AppendEnv:      env,
@@ -230,6 +284,9 @@ func (e execution) run(ctx context.Context, projectDir string, args []string, op
 		out = diagnostics
 	} else if code != 0 {
 		out = append(out, diagnostics...)
+	}
+	if refused != nil {
+		return out, code, refused
 	}
 	if err != nil {
 		return out, code, err

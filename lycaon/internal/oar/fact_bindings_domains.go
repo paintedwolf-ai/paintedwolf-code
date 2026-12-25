@@ -138,6 +138,8 @@ func invocationDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) bool { return gc.Invocation.HTTPRequestWebPage }),
 		bindScalar(KeyHTTPRequestLoopbackOtherSession, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Invocation.HTTPRequestLoopbackOtherSession }),
+		bindScalar(KeyGitChangeUnrecorded, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Invocation.GitChangeUnrecorded }),
 		bindScalar(KeyPythonOutsideAttempts, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) int64 { return gc.Invocation.PythonOutsideAttempts }),
 		bindScalar(KeyPythonOutsideReadRoute, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,

@@ -10074,9 +10074,9 @@ export interface components {
             base_branch: string;
             /** @description Commits merged; zero when landed is false. */
             commits: number;
-            /** @description Empty on success. Otherwise one of nothing_to_land, base_missing, base_dirty, base_on_other_branch, base_branch_missing, detached_head, conflict. */
+            /** @description Empty on success. Otherwise one of nothing_to_land, base_missing, base_dirty, base_on_other_branch, base_branch_missing, detached_head, conflict, merge_failed, ignored_files_in_the_way. */
             reason: string;
-            /** @description Repo-toplevel-relative conflict paths when reason is conflict. */
+            /** @description Repo-toplevel-relative paths. The conflicts when reason is conflict; the ignored files the merge would replace when reason is ignored_files_in_the_way. */
             conflicts: string[];
         };
         /** @description Creates a worktree for a chat in one project repository. */
@@ -18162,6 +18162,12 @@ export interface components {
         UpdateFileSummariesSettingsRequest: {
             enabled?: boolean;
         };
+        RunningGitChange: {
+            /** @description The Git command, without "git". */
+            command: string;
+            /** @description Name of the project whose repository changes, or of the folder when it is in no project. */
+            project_name: string;
+        };
         PowerSettingsResponse: {
             /** @description Device preference for preventing macOS idle sleep while authoritative host work is active. */
             keep_awake_while_working: boolean;
@@ -18173,6 +18179,8 @@ export interface components {
             active_work_count: number;
             /** @description Most recent assertion failure, omitted after a successful acquisition. */
             last_error?: string;
+            /** @description Git changes that are running. Quitting Painted Wolf Code waits for them. */
+            git_changes?: components["schemas"]["RunningGitChange"][];
             /** @description Live background commands currently running across all projects that quitting Painted Wolf Code will terminate. */
             background_processes?: components["schemas"]["ProjectBackgroundProcess"][];
         };
@@ -36045,6 +36053,7 @@ export type ProjectSettingsRejectCode = components["schemas"]["ProjectSettingsRe
 export type ProjectSettingsRejectedRow = components["schemas"]["ProjectSettingsRejectedRow"];
 export type FileSummariesSettingsResponse = components["schemas"]["FileSummariesSettingsResponse"];
 export type UpdateFileSummariesSettingsRequest = components["schemas"]["UpdateFileSummariesSettingsRequest"];
+export type RunningGitChange = components["schemas"]["RunningGitChange"];
 export type PowerSettingsResponse = components["schemas"]["PowerSettingsResponse"];
 export type UpdatePowerSettingsRequest = components["schemas"]["UpdatePowerSettingsRequest"];
 export type VerifySuggestionState = components["schemas"]["VerifySuggestionState"];

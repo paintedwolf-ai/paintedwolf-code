@@ -237,6 +237,11 @@ func runServe(signals context.Context, dbPath string) error {
 	if err := readStartupAPIToken(os.Stdin, &cfg); err != nil {
 		return err
 	}
+	// A desktop that is gone reads neither output nor logs. Writing to it must
+	// fail, not end the engine while a Git change runs.
+	brokenPipes := make(chan os.Signal, 1)
+	signal.Notify(brokenPipes, syscall.SIGPIPE)
+	defer signal.Stop(brokenPipes)
 	if strings.TrimSpace(os.Getenv(startupprotocol.ControlStdinEnv)) != "" {
 		go func() {
 			_ = startupprotocol.ReadControlShutdown(os.Stdin)

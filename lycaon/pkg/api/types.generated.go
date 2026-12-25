@@ -5474,9 +5474,9 @@ type GitWorktreeLandResult struct {
 	BaseBranch string `json:"base_branch"`
 	// Commits merged; zero when landed is false.
 	Commits int `json:"commits"`
-	// Empty on success. Otherwise one of nothing_to_land, base_missing, base_dirty, base_on_other_branch, base_branch_missing, detached_head, conflict.
+	// Empty on success. Otherwise one of nothing_to_land, base_missing, base_dirty, base_on_other_branch, base_branch_missing, detached_head, conflict, merge_failed, ignored_files_in_the_way.
 	Reason string `json:"reason"`
-	// Repo-toplevel-relative conflict paths when reason is conflict.
+	// Repo-toplevel-relative paths. The conflicts when reason is conflict; the ignored files the merge would replace when reason is ignored_files_in_the_way.
 	Conflicts []string `json:"conflicts"`
 }
 
@@ -6967,6 +6967,8 @@ type PowerSettingsResponse struct {
 	ActiveWorkCount int `json:"active_work_count"`
 	// Most recent assertion failure, omitted after a successful acquisition.
 	LastError string `json:"last_error,omitempty"`
+	// Git changes that are running. Quitting Painted Wolf Code waits for them.
+	GitChanges []RunningGitChange `json:"git_changes,omitempty"`
 	// Live background commands currently running across all projects that quitting Painted Wolf Code will terminate.
 	BackgroundProcesses []ProjectBackgroundProcess `json:"background_processes,omitempty"`
 }
@@ -8482,6 +8484,14 @@ func (v RewindSessionResponse) MarshalJSON() ([]byte, error) {
 		value.RestoredPaths = []string{}
 	}
 	return literaljson.Marshal(value)
+}
+
+// RunningGitChange
+type RunningGitChange struct {
+	// The Git command, without "git".
+	Command string `json:"command"`
+	// Name of the project whose repository changes, or of the folder when it is in no project.
+	ProjectName string `json:"project_name"`
 }
 
 // SaveEditorDocumentRequest

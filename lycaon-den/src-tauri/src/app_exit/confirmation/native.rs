@@ -61,6 +61,7 @@ mod tests {
                 project_id: "proj-1".into(),
                 ..Default::default()
             }],
+            ..Default::default()
         };
         let prompt = plan_confirmation(Ok(&facts), false).expect("background warning");
         assert_eq!(

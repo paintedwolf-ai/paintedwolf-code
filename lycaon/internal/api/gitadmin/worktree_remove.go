@@ -131,12 +131,14 @@ func deleteSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.SessionStore.RetireWorktreeBinding(r.Context(), scope.sess.ID); err != nil {
+	// The folder is gone. A reader who left must not keep the chat bound to it.
+	ctx := context.WithoutCancel(r.Context())
+	if err := s.SessionStore.RetireWorktreeBinding(ctx, scope.sess.ID); err != nil {
 		s.responses.InternalError(w, r, err)
 		return
 	}
 	if s.Worktrees != nil {
-		_, _ = s.Worktrees.Refresh(r.Context(), worktrees.RepoSpec{
+		_, _ = s.Worktrees.Refresh(ctx, worktrees.RepoSpec{
 			ProjectID: scope.project.ID,
 			RepoID:    b.RepoID,
 			Toplevel:  b.Toplevel,
@@ -179,54 +181,21 @@ func applyWorktreeDiskRemoval(
 			failDirtyWorktree(s, w, r.Context(), proj, b, primaryCheckoutID, st.Files)
 			return false
 		}
-		return runGuardedWorktreeAdminOp(
-			s, w, r, mgr, b.Toplevel,
-			"repository config changed during worktree remove",
-			func(ctx context.Context) error { return mgr.RemoveWorktree(ctx, b.Toplevel, b.WorktreePath) },
-		)
+		if err := mgr.RemoveWorktree(r.Context(), b.Toplevel, b.WorktreePath); err != nil {
+			s.responses.InternalError(w, r, err)
+			return false
+		}
+		return true
 	}
 	if !pathExists {
-		return runGuardedWorktreeAdminOp(
-			s, w, r, mgr, b.Toplevel,
-			"repository config changed during stale worktree registration cleanup",
-			func(ctx context.Context) error {
-				return mgr.RemoveStaleWorktreeRegistration(ctx, b.Toplevel, b.WorktreePath)
-			},
-		)
+		if err := mgr.RemoveStaleWorktreeRegistration(r.Context(), b.Toplevel, b.WorktreePath); err != nil {
+			s.responses.InternalError(w, r, err)
+			return false
+		}
+		return true
 	}
 	s.responses.Fail(w, wire.ApiErrorCodeWorktreeStale, "This chat's worktree is invalid. Repair or remove the checkout at the shown path before returning to the project folder.")
 	return false
-}
-
-func runGuardedWorktreeAdminOp(
-	s *Handler,
-	w http.ResponseWriter,
-	r *http.Request,
-	mgr *git.Manager,
-	toplevel string,
-	driftMsg string,
-	op func(context.Context) error,
-) bool {
-	ctx := r.Context()
-	before, err := mgr.RepoConfigFingerprint(ctx, toplevel)
-	if err != nil {
-		s.responses.InternalError(w, r, err)
-		return false
-	}
-	if err := op(ctx); err != nil {
-		s.responses.InternalError(w, r, err)
-		return false
-	}
-	after, err := mgr.RepoConfigFingerprint(ctx, toplevel)
-	if err != nil {
-		s.responses.InternalError(w, r, err)
-		return false
-	}
-	if after != before {
-		s.responses.InternalError(w, r, errors.New(driftMsg))
-		return false
-	}
-	return true
 }
 
 func failDirtyWorktree(

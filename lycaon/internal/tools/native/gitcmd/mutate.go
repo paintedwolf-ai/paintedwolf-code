@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -31,6 +32,11 @@ func invokeMutation(ctx context.Context, p Prepared, tc tools.ToolContext, strea
 		out.w = io.Discard
 	}
 	spec := p.command.spec
+	ctx = gitstate.OnUnrecorded(ctx, func(error) {
+		if out := tc.Effects.Out; out != nil {
+			out.Facts = out.Facts.WithFeedback(policycode.GitChangeNotInHistory, map[string]any{"detail": spec.Name}, nil)
+		}
+	})
 	if p.operationMode.ReadOnly {
 		status, err := p.run(ctx, tc, streams)
 		return settle(status, err, spec.Name)
@@ -190,13 +196,13 @@ func runCommit(ctx context.Context, p Prepared, tc tools.ToolContext, dir string
 		if errors.As(err, &cf) {
 			writeLine(stderr, cf.Output)
 			code := max(cf.ExitCode, 1)
-			certainty := toolcontract.EffectNone
-			if len(staging.Paths) > 0 {
-				certainty = toolcontract.EffectCompleted
-			}
-			return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: certainty}, nil
+			return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 		}
-		return settleGitError(err, stderr, toolcontract.EffectNone)
+		certainty := toolcontract.EffectNone
+		if hash != "" {
+			certainty = toolcontract.EffectCompleted
+		}
+		return settleGitError(err, stderr, certainty)
 	}
 	unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, staging.Paths)
 	if !has(p.Argv, "-q") {

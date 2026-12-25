@@ -82,6 +82,11 @@ const (
 	kindHeartbeat kind = "heartbeat"
 	kindReady     kind = "ready"
 	kindFailed    kind = "failed"
+	// The parent never ends an engine while a change is running. Its time for
+	// an engine to stop starts at the last of these.
+	kindChanging kind = "changing"
+	kindSettled  kind = "settled"
+	kindStopping kind = "stopping"
 )
 
 type event struct {
@@ -100,6 +105,10 @@ type Sink interface {
 	Phase(Phase) error
 	Ready(int) error
 	Failed(string) error
+	// Changing reports whether a change is running that must not be cut short.
+	Changing(running bool) error
+	// Stopping reports the start of the ordered shutdown.
+	Stopping() error
 }
 
 // Reporter owns one process's protocol stream and heartbeat loop.
@@ -202,6 +211,27 @@ func (r *Reporter) Failed(code string) error {
 	err := r.emitLocked(kindFailed, r.phase, 0, code)
 	r.finishLocked()
 	return err
+}
+
+func (r *Reporter) Changing(running bool) error {
+	if running {
+		return r.afterReady(kindChanging)
+	}
+	return r.afterReady(kindSettled)
+}
+
+func (r *Reporter) Stopping() error { return r.afterReady(kindStopping) }
+
+func (r *Reporter) afterReady(eventKind kind) error {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.phase != PhaseReady {
+		return errors.New("the engine was not ready")
+	}
+	return r.emitLocked(eventKind, PhaseReady, 0, "")
 }
 
 // Close stops heartbeat emission.

@@ -7,6 +7,7 @@ use super::ChildState;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const STARTUP_PROTOCOL_ENV: &str = "LYCAON_STARTUP_PROTOCOL";
@@ -44,13 +45,41 @@ pub(super) fn child_alive(child: Option<&mut Child>) -> bool {
 /// Slow shutdowns remain visible after the window closes.
 const GRACEFUL_STOP_NOTE_AFTER: Duration = Duration::from_secs(2);
 
+/// What a running engine last reported about changes and its end.
+#[derive(Default)]
+pub(super) struct EngineEnding(Mutex<Ending>);
+
+#[derive(Clone, Copy, Default)]
+struct Ending {
+    changing: bool,
+    reported: Option<Instant>,
+}
+
+impl EngineEnding {
+    pub(super) fn report(&self, changing: bool) {
+        *self.0.lock().unwrap() = Ending { changing, reported: Some(Instant::now()) };
+    }
+
+    pub(super) fn changing(&self) -> bool {
+        self.0.lock().unwrap().changing
+    }
+
+    /// When the engine has used up its time to stop. There is no such moment
+    /// while a change runs: a kill then leaves files half changed. The engine
+    /// reports a change before it begins, so silence never hides one.
+    pub(super) fn deadline(&self, asked: Instant, timeout: Duration) -> Option<Instant> {
+        let ending = *self.0.lock().unwrap();
+        (!ending.changing).then(|| ending.reported.map_or(asked, |at| at.max(asked)) + timeout)
+    }
+}
+
 /// Stops the engine gracefully, then kills it after the timeout.
-pub(super) fn kill_child(child: &mut Option<Child>) {
+pub(super) fn kill_child(child: &mut Option<Child>, ending: &EngineEnding) {
     let Some(mut proc) = child.take() else {
         return;
     };
     let started = Instant::now();
-    if request_graceful_stop(&mut proc) && wait_for_exit(&mut proc, GRACEFUL_STOP_TIMEOUT) {
+    if request_graceful_stop(&mut proc) && wait_for_end(&mut proc, ending, GRACEFUL_STOP_TIMEOUT) {
         note_slow_graceful_stop(started.elapsed(), false);
         return;
     }
@@ -88,14 +117,18 @@ pub(super) fn request_graceful_stop(proc: &mut Child) -> bool {
 }
 
 pub(super) fn wait_for_exit(proc: &mut Child, timeout: Duration) -> bool {
-    let deadline = Instant::now() + timeout;
+    wait_for_end(proc, &EngineEnding::default(), timeout)
+}
+
+pub(super) fn wait_for_end(proc: &mut Child, ending: &EngineEnding, timeout: Duration) -> bool {
+    let asked = Instant::now();
     loop {
         match proc.try_wait() {
             Ok(Some(_)) => return true,
             Err(_) => return false,
             Ok(None) => {}
         }
-        if Instant::now() >= deadline {
+        if ending.deadline(asked, timeout).is_some_and(|deadline| Instant::now() >= deadline) {
             return false;
         }
         std::thread::sleep(GRACEFUL_STOP_POLL);

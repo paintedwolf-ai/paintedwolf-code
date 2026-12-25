@@ -18,6 +18,7 @@ type recordingSink struct {
 	phases []startupprotocol.Phase
 	port   int
 	failed string
+	ending []string
 	ready  chan struct{}
 	once   sync.Once
 }
@@ -71,6 +72,22 @@ func (s *recordingSink) Failed(code string) error {
 	s.failed = code
 	s.mu.Unlock()
 	s.once.Do(func() { close(s.ready) })
+	return nil
+}
+
+func (s *recordingSink) Changing(running bool) error {
+	if running {
+		return s.end("changing")
+	}
+	return s.end("settled")
+}
+
+func (s *recordingSink) Stopping() error { return s.end("stopping") }
+
+func (s *recordingSink) end(step string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ending = append(s.ending, step)
 	return nil
 }
 

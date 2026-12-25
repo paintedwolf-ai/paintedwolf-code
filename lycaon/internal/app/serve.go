@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/hostlock"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -236,8 +237,11 @@ func (a *ServeApp) Run(ctx context.Context) error {
 		}
 	}
 
+	requests, endRequests := context.WithCancel(context.WithoutCancel(ctx))
+	defer endRequests()
 	a.resources.setHTTPServer(&http.Server{
 		Handler:           a.Server,
+		BaseContext:       func(net.Listener) context.Context { return requests },
 		ConnContext:       descriptors.ConnectionContext,
 		IdleTimeout:       60 * time.Second,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -257,6 +261,9 @@ func (a *ServeApp) Run(ctx context.Context) error {
 		}
 	}
 	startupReady = true
+	defer gitstate.Listen(func(changing bool) {
+		a.reportToDesktop(ctx, func(sink startupprotocol.Sink) error { return sink.Changing(changing) })
+	})()
 
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGTERM, syscall.SIGINT)
@@ -300,6 +307,7 @@ func (a *ServeApp) Run(ctx context.Context) error {
 
 	a.Server.StopBackground(context.WithoutCancel(ctx))
 
+	a.finishGitChanges(ctx)
 	// One deadline covers runner and HTTP draining.
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), serveDrainTimeout)
 	defer cancel()
@@ -307,5 +315,31 @@ func (a *ServeApp) Run(ctx context.Context) error {
 	if err := a.resources.httpServer.Shutdown(shutdownCtx); err != nil && runErr == nil {
 		runErr = err
 	}
+	// A request that outlasted the drain may still have begun a change.
+	endRequests()
+	if changes, _ := gitstate.Running(); len(changes) > 0 {
+		a.finishGitChanges(ctx)
+	}
 	return runErr
+}
+
+// finishGitChanges waits for every Git change that has begun: ending the engine
+// ends Git with files half changed and its locks held. Only the disk decides
+// how long that takes, so there is no limit. The wait needs nothing from the
+// desktop, which may be gone.
+func (a *ServeApp) finishGitChanges(ctx context.Context) {
+	for changes, idle := gitstate.Running(); idle != nil; changes, idle = gitstate.Running() {
+		slog.InfoContext(ctx, "shutdown waits for running Git changes", "changes", changes)
+		<-idle
+	}
+	a.reportToDesktop(ctx, startupprotocol.Sink.Stopping)
+}
+
+func (a *ServeApp) reportToDesktop(ctx context.Context, report func(startupprotocol.Sink) error) {
+	if a.startup == nil {
+		return
+	}
+	if err := report(a.startup); err != nil {
+		slog.WarnContext(ctx, "the desktop was not told of a Git change or the shutdown", "err", err)
+	}
 }
