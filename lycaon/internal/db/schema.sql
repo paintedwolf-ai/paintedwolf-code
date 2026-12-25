@@ -6631,3 +6631,38 @@ CREATE TABLE worker_result_presentations (
     CHECK ((notice_id != '') != (lease_id != ''))
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX idx_worker_result_presentations_output ON worker_result_presentations(output_id);
+
+CREATE TABLE IF NOT EXISTS process_runs (
+    handle TEXT NOT NULL CHECK (handle != ''),
+    attempt INTEGER NOT NULL CHECK (attempt >= 1),
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    incarnation TEXT NOT NULL CHECK (incarnation != ''),
+    mode TEXT NOT NULL CHECK (mode IN (
+        -- values:internal/bgprocess.JobMode
+        'awaited', 'background'
+    )),
+    command TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    outcome TEXT CHECK (outcome IN (
+        -- values:internal/processruns.Outcome
+        'succeeded', 'failed', 'canceled', 'lost'
+    )),
+    sub_state TEXT CHECK (sub_state IN (
+        -- values:internal/processruns.SubState
+        'exited', 'stopped', 'unavailable', 'lost'
+    )),
+    reason TEXT CHECK (reason != ''),
+    failure TEXT CHECK (failure != ''),
+    exit_code INTEGER,
+    signal TEXT CHECK (signal != ''),
+    refusals INTEGER CHECK (refusals >= 0),
+    PRIMARY KEY (handle, attempt),
+    CHECK ((outcome IS NULL) = (sub_state IS NULL)),
+    CHECK (outcome IS NOT NULL OR (reason IS NULL AND failure IS NULL AND exit_code IS NULL AND signal IS NULL)),
+    -- Nobody saw a lost run end.
+    CHECK ((ended_at IS NOT NULL) = (outcome IS NOT NULL AND outcome != 'lost')),
+    CHECK ((refusals IS NOT NULL) = (ended_at IS NOT NULL))
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_process_runs_session ON process_runs(session_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_process_runs_open ON process_runs(incarnation) WHERE outcome IS NULL;

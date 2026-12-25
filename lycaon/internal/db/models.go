@@ -1331,6 +1331,24 @@ type PersonActions struct {
 	RecordedAt     string `json:"recorded_at"`
 }
 
+type ProcessRuns struct {
+	Handle      string         `json:"handle"`
+	Attempt     int64          `json:"attempt"`
+	SessionID   string         `json:"session_id"`
+	Incarnation string         `json:"incarnation"`
+	Mode        string         `json:"mode"`
+	Command     string         `json:"command"`
+	StartedAt   string         `json:"started_at"`
+	EndedAt     sql.NullString `json:"ended_at"`
+	Outcome     sql.NullString `json:"outcome"`
+	SubState    sql.NullString `json:"sub_state"`
+	Reason      sql.NullString `json:"reason"`
+	Failure     sql.NullString `json:"failure"`
+	ExitCode    sql.NullInt64  `json:"exit_code"`
+	Signal      sql.NullString `json:"signal"`
+	Refusals    sql.NullInt64  `json:"refusals"`
+}
+
 type ProjectPromotions struct {
 	ProjectID           string `json:"project_id"`
 	RootID              string `json:"root_id"`
