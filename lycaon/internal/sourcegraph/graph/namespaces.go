@@ -50,7 +50,7 @@ func extractDocNamespaces(d *document) (string, []packageExport, []goFuncSlot) {
 		case "list_lit":
 			if d.unit.file.Lang == "clojure" && d.unit.raw(d.unit.first[i]) == "ns" {
 				pkg = d.unit.name(d.unit.next[d.unit.first[i]])
-			} else if d.unit.file.Lang == "commonlisp" && d.unit.first[i] > 0 && has("defpackage in-package", d.unit.formHead(i)) {
+			} else if d.unit.file.Lang == "commonlisp" && d.unit.first[i] > 0 && has("defpackage in-package", forms(d.unit).head(i)) {
 				pkg, _ = lispDesignator(d.unit, d.unit.next[d.unit.first[i]])
 			}
 		case "namespace_definition":

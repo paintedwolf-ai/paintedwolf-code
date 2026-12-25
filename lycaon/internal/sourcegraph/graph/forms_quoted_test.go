@@ -62,7 +62,7 @@ func TestUnitQuotedTracksQuotationDepth(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			u, leaf := build(tc.steps)
-			if got := u.quoted(leaf); got != tc.want {
+			if got := forms(u).quoted(leaf); got != tc.want {
 				t.Fatalf("quoted() = %v, want %v", got, tc.want)
 			}
 		})

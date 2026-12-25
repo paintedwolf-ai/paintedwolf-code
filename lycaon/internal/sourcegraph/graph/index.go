@@ -22,8 +22,7 @@ type document struct {
 	packageName   string
 	aliases       map[string]string
 	unit          *unit
-	components    map[symbol][]binding
-	signals       map[symbol][]int
+	circuit       circuit
 	analysis      *analysis
 	provider      descriptor
 	module        string
@@ -118,6 +117,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n), scope: make([]int, n), part: make([]int, n),
 		unnamed: map[int]string{}, following: map[int]int{}, globs: map[int]bool{},
 		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, decls: map[int]decl{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
+	d.circuit.doc = d
 	a.docs = append(a.docs, d)
 	a.docByPath[u.file.Path] = d
 	names := a.layout.moduleNames(u.file)
@@ -258,7 +258,7 @@ func (d *document) identify(i int, tag Declaration) bool {
 	}
 	switch {
 	case d.provider.scope == structural:
-		if k, text := d.documentName(i); k != "" {
+		if k, text := (labelReader{d.unit}).declared(i); k != "" {
 			kind, name = k, text
 		} else if kind == "" {
 			return false
@@ -297,7 +297,7 @@ func (d *document) identify(i int, tag Declaration) bool {
 	}
 	var at place
 	if d.provider.scope == structural {
-		at = d.labelPlace(i, name)
+		at = labelReader{d.unit}.place(i, name)
 	} else {
 		at = d.unit.spelled(named, name, "")
 	}

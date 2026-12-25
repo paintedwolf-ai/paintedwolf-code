@@ -749,7 +749,7 @@ func directCommonLispLeaf(u *unit, i int) bool {
 	if top == 0 || u.first[top] == 0 {
 		return false
 	}
-	head := u.formHead(top)
+	head := forms(u).head(top)
 	if head == "in-package" {
 		arg := u.next[u.first[top]]
 		return arg != 0 && u.next[arg] == 0 && has("kwd_lit sym_lit", u.nodes[arg].Kind)
@@ -790,7 +790,7 @@ func lispTopForm(u *unit, i int, listKind string, heads string) bool {
 			top = p
 		}
 	}
-	return top > 0 && u.first[top] != 0 && has(heads, u.formHead(top))
+	return top > 0 && u.first[top] != 0 && has(heads, forms(u).head(top))
 }
 
 func enclosing(u *unit, i int, kind string) int {
