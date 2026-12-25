@@ -123,11 +123,6 @@ func (a *Adapter) syncMountedRootFiles(ctx context.Context, st *viewState, rootI
 			}
 		}
 	}
-	st.dirtyMu.Lock()
-	for rel := range st.dirtyRelPaths[rootID] {
-		addCandidateWithAncestors(candidates, rel)
-	}
-	st.dirtyMu.Unlock()
 
 	rels := make([]string, 0, len(candidates))
 	for rel := range candidates {

@@ -546,31 +546,6 @@ func TestPromotePublishesTerminalCompletionAfterExit(t *testing.T) {
 	}
 }
 
-func TestRingBufferTruncation(t *testing.T) {
-	buf := bgprocess.NewRingBuffer(16)
-	buf.Append("stdout", []byte("0123456789abcdef"))
-	buf.Append("stdout", []byte("extra"))
-	// The following append releases the overflow from the window.
-	buf.Append("stdout", []byte("!"))
-	_, _, truncated := buf.ReadSince(0)
-	if !truncated {
-		t.Fatal("expected truncated flag after ring overflow")
-	}
-}
-
-// TestRingBufferRenderNamesEachStreamRunOnce keeps adjacent chunks joined.
-func TestRingBufferRenderNamesEachStreamRunOnce(t *testing.T) {
-	buf := bgprocess.NewRingBuffer(1 << 20)
-	buf.Append("stdout", []byte("first"))
-	buf.Append("stdout", []byte("second"))
-	buf.Append("stderr", []byte("third"))
-	got := buf.Render()
-	want := "stdout: firstsecond\nstderr: third"
-	if got != want {
-		t.Fatalf("render = %q want %q", got, want)
-	}
-}
-
 func TestCutTailKeepsTheNewestBytes(t *testing.T) {
 	got := bgprocess.CutTail("stdout: aaaaaaaaaabbbbbbbbbb", 10)
 	if got != "bbbbbbbbbb" {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -198,7 +199,8 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 			unaccounted = unaccounted || !complete
 		}
 	}
-	// A process nobody could identify may still use any of them.
+	// A process nobody could identify may still use any of them. What stays is
+	// removed once this boot has ended (RemoveEndedWork).
 	if unaccounted || (len(dirs) == 0 && len(marks) == 0) {
 		return
 	}
@@ -211,26 +213,36 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 	}
 }
 
+// sessionEnded reports whether a session whose known members are all gone is
+// proven to hold no other. Its ID is not reused while a member remains.
+func sessionEnded(leader osprocess.Incarnation, table processTable) bool {
+	if inc, alive := table.incarnationOf(leader.PID); alive && leader.Start > 0 && inc.Start != leader.Start {
+		return true
+	}
+	pids, status := table.sessionMembers(leader.PID)
+	return status == osprocess.SessionListingComplete &&
+		!slices.ContainsFunc(pids, func(pid int) bool { return pid != leader.PID })
+}
+
 // groupSurvivors returns the known and discovered members of a group's session
 // and whether a scan accounted for all of them.
 func groupSurvivors(entry *reaperEntry, ops reaperOps) ([]osprocess.Incarnation, bool) {
 	survivors := append([]osprocess.Incarnation(nil), entry.members...)
-	complete := true
 	for range reapedStopMaxPasses {
 		witness, alive := aliveWitness(append([]osprocess.Incarnation{entry.leader}, survivors...), ops.incarnationAlive)
 		if !alive {
-			return survivors, complete
+			if sessionEnded(entry.leader, ops.processTable) {
+				return survivors, true
+			}
+			ops.stopPoll(reapedStopPollStep)
+			continue
 		}
 		members, outcome := scanSession(entry.leader.PID, witness, ops.processTable)
 		for _, inc := range members {
 			survivors = appendIncarnation(survivors, inc)
 		}
-		switch outcome {
-		case scanValid:
+		if outcome == scanValid {
 			return survivors, true
-		case scanWitnessLost:
-		case scanListFailed, scanUncertain:
-			complete = false
 		}
 		ops.stopPoll(reapedStopPollStep)
 	}

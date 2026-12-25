@@ -3,7 +3,9 @@ package records_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -410,6 +412,70 @@ func TestScopedScanTruncationReportsIncompleteEvidence(t *testing.T) {
 	if resFull.IncompleteEvidence || resFull.Status != 0 {
 		t.Fatalf("complete scan_runs result = {IncompleteEvidence:%v Status:%d}, want {false 0}", resFull.IncompleteEvidence, resFull.Status)
 	}
+}
+
+// A listing or lookup of scans reads beside a write, and after the store refused
+// further writes.
+func TestScopedScansAreReadWithoutTheWriter(t *testing.T) {
+	ctx := t.Context()
+	store := testdbfixture.Open(t, "scan_reads.db")
+	sqlStore := scanbase.NewSQLStore(store)
+	t0 := time.Date(2026, 12, 22, 5, 0, 0, 0, time.UTC)
+	held := seedCompletedScan(t, ctx, sqlStore, "/repo/reads", "opengrep", "fp-held", "rule.reads")
+	outside := seedCompletedScan(t, ctx, sqlStore, "/repo/reads", "opengrep", "fp-outside", "rule.reads")
+	testutil.FailErr(t, "insert pass", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+		ID: "pass-reads", CanonicalPath: "/repo/reads", Scanners: []string{"opengrep"},
+		Trigger: api.ScanTriggerManual, RequestedAt: t0, StartOrder: 1,
+		RequiredRoots: []scanbase.RequiredRoot{{RootID: "root-r", Incarnation: "inc-1", ProjectID: "proj-r", CanonicalPath: "/repo/reads"}},
+	}))
+	bindScanToPass(t, ctx, store, "pass-reads", "/repo/reads", held, t0)
+	want := map[string]string{held: "pass-reads", outside: ""}
+
+	readAll := func(ctx context.Context, when string) {
+		t.Helper()
+		scans, _, err := sqlStore.FullPasses.ListScopedScans(ctx, "proj-r", "root-r", "inc-1", "/repo/reads", 10, false)
+		testutil.FailErr(t, "list scans "+when, err)
+		listed := map[string]string{}
+		for _, scan := range scans {
+			listed[scan.ID] = scan.AssessmentID
+		}
+		if !maps.Equal(listed, want) {
+			t.Fatalf("scans %s = %v, want %v", when, listed, want)
+		}
+		for scanID, passID := range want {
+			got, visible, err := sqlStore.FullPasses.ResolveScanPassForScope(ctx, "proj-r", "root-r", "inc-1", "/repo/reads", scanID)
+			testutil.FailErr(t, "look up a scan "+when, err)
+			if !visible || got != passID {
+				t.Fatalf("pass of %s %s = (%q, %v), want (%q, true)", scanID, when, got, visible, passID)
+			}
+		}
+	}
+
+	write, err := store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "open a write", err)
+	defer func() { _ = write.Rollback() }()
+	// A read that queues behind the write would wait for ever; end it with the reason.
+	reads, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	waitedBefore := store.Stats().Writer.WaitCount
+	go func() {
+		for reads.Err() == nil {
+			if store.Stats().Writer.WaitCount > waitedBefore {
+				stop(errors.New("a read waits for the writer"))
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	readAll(reads, "during a write")
+	testutil.FailErr(t, "end the write", write.Rollback())
+	stop(nil)
+
+	_, err = store.ExecContext(ctx, "PRAGMA foreign_keys=OFF; INSERT INTO project_roots(id,project_id,path,label,added_at) VALUES('broken','missing','/missing','missing','2026-01-01T00:00:00.000000000Z'); PRAGMA foreign_keys=ON")
+	testutil.FailErr(t, "damage the store", err)
+	if err := db.AuditIntegrity(ctx, store); !errors.Is(err, db.ErrStoreIncompatible) || store.Failure() == nil {
+		t.Fatalf("audit = %v, recorded failure = %v, want a recorded failure", err, store.Failure())
+	}
+	readAll(ctx, "after a store failure")
 }
 
 // TestResolveScanPassForScopeBoundedWorkStructuredMetrics proves via real

@@ -251,39 +251,6 @@ func unlinkPathAdmitted(c *Core, qpath QualifiedPath, removeDir bool) error {
 	}
 }
 
-// RemoveAll recursively removes a file or directory subtree, capturing bases only for the affected subtree.
-func (c *Core) RemoveAll(qpath QualifiedPath) error {
-	if err := c.barrier.enterMutation(); err != nil {
-		return err
-	}
-	defer c.endMutation()
-	return removeAllPathAdmitted(c, qpath)
-}
-
-func removeAllPathAdmitted(c *Core, qpath QualifiedPath) error {
-	res, err := resolvePath(c, qpath, false, true)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	if res.attr.Kind != EntryDirectory {
-		return unlinkPathAdmitted(c, res.qpath, false)
-	}
-	children, err := readDirUnlocked(c, res.qpath)
-	if err != nil {
-		return err
-	}
-	for _, child := range children {
-		childPath := QualifiedPath{RootID: res.qpath.RootID, Rel: joinRel(res.qpath.Rel, child.Name)}
-		if err := removeAllPathAdmitted(c, childPath); err != nil {
-			return err
-		}
-	}
-	return unlinkPathAdmitted(c, res.qpath, true)
-}
-
 func bumpParentDirGenLocked(c *Core, qpath QualifiedPath) {
 	c.state.nsGen++
 	slash := strings.LastIndexByte(qpath.Rel, '/')

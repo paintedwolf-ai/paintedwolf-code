@@ -116,6 +116,15 @@ func (r *TaskReads) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask
 	return r.store.readTask(ctx, jobID)
 }
 
+func (r *TaskReads) AttemptsSpent(ctx context.Context, jobID string) (int, bool, error) {
+	report, acceptedAt, err := latestAcceptedReport(ctx, r.store.queries, jobID)
+	if err != nil {
+		return 0, false, err
+	}
+	spent, err := r.store.queries.CountWorkerAttemptsAfter(ctx, db.CountWorkerAttemptsAfterParams{WorkerJobID: jobID, After: acceptedAt})
+	return int(spent), report != nil, err
+}
+
 // Lookup returns a task under the caller's context.
 func (r *TaskReads) Lookup(ctx context.Context, jobID string) (*api.WorkerTask, bool) {
 	task, ok := r.store.getTask(ctx, jobID)

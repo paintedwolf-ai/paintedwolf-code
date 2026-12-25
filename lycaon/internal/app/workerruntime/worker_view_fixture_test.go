@@ -78,7 +78,8 @@ type engineFixture struct {
 	writeHook func(dir, name string, raw []byte) error
 	faults    recovery.FaultInjector
 	engine    *Runtime
-	views     *adapter.ActiveViewRegistry
+	// bound is the selector whose adapters hold the running engine's views.
+	bound *adapter.Selector
 	// selector is the next boot's workspace selector; nil means this host's unenforced selector.
 	selector *adapter.Selector
 }
@@ -131,7 +132,7 @@ func (f *engineFixture) bindWorkspace(selector *adapter.Selector) {
 	if selector == nil {
 		selector = platform.NewSelector(platform.Config{})
 	}
-	f.views = selector.Registry
+	f.bound = selector
 	f.engine.Workspace = workspace.NewManager(f.engine.BranchRoot, selector, workspace.Filesystem{}).WithRecovery(f.engine.Recovery)
 	f.engine.Queue.Branches.SetWorkerWorkspaceManager(f.engine.Workspace)
 }
@@ -182,12 +183,12 @@ func (f *engineFixture) claimMountedWorker() *api.WorkerTask {
 
 func (f *engineFixture) liveView(root string) *adapter.PreparedView {
 	f.t.Helper()
-	state, _, ok := workspace.BranchWorkspaceState(root)
+	state, ok := workspace.BranchWorkspaceState(root)
 	if !ok {
 		f.t.Fatalf("no workspace state for %s", root)
 	}
-	_, view, ok := f.views.AdapterForView(state.Identity.ViewID)
-	if !ok || view == nil {
+	view, ok := adaptertest.LiveView(f.bound, state.Identity.ViewID)
+	if !ok {
 		f.t.Fatalf("no registered view for %s", root)
 	}
 	return view

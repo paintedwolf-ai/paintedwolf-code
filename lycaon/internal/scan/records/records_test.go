@@ -273,8 +273,8 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 	}
 	passes := &stubPassStore{
 		passes: []scanbase.PassRecord{
-			{PassID: "pass-1", ProjectID: "proj-a", StartedAt: "2026-12-22T00:00:00Z", RequiredRoots: []scanbase.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-a"}}, State: "settled", Complete: true},
 			{PassID: "pass-2", ProjectID: "proj-a", StartedAt: "2026-12-22T00:05:00Z", RequiredRoots: []scanbase.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-a"}}, State: "running", Complete: false},
+			{PassID: "pass-1", ProjectID: "proj-a", StartedAt: "2026-12-22T00:00:00Z", RequiredRoots: []scanbase.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-a"}}, State: "settled", Complete: true},
 		},
 		passScans: map[string][]api.CodeScan{
 			"pass-1": {s1, sRunning},

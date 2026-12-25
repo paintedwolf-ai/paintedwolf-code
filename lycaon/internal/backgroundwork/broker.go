@@ -34,9 +34,6 @@ const (
 // ErrSuperseded means a newer epoch replaced queued work with the same key.
 var ErrSuperseded = errors.New("background work superseded")
 
-// ErrAcquireTimeout means the request's own wait bound elapsed before admission.
-var ErrAcquireTimeout = errors.New("background work admission timed out")
-
 // AgingInterval is how long a waiter must queue to gain one priority band.
 // Under strict priority alone a steady stream of interactive work holds a
 // proactive request forever.
@@ -64,8 +61,6 @@ type Request struct {
 	Resources []Resource
 	// Units reserves weighted capacity for internal parallelism.
 	Units map[Resource]int
-	// MaxWait bounds this request's own queueing. Zero waits for ctx only.
-	MaxWait time.Duration
 }
 
 type waiter struct {
@@ -76,7 +71,6 @@ type waiter struct {
 	err        error
 	granted    bool
 	background bool
-	deadline   *time.Timer
 }
 
 // effectivePriority ages a waiter one band per AgingInterval spent queueing.
@@ -148,8 +142,7 @@ func processCPUCapacity() int {
 
 // Grants per resource, those not given when first requested, and those not
 // given even though the request fit when made; grants released; plus the most
-// requests ever
-// holding or awaiting each resource at once.
+// requests ever holding or awaiting each resource at once.
 var (
 	brokerAcquired       = workcount.For("broker_acquired")
 	brokerWaited         = workcount.For("broker_waited")
@@ -203,9 +196,6 @@ func (b *Broker) Acquire(ctx context.Context, req Request) (func(), error) {
 		brokerPeakRequesters.Raise(string(resource), int64(b.requesters[resource]))
 	}
 	b.pending = append(b.pending, w)
-	if req.MaxWait > 0 {
-		w.deadline = time.AfterFunc(req.MaxWait, func() { b.expire(w) })
-	}
 	b.dispatchLocked()
 	immediate := w.granted
 	b.mu.Unlock()
@@ -226,7 +216,6 @@ func (b *Broker) Acquire(ctx context.Context, req Request) (func(), error) {
 		}
 		b.mu.Unlock()
 		if !granted {
-			b.stopDeadline(w)
 			return nil, ctx.Err()
 		}
 	case <-w.ready:
@@ -234,11 +223,9 @@ func (b *Broker) Acquire(ctx context.Context, req Request) (func(), error) {
 			b.mu.Lock()
 			b.leaveLocked(req)
 			b.mu.Unlock()
-			b.stopDeadline(w)
 			return nil, w.err
 		}
 	}
-	b.stopDeadline(w)
 	for _, resource := range req.Resources {
 		brokerAcquired.Inc(string(resource))
 		if !immediate {
@@ -273,28 +260,6 @@ func (b *Broker) leaveLocked(req Request) {
 	for _, resource := range req.Resources {
 		b.requesters[resource]--
 	}
-}
-
-func (b *Broker) stopDeadline(w *waiter) {
-	b.mu.Lock()
-	timer := w.deadline
-	w.deadline = nil
-	b.mu.Unlock()
-	if timer != nil {
-		timer.Stop()
-	}
-}
-
-// expire fails one waiter whose own MaxWait elapsed before admission.
-func (b *Broker) expire(w *waiter) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if w.granted || w.err != nil {
-		return
-	}
-	w.err = ErrAcquireTimeout
-	b.removeLocked(w)
-	close(w.ready)
 }
 
 func (b *Broker) dispatchLocked() {

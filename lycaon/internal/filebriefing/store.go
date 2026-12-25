@@ -76,7 +76,6 @@ type Store interface {
 	Preview(context.Context, Outcome) error
 	Fail(context.Context, Outcome) error
 	Maintain(context.Context, Briefing, RetentionConfig) error
-	MaintainDevice(context.Context, RetentionConfig) error
 	Clear(context.Context) error
 }
 

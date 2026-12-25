@@ -14,8 +14,9 @@ import uuid
 
 from artifact_paths import artifact_root
 from verification_lifecycle.digest import deliver, job_digest
+from verification_lifecycle.provenance import historical_evidence_record, request_selection
 from verification_plan import EXIT_UNVERIFIED, outcome_exit
-from verification_state import read_json, write_json
+from verification_state import read_json, read_state, write_json
 
 
 def job_directory(root, job_id):
@@ -76,7 +77,22 @@ def submit(root, binary, arguments, script, callback=None):
     return 0
 
 
-def supervise(directory, binary, root, arguments, script, lock_file):
+def _project_evidence(evidence_path, names, arguments):
+    fallback_names = list(names) if names else ["check-fast"]
+    fallback_selection = request_selection(arguments)
+    raw = read_state(evidence_path)
+    raw_names = raw.get("names")
+    raw_selection = raw.get("selection")
+    return historical_evidence_record(
+        raw_names if isinstance(raw_names, list) and raw_names and all(isinstance(n, str) for n in raw_names) else fallback_names,
+        raw_selection if isinstance(raw_selection, list) and all(isinstance(s, str) for s in raw_selection) else fallback_selection,
+        source_commit=raw["source_commit"] if isinstance(raw.get("source_commit"), str) and raw["source_commit"] else None,
+        source_tree=raw["source_tree"] if isinstance(raw.get("source_tree"), str) and raw["source_tree"] else None,
+        receipt=raw["receipt"] if isinstance(raw.get("receipt"), str) and raw["receipt"] else None,
+    )
+
+
+def supervise(directory, binary, root, arguments, script, lock_file, names=None):
     directory = Path(directory)
     with (directory / "completion.lock").open("a+") as completion:
         lock_file(completion)
@@ -86,11 +102,13 @@ def supervise(directory, binary, root, arguments, script, lock_file):
         code = 2
         error = None
         with (directory / "output.log").open("ab", buffering=0) as log:
+            evidence_path = directory / "evidence.json"
             try:
                 # Retain the completion lock if the supervisor dies before its command.
                 options = {"pass_fds": (completion.fileno(),)} if os.name != "nt" else {}
+                child_env = {**os.environ, "PW_TEST_JOB_EVIDENCE_PATH": str(evidence_path)}
                 child = subprocess.Popen([sys.executable, script, "task", "--", binary, root, *arguments],
-                                         cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=log, **options)
+                                         cwd=root, env=child_env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, **options)
                 code = child.wait()
             except KeyboardInterrupt:
                 if child is not None:
@@ -99,7 +117,9 @@ def supervise(directory, binary, root, arguments, script, lock_file):
                 code = 130
             except OSError as failure:
                 error = str(failure)
-            result = {"job_id": directory.name, "state": "completed" if error is None else "unverified",
+            evidence = _project_evidence(evidence_path, names, arguments)
+            result = {**evidence, "job_id": directory.name,
+                      "state": "completed" if error is None else "unverified",
                       "exit_code": code if code >= 0 else 128 - code,
                       "finished_at": time.time(), "log": str(directory / "output.log")}
             if error:

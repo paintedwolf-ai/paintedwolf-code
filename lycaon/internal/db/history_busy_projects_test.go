@@ -35,8 +35,8 @@ func TestHistoryBusyProjectsFollowDeclaredGroups(t *testing.T) {
 		child := uuid.NewString()
 		testdbseed.InsertSession(t, database, child, projectID)
 		_, err := database.ExecContext(t.Context(), `
-			INSERT INTO worker_jobs (id, project_id, child_session_id, agent_type, prompt, brief, created_at, status, merge_status)
-			VALUES (?, ?, ?, 'implementer', '', '', ?, ?, ?)`,
+			INSERT INTO worker_jobs (id, project_id, child_session_id, agent_type, prompt, brief, created_at, status, hold_reason, merge_status)
+			VALUES (?1, ?2, ?3, 'implementer', '', '', ?4, ?5, CASE ?5 WHEN 'held' THEN 'round' ELSE '' END, ?6)`,
 			uuid.NewString(), projectID, child, now, string(status), merge)
 		testutil.FailErr(t, "insert worker job", err)
 	}

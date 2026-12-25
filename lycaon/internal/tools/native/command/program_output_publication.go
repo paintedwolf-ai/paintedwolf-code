@@ -63,7 +63,7 @@ func (p *programPublication) prepareOutput(ctx context.Context, destination comm
 	}
 	if refusal != nil {
 		defer child.release()
-		p.noteRefusal(bound, refusal)
+		refusal = p.shared.note(bound, refusal)
 		return tools.CommandOutputWrite{}, joinSettle(refusal, p.children.settle(ctx, child, ownerFailure(refusal), false, ""))
 	}
 	var once sync.Once
@@ -111,7 +111,7 @@ func (p *programPublication) prepareOutput(ctx context.Context, destination comm
 		}
 		marker := &invocation.ProgramAdmissionRecorder{Recorder: p.run.recorder, Inputs: p.run.capture}
 		result, err := p.run.executor.InvokeNative(ctx, p.run.frame, p.run.surface, p.run.memory, p.run.progress, marker, effect, p.run.tc)
-		p.noteRefusal(bound, err)
+		err = p.shared.note(bound, err)
 		finalErr = errors.Join(err, p.children.settleWith(ctx, child, toolcontract.ProgramChildSettlement{Result: result.Producer, OwnerInvoked: result.OwnerInvoked || marker.OwnerStartRecorded, HostStopCode: result.HostStopCode, AcceptedRevision: published.AcceptedRevision, PublishedRevision: published.PublishedRevision, Conflict: revisionConflict(err)}))
 	}
 	return tools.CommandOutputWrite{Publish: func(ctx context.Context, apply func(context.Context, tools.ToolContext) (commandprogram.OutputPublished, error)) (commandprogram.OutputPublished, error) {
@@ -121,15 +121,4 @@ func (p *programPublication) prepareOutput(ctx context.Context, destination comm
 		once.Do(func() { settle(ctx, nil, cause) })
 		return finalErr
 	}}, nil
-}
-
-func (p *programPublication) noteRefusal(bound toolcontract.BoundOperation, err error) {
-	if toolrejection.AsToolReject(err) == nil {
-		return
-	}
-	p.shared.mu.Lock()
-	defer p.shared.mu.Unlock()
-	if p.shared.rejected == nil {
-		p.shared.rejected = &nativeRejection{operation: bound, cause: err}
-	}
 }

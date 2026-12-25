@@ -3,14 +3,11 @@
 package native
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"syscall"
 	"testing"
 
@@ -20,23 +17,25 @@ import (
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
 
+func chownFile(t *testing.T, dir, path, owner string) ([]chownResult, error) {
+	t.Helper()
+	uid, gid, err := ResolveChownIdentities(owner, "current")
+	if err != nil {
+		return nil, err
+	}
+	return (&ChownTool{Boundary: nativefixture.Boundary(t)}).Chown(t.Context(), ChownInput{Paths: []string{path}, UID: uid, GID: gid}, nativefixture.Context(dir))
+}
+
 func TestChownToolSetsCurrentOwnership(t *testing.T) {
 	tmpDir := t.TempDir()
 	script := filepath.Join(tmpDir, "run.sh")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0o644); err != nil {
 		testutil.FailErr(t, "write script", err)
 	}
-	tool := &ChownTool{Boundary: nativefixture.Boundary(t)}
-	out, err := tool.Run(context.Background(), map[string]any{
-		"paths": []any{"run.sh"},
-		"owner": "current",
-		"group": "current",
-	}, nativefixture.Context(tmpDir))
+	out, err := chownFile(t, tmpDir, "run.sh", "current")
 	testutil.FailErr(t, "chown current", err)
-	uid := strconv.Itoa(os.Getuid())
-	gid := strconv.Itoa(os.Getgid())
-	if !strings.Contains(out, `"uid_after":`+uid) || !strings.Contains(out, `"gid_after":`+gid) {
-		t.Fatalf("out = %q", out)
+	if len(out) != 1 || out[0].UIDAfter != os.Getuid() || out[0].GIDAfter != os.Getgid() {
+		t.Fatalf("changed = %+v", out)
 	}
 }
 
@@ -47,11 +46,7 @@ func TestChownToolAcceptsUsername(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmpDir, "bin"), []byte("x"), 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	tool := &ChownTool{Boundary: nativefixture.Boundary(t)}
-	_, err = tool.Run(context.Background(), map[string]any{
-		"paths": []any{"bin"},
-		"owner": u.Username,
-	}, nativefixture.Context(tmpDir))
+	_, err = chownFile(t, tmpDir, "bin", u.Username)
 	testutil.FailErr(t, "chown username", err)
 }
 
@@ -63,11 +58,7 @@ func TestChownToolRejectsForeignUID(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmpDir, "a.txt"), []byte("a"), 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	tool := &ChownTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"paths": []any{"a.txt"},
-		"owner": "65534",
-	}, nativefixture.Context(tmpDir))
+	_, err := chownFile(t, tmpDir, "a.txt", "65534")
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.ChownTargetDenied {
 		t.Fatalf("err = %v want CHOWN_TARGET_DENIED", err)
@@ -87,28 +78,10 @@ func TestChownToolRejectsRootWhenNotRoot(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmpDir, "a.txt"), []byte("a"), 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	tool := &ChownTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"paths": []any{"a.txt"},
-		"owner": "0",
-	}, nativefixture.Context(tmpDir))
+	_, err := chownFile(t, tmpDir, "a.txt", "0")
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.ChownRootDenied {
 		t.Fatalf("err = %v want CHOWN_ROOT_DENIED", err)
-	}
-}
-
-func TestChownToolRejectsRecursive(t *testing.T) {
-	tmpDir := t.TempDir()
-	tool := &ChownTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"paths":     []any{"a.txt"},
-		"owner":     "current",
-		"recursive": true,
-	}, nativefixture.Context(tmpDir))
-	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != policycode.ChownRecursiveDenied {
-		t.Fatalf("err = %v want CHOWN_RECURSIVE_DENIED", err)
 	}
 }
 
@@ -120,11 +93,7 @@ func TestChownToolRejectsGitPath(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmpDir, ".git", "config"), []byte("x"), 0o644); err != nil {
 		testutil.FailErr(t, "write config", err)
 	}
-	tool := &ChownTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"paths": []any{".git/config"},
-		"owner": "current",
-	}, nativefixture.Context(tmpDir))
+	_, err := chownFile(t, tmpDir, ".git/config", "current")
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.GitInternalsWriteDenied || reject.Data["class"] != "config" {
 		t.Fatalf("err = %v want GIT_INTERNALS_WRITE_DENIED for repository config", err)
@@ -141,11 +110,7 @@ func TestChownToolRejectsUnknownUser(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmpDir, "a.txt"), []byte("a"), 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	tool := &ChownTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"paths": []any{"a.txt"},
-		"owner": fmt.Sprintf("lycaon-no-such-user-%d", os.Getpid()),
-	}, nativefixture.Context(tmpDir))
+	_, err := chownFile(t, tmpDir, "a.txt", fmt.Sprintf("lycaon-no-such-user-%d", os.Getpid()))
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.ChownUserUnknown {
 		t.Fatalf("err = %v want CHOWN_USER_UNKNOWN", err)

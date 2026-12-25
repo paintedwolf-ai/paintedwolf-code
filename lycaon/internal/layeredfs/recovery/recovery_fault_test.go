@@ -186,11 +186,10 @@ func TestFaultInjectionAllSevenPhasesAndQuarantine(t *testing.T) {
 		t.Fatalf("expected ErrIncompleteCheckpoint for half-written manifest, got %v", err)
 	}
 
-	// Exercise all 7 phases with transition begin + fault injection.
+	// Exercise every phase with transition begin + fault injection.
 	phases := []recovery.TransitionPhase{
 		recovery.PhasePreparation,
 		recovery.PhaseActiveMutation,
-		recovery.PhaseBarrierFlush,
 		recovery.PhasePublication,
 		recovery.PhaseRefImport,
 		recovery.PhaseFilePromotion,

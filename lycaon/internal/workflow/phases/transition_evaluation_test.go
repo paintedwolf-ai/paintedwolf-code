@@ -64,11 +64,17 @@ func (l *leafTruth) registry(t *testing.T) *conditions.ConditionRegistry {
 	shipped, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
 	testutil.FailErr(t, "read registered conditions", err)
 	out := conditions.NewRegistry()
-	for _, name := range shipped.ExactNames() {
-		testutil.FailErr(t, "register "+name, out.Register(name, l.evaluate))
-	}
-	for _, prefix := range shipped.ParameterizedPrefixes() {
-		testutil.FailErr(t, "register "+prefix, out.RegisterParameterized(prefix, l.evaluate))
+	for _, entry := range vocabulary.ExportCatalog() {
+		if entry.Parameterized {
+			prefix := strings.TrimSuffix(entry.ID, "*")
+			if shipped.Has(prefix + "x") {
+				testutil.FailErr(t, "register "+prefix, out.RegisterParameterized(prefix, l.evaluate))
+			}
+			continue
+		}
+		if shipped.Has(entry.ID) {
+			testutil.FailErr(t, "register "+entry.ID, out.Register(entry.ID, l.evaluate))
+		}
 	}
 	return out
 }

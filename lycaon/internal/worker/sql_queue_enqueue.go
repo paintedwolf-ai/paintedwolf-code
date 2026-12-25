@@ -257,25 +257,6 @@ func (q *SQLQueue) ReleaseAdmitted(ctx context.Context, jobID string) error {
 	return nil
 }
 
-// Hold moves a pending job to held without terminating it.
-func (q *SQLQueue) Hold(ctx context.Context, jobID string) error {
-	task, ok := q.reads.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
-	if !ok {
-		return fmt.Errorf("job not found: %s", jobID)
-	}
-	if task.Status != api.WorkerStatusPending {
-		return nil
-	}
-	held, err := q.store.HoldJob(ctx, jobID)
-	if err != nil {
-		return err
-	}
-	if held {
-		q.changes.byID(ctx, jobID)
-	}
-	return nil
-}
-
 func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
 	// Read the workspace before the cancel clears it.
 	task, ok := q.reads.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
