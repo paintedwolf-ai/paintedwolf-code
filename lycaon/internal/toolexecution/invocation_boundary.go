@@ -27,6 +27,9 @@ func (e *Executor) bindRecordsAuthority(tc *tools.ToolContext) {
 	if policy, ok := e.Metadata.policy.(*ApprovalPolicyEngine); ok && tc.Host.RecordsApprovalGate == nil {
 		tc.Host.RecordsApprovalGate = policy.gate
 	}
+	if tc.Host.RecordsAskDecision == nil {
+		tc.Host.RecordsAskDecision = &recordrelations.AskDecision{}
+	}
 	call := *tc
 	tc.Host.RecordsAdmitAsk = func(ctx context.Context, kinds []recordrelations.Kind, rels []recordrelations.Name) error {
 		return e.Approvals.ApproveRecordsKinds(ctx, call, kinds, rels)

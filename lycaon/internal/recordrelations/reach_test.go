@@ -204,9 +204,9 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 	if deniedCalls != 1 {
 		t.Fatalf("denied ask calls = %d, want 1 (no re-prompt after denial)", deniedCalls)
 	}
-	// 3. Approved first decision covers only the reviewed kinds for this call;
+	// 3. Approved first decision covers the reviewed kinds for the whole call;
 	// ordinary non-ask kinds never prompt, repeating an approved kind never re-prompts,
-	// and a subsequent unreviewed ask kind refuses without re-prompting.
+	// and a subsequent unreviewed ask kind asks once for only the new kind.
 	var seenKinds [][]recordrelations.Kind
 	approvedAsk := recordrelations.Reach{
 		Kinds: recordrelations.AllKinds(),
@@ -231,10 +231,32 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 	if len(seenKinds) != 1 || !slices.Equal(seenKinds[0], []recordrelations.Kind{recordrelations.ReviewKind}) {
 		t.Fatalf("review ask calls = %v, want single [review]", seenKinds)
 	}
-	if err := approvedAsk.CheckAskScope(context.Background(), []recordrelations.Kind{recordrelations.ReviewKind, recordrelations.SandboxKind}, []recordrelations.Name{recordrelations.ReviewRuns, recordrelations.Processes}); err == nil {
-		t.Fatal("subsequent unreviewed ask kind after first decision must be refused without re-prompting")
+	if err := approvedAsk.CheckAskScope(context.Background(), []recordrelations.Kind{recordrelations.ReviewKind, recordrelations.SandboxKind}, []recordrelations.Name{recordrelations.ReviewRuns, recordrelations.Processes}); err != nil {
+		t.Fatalf("subsequent unreviewed ask kind should prompt once and succeed: %v", err)
 	}
-	if len(seenKinds) != 1 {
-		t.Fatalf("ask calls after unreviewed follow-up = %v, want still 1", seenKinds)
+	if len(seenKinds) != 2 || !slices.Equal(seenKinds[1], []recordrelations.Kind{recordrelations.SandboxKind}) {
+		t.Fatalf("ask calls after unreviewed follow-up = %v, want [[review] [sandbox]]", seenKinds)
+	}
+	// Shared AskDecision carries approved and denied decisions across separate Reach instances.
+	shared := &recordrelations.AskDecision{}
+	var sharedCalls int
+	first := recordrelations.Reach{
+		Kinds:    recordrelations.AllKinds(),
+		AskKinds: map[recordrelations.Kind]bool{recordrelations.ReviewKind: true},
+		Ask:      shared,
+		AdmitAsk: func(context.Context, []recordrelations.Kind, []recordrelations.Name) error {
+			sharedCalls++
+			return nil
+		},
+	}
+	second := first
+	if err := first.CheckAskScope(context.Background(), []recordrelations.Kind{recordrelations.ReviewKind}, []recordrelations.Name{recordrelations.ReviewRuns}); err != nil {
+		t.Fatalf("first shared CheckAsk: %v", err)
+	}
+	if err := second.CheckAskScope(context.Background(), []recordrelations.Kind{recordrelations.ReviewKind}, []recordrelations.Name{recordrelations.ReviewRuns}); err != nil {
+		t.Fatalf("second shared CheckAsk: %v", err)
+	}
+	if sharedCalls != 1 {
+		t.Fatalf("shared ask calls = %d, want 1", sharedCalls)
 	}
 }

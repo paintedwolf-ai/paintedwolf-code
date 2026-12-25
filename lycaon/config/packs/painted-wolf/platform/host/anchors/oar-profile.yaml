@@ -734,9 +734,6 @@ host_facts:
  - name: paintedwolf.records_approval_in_transaction
    type: bool
    diagnostic: true
- - name: paintedwolf.records_approval_other_kinds
-   type: bool
-   diagnostic: true
  - name: paintedwolf.records_approval_required
    type: bool
    diagnostic: true

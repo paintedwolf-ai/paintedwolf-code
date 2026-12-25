@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // CommandScope constrains which operations and relations a command surface may reach.
@@ -26,7 +27,6 @@ const (
 	ApprovalDenied        = "approval_denied"
 	ApprovalUnanswered    = "approval_unanswered"
 	ApprovalRequired      = "approval_required"
-	ApprovalOtherKinds    = "approval_other_kinds"
 	ApprovalInTransaction = "approval_in_transaction"
 )
 
@@ -64,6 +64,16 @@ type Topology struct {
 	ChildWorkerSessions map[string]string
 }
 
+// AskDecision holds the person's record-read approval decisions for one tool
+// call, shared across every sqlite3 and Python program that runs within it.
+// Concurrent programs serialize on one decision so a shared kind asks once and
+// a refusal stops further questions for the rest of the call.
+type AskDecision struct {
+	mu       sync.Mutex
+	denied   bool
+	approved map[Kind]bool
+}
+
 // Reach pins an actor's effective record-kind, execution-capability, command-scope
 // and topology authority for one invocation.
 type Reach struct {
@@ -76,15 +86,15 @@ type Reach struct {
 	AskKinds    map[Kind]bool
 	// AdmitAsk returns nil once a person approves and ErrAskDenied when one
 	// refuses. Any other error means that nobody decided.
-	AdmitAsk         func(ctx context.Context, kinds []Kind, rels []Name) error
+	AdmitAsk func(ctx context.Context, kinds []Kind, rels []Name) error
+	// Ask shares approval decisions across programs in the same tool call.
+	// When nil, CheckAskScope keeps decisions on this Reach alone.
+	Ask              *AskDecision
 	CommandScope     CommandScope
 	RootRelations    []string
 	CommandExecution bool
 	LoopbackProbe    bool
 	Topology         Topology
-	askDecided       bool
-	askDenied        bool
-	approvedAsk      map[Kind]bool
 }
 
 // AllKinds returns a fresh set containing all five closed record kinds.
@@ -114,20 +124,36 @@ func (r Reach) AllowedKind(k Kind) bool {
 
 // NeedsApproval reports whether an ask approval rule applies to k.
 func (r Reach) NeedsApproval(k Kind) bool {
-	return r.AskKinds != nil && r.AskKinds[k] && (r.approvedAsk == nil || !r.approvedAsk[k])
+	if r.AskKinds == nil || !r.AskKinds[k] {
+		return false
+	}
+	if r.Ask == nil {
+		return true
+	}
+	r.Ask.mu.Lock()
+	approved := r.Ask.approved[k]
+	r.Ask.mu.Unlock()
+	return !approved
 }
 
 // CheckAskScope asks for every requested kind that still needs approval, in one
-// question, before any reader runs. A person decides at most once for an
-// invocation: the decision covers only the kinds they reviewed, and a later
-// kind is refused without a second question. No answer is not a decision, so a
-// later read may ask again. Ask only while no statement time runs and no
-// transaction is open.
+// question, before any reader runs. Decisions hold for the whole tool call:
+// an approved kind is not asked again, a kind that no card has named yet asks
+// once more, and after a refusal nothing more is asked in that call. No answer
+// is not a decision, so a later read may ask again. Ask only while no statement
+// time runs and no transaction is open.
 func (r *Reach) CheckAskScope(ctx context.Context, kinds []Kind, rels []Name) error {
 	if r == nil {
 		return nil
 	}
-	pending := r.pendingApproval(kinds)
+	if r.Ask == nil {
+		r.Ask = &AskDecision{}
+	}
+	state := r.Ask
+	state.mu.Lock()
+	defer state.mu.Unlock()
+
+	pending := r.pendingApprovalLocked(state, kinds)
 	if len(pending) == 0 {
 		return nil
 	}
@@ -138,7 +164,10 @@ func (r *Reach) CheckAskScope(ctx context.Context, kinds []Kind, rels []Name) er
 	if len(rels) > 0 {
 		first = rels[0]
 	}
-	if r.askDecided || r.AdmitAsk == nil {
+	if state.denied {
+		return r.unapproved(pending[0], first, ApprovalDenied)
+	}
+	if r.AdmitAsk == nil {
 		return r.unapproved(pending[0], first, ApprovalRequired)
 	}
 	if err := r.AdmitAsk(ctx, pending, rels); err != nil {
@@ -148,15 +177,14 @@ func (r *Reach) CheckAskScope(ctx context.Context, kinds []Kind, rels []Name) er
 		if !errors.Is(err, ErrAskDenied) {
 			return r.unapproved(pending[0], first, ApprovalUnanswered)
 		}
-		r.askDecided, r.askDenied = true, true
+		state.denied = true
 		return r.unapproved(pending[0], first, ApprovalDenied)
 	}
-	r.askDecided = true
-	if r.approvedAsk == nil {
-		r.approvedAsk = map[Kind]bool{}
+	if state.approved == nil {
+		state.approved = map[Kind]bool{}
 	}
 	for _, k := range pending {
-		r.approvedAsk[k] = true
+		state.approved[k] = true
 	}
 	return nil
 }
@@ -167,13 +195,21 @@ func (r *Reach) RequireApproval(kind Kind, rel Name, absent string) error {
 	if r == nil || !r.NeedsApproval(kind) {
 		return nil
 	}
-	return r.unapproved(kind, rel, absent)
+	reason := absent
+	if r.Ask != nil {
+		r.Ask.mu.Lock()
+		if r.Ask.denied {
+			reason = ApprovalDenied
+		}
+		r.Ask.mu.Unlock()
+	}
+	return r.unapproved(kind, rel, reason)
 }
 
-func (r *Reach) pendingApproval(kinds []Kind) []Kind {
+func (r *Reach) pendingApprovalLocked(state *AskDecision, kinds []Kind) []Kind {
 	var pending []Kind
 	for _, k := range kinds {
-		if r.NeedsApproval(k) && !slices.Contains(pending, k) {
+		if r.AskKinds != nil && r.AskKinds[k] && !state.approved[k] && !slices.Contains(pending, k) {
 			pending = append(pending, k)
 		}
 	}
@@ -181,14 +217,7 @@ func (r *Reach) pendingApproval(kinds []Kind) []Kind {
 	return pending
 }
 
-func (r *Reach) unapproved(kind Kind, rel Name, absent string) *NotAvailableError {
-	reason := absent
-	switch {
-	case r.askDenied:
-		reason = ApprovalDenied
-	case r.askDecided:
-		reason = ApprovalOtherKinds
-	}
+func (r *Reach) unapproved(kind Kind, rel Name, reason string) *NotAvailableError {
 	return &NotAvailableError{Relation: rel, Kind: kind, Reader: r.ReaderRole(), Reason: reason}
 }
 

@@ -99,8 +99,6 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 				data["records_approval_denied"] = true
 			case recordrelations.ApprovalUnanswered:
 				data["records_approval_unanswered"] = true
-			case recordrelations.ApprovalOtherKinds:
-				data["records_approval_other_kinds"] = true
 			case recordrelations.ApprovalInTransaction:
 				data["records_approval_in_transaction"] = true
 			case recordrelations.ApprovalRequired:

@@ -326,6 +326,7 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 		return nil, err
 	}
 	reach.AdmitAsk = tc.Host.RecordsAdmitAsk
+	reach.Ask = tc.Host.RecordsAskDecision
 	incarnation := strconv.FormatInt(frame.Epoch(), 10)
 	return workspace.BindRecords(base, &reach, func(entry workspace.Entry) *recordrelations.Readers {
 		if entry.Records() {

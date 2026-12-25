@@ -286,6 +286,7 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 		tc.Host.Databases = frame
 		tc.Host.RecordsApprovalGate = gate
 		// The guest calls below enter at the runner, past the executor that binds this.
+		tc.Host.RecordsAskDecision = &recordrelations.AskDecision{}
 		call := *tc
 		tc.Host.RecordsAdmitAsk = func(ctx context.Context, kinds []recordrelations.Kind, rels []recordrelations.Name) error {
 			return f.Runtime.Executor.Approvals.ApproveRecordsKinds(ctx, call, kinds, rels)
@@ -413,25 +414,189 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
 			t.Fatalf("caught deny follow-up in python guest: exit=%d cards=%d (want %d) raw=%s", pyDenyOut.ExitCode, cpMgr.cards.Load(), beforeGuestDenied+1, rawDeny)
 		}
 
-		// Guest call 2: the approval covers only review, so coordination is refused
-		// without a second question.
+		// Guest call 2: a kind not yet named asks once more in Python as well;
+		// repeating an already-approved kind does not re-prompt.
 		cpMgr.approve.Store(true)
 		beforeGuestApproved := cpMgr.cards.Load()
 		guestApproveThenUnreviewed := `import os, sqlite3
 from pathlib import Path
 with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
-    try:
-        con.execute("SELECT COUNT(*) FROM review_runs").fetchone()
-    except sqlite3.Error:
-        pass
+    con.execute("SELECT COUNT(*) FROM review_runs").fetchone()
+    con.execute("SELECT COUNT(*) FROM review_runs").fetchone()
     con.execute("SELECT COUNT(*) FROM workers").fetchone()
 `
 		rawApp, err := f.Invoke(t, guestCtx, "python", map[string]any{"code": guestApproveThenUnreviewed}, runner.Run)
 		testutil.FailErr(t, "invoke python guest approved then unreviewed", err)
 		var pyAppOut portablepython.ToolResponse
 		testutil.FailErr(t, "decode python guest approved then unreviewed", json.Unmarshal([]byte(rawApp), &pyAppOut))
-		if pyAppOut.ExitCode == 0 || cpMgr.cards.Load() != beforeGuestApproved+1 || cpMgr.lastSub != "review" {
-			t.Fatalf("approved then unreviewed follow-up in python guest: exit=%d cards=%d (want %d) subject=%q raw=%s", pyAppOut.ExitCode, cpMgr.cards.Load(), beforeGuestApproved+1, cpMgr.lastSub, rawApp)
+		if pyAppOut.ExitCode != 0 || cpMgr.cards.Load() != beforeGuestApproved+2 || cpMgr.lastSub != "coordination" {
+			t.Fatalf("approved then new kind in python guest: exit=%d cards=%d (want %d) subject=%q raw=%s", pyAppOut.ExitCode, cpMgr.cards.Load(), beforeGuestApproved+2, cpMgr.lastSub, rawApp)
+		}
+	})
+}
+
+// TestRecordsOneDecisionPerCommandMatrix checks that record-read approvals belong
+// to the tool call across sequential sqlite3 programs and Python programs:
+// same kind vs new kind, approved vs denied, and rules tightened to deny between
+// programs, counting both approval cards and reader calls.
+func TestRecordsOneDecisionPerCommandMatrix(t *testing.T) {
+	f, _, frame, _ := recordsFixture(t, []string{"root"})
+	profile := sandbox.ToolProfile{
+		ID:             "fixture",
+		Tools:          map[string]bool{"command": true, "python": true},
+		CommandEffects: toolcontract.AllCommandEffects(),
+		Records:        recordrelations.Kinds(),
+	}
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
+	defer f.Boundary.SetProfileSource(nil)
+
+	rulesPath := filepath.Join(t.TempDir(), "approvals.yaml")
+	testutil.FailErr(t, "write approvals.yaml", os.WriteFile(rulesPath, []byte("rules: []\n"), 0o600))
+	store, err := settings.NewApprovalStoreAt(rulesPath)
+	testutil.FailErr(t, "approval store", err)
+	defer store.Close()
+	setRules := func(reviewEffect, coordEffect settings.ApprovalEffect) {
+		t.Helper()
+		testutil.FailErr(t, "put global rules", store.PutGlobal(settings.ApprovalConfig{
+			Rules: []settings.ApprovalRule{
+				{Category: settings.ApprovalCategoryRecords, Pattern: "review", Effect: reviewEffect},
+				{Category: settings.ApprovalCategoryRecords, Pattern: "coordination", Effect: coordEffect},
+			},
+		}))
+	}
+	setRules(settings.ApprovalEffectAsk, settings.ApprovalEffectAsk)
+	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+
+	cpMgr := &recordsTestCheckpointMgr{}
+	f.Runtime.Executor.Approvals.SetCheckpointManager(t.Context(), cpMgr, gate)
+
+	var reviewReads, coordReads atomic.Int64
+	var tightenAfterFirstRead atomic.Bool
+	readers := &recordrelations.Readers{
+		ReviewRuns: func(context.Context, recordrelations.Request) ([]recordrelations.ReviewRunsRow, []recordrelations.Incomplete, error) {
+			reviewReads.Add(1)
+			if tightenAfterFirstRead.Swap(false) {
+				setRules(settings.ApprovalEffectDeny, settings.ApprovalEffectAsk)
+			}
+			return []recordrelations.ReviewRunsRow{{RunId: "r1", Phase: "review"}}, nil, nil
+		},
+		Workers: func(context.Context, recordrelations.Request) ([]recordrelations.WorkersRow, []recordrelations.Incomplete, error) {
+			coordReads.Add(1)
+			return []recordrelations.WorkersRow{{WorkerId: "w1", Name: "alpha", Role: "worker", State: "working"}}, nil, nil
+		},
+	}
+
+	origConfigure := f.Configure
+	var bindGuestAskDecision atomic.Bool
+	f.Configure = func(tc *tools.ToolContext) {
+		origConfigure(tc)
+		tc.Host.Databases = frame
+		tc.Host.RecordReaders = readers
+		tc.Host.RecordsApprovalGate = gate
+		if bindGuestAskDecision.Load() {
+			tc.Host.RecordsAskDecision = &recordrelations.AskDecision{}
+		}
+		call := *tc
+		tc.Host.RecordsAdmitAsk = func(ctx context.Context, kinds []recordrelations.Kind, rels []recordrelations.Name) error {
+			return f.Runtime.Executor.Approvals.ApproveRecordsKinds(ctx, call, kinds, rels)
+		}
+	}
+
+	type matrixCase struct {
+		name       string
+		secondRel  string // "review_runs" (same kind) or "workers" (new kind)
+		approve    bool
+		tighten    bool
+		wantStatus int
+		wantCards  int64
+		wantRev    int64
+		wantCoord  int64
+	}
+	cases := []matrixCase{
+		{name: "same_kind_yes", secondRel: "review_runs", approve: true, wantStatus: 0, wantCards: 1, wantRev: 2, wantCoord: 0},
+		{name: "same_kind_no", secondRel: "review_runs", approve: false, wantStatus: 2, wantCards: 1, wantRev: 0, wantCoord: 0},
+		{name: "new_kind_yes", secondRel: "workers", approve: true, wantStatus: 0, wantCards: 2, wantRev: 1, wantCoord: 1},
+		{name: "new_kind_no", secondRel: "workers", approve: false, wantStatus: 2, wantCards: 1, wantRev: 0, wantCoord: 0},
+		{name: "same_kind_yes_tightened_to_deny", secondRel: "review_runs", approve: true, tighten: true, wantStatus: 2, wantCards: 1, wantRev: 1, wantCoord: 0},
+	}
+
+	for _, tc := range cases {
+		t.Run("command/"+tc.name, func(t *testing.T) {
+			setRules(settings.ApprovalEffectAsk, settings.ApprovalEffectAsk)
+			cpMgr.approve.Store(tc.approve)
+			tightenAfterFirstRead.Store(tc.tighten)
+			cardsBefore := cpMgr.cards.Load()
+			reviewReads.Store(0)
+			coordReads.Store(0)
+
+			// Use ";" so both sqlite3 programs attempt to run even after a denial.
+			program := fmt.Sprintf(`sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs'; sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM %s'`, tc.secondRel)
+			got := callComposedProgram(t, f, program)
+			if got.Status != tc.wantStatus {
+				t.Fatalf("status=%d, want %d (refusal=%+v)", got.Status, tc.wantStatus, got.Refusal)
+			}
+			if cards := cpMgr.cards.Load() - cardsBefore; cards != tc.wantCards {
+				t.Fatalf("cards=%d, want %d", cards, tc.wantCards)
+			}
+			if reviewReads.Load() != tc.wantRev || coordReads.Load() != tc.wantCoord {
+				t.Fatalf("reads=(review:%d coord:%d), want (review:%d coord:%d)", reviewReads.Load(), coordReads.Load(), tc.wantRev, tc.wantCoord)
+			}
+		})
+	}
+
+	// Python route: two separate connections in one Python call share the call decision.
+	t.Run("python", func(t *testing.T) {
+		bindGuestAskDecision.Store(true)
+		defer bindGuestAskDecision.Store(false)
+		image, err := portablepython.DiscoverImageDir()
+		if err != nil {
+			bundledpython.Missing(t, false, err)
+		}
+		py, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
+		testutil.FailErr(t, "portable python service", err)
+		defer func() { testutil.FailErr(t, "close portable python", py.Close(t.Context())) }()
+		programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+		guestCtx := toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "command", "python").WithProgramTable(programs))
+		runner := &portablePythonRunner{boundary: f.Boundary}
+		commands := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Programs: f.Runtime}}
+		commands.SetPortablePython(py)
+		commands.setProgramExecutor(f.Runtime.Executor)
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				setRules(settings.ApprovalEffectAsk, settings.ApprovalEffectAsk)
+				cpMgr.approve.Store(tc.approve)
+				tightenAfterFirstRead.Store(tc.tighten)
+				cardsBefore := cpMgr.cards.Load()
+				reviewReads.Store(0)
+				coordReads.Store(0)
+
+				code := fmt.Sprintf(`import os, sqlite3
+from pathlib import Path
+p = Path(os.environ["db"]) / "records.db"
+with sqlite3.connect(p) as c1:
+    try:
+        c1.execute("SELECT COUNT(*) FROM review_runs").fetchone()
+    except sqlite3.Error:
+        pass
+with sqlite3.connect(p) as c2:
+    c2.execute("SELECT COUNT(*) FROM %s").fetchone()
+`, tc.secondRel)
+				raw, err := f.Invoke(t, guestCtx, "python", map[string]any{"code": code}, runner.Run)
+				testutil.FailErr(t, "invoke python", err)
+				var pyOut portablepython.ToolResponse
+				testutil.FailErr(t, "decode python", json.Unmarshal([]byte(raw), &pyOut))
+				wantZero := tc.wantStatus == 0
+				if (pyOut.ExitCode == 0) != wantZero {
+					t.Fatalf("python exit=%d wantZero=%t raw=%s", pyOut.ExitCode, wantZero, raw)
+				}
+				if cards := cpMgr.cards.Load() - cardsBefore; cards != tc.wantCards {
+					t.Fatalf("cards=%d, want %d", cards, tc.wantCards)
+				}
+				if reviewReads.Load() != tc.wantRev || coordReads.Load() != tc.wantCoord {
+					t.Fatalf("reads=(review:%d coord:%d), want (review:%d coord:%d)", reviewReads.Load(), coordReads.Load(), tc.wantRev, tc.wantCoord)
+				}
+			})
 		}
 	})
 }
