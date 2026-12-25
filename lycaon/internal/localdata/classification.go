@@ -110,7 +110,6 @@ var configRootRegistry = []ConfigRootEntry{
 	{Name: db.UpgradeRecoveryDirName, IsDir: true, Class: ClassArchiveExcluded, Reason: "pre-upgrade recovery snapshots preserved outside backups"},
 	{Name: "local-models", IsDir: true, Class: ClassArchiveExcluded, Reason: "verified local generation model store and seeded weights; excluded from backup archives"},
 	{Name: enginepaths.DecideModelsDirName, IsDir: true, Class: ClassArchiveExcluded, Reason: "downloaded decision model; fetched again when absent"},
-	{Name: enginepaths.SessionOutputDirName, IsDir: true, Class: ClassArchiveExcluded, Reason: "full command output of sessions, removed with its session"},
 	{Name: enginepaths.WorkerPlacementsFileName, IsDir: false, Class: ClassArchiveExcluded, Reason: "this device's registry of worker branch folders on other volumes; its paths mean nothing elsewhere"},
 	{Name: storeFileName + db.StoreUpgradeJournalSuffix, Class: ClassArchiveExcluded, Reason: "journal for atomic store upgrade publication; resolved under the installation lease"},
 
@@ -128,6 +127,7 @@ var configRootRegistry = []ConfigRootEntry{
 	{Name: retiredWorkerSeedsDirName, IsDir: true, Class: ClassStoreCoupled, StoreCoupled: true, Reason: "an ephemeral cache this engine no longer writes, cleared at startup"},
 	{Name: enginepaths.SessionWorktreesDirName, IsDir: true, Class: ClassStoreCoupled, StoreCoupled: true, Reason: "session worktrees outside project roots"},
 	{Name: enginepaths.ScratchDirName, IsDir: true, Class: ClassStoreCoupled, StoreCoupled: true, Bucket: BucketSessionScratch, Reason: "per-session scratch folders keyed by session id; clearable chat working data that nothing rebuilds"},
+	{Name: enginepaths.SessionOutputDirName, IsDir: true, Class: ClassStoreCoupled, StoreCoupled: true, Bucket: BucketSessionScratch, Reason: "full command output of sessions, removed with its session"},
 
 	// Rebuildable caches cleared through local-data buckets
 	{Name: enginepaths.BrowserCacheDirName, IsDir: true, Class: ClassLocalDataBucket, Bucket: BucketBrowserCache, Reason: "rebuildable managed browser cache"},
