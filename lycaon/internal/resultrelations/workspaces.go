@@ -65,11 +65,16 @@ func workspaceID(l workerrecords.Lane) string {
 // originID names what one preparation started from, so no two workspaces share one.
 func (s space) originID() string { return "origin:" + s.id }
 
-func (r reader) spaces(ctx context.Context, asked filter) (chat, []space, error) {
-	lanes, err := workerrecords.ReadLanesTx(ctx, r.tx, r.session, r.isWorker)
-	lanes = slices.DeleteFunc(lanes, func(l workerrecords.Lane) bool { return !asked.wants(workspaceID(l)) })
-	if err != nil || len(lanes) == 0 {
-		return chat{}, nil, err
+// lanes are the workspaces of the actor's workers, or a worker's own.
+func (r reader) lanes(ctx context.Context) ([]workerrecords.Lane, error) {
+	return workerrecords.ReadLanesTx(ctx, r.tx, r.session, r.isWorker)
+}
+
+// spaces traces the lanes a statement asks for.
+func (r reader) spaces(ctx context.Context, lanes []workerrecords.Lane, asked filter) (chat, []space, error) {
+	lanes = slices.DeleteFunc(slices.Clone(lanes), func(l workerrecords.Lane) bool { return !asked.wants(workspaceID(l)) })
+	if len(lanes) == 0 {
+		return chat{}, nil, nil
 	}
 	c, err := r.chat(ctx)
 	if err != nil {
@@ -96,13 +101,17 @@ func untraced(spaces []space) (gaps []recordrelations.Incomplete) {
 
 func (r reader) workspaces(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkspacesRow, []recordrelations.Incomplete, error) {
 	asked := filterOn(req, "workspace_id")
-	_, spaces, err := r.spaces(ctx, asked)
+	lanes, err := r.lanes(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	_, spaces, err := r.spaces(ctx, lanes, asked)
 	if err != nil {
 		return nil, nil, err
 	}
 	out, gaps := make([]recordrelations.WorkspacesRow, 0, len(spaces)+1), untraced(spaces)
 	// Coordinators work in the project, and so does a worker with no lane.
-	if !r.isWorker || len(spaces) == 0 && !asked.set {
+	if !r.isWorker || len(lanes) == 0 {
 		row, err := r.projectWorkspace(ctx)
 		if err != nil {
 			return nil, nil, err
@@ -190,7 +199,11 @@ func (r reader) laneState(ctx context.Context, l workerrecords.Lane) (state stri
 }
 
 func (r reader) workspaceOrigins(ctx context.Context, _ recordrelations.Request) ([]recordrelations.WorkspaceOriginsRow, []recordrelations.Incomplete, error) {
-	_, spaces, err := r.spaces(ctx, filter{})
+	lanes, err := r.lanes(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	_, spaces, err := r.spaces(ctx, lanes, filter{})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -225,7 +238,11 @@ func (r reader) workspaceOrigins(ctx context.Context, _ recordrelations.Request)
 // project already held when it was prepared. It follows recorded lineage only;
 // matching bytes establish nothing.
 func (r reader) includedResults(ctx context.Context, req recordrelations.Request) (out []recordrelations.IncludedResultsRow, gaps []recordrelations.Incomplete, err error) {
-	c, spaces, err := r.spaces(ctx, filterOn(req, "workspace_id"))
+	lanes, err := r.lanes(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	c, spaces, err := r.spaces(ctx, lanes, filterOn(req, "workspace_id"))
 	if err != nil || len(spaces) == 0 {
 		return nil, nil, err
 	}

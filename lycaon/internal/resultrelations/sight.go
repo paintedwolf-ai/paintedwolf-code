@@ -116,7 +116,7 @@ func (r reader) sight(ctx context.Context, c chat) (sight, error) {
 			s.named[c.byJob[carried.JobID].ResultID] = true
 		}
 	}
-	lanes, err := workerrecords.ReadLanesTx(ctx, r.tx, r.session, true)
+	lanes, err := r.lanes(ctx)
 	if err != nil {
 		return sight{}, err
 	}
