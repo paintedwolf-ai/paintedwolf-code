@@ -159,10 +159,8 @@ func (s *SeriesStore) ScannerIDsForPath(ctx context.Context, projectDir string) 
 	return ids, nil
 }
 
-func (s *SeriesStore) ListDueSeries(ctx context.Context, now time.Time) ([]SeriesRow, error) {
-	rows, err := s.tx.queries.ListDueScanSeries(ctx, db.ListDueScanSeriesParams{
-		NowAt: formatCadenceTime(now), RecoverBeforeAt: formatCadenceTime(now.Add(-DispatchClaimTTL)),
-	})
+func (s *SeriesStore) ListScheduledSeries(ctx context.Context) ([]SeriesRow, error) {
+	rows, err := s.tx.queries.ListScheduledScanSeries(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -299,14 +297,6 @@ func seriesParams(row SeriesRow) (db.UpsertScanSeriesParams, error) {
 // DispatchClaimTTL bounds a persisted dispatch lease without a heartbeat.
 const DispatchClaimTTL = 2 * time.Minute
 
-func (s *SeriesStore) NextSeriesDue(ctx context.Context) (time.Time, error) {
-	raw, err := s.tx.queries.NextScanSeriesDue(ctx)
-	return parseCadenceTime(raw), err
-}
-func (s *SeriesStore) OldestDispatchHeartbeat(ctx context.Context) (time.Time, error) {
-	raw, err := s.tx.queries.OldestScanDispatchHeartbeat(ctx)
-	return parseCadenceTime(raw), err
-}
 func (s *FindingStore) FindingChangesSince(ctx context.Context, canonical string, since time.Time) (int, int, error) {
 	counts, err := s.tx.queries.CountScanFindingEventsSince(ctx, db.CountScanFindingEventsSinceParams{CanonicalPath: canonical, ObservedAt: timelayout.Format(since)})
 	if err != nil {

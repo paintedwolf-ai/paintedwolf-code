@@ -122,7 +122,7 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 	for _, row := range rows {
 		out = append(out, *row)
 	}
-	return out, nil
+	return out, unread
 }
 
 func (p seriesPlanner) prepareSeriesRowsLocked(rows []*scanbase.SeriesRow) []scanbase.SeriesRow {
@@ -183,6 +183,7 @@ func (p seriesPlanner) resume(ctx context.Context) error {
 			if !errors.As(err, &unread) {
 				return err
 			}
+			unresolved = true
 			rows, listErr := p.c.series.ListSeriesForPath(ctx, root)
 			if listErr != nil {
 				return listErr

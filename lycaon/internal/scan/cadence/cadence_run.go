@@ -25,9 +25,8 @@ func (c *Service) Run(ctx context.Context) error {
 	tick := workcount.StartPeriodic("scan/cadence.Service.Run", cadenceCfg(c).ReconcileInterval())
 	defer tick.Stop()
 	ctx = tick.Context(ctx)
-	// An idle reconcile reads active and due series, the next due time and the
-	// oldest dispatch heartbeat.
-	tick.DeclareStatements(4)
+	// An idle reconcile reads active and scheduled series.
+	tick.DeclareStatements(2)
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	planner := seriesPlanner{c: c}
@@ -36,10 +35,13 @@ func (c *Service) Run(ctx context.Context) error {
 		changed := c.Settings.Changed()
 		seriesChanged := c.series.Changed.Wake()
 		planner.reconcileActive(ctx)
-		if securityOn(c) && len(active) < cadenceDispatchConcurrency {
-			for _, root := range dispatcher.dueRoots(ctx) {
-				if active[root] {
-					continue
+		interval := cadenceCfg(c).ReconcileInterval()
+		delay := interval
+		if securityOn(c) {
+			startable, nextAt := dispatcher.planDispatch(ctx, active)
+			for _, root := range startable {
+				if len(active) >= cadenceDispatchConcurrency {
+					break
 				}
 				active[root] = true
 				workers.Add(1)
@@ -48,15 +50,14 @@ func (c *Service) Run(ctx context.Context) error {
 					dispatcher.dispatchRoot(ctx, root)
 					completed <- root
 				}()
-				if len(active) == cadenceDispatchConcurrency {
-					break
+			}
+			if !nextAt.IsZero() {
+				if remaining := nextAt.Sub(nowUTC(c)); remaining > 0 {
+					delay = min(delay, remaining)
+				} else {
+					delay = min(delay, time.Nanosecond)
 				}
 			}
-		}
-		interval := cadenceCfg(c).ReconcileInterval()
-		delay := interval
-		if securityOn(c) {
-			delay = dispatcher.nextWake(ctx, delay)
 		}
 		timer := time.NewTimer(delay)
 		select {
@@ -74,56 +75,74 @@ func (c *Service) Run(ctx context.Context) error {
 }
 
 func (d rootDispatcher) dueRoots(ctx context.Context) []string {
+	startable, _ := d.planDispatch(ctx, nil)
+	return startable
+}
+
+// planDispatch answers which inactive roots can start right now and, for roots
+// held back or scheduled in the future, the earliest time to look again.
+func (d rootDispatcher) planDispatch(ctx context.Context, active map[string]bool) ([]string, time.Time) {
 	if err := seriesPlanner(d).resume(ctx); err != nil {
 		slog.WarnContext(ctx, "resume stored scan work", "error", err)
 	}
 	reconcileUnavailable(ctx, d.c)
-	due, err := d.c.series.ListDueSeries(ctx, nowUTC(d.c))
+	scheduled, err := d.c.series.ListScheduledSeries(ctx)
 	if err != nil {
-		slog.WarnContext(ctx, "scan cadence list due", "error", err)
-		return nil
+		slog.WarnContext(ctx, "scan cadence list scheduled", "error", err)
+		return nil, nowUTC(d.c).Add(cadenceCfg(d.c).WriteBurstSettle())
 	}
-	roots := make(map[string]struct{}, len(due))
-	for _, row := range due {
-		roots[row.CanonicalPath] = struct{}{}
+	byRoot := make(map[string][]scanbase.SeriesRow)
+	roots := make([]string, 0)
+	for _, row := range scheduled {
+		if _, seen := byRoot[row.CanonicalPath]; !seen {
+			roots = append(roots, row.CanonicalPath)
+		}
+		byRoot[row.CanonicalPath] = append(byRoot[row.CanonicalPath], row)
 	}
-	ordered := make([]string, 0, len(roots))
-	for root := range roots {
-		ordered = append(ordered, root)
+	sort.Strings(roots)
+	now := nowUTC(d.c)
+	d.c.mu.Lock()
+	defer d.c.mu.Unlock()
+	claims := claimBook(d)
+	var startable []string
+	var nextAt time.Time
+	wantAt := func(at time.Time) {
+		if at.IsZero() {
+			return
+		}
+		if nextAt.IsZero() || at.Before(nextAt) {
+			nextAt = at
+		}
 	}
-	sort.Strings(ordered)
-	return ordered
+	if !d.c.resumed {
+		wantAt(now.Add(cadenceCfg(d.c).WriteBurstSettle()))
+	}
+	for _, root := range roots {
+		if active[root] {
+			continue
+		}
+		plan, err := claims.evaluateRootLocked(ctx, root, byRoot[root], now, false)
+		if err != nil {
+			slog.WarnContext(ctx, "evaluate scheduled scan root", "path", root, "error", err)
+			wantAt(now.Add(cadenceCfg(d.c).WriteBurstSettle()))
+			continue
+		}
+		if len(plan.ready) > 0 {
+			startable = append(startable, root)
+		}
+		wantAt(plan.checkAt)
+	}
+	return startable, nextAt
 }
 
 func (d rootDispatcher) nextWake(ctx context.Context, recovery time.Duration) time.Duration {
-	cfg := cadenceCfg(d.c)
-	due, err := d.c.series.NextSeriesDue(ctx)
-	if err != nil {
-		slog.WarnContext(ctx, "read scan dispatch deadline", "error", err)
-		return min(recovery, cfg.WriteBurstSettle())
+	_, nextAt := d.planDispatch(ctx, nil)
+	if nextAt.IsZero() {
+		return recovery
 	}
-	heartbeat, err := d.c.series.OldestDispatchHeartbeat(ctx)
-	if err != nil {
-		slog.WarnContext(ctx, "read scan dispatch lease", "error", err)
-		return min(recovery, cfg.WriteBurstSettle())
+	remaining := nextAt.Sub(nowUTC(d.c))
+	if remaining <= 0 {
+		return min(recovery, time.Nanosecond)
 	}
-	now := nowUTC(d.c)
-	delay := recovery
-	if at := due; !at.IsZero() {
-		remaining := at.Sub(now)
-		if remaining <= 0 {
-			// Work still due after dispatch could not be claimed. Retry with
-			// a delay instead of spinning on an unreadable registry or store.
-			remaining = cfg.WriteBurstSettle()
-		}
-		delay = min(delay, remaining)
-	}
-	if at := heartbeat; !at.IsZero() {
-		remaining := at.Add(scanbase.DispatchClaimTTL).Sub(now)
-		if remaining <= 0 {
-			remaining = cfg.WriteBurstSettle()
-		}
-		delay = min(delay, remaining)
-	}
-	return delay
+	return min(recovery, remaining)
 }

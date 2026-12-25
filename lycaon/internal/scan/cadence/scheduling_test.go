@@ -1,12 +1,16 @@
 package cadence
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/scantest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -64,4 +68,111 @@ func TestCadenceDeadlinesIgnoreWorkBlockedByActiveScan(t *testing.T) {
 	if delay := (rootDispatcher{c: cadence}).nextWake(t.Context(), time.Minute); delay <= 0 || delay > 2*time.Second {
 		t.Fatalf("dispatch recovery deadline = %s", delay)
 	}
+}
+
+type toggleSelectionRegistry struct {
+	scanbase.ScannerRegistry
+	mu     sync.Mutex
+	unread error
+}
+
+func (r *toggleSelectionRegistry) SelectedScanners(ctx context.Context, projectDir string) scanbase.Selection {
+	r.mu.Lock()
+	err := r.unread
+	r.mu.Unlock()
+	if err != nil {
+		return scanbase.UnreadSelection(nil, &scancatalog.UnreadSelectionError{Cause: err})
+	}
+	return scanbase.SelectedScanners(ctx, r.ScannerRegistry, projectDir)
+}
+
+func (r *toggleSelectionRegistry) setUnread(err error) {
+	r.mu.Lock()
+	r.unread = err
+	r.mu.Unlock()
+}
+
+// A due scanner that cannot start because its scan still runs or because the
+// selection cannot be read must not cause Run to busy-loop on dispatch starts.
+func TestCadenceDoesNotSpinWhenDueRowCannotStart(t *testing.T) {
+	t.Run("while a scan runs", func(t *testing.T) {
+		cadence, store := newTestCadence(t, newTestClock())
+		cadence.Now = nil
+		cadence.Gates.Gates.Cadence.WriteBurstSettleMs = 20
+		root := t.TempDir()
+		testutil.FailErr(t, "insert active scan", store.Runs.Insert(t.Context(), api.CodeScan{
+			ID: "active", CanonicalPath: root, ScannerID: "mock", Status: api.CodeScanStatusRunning,
+			Categories: []api.ScanCategory{api.ScanCategorySecurity}, SourceSnapshotID: "snapshot",
+		}, nil, ""))
+		testutil.FailErr(t, "record due row", store.Series.UpsertSeries(t.Context(), scanbase.SeriesRow{
+			CanonicalPath: root, ScannerID: "mock", DueAt: time.Now().Add(-time.Second),
+			DesiredTrigger: api.ScanTriggerWriteBurst, DesiredPaths: []string{"main.go"},
+		}))
+		database := &scantest.CountedDB{Handle: store.DB()}
+		restarted := New(scanbase.NewSQLStore(database), cadence.Coordinator, cadence.Registry, cadence.Settings, cadence.Gates, cadence.Triggers)
+		restarted.Scopes = cadence.Scopes
+		before := scanWork.Count("root_dispatches")
+		scantest.RunService(t, restarted.Run)
+		testutil.WaitFor(t, "cadence runs one pass", func() bool { return database.Reads.Load() > 0 })
+		scantest.AssertQuiet(t, database)
+		if got := scanWork.Count("root_dispatches") - before; got != 0 {
+			t.Fatalf("root_dispatches while scan runs = %d, want 0", got)
+		}
+	})
+
+	t.Run("while selection cannot be read", func(t *testing.T) {
+		cadence, store := newTestCadence(t, newTestClock())
+		cadence.Now = nil
+		cadence.Gates.Gates.Cadence.WriteBurstSettleMs = 50
+		root := t.TempDir()
+		reg := &toggleSelectionRegistry{ScannerRegistry: cadence.Registry, unread: errors.New("permission denied")}
+		cadence.Registry = reg
+		testutil.FailErr(t, "record due row", store.Series.UpsertSeries(t.Context(), scanbase.SeriesRow{
+			CanonicalPath: root, ScannerID: "mock", DueAt: time.Now().Add(-time.Second),
+			DesiredTrigger: api.ScanTriggerWriteBurst, DesiredPaths: []string{"main.go"},
+		}))
+		before := scanWork.Count("root_dispatches")
+		if roots := (rootDispatcher{c: cadence}).dueRoots(t.Context()); len(roots) != 0 {
+			t.Fatalf("dueRoots with unreadable selection = %v, want empty", roots)
+		}
+		if delay := (rootDispatcher{c: cadence}).nextWake(t.Context(), time.Minute); delay <= 0 || delay > 50*time.Millisecond {
+			t.Fatalf("nextWake with unreadable selection = %s, want within WriteBurstSettle (50ms)", delay)
+		}
+		scantest.RunService(t, cadence.Run)
+		time.Sleep(120 * time.Millisecond)
+		if got := scanWork.Count("root_dispatches") - before; got != 0 {
+			t.Fatalf("root_dispatches while selection unreadable = %d, want 0", got)
+		}
+	})
+}
+
+// Starting with an unreadable selection leaves resume open; once the selection
+// becomes readable again, the cadence schedules the folder without any write.
+func TestCadenceResumeRecoversWhenSelectionBecomesReadableWithoutWrite(t *testing.T) {
+	cadence, store := newTestCadence(t, newTestClock())
+	cadence.Now = nil
+	cadence.Gates.Gates.Cadence.WriteBurstSettleMs = 30
+	dir := t.TempDir()
+	seedNonEmptyProject(t, dir)
+	canonical, err := scanbase.CanonicalPath(dir)
+	testutil.FailErr(t, "canonical root", err)
+	cadence.AttachedRoots = func(context.Context) ([]string, error) {
+		return []string{dir}, nil
+	}
+	reg := &toggleSelectionRegistry{ScannerRegistry: cadence.Registry, unread: errors.New("temporarily unreadable")}
+	cadence.Registry = reg
+
+	scantest.RunService(t, cadence.Run)
+	time.Sleep(80 * time.Millisecond)
+	scans, err := store.Reads.ListByCanonicalPath(t.Context(), canonical)
+	testutil.FailErr(t, "list scans while unreadable", err)
+	if len(scans) != 0 {
+		t.Fatalf("scans started while selection unreadable = %d, want 0", len(scans))
+	}
+
+	reg.setUnread(nil)
+	testutil.WaitFor(t, "baseline scans scheduled once selection becomes readable", func() bool {
+		rows, err := store.Reads.ListByCanonicalPath(t.Context(), canonical)
+		return err == nil && len(rows) > 0
+	})
 }

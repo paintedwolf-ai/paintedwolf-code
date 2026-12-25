@@ -33,19 +33,29 @@ type fileStamp struct {
 	exists     bool
 }
 
-func stampFile(path string) fileStamp {
+func stampFile(path string) (fileStamp, error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return fileStamp{}
+		if errors.Is(err, os.ErrNotExist) {
+			return fileStamp{}, nil
+		}
+		return fileStamp{}, err
 	}
-	return fileStamp{modifiedNS: info.ModTime().UnixNano(), size: info.Size(), exists: true}
+	return fileStamp{modifiedNS: info.ModTime().UnixNano(), size: info.Size(), exists: true}, nil
 }
 
 // SelectionStamp changes whenever a file that selects scanners does.
 func SelectionStamp(homeDir string, projectDirs []string) string {
-	stamps := []fileStamp{stampFile(UserScannersPath(homeDir))}
+	format := func(path string) string {
+		stamp, err := stampFile(path)
+		if err != nil {
+			return "err:" + err.Error()
+		}
+		return fmt.Sprint(stamp)
+	}
+	stamps := []string{format(UserScannersPath(homeDir))}
 	for _, dir := range projectDirs {
-		stamps = append(stamps, stampFile(ProjectScannersPath(dir)))
+		stamps = append(stamps, format(ProjectScannersPath(dir)))
 	}
 	return fmt.Sprint(stamps)
 }
@@ -62,9 +72,24 @@ func (r *SelectionReader) Read(ctx context.Context, projectDir string) (*Scanner
 			overlayDir = projectDir
 		}
 	}
-	stamps := [2]fileStamp{stampFile(UserScannersPath(r.HomeDir))}
+	var stamps [2]fileStamp
+	var statErr error
+	if stamps[0], statErr = stampFile(UserScannersPath(r.HomeDir)); statErr != nil {
+		r.mu.Lock()
+		fallback := r.read[""].cfg
+		r.mu.Unlock()
+		return fallback, &UnreadSelectionError{Cause: statErr}
+	}
 	if overlayDir != "" {
-		stamps[1] = stampFile(ProjectScannersPath(overlayDir))
+		if stamps[1], statErr = stampFile(ProjectScannersPath(overlayDir)); statErr != nil {
+			r.mu.Lock()
+			fallback := r.read[overlayDir].cfg
+			if fallback == nil {
+				fallback = r.read[""].cfg
+			}
+			r.mu.Unlock()
+			return fallback, &UnreadSelectionError{Cause: statErr}
+		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -64,3 +64,25 @@ func TestSelectionReaderFollowsItsTwoFiles(t *testing.T) {
 		t.Fatal("the reader accepted malformed UserScannersPath")
 	}
 }
+
+// Only a missing file produces an empty stamp; any other stat error (such as a
+// non-directory parent) must report an unread selection instead of treating the
+// file as absent.
+func TestSelectionReaderTreatsNonNotExistStatErrorAsUnread(t *testing.T) {
+	home := t.TempDir()
+	overlayDir := t.TempDir()
+	reader := &scancatalog.SelectionReader{
+		ModuleRoot: configlayout.FindModuleRoot(), HomeDir: home,
+		ProjectApplies: func(context.Context, string) (bool, error) { return true, nil },
+	}
+	if _, unread := reader.Read(t.Context(), overlayDir); unread != nil {
+		t.Fatalf("initial read failed: %v", unread)
+	}
+	// Replace the parent directory of ProjectScannersPath with a regular file so
+	// os.Stat returns ENOTDIR (not os.ErrNotExist) even when running as root.
+	parentPath := filepath.Dir(scancatalog.ProjectScannersPath(overlayDir))
+	testutil.FailErr(t, "create blocking file at overlay dir", os.WriteFile(parentPath, []byte("not a dir"), 0o600))
+	if _, unread := reader.Read(t.Context(), overlayDir); unread == nil {
+		t.Fatal("expected UnreadSelectionError when stat fails with non-ErrNotExist error")
+	}
+}
