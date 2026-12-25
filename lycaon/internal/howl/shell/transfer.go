@@ -65,6 +65,7 @@ func sealTransfer(t *Transfer, image []byte, key [32]byte) ([]byte, error) {
 	if len(description) > maxTransfer || len(image)+len(sealed)+4 > ImageBytes {
 		return nil, fail(BudgetExceeded, "transfer quota")
 	}
+	// #nosec G115 -- len(sealed) is bounded below ImageBytes by the check above.
 	return binary.BigEndian.AppendUint32(append(image, sealed...), uint32(len(sealed))), nil
 }
 

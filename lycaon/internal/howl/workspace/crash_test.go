@@ -212,8 +212,9 @@ func progress(state workspace.ReviewState) int {
 		return 3
 	case workspace.ReviewApplied, workspace.ReviewCanceled:
 		return 4
+	default:
+		return 0
 	}
-	return 0
 }
 
 // verifyChat opens what a process left behind, uses it, and returns the

@@ -82,41 +82,14 @@ func TestArchiveAuthorityAndRecovery(t *testing.T) {
 	}
 	export.Mode, export.Digest = "apply", preview.Digest
 	image := transfer(source, export, true).Image
-	if err := os.WriteFile(external, image, 0600); err != nil {
-		testutil.FailErr(t, "write file", err)
-	}
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(external)+"?mode=ro")
-	testutil.FailErr(t, "open", err)
+	testutil.FailErr(t, "write file", os.WriteFile(external, image, 0600))
 	for _, e := range f.Entries() {
 		if bytes.Contains(image, []byte(e.Key)) {
 			t.Fatal("the file names a database of this chat")
 		}
 	}
 	// It is an ordinary database for others, as exported and once copied.
-	copied := filepath.Join(t.TempDir(), "copied.db")
-	if _, err := db.Exec("VACUUM INTO ?", copied); err != nil {
-		testutil.FailErr(t, "copy the exported file", err)
-	}
-	for _, file := range []string{external, copied} {
-		opened, err := sql.Open("sqlite", "file:"+filepath.ToSlash(file)+"?mode=ro")
-		testutil.FailErr(t, "open", err)
-		var health string
-		var objects int
-		err = opened.QueryRow("SELECT (SELECT group_concat(integrity_check) FROM pragma_integrity_check),(SELECT count(*) FROM sqlite_schema)").Scan(&health, &objects)
-		if err != nil || health != "ok" || objects != 1 {
-			t.Fatal(file, health, objects, err)
-		}
-		testutil.FailErr(t, "close", opened.Close())
-	}
-	var value string
-	var hidden int
-	err = db.QueryRow("SELECT hex(value),(SELECT count(*) FROM sqlite_schema WHERE name='secret') FROM tasks WHERE i=42").Scan(&value, &hidden)
-	if err != nil || hidden != 0 || value != "0001FF" {
-		t.Fatal(err, value, hidden)
-	}
-	if err = db.Close(); err != nil {
-		testutil.FailErr(t, "close", err)
-	}
+	checkExportedArchive(t, external, filepath.Join(t.TempDir(), "copied.db"))
 	data, err := os.ReadFile(external)
 	testutil.FailErr(t, "read file", err)
 	load := workspace.ArchiveRequest{Action: "import", Mode: "inspect", OperationID: "copy", Image: data}
@@ -157,22 +130,15 @@ func TestArchiveAuthorityAndRecovery(t *testing.T) {
 	if transfer(dest, restore, true).Generation != 3 || query(dest, "recovered", "SELECT i,hex(value) FROM tasks") != "42|0001FF\n" {
 		t.Fatal("recovery")
 	}
-	if err = d.Close(); err != nil {
-		testutil.FailErr(t, "close", err)
-	}
-	if err = os.RemoveAll(dir); err != nil {
-		testutil.FailErr(t, "remove all", err)
-	}
+	testutil.FailErr(t, "close", d.Close())
+	testutil.FailErr(t, "remove all", os.RemoveAll(dir))
 	d = nil
 	reopen()
 	load.Mode, load.Image, load.Digest = "inspect", data, ""
 	transfer(dest, load, false)
-	if _, err = os.Stat(external); err != nil {
-		testutil.FailErr(t, "stat", err)
-	}
-	if err = d.Close(); err != nil {
-		testutil.FailErr(t, "close", err)
-	}
+	_, err = os.Stat(external)
+	testutil.FailErr(t, "stat", err)
+	testutil.FailErr(t, "close", d.Close())
 }
 
 // Every file a chat exported can come back, however many there are and whether
@@ -193,8 +159,11 @@ func TestEveryExportStaysImportable(t *testing.T) {
 		}
 		req.Mode, req.Digest = "apply", preview.Digest
 		out, err := f.Archive(ctx, e, new(owner), req)
+		if err != nil {
+			return nil, err
+		}
 		defer out.Close()
-		return bytes.Clone(out.Image), err
+		return bytes.Clone(out.Image), nil
 	}
 	importable := func(e workspace.Entry, image []byte) {
 		t.Helper()
@@ -232,4 +201,30 @@ func TestEveryExportStaysImportable(t *testing.T) {
 	}
 	importable(f.Entries()[1], images[0])
 	importable(f.Entries()[0], images[1])
+}
+
+func checkExportedArchive(t *testing.T, external, copied string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(external)+"?mode=ro")
+	testutil.FailErr(t, "open", err)
+	_, err = db.Exec("VACUUM INTO ?", copied)
+	testutil.FailErr(t, "copy the exported file", err)
+	for _, file := range []string{external, copied} {
+		opened, err := sql.Open("sqlite", "file:"+filepath.ToSlash(file)+"?mode=ro")
+		testutil.FailErr(t, "open", err)
+		var health string
+		var objects int
+		err = opened.QueryRow("SELECT (SELECT group_concat(integrity_check) FROM pragma_integrity_check),(SELECT count(*) FROM sqlite_schema)").Scan(&health, &objects)
+		if err != nil || health != "ok" || objects != 1 {
+			t.Fatal(file, health, objects, err)
+		}
+		testutil.FailErr(t, "close", opened.Close())
+	}
+	var value string
+	var hidden int
+	err = db.QueryRow("SELECT hex(value),(SELECT count(*) FROM sqlite_schema WHERE name='secret') FROM tasks WHERE i=42").Scan(&value, &hidden)
+	if err != nil || hidden != 0 || value != "0001FF" {
+		t.Fatal(err, value, hidden)
+	}
+	testutil.FailErr(t, "close", db.Close())
 }
