@@ -1,9 +1,12 @@
 package commands
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,12 +59,68 @@ var trackedCalls = map[string][]string{
 	"git rev-parse": {"rev-parse 'HEAD:{r}'"},
 }
 
-// Every Git command that reads and takes a PATH has forms in trackedCalls.
-func TestTrackedCallsCoverTheGitCatalog(t *testing.T) {
+// changingCalls are the forms of every command that writes and names a file or
+// folder: onto the covered file, into its folder, and out of it. Git's forms
+// name the file as in trackedCalls.
+var changingCalls = map[string][]string{
+	"tar":           {"tar -cf made.tar '{f}'", "tar -cf '{d}/made.tar' notes.txt", "tar -xf archive.tar -C '{d}'"},
+	"zip":           {"zip made.zip '{f}'", "zip '{d}/made.zip' notes.txt"},
+	"unzip":         {"zip -q made.zip notes.txt && unzip -q made.zip -d '{d}'"},
+	"gzip":          {"gzip '{f}'", "gzip -c '{f}' > made.gz"},
+	"gunzip":        {"gunzip -c '{f}'"},
+	"cp":            {"cp '{f}' made.txt", "cp notes.txt '{f}'", "cp notes.txt '{d}/made.txt'", "cp notes.txt '{d}'"},
+	"mv":            {"mv '{f}' made.txt", "mv notes.txt '{f}'", "mv notes.txt '{d}'"},
+	"ln":            {"ln '{f}' made.txt", "ln -s notes.txt '{d}/made'"},
+	"rm":            {"rm '{f}'", "rm -r '{d}'"},
+	"rmdir":         {"rmdir '{d}'"},
+	"mkdir":         {"mkdir '{d}/made'", "mkdir -p '{d}/made/below'"},
+	"touch":         {"touch '{f}'", "touch '{d}/made'", "touch -r '{f}' notes.txt"},
+	"mktemp":        {"mktemp '{d}/made.XXXXXX'"},
+	"tee":           {"cat notes.txt | tee '{f}'"},
+	"chmod":         {"chmod 600 '{f}'"},
+	"chown":         {"chown " + itoa(os.Getuid()) + " '{f}'"},
+	"edit":          {"edit --path '{f}' --old-string canary --new-string CANARY"},
+	"replace-lines": {"replace-lines --path '{f}' --start 1 --end 1 --content '{}'"},
+	"code-rewrite":  {"code-rewrite --pattern Old --rewrite New --path '{d}/a.go'"},
+	"patch":         {"printf -- '--- target.json\\n+++ target.json\\n@@ -1 +1 @@\\n-first\\n+changed\\n' | patch -d '{d}'"},
+	"jq-edit":       {"jq-edit --path '{f}' --query '.canary = 1'"},
+	"yq":            {"yq -i '.canary = 1' '{f}'"},
+	"sed":           {"sed -i s/canary/CANARY/ '{f}'", "sed -n 'w {f}' notes.txt"},
+	"sort":          {"sort -o '{f}' notes.txt", "sort -o made.txt '{f}'"},
+	"uniq":          {"uniq notes.txt '{f}'"},
+	"iconv":         {"iconv -f UTF-8 -t UTF-8 -o '{f}' notes.txt"},
+	"find":          {"find '{d}' -name target.json -delete"},
+	"git init":      {"init -q '{d}/made'"},
+	"git clone":     {"clone -q '{h}' '{d}/made'"},
+	"git worktree":  {"worktree add '{d}/made'"},
+	"git apply":     {"apply --directory=data/secrets change.patch"},
+	"git add":       {"add '{r}'"},
+	"git mv":        {"mv '{r}' made.json", "mv notes.txt data/secrets/made.txt"},
+	"git rm":        {"rm -f '{r}'"},
+	"git commit":    {"commit -m change -- '{r}'"},
+	"git restore":   {"restore '{r}'"},
+	"git checkout":  {"checkout -- '{r}'"},
+	"git stash":     {"stash push -- '{r}'"},
+	"git reset":     {"reset -q HEAD -- '{r}'"},
+	"git clean":     {"clean -f -- data/secrets"},
+}
+
+// refOnlyPaths are the commands whose paths only choose among commits.
+var refOnlyPaths = map[string]bool{"git bisect start": true}
+
+var namesFile = regexp.MustCompile(`\b(PATH|DIR|SOURCE|DEST|DESTINATION|LINK|ARCHIVE|FILE|OUTPUT|TEMPLATE|PATCH)\b`)
+
+// Every command of the catalog that names a file or folder and changes files,
+// and every Git command that reads one, has forms here.
+func TestPathCallsCoverTheCommandCatalog(t *testing.T) {
 	catalog, err := toolcontract.ReadOnlyLanguageV1()
 	testutil.FailErr(t, "load command catalog", err)
 	for _, spec := range catalog.Commands {
-		if strings.HasPrefix(spec.Name, "git ") && spec.ReadsOnly() && strings.Contains(spec.Argv, "PATH") && len(trackedCalls[spec.Name]) == 0 {
+		if refOnlyPaths[spec.Name] || !namesFile.MatchString(strings.Replace(spec.Argv, "[-C DIR]", "", 1)) {
+			continue
+		}
+		writes := slices.ContainsFunc(spec.Effects, func(e toolcontract.EffectRequirement) bool { return slices.Contains(e.Requires, "write") })
+		if writes && len(changingCalls[spec.Name]) == 0 || !writes && strings.HasPrefix(spec.Name, "git ") && len(trackedCalls[spec.Name]) == 0 {
 			t.Errorf("%s has no form: %s", spec.Name, spec.Argv)
 		}
 	}
@@ -69,7 +128,9 @@ func TestTrackedCallsCoverTheGitCatalog(t *testing.T) {
 
 func coveredCalls() []coveredCall {
 	var calls []coveredCall
+	seen := map[any]bool{}
 	for _, tpl := range pathTemplates() {
+		seen[tpl.args["command"]] = true
 		calls = append(calls, coveredCall{pathTemplate: tpl})
 	}
 	for covers, program := range map[string]string{
@@ -77,9 +138,24 @@ func coveredCalls() []coveredCall {
 	} {
 		calls = append(calls, coveredCall{above: true, pathTemplate: pathTemplate{covers: covers, tool: "command", args: map[string]any{"command": program}}})
 	}
+	add := func(form string, tracked bool) {
+		program, covers := form, form
+		if tracked {
+			program, covers = "git -C '{h}' "+form, "tracked "+form
+		}
+		if seen[program] {
+			return
+		}
+		calls = append(calls, coveredCall{tracked: tracked, pathTemplate: pathTemplate{covers: covers, tool: "command", args: map[string]any{"command": program}}})
+	}
 	for _, forms := range trackedCalls {
 		for _, form := range forms {
-			calls = append(calls, coveredCall{tracked: true, pathTemplate: pathTemplate{covers: "tracked " + form, tool: "command", args: map[string]any{"command": "git -C '{h}' " + form}}})
+			add(form, true)
+		}
+	}
+	for name, forms := range changingCalls {
+		for _, form := range forms {
+			add(form, strings.HasPrefix(name, "git "))
 		}
 	}
 	return calls
@@ -108,10 +184,11 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 		config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: id, Name: tool, Args: args}}
 		promptDeciding(t, s, decide)
 	}
-	switch c.covers {
-	case "edit", "replace_lines", "jq_edit":
+	program, _ := c.args["command"].(string)
+	switch name, _, _ := strings.Cut(program, " "); cmp.Or(name, c.covers) {
+	case "edit", "replace-lines", "jq-edit", "yq":
 		call("read-before-write", "command", map[string]any{"command": "cat '" + file + "'"})
-	case "code_rewrite":
+	case "code_rewrite", "code-rewrite":
 		call("read-before-write", "command", map[string]any{"command": "cat '" + filepath.Join(covered, "a.go") + "'"})
 	case "restore_version":
 		call("read-before-write", "command", map[string]any{"command": "cat '" + file + "'"})
@@ -127,6 +204,8 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 			gittest.Init(t, holder)
 		}
 		gittest.CommitAll(t, holder, "covered")
+		testutil.FailErr(t, "write a patch", os.WriteFile(filepath.Join(holder, "change.patch"),
+			[]byte("--- /dev/null\n+++ b/made.txt\n@@ -0,0 +1 @@\n+made\n"), 0o600))
 		testutil.FailErr(t, "edit the covered file", os.WriteFile(file, []byte(strings.ReplaceAll(outsideCanary, "outside ", "edited ")+"\n"), 0o600))
 	}
 	ruleHolder := project.project
