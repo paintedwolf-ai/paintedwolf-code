@@ -517,6 +517,7 @@ var (
 	SessionOutputUnavailable                    = Code{"SESSION_OUTPUT_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SessionScratchUnavailable                   = Code{"SESSION_SCRATCH_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	ShelveOverlayNoChanges                      = Code{"SHELVE_OVERLAY_NO_CHANGES", api.ToolResultUiVisibilityBenign}
+	SkillNotOffered                             = Code{"SKILL_NOT_OFFERED", api.ToolResultUiVisibilityBenign}
 	SkillResourceUnknown                        = Code{"SKILL_RESOURCE_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	SkillTemplateInvalid                        = Code{"SKILL_TEMPLATE_INVALID", api.ToolResultUiVisibilityBenign}
 	SkillUnknown                                = Code{"SKILL_UNKNOWN", api.ToolResultUiVisibilityBenign}

@@ -2975,6 +2975,12 @@
       "emit": "guard:shelve_overlay",
       "summary": "That result changed nothing, so there is nothing to shelve."
     },
+    "SKILL_NOT_OFFERED": {
+      "branch_instruction": "Branch on Code SKILL_NOT_OFFERED; do not ask for this skill again unless your tools or access change",
+      "category": "recoverable",
+      "emit": "guard:skills_read",
+      "summary": "Skill {{ paintedwolf.name }} exists, but you cannot use it now."
+    },
     "SKILL_RESOURCE_UNKNOWN": {
       "branch_instruction": "{% if paintedwolf.available %}Branch on Code SKILL_RESOURCE_UNKNOWN; choose a listed skill resource{% else %}Branch on Code SKILL_RESOURCE_UNKNOWN; do not request a supporting resource for {{ paintedwolf.name }}{% endif %}",
       "category": "recoverable",

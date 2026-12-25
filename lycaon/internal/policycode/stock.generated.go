@@ -544,6 +544,7 @@ var stock = map[string]Code{
 	"SESSION_OUTPUT_UNAVAILABLE":                       {"SESSION_OUTPUT_UNAVAILABLE", api.ToolResultUiVisibilityBenign},
 	"SESSION_SCRATCH_UNAVAILABLE":                      {"SESSION_SCRATCH_UNAVAILABLE", api.ToolResultUiVisibilityBenign},
 	"SHELVE_OVERLAY_NO_CHANGES":                        {"SHELVE_OVERLAY_NO_CHANGES", api.ToolResultUiVisibilityBenign},
+	"SKILL_NOT_OFFERED":                                {"SKILL_NOT_OFFERED", api.ToolResultUiVisibilityBenign},
 	"SKILL_RESOURCE_UNKNOWN":                           {"SKILL_RESOURCE_UNKNOWN", api.ToolResultUiVisibilityBenign},
 	"SKILL_TEMPLATE_INVALID":                           {"SKILL_TEMPLATE_INVALID", api.ToolResultUiVisibilityBenign},
 	"SKILL_UNKNOWN":                                    {"SKILL_UNKNOWN", api.ToolResultUiVisibilityBenign},
