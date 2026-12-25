@@ -358,7 +358,6 @@ type WorkerTask struct {
 	// Claim metadata binds updates to one durable attempt.
 	ClaimToken     string      `json:"-"`
 	Attempt        int         `json:"-"`
-	HeartbeatAt    *time.Time  `json:"-"`
 	LeaseExpiresAt *time.Time  `json:"-"`
 	SpawnReason    SpawnReason `json:"spawn_reason,omitempty"`
 	Prompt         string      `json:"-"`

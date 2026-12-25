@@ -684,11 +684,11 @@ const insertWorkerJob = `-- name: InsertWorkerJob :exec
 
 INSERT INTO worker_jobs (
     id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,
-    execution_target, runner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at,
+    execution_target, runner_id, claimed_by, claim_token, attempt,
     agent_type, status, spawn_reason,
     prompt, brief, files_json, scope_json, result_json, error, failure_json, created_at, started_at, completed_at,
     overlay_id, tool_loops_used, tool_calls_used, hold_reason
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorkerJobParams struct {
@@ -711,8 +711,6 @@ type InsertWorkerJobParams struct {
 	ClaimedBy        sql.NullString `json:"claimed_by"`
 	ClaimToken       sql.NullString `json:"claim_token"`
 	Attempt          int64          `json:"attempt"`
-	HeartbeatAt      sql.NullString `json:"heartbeat_at"`
-	LeaseExpiresAt   sql.NullString `json:"lease_expires_at"`
 	AgentType        string         `json:"agent_type"`
 	Status           string         `json:"status"`
 	SpawnReason      sql.NullString `json:"spawn_reason"`
@@ -758,8 +756,6 @@ func (q *Queries) InsertWorkerJob(ctx context.Context, arg InsertWorkerJobParams
 		arg.ClaimedBy,
 		arg.ClaimToken,
 		arg.Attempt,
-		arg.HeartbeatAt,
-		arg.LeaseExpiresAt,
 		arg.AgentType,
 		arg.Status,
 		arg.SpawnReason,

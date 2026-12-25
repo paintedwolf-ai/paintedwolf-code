@@ -102,8 +102,6 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 		ClaimedBy:        db.NullString(task.ClaimedBy),
 		ClaimToken:       db.NullString(task.ClaimToken),
 		Attempt:          int64(task.Attempt),
-		HeartbeatAt:      db.NullTimePtr(task.HeartbeatAt),
-		LeaseExpiresAt:   db.NullTimePtr(task.LeaseExpiresAt),
 		AgentType:        task.AgentType,
 		Status:           string(task.Status),
 		HoldReason:       string(task.HoldReason),
