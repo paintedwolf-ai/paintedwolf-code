@@ -256,6 +256,7 @@ var (
 	KeyGitChangedPathCount                      = NewFactKey[int64]("paintedwolf.git_changed_path_count", oarcore.TypeInt)
 	KeyGitNoRepositoryOnWriteLeg                = NewFactKey[bool]("paintedwolf.git_no_repository_on_write_leg", oarcore.TypeBool)
 	KeyGitPullBranch                            = NewFactKey[string]("paintedwolf.git_pull_branch", oarcore.TypeString)
+	KeyGitPullCommand                           = NewFactKey[string]("paintedwolf.git_pull_command", oarcore.TypeString)
 	KeyGitPullCommands                          = NewFactKey[[]string]("paintedwolf.git_pull_commands", oarcore.TypeListString)
 	KeyGitPullNamedRemote                       = NewFactKey[string]("paintedwolf.git_pull_named_remote", oarcore.TypeString)
 	KeyGitPullRemote                            = NewFactKey[string]("paintedwolf.git_pull_remote", oarcore.TypeString)
