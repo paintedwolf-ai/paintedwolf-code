@@ -140,12 +140,18 @@ func (f *engineFixture) bindWorkspace(selector *adapter.Selector) {
 
 // mountedSelector makes the ordinary claim path prepare a mounted view without a kernel mount.
 func mountedSelector() *adapter.Selector {
+	return mountedSelectorReleasing(nil)
+}
+
+// mountedSelectorReleasing also decides whether a view's mount can be released.
+func mountedSelectorReleasing(unmount func(context.Context, string, string) error) *adapter.Selector {
 	mounted := adaptertest.NewMounted(adaptertest.MountedConfig{
 		AdapterID: adapter.AdapterFUSELinux, TargetOS: runtime.GOOS,
 		MountProbeFn: func(context.Context, string, string) (adapter.ReasonCode, string, error) {
 			return adapter.ReasonNone, "", nil
 		},
-		MountViewFn: func(context.Context, string, []adapter.PreparedRoot) error { return nil },
+		MountViewFn:   func(context.Context, string, []adapter.PreparedRoot) error { return nil },
+		UnmountViewFn: unmount,
 	})
 	selector := adapter.NewSelector(runtime.GOOS, mounted, mounted, adapter.NewEagerCopyAdapter())
 	selector.BudgetFor = adaptertest.ZeroBudget
