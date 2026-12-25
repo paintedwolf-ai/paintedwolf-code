@@ -2372,8 +2372,8 @@ func (q *Queries) ReleaseAdmittedWorkerJob(ctx context.Context, id string) (int6
 
 const releaseCarriedWorkerJobWorkspaces = `-- name: ReleaseCarriedWorkerJobWorkspaces :exec
 UPDATE worker_jobs SET workspace_relpath = NULL
-WHERE id != ?1 AND merge_status = 'aborted' AND status IN ('failed', 'canceled')
-  AND workspace_relpath = (SELECT carrier.workspace_relpath FROM worker_jobs AS carrier WHERE carrier.id = ?1)
+WHERE worker_jobs.id != ?1 AND worker_jobs.merge_status = 'aborted' AND worker_jobs.status IN ('failed', 'canceled')
+  AND worker_jobs.workspace_relpath = (SELECT carrier.workspace_relpath FROM worker_jobs AS carrier WHERE carrier.id = ?1)
 `
 
 // A round's checkpoint holds what earlier rounds left in the same workspace.
