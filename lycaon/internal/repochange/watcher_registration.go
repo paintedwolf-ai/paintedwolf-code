@@ -21,7 +21,7 @@ import (
 // folderRegistration tracks folders that may hold a subfolder without a watch.
 // inotify watches one folder at a time, so a subfolder made before its parent
 // had a watch sends no event. Reading the parent after its watch began finds it.
-// The watcher's mu guards unread, refused, running, and queued.
+// The watcher's mu guards unread, refused, running, queued, and reverify.
 type folderRegistration struct {
 	// registering lets one registration pass run at a time.
 	registering sync.Mutex
@@ -69,9 +69,6 @@ func (w *worktreeWatcher) reconcileWatchedAfterLossLocked() {
 	for watched, cost := range w.watched {
 		if !w.watcher.HasWatch(watched) {
 			w.removeWatchLocked(watched, cost)
-			if watched != w.root {
-				w.markUnreadLocked(filepath.Dir(watched))
-			}
 		}
 	}
 	w.folders.reverify = true
@@ -203,11 +200,13 @@ func (p *registrationPass) read(ctx context.Context) {
 			p.added = true
 		}
 		switch {
-		case err == nil || errors.Is(err, os.ErrNotExist):
-		case errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP):
-			// Something other than a folder is at this path now; drop the stale
-			// watch and let the parent folder's own watch decide.
-			p.w.forgetRemovedTree(folder)
+		case err == nil:
+		case errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP):
+			// The folder is gone or replaced by a non-directory; drop any stale
+			// watch below the root and let the parent folder's own watch decide.
+			if folder != p.w.root {
+				p.w.forgetRemovedTree(folder)
+			}
 		default:
 			p.refused[folder] = struct{}{}
 		}
@@ -234,7 +233,7 @@ func (w *worktreeWatcher) readFolderForRegistration(root *os.Root, folder string
 	}
 	defer func() { _ = dir.Close() }()
 	replaced := false
-	if reverify && !w.recursive && w.watcher != nil {
+	if reverify && !w.recursive && w.watcher != nil && w.isWatchedBy(folder, watchConsumerCatalog) {
 		if anchored, ok := w.watcher.(anchoredPlatformWatcher); ok {
 			r, anchorErr := anchored.AddAnchored(folder, dir)
 			if anchorErr != nil {
@@ -294,6 +293,9 @@ func (p *registrationPass) finish(ctx context.Context, listed bool) {
 			}
 			w.folders.refused[path] = struct{}{}
 		}
+	}
+	if p.reverify && (len(p.queue) > 0 || len(p.refused) > 0) {
+		w.folders.reverify = true
 	}
 	if len(p.queue) > 0 {
 		select {

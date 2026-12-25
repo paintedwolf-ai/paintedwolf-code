@@ -168,6 +168,11 @@ func TestLostMoveAndReplaceRewatchesNewFolderInOldPlace(t *testing.T) {
 		return !w.watcher.HasWatch(sub)
 	})
 	testutil.FailErr(t, "create new sub in old place", os.Mkdir(sub, 0o755))
+	// Wait for any live-loop CREATE handling to settle, then drop the backend
+	// watch so we deterministically test the lost-event state where w.watched
+	// remembers sub while the backend has no watch on it.
+	fixture.waitComplete()
+	_ = w.watcher.Remove(sub)
 
 	w.mu.Lock()
 	if _, remembered := w.watched[sub]; !remembered {
@@ -179,11 +184,61 @@ func TestLostMoveAndReplaceRewatchesNewFolderInOldPlace(t *testing.T) {
 		w.spent++
 	}
 	w.mu.Unlock()
+	if w.watcher.HasWatch(sub) {
+		t.Fatalf("expected backend watch for %q to be absent before recoverOverflow", sub)
+	}
 
 	w.recoverOverflow(t.Context())
 	w.registerFolders(t.Context(), nil)
 	fixture.waitComplete()
 	fixture.requireReported(sub)
+}
+
+func TestMovedNestedFolderDropsStaleChildWatchAndRewatchesRecreatedChild(t *testing.T) {
+	fixture := unboundInotifyRoot(t, 64)
+	parent := fixture.mkdir("a")
+	child := fixture.mkdir("a/b")
+	fixture.registry.Ensure(t.Context(), fixture.root)
+	fixture.waitComplete()
+
+	fixture.registry.mu.Lock()
+	w := fixture.registry.byDir[fixture.root]
+	fixture.registry.mu.Unlock()
+	if w == nil {
+		t.Fatal("expected watcher for root")
+	}
+
+	// Move a/ out of root; on Linux IN_MOVE_SELF fires for a/ only while a/b
+	// disappears from under root. Seed the stale watch entry for a/b and verify
+	// read() drops it on ENOENT so a recreated a/b is watched again.
+	moved := filepath.Join(t.TempDir(), "moved-a")
+	testutil.FailErr(t, "rename parent away", os.Rename(parent, moved))
+	testutil.WaitFor(t, "backend drops moved parent registration", func() bool {
+		return !w.watcher.HasWatch(parent)
+	})
+
+	w.mu.Lock()
+	if _, remembered := w.watched[child]; !remembered {
+		w.watched[child] = 1
+		if w.watchOwners == nil {
+			w.watchOwners = map[string]watchConsumers{}
+		}
+		w.watchOwners[child] = watchConsumerCatalog
+		w.spent++
+	}
+	w.markUnreadLocked(child)
+	w.mu.Unlock()
+
+	w.registerFolders(t.Context(), nil)
+	if w.isWatchedBy(child, watchConsumerCatalog) {
+		t.Fatalf("missing nested folder %q remained in watched map after ENOENT", child)
+	}
+
+	recreated := fixture.mkdir("a/b")
+	w.recoverOverflow(t.Context())
+	w.registerFolders(t.Context(), nil)
+	fixture.waitComplete()
+	fixture.requireReported(recreated)
 }
 
 func TestFileReplacingListedFolderDoesNotLeaveCoverageIncomplete(t *testing.T) {
