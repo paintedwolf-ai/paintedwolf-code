@@ -256,3 +256,38 @@ func TestSavedDatabaseOutlivesHostDeclarations(t *testing.T) {
 		})
 	}
 }
+
+func TestSavepointRollbackRestoresAppendsAndTempRowsTogether(t *testing.T) {
+	h := graphHost(t)
+	invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE t(id INTEGER PRIMARY KEY, a TEXT); INSERT INTO t VALUES(1,'one'),(2,'two')")
+
+	// Roll back both an appended saved row and a temp-table fill inside one
+	// savepoint, then run a later deletion: undo restores the pre-transaction
+	// rows cleanly.
+	invoke(t, h, "savepoint-delete", 0, "", mainPath,
+		"BEGIN; CREATE TEMP TABLE hold(id INTEGER); "+
+			"SAVEPOINT s; INSERT INTO t VALUES(3,'three'); INSERT INTO hold SELECT id FROM t; ROLLBACK TO s; RELEASE s; "+
+			"DELETE FROM t WHERE id=1; COMMIT;")
+	undo(t, h, "undo", 3)
+	invoke(t, h, "restored", 0, "1|one\n2|two\n", "-readonly", mainPath, "SELECT id, a FROM t ORDER BY id")
+
+	// When a statement fails after rolling back the same savepoint and deleting
+	// a row, TempRows is false because tempFilled was also restored.
+	_, err := Run(t.Context(), Invocation{
+		Args: []string{mainPath,
+			"BEGIN; CREATE TEMP TABLE hold(id INTEGER); " +
+				"SAVEPOINT s; INSERT INTO t VALUES(4,'four'); INSERT INTO hold SELECT id FROM t; ROLLBACK TO s; RELEASE s; " +
+				"DELETE FROM t WHERE id=2; SELECT * FROM missing_after_rollback;"},
+		Broker:      h,
+		Budget:      h,
+		OperationID: "savepoint-fail",
+		AdmitWrite:  admitAll,
+	})
+	var stop *StatementError
+	if !errors.As(err, &stop) {
+		t.Fatalf("expected StatementError, got %v", err)
+	}
+	if stop.Resume == nil || stop.Resume.Lost.TempRows {
+		t.Fatalf("resume = %+v, want TempRows=false after savepoint rollback", stop.Resume)
+	}
+}
