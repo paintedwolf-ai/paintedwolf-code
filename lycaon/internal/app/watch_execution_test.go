@@ -120,7 +120,7 @@ func TestWatchCoordinatorRecoveryProjectsDurableFactsBySession(t *testing.T) {
 	for key, sid := range parents {
 		snapshot, err := lookupCoordinatorWatchState(b, ctx, sid)
 		testutil.FailErr(t, "recover watch state", err)
-		if !snapshot.HasWorkerCycle || len(snapshot.OpenDecisions) != 1 || snapshot.OpenDecisions[0].JobID != "job-"+key || snapshot.OpenDecisions[0].Request.ChildSessionID != "child-"+key {
+		if !snapshot.HasWorkerCycle || len(snapshot.OpenDecisions) != 1 || snapshot.OpenDecisions[0].JobID != "job-"+key || snapshot.OpenDecisions[0].Request.ChildSessionID != children[key] {
 			t.Fatalf("wrong worker projection for %s: %+v", key, snapshot)
 		}
 		if len(snapshot.CompletedScans) != 1 || snapshot.CompletedScans[0].ScanID != key+"-"+string(api.CodeScanStatusComplete) || snapshot.CompletedScans[0].Categories != string(api.ScanCategorySecurity) {

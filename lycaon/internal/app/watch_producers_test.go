@@ -32,7 +32,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -50,9 +49,13 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 
 	parent, err := repos.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent session", err)
-	services := worker.NewSQLServices(database, 1)
-	workerseed.Send(t, database, services.Queue, api.WorkerTask{ID: "job-p1", ParentSessionID: parent.ID, AgentType: "implementer", Prompt: "work", Brief: "work"})
-	child := workerseed.OpenChat(t, database, services.Queue, "job-p1")
+	testdbseed.InsertChildSession(t, database, "child-prod-1", parent.ID)
+
+	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_jobs
+		(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES ('job-p1', ?, ?, 'child-prod-1', 'implementer', 'complete', 'work', 'work', '2026-05-01T10:00:00Z')`,
+		testdbseed.DefaultProjectID, parent.ID)
+	testutil.FailErr(t, "insert worker job", err)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC))
 	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
@@ -111,13 +114,15 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 	reg.Authority.Roots[0].BranchID = "old-branch"
 	checkSource(reg, watch.AuthorityReasonSourceUnavailable)
 	reg.Authority.Roots[0] = root
-	reg.Owner.SessionID = child.ID
+	reg.Owner.SessionID = "child-prod-1"
 	checkSource(reg, watch.AuthorityReasonJobMismatch)
+	services := worker.NewSQLServices(database, 1)
 	b.workerRuntime.Queue, b.workerRuntime.Tasks = services.Queue, services.Tasks
 	reg.Owner.Kind = watch.OwnerJob
 	reg.Owner.WorkerJobID = "job-p1"
 	checkSource(reg, watch.AuthorityReasonJobUnavailable)
-	claimed := workerseed.Claim(t, services.Queue, "job-p1")
+	_, err = database.ExecContext(t.Context(), "UPDATE worker_jobs SET status='running' WHERE id='job-p1'")
+	testutil.FailErr(t, "activate job", err)
 	checkSource(reg, "")
 	branchRel := filepath.Join(enginepaths.WorkerBranchesDirName, "job-p1")
 	branch := filepath.Join(db.DataDir(database), branchRel)
@@ -144,7 +149,8 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 	setLayout(otherID, otherPath)
 	checkSource(reg, watch.AuthorityReasonSourceUnavailable)
 	reg.Authority = auth
-	workerseed.Reach(t, database, services.Queue, claimed, api.WorkerStatusComplete)
+	_, err = database.ExecContext(t.Context(), "UPDATE worker_jobs SET status='complete' WHERE id='job-p1'")
+	testutil.FailErr(t, "complete job", err)
 	checkSource(reg, watch.AuthorityReasonJobUnavailable)
 	reg.Owner = watch.Owner{Kind: watch.OwnerPerson, ProjectID: parent.ProjectID, OwnerPersonID: "removed"}
 	checkSource(reg, watch.AuthorityReasonOwnerAccessRevoked)
@@ -162,7 +168,7 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 		t.Fatalf("coordinator watch state = %+v", snap)
 	}
 	assertWorkerWatchSettlement(t, b, ws, parent.ID)
-	gotParent, _, gotJob := resolveChildWorkerIdentity(b, t.Context(), child.ID)
+	gotParent, _, gotJob := resolveChildWorkerIdentity(b, t.Context(), "child-prod-1")
 	if gotParent != parent.ID || gotJob != "job-p1" {
 		t.Fatalf("resolveChildWorkerIdentity = (%q, %q), want (%q, job-p1)", gotParent, gotJob, parent.ID)
 	}
@@ -176,8 +182,11 @@ func assertWorkerWatchSettlement(t *testing.T, b *serveBuilder, ws *watch.Store,
 	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: sessionID}
 	for _, status := range api.AllWorkerStatusValues() {
 		job := "watch-" + string(status)
-		workerseed.Send(t, b.storage.Database, b.workerRuntime.Queue, api.WorkerTask{ID: job, ParentSessionID: sessionID, AgentType: "implementer", Prompt: "work", Brief: "work"})
-		claimed := workerseed.Claim(t, b.workerRuntime.Queue, job)
+		_, err := b.storage.Database.ExecContext(t.Context(), `INSERT INTO worker_jobs
+			(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
+			VALUES (?, ?, ?, 'implementer', ?, 'work', 'work', '2026-05-01T10:00:00Z')`,
+			job, owner.ProjectID, sessionID, api.WorkerStatusRunning)
+		testutil.FailErr(t, "create running job", err)
 		condition := awaitstore.Condition{Kind: "next_worker_done", Handles: []string{job}}
 		register := func(phase string) watch.RegisterReceipt {
 			r, err := ws.Register(t.Context(), watch.RegisterRequest{
@@ -187,13 +196,13 @@ func assertWorkerWatchSettlement(t *testing.T, b *serveBuilder, ws *watch.Store,
 			return r
 		}
 		live := register("live")
-		workerseed.Reach(t, b.storage.Database, b.workerRuntime.Queue, claimed, status)
+		_, err = b.storage.Database.ExecContext(t.Context(), "UPDATE worker_jobs SET status = ? WHERE id = ?", status, job)
+		testutil.FailErr(t, "set job status", err)
 		replay := register("replay")
 		if !status.IsTerminal() {
 			if replay.PendingMatches != 0 {
 				t.Fatalf("nonterminal job %s matched on registration", status)
 			}
-			testutil.FailErr(t, "end the open job", b.workerRuntime.Queue.Cancel(t.Context(), job, nil))
 			continue
 		}
 		if !bridge.OnWorkerWatchTerminal(t.Context(), sessionID, job, string(status), "done") {
@@ -246,6 +255,7 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 
 	parent, err := repos.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent session", err)
+	testdbseed.InsertChildSession(t, database, "child-bridge-1", parent.ID)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 11, 0, 0, 0, time.UTC))
 	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
@@ -287,11 +297,11 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 		Categories:    []api.ScanCategory{"security", "quality"},
 		FindingsCount: 1,
 	})
-	b.workerRuntime.Cancel.OnJobRetired(t.Context(), "worker-chat", "job-1")
+	b.workerRuntime.Cancel.OnJobRetired(t.Context(), "child-bridge-1", "job-1")
 
 	bridge := &worker.SessionOutcomeBridge{}
 	bindWorkerOutcomeWatches(b, bridge)
-	bridge.OnJobRetired(t.Context(), "worker-chat", "job-1")
+	bridge.OnJobRetired(t.Context(), "child-bridge-1", "job-1")
 	probe := watchIngressProbe{
 		store: ws, owner: watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: parent.ID},
 		matched: map[string]bool{},
@@ -433,17 +443,18 @@ func TestWorkerWatchesClassifyEveryStatusAlikeLiveAndOnReplay(t *testing.T) {
 		}
 		return view.LatestMatch.Outcome
 	}
-	workers := worker.NewSQLServices(database, 1).Queue
 	for _, status := range api.AllWorkerStatusValues() {
 		job := "replay-" + string(status)
-		workerseed.Send(t, database, workers, api.WorkerTask{ID: job, ParentSessionID: parent.ID, AgentType: "implementer", Prompt: "work", Brief: "work"})
-		workerseed.Reach(t, database, workers, workerseed.Claim(t, workers, job), status)
+		_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs
+			(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
+			VALUES (?, ?, ?, 'implementer', ?, 'work', 'work', '2026-05-01T12:00:00Z')`,
+			job, testdbseed.DefaultProjectID, parent.ID, string(status))
+		testutil.FailErr(t, "insert worker job", err)
 		replayed := outcome(register(job))
 		if !status.IsTerminal() {
 			if replayed != "" {
 				t.Errorf("%s: an unsettled job replayed as %q", status, replayed)
 			}
-			testutil.FailErr(t, "end the open job", workers.Cancel(t.Context(), job, nil))
 			continue
 		}
 		live := "live-" + string(status)
