@@ -3,6 +3,7 @@ package command_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"io/fs"
 	"path/filepath"
 	"testing"
@@ -17,9 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/internal/tools/native/literal"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -31,19 +30,28 @@ const roomLimit = int64(16 << 20)
 func TestCommandOutputNeverBlocksTheNextCommand(t *testing.T) {
 	f := programtest.New(t, programtest.Options{
 		Tools: []string{"wc"},
-		Owners: func(ports programtest.OwnerPorts) func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
-			literalOwners, err := literal.NewOwners(native.ExecutionRevisions{Boundary: ports.Boundary}, ports.Recorder, literal.DomainOwners{})
-			testutil.FailErr(t, "literal owners", err)
-			return func(_ tools.ToolContext, _ *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, _ tooloutput.SpillAdmission) (command.ProgramOwners, error) {
-				programLiteral := literalOwners.ForProgram(memory)
-				tool, _ := programLiteral.Operation("wc")
+		Owners: func(programtest.OwnerPorts) func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+			return func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
 				return command.ProgramOwners{Natives: map[string]command.NativeOperation{
-					"wc": {Tool: tool, ClosedForms: programLiteral.ClosedForms("wc"), Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-						prepared, err := programLiteral.Prepare(frame, request)
-						if err != nil {
-							return command.NativePrepared{}, err
-						}
-						return command.NativePrepared{Review: prepared.Review, CheckAdmission: prepared.CheckAdmission, Invoke: prepared.InvokeOwner}, nil
+					"wc": {Tool: "wc", Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+						operand := request.Argv[len(request.Argv)-1].Value
+						return command.NativePrepared{Invoke: func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+							bound, err := frame.Bind(ctx, operand, false)
+							if err != nil {
+								return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused}, err
+							}
+							file, err := bound.Open()
+							if err != nil {
+								return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
+							}
+							defer file.Close()
+							n, err := io.Copy(io.Discard, file)
+							if err != nil {
+								return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
+							}
+							_, _ = fmt.Fprintf(streams.Stdout, "%d %s\n", n, operand)
+							return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true}, nil
+						}}, nil
 					}},
 				}}, nil
 			}
