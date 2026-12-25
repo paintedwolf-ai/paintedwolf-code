@@ -84,7 +84,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 		) VALUES (?, ?, ?, ?, 'parent-up', ?, 'implementer', ?, 'prompt', 'brief', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			id, projectID, rootID, primaryDir, child, status, scopeJSON, resultJSON, t1, completed, merge, relpath, claimTok, claimedBy, attempt)
 	}
-	const completeJSON = `{"status":"complete","leg_status":"complete","summary":"done"}`
+	const completeJSON = `{"status":"complete","summary":"done","completion_report":{"leg_status":"complete"}}`
 	insertJob("j-promote", "child-promote", "complete", `{"mode":"write"}`, t1, "pending", "worker-branches/j-promote", nil, nil, completeJSON, 1)
 	execSrc("insert r-promote", `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('r-promote', 'j-promote', 'complete', ?)`, t1)
 
@@ -254,9 +254,9 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	}
 	openTask.WorkspaceRoot = openBranch
 	completed, err := svcs.Queue.Complete(ctx, openTask, api.WorkerResult{
-		Status:    string(api.WorkerStatusComplete),
-		LegStatus: string(api.CompletionLegStatusComplete),
-		Summary:   "finished after upgrade",
+		Status:           string(api.WorkerStatusComplete),
+		Summary:          "finished after upgrade",
+		CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
 	})
 	testutil.FailErr(t, "Complete j-open", err)
 	if !completed {
