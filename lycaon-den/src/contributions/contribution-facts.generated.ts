@@ -21,6 +21,7 @@ export type ContributionFactId =
   | "editor_language"
   | "file_summaries_known"
   | "file_summaries_on"
+  | "files_lines_restorable"
   | "files_stage_active"
   | "files_tree_collapsed"
   | "files_version_historical"
@@ -62,6 +63,7 @@ export const CONTRIBUTION_FACTS: Record<ContributionFactId, ContributionFactSpec
   "editor_language": { plane: "host", operand: "language" },
   "file_summaries_known": { plane: "shell", operand: null },
   "file_summaries_on": { plane: "shell", operand: null },
+  "files_lines_restorable": { plane: "shell", operand: null },
   "files_stage_active": { plane: "shell", operand: null },
   "files_tree_collapsed": { plane: "shell", operand: null },
   "files_version_historical": { plane: "shell", operand: null },
