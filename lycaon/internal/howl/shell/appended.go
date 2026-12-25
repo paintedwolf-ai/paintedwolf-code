@@ -449,12 +449,24 @@ func (s *workspaceStore) dropStaged(ctx context.Context) error {
 func (s *workspaceStore) capture(ctx context.Context, name string, b *committed) (saved bool, _ error) {
 	key := admit.Fold(b.Table)
 	meta := b.preimage
+	columns := make([]string, b.columns)
+	for i := range columns {
+		columns[i] = backupColumn(i)
+	}
 	if b.staged != "" {
-		// #nosec G202 -- stagedName and backupName use fixed prefixes and hex digests.
-		if _, err := s.c.ExecContext(ctx, "ALTER TABLE main."+b.staged+" RENAME TO "+backupName(key)); err != nil {
+		if _, err := s.c.ExecContext(ctx, "CREATE TABLE main."+strings.TrimPrefix(backupDDL(key, b.columns), "CREATE TABLE ")); err != nil {
 			return false, err
 		}
 		err := wide([]*sql.Conn{s.c}, func() error {
+			cols := strings.Join(columns, ",")
+			// #nosec G202 -- backupName, stagedName, and backupColumn use fixed prefixes and hex/integer tokens.
+			if _, err := s.c.ExecContext(ctx, "INSERT INTO main."+backupName(key)+"("+cols+") SELECT "+cols+" FROM main."+b.staged); err != nil {
+				return err
+			}
+			// #nosec G202 -- stagedName uses a fixed prefix and a hex digest.
+			if _, err := s.c.ExecContext(ctx, "DROP TABLE main."+b.staged); err != nil {
+				return err
+			}
 			return s.finishCapture(ctx, key, b.columns, &meta)
 		})
 		return meta.Rows != 0, err
@@ -467,10 +479,6 @@ func (s *workspaceStore) capture(ctx context.Context, name string, b *committed)
 		return false, fail(Recovery, "changed table layout")
 	}
 	target, source := "", current.names[:b.columns]
-	columns := make([]string, b.columns)
-	for i := range columns {
-		columns[i] = backupColumn(i)
-	}
 	if b.RowID {
 		target, source = "rowid,", append([]string{current.rowid}, source...)
 	}
