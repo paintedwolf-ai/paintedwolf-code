@@ -9,6 +9,7 @@ components:
         - grounding_escalated
         - host_fault
         - model_refused
+        - policy_rules_unreadable
         - project_mutation_in_progress
         - prompt_failed
         - prompt_file_limit

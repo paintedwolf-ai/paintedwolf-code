@@ -2145,6 +2145,7 @@ export const NOTICE_CODE = {
   GROUNDING_ESCALATED: "grounding_escalated",
   HOST_FAULT: "host_fault",
   MODEL_REFUSED: "model_refused",
+  POLICY_RULES_UNREADABLE: "policy_rules_unreadable",
   PROJECT_MUTATION_IN_PROGRESS: "project_mutation_in_progress",
   PROMPT_FAILED: "prompt_failed",
   PROMPT_FILE_LIMIT: "prompt_file_limit",
