@@ -110,11 +110,27 @@ func TestAWorkersFolderOutlivesEveryProgramStartedThere(t *testing.T) {
 	}
 }
 
+func folderHolds(t *testing.T, dir, content string) bool {
+	t.Helper()
+	found := false
+	testutil.FailErr(t, "search the folder", filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		found = found || string(raw) == content
+		return err
+	}))
+	return found
+}
+
 // After an engine was killed its companion may have failed too. The next engine
 // knows only what is on disk, and ends the programs left in every folder when it
 // starts, whatever fails for a folder before. A worker whose folder may still be
-// written into is held, and nobody else is. Each folder and what it holds stay.
+// written into is held, and so is one whose view cannot be recovered, but nobody else
+// is. Each folder and what it holds stay, changes too that no result has yet.
 func TestTheNextEngineEndsProgramsLeftInEveryWorkersFolder(t *testing.T) {
+	const unsaved = "package unsaved\n"
 	overwrite := func(t *testing.T, path string) {
 		t.Helper()
 		testutil.FailErr(t, "make room for the file", os.MkdirAll(filepath.Dir(path), 0o700))
@@ -127,6 +143,9 @@ func TestTheNextEngineEndsProgramsLeftInEveryWorkersFolder(t *testing.T) {
 			damage func(t *testing.T, fixture *layeredWorkerFixture, task *api.WorkerTask)
 			// unknown says that nothing names the programs of the folder any more.
 			unknown bool
+			// held says that the worker is held although its programs have ended.
+			held bool
+			only string // the one kind of folder that this can happen to
 		}{
 			"nothing fails": {damage: func(*testing.T, *layeredWorkerFixture, *api.WorkerTask) {}},
 			"the record of its programs cannot be read": {unknown: true, damage: func(t *testing.T, fixture *layeredWorkerFixture, task *api.WorkerTask) {
@@ -139,6 +158,10 @@ func TestTheNextEngineEndsProgramsLeftInEveryWorkersFolder(t *testing.T) {
 				}
 				overwrite(t, record)
 			}},
+			"its view cannot be recovered": {held: true, only: "mounted", damage: func(t *testing.T, fixture *layeredWorkerFixture, task *api.WorkerTask) {
+				writeThroughClaimedView(t, fixture.views, task, "main.go", unsaved)
+				overwrite(t, filepath.Join(openFixtureRecovery(t, fixture.branches).RootDir(), "journals", task.ID+".json"))
+			}},
 			"its result cannot be read": {damage: func(t *testing.T, _ *layeredWorkerFixture, task *api.WorkerTask) {
 				meta := enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)
 				job, err := workspace.LoadJobMeta(meta)
@@ -148,6 +171,9 @@ func TestTheNextEngineEndsProgramsLeftInEveryWorkersFolder(t *testing.T) {
 				testutil.FailErr(t, "name the damaged result", workspace.WriteJobMeta(meta, job))
 			}},
 		} {
+			if first.only != "" && first.only != kind {
+				continue
+			}
 			t.Run(kind+"/"+name, func(t *testing.T) {
 				fixture := newLayeredWorkerFixture(t, selector())
 				fixture.queue.maxRunning = 2
@@ -172,8 +198,11 @@ func TestTheNextEngineEndsProgramsLeftInEveryWorkersFolder(t *testing.T) {
 					// A mounted view without a result is given up, which ends its worker. One that is held does not end.
 					current, known := fixture.queue.Get(task.ID)
 					held := known && !current.Status.IsTerminal() && isJobCancellationRequested(t.Context(), fixture.queue, task.ID)
-					if held != unknown {
-						t.Errorf("worker %d is held: %t, want %t (start: %v)", i, held, unknown, err)
+					if want := unknown || first.held && i == 0; held != want {
+						t.Errorf("worker %d is held: %t, want %t (start: %v)", i, held, want, err)
+					}
+					if first.held && i == 0 && !folderHolds(t, enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), unsaved) {
+						t.Error("the changes that no result has yet are gone")
 					}
 					if kind == "copied" {
 						if _, err := os.Stat(filepath.Join(task.WorkspaceRoot, "written")); err != nil {
