@@ -131,7 +131,9 @@ func TestARunningCommandsNumberIsThatOfItsRows(t *testing.T) {
 	})
 	testutil.FailErr(t, "start program", err)
 	lease := &stageLease{refusals: refused(1)}
-	f.jobs.AttachProgramStage(t.Context(), "session", task, bgprocess.ProgramStage{Boundary: confine.Boundary{Applied: true}, Lease: lease})
+	f.jobs.AttachProgramStage(t.Context(), "session", task, bgprocess.ProgramStage{
+		Boundary: confine.Boundary{Applied: true}, Report: confine.Report{Confined: true}, Lease: lease,
+	})
 	source := f.source("session")
 	read, refusals := source.Snapshot, 1
 	source.Snapshot = func(ctx context.Context, fn func(*sql.Tx) error) error {
