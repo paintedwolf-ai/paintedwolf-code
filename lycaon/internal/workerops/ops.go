@@ -60,6 +60,9 @@ func refusal(snap Snapshot, op workerstate.Operation) *Refusal {
 			break
 		}
 	}
+	if r.ChangedResult == "" && snap.LatestChangedSettled != nil && snap.LatestChangedSettled.ResultID != "" {
+		r.ChangedResult = snap.LatestChangedSettled.ResultID
+	}
 	return r
 }
 

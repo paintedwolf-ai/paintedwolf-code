@@ -1,12 +1,66 @@
 package workerstate
 
+// RoundChangeFacts are the host facts that determine whether a settled round
+// has file changes and what state those changes are in. Modern checkpointed
+// rounds and upgraded 1.0.x write rounds without a checkpoint share this rule.
+type RoundChangeFacts struct {
+	// HasCheckpoint is true when the round sealed file changes into a checkpoint.
+	HasCheckpoint bool
+	// ChangeState is the disposition's change_state (empty, "landed", "shelved", "rejected").
+	ChangeState string
+	// WriteScope is true when the job ran with write scope.
+	WriteScope bool
+	// MergeStatus is the job's merge_status.
+	MergeStatus string
+}
+
+// RoundChange derives the declared change state of a settled round.
+// ResultChangeNone means the round has no changes; any other value means the
+// round has changes in that state.
+func RoundChange(f RoundChangeFacts) ResultChange {
+	if f.HasCheckpoint {
+		switch f.ChangeState {
+		case string(ResultChangeLanded):
+			return ResultChangeLanded
+		case string(ResultChangeShelved):
+			return ResultChangeShelved
+		case string(ResultChangeRejected):
+			return ResultChangeRejected
+		}
+		if f.MergeStatus == "rejected" || f.MergeStatus == "orphaned" {
+			return ResultChangeRejected
+		}
+		return ResultChangeOpen
+	}
+	if !f.WriteScope || f.MergeStatus == "" || f.MergeStatus == "aborted" {
+		return ResultChangeNone
+	}
+	switch f.ChangeState {
+	case string(ResultChangeLanded):
+		return ResultChangeLanded
+	case string(ResultChangeShelved):
+		return ResultChangeShelved
+	case string(ResultChangeRejected):
+		return ResultChangeRejected
+	}
+	switch f.MergeStatus {
+	case "merged":
+		return ResultChangeLanded
+	case "rejected", "orphaned":
+		return ResultChangeRejected
+	case "pending", "applying", "rebasing":
+		return ResultChangeOpen
+	default:
+		return ResultChangeNone
+	}
+}
+
 // ResultFacts are the host facts one result's admitted operations derive from.
 type ResultFacts struct {
 	// Settled is true when the result's round has settled.
 	Settled bool
-	// HasCheckpoint is true when the round sealed file changes into a checkpoint.
-	HasCheckpoint bool
-	// Change is the disposition of the result's file changes.
+	// Change is the declared change state of the result's file changes,
+	// derived from RoundChange. ResultChangeNone means no changes.
 	Change ResultChange
 	// Accounted is true when the coordinator has accounted for this result.
 	Accounted bool
@@ -34,28 +88,26 @@ func DeriveResult(w Facts, r ResultFacts) []Operation {
 	}
 	laterUnsettled := r.LaterRoundUnsettled || (w.Latest != nil && !w.Latest.Settled)
 	var ops []Operation
-	if r.HasCheckpoint {
-		switch r.Change {
-		case ResultChangeOpen:
-			ops = append(ops, OpPreview)
-			if !r.PromotionInFlight {
-				ops = append(ops, OpPromote)
-			}
-			if !laterUnsettled && !r.PromotionInFlight {
-				ops = append(ops, OpReject, OpShelve)
-			}
-			ops = append(ops, OpReview)
-		case ResultChangeShelved:
-			ops = append(ops, OpPreview)
-			if !r.PromotionInFlight {
-				ops = append(ops, OpPromote)
-			}
-			if !laterUnsettled && !r.PromotionInFlight {
-				ops = append(ops, OpReject)
-			}
-			ops = append(ops, OpReview)
-		case ResultChangeNone, ResultChangeLanded, ResultChangeRejected:
+	switch r.Change {
+	case ResultChangeOpen:
+		ops = append(ops, OpPreview)
+		if !r.PromotionInFlight {
+			ops = append(ops, OpPromote)
 		}
+		if !laterUnsettled && !r.PromotionInFlight {
+			ops = append(ops, OpReject, OpShelve)
+		}
+		ops = append(ops, OpReview)
+	case ResultChangeShelved:
+		ops = append(ops, OpPreview)
+		if !r.PromotionInFlight {
+			ops = append(ops, OpPromote)
+		}
+		if !laterUnsettled && !r.PromotionInFlight {
+			ops = append(ops, OpReject)
+		}
+		ops = append(ops, OpReview)
+	case ResultChangeNone, ResultChangeLanded, ResultChangeRejected:
 	}
 	if !r.Accounted {
 		ops = append(ops, OpAccount)

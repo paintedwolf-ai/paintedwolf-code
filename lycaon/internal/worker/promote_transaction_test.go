@@ -315,7 +315,7 @@ func TestMergeServiceCheckpointExactBaseConflictSurface(t *testing.T) {
 
 	_, err = sqlStore.SetWorkerWorkspace(ctx, jobID, overlay, testbaseline.Durable(t, "root", sqlDB, jobID, primary))
 	testutil.FailErr(t, "SetWorkerWorkspace", err)
-	testutil.FailErr(t, "SetMergeStatus", qServices.Promotions.SetMergeStatus(ctx, jobID, api.WorkerMergeStatusPending))
+	testutil.FailErr(t, "SetMergeStatus", qServices.Promotions.SetMergeStatuses(ctx, []MergeStatusUpdate{{JobID: jobID, Status: api.WorkerMergeStatusPending}}))
 
 	svc := &MergeService{Queue: q.reads, Branches: q.Branches, Store: qServices.Promotions, DataDir: t.TempDir()}
 	previewOut, err := svc.PreviewForSession(ctx, "parent-cp-conf", jobID, "full", nil)

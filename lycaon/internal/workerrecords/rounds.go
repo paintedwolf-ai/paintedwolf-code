@@ -647,7 +647,7 @@ func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID stri
 	}); err == nil {
 		out.LatestChangedSettled = &Round{
 			WorkerID: w.ID, Ordinal: changed.Ordinal, JobID: changed.JobID,
-			ResultID: changed.ResultID, SettledAt: changed.SettledAt, CheckpointID: "present",
+			ResultID: changed.ResultID, SettledAt: changed.SettledAt, CheckpointID: changed.CheckpointID,
 		}
 		out.LatestChangedDisp = Disposition{ResultID: changed.ResultID, WorkerID: w.ID, ChangeState: changed.ChangeState}
 	} else if !db.IsNoRows(err) {

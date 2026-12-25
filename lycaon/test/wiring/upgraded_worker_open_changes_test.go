@@ -76,7 +76,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	insertSession("child-reject", "parent-up")
 	insertSession("child-open", "parent-up")
 
-	insertJob := func(id, child, status, scopeJSON string, completed, merge, relpath, claimTok, claimedBy any, attempt int) {
+	insertJob := func(id string, child any, status, scopeJSON string, completed, merge, relpath, claimTok, claimedBy any, attempt int) {
 		execSrc("insert job "+id, `INSERT INTO worker_jobs (
 			id, project_id, workspace_root_id, workspace_path, parent_session_id, child_session_id,
 			agent_type, status, prompt, brief, scope_json, created_at, completed_at, merge_status,
@@ -87,7 +87,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	insertJob("j-promote", "child-promote", "complete", `{"mode":"write"}`, t1, "pending", "worker-branches/j-promote", nil, nil, 1)
 	execSrc("insert r-promote", `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('r-promote', 'j-promote', 'complete', ?)`, t1)
 
-	insertJob("j-dep", "", "held", `{"mode":"read"}`, nil, nil, nil, nil, nil, 0)
+	insertJob("j-dep", nil, "held", `{"mode":"read"}`, nil, nil, nil, nil, nil, 0)
 	execSrc("insert dep prereq", `INSERT INTO worker_prerequisites (worker_job_id, prerequisite_id) VALUES ('j-dep', 'j-promote')`)
 
 	insertJob("j-reject", "child-reject", "complete", `{"mode":"write"}`, t1, "pending", "worker-branches/j-reject", nil, nil, 1)
@@ -98,7 +98,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 
 	testutil.FailErr(t, "upgrade released store", db.UpgradeStaged(ctx, dbPath))
 
-	store, err := db.Open(ctx, dbPath)
+	store, err := db.Open(dbPath)
 	testutil.FailErr(t, "open upgraded store", err)
 	defer store.Close()
 
@@ -113,8 +113,10 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 			testutil.FailErr(t, "copy "+name, os.WriteFile(filepath.Join(branch, name), raw, 0o644))
 		}
 		testutil.FailErr(t, "edit "+editedFile, os.WriteFile(filepath.Join(branch, editedFile), []byte(content), 0o644))
-		baselineID := testbaseline.Durable(t, rootID, store, jobID, primaryDir)
+		_ = testbaseline.Durable(t, rootID, store, jobID, primaryDir)
 		testbaseline.RecordBranch(t, rootID, primaryDir, branch)
+		var baselineID string
+		testutil.FailErr(t, "lookup baseline "+jobID, store.QueryRowContext(ctx, `SELECT id FROM worker_baselines WHERE job_id = ?`, jobID).Scan(&baselineID))
 		_, err := store.ExecContext(ctx, `UPDATE worker_jobs SET workspace_baseline_id = ? WHERE id = ?`, baselineID, jobID)
 		testutil.FailErr(t, "attach baseline "+jobID, err)
 		return branch
@@ -149,7 +151,10 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	}))
 
 	coord := workerrecords.Actor{SessionID: "parent-up", Role: workerrecords.RoleCoordinator, PrincipalID: "parent-up"}
-	tctx := tools.ToolContext{Identity: tools.IdentityContext{SessionID: "parent-up", ProjectID: projectID}}
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "parent-up", ProjectID: projectID},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+	}
 
 	workerIDForJob := func(jobID string) string {
 		t.Helper()
@@ -215,7 +220,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	}
 
 	// 2. Promote r-promote through the coordinator tool; file lands and dependent j-dep starts.
-	_, err = reg.Execute(ctx, "promote_overlay", map[string]any{"overlay_id": "r-promote"}, tctx)
+	_, err = reg.Run(ctx, "promote_overlay", map[string]any{"overlay_id": "r-promote"}, tctx)
 	testutil.FailErr(t, "promote_overlay r-promote", err)
 
 	gotApp, err := os.ReadFile(filepath.Join(primaryDir, "app.txt"))
@@ -232,7 +237,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	}
 
 	// 3. Reject r-reject through the coordinator tool; file is untouched and open changes clear.
-	_, err = reg.Execute(ctx, "reject_overlay", map[string]any{"overlay_id": "r-reject", "reason": "not needed"}, tctx)
+	_, err = reg.Run(ctx, "reject_overlay", map[string]any{"overlay_id": "r-reject", "reason": "not needed"}, tctx)
 	testutil.FailErr(t, "reject_overlay r-reject", err)
 	gotOther, err := os.ReadFile(filepath.Join(primaryDir, "other.txt"))
 	testutil.FailErr(t, "read untouched other.txt", err)
@@ -248,7 +253,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	}
 	openTask.WorkspaceRoot = openBranch
 	completed, err := svcs.Queue.Complete(ctx, openTask, api.WorkerResult{
-		Status:  api.WorkerStatusComplete,
+		Status:  string(api.WorkerStatusComplete),
 		Summary: "finished after upgrade",
 	})
 	testutil.FailErr(t, "Complete j-open", err)
@@ -259,7 +264,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	testutil.FailErr(t, "lookup j-open result", store.QueryRowContext(ctx, `SELECT id FROM worker_results WHERE worker_job_id = 'j-open'`).Scan(&openResultID))
 	assertPendingEverywhere("still-open 1.0.x round j-open", "j-open", openResultID)
 
-	_, err = reg.Execute(ctx, "promote_overlay", map[string]any{"overlay_id": openResultID}, tctx)
+	_, err = reg.Run(ctx, "promote_overlay", map[string]any{"overlay_id": openResultID}, tctx)
 	testutil.FailErr(t, "promote_overlay j-open", err)
 	gotOpen, err := os.ReadFile(filepath.Join(primaryDir, "open.txt"))
 	testutil.FailErr(t, "read landed open.txt", err)

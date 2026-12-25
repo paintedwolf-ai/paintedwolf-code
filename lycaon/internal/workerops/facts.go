@@ -127,13 +127,11 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		if api.WorkerTaskLegStatus(job) == string(api.CompletionLegStatusComplete) && d.AccountedAt == "" && !workeroutcomes.TaskResultStanding(&job).CarriesOn() {
 			f.UnaccountedComplete = true
 		}
-		if round.CheckpointID != "" {
-			switch d.ChangeState {
-			case "":
-				f.OpenChanges = true
-			case workerrecords.ChangeShelved:
-				f.ShelvedChanges = true
-			}
+		switch roundChange(round, job, d) {
+		case workerstate.ResultChangeOpen:
+			f.OpenChanges = true
+		case workerstate.ResultChangeShelved:
+			f.ShelvedChanges = true
 		}
 	}
 	// A worker that has run but lost its child session cannot work again.
@@ -345,6 +343,8 @@ func (r Reader) roundFact(ctx context.Context, w workerrecords.Worker, dispositi
 		NextRefused:    round.NextRefused,
 		Accounted:      disp.AccountedAt != "",
 		ChangeState:    disp.ChangeState,
+		WriteScope:     job.EffectiveScope().IsWrite(),
+		MergeStatus:    job.MergeStatus,
 	}, nil
 }
 
@@ -441,11 +441,15 @@ func (r Reader) ResultFacts(ctx context.Context, snap Snapshot, resultID string)
 	}
 	round := snap.Rounds[idx]
 	disp := snap.Dispositions[resultID]
+	job, _, err := r.readJob(ctx, round.JobID)
+	if err != nil {
+		return workerstate.ResultFacts{}, err
+	}
+	change := roundChange(round, job, disp)
 	rf := workerstate.ResultFacts{
-		Settled:       round.SettledAt != "",
-		HasCheckpoint: round.CheckpointID != "",
-		Change:        resultChangeState(round.CheckpointID != "", disp.ChangeState),
-		Accounted:     disp.AccountedAt != "",
+		Settled:   round.SettledAt != "",
+		Change:    change,
+		Accounted: disp.AccountedAt != "",
 	}
 	for _, later := range snap.Rounds[idx+1:] {
 		if later.SettledAt == "" {
@@ -456,7 +460,7 @@ func (r Reader) ResultFacts(ctx context.Context, snap Snapshot, resultID string)
 	if !rf.LaterRoundUnsettled && snap.Facts.Latest != nil && !snap.Facts.Latest.Settled {
 		rf.LaterRoundUnsettled = true
 	}
-	if rf.HasCheckpoint {
+	if rf.Change != workerstate.ResultChangeNone {
 		inFlight, err := r.lineagePromotionInFlight(ctx, snap, idx)
 		if err != nil {
 			return workerstate.ResultFacts{}, err
@@ -478,14 +482,16 @@ func (r Reader) ResultOps(ctx context.Context, snap Snapshot, resultID string) (
 func (r Reader) lineagePromotionInFlight(ctx context.Context, snap Snapshot, idx int) (bool, error) {
 	for i := idx; i >= 0; i-- {
 		rd := snap.Rounds[i]
-		if rd.CheckpointID == "" {
+		job, _, err := r.readJob(ctx, rd.JobID)
+		if err != nil {
+			return false, err
+		}
+		change := roundChange(rd, job, snap.Dispositions[rd.ResultID])
+		if change == workerstate.ResultChangeNone {
 			continue
 		}
-		if i != idx {
-			switch snap.Dispositions[rd.ResultID].ChangeState {
-			case workerrecords.ChangeLanded, workerrecords.ChangeRejected:
-				continue
-			}
+		if i != idx && (change == workerstate.ResultChangeLanded || change == workerstate.ResultChangeRejected) {
+			continue
 		}
 		inFlight, err := r.jobPromotionInFlight(ctx, rd.JobID)
 		if err != nil || inFlight {
@@ -506,14 +512,11 @@ func (r Reader) jobPromotionInFlight(ctx context.Context, jobID string) (bool, e
 	return job.MergeStatus == api.WorkerMergeStatusApplying || job.MergeStatus == api.WorkerMergeStatusRebasing, nil
 }
 
-func resultChangeState(hasCheckpoint bool, state string) workerstate.ResultChange {
-	if !hasCheckpoint {
-		return workerstate.ResultChangeNone
-	}
-	for _, change := range workerstate.AllResultChangeValues() {
-		if string(change) == state {
-			return change
-		}
-	}
-	return workerstate.ResultChangeOpen
+func roundChange(round workerrecords.Round, job api.WorkerTask, disp workerrecords.Disposition) workerstate.ResultChange {
+	return workerstate.RoundChange(workerstate.RoundChangeFacts{
+		HasCheckpoint: round.CheckpointID != "",
+		ChangeState:   disp.ChangeState,
+		WriteScope:    job.EffectiveScope().IsWrite(),
+		MergeStatus:   string(job.MergeStatus),
+	})
 }

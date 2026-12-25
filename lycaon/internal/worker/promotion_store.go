@@ -67,19 +67,6 @@ func (p *PromotionStore) ListMergeApplying(ctx context.Context) ([]string, error
 	return p.store.ListMergeApplying(ctx)
 }
 
-// SetMergeStatus records coordinator merge state for a worker branch.
-func (p *PromotionStore) SetMergeStatus(ctx context.Context, jobID string, status api.WorkerMergeStatus) error {
-	if p == nil || p.store == nil {
-		return fmt.Errorf("promotion store not configured")
-	}
-	if err := p.store.SetMergeStatus(ctx, jobID, status); err != nil {
-		return err
-	}
-	p.changes.byID(ctx, jobID)
-	p.runnable.raise()
-	return nil
-}
-
 // SetMergeStatuses records a related set of coordinator merge transitions atomically.
 func (p *PromotionStore) SetMergeStatuses(ctx context.Context, updates []MergeStatusUpdate) error {
 	if p == nil || p.store == nil {

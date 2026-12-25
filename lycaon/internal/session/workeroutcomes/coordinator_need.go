@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -31,6 +32,8 @@ type WorkerRoundFact struct {
 	NextRefused       api.WorkerRoundNextRefused
 	Accounted         bool
 	ChangeState       string
+	WriteScope        bool
+	MergeStatus       api.WorkerMergeStatus
 	HasPendingOverlay bool
 }
 
@@ -72,6 +75,21 @@ func roundIsUnsettled(r WorkerRoundFact) bool {
 		return !r.Settled
 	}
 	return false
+}
+
+func roundHasOpenChanges(r WorkerRoundFact) bool {
+	writeScope := r.WriteScope
+	mergeStatus := strings.TrimSpace(string(r.MergeStatus))
+	if r.HasPendingOverlay && mergeStatus == "" {
+		writeScope = true
+		mergeStatus = string(api.WorkerMergeStatusPending)
+	}
+	return workerstate.RoundChange(workerstate.RoundChangeFacts{
+		HasCheckpoint: strings.TrimSpace(r.CheckpointID) != "",
+		ChangeState:   strings.TrimSpace(r.ChangeState),
+		WriteScope:    writeScope,
+		MergeStatus:   mergeStatus,
+	}) == workerstate.ResultChangeOpen
 }
 
 // DeriveWorkerOutcomes derives per-worker coordinator need, open changes,
@@ -125,7 +143,7 @@ func DeriveWorkerOutcomes(rounds []WorkerRoundFact) []WorkerCoordinatorNeed {
 		unsettled := roundIsUnsettled(r)
 		if unsettled {
 			g.hasUnsettled = true
-		} else if (strings.TrimSpace(r.CheckpointID) != "" || (workerRecordID == "" && r.HasPendingOverlay)) && strings.TrimSpace(r.ChangeState) == "" {
+		} else if roundHasOpenChanges(r) {
 			if jobID != "" {
 				g.openChangeJobs = append(g.openChangeJobs, jobID)
 			}
