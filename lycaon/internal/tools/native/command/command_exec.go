@@ -227,6 +227,9 @@ func runCommandForeground(
 		releaseHistory()
 		index.Release()
 		bound.close(ctx)
+		if reject := projectpaths.StartFolderReject(ctx, err, cwdDisplay); reject != nil {
+			return RunOutcome{}, reject
+		}
 		return RunOutcome{}, nameCatalogAlternates(commandStartError(err), tctx.Host.ExecutableAlternates)
 	}
 	registry.Lifecycle.OnExit(tctx.Identity.SessionID, handle, releaseHistory)
@@ -346,9 +349,6 @@ func BindAgentLaunch(ctx context.Context, tctx tools.ToolContext, subject, comma
 	stage := bgprocess.ProgramStage{Boundary: boundary, Report: report}
 	if bound.lease != nil {
 		stage.Lease = bound.lease
-		if subject == "git" {
-			stage.Lease = gitStageLease{bound.lease}
-		}
 	}
 	settleJob := attachProgramStage(ctx, stage)
 	if bound.directIPApplied {

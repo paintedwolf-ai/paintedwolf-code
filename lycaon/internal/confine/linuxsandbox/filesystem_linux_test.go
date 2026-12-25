@@ -42,7 +42,7 @@ func TestFilesystemMountOrderingPreservesExactAllowBacks(t *testing.T) {
 		if err := makeRootPrivate(); err != nil {
 			t.Fatal("isolate mount fixture:", err)
 		}
-		if err := applyFilesystem(fs); err != nil {
+		if _, err := applyFilesystem(fs); err != nil {
 			t.Fatal("apply mount fixture:", err)
 		}
 		for _, root := range strings.Split(os.Getenv("PW_METADATA_READ_ONLY_PATHS"), "\n") {
@@ -157,5 +157,40 @@ func verifyUncoveredWriteRefusals(t *testing.T, fs Filesystem, root string) {
 	data, err := os.ReadFile(existing)
 	if err != nil || string(data) != "original" {
 		t.Fatalf("file after refusal: %q, %v", data, err)
+	}
+}
+
+// Reopening goes by where the folder is now, and refuses one that is gone
+// even when another folder took its place.
+func TestReopenedDirectoryIsTheHeldOneOrRefused(t *testing.T) {
+	base := t.TempDir()
+	path, moved := filepath.Join(base, "start"), filepath.Join(base, "moved")
+	testutil.FailErr(t, "create start folder", os.Mkdir(path, 0o700))
+	held, err := unix.Open(path, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	testutil.FailErr(t, "hold start folder", err)
+	defer func() { _ = unix.Close(held) }()
+	var want, got unix.Stat_t
+	testutil.FailErr(t, "inspect held folder", unix.Fstat(held, &want))
+
+	testutil.FailErr(t, "move start folder", os.Rename(path, moved))
+	testutil.FailErr(t, "put another folder in its place", os.Mkdir(path, 0o700))
+	reopened, err := ReopenDirectory(held)
+	testutil.FailErr(t, "reopen moved folder", err)
+	defer func() { _ = unix.Close(reopened) }()
+	testutil.FailErr(t, "inspect reopened folder", unix.Fstat(reopened, &got))
+	if got.Dev != want.Dev || got.Ino != want.Ino {
+		t.Fatal("a different folder was opened")
+	}
+
+	testutil.FailErr(t, "remove held folder", os.Remove(moved))
+	if fd, err := ReopenDirectory(held); err == nil {
+		_ = unix.Close(fd)
+		t.Fatal("a removed folder was opened")
+	}
+	// The name a removed folder is reported under may exist as a folder too.
+	testutil.FailErr(t, "take the reported name", os.Mkdir(moved+" (deleted)", 0o700))
+	if fd, err := ReopenDirectory(held); err == nil {
+		_ = unix.Close(fd)
+		t.Fatal("another folder was opened under the reported name")
 	}
 }

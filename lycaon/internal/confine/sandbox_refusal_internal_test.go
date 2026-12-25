@@ -213,6 +213,8 @@ func TestNetworkAndProcessRefusalsRouteToTheirCapability(t *testing.T) {
 		{"file-write-create", "/proc/12/coredump_filter", RecoverNone, "", ""},
 		{"file-write-create", "/tmp/hsperfdata_runner/12", RecoverNone, "", ""},
 		{"file-write-create", "/tmp/hsperfdata_runner", RecoverNone, "", ""},
+		{"file-write-create", "/private/var/folders/0k/x/T/TemporaryItems/NSIRD_xcodebuild_8xOL3i", RecoverNone, "", ""},
+		{"file-write-create", "/private/var/folders/0k/x/T/TemporaryItems/NSIRD_other_8xOL3i", RecoverWriteRoot, "/private/var/folders/0k/x/T/TemporaryItems/NSIRD_other_8xOL3i", ""},
 		{"file-write-create", "/proc/12/mem", RecoverWriteRoot, "/proc/12/mem", ""},
 		{"file-write-create", "/tmp/hsperfdata_runner/escape/file", RecoverWriteRoot, "/tmp/hsperfdata_runner/escape/file", ""},
 		{"file-write-create", "/tmp/pw-temp-location-1", RecoverWriteRoot, "/tmp/pw-temp-location-1", ""},
@@ -482,5 +484,48 @@ func TestSandboxRefusalsMergePreservesOwnSocketAndPeerRefusal(t *testing.T) {
 	}
 	if !slices.ContainsFunc(merged.Refusals, func(r SandboxRefusal) bool { return r.PeerRefusal == socketref.PeerRefusalNotOwned }) {
 		t.Fatalf("merged lost peer refusal reason: %+v", merged.Refusals)
+	}
+}
+
+// A catalog entry covers what it names and nothing beside, above or below it.
+func TestHarmlessRefusalCoversOnlyItsTargets(t *testing.T) {
+	const document = `version: 1
+refusals:
+  - reason: r
+    operation: op
+    targets: [/a.b/c, /n/<number>/x, /p/pre_*, "**/any.name"]
+`
+	catalog, err := parseHarmlessRefusals([]byte(document))
+	testutil.FailErr(t, "parse", err)
+	for target, covered := range map[string]bool{
+		"/a.b/c": true, "/n/12/x": true, "/p/pre_1": true, "any.name": true, "/d/e/any.name": true,
+		"": false, "/a.b/c/d": false, "/a.b": false, "/aXb/c": false, "/n/1a/x": false, "/n//x": false,
+		"/p/pre_": false, "/p/pre_1/below": false, "/x/p/pre_1": false, "xany.name": false,
+		"any.name/below": false, "/a.b/c\n": false,
+	} {
+		if got := catalog.covers("op", target); got != covered {
+			t.Errorf("covers(%q) = %v", target, got)
+		}
+		if catalog.covers("other", target) {
+			t.Errorf("another operation covers %q", target)
+		}
+	}
+}
+
+func TestHarmlessRefusalsRejectUnclearEntries(t *testing.T) {
+	const head = "version: 1\nrefusals:\n  - "
+	for name, document := range map[string]string{
+		"version":       "version: 2\nrefusals: []\n",
+		"no reason":     head + "operation: op\n    targets: [/a]\n",
+		"no operation":  head + "reason: r\n    targets: [/a]\n",
+		"no target":     head + "reason: r\n    operation: op\n",
+		"relative":      head + "reason: r\n    operation: op\n    targets: [a/b]\n",
+		"everything":    head + "reason: r\n    operation: op\n    targets: [\"**/\"]\n",
+		"inner any":     head + "reason: r\n    operation: op\n    targets: [/a/**/b]\n",
+		"unknown field": head + "reason: r\n    operation: op\n    targets: [/a]\n    allow: true\n",
+	} {
+		if _, err := parseHarmlessRefusals([]byte(document)); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
 	}
 }

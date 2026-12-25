@@ -65,20 +65,29 @@ func (result pathResult) withCreationKind(operation string) pathResult {
 // following; a symlink there takes the full decision, since its target is the
 // name that would be created or written.
 func (f creationFloors) createPlainName(dirfd int, call pathCall) (pathResult, int, bool) {
-	base := filepath.Base(strings.TrimRight(call.Path, "/"))
-	if base == "." || base == ".." || base == "/" {
-		return pathResult{}, -1, false
-	}
-	where, err := folderPath(dirfd)
-	p := parent{fd: dirfd, base: base, path: joinName(where, base)}
-	if err != nil || f.refusesCall(call.Op, p.path) {
-		return pathResult{}, -1, false
-	}
 	switch call.Op {
 	case callOpen:
 		if call.Flags&openWriteFlags == 0 {
 			return pathResult{}, -1, false
 		}
+	case callMkdir, callMknod, callSymlink, callUnlink:
+	default:
+		return pathResult{}, -1, false
+	}
+	base := filepath.Base(strings.TrimRight(call.Path, "/"))
+	if base == "." || base == ".." || base == "/" {
+		return pathResult{}, -1, false
+	}
+	where, err := folderPath(dirfd)
+	if err != nil || !filepath.IsAbs(where) {
+		return pathResult{}, -1, false
+	}
+	p := parent{fd: dirfd, base: base, path: joinName(where, base)}
+	if f.refusesCall(call.Op, p.path) {
+		return pathResult{}, -1, false
+	}
+	switch call.Op {
+	case callOpen:
 		follows := call.Flags&unix.O_NOFOLLOW == 0 && call.Resolve&unix.RESOLVE_NO_SYMLINKS == 0
 		how := unix.OpenHow{Flags: call.Flags | unix.O_NOFOLLOW, Mode: uint64(call.Mode), Resolve: call.Resolve}
 		fd, err := unix.Openat2(dirfd, call.Path, &how)
@@ -297,12 +306,40 @@ func errnoResult(err error) pathResult {
 	return pathResult{Errno: int(errnoOf(err, unix.EIO))}
 }
 
+// readableHandle exchanges a path handle for one that also reads. The kernel
+// gives a caller no path handle that another process opened. A folder or file
+// serves the same uses through a readable one. This process opens it under the
+// caller's own mounts and Landlock rules, and refuses read-denied locations so
+// a late-appearing protected folder cannot be opened for listing either. For
+// anything else openat2 answers as on a kernel that lacks it.
+func (f creationFloors) readableHandle(fd int) (int, error) {
+	defer func() { _ = unix.Close(fd) }()
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return -1, err
+	}
+	if kind := st.Mode & unix.S_IFMT; kind != unix.S_IFDIR && kind != unix.S_IFREG {
+		return -1, unix.ENOSYS
+	}
+	where, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
+	if err != nil {
+		return -1, err
+	}
+	if f.hidesReadPath(where) {
+		return -1, unix.EACCES
+	}
+	return unix.Open("/proc/self/fd/"+strconv.Itoa(fd), unix.O_RDONLY|unix.O_CLOEXEC, 0)
+}
+
 func (f creationFloors) open(dirfd int, call pathCall) (pathResult, int) {
 	how := unix.OpenHow{Flags: call.Flags, Mode: uint64(call.Mode), Resolve: call.Resolve}
 	writes := call.Flags&unix.O_ACCMODE != unix.O_RDONLY || call.Flags&unix.O_TRUNC != 0
 	if call.Flags&unix.O_CREAT == 0 && !writes {
 		// An openat2 that neither creates nor writes is the caller's own open.
 		fd, err := unix.Openat2(dirfd, call.Path, &how)
+		if err == nil && call.Flags&unix.O_PATH != 0 {
+			fd, err = f.readableHandle(fd)
+		}
 		return errnoResult(err), fd
 	}
 	resolveName := resolveParent

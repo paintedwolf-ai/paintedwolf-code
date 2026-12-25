@@ -27,26 +27,26 @@ type ProjectFolderRefusal struct {
 // projectFolders answers refusals of the names project configuration is read
 // through, for one action.
 type projectFolders struct {
-	// parents maps each name to the identity of the folder it lies in when the
-	// action began, or to nothing where the host must not create it.
-	parents map[string]string
+	// parents maps each name to the folder it lay in when the action began, or
+	// to nothing where the host must not create it.
+	parents map[string]os.FileInfo
 	made    map[string]bool
 }
 
 func projectFoldersOf(rules FilesystemRules) projectFolders {
-	out := projectFolders{parents: map[string]string{}, made: map[string]bool{}}
+	out := projectFolders{parents: map[string]os.FileInfo{}, made: map[string]bool{}}
 	for _, rule := range rules.rules {
 		if rule.op != opCreate {
 			continue
 		}
 		for _, m := range rule.matches {
 			if m.literal == "" {
-				out.parents[m.subpath] = ""
+				out.parents[m.subpath] = nil
 				continue
 			}
-			parent := ""
+			var parent os.FileInfo
 			if _, err := os.Lstat(m.literal); os.IsNotExist(err) && !m.newFolder {
-				parent, _ = fspath.EntryIdentity(filepath.Dir(m.literal))
+				parent, _ = os.Stat(filepath.Dir(m.literal))
 			}
 			out.parents[m.literal] = parent
 		}
@@ -86,11 +86,16 @@ func (p projectFolders) create(name string) bool {
 	if p.made[name] {
 		return true
 	}
-	if p.parents[name] == "" {
+	above := filepath.Dir(name)
+	now, err := os.Stat(above)
+	if err != nil || p.parents[name] == nil || !os.SameFile(p.parents[name], now) {
 		return false
 	}
-	loc := fseffect.Location{Root: filepath.Dir(name), Rel: filepath.Base(name)}
-	_, _, err := fseffect.MkdirApproved(loc, p.parents[name], projectFolderMode)
+	identity, err := fspath.EntryIdentity(above)
+	if err != nil {
+		return false
+	}
+	_, _, err = fseffect.MkdirApproved(fseffect.Location{Root: above, Rel: filepath.Base(name)}, identity, projectFolderMode)
 	p.made[name] = err == nil
 	return err == nil
 }

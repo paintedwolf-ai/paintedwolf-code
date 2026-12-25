@@ -199,11 +199,15 @@ func (r FilesystemRules) render(b *strings.Builder, deny, denyDir string) {
 		}
 		b.WriteString(")\n")
 	}
-	// These follow the directory rules below, whose allows would reopen them.
-	defer r.renderCreations(b, deny, denyDir)
-	if denyDir == "" {
-		return
+	if denyDir != "" {
+		r.renderDirectories(b, denyDir)
 	}
+	// These come last: an allow of the directory rules would reopen them.
+	r.renderCreations(b, deny, denyDir)
+}
+
+// renderDirectories writes the directory-creation twins of the write rules.
+func (r FilesystemRules) renderDirectories(b *strings.Builder, denyDir string) {
 	// Directory-typed file-write-create twins let macOS reports distinguish a
 	// refused folder creation from a refused file creation. Because a rule on
 	// the exact operation outranks file-write*, the outside-write-roots rule
