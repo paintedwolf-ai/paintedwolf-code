@@ -960,16 +960,25 @@ func TestSentContinuationClearsAfterRestartAtEachStep(t *testing.T) {
 			_, err = mgr.Chats.Drafts.Send(ctx, sess.ID, draft.Revision)
 			testutil.FailErr(t, "send draft into running turn", err)
 
-			// Also queue a recovery prompt in an idle session to verify recovery preserves its continuation mark.
-			recSess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
-			testutil.FailErr(t, "create recovery session", err)
-			recRow, _, err := mgr.Submissions.AdmitPrompt(ctx, recSess.ID, uuid.NewString(), "Keep going", promptinput.Input{
+			// Also queue a recovery prompt to verify recovery preserves its continuation mark.
+			recID := uuid.NewString()
+			recRaw, err := json.Marshal(promptinput.Input{
 				TurnKind:     turnkind.Recovery,
 				Text:         "Keep going",
 				Continuation: true,
 				Recovery:     &api.PromptRecovery{Action: "continue", AfterMessageID: "msg-1"},
 			})
-			testutil.FailErr(t, "admit recovery prompt", err)
+			testutil.FailErr(t, "encode recovery input", err)
+			recRow, _, err := repos.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{
+				ID:          recID,
+				SessionID:   sess.ID,
+				ProjectID:   sess.ProjectID,
+				InputDigest: recID,
+				InputJSON:   string(recRaw),
+				Origin:      store.PromptSubmissionOriginUser,
+				SubmittedBy: sess.OwnerPersonID,
+			})
+			testutil.FailErr(t, "put recovery prompt", err)
 
 			switch step {
 			case "claimed without turn":
