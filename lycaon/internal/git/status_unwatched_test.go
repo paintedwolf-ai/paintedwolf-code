@@ -22,10 +22,6 @@ func (fixedStatus) Status(context.Context, string) (*git.GitStatus, error) {
 	return &git.GitStatus{}, nil
 }
 
-func (fixedStatus) Log(context.Context, string, git.GitLogOpts) ([]git.GitCommit, error) {
-	return nil, nil
-}
-
 // failingStream delivers no event, only the failures it is sent.
 type failingStream struct{ failures chan error }
 
@@ -59,7 +55,7 @@ func TestStatusReadReportsUnwatchedGitFiles(t *testing.T) {
 	previous := repochange.WatcherFactoryForTest.Swap(&factory)
 	t.Cleanup(func() { repochange.WatcherFactoryForTest.Store(previous) })
 	cache := git.NewStatusCache(fixedStatus{})
-	_, err = cache.GetOrLoad(t.Context(), root, false)
+	_, err = cache.GetOrLoad(t.Context(), root)
 	testutil.FailErr(t, "first read", err)
 	t.Cleanup(func() { repochange.CloseRoot(root) })
 	var changed atomic.Int32
@@ -73,7 +69,8 @@ func TestStatusReadReportsUnwatchedGitFiles(t *testing.T) {
 		t.Fatalf("after the failure: settle %v", status)
 	}
 	testutil.FailErr(t, "write index", os.WriteFile(filepath.Join(gitDir, "index"), []byte("staged"), 0o600))
-	_, err = cache.GetOrLoad(t.Context(), root, true)
+	cache.InvalidateWithSource(root, repochange.SourceGitHost)
+	_, err = cache.GetOrLoad(t.Context(), root)
 	testutil.FailErr(t, "second read", err)
 	if changed.Load() != 1 {
 		t.Fatalf("the read reported %d changes, want the changed index", changed.Load())
@@ -96,7 +93,7 @@ func TestStatusReadReachesAProjectBelowTheTop(t *testing.T) {
 	repochange.EnsureRoot(t.Context(), project)
 	t.Cleanup(func() { repochange.CloseRoot(project); repochange.CloseRoot(top) })
 	cache := git.NewStatusCache(fixedStatus{})
-	_, err = cache.GetOrLoad(t.Context(), project, true)
+	_, err = cache.GetOrLoad(t.Context(), project)
 	testutil.FailErr(t, "read without a repository", err)
 	changed := make(chan struct{}, 64)
 	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
@@ -118,7 +115,8 @@ func TestStatusReadReachesAProjectBelowTheTop(t *testing.T) {
 		}},
 	} {
 		index := held.by()
-		_, err = cache.GetOrLoad(t.Context(), top, true)
+		cache.InvalidateWithSource(top, repochange.SourceGitHost)
+		_, err = cache.GetOrLoad(t.Context(), top)
 		testutil.FailErr(t, held.name+": read status of the top", err)
 		if len(changed) == 0 {
 			t.Fatalf("%s: the project was not told", held.name)
