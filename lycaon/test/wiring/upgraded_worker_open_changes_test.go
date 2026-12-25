@@ -96,6 +96,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	execSrc("insert r-reject", `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('r-reject', 'j-reject', 'complete', ?)`, t1)
 
 	insertJob("j-open", "child-open", "running", `{"mode":"write"}`, nil, nil, "worker-branches/j-open", "tok-open", "legacy-poller", nil, 1)
+	execSrc("insert att-open", `INSERT INTO worker_attempts (id, worker_job_id, attempt, claim_token, claimed_by, status, started_at) VALUES ('att-open', 'j-open', 1, 'tok-open', 'legacy-poller', 'running', ?)`, t1)
 	testutil.FailErr(t, "close released store", src.Close())
 
 	testutil.FailErr(t, "upgrade released store", db.UpgradeStaged(ctx, dbPath))
