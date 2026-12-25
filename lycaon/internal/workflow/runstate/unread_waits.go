@@ -60,8 +60,10 @@ func (w *UnreadWaits) Follow(ref RunRef) (release func()) {
 	return sync.OnceFunc(func() {
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		run.held--
-		w.forgetSettled(ref.ID, run)
+		// Nobody shows the run's waits any more, so a failed show is not owed.
+		if run.held--; run.held == 0 && run.fact() == "" {
+			delete(w.runs, ref.ID)
+		}
 	})
 }
 
