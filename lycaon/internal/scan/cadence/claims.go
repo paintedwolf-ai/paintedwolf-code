@@ -167,7 +167,6 @@ func holdDispatchedDesire(row *scanbase.SeriesRow) {
 	row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, row.DispatchTrigger)
 }
 
-// restoreFrozenDispatch returns an expired claim to pending work, due immediately.
 // postpone keeps what a folder wants and lets it be asked for again after delay.
 func (b claimBook) postpone(ctx context.Context, canonical string, delay time.Duration) error {
 	b.c.mu.Lock()
@@ -194,6 +193,7 @@ func (b claimBook) postpone(ctx context.Context, canonical string, delay time.Du
 	return nil
 }
 
+// restoreFrozenDispatch returns an expired claim to pending work, due immediately.
 func restoreFrozenDispatch(row *scanbase.SeriesRow, now time.Time) {
 	holdDispatchedDesire(row)
 	releaseClaim(row)
