@@ -25,10 +25,8 @@ func TestScannerConfigContract(t *testing.T) {
 	}
 	reg, err := registry.New(t.Context(), registry.Options{ModuleRoot: lycaonRoot})
 	contractcheck.FailErr(t, "registry.New failed", err)
-	scanners, err := reg.List()
-	contractcheck.FailErr(t, "list scanners", err)
-	if len(scanners) < 3 {
-		t.Fatalf("expected >=3 enabled scanners, got %d", len(scanners))
+	if len(reg.List()) < 3 {
+		t.Fatalf("expected >=3 enabled scanners, got %d", len(reg.List()))
 	}
 }
 

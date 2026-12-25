@@ -25,10 +25,7 @@ func EnqueueMatchingScanners(ctx context.Context, coord scanEnqueue, reg CodeSca
 	if err != nil {
 		return nil, err
 	}
-	candidates, err := ListSelectedScanners(ctx, reg, req.ProjectDir, categories...)
-	if err != nil {
-		return nil, err
-	}
+	candidates := ListSelectedScanners(ctx, reg, req.ProjectDir, categories...)
 	if len(candidates) == 0 {
 		return nil, fmt.Errorf("%w %v", scancatalog.ErrNoScannerForCategories, categories)
 	}

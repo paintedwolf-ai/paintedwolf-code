@@ -41,32 +41,24 @@ func (v ResultViews) runScanPack(
 		return "", err
 	}
 	categories, err := scanbase.ParseScanCategoryArgs(args["categories"])
-	installed, listErr := scannerReg.List()
-	if listErr != nil {
-		return "", listErr
-	}
 	if err != nil {
 		return "", scanbase.FormatPackReject(&scanbase.PackReject{
 			Code: policycode.ScanPackCategoryInvalid,
 			Data: map[string]any{
 				"detail":           err.Error(),
-				"valid_categories": packCategoryHintList(installed),
+				"valid_categories": packCategoryHintList(scannerReg),
 			},
 		}, rejectFmt)
 	}
-	matching, err := scannerReg.List(categories...)
-	if err != nil {
-		return "", err
-	}
-	if len(matching) == 0 {
+	if len(scannerReg.List(categories...)) == 0 {
 		return "", scanbase.FormatPackReject(&scanbase.PackReject{
 			Code: policycode.ScanPackNoHostEngine,
 			Data: map[string]any{
 				"categories":       categoryStrings(categories),
 				"project_dir":      scanRootDisplay(tctx),
-				"engines":          strings.Join(scannerIDs(installed), ", "),
-				"scan_no_engines":  len(scannerIDs(installed)) == 0,
-				"valid_categories": packCategoryHintList(installed),
+				"engines":          strings.Join(RegistryScannerIDs(scannerReg), ", "),
+				"scan_no_engines":  len(RegistryScannerIDs(scannerReg)) == 0,
+				"valid_categories": packCategoryHintList(scannerReg),
 			},
 		}, rejectFmt)
 	}
@@ -191,16 +183,13 @@ func enqueuePathScanPack(ctx context.Context, coord scanbase.ScanCoordinator, sc
 
 // requestScanPackPass asks the cadence for a full pass by every selected scanner of the categories.
 func requestScanPackPass(ctx context.Context, scannerReg scanbase.CodeScannerRegistry, full scanbase.FullScanRequester, projectDir string, categories []api.ScanCategory, bind scanbase.FullScanContext) (scanbase.FullPass, error) {
-	scanners, err := scanbase.ListSelectedScanners(ctx, scannerReg, projectDir, categories...)
-	if err != nil {
-		return scanbase.FullPass{}, err
-	}
+	scanners := scanbase.ListSelectedScanners(ctx, scannerReg, projectDir, categories...)
 	if len(scanners) == 0 {
 		return scanbase.FullPass{}, fmt.Errorf("%w %v", scancatalog.ErrNoScannerForCategories, categories)
 	}
-	ids := make([]string, 0, len(scanners))
+	scannerIDs := make([]string, 0, len(scanners))
 	for _, meta := range scanners {
-		ids = append(ids, meta.ID)
+		scannerIDs = append(scannerIDs, meta.ID)
 	}
-	return full.RequestFull(ctx, projectDir, ids, api.ScanTriggerScanPack, bind)
+	return full.RequestFull(ctx, projectDir, scannerIDs, api.ScanTriggerScanPack, bind)
 }

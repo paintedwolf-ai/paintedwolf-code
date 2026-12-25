@@ -38,10 +38,6 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 		return
 	}
 	contract, err := scanbase.SelectedScannerContract(ctx, r.Registry, job.CanonicalPath, job.ScannerID, job.Categories...)
-	if errors.Is(err, scanbase.ErrSelectionUnread) {
-		r.failWithCode(ctx, job, scanbase.FailureDefinitionUnavailable, err)
-		return
-	}
 	if err != nil {
 		r.failWithCode(ctx, job, scanbase.FailureDefinitionChanged, err)
 		return
