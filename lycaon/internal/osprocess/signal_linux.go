@@ -27,27 +27,6 @@ func Signal(inc Incarnation, sig syscall.Signal) error {
 	return unix.PidfdSendSignal(pidfd, sig, nil, 0)
 }
 
-// SignalSessionMember delivers sig to inc only if an open pidfd confirms that
-// inc.PID still has start timestamp inc.Start and belongs to session sid.
-func SignalSessionMember(inc Incarnation, sid int, sig syscall.Signal) error {
-	if inc.PID <= 0 || inc.Start <= 0 || sid <= 0 {
-		return syscall.ESRCH
-	}
-	pidfd, err := unix.PidfdOpen(inc.PID, 0)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = unix.Close(pidfd) }()
-	found, status := InspectSessionMember(inc.PID, sid)
-	if status == SessionMemberUncertain {
-		return syscall.EAGAIN
-	}
-	if status != SessionMemberVerified || found != inc {
-		return syscall.ESRCH
-	}
-	return unix.PidfdSendSignal(pidfd, sig, nil, 0)
-}
-
 // SignalGroup delivers sig to the process group led by leader only while an
 // open pidfd on leader.PID confirms its start timestamp still matches. Once
 // the leader is reaped or replaced, callers must signal surviving member
