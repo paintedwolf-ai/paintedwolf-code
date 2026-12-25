@@ -65,20 +65,29 @@ func (result pathResult) withCreationKind(operation string) pathResult {
 // following; a symlink there takes the full decision, since its target is the
 // name that would be created or written.
 func (f creationFloors) createPlainName(dirfd int, call pathCall) (pathResult, int, bool) {
-	base := filepath.Base(strings.TrimRight(call.Path, "/"))
-	if base == "." || base == ".." || base == "/" {
-		return pathResult{}, -1, false
-	}
-	where, err := folderPath(dirfd)
-	p := parent{fd: dirfd, base: base, path: joinName(where, base)}
-	if err != nil || f.refusesCall(call.Op, p.path) {
-		return pathResult{}, -1, false
-	}
 	switch call.Op {
 	case callOpen:
 		if call.Flags&openWriteFlags == 0 {
 			return pathResult{}, -1, false
 		}
+	case callMkdir, callMknod, callSymlink, callUnlink:
+	default:
+		return pathResult{}, -1, false
+	}
+	base := filepath.Base(strings.TrimRight(call.Path, "/"))
+	if base == "." || base == ".." || base == "/" {
+		return pathResult{}, -1, false
+	}
+	where, err := folderPath(dirfd)
+	if err != nil || !filepath.IsAbs(where) {
+		return pathResult{}, -1, false
+	}
+	p := parent{fd: dirfd, base: base, path: joinName(where, base)}
+	if f.refusesCall(call.Op, p.path) {
+		return pathResult{}, -1, false
+	}
+	switch call.Op {
+	case callOpen:
 		follows := call.Flags&unix.O_NOFOLLOW == 0 && call.Resolve&unix.RESOLVE_NO_SYMLINKS == 0
 		how := unix.OpenHow{Flags: call.Flags | unix.O_NOFOLLOW, Mode: uint64(call.Mode), Resolve: call.Resolve}
 		fd, err := unix.Openat2(dirfd, call.Path, &how)
