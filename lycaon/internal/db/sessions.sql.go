@@ -1314,13 +1314,22 @@ WHERE status IN (
     -- codegen:PromptSubmissionStatus.pending:start
     'queued', 'running'
     -- codegen:PromptSubmissionStatus.pending:end
-) AND origin != 'user' AND NOT EXISTS (
+) AND origin != 'user' AND NOT (origin = 'loop_wake' AND (EXISTS (
     SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
     WHERE link.submission_id = prompt_submissions.id
       AND turn.origin = 'loop_wake' AND turn.status = 'recovering'
-)
+) OR (NOT EXISTS (
+    SELECT 1 FROM turn_submissions link WHERE link.submission_id = prompt_submissions.id
+) AND NOT EXISTS (
+    SELECT 1 FROM watch_runs run WHERE run.run_id = prompt_submissions.id
+) AND EXISTS (
+    SELECT 1 FROM sessions chat WHERE chat.id = prompt_submissions.session_id AND chat.parent_session_id IS NULL
+))))
 `
 
+// Host prompts that do not run again. A wake runs again when its turn recovers,
+// or when it never opened one, since nothing of it has happened yet. The
+// recovery of a watch run or of a worker's round decides about theirs.
 func (q *Queries) InterruptRecoveringHostPromptSubmissions(ctx context.Context, completedAt sql.NullString) error {
 	_, err := q.db.ExecContext(ctx, interruptRecoveringHostPromptSubmissions, completedAt)
 	return err
@@ -1986,13 +1995,11 @@ func (q *Queries) ListRewindOperationsForRecoverySession(ctx context.Context, se
 
 const listRunnablePromptSubmissionIDs = `-- name: ListRunnablePromptSubmissionIDs :many
 SELECT id FROM prompt_submissions
-WHERE prompt_submissions.status = 'queued' AND (prompt_submissions.origin = 'user' OR (prompt_submissions.origin = 'loop_wake' AND EXISTS (
-    SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
-    WHERE link.submission_id = prompt_submissions.id AND turn.status = 'recovering')))
+WHERE status = 'queued' AND origin IN ('user', 'loop_wake')
 ORDER BY session_id, admission_seq
 `
 
-// Person prompts, and host turns that recovery runs again.
+// Person prompts and host wakes that wait to run.
 func (q *Queries) ListRunnablePromptSubmissionIDs(ctx context.Context) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listRunnablePromptSubmissionIDs)
 	if err != nil {
@@ -2023,9 +2030,7 @@ SELECT id, session_id, admission_seq, project_id, input_digest, input_json, stat
        error, error_code, created_at, started_at, completed_at, origin,
        COALESCE(submitted_by, '') AS submitted_by
 FROM prompt_submissions
-WHERE prompt_submissions.session_id = ? AND prompt_submissions.status = 'queued' AND (prompt_submissions.origin = 'user' OR (prompt_submissions.origin = 'loop_wake' AND EXISTS (
-    SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
-    WHERE link.submission_id = prompt_submissions.id AND turn.status = 'recovering')))
+WHERE session_id = ? AND status = 'queued' AND origin IN ('user', 'loop_wake')
 ORDER BY admission_seq
 `
 
@@ -2048,8 +2053,7 @@ type ListRunnablePromptSubmissionsBySessionRow struct {
 	SubmittedBy  string         `json:"submitted_by"`
 }
 
-// What the session's queue runs next: person prompts, and host turns that
-// recovery runs again.
+// What the session's queue runs next: person prompts and host wakes.
 func (q *Queries) ListRunnablePromptSubmissionsBySession(ctx context.Context, sessionID string) ([]ListRunnablePromptSubmissionsBySessionRow, error) {
 	rows, err := q.db.QueryContext(ctx, listRunnablePromptSubmissionsBySession, sessionID)
 	if err != nil {
@@ -3598,36 +3602,21 @@ func (q *Queries) PromptAttachmentBlobRetained(ctx context.Context, arg PromptAt
 	return retained, err
 }
 
-const requeueRecoveringHostPromptSubmissions = `-- name: RequeueRecoveringHostPromptSubmissions :exec
+const requeueRecoveredPromptSubmissions = `-- name: RequeueRecoveredPromptSubmissions :exec
 UPDATE prompt_submissions
 SET status = 'queued', claim_token = NULL, started_at = NULL,
     error = '', error_code = '', completed_at = NULL
-WHERE origin = 'loop_wake' AND (status = 'interrupted' OR status IN (
-    -- codegen:PromptSubmissionStatus.pending:start
-    'queued', 'running'
-    -- codegen:PromptSubmissionStatus.pending:end
-)) AND EXISTS (
+WHERE status = 'running' OR (origin = 'loop_wake' AND status = 'interrupted' AND EXISTS (
     SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
     WHERE link.submission_id = prompt_submissions.id
       AND turn.origin = 'loop_wake' AND turn.status = 'recovering'
-)
+))
 `
 
-// A recovering host turn runs again from the receipt that started it.
-func (q *Queries) RequeueRecoveringHostPromptSubmissions(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, requeueRecoveringHostPromptSubmissions)
-	return err
-}
-
-const requeueRunningUserPromptSubmissions = `-- name: RequeueRunningUserPromptSubmissions :exec
-UPDATE prompt_submissions
-SET status = 'queued', claim_token = NULL, started_at = NULL,
-    error = '', completed_at = NULL
-WHERE status = 'running' AND origin = 'user'
-`
-
-func (q *Queries) RequeueRunningUserPromptSubmissions(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, requeueRunningUserPromptSubmissions)
+// What recovery left running waits again, and so does the prompt of a recovering
+// host turn whose receipt had already ended.
+func (q *Queries) RequeueRecoveredPromptSubmissions(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, requeueRecoveredPromptSubmissions)
 	return err
 }
 

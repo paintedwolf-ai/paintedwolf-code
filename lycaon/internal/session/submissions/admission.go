@@ -279,8 +279,9 @@ func (m *Service) dispatchPromptSubmissions(ctx context.Context, sessionID, targ
 		force := m.queue != nil && m.queue.Snapshot(sessionID).Sending
 		head := &queued[0]
 		if !force && !m.roundComplete(ctx, sessionID) {
-			// An interrupted host turn is part of the open round, which may wait for
-			// what that turn does. Only what the person sent waits for the round.
+			// A host turn that a restart cut off is part of the open round, which may
+			// wait for what that turn does. Only what the person sent waits for the
+			// round.
 			host := slices.IndexFunc(queued, func(row store.PromptSubmission) bool { return row.Origin.HostInitiated() })
 			if host < 0 {
 				if err := m.routeWaitingQueueableSubmissions(ctx, queued); err != nil {

@@ -214,14 +214,11 @@ func recoverPromptSubmissionsSQL(ctx context.Context, s *sqlCore) ([]string, err
 	if err := q.InterruptLostTurnSubmissions(ctx, db.NullString(now)); err != nil {
 		return nil, fmt.Errorf("interrupt prompts of lost turns: %w", err)
 	}
-	if err := q.RequeueRunningUserPromptSubmissions(ctx); err != nil {
-		return nil, fmt.Errorf("requeue interrupted user prompts: %w", err)
-	}
-	if err := q.RequeueRecoveringHostPromptSubmissions(ctx); err != nil {
-		return nil, fmt.Errorf("requeue recovering host prompts: %w", err)
-	}
 	if err := q.InterruptRecoveringHostPromptSubmissions(ctx, db.NullString(now)); err != nil {
 		return nil, fmt.Errorf("interrupt host prompts: %w", err)
+	}
+	if err := q.RequeueRecoveredPromptSubmissions(ctx); err != nil {
+		return nil, fmt.Errorf("requeue recovered prompts: %w", err)
 	}
 	ids, err := q.ListRunnablePromptSubmissionIDs(ctx)
 	if err != nil {

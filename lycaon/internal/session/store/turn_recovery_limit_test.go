@@ -134,3 +134,60 @@ func TestTurnRunsAgainAfterOneLoss(t *testing.T) {
 		}
 	}
 }
+
+// Over every kind of prompt that waits or was taken when the app ended and that
+// never opened a turn: a person's prompt and a chat's wake wait to run after
+// any number of restarts. What a worker's round, a watch run or a worker's
+// closing steps asked ends, because their own recovery starts them.
+func TestPromptThatOpenedNothingWaitsAfterRestart(t *testing.T) {
+	const (
+		chat   = "chat"
+		worker = "worker"
+		watch  = "watch run"
+	)
+	for _, origin := range []PromptSubmissionOrigin{
+		PromptSubmissionOriginUser, PromptSubmissionOriginLoopWake, PromptSubmissionOriginWorkerCloseout, PromptSubmissionOriginGroundingRetry,
+	} {
+		for _, asked := range []string{chat, worker, watch} {
+			for _, taken := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/taken=%v", origin, asked, taken), func(t *testing.T) {
+					t.Parallel()
+					ctx := t.Context()
+					st := openTurnSQLStore(t)
+					sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+					testutil.FailErr(t, "create session", err)
+					if asked == worker {
+						sess, err = st.Sessions.CreateChild(ctx, sess, api.SpawnChildRequest{AgentType: "implementer"})
+						testutil.FailErr(t, "create worker session", err)
+					}
+					receipt := admitTestPrompt(t, st, sess, origin)
+					if asked == watch {
+						_, err := st.core.db.ExecContext(ctx, `INSERT INTO watch_runs (run_id, watch_id, project_id, run_key, status, scheduled_for, session_id, created_at)
+							VALUES (?, 'watch', ?, 'key', 'running', '2026-05-01T10:00:00Z', ?, '2026-05-01T10:00:00Z')`, receipt.ID, sess.ProjectID, sess.ID)
+						testutil.FailErr(t, "record the watch run", err)
+					}
+					if taken {
+						_, won, err := st.Submissions.ClaimPromptSubmission(ctx, receipt.ID)
+						testutil.FailErr(t, "claim receipt", err)
+						if !won {
+							t.Fatal("the receipt was not waiting")
+						}
+					}
+					want, runs := PromptSubmissionInterrupted, []string(nil)
+					if origin == PromptSubmissionOriginUser || origin == PromptSubmissionOriginLoopWake && asked == chat {
+						want, runs = PromptSubmissionQueued, []string{receipt.ID}
+					}
+					for restart := range 2 {
+						got, err := st.Submissions.RecoverPromptSubmissions(ctx)
+						testutil.FailErr(t, "recover the prompts", err)
+						row, err := st.Submissions.GetPromptSubmission(ctx, receipt.ID)
+						testutil.FailErr(t, "read receipt", err)
+						if row.Status != want || !slices.Equal(got, runs) {
+							t.Fatalf("restart %d: the prompt is %s and %v run, want %s and %v", restart+1, row.Status, got, want, runs)
+						}
+					}
+				})
+			}
+		}
+	}
+}
