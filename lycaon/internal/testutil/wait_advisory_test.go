@@ -145,6 +145,10 @@ func TestWaitTrackingStaysOutsideSynctestBubbles(t *testing.T) {
 			<-release
 		})
 	}()
+	defer func() {
+		close(release)
+		<-bubbleDone
+	}()
 
 	<-entered
 	var out bytes.Buffer
@@ -157,8 +161,6 @@ func TestWaitTrackingStaysOutsideSynctestBubbles(t *testing.T) {
 	if len(records) != 1 || records[0].Step != string(WaitPhaseSourceWatchRecoveryAfterSeed) {
 		t.Fatalf("unexpected records from synctest bubble wait: %+v", records)
 	}
-	close(release)
-	<-bubbleDone
 }
 
 func TestWaitAdvisoryOmitsIdentifierShapedSecretsAndFreeFormDescriptions(t *testing.T) {

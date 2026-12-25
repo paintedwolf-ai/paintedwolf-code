@@ -96,8 +96,6 @@ func (w *blockingWriter) Write(p []byte) (int, error) {
 
 func TestAdvisoryWriterBackpressureDoesNotBlockTerminalSignalHandler(t *testing.T) {
 	reg := newWaitRegistry()
-	now := time.Unix(5000, 0)
-	sampler := newWaitAdvisorySampler(reg, 5*time.Second, func() time.Time { return now })
 	done := reg.track("TestBlockedAdvisory", "session idle disposition", WaitPhaseSessionIdlePublication, false)
 	defer done()
 
@@ -109,15 +107,23 @@ func TestAdvisoryWriterBackpressureDoesNotBlockTerminalSignalHandler(t *testing.
 	advisoryDone := make(chan struct{})
 	go func() {
 		defer close(advisoryDone)
-		for range ticks {
+		var now time.Time
+		sampler := newWaitAdvisorySampler(reg, 5*time.Second, func() time.Time { return now })
+		for tick := range ticks {
+			now = tick
 			sampler.sample(advisoryOut)
 		}
 	}()
+	defer func() {
+		close(advisoryOut.release)
+		close(ticks)
+		<-advisoryDone
+	}()
 
 	// First tick records firstSeen; second tick blocks inside the backpressured advisory writer.
-	ticks <- now
-	now = now.Add(5 * time.Second)
-	ticks <- now
+	start := time.Unix(5000, 0)
+	ticks <- start
+	ticks <- start.Add(5 * time.Second)
 	<-advisoryOut.entered
 
 	// While advisory writing is blocked under backpressure, terminal SIGUSR1 reporting still runs.
@@ -145,10 +151,6 @@ func TestAdvisoryWriterBackpressureDoesNotBlockTerminalSignalHandler(t *testing.
 	if !strings.Contains(terminalOut.String(), "pending wait") {
 		t.Fatalf("terminal signal handler did not write output while advisory writer was blocked: %q", terminalOut.String())
 	}
-
-	close(advisoryOut.release)
-	close(ticks)
-	<-advisoryDone
 }
 
 func TestMissingOrInvalidCadenceDisablesOnlyAdvisorySampler(t *testing.T) {
