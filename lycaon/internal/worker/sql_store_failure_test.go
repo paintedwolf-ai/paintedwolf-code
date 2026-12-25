@@ -62,7 +62,7 @@ func TestSQLStoreFailureJSONRoundtrip(t *testing.T) {
 		claimed,
 		"llm turn timed out: context deadline exceeded",
 		failure,
-		"",
+		keptChanges{},
 		"",
 	)
 	testutil.FailErr(t, "store.FailJob", err)

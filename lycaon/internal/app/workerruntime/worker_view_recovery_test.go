@@ -404,7 +404,7 @@ func TestALaneThatCannotBeRebuiltIsReplaced(t *testing.T) {
 			w := newLaneWorker(t)
 			if landed {
 				w.sealedResult("job-0", "cp-A", "manifest")
-				w.land("job-0")
+				w.recordLanding("job-0")
 			}
 			lost := w.startRound("job-1")
 			w.loseLane(lost)
@@ -429,8 +429,8 @@ func TestALaneThatCannotBeRebuiltIsReplaced(t *testing.T) {
 	}
 }
 
-// land records that a round's result is in the project.
-func (w *laneWorker) land(jobID string) {
+// recordLanding records that a round's result is in the project.
+func (w *laneWorker) recordLanding(jobID string) {
 	w.t.Helper()
 	ctx := w.t.Context()
 	_, err := w.database.ExecContext(ctx, `UPDATE worker_jobs SET merge_status = 'merged' WHERE id = ?`, jobID)
