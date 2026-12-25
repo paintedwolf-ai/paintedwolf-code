@@ -3,11 +3,14 @@
 package git
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -114,6 +117,135 @@ func TestResolveOptionalObjectTellsAbsentFromUnreadable(t *testing.T) {
 	}
 }
 
+// Whatever a healthy repository looks like, the answer is that of Git.
+func TestReferencesAreReadAsGitReadsThem(t *testing.T) {
+	t.Parallel()
+	branches := []string{"docs", "wide\u3000name", "end\u3000"}
+	move := func(t *testing.T, dir, commit string) {
+		for _, branch := range branches {
+			gittest.Run(t, dir, "branch", "--force", branch, commit)
+		}
+	}
+	older := func(t *testing.T, dir string) string {
+		return strings.TrimSpace(gittest.Run(t, dir, "commit-tree", "-m", "Older", "HEAD^{tree}"))
+	}
+	storages := []struct {
+		name    string
+		prepare func(t *testing.T, dir string)
+	}{
+		{"packed", func(t *testing.T, dir string) {
+			move(t, dir, "main")
+			gittest.Run(t, dir, "pack-refs", "--all")
+		}},
+		{"loose", func(t *testing.T, dir string) { move(t, dir, "main") }},
+		{"loose over packed", func(t *testing.T, dir string) {
+			move(t, dir, older(t, dir))
+			gittest.Run(t, dir, "pack-refs", "--all")
+			move(t, dir, "main")
+		}},
+		{"none", func(*testing.T, string) {}},
+	}
+	heads := []struct {
+		name    string
+		prepare func(t *testing.T, dir string)
+	}{
+		// Its name is part of the name docs.
+		{"without commits", func(t *testing.T, dir string) { gittest.Run(t, dir, "symbolic-ref", "HEAD", "refs/heads/doc") }},
+		{"with commits", func(*testing.T, string) {}},
+		{"detached", func(t *testing.T, dir string) { gittest.Run(t, dir, "checkout", "--detach") }},
+		{"symbolic", func(t *testing.T, dir string) {
+			gittest.Run(t, dir, "symbolic-ref", "refs/heads/alias", "refs/heads/main")
+			gittest.Run(t, dir, "symbolic-ref", "HEAD", "refs/heads/alias")
+		}},
+	}
+	references := []string{
+		"refs/heads/main", "refs/heads/docs", "refs/heads/doc", "refs/heads/docs/a.md", "refs/heads/docs/",
+		"refs/heads/wide\u3000name", "refs/heads/wide", "refs/heads/end\u3000", "refs/heads/end", "refs/heads/zebra",
+		"refs/remotes/origin/docs", "refs/bisect/bad", "refs/stash",
+	}
+	selectors := append([]string{
+		"HEAD", "HEAD^{commit}", "docs^{commit}", "docs/a.md^{tree}", "docs/^{tree}", "wide\u3000name^{tree}", "main:absent.txt",
+	}, references...)
+	for _, storage := range storages {
+		for _, head := range heads {
+			t.Run(storage.name+", current branch "+head.name, func(t *testing.T) {
+				t.Parallel()
+				dir := operationFixture(t)
+				storage.prepare(t, dir)
+				head.prepare(t, dir)
+				git := func(selector string) string {
+					t.Helper()
+					out, code, err := gitexec.Run(t.Context(), dir, []string{"rev-parse", "--verify", "--quiet", "--end-of-options", selector}, hermeticOpts(0))
+					if err != nil || code != 0 && code != 1 {
+						t.Fatalf("git rev-parse %q = %d, %v", selector, code, err)
+					}
+					return strings.TrimSpace(string(out))
+				}
+				state, err := readRepositoryMetadata(t.Context(), dir)
+				if want := git("HEAD"); err != nil || state.Head != want {
+					t.Errorf("commit of the repository = %q, %v, want %q", state.Head, err, want)
+				}
+				oid, err := ReadHeadSHA(dir)
+				if want := git("HEAD"); oid != want || want == "" && !errors.Is(err, ErrRefNotFound) || want != "" && err != nil {
+					t.Errorf("commit read without Git = %q, %v, want %q", oid, err, want)
+				}
+				for _, selector := range selectors {
+					oid, err := ResolveOptionalObject(t.Context(), dir, selector)
+					if want := git(selector); err != nil || oid != want {
+						t.Errorf("object of %q = %q, %v, want %q", selector, oid, err, want)
+					}
+				}
+				for _, reference := range references {
+					oid, exists, err := ResolveFullRef(dir, reference)
+					if want := git(reference); err != nil || oid != want || exists != (want != "") {
+						t.Errorf("reference %q = %q, %t, %v, want %q", reference, oid, exists, err, want)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Git ends a name or a path with a line end. Any other space belongs to it.
+func TestNamesEndAsGitWritesThem(t *testing.T) {
+	t.Parallel()
+	const branch = "end\u3000"
+	dir := filepath.Join(t.TempDir(), "folder\u3000")
+	testutil.FailErr(t, "create folder", os.Mkdir(dir, 0o755))
+	gittest.Init(t, dir)
+	operationWrite(t, dir, "shared.txt", "base\n")
+	gittest.CommitAll(t, dir, "Initial")
+	gittest.Run(t, dir, "checkout", "-b", branch)
+	m := NewManager()
+
+	start, err := BisectStart(t.Context(), dir)
+	if err != nil || start != branch {
+		t.Errorf("start of a bisection = %q, %v", start, err)
+	}
+	current, err := currentBranchRef(t.Context(), dir)
+	if err != nil || current != branchRefPrefix+branch {
+		t.Errorf("current branch = %q, %v", current, err)
+	}
+	if _, exists, err := localBranchTip(t.Context(), dir, branch); err != nil || !exists {
+		t.Errorf("branch exists = %t, %v", exists, err)
+	}
+	status, err := m.Status(t.Context(), dir)
+	if err != nil || status.Branch != branch {
+		t.Errorf("branch in the status = %+v, %v", status, err)
+	}
+	branches, err := m.Branches(t.Context(), dir, 10)
+	if err != nil || !slices.Contains(branches, GitBranchEntry{Name: branch, Current: true}) {
+		t.Errorf("branches = %+v, %v", branches, err)
+	}
+	top, ok, _ := probeToplevel(t.Context(), dir)
+	if !ok || filepath.Base(top) != filepath.Base(dir) {
+		t.Errorf("folder of the repository = %q, %t", top, ok)
+	}
+	if _, err := repoConfigFingerprint(t.Context(), dir); err != nil {
+		t.Errorf("configuration of the repository: %v", err)
+	}
+}
+
 // Git packs a reference and then removes its file. A reader that looks into the
 // packed ones first can miss it in both places.
 func TestReferenceIsSeenWhileGitPacksIt(t *testing.T) {
@@ -125,13 +257,13 @@ func TestReferenceIsSeenWhileGitPacksIt(t *testing.T) {
 		t.Fatal("no repository")
 	}
 	for range 2 {
-		got, known := looseThenPacked(repo, "refs/heads/main", func(commonDir, ref string) (string, error) {
+		got, err := looseThenPacked(repo, "refs/heads/main", func(commonDir, ref string) (string, error) {
 			oid, err := resolvePackedRef(commonDir, ref)
 			gittest.Run(t, dir, "pack-refs", "--all")
 			return oid, err
 		})
-		if got != want || !known {
-			t.Fatalf("main = %q, known %t, want %q", got, known, want)
+		if got != want || err != nil {
+			t.Fatalf("main = %q, %v, want %q", got, err, want)
 		}
 		gittest.Run(t, dir, "pack-refs", "--all")
 	}

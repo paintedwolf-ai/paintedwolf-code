@@ -100,7 +100,7 @@ func prepareRestoreReview(ctx context.Context, dir, source string, staged, workt
 			r.close()
 			return nil, err
 		}
-		gitDir := strings.TrimSpace(string(raw))
+		gitDir := gitLine(raw)
 		for _, suffix := range []string{"config", "config.worktree", "info/attributes"} {
 			if err := r.captureInput(filepath.Join(gitDir, suffix)); err != nil {
 				r.close()

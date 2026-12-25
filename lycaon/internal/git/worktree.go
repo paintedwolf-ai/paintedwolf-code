@@ -253,7 +253,7 @@ func (m *gitBranchManager) RemoveStaleWorktreeRegistration(ctx context.Context, 
 		if readErr != nil {
 			continue
 		}
-		gitdirPath := strings.TrimSpace(string(rawGitdir))
+		gitdirPath := gitLine(rawGitdir)
 		if gitdirPath == "" {
 			continue
 		}
@@ -388,15 +388,4 @@ func parseWorktreePorcelainZ(out []byte) []WorktreeEntry {
 	}
 	flush()
 	return entries
-}
-
-func splitNonEmptyLines(s string) []string {
-	var out []string
-	for _, line := range strings.Split(s, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			out = append(out, line)
-		}
-	}
-	return out
 }

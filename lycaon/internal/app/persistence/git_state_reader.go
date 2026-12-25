@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"context"
+	"errors"
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -26,7 +27,7 @@ func (r gitStateReader) HeadState(ctx context.Context, rootAbs string) gitstate.
 	if err != nil {
 		// An unborn branch (init, no commits) still names itself: a repository
 		// with an empty position, not an unreadable one.
-		if branch, branchErr := git.ReadBranch(rootAbs); branchErr == nil {
+		if branch, branchErr := git.ReadBranch(rootAbs); branchErr == nil && errors.Is(err, git.ErrRefNotFound) {
 			return gitstate.State{Repo: gitstate.RepoPresent, HeadRef: branch}
 		}
 		return gitstate.State{Repo: gitstate.RepoUnreadable}

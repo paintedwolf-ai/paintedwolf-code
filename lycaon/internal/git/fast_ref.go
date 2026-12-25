@@ -10,28 +10,41 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
-// ReadHeadSHA resolves HEAD to a 40-char (or abbreviated) object name via
-// direct.git format reads — no subprocess.
+// ReadHeadSHA reads the commit HEAD stands on without Git. A branch without
+// commits gives ErrRefNotFound.
 func ReadHeadSHA(projectDir string) (string, error) {
 	repo, err := discoverRepo(projectDir)
 	if err != nil {
 		return "", err
 	}
+	_, oid, err := headFromFiles(repo)
+	return oid, err
+}
+
+// headFromFiles reads the current branch and its commit. The branch is known even
+// when the commit is not.
+func headFromFiles(repo gitrepo.Repo) (branch, oid string, err error) {
 	head, err := readHead(repo)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if ref, ok := headSymref(head); ok {
-		return resolveRef(repo, ref)
+		branch = strings.TrimPrefix(ref, branchRefPrefix)
+		if !fullReference(ref) {
+			return branch, "", fmt.Errorf("HEAD names no reference: %q", ref)
+		}
+		oid, err = resolveRef(repo, ref)
+		return branch, oid, err
 	}
-	if isObjectName(head) {
-		return head, nil
+	if !validObjectID(head) {
+		return "", "", fmt.Errorf("unrecognized HEAD: %q", head)
 	}
-	return "", fmt.Errorf("unrecognized HEAD: %q", head)
+	return "", head, nil
 }
 
 // ResolveFullRef resolves a full refs/... reference in projectDir across worktree-local,
@@ -43,7 +56,7 @@ func ResolveFullRef(projectDir, ref string) (string, bool, error) {
 	}
 	oid, err := resolveRef(repo, ref)
 	if err != nil {
-		if errors.Is(err, ErrRefNotFound) || errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, ErrRefNotFound) {
 			return "", false, nil
 		}
 		return "", false, err
@@ -78,20 +91,27 @@ func readHead(repo gitrepo.Repo) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(raw)), nil
+	return trimGitSpace(raw), nil
 }
 
-// headSymref reports the ref HEAD points at, and false when HEAD is detached.
+// headSymref reports the ref that HEAD or a loose reference points at, and false
+// when it holds an object name.
 func headSymref(head string) (string, bool) {
-	const prefix = "ref: "
-	if !strings.HasPrefix(head, prefix) {
-		return "", false
-	}
-	ref := strings.TrimSpace(strings.TrimPrefix(head, prefix))
-	if ref == "" {
-		return "", false
-	}
-	return ref, true
+	ref, ok := strings.CutPrefix(head, "ref:")
+	return strings.Trim(ref, gitSpace), ok
+}
+
+// gitSpace is what Git takes for white space. Names and paths can hold and end
+// in any other space.
+const gitSpace = " \t\r\n"
+
+func trimGitSpace(raw []byte) string {
+	return strings.Trim(string(raw), gitSpace)
+}
+
+// gitLine is the one line of Git's output that is a name or a path.
+func gitLine(raw []byte) string {
+	return strings.TrimSuffix(string(raw), "\n")
 }
 
 // AheadBehind is the divergence of the current branch from its upstream tip.
@@ -134,6 +154,9 @@ func ReadAheadBehind(projectDir string) (AheadBehind, error) {
 	short := strings.TrimPrefix(upstream.merge, branchRefPrefix)
 	upstreamRef := "refs/remotes/" + upstream.remote + "/" + short
 	upSHA, err := resolveRef(repo, upstreamRef)
+	if err != nil && !errors.Is(err, ErrRefNotFound) {
+		return AheadBehind{}, err
+	}
 	if err != nil {
 		// An unfetched upstream has no tip to compare.
 		return AheadBehind{Upstream: upstreamRef, Exact: true}, nil //nolint:nilerr // no upstream tip to compare against
@@ -180,107 +203,116 @@ const (
 // maxPackedRefsBytes caps total bytes streamed from packed-refs.
 var maxPackedRefsBytes int64 = 16 << 20
 
-// resolveRef reads a ref to an object name, following symrefs.
-//
-// Storage is decided per hop because a per-worktree HEAD may point at a shared branch.
+// resolveRef reads the object of a full reference name, following symrefs. It
+// returns ErrRefNotFound for a reference that is known to be absent; any other
+// error means that the files cannot tell.
 func resolveRef(repo gitrepo.Repo, ref string) (string, error) {
-	return resolveRefDepth(repo, ref, 0)
-}
-
-func resolveRefDepth(repo gitrepo.Repo, ref string, depth int) (string, error) {
-	if depth > maxSymrefDepth {
-		return "", fmt.Errorf("symref depth limit exceeded resolving %q", ref)
-	}
-	ref = strings.TrimSpace(ref)
-	if ref == "" {
-		return "", fmt.Errorf("empty ref")
-	}
-	perWorktree := isPerWorktreeRef(ref)
-	home := repo.CommonDir
-	if perWorktree {
-		home = repo.GitDir
-	}
-	if _, err := refPathUnder(home, filepath.FromSlash(ref)); err != nil {
-		return "", err
-	}
-	rel := filepath.Clean(filepath.FromSlash(ref))
-	val, found, err := readLooseRef(home, rel, ref)
-	if err != nil {
-		return "", err
-	}
-	if found {
-		if target, ok := headSymref(val); ok {
-			return resolveRefDepth(repo, target, depth+1)
-		}
-		if isObjectName(val) {
-			return val, nil
-		}
-	}
-	if perWorktree {
+	if !fullReference(ref) {
 		return "", fmt.Errorf("%w: %s", ErrRefNotFound, ref)
 	}
-	return resolvePackedRef(repo.CommonDir, ref)
+	for range maxSymrefDepth + 1 {
+		value, err := looseThenPacked(repo, ref, resolvePackedRef)
+		if err != nil {
+			return "", err
+		}
+		target, symbolic := headSymref(value)
+		if !symbolic {
+			return value, nil
+		}
+		if !fullReference(target) {
+			return "", fmt.Errorf("ref %q names no reference: %q", ref, target)
+		}
+		ref = target
+	}
+	return "", fmt.Errorf("symref depth limit exceeded resolving %q", ref)
 }
 
-func readLooseRef(home, rel, ref string) (string, bool, error) {
+// fullReference reports whether Git allows a reference of this name.
+func fullReference(ref string) bool {
+	return strings.HasPrefix(ref, "refs/") && branchNameShape(ref)
+}
+
+// looseThenPacked reads the object name or symref target of a reference. It reads
+// in the order in which Git moves references into packed-refs, so that one which is
+// moved meanwhile is seen in one of both places.
+func looseThenPacked(repo gitrepo.Repo, ref string, packed func(commonDir, ref string) (string, error)) (string, error) {
+	home := repo.CommonDir
+	if isPerWorktreeRef(ref) {
+		home = repo.GitDir
+	}
+	value, found, err := readLooseRef(home, ref)
+	if err != nil || found {
+		// A packed value would be older than this file.
+		return value, err
+	}
+	value, err = packed(repo.CommonDir, ref)
+	if errors.Is(err, ErrRefNotFound) && !keepsReferencesInFiles(repo) {
+		return "", fmt.Errorf("the files do not tell whether %s exists", ref)
+	}
+	return value, err
+}
+
+// keepsReferencesInFiles reports whether the repository is known to keep its
+// references in files. The setting that names another storage counts wherever and
+// however it is written; Git then answers.
+func keepsReferencesInFiles(repo gitrepo.Repo) bool {
+	config, err := os.ReadFile(filepath.Join(repo.CommonDir, "config"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	return err == nil && !bytes.Contains(bytes.ToLower(config), []byte("refstorage"))
+}
+
+func readLooseRef(home, ref string) (value string, found bool, err error) {
 	root, err := os.OpenRoot(home)
 	if err != nil {
 		return "", false, err
 	}
 	defer func() { _ = root.Close() }()
-	linfo, err := root.Lstat(rel)
-	if errors.Is(err, fs.ErrNotExist) {
+	rel := filepath.FromSlash(ref)
+	info, err := root.Lstat(rel)
+	if noSuchFile(err) {
 		return "", false, nil
 	}
 	if err != nil {
 		return "", false, err
 	}
-	if linfo.Mode()&fs.ModeSymlink != 0 {
+	if info.Mode()&fs.ModeSymlink != 0 {
 		return "", false, fmt.Errorf("ref %q is a symlink", ref)
 	}
-	if linfo.IsDir() {
+	if info.IsDir() {
 		return "", false, nil
 	}
-	if !linfo.Mode().IsRegular() {
+	if !info.Mode().IsRegular() {
 		return "", false, fmt.Errorf("ref %q is not a regular file", ref)
 	}
+	// Git replaces the file to move the reference, and removes it once it is packed.
 	f, err := root.Open(rel)
+	if noSuchFile(err) {
+		return "", false, nil
+	}
 	if err != nil {
 		return "", false, err
 	}
 	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return "", false, err
-	}
-	if !info.Mode().IsRegular() || !os.SameFile(linfo, info) {
-		return "", false, fmt.Errorf("ref %q changed during read", ref)
-	}
-	if info.Size() > maxLooseRefBytes {
-		return "", false, fmt.Errorf("loose ref %q exceeds %d bytes", ref, maxLooseRefBytes)
-	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxLooseRefBytes+1))
 	if err != nil {
 		return "", false, err
 	}
-	if int64(len(raw)) > maxLooseRefBytes {
+	if len(raw) > maxLooseRefBytes {
 		return "", false, fmt.Errorf("loose ref %q exceeds %d bytes", ref, maxLooseRefBytes)
 	}
-	return strings.TrimSpace(string(raw)), true, nil
+	value = trimGitSpace(raw)
+	if _, symbolic := headSymref(value); !symbolic && !validObjectID(value) {
+		return "", false, fmt.Errorf("loose ref %q is damaged", ref)
+	}
+	return value, true, nil
 }
 
-// refPathUnder joins rel under dir and rejects path escape (.. / absolute).
-func refPathUnder(dir, rel string) (string, error) {
-	dir = filepath.Clean(dir)
-	cleanRel := filepath.Clean(rel)
-	if cleanRel == "." || cleanRel == "" || filepath.IsAbs(cleanRel) {
-		return "", fmt.Errorf("invalid ref path %q", rel)
-	}
-	joined := filepath.Join(dir, cleanRel)
-	if joined != dir && !strings.HasPrefix(joined, dir+string(os.PathSeparator)) {
-		return "", fmt.Errorf("ref escapes git dir: %q", rel)
-	}
-	return joined, nil
+// noSuchFile also covers a path below a file: beside the branch docs there can be
+// no loose docs/new.
+func noSuchFile(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 // scanPackedRefs streams packed-refs under commonDir through an os.Root handle,
@@ -291,27 +323,25 @@ func scanPackedRefs(commonDir string, visit func(line string) bool) (bool, error
 		return false, err
 	}
 	defer func() { _ = root.Close() }()
-	linfo, err := root.Lstat("packed-refs")
+	info, err := root.Lstat("packed-refs")
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if !linfo.Mode().IsRegular() {
+	if !info.Mode().IsRegular() {
 		return false, fmt.Errorf("packed-refs is not a regular file")
 	}
+	// Git replaces the file as a whole; the one opened is complete.
 	f, err := root.Open("packed-refs")
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
+	info, err = f.Stat()
 	if err != nil {
 		return false, err
-	}
-	if !info.Mode().IsRegular() || !os.SameFile(linfo, info) {
-		return false, fmt.Errorf("packed-refs changed during read")
 	}
 	limit := maxPackedRefsBytes
 	if limit > 0 && info.Size() > limit {
@@ -369,20 +399,18 @@ func resolvePackedRef(commonDir, ref string) (string, error) {
 	var found string
 	damaged := false
 	exists, err := scanPackedRefs(commonDir, func(line string) bool {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "^") {
+		if strings.HasPrefix(line, "#") || strings.HasPrefix(line, "^") {
 			return false
 		}
-		parts := strings.Fields(trimmed)
-		if len(parts) != 2 || !isObjectName(parts[0]) {
+		oid, name, ok := strings.Cut(line, " ")
+		if !ok || !validObjectID(oid) {
 			damaged = true
 			return true
 		}
-		if parts[1] == ref {
-			found = parts[0]
-			return true
+		if name == ref {
+			found = oid
 		}
-		return false
+		return name == ref
 	})
 	if damaged {
 		err = errPackedRefsDamaged
@@ -427,7 +455,7 @@ func readBranchUpstream(repo gitrepo.Repo, branch string) (branchUpstream, error
 	}
 	sc := bufio.NewScanner(bytes.NewReader(rest))
 	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
+		line := trimGitSpace(sc.Bytes())
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
 			continue
 		}
@@ -435,8 +463,8 @@ func readBranchUpstream(repo gitrepo.Repo, branch string) (branchUpstream, error
 		if !ok {
 			continue
 		}
-		key = strings.TrimSpace(key)
-		val = strings.TrimSpace(val)
+		key = strings.Trim(key, gitSpace)
+		val = strings.Trim(val, gitSpace)
 		switch key {
 		case "remote":
 			remote = val
@@ -448,16 +476,4 @@ func readBranchUpstream(repo gitrepo.Repo, branch string) (branchUpstream, error
 		return branchUpstream{}, err
 	}
 	return branchUpstream{remote: remote, merge: merge, configured: remote != "" && merge != ""}, nil
-}
-
-func isObjectName(s string) bool {
-	if n := len(s); n < 7 || n > 64 {
-		return false
-	}
-	for _, c := range s {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
-			return false
-		}
-	}
-	return true
 }

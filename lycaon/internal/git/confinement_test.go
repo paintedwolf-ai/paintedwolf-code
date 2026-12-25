@@ -229,6 +229,13 @@ func TestResolveRefConfinesSymlinksCapsSizeAndStopsCycles(t *testing.T) {
 		t.Fatalf("cyclic symref err = %v want depth limit error", err)
 	}
 
+	// A loose file that holds no object hides an older packed value.
+	testutil.FailErr(t, "write damaged ref", os.WriteFile(filepath.Join(headsDir, "damaged"), []byte("damaged\n"), 0o600))
+	testutil.FailErr(t, "write packed-refs", os.WriteFile(filepath.Join(gitDir, "packed-refs"), []byte(oid+" refs/heads/damaged\n"), 0o600))
+	if got, exists, err := ResolveFullRef(repoDir, "refs/heads/damaged"); err == nil {
+		t.Fatalf("damaged ref = %q, %t, want an error", got, exists)
+	}
+
 	// Symlink ref pointing outside .git must be refused.
 	outside := filepath.Join(t.TempDir(), "external-oid")
 	testutil.FailErr(t, "write external oid", os.WriteFile(outside, []byte(oid+"\n"), 0o600))

@@ -1,12 +1,9 @@
 package git
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -36,11 +33,15 @@ func objectFromFiles(dir, selector string) (oid string, known bool, err error) {
 		if !ok || repo.CommonDir == "" {
 			return "", false, nil
 		}
-		if oid == "HEAD" {
-			// Git says what is wrong with a HEAD that cannot be read here.
-			_, oid, known, _ = headFromFiles(repo)
-		} else {
-			oid, known = referenceFromFiles(repo, oid)
+		// Git says what is wrong with what cannot be read here.
+		switch {
+		case oid == "HEAD":
+			_, head, err := headFromFiles(repo)
+			oid, known = fromFiles(head, err)
+		case fullReference(oid):
+			oid, known = fromFiles(resolveRef(repo, oid))
+		default:
+			return "", false, nil
 		}
 		if oid == "" {
 			return "", known, nil
@@ -53,70 +54,10 @@ func objectFromFiles(dir, selector string) (oid string, known bool, err error) {
 	return oid, true, nil
 }
 
-// headFromFiles reads the current branch and commit. A commit that is known and
-// empty belongs to a branch without commits.
-func headFromFiles(repo gitrepo.Repo) (branch, oid string, known bool, err error) {
-	content, err := readRestoreContent(filepath.Join(repo.GitDir, "HEAD"))
-	if err != nil {
-		return "", "", false, err
-	}
-	line := strings.TrimSpace(string(content.Bytes))
-	if ref, ok := strings.CutPrefix(line, "ref:"); ok {
-		ref = strings.TrimSpace(ref)
-		oid, known = referenceFromFiles(repo, ref)
-		return strings.TrimPrefix(ref, "refs/heads/"), oid, known, nil
-	}
-	if !validObjectID(line) {
-		return "", "", false, nil
-	}
-	return "", line, true, nil
-}
-
-// referenceFromFiles reads the object of a full reference name. An empty identity
-// that is known means that the reference is absent.
-func referenceFromFiles(repo gitrepo.Repo, ref string) (oid string, known bool) {
-	return looseThenPacked(repo, ref, resolvePackedRef)
-}
-
-// looseThenPacked reads in the order in which Git moves references into
-// packed-refs, so that one which is moved meanwhile is seen in one of both places.
-func looseThenPacked(repo gitrepo.Repo, ref string, packed func(commonDir, ref string) (string, error)) (oid string, known bool) {
-	if !strings.HasPrefix(ref, "refs/") || strings.Contains(ref, "..") || strings.Contains(ref, "@{") || strings.ContainsAny(ref, "^~:") {
-		return "", false
-	}
-	home := repo.CommonDir
-	if isPerWorktreeRef(ref) {
-		home = repo.GitDir
-	}
-	loose, err := readRestoreContent(filepath.Join(home, filepath.FromSlash(ref)))
-	if err != nil {
-		return "", false
-	}
-	if loose.Exists {
-		// A packed value would be older than this file.
-		oid = strings.TrimSpace(string(loose.Bytes))
-		if !validObjectID(oid) {
-			return "", false
-		}
-		return oid, true
-	}
-	oid, err = packed(repo.CommonDir, ref)
-	switch {
-	case err == nil && validObjectID(oid):
-		return oid, true
-	case errors.Is(err, ErrRefNotFound):
-		return "", keepsReferencesInFiles(repo)
-	default:
-		return "", false
-	}
-}
-
-// keepsReferencesInFiles reports whether the repository is known to keep its
-// references in files. The setting that names another storage counts wherever and
-// however it is written; Git then answers.
-func keepsReferencesInFiles(repo gitrepo.Repo) bool {
-	config, err := os.ReadFile(filepath.Join(repo.CommonDir, "config"))
-	return err == nil && !bytes.Contains(bytes.ToLower(config), []byte("refstorage"))
+// fromFiles tells what the reader of references found: an object, nothing, or
+// that only Git can know.
+func fromFiles(oid string, err error) (string, bool) {
+	return oid, err == nil || errors.Is(err, ErrRefNotFound)
 }
 
 func resolveOptionalObjectWithGit(ctx context.Context, dir, selector string) (string, error) {
@@ -190,7 +131,7 @@ func confirmReadsNothing(ctx context.Context, dir, ref string, plain bool) error
 		return err
 	}
 	if code == 0 {
-		exists, err := referenceExists(ctx, dir, strings.TrimSpace(string(target)))
+		exists, err := referenceExists(ctx, dir, gitLine(target))
 		if err != nil || !exists {
 			return err
 		}
@@ -225,8 +166,14 @@ func objectReadable(ctx context.Context, dir, object string) (bool, error) {
 }
 
 // referenceExists reports whether a reference is there. One that cannot be read
-// is an error.
+// is an error. Git gives that error for a name below a loose branch too, so the
+// files are asked first.
 func referenceExists(ctx context.Context, dir, ref string) (bool, error) {
+	if repo, ok := gitrepo.Discover(dir); ok && strings.HasPrefix(ref, "refs/") {
+		if oid, known := fromFiles(resolveRef(repo, ref)); known {
+			return oid != "", nil
+		}
+	}
 	out, code, err := gitexec.Run(ctx, dir, []string{"show-ref", "--exists", "--end-of-options", ref}, hermeticOpts(0))
 	if err != nil {
 		return false, err

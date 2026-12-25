@@ -78,7 +78,7 @@ func ReadBisect(ctx context.Context, dir string) (BisectState, error) {
 	if err != nil || !ok {
 		return state, err
 	}
-	state.Active, state.Start = true, strings.TrimSpace(start)
+	state.Active, state.Start = true, trimGitSpace([]byte(start))
 	if terms, ok, err := readBisectFile(ctx, dir, "BISECT_TERMS"); err != nil {
 		return state, err
 	} else if ok {
@@ -384,7 +384,7 @@ func bisectLines(ctx context.Context, dir string, args []string, yield func(stri
 		return err
 	}
 	for _, line := range strings.Split(string(out), "\n") {
-		if line = strings.TrimSpace(line); line != "" {
+		if line != "" {
 			if err := yield(line); err != nil {
 				return err
 			}
@@ -439,10 +439,9 @@ var commitSubjectCache sync.Map // string -> string
 func BisectStart(ctx context.Context, dir string) (string, error) {
 	if ctx.Err() == nil {
 		if repo, ok := gitrepo.Discover(dir); ok && repo.GitDir != "" {
-			if raw, err := os.ReadFile(filepath.Join(repo.GitDir, "HEAD")); err == nil {
-				line := strings.TrimSpace(string(raw))
-				if ref, ok := strings.CutPrefix(line, "ref:"); ok {
-					if branch, ok := strings.CutPrefix(strings.TrimSpace(ref), "refs/heads/"); ok && branch != "" {
+			if line, err := readHead(repo); err == nil {
+				if ref, ok := headSymref(line); ok {
+					if branch, ok := strings.CutPrefix(ref, branchRefPrefix); ok && branch != "" {
 						return branch, nil
 					}
 				} else if validObjectID(line) {
@@ -462,7 +461,7 @@ func BisectStart(ctx context.Context, dir string) (string, error) {
 		return "", err
 	}
 	if code == 0 {
-		return strings.TrimSpace(string(out)), nil
+		return gitLine(out), nil
 	}
 	return resolveCommit(ctx, dir, "HEAD")
 }

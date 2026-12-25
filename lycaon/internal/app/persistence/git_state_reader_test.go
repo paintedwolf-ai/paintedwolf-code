@@ -27,6 +27,10 @@ func TestLedgerGitPositionDistinguishesAbsentUnbornCommittedAndBrokenRepositorie
 	if got := reader.HeadState(t.Context(), root); got.Repo != gitstate.RepoPresent || got.HeadCommit != commit || got.HeadRef != "main" {
 		t.Fatalf("committed repository position=%+v", got)
 	}
+	testutil.FailErr(t, "damage committed branch", os.WriteFile(filepath.Join(gitDir, "refs", "heads", "main"), []byte("damaged\n"), 0600))
+	if got := reader.HeadState(t.Context(), root); got.Repo != gitstate.RepoUnreadable {
+		t.Fatalf("a branch that cannot be read was reported as one without commits: %+v", got)
+	}
 	testutil.FailErr(t, "remove unreadable head", os.Remove(filepath.Join(gitDir, "HEAD")))
 	if got := reader.HeadState(t.Context(), root); got.Repo != gitstate.RepoUnreadable || got.HeadCommit != "" {
 		t.Fatalf("broken repository was reported absent or committed:%+v", got)

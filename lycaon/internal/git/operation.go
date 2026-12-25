@@ -246,11 +246,10 @@ func operationStatus(before, after RepositoryState, code int, err error) Operati
 func readRepositoryMetadata(ctx context.Context, dir string) (RepositoryState, error) {
 	state := RepositoryState{Conflicts: []string{}}
 	repo, _ := gitrepo.Discover(dir)
-	branch, head, known, err := headFromFiles(repo)
-	if err != nil {
-		return state, err
-	}
-	state.Branch, state.Head = branch, head
+	branch, head, err := headFromFiles(repo)
+	state.Branch = branch
+	head, known := fromFiles(head, err)
+	state.Head = head
 	if !known {
 		if state.Head, err = resolveOptionalObjectWithGit(ctx, dir, "HEAD^{commit}"); err != nil {
 			return state, err
@@ -271,7 +270,7 @@ func readRepositoryMetadata(ctx context.Context, dir string) (RepositoryState, e
 		return state, err
 	}
 	state.StashLog = stashLog.SHA256
-	if state.Stash, known = referenceFromFiles(repo, "refs/stash"); !known {
+	if state.Stash, known = fromFiles(resolveRef(repo, "refs/stash")); !known {
 		if state.Stash, err = resolveOptionalObjectWithGit(ctx, dir, "refs/stash"); err != nil {
 			return state, err
 		}

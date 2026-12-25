@@ -113,21 +113,21 @@ func (m *gitDiffStatusManager) StatusIgnored(ctx context.Context, projectDir str
 }
 
 func parseStatusBranchLine(rest string, status *GitStatus) {
-	rest = strings.TrimSpace(rest)
+	rest = strings.Trim(rest, gitSpace)
 	if r, ok := strings.CutPrefix(rest, "No commits yet on "); ok {
-		status.Branch = strings.TrimSpace(r)
+		status.Branch = r
 		return
 	}
 	tracking := ""
 	if idx := strings.Index(rest, "["); idx >= 0 {
 		tracking = strings.TrimSuffix(strings.TrimSpace(rest[idx+1:]), "]")
-		rest = strings.TrimSpace(rest[:idx])
+		rest = strings.Trim(rest[:idx], gitSpace)
 	}
 	if idx := strings.Index(rest, "..."); idx >= 0 {
-		status.Branch = strings.TrimSpace(rest[:idx])
-		status.Upstream = strings.TrimSpace(rest[idx+3:])
+		status.Branch = rest[:idx]
+		status.Upstream = rest[idx+3:]
 	} else {
-		status.Branch = strings.TrimSpace(rest)
+		status.Branch = rest
 	}
 	for _, part := range strings.Split(tracking, ",") {
 		part = strings.TrimSpace(part)
@@ -613,7 +613,7 @@ func (m *gitBranchManager) Branch(ctx context.Context, projectDir string) (strin
 	if code != 0 {
 		return "", fmt.Errorf("git branch failed: %s", strings.TrimSpace(string(out)))
 	}
-	return strings.TrimSpace(string(out)), nil
+	return gitLine(out), nil
 }
 
 // AheadBehindCounts returns divergence from upstream.

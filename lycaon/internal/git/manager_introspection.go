@@ -250,8 +250,7 @@ func (m *gitBranchManager) Branches(ctx context.Context, projectDir string, maxB
 		return nil, fmt.Errorf("git for-each-ref failed: %s", strings.TrimSpace(string(out)))
 	}
 	var branches []GitBranchEntry
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		name := strings.TrimSpace(line)
+	for _, name := range strings.Split(string(out), "\n") {
 		if name == "" {
 			continue
 		}

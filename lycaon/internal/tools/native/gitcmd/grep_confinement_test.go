@@ -37,3 +37,15 @@ func TestGitGrepValidatesConfinementBeforeProbingOperand(t *testing.T) {
 		t.Fatalf("out-of-repo operand reached Lstat oracle: exists=%q missing=%q", rExists.stderr, rMissing.stderr)
 	}
 }
+
+// A path can begin with the name of a branch. Git keeps a branch as a file, so
+// that nothing can be below it.
+func TestGitGrepSearchesBelowAFolderNamedLikeABranch(t *testing.T) {
+	h := newHarness(t)
+	h.git("branch", "sub")
+	for _, operand := range []string{"sub/b.txt", "sub/"} {
+		if r := h.exec("git", "grep", "bee", operand); r.err != nil || r.result.Status != 0 || r.stdout != "sub/b.txt:bee\n" {
+			t.Errorf("git grep in %s = (status=%d, err=%v, stdout=%q, stderr=%q)", operand, r.result.Status, r.err, r.stdout, r.stderr)
+		}
+	}
+}
