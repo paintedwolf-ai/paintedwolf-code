@@ -1,6 +1,7 @@
 package command_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,8 +9,12 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
@@ -183,6 +188,24 @@ func storedStates(t *testing.T, database *db.Store, programID, source string) ma
 	return states
 }
 
+// refusedOutput refuses every file, when it is checked or when it is opened.
+type refusedOutput struct{ atCheck bool }
+
+func (refusedOutput) refusal() error {
+	return toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"reason": "refused_file"})
+}
+
+func (o refusedOutput) CheckOutput(context.Context, commandprogram.OutputDestination) error {
+	if o.atCheck {
+		return o.refusal()
+	}
+	return nil
+}
+
+func (o refusedOutput) Open(context.Context, commandprogram.OutputDestination) (commandprogram.StagedOutput, error) {
+	return nil, o.refusal()
+}
+
 // TestRefusalAndReceiptAgreeOnARefusedFile covers what a group's refused file
 // keeps from starting, for every way its first statement can run: the refusal
 // and the receipt say the same of each statement.
@@ -193,34 +216,40 @@ func TestRefusalAndReceiptAgreeOnARefusedFile(t *testing.T) {
 		began, notStarted []string
 	}{
 		{"{ echo one; echo two; }", "echo one", 3, nil, []string{"echo one", "echo two"}},
-		{"{ cat notes.txt; echo two; }", "cat notes.txt", 3, nil, []string{"cat notes.txt", "echo two"}},
+		{"{ head -n 1; echo two; }", "head -n 1", 3, nil, []string{"head -n 1", "echo two"}},
 		{"{ x=1; echo two; }", "x=1", 3, nil, []string{"x=1", "echo two"}},
 		{"{ { echo one; }; echo two; }", "{ echo one; }", 3, nil, []string{"{ echo one; }", "echo one", "echo two"}},
-		{"{ echo $(cat notes.txt); echo two; }", "echo two", 2, []string{"echo $(cat notes.txt)", "$(cat notes.txt)", "cat notes.txt"}, []string{"echo two"}},
+		{"{ echo $(echo one); echo two; }", "echo two", 2, []string{"echo $(echo one)", "$(echo one)", "echo one"}, []string{"echo two"}},
 		{"for n in 1 2; do echo $n; echo two; done", "echo $n", 3, nil, []string{"echo $n", "echo two"}},
 	} {
-		t.Run(tc.group, func(t *testing.T) {
-			f := newAskComposedFixture(t)
-			testutil.FailErr(t, "write notes", os.WriteFile(filepath.Join(f.Dir, "notes.txt"), []byte("alpha\n"), 0o644))
-			source := "pwd; " + tc.group + " > new.txt; pwd"
-			raw, err := f.Call(t, t.Context(), source)
-			testutil.FailErr(t, "call", err)
-			out := decodeOutcome(t, raw)
-			if out.Refusal == nil {
-				t.Fatalf("no refusal: %s", raw)
-			}
-			if first, count := out.Refusal.Details["program_unstarted_first"], out.Refusal.Details["program_unstarted"]; first != tc.first || fmt.Sprint(count) != fmt.Sprint(tc.count) {
-				t.Errorf("the refusal names %v first of %v, want %q of %d", first, count, tc.first, tc.count)
-			}
-			got := storedStates(t, f.Database, out.ProgramID, source)
-			for state, texts := range map[string][]string{"reached": append(tc.began, tc.group+" > new.txt"), "not_started": tc.notStarted} {
-				for _, text := range texts {
-					if got[text] != state {
-						t.Errorf("%q is %q, want %q (all: %v)", text, got[text], state, got)
+		for name, output := range map[string]refusedOutput{"checked": {atCheck: true}, "opened": {}} {
+			t.Run(name+" "+tc.group, func(t *testing.T) {
+				f := &programFixture{programtest.New(t, programtest.Options{
+					Natives: func(string) map[string]command.NativeOperation {
+						return map[string]command.NativeOperation{"head": firstLineOperation()}
+					},
+					Publication: func(string) commandprogram.OutputPublication { return output },
+				})}
+				source := "true; " + tc.group + " > new.txt; pwd"
+				raw, err := f.call(t, t.Context(), source)
+				testutil.FailErr(t, "call", err)
+				out := decodeOutcome(t, raw)
+				if out.Refusal == nil {
+					t.Fatalf("no refusal: %s", raw)
+				}
+				if first, count := out.Refusal.Details["program_unstarted_first"], out.Refusal.Details["program_unstarted"]; first != tc.first || fmt.Sprint(count) != fmt.Sprint(tc.count) {
+					t.Errorf("the refusal names %v first of %v, want %q of %d", first, count, tc.first, tc.count)
+				}
+				got := storedStates(t, f.Database, out.ProgramID, source)
+				for state, texts := range map[string][]string{"reached": append([]string{tc.group + " > new.txt", "> new.txt"}, tc.began...), "not_started": tc.notStarted} {
+					for _, text := range texts {
+						if got[text] != state {
+							t.Errorf("%q is %q, want %q (all: %v)", text, got[text], state, got)
+						}
 					}
 				}
-			}
-		})
+			})
+		}
 	}
 }
 
