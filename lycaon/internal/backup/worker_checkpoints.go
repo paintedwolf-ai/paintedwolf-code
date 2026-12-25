@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -23,19 +25,27 @@ type workerCheckpointMeta struct {
 	ParentCheckpointIDs       []string `json:"parent_checkpoint_ids"`
 }
 
-// branchTreeKept reports a branch whose tree was not evicted. A tree this
-// device's registry places on another volume is kept even while that is absent.
+// branchTreeKept reports a branch whose tree was not evicted. A tree missing
+// from another volume was evicted only if that volume can be read.
 func branchTreeKept(configDir, branchRel string) (bool, error) {
 	physical, err := workerplacement.PhysicalFromLogical(configDir, branchRel)
 	if err != nil {
 		return false, err
 	}
-	logical := filepath.Join(configDir, filepath.FromSlash(branchRel))
-	if physical != logical {
+	info, err := os.Lstat(physical)
+	if err == nil {
+		return info.IsDir() && info.Mode()&os.ModeSymlink == 0, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
 		return true, nil
 	}
-	info, err := os.Lstat(logical)
-	return err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0, nil
+	placed, err := workerplacement.PlacedBranches(configDir)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(placed, func(branch workerplacement.PlacedBranch) bool {
+		return branch.Root == physical && !branch.Available
+	}), nil
 }
 
 func readWorkerCheckpointMetaOnDisk(configDir, branchRel string) (workerCheckpointMeta, bool) {
