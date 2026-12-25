@@ -355,6 +355,27 @@ func TestCanceledWorkKeepsOnlyWhatChanged(t *testing.T) {
 	testutil.FailErr(t, "destroy", mgr.DestroyWorkerWorkspace(t.Context(), binding))
 }
 
+func TestCanceledCopiedWorkspaceAttributesKeptChangesToStoppedRound(t *testing.T) {
+	source := materializedSource(t)
+	mgr := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
+	binding, err := mgr.CreateWorkerWorkspace(t.Context(), source, "lane-copied")
+	testutil.FailErr(t, "create lane", err)
+	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(binding.Root, "main.go"), []byte("package stopped\n"), 0o644))
+	testutil.FailErr(t, "retain", mgr.RetainCanceledWork(t.Context(), "job-round-2", binding.Root, "", projectroot.RootRef{ID: projectroot.SingleRootID}))
+
+	r2, unread2, err := mgr.InterruptedWork(binding.Root, recovery.RoundID("job-round-2"))
+	testutil.FailErr(t, "InterruptedWork round 2", err)
+	if unread2 || len(r2) != 1 || len(r2[0].AffectedPaths) != 1 || r2[0].AffectedPaths[0].Rel != "main.go" {
+		t.Fatalf("round 2 interrupted work = (%+v, unread=%v), want 1 record with main.go", r2, unread2)
+	}
+	r3, unread3, err := mgr.InterruptedWork(binding.Root, recovery.RoundID("job-round-3"))
+	testutil.FailErr(t, "InterruptedWork round 3", err)
+	if unread3 || len(r3) != 0 {
+		t.Fatalf("round 3 interrupted work = (%+v, unread=%v), want empty", r3, unread3)
+	}
+	testutil.FailErr(t, "destroy", mgr.DestroyWorkerWorkspace(t.Context(), binding))
+}
+
 func TestOneMaterializedViewServesEveryRoot(t *testing.T) {
 	primary, secondary := materializedSource(t), materializedSource(t)
 	roots := []projectroot.RootRef{

@@ -18,13 +18,15 @@ import (
 
 // PreserveInterruptedWorkingStorage salvages incomplete working state into a quarantine directory
 // and records an InterruptedWorkingRecord and BucketInterruptedWorkingData inventory entry.
-func (c *Coordinator) PreserveInterruptedWorkingStorage(workerID, viewID, baseCheckpointID, backingDir string, phase TransitionPhase, op string, knownPaths []layeredfs.QualifiedPath, unknownScope bool, diag string) (*InterruptedWorkingRecord, error) {
-	return preserveInterruptedWorkingStorage(c, workerID, viewID, baseCheckpointID, backingDir, phase, op, knownPaths, unknownScope, diag)
+func (c *Coordinator) PreserveInterruptedWorkingStorage(workspace WorkspaceID, round RoundID, viewID, baseCheckpointID, backingDir string, phase TransitionPhase, op string, knownPaths []layeredfs.QualifiedPath, unknownScope bool, diag string) (*InterruptedWorkingRecord, error) {
+	return preserveInterruptedWorkingStorage(c, workspace, round, viewID, baseCheckpointID, backingDir, phase, op, knownPaths, unknownScope, diag)
 }
 
 func preserveInterruptedWorkingStorage(
 	c *Coordinator,
-	workerID, viewID, baseCheckpointID, backingDir string,
+	workspace WorkspaceID,
+	round RoundID,
+	viewID, baseCheckpointID, backingDir string,
 	phase TransitionPhase,
 	op string,
 	knownPaths []layeredfs.QualifiedPath,
@@ -35,7 +37,7 @@ func preserveInterruptedWorkingStorage(
 		phase = PhaseActiveMutation
 	}
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
-		WorkerID: workerID, ViewID: viewID, BaseCheckpointID: baseCheckpointID, InterruptedPhase: phase, Diagnostic: diag,
+		WorkerID: string(workspace), RoundID: round, ViewID: viewID, BaseCheckpointID: baseCheckpointID, InterruptedPhase: phase, Diagnostic: diag,
 	}, func(staging string) (salvagedWork, error) {
 		paths, inferredOp, inferredUnknown, copiedBytes, err := salvageBackingDir(backingDir, staging, knownPaths, op, unknownScope)
 		return salvagedWork{paths: paths, op: inferredOp, unknownScope: inferredUnknown, bytes: copiedBytes}, err
@@ -65,14 +67,14 @@ func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, fi
 	// One record per view makes a retried salvage find its finished work. The record lands
 	// last, so a partial quarantine is never reported as preserved.
 	id := fmt.Sprintf("intr-%s-%s", rec.WorkerID, rec.ViewID)
-	if existing, ok, err := loadInterruptedRecordLocked(c, rec.WorkerID, id); err != nil || ok {
+	if existing, ok, err := loadInterruptedRecordLocked(c, WorkspaceID(rec.WorkerID), rec.RoundID, id); err != nil || ok {
 		return existing, err
 	}
-	workerDir := c.interruptedWorkerDir(rec.WorkerID)
-	if err := os.MkdirAll(workerDir, 0o700); err != nil {
+	roundDir := c.interruptedRoundDir(WorkspaceID(rec.WorkerID), rec.RoundID)
+	if err := os.MkdirAll(roundDir, 0o700); err != nil {
 		return nil, err
 	}
-	quarantineDir := filepath.Join(workerDir, id)
+	quarantineDir := filepath.Join(roundDir, id)
 	staging := quarantineDir + ".staging"
 	if err := os.RemoveAll(staging); err != nil {
 		return nil, err
@@ -110,7 +112,7 @@ func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, fi
 	}); err != nil {
 		return nil, err
 	}
-	if err := writeAtomicJSON(c, workerDir, id+".json", rec); err != nil {
+	if err := writeAtomicJSON(c, roundDir, id+".json", rec); err != nil {
 		return nil, err
 	}
 	return &rec, nil
@@ -195,8 +197,8 @@ func salvageBackingDir(
 	return out, op, unknownScope, copiedBytes, nil
 }
 
-func loadInterruptedRecordLocked(c *Coordinator, workerID, id string) (*InterruptedWorkingRecord, bool, error) {
-	raw, err := os.ReadFile(filepath.Join(c.interruptedWorkerDir(workerID), id+".json"))
+func loadInterruptedRecordLocked(c *Coordinator, workspace WorkspaceID, round RoundID, id string) (*InterruptedWorkingRecord, bool, error) {
+	raw, err := os.ReadFile(filepath.Join(c.interruptedRoundDir(workspace, round), id+".json"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}

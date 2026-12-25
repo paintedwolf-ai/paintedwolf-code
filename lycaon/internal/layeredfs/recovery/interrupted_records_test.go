@@ -21,13 +21,13 @@ func TestListInterruptedRecordsIsolatesDamagedWorkerRecord(t *testing.T) {
 	testutil.FailErr(t, "NewCoordinator", err)
 
 	recA, err := coord.PreserveInterruptedWorkingStorage(
-		"worker-A", "view-1", "cp-1", "", PhaseActiveMutation, "write",
+		WorkspaceID("worker-A"), RoundID("round-1"), "view-1", "cp-1", "", PhaseActiveMutation, "write",
 		[]layeredfs.QualifiedPath{{RootID: "r1", Rel: "a.txt"}}, false, "interrupted A",
 	)
 	testutil.FailErr(t, "preserve A", err)
 
 	recB, err := coord.PreserveInterruptedWorkingStorage(
-		"worker-B", "view-1", "cp-1", "", PhaseActiveMutation, "write",
+		WorkspaceID("worker-B"), RoundID("round-1"), "view-1", "cp-1", "", PhaseActiveMutation, "write",
 		[]layeredfs.QualifiedPath{{RootID: "r1", Rel: "b.txt"}}, false, "interrupted B",
 	)
 	testutil.FailErr(t, "preserve B", err)
@@ -42,13 +42,24 @@ func TestListInterruptedRecordsIsolatesDamagedWorkerRecord(t *testing.T) {
 		t.Fatalf("list B = %+v, want [%s]", gotB, recB.ID)
 	}
 
-	// Worker A gets a second good record and sees both its readable record and
-	// the unread error for its damaged one.
+	// Worker A gets a second good record in round-2. Round-2 sees only its own
+	// readable record with no unread error, while round-1 still reports unread.
 	recA2, err := coord.PreserveInterruptedWorkingStorage(
-		"worker-A", "view-2", "cp-1", "", PhaseActiveMutation, "write",
+		WorkspaceID("worker-A"), RoundID("round-2"), "view-2", "cp-1", "", PhaseActiveMutation, "write",
 		[]layeredfs.QualifiedPath{{RootID: "r1", Rel: "a2.txt"}}, false, "interrupted A2",
 	)
 	testutil.FailErr(t, "preserve A2", err)
+
+	gotR2, err := coord.ListInterruptedRecordsForRound(WorkspaceID("worker-A"), RoundID("round-2"))
+	testutil.FailErr(t, "list A round-2 with round-1 damaged", err)
+	if len(gotR2) != 1 || gotR2[0].ID != recA2.ID {
+		t.Fatalf("list A round-2 = %+v, want [%s]", gotR2, recA2.ID)
+	}
+	gotR1, err := coord.ListInterruptedRecordsForRound(WorkspaceID("worker-A"), RoundID("round-1"))
+	var unreadR1 *UnreadInterruptedRecordsError
+	if !errors.As(err, &unreadR1) || len(gotR1) != 0 {
+		t.Fatalf("list A round-1 = (%+v, %v), want empty + *UnreadInterruptedRecordsError", gotR1, err)
+	}
 
 	gotA, err := coord.ListInterruptedRecords("worker-A")
 	var unread *UnreadInterruptedRecordsError

@@ -111,12 +111,19 @@ type LandingReceipt struct {
 	LandedAt          time.Time                               `json:"landed_at"`
 }
 
+// WorkspaceID identifies a worker workspace (lane directory) in recovery storage.
+type WorkspaceID string
+
+// RoundID identifies one worker round (job ID) within a workspace.
+type RoundID string
+
 // WorkerLifecycleJournal persists durable state across preparation, publication, promotion, and release.
 type WorkerLifecycleJournal struct {
 	FormatVersion             int                            `json:"format_version"`
 	WorkerID                  string                         `json:"worker_id"`
 	ViewID                    string                         `json:"view_id"`
 	TaskID                    string                         `json:"task_id"`
+	ActiveRoundID             RoundID                        `json:"active_round_id,omitempty"`
 	ProjectID                 string                         `json:"project_id"`
 	AdapterID                 adapter.AdapterID              `json:"adapter_id"`
 	BootID                    string                         `json:"boot_id"`
@@ -167,6 +174,7 @@ type InterruptedWorkingRecord struct {
 	FormatVersion    int                       `json:"format_version"`
 	ID               string                    `json:"id"`
 	WorkerID         string                    `json:"worker_id"`
+	RoundID          RoundID                   `json:"round_id,omitempty"`
 	ViewID           string                    `json:"view_id"`
 	BaseCheckpointID string                    `json:"base_checkpoint_id,omitempty"`
 	QuarantineDir    string                    `json:"quarantine_dir"`

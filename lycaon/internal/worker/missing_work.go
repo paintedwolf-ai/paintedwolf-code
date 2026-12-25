@@ -17,9 +17,9 @@ import (
 // maxMissingPaths bounds the paths one worker's facts name.
 const maxMissingPaths = 12
 
-// InterruptedWorkReader lists the unsaved changes set aside from a branch's lost views.
+// InterruptedWorkReader lists the unsaved changes set aside from a round's lost views.
 type InterruptedWorkReader interface {
-	InterruptedWork(root string) ([]recovery.InterruptedWorkingRecord, bool, error)
+	InterruptedWork(root string, round recovery.RoundID) ([]recovery.InterruptedWorkingRecord, bool, error)
 }
 
 var _ InterruptedWorkReader = (*workspace.Manager)(nil)
@@ -61,13 +61,13 @@ func (b *BranchService) MissingWork(ctx context.Context, jobID string) (*api.Wor
 			root = strings.TrimSpace(task.WorkspaceRoot)
 		}
 		if root != "" {
-			records, unread, err := reader.InterruptedWork(root)
+			records, unread, err := reader.InterruptedWork(root, recovery.RoundID(jobID))
 			if err != nil {
 				workerWorkspaceLog.Warn("read interrupted work", "job_id", jobID, "err", err)
 				out.Unread = true
 			} else {
 				out.Unread = out.Unread || unread
-				paths = addMissingWork(out, paths, root, task, records)
+				paths = addMissingWork(out, paths, root, records)
 			}
 		}
 		if lanes == nil || lanes.Records == nil {
@@ -102,10 +102,8 @@ func addMissingWork(
 	out *api.WorkerMissingWork,
 	paths []missingWorkPath,
 	branchRoot string,
-	task *api.WorkerTask,
 	records []recovery.InterruptedWorkingRecord,
 ) []missingWorkPath {
-	records = slices.DeleteFunc(records, func(record recovery.InterruptedWorkingRecord) bool { return !fromRound(task, record) })
 	if len(records) == 0 {
 		return paths
 	}
@@ -145,13 +143,4 @@ func addMissingWork(
 		}
 	}
 	return paths
-}
-
-// fromRound reports whether a record was set aside from the round's own work. A lane outlives its
-// rounds, and a stop sets work aside after it ends the round.
-func fromRound(task *api.WorkerTask, record recovery.InterruptedWorkingRecord) bool {
-	if record.CreatedAt.Before(task.CreatedAt) {
-		return false
-	}
-	return task.Status == api.WorkerStatusCanceled || task.CompletedAt == nil || !record.CreatedAt.After(*task.CompletedAt)
 }

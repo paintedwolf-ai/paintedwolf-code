@@ -94,6 +94,28 @@ func (c *Coordinator) SaveWorkerJournal(j WorkerLifecycleJournal) error {
 	return saveWorkerJournalLocked(c, j)
 }
 
+// SetActiveRound records the round currently entering workspace in its lifecycle
+// journal. If no journal exists for workspace (non-layered workspace), it is a no-op.
+func (c *Coordinator) SetActiveRound(workspace WorkspaceID, round RoundID) error {
+	if strings.TrimSpace(string(workspace)) == "" || strings.TrimSpace(string(round)) == "" {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	j, err := loadWorkerJournalLocked(c, string(workspace))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if j.ActiveRoundID == round {
+		return nil
+	}
+	j.ActiveRoundID = round
+	return saveWorkerJournalLocked(c, j)
+}
+
 func saveWorkerJournalLocked(c *Coordinator, j WorkerLifecycleJournal) error {
 	if strings.TrimSpace(j.WorkerID) == "" || strings.TrimSpace(j.ProjectID) == "" {
 		return fmt.Errorf("%w: worker_id and project_id are required", ErrCorruptRecoveryMetadata)

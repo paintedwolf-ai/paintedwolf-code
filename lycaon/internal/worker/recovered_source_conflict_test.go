@@ -83,11 +83,6 @@ func writeBranchRootsMeta(t *testing.T, branchRoot string, roots []projectroot.R
 
 func TestAddMissingWorkNamesMultiRootAndRejectsUnknownFolderAsMain(t *testing.T) {
 	now := time.Now().UTC()
-	task := &api.WorkerTask{
-		ID:        "job-1",
-		Status:    api.WorkerStatusRunning,
-		CreatedAt: now.Add(-time.Minute),
-	}
 
 	t.Run("multi_root_keeps_primary_bare_and_prefixes_secondary_without_collapsing", func(t *testing.T) {
 		branchRoot := filepath.Join(t.TempDir(), "branch-multi")
@@ -105,7 +100,7 @@ func TestAddMissingWorkNamesMultiRootAndRejectsUnknownFolderAsMain(t *testing.T)
 			},
 		}}
 		out := &api.WorkerMissingWork{}
-		paths := addMissingWork(out, nil, branchRoot, task, records)
+		paths := addMissingWork(out, nil, branchRoot, records)
 		slices.SortFunc(paths, func(a, b missingWorkPath) int {
 			if a.prefix != b.prefix {
 				if a.prefix < b.prefix {
@@ -150,7 +145,7 @@ func TestAddMissingWorkNamesMultiRootAndRejectsUnknownFolderAsMain(t *testing.T)
 			},
 		}}
 		out := &api.WorkerMissingWork{}
-		paths := addMissingWork(out, nil, branchRoot, task, records)
+		paths := addMissingWork(out, nil, branchRoot, records)
 		if len(paths) != 0 || !out.PathsUnknown {
 			t.Fatalf("got paths=%v unknown=%v, want empty paths and PathsUnknown=true", paths, out.PathsUnknown)
 		}
@@ -170,7 +165,7 @@ func TestAddMissingWorkNamesMultiRootAndRejectsUnknownFolderAsMain(t *testing.T)
 			},
 		}}
 		out := &api.WorkerMissingWork{}
-		paths := addMissingWork(out, nil, branchRoot, task, records)
+		paths := addMissingWork(out, nil, branchRoot, records)
 		if len(paths) != 1 || paths[0].prefix+paths[0].rel != "main.go" || !out.PathsUnknown {
 			t.Fatalf("got paths=%+v unknown=%v, want only main.go and PathsUnknown=true", paths, out.PathsUnknown)
 		}

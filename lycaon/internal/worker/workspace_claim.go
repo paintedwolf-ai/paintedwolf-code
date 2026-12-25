@@ -103,7 +103,8 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 }
 
 // restoreClaimedTree rebuilds a workspace whose tree was lost since an earlier claim recorded it,
-// as a restart or retention loses it.
+// as a restart or retention loses it, and records the entering round in the workspace lifecycle
+// journal while holding the branch lease so recovery and cancel attribute salvaged work to it.
 func (b *BranchService) restoreClaimedTree(ctx context.Context, task *api.WorkerTask) error {
 	b.mu.Lock()
 	ws := b.workerWorkspace
@@ -112,7 +113,18 @@ func (b *BranchService) restoreClaimedTree(ctx context.Context, task *api.Worker
 	if err != nil {
 		return branchClaimError(err)
 	}
-	lease.Release()
+	defer lease.Release()
+	if ws != nil && task != nil && strings.TrimSpace(task.WorkspaceRoot) != "" && strings.TrimSpace(task.ID) != "" {
+		coord, err := ws.CheckpointCoordinator()
+		if err != nil {
+			return branchClaimError(err)
+		}
+		if coord != nil {
+			if err := coord.SetActiveRound(recovery.WorkspaceID(filepath.Base(task.WorkspaceRoot)), recovery.RoundID(task.ID)); err != nil {
+				return branchClaimError(err)
+			}
+		}
+	}
 	return nil
 }
 

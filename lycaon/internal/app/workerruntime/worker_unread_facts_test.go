@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	guidancetestsetup "github.com/lycaon/lycaon/internal/testsetup/guidance"
@@ -138,14 +139,90 @@ func TestAnInterruptedRoundSaysWhatMayBeMissing(t *testing.T) {
 	if told := w.missingWork(); told == nil || !told.Unread {
 		t.Fatalf("after recovery with damaged earlier record: %+v", told)
 	}
-	testutil.FailErr(t, "restore the record", os.WriteFile(record, raw, 0o600))
-
+	// Keep round 1's record damaged and start round 2 in the same workspace:
+	// round 2 and the board say nothing, while round 1 still reports unread.
 	_, err = engine.Queue.Complete(t.Context(), claimed, api.WorkerResult{Status: "complete", Summary: "done"})
 	testutil.FailErr(t, "finish the round", err)
 	w.startRound("job-2")
 	if told := w.missingWork(); told != nil {
-		t.Fatalf("in the next round: %+v", told)
+		t.Fatalf("in round 2 with round 1 damaged: %+v, want nil", told)
 	}
+	r1Missing, err := engine.Queue.Branches.MissingWork(t.Context(), "job-1")
+	testutil.FailErr(t, "round 1 MissingWork", err)
+	if r1Missing == nil || !r1Missing.Unread {
+		t.Fatalf("round 1 MissingWork = %+v, want Unread=true", r1Missing)
+	}
+	testutil.FailErr(t, "restore the record", os.WriteFile(record, raw, 0o600))
+}
+
+func TestStoppedRoundOwnsSetAsideWorkAndJournalWriteFailureBlocksClaim(t *testing.T) {
+	t.Run("stopped_round_owns_set_aside_work_after_next_round_begins", func(t *testing.T) {
+		w := newLaneWorker(t)
+		r1 := w.startRound("job-1")
+		w.recordConnection(r1.WorkspaceRoot)
+		view := w.liveView(r1.WorkspaceRoot)
+		mutate(t, view, "stopped-edit\n")
+		testutil.FailErr(t, "stop round 1", w.engine.Queue.Cancel(t.Context(), "job-1", nil))
+
+		r1Before, err := w.engine.Queue.Branches.MissingWork(t.Context(), "job-1")
+		testutil.FailErr(t, "round 1 MissingWork before r2", err)
+		if r1Before == nil || !slices.Contains(r1Before.Paths, "app.txt") {
+			t.Fatalf("round 1 MissingWork before r2 = %+v, want app.txt", r1Before)
+		}
+
+		// Begin round 2 in the same workspace: round 2 reports nothing, round 1 keeps its set-aside work.
+		w.startRound("job-2")
+		if told := w.missingWork(); told != nil {
+			t.Fatalf("round 2 missingWork = %+v, want nil", told)
+		}
+		r1After, err := w.engine.Queue.Branches.MissingWork(t.Context(), "job-1")
+		testutil.FailErr(t, "round 1 MissingWork after r2", err)
+		if r1After == nil || !slices.Contains(r1After.Paths, "app.txt") {
+			t.Fatalf("round 1 MissingWork after r2 = %+v, want app.txt", r1After)
+		}
+	})
+
+	t.Run("journal_write_failure_stops_round_and_keeps_prior_round", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root ignores directory permissions")
+		}
+		w := newLaneWorker(t)
+		r1 := w.startRound("job-1")
+		laneID := filepath.Base(r1.WorkspaceRoot)
+		j1, err := w.engine.Recovery.LoadWorkerJournal(laneID)
+		testutil.FailErr(t, "load journal after r1", err)
+		if j1.ActiveRoundID != recovery.RoundID("job-1") {
+			t.Fatalf("ActiveRoundID after r1 = %q, want job-1", j1.ActiveRoundID)
+		}
+		_, err = w.engine.Queue.Complete(t.Context(), r1, api.WorkerResult{Status: "complete", Summary: "done"})
+		testutil.FailErr(t, "complete r1", err)
+		w.settleWithoutResult("job-1", "complete")
+
+		// Enqueue and admit round 2, then block writes to the recovery journals directory.
+		w.admitRound("job-2")
+		journalsDir := filepath.Join(filepath.Dir(r1.WorkspaceRoot), "..", "worker-recovery", "journals")
+		testutil.FailErr(t, "chmod journals 0555", os.Chmod(journalsDir, 0o555))
+		t.Cleanup(func() { _ = os.Chmod(journalsDir, 0o755) })
+
+		if _, err := w.engine.Queue.Branches.ClaimWorkerBranch(t.Context(), "job-2"); err == nil {
+			t.Fatal("expected ClaimWorkerBranch to fail when journal write is refused")
+		}
+		jStill, err := w.engine.Recovery.LoadWorkerJournal(laneID)
+		testutil.FailErr(t, "load journal after failed r2 claim", err)
+		if jStill.ActiveRoundID != recovery.RoundID("job-1") {
+			t.Fatalf("ActiveRoundID after failed r2 claim = %q, want prior round job-1", jStill.ActiveRoundID)
+		}
+
+		// Restoring permissions lets round 2 claim and advance ActiveRoundID.
+		testutil.FailErr(t, "restore journals 0755", os.Chmod(journalsDir, 0o755))
+		_, err = w.engine.Queue.Branches.ClaimWorkerBranch(t.Context(), "job-2")
+		testutil.FailErr(t, "retry r2 claim", err)
+		j2, err := w.engine.Recovery.LoadWorkerJournal(laneID)
+		testutil.FailErr(t, "load journal after r2 claim", err)
+		if j2.ActiveRoundID != recovery.RoundID("job-2") {
+			t.Fatalf("ActiveRoundID after r2 claim = %q, want job-2", j2.ActiveRoundID)
+		}
+	})
 }
 
 // A round whose workspace could not be rebuilt ends. The next one, in a new workspace, is told what

@@ -161,7 +161,7 @@ func captureOrPreserveBeforeRelease(
 	}
 	if hasUnsealedMutationsBeyondCheckpoint(backingDir, lastManifest) {
 		rec, qErr := c.PreserveInterruptedWorkingStorage(
-			req.WorkerID, viewID, j.LastPublishedCheckpointID, backingDir,
+			WorkspaceID(req.WorkerID), j.ActiveRoundID, viewID, j.LastPublishedCheckpointID, backingDir,
 			PhaseRelease, "cancel_preserve_unsealed", nil, false,
 			"unsealed working data preserved on cancellation",
 		)

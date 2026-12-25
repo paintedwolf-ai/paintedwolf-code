@@ -9,15 +9,15 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 )
 
-// InterruptedWork lists the unsaved changes that were set aside from a branch's lost views. A record
-// names a folder only when it holds copies. unread is true when one or more records for this branch
+// InterruptedWork lists the unsaved changes that were set aside from a round's lost views. A record
+// names a folder only when it holds copies. unread is true when one or more records for this round
 // could not be read alongside the readable ones.
-func (m *Manager) InterruptedWork(root string) ([]recovery.InterruptedWorkingRecord, bool, error) {
+func (m *Manager) InterruptedWork(root string, round recovery.RoundID) ([]recovery.InterruptedWorkingRecord, bool, error) {
 	coord := m.recoveryCoordinator()
 	if coord == nil {
 		return nil, false, nil
 	}
-	records, err := coord.ListInterruptedRecords(filepath.Base(root))
+	records, err := coord.ListInterruptedRecordsForRound(recovery.WorkspaceID(filepath.Base(root)), round)
 	unread := false
 	var unreadErr *recovery.UnreadInterruptedRecordsError
 	if errors.As(err, &unreadErr) {

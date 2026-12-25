@@ -144,32 +144,49 @@ func (e *UnreadInterruptedRecordsError) Error() string {
 
 func (e *UnreadInterruptedRecordsError) Unwrap() error { return e.Err }
 
-func (c *Coordinator) interruptedWorkerDir(workerID string) string {
-	name := url.PathEscape(workerID)
+func escapeInterruptedSegment(raw string) string {
+	name := url.PathEscape(raw)
 	switch name {
 	case "", ".":
-		name = "%2E"
+		return "%2E"
 	case "..":
-		name = "%2E%2E"
+		return "%2E%2E"
 	}
-	return filepath.Join(c.interruptedDir, interruptedWorkersSubdir, name)
+	return name
 }
 
-// ListInterruptedRecords loads all salvaged InterruptedWorkingRecords for workerID.
+func (c *Coordinator) interruptedWorkerDir(workspace WorkspaceID) string {
+	return filepath.Join(c.interruptedDir, interruptedWorkersSubdir, escapeInterruptedSegment(string(workspace)))
+}
+
+func (c *Coordinator) interruptedRoundDir(workspace WorkspaceID, round RoundID) string {
+	return filepath.Join(c.interruptedWorkerDir(workspace), escapeInterruptedSegment(string(round)))
+}
+
+// ListInterruptedRecords loads all salvaged InterruptedWorkingRecords for workerID across all rounds.
 // Readable records are returned even when other records for this worker cannot
 // be read; in that case the error is an *UnreadInterruptedRecordsError.
 func (c *Coordinator) ListInterruptedRecords(workerID string) ([]InterruptedWorkingRecord, error) {
-	return listInterruptedRecords(c, workerID)
+	return listInterruptedRecords(c, WorkspaceID(workerID), "", false)
 }
 
-func listInterruptedRecords(c *Coordinator, workerID string) ([]InterruptedWorkingRecord, error) {
+// ListInterruptedRecordsForRound loads all salvaged InterruptedWorkingRecords belonging to
+// (workspace, round) without opening records of any other round or workspace.
+func (c *Coordinator) ListInterruptedRecordsForRound(workspace WorkspaceID, round RoundID) ([]InterruptedWorkingRecord, error) {
+	if strings.TrimSpace(string(workspace)) == "" || strings.TrimSpace(string(round)) == "" {
+		return nil, nil
+	}
+	return listInterruptedRecords(c, workspace, round, true)
+}
+
+func listInterruptedRecords(c *Coordinator, workspace WorkspaceID, round RoundID, filterRound bool) ([]InterruptedWorkingRecord, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var out []InterruptedWorkingRecord
 	var unreadFiles []string
 	var unreadErr error
 
-	scanDir := func(dir, expectedWorker string) error {
+	scanRoundDir := func(dir string, expectedWorkspace WorkspaceID, expectedRound RoundID, checkRound bool) error {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			return err
@@ -191,33 +208,57 @@ func listInterruptedRecords(c *Coordinator, workerID string) ([]InterruptedWorki
 				unreadErr = errors.Join(unreadErr, decErr)
 				continue
 			}
-			if expectedWorker != "" && rec.WorkerID != expectedWorker {
+			if expectedWorkspace != "" && rec.WorkerID != string(expectedWorkspace) {
 				unreadFiles = append(unreadFiles, d.Name())
 				unreadErr = errors.Join(unreadErr, fmt.Errorf("%w: interrupted record worker mismatch", ErrCorruptRecoveryMetadata))
 				continue
 			}
-			if workerID == "" || rec.WorkerID == workerID {
-				out = append(out, rec)
+			if checkRound && rec.RoundID != expectedRound {
+				unreadFiles = append(unreadFiles, d.Name())
+				unreadErr = errors.Join(unreadErr, fmt.Errorf("%w: interrupted record round mismatch", ErrCorruptRecoveryMetadata))
+				continue
+			}
+			out = append(out, rec)
+		}
+		return nil
+	}
+
+	scanWorkspaceDir := func(wsDir string, expectedWorkspace WorkspaceID) error {
+		roundDirs, err := os.ReadDir(wsDir)
+		if err != nil {
+			return err
+		}
+		for _, rd := range roundDirs {
+			if !rd.IsDir() {
+				continue
+			}
+			if err := scanRoundDir(filepath.Join(wsDir, rd.Name()), expectedWorkspace, "", false); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
 			}
 		}
 		return nil
 	}
 
 	workersRoot := filepath.Join(c.interruptedDir, interruptedWorkersSubdir)
-	if workerID != "" {
-		if err := scanDir(c.interruptedWorkerDir(workerID), workerID); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	switch {
+	case filterRound:
+		if err := scanRoundDir(c.interruptedRoundDir(workspace, round), workspace, round, true); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
-	} else {
-		dirs, err := os.ReadDir(workersRoot)
+	case workspace != "":
+		if err := scanWorkspaceDir(c.interruptedWorkerDir(workspace), workspace); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+	default:
+		wsDirs, err := os.ReadDir(workersRoot)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
-		for _, d := range dirs {
+		for _, d := range wsDirs {
 			if !d.IsDir() {
 				continue
 			}
-			if err := scanDir(filepath.Join(workersRoot, d.Name()), ""); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if err := scanWorkspaceDir(filepath.Join(workersRoot, d.Name()), ""); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return nil, err
 			}
 		}
