@@ -174,6 +174,29 @@ func TestWriteWorkerEnrichmentBindsPersistedBranchRoots(t *testing.T) {
 	}
 }
 
+func TestEnsureBranchClaimsAndBindsWriteBranch(t *testing.T) {
+	root := t.TempDir()
+	meta := enginepaths.MetaDirForBranchRoot(root)
+	testutil.FailErr(t, "create branch metadata directory", os.MkdirAll(meta, 0o700))
+	testutil.FailErr(t, "persist complete branch layout", workspace.WriteJobMeta(meta, workspace.JobMeta{SnapshotComplete: true, Roots: []workspace.JobMetaRoot{{ID: "root", Label: "root", Path: root, IsPrimary: true}}}))
+	branch := &boundBranch{}
+	service := New(nil, nil, func(path string) (tools.BranchWorkspace, error) {
+		if path != root {
+			t.Fatalf("branch lookup=%q", path)
+		}
+		return branch, nil
+	})
+	defer service.Close()
+	jobs := &enrichmentJobs{claimTask: &api.WorkerTask{ID: "write-job", WorkspaceRoot: root, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}}
+	service.SetTasks(jobs)
+	service.SetBranches(jobs)
+	out, err := service.EnsureBranch(t.Context(), tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "write-job"}})
+	testutil.FailErr(t, "ensure write worker branch", err)
+	if jobs.claims != 1 || out.Source.SourceWorkspaceKind != api.SourceWorkspaceKindWorker || out.Source.WorkerBranchRoot != root || out.Source.BranchWorkspace != branch || len(out.Source.Roots) != 1 || out.Source.Roots[0].ID != "root" {
+		t.Fatalf("ensured branch context=%+v claims=%d", out.Source, jobs.claims)
+	}
+}
+
 func TestWorkerBranchProviderRequiredBeforeMutation(t *testing.T) {
 	service := New(nil, nil, nil)
 	defer service.Close()
