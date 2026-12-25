@@ -6442,6 +6442,8 @@ type McpOAuthCompleteRequest struct {
 
 // McpOAuthStartResponse
 type McpOAuthStartResponse struct {
+	// Names this attempt in the provider's `sign_in`.
+	AttemptID string `json:"attempt_id"`
 	// Authorization endpoint URL (open in system browser).
 	AuthorizeURL string `json:"authorize_url"`
 	// Opaque CSRF value bound to this authorization. Echoed back on the redirect and required by the manual completion path.
@@ -6481,6 +6483,8 @@ type McpProvider struct {
 	EnvPresent bool `json:"env_present,omitempty"`
 	// True when MCP OAuth tokens are present.
 	SignedIn bool `json:"signed_in,omitempty"`
+	// The latest sign-in since the engine started.
+	SignIn *McpSignIn `json:"sign_in,omitempty"`
 	// Bundled recipe id this row was added from. Empty for Custom.
 	Recipe string        `json:"recipe,omitempty"`
 	Auth   McpRecipeAuth `json:"auth,omitempty"`
@@ -6550,6 +6554,17 @@ func (v McpRecipeCatalogResponse) MarshalJSON() ([]byte, error) {
 type McpRecipeEnvKey struct {
 	Key   string `json:"key"`
 	Label string `json:"label"`
+}
+
+// McpSignIn
+type McpSignIn struct {
+	// The attempt oauth/start returned.
+	AttemptID string           `json:"attempt_id"`
+	Outcome   McpSignInOutcome `json:"outcome"`
+	// Catalog code of a sign-in that ended without tokens.
+	Code string `json:"code,omitempty"`
+	// Rendered copy for `code`.
+	Notice *NoticeCopy `json:"notice,omitempty"`
 }
 
 // McpToolInfo
