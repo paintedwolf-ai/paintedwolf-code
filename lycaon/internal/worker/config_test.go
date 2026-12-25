@@ -55,6 +55,9 @@ func TestWorkerHonorsProviderEmptyCompletionRetryability(t *testing.T) {
 	if workerAttemptRetryable(&api.WorkerTask{Attempt: 1}, &providerretry.ProviderRequestRejectedError{Status: 400}) {
 		t.Fatal("worker retried request rejection")
 	}
+	if workerAttemptRetryable(&api.WorkerTask{Attempt: 1}, fmt.Errorf("%w: drive away", ErrWorkerBranchUnread)) {
+		t.Fatal("worker retried a folder that cannot be reached")
+	}
 }
 
 func TestSharedContextPreservesContractAndHasIndependentByteBudget(t *testing.T) {

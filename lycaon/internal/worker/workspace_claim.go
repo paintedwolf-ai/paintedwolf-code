@@ -107,22 +107,26 @@ func (b *BranchService) restoreClaimedTree(ctx context.Context, task *api.Worker
 	ws := b.workerWorkspace
 	b.mu.Unlock()
 	lease, _, err := ensureBranchTree(ctx, task, ws)
-	switch {
-	case err == nil:
+	if err == nil {
 		lease.Release()
 		return nil
-	case branchTreeRefused(err):
-		return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
-	case errors.Is(err, ErrWorkerBranchUnread):
-		return err
 	}
-	return fmt.Errorf("%w: %w", ErrWorkerBranchUnread, err)
+	if errors.Is(err, ErrWorkerBranchUnavailable) {
+		return branchClaimError(err)
+	}
+	return branchClaimError(fmt.Errorf("%w: %w", ErrWorkerBranchUnread, err))
 }
 
-// branchTreeRefused reports that a tree is known to be lost. Any other error leaves that open, so
-// the next attempt asks again.
-func branchTreeRefused(err error) bool {
-	return errors.Is(err, ErrWorkerBranchUnavailable) && !errors.Is(err, workspace.ErrBranchVolumeUnavailable)
+// branchClaimError keeps a branch that cannot be reached apart from one that cannot be had: the
+// first still holds the worker's files, and its next round goes on in it.
+func branchClaimError(err error) error {
+	switch {
+	case errors.Is(err, ErrWorkerBranchUnread):
+		return err
+	case errors.Is(err, workspace.ErrBranchVolumeUnavailable):
+		return fmt.Errorf("%w: %w", ErrWorkerBranchUnread, err)
+	}
+	return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
 }
 
 // ReviewsWorker reports a read job that reviews a sealed result: it runs in
@@ -163,12 +167,12 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 		root, ok, err := lanes.Prepare(ctx, task, roots)
 		if ok {
 			if err != nil {
-				return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+				return branchClaimError(err)
 			}
 			return b.bindWorkerBranch(ctx, task, &workspace.Binding{ID: task.ID, Root: root}, workspace.SandboxLayout{}, baselines, ws, false)
 		}
 		if err != nil {
-			return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+			return branchClaimError(err)
 		}
 	}
 	if reviewer {

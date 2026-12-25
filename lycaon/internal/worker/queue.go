@@ -243,6 +243,7 @@ func workerAttemptRetryable(task *api.WorkerTask, err error) bool {
 		errors.Is(err, failure.ErrProviderToolCallsInProse),
 		errors.Is(err, workspace.ErrWorkspaceStorageExhausted),
 		errors.Is(err, ErrWorkerBranchClaimFailed),
+		errors.Is(err, ErrWorkerBranchUnread),
 		errors.Is(err, workerworkspace.ErrTaskUnavailable),
 		errors.Is(err, promptloop.ErrOwnerUnsettled):
 		return false

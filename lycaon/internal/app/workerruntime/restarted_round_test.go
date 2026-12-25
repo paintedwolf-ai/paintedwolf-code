@@ -85,6 +85,15 @@ func (h *roundHost) restart() {
 
 func (h *roundHost) start(jobID string) *api.WorkerTask {
 	h.t.Helper()
+	claimed := h.instruct(jobID)
+	task := h.open(jobID)
+	task.ClaimToken = claimed.ClaimToken
+	return task
+}
+
+// instruct gives the worker a round and claims its job, before any turn runs.
+func (h *roundHost) instruct(jobID string) *api.WorkerTask {
+	h.t.Helper()
 	ctx := h.t.Context()
 	_, err := h.engine.Queue.Enqueue(ctx, api.WorkerTask{
 		ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
@@ -102,25 +111,30 @@ func (h *roundHost) start(jobID string) *api.WorkerTask {
 	if claimed == nil || claimed.ID != jobID {
 		h.t.Fatalf("claimed %+v, want %s", claimed, jobID)
 	}
-	task := h.open(jobID)
-	task.ClaimToken = claimed.ClaimToken
+	return claimed
+}
+
+// open gives a job its folder.
+func (h *roundHost) open(jobID string) *api.WorkerTask {
+	h.t.Helper()
+	folder, err := h.turn(jobID)
+	testutil.FailErr(h.t, "open the folder of "+jobID, err)
+	task, ok := h.engine.Queue.Get(jobID)
+	if !ok || task.WorkspaceRoot == "" || folder != task.WorkspaceRoot {
+		h.t.Fatalf("%s runs in %q, its record names %+v", jobID, folder, task)
+	}
 	return task
 }
 
-// open gives a job its folder as each of its turns does.
-func (h *roundHost) open(jobID string) *api.WorkerTask {
+// turn names the folder that a turn of the job runs in.
+func (h *roundHost) turn(jobID string) (string, error) {
 	h.t.Helper()
 	turns := workerworkspace.New(nil, nil, func(string) (tools.BranchWorkspace, error) { return nil, nil })
 	defer turns.Close()
 	turns.SetTasks(h.engine.Queue)
 	turns.SetBranches(h.engine.Queue.Branches)
 	turn, err := turns.Enrich(workercontext.WithJob(h.t.Context(), jobID), &api.Session{ID: "child", ParentSessionID: "coord"}, tools.ToolContext{})
-	testutil.FailErr(h.t, "open the folder of "+jobID, err)
-	task, ok := h.engine.Queue.Get(jobID)
-	if !ok || task.WorkspaceRoot == "" || turn.Source.WorkerBranchRoot != task.WorkspaceRoot {
-		h.t.Fatalf("%s runs in %q, its record names %+v", jobID, turn.Source.WorkerBranchRoot, task)
-	}
-	return task
+	return turn.Source.WorkerBranchRoot, err
 }
 
 func (h *roundHost) write(task *api.WorkerTask, path layeredfs.QualifiedPath, content string) {

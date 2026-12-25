@@ -4,9 +4,10 @@ notification: { tier: non_catastrophic, scope: session }
 title: Worker workspace unavailable
 message: >-
   {% if reason == "unread" -%}
-  Painted Wolf Code could not read this worker's isolated workspace, so the
-  round ended. The files in it were kept. No worker changes were applied to the
-  project.
+  Painted Wolf Code could not reach this worker's isolated workspace, so the
+  round ended. The workspace and its files were kept, and the worker's next
+  round goes on there once it can be reached. No worker changes were applied to
+  the project.
   {%- else -%}
   Painted Wolf Code could not prepare this worker's isolated workspace for the
   round. No worker changes were applied to the project.
@@ -14,7 +15,7 @@ message: >-
 suggested_action: >-
   {% if reason == "unread" -%}
   Reconnect the drive that holds the workspace, or check that Painted Wolf Code
-  can read its application data. The coordinator can then instruct the worker
+  can read its application data. Then ask the coordinator to instruct the worker
   again.
   {%- else -%}
   Check project and application-data approvals and available space so the

@@ -168,7 +168,7 @@ func removeBranchLocks(branchRoot string) {
 // BranchTreePresent reports whether the branch tree is on disk and, when it
 // carries an eviction record, that the record says the snapshot is complete.
 // A tree with no record was never evicted and reads as present. An error
-// leaves it unknown whether the tree is there.
+// leaves it unknown whether the tree is there, as while its volume is absent.
 func BranchTreePresent(branchRoot string) (bool, error) {
 	branchRoot, err := cleanBranchRoot(branchRoot)
 	if err != nil {
@@ -176,7 +176,7 @@ func BranchTreePresent(branchRoot string) (bool, error) {
 	}
 	info, err := os.Lstat(branchRoot)
 	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+		return false, branchVolumeAvailable(branchRoot)
 	}
 	if err != nil {
 		return false, err
