@@ -228,6 +228,40 @@ func TestJointReviewAuthorityAndStructuredRootProjection(t *testing.T) {
 	}
 }
 
+// A plain path that several tasks share is hidden by one folder out of reach,
+// and by nothing else.
+func TestAPathSharedByTasksIsHiddenByOneFolderOutOfReach(t *testing.T) {
+	for name, tc := range map[string]struct {
+		taskRoots []string
+		visible   bool
+	}{
+		"no folder recorded":        {nil, true},
+		"one in reach":              {[]string{"near"}, true},
+		"two in reach":              {[]string{"near", "also-near"}, true},
+		"one out of reach":          {[]string{"far"}, false},
+		"in reach, then out of it":  {[]string{"near", "far"}, false},
+		"out of reach, then inside": {[]string{"far", "near"}, false},
+	} {
+		readers := &recordrelations.Readers{}
+		Bind(readers, Deps{
+			SessionID: "sess-coord", ActiveRunID: "run-1", VisibleRoots: map[string]bool{"near": true, "also-near": true},
+			Reviews: &stubReviewSource{subjects: []ReviewSubjectRecord{{
+				AssignmentID: "assign-1", RunID: "run-1",
+				Facts:     []ReviewSubjectFact{{ID: "f", Kind: "obligation", Path: "shared.go", TaskRoots: tc.taskRoots}},
+				Candidate: ReviewSubjectCandidate{Items: []ReviewCandidateItem{{ID: "f", Path: "shared.go", TaskRoots: tc.taskRoots}}},
+			}}},
+		})
+		rows, gaps, err := readers.ReviewSubjects(t.Context(), recordrelations.Request{})
+		if err != nil || len(rows) != 1 || rows[0].Facts == nil || rows[0].Candidate == nil {
+			t.Fatalf("%s: rows = %+v, err = %v", name, rows, err)
+		}
+		inFacts, inCandidate := strings.Contains(*rows[0].Facts, "shared.go"), strings.Contains(*rows[0].Candidate, "shared.go")
+		if inFacts != tc.visible || inCandidate != tc.visible || (len(gaps) == 0) != tc.visible {
+			t.Errorf("%s: path in facts %t, in candidate %t, gaps %+v, want it shown %t", name, inFacts, inCandidate, gaps, tc.visible)
+		}
+	}
+}
+
 // TestPushedEqualityNeverWidensWorkerReach verifies that a worker querying
 // WHERE worker_id = 'other-worker' receives zero rows, and missing worker_id fails closed.
 func TestPushedEqualityNeverWidensWorkerReach(t *testing.T) {
