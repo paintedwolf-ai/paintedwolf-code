@@ -115,7 +115,7 @@ func TestReaderKeepsItsTransactionAtEveryStep(t *testing.T) {
 						if r.s.store.autocommit() == open {
 							t.Fatalf("step %d: transaction open after %q: %t, want %t", n, s.sql, !open, open)
 						}
-						if known := r.s.store.leases["peer"] != nil; holds(t, r.s.store, "peer") != known {
+						if known := r.s.store.leases["peer"] != nil; holds(t, &r.s.store, "peer") != known {
 							t.Fatalf("step %d: after %q the host holds the peer: %t, SQLite: %t", n, s.sql, known, !known)
 						}
 					}
