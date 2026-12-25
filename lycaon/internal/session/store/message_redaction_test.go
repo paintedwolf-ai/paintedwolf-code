@@ -23,8 +23,8 @@ func installTestRedactor(t *testing.T) {
 		}
 		msg.Content = strings.ReplaceAll(msg.Content, storedCredential, "[REDACTED]")
 		return msg, true
-	})
-	t.Cleanup(func() { SetMessageRedactor(nil) })
+	}, nil)
+	t.Cleanup(func() { SetMessageRedactor(nil, nil) })
 }
 
 func userMessage(id, content string) api.Message {
@@ -95,7 +95,7 @@ func TestMessageRedactorReleasePreservesReplacementOnDurableWrites(t *testing.T)
 		return SetMessageRedactor(func(_ context.Context, msg api.Message) (api.Message, bool) {
 			msg.Content = strings.ReplaceAll(msg.Content, "owner-marker", marker)
 			return msg, true
-		})
+		}, nil)
 	}
 	releaseOld := install("old-owner")
 	releaseCurrent := install("current-owner")

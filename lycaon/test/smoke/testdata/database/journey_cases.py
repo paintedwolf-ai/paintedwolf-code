@@ -63,7 +63,7 @@ class DenFeed:
             if not project or project["id"] != self.project_id:
                 continue
             promotion = project.get("promotion")
-            state = (project["is_draft"], promotion and promotion["phase"], bool(promotion and promotion["last_error"]),
+            state = (project["is_draft"], promotion and promotion["phase"], promotion and promotion.get("recovery_code"),
                      tuple((r["id"], r["label"]) for r in project["roots"]))
             if not states or states[-1] != state:
                 states.append(state)
@@ -172,9 +172,9 @@ def promoted_under_write(script, client, den, session, url, databases, root_id, 
         before, = client.request(databases)["entries"]
         script.command(client, session, write, None, before_call=promote, refusal="COMMAND_DATABASE_STATE_UNVERIFIED")
         require(queued["is_draft"] and queued["promotion"]["phase"] == "queued"
-                and not queued["promotion"]["last_error"], f"promotion was not deferred {queued.get('promotion')}")
+                and "recovery_code" not in queued["promotion"], f"promotion was not deferred {queued.get('promotion')}")
         committed = await_state(lambda: client.request(url),
-                                lambda p: p["promotion"] and p["promotion"]["phase"] == "committed" and p["promotion"]["last_error"],
+                                lambda p: p["promotion"] and p["promotion"]["phase"] == "committed" and "recovery_code" in p["promotion"],
                                 "promotion commit")
         require(not committed["is_draft"] and [(r["id"], r["label"]) for r in committed["roots"]] == [(root_id, "Promoted")],
                 "committed roots")
@@ -183,9 +183,10 @@ def promoted_under_write(script, client, den, session, url, databases, root_id, 
                 and refused["generation"] == before["generation"], f"refused write generation {before} {refused}")
         require(draft.is_dir() and (moved / "origin.go").is_file(), "commit left no installed folder")
         draft_root, promoted_root = ((root_id, "Draft"),), ((root_id, "Promoted"),)
-        require(den.projects() == [(True, "queued", False, draft_root), (True, "staged", False, draft_root),
-                                   (True, "installed", False, draft_root), (False, "committed", False, promoted_root),
-                                   (False, "committed", True, promoted_root)], f"Den promotion states {den.projects()}")
+        rendered = await_state(den.projects, lambda states: any(state[2] for state in states), "Den promotion states")
+        require(rendered == [(True, "queued", None, draft_root), (True, "staged", None, draft_root),
+                                   (True, "installed", None, draft_root), (False, "committed", None, promoted_root),
+                                   (False, "committed", "cleanup_failed", promoted_root)], f"Den promotion states {rendered}")
         crash(client)
     finally:
         drafts.chmod(mode)

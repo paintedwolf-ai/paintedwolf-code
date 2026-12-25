@@ -138,6 +138,9 @@ func runCommandTerminalCapture(
 		tools.RecordMediatedEgress(ctx, tctx, toolName, network)
 	}
 	refusals := bound.lease.SettledRefusals(ctx)
+	if reject := projectpaths.StartFolderReject(ctx, runErr, cwdDisplay); reject != nil {
+		return RunOutcome{}, reject
+	}
 	if runErr != nil {
 		if !errors.Is(runErr, exec.ErrNotFound) && !confine.IsCommandNotFound(runErr) {
 			return RunOutcome{}, runErr
