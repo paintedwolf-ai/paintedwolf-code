@@ -344,7 +344,8 @@ func EstablishesAuthority(scan api.CodeScan) bool {
 	return scan.Status == api.CodeScanStatusComplete && scan.CoverageStatus.IsEstablishesAbsence()
 }
 
-// FinalizeCompleteJSON atomically commits completion and its finding set.
+// FinalizeCompleteJSON atomically commits completion and its finding set, and
+// leaves in claimed what was committed.
 func (s *RunStore) FinalizeCompleteJSON(ctx context.Context, claimed *api.CodeScan, resultJSON []byte, findings []api.SecurityFinding, warnings []api.ScanWarning, coverage api.ScanCoverageStatus) (bool, error) {
 	if claimed == nil || claimed.ID == "" || claimed.ClaimToken == "" {
 		return false, fmt.Errorf("scan claim token required")
@@ -358,10 +359,11 @@ func (s *RunStore) FinalizeCompleteJSON(ctx context.Context, claimed *api.CodeSc
 		finalCoverage api.ScanCoverageStatus
 	)
 	won := false
+	completedAt := time.Now().UTC()
 	err := s.tx.inTx(ctx, func(qtx *db.Queries, tx *sql.Tx) error {
 		changed, err := qtx.MarkScanComplete(ctx, db.MarkScanCompleteParams{
 			ResultJson:  db.NullString(string(resultJSON)),
-			CompletedAt: db.NullString(timelayout.Format(time.Now().UTC())),
+			CompletedAt: db.NullString(timelayout.Format(completedAt)),
 			ID:          claimed.ID, ClaimToken: db.NullString(claimed.ClaimToken),
 		})
 		if err != nil {
@@ -380,9 +382,12 @@ func (s *RunStore) FinalizeCompleteJSON(ctx context.Context, claimed *api.CodeSc
 	if err != nil || !won {
 		return false, err
 	}
+	claimed.Status = api.CodeScanStatusComplete
+	claimed.CompletedAt = &completedAt
 	claimed.FindingSetID = setID
 	claimed.Findings = reduced
 	claimed.FindingsStored = len(reduced)
+	claimed.FindingsCount = findingsCountFromResult(resultJSON)
 	claimed.CoverageStatus = finalCoverage
 	return true, nil
 }
