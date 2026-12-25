@@ -136,7 +136,7 @@ func (s *RunStopService) cancelTask(ctx context.Context, task api.WorkerTask, re
 		return err
 	}
 	settleCtx := context.WithoutCancel(ctx)
-	current, ok, err := s.Tasks.ReadTask(settleCtx, jobID)
+	current, ok, err := readTaskForStop(settleCtx, s.Tasks, jobID)
 	if err != nil {
 		return err
 	}

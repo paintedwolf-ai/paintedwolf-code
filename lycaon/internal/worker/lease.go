@@ -99,7 +99,7 @@ func recoverCancellationJobs(ctx context.Context, queue WorkerQueue, tasks Worke
 			errs = append(errs, fmt.Errorf("recover worker %s cancellation: %w", id, err))
 			continue
 		}
-		if task, ok := tasks.Get(id); ok && task.Status == api.WorkerStatusCanceled {
+		if task, ok, readErr := readTaskForStop(ctx, tasks, id); readErr == nil && ok && task.Status == api.WorkerStatusCanceled {
 			recovered = append(recovered, *task)
 		}
 	}
@@ -139,7 +139,7 @@ func readJobStopState(ctx context.Context, queue WorkerQueue, tasks WorkerTasks,
 		if tasks == nil {
 			return jobStopState{}, nil
 		}
-		task, found, err := tasks.ReadTask(ctx, jobID)
+		task, found, err := readTaskForStop(ctx, tasks, jobID)
 		canceled := found && task.Status == api.WorkerStatusCanceled
 		return jobStopState{fenced: canceled, stopped: canceled}, err
 	}

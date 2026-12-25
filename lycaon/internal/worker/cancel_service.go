@@ -37,7 +37,10 @@ func (s *CancelService) CancelJob(ctx context.Context, jobID, reason string) (ap
 	if s == nil || s.Queue == nil || s.Tasks == nil {
 		return api.WorkerCancelResult{}, fmt.Errorf("worker cancel not configured")
 	}
-	task, ok := s.Tasks.Get(jobID)
+	task, ok, err := readTaskForStop(ctx, s.Tasks, jobID)
+	if err != nil {
+		return api.WorkerCancelResult{}, err
+	}
 	if !ok {
 		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelNotFound, map[string]any{"job_id": jobID})
 	}
@@ -56,7 +59,10 @@ func (s *CancelService) CancelForSession(ctx context.Context, sessionID, jobID, 
 	if s == nil || s.Queue == nil || s.Tasks == nil {
 		return api.WorkerCancelResult{}, fmt.Errorf("worker cancel not configured")
 	}
-	task, ok := s.Tasks.Get(jobID)
+	task, ok, err := readTaskForStop(ctx, s.Tasks, jobID)
+	if err != nil {
+		return api.WorkerCancelResult{}, err
+	}
 	if !ok {
 		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelNotFound, map[string]any{"job_id": jobID})
 	}
@@ -177,7 +183,7 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		if isWorkerReleaseTimeout(ctx, err) {
 			slog.WarnContext(ctx, "fenced worker did not exit within release timeout; poller will settle cancellation",
 				"component", "worker", "job_id", jobID, "session_id", sessionID)
-			if current, ok := s.Tasks.Get(jobID); ok {
+			if current, ok, readErr := readTaskForStop(ctx, s.Tasks, jobID); readErr == nil && ok {
 				task = current
 			}
 			return api.WorkerCancelResult{
@@ -189,7 +195,7 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		return api.WorkerCancelResult{}, err
 	}
 	settleCtx := context.WithoutCancel(ctx)
-	current, ok, err := s.Tasks.ReadTask(settleCtx, jobID)
+	current, ok, err := readTaskForStop(settleCtx, s.Tasks, jobID)
 	if err != nil {
 		return api.WorkerCancelResult{}, err
 	}
@@ -214,7 +220,11 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 						AgentType: task.AgentType,
 					}, nil
 				}
-				if nextTask, found := s.Tasks.Get(nextJobID); found {
+				nextTask, found, nextErr := readTaskForStop(settleCtx, s.Tasks, nextJobID)
+				if nextErr != nil {
+					return api.WorkerCancelResult{}, nextErr
+				}
+				if found {
 					return s.cancelImmediate(ctx, nextTask, sessionID, stop)
 				}
 			}
@@ -245,7 +255,10 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		}
 		s.Events.Terminal(settleCtx, sessionID, jobID)
 	}
-	got, ok := s.Tasks.Get(jobID)
+	got, ok, err := readTaskForStop(settleCtx, s.Tasks, jobID)
+	if err != nil {
+		return api.WorkerCancelResult{}, err
+	}
 	if !ok {
 		return api.WorkerCancelResult{}, fmt.Errorf("job not found after cancel: %s", jobID)
 	}

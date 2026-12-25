@@ -525,7 +525,7 @@ func (p *LocalWorkerPoller) settleCancellation(ctx context.Context, task *api.Wo
 	}); !won {
 		return
 	}
-	current, ok, err := p.Tasks.ReadTask(ctx, task.ID)
+	current, ok, err := readTaskForStop(ctx, p.Tasks, task.ID)
 	if err != nil {
 		workerPollerLog.Warn("worker cancellation runtime release deferred", "job_id", task.ID, "error", err)
 		return
@@ -550,7 +550,7 @@ func (p *LocalWorkerPoller) claimCancellationSettlement(ctx context.Context, tas
 	if err != nil || won {
 		return won, err
 	}
-	cur, ok, err := p.Tasks.ReadTask(ctx, task.ID)
+	cur, ok, err := readTaskForStop(ctx, p.Tasks, task.ID)
 	if err != nil || !ok {
 		return false, err
 	}

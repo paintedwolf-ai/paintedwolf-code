@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -28,6 +29,20 @@ func (e *DamagedError) Unwrap() error { return e.Err }
 
 // Is reports the job as a damaged stored value, whichever of its values it is.
 func (e *DamagedError) Is(target error) bool { return target == db.ErrDamaged }
+
+// ReadableTask unwraps a DamagedError into its readable task projection so
+// callers that display, stop, or settle a job can proceed without guessing the
+// unreadable fields. Non-damage read errors are returned unchanged.
+func ReadableTask(task *api.WorkerTask, err error) (*api.WorkerTask, bool, error) {
+	if err == nil {
+		return task, false, nil
+	}
+	var damaged *DamagedError
+	if errors.As(err, &damaged) && damaged.Task != nil {
+		return damaged.Task, true, nil
+	}
+	return nil, false, err
+}
 
 // FromRow maps a generated worker_jobs row onto the wire type.
 func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJobs) (*api.WorkerTask, error) {

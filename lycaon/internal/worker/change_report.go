@@ -67,7 +67,7 @@ func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeRepo
 	return api.WorkerChangeReport{
 		ChangedPaths:   append([]string(nil), proof.ChangedPaths...),
 		Changed:        changed,
-		WorkspaceDirty: proof.WorkspaceDirty || (inspectErr != nil && task.EffectiveScope().IsWrite()),
+		WorkspaceDirty: proof.WorkspaceDirty || (inspectErr != nil && (task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) != "")),
 		MutationTools:  append([]string(nil), proof.MutationTools...),
 		SurveyTools:    append([]string(nil), proof.SurveyTools...),
 		ReceiptCount:   proof.ReceiptCount,

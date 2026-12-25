@@ -17,10 +17,14 @@ import (
 )
 
 func (b *BranchService) resolveWriteCompletionTarget(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult, settled workspace.SettledCheckpoint) (*api.WorkerTask, api.WorkerMergeStatus, bool) {
-	task := claimed
-	if !task.EffectiveScope().IsWrite() {
-		return task, "", false
+	if !claimed.EffectiveScope().IsWrite() {
+		return claimed, "", false
 	}
+	return b.resolveWorkspaceCompletionTarget(ctx, claimed, result, settled)
+}
+
+func (b *BranchService) resolveWorkspaceCompletionTarget(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult, settled workspace.SettledCheckpoint) (*api.WorkerTask, api.WorkerMergeStatus, bool) {
+	task := claimed
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
 		if loaded, ok := b.store.getTask(ctx, claimed.ID); ok && loaded != nil {
 			loaded.ClaimToken = claimed.ClaimToken
@@ -78,10 +82,11 @@ type keptChanges struct {
 	stay bool
 }
 
-// keepChanges publishes the checkpoint of a write round that ends without delivering, so its changes
-// stay under its result. The round's view must still be held.
+// keepChanges publishes the checkpoint of a round with a branch workspace that
+// ends without delivering, so its changes stay under its result without
+// guessing an unreadable scope. The round's view must still be held.
 func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (keptChanges, error) {
-	if task == nil || !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" ||
+	if task == nil || strings.TrimSpace(task.WorkspaceRoot) == "" ||
 		strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
 		return keptChanges{}, nil
 	}
@@ -105,7 +110,7 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (
 		// Even asking what changed copies files into the view, and ending the round needs that room.
 		return keptChanges{stay: true}, nil
 	}
-	if _, status, _ := b.resolveWriteCompletionTarget(ctx, task, api.WorkerResult{}, settled); status != api.WorkerMergeStatusPending {
+	if _, status, _ := b.resolveWorkspaceCompletionTarget(ctx, task, api.WorkerResult{}, settled); status != api.WorkerMergeStatusPending {
 		return keptChanges{}, nil
 	}
 	checkpointID, err := b.publishRound(ctx, task, settled)

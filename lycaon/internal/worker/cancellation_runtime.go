@@ -75,7 +75,7 @@ func (b *BranchService) releaseStoppedRuntime(ctx context.Context, task *api.Wor
 // failedChanges reports the changes of a failed round that no checkpoint holds: those that stay in its
 // workspace, or those of a lost view. The round fails whatever becomes of them.
 func (b *BranchService) failedChanges(ctx context.Context, task *api.WorkerTask, kept keptChanges) *api.WorkerChangeReport {
-	if kept.checkpointID != "" || !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" {
+	if kept.checkpointID != "" || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return nil
 	}
 	result := &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{}}

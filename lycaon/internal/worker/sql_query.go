@@ -3,12 +3,13 @@ package worker
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -45,7 +46,10 @@ func (s *SQLStore) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, e
 	}
 	out := make([]api.WorkerTask, 0, len(ids))
 	for _, id := range ids {
-		task, ok := s.getTask(ctx, id)
+		task, ok, err := s.readTaskForStop(ctx, id)
+		if err != nil {
+			return nil, err
+		}
 		if !ok {
 			return nil, fmt.Errorf("pending worker outcome %s missing", id)
 		}
@@ -107,7 +111,7 @@ func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...
 		if (scope.projectID != "" && r.ProjectID != scope.projectID) || (scope.workflowRunID != "" && r.WorkflowRunID.String != scope.workflowRunID) {
 			continue
 		}
-		task, err := s.jobs.FromRow(ctx, s.db, r)
+		task, _, err := jobstate.ReadableTask(s.jobs.FromRow(ctx, s.db, r))
 		if err != nil {
 			return nil, err
 		}
@@ -134,6 +138,41 @@ func (s *SQLStore) readTask(ctx context.Context, id string) (*api.WorkerTask, bo
 		return nil, false, err
 	}
 	return task, true, nil
+}
+
+// readTaskForStop returns the readable part of a damaged job so stop and
+// outcome-delivery paths can settle it without guessing unreadable fields.
+func (s *SQLStore) readTaskForStop(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, ok, err := s.readTask(ctx, id)
+	if err == nil {
+		return task, ok, nil
+	}
+	readable, damaged, readErr := jobstate.ReadableTask(nil, err)
+	if readErr != nil {
+		return nil, false, readErr
+	}
+	if damaged {
+		return readable, true, nil
+	}
+	return nil, false, nil
+}
+
+// readTaskForStop reads a task for stopping or finishing, preserving the
+// distinction between an absent row and an unreadable store while unwrapping
+// DamagedError into its readable identity, state, claim, and workspace.
+func readTaskForStop(ctx context.Context, tasks WorkerTasks, jobID string) (*api.WorkerTask, bool, error) {
+	task, ok, err := tasks.ReadTask(ctx, jobID)
+	if err == nil {
+		return task, ok, nil
+	}
+	readable, damaged, readErr := jobstate.ReadableTask(nil, err)
+	if readErr != nil {
+		return nil, false, readErr
+	}
+	if damaged {
+		return readable, true, nil
+	}
+	return nil, false, nil
 }
 
 // GetLatestByChildSessionID returns the newest run for a child session.

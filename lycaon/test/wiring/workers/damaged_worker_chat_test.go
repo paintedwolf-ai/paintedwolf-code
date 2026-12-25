@@ -142,6 +142,113 @@ func TestUnreadableScopeOnLatestJobStartsNoRound(t *testing.T) {
 	}
 }
 
+// A job whose scope_json cannot be read must still be stoppable from the pane
+// and after a restart in both pending and held states, settling its round so
+// its chat can be deleted.
+func TestDamagedScopeJobCanBeStopped(t *testing.T) {
+	for _, status := range []api.WorkerStatus{api.WorkerStatusPending, api.WorkerStatusHeld} {
+		for name, stop := range map[string]func(*workerFlow, string){
+			"from the pane": func(f *workerFlow, jobID string) {
+				res, err := f.h.Workers.Cancel.CancelJob(f.ctx, jobID, "stop damaged job")
+				testutil.FailErr(f.t, "cancel damaged job from pane", err)
+				if res.Status != api.WorkerStatusCanceled {
+					f.t.Fatalf("cancel result status = %q, want %q", res.Status, api.WorkerStatusCanceled)
+				}
+			},
+			"after a restart": func(f *workerFlow, jobID string) {
+				_, err := f.h.Workers.Queue.RequestCancellation(f.ctx, jobID, workerrecords.NewStop(workerrecords.StopByPerson, "stop before restart"))
+				testutil.FailErr(f.t, "record stop before restart", err)
+				recovered, err := f.h.Workers.Queue.RecoverExpiredClaims(f.ctx)
+				testutil.FailErr(f.t, "recover damaged cancellation after restart", err)
+				found := false
+				for _, task := range recovered {
+					if task.ID == jobID && task.Status == api.WorkerStatusCanceled {
+						found = true
+						break
+					}
+				}
+				if !found {
+					f.t.Fatalf("recovered cancellations = %+v, want canceled job %s", recovered, jobID)
+				}
+			},
+		} {
+			t.Run(string(status)+" "+name, func(t *testing.T) {
+				f := newWorkerFlow(t, "damaged-scope-stop")
+				f.scripts.Push(orchestration.ProfileRepoResearcher, delivers("complete", "First pass."))
+				f.start("reader", orchestration.ProfileRepoResearcher, "Inspect the project.")
+				f.drain()
+				chat := f.worker("reader").Worker.ChildSessionID
+				f.run("instruct_worker", map[string]any{"worker": "reader", "instructions": "Second pass."})
+				rounds := f.worker("reader").Rounds
+				jobID := rounds[len(rounds)-1].JobID
+				f.bringRoundTo(jobID, chat, status)
+				f.damageChat(chat)
+
+				_, err := f.h.Store.DB().ExecContext(f.ctx, `UPDATE worker_jobs SET scope_json = '{"mode":"unknown"}' WHERE id = ?`, jobID)
+				testutil.FailErr(t, "corrupt scope_json", err)
+
+				chatService := f.h.Sessions.Manager.Chats
+				if err := chatService.Delete(f.ctx, chat); !errors.Is(err, chats.ErrSessionBusy) {
+					t.Fatalf("delete while damaged job open = %v, want %v", err, chats.ErrSessionBusy)
+				}
+
+				stop(f, jobID)
+
+				var gotStatus string
+				err = f.h.Store.DB().QueryRowContext(f.ctx, `SELECT status FROM worker_jobs WHERE id = ?`, jobID).Scan(&gotStatus)
+				testutil.FailErr(t, "read canceled job status", err)
+				if api.WorkerStatus(gotStatus) != api.WorkerStatusCanceled {
+					t.Fatalf("job status after stop = %q, want %q", gotStatus, api.WorkerStatusCanceled)
+				}
+				var settledAt string
+				err = f.h.Store.DB().QueryRowContext(f.ctx, `SELECT COALESCE(settled_at, '') FROM worker_rounds WHERE worker_job_id = ?`, jobID).Scan(&settledAt)
+				testutil.FailErr(t, "read settled_at", err)
+				if settledAt == "" {
+					t.Fatalf("worker round for %s still unsettled after stop", jobID)
+				}
+				testutil.FailErr(t, "delete damaged chat after stop", chatService.Delete(f.ctx, chat))
+			})
+		}
+	}
+}
+
+// A deletion refused because of a chat from another tree must not stop or
+// disturb the target chat's own waiting worker.
+func TestRefusedCrossTreeDeletionLeavesWaitingWorkerUntouched(t *testing.T) {
+	f := newWorkerFlow(t, "refused-delete-keeps-waiting-worker")
+	f.scripts.Push(orchestration.ProfileRepoResearcher, delivers("complete", "First pass."))
+	f.start("reader", orchestration.ProfileRepoResearcher, "Inspect the project.")
+	f.drain()
+	workerChat := f.worker("reader").Worker.ChildSessionID
+	f.run("instruct_worker", map[string]any{"worker": "reader", "instructions": "Wait on second pass."})
+	rounds := f.worker("reader").Rounds
+	waitingJobID := rounds[len(rounds)-1].JobID
+	f.bringRoundTo(waitingJobID, workerChat, api.WorkerStatusWaiting)
+
+	foreignRoot, err := f.h.Store.Sessions.Create(f.ctx, api.CreateSessionRequest{ProjectID: f.sess.ProjectID, Posture: api.SessionPostureBuild}, f.sess.ProjectID)
+	testutil.FailErr(t, "create foreign root chat", err)
+	foreignChild, err := f.h.Store.Sessions.CreateChild(f.ctx, foreignRoot, api.SpawnChildRequest{AgentType: "researcher"})
+	testutil.FailErr(t, "create foreign child chat", err)
+	_, err = f.h.Store.DB().ExecContext(f.ctx, "DROP TRIGGER sessions_lineage_immutable")
+	testutil.FailErr(t, "allow cross-tree root damage", err)
+	_, err = f.h.Store.DB().ExecContext(f.ctx, "UPDATE sessions SET root_session_id = ? WHERE id = ?", f.sess.ID, foreignChild.ID)
+	testutil.FailErr(t, "link foreign child root to target chat", err)
+
+	chatService := f.h.Sessions.Manager.Chats
+	delErr := chatService.Delete(f.ctx, f.sess.ID)
+	var crossTree *db.CrossTreeSessionDeleteError
+	if !errors.As(delErr, &crossTree) || !slices.Contains(crossTree.ForeignIDs, foreignChild.ID) {
+		t.Fatalf("delete target chat err = %v, want CrossTreeSessionDeleteError naming %s", delErr, foreignChild.ID)
+	}
+	job, ok := f.h.Workers.Tasks.Get(waitingJobID)
+	if !ok || job.Status != api.WorkerStatusWaiting {
+		t.Fatalf("waiting worker after refused delete = %+v (ok=%v), want status %q", job, ok, api.WorkerStatusWaiting)
+	}
+	if w := f.worker("reader").Worker; w.ClosedReason != "" {
+		t.Fatalf("waiting worker closed after refused delete: %+v", w)
+	}
+}
+
 // damageChat gives the chat a root that is not its parent's, so its mode cannot be read.
 func (f *workerFlow) damageChat(chat string) string {
 	f.t.Helper()

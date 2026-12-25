@@ -41,6 +41,7 @@ type SessionRepository interface {
 	ReadExecutionState(ctx context.Context, root string) (ExecutionState, error)
 	ReassignSessionsWorkspaceRoot(ctx context.Context, projectID, fromRootID, toRootID string) error
 	ResolveEffectiveMode(ctx context.Context, id string) (RootAuthority, error)
+	SessionDeleteSet(ctx context.Context, rootSessionID string) ([]string, error)
 	SessionTreeIDs(ctx context.Context, rootSessionID string) ([]string, error)
 	SessionTreeMembers(ctx context.Context, rootID string) ([]SessionTreeMember, error)
 	SetMode(ctx context.Context, id string, mode api.SessionMode) (*api.Session, error)

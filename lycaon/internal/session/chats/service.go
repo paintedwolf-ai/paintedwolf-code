@@ -32,6 +32,7 @@ type Sessions interface {
 	ListProjectSummaries(ctx context.Context, q store.SummaryQuery) (store.SummaryPage, error)
 	MovePinnedSession(ctx context.Context, id string, position int) error
 	PinSession(ctx context.Context, id string) error
+	SessionDeleteSet(ctx context.Context, rootSessionID string) ([]string, error)
 	SessionTreeIDs(ctx context.Context, rootSessionID string) ([]string, error)
 	SetMode(ctx context.Context, id string, mode api.SessionMode) (*api.Session, error)
 	UnpinSession(ctx context.Context, id string) error

@@ -200,7 +200,10 @@ func (q *SQLQueue) Cancel(ctx context.Context, jobID string, result *api.WorkerR
 
 // StopExecution retains the workspace until runtime has released it.
 func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
-	task, ok := q.reads.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
+	task, ok, err := readTaskForStop(ctx, q.reads, jobID)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return fmt.Errorf("job not found: %s", jobID)
 	}
@@ -330,7 +333,7 @@ func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.Wo
 // FinishCanceled settles a stopped round. What it changed is published while its view is held, so
 // the changes stay with its result; then the runtime is released and the result recorded.
 func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
-	task, ok, err := q.reads.ReadTask(ctx, jobID)
+	task, ok, err := readTaskForStop(ctx, q.reads, jobID)
 	if err != nil {
 		return err
 	}
