@@ -60,16 +60,6 @@ def outstanding(leases, events, grouped, transitions, now, future):
     return active, waiting
 
 
-def _active_pressure(pressure_samples, now):
-    sample = None
-    for at, value in pressure_samples:
-        if at <= now:
-            sample = value
-        else:
-            break
-    return sample
-
-
 def _blocker_bucket(blocker):
     if blocker is None:
         return None
@@ -99,13 +89,27 @@ def _target_admission_module(batch_module):
     return admission
 
 
+def _legacy_bind_blocked_reason(batch_module, resources_module, now_fn):
+    """Bind virtual-clock blocked_reason only when replaying an older checkout without admission.py."""
+    batch_module.blocked_reason = lambda candidate, records: resources_module.blocked_reason(
+        candidate, records, now_fn())
+
+
+def _legacy_replay_admit(job, records, limit, now, resources_module):
+    """Legacy admission check used only when replaying an older checkout without admission.py."""
+    candidate = resources_module.allocated(job, records, limit)
+    if resources_module.blocked_reason(candidate, records, now) is not None:
+        return None
+    return candidate
+
+
 def replay(trace):
     """Run the checkout's real admission functions with a virtual clock and the recorded worker limit."""
     import verification_batch as batch
     import verification_resources as resources
     from verification_lifecycle.queue_trace import read_trace_full
     admission = _target_admission_module(batch)
-    header, begin, end, events, pressure_samples = read_trace_full(trace)
+    header, begin, end, events, _ = read_trace_full(trace)
     limit = header["capacity"]
     batch_ceiling = header.get("batch_limit")
     leases, jobs = prepare(events)
@@ -113,13 +117,13 @@ def replay(trace):
     for job in jobs:
         grouped.setdefault(job["batch"], []).append(job)
     resources.capacity = lambda: limit
+    now = begin
     if admission is None:
-        batch.blocked_reason = lambda candidate, records: resources.blocked_reason(candidate, records, now)
+        _legacy_bind_blocked_reason(batch, resources, lambda: now)
     transitions = {}
     pauses = events.get("paused", [])
     pending = list(jobs)
     running = []
-    now = begin
     wait_breakdown = {}
     first_blockers = {}
 
@@ -138,9 +142,7 @@ def replay(trace):
 
     while pending and now < end:
         future = [at for at, _ in pauses if at > now]
-        future.extend(at for at, _ in pressure_samples if at > now)
         paused = next((state for at, state in reversed(pauses) if at <= now), False)
-        pressure = _active_pressure(pressure_samples, now)
         for job in running.copy():
             finish = transitions.get((job["ticket"], "end"), end)
             if finish <= now:
@@ -182,7 +184,7 @@ def replay(trace):
             eligible = []
         elif admission is not None:
             eligible = admission.plan_batch_prefix(all_entries, records, capacity_limit=limit,
-                                                   batch_ceiling=batch_ceiling, pressure=pressure, now=now)
+                                                   batch_ceiling=batch_ceiling, now=now)
         else:
             eligible = batch.batch_prefix(all_entries, records)
         for job in ready:
@@ -190,10 +192,18 @@ def replay(trace):
                 continue
             if job["capture"] and (not eligible or job["ticket"] != eligible[0]["compatibility"]):
                 continue
-            candidate = resources.allocated(job, records, limit)
-            if resources.blocked_reason(candidate, records, now) is not None:
-                continue
-            job.update(candidate)
+            if admission is not None:
+                decision = admission.decide_operation(job, records, capacity_limit=limit, paused=False, now=now)
+                if decision["admission_state"] != "admissible":
+                    continue
+                granted = decision["planned_grant"]
+                if granted != job["workers"]:
+                    job.update(workers=granted, estimate=None)
+            else:
+                candidate = _legacy_replay_admit(job, records, limit, now, resources)
+                if candidate is None:
+                    continue
+                job.update(candidate)
             launch(job, now)
             break
         else:
@@ -206,7 +216,7 @@ def replay(trace):
                     ticket = req["ticket"]
                     decision = admission.decide_request(req, all_entries, records, paused=paused,
                                                         capacity_limit=limit, batch_ceiling=batch_ceiling,
-                                                        pressure=pressure, now=now)
+                                                        now=now)
                     blocker = decision["first_blocker"]
                     if blocker is not None:
                         first_blockers.setdefault(ticket, blocker)
@@ -292,17 +302,17 @@ def waits(leases, jobs, transitions, begin, *, events=None, wait_breakdown=None,
 
 
 def replay_snapshot(entries, operations, *, capacity_limit, paused=False, batch_ceiling=None,
-                    pressure=None, now=None):
+                    now=None):
     """Evaluate one frozen queue snapshot through the unified admission decision path."""
     from verification_lifecycle.admission import decide_operation, decide_request, host_snapshot
     snap = host_snapshot(entries, operations, paused=paused, capacity_limit=capacity_limit,
-                         batch_ceiling=batch_ceiling, pressure=pressure, now=now)
+                         batch_ceiling=batch_ceiling, now=now)
     request_decisions = {}
     for entry in entries:
         if entry.get("kind") == "request":
             request_decisions[entry["ticket"]] = decide_request(
                 entry, entries, operations, paused=paused, capacity_limit=capacity_limit,
-                batch_ceiling=batch_ceiling, pressure=pressure, snapshot=snap, now=snap["sampled_at"])
+                batch_ceiling=batch_ceiling, snapshot=snap, now=snap["sampled_at"])
     operation_decisions = {
         op["ticket"]: decide_operation(op, operations, paused=paused, capacity_limit=capacity_limit,
                                        snapshot=snap, now=snap["sampled_at"])

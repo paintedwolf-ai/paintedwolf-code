@@ -120,7 +120,7 @@ def record(seconds):
     header = {
         "version": 1,
         "capacity": cap,
-        "batch_limit": batch_limit(cap),
+        "batch_limit": batch_limit(),
         "scheduler_revision": scheduler_revision(),
     }
     if mem["total_mib"] is not None:
