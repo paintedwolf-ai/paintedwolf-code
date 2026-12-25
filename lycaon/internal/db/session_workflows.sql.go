@@ -185,6 +185,41 @@ func (q *Queries) ListSessionsWaitingForBlueprint(ctx context.Context, arg ListS
 	return items, nil
 }
 
+const listUnfinishedBlueprintLaunches = `-- name: ListUnfinishedBlueprintLaunches :many
+SELECT scaffold.session_id
+FROM session_workflow_scaffold AS scaffold
+WHERE json_extract(NULLIF(scaffold.vars_json, ''), CAST(?1 AS TEXT)) = 1
+  AND NOT EXISTS (SELECT 1 FROM workflow_runs AS run WHERE run.session_id = scaffold.session_id)
+  AND NOT EXISTS (SELECT 1 FROM messages AS message WHERE message.session_id = scaffold.session_id)
+  AND NOT EXISTS (SELECT 1 FROM prompt_submissions AS prompt WHERE prompt.session_id = scaffold.session_id)
+ORDER BY scaffold.session_id
+`
+
+// A started workflow, a message or a prompt still to be written shows that the
+// chat is in use.
+func (q *Queries) ListUnfinishedBlueprintLaunches(ctx context.Context, markerPath string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listUnfinishedBlueprintLaunches, markerPath)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var session_id string
+		if err := rows.Scan(&session_id); err != nil {
+			return nil, err
+		}
+		items = append(items, session_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const saveRunManifest = `-- name: SaveRunManifest :exec
 INSERT INTO workflow_run_manifests (run_id, manifest_yaml) VALUES (?, ?)
 `

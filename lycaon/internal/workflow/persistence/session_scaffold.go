@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -63,6 +64,16 @@ func (s *SessionScaffoldSQLStore) ChangeVars(ctx context.Context, sessionID stri
 		return err
 	}
 	return tx.Commit()
+}
+
+// ChangeVarsTx is ChangeVars inside the caller's transaction.
+func (s *SessionScaffoldSQLStore) ChangeVarsTx(ctx context.Context, tx *sql.Tx, sessionID string, change func(vars map[string]any) map[string]any) error {
+	return changeScaffoldVars(ctx, s.queries.WithTx(tx), sessionID, change)
+}
+
+// UnfinishedBlueprintLaunches lists chats that a launch stored and never filled.
+func (s *SessionScaffoldSQLStore) UnfinishedBlueprintLaunches(ctx context.Context) ([]string, error) {
+	return s.queries.ListUnfinishedBlueprintLaunches(ctx, runstate.BlueprintLaunchingField)
 }
 
 // clearStartState removes the chat's proposal and waiting plan with the start or

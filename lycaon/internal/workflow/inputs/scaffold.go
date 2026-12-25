@@ -2,6 +2,7 @@ package inputs
 
 import (
 	"context"
+	"database/sql"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"strings"
 
@@ -38,6 +39,23 @@ func (m *Scaffold) SetPendingBlueprintLaunchPath(ctx context.Context, sessionID,
 	return m.Store.ChangeVars(ctx, sessionID, func(vars map[string]any) map[string]any {
 		return runstate.SetPendingBlueprintLaunchPath(vars, path)
 	})
+}
+
+// BeginBlueprintLaunch records, with the chat it creates, that a launch has yet
+// to fill it.
+func (m *Scaffold) BeginBlueprintLaunch(ctx context.Context, tx *sql.Tx, sessionID string) error {
+	if m == nil || m.Store == nil {
+		return nil
+	}
+	return m.Store.ChangeVarsTx(ctx, tx, sessionID, runstate.BlueprintLaunching)
+}
+
+// UnfinishedBlueprintLaunches lists the empty chats of launches that stopped.
+func (m *Scaffold) UnfinishedBlueprintLaunches(ctx context.Context) ([]string, error) {
+	if m == nil || m.Store == nil {
+		return nil, nil
+	}
+	return m.Store.UnfinishedBlueprintLaunches(ctx)
 }
 
 // PendingBlueprintLaunchPath reads the plan that waits for the next human start.
