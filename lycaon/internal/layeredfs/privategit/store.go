@@ -336,6 +336,9 @@ func releaseLeasesByHolder(s *RetainedObjectStore, kind LeaseKind, holder string
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := loadPersistedLeasesStrictLocked(s, nil); err != nil {
+		return err
+	}
 	var ids []string
 	for id, rec := range s.leases {
 		if rec != nil && rec.kind == kind && rec.holder == holder {
