@@ -139,7 +139,7 @@ export function DatabaseArchiveActions(props: Props) {
 
   return <>
     <DenButton compact variant="secondary" disabled={busy() && operation()?.value.state !== "reviewing"} onClick={() => {
-      if (open() && !operation()?.open) operation()?.remove();
+      if (open()) operation()?.remove();
       setOpen(!open());
     }}>
       Files and recovery
@@ -166,7 +166,9 @@ export function DatabaseArchiveActions(props: Props) {
         <DenButton variant="primary" disabled={busy()} onClick={() => { if (!busy()) void submit(item, props.client, props.sessionId); }}>
           {busy() ? item.value.running : item.open ? "Check transfer receipt" : `Approve ${item.value.work?.request.action}`}
         </DenButton>
-        <DenButton variant="ghost" disabled={busy()} onClick={() => item.remove()}>Dismiss review</DenButton>
+        <Show when={!item.open}>
+          <DenButton variant="ghost" disabled={busy()} onClick={() => item.remove()}>Dismiss review</DenButton>
+        </Show>
       </>}</Show>
       <p role="status">{status()}</p>
     </Show>

@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 
@@ -85,33 +86,96 @@ func (s *session) begin(ctx context.Context, line int, text string) {
 
 // connected is what the script has left on its connection so far.
 type connected struct {
-	// tempFilled means that temporary rows came from saved data or from the
-	// connection, so running their statement again gives other rows.
-	tempDefined, tempFilled bool
-	changes, rowID          int64
+	tempDefined bool
+	// tempFilled names temporary tables that hold rows taken from saved data
+	// or from the connection, so running their statement again gives other
+	// rows. Replaced, never mutated in place, so transactions and savepoints
+	// can snapshot it.
+	tempFilled     map[string]bool
+	changes, rowID int64
 }
 
-// note records what a statement about to run leaves on the connection.
-func (c *connected) note(p *admit.Plan, policy admit.Policy) {
-	temp := false
+// noteTemp records what a completed statement left in temporary tables inside
+// the active transaction. A dropped temporary table takes its entry with it.
+func (s *session) noteTemp(ctx context.Context, p *admit.Plan) error {
+	if p.Explain != 0 {
+		return nil
+	}
+	var tempWrites []string
 	for o := range p.Writes {
-		temp = temp || o.DB == "temp"
-	}
-	c.tempDefined = c.tempDefined || temp && p.DDL
-	if !temp || p.Explain != 0 {
-		return
-	}
-	for o := range p.Reads {
-		if o.DB == "temp" {
-			continue
-		}
-		switch policy.Object(o.DB, o.Name).Kind {
-		case schema.Graph, schema.Record, schema.Intent:
-		default:
-			c.tempFilled = true
+		if o.DB == "temp" && !s.store.policy.Reserved(o.Name) {
+			tempWrites = append(tempWrites, admit.Fold(o.Name))
 		}
 	}
-	c.tempFilled = c.tempFilled || slices.ContainsFunc(hardening.ConnectionFunctions(), p.Calls)
+	if len(tempWrites) == 0 {
+		return nil
+	}
+	if p.DDL {
+		s.connected.tempDefined = true
+	}
+	cur := s.store.tx.tempFilled
+	filled := slices.ContainsFunc(hardening.ConnectionFunctions(), p.Calls)
+	if !filled {
+		for o := range p.Reads {
+			if o.DB == "temp" {
+				if cur[admit.Fold(o.Name)] {
+					filled = true
+					break
+				}
+				continue
+			}
+			switch s.store.policy.Object(o.DB, o.Name).Kind {
+			case schema.Graph, schema.Record, schema.Intent:
+			default:
+				filled = true
+			}
+			if filled {
+				break
+			}
+		}
+	}
+	var next map[string]bool
+	clone := func() map[string]bool {
+		if next == nil {
+			next = maps.Clone(cur)
+			if next == nil {
+				next = map[string]bool{}
+			}
+		}
+		return next
+	}
+	if filled {
+		for _, name := range tempWrites {
+			if !cur[name] {
+				clone()[name] = true
+			}
+		}
+	}
+	if p.DDL && (len(cur) > 0 || len(next) > 0) {
+		objects, err := s.store.userObjects(ctx, "temp")
+		if err != nil {
+			return err
+		}
+		live := make(map[string]bool, len(objects))
+		for name, kind := range objects {
+			if kind != "index" {
+				live[admit.Fold(name)] = true
+			}
+		}
+		src := cur
+		if next != nil {
+			src = next
+		}
+		for name := range src {
+			if !live[name] {
+				delete(clone(), name)
+			}
+		}
+	}
+	if next != nil {
+		s.store.tx.tempFilled = next
+	}
+	return nil
 }
 
 // lost describes what a new connection would be without.
@@ -123,8 +187,7 @@ func (c *connected) lost(ctx context.Context, store *workspaceStore, parameters 
 		// itself does; an unread count keeps the state named.
 		err := store.c.QueryRowContext(ctx, "SELECT count(*) FROM temp.howl_objects WHERE kind<>'index'").Scan(&n)
 		state.TempTables = err != nil || n > 0
-		c.tempFilled = c.tempFilled && state.TempTables
-		state.TempRows = c.tempFilled
+		state.TempRows = len(c.tempFilled) > 0 && state.TempTables
 	}
 	// Filling temporary tables again changes even a result of 0.
 	for _, f := range []FunctionResult{{"changes", c.changes}, {"last_insert_rowid", c.rowID}} {

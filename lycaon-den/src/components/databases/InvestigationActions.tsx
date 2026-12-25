@@ -32,6 +32,13 @@ function refusedCopy(error: unknown): string {
   return databaseFailureCopy(error, "The tables changed after this review. Review worker tables again.");
 }
 
+function refusedCheck(error: unknown): string {
+  if (error instanceof LycaonApiError && error.details?.field === "owner") {
+    return "The worker's database is no longer available to check.";
+  }
+  return "The table was not copied.";
+}
+
 /** True once the copy is known to be saved. */
 async function send(operation: PendingCopy, client: CopyClient, sessionId: string, action: InvestigationTransfer["action"]): Promise<boolean> {
   const { work } = operation.value;
@@ -44,7 +51,7 @@ async function send(operation: PendingCopy, client: CopyClient, sessionId: strin
     return true;
   } catch (error) {
     operation.update(nothingSaved(error, checking)
-      ? { state: "ended", message: checking ? "The table was not copied." : refusedCopy(error) }
+      ? { state: "ended", message: checking ? refusedCheck(error) : refusedCopy(error) }
       : { state: "unconfirmed", message: databaseFailureCopy(error, "Copy unconfirmed. Check its receipt before starting another transfer.") });
     return false;
   }
@@ -138,7 +145,6 @@ export function InvestigationActions(props: Props) {
     <div>
       <Show when={open() && !selected()}>
         <DenButton variant="secondary" disabled={busy()} onClick={check}>{checkLabel("Check previous receipt")}</DenButton>
-        <DenButton variant="ghost" disabled={busy()} onClick={forget}>Dismiss</DenButton>
       </Show>
       <DenButton compact variant="secondary" disabled={busy() || open()} onClick={() => void review()}>
         Review worker tables
