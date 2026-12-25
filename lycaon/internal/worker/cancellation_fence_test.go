@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -29,8 +30,12 @@ func cancellationQueue(t *testing.T) *SQLQueue {
 }
 
 func enqueueCancellationWorker(t *testing.T, q WorkerQueue) string {
+	return enqueueCancellationWorkerIn(t, q, api.WorkerStatusPending)
+}
+
+func enqueueCancellationWorkerIn(t *testing.T, q WorkerQueue, status api.WorkerStatus) string {
 	t.Helper()
-	id, err := q.Enqueue(t.Context(), api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer", Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
+	id, err := q.Enqueue(t.Context(), api.WorkerTask{Status: status, ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer", Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "enqueue cancellation worker", err)
 	return id
 }
@@ -178,16 +183,17 @@ func TestCancellationIntentSurvivesInterruptedRuntimeCleanup(t *testing.T) {
 	for _, state := range []string{"pending", "running", "waiting", "held"} {
 		t.Run(state, func(t *testing.T) {
 			q := cancellationQueue(t)
-			id := enqueueCancellationWorker(t, q)
+			admitted := api.WorkerStatusPending
+			if state == "held" {
+				admitted = api.WorkerStatusHeld
+			}
+			id := enqueueCancellationWorkerIn(t, q, admitted)
 			if state == "running" || state == "waiting" {
 				task := claimCancellationWorker(t, q)
 				if state == "waiting" {
 					_, err := q.Park(t.Context(), task)
 					testutil.FailErr(t, "park worker", err)
 				}
-			}
-			if state == "held" {
-				testutil.FailErr(t, "hold worker", q.Hold(t.Context(), id))
 			}
 			_, err := q.RequestCancellation(t.Context(), id, askedByPerson())
 			testutil.FailErr(t, "persist stop intent", err)
@@ -550,6 +556,20 @@ func TestInvestigationAssignmentTransaction(t *testing.T) {
 	require(next, result, false)
 }
 
+// resumeRun lets the workers of the paused run go, as going on does.
+func resumeRun(t *testing.T, database db.Handle) error {
+	t.Helper()
+	_, err := database.ExecContext(t.Context(), `UPDATE workflow_runs SET status = 'running' WHERE id = 'run'`)
+	return err
+}
+
+func pauseHold(status api.WorkerStatus) string {
+	if status == api.WorkerStatusHeld {
+		return string(workerstate.HeldByPause)
+	}
+	return ""
+}
+
 func TestWorkflowCancellationPreservesClaimsUntilRuntimeSettlement(t *testing.T) {
 	for _, scope := range []string{"all", "running"} {
 		t.Run(scope, func(t *testing.T) {
@@ -559,7 +579,12 @@ func TestWorkflowCancellationPreservesClaimsUntilRuntimeSettlement(t *testing.T)
 			q.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
 			ids := make([]string, 4)
 			for i := range ids {
+				status := api.WorkerStatusPending
+				if i == 2 {
+					status = api.WorkerStatusHeld
+				}
 				id, err := q.Enqueue(t.Context(), api.WorkerTask{
+					Status: status, HoldReason: pauseHold(status),
 					ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkflowRunID: "run",
 					AgentType: "implementer", Prompt: "fixture", Brief: "fixture",
 				})
@@ -570,7 +595,6 @@ func TestWorkflowCancellationPreservesClaimsUntilRuntimeSettlement(t *testing.T)
 			waiting := claimCancellationWorker(t, q)
 			_, err := q.Park(t.Context(), waiting)
 			testutil.FailErr(t, "park workflow worker", err)
-			testutil.FailErr(t, "hold workflow worker", q.Hold(t.Context(), ids[2]))
 			queries := db.New(database)
 			if scope == "all" {
 				err = queries.RequestWorkflowWorkerCancellation(t.Context(), db.RequestWorkflowWorkerCancellationParams{
@@ -591,7 +615,7 @@ func TestWorkflowCancellationPreservesClaimsUntilRuntimeSettlement(t *testing.T)
 			if won {
 				t.Fatal("workflow stop allowed retry")
 			}
-			testutil.FailErr(t, "resume held workflow workers", queries.ReleaseWorkflowWorkers(t.Context(), db.NullString("run")))
+			testutil.FailErr(t, "resume held workflow workers", resumeRun(t, database))
 			if scope == "running" {
 				// A resumed worker is outside the earlier pause's cancellation set.
 				claimCancellationWorker(t, q)

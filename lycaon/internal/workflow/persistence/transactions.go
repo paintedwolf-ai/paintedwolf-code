@@ -38,6 +38,24 @@ func (s *Transactions) SetWorkerRunnableNotifier(notifier runstate.RunnableNotif
 	s.workers = notifier
 }
 
+// announce follows the commit of a run's state: its events go out, and the
+// queue looks for workers that the end of a pause released.
+func (s *Transactions) announce() {
+	if s.outbox != nil {
+		s.outbox.Notify()
+	}
+	if s.workers != nil {
+		s.workers.NotifyRunnable()
+	}
+}
+
+// endsPause reports a write that ends the pause of a run. The schema releases
+// the workers the pause held.
+func endsPause(before string, after api.WorkflowRunStatus) bool {
+	paused := api.WorkflowRunStatusPaused
+	return before == string(paused) && after != paused
+}
+
 func (s *Transactions) MutationEventsOutboxed() bool {
 	return s != nil && s.outbox != nil
 }
@@ -202,10 +220,7 @@ func (s *Transactions) insertTreeTeardownTx(ctx context.Context, tx *sql.Tx, run
 	if !planned && run != nil {
 		op = runstate.NewTeardownIntent(run.ID, run.Revision, runstate.WorkerCancelAll, true, reason)
 	}
-	if op == nil {
-		return nil
-	}
-	if op.CancelScope == runstate.WorkerCancelAll {
+	if op != nil && op.CancelScope == runstate.WorkerCancelAll {
 		if err := db.New(tx).RequestWorkflowWorkerCancellation(ctx, db.RequestWorkflowWorkerCancellationParams{
 			RequestedAt: db.NullString(timelayout.Format(time.Now().UTC())), WorkflowRunID: db.NullString(run.ID),
 		}); err != nil {
@@ -214,9 +229,14 @@ func (s *Transactions) insertTreeTeardownTx(ctx context.Context, tx *sql.Tx, run
 		if err := recordRunStops(ctx, db.New(tx), run); err != nil {
 			return err
 		}
+	}
+	if (op != nil && op.CancelScope == runstate.WorkerCancelAll) || (run != nil && run.Status == api.WorkflowRunStatusPaused) {
 		if err := s.jobs.EnqueueRunJobEventsTx(ctx, tx, s.outbox, run.ID); err != nil {
 			return err
 		}
+	}
+	if op == nil {
+		return nil
 	}
 	return insertTeardownTx(ctx, tx, op)
 }

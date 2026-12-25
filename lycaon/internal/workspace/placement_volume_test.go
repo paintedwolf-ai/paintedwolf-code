@@ -265,7 +265,7 @@ func TestRootsSpanningVolumesAreNotClonable(t *testing.T) {
 		{ID: "primary", Path: onVolume, Label: "one", IsPrimary: true},
 		{ID: "second", Path: other, Label: "two"},
 	}
-	binding, _, err := fixture.mgr.CreateWorkerWorkspaceFromSources(t.Context(), roots, roots, "primary", "job")
+	binding, _, err := fixture.mgr.CreateWorkerBranch(t.Context(), roots, "primary", "job")
 	testutil.FailErr(t, "create", err)
 	if binding.Preparation.Clonable || binding.Preparation.NotClonableReason != workerplacement.ReasonRootsSpanVolumes {
 		t.Fatalf("preparation = %+v", binding.Preparation)
@@ -448,8 +448,7 @@ func TestEjectedVolumeKeepsRecordsAndTheWorkerRecoversOnRemount(t *testing.T) {
 		t.Fatalf("evict err = %v", err)
 	}
 	TouchBranchUse(binding.Root)
-	if _, _, err := fixture.mgr.CreateWorkerWorkspaceFromSources(t.Context(),
-		[]projectroot.RootRef{{ID: "primary", Label: "primary", Path: project, IsPrimary: true}},
+	if _, _, err := fixture.mgr.CreateWorkerBranch(t.Context(),
 		[]projectroot.RootRef{{ID: "primary", Label: "primary", Path: project, IsPrimary: true}}, "primary", "job"); !errors.Is(err, ErrBranchVolumeUnavailable) {
 		t.Fatalf("reclaim err = %v", err)
 	}

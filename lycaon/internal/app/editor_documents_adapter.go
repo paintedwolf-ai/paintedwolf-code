@@ -144,24 +144,6 @@ func editorDocumentText(d *editordoc.Document) (tools.EditorDocumentText, error)
 	}, nil
 }
 
-func (a editorDocumentsAdapter) ApplyAgentEdits(ctx context.Context, projectID string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentApplied, error) {
-	inputs := make([]editordoc.AgentEdit, len(edits))
-	for i, edit := range edits {
-		inputs[i] = agentEditInput(projectID, edit)
-	}
-	results, err := a.service.ApplyAgentEdits(ctx, inputs)
-	if err != nil {
-		return nil, documentEditError(err)
-	}
-	applied := make([]tools.EditorDocumentApplied, len(results))
-	for i, result := range results {
-		if applied[i], err = appliedEdit(result); err != nil {
-			return nil, err
-		}
-	}
-	return applied, nil
-}
-
 func (a editorDocumentsAdapter) PreviewAgentEdits(ctx context.Context, projectID string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
 	inputs := make([]editordoc.AgentEdit, len(edits))
 	for i, edit := range edits {

@@ -224,7 +224,11 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 						AgentType: task.AgentType,
 					}, nil
 				}
-				if nextTask, found := s.Tasks.Get(nextJobID); found {
+				nextTask, found, err := s.Tasks.ReadTask(settleCtx, nextJobID)
+				if err != nil {
+					return api.WorkerCancelResult{}, err
+				}
+				if found {
 					return s.cancelImmediate(ctx, nextTask, sessionID, stop)
 				}
 			}

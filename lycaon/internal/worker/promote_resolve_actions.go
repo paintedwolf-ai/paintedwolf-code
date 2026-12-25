@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -26,6 +27,8 @@ type promoteMutation struct {
 	originalMode   os.FileMode
 	target         []byte
 	targetExists   bool
+	// notFile means that a side is a folder or a link, which only a checkpoint can land.
+	notFile bool
 }
 
 func preparePromoteResolutions(task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, paths []string, byPath map[string]api.WorkerPromoteResolution) ([]promoteMutation, error) {
@@ -63,6 +66,18 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, roots 
 	if err != nil {
 		return promoteMutation{}, false, err
 	}
+	var theirs workerSide
+	if action == api.WorkerPromoteResolutionActionKeepTheirs {
+		if theirs, err = readWorkerSide(task, roots, checkpointID, path, identity.Branch); err != nil {
+			return promoteMutation{}, false, err
+		}
+		if theirs.notFile || notFile(identity.Primary) {
+			return promoteMutation{path: path, rootID: identity.RootID, notFile: true}, true, nil
+		}
+	}
+	if info, err := os.Stat(identity.Primary); err == nil && info.IsDir() {
+		return promoteMutation{}, false, fmt.Errorf("the project has a folder at %q, which merged content cannot replace; choose keep_theirs, keep_ours, or drop", path)
+	}
 	original, originalExists, originalMode, err := readOptionalPromoteFile(identity.Primary)
 	if err != nil {
 		return promoteMutation{}, false, err
@@ -72,11 +87,7 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, roots 
 	}
 	switch action {
 	case api.WorkerPromoteResolutionActionKeepTheirs:
-		if raw, ok, cpErr := readSealedCheckpointFile(task, roots, checkpointID, path); ok || cpErr != nil {
-			plan.target, err = raw, cpErr
-		} else {
-			plan.target, err = readPromoteFile(identity.Branch)
-		}
+		plan.target, plan.targetExists = theirs.body, theirs.exists
 	case "", api.WorkerPromoteResolutionActionKeepBoth:
 		plan.target, err = resolvedPrimaryBytes(original, originalExists, path, res)
 	default:
@@ -88,14 +99,40 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, roots 
 	return plan, true, nil
 }
 
-// readSealedCheckpointFile reads a regular file's bytes from the task's immutable checkpoint
-// chain (newest first) without touching the worker's live workspace.
-func readSealedCheckpointFile(task *api.WorkerTask, roots []projectroot.RootRef, checkpointID, relPath string) ([]byte, bool, error) {
-	store, manifest, ok, err := session.OpenTaskCheckpointStore(task, checkpointID)
-	if err != nil || !ok {
-		return nil, ok, err
+func notFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && !info.Mode().IsRegular()
+}
+
+// workerSide is what a result has at a changed path. Nothing exists there when the worker deleted it.
+type workerSide struct {
+	body    []byte
+	exists  bool
+	notFile bool
+}
+
+// readWorkerSide reads the worker's side of a changed path from the result's checkpoint, or from its
+// workspace when the result has none.
+func readWorkerSide(task *api.WorkerTask, roots []projectroot.RootRef, checkpointID, relPath, branchPath string) (workerSide, error) {
+	store, manifest, sealed, err := session.OpenTaskCheckpointStore(task, checkpointID)
+	if err != nil {
+		return workerSide{}, err
 	}
-	want := strings.TrimSpace(relPath)
+	if sealed {
+		return readSealedSide(store, manifest, roots, strings.TrimSpace(relPath))
+	}
+	if notFile(branchPath) {
+		return workerSide{exists: true, notFile: true}, nil
+	}
+	if _, err := os.Lstat(branchPath); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return workerSide{}, nil
+	}
+	body, err := readPromoteFile(branchPath)
+	return workerSide{body: body, exists: true}, err
+}
+
+// readSealedSide finds a path in a checkpoint chain, newest first.
+func readSealedSide(store *checkpoint.Store, manifest checkpoint.Manifest, roots []projectroot.RootRef, want string) (workerSide, error) {
 	seen := map[string]bool{}
 	queue := []string{manifest.CheckpointID}
 	for len(queue) > 0 {
@@ -107,9 +144,9 @@ func readSealedCheckpointFile(task *api.WorkerTask, roots []projectroot.RootRef,
 		seen[id] = true
 		m := manifest
 		if id != manifest.CheckpointID {
-			loaded, lErr := store.LoadManifest(id)
-			if lErr != nil {
-				return nil, true, lErr
+			loaded, err := store.LoadManifest(id)
+			if err != nil {
+				return workerSide{}, err
 			}
 			m = loaded
 		}
@@ -118,17 +155,37 @@ func readSealedCheckpointFile(task *api.WorkerTask, roots []projectroot.RootRef,
 				continue
 			}
 			if entry.Deleted || entry.Kind == layeredfs.EntryAbsent {
-				return nil, true, os.ErrNotExist
+				return workerSide{}, nil
 			}
 			if entry.Kind != layeredfs.EntryRegular {
-				return nil, true, fmt.Errorf("checkpoint entry %q is not a regular file", want)
+				return workerSide{exists: true, notFile: true}, nil
 			}
-			raw, rErr := store.ReadBlob(entry.Final.SHA256)
-			return raw, true, rErr
+			body, err := store.ReadBlob(entry.Final.SHA256)
+			return workerSide{body: body, exists: true}, err
 		}
 		queue = append(queue, m.ParentCheckpoints...)
 	}
-	return nil, true, fmt.Errorf("checkpoint %s does not contain path %q: %w", manifest.CheckpointID, want, os.ErrNotExist)
+	return workerSide{}, fmt.Errorf("checkpoint %s does not contain path %q: %w", manifest.CheckpointID, want, os.ErrNotExist)
+}
+
+// checkpointChoices states resolutions as choices for the checkpoint's own changes.
+func checkpointChoices(paths []string, byPath map[string]api.WorkerPromoteResolution, plans []promoteMutation) map[string]checkpoint.ConflictResolution {
+	written := make(map[string]promoteMutation, len(plans))
+	for _, plan := range plans {
+		written[plan.path] = plan
+	}
+	choices := make(map[string]checkpoint.ConflictResolution, len(paths))
+	for _, path := range paths {
+		choice := checkpoint.ConflictResolution{Choice: checkpoint.ResolutionKeepTarget}
+		if plan, writes := written[path]; writes {
+			choice = checkpoint.ConflictResolution{Choice: checkpoint.ResolutionManualBytes, ManualBytes: plan.target}
+			if api.WorkerPromoteResolutionAction(strings.TrimSpace(string(byPath[path].Action))) == api.WorkerPromoteResolutionActionKeepTheirs {
+				choice = checkpoint.ConflictResolution{Choice: checkpoint.ResolutionApplyWorker}
+			}
+		}
+		choices[path] = choice
+	}
+	return choices
 }
 
 func resolvedPrimaryBytes(original []byte, originalExists bool, path string, res api.WorkerPromoteResolution) ([]byte, error) {

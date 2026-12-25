@@ -16,173 +16,134 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
-func TestOperationSuiteMountedAndMaterialized(t *testing.T) {
+func TestGitOperationsInAMountedViewLeaveTheProjectUnchanged(t *testing.T) {
 	t.Parallel()
 
-	for _, mode := range []string{"mounted", "materialized"} {
-		t.Run(mode, func(t *testing.T) {
-			t.Parallel()
-			fix := buildRichRepoFixture(t)
-			trunkBefore := snapshotDirectoryTreeDigests(t, fix.trunkDir)
+	fix := buildRichRepoFixture(t)
+	trunkBefore := snapshotDirectoryTreeDigests(t, fix.trunkDir)
 
-			mgr := newTestManager(t, fix.tmpDir)
-			var core *layeredfs.Core
-			viewID := "view-" + mode
-
-			if mode == "mounted" {
-				core = newMountedViewWithManager(t, mgr, viewID, fix.trunkDir)
-				// Mounted claim must not scan for .git or initialize repositories eagerly.
-				met, ok := mgr.RepoMetrics(viewID, ".")
-				if ok || met.State != StateUninitialized {
-					t.Fatalf("expected uninitialized repo before first access, got %+v (ok=%v)", met, ok)
-				}
-				if stats := core.Stats(); stats.LowerDirReads != 0 {
-					t.Fatalf("expected 0 lower dir reads on mounted claim, got %d", stats.LowerDirReads)
-				}
-			} else {
-				targetDir := filepath.Join(fix.tmpDir, "mat-target")
-				backing := filepath.Join(fix.tmpDir, "mat-core-backing")
-				testutil.FailErr(t, "mkdir mat-target", os.MkdirAll(targetDir, 0o755))
-				testutil.FailErr(t, "mkdir mat-core-backing", os.MkdirAll(backing, 0o700))
-				var err error
-				core, err = layeredfs.New(layeredfs.Config{
-					ViewID:         viewID,
-					BackingDir:     backing,
-					GitInterceptor: mgr,
-					Roots: []layeredfs.RootSpec{
-						{ID: "primary", Label: "primary", TrunkPath: targetDir, IsPrimary: true},
-					},
-				})
-				testutil.FailErr(t, "layeredfs.New materialized", err)
-				t.Cleanup(func() {
-					_ = mgr.ReleaseView(viewID)
-					_ = core.ReleaseView()
-				})
-				seedRes, err := mgr.InitializeMaterializedSeed(t.Context(), MaterializedSeedConfig{
-					ViewID:    viewID,
-					WorkerID:  "worker-" + viewID,
-					TrunkDir:  fix.trunkDir,
-					TargetDir: targetDir,
-					Core:      core,
-				})
-				testutil.FailErr(t, "InitializeMaterializedSeed", err)
-				if seedRes.EntriesSeeded == 0 || len(seedRes.Repositories) < 2 {
-					t.Fatalf("expected main repo and submodule seeded, got %+v", seedRes)
-				}
-			}
-
-			exec := NewGitExecutor(mgr, viewID)
-
-			// 1. status & diff: verify staged and unstaged source changes are preserved.
-			statusOut, err := exec.Run(t.Context(), ".", "status", "--porcelain")
-			testutil.FailErr(t, "git status --porcelain", err)
-			if !strings.Contains(statusOut, "M  staged.txt") || !strings.Contains(statusOut, " M unstaged.txt") {
-				t.Fatalf("expected staged and unstaged distinction preserved, got:\n%s", statusOut)
-			}
-			unstagedDiff, err := exec.Run(t.Context(), ".", "diff")
-			testutil.FailErr(t, "git diff", err)
-			if !strings.Contains(unstagedDiff, "+unstaged-user-edit") {
-				t.Fatalf("expected unstaged diff, got:\n%s", unstagedDiff)
-			}
-			stagedDiff, err := exec.Run(t.Context(), ".", "diff", "--cached")
-			testutil.FailErr(t, "git diff --cached", err)
-			if !strings.Contains(stagedDiff, "+staged-user-edit") {
-				t.Fatalf("expected staged diff, got:\n%s", stagedDiff)
-			}
-
-			// Verify initialization metrics and that alternates never point to trunk.
-			met, ok := mgr.RepoMetrics(viewID, ".")
-			if !ok || met.State != StateReady || met.ObjectsImported == 0 || met.BytesImported == 0 {
-				t.Fatalf("expected ready InitMetrics with imported objects, got %+v", met)
-			}
-			altBytes, err := core.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: ".git/objects/info/alternates"})
-			testutil.FailErr(t, "read .git/objects/info/alternates via Core", err)
-			altStr := strings.TrimSpace(string(altBytes))
-			if altStr != mgr.Store().ObjectsDir() || strings.Contains(altStr, fix.trunkDir) {
-				t.Fatalf("alternates must point only to retained store %q, got %q", mgr.Store().ObjectsDir(), altStr)
-			}
-
-			// Prove index refresh (`git status`) did not manufacture authored file changes in Core!
-			logicalChanges, err := core.EnumerateChanges(true)
-			testutil.FailErr(t, "EnumerateChanges(true) after status", err)
-			if len(logicalChanges) != 0 {
-				t.Fatalf("index refresh must not manufacture authored file changes, got %+v", logicalChanges)
-			}
-
-			// 2. log & commit (commits the pre-staged change without touching unstaged.txt).
-			logBefore, err := exec.Run(t.Context(), ".", "log", "--oneline", "-n", "3")
-			testutil.FailErr(t, "git log", err)
-			if !strings.Contains(logBefore, "add submodule sub") {
-				t.Fatalf("unexpected log output:\n%s", logBefore)
-			}
-			_, err = exec.Run(t.Context(), ".", "commit", "-m", "worker commits staged file")
-			testutil.FailErr(t, "git commit", err)
-
-			// 3. stash push & pop (stashes unstaged.txt and restores it).
-			_, err = exec.Run(t.Context(), ".", "stash", "push", "-m", "worker-stash")
-			testutil.FailErr(t, "git stash push", err)
-			_, err = exec.Run(t.Context(), ".", "stash", "pop")
-			testutil.FailErr(t, "git stash pop", err)
-
-			// 4. revert HEAD (reverts the worker commit and updates staged.txt in Core).
-			_, err = exec.Run(t.Context(), ".", "revert", "--no-edit", "HEAD")
-			testutil.FailErr(t, "git revert HEAD", err)
-			revertedBytes, err := core.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "staged.txt"})
-			testutil.FailErr(t, "read staged.txt after revert", err)
-			if string(revertedBytes) != "staged-base\n" {
-				t.Fatalf("expected reverted staged.txt content, got %q", string(revertedBytes))
-			}
-
-			// 5. switch & checkout across branches.
-			_, err = exec.Run(t.Context(), ".", "switch", "-c", "worker-feature")
-			testutil.FailErr(t, "git switch -c worker-feature", err)
-			_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "feature.txt"}, []byte("feature-work\n"), 0o644)
-			testutil.FailErr(t, "write feature.txt", err)
-			_, err = exec.Run(t.Context(), ".", "add", "feature.txt")
-			testutil.FailErr(t, "git add feature.txt", err)
-			_, err = exec.Run(t.Context(), ".", "commit", "-m", "add feature.txt")
-			testutil.FailErr(t, "git commit feature.txt", err)
-			_, err = exec.Run(t.Context(), ".", "checkout", "main")
-			testutil.FailErr(t, "git checkout main", err)
-			_, err = exec.Run(t.Context(), ".", "switch", "worker-feature")
-			testutil.FailErr(t, "git switch worker-feature", err)
-
-			// 6. worktree list & submodule status + submodule git operations.
-			wtList, err := exec.Run(t.Context(), ".", "worktree", "list")
-			testutil.FailErr(t, "git worktree list", err)
-			if strings.TrimSpace(wtList) == "" {
-				t.Fatal("expected non-empty worktree list")
-			}
-			subStatus, err := exec.Run(t.Context(), ".", "submodule", "status")
-			testutil.FailErr(t, "git submodule status", err)
-			if !strings.Contains(subStatus, "sub") {
-				t.Fatalf("expected sub in submodule status, got %q", subStatus)
-			}
-			subLog, err := exec.Run(t.Context(), "sub", "log", "--oneline", "-n", "1")
-			testutil.FailErr(t, "submodule git log", err)
-			if !strings.Contains(subLog, "sub initial commit") {
-				t.Fatalf("unexpected submodule log: %q", subLog)
-			}
-
-			// 7. Linked worktree initialization & operation.
-			wtCore := newMountedViewWithManager(t, mgr, viewID+"-linkedwt", fix.linkedWTDir, fix.trunkDir)
-			wtExec := NewGitExecutor(mgr, viewID+"-linkedwt")
-			wtStatus, err := wtExec.Run(t.Context(), ".", "status", "--short", "--branch")
-			testutil.FailErr(t, "linked worktree git status", err)
-			if !strings.Contains(wtStatus, "wt-branch") {
-				t.Fatalf("expected linked worktree on wt-branch, got %q", wtStatus)
-			}
-			wtDotGitAttr, err := wtCore.Stat(layeredfs.QualifiedPath{RootID: "primary", Rel: ".git"})
-			testutil.FailErr(t, "stat linked worktree .git", err)
-			if wtDotGitAttr.Kind != layeredfs.EntryDirectory {
-				t.Fatalf("linked worktree .git must be virtualized as private directory, got %+v", wtDotGitAttr)
-			}
-
-			// 8. Prove trunk HEAD, refs, index, config, objects, and working tree are 100% unchanged!
-			trunkAfter := snapshotDirectoryTreeDigests(t, fix.trunkDir)
-			assertDigestMapsEqual(t, "trunk unchanged after worker operations ("+mode+")", trunkBefore, trunkAfter)
-		})
+	mgr := newTestManager(t, fix.tmpDir)
+	viewID := "view-mounted"
+	core := newMountedViewWithManager(t, mgr, viewID, fix.trunkDir)
+	// Mounted claim must not scan for .git or initialize repositories eagerly.
+	met, ok := mgr.RepoMetrics(viewID, ".")
+	if ok || met.State != StateUninitialized {
+		t.Fatalf("expected uninitialized repo before first access, got %+v (ok=%v)", met, ok)
 	}
+	if stats := core.Stats(); stats.LowerDirReads != 0 {
+		t.Fatalf("expected 0 lower dir reads on mounted claim, got %d", stats.LowerDirReads)
+	}
+
+	exec := NewGitExecutor(mgr, viewID)
+
+	// 1. status & diff: verify staged and unstaged source changes are preserved.
+	statusOut, err := exec.Run(t.Context(), ".", "status", "--porcelain")
+	testutil.FailErr(t, "git status --porcelain", err)
+	if !strings.Contains(statusOut, "M  staged.txt") || !strings.Contains(statusOut, " M unstaged.txt") {
+		t.Fatalf("expected staged and unstaged distinction preserved, got:\n%s", statusOut)
+	}
+	unstagedDiff, err := exec.Run(t.Context(), ".", "diff")
+	testutil.FailErr(t, "git diff", err)
+	if !strings.Contains(unstagedDiff, "+unstaged-user-edit") {
+		t.Fatalf("expected unstaged diff, got:\n%s", unstagedDiff)
+	}
+	stagedDiff, err := exec.Run(t.Context(), ".", "diff", "--cached")
+	testutil.FailErr(t, "git diff --cached", err)
+	if !strings.Contains(stagedDiff, "+staged-user-edit") {
+		t.Fatalf("expected staged diff, got:\n%s", stagedDiff)
+	}
+
+	// Verify initialization metrics and that alternates never point to trunk.
+	met, ok = mgr.RepoMetrics(viewID, ".")
+	if !ok || met.State != StateReady || met.ObjectsImported == 0 || met.BytesImported == 0 {
+		t.Fatalf("expected ready InitMetrics with imported objects, got %+v", met)
+	}
+	altBytes, err := core.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: ".git/objects/info/alternates"})
+	testutil.FailErr(t, "read .git/objects/info/alternates via Core", err)
+	altStr := strings.TrimSpace(string(altBytes))
+	if altStr != mgr.Store().ObjectsDir() || strings.Contains(altStr, fix.trunkDir) {
+		t.Fatalf("alternates must point only to retained store %q, got %q", mgr.Store().ObjectsDir(), altStr)
+	}
+
+	// Prove index refresh (`git status`) did not manufacture authored file changes in Core!
+	logicalChanges, err := core.EnumerateChanges(true)
+	testutil.FailErr(t, "EnumerateChanges(true) after status", err)
+	if len(logicalChanges) != 0 {
+		t.Fatalf("index refresh must not manufacture authored file changes, got %+v", logicalChanges)
+	}
+
+	// 2. log & commit (commits the pre-staged change without touching unstaged.txt).
+	logBefore, err := exec.Run(t.Context(), ".", "log", "--oneline", "-n", "3")
+	testutil.FailErr(t, "git log", err)
+	if !strings.Contains(logBefore, "add submodule sub") {
+		t.Fatalf("unexpected log output:\n%s", logBefore)
+	}
+	_, err = exec.Run(t.Context(), ".", "commit", "-m", "worker commits staged file")
+	testutil.FailErr(t, "git commit", err)
+
+	// 3. stash push & pop (stashes unstaged.txt and restores it).
+	_, err = exec.Run(t.Context(), ".", "stash", "push", "-m", "worker-stash")
+	testutil.FailErr(t, "git stash push", err)
+	_, err = exec.Run(t.Context(), ".", "stash", "pop")
+	testutil.FailErr(t, "git stash pop", err)
+
+	// 4. revert HEAD (reverts the worker commit and updates staged.txt in Core).
+	_, err = exec.Run(t.Context(), ".", "revert", "--no-edit", "HEAD")
+	testutil.FailErr(t, "git revert HEAD", err)
+	revertedBytes, err := core.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "staged.txt"})
+	testutil.FailErr(t, "read staged.txt after revert", err)
+	if string(revertedBytes) != "staged-base\n" {
+		t.Fatalf("expected reverted staged.txt content, got %q", string(revertedBytes))
+	}
+
+	// 5. switch & checkout across branches.
+	_, err = exec.Run(t.Context(), ".", "switch", "-c", "worker-feature")
+	testutil.FailErr(t, "git switch -c worker-feature", err)
+	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "feature.txt"}, []byte("feature-work\n"), 0o644)
+	testutil.FailErr(t, "write feature.txt", err)
+	_, err = exec.Run(t.Context(), ".", "add", "feature.txt")
+	testutil.FailErr(t, "git add feature.txt", err)
+	_, err = exec.Run(t.Context(), ".", "commit", "-m", "add feature.txt")
+	testutil.FailErr(t, "git commit feature.txt", err)
+	_, err = exec.Run(t.Context(), ".", "checkout", "main")
+	testutil.FailErr(t, "git checkout main", err)
+	_, err = exec.Run(t.Context(), ".", "switch", "worker-feature")
+	testutil.FailErr(t, "git switch worker-feature", err)
+
+	// 6. worktree list & submodule status + submodule git operations.
+	wtList, err := exec.Run(t.Context(), ".", "worktree", "list")
+	testutil.FailErr(t, "git worktree list", err)
+	if strings.TrimSpace(wtList) == "" {
+		t.Fatal("expected non-empty worktree list")
+	}
+	subStatus, err := exec.Run(t.Context(), ".", "submodule", "status")
+	testutil.FailErr(t, "git submodule status", err)
+	if !strings.Contains(subStatus, "sub") {
+		t.Fatalf("expected sub in submodule status, got %q", subStatus)
+	}
+	subLog, err := exec.Run(t.Context(), "sub", "log", "--oneline", "-n", "1")
+	testutil.FailErr(t, "submodule git log", err)
+	if !strings.Contains(subLog, "sub initial commit") {
+		t.Fatalf("unexpected submodule log: %q", subLog)
+	}
+
+	// 7. Linked worktree initialization & operation.
+	wtCore := newMountedViewWithManager(t, mgr, viewID+"-linkedwt", fix.linkedWTDir, fix.trunkDir)
+	wtExec := NewGitExecutor(mgr, viewID+"-linkedwt")
+	wtStatus, err := wtExec.Run(t.Context(), ".", "status", "--short", "--branch")
+	testutil.FailErr(t, "linked worktree git status", err)
+	if !strings.Contains(wtStatus, "wt-branch") {
+		t.Fatalf("expected linked worktree on wt-branch, got %q", wtStatus)
+	}
+	wtDotGitAttr, err := wtCore.Stat(layeredfs.QualifiedPath{RootID: "primary", Rel: ".git"})
+	testutil.FailErr(t, "stat linked worktree .git", err)
+	if wtDotGitAttr.Kind != layeredfs.EntryDirectory {
+		t.Fatalf("linked worktree .git must be virtualized as private directory, got %+v", wtDotGitAttr)
+	}
+
+	// 8. Prove trunk HEAD, refs, index, config, objects, and working tree are 100% unchanged!
+	trunkAfter := snapshotDirectoryTreeDigests(t, fix.trunkDir)
+	assertDigestMapsEqual(t, "trunk unchanged after worker operations", trunkBefore, trunkAfter)
 }
 
 func TestSecurityConfinementGitlinksConfigAndNativeTools(t *testing.T) {
@@ -277,6 +238,7 @@ func TestSecurityConfinementGitlinksConfigAndNativeTools(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled on canceled seed, got %v", err)
 	}
+
 }
 
 func TestSnapshotMetadataDigestsConcurrentAbsentAndPresentFiles(t *testing.T) {

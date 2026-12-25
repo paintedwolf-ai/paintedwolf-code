@@ -236,7 +236,7 @@ func runPrepareLifecyclePhase(t *testing.T, fixture *layeredWorkerFixture, root 
 	trace("claim-start")
 	task := fixture.claim(t)
 	trace("claim-complete")
-	snap, _, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
+	snap, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
 	expected := adapter.PreparationMaterialized
 	if mounted {
 		expected = adapter.PreparationMounted

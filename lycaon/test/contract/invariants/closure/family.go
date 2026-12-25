@@ -21,7 +21,7 @@ import (
 )
 
 // Family is the closure rule table.
-var Family = invariants.Family{Name: "closure", Invariants: []invariants.Invariant{
+var Family = invariants.Family{Name: "closure", Invariants: slices.Concat(planWalkRules, []invariants.Invariant{
 	{Name: "capture-scripts-name-only-catalog-files", Claim: "Capture scripts use the debug catalog names so redirects reach the intended files.", Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files")}, Check: captureScriptsNameOnlyCatalogFiles},
 	{Name: "evidence-producers-match-fingerprint-arms", Claim: "Every evidence producer has a matching fingerprint branch so its records can be identified.", Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "buildEvidenceRecord")}, Check: evidenceProducersMatchFingerprintArms},
 	{Name: "summarize-caps-are-read", Claim: "Production code reads each active summary cap so configured limits take effect.", Anchors: []invariants.Anchor{invariants.Decl("internal/summarize", "Caps")}, Exempt: []invariants.Exemption{
@@ -31,7 +31,7 @@ var Family = invariants.Family{Name: "closure", Invariants: []invariants.Invaria
 	{Name: "scanner-assets-live-where-the-host-reads-them", Claim: "Runtime scanner assets stay outside guidance packs so the host can find them after installation.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/runtime/scanners")}, Check: scannerAssetsLiveWhereTheHostReadsThem},
 	{Name: "harness-scripts-read-typed-closeout-observations", Claim: "Harness scripts read closeout observations from the typed pending field, so they do not depend on the text of a prompt.", Anchors: []invariants.Anchor{invariants.Decl("internal/api", "harnessPendingDTO"), invariants.Dir("scripts")}, Check: harnessScriptsReadTypedCloseoutObservations},
 	{Name: "rules-name-paths-that-exist", Claim: "Every repository path that a rule names exists, so moving code cannot silently switch a rule off.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/" + rulesDir)}, Exempt: sampleProjectPaths, Check: rulesNamePathsThatExist},
-}}
+})}
 
 var scriptWord = regexp.MustCompile(`[A-Za-z0-9._/-]+`)
 

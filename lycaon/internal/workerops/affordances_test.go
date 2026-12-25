@@ -235,7 +235,7 @@ func TestSessionAffordancesLiveWorkerControls(t *testing.T) {
 	t.Run("prerequisite held worker offers cancel and history but not wait or instruct", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
-		f.job(t, "job-1", api.WorkerStatusHeld, "")
+		f.waitingJob(t, "job-1")
 		_, err := f.records.AdmitRound(ctx, f.coord, op("admit-1"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
 		testutil.FailErr(t, "admit", err)
 
@@ -464,7 +464,7 @@ func TestInstructRefusalPrecedenceClosedStaleAndAbsent(t *testing.T) {
 	f := newFixture(t)
 
 	// Hold round 1 so the worker is in Waiting (non-closed, does not admit OpInstruct).
-	f.job(t, "job-wait", api.WorkerStatusHeld, "")
+	f.waitingJob(t, "job-wait")
 	_, err := f.records.AdmitRound(ctx, f.coord, op("admit-wait"), f.workerID, workerrecords.RoundSpec{
 		JobID: "job-wait", ExecutionTarget: "local",
 	})

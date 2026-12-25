@@ -725,22 +725,33 @@ func runBoundedWorkerRejectionMatrix(
 		}
 	}
 
-	// 3. OVERLAY_PROMOTE_CONFLICT with paths_omitted at 0, 1, and many.
+	// 3. OVERLAY_PROMOTE_CONFLICT with paths_omitted at 0, 1, and many, with and without paths that are one file.
 	for _, cell := range overlayCells {
 		for _, omitted := range pathsOmittedDomain {
-			data := map[string]any{
-				"overlay_id":     "result-conflict",
-				"worker":         "parser-fix",
-				"conflict_count": int64(1) + omitted,
-				"paths":          []string{"internal/auth/login.go"},
-				"paths_omitted":  omitted,
+			for _, shared := range [][]string{nil, {"internal/auth/login.go", "legacy/auth/login.go"}} {
+				paths := []string{"internal/auth/login.go"}
+				if len(shared) > 0 {
+					paths = shared
+				}
+				data := map[string]any{
+					"overlay_id":             "result-conflict",
+					"worker":                 "parser-fix",
+					"conflict_count":         int64(len(paths)) + omitted,
+					"paths":                  paths,
+					"paths_omitted":          omitted,
+					"content_conflict_count": int64(len(paths)) + omitted,
+				}
+				if len(shared) > 0 {
+					data["shared_file_paths"], data["shared_file_paths_omitted"] = shared, omitted
+					data["content_conflict_count"] = int64(0)
+				}
+				obs := harness.ObserveRejectedTool(ctx, cell, "promote_overlay", map[string]any{"overlay_id": "result-conflict"}, &toolrejection.ToolReject{
+					Code: policycode.OverlayPromoteConflict,
+					Data: data,
+				})
+				lbl := fmt.Sprintf("oar/OVERLAY_PROMOTE_CONFLICT:paths_omitted=%d:shared=%d (%s)", omitted, len(shared), cell.Label)
+				checkRefusal(lbl, cell, obs, data)
 			}
-			obs := harness.ObserveRejectedTool(ctx, cell, "promote_overlay", map[string]any{"overlay_id": "result-conflict"}, &toolrejection.ToolReject{
-				Code: policycode.OverlayPromoteConflict,
-				Data: data,
-			})
-			lbl := fmt.Sprintf("oar/OVERLAY_PROMOTE_CONFLICT:paths_omitted=%d (%s)", omitted, cell.Label)
-			checkRefusal(lbl, cell, obs, data)
 		}
 	}
 

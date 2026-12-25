@@ -876,9 +876,8 @@ func markJobDelivered(t *testing.T, f *settlementFixture, jobID string) {
 
 func newOpsForFixture(f *settlementFixture) *workerops.Service {
 	return &workerops.Service{
-		Reader:  workerops.Reader{Records: f.records, Jobs: f.q.reads},
-		Release: f.q.ReleaseAdmitted,
-		Cancel:  f.q.Cancel,
+		Reader: workerops.Reader{Records: f.records, Jobs: f.q.reads},
+		Held:   f.q,
 	}
 }
 
@@ -1140,6 +1139,11 @@ func TestStopAndSettlementInEitherOrder(t *testing.T) {
 		if comp.NextJobID == "" {
 			t.Fatalf("expected continuation round 2")
 		}
+		cancelSvc.Tasks = unreadableJob{WorkerTasks: f.q.reads, id: comp.NextJobID}
+		if _, err := cancelSvc.cancelImmediate(t.Context(), runningSnapshot, "coord", askedByPerson()); !errors.Is(err, errJobUnreadable) {
+			t.Fatalf("cancel with an unreadable next round: err = %v, want the read failure", err)
+		}
+		cancelSvc.Tasks = f.q.reads
 		res, err := cancelSvc.cancelImmediate(t.Context(), runningSnapshot, "coord", askedByPerson())
 		testutil.FailErr(t, "cancelImmediate after race", err)
 		if res.JobID != comp.NextJobID || res.Status != api.WorkerStatusCanceled {

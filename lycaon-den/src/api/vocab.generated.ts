@@ -1388,8 +1388,6 @@ export const CREDENTIAL_INDEXING_STEP_REASON = {
   COLD_ADMIT: "cold_admit",
   DELTA_REFRESH: "delta_refresh",
   FULL_REFRESH: "full_refresh",
-  COVERAGE_REPAIR: "coverage_repair",
-  PUBLICATION_WAIT: "publication_wait",
 } as const satisfies Record<string, CredentialIndexingStepReason>;
 
 export const DETECTION_PACK_REJECT_CODE = {
@@ -3234,6 +3232,7 @@ export const WORKER_STATE_REASON = {
   PARKED: "parked",
   APPROVAL_WAIT: "approval_wait",
   PREREQUISITE: "prerequisite",
+  RUN_PAUSED: "run_paused",
   RESULT_UNACCOUNTED: "result_unaccounted",
   CHANGES_UNRESOLVED: "changes_unresolved",
   NO_REPORT: "no_report",

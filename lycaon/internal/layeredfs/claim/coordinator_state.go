@@ -24,50 +24,6 @@ func (c *Coordinator) recordFailedClaim(
 	return snap
 }
 
-// StateSnapshot returns the current typed WorkspaceStateSnapshot for viewID.
-func (c *Coordinator) StateSnapshot(viewID string) (WorkspaceStateSnapshot, error) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	if cv, ok := c.views[viewID]; ok {
-		return cv.State, nil
-	}
-	if fs, ok := c.failedSnapshots[viewID]; ok {
-		return fs, nil
-	}
-	return WorkspaceStateSnapshot{}, ErrViewNotFound
-}
-
-// SetCommandState updates the live/completed command execution state for viewID while
-// keeping workspace readiness and checkpoint persistence strictly distinct.
-func (c *Coordinator) SetCommandState(viewID string, cmdState CommandState) (WorkspaceStateSnapshot, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	cv, ok := c.views[viewID]
-	if !ok {
-		return WorkspaceStateSnapshot{}, ErrViewNotFound
-	}
-	cv.State.Command = cmdState
-	return cv.State, nil
-}
-
-// RecordCheckpointPending records an in-flight checkpoint capture on viewID without altering readiness.
-func (c *Coordinator) RecordCheckpointPending(viewID, checkpointID string) (WorkspaceStateSnapshot, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	cv, ok := c.views[viewID]
-	if !ok {
-		return WorkspaceStateSnapshot{}, ErrViewNotFound
-	}
-	cv.Metadata.Checkpoints.PendingCheckpointID = checkpointID
-	cv.Metadata.Checkpoints.FailedCheckpointReason = adapter.ReasonNone
-	cv.State.Checkpoint.State = CheckpointPending
-	cv.State.Checkpoint.PendingCheckpointID = checkpointID
-	cv.State.Checkpoint.FailedReasonCode = adapter.ReasonNone
-	cv.State.Checkpoint.Diagnostic = ""
-	cv.State.SupportedActions = deriveSupportedActions(cv.State)
-	return cv.State, nil
-}
-
 // RecordCheckpointPublished records a durably committed checkpoint on viewID and updates its state.
 func (c *Coordinator) RecordCheckpointPublished(viewID, checkpointID string) (WorkspaceStateSnapshot, error) {
 	c.mu.Lock()
@@ -83,12 +39,11 @@ func (c *Coordinator) RecordCheckpointPublished(viewID, checkpointID string) (Wo
 		State:              CheckpointPublished,
 		LatestCheckpointID: checkpointID,
 	}
-	cv.State.SupportedActions = deriveSupportedActions(cv.State)
 	return cv.State, nil
 }
 
 // RecordCheckpointFailure records a failed checkpoint persistence on viewID without marking
-// the workspace unready, and surfaces ActionRetryCheckpoint in SupportedActions.
+// the workspace unready.
 func (c *Coordinator) RecordCheckpointFailure(
 	viewID, checkpointID string,
 	reason adapter.ReasonCode,
@@ -110,73 +65,6 @@ func (c *Coordinator) RecordCheckpointFailure(
 		Severity:   SeverityWarning,
 		ReasonCode: reason,
 		Diagnostic: diagnostic,
-	}
-	cv.State.SupportedActions = deriveSupportedActions(cv.State)
-	return cv.State, nil
-}
-
-// RecordGitInitState updates the private Git initialization state for viewID.
-func (c *Coordinator) RecordGitInitState(
-	viewID string,
-	gitState GitInitState,
-	reason adapter.ReasonCode,
-	diagnostic string,
-) (WorkspaceStateSnapshot, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	cv, ok := c.views[viewID]
-	if !ok {
-		return WorkspaceStateSnapshot{}, ErrViewNotFound
-	}
-	cv.State.GitInit = gitState
-	cv.Metadata.Adapter.PendingGitInit = gitState == GitInitLazyPending
-	if gitState == GitInitFailed {
-		cv.State.Notice = WorkspaceNotice{
-			Severity:   SeverityWarning,
-			ReasonCode: reason,
-			Diagnostic: diagnostic,
-		}
-	}
-	cv.State.SupportedActions = deriveSupportedActions(cv.State)
-	return cv.State, nil
-}
-
-// RecordViewRecoveryRequired transitions viewID to StateRecoveryRequired and exposes ActionRecoverView.
-func (c *Coordinator) RecordViewRecoveryRequired(
-	viewID string,
-	reason adapter.ReasonCode,
-	diagnostic string,
-) (WorkspaceStateSnapshot, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	cv, ok := c.views[viewID]
-	if !ok {
-		return WorkspaceStateSnapshot{}, ErrViewNotFound
-	}
-	cv.State.Readiness = StateRecoveryRequired
-	cv.State.Notice = WorkspaceNotice{
-		Severity:   SeverityError,
-		ReasonCode: reason,
-		Diagnostic: diagnostic,
-	}
-	cv.State.SupportedActions = deriveSupportedActions(cv.State)
-	return cv.State, nil
-}
-
-// UpdateFocusPathHints updates task-path focus hints on viewID without altering SelectedRoots
-// or workspace filesystem content.
-func (c *Coordinator) UpdateFocusPathHints(viewID string, focusHints []string) (WorkspaceStateSnapshot, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	cv, ok := c.views[viewID]
-	if !ok {
-		return WorkspaceStateSnapshot{}, ErrViewNotFound
-	}
-	copied := append([]string(nil), focusHints...)
-	cv.Metadata.FocusPathHints = copied
-	cv.State.FocusPathHints = copied
-	if cv.Prepared != nil {
-		cv.Prepared.TaskPathHints = copied
 	}
 	return cv.State, nil
 }
@@ -216,7 +104,6 @@ func (c *Coordinator) ReleaseWorkerView(ctx context.Context, viewID string, rete
 	if active {
 		cv.State.Readiness = StateRecoveryRequired
 		cv.State.Notice = WorkspaceNotice{Severity: SeverityError, ReasonCode: adapter.ReasonCleanupFailed, Diagnostic: err.Error()}
-		cv.State.SupportedActions = deriveSupportedActions(cv.State)
 	}
 	return err
 }
@@ -227,7 +114,6 @@ func (c *Coordinator) ForgetSettledView(viewID string) {
 	defer c.mu.Unlock()
 	delete(c.views, viewID)
 	delete(c.failedSnapshots, viewID)
-	c.selector.Registry.Unregister(viewID)
 }
 
 // SettlementUnresolved reports whether viewID failed settlement and remains in custody.
@@ -241,7 +127,6 @@ func (c *Coordinator) SettlementUnresolved(viewID string) bool {
 func (c *Coordinator) recordRecoveryRequired(viewID string, snap WorkspaceStateSnapshot, cause error) WorkspaceStateSnapshot {
 	snap.Readiness = StateRecoveryRequired
 	snap.Notice = WorkspaceNotice{Severity: SeverityError, ReasonCode: adapter.ReasonCleanupFailed, Diagnostic: cause.Error()}
-	snap.SupportedActions = deriveSupportedActions(snap)
 	c.mu.Lock()
 	c.failedSnapshots[viewID] = snap
 	c.mu.Unlock()

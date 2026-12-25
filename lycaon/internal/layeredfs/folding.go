@@ -33,7 +33,32 @@ func (f NameFolding) key(name string) string {
 	return name
 }
 
-// RelKey folds every component of a root-relative path according to f.
+// ProbeNameFolding is what the filesystem holding dir says of how it compares names. No answer reads
+// as exact; KnownNameFolding tells the two apart.
+func ProbeNameFolding(dir string) NameFolding {
+	folding, _ := KnownNameFolding(dir)
+	return folding
+}
+
+// Respell gives another spelling that f takes for name, if there is one.
+func (f NameFolding) Respell(name string) (string, bool) {
+	other := name
+	if f.Unicode {
+		if other = norm.NFD.String(name); other == name {
+			other = norm.NFC.String(name)
+		}
+	}
+	if f.Case {
+		if upper := strings.ToUpper(other); upper != other {
+			other = upper
+		} else {
+			other = strings.ToLower(other)
+		}
+	}
+	return other, other != name && f.key(other) == f.key(name)
+}
+
+// RelKey folds every component of a clean path, root-relative or absolute, according to f.
 func (f NameFolding) RelKey(rel string) string {
 	return f.relKey(rel)
 }
@@ -43,11 +68,11 @@ func (f NameFolding) relKey(rel string) string {
 	if !f.Folds() || rel == "." {
 		return rel
 	}
-	dir, name := path.Split(rel)
-	if dir == "" {
-		return f.key(name)
+	names := strings.Split(rel, "/")
+	for i, name := range names {
+		names[i] = f.key(name)
 	}
-	return f.relKey(path.Clean(dir)) + "/" + f.key(name)
+	return strings.Join(names, "/")
 }
 
 // spellingIndex finds the stored spelling of a private path from any spelling that folds to it. Only
@@ -153,28 +178,31 @@ func (s *viewState) rebuildSpellings() {
 // storedSpelling is the spelling the view holds for qpath: the live private path first, then a
 // deletion, under any spelling the root folds to the same name. With neither, qpath stands as given.
 func (s *viewState) storedSpelling(qpath QualifiedPath) QualifiedPath {
+	stored, _ := s.heldSpelling(qpath)
+	return stored
+}
+
+// heldSpelling is storedSpelling, and whether the view holds the name at all.
+func (s *viewState) heldSpelling(qpath QualifiedPath) (stored QualifiedPath, held bool) {
 	if _, ok := s.pathIndex[qpath]; ok {
-		return qpath
+		return qpath, true
 	}
-	if _, ok := s.deletedPaths[qpath]; ok {
-		return qpath
-	}
+	_, deletedHere := s.deletedPaths[qpath]
 	key, ok := s.spellingKey(qpath)
 	if !ok {
-		return qpath
+		return qpath, deletedHere
 	}
-	var deleted QualifiedPath
+	deleted := qpath
 	for rel := range s.spellings[key] {
 		candidate := QualifiedPath{RootID: qpath.RootID, Rel: rel}
 		if _, live := s.pathIndex[candidate]; live {
-			return candidate
+			return candidate, true
 		}
-		deleted = candidate
+		if held = true; !deletedHere {
+			deleted = candidate
+		}
 	}
-	if deleted.Rel != "" {
-		return deleted
-	}
-	return qpath
+	return deleted, held || deletedHere
 }
 
 // canonicalSpelling is the spelling a mutation records for qpath on a folding root: each component
@@ -192,9 +220,9 @@ func (c *Core) canonicalSpelling(qpath QualifiedPath) QualifiedPath {
 	for _, name := range strings.Split(qpath.Rel, "/") {
 		next := QualifiedPath{RootID: qpath.RootID, Rel: joinRel(parent, name)}
 		c.mu.RLock()
-		stored := c.state.storedSpelling(next)
+		stored, held := c.state.heldSpelling(next)
 		c.mu.RUnlock()
-		if stored != next {
+		if held {
 			parent = stored.Rel
 			continue
 		}

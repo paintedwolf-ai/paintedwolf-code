@@ -72,7 +72,7 @@ func TestWorkerParentGenerationsMonotonicMutations(t *testing.T) {
 
 	// 4. Job status transitions: claim (running), park (waiting), resume (running), hold (held), terminal (complete).
 	for _, st := range []string{"running", "waiting", "running", "held", "complete"} {
-		_, err = store.ExecContext(ctx, `UPDATE worker_jobs SET status = ? WHERE id = 'j1'`, st)
+		_, err = store.ExecContext(ctx, `UPDATE worker_jobs SET status = ?1, hold_reason = iif(?1 = 'held', 'decision', '') WHERE id = 'j1'`, st)
 		testutil.FailErr(t, "update status "+st, err)
 		gen = assertGenBumped(t, "worker_jobs status->"+st, gen, readParentGen(t, ctx, store, "parent-1"))
 	}

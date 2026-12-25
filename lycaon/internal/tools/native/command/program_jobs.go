@@ -447,6 +447,17 @@ func (j *SessionJobs) Unwaited(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
+// startedHere reports whether the current program started the job.
+func (j *SessionJobs) startedHere(ctx context.Context, handle string) bool {
+	own, ok := ctx.Value(programJobsKey{}).(*programJobs)
+	if !ok {
+		return false
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return slices.Contains(own.handles, handle)
+}
+
 // UnjoinedFromCall returns handles actually started by & during this call and not joined by wait in the same call.
 func (j *SessionJobs) UnjoinedFromCall(ctx context.Context) []string {
 	if j == nil {
@@ -563,6 +574,10 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 	if outcome.result.Terminal == toolcontract.ProducerInterrupted && errors.Is(outcome.err, context.Canceled) {
 		// A stopped job's own cancellation is its status, not the waiter's failure.
 		return outcome.result, nil
+	}
+	// The table keeps the outcome for later waits, so each gets its own copy.
+	if reject := toolrejection.AsToolReject(outcome.err); reject != nil {
+		return outcome.result, restate(outcome.err, reject.Clone())
 	}
 	return outcome.result, outcome.err
 }

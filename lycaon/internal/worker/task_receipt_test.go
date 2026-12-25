@@ -81,6 +81,53 @@ func TestTaskToolReplaysReceiptAfterWorkflowMovedOn(t *testing.T) {
 	}
 }
 
+// endingQueue ends the run right after its job is enqueued.
+type endingQueue struct {
+	worker.WorkerQueue
+	end func()
+}
+
+func (q endingQueue) Enqueue(ctx context.Context, task api.WorkerTask) (string, error) {
+	id, err := q.WorkerQueue.Enqueue(ctx, task)
+	q.end()
+	return id, err
+}
+
+// A run can end between the job and the round of a task. The coordinator hears
+// what every other refusal of an ended run says, and nothing stays behind.
+func TestTaskForARunThatJustEndedLeavesNothing(t *testing.T) {
+	dir := t.TempDir()
+	sqlDB := taskStore(t, dir)
+	testdbseed.InsertWorkflowRun(t, sqlDB, "run", "parent-1", testdbseed.DefaultProjectID)
+	reg := taskTool(t, sqlDB, func(q worker.WorkerQueue) worker.WorkerQueue {
+		q.(*worker.SQLQueue).SetWorkflowDomains(&worker.WorkflowDomains{Runs: receiptWorkflowChecker{}, Tasks: receiptWorkflowChecker{}})
+		return endingQueue{WorkerQueue: q, end: func() {
+			_, err := sqlDB.ExecContext(t.Context(), `UPDATE workflow_runs SET status = 'canceled', completed_at = updated_at WHERE id = 'run'`)
+			testutil.FailErr(t, "end the run", err)
+		}}
+	}, worker.TaskToolDeps{
+		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, id string, task *api.WorkerTask) error {
+			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run", "execute", id
+			return nil
+		},
+	})
+	tctx := toolContext("parent-1", dir)
+	tctx.Identity.ToolCallID = "call"
+	_, err := reg.Run(t.Context(), "task", map[string]any{
+		"agent_type": "repo-researcher", "brief": taskBrief("inspect"), "workflow_work_id": "leg-1", "scope": map[string]any{"mode": "read"},
+	}, tctx)
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["reason"] != "workflow_run_not_runnable" || reject.Data["workflow_run_status"] != "canceled" {
+		t.Fatalf("task for an ended run = %v (%+v), want the refusal of an ended run", err, reject)
+	}
+	var open, workers int
+	testutil.FailErr(t, "count open jobs", sqlDB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM worker_jobs WHERE status != 'canceled'`).Scan(&open))
+	testutil.FailErr(t, "count workers", sqlDB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM workers`).Scan(&workers))
+	if open != 0 || workers != 0 {
+		t.Fatalf("%d open jobs and %d workers are left", open, workers)
+	}
+}
+
 type readyBlueprintApproval struct{ doc *api.Blueprint }
 
 func (r readyBlueprintApproval) Get(context.Context, string, string) (*api.Blueprint, error) {
@@ -177,8 +224,7 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 		Reader:           workerops.Reader{Records: records, Jobs: services.Tasks},
 		Agents:           prompts.AgentMutationCapable,
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
-		Release:          q.ReleaseAdmitted,
-		Cancel:           q.Cancel,
+		Held:             q,
 	}
 	now := timelayout.Format(time.Now().UTC())
 	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)

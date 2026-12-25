@@ -42,13 +42,10 @@ func TestWriteWorkerBranchOutsideProjectTree(t *testing.T) {
 		Identity: tools.InvocationIdentity{WorkerJobID: "job-1",
 			Agent: "implementer"},
 	}
-	out, err := write.Run(context.Background(), map[string]any{
-		"path":    "main.go",
-		"content": "// TODO: review here\npackage main\n",
-	}, tctx)
+	out, err := write.Apply(context.Background(), native.WriteInput{Path: "main.go", Content: "// TODO: review here\npackage main\n"}, tctx)
 	testutil.FailErr(t, "write under worker branch", err)
-	if out == "" {
-		t.Fatal("expected write receipt")
+	if out.Path != "main.go" || !out.Saved {
+		t.Fatalf("write = %+v", out)
 	}
 	data, err := os.ReadFile(filepath.Join(branchRoot, "main.go"))
 	testutil.FailErr(t, "read branch main", err)

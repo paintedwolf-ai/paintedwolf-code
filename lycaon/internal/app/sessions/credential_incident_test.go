@@ -30,7 +30,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/history"
@@ -45,7 +44,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// buildEightDirFixture creates the canonical 8-directory fixture matching evidence.md.
+// buildEightDirFixture creates three nested checkouts, each with a credential file.
 func buildEightDirFixture(t *testing.T, root string) {
 	t.Helper()
 	for _, name := range []string{"a", "b", "c"} {
@@ -55,6 +54,7 @@ func buildEightDirFixture(t *testing.T, root string) {
 		testutil.FailErr(t, "write synthetic candidate", os.WriteFile(filepath.Join(dir, "deep", ".env"), []byte("FIXTURE_KEY_"+strings.ToUpper(name)+"=synthetic-value-"+name+"-9901\n"), 0o600))
 	}
 	testutil.FailErr(t, "write status leaf", os.WriteFile(filepath.Join(root, "status.md"), []byte("ok\n"), 0o600))
+	repochangetest.Settle(t, root)
 }
 
 type incidentLogCapture struct {
@@ -240,7 +240,6 @@ func TestCredentialUnforcedControlAndSeparateCallIdentities(t *testing.T) {
 	files := credentialFilesFixture(t)
 	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
 	buildEightDirFixture(t, root)
-	files.startCredentialIndex()
 	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 
 	var stepMu sync.Mutex
@@ -329,7 +328,7 @@ func TestCredentialUnforcedControlAndSeparateCallIdentities(t *testing.T) {
 		t.Fatal("expected at least one credential step record")
 	}
 	first := recordedSteps[0]
-	if first.Counts.Directories != 8 || first.Counts.Candidates != 3 || first.SelectedScope != scopeWholeWalk || first.ProducerReason != reasonColdAdmit || !first.RootIncluded {
+	if first.Counts.Directories != 8 || first.Counts.Candidates != 3 || !first.Full || first.Reason != reasonColdAdmit {
 		t.Fatalf("unexpected cold step: %+v", first)
 	}
 
@@ -365,7 +364,7 @@ func TestCredentialUnforcedControlAndSeparateCallIdentities(t *testing.T) {
 	}
 }
 
-func TestCredentialTwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
+func TestCredentialWaitersShareOneBuildPerRoot(t *testing.T) {
 	repochangetest.Acquire(t)
 	logs := captureRedactedLogs(t)
 	files := credentialFilesFixture(t)
@@ -373,7 +372,7 @@ func TestCredentialTwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 	buildEightDirFixture(t, root1)
 	root2 := t.TempDir()
 	testutil.FailErr(t, "write root2 candidate", os.WriteFile(filepath.Join(root2, ".env"), []byte("ROOT2_KEY=synthetic-root2-7711\n"), 0o600))
-	files.startCredentialIndex()
+	repochangetest.Settle(t, root2)
 	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 
 	// Hold root1 first walk with a causal barrier so we can attach root2 and join waiters.
@@ -382,13 +381,11 @@ func TestCredentialTwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 	releaseOnce := sync.OnceFunc(func() { close(releaseScan) })
 	t.Cleanup(releaseOnce)
 	var holdOnce sync.Once
-	files.index.onScan = func(rootPath, _ string) {
-		if sameCredentialRootDir(rootPath, root1) {
-			holdOnce.Do(func() {
-				close(scanEntered)
-				<-releaseScan
-			})
-		}
+	files.index.onScan = func(string, string) {
+		holdOnce.Do(func() {
+			close(scanEntered)
+			<-releaseScan
+		})
 	}
 
 	var stepMu sync.Mutex
@@ -432,77 +429,18 @@ func TestCredentialTwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 	testutil.FailErr(t, "owner await", <-ownerDone)
 	testutil.FailErr(t, "waiter await", <-waiterDone)
 
-	// Exercise real producer wiring: coverage resync through watcher registry, debounced mutation resync,
-	// watcher overflow, pure opening, and real epoch gap.
-	repochange.NotifyCoverageResync(t.Context(), root1)
-	testutil.FailErr(t, "settle real NotifyCoverageResync", awaitCredentials(t.Context(), files))
-
-	// Control debouncer delivery explicitly with a long window + explicit flush on restore,
-	// so slow scheduling can never split the intended single or mixed burst.
-	restoreMut := repochange.UseDebounce(t.Context(), 10*time.Second)
-	mutDone := repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), root1, []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}}, repochange.SourceMutation, repochange.CauseMutationResync)
-	restoreMut()
-	testutil.AwaitClosed(t, "debounced mutation resync delivered", mutDone)
-	testutil.FailErr(t, "settle mutation resync", awaitCredentials(t.Context(), files))
-
-	restoreMix := repochange.UseDebounce(t.Context(), 10*time.Second)
-	repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), root1, []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}}, repochange.SourceWatcher, repochange.CauseWatcherEvent)
-	mixDone := repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), root1, []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}}, repochange.SourceMutation, repochange.CauseMutationResync)
-	restoreMix()
-	testutil.AwaitClosed(t, "debounced mixed burst delivered", mixDone)
-	testutil.FailErr(t, "settle mixed burst", awaitCredentials(t.Context(), files))
-
-	// Exercise an opening-caused resync, watcher overflow, and a real epoch gap.
-	injectDot := func(cause repochange.ProducerCause, gap bool) {
-		ev := repochange.Event{
-			ProjectDir: root1, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
-			ProducerCause: cause,
-			Changes:       []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
-		}
-		if gap {
-			publishAfterMissedChange(t, files, ev)
-		} else {
-			repochangetest.Publish(t, ev)
-		}
-		testutil.FailErr(t, "settle injected "+string(cause), awaitCredentials(t.Context(), files))
-	}
-	injectDot(repochange.CauseOpeningBind, false)
-	injectDot(repochange.CauseWatcherOverflow, false)
-	injectDot(repochange.CauseWatcherEvent, true)
-
 	stepMu.Lock()
 	recorded := append([]credentialStepRecord(nil), steps...)
 	stepMu.Unlock()
-
-	reasons := map[credentialProducerReason]bool{}
-	var r1Steps, r2Steps int
+	built := map[string]int{}
 	for _, rec := range recorded {
-		reasons[rec.ProducerReason] = true
-		switch rec.RootID {
-		case "r1":
-			r1Steps++
-			if rec.RootIncluded && rec.SelectedScope != scopeWholeWalk {
-				t.Fatalf("dot/root step reported selected_scope=%q, want whole_walk", rec.SelectedScope)
-			}
-		case "r2":
-			r2Steps++
+		if !rec.Full || rec.Reason != reasonColdAdmit {
+			t.Fatalf("unchanged roots were read again: %+v", rec)
 		}
+		built[rec.RootID]++
 	}
-	if r1Steps < 6 || r2Steps < 1 {
-		t.Fatalf("expected separate root1 (%d) and root2 (%d) steps", r1Steps, r2Steps)
-	}
-	for _, want := range []credentialProducerReason{
-		reasonColdAdmit,
-		reasonOpeningBind,
-		reasonCoverageResync,
-		reasonMutationResync,
-		reasonWatcherOverflow,
-		reasonEpochGap,
-		reasonMixed,
-	} {
-		if !reasons[want] {
-			t.Fatalf("missing expected producer_reason %q in recorded reasons: %v", want, reasons)
-		}
+	if built["r1"] != 1 || built["r2"] != 1 || len(built) != 2 {
+		t.Fatalf("builds per root = %v, want one each", built)
 	}
 
 	// Verify owner vs waiter split was logged for credential_wait.
@@ -538,7 +476,6 @@ func runIncidentDependencyHoldCase(t *testing.T, name, holdKind string, wantBloc
 	files := credentialFilesFixture(t)
 	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
 	buildEightDirFixture(t, root)
-	files.startCredentialIndex()
 	defer func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) }()
 
 	entered := make(chan struct{})
@@ -694,7 +631,6 @@ func assertIncidentCanceledCredentialWait(t *testing.T) {
 	files := credentialFilesFixture(t)
 	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
 	buildEightDirFixture(t, root)
-	files.startCredentialIndex()
 	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 
 	entered := make(chan struct{})
@@ -756,16 +692,4 @@ func TestCredentialCoordinatorDependencyHolds(t *testing.T) {
 		t.Fatalf("outcomes=%d, want 5", len(outcomes))
 	}
 	assertIncidentCanceledCredentialWait(t)
-}
-
-// An outstanding publication can still be awaited. Unsubscribe for one completed change.
-func publishAfterMissedChange(t *testing.T, files *credentialFiles, ev repochange.Event) {
-	t.Helper()
-	files.index.stop()
-	missed := repochangetest.Touch(t, ev.ProjectDir)
-	files.startCredentialIndex()
-	delivered := repochangetest.Publish(t, ev)
-	if delivered.EpochBootID != missed.EpochBootID || delivered.WorktreeEpoch <= missed.WorktreeEpoch {
-		t.Fatal("resumed subscriber did not receive a later generation")
-	}
 }

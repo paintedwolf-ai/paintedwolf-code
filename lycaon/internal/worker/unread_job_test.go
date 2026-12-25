@@ -425,8 +425,7 @@ func TestANextRoundDoesNotStartWithoutItsPaths(t *testing.T) {
 					Reader:           workerops.Reader{Records: f.records, Jobs: queue.reads, Decisions: f.decisions},
 					Agents:           f.ops.Agents,
 					ResumeReadyWaits: f.ops.ResumeReadyWaits,
-					Release:          queue.ReleaseAdmitted,
-					Cancel:           queue.Cancel,
+					Held:             queue,
 				},
 				Queue: queue, Tasks: queue.reads, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt,
 			}))

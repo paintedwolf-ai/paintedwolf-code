@@ -389,28 +389,6 @@ func (q *SQLQueue) ReleaseAdmitted(ctx context.Context, jobID string) error {
 	return nil
 }
 
-// Hold moves a pending job to held without terminating it.
-func (q *SQLQueue) Hold(ctx context.Context, jobID string) error {
-	task, ok, err := q.reads.ReadTask(ctx, jobID)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("job not found: %s", jobID)
-	}
-	if task.Status != api.WorkerStatusPending {
-		return nil
-	}
-	held, err := q.store.HoldJob(ctx, jobID)
-	if err != nil {
-		return err
-	}
-	if held {
-		q.changes.byID(ctx, jobID)
-	}
-	return nil
-}
-
 func commitCanceled(ctx context.Context, q *SQLQueue, task *api.WorkerTask, result *api.WorkerResult, kept keptChanges) error {
 	var won bool
 	var next settlementOutcome

@@ -440,7 +440,7 @@ func TestMountedWorkerReadRecordsZeroObservationsAndZeroNegativeLookups(t *testi
 		}
 	}
 
-	if obs := len(tracker.Observations()); obs != 0 {
+	if obs := len(tracker.BindVerificationReceipt("reads", "", nil).ObservedSources); obs != 0 {
 		t.Fatalf("human reads polluted worker observations: count=%d", obs)
 	}
 	// Prove zero negative lookups via the existing production CoherenceTracker
@@ -463,7 +463,7 @@ func TestMountedWorkerReadRecordsZeroObservationsAndZeroNegativeLookups(t *testi
 	if _, err := engine.ReadEvidence(t.Context(), layeredfs.QualifiedPath{RootID: rootID, Rel: "agent-missing.go"}); err == nil {
 		t.Fatal("agent ReadEvidence(agent-missing.go) unexpectedly succeeded")
 	}
-	if obs := len(tracker.Observations()); obs != 1 {
+	if obs := len(tracker.BindVerificationReceipt("reads", "", nil).ObservedSources); obs != 1 {
 		t.Fatalf("positive control: agent ReadEvidence observations = %d, want 1", obs)
 	}
 	negEvents := tracker.RecordWorkerMutation(layeredfs.QualifiedPath{RootID: rootID, Rel: "agent-missing.go"}, observation.TrunkWriteInPlace)

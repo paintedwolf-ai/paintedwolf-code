@@ -69,7 +69,7 @@ func TestDeleteToolRemovalIsUndoableWhateverItsSize(t *testing.T) {
 	tctx, service, p, dir := recoverableToolFixture(t)
 	body := unversionedBody()
 	testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(dir, "data.bin"), body, 0o640))
-	_, err := (&DeleteTool{Boundary: nativefixture.Boundary(t)}).Run(t.Context(), map[string]any{"paths": []any{"data.bin"}}, tctx)
+	_, err := (&DeleteTool{Boundary: nativefixture.Boundary(t)}).Delete(t.Context(), DeleteInput{Paths: []string{"data.bin"}}, tctx)
 	testutil.FailErr(t, "delete", err)
 	if _, err := os.Lstat(filepath.Join(dir, "data.bin")); !os.IsNotExist(err) {
 		t.Fatalf("deleted file remains: %v", err)
@@ -84,8 +84,8 @@ func TestMoveOntoAnExistingFileKeepsTheReplacedFile(t *testing.T) {
 	replaced := unversionedBody()
 	testutil.FailErr(t, "seed destination", os.WriteFile(filepath.Join(dir, "b.bin"), replaced, 0o640))
 	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(dir, "a.bin"), []byte("new"), 0o640))
-	_, err := (&MoveTool{Boundary: nativefixture.Boundary(t)}).Run(t.Context(),
-		map[string]any{"moves": []any{map[string]any{"from": "a.bin", "to": "b.bin"}}}, tctx)
+	_, err := (&MoveTool{Boundary: nativefixture.Boundary(t)}).Move(t.Context(),
+		MoveInput{Pairs: []FilePair{{From: "a.bin", To: "b.bin"}}}, tctx)
 	testutil.FailErr(t, "move", err)
 	assertFileBytes(t, filepath.Join(dir, "b.bin"), []byte("new"))
 	testutil.FailErr(t, "clear the moved file for the restore", os.Remove(filepath.Join(dir, "b.bin")))
@@ -115,8 +115,8 @@ func TestCopyOverAnUnversionedFileKeepsTheReplacedFile(t *testing.T) {
 	replaced := unversionedBody()
 	testutil.FailErr(t, "seed destination", os.WriteFile(filepath.Join(dir, "b.bin"), replaced, 0o640))
 	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(dir, "a.bin"), []byte("copy"), 0o640))
-	_, err := (&CopyTool{Boundary: nativefixture.Boundary(t)}).Run(t.Context(),
-		map[string]any{"copies": []any{map[string]any{"from": "a.bin", "to": "b.bin"}}}, tctx)
+	_, err := (&CopyTool{Boundary: nativefixture.Boundary(t)}).Copy(t.Context(),
+		CopyInput{Pairs: []FilePair{{From: "a.bin", To: "b.bin"}}}, tctx)
 	testutil.FailErr(t, "copy", err)
 	assertFileBytes(t, filepath.Join(dir, "b.bin"), []byte("copy"))
 	testutil.FailErr(t, "clear the copy for the restore", os.Remove(filepath.Join(dir, "b.bin")))
@@ -129,8 +129,8 @@ func TestCopyOverAVersionedFileStaysOneWrite(t *testing.T) {
 	tctx, service, p, dir := recoverableToolFixture(t)
 	testutil.FailErr(t, "seed destination", os.WriteFile(filepath.Join(dir, "b.txt"), []byte("old"), 0o640))
 	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("new"), 0o640))
-	_, err := (&CopyTool{Boundary: nativefixture.Boundary(t)}).Run(t.Context(),
-		map[string]any{"copies": []any{map[string]any{"from": "a.txt", "to": "b.txt"}}}, tctx)
+	_, err := (&CopyTool{Boundary: nativefixture.Boundary(t)}).Copy(t.Context(),
+		CopyInput{Pairs: []FilePair{{From: "a.txt", To: "b.txt"}}}, tctx)
 	testutil.FailErr(t, "copy", err)
 	history, err := service.History.State(t.Context(), p.ID)
 	testutil.FailErr(t, "read history", err)
