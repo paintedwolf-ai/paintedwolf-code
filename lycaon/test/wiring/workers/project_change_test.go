@@ -26,12 +26,12 @@ type changingProject struct {
 	calls atomic.Int32
 }
 
-func newChangingProject(t *testing.T, answer func(ctx context.Context, call int) api.ToolCall) *changingProject {
+func newChangingProject(t *testing.T, answer func(ctx context.Context, call int) modelcall.Completion) *changingProject {
 	t.Helper()
 	p := &changingProject{}
 	h := wiring.BuildForTest(t, wiring.WithoutCoordinatorLoop(), wiring.WithLLMClient(&continuityReplayClient{
 		workerFn: func(ctx context.Context, _ string, _ modelcall.CompletionRequest) modelcall.Completion {
-			return modelcall.Completion{ToolCalls: []api.ToolCall{answer(ctx, int(p.calls.Add(1)))}}
+			return answer(ctx, int(p.calls.Add(1)))
 		},
 	}))
 	p.workerFlow = workerFlowOn(t, h, "changing")
@@ -107,7 +107,13 @@ func (p *changingProject) requireOneAttempt(job string, status api.WorkerStatus,
 	}
 }
 
-func readsOnce(context.Context, int) api.ToolCall { return delivers("complete", "Read the notes.") }
+func calling(call api.ToolCall) modelcall.Completion {
+	return modelcall.Completion{ToolCalls: []api.ToolCall{call}}
+}
+
+func reportsAtOnce(context.Context, int) modelcall.Completion {
+	return calling(delivers("complete", "Read the notes."))
+}
 
 // A project that changes for a moment, as when a removal only asks its question,
 // costs no worker an attempt: the turn starts once the change ends.
@@ -115,7 +121,7 @@ func TestAProjectChangeCostsAWorkerNoAttempt(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 
 	t.Run("queued", func(t *testing.T) {
-		p := newChangingProject(t, readsOnce)
+		p := newChangingProject(t, reportsAtOnce)
 		job := p.startReader()
 		p.change()
 		p.h.Start(t)
@@ -126,13 +132,13 @@ func TestAProjectChangeCostsAWorkerNoAttempt(t *testing.T) {
 	})
 
 	t.Run("wait ended", func(t *testing.T) {
-		p := newChangingProject(t, func(_ context.Context, call int) api.ToolCall {
+		p := newChangingProject(t, func(_ context.Context, call int) modelcall.Completion {
 			if call > 1 {
-				return delivers("complete", "Read the notes.")
+				return calling(delivers("complete", "Read the notes."))
 			}
 			wait := reads("notes.txt")
 			wait.Args = map[string]any{"command": "while [ ! -f go ]; do sleep 0.05; done; cat notes.txt", "until_complete": true}
-			return wait
+			return calling(wait)
 		})
 		job := p.startReader()
 		p.h.Start(t)
@@ -146,16 +152,21 @@ func TestAProjectChangeCostsAWorkerNoAttempt(t *testing.T) {
 
 	t.Run("closing report", func(t *testing.T) {
 		working, proceed := make(chan struct{}), make(chan struct{})
-		p := newChangingProject(t, func(ctx context.Context, call int) api.ToolCall {
+		var reopened atomic.Bool
+		p := newChangingProject(t, func(ctx context.Context, call int) modelcall.Completion {
+			if reopened.Load() {
+				return calling(delivers("partial", "Read half of the notes."))
+			}
+			// Its working turn ends without a report, so the host asks in a turn of its own.
 			if call > 1 {
-				return delivers("partial", "Read half of the notes.")
+				return modelcall.Completion{Content: "I read half of the notes."}
 			}
 			close(working)
 			select {
 			case <-proceed:
 			case <-ctx.Done():
 			}
-			return reads("notes.txt")
+			return calling(reads("notes.txt"))
 		})
 		job := p.startReader()
 		p.h.Start(t)
@@ -164,6 +175,7 @@ func TestAProjectChangeCostsAWorkerNoAttempt(t *testing.T) {
 		p.change()
 		close(proceed)
 		p.awaitTurnAtGate(job)
+		reopened.Store(true)
 		p.gate.EndMutation(p.sess.ProjectID)
 		p.requireOneAttempt(job, api.WorkerStatusCanceled, "canceled")
 		if result := p.task(job).Result; result == nil || result.CompletionReport == nil {
@@ -210,7 +222,7 @@ func TestARemovalMeetsAWorkerThatWaitsForIt(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	for name, force := range map[string]bool{"plain": false, "forced": true} {
 		t.Run(name, func(t *testing.T) {
-			p := newChangingProject(t, readsOnce)
+			p := newChangingProject(t, reportsAtOnce)
 			roots := p.h.Server.Admin.Project.Roots
 			registered, err := roots.Registry.Get(p.ctx, p.sess.ProjectID)
 			testutil.FailErr(t, "read the project", err)
