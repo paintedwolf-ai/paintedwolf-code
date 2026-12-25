@@ -202,6 +202,7 @@ func (c *catalog) classifyStages(stages []exec.Stage, variables []string, depth 
 		for _, candidate := range c.byExecutable[executable] {
 			if found, ok := classifyRule(candidate, stage.Args); ok {
 				found.readSources(variables, stage.Args)
+				found.wrapped = depth > 0
 				matches = append(matches, found)
 				matched = true
 				break
@@ -325,6 +326,8 @@ type classified struct {
 	// registryVariable names a default registry; settingsSource, a variable or
 	// flag, names another settings file or the registry of a scope.
 	registryVariable, settingsSource string
+	// wrapped reports that another program in the command starts the manager.
+	wrapped bool
 }
 
 func classifyRule(candidate compiledRule, args []string) (classified, bool) {

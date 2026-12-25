@@ -155,6 +155,7 @@ func registryRefusalFacts(refusal *packageexec.RegistryRefusal, command string) 
 		"registry_not_named":      refusal.Reason == packageexec.RegistryNotNamed,
 		"registry_conflict":       refusal.Reason == packageexec.RegistryConflict,
 		"registry_unsupported":    refusal.Reason == packageexec.RegistryUnsupported,
+		"registry_wrapped":        refusal.Reason == packageexec.RegistryWrapped,
 		"registry_source_unread":  refusal.Reason == packageexec.RegistryUnread,
 		"registry_file_variable":  problem(registrysettings.ProblemVariable),
 		"registry_file_address":   problem(registrysettings.ProblemAddress),

@@ -220,6 +220,33 @@ func TestOnlyPublicPackagesAreLookedUp(t *testing.T) {
 	}
 }
 
+// A shell or env can drop the variable that names a scope's registry, and the
+// manager then asks the public one for a scoped name it meets on the way.
+func TestEveryWrapperRefusesAPrivateScope(t *testing.T) {
+	service, asked := registryService(t)
+	writeSettings(t, filepath.Join(service.home, ".npmrc"), "@acme:registry="+privateRegistry+"\n")
+	project := t.TempDir()
+	for _, w := range service.catalog.wrappers {
+		if w.Mode == "module_command" {
+			continue // starts Python modules, none of which reads scopes
+		}
+		t.Run(w.Executable, func(t *testing.T) {
+			command := w.Executable + " npx demo"
+			if w.Mode == "shell_command" {
+				command = w.Executable + " " + w.CommandFlags[0] + " 'npx demo'"
+			}
+			got, err := service.Preflight(t.Context(), map[string]any{"command": command}, project, project)
+			testutil.FailErr(t, "preflight", err)
+			if got == nil || got.RegistryRefusal == nil || got.RegistryRefusal.Reason != RegistryWrapped {
+				t.Fatalf("%s: %+v, want a refusal", command, got)
+			}
+		})
+	}
+	if len(*asked) > 0 {
+		t.Errorf("names were looked up: %v", *asked)
+	}
+}
+
 func TestEveryClosedRegistryFileIsDeclared(t *testing.T) {
 	sensitive, err := sensitivepath.Load(sensitivepath.Bundled())
 	testutil.FailErr(t, "load protected paths", err)

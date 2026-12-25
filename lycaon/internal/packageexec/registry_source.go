@@ -38,6 +38,9 @@ const (
 	RegistryConflict RegistryRefusalReason = "conflict"
 	// RegistryUnsupported: the manager cannot be given these registries.
 	RegistryUnsupported RegistryRefusalReason = "unsupported"
+	// RegistryWrapped: another program starts the manager and can drop the
+	// variables that name these registries, as dash, zsh and env -i do.
+	RegistryWrapped RegistryRefusalReason = "wrapped"
 )
 
 // RegistryRefusal stops a run whose package could come from the wrong registry.
@@ -181,6 +184,9 @@ func (m classified) settleRegistries(settings registrySettings) (map[string]stri
 				return refuse(RegistryUnsupported, settings.scopeFiles[scope], address, "")
 			}
 			continue
+		}
+		if m.wrapped && private(address) {
+			return refuse(RegistryWrapped, settings.scopeFiles[scope], address, "")
 		}
 		environment = append(environment, strings.ReplaceAll(m.manager.ScopeEnvironment, "{scope}", scope)+"="+address)
 	}

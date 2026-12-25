@@ -2029,6 +2029,10 @@ host_facts:
    type: bool
    diagnostic: true
    observation: True when the package manager cannot be given the registry its settings name.
+ - name: paintedwolf.registry_wrapped
+   type: bool
+   diagnostic: true
+   observation: True when another program in the command starts the package manager and can drop its registry variables.
  - name: paintedwolf.registry_source_unread
    type: bool
    diagnostic: true
