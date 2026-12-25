@@ -1,12 +1,15 @@
 package watch
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -125,6 +128,38 @@ func TestADamagedWatchKeepsNothingFromTheOthers(t *testing.T) {
 					t.Fatalf("told %d times, match %+v", told.Load(), view.LatestMatch)
 				}
 			})
+		}
+	}
+}
+
+// A damaged watch is logged once however often it is met, and again only when it
+// was read in between.
+func TestAWatchIsLoggedOncePerDamage(t *testing.T) {
+	store, _, _, owner := openTestWatchStore(t)
+	registered, err := store.Register(t.Context(), RegisterRequest{Owner: owner, Conditions: []awaitstore.Condition{watchedHappenings(t)["next_worker_done"].condition}})
+	testutil.FailErr(t, "register a watch", err)
+	regs, err := queryRegistrations(t.Context(), store, store.db, `SELECT `+registrationColumns+` FROM watch_registrations`)
+	if err != nil || len(regs) != 1 || regs[0].Handle != registered.Handle {
+		t.Fatalf("read the watch: %+v, %v", regs, err)
+	}
+	reg := regs[0]
+
+	var entries bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&entries, &slog.HandlerOptions{Level: slog.LevelError})))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	for damages := 1; damages <= 2; damages++ {
+		for _, c := range []struct {
+			expiresAt string
+			readable  int
+		}{{"damaged", 0}, {"damaged", 0}, {reg.Lifecycle.ExpiresAt.Format(time.RFC3339Nano), 1}} {
+			_, err := store.db.ExecContext(t.Context(), `UPDATE watch_registrations SET expires_at = ? WHERE watch_id = ?`, c.expiresAt, reg.WatchID)
+			testutil.FailErr(t, "write the watch", err)
+			regs, err := queryRegistrations(t.Context(), store, store.db, `SELECT `+registrationColumns+` FROM watch_registrations`)
+			testutil.FailErr(t, "read the watches", err)
+			if logged := strings.Count(entries.String(), "watch_id="+reg.WatchID); len(regs) != c.readable || logged != damages {
+				t.Fatalf("damage %d: %d watches read and %d entries", damages, len(regs), logged)
+			}
 		}
 	}
 }

@@ -2,7 +2,7 @@ package worker
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
@@ -48,24 +48,52 @@ func (s *SQLStore) ListByWorkspacePath(ctx context.Context, workspacePath string
 	return s.list(ctx, workerListScope{workspaceKey: enginepaths.ProjectKey(workspacePath)}, statuses...)
 }
 
-// ListPendingOutcomes returns terminal or suspended jobs whose side effects are unacknowledged.
+// ListPendingOutcomes returns terminal or suspended jobs whose side effects are
+// unacknowledged. The error names each one that could not be read; the others
+// are returned with it.
 func (s *SQLStore) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
 	ids, err := s.queries.ListPendingWorkerOutcomeIDs(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]api.WorkerTask, 0, len(ids))
+	var unread unreadOutcomesError
 	for _, id := range ids {
-		task, _, err := s.readTask(ctx, id)
-		if task, err = jobstate.Readable(task, err); err != nil {
-			return nil, err
+		task, ok, err := jobstate.Ended(s.readTask(ctx, id))
+		if err != nil {
+			unread = append(unread, unreadOutcome{jobID: id, cause: err})
+		} else if ok {
+			out = append(out, *task)
 		}
-		if task == nil {
-			return nil, fmt.Errorf("pending worker outcome %s missing", id)
-		}
-		out = append(out, *task)
+	}
+	if len(unread) > 0 {
+		return out, unread
 	}
 	return out, nil
+}
+
+// unreadOutcomesError names the jobs whose outcome is pending and could not be read.
+type unreadOutcomesError []unreadOutcome
+
+type unreadOutcome struct {
+	jobID string
+	cause error
+}
+
+func (o unreadOutcome) Error() string {
+	return "pending worker outcome " + o.jobID + " could not be read: " + o.cause.Error()
+}
+
+func (o unreadOutcome) Unwrap() error { return o.cause }
+
+func (e unreadOutcomesError) Error() string { return errors.Join(e.Unwrap()...).Error() }
+
+func (e unreadOutcomesError) Unwrap() []error {
+	causes := make([]error, 0, len(e))
+	for _, outcome := range e {
+		causes = append(causes, outcome)
+	}
+	return causes
 }
 
 // MarkOutcomeDelivered acknowledges all post-terminal side effects for a job.

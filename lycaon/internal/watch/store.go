@@ -52,7 +52,7 @@ type Store struct {
 	matchReceiptMint      MatchReceiptMint
 	diagnostics           diagnosticObserver
 	unrecorded            unrecorded
-	unreadable            sync.Map
+	unreadable            db.DamagedRows
 }
 
 // NewStore requires the authority checker that rechecks each owner's grants
