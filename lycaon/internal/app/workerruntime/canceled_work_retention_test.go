@@ -461,7 +461,7 @@ func TestATreeWithoutABaseIsKeptWhole(t *testing.T) {
 	}
 	single := func(f *engineFixture) string { return f.claimMaterializedWorker().WorkspaceRoot }
 	deleteJob := func(f *engineFixture, root string) {
-		exec(f, `DELETE FROM worker_jobs WHERE workspace_root = ?`, root)
+		exec(f, `DELETE FROM worker_jobs WHERE id = ?`, filepath.Base(root))
 	}
 	for name, c := range map[string]struct {
 		start func(*engineFixture) string
@@ -484,7 +484,7 @@ func TestATreeWithoutABaseIsKeptWhole(t *testing.T) {
 		}},
 		"record lost, job delivered": {start: single, lose: func(f *engineFixture, root string) {
 			loseRecord(f, root)
-			exec(f, `UPDATE worker_jobs SET status = 'complete', merge_status = 'merged' WHERE workspace_root = ?`, root)
+			exec(f, `UPDATE worker_jobs SET status = 'complete', merge_status = 'merged' WHERE id = ?`, filepath.Base(root))
 		}},
 		"earlier format, job deleted": {start: single, lose: func(f *engineFixture, root string) {
 			metaDir := enginepaths.MetaDirForBranchRoot(root)
