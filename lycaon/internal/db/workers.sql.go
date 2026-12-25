@@ -2329,43 +2329,6 @@ func (q *Queries) ListWorkerProducerIDs(ctx context.Context, workerID string) ([
 	return items, nil
 }
 
-const listWorkerReplyRequests = `-- name: ListWorkerReplyRequests :many
-SELECT worker_id, seq, state, closed_by, closed_at, answer_seq
-FROM worker_reply_requests
-WHERE worker_id = ?1
-ORDER BY seq
-`
-
-func (q *Queries) ListWorkerReplyRequests(ctx context.Context, workerID string) ([]WorkerReplyRequests, error) {
-	rows, err := q.db.QueryContext(ctx, listWorkerReplyRequests, workerID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []WorkerReplyRequests
-	for rows.Next() {
-		var i WorkerReplyRequests
-		if err := rows.Scan(
-			&i.WorkerID,
-			&i.Seq,
-			&i.State,
-			&i.ClosedBy,
-			&i.ClosedAt,
-			&i.AnswerSeq,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listWorkerReplyRequestsRange = `-- name: ListWorkerReplyRequestsRange :many
 SELECT worker_id, seq, state, closed_by, closed_at, answer_seq
 FROM worker_reply_requests
