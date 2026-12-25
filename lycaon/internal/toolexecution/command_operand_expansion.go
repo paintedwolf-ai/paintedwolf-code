@@ -122,13 +122,16 @@ func (e *Boundary) rejectRetiredFolderVariables(
 // approval, confinement, package preflight, secret inspection) without
 // mutating the executable command source passed to the evaluator.
 // Supports both the command string and pipeline array input forms.
+// Only a program expands variables: a terminal and a capture run the words of
+// their command as they are, so those are read as written.
 func (e *Boundary) inspectionArgsForFolderVariables(
 	ctx context.Context,
 	tool string,
 	args map[string]any,
 	tc tools.ToolContext,
 ) map[string]any {
-	if !toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) {
+	if !toolcontract.IsClass(tool, toolcontract.ClassProgramExecution) ||
+		tools.CommandArgSet(args, tools.CommandTerminalCapture) || tools.CommandArgSet(args, tools.CommandSnapshotCapture) {
 		return args
 	}
 	vars := projectpaths.FolderVariables(tc)
