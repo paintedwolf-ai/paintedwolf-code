@@ -76,6 +76,10 @@ func TestEveryPullRefusalReachesThePerson(t *testing.T) {
 		return body.Message + " " + body.SuggestedAction
 	}
 	upstream := git.Upstream{Branch: "topic", Remote: "origin", Branches: []string{"gone"}}
+	local := git.Upstream{Branch: "topic", Remote: ".", Branches: []string{"base"}}
+	if remote := (&git.PullRefusal{Reason: git.PullUpstreamMissing, Upstream: local}).Data()["git_pull_remote"]; remote != "" {
+		t.Errorf("a local upstream is said to be on the remote %q", remote)
+	}
 	seen := map[string]string{answer(errors.New("boom")): "any other failure"}
 	for _, tc := range []struct {
 		refusal git.PullRefusal
@@ -84,6 +88,7 @@ func TestEveryPullRefusalReachesThePerson(t *testing.T) {
 		{git.PullRefusal{Reason: git.PullDetachedHead}, nil},
 		{git.PullRefusal{Reason: git.PullWithoutUpstream, Upstream: git.Upstream{Branch: "topic"}}, []string{"topic"}},
 		{git.PullRefusal{Reason: git.PullUpstreamMissing, Upstream: upstream}, []string{"topic", "origin", "gone"}},
+		{git.PullRefusal{Reason: git.PullUpstreamMissing, Upstream: local}, []string{"topic", "base"}},
 		{git.PullRefusal{Reason: git.PullRemoteWithoutRef, NamedRemote: "mirror"}, []string{"mirror"}},
 		{git.PullRefusal{Reason: git.PullSeveralBranches, Upstream: upstream}, nil},
 		{git.PullRefusal{Reason: git.PullBranchesDiverged, Upstream: upstream}, nil},
