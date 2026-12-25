@@ -116,7 +116,7 @@ func TestUnopenableRootStopsAfterOnePassAndCompletesWhenReopened(t *testing.T) {
 
 	fixture.registry.Ensure(t.Context(), fixture.root)
 	fixture.registry.mu.Lock()
-	w := fixture.registry.watchers[fixture.root]
+	w := fixture.registry.byDir[fixture.root]
 	fixture.registry.mu.Unlock()
 	if w == nil {
 		t.Fatal("expected watcher for root")
