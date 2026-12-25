@@ -388,7 +388,7 @@ func (r *Reviews) Enqueue(ctx context.Context, waiting []relation.Intent) map[st
 					left[in.PlanID] = getErr
 				}
 			}
-		case ReviewApplied, ReviewRefused, ReviewFailed, ReviewPartial, ReviewUnconfirmed, ReviewCanceled, ReviewAwaitingApproval, ReviewAuthorized, ReviewDeclined:
+		case ReviewRefused, ReviewFailed, ReviewPartial, ReviewUnconfirmed, ReviewCanceled, ReviewAwaitingApproval, ReviewAuthorized, ReviewDeclined:
 			if !in.PreviewOnly {
 				if prior, getErr := r.get(ctx, in.PlanID); getErr == nil {
 					left[in.PlanID] = &shell.IntentOutcomeError{PlanID: in.PlanID, State: string(prior.State), Reason: string(prior.Reason), MovedSources: prior.MovedSources, Durable: true}
