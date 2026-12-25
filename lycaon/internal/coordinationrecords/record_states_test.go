@@ -73,7 +73,7 @@ func TestCoordinationRecordsSayWhatTheyLack(t *testing.T) {
 			SessionID: "s1", Roots: []projectroot.RootRef{visible, hidden}, VisibleRoots: map[string]bool{"r1": true},
 			Workers: workerRoster{
 				tasks:        []api.WorkerTask{{ID: "job-1", WorkspaceRootID: rootID, Files: []string{"a.go"}}},
-				reservations: []api.BoardReservationEntry{{Path: "a.go", JobID: "job-1"}},
+				reservations: []api.BoardReservationEntry{{Path: "a.go", JobID: "job-1"}, {Path: "b.go", JobID: "gone"}},
 			},
 			Overlays: overlayPaths{{OverlayID: "o1", WorkerID: "w1", RootID: rootID, Path: "a.go"}},
 			Reviews: reviewSubjects{subjects: []coordinationrecords.ReviewSubjectRecord{{
@@ -83,7 +83,7 @@ func TestCoordinationRecordsSayWhatTheyLack(t *testing.T) {
 		})
 		return readers
 	}
-	paths := []string{"SELECT path FROM worker_paths", "SELECT path FROM path_reservations", "SELECT path FROM overlay_paths"}
+	paths := []string{"SELECT path FROM worker_paths", "SELECT path FROM path_reservations WHERE task_id = 'job-1'", "SELECT path FROM overlay_paths"}
 	var seen, unseen []recordtest.Answer
 	for _, sql := range paths {
 		seen = append(seen, recordtest.Answer{State: "visible", SQL: sql, Rows: 1, First: "a.go"})
@@ -93,7 +93,16 @@ func TestCoordinationRecordsSayWhatTheyLack(t *testing.T) {
 	seen = append(seen, recordtest.Answer{State: "visible", SQL: facts, Rows: 1, First: "1"}, recordtest.Answer{State: "no drafts", SQL: "SELECT id FROM workflows"})
 	unseen = append(unseen, recordtest.Answer{State: "hidden", SQL: facts, Rows: 1, First: "0", Lacks: recordrelations.ReasonWithheld},
 		recordtest.Answer{State: "unreadable draft", SQL: "SELECT id FROM workflows", Lacks: recordrelations.ReasonUnreadable})
+	seen = append(seen,
+		recordtest.Answer{State: "visible", SQL: "SELECT root_id FROM path_reservations WHERE task_id = 'job-1'", Rows: 1, First: "r1"},
+		recordtest.Answer{State: "task not recorded", SQL: "SELECT path || '|' || coalesce(root_id, 'folder unknown') FROM path_reservations WHERE task_id = 'gone'", Rows: 1, First: "b.go|folder unknown"})
 	recordtest.CheckAnswers(t, bind("r1"), true, seen)
+	var rootless []recordtest.Answer
+	for _, relation := range []string{"worker_paths", "path_reservations"} {
+		rootless = append(rootless, recordtest.Answer{State: "folder not recorded", Rows: 1, First: "a.go|folder unknown",
+			SQL: "SELECT path || '|' || coalesce(root_id, 'folder unknown') FROM " + relation + " WHERE task_id = 'job-1'"})
+	}
+	recordtest.CheckAnswers(t, bind(""), true, rootless)
 	recordtest.CheckAnswers(t, bind("r2", workflowdrafts.Record{WorkflowID: "w", ManifestYAML: "id: ["}), true, unseen)
 }
 

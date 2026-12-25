@@ -93,6 +93,8 @@ type BoardInjectData struct {
 	WorkersOmitted    int
 	Lines             []BoardLineView
 	ScanCoverageQuery string
+	// ReservedPathsUnread says that the held paths could not be read.
+	ReservedPathsUnread bool
 }
 
 const (
@@ -145,18 +147,19 @@ func BuildBoardInjectData(reader prompts.Reader, snap api.BoardSnapshot, scope p
 		workersOmitted = len(named) - packboard.MaxOrientationWorkers
 	}
 	return BoardInjectData{
-		Reader:            reader,
-		PackSentinel:      packboard.InjectSentinel(scope),
-		NowLine:           nowLine,
-		OmitDelegation:    omitDelegation,
-		IncludeScanLegend: includeScanLegend,
-		RootCount:         rootCount,
-		MultiRoot:         multiRoot,
-		OrientationRoots:  orientationRoots,
-		RootOmittedCount:  rootOmittedCount,
-		WorkersOmitted:    workersOmitted,
-		Lines:             lines,
-		ScanCoverageQuery: scanCoverageQuery,
+		Reader:              reader,
+		PackSentinel:        packboard.InjectSentinel(scope),
+		NowLine:             nowLine,
+		OmitDelegation:      omitDelegation,
+		IncludeScanLegend:   includeScanLegend,
+		RootCount:           rootCount,
+		MultiRoot:           multiRoot,
+		OrientationRoots:    orientationRoots,
+		RootOmittedCount:    rootOmittedCount,
+		WorkersOmitted:      workersOmitted,
+		Lines:               lines,
+		ScanCoverageQuery:   scanCoverageQuery,
+		ReservedPathsUnread: packboard.ReservationsUnread(snap),
 	}
 }
 
@@ -236,15 +239,16 @@ func BoardInjectToMap(data BoardInjectData) (map[string]any, error) {
 		}
 	}
 	occurrence := map[string]any{
-		"pack_sentinel":       data.PackSentinel,
-		"now_line":            data.NowLine,
-		"omit_delegation":     data.OmitDelegation,
-		"include_scan_legend": data.IncludeScanLegend,
-		"orientation_roots":   orientationRoots,
-		"root_omitted_count":  data.RootOmittedCount,
-		"workers_omitted":     data.WorkersOmitted,
-		"lines":               lines,
-		"scan_coverage_query": data.ScanCoverageQuery,
+		"pack_sentinel":         data.PackSentinel,
+		"now_line":              data.NowLine,
+		"omit_delegation":       data.OmitDelegation,
+		"include_scan_legend":   data.IncludeScanLegend,
+		"orientation_roots":     orientationRoots,
+		"root_omitted_count":    data.RootOmittedCount,
+		"workers_omitted":       data.WorkersOmitted,
+		"lines":                 lines,
+		"scan_coverage_query":   data.ScanCoverageQuery,
+		"reserved_paths_unread": data.ReservedPathsUnread,
 	}
 	return prompts.Vars(data.Reader, occurrence)
 }

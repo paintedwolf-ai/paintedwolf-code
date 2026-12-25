@@ -494,6 +494,7 @@ func boardOrientationCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCas
 	knobs := []casegen.Knob{
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("secondary", []string{"root.truncated"}, []string{"fits", "truncated"}),
+		indexKnob("holds", []string{"reserved_paths_unread"}, []string{"read", "unread"}),
 	}
 	return []guidanceCase{{
 		unit: "guidance/board-orientation", recipient: interactions.RecipientCoordinator, knobs: knobs,
@@ -506,6 +507,7 @@ func boardOrientationCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCas
 					{Label: "docs", Brief: api.RepoBrief{Languages: []string{"Markdown"}, FileCount: 3}, Truncated: knobValue[int](knobs, set, "secondary") == 1},
 				},
 			}
+			packboard.EnrichSnapshotReservations(&snap, nil, knobValue[int](knobs, set, "holds") == 1)
 			text, err := inject.RenderBoardOrientationInject(ctx, e.inj, cr.auth.Reader, "sess-board-ct09", snap, packboard.InjectScopeFull, false, false, e.now)
 			if err != nil {
 				return guidanceRender{}, err

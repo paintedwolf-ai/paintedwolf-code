@@ -130,7 +130,7 @@ jobs:
           plan=$(jq -ce '.go["test:wiring"].named_selectors["portable-python-managed-secrets"]' scripts/verification-plan.json)
           export PW_ARTIFACT_ROOT
           PW_ARTIFACT_ROOT=$(mktemp -d "$RUNNER_TEMP/python-wiring.XXXXXX")
-          ./task test:digest -- ./test/wiring/commands ./internal/portablepython ./internal/toolhost ./internal/app/execution ./internal/pythonhttp --named-tests test:wiring/portable-python-managed-secrets -count=1
+          ./task test:digest -- --named-tests test:wiring/portable-python-managed-secrets -count=1
           jq -es --argjson plan "$plan" '
             [.[] | select(.Test and .Action == "pass") | .Test] as $passed |
             ($plan.tests - $passed) as $missing |
@@ -353,13 +353,15 @@ jobs:
           ./task test:digest -- ./test/smoke/installed -tags=integration -run '^TestInstalledSessionDatabase$' -count=1
           jq -es 'any(.[]; .Test == "TestInstalledSessionDatabase" and .Action == "pass")' "$PW_ARTIFACT_ROOT/last-run/go-test.json"
 
-      # Every package holding a test that builds only on macOS. Linux lanes run
-      # the rest of each package.
+      # Every package holding a test that builds only on macOS, and packages whose
+      # tests read macOS process state. Linux lanes run the rest of each package.
       - name: macOS Go packages
         if: ${{ !cancelled() }}
         timeout-minutes: 60
         env:
           SEATBELT_OUTCOME: ${{ steps.seatbelt.outcome }}
+          PW_PORTABLE_PYTHON_IMAGE_DIR: ${{ steps.portable-python.outputs.engine-root && format('{0}/portable-python/image', steps.portable-python.outputs.engine-root) }}
+          PW_PORTABLE_PYTHON_ENGINE_DIR: ${{ steps.portable-python.outputs.engine-root && format('{0}/portable-python/engine', steps.portable-python.outputs.engine-root) }}
         run: |
           skip='^$'
           if [[ "$SEATBELT_OUTCOME" == success ]]; then
@@ -383,6 +385,7 @@ jobs:
             ./internal/layeredfs/adapter/nfsdarwin \
             ./internal/layeredfs/claim \
             ./internal/lineage \
+            ./internal/osprocess \
             ./internal/pythonnative \
             ./internal/repochange \
             ./internal/session/approvalstate \
@@ -392,7 +395,8 @@ jobs:
             ./internal/toolhost \
             ./internal/tools/native/command \
             ./internal/workspace \
-            ./test/smoke
+            ./test/smoke \
+            ./test/smoke/internal/databasejourney
 
       - name: macOS workspace path identity
         if: ${{ !cancelled() }}
