@@ -168,28 +168,67 @@ func TestOperationsInEveryKindOfCheckout(t *testing.T) {
 func TestLinksToSeveralPlacesAreNoSharedStorage(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
-		part  string
-		apart func(t *testing.T, part string)
-		want  []string
+		setup      func(t *testing.T) (dir, ref string)
+		wantReason string
+		want       []string
 	}{
-		"references of another repository": {part: "refs", apart: func(t *testing.T, part string) {
-			testutil.FailErr(t, "link to another repository", os.Symlink(filepath.Join(operationFixture(t), ".git", "refs"), part))
-		}, want: []string{".git/refs", ".git/config", ".git/info", ".git/objects", ".git/packed-refs"}},
-		"a folder of its own": {part: "info", apart: func(t *testing.T, part string) {
-			testutil.FailErr(t, "create folder", os.Mkdir(part, 0o755))
-		}, want: []string{".git/refs", ".git/info"}},
+		"references of another repository": {
+			setup: func(t *testing.T) (string, string) {
+				dir := filepath.Join(t.TempDir(), "workdir")
+				gittest.NewWorkdir(t, operationFixture(t), dir)
+				part := filepath.Join(dir, ".git", "refs")
+				testutil.FailErr(t, "remove link", os.Remove(part))
+				testutil.FailErr(t, "link to another repository", os.Symlink(filepath.Join(operationFixture(t), ".git", "refs"), part))
+				return dir, "refs/heads/main"
+			},
+			wantReason: "storage_link_not_followed",
+			want:       []string{".git/refs", ".git/config", ".git/info", ".git/objects", ".git/packed-refs"},
+		},
+		"a folder of its own": {
+			setup: func(t *testing.T) (string, string) {
+				dir := filepath.Join(t.TempDir(), "workdir")
+				gittest.NewWorkdir(t, operationFixture(t), dir)
+				part := filepath.Join(dir, ".git", "info")
+				testutil.FailErr(t, "remove link", os.Remove(part))
+				testutil.FailErr(t, "create folder", os.Mkdir(part, 0o755))
+				return dir, "refs/heads/main"
+			},
+			wantReason: "storage_link_not_followed",
+			want:       []string{".git/refs", ".git/info"},
+		},
+		"source folder moved away": {
+			setup: func(t *testing.T) (string, string) {
+				source := operationFixture(t)
+				dir := filepath.Join(t.TempDir(), "workdir")
+				gittest.NewWorkdir(t, source, dir)
+				moved := filepath.Join(t.TempDir(), "moved-source")
+				testutil.FailErr(t, "move source away", os.Rename(source, moved))
+				return dir, "refs/heads/main"
+			},
+			wantReason: "linked_storage_missing",
+			want:       []string{".git/refs"},
+		},
+		"deep link inside refs": {
+			setup: func(t *testing.T) (string, string) {
+				source := operationFixture(t)
+				dir := filepath.Join(t.TempDir(), "workdir")
+				gittest.NewWorkdir(t, source, dir)
+				outside := filepath.Join(t.TempDir(), "outside-ref")
+				testutil.FailErr(t, "write outside ref", os.WriteFile(outside, []byte("0123456789abcdef0123456789abcdef01234567\n"), 0o600))
+				testutil.FailErr(t, "link deep ref", os.Symlink(outside, filepath.Join(source, ".git", "refs", "heads", "x")))
+				return dir, "refs/heads/x"
+			},
+			wantReason: "storage_link_not_followed",
+			want:       []string{".git/refs/heads/x"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			dir := filepath.Join(t.TempDir(), "workdir")
-			gittest.NewWorkdir(t, operationFixture(t), dir)
-			part := filepath.Join(dir, ".git", test.part)
-			testutil.FailErr(t, "remove link", os.Remove(part))
-			test.apart(t, part)
-			oid, _, err := ResolveFullRef(t.Context(), dir, "refs/heads/main")
+			dir, ref := test.setup(t)
+			oid, _, err := ResolveFullRef(t.Context(), dir, ref)
 			var refusal *OperationError
-			if !errors.Is(err, ErrUnsafeGitStorage) || !errors.As(err, &refusal) || !slices.Equal(refusal.Paths, test.want) {
-				t.Fatalf("branch = %q, %v, %+v, want a refusal that names %v", oid, err, refusal, test.want)
+			if !errors.Is(err, ErrUnsafeGitStorage) || !errors.As(err, &refusal) || refusal.Reason != test.wantReason || !slices.Equal(refusal.Paths, test.want) {
+				t.Fatalf("ref %s = %q, %v, %+v, want reason %q and paths %v", ref, oid, err, refusal, test.wantReason, test.want)
 			}
 		})
 	}

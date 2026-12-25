@@ -360,20 +360,28 @@ func PartsNotLinkedWith(gitDir, part string) []string {
 		if err != nil {
 			return ""
 		}
-		return filepath.Dir(resolveAgainst(gitDir, link))
+		resolved := resolveAgainst(gitDir, link)
+		if filepath.Base(resolved) != name {
+			return ""
+		}
+		return filepath.Dir(resolved)
+	}
+	want := target(part)
+	if want == "" {
+		return nil
 	}
 	var others []string
 	for _, name := range storageParts {
-		if name != part && target(name) != target(part) {
+		if name != part && target(name) != want {
 			others = append(others, name)
 		}
 	}
 	return others
 }
 
-// linkedCommonDir returns the Git directory that holds the storage of gitDir, or "" when
-// gitDir has its own. git-new-workdir links each part to the same name in that directory.
-func linkedCommonDir(gitDir string) string {
+// linkedTargetDir returns the common directory that every storage part of gitDir
+// links to with its own name, or "" if the storage is not linked as a whole.
+func linkedTargetDir(gitDir string) string {
 	if gitDir == "" {
 		return ""
 	}
@@ -389,7 +397,24 @@ func linkedCommonDir(gitDir string) string {
 		}
 		common = filepath.Dir(target)
 	}
-	if !isBareRepository(common) {
+	return common
+}
+
+// LinkedStorageMissing reports whether part is one of the linked storage parts of gitDir
+// and all five parts link to a directory that is missing or not a Git directory.
+func LinkedStorageMissing(gitDir, part string) bool {
+	if !slices.Contains(storageParts, part) {
+		return false
+	}
+	common := linkedTargetDir(gitDir)
+	return common != "" && !isBareRepository(common)
+}
+
+// linkedCommonDir returns the Git directory that holds the storage of gitDir, or "" when
+// gitDir has its own. git-new-workdir links each part to the same name in that directory.
+func linkedCommonDir(gitDir string) string {
+	common := linkedTargetDir(gitDir)
+	if common == "" || !isBareRepository(common) {
 		return ""
 	}
 	return common

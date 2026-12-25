@@ -260,27 +260,38 @@ func readLooseRef(home, ref string) (value string, found bool, err error) {
 	return value, true, nil
 }
 
-// linkError refuses a link in the storage of a repository that is not linked as a whole.
+// linkError refuses a link in the storage of a repository that is not followed.
 type linkError struct {
 	path string
+	// missing is true when all storage parts link to a Git directory that is missing or unreadable.
+	missing bool
 	// others are the parts of the storage that do not link to the same place.
 	others []string
 }
 
 func refusedLink(gitDir, path string) error {
+	if gitrepo.LinkedStorageMissing(gitDir, path) {
+		return &linkError{path: path, missing: true}
+	}
 	return &linkError{path: path, others: gitrepo.PartsNotLinkedWith(gitDir, path)}
 }
 
 func (e *linkError) Error() string {
-	return "the repository's " + e.path + " is a link, and its storage is not linked as a whole"
+	if e.missing {
+		return "the repository's " + e.path + " links to a Git directory that is missing or unreadable"
+	}
+	return "the repository's " + e.path + " is a link that is not followed"
 }
 
 func (e *linkError) Unwrap() []error {
 	paths := []string{".git/" + filepath.ToSlash(e.path)}
+	if e.missing {
+		return []error{ErrUnsafeGitStorage, operationRefusal("linked_storage_missing", paths...)}
+	}
 	for _, name := range e.others {
 		paths = append(paths, ".git/"+name)
 	}
-	return []error{ErrUnsafeGitStorage, operationRefusal("storage_not_linked_as_a_whole", paths...)}
+	return []error{ErrUnsafeGitStorage, operationRefusal("storage_link_not_followed", paths...)}
 }
 
 // noSuchFile also covers a path below a file: beside the branch docs there can be
