@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/project"
@@ -190,7 +189,7 @@ func (w semanticRewinder) semanticRewindContent(ctx context.Context, d *Document
 		}
 	}
 	file, err := w.undoneFileText(ctx, d, snapshot.Text, selected, present)
-	if errors.Is(err, projectsource.ErrSourceWriteConflict) {
+	if errors.Is(err, projectsource.ErrSourceWriteConflict) || errors.Is(err, errNoExactUndo) {
 		return nil, nil
 	}
 	if err != nil {
@@ -201,50 +200,6 @@ func (w semanticRewinder) semanticRewindContent(ctx context.Context, d *Document
 		return nil, err
 	}
 	return &semanticRewindTarget{content: content, checkpoint: snapshot.Checkpoint}, nil
-}
-
-// undoneFileText is text as a file without the selected turns. The encoding and
-// line endings they changed go back too, unless a later change chose others.
-func (w semanticRewinder) undoneFileText(ctx context.Context, d *Document, text string, selected *sourceledger.RewindFile, present sourceledger.RestorableVersion) (fileText, error) {
-	file, err := w.s.documentFileText(ctx, d, text, present.Content)
-	if err != nil {
-		return fileText{}, err
-	}
-	before, target, known := versionFormat(selected.Target.Content)
-	_, end, endKnown := versionFormat(selected.Expected.Content)
-	_, now, nowKnown := versionFormat(present.Content)
-	if !known || !endKnown || !nowKnown {
-		return file, nil
-	}
-	if end.encoding == now.encoding {
-		file.encoding = target.encoding
-	}
-	// A single line has no ending to go back to.
-	if target.lines != end.lines && end.lines == now.lines && strings.Contains(before, "\n") {
-		file.content, file.eol = textfile.WithLineEndingsOf(before, text)
-	}
-	return file, nil
-}
-
-type fileFormat struct {
-	encoding string
-	lines    lineFormat
-}
-
-type lineFormat struct {
-	eol   string
-	mixed bool
-}
-
-// versionFormat reads the text and format of a retained version. UTF-16 without
-// a byte order mark does not name itself, so its format is not known.
-func versionFormat(raw []byte) (string, fileFormat, bool) {
-	text, detection, err := textfile.Decode(raw, textfile.LimitsForRaw(projectsource.SourceWriteMaxBytes))
-	if err != nil {
-		return "", fileFormat{}, false
-	}
-	_, eol, mixed := normalizeEOL(text)
-	return text, fileFormat{detection.Encoding, lineFormat{eol, mixed}}, true
 }
 
 func (w semanticRewinder) semanticRewindUndos(ctx context.Context, d *Document, sessionID string, anchors []string, epoch int64) ([]semanticRewindUndo, error) {

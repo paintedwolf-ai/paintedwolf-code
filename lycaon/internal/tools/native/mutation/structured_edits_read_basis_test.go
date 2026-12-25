@@ -43,7 +43,7 @@ func (a testEditorAdapter) OpenDocument(ctx context.Context, projectID string, b
 	return tools.EditorDocumentText{
 		ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path,
 		Revision: d.Revision, Text: d.Draft, BaseSHA256: d.BaseSHA256,
-		Encoding: d.Encoding, EOL: d.EOL, Dirty: d.Dirty, Diverged: d.Diverged, Absent: d.Absent, ReadWhole: true,
+		Encoding: d.Encoding, EOL: d.EOL, Dirty: d.Dirty, Diverged: d.Diverged, Absent: d.Absent, IsItsFile: d.IsItsFile(), ReadWhole: true,
 	}, true, nil
 }
 
@@ -93,7 +93,7 @@ func (a testEditorAdapter) AgentReadBase(ctx context.Context, projectID, session
 	return tools.EditorDocumentText{
 		ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path,
 		Revision: d.Revision, Text: d.Draft, BaseSHA256: d.BaseSHA256,
-		Encoding: d.Encoding, EOL: d.EOL, Dirty: d.Dirty, Diverged: d.Diverged, Absent: d.Absent,
+		Encoding: d.Encoding, EOL: d.EOL, Dirty: d.Dirty, Diverged: d.Diverged, Absent: d.Absent, IsItsFile: d.IsItsFile(),
 		ReadWhole: d.ReadWhole, ReadSpans: append([]documentcore.LineSpan(nil), d.ReadSpans...),
 	}, nil
 }
@@ -140,7 +140,7 @@ func (a testEditorAdapter) ApplyAgentEdit(ctx context.Context, projectID string,
 		Document: tools.EditorDocumentText{
 			ID: res.Document.ID, FileID: res.Document.FileID, RootID: res.Document.RootID, Path: res.Document.Path,
 			Revision: res.Document.Revision, Text: res.Document.Draft, BaseSHA256: res.Document.BaseSHA256,
-			Encoding: res.Document.Encoding, EOL: res.Document.EOL, Dirty: res.Document.Dirty, Diverged: res.Document.Diverged, Absent: res.Document.Absent,
+			Encoding: res.Document.Encoding, EOL: res.Document.EOL, Dirty: res.Document.Dirty, Diverged: res.Document.Diverged, Absent: res.Document.Absent, IsItsFile: res.Document.IsItsFile(),
 		},
 	}, nil
 }

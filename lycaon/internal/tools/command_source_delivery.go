@@ -116,7 +116,7 @@ func commandSourceDocument(ctx context.Context, tc ToolContext, documents Editor
 	}
 	file, err := documents.DraftFile(ctx, tc.Identity.ProjectID, opened.ID, 0)
 	doc := file.Document
-	return file, err == nil && !doc.Dirty && !doc.Diverged && !doc.Absent && source.Revision == "sha256:"+doc.BaseSHA256
+	return file, err == nil && doc.IsItsFile && source.Revision == "sha256:"+doc.BaseSHA256
 }
 
 // commandReadDocumentLocation resolves locations from the recorded stream

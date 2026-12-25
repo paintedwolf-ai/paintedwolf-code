@@ -109,48 +109,46 @@ func (c savePublisher) saveLocked(ctx context.Context, p *project.Project, d *Do
 // "\r\n" vs "\n" terminators from the authorized preimage on disk. If the
 // preimage is unavailable, changed on disk, or cannot be decoded, this fails
 // closed instead of silently converting mixed line endings to uniform EOL.
-// A deleted file has no line endings left to preserve, so its text gets one.
-func (s *Service) serializeDocumentContent(ctx context.Context, d *Document, draft string, preimage []byte) (string, error) {
+// In a rewrite too large to align, an ending can be guessed. A deleted file has
+// no line endings left to preserve, so its text gets one.
+func (s *Service) serializeDocumentContent(ctx context.Context, d *Document, draft string, preimage []byte) (content string, guessed bool, err error) {
 	if !d.MixedEOL || d.Absent {
-		return textfile.SerializeEOL(draft, d.EOL), nil
+		return textfile.SerializeEOL(draft, d.EOL), false, nil
 	}
 	raw := preimage
 	if len(raw) == 0 {
 		root, err := s.liveRootPath(ctx, d.ProjectID, d.BranchID, d.RootID)
 		if err != nil {
-			return "", fmt.Errorf("mixed-eol preimage root: %w", err)
+			return "", false, fmt.Errorf("mixed-eol preimage root: %w", err)
 		}
 		parentIdentity, err := s.publicationParent(ctx, root, d)
 		if err != nil {
-			return "", fmt.Errorf("mixed-eol preimage parent: %w", err)
+			return "", false, fmt.Errorf("mixed-eol preimage parent: %w", err)
 		}
 		read, err := readPublicationPreimage(root, d.Path, parentIdentity)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
-				return "", projectsource.ErrSourceWriteConflict
+				return "", false, projectsource.ErrSourceWriteConflict
 			}
-			return "", fmt.Errorf("mixed-eol preimage read: %w", err)
+			return "", false, fmt.Errorf("mixed-eol preimage read: %w", err)
 		}
 		raw = read
 	}
 	if d.BaseSHA256 != "" && textfile.SHA256(raw) != d.BaseSHA256 {
-		return "", projectsource.ErrSourceWriteConflict
+		return "", false, projectsource.ErrSourceWriteConflict
 	}
 	limits := textfile.LimitsForRaw(projectsource.SourceWriteMaxBytes)
-	var (
-		doc textfile.UntrustedDocument
-		err error
-	)
+	var doc textfile.UntrustedDocument
 	if d.Encoding == textfile.UTF16LE || d.Encoding == textfile.UTF16BE {
 		doc, _, err = textfile.OpenAsUTF16WithoutBOM(raw, d.Encoding, limits)
 	} else {
 		doc, _, err = textfile.Open(raw, limits)
 	}
 	if err != nil {
-		return "", fmt.Errorf("decode mixed-eol preimage: %w", err)
+		return "", false, fmt.Errorf("decode mixed-eol preimage: %w", err)
 	}
-	serialized, _ := textfile.SerializePreservingMixedEOL(doc.Text(), draft, d.EOL)
-	return serialized, nil
+	content, guessed = textfile.SerializePreservingMixedEOL(doc.Text(), draft, d.EOL)
+	return content, guessed, nil
 }
 
 // prepareSaveMutation journals the exact bytes one save will publish. An

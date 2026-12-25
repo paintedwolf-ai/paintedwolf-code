@@ -74,6 +74,8 @@ type EditorDocumentText struct {
 	Encoding, EOL string
 	Dirty         bool
 	Diverged      bool
+	// IsItsFile says the text is the file on disk as saved.
+	IsItsFile bool
 	// Absent says the path has no file on disk; the document holds a draft
 	// for it, and a write recreates the file.
 	Absent bool

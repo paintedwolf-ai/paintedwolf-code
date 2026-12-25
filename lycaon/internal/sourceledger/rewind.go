@@ -42,6 +42,8 @@ type RewindFile struct {
 	BranchID           sourcebranch.ID
 	Expected           RestorableVersion
 	Target             RestorableVersion
+	// undone holds the selected effects in order.
+	undone []string
 }
 
 type RewindPlan struct {
@@ -50,9 +52,9 @@ type RewindPlan struct {
 }
 
 type rewindEffect struct {
-	fileID, branch, before, after, rootID, path, landing string
-	shared                                               bool
-	observedCommand                                      bool
+	id, fileID, branch, before, after, rootID, path, landing string
+	shared                                                   bool
+	observedCommand                                          bool
 }
 
 // PlanRewind selects source effects by permanent opener identity.
@@ -76,7 +78,7 @@ func (s *Comparisons) readRewindEffects(ctx context.Context, projectID, sessionI
       SELECT session_id,turn FROM session_source_turns
       WHERE session_id=? AND opening_message_id IN (SELECT value FROM json_each(?))
     )
-    SELECT e.file_id,o.branch_id,COALESCE(e.before_version_id,''),e.after_version_id,e.root_id,e.path,v.landing,
+    SELECT e.id,e.file_id,o.branch_id,COALESCE(e.before_version_id,''),e.after_version_id,e.root_id,e.path,v.landing,
       EXISTS (SELECT 1 FROM source_effect_authors a WHERE a.effect_id=e.id
         AND (a.origin <> 'agent' OR NOT EXISTS (SELECT 1 FROM selected t WHERE a.session_id=t.session_id AND a.turn=t.turn))),
       (o.origin='external' AND o.command_window_id IS NOT NULL)
@@ -93,7 +95,7 @@ func (s *Comparisons) readRewindEffects(ctx context.Context, projectID, sessionI
 	effects := []rewindEffect{}
 	for rows.Next() {
 		var effect rewindEffect
-		if err := rows.Scan(&effect.fileID, &effect.branch, &effect.before, &effect.after, &effect.rootID, &effect.path, &effect.landing, &effect.shared, &effect.observedCommand); err != nil {
+		if err := rows.Scan(&effect.id, &effect.fileID, &effect.branch, &effect.before, &effect.after, &effect.rootID, &effect.path, &effect.landing, &effect.shared, &effect.observedCommand); err != nil {
 			return nil, err
 		}
 		effects = append(effects, effect)
@@ -153,13 +155,14 @@ func (s *Comparisons) planRewindEffects(ctx context.Context, projectID string, e
 				issue("intervening_change")
 			}
 			previous.Expected = after
+			previous.undone = append(previous.undone, e.id)
 		} else {
 			if len(out.Files) >= 500 {
 				issue("history_limit")
 				break
 			}
 			indexes[key] = len(out.Files)
-			out.Files = append(out.Files, RewindFile{FileID: e.fileID, BranchID: branch, Expected: after, Target: before})
+			out.Files = append(out.Files, RewindFile{FileID: e.fileID, BranchID: branch, Expected: after, Target: before, undone: []string{e.id}})
 		}
 	}
 	for index := range out.Files {

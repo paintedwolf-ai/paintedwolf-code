@@ -221,7 +221,7 @@ func (t *WriteTool) applyPinnedBytes(ctx context.Context, input WriteInput, tctx
 		// to what it leaves.
 		before, text := st.Content, strings.ReplaceAll(content, "\r\n", "\n")
 		return t.writeText(ctx, tctx, resolved, st, &before, WriteInput{Path: input.Path, Content: text, Destination: input.Destination}, func(final string) (landing, error) {
-			finished, _ := textfile.WithLineEndingsOf(content, final)
+			finished, _, _ := textfile.WithLineEndingsOf(content, final)
 			landed, err := landPinnedText(ctx, tctx, resolved, st, input, finished, encoding, admitSources)
 			if conflictsWithPin(err) {
 				return landing{}, &ExecutionRevisionConflict{Path: resolved.DisplayPath, Pinned: input.Destination, Cause: err}

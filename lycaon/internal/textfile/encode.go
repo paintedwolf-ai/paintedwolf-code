@@ -167,32 +167,32 @@ func splitRawLines(s string) []rawLine {
 // SerializePreservingMixedEOL serializes LF-normalized draft text while keeping
 // the original terminators ("\r\n" vs "\n") of untouched lines from
 // beforeRawText. Changed and new lines take fallbackEOL. In a rewrite too large
-// to align, a line that beforeRawText has somewhere takes its commonest ending.
-func SerializePreservingMixedEOL(beforeRawText, draft, fallbackEOL string) (string, bool) {
-	serialized, mixed, _ := serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL)
-	return serialized, mixed
+// to align, a line that beforeRawText has somewhere takes its commonest ending;
+// guessed reports that.
+func SerializePreservingMixedEOL(beforeRawText, draft, fallbackEOL string) (content string, guessed bool) {
+	content, guessed, _ = serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL)
+	return content, guessed
 }
 
 // WithLineEndingsOf gives LF-normalized text the line endings of finished, the
 // text it was taken from, and names finished's line ending, "lf" or "crlf".
-// Unchanged text is finished itself.
-func WithLineEndingsOf(finished, text string) (content, eol string) {
+// Unchanged text is finished itself. See SerializePreservingMixedEOL for guessed.
+func WithLineEndingsOf(finished, text string) (content, eol string, guessed bool) {
 	normalized := strings.ReplaceAll(finished, "\r\n", "\n")
 	eol = "lf"
 	if normalized != finished && !HasMixedEOL(finished) {
 		eol = "crlf"
 	}
 	if text == normalized {
-		return finished, eol
+		return finished, eol, false
 	}
-	content, _ = SerializePreservingMixedEOL(finished, text, eol)
-	return content, eol
+	content, guessed = SerializePreservingMixedEOL(finished, text, eol)
+	return content, eol, guessed
 }
 
 func serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL string) (string, bool, int) {
 	if beforeRawText == "" || !HasMixedEOL(beforeRawText) {
-		serialized := SerializeEOL(draft, fallbackEOL)
-		return serialized, false, 0
+		return SerializeEOL(draft, fallbackEOL), false, 0
 	}
 	beforeLines := splitRawLines(beforeRawText)
 	draftLines := splitRawLines(strings.ReplaceAll(draft, "\r\n", "\n"))
@@ -214,6 +214,7 @@ func serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL stri
 	if crlf := strings.Count(beforeRawText, "\r\n"); 2*crlf > strings.Count(beforeRawText, "\n") {
 		commonest = "\r\n"
 	}
+	guessed := false
 	var b strings.Builder
 	b.Grow(len(draft) + len(draftLines))
 	for j, dl := range draftLines {
@@ -224,6 +225,7 @@ func serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL stri
 		origIdx := alignment.Before[j]
 		switch {
 		case undecided[j]:
+			guessed = true
 			b.WriteString(commonest)
 		case origIdx >= 0 && beforeLines[origIdx].eol != "":
 			b.WriteString(beforeLines[origIdx].eol)
@@ -231,8 +233,7 @@ func serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL stri
 			b.WriteString(fallbackTerm)
 		}
 	}
-	serialized := b.String()
-	return serialized, HasMixedEOL(serialized), alignment.Steps
+	return b.String(), guessed, alignment.Steps
 }
 
 func lineBodies(lines []rawLine) []string {

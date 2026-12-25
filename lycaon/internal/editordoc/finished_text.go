@@ -9,7 +9,11 @@ import (
 )
 
 // fileText is the text a save writes, with the representation it has there.
-type fileText struct{ content, encoding, eol string }
+type fileText struct {
+	content, encoding, eol string
+	// guessed says that the ending of an unchanged line could not be told.
+	guessed bool
+}
 
 func (t fileText) bytes() ([]byte, error) {
 	return textfile.EncodeBounded(t.content, t.encoding, textfile.LimitsForRaw(projectsource.SourceWriteMaxBytes))
@@ -17,8 +21,8 @@ func (t fileText) bytes() ([]byte, error) {
 
 // documentFileText is draft in the document's own representation.
 func (s *Service) documentFileText(ctx context.Context, d *Document, draft string, preimage []byte) (fileText, error) {
-	content, err := s.serializeDocumentContent(ctx, d, draft, preimage)
-	return fileText{content: content, encoding: d.Encoding, eol: d.EOL}, err
+	content, guessed, err := s.serializeDocumentContent(ctx, d, draft, preimage)
+	return fileText{content: content, encoding: d.Encoding, eol: d.EOL, guessed: guessed}, err
 }
 
 // draftFileText is d's text as a file. A save writes the same, except over a
@@ -76,6 +80,6 @@ func (s *Service) agentFileText(ctx context.Context, d *Document, draft string, 
 	if in.Encoding == "" {
 		return s.documentFileText(ctx, d, draft, preimage)
 	}
-	content, eol := textfile.WithLineEndingsOf(in.Content, draft)
-	return fileText{content: content, encoding: in.Encoding, eol: eol}, nil
+	content, eol, guessed := textfile.WithLineEndingsOf(in.Content, draft)
+	return fileText{content: content, encoding: in.Encoding, eol: eol, guessed: guessed}, nil
 }
