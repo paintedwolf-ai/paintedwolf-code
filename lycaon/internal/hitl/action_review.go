@@ -210,7 +210,7 @@ func CurrentActionReviewCovers(action ProposedAction, result *ApprovalResult) bo
 	if actionKey == "" || review.ActionKey != actionKey {
 		return false
 	}
-	return review.coversReasons(result) && review.coversFiles(result)
+	return review.coversReasons(result) && review.coversFiles(result, action.Invocation.OnlyReads)
 }
 
 func (review *CurrentActionReview) coversReasons(result *ApprovalResult) bool {
@@ -262,7 +262,7 @@ func (m DetectionMatch) sameRule(other DetectionMatch) bool {
 	return m == other
 }
 
-func (review *CurrentActionReview) coversFiles(result *ApprovalResult) bool {
+func (review *CurrentActionReview) coversFiles(result *ApprovalResult, onlyReads bool) bool {
 	if slices.Contains(result.Decision.Gates(), api.GateAgentPolicyChange) {
 		if len(result.Shown.AgentPolicy) == 0 {
 			return false
@@ -273,9 +273,9 @@ func (review *CurrentActionReview) coversFiles(result *ApprovalResult) bool {
 			}
 		}
 	}
-	// What an action reads decides what it writes. A reason that concerns no
-	// file is answered whatever a reading command opens.
-	onlyReads := !slices.ContainsFunc(result.Shown.Files, func(file ShownFile) bool { return file.Change != FileRead })
+	// What an action reads decides what it writes or sends. A reason that
+	// concerns no file is answered whatever a reading command opens.
+	onlyReads = onlyReads && !slices.ContainsFunc(result.Shown.Files, func(file ShownFile) bool { return file.Change != FileRead })
 	everyFile := !onlyReads || slices.ContainsFunc(result.Decision.Cited, func(fact gate.Fact) bool {
 		return fact.Key == gate.FactKeyFilePath && fact.Source != gate.SourceActionFiles
 	})

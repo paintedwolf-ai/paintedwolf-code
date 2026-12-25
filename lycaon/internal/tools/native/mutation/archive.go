@@ -133,8 +133,8 @@ type collectRule struct {
 func (inv *invocation) collect(base string, operands []string, rule collectRule, budget *archiveBudget) ([]sourceEntry, error) {
 	var out []sourceEntry
 	stored := map[string]string{}
-	var visit func(name string) error
-	visit = func(name string) error {
+	var visit func(name string, found bool) error
+	visit = func(name string, found bool) error {
 		if err := inv.ctx.Err(); err != nil {
 			return err
 		}
@@ -158,6 +158,9 @@ func (inv *invocation) collect(base string, operands []string, rule collectRule,
 		if (excluded && (rule.prune || !info.IsDir())) || bound.Resolved.Abs == rule.archive {
 			return nil
 		}
+		if found && !excluded && info.Mode()&os.ModeSymlink == 0 && bound.LeavesOut(false) {
+			return nil
+		}
 		if err := budget.entry(); err != nil {
 			return err
 		}
@@ -177,7 +180,7 @@ func (inv *invocation) collect(base string, operands []string, rule collectRule,
 			}
 			sort.Strings(names)
 			for _, child := range names {
-				if err := visit(filepath.Join(name, child)); err != nil {
+				if err := visit(filepath.Join(name, child), true); err != nil {
 					return err
 				}
 			}
@@ -202,7 +205,7 @@ func (inv *invocation) collect(base string, operands []string, rule collectRule,
 		return nil
 	}
 	for _, operand := range operands {
-		if err := visit(operand); err != nil {
+		if err := visit(operand, false); err != nil {
 			return nil, err
 		}
 	}

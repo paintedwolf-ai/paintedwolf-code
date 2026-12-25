@@ -147,12 +147,8 @@ func (d *BoundDir) Child(name string) (BoundPath, error) {
 	return child, nil
 }
 
-// VisibleChild applies the namespace's recovery exclusions and leaves out what
-// reading takes an answer of its own.
+// VisibleChild applies the namespace's recovery exclusions.
 func (d *BoundDir) VisibleChild(name string) bool {
-	if d.dir.leaves(d.dir.Resolved.Abs + string(filepath.Separator) + name) {
-		return false
-	}
 	if strings.Contains(d.dir.Resolved.Abs, settingsoverlay.DirName()) || name == settingsoverlay.DirName() || name == settingsoverlay.RecoveryDirName {
 		child := d.dir.Resolved.Abs + string(filepath.Separator) + name
 		return !settingsoverlay.HasRecoverySegment(child) && !settingsoverlay.IsRecoveryOnlyDir(child)
@@ -207,9 +203,6 @@ func (d *BoundDir) StatBoundChild(child BoundPath, name string) (fseffect.EntryS
 // StatChildFollowed resolves a symlink child's target through the held root.
 func (d *BoundDir) StatChildFollowed(child BoundPath) (fseffect.EntryStat, error) {
 	st, err := d.root.Stat(child.exactRelative, true, func(actual string) error {
-		if d.dir.leaves(actual) {
-			return fs.ErrNotExist
-		}
 		if child.admitRead == nil {
 			return nil
 		}
@@ -255,33 +248,40 @@ func (p BoundPath) ReadDir() ([]string, error) {
 	return dir.Names(DirectoryNames{IncludeHidden: true})
 }
 
-// leaves reports, and records, a found file whose content stays out.
-func (p BoundPath) leaves(path string) bool {
-	return p.leftOut != nil && !p.leftOut.NamesOnly() && p.leftOut.Leave(path)
+// LeavesOut reports, and records, a found file whose content stays out. A caller
+// asks when it would read the file otherwise, so what its own options pass over
+// is never reported. For a linked entry the file it points at counts too.
+func (p BoundPath) LeavesOut(linked bool) bool {
+	if p.leftOut == nil || p.leftOut.NamesOnly() {
+		return false
+	}
+	return p.leftOut.Leave(p.Resolved.Abs) || linked && p.leftOut.Leave(fspath.CanonicalPath(p.Resolved.Abs))
 }
 
-// StaysClosed reports, and records, a found folder whose entries a call that
-// shows only names must not list.
+// StaysClosed reports, and records, a found folder whose entries stay out.
 func (p BoundPath) StaysClosed() bool {
-	return p.leftOut != nil && p.leftOut.NamesOnly() && p.leftOut.Leave(fspath.CanonicalPath(p.Resolved.Abs))
+	return p.leftOut != nil && (p.leftOut.Leave(p.Resolved.Abs) || p.leftOut.Leave(fspath.CanonicalPath(p.Resolved.Abs)))
 }
 
-// ReadDirFollowed is ReadDir for a caller that reads what linked entries point
-// at: it also leaves out a link to a file that stays out.
-func (p BoundPath) ReadDirFollowed() ([]string, error) {
+// ReadDirFollowed is ReadDir for a caller that reads what the entries hold or
+// point at: it passes over what excluded names and leaves out what stays out.
+func (p BoundPath) ReadDirFollowed(excluded func(name string) bool) ([]string, error) {
 	dir, err := p.OpenDir()
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = dir.Close() }()
 	names, err := dir.Names(DirectoryNames{IncludeHidden: true})
-	if err != nil || p.leftOut == nil || p.leftOut.NamesOnly() {
-		return names, err
+	if err != nil {
+		return nil, err
 	}
 	kept := make([]string, 0, len(names))
 	for _, name := range names {
+		if excluded != nil && excluded(name) {
+			continue
+		}
 		child, st, err := dir.StatChild(name)
-		if err == nil && st.Mode&fs.ModeSymlink != 0 && p.leaves(fspath.CanonicalPath(child.Resolved.Abs)) {
+		if err == nil && child.LeavesOut(st.Mode&fs.ModeSymlink != 0) {
 			continue
 		}
 		// The caller meets any other fault when it reads the entry.

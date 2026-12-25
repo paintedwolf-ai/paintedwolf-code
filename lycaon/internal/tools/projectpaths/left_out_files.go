@@ -5,7 +5,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -17,10 +16,7 @@ type leftOutFiles struct {
 	holds  func() *hitl.ReadHolds
 	branch string
 	names  bool
-	// changes are the places the call changes. Its question about one covers
-	// everything in it.
-	changes []string
-	record  *tools.LeftOutRecord
+	record *tools.LeftOutRecord
 
 	mu   sync.Mutex
 	dirs map[string]string
@@ -29,16 +25,13 @@ type leftOutFiles struct {
 
 // NewLeftOutFiles binds what holds reads of one call to its record. Holds is
 // asked for when the first walk needs it.
-func NewLeftOutFiles(tc tools.ToolContext, changes []string, holds func() *hitl.ReadHolds) sandbox.LeftOutFiles {
+func NewLeftOutFiles(tc tools.ToolContext, holds func() *hitl.ReadHolds) sandbox.LeftOutFiles {
 	files := &leftOutFiles{holds: sync.OnceValue(holds), record: tc.Effects.LeftOut, dirs: map[string]string{}}
 	if operation := tc.Invocation.NativeOperation; operation != nil {
 		files.names = operation.NamesOnly()
 	}
 	if branch := strings.TrimSpace(tc.Source.WorkerBranchRoot); branch != "" {
 		files.branch = fspath.CanonicalPath(branch)
-	}
-	for _, path := range changes {
-		files.changes = append(files.changes, fspath.CanonicalPath(path))
 	}
 	return files
 }
@@ -85,11 +78,6 @@ func (l *leftOutFiles) at(path string) (hitl.HeldRead, bool) {
 	}
 	dir, name := filepath.Split(filepath.Clean(path))
 	path = filepath.Join(l.canonicalDir(dir), name)
-	for _, changed := range l.changes {
-		if confine.PathAtOrUnder(path, changed) {
-			return hitl.HeldRead{}, false
-		}
-	}
 	named := path
 	if l.branch != "" {
 		if rel, err := filepath.Rel(l.branch, path); err == nil && filepath.IsLocal(rel) {

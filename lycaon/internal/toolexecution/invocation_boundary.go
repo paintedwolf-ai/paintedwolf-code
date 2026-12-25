@@ -301,7 +301,7 @@ func (e *Executor) applyPreInvokePolicy(
 			if !hitl.CheckpointAuthorizes(preApproved.final) || preApproved.approval == nil {
 				continue
 			}
-			fileAccess = append(fileAccess, preApproved.approval.FileAccess...)
+			fileAccess = append(fileAccess, preApproved.accessFor(tool, *tc)...)
 			tc.Files.ApprovedFileAccess = fileAccess
 			confReq = e.Boundary.approvedConfineRequest(ctx, *tc, confReq)
 			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)

@@ -131,6 +131,7 @@ func (e *Boundary) outsideFileAction(ctx context.Context, tc tools.ToolContext, 
 	action.Invocation.Files = []string{target.Path}
 	action.Invocation.ResolvedFiles = []string{fspath.CanonicalPath(target.Path)}
 	action.Invocation.NativePathTargets = []hitl.NativePathTarget{target}
+	action.Invocation.OnlyReads = !target.Write
 	return action
 }
 

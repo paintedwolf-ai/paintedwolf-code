@@ -49,17 +49,38 @@ type preInvokeToolPolicyApproved struct {
 // shownTo returns what the card showed for the command now starting. Its reasons
 // hold for the whole call, the files it named only for the command naming them.
 func (p preInvokeToolPolicyApproved) shownTo(tool string, tc tools.ToolContext) *hitl.ApprovalResult {
-	own := tool == p.tool && len(p.nodes) == 0
-	if op := tc.Invocation.NativeOperation; op != nil {
-		in := op.Invocation()
-		own = in.SourceUnitID == commandprogram.SubmittedSourceUnit && slices.Contains(p.nodes, in.Identity.NodeID)
-	}
-	if own {
+	if p.isAbout(tool, tc) {
 		return p.approval
 	}
 	approval := *p.approval
 	approval.Shown.Files = nil
 	return &approval
+}
+
+func (p preInvokeToolPolicyApproved) isAbout(tool string, tc tools.ToolContext) bool {
+	op := tc.Invocation.NativeOperation
+	if op == nil {
+		return tool == p.tool && len(p.nodes) == 0
+	}
+	in := op.Invocation()
+	return in.SourceUnitID == commandprogram.SubmittedSourceUnit && slices.Contains(p.nodes, in.Identity.NodeID)
+}
+
+// accessFor returns the file access of this part of the card for the command
+// now starting. What another command may read is no answer to sending it, and a
+// sensitive file is open to another command only for reading.
+func (p preInvokeToolPolicyApproved) accessFor(tool string, tc tools.ToolContext) []pathgrant.Path {
+	op := tc.Invocation.NativeOperation
+	if op == nil || len(p.nodes) == 0 || op.OnlyReads() || p.isAbout(tool, tc) {
+		return p.approval.FileAccess
+	}
+	if op.Sends() {
+		return nil
+	}
+	sensitive := hitl.SensitiveSubjects(p.approval.Decision)
+	return slices.DeleteFunc(slices.Clone(p.approval.FileAccess), func(access pathgrant.Path) bool {
+		return access.Access == pathgrant.AccessRead && slices.Contains(sensitive, access.Path)
+	})
 }
 
 // namedFiles records the files a command's own words can name, as they are while

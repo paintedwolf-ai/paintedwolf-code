@@ -118,7 +118,7 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 			// The copy operation stages and reviews the destination before publication.
 			// Remove the source only after that publication succeeds.
 			copyOperation, err := (&CopyTool{Boundary: t.Boundary}).Begin(CopyInput{
-				Pairs: []FilePair{pair}, Recursive: in.Directories, NoClobber: in.NoClobber,
+				Pairs: []FilePair{pair}, Recursive: in.Directories, NoClobber: in.NoClobber, Moves: true,
 			}, in.Memory)
 			if err != nil {
 				return result, err

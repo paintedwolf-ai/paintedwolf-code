@@ -161,7 +161,7 @@
       "effects": [
         {
           "requires": [
-            "read"
+            "pure"
           ],
           "mode": "always"
         }
@@ -242,7 +242,7 @@
       "effects": [
         {
           "requires": [
-            "read"
+            "pure"
           ],
           "mode": "always"
         }

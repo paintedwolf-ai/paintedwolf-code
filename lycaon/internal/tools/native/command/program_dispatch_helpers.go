@@ -353,58 +353,80 @@ func programOperationDefinition(definition toolcontract.OperationDefinition, sec
 	return updated
 }
 
-func (d *ProgramDispatcher) childEffectSet(ctx context.Context, spec toolcontract.CommandSpecification, mode string, request commandprogram.OperationRequest) *toolcontract.CommandEffects {
-	requiresBound := false
-	for _, effect := range spec.Effects {
-		if effect.Mode == mode && slices.Contains(effect.Requires, "bound-child-effect-set") {
-			requiresBound = true
-			break
-		}
+// bindOperation binds the reached operation with what the children it runs do.
+func (d *ProgramDispatcher) bindOperation(ctx context.Context, definition toolcontract.OperationDefinition, spec toolcontract.CommandSpecification, mode string, request commandprogram.OperationRequest) (toolcontract.BoundOperation, error) {
+	effects, children := d.childEffectSet(ctx, spec, mode, request)
+	bound, err := toolcontract.BindOperation(definition, request.Invocation, spec.Name, mode, effects)
+	if err != nil {
+		return bound, err
 	}
-	var effects toolcontract.CommandEffects
-	if requiresBound {
-		effects = d.boundChildEffects(ctx, spec, request)
+	return bound.WithChildren(children.reads), nil
+}
+
+// childUse is what a dispatched command does: its effects, and whether it may
+// read what a file holds.
+type childUse struct {
+	effects toolcontract.CommandEffects
+	reads   bool
+}
+
+// childEffectSet is the effect set a mode takes from outside its own catalog
+// entry, and what its children do.
+func (d *ProgramDispatcher) childEffectSet(ctx context.Context, spec toolcontract.CommandSpecification, mode string, request commandprogram.OperationRequest) (*toolcontract.CommandEffects, childUse) {
+	var children childUse
+	effect, _ := spec.Effect(mode)
+	// find runs what -exec names in its other modes too.
+	if effect.DispatchesChild() || spec.Child != nil && spec.Child.Source == toolcontract.ChildFromOptionValues {
+		children = d.boundChildUse(ctx, spec, request)
 	}
+	effects := children.effects
 	if request.StreamPreparation != nil {
 		effects |= request.StreamPreparation.RequiredEffects()
 	}
 	if effects == 0 {
-		return nil
+		return nil, children
 	}
-	return &effects
+	return &effects, children
 }
 
-// boundChildEffects is the effect set of the command a dispatcher runs, so the
-// outer preflight reviews what the child will do. A child it cannot classify
-// counts as every effect.
-func (d *ProgramDispatcher) boundChildEffects(ctx context.Context, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest) toolcontract.CommandEffects {
-	readonly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-	childArgv, dispatches := commandmode.ChildArgv(d.binder, spec, request.Argv)
-	if !dispatches {
-		return readonly
-	}
-	if len(childArgv) == 0 {
-		return readonly
-	}
-	return d.commandEffects(ctx, childArgv, 0)
+// boundChildUse is what the commands a dispatcher runs do, so the outer
+// preflight reviews what each child will do. A child it cannot classify counts
+// as every effect.
+func (d *ProgramDispatcher) boundChildUse(ctx context.Context, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest) childUse {
+	children, _ := commandmode.ChildArgvs(d.binder, spec, request.Argv)
+	return d.commandsUse(ctx, children, 0)
 }
 
 // maxChildDepth bounds dispatchers nested in dispatchers (env FOO=1 xargs ...).
 const maxChildDepth = 4
 
-// commandEffects is what argv's command will do: the mode its owner selects
+// commandsUse is the union of what each command line does; none only reads names.
+func (d *ProgramDispatcher) commandsUse(ctx context.Context, commands [][]string, depth int) childUse {
+	var use childUse
+	for _, argv := range commands {
+		child := d.commandUse(ctx, argv, depth)
+		use.effects |= child.effects
+		use.reads = use.reads || child.reads
+	}
+	if use.effects == 0 {
+		use.effects, _ = toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	}
+	return use
+}
+
+// commandUse is what argv's command will do: the mode its owner selects
 // for argv, or the union across its modes when no owner can say from argv
-// alone. A dispatcher contributes its own child's effects, and a child that
+// alone. A dispatcher contributes its own children's, and a child that
 // needs a nested command it does not name counts as every effect.
-func (d *ProgramDispatcher) commandEffects(ctx context.Context, argv []string, depth int) toolcontract.CommandEffects {
-	every := toolcontract.AllCommandEffects()
+func (d *ProgramDispatcher) commandUse(ctx context.Context, argv []string, depth int) childUse {
+	every := childUse{effects: toolcontract.AllCommandEffects(), reads: true}
 	spec, ok := d.childSpec(argv)
 	if !ok || depth >= maxChildDepth {
 		return every
 	}
 	if spec.ProgramSelector {
 		external, _ := toolcontract.NewCommandEffects(toolcontract.CommandExternalExec)
-		return external
+		return childUse{effects: external, reads: true}
 	}
 	effects := spec.Effects
 	if len(effects) == 0 {
@@ -416,29 +438,29 @@ func (d *ProgramDispatcher) commandEffects(ctx context.Context, argv []string, d
 			return every
 		}
 	}
-	var union toolcontract.CommandEffects
+	var union childUse
 	for _, effect := range effects {
 		var child *toolcontract.CommandEffects
-		if slices.Contains(effect.Requires, "bound-child-effect-set") {
-			nested, dispatches := commandmode.ChildArgv(d.binder, spec, valueFields(argv))
+		if effect.DispatchesChild() {
+			nested, dispatches := commandmode.ChildArgvs(d.binder, spec, valueFields(argv))
 			switch {
 			case !dispatches:
 				return every
 			case len(nested) == 0:
 				continue
 			}
-			set := d.commandEffects(ctx, nested, depth+1)
-			child = &set
+			use := d.commandsUse(ctx, nested, depth+1)
+			child, union.reads = &use.effects, union.reads || use.reads
 		}
 		compiled, err := effect.CommandEffects(child)
 		if err != nil {
 			return every
 		}
-		union |= compiled
+		union.effects |= compiled
+		union.reads = union.reads || effect.ReadsContent()
 	}
-	if union == 0 {
-		readonly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-		return readonly
+	if union.effects == 0 {
+		union.effects, _ = toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	}
 	return union
 }

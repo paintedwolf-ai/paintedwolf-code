@@ -205,8 +205,12 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 			}
 		}
 	}
-	if cfg.programRead != nil && len(ProgramReads(action, cfg.decision)) > 0 {
-		options[0].Coverage, options[0].ExpiresWhen, options[0].ReaskWhen = cfg.programRead.Coverage, cfg.programRead.ExpiresWhen, cfg.programRead.ReaskWhen
+	if reads := ProgramReads(action, cfg.decision); cfg.programRead != nil && len(reads) > 0 {
+		words := *cfg.programRead
+		if words.Sensitive != nil && slices.ContainsFunc(reads, func(read ProgramRead) bool { return read.Sensitive }) {
+			words = *words.Sensitive
+		}
+		options[0].Coverage, options[0].ExpiresWhen, options[0].ReaskWhen = words.Coverage, words.ExpiresWhen, words.ReaskWhen
 	}
 	options = append(options, cfg.quietOptions...)
 
@@ -667,11 +671,21 @@ func selectedFileSubject(action ProposedAction, target gate.FileTarget) (pathgra
 	return subject, err == nil
 }
 
+// ProgramRead is one place an answer opened for the rest of a program.
+type ProgramRead struct {
+	Place pathgrant.Path
+	// Sensitive marks a file that asks wherever it lies. Its answer holds for
+	// commands that only read.
+	Sensitive bool
+}
+
 // ProgramReads names the places a yes to this decision opens for the rest of
-// the program: those of a card that asks only about ordinary reading outside
-// the project. A folder that merely holds a sensitive place counts; that place
-// asks on its own. A card with any other reason answers its own action alone.
-func ProgramReads(action ProposedAction, decision *gate.Decision) []pathgrant.Path {
+// the program: those of a card that asks only about reading. A folder that
+// merely holds a sensitive place counts; that place asks on its own. Of the
+// sensitive places only a file that the card's own command reads and does
+// nothing else with counts, never a folder. A card with any other reason
+// answers its own action alone.
+func ProgramReads(action ProposedAction, decision *gate.Decision) []ProgramRead {
 	if decision == nil || decision.File == nil {
 		return nil
 	}
@@ -684,17 +698,53 @@ func ProgramReads(action ProposedAction, decision *gate.Decision) []pathgrant.Pa
 		}
 	}
 	for _, target := range append([]gate.FileTarget{*decision.File}, decision.File.Others...) {
-		if target.Mode != gate.ModeRead || (target.Sensitive || target.ProtectedSubject) && !target.OnlyHolds {
+		if target.Mode != gate.ModeRead || asksItself(target) && (!action.Invocation.OnlyReads || !readsContent(action, target.Path)) {
 			return nil
 		}
 	}
+	sensitive := SensitiveSubjects(decision)
 	subjects, err := SelectedFileSubjects(action, *decision.File)
 	if err != nil {
 		return nil
 	}
-	reads := make([]pathgrant.Path, 0, len(subjects))
+	reads := make([]ProgramRead, 0, len(subjects))
 	for _, subject := range subjects {
-		reads = append(reads, pathgrant.Path{Path: subject.Path, Access: pathgrant.AccessRead, Tree: subject.Folder})
+		read := ProgramRead{
+			Place:     pathgrant.Path{Path: subject.Path, Access: pathgrant.AccessRead, Tree: subject.Folder},
+			Sensitive: slices.Contains(sensitive, subject.Path),
+		}
+		if read.Sensitive && subject.Folder {
+			return nil
+		}
+		reads = append(reads, read)
 	}
 	return reads
+}
+
+// asksItself reports a target that a sensitive place names, rather than one
+// that merely holds such a place.
+func asksItself(target gate.FileTarget) bool {
+	return (target.Sensitive || target.ProtectedSubject) && !target.OnlyHolds
+}
+
+// SensitiveSubjects lists the canonical paths on a card that ask because of
+// what they are.
+func SensitiveSubjects(decision *gate.Decision) []string {
+	if decision == nil || decision.File == nil {
+		return nil
+	}
+	var paths []string
+	for _, target := range append([]gate.FileTarget{*decision.File}, decision.File.Others...) {
+		if asksItself(target) {
+			paths = append(paths, pathgrant.Canonical(target.Path))
+		}
+	}
+	return paths
+}
+
+// readsContent reports whether the action reads what the named file holds.
+func readsContent(action ProposedAction, path string) bool {
+	return !slices.ContainsFunc(action.Invocation.NativePathTargets, func(target NativePathTarget) bool {
+		return target.NamesOnly && strings.TrimSpace(target.Path) == path
+	})
 }

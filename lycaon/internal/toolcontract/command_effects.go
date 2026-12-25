@@ -78,9 +78,21 @@ func (effects CommandEffects) Classes() []CommandEffectClass {
 const listRequirement = "list"
 
 // NamesOnly reports whether the mode shows names and attributes of files and
-// reads no content.
+// reads no content. What a child it runs reads is not part of the answer.
 func (r EffectRequirement) NamesOnly() bool {
-	return slices.Contains(r.Requires, listRequirement) && !slices.Contains(r.Requires, "read")
+	return slices.Contains(r.Requires, listRequirement) && !r.ReadsContent()
+}
+
+// ReadsContent reports whether the mode may read what a file holds, apart from
+// what a child it runs reads. Only requirements known to need no content say no.
+func (r EffectRequirement) ReadsContent() bool {
+	return len(r.Requires) == 0 || slices.ContainsFunc(r.Requires, func(requirement string) bool {
+		switch requirement {
+		case "pure", listRequirement, "write", "recovery", "review", "revision", "platform-metadata-capability", "bound-child-effect-set":
+			return false
+		}
+		return true
+	})
 }
 
 // CommandEffects compiles the selected catalog mode's requirements. Dynamic
