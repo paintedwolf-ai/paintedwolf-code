@@ -178,65 +178,6 @@ func (q *Queries) ListActiveScanSeries(ctx context.Context) ([]ScanSeries, error
 	return items, nil
 }
 
-const listDueScanSeries = `-- name: ListDueScanSeries :many
-SELECT canonical_path, scanner_id, categories_json, desired_pass_id, desired_paths_json, desired_trigger, dirty_since_at, due_at, max_due_at, dispatch_token, claim_heartbeat_at, dispatch_pass_id, dispatch_paths_json, dispatch_trigger, active_scan_id, last_file_count, last_started_at, last_completed_at, last_successful_scan_id, last_covered_snapshot_id, last_covered_execution_fingerprint, updated_at FROM scan_series
-WHERE (due_at != '' AND due_at <= ?1)
-   OR (dispatch_token != '' AND claim_heartbeat_at <= ?2)
-ORDER BY due_at, canonical_path, scanner_id
-`
-
-type ListDueScanSeriesParams struct {
-	NowAt           string `json:"now_at"`
-	RecoverBeforeAt string `json:"recover_before_at"`
-}
-
-// Only the claim holder's heartbeat keeps a dispatch claim live.
-func (q *Queries) ListDueScanSeries(ctx context.Context, arg ListDueScanSeriesParams) ([]ScanSeries, error) {
-	rows, err := q.db.QueryContext(ctx, listDueScanSeries, arg.NowAt, arg.RecoverBeforeAt)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ScanSeries
-	for rows.Next() {
-		var i ScanSeries
-		if err := rows.Scan(
-			&i.CanonicalPath,
-			&i.ScannerID,
-			&i.CategoriesJson,
-			&i.DesiredPassID,
-			&i.DesiredPathsJson,
-			&i.DesiredTrigger,
-			&i.DirtySinceAt,
-			&i.DueAt,
-			&i.MaxDueAt,
-			&i.DispatchToken,
-			&i.ClaimHeartbeatAt,
-			&i.DispatchPassID,
-			&i.DispatchPathsJson,
-			&i.DispatchTrigger,
-			&i.ActiveScanID,
-			&i.LastFileCount,
-			&i.LastStartedAt,
-			&i.LastCompletedAt,
-			&i.LastSuccessfulScanID,
-			&i.LastCoveredSnapshotID,
-			&i.LastCoveredExecutionFingerprint,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listScanSeriesForPath = `-- name: ListScanSeriesForPath :many
 SELECT canonical_path, scanner_id, categories_json, desired_pass_id, desired_paths_json, desired_trigger, dirty_since_at, due_at, max_due_at, dispatch_token, claim_heartbeat_at, dispatch_pass_id, dispatch_paths_json, dispatch_trigger, active_scan_id, last_file_count, last_started_at, last_completed_at, last_successful_scan_id, last_covered_snapshot_id, last_covered_execution_fingerprint, updated_at FROM scan_series WHERE canonical_path = ? ORDER BY scanner_id
 `
@@ -314,45 +255,57 @@ func (q *Queries) ListScanSeriesRoots(ctx context.Context) ([]string, error) {
 	return items, nil
 }
 
-const nextScanSeriesDue = `-- name: NextScanSeriesDue :one
-SELECT CAST(COALESCE(MIN(due_at), '') AS TEXT) FROM scan_series AS series
-WHERE due_at != '' AND dispatch_token = ''
-  AND NOT EXISTS (
-    SELECT 1 FROM scan_series AS member
-    WHERE member.canonical_path = series.canonical_path
-      AND (member.scanner_id = series.scanner_id
-        OR (series.desired_pass_id != '' AND member.desired_pass_id = series.desired_pass_id))
-      AND (member.dispatch_token != '' OR EXISTS (
-        SELECT 1 FROM code_scans AS scan
-        WHERE scan.canonical_path = member.canonical_path
-          AND scan.scanner_id = member.scanner_id
-          AND scan.status IN (
-              -- codegen:CodeScanStatus.active:start
-              'pending', 'running'
-              -- codegen:CodeScanStatus.active:end
-          )
-      ))
-  )
+const listScheduledScanSeries = `-- name: ListScheduledScanSeries :many
+SELECT canonical_path, scanner_id, categories_json, desired_pass_id, desired_paths_json, desired_trigger, dirty_since_at, due_at, max_due_at, dispatch_token, claim_heartbeat_at, dispatch_pass_id, dispatch_paths_json, dispatch_trigger, active_scan_id, last_file_count, last_started_at, last_completed_at, last_successful_scan_id, last_covered_snapshot_id, last_covered_execution_fingerprint, updated_at FROM scan_series
+WHERE due_at != '' OR dispatch_token != ''
+ORDER BY canonical_path, scanner_id
 `
 
-// A pass is due only when all members are free to start together.
-func (q *Queries) NextScanSeriesDue(ctx context.Context) (string, error) {
-	row := q.db.QueryRowContext(ctx, nextScanSeriesDue)
-	var column_1 string
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
-const oldestScanDispatchHeartbeat = `-- name: OldestScanDispatchHeartbeat :one
-SELECT CAST(COALESCE(MIN(claim_heartbeat_at), '') AS TEXT) FROM scan_series
-WHERE dispatch_token != ''
-`
-
-func (q *Queries) OldestScanDispatchHeartbeat(ctx context.Context) (string, error) {
-	row := q.db.QueryRowContext(ctx, oldestScanDispatchHeartbeat)
-	var column_1 string
-	err := row.Scan(&column_1)
-	return column_1, err
+// Scheduled rows are those with a due time or an active dispatch lease.
+func (q *Queries) ListScheduledScanSeries(ctx context.Context) ([]ScanSeries, error) {
+	rows, err := q.db.QueryContext(ctx, listScheduledScanSeries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ScanSeries
+	for rows.Next() {
+		var i ScanSeries
+		if err := rows.Scan(
+			&i.CanonicalPath,
+			&i.ScannerID,
+			&i.CategoriesJson,
+			&i.DesiredPassID,
+			&i.DesiredPathsJson,
+			&i.DesiredTrigger,
+			&i.DirtySinceAt,
+			&i.DueAt,
+			&i.MaxDueAt,
+			&i.DispatchToken,
+			&i.ClaimHeartbeatAt,
+			&i.DispatchPassID,
+			&i.DispatchPathsJson,
+			&i.DispatchTrigger,
+			&i.ActiveScanID,
+			&i.LastFileCount,
+			&i.LastStartedAt,
+			&i.LastCompletedAt,
+			&i.LastSuccessfulScanID,
+			&i.LastCoveredSnapshotID,
+			&i.LastCoveredExecutionFingerprint,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const upsertScanSeries = `-- name: UpsertScanSeries :exec
