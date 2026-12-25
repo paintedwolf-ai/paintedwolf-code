@@ -675,6 +675,8 @@ export const API_ERROR_CODE = {
   MCP_OAUTH_FAILED: "mcp_oauth_failed",
   MCP_OAUTH_NOT_SUPPORTED: "mcp_oauth_not_supported",
   MCP_OAUTH_REGISTRATION_REQUIRED: "mcp_oauth_registration_required",
+  MCP_SIGN_IN_ADDRESS_REFUSED: "mcp_sign_in_address_refused",
+  MCP_SIGN_IN_ADDRESS_UNKNOWN: "mcp_sign_in_address_unknown",
   MCP_RECIPE_NOT_FOUND: "mcp_recipe_not_found",
   MCP_PERSIST_FAILED: "mcp_persist_failed",
   REMOTE_REQUIRES_HTTPS: "remote_requires_https",

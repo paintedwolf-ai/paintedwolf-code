@@ -6495,6 +6495,8 @@ type McpProvider struct {
 	CredentialWire  McpCredentialWire `json:"credential_wire,omitempty"`
 	// Header name when credential_wire is header.
 	CredentialHeader string `json:"credential_header,omitempty"`
+	// Origins the person lets this provider name for sign-in, wherever they are.
+	SignInAddresses []string `json:"sign_in_addresses,omitempty"`
 }
 
 // McpProviderListResponse
@@ -12459,6 +12461,8 @@ type UpdateMcpProviderRequest struct {
 	CredentialWire *McpCredentialWire `json:"credential_wire,omitempty"`
 	// Header name when credential_wire is header.
 	CredentialHeader *string `json:"credential_header,omitempty"`
+	// Origins this provider may name for sign-in, wherever they are. Replaces the list; remote http:// is refused.
+	SignInAddresses *[]string `json:"sign_in_addresses,omitempty"`
 }
 
 // UpdatePowerSettingsRequest

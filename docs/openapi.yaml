@@ -26824,6 +26824,11 @@ components:
         credential_header:
           type: string
           description: Header name when credential_wire is header.
+        sign_in_addresses:
+          type: array
+          items:
+            type: string
+          description: Origins the person lets this provider name for sign-in, wherever they are.
     McpOAuthStartResponse:
       x-go-generate: true
       type: object
@@ -28522,6 +28527,13 @@ components:
           x-go-pointer: true
           type: string
           description: Header name when credential_wire is header.
+        sign_in_addresses:
+          x-go-pointer: true
+          type: array
+          items:
+            type: string
+          description: |
+            Origins this provider may name for sign-in, wherever they are. Replaces the list; remote http:// is refused.
     CreateProviderRequest:
       x-go-generate: true
       type: object
@@ -31603,6 +31615,8 @@ components:
         - mcp_oauth_failed
         - mcp_oauth_not_supported
         - mcp_oauth_registration_required
+        - mcp_sign_in_address_refused
+        - mcp_sign_in_address_unknown
         - mcp_recipe_not_found
         - mcp_persist_failed
         - remote_requires_https
