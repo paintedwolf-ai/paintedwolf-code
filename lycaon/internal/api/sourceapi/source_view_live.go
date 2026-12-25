@@ -65,15 +65,14 @@ func (r *treeRefresher) notify() {
 
 func (r *treeRefresher) run(ctx context.Context) {
 	// Tracked work outlives its parent's cancellation; the view's end stops it.
-	ctx, stop := context.WithCancel(ctx)
+	ctx, stop := untilViewEnds(ctx, r.ctx, context.Canceled)
 	defer stop()
-	defer context.AfterFunc(r.ctx, stop)() //nolint:contextcheck // the view's own end stops its tracked refresh
 	for {
 		select {
 		case <-r.wake:
 		default:
 		}
-		if !waitTreeReviewQuiet(ctx, r.wake, r.quiet, r.maximum) {
+		if !waitTreeReviewQuiet(ctx, r.wake, r.quiet, r.maximum) || ctx.Err() != nil {
 			r.mu.Lock()
 			r.refreshing = false
 			r.mu.Unlock()
@@ -109,5 +108,20 @@ func waitTreeReviewQuiet(ctx context.Context, wake <-chan struct{}, quiet, maxim
 		case <-wake:
 			settled.Reset(quiet)
 		}
+	}
+}
+
+// untilViewEnds derives a context that ends with view. context.AfterFunc
+// alone cancels on another goroutine when view has already ended, so work
+// could start for a closed view; that case cancels before return instead.
+func untilViewEnds(parent, view context.Context, cause error) (context.Context, func()) {
+	ctx, cancel := context.WithCancelCause(parent)
+	stop := context.AfterFunc(view, func() { cancel(cause) })
+	if view.Err() != nil {
+		cancel(cause)
+	}
+	return ctx, func() {
+		stop()
+		cancel(context.Canceled)
 	}
 }
