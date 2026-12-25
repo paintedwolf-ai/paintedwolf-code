@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
@@ -40,19 +41,8 @@ func TestTerminalAndCommandShareLaunchEnvironmentAndScratch(t *testing.T) {
 	}})
 	executableDir = filepath.Join(f.Dir, "bin")
 	testutil.FailErr(t, "fixture executable directory", os.Mkdir(executableDir, 0o755))
-	probe := `#!/bin/sh
-printf '%s\n' "${TERMINAL_ENGINE_CANARY-unset}" "$TERMINAL_FIXTURE_VALUE" "$SCRATCH_DIR" "$TMPDIR" "$TMP" "$TEMP" "$PWD" > "$1"
-printf '%s' "$$" > "$1.pid"
-if [ -t 0 ] && [ -t 1 ]; then
-    printf 'tty\n' >> "$1"
-    printf 'terminal ready\n'
-    IFS= read -r input
-    printf '%s' "$input" > sent.txt
-else
-    printf 'pipe\n' >> "$1"
-fi
-`
-	testutil.FailErr(t, "fixture executable", os.WriteFile(filepath.Join(executableDir, "terminal-launch-probe"), []byte(probe), 0o755))
+	gate := openTerminalCompletionGate(t, f.Dir)
+	testutil.FailErr(t, "fixture executable", os.WriteFile(filepath.Join(executableDir, "terminal-launch-probe"), []byte(terminalLaunchProbeScript), 0o755))
 	raw, err := f.Call(t, t.Context(), "TERMINAL_FIXTURE_VALUE=provided terminal-launch-probe command.txt")
 	testutil.FailErr(t, "command external launch", err)
 	var outcome command.ProgramOutcome
@@ -67,7 +57,11 @@ fi
 	tc.Invocation.ID = ""
 	tc.Effects.Out = &tools.ToolInvocationOut{}
 	raw, err = registry.Run(t.Context(), terminal.OpenToolName, map[string]any{
-		"command": "terminal-launch-probe terminal.txt", "env": map[string]any{"TERMINAL_FIXTURE_VALUE": "provided"},
+		"command": "terminal-launch-probe terminal.txt",
+		"env": map[string]any{
+			"TERMINAL_FIXTURE_VALUE": "provided",
+			"TERMINAL_RELEASE_GATE":  "release.fifo",
+		},
 	}, tc)
 	testutil.FailErr(t, "terminal launch", err)
 	var opened terminal.OpenResult
@@ -133,10 +127,137 @@ fi
 	if _, err := f.Background.Terminal.ClosePTY("another-session", opened.ID); err == nil {
 		t.Fatal("another session closed the terminal")
 	}
-	_, err = registry.Run(t.Context(), terminal.SendToolName, map[string]any{"id": opened.ID, "input": "interactive{Enter}"}, tc)
+	verifyTerminalInputCompletion(t, registry, f, tc, opened.ID, gate)
+	_, err = registry.Run(context.Background(), terminal.CloseToolName, map[string]any{"id": opened.ID}, tc)
+	testutil.FailErr(t, "close own terminal", err)
+}
+
+func verifyTerminalInputCompletion(t *testing.T, registry *tools.DefaultRegistry, f *programtest.Fixture, tc tools.ToolContext, handle string, gate *os.File) {
+	t.Helper()
+	sendRaw, err := registry.Run(t.Context(), terminal.SendToolName, map[string]any{"id": handle, "input": "interactive{Enter}"}, tc)
 	testutil.FailErr(t, "send terminal input", err)
-	_, err = registry.Run(t.Context(), terminal.ReadToolName, map[string]any{"id": opened.ID, "idle_ms": 100.0, "timeout_ms": 2000.0}, tc)
+	var sent terminal.SendResult
+	testutil.FailErr(t, "terminal send outcome", json.Unmarshal([]byte(sendRaw), &sent))
+	if sent.ID != handle || !sent.Confined {
+		t.Fatalf("terminal send outcome=%+v", sent)
+	}
+	earlyRaw, err := registry.Run(t.Context(), terminal.ReadToolName, map[string]any{"id": handle, "idle_ms": 100.0, "timeout_ms": 2000.0}, tc)
+	testutil.FailErr(t, "observe terminal before completion", err)
+	var early terminal.TerminalReadResult
+	testutil.FailErr(t, "early terminal read outcome", json.Unmarshal([]byte(earlyRaw), &early))
+	if !early.Running || early.ExitCode != nil {
+		t.Fatalf("idle-bounded read before child completion=%+v", early)
+	}
+	if _, err := os.ReadFile(filepath.Join(f.Dir, "sent.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("sent.txt before child completion err=%v, want not exist", err)
+	}
+	// Keep gate open until cleanup so a buffered release survives if the child
+	// has not opened release.fifo yet.
+	_, err = gate.WriteString("go\n")
+	testutil.FailErr(t, "release terminal completion gate", err)
+	exitCode, stopped, err := f.Background.Lifecycle.Wait(t.Context(), tc.Identity.SessionID, handle)
+	testutil.FailErr(t, "wait for terminal completion", err)
+	if exitCode != 0 || stopped {
+		t.Fatalf("terminal completion exitCode=%d stopped=%v", exitCode, stopped)
+	}
+	doneRaw, err := registry.Run(t.Context(), terminal.ReadToolName, map[string]any{"id": handle, "idle_ms": 100.0, "timeout_ms": 2000.0}, tc)
 	testutil.FailErr(t, "observe terminal completion", err)
+	var done terminal.TerminalReadResult
+	testutil.FailErr(t, "completed terminal read outcome", json.Unmarshal([]byte(doneRaw), &done))
+	if done.Running || done.ExitCode == nil || *done.ExitCode != 0 {
+		t.Fatalf("completed terminal read=%+v", done)
+	}
+	body, err := os.ReadFile(filepath.Join(f.Dir, "sent.txt"))
+	testutil.FailErr(t, "terminal received input", err)
+	if string(body) != "interactive" {
+		t.Fatalf("terminal input=%q", body)
+	}
+}
+
+const terminalLaunchProbeScript = `#!/bin/sh
+printf '%s\n' "${TERMINAL_ENGINE_CANARY-unset}" "$TERMINAL_FIXTURE_VALUE" "$SCRATCH_DIR" "$TMPDIR" "$TMP" "$TEMP" "$PWD" > "$1"
+printf '%s' "$$" > "$1.pid"
+if [ -t 0 ] && [ -t 1 ]; then
+    printf 'tty\n' >> "$1"
+    printf 'terminal ready\n'
+    IFS= read -r input
+    if [ -n "${TERMINAL_RELEASE_GATE:-}" ]; then
+        IFS= read -r _ < "$TERMINAL_RELEASE_GATE"
+    fi
+    printf '%s' "$input" > sent.txt
+else
+    printf 'pipe\n' >> "$1"
+fi
+`
+
+func openTerminalCompletionGate(t *testing.T, dir string) *os.File {
+	t.Helper()
+	gatePath := filepath.Join(dir, "release.fifo")
+	testutil.FailErr(t, "terminal completion gate", syscall.Mkfifo(gatePath, 0o600))
+	gate, err := os.OpenFile(gatePath, os.O_RDWR, 0)
+	testutil.FailErr(t, "open terminal completion gate", err)
+	t.Cleanup(func() { _ = gate.Close() })
+	return gate
+}
+
+func TestTerminalCompletionGateRetainsReleaseBeforeChildOpensReader(t *testing.T) {
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_BYPASS_APPROVALS", "0")
+	t.Setenv("LYCAON_SANDBOX", "on")
+	t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
+	scratch, data := t.TempDir(), t.TempDir()
+	var executableDir string
+	var tc tools.ToolContext
+	f := programtest.New(t, programtest.Options{Context: func(_ string, current *tools.ToolContext) {
+		current.Host.SessionScratchDir = scratch
+		current.Host.HostDataDir = data
+		current.Host.HostResourcePathExtra = []string{executableDir}
+		tc = *current
+	}})
+	executableDir = filepath.Join(f.Dir, "bin")
+	testutil.FailErr(t, "fixture executable directory", os.Mkdir(executableDir, 0o755))
+	gate := openTerminalCompletionGate(t, f.Dir)
+	_, err := gate.WriteString("go\n")
+	testutil.FailErr(t, "pre-release terminal completion gate", err)
+	testutil.FailErr(t, "fixture executable", os.WriteFile(filepath.Join(executableDir, "terminal-launch-probe"), []byte(terminalLaunchProbeScript), 0o755))
+	_, err = f.Call(t, t.Context(), "TERMINAL_FIXTURE_VALUE=provided terminal-launch-probe command.txt")
+	testutil.FailErr(t, "initialize fixture tool context", err)
+	f.Background.Output.SetCaptureProjector(f.Runtime.Projector)
+	registry := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register terminal owners", RegisterTerminalSessionTools(registry, f.Background))
+	tc.Identity.ToolCallID = "terminal-prerelease-fixture"
+	tc.Invocation.ID = ""
+	tc.Effects.Out = &tools.ToolInvocationOut{}
+	raw, err := registry.Run(t.Context(), terminal.OpenToolName, map[string]any{
+		"command": "terminal-launch-probe terminal.txt",
+		"env": map[string]any{
+			"TERMINAL_FIXTURE_VALUE": "provided",
+			"TERMINAL_RELEASE_GATE":  "release.fifo",
+		},
+	}, tc)
+	testutil.FailErr(t, "terminal launch", err)
+	var opened terminal.OpenResult
+	testutil.FailErr(t, "terminal outcome", json.Unmarshal([]byte(raw), &opened))
+	t.Cleanup(func() { _, _ = f.Background.Terminal.ClosePTY(tc.Identity.SessionID, opened.ID) })
+	sendRaw, err := registry.Run(t.Context(), terminal.SendToolName, map[string]any{"id": opened.ID, "input": "interactive{Enter}"}, tc)
+	testutil.FailErr(t, "send terminal input", err)
+	var sent terminal.SendResult
+	testutil.FailErr(t, "terminal send outcome", json.Unmarshal([]byte(sendRaw), &sent))
+	if sent.ID != opened.ID || !sent.Confined {
+		t.Fatalf("terminal send outcome=%+v", sent)
+	}
+	exitCode, stopped, err := f.Background.Lifecycle.Wait(t.Context(), tc.Identity.SessionID, opened.ID)
+	testutil.FailErr(t, "wait for terminal completion", err)
+	if exitCode != 0 || stopped {
+		t.Fatalf("terminal completion exitCode=%d stopped=%v", exitCode, stopped)
+	}
+	doneRaw, err := registry.Run(t.Context(), terminal.ReadToolName, map[string]any{"id": opened.ID, "idle_ms": 100.0, "timeout_ms": 2000.0}, tc)
+	testutil.FailErr(t, "observe terminal completion", err)
+	var done terminal.TerminalReadResult
+	testutil.FailErr(t, "completed terminal read outcome", json.Unmarshal([]byte(doneRaw), &done))
+	if done.Running || done.ExitCode == nil || *done.ExitCode != 0 {
+		t.Fatalf("completed terminal read=%+v", done)
+	}
 	body, err := os.ReadFile(filepath.Join(f.Dir, "sent.txt"))
 	testutil.FailErr(t, "terminal received input", err)
 	if string(body) != "interactive" {
