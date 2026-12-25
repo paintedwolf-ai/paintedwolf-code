@@ -85,9 +85,14 @@ func (p *programHost) programWithoutProgress(t *testing.T, program, approvals st
 
 // programModel answers "run the program" with one command call.
 func programModel(args map[string]any) modelcall.LLMClient {
+	return programModelCall("program-1", args)
+}
+
+// programModelCall is programModel for a call with that ID.
+func programModelCall(id string, args map[string]any) modelcall.LLMClient {
 	return llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
 		Pattern:      "run the program",
-		ToolCalls:    []llm.MockToolCall{{ID: "program-1", Name: "command", Args: args}},
+		ToolCalls:    []llm.MockToolCall{{ID: id, Name: "command", Args: args}},
 		FollowUpText: "Program finished.",
 	}}})
 }

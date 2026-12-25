@@ -55,7 +55,7 @@ type Worker struct {
 	StopRequestedAt   string                `json:"stop_requested_at,omitempty"`
 	StopRequestedSeq  int64                 `json:"stop_requested_seq,omitempty"`
 	StopReason        string                `json:"stop_reason,omitempty"`
-	// TextCopied means the assignment holds text that its coordinator copied.
+	// TextCopied means that the worker holds text that its coordinator copied.
 	TextCopied bool   `json:"text_copied,omitempty"`
 	CreatedAt  string `json:"created_at"`
 	UpdatedAt  string `json:"updated_at,omitempty"`
@@ -472,14 +472,28 @@ func (s *Store) SetResultsAhead(ctx context.Context, actor Actor, op Op, workerI
 	})
 }
 
-// TextCopied reports whether the worker that jobID runs was assigned copied
-// text.
+// TextCopied reports whether the worker that jobID runs holds copied text.
 func (s *Store) TextCopied(ctx context.Context, jobID string) (bool, error) {
 	copied, err := s.q.WorkerTextCopied(ctx, jobID)
 	if db.IsNoRows(err) {
 		return false, nil
 	}
 	return copied != 0, err
+}
+
+// MarkTextCopied records that the worker holds text that its coordinator copied.
+func (s *Store) MarkTextCopied(ctx context.Context, actor Actor, workerID string) error {
+	if err := actor.check(); err != nil {
+		return err
+	}
+	return s.transact(ctx, func(q *db.Queries, _ *sql.Tx) error {
+		w, err := coordinatorWorker(ctx, q, actor, workerID)
+		if err != nil {
+			return err
+		}
+		_, err = q.SetWorkerTextCopied(ctx, db.SetWorkerTextCopiedParams{UpdatedAt: s.stamp(), ID: w.ID})
+		return err
+	})
 }
 
 // RequestStop records a stop request and its reason on the worker's row and

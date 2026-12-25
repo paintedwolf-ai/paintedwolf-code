@@ -36,7 +36,7 @@ func (scriptedRoot) Release() {}
 
 func propose(t *testing.T, call *recordcommits.Call, operation string) *recordcommits.Proposal {
 	t.Helper()
-	p, err := call.Propose(context.Background(), operation, finding(operation), nil)
+	p, err := call.Propose(context.Background(), operation, finding(operation), recordcommits.Admission{})
 	testutil.FailErr(t, "propose "+operation, err)
 	return p
 }

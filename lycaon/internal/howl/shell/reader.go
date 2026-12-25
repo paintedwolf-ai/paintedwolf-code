@@ -174,7 +174,7 @@ func (p *Prepared) Execute(params Parameters) (*Cursor, error) {
 			err = s.advancePrefix("sql", p.text, s.result.Evidence[start:])
 		}
 		if err != nil {
-			cur.err = &diagnostic{&StatementError{Index: max(1, s.statements), Err: err}}
+			cur.err = &diagnostic{s.store.in.Records.statementFailure(s.statements, s.store.policy.Reach, err)}
 		}
 	}()
 	select {

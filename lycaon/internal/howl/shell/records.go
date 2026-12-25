@@ -30,14 +30,9 @@ type RecordRequestHost struct {
 	Relations []recordrelations.Relation
 	// IDMinter allocates IDs for host-owned ID columns. It never reuses one.
 	IDMinter func(ctx context.Context, relation, column string) (any, error)
-	// Admit judges a commit's requests and gives their preparers, before the
-	// approval and again after any wait.
-	Admit recordcommits.Admission
-	// Approve reviews a commit's complete requests and may wait for a person. No
-	// lease, gate or main transaction is held meanwhile. A typed refusal refuses
-	// the commit. It returns the approval a person resolved, or nothing when no
-	// person was asked.
-	Approve func(context.Context, []recordrelations.WriteRequest) (string, error)
+	// Admission decides one commit. A transaction that also changes a root keeps
+	// its writer lease while a person answers. A typed refusal refuses the commit.
+	Admission func() recordcommits.Admission
 }
 
 // AdmitsWrites reports whether the session's mode and the kind of call allow
@@ -52,17 +47,20 @@ func (h *RecordRequestHost) writable(reach *recordrelations.Reach) map[string]re
 	if reach == nil || !h.AdmitsWrites() {
 		return nil
 	}
-	relations := h.Relations
-	if relations == nil {
-		relations = recordrelations.All()
-	}
 	out := map[string]recordrelations.Relation{}
-	for _, rel := range relations {
+	for _, rel := range h.relations() {
 		if reach.MayWrite(rel, h.Mode, h.Store.Serves) {
 			out[admit.Fold(string(rel.Name))] = rel
 		}
 	}
 	return out
+}
+
+func (h *RecordRequestHost) relations() []recordrelations.Relation {
+	if h.Relations != nil {
+		return h.Relations
+	}
+	return recordrelations.All()
 }
 
 func (h *RecordRequestHost) writeHost() recordsql.WriteHost {
@@ -92,6 +90,19 @@ func (h *RecordRequestHost) Begin(toolCallID string) *RecordRequests {
 type RecordRequests struct {
 	host *RecordRequestHost
 	call *recordcommits.Call
+}
+
+// statementFailure names the failed statement. A refused record write also says
+// what its table takes from an actor with reach.
+func (r *RecordRequests) statementFailure(index int, reach *recordrelations.Reach, err error) error {
+	if invalid, ok := PlanInvalidRefusal(err); ok && r != nil && reach != nil && r.host.AdmitsWrites() {
+		for _, rel := range r.host.relations() {
+			if admit.Fold(string(rel.Name)) == admit.Fold(invalid.Table) {
+				invalid.Accepts = reach.Statements(rel, r.host.Mode, r.host.Store.Serves)
+			}
+		}
+	}
+	return &StatementError{Index: max(1, index), Err: err}
 }
 
 // In returns the call's requests for another kind of execution within it.
@@ -145,35 +156,49 @@ func (r *RecordRequests) approved(ctx context.Context, operationID string, reque
 	if operationID == "" {
 		return nil, fail(Admission, "a record write requires operation identity")
 	}
-	proposal, err := r.call.Propose(ctx, operationID, requests, r.host.Admit)
+	proposal, err := r.call.Propose(ctx, operationID, requests, r.host.admission())
 	if err != nil {
 		return nil, recordFailure(err)
 	}
-	if r.host.Approve == nil {
-		return proposal, nil
+	return proposal, nil
+}
+
+// admission decides one commit, and gives a failed approval its kind.
+func (h *RecordRequestHost) admission() recordcommits.Admission {
+	if h.Admission == nil {
+		return recordcommits.Admission{}
 	}
-	approval, err := r.host.Approve(ctx, proposal.Requests())
+	admission := h.Admission()
+	if approve := admission.Approve; approve != nil {
+		admission.Approve = func(ctx context.Context, requests []recordrelations.WriteRequest, answered func(context.Context, string) error) error {
+			return approvalFailure(approve(ctx, requests, answered))
+		}
+	}
+	return admission
+}
+
+func approvalFailure(err error) error {
 	switch {
-	case err == nil:
-		proposal.Approved(approval)
-		return proposal, nil
+	case err == nil, recordcommits.Refused(err), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return err
 	case errors.Is(err, ErrReviewDenied), Kind(err) == ReviewDenied:
-		return nil, classify(ReviewDenied, err)
-	case recordcommits.Refused(err), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return nil, err
+		return classify(ReviewDenied, err)
 	default:
-		return nil, classify(Admission, err)
+		return classify(Admission, err)
 	}
 }
 
 // recordFailure gives a store error the kind the host reports.
 func recordFailure(err error) error {
 	var missing *recordcommits.ServiceError
+	var classified *failure
 	switch {
 	case err == nil:
 		return nil
 	case errors.Is(err, recordcommits.ErrUncertain):
 		return classify(Uncertain, err)
+	case errors.As(err, &classified):
+		return err
 	case recordcommits.Refused(err), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return err
 	case errors.Is(err, recordcommits.ErrHeld):

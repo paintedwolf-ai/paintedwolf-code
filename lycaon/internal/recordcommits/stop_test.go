@@ -30,7 +30,7 @@ func TestStoppedSessionStartsNothing(t *testing.T) {
 	}{
 		{"end part", func(t *testing.T, b *recordcommitstest.Bench) *recordcommits.Call {
 			call := b.Store.Begin("s", "call", "worker")
-			p, err := call.Propose(t.Context(), "op", slices.Concat(finding("said"), atEnd("later")), nil)
+			p, err := call.Propose(t.Context(), "op", slices.Concat(finding("said"), atEnd("later")), recordcommits.Admission{})
 			testutil.FailErr(t, "propose", err)
 			_, err = call.Commit(t.Context(), p)
 			testutil.FailErr(t, "commit", err)
@@ -38,7 +38,7 @@ func TestStoppedSessionStartsNothing(t *testing.T) {
 		}, []string{"said"}},
 		{"commit part behind an unread root", func(t *testing.T, b *recordcommitstest.Bench) *recordcommits.Call {
 			call := b.Store.Begin("s", "call", "worker")
-			p, err := call.Propose(t.Context(), "op", finding("start"), nil)
+			p, err := call.Propose(t.Context(), "op", finding("start"), recordcommits.Admission{})
 			testutil.FailErr(t, "propose", err)
 			pending, err := call.Prepare(t.Context(), p, "root", 1)
 			testutil.FailErr(t, "prepare", err)
@@ -83,7 +83,7 @@ func TestStoppedSessionStartsNothing(t *testing.T) {
 func TestStopEndsOnlyWhatRan(t *testing.T) {
 	b := recordcommitstest.New(t, "s", "other")
 	call := b.Store.Begin("s", "call", "worker")
-	p, err := call.Propose(t.Context(), "op", atEnd("owed"), nil)
+	p, err := call.Propose(t.Context(), "op", atEnd("owed"), recordcommits.Admission{})
 	testutil.FailErr(t, "propose", err)
 	_, err = call.Commit(t.Context(), p)
 	testutil.FailErr(t, "commit", err)
@@ -123,7 +123,7 @@ func TestValidateSeesWhatEarlierCommitsOwe(t *testing.T) {
 	}
 	commit := func(c *recordcommits.Call, op string, requests []recordrelations.WriteRequest) {
 		t.Helper()
-		p, err := c.Propose(t.Context(), op, requests, nil)
+		p, err := c.Propose(t.Context(), op, requests, recordcommits.Admission{})
 		testutil.FailErr(t, "propose "+op, err)
 		_, err = c.Commit(t.Context(), p)
 		testutil.FailErr(t, "commit "+op, err)

@@ -60,9 +60,9 @@ func (o *observed) Committed(_ context.Context, _ recordcommits.Commit, rows []r
 }
 
 func preparedBy(p recordcommits.Preparer) recordcommits.Admission {
-	return func(context.Context, []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
+	return recordcommits.Admission{Admit: func(context.Context, []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
 		return map[string]recordcommits.Preparer{recordcommitstest.Findings: p}, nil
-	}
+	}}
 }
 
 // numbering completes each request with a value it never gives twice.
@@ -126,10 +126,14 @@ func TestWhatIsApprovedIsWhatIsApplied(t *testing.T) {
 			}
 			b.Open()
 			call := b.Store.Begin("s", "call", "worker")
-			p, err := call.Propose(t.Context(), "op", slices.Concat(finding("one"), finding("two")), preparedBy(&numbering{}))
+			admission := preparedBy(&numbering{})
+			var shown []recordrelations.WriteRequest
+			admission.Approve = func(ctx context.Context, requests []recordrelations.WriteRequest, answered func(context.Context, string) error) error {
+				shown = requests
+				return answered(ctx, "approval-1")
+			}
+			p, err := call.Propose(t.Context(), "op", slices.Concat(finding("one"), finding("two")), admission)
 			testutil.FailErr(t, "propose", err)
-			shown := p.Requests()
-			p.Approved("approval-1")
 			testutil.FailErr(t, name, route(t, b, call, p))
 			for i, prepared := range []string{"3", "4"} {
 				shown[i].Prepared = json.RawMessage(prepared)
@@ -173,7 +177,7 @@ func TestCodedRefusalSurvivesItsRecord(t *testing.T) {
 				}
 				b.Open()
 				call := b.Store.Begin("s", "call", "worker")
-				p, err := call.Propose(t.Context(), "op", slices.Concat(finding("one"), finding("two")), nil)
+				p, err := call.Propose(t.Context(), "op", slices.Concat(finding("one"), finding("two")), recordcommits.Admission{})
 				testutil.FailErr(t, "propose", err)
 				err = route(t, b, call, p)
 				if name == "recovery" {

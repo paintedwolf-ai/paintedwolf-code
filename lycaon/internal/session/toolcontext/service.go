@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/limits"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
-	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -22,7 +21,6 @@ import (
 
 type Sessions interface {
 	Get(ctx context.Context, id string) (*api.Session, error)
-	ResolveEffectiveMode(ctx context.Context, id string) (store.RootAuthority, error)
 }
 
 type Transcript interface {

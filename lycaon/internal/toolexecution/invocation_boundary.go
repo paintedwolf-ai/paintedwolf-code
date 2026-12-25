@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretcap"
@@ -329,19 +330,11 @@ func (e *Executor) applyPreInvokePolicy(
 			recordAuthorizedCheckpoint(ctx, proposedActionFromPolicy(priorEval), final)
 		}
 	}
-	policyEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
-	policyEval.CurrentActionReview = tc.CurrentActionReview(args, confReq)
-	policyEval.BoundaryApprovalSatisfied = boundaryApprovalSatisfied
-	policyEval.PolicyWritesReviewed = boundaryApprovalSatisfied &&
-		tc.HasExecutionApproval() &&
-		(confReq.HostExecution || confReq.ProcessControl || confReq.CredentialStore)
-	decision, err := e.Metadata.policy.Evaluate(ctx, policyEval)
-	if err != nil {
+	act := &policyAct{tool: tool, profileID: profileID, args: args, tc: tc, confine: confReq, boundaryApprovalSatisfied: boundaryApprovalSatisfied}
+	if err := e.Boundary.judge(ctx, act); err != nil {
 		return nil, err
 	}
-	if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision); err != nil {
-		return nil, err
-	}
+	decision := act.decision
 	changesFiles := tc.Invocation.Contract.Supports(toolcontract.CapabilityFileChange)
 	needsGate := len(tc.Files.PolicyWriteGrants) != 0 || changesFiles && decision.RequiresApproval
 	needsCheckpoint := needsGate || decision.RequiresApproval && !toolcontract.IsClass(tool, toolcontract.ClassProcessControl)
@@ -361,41 +354,108 @@ func (e *Executor) applyPreInvokePolicy(
 		return args, nil
 	}
 	if decision.RequiresApproval {
-		recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(policyEval)).String(), "")
+		recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(act.eval)).String(), "")
 		if slot, ok := ctx.Value(preInvokeToolPolicyCaptureKey{}).(**hitl.ApprovalResult); ok && slot != nil {
 			*slot = decision.Approval
 		}
 	}
-	for decision.RequiresApproval {
-		reviewedApproval := decision.Approval
-		runArgs, err := e.Approvals.awaitApproval(ctx, tool, args, tc, reviewedApproval, confReq)
+	err := e.Boundary.reviewUntilSettled(ctx, []*policyAct{act}, func(ctx context.Context, _ []*policyAct) error {
+		runArgs, err := e.Approvals.awaitApproval(ctx, tool, act.args, tc, act.decision.Approval, confReq)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		args = runArgs
-		if reviewedApproval == nil {
-			break
+		act.args = runArgs
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return act.args, nil
+}
+
+// policyAct is one act that the policy judges: a tool call, or a record write
+// that stands for one. Its context keeps what a person has reviewed.
+type policyAct struct {
+	tool, profileID           string
+	args                      map[string]any
+	tc                        *tools.ToolContext
+	confine                   confine.Request
+	boundaryApprovalSatisfied bool
+	// refused gives a refusal the form that the act's caller reports. It is nil
+	// for a tool call.
+	refused func(error) error
+
+	eval     platform.PolicyContext
+	decision *platform.PolicyDecision
+	// settled means that a person approved without a reason to judge again by.
+	settled bool
+}
+
+func (a *policyAct) refuse(err error) error {
+	if err == nil || a.refused == nil {
+		return err
+	}
+	return a.refused(err)
+}
+
+// judge decides the act by the policy that holds now. What a person has
+// reviewed for this act counts as answered.
+func (b *Boundary) judge(ctx context.Context, act *policyAct) error {
+	if act.settled {
+		return nil
+	}
+	act.eval = b.preInvokePolicyContext(act.tool, act.profileID, act.args, *act.tc, act.confine)
+	act.eval.CurrentActionReview = act.tc.CurrentActionReview(act.args, act.confine)
+	act.eval.BoundaryApprovalSatisfied = act.boundaryApprovalSatisfied
+	act.eval.PolicyWritesReviewed = act.boundaryApprovalSatisfied &&
+		act.tc.HasExecutionApproval() &&
+		(act.confine.HostExecution || act.confine.ProcessControl || act.confine.CredentialStore)
+	decision, err := b.Metadata.policy.Evaluate(ctx, act.eval)
+	if err != nil {
+		return err
+	}
+	if err := b.Approvals.checkPolicyDecision(ctx, act.eval, decision); err != nil {
+		return act.refuse(err)
+	}
+	act.decision = decision
+	return nil
+}
+
+// reviewUntilSettled asks about the judged acts that still need a person, and
+// judges all of them again after the answer, until nothing is open.
+func (b *Boundary) reviewUntilSettled(ctx context.Context, acts []*policyAct, ask func(ctx context.Context, open []*policyAct) error) error {
+	for {
+		open := slices.DeleteFunc(slices.Clone(acts), func(act *policyAct) bool { return !act.decision.RequiresApproval })
+		if len(open) == 0 {
+			return nil
 		}
-		tc.Files.ApprovedFileAccess = append(slices.Clone(tc.Files.ApprovedFileAccess), reviewedApproval.FileAccess...)
-		if e.Boundary.pathGrantsSource != nil {
-			tc.Files.PathGrants = e.Boundary.pathGrants(*tc)
+		if err := ask(ctx, open); err != nil {
+			return err
 		}
-		policyEval = e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
-		tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(policyEval), reviewedApproval)
-		policyEval.CurrentActionReview = tc.CurrentActionReview(args, confReq)
-		policyEval.BoundaryApprovalSatisfied = boundaryApprovalSatisfied
-		policyEval.PolicyWritesReviewed = boundaryApprovalSatisfied &&
-			tc.HasExecutionApproval() &&
-			(confReq.HostExecution || confReq.ProcessControl || confReq.CredentialStore)
-		decision, err = e.Metadata.policy.Evaluate(ctx, policyEval)
-		if err != nil {
-			return nil, err
+		for _, act := range open {
+			b.recordReview(act)
 		}
-		if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision); err != nil {
-			return nil, err
+		for _, act := range acts {
+			if err := b.judge(ctx, act); err != nil {
+				return err
+			}
 		}
 	}
-	return args, nil
+}
+
+// recordReview keeps what the person has just approved with the act.
+func (b *Boundary) recordReview(act *policyAct) {
+	reviewed := act.decision.Approval
+	if reviewed == nil {
+		act.decision, act.settled = &platform.PolicyDecision{Allowed: true}, true
+		return
+	}
+	act.tc.Files.ApprovedFileAccess = append(slices.Clone(act.tc.Files.ApprovedFileAccess), reviewed.FileAccess...)
+	if b.pathGrantsSource != nil {
+		act.tc.Files.PathGrants = b.pathGrants(*act.tc)
+	}
+	eval := b.preInvokePolicyContext(act.tool, act.profileID, act.args, *act.tc, act.confine)
+	act.tc.RecordCurrentActionReview(act.args, act.confine, proposedActionFromPolicy(eval), reviewed)
 }
 
 func (b *Boundary) preflightFileAccess(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext) error {

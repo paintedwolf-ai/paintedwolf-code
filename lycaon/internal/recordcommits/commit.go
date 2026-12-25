@@ -61,14 +61,20 @@ type Proposal struct {
 	commit   Commit
 	requests []recordrelations.WriteRequest
 	admit    Admission
-	// waited means that time passed since the requests were prepared.
+	// waited means that time passed since the requests were settled.
 	waited bool
 }
 
-// Admission judges a commit's requests by what the host's state is now, and
-// returns the preparers of their services for that state. A typed refusal
-// refuses the commit.
-type Admission func(ctx context.Context, requests []recordrelations.WriteRequest) (map[string]Preparer, error)
+// Admission decides one commit by what the host's state is now. The store asks
+// it before the commit and again after any wait, so it keeps what a person has
+// already answered. A typed refusal refuses the commit.
+type Admission struct {
+	// Admit judges the requests and returns the preparers of their services.
+	Admit func(ctx context.Context, requests []recordrelations.WriteRequest) (map[string]Preparer, error)
+	// Approve reviews the prepared requests and may wait for a person. It calls
+	// answered with each approval that a person resolved, before it judges by it.
+	Approve func(ctx context.Context, requests []recordrelations.WriteRequest, answered func(ctx context.Context, approvalID string) error) error
+}
 
 // Requests returns a copy of the proposal's requests for the approval to show.
 func (p *Proposal) Requests() []recordrelations.WriteRequest {
@@ -77,12 +83,6 @@ func (p *Proposal) Requests() []recordrelations.WriteRequest {
 		out[i] = r.Clone()
 	}
 	return out
-}
-
-// Approved names the approval that a person resolved for the proposal. A person
-// takes time, so the requests are prepared again before they are applied.
-func (p *Proposal) Approved(approvalID string) {
-	p.commit.Approval, p.waited = approvalID, approvalID != ""
 }
 
 // running fails once the call has ended or its session was stopped.
@@ -112,16 +112,36 @@ func (c *Call) Propose(ctx context.Context, operationID string, requests []recor
 		p.requests[i] = r.Clone()
 		p.requests[i].Position = i + 1
 	}
-	return p, p.prepare(ctx)
+	_, err = p.settle(ctx)
+	return p, err
+}
+
+// settle prepares the requests and has them approved. A person takes time, so
+// the requests are prepared again after each answer. It reports whether a
+// person was asked.
+func (p *Proposal) settle(ctx context.Context) (asked bool, err error) {
+	p.waited = false
+	if err := p.prepare(ctx); err != nil || p.admit.Approve == nil {
+		return false, err
+	}
+	var changed error
+	err = p.admit.Approve(ctx, p.Requests(), func(ctx context.Context, approvalID string) error {
+		p.commit.Approval, asked = approvalID, true
+		changed = p.prepare(ctx)
+		return changed
+	})
+	if changed != nil {
+		return asked, changed
+	}
+	return asked, err
 }
 
 // prepare admits the requests and completes them for the state the host is in.
 func (p *Proposal) prepare(ctx context.Context) error {
-	p.waited = false
-	if p.admit == nil {
+	if p.admit.Admit == nil {
 		return nil
 	}
-	preparers, err := p.admit(ctx, p.Requests())
+	preparers, err := p.admit.Admit(ctx, p.Requests())
 	if err != nil {
 		return err
 	}
@@ -158,20 +178,19 @@ func ofService(requests []recordrelations.WriteRequest, name string) []recordrel
 // Commit applies a proposal that changed no root. A refusal rolls everything
 // back and leaves no record.
 func (c *Call) Commit(ctx context.Context, p *Proposal) (Record, error) {
-	commit := p.commit
 	s := c.store
-	r := newRecord(commit, p.requests)
+	r := newRecord(p.commit, p.requests)
 	r.holder, r.fence = s.holder, 1
 	leave, answered, err := s.whenFree(ctx, p, &r, func(q *db.Queries, tx *sql.Tx) error {
 		if err := c.running(); err != nil {
 			return err
 		}
-		if err := s.validate(ctx, tx, commit, r.requests()); err != nil {
+		if err := s.validate(ctx, tx, r.Commit, r.requests()); err != nil {
 			return err
 		}
 		if r.commitPart {
 			var err error
-			if r.CommitOutcome, err = s.apply(ctx, tx, commit, r.CommitRequests); err != nil {
+			if r.CommitOutcome, err = s.apply(ctx, tx, r.Commit, r.CommitRequests); err != nil {
 				return err
 			}
 		}
@@ -183,12 +202,12 @@ func (c *Call) Commit(ctx context.Context, p *Proposal) (Record, error) {
 		if err != nil {
 			return Record{}, err
 		}
-		s.wake(ctx, commit, r.CommitRequests, r.CommitOutcome)
+		s.wake(ctx, r.Commit, r.CommitRequests, r.CommitOutcome)
 		return r, nil
 	}
 	r, err = s.answer(ctx, r, err)
 	if err == nil {
-		s.wake(ctx, commit, r.CommitRequests, r.CommitOutcome)
+		s.wake(ctx, r.Commit, r.CommitRequests, r.CommitOutcome)
 	}
 	return r, err
 }
@@ -226,15 +245,14 @@ func (p *Pending) Release() {
 // Prepare records and validates a proposal that also changes a root.
 // generation is the one the root's commit creates.
 func (c *Call) Prepare(ctx context.Context, p *Proposal, rootID string, generation int64) (*Pending, error) {
-	commit := p.commit
 	s := c.store
-	r := newRecord(commit, p.requests)
+	r := newRecord(p.commit, p.requests)
 	r.State, r.RootID, r.RootGeneration, r.holder, r.fence = Prepared, rootID, generation, s.holder, 1
 	leave, answered, err := s.whenFree(ctx, p, &r, func(q *db.Queries, tx *sql.Tx) error {
 		if err := c.running(); err != nil {
 			return err
 		}
-		if err := s.validate(ctx, tx, commit, r.requests()); err != nil {
+		if err := s.validate(ctx, tx, r.Commit, r.requests()); err != nil {
 			return err
 		}
 		return insert(ctx, q, r)
@@ -547,22 +565,29 @@ func servicesOf(requests []recordrelations.WriteRequest) []string {
 
 // whenFree runs fn in a transaction that found no earlier commit holding the
 // same services in this session. A held commit waits outside the transaction for
-// a record to move and then looks again. HoldWait is only its deadline. Each
-// attempt takes the gates of the commit part and opens them before it waits. On
-// success they stay closed until the caller calls leave.
+// a record to move and then looks again. HoldWait is only its deadline, and the
+// time that a person takes to answer does not count toward it. Each attempt
+// takes the gates of the commit part and opens them before it waits. On success
+// they stay closed until the caller calls leave.
 //
-// Requests that waited, for an approval or for a record, are prepared again
-// before the attempt, so nothing is applied by what was true before the wait.
+// Requests that waited for a record are settled again before the attempt, so
+// nothing is applied by what was true before the wait.
 func (s *Store) whenFree(ctx context.Context, p *Proposal, r *Record, fn func(q *db.Queries, tx *sql.Tx) error) (leave func(), answered bool, err error) {
 	services := servicesOf(r.requests())
 	expired, stop := s.after(HoldWait)
-	defer stop()
+	defer func() { stop() }()
 	for {
 		moved := s.movement()
 		if p.waited {
-			if err := p.prepare(ctx); err != nil {
+			asked, err := p.settle(ctx)
+			if err != nil {
 				return func() {}, true, err
 			}
+			if asked {
+				stop()
+				expired, stop = s.after(HoldWait)
+			}
+			r.Approval = p.commit.Approval
 			r.place(p.requests)
 		}
 		leave, answered, err = s.attempt(ctx, *r, func(q *db.Queries, tx *sql.Tx) error {

@@ -254,6 +254,8 @@ type RequestInvalidError struct {
 	Reason  string
 	RowID   string
 	Trigger string
+	// Accepts lists the statements that the table takes from this actor.
+	Accepts []string
 }
 
 func (e *RequestInvalidError) Error() string {

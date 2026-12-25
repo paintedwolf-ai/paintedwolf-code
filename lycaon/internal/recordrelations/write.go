@@ -652,30 +652,3 @@ func discriminatorsDisjoint(a, b *WriteDiscriminator) bool {
 	}
 	return true
 }
-
-// Statements lists the statements the relation takes, with the columns that
-// each update may set.
-func (w *WriteSpec) Statements() []string {
-	if w == nil {
-		return nil
-	}
-	var out []string
-	for _, op := range w.Operations {
-		for _, form := range op.Forms {
-			text := ""
-			switch form.Kind {
-			case WriteFormInsert:
-				text = "`INSERT`"
-			case WriteFormUpdate:
-				text = "`UPDATE (" + strings.Join(form.Columns, ", ") + ")`"
-			case WriteFormDelete:
-				text = "`DELETE`"
-			case WriteFormInsertSelect:
-			}
-			if text != "" && !slices.Contains(out, text) {
-				out = append(out, text)
-			}
-		}
-	}
-	return out
-}

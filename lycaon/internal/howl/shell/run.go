@@ -103,7 +103,7 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 		err = nil
 	}
 	if err != nil {
-		err = &StatementError{Index: max(1, s.statements), Err: err}
+		err = s.store.in.Records.statementFailure(s.statements, s.store.policy.Reach, err)
 	}
 	return s.result, err
 }

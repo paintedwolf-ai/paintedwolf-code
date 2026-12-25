@@ -577,9 +577,14 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 
 // StopTx records the same stop in the caller's transaction. The caller cancels
 // the round it returns after the commit; recovery does when the host ends
-// before that.
-func (s *Service) StopTx(ctx context.Context, tx *sql.Tx, actor workerrecords.Actor, op workerrecords.Op, workerID, reason string) (Stop, error) {
-	return s.recordStop(ctx, s.Reader.Records.Within(tx), actor, op, workerID, reason)
+// before that. A copied reason is text of another's, which the worker then holds.
+func (s *Service) StopTx(ctx context.Context, tx *sql.Tx, actor workerrecords.Actor, op workerrecords.Op, workerID, reason string, copied bool) (Stop, error) {
+	records := s.Reader.Records.Within(tx)
+	stop, err := s.recordStop(ctx, records, actor, op, workerID, reason)
+	if err != nil || !copied || reason == "" {
+		return stop, err
+	}
+	return stop, records.MarkTextCopied(ctx, actor, workerID)
 }
 
 func (s *Service) recordStop(ctx context.Context, records *workerrecords.Store, actor workerrecords.Actor, op workerrecords.Op, workerID, reason string) (Stop, error) {

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -184,34 +185,103 @@ func TestAnEditorActionWritesNoWorkers(t *testing.T) {
 	}
 }
 
-// What the person changes while the card is open holds for the start that they
-// then approve.
-func TestAnApprovedStartFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
+// What the person changes while the card is open holds for the commit that they
+// then approve. Every record operation that the host serves and that stands for
+// a tool has a case here.
+func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 	p := newProgramHost(t)
-	for name, c := range map[string]struct {
-		change func(*testing.T, *commandProgramSession)
-		code   string
+	const started, stopped = `SELECT name FROM workers WHERE session_id = ? ORDER BY rowid`, `SELECT name FROM workers WHERE session_id = ? AND stop_requested_at != '' ORDER BY rowid`
+	cases := map[string]struct {
+		before, program, applied string
+		// needsFolder means that the commit is refused without the project's folder.
+		needsFolder bool
 	}{
-		"the project denies the tool": {
-			change: func(t *testing.T, s *commandProgramSession) {
-				testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(settingsoverlay.Dir(s.dir), settingsoverlay.BasenameRecordsOverlay), []byte("deny_tools: [task]\n"), 0o600))
-			},
-			code: policycode.CommandPlanInvalid.String(),
+		"workers.insert": {program: insertsWorkers("path-explorer", readScope, "one"), applied: started, needsFolder: true},
+		"workers.stop": {
+			before:  insertsWorkers("path-explorer", readScope, "one"),
+			program: `sqlite3 "$db/records.db" "UPDATE workers SET stop = 'requested' WHERE name = 'one'"`, applied: stopped,
 		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			s := p.startsWorkers(t, insertsWorkers("implementer", `{"mode":"write","paths":["notes.txt"]}`, "one"), wire.CreateSessionRequest{}, askForTask)
-			checkpoint, done := s.promptUntilApproval(t)
-			c.change(t, s)
-			approveCard(t, s, checkpoint)
-			testutil.FailErr(t, "prompt", <-done)
-			if got := s.startedWorkers(t); len(got) != 0 {
-				t.Errorf("started %v", got)
+	}
+	for _, relation := range recordrelations.All() {
+		if relation.Write == nil {
+			continue
+		}
+		for _, op := range relation.Write.Operations {
+			if len(op.ReleasedTools) == 0 || !p.h.Sessions.Records.Serves(op.Service) {
+				continue
 			}
-			if got := s.toolText(t); !strings.Contains(got, c.code) {
-				t.Errorf("result does not carry %s: %s", c.code, got)
+			c, ok := cases[op.ID]
+			if !ok {
+				t.Errorf("%s stands for %v and has no case", op.ID, op.ReleasedTools)
+				continue
 			}
-		})
+			rule := func(effect string) string {
+				return "  - category: tool\n    pattern: " + op.ReleasedTools[0] + "\n    effect: " + effect + "\n"
+			}
+			for name, change := range map[string]struct {
+				make    func(*testing.T, *commandProgramSession)
+				refused bool
+				code    string
+			}{
+				"nothing": {make: func(*testing.T, *commandProgramSession) {}},
+				"a rule denies it": {
+					make: func(t *testing.T, s *commandProgramSession) {
+						testutil.FailErr(t, "write the rule", os.WriteFile(filepath.Join(settingsoverlay.Dir(s.dir), settingsoverlay.BasenameApprovals), []byte("rules:\n"+rule("deny")), 0o600))
+					},
+					refused: true, code: policycode.ApprovalRuleDenied.String(),
+				},
+				"the project denies the tool": {
+					make: func(t *testing.T, s *commandProgramSession) {
+						testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(settingsoverlay.Dir(s.dir), settingsoverlay.BasenameRecordsOverlay), []byte("deny_tools: ["+op.ReleasedTools[0]+"]\n"), 0o600))
+					},
+					refused: true, code: policycode.CommandPlanInvalid.String(),
+				},
+				"the folder is removed": {
+					make: func(t *testing.T, s *commandProgramSession) {
+						registry := s.h.Server.Sources.Workspace.ProjectRegistry
+						project, err := registry.Get(t.Context(), s.project)
+						testutil.FailErr(t, "read the project", err)
+						_, err = registry.DetachRoot(t.Context(), s.project, project.Roots[0].ID)
+						testutil.FailErr(t, "detach the folder", err)
+					},
+					refused: c.needsFolder,
+				},
+			} {
+				t.Run(op.ID+"/"+name, func(t *testing.T) {
+					rules, first, call := rule("ask"), c.program, "program-1"
+					if c.before != "" {
+						rules += "  - category: tool\n    pattern: task\n    effect: allow\n"
+						first, call = c.before, "program-2"
+					}
+					s := p.startsWorkers(t, first, wire.CreateSessionRequest{}, rules)
+					if c.before != "" {
+						testutil.FailErr(t, "prepare", s.prompt(t.Context()))
+						p.models.use(s.session, programModelCall("program-2", map[string]any{"command": c.program}))
+					}
+					checkpoint, done := s.promptUntilApproval(t)
+					change.make(t, s)
+					approveCard(t, s, checkpoint)
+					testutil.FailErr(t, "prompt", <-done)
+					want, approvals := []string{"one"}, []string{checkpoint.ID}
+					if change.refused {
+						want, approvals = nil, nil
+					}
+					text := s.toolTextOf(t, call)
+					if got := s.column(t, c.applied); !slices.Equal(got, want) {
+						t.Errorf("applied to %v, want %v: %s", got, want, text)
+					}
+					if got := s.column(t, `SELECT approval_id FROM record_commits WHERE session_id = ? AND approval_id != ''`); !slices.Equal(got, approvals) {
+						t.Errorf("commits name approvals %v, want %v", got, approvals)
+					}
+					if !strings.Contains(text, change.code) {
+						t.Errorf("result does not carry %s: %s", change.code, text)
+					}
+					if n := s.toolApprovals(t); n != 0 {
+						t.Errorf("%d approvals are still open", n)
+					}
+				})
+			}
+		}
 	}
 }
 

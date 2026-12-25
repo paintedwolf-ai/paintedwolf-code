@@ -298,7 +298,7 @@ func (w *WorkerRows) update(ctx context.Context, tx *sql.Tx, c recordcommits.Com
 		return out, nil
 	}
 	reason, _ := r.Values["stop_reason"].(string)
-	stop, err := w.stops.Workers.StopTx(ctx, tx, rowActor(c), op, id, reason)
+	stop, err := w.stops.Workers.StopTx(ctx, tx, rowActor(c), op, id, reason, r.Copied)
 	if err != nil {
 		name, _ := r.Before["name"].(string)
 		return out, ToolRejectFromError("worker_cancel", name, "", err)

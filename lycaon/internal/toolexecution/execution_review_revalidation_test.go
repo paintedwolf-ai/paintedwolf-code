@@ -12,10 +12,14 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordcommits"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -172,4 +176,213 @@ type separateReviewHITL struct{ asyncHITL }
 func (m *separateReviewHITL) RequestCheckpoint(ctx context.Context, request hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	m.approved.Store(false)
 	return m.asyncHITL.RequestCheckpoint(ctx, request)
+}
+
+// standsFor is a record service whose requests stand for one tool.
+type standsFor struct {
+	recordcommits.Service
+	tool string
+}
+
+func (s standsFor) Act(recordrelations.WriteRequest) (string, map[string]any, error) {
+	return s.tool, map[string]any{}, nil
+}
+
+// A row that stands for a tool is applied by the rules that hold at its commit,
+// whether the commit waited for a person or for an earlier commit. An answer
+// that was given is not asked for again. This holds for every tool that a
+// declared record operation stands for.
+func TestARecordCommitFollowsTheRulesOfItsToolUntilItIsApplied(t *testing.T) {
+	const allow, ask, deny = settings.ApprovalEffectAllow, settings.ApprovalEffectAsk, settings.ApprovalEffectDeny
+	for _, relation := range recordrelations.All() {
+		if relation.Write == nil {
+			continue
+		}
+		for _, op := range relation.Write.Operations {
+			for _, tool := range op.ReleasedTools {
+				for name, c := range map[string]struct {
+					// The rule at first, while the first card is open, and while an
+					// earlier commit holds this one.
+					first, asked, held settings.ApprovalEffect
+					cards              int
+				}{
+					"denied while the card is open": {first: ask, asked: deny, cards: 1},
+					"denied during the wait":        {first: ask, held: deny, cards: 1},
+					"a question since the wait":     {first: allow, held: ask, cards: 1},
+					"nothing changes":               {first: ask, held: ask, cards: 1},
+					"nothing is asked":              {first: allow, held: allow},
+				} {
+					t.Run(op.ID+"/"+tool+"/"+name, func(t *testing.T) {
+						w := newRuledCommit(t, tool)
+						w.rule(t, c.first)
+						release := func() {}
+						if c.held != "" {
+							release = w.hold(t)
+						}
+						done := w.commit(t)
+						cards := 0
+						answer := func() {
+							t.Helper()
+							w.awaitCard(t, done)
+							cards++
+						}
+						if c.first == ask {
+							answer()
+							if c.asked != "" {
+								w.rule(t, c.asked)
+							}
+							w.manager.approve()
+						}
+						if c.held != "" {
+							w.awaitHeld(t, done)
+							w.rule(t, c.held)
+							release()
+							if c.first != ask && c.held == ask {
+								answer()
+								w.manager.approve()
+							}
+						}
+						var err error
+						select {
+						case err = <-done:
+						case <-w.manager.requested:
+							t.Fatal("the person was asked again")
+						}
+						applied := w.bench.Effects(recordcommitstest.Findings, "row")
+						if c.asked == deny || c.held == deny {
+							var refused *recordrelations.RequestRefusedError
+							if !errors.As(err, &refused) || refused.Code != policycode.ApprovalRuleDenied || len(applied) != 0 {
+								t.Fatalf("applied %v under a deny: %v", applied, err)
+							}
+						} else if err != nil || len(applied) != 1 {
+							t.Fatalf("applied %v: %v", applied, err)
+						}
+						if cards != c.cards {
+							t.Fatalf("%d cards, want %d", cards, c.cards)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// ruledCommit is an executor whose one tool commits a row that stands for
+// another tool.
+type ruledCommit struct {
+	tool, root string
+	bench      *recordcommitstest.Bench
+	rules      *settings.ApprovalStore
+	manager    *separateReviewHITL
+	executor   *toolexecution.Executor
+	held       chan struct{}
+}
+
+const committingTool = "read"
+
+func newRuledCommit(t *testing.T, tool string) *ruledCommit {
+	t.Helper()
+	t.Setenv("LYCAON_BYPASS_APPROVALS", "0")
+	stageApprovals(t, settings.ApprovalEffectAsk)
+	w := &ruledCommit{tool: tool, root: t.TempDir(), held: make(chan struct{}, 1)}
+	w.bench = recordcommitstest.New(t, "task")
+	w.bench.After = recordcommitstest.Never
+	w.bench.Serve = func(name string, base recordcommits.Service) recordcommits.Service {
+		if name == recordcommitstest.Findings {
+			return standsFor{base, tool}
+		}
+		return base
+	}
+	w.bench.Faults.OnRollback = func() {
+		select {
+		case w.held <- struct{}{}:
+		default:
+		}
+	}
+	w.bench.Open()
+	var err error
+	w.rules, err = settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
+	testutil.FailErr(t, "create policy store", err)
+	approvals := settings.NewRuleApprovalGate(w.rules, settingstest.EmptySources())
+	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), []sandbox.ToolProfile{{
+		ID: "implement", Tools: map[string]bool{committingTool: true, tool: true}, CommandEffects: toolcontract.AllCommandEffects(),
+		Records: recordrelations.Kinds(), RecordWriteOperations: recordcommitstest.Operations,
+	}})
+	registry := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register the committing tool", registry.Register(committingTool, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+		call := w.bench.Store.Begin("task", "call", "task")
+		proposal, err := call.Propose(ctx, "row", findingRow("row"), tc.Host.RecordRequests.Admission())
+		if err == nil {
+			_, err = call.Commit(ctx, proposal)
+		}
+		return "", err
+	}))
+	w.executor = toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvals), registry, "implement")
+	w.executor.Records.SetWrites(toolexecution.RecordWrites{
+		Store: w.bench.Store, Relations: recordcommitstest.Relations(), Profiles: boundary,
+		Current: func(_ context.Context, tc tools.ToolContext) (tools.ToolContext, error) { return tc, nil },
+	})
+	w.manager = &separateReviewHITL{asyncHITL: asyncHITL{requested: make(chan struct{}, 4)}}
+	w.executor.Approvals.SetCheckpointManager(t.Context(), w.manager, approvals)
+	return w
+}
+
+func findingRow(name string) []recordrelations.WriteRequest {
+	return []recordrelations.WriteRequest{{
+		Relation: recordrelations.SharedFindings, Service: recordcommitstest.Findings, Operation: "shared_findings.insert", Op: recordrelations.RequestInsert,
+		Columns: []string{"summary"}, Values: map[string]any{"finding_id": name, "summary": name}, ID: name, Settles: recordrelations.SettleCommit,
+	}}
+}
+
+func (w *ruledCommit) rule(t *testing.T, effect settings.ApprovalEffect) {
+	t.Helper()
+	testutil.FailErr(t, "set the rule", w.rules.PutProject(w.root, settings.ApprovalConfig{Rules: []settings.ApprovalRule{
+		{Category: settings.ApprovalCategoryTool, Pattern: committingTool, Effect: settings.ApprovalEffectAllow},
+		{Category: settings.ApprovalCategoryTool, Pattern: w.tool, Effect: effect},
+	}}))
+}
+
+// hold leaves an earlier commit unfinished until release is called.
+func (w *ruledCommit) hold(t *testing.T) (release func()) {
+	t.Helper()
+	call := w.bench.Store.Begin("task", "earlier", "task")
+	proposal, err := call.Propose(t.Context(), "earlier", findingRow("earlier"), recordcommits.Admission{})
+	testutil.FailErr(t, "propose the earlier commit", err)
+	pending, err := call.Prepare(t.Context(), proposal, "root", 1)
+	testutil.FailErr(t, "prepare the earlier commit", err)
+	return func() {
+		_, err := pending.Finish(t.Context(), recordcommits.RootUntouched)
+		testutil.FailErr(t, "withdraw the earlier commit", err)
+	}
+}
+
+func (w *ruledCommit) commit(t *testing.T) <-chan error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() {
+		_, err := w.executor.Invoke(t.Context(), committingTool, map[string]any{}, tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: "task", ToolCallID: "call", Agent: "implement"},
+			Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: w.root, IsPrimary: true}}, ActiveRootID: "root"},
+		})
+		done <- err
+	}()
+	return done
+}
+
+func (w *ruledCommit) awaitCard(t *testing.T, done <-chan error) {
+	t.Helper()
+	select {
+	case <-w.manager.requested:
+	case err := <-done:
+		t.Fatalf("ended without asking: %v", err)
+	}
+}
+
+func (w *ruledCommit) awaitHeld(t *testing.T, done <-chan error) {
+	t.Helper()
+	select {
+	case <-w.held:
+	case err := <-done:
+		t.Fatalf("ended without waiting: %v", err)
+	}
 }

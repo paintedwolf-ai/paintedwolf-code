@@ -244,6 +244,39 @@ func (r Reach) MayState(rel Relation, form WriteFormKind, cols []string, mode Wr
 	})
 }
 
+// Statements lists the statements that rel takes from this actor, with the
+// columns that each update may set.
+func (r Reach) Statements(rel Relation, mode WriteMode, serves func(service string) bool) []string {
+	if rel.Write == nil {
+		return nil
+	}
+	var out []string
+	for _, op := range rel.Write.Operations {
+		for _, form := range op.Forms {
+			text := form.statement()
+			if text != "" && !slices.Contains(out, text) && r.MayState(rel, form.Kind, form.Columns, mode, serves) {
+				out = append(out, text)
+			}
+		}
+	}
+	return out
+}
+
+// statement is the form as a person would write it. An INSERT ... SELECT is an
+// INSERT.
+func (f WriteFormSpec) statement() string {
+	switch f.Kind {
+	case WriteFormInsert:
+		return "`INSERT`"
+	case WriteFormUpdate:
+		return "`UPDATE (" + strings.Join(f.Columns, ", ") + ")`"
+	case WriteFormDelete:
+		return "`DELETE`"
+	default:
+		return ""
+	}
+}
+
 // Refuses decides again whether a row that was admitted as one operation of rel
 // is open to this actor in mode.
 func (r Reach) Refuses(rel Relation, request WriteRequest, mode WriteMode) error {

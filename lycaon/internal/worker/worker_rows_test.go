@@ -41,6 +41,7 @@ type rowsFixture struct {
 	head                                     string
 	headErr                                  error
 	guard                                    func(earlier []api.WorkerTask) error
+	asked                                    func()
 }
 
 // IsApproved answers for every plan of the fixture.
@@ -89,10 +90,18 @@ func (f *rowsFixture) toolContext(call string) tools.ToolContext {
 	return tc
 }
 
+// admission prepares the rows and asks a person who answers after f.asked.
 func (f *rowsFixture) admission(call string) recordcommits.Admission {
-	return func(context.Context, []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
+	admission := recordcommits.Admission{Admit: func(context.Context, []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
 		return map[string]recordcommits.Preparer{workersService: WorkerRowPreparer{Rows: f.rows, Tool: f.toolContext(call)}}, nil
+	}}
+	if f.asked != nil {
+		admission.Approve = func(ctx context.Context, _ []recordrelations.WriteRequest, answered func(context.Context, string) error) error {
+			f.asked()
+			return answered(ctx, "approval")
+		}
 	}
+	return admission
 }
 
 func (f *rowsFixture) propose(t *testing.T, call string, rows ...map[string]any) (*recordcommits.Call, *recordcommits.Proposal, error) {
@@ -375,7 +384,7 @@ func (f *rowsFixture) stop(t *testing.T, call, name, reason string) error {
 	c := f.store().Begin("coord", call, "coordinator")
 	p, err := c.Propose(t.Context(), "op-"+call, []recordrelations.WriteRequest{{
 		Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestUpdate, Settles: recordrelations.SettleCommit,
-		Columns: []string{"stop", "stop_reason"}, Before: map[string]any{"worker_id": w.ID, "name": w.Name, "stop": nil}, Values: map[string]any{"stop": stopRequested, "stop_reason": reason},
+		Columns: []string{"stop", "stop_reason"}, Before: map[string]any{"worker_id": w.ID, "name": w.Name, "stop": nil}, Values: map[string]any{"stop": stopRequested, "stop_reason": reason}, Copied: f.copied,
 	}}, f.admission(call))
 	if err != nil {
 		return err
@@ -458,7 +467,7 @@ func TestAWithdrawnWorkerClosesAfterARestart(t *testing.T) {
 	testutil.FailErr(t, "resolve", err)
 	tx, err := f.db.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "begin", err)
-	stop, err := f.ops.StopTx(t.Context(), tx, f.coord, workerrecords.Op{ID: "stop"}, w.ID, "not needed")
+	stop, err := f.ops.StopTx(t.Context(), tx, f.coord, workerrecords.Op{ID: "stop"}, w.ID, "not needed", false)
 	testutil.FailErr(t, "record the stop", err)
 	testutil.FailErr(t, "commit", tx.Commit())
 	if !stop.Withdrawn || stop.JobID == "" {
@@ -540,9 +549,9 @@ func TestLaterRowsSeeTheScopesBeforeThem(t *testing.T) {
 		return nil
 	}
 	row := map[string]any{"agent_type": "implementer", "brief": `{"goal":"change","done_when":["done"]}`}
+	f.asked = func() {}
 	c, p, err := f.propose(t, "call", row, row, row)
 	testutil.FailErr(t, "propose", err)
-	p.Approved("approval")
 	_, err = c.Commit(t.Context(), p)
 	testutil.FailErr(t, "commit", err)
 	if !slices.Equal(seen, []int{0, 1, 2, 0, 1, 2}) {
@@ -622,13 +631,16 @@ func TestAStartIsWhatHoldsAfterItsApproval(t *testing.T) {
 				c.before(t, byTool)
 				c.before(t, byRow)
 			}
-			call, p, err := byRow.propose(t, "call", rowOf(t, c.args))
-			testutil.FailErr(t, "propose", err)
-			p.Approved("approval")
-			c.change(t, byTool)
-			c.change(t, byRow)
-			jobs := countJobs(t, byRow.db)
-			_, rowErr := call.Commit(t.Context(), p)
+			var jobs int
+			byRow.asked = func() {
+				c.change(t, byTool)
+				c.change(t, byRow)
+				jobs = countJobs(t, byRow.db)
+			}
+			call, p, rowErr := byRow.propose(t, "call", rowOf(t, c.args))
+			if rowErr == nil {
+				_, rowErr = call.Commit(t.Context(), p)
+			}
 			tc := byTool.toolContext("call")
 			tc.Turn.TurnWorkerRoster, tc.Effects.Out = byTool.observedRoster(t), &tools.ToolInvocationOut{}
 			_, toolErr := byTool.reg.Run(t.Context(), "task", c.args, tc)
@@ -688,14 +700,35 @@ func TestCopiedTextKeepsItsOriginWithTheWorker(t *testing.T) {
 	}
 }
 
+// The reason of a stop is text of the worker too.
+func TestACopiedStopReasonKeepsItsOrigin(t *testing.T) {
+	for _, copied := range []bool{false, true} {
+		for _, reason := range []string{"", "not needed"} {
+			t.Run(fmt.Sprintf("%t/%s", copied, reason), func(t *testing.T) {
+				f := newRowsFixture(t)
+				_, err := f.run(t, "task", "start", map[string]any{"name": "target", "agent_type": "repo-researcher", "brief": map[string]any{"goal": "look", "done_when": []any{"seen"}}})
+				testutil.FailErr(t, "start", err)
+				f.copied = copied
+				testutil.FailErr(t, "stop", f.stop(t, "stop", "target", reason))
+				w, err := f.records.Resolve(t.Context(), f.coord, "target")
+				testutil.FailErr(t, "worker", err)
+				if want := copied && reason != ""; w.TextCopied != want {
+					t.Fatalf("the worker holds copied text = %t, want %t", w.TextCopied, want)
+				}
+			})
+		}
+	}
+}
+
 // The checks before the task tool also judge a row again at its commit.
 func TestTheGuardOfTheTaskToolJudgesACommit(t *testing.T) {
 	f := newRowsFixture(t)
-	c, p, err := f.propose(t, "call", map[string]any{"agent_type": "repo-researcher", "brief": `{"goal":"look","done_when":["seen"]}`})
-	testutil.FailErr(t, "propose", err)
-	f.guard = func([]api.WorkerTask) error { return &toolrejection.ToolReject{Code: policycode.SessionAskModeActive} }
-	p.Approved("approval")
-	_, err = c.Commit(t.Context(), p)
+	f.asked = func() {
+		f.guard = func([]api.WorkerTask) error {
+			return &toolrejection.ToolReject{Code: policycode.SessionAskModeActive}
+		}
+	}
+	_, _, err := f.propose(t, "call", map[string]any{"agent_type": "repo-researcher", "brief": `{"goal":"look","done_when":["seen"]}`})
 	var refused *recordrelations.RequestRefusedError
 	if !errors.As(err, &refused) || refused.Code != policycode.SessionAskModeActive || countJobs(t, f.db) != 0 {
 		t.Fatalf("start after the guard changed: %v, %d jobs", err, countJobs(t, f.db))

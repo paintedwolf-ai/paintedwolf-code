@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
@@ -373,6 +374,15 @@ func TestTextAWriteReturnsIsReadLikeASelect(t *testing.T) {
 	}
 }
 
+// approvedBy admits every commit and lets decide approve it.
+func approvedBy(decide func([]recordrelations.WriteRequest) error) func() recordcommits.Admission {
+	return func() recordcommits.Admission {
+		return recordcommits.Admission{Approve: func(_ context.Context, requests []recordrelations.WriteRequest, _ func(context.Context, string) error) error {
+			return decide(requests)
+		}}
+	}
+}
+
 // A service is told whether a row's text may be another's, because the call read
 // text this app did not author.
 func TestARequestSaysWhetherItsTextIsCopied(t *testing.T) {
@@ -397,12 +407,12 @@ func TestARequestSaysWhetherItsTextIsCopied(t *testing.T) {
 			testutil.FailErr(t, "seed", err)
 			var copied []bool
 			reqs := h.requests(recordcommitstest.Relations())
-			reqs.Approve = func(_ context.Context, requests []recordrelations.WriteRequest) (string, error) {
+			reqs.Admission = approvedBy(func(requests []recordrelations.WriteRequest) error {
 				for _, r := range requests {
 					copied = append(copied, r.Copied)
 				}
-				return "", nil
-			}
+				return nil
+			})
 			_, _, err = h.runWith("write", reqs, mainPath, "ATTACH '"+recordsPath+"' AS records; "+tc.sql)
 			testutil.FailErr(t, "write", err)
 			if !slices.Equal(copied, tc.copied) {
@@ -478,9 +488,9 @@ func TestRecordsTransactionUpdateDeleteStagedOnlyAndApprovalDecline(t *testing.T
 	effects("v1", "v2", "v2")
 
 	declined := h.requests(relations)
-	declined.Approve = func(context.Context, []recordrelations.WriteRequest) (string, error) {
-		return "", fmt.Errorf("%w: declined", ErrReviewDenied)
-	}
+	declined.Admission = approvedBy(func([]recordrelations.WriteRequest) error {
+		return fmt.Errorf("%w: declined", ErrReviewDenied)
+	})
 	if _, _, err := h.runWith("declined", declined, recordsPath, "INSERT INTO shared_findings(summary, body) VALUES ('declined', 'b')"); Kind(err) != ReviewDenied {
 		t.Fatalf("declined write: %q %v", Kind(err), err)
 	}
@@ -646,5 +656,32 @@ func TestRecordsAreReadOnlyWithoutWriteAuthority(t *testing.T) {
 	testutil.FailErr(t, "worker's finding", err)
 	if got := h.bench.Effects(recordcommitstest.Findings, "worker"); len(got) != 1 {
 		t.Fatalf("worker's finding applied %v", got)
+	}
+}
+
+// A refused write says what the table takes from this actor, without the
+// operations that the actor does not have.
+func TestARefusedWriteNamesWhatItsActorMayWrite(t *testing.T) {
+	relations := editFinding(func(op *recordrelations.WriteOperation) { op.Forms = op.Forms[:1] })
+	for i := range relations {
+		if relations[i].Name == recordrelations.SharedFindings {
+			edit := relations[i].Write.Operations[0]
+			edit.ID, edit.Forms = "shared_findings.edit", []recordrelations.WriteFormSpec{{Kind: recordrelations.WriteFormUpdate, Columns: []string{"ref"}}}
+			relations[i].Write.Operations = append(relations[i].Write.Operations, edit)
+		}
+	}
+	for name, want := range map[string][]string{
+		"without the edit": {"`INSERT`"},
+		"with the edit":    {"`INSERT`", "`UPDATE (ref)`"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newRecordsHost(t)
+			h.reach.WriteOperations["shared_findings.edit"] = len(want) > 1
+			_, _, err := h.run("refused", relations, recordsPath, "DELETE FROM shared_findings")
+			invalid, ok := PlanInvalidRefusal(err)
+			if !ok || !slices.Equal(invalid.Accepts, want) {
+				t.Fatalf("accepts %+v, want %v: %v", invalid, want, err)
+			}
+		})
 	}
 }

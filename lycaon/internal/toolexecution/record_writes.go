@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/recordcommits"
@@ -48,11 +47,9 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 			id, err := uuid.NewV7()
 			return id.String(), err
 		},
-		Admit: func(ctx context.Context, requests []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
-			return r.admit(ctx, tc, requests)
-		},
-		Approve: func(ctx context.Context, requests []recordrelations.WriteRequest) (string, error) {
-			return r.approve(ctx, tc, requests)
+		Admission: func() recordcommits.Admission {
+			c := &recordCommit{r: r, tc: tc}
+			return recordcommits.Admission{Admit: c.admit, Approve: c.approve}
 		},
 	}
 	return host
@@ -67,13 +64,23 @@ func writeMode(tc tools.ToolContext) recordrelations.WriteMode {
 	return recordrelations.WriteModeNormal
 }
 
-// admit judges a commit by the folders, profile and rules that hold when
-// it is asked, and returns preparers that work by the same ones.
-func (r *Records) admit(ctx context.Context, tc tools.ToolContext, requests []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
-	tc, err := r.writes.Current(ctx, tc)
+// recordCommit decides one commit of record writes. It keeps the folders that
+// the call has now, and what a person has reviewed.
+type recordCommit struct {
+	r    *Records
+	tc   tools.ToolContext
+	acts []*policyAct
+}
+
+// admit judges the commit by the folders and profile that hold when it is
+// asked, and returns preparers that work by the same ones.
+func (c *recordCommit) admit(ctx context.Context, requests []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
+	r := c.r
+	tc, err := r.writes.Current(ctx, c.tc)
 	if err != nil {
 		return nil, err
 	}
+	c.tc = tc
 	reach, err := recordaccess.Reach(ctx, tc, r.writes.Profiles)
 	if err != nil {
 		return nil, err
@@ -100,73 +107,94 @@ func (r *Records) admit(ctx context.Context, tc tools.ToolContext, requests []re
 
 // approve applies the person's approval rules to each request as the tool call
 // it stands for. The requests of one commit that need a person are one card,
-// which accepts or declines all of them. It returns the resolved card.
-func (r *Records) approve(ctx context.Context, tc tools.ToolContext, requests []recordrelations.WriteRequest) (string, error) {
-	if r.Approvals.approvalGate == nil {
-		return "", nil
+// which accepts or declines all of them.
+func (c *recordCommit) approve(ctx context.Context, requests []recordrelations.WriteRequest, answered func(context.Context, string) error) error {
+	r := c.r
+	if r.Boundary.Metadata.policy == nil {
+		return nil
 	}
-	reviews := make([]*hitl.PreparedApproval, 0, len(requests))
+	if c.acts == nil {
+		if err := c.actsOf(requests); err != nil {
+			return err
+		}
+	}
+	c.moveActs()
+	for _, act := range c.acts {
+		if err := r.Boundary.judge(ctx, act); err != nil {
+			return err
+		}
+	}
+	return r.Boundary.reviewUntilSettled(ctx, c.acts, func(ctx context.Context, open []*policyAct) error {
+		approval, err := r.ask(ctx, c.tc, open)
+		if err != nil || approval == "" {
+			return err
+		}
+		if err := answered(ctx, approval); err != nil {
+			return err
+		}
+		c.moveActs()
+		return nil
+	})
+}
+
+// actsOf names the tool call that each request stands for, if any.
+func (c *recordCommit) actsOf(requests []recordrelations.WriteRequest) error {
+	c.acts = []*policyAct{}
 	for _, request := range requests {
-		tool, args, err := r.writes.Store.Act(request)
+		tool, args, err := c.r.writes.Store.Act(request)
 		if err != nil {
-			return "", err
+			return err
 		}
 		if tool == "" {
 			continue
 		}
-		review, err := r.reviewRequest(hitl.WithApprovalPreparation(ctx), requestContext(tc, tool), tool, args)
-		if err != nil {
-			return "", refusedRequest(request, err)
-		}
-		if review != nil {
-			reviews = append(reviews, review)
-		}
+		tc := requestContext(c.tc, tool)
+		c.acts = append(c.acts, &policyAct{
+			tool: tool, profileID: tc.ProfileID(), args: args, tc: &tc,
+			refused: func(err error) error { return refusedRequest(request, err) },
+		})
 	}
-	if len(reviews) == 0 {
-		return "", nil
+	return nil
+}
+
+// moveActs gives the acts the folders that the call has now.
+func (c *recordCommit) moveActs() {
+	for _, act := range c.acts {
+		act.tc.Source = c.tc.Source
 	}
-	approval, err := r.reviewCommit(ctx, tc, reviews)
-	if err != nil {
-		return "", refusedRequest(requests[0], err)
-	}
-	return approval, nil
 }
 
 // requestContext is the tool call's context without what belongs to the command
 // that ran the SQL.
 func requestContext(tc tools.ToolContext, tool string) tools.ToolContext {
 	entry := tc.Invocation.EntryTool
-	tc.Invocation = tools.Invocation{EntryTool: entry}
+	tc.Invocation, tc.Execution = tools.Invocation{EntryTool: entry}, tools.InvocationExecution{}
 	if contract, ok := toolcontract.Lookup(tool); ok {
 		tc.Invocation.Contract = contract
 	}
 	return tc
 }
 
-// reviewRequest returns the review that one request needs, or nil.
-func (r *Records) reviewRequest(ctx context.Context, tc tools.ToolContext, tool string, args map[string]any) (*hitl.PreparedApproval, error) {
-	eval := r.Boundary.preInvokePolicyContext(tool, tc.ProfileID(), args, tc, confine.Request{})
-	action := proposedActionFromPolicy(eval)
-	approval, err := r.Approvals.approvalGate.Evaluate(ctx, action)
-	if err != nil {
-		return nil, err
-	}
-	if approval.Denied {
-		decision, err := ruleDenyDecision(eval, approval)
-		if err != nil {
-			return nil, err
+// ask puts the open acts on one card and returns it once a person approved it.
+// It returns nothing when no act needed a card.
+func (r *Records) ask(ctx context.Context, tc tools.ToolContext, open []*policyAct) (string, error) {
+	reviews := make([]*hitl.PreparedApproval, 0, len(open))
+	for _, act := range open {
+		_, err := r.Approvals.awaitApproval(hitl.WithApprovalPreparation(ctx), act.tool, act.args, act.tc, act.decision.Approval, act.confine)
+		var review *hitl.PreparedApproval
+		if errors.As(err, &review) {
+			reviews = append(reviews, review)
+			continue
 		}
-		return nil, r.Approvals.rejectBlockedDecision(ctx, eval, decision, approval)
+		if err != nil {
+			return "", act.refuse(err)
+		}
 	}
-	if !approval.Required() {
-		return nil, nil
+	if len(reviews) == 0 {
+		return "", nil
 	}
-	_, err = r.Approvals.awaitApproval(ctx, tool, args, &tc, approval, confine.Request{})
-	var review *hitl.PreparedApproval
-	if errors.As(err, &review) {
-		return review, nil
-	}
-	return nil, err
+	approval, err := r.reviewCommit(ctx, tc, reviews)
+	return approval, open[0].refuse(err)
 }
 
 func (r *Records) reviewCommit(ctx context.Context, tc tools.ToolContext, reviews []*hitl.PreparedApproval) (string, error) {
