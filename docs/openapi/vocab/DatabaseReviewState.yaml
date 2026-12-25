@@ -8,6 +8,7 @@ go_const_prefix: Review
 description: How far a proposal has come.
 groups:
   replacing: A proposal that got this far replaces an earlier one for the same target.
+  answered: Publishing the proposal has a result, and approving it again returns that result.
 values:
   - id: pending
     comment: is a stored request that has no proposal yet.
@@ -20,15 +21,16 @@ values:
   - id: applying
     groups: [replacing]
   - id: applied
-    groups: [replacing]
+    groups: [replacing, answered]
   - id: partial
     comment: is a publication that saved some of its files and not the others.
-    groups: [replacing]
+    groups: [replacing, answered]
   - id: unconfirmed
     comment: is a publication that may have saved more files than are known.
-    groups: [replacing]
+    groups: [replacing, answered]
   - id: failed
     comment: is a proposal that changed no file.
+    groups: [answered]
   - id: awaiting_approval
     comment: is an SQL command that saved nothing and waits for a decision.
   - id: authorized
