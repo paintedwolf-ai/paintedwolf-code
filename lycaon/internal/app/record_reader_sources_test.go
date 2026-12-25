@@ -426,6 +426,7 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 // host binds. Each worker finished one job in a workspace with two visible roots
 // and one outside root.
 type boundWorkerFixture struct {
+	database *db.Store
 	*workerPair
 	host     *serveBuilder
 	boundary *sandbox.Boundary
@@ -435,7 +436,7 @@ type boundWorkerFixture struct {
 func newBoundWorkerFixture(t *testing.T) *boundWorkerFixture {
 	t.Helper()
 	sqlDB := testdbfixture.Open(t, "bound-worker-reach.db")
-	f := &boundWorkerFixture{workerPair: newWorkerPair(t, sqlDB)}
+	f := &boundWorkerFixture{database: sqlDB, workerPair: newWorkerPair(t, sqlDB)}
 	testdbseed.InsertChildSession(t, sqlDB, "sess-child-anon", "sess-coord")
 
 	rootA, rootB, rootHidden := t.TempDir(), t.TempDir(), t.TempDir()
@@ -573,6 +574,15 @@ func TestWorkerPathsNameTheRootThatHoldsEachFile(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("multi-root worker_paths = %v, want %v", got, want)
+	}
+
+	// The task outlives its folder's place in the project.
+	_, err := f.database.ExecContext(t.Context(), `DELETE FROM project_roots WHERE id = 'root-a'`)
+	testutil.FailErr(t, "remove folder", err)
+	f.roots = f.roots[1:]
+	got = queryRecords(t, f.open(t, "sess-child-1", "job-1", f.first), `SELECT coalesce(root_id, 'folder unknown'), path FROM worker_paths ORDER BY path`)
+	if want := []string{"root-b|abs.go", "folder unknown|pkg/a.go", "root-b|pkg/b.go"}; !slices.Equal(got, want) {
+		t.Fatalf("worker_paths without the task's folder = %v, want %v", got, want)
 	}
 }
 

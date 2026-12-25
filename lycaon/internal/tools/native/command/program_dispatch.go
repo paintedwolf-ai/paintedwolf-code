@@ -217,7 +217,7 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 	}
 	if resolved, ok, err := commandprogram.ResolveCommand(request.Argv); err == nil && ok && !resolved.ProgramSelector {
 		if bound, err := d.binder.Bind(resolved, request.Argv); err == nil && bound.Help {
-			request.OperationID = resolved.Name
+			request.OperationID, request.EffectMode = resolved.Name, toolcontract.HelpEffectMode
 			return d.invokeBuiltin(ctx, resolved, commandprogram.HelpDispatcher(resolved), request, streams)
 		}
 	}

@@ -24,6 +24,19 @@ class Site:
     bindings: dict = None
 
 
+class Subtest:
+    """A function literal that runs as a subtest, read like the function that starts it. Its lines, too, count
+    from the declaration."""
+
+    def __init__(self, parent, name, line, body, bindings):
+        self.file, self.line, self.body, self.bindings = parent.file, parent.line, body, bindings
+        self.name = f"{parent.name}/{name or f'line {parent.line + line}'}"
+        following = list(zip(body, body[1:]))
+        self.calls = {first.text for first, second in following if first.kind == "ident" and second.text == "("}
+        self.skips = not self.calls.isdisjoint(SKIP_METHODS)
+        self.returns = any(first.text == "return" and second.text == ";" for first, second in following)
+
+
 OPENERS = {"(": ")", "[": "]", "{": "}"}
 KEYWORDS = {"break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough", "for", "func",
             "go", "goto", "if", "import", "interface", "map", "package", "range", "return", "select", "struct",
@@ -118,12 +131,14 @@ def either(alternatives):
 
 
 class Walker:
-    """Collect the sites of one function body; function literals (subtests, closures) are not entered."""
+    """Collect the sites of one function body, and the subtests it starts with a function literal. The sites
+    in a function literal are not the function's own."""
 
     def __init__(self, function):
         self.function = function
         self.sites = []
-        self.bindings = {}
+        self.subtests = []
+        self.bindings = dict(function.bindings)
 
     def walk(self):
         self.block(self.function.body, 0, len(self.function.body), [])
@@ -240,6 +255,8 @@ class Walker:
                 brace = close + 1
                 while brace < len(items) and items[brace].text != "{":
                     brace += 1
+                if [t.text for t in items[index + 3:close]] == ["*", "testing", ".", "T"] and brace < len(items):
+                    self.subtest(items, index, brace)
                 index = matching(items, brace, "{", "}") + 1 if brace < len(items) else brace
                 continue
             following = items[index + 1].text if index + 1 < len(items) else ""
@@ -256,6 +273,18 @@ class Walker:
                     and (index == 0 or items[index - 1].text != "."):
                 self.sites.append(Site("call", conditions, token.line, None, token.text, dict(self.bindings)))
             index += 1
+
+    def subtest(self, items, index, brace):
+        """Record `x.Run(name, func(t *testing.T) {...})` when items[index] is its literal."""
+        opening, depth = index, 0
+        while opening > 0 and depth <= 0:
+            opening -= 1
+            depth += {"(": 1, ")": -1}.get(items[opening].text, 0)
+        if opening < 2 or depth <= 0 or items[opening - 1].text != "Run" or items[opening - 2].text != ".":
+            return
+        name = items[opening + 1:index - 1]
+        self.subtests.append(Subtest(self.function, name[0].value if len(name) == 1 else None, items[brace].line,
+                                     items[brace + 1:matching(items, brace, "{", "}")], dict(self.bindings)))
 
     def bind(self, items):
         if items and items[0].text == "var":

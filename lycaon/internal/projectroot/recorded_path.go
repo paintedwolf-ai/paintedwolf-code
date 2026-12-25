@@ -39,7 +39,8 @@ func BindRecordedPath(roots []RootRef, raw string) (rootID, rel string, bare boo
 }
 
 // BindWorkerPath binds a path a worker recorded to the root that holds it. A
-// plain relative path is in the folder of the worker's task.
+// plain relative path is in the folder of the worker's task, and keeps its name
+// without a root when no folder is recorded for the task or roots lacks it.
 func BindWorkerPath(roots []RootRef, taskRootID, raw string) (rootID, rel string) {
 	rootID, rel, bare := BindRecordedPath(roots, raw)
 	if !bare {
@@ -47,9 +48,20 @@ func BindWorkerPath(roots []RootRef, taskRootID, raw string) (rootID, rel string
 	}
 	taskRootID = strings.TrimSpace(taskRootID)
 	if _, ok := RootRefByID(roots, taskRootID); len(roots) > 0 && !ok {
-		return "", ""
+		return "", rel
 	}
 	return taskRootID, rel
+}
+
+// WorkerPathInReach reports whether a path a worker recorded is in one of the
+// folders in reach. taskRootID is empty when the task or its folder is no longer
+// recorded; nothing then says that a plain path is out of reach.
+func WorkerPathInReach(roots []RootRef, reach map[string]bool, taskRootID, raw string) bool {
+	if _, _, bare := BindRecordedPath(roots, raw); bare && strings.TrimSpace(taskRootID) == "" {
+		return true
+	}
+	rootID, _ := BindWorkerPath(roots, taskRootID, raw)
+	return reach[rootID]
 }
 
 // AttachedRootIDs names the project folders among roots.
