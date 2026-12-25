@@ -54,9 +54,13 @@ func collectGarbage(ctx context.Context, c *Coordinator) (*GarbageCollectionRepo
 }
 
 func collectCheckpoints(c *Coordinator, referenced map[string]bool, report *GarbageCollectionReport) ([]string, bool, error) {
+	var errs []error
+	if err := c.cfg.CheckpointStore.FinishPendingRemovals(); err != nil {
+		errs = append(errs, err)
+	}
 	stored, err := c.cfg.CheckpointStore.CheckpointIDs()
 	if err != nil {
-		return nil, false, err
+		return nil, false, errors.Join(append(errs, err)...)
 	}
 	unreferenced := make(map[string]bool)
 	for _, id := range stored {
@@ -88,13 +92,15 @@ func collectCheckpoints(c *Coordinator, referenced map[string]bool, report *Garb
 		}
 	}
 	slices.Sort(ready)
-	var errs []error
 	removed := make(map[string]bool, len(unreferenced))
 	for len(ready) > 0 {
 		id := ready[0]
 		ready = ready[1:]
 		if err := c.cfg.CheckpointStore.RemoveCheckpoint(id); err != nil {
 			errs = append(errs, err)
+			if live, statErr := c.cfg.CheckpointStore.HasCheckpoint(id); statErr == nil && !live {
+				removed[id] = true
+			}
 			continue
 		}
 		removed[id] = true

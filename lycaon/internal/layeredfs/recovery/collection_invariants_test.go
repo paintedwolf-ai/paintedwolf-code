@@ -507,8 +507,8 @@ func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
 		}
 		claims, err := fx.coord.ListClaims()
 		testutil.FailErr(t, "list claims", err)
-		if len(claims) != 1 || claims[0].GitLeaseID != cpGit.Artifact.LeaseID {
-			t.Fatalf("claims = %+v, want claim owning %s", claims, cpGit.Artifact.LeaseID)
+		if len(claims) != 1 || claims[0].Kind != recovery.ClaimCheckpoint || claims[0].HolderID != "cp-single" {
+			t.Fatalf("claims = %+v, want checkpoint claim for cp-single", claims)
 		}
 
 		testutil.FailErr(t, "release worker", fx.coord.ReleaseWorkerResult("w-single"))
@@ -671,5 +671,187 @@ func TestReleaseWorkerResultKeepsJournalWhenBackingDirRemovalFails(t *testing.T)
 	}
 	if _, err := fx.coord.LoadWorkerJournal("w-backing-refused"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("journal after second release err = %v, want os.ErrNotExist", err)
+	}
+}
+
+func TestOldClaimReleaseDoesNotDropNewCheckpointsReusedLease(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+
+	t.Run("checkpoint_claim_with_reused_lease_number", func(t *testing.T) {
+		t.Parallel()
+		fx := newRecoveryFixture(t)
+		cp1 := publishGitCommitInView(t, fx, "w-old", "view-old", "cp-old", true)
+		oldLeaseID := cp1.Artifact.LeaseID
+		if oldLeaseID == "" {
+			t.Fatal("expected cp-old lease")
+		}
+
+		// Record the old lease number in the claim file too (matching pre-existing stored claims),
+		// then make retention/ read-only so ReleaseClaim drops the lease but cannot remove the claim.
+		retentionDir := filepath.Join(fx.baseDir, "recovery", "retention")
+		claimPath := filepath.Join(retentionDir, "claim-cp-cp-old.json")
+		rawClaim, err := os.ReadFile(claimPath)
+		testutil.FailErr(t, "read old claim", err)
+		withLegacyLease := strings.Replace(string(rawClaim), `"holder_id": "cp-old"`, fmt.Sprintf(`"holder_id": "cp-old", "git_lease_id": %q`, oldLeaseID), 1)
+		testutil.FailErr(t, "write legacy git_lease_id", os.WriteFile(claimPath, []byte(withLegacyLease), 0o600))
+
+		testutil.FailErr(t, "chmod retention 0555", os.Chmod(retentionDir, 0o555))
+		t.Cleanup(func() { _ = os.Chmod(retentionDir, 0o755) })
+		if err := fx.coord.ReleaseClaim("claim-cp-cp-old"); err == nil {
+			t.Fatal("expected ReleaseClaim to fail when retention dir is read-only")
+		}
+		if got := fx.gitMgr.Store().ActiveLeases(); got != 0 {
+			t.Fatalf("old lease should be gone after failed claim delete, got ActiveLeases=%d", got)
+		}
+
+		// Restore permissions, reopen stores anew (nextLease starts from remaining files),
+		// and create a new checkpoint that gets the exact same lease number.
+		testutil.FailErr(t, "restore retention 0755", os.Chmod(retentionDir, 0o755))
+		cpStore2, gitMgr2, coord2, err := reopenRecoveryStores(t, fx, "boot-reopen")
+		testutil.FailErr(t, "reopen stores", err)
+		fx2 := &recoveryFixture{
+			baseDir:    fx.baseDir,
+			trunkDir:   fx.trunkDir,
+			cpStore:    cpStore2,
+			gitMgr:     gitMgr2,
+			coord:      coord2,
+			mountedAdp: fx.mountedAdp,
+		}
+		cp2 := publishGitCommitInView(t, fx2, "w-new", "view-new", "cp-new", true)
+		if cp2.Artifact.LeaseID != oldLeaseID {
+			t.Fatalf("new checkpoint lease = %q, want reused %q to exercise collision", cp2.Artifact.LeaseID, oldLeaseID)
+		}
+
+		// Releasing the old claim must NOT release cp-new's lease.
+		testutil.FailErr(t, "release old claim", coord2.ReleaseClaim("claim-cp-cp-old"))
+		leases := storedNames(t, filepath.Join(gitMgr2.Store().RootDir(), "leases"), ".json")
+		if !slices.Equal(leases, []string{cp2.Artifact.LeaseID}) {
+			t.Fatalf("leases after old claim release = %v, want [%s] kept for cp-new", leases, cp2.Artifact.LeaseID)
+		}
+
+		_, err = coord2.CollectGarbage(t.Context())
+		testutil.FailErr(t, "collect garbage", err)
+		for _, oid := range cp2.Artifact.ReachableOIDs {
+			if !gitMgr2.Store().HasObject(oid) {
+				t.Errorf("cp-new git object %s was deleted after releasing old claim", oid)
+			}
+		}
+	})
+
+	t.Run("stacked_child_claim_with_reused_lease_number", func(t *testing.T) {
+		t.Parallel()
+		fx := newRecoveryFixture(t)
+		cp1 := publishGitCommitInView(t, fx, "w-parent", "view-parent", "cp-parent", true)
+		oldStackedLease, err := fx.gitMgr.Store().RetainForStackedChild("w-child-old", "cp-parent", cp1.Artifact.ReachableOIDs)
+		testutil.FailErr(t, "retain old stacked child", err)
+		testutil.FailErr(t, "acquire old stacked claim", fx.coord.AcquireClaim(recovery.RetentionClaim{
+			ClaimID:       "claim-stacked-w-child-old-cp-parent",
+			Kind:          recovery.ClaimStackedChild,
+			HolderID:      "w-child-old",
+			WorkerID:      "w-child-old",
+			CheckpointIDs: []string{"cp-parent"},
+			GitObjects:    cp1.Artifact.ReachableOIDs,
+			GitLeaseID:    oldStackedLease,
+		}))
+
+		retentionDir := filepath.Join(fx.baseDir, "recovery", "retention")
+		testutil.FailErr(t, "chmod retention 0555", os.Chmod(retentionDir, 0o555))
+		t.Cleanup(func() { _ = os.Chmod(retentionDir, 0o755) })
+		if err := fx.coord.ReleaseClaim("claim-stacked-w-child-old-cp-parent"); err == nil {
+			t.Fatal("expected stacked ReleaseClaim to fail when retention dir is read-only")
+		}
+		testutil.FailErr(t, "restore retention 0755", os.Chmod(retentionDir, 0o755))
+
+		_, gitMgr2, coord2, err := reopenRecoveryStores(t, fx, "boot-stacked")
+		testutil.FailErr(t, "reopen stores", err)
+		newStackedLease, err := gitMgr2.Store().RetainForStackedChild("w-child-new", "cp-parent", cp1.Artifact.ReachableOIDs)
+		testutil.FailErr(t, "retain new stacked child", err)
+		if newStackedLease != oldStackedLease {
+			t.Fatalf("new stacked lease = %q, want reused %q", newStackedLease, oldStackedLease)
+		}
+
+		testutil.FailErr(t, "release old stacked claim", coord2.ReleaseClaim("claim-stacked-w-child-old-cp-parent"))
+		leases := storedNames(t, filepath.Join(gitMgr2.Store().RootDir(), "leases"), ".json")
+		if !slices.Contains(leases, newStackedLease) {
+			t.Fatalf("leases = %v, want new stacked lease %s preserved", leases, newStackedLease)
+		}
+	})
+}
+
+func TestRemoveCheckpointStopsAfterEachStepAndNextCleanupFinishes(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+
+	steps := []string{"after_rename", "after_latest", "after_record", "during_delete", "refused_rename"}
+	for _, step := range steps {
+		t.Run(step, func(t *testing.T) {
+			t.Parallel()
+			fx := newRecoveryFixture(t)
+			cpID := "cp-" + step
+			publishCollectedWorker(t, fx, collectedWorker{name: step, files: map[string]string{step + ".txt": "payload-" + step}})
+			testutil.FailErr(t, "release worker claim", fx.coord.ReleaseWorkerResult(step))
+
+			cpDir := filepath.Join(fx.cpStore.RootDir(), "checkpoints", cpID)
+			removingDir := filepath.Join(fx.cpStore.RootDir(), "removing")
+			stagedDir := filepath.Join(removingDir, cpID)
+			latestPath := filepath.Join(fx.cpStore.RootDir(), "latest")
+			retentionPath := filepath.Join(fx.cpStore.RootDir(), "retention", cpID+".json")
+
+			switch step {
+			case "refused_rename":
+				// Block atomic rename out of live checkpoints/.
+				testutil.FailErr(t, "chmod removing 0555", os.Chmod(removingDir, 0o555))
+				t.Cleanup(func() { _ = os.Chmod(removingDir, 0o755) })
+				report, err := fx.coord.CollectGarbage(t.Context())
+				if err == nil {
+					t.Fatal("expected CollectGarbage error when rename into removing/ is refused")
+				}
+				if !slices.Contains(report.RetainedCheckpoints, cpID) {
+					t.Fatalf("RetainedCheckpoints = %v, want %s kept whole when rename failed", report.RetainedCheckpoints, cpID)
+				}
+				if _, mErr := fx.cpStore.ReadManifest(cpID); mErr != nil {
+					t.Fatalf("kept checkpoint manifest broken after refused rename: %v", mErr)
+				}
+				testutil.FailErr(t, "restore removing 0755", os.Chmod(removingDir, 0o755))
+
+			case "after_rename":
+				// Simulate stopping right after Step 1 (rename to removing/), before latest/record/delete.
+				testutil.FailErr(t, "stage rename", os.Rename(cpDir, stagedDir))
+
+			case "after_latest":
+				// Simulate stopping after Step 2 (latest removed), before retention record & delete.
+				testutil.FailErr(t, "stage rename", os.Rename(cpDir, stagedDir))
+				testutil.FailErr(t, "remove latest", os.Remove(latestPath))
+
+			case "after_record":
+				// Simulate stopping after Step 3 (retention record removed), before delete.
+				testutil.FailErr(t, "stage rename", os.Rename(cpDir, stagedDir))
+				testutil.FailErr(t, "remove latest", os.Remove(latestPath))
+				testutil.FailErr(t, "remove retention", os.Remove(retentionPath))
+
+			case "during_delete":
+				// Simulate stopping mid-Step 4 (manifest inside removing/<id> deleted, folder still present).
+				testutil.FailErr(t, "stage rename", os.Rename(cpDir, stagedDir))
+				testutil.FailErr(t, "remove latest", os.Remove(latestPath))
+				testutil.FailErr(t, "remove retention", os.Remove(retentionPath))
+				testutil.FailErr(t, "partial delete inside removing", os.Remove(filepath.Join(stagedDir, "manifest.json")))
+			}
+
+			// Next cleanup finishes everything cleanly, latest included.
+			_, err := fx.coord.CollectGarbage(t.Context())
+			testutil.FailErr(t, "next CollectGarbage", err)
+
+			for _, gone := range []string{cpDir, stagedDir, latestPath, retentionPath} {
+				if _, sErr := os.Stat(gone); !errors.Is(sErr, os.ErrNotExist) {
+					t.Errorf("%s still present after next cleanup: err=%v", gone, sErr)
+				}
+			}
+			assertDiskAndInventoryMatch(t, fx.cpStore, fx.coord, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
+		})
 	}
 }
