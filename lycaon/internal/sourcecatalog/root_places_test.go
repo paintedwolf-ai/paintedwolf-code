@@ -429,6 +429,74 @@ func TestSilentSymlinkRepointNoticedWithoutBusEvent(t *testing.T) {
 	}
 }
 
+// For a symlinked root without complete watcher coverage, asking only
+// CurrentSettled still schedules reconciliation after the incomplete-coverage
+// TTL elapses so the next build picks up a changed file. Also verifies that
+// repeated CurrentSettled and ObserveWithin calls against a hung drive share
+// one running check per folder.
+func TestCurrentSettledReconcilesSymlinkedRootWithoutCompleteCoverage(t *testing.T) {
+	catalog := New()
+	catalog.Trees.treeDir = t.TempDir()
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	catalog.now = func() time.Time { return now }
+
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real")
+	testutil.FailErr(t, "mkdir real", os.MkdirAll(realDir, 0o755))
+	writeIndexFile(t, realDir, "one.txt", "1")
+	link := filepath.Join(base, "link")
+	testutil.FailErr(t, "symlink link -> real", os.Symlink(realDir, link))
+	linkRoot := Root{ID: "link", Path: link}
+
+	// Warm initial snapshot without any watcher (incomplete coverage).
+	first, settled, err := catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
+	testutil.FailErr(t, "initial observe", err)
+	if !settled || len(first.Entries) != 1 {
+		t.Fatalf("initial observe = %d entries settled=%v, want 1 settled", len(first.Entries), settled)
+	}
+
+	// Write a new file, advance past incompleteCoverageTTL, and ask ONLY CurrentSettled.
+	writeIndexFile(t, realDir, "two.txt", "2")
+	now = now.Add(incompleteCoverageTTL + time.Second)
+	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{linkRoot}); settled {
+		t.Fatal("CurrentSettled claimed settled on stale symlinked root without complete coverage")
+	}
+
+	// The next CurrentSettled starts the requested rebuild; wait for it to finish
+	// and verify the new file is present.
+	testutil.WaitFor(t, "rebuild picks up two.txt via CurrentSettled", func() bool {
+		snap, _ := catalog.CurrentSettled(t.Context(), "p", []Root{linkRoot})
+		return len(snap.Entries) == 2
+	})
+
+	// One running check per folder when the drive hangs: multiple CurrentSettled
+	// and timed-out ObserveWithin calls invoke resolveRoot only once.
+	var calls atomic.Int32
+	block := make(chan struct{})
+	t.Cleanup(func() { close(block) })
+	hungDir := filepath.Join(base, "hung")
+	testutil.FailErr(t, "mkdir hung", os.MkdirAll(hungDir, 0o755))
+	hungRoot := Root{ID: "hung", Path: hungDir}
+	catalog.Trees.resolveRoot = func(path string) (string, error) {
+		if cleanAbs(path) == cleanAbs(hungDir) {
+			calls.Add(1)
+			<-block
+			return cleanAbs(hungDir), nil
+		}
+		return filepath.EvalSymlinks(path)
+	}
+	catalog.Trees.places.startCheck(hungRoot, catalog.Trees.resolveAndNotePhysicalDir)
+	catalog.Trees.places.startCheck(hungRoot, catalog.Trees.resolveAndNotePhysicalDir)
+	shortCtx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if catalog.Trees.places.resolveWithin(shortCtx, []Root{hungRoot}, catalog.Trees.resolveAndNotePhysicalDir) {
+		t.Fatal("resolveWithin reported true on hung drive")
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("hung root resolve calls = %d, want 1 shared check", got)
+	}
+}
+
 // A running content build for a root opened through a symlink is invalidated
 // when a change arrives through the bus under the root's real directory.
 func TestInvalidateContentMatchesSymlinkedRootDuringBuild(t *testing.T) {

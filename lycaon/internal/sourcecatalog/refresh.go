@@ -350,7 +350,6 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 		if !placesVerified && c.Trees.places.needsLinkCheck(root) {
 			settled = false
 			c.Trees.places.startCheck(root, c.Trees.resolveAndNotePhysicalDir)
-			continue
 		}
 		rKey, wKey = c.recordPhysicalKeys(projectID, root)
 		complete := repochange.CoverageByKey(wKey).Complete

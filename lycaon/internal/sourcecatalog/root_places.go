@@ -14,12 +14,17 @@ import (
 // values of this type; every other sourcecatalog component asks rootPlaces.
 type PhysicalDir string
 
+type placeCheck struct {
+	done chan struct{}
+	ok   bool
+}
+
 // rootPlaces is the single in-memory owner of each root path's resolved
 // physical directory. It never performs filesystem access.
 type rootPlaces struct {
 	mu       sync.RWMutex
 	byRoot   map[string]PhysicalDir
-	checking map[string]struct{}
+	checking map[string]*placeCheck
 }
 
 func (p *rootPlaces) known(rootPath string) PhysicalDir {
@@ -101,37 +106,40 @@ func (p *rootPlaces) isBehindLink(rootPath string) bool {
 	return phys == "" || string(phys) != cleaned
 }
 
-func (p *rootPlaces) beginCheck(rootPath string) bool {
-	if p == nil {
-		return false
+// ensureCheck returns the single in-flight resolution for rootPath, starting
+// one outside every lock if none is running. Both CurrentSettled (non-blocking)
+// and ObserveWithin (bounded by its deadline) share this single check so a
+// hung drive never accumulates extra goroutines.
+func (p *rootPlaces) ensureCheck(rootPath string, resolveAndNote func(string) (PhysicalDir, bool)) *placeCheck {
+	if p == nil || resolveAndNote == nil {
+		return nil
 	}
 	cleaned := cleanAbs(rootPath)
 	if cleaned == "" {
-		return false
+		return nil
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.checking == nil {
-		p.checking = make(map[string]struct{})
+		p.checking = make(map[string]*placeCheck)
 	}
-	if _, active := p.checking[cleaned]; active {
-		return false
+	if active := p.checking[cleaned]; active != nil {
+		p.mu.Unlock()
+		return active
 	}
-	p.checking[cleaned] = struct{}{}
-	return true
-}
-
-func (p *rootPlaces) endCheck(rootPath string) {
-	if p == nil {
-		return
-	}
-	cleaned := cleanAbs(rootPath)
-	if cleaned == "" {
-		return
-	}
-	p.mu.Lock()
-	delete(p.checking, cleaned)
+	check := &placeCheck{done: make(chan struct{})}
+	p.checking[cleaned] = check
 	p.mu.Unlock()
+	go func() {
+		_, ok := resolveAndNote(cleaned)
+		check.ok = ok
+		p.mu.Lock()
+		if p.checking[cleaned] == check {
+			delete(p.checking, cleaned)
+		}
+		p.mu.Unlock()
+		close(check.done)
+	}()
+	return check
 }
 
 func (p *rootPlaces) watchKey(root Root) string {
@@ -153,55 +161,47 @@ func (p *rootPlaces) needsLinkCheck(root Root) bool {
 	return false
 }
 
-// startCheck triggers a coalesced asynchronous resolution of root's physical
-// directory without waiting or holding store locks.
+// startCheck triggers the single shared asynchronous resolution of root's
+// physical directory without waiting or holding store locks.
 func (p *rootPlaces) startCheck(root Root, resolveAndNote func(string) (PhysicalDir, bool)) {
 	if p == nil || resolveAndNote == nil {
 		return
 	}
-	paths := []string{root.Path}
+	p.ensureCheck(root.Path, resolveAndNote)
 	if watchRoot := root.watchRoot(); watchRoot != root.Path {
-		paths = append(paths, watchRoot)
-	}
-	for _, target := range paths {
-		if !p.beginCheck(target) {
-			continue
-		}
-		go func(dir string) {
-			defer p.endCheck(dir)
-			_, _ = resolveAndNote(dir)
-		}(target)
+		p.ensureCheck(watchRoot, resolveAndNote)
 	}
 }
 
-// resolveWithin resolves each root's physical directory (and watch root when
-// different) outside every lock, bounded by ctx. It reports whether every
-// root's place was freshly resolved within ctx.
+// resolveWithin waits within ctx for the single shared resolution of each
+// root's physical directory (and watch root when different), outside every lock.
 func (p *rootPlaces) resolveWithin(ctx context.Context, roots []Root, resolveAndNote func(string) (PhysicalDir, bool)) bool {
 	if p == nil || resolveAndNote == nil {
 		return true
 	}
-	done := make(chan bool, 1)
-	go func() {
-		okAll := true
-		for _, root := range roots {
-			if _, ok := resolveAndNote(root.Path); !ok {
-				okAll = false
-			}
-			if watchRoot := root.watchRoot(); watchRoot != root.Path {
-				if _, ok := resolveAndNote(watchRoot); !ok {
-					okAll = false
-				}
+	checks := make([]*placeCheck, 0, len(roots))
+	for _, root := range roots {
+		if ch := p.ensureCheck(root.Path, resolveAndNote); ch != nil {
+			checks = append(checks, ch)
+		}
+		if watchRoot := root.watchRoot(); watchRoot != root.Path {
+			if ch := p.ensureCheck(watchRoot, resolveAndNote); ch != nil {
+				checks = append(checks, ch)
 			}
 		}
-		done <- okAll
-	}()
-	select {
-	case ok := <-done:
-		return ok
-	case <-ctx.Done():
-		return false
 	}
+	okAll := true
+	for _, ch := range checks {
+		select {
+		case <-ch.done:
+			if !ch.ok {
+				okAll = false
+			}
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return okAll
 }
 
 // resolvePhysicalDir resolves rootPath's physical directory outside store and
