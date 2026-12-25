@@ -5,6 +5,8 @@ package database
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -383,14 +385,16 @@ func TestReconcileEditorSaveSupersededByRenameStaysUnknownAfterReopen(t *testing
 		t.Fatalf("journal ref = %q, want valid editor ref for %q", got.JournalIDs[0], targetDoc.ID)
 	}
 
-	// Supersede source.go by renaming mover.go onto it, cascade-deleting targetDoc's receipt.
+	// Remove source.go on disk while targetDoc remains open, then supersede
+	// source.go by renaming mover.go onto it, cascade-deleting targetDoc's receipt.
+	testutil.FailErr(t, "remove source on disk", os.Remove(filepath.Join(w.f.Dir, "source.go")))
 	renameOp := uuid.NewString()
 	intentID, err := edService.PrepareRetarget(ctx, proj, projectsource.SourceRenamePlan{
 		OperationID: renameOp, RootID: "r1", From: "mover.go", To: "source.go",
 	})
 	testutil.FailErr(t, "prepare retarget", err)
 	_, err = w.mutations.Rename(ctx, renameOp, proj, projectsource.SourceRenameRequest{
-		RootID: "r1", From: "mover.go", To: "source.go", Overwrite: true,
+		RootID: "r1", From: "mover.go", To: "source.go",
 	})
 	testutil.FailErr(t, "rename mover onto source", err)
 	testutil.FailErr(t, "reconcile retarget", edService.ReconcileRetarget(ctx, intentID))

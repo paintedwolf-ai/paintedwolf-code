@@ -3,6 +3,8 @@ package editordoc
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/google/uuid"
@@ -106,8 +108,10 @@ func TestReviewedEditStatusAfterSupersedeByRename(t *testing.T) {
 		t.Fatalf("before supersede = (%v, %v), want (true, true)", yes, settled)
 	}
 
-	// Rename mover.txt onto target.txt so supersedeDocumentAt deletes target and
+	// Remove target.txt on disk while its editor document row remains open, then
+	// rename mover.txt onto target.txt so supersedeDocumentAt deletes target and
 	// cascade-deletes its editor_agent_receipts row.
+	testutil.FailErr(t, "remove target on disk", os.Remove(filepath.Join(f.root, "target.txt")))
 	renameOp := uuid.NewString()
 	intentID, err := f.service.PrepareRetarget(ctx, f.project, projectsource.SourceRenamePlan{
 		OperationID: renameOp, RootID: f.rootID, From: "mover.txt", To: "target.txt",
@@ -115,7 +119,7 @@ func TestReviewedEditStatusAfterSupersedeByRename(t *testing.T) {
 	testutil.FailErr(t, "prepare retarget", err)
 	mutations := projectsource.NewSourceMutationService(f.store.db, nil)
 	_, err = mutations.Rename(ctx, renameOp, f.project, projectsource.SourceRenameRequest{
-		RootID: f.rootID, From: "mover.txt", To: "target.txt", Overwrite: true,
+		RootID: f.rootID, From: "mover.txt", To: "target.txt",
 	})
 	testutil.FailErr(t, "rename mover onto target", err)
 	testutil.FailErr(t, "reconcile retarget", f.service.ReconcileRetarget(ctx, intentID))
