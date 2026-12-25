@@ -306,7 +306,7 @@ func (c *TreeStores) declManager() *declindex.Manager {
 		c.decl = declindex.NewManager(declindex.Host{
 			DirPath:       c.declarationDirPath,
 			IsRootFenced:  c.isRootFenced,
-			WaitFile:      c.waitStoreFile,
+			AdmitStore:    c.admitDeclarationStore,
 			TouchInterval: treeTouchInterval,
 			MaxOpenStores: defaultRootRecordLimit,
 			AdmitBackground: func(ctx context.Context, projectID, rootID, rootPath string) (context.Context, func(), error) {
