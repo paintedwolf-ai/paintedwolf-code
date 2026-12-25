@@ -120,6 +120,28 @@ func openFolder(t *testing.T, dir string) int {
 	return fd
 }
 
+func TestCreatePlainNameWithPipeDirfdReturnsENOTDIR(t *testing.T) {
+	r, w, err := os.Pipe()
+	testutil.FailErr(t, "create pipe", err)
+	defer func() {
+		_ = r.Close()
+		_ = w.Close()
+	}()
+	f := newCreationFloors(Filesystem{ReadOnly: []string{"/held"}})
+	result, opened := f.perform(pathCall{
+		Op:    callOpen,
+		Path:  "x",
+		Flags: unix.O_CREAT | unix.O_WRONLY,
+		Mode:  0o600,
+	}, []int{int(r.Fd())})
+	if opened >= 0 {
+		_ = unix.Close(opened)
+	}
+	if result.Errno != int(unix.ENOTDIR) {
+		t.Fatalf("perform(openat on pipe) errno = %v, want ENOTDIR", unix.Errno(result.Errno))
+	}
+}
+
 func treeOf(t *testing.T, dir string) []string {
 	t.Helper()
 	var out []string

@@ -129,3 +129,16 @@ func TestFilesystemHidesReadPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestCreationFloorsIgnoreNonAbsolutePaths(t *testing.T) {
+	t.Parallel()
+	f := newCreationFloors(Filesystem{
+		ReadOnly: []string{"relative/held", "", "pipe:[12345]"},
+		Hidden:   []string{"./secret"},
+	})
+	for _, path := range []string{"pipe:[12345]/x", "relative/held", "", ".", "a/b"} {
+		if f.refuses(createEntry, path) {
+			t.Errorf("refuses(createEntry, %q) = true, want false", path)
+		}
+	}
+}

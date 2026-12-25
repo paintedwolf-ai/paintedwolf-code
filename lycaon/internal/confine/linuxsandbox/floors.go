@@ -54,9 +54,17 @@ func newCreationFloors(fs Filesystem) creationFloors {
 	}
 	for _, p := range slices.Concat(fs.ReadOnly, fs.Hidden, fs.HeldNames) {
 		p = foldPath(p)
+		if !filepath.IsAbs(p) {
+			continue
+		}
 		f.protected[p] = true
-		for ; p != "/"; p = filepath.Dir(p) {
+		for {
 			f.above[p] = true
+			parent := filepath.Dir(p)
+			if parent == p {
+				break
+			}
+			p = parent
 		}
 	}
 	for _, p := range fs.HeldFolders {
@@ -109,13 +117,18 @@ func (f creationFloors) pinnedAncestorForMove(path string, destination bool) str
 // refuses reports whether the floors hold path against the creation.
 func (f creationFloors) refuses(kind creation, path string) bool {
 	path = foldPath(strings.TrimSuffix(path, " (deleted)"))
-	for p := path; ; p = filepath.Dir(p) {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	for p := path; ; {
 		if f.protected[p] && !f.granted(path, p) && (kind != createDirectory || !f.leadsToGrant(path, p)) {
 			return true
 		}
-		if p == "/" {
+		parent := filepath.Dir(p)
+		if parent == p {
 			break
 		}
+		p = parent
 	}
 	for _, n := range f.names {
 		if filepath.Base(path) == n.Name && path != n.Below && atOrUnder(path, n.Below) && !slices.Contains(f.grants, path) {
