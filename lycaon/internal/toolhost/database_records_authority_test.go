@@ -493,6 +493,7 @@ func TestRecordsOneDecisionPerCommandMatrix(t *testing.T) {
 		tc.Host.Databases = frame
 		tc.Host.RecordReaders = readers
 		tc.Host.RecordsApprovalGate = gate
+		tc.Host.ChildWorkerSessions = map[string]string{"w1": ""}
 		if bindGuestAskDecision.Load() {
 			tc.Host.RecordsAskDecision = &recordrelations.AskDecision{}
 		}
@@ -503,21 +504,21 @@ func TestRecordsOneDecisionPerCommandMatrix(t *testing.T) {
 	}
 
 	type matrixCase struct {
-		name       string
-		secondRel  string // "review_runs" (same kind) or "workers" (new kind)
-		approve    bool
-		tighten    bool
-		wantStatus int
-		wantCards  int32
-		wantRev    int64
-		wantCoord  int64
+		name        string
+		secondRel   string // "review_runs" (same kind) or "workers" (new kind)
+		approve     bool
+		tighten     bool
+		wantRefused bool
+		wantCards   int32
+		wantRev     int64
+		wantCoord   int64
 	}
 	cases := []matrixCase{
-		{name: "same_kind_yes", secondRel: "review_runs", approve: true, wantStatus: 0, wantCards: 1, wantRev: 2, wantCoord: 0},
-		{name: "same_kind_no", secondRel: "review_runs", approve: false, wantStatus: 2, wantCards: 1, wantRev: 0, wantCoord: 0},
-		{name: "new_kind_yes", secondRel: "workers", approve: true, wantStatus: 0, wantCards: 2, wantRev: 1, wantCoord: 1},
-		{name: "new_kind_no", secondRel: "workers", approve: false, wantStatus: 2, wantCards: 1, wantRev: 0, wantCoord: 0},
-		{name: "same_kind_yes_tightened_to_deny", secondRel: "review_runs", approve: true, tighten: true, wantStatus: 2, wantCards: 1, wantRev: 1, wantCoord: 0},
+		{name: "same_kind_yes", secondRel: "review_runs", approve: true, wantRefused: false, wantCards: 1, wantRev: 2, wantCoord: 0},
+		{name: "same_kind_no", secondRel: "review_runs", approve: false, wantRefused: true, wantCards: 1, wantRev: 0, wantCoord: 0},
+		{name: "new_kind_yes", secondRel: "workers", approve: true, wantRefused: false, wantCards: 2, wantRev: 1, wantCoord: 1},
+		{name: "new_kind_no", secondRel: "workers", approve: false, wantRefused: true, wantCards: 1, wantRev: 0, wantCoord: 0},
+		{name: "same_kind_yes_tightened_to_deny", secondRel: "review_runs", approve: true, tighten: true, wantRefused: true, wantCards: 1, wantRev: 1, wantCoord: 0},
 	}
 
 	for _, tc := range cases {
@@ -529,11 +530,15 @@ func TestRecordsOneDecisionPerCommandMatrix(t *testing.T) {
 			reviewReads.Store(0)
 			coordReads.Store(0)
 
-			// Use ";" so both sqlite3 programs attempt to run even after a denial.
+			// Use ";" so both sqlite3 programs attempt to run in sequence.
 			program := fmt.Sprintf(`sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs'; sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM %s'`, tc.secondRel)
 			got := callComposedProgram(t, f, program)
-			if got.Status != tc.wantStatus {
-				t.Fatalf("status=%d, want %d (refusal=%+v)", got.Status, tc.wantStatus, got.Refusal)
+			if tc.wantRefused {
+				if got.Status == 0 || got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsNotAvailable.String() {
+					t.Fatalf("status=%d refusal=%+v, want COMMAND_RECORDS_NOT_AVAILABLE refusal", got.Status, got.Refusal)
+				}
+			} else if got.Status != 0 || got.Refusal != nil {
+				t.Fatalf("status=%d refusal=%+v, want status 0 and no refusal", got.Status, got.Refusal)
 			}
 			if cards := cpMgr.cards.Load() - cardsBefore; cards != tc.wantCards {
 				t.Fatalf("cards=%d, want %d", cards, tc.wantCards)
@@ -586,7 +591,7 @@ with sqlite3.connect(p) as c2:
 				testutil.FailErr(t, "invoke python", err)
 				var pyOut portablepython.ToolResponse
 				testutil.FailErr(t, "decode python", json.Unmarshal([]byte(raw), &pyOut))
-				wantZero := tc.wantStatus == 0
+				wantZero := !tc.wantRefused
 				if (pyOut.ExitCode == 0) != wantZero {
 					t.Fatalf("python exit=%d wantZero=%t raw=%s", pyOut.ExitCode, wantZero, raw)
 				}
