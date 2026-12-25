@@ -23,12 +23,14 @@ const (
 
 func (m preparedCopyMutation) String() string {
 	switch m {
+	case copyUnchanged:
+		return "unchanged"
 	case copyFileAdded:
 		return "file_added"
 	case copyFileEdited:
 		return "file_edited"
 	default:
-		return "unchanged"
+		return "unknown"
 	}
 }
 
@@ -42,38 +44,29 @@ const (
 
 func (a promotionMatrixAction) String() string {
 	switch a {
+	case actionCancel:
+		return "cancel"
 	case actionRunAgain:
 		return "run_again"
 	case actionStartAgain:
 		return "start_again"
 	default:
-		return "cancel"
+		return "unknown"
 	}
 }
 
-// TestPromotionCrashAndCancelMatrix checks every stored phase across
-// interruptions before and after each file step and row write, with the
-// prepared copy unchanged, with a user file added, and with a file edited,
-// followed by cancel, run again, and start again.
-//
-// Invariants held in every cell:
-//   - No user file is ever lost.
-//   - The chosen folder is either in place or a stored promotion row knows
-//     where its reservation lies.
-//   - Unchanged interrupted copies never block canceling or resuming.
-//   - Modified copies are preserved and named by LeftoverDraft until cleared.
-func TestPromotionCrashAndCancelMatrix(t *testing.T) {
-	type interruption struct {
-		name            string
-		initGit         bool
-		committed       bool
-		cancelRequested bool
-		// setup leaves the store and filesystem at this interruption point and
-		// returns the path where the prepared copy currently lives (or "" if
-		// no copy exists yet on disk).
-		setup func(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry) (copyDir string)
-	}
+type promotionInterruption struct {
+	name            string
+	initGit         bool
+	committed       bool
+	cancelRequested bool
+	// setup leaves the store and filesystem at this interruption point and
+	// returns the path where the prepared copy currently lives (or "" if
+	// no copy exists yet on disk).
+	setup func(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry) (copyDir string)
+}
 
+func promotionMatrixInterruptions() []promotionInterruption {
 	stagePathOf := func(f *promotionCrashFixture) string {
 		stage, _ := promotionPaths(f.projectID, f.destination)
 		return stage
@@ -82,8 +75,7 @@ func TestPromotionCrashAndCancelMatrix(t *testing.T) {
 		_, reservation := promotionPaths(f.projectID, f.destination)
 		return reservation
 	}
-
-	interruptions := []interruption{
+	return []promotionInterruption{
 		{
 			name: "queued/before_stage",
 			setup: func(_ *testing.T, _ *promotionCrashFixture, _ *SQLRegistry) string {
@@ -188,189 +180,199 @@ func TestPromotionCrashAndCancelMatrix(t *testing.T) {
 			},
 		},
 	}
+}
 
-	for _, point := range interruptions {
+// TestPromotionCrashAndCancelMatrix checks every stored phase across
+// interruptions before and after each file step and row write, with the
+// prepared copy unchanged, with a user file added, and with a file edited,
+// followed by cancel, run again, and start again.
+func TestPromotionCrashAndCancelMatrix(t *testing.T) {
+	for _, point := range promotionMatrixInterruptions() {
 		for _, mut := range []preparedCopyMutation{copyUnchanged, copyFileAdded, copyFileEdited} {
 			for _, act := range []promotionMatrixAction{actionCancel, actionRunAgain, actionStartAgain} {
 				name := point.name + "/" + mut.String() + "/" + act.String()
 				t.Run(name, func(t *testing.T) {
-					f, reg := newPromotionCrashFixtureWithGit(t, point.initGit)
-					chosenID, err := fspath.EntryIdentity(f.destination)
-					testutil.FailErr(t, "identify chosen folder", err)
-
-					copyDir := point.setup(t, f, reg)
-					reg = f.reopen(t)
-
-					// Apply user mutation to the prepared copy (or create a user file
-					// at StagePath if no copy existed yet on disk).
-					var userFileRel, userFileBody string
-					mutated := mut != copyUnchanged
-					if mutated {
-						targetDir := copyDir
-						if targetDir == "" {
-							targetDir = stagePathOf(f)
-							testutil.FailErr(t, "create user dir at stage path", os.MkdirAll(targetDir, 0o700))
-						}
-						switch mut {
-						case copyFileAdded:
-							userFileRel, userFileBody = "user-note.txt", "keep me"
-							testutil.FailErr(t, "add user file", os.WriteFile(filepath.Join(targetDir, userFileRel), []byte(userFileBody), 0o600))
-						case copyFileEdited:
-							userFileRel, userFileBody = "idea.txt", "id"
-							testutil.FailErr(t, "edit file in copy", os.WriteFile(filepath.Join(targetDir, userFileRel), []byte(userFileBody), 0o600))
-						}
-					}
-
-					initGitFn := func(_ context.Context, path string) error {
-						return os.MkdirAll(filepath.Join(path, ".git", "objects"), 0o700)
-					}
-					if !point.initGit {
-						initGitFn = nil
-					}
-					engine := NewPromotionEngine(reg, initGitFn)
-
-					assertChosenFolderSafe := func() {
-						t.Helper()
-						_, destErr := os.Lstat(f.destination)
-						if destErr == nil {
-							return
-						}
-						stored, getErr := reg.GetPromotion(t.Context(), f.projectID)
-						testutil.FailErr(t, "chosen folder missing must have promotion row", getErr)
-						if _, resErr := os.Lstat(stored.ReservationPath); resErr != nil {
-							t.Fatalf("chosen folder missing and reservation %q missing: %v", stored.ReservationPath, resErr)
-						}
-					}
-
-					assertUserFilePreserved := func() {
-						t.Helper()
-						if !mutated {
-							return
-						}
-						for _, dir := range []string{stagePathOf(f), f.destination} {
-							if data, readErr := os.ReadFile(filepath.Join(dir, userFileRel)); readErr == nil && string(data) == userFileBody {
-								return
-							}
-						}
-						t.Fatalf("user file %q with body %q was lost", userFileRel, userFileBody)
-					}
-
-					if point.committed {
-						if act == actionCancel {
-							_, err := engine.Cancel(t.Context(), f.projectID)
-							assertCancelRefusedCommitted(t, f, reg, err)
-						} else {
-							p, err := engine.Run(t.Context(), f.projectID)
-							testutil.FailErr(t, "finish committed cleanup", err)
-							if p.IsDraft || p.Promotion != nil {
-								t.Fatalf("committed project after run = %#v", p)
-							}
-						}
-						assertUserFilePreserved()
-						assertChosenFolderSafe()
-						return
-					}
-
-					switch act {
-					case actionCancel:
-						_, err := engine.Cancel(t.Context(), f.projectID)
-						assertChosenFolderSafe()
-						assertUserFilePreserved()
-						if !mutated {
-							testutil.FailErr(t, "cancel unchanged copy", err)
-							assertCanceledDraft(t, f, reg)
-							restoredID, idErr := fspath.EntryIdentity(f.destination)
-							testutil.FailErr(t, "identify restored folder", idErr)
-							if restoredID != chosenID {
-								t.Fatalf("restored folder identity = %q want %q", restoredID, chosenID)
-							}
-							return
-						}
-						if err == nil {
-							t.Fatal("cancel deleted a modified prepared copy")
-						}
-						p, getErr := reg.Get(t.Context(), f.projectID)
-						testutil.FailErr(t, "get project after refused cancel", getErr)
-						if p.Promotion == nil || !p.Promotion.CancelRequested || p.LeftoverDraft != stagePathOf(f) {
-							t.Fatalf("refused cancel state: promotion=%#v leftover=%q want stage=%q", p.Promotion, p.LeftoverDraft, stagePathOf(f))
-						}
-						// Chosen folder is restored immediately even when copy is preserved.
-						restoredID, idErr := fspath.EntryIdentity(f.destination)
-						testutil.FailErr(t, "identify restored folder", idErr)
-						if restoredID != chosenID {
-							t.Fatalf("restored folder identity = %q want %q", restoredID, chosenID)
-						}
-						// Clearing the named copy lets cancel finish cleanly.
-						testutil.FailErr(t, "remove named leftover copy", os.RemoveAll(p.LeftoverDraft))
-						_, err = engine.Run(t.Context(), f.projectID)
-						testutil.FailErr(t, "finish cancel after clearing copy", err)
-						assertCanceledDraft(t, f, reg)
-
-					case actionRunAgain:
-						p, err := engine.Run(t.Context(), f.projectID)
-						assertChosenFolderSafe()
-						assertUserFilePreserved()
-						if !mutated {
-							testutil.FailErr(t, "run again on unchanged copy", err)
-							if point.cancelRequested {
-								assertCanceledDraft(t, f, reg)
-								return
-							}
-							if p.IsDraft || p.Promotion != nil {
-								t.Fatalf("resumed project = %#v", p)
-							}
-							if !point.initGit {
-								f.requireInstalled(t, p)
-							}
-							return
-						}
-						if err == nil {
-							t.Fatal("run accepted or deleted a modified prepared copy")
-						}
-						got, getErr := reg.Get(t.Context(), f.projectID)
-						testutil.FailErr(t, "get project after refused run", getErr)
-						if got.Promotion == nil || got.Promotion.RecoveryCode != PromotionRecoveryStepFailed {
-							t.Fatalf("refused run state: promotion=%#v", got.Promotion)
-						}
-						// When the modified copy lives at StagePath, LeftoverDraft names it.
-						if _, stErr := os.Lstat(stagePathOf(f)); stErr == nil && got.LeftoverDraft != stagePathOf(f) {
-							t.Fatalf("leftover draft = %q want %q", got.LeftoverDraft, stagePathOf(f))
-						}
-
-					case actionStartAgain:
-						// Cancel first (clearing preserved copy if mutated), then start a fresh promotion.
-						_, err := engine.Cancel(t.Context(), f.projectID)
-						assertChosenFolderSafe()
-						assertUserFilePreserved()
-						if mutated {
-							if err == nil {
-								t.Fatal("cancel before start again deleted modified copy")
-							}
-							p, getErr := reg.Get(t.Context(), f.projectID)
-							testutil.FailErr(t, "get project", getErr)
-							if p.LeftoverDraft != stagePathOf(f) {
-								t.Fatalf("leftover draft = %q want %q", p.LeftoverDraft, stagePathOf(f))
-							}
-							testutil.FailErr(t, "remove named leftover copy", os.RemoveAll(p.LeftoverDraft))
-							_, err = engine.Cancel(t.Context(), f.projectID)
-							testutil.FailErr(t, "finish cancel", err)
-						} else {
-							testutil.FailErr(t, "cancel before start again", err)
-						}
-						assertCanceledDraft(t, f, reg)
-						_, err = engine.Create(t.Context(), f.projectID, f.destination, point.initGit)
-						testutil.FailErr(t, "start promotion again", err)
-						p, err := engine.Run(t.Context(), f.projectID)
-						testutil.FailErr(t, "run fresh promotion", err)
-						if p.IsDraft || p.Promotion != nil {
-							t.Fatalf("fresh promotion result = %#v", p)
-						}
-						if !point.initGit {
-							f.requireInstalled(t, p)
-						}
-					}
+					runPromotionMatrixCell(t, point, mut, act)
 				})
 			}
+		}
+	}
+}
+
+func applyPreparedCopyMutation(t *testing.T, f *promotionCrashFixture, copyDir string, mut preparedCopyMutation) (rel, body string, mutated bool) {
+	t.Helper()
+	stage, _ := promotionPaths(f.projectID, f.destination)
+	switch mut {
+	case copyUnchanged:
+		return "", "", false
+	case copyFileAdded:
+		targetDir := copyDir
+		if targetDir == "" {
+			targetDir = stage
+			testutil.FailErr(t, "create user dir at stage path", os.MkdirAll(targetDir, 0o700))
+		}
+		rel, body = "user-note.txt", "keep me"
+		testutil.FailErr(t, "add user file", os.WriteFile(filepath.Join(targetDir, rel), []byte(body), 0o600))
+		return rel, body, true
+	case copyFileEdited:
+		targetDir := copyDir
+		if targetDir == "" {
+			targetDir = stage
+			testutil.FailErr(t, "create user dir at stage path", os.MkdirAll(targetDir, 0o700))
+		}
+		rel, body = "idea.txt", "id"
+		testutil.FailErr(t, "edit file in copy", os.WriteFile(filepath.Join(targetDir, rel), []byte(body), 0o600))
+		return rel, body, true
+	default:
+		t.Fatalf("unknown mutation %v", mut)
+		return "", "", false
+	}
+}
+
+func assertPromotionMatrixInvariants(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry, userFileRel, userFileBody string, mutated bool) {
+	t.Helper()
+	if _, destErr := os.Lstat(f.destination); destErr != nil {
+		stored, getErr := reg.GetPromotion(t.Context(), f.projectID)
+		testutil.FailErr(t, "chosen folder missing must have promotion row", getErr)
+		if _, resErr := os.Lstat(stored.ReservationPath); resErr != nil {
+			t.Fatalf("chosen folder missing and reservation %q missing: %v", stored.ReservationPath, resErr)
+		}
+	}
+	if !mutated {
+		return
+	}
+	stage, _ := promotionPaths(f.projectID, f.destination)
+	for _, dir := range []string{stage, f.destination} {
+		if data, readErr := os.ReadFile(filepath.Join(dir, userFileRel)); readErr == nil && string(data) == userFileBody {
+			return
+		}
+	}
+	t.Fatalf("user file %q with body %q was lost", userFileRel, userFileBody)
+}
+
+func runPromotionMatrixCell(t *testing.T, point promotionInterruption, mut preparedCopyMutation, act promotionMatrixAction) {
+	t.Helper()
+	f, reg := newPromotionCrashFixtureWithGit(t, point.initGit)
+	chosenID, err := fspath.EntryIdentity(f.destination)
+	testutil.FailErr(t, "identify chosen folder", err)
+
+	copyDir := point.setup(t, f, reg)
+	reg = f.reopen(t)
+	stage, _ := promotionPaths(f.projectID, f.destination)
+	userFileRel, userFileBody, mutated := applyPreparedCopyMutation(t, f, copyDir, mut)
+
+	var initGitFn func(context.Context, string) error
+	if point.initGit {
+		initGitFn = func(_ context.Context, path string) error {
+			return os.MkdirAll(filepath.Join(path, ".git", "objects"), 0o700)
+		}
+	}
+	engine := NewPromotionEngine(reg, initGitFn)
+
+	if point.committed {
+		if act == actionCancel {
+			_, err := engine.Cancel(t.Context(), f.projectID)
+			assertCancelRefusedCommitted(t, f, reg, err)
+		} else {
+			p, err := engine.Run(t.Context(), f.projectID)
+			testutil.FailErr(t, "finish committed cleanup", err)
+			if p.IsDraft || p.Promotion != nil {
+				t.Fatalf("committed project after run = %#v", p)
+			}
+		}
+		assertPromotionMatrixInvariants(t, f, reg, userFileRel, userFileBody, mutated)
+		return
+	}
+
+	switch act {
+	case actionCancel:
+		_, err := engine.Cancel(t.Context(), f.projectID)
+		assertPromotionMatrixInvariants(t, f, reg, userFileRel, userFileBody, mutated)
+		if !mutated {
+			testutil.FailErr(t, "cancel unchanged copy", err)
+			assertCanceledDraft(t, f, reg)
+			restoredID, idErr := fspath.EntryIdentity(f.destination)
+			testutil.FailErr(t, "identify restored folder", idErr)
+			if restoredID != chosenID {
+				t.Fatalf("restored folder identity = %q want %q", restoredID, chosenID)
+			}
+			return
+		}
+		if err == nil {
+			t.Fatal("cancel deleted a modified prepared copy")
+		}
+		p, getErr := reg.Get(t.Context(), f.projectID)
+		testutil.FailErr(t, "get project after refused cancel", getErr)
+		if p.Promotion == nil || !p.Promotion.CancelRequested || p.LeftoverDraft != stage {
+			t.Fatalf("refused cancel state: promotion=%#v leftover=%q want stage=%q", p.Promotion, p.LeftoverDraft, stage)
+		}
+		restoredID, idErr := fspath.EntryIdentity(f.destination)
+		testutil.FailErr(t, "identify restored folder", idErr)
+		if restoredID != chosenID {
+			t.Fatalf("restored folder identity = %q want %q", restoredID, chosenID)
+		}
+		testutil.FailErr(t, "remove named leftover copy", os.RemoveAll(p.LeftoverDraft))
+		_, err = engine.Run(t.Context(), f.projectID)
+		testutil.FailErr(t, "finish cancel after clearing copy", err)
+		assertCanceledDraft(t, f, reg)
+
+	case actionRunAgain:
+		p, err := engine.Run(t.Context(), f.projectID)
+		assertPromotionMatrixInvariants(t, f, reg, userFileRel, userFileBody, mutated)
+		if !mutated {
+			testutil.FailErr(t, "run again on unchanged copy", err)
+			if point.cancelRequested {
+				assertCanceledDraft(t, f, reg)
+				return
+			}
+			if p.IsDraft || p.Promotion != nil {
+				t.Fatalf("resumed project = %#v", p)
+			}
+			if !point.initGit {
+				f.requireInstalled(t, p)
+			}
+			return
+		}
+		if err == nil {
+			t.Fatal("run accepted or deleted a modified prepared copy")
+		}
+		got, getErr := reg.Get(t.Context(), f.projectID)
+		testutil.FailErr(t, "get project after refused run", getErr)
+		if got.Promotion == nil || got.Promotion.RecoveryCode != PromotionRecoveryStepFailed {
+			t.Fatalf("refused run state: promotion=%#v", got.Promotion)
+		}
+		if _, stErr := os.Lstat(stage); stErr == nil && got.LeftoverDraft != stage {
+			t.Fatalf("leftover draft = %q want %q", got.LeftoverDraft, stage)
+		}
+
+	case actionStartAgain:
+		_, err := engine.Cancel(t.Context(), f.projectID)
+		assertPromotionMatrixInvariants(t, f, reg, userFileRel, userFileBody, mutated)
+		if mutated {
+			if err == nil {
+				t.Fatal("cancel before start again deleted modified copy")
+			}
+			p, getErr := reg.Get(t.Context(), f.projectID)
+			testutil.FailErr(t, "get project", getErr)
+			if p.LeftoverDraft != stage {
+				t.Fatalf("leftover draft = %q want %q", p.LeftoverDraft, stage)
+			}
+			testutil.FailErr(t, "remove named leftover copy", os.RemoveAll(p.LeftoverDraft))
+			_, err = engine.Cancel(t.Context(), f.projectID)
+			testutil.FailErr(t, "finish cancel", err)
+		} else {
+			testutil.FailErr(t, "cancel before start again", err)
+		}
+		assertCanceledDraft(t, f, reg)
+		_, err = engine.Create(t.Context(), f.projectID, f.destination, point.initGit)
+		testutil.FailErr(t, "start promotion again", err)
+		p, err := engine.Run(t.Context(), f.projectID)
+		testutil.FailErr(t, "run fresh promotion", err)
+		if p.IsDraft || p.Promotion != nil {
+			t.Fatalf("fresh promotion result = %#v", p)
+		}
+		if !point.initGit {
+			f.requireInstalled(t, p)
 		}
 	}
 }
