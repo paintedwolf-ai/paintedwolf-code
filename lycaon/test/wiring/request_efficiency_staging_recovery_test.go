@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
@@ -80,29 +81,32 @@ func stageEnrichmentBehindHeldPrefix(t *testing.T, ctx context.Context, h *Harne
 	reloadedSess, err := h.Store.Sessions.Get(ownerCtx, sessID)
 	testutil.FailErr(t, "reload session", err)
 
-	for pass := 0; pass < 4; pass++ {
-		if view, ok, gerr := h.Store.Compaction.GetCompactionView(ownerCtx, sessID); gerr == nil && ok && view.Continuation != nil {
-			if pending, hasPending, perr := h.Store.Compaction.GetPendingCompactionEnrichment(ownerCtx, sessID); perr == nil &&
-				hasPending && pending != nil && !pending.Corrupt && pending.Continuation != nil {
-				return pending.Continuation, view.Generation, synth.synthCalls.Load()
-			}
-		}
-		histSvc.Schedule(ownerCtx, reloadedSess)
-		histSvc.Wait()
-		testutil.FailErr(t, fmt.Sprintf("wait pre-reopen pass %d", pass), histSvc.Runner.WaitContext(ownerCtx))
+	maxPasses := 1
+	for pass := 0; pass <= maxPasses; pass++ {
 		view, ok, gerr := h.Store.Compaction.GetCompactionView(ownerCtx, sessID)
 		testutil.FailErr(t, "get view before reopen", gerr)
 		if !ok || view.Continuation == nil {
 			t.Fatal("missing view before reopen")
 		}
+		if pass == 0 {
+			maxPasses = 1 + int(view.Continuation.ThroughOrd)/max(1, int(passBudget))
+		}
 		pending, hasPending, perr := h.Store.Compaction.GetPendingCompactionEnrichment(ownerCtx, sessID)
 		testutil.FailErr(t, "get pending before reopen", perr)
-		if hasPending && pending != nil && !pending.Corrupt && pending.Continuation != nil {
+		if hasPending && pending != nil && !pending.Corrupt && pending.Continuation != nil &&
+			pending.SourceGeneration == view.Generation &&
+			pending.CoveredThroughOrd == view.CoveredThroughOrd &&
+			(pending.Continuation.SummaryThroughOrd > view.Continuation.SummaryThroughOrd ||
+				(view.Continuation.Reason != messageview.ContinuationReasonSummarized &&
+					pending.Continuation.Reason == messageview.ContinuationReasonSummarized)) {
 			return pending.Continuation, view.Generation, synth.synthCalls.Load()
 		}
-		if view.Continuation.Reason == messageview.ContinuationReasonSummarized {
+		if view.Continuation.Reason == messageview.ContinuationReasonSummarized || pass == maxPasses {
 			break
 		}
+		histSvc.Schedule(ownerCtx, reloadedSess)
+		histSvc.Wait()
+		testutil.FailErr(t, fmt.Sprintf("wait pre-reopen pass %d", pass), histSvc.Runner.WaitContext(ownerCtx))
 	}
 	t.Fatal("expected durable pending enrichment to be staged before reopen")
 	return nil, 0, 0
@@ -181,7 +185,7 @@ func recallCompactedRecord(t *testing.T, h *Harness, ownerCtx context.Context, s
 	var full strings.Builder
 	var first recall.HistoryEntry
 	offset := 0
-	for page := 0; page < 4; page++ {
+	for firstPage := true; ; firstPage = false {
 		args := map[string]any{
 			"through_ord": throughOrd,
 			"message_id":  messageID,
@@ -206,18 +210,24 @@ func recallCompactedRecord(t *testing.T, h *Harness, ownerCtx context.Context, s
 		if entry.MessageID != messageID || !slices.Contains(entry.Handles, wantHandle) {
 			t.Fatalf("recall entry mismatch for %s (%s): got id=%q handles=%v", messageID, wantHandle, entry.MessageID, entry.Handles)
 		}
-		if page == 0 {
+		if firstPage {
 			first = entry
 		}
 		full.WriteString(entry.Content)
 		if recalled.History.NextOffset == nil {
+			if gotRunes := utf8.RuneCountInString(full.String()); gotRunes != first.Runes {
+				t.Fatalf("recalled record %s rune count = %d, want %d", messageID, gotRunes, first.Runes)
+			}
 			first.Content = full.String()
 			return first
 		}
-		offset = *recalled.History.NextOffset
+		nextOffset := *recalled.History.NextOffset
+		if nextOffset <= offset || nextOffset > first.Runes {
+			t.Fatalf("recall NextOffset made invalid progress for %s: offset=%d next=%d runes=%d",
+				messageID, offset, nextOffset, first.Runes)
+		}
+		offset = nextOffset
 	}
-	t.Fatalf("recall pagination did not finish for %s (runes=%d)", messageID, first.Runes)
-	return first
 }
 
 func verifyRecalledRetainedSource(t *testing.T, h *Harness, ownerCtx context.Context, sess *wire.Session, workspace string, cont *messageview.Continuation) {
