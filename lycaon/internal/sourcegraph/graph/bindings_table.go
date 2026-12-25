@@ -14,10 +14,10 @@ var webBindingRule = bindingRule{
 	hoistVar: "variable_declaration",
 }
 
-// bindingRules has an entry for every non-structural language with a call graph.
-// Languages whose variables are separated from bare function calls by a sigil
-// (bash, hack, perl, php, powershell) or have no local bindings (promql) have
-// empty form lists.
+// bindingRules lists value-binding constructs and declaration reach per
+// language. Languages whose variables are separated from bare function calls by
+// a sigil (bash, hack, perl, php, powershell), Lisp-form languages (clojure,
+// commonlisp, scheme), and promql are omitted.
 var bindingRules = map[string]bindingRule{
 	"apex": {
 		forms: []bindForm{
@@ -29,7 +29,6 @@ var bindingRules = map[string]bindingRule{
 		},
 		blocks: "block for_statement enhanced_for_statement",
 	},
-	"bash": {},
 	"c": {
 		forms: []bindForm{
 			{kind: "init_declarator", target: "declarator", reach: reachBlock},
@@ -76,8 +75,6 @@ var bindingRules = map[string]bindingRule{
 		},
 		blocks: "for_statement",
 	},
-	"clojure":    {},
-	"commonlisp": {},
 	"cpp": {
 		forms: []bindForm{
 			{kind: "init_declarator", target: "declarator", reach: reachBlock},
@@ -128,7 +125,6 @@ var bindingRules = map[string]bindingRule{
 		},
 		blocks: "closure",
 	},
-	"hack": {},
 	"java": {
 		forms: []bindForm{
 			{kind: "variable_declarator", target: "name", reach: reachBlock},
@@ -198,10 +194,6 @@ var bindingRules = map[string]bindingRule{
 		},
 		blocks: "let_expression",
 	},
-	"perl":       {},
-	"php":        {},
-	"powershell": {},
-	"promql":     {},
 	"python": {
 		forms: []bindForm{
 			{kind: "assignment", target: "left", reach: reachScope, assign: true},
@@ -263,7 +255,6 @@ var bindingRules = map[string]bindingRule{
 		blocks:   "block for_expression case_clause",
 		blockFns: true,
 	},
-	"scheme": {},
 	"solidity": {
 		forms: []bindForm{
 			{kind: "variable_declaration_statement", target: "variable_declaration variable_declaration_tuple", reach: reachBlock},

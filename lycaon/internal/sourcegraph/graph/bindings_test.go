@@ -93,11 +93,7 @@ func TestBindingsCoverTheGrammars(t *testing.T) {
 		if d.scope == structural || lang == "vue" {
 			continue
 		}
-		rule, ok := bindingRules[lang]
-		if !ok {
-			t.Errorf("%s: missing entry in bindingRules", lang)
-			continue
-		}
+		rule := bindingRules[lang]
 		grammar := grammars.DetectLanguageByName(lang).Language()
 		known := map[string]bool{}
 		for i, name := range grammar.SymbolNames {

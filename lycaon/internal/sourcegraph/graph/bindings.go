@@ -300,7 +300,7 @@ func (b binders) record(i int) {
 		if form.kind != n.Kind {
 			continue
 		}
-		if b.skipForm(lang, i, form) {
+		if b.skipForm(lang, i) {
 			return
 		}
 		scope := d.scope[i]
@@ -340,7 +340,7 @@ func (b binders) record(i int) {
 	}
 }
 
-func (b binders) skipForm(lang string, i int, form bindForm) bool {
+func (b binders) skipForm(lang string, i int) bool {
 	u := b.doc.unit
 	n := u.nodes[i]
 	switch lang {
