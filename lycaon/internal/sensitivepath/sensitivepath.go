@@ -289,18 +289,9 @@ func (c *Catalog) Match(path string, mode Mode) (Match, bool) {
 	if clean == "" {
 		return Match{}, false
 	}
-	var fallback Match
-	for _, entry := range c.prefixes {
-		if !entry.loc.Mode.covers(mode) || !confine.PathAtOrUnder(clean, entry.prefix) {
-			continue
-		}
-		if !entry.loc.ExistingFallback {
-			return entry.match(), true
-		}
-		if !pathAbsent(clean) {
-			fallback = entry.match()
-		}
-		break
+	match, ok := c.matchPlace(clean, mode)
+	if ok && !match.fallback {
+		return match, true
 	}
 	base := filepath.Base(clean)
 	for _, entry := range c.names {
@@ -311,7 +302,34 @@ func (c *Catalog) Match(path string, mode Mode) (Match, bool) {
 			return Match{ID: entry.loc.ID, Title: entry.loc.Title, Pattern: entry.glob, Protected: entry.loc.Protected}, true
 		}
 	}
-	return fallback, fallback.ID != ""
+	return match, ok
+}
+
+// MatchName reports the entry that speaks for showing a file's name and
+// attributes: the place that holds the file, not what the file itself is. A
+// relative path lies in the project, which no place speaks for.
+func (c *Catalog) MatchName(path string, mode Mode) (Match, bool) {
+	if c == nil || !filepath.IsAbs(path) {
+		return Match{}, false
+	}
+	return c.matchPlace(fspath.CanonicalPath(filepath.Dir(path)), mode)
+}
+
+// matchPlace reports the most specific path entry covering a canonical path.
+func (c *Catalog) matchPlace(clean string, mode Mode) (Match, bool) {
+	for _, entry := range c.prefixes {
+		if !entry.loc.Mode.covers(mode) || !confine.PathAtOrUnder(clean, entry.prefix) {
+			continue
+		}
+		if !entry.loc.ExistingFallback {
+			return entry.match(), true
+		}
+		if pathAbsent(clean) {
+			break
+		}
+		return entry.match(), true
+	}
+	return Match{}, false
 }
 
 func (e prefixEntry) match() Match {

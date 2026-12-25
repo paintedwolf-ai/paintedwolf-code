@@ -56,6 +56,7 @@ func (r *LeftOutRecord) State(out *ToolInvocationOut) {
 type leftOutFiles struct {
 	holds  func() *hitl.ReadHolds
 	branch string
+	names  bool
 	// changes are the places the call changes. Its question about one covers
 	// everything in it.
 	changes []string
@@ -69,6 +70,9 @@ type leftOutFiles struct {
 // asked for when the first walk needs it.
 func NewLeftOutFiles(tc ToolContext, changes []string, holds func() *hitl.ReadHolds) sandbox.LeftOutFiles {
 	files := &leftOutFiles{holds: sync.OnceValue(holds), record: tc.Effects.LeftOut, dirs: map[string]string{}}
+	if operation := tc.Invocation.NativeOperation; operation != nil {
+		files.names = operation.NamesOnly()
+	}
 	if branch := strings.TrimSpace(tc.Source.WorkerBranchRoot); branch != "" {
 		files.branch = fspath.CanonicalPath(branch)
 	}
@@ -77,6 +81,8 @@ func NewLeftOutFiles(tc ToolContext, changes []string, holds func() *hitl.ReadHo
 	}
 	return files
 }
+
+func (l *leftOutFiles) NamesOnly() bool { return l.names }
 
 func (l *leftOutFiles) Key() string {
 	if holds := l.holds(); holds != nil {

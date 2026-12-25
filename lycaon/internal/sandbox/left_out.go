@@ -5,9 +5,12 @@ import (
 	"path/filepath"
 )
 
-// LeftOutFiles are the files that searches and listings of one call pass over,
+// LeftOutFiles are the files whose content the walks of one call pass over,
 // because reading one takes an answer of its own.
 type LeftOutFiles interface {
+	// NamesOnly reports a call that shows no content. Its walks show every
+	// name, and only stay out of the folders that Leave names.
+	NamesOnly() bool
 	// Holds reports whether the file at the absolute path stays out.
 	Holds(path string) bool
 	// Leave is Holds, and records a held file as left out of the result.
@@ -32,7 +35,7 @@ func LeftOutFilesFrom(ctx context.Context) LeftOutFiles {
 // leaveOut takes what the call leaves out of projectDir from the profile's scope.
 func (s CompiledReadScope) leaveOut(ctx context.Context, projectDir string) CompiledReadScope {
 	files := LeftOutFilesFrom(ctx)
-	if files == nil {
+	if files == nil || files.NamesOnly() {
 		return s
 	}
 	at := func(rel string) string { return filepath.Join(projectDir, filepath.FromSlash(rel)) }

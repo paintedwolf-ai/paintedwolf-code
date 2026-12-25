@@ -155,7 +155,11 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 		}
 		target.WithinConfinement = pathWithinFileAuthority(action, roots, path, pathWrite)
 		// ClassifyResolved covers sensitive descendants and path aliases.
-		if m, ok := g.sources.Locations.ClassifyResolved(path, catalogMode); ok {
+		classify := g.sources.Locations.ClassifyResolved
+		if bound := action.Invocation.NativePathTargets; bound != nil && bound[i].NamesOnly && !isFolder(action.Scope.ProjectDir, path) {
+			classify = g.sources.Locations.MatchName
+		}
+		if m, ok := classify(path, catalogMode); ok {
 			target.Sensitive = true
 			target.CatalogID = m.ID
 			target.CatalogTitle = m.Title
@@ -176,6 +180,16 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 		}
 	}
 	return targets
+}
+
+// isFolder reports whether path, relative to root when it is not absolute, is a
+// folder or leads to one.
+func isFolder(root, path string) bool {
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(root, path)
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // entryExists is nil when the host could not look.

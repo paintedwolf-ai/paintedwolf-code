@@ -9,7 +9,7 @@ effect: warn
 x-paintedwolf-category: informational
 x-paintedwolf-emit: guard:files_left_out
 message: This result leaves out sensitive files
-what: "Files and folders this result, copy or archive leaves out because each takes an answer of its own: {{ paintedwolf.left_out_count }}.{% if paintedwolf.left_out_locations %} They belong to: {{ paintedwolf.left_out_locations }}.{% endif %}"
+what: "Files and folders whose contents this result, copy or archive leaves out because each takes an answer of its own: {{ paintedwolf.left_out_count }}.{% if paintedwolf.left_out_locations %} They belong to: {{ paintedwolf.left_out_locations }}.{% endif %}"
 fix: If the work needs one of them, name its path in a call. The user is asked then, or the call is refused.
 x-paintedwolf-scenarios:
   - id: left_out

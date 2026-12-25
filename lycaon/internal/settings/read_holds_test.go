@@ -33,22 +33,28 @@ func TestAnOpenedFolderNeverOpensASensitivePlace(t *testing.T) {
 	}
 	for way, open := range map[string]func(*RuleApprovalGate, *hitl.ProposedAction, string){"once": once, "lasting": lasting} {
 		t.Run(way, func(t *testing.T) {
-			judge := func(opened, path string) (named, found bool) {
+			judge := func(opened, path string, namesOnly bool) (named, found bool) {
 				approvals := ladderGate(t)
 				approvals.sources.Locations = catalog
 				action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command"}, Scope: hitl.ActionScope{ProjectDir: "/nonexistent-project"}}
 				open(approvals, &action, opened)
 				_, found = approvals.ReadHolds(t.Context(), action).Of(path, path)
 				action.Invocation.Files, action.Invocation.ResolvedFiles = []string{path}, []string{path}
-				action.Invocation.NativePathTargets = []hitl.NativePathTarget{{Path: path}}
+				action.Invocation.NativePathTargets = []hitl.NativePathTarget{{Path: path, NamesOnly: namesOnly}}
 				result, err := approvals.Evaluate(t.Context(), action)
 				testutil.FailErr(t, "judge the named file", err)
 				return result.Denied || result.Required(), found
 			}
 			require := func(opened, path string, want bool) {
 				t.Helper()
-				if named, found := judge(opened, path); named != want || found != want {
+				if named, found := judge(opened, path, false); named != want || found != want {
 					t.Errorf("%s in %s: asked when named %v, left out when found %v, want %v", path, opened, named, found, want)
+				}
+			}
+			requireNameShown := func(opened, path string, want bool) {
+				t.Helper()
+				if asked, _ := judge(opened, path, true); asked == want {
+					t.Errorf("%s in %s: asked for its name %v, want %v", path, opened, asked, !want)
 				}
 			}
 			require(folder, filepath.Join(folder, "notes.txt"), false)
@@ -61,12 +67,14 @@ func TestAnOpenedFolderNeverOpensASensitivePlace(t *testing.T) {
 					path := pathgrant.Canonical(strings.Replace(raw, "~", home, 1))
 					require(filepath.Dir(path), path, true)
 					require(filepath.Dir(path), filepath.Join(path, "notes.txt"), true)
+					requireNameShown(filepath.Dir(path), filepath.Join(path, "notes.txt"), false)
 					require(path, filepath.Join(path, "notes.txt"), false)
 				}
 				for _, glob := range location.Names {
 					name := strings.ReplaceAll(glob, "*", "x")
 					require(folder, filepath.Join(folder, name), true)
 					require(folder, filepath.Join(folder, "deep", name), true)
+					requireNameShown(folder, filepath.Join(folder, name), true)
 				}
 			}
 			require(home, filepath.Join(home, ".config"), false)

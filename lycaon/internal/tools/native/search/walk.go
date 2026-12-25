@@ -199,6 +199,9 @@ func (w *walker) directoryNames(dir entry) ([]string, error) {
 
 // children keeps admitted, byte-ordered membership alive until the caller releases it.
 func (w *walker) children(dir entry, follow bool) ([]entry, func(), error) {
+	if dir.depth > 0 && dir.bound.StaysClosed() {
+		return nil, func() {}, nil
+	}
 	opened, err := w.openDirectory(dir)
 	if err != nil {
 		return nil, func() {}, err
