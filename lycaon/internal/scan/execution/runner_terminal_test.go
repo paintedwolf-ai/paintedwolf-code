@@ -166,3 +166,54 @@ func TestRunnerSoftRuntimeLimitPersistsLongRunningState(t *testing.T) {
 		t.Fatal("started_at not persisted")
 	}
 }
+
+type unreadSelectionRegistry struct {
+	*scantest.MockRegistry
+	unread error
+}
+
+func (r *unreadSelectionRegistry) SelectForProject(ctx context.Context, projectDir string, categories ...api.ScanCategory) scan.Selection {
+	if r.unread != nil {
+		return scan.UnreadSelection(nil, r.unread)
+	}
+	return r.MockRegistry.SelectForProject(ctx, projectDir, categories...)
+}
+
+func TestRunnerFailsWithSelectionUnreadWhenSelectionCannotBeRead(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "store.db")
+	store := scan.NewSQLStore(sqlDB)
+	coord := newTestCoordinator(t, store, nil)
+	reg := &unreadSelectionRegistry{
+		MockRegistry: &scantest.MockRegistry{Scanner: &scantest.MockScanner{IDVal: "mock"}},
+	}
+	runner := scanexecution.NewRunner(store, reg, scantest.DiscardIngester{}, scancfg.DefaultRunnerConfig(), nil)
+	runner.Snapshots = coord.SnapshotStore()
+	rec := &terminalRecorder{}
+	runner.OnTerminal = rec.record
+
+	dir := testProjectDir(t)
+	created, err := coord.Enqueue(context.Background(), scan.EnqueueRequest{
+		ProjectDir: dir,
+		Categories: []api.ScanCategory{api.ScanCategorySecurity},
+		HeadSHA:    "sha",
+		Trigger:    api.ScanTriggerManual,
+	})
+	testutil.FailErr(t, "coord.Enqueue failed", err)
+	reg.unread = errors.New("broken scanner config")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = runner.Run(ctx) }()
+
+	var scans []api.CodeScan
+	testutil.WaitFor(t, "the runner reports unread selection failure", func() bool {
+		scans = rec.snapshot()
+		return len(scans) > 0
+	})
+	if scans[0].ID != created.ID || scans[0].Status != api.CodeScanStatusFailed {
+		t.Fatalf("scan = %+v, want failed %s", scans[0], created.ID)
+	}
+	if scans[0].FailureCode != scan.FailureSelectionUnread {
+		t.Fatalf("failure code = %q, want %q", scans[0].FailureCode, scan.FailureSelectionUnread)
+	}
+}

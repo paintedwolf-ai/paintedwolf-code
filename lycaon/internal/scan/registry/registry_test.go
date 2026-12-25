@@ -152,6 +152,12 @@ func TestSelectForProjectAppliesSlotOverrideWithoutChangingDeviceSelection(t *te
 			if ids := scannerIDs(got); !slices.Equal(ids, stored) {
 				t.Errorf("%s: selection = %v, want the stored %v", name, ids, stored)
 			}
+			if len(stored) == 0 {
+				var unread *scancatalog.UnreadSelectionError
+				if _, err := reg.RunBest(t.Context(), []api.ScanCategory{api.ScanCategorySCA}, scan.ScanRequest{ProjectDir: projectDir}); !errors.As(err, &unread) {
+					t.Errorf("%s: RunBest err = %v, want UnreadSelectionError", name, err)
+				}
+			}
 		}
 	}
 
