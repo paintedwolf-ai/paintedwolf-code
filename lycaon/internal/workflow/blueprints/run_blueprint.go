@@ -29,8 +29,4 @@ func mintBlueprintTitle(planName, userIntentSlug string) string {
 	return blueprintfile.PlaceholderTitle
 }
 
-// ValidatePlanApprovalReady refreshes readiness without satisfying the gate.
-
-// SyncPlanApproved records approval after the blueprint is durable.
-
 // ApprovePlan binds approval to reviewed bytes and revision.

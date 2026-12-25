@@ -16,8 +16,9 @@ type GuidanceEmission struct {
 	// HintCodeRefs maps a registered hint code to string literals naming it
 	// in internal/.
 	HintCodeRefs map[string][]string
-	// QueuePendingTextSites are calls of QueuePendingText.
-	QueuePendingTextSites []string
+	// QueuePendingGuidanceSites are references to QueuePendingGuidance outside
+	// the package that renders registered hints.
+	QueuePendingGuidanceSites []string
 	// InlineCodeNudgeLiterals are "Code: FOO — …" literals in coordinator packages.
 	InlineCodeNudgeLiterals []string
 }
@@ -31,10 +32,10 @@ func (s *GuidanceEmission) HasEmissionSite(code string) bool {
 func GuidanceEmissionOf(r *Run) *GuidanceEmission {
 	g := r.Go()
 	cfg := HintConfig(r.Corpus)
-	queuePendingText := Identity{
+	queuePendingGuidance := Identity{
 		Pkg:  "github.com/lycaon/lycaon/internal/coordinator/kick",
 		Recv: "KickEngine",
-		Name: "QueuePendingText",
+		Name: "QueuePendingGuidance",
 	}
 	return RunPart(r, "guidance emission", func(r *Run) (*GuidanceEmission, error) {
 		out := &GuidanceEmission{HintCodeRefs: map[string][]string{}}
@@ -43,9 +44,11 @@ func GuidanceEmissionOf(r *Run) *GuidanceEmission {
 				continue
 			}
 			site := func(pos token.Pos) string { return fmt.Sprintf("%s:%d", f.Rel, g.Line(pos)) }
-			r.RefsTo(f, f.Syntax(), func(ref Reference) {
-				out.QueuePendingTextSites = append(out.QueuePendingTextSites, site(ref.Pos))
-			}, queuePendingText)
+			if !Under(f, "internal/session/guidancedelivery") {
+				r.RefsTo(f, f.Syntax(), func(ref Reference) {
+					out.QueuePendingGuidanceSites = append(out.QueuePendingGuidanceSites, site(ref.Pos))
+				}, queuePendingGuidance)
+			}
 			StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				if Under(f, "internal/session", "internal/delegation", "internal/coordinator") &&
 					strings.Contains(value, "Code:") && (strings.Contains(value, "—") || strings.Contains(value, " - ")) {

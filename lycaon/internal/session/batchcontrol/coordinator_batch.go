@@ -41,8 +41,6 @@ func (m *Service) TaskEnqueued(ctx context.Context, sessionID, agentType string)
 	}
 }
 
-// ReconcileCoordinatorBatchFromLedgerForTest drives batch reconcile for unit tests.
-
 // Reconcile is the single host path for batch phase and
 // overlay-integrate completion derived from the worker job ledger.
 func (m *Service) Reconcile(ctx context.Context, sessionID string) {

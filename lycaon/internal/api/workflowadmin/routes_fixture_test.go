@@ -17,6 +17,7 @@ import (
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/api/apitest"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/sessionadmin"
 	"github.com/lycaon/lycaon/internal/api/workflowadmin"
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -26,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -36,6 +38,7 @@ import (
 type routesFixture struct {
 	router     chi.Router
 	handler    workflowadmin.Handler
+	lifecycle  *sessionadmin.Lifecycle
 	sessions   *store.Repositories
 	runs       *runstate.Repository
 	blueprints *blueprint.Manager
@@ -56,6 +59,8 @@ func newRoutesFixture(t *testing.T, orchestrator orchestration.Orchestrator) *ro
 	deps.Workflow.Workflows.Blueprints.Getter = deps.Workflow.Blueprints
 	deps.Workflow.Workflows.Presentation.BlueprintGetter = deps.Workflow.Blueprints
 	deps.Workflow.Workflows.Approvals.Getter = deps.Workflow.Blueprints
+	deps.Workflow.Workflows.Blueprints.Creator = blueprint.WorkflowBlueprintCreator{Manager: deps.Workflow.Blueprints}
+	deps.Workflow.Workflows.Blueprints.Scaffold.Store = workflowpersistence.NewSessionScaffoldSQLStore(sqlDB)
 	deps.Workflow.Orchestrator = orchestrator
 	server := hostapi.NewServer(deps, slog.New(slog.DiscardHandler), hostapi.TestAPIToken)
 	t.Cleanup(func() {
@@ -66,7 +71,7 @@ func newRoutesFixture(t *testing.T, orchestrator orchestration.Orchestrator) *ro
 	})
 	h := server.Admin.Workflow
 	return &routesFixture{
-		router: workflowRouter(h), handler: h, sessions: sessions, runs: deps.Workflow.WorkflowRuns,
+		router: workflowRouter(h), handler: h, lifecycle: server.Admin.SessionAdmin.Lifecycle, sessions: sessions, runs: deps.Workflow.WorkflowRuns,
 		blueprints: deps.Workflow.Blueprints, project: p, workDir: workDir,
 	}
 }
@@ -188,10 +193,6 @@ func (o *recordingOrchestrator) Run(_ context.Context, req orchestration.RunRequ
 
 func (o *recordingOrchestrator) Status(context.Context, string) (*orchestration.RunStatus, error) {
 	return nil, nil
-}
-
-func (o *recordingOrchestrator) Cancel(context.Context, string, orchestration.TerminationReason) error {
-	return nil
 }
 
 func (o *recordingOrchestrator) started() int {

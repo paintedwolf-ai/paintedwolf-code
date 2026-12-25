@@ -41,6 +41,6 @@ export class ConnectionHost {
     const info = await client.getHost();
     this.assertCurrent(generation, client);
     if (contractCompatible(info.contract_version)) noteContinuationHostBoot(info.host_id, info.boot_id);
-    return noteHostInfo(info);
+    return noteHostInfo(info, client);
   }
 }

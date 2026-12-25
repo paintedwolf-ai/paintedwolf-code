@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -149,4 +150,58 @@ type rejectingSessionAdmission struct{}
 
 func (rejectingSessionAdmission) WithSessionTreeAdmission(context.Context, string, func() error) error {
 	return lifecycle.ErrStopping
+}
+
+// A run whose stored definition cannot be used counts as stopped: the chat
+// names it, and the next message is written under a run that works.
+func TestAChatWithAnUnusableRunStillTakesMessages(t *testing.T) {
+	type chat struct {
+		mgr      *RunManager
+		sessions *sessionstore.Repositories
+	}
+	ambient := func(t *testing.T, c chat) *api.WorkflowRun {
+		run, err := c.mgr.Ambient.EnsureSessionWorkflow(t.Context(), "sess-1")
+		testutil.FailErr(t, "start ambient run", err)
+		return run
+	}
+	catalog := func(t *testing.T, c chat) *api.WorkflowRun {
+		run, err := startRun(t.Context(), c.mgr, "sess-1", "plan", "1.0.1")
+		testutil.FailErr(t, "start catalog run", err)
+		return run
+	}
+	paused := func(t *testing.T, c chat) *api.WorkflowRun {
+		run, err := c.mgr.Controls.Pause(t.Context(), catalog(t, c).ID, "hold")
+		testutil.FailErr(t, "pause catalog run", err)
+		return run
+	}
+	other, err := workflowdef.EncodeRunManifest(workflowdef.Manifest{ID: "other", Version: "9.0.0"})
+	testutil.FailErr(t, "encode another workflow", err)
+	for runName, start := range map[string]func(*testing.T, chat) *api.WorkflowRun{"ambient": ambient, "catalog": catalog, "paused": paused} {
+		for definitionName, stored := range map[string]string{"undecodable": "{", "another workflow": other} {
+			t.Run(runName+"/"+definitionName, func(t *testing.T) {
+				mgr, sessions, _, _ := testManagerWithRegistry(t)
+				broken := start(t, chat{mgr, sessions})
+				_, err := sessions.DB().ExecContext(t.Context(), "UPDATE workflow_run_manifests SET manifest_yaml = ? WHERE run_id = ?", stored, broken.ID)
+				testutil.FailErr(t, "damage stored definition", err)
+
+				if _, err := mgr.Resolver.ForRun(t.Context(), broken); !runstate.RunCannotContinue(err) {
+					t.Fatalf("definition error = %v, want a run that cannot continue", err)
+				}
+				_, _, _, err = mgr.Requests.PrepareUserRequest(t.Context(), "sess-1", "carry on")
+				testutil.FailErr(t, "write in the chat", err)
+				testutil.FailErr(t, "run the chat's turn", mgr.Policy.AssertSessionRunnable(t.Context(), "sess-1"))
+
+				ended, err := mgr.Store.Runs.Get(t.Context(), broken.ID)
+				testutil.FailErr(t, "read ended run", err)
+				if ended.Status != api.WorkflowRunStatusCanceled {
+					t.Fatalf("unusable run status = %q", ended.Status)
+				}
+				active, err := mgr.Store.Runs.ActiveBySession(t.Context(), "sess-1")
+				testutil.FailErr(t, "read active run", err)
+				if active == nil || active.ID == broken.ID || !runstate.IsAmbientRun(active) {
+					t.Fatalf("active run = %+v, want a new ambient run", active)
+				}
+			})
+		}
+	}
 }

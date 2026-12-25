@@ -33,12 +33,18 @@ type Transcript interface {
 	MessageIDsBelowScreenGeneration(ctx context.Context, sessionID string, generation uint64) ([]string, error)
 	MessageOrigins(ctx context.Context, sessionID string, ids []string) (map[string]api.MessageOrigin, error)
 	MessageEventsOutboxed() bool
+	ReadTranscriptSnapshot(ctx context.Context, id string, read func(store.TranscriptSnapshot) error) error
 	PatchMessageNavigation(ctx context.Context, sessionID, messageID, contentHash string, expected, refs []api.NavigationReference) (api.Message, error)
 	ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
 	ReplaceScreenedMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
 	StampMessageScreenGeneration(ctx context.Context, sessionID, messageID string, generation uint64) error
 	ToolResultMessageID(ctx context.Context, sessionID, toolCallID string) (string, error)
 	UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
+}
+
+// Results are the recorded tool results that messages cite.
+type Results interface {
+	RescreenEvidence(ctx context.Context, sessionID string) (int, error)
 }
 
 type Turns interface {
@@ -88,6 +94,7 @@ type Service struct {
 	visibleLocations        VisibleLocationProvider
 	sessionStore            Sessions
 	transcriptStore         Transcript
+	results                 Results
 	turnStore               Turns
 	people                  People
 	projects                Projects
@@ -106,6 +113,7 @@ type Service struct {
 func New(sessionStore Sessions, transcriptStore Transcript, turnStore Turns, people People, workspace Workspace) *Service {
 	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, turnStore: turnStore, people: people, Workspace: workspace, Streams: stream.New()}
 }
+func (m *Service) SetResults(results Results)               { m.results = results }
 func (m *Service) SetProjects(projects Projects)            { m.projects = projects }
 func (m *Service) SetScratch(folders *scratch.Folders)      { m.scratch = folders }
 func (m *Service) SetWorkers(workers Workers)               { m.workerQueue = workers }

@@ -31,8 +31,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// modelTurn prepares and streams one model request: the offered tools, the request, and its usage.
-
 func (l *modelTurn) runAssistantStreamTurn(
 	ctx context.Context,
 	sessionID string,
