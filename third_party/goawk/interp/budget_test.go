@@ -111,6 +111,52 @@ func TestBudgetMetersFieldsBeforeCreatingThem(t *testing.T) {
 	}
 }
 
+// A record rebuilt from its fields is charged by whatever goes on holding it,
+// once for each holder. A program that lets go of each one pays for one.
+func TestBudgetMetersTheRecordsAProgramKeeps(t *testing.T) {
+	const size, records = 10000, 100
+	record := fmt.Sprintf(`$0 = sprintf("%%%ds", "")`, size)
+	loop := func(body string) string {
+		return fmt.Sprintf(`BEGIN { %s; for (i = 0; i < %d; i++) a[i] = ""; for (i = 0; i < %d; i++) { $1 = i; %s } }`, record, records, records, body)
+	}
+	recursion := func(function string) string {
+		return fmt.Sprintf(`%s BEGIN { %s; r(%d) }`, function, record, records)
+	}
+	globals := make([]string, records)
+	for i := range globals {
+		globals[i] = fmt.Sprintf("$1 = %d; x%d = $0", i, i)
+	}
+	for _, c := range []struct {
+		name, src string
+		kept      bool
+	}{
+		{"new elements", loop("b[i] = $0"), true},
+		{"existing elements", loop("a[i] = $0"), true},
+		{"parts of the record", loop("a[i] = substr($0, 1, 1)"), true},
+		{"elements through a variable", loop("x = $0; a[i] = x"), true},
+		{"globals", fmt.Sprintf(`BEGIN { %s; %s }`, record, strings.Join(globals, "; ")), true},
+		{"locals", recursion(`function r(n, x) { $1 = n; x = $0; if (n) r(n - 1) }`), true},
+		{"arguments", recursion(`function r(n, x) { $1 = n; if (n) r(n - 1, $0) }`), true},
+		{"operands", recursion(`function r(n) { $1 = n; return n ? $0 == r(n - 1) : 0 }`), true},
+		{"fields", loop("$(i + 2) = $0"), true},
+		{"nothing", loop(""), false},
+		{"nothing after a look", loop("n += length($0)"), false},
+		{"the last in a global", loop("x = $0"), false},
+		{"the last in an element", loop("a[0] = $0"), false},
+		{"the last in a local", "function f(x) { x = $0 } " + loop("f()"), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := run(t, c.src, &countingBudget{maxSteps: 1 << 20, maxBytes: size * records / 2})
+			if c.kept && !errors.Is(err, errBudget) {
+				t.Errorf("%s kept %d records of %d bytes on half of that: %v", c.src, records, size, err)
+			}
+			if !c.kept && err != nil {
+				t.Errorf("%s: %v", c.src, err)
+			}
+		})
+	}
+}
+
 func TestBudgetReconcilesOnlyDeadRecordTemporaries(t *testing.T) {
 	cases := []struct {
 		source string
