@@ -1089,7 +1089,7 @@
       "branch_instruction": "{% if paintedwolf.command_git_config_reachable %}Inspect settings with `git config --list` or `git config --get \u003ckey\u003e` inside command and ask{% else %}Ask{% endif %} the user to apply `.git` changes in their terminal; do not retry the write",
       "category": "recoverable",
       "emit": "guard:git_internals_write",
-      "summary": "Cannot write {{ paintedwolf.path }} — repository git internals ({{ paintedwolf.class }}) are not writable via native tools."
+      "summary": "Cannot write {{ paintedwolf.path }}{% if paintedwolf.link_path %}, the file the link {{ paintedwolf.link_path }} names{% endif %} — repository git internals ({{ paintedwolf.class }}) are not writable via native tools."
     },
     "GIT_MERGE_CONFLICT": {
       "branch_instruction": "Keep the current repository state until the conflicts are resolved.",
@@ -3969,7 +3969,7 @@
       "branch_instruction": "Preserve the intended destination and respect the active write scope",
       "category": "recoverable",
       "emit": "guard:write_scope",
-      "summary": "{{ tool }} path {{ paintedwolf.path }} is outside profile {{ paintedwolf.tool_profile }} write scope."
+      "summary": "{{ tool }} path {{ paintedwolf.path }}{% if paintedwolf.link_path %}, the file the link {{ paintedwolf.link_path }} names,{% endif %} is outside profile {{ paintedwolf.tool_profile }} write scope."
     }
   },
   "registry_version": "1",

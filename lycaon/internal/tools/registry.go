@@ -342,6 +342,7 @@ type InvocationFiles struct {
 	PolicyWriteGrants   []confine.ProtectedPathGrant
 	ControlPlanePermits []*confine.ControlPlanePermit
 	FileChangeReview    FileChangeReviewer
+	WriteScope          WriteScopeCheck
 	contentReviews      *contentReviews
 	// SessionReadPaths are exact protected-read grants.
 	SessionReadPaths []string

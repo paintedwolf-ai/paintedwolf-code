@@ -88,7 +88,7 @@ func (t *MkdirTool) Mkdir(ctx context.Context, in MkdirInput, tctx tools.ToolCon
 			return result, err
 		}
 		relSlash := filepath.ToSlash(relPath)
-		resolved, err := assertMkdirWritePath(ctx, t.Boundary, tctx, relPath, prof)
+		resolved, err := resolveMkdirPath(ctx, t.Boundary, tctx, relPath, prof)
 		if err != nil {
 			return result, err
 		}

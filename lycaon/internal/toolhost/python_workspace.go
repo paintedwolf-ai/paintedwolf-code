@@ -13,8 +13,8 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/writescope"
 )
 
 // buildPythonRoots constructs HostRootConfigs and host-spelled RootSpecs from
@@ -135,7 +135,7 @@ func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Bounda
 		scopeRel := filepath.ToSlash(filepath.Join(scopePrefix, rootRel))
 		if write {
 			if boundary != nil {
-				if err := native.AssertToolWriteScope(authorityCtx, boundary, tc, scopeRoot, scopeRel, scopeRel, "python"); err != nil {
+				if err := writescope.AssertAt(authorityCtx, boundary, tc, scopeRoot, scopeRel, scopeRel, "python"); err != nil {
 					return err
 				}
 			}

@@ -1,8 +1,11 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
+	"os"
+	"path/filepath"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
@@ -23,6 +26,45 @@ type FileChange struct {
 	Preview      api.ApprovalFileChange
 	Path         string
 	FromPath     string
+	// Entry says the change replaces the entry at Path itself, not the file a
+	// link there names.
+	Entry bool
+}
+
+// WriteScopeCheck judges one place a change reaches under the caller's profile
+// and the paths native tools never write.
+type WriteScopeCheck func(ctx context.Context, tc ToolContext, path string) error
+
+// reachedPath is one place a change alters. link is the entry that led there.
+type reachedPath struct{ path, link string }
+
+// reached returns the places a change alters. Content written to a link may
+// reach the file it names, so that file is one of them.
+func (c FileChange) reached() []reachedPath {
+	if c.Preview.Target == FileChangeTargetIndex {
+		return nil
+	}
+	var paths []reachedPath
+	for _, path := range []string{c.FromPath, c.Path} {
+		if path != "" {
+			paths = append(paths, reachedPath{path: path})
+		}
+	}
+	content := c.Preview.Operation == string(api.SourceChangeOpWrite) || c.Preview.Operation == string(api.SourceChangeOpCreate)
+	if content && !c.Entry {
+		if info, err := os.Lstat(c.Path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			paths = append(paths, reachedPath{path: fspath.CanonicalPath(c.Path), link: cmp.Or(c.Preview.Path, c.Path)})
+		}
+	}
+	return paths
+}
+
+// NamedThroughLink adds to a refusal the link that led to the refused file.
+func NamedThroughLink(err error, link string) error {
+	if reject := toolrejection.AsToolReject(err); reject != nil && reject.Data != nil && link != "" {
+		reject.Data["link_path"] = filepath.ToSlash(link)
+	}
+	return err
 }
 
 // FileChangeReviewer runs the ordinary approval gate with prepared file evidence.
@@ -35,6 +77,13 @@ func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChan
 	}
 	var targets []agentpolicy.Target
 	for _, change := range changes {
+		if tc.Files.WriteScope != nil {
+			for _, place := range change.reached() {
+				if err := tc.Files.WriteScope(ctx, tc, place.path); err != nil {
+					return NamedThroughLink(err, place.link)
+				}
+			}
+		}
 		for _, path := range []string{change.Path, change.FromPath} {
 			targets = append(targets, agentpolicy.Target{Path: path, Mutation: true})
 		}
