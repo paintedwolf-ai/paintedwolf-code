@@ -252,8 +252,8 @@ func assertNestedCoordinationRecords(t *testing.T, tree *nestedWorkerTree) {
 	services := worker.NewSQLServices(sqlDB, 2)
 	roster := appWorkerRosterSource{
 		projectID: testdbseed.DefaultProjectID,
-		tasks:       services.Tasks,
-		records:     recStore,
+		tasks:     services.Tasks,
+		records:   recStore,
 		namedWorkers: func(ctx context.Context, sessionID string) ([]api.BoardWorker, error) {
 			var out []api.BoardWorker
 			for _, n := range nodes {
