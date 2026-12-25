@@ -26,7 +26,7 @@ func ToAPI(p *Project) api.Project {
 			InitGit:         p.Promotion.InitGit,
 			Phase:           string(p.Promotion.Phase),
 			RecoveryCode:    reportedRecoveryCode(p.Promotion),
-			WaitingFor:      string(p.Promotion.Outcome.WaitingFor),
+			WaitingFor:      string(p.Promotion.WaitingFor()),
 			UpdatedAt:       p.Promotion.UpdatedAt,
 		}
 	}
@@ -95,7 +95,7 @@ const storeFailedCode = "store_failed"
 // stopped.
 func reportedRecoveryCode(promotion *Promotion) string {
 	switch {
-	case promotion.Outcome.WaitingFor != PromotionWaitNone:
+	case promotion.WaitingFor() != PromotionWaitNone:
 		return ""
 	case promotion.RecoveryCode == PromotionRecoveryNone && promotion.Outcome.StoreFailed:
 		return storeFailedCode

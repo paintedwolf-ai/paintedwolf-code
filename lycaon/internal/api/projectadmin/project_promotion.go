@@ -19,17 +19,14 @@ func (s *Promotion) HandleCancelProjectPromotion(w http.ResponseWriter, r *http.
 	if _, ok := s.Projects.requireProject(w, r, id); !ok {
 		return
 	}
-	// Work that a waiting save waits for goes on beside its cancellation, which
-	// touches only the chosen folder.
-	release, _ := s.Projects.beginDrainingProjectMutation(w, r, id)
-	if release == nil {
-		return
-	}
-	defer release()
 	// A cancellation belongs to the project and outlives the window that asked for it.
 	ctx := context.WithoutCancel(r.Context())
-	p, err := s.PromotionEngine().Cancel(ctx, id)
+	p, err := s.cancelPromotion(ctx, id)
 	if err != nil {
+		if errors.Is(err, project.ErrMutationInProgress) || errors.Is(err, project.ErrProjectBusy) {
+			s.Projects.writeMutationGateError(w, r, err)
+			return
+		}
 		s.responses.ProjectRegistryError(w, r, err)
 		return
 	}
@@ -83,8 +80,22 @@ func logStoppedPromotion(ctx context.Context, projectID string, err error) {
 
 // executeDraftPromote runs the stored promotion of a free project. While the
 // project is in use it records what the promotion waits for; whatever ends that
-// use calls TryRunPromotion.
+// use calls TryRunPromotion. Once cancel is requested, no wait to save exists
+// and the cancellation runs without waiting for active work.
 func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *project.Project, err error) {
+	before, err := s.Registry.Get(ctx, id)
+	if err != nil {
+		if _, confined := project.ClassifyPromotionRecoveryError(err); !confined {
+			s.Registry.SetPromotionOutcome(id, project.PromotionOutcome{StoreFailed: true})
+		}
+		return nil, err
+	}
+	if before.Promotion == nil {
+		return nil, fmt.Errorf("%w: %s", project.ErrPromotionNotFound, id)
+	}
+	if before.Promotion.CancelRequested {
+		return s.cancelPromotion(ctx, id)
+	}
 	inUse, waitErr := s.Sessions.ProjectControl.PromotionWaitsFor(ctx, id)
 	if waitErr != nil || inUse == project.PromotionWaitNone {
 		inUse = project.PromotionWaitInUse
@@ -104,7 +115,7 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *proj
 		outcome.StoreFailed = err != nil && !confined
 		s.Registry.SetPromotionOutcome(id, outcome)
 	}()
-	before, err := s.Registry.Get(ctx, id)
+	before, err = s.Registry.Get(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -112,8 +123,7 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *proj
 		return nil, fmt.Errorf("%w: %s", project.ErrPromotionNotFound, id)
 	}
 	if before.Promotion.CancelRequested {
-		s.Registry.SetPromotionOutcome(id, outcome)
-		return s.PromotionEngine().Cancel(ctx, id)
+		return s.cancelPromotionLocked(ctx, id)
 	}
 	outcome.WaitingFor, err = s.Sessions.ProjectControl.PromotionWaitsFor(ctx, id)
 	if err != nil {
@@ -138,6 +148,29 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *proj
 	s.Verification.detectVerifyAsync(ctx, id)
 	s.Sessions.Chats.ReopenOrientation(ctx, id, s.Roots.Sessions.Coordinator.Runtime.Board())
 	return p, nil
+}
+
+// cancelPromotion acquires a draining mutation lock (so active work does not
+// block cancellation) and runs cancelPromotionLocked.
+func (s *Promotion) cancelPromotion(ctx context.Context, id string) (*project.Project, error) {
+	if _, err := s.MutationGate.BeginDrainingMutation(id); err != nil {
+		return nil, err
+	}
+	defer s.MutationGate.EndMutation(id)
+	return s.cancelPromotionLocked(ctx, id)
+}
+
+// cancelPromotionLocked runs the stored cancellation while the caller holds the
+// project's mutation lock, recording store failures and never a wait.
+func (s *Promotion) cancelPromotionLocked(ctx context.Context, id string) (_ *project.Project, err error) {
+	var outcome project.PromotionOutcome
+	defer func() {
+		_, confined := project.ClassifyPromotionRecoveryError(err)
+		outcome.StoreFailed = err != nil && !confined
+		s.Registry.SetPromotionOutcome(id, outcome)
+	}()
+	s.Registry.SetPromotionOutcome(id, outcome)
+	return s.PromotionEngine().Cancel(ctx, id)
 }
 
 func (s *Promotion) PromotionEngine() *project.PromotionEngine {
