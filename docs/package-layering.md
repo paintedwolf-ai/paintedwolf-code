@@ -56,7 +56,7 @@ flowchart TD
     promptloop["coordinator/promptloop"] --> toolcontract
 ```
 
-`tools` ↔ `conditions` is a second cycle with the same shape and the same resolution: the `tools` hub and the `tool_is_write` rule condition both read `toolcontract.MutatesContent`, and the condition also reads the destination argument a contract declares (`FileChangeWhenArg`). Do not mint another tool classification map under `prompts/`, `tools/` or `toolpolicy`; add a catalog axis and compile it into `toolcontract`.
+`tools` ↔ `conditions` is a second cycle with the same shape and the same resolution: the `tools` hub and the `tool_is_write` rule condition both read `toolcontract.MutatesContent`. Do not mint another tool classification map under `prompts/`, `tools/` or `toolpolicy`; add a catalog axis and compile it into `toolcontract`.
 
 [`internal/invocation`](../lycaon/internal/invocation) is the durable adapter for the same contract generation: it hashes structured arguments, writes and settles receipts, and projects wire DTOs.
 
