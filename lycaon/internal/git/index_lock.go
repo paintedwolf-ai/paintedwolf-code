@@ -10,30 +10,60 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
-// indexLock holds Git's own lock on a checkout's index, so no other Git changes
-// it between the copy a change is prepared in and the copy that replaces it.
+// IndexLockedError reports a lock on the index that is not ours to remove.
+type IndexLockedError struct{ LockFile string }
+
+func (e *IndexLockedError) Error() string {
+	return "unable to create '" + e.LockFile + "': file exists"
+}
+
+// Data are the facts the refusal is told from.
+func (e *IndexLockedError) Data() map[string]any {
+	return map[string]any{"reason": "index_locked", "lock_file": e.LockFile}
+}
+
+// indexLock holds Git's own lock on a checkout's index while a commit is made
+// from a private one, and ends with the index the commit calls for.
 type indexLock struct {
 	indexClaim
 	records string
+	// did hears of every step that reached the disk.
+	did func()
 }
 
-// indexClaim is written down before its lock is taken, so a lock whose process
-// ended can be given back at the next start. The token is all the lock file
-// holds and tells it from the lock of any other program.
+// indexClaim is written down before its lock is taken, so that the next start
+// can end what a process that is gone left behind. The token is all the lock
+// file holds and tells it from the lock of any other program.
 type indexClaim struct {
-	Index  string                `json:"index"`
-	Token  string                `json:"token"`
-	Holder osprocess.Incarnation `json:"holder"`
+	Checkout string                `json:"checkout"`
+	Index    string                `json:"index"`
+	Token    string                `json:"token"`
+	Holder   osprocess.Incarnation `json:"holder"`
+	// Commit is set once the index from before the commit and the one it calls
+	// for are both kept beside the record.
+	Commit *expectedCommit `json:"commit,omitempty"`
+}
+
+// expectedCommit tells the commit about to be made from any other.
+type expectedCommit struct {
+	Branch string `json:"branch"`
+	Before string `json:"before"`
+	Parent string `json:"parent"`
+	Tree   string `json:"tree"`
 }
 
 func (c indexClaim) lockPath() string { return c.Index + ".lock" }
@@ -41,36 +71,54 @@ func (c indexClaim) lockPath() string { return c.Index + ".lock" }
 // stagedPath is where a file is written before it gets its name in one step.
 func (c indexClaim) stagedPath() string { return c.Index + "." + c.Token }
 
-func (c indexClaim) recordName() string { return c.Token + ".json" }
+func (l *indexLock) recordPath() string { return filepath.Join(l.records, l.Token+".json") }
+func (l *indexLock) oldPath() string    { return filepath.Join(l.records, l.Token+".old") }
+func (l *indexLock) newPath() string    { return filepath.Join(l.records, l.Token+".new") }
+func (l *indexLock) mergedPath() string { return filepath.Join(l.records, l.Token+".merged") }
 
-func lockIndex(records, dir string) (*indexLock, error) {
-	if records == "" {
+func (l *indexLock) step(err error) error {
+	if err == nil && l.did != nil {
+		l.did()
+	}
+	return err
+}
+
+func (m *gitCommitManager) lockIndex(dir string) (*indexLock, error) {
+	if m.lockRecords == "" {
 		return nil, errors.New("no place to record a lock on the index")
 	}
 	repo, ok := gitrepo.Discover(dir)
 	if !ok {
 		return nil, ErrNotRepository
 	}
-	claim := indexClaim{Index: filepath.Join(repo.GitDir, "index"), Token: rand.Text()}
-	claim.Holder, _ = osprocess.IncarnationOf(os.Getpid())
-	raw, err := json.Marshal(claim)
-	if err != nil {
+	if err := os.MkdirAll(m.lockRecords, 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(records, 0o700); err != nil {
+	lock := &indexLock{records: m.lockRecords, did: m.did, indexClaim: indexClaim{
+		Checkout: dir, Index: filepath.Join(repo.GitDir, "index"), Token: rand.Text(),
+	}}
+	lock.Holder, _ = osprocess.IncarnationOf(os.Getpid())
+	if err := lock.record(); err != nil {
 		return nil, err
 	}
-	if _, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: records, Rel: claim.recordName()}, Source: bytes.NewReader(raw), Mode: 0o600, DirMode: 0o700,
-	}); err != nil {
-		return nil, fmt.Errorf("record the lock on the index: %w", err)
-	}
-	lock := &indexLock{indexClaim: claim, records: records}
-	if err := lock.take(); err != nil {
-		lock.release()
-		return nil, fmt.Errorf("lock the index: %w", err)
+	if err := lock.step(lock.take()); err != nil {
+		return nil, errors.Join(err, lock.giveBack())
 	}
 	return lock, nil
+}
+
+func (l *indexLock) record() error {
+	raw, err := json.Marshal(l.indexClaim)
+	if err != nil {
+		return err
+	}
+	_, err = fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.Location{Root: l.records, Rel: filepath.Base(l.recordPath())}, Source: bytes.NewReader(raw), Mode: 0o600, DirMode: 0o700,
+	})
+	if err != nil {
+		return fmt.Errorf("record the lock on the index: %w", err)
+	}
+	return l.step(nil)
 }
 
 // take makes the lock together with its token, so it is never found empty.
@@ -83,11 +131,14 @@ func (c indexClaim) take() error {
 		return os.Remove(c.stagedPath())
 	}
 	if errors.Is(err, fs.ErrExist) {
-		return err
+		return &IndexLockedError{LockFile: c.lockPath()}
 	}
 	// A volume without hard links: a process that ends between these two calls
 	// leaves an empty lock, which nobody can tell from Git's own.
 	file, err := os.OpenFile(c.lockPath(), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return &IndexLockedError{LockFile: c.lockPath()}
+	}
 	if err != nil {
 		return err
 	}
@@ -98,20 +149,187 @@ func (c indexClaim) take() error {
 	return nil
 }
 
-// giveBack removes what this claim made, and never the lock of anybody else.
-func (c indexClaim) giveBack() error {
-	err := removeIfThere(c.stagedPath())
-	held, readErr := os.ReadFile(c.lockPath())
-	if readErr != nil {
-		if errors.Is(readErr, fs.ErrNotExist) {
+// expect writes down the commit about to be made of the index at committed, and
+// that the checkout's index becomes the one at next.
+func (l *indexLock) expect(ctx context.Context, committed, next string, amend bool) error {
+	branch, err := ReadBranch(l.Checkout)
+	if err != nil {
+		return err
+	}
+	before, err := ResolveOptionalObject(ctx, l.Checkout, "HEAD^{commit}")
+	if err != nil {
+		return err
+	}
+	parent := before
+	if amend && before != "" {
+		if parent, err = ResolveOptionalObject(ctx, l.Checkout, before+"^1"); err != nil {
 			return err
 		}
-		return errors.Join(err, readErr)
 	}
-	if string(held) == c.Token {
-		err = errors.Join(err, removeIfThere(c.lockPath()))
+	opts := hermeticOpts(0)
+	opts.IndexFile = committed
+	tree, err := restoreGit(ctx, l.Checkout, opts, "write-tree")
+	if err != nil {
+		return err
 	}
-	return err
+	if err := l.step(copyIndexFile(l.Index, l.oldPath())); err != nil {
+		return err
+	}
+	if err := l.step(copyIndexFile(next, l.newPath())); err != nil {
+		return err
+	}
+	l.Commit = &expectedCommit{Branch: branch, Before: before, Parent: parent, Tree: strings.TrimSpace(string(tree))}
+	return l.record()
+}
+
+// made reports whether the branch has moved to the expected commit.
+func (e expectedCommit) made(ctx context.Context, dir string) (bool, error) {
+	branch, err := ReadBranch(dir)
+	if err != nil || branch != e.Branch {
+		return false, err
+	}
+	head, err := ResolveOptionalObject(ctx, dir, "HEAD^{commit}")
+	if err != nil || head == "" || head == e.Before {
+		return false, err
+	}
+	tree, err := ResolveOptionalObject(ctx, dir, head+"^{tree}")
+	if err != nil || tree != e.Tree {
+		return false, err
+	}
+	parent, err := ResolveOptionalObject(ctx, dir, head+"^1")
+	return parent == e.Parent, err
+}
+
+// settle ends the claim, after the commit as at the next start: a commit that
+// was made gets its index, and the lock is given back. When it cannot tell, or
+// cannot write the index, everything stays for the next start.
+func (l *indexLock) settle(effect gitstate.Effect) error {
+	if l.Commit != nil {
+		made, err := l.Commit.made(effect, l.Checkout)
+		if err != nil {
+			return err
+		}
+		if made {
+			if err := l.advance(effect); err != nil {
+				return err
+			}
+		}
+	}
+	return l.giveBack()
+}
+
+// advance brings the checkout's index to what the commit calls for. An entry
+// somebody changed since then stays as it is.
+func (l *indexLock) advance(effect gitstate.Effect) error {
+	held, err := os.ReadFile(l.lockPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		// Somebody removed the lock of a process that was gone.
+		if err := l.take(); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	} else if string(held) != l.Token {
+		return &IndexLockedError{LockFile: l.lockPath()}
+	}
+	same, err := sameFile(l.Index, l.oldPath())
+	if err != nil {
+		return err
+	}
+	if same {
+		return l.replaceWith(l.newPath())
+	}
+	return l.mergeIndex(effect)
+}
+
+func (l *indexLock) mergeIndex(effect gitstate.Effect) error {
+	if err := copyIndexFile(l.Index, l.mergedPath()); err != nil {
+		return err
+	}
+	var before, called, now operationIndex
+	for path, entries := range map[string]*operationIndex{l.oldPath(): &before, l.newPath(): &called, l.mergedPath(): &now} {
+		opts := hermeticOpts(0)
+		opts.IndexFile = path
+		var err error
+		if *entries, err = readOperationIndexWithLimit(effect, l.Checkout, opts, 0, math.MaxInt); err != nil {
+			return err
+		}
+	}
+	merged := advanceEntries(before, called, now)
+	if maps.Equal(merged, now) {
+		return nil
+	}
+	opts := hermeticOpts(0)
+	opts.IndexFile = l.mergedPath()
+	if err := publishIndexDelta(effect, l.Checkout, opts, now, merged); err != nil {
+		return err
+	}
+	refreshIndex(effect, l.Checkout, opts)
+	return l.replaceWith(l.mergedPath())
+}
+
+// advanceEntries is now, with the entries of called for every path that still
+// has its entries from before.
+func advanceEntries(before, called, now operationIndex) operationIndex {
+	merged := maps.Clone(now)
+	paths := map[string]bool{}
+	for _, index := range []operationIndex{before, called} {
+		for key := range index {
+			paths[key.path] = true
+		}
+	}
+	for path := range paths {
+		if !samePathEntries(before, now, path) || samePathEntries(before, called, path) {
+			continue
+		}
+		for stage := 0; stage <= 3; stage++ {
+			key := operationIndexKey{path, stage}
+			delete(merged, key)
+			if entry, ok := called[key]; ok {
+				merged[key] = entry
+			}
+		}
+	}
+	return merged
+}
+
+func samePathEntries(a, b operationIndex, path string) bool {
+	for stage := 0; stage <= 3; stage++ {
+		key := operationIndexKey{path, stage}
+		first, inFirst := a[key]
+		second, inSecond := b[key]
+		if inFirst != inSecond || first != second {
+			return false
+		}
+	}
+	return true
+}
+
+// giveBack removes what this claim made, its record last, and never the lock of
+// anybody else.
+func (l *indexLock) giveBack() error {
+	for _, path := range []string{l.stagedPath(), l.mergedPath()} {
+		if err := l.step(removeIfThere(path)); err != nil {
+			return err
+		}
+	}
+	held, err := os.ReadFile(l.lockPath())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err == nil && string(held) == l.Token {
+		if err := l.step(removeIfThere(l.lockPath())); err != nil {
+			return err
+		}
+	}
+	// Without its two indexes a record still says that nothing is left to do
+	// but remove it, so it goes first.
+	for _, path := range []string{l.recordPath(), l.oldPath(), l.newPath()} {
+		if err := l.step(removeIfThere(path)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func removeIfThere(path string) error {
@@ -121,61 +339,65 @@ func removeIfThere(path string) error {
 	return nil
 }
 
-// release gives the lock back. Its record stays when that fails, for the next
-// start.
-func (l *indexLock) release() {
-	err := l.giveBack()
-	if err == nil {
-		err = removeIfThere(filepath.Join(l.records, l.recordName()))
+// SettleIndexLocks ends the commits this program was making when it was ended
+// by force. What a process that still runs holds stays with it. A repository
+// that cannot be reached or read now keeps its record for a later start.
+func (m *gitCommitManager) SettleIndexLocks(ctx context.Context) {
+	if m.lockRecords == "" {
+		return
 	}
-	if err != nil {
-		slog.Warn("lock on the git index not given back", "index", l.Index, "err", err)
-	}
-}
-
-// GiveBackIndexLocks removes the locks this program left on an index when it
-// was ended by force. A lock whose process still runs stays. A repository that
-// can't be reached now keeps its record for a later start.
-func (m *gitCommitManager) GiveBackIndexLocks(ctx context.Context) {
 	entries, err := os.ReadDir(m.lockRecords)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		slog.WarnContext(ctx, "records of git index locks unread", "err", err)
 	}
+	recorded := map[string]bool{}
 	for _, entry := range entries {
-		token, ok := strings.CutSuffix(entry.Name(), ".json")
-		if !ok {
-			continue
+		if token, ok := strings.CutSuffix(entry.Name(), ".json"); ok {
+			recorded[token] = true
+			if err := m.settleRecord(ctx, token); err != nil {
+				slog.WarnContext(ctx, "commit cut off by a forced end not settled", "record", entry.Name(), "err", err)
+			}
 		}
-		claim, err := readIndexClaim(filepath.Join(m.lockRecords, entry.Name()))
-		if err == nil && claim.Token != token {
-			err = errors.New("the record names another lock")
+	}
+	// Indexes whose record is already gone.
+	for _, entry := range entries {
+		token, kind, _ := strings.Cut(entry.Name(), ".")
+		if !recorded[token] && (kind == "old" || kind == "new") {
+			_ = removeIfThere(filepath.Join(m.lockRecords, entry.Name()))
 		}
-		if err == nil && !claim.Holder.Ended() {
-			continue
-		}
-		if err == nil {
-			_, err = os.Stat(filepath.Dir(claim.Index))
-		}
-		if err != nil {
-			slog.WarnContext(ctx, "lock on the git index not given back", "record", entry.Name(), "err", err)
-			continue
-		}
-		(&indexLock{indexClaim: claim, records: m.lockRecords}).release()
 	}
 }
 
-func readIndexClaim(path string) (indexClaim, error) {
-	raw, err := os.ReadFile(path)
+func (m *gitCommitManager) settleRecord(ctx context.Context, token string) error {
+	lock := &indexLock{records: m.lockRecords}
+	lock.Token = token
+	raw, err := os.ReadFile(lock.recordPath())
 	if err != nil {
-		return indexClaim{}, err
+		return err
 	}
-	var claim indexClaim
-	return claim, json.Unmarshal(raw, &claim)
-}
-
-// copyTo writes the current index to path; a repository without one starts empty.
-func (l *indexLock) copyTo(path string) error {
-	return copyIndexFile(l.Index, path)
+	if err := json.Unmarshal(raw, &lock.indexClaim); err != nil {
+		return err
+	}
+	if lock.Token != token {
+		return errors.New("the record names another lock")
+	}
+	if !lock.Holder.Ended() {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Dir(lock.Index)); err != nil {
+		return err
+	}
+	release, err := gitlease.Repository(ctx, lock.Checkout)
+	if err != nil {
+		return err
+	}
+	defer release()
+	effect, finish, err := gitstate.BeginMutation(ctx, lock.Checkout, nil)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	return lock.settle(effect)
 }
 
 // copyIndexFile keeps the time of the index: Git reads the files again that
@@ -206,6 +428,19 @@ func copyIndexFile(index, path string) error {
 	return os.Chtimes(path, time.Time{}, info.ModTime())
 }
 
+func sameFile(a, b string) (bool, error) {
+	first, err := os.ReadFile(a)
+	missing := errors.Is(err, fs.ErrNotExist)
+	if err != nil && !missing {
+		return false, err
+	}
+	second, err := os.ReadFile(b)
+	if errors.Is(err, fs.ErrNotExist) {
+		return missing, nil
+	}
+	return !missing && bytes.Equal(first, second), err
+}
+
 // replaceWith makes the index at path the checkout's index, with its time.
 func (l *indexLock) replaceWith(path string) error {
 	mode := os.FileMode(0o644)
@@ -214,11 +449,11 @@ func (l *indexLock) replaceWith(path string) error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if err := copyIndexFile(path, l.stagedPath()); err != nil {
+	if err := l.step(copyIndexFile(path, l.stagedPath())); err != nil {
 		return err
 	}
 	if err := os.Chmod(l.stagedPath(), mode); err != nil {
 		return err
 	}
-	return os.Rename(l.stagedPath(), l.Index)
+	return l.step(os.Rename(l.stagedPath(), l.Index))
 }

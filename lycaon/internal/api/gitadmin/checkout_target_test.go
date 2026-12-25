@@ -120,3 +120,10 @@ func TestAnIgnoredFileInTheWayReachesThePerson(t *testing.T) {
 		}
 	}
 }
+
+func TestALockedIndexNamesItsLockFile(t *testing.T) {
+	const lock = "/work/project/.git/index.lock"
+	if got := refusalAnswers(t)(wire.ApiErrorCodeGitCommitFailed, &git.IndexLockedError{LockFile: lock}); !strings.Contains(got, lock) {
+		t.Errorf("the answer does not name the lock file: %s", got)
+	}
+}

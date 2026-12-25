@@ -285,7 +285,7 @@ func TestOperationIndexValidationBoundaries(t *testing.T) {
 	testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(realRepo, "a.txt"), []byte("hello\n"), 0o644))
 	gittest.CommitAll(t, realRepo, "initial")
 
-	fallbackEntries, err := readOperationIndexWithLimit(ctx, realRepo, hermeticOpts(0), 16)
+	fallbackEntries, err := readOperationIndexWithLimit(ctx, realRepo, hermeticOpts(0), 16, maxOperationIndexEntries)
 	testutil.FailErr(t, "over-budget readOperationIndex fallback", err)
 	wantOID := fallbackEntries[operationIndexKey{"a.txt", 0}].oid
 	if !validObjectID(wantOID) {

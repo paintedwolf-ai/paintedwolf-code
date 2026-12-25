@@ -40,6 +40,8 @@ type gitBranchManager struct{ CommandReader }
 type gitCommitManager struct {
 	// lockRecords is the folder that names the index locks this program holds.
 	lockRecords string
+	// did, in tests, hears of every step of a commit that reached the disk.
+	did func()
 
 	histories immutableCache[[]GitFileCommit]
 	commits   immutableCache[CommitDetails]
@@ -53,8 +55,8 @@ func NewManager() *Manager {
 	return &Manager{}
 }
 
-// NewManagerAt returns a manager that can also commit every change at once. It
-// keeps the records of its locks on an index in lockRecords.
+// NewManagerAt returns a manager that can also commit files. It keeps the
+// records of the commits it is making in lockRecords.
 func NewManagerAt(lockRecords string) *Manager {
 	return &Manager{gitCommitManager: gitCommitManager{lockRecords: lockRecords}}
 }

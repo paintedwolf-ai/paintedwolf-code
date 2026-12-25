@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/gitexec"
-	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -64,9 +62,9 @@ func TestEveryCopyOfAnIndexKeepsItsTime(t *testing.T) {
 			return dest
 		},
 		"to replace the index": func(t *testing.T, repo, index string) string {
-			lock, err := lockIndex(t.TempDir(), repo)
+			lock, err := NewManagerAt(t.TempDir()).lockIndex(repo)
 			testutil.FailErr(t, "lock", err)
-			defer lock.release()
+			defer func() { testutil.FailErr(t, "give back", lock.giveBack()) }()
 			prepared := filepath.Join(t.TempDir(), "index")
 			testutil.FailErr(t, "prepare", copyIndexFile(index, prepared))
 			testutil.FailErr(t, "replace", lock.replaceWith(prepared))
@@ -99,17 +97,24 @@ func TestAnEditWhileEverythingIsCommittedStaysVisible(t *testing.T) {
 	s.write(t, "kept.txt", "first\n")
 	at(file)
 
-	effect, finish, err := gitstate.BeginMutation(t.Context(), s.repo, nil)
-	testutil.FailErr(t, "begin", err)
-	defer finish()
-	_, err = commitAll(effect, s.repo, t.TempDir(), func(run gitexec.Opts) (string, error) {
-		hash, err := createCommit(effect, s.repo, []string{"commit", "-m", "First"}, run, GitCommitOpts{})
+	private := ""
+	s.mgr.did = func() {
+		if private != "" || strings.TrimSpace(gittest.Run(t, s.repo, "log", "-1", "--format=%s")) != "Change" {
+			return
+		}
+		record, err := filepath.Glob(filepath.Join(s.mgr.lockRecords, "*.new"))
+		if err != nil || len(record) != 1 {
+			t.Fatalf("prepared index %q (%v)", record, err)
+		}
+		private = record[0]
 		s.write(t, "kept.txt", "later\n")
 		at(file)
-		at(run.IndexFile)
-		return hash, err
-	})
-	testutil.FailErr(t, "commit", err)
+		at(private)
+	}
+	testutil.FailErr(t, "commit", commit(GitCommitOpts{})(t.Context(), s))
+	if private == "" {
+		t.Fatal("the file was not edited during the commit")
+	}
 	if got := strings.TrimSpace(gittest.Run(t, s.repo, "show", "HEAD:kept.txt")); got != "first" {
 		t.Errorf("the commit holds %q, want what was there when it began", got)
 	}
@@ -145,9 +150,9 @@ func TestOnlyALockWhoseProcessEndedIsGivenBack(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s := newChangeScene(t)
-			claim := indexClaim{Index: filepath.Join(s.repo, ".git", "index"), Token: token, Holder: tc.holder}
+			claim := indexClaim{Checkout: s.repo, Index: filepath.Join(s.repo, ".git", "index"), Token: token, Holder: tc.holder}
 			records := t.TempDir()
-			record := filepath.Join(records, claim.recordName())
+			record := filepath.Join(records, token+".json")
 			raw, err := json.Marshal(claim)
 			testutil.FailErr(t, "encode", err)
 			lock := strings.Trim(tc.lock, "\x00")
@@ -159,7 +164,7 @@ func TestOnlyALockWhoseProcessEndedIsGivenBack(t *testing.T) {
 				testutil.FailErr(t, "stage", os.WriteFile(claim.stagedPath(), []byte(tc.staged), 0o600))
 			}
 
-			NewManagerAt(records).GiveBackIndexLocks(t.Context())
+			NewManagerAt(records).SettleIndexLocks(t.Context())
 
 			got, err := os.ReadFile(claim.lockPath())
 			if tc.kept && (err != nil || string(got) != lock) {

@@ -165,7 +165,13 @@ func publishIndexDelta(effect gitstate.Effect, dir string, opts gitexec.Opts, be
 		return err
 	}
 	if opts.IndexFile == "" {
-		_, _, _ = gitexec.Change(effect, dir, []string{"update-index", "-q", "--unmerged", "--refresh"}, hermeticOpts(0))
+		refreshIndex(effect, dir, hermeticOpts(0))
 	}
 	return nil
+}
+
+// refreshIndex notes the size and time of the files that hold what the index
+// says, so that Git need not read them again.
+func refreshIndex(effect gitstate.Effect, dir string, opts gitexec.Opts) {
+	_, _, _ = gitexec.Change(effect, dir, []string{"update-index", "-q", "--unmerged", "--refresh"}, opts)
 }

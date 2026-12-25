@@ -66,12 +66,14 @@ var ErrUnsafeGitStorage = errors.New("git: unsafe repository storage path")
 // and fall back to bundled git ls-files instead of being rejected as unsafe.
 const maxFastOperationIndexBytes int64 = 16 << 20
 
+const maxOperationIndexEntries = 100000
+
 // Conflict resolution replaces stages 1–3 with stage 0, even when file bytes match.
 func readOperationIndex(ctx context.Context, dir string, opts gitexec.Opts, paths ...string) (operationIndex, error) {
-	return readOperationIndexWithLimit(ctx, dir, opts, maxFastOperationIndexBytes, paths...)
+	return readOperationIndexWithLimit(ctx, dir, opts, maxFastOperationIndexBytes, maxOperationIndexEntries, paths...)
 }
 
-func readOperationIndexWithLimit(ctx context.Context, dir string, opts gitexec.Opts, maxBytes int64, paths ...string) (operationIndex, error) {
+func readOperationIndexWithLimit(ctx context.Context, dir string, opts gitexec.Opts, maxBytes int64, maxEntries int, paths ...string) (operationIndex, error) {
 	if opts.IndexFile == "" && ctx.Err() == nil {
 		if len(paths) == 0 {
 			fast, ok, err := readOperationIndexFastWithLimit(dir, maxBytes)
@@ -106,7 +108,7 @@ func readOperationIndexWithLimit(ctx context.Context, dir string, opts gitexec.O
 		}
 		fileMode := indexModeToFileMode(uint32(mode))
 		entries[operationIndexKey{path, stage}] = operationIndexEntry{fields[1], fileMode}
-		if len(entries) > 100000 {
+		if len(entries) > maxEntries {
 			return operationRefusal("repository_entry_limit")
 		}
 		return nil

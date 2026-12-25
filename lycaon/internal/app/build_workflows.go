@@ -51,10 +51,10 @@ func (b *serveBuilder) wireWorkflows() error {
 }
 
 func (b *serveBuilder) wireWorkflowScanServices() error {
-	b.git.mgr = git.NewManagerAt(filepath.Join(b.storage.Directory, "git-index-locks"))
+	b.git.mgr = git.NewManagerAt(gitCommitRecords(b.storage.Directory))
 	if err := b.registerRecovery(bootrecovery.Entry{
-		Name: "git-index-locks", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
-		Run: func(ctx context.Context) error { b.git.mgr.GiveBackIndexLocks(ctx); return nil },
+		Name: "git-commits", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
+		Run: func(ctx context.Context) error { b.git.mgr.SettleIndexLocks(ctx); return nil },
 	}); err != nil {
 		return err
 	}
@@ -203,3 +203,6 @@ func (b *serveBuilder) wireWorkflowConditions() error {
 	b.workflows.Manager.Verdicts.Evidence.EvidenceDigests = append(b.workflows.Manager.Verdicts.Evidence.EvidenceDigests, scan.WorkflowEvidenceDigest(b.scanning.Store.Reads))
 	return nil
 }
+
+// gitCommitRecords is the folder that names the commits being made.
+func gitCommitRecords(dataDir string) string { return filepath.Join(dataDir, "git-commits") }

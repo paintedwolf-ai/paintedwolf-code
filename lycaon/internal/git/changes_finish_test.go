@@ -178,6 +178,10 @@ var repositoryChanges = []repositoryChange{
 	{name: "commit chosen files", prepare: dirty, run: commit(GitCommitOpts{Paths: []string{"kept.txt", "new.txt"}})},
 	{name: "commit staged work", prepare: dirty, run: commit(GitCommitOpts{StagedOnly: true})},
 	{name: "amend", prepare: dirty, run: commit(GitCommitOpts{Amend: true})},
+	{name: "settle a commit that was cut off", prepare: cutOffAfterTheCommit, run: func(ctx context.Context, s changeScene) error {
+		s.mgr.SettleIndexLocks(ctx)
+		return nil
+	}},
 	{name: "amend chosen files", prepare: dirty, run: commit(GitCommitOpts{Amend: true, Paths: []string{"kept.txt"}})},
 
 	{name: "switch branch", run: func(ctx context.Context, s changeScene) error { return s.mgr.Checkout(ctx, s.repo, "feature") }},
