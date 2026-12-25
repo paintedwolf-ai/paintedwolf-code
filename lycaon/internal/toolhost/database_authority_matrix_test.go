@@ -185,6 +185,7 @@ type authorityMatrixTarget struct {
 	name     string
 	wantCmd  bool
 	wantPy   bool
+	refusal  shell.ErrorKind
 	probeTag string
 }
 
@@ -233,10 +234,10 @@ with sqlite3.connect(p) as db:
     try:
         db.execute("CREATE TABLE IF NOT EXISTS py_probe(cell INTEGER)")
     except sqlite3.ReadOnlyError as e:
-        assert e.args == ("read_only",), f"unexpected refusal: {e!r}"
+        assert e.host_code == %q, f"unexpected refusal: {e!r}"
     else:
-        raise AssertionError("expected read_only refusal")
-`, target.name)
+        raise AssertionError("expected a refusal")
+`, target.name, DatabaseStop(target.refusal, nil, shell.Result{}).Code)
 		}
 		resp, err := py.ExecuteTool(reachCtx, portablepython.ToolRequest{
 			ExecutionID: fmt.Sprintf("py-%d-%s", cell.id, target.probeTag),
@@ -312,9 +313,9 @@ func verifyAuthorityMatrixCell(
 	op := databaseOperation(boundary, nil, memory, paths, shell.NewCopyState())
 	budget := projectpaths.DatabaseBudget{Memory: memory}
 	targets := []authorityMatrixTarget{
-		{rwEntry.Name, wantCmdRW, wantPyRW, "rw"},
-		{roEntry.Name, false, false, "ro"},
-		{workspace.RecordsName, false, false, "rec"},
+		{rwEntry.Name, wantCmdRW, wantPyRW, shell.ReadOnly, "rw"},
+		{roEntry.Name, false, false, shell.ReadOnly, "ro"},
+		{workspace.RecordsName, false, false, shell.RecordsReadOnly, "rec"},
 	}
 
 	for _, target := range targets {
@@ -353,8 +354,8 @@ func verifyAuthorityMatrixCell(
 			if cmdErr == nil {
 				t.Fatalf("command write unexpectedly succeeded for read-only target %s", target.name)
 			}
-			if kind := shell.Kind(cmdErr); kind != shell.ReadOnly {
-				t.Fatalf("command write %s error = %v (kind=%q), want ReadOnly", target.name, cmdErr, kind)
+			if kind := shell.Kind(cmdErr); kind != target.refusal {
+				t.Fatalf("command write %s error = %v (kind=%q), want %q", target.name, cmdErr, kind, target.refusal)
 			}
 			if after != before {
 				t.Fatalf("refused command write mutated committed schema or rows for %s: before=%+v after=%+v", target.name, before, after)

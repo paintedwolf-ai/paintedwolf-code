@@ -449,11 +449,13 @@ print("all-ok")
 	}
 	helpHeader := programtest.PythonHeader(t, managedHelp)
 	helpBlocks := programtest.CodeBlocks(t, managedHelp)["python"]
-	if len(helpBlocks) != 1 || helpHeader == "" {
-		t.Fatalf("rooted sqlite3 help missing single executable Python block: %q", managedHelp)
+	if helpHeader == "" {
+		t.Fatalf("rooted sqlite3 help has no executable Python block: %q", managedHelp)
 	}
-	if execHelp := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": helpBlocks[0]}); execHelp.Workspace.Partial != 0 || execHelp.Workspace.Refused != 0 || execHelp.Workspace.Statements == 0 {
-		t.Fatalf("rooted sqlite3 help example did not execute cleanly: %+v", execHelp)
+	for _, block := range helpBlocks {
+		if execHelp := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": block}); !execHelp.CleanCompletion || execHelp.Workspace.Partial != 0 || execHelp.Workspace.Refused != 0 || execHelp.Workspace.Statements == 0 {
+			t.Fatalf("rooted sqlite3 help example did not execute cleanly: %+v\n%s", execHelp, block)
+		}
 	}
 	helpProbe := helpHeader + "\n    assert db.execute(\"SELECT path, callee FROM saved_calls\").fetchall() == [(\"main.go\", \"helper\")]\nprint(\"help-root-ok\")\n"
 	if probeOut := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": helpProbe}); probeOut.Stdout != "help-root-ok\n" || probeOut.Workspace.Partial != 0 || probeOut.Workspace.Refused != 0 {
