@@ -1,0 +1,44 @@
+package enumclosure
+
+import (
+	"go/constant"
+	"path"
+	"strings"
+
+	"github.com/lycaon/lycaon/test/contract/invariants"
+)
+
+const refusalPolicyDir = "lycaon/config/packs/painted-wolf/security/policy/"
+
+var refusalRecoveryRule = invariants.Invariant{
+	Name:    "refusal-recoveries-name-their-request",
+	Anchors: []invariants.Anchor{invariants.Decl("internal/confine", "RefusalRecovery"), invariants.Dir(strings.TrimSuffix(refusalPolicyDir, "/"))},
+	Exempt: []invariants.Exemption{
+		{Key: "RecoverNone", Reason: "a floor no approval opens"},
+		{Key: "RecoverOutboundPort", Reason: "the kernel reports a port without its address, so no exact request is known"},
+	},
+	Check: refusalRecoveriesNameTheirRequest,
+}
+
+// Every recovery a refusal can carry is a capability request some
+// after-refusal policy spells out, so no kind of refusal ends without a route
+// to approval.
+func refusalRecoveriesNameTheirRequest(r *invariants.Run) {
+	var policies strings.Builder
+	count := 0
+	for _, f := range r.Tree(strings.TrimSuffix(refusalPolicyDir, "/"), ".yaml") {
+		if strings.HasPrefix(path.Base(f.Rel), "SANDBOX_TRY_") {
+			policies.Write(f.Bytes())
+			count++
+		}
+	}
+	r.Expect(count, "after-refusal policies")
+	recoveries := typedConsts(r, "internal/confine", "RefusalRecovery")
+	for _, name := range sortedKeys(recoveries) {
+		c := recoveries[name]
+		field := constant.StringVal(c.Val())
+		if !strings.Contains(policies.String(), "capability_request."+field) && !r.Exempt(name) {
+			r.ReportAt(c.Pos(), "no after-refusal policy names capability_request.%s for confine.%s", field, name)
+		}
+	}
+}

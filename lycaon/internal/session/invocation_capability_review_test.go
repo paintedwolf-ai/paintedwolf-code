@@ -1170,3 +1170,53 @@ func TestPendingPathRefusalReviewSingleUseIsolation(t *testing.T) {
 		}
 	})
 }
+
+func TestAwaitedPathRefusalReviewReturnsThePersonsAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		answer *hitl.CheckpointResponse
+		want   []confine.AccessReview
+	}{
+		{"approved", &hitl.CheckpointResponse{Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}},
+			[]confine.AccessReview{{Access: confine.AccessWrite, Answer: confine.AccessApproved}}},
+		{"declined", &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, Result: &hitl.DecisionResult{Approved: false}},
+			[]confine.AccessReview{{Access: confine.AccessWrite, Answer: confine.AccessDeclined}}},
+		{"expired", &hitl.CheckpointResponse{Status: hitl.DecisionStatusExpired}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+			target := filepath.Join(outsideDir, "out.bin")
+			in := command.PathRefusalReview{
+				SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+					SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
+					ProjectDir: projectDir, ToolName: "command", Command: "build",
+				},
+				ActionID: "action-1",
+				Observation: confine.Observation{
+					Applied: true, TerminationReason: "exited", FailedStages: []string{"build"},
+					Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
+						Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
+						Recovery: confine.RecoverWriteRoot, Target: target, Count: 1,
+					}}},
+				},
+				Await: true,
+			}
+			done := make(chan []confine.AccessReview, 1)
+			go func() { done <- broker.ReviewPathRefusals(t.Context(), in) }()
+			testutil.WaitFor(t, "the call waits on its card", func() bool { return cp.pollCount("cp-1") >= 1 })
+			select {
+			case got := <-done:
+				t.Fatalf("the review returned before an answer: %+v", got)
+			default:
+			}
+			cp.resolve("cp-1", tc.answer)
+			got := <-done
+			for i := range tc.want {
+				tc.want[i].Path = target
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("answers = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
