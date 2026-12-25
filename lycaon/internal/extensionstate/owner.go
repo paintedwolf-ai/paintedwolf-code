@@ -41,14 +41,13 @@ type Operation struct {
 	Scope           api.ExtensionsDesiredScope `json:"scope"`
 	ProjectID       string                     `json:"project_id"`
 	ProjectDir      string                     `json:"project_dir"`
-	DesiredPath     string                     `json:"desired_path"`
-	LockPath        string                     `json:"lock_path"`
-	PrevDesired     []byte                     `json:"previous_desired"`
-	PrevDesiredGone bool                       `json:"previous_desired_missing"`
-	PrevLock        []byte                     `json:"previous_lock"`
-	PrevLockGone    bool                       `json:"previous_lock_missing"`
-	NextDesired     []byte                     `json:"next_desired"`
-	NextLock        []byte                     `json:"next_lock"`
+	DesiredPath  string                     `json:"desired_path"`
+	LockPath     string                     `json:"lock_path"`
+	PrevDesired  []byte                     `json:"previous_desired"`
+	PrevLock     []byte                     `json:"previous_lock"`
+	PrevLockGone bool                       `json:"previous_lock_missing"`
+	NextDesired  []byte                     `json:"next_desired"`
+	NextLock     []byte                     `json:"next_lock"`
 }
 
 // Owner orchestrates every extension mutation.
@@ -496,14 +495,13 @@ func (o *Owner) commit(ctx context.Context, scope Scope, expectedRevision string
 			Scope:           scope.Kind,
 			ProjectID:       scope.ProjectID,
 			ProjectDir:      scope.ProjectDir,
-			DesiredPath:     pair.desiredPath,
-			LockPath:        pair.lockPath,
-			PrevDesired:     pair.priorDesired.Bytes,
-			PrevDesiredGone: pair.priorDesired.Missing,
-			PrevLock:        pair.priorLock.Bytes,
-			PrevLockGone:    pair.priorLock.Missing,
-			NextDesired:     pair.desired,
-			NextLock:        pair.lock,
+			DesiredPath:  pair.desiredPath,
+			LockPath:     pair.lockPath,
+			PrevDesired:  pair.priorDesired.Bytes,
+			PrevLock:     pair.priorLock.Bytes,
+			PrevLockGone: pair.priorLock.Missing,
+			NextDesired:  pair.desired,
+			NextLock:     pair.lock,
 		})
 		if err != nil {
 			_ = prep.plan.RollbackCacheRoots(context.WithoutCancel(ctx))

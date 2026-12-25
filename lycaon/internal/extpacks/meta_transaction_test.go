@@ -115,6 +115,29 @@ func TestRecoverMetaPackTransactionSettlesTheReleasedRecord(t *testing.T) {
 	}
 }
 
+func TestStatePublishedWhenDesiredIsUnchanged(t *testing.T) {
+	t.Parallel()
+	unchangedDesired := NewStateChange([]byte("desired\n"), []byte("desired\n"), []byte("desired\n"))
+	for name, tc := range map[string]struct {
+		lock StateChange
+		want bool
+	}{
+		"lock unchanged":              {lock: NewStateChange([]byte("lock\n"), []byte("lock\n"), []byte("lock\n")), want: true},
+		"lock still previous":         {lock: NewStateChange([]byte("prev\n"), []byte("next\n"), []byte("prev\n")), want: false},
+		"lock written next":           {lock: NewStateChange([]byte("prev\n"), []byte("next\n"), []byte("next\n")), want: true},
+		"lock hand-edited":            {lock: NewStateChange([]byte("prev\n"), []byte("next\n"), []byte("edited\n")), want: true},
+		"lock absent after non-empty": {lock: NewStateChange([]byte("prev\n"), []byte("next\n"), nil), want: true},
+		"lock absent when prev empty": {lock: NewStateChange(nil, []byte("next\n"), nil), want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := StatePublished(unchangedDesired, tc.lock); got != tc.want {
+				t.Fatalf("StatePublished = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestRecoverMetaPackTransactionRemovesNewRootWithoutSelectingState(t *testing.T) {
 	transaction, target, _, _ := prepareMetaTransactionFixture(t, false)
 	testutil.FailErr(t, "publish transaction", transaction.publish(t.Context()))

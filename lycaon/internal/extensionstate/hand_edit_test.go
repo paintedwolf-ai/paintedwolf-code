@@ -21,7 +21,7 @@ func TestRecoveryLeavesEveryContentItDidNotWrite(t *testing.T) {
 					journal := NewSQLJournal(sqlDB)
 					op := journalOp(t, t.TempDir())
 					op.NextDesired, op.NextLock = []byte("next"), []byte("next")
-					op.PrevDesiredGone, op.PrevLockGone = previouslyGone, previouslyGone
+					op.PrevLockGone = previouslyGone
 					previous := ""
 					if !previouslyGone {
 						previous = "previous"

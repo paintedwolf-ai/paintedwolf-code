@@ -13,7 +13,8 @@ type StateChange struct {
 	Current  string
 }
 
-// NewStateChange identifies the contents by hash; an absent file has none.
+// NewStateChange identifies each content by its SHA-256 hash; nil and empty
+// bytes hash identically.
 func NewStateChange(previous, next, current []byte) StateChange {
 	return StateChange{Previous: contentHash(previous), Next: contentHash(next), Current: contentHash(current)}
 }
