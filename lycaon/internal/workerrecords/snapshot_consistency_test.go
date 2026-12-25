@@ -155,3 +155,43 @@ func TestWorkerSnapshotIsolatesConcurrentRoundSettlement(t *testing.T) {
 		t.Fatalf("post-settlement snapshot = %d rounds (r1 settled=%q), %d messages", len(after.Rounds), after.Rounds[0].SettledAt, len(after.Messages))
 	}
 }
+
+func TestMessageCountsIsolatesConcurrentQuestion(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	w, child, _ := f.createAdmitted(t, "alpha", "child-alpha", "job-1")
+
+	injected := false
+	var injectErr error
+	f.store.SetSnapshotHook(func(step string) {
+		if step != "after_unread" || injected {
+			return
+		}
+		injected = true
+		done := make(chan error, 1)
+		go func() {
+			_, err := f.store.AppendMessage(context.Background(), child, workerrecords.Op{ID: "q-counts"}, w.WorkerID, workerrecords.MessageSpec{
+				Body: "first question", NeedsReply: true,
+			})
+			done <- err
+		}()
+		injectErr = <-done
+	})
+	defer f.store.SetSnapshotHook(nil)
+
+	counts, err := f.store.MessageCounts(ctx, f.coord, w.WorkerID)
+	testutil.FailErr(t, "MessageCounts during concurrent question", err)
+	testutil.FailErr(t, "concurrent question append", injectErr)
+	if !injected {
+		t.Fatal("snapshot hook never ran after_unread")
+	}
+	if counts.UnreadCoordinatorCount != 0 || counts.RepliesWaiting != 0 {
+		t.Fatalf("MessageCounts saw split state: %+v, want 0 unread and 0 waiting", counts)
+	}
+
+	after, err := f.store.MessageCounts(ctx, f.coord, w.WorkerID)
+	testutil.FailErr(t, "MessageCounts after concurrent question", err)
+	if after.UnreadCoordinatorCount != 1 || after.RepliesWaiting != 1 || after.MessageHistoryRevision <= counts.MessageHistoryRevision {
+		t.Fatalf("MessageCounts after = %+v, want 1 unread, 1 waiting, rev > %d", after, counts.MessageHistoryRevision)
+	}
+}

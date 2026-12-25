@@ -2,8 +2,13 @@ package workerroster_test
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -388,16 +393,100 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 	}
 }
 
+type observedConnector struct {
+	base     driver.Driver
+	dsn      string
+	rowsRead *atomic.Int64
+	onQuery  func(query string)
+}
+
+func (c *observedConnector) Connect(context.Context) (driver.Conn, error) {
+	conn, err := c.base.Open(c.dsn)
+	if err != nil {
+		return nil, err
+	}
+	return &observedConn{Conn: conn, rowsRead: c.rowsRead, onQuery: c.onQuery}, nil
+}
+
+func (c *observedConnector) Driver() driver.Driver { return c.base }
+
+type observedConn struct {
+	driver.Conn
+	rowsRead *atomic.Int64
+	onQuery  func(query string)
+}
+
+func (c *observedConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	qc, ok := c.Conn.(driver.QueryerContext)
+	if !ok {
+		return nil, driver.ErrSkip
+	}
+	rows, err := qc.QueryContext(ctx, query, args)
+	if err != nil {
+		return nil, err
+	}
+	return &observedRows{Rows: rows, rowsRead: c.rowsRead, query: query, onQuery: c.onQuery}, nil
+}
+
+func (c *observedConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	if bt, ok := c.Conn.(driver.ConnBeginTx); ok {
+		return bt.BeginTx(ctx, opts)
+	}
+	return c.Conn.Begin() //nolint:staticcheck // fallback for drivers without ConnBeginTx
+}
+
+type observedRows struct {
+	driver.Rows
+	rowsRead *atomic.Int64
+	query    string
+	onQuery  func(query string)
+	fired    bool
+}
+
+func (r *observedRows) Next(dest []driver.Value) error {
+	err := r.Rows.Next(dest)
+	if err == nil {
+		if r.rowsRead != nil {
+			r.rowsRead.Add(1)
+		}
+		if !r.fired && r.onQuery != nil {
+			r.fired = true
+			r.onQuery(r.query)
+		}
+	}
+	return err
+}
+
+func openObservedBoardDB(t *testing.T, dbPath string, rowsRead *atomic.Int64, onQuery func(string)) *sql.DB {
+	t.Helper()
+	base, err := sql.Open("sqlite", dbPath)
+	testutil.FailErr(t, "open base sqlite", err)
+	drv := base.Driver()
+	_ = base.Close()
+	dsn := "file:" + dbPath + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)"
+	obs := sql.OpenDB(&observedConnector{base: drv, dsn: dsn, rowsRead: rowsRead, onQuery: onQuery})
+	t.Cleanup(func() { _ = obs.Close() })
+	return obs
+}
+
 func TestBoardCountsIsolateConcurrentQuestion(t *testing.T) {
-	f := newFixture(t)
+	dbPath := filepath.Join(t.TempDir(), "roster-concurrent.db")
+	sqlDB, err := db.Open(dbPath)
+	testutil.FailErr(t, "open db", err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
+	f := &fixture{
+		db: sqlDB, records: workerrecords.New(sqlDB), jobs: jobs{}, dec: decisions{}, touches: touches{},
+		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"},
+	}
 	wID := f.worker(t, "alpha", "implementer")
 	f.admit(t, wID, "job-alpha-1", api.WorkerStatusRunning)
 	childActor := workerrecords.Actor{SessionID: "child-alpha", Role: workerrecords.RoleWorker, PrincipalID: "child-alpha"}
 
 	injected := false
 	var injectErr error
-	f.records.SetSnapshotHook(func(step string) {
-		if step != "after_unread" || injected {
+	obsDB := openObservedBoardDB(t, dbPath, nil, func(query string) {
+		if injected || !strings.Contains(query, "FROM worker_messages") || !strings.Contains(query, "COUNT(") {
 			return
 		}
 		injected = true
@@ -410,13 +499,17 @@ func TestBoardCountsIsolateConcurrentQuestion(t *testing.T) {
 		}()
 		injectErr = <-done
 	})
-	defer f.records.SetSnapshotHook(nil)
+	obsSource := workerroster.Source{
+		Reader:  workerops.Reader{Records: workerrecords.New(obsDB), Jobs: f.jobs, Decisions: f.dec},
+		Touches: f.touches,
+		Shown:   workerroster.NewShownQuestions(),
+	}
 
-	rows, err := f.source.Board(t.Context(), "coord")
+	rows, err := obsSource.Board(t.Context(), "coord")
 	testutil.FailErr(t, "board during concurrent question", err)
 	testutil.FailErr(t, "concurrent question append", injectErr)
 	if !injected {
-		t.Fatalf("expected snapshot hook after_unread to run")
+		t.Fatalf("expected unread-count query hook to run")
 	}
 	if len(rows) != 1 {
 		t.Fatalf("board rows = %d, want 1", len(rows))
@@ -426,7 +519,7 @@ func TestBoardCountsIsolateConcurrentQuestion(t *testing.T) {
 	}
 	revBefore := rows[0].MessageHistoryRevision
 
-	after, err := f.source.Board(t.Context(), "coord")
+	after, err := obsSource.Board(t.Context(), "coord")
 	testutil.FailErr(t, "board after concurrent question", err)
 	if len(after) != 1 {
 		t.Fatalf("board rows after = %d, want 1", len(after))
@@ -434,5 +527,42 @@ func TestBoardCountsIsolateConcurrentQuestion(t *testing.T) {
 	if after[0].UnreadMessageCount != 1 || after[0].RepliesWaiting != 1 || after[0].MessageHistoryRevision <= revBefore {
 		t.Fatalf("board row after = unread:%d waiting:%d rev:%d (want 1, 1, >%d)",
 			after[0].UnreadMessageCount, after[0].RepliesWaiting, after[0].MessageHistoryRevision, revBefore)
+	}
+}
+
+func TestBoardReadsConstantRowsWithLongHistory(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "roster-long-history.db")
+	sqlDB, err := db.Open(dbPath)
+	testutil.FailErr(t, "open db", err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
+	f := &fixture{
+		db: sqlDB, records: workerrecords.New(sqlDB), jobs: jobs{}, dec: decisions{}, touches: touches{},
+		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"},
+	}
+	wID := f.worker(t, "alpha", "implementer")
+	f.admit(t, wID, "job-alpha-1", api.WorkerStatusRunning)
+	childActor := workerrecords.Actor{SessionID: "child-alpha", Role: workerrecords.RoleWorker, PrincipalID: "child-alpha"}
+	for i := 1; i <= 200; i++ {
+		_, err := f.records.AppendMessage(t.Context(), childActor, workerrecords.Op{ID: fmt.Sprintf("msg-%d", i)}, wID, workerrecords.MessageSpec{
+			Body: fmt.Sprintf("message-%03d %s", i, strings.Repeat("x", 200)),
+		})
+		testutil.FailErr(t, "append history message", err)
+	}
+
+	var rowsRead atomic.Int64
+	obsDB := openObservedBoardDB(t, dbPath, &rowsRead, nil)
+	obsSource := workerroster.Source{
+		Reader:  workerops.Reader{Records: workerrecords.New(obsDB), Jobs: f.jobs, Decisions: f.dec},
+		Touches: f.touches,
+		Shown:   workerroster.NewShownQuestions(),
+	}
+	rows, err := obsSource.Board(t.Context(), "coord")
+	testutil.FailErr(t, "board with 200-message history", err)
+	if len(rows) != 1 || rows[0].UnreadMessageCount != 200 {
+		t.Fatalf("board rows = %+v, want 1 row with 200 unread", rows)
+	}
+	if got := rowsRead.Load(); got > 25 {
+		t.Fatalf("board read %d SQL rows for a 200-message history, want <= 25 (narrow count query, not full history)", got)
 	}
 }

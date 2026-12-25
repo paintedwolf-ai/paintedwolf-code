@@ -68,21 +68,47 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) ([]as
 		}
 		return []assembly.MessageDelivery{workerPage}, nil
 	}
-	workerPage, workerBytes, workerOK, err := d.prepareWorkerMessages(ctx, sess, maxCoordinatorLines/2, maxCoordinatorBytes/2)
+	// Guarantee the oldest message of each side always fits, then share the
+	// remainder of the request allowance fairly between both sides.
+	wFirst, wFirstBytes, wHasFirst, err := d.prepareWorkerMessages(ctx, sess, 1, maxCoordinatorBytes)
 	if err != nil {
 		return nil, err
 	}
-	coordLineCap := maxCoordinatorLines - len(workerPage.Lines)
-	coordByteCap := maxCoordinatorBytes - workerBytes
+	if !wHasFirst {
+		coordPage, _, ok, err := d.prepareCoordinatorMessages(ctx, sess, pending, maxCoordinatorLines, maxCoordinatorBytes)
+		if err != nil || !ok {
+			return nil, err
+		}
+		return []assembly.MessageDelivery{coordPage}, nil
+	}
+	cFirst, cFirstBytes, cHasFirst, err := d.prepareCoordinatorMessages(ctx, sess, pending[:1], 1, maxCoordinatorBytes)
+	if err != nil {
+		return nil, err
+	}
+	if !cHasFirst {
+		workerPage, _, ok, err := d.prepareWorkerMessages(ctx, sess, workerrecords.MaxPageMessages, maxCoordinatorBytes)
+		if err != nil || !ok {
+			return nil, err
+		}
+		return []assembly.MessageDelivery{workerPage}, nil
+	}
+	remLines := max(0, maxCoordinatorLines-len(wFirst.Lines)-len(cFirst.Lines))
+	remBytes := max(0, maxCoordinatorBytes-wFirstBytes-cFirstBytes)
+	workerPage, workerBytes, workerOK, err := d.prepareWorkerMessages(ctx, sess, len(wFirst.Lines)+remLines/2, wFirstBytes+remBytes/2)
+	if err != nil {
+		return nil, err
+	}
+	coordLineCap := max(len(cFirst.Lines), maxCoordinatorLines-len(workerPage.Lines))
+	coordByteCap := max(cFirstBytes, maxCoordinatorBytes-workerBytes)
 	coordPage, coordBytes, coordOK, err := d.prepareCoordinatorMessages(ctx, sess, pending, coordLineCap, coordByteCap)
 	if err != nil {
 		return nil, err
 	}
 	if workerOK && workerPage.More {
-		remLines := maxCoordinatorLines - len(coordPage.Lines)
-		remBytes := maxCoordinatorBytes - coordBytes
-		if remLines > len(workerPage.Lines) && remBytes > workerBytes {
-			workerPage, _, workerOK, err = d.prepareWorkerMessages(ctx, sess, remLines, remBytes)
+		remLines2 := maxCoordinatorLines - len(coordPage.Lines)
+		remBytes2 := maxCoordinatorBytes - coordBytes
+		if remLines2 > len(workerPage.Lines) && remBytes2 > workerBytes {
+			workerPage, _, workerOK, err = d.prepareWorkerMessages(ctx, sess, remLines2, remBytes2)
 			if err != nil {
 				return nil, err
 			}

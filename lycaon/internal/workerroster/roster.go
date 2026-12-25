@@ -242,13 +242,13 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 			}
 		}
 	}
-	msgSnap, err := s.Reader.Records.WorkerSnapshot(ctx, actor, w.ID)
+	counts, err := s.Reader.Records.MessageCounts(ctx, actor, w.ID)
 	if err != nil {
 		return Row{}, err
 	}
-	row.UnreadMessageCount = msgSnap.UnreadCoordinatorCount
-	row.RepliesWaiting = msgSnap.RepliesWaiting
-	row.MessageHistoryRevision = msgSnap.MessageHistoryRevision
+	row.UnreadMessageCount = counts.UnreadCoordinatorCount
+	row.RepliesWaiting = counts.RepliesWaiting
+	row.MessageHistoryRevision = counts.MessageHistoryRevision
 	about, err := s.about(ctx, actor, snap)
 	if err != nil {
 		return Row{}, err

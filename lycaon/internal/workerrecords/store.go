@@ -132,6 +132,14 @@ func beginReadTx(ctx context.Context, handle db.Handle) (*sql.Tx, error) {
 	return handle.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 }
 
+// MessageCounts holds a worker's coordinator unread count, waiting-reply
+// count, and message history revision read together at one point in time.
+type MessageCounts struct {
+	UnreadCoordinatorCount int
+	RepliesWaiting         int
+	MessageHistoryRevision int64
+}
+
 // WorkerSnapshot holds a consistent point-in-time view of one worker's rounds,
 // message history (with reply metadata), per-message read/opening states, and
 // coordinator message counters.
@@ -142,6 +150,53 @@ type WorkerSnapshot struct {
 	UnreadCoordinatorCount int
 	RepliesWaiting         int
 	MessageHistoryRevision int64
+}
+
+// MessageCounts reads a worker's unread count, waiting-reply count, and
+// message history revision inside a single read transaction without loading
+// rounds, message bodies, or per-message states.
+func (s *Store) MessageCounts(ctx context.Context, actor Actor, workerID string) (MessageCounts, error) {
+	if err := actor.check(); err != nil {
+		return MessageCounts{}, err
+	}
+	tx, err := beginReadTx(ctx, s.handle)
+	if err != nil {
+		return MessageCounts{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.q.WithTx(tx)
+	w, sd, err := loadWorker(ctx, q, actor, workerID)
+	if err != nil {
+		return MessageCounts{}, err
+	}
+	return messageCountsWithQueries(ctx, q, actor, w, sd, s.snapshotHook)
+}
+
+func messageCountsWithQueries(ctx context.Context, q *db.Queries, actor Actor, w db.Workers, sd side, hook func(string)) (MessageCounts, error) {
+	var counts MessageCounts
+	if sd == sideCoordinator {
+		n, err := q.CountUnreadCoordinatorWorkerMessages(ctx, db.CountUnreadCoordinatorWorkerMessagesParams{
+			WorkerID: w.ID, ReaderSessionID: actor.SessionID,
+		})
+		if err != nil {
+			return MessageCounts{}, err
+		}
+		counts.UnreadCoordinatorCount = int(n)
+		if hook != nil {
+			hook("after_unread")
+		}
+		rw, err := q.CountWaitingCoordinatorReplyRequests(ctx, w.ID)
+		if err != nil {
+			return MessageCounts{}, err
+		}
+		counts.RepliesWaiting = int(rw)
+	}
+	historyRev, err := q.GetWorkerMessageHistoryRevision(ctx, w.ID)
+	if err != nil {
+		return MessageCounts{}, err
+	}
+	counts.MessageHistoryRevision = historyRev
+	return counts, nil
 }
 
 // WorkerSnapshot reads rounds, all message history pages (with reply metadata),
@@ -187,25 +242,7 @@ func (s *Store) WorkerSnapshot(ctx context.Context, actor Actor, workerID string
 	if err != nil {
 		return WorkerSnapshot{}, err
 	}
-	var unreadCount, repliesWaiting int
-	if sd == sideCoordinator {
-		n, err := q.CountUnreadCoordinatorWorkerMessages(ctx, db.CountUnreadCoordinatorWorkerMessagesParams{
-			WorkerID: w.ID, ReaderSessionID: actor.SessionID,
-		})
-		if err != nil {
-			return WorkerSnapshot{}, err
-		}
-		unreadCount = int(n)
-		if s.snapshotHook != nil {
-			s.snapshotHook("after_unread")
-		}
-		rw, err := q.CountWaitingCoordinatorReplyRequests(ctx, w.ID)
-		if err != nil {
-			return WorkerSnapshot{}, err
-		}
-		repliesWaiting = int(rw)
-	}
-	historyRev, err := q.GetWorkerMessageHistoryRevision(ctx, w.ID)
+	counts, err := messageCountsWithQueries(ctx, q, actor, w, sd, s.snapshotHook)
 	if err != nil {
 		return WorkerSnapshot{}, err
 	}
@@ -213,22 +250,10 @@ func (s *Store) WorkerSnapshot(ctx context.Context, actor Actor, workerID string
 		Rounds:                 rounds,
 		Messages:               msgs,
 		MessageStates:          states,
-		UnreadCoordinatorCount: unreadCount,
-		RepliesWaiting:         repliesWaiting,
-		MessageHistoryRevision: historyRev,
+		UnreadCoordinatorCount: counts.UnreadCoordinatorCount,
+		RepliesWaiting:         counts.RepliesWaiting,
+		MessageHistoryRevision: counts.MessageHistoryRevision,
 	}, nil
-}
-
-// SetSnapshotHook installs a test callback invoked between read stages inside
-// WorkerSnapshot, Messages.History, and Messages.HistoryBounded.
-func (s *Store) SetSnapshotHook(fn func(step string)) {
-	if s == nil {
-		return
-	}
-	s.snapshotHook = fn
-	if s.Messages != nil {
-		s.Messages.snapshotHook = fn
-	}
 }
 
 func (s *Store) stamp() string { return timelayout.Format(s.now()) }
