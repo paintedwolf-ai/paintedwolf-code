@@ -376,6 +376,9 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 	servable := true
 	reconcile := make([]reconcileRequest, 0, len(cleaned))
 	for _, root := range cleaned {
+		// Asked before the generation is read: a delivery that ends in between
+		// has marked it stale.
+		delivering := repochange.Delivering(root.watchRoot())
 		part := c.Current(ctx, projectID, []Root{root})
 		parts = append(parts, part)
 		if part.State != StateReady {
@@ -398,7 +401,7 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 		}
 		complete := repochange.Coverage(root.watchRoot()).Complete
 		epoch, ok := part.Epochs[root.ID]
-		if !ok || !repochange.EpochCurrent(root.Path, epoch) {
+		if delivering || !ok || !repochange.EpochCurrent(root.Path, epoch) {
 			// With complete coverage the watcher has delivered, or is delivering,
 			// every change behind the advance; they decide what is reconciled.
 			settled = false
