@@ -91,7 +91,7 @@ func TestRetainOutcomeClosesSpillOnNonLimitOrScreenError(t *testing.T) {
 			if admission.current() != 0 {
 				t.Fatalf("spill reservation leaked: %d bytes still held", admission.current())
 			}
-			if err := blobs.Release("claim-"+tc.name, []string{spill.Blob.Reference}); err != nil {
+			if err := blobs.Release("claim-"+tc.name, []string{spill.Blob.ID}); err != nil {
 				t.Fatalf("blob release after spill.Close: %v", err)
 			}
 		})
@@ -101,7 +101,7 @@ func TestRetainOutcomeClosesSpillOnNonLimitOrScreenError(t *testing.T) {
 func TestSessionOutputsConnectsPerChatWithoutHoldingGlobalLock(t *testing.T) {
 	ctx := t.Context()
 	dbStore := testdbfixture.Open(t, "session-outputs")
-	testdbseed.InsertProject(t, dbStore, "proj-1", t.TempDir())
+	testdbseed.InsertProject(t, dbStore, "proj-1")
 	testdbseed.InsertSession(t, dbStore, "chat-a", "proj-1")
 	testdbseed.InsertSession(t, dbStore, "chat-b", "proj-1")
 
