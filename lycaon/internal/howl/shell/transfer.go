@@ -123,7 +123,7 @@ func Export(ctx context.Context, in Invocation, table string, output io.Writer, 
 		if b, err = sealTransfer(&t, b, key); err != nil {
 			return err
 		}
-		if err := s.approve(ctx, Write{Sources: t.Sources, SQL: "EXPORT " + quote(table) + " " + t.Digest, RootID: t.RootID, Generation: t.Generation, Objects: []string{table}}); err != nil {
+		if err := s.approve(ctx, Write{Sources: t.Sources, SQL: "EXPORT " + quote(table) + " " + t.Digest, RootID: t.RootID, Generation: t.Generation, Digest: t.Digest, Objects: []string{table}}); err != nil {
 			return err
 		}
 		for len(b) > 0 {

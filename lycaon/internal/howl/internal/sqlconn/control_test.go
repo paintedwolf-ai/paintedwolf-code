@@ -11,6 +11,7 @@ import (
 
 	"modernc.org/sqlite"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -50,8 +51,8 @@ func checkProgressUntilClose(t *testing.T) {
 			}
 			return rows.Err()
 		})
-		var reached *Limit
-		if !errors.As(err, &reached) || *reached != (Limit{Instructions: 12 * sqlite.ProgressInstructions}) || seen >= 50000 {
+		var reached *hardening.Limit
+		if !errors.As(err, &reached) || *reached != (hardening.Limit{Instructions: 12 * sqlite.ProgressInstructions}) || seen >= 50000 {
 			t.Fatalf("%s fetched %d rows: %v", q, seen, err)
 		}
 		if q == "SELECT i FROM seq" && seen == 0 {
@@ -223,8 +224,8 @@ func TestMeterStopsAtItsDeadline(t *testing.T) {
 			var n int
 			return c.QueryRowContext(ctx, "SELECT 1").Scan(&n)
 		})
-		var reached *Limit
-		if waited := time.Since(start); !errors.As(err, &reached) || *reached != (Limit{Time: StatementDeadline}) || waited != StatementDeadline {
+		var reached *hardening.Limit
+		if waited := time.Since(start); !errors.As(err, &reached) || *reached != (hardening.Limit{Time: StatementDeadline}) || waited != StatementDeadline {
 			t.Fatalf("stopped after %v with %v, want its own limit after %v", waited, err, StatementDeadline)
 		}
 		short, cancel := context.WithTimeout(t.Context(), StatementDeadline/2)

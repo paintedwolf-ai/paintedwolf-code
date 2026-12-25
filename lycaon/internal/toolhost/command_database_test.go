@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -449,7 +450,7 @@ func TestDatabaseStopNamesOneExplainedReason(t *testing.T) {
 			t.Fatalf("%s: facts %v", kind, stop.Data)
 		}
 	}
-	for _, reached := range []shell.Limit{{Time: 15 * time.Second}, {Instructions: 25_000_000}} {
+	for _, reached := range []hardening.Limit{{Time: 15 * time.Second}, {Instructions: 25_000_000}} {
 		stop := projectpaths.DatabaseStop(shell.BudgetExceeded, &shell.StatementError{Index: 1, Err: &reached}, shell.Result{})
 		if stop.Data["database_limit_seconds"] != int64(reached.Time/time.Second) || stop.Data["database_limit_instructions"] != reached.Instructions {
 			t.Fatalf("facts of %v: %v", &reached, stop.Data)

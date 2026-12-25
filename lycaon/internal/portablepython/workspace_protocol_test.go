@@ -281,7 +281,7 @@ func TestWorkspaceNamesTheStatementLimit(t *testing.T) {
 					t.Helper()
 					b, err := json.Marshal(q)
 					testutil.FailErr(t, "request", err)
-					data, _ := d.session.exchange(b)
+					data, _, _ := d.session.exchange(b)
 					testutil.FailErr(t, "reply", json.Unmarshal(data, &out))
 					return out
 				}

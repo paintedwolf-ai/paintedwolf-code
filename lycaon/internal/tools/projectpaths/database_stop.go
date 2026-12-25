@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -38,7 +39,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		data["database_reason"] = string(reason)
 	}
 	if reason == shell.BudgetExceeded {
-		var limit *shell.Limit
+		var limit *hardening.Limit
 		if errors.As(err, &limit) {
 			data["database_limit_seconds"] = int64(limit.Time / time.Second)
 			data["database_limit_instructions"] = limit.Instructions

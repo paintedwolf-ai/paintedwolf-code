@@ -8,9 +8,9 @@ import (
 	"io/fs"
 
 	"github.com/lycaon/lycaon/internal/errornode"
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/graphsql"
-	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -18,8 +18,6 @@ import (
 	lib "modernc.org/sqlite/lib"
 )
 
-// Limit is the bound of the host that ended a statement.
-type Limit = sqlconn.Limit
 // ErrUnknownName reports an operand that names no database in the caller's
 // view. Hidden, detached and nonexistent names are indistinguishable.
 var ErrUnknownName = errors.New("no database with that name in this view")
@@ -127,7 +125,7 @@ func decidedKind(err error) ErrorKind {
 		return ""
 	}
 	kind := causeKind(err)
-	var limit *Limit
+	var limit *hardening.Limit
 	switch {
 	case kind == Uncertain:
 		return kind

@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"modernc.org/sqlite"
@@ -33,12 +34,12 @@ func stopAt(h *testHost, n int, stop func()) (reached func() bool) {
 }
 
 var (
-	timeLimit = Limit{Time: sqlconn.StatementDeadline}
-	workLimit = Limit{Instructions: sqlconn.MaxTicks * sqlite.ProgressInstructions}
+	timeLimit = hardening.Limit{Time: sqlconn.StatementDeadline}
+	workLimit = hardening.Limit{Instructions: sqlconn.MaxTicks * sqlite.ProgressInstructions}
 )
 
-func endedBy(err error, want Limit) bool {
-	var limit *Limit
+func endedBy(err error, want hardening.Limit) bool {
+	var limit *hardening.Limit
 	return errors.As(err, &limit) && *limit == want && Kind(err) == BudgetExceeded
 }
 
