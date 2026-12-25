@@ -39,7 +39,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 		}
 		f.SubjectCheckpoint = h.CheckpointID
 	}
-	if err := s.loadBaseFacts(ctx, checkpoints, actor, workerID, &f); err != nil {
+	if err := s.loadBaseState(ctx, actor, workerID, &f); err != nil {
 		return Facts{}, err
 	}
 	prep, hasLane, err := s.records.LatestPreparation(ctx, actor, workerID)
@@ -70,6 +70,11 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 		}
 	}
 	if last < 0 {
+		if !f.HasLane && f.HasUnlandedBase() {
+			if err := s.loadBaseCheckpoint(ctx, checkpoints, actor, &f); err != nil {
+				return Facts{}, err
+			}
+		}
 		return f, nil
 	}
 	lastRound := rounds[last]
@@ -85,16 +90,26 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 	case ChangeLanded:
 		f.RefreshDone = hasLane && prep.SourceResultID == lastRound.ResultID
 	case ChangeRejected:
-		f.PriorCheckpoint, err = checkpointBefore(rounds[:last], changes, f.BaseCheckpoint)
-		if err != nil {
-			return Facts{}, err
-		}
 		if hasLane && prep.SourceResultID == lastRound.ResultID {
 			// The reset already happened; the lane is ready as it is.
 			f.ResetDone = true
 		}
+		if (!f.HasLane || !f.ResetDone) && f.HasUnlandedBase() {
+			if err := s.loadBaseCheckpoint(ctx, checkpoints, actor, &f); err != nil {
+				return Facts{}, err
+			}
+		}
+		f.PriorCheckpoint, err = checkpointBefore(rounds[:last], changes, f.BaseCheckpoint)
+		if err != nil {
+			return Facts{}, err
+		}
 	default:
 		return Facts{}, fmt.Errorf("unknown change disposition %q", f.LastChange)
+	}
+	if !f.HasLane && f.BaseCheckpoint == "" && f.HasUnlandedBase() {
+		if err := s.loadBaseCheckpoint(ctx, checkpoints, actor, &f); err != nil {
+			return Facts{}, err
+		}
 	}
 	return f, nil
 }
@@ -135,11 +150,9 @@ func (s *Service) changeStates(ctx context.Context, actor workerrecords.Actor, w
 	return out, nil
 }
 
-// loadBaseFacts reads the worker's recorded base result from worker_dependencies.
-// A base that has already landed or been rejected leaves BaseCheckpoint empty so
-// resets and folder switches follow current source; an unsettled base keeps its
-// checkpoint and counts as open work.
-func (s *Service) loadBaseFacts(ctx context.Context, checkpoints Checkpoints, actor workerrecords.Actor, workerID string, f *Facts) error {
+// loadBaseState reads the worker's recorded base result and its current change
+// state without requiring the base worker to still be open.
+func (s *Service) loadBaseState(ctx context.Context, actor workerrecords.Actor, workerID string, f *Facts) error {
 	deps, err := s.records.Dependencies(ctx, actor, workerID)
 	if err != nil {
 		return err
@@ -155,7 +168,7 @@ func (s *Service) loadBaseFacts(ctx context.Context, checkpoints Checkpoints, ac
 		return nil
 	}
 	f.BaseResultID = baseResultID
-	ref, err := s.records.Result(ctx, actor, baseResultID)
+	ref, err := s.records.ResultAnyState(ctx, actor, baseResultID)
 	if err != nil {
 		return err
 	}
@@ -164,26 +177,16 @@ func (s *Service) loadBaseFacts(ctx context.Context, checkpoints Checkpoints, ac
 		return err
 	}
 	f.BaseChange = ChangeState(baseChanges[baseResultID])
-	if !f.BaseChange.IsUnsettled() {
-		return nil
-	}
-	if checkpoints != nil {
-		h, err := s.Handle(ctx, checkpoints, actor, baseResultID)
-		if err != nil {
-			return err
-		}
-		f.BaseCheckpoint = h.CheckpointID
-		return nil
-	}
-	rounds, err := s.records.Rounds(ctx, actor, ref.WorkerID)
+	return nil
+}
+
+// loadBaseCheckpoint resolves and verifies the unsettled base's checkpoint
+// when a new or reset lane needs it.
+func (s *Service) loadBaseCheckpoint(ctx context.Context, checkpoints Checkpoints, actor workerrecords.Actor, f *Facts) error {
+	h, err := s.handleAnyState(ctx, checkpoints, actor, f.BaseResultID)
 	if err != nil {
 		return err
 	}
-	for _, r := range rounds {
-		if r.JobID == ref.JobID {
-			f.BaseCheckpoint = r.CheckpointID
-			return nil
-		}
-	}
+	f.BaseCheckpoint = h.CheckpointID
 	return nil
 }

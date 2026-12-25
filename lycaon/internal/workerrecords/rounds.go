@@ -55,6 +55,7 @@ type RoundSpec struct {
 	InstructionLastSeq  int64           `json:"instruction_last_seq,omitempty"`
 	ExecutionTarget     string          `json:"execution_target"`
 	ReviewSubject       json.RawMessage `json:"review_subject,omitempty"`
+	BaseResultID        string          `json:"base_result_id,omitempty"`
 }
 
 // RoundReceipt names an admitted round.
@@ -68,6 +69,7 @@ type RoundReceipt struct {
 // and its job must belong to the worker's sessions.
 func (s *Store) AdmitRound(ctx context.Context, actor Actor, op Op, workerID string, spec RoundSpec) (RoundReceipt, error) {
 	spec.JobID = strings.TrimSpace(spec.JobID)
+	spec.BaseResultID = strings.TrimSpace(spec.BaseResultID)
 	if spec.JobID == "" || !knownExecutionTarget(spec.ExecutionTarget) ||
 		(spec.InstructionFirstSeq == 0) != (spec.InstructionLastSeq == 0) || spec.InstructionLastSeq < spec.InstructionFirstSeq ||
 		(len(spec.ReviewSubject) > 0 && !json.Valid(spec.ReviewSubject)) {
@@ -113,6 +115,13 @@ func (s *Store) AdmitRound(ctx context.Context, actor Actor, op Op, workerID str
 			OperationID: op.ID, CreatedAt: now, Brief: decodeCharter(w.CharterJson).Goal,
 		}); err != nil {
 			return RoundReceipt{}, err
+		}
+		if spec.BaseResultID != "" {
+			if err := q.InsertWorkerDependency(ctx, db.InsertWorkerDependencyParams{
+				WorkerID: w.ID, BaseResultID: nullString(spec.BaseResultID), OperationID: op.ID, CreatedAt: now,
+			}); err != nil && !db.IsUniqueConstraint(err) {
+				return RoundReceipt{}, err
+			}
 		}
 		return RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID}, nil
 	})

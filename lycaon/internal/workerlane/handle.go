@@ -42,6 +42,18 @@ func (s *Service) Handle(ctx context.Context, checkpoints Checkpoints, actor wor
 	if err != nil {
 		return Handle{}, err
 	}
+	return s.handleForRef(ctx, checkpoints, actor, ref)
+}
+
+func (s *Service) handleAnyState(ctx context.Context, checkpoints Checkpoints, actor workerrecords.Actor, resultID string) (Handle, error) {
+	ref, err := s.records.ResultAnyState(ctx, actor, resultID)
+	if err != nil {
+		return Handle{}, err
+	}
+	return s.handleForRef(ctx, checkpoints, actor, ref)
+}
+
+func (s *Service) handleForRef(ctx context.Context, checkpoints Checkpoints, actor workerrecords.Actor, ref workerrecords.ResultRef) (Handle, error) {
 	rounds, err := s.records.Rounds(ctx, actor, ref.WorkerID)
 	if err != nil {
 		return Handle{}, err
@@ -56,6 +68,9 @@ func (s *Service) Handle(ctx context.Context, checkpoints Checkpoints, actor wor
 		h := Handle{ResultID: ref.ResultID, WorkerID: ref.WorkerID, JobID: ref.JobID, Ordinal: r.Ordinal, CheckpointID: r.CheckpointID}
 		if h.CheckpointID == "" {
 			return h, nil
+		}
+		if checkpoints == nil {
+			return Handle{}, fmt.Errorf("%w: %s: no checkpoint store", ErrHandleStale, h.CheckpointID)
 		}
 		if _, err := checkpoints.VerifyCheckpointReconstructible(ctx, h.CheckpointID); err != nil {
 			return Handle{}, fmt.Errorf("%w: %s: %w", ErrHandleStale, h.CheckpointID, err)

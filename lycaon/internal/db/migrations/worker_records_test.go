@@ -96,6 +96,11 @@ func TestWorkerRecordsMigratesDelegationsAndLegDependencies(t *testing.T) {
 		);
 		INSERT INTO worker_results VALUES ('res-bound', 'job-bound', '2026-01-01T00:01:20Z');
 		INSERT INTO landed_changes VALUES ('land-bound', 'job-bound', '2026-01-01T00:01:25Z');
+		INSERT INTO worker_jobs VALUES (
+			'job-stacked-wait', 'proj-1', 'sess-1', 'child-2', 'implementer', '{"mode":"write","base_overlay_id":"job-bound"}',
+			'stacked waiting job', 'pending', 'local', NULL, '', '', NULL, NULL,
+			'', '2026-01-01T00:01:30Z', NULL
+		);
 
 		INSERT INTO delegation_legs VALUES
 			('leg-a', 'del-legs', 'First title', 'pending', '', '["pkg/a.go"]', '["job:complete"]', '', 'implementer', '', '2026-01-01T00:02:01Z', '', ''),
@@ -121,11 +126,16 @@ func TestWorkerRecordsMigratesDelegationsAndLegDependencies(t *testing.T) {
 
 	var workerCount, depCount int
 	testutil.FailErr(t, "count migrated workers", database.QueryRow(`SELECT COUNT(*) FROM workers`).Scan(&workerCount))
-	if workerCount != 5 {
-		t.Fatalf("migrated workers = %d, want 5", workerCount)
+	if workerCount != 6 {
+		t.Fatalf("migrated workers = %d, want 6", workerCount)
 	}
 	testutil.FailErr(t, "count migrated dependencies", database.QueryRow(`SELECT COUNT(*) FROM worker_dependencies`).Scan(&depCount))
-	if depCount != 1 {
-		t.Fatalf("migrated dependencies = %d, want 1", depCount)
+	if depCount != 2 {
+		t.Fatalf("migrated dependencies = %d, want 2", depCount)
+	}
+	var baseResultID string
+	testutil.FailErr(t, "read migrated base dependency", database.QueryRow(`SELECT base_result_id FROM worker_dependencies WHERE dependency_key = 'base'`).Scan(&baseResultID))
+	if baseResultID != "res-bound" {
+		t.Fatalf("migrated base_result_id = %q, want res-bound", baseResultID)
 	}
 }

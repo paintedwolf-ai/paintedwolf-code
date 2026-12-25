@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -225,6 +226,9 @@ func TestWorktreeChatWorker_RealPath(t *testing.T) {
 	t.Run("stacked_worker_round1_rejected_round2_keeps_base_changes", testWorktreeChatStackedRound1RejectedKeepsBaseChanges)
 	t.Run("stacked_worker_zero_edit_switch_refuses_naming_unlanded_base", testWorktreeChatStackedZeroEditSwitchRefusesUnlandedBase)
 	t.Run("stacked_worker_zero_edit_switch_after_base_landed_runs_in_B", testWorktreeChatStackedZeroEditSwitchAfterBaseLandedRunsInB)
+	t.Run("stacked_worker_base_landed_and_closed_next_round_runs", testWorktreeChatStackedBaseLandedAndClosedRuns)
+	t.Run("stacked_worker_base_open_and_closed_keeps_base", testWorktreeChatStackedBaseOpenAndClosedKeepsBase)
+	t.Run("planned_worker_with_base_records_base_dependency", testWorktreeChatPlannedWorkerWithBaseKeepsBase)
 	t.Run("stacked_child_with_open_parent_validates_parent_folder", testWorktreeChatStackedOpenParentValidatesParentFolder)
 }
 
@@ -1208,5 +1212,108 @@ func testWorktreeChatStackedZeroEditSwitchAfterBaseLandedRunsInB(t *testing.T) {
 	}
 	if !fileExists(filepath.Join(wtB, "stacked-b.txt")) {
 		t.Errorf("stacked-b.txt did NOT land in worktree B %s", wtB)
+	}
+}
+
+func (f *worktreeChatWorkerFixture) closeWorkerByName(t *testing.T, name string) {
+	t.Helper()
+	actor := workerrecords.Actor{SessionID: f.sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: f.sess.ID}
+	w, err := f.app.Workers.Records.Resolve(t.Context(), actor, name)
+	testutil.FailErr(t, "resolve "+name, err)
+	_, err = f.app.Workers.Records.CloseWorker(t.Context(), actor, workerrecords.Op{ID: "close-" + name}, w.ID, "done")
+	testutil.FailErr(t, "close "+name, err)
+}
+
+func testWorktreeChatStackedBaseLandedAndClosedRuns(t *testing.T) {
+	f := newWorktreeChatWorkerFixture(t, false)
+	baseHandle := f.spawnBaseResult(t, "closed-landed")
+
+	_, eff1, err := f.runTool(t, "task", "call-scl-r1", map[string]any{
+		"agent_type": "implementer",
+		"name":       "stacked-cl",
+		"scope":      map[string]any{"mode": "write", "base_overlay_id": baseHandle},
+		"brief":      worktreeBrief("round 1 before base lands and closes"),
+	})
+	testutil.FailErr(t, "spawn stacked r1", err)
+	c1 := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
+	_ = f.completeAndHandle(t, c1)
+
+	if _, _, promErr := f.runTool(t, "promote_overlay", "call-scl-base-prom", map[string]any{"overlay_id": baseHandle}); promErr != nil {
+		t.Fatalf("promote base failed: %v", promErr)
+	}
+	f.closeWorkerByName(t, "base-closed-landed")
+
+	eff2, err := f.instructWorker(t, "stacked-cl", 1, "call-scl-r2", "continue after base worker closed")
+	testutil.FailErr(t, "instruct stacked r2 after base closed", err)
+	c2 := f.claimNextAndBranch(t, eff2.Dispatch.WorkerID)
+	testutil.FailErr(t, "write after-close.txt", os.WriteFile(filepath.Join(c2.WorkspaceRoot, "after-close.txt"), []byte("ok\n"), 0o644))
+	_ = f.completeAndHandle(t, c2)
+}
+
+func testWorktreeChatStackedBaseOpenAndClosedKeepsBase(t *testing.T) {
+	f := newWorktreeChatWorkerFixture(t, false)
+	baseHandle := f.spawnBaseResult(t, "closed-open")
+
+	_, eff1, err := f.runTool(t, "task", "call-sco-r1", map[string]any{
+		"agent_type": "implementer",
+		"name":       "stacked-co",
+		"scope":      map[string]any{"mode": "write", "base_overlay_id": baseHandle},
+		"brief":      worktreeBrief("round 1 on open base whose worker closes"),
+	})
+	testutil.FailErr(t, "spawn stacked r1", err)
+	c1 := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
+	testutil.FailErr(t, "write sco-r1.txt", os.WriteFile(filepath.Join(c1.WorkspaceRoot, "sco-r1.txt"), []byte("bad\n"), 0o644))
+	h1 := f.completeAndHandle(t, c1)
+	if _, _, rejErr := f.runTool(t, "reject_overlay", "call-sco-rej", map[string]any{"overlay_id": h1, "reason": "retry"}); rejErr != nil {
+		t.Fatalf("reject_overlay failed: %v", rejErr)
+	}
+	f.closeWorkerByName(t, "base-closed-open")
+
+	eff2, err := f.instructWorker(t, "stacked-co", 1, "call-sco-r2", "retry after base worker closed")
+	testutil.FailErr(t, "instruct stacked r2", err)
+	c2 := f.claimNextAndBranch(t, eff2.Dispatch.WorkerID)
+	if !fileExists(filepath.Join(c2.WorkspaceRoot, "base-only.txt")) {
+		t.Errorf("round 2 after base worker closed lost base-only.txt")
+	}
+	if fileExists(filepath.Join(c2.WorkspaceRoot, "sco-r1.txt")) {
+		t.Errorf("round 2 kept rejected sco-r1.txt")
+	}
+}
+
+func testWorktreeChatPlannedWorkerWithBaseKeepsBase(t *testing.T) {
+	f := newWorktreeChatWorkerFixture(t, false)
+	baseHandle := f.spawnBaseResult(t, "planned")
+
+	actor := workerrecords.Actor{SessionID: f.sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: f.sess.ID}
+	_, err := f.app.Workers.Records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "plan-worker-1"}, workerrecords.WorkerSpec{
+		Name:      "planned-stacked",
+		AgentType: "implementer",
+		ScopeMode: workerrecords.ScopeWrite,
+		Charter:   wire.WorkerTaskCharter{Goal: "planned work on base"},
+	})
+	testutil.FailErr(t, "create planned worker", err)
+
+	_, eff1, err := f.runTool(t, "task", "call-plan-r1", map[string]any{
+		"agent_type": "implementer",
+		"name":       "planned-stacked",
+		"scope":      map[string]any{"mode": "write", "base_overlay_id": baseHandle},
+		"brief":      worktreeBrief("planned round 1 on base"),
+	})
+	testutil.FailErr(t, "start planned worker with base", err)
+	c1 := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
+	if !fileExists(filepath.Join(c1.WorkspaceRoot, "base-only.txt")) {
+		t.Errorf("planned worker round 1 did not see base-only.txt")
+	}
+	testutil.FailErr(t, "write plan-r1.txt", os.WriteFile(filepath.Join(c1.WorkspaceRoot, "plan-r1.txt"), []byte("bad\n"), 0o644))
+	h1 := f.completeAndHandle(t, c1)
+	if _, _, rejErr := f.runTool(t, "reject_overlay", "call-plan-rej", map[string]any{"overlay_id": h1, "reason": "retry"}); rejErr != nil {
+		t.Fatalf("reject_overlay planned r1 failed: %v", rejErr)
+	}
+
+	eff2, err := f.instructWorker(t, "planned-stacked", 1, "call-plan-r2", "retry planned worker on base")
+	testutil.FailErr(t, "instruct planned r2", err)
+	c2 := f.claimNextAndBranch(t, eff2.Dispatch.WorkerID)
+	if !fileExists(filepath.Join(c2.WorkspaceRoot, "base-only.txt")) {
+		t.Errorf("planned worker round 2 lost base-only.txt after rejection")
 	}
 }

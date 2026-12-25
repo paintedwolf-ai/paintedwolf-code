@@ -72,6 +72,34 @@ var projectRoots = []invariants.Invariant{{
 			})
 		}
 	},
+}, {
+	// Lane admission and next-round checks read a stacked worker's base from
+	// worker_dependencies via FactsFor, never from TaskScope.BaseOverlayID.
+	Name: "lane-base-from-worker-dependencies",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/workerlane", "Service.FactsFor"),
+		invariants.GoPath("internal/worker/worker_lanes.go"),
+		invariants.GoPath("internal/worker/worker_tools.go"),
+	},
+	Check: func(r *invariants.Run) {
+		laneFiles := map[string]bool{
+			"internal/worker/worker_lanes.go":    true,
+			"internal/worker/worker_tools.go":    true,
+			"internal/worker/workspace_claim.go": true,
+		}
+		for _, f := range r.GoFiles(invariants.Production, "internal/workerlane", "internal/worker") {
+			if invariants.Under(f, "internal/worker") && !laneFiles[f.Rel] {
+				continue
+			}
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				sel, ok := n.(*ast.SelectorExpr)
+				if ok && sel.Sel.Name == "BaseOverlayID" {
+					r.ReportAt(sel.Pos(), "reads BaseOverlayID for lane admission; read the recorded base from worker_dependencies via FactsFor")
+				}
+				return true
+			})
+		}
+	},
 }}
 
 // exprString spells an identifier, selector or method-call chain.

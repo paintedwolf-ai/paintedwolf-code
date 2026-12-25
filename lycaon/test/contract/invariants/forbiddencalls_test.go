@@ -851,3 +851,26 @@ func TestWorkerReadsNoRegisteredProjectRootsInvariant(t *testing.T) {
 		})
 	}
 }
+
+func TestLaneBaseFromWorkerDependenciesInvariant(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "lane-base-from-worker-dependencies")
+	base := map[string]string{
+		"lycaon/internal/workerlane/facts.go":   "package workerlane\ntype Service struct{}\nfunc (*Service) FactsFor() {}\n",
+		"lycaon/internal/worker/worker_lanes.go": "package worker\nfunc assign() {}\n",
+		"lycaon/internal/worker/worker_tools.go": "package worker\nfunc check() {}\n",
+	}
+	t.Run("clean", func(t *testing.T) {
+		t.Parallel()
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, base), rule), invariantstest.Passes, 0)
+	})
+	t.Run("reads BaseOverlayID in worker_lanes", func(t *testing.T) {
+		t.Parallel()
+		files := invariantstest.With(base, map[string]string{
+			"lycaon/internal/worker/worker_lanes.go": "package worker\ntype scope struct{ BaseOverlayID string }\nfunc assign(s scope) string { return s.BaseOverlayID }\n",
+		})
+		res := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+		invariantstest.Expect(t, res, invariantstest.Violates, 1)
+		invariantstest.ExpectSite(t, res.Violations, "internal/worker/worker_lanes.go", 3, "")
+	})
+}

@@ -91,6 +91,21 @@ func applyPlannedWorkerTask(
 	return &w, mergedAfter, files, nil
 }
 
+func resolveTaskBaseResultID(ctx context.Context, deps TaskToolDeps, task api.WorkerTask) (string, error) {
+	baseJob := strings.TrimSpace(task.EffectiveScope().BaseOverlayID)
+	if baseJob == "" {
+		return "", nil
+	}
+	names, ok, err := deps.WorkerRecords.NamesByJob(ctx, baseJob)
+	if err != nil {
+		return "", err
+	}
+	if !ok || strings.TrimSpace(names.Handle) == "" {
+		return "", fmt.Errorf("%w: %s has no settled result", ErrStackedBaseUnavailable, baseJob)
+	}
+	return names.Handle, nil
+}
+
 func ensureTaskWorker(
 	ctx context.Context,
 	deps TaskToolDeps,
@@ -100,6 +115,10 @@ func ensureTaskWorker(
 	charter api.WorkerTaskCharter,
 	planned *workerrecords.Worker,
 ) (workerrecords.WorkerReceipt, bool, error) {
+	baseResultID, err := resolveTaskBaseResultID(ctx, deps, task)
+	if err != nil {
+		return workerrecords.WorkerReceipt{}, false, err
+	}
 	if planned != nil {
 		if !reflect.DeepEqual(charter, planned.Charter) {
 			if _, err := deps.WorkerRecords.SetCharter(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "brief"), planned.ID, charter); err != nil {
@@ -113,7 +132,7 @@ func ensureTaskWorker(
 			return workerrecords.WorkerReceipt{}, false, err
 		}
 	}
-	created, err := createTaskWorker(ctx, deps, tctx, task, name, charter)
+	created, err := createTaskWorker(ctx, deps, tctx, task, name, charter, baseResultID)
 	return created, err == nil, err
 }
 
@@ -136,7 +155,7 @@ func taskWorkerOp(tctx tools.ToolContext, part string) workerrecords.Op {
 
 // createTaskWorker records the worker a task starts. Without a name the host
 // derives one from the agent.
-func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, name string, charter api.WorkerTaskCharter) (workerrecords.WorkerReceipt, error) {
+func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, name string, charter api.WorkerTaskCharter, baseResultID string) (workerrecords.WorkerReceipt, error) {
 	if strings.TrimSpace(tctx.Identity.ToolCallID) == "" {
 		return workerrecords.WorkerReceipt{}, fmt.Errorf("task requires a tool call identity")
 	}
@@ -150,16 +169,6 @@ func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 			if sha, shaErr := deps.HeadSHA.HeadSHA(ctx, root); shaErr == nil {
 				baseSHA = strings.TrimSpace(sha)
 			}
-		}
-	}
-	var baseResultID string
-	if baseJob := strings.TrimSpace(task.EffectiveScope().BaseOverlayID); baseJob != "" {
-		names, ok, err := deps.WorkerRecords.NamesByJob(ctx, baseJob)
-		if err != nil {
-			return workerrecords.WorkerReceipt{}, err
-		}
-		if ok && names.Handle != "" {
-			baseResultID = names.Handle
 		}
 	}
 	receipt, err := deps.WorkerRecords.CreateWorker(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "worker"), workerrecords.WorkerSpec{
@@ -205,7 +214,11 @@ func startWorkerRound(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 	if target == "" {
 		target = string(api.ExecutionTargetLocal)
 	}
-	spec := workerrecords.RoundSpec{JobID: task.ID, ExecutionTarget: target}
+	baseResultID, err := resolveTaskBaseResultID(ctx, deps, task)
+	if err != nil {
+		return "", err
+	}
+	spec := workerrecords.RoundSpec{JobID: task.ID, ExecutionTarget: target, BaseResultID: baseResultID}
 	if subject != nil {
 		var err error
 		if spec.ReviewSubject, err = json.Marshal(subject); err != nil {
