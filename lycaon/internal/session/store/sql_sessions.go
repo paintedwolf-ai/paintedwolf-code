@@ -327,7 +327,7 @@ func (s *sqlSessions) Delete(ctx context.Context, id string) error {
 	qtx := core.queries.WithTx(tx)
 	var (
 		deletedSessions []*api.Session
-		spillRefs       []spillRef
+		spillRefs       []messageSpillRef
 	)
 	now := time.Now().UTC()
 	removed, projectID, err := db.DeleteSessionTreeOnly(ctx, tx, id, func(treeIDs []string) error {
