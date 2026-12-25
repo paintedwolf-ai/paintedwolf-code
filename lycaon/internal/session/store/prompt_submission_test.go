@@ -272,7 +272,7 @@ func TestPromptSubmissionRecoveryRequeuesStartedUserWork(t *testing.T) {
 	if !won {
 		t.Fatal("running submission was not claimed")
 	}
-	queued, err := sessions.Submissions.RecoverPromptSubmissions(ctx, nil)
+	queued, err := sessions.Submissions.RecoverPromptSubmissions(ctx)
 	testutil.FailErr(t, "recover submissions", err)
 	if len(queued) != 2 || queued[0] != queuedID || queued[1] != runningID {
 		t.Fatalf("queued = %v", queued)
@@ -402,7 +402,7 @@ func TestPromptSubmissionCancelOnlyQueued(t *testing.T) {
 	}
 
 	// Recovery excludes canceled rows and requeues the claimed user receipt.
-	ids, err := sessions.Submissions.RecoverPromptSubmissions(ctx, nil)
+	ids, err := sessions.Submissions.RecoverPromptSubmissions(ctx)
 	testutil.FailErr(t, "recover", err)
 	if len(ids) != 1 || ids[0] != runningID {
 		t.Fatalf("recovered ids = %v, want running receipt", ids)

@@ -58,6 +58,11 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 
 	text := in.UserInstruction()
 	hostTurn := in.IsHostTurn()
+	// A user prompt can only continue a turn that is already running; when the
+	// session is idle (for example after a restart), treat it as a new request.
+	if in.IsUserTurn() && sess.Status != api.SessionStatusBusy {
+		in.Continuation = false
+	}
 	if in.IsUserTurn() {
 		routed, handled, err := m.routeUserRequest(ctx, id, sess, in, text)
 		if handled || err != nil {

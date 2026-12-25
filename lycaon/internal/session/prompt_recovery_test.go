@@ -251,7 +251,7 @@ func TestAcceptedPromptsSurviveCeilingReachedBeforeExecution(t *testing.T) {
 					testutil.FailErr(t, "open the turn", err)
 					_, err = sqlStore.Turns.RecoverTurns(ctx)
 					testutil.FailErr(t, "recover the turn", err)
-					waiting, err := sqlStore.Submissions.RecoverPromptSubmissions(ctx, promptinput.ClearQueuedContinuation)
+					waiting, err := sqlStore.Submissions.RecoverPromptSubmissions(ctx)
 					testutil.FailErr(t, "recover the prompts", err)
 					if !slices.Equal(waiting, ids) {
 						t.Fatalf("recovered %v, want %v", waiting, ids)
@@ -296,7 +296,7 @@ func TestAcceptedPromptsSurviveCeilingReachedBeforeExecution(t *testing.T) {
 				}
 				_, err = sqlStore.Turns.RecoverTurns(ctx)
 				testutil.FailErr(t, "recover the turns", err)
-				if waiting, err := sqlStore.Submissions.RecoverPromptSubmissions(ctx, promptinput.ClearQueuedContinuation); err != nil || len(waiting) != 0 {
+				if waiting, err := sqlStore.Submissions.RecoverPromptSubmissions(ctx); err != nil || len(waiting) != 0 {
 					t.Fatalf("a refused prompt waits again after a restart: %v, %v", waiting, err)
 				}
 				var open int
@@ -937,9 +937,9 @@ func TestASentPromptIsStoredTogetherWithItsReceipts(t *testing.T) {
 }
 
 // Sending a waiting draft into a running turn marks Continuation in the database
-// while the reservation lives only in memory. A restart before the running turn
-// takes it must clear that mark when recovery returns the prompt to the queue,
-// so the prompt runs as its own turn rather than continuing an ended one.
+// while the reservation lives only in memory. After a restart before the running
+// turn takes it, the session is idle, so running the prompt starts a new user
+// turn rather than continuing an ended one, while recovery turns keep theirs.
 func TestSentContinuationClearsAfterRestartAtEachStep(t *testing.T) {
 	const promptText = "Check the parser next."
 	for _, step := range []string{"reserved in draft", "claimed without turn", "taken into running turn"} {
@@ -949,6 +949,7 @@ func TestSentContinuationClearsAfterRestartAtEachStep(t *testing.T) {
 			mgr := newTestManagerWithStore(t, repos)
 			sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create session", err)
+			testdbseed.BindSessionWorkspace(t, repos.DB(), sess.ID, t.TempDir())
 			testutil.FailErr(t, "mark session busy", repos.Sessions.UpdateSession(ctx, sess.ID, func(current *api.Session) {
 				current.Status = api.SessionStatusBusy
 			}))
@@ -960,7 +961,9 @@ func TestSentContinuationClearsAfterRestartAtEachStep(t *testing.T) {
 			_, err = mgr.Chats.Drafts.Send(ctx, sess.ID, draft.Revision)
 			testutil.FailErr(t, "send draft into running turn", err)
 
-			// Also queue a recovery prompt to verify recovery preserves its continuation mark.
+			// Also queue a recovery prompt in a second session to verify recovery turns keep Continuation.
+			recSess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create recovery session", err)
 			recID := uuid.NewString()
 			recRaw, err := json.Marshal(promptinput.Input{
 				TurnKind:     turnkind.Recovery,
@@ -971,12 +974,12 @@ func TestSentContinuationClearsAfterRestartAtEachStep(t *testing.T) {
 			testutil.FailErr(t, "encode recovery input", err)
 			recRow, _, err := repos.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{
 				ID:          recID,
-				SessionID:   sess.ID,
-				ProjectID:   sess.ProjectID,
+				SessionID:   recSess.ID,
+				ProjectID:   recSess.ProjectID,
 				InputDigest: recID,
 				InputJSON:   string(recRaw),
 				Origin:      store.PromptSubmissionOriginUser,
-				SubmittedBy: sess.OwnerPersonID,
+				SubmittedBy: recSess.OwnerPersonID,
 			})
 			testutil.FailErr(t, "put recovery prompt", err)
 
@@ -992,7 +995,7 @@ func TestSentContinuationClearsAfterRestartAtEachStep(t *testing.T) {
 				testutil.FailErr(t, "take sent prompt into running turn", err)
 			}
 
-			// Simulate a restart: fresh manager over the same store.
+			// Simulate a restart: fresh manager over the same store with idle sessions.
 			testutil.FailErr(t, "mark session idle after restart", repos.Sessions.UpdateSession(ctx, sess.ID, func(current *api.Session) {
 				current.Status = api.SessionStatusIdle
 			}))
@@ -1025,41 +1028,21 @@ func TestSentContinuationClearsAfterRestartAtEachStep(t *testing.T) {
 			if stored.Status != store.PromptSubmissionQueued {
 				t.Fatalf("recovered receipt status = %s, want queued", stored.Status)
 			}
-			var in promptinput.Input
-			testutil.FailErr(t, "decode recovered input", in.ReadJournal(stored.InputJSON))
-			if in.Continuation {
-				t.Fatalf("Continuation survived restart at step %q: %s", step, stored.InputJSON)
+			testutil.FailErr(t, "drain recovered prompt", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+			msgs, err := repos.Transcript.GetMessages(ctx, sess.ID)
+			testutil.FailErr(t, "read transcript after restart", err)
+			found := false
+			for _, msg := range msgs {
+				if msg.ID == row.ID {
+					found = true
+					if msg.Kind == api.MessageKindUserContinuation {
+						t.Fatalf("recovered user prompt ran as continuation after restart at step %q", step)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("recovered prompt message %s missing from transcript: %+v", row.ID, msgs)
 			}
 		})
-	}
-}
-
-func TestRecoverPromptSubmissionsFailsClosedOnUnreadableInput(t *testing.T) {
-	ctx := t.Context()
-	repos := storetest.New(t, testdbseed.DefaultProjectID)
-	sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create session", err)
-
-	// Device-bound reentry sentinels have no readable payload and must leave recovery intact.
-	if got, changed, err := promptinput.ClearQueuedContinuation(store.RecoveryReentryJSON); err != nil || changed || got != store.RecoveryReentryJSON {
-		t.Fatalf("ClearQueuedContinuation(reentry) = (%q, %v, %v), want unchanged nil error", got, changed, err)
-	}
-
-	// Corrupt stored input must fail recovery rather than silently counting as nothing to clear.
-	corruptID := uuid.NewString()
-	_, _, err = repos.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{
-		ID:          corruptID,
-		SessionID:   sess.ID,
-		ProjectID:   sess.ProjectID,
-		InputDigest: corruptID,
-		InputJSON:   `"not-a-prompt-input"`,
-		Origin:      store.PromptSubmissionOriginUser,
-		SubmittedBy: sess.OwnerPersonID,
-	})
-	testutil.FailErr(t, "put corrupt submission", err)
-
-	after := newTestManagerWithStore(t, repos)
-	if _, err := after.Submissions.RecoverPromptSubmissions(ctx); err == nil {
-		t.Fatal("RecoverPromptSubmissions silently accepted unreadable prompt input, want error")
 	}
 }

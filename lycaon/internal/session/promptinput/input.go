@@ -1,8 +1,6 @@
 package promptinput
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -148,29 +146,6 @@ func (in Input) RidesQueue() bool {
 		}
 	}
 	return true
-}
-
-// ClearQueuedContinuation drops the in-memory send-into-running-turn mark when
-// startup recovery returns a user prompt to the queue, leaving non-user turns
-// and device-bound reentry sentinels intact. Unreadable stored input returns an
-// error instead of being treated as having nothing to clear.
-func ClearQueuedContinuation(data string) (string, bool, error) {
-	var in Input
-	if err := in.ReadJournal(data); err != nil {
-		if errors.Is(err, store.ErrRecoveryInputUnavailable) {
-			return data, false, nil
-		}
-		return "", false, fmt.Errorf("read queued prompt input: %w", err)
-	}
-	if !in.Continuation || !in.IsUserTurn() {
-		return data, false, nil
-	}
-	in.Continuation = false
-	encoded, err := json.Marshal(in)
-	if err != nil {
-		return "", false, fmt.Errorf("encode recovered prompt input: %w", err)
-	}
-	return string(encoded), true, nil
 }
 
 // FromSubmission rejects fields the text draft cannot preserve.
