@@ -1077,7 +1077,7 @@ export function isDatabaseReviewReasonUndecided(value: string | undefined): bool
   return isDatabaseReviewReason(value) && (DATABASE_REVIEW_REASON_GROUPS[value] as readonly DatabaseReviewReasonGroup[]).includes("undecided");
 }
 
-export type DatabaseReviewStateGroup = "replacing";
+export type DatabaseReviewStateGroup = "answered" | "replacing";
 
 /** The groups each DatabaseReviewState value belongs to. */
 export const DATABASE_REVIEW_STATE_GROUPS = {
@@ -1086,10 +1086,10 @@ export const DATABASE_REVIEW_STATE_GROUPS = {
   refused: [],
   canceled: [],
   applying: ["replacing"],
-  applied: ["replacing"],
-  partial: ["replacing"],
-  unconfirmed: ["replacing"],
-  failed: [],
+  applied: ["replacing", "answered"],
+  partial: ["replacing", "answered"],
+  unconfirmed: ["replacing", "answered"],
+  failed: ["answered"],
   awaiting_approval: [],
   authorized: [],
   declined: [],
@@ -1098,6 +1098,14 @@ export const DATABASE_REVIEW_STATE_GROUPS = {
 /** Whether value is a DatabaseReviewState this build knows. */
 export function isDatabaseReviewState(value: string | undefined): value is DatabaseReviewState {
   return value !== undefined && Object.hasOwn(DATABASE_REVIEW_STATE_GROUPS, value);
+}
+
+/**
+ * answered: Publishing the proposal has a result, and approving it again
+ * returns that result.
+ */
+export function isDatabaseReviewStateAnswered(value: string | undefined): boolean {
+  return isDatabaseReviewState(value) && (DATABASE_REVIEW_STATE_GROUPS[value] as readonly DatabaseReviewStateGroup[]).includes("answered");
 }
 
 /**
