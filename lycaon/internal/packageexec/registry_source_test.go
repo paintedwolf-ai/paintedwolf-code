@@ -231,8 +231,8 @@ func TestEveryWrapperRefusesAPrivateScope(t *testing.T) {
 			continue // starts Python modules, none of which reads scopes
 		}
 		t.Run(w.Executable, func(t *testing.T) {
-			command := w.Executable + " npx demo"
-			if w.Mode == "shell_command" {
+			command := w.Executable + " " + strings.Repeat("60 ", w.Operands) + "npx demo"
+			if w.Mode == "shell_command" || w.Mode == "posix_shell_command" {
 				command = w.Executable + " " + w.CommandFlags[0] + " 'npx demo'"
 			}
 			got, err := service.Preflight(t.Context(), map[string]any{"command": command}, project, project)
