@@ -3,10 +3,12 @@
 package exec
 
 import (
-	"errors"
+	"context"
 	"os/exec"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 // darwinZombieStat is XNU's SZOMB process status in kinfo_proc.kp_proc.p_stat.
@@ -18,37 +20,8 @@ const darwinZombieStat = 5
 // exit, for example when kqueue has no descriptor left, so the caller must
 // treat the leader as possibly running.
 func awaitLeaderExit(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	kq, err := unix.Kqueue()
-	if err != nil {
-		return false
-	}
-	defer func() { _ = unix.Close(kq) }()
-
-	change := [1]unix.Kevent_t{{
-		Ident:  uint64(pid),
-		Filter: unix.EVFILT_PROC,
-		Flags:  unix.EV_ADD | unix.EV_ENABLE | unix.EV_ONESHOT,
-		Fflags: unix.NOTE_EXIT,
-	}}
-	var events [1]unix.Kevent_t
-	n, err := unix.Kevent(kq, change[:], events[:], &unix.Timespec{})
-	if err != nil || (n > 0 && events[0].Flags&unix.EV_ERROR != 0) {
-		// Registration is refused for a leader that has already exited.
-		return leaderExited(pid)
-	}
-	if n > 0 || leaderExited(pid) {
-		return true
-	}
-	for {
-		n, err = unix.Kevent(kq, nil, events[:], nil)
-		if errors.Is(err, unix.EINTR) {
-			continue
-		}
-		return err == nil && n > 0 && events[0].Flags&unix.EV_ERROR == 0
-	}
+	leader, ok := osprocess.IncarnationOf(pid)
+	return ok && leader.AwaitEnd(context.Background()) == nil
 }
 
 // leaderExited reports, without blocking or reaping, whether child pid has exited.

@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -56,6 +57,8 @@ type indexClaim struct {
 	// Commit is set once the index from before the commit and the one it calls
 	// for are both kept beside the record.
 	Commit *expectedCommit `json:"commit,omitempty"`
+	// Git makes that commit. It can outlive the program that started it.
+	Git osprocess.Incarnation `json:"git,omitzero"`
 }
 
 // expectedCommit tells the commit about to be made from any other.
@@ -179,6 +182,16 @@ func (l *indexLock) expect(ctx context.Context, committed, next string, amend bo
 		return err
 	}
 	l.Commit = &expectedCommit{Branch: branch, Before: before, Parent: parent, Tree: strings.TrimSpace(string(tree))}
+	return l.record()
+}
+
+// begun writes down the process that is about to make the commit.
+func (l *indexLock) begun(pid int) error {
+	process, ok := osprocess.IncarnationOf(pid)
+	if !ok {
+		return errors.New("the process making the commit cannot be identified")
+	}
+	l.Git = process
 	return l.record()
 }
 
@@ -340,12 +353,17 @@ func removeIfThere(path string) error {
 }
 
 // SettleIndexLocks ends the commits this program was making when it was ended
-// by force. What a process that still runs holds stays with it. A repository
-// that cannot be reached or read now keeps its record for a later start.
-func (m *gitCommitManager) SettleIndexLocks(ctx context.Context) {
+// by force. What a program that still runs holds stays with it. Where only Git
+// still runs, the commit is settled once Git ends; the returned channel closes
+// after the last one. A repository that cannot be reached or read now keeps its
+// record for a later start.
+func (m *gitCommitManager) SettleIndexLocks(ctx context.Context) <-chan struct{} {
+	settled := make(chan struct{})
 	if m.lockRecords == "" {
-		return
+		close(settled)
+		return settled
 	}
+	var waiting sync.WaitGroup
 	entries, err := os.ReadDir(m.lockRecords)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		slog.WarnContext(ctx, "records of git index locks unread", "err", err)
@@ -354,9 +372,21 @@ func (m *gitCommitManager) SettleIndexLocks(ctx context.Context) {
 	for _, entry := range entries {
 		if token, ok := strings.CutSuffix(entry.Name(), ".json"); ok {
 			recorded[token] = true
-			if err := m.settleRecord(ctx, token); err != nil {
-				slog.WarnContext(ctx, "commit cut off by a forced end not settled", "record", entry.Name(), "err", err)
+			lock, err := m.readRecord(token)
+			if err == nil && lock.Holder.Ended() {
+				if lock.Git.PID != 0 && !lock.Git.Ended() {
+					waiting.Go(func() {
+						if err := lock.Git.AwaitEnd(ctx); err != nil {
+							warnUnsettled(ctx, token, err)
+							return
+						}
+						warnUnsettled(ctx, token, lock.settleLeft(ctx))
+					})
+					continue
+				}
+				err = lock.settleLeft(ctx)
 			}
+			warnUnsettled(ctx, token, err)
 		}
 	}
 	// Indexes whose record is already gone.
@@ -366,38 +396,51 @@ func (m *gitCommitManager) SettleIndexLocks(ctx context.Context) {
 			_ = removeIfThere(filepath.Join(m.lockRecords, entry.Name()))
 		}
 	}
+	go func() {
+		waiting.Wait()
+		close(settled)
+	}()
+	return settled
 }
 
-func (m *gitCommitManager) settleRecord(ctx context.Context, token string) error {
-	lock := &indexLock{records: m.lockRecords}
+func warnUnsettled(ctx context.Context, token string, err error) {
+	if err != nil {
+		slog.WarnContext(ctx, "commit cut off by a forced end not settled", "record", token, "err", err)
+	}
+}
+
+func (m *gitCommitManager) readRecord(token string) (*indexLock, error) {
+	lock := &indexLock{records: m.lockRecords, did: m.did}
 	lock.Token = token
 	raw, err := os.ReadFile(lock.recordPath())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := json.Unmarshal(raw, &lock.indexClaim); err != nil {
-		return err
+		return nil, err
 	}
 	if lock.Token != token {
-		return errors.New("the record names another lock")
+		return nil, errors.New("the record names another lock")
 	}
-	if !lock.Holder.Ended() {
-		return nil
-	}
-	if _, err := os.Stat(filepath.Dir(lock.Index)); err != nil {
+	return lock, nil
+}
+
+// settleLeft settles what a program that is gone left.
+func (l *indexLock) settleLeft(ctx context.Context) error {
+	if _, err := os.Stat(filepath.Dir(l.Index)); err != nil {
 		return err
 	}
-	release, err := gitlease.Repository(ctx, lock.Checkout)
+	release, err := gitlease.Repository(ctx, l.Checkout)
 	if err != nil {
 		return err
 	}
 	defer release()
-	effect, finish, err := gitstate.BeginMutation(ctx, lock.Checkout, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, l.Checkout, nil)
 	if err != nil {
 		return err
 	}
 	defer finish()
-	return lock.settle(effect)
+	return l.settle(effect)
 }
 
 // copyIndexFile keeps the time of the index: Git reads the files again that

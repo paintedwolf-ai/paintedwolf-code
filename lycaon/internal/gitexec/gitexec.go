@@ -53,6 +53,9 @@ type Opts struct {
 	// Input carries a host-built Git plumbing protocol, never shell text. It
 	// streams to stdin, so its size follows the operation it describes.
 	Input []byte
+	// Started names Git's process before Git is given Input. An error withholds
+	// the input and is what the run returns.
+	Started func(pid int) error
 	// Offline refuses every Git transport, local paths included, whatever the
 	// subcommand or repository configuration.
 	Offline bool
@@ -230,6 +233,30 @@ func (e execution) run(ctx context.Context, projectDir string, args []string, op
 	if len(opts.Input) > 0 {
 		stdin = &exec.StdinSpec{Reader: io.NopCloser(bytes.NewReader(opts.Input))}
 	}
+	var refused error
+	if opts.Started != nil {
+		read, write, err := os.Pipe()
+		if err != nil {
+			return nil, -1, err
+		}
+		// Closing both also ends a write that Git no longer reads.
+		defer func() { _, _ = read.Close(), write.Close() }()
+		stdin = &exec.StdinSpec{Reader: read}
+		bind := started
+		started = func(pid int) {
+			if bind != nil {
+				bind(pid)
+			}
+			if refused = opts.Started(pid); refused != nil {
+				_ = write.Close()
+				return
+			}
+			go func() {
+				_, _ = write.Write(opts.Input)
+				_ = write.Close()
+			}()
+		}
+	}
 	out, diagnostics, code, err := exec.RunSeparate(ctx, bin, argv, exec.ExecOpts{
 		Launch:         launch,
 		Dir:            cwd,
@@ -244,6 +271,9 @@ func (e execution) run(ctx context.Context, projectDir string, args []string, op
 		out = diagnostics
 	} else if code != 0 {
 		out = append(out, diagnostics...)
+	}
+	if refused != nil {
+		return out, code, refused
 	}
 	if err != nil {
 		return out, code, err

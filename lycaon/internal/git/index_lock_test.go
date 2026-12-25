@@ -164,7 +164,7 @@ func TestOnlyALockWhoseProcessEndedIsGivenBack(t *testing.T) {
 				testutil.FailErr(t, "stage", os.WriteFile(claim.stagedPath(), []byte(tc.staged), 0o600))
 			}
 
-			NewManagerAt(records).SettleIndexLocks(t.Context())
+			<-NewManagerAt(records).SettleIndexLocks(t.Context())
 
 			got, err := os.ReadFile(claim.lockPath())
 			if tc.kept && (err != nil || string(got) != lock) {

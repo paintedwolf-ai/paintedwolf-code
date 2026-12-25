@@ -100,14 +100,17 @@ func (m *gitCommitManager) commitFiles(effect gitstate.Effect, dir string, opts 
 	if err := lock.expect(effect, private.IndexFile, next, opts.Amend); err != nil {
 		return "", err
 	}
-	args := []string{"commit", "-m", opts.Message}
+	args := []string{"commit", "-F", "-"}
 	if opts.Sign {
 		args = append(args, "-S")
 	}
 	if opts.Amend {
 		args = append(args, "--amend")
 	}
-	hash, err = createCommit(effect, dir, args, private, opts)
+	// Git makes no commit without a message, so none before it is recorded.
+	run := private
+	run.Input, run.Started = []byte(opts.Message), lock.begun
+	hash, err = createCommit(effect, dir, args, run, opts)
 	return hash, lock.step(err)
 }
 

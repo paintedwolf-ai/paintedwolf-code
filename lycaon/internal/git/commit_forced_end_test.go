@@ -112,7 +112,7 @@ func TestAForcedEndLeavesNoHalfMadeCommit(t *testing.T) {
 					want = completed
 				}
 				end.restore(t, s)
-				s.mgr.SettleIndexLocks(t.Context())
+				<-s.mgr.SettleIndexLocks(t.Context())
 				settled(fmt.Sprintf("ended at step %d of %d", at+1, len(ends)), want)
 			}
 			// The next start can be ended by force as well.
@@ -120,7 +120,7 @@ func TestAForcedEndLeavesNoHalfMadeCommit(t *testing.T) {
 			again := settleSteps(t, s)
 			for at, end := range again {
 				end.restore(t, s)
-				s.mgr.SettleIndexLocks(t.Context())
+				<-s.mgr.SettleIndexLocks(t.Context())
 				settled(fmt.Sprintf("ended again at step %d of %d", at+1, len(again)), completed)
 			}
 		})
@@ -150,7 +150,7 @@ func settleSteps(t *testing.T, s changeScene) (ends []forcedEnd) {
 		}
 		ends = append(ends, end)
 	}
-	s.mgr.SettleIndexLocks(t.Context())
+	<-s.mgr.SettleIndexLocks(t.Context())
 	s.mgr.did = nil
 	if len(ends) == 0 {
 		t.Fatal("the next start did nothing")
@@ -177,7 +177,7 @@ func TestWhatWasStagedAfterAForcedEndStays(t *testing.T) {
 			s.write(t, "kept.txt", "mine\n")
 			gittest.Run(t, s.repo, "add", "--", "kept.txt")
 
-			s.mgr.SettleIndexLocks(t.Context())
+			<-s.mgr.SettleIndexLocks(t.Context())
 			if got := strings.TrimSpace(gittest.Run(t, s.repo, "show", ":kept.txt")); got != "mine" {
 				t.Errorf("the index holds %q for the file staged since, want mine", got)
 			}
@@ -198,7 +198,7 @@ func TestAnotherCommitAfterAForcedEndChangesNoIndex(t *testing.T) {
 	testutil.FailErr(t, "remove lock by hand", os.Remove(filepath.Join(s.repo, ".git", "index.lock")))
 	gittest.Run(t, s.repo, "commit", "-m", "Theirs")
 	want := s.state(t)
-	s.mgr.SettleIndexLocks(t.Context())
+	<-s.mgr.SettleIndexLocks(t.Context())
 	if got := s.state(t); got != want {
 		t.Errorf("the repository is\n%s\nwant\n%s", got, want)
 	}

@@ -1,8 +1,10 @@
-//go:build unix
+//go:build darwin || linux
 
 package git
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,59 +13,102 @@ import (
 	"golang.org/x/sys/unix"
 
 	lyexec "github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/gitexec"
-	"github.com/lycaon/lycaon/internal/gitstate"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
-const committingAppEnv = "PW_TEST_COMMITTING_APP"
+const (
+	committingRepoEnv    = "PW_TEST_COMMITTING_REPO"
+	committingRecordsEnv = "PW_TEST_COMMITTING_RECORDS"
+)
 
-// TestCommittingAppProcess plays the app, not a test.
+var signedCommit = GitCommitOpts{Paths: []string{"kept.txt", "new.txt"}, Sign: true}
+
+// TestCommittingAppProcess plays the app, not a test. Its companion never ends
+// what the app leaves running.
 func TestCommittingAppProcess(t *testing.T) {
-	repo := os.Getenv(committingAppEnv)
+	repo := os.Getenv(committingRepoEnv)
 	if repo == "" {
 		return
 	}
-	self, err := os.Executable()
-	testutil.FailErr(t, "find this program", err)
-	testutil.FailErr(t, "start companion", lyexec.StartReaper(self, lyexec.ReaperCommand))
-	effect, finish, err := gitstate.BeginMutation(t.Context(), repo, nil)
-	testutil.FailErr(t, "begin", err)
-	defer finish()
-	out, code, err := gitexec.Change(effect, repo, []string{"commit", "--allow-empty", "-F", filepath.Join(filepath.Dir(repo), "message")}, hermeticOpts(0))
-	t.Fatalf("the commit ended by itself: %s (%d, %v)", out, code, err)
+	testutil.FailErr(t, "start companion", lyexec.StartReaper("/bin/sh", "-c", "cat >/dev/null"))
+	err := commit(signedCommit)(t.Context(), changeScene{mgr: NewManagerAt(os.Getenv(committingRecordsEnv)), repo: repo})
+	t.Fatalf("the commit ended by itself: %v", err)
 }
 
-// A commit under way ends with the app, however the app ends, so it cannot move
-// the branch after the next start has looked.
-func TestACommitEndsWithTheApp(t *testing.T) {
+// While the Git of an app that was ended by force still runs, the next start
+// leaves its lock alone, and settles the commit once that Git has ended.
+func TestTheNextStartWaitsForAGitThatOutlivedTheApp(t *testing.T) {
 	t.Parallel()
+	done := newChangeScene(t)
+	dirty(t, done)
+	unsigned := signedCommit
+	unsigned.Sign = false
+	testutil.FailErr(t, "commit undisturbed", commit(unsigned)(t.Context(), done))
+	completed := done.state(t)
+
 	s := newChangeScene(t)
-	head := gittest.Run(t, s.repo, "rev-parse", "HEAD")
-	message := filepath.Join(s.root, "message")
-	testutil.FailErr(t, "create pipe", unix.Mkfifo(message, 0o600))
+	dirty(t, s)
+	before := s.state(t)
+	signer := setupEphemeralSSHSigner(t)
+	held := filepath.Join(t.TempDir(), "passphrase")
+	testutil.FailErr(t, "create pipe", unix.Mkfifo(held, 0o600))
+	program := filepath.Join(t.TempDir(), "signer")
+	testutil.FailErr(t, "write signer", os.WriteFile(program, []byte("#!/bin/sh\ncat '"+held+"' >/dev/null\nexec ssh-keygen \"$@\"\n"), 0o700))
+	config, err := os.OpenFile(signer.globalConfig, os.O_APPEND|os.O_WRONLY, 0)
+	testutil.FailErr(t, "open config", err)
+	_, err = config.WriteString("[gpg \"ssh\"]\n\tprogram = " + program + "\n")
+	testutil.FailErr(t, "write config", err)
+	testutil.FailErr(t, "close config", config.Close())
+
 	self, err := os.Executable()
 	testutil.FailErr(t, "find this program", err)
 	app := exec.CommandContext(t.Context(), self, "-test.run=^TestCommittingAppProcess$")
-	app.Env = append(os.Environ(), committingAppEnv+"="+s.repo, "TMPDIR="+t.TempDir())
+	app.Env = append(os.Environ(), committingRepoEnv+"="+s.repo, committingRecordsEnv+"="+s.mgr.lockRecords,
+		"GIT_CONFIG_GLOBAL="+signer.globalConfig, "TMPDIR="+t.TempDir())
+	var said bytes.Buffer
+	app.Stdout, app.Stderr = &said, &said
 	testutil.FailErr(t, "start app", app.Start())
-
-	// Without waiting it opens only once Git reads its message from it.
-	var pipe *os.File
-	testutil.WaitFor(t, "the commit is under way", func() bool {
-		pipe, err = os.OpenFile(message, os.O_WRONLY|unix.O_NONBLOCK, 0)
+	defer func() {
+		_ = app.Process.Kill()
+		_ = app.Wait()
+		if t.Failed() {
+			t.Logf("the app said %s", said.String())
+		}
+	}()
+	// Without waiting it opens only once the signer reads from it.
+	var passphrase *os.File
+	testutil.WaitFor(t, "Git waits for its signer", func() bool {
+		passphrase, err = os.OpenFile(held, os.O_WRONLY|unix.O_NONBLOCK, 0)
 		return err == nil
 	})
-	defer func() { _ = pipe.Close() }()
+	defer func() { _ = passphrase.Close() }()
+
+	records, err := filepath.Glob(filepath.Join(s.mgr.lockRecords, "*.json"))
+	if err != nil || len(records) != 1 {
+		t.Fatalf("records %q (%v), want one", records, err)
+	}
+	raw, err := os.ReadFile(records[0])
+	testutil.FailErr(t, "read record", err)
+	var claim indexClaim
+	testutil.FailErr(t, "decode record", json.Unmarshal(raw, &claim))
+	// Held, it does not notice either that the app is gone.
+	testutil.FailErr(t, "hold Git", osprocess.Signal(claim.Git, unix.SIGSTOP))
+	defer func() { _ = osprocess.Signal(claim.Git, unix.SIGKILL) }()
 	testutil.FailErr(t, "end app by force", app.Process.Kill())
 	_ = app.Wait()
-	// Writing fails once nobody reads any more, so only when Git is gone.
-	testutil.WaitFor(t, "the commit ends", func() bool {
-		_, err := pipe.WriteString("Late\n")
-		return err != nil
-	})
-	if got := gittest.Run(t, s.repo, "rev-parse", "HEAD"); got != head {
-		t.Errorf("the branch moved to %s after the app was gone", got)
+
+	settled := s.mgr.SettleIndexLocks(t.Context())
+	if got, err := os.ReadFile(claim.lockPath()); err != nil || string(got) != claim.Token {
+		t.Errorf("while Git runs its lock holds %q (%v), want %q", got, err, claim.Token)
+	}
+	testutil.FailErr(t, "give passphrase", passphrase.Close())
+	testutil.FailErr(t, "let Git go on", osprocess.Signal(claim.Git, unix.SIGCONT))
+	<-settled
+	if got := s.state(t); got != before && got != completed {
+		t.Errorf("the repository is\n%s\nneither unchanged\n%s\nnor complete\n%s", got, before, completed)
+	}
+	if left, err := os.ReadDir(s.mgr.lockRecords); err != nil || len(left) != 0 {
+		t.Errorf("records left %v (%v)", left, err)
 	}
 }
