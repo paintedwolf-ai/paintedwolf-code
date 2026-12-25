@@ -306,12 +306,9 @@ func awsCommandPositionals(args []string) []string {
 func newCommandEvent(
 	tool, rawCommand, projectDir string, contained bool, egressMode, sessionID string, plan [][]string,
 ) Event {
-	groups := commandEventGroups(tool, rawCommand, projectDir, contained, egressMode, sessionID, plan)
-	if len(groups) == 1 {
-		return groups[0]
-	}
 	ev := newCommandEventFields(tool, rawCommand, projectDir, contained, egressMode, sessionID)
 	ev.PipelineCommandLine = ev.CommandLine
+	groups := commandEventGroups(tool, rawCommand, projectDir, contained, egressMode, sessionID, plan)
 	if len(groups) > 1 {
 		ev.executionGroups = groups
 	}

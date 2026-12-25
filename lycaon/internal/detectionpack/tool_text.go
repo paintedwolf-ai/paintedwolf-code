@@ -30,11 +30,24 @@ func commandTextForAction(call hitl.ActionInvocation) string {
 	if lines, typed := typedLines(call.Tool, call.Args); typed {
 		if call.Typed != nil && call.Typed.Settled != "" {
 			settled := settledLines(call.Typed.Settled)
-			lines = lines[min(len(settled), len(lines)):]
+			drop := unsettledStart(settled)
+			lines = lines[min(drop, len(lines)):]
 		}
 		return strings.Join(lines, "\n")
 	}
 	return commandsurface.PrimaryCommandLine(call.Args, nil)
+}
+
+// unsettledStart returns how many leading settled lines are complete and can be
+// omitted from CommandLine. A line ending with a backslash continues into the
+// next line, so it and any following lines stay in CommandLine.
+func unsettledStart(settled []string) int {
+	for i, line := range settled {
+		if strings.HasSuffix(line, `\`) {
+			return i
+		}
+	}
+	return len(settled)
 }
 
 func settledLines(settledText string) []string {
