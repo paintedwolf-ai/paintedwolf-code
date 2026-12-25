@@ -32,6 +32,7 @@ func cascadeOwnedBy(owner string) tableLifetime {
 var tableLifetimes = map[string]tableLifetime{
 	"projects":              {Class: lifetimeForever, Reason: "top-level project records"},
 	"people":                {Class: lifetimeForever, Reason: "identity and person records"},
+	"event_log_state":       {Class: lifetimeForever, Reason: "the epoch of this store's event log"},
 	"schema_migrations":     {Class: lifetimeForever, Reason: "schema revision history"},
 	"store_meta":            {Class: lifetimeForever, Reason: "store initialization metadata"},
 	"history_storage_clock": {Class: lifetimeForever, Reason: "global monotonic storage clock"},
@@ -41,6 +42,7 @@ var tableLifetimes = map[string]tableLifetime{
 	"recovery_storage":      {Class: lifetimeForever, Reason: "recovery storage format and conversion markers"},
 	"person_actions":        {Class: lifetimeForever, Reason: "record of API operations people invoked"},
 
+	"event_log":                    {Class: lifetimeReceiptWithRetention, Reason: "question events, deleted with the last session that may read them"},
 	"approval_operations":          {Class: lifetimeReceiptWithRetention, Reason: "human approval decision receipts"},
 	"command_invocations":          {Class: lifetimeReceiptWithRetention, Reason: "execution plane command journals"},
 	"project_removals":             {Class: lifetimeReceiptWithRetention, Reason: "project deletion receipts"},
@@ -229,6 +231,12 @@ var tableLifetimes = map[string]tableLifetime{
 	"vault_unlocks":                   cascadeOwnedBy("projects"),
 	"workers":                         cascadeOwnedBy("sessions"),
 	"worker_rounds":                   cascadeOwnedBy("workers"),
+	"event_log_audience":              cascadeOwnedBy("sessions"),
+	"event_log_visibility_epochs":     cascadeOwnedBy("sessions"),
+	"event_log_visible_seq":           cascadeOwnedBy("event_log_visibility_epochs"),
+	"task_event_watermarks":           cascadeOwnedBy("sessions"),
+	"task_visible_watermarks":         cascadeOwnedBy("event_log_visibility_epochs"),
+	"worker_decision_log":             cascadeOwnedBy("sessions"),
 	"worker_dependencies":             cascadeOwnedBy("workers"),
 	"worker_messages":                 cascadeOwnedBy("workers"),
 	"worker_message_replies":          cascadeOwnedBy("workers"),

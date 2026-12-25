@@ -696,9 +696,11 @@ func TestBlockingQuestionStopLineageAndOrdinaryPathContracts(t *testing.T) {
 	sibJob := e.claimAndBranch(t, sibEff.Dispatch.WorkerID, "child-sibling")
 
 	// Suspend askJob on a blocking question: round stays unsettled, zero terminal results fabricated.
-	testutil.FailErr(t, "put decision", e.decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := e.decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-asker", WorkerID: askJob.ID, Question: "UTF-8 or Latin-1?",
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "put decision", putErr)
+	}
 	won, err := e.queue.Complete(t.Context(), askJob, api.WorkerResult{Status: "needs_decision", Summary: "Waiting for decision"})
 	testutil.FailErr(t, "suspend askJob", err)
 	if !won {

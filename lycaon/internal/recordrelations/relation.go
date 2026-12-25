@@ -12,12 +12,25 @@ import (
 type statementScopeKey struct{}
 
 // StatementScope identifies one SQL statement execution, so a reader can share
-// work within a statement and never across reused caller contexts.
-type StatementScope struct{ _ byte }
+// work within a statement and never across reused caller contexts. It holds the
+// values Shared opened. A statement reads its relations one at a time, so it
+// needs no lock.
+type StatementScope struct {
+	shared   map[any]any
+	releases []func()
+}
 
 // WithStatementScope attaches a fresh StatementScope to ctx for one statement.
 func WithStatementScope(ctx context.Context) context.Context {
-	return context.WithValue(ctx, statementScopeKey{}, &StatementScope{})
+	return context.WithValue(ctx, statementScopeKey{}, &StatementScope{shared: map[any]any{}})
+}
+
+// End releases what the statement's readers shared, last opened first.
+func (s *StatementScope) End() {
+	for i := len(s.releases) - 1; i >= 0; i-- {
+		s.releases[i]()
+	}
+	s.shared, s.releases = map[any]any{}, nil
 }
 
 // StatementScopeFrom returns the active StatementScope, or nil outside a statement.
@@ -26,11 +39,31 @@ func StatementScopeFrom(ctx context.Context) *StatementScope {
 	return s
 }
 
+// Shared returns the statement's value for key, opening it on first use. The
+// statement releases it. Outside a statement the caller does, through the
+// returned function.
+func Shared[T any](ctx context.Context, key any, open func(context.Context) (T, func(), error)) (T, func(), error) {
+	s := StatementScopeFrom(ctx)
+	if s == nil {
+		return open(ctx)
+	}
+	if value, ok := s.shared[key].(T); ok {
+		return value, func() {}, nil
+	}
+	value, release, err := open(ctx)
+	if err != nil {
+		return value, func() {}, err
+	}
+	s.shared[key], s.releases = value, append(s.releases, release)
+	return value, func() {}, nil
+}
+
 // Relation is the compiled form of one catalog entry and its DDL columns.
 type Relation struct {
 	Name                Name
 	Database            Database
 	Kind                Kind
+	FurtherKinds        []Kind
 	Owner               string
 	ExecutionCapability ExecutionCapability
 	Evidence            Evidence
@@ -42,6 +75,11 @@ type Relation struct {
 	// columns that carry table-valued arguments, after them.
 	Columns   []string
 	Arguments []string
+}
+
+// Kinds returns every kind that a row of the relation can have, its own first.
+func (r Relation) Kinds() []Kind {
+	return append([]Kind{r.Kind}, r.FurtherKinds...)
 }
 
 // All returns a copy of every compiled relation in name order.

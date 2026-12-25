@@ -466,6 +466,37 @@ func (q *Queries) GetLatestWorkerJobByChildSession(ctx context.Context, childSes
 	return i, err
 }
 
+const getWorkerCompletionSubject = `-- name: GetWorkerCompletionSubject :one
+SELECT CAST(COALESCE(j.parent_session_id, '') AS TEXT) AS parent_session_id,
+       CAST(COALESCE(j.child_session_id, '') AS TEXT) AS child_session_id,
+       CAST(COALESCE(j.leg_id, '') AS TEXT) AS leg_id,
+       CAST(COALESCE(j.delegation_id, '') AS TEXT) AS delegation_id,
+       CAST(COALESCE((SELECT r.ordinal FROM worker_rounds r WHERE r.job_id = j.id), 0) AS INTEGER) AS round
+FROM worker_jobs j
+WHERE j.id = ?
+`
+
+type GetWorkerCompletionSubjectRow struct {
+	ParentSessionID string `json:"parent_session_id"`
+	ChildSessionID  string `json:"child_session_id"`
+	LegID           string `json:"leg_id"`
+	DelegationID    string `json:"delegation_id"`
+	Round           int64  `json:"round"`
+}
+
+func (q *Queries) GetWorkerCompletionSubject(ctx context.Context, id string) (GetWorkerCompletionSubjectRow, error) {
+	row := q.db.QueryRowContext(ctx, getWorkerCompletionSubject, id)
+	var i GetWorkerCompletionSubjectRow
+	err := row.Scan(
+		&i.ParentSessionID,
+		&i.ChildSessionID,
+		&i.LegID,
+		&i.DelegationID,
+		&i.Round,
+	)
+	return i, err
+}
+
 const getWorkerJob = `-- name: GetWorkerJob :one
 SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,
        execution_target, runner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at,

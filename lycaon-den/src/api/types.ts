@@ -9735,6 +9735,11 @@ export interface components {
          */
         WorkerBlockerClass: "decision" | "checkpoint" | "sandbox";
         WorkerDecisionRequest: {
+            /**
+             * Format: uuid
+             * @description Host-assigned durable identifier for this worker decision request
+             */
+            decision_id?: string;
             /** Format: uuid */
             worker_id: string;
             /** Format: uuid */

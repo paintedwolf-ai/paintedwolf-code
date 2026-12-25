@@ -237,7 +237,9 @@ func TestWorkerToolRejections(t *testing.T) {
 	_, err = f.run(t, InstructWorkerTool, "call-5", map[string]any{"worker": "surveyor", "instructions": "keep going"})
 	testutil.FailErr(t, "start round", err)
 	job := latestJob(t, f.db)
-	testutil.FailErr(t, "put decision", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: job, Question: "which?"}))
+	if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: job, Question: "which?"}); putErr != nil {
+		testutil.FailErr(t, "put decision", putErr)
+	}
 	_, err = f.run(t, InstructWorkerTool, "call-6", map[string]any{"worker": "surveyor", "instructions": "also this"})
 	wantReject(t, err, "INSTRUCT_WORKER_ASKING")
 	// The card's next step answers the question it names.
@@ -246,7 +248,7 @@ func TestWorkerToolRejections(t *testing.T) {
 		t.Fatalf("refusal data = %v, want the worker and no job", reject.Data)
 	}
 	// Oversized instruction to a working worker is refused with WORKER_MESSAGE_TOO_LARGE and stores nothing.
-	testutil.FailErr(t, "clear decision", f.decisions.Clear(t.Context(), "child"))
+	testutil.FailErr(t, "end decision", db.New(f.db).DeleteWorkerDecisionByJob(t.Context(), job))
 	_, err = f.run(t, InstructWorkerTool, "call-7", map[string]any{
 		"worker":       "surveyor",
 		"instructions": strings.Repeat("x", workerrecords.MaxMessageBodyBytes+1),
@@ -508,7 +510,7 @@ func TestTaskStartsANamedWorker(t *testing.T) {
 // offered no options; a worker that is not asking has nothing to answer.
 func TestAnswerDecisionByWorkerName(t *testing.T) {
 	f := newWorkerToolsFixture(t)
-	resolver := &answerStubResolver{decisions: f.decisions}
+	resolver := &answerStubResolver{}
 	answers := &AnswerDecisionService{Queue: f.queue, Tasks: f.queue.reads, Decisions: f.decisions, Resolver: resolver, Shown: &shownOnce{taken: map[string]bool{}, hidden: map[string]bool{}}}
 	testutil.FailErr(t, "register", RegisterAnswerDecisionTool(f.reg, AnswerDecisionToolDeps{Answer: answers, Workers: f.ops}))
 	f.deliver(t, "job-1")
@@ -518,7 +520,9 @@ func TestAnswerDecisionByWorkerName(t *testing.T) {
 	_, err = f.run(t, InstructWorkerTool, "call-1", map[string]any{"worker": "surveyor", "instructions": "check the encoder"})
 	testutil.FailErr(t, "instruct", err)
 	job := latestJob(t, f.db)
-	testutil.FailErr(t, "ask", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: job, Question: "Which encoding does the caller expect?"}))
+	if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: job, Question: "Which encoding does the caller expect?"}); putErr != nil {
+		testutil.FailErr(t, "ask", putErr)
+	}
 	out, err := f.run(t, "answer_decision", "call-2", map[string]any{"worker": "surveyor", "answer": "UTF-8 without a byte-order mark"})
 	testutil.FailErr(t, "answer", err)
 	if !strings.Contains(out, `"worker":"surveyor"`) || len(resolver.appended) != 1 || !strings.Contains(resolver.appended[0].Content, "UTF-8 without a byte-order mark") {

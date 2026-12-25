@@ -116,30 +116,31 @@ func TestWorkerRoundConsumptionReportsMeasuredAndFallbackFacts(t *testing.T) {
 		Nudges:     &turnnudges.Service{},
 		Workers:    ledger,
 		RoundUsage: usage,
-		RoundNotice: func(_ context.Context, parentID string, facts kick.WorkerRoundNoticeFacts) {
+		RoundNotice: func(_ context.Context, parentID string, facts kick.WorkerRoundNoticeFacts) error {
 			gotParent = parentID
 			gotFacts = append(gotFacts, facts)
+			return nil
 		},
 	}
 	deps := nudges.Build()
 	child := &api.Session{ID: "child-1", ParentSessionID: "parent-1"}
 
-	deps.WorkerRoundConsumption(t.Context(), nil, "job-started", 25)
-	deps.WorkerRoundConsumption(t.Context(), child, "missing-job", 25)
+	testutil.FailErr(t, "report consumption", deps.WorkerRoundConsumption(t.Context(), nil, "job-started", 25, 20))
+	testutil.FailErr(t, "report consumption", deps.WorkerRoundConsumption(t.Context(), child, "missing-job", 25, 20))
 	if len(gotFacts) != 0 {
 		t.Fatalf("unexpected notice for nil session or unknown job: %+v", gotFacts)
 	}
 
-	deps.WorkerRoundConsumption(t.Context(), child, "job-started", 25)
+	testutil.FailErr(t, "report consumption", deps.WorkerRoundConsumption(t.Context(), child, "job-started", 25, 20))
 	if gotParent != "parent-1" || len(gotFacts) != 1 || !usage.since.Equal(started) {
 		t.Fatalf("started job notice = %q %+v since=%v", gotParent, gotFacts, usage.since)
 	}
-	if gotFacts[0].Tokens != 4200 || gotFacts[0].SpendNanoUSD != 85_000_000 || !gotFacts[0].SpendPriced || gotFacts[0].ModelCalls != 25 {
+	if gotFacts[0].Tokens != 4200 || gotFacts[0].SpendNanoUSD != 85_000_000 || !gotFacts[0].SpendPriced || gotFacts[0].ModelCalls != 25 || gotFacts[0].Threshold != 20 {
 		t.Fatalf("measured notice facts = %+v", gotFacts[0])
 	}
 
 	usage.err = errors.New("ledger busy")
-	deps.WorkerRoundConsumption(t.Context(), child, "job-created", 50)
+	testutil.FailErr(t, "report consumption", deps.WorkerRoundConsumption(t.Context(), child, "job-created", 50, 40))
 	if len(gotFacts) != 2 || !usage.since.Equal(created) || gotFacts[1].Tokens != 0 || gotFacts[1].ModelCalls != 50 {
 		t.Fatalf("fallback notice facts = %+v since=%v", gotFacts, usage.since)
 	}

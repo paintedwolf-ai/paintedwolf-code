@@ -24,13 +24,13 @@ type askGroup struct {
 }
 
 func (d *askDemand) add(records *recordsql.Module, p *admit.Plan) {
-	for obj := range p.Reads {
+	for obj, meta := range p.Records {
 		reach := records.Reach(strings.ToLower(obj.DB))
 		if reach == nil {
 			continue
 		}
-		meta, ok := recordrelations.Lookup(obj.Name)
-		if !ok || !reach.NeedsApproval(meta.Kind) {
+		kinds := reach.KindsToApprove(meta)
+		if len(kinds) == 0 {
 			continue
 		}
 		g := d.groups[reach]
@@ -42,7 +42,7 @@ func (d *askDemand) add(records *recordsql.Module, p *admit.Plan) {
 			d.groups[reach] = g
 			d.order = append(d.order, reach)
 		}
-		g.kinds = append(g.kinds, meta.Kind)
+		g.kinds = append(g.kinds, kinds...)
 		g.rels = append(g.rels, meta.Name)
 	}
 }
@@ -190,8 +190,8 @@ func (f *preflight) sql(ctx context.Context, text string, toks []string) error {
 	case stmtSQL:
 	}
 	var p *admit.Plan
-	err = sqlconn.MeterWithClock(ctx, f.s.store.c, sqlconn.StatementDeadline, f.s.deadlineAfter, func(context.Context) (err error) {
-		p, err = f.s.compile(text, toks)
+	err = sqlconn.MeterWithClock(ctx, f.s.store.c, sqlconn.StatementDeadline, f.s.deadlineAfter, func(ctx context.Context) (err error) {
+		p, err = f.s.compile(ctx, text, toks)
 		return err
 	})
 	if ctx.Err() != nil {

@@ -55,11 +55,11 @@ func TestWorkerGuidanceRetainsSuccessorAcrossAppendAndAck(t *testing.T) {
 	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: generation, Digests: digests, Decisions: decisions})
 	attempt := 1
 	acknowledged := false
-	results.SetResultNotices(func(context.Context, string) (map[string]any, int, error) {
+	results.SetResultNotices(func(context.Context, string) (*anchor.FinishedWorker, int, error) {
 		if attempt == 0 {
 			return nil, 0, nil
 		}
-		return map[string]any{"worker": "builder", "disposition": "none", "acknowledged": acknowledged}, attempt, nil
+		return &anchor.FinishedWorker{Worker: "builder", Disposition: "none", Acknowledged: acknowledged}, attempt, nil
 	})
 	envelope := func(digest string) anchor.Envelope {
 		digests.Put(job, digest)

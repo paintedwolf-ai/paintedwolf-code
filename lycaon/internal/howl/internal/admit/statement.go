@@ -3,6 +3,7 @@
 package admit
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -28,6 +29,9 @@ type Plan struct {
 	Explain int
 	Reads   map[Object]map[string]bool
 	Writes  map[Object]bool
+	// Records holds the reads that are of the host's record relations. A user's
+	// own table of the same name is not among them.
+	Records map[Object]recordrelations.Relation
 	// ThroughView holds the objects a view read on the statement's behalf.
 	ThroughView        map[Object]bool
 	Control, Savepoint string
@@ -145,20 +149,20 @@ func (a Policy) Reserved(name string) bool {
 
 // CompileMetadata allows a standalone SELECT over one private projection.
 // The host replaces its contents with the authorized schema before stepping.
-func (a Policy) CompileMetadata(c *sql.Conn, text string, tokens []string) (*Plan, error) {
+func (a Policy) CompileMetadata(ctx context.Context, c *sql.Conn, text string, tokens []string) (*Plan, error) {
 	if len(tokens) == 0 || Fold(tokens[0]) != "select" {
 		return nil, errors.New("expected metadata SELECT")
 	}
 	a.metadata = true
-	return a.Compile(c, text, tokens)
+	return a.Compile(ctx, c, text, tokens)
 }
 
-func (a Policy) Compile(c *sql.Conn, text string, tokens []string) (*Plan, error) {
+func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []string) (*Plan, error) {
 	if len(tokens) == 0 || len(text) > sqlconn.MaxSQL {
 		return nil, errors.New("invalid statement length")
 	}
 	verb := strings.ToUpper(tokens[0])
-	p := &Plan{SQL: text, Tokens: tokens, Reads: map[Object]map[string]bool{}, Writes: map[Object]bool{}, ThroughView: map[Object]bool{}, actions: map[Action]bool{}}
+	p := &Plan{SQL: text, Tokens: tokens, Reads: map[Object]map[string]bool{}, Writes: map[Object]bool{}, ThroughView: map[Object]bool{}, Records: map[Object]recordrelations.Relation{}, actions: map[Action]bool{}}
 	switch verb {
 	case "CREATE", "ALTER", "DROP":
 		p.DDL = true
@@ -175,13 +179,21 @@ func (a Policy) Compile(c *sql.Conn, text string, tokens []string) (*Plan, error
 			}
 		}
 	}
-	if code, target, ok := a.recordTarget(tokens); ok {
+	if code, target, ok, err := a.recordTarget(ctx, c, tokens); err != nil {
+		return nil, err
+	} else if ok {
 		return nil, &Refusal{Code: code, Records: true, Target: target}
 	}
 	var denied error
+	var unqualified []Action
 	err := sqlconn.Access(c, func(raw sqlconn.Control) error {
 		if err := raw.RegisterAuthorizer(func(code sqlite.AuthorizerActionCode, x, y, db, origin string) sqlite.AuthorizerReturnCode {
 			action := Action{code, x, y, db, origin}
+			if code == sqlite.AuthRead && db == "" && !a.metadata {
+				unqualified = append(unqualified, action)
+				p.actions[action] = true
+				return sqlite.AuthorizerOK
+			}
 			if denyErr := a.reachRefusal(action); denyErr != nil {
 				denied = &Refusal{Code: code, NotAvailable: denyErr}
 				return sqlite.AuthorizerDeny
@@ -233,6 +245,14 @@ func (a Policy) Compile(c *sql.Conn, text string, tokens []string) (*Plan, error
 	if err != nil {
 		return nil, err
 	}
+	if err := a.readUnqualified(ctx, c, p, unqualified); err != nil {
+		return nil, err
+	}
+	for o := range p.Reads {
+		if a.Object(o.DB, o.Name).Kind == schema.Record {
+			p.Records[o], _ = recordrelations.Lookup(o.Name)
+		}
+	}
 	return p, nil
 }
 
@@ -267,25 +287,6 @@ func (a Policy) record(p *Plan, v Action) bool {
 		p.read(Object{db, y}, "")
 		return true
 	case sqlite.AuthRead:
-		// SQLite sometimes omits the schema for count(*) or EXISTS.
-		// Every graph-bearing schema is a possible origin for graph tables,
-		// and every schema except temp and the catalog (including sourceless records
-		// databases) is a possible origin for record relations.
-		if kind := a.Object("", x).Kind; db == "" && (kind == schema.Graph || kind == schema.Record) {
-			for alias := range a.Schemas {
-				if alias == "temp" || alias == schema.CatalogSchema {
-					continue
-				}
-				if a.Object(alias, x).Records != a.Sourceless[alias] {
-					continue
-				}
-				p.read(Object{alias, x}, y)
-				if v.Origin != "" {
-					p.ThroughView[Object{alias, x}] = true
-				}
-			}
-			return true
-		}
 		if db == "" && v.Origin != "" && a.Objects[schema.CatalogSchema+"."+x].Kind == schema.Catalog {
 			return false
 		}
@@ -380,9 +381,9 @@ func (p *Plan) read(o Object, y string) {
 // refuses a column change on a virtual table before authorizing it, and a drop
 // from an attached peer first touches that peer's schema table, so the
 // statement grammar decides whether the target is a record relation.
-func (a Policy) recordTarget(tokens []string) (sqlite.AuthorizerActionCode, string, bool) {
+func (a Policy) recordTarget(ctx context.Context, c *sql.Conn, tokens []string) (sqlite.AuthorizerActionCode, string, bool, error) {
 	if len(tokens) < 3 || Fold(tokens[1]) != "table" {
-		return 0, "", false
+		return 0, "", false, nil
 	}
 	var code sqlite.AuthorizerActionCode
 	rest := tokens[2:]
@@ -395,20 +396,26 @@ func (a Policy) recordTarget(tokens []string) (sqlite.AuthorizerActionCode, stri
 			rest = rest[2:]
 		}
 	default:
-		return 0, "", false
+		return 0, "", false, nil
 	}
 	var db string
 	if len(rest) > 2 && rest[1] == "." {
 		db, rest = Identifier(rest[0]), rest[2:]
 	}
 	if len(rest) == 0 {
-		return 0, "", false
+		return 0, "", false, nil
 	}
 	name := Identifier(rest[0])
-	if a.Object(db, name).Kind != schema.Record {
-		return 0, "", false
+	if db == "" && a.Object("", name).Kind == schema.Record {
+		var err error
+		if db, err = a.Holder(ctx, c, name); err != nil {
+			return 0, "", false, err
+		}
 	}
-	return code, name, true
+	if a.Object(db, name).Kind != schema.Record {
+		return 0, "", false, nil
+	}
+	return code, name, true, nil
 }
 
 // recordWrite reports a refused change to a record relation, or a persistent
@@ -462,31 +469,11 @@ func (a Policy) reachRefusal(v Action) *recordrelations.NotAvailableError {
 	if db == "temp" || db == schema.CatalogSchema || isSchema(target) || target == "sqlite_sequence" || strings.HasPrefix(target, "howl_") || strings.HasPrefix(target, "sqlite_") || strings.HasPrefix(target, "pragma_") {
 		return nil
 	}
-	if db != "" {
-		if !a.Schemas[db] {
-			return nil
-		}
-		if allowed, err := a.Reach.CanReadObject(target, !a.Sourceless[db]); !allowed {
-			return err
-		}
+	if !a.Schemas[db] {
 		return nil
 	}
-	// Unqualified AuthRead: check every bound schema except temp and the catalog that can hold target.
-	for alias := range a.Schemas {
-		if alias == "temp" || alias == schema.CatalogSchema {
-			continue
-		}
-		isRootDB := !a.Sourceless[alias]
-		obj := a.Object(alias, target)
-		if a.Object("", target).Kind == schema.Record && (obj.Kind != schema.Record || obj.Records == isRootDB) {
-			continue
-		}
-		if !isRootDB && obj.Kind != schema.Record {
-			continue
-		}
-		if allowed, err := a.Reach.CanReadObject(target, isRootDB); !allowed {
-			return err
-		}
+	if allowed, err := a.Reach.CanReadObject(target, !a.Sourceless[db]); !allowed {
+		return err
 	}
 	return nil
 }

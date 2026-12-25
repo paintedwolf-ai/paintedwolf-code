@@ -2,36 +2,44 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
 
-// SetChildSessionID records the child session for transcript drill-down.
+// SetChildSessionID records the child session for transcript drill-down and
+// binds its task start watermark in the same committing transaction.
 func (s *SQLStore) SetChildSessionID(ctx context.Context, jobID, childSessionID string) error {
 	jobID = strings.TrimSpace(jobID)
 	childSessionID = strings.TrimSpace(childSessionID)
 	if jobID == "" || childSessionID == "" {
 		return fmt.Errorf("job_id and child_session_id required")
 	}
-	return s.mutateInTx(ctx, jobID, func(q *db.Queries) error {
+	return s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
 		if err := q.SetWorkerJobChildSession(ctx, db.SetWorkerJobChildSessionParams{
 			ChildSessionID: db.NullString(childSessionID),
 			ID:             jobID,
 		}); err != nil {
 			return err
 		}
-		_, err := q.BindWorkerChildByJob(ctx, db.BindWorkerChildByJobParams{
+		if _, err := q.BindWorkerChildByJob(ctx, db.BindWorkerChildByJobParams{
 			ChildSessionID: db.NullString(childSessionID), UpdatedAt: timelayout.Format(time.Now().UTC()), JobID: jobID,
-		})
-		return err
+		}); err != nil {
+			return err
+		}
+		if err := questionledgers.RecordTaskStartedTx(ctx, tx, "worker", jobID); err != nil {
+			return err
+		}
+		return s.emitJobTx(ctx, tx, jobID)
 	})
 }
 

@@ -364,6 +364,9 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 	// A file the person has open is the document, for reads and writes alike.
 	b.sessions.Manager.ToolContext.SetEditorDocuments(editorDocumentsAdapter{service: editorDocuments})
 	b.wireRecordReaders()
+	if b.sessions.Manager.Coordinator.Workers != nil {
+		b.sessions.Manager.Coordinator.Workers.EventsDB = b.storage.Database
+	}
 	projectViews := viewstate.New(nil)
 	deps.Source.ProjectViews = projectViews
 	b.sessions.Manager.ViewContexts.SetSources(projectViews, visibleEditorsAdapter{service: editorDocuments})

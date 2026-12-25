@@ -10,10 +10,9 @@ import (
 
 // Store stores pending worker decisions.
 type Store interface {
-	Put(context.Context, api.WorkerDecisionRequest) error
+	Put(context.Context, api.WorkerDecisionRequest) (api.WorkerDecisionRequest, error)
 	Get(context.Context, string) (api.WorkerDecisionRequest, bool, error)
 	GetByJob(context.Context, string) (api.WorkerDecisionRequest, bool, error)
-	Clear(context.Context, string) error
 }
 
 func normalizeDecision(decision api.WorkerDecisionRequest) (api.WorkerDecisionRequest, error) {

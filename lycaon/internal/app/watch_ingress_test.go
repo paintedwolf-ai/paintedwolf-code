@@ -172,10 +172,13 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 		VALUES (?, ?, ?, ?, 'implementer', 'running', 'work', 'work', '2026-05-01T10:00:00Z')`,
 		job, probe.owner.ProjectID, probe.owner.SessionID, child)
 	testutil.FailErr(t, "seed running worker", err)
+	testdbseed.InsertWorkerRound(t, built.DB, job)
 	receipt := probe.register(t, awaitstore.Condition{Kind: "worker_decision_needed"}, watch.Authority{})
-	testutil.FailErr(t, "publish worker decision", built.Sessions.Decisions.Put(ctx, api.WorkerDecisionRequest{
+	if _, putErr := built.Sessions.Decisions.Put(ctx, api.WorkerDecisionRequest{
 		ChildSessionID: child, WorkerID: job, Question: "Choose an option", Options: []string{"continue", "stop"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "publish worker decision", putErr)
+	}
 	probe.expectMatch(t, receipt, "worker_decision_needed")
 
 	// While a worker decision remains unresolved, all_workers_idle intentionally
@@ -199,8 +202,19 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 	_, err = probe.store.Cancel(ctx, probe.owner, interrupted.Handle)
 	testutil.FailErr(t, "cancel decision-interrupted all_workers_idle watch", err)
 
-	// Close the decision through the real decision lifecycle and verify closed-status inspection.
-	testutil.FailErr(t, "close worker decision", built.Sessions.Decisions.Clear(ctx, child))
+	// The coordinator's answer closes the decision for the watch too.
+	asked, open, err := built.Sessions.Decisions.GetByJob(ctx, job)
+	testutil.FailErr(t, "read open decision", err)
+	if !open {
+		t.Fatal("the asked decision is not open")
+	}
+	_, err = built.DB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'held' WHERE id = ?`, job)
+	testutil.FailErr(t, "park the asking worker", err)
+	testutil.FailErr(t, "answer worker decision", built.Boards.AnswerDecision.Resolver.Resolve(ctx, asked, api.Message{
+		ID: "watch-ingress-answer", Role: api.MessageRoleUser, Content: "continue", CreatedAt: time.Now().UTC(),
+	}))
+	_, err = built.DB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'running' WHERE id = ?`, job)
+	testutil.FailErr(t, "resume the worker", err)
 	view, err := probe.store.Inspect(ctx, probe.owner, receipt.Handle)
 	testutil.FailErr(t, "inspect closed decision", err)
 	if len(view.DecisionStatus) != 1 || view.PendingMatches != 1 {
@@ -213,7 +227,12 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 	}
 
 	notice := probe.register(t, awaitstore.Condition{Kind: "next_worker_done", Handles: []string{job}}, watch.Authority{})
-	built.Sessions.Manager.Coordinator.Workers.RoundNotice(ctx, probe.owner.SessionID, kick.WorkerRoundNoticeFacts{JobID: job})
+	testutil.FailErr(t, "raise round notice", built.Sessions.Manager.Coordinator.Workers.RoundNotice(ctx, probe.owner.SessionID, kick.WorkerRoundNoticeFacts{JobID: job}))
+	var recorded int
+	testutil.FailErr(t, "read recorded notices", built.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log WHERE kind = 'notice' AND task_id = ?`, job).Scan(&recorded))
+	if recorded != 1 {
+		t.Errorf("host recorded %d notices, want 1", recorded)
+	}
 	probe.expectMatch(t, notice, "next_worker_done")
 
 	idle := probe.register(t, awaitstore.Condition{Kind: "all_workers_idle"}, watch.Authority{})
@@ -222,6 +241,8 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 		SET status = 'complete', merge_status = 'pending', workspace_relpath = ?, scope_json = '{"mode":"write"}'
 		WHERE id = ?`, enginepaths.WorkerBranchesDirName+"/"+job, job)
 	testutil.FailErr(t, "publish worker outcome state", err)
+	_, err = built.DB.ExecContext(ctx, "UPDATE worker_rounds SET settled_at = '2026-05-01T10:05:00Z' WHERE job_id = ?", job)
+	testutil.FailErr(t, "settle worker round", err)
 	testutil.FailErr(t, "acknowledge worker outcome", built.Workers.Queue.MarkOutcomeDelivered(ctx, job))
 	built.Sessions.Manager.Coordinator.Workers.Terminal(ctx, probe.owner.SessionID, job)
 	probe.expectMatch(t, idle, "all_workers_idle")

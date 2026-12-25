@@ -128,17 +128,17 @@ func TestBR07InvariantI7LiveKickStagingAndRender(t *testing.T) {
 							Digests:   workeroutcomes.NewDigests(),
 							Decisions: decisions,
 						})
-						results.SetResultNotices(func(_ context.Context, askedJob string) (map[string]any, int, error) {
+						results.SetResultNotices(func(_ context.Context, askedJob string) (*anchor.FinishedWorker, int, error) {
 							if askedJob != jobID {
 								return nil, 0, nil
 							}
-							return map[string]any{
-								"worker":        "builder",
-								"leg_status":    "complete",
-								"result_handle": "result-1",
-								"disposition":   liveDisp,
-								"acknowledged":  liveAck,
-								"changed":       liveChanged,
+							return &anchor.FinishedWorker{
+								Worker:       "builder",
+								LegStatus:    "complete",
+								ResultHandle: "result-1",
+								Disposition:  liveDisp,
+								Acknowledged: liveAck,
+								Changed:      liveChanged,
 							}, 1, nil
 						})
 
@@ -250,18 +250,18 @@ func TestBR07KickStagingTransientDecisionReadFailureThenRecovery(t *testing.T) {
 		Decisions: decisions,
 	})
 	noticeReads := 0
-	results.SetResultNotices(func(_ context.Context, askedJob string) (map[string]any, int, error) {
+	results.SetResultNotices(func(_ context.Context, askedJob string) (*anchor.FinishedWorker, int, error) {
 		if askedJob != jobID {
 			return nil, 0, nil
 		}
 		noticeReads++
-		return map[string]any{
-			"worker":        "builder",
-			"leg_status":    "complete",
-			"result_handle": "result-1",
-			"disposition":   "landed",
-			"acknowledged":  true,
-			"changed":       []string{"src/app.go"},
+		return &anchor.FinishedWorker{
+			Worker:       "builder",
+			LegStatus:    "complete",
+			ResultHandle: "result-1",
+			Disposition:  "landed",
+			Acknowledged: true,
+			Changed:      []string{"src/app.go"},
 		}, 1, nil
 	})
 

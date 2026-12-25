@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -31,7 +32,7 @@ func (s *RunStore) BindContexts(ctx context.Context, id, assessmentID, workflowR
 			}
 			return err
 		}
-		changed, err := bindScanContextsTx(ctx, qtx, id, assessmentID, workflowRunID, sessionID, time.Now().UTC())
+		changed, err := bindScanContextsTx(ctx, qtx, tx, id, assessmentID, workflowRunID, sessionID, time.Now().UTC())
 		if err != nil {
 			return err
 		}
@@ -90,7 +91,7 @@ func (s *RunStore) BindWorkflowRun(ctx context.Context, scanID, workflowRunID st
 		return fmt.Errorf("scan store not configured")
 	}
 	return s.tx.inTx(ctx, func(qtx *db.Queries, tx *sql.Tx) error {
-		changed, err := bindScanContextsTx(ctx, qtx, strings.TrimSpace(scanID), "", workflowRunID, "", time.Now().UTC())
+		changed, err := bindScanContextsTx(ctx, qtx, tx, strings.TrimSpace(scanID), "", workflowRunID, "", time.Now().UTC())
 		if err != nil || !changed {
 			return err
 		}
@@ -109,7 +110,7 @@ func (s *RunStore) MarkWorkflowTerminalNotified(ctx context.Context, scanID, wor
 	})
 }
 
-func bindScanContextsTx(ctx context.Context, qtx *db.Queries, scanID, assessmentID, workflowRunID, sessionID string, at time.Time) (bool, error) {
+func bindScanContextsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scanID, assessmentID, workflowRunID, sessionID string, at time.Time) (bool, error) {
 	createdAt := timelayout.Format(at)
 	changed := false
 	if assessmentID = strings.TrimSpace(assessmentID); assessmentID != "" {
@@ -137,7 +138,36 @@ func bindScanContextsTx(ctx context.Context, qtx *db.Queries, scanID, assessment
 		if err != nil {
 			return false, err
 		}
+		if rows > 0 {
+			if err := joinScanTaskTx(ctx, tx, scanID, sessionID); err != nil {
+				return false, err
+			}
+		}
 		changed = changed || rows > 0
 	}
 	return changed, nil
+}
+
+func attachTransferredScanAudienceTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scanID string) error {
+	sessions, err := qtx.ListScanSessionIDs(ctx, scanID)
+	if err != nil {
+		return err
+	}
+	for _, sid := range sessions {
+		if err := joinScanTaskTx(ctx, tx, scanID, sid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// joinScanTaskTx records where the scan starts for a session bound to it late,
+// then attaches the completion another session's binding already recorded, so
+// the completion falls inside the task's bounds.
+func joinScanTaskTx(ctx context.Context, tx *sql.Tx, scanID, sessionID string) error {
+	if err := questionledgers.RecordTaskStartedTx(ctx, tx, "scan", scanID); err != nil {
+		return err
+	}
+	_, err := questionledgers.AttachScanAudienceTx(ctx, tx, scanID, sessionID)
+	return err
 }

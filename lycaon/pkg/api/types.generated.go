@@ -13317,6 +13317,8 @@ type WorkerCoverageGap struct {
 
 // WorkerDecisionRequest
 type WorkerDecisionRequest struct {
+	// Host-assigned durable identifier for this worker decision request
+	DecisionID     string             `json:"decision_id,omitempty"`
 	WorkerID       string             `json:"worker_id"`
 	ChildSessionID string             `json:"child_session_id"`
 	Question       string             `json:"question"`

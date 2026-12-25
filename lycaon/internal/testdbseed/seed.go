@@ -220,3 +220,28 @@ func InsertWorkerJob(t testing.TB, sqlDB store, jobID, childSessionID string) {
 	`, jobID, DefaultProjectID, childSessionID, now)
 	testutil.FailErr(t, "insert worker job", err)
 }
+
+// InsertWorkerRound starts the round of a dispatched worker job: the next round
+// of the worker its child session belongs to, or a new worker's first.
+func InsertWorkerRound(t testing.TB, sqlDB store, jobID string) {
+	t.Helper()
+	now, newWorker := formatTime(time.Now().UTC()), "worker-"+jobID
+	_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO workers
+		(id, project_id, session_id, child_session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at)
+		SELECT ?1, project_id, parent_session_id, child_session_id, substr(?1, 1, 64), 'implementer', 'write', ?1, ?2, ?2
+		FROM worker_jobs j WHERE id = ?3
+			AND NOT EXISTS (SELECT 1 FROM workers w WHERE w.child_session_id = j.child_session_id)`,
+		newWorker, now, jobID)
+	testutil.FailErr(t, "insert worker", err)
+	var workerID string
+	testutil.FailErr(t, "find the job's worker", sqlDB.QueryRowContext(t.Context(), `SELECT w.id
+		FROM worker_jobs j JOIN workers w ON w.id = ? OR w.child_session_id = j.child_session_id
+		WHERE j.id = ?`, newWorker, jobID).Scan(&workerID))
+	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO worker_rounds
+		(worker_id, ordinal, job_id, execution_target, operation_id, created_at, brief)
+		SELECT id, next_round_ordinal, ?, 'local', ?, ?, 'work' FROM workers WHERE id = ?`,
+		jobID, "round-"+jobID, now, workerID)
+	testutil.FailErr(t, "insert worker round", err)
+	_, err = sqlDB.ExecContext(t.Context(), `UPDATE workers SET next_round_ordinal = next_round_ordinal + 1 WHERE id = ?`, workerID)
+	testutil.FailErr(t, "advance the worker's rounds", err)
+}

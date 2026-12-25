@@ -516,3 +516,9 @@ WHERE id = sqlc.arg(id) AND claim_token = sqlc.arg(claim_token);
 
 -- name: GetScanBaseSnapshot :one
 SELECT base_snapshot_id FROM scan_run_facts WHERE scan_id = sqlc.arg(scan_id);
+
+-- name: CountScanSessions :one
+SELECT COUNT(*) FROM session_scan_bindings WHERE scan_id = ?;
+
+-- name: ListScanSessionIDs :many
+SELECT session_id FROM session_scan_bindings WHERE scan_id = ? ORDER BY session_id;

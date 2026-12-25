@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/persistence"
 	"github.com/lycaon/lycaon/internal/app/scanning"
 	"github.com/lycaon/lycaon/internal/app/sessions"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scan"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -99,7 +100,9 @@ func TestWatchCoordinatorRecoveryProjectsDurableFactsBySession(t *testing.T) {
 			(id,project_id,parent_session_id,child_session_id,agent_type,status,prompt,brief,created_at)
 			VALUES (?,?,?,?,'implementer','running','task','task',?)`, job, projectID, sess.ID, child, now.Format(time.RFC3339))
 		testutil.FailErr(t, "seed worker", err)
-		testutil.FailErr(t, "open worker decision", decisions.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child, WorkerID: job, Question: "Proceed?", Options: []string{"continue", "stop"}}))
+		testdbseed.InsertWorkerRound(t, database, job)
+		_, err = decisions.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child, WorkerID: job, Question: "Proceed?", Options: []string{"continue", "stop"}})
+		testutil.FailErr(t, "open worker decision", err)
 		for _, status := range []api.CodeScanStatus{api.CodeScanStatusPending, api.CodeScanStatusComplete} {
 			id := key + "-" + string(status)
 			row := api.CodeScan{ID: id, SessionID: sess.ID, CanonicalPath: root, Categories: []api.ScanCategory{api.ScanCategorySecurity}, Status: status, CreatedAt: now, HeadSHA: id, Trigger: api.ScanTriggerManual}
@@ -124,7 +127,7 @@ func TestWatchCoordinatorRecoveryProjectsDurableFactsBySession(t *testing.T) {
 		if len(snapshot.CompletedScans) != 1 || snapshot.CompletedScans[0].ScanID != key+"-"+string(api.CodeScanStatusComplete) || snapshot.CompletedScans[0].Categories != string(api.ScanCategorySecurity) {
 			t.Fatalf("wrong scan projection for %s: %+v", key, snapshot.CompletedScans)
 		}
-		testutil.FailErr(t, "clear worker decision", decisions.Clear(ctx, "child-"+key))
+		testutil.FailErr(t, "end worker decision", db.New(database).DeleteWorkerDecisionByJob(ctx, "job-"+key))
 		after, err := lookupCoordinatorWatchState(b, ctx, sid)
 		testutil.FailErr(t, "refresh projection", err)
 		if len(after.OpenDecisions) != 0 || len(after.CompletedScans) != 1 {

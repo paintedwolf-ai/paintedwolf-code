@@ -22,16 +22,19 @@ import (
 func TestSQLDecisionResolverRollsBackEveryWrite(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, database, "child-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "child-1", "parent-1")
 	_, err := database.ExecContext(t.Context(), `
 		INSERT INTO worker_jobs(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
 		VALUES (?, ?, ?, ?, 'implementer', 'held', 'fixture', 'fixture', ?)`,
 		"job-1", testdbseed.DefaultProjectID, "parent-1", "child-1", time.Now().UTC().Format(time.RFC3339Nano))
 	testutil.FailErr(t, "insert worker job", err)
+	testdbseed.InsertWorkerRound(t, database, "job-1")
 	decisions := sessiondecisions.NewSQL(database)
-	testutil.FailErr(t, "put decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: "job-1", Question: "Choose one", Options: []string{"A", "B"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "put decision", putErr)
+	}
 	_, err = database.ExecContext(t.Context(), `
 		CREATE TRIGGER reject_decision_message BEFORE INSERT ON messages
 		BEGIN SELECT RAISE(ABORT, 'reject decision message'); END`)
@@ -67,7 +70,7 @@ func TestSQLDecisionResolverRollsBackEveryWrite(t *testing.T) {
 func TestSQLDecisionResolverRequeuesSameWorkerWithBranchContinuity(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, database, "child-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "child-1", "parent-1")
 
 	queue := NewSQLServices(database, 1).Queue
 	store := queue.store
@@ -90,12 +93,15 @@ func TestSQLDecisionResolverRequeuesSameWorkerWithBranchContinuity(t *testing.T)
 		result_json = '{"summary":"needs a choice"}', completed_at = ? WHERE id = 'job-1'`,
 		time.Now().UTC().Format(time.RFC3339Nano))
 	testutil.FailErr(t, "seed durable worker progress", err)
+	testdbseed.InsertWorkerRound(t, database, "job-1")
 
 	decisions := sessiondecisions.NewSQL(database)
 	decision := api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: "job-1", Question: "Choose one", Options: []string{"A", "B"},
 	}
-	testutil.FailErr(t, "put decision", decisions.Put(t.Context(), decision))
+	if _, putErr := decisions.Put(t.Context(), decision); putErr != nil {
+		testutil.FailErr(t, "put decision", putErr)
+	}
 	decision, ok, err := decisions.Get(t.Context(), "child-1")
 	testutil.FailErr(t, "reload normalized decision", err)
 	if !ok {

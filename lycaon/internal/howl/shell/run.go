@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 
@@ -173,7 +174,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			return s.withTemp(ctx, func() error { return s.metadata(ctx, d.metaDB, d.metaSQL) })
 		case stmtEmpty, stmtSQL:
 		}
-		p, err := s.compile(text, toks)
+		p, err := s.compile(ctx, text, toks)
 		if err != nil {
 			return prepareError(toks, err)
 		}
@@ -183,7 +184,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return s.advancePrefix("sql", text, s.result.Evidence[start:])
 	}
 	if s.statements == 1 && len(s.opts.Statements) == 1 && strings.TrimSpace(text) == strings.TrimSpace(s.opts.Statements[0]) && Kind(err) == UnknownObject {
-		return s.lookupFailure(toks, err)
+		return s.lookupFailure(ctx, toks, err)
 	}
 	return err
 }
@@ -191,11 +192,11 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 // compile prepares one statement. On first connect SQLite also authorizes
 // primary key reads from the module's trusted schema declaration, so it
 // prepares again once declarations settle, to tell those from the statement's own.
-func (s *session) compile(text string, toks []string) (*admit.Plan, error) {
+func (s *session) compile(ctx context.Context, text string, toks []string) (*admit.Plan, error) {
 	before := s.module.Declarations()
-	p, err := s.store.policy.Compile(s.store.c, text, toks)
+	p, err := s.store.policy.Compile(ctx, s.store.c, text, toks)
 	if err == nil && before != s.module.Declarations() {
-		p, err = s.store.policy.Compile(s.store.c, text, toks)
+		p, err = s.store.policy.Compile(ctx, s.store.c, text, toks)
 	}
 	return p, err
 }
@@ -321,42 +322,30 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 
 func recordReadColumns(p *admit.Plan) map[string]map[string]bool {
 	out := map[string]map[string]bool{}
-	for o, cols := range p.Reads {
-		if _, ok := recordrelations.Lookup(o.Name); !ok {
-			continue
+	for o := range p.Records {
+		if out[o.Name] == nil {
+			out[o.Name] = map[string]bool{}
 		}
-		dst := out[o.Name]
-		if dst == nil {
-			dst = map[string]bool{}
-			out[o.Name] = dst
-		}
-		for c := range cols {
-			dst[c] = true
-		}
+		maps.Copy(out[o.Name], p.Reads[o])
 	}
 	return out
 }
 
+// nonPersistableRelations names the host relations whose rows may not be saved
+// that p reads itself or through the lineage of saved work.
 func nonPersistableRelations(p *admit.Plan, deps proof) []string {
 	seen := map[string]bool{}
-	var out []string
-	add := func(name string) {
-		if seen[name] {
-			return
+	for _, rel := range p.Records {
+		if !rel.Persistable {
+			seen[string(rel.Name)] = true
 		}
-		if rel, ok := recordrelations.Lookup(name); ok && !rel.Persistable {
-			seen[name] = true
-			out = append(out, string(rel.Name))
-		}
-	}
-	for o := range p.Reads {
-		add(o.Name)
 	}
 	for _, src := range deps {
-		add(src.Relation)
+		if rel, ok := recordrelations.Lookup(src.Relation); ok && !rel.Persistable {
+			seen[string(rel.Name)] = true
+		}
 	}
-	slices.Sort(out)
-	return out
+	return slices.Sorted(maps.Keys(seen))
 }
 
 func persistentTarget(p *admit.Plan) string {

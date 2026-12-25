@@ -15,6 +15,11 @@ components:
       additionalProperties: false
       required: [worker_id, child_session_id, question, options, blocker_class]
       properties:
+        decision_id:
+          x-go-name: "DecisionID"
+          type: string
+          format: uuid
+          description: Host-assigned durable identifier for this worker decision request
         worker_id:
           type: string
           format: uuid

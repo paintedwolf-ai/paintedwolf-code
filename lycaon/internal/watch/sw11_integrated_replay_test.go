@@ -48,14 +48,20 @@ func seedSW11WorkspaceAndWorker(t *testing.T, store *Store, trunkDir, overlayDir
 		VALUES ('job-sw11', ?, 'session-1', 'worker-child-sw11', 'implementer', 'work', 'work', 'running', '2026-11-23T12:00:00Z')`,
 		testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "seed worker job", err)
+	_, err = store.db.ExecContext(t.Context(), `INSERT INTO workers
+		(id, project_id, session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at)
+		VALUES ('w-sw11', ?, 'session-1', 'scout', 'implementer', 'write', 'op-w-sw11', '2026-11-23T12:00:00Z', '2026-11-23T12:00:00Z')`,
+		testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "seed worker", err)
+	_, err = store.db.ExecContext(t.Context(), `INSERT INTO worker_rounds
+		(worker_id, ordinal, job_id, execution_target, operation_id, created_at, brief)
+		VALUES ('w-sw11', 1, 'job-sw11', 'local', 'op-r-sw11', '2026-11-23T12:00:00Z', 'work')`)
+	testutil.FailErr(t, "seed worker round", err)
 
 	decStore := sessiondecisions.NewSQL(store.db)
-	decStore.SetWatchHooks(
+	decStore.SetOnPut(
 		func(ctx context.Context, dec api.WorkerDecisionRequest) {
 			_, _ = store.RecordWorkerDecisionOpened(ctx, "session-1", "scout", dec.WorkerID, dec)
-		},
-		func(ctx context.Context, _ string) {
-			_ = store.RecordWorkerDecisionClosed(ctx, "session-1", "scout", "job-sw11", "closed")
 		},
 	)
 	trunkAuth := Authority{
@@ -103,12 +109,14 @@ func TestSW11IntegratedBuildFileWorkerAndRestartWalkthrough(t *testing.T) {
 	// External bundler write on trunk + independent worker decision.
 	testutil.FailErr(t, "write trunk v1", os.WriteFile(filepath.Join(trunkDir, "generated.js"), []byte("bundle-v1\n"), 0o644))
 	testutil.FailErr(t, "notify trunk v1", store.NotifyWorkspaceChange(t.Context(), testdbseed.DefaultProjectID, trunkDir))
-	testutil.FailErr(t, "open worker decision", decStore.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := decStore.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "worker-child-sw11",
 		WorkerID:       "job-sw11",
 		Question:       "Approve schema v2?",
 		Options:        []string{"yes", "no"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "open worker decision", putErr)
+	}
 
 	// Selecting the returned file condition delivers immediately while worker decision receipt remains independent.
 	selFile, err := store.SelectOrPark(t.Context(), SelectRequest{

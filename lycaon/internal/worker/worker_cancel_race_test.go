@@ -63,12 +63,12 @@ func (e *roundsBarrierExecutor) AbortWorkerRuntime(ctx context.Context, task api
 	return nil
 }
 
-func roundsOpenQueue(t *testing.T, maxRunning int, extraSessions ...string) (*db.Store, *SQLQueue) {
+func roundsOpenQueue(t *testing.T, maxRunning int, children ...string) (*db.Store, *SQLQueue) {
 	t.Helper()
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "rounds-parent", testdbseed.DefaultProjectID)
-	for _, sess := range extraSessions {
-		testdbseed.InsertSession(t, database, sess, testdbseed.DefaultProjectID)
+	for _, child := range children {
+		testdbseed.InsertChildSession(t, database, child, "rounds-parent")
 	}
 	return database, NewSQLServices(database, maxRunning).Queue
 }
@@ -331,14 +331,17 @@ func TestCancelDuringDecisionHold(t *testing.T) {
 	jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 	claimed := roundsClaimNext(t, q)
 	testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), jobID, "rounds-child-decision"))
+	testdbseed.InsertWorkerRound(t, database, jobID)
 
 	decisions := sessiondecisions.NewSQL(database)
-	testutil.FailErr(t, "put decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "rounds-child-decision",
 		WorkerID:       jobID,
 		Question:       "Choose architecture option",
 		Options:        []string{"A", "B"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "put decision", putErr)
+	}
 
 	won, err := q.Complete(t.Context(), claimed, api.WorkerResult{
 		Status:  string(api.WorkerSummaryStatusNeedsDecision),

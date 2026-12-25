@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -38,7 +39,16 @@ func (s *Runs) ActiveBySession(ctx context.Context, sessionID string) (*api.Work
 }
 
 func (s *Runs) ActiveStateBySession(ctx context.Context, sessionID string) (*api.WorkflowRun, map[string]any, error) {
-	row, err := s.transactions.queries.ActiveWorkflowRunBySession(ctx, sessionID)
+	return activeState(ctx, s.transactions.queries, sessionID)
+}
+
+// ActiveStateInTx reads a session's active run and its vars as tx sees them.
+func ActiveStateInTx(ctx context.Context, tx *sql.Tx, sessionID string) (*api.WorkflowRun, map[string]any, error) {
+	return activeState(ctx, db.New(tx), sessionID)
+}
+
+func activeState(ctx context.Context, queries *db.Queries, sessionID string) (*api.WorkflowRun, map[string]any, error) {
+	row, err := queries.ActiveWorkflowRunBySession(ctx, sessionID)
 	if db.IsNoRows(err) {
 		return nil, map[string]any{}, nil
 	}

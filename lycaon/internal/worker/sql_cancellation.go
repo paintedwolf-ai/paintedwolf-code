@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -118,10 +119,17 @@ func (s *SQLStore) cancelJob(ctx context.Context, id string, result *api.WorkerR
 			return false, settlementOutcome{}, fmt.Errorf("running worker %s missing active attempt", id)
 		}
 	}
-	if err := insertCanceledWorkerResult(ctx, tx, id, claimToken, resultJSON, completedAt); err != nil {
+	resultID := uuid.NewString()
+	if err := insertCanceledWorkerResult(ctx, tx, resultID, id, claimToken, resultJSON, completedAt); err != nil {
 		return false, settlementOutcome{}, err
 	}
 	alreadyOrphaned := api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(job.MergeStatus))) == api.WorkerMergeStatusOrphaned
+	if err := endJobTx(ctx, tx, q, questionledgers.WorkerFinish{
+		JobID: id, ResultID: resultID, JobStatus: api.WorkerStatusCanceled, ResultStatus: result.Status,
+		MergeStatus: settledMergeStatus(keptCheckpoint, alreadyOrphaned),
+	}); err != nil {
+		return false, settlementOutcome{}, err
+	}
 	var mergeStatus api.WorkerMergeStatus
 	if keptCheckpoint != "" {
 		mergeStatus = api.WorkerMergeStatusPending
@@ -139,16 +147,6 @@ func (s *SQLStore) cancelJob(ctx context.Context, id string, result *api.WorkerR
 		if err := disposeWorkerRound(ctx, q, id, api.WorkerMergeStatusOrphaned, ""); err != nil {
 			return false, settlementOutcome{}, err
 		}
-	}
-	// A stopped worker's unanswered question goes with its round.
-	if err := q.DeleteWorkerDecisionByJob(ctx, id); err != nil {
-		return false, settlementOutcome{}, err
-	}
-	if _, err := q.CancelWorkerWaitLeases(ctx, db.CancelWorkerWaitLeasesParams{
-		UpdatedAt: completedAt, ResolvedAt: sql.NullString{String: completedAt, Valid: true},
-		WorkerJobID: sql.NullString{String: id, Valid: true},
-	}); err != nil {
-		return false, settlementOutcome{}, err
 	}
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, id); err != nil {
 		return false, settlementOutcome{}, err
@@ -198,9 +196,9 @@ func withholdUnadmittedOutcome(ctx context.Context, q *db.Queries, job db.Worker
 	return q.MarkWorkerOutcomeDelivered(ctx, db.MarkWorkerOutcomeDeliveredParams{WorkerJobID: job.ID, DeliveredAt: completedAt})
 }
 
-func insertCanceledWorkerResult(ctx context.Context, tx *sql.Tx, jobID, claimToken string, resultJSON sql.NullString, createdAt string) error {
+func insertCanceledWorkerResult(ctx context.Context, tx *sql.Tx, resultID, jobID, claimToken string, resultJSON sql.NullString, createdAt string) error {
 	return db.New(tx).InsertCanceledWorkerResult(ctx, db.InsertCanceledWorkerResultParams{
-		ID: uuid.NewString(), WorkerJobID: jobID, ClaimToken: claimToken,
+		ID: resultID, WorkerJobID: jobID, ClaimToken: claimToken,
 		ResultJson: resultJSON, CreatedAt: createdAt,
 	})
 }
@@ -217,4 +215,17 @@ func (s *SQLStore) HoldJob(ctx context.Context, id string) (bool, error) {
 	return s.casInTx(ctx, id, func(q *db.Queries) (int64, error) {
 		return q.HoldWorkerJob(ctx, id)
 	})
+}
+
+// settledMergeStatus returns what remains to decide about the changes of a round
+// that failed or was stopped: a kept checkpoint waits for the coordinator unless
+// the round's changes were already set aside.
+func settledMergeStatus(keptCheckpoint string, orphaned bool) api.WorkerMergeStatus {
+	switch {
+	case orphaned:
+		return api.WorkerMergeStatusOrphaned
+	case strings.TrimSpace(keptCheckpoint) != "":
+		return api.WorkerMergeStatusPending
+	}
+	return ""
 }

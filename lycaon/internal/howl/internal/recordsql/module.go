@@ -216,8 +216,9 @@ func (m *Module) Begin(ctx context.Context) {
 }
 
 // BeginStatement starts statement ordinal n: each reader runs at most once per
-// distinct argument set within it.
+// distinct argument set within it, and the readers share one statement scope.
 func (m *Module) BeginStatement(ctx context.Context, statement int) {
+	m.End()
 	m.statement = recordrelations.WithStatementScope(ctx)
 	m.statementNum = statement
 	m.reads = map[string][]recordrelations.ReadRow{}
@@ -301,8 +302,13 @@ func (m *Module) Untrusted() bool { return m.untrusted }
 // SQLite carries only a message across the cursor boundary.
 func (m *Module) Failure() error { return m.failure }
 
-// End releases the statement's rows.
-func (m *Module) End() { m.statement, m.reads, m.readCols = nil, nil, nil }
+// End releases the statement's rows and what its readers shared.
+func (m *Module) End() {
+	if m.statement != nil {
+		recordrelations.StatementScopeFrom(m.statement).End()
+	}
+	m.statement, m.reads, m.readCols = nil, nil, nil
+}
 
 func (m *Module) Create(c vtab.Context, args []string) (vtab.Table, error) { return m.Connect(c, args) }
 func (m *Module) Connect(c vtab.Context, args []string) (vtab.Table, error) {
@@ -446,8 +452,10 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 		if denyErr := reach.CheckWidening(t.rel.catalog.Name, scopeVal); denyErr != nil {
 			return denyErr
 		}
-		if askErr := reach.RequireApproval(t.rel.catalog.Kind, t.rel.catalog.Name, recordrelations.ApprovalRequired); askErr != nil {
-			return askErr
+		for _, kind := range reach.KindsToApprove(t.rel.catalog) {
+			if askErr := reach.RequireApproval(kind, t.rel.catalog.Name, recordrelations.ApprovalRequired); askErr != nil {
+				return askErr
+			}
 		}
 	}
 	if idxNum == 1 {

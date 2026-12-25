@@ -84,9 +84,10 @@ func roundEndings() map[string]roundEnding {
 		}, "job-1 canceled"},
 		"stopped while it waited for an answer": {func(t *testing.T, c *observedChain, decisions sessiondecisions.Store) func() {
 			claimed := c.claim(t)
-			testutil.FailErr(t, "ask", decisions.Put(t.Context(), api.WorkerDecisionRequest{
+			_, err := decisions.Put(t.Context(), api.WorkerDecisionRequest{
 				ChildSessionID: "child", WorkerID: claimed.ID, Question: "Which file?", Options: []string{"A", "B"},
-			}))
+			})
+			testutil.FailErr(t, "ask", err)
 			c.complete(t, claimed, api.CompletionLegStatusPartial)
 			return func() { stop(t, c) }
 		}, "job-1 canceled"},

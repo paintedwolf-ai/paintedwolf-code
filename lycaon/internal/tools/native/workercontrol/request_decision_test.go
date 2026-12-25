@@ -16,14 +16,18 @@ import (
 )
 
 type fakeDecisionRecorder struct {
-	request api.WorkerDecisionRequest
-	calls   int
+	request    api.WorkerDecisionRequest
+	decisionID string
+	calls      int
 }
 
-func (f *fakeDecisionRecorder) Put(_ context.Context, request api.WorkerDecisionRequest) error {
+func (f *fakeDecisionRecorder) Put(_ context.Context, request api.WorkerDecisionRequest) (api.WorkerDecisionRequest, error) {
 	f.request = request
+	if f.decisionID != "" && request.DecisionID == "" {
+		request.DecisionID = f.decisionID
+	}
 	f.calls++
-	return nil
+	return request, nil
 }
 
 // Nothing sits above an addressed session to answer, so the refusal points at
@@ -159,12 +163,15 @@ func TestDecisionAttachmentsCannotDisappearDuringParsing(t *testing.T) {
 // No options asks an open question; the request records with none.
 func TestRequestDecisionRecordsOpenQuestion(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	rec := &fakeDecisionRecorder{}
+	rec := &fakeDecisionRecorder{decisionID: "dec-accepted-1"}
 	testutil.FailErr(t, "register", native.RegisterRequestDecisionTool(reg, workertools.RequestDecisionDeps{Recorder: rec}))
-	_, err := reg.Run(context.Background(), workertools.RequestDecisionTool, map[string]any{"question": "Which encoding does the caller expect?"},
+	out, err := reg.Run(context.Background(), workertools.RequestDecisionTool, map[string]any{"question": "Which encoding does the caller expect?"},
 		tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "child-1", ParentSessionID: "parent-1", WorkerJobID: "job-1"}})
 	testutil.FailErr(t, "open question", err)
 	if rec.calls != 1 || len(rec.request.Options) != 0 || rec.request.Question != "Which encoding does the caller expect?" {
 		t.Fatalf("recorded %+v (%d calls)", rec.request, rec.calls)
+	}
+	if !strings.Contains(out, `"decision_id":"dec-accepted-1"`) {
+		t.Fatalf("response %s missing accepted decision_id returned directly by Put", out)
 	}
 }

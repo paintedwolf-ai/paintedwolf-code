@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ type quietHarness struct {
 	notices  []kick.WorkerRoundNoticeFacts
 	parents  []string
 	rounds   *QuietRounds
+	failing  bool
 }
 
 func newQuietHarness(start time.Time, after time.Duration) *quietHarness {
@@ -28,9 +30,13 @@ func newQuietHarness(start time.Time, after time.Duration) *quietHarness {
 			return h.progress[child], nil
 		},
 		AwaitingApproval: func(_ context.Context, child string) bool { return h.approval[child] },
-		Notify: func(_ context.Context, parent string, facts kick.WorkerRoundNoticeFacts) {
+		Notify: func(_ context.Context, parent string, facts kick.WorkerRoundNoticeFacts) error {
+			if h.failing {
+				return errors.New("not recorded")
+			}
 			h.parents = append(h.parents, parent)
 			h.notices = append(h.notices, facts)
+			return nil
 		},
 		After: after,
 		Now:   func() time.Time { return h.now },
@@ -98,6 +104,25 @@ func TestQuietRoundsCountFromLatestProgress(t *testing.T) {
 	h.advance(t, 2*time.Minute)
 	if len(h.notices) != 1 || h.notices[0].QuietFor != after {
 		t.Fatalf("notices = %+v, want one at %s after the progress", h.notices, after)
+	}
+}
+
+// A notice that could not be recorded is raised at the next check that can.
+func TestQuietRoundsRaiseAFailedNoticeAgain(t *testing.T) {
+	start := time.Date(2026, 11, 12, 9, 0, 0, 0, time.UTC)
+	after := 10 * time.Minute
+	h := newQuietHarness(start, after)
+	h.jobs = []api.WorkerTask{runningJob("job-1", "child-1", start)}
+	h.rounds.Check(t.Context())
+
+	h.failing = true
+	h.advance(t, after)
+	h.advance(t, time.Minute)
+	h.failing = false
+	h.advance(t, time.Minute)
+	h.advance(t, time.Minute)
+	if len(h.notices) != 1 || h.notices[0].QuietFor != after+2*time.Minute {
+		t.Fatalf("notices = %+v, want one from the first check that could record it", h.notices)
 	}
 }
 

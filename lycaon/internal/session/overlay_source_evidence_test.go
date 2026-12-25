@@ -324,11 +324,13 @@ func TestAppendWorkerSummaryCarriesStructuredDecisionRequest(t *testing.T) {
 		},
 	))
 
-	testutil.FailErr(t, "store decision", decisions.Put(ctx, api.WorkerDecisionRequest{
+	if _, putErr := decisions.Put(ctx, api.WorkerDecisionRequest{
 		ChildSessionID: child.ID, WorkerID: "job-dec", Question: "Fix host cache lifecycle or use project scratch?",
 		Options:      []string{"ask user to chown cache", "retry under .paintedwolf/scratch/"},
 		BlockerClass: api.WorkerBlockerSandbox,
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "store decision", putErr)
+	}
 
 	testdbseed.InsertWorkerJob(t, store.DB(), "job-dec", child.ID)
 	status, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{

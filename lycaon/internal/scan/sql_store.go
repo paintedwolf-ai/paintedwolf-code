@@ -160,7 +160,7 @@ func (s *RunStore) Insert(ctx context.Context, scan api.CodeScan, paths []string
 		if err := insertRunFactsTx(ctx, tx, scan, baseSnapshotID); err != nil {
 			return err
 		}
-		if _, err := bindScanContextsTx(ctx, qtx, scan.ID, scan.AssessmentID, scan.WorkflowRunID, scan.SessionID, scan.CreatedAt); err != nil {
+		if _, err := bindScanContextsTx(ctx, qtx, tx, scan.ID, scan.AssessmentID, scan.WorkflowRunID, scan.SessionID, scan.CreatedAt); err != nil {
 			return err
 		}
 		return s.tx.emitScanTx(ctx, tx, scan.ID)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -34,10 +35,11 @@ func (s Source) ResultFacts(ctx context.Context, jobID string) (disposition stri
 }
 
 // ResultNotice describes a settled round for its coordinator's notice: the
-// worker, its result handle, the report status, live disposition and
-// acknowledgement state, and the changed paths.
+// worker and its round, the result handle, the report status, live disposition
+// and acknowledgement state, the round that followed, and the changed paths.
+// Whoever reads the rows the notice closes adds the standing and earlier rounds.
 // A job with no round has no notice. Its attempt is not part of the rendered data.
-func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any, int, error) {
+func (s Source) ResultNotice(ctx context.Context, jobID string) (*anchor.FinishedWorker, int, error) {
 	round, ok, err := s.Reader.Records.RoundByJob(ctx, jobID)
 	if err != nil || !ok {
 		return nil, 0, err
@@ -62,18 +64,21 @@ func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any,
 	if err != nil {
 		return nil, 0, err
 	}
-	notice := map[string]any{
-		"worker":       w.Name,
-		"leg_status":   api.WorkerTaskLegStatus(*job),
-		"disposition":  resultNoticeDisposition(changeState, round.CheckpointID, job),
-		"acknowledged": strings.TrimSpace(disp.AccountedAt) != "",
-	}
-	if resultID != "" {
-		notice["result_handle"] = resultID
-	}
 	summary := s.resultChangedSummary(job)
-	notice["changed"], notice["changed_omitted"] = summary.Sample, summary.Omitted
-	return notice, job.Attempt, nil
+	return &anchor.FinishedWorker{
+		Worker:         w.Name,
+		Round:          int(round.Ordinal),
+		LegID:          strings.TrimSpace(job.LegID),
+		LegStatus:      api.WorkerTaskLegStatus(*job),
+		NextRound:      int(round.NextRound),
+		NextRefused:    round.NextRefused,
+		ResultHandle:   resultID,
+		Disposition:    resultNoticeDisposition(changeState, round.CheckpointID, job),
+		Acknowledged:   strings.TrimSpace(disp.AccountedAt) != "",
+		Changed:        summary.Sample,
+		ChangedOmitted: summary.Omitted,
+		CompletedAt:    job.CompletedAt,
+	}, job.Attempt, nil
 }
 
 func (s Source) loadResultDisposition(

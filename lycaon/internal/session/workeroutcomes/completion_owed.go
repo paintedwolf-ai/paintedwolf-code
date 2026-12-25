@@ -3,10 +3,10 @@ package workeroutcomes
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -40,12 +40,12 @@ func (f ResultFacts) OverlayPending() bool {
 // CompletionObservation is a single coherent live snapshot of a worker job's
 // obligation and renderable result notice at kick staging time.
 type CompletionObservation struct {
-	Owed      bool
-	Facts     ResultFacts
-	Notice    map[string]any
-	HasNotice bool
-	Attempt   int
-	Decision  api.WorkerDecisionRequest
+	Owed  bool
+	Facts ResultFacts
+	// Notice is nil for a job without a settled round.
+	Notice   *anchor.FinishedWorker
+	Attempt  int
+	Decision api.WorkerDecisionRequest
 }
 
 // ProgressClosureReader inspects the session's progress closure latch.
@@ -90,12 +90,10 @@ func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (
 		}
 		if notice != nil {
 			factsLoaded = true
-			if disp, ok := notice["disposition"].(string); ok && strings.TrimSpace(disp) != "" {
-				facts.Disposition = normalizeResultDisposition(disp)
+			if strings.TrimSpace(notice.Disposition) != "" {
+				facts.Disposition = normalizeResultDisposition(notice.Disposition)
 			}
-			if ack, ok := notice["acknowledged"].(bool); ok {
-				facts.Acknowledged = ack
-			}
+			facts.Acknowledged = notice.Acknowledged
 		}
 	}
 	if !factsLoaded && m.tasks != nil {
@@ -164,8 +162,7 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 			return CompletionObservation{Owed: false, Facts: facts}, nil
 		}
 	}
-	var notice map[string]any
-	var hasNotice bool
+	var notice *anchor.FinishedWorker
 	if m.resultNotices != nil {
 		raw, ordinal, err := m.resultNotices(ctx, jobID)
 		if err != nil {
@@ -173,15 +170,13 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 		}
 		if raw != nil {
 			attempt = ordinal
-			hasNotice = true
-			notice = maps.Clone(raw)
-			if disp, ok := notice["disposition"].(string); ok && strings.TrimSpace(disp) != "" {
-				facts.Disposition = normalizeResultDisposition(disp)
-				notice["disposition"] = facts.Disposition
+			live := *raw
+			notice = &live
+			if strings.TrimSpace(notice.Disposition) != "" {
+				facts.Disposition = normalizeResultDisposition(notice.Disposition)
+				notice.Disposition = facts.Disposition
 			}
-			if ack, ok := notice["acknowledged"].(bool); ok {
-				facts.Acknowledged = ack
-			}
+			facts.Acknowledged = notice.Acknowledged
 		}
 	} else if m.resultFacts != nil {
 		disp, ack, ok, err := m.resultFacts(ctx, jobID)
@@ -193,7 +188,7 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 			facts.Acknowledged = ack
 		}
 	}
-	if !hasNotice && m.resultFacts == nil && m.tasks != nil {
+	if notice == nil && m.resultFacts == nil && m.tasks != nil {
 		if task, ok := m.tasks.Get(jobID); ok && task != nil {
 			facts.Disposition = dispositionFromTask(task)
 		}
@@ -202,7 +197,7 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 	if closure {
 		facts.Acknowledged = false
 		if notice != nil {
-			notice["acknowledged"] = false
+			notice.Acknowledged = false
 		}
 	}
 	if m.decisions != nil {
@@ -221,7 +216,7 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 			return CompletionObservation{}, err
 		}
 		if !facts.DecisionPending {
-			if hasNotice && ordinal > 0 && attempt != ordinal {
+			if notice != nil && ordinal > 0 && attempt != ordinal {
 				return CompletionObservation{}, ErrTornWorkerRead
 			}
 			attempt = ordinal
@@ -229,12 +224,11 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 		facts.Presented = presented
 	}
 	return CompletionObservation{
-		Owed:      closure || facts.Owed(),
-		Facts:     facts,
-		Notice:    notice,
-		HasNotice: hasNotice,
-		Attempt:   attempt,
-		Decision:  decision,
+		Owed:     closure || facts.Owed(),
+		Facts:    facts,
+		Notice:   notice,
+		Attempt:  attempt,
+		Decision: decision,
 	}, nil
 }
 

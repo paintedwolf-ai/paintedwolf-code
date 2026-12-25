@@ -3,25 +3,26 @@ package guidancedelivery
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 )
 
 func TestWorkerFinishedActionGroupPreservesDistinctDispositionsInBothOrders(t *testing.T) {
 	ordinary1 := workeroutcomes.CompletionObservation{
 		Facts:  workeroutcomes.ResultFacts{Disposition: "none", DecisionPending: false},
-		Notice: map[string]any{"worker": "w1", "result_handle": "r1"},
+		Notice: &anchor.FinishedWorker{Worker: "w1", ResultHandle: "r1"},
 	}
 	ordinary2 := workeroutcomes.CompletionObservation{
 		Facts:  workeroutcomes.ResultFacts{Disposition: "none", DecisionPending: false},
-		Notice: map[string]any{"worker": "w2", "result_handle": "r2"},
+		Notice: &anchor.FinishedWorker{Worker: "w2", ResultHandle: "r2"},
 	}
 	overlay := workeroutcomes.CompletionObservation{
 		Facts:  workeroutcomes.ResultFacts{Disposition: string(workeroutcomes.OverlayPending), DecisionPending: false},
-		Notice: map[string]any{"worker": "w3", "result_handle": "r3"},
+		Notice: &anchor.FinishedWorker{Worker: "w3", ResultHandle: "r3"},
 	}
 	decision := workeroutcomes.CompletionObservation{
 		Facts:  workeroutcomes.ResultFacts{Disposition: "none", DecisionPending: true},
-		Notice: map[string]any{"worker": "w4", "result_handle": "r4"},
+		Notice: &anchor.FinishedWorker{Worker: "w4", ResultHandle: "r4"},
 	}
 
 	runOrder := func(name string, seq []struct {

@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -113,7 +114,7 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		return MessageReceipt{}, err
 	}
 	spec.ReplyTo = replyTargets
-	return run(ctx, s, actor, op, "append_message", []any{workerID, spec}, func(q *db.Queries, _ *sql.Tx) (MessageReceipt, error) {
+	return run(ctx, s, actor, op, "append_message", []any{workerID, spec}, func(q *db.Queries, tx *sql.Tx) (MessageReceipt, error) {
 		w, sd, err := loadWorker(ctx, q, actor, workerID)
 		if err != nil {
 			return MessageReceipt{}, err
@@ -143,6 +144,15 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 			return MessageReceipt{}, err
 		case sd == sideCoordinator:
 			return MessageReceipt{}, ErrNoRunningRound
+		default:
+			// The worker still speaks after its round settled, about that round.
+			r, err = q.GetLatestWorkerRound(ctx, w.ID)
+			if db.IsNoRows(err) {
+				return MessageReceipt{}, ErrNoRunningRound
+			}
+			if err != nil {
+				return MessageReceipt{}, err
+			}
 		}
 		if sd == sideWorker {
 			recipient = RoleCoordinator
@@ -182,6 +192,14 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 			ID: id, WorkerID: w.ID, Seq: seq, SenderRole: string(actor.Role), SenderID: actor.PrincipalID,
 			RecipientRole: string(recipient), RoundOrdinal: round, Body: spec.Body, ArtifactRef: spec.ArtifactRef,
 			NeedsReply: needs, OperationID: op.ID, CreatedAt: now,
+		}); err != nil {
+			return MessageReceipt{}, err
+		}
+		if err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+			Kind:           "message",
+			TaskID:         r.JobID,
+			Round:          r.Ordinal,
+			SourceRecordID: id,
 		}); err != nil {
 			return MessageReceipt{}, err
 		}

@@ -176,9 +176,9 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 				subjectObserved = observed
 				itemRenderCtx.DecisionPending = observed.Facts.DecisionPending
 				itemRenderCtx.ObservedWorker = &kick.WorkerObservation{Attempt: observed.Attempt, Decision: observed.Decision}
-				if observed.HasNotice {
-					itemRenderCtx.CompletedResult = observed.Notice
-					if handle, _ := observed.Notice["result_handle"].(string); handle != "" && observed.Attempt > 0 && !observed.Facts.DecisionPending && !observed.Facts.Presented {
+				if observed.Notice != nil {
+					itemRenderCtx.CompletedResult = observed.Notice.Vars()
+					if handle := observed.Notice.ResultHandle; handle != "" && observed.Attempt > 0 && !observed.Facts.DecisionPending && !observed.Facts.Presented {
 						notice = &api.WorkerResultRef{JobID: subject, ResultID: handle, Attempt: observed.Attempt}
 					}
 				}
@@ -219,8 +219,8 @@ func workerFinishedActionGroup(observed workeroutcomes.CompletionObservation) st
 		return ""
 	}
 	if observed.Facts.OverlayPending() {
-		if handle, _ := observed.Notice["result_handle"].(string); strings.TrimSpace(handle) != "" {
-			return "overlay:" + strings.TrimSpace(handle)
+		if observed.Notice != nil && observed.Notice.ResultHandle != "" {
+			return "overlay:" + observed.Notice.ResultHandle
 		}
 		return "overlay"
 	}

@@ -88,7 +88,7 @@ func (s *session) metadata(ctx context.Context, db, text string) error {
 	if err != nil {
 		return err
 	}
-	p, err := s.store.policy.CompileMetadata(s.store.c, text, tokens)
+	p, err := s.store.policy.CompileMetadata(ctx, s.store.c, text, tokens)
 	if err != nil {
 		return err
 	}

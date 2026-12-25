@@ -6,8 +6,10 @@ import (
 	"time"
 )
 
+// closeDecisionStatus closes the question of jobID that watches show under
+// handle. A cursor written before the job was kept closes by its handle alone.
 // A one-shot decision can be terminal but still waiting for collection.
-func closeDecisionStatus(ctx context.Context, s *Store, sessionID, watchID, handle, status string) error {
+func closeDecisionStatus(ctx context.Context, s *Store, sessionID, watchID, handle, jobID, status string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -26,7 +28,8 @@ func closeDecisionStatus(ctx context.Context, s *Store, sessionID, watchID, hand
 		if err != nil {
 			return err
 		}
-		if reg.Cursors[key] == "open" {
+		shown := reg.Cursors[decisionJobCursorKey(handle)]
+		if reg.Cursors[key] == decisionStatusOpen && (shown == "" || shown == jobID) {
 			targets = append(targets, reg)
 		}
 	}
