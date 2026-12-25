@@ -587,7 +587,7 @@ func runIncidentDependencyHoldCase(t *testing.T, name, holdKind string, wantBloc
 		releaseScopes := catalog.SetScopes(incidentHoldingScopeProvider{onCatalog: triggerHold})
 		t.Cleanup(func() { _ = releaseScopes(context.Background()) })
 		go func() {
-			_, invErr := catalog.Snapshot(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
+			_, _, invErr := catalog.ObserveWithin(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}}, time.Hour)
 			invErrCh <- invErr
 		}()
 		testutil.AwaitClosed(t, "source_inventory real catalog snapshot hold entered", entered)
@@ -620,7 +620,7 @@ func runIncidentDependencyHoldCase(t *testing.T, name, holdKind string, wantBloc
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},
 			BuildMessages: func(ctx context.Context, s *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
-				_ = catalog.Current(ctx, "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
+				_, _ = catalog.CurrentSettled(ctx, "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
 				if holdKind == "policy_metadata" {
 					polSvc.Warm(ctx, s)
 				}

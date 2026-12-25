@@ -55,7 +55,7 @@ func TestQueuedBackgroundBuildsAllSettle(t *testing.T) {
 					{ID: "root", Path: dirs[1]},
 				}
 				for _, root := range roots {
-					catalog.Current(t.Context(), "project", []Root{root})
+					catalog.CurrentSettled(t.Context(), "project", []Root{root})
 					synctest.Wait()
 				}
 				time.Sleep(queued)
@@ -85,7 +85,7 @@ func TestQueuedBuildTakesTheUrgencyOfItsReaders(t *testing.T) {
 						done := make(chan error, 1)
 						read := func() {
 							go func() {
-								_, err := catalog.Snapshot(ctx, "project", []Root{{ID: "root", Path: paths[reader]}})
+								_, err := readList(ctx, catalog, "project", []Root{{ID: "root", Path: paths[reader]}})
 								done <- err
 							}()
 							synctest.Wait()
@@ -95,7 +95,7 @@ func TestQueuedBuildTakesTheUrgencyOfItsReaders(t *testing.T) {
 								read()
 								continue
 							}
-							catalog.Current(t.Context(), "project", []Root{{ID: "root", Path: dir}})
+							catalog.CurrentSettled(t.Context(), "project", []Root{{ID: "root", Path: dir}})
 							synctest.Wait()
 						}
 						if !starts {

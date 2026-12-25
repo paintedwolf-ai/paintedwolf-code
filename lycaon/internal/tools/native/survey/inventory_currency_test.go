@@ -2,7 +2,6 @@ package survey
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -88,7 +87,7 @@ func TestSurveyFindsAFileTheMovingListLacks(t *testing.T) {
 
 			reportChange(t, root, "a.go")
 			if tc.published {
-				moving, err := catalog.Snapshot(t.Context(), root.Path, []sourcecatalog.Root{{ID: root.ID, Path: root.Path}})
+				moving, _, err := catalog.ObserveWithin(t.Context(), root.Path, []sourcecatalog.Root{{ID: root.ID, Path: root.Path}}, time.Minute)
 				testutil.FailErr(t, "publish the moving list", err)
 				if !moving.Moving {
 					t.Fatal("the list settled although a file was written during its build")
@@ -132,8 +131,7 @@ func (c diskBackAfterObserve) ObserveWithin(ctx context.Context, projectID strin
 	return c.Catalog.ObserveWithin(ctx, projectID, roots, grace)
 }
 
-// A list whose rebuild failed is not current: survey joins it with the disk,
-// and a caller that needs a current list gets the failure.
+// A list whose rebuild failed is not current: survey joins it with the disk.
 func TestSurveyDoesNotTakeTheListBehindAFailedBuildForCurrent(t *testing.T) {
 	catalog, root := watchedCatalog(t)
 	writeInventoryTree(t, root.Path, "late.go")
@@ -142,11 +140,8 @@ func TestSurveyDoesNotTakeTheListBehindAFailedBuildForCurrent(t *testing.T) {
 	testutil.FailErr(t, "take the disk away", os.Rename(root.Path, away))
 
 	roots := []sourcecatalog.Root{{ID: root.ID, Path: root.Path}}
-	if snapshot, err := catalog.Snapshot(t.Context(), root.Path, roots); !errors.Is(err, sourcecatalog.ErrRefreshUnresolved) {
-		t.Errorf("Snapshot = revision %d with error %v, want an unresolved refresh", snapshot.Revision, err)
-	}
-	if snapshot, err := catalog.Observe(t.Context(), root.Path, roots); !errors.Is(err, sourcecatalog.ErrRefreshUnresolved) {
-		t.Errorf("Observe = revision %d with error %v, want an unresolved refresh", snapshot.Revision, err)
+	if snapshot, settled, err := catalog.ObserveWithin(t.Context(), root.Path, roots, time.Minute); settled || err != nil {
+		t.Errorf("read = revision %d settled=%t with error %v, want the last list marked stale", snapshot.Revision, settled, err)
 	}
 
 	observed := diskBackAfterObserve{Catalog: catalog, restore: func() {

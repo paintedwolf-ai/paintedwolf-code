@@ -28,7 +28,7 @@ func TestCatalogSourceIndexAnswersFromTheHostCatalog(t *testing.T) {
 	index := newCatalogSourceIndex("project-index", []adapter.PreparedRoot{
 		{RootID: "first", SourcePath: first}, {RootID: "second", SourcePath: second},
 	})
-	_, err = sourcecatalog.Process().Observe(t.Context(), "project-index", index.roots)
+	_, _, err = sourcecatalog.Process().ObserveWithin(t.Context(), "project-index", index.roots, time.Minute)
 	testutil.FailErr(t, "warm catalog", err)
 
 	all, err := index.QueryIndex(t.Context(), consumer.SourceIndexQuery{})
@@ -105,7 +105,7 @@ func TestCatalogSourceIndexIsStaleWhileAChangeIsUnderWay(t *testing.T) {
 	index := newCatalogSourceIndex("project-index-delivery", []adapter.PreparedRoot{{RootID: "root", SourcePath: root}})
 	coverage := func() consumer.IndexCoverage {
 		t.Helper()
-		_, err := sourcecatalog.Process().Snapshot(t.Context(), index.projectID, index.roots)
+		_, _, err := sourcecatalog.Process().ObserveWithin(t.Context(), index.projectID, index.roots, time.Minute)
 		testutil.FailErr(t, "build the list", err)
 		result, err := index.QueryIndex(t.Context(), consumer.SourceIndexQuery{})
 		testutil.FailErr(t, "query", err)

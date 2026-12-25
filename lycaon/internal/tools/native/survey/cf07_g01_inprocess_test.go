@@ -51,7 +51,8 @@ func (c *cf07BarrierCatalog) ObserveWithin(ctx context.Context, projectID string
 	case "ready":
 		return c.real.ObserveWithin(ctx, projectID, roots, wait)
 	case "stale_timeout":
-		return c.real.Current(ctx, projectID, roots), false, nil
+		snapshot, _ := c.real.CurrentSettled(ctx, projectID, roots)
+		return snapshot, false, nil
 	case "cold_warming":
 		return sourcecatalog.Snapshot{}, false, context.DeadlineExceeded
 	default:

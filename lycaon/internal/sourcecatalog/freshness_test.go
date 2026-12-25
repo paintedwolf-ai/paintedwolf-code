@@ -43,19 +43,16 @@ func writeCatalogFile(t *testing.T, root, rel string) {
 
 func settledSnapshot(t *testing.T, catalog *Catalog, root Root) Snapshot {
 	t.Helper()
-	snapshot, err := catalog.Observe(t.Context(), "p", []Root{root})
-	testutil.FailErr(t, "observe", err)
-	if snapshot.Moving {
-		// The live watcher fixture delivers the change the hook already
-		// classified; when that event lands while a join pass is in flight the
-		// epoch advances again and settlement needs one more pass. Each pass
-		// consumes what the watcher published, so join until one settles.
-		testutil.WaitFor(t, "catalog generation settles", func() bool {
-			snapshot, err = catalog.Snapshot(t.Context(), "p", []Root{root})
-			testutil.FailErr(t, "join reconciliation", err)
-			return !snapshot.Moving
-		})
-	}
+	var snapshot Snapshot
+	// A live watcher delivers the change a hook already classified. When that
+	// lands during a read, one more pass is due; each consumes what was published.
+	testutil.WaitFor(t, "catalog generation settles", func() bool {
+		var settled bool
+		var err error
+		snapshot, settled, err = catalog.ObserveWithin(t.Context(), "p", []Root{root}, time.Minute)
+		testutil.FailErr(t, "read the list", err)
+		return settled
+	})
 	return snapshot
 }
 
@@ -63,7 +60,7 @@ func settledSnapshot(t *testing.T, catalog *Catalog, root Root) Snapshot {
 // tree; the catalog classifies it and keeps its generation.
 func TestClassifiedEpochAdvanceKeepsGenerationWithoutWalk(t *testing.T) {
 	catalog, root, walks := countedCatalog(t, nil)
-	first, err := catalog.Snapshot(t.Context(), "p", []Root{root})
+	first, err := readList(t.Context(), catalog, "p", []Root{root})
 	testutil.FailErr(t, "first generation", err)
 
 	repochangetest.Touch(t, root.Path)
@@ -81,7 +78,7 @@ func TestClassifiedEpochAdvanceKeepsGenerationWithoutWalk(t *testing.T) {
 // nothing pending for the tree, instead of re-walking it.
 func TestUnclassifiedEpochAdvanceRepinsWithoutWalk(t *testing.T) {
 	catalog, root, walks := countedCatalog(t, nil)
-	_, err := catalog.Snapshot(t.Context(), "p", []Root{root})
+	_, err := readList(t.Context(), catalog, "p", []Root{root})
 	testutil.FailErr(t, "first generation", err)
 
 	repochangetest.Touch(t, root.Path)
@@ -104,7 +101,7 @@ func TestWalkOvertakenByClassifiedAdvanceIsPinned(t *testing.T) {
 		repochangetest.Touch(t, root.Path)
 		catalog.observeEpoch(root.Path)
 	})
-	snapshot, err := catalog.Snapshot(t.Context(), "p", []Root{root})
+	snapshot, err := readList(t.Context(), catalog, "p", []Root{root})
 	testutil.FailErr(t, "generation", err)
 	if snapshot.Moving || !repochange.EpochCurrent(root.Path, snapshot.Epochs[root.ID]) {
 		t.Fatalf("generation moving=%v epochs=%v, want pinned at the current epoch", snapshot.Moving, snapshot.Epochs)
@@ -126,7 +123,7 @@ func TestWalkOvertakenByTrackedWriteReconcilesIncrementally(t *testing.T) {
 		repochangetest.Touch(t, root.Path)
 		catalog.InvalidateRootChange(root.Path, []string{"late.txt"}, repochange.StructuralPathSet{Paths: []string{"late.txt"}})
 	})
-	moving, err := catalog.Snapshot(t.Context(), "p", []Root{root})
+	moving, err := readList(t.Context(), catalog, "p", []Root{root})
 	testutil.FailErr(t, "overtaken generation", err)
 	if !moving.Moving {
 		t.Fatal("overtaken walk published as settled")
@@ -153,7 +150,7 @@ func TestWriteDuringRewalkKeepsPathsBelowPreviousBoundaries(t *testing.T) {
 		catalog.InvalidateRootChange(root.Path, []string{"big/new.txt"}, repochange.StructuralPathSet{Paths: []string{"big/new.txt"}})
 	})
 	writeCatalogFile(t, root.Path, "big/old.txt")
-	first, err := catalog.Snapshot(t.Context(), "p", []Root{root})
+	first, err := readList(t.Context(), catalog, "p", []Root{root})
 	testutil.FailErr(t, "first generation", err)
 	bounded := map[string]Entry{}
 	for _, entry := range first.Entries {
@@ -186,7 +183,7 @@ func TestSubtreeGenerationFollowsItsAttachedRootWatcher(t *testing.T) {
 	writeCatalogFile(t, root.Path, "src/a.txt")
 	repochange.SettleRootStatus(t.Context(), root.Path, 5*time.Second)
 	scoped := Root{ID: "root\x00src", Path: filepath.Join(root.Path, "src"), Within: root.Path}
-	_, err := catalog.Snapshot(t.Context(), "p", []Root{scoped})
+	_, err := readList(t.Context(), catalog, "p", []Root{scoped})
 	testutil.FailErr(t, "subtree generation", err)
 
 	now = now.Add(incompleteCoverageTTL + time.Second)
@@ -203,7 +200,7 @@ func TestSubtreeGenerationFollowsItsAttachedRootWatcher(t *testing.T) {
 	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{scoped}); settled {
 		t.Fatal("subtree generation stayed settled across a change below it")
 	}
-	reconciled, err := catalog.Snapshot(t.Context(), "p", []Root{scoped})
+	reconciled, err := readList(t.Context(), catalog, "p", []Root{scoped})
 	testutil.FailErr(t, "reconciled subtree generation", err)
 	if _, ok := reconciled.Entry(scoped.ID, "c.txt"); !ok {
 		t.Fatal("subtree generation missed the change below it")
@@ -267,13 +264,11 @@ func TestChangeUnderWayLeavesListsUnsettled(t *testing.T) {
 				})
 			}
 			for range 2 {
-				_, settled, err := catalog.ObserveWithin(t.Context(), "p", []Root{root}, time.Minute)
+				observed, settled, err := catalog.ObserveWithin(t.Context(), "p", []Root{root}, time.Minute)
 				testutil.FailErr(t, "observe while the change is under way", err)
 				if settled {
 					t.Fatal("the list counts as current while a known change is under way")
 				}
-				observed, err := catalog.Observe(t.Context(), "p", []Root{root})
-				testutil.FailErr(t, "observe while the change is under way", err)
 				if !observed.Moving {
 					t.Fatal("the served list does not say that a change overtook it")
 				}
@@ -283,9 +278,10 @@ func TestChangeUnderWayLeavesListsUnsettled(t *testing.T) {
 			}
 
 			deliver()
-			current := settledSnapshot(t, catalog, root)
-			if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{root}); !settled {
-				t.Fatal("the list stays unsettled after the delivery")
+			current, settled, err := catalog.ObserveWithin(t.Context(), "p", []Root{root}, time.Minute)
+			testutil.FailErr(t, "observe after the delivery", err)
+			if !settled {
+				t.Fatal("the first read after the delivery is not settled")
 			}
 			if listed := slices.ContainsFunc(current.Entries, func(entry Entry) bool { return entry.Path == late }); listed == tc.undone {
 				t.Fatalf("list after the delivery has %s: %t, want %t", late, listed, !tc.undone)
