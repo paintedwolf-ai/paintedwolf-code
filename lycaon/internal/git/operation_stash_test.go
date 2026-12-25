@@ -235,7 +235,11 @@ func TestFailedStashOperationSaysHowFarItCame(t *testing.T) {
 			status: OperationFailed, step: StashStillListed, kept: true, text: "stashed\n",
 		},
 		"the list cannot be read after the drop": {
-			prepare: func(*testing.T, string, string) []gitStep {
+			prepare: func(t *testing.T, dir, _ string) []gitStep {
+				// An empty list is not read, so an older entry stays on it.
+				gittest.Run(t, dir, "stash", "pop")
+				stashPath(t, dir, "unrelated.txt", "older\n")
+				stashPath(t, dir, "shared.txt", "stashed\n")
 				return []gitStep{{before: "stash drop"}, {before: "reflog show", act: func() error { return refused }}}
 			},
 			status: OperationFailed, step: StashDropUnknown, text: "stashed\n",
