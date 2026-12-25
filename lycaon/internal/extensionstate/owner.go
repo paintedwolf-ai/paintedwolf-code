@@ -38,9 +38,9 @@ type Journal interface {
 
 // Operation records one recoverable desired and lock publication.
 type Operation struct {
-	Scope           api.ExtensionsDesiredScope `json:"scope"`
-	ProjectID       string                     `json:"project_id"`
-	ProjectDir      string                     `json:"project_dir"`
+	Scope        api.ExtensionsDesiredScope `json:"scope"`
+	ProjectID    string                     `json:"project_id"`
+	ProjectDir   string                     `json:"project_dir"`
 	DesiredPath  string                     `json:"desired_path"`
 	LockPath     string                     `json:"lock_path"`
 	PrevDesired  []byte                     `json:"previous_desired"`
@@ -492,9 +492,9 @@ func (o *Owner) commit(ctx context.Context, scope Scope, expectedRevision string
 	journalID := ""
 	if o.Journal != nil {
 		journalID, err = o.Journal.Begin(ctx, Operation{
-			Scope:           scope.Kind,
-			ProjectID:       scope.ProjectID,
-			ProjectDir:      scope.ProjectDir,
+			Scope:        scope.Kind,
+			ProjectID:    scope.ProjectID,
+			ProjectDir:   scope.ProjectDir,
 			DesiredPath:  pair.desiredPath,
 			LockPath:     pair.lockPath,
 			PrevDesired:  pair.priorDesired.Bytes,

@@ -39,9 +39,9 @@ func (f *fakeEmitter) ExtensionsChanged(_ context.Context, scope Scope) {
 func journalOp(t *testing.T, dir string) Operation {
 	t.Helper()
 	return Operation{
-		Scope:           "project",
-		ProjectID:       "proj-1",
-		ProjectDir:      dir,
+		Scope:        "project",
+		ProjectID:    "proj-1",
+		ProjectDir:   dir,
 		DesiredPath:  filepath.Join(dir, "extensions.yaml"),
 		LockPath:     filepath.Join(dir, "extensions.lock.yaml"),
 		PrevLockGone: true,
