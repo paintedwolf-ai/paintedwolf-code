@@ -82,9 +82,13 @@ func TestScansFollowWhoWorksInAFolder(t *testing.T) {
 
 	want := func(path string, due time.Time) {
 		t.Helper()
+		passID := ""
+		if !due.IsZero() {
+			passID = "pass"
+		}
 		testutil.FailErr(t, "want a scan", store.Series.UpsertSeries(ctx, scan.SeriesRow{
 			CanonicalPath: path, ScannerID: "sast", DesiredPaths: []string{"main.go"},
-			DesiredTrigger: wire.ScanTriggerWriteBurst, DueAt: due, UpdatedAt: now,
+			DesiredTrigger: wire.ScanTriggerWriteBurst, DispatchPassID: passID, DueAt: due, UpdatedAt: now,
 		}))
 	}
 	check := func(when, path string, demand, scanned bool) {
