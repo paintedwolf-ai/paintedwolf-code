@@ -22,7 +22,7 @@ func TestTaskRootRefsNeverReadsProjectStoreForChatJob(t *testing.T) {
 			ParentSessionID: "chat-1",
 			WorkspaceRootID: "r1",
 			WorkspacePath:   "/wt/repo",
-			WorkspaceRoots: []api.WorkerWorkspaceRoot{
+			WorkspaceRoots: []api.WorkerJobRoot{
 				{ID: "r1", Label: "repo", Path: "/wt/repo", IsPrimary: true},
 				{ID: "r2", Label: "extra", Path: "/other/extra"},
 			},

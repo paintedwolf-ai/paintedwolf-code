@@ -50,18 +50,18 @@ func TaskRootRefs(ctx context.Context, task *api.WorkerTask, projects ProjectSto
 	}}
 }
 
-func workerWorkspaceRoots(refs []projectroot.RootRef) []api.WorkerWorkspaceRoot {
+func workerWorkspaceRoots(refs []projectroot.RootRef) []api.WorkerJobRoot {
 	if len(refs) == 0 {
 		return nil
 	}
-	out := make([]api.WorkerWorkspaceRoot, 0, len(refs))
+	out := make([]api.WorkerJobRoot, 0, len(refs))
 	for _, r := range refs {
 		path := strings.TrimSpace(r.Path)
 		id := strings.TrimSpace(r.ID)
 		if path == "" || id == "" {
 			continue
 		}
-		out = append(out, api.WorkerWorkspaceRoot{
+		out = append(out, api.WorkerJobRoot{
 			ID:        id,
 			Label:     r.Label,
 			Variable:  r.Variable,
@@ -74,7 +74,7 @@ func workerWorkspaceRoots(refs []projectroot.RootRef) []api.WorkerWorkspaceRoot 
 	return out
 }
 
-func rootRefsFromTask(roots []api.WorkerWorkspaceRoot) []projectroot.RootRef {
+func rootRefsFromTask(roots []api.WorkerJobRoot) []projectroot.RootRef {
 	if len(roots) == 0 {
 		return nil
 	}

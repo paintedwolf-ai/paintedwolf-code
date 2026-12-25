@@ -321,8 +321,8 @@ const (
 	WorkspaceProvisionDirectCopy WorkspaceProvisionStrategy = "direct_copy"
 )
 
-// WorkerWorkspaceRoot records one resolved folder captured when a worker job is created.
-type WorkerWorkspaceRoot struct {
+// WorkerJobRoot records one resolved folder captured when a worker job is created.
+type WorkerJobRoot struct {
 	ID        string `json:"id"`
 	Label     string `json:"label,omitempty"`
 	Variable  string `json:"variable,omitempty"`
@@ -351,7 +351,7 @@ type WorkerTask struct {
 	ProjectID         string                  `json:"project_id,omitempty"`
 	WorkspaceRootID   string                  `json:"workspace_root_id,omitempty"`
 	WorkspacePath     string                  `json:"workspace_path,omitempty"`
-	WorkspaceRoots    []WorkerWorkspaceRoot   `json:"-"`
+	WorkspaceRoots    []WorkerJobRoot         `json:"-"`
 	DelegationID      string                  `json:"delegation_id,omitempty"`
 	LegID             string                  `json:"leg_id,omitempty"`
 	ParentSessionID   string                  `json:"parent_session_id,omitempty"`
