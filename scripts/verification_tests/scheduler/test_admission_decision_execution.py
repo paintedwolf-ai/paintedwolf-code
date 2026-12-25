@@ -550,8 +550,8 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
 
         admission_tree = _parse(SCRIPTS / "verification_lifecycle" / "admission.py")
         declared_funcs = {n.name for n in admission_tree.body if isinstance(n, ast.FunctionDef)}
-        for required in ("batch_limit", "plan_batch_prefix", "can_start_batch", "can_start_capture",
-                         "decide_operation", "decide_request", "host_snapshot"):
+        for required in ("batch_limit", "serial_phase_admission", "plan_batch_prefix", "can_start_batch",
+                         "can_start_capture", "decide_operation", "decide_request", "host_snapshot"):
             self.assertIn(required, declared_funcs)
 
         # verification_batch.py must derive MAX_ACTIVE_BATCHES from admission.py and route through it.
@@ -570,12 +570,25 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
         self.assertTrue({"batch_prefix", "can_start_capture"}.issubset(subscribe_calls))
         self.assertNotIn("blocked_reason", subscribe_calls)
 
-        # verification_resources.py Reservation.try_acquire must route through decide_operation.
+        # verification_resources.py Reservation.try_acquire must route through decide_operation,
+        # and bounded_profile/stage_profile must delegate grant boundary math to phase_spec.
         res_tree = _parse(SCRIPTS / "verification_resources.py")
         try_acq_calls = _func_calls(res_tree, "try_acquire", class_name="Reservation")
         self.assertIn("decide_operation", try_acq_calls)
         self.assertNotIn("blocked_reason", try_acq_calls)
         self.assertNotIn("allocated", try_acq_calls)
+        self.assertIn("phase_spec", _func_calls(res_tree, "bounded_profile"))
+        self.assertIn("phase_spec", _func_calls(res_tree, "stage_profile"))
+
+        # verification_execute.py must route stage admission through decide_operation and serial
+        # preparation through serial_phase_admission without duplicating admission math.
+        exec_tree = _parse(SCRIPTS / "verification_execute.py")
+        next_stages_calls = _func_calls(exec_tree, "next_stages", class_name="Executor")
+        self.assertIn("decide_operation", next_stages_calls)
+        self.assertNotIn("blocked_reason", next_stages_calls)
+        self.assertNotIn("allocated", next_stages_calls)
+        run_cmd_calls = _func_calls(exec_tree, "run_command", class_name="Executor")
+        self.assertIn("serial_phase_admission", run_cmd_calls)
 
         # queue_replay.py must isolate target checkout's admission.py and route through it when present.
         replay_tree = _parse(SCRIPTS / "verification_lifecycle" / "queue_replay.py")

@@ -569,7 +569,8 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinm
                 except subprocess.TimeoutExpired:
                     report(queue, lease.entry["ticket"])
                     continue
-                if code == 0 and record:
+                if (code == 0 and record
+                        and reservation.entry.get("admitted_workers", workers) == reservation.entry.get("requested_max", workers)):
                     record_duration(queue, [name], time.time() - started)
                 break
         finally:

@@ -206,7 +206,7 @@ def catalog():
         if name in value["groups"] or name in value["go"]:
             raise ValueError(f"resources describe executed stages, not {name}")
         if (set(spec) - {"locks", "workers", "shared_locks", "progress", "browser_artifacts", "continuable", "floor", "ceiling"}
-                or ("floor" in spec and (name not in {"go", "arch-lint:changes", "coverage:changes"} or spec.get("workers") != "shared"
+                or ("floor" in spec and (name not in {"go", "arch-lint:changes", "coverage:changes", "lint:full"} or spec.get("workers") != "shared"
                                          or type(spec["floor"]) is not int or spec["floor"] < 1))
                 or ("ceiling" in spec and (spec.get("workers") != "shared"
                                            or type(spec["ceiling"]) is not int or spec["ceiling"] < 2))

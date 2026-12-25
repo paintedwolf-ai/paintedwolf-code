@@ -17,10 +17,11 @@ from ci_policy.timings import measured_packages, valid_seconds
 from verification_batch import active_members, child_options, stop_child, write_lease
 from verification_history import estimate, package_durations, read_history, record_duration, record_package_durations
 from verification_plan import catalog, digest_command, expand, flag_tags, resolve_request, stage_key, unscoped
-from verification_resources import (Reservation, allocated_resources, blocked_reason, bounded_environment, capacity,
-                                    demand, entries, go_stage_environment, order_of, profile, bounded_profile, stage_profile)
+from verification_resources import (Reservation, allocated_resources, bounded_environment, capacity,
+                                    demand, entries, go_stage_environment, order_of, profile, stage_profile)
 from verification_health import identity
-from verification_lifecycle.grants import allocated, limited_git
+from verification_lifecycle.admission import decide_operation, serial_phase_admission
+from verification_lifecycle.grants import limited_git
 from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle import go_scratch, wait_advisory
 from verification_lifecycle.package_workers import PackageTail, allocate
@@ -366,8 +367,8 @@ class Executor:
             if reservation is None:
                 reservation = files.enter_context(Reservation(
                     self.queue, self.queue.lock_file, self.plan["batch"]["ticket"], log.stem,
-                    bounded_profile(profile({"kind": "go"}, self.catalog), os.environ, command),
-                    self.plan["batch"]["workers"], self.arrival(consumers), flexible=True))
+                    serial_phase_admission(profile({"kind": "go"}, self.catalog)),
+                    self.plan["batch"]["workers"], self.arrival(consumers)))
             interested = lambda: self.interested(consumers)
             if not reservation.acquire(interested):
                 log.touch()
@@ -380,7 +381,7 @@ class Executor:
                 env = allocate(env, workers, packages, durations, race, flags)
                 env = go_stage_environment(env, workers, packages, race)
             env = bounded_environment(env or os.environ, workers)
-            if "floor" in reservation.entry:
+            if "floor" in reservation.entry or workers == 1:
                 env = limited_git(env)
             env["PW_TEST_RESOURCE_FD"] = str(reservation.file.fileno())
             descriptors = (*self.custody, reservation.file.fileno())
@@ -392,6 +393,7 @@ class Executor:
             output = files.enter_context(log.open("wb"))
             error_output = files.enter_context(errors.open("wb")) if errors else subprocess.STDOUT
             child = None
+            spawn_error = None
             cleanup_blocked = False
             terminal = False
             cancelled = False
@@ -404,15 +406,25 @@ class Executor:
                             stage_origin = time.monotonic()
                             env["PW_TEST_STAGE_STARTED_MONOTONIC"] = repr(stage_origin)
                             reservation.entry["started_monotonic"] = stage_origin
-                        child = subprocess.Popen(command, stdout=output, stderr=error_output,
-                                                 cwd=cwd, env=env, **options)
-                        reservation.entry["child_pid"] = child.pid
-                        reservation.entry["child_identity"] = identity(child.pid)
-                        reservation.entry["activity_paths"] = [str(path) for path in
-                            (log, errors, env.get("PW_TEST_STAGE_RAW"), env.get("PW_TEST_STAGE_RESULT"),
-                             env.get("PW_TEST_STAGE_EVENTS"), env.get("PW_TEST_STAGE_PROGRESS")) if path]
-                        reservation.write()
-                        self.operation_pid(log.stem, child.pid)
+                        try:
+                            child = subprocess.Popen(command, stdout=output, stderr=error_output,
+                                                     cwd=cwd, env=env, **options)
+                        except OSError as error:
+                            spawn_error = error
+                        else:
+                            reservation.entry["child_pid"] = child.pid
+                            reservation.entry["child_identity"] = identity(child.pid)
+                            reservation.entry["activity_paths"] = [str(path) for path in
+                                (log, errors, env.get("PW_TEST_STAGE_RAW"), env.get("PW_TEST_STAGE_RESULT"),
+                                 env.get("PW_TEST_STAGE_EVENTS"), env.get("PW_TEST_STAGE_PROGRESS")) if path]
+                            reservation.write()
+                            self.operation_pid(log.stem, child.pid)
+                if spawn_error is not None:
+                    message = f"test execution: failed to start {command[0]}: {spawn_error}\n".encode("utf-8", errors="replace")
+                    stream = error_output if errors else output
+                    stream.write(message)
+                    stream.flush()
+                    return -1
                 if not cancelled:
                     while child.poll() is None:
                         if not interested():
@@ -748,6 +760,11 @@ class Executor:
         if prior is not None and "started_at" in result:
             result["continued_from"] = prior["stage_id"]
             result["continuation_wait"] = round(max(0.0, result["started_at"] - prior["finished_at"]), 3)
+        entry = job["reservation"].entry
+        narrowed = (entry.get("requested_max") is not None
+                    and entry.get("admitted_workers") is not None
+                    and entry["admitted_workers"] < entry["requested_max"])
+        prior_narrowed = bool(prior.get("narrowed")) if prior is not None else False
         continuation_path = job.get("continuation_path")
         if first["kind"] == "task" and continuation_path is not None and continuation_path.exists() and code == 0:
             try:
@@ -759,13 +776,14 @@ class Executor:
                 if self.interested(consumers):
                     elapsed = (result["finished_at"] - result["started_at"]) if "started_at" in result else 0.0
                     self.continuations[key] = {"path": continuation_path, "stage_id": stage_id, "log": str(log),
-                                               "elapsed": elapsed, "finished_at": result["finished_at"]}
+                                               "elapsed": elapsed, "finished_at": result["finished_at"],
+                                               "narrowed": narrowed}
                 self.stages.append(result)
                 write_json(self.directory / "stages.json", self.stages)
                 return
             code = 1
             result["exit_code"] = 1
-        if code == 0 and "started_at" in result and unscoped(first):
+        if code == 0 and "started_at" in result and unscoped(first) and not narrowed and not prior_narrowed:
             elapsed = (result["finished_at"] - result["started_at"]) + (prior["elapsed"] if prior is not None else 0.0)
             record_duration(self.queue, result["names"], elapsed)
         if code == 130 and all(c in self.finished for c in consumers):
@@ -886,8 +904,9 @@ class Executor:
                 break
             peers = shared_peers([item, *(other for other in ready if other is not item)])
             packages = sorted({p for _, _, ps, _ in peers for p in ps})
-            candidate = allocated(self.candidate(item[0], item[1], packages), records, capacity())
-            admissible = blocked_reason(candidate, records) is None
+            candidate = self.candidate(item[0], item[1], packages)
+            decision = decide_operation(candidate, records, capacity_limit=capacity())
+            admissible = decision["admission_state"] == "admissible"
             if waiting and not admissible:
                 continue
             chosen.append(peers)
@@ -896,7 +915,10 @@ class Executor:
                 break
             if admissible:
                 # Later candidates in this pass see the capacity and locks this stage will hold.
+                granted = decision["planned_grant"]
+                estimate_value = candidate["estimate"] if granted == candidate["workers"] else None
                 records = [*records, {**candidate, "ticket": f"~{key}", "state": "running",
+                                      "workers": granted, "estimate": estimate_value,
                                       "started_at": time.time()}]
             else:
                 waiting = True

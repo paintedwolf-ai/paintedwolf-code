@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def analysis_width(workers):
     """Bound the analyzer pool independently of the Go package loader."""
+    if workers < 1:
+        raise ValueError('lint worker grant must be positive')
     # Full analysis peaked at 10,963 MiB with one worker and 11,672 with two.
     # Round both the initial cost and each additional worker up.
     spare_mib = workers * 2048 - 11 * 1024
@@ -36,11 +38,19 @@ def commands(mode, binary, arguments):
     if mode == 'fast':
         return [[binary, 'run', '--enable-only', 'govet', *flags, *packages],
                 [binary, 'run', '--fast-only', *flags, *packages]]
-    width = analysis_width(int(os.environ.get('PW_TEST_WORKERS', '1')))
-    if options.concurrency:
+    raw_workers = os.environ.get('PW_TEST_WORKERS', '1')
+    try:
+        granted = int(raw_workers)
+    except ValueError as error:
+        raise ValueError(f'PW_TEST_WORKERS must be a positive integer, not {raw_workers!r}') from error
+    width = analysis_width(granted)
+    if options.concurrency is not None:
         if options.concurrency < 0:
             raise ValueError('lint concurrency cannot be negative')
-        width = min(width, options.concurrency)
+        if options.concurrency > granted:
+            raise ValueError(f'lint concurrency {options.concurrency} exceeds granted workers ({granted})')
+        if options.concurrency > 0:
+            width = min(width, options.concurrency)
     return [[binary, 'run', f'--concurrency={width}', *flags, *packages]]
 
 

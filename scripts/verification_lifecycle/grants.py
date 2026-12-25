@@ -32,8 +32,10 @@ def allocated(candidate, records, capacity):
     return {**candidate, "workers": workers, "estimate": None}
 
 
-def useful_width(workers, packages, bounds, durations):
+def useful_width(workers, packages, bounds, durations, *, serial=False):
     """Release rounding slack only when no measured package could use a wider share."""
+    if serial or not packages:
+        return 1
     slots = min(len(packages), int(bounds["GO_TEST_P"]))
     width = int(bounds["GOMAXPROCS"])
     assigned = slots * width
@@ -42,4 +44,21 @@ def useful_width(workers, packages, bounds, durations):
     measured = [durations[name] for name in packages if name in durations]
     if len(measured) >= 2 and max(measured) * len(measured) > sum(measured):
         return workers
-    return assigned
+    return max(1, assigned)
+
+
+def phase_spec(spec, requested_workers=None, *, serial=False, fixed=False,
+               packages=None, bounds=None, durations=None):
+    """Compute the effective resource spec for one stage phase before launching children."""
+    if serial:
+        return {
+            "locks": list(spec.get("locks", ())),
+            "shared_locks": list(spec.get("shared_locks", ())),
+            "workers": 1,
+        }
+    if fixed and "floor" in spec:
+        return {k: v for k, v in spec.items() if k != "floor"}
+    if "floor" not in spec or requested_workers is None or not packages or bounds is None:
+        return dict(spec)
+    width = useful_width(requested_workers, packages, bounds, durations or {})
+    return {**spec, "workers": min(requested_workers, max(spec["floor"], width))}

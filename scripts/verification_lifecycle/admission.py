@@ -17,7 +17,7 @@ from pathlib import Path
 import time
 
 import verification_resources as resources
-from verification_lifecycle.grants import allocated, minimum
+from verification_lifecycle.grants import allocated, minimum, phase_spec
 from verification_lifecycle.thinmint import scheduler_revision
 
 MAX_REQUESTS = 32
@@ -86,6 +86,11 @@ def batch_limit(capacity_limit=None, *, pressure=None):
     """Return the active batch ceiling for one admission decision."""
     _ = (capacity_limit, pressure)
     return DEFAULT_MAX_ACTIVE_BATCHES
+
+
+def serial_phase_admission(spec):
+    """Return a single-worker admission spec for a proven serial preparation or finalization phase."""
+    return phase_spec(spec, serial=True)
 
 
 def effective_operation_resources(operation):

@@ -834,7 +834,8 @@
       "locks": [
         "lint"
       ],
-      "workers": "shared"
+      "workers": "shared",
+      "floor": 2
     },
     "lint:vuln": {
       "locks": [
