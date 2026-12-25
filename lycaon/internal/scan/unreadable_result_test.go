@@ -144,3 +144,26 @@ func TestUnreadableScheduleHoldsUpOnlyItsFolder(t *testing.T) {
 		})
 	}
 }
+
+// Only a scan that ended without a result loses what cannot be read.
+func TestOnlyAnEndedScanDropsUnreadableParts(t *testing.T) {
+	for status, drops := range map[api.CodeScanStatus]bool{
+		api.CodeScanStatusPending: false, api.CodeScanStatusRunning: false, api.CodeScanStatusComplete: false,
+		api.CodeScanStatusFailed: true, api.CodeScanStatusCanceled: true, api.CodeScanStatusTimedOut: true, api.CodeScanStatusSuperseded: true,
+	} {
+		t.Run(string(status), func(t *testing.T) {
+			ctx := t.Context()
+			store := authorityTestStore(t)
+			scan := authorityScan("damaged", "assessment", t.TempDir(), "snapshot", "sast", api.ScanTargetFull, nil)
+			testutil.FailErr(t, "insert scan", store.Runs.Insert(ctx, scan, nil, ""))
+			_, err := store.DB().ExecContext(ctx, `UPDATE code_scans SET status = ?, runtime_json = '["damaged"]' WHERE id = 'damaged'`, string(status))
+			testutil.FailErr(t, "damage scan", err)
+			err = dropUnreadableStateTx(ctx, store.tx.queries, "damaged")
+			var stored string
+			testutil.FailErr(t, "read runtime", store.DB().QueryRowContext(ctx, `SELECT runtime_json FROM code_scans WHERE id = 'damaged'`).Scan(&stored))
+			if (err == nil) != drops || (stored == "") != drops {
+				t.Fatalf("runtime of a %s scan = %q, %v, want it dropped: %t", status, stored, err, drops)
+			}
+		})
+	}
+}

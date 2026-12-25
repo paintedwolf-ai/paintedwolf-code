@@ -2,6 +2,7 @@ package execution
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -151,5 +152,61 @@ func TestScanThatCannotEndHoldsUpNoOther(t *testing.T) {
 				t.Fatal("a scan passed over was claimed")
 			}
 		})
+	}
+}
+
+// While the store itself cannot be read, no scan ends and nothing is emptied.
+// Once it can be read again, the sound scan runs.
+func TestUnreadableStoreCostsNoScan(t *testing.T) {
+	store := scanbase.NewSQLStore(testdbfixture.Open(t, "scan.db"))
+	root := t.TempDir()
+	writeScanSource(t, root, "main.go", "package main\n")
+	snapshots := testSnapshots(t, store)
+	snapshot := publishTestSnapshot(t, snapshots, root)
+	created := time.Now().UTC().Add(-time.Hour)
+	for index, id := range []string{"sound", "damaged"} {
+		testutil.FailErr(t, "insert scan", store.Runs.Insert(t.Context(), api.CodeScan{
+			ID: id, CanonicalPath: root, ScannerID: "mock-" + id, Status: api.CodeScanStatusPending,
+			CreatedAt: created.Add(time.Duration(index) * time.Minute), SourceSnapshotID: snapshot,
+			Categories: []api.ScanCategory{api.ScanCategorySecurity},
+		}, nil, ""))
+	}
+	exec := func(statement string) {
+		_, err := store.DB().ExecContext(t.Context(), statement)
+		testutil.FailErr(t, statement, err)
+	}
+	contents := func() map[string]string {
+		rows, err := store.DB().QueryContext(t.Context(), `SELECT id, status || categories_json || runtime_json || created_at FROM code_scans`)
+		testutil.FailErr(t, "read scans", err)
+		defer func() { _ = rows.Close() }()
+		out := map[string]string{}
+		for rows.Next() {
+			var id, content string
+			testutil.FailErr(t, "read scan", rows.Scan(&id, &content))
+			out[id] = content
+		}
+		testutil.FailErr(t, "read scans", rows.Err())
+		return out
+	}
+	exec(`UPDATE code_scans SET runtime_json = '["damaged"]' WHERE id = 'damaged'`)
+	before := contents()
+	runner := NewRunner(store, &scanfixtures.MockRegistry{Scanner: &scanfixtures.MockScanner{}}, scanfixtures.DiscardIngester{}, scancfg.DefaultRunnerConfig(), nil)
+	runner.Snapshots = snapshots
+
+	exec(`ALTER TABLE scan_run_facts RENAME TO scan_run_facts_away`)
+	if err := runner.serviceWork(t.Context()); err == nil {
+		t.Error("an unreadable store was not reported")
+	}
+	if _, err := store.Runs.FinalizePendingFailure(t.Context(), "damaged", scanbase.FailureUnreadable, "damaged"); err == nil {
+		t.Error("a scan ended in an unreadable store")
+	}
+	exec(`ALTER TABLE scan_run_facts_away RENAME TO scan_run_facts`)
+	if after := contents(); !maps.Equal(before, after) {
+		t.Fatalf("scans = %v, want them unchanged: %v", after, before)
+	}
+	claimed, err := store.Runs.ClaimNext(t.Context())
+	testutil.FailErr(t, "claim after the store is back", err)
+	if claimed.ID != "sound" {
+		t.Fatalf("claimed %s, want the sound scan", claimed.ID)
 	}
 }

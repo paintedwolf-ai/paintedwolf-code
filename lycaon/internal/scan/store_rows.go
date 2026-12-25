@@ -84,14 +84,17 @@ func decodeParts(scanID string, parts []storedPart) error {
 	return nil
 }
 
-// dropUnreadable empties the parts that cannot be decoded and names them.
-func dropUnreadable(parts []storedPart) []string {
-	var dropped []string
+// dropUnreadable empties the parts that cannot be decoded and reports whether
+// there were any. The log keeps which part it was and its size, not its content.
+func dropUnreadable(ctx context.Context, scanID string, parts []storedPart) bool {
+	dropped := false
 	for _, part := range parts {
-		if *part.raw != "" && part.decode(*part.raw) != nil {
-			*part.raw = part.none
-			dropped = append(dropped, part.name)
+		if *part.raw == "" || part.decode(*part.raw) == nil {
+			continue
 		}
+		slog.WarnContext(ctx, "empty unreadable part of ended scan", "scan_id", scanID, "part", part.name, "bytes", len(*part.raw))
+		*part.raw = part.none
+		dropped = true
 	}
 	return dropped
 }
@@ -130,9 +133,11 @@ func dropUnreadableStateTx(ctx context.Context, q *db.Queries, id string) error 
 	if err != nil {
 		return err
 	}
+	if status := api.CodeScanStatus(row.Status); !status.IsTerminal() || status == api.CodeScanStatusComplete {
+		return fmt.Errorf("scan %s is %s: only a scan that ended without a result drops unreadable parts", id, status)
+	}
 	var scan api.CodeScan
-	dropped := dropUnreadable(stateParts(&row, &scan))
-	if len(dropped) > 0 {
+	if dropUnreadable(ctx, id, stateParts(&row, &scan)) {
 		if err := q.ReplaceScanState(ctx, db.ReplaceScanStateParams{
 			CategoriesJson: row.CategoriesJson, RuntimeJson: row.RuntimeJson, ProgressJson: row.ProgressJson,
 			CreatedAt: row.CreatedAt, StartedAt: db.NullString(row.StartedAt.String),
@@ -146,17 +151,13 @@ func dropUnreadableStateTx(ctx context.Context, q *db.Queries, id string) error 
 	if err != nil {
 		return fmt.Errorf("scan %s authority facts: %w", id, err)
 	}
-	if target := dropUnreadable(targetParts(&facts, &scan)); len(target) > 0 {
+	if dropUnreadable(ctx, id, targetParts(&facts, &scan)) {
 		if err := q.ReplaceScanRunTarget(ctx, db.ReplaceScanRunTargetParams{
 			TargetPathsJson: facts.TargetPathsJson, DeletedPathsJson: facts.DeletedPathsJson,
 			ExecutionManifestJson: facts.ExecutionManifestJson, ScanID: id,
 		}); err != nil {
 			return err
 		}
-		dropped = append(dropped, target...)
-	}
-	if len(dropped) > 0 {
-		slog.WarnContext(ctx, "ended scan had unreadable parts", "scan_id", id, "parts", dropped)
 	}
 	return nil
 }
