@@ -24,7 +24,7 @@ type Outcome string
 
 const (
 	// OutcomeCompleted is the only outcome with an exit status.
-	OutcomeCompleted     Outcome = "completed"
+	OutcomeCompleted Outcome = "completed"
 	// OutcomeRefused is a refusal that a later change can lift.
 	OutcomeRefused Outcome = "refused"
 	// OutcomeCeiling is a refusal that every run would meet again.
