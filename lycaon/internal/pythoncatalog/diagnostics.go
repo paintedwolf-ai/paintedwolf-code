@@ -66,7 +66,7 @@ func DiagnoseImport(manifest ImageManifest, requested string, managedRequestHelp
 	}
 	// Check known legacy or misspelled import names.
 	lower := strings.ToLower(trimmed)
-	if targetImport, ok := mustDistributionGuidance().ImportAliases[lower]; ok {
+	if targetImport, ok := mustHelpText().guidance.ImportAliases[lower]; ok {
 		if dist, found := manifest.FindByImport(targetImport); found {
 			return Diagnostic{
 				Kind:       DiagnosticWrongImportName,

@@ -231,7 +231,9 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.Admin.SessionView.HydrateSessionWorkspace(r.Context(), sess)
-	s.Admin.SessionView.EnrichSession(r.Context(), sess)
+	if err := s.Admin.SessionView.EnrichSession(r.Context(), sess); err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	httpio.WriteJSON(w, http.StatusOK, sess)
 }

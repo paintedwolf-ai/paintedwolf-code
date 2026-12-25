@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import artifact_paths
 from artifact_paths import run_root
 from verification_lifecycle import run_lease
 
@@ -48,6 +49,15 @@ class OperationTempExecution(unittest.TestCase):
         self.assertFalse(run.exists())
         self.assertFalse(temp.exists() or temp.is_symlink())
 
+    def test_a_starting_run_keeps_what_another_runs_application_put_beside_the_runs(self):
+        with run_lease.operation_temp("stage", self.root):
+            placed = self.root / ".application-folder"
+            placed.mkdir()
+            with run_lease.operation_temp("stage", self.root):
+                self.assertTrue(placed.is_dir(), "a starting run removed a folder in use")
+            (placed / "tree").write_text("work")
+        self.assertEqual((placed / "tree").read_text(), "work")
+
     def test_configured_temp_root_keeps_physical_unix_socket_paths_within_limit_and_cleans_run(self):
         # Match a 26-byte configured TMPDIR (e.g. /var/scratch/pw-runner/tmp); the compact
         # lease path keeps physical AF_UNIX socket paths well under 104/108-byte sun_path limits.
@@ -67,6 +77,15 @@ class OperationTempExecution(unittest.TestCase):
                 listener.bind(str(sock_path))
                 self.assertTrue(sock_path.is_socket())
         self.assertFalse(temp.parent.exists())
+
+    def test_a_mac_that_nobody_gave_a_temp_folder_leaves_room_for_a_tools_sockets(self):
+        default = "/private/var/folders/xx/0123456789abcdefghij0123456789/T"
+        with mock.patch.object(artifact_paths.sys, "platform", "darwin"), \
+                mock.patch.object(artifact_paths.os, "confstr", return_value=default):
+            root = run_root({"TMPDIR": default})
+            self.assertEqual(run_root({"TMPDIR": "/Volumes/tests"}).parent, Path("/Volumes/tests").resolve())
+        socket_path = root / "s.12345678" / "t" / "fixture-12345678" / "pgp-12345678" / "S.gpg-agent.browser"
+        self.assertLess(len(str(socket_path)), 104)
 
     def test_operation_environment_points_go_and_temp_into_the_run_and_keeps_the_host_temp(self):
         run = Path("/runs/stage.lease.x/tmp")
@@ -229,7 +248,7 @@ class TestRunPruneExecution(unittest.TestCase):
         with mock.patch.object(self.lease, "mount_points", lambda: next(tables)), mock.patch.object(
             self.lease, "force_unmount"
         ) as unmount:
-            self.lease.remove_unleased(link / run.name)
+            self.lease.remove_released(link / run.name)
         unmount.assert_called_once_with(mount)
         self.assertFalse(run.exists())
 
@@ -354,13 +373,6 @@ class PruneExecution(unittest.TestCase):
 
         self.assertTrue((stuck / ".lease").exists())
         self.assertIn(str(stuck), report)
-
-    def test_directory_without_a_lease_is_reclaimed(self):
-        stuck = self.run_dir("go-test.lease.partial")
-        (stuck / ".lease").unlink()
-
-        self.assertEqual(self.prune(), "")
-        self.assertFalse(stuck.exists())
 
     def test_mount_inside_a_stale_run_is_never_changed_or_crossed(self):
         mounted_run = self.run_dir("go-test.lease.mounted")

@@ -177,7 +177,7 @@ func openFIFO(path string, mode int) (*os.File, error) {
 }
 
 func wakeFIFO(path string) {
-	if fd, err := unix.Open(path, unix.O_RDWR|unix.O_NONBLOCK, 0); err == nil {
+	if fd, err := unix.Open(path, unix.O_RDWR|unix.O_NONBLOCK|unix.O_CLOEXEC, 0); err == nil {
 		_ = unix.Close(fd)
 	}
 }
