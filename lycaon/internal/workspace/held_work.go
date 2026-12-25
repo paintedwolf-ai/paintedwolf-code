@@ -27,7 +27,18 @@ func (m *Manager) SettleForRemoval(ctx context.Context, root string, unsealed *U
 	if err := m.SettleBranchRuntime(ctx, root); err != nil {
 		return RemovalConsent{}, err
 	}
-	return m.keepUnheldWork(ctx, branchRemoval{root: root, unsealed: unsealed}) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	return m.workKeeper().keepUnheldWork(ctx, branchRemoval{root: root, unsealed: unsealed}) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+}
+
+// workKeeper checks a tree before it is deleted, and moves what nothing else holds to the recovery folder.
+type workKeeper struct {
+	coordinator func() (*recovery.Coordinator, error)
+	// releases is false for a manager without a state folder, which has no retention to drop.
+	releases bool
+}
+
+func (m *Manager) workKeeper() workKeeper {
+	return workKeeper{coordinator: m.keepingCoordinator, releases: strings.TrimSpace(m.branchRoot) != ""}
 }
 
 // branchRemoval is a tree about to be deleted and what goes with it.
@@ -42,7 +53,7 @@ type branchRemoval struct {
 
 // keepUnheldWork is the one condition for deleting a branch tree. A tree equal to a checkpoint that
 // stays may go; what differs, or would go with its checkpoint, goes to the recovery folder first.
-func (m *Manager) keepUnheldWork(ctx context.Context, removal branchRemoval) (RemovalConsent, error) {
+func (k workKeeper) keepUnheldWork(ctx context.Context, removal branchRemoval) (RemovalConsent, error) {
 	name := jobIDForBranch(removal.root)
 	delta, err := treeDeltaOf(ctx, removal.root)
 	if err != nil {
@@ -53,19 +64,19 @@ func (m *Manager) keepUnheldWork(ctx context.Context, removal branchRemoval) (Re
 		delta.changed, delta.unlisted = changedSinceBaseline(ctx, removal.root, delta.meta, *removal.unsealed)
 	}
 	if delta.compared {
-		held, err := m.checkpointHolds(ctx, removal, delta)
+		held, err := k.checkpointHolds(ctx, removal, delta)
 		if err != nil {
 			return RemovalConsent{}, unresolvedRetention(name, delta.viewID, removal.root, err)
 		}
 		if !held {
-			if err := m.keepTree(ctx, name, removal.root, delta); err != nil {
+			if err := k.keepTree(ctx, name, removal.root, delta); err != nil {
 				return RemovalConsent{}, err
 			}
 		}
 	}
 	if !delta.complete && removal.releases && !removal.decided {
 		// The tree did not have the whole result, so the checkpoint may be all there is of it.
-		if err := m.keepReleasedCheckpoint(ctx, name); err != nil {
+		if err := k.keepReleasedCheckpoint(ctx, name); err != nil {
 			return RemovalConsent{}, unresolvedRetention(name, delta.viewID, removal.root, err)
 		}
 	}
@@ -74,7 +85,7 @@ func (m *Manager) keepUnheldWork(ctx context.Context, removal branchRemoval) (Re
 
 // checkpointHolds reports that every change of a tree is in a checkpoint, and that this checkpoint was
 // decided on or is still named by something after the removal.
-func (m *Manager) checkpointHolds(ctx context.Context, removal branchRemoval, delta treeDelta) (bool, error) {
+func (k workKeeper) checkpointHolds(ctx context.Context, removal branchRemoval, delta treeDelta) (bool, error) {
 	if delta.unlisted != nil || len(delta.changed) == 0 {
 		return delta.unlisted == nil, nil
 	}
@@ -85,7 +96,7 @@ func (m *Manager) checkpointHolds(ctx context.Context, removal branchRemoval, de
 	if removal.decided {
 		return true, nil
 	}
-	coord, err := m.keepingCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	coord, err := k.coordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if err != nil {
 		return false, err
 	}
@@ -98,16 +109,37 @@ func (m *Manager) checkpointHolds(ctx context.Context, removal branchRemoval, de
 
 // keepReleasedCheckpoint keeps the content of a checkpoint that nothing names after its worker's
 // retention is dropped.
-func (m *Manager) keepReleasedCheckpoint(ctx context.Context, name string) error {
-	if strings.TrimSpace(m.branchRoot) == "" {
-		return nil // releaseBranchRetention drops nothing then.
+func (k workKeeper) keepReleasedCheckpoint(ctx context.Context, name string) error {
+	if !k.releases {
+		return nil
 	}
-	services, err := m.layered() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	coord, err := k.coordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if err != nil {
 		return err
 	}
-	_, err = services.recovery.PreserveReleasedCheckpoint(ctx, name, "result of a worker's workspace that was removed before anyone decided on it")
+	_, err = coord.PreserveReleasedCheckpoint(ctx, name, "result of a worker's workspace that was removed before anyone decided on it")
 	return err
+}
+
+// keepTree moves a tree's changes to the recovery folder, or the whole tree if they could not be listed.
+func (k workKeeper) keepTree(ctx context.Context, jobID, root string, delta treeDelta) error {
+	coord, err := k.coordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	if err != nil {
+		return unresolvedRetention(jobID, delta.viewID, root, err)
+	}
+	err = delta.unlisted
+	switch {
+	case delta.unlisted == nil:
+		_, err = coord.PreserveChangedWorkingFiles(jobID, delta.viewID, "changed paths of a worker's workspace that was removed", delta.changed)
+	case ctx.Err() != nil:
+		// The caller gave up; this says nothing about the baseline.
+	default:
+		_, err = coord.PreserveWholeWorkingTree(jobID, delta.viewID, fmt.Sprintf("changes of a worker's workspace that was removed could not be listed: %v", delta.unlisted), root)
+	}
+	if err != nil {
+		return unresolvedRetention(jobID, delta.viewID, root, err)
+	}
+	return nil
 }
 
 // refuseUnheldWork is the condition for evicting a tree that is rebuilt from its checkpoint later. Work

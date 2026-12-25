@@ -312,7 +312,7 @@ func (m *Manager) createBranchSkeleton(
 	if err := os.MkdirAll(filepath.Dir(branchRoot), 0o700); err != nil {
 		return nil, RemovalConsent{}, classifyProvisionError(err)
 	}
-	consent, err := m.keepUnheldWork(ctx, branchRemoval{root: branchRoot}) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	consent, err := m.workKeeper().keepUnheldWork(ctx, branchRemoval{root: branchRoot}) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if err != nil {
 		return nil, RemovalConsent{}, err
 	}

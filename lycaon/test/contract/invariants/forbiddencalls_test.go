@@ -330,7 +330,7 @@ func check(root string) bool {
 // branchRemovalStub is the gate and the removal it allows.
 var branchRemovalStub = map[string]string{
 	"lycaon/internal/workspace/branch_removal.go": "package workspace\n\nimport \"os\"\n\ntype RemovalConsent struct{ root string }\n\nfunc (c RemovalConsent) removeTree() error { return os.RemoveAll(c.root) }\n",
-	"lycaon/internal/workspace/held_work.go":      "package workspace\n\ntype Manager struct{}\n\nfunc (m *Manager) keepUnheldWork(root string) RemovalConsent { return RemovalConsent{root: root} }\n",
+	"lycaon/internal/workspace/held_work.go":      "package workspace\n\ntype workKeeper struct{}\n\nfunc (k workKeeper) keepUnheldWork(root string) RemovalConsent { return RemovalConsent{root: root} }\n",
 }
 
 // pongoStub stands in for the template module: the render methods of

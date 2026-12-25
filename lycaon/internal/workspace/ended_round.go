@@ -42,27 +42,6 @@ func (m *Manager) ReleaseStoppedBranch(ctx context.Context, jobID, root string, 
 	return nil
 }
 
-// keepTree moves a tree's changes to the recovery folder, or the whole tree if they could not be listed.
-func (m *Manager) keepTree(ctx context.Context, jobID, root string, delta treeDelta) error {
-	coord, err := m.keepingCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-	if err != nil {
-		return unresolvedRetention(jobID, delta.viewID, root, err)
-	}
-	err = delta.unlisted
-	switch {
-	case delta.unlisted == nil:
-		_, err = coord.PreserveChangedWorkingFiles(jobID, delta.viewID, "changed paths of a worker's workspace that was removed", delta.changed)
-	case ctx.Err() != nil:
-		// The caller gave up; this says nothing about the baseline.
-	default:
-		_, err = coord.PreserveWholeWorkingTree(jobID, delta.viewID, fmt.Sprintf("changes of a worker's workspace that was removed could not be listed: %v", delta.unlisted), root)
-	}
-	if err != nil {
-		return unresolvedRetention(jobID, delta.viewID, root, err)
-	}
-	return nil
-}
-
 func (m *Manager) keepingCoordinator() (*recovery.Coordinator, error) {
 	if m.recovery != nil {
 		return m.recovery, nil

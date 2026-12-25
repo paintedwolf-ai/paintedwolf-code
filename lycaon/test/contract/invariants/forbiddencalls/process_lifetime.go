@@ -266,7 +266,7 @@ var workerViews = []invariants.Invariant{{
 	Name: "worker-branches-are-removed-with-consent",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/workspace", "RemovalConsent.removeTree"),
-		invariants.Func("internal/workspace", "Manager.keepUnheldWork"),
+		invariants.Func("internal/workspace", "workKeeper.keepUnheldWork"),
 	},
 	Check: func(r *invariants.Run) {
 		const (

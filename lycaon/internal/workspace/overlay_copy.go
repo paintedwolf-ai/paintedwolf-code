@@ -46,7 +46,7 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 			return err
 		}
 	}
-	consent, err := m.keepUnheldWork(ctx, branchRemoval{root: root, unsealed: binding.Unsealed, releases: true, decided: binding.Decided}) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	consent, err := m.workKeeper().keepUnheldWork(ctx, branchRemoval{root: root, unsealed: binding.Unsealed, releases: true, decided: binding.Decided}) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if err != nil {
 		return err
 	}
