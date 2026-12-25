@@ -57,7 +57,13 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 		return tctx, fmt.Errorf("%w: job not found", ErrTaskUnavailable)
 	}
 	// A write worker claims its branch; a reviewer its view of the subject.
-	if strings.TrimSpace(task.WorkspaceRoot) == "" && (task.EffectiveScope().IsWrite() || (m.branches != nil && m.branches.ReviewsWorker(ctx, task))) {
+	claims := task.EffectiveScope().IsWrite()
+	if !claims && m.branches != nil {
+		if claims, err = m.branches.ReviewsWorker(ctx, task); err != nil {
+			return tctx, fmt.Errorf("claim worker branch: %w", err)
+		}
+	}
+	if claims && strings.TrimSpace(task.WorkspaceRoot) == "" {
 		if m.branches == nil {
 			return tctx, fmt.Errorf("worker branch claim not available")
 		}

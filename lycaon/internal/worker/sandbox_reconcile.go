@@ -43,7 +43,7 @@ func RetainLanes(ctx context.Context, retained map[string]struct{}, laneRoots fu
 		return err
 	}
 	for _, root := range roots {
-		if name := branchName(root); name != "" {
+		if name := workspace.BranchName(root); name != "" {
 			retained[name] = struct{}{}
 		}
 	}
@@ -52,7 +52,7 @@ func RetainLanes(ctx context.Context, retained map[string]struct{}, laneRoots fu
 
 func retainTaskBranch(retained map[string]struct{}, task api.WorkerTask) {
 	retained[task.ID] = struct{}{}
-	if name := branchName(task.WorkspaceRoot); name != "" {
+	if name := workspace.BranchName(task.WorkspaceRoot); name != "" {
 		retained[name] = struct{}{}
 	}
 }

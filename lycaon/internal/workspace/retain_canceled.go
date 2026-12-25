@@ -25,7 +25,8 @@ var errNoRecoveryCoordinator = errors.New("no recovery coordinator to retain wor
 // that may never return must not stop the cancel. A failure to retain leaves the tree in place
 // and reports the worker unresolved. primary is the task's root, which qualifies changed paths
 // when the branch recorded no layout.
-func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselinePath string, primary projectroot.RootRef) error {
+func (m *Manager) RetainCanceledWork(ctx context.Context, root, baselinePath string, primary projectroot.RootRef) error {
+	jobID := BranchName(root)
 	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}

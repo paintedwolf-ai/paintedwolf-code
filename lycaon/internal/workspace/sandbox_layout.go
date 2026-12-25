@@ -348,7 +348,16 @@ func placementPreparation(decision workerplacement.Decision) Preparation {
 }
 
 // jobIDForBranch is the branch directory name: the worker job id.
-func jobIDForBranch(branchRoot string) string { return filepath.Base(filepath.Clean(branchRoot)) }
+func jobIDForBranch(branchRoot string) string { return BranchName(branchRoot) }
+
+// BranchName is the name a branch's recovery records, view and retention go by: its folder's name.
+// That is the job's id, or the lane's name when the folder outlives the jobs that ran in it.
+func BranchName(branchRoot string) string {
+	if branchRoot = strings.TrimSpace(branchRoot); branchRoot == "" {
+		return ""
+	}
+	return filepath.Base(filepath.Clean(branchRoot))
+}
 
 // BranchRootRefs returns branch paths with canonical root identities.
 func BranchRootRefs(branchRoot string) ([]projectroot.RootRef, error) {

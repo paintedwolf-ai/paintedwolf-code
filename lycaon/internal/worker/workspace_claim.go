@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"path/filepath"
@@ -65,10 +66,10 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	} else if pending {
 		return nil, ErrWorkerPrerequisitesPending
 	}
-	if !task.EffectiveScope().IsWrite() && !b.ReviewsWorker(ctx, task) {
-		return task, nil
-	}
 	if strings.TrimSpace(task.WorkspaceRoot) != "" {
+		if err := b.restoreClaimedTree(ctx, task); err != nil {
+			return nil, err
+		}
 		if task.EffectiveScope().IsWrite() {
 			if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
 				return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
@@ -76,9 +77,17 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 		}
 		return task, nil
 	}
+	if !task.EffectiveScope().IsWrite() {
+		if reviewer, err := b.ReviewsWorker(ctx, task); err != nil || !reviewer {
+			return task, err
+		}
+	}
 	claimCtx, stopPreparation := b.withWorkspacePreparation(ctx, task)
 	defer stopPreparation()
 	if err := b.provisionWorkerBranch(claimCtx, task); err != nil {
+		return nil, err
+	}
+	if err := b.restoreClaimedTree(claimCtx, task); err != nil {
 		return nil, err
 	}
 	if task.EffectiveScope().IsWrite() {
@@ -91,20 +100,48 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	return task, nil
 }
 
+// restoreClaimedTree rebuilds a branch whose tree was lost since a claim recorded it, as a restart
+// or retention loses a lane between rounds.
+func (b *BranchService) restoreClaimedTree(ctx context.Context, task *api.WorkerTask) error {
+	b.mu.Lock()
+	ws := b.workerWorkspace
+	b.mu.Unlock()
+	lease, _, err := ensureBranchTree(ctx, task, ws)
+	switch {
+	case err == nil:
+		lease.Release()
+		return nil
+	case branchTreeRefused(err):
+		return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+	case errors.Is(err, ErrWorkerBranchUnread):
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrWorkerBranchUnread, err)
+}
+
+// branchTreeRefused reports that a tree is known to be lost. Any other error leaves that open, so
+// the next attempt asks again.
+func branchTreeRefused(err error) bool {
+	return errors.Is(err, ErrWorkerBranchUnavailable) && !errors.Is(err, workspace.ErrBranchVolumeUnavailable)
+}
+
 // ReviewsWorker reports a read job that reviews a sealed result: it runs in
 // a view of that result, prepared like a lane.
-func (b *BranchService) ReviewsWorker(ctx context.Context, task *api.WorkerTask) bool {
+func (b *BranchService) ReviewsWorker(ctx context.Context, task *api.WorkerTask) (bool, error) {
 	b.mu.Lock()
 	lanes := b.lanes
 	b.mu.Unlock()
-	return lanes != nil && lanes.Reviews(ctx, task)
+	return lanes.Reviews(ctx, task)
 }
 
 func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.WorkerTask) error {
 	if task == nil || strings.TrimSpace(task.WorkspaceRoot) != "" {
 		return nil
 	}
-	reviewer := b.ReviewsWorker(ctx, task)
+	reviewer, err := b.ReviewsWorker(ctx, task)
+	if err != nil {
+		return err
+	}
 	if !task.EffectiveScope().IsWrite() && !reviewer {
 		return nil
 	}
@@ -288,7 +325,13 @@ func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.Wo
 	b.mu.Lock()
 	ws, lanes := b.workerWorkspace, b.lanes
 	b.mu.Unlock()
-	if ws == nil || lanes.Holds(ctx, task) {
+	if ws == nil {
+		return
+	}
+	if held, err := lanes.Holds(ctx, task); err != nil {
+		workerWorkspaceLog.Warn("worker workspace left in custody", "job_id", task.ID, "error", err)
+		return
+	} else if held {
 		return
 	}
 	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
@@ -355,7 +398,7 @@ func createTaskBranch(ctx context.Context, ws WorkerWorkspaceManager, roots []pr
 	return ws.CreateStackedWorkerBranch(ctx, roots, activeID, jobID, parentCheckpoint)
 }
 
-// ListBranchJobs reports every job that still names a branch tree.
+// ListBranchJobs reports every job with the branch folder it runs in.
 func (b *BranchService) ListBranchJobs(ctx context.Context) ([]BranchJob, error) {
 	rows, err := b.store.queries.ListWorkerJobsForBranchRetention(ctx)
 	if err != nil {
@@ -372,18 +415,14 @@ func (b *BranchService) ListBranchJobs(ctx context.Context) ([]BranchJob, error)
 				branchRoot = task.WorkspaceRoot
 			}
 		}
+		folder := workspace.BranchName(db.StringFromNull(row.WorkspaceRelpath))
+		if folder == "" {
+			folder = row.ID
+		}
 		out = append(out, BranchJob{
-			ID: row.ID, ProjectID: row.ProjectID, Branch: branchName(db.StringFromNull(row.WorkspaceRelpath)),
+			ID: row.ID, ProjectID: row.ProjectID, Branch: folder,
 			Sealed: branchJobSealed(status, mergeStatus, overlayID, branchRoot),
 		})
 	}
 	return out, nil
-}
-
-// branchName is the directory a branch root names, or "" for none.
-func branchName(root string) string {
-	if root = strings.TrimSpace(root); root == "" {
-		return ""
-	}
-	return filepath.Base(filepath.Clean(root))
 }

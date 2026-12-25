@@ -2,11 +2,13 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 )
 
 // EvictJobTree removes a branch tree while keeping its .meta sibling, so the
@@ -72,7 +74,7 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	releasePrep, err := AcquireBranchPreparation(ctx, jobIDForBranch(branchRoot))
+	releasePrep, err := AcquireBranchPreparation(ctx, BranchName(branchRoot))
 	if err != nil {
 		return SandboxLayout{}, err
 	}
@@ -93,13 +95,19 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	binding, err := m.createBranchSkeleton(ctx, branchRoot, layout, jobIDForBranch(branchRoot))
+	var unread []string
+	if meta.PreparationKind == adapter.PreparationMounted {
+		unread = []string{backingDirName}
+	}
+	binding, err := m.createBranchSkeleton(ctx, branchRoot, layout, BranchName(branchRoot), unread...)
 	if err != nil {
 		return SandboxLayout{}, err
 	}
 	if err := restore(ctx, layout, binding.Root); err != nil {
 		_ = os.RemoveAll(binding.Root)
-		return SandboxLayout{}, err
+		// The next attempt needs to know what this one was rebuilding.
+		meta.SnapshotComplete = false
+		return SandboxLayout{}, errors.Join(err, WriteJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot), meta))
 	}
 	if err := markSnapshotComplete(enginepaths.MetaDirForBranchRoot(binding.Root)); err != nil {
 		return SandboxLayout{}, err

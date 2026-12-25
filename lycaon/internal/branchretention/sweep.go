@@ -13,19 +13,12 @@ import (
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 
-// JobState is what the worker queue knows about one branch's job.
-type JobState struct {
-	// Sealed is true once the job has an overlay record, so its tree is
-	// rebuildable. Only sealed trees are ever reclaimed.
-	Sealed bool
-}
-
 // Deps are the queue facts and filesystem actions a sweep needs.
 type Deps struct {
 	BranchRoot string
-	// Jobs returns the state of every job that still names a branch tree,
-	// keyed by job id. A tree whose job is unknown is left to reconciliation.
-	Jobs func(ctx context.Context) (map[string]JobState, error)
+	// Sealed names the branch folders whose jobs all have their changes on
+	// record, so the tree is rebuildable. Only these are ever reclaimed.
+	Sealed func(ctx context.Context) (map[string]bool, error)
 	// Evict reclaims one tree; it reports workspace.ErrBranchInUse when a
 	// reader holds it, which the sweep treats as "not now".
 	Evict func(ctx context.Context, branchRoot string) error
@@ -56,9 +49,9 @@ func Sweep(ctx context.Context, deps Deps, cfg Config) (Report, error) {
 	if err != nil {
 		return Report{}, fmt.Errorf("branch retention: inventory: %w", err)
 	}
-	jobs, err := deps.Jobs(ctx)
+	sealed, err := deps.Sealed(ctx)
 	if err != nil {
-		return Report{}, fmt.Errorf("branch retention: job states: %w", err)
+		return Report{}, fmt.Errorf("branch retention: sealed branches: %w", err)
 	}
 	report := Report{}
 	var candidates []workspace.JobTree
@@ -68,7 +61,7 @@ func Sweep(ctx context.Context, deps Deps, cfg Config) (Report, error) {
 		}
 		report.Trees++
 		report.AllocatedBytes += tree.AllocatedBytes
-		if state, ok := jobs[tree.JobID]; ok && state.Sealed {
+		if sealed[tree.JobID] {
 			candidates = append(candidates, tree)
 		}
 	}

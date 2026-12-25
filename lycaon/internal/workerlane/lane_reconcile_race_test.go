@@ -430,3 +430,7 @@ func TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile(t *testing.T) {
 		}
 	}
 }
+
+func (w *barrierWorkspaces) BranchUsable(branchRoot string) (bool, error) {
+	return w.inner.BranchUsable(branchRoot)
+}

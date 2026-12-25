@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -210,6 +211,11 @@ func TestAnOpenRoundGoesOnAfterARestartWithItsNewestFile(t *testing.T) {
 				if after, ok := h.engine.Queue.Get(round.ID); !ok || after.Status != api.WorkerStatusRunning {
 					t.Fatalf("after the restart the round is %+v", after)
 				}
+				folders, err := h.engine.Queue.Branches.BranchFolders(t.Context())
+				testutil.FailErr(t, "pair folders and jobs", err)
+				if jobs := folders[workspace.BranchName(round.WorkspaceRoot)]; len(jobs) == 0 || jobs[len(jobs)-1].ID != round.ID {
+					t.Fatalf("the round's folder leads to %+v", jobs)
+				}
 				again := h.open(round.ID)
 				again.ClaimToken = round.ClaimToken
 				h.requireFile(again, notesPath, "unfinished\n")
@@ -241,6 +247,57 @@ func TestTheNextRoundAfterARestartFindsTheWorkersFolder(t *testing.T) {
 
 			next := h.start("job-2")
 			h.requireFile(next, primaryPath, "first round\n")
+		})
+	}
+}
+
+// A reviewer publishes nothing, so a restart gives it back the sealed result its view started on.
+func TestAReviewerSeesItsSubjectAfterARestart(t *testing.T) {
+	h := newRoundHost(t, roundKind{lane: true, mounted: true})
+	round := h.start("job-1")
+	h.write(round, primaryPath, "result\n")
+	h.finish(round, primaryPath)
+	_, subject, _ := workspace.BranchCheckpoint(round.WorkspaceRoot)
+	roots := []projectroot.RootRef{{ID: fixtureRootID, Label: fixtureRootID, Path: h.project, IsPrimary: true}}
+	view, _, err := h.engine.Workspace.CreateStackedWorkerBranch(t.Context(), roots, fixtureRootID, "reviewer.1", subject)
+	testutil.FailErr(t, "prepare the reviewer's view", err)
+	reviewer := &api.WorkerTask{WorkspaceRoot: view.Root}
+	h.stop(reviewer)
+
+	h.startAgain()
+
+	rebuilt, err := h.engine.Workspace.RebuildRecoveredBranch(t.Context(), view.Root)
+	if err != nil || !rebuilt {
+		t.Fatalf("rebuilt=%v err=%v", rebuilt, err)
+	}
+	h.requireFile(reviewer, primaryPath, "result\n")
+}
+
+// Retention may reclaim a finished round's folder unless its worker goes on in it.
+func TestRetentionFindsEveryFinishedRoundsFolder(t *testing.T) {
+	for name, kind := range roundKinds {
+		t.Run(name, func(t *testing.T) {
+			h := newRoundHost(t, kind)
+			round := h.start("job-1")
+			h.write(round, primaryPath, "result\n")
+			h.finish(round, primaryPath)
+			reclaimable := func() bool {
+				t.Helper()
+				sealed, err := h.engine.Queue.Branches.SealedBranches(t.Context())
+				testutil.FailErr(t, "read the sealed folders", err)
+				return sealed[workspace.BranchName(round.WorkspaceRoot)]
+			}
+			if got := reclaimable(); got == kind.lane {
+				t.Fatalf("reclaimable while the worker is open = %v", got)
+			}
+			if !kind.lane {
+				return
+			}
+			_, err := h.engine.Records.Close(t.Context(), h.coord, workerrecords.Op{ID: "close"}, h.workerID, "done")
+			testutil.FailErr(t, "close the worker", err)
+			if !reclaimable() {
+				t.Fatal("a closed worker's folder is never reclaimed")
+			}
 		})
 	}
 }

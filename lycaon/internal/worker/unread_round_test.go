@@ -24,7 +24,15 @@ func TestAFolderStaysWhileItsRoundCannotBeRead(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("fail: won=%v err=%v", won, err)
 	}
-	if !workspace.BranchTreePresent(task.WorkspaceRoot) {
+	if !treePresent(t, task.WorkspaceRoot) {
 		t.Fatal("the folder was removed")
 	}
+}
+
+// treePresent reads whether a branch's tree is there.
+func treePresent(t *testing.T, root string) bool {
+	t.Helper()
+	present, err := workspace.BranchTreePresent(root)
+	testutil.FailErr(t, "look for the tree", err)
+	return present
 }
