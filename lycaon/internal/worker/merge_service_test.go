@@ -115,11 +115,9 @@ func (s *mergeStoreStub) CommitPromotion(ctx context.Context, _ string, _ string
 			}
 		}
 	}
-	delivery, err := sourcefeed.EmitBatchTx(ctx, nil, commit.Changes)
-	if err != nil {
+	if err := sourcefeed.EmitBatch(ctx, commit.Changes); err != nil {
 		return err
 	}
-	delivery.DeliverCommitted()
 	s.status = api.WorkerMergeStatusMerged
 	return nil
 }

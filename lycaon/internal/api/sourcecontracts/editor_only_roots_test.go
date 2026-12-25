@@ -32,6 +32,9 @@ func TestEditorOperationsWorkInProtectedAttachedRoots(t *testing.T) {
 	srv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sessionstore.NewSQL(database)), func(d *hostapi.Dependencies) {
 		d.Source.EditorDocuments = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, documentcore.New)
 	})
+	t.Cleanup(func() {
+		testutil.FailErr(t, "close document service", srv.Sources.Editor.EditorDocuments.Close(context.Background()))
+	})
 	// Inspect disk only after the mutation has returned its terminal answer.
 	never := make(chan struct{})
 	srv.Sources.Mutations.SyncWindow = func(context.Context) <-chan struct{} { return never }

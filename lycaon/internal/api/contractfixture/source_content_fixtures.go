@@ -2,6 +2,7 @@ package contractfixture
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -35,6 +36,9 @@ func NewSourceContentFixture(t *testing.T, raw []byte) SourceContentFixture {
 	ledger, database, withLedger := TestSourceLedger(t)
 	srv := NewTestServer(t, withLedger, WithSessionStore(sessionstore.NewSQL(database)), func(d *hostapi.Dependencies) {
 		d.Source.EditorDocuments = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, documentcore.New)
+	})
+	t.Cleanup(func() {
+		testutil.FailErr(t, "close document service", srv.Sources.Editor.EditorDocuments.Close(context.Background()))
 	})
 	dir := t.TempDir()
 	path := filepath.Join(dir, "content.txt")

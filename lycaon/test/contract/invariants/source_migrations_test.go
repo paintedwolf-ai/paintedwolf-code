@@ -99,7 +99,7 @@ func EmitBatchTx() {}
 		editor: "package editordoc" + importFeed + "type saveCommitter struct{}; func (saveCommitter) commit() { feed.EmitTx() }",
 		"lycaon/internal/projectsource/commit.go": "package projectsource" + importFeed + `
 type sourceSettlement struct{}
-func commitSourceMutationTxWithCache() { feed.EmitBatchTx() }
+func stageMutationEvent() { feed.EmitBatchTx() }
 func (s *sourceSettlement) commitWithoutStore() { feed.EmitBatch() }
 `,
 		"lycaon/internal/tools/native/record.go": "package native" + importFeed + `
