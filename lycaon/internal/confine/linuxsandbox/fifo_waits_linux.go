@@ -264,20 +264,23 @@ func (w *fifoWaits) abandon(wait *fifoWait) {
 		_ = unix.Close(wait.opened)
 		return
 	}
+	// A write end alone can't be opened before the reader is in its open.
+	flags := unix.O_RDWR
+	if wait.writes() {
+		flags = unix.O_RDONLY
+	}
+	fd, err := wait.open(flags | unix.O_NONBLOCK)
+	if err != nil {
+		w.settled.Broadcast()
+		return
+	}
+	wait.releaser = fd
 	for _, other := range w.threads {
 		if other.opened < 0 && other.sameFIFO(wait.fifoOpen) {
 			other.released = true
 		}
 	}
 	w.releasing[wait] = struct{}{}
-	// A write end alone can't be opened before the reader is in its open.
-	flags := unix.O_RDWR
-	if wait.writes() {
-		flags = unix.O_RDONLY
-	}
-	if fd, err := wait.open(flags | unix.O_NONBLOCK); err == nil {
-		wait.releaser = fd
-	}
 	w.settled.Broadcast()
 }
 
