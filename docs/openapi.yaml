@@ -45128,14 +45128,6 @@ components:
         detail:
           type: string
           description: What was wrong, for display beside the part.
-    ApprovalGrantReach:
-      type: string
-      description: |
-        Where a lease holds. A device lease that names a project holds only there; one without a project holds in every project. Something of the machine is always saved without one.
-      enum:
-        - chat
-        - project
-        - every_project
     RefusedProtectionFile:
       x-go-generate: true
       type: object
@@ -45155,6 +45147,14 @@ components:
           type: boolean
           description: |
             The last version the host could use applies instead. When false, the file's protections do not apply.
+    ApprovalGrantReach:
+      type: string
+      description: |
+        Where a lease holds. A device lease that names a project holds only there; one without a project holds in every project. Something of the machine is always saved without one.
+      enum:
+        - chat
+        - project
+        - every_project
     SocketCapabilityAuthority:
       type: string
       enum:
