@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -53,13 +54,17 @@ func (r *SQLRegistry) CreatePromotion(
 	if err != nil {
 		return nil, err
 	}
-	p, err := r.createPromotionLocked(ctx, projectID, folder, initGit)
+	destinationIdentity, err := fspath.EntryIdentity(folder)
+	if err != nil {
+		return nil, fmt.Errorf("identify promotion destination: %w", err)
+	}
+	p, err := r.createPromotionLocked(ctx, projectID, folder, destinationIdentity, initGit)
 	if err == nil {
 		r.notifyProjectEvents()
 	}
 	return p, err
 }
-func (r *SQLRegistry) createPromotionLocked(ctx context.Context, projectID, folder string, initGit bool) (*Promotion, error) {
+func (r *SQLRegistry) createPromotionLocked(ctx context.Context, projectID, folder, destinationIdentity string, initGit bool) (*Promotion, error) {
 	lock := r.folders.acquire(projectID)
 	defer lock.Unlock()
 	tx, err := r.db.BeginTx(ctx, nil)
@@ -79,15 +84,16 @@ func (r *SQLRegistry) createPromotionLocked(ctx context.Context, projectID, fold
 	stagePath, reservationPath := promotionPaths(projectID, folder)
 	now := time.Now().UTC()
 	if err := q.CreateProjectPromotion(ctx, db.CreateProjectPromotionParams{
-		ProjectID:       projectID,
-		RootID:          root.ID,
-		SourcePath:      root.Path,
-		DestinationPath: folder,
-		StagePath:       stagePath,
-		ReservationPath: reservationPath,
-		InitGit:         boolToInt64(initGit),
-		CreatedAt:       timelayout.Format(now),
-		UpdatedAt:       timelayout.Format(now),
+		ProjectID:           projectID,
+		RootID:              root.ID,
+		SourcePath:          root.Path,
+		DestinationPath:     folder,
+		StagePath:           stagePath,
+		ReservationPath:     reservationPath,
+		InitGit:             boolToInt64(initGit),
+		CreatedAt:           timelayout.Format(now),
+		UpdatedAt:           timelayout.Format(now),
+		DestinationIdentity: destinationIdentity,
 	}); err != nil {
 		if db.IsUniqueConstraint(err) {
 			return nil, ErrPromotionConflict
