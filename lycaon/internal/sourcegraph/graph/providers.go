@@ -28,12 +28,12 @@ type providerReservedWordSpec struct {
 // Vocabulary is expressed in named CST kinds. Punctuation and implicit exits
 // are interpreted against original byte ranges, never via SQL rewriting.
 type descriptor struct {
-	functions, calls, containers string
-	tail                         bool
-	construct                    string
-	scope                        profile
-	names                        namePolicy
-	module                       moduleIdentity
+	functions, calls string
+	tail             bool
+	construct        string
+	scope            profile
+	names            namePolicy
+	module           moduleIdentity
 }
 
 // moduleIdentity is how a language names the module an import refers to.
@@ -83,9 +83,8 @@ func init() {
 	}
 }
 
-func (d descriptor) function(kind string) bool  { return has(d.functions, kind) }
-func (d descriptor) call(kind string) bool      { return has(d.calls, kind) }
-func (d descriptor) container(kind string) bool { return has(d.containers, kind) }
+func (d descriptor) function(kind string) bool { return has(d.functions, kind) }
+func (d descriptor) call(kind string) bool     { return has(d.calls, kind) }
 func has(names, kind string) bool {
 	for word := range strings.FieldsSeq(names) {
 		if word == kind {
@@ -104,87 +103,95 @@ const (
 )
 
 var providers = map[string]descriptor{
-	"apex":       {"method_declaration constructor_declaration", "method_invocation object_creation_expression", "class_declaration", false, "static_method", specialized, nameCaseInsensitive, pathModule},
-	"bash":       {"function_definition", "command", "", false, "literal_function", specialized, nameSyntaxOnly, pathModule},
-	"c":          {"function_definition", "call_expression", "", false, "translation_unit", lexical, nameC, pathModule},
-	"c_sharp":    {"method_declaration local_function_statement lambda_expression", "invocation_expression object_creation_expression", "class_declaration namespace_declaration", false, "using_alias", specialized, nameSyntaxOnly, declaredPackage},
-	"cairo":      {"function_definition function_item", "call_expression function_call", "mod_item", true, "module_use", lexical, nameSyntaxOnly, pathModule},
-	"circom":     {"template_definition function_definition template_declaration", "call_expression function_call", "", false, "template_input", specialized, nameSyntaxOnly, pathModule},
-	"clojure":    {"", "list_lit", "", true, "namespace_alias", specialized, nameSyntaxOnly, declaredPackage},
-	"commonlisp": {"", "list_lit", "", true, "labels", specialized, nameCaseInsensitive, declaredPackage},
-	"cpp":        {"function_definition lambda_expression", "call_expression new_expression", "namespace_definition class_specifier", false, "namespace_overload", specialized, nameSyntaxOnly, declaredPackage},
-	"dart":       {"function_signature method_signature lambda_expression", "selector invocation_expression new_expression", "class_definition", true, "prefixed_import", specialized, nameLeadingUnderscore, pathModule},
+	"apex":       {"method_declaration constructor_declaration", "method_invocation object_creation_expression", false, "static_method", specialized, nameCaseInsensitive, pathModule},
+	"bash":       {"function_definition", "command", false, "literal_function", specialized, nameSyntaxOnly, pathModule},
+	"c":          {"function_definition", "call_expression", false, "translation_unit", lexical, nameC, pathModule},
+	"c_sharp":    {"method_declaration local_function_statement lambda_expression", "invocation_expression object_creation_expression", false, "using_alias", specialized, nameSyntaxOnly, declaredPackage},
+	"cairo":      {"function_definition function_item", "call_expression function_call", true, "module_use", lexical, nameSyntaxOnly, pathModule},
+	"circom":     {"template_definition function_definition template_declaration", "call_expression function_call", false, "template_input", specialized, nameSyntaxOnly, pathModule},
+	"clojure":    {"", "list_lit", true, "namespace_alias", specialized, nameSyntaxOnly, declaredPackage},
+	"commonlisp": {"", "list_lit", true, "labels", specialized, nameCaseInsensitive, declaredPackage},
+	"cpp":        {"function_definition lambda_expression", "call_expression new_expression", false, "namespace_overload", specialized, nameSyntaxOnly, declaredPackage},
+	"dart":       {"function_signature method_signature lambda_expression", "selector invocation_expression new_expression", true, "prefixed_import", specialized, nameLeadingUnderscore, pathModule},
 	"dockerfile": {construct: "stage", scope: structural, names: nameSyntaxOnly},
-	"elixir":     {"", "call", "", true, "pipeline", specialized, nameElixir, declaredPackage},
-	"go":         {"function_declaration method_declaration func_literal", "call_expression", "", false, "package_alias", lexical, nameGo, goDirectory},
-	"groovy":     {"function_definition method_declaration", "function_call method_invocation", "class_definition", false, "class_call", specialized, nameSyntaxOnly, declaredPackage},
-	"hack":       {"function_declaration method_declaration anonymous_function", "call_expression new_expression", "class_declaration namespace_declaration", false, "namespace_static", specialized, nameSyntaxOnly, declaredPackage},
+	"elixir":     {"", "call", true, "pipeline", specialized, nameElixir, declaredPackage},
+	"go":         {"function_declaration method_declaration func_literal", "call_expression", false, "package_alias", lexical, nameGo, goDirectory},
+	"groovy":     {"function_definition method_declaration", "function_call method_invocation", false, "class_call", specialized, nameSyntaxOnly, declaredPackage},
+	"hack":       {"function_declaration method_declaration anonymous_function", "call_expression new_expression", false, "namespace_static", specialized, nameSyntaxOnly, declaredPackage},
 	"hcl":        {construct: "local_traversal", scope: structural, names: nameSyntaxOnly},
 	"html":       {construct: "label_control", scope: structural, names: nameSyntaxOnly},
-	"java":       {functions: "method_declaration constructor_declaration lambda_expression", calls: "method_invocation object_creation_expression", containers: "class_declaration interface_declaration", construct: "static_import", scope: specialized, names: nameSyntaxOnly, module: headerPackage},
+	"java":       {functions: "method_declaration constructor_declaration lambda_expression", calls: "method_invocation object_creation_expression", construct: "static_import", scope: specialized, names: nameSyntaxOnly, module: headerPackage},
 	"javascript": web,
 	"json":       {construct: "json_pointer", scope: structural, names: nameSyntaxOnly},
-	"jsonnet":    {"bind", "functioncall", "", true, "local_function", specialized, nameSyntaxOnly, pathModule},
-	"julia":      {"function_definition short_function_definition", "call_expression macrocall_expression", "module_definition", true, "module_method", specialized, nameSyntaxOnly, declaredPackage},
-	"kotlin":     {"function_declaration lambda_literal", "call_expression", "class_declaration object_declaration", false, "import_alias", specialized, nameSyntaxOnly, headerPackage},
-	"lua":        {"function_declaration function_definition", "function_call", "", false, "captured_function", specialized, nameSyntaxOnly, pathModule},
-	"move":       {"function_declaration", "call_expression dot_expression indirect_call_expression", "module_declaration", true, "module_address", specialized, nameSyntaxOnly, declaredPackage},
-	"ocaml":      {"let_binding fun_expression", "application_expression", "module_definition", true, "module_alias", specialized, nameOCaml, pathModule},
-	"perl":       {"subroutine_declaration_statement subroutine_declaration", "function_call_expression ambiguous_function_call_expression method_call_expression coderef_call_expression", "package_statement", true, "package_subroutine", specialized, nameSyntaxOnly, declaredPackage},
-	"php":        {"function_definition method_declaration anonymous_function arrow_function", "function_call_expression member_call_expression scoped_call_expression nullsafe_member_call_expression object_creation_expression", "class_declaration namespace_definition", false, "function_alias", specialized, nameCaseInsensitive, declaredPackage},
-	"powershell": {"function_statement", "command invokation_expression", "", false, "literal_function", specialized, nameCaseInsensitive, pathModule},
-	"promql":     {"", "function_call call", "", false, "range_selector", specialized, nameUnsupported, pathModule},
+	"jsonnet":    {"bind", "functioncall", true, "local_function", specialized, nameSyntaxOnly, pathModule},
+	"julia":      {"function_definition short_function_definition", "call_expression macrocall_expression", true, "module_method", specialized, nameSyntaxOnly, declaredPackage},
+	"kotlin":     {"function_declaration lambda_literal", "call_expression", false, "import_alias", specialized, nameSyntaxOnly, headerPackage},
+	"lua":        {"function_declaration function_definition", "function_call", false, "captured_function", specialized, nameSyntaxOnly, pathModule},
+	"move":       {"function_declaration", "call_expression dot_expression indirect_call_expression", true, "module_address", specialized, nameSyntaxOnly, declaredPackage},
+	"ocaml":      {"let_binding fun_expression", "application_expression", true, "module_alias", specialized, nameOCaml, pathModule},
+	"perl":       {"subroutine_declaration_statement subroutine_declaration", "function_call_expression ambiguous_function_call_expression method_call_expression coderef_call_expression", true, "package_subroutine", specialized, nameSyntaxOnly, declaredPackage},
+	"php":        {"function_definition method_declaration anonymous_function arrow_function", "function_call_expression member_call_expression scoped_call_expression nullsafe_member_call_expression object_creation_expression", false, "function_alias", specialized, nameCaseInsensitive, declaredPackage},
+	"powershell": {"function_statement", "command invokation_expression", false, "literal_function", specialized, nameCaseInsensitive, pathModule},
+	"promql":     {"", "function_call call", false, "range_selector", specialized, nameUnsupported, pathModule},
 	"proto":      {construct: "imported_message", scope: structural, names: nameSyntaxOnly},
-	"python":     {functions: "function_definition lambda", calls: "call", containers: "class_definition", construct: "from_import", scope: lexical, names: nameLeadingUnderscore, module: pythonLayout},
-	"ql":         {"classlessPredicate predicateDefinition", "call_or_unqual_agg_expr qualified_expr", "class", false, "predicate_arity", specialized, nameSyntaxOnly, pathModule},
-	"r":          {"function_definition", "call", "", true, "closure", specialized, nameSyntaxOnly, pathModule},
-	"ruby":       {"method singleton_method lambda", "call", "class module", true, "singleton", specialized, nameFirstCase, pathModule},
-	"rust":       {"function_item closure_expression", "call_expression macro_invocation", "mod_item impl_item", true, "module_use", lexical, nameSyntaxOnly, pathModule},
-	"scala":      {"function_definition lambda_expression", "call_expression instance_expression", "class_definition object_definition", true, "renamed_import", specialized, nameSyntaxOnly, declaredPackage},
-	"scheme":     {"", "list", "", true, "letrec", specialized, nameSyntaxOnly, declaredPackage},
-	"solidity":   {"function_definition constructor_definition", "call_expression emit_statement", "contract_declaration library_declaration interface_declaration", false, "library_call", specialized, nameSyntaxOnly, pathModule},
-	"swift":      {"function_declaration lambda_literal", "call_expression", "class_declaration", true, "argument_label", specialized, nameSyntaxOnly, declaredPackage},
+	"python":     {functions: "function_definition lambda", calls: "call", construct: "from_import", scope: lexical, names: nameLeadingUnderscore, module: pythonLayout},
+	"ql":         {"classlessPredicate memberPredicate", "call_or_unqual_agg_expr qualified_expr", false, "predicate_arity", specialized, nameSyntaxOnly, pathModule},
+	"r":          {"function_definition", "call", true, "closure", specialized, nameSyntaxOnly, pathModule},
+	"ruby":       {"method singleton_method lambda", "call", true, "singleton", specialized, nameFirstCase, pathModule},
+	"rust":       {"function_item closure_expression", "call_expression macro_invocation", true, "module_use", lexical, nameSyntaxOnly, pathModule},
+	"scala":      {"function_definition lambda_expression", "call_expression instance_expression", true, "renamed_import", specialized, nameSyntaxOnly, declaredPackage},
+	"scheme":     {"", "list", true, "letrec", specialized, nameSyntaxOnly, declaredPackage},
+	"solidity":   {"function_definition constructor_definition", "call_expression emit_statement", false, "library_call", specialized, nameSyntaxOnly, pathModule},
+	"swift":      {"function_declaration lambda_literal", "call_expression", true, "argument_label", specialized, nameSyntaxOnly, declaredPackage},
 	"typescript": web,
-	"vue":        {functions: web.functions, calls: web.calls, containers: web.containers, construct: "script", scope: specialized, names: web.names},
+	"vue":        {functions: web.functions, calls: web.calls, construct: "script", scope: specialized, names: web.names},
 	"xml":        {construct: "namespace", scope: structural, names: nameXML},
 	"yaml":       {construct: "anchor", scope: structural, names: nameSyntaxOnly},
 }
-var web = descriptor{functions: "function_declaration method_definition arrow_function function_expression generator_function_declaration", calls: "call_expression new_expression", containers: "class_declaration", construct: "named_import", scope: lexical, names: nameJS}
+var web = descriptor{functions: "function_declaration method_definition arrow_function function_expression generator_function_declaration", calls: "call_expression new_expression", construct: "named_import", scope: lexical, names: nameJS}
 
-// unboundImports names, per grammar, the import forms of its language that
-// bind no names in the graph, so calls through them stay in unresolved_calls.
-var unboundImports = map[string][]string{
-	"bash":       {"wildcard"},
-	"c_sharp":    {"module", "wildcard"},
-	"circom":     {"wildcard"},
-	"clojure":    {"wildcard"},
-	"commonlisp": {"wildcard"},
-	"cpp":        {"module", "wildcard"},
-	"dart":       {"wildcard"},
-	"elixir":     {"wildcard"},
-	"go":         {"wildcard"},
-	"groovy":     {"module", "wildcard"},
-	"hack":       {"module"},
-	"java":       {"module", "wildcard"},
-	"jsonnet":    {"module"},
-	"julia":      {"module", "wildcard"},
-	"kotlin":     {"module", "wildcard"},
-	"lua":        {"module"},
-	"move":       {"module"},
-	"ocaml":      {"module", "wildcard"},
-	"perl":       {"module"},
-	"php":        {"module"},
-	"powershell": {"wildcard"},
-	"python":     {"wildcard"},
-	"ql":         {"module", "wildcard"},
-	"r":          {"wildcard"},
-	"ruby":       {"module", "wildcard"},
-	"rust":       {"wildcard"},
-	"scala":      {"module", "wildcard"},
-	"scheme":     {"module", "wildcard"},
-	"solidity":   {"module", "wildcard"},
-	"swift":      {"module", "wildcard"},
-	"vue":        {"module", "named"},
+// unboundImport is what a language writes to import names that the graph does not
+// bind. Calls through them stay in unresolved_calls.
+type unboundImport struct {
+	forms []string
+	// nodes are the statements that import. Where an import is a call instead,
+	// calls is its node and heads what it calls.
+	nodes        string
+	calls, heads string
+}
+
+var unboundImports = map[string]unboundImport{
+	"bash":       {forms: []string{"wildcard"}, calls: "command", heads: "source ."},
+	"c_sharp":    {forms: []string{"module", "wildcard"}, nodes: "using_directive"},
+	"circom":     {forms: []string{"wildcard"}, nodes: "include_directive"},
+	"clojure":    {forms: []string{"wildcard"}, calls: "list_lit", heads: "ns"},
+	"commonlisp": {forms: []string{"wildcard"}, calls: "list_lit", heads: "defpackage in-package"},
+	"cpp":        {forms: []string{"module", "wildcard"}, nodes: "using_declaration namespace_alias_definition"},
+	"dart":       {forms: []string{"wildcard"}, nodes: "import_or_export"},
+	"elixir":     {forms: []string{"wildcard"}, calls: "call", heads: "import alias"},
+	"go":         {forms: []string{"module", "wildcard"}},
+	"groovy":     {forms: []string{"module", "wildcard"}, nodes: "groovy_import"},
+	"hack":       {forms: []string{"module"}, nodes: "namespace_use_declaration"},
+	"java":       {forms: []string{"module", "wildcard"}, nodes: "import_declaration"},
+	"jsonnet":    {forms: []string{"module"}},
+	"julia":      {forms: []string{"module", "wildcard"}, nodes: "using_statement import_statement", calls: "call_expression", heads: "include"},
+	"kotlin":     {forms: []string{"module", "wildcard"}, nodes: "import_header"},
+	"lua":        {forms: []string{"module"}},
+	"move":       {forms: []string{"module"}, nodes: "use_declaration"},
+	"ocaml":      {forms: []string{"module", "wildcard"}, nodes: "open_module"},
+	"perl":       {forms: []string{"module"}, nodes: "use_statement"},
+	"php":        {forms: []string{"module"}, nodes: "namespace_use_declaration"},
+	"powershell": {forms: []string{"wildcard"}, calls: "command", heads: "."},
+	"python":     {forms: []string{"wildcard"}},
+	"ql":         {forms: []string{"module", "wildcard"}, nodes: "importDirective import"},
+	"r":          {forms: []string{"wildcard"}, calls: "call", heads: "source"},
+	"ruby":       {forms: []string{"module", "wildcard"}, calls: "call", heads: "require require_relative include"},
+	"rust":       {forms: []string{"wildcard"}},
+	"scala":      {forms: []string{"module", "wildcard"}, nodes: "import_declaration"},
+	"scheme":     {forms: []string{"module", "wildcard"}, calls: "list", heads: "import"},
+	"solidity":   {forms: []string{"module", "wildcard"}, nodes: "import_directive"},
+	"swift":      {forms: []string{"module", "wildcard"}, nodes: "import_declaration"},
+	"vue":        {forms: []string{"module", "named"}, nodes: "import_statement"},
 }
 
 // ImportReason is the registry reason for imports in a grammar whose
@@ -196,7 +203,7 @@ func ImportReason(forms []string) string {
 // Every observable capability and coverage fallback comes from this registry.
 func capability(lang, rel string) (string, string, string) {
 	construct, status, reason := enumerated(lang, rel)
-	if forms := unboundImports[lang]; rel == "imports" && status != relation.SupportInapplicable && len(forms) > 0 {
+	if forms := unboundImports[lang].forms; rel == "imports" && status != relation.SupportInapplicable && len(forms) > 0 {
 		return construct, relation.SupportPartial, ImportReason(forms)
 	}
 	return construct, status, reason

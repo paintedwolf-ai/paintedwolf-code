@@ -28,7 +28,7 @@ func (e factExtractor) ExtractDeclarations(_ context.Context, path string, conte
 	}
 	facts := &filefacts.File{Path: path, Lang: "go", Size: int64(len(content)), Decls: []filefacts.Decl{{Name: text}}}
 	if text == "broken" {
-		return DeclarationExtraction{Supported: true, SyntaxError: true, Err: os.ErrInvalid, Facts: facts}
+		return DeclarationExtraction{Supported: true, Final: true, Err: os.ErrInvalid, Facts: facts}
 	}
 	return DeclarationExtraction{Supported: true, Facts: facts, Declarations: []ExtractedDeclaration{{Name: text, Kind: "function", Line: 1}}}
 }

@@ -132,14 +132,14 @@ func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, unwat
 // their text tells the rest from those that state no language.
 func (v *DatabaseView) factQuery() (sourcecatalog.DeclarationQuery, declindex.FactQuery) {
 	return sourcecatalog.DeclarationQuery{
-			ProjectID: v.Tools.Identity.ProjectID, Root: sourcecatalog.Root{ID: v.Root.ID, Path: v.Root.Path},
-			Scope:     sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
-			Extractor: projectsource.DefaultDeclarationExtractor(),
-			Admits:    func(name string) bool { return v.admits(scanSelection{}, name, false) && !filekind.NamesOther(name) },
-		}, declindex.FactQuery{
-			AdmitsDir: func(name string) bool { return v.admits(scanSelection{}, name, true) },
-			AdmitsKey: v.Scope.Key + "\x00" + v.ignored.Identity(),
-		}
+		ProjectID: v.Tools.Identity.ProjectID, Root: sourcecatalog.Root{ID: v.Root.ID, Path: v.Root.Path},
+		Scope:     sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
+		Extractor: projectsource.DefaultDeclarationExtractor(),
+		Admits:    func(name string) bool { return v.admits(scanSelection{}, name, false) && !filekind.NamesOther(name) },
+	}, declindex.FactQuery{
+		AdmitsDir: func(name string) bool { return v.admits(scanSelection{}, name, true) },
+		AdmitsKey: v.Scope.Key + "\x00" + v.ignored.Identity(),
+	}
 }
 
 // fillFacts outlives the question, so it has a view of its own.

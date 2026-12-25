@@ -83,7 +83,7 @@ Rule selection and grammar detection may disagree: the Perl rules also scan
 
 | Language | Why |
 |----------|-----|
-| TSX (`.tsx`) | Its `tsx` grammar is not in the list. It gets highlighting, outlines, structural search, and call reach with JavaScript and TypeScript, but no mutation syntax verdict, SQL source relations or security rules; plain `.ts` has them all. |
+| TSX (`.tsx`) | Its `tsx` grammar is not in the list. It gets highlighting, outlines and structural search, but no mutation syntax verdict, SQL source relations or security rules; plain `.ts` has them all. |
 | Visual Basic | No security policy or editor grammar is selected. |
 
 ## Security rule scope
@@ -110,14 +110,18 @@ and records why; prompts and recovery advice never suggest it.
 
 ## What counts as a call
 
-Call notes and the call relations of the workspace database share one rule per
-language, and a test compares them over every supported language. A special
-form, quoted data or the head of a definition is not a call. Creating an object
-is a call; the database names its type but never resolves it to a function of
-that name, except in JavaScript, TypeScript and Vue, where classes and functions
-share their names. Two languages differ on purpose: notes show the calls in HTML
-scripts and the database does not, and the database lists PromQL functions while
-notes do not, since PromQL cannot declare one.
+The call relations of the workspace database have one rule per language, tested
+over every supported language. A special form, quoted data or the head of a
+definition is not a call. Creating an object is a call; the database names its
+type but never resolves it to a function of that name, except in JavaScript,
+TypeScript and Vue, where classes and functions share their names. PromQL
+functions are listed as calls, though PromQL cannot declare one.
+
+A call is listed with a callee only when the language lets that name, at that
+place, mean that declaration. A bare name does not reach a member where the
+language asks for a receiver. An import from outside the project stays
+unresolved, also when a file of the project has the same path. So do Go imports
+of the project's own packages.
 
 ## Which files the workspace database reads
 
@@ -131,13 +135,11 @@ out a hidden or ignored directory reads the files in it. When a spelled path has
 no supported language, is a symbolic link or may not be read, the answer is
 marked incomplete.
 
-## Scripts inside HTML and Vue files
+## Scripts inside Vue files
 
-One reader lists the scripts, styles and Vue event handlers of a file, and
-outlines, call notes and the workspace database all use that list. The database
-has the functions and calls of every Vue script and handler. It has none for
-HTML, whose relations describe the document itself; notes still show the calls
-in an HTML script. A script that is malformed or in an unsupported language is
+The workspace database has the functions and calls of every script and event
+handler of a Vue file. It has none for HTML, whose relations describe the
+document itself. A script that is malformed or in an unsupported language is
 reported as a gap and leaves the rest of the file readable.
 
 ## Highlighting

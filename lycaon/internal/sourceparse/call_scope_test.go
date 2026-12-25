@@ -1,6 +1,7 @@
 package sourceparse
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -15,7 +16,7 @@ import (
 // reaches a member only in languages where members are in scope. want is the
 // callee of each call, or the reason that it is left open.
 func TestCallsMeanWhatTheirPlaceCanSee(t *testing.T) {
-	for _, tc := range []struct{ name, path, text, want string }{
+	for _, tc := range []callPlace{
 		{"python default", "a.py", "def seed():\n    return 1\ndef build(x=seed()):\n    def seed():\n        return 2\n    return x\n", "a.seed"},
 		{"python typed default", "a.py", "def seed():\n    return 1\ndef build(x: int = seed()):\n    def seed():\n        return 2\n    return x\n", "a.seed"},
 		{"python annotation", "a.py", "def seed():\n    return 1\ndef build(x: seed()) -> seed():\n    def seed():\n        return 2\n    return x\n", "a.seed a.seed"},
@@ -68,49 +69,125 @@ func TestCallsMeanWhatTheirPlaceCanSee(t *testing.T) {
 		{"dart default", "a.dart", "int seed() { return 1; }\nint build({int x = seed()}) {\n  int seed() { return 2; }\n  return x;\n}\n", "shadowed_binding"},
 		{"lua none", "a.lua", "function seed() return 1 end\nfunction build(x)\n  local function seed() return 2 end\n  return seed()\nend\n", "a.build.seed"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			base := workspace{tc.path: tc.text}
-			assertStoredRows(t, base)
-			cache := graph.NewCacheWithBudget(nil)
-			t.Cleanup(func() { testutil.FailErr(t, "close cache", cache.Close()) })
-			src := graph.NewSourceWithBudget(cache, base, New(), nil)
-			t.Cleanup(func() { testutil.FailErr(t, "close source", src.Close()) })
-			snap, err := src.Load(t.Context(), []string{"calls", "definitions"})
-			testutil.FailErr(t, "load snapshot", err)
-			var got []string
-			for row, count := range callRowMultiset(t, snap) {
-				got = append(got, slices.Repeat([]string{row.callee}, count)...)
-			}
-			for reason, count := range resolutionReasonsByPath(t, snap)[tc.path] {
-				got = append(got, slices.Repeat([]string{reason}, count)...)
-			}
-			if !slices.Equal(got, strings.Fields(tc.want)) {
-				t.Errorf("calls mean %v, want %s", got, tc.want)
-			}
-		})
+		t.Run(tc.name, tc.check)
 	}
 }
 
-func resolutionReasonsByPath(t *testing.T, snap relation.Snapshot) map[string]map[string]int {
-	t.Helper()
-	cols := schemaCols(t, "diagnostics")
-	out := map[string]map[string]int{}
-	for _, row := range snap.Tables["diagnostics"] {
-		if optString(t, row, cols, "relation") != "calls" || reqString(t, row, cols, "stage") != "resolution" {
-			continue
-		}
-		p := optString(t, row, cols, "path")
-		if p == "" {
-			continue
-		}
-		reason := reqString(t, row, cols, "reason")
-		if reason == "unknown_result_use" || reason == "partial_provider" {
-			continue
-		}
-		if out[p] == nil {
-			out[p] = map[string]int{}
-		}
-		out[p][reason] += int(reqInt64(t, row, cols, "sites"))
+type callPlace struct{ name, path, text, want string }
+
+func (tc callPlace) check(t *testing.T) { tc.checkWith(t, nil) }
+
+func (tc callPlace) checkWith(t *testing.T, others workspace) {
+	base := workspace{tc.path: tc.text}
+	maps.Copy(base, others)
+	assertStoredRows(t, base)
+	cache := graph.NewCacheWithBudget(nil)
+	t.Cleanup(func() { testutil.FailErr(t, "close cache", cache.Close()) })
+	src := graph.NewSourceWithBudget(cache, base, New(), nil)
+	t.Cleanup(func() { testutil.FailErr(t, "close source", src.Close()) })
+	snap, err := src.Load(t.Context(), []string{"calls", "definitions"})
+	testutil.FailErr(t, "load snapshot", err)
+	var got []string
+	for row, count := range callRowMultiset(t, snap) {
+		got = append(got, slices.Repeat([]string{row.callee}, count)...)
 	}
-	return out
+	for reason, count := range resolutionReasonsByPath(t, snap)[tc.path] {
+		got = append(got, slices.Repeat([]string{reason}, count)...)
+	}
+	slices.Sort(got)
+	want := strings.Fields(tc.want)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("calls mean %v, want %v", got, want)
+	}
+}
+
+// Every form that holds declarations keeps their names to itself. A bare name
+// inside means a member only where the language lets it, and never one outside.
+func TestMembersKeepTheirPlace(t *testing.T) {
+	const js, php, hack = "function seed() { return 1 }\n", "<?php\nfunction seed() { return 1; }\n", "function seed(): int { return 1; }\n"
+	const rust, cairo, csharp = "fn seed() -> i32 { 1 }\n", "fn seed() -> u32 { 1 }\n", "{ static int Seed() { return 1; } static int Go() { return Seed(); } }\n"
+	for _, tc := range []callPlace{
+		{"js object", "a.js", js + "export const api = { seed(u) { return seed(u) }, go: () => seed() }\n", "a.seed a.seed"},
+		{"js global", "a.js", "export const api = { fetch(url) { return fetch(url) } }\n", "unresolved_target"},
+		{"js nested object", "a.js", js + "export const api = { inner: { seed() { return seed() } } }\n", "a.seed"},
+		{"js class value", "a.js", js + "const A = class { seed() { return 2 }\n go() { return seed() } }\n", "a.seed"},
+		{"js class value base", "a.js", js + "const A = class extends seed() { seed() { return 2 } }\n", "a.seed"},
+		{"js static block", "a.js", js + "class A { static seed() { return 2 }\n static { seed() } }\n", "a.seed"},
+		{"ts abstract", "a.ts", js + "abstract class A { seed() { return 2 }\n go() { return seed() } }\n", "a.seed"},
+		{"ts object", "a.ts", js + "const api = { seed(u: number) { return seed() } }\n", "a.seed"},
+		{"ts namespace", "a.ts", js + "namespace N { function seed() { return 2 }\n function go() { return seed() } }\nfunction out() { return seed() }\n", "a.N.seed a.seed"},
+		{"vue options", "a.vue", "<script>\nexport default { methods: { save() { return 1 }, run() { save() } } }\n</script>\n", "unresolved_target"},
+		{"php trait", "a.php", php + "trait T { function seed() { return 2; } function go() { return seed(); } }\n", "a.seed"},
+		{"php interface", "a.php", php + "interface T { function seed(); }\nfunction go() { return seed(); }\n", "a.seed"},
+		{"php enum", "a.php", php + "enum E { case A; function seed() { return 2; } function go() { return seed(); } }\n", "a.seed"},
+		{"php anonymous", "a.php", php + "$x = new class { function seed() { return 2; } function go() { return seed(); } };\n", "a.seed constructor_call"},
+		{"php namespaces", "a.php", "<?php\nnamespace A;\nfunction seed() { return 1; }\nnamespace B;\nfunction go() { return seed(); }\n", "unresolved_target"},
+		{"hack trait", "a.hack", hack + "trait T { public function seed(): int { return 2; } public function go(): int { return seed(); } }\n", "a.seed"},
+		{"hack interface", "a.hack", hack + "interface T { public function seed(): int; }\nfunction go(): int { return seed(); }\n", "a.seed"},
+		{"rust trait", "a.rs", rust + "trait T { fn seed() -> i32 { 2 } fn go() -> i32 { seed() } }\n", "a.seed"},
+		{"rust module", "a.rs", rust + "mod m { fn go() -> i32 { seed() } }\n", "unresolved_target"},
+		{"rust module glob", "a.rs", rust + "mod m { use super::*; fn go() -> i32 { seed() } }\n", "a.seed"},
+		{"cairo impl", "a.cairo", cairo + "impl I of T { fn seed() -> u32 { 2 } fn go() -> u32 { seed() } }\n", "a.seed"},
+		{"cairo module", "a.cairo", cairo + "mod m { fn go() -> u32 { seed() } }\n", "unresolved_target"},
+		{"lua receiver", "a.lua", "local M = {}\nfunction M.print(x) print(x) end\nfunction M:show(x) show(x) end\n", "unresolved_target unresolved_target"},
+		{"go method", "a.go", "package a\ntype T struct{}\nfunc (t T) seed() int { return 1 }\nfunc run() int { return seed() }\n", "unresolved_target"},
+		{"kotlin receiver", "a.kt", "fun String.seed(): Int = 1\nfun run(): Int = seed()\n", "unresolved_target"},
+		{"kotlin companion", "a.kt", "class C { companion object { fun seed(): Int = 1 }\n fun run(): Int = seed() }\n", "a.C.seed"},
+		{"kotlin base", "a.kt", "fun seed(): Int = 1\nopen class B { fun seed(): Int = 2 }\nclass A : B() { fun run(): Int = seed() }\n", "ambiguous_target"},
+		{"cpp struct", "a.cpp", "int seed() { return 1; }\nstruct S { int seed() { return 2; } int run() { return seed(); } };\nint out() { return seed(); }\n", "a.S.seed a.seed"},
+		{"cpp union", "a.cpp", "union S { int seed() { return 2; } int run() { return seed(); } };\nint out() { return seed(); }\n", "a.S.seed unresolved_target"},
+		{"cpp method outside", "a.cpp", "int seed() { return 1; }\nstruct S { int seed() { return 2; } int run(); };\nint S::run() { return seed(); }\n", "ambiguous_target"},
+		{"cpp unnamed namespace", "a.cpp", "namespace { int seed() { return 1; } }\nint out() { return seed(); }\n", "a.seed"},
+		{"c_sharp struct", "a.cs", "struct A " + csharp + "struct B " + csharp, "a.A.Seed a.B.Seed"},
+		{"c_sharp record", "a.cs", "record A " + csharp + "record struct B " + csharp, "a.A.Seed a.B.Seed"},
+		{"c_sharp interface", "a.cs", "interface A " + csharp + "class B " + csharp, "a.A.Seed a.B.Seed"},
+		{"java enum", "A.java", "enum E { X; static int seed() { return 1; } static int go() { return seed(); } }\nrecord R(int x) { static int go() { return seed(); } }\n", "A.E.seed unresolved_target"},
+		{"java anonymous", "A.java", "class K { Object o = new Object() { int seed() { return 1; } int go() { return seed(); } }; int out() { return seed(); } }\n", "A.K.<anonymous@34>.seed constructor_call unresolved_target"},
+		{"dart mixin", "a.dart", "mixin M { int seed() { return 1; } int go() { return seed(); } }\nint out() { return seed(); }\n", "a.M.seed unresolved_target"},
+		{"dart extension", "a.dart", "extension X on int { int seed() { return 1; } int go() { return seed(); } }\nint out() { return seed(); }\n", "a.X.seed unresolved_target"},
+		{"dart enum", "a.dart", "enum E { x; int seed() { return 1; } int go() { return seed(); } }\nint out() { return seed(); }\n", "a.E.seed unresolved_target"},
+		{"dart parameter", "a.dart", "int seed() { return 1; }\nclass K { int go(int Function() seed) { return seed(); } }\n", "shadowed_binding"},
+		{"groovy trait", "a.groovy", "trait T { int seed() { return 1 }\n int go() { return seed() } }\ndef out() { return seed() }\n", "a.<anonymous@8>.seed unresolved_target"},
+		{"scala trait", "a.scala", "trait T { def seed(): Int = 1\n def go(): Int = seed() }\nobject O { def out(): Int = seed() }\n", "a.T.seed unresolved_target"},
+		{"scala enum", "a.scala", "enum T { case X\n def seed(): Int = 1\n def go(): Int = seed() }\nobject O { def out(): Int = seed() }\n", "a.T.seed unresolved_target"},
+		{"swift protocol", "a.swift", "protocol P { func seed() -> Int }\nfunc out() -> Int { return seed() }\n", "unresolved_target"},
+		{"ruby class side", "a.rb", "class A\n def self.seed()\n  1\n end\n def self.go()\n  seed()\n end\n def run()\n  seed()\n end\nend\n", "a.A.seed unresolved_target"},
+		{"ruby other receiver", "a.rb", "def A.seed()\n 1\nend\nseed()\n", "unresolved_target"},
+		{"ruby singleton class", "a.rb", "class A\n class << self\n  def seed()\n   1\n  end\n end\n def run()\n  seed()\n end\nend\n", "unresolved_target"},
+		{"ocaml method", "a.ml", "let o = object method seed () = 1 method go () = seed () end\n", "unresolved_target"},
+		{"ql module", "a.ql", "module M { predicate seed() { any() } predicate go() { seed() } }\npredicate out() { seed() }\n", "a.M.seed unresolved_target"},
+		{"jsonnet field", "a.jsonnet", "local seed(x) = x;\n{ seed(x):: seed(x), go: seed(1) }\n", "a.seed a.seed"},
+		{"jsonnet local", "a.jsonnet", "{ a: { local seed(x) = x, b: seed(1) }, c: seed(1) }\n", "a.<anonymous@0>.<anonymous@5>.seed unresolved_target"},
+		{"julia struct", "a.jl", "struct Foo\n x\n seed() = 1\nend\ngo() = seed()\n", "unresolved_target"},
+		{"julia module", "a.jl", "seed() = 1\nmodule B\n go() = seed()\nend\n", "unresolved_target"},
+		{"perl packages", "a.pl", "package A;\nsub seed { return 1 }\npackage B;\nsub go { return seed() }\n", "unresolved_target"},
+		{"perl package block", "a.pl", "sub seed { return 1 }\npackage A { sub go { return seed() } }\n", "unresolved_target"},
+		{"solidity interface", "a.sol", "interface I { function seed() external; }\nfunction out() { seed(); }\n", "unresolved_target"},
+		{"apex interface", "A.cls", "public class A { interface I { Integer seed(); } static Integer go() { return seed(); } }\n", "unresolved_target"},
+		{"move modules", "a.move", "module 0x1::A { public fun seed(): u64 { 1 } }\nscript { fun main() { seed(); } }\n", "unresolved_target"},
+		{"elixir protocol", "a.ex", "defmodule A do\n def seed(x), do: x\n defmodule B do\n  def go(x), do: seed(x)\n end\nend\n", "unresolved_target"},
+	} {
+		t.Run(tc.name, tc.check)
+	}
+}
+
+// An import from outside the project means nothing in it, whatever folder, file
+// or member has the same name.
+func TestImportsFromOutsideMeanNothingInside(t *testing.T) {
+	for _, tc := range []struct {
+		callPlace
+		same workspace
+	}{
+		{callPlace{"go package", "a.go", "package a\nimport \"log\"\nfunc g() { log.Seed() }\n", "import_binding"}, workspace{"log/log.go": "package log\nfunc Seed() {}\n"}},
+		{callPlace{"js package", "a.js", "import { seed } from 'lodash'\nimport * as all from 'lodash'\nseed()\nall.seed()\n", "ambiguous_module ambiguous_module"}, workspace{"lodash.js": "export function seed() { return 1 }\n"}},
+		{callPlace{"ts package", "a.ts", "import { seed } from 'lodash/fp'\nseed()\n", "ambiguous_module"}, workspace{"lodash/fp.ts": "export function seed() { return 1 }\n"}},
+		{callPlace{"js passed on", "a.js", "import { seed } from './b'\nseed()\n", "ambiguous_module"}, workspace{"b.js": "export { seed } from 'lodash'\n", "lodash.js": "export function seed() { return 1 }\n"}},
+		{callPlace{"rust crate", "src/a.rs", "use log::seed;\nfn g() { seed() }\n", "import_binding"}, workspace{"src/lib.rs": "mod a;\nmod log;\n", "src/log.rs": "pub fn seed() {}\n", "log.rs": "pub fn seed() {}\n"}},
+		{callPlace{"cairo crate", "a.cairo", "use log::seed;\nfn g() { seed() }\n", "import_binding"}, workspace{"log.cairo": "pub fn seed() {}\n"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { tc.checkWith(t, tc.same) })
+	}
+	inside := callPlace{"rust module", "src/lib.rs", "mod log;\nuse log::seed;\nfn g() { seed() }\n", "src.log.seed"}
+	t.Run(inside.name, func(t *testing.T) { inside.checkWith(t, workspace{"src/log.rs": "pub fn seed() {}\n"}) })
 }

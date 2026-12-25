@@ -32,7 +32,7 @@ func (e *recordingExtractor) ExtractDeclarations(_ context.Context, rel string, 
 	e.mu.Unlock()
 	switch text := string(content); {
 	case strings.HasPrefix(text, "broken"):
-		out := DeclarationExtraction{Supported: true, Err: errors.New("broken"), SyntaxError: true}
+		out := DeclarationExtraction{Supported: true, Err: errors.New("broken"), Final: true}
 		for _, name := range strings.Fields(text)[1:] {
 			out.Declarations = append(out.Declarations, ExtractedDeclaration{Name: name, Kind: "function", Line: 1})
 		}

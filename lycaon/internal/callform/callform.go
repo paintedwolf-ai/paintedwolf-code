@@ -82,11 +82,6 @@ func has(list, name string) bool {
 	return false
 }
 
-// Judges reports whether some call nodes of a grammar are not calls.
-func Judges(lang string) bool {
-	return special[lang] != "" || has("bash groovy julia ocaml swift javascript typescript tsx", lang)
-}
-
 // IsCall reports whether node i, which has a call's node kind, is a call.
 func IsCall(lang string, t Tree, i int) bool {
 	first := t.First(i)

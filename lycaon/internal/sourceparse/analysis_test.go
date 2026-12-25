@@ -103,7 +103,7 @@ func TestLexicalAliasesAndDirectResultOwnership(t *testing.T) {
 }
 
 func TestCairoUseAndRecoveryCoverage(t *testing.T) {
-	files := workspace{"a.cairo": "pub fn f() -> felt252 { 1 }\n", "b.cairo": "use a::f;\nfn g() -> felt252 { f() }\n"}
+	files := workspace{"a.cairo": "pub fn f() -> felt252 { 1 }\n", "b.cairo": "use crate::a::f;\nfn g() -> felt252 { f() }\n"}
 	p, c := New(), graph.NewCacheWithBudget(nil)
 	r := files.inspect(t, c, p)
 	if calls := r.Tables["calls"]; len(calls) != 1 || calls[0][1] != "a.f" {

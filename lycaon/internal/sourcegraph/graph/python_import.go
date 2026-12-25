@@ -142,7 +142,7 @@ func (d *document) pythonWrite(i int) {
 	if !u.pythonTarget(i) {
 		return
 	}
-	k := symbol{d.owner[i], name}
+	k := symbol{d.scope[i], name}
 	if len(d.masks[k]) > 0 {
 		return
 	}

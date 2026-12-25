@@ -45,6 +45,9 @@ type Result struct {
 	Diagnostics  *repomap.Diagnostics `json:"diagnostics,omitempty"`
 	// Definitions carry source spans for callers in the process, not the wire.
 	Definitions []repomap.DefinitionSpan `json:"-"`
+	// FaultLine is where the tree of the file first lacks text, for any grammar,
+	// also one that Parses says nothing about. 0 means nowhere.
+	FaultLine int `json:"-"`
 }
 
 var markupStructureKinds = map[string]bool{
@@ -217,6 +220,7 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte, visit Tre
 func fillFromTags(ctx context.Context, res *Result, text string, src []byte, outcome repomap.FileTagOutcome, tree *gotreesitter.Tree) {
 	res.Language = outcome.Language
 	res.ParseFailure = outcome.Failure
+	res.FaultLine = outcome.FaultLine
 	res.Definitions = append([]repomap.DefinitionSpan(nil), outcome.Definitions...)
 	if outcome.Language == "markdown" {
 		res.Source = "markdown"

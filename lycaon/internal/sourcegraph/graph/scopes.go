@@ -17,15 +17,14 @@ type scoping struct {
 	// unsettled parts see the parameters. Which of a name in the body and one
 	// around the declaration they mean depends on more than the text.
 	unsettled string
-	// members are containers whose members a bare name does not reach. With
-	// classBody, statements directly in the container still do.
-	members   string
+	// classBody means that statements directly in a closed holder reach what it
+	// holds.
 	classBody bool
 	// stars means that an import of * may bring any name into its scope.
 	stars bool
 }
 
-var webScoping = scoping{outside: "class_heritage decorator", beside: "formal_parameters", members: "class_declaration"}
+var webScoping = scoping{outside: "class_heritage decorator", beside: "formal_parameters"}
 
 // scopings has an entry for every language with functions. An empty one says
 // that no part in front of a body can call a name that the body declares.
@@ -43,7 +42,7 @@ var scopings = map[string]scoping{
 	"elixir":     {},
 	"go":         {},
 	"groovy":     {unsettled: "parameter_list"},
-	"hack":       {unsettled: "parameters", members: "class_declaration"},
+	"hack":       {unsettled: "parameters"},
 	"java":       {},
 	"javascript": webScoping,
 	"jsonnet":    {beside: "params"},
@@ -53,17 +52,17 @@ var scopings = map[string]scoping{
 	"move":       {},
 	"ocaml":      {beside: "parameter"},
 	"perl":       {unsettled: "signature"},
-	"php":        {unsettled: "formal_parameters", members: "class_declaration"},
+	"php":        {unsettled: "formal_parameters"},
 	"powershell": {beside: "function_parameter_declaration param_block"},
 	"promql":     {},
 	"python": {
-		outside: "default_parameter.value typed_default_parameter.value typed_default_parameter.type typed_parameter.type function_definition.return_type class_definition.superclasses",
-		members: "class_definition", classBody: true, stars: true,
+		outside:   "default_parameter.value typed_default_parameter.value typed_default_parameter.type typed_parameter.type function_definition.return_type class_definition.superclasses",
+		classBody: true, stars: true,
 	},
 	"ql":         {},
 	"r":          {unsettled: "parameters"},
 	"ruby":       {outside: "class.superclass", unsettled: "method_parameters lambda_parameters"},
-	"rust":       {members: "impl_item"},
+	"rust":       {},
 	"scala":      {beside: "parameters", unsettled: "class_parameters extends_clause"},
 	"scheme":     {},
 	"solidity":   {unsettled: "inheritance_specifier modifier_invocation"},
@@ -83,11 +82,11 @@ func (u *unit) stands(i int, parts string) bool {
 
 // heads reports whether node i stands in front of the body of its declaration.
 // The parts of a function that could not be read belong to no declaration.
-func (u *unit) heads(i, owner int) bool {
-	if owner == 0 {
+func (u *unit) heads(i, scope int) bool {
+	if scope == 0 {
 		return false
 	}
-	for ; i != owner; i = u.nodes[i].Parent {
+	for ; i != scope; i = u.nodes[i].Parent {
 		if n := u.nodes[i]; n.Field == "body" || has("function_body class_body block script_block_body", n.Kind) {
 			return false
 		}
@@ -95,22 +94,34 @@ func (u *unit) heads(i, owner int) bool {
 	return true
 }
 
-// place sets the declaration that node i belongs to and the part of it, in
-// front of its body, that i stands in.
+// place sets the scope that node i stands in, the part of it in front of its body,
+// and the declaration that i belongs to.
 func (d *document) place(i int) {
 	u, rules := d.unit, scopings[d.unit.file.Lang]
 	parent := u.nodes[i].Parent
-	owner, part := d.owner[parent], d.part[parent]
-	if def, ok := d.definitions[parent]; ok && has("function class macro", def.kind) {
-		owner, part = parent, 0
+	scope, part := d.scope[parent], d.part[parent]
+	if d.opens(parent) {
+		scope, part = parent, 0
+	} else if enclosing := d.following[parent]; enclosing != 0 && !d.statement(i) {
+		scope, part = enclosing, 0
 	}
 	switch {
-	case u.stands(i, rules.outside) && u.heads(i, owner):
-		owner, part = d.owner[owner], d.part[owner]
-	case part == 0 && (u.stands(i, rules.beside) || u.stands(i, rules.unsettled) || u.shortHead(owner) == i) && u.heads(i, owner):
+	case u.stands(i, rules.outside) && u.heads(i, scope):
+		scope, part = d.scope[scope], d.part[scope]
+	case part == 0 && (u.stands(i, rules.beside) || u.stands(i, rules.unsettled) || u.shortHead(scope) == i) && u.heads(i, scope):
 		part = i
 	}
-	d.owner[i], d.part[i] = owner, part
+	d.within(i, scope, part)
+}
+
+func (d *document) within(i, scope, part int) {
+	d.scope[i], d.part[i] = scope, part
+	for ; scope != 0; scope = d.scope[scope] {
+		if _, unnamed := d.unnamed[scope]; !unnamed {
+			break
+		}
+	}
+	d.owner[i] = scope
 }
 
 // frame is one scope around a use, seen from where the use stands in it.
@@ -118,19 +129,30 @@ type frame struct {
 	doc   *document
 	owner int
 	part  int
+	// at is the use, or the scope inside this one that has it.
+	at int
+	// sealed means that the use does not see the functions of this scope.
+	sealed bool
+	// inherits means that a holder between the use and this scope has members
+	// from elsewhere, which hide the names of this one.
+	inherits bool
 }
 
 // frames yields the scopes whose names a bare name at node i can mean, from the
 // inside out.
 func (d *document) frames(i int) iter.Seq[frame] {
-	rules := scopings[d.unit.file.Lang]
+	rules, holders := scopings[d.unit.file.Lang], holdings[d.unit.file.Lang]
 	return func(yield func(frame) bool) {
-		for at := i; ; at = d.owner[at] {
-			owner := d.owner[at]
-			reached := !has(rules.members, d.unit.nodes[owner].Kind) || rules.classBody && at == i
-			if reached && !yield(frame{d, owner, d.part[at]}) || owner == 0 {
+		f := frame{doc: d}
+		for f.at = i; ; f.at = f.owner {
+			f.owner, f.part = d.scope[f.at], d.part[f.at]
+			kind := d.unit.nodes[f.owner].Kind
+			reached := !has(holders.closed, kind) || rules.classBody && f.at == i
+			if reached && !yield(f) || f.owner == 0 {
 				return
 			}
+			f.sealed = f.sealed || has(holders.sealed, kind) && !d.globs[f.owner] && !has("function macro", d.definitions[f.owner].kind)
+			f.inherits = f.inherits || d.inherits(f.owner)
 		}
 	}
 }
@@ -140,12 +162,22 @@ func (f frame) declared(name string) []binding {
 	if f.part != 0 {
 		return nil
 	}
-	return f.doc.symbols[symbol{f.owner, name}]
+	list := f.doc.symbols[symbol{f.owner, name}]
+	if !slices.ContainsFunc(list, func(b binding) bool { return !f.reaches(b) }) {
+		return list
+	}
+	var seen []binding
+	for _, b := range list {
+		if f.reaches(b) {
+			seen = append(seen, b)
+		}
+	}
+	return seen
 }
 
 // imported is the import of a name that the use can mean here.
 func (f frame) imported(name string) (imported, bool) {
-	if f.part != 0 {
+	if f.part != 0 || f.sealed {
 		return imported{}, false
 	}
 	imp, ok := f.doc.imports[symbol{f.owner, name}]

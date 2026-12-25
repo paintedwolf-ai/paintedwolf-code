@@ -162,7 +162,7 @@ func summarizeWith(ctx context.Context, u *unit, open openCall) (*fileSummary, *
 			slots[i] = len(m.exports.decls)
 			m.exports.decls = append(m.exports.decls, summaryDecl{
 				point:     point{i, n},
-				scope:     d.owner[i],
+				scope:     d.binds(i, dec.name).scope,
 				name:      strings.Clone(dec.name),
 				qualified: strings.Clone(dec.qualified),
 				kind:      strings.Clone(dec.kind),

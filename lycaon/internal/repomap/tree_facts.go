@@ -1,9 +1,11 @@
 package repomap
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
@@ -12,12 +14,41 @@ import (
 
 // TreeFacts owns its output. A grammar with no registered query has
 // HasTagger=false, distinct from a successful query with zero matches.
-// For a file with a parse error it holds the declarations that were recognized;
-// syntaxhealth says whether there can be more.
+// For a file with a parse error it holds the declarations that were recognized.
 type TreeFacts struct {
 	HasTagger   bool
 	Tags        []gotreesitter.Tag
 	Definitions []DefinitionSpan
+	// FaultLine is the line of the first text that the parser skipped, the first
+	// part that it missed or a declaration without a name. Where it is not 0,
+	// there can be more declarations than these.
+	FaultLine int
+}
+
+func faultLine(w *treeWalk, tree *gotreesitter.Tree) int {
+	if !tree.RootNode().HasErrorOrMissing() {
+		return 0
+	}
+	pending, lineEnds := []*gotreesitter.Node{tree.RootNode()}, 0
+	for len(pending) > 0 {
+		node := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		switch {
+		case node.IsMissing() && node.Type(w.lang) == "\n":
+			// Some grammars end each line with it, and the last line may lack it.
+			lineEnds++
+		case node.IsError() || node.IsMissing():
+			return int(node.StartPoint().Row) + 1
+		}
+		behind := len(pending)
+		pending = slices.AppendSeq(pending, w.children(node))
+		slices.Reverse(pending[behind:])
+	}
+	if lineEnds == 0 {
+		// The tree knows of a fault that no node shows.
+		return int(tree.RootNode().StartPoint().Row) + 1
+	}
+	return 0
 }
 
 // AnalyzeTree borrows a live, exclusively held tree for the duration of the
@@ -66,7 +97,9 @@ func (s *taggerSlot) failure(name string, size int) *tsparse.Failure {
 }
 
 func (s *taggerSlot) extract(ctx context.Context, name string, tree *gotreesitter.Tree) (TreeFacts, *tsparse.Failure) {
-	facts := TreeFacts{HasTagger: true, Tags: tagTreeWithQuery(newTreeWalk(ctx, name, tree), s.query, tree)}
+	w := newTreeWalk(ctx, name, tree)
+	tags, unnamed := tagTreeWithQuery(w, s.query, tree)
+	facts := TreeFacts{HasTagger: true, Tags: tags, FaultLine: cmp.Or(faultLine(w, tree), unnamed)}
 	facts.Definitions = definitionSpans(facts.Tags)
 	return facts, tsparse.CancellationFailure(ctx, name, len(tree.Source()))
 }

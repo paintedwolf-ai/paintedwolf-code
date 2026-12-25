@@ -39,51 +39,29 @@ type DatabaseView struct {
 	MaxFiles int
 	files    map[string]*databaseCapture
 	// stored holds the digests of the files that stored facts answered for.
-	stored             map[string]string
-	held               *heldText
-	loaded             bool
-	narrow             map[string]error
-	prefixes           map[string]prefixListing
-	draftsAtPin        map[string]tools.EditorDocumentState
-	blockedAtPin       bool
-	epoch              repochange.Epoch
-	catalogProven      bool
-	settled            bool
-	settleWatch        func(context.Context, string, time.Duration) repochange.SettleStatus
-	rootIdentity       fs.FileInfo
-	beforeRootAcquire  func()
-	beforeNegativeStep func(step int, part string)
-	onScanAttempt      func(attempt int, phase string)
-	history            *historyView
-	index              []graph.File
-	indexErr           error
-	ignored            *sourcescope.Scope
+	stored        map[string]string
+	held          *heldText
+	loaded        bool
+	narrow        map[string]error
+	prefixes      map[string]prefixListing
+	draftsAtPin   map[string]tools.EditorDocumentState
+	blockedAtPin  bool
+	epoch         repochange.Epoch
+	catalogProven bool
+	settled       bool
+	settleWatch   func(context.Context, string, time.Duration) repochange.SettleStatus
+	pinned        pinnedRoot
+	onScanAttempt func(attempt int, phase string)
+	history       *historyView
+	index         []graph.File
+	indexErr      error
+	ignored       *sourcescope.Scope
 }
 
 type prefixListing struct {
 	sel   scanSelection
 	files []graph.File
 	err   error
-}
-
-func asciiLower(s string) string {
-	var b strings.Builder
-	for i := range len(s) {
-		c := s[i]
-		if 'A' <= c && c <= 'Z' {
-			if b.Len() == 0 {
-				b.Grow(len(s))
-				b.WriteString(s[:i])
-			}
-			b.WriteByte(c + ('a' - 'A'))
-		} else if b.Len() > 0 {
-			b.WriteByte(c)
-		}
-	}
-	if b.Len() == 0 {
-		return s
-	}
-	return b.String()
 }
 
 func (v *DatabaseView) fileCap() int {
@@ -224,7 +202,7 @@ func (v *DatabaseView) resetScan() {
 	v.loaded = false
 	v.catalogProven = false
 	v.settled = false
-	v.rootIdentity = nil
+	v.pinned.forget()
 	v.narrow = nil
 	v.prefixes = nil
 	v.draftsAtPin = nil
@@ -291,7 +269,7 @@ func (v *DatabaseView) pinGeneration(ctx context.Context) error {
 	if v.files != nil {
 		return v.prepareContinuation(ctx)
 	}
-	if err := v.pinRootIdentity(); err != nil {
+	if err := v.pinned.pin(v.Root.Path); err != nil {
 		return err
 	}
 	v.catalogProven = v.settleCatalog(ctx)

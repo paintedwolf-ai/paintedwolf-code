@@ -123,6 +123,15 @@ func match(path, prefix string) (string, string, bool) {
 	return path, prefix, true
 }
 
+// FoldCase gives prefixes that differ only in the case of ASCII letters one spelling.
+func FoldCase(prefix string) string {
+	folded := []byte(prefix)
+	for i, c := range folded {
+		folded[i] = lower(c)
+	}
+	return string(folded)
+}
+
 func lower(b byte) byte {
 	if 'A' <= b && b <= 'Z' {
 		return b + 'a' - 'A'

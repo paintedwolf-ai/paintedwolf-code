@@ -22,7 +22,7 @@ import (
 
 // declarationRules counts the changes to the code that turns query matches into
 // declarations: which matches count, and the name, kind and line of each.
-const declarationRules = 4
+const declarationRules = 5
 
 // declarationVersion names everything that decides a stored declaration or fact,
 // so a build that would answer differently does not read the rows of another one.
@@ -83,7 +83,8 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 		return declindex.DeclarationExtraction{Err: err}
 	}
 	if err != nil {
-		return declindex.DeclarationExtraction{Supported: true, Err: err}
+		var failure *tsparse.Failure
+		return declindex.DeclarationExtraction{Supported: true, Final: errors.As(err, &failure) && failure.Final(), Err: err}
 	}
 	out := declindex.DeclarationExtraction{Supported: true, Facts: facts, Declarations: make([]declindex.ExtractedDeclaration, 0, len(symbols))}
 	for _, sym := range symbols {
@@ -97,13 +98,13 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 			Ordinal: len(out.Declarations),
 		})
 	}
-	out.SyntaxError, out.Err = broken != nil, broken
+	out.Final, out.Err = broken != nil, broken
 	return out
 }
 
 // contentDeclarations lists the declarations of one file, or none when it does
-// not say what it is. broken is its syntax error, with which more of them can
-// be missing.
+// not say what it is. broken says that a part of it could not be read, so that
+// more of them can be missing.
 func contentDeclarations(ctx context.Context, relPath string, content []byte) (symbols []SourceSymbol, broken, err error) {
 	if !fileoutline.StatesFormat(ctx, relPath, content) {
 		return nil, nil, nil
@@ -113,8 +114,12 @@ func contentDeclarations(ctx context.Context, relPath string, content []byte) (s
 
 func declarationsOf(analysis fileoutline.Result) (symbols []SourceSymbol, broken, err error) {
 	symbols, err = sourceSymbolsFromAnalysis(analysis)
-	if err == nil && analysis.Parses != nil && !*analysis.Parses {
+	switch {
+	case err != nil:
+	case analysis.Parses != nil && !*analysis.Parses:
 		broken = syntaxError(analysis.Errors)
+	case analysis.FaultLine > 0 && !symbolsStandIn(analysis):
+		broken = fmt.Errorf("a part at line %d could not be read", analysis.FaultLine)
 	}
 	return symbols, broken, err
 }

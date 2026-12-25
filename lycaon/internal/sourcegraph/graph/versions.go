@@ -59,7 +59,7 @@ func (pass *flowPass) reaches(i int, name string) {
 		if defining {
 			return
 		}
-		capture := f.owner != d.owner[i]
+		capture := f.owner != d.scope[i]
 		possible = possible || pass.ambiguousFlow[f.owner] || f.unsettled(name)
 		if capture {
 			// A closure may run after later assignments in its defining

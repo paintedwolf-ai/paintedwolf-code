@@ -31,8 +31,17 @@ type document struct {
 	// a Protocol Buffers file.
 	bound []boundImport
 	ids   []string
-	owner []int
-	part  []int
+	// owner is the declaration that a node belongs to, scope the innermost scope
+	// that it stands in, and part the part of that scope in front of its body.
+	owner, scope, part []int
+	// unnamed holds the qualified names of the holders that declare none.
+	unnamed map[int]string
+	// following is the package that a statement opened for what stands after it.
+	following map[int]int
+	// globs are the modules that import every name of the module around them.
+	globs map[int]bool
+	// members are the holders that have a member of a name.
+	members map[string][]int
 
 	flowRemaining      int
 	candidateRemaining int
@@ -111,7 +120,8 @@ func dotted(f File, p string) string {
 
 func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	n := len(u.nodes)
-	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n), part: make([]int, n),
+	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n), scope: make([]int, n), part: make([]int, n),
+		unnamed: map[int]string{}, following: map[int]int{}, globs: map[int]bool{}, members: map[string][]int{},
 		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, decls: map[int]decl{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
 	a.docs = append(a.docs, d)
 	a.docByPath[u.file.Path] = d
@@ -158,15 +168,18 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 		if root != "" {
 			d.ids[i] = nodeID(prefix, i, v)
 		}
-		if d.unit.file.Lang == "dart" && v.Kind == "function_signature" && d.unit.next[i] > 0 && d.unit.nodes[d.unit.next[i]].Kind == "function_body" {
-			dartBodies[d.unit.next[i]] = i
+		if d.unit.file.Lang == "dart" && has("function_signature method_signature", v.Kind) && d.unit.next[i] > 0 && d.unit.nodes[d.unit.next[i]].Kind == "function_body" {
+			dartBodies[d.unit.next[i]] = d.unit.dartSignature(i)
 		}
-		if d.unit.file.Lang == "dart" && dartBodies[i] != 0 {
-			d.owner[i], d.part[i] = dartBodies[i], 0
+		if signature := dartBodies[i]; signature != 0 {
+			d.within(i, signature, 0)
 		}
 		if d.identify(i, tags[[2]int{v.Start, v.End}]) && i != 0 {
 			delete(tags, [2]int{v.Start, v.End})
+		} else if i != 0 {
+			d.holdUnnamed(i)
 		}
+		d.follow(i)
 		if i != 0 && d.unit.file.Lang == "json" && a.request["nodes"] {
 			d.names[i] = pointers.pointer(d, i)
 		}
@@ -223,7 +236,7 @@ func (d *document) identify(i int, tag Declaration) bool {
 	if d.analysis.request["nodes"] && isName(v.Kind) {
 		d.names[i] = d.unit.name(i)
 	}
-	if d.unit.fault(i) {
+	if d.unit.fault(i) || d.unit.dartSignature(i) != i || d.unit.unnamed(i) {
 		return false
 	}
 	// A function whose header is broken still holds what is inside it. Its name
@@ -232,9 +245,9 @@ func (d *document) identify(i int, tag Declaration) bool {
 	// Taggers may span transparent wrappers such as a QL module member,
 	// Ruby body_statement, Common Lisp list_lit around defun, or Jsonnet
 	// member around field. Let the concrete declaration own that range.
-	if tag.Name != "" && !d.provider.function(v.Kind) && !d.provider.container(v.Kind) {
+	if tag.Name != "" && !d.provider.function(v.Kind) && !d.unit.declares(i) {
 		for c := d.unit.first[i]; c > 0 && d.unit.nodes[c].Start == v.Start && d.unit.nodes[c].End == v.End; c = d.unit.first[c] {
-			if d.provider.function(d.unit.nodes[c].Kind) || d.provider.container(d.unit.nodes[c].Kind) || (d.unit.next[c] == 0 && d.unit.first[c] > 0) {
+			if d.provider.function(d.unit.nodes[c].Kind) || d.unit.declares(c) || (d.unit.next[c] == 0 && d.unit.first[c] > 0) {
 				return false
 			}
 		}
@@ -260,8 +273,10 @@ func (d *document) identify(i int, tag Declaration) bool {
 		}
 	case d.provider.function(v.Kind):
 		kind = "function"
-	case d.provider.container(v.Kind):
-		kind = "class"
+	case d.unit.declares(i):
+		if !has("interface type enum enum_member mixin", kind) {
+			kind = "class"
+		}
 	case kind == "method":
 		kind = "function"
 	case kind == "":
@@ -278,18 +293,15 @@ func (d *document) identify(i int, tag Declaration) bool {
 		name = d.unit.name(j)
 	}
 	if name == "" && kind == "function" {
-		name = anonymousName + strconv.Itoa(v.Start) + ">"
+		name = anonymous(v)
 	}
 	if name == "" {
 		return false
 	}
 	// The synthetic initializer's display identity is not a namespace.
-	prefix := d.module
-	if d.owner[i] != 0 {
-		prefix = d.definitions[d.owner[i]].qualified
-	}
-	if prefix != "" {
-		prefix += "."
+	prefix := d.prefix(d.scope[i])
+	if receiver, _ := d.unit.writtenReceiver(i); receiver != "" {
+		prefix += receiver + "."
 	}
 	var at place
 	if d.provider.scope == structural {
@@ -318,11 +330,27 @@ func (d *document) define(i int, kind, name, qualified string, at place) {
 		params:    d.unit.paramShape(i, kind),
 	}
 	d.names[i] = name
-	k := symbol{d.owner[i], name}
 	if i != 0 {
+		k := d.binds(i, name)
 		d.symbols[k] = append(d.symbols[k], b)
+		if k.scope > 0 && !has("function macro", d.definitions[k.scope].kind) {
+			d.members[name] = append(d.members[name], k.scope)
+		}
 	}
 	d.analysis.definition(d.ids[i], name, qualified, kind, d.unit.file, v)
+}
+
+// dartSignature is the node that declares a Dart method. A method signature only
+// wraps the signature of a function.
+func (u *unit) dartSignature(i int) int {
+	if u.file.Lang == "dart" && u.nodes[i].Kind == "method_signature" {
+		for j := u.first[i]; j != 0; j = u.next[j] {
+			if u.nodes[j].Kind == "function_signature" {
+				return j
+			}
+		}
+	}
+	return i
 }
 
 // functionValues are the functions that are written without a name.

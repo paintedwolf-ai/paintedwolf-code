@@ -200,6 +200,7 @@ func conditions(p *admit.Plan, bindings map[string]any, rest []string, alias str
 type positions struct {
 	siteID, siteCaller, sitePath, siteReason, siteBounded int
 	candidateSite, candidateID                            int
+	callSite, callCaller, callCallee, callCalleeID        int
 	gapReason, gapStage, gapRelation, gapPath, gapEntity  int
 	gapSites                                              int
 	definitionID, definitionName                          int
@@ -226,6 +227,10 @@ var columns = sync.OnceValue(func() positions {
 		siteBounded:      at("unresolved_calls", "bounded"),
 		candidateSite:    at("call_candidates", "site_id"),
 		candidateID:      at("call_candidates", "candidate_id"),
+		callSite:         at("calls", "site_id"),
+		callCaller:       at("calls", "caller_id"),
+		callCallee:       at("calls", "callee"),
+		callCalleeID:     at("calls", "callee_id"),
 		gapReason:        at("diagnostics", "reason"),
 		gapStage:         at("diagnostics", "stage"),
 		gapRelation:      at("diagnostics", "relation"),
@@ -242,6 +247,7 @@ var columns = sync.OnceValue(func() positions {
 
 type gaps struct {
 	sites       map[string][]any
+	calls       map[string][]any
 	candidates  map[string][]string
 	targets     map[string]bool
 	diagnostics map[string][][]any
@@ -249,7 +255,10 @@ type gaps struct {
 
 func index(s relation.Snapshot, scope Scope) gaps {
 	at := columns()
-	g := gaps{map[string][]any{}, map[string][]string{}, map[string]bool{}, map[string][][]any{}}
+	g := gaps{map[string][]any{}, map[string][]any{}, map[string][]string{}, map[string]bool{}, map[string][][]any{}}
+	for _, r := range s.Tables["calls"] {
+		g.calls[r[at.callSite].(string)] = r
+	}
 	for _, r := range s.Tables["unresolved_calls"] {
 		g.sites[r[at.siteID].(string)] = r
 	}
@@ -313,6 +322,11 @@ func (g gaps) relevant(path string, scope Scope, cols map[string]bool) string {
 func (g gaps) concerns(d []any, path string, scope Scope) bool {
 	at := columns()
 	id, _ := d[at.gapEntity].(string)
+	if call, proven := g.calls[id]; proven {
+		return (scope.CallerID == "" || call[at.callCaller] == scope.CallerID) &&
+			(scope.CalleeID == "" || call[at.callCalleeID] == scope.CalleeID) &&
+			(scope.Callee == "" || call[at.callCallee] == scope.Callee)
+	}
 	site, ok := g.sites[id]
 	if !ok || site[at.sitePath] != path {
 		return true

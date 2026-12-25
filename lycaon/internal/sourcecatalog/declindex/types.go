@@ -23,7 +23,7 @@ const (
 	// declarations, whatever its size.
 	DeclarationStateEmpty DeclarationState = "empty"
 	// DeclarationStatePartial has the declarations that were recognised in a
-	// file with a syntax error. Others can be missing.
+	// file of which a part, or all, cannot be read. Others can be missing.
 	DeclarationStatePartial   DeclarationState = "partial"
 	DeclarationStateError     DeclarationState = "error"
 	DeclarationStateOversized DeclarationState = "oversized"
@@ -48,7 +48,7 @@ const (
 	ReasonFileOversized          IncompleteReason = "file_oversized"
 	ReasonUncoveredFile          IncompleteReason = "uncovered_file"
 	ReasonParseOrReadError       IncompleteReason = "parse_or_read_error"
-	ReasonSyntaxError            IncompleteReason = "syntax_error"
+	ReasonPartlyRead             IncompleteReason = "partly_read"
 )
 
 // ExtractedDeclaration is one verified declaration returned by a DeclarationExtractor.
@@ -64,11 +64,12 @@ type DeclarationExtraction struct {
 	Declarations []ExtractedDeclaration
 	// Supported is false when the file format has no declaration provider.
 	Supported bool
-	// SyntaxError reports that the bytes themselves do not parse, so unchanged
-	// bytes give the same declarations and the same error again. After any other
-	// failure, such as a parse timeout, there are none and the file is retried.
-	SyntaxError bool
-	Err         error
+	// Err says why declarations are missing, or can be.
+	Err error
+	// Final reports that unchanged bytes give the same declarations and the same
+	// error again, as with a syntax error. After any other failure, such as a
+	// parse timeout, there are none and the file is retried.
+	Final bool
 	// Facts are stored even for bytes that do not parse. It is nil when
 	// nothing is known of the file.
 	Facts *filefacts.File
@@ -78,14 +79,12 @@ type DeclarationExtraction struct {
 // missing.
 func (e DeclarationExtraction) outcome() (DeclarationState, string) {
 	switch {
-	case e.SyntaxError && e.Err == nil:
-		return DeclarationStatePartial, "syntax error"
-	case e.SyntaxError:
+	case e.Err == nil:
+		return DeclarationStateComplete, ""
+	case e.Final:
 		return DeclarationStatePartial, e.Err.Error()
-	case e.Err != nil:
-		return DeclarationStateError, e.Err.Error()
 	}
-	return DeclarationStateComplete, ""
+	return DeclarationStateError, e.Err.Error()
 }
 
 // DeclarationExtractor extracts verified source declarations from file bytes.
@@ -99,7 +98,7 @@ type DeclarationExtractor interface {
 	ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction
 }
 
-// DeclarationRow is one persisted or draft-overlaid source declaration.
+// DeclarationRow is one persisted source declaration.
 type DeclarationRow struct {
 	Name        string
 	FoldKey     string

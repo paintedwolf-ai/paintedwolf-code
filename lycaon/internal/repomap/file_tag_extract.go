@@ -1,6 +1,7 @@
 package repomap
 
 import (
+	"cmp"
 	"context"
 	"strings"
 
@@ -16,6 +17,8 @@ type FileTagOutcome struct {
 	Language    string
 	Failure     *tsparse.Failure
 	Skip        SkipStats
+	// FaultLine is that of TreeFacts.
+	FaultLine int
 }
 
 func definitionTags(rel, langName string, raw []gotreesitter.Tag, src []byte) []Tag {
@@ -117,30 +120,52 @@ func definitionSpans(raw []gotreesitter.Tag) []DefinitionSpan {
 	return out
 }
 
-func tagTreeWithQuery(w *treeWalk, q *gotreesitter.Query, tree *gotreesitter.Tree) []gotreesitter.Tag {
+// tagTreeWithQuery also returns the line of the first declaration whose name the
+// parser made up, since the text has none, and 0 without one.
+func tagTreeWithQuery(w *treeWalk, q *gotreesitter.Query, tree *gotreesitter.Tree) (tags []gotreesitter.Tag, unnamed int) {
 	if q == nil || tree == nil || tree.RootNode() == nil {
-		return nil
+		return nil, 0
 	}
 	recovered := tree.RootNode().HasErrorOrMissing()
-	var tags []gotreesitter.Tag
-	cursor := q.Exec(tree.RootNode(), w.lang, w.src)
-	for m, more := cursor.NextMatch(); more && !w.ended(); m, more = cursor.NextMatch() {
-		if recovered && !recognized(m, w) {
-			continue
-		}
-		tag := extractTagFromMatch(m, w.src)
-		if tag.Kind != "" {
+	add := func(m gotreesitter.QueryMatch) {
+		switch tag := extractTagFromMatch(m, w.src); {
+		case tag.Kind == "":
+		case tag.Name == "":
+			unnamed = cmp.Or(unnamed, int(tag.Range.StartPoint.Row)+1)
+		default:
 			tags = append(tags, tag)
 		}
 	}
-	return tags
+	var unsure []gotreesitter.QueryMatch
+	cursor := q.Exec(tree.RootNode(), w.lang, w.src)
+	for m, more := cursor.NextMatch(); more && !w.ended(); m, more = cursor.NextMatch() {
+		if !recovered {
+			add(m)
+			continue
+		}
+		unsure = append(unsure, m)
+		if definition, name := definitionAndName(m); definition != nil {
+			w.addName(definition, name)
+		}
+	}
+	for _, m := range unsure {
+		if w.ended() {
+			break
+		}
+		if recognized(m, w) {
+			add(m)
+		}
+	}
+	return tags, unnamed
 }
 
 func extractTagFromMatch(m gotreesitter.QueryMatch, source []byte) gotreesitter.Tag {
 	var tag gotreesitter.Tag
+	named := false
 	for _, c := range m.Captures {
 		switch {
 		case c.Name == "name":
+			named = true
 			tag.Name = c.Node.Text(source)
 			tag.NameRange = c.Node.Range()
 		case strings.HasPrefix(c.Name, "definition.") || strings.HasPrefix(c.Name, "reference."):
@@ -148,7 +173,7 @@ func extractTagFromMatch(m gotreesitter.QueryMatch, source []byte) gotreesitter.
 			tag.Range = c.Node.Range()
 		}
 	}
-	if tag.Kind != "" && tag.Name == "" {
+	if tag.Kind != "" && !named {
 		tag.Name = string(source[tag.Range.StartByte:tag.Range.EndByte])
 		tag.NameRange = tag.Range
 	}
@@ -189,6 +214,7 @@ func (f TreeFacts) FileTags(rel, language string, src []byte) FileTagOutcome {
 		Tags:        definitionTags(rel, language, f.Tags, src),
 		Definitions: f.Definitions,
 		Language:    language,
+		FaultLine:   f.FaultLine,
 	}
 	if len(out.Tags) == 0 {
 		out.Skip.NoTags = 1
