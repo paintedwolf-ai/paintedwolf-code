@@ -24,6 +24,8 @@ func TestJudgeWatch(t *testing.T) {
 		"cat a.txt; echo $(date)":               {UnwatchableNoDependencyModel, "date"},
 		"env":                                   {UnwatchableNoDependencyModel, "env"},
 		"env A=1 date":                          {UnwatchableNoDependencyModel, "date"},
+		"timeout 5 date":                        {UnwatchableNoDependencyModel, "date"},
+		"nohup rm a.txt":                        {UnwatchableMutation, "rm"},
 		"find . -mmin -5":                       {UnwatchableNoDependencyModel, "find"},
 		"git log --since=yesterday":             {UnwatchableNoDependencyModel, "git log"},
 		"rg --json needle":                      {UnwatchableNoDependencyModel, "rg"},

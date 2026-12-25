@@ -124,7 +124,16 @@ func (w *Watchability) words(ctx context.Context, words []string, whole bool) {
 		w.Unwatchable = &Unwatchable{Reason: UnwatchableRecordsAccess, Command: spec.Name}
 		return
 	case toolcontract.ResultFromChild:
-		if run, ok := ChildArgv(commandprogram.CatalogBinder{}, spec, argv); ok && whole && len(run) > 0 {
+		if !whole {
+			return
+		}
+		run, declared := ChildArgv(commandprogram.CatalogBinder{}, spec, argv)
+		if !declared {
+			if bound, err := BindSearchArgv(spec, argv); err == nil {
+				run = PrefixedArgv(spec.Name, bound).Values()
+			}
+		}
+		if len(run) > 0 {
 			w.words(ctx, run, true)
 		}
 	case toolcontract.ResultFromProgram:

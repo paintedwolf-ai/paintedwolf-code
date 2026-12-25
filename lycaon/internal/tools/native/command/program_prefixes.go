@@ -6,6 +6,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -17,21 +18,6 @@ import (
 // same dispatch as a reached command: native names bind natively, other
 // programs launch confined, and each child keeps its own receipt.
 var prefixCommands = map[string]bool{"env": true, "timeout": true, "nohup": true}
-
-// prefixedCommand is the inner argv a prefix command runs, without the
-// prefix's own options and operands.
-func prefixedCommand(name string, bound commandprogram.BoundArgv) commandprogram.Fields {
-	operands := bound.Operands()
-	switch name {
-	case "timeout":
-		if len(operands) > 1 {
-			return operands[1:]
-		}
-	case "nohup":
-		return operands
-	}
-	return nil
-}
 
 // usageStatus writes a prefix utility's diagnostic and status.
 func usageStatus(streams commandprogram.Streams, status int, lines ...string) (toolcontract.ProducerResult, error) {
@@ -84,7 +70,7 @@ func timeoutBuiltin(spec toolcontract.CommandSpecification, nested commandprogra
 		if plan.Duration, valid = commandprogram.ParseDuration(operands[0].Value); !valid {
 			return usageStatus(streams, 125, fmt.Sprintf("timeout: invalid time interval '%s'", operands[0].Value), "Try 'timeout --help' for more information.")
 		}
-		inner := prefixedCommand(spec.Name, bound)
+		inner := commandmode.PrefixedArgv(spec.Name, bound)
 		var sent func(commandprogram.Signal)
 		if len(bound.Options("-v")) > 0 {
 			sent = func(sig commandprogram.Signal) {
@@ -106,7 +92,7 @@ func timeoutBuiltin(spec toolcontract.CommandSpecification, nested commandprogra
 // nohupOperation runs a nested command with SIGHUP ignored.
 func nohupOperation(spec toolcontract.CommandSpecification, nested commandprogram.NestedCommand) NativeOperation {
 	return preparedHostBuiltin(spec, func(request commandprogram.OperationRequest, bound commandprogram.BoundArgv) (hostedBody, error) {
-		inner := prefixedCommand(spec.Name, bound)
+		inner := commandmode.PrefixedArgv(spec.Name, bound)
 		if len(inner) > 0 {
 			if redirect, ok := nohupOutputRedirect(request.Statement); ok {
 				return nil, toolrejection.RejectInvalidArguments(policycode.CommandOptionUnsupported, map[string]any{
