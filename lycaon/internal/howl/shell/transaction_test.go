@@ -274,9 +274,9 @@ func TestEveryOperationSaysThatItsCallerLeft(t *testing.T) {
 			}
 		},
 		"restore": func(t *testing.T, h *testHost) func(context.Context) error {
-			invoke(t, h, "drop", 0, "", mainPath, "DROP TABLE queue")
+			invoke(t, h, "drop", 0, "", mainPath, "INSERT INTO queue VALUES(1); DROP TABLE queue")
 			return func(ctx context.Context) error {
-				_, err := Restore(ctx, transferOwner(h, "restore", mainPath), 2)
+				_, err := Restore(ctx, transferOwner(h, "restore", mainPath), 3)
 				return err
 			}
 		},
