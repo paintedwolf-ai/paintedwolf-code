@@ -135,6 +135,19 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 			return err
 		}
 	}
+	refuseIgnored := func() error {
+		if !worktree {
+			return nil
+		}
+		writes, err := overwrites(ctx, dir, source, opts.Paths...)
+		if err != nil {
+			return err
+		}
+		return refuseReplacingIgnored(ctx, dir, writes)
+	}
+	if err := refuseIgnored(); err != nil {
+		return err
+	}
 	prepared, err := prepareRestoreReview(ctx, dir, source, staged, worktree, opts.Paths)
 	if err != nil {
 		return err
@@ -154,6 +167,9 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 		return err
 	}
 	source = prepared.source
+	if err := refuseIgnored(); err != nil {
+		return err
+	}
 	effect, finish, err := gitstate.BeginMutation(ctx, gitstate.Change{Command: "restore", Dir: dir}, nil)
 	if err != nil {
 		return err

@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
@@ -88,23 +89,24 @@ func prepareRestoreReview(ctx context.Context, dir, source string, staged, workt
 		return nil, err
 	}
 	defer release()
-	indexTree, err := restoreGit(ctx, dir, hermeticOpts(0), "write-tree")
-	if err != nil {
-		return nil, err
-	}
-	if source == "" {
-		source = strings.TrimSpace(string(indexTree))
-	}
-	frozen, err := restoreGit(ctx, dir, hermeticOpts(0), "rev-parse", "--verify", "--end-of-options", source+"^{tree}")
-	if err != nil {
-		return nil, err
-	}
 	scratch, err := gitexec.MakeScratch(ctx, "restore-review-*")
 	if err != nil {
 		return nil, err
 	}
-	r := &restoreReview{source: strings.TrimSpace(string(frozen)), indexTree: strings.TrimSpace(string(indexTree)), scratch: scratch}
-	r.inputs = make(map[string]RestoreContent)
+	r := &restoreReview{scratch: scratch, inputs: make(map[string]RestoreContent)}
+	if r.indexTree, err = r.readIndexTree(ctx, dir); err != nil {
+		r.close()
+		return nil, err
+	}
+	if source == "" {
+		source = r.indexTree
+	}
+	frozen, err := restoreGit(ctx, dir, hermeticOpts(0), "rev-parse", "--verify", "--end-of-options", source+"^{tree}")
+	if err != nil {
+		r.close()
+		return nil, err
+	}
+	r.source = strings.TrimSpace(string(frozen))
 	for _, flag := range []string{"--git-common-dir", "--git-dir"} {
 		raw, err := restoreGit(ctx, dir, hermeticOpts(0), "rev-parse", "--path-format=absolute", flag)
 		if err != nil {
@@ -128,6 +130,22 @@ func prepareRestoreReview(ctx context.Context, dir, source string, staged, workt
 		return nil, err
 	}
 	return r, nil
+}
+
+// readIndexTree names the tree of the checkout's index. It reads a copy,
+// because Git rewrites the index it makes a tree of.
+func (r *restoreReview) readIndexTree(ctx context.Context, dir string) (string, error) {
+	repo, ok := gitrepo.Discover(dir)
+	if !ok {
+		return "", ErrNotRepository
+	}
+	opts := hermeticOpts(0)
+	opts.IndexFile = filepath.Join(r.scratch, "live.index")
+	if err := copyIndexFile(filepath.Join(repo.GitDir, "index"), opts.IndexFile); err != nil {
+		return "", err
+	}
+	tree, err := restoreGit(ctx, dir, opts, "write-tree")
+	return strings.TrimSpace(string(tree)), err
 }
 
 func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, worktree bool, paths []string) error {
@@ -311,11 +329,11 @@ func (r *restoreReview) validate(ctx context.Context, dir string) error {
 			return operationRefusal("repository_changed_during_review", path)
 		}
 	}
-	tree, err := restoreGit(ctx, dir, hermeticOpts(0), "write-tree")
+	tree, err := r.readIndexTree(ctx, dir)
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(string(tree)) != r.indexTree {
+	if tree != r.indexTree {
 		return operationRefusal("repository_changed_during_review")
 	}
 	for _, file := range r.files {

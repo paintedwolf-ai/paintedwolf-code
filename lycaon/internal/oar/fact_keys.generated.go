@@ -255,6 +255,7 @@ var (
 	KeyGitAddressedSessionRequired              = NewFactKey[bool]("paintedwolf.git_addressed_session_required", oarcore.TypeBool)
 	KeyGitChangeUnrecorded                      = NewFactKey[bool]("paintedwolf.git_change_unrecorded", oarcore.TypeBool)
 	KeyGitChangedPathCount                      = NewFactKey[int64]("paintedwolf.git_changed_path_count", oarcore.TypeInt)
+	KeyGitIgnoredFilesInTheWay                  = NewFactKey[bool]("paintedwolf.git_ignored_files_in_the_way", oarcore.TypeBool)
 	KeyGitNoRepositoryOnWriteLeg                = NewFactKey[bool]("paintedwolf.git_no_repository_on_write_leg", oarcore.TypeBool)
 	KeyGitPullBranch                            = NewFactKey[string]("paintedwolf.git_pull_branch", oarcore.TypeString)
 	KeyGitPullCommands                          = NewFactKey[[]string]("paintedwolf.git_pull_commands", oarcore.TypeListString)

@@ -39,6 +39,9 @@ func (e execution) lfsFilterArgs() []string {
 		"-c", "filter.lfs.smudge=" + q + " smudge -- %f",
 		"-c", "filter.lfs.process=" + q + " filter-process",
 		"-c", "filter.lfs.required=true",
+		// For a remote in a folder git-lfs starts itself, by default from PATH.
+		"-c", "lfs.customtransfer.lfs-standalone-file.path=" + path,
+		"-c", "lfs.customtransfer.lfs-standalone-file.args=standalone-file",
 	}
 }
 

@@ -95,6 +95,36 @@ func TestGitChangesRuleFindsEachInterruptibleChange(t *testing.T) {
 	}
 }
 
+// A change that can write files in the folder and never asks what it would
+// replace is found, also where a helper runs the command.
+func TestIgnoredFilesRuleFindsAChangeThatNeverAsks(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "git-changes-ask-for-ignored-files")
+	rule.Exempt = nil
+	for name, tc := range map[string]struct {
+		body string
+		want invariantstest.Outcome
+	}{
+		"a change that asks":       {"refuseReplacingIgnored()\n\tgitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"merge\"})", invariantstest.Passes},
+		"a change of the index":    {"gitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"--literal-pathspecs\", \"add\"})", invariantstest.Passes},
+		"a checkout":               {"gitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"checkout\"})", invariantstest.Violates},
+		"a checkout in a helper":   {"gitstate.BeginMutation()\n\thelper(dir)", invariantstest.Violates},
+		"arguments it cannot read": {"gitstate.BeginMutation()\n\tgitexec.Change(dir, dir, args)", invariantstest.Violates},
+		"a change handed to it":    {"gitstate.BeginMutation()\n\thanded()", invariantstest.Violates},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+				"lycaon/internal/gitstate/mutation.go": "package gitstate\n\nfunc BeginMutation() {}\n",
+				"lycaon/internal/gitexec/gitexec.go":   "package gitexec\n\nfunc Change(string, string, []string) {}\n",
+				"lycaon/internal/git/change.go": "package git\n\nimport (\n\t\"github.com/lycaon/lycaon/internal/gitexec\"\n\t\"github.com/lycaon/lycaon/internal/gitstate\"\n)\n\n" +
+					"var _ = gitexec.Change\n\nfunc refuseReplacingIgnored() {}\n\nfunc helper(dir string) { gitexec.Change(dir, dir, []string{\"restore\"}) }\n\n" +
+					"func change(dir string, args []string, handed func()) {\n\t" + tc.body + "\n}\n",
+			}), rule), tc.want, 0)
+		})
+	}
+}
+
 var execStub = "package exec\n\ntype ExecOpts struct {\n\tDir    string\n\tLaunch any\n}\n\n" +
 	"type Prepared struct{}\n\nfunc (Prepared) Start() error { return nil }\nfunc (Prepared) Run() error { return nil }\n" +
 	"func (Prepared) Output() ([]byte, error) { return nil, nil }\nfunc (Prepared) CombinedOutput() ([]byte, error) { return nil, nil }\n" +

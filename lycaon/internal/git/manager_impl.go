@@ -442,6 +442,13 @@ func (m *gitBranchManager) Stash(ctx context.Context, projectDir string, message
 	if err := checkLockedVerify(ctx); err != nil {
 		return err
 	}
+	writes, err := overwrites(ctx, dir, "")
+	if err != nil {
+		return err
+	}
+	if err := refuseReplacingIgnored(ctx, dir, writes); err != nil {
+		return err
+	}
 	head, err := ResolveOptionalObject(ctx, dir, "HEAD^{commit}")
 	if err != nil {
 		return err
@@ -487,6 +494,15 @@ func (m *gitBranchManager) DiscardAll(ctx context.Context, projectDir string) er
 	head, err := ResolveOptionalObject(ctx, dir, "HEAD^{commit}")
 	if err != nil {
 		return err
+	}
+	if head != "" {
+		writes, err := overwrites(ctx, dir, head)
+		if err != nil {
+			return err
+		}
+		if err := refuseReplacingIgnored(ctx, dir, writes); err != nil {
+			return err
+		}
 	}
 	if err := bringCommittedLargeFiles(ctx, dir, head); err != nil {
 		return err
@@ -587,6 +603,13 @@ func (m *gitBranchManager) Checkout(ctx context.Context, projectDir string, bran
 	}
 	defer release()
 	if err := checkLockedVerify(ctx); err != nil {
+		return err
+	}
+	writes, err := branchWrites(ctx, dir, branch)
+	if err != nil {
+		return err
+	}
+	if err := refuseReplacingIgnored(ctx, dir, writes); err != nil {
 		return err
 	}
 	if err := bringLargeFilesForBranch(ctx, dir, branch); err != nil {

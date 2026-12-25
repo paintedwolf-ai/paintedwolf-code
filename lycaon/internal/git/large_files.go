@@ -150,14 +150,7 @@ func selectLargeFiles(ctx context.Context, dir, tree string, paths []string) (la
 
 // bringLargeFilesFor fetches what moving the checkout to commit will write.
 func bringLargeFilesFor(ctx context.Context, dir, remote, commit string) error {
-	state, err := readRepositoryMetadata(ctx, dir)
-	if err != nil {
-		return err
-	}
-	if state.Head == "" {
-		return bringAllLargeFiles(ctx, dir, commit)
-	}
-	paths, err := gitPaths(ctx, dir, "diff-tree", "-r", "--name-only", "--no-renames", "--diff-filter=d", "-z", state.Head, commit, "--")
+	paths, err := switchedPaths(ctx, dir, commit)
 	if err != nil {
 		return err
 	}
