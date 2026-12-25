@@ -105,7 +105,7 @@ func TestProtectedMoveMatrix(t *testing.T) {
 			})
 			t.Run(prefix+"/started_program", func(t *testing.T) {
 				t.Parallel()
-				runConfinedMoveCase(t, mc)
+				runConfinedMoveCase(t, mc, place.worker)
 			})
 		}
 	}
@@ -130,8 +130,9 @@ func runBuiltinMoveCase(t *testing.T, mc protectedMoveCase, worker bool) {
 	setupProtectedMoveTree(t, root, mc)
 	tc := h.tc
 	if worker {
+		projectDir := fspath.CanonicalPath(t.TempDir())
 		tc.Source.WorkerBranchRoot, tc.Source.BranchWorkspace = root, tools.BranchWorkspace(writeLegBranch{})
-		tc.Source.Roots = []projectroot.RootRef{{ID: "r1", Path: root}}
+		tc.Source.Roots = []projectroot.RootRef{{ID: "r1", Path: projectDir}}
 	}
 	tool := &native.MoveTool{Boundary: nativefixture.Boundary(t)}
 
@@ -169,8 +170,9 @@ func runGitMoveCase(t *testing.T, mc protectedMoveCase, worker bool) {
 	}
 	h.git("commit", "-m", "seed protected tree")
 	if worker {
+		projectDir := fspath.CanonicalPath(t.TempDir())
 		h.tc.Source.WorkerBranchRoot, h.tc.Source.BranchWorkspace = root, tools.BranchWorkspace(writeLegBranch{})
-		h.tc.Source.Roots = []projectroot.RootRef{{ID: "r1", Path: root}}
+		h.tc.Source.Roots = []projectroot.RootRef{{ID: "r1", Path: projectDir}}
 	}
 
 	h.tc.Files.FileChangeReview = nil
@@ -201,7 +203,7 @@ func runGitMoveCase(t *testing.T, mc protectedMoveCase, worker bool) {
 	}
 }
 
-func runConfinedMoveCase(t *testing.T, mc protectedMoveCase) {
+func runConfinedMoveCase(t *testing.T, mc protectedMoveCase, worker bool) {
 	t.Helper()
 	if !confine.Available() {
 		t.Skip("confinement unavailable on this host")
@@ -212,22 +214,25 @@ func runConfinedMoveCase(t *testing.T, mc protectedMoveCase) {
 	setupProtectedMoveTree(t, root, mc)
 	fromAbs := filepath.Join(root, filepath.FromSlash(mc.from))
 	toAbs := filepath.Join(root, filepath.FromSlash(mc.to))
+	var roots []string
+	if worker {
+		projectDir := fspath.CanonicalPath(t.TempDir())
+		var tc tools.ToolContext
+		tc.Source.WorkerBranchRoot = root
+		tc.Source.Roots = []projectroot.RootRef{{ID: "r1", Path: projectDir}}
+		roots = tools.ConfineRootsForAction(tc)
+	} else {
+		roots = []string{root}
+	}
 	if mc.direction == "parent" && mc.shape == "folder" {
 		parent := filepath.Join(root, "ws", "proj")
 		testutil.FailErr(t, "mkdir project", os.MkdirAll(filepath.Join(parent, ".paintedwolf"), 0o755))
 		testutil.FailErr(t, "write approvals", os.WriteFile(filepath.Join(parent, ".paintedwolf", "approvals.yaml"), []byte("rules: []\n"), 0o600))
 		fromAbs = parent
 		toAbs = filepath.Join(root, "ws", "moved-proj")
-		c := confine.Confinement{Roots: []string{root, parent}, Network: confine.NetworkDeny}
-		cmd, cleanup, err := confinetest.Command(t.Context(), self, "/bin/mv", []string{fromAbs, toAbs}, c)
-		testutil.FailErr(t, "confinetest.Command", err)
-		defer cleanup()
-		if out, runErr := cmd.CombinedOutput(); runErr == nil {
-			t.Fatalf("confined mv %s -> %s succeeded unexpectedly: %s", fromAbs, toAbs, out)
-		}
-		return
+		roots = append(roots, parent)
 	}
-	c := confine.Confinement{Roots: []string{root}, Network: confine.NetworkDeny}
+	c := confine.Confinement{Roots: roots, Network: confine.NetworkDeny}
 	cmd, cleanup, err := confinetest.Command(t.Context(), self, "/bin/mv", []string{fromAbs, toAbs}, c)
 	testutil.FailErr(t, "confinetest.Command", err)
 	defer cleanup()

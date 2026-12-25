@@ -148,13 +148,13 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 		}
 		var trees renameTreeReview
 		if srcInfo, srcErr := os.Lstat(srcResolved.Abs); srcErr == nil && srcInfo.IsDir() {
-			movedSummary, inspectErr := inspectDeleteTree(ctx, t.Boundary, tctx, srcResolved, &dstResolved, prof, in.Memory, nil, false)
+			movedSummary, inspectErr := inspectDeleteTree(ctx, t.Boundary, tctx, srcResolved, &dstResolved, prof, in.Memory, false)
 			if inspectErr != nil {
 				return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, inspectErr)
 			}
 			trees.moved = movedSummary
 			if dstInfo, dstErr := os.Lstat(dstResolved.Abs); dstErr == nil && dstInfo.IsDir() {
-				displacedSummary, inspectErr := inspectDeleteTree(ctx, t.Boundary, tctx, dstResolved, nil, prof, in.Memory, nil, false)
+				displacedSummary, inspectErr := inspectDeleteTree(ctx, t.Boundary, tctx, dstResolved, nil, prof, in.Memory, false)
 				if inspectErr != nil {
 					return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, inspectErr)
 				}
@@ -268,6 +268,8 @@ func prepareRenamePolicyChanges(ctx context.Context, tctx tools.ToolContext, mem
 			releases = append(releases, before.release)
 		}
 		displacedReviewed = append(displacedReviewed, sourceeffect.ReviewedFile{Rel: target.ScopeRel, SHA256: before.sha256})
+		loc, beforeSHA, isDir := target.EffectLocation(), before.sha256, before.isDir
+		checks = append(checks, func() error { return verifyEntrySnapshot(ctx, loc, beforeSHA, isDir) })
 		if seenMovedTo[target.Abs] {
 			continue
 		}
@@ -277,8 +279,6 @@ func prepareRenamePolicyChanges(ctx context.Context, tctx tools.ToolContext, mem
 		}
 		preview := agentMutationPreview(tctx, m, target.EffectLocation(), fseffect.Location{})
 		changes = append(changes, tools.FileChange{Preview: preview, Path: target.Abs})
-		loc, beforeSHA, isDir := target.EffectLocation(), before.sha256, before.isDir
-		checks = append(checks, func() error { return verifyEntrySnapshot(ctx, loc, beforeSHA, isDir) })
 	}
 	verify := func() error {
 		for _, check := range checks {

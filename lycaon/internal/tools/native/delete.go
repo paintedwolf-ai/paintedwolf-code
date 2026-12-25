@@ -137,7 +137,7 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 				}
 			}
 			if in.Recursive {
-				summary, inspectErr := inspectDeleteTree(ctx, t.Boundary, tctx, resolved, nil, prof, in.Memory, nil, true)
+				summary, inspectErr := inspectDeleteTree(ctx, t.Boundary, tctx, resolved, nil, prof, in.Memory, true)
 				if inspectErr != nil {
 					return result, inspectErr
 				}
@@ -196,7 +196,7 @@ type deleteTreeSummary struct {
 	deleted       []string
 }
 
-func inspectDeleteTree(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, selected projectpaths.Resolved, destination *projectpaths.Resolved, prof string, memory *toolcontract.ProgramMemory, reviewPolicy func(projectpaths.Resolved) error, recordDeleted bool) (deleteTreeSummary, error) {
+func inspectDeleteTree(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, selected projectpaths.Resolved, destination *projectpaths.Resolved, prof string, memory *toolcontract.ProgramMemory, recordDeleted bool) (deleteTreeSummary, error) {
 	var summary deleteTreeSummary
 	checkPins := len(tctx.Turn.TurnWritePinGlobs) > 0
 	classifyPolicy := confine.AgentPolicyClassifier(tools.ConfineRootsForAction(tctx)...)
@@ -259,11 +259,6 @@ func inspectDeleteTree(ctx context.Context, b *sandbox.Boundary, tctx tools.Tool
 			}
 		} else if srcPolicy {
 			summary.policyTargets = append(summary.policyTargets, srcTarget)
-			if reviewPolicy != nil {
-				if err := reviewPolicy(srcTarget); err != nil {
-					return err
-				}
-			}
 		}
 		if !info.IsDir() {
 			summary.files++
