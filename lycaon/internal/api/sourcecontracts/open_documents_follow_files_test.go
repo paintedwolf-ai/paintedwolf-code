@@ -393,6 +393,8 @@ func TestMoveOntoUnsavedTextLosesNeitherText(t *testing.T) {
 		at, to  string
 		root    int
 		outside bool
+		// recorded is set when the mover only writes the record, without an event.
+		recorded bool
 	}{
 		"person": {at: "a.txt", to: "b.txt", move: func(t *testing.T, f *movedDocuments, waiting string) bool {
 			return refusal(t, f.tryPersonRename(t, "a.txt", "b.txt"), waiting)
@@ -421,6 +423,14 @@ func TestMoveOntoUnsavedTextLosesNeitherText(t *testing.T) {
 			f.programMoves(t, 0, "a.txt", 0, "b.txt", os.Rename)
 			return true
 		}},
+		"worker landing": {at: "a.txt", to: "b.txt", outside: true, recorded: true, move: func(t *testing.T, f *movedDocuments, _ string) bool {
+			f.workerLands(t, "a.txt", "b.txt", false)
+			return true
+		}},
+		"worker landing, creation first": {at: "a.txt", to: "b.txt", outside: true, recorded: true, move: func(t *testing.T, f *movedDocuments, _ string) bool {
+			f.workerLands(t, "a.txt", "b.txt", true)
+			return true
+		}},
 	}
 	for mover, m := range movers {
 		t.Run(mover, func(t *testing.T) {
@@ -437,7 +447,7 @@ func TestMoveOntoUnsavedTextLosesNeitherText(t *testing.T) {
 			events := &moveEvents{}
 			t.Cleanup(sourcefeed.Bind(events))
 			if m.move(t, f, m.to) != m.outside {
-				t.Fatal("only a program outside the host may move a file onto unsaved text")
+				t.Fatal("only a program or a worker may move a file onto unsaved text")
 			}
 			if got := f.current(t, moving.ID); got.Draft != "unsaved a\n" || got.Path != m.at || got.Absent != m.outside {
 				t.Fatalf("the moving document is at %s with %q, absent %v", got.Path, got.Draft, got.Absent)
@@ -447,7 +457,9 @@ func TestMoveOntoUnsavedTextLosesNeitherText(t *testing.T) {
 				t.Fatalf("the waiting document is at %s with %q", got.Path, got.Draft)
 			}
 			if m.outside {
-				events.requireStaying(t, m.at)
+				if !m.recorded {
+					events.requireStaying(t, m.at)
+				}
 				return
 			}
 			_, err := f.editors.Discard(t.Context(), waiting.ID, f.project.ID, editordoc.DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: got.Revision})
