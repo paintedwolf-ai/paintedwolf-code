@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
