@@ -263,7 +263,7 @@ func (e ExecutionRevisions) publishDatabaseEdits(ctx context.Context, tc tools.T
 	index := 0
 	for i, d := range edits {
 		if d.editor != nil {
-			ids[i] = "editor/" + d.edit.OperationID
+			ids[i] = EditorReviewRef{DocumentID: d.edit.DocumentID, OperationID: d.edit.OperationID}.String()
 			continue
 		}
 		if index < len(diskIDs) {
@@ -352,16 +352,62 @@ func (e ExecutionRevisions) publishDatabaseEdits(ctx context.Context, tc tools.T
 	return results, err
 }
 
+const editorReviewRefPrefix = "editor/"
+
+// EditorReviewRef names a reviewed editor operation by both document and
+// operation ID so reconciliation can tell a missing receipt on a live document
+// apart from a receipt cascade-deleted when the document was superseded.
+type EditorReviewRef struct {
+	DocumentID  string
+	OperationID string
+}
+
+// Valid reports whether both IDs are present and contain no separator.
+func (r EditorReviewRef) Valid() bool {
+	return r.DocumentID != "" && r.OperationID != "" &&
+		!strings.Contains(r.DocumentID, "/") && !strings.Contains(r.OperationID, "/")
+}
+
+// String encodes a valid reference as "editor/<documentID>/<operationID>".
+func (r EditorReviewRef) String() string {
+	if !r.Valid() {
+		return ""
+	}
+	return editorReviewRefPrefix + r.DocumentID + "/" + r.OperationID
+}
+
+// ParseEditorReviewRef reports whether raw is an editor review reference.
+// Malformed editor references return (zero, true) so callers treat them as
+// unsettled instead of querying the disk journal.
+func ParseEditorReviewRef(raw string) (EditorReviewRef, bool) {
+	rest, ok := strings.CutPrefix(raw, editorReviewRefPrefix)
+	if !ok {
+		return EditorReviewRef{}, false
+	}
+	docID, opID, ok := strings.Cut(rest, "/")
+	if !ok {
+		return EditorReviewRef{}, true
+	}
+	ref := EditorReviewRef{DocumentID: docID, OperationID: opID}
+	if !ref.Valid() {
+		return EditorReviewRef{}, true
+	}
+	return ref, true
+}
+
 func ObserveReviewedPublication(tc tools.ToolContext, entry workspace.Entry) workspace.ObservePublication {
-	return func(ctx context.Context, ref string) (bool, bool) {
-		if id, ok := strings.CutPrefix(ref, "editor/"); ok {
+	return func(ctx context.Context, raw string) (bool, bool) {
+		if ref, isEditor := ParseEditorReviewRef(raw); isEditor {
+			if !ref.Valid() {
+				return false, false
+			}
 			owner, ok := tc.Source.EditorDocuments.(interface {
-				ReviewedEditStatus(context.Context, string, string, string) (bool, bool)
+				ReviewedEditStatus(context.Context, string, string, string, string) (bool, bool)
 			})
 			if !ok {
 				return false, false
 			}
-			return owner.ReviewedEditStatus(ctx, tc.Identity.ProjectID, entry.RootID(), id)
+			return owner.ReviewedEditStatus(ctx, tc.Identity.ProjectID, entry.RootID(), ref.DocumentID, ref.OperationID)
 		}
 		owner, ok := tc.Source.SourceMutations.(interface {
 			ReviewedSourceStatus(context.Context, string, string, string, string) (bool, bool)
@@ -369,6 +415,6 @@ func ObserveReviewedPublication(tc tools.ToolContext, entry workspace.Entry) wor
 		if !ok {
 			return false, false
 		}
-		return owner.ReviewedSourceStatus(ctx, tc.Identity.ProjectID, entry.RootID(), tc.Identity.SessionID, ref)
+		return owner.ReviewedSourceStatus(ctx, tc.Identity.ProjectID, entry.RootID(), tc.Identity.SessionID, raw)
 	}
 }
