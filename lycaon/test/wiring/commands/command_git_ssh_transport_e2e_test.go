@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,7 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -519,17 +519,6 @@ func TestMediatedGitMixedAllMultiRemotePartialSuccessAndStableEnv(t *testing.T) 
 	}
 }
 
-func countOpenFDs(t *testing.T) int {
-	t.Helper()
-	dir := "/proc/self/fd"
-	if runtime.GOOS == "darwin" {
-		dir = "/dev/fd"
-	}
-	entries, err := os.ReadDir(dir)
-	testutil.FailErr(t, "read open descriptors", err)
-	return len(entries)
-}
-
 func TestMediatedGitExpiredLeaseDirectIPLocalRetainedJobAndHandleCounts(t *testing.T) {
 	p := newProgramHost(t)
 	admissiontest.Enable(t)
@@ -621,11 +610,6 @@ func TestMediatedGitExpiredLeaseDirectIPLocalRetainedJobAndHandleCounts(t *testi
 	}
 
 	// 5. Launch failure and command cancellation release descriptors and remove service sockets.
-	warmupSvc, err := gitexec.StartAgentSSH(context.Background(), nil)
-	testutil.FailErr(t, "warmup StartAgentSSH", err)
-	testutil.FailErr(t, "warmup Close", warmupSvc.Close())
-
-	baselineFDs := countOpenFDs(t)
 	var socketPaths []string
 	for range 8 {
 		svc, err := gitexec.StartAgentSSH(context.Background(), nil)
@@ -634,9 +618,8 @@ func TestMediatedGitExpiredLeaseDirectIPLocalRetainedJobAndHandleCounts(t *testi
 		// Simulate pre-launch abort before Bind is ever called.
 		testutil.FailErr(t, "Close aborted service", svc.Close())
 	}
-	runtime.GC()
-	if afterFailFDs := countOpenFDs(t); afterFailFDs > baselineFDs+2 {
-		t.Fatalf("launch-failure leaked descriptors: baseline=%d after=%d", baselineFDs, afterFailFDs)
+	if held := sshJobHandles(t, sshFixture.port); len(held) != 0 {
+		t.Fatalf("closed services still hold %v", held)
 	}
 	for _, sp := range socketPaths {
 		if _, statErr := os.Stat(filepath.Dir(sp)); !os.IsNotExist(statErr) {
@@ -685,19 +668,19 @@ func TestMediatedGitExpiredLeaseDirectIPLocalRetainedJobAndHandleCounts(t *testi
 				return false
 			}
 		})
+		if held := sshJobHandles(t, sshFixture.port); len(held) < 2 {
+			t.Fatalf("the stalled command holds %v, want its service and its connection", held)
+		}
 		cancelRun()
 		_ = testutil.Receive(t, "the cancelled SSH prompt returns", done)
 	}
 
-	// Warm per-session output retention and socket relay handles before measuring.
-	runAndCancelStalled(0)
-	runtime.GC()
-	cancelBaseline := countOpenFDs(t)
-	for idx := 1; idx < 5; idx++ {
+	// The sessions keep the agent socket they were granted; no command may add to that.
+	granted := agentReferences(t, agentSock)
+	for idx := range 5 {
 		runAndCancelStalled(idx)
+		testutil.WaitFor(t, "the cancelled SSH command releases its handles", func() bool {
+			return len(sshJobHandles(t, sshFixture.port)) == 0 && maps.Equal(agentReferences(t, agentSock), granted)
+		})
 	}
-	testutil.WaitFor(t, "cancelled SSH commands release descriptors", func() bool {
-		runtime.GC()
-		return countOpenFDs(t) <= cancelBaseline+2
-	})
 }
