@@ -1,6 +1,8 @@
 package persistence_test
 
 import (
+	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -39,12 +41,19 @@ func TestWorkflowReleaseWakesWorkerClaimerAfterCommit(t *testing.T) {
 	}
 }
 
+type noopTranscript struct{}
+
+func (noopTranscript) AppendMessagesTx(context.Context, *sql.Tx, string, ...api.Message) error {
+	return nil
+}
+
 func TestCancelActiveTreePausedRunWithNilTeardownEnqueuesReleasedJobEvent(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, sqlDB, "session-tree-cancel", testdbseed.DefaultProjectID)
 	store := workflowpersistence.New(sqlDB)
 	outbox := eventoutbox.New(sqlDB, nil)
 	store.Transactions.SetEventOutbox(outbox)
+	store.Transactions.SetSessionPersistence(nil, noopTranscript{})
 	run := &api.WorkflowRun{
 		SessionID: "session-tree-cancel", WorkflowID: "plan", WorkflowVersion: "1",
 		Status: api.WorkflowRunStatusPaused, CurrentPhase: "work",
