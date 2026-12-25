@@ -135,7 +135,13 @@ func (s *History) StoredVersions(ctx context.Context, projectID string, versionI
 			return nil, fmt.Errorf("read stored versions: %w", err)
 		}
 		for _, row := range rows {
-			out[row.ID] = StoredVersion{RootID: row.RootID, Path: row.Path}
+			present, err := s.retention.objects.Exists(row.StorageRelpath)
+			if err != nil {
+				return nil, fmt.Errorf("find stored version: %w", err)
+			}
+			if present {
+				out[row.ID] = StoredVersion{RootID: row.RootID, Path: row.Path}
+			}
 		}
 	}
 	return out, nil

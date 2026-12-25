@@ -88,11 +88,13 @@ var releasedPassQueries = []string{
 	"SELECT scan_id, fingerprint FROM scan_findings",
 	"SELECT count(*) > 0 FROM scan_totals('scan-1')",
 	"SELECT count(*) > 0 FROM scan_totals_for_pass('pass-1')",
+	"SELECT scan_id FROM scan_groups",
+	"SELECT count(*) FROM scan_coverage",
 }
 
 // Scans made before passes recorded their folders' identity stay readable.
 func TestReleasedPassStaysVisible(t *testing.T) {
-	want := []string{"pass-1", "pass-1", "scan-1", "scan-1|fp-1", "1", "1"}
+	want := []string{"pass-1", "pass-1", "scan-1", "scan-1|fp-1", "1", "1", "scan-1", "0"}
 	for _, tc := range []struct {
 		name, seed string
 		certain    bool
@@ -127,6 +129,53 @@ func TestReleasedPassStaysVisible(t *testing.T) {
 				return e.Reason != recordrelations.ReasonUnrecordedHistory || e.Count != 1
 			}) {
 				t.Fatalf("gaps = %+v, want one unrecorded pass from each relation", gaps)
+			}
+		})
+	}
+}
+
+// Comparing two released scans finds what changed between them and names both
+// passes when their folder is not certain.
+func TestReleasedScansCompare(t *testing.T) {
+	const earlier = `
+		INSERT INTO security_full_passes (id, canonical_path, scanners_json, trigger, requested_at, started_at)
+		VALUES ('pass-0', '` + releasedFolder + `', '["opengrep"]', 'manual', '2026-10-20T00:00:00Z', '2026-10-20T00:00:01Z');
+		INSERT INTO security_assessments (id, canonical_path, source_snapshot_id, required_scanners_json, is_complete, target_kind, trigger, created_at)
+		VALUES ('pass-0', '` + releasedFolder + `', 'snap-0', '["opengrep"]', 1, 'full', 'manual', '2026-10-20T00:00:01Z');
+		INSERT INTO code_scans (id, canonical_path, categories_json, scanner_id, status, created_at, completed_at, source_snapshot_id, reuse_key)
+		VALUES ('scan-0', '` + releasedFolder + `', '[]', 'opengrep', 'complete', '2026-10-20T00:00:01Z', '2026-10-20T00:00:09Z', 'snap-0', 'reuse-0');
+		INSERT INTO assessment_scan_bindings VALUES ('pass-0', 'scan-0', '2026-10-20T00:00:01Z');
+		INSERT INTO scan_run_facts (scan_id, assessment_id, target_kind, execution_manifest_json, execution_fingerprint, fingerprint_scheme, coverage_status, finding_set_id)
+		VALUES ('scan-0', 'pass-0', 'full', '{}', 'exec-1', 'scheme-1', 'complete', 'set-0');
+		INSERT INTO scan_finding_sets (id, scan_id, canonical_path, scanner_id, source_snapshot_id, execution_fingerprint, fingerprint_scheme, coverage_status, created_at)
+		VALUES ('set-0', 'scan-0', '` + releasedFolder + `', 'opengrep', 'snap-0', 'exec-1', 'scheme-1', 'complete', '2026-10-20T00:00:09Z');
+		INSERT INTO scan_finding_entries VALUES ('set-0', 0, '{"rule_id":"rule.old","level":"high","message":"unsafe","fingerprints":{"primary":"fp-0"},"tool":{"driver_id":"opengrep","name":"opengrep"},"locations":[{"uri":"pkg/old.go","start_line":2}]}');`
+	for _, tc := range []struct {
+		name, seed string
+		uncertain  int
+	}{
+		{"folder known", earlier, 0},
+		{"folder attached after both passes", earlier + `UPDATE project_roots SET added_at = '2026-10-22T00:00:00Z';`, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, scope := upgradedPassStore(t, tc.seed)
+			readers := &recordrelations.Readers{}
+			(&scanrecords.Provider{Coordinator: scanbase.NewCoordinator(store, nil, nil), Passes: store.FullPasses}).BindRoot(readers, scope, "session")
+			out, res, err := recordtest.Query(t.Context(), readers, false,
+				"SELECT change_kind, fingerprint FROM scan_comparison WHERE new_scan_id = 'scan-1' AND old_scan_id = 'scan-0' ORDER BY 1")
+			testutil.FailErr(t, "compare released scans", err)
+			if got := strings.Fields(out); !slices.Equal(got, []string{"new|fp-1", "resolved|fp-0"}) {
+				t.Errorf("comparison = %q", got)
+			}
+			var uncertain int64
+			for _, gap := range res.Coverage {
+				if gap.Reason != recordrelations.ReasonUnrecordedHistory {
+					t.Errorf("unexpected gap %+v", gap)
+				}
+				uncertain += int64(gap.Count)
+			}
+			if uncertain != int64(tc.uncertain) {
+				t.Errorf("gaps = %+v, want %d uncertain passes", res.Coverage, tc.uncertain)
 			}
 		})
 	}
