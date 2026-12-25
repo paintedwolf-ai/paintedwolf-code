@@ -406,7 +406,8 @@ func (w *keptWorker) assertEnded(job string) {
 
 // assertHeld checks that the latest bytes of every file a round wrote are in the project, a checkpoint, a
 // recovery record or a workspace. It collects first, as the next start does. A checkpoint counts only
-// while something names it, and a saved copy only once its record is written: nobody finds it without. A person who rejected a result gave up what that result carried.
+// while something names it, and a saved copy only once its record is written: nobody finds it without. A
+// person who rejected a result gave up what that result carried.
 func (w *keptWorker) assertHeld(history string) {
 	w.t.Helper()
 	_, err := w.engine.Recovery.CollectGarbage(w.t.Context())
