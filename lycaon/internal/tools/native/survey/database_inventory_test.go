@@ -287,3 +287,65 @@ func TestDatabaseInventoryContinuationVerifiesPriorReads(t *testing.T) {
 		t.Fatalf("Files() after creating absent narrow path = %v, want ErrRevoked", err)
 	}
 }
+
+func TestDatabaseInventoryConfirmReadVerifiesModuleManifests(t *testing.T) {
+	t.Run("modified go.mod mid-scan revokes", func(t *testing.T) {
+		root := t.TempDir()
+		ctx := t.Context()
+		goMod := filepath.Join(root, "go.mod")
+		testutil.FailErr(t, "write go", os.WriteFile(filepath.Join(root, "a.go"), []byte("package p\n"), 0o600))
+		testutil.FailErr(t, "write go.mod", os.WriteFile(goMod, []byte("module example.com/p\n\ngo 1.24\n"), 0o600))
+		tc := testfixture.Context(root)
+		tc.Identity.ProjectID = "p"
+		v, _, _ := scopedSource(t, root, tc)
+		defer v.Close()
+		v.Catalog = sourcecatalog.New()
+		baseCapture := v.Capture
+		changed := false
+		v.Capture = func(c context.Context, p string) (string, func(), error) {
+			text, release, err := baseCapture(c, p)
+			if err == nil && !changed && filepath.Base(p) == "go.mod" {
+				changed = true
+				testutil.FailErr(t, "modify go.mod", os.WriteFile(goMod, []byte("module example.com/p\n\ngo 1.24\n\nrequire example.com/dep v1.0.0\n"), 0o600))
+				notifyWatcherChange(c, root, "go.mod")
+			}
+			return text, release, err
+		}
+		if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
+			t.Fatalf("Files() after modifying go.mod = %v, want ErrRevoked", err)
+		}
+	})
+
+	for _, manifest := range []struct {
+		name    string
+		content string
+	}{
+		{name: "go.mod", content: "module example.com/p\n\ngo 1.24\n"},
+		{name: "go.work", content: "go 1.24\n\nuse .\n"},
+	} {
+		t.Run("new "+manifest.name+" mid-scan revokes", func(t *testing.T) {
+			root := t.TempDir()
+			ctx := t.Context()
+			testutil.FailErr(t, "write go", os.WriteFile(filepath.Join(root, "a.go"), []byte("package p\n"), 0o600))
+			tc := testfixture.Context(root)
+			tc.Identity.ProjectID = "p"
+			v, _, _ := scopedSource(t, root, tc)
+			defer v.Close()
+			v.Catalog = sourcecatalog.New()
+			baseCapture := v.Capture
+			created := false
+			v.Capture = func(c context.Context, p string) (string, func(), error) {
+				text, release, err := baseCapture(c, p)
+				if err == nil && !created {
+					created = true
+					testutil.FailErr(t, "create "+manifest.name, os.WriteFile(filepath.Join(root, manifest.name), []byte(manifest.content), 0o600))
+					notifyWatcherChange(c, root, manifest.name)
+				}
+				return text, release, err
+			}
+			if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
+				t.Fatalf("Files() after creating %s = %v, want ErrRevoked", manifest.name, err)
+			}
+		})
+	}
+}

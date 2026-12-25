@@ -97,11 +97,17 @@ func (v *DatabaseView) prepareContinuation(ctx context.Context) error {
 	return ctx.Err()
 }
 
+type manifestState struct {
+	goMod  bool
+	goWork bool
+	vendor bool
+}
+
 // confirmRead refuses to mix states of the project: what earlier statements and
 // this one read must still be on disk. An unmoved change counter spares the
 // comparison where it may be trusted. A moved one says nothing about the files
 // read, because a report can arrive long after its write.
-func (v *DatabaseView) confirmRead(ctx context.Context, initial bool, selected string, added map[string]databaseCapture, partial bool) error {
+func (v *DatabaseView) confirmRead(ctx context.Context, initial bool, selected string, added map[string]databaseCapture, moduleItem databaseCapture, manifests manifestState, partial bool) error {
 	epoch := repochange.CurrentEpoch(v.Root.Path)
 	if epoch == v.epoch && (initial || (v.watched && repochange.Coverage(v.Root.Path).Complete)) {
 		return nil
@@ -109,7 +115,7 @@ func (v *DatabaseView) confirmRead(ctx context.Context, initial bool, selected s
 	if partial {
 		return graph.ErrRevoked
 	}
-	if err := v.verifyRead(ctx, selected, added); err != nil {
+	if err := v.verifyRead(ctx, selected, added, moduleItem, manifests); err != nil {
 		return err
 	}
 	v.epoch = epoch
@@ -118,7 +124,7 @@ func (v *DatabaseView) confirmRead(ctx context.Context, initial bool, selected s
 
 // verifyRead compares every file, absent path and complete listing of this view
 // with the disk.
-func (v *DatabaseView) verifyRead(ctx context.Context, selected string, added map[string]databaseCapture) error {
+func (v *DatabaseView) verifyRead(ctx context.Context, selected string, added map[string]databaseCapture, moduleItem databaseCapture, manifests manifestState) error {
 	currentDrafts, currentBlocked, err := v.drafts(ctx)
 	if err != nil || currentBlocked != v.blockedAtPin || !maps.Equal(currentDrafts, v.draftsAtPin) {
 		return graph.ErrRevoked
@@ -129,8 +135,8 @@ func (v *DatabaseView) verifyRead(ctx context.Context, selected string, added ma
 	}
 	defer func() { _ = root.Close() }()
 	module := map[string]databaseCapture{}
-	if v.module.item.close != nil {
-		module["go.mod"] = v.module.item
+	if moduleItem.close != nil {
+		module["go.mod"] = moduleItem
 	}
 	for _, pinned := range []map[string]databaseCapture{v.files, added, module} {
 		for name, prev := range pinned {
@@ -145,8 +151,8 @@ func (v *DatabaseView) verifyRead(ctx context.Context, selected string, added ma
 	if err := v.verifyAbsentPaths(root, selected, added); err != nil {
 		return err
 	}
-	if selected == "" || (v.loaded && v.indexErr == nil) {
-		if err := v.verifyListings(ctx, added); err != nil {
+	if selected == "" {
+		if err := v.verifyListings(ctx, added, manifests); err != nil {
 			return err
 		}
 	}
@@ -168,14 +174,22 @@ func (v *DatabaseView) verifyPinned(ctx context.Context, name string, pinned dat
 	return nil
 }
 
-// verifyListings proves that no admitted source file has joined a complete
-// listing on disk. Files that left or changed are caught by their own pins.
-func (v *DatabaseView) verifyListings(ctx context.Context, added map[string]databaseCapture) error {
+// verifyListings proves that no admitted source file or module manifest has
+// joined or left a complete listing on disk. Files that left or changed are
+// caught by their own pins.
+func (v *DatabaseView) verifyListings(ctx context.Context, added map[string]databaseCapture, manifests manifestState) error {
 	joined := false
+	var seen manifestState
 	err := sandbox.SurveyWalk(ctx, v.Root.Path, sandbox.SurveyOptions{IncludeHidden: true}, func(item sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
 		info, err := item.DirEntry.Info()
 		if err != nil {
 			return sandbox.SurveyStop, err
+		}
+		switch item.Rel {
+		case "go.work":
+			seen.goWork = true
+		case "vendor":
+			seen.vendor = true
 		}
 		if item.IsSymlink || !v.admitsEntry(item.Rel, item.IsDir) {
 			return sandbox.SurveySkipDir, nil
@@ -183,7 +197,14 @@ func (v *DatabaseView) verifyListings(ctx context.Context, added map[string]data
 		if item.IsDir {
 			return sandbox.SurveyContinue, nil
 		}
-		if !info.Mode().IsRegular() || item.Rel == "go.mod" || !databaseLanguage(item.Rel) {
+		if !info.Mode().IsRegular() {
+			return sandbox.SurveyContinue, nil
+		}
+		if item.Rel == "go.mod" {
+			seen.goMod = true
+			return sandbox.SurveyContinue, nil
+		}
+		if !databaseLanguage(item.Rel) {
 			return sandbox.SurveyContinue, nil
 		}
 		if _, ok := v.files[item.Rel]; ok {
@@ -198,7 +219,7 @@ func (v *DatabaseView) verifyListings(ctx context.Context, added map[string]data
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if err != nil || joined {
+	if err != nil || joined || seen != manifests {
 		return graph.ErrRevoked
 	}
 	return nil
