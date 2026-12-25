@@ -36,8 +36,6 @@ type Journal struct {
 	sourceRollback  func() error
 }
 
-func (s *Store) rewindsRoot() string { return filepath.Join(s.root, rewindDirName) }
-
 func LoadJournal(path string) (*Journal, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
