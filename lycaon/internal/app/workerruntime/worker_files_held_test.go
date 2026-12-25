@@ -280,6 +280,9 @@ func (w *keptWorker) step(op byte) {
 		testutil.FailErr(w.t, "end "+task.ID, err)
 		w.assertEnded(task.ID)
 	case 'L':
+		if !w.delivered() {
+			return
+		}
 		job := w.results[len(w.results)-1]
 		out, err := w.merge.PromoteOverlay(ctx, "coord", job, api.PromoteOverlayInput{})
 		testutil.FailErr(w.t, "land "+job, err)
@@ -287,6 +290,9 @@ func (w *keptWorker) step(op byte) {
 			w.t.Fatalf("land %s = %+v", job, out)
 		}
 	case 'R':
+		if !w.delivered() {
+			return
+		}
 		job := w.results[0]
 		out, err := w.merge.RejectOverlay(ctx, "coord", job, "wrong approach")
 		testutil.FailErr(w.t, "reject "+job, err)
@@ -305,6 +311,16 @@ func (w *keptWorker) step(op byte) {
 	default:
 		w.t.Fatalf("unknown step %q", op)
 	}
+}
+
+// delivered reports that a round has a result to decide on. Only a mounted workspace that lost its view
+// before it ever published leaves its rounds without one.
+func (w *keptWorker) delivered() bool {
+	w.t.Helper()
+	if len(w.results) == 0 && !w.kind.mounted {
+		w.t.Fatal("no round delivered a result")
+	}
+	return len(w.results) > 0
 }
 
 func (w *keptWorker) assertEnded(job string) {
@@ -383,8 +399,12 @@ func TestNothingAWorkerWroteIsRemovedUnheld(t *testing.T) {
 	} {
 		for _, r := range c.rounds {
 			for _, s := range settle {
-				if s != "" && !strings.ContainsAny(r, "WF") {
+				last := strings.LastIndexAny(r, "WF")
+				if s != "" && last < 0 {
 					continue
+				}
+				if s == "L" && strings.ContainsAny(r[last+1:], "XSU") {
+					continue // Landing writes the landed files back over what a later round could not publish.
 				}
 				for _, e := range c.ends {
 					if strings.Contains(r, "U") && strings.Contains(e, "W") {
