@@ -95,7 +95,7 @@ func applyProjectApprovalsFile(file projectApprovalsFile) ProjectApprovals {
 	}
 	for i, rule := range file.Rules {
 		entry := fmt.Sprintf("rules[%d]", i)
-		rule = trimApprovalRule(rule)
+		rule = normalizeApprovalRule(rule)
 		if rule.Effect != "" && !allowedEffects[rule.Effect] {
 			refuse(entry, ProjectApprovalsFieldsForbidden, fmt.Sprintf("a project rule can ask or deny, not %q", rule.Effect))
 			continue
@@ -126,11 +126,4 @@ func applyProjectApprovalsFile(file projectApprovalsFile) ProjectApprovals {
 		}
 	}
 	return out
-}
-
-func trimApprovalRule(rule ApprovalRule) ApprovalRule {
-	rule.Category = ApprovalCategory(strings.TrimSpace(string(rule.Category)))
-	rule.Pattern = strings.TrimSpace(rule.Pattern)
-	rule.Effect = ApprovalEffect(strings.TrimSpace(string(rule.Effect)))
-	return rule
 }
