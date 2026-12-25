@@ -139,7 +139,9 @@ func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext,
 // place and every rule on the file in one approval. It returns nil when nothing
 // about that write needs an answer.
 func (e *Boundary) reviewOutsideOutput(ctx context.Context, tc tools.ToolContext, executionID, operator, path string) (*hitl.ApprovalResult, error) {
-	if e.Approvals.approvalGate == nil {
+	// A file of the app itself takes a one-use approval of its own.
+	if e.Approvals.approvalGate == nil ||
+		confine.ControlPlanePathDenied(path, true, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir) {
 		return nil, nil
 	}
 	const tool = toolcontract.ToolWrite
@@ -149,16 +151,21 @@ func (e *Boundary) reviewOutsideOutput(ctx context.Context, tc tools.ToolContext
 	action.Invocation.ActionID = executionID
 	action.Invocation.BoundStages = []toolcontract.ExecutionStage{{ExecutionID: executionID, OperationID: tool, Argv: []string{operator, path}}}
 	action.Presentation.Command = operator + " " + path
-	result, err := e.evaluateOutsideFile(ctx, action)
+	result, err := e.evaluateOutsideFile(ctx, tc, action)
 	if err != nil || !result.Required() {
 		return nil, err
 	}
-	if _, err := e.Approvals.awaitActionApproval(ctx, action, args, tc, result); err != nil {
-		if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == policycode.ApprovalDenied {
-			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args,
-				&toolrejection.ToolReject{Code: policycode.SandboxWriteRootDenied, Data: map[string]any{"path": path}})
-		}
+	final, err := e.Approvals.answerForAction(ctx, action, args, tc, result)
+	if err != nil {
 		return nil, err
+	}
+	if !hitl.CheckpointAuthorizes(final) {
+		reject := reviewedAccessReject(policycode.SandboxWriteRootDenied, final)
+		if reject.Data == nil {
+			reject.Data = map[string]any{}
+		}
+		reject.Data["path"] = path
+		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, reject)
 	}
 	return result, nil
 }

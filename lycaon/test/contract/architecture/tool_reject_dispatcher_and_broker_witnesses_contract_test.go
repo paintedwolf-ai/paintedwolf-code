@@ -214,8 +214,8 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"redirect write declined by user",
 		err,
 		policycode.SandboxWriteRootDenied.String(),
-		"var github.com/lycaon/lycaon/internal/policycode.ApprovalDenied",
-		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "reviewOutsideOutput"), Target: rejectCarrier},
+		"field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status",
+		rejectinventory.Source{Function: executionPackage + ".reviewedAccessReject", Target: executionPackage + ".isolationCheckpointReject"},
 	)
 
 	execNoWritePreflight := toolexecution.NewExecutor(nil, nil, "implement")
