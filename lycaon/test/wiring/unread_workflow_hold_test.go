@@ -41,6 +41,7 @@ func TestTurnHeldByAnUnreadApprovalGoesOnWithTheNextWake(t *testing.T) {
 	ctx := h.OwnerCtx(t, t.Context())
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, h.ProjectDir(t, "held"))
 	testutil.FailErr(t, "create session", err)
+	AttachDefaultAmbient(t, h, ctx, sess.ID)
 	policy := h.Workflows.Manager.Policy
 	approvals.ApprovalState = policy.Approvals
 	policy.Approvals = approvals

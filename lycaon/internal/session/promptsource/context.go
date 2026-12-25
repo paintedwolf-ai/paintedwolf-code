@@ -37,6 +37,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/trainingcapture"
 	"github.com/lycaon/lycaon/internal/webresearch"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -324,6 +325,8 @@ func (m *Context) AllowedAgents(ctx context.Context, sess *api.Session) ([]strin
 	return frame.RunContext.AllowedAgents, nil
 }
 
+// RunContext reports the chat's workflow run. A run that cannot continue is
+// reported as the run it is; only a failed read is an error.
 func (m *Context) RunContext(ctx context.Context, sessionID string) (api.CoordinatorRunContext, error) {
 	if m == nil || m.Sessions == nil {
 		return api.CoordinatorRunContext{}, fmt.Errorf("session store not configured")
@@ -336,7 +339,7 @@ func (m *Context) RunContext(ctx context.Context, sessionID string) (api.Coordin
 		return api.CoordinatorRunContext{}, nil
 	}
 	frame, err := m.Frame.BuildCoordinatorTurnFrame(ctx, sessionID, sess)
-	if err != nil {
+	if err != nil && !runstate.RunCannotContinue(err) {
 		return api.CoordinatorRunContext{}, err
 	}
 	runCtx := frame.RunContext

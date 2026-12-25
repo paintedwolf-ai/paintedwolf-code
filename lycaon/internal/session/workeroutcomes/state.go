@@ -3,7 +3,6 @@ package workeroutcomes
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -521,7 +520,7 @@ func (m *State) CountsForSession(ctx context.Context, sess *api.Session) surface
 	if m.workflows != nil {
 		vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID)
 		if err != nil {
-			state.WorkflowUnread = fmt.Errorf("read workflow state: %w", err)
+			state.WorkflowUnread = err
 		} else {
 			b := batch.Read(vars)
 			state.BatchPhase = b.Phase
@@ -553,7 +552,7 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 	if m.workflows != nil {
 		vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID)
 		if err != nil {
-			state.WorkflowUnread = fmt.Errorf("read workflow state: %w", err)
+			state.WorkflowUnread = err
 		} else {
 			b := batch.Read(vars)
 			state.BatchPhase = b.Phase

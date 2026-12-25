@@ -124,7 +124,7 @@ func TestUnreadWorkflowPolicyHoldsWhatItGoverns(t *testing.T) {
 		"task dispatch": {[]string{readRun, readWorkflow, readPhase}, func() error {
 			return workeradmission.ObserveTaskDispatch(ctx, guards.WorkerAdmission(), sess, workeradmission.TaskIdentity{}, oartest.ToolCallContext("task", nil))
 		}},
-		"task while a question may be open": {[]string{readRun, readWorkflow, readVars}, func() error {
+		"task while a question may be open": {[]string{readRun, readWorkflow, readVars, readPhase}, func() error {
 			_, _, err := guards.BeforeTool(ctx, sess, nil, "task", TaskToolArgs(orchestration.ProfilePathExplorer, "Read the project.", "."))
 			return err
 		}},
@@ -140,7 +140,7 @@ func TestUnreadWorkflowPolicyHoldsWhatItGoverns(t *testing.T) {
 			_, err := host.ToolContext.Build(ctx, sess, prompts.CoordinatorProfileID, inject.Machine{})
 			return err
 		}},
-		"gate guidance": {[]string{readRun, readWorkflow}, func() error {
+		"gate guidance": {[]string{readRun, readWorkflow, readPhase}, func() error {
 			_, err := host.Coordinator.Guidance.GateObligations(ctx, sess.ID, inject.CoordinatorTurnFrame{}, reader)
 			return err
 		}},
