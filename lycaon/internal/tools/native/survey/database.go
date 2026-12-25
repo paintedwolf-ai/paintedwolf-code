@@ -2,6 +2,7 @@ package survey
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"maps"
 	"slices"
@@ -39,6 +40,7 @@ type DatabaseView struct {
 	blockedAtPin  bool
 	epoch         repochange.Epoch
 	watched       bool
+	rootIdentity  fs.FileInfo
 	history       *historyView
 	index         []graph.File
 	indexErr      error
@@ -129,59 +131,35 @@ func (v *DatabaseView) FilesAt(ctx context.Context, name string) ([]graph.File, 
 }
 
 func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File, error) {
-	initialScan := v.files == nil
-	for attempt := range 2 {
-		files, retry, err := v.scanOnce(ctx, selected, initialScan && attempt == 0)
-		if !retry {
-			return files, err
-		}
-		v.resetScan()
-	}
-	return nil, graph.ErrRevoked
-}
-
-func (v *DatabaseView) resetScan() {
-	for _, s := range v.files {
-		s.close()
-	}
-	v.module.close()
-	v.files = nil
-	v.loaded = false
-	v.watched = false
-	v.narrow = nil
-	v.draftsAtPin = nil
-	v.index = nil
-	v.indexErr = nil
-}
-
-func (v *DatabaseView) scanOnce(ctx context.Context, selected string, allowDelayedEpochRetry bool) ([]graph.File, bool, error) {
 	// Resolve the profile once per admitted scan. Recheck its scope before
 	// the first open. The graph retains the original context for every
 	// delivery barrier, including when this scan supplied cached results.
 	ctx, err := v.Boundary.WithToolProfileSnapshot(ctx, v.Tools.ProfileID())
 	if err != nil {
-		return nil, false, graph.ErrRevoked
+		return nil, graph.ErrRevoked
 	}
 	if err := v.validateScope(ctx); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	v.ensureScope()
-	if v.files == nil {
+	initial := v.files == nil
+	if initial {
+		if err := v.pinRootIdentity(); err != nil {
+			return nil, err
+		}
 		v.epoch = repochange.CurrentEpoch(v.Root.Path)
 		v.watched = repochange.Coverage(v.Root.Path).Complete
 		drafts, blocked, err := v.drafts(ctx)
 		if err != nil {
-			return nil, false, graph.ErrRevoked
+			return nil, graph.ErrRevoked
 		}
 		v.files = map[string]databaseCapture{}
 		v.narrow = map[string]error{}
 		v.draftsAtPin = drafts
 		v.blockedAtPin = blocked
 		v.module.blocked = blocked
-	} else if !v.watched || !repochange.Coverage(v.Root.Path).Complete || !repochange.EpochCurrent(v.Root.Path, v.epoch) {
-		// A second materialization needs affirmative continuity. Reusing an
-		// already pinned path is safe even when full watch coverage is absent.
-		return nil, false, graph.ErrRevoked
+	} else if err := v.prepareContinuation(ctx); err != nil {
+		return nil, err
 	}
 	drafts := map[string]tools.EditorDocumentState{}
 	if selected == "" {
@@ -192,17 +170,25 @@ func (v *DatabaseView) scanOnce(ctx context.Context, selected string, allowDelay
 	moduleDraft := drafts["go.mod"]
 	delete(drafts, "go.mod")
 	pinModule := moduleDraft.Absent
+	moduleBlocked := v.module.blocked
+	added := map[string]databaseCapture{}
+	closeAdded := func() {
+		for _, s := range added {
+			s.close()
+		}
+	}
 	var files []graph.File
 	partial := false
+	revoked := false
 	err = v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
 		if selected != "" && e.Path != selected && (!e.IsDir || !strings.HasPrefix(selected, e.Path+"/")) {
 			return sourcecatalog.WalkSkip
 		}
 		if selected == "" && (e.Path == "go.work" || e.Path == "vendor") {
-			v.module.blocked = true
+			moduleBlocked = true
 		}
 		if e.Path == "go.mod" && moduleDraft.Absent {
-			v.module.blocked = true
+			moduleBlocked = true
 		}
 		if e.IsSymlink || !v.admitsEntry(e.Path, e.IsDir) {
 			return sourcecatalog.WalkSkip
@@ -230,32 +216,57 @@ func (v *DatabaseView) scanOnce(ctx context.Context, selected string, allowDelay
 			partial = true
 			return sourcecatalog.WalkContinue
 		}
-		source, err := v.pin(ctx, e.Path, draft)
-		if err != nil {
+		source, isNew, pinErr := v.pin(ctx, e.Path, draft, added)
+		if pinErr != nil {
+			if errors.Is(pinErr, graph.ErrRevoked) {
+				revoked = true
+				return sourcecatalog.WalkStop
+			}
 			partial = true
 			return sourcecatalog.WalkContinue
 		}
-		v.files[e.Path] = source
+		if isNew {
+			added[e.Path] = source
+		}
 		files = append(files, source.file)
 		return sourcecatalog.WalkContinue
 	})
-	for _, name := range slices.Sorted(maps.Keys(drafts)) {
-		state := drafts[name]
-		if !state.Absent || len(files) >= graph.MaxFiles {
-			partial = true
-			continue
+	if !revoked {
+		for _, name := range slices.Sorted(maps.Keys(drafts)) {
+			state := drafts[name]
+			if !state.Absent || len(files) >= graph.MaxFiles {
+				partial = true
+				continue
+			}
+			source, isNew, pinErr := v.pin(ctx, name, state, added)
+			if pinErr != nil {
+				if errors.Is(pinErr, graph.ErrRevoked) {
+					revoked = true
+					break
+				}
+				partial = true
+				continue
+			}
+			if isNew {
+				added[name] = source
+			}
+			files = append(files, source.file)
 		}
-		source, err := v.pin(ctx, name, state)
-		if err != nil {
-			partial = true
-			continue
-		}
-		v.files[name] = source
-		files = append(files, source.file)
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, false, err
+	if revoked {
+		closeAdded()
+		return nil, graph.ErrRevoked
 	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		closeAdded()
+		return nil, ctxErr
+	}
+	if confirmErr := v.confirmRead(ctx, initial, selected, added, err != nil || partial); confirmErr != nil {
+		closeAdded()
+		return nil, confirmErr
+	}
+	maps.Copy(v.files, added)
+	v.module.blocked = moduleBlocked
 	if selected == "" && pinModule && !partial && err == nil {
 		for _, file := range files {
 			if file.Lang == "go" && !strings.Contains(file.Path, "/") {
@@ -264,32 +275,29 @@ func (v *DatabaseView) scanOnce(ctx context.Context, selected string, allowDelay
 			}
 		}
 	}
-	if !repochange.EpochCurrent(v.Root.Path, v.epoch) {
-		if allowDelayedEpochRetry && !v.watched {
-			return nil, true, nil
-		}
-		return nil, false, graph.ErrRevoked
-	}
 	if selected != "" {
 		if err != nil || partial {
 			v.narrow[selected] = graph.ErrInventoryPartial
 		} else {
 			v.narrow[selected] = nil
 		}
-		return files, false, v.narrow[selected]
+		return files, v.narrow[selected]
 	}
-	remembered, remErr := v.remember(ctx, files, err != nil || partial)
-	return remembered, false, remErr
+	return v.remember(ctx, files, err != nil || partial)
 }
 
-func (v *DatabaseView) pin(ctx context.Context, name string, state tools.EditorDocumentState) (databaseCapture, error) {
+func (v *DatabaseView) pin(ctx context.Context, name string, state tools.EditorDocumentState, added map[string]databaseCapture) (databaseCapture, bool, error) {
 	if item, ok := v.files[name]; ok {
-		return item, nil
+		return item, false, nil
+	}
+	if item, ok := added[name]; ok {
+		return item, false, nil
 	}
 	if _, missing := v.narrow[name]; missing {
-		return databaseCapture{}, graph.ErrRevoked
+		return databaseCapture{}, false, graph.ErrRevoked
 	}
-	return v.capture(ctx, name, state)
+	source, err := v.capture(ctx, name, state)
+	return source, err == nil, err
 }
 
 func (v *DatabaseView) ensureScope() {
@@ -330,7 +338,18 @@ func (v *DatabaseView) Read(ctx context.Context, f graph.File) ([]byte, error) {
 }
 
 func (v *DatabaseView) Close() {
-	v.resetScan()
+	for _, s := range v.files {
+		s.close()
+	}
+	v.module.close()
+	v.files = nil
+	v.loaded = false
+	v.watched = false
+	v.rootIdentity = nil
+	v.narrow = nil
+	v.draftsAtPin = nil
+	v.index = nil
+	v.indexErr = nil
 	v.ignored = nil
 	if v.history != nil {
 		v.history.base.Close()
