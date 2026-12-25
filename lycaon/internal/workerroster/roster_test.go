@@ -401,7 +401,8 @@ func TestLatestResultsKeepsFailedRoundOpenAfterChangeFreeRound(t *testing.T) {
 	f.admit(t, w, "job-r1", api.WorkerStatusFailed)
 	f.jobs["job-r1"].MergeStatus = api.WorkerMergeStatusPending
 	f.jobs["job-r1"].Result = &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"pkg/a.go"}}}
-	res1 := f.settle(t, w, "job-r1", "cp-r1", []string{"pkg/a.go"})
+	f.settle(t, w, "job-r1", "cp-r1", []string{"pkg/a.go"})
+	const res1 = "result-job-r1"
 
 	// Round 2 completes without recording any changes (no checkpoint).
 	_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
