@@ -321,7 +321,7 @@ func TestPackageRunIsRecognizedBehindEveryWrapper(t *testing.T) {
 	} {
 		for _, start := range append(starts, "%s") {
 			command := fmt.Sprintf(start, run)
-			execution, err := service.Preflight(t.Context(), map[string]any{"command": command}, "")
+			execution, err := service.Preflight(t.Context(), map[string]any{"command": command}, "", "")
 			testutil.FailErr(t, "preflight "+command, err)
 			if execution == nil || len(execution.Packages) != 1 || execution.Packages[0].Name != "cowsay" {
 				t.Errorf("%q: %+v", command, execution)
