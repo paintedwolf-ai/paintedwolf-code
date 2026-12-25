@@ -313,7 +313,8 @@ func TestCompactionFirstGroupBoundedReadAndAbandonedCall(t *testing.T) {
 		Authority: api.ContentAuthorityUser, Content: "Never mind, proceed",
 	})
 	canonical := seedBoundaryRows(t, sqlStore2, sess2.ID, abandoned)
-	orig, coveredOrd, coveredID, _, _, err := svc2.loadCompactionPage(t.Context(), sess2, false)
+	reader2 := compactionReader{transcript: svc2.transcriptStore, compaction: svc2.compactionStore}
+	orig, coveredOrd, coveredID, _, _, err := reader2.loadPage(t.Context(), sess2, svc2.compactionConfig(t.Context(), sess2), false)
 	testutil.FailErr(t, "load abandoned page", err)
 	closing := canonical[len(canonical)-1]
 	if coveredOrd != closing.Ord || coveredID != closing.ID {
@@ -355,7 +356,8 @@ func TestCompactionAbandonedFirstGroupFollowedBySecondToolGroupOrUnsettledDraft(
 			{ID: "second-res", Role: api.MessageRoleTool, Content: "res-c2", ToolResult: &api.ToolResult{
 				Tool: "read", ToolCallID: "second-c2", AssistantMessageID: "second-asst", Content: "res-c2", Outcome: api.ToolResultOutcomeCompleted}},
 		})
-		orig, coveredOrd, coveredID, _, _, err := svc.loadCompactionPage(t.Context(), sess, false)
+		reader := compactionReader{transcript: svc.transcriptStore, compaction: svc.compactionStore}
+		orig, coveredOrd, coveredID, _, _, err := reader.loadPage(t.Context(), sess, svc.compactionConfig(t.Context(), sess), false)
 		testutil.FailErr(t, "load page", err)
 		wantLast := canonical[len(canonical)-1]
 		if coveredOrd != wantLast.Ord || coveredID != wantLast.ID {
@@ -554,7 +556,8 @@ func TestLegacyPartialParallelViewHealedOnAdoptionAndRecompaction(t *testing.T) 
 	}
 	testutil.FailErr(t, "put legacy partial parallel view", sqlStore.Compaction.PutCompactionView(t.Context(), sess.ID, view))
 	sess.CompactionGeneration = 1
-	_, _, _, sourceSeq, _, err := svc.loadCompactionPage(t.Context(), sess, false)
+	reader := compactionReader{transcript: svc.transcriptStore, compaction: svc.compactionStore}
+	_, _, _, sourceSeq, _, err := reader.loadPage(t.Context(), sess, svc.compactionConfig(t.Context(), sess), false)
 	testutil.FailErr(t, "load repaired coverage", err)
 	if sourceSeq != edited.Seq {
 		t.Fatalf("repaired source revision %d lost summarized edit %d", sourceSeq, edited.Seq)
