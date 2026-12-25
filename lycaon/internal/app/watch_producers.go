@@ -199,23 +199,13 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 			return snap, err
 		}
 		snap.HasWorkerCycle = len(jobs) > 0
+		if snap.OpenDecisions, err = watch.OpenDecisions(ctx, b.storage.Database, sessionID); err != nil {
+			return snap, err
+		}
 		for _, j := range jobs {
 			name, err := workerName(b, ctx, j.id)
 			if err != nil {
 				return snap, err
-			}
-			if j.child != "" && b.sessions != nil && b.sessions.Decisions != nil {
-				dec, ok, err := b.sessions.Decisions.Get(ctx, j.child)
-				if err != nil {
-					return snap, err
-				}
-				if ok && dec.WorkerID == j.id {
-					snap.OpenDecisions = append(snap.OpenDecisions, watch.OpenWorkerDecisionFact{
-						WorkerHandle: name,
-						JobID:        j.id,
-						Request:      dec,
-					})
-				}
 			}
 			if j.status.IsTerminal() {
 				snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
@@ -260,13 +250,13 @@ func scanCompletionFact(scan api.CodeScan) (watch.ScanDoneFact, bool) {
 }
 
 type coordinatorWorkerJobRow struct {
-	id, child string
-	status    api.WorkerStatus
+	id     string
+	status api.WorkerStatus
 }
 
 func queryCoordinatorWorkerJobs(ctx context.Context, b *serveBuilder, sessionID string) ([]coordinatorWorkerJobRow, error) {
 	rows, err := b.storage.Database.QueryContext(ctx,
-		`SELECT id, COALESCE(child_session_id, ''), status FROM worker_jobs WHERE parent_session_id = ? ORDER BY created_at DESC LIMIT 64`,
+		`SELECT id, status FROM worker_jobs WHERE parent_session_id = ? ORDER BY created_at DESC LIMIT 64`,
 		sessionID)
 	if err != nil {
 		return nil, err
@@ -275,7 +265,7 @@ func queryCoordinatorWorkerJobs(ctx context.Context, b *serveBuilder, sessionID 
 	var jobs []coordinatorWorkerJobRow
 	for rows.Next() {
 		var r coordinatorWorkerJobRow
-		if err := rows.Scan(&r.id, &r.child, &r.status); err != nil {
+		if err := rows.Scan(&r.id, &r.status); err != nil {
 			return nil, err
 		}
 		jobs = append(jobs, r)

@@ -42,7 +42,7 @@ func seedSW11WorkspaceAndWorker(t *testing.T, store *Store, trunkDir, overlayDir
 		After:          []byte("v0\n"),
 	}))
 
-	testdbseed.InsertSession(t, store.db, "worker-child-sw11", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, store.db, "worker-child-sw11", "session-1")
 	_, err := store.db.ExecContext(t.Context(), `INSERT INTO worker_jobs
 		(id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
 		VALUES ('job-sw11', ?, 'session-1', 'worker-child-sw11', 'implementer', 'work', 'work', 'running', '2026-11-23T12:00:00Z')`,

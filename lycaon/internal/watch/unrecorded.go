@@ -2,6 +2,7 @@ package watch
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"sync"
@@ -37,12 +38,54 @@ func (s *Store) RecordOrHold(ctx context.Context, h Happening) {
 	}
 }
 
-// AskAgain records every held event the store takes now.
+// AskAgain records every held event the store takes now, and ends the waits
+// whose matches can be told now.
 func (s *Store) AskAgain(ctx context.Context) {
 	if !s.Configured() || !s.unrecorded.begin() {
 		return
 	}
 	defer s.unrecorded.end()
+	recordHeld(ctx, s)
+	if err := settleWaitsWithMatches(ctx, s); err != nil {
+		slog.DebugContext(ctx, "waits with matches are asked for again with the next pass", "error", err)
+	}
+}
+
+// settleWaitsWithMatches ends each wait that a pending match was held back from
+// because its folder could not be checked.
+func settleWaitsWithMatches(ctx context.Context, s *Store) error {
+	leases, err := waitsWithMatches(ctx, s)
+	if err != nil {
+		return err
+	}
+	var failed []error
+	for _, leaseID := range leases {
+		failed = append(failed, settleDueLease(ctx, s, leaseID, s.clock.Now()))
+	}
+	return errors.Join(failed...)
+}
+
+func waitsWithMatches(ctx context.Context, s *Store) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT wl.id FROM wait_leases wl
+		JOIN watch_wait_selections wws ON wws.lease_id = wl.id
+		JOIN watch_matches wm ON wm.watch_id = wws.watch_id AND wm.reservation_state = 'pending'
+		WHERE wl.status = 'armed'`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var leases []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		leases = append(leases, id)
+	}
+	return leases, rows.Err()
+}
+
+func recordHeld(ctx context.Context, s *Store) {
 	tried, waits := map[string]*Happening{}, map[string]bool{}
 	for {
 		h := s.unrecorded.next(tried, waits)

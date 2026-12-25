@@ -1061,8 +1061,10 @@ func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 		},
 	}, tools.ProgramPark{
 		ProgramID: "prog-e2e", Reason: "running long test suite",
-		Claim:     func() bool { return true },
-		Interrupt: func(context.Context) string { return "interrupted" },
+		Claim: func() bool { return true },
+		Interrupt: func(context.Context) tools.ProgramReceipt {
+			return tools.ProgramReceipt{State: wire.CommandProgramStateInterrupted, Result: "interrupted"}
+		},
 	})
 	testutil.FailErr(t, "park program", err)
 	if !svc.CacheRefresh.HasActivePark(sess.ID, "coordinator") {
@@ -1361,7 +1363,9 @@ func setupCoordParkedHost(
 	testutil.FailErr(t, "register contracted command tool", toolReg.Register("command", func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 		p, parkErr := loopwake.ProgramParking{Subscriptions: loopRef.Subscriptions}.ParkProgram(ctx, tc, tools.ProgramPark{
 			ProgramID: "prog-slow-build", Reason: "running build suite",
-			Claim: func() bool { return true }, Interrupt: func(context.Context) string { return "interrupted" },
+			Claim: func() bool { return true }, Interrupt: func(context.Context) tools.ProgramReceipt {
+				return tools.ProgramReceipt{State: wire.CommandProgramStateInterrupted, Result: "interrupted"}
+			},
 		})
 		if parkErr != nil {
 			return "", parkErr

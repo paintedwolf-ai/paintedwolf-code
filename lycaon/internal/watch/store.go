@@ -139,11 +139,13 @@ func lookupCoordinatorState(s *Store, ctx context.Context, sessionID string) (Wo
 	return snap, true, err
 }
 
-func checkWatchAuthority(s *Store, ctx context.Context, reg Registration) (bool, AuthorityReason, error) {
+// checkWatchAuthority answers for one kind of condition of reg. It asks for no
+// folder that only the other conditions read.
+func checkWatchAuthority(s *Store, ctx context.Context, reg Registration, kind string) (bool, AuthorityReason, error) {
 	s.mu.RLock()
 	authority := s.authority
 	s.mu.RUnlock()
-	return authority(ctx, reg)
+	return authority(ctx, reg.restsOn(kind))
 }
 
 // ProjectRootAuthority checks only that the project's current roots still

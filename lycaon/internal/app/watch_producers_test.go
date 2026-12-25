@@ -143,6 +143,14 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 		t.Fatalf("watch must probe the worker tree: %+v", reg.Authority)
 	}
 	checkSource(reg, "")
+	layoutFile := filepath.Join(enginepaths.MetaDirForBranchRoot(branch), "state.json")
+	testutil.FailErr(t, "damage the worker roots", os.WriteFile(layoutFile, []byte("damaged"), 0o600))
+	if ok, _, err := checkWatchAuthority(b, t.Context(), reg); ok || !errors.Is(err, watch.ErrSourceUnchecked) {
+		t.Fatalf("damaged worker roots = (%v, %v), want a source that cannot be checked", ok, err)
+	}
+	commandEnds := reg
+	commandEnds.Conditions = []awaitstore.Condition{{Kind: watch.ConditionProcessDone}}
+	checkSource(commandEnds, "")
 	otherPath := t.TempDir()
 	otherID := testdbseed.InsertProjectRoot(t, database, parent.ProjectID, otherPath)
 	setLayout(otherID, otherPath)

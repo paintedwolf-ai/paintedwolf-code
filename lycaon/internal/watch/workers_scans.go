@@ -29,11 +29,21 @@ type WorkerWatchStateSnapshot struct {
 	CompletedScans           []ScanDoneFact
 }
 
-// OpenWorkerDecisionFact describes an already-open worker decision at registration time.
+// OpenWorkerDecisionFact describes a stored decision that waits for its answer.
 type OpenWorkerDecisionFact struct {
 	WorkerHandle string
 	JobID        string
-	Request      api.WorkerDecisionRequest
+	// AskedAt tells the same question, asked again after its answer, from the first.
+	AskedAt string
+	Request api.WorkerDecisionRequest
+}
+
+func (d OpenWorkerDecisionFact) occurrenceID() string {
+	jobID := strings.TrimSpace(d.JobID)
+	sum := sha256.Sum256([]byte(strings.Join([]string{
+		jobID, d.AskedAt, strings.TrimSpace(d.Request.Question), strings.Join(d.Request.Options, "\x1f"),
+	}, "\x00")))
+	return "worker_decision:" + jobID + ":" + hex.EncodeToString(sum[:8])
 }
 
 // SettledWorkerFact describes a terminal worker round for handle reconciliation.
@@ -97,11 +107,6 @@ type CoordinatorStateLookup func(ctx context.Context, sessionID string) (WorkerW
 
 // AuthorityChecker rechecks whether a watch owner still holds the grants and scope required by reg.
 type AuthorityChecker func(ctx context.Context, reg Registration) (allowed bool, reason AuthorityReason, err error)
-
-func DecisionOccurrenceID(jobID string, req api.WorkerDecisionRequest) string {
-	sum := sha256.Sum256([]byte(strings.TrimSpace(jobID) + "\x00" + strings.TrimSpace(req.Question) + "\x00" + strings.Join(req.Options, "\x1f")))
-	return "worker_decision:" + strings.TrimSpace(jobID) + ":" + hex.EncodeToString(sum[:8])
-}
 
 // Worker watch decision cursor statuses.
 const (

@@ -127,7 +127,7 @@ func notifyProcessOutput(s *Store, ctx context.Context, sessionID, handle string
 }
 
 func reconcileOutput(ctx context.Context, s *Store, reg Registration, handle string) error {
-	if ok, err := authorizeSourceRead(ctx, s, reg); err != nil {
+	if ok, err := authorizeSourceRead(ctx, s, reg, "process_output"); err != nil {
 		return err
 	} else if !ok {
 		return nil
