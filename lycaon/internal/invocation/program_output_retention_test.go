@@ -3,10 +3,12 @@ package invocation_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/invocation"
@@ -174,9 +176,14 @@ func TestBatchReleaseOfSharedTextFreesAllRowsAndFiles(t *testing.T) {
 			_, err := f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET settled_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`, f.program)
 			testutil.FailErr(t, "settle program", err)
 			for step := 1; step <= 2; step++ {
-				_, err := f.database.ExecContext(t.Context(),
-					`INSERT INTO messages (id, session_id, ord, role, content, tool_calls_json, ts) VALUES ('step-' || ?, ?, ?, 'assistant', '', '[{}]', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+' || ? || ' minutes'))`,
-					step, f.session, step, step)
+				id := fmt.Sprintf("step-%d", step)
+				now := time.Now().UTC().Add(time.Duration(step) * time.Minute).Format(time.RFC3339Nano)
+				_, err := f.database.ExecContext(t.Context(), `INSERT INTO session_entries (id, session_id, ord, created_at) VALUES (?, ?, ?, ?)`, id, f.session, step, now)
+				testutil.FailErr(t, "insert session entry", err)
+				_, err = f.database.ExecContext(t.Context(),
+					`INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, seq, ord, ts, tool_calls_json)
+					VALUES (?, ?, ?, 'assistant', '', 'model', 'none', 'untrusted', ?, ?, ?, '[{}]')`,
+					id, id, f.session, step, step, now)
 				testutil.FailErr(t, "insert model step", err)
 			}
 			var keptBefore int64
