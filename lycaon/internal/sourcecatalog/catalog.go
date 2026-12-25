@@ -450,10 +450,7 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 	policy := c.policyFor(ctx, root.Path).forRoot(root)
 	capturedOnDemand := policy.rootOnDemand()
 	capturedScopeErr := policy.scope != nil && policy.scope.Err() != nil
-	capturedIdentity := root.discoveryIdentity()
-	if policy.scope != nil {
-		capturedIdentity += policy.scope.Identity()
-	}
+	capturedIdentity := policy.identity(root)
 	return declindex.Query{
 		ProjectID:     req.ProjectID,
 		RootID:        root.ID,
@@ -468,7 +465,7 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 		Extractor:     req.Extractor,
 		Admits:        req.Admits,
 		AdmitsDir:     req.AdmitsDir,
-		Boundary:      policy.boundaryPath,
+		Boundary:      declindex.Boundary{Identity: capturedIdentity, Path: policy.boundaryPath},
 		OpenCleanIndex: func(openCtx context.Context) (declindex.CleanIndex, bool) {
 			// A subtree catalog settles its own epoch. It cannot prove an
 			// advance of the attached root before observer delivery.
@@ -494,11 +491,7 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 			if curPolicy.rootOnDemand() || (curPolicy.scope != nil && curPolicy.scope.Err() != nil) {
 				return declindex.WatchProof{}
 			}
-			curIdentity := root.discoveryIdentity()
-			if curPolicy.scope != nil {
-				curIdentity += curPolicy.scope.Identity()
-			}
-			if curIdentity != capturedIdentity {
+			if curPolicy.identity(root) != capturedIdentity {
 				return declindex.WatchProof{}
 			}
 			watchRoot := root.watchRoot()
@@ -521,13 +514,12 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 				}
 			}
 			return declindex.WatchProof{
-				WatchRoot:      watchRoot,
-				WatchEpoch:     watchEpoch.Value,
-				BootID:         epoch.BootID,
-				Epoch:          epoch.Value,
-				Opened:         cov.Opened.Value,
-				PolicyIdentity: capturedIdentity,
-				Valid:          true,
+				WatchRoot:  watchRoot,
+				WatchEpoch: watchEpoch.Value,
+				BootID:     epoch.BootID,
+				Epoch:      epoch.Value,
+				Opened:     cov.Opened.Value,
+				Valid:      true,
 			}
 		},
 		MaxFilesPerBatch: req.MaxFilesPerBatch,

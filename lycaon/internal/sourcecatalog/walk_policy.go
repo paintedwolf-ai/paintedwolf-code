@@ -32,6 +32,15 @@ func (p walkPolicy) forRoot(root Root) walkPolicy {
 	return p
 }
 
+// identity names everything about the policy that decides which of root's paths
+// are listed.
+func (p walkPolicy) identity(root Root) string {
+	if p.scope == nil {
+		return root.discoveryIdentity()
+	}
+	return root.discoveryIdentity() + p.scope.Identity()
+}
+
 // under narrows the policy to a subtree walk that starts at rel.
 func (p walkPolicy) under(rel string) walkPolicy {
 	if p.base != "" && p.base != "." {

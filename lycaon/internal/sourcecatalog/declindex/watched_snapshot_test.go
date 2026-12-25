@@ -37,12 +37,12 @@ func TestDeclWatchProofTransitionsLossReattachIncompleteAndFault(t *testing.T) {
 
 	var mu sync.Mutex
 	curProof := WatchProof{
-		BootID:         "boot-1",
-		Epoch:          10,
-		Opened:         1,
-		PolicyIdentity: "policy-a",
-		Valid:          true,
+		BootID: "boot-1",
+		Epoch:  10,
+		Opened: 1,
+		Valid:  true,
 	}
+	policy := "policy-a"
 	setProof := func(p WatchProof) {
 		mu.Lock()
 		curProof = p
@@ -63,6 +63,7 @@ func TestDeclWatchProofTransitionsLossReattachIncompleteAndFault(t *testing.T) {
 			Scope:      Scope{IncludeHidden: true},
 			Prefix:     "Watch",
 			Extractor:  stubWatchExtractor{},
+			Boundary:   Boundary{Identity: policy},
 			WatchState: watchState,
 		}
 	}
@@ -81,8 +82,9 @@ func TestDeclWatchProofTransitionsLossReattachIncompleteAndFault(t *testing.T) {
 	}
 
 	cases := []struct {
-		name      string
-		nextProof WatchProof
+		name       string
+		nextProof  WatchProof
+		nextPolicy string
 	}{
 		{
 			name:      "incomplete coverage or fault (Valid=false)",
@@ -91,26 +93,27 @@ func TestDeclWatchProofTransitionsLossReattachIncompleteAndFault(t *testing.T) {
 		{
 			name: "watch loss and reattachment (Opened changed)",
 			nextProof: WatchProof{
-				BootID: "boot-1", Epoch: 10, Opened: 2, PolicyIdentity: "policy-a", Valid: true,
+				BootID: "boot-1", Epoch: 10, Opened: 2, Valid: true,
 			},
 		},
 		{
 			name: "BootID transition",
 			nextProof: WatchProof{
-				BootID: "boot-2", Epoch: 10, Opened: 2, PolicyIdentity: "policy-a", Valid: true,
+				BootID: "boot-2", Epoch: 10, Opened: 2, Valid: true,
 			},
 		},
 		{
 			name: "Epoch advance",
 			nextProof: WatchProof{
-				BootID: "boot-2", Epoch: 11, Opened: 2, PolicyIdentity: "policy-a", Valid: true,
+				BootID: "boot-2", Epoch: 11, Opened: 2, Valid: true,
 			},
 		},
 		{
-			name: "PolicyIdentity change",
+			name: "Policy change",
 			nextProof: WatchProof{
-				BootID: "boot-2", Epoch: 11, Opened: 2, PolicyIdentity: "policy-b", Valid: true,
+				BootID: "boot-2", Epoch: 11, Opened: 2, Valid: true,
 			},
+			nextPolicy: "policy-b",
 		},
 	}
 
@@ -123,6 +126,9 @@ func TestDeclWatchProofTransitionsLossReattachIncompleteAndFault(t *testing.T) {
 			}
 
 			setProof(tc.nextProof)
+			if tc.nextPolicy != "" {
+				policy = tc.nextPolicy
+			}
 
 			// Enumerate must walk to re-verify under the new state.
 			res, err := mgr.Enumerate(ctx, "k-watch", makeQuery())
@@ -146,7 +152,7 @@ func TestDeclWatchProofTransitionsLossReattachIncompleteAndFault(t *testing.T) {
 					t.Fatalf("while invalid TreeWalks = %d, want 1", stillCold.TreeWalks)
 				}
 				setProof(WatchProof{
-					BootID: "boot-1", Epoch: 10, Opened: 1, PolicyIdentity: "policy-a", Valid: true,
+					BootID: "boot-1", Epoch: 10, Opened: 1, Valid: true,
 				})
 				_, err = mgr.Enumerate(ctx, "k-watch", makeQuery())
 				testutil.FailErr(t, "restore valid warm snapshot", err)
@@ -170,7 +176,7 @@ func TestWatchedRowsExpireDuringCollection(t *testing.T) {
 				IsRootFenced: func(string, string) bool { return fenced },
 			})
 			t.Cleanup(func() { testutil.FailErr(t, "drain manager", mgr.Drain(context.Background())) })
-			proof := WatchProof{Valid: true, BootID: "boot", Epoch: 1, Opened: 1, PolicyIdentity: "policy"}
+			proof := WatchProof{Valid: true, BootID: "boot", Epoch: 1, Opened: 1}
 			q := Query{ProjectID: "p", RootID: "r", RootPath: root, Prefix: "Watch", Extractor: stubWatchExtractor{}, WatchState: func(context.Context) WatchProof { return proof }}
 			cold, err := mgr.Enumerate(ctx, "key", q)
 			testutil.FailErr(t, "seed watch", err)
@@ -223,7 +229,7 @@ func TestInvalidationBeforeCoverageIsRecordedPreventsWarmAnswers(t *testing.T) {
 		if proofs++; proofs == 2 {
 			mgr.Invalidate(func(string) ([]string, bool) { return []string{"a.go"}, true })
 		}
-		return WatchProof{Valid: true, BootID: "boot", Epoch: 1, Opened: 1, PolicyIdentity: "policy"}
+		return WatchProof{Valid: true, BootID: "boot", Epoch: 1, Opened: 1}
 	}}
 	first, err := mgr.Enumerate(ctx, "key", q)
 	testutil.FailErr(t, "enumerate during invalidation", err)
@@ -293,7 +299,7 @@ func TestDeclarationScopeProofsCannotBeCombined(t *testing.T) {
 				q.OpenCleanIndex = func(context.Context) (CleanIndex, bool) { return cat, true }
 			} else {
 				q.WatchState = func(context.Context) WatchProof {
-					return WatchProof{Valid: true, BootID: "b", Epoch: 1, Opened: 1, PolicyIdentity: "p"}
+					return WatchProof{Valid: true, BootID: "b", Epoch: 1, Opened: 1}
 				}
 			}
 			check := func(scope Scope, wantRows, wantDiscovery, wantScans int) {
@@ -325,8 +331,53 @@ func TestDeclarationScopeProofsCannotBeCombined(t *testing.T) {
 	}
 }
 
-// Owner-local catalog ids and revisions can coincide on independent processes.
-// A legacy writer updating the same SQLite database cannot confer authority.
+// What a search left out behind a boundary is not proved for one without it.
+func TestCoverageHoldsForItsBoundaryOnly(t *testing.T) {
+	for _, source := range []string{"watch", "catalog"} {
+		t.Run(source, func(t *testing.T) {
+			root := t.TempDir()
+			cat := &countedCatalog{stubCleanIndex: stubCleanIndex{instance: 1, revision: 1}}
+			for _, name := range []string{"a.go", "lib/b.go"} {
+				file := filepath.Join(root, name)
+				testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(file), 0o755))
+				testutil.FailErr(t, "write source", os.WriteFile(file, []byte("package p\n"), 0o600))
+				info, err := os.Stat(file)
+				testutil.FailErr(t, "source metadata", err)
+				cat.files = append(cat.files, DiscoveredFile{Path: name, RevisionKey: CatalogMetaPrefix(info.Size(), info.ModTime()), CatalogMetaOnly: true, Size: info.Size()})
+			}
+			mgr := newTestManager(t)
+			t.Cleanup(func() { mgr.Clear(context.Background()) })
+			q := Query{ProjectID: "p", RootID: "r", RootPath: root, Extractor: stubWatchExtractor{}, Prefix: "Watch"}
+			if source == "catalog" {
+				q.OpenCleanIndex = func(context.Context) (CleanIndex, bool) { return cat, true }
+			} else {
+				q.WatchState = func(context.Context) WatchProof {
+					return WatchProof{Valid: true, BootID: "b", Epoch: 1, Opened: 1}
+				}
+			}
+			bounded := Boundary{Identity: "lib on demand", Path: func(rel string, isDir bool) string {
+				if isDir && rel == "lib" {
+					return "lib"
+				}
+				return ""
+			}}
+			for _, step := range []struct {
+				boundary Boundary
+				rows     int
+			}{{bounded, 1}, {Boundary{}, 2}, {bounded, 1}} {
+				q.Boundary = step.boundary
+				result, err := mgr.Enumerate(t.Context(), "k", q)
+				testutil.FailErr(t, "enumerate", err)
+				if result.Incomplete || len(result.Rows) != step.rows {
+					t.Fatalf("boundary %q: %+v, want %d complete rows", step.boundary.Identity, result, step.rows)
+				}
+			}
+		})
+	}
+}
+
+// Owner-local catalog ids and revisions can coincide on independent processes,
+// so one owner's proof says nothing to another that opens the same database.
 func TestDeclarationProofRequiresLiveOwner(t *testing.T) {
 	ctx := t.Context()
 	dir, root := t.TempDir(), t.TempDir()
@@ -350,13 +401,6 @@ func TestDeclarationProofRequiresLiveOwner(t *testing.T) {
 	}
 	check(first, "NameOne", 1)
 	check(first, "NameOne", 0)
-	store, err := second.StoreFor("k", "p", "r", root)
-	testutil.FailErr(t, "second owner", err)
-	db, _, release, err := store.acquireDB(ctx, "one")
-	testutil.FailErr(t, "lease second database", err)
-	_, err = db.ExecContext(ctx, "UPDATE decl_meta SET catalog_instance=1,catalog_revision=1,verified_scope=3,complete_snapshot=1 WHERE id=1")
-	release()
-	testutil.FailErr(t, "legacy coverage", err)
 	check(second, "NameOne", 1)
 	check(second, "NameOne", 0)
 	q.Extractor = &testVersionedExtractor{version: "two", suffix: "Two"}
@@ -390,7 +434,7 @@ func TestDeclarationLegacyStoreRecovery(t *testing.T) {
 	q := Query{
 		ProjectID: "p", RootID: "r", RootPath: root, Prefix: "Watch", Extractor: stubWatchExtractor{},
 		WatchState: func(context.Context) WatchProof {
-			return WatchProof{Valid: true, BootID: "b", Epoch: 1, Opened: 1, PolicyIdentity: "p"}
+			return WatchProof{Valid: true, BootID: "b", Epoch: 1, Opened: 1}
 		},
 	}
 	_, err := mgr.Enumerate(ctx, "k", q)

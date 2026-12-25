@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	catalogdb "github.com/lycaon/lycaon/internal/db"
 )
@@ -54,12 +53,6 @@ CREATE TABLE IF NOT EXISTS decl_meta (
 	id INTEGER PRIMARY KEY CHECK(id=1),
 	parser_version TEXT NOT NULL,
 	revision INTEGER NOT NULL,
-	updated_at INTEGER NOT NULL,
-	catalog_instance INTEGER NOT NULL DEFAULT 0,
-	catalog_revision INTEGER NOT NULL DEFAULT 0,
-	verified_seq INTEGER NOT NULL DEFAULT 0,
-	verified_scope INTEGER NOT NULL DEFAULT 0,
-	complete_snapshot INTEGER NOT NULL DEFAULT 0,
 	total_files INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS decl_files (
@@ -125,8 +118,8 @@ func readMeta(ctx context.Context, db *sql.DB) (metaRecord, error) {
 	var meta metaRecord
 
 	err := db.QueryRowContext(ctx,
-		"SELECT parser_version, revision, updated_at, total_files FROM decl_meta WHERE id=1",
-	).Scan(&meta.parserVersion, &meta.revision, &meta.updatedAt, &meta.totalFiles)
+		"SELECT parser_version, revision, total_files FROM decl_meta WHERE id=1",
+	).Scan(&meta.parserVersion, &meta.revision, &meta.totalFiles)
 	if err != nil {
 		return metaRecord{}, err
 	}
@@ -146,20 +139,19 @@ func ensureParserVersion(ctx context.Context, db *sql.DB, parserVersion string) 
 	var meta metaRecord
 
 	err = tx.QueryRowContext(ctx,
-		"SELECT parser_version, revision, updated_at, total_files FROM decl_meta WHERE id=1",
-	).Scan(&meta.parserVersion, &meta.revision, &meta.updatedAt, &meta.totalFiles)
+		"SELECT parser_version, revision, total_files FROM decl_meta WHERE id=1",
+	).Scan(&meta.parserVersion, &meta.revision, &meta.totalFiles)
 	if errors.Is(err, sql.ErrNoRows) {
-		now := time.Now().UnixNano()
 		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO decl_meta(id, parser_version, revision, updated_at, catalog_instance, catalog_revision, verified_seq, verified_scope, complete_snapshot, total_files) VALUES(1, ?, 1, ?, 0, 0, 0, 0, 0, 0)",
-			parserVersion, now,
+			"INSERT INTO decl_meta(id, parser_version, revision, total_files) VALUES(1, ?, 1, 0)",
+			parserVersion,
 		); err != nil {
 			return metaRecord{}, false, err
 		}
 		if err := tx.Commit(); err != nil {
 			return metaRecord{}, false, err
 		}
-		return metaRecord{parserVersion: parserVersion, revision: 1, updatedAt: now}, false, nil
+		return metaRecord{parserVersion: parserVersion, revision: 1}, false, nil
 	}
 	if err != nil {
 		return metaRecord{}, false, err
@@ -176,18 +168,17 @@ func ensureParserVersion(ctx context.Context, db *sql.DB, parserVersion string) 
 	if _, err := tx.ExecContext(ctx, "DELETE FROM decl_files"); err != nil {
 		return metaRecord{}, false, err
 	}
-	now := time.Now().UnixNano()
 	newRev := meta.revision + 1
 	if _, err := tx.ExecContext(ctx,
-		"UPDATE decl_meta SET parser_version=?, revision=?, updated_at=?, catalog_instance=0, catalog_revision=0, verified_seq=0, verified_scope=0, complete_snapshot=0, total_files=0 WHERE id=1",
-		parserVersion, newRev, now,
+		"UPDATE decl_meta SET parser_version=?, revision=?, total_files=0 WHERE id=1",
+		parserVersion, newRev,
 	); err != nil {
 		return metaRecord{}, false, err
 	}
 	if err := tx.Commit(); err != nil {
 		return metaRecord{}, false, err
 	}
-	return metaRecord{parserVersion: parserVersion, revision: newRev, updatedAt: now}, true, nil
+	return metaRecord{parserVersion: parserVersion, revision: newRev}, true, nil
 }
 
 // loadFiles loads all persisted decl_files entries and the maximum observed write_gen.
@@ -372,9 +363,8 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 	}
 
 	var revision uint64
-	now := time.Now().UnixNano()
 	if err := tx.QueryRowContext(ctx,
-		`UPDATE decl_meta SET revision=revision+1, updated_at=?, complete_snapshot=0, total_files=(SELECT COUNT(*) FROM decl_files) WHERE id=1 AND parser_version=? RETURNING revision`, now, parserVersion,
+		`UPDATE decl_meta SET revision=revision+1, total_files=(SELECT COUNT(*) FROM decl_files) WHERE id=1 AND parser_version=? RETURNING revision`, parserVersion,
 	).Scan(&revision); err != nil {
 		return 0, nil, err
 	}
@@ -545,7 +535,7 @@ func queryPersisted(ctx context.Context, db *sql.DB, req Query, draftPaths map[s
 		if !PathInSubtree(r.Path, subtree) {
 			continue
 		}
-		if !callerAdmitsFile(r.Path, req.Scope, req.Boundary, req.Admits, req.AdmitsDir, pathAllowed) {
+		if !callerAdmitsFile(r.Path, req.Scope, req.Boundary.Path, req.Admits, req.AdmitsDir, pathAllowed) {
 			continue
 		}
 		if req.RowBudget != nil {

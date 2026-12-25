@@ -147,17 +147,23 @@ type FileStamp struct {
 // Returning an empty string means the path is not bounded out.
 type BoundaryFunc func(rel string, isDir bool) string
 
+// Boundary is the policy that leaves paths of a root out of the inventory.
+// Coverage proved under one identity says nothing under another.
+type Boundary struct {
+	Identity string
+	Path     BoundaryFunc
+}
+
 // WatchProof is a process-local freshness token for a root whose filesystem
 // watcher has complete, non-faulted coverage. Keep both generations:
 // an attached root can advance before its nested store is invalidated.
 type WatchProof struct {
-	WatchRoot      string
-	WatchEpoch     uint64
-	BootID         string
-	Epoch          uint64
-	Opened         uint64
-	PolicyIdentity string
-	Valid          bool
+	WatchRoot  string
+	WatchEpoch uint64
+	BootID     string
+	Epoch      uint64
+	Opened     uint64
+	Valid      bool
 }
 
 // CleanIndex supplies pinned, watched catalog coverage without a filesystem walk.
@@ -194,7 +200,7 @@ type Query struct {
 	Extractor        DeclarationExtractor
 	Admits           func(relPath string) bool
 	AdmitsDir        func(relPath string) bool
-	Boundary         BoundaryFunc
+	Boundary         Boundary
 	OpenCleanIndex   func(ctx context.Context) (CleanIndex, bool)
 	WatchState       func(ctx context.Context) WatchProof
 	MaxFilesPerBatch int
@@ -209,7 +215,6 @@ type Query struct {
 type metaRecord struct {
 	parserVersion string
 	revision      uint64
-	updatedAt     int64
 	totalFiles    int
 }
 
