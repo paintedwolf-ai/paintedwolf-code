@@ -2,7 +2,9 @@ package resourcelifecycle
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -93,6 +95,9 @@ func TestShutdownReturnsWithoutAResourceThatIgnoresItsTime(t *testing.T) {
 		usedWhileOpen.Store(true)
 		return nil
 	}))
+	testutil.FailErr(t, "track a resource that ends with a fault", registry.Track(scope, "faulty", 0, func(context.Context, Scope) error {
+		return errors.New("the file is gone")
+	}))
 	err := registry.Shutdown(own, scope, Shutdown{
 		Users: map[string][]string{"used": {"stuck"}},
 		Reserve: func() (context.Context, context.CancelFunc) {
@@ -101,7 +106,10 @@ func TestShutdownReturnsWithoutAResourceThatIgnoresItsTime(t *testing.T) {
 			return spent, cancel
 		},
 	})
-	if err == nil || usedWhileOpen.Load() {
-		t.Fatalf("shutdown = %v, closed what the stuck resource uses: %t", err, usedWhileOpen.Load())
+	if usedWhileOpen.Load() {
+		t.Error("the shutdown closed what the stuck resource uses")
+	}
+	if !errors.Is(err, errStillRunning) || !strings.HasPrefix(err.Error(), "stuck: ") {
+		t.Errorf("shutdown = %v, want the resource that still runs named first", err)
 	}
 }

@@ -3,7 +3,8 @@ package api
 import (
 	"context"
 	"log/slog"
-	"sync"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // ShuttingDown closes when StopBackground runs. Shutdown waits for active
@@ -69,36 +70,20 @@ func (s *Server) WaitForBackground(ctx context.Context) error {
 			attentionBefore = s.eventPublisher.AttentionEpoch()
 		}
 
-		var wg sync.WaitGroup
-		var watchErr error
-		wg.Add(1)
-		go func() { defer wg.Done(); watchErr = s.Sources.Watch.Wait(ctx) }()
+		var waits errgroup.Group
+		waits.Go(func() error { return s.Sources.Watch.Wait(ctx) })
 		if s.fileBriefings != nil {
-			wg.Add(1)
-			go func() { defer wg.Done(); s.fileBriefings.Wait(ctx) }()
+			waits.Go(func() error { return s.fileBriefings.Wait(ctx) })
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			s.background.Wait(ctx)
-		}()
+		waits.Go(func() error { return s.background.Wait(ctx) })
 		if s.sessions != nil {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				s.sessions.Coordinator.WaitForTurns(ctx)
-			}()
+			waits.Go(func() error { s.sessions.Coordinator.WaitForTurns(ctx); return nil })
 			if s.sessions.Runner != nil {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					s.sessions.Runner.Curation.Wait(ctx)
-				}()
+				waits.Go(func() error { return s.sessions.Runner.Curation.Wait(ctx) })
 			}
 		}
-		wg.Wait()
-		if watchErr != nil {
-			return watchErr
+		if err := waits.Wait(); err != nil {
+			return err
 		}
 		if err := ctx.Err(); err != nil {
 			return err

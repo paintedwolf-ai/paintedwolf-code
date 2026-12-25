@@ -3,6 +3,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -537,7 +538,5 @@ func (r *Runtime) Close(ctx context.Context) error {
 	if r == nil {
 		return nil
 	}
-	err := r.Connections.Close(ctx)
-	r.Credentials.oauth.Close(ctx)
-	return err
+	return errors.Join(r.Connections.Close(ctx), r.Credentials.oauth.Close(ctx))
 }

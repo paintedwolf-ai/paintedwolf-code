@@ -63,8 +63,8 @@ func (s *Group) finish() {
 }
 
 // Wait drains detached work; each busy interval has its own completion
-// channel. After Stop it also drains services.
-func (s *Group) Wait(ctx context.Context) {
+// channel. After Stop it also drains services. It returns ctx's error while work still runs.
+func (s *Group) Wait(ctx context.Context) error {
 	s.mu.Lock()
 	done := s.idle
 	idle := s.active == 0
@@ -73,17 +73,19 @@ func (s *Group) Wait(ctx context.Context) {
 		select {
 		case <-done:
 		case <-ctx.Done():
-			return
+			return ctx.Err()
 		}
 	}
 	if s.Context().Err() == nil {
-		return
+		return nil
 	}
 	stopped := make(chan struct{})
 	go func() { s.services.Wait(); close(stopped) }()
 	select {
 	case <-stopped:
+		return nil
 	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 

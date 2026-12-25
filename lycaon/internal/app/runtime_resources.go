@@ -10,9 +10,9 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
+	"github.com/lycaon/lycaon/internal/workscope"
 	"net"
 	"net/http"
-	"time"
 )
 
 type runtimeResources struct {
@@ -28,23 +28,28 @@ type runtimeResources struct {
 	hold func(name string) error
 }
 
-// apiWork is the background work of the API, turns included.
-const apiWork = "api-work"
+const (
+	// runnerWork is the work of the background runners.
+	runnerWork = "background-runners"
+	// apiWork is the background work of the API, turns included.
+	apiWork = "api-work"
+)
+
+// turnWork names what can run a turn.
+var turnWork = []string{runnerWork, apiWork, "session-host"}
 
 // resourceUsers names the users of each resource that must stay open for them. A resource that is
 // not listed refuses use after its close, the database included.
 var resourceUsers = map[string][]string{
 	// The lock says that no engine has the store open.
 	"instance-lock": {"database"},
-	// A closed editor engine would be opened again.
-	"editor-documents": {apiWork, "session-host"},
 	// A running turn asks these, and would run without the answer.
-	"owned-loopback-observation":  {apiWork, "session-host"},
-	"protected-observation-paths": {apiWork, "session-host"},
-	"round-checkpoints":           {apiWork, "session-host"},
-	"session-anchor-resolver":     {apiWork, "session-host"},
-	"source-catalog-scope":        {apiWork, "session-host"},
-	"visual-bytes-resolver":       {apiWork, "session-host"},
+	"owned-loopback-observation":  turnWork,
+	"protected-observation-paths": turnWork,
+	"round-checkpoints":           turnWork,
+	"session-anchor-resolver":     turnWork,
+	"source-catalog-scope":        turnWork,
+	"visual-bytes-resolver":       turnWork,
 	// These protect whatever still runs.
 	"agent-policy-roots": {resourcelifecycle.AnyResource},
 	"egress-policy":      {resourcelifecycle.AnyResource},
@@ -102,11 +107,7 @@ func (r *runtimeResources) setHTTPServer(server *http.Server) {
 		return
 	}
 	r.httpServer = server
-	r.Track("http-server", 20, func(ctx context.Context) error {
-		shutdownCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		defer cancel()
-		return endHTTPServer(shutdownCtx, server)
-	})
+	r.Track("http-server", 20, endOfServer(server))
 }
 
 func (r *runtimeResources) setProfileServer(server *http.Server, listener net.Listener) {
@@ -114,20 +115,31 @@ func (r *runtimeResources) setProfileServer(server *http.Server, listener net.Li
 		return
 	}
 	r.profileServer = server
-	r.Track("profile-server", 15, func(ctx context.Context) error {
-		shutdownCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		defer cancel()
-		return endHTTPServer(shutdownCtx, server)
-	})
+	r.Track("profile-server", 15, endOfServer(server))
 }
 
-// endHTTPServer waits for the active requests and, when ctx ends first, closes their connections.
-func endHTTPServer(ctx context.Context, server *http.Server) error {
-	err := server.Shutdown(ctx)
-	if err == nil || errors.Is(err, http.ErrServerClosed) {
-		return nil
+// endOfServer returns the end of server. It waits for the active requests and, when its time ends
+// first, cancels them and closes their connections. A closed connection does not end its handler, so
+// the handlers are counted.
+func endOfServer(server *http.Server) func(context.Context) error {
+	var active workscope.Group
+	handler := server.Handler
+	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, finish, err := active.Begin(r.Context())
+		if err != nil {
+			panic(http.ErrAbortHandler)
+		}
+		defer finish()
+		handler.ServeHTTP(w, r.WithContext(ctx))
+	})
+	return func(ctx context.Context) error {
+		err := server.Shutdown(ctx)
+		if ctx.Err() != nil {
+			err = server.Close()
+		}
+		active.Stop()
+		return errors.Join(err, active.Wait(ctx))
 	}
-	return errors.Join(err, server.Close())
 }
 
 func (r *runtimeResources) SetDB(database *db.Store) {

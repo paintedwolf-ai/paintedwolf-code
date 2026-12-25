@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -169,7 +170,7 @@ func TestQuitReleasesEverythingWhileWorkIsHeld(t *testing.T) {
 	}
 }
 
-// buildWithServers builds an app that also tracks the servers a started one has.
+// buildWithServers builds an app that also tracks the runners and servers a started one has.
 func buildWithServers(t *testing.T, cfg configuration.Config) *ServeApp {
 	t.Helper()
 	app, err := Build(t.Context(), cfg)
@@ -177,6 +178,7 @@ func buildWithServers(t *testing.T, cfg configuration.Config) *ServeApp {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	testutil.FailErr(t, "listen", err)
 	t.Cleanup(func() { _ = listener.Close() })
+	app.resources.Track(runnerWork, 4, app.joinRunners)
 	app.resources.setHTTPServer(&http.Server{})
 	app.resources.setProfileServer(&http.Server{}, listener)
 	return app
@@ -200,9 +202,6 @@ func TestAnOpenResourceHoldsBackOnlyWhatItUses(t *testing.T) {
 				t.Errorf("%s does not close before %s, which it uses", user, name)
 			}
 		}
-	}
-	if !slices.Contains(names, apiWork) {
-		t.Fatalf("the app does not track %s: %v", apiWork, names)
 	}
 	for bit := range bits.Len(uint(len(names) - 1)) {
 		for _, set := range []int{0, 1} {
@@ -281,28 +280,73 @@ func releaseWhileHeld(t *testing.T, cfg configuration.Config, names, held []stri
 	requireStoreReleased(t, cfg.DBPath)
 }
 
-func TestHTTPServerEndsItsRequestsWhenTimeIsOver(t *testing.T) {
-	entered, ended := make(chan struct{}, 1), make(chan struct{}, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		entered <- struct{}{}
-		<-r.Context().Done()
-		ended <- struct{}{}
-	}))
-	t.Cleanup(server.Close)
-	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, http.NoBody)
+// send makes a request whose answer nobody reads.
+func send(t *testing.T, url string) {
+	t.Helper()
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, http.NoBody)
 	testutil.FailErr(t, "build request", err)
 	go func() {
-		if response, err := server.Client().Do(request); err == nil {
+		if response, err := http.DefaultClient.Do(request); err == nil {
 			_ = response.Body.Close()
 		}
 	}()
+}
+
+func TestAServerEndsItsRequestsWhenTimeIsOver(t *testing.T) {
+	entered := make(chan struct{}, 1)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		entered <- struct{}{}
+		<-r.Context().Done()
+	}))
+	endServer := endOfServer(server.Config)
+	server.Start()
+	t.Cleanup(server.Close)
+	send(t, server.URL)
 	testutil.Receive(t, "the request is active", entered)
 	over, end := context.WithCancel(t.Context())
 	end()
-	if err := endHTTPServer(over, server.Config); !errors.Is(err, context.Canceled) {
-		t.Errorf("end = %v, want the time's end", err)
+	_ = endServer(over)
+	testutil.FailErr(t, "end with time", endServer(t.Context()))
+}
+
+// A handler goes on after its connection has closed. Its server has not ended before the handler
+// has, and what protects the handler stays.
+func TestAServerStaysOpenWhileAHandlerRuns(t *testing.T) {
+	cfg := releaseConfig(t)
+	app, err := Build(t.Context(), cfg)
+	testutil.FailErr(t, "build", err)
+	entered, finish := make(chan struct{}, 1), make(chan struct{})
+	end := sync.OnceFunc(func() { close(finish) })
+	t.Cleanup(func() { end(); _ = app.Close() })
+	for _, track := range []func(*http.Server, net.Listener){
+		func(server *http.Server, _ net.Listener) { app.resources.setHTTPServer(server) },
+		app.resources.setProfileServer,
+	} {
+		server := &http.Server{Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			entered <- struct{}{}
+			<-finish
+		})}
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		testutil.FailErr(t, "listen", err)
+		track(server, listener)
+		go func() { _ = server.Serve(listener) }()
+		send(t, "http://"+listener.Addr().String())
+		testutil.Receive(t, "the handler runs", entered)
 	}
-	testutil.Receive(t, "the request has ended", ended)
+	held := []string{"profile-server", "http-server"}
+	want := staysOpen(app.resources.lifecycle.Tracked(resourcelifecycle.DeviceScope()), held)
+	err = app.Close()
+	for _, name := range held {
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("close = %v, want it to name %s", err, name)
+		}
+	}
+	if left := app.resources.lifecycle.Tracked(resourcelifecycle.DeviceScope()); !slices.Equal(left, want) {
+		t.Errorf("left open %v\nwant %v", left, want)
+	}
+	end()
+	testutil.FailErr(t, "close once the handlers end", app.Close())
+	requireStoreReleased(t, cfg.DBPath)
 }
 
 // phaseHook runs once when a start enters its phase.

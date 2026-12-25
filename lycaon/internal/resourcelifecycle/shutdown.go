@@ -48,10 +48,11 @@ func (r *Registry) Shutdown(ctx context.Context, scope Scope, plan Shutdown) err
 	for _, candidate := range run.waiting {
 		run.close(candidate)
 	}
-	return state.settle(true, run.finish(), run.errs)
+	unreleased, errs := run.finish()
+	return state.settle(true, unreleased, errs)
 }
 
-var errDidNotReturn = errors.New("did not return in time")
+var errStillRunning = errors.New("still running")
 
 type shutdownRun struct {
 	plan  Shutdown
@@ -61,15 +62,21 @@ type shutdownRun struct {
 	spent        context.CancelFunc
 	closing      []*closing
 	waiting      []entry
-	kept         []entry
-	errs         []error
+	kept         []keptOpen
+}
+
+// keptOpen is a resource that stays open for user.
+type keptOpen struct {
+	entry entry
+	user  string
 }
 
 type closing struct {
 	entry entry
 	// ctx is the time the cleanup runs in.
-	ctx  context.Context
-	done chan struct{}
+	ctx   context.Context
+	done  chan struct{}
+	began time.Time
 	// took and err are set once done is closed.
 	took time.Duration
 	err  error
@@ -77,11 +84,10 @@ type closing struct {
 
 func (s *shutdownRun) close(candidate entry) {
 	if user := s.openUser(candidate.name); user != "" {
-		s.kept = append(s.kept, candidate)
-		s.errs = append(s.errs, fmt.Errorf("%s: kept for %s, which did not end", candidate.name, user))
+		s.kept = append(s.kept, keptOpen{entry: candidate, user: user})
 		return
 	}
-	c := &closing{entry: candidate}
+	c := &closing{entry: candidate, began: time.Now()}
 	s.closing = append(s.closing, c)
 	s.start(c)
 	if s.reserve == nil {
@@ -97,9 +103,8 @@ func (s *shutdownRun) start(c *closing) {
 	c.ctx, c.done = ctx, done
 	go func() {
 		defer close(done)
-		started := time.Now()
 		c.err = c.entry.cleanup(ctx, s.scope)
-		c.took += time.Since(started)
+		c.took = time.Since(c.began)
 	}()
 }
 
@@ -138,8 +143,8 @@ func (s *shutdownRun) mustWait(name string) bool {
 // openUser returns a resource that uses name and has not ended.
 func (s *shutdownRun) openUser(name string) string {
 	for _, kept := range s.kept {
-		if s.uses(kept.name, name) {
-			return kept.name
+		if s.uses(kept.entry.name, name) {
+			return kept.entry.name
 		}
 	}
 	for _, c := range s.closing {
@@ -168,26 +173,34 @@ func (s *shutdownRun) returned(c *closing) bool {
 	return true
 }
 
-func (s *shutdownRun) finish() []entry {
-	unreleased := slices.Clone(s.kept)
+// finish returns what stays open and why, the resources that still run first.
+func (s *shutdownRun) finish() ([]entry, []error) {
+	var unreleased []entry
+	var running, failed, kept []error
 	var slowest *closing
 	for _, c := range s.closing {
-		err := errDidNotReturn
-		if s.returned(c) {
-			err = c.err
-			if slowest == nil || c.took > slowest.took {
-				slowest = c
-			}
+		returned := s.returned(c)
+		switch {
+		case !returned || cutShort(c.err):
+			running = append(running, fmt.Errorf("%s: %w after %s", c.entry.name, errStillRunning, time.Since(c.began).Round(time.Millisecond)))
+		case c.err != nil:
+			failed = append(failed, fmt.Errorf("%s: %w", c.entry.name, c.err))
 		}
-		if err != nil {
-			s.errs = append(s.errs, fmt.Errorf("%s: %w", c.entry.name, err))
+		if !returned || c.err != nil {
 			unreleased = append(unreleased, c.entry)
 		}
+		if returned && (slowest == nil || c.took > slowest.took) {
+			slowest = c
+		}
 	}
-	if s.reserve != nil && slowest != nil {
-		slog.WarnContext(s.reserve, "closing used up its own time", "slowest", slowest.entry.name, "took", slowest.took, "unreleased", len(unreleased))
+	for _, k := range s.kept {
+		unreleased = append(unreleased, k.entry)
+		kept = append(kept, fmt.Errorf("%s: left open for %s", k.entry.name, k.user))
 	}
-	return slices.DeleteFunc(unreleased, func(e entry) bool { return !e.tracked })
+	if s.reserve != nil && len(running) == 0 && slowest != nil {
+		slog.WarnContext(s.reserve, "closing used up its own time", "slowest", slowest.entry.name, "took", slowest.took)
+	}
+	return slices.DeleteFunc(unreleased, func(e entry) bool { return !e.tracked }), slices.Concat(running, failed, kept)
 }
 
 // time returns the release's own time and, once that has ended, the reserve.

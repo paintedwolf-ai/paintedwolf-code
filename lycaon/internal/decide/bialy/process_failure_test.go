@@ -29,7 +29,7 @@ func TestClientReapsAnEngineWithAnUnusableResponsePipe(t *testing.T) {
   case "$line" in`, 1)
 			testutil.FailErr(t, "install response fault engine", os.WriteFile(cfg.Binary, []byte(body), 0o755))
 			client := bialy.New(cfg)
-			t.Cleanup(func() { _ = client.Close() })
+			t.Cleanup(func() { _ = client.Close(context.Background()) })
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			testutil.FailErr(t, "warm fault engine", client.Warm(ctx))
