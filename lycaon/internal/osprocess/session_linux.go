@@ -14,14 +14,15 @@ import (
 // SessionMembers lists every process whose session id is sid, whatever
 // process group it moved itself into. The leader is included while it exists.
 // The process table is read entry by entry, so a program can be missing whose
-// parent started it and exited in between.
+// parent started it and exited in between. An error says that members can be
+// missing; those it could read are listed all the same.
 func SessionMembers(sid int) ([]Incarnation, error) {
 	if sid <= 0 {
 		return nil, nil
 	}
 	table, err := readLinuxProcesses()
 	if err != nil {
-		return nil, fmt.Errorf("list session %d: %w", sid, err)
+		err = fmt.Errorf("list session %d: %w", sid, err)
 	}
 	var members []Incarnation
 	for _, record := range table {
@@ -29,15 +30,16 @@ func SessionMembers(sid int) ([]Incarnation, error) {
 			members = append(members, record.incarnation())
 		}
 	}
-	return members, nil
+	return members, err
 }
 
 // Descendants lists every process below root, whatever session it is in. A
-// program can be missing whose parent exited while the table was read.
+// program can be missing whose parent exited while the table was read. An error
+// says that others can be missing too.
 func Descendants(root int) ([]Incarnation, error) {
 	table, err := readLinuxProcesses()
 	if err != nil {
-		return nil, fmt.Errorf("list the processes below %d: %w", root, err)
+		err = fmt.Errorf("list the processes below %d: %w", root, err)
 	}
 	children := map[int][]LinuxStat{}
 	for _, record := range table {
@@ -56,7 +58,7 @@ func Descendants(root int) ([]Incarnation, error) {
 			}
 		}
 	}
-	return found, nil
+	return found, err
 }
 
 func (record LinuxStat) incarnation() Incarnation {
@@ -68,23 +70,32 @@ func readLinuxProcesses() ([]LinuxStat, error) {
 	if err != nil {
 		return nil, err
 	}
-	var table []LinuxStat
+	var pids []int
 	for _, entry := range entries {
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil || pid <= 0 {
-			continue
+		if pid, err := strconv.Atoi(entry.Name()); err == nil && pid > 0 {
+			pids = append(pids, pid)
 		}
-		record, err := readLinuxStat(pid)
-		if processGone(err) || errors.Is(err, fs.ErrPermission) {
-			// A hardened /proc hides other users' processes.
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		table = append(table, record)
 	}
-	return table, nil
+	return linuxTable(pids, readLinuxStat)
+}
+
+// linuxTable reads the record of each process. An unreadable record costs that
+// process alone, and the first one is the error.
+func linuxTable(pids []int, read func(pid int) (LinuxStat, error)) ([]LinuxStat, error) {
+	var table []LinuxStat
+	var unread error
+	for _, pid := range pids {
+		record, err := read(pid)
+		switch {
+		case err == nil:
+			table = append(table, record)
+		case processGone(err), errors.Is(err, fs.ErrPermission):
+			// A hardened /proc hides other users' processes.
+		case unread == nil:
+			unread = fmt.Errorf("read process %d: %w", pid, err)
+		}
+	}
+	return table, unread
 }
 
 // InSession reports whether inc is alive in session sid. A process that has left

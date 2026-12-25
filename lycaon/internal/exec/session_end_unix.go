@@ -237,23 +237,21 @@ func (e *sessionEnd) mayRun(inc osprocess.Incarnation) bool {
 }
 
 // list adds the session's members if the listing counts, and reports whether the
-// process table could be read.
+// process table could be read. Members of an incomplete listing count as well.
 func (e *sessionEnd) list(keeper osprocess.Incarnation) bool {
 	members, err := e.ops.sessionMembers(e.leader.PID)
-	if err != nil {
-		e.unlisted = err
-		return false
-	}
-	if !e.held && !e.ops.inSession(keeper, e.leader.PID) {
-		return true
-	}
-	e.unlisted = nil
-	for _, inc := range members {
-		if !e.held || inc.PID != e.leader.PID {
-			e.known = appendIncarnation(e.known, inc)
+	reserved := e.held || e.ops.inSession(keeper, e.leader.PID)
+	if reserved {
+		for _, inc := range members {
+			if !e.held || inc.PID != e.leader.PID {
+				e.known = appendIncarnation(e.known, inc)
+			}
 		}
 	}
-	return true
+	if reserved || err != nil {
+		e.unlisted = err
+	}
+	return err == nil
 }
 
 func (e *sessionEnd) signalAll(members []osprocess.Incarnation, sig syscall.Signal) {

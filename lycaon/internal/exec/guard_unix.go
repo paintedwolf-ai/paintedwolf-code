@@ -337,11 +337,11 @@ func (g *unixGuard) abandonLaunch(cmd *exec.Cmd) {
 }
 
 func (g *unixGuard) deliverTerminateLocked(cmd *exec.Cmd) {
-	if g.signalLocked(cmd, syscall.SIGTERM).leader {
-		g.leaderTermDelivered = true
-	}
 	if g.timers.released {
 		return
+	}
+	if g.signalLocked(cmd, syscall.SIGTERM).leader {
+		g.leaderTermDelivered = true
 	}
 	if g.timers.kill != nil {
 		g.timers.kill()
@@ -352,6 +352,9 @@ func (g *unixGuard) deliverTerminateLocked(cmd *exec.Cmd) {
 func (g *unixGuard) kill(cmd *exec.Cmd) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.timers.released {
+		return
+	}
 	g.terminated = true
 	g.killAttempted = true
 	if g.timers.kill != nil {

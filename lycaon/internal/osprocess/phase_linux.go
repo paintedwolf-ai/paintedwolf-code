@@ -24,9 +24,9 @@ func phaseOf(inc Incarnation, record LinuxStat, err error, answers func(pid int)
 		return PhaseGone
 	}
 	switch record.State {
-	case 'T':
+	case 'T', 't':
 		return PhaseStopped
-	case 'Z', 'X':
+	case 'Z', 'X', 'x':
 		return PhaseExited
 	default:
 		return PhaseRunning

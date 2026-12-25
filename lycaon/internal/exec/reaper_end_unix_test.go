@@ -235,3 +235,31 @@ func TestReaperKillsEveryMarkedProcessBeforeItRemovesDirectories(t *testing.T) {
 		t.Errorf("processes %v survived, or the directory did", table.sessions)
 	}
 }
+
+// A listing that misses a program says so. What it did find is ended all the
+// same, and the end is not proven before one listing has missed nobody.
+func TestReaperEndsWhatAnIncompleteListingFound(t *testing.T) {
+	leader := osprocess.Incarnation{PID: trackedSession, Start: 1}
+	found, missed := osprocess.Incarnation{PID: 101, Start: 2}, osprocess.Incarnation{PID: 102, Start: 3}
+	for name, tc := range map[string]struct {
+		listings int
+		ended    bool
+	}{"one listing misses it": {1, true}, "every listing misses it": {1 << 30, false}} {
+		t.Run(name, func(t *testing.T) {
+			table := newMortalProcesses()
+			for _, inc := range []osprocess.Incarnation{leader, found, missed} {
+				table.sessions[inc] = trackedSession
+			}
+			table.unread = map[osprocess.Incarnation]int{missed: tc.listings}
+			if removed := removesDirectory(t, trackedGroup(leader), table.companion()); removed != tc.ended {
+				t.Errorf("the directory was removed: %t, want %t", removed, tc.ended)
+			}
+			if _, running := table.sessions[found]; running {
+				t.Error("the program that was listed is still running")
+			}
+			if _, running := table.sessions[missed]; running == tc.ended {
+				t.Errorf("the program that was missed is running: %t, want %t", running, !tc.ended)
+			}
+		})
+	}
+}

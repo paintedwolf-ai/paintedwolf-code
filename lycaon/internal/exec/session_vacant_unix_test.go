@@ -19,6 +19,8 @@ type fakeProcesses struct {
 	signals  []osprocess.Incarnation
 	// failing is how many listings fail before one succeeds.
 	failing int
+	// unread counts the listings that cannot read a program and miss it.
+	unread map[osprocess.Incarnation]int
 	// listed runs after each successful listing.
 	listed func()
 }
@@ -31,15 +33,21 @@ func (f *fakeProcesses) ops() sessionOps {
 				return nil, syscall.EMFILE
 			}
 			var members []osprocess.Incarnation
+			var err error
 			for inc, session := range f.sessions {
-				if session == sid {
+				switch {
+				case session != sid:
+				case f.unread[inc] > 0:
+					f.unread[inc]--
+					err = syscall.EMFILE
+				default:
 					members = append(members, inc)
 				}
 			}
 			if f.listed != nil {
 				f.listed()
 			}
-			return members, nil
+			return members, err
 		},
 		inSession: func(inc osprocess.Incarnation, sid int) bool { return f.sessions[inc] == sid },
 		phase: func(inc osprocess.Incarnation) osprocess.Phase {

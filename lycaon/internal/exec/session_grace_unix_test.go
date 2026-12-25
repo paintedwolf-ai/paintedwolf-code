@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -228,6 +229,53 @@ func TestStopThatRanOutOfTimeIsNotRepeated(t *testing.T) {
 				t.Errorf("the child got %v after the end that got it %v", after[len(ended):], ended)
 			}
 		})
+	}
+}
+
+// The end of the grace and the settling of the command can meet in any order.
+// They share one end, and once the command is settled nobody is signalled.
+func TestKillAndReleaseShareOneEnd(t *testing.T) {
+	leader, member := osprocess.Incarnation{PID: trackedSession, Start: 1}, osprocess.Incarnation{PID: 101, Start: 2}
+	for order, meet := range map[string]func(kill, release func()){
+		"the kill comes first": func(kill, release func()) { kill(); release() },
+		"the kill comes late":  func(kill, release func()) { release(); kill() },
+		"both at once": func(kill, release func()) {
+			var both sync.WaitGroup
+			both.Go(kill)
+			both.Go(release)
+			both.Wait()
+		},
+	} {
+		for _, stays := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/the program stays %t", order, stays), func(t *testing.T) {
+				table := newMortalProcesses()
+				table.sessions[member] = trackedSession
+				if stays {
+					table.answers[member] = func(syscall.Signal) error { return nil }
+				}
+				ops := table.companion().sessionOps
+				signals := recordSignals(&ops)
+				forgotten := false
+				guard := &unixGuard{ops: guardOps{sessionOps: ops}, leader: leader, reaped: true, terminated: true,
+					snapshot: []osprocess.Incarnation{member}, untrack: func() { forgotten = true }}
+				var err error
+				meet(func() { guard.kill(nil) }, func() { err = guard.release() })
+				if errors.Is(err, ErrStopIncomplete) != stays || forgotten == stays {
+					t.Errorf("settled with %v and forgotten %t although the program stays: %t", err, forgotten, stays)
+				}
+				kills := slices.DeleteFunc(signals.to(member.PID), func(sig syscall.Signal) bool { return sig != syscall.SIGKILL })
+				if len(kills) != 1 {
+					t.Errorf("the program was killed %d times, want once", len(kills))
+				}
+				settled := len(signals.to(member.PID))
+				guard.mu.Lock()
+				guard.deliverTerminateLocked(nil)
+				guard.mu.Unlock()
+				if after := signals.to(member.PID); len(after) != settled {
+					t.Errorf("the settled command got %v", after[settled:])
+				}
+			})
+		}
 	}
 }
 
