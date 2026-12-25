@@ -378,7 +378,7 @@ func TestLoopOnStateNeedsRepairStillEndsAdmissionRoundWhenSettlementFails(t *tes
 	settlement.Clocks = turnclock.New(st.Sessions, st.Turns)
 
 	queuedSubs := &countingQueuedSubmissions{SubmissionRepository: st.Submissions}
-	admission := turnadmission.New(st.Sessions, queuedSubs, &lifecycle.State{}, nil, st.Turns, nil)
+	admission := turnadmission.New(st.Sessions, queuedSubs, &lifecycle.State{}, nil, nil, nil)
 
 	deps := (&Loop{
 		Settlement: settlement,
