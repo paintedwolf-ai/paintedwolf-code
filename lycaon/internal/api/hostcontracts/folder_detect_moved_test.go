@@ -37,7 +37,7 @@ func TestMovedFolderStillOpensItsProject(t *testing.T) {
 		if out.ProjectID != p.ID || len(out.Projects) != 1 || !out.Projects[0].IsSingleRoot {
 			t.Errorf("%s opens %q of %+v, want project %s alone", filepath.Base(path), out.ProjectID, out.Projects, p.ID)
 		}
-		if id, found := events.ResolvedProjectID(t.Context(), lookup, path); !found || id != p.ID {
+		if id, err := events.ResolvedProjectID(t.Context(), lookup, path); err != nil || id != p.ID {
 			t.Errorf("events of %s go to %q, want project %s", filepath.Base(path), id, p.ID)
 		}
 	}

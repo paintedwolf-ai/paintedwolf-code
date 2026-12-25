@@ -2,6 +2,7 @@ package project
 
 import (
 	"context"
+	"errors"
 	"strings"
 )
 
@@ -19,8 +20,12 @@ func (l ScopeLookup) ResolveProject(ctx context.Context, projectIDOrDir string) 
 	if l.Registry == nil {
 		return projectIDOrDir, "", false, nil
 	}
-	if p, err := l.Registry.Get(ctx, projectIDOrDir); err == nil {
+	p, err := l.Registry.Get(ctx, projectIDOrDir)
+	if err == nil {
 		return p.ID, PrimaryRootPath(p), true, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return "", "", false, err
 	}
 	resolved, err := ResolveExistingDir(projectIDOrDir)
 	if err != nil {

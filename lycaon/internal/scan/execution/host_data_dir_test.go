@@ -2,6 +2,7 @@ package execution
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -26,7 +27,8 @@ func TestHostDataDirUsesProjectIDWhenKnown(t *testing.T) {
 		Events:  &events.Publisher{Lookup: project.ScopeLookup{Registry: reg}},
 	}
 
-	got := r.hostDataDir(ctx, &api.CodeScan{ID: "scan-1", CanonicalPath: rootPath})
+	got, err := r.hostDataDir(ctx, &api.CodeScan{ID: "scan-1", CanonicalPath: rootPath})
+	testutil.FailErr(t, "find host data", err)
 	want := project.HostDataDir(dataDir, p.ID)
 	if got != want {
 		t.Fatalf("host data dir = %q, want the project-keyed %q", got, want)
@@ -47,7 +49,8 @@ func TestHostDataDirFallsBackToPathKey(t *testing.T) {
 		Events:  &events.Publisher{Lookup: project.ScopeLookup{Registry: reg}},
 	}
 
-	got := r.hostDataDir(ctx, &api.CodeScan{ID: "scan-1", CanonicalPath: unowned})
+	got, err := r.hostDataDir(ctx, &api.CodeScan{ID: "scan-1", CanonicalPath: unowned})
+	testutil.FailErr(t, "find host data", err)
 	want := project.PathKeyedHostDataDir(dataDir, unowned)
 	if got != want {
 		t.Fatalf("host data dir = %q, want the path-keyed fallback %q", got, want)
@@ -62,8 +65,25 @@ func TestHostDataDirWithoutPublisherStillResolves(t *testing.T) {
 	workspace := t.TempDir()
 	r := &Runner{DataDir: dataDir}
 
-	got := r.hostDataDir(context.Background(), &api.CodeScan{ID: "scan-1", CanonicalPath: workspace})
+	got, err := r.hostDataDir(context.Background(), &api.CodeScan{ID: "scan-1", CanonicalPath: workspace})
+	testutil.FailErr(t, "find host data", err)
 	if got != project.PathKeyedHostDataDir(dataDir, workspace) {
 		t.Fatalf("host data dir = %q, want the path-keyed fallback", got)
+	}
+}
+
+type failingLookup struct{ err error }
+
+func (l failingLookup) ResolveProject(context.Context, string) (string, string, bool, error) {
+	return "", "", false, l.err
+}
+
+// Evidence of a project's scan never lands beside the project because its
+// project could not be read.
+func TestHostDataDirNeedsAKnownProject(t *testing.T) {
+	want := errors.New("projects unavailable")
+	r := &Runner{DataDir: t.TempDir(), Events: &events.Publisher{Lookup: failingLookup{want}}}
+	if dir, err := r.hostDataDir(t.Context(), &api.CodeScan{ID: "scan-1", CanonicalPath: t.TempDir()}); !errors.Is(err, want) || dir != "" {
+		t.Fatalf("host data dir = %q, %v, want %v", dir, err, want)
 	}
 }
