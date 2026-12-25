@@ -1,6 +1,7 @@
 package overlayplan
 
 import (
+	"errors"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -9,6 +10,38 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// ResultFiles is the normalized list of workspace paths a worker result
+// changes when landed. Production callers obtain it only from
+// worker.MergeService.ResultFiles so merge planning and landing agree on
+// every round, including stacked and stopped rounds.
+type ResultFiles struct {
+	Paths []string
+}
+
+// PrerequisiteState classifies what became of a prerequisite job ID recorded
+// in a stored overlay preview before display handles are assembled.
+type PrerequisiteState int
+
+const (
+	// PrerequisiteUnknown means the prerequisite job is unknown or reached a
+	// non-landed state not carried by any open result; the preview is stale.
+	PrerequisiteUnknown PrerequisiteState = iota
+	// PrerequisiteLanded means the prerequisite's changes already landed; the
+	// ordering dependency is satisfied and drops out of the plan.
+	PrerequisiteLanded
+	// PrerequisiteOpen means the prerequisite is still open (either directly
+	// or carried by a newer open result of the same worker); Handle names the
+	// open result that now carries it.
+	PrerequisiteOpen
+)
+
+// PrerequisiteResolution is the disposition-backed outcome of resolving one
+// preview prerequisite job ID.
+type PrerequisiteResolution struct {
+	State  PrerequisiteState
+	Handle string
+}
 
 // PreviewSnapshot is overlay-level fields from the latest preview_overlay / promote_overlay.
 type PreviewSnapshot struct {
@@ -22,9 +55,19 @@ type PreviewSnapshot struct {
 // LatestResult names a job whose result is its worker's latest open change,
 // and records whether workerstate.DeriveResult currently admits promoting it.
 type LatestResult struct {
+	WorkerID   string
 	Worker     string
 	Handle     string
+	Ordinal    int64
 	CanPromote bool
+}
+
+// Inputs supplies the external state Build needs for one session.
+type Inputs struct {
+	Preview      func(sessionID, jobID string) (PreviewSnapshot, bool)
+	Latest       map[string]LatestResult
+	ResultFiles  func(task api.WorkerTask) (ResultFiles, error)
+	Prerequisite func(jobID string) (PrerequisiteResolution, error)
 }
 
 // Build assembles a session-level promote sequence and overlap graph over each
@@ -33,12 +76,11 @@ type LatestResult struct {
 func Build(
 	sessionID string,
 	tasks []api.WorkerTask,
-	preview func(sessionID, jobID string) (PreviewSnapshot, bool),
-	latest map[string]LatestResult,
-) api.OverlayMergePlan {
+	in Inputs,
+) (api.OverlayMergePlan, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return api.OverlayMergePlan{}
+		return api.OverlayMergePlan{}, nil
 	}
 	var pending []api.WorkerTask
 	for _, task := range tasks {
@@ -50,22 +92,16 @@ func Build(
 		if !task.Status.IsTerminal() || !task.MergeStatus.IsInFlight() {
 			continue
 		}
-		if latest[task.ID].Handle == "" {
+		if in.Latest[task.ID].Handle == "" {
 			continue
 		}
 		pending = append(pending, task)
 	}
-	handles := func(jobIDs []string) []string {
-		var out []string
-		for _, id := range jobIDs {
-			if h := latest[strings.TrimSpace(id)].Handle; h != "" {
-				out = append(out, h)
-			}
-		}
-		return out
-	}
 	if len(pending) == 0 {
-		return api.OverlayMergePlan{}
+		return api.OverlayMergePlan{}, nil
+	}
+	if in.ResultFiles == nil {
+		return api.OverlayMergePlan{}, errors.New("overlay merge plan: result files resolver is required")
 	}
 	sort.Slice(pending, func(i, j int) bool { return pending[i].ID < pending[j].ID })
 
@@ -75,8 +111,12 @@ func Build(
 	promotableEntries := make([]api.OverlayMergePlanEntry, 0, len(pending))
 
 	for _, task := range pending {
-		named := latest[task.ID]
-		paths := planPaths(task)
+		named := in.Latest[task.ID]
+		rf, err := in.ResultFiles(task)
+		if err != nil {
+			return api.OverlayMergePlan{}, err
+		}
+		paths := NormalizePaths(rf.Paths)
 		for _, p := range paths {
 			pathToHandles[p] = append(pathToHandles[p], named.Handle)
 		}
@@ -86,17 +126,12 @@ func Build(
 			AgentType:    strings.TrimSpace(task.AgentType),
 			ChangedPaths: paths,
 		}
-		if snap, ok := preview(sessionID, task.ID); ok {
-			entry.PromoteOrder = snap.PromoteOrder
-			entry.PromoteAfter = handles(snap.PromoteAfter)
-			entry.BlockedBy = handles(snap.BlockedBy)
-			entry.ConflictPaths = append([]string(nil), snap.ConflictPaths...)
-			entry.CleanPaths = append([]string(nil), snap.CleanPaths...)
-		} else {
-			entry.PreviewStale = true
+		prereqStale, err := applyPreviewSnapshot(&entry, sessionID, task.ID, in)
+		if err != nil {
+			return api.OverlayMergePlan{}, err
 		}
 		entries = append(entries, entry)
-		if named.CanPromote && promotableOverlayLeg(task) {
+		if !prereqStale && named.CanPromote && promotableOverlayLeg(task) {
 			promotableSet[named.Handle] = struct{}{}
 			promotableEntries = append(promotableEntries, entry)
 		}
@@ -125,7 +160,82 @@ func Build(
 		PromoteSequence: sequence,
 		SharedPaths:     shared,
 		Entries:         entries,
+	}, nil
+}
+
+func applyPreviewSnapshot(
+	entry *api.OverlayMergePlanEntry,
+	sessionID string,
+	jobID string,
+	in Inputs,
+) (bool, error) {
+	if in.Preview == nil {
+		entry.PreviewStale = true
+		return false, nil
 	}
+	snap, ok := in.Preview(sessionID, jobID)
+	if !ok {
+		entry.PreviewStale = true
+		return false, nil
+	}
+	after, afterStale, err := resolvePrerequisiteIDs(snap.PromoteAfter, entry.OverlayID, in)
+	if err != nil {
+		return false, err
+	}
+	blocked, blockedStale, err := resolvePrerequisiteIDs(snap.BlockedBy, entry.OverlayID, in)
+	if err != nil {
+		return false, err
+	}
+	entry.PromoteOrder = snap.PromoteOrder
+	entry.PromoteAfter = after
+	entry.BlockedBy = blocked
+	entry.ConflictPaths = append([]string(nil), snap.ConflictPaths...)
+	entry.CleanPaths = append([]string(nil), snap.CleanPaths...)
+	if afterStale || blockedStale {
+		entry.PreviewStale = true
+		return true, nil
+	}
+	return false, nil
+}
+
+func resolvePrerequisiteIDs(jobIDs []string, selfHandle string, in Inputs) ([]string, bool, error) {
+	var out []string
+	stale := false
+	for _, raw := range jobIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if in.Prerequisite != nil {
+			res, err := in.Prerequisite(id)
+			if err != nil {
+				return nil, false, err
+			}
+			switch res.State {
+			case PrerequisiteLanded:
+				continue
+			case PrerequisiteOpen:
+				if h := strings.TrimSpace(res.Handle); h != "" {
+					if h != selfHandle {
+						out = append(out, h)
+					}
+				} else {
+					stale = true
+				}
+			default:
+				stale = true
+			}
+			continue
+		}
+		if h := in.Latest[id].Handle; h != "" {
+			if h != selfHandle {
+				out = append(out, h)
+			}
+		} else {
+			stale = true
+		}
+	}
+	return idset.UnionSorted(nil, out), stale, nil
 }
 
 // Legacy results without an envelope or report retain their prior behavior.
@@ -147,19 +257,9 @@ func promotableOverlayLeg(task api.WorkerTask) bool {
 	return declared && status.IsSucceeded()
 }
 
-func planPaths(task api.WorkerTask) []string {
-	if task.Result != nil && task.Result.ChangeReport != nil {
-		if paths := normalizePlanPaths(task.Result.ChangeReport.ChangedPaths); len(paths) > 0 {
-			return paths
-		}
-	}
-	if len(task.TouchedPaths) > 0 {
-		return normalizePlanPaths(task.TouchedPaths)
-	}
-	return nil
-}
-
-func normalizePlanPaths(paths []string) []string {
+// NormalizePaths cleans, deduplicates, and sorts workspace-relative paths
+// while rejecting empty, dot, or parent-traversing entries.
+func NormalizePaths(paths []string) []string {
 	seen := map[string]struct{}{}
 	var out []string
 	for _, raw := range paths {

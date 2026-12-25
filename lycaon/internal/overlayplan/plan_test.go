@@ -1,12 +1,32 @@
 package overlayplan_test
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+func testResultFiles(task api.WorkerTask) (overlayplan.ResultFiles, error) {
+	if task.Result != nil && task.Result.ChangeReport != nil && len(task.Result.ChangeReport.ChangedPaths) > 0 {
+		return overlayplan.ResultFiles{Paths: task.Result.ChangeReport.ChangedPaths}, nil
+	}
+	return overlayplan.ResultFiles{Paths: task.TouchedPaths}, nil
+}
+
+func mustBuildPlan(t *testing.T, sessionID string, tasks []api.WorkerTask, in overlayplan.Inputs) api.OverlayMergePlan {
+	t.Helper()
+	if in.ResultFiles == nil {
+		in.ResultFiles = testResultFiles
+	}
+	plan, err := overlayplan.Build(sessionID, tasks, in)
+	if err != nil {
+		t.Fatalf("overlayplan.Build failed: %v", err)
+	}
+	return plan
+}
 
 func TestBuildOverlayMergePlanPromoteSequenceFromBlockedBy(t *testing.T) {
 	tasks := []api.WorkerTask{
@@ -36,7 +56,7 @@ func TestBuildOverlayMergePlanPromoteSequenceFromBlockedBy(t *testing.T) {
 		"job-themes": {Worker: "themes", Handle: "r-themes", CanPromote: true}, "job-timing": {Worker: "timing", Handle: "r-timing", CanPromote: true},
 		"job-history": {Worker: "history", Handle: "r-history", CanPromote: true}, "job-alias": {Worker: "alias", Handle: "r-alias", CanPromote: true},
 	}
-	plan := overlayplan.Build("sess-1", tasks, preview, latest)
+	plan := mustBuildPlan(t, "sess-1", tasks, overlayplan.Inputs{Preview: preview, Latest: latest})
 	if plan.PendingCount != 4 {
 		t.Fatalf("pending_count=%d", plan.PendingCount)
 	}
@@ -87,11 +107,11 @@ func TestOverlayPlansOnlyPreviewRecognizedLiveJobs(t *testing.T) {
 		previewed[id] = true
 		return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
 	}
-	empty := overlayplan.Build("s", excluded, preview, latest)
+	empty := mustBuildPlan(t, "s", excluded, overlayplan.Inputs{Preview: preview, Latest: latest})
 	if empty.PendingCount != 0 || len(empty.Entries) != 0 || len(empty.PromoteSequence) != 0 || len(previewed) != 0 {
 		t.Fatalf("excluded tasks entered the plan: %+v", empty)
 	}
-	plan := overlayplan.Build("s", append(excluded, eligible...), preview, latest)
+	plan := mustBuildPlan(t, "s", append(excluded, eligible...), overlayplan.Inputs{Preview: preview, Latest: latest})
 	if plan.PendingCount != len(eligible) || len(plan.Entries) != len(eligible) {
 		t.Fatalf("mixed plan: %+v", plan)
 	}
@@ -118,9 +138,12 @@ func TestBuildIncludesFailedAndCanceledUndecidedOverlays(t *testing.T) {
 		"job-failed":   {Worker: "w1", Handle: "r-failed"},
 		"job-canceled": {Worker: "w2", Handle: "r-canceled"},
 	}
-	plan := overlayplan.Build("sess-1", tasks, func(string, string) (overlayplan.PreviewSnapshot, bool) {
-		return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
-	}, latest)
+	plan := mustBuildPlan(t, "sess-1", tasks, overlayplan.Inputs{
+		Preview: func(string, string) (overlayplan.PreviewSnapshot, bool) {
+			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
+		},
+		Latest: latest,
+	})
 	if plan.PendingCount != 2 || len(plan.Entries) != 2 {
 		t.Fatalf("expected failed and canceled undecided overlays in plan: %+v", plan)
 	}
@@ -137,9 +160,12 @@ func TestPromotionRequiresEachSuppliedWorkerGradeToAgree(t *testing.T) {
 	task := api.WorkerTask{ID: "job", ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending}
 	check := func(want bool) {
 		t.Helper()
-		plan := overlayplan.Build("s", []api.WorkerTask{task}, func(string, string) (overlayplan.PreviewSnapshot, bool) {
-			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
-		}, map[string]overlayplan.LatestResult{"job": {Handle: "result", CanPromote: true}})
+		plan := mustBuildPlan(t, "s", []api.WorkerTask{task}, overlayplan.Inputs{
+			Preview: func(string, string) (overlayplan.PreviewSnapshot, bool) {
+				return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
+			},
+			Latest: map[string]overlayplan.LatestResult{"job": {Handle: "result", CanPromote: true}},
+		})
 		if plan.PendingCount != 1 || len(plan.Entries) != 1 || plan.Entries[0].OverlayID != "result" {
 			t.Fatalf("unresolved overlay disappeared: %+v", plan)
 		}
@@ -184,9 +210,12 @@ func TestBuildOverlayMergePlanExcludesUnfinishedLegsFromPromoteSequence(t *testi
 			WorkspaceRoot: "/tmp/o-blocked",
 		},
 	}
-	plan := overlayplan.Build("sess-1", tasks, func(string, string) (overlayplan.PreviewSnapshot, bool) {
-		return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
-	}, map[string]overlayplan.LatestResult{"job-partial": {Worker: "a", Handle: "r-a", CanPromote: true}, "job-blocked": {Worker: "b", Handle: "r-b", CanPromote: true}})
+	plan := mustBuildPlan(t, "sess-1", tasks, overlayplan.Inputs{
+		Preview: func(string, string) (overlayplan.PreviewSnapshot, bool) {
+			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
+		},
+		Latest: map[string]overlayplan.LatestResult{"job-partial": {Worker: "a", Handle: "r-a", CanPromote: true}, "job-blocked": {Worker: "b", Handle: "r-b", CanPromote: true}},
+	})
 	if plan.PendingCount != 2 {
 		t.Fatalf("pending_count = %d, want 2", plan.PendingCount)
 	}
@@ -206,12 +235,25 @@ func TestMergePlanCoversEachWorkersLatestResult(t *testing.T) {
 			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: paths}}, WorkspaceRoot: "/tmp/" + id}
 	}
 	tasks := []api.WorkerTask{pending("fixer-1", "total.go"), pending("fixer-2", "total.go"), pending("docs-1", "total.go")}
-	plan := overlayplan.Build("s", tasks, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
-		if jobID == "fixer-2" {
-			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{"docs-1", "fixer-1"}}, true
-		}
-		return overlayplan.PreviewSnapshot{}, false
-	}, map[string]overlayplan.LatestResult{"fixer-2": {Worker: "fixer", Handle: "r-fixer", CanPromote: true}, "docs-1": {Worker: "docs", Handle: "r-docs", CanPromote: true}})
+	plan := mustBuildPlan(t, "s", tasks, overlayplan.Inputs{
+		Preview: func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
+			if jobID == "fixer-2" {
+				return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{"docs-1", "fixer-1"}}, true
+			}
+			return overlayplan.PreviewSnapshot{}, false
+		},
+		Latest: map[string]overlayplan.LatestResult{"fixer-2": {Worker: "fixer", Handle: "r-fixer", CanPromote: true}, "docs-1": {Worker: "docs", Handle: "r-docs", CanPromote: true}},
+		Prerequisite: func(jobID string) (overlayplan.PrerequisiteResolution, error) {
+			switch jobID {
+			case "docs-1":
+				return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteOpen, Handle: "r-docs"}, nil
+			case "fixer-1":
+				return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteOpen, Handle: "r-fixer"}, nil
+			default:
+				return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteUnknown}, nil
+			}
+		},
+	})
 	if plan.PendingCount != 2 || len(plan.Entries) != 2 {
 		t.Fatalf("plan = %+v", plan)
 	}
@@ -256,16 +298,19 @@ func TestPromoteSequenceExcludesEntriesWaitingOnNonRecommendedResults(t *testing
 		"job-transitive":   {Worker: "w-trans", Handle: "r-trans", CanPromote: true},
 		"job-independent":  {Worker: "w-indep", Handle: "r-indep", CanPromote: true},
 	}
-	plan := overlayplan.Build("s", tasks, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
-		switch jobID {
-		case "job-after-failed":
-			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{"job-failed"}}, true
-		case "job-transitive":
-			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{"job-after-failed"}}, true
-		default:
-			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
-		}
-	}, latest)
+	plan := mustBuildPlan(t, "s", tasks, overlayplan.Inputs{
+		Preview: func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
+			switch jobID {
+			case "job-after-failed":
+				return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{"job-failed"}}, true
+			case "job-transitive":
+				return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{"job-after-failed"}}, true
+			default:
+				return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
+			}
+		},
+		Latest: latest,
+	})
 	if plan.PendingCount != 4 {
 		t.Fatalf("pending_count = %d, want 4", plan.PendingCount)
 	}
@@ -297,12 +342,15 @@ func TestBuildExcludesInFlightPromotionAndItsDependentsFromPromoteSequence(t *te
 		"job-dependent":   {Worker: "w-dep", Handle: "r-dep", CanPromote: true},
 		"job-independent": {Worker: "w-indep", Handle: "r-indep", CanPromote: true},
 	}
-	plan := overlayplan.Build("s", tasks, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
-		if jobID == "job-dependent" {
-			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{"job-applying"}}, true
-		}
-		return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
-	}, latest)
+	plan := mustBuildPlan(t, "s", tasks, overlayplan.Inputs{
+		Preview: func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
+			if jobID == "job-dependent" {
+				return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{"job-applying"}}, true
+			}
+			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
+		},
+		Latest: latest,
+	})
 	if plan.PendingCount != 3 || len(plan.Entries) != 3 {
 		t.Fatalf("in-flight overlay must stay visible: pending=%d entries=%d", plan.PendingCount, len(plan.Entries))
 	}
@@ -312,4 +360,91 @@ func TestBuildExcludesInFlightPromotionAndItsDependentsFromPromoteSequence(t *te
 	if !slices.Equal(plan.PromoteSequence, []string{"r-indep"}) {
 		t.Fatalf("promote_sequence = %v, want [r-indep] (excluding applying and its dependent)", plan.PromoteSequence)
 	}
+}
+
+func TestBuildReturnsErrorWhenResultFilesUnavailable(t *testing.T) {
+	t.Parallel()
+	task := api.WorkerTask{ID: "job-1", ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending}
+	latest := map[string]overlayplan.LatestResult{"job-1": {Worker: "w1", Handle: "r-1", CanPromote: true}}
+
+	if _, err := overlayplan.Build("s", []api.WorkerTask{task}, overlayplan.Inputs{Latest: latest}); err == nil {
+		t.Fatal("expected error when ResultFiles resolver is nil")
+	}
+	if _, err := overlayplan.Build("s", []api.WorkerTask{task}, overlayplan.Inputs{
+		Latest: latest,
+		ResultFiles: func(api.WorkerTask) (overlayplan.ResultFiles, error) {
+			return overlayplan.ResultFiles{}, errors.New("checkpoint unreadable")
+		},
+	}); err == nil {
+		t.Fatal("expected error when ResultFiles fails")
+	}
+}
+
+func TestBuildResolvesPrerequisitesByStoredDisposition(t *testing.T) {
+	t.Parallel()
+	tasks := []api.WorkerTask{
+		{ID: "job-a", ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
+		{ID: "job-b2", ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
+	}
+	latest := map[string]overlayplan.LatestResult{
+		"job-a":  {Worker: "a", Handle: "r-a", CanPromote: true},
+		"job-b2": {Worker: "b", Handle: "r-b2", CanPromote: true},
+	}
+	preview := func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
+		if jobID == "job-a" {
+			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{"job-b1"}}, true
+		}
+		return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
+	}
+
+	t.Run("landed_prerequisite_drops_out", func(t *testing.T) {
+		plan := mustBuildPlan(t, "s", tasks[:1], overlayplan.Inputs{
+			Preview: preview,
+			Latest:  map[string]overlayplan.LatestResult{"job-a": latest["job-a"]},
+			Prerequisite: func(jobID string) (overlayplan.PrerequisiteResolution, error) {
+				if jobID == "job-b1" {
+					return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteLanded}, nil
+				}
+				return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteUnknown}, nil
+			},
+		})
+		if plan.Entries[0].PreviewStale || len(plan.Entries[0].PromoteAfter) != 0 {
+			t.Fatalf("entry = %+v, want fresh with empty promote_after", plan.Entries[0])
+		}
+		if !slices.Equal(plan.PromoteSequence, []string{"r-a"}) {
+			t.Fatalf("promote_sequence = %v, want [r-a]", plan.PromoteSequence)
+		}
+	})
+
+	t.Run("carried_by_newer_result_replaces_prerequisite", func(t *testing.T) {
+		plan := mustBuildPlan(t, "s", tasks, overlayplan.Inputs{
+			Preview: preview,
+			Latest:  latest,
+			Prerequisite: func(jobID string) (overlayplan.PrerequisiteResolution, error) {
+				if jobID == "job-b1" {
+					return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteOpen, Handle: "r-b2"}, nil
+				}
+				return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteUnknown}, nil
+			},
+		})
+		if !slices.Equal(plan.PromoteSequence, []string{"r-b2", "r-a"}) {
+			t.Fatalf("promote_sequence = %v, want [r-b2 r-a]", plan.PromoteSequence)
+		}
+	})
+
+	t.Run("unknown_prerequisite_marks_preview_stale_and_withholds_recommendation", func(t *testing.T) {
+		plan := mustBuildPlan(t, "s", tasks[:1], overlayplan.Inputs{
+			Preview: preview,
+			Latest:  map[string]overlayplan.LatestResult{"job-a": latest["job-a"]},
+			Prerequisite: func(string) (overlayplan.PrerequisiteResolution, error) {
+				return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteUnknown}, nil
+			},
+		})
+		if !plan.Entries[0].PreviewStale {
+			t.Fatalf("expected PreviewStale=true, got %+v", plan.Entries[0])
+		}
+		if len(plan.PromoteSequence) != 0 {
+			t.Fatalf("promote_sequence = %v, want empty when prerequisite is unknown", plan.PromoteSequence)
+		}
+	})
 }

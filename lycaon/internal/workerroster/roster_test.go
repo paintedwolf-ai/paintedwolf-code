@@ -439,9 +439,19 @@ func TestLatestResultsKeepsFailedRoundOpenAfterChangeFreeRound(t *testing.T) {
 		t.Fatalf("change-free round 2 should not appear in latest open results: %+v", latestMap)
 	}
 
-	plan := overlayplan.Build("coord", []api.WorkerTask{*f.jobs["job-r1"], *f.jobs["job-r2"]}, func(string, string) (overlayplan.PreviewSnapshot, bool) {
-		return overlayplan.PreviewSnapshot{}, false
-	}, latestMap)
+	plan, err := overlayplan.Build("coord", []api.WorkerTask{*f.jobs["job-r1"], *f.jobs["job-r2"]}, overlayplan.Inputs{
+		Preview: func(string, string) (overlayplan.PreviewSnapshot, bool) {
+			return overlayplan.PreviewSnapshot{}, false
+		},
+		Latest: latestMap,
+		ResultFiles: func(task api.WorkerTask) (overlayplan.ResultFiles, error) {
+			if task.Result != nil && task.Result.ChangeReport != nil {
+				return overlayplan.ResultFiles{Paths: task.Result.ChangeReport.ChangedPaths}, nil
+			}
+			return overlayplan.ResultFiles{}, nil
+		},
+	})
+	testutil.FailErr(t, "overlayplan.Build", err)
 	if plan.PendingCount != 1 || len(plan.Entries) != 1 || plan.Entries[0].OverlayID != res1 {
 		t.Fatalf("overlay plan = %+v, want single open entry for failed round 1 (%s)", plan, res1)
 	}
@@ -518,5 +528,57 @@ func TestLatestResultsSkipsDisposedOldRoundsFailsOnUnreadableOpenRoundAndDerives
 	fj.fail["job-open"] = errors.New("open round unreadable")
 	if _, err := f.source.LatestResults(t.Context(), "coord"); err == nil {
 		t.Fatal("LatestResults returned nil error when open round job was unreadable")
+	}
+}
+
+func TestResolvePrerequisiteByStoredDisposition(t *testing.T) {
+	f := newFixture(t)
+	wLanded := f.worker(t, "landed-w", "implementer")
+	f.admit(t, wLanded, "job-landed", api.WorkerStatusComplete)
+	f.settle(t, wLanded, "job-landed", "cp-landed", []string{"landed.go"})
+	_, err := f.records.SetChange(t.Context(), f.coord, workerrecords.Op{ID: "land-1"}, "result-job-landed", workerrecords.Change{
+		State: workerrecords.ChangeLanded,
+	})
+	testutil.FailErr(t, "mark landed", err)
+
+	wRejected := f.worker(t, "rejected-w", "implementer")
+	f.admit(t, wRejected, "job-rej", api.WorkerStatusComplete)
+	f.settle(t, wRejected, "job-rej", "cp-rej", []string{"rej.go"})
+	_, err = f.records.SetChange(t.Context(), f.coord, workerrecords.Op{ID: "rej-1"}, "result-job-rej", workerrecords.Change{
+		State: workerrecords.ChangeRejected,
+	})
+	testutil.FailErr(t, "mark rejected", err)
+
+	wCarried := f.worker(t, "carried-w", "implementer")
+	f.admit(t, wCarried, "job-b1", api.WorkerStatusComplete)
+	f.settle(t, wCarried, "job-b1", "cp-b1", []string{"b1.go"})
+	f.admit(t, wCarried, "job-b2", api.WorkerStatusCanceled)
+	f.settle(t, wCarried, "job-b2", "cp-b2", []string{"b2.go"})
+
+	latest, err := f.source.LatestResults(t.Context(), "coord")
+	testutil.FailErr(t, "latest", err)
+
+	resLanded, err := f.source.ResolvePrerequisite(t.Context(), "coord", "job-landed", latest)
+	testutil.FailErr(t, "resolve landed", err)
+	if resLanded.State != overlayplan.PrerequisiteLanded {
+		t.Fatalf("landed resolution = %+v, want PrerequisiteLanded", resLanded)
+	}
+
+	resCarried, err := f.source.ResolvePrerequisite(t.Context(), "coord", "job-b1", latest)
+	testutil.FailErr(t, "resolve carried", err)
+	if resCarried.State != overlayplan.PrerequisiteOpen || resCarried.Handle != "result-job-b2" {
+		t.Fatalf("carried resolution = %+v, want PrerequisiteOpen/result-job-b2", resCarried)
+	}
+
+	resRejected, err := f.source.ResolvePrerequisite(t.Context(), "coord", "job-rej", latest)
+	testutil.FailErr(t, "resolve rejected", err)
+	if resRejected.State != overlayplan.PrerequisiteUnknown {
+		t.Fatalf("rejected resolution = %+v, want PrerequisiteUnknown", resRejected)
+	}
+
+	resUnknown, err := f.source.ResolvePrerequisite(t.Context(), "coord", "job-does-not-exist", latest)
+	testutil.FailErr(t, "resolve unknown", err)
+	if resUnknown.State != overlayplan.PrerequisiteUnknown {
+		t.Fatalf("unknown resolution = %+v, want PrerequisiteUnknown", resUnknown)
 	}
 }

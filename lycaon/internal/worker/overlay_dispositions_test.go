@@ -9,11 +9,14 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -28,12 +31,17 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -728,10 +736,17 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 			"overlay-plan-1": {Worker: "w-one", Handle: "r-plan-1", CanPromote: true},
 			"overlay-plan-2": {Worker: "w-two", Handle: "r-plan-2", CanPromote: true},
 		}
-		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
-			snap, ok := previews[jobID]
-			return snap, ok
-		}, latest)
+		plan, err := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, overlayplan.Inputs{
+			Preview: func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
+				snap, ok := previews[jobID]
+				return snap, ok
+			},
+			Latest: latest,
+			ResultFiles: func(task api.WorkerTask) (overlayplan.ResultFiles, error) {
+				return f.merge.ResultFiles(ctx, &task)
+			},
+		})
+		testutil.FailErr(t, "build overlay merge plan", err)
 		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
 			t.Fatalf("disjoint overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
 		}
@@ -791,10 +806,17 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 			"overlay-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1", CanPromote: true},
 			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2", CanPromote: true},
 		}
-		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
-			snap, ok := previews[jobID]
-			return snap, ok
-		}, latest)
+		plan, err := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, overlayplan.Inputs{
+			Preview: func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
+				snap, ok := previews[jobID]
+				return snap, ok
+			},
+			Latest: latest,
+			ResultFiles: func(task api.WorkerTask) (overlayplan.ResultFiles, error) {
+				return f.merge.ResultFiles(ctx, &task)
+			},
+		})
+		testutil.FailErr(t, "build overlay merge plan", err)
 		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
 			t.Fatalf("overlapping overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
 		}
@@ -837,4 +859,285 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 			t.Fatalf("primary tree after resolved sequence = %s, want %s", got, want)
 		}
 	})
+}
+
+type multiRoundPlanFixture struct {
+	dir     string
+	sqlDB   *testdbfixture.Handle
+	q       *SQLQueue
+	svcs    *SQLServices
+	records *workerrecords.Store
+	merge   *MergeService
+	roster  workerroster.Source
+	coord   workerrecords.Actor
+}
+
+func newMultiRoundPlanFixture(t *testing.T, seed map[string][]byte) *multiRoundPlanFixture {
+	t.Helper()
+	dir := t.TempDir()
+	overlayWriteFiles(t, dir, seed)
+	sqlDB := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "root-id", dir)
+	testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
+	svcs := NewSQLServices(sqlDB, 4)
+	q := svcs.Queue
+	dataDir := testbaseline.DataDir(t, sqlDB)
+	q.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(dataDir, "source-content"), sourceledger.Timing{}).Baselines)
+	manager := workspace.NewManager(filepath.Join(dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	q.Branches.SetWorkerWorkspaceManager(manager)
+	records := workerrecords.New(sqlDB)
+	lanes := &WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q.reads)}
+	q.Branches.SetWorkerLanes(lanes)
+	merge := &MergeService{
+		Lanes:     lanes,
+		Queue:     q.reads,
+		Branches:  q.Branches,
+		Store:     svcs.Promotions,
+		DataDir:   dataDir,
+		Workspace: manager,
+		Names:     records,
+	}
+	reader := workerops.Reader{
+		Records:   records,
+		Jobs:      q.reads,
+		Decisions: sessiondecisions.NewStore(sqlDB),
+	}
+	return &multiRoundPlanFixture{
+		dir:     dir,
+		q:       q,
+		svcs:    svcs,
+		records: records,
+		merge:   merge,
+		roster:  workerroster.Source{Reader: reader},
+		coord:   workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"},
+	}
+}
+
+func (f *multiRoundPlanFixture) createWorker(t *testing.T, name string) string {
+	t.Helper()
+	now := timelayout.Format(time.Now().UTC())
+	childID := "child-" + name
+	_, err := f.q.db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, childID, testdbseed.DefaultProjectID, now, now, now)
+	testutil.FailErr(t, "insert child "+childID, err)
+	w, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-" + name}, workerrecords.WorkerSpec{
+		Name: name, AgentType: "implementer", ScopeMode: "write", ChildSessionID: childID,
+	})
+	testutil.FailErr(t, "create worker "+name, err)
+	return w.WorkerID
+}
+
+func (f *multiRoundPlanFixture) runRound(
+	t *testing.T,
+	workerID, childID, jobID string,
+	edits map[string][]byte,
+	reportedPaths []string,
+	stop bool,
+) (*api.WorkerTask, string) {
+	t.Helper()
+	ctx := t.Context()
+	_, err := f.q.Enqueue(ctx, api.WorkerTask{
+		ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: childID,
+		WorkspacePath: f.dir, WorkspaceRootID: "root-id", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+		AgentType: "implementer", Prompt: "edit", Brief: "edit",
+	})
+	testutil.FailErr(t, "enqueue "+jobID, err)
+	_, err = f.records.AdmitRound(ctx, f.coord, workerrecords.Op{ID: "admit-" + jobID}, workerID, workerrecords.RoundSpec{
+		JobID: jobID, ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit "+jobID, err)
+	claimed, err := f.q.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim "+jobID, err)
+	if claimed == nil || claimed.ID != jobID {
+		t.Fatalf("claimed %+v, want %s", claimed, jobID)
+	}
+	branch, err := f.q.Branches.ClaimWorkerBranch(ctx, jobID)
+	testutil.FailErr(t, "branch "+jobID, err)
+	branch.ClaimToken = claimed.ClaimToken
+	overlayWriteFiles(t, branch.WorkspaceRoot, edits)
+	if stop {
+		won, err := f.q.Cancel(ctx, jobID)
+		if err != nil || !won {
+			t.Fatalf("cancel %s: won=%v err=%v", jobID, won, err)
+		}
+	} else {
+		won, err := f.q.Complete(ctx, branch, api.WorkerResult{
+			Status:       "complete",
+			Summary:      "done",
+			ChangeReport: &api.WorkerChangeReport{ChangedPaths: reportedPaths},
+		})
+		if err != nil || !won {
+			t.Fatalf("complete %s: won=%v err=%v", jobID, won, err)
+		}
+	}
+	testutil.FailErr(t, "deliver "+jobID, f.q.MarkOutcomeDelivered(ctx, jobID))
+	settled, ok := f.q.reads.Get(jobID)
+	if !ok || settled == nil {
+		t.Fatalf("read settled %s: ok=%v", jobID, ok)
+	}
+	_, manifest, hasCP, err := session.OpenTaskCheckpointStore(settled, "")
+	testutil.FailErr(t, "open checkpoint "+jobID, err)
+	if !hasCP || manifest.CheckpointID == "" {
+		t.Fatalf("expected checkpoint for %s", jobID)
+	}
+	resID := "res-" + jobID
+	_, err = f.records.SettleRound(ctx, f.coord, workerrecords.Op{ID: "settle-" + jobID}, jobID, workerrecords.RoundSettlement{
+		ResultID:     resID,
+		CheckpointID: manifest.CheckpointID,
+	})
+	testutil.FailErr(t, "settle record "+jobID, err)
+	return settled, resID
+}
+
+func TestMergePlanMatchesLandingAcrossMultiRoundAndStalePrerequisites(t *testing.T) {
+	t.Run("two_rounds_with_different_files_and_second_worker", func(t *testing.T) {
+		ctx := t.Context()
+		f := newMultiRoundPlanFixture(t, map[string][]byte{
+			"x.go": []byte("package p\nconst X = 0\n"),
+			"y.go": []byte("package p\nconst Y = 0\n"),
+		})
+		wA := f.createWorker(t, "worker-a")
+		wB := f.createWorker(t, "worker-b")
+
+		// Worker A round 1 changes x.go; round 2 changes only y.go and reports only y.go.
+		tA1, _ := f.runRound(t, wA, "child-worker-a", "job-a1", map[string][]byte{
+			"x.go": []byte("package p\nconst X = 1\n"),
+		}, []string{"x.go"}, false)
+		tA2, resA2 := f.runRound(t, wA, "child-worker-a", "job-a2", map[string][]byte{
+			"y.go": []byte("package p\nconst Y = 2\n"),
+		}, []string{"y.go"}, false)
+		// Worker B changes x.go.
+		tB1, resB1 := f.runRound(t, wB, "child-worker-b", "job-b1", map[string][]byte{
+			"x.go": []byte("package p\nconst X = 9\n"),
+		}, []string{"x.go"}, false)
+
+		latest, err := f.roster.LatestResults(ctx, "coord")
+		testutil.FailErr(t, "LatestResults", err)
+		plan, err := overlayplan.Build("coord", []api.WorkerTask{*tA1, *tA2, *tB1}, overlayplan.Inputs{
+			Latest: latest,
+			ResultFiles: func(task api.WorkerTask) (overlayplan.ResultFiles, error) {
+				return f.merge.ResultFiles(ctx, &task)
+			},
+			Prerequisite: func(jobID string) (overlayplan.PrerequisiteResolution, error) {
+				return f.roster.ResolvePrerequisite(ctx, "coord", jobID, latest)
+			},
+		})
+		testutil.FailErr(t, "overlayplan.Build", err)
+
+		var entryA api.OverlayMergePlanEntry
+		for _, e := range plan.Entries {
+			if e.OverlayID == resA2 {
+				entryA = e
+			}
+		}
+		if !slices.Equal(entryA.ChangedPaths, []string{"x.go", "y.go"}) {
+			t.Fatalf("plan paths for worker A round 2 = %v, want [x.go y.go]", entryA.ChangedPaths)
+		}
+		if len(plan.SharedPaths) != 1 || plan.SharedPaths[0].Path != "x.go" || !slices.Equal(plan.SharedPaths[0].OverlayIDs, []string{resA2, resB1}) {
+			t.Fatalf("shared_paths = %+v, want x.go shared by [%s %s]", plan.SharedPaths, resA2, resB1)
+		}
+
+		// Verify landing A round 2 actually writes both x.go and y.go.
+		out, err := f.merge.PromoteOverlay(ctx, "coord", "job-a2", api.PromoteOverlayInput{})
+		testutil.FailErr(t, "promote job-a2", err)
+		if out.Status != api.WorkerMergeStatusMerged {
+			t.Fatalf("promote status = %q, want merged", out.Status)
+		}
+		gotX, err := os.ReadFile(filepath.Join(f.dir, "x.go"))
+		testutil.FailErr(t, "read x.go", err)
+		gotY, err := os.ReadFile(filepath.Join(f.dir, "y.go"))
+		testutil.FailErr(t, "read y.go", err)
+		if string(gotX) != "package p\nconst X = 1\n" || string(gotY) != "package p\nconst Y = 2\n" {
+			t.Fatalf("landed files x=%q y=%q, want both round 1 and round 2 edits", string(gotX), string(gotY))
+		}
+	})
+
+	for _, stopB2 := range []bool{false, true} {
+		name := "stored_order_older_than_newer_complete_round"
+		if stopB2 {
+			name = "stored_order_older_than_newer_stopped_round"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			f := newMultiRoundPlanFixture(t, map[string][]byte{
+				"a.go":  []byte("package p\nconst A = 0\n"),
+				"b1.go": []byte("package p\nconst B1 = 0\n"),
+				"b2.go": []byte("package p\nconst B2 = 0\n"),
+			})
+			wA := f.createWorker(t, "worker-a")
+			wB := f.createWorker(t, "worker-b")
+
+			tB1, _ := f.runRound(t, wB, "child-worker-b", "job-b1", map[string][]byte{
+				"b1.go": []byte("package p\nconst B1 = 1\n"),
+			}, []string{"b1.go"}, false)
+			tA1, resA1 := f.runRound(t, wA, "child-worker-a", "job-a1", map[string][]byte{
+				"a.go": []byte("package p\nconst A = 1\n"),
+			}, []string{"a.go"}, false)
+			// B now has a newer round (complete or stopped) carrying B's round 1.
+			tB2, resB2 := f.runRound(t, wB, "child-worker-b", "job-b2", map[string][]byte{
+				"b2.go": []byte("package p\nconst B2 = 2\n"),
+			}, []string{"b2.go"}, stopB2)
+
+			latest, err := f.roster.LatestResults(ctx, "coord")
+			testutil.FailErr(t, "LatestResults", err)
+			plan, err := overlayplan.Build("coord", []api.WorkerTask{*tA1, *tB1, *tB2}, overlayplan.Inputs{
+				Preview: func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
+					if jobID == "job-a1" {
+						return overlayplan.PreviewSnapshot{
+							PromoteOrder: api.WorkerPromoteOrderCleanAfter,
+							PromoteAfter: []string{"job-b1"},
+						}, true
+					}
+					return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
+				},
+				Latest: latest,
+				ResultFiles: func(task api.WorkerTask) (overlayplan.ResultFiles, error) {
+					return f.merge.ResultFiles(ctx, &task)
+				},
+				Prerequisite: func(jobID string) (overlayplan.PrerequisiteResolution, error) {
+					return f.roster.ResolvePrerequisite(ctx, "coord", jobID, latest)
+				},
+			})
+			testutil.FailErr(t, "overlayplan.Build", err)
+
+			var entryA, entryB api.OverlayMergePlanEntry
+			for _, e := range plan.Entries {
+				switch e.OverlayID {
+				case resA1:
+					entryA = e
+				case resB2:
+					entryB = e
+				}
+			}
+			if !slices.Equal(entryB.ChangedPaths, []string{"b1.go", "b2.go"}) {
+				t.Fatalf("B round 2 composed paths = %v, want [b1.go b2.go]", entryB.ChangedPaths)
+			}
+			if !slices.Equal(entryA.PromoteAfter, []string{resB2}) {
+				t.Fatalf("A PromoteAfter = %v, want [%s]", entryA.PromoteAfter, resB2)
+			}
+			if stopB2 {
+				if len(plan.PromoteSequence) != 0 {
+					t.Fatalf("promote_sequence = %v, want empty when B's newer carrying round is stopped", plan.PromoteSequence)
+				}
+				return
+			}
+			if !slices.Equal(plan.PromoteSequence, []string{resB2, resA1}) {
+				t.Fatalf("promote_sequence = %v, want [%s %s]", plan.PromoteSequence, resB2, resA1)
+			}
+			handleToJob := map[string]string{resB2: "job-b2", resA1: "job-a1"}
+			for _, handle := range plan.PromoteSequence {
+				out, err := f.merge.PromoteOverlay(ctx, "coord", handleToJob[handle], api.PromoteOverlayInput{})
+				testutil.FailErr(t, "promote "+handle, err)
+				if out.Status != api.WorkerMergeStatusMerged {
+					t.Fatalf("promote %s status = %q, want merged", handle, out.Status)
+				}
+			}
+			gotB1, _ := os.ReadFile(filepath.Join(f.dir, "b1.go"))
+			gotB2, _ := os.ReadFile(filepath.Join(f.dir, "b2.go"))
+			gotA, _ := os.ReadFile(filepath.Join(f.dir, "a.go"))
+			if string(gotB1) != "package p\nconst B1 = 1\n" || string(gotB2) != "package p\nconst B2 = 2\n" || string(gotA) != "package p\nconst A = 1\n" {
+				t.Fatalf("landed files mismatch: b1=%q b2=%q a=%q", string(gotB1), string(gotB2), string(gotA))
+			}
+		})
+	}
 }

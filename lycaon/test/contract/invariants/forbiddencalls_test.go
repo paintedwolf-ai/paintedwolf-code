@@ -1001,3 +1001,35 @@ func (r Reader) duplicateBuilder() workerstate.ResultFacts {
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
 	invariantstest.ExpectSite(t, res.Violations, "internal/workerops/facts.go", 16, "internal/workerops/facts.go:duplicateBuilder")
 }
+
+func TestWorkerResultFilesBuiltInOnePlaceInvariant(t *testing.T) {
+	files := map[string]string{
+		"lycaon/internal/overlayplan/plan.go": `package overlayplan
+
+type ResultFiles struct {
+	Paths []string
+}
+`,
+		"lycaon/internal/worker/promote_paths.go": `package worker
+
+import "github.com/lycaon/lycaon/internal/overlayplan"
+
+type MergeService struct{}
+
+func (s *MergeService) ResultFiles() overlayplan.ResultFiles {
+	return overlayplan.ResultFiles{Paths: []string{"a.go"}}
+}
+
+func (s *MergeService) zeroReturn() overlayplan.ResultFiles {
+	return overlayplan.ResultFiles{}
+}
+
+func (s *MergeService) duplicateBuilder() overlayplan.ResultFiles {
+	return overlayplan.ResultFiles{Paths: []string{"b.go"}}
+}
+`,
+	}
+	res := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "worker-result-files-built-in-one-place"))
+	invariantstest.Expect(t, res, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, res.Violations, "internal/worker/promote_paths.go", 16, "internal/worker/promote_paths.go:duplicateBuilder")
+}

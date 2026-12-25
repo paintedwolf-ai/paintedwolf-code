@@ -277,6 +277,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	}
 	r.deps.Sessions.Manager.SetWorkerRoster(roster.Template)
 	r.deps.Sessions.Manager.Promotion.SetLatestResults(roster.LatestResults)
+	r.deps.Sessions.Manager.Promotion.SetPrerequisiteResolver(roster.ResolvePrerequisite)
 	if r.Snapshot != nil {
 		r.Snapshot.NamedWorkers = roster.Board
 	}
