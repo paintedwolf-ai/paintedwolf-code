@@ -2,12 +2,14 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"testing"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -122,6 +124,59 @@ func TestSQLQueueExpiresWorkerWaitDeadlineAtomically(t *testing.T) {
 	}
 }
 
+// A worker may wait as often as it needs: only attempts that failed count
+// against its budget and lengthen the pause before the next.
+func TestWaitsDoNotSpendAttempts(t *testing.T) {
+	outage := &failure.ProviderServerError{ProviderID: "route", Status: 502}
+	for failed := 0; failed < maxWorkerExecutionAttempts; failed++ {
+		pauses := map[int]int64{}
+		for _, waits := range []int{0, 2, 5} {
+			t.Run(fmt.Sprintf("%d failed, %d waits", failed, waits), func(t *testing.T) {
+				queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent", "child")
+				now := time.Now()
+				queue.store.now = func() time.Time { return now }
+				leases := &awaitstore.Store{DB: queue.store.db}
+				id := enqueueCancellationWorker(t, queue)
+				testutil.FailErr(t, "bind child", queue.SetChildSessionID(t.Context(), id, "child"))
+				for range failed {
+					_, err := queue.Retry(t.Context(), claimCancellationWorker(t, queue), errors.New("transient"))
+					testutil.FailErr(t, "retry", err)
+				}
+				for wait := range waits {
+					task := claimCancellationWorker(t, queue)
+					condition := awaitstore.Condition{Kind: "process_done", Handles: []string{"command"}}
+					lease, err := leases.Arm(t.Context(), awaitstore.Lease{SessionID: "child", RootSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
+						WorkerJobID: id, ToolCallID: fmt.Sprintf("wait-%d", wait), ProfileID: "implement", Conditions: []awaitstore.Condition{condition}})
+					testutil.FailErr(t, "arm wait", err)
+					_, err = queue.Park(t.Context(), task)
+					testutil.FailErr(t, "park", err)
+					_, err = leases.SettleLease(t.Context(), lease.ID, "resolved", condition)
+					testutil.FailErr(t, "settle wait", err)
+					resumed, err := queue.ResumeReadyWaits(t.Context())
+					testutil.FailErr(t, "resume", err)
+					if resumed != 1 {
+						t.Fatalf("resumed %d", resumed)
+					}
+				}
+				_, returned, err := settleFailedClaim(t.Context(), queue, queue.reads, claimCancellationWorker(t, queue), outage)
+				testutil.FailErr(t, "settle failed claim", err)
+				if want := failed < maxWorkerExecutionAttempts-1; returned != want {
+					t.Fatalf("returned to the queue: %v, want %v", returned, want)
+				}
+				if !returned {
+					return
+				}
+				job, _ := queue.reads.Get(id)
+				// Whole pauses compare; the jitter below two seconds is per claim.
+				pauses[waits] = (job.Failure.RetryNotBeforeMs - now.UnixMilli()) / 10_000
+				if pauses[waits] != pauses[0] {
+					t.Fatalf("pause %d0 s, without waits %d0 s", pauses[waits], pauses[0])
+				}
+			})
+		}
+	}
+}
+
 func TestSQLQueueCanceledWaitCannotResume(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
@@ -172,5 +227,37 @@ func TestSQLQueueCanceledWaitCannotResume(t *testing.T) {
 	}
 	if task, ok := queue.reads.Get(jobID); !ok || task.Status != api.WorkerStatusCanceled {
 		t.Fatalf("canceled worker = %+v", task)
+	}
+}
+
+type parkingExecutor struct{}
+
+func (parkingExecutor) Execute(context.Context, api.WorkerTask, WorkerRunContext) (api.WorkerResult, error) {
+	return api.WorkerResult{Status: string(api.WorkerStatusWaiting), Response: "parked"}, nil
+}
+
+func (parkingExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error { return nil }
+
+// The poller reports a parked job only once its parked state is stored, so
+// what it finds unread was not found by the instruction's sender.
+func TestPollerReportsAJobOnceItIsParked(t *testing.T) {
+	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
+	poller := NewLocalWorkerPoller(queue, queue.reads, parkingExecutor{}, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	reported := map[string]api.WorkerStatus{}
+	poller.Parked = func(_ context.Context, jobID string) error {
+		if task, ok := queue.reads.Get(jobID); ok {
+			reported[jobID] = task.Status
+		}
+		return nil
+	}
+	jobID, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+		Prompt: "wait", Brief: "Wait", AgentType: "implementer", ParentSessionID: "parent",
+		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue", err)
+	poller.claimAvailable(t.Context())
+	poller.inflight.Wait()
+	if len(reported) != 1 || reported[jobID] != api.WorkerStatusWaiting {
+		t.Fatalf("reported %v, want %s waiting", reported, jobID)
 	}
 }

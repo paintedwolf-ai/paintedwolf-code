@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Lifetime owns prompt exclusion, cancellation, and the project runtime lease.
@@ -28,11 +29,13 @@ type Lifetime struct {
 func NewLifetime(gate *lifecycle.State) *Lifetime                       { return &Lifetime{Gate: gate} }
 func (m *Lifetime) SetMutationGate(gate *project.MutationGate)          { m.mutationGate = gate }
 func (m *Lifetime) SetProjectLiveness(tracker *projectliveness.Tracker) { m.projectLiveness = tracker }
-func (m *Lifetime) BeginProject(projectID string) (func(), error) {
+
+// BeginProject holds the project for a turn, which waits while the project changes.
+func (m *Lifetime) BeginProject(ctx context.Context, sess *api.Session) (func(), error) {
 	if m == nil || m.mutationGate == nil {
 		return func() {}, nil
 	}
-	return m.mutationGate.BeginRuntime(projectID)
+	return m.mutationGate.AwaitTurn(ctx, sess.ProjectID, sess.IsWorkerChild())
 }
 func (m *Lifetime) ClaimTurn(projectID, turnID string) func() {
 	if m == nil || m.projectLiveness == nil {

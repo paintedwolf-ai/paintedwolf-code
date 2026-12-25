@@ -5,7 +5,6 @@ import (
 	"math"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -231,14 +230,14 @@ func (c *programCompiler) validateTrap(call *syntax.CallExpr) {
 		c.unsupported(call.Args[0], expected)
 		return
 	}
-	span := c.span(args[0])
+	text := c.nested(args[0], handler)
 	if !c.reserveHeap(int64(len(handler))+512, args[0]) {
 		return
 	}
 	if c.trapSpans == nil {
-		c.trapSpans = make(map[*syntax.CallExpr]toolcontract.SourceSpan)
+		c.trapSpans = make(map[*syntax.CallExpr]nestedText)
 	}
-	c.trapSpans[call] = span
+	c.trapSpans[call] = text
 	if handler == "" || handler == "-" {
 		return
 	}
@@ -247,15 +246,12 @@ func (c *programCompiler) validateTrap(call *syntax.CallExpr) {
 		diag := parserDiagnostic(err, len(handler))
 		var sd *SyntaxDiagnostic
 		if errors.As(diag, &sd) {
-			sd.Span = span
+			sd.Span = text.word
 		}
 		c.err = diag
 		return
 	}
-	prev := c.spanOverride
-	c.spanOverride = &span
-	c.validate(file)
-	c.spanOverride = prev
+	c.inNested(text, func() { c.validate(file) })
 	if c.err != nil {
 		return
 	}

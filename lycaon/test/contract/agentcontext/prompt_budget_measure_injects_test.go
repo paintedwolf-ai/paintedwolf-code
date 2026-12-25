@@ -147,7 +147,7 @@ func measureCoordinatorInjectBlock(
 			}
 			// The widest ledger mixes running jobs with unobserved exits.
 			if i >= 6 {
-				job.Exited, job.ExitCode, job.Refusals = true, 1, 3
+				job.Exited, job.ExitCode, job.Refusals = true, 1, new(3)
 			}
 			jobs = append(jobs, job)
 		}

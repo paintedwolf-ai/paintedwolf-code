@@ -373,9 +373,17 @@ const PROMOTION_STOPS = {
   draft_changed: true,
   destination_not_empty: true,
   cleanup_failed: true,
-  removal_conflict: true,
   step_failed: true,
+  store_failed: true,
 } as const satisfies Record<NonNullable<NonNullable<CachedProject["promotion"]>["recovery_code"]>, true>;
+
+const PROMOTION_WAITS = {
+  chat: true,
+  worker: true,
+  changes: true,
+  command: true,
+  in_use: true,
+} as const satisfies Record<NonNullable<NonNullable<CachedProject["promotion"]>["waiting_for"]>, true>;
 
 function parseChat(value: unknown): DenChatPrefs | undefined {
   if (typeof value !== "object" || value === null) return undefined;
@@ -618,6 +626,8 @@ function parseCachedProject(value: unknown): CachedProject | null {
       Object.hasOwn(PROMOTION_PHASES, row.promotion.phase) &&
       (row.promotion.recovery_code === undefined ||
         Object.hasOwn(PROMOTION_STOPS, row.promotion.recovery_code)) &&
+      (row.promotion.waiting_for === undefined ||
+        Object.hasOwn(PROMOTION_WAITS, row.promotion.waiting_for)) &&
       typeof row.promotion.updated_at === "string"
         ? row.promotion
         : null,

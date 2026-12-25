@@ -20,8 +20,10 @@ func leakIgnores() []goleak.Option {
 		goleak.IgnoreAnyFunction("net/http.(*persistConn).writeLoop"),
 		goleak.IgnoreAnyFunction("net/http.(*http2ClientConn).readLoop"),
 
-		// The pending-wait reporter answers the runner's signal for the life of the process.
-		goleak.IgnoreTopFunction("github.com/lycaon/lycaon/internal/testutil.reportPendingWaits"),
+		// The pending-wait reporters answer the runner's terminal signal and health cadence
+		// for the life of the process.
+		goleak.IgnoreTopFunction("github.com/lycaon/lycaon/internal/testutil.reportTerminalWaits"),
+		goleak.IgnoreTopFunction("github.com/lycaon/lycaon/internal/testutil.reportAdvisoryWaits"),
 	}
 }
 
