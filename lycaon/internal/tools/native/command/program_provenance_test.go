@@ -69,13 +69,12 @@ func TestOpTrackerContextAndNilSafety(t *testing.T) {
 
 	var nilTracker *opProvenanceTracker
 	nilTracker.addExchange(evidence.ExchangeProvenance{External: true})
-	nilTracker.addReadPath("a.txt")
+	nilTracker.addOrigins([]string{"https://x.example"})
 
-	tracker.addReadPath("")
-	tracker.addReadPath("a.txt")
-	tracker.addReadPath("a.txt")
-	if len(tracker.readPaths) != 1 || tracker.readPaths[0] != "a.txt" {
-		t.Fatalf("readPaths = %v, want single deduped a.txt", tracker.readPaths)
+	tracker.addOrigins([]string{""})
+	tracker.addOrigins([]string{"https://a.example", "https://a.example"})
+	if got := tracker.contentOrigins(); !slices.Equal(got, []string{"https://a.example"}) {
+		t.Fatalf("contentOrigins = %v, want single deduped https://a.example", got)
 	}
 	tracker.addExchange(evidence.ExchangeProvenance{External: true, ObservedURLs: []string{"https://x.example"}})
 	if len(tracker.exchanges) != 1 {
@@ -282,7 +281,7 @@ func TestFinishOpTrackerRouting(t *testing.T) {
 		External:     false,
 		WrittenFiles: []string{"local.txt"},
 	})
-	tracker.addReadPath("alpha.txt")
+	run.recordReadPath(context.Background(), tracker, "alpha.txt")
 	run.finishOpTracker(context.Background(), tracker, outputStreamClass{topLevel: true}, true, outputStreamClass{}, false)
 
 	if len(run.provenance.activeTrackers) != 0 {
@@ -451,4 +450,81 @@ func mustLookupCustody(t *testing.T, run *programRun, paths []string) []string {
 	urls, err := run.lookupCustodyURLs(t.Context(), paths)
 	testutil.FailErr(t, "look up custody", err)
 	return urls
+}
+
+type cancelCheckingProvenance struct {
+	*fakeProvenanceStore
+	committed []evidence.ProgramHTTPProvenance
+}
+
+func (c *cancelCheckingProvenance) BeginProgramPublication(context.Context, string, string) error {
+	return nil
+}
+
+func (c *cancelCheckingProvenance) StageProgramPublication(context.Context, evidence.ProgramProvenanceTarget, evidence.ProgramHTTPProvenance) error {
+	return nil
+}
+
+func (c *cancelCheckingProvenance) CommitProgramPublication(context.Context, string, string) error {
+	return nil
+}
+
+func (c *cancelCheckingProvenance) MarkProgramPublicationMaterialized(context.Context, string, string) error {
+	return nil
+}
+
+func (c *cancelCheckingProvenance) ListRecoverableProgramPublications(context.Context, string, int) ([]evidence.ProgramPublicationKey, error) {
+	return nil, nil
+}
+
+func (c *cancelCheckingProvenance) ExternalCustody(ctx context.Context, sessionID, projectDir string) (evidence.RecordedOrigins, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return c.fakeProvenanceStore.ExternalCustody(ctx, sessionID, projectDir)
+}
+
+func (c *cancelCheckingProvenance) CommitProgramHTTPProvenance(ctx context.Context, _ evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	c.committed = append(c.committed, prov)
+	return "h-1", nil
+}
+
+func TestTrackSourcesCommitsOriginsAfterReadRemoveWriteAndCancel(t *testing.T) {
+	root := t.TempDir()
+	store := &cancelCheckingProvenance{fakeProvenanceStore: newFakeProvenanceStore()}
+	store.seed("sess-1", "page.txt", "https://ext.example/page")
+	rt := &ProgramRuntime{Provenance: store}
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-1"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}},
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	tracked, finish := rt.TrackSources(ctx, "python", tc)
+	record, err := evidence.BeginFileChanges(tracked)
+	testutil.FailErr(t, "begin file changes", err)
+
+	// Read downloaded file, delete it, then write a derived copy, then cancel ctx.
+	evidence.ReportContentRead(tracked, filepath.Join(root, "page.txt"))
+	record(evidence.FileChange{Kind: evidence.FileRemoved, Path: filepath.Join(root, "page.txt")})
+	record(evidence.FileChange{Kind: evidence.FileWritten, Path: filepath.Join(root, "copy.txt"), Program: true})
+	cancel()
+
+	testutil.FailErr(t, "finish after cancel", finish())
+	if len(store.committed) != 1 {
+		t.Fatalf("committed %d provenance records, want 1", len(store.committed))
+	}
+	byPath := map[string][]string{}
+	for _, o := range store.committed[0].Origins {
+		byPath[o.Path] = o.URLs
+	}
+	if !slices.Equal(byPath["copy.txt"], []string{"https://ext.example/page"}) {
+		t.Fatalf("copy.txt origins = %v, want [https://ext.example/page]", byPath["copy.txt"])
+	}
+	if len(byPath["page.txt"]) != 0 {
+		t.Fatalf("page.txt origins = %v, want cleared", byPath["page.txt"])
+	}
 }

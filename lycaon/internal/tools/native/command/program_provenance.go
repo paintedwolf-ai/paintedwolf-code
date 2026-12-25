@@ -48,10 +48,9 @@ type programProvenanceState struct {
 type opProvenanceTracker struct {
 	mu        sync.Mutex
 	exchanges []evidence.ExchangeProvenance
-	readPaths []string
-	// networkURLs are destinations a program the op ran has reached;
-	// what it read from them may be in anything it wrote.
-	networkURLs []string
+	// originURLs are origins of files or network destinations the op has read;
+	// what it received from them may be in anything it writes.
+	originURLs []string
 }
 
 type opTrackerContextKey struct{}
@@ -77,7 +76,7 @@ func (t *opProvenanceTracker) addExchange(ex evidence.ExchangeProvenance) {
 	}
 	if ex.AnyOutput {
 		if ex.External {
-			t.addNetworkRead(ex.ObservedURLs)
+			t.addOrigins(ex.ObservedURLs)
 		}
 		return
 	}
@@ -86,35 +85,25 @@ func (t *opProvenanceTracker) addExchange(ex evidence.ExchangeProvenance) {
 	t.exchanges = append(t.exchanges, ex)
 }
 
-// addNetworkRead records destinations a program the op ran has reached.
-func (t *opProvenanceTracker) addNetworkRead(urls []string) {
+// addOrigins records origins of content the op has read from files or the network.
+func (t *opProvenanceTracker) addOrigins(urls []string) {
 	if t == nil || len(urls) == 0 {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.networkURLs = appendUniqueProvenanceStrings(t.networkURLs, urls...)
+	t.originURLs = appendUniqueProvenanceStrings(t.originURLs, urls...)
 }
 
 // contentOrigins is where the content came from that the operation has read from
 // files, or received itself. It may be in anything that the operation writes.
-func (t *opProvenanceTracker) contentOrigins(lookup func(paths []string) ([]string, error)) ([]string, error) {
-	t.mu.Lock()
-	readPaths, networkURLs := slices.Clone(t.readPaths), slices.Clone(t.networkURLs)
-	t.mu.Unlock()
-	urls, err := lookup(readPaths)
-	return appendUniqueProvenanceStrings(urls, networkURLs...), err
-}
-
-func (t *opProvenanceTracker) addReadPath(path string) {
-	if t == nil || path == "" {
-		return
+func (t *opProvenanceTracker) contentOrigins() []string {
+	if t == nil {
+		return nil
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if !slices.Contains(t.readPaths, path) {
-		t.readPaths = append(t.readPaths, path)
-	}
+	return slices.Clone(t.originURLs)
 }
 
 func (r *programRun) projectDir() string {
@@ -161,6 +150,32 @@ func (r *programRun) sessionAreas() [2]projectroot.SessionAreas {
 	return r.provenance.areas
 }
 
+func (r *programRun) recordReadPath(ctx context.Context, tracker *opProvenanceTracker, normPath string) {
+	if r == nil || normPath == "" {
+		return
+	}
+	urls, err := r.lookupCustodyURLs(context.WithoutCancel(ctx), []string{normPath})
+	if err != nil {
+		r.recordCustodyError(err)
+		return
+	}
+	if len(urls) == 0 {
+		return
+	}
+	if tracker != nil {
+		tracker.addOrigins(urls)
+	}
+	r.provenance.mu.Lock()
+	var active *opProvenanceTracker
+	if n := len(r.provenance.activeTrackers); n > 0 {
+		active = r.provenance.activeTrackers[n-1]
+	}
+	r.provenance.mu.Unlock()
+	if active != nil && active != tracker {
+		active.addOrigins(urls)
+	}
+}
+
 func (r *programRun) observeProvenanceFileRead(ctx context.Context, path string) {
 	if r == nil {
 		return
@@ -169,38 +184,35 @@ func (r *programRun) observeProvenanceFileRead(ctx context.Context, path string)
 	if norm == "" {
 		return
 	}
-	if t := opTrackerFromContext(ctx); t != nil {
-		t.addReadPath(norm)
-	}
-	r.provenance.mu.Lock()
-	if n := len(r.provenance.activeTrackers); n > 0 {
-		r.provenance.activeTrackers[n-1].addReadPath(norm)
-	}
-	r.provenance.mu.Unlock()
+	r.recordReadPath(ctx, opTrackerFromContext(ctx), norm)
 }
 
 func (r *programRun) noteInputRedirectRead(tracker *opProvenanceTracker, normPath string) {
 	if r == nil || normPath == "" {
 		return
 	}
-	if tracker != nil {
-		tracker.addReadPath(normPath)
-	}
-	r.provenance.mu.Lock()
-	if n := len(r.provenance.activeTrackers); n > 0 {
-		r.provenance.activeTrackers[n-1].addReadPath(normPath)
-		r.provenance.mu.Unlock()
-		return
-	}
-	r.provenance.mu.Unlock()
 	urls, err := r.lookupCustodyURLs(context.Background(), []string{normPath})
 	if err != nil {
 		r.recordCustodyError(err)
 		return
 	}
-	if len(urls) > 0 {
-		r.markPipedExternalOutput(urls)
+	if len(urls) == 0 {
+		return
 	}
+	if tracker != nil {
+		tracker.addOrigins(urls)
+	}
+	r.provenance.mu.Lock()
+	if n := len(r.provenance.activeTrackers); n > 0 {
+		active := r.provenance.activeTrackers[n-1]
+		r.provenance.mu.Unlock()
+		if active != tracker {
+			active.addOrigins(urls)
+		}
+		return
+	}
+	r.provenance.mu.Unlock()
+	r.markPipedExternalOutput(urls)
 }
 
 func (r *programRun) beginOpTracker() *opProvenanceTracker {
@@ -216,7 +228,7 @@ func (r *programRun) observeSources(ctx context.Context, tracker *opProvenanceTr
 	changes := r.fileChangeObserver(ctx, tracker)
 	ctx = withOpTracker(ctx, tracker)
 	ctx = evidence.WithExchangeProvenanceObserver(ctx, tracker.addExchange)
-	ctx = evidence.WithContentReadObserver(ctx, func(path string) { tracker.addReadPath(r.normalizeProvenancePath(path)) })
+	ctx = evidence.WithContentReadObserver(ctx, func(path string) { r.recordReadPath(ctx, tracker, r.normalizeProvenancePath(path)) })
 	return evidence.WithFileChangeObserver(ctx, changes)
 }
 
@@ -278,11 +290,7 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 	}
 
 	// What the op read or received itself reaches whichever streams it wrote.
-	streamURLs, err := tracker.contentOrigins(func(paths []string) ([]string, error) { return r.lookupCustodyURLs(ctx, paths) })
-	if err != nil {
-		r.recordCustodyError(err)
-		return
-	}
+	streamURLs := tracker.contentOrigins()
 	if len(streamURLs) > 0 {
 		if outWrote {
 			r.routeExternalStream(outClass, streamURLs)
@@ -378,8 +386,9 @@ func (r *ProgramRuntime) TrackSources(ctx context.Context, tool string, tc tools
 	run := &programRun{tc: tc, custody: r.Provenance}
 	tracker := run.beginOpTracker()
 	return run.observeSources(ctx, tracker), func() error {
-		run.finishOpTracker(ctx, tracker, outputStreamClass{topLevel: true}, true, outputStreamClass{}, false)
-		prov, err := r.programHTTPProvenance(ctx, run, true)
+		endCtx := context.WithoutCancel(ctx)
+		run.finishOpTracker(endCtx, tracker, outputStreamClass{topLevel: true}, true, outputStreamClass{}, false)
+		prov, err := r.programHTTPProvenance(endCtx, run, true)
 		if err != nil {
 			return fmt.Errorf("read the origins of what %s used: %w", tool, err)
 		}
@@ -387,7 +396,7 @@ func (r *ProgramRuntime) TrackSources(ctx context.Context, tool string, tc tools
 			return nil
 		}
 		prov.Tool = tool
-		_, err = r.Provenance.CommitProgramHTTPProvenance(context.WithoutCancel(ctx), evidence.ProgramProvenanceTarget{
+		_, err = r.Provenance.CommitProgramHTTPProvenance(endCtx, evidence.ProgramProvenanceTarget{
 			SessionID: tc.Identity.SessionID, ChatSessionID: tc.ChatSessionID(), ProjectDir: run.projectDir(),
 		}, prov)
 		if err != nil {

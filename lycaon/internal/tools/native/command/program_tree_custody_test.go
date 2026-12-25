@@ -51,8 +51,8 @@ func TestContentReadCarriesTheStoresCustody(t *testing.T) {
 	run.finishOpTracker(t.Context(), fetch, outputStreamClass{}, false, outputStreamClass{}, false)
 
 	show := run.beginOpTracker()
-	show.addReadPath(run.normalizeProvenancePath(objects))
-	if urls := mustLookupCustody(t, run, show.readPaths); !slices.Equal(urls, []string{origin}) {
+	run.recordReadPath(t.Context(), show, run.normalizeProvenancePath(objects))
+	if urls := show.contentOrigins(); !slices.Equal(urls, []string{origin}) {
 		t.Fatalf("a read of the fetched store carries custody %v", urls)
 	}
 	run.finishOpTracker(t.Context(), show, outputStreamClass{}, false, outputStreamClass{}, false)

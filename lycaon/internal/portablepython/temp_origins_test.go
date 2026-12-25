@@ -65,3 +65,29 @@ func TestCutTempPathPrefixHandlesSlashAndBackslash(t *testing.T) {
 		}
 	}
 }
+
+func TestTempOriginsMovedToSamePathKeepsWrittenFile(t *testing.T) {
+	dir := t.TempDir()
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatalf("resolve temp dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(realDir, "out.txt"), []byte("data"), 0o600); err != nil {
+		t.Fatalf("write out.txt: %v", err)
+	}
+	var recorded []evidence.FileChange
+	o := &tempOrigins{
+		ctx:     context.Background(),
+		dir:     realDir,
+		record:  func(changes ...evidence.FileChange) { recorded = append(recorded, changes...) },
+		written: map[string]evidence.FileChangeKind{},
+	}
+	o.Opened("out.txt", false, true, true)
+	o.Moved("out.txt", "out.txt", false)
+	o.end()
+
+	wantPath := filepath.Join(realDir, "out.txt")
+	if len(recorded) != 1 || recorded[0].Kind != evidence.FileWritten || recorded[0].Path != wantPath || !recorded[0].Program {
+		t.Fatalf("recorded %+v after same-name move, want single FileWritten for %q", recorded, wantPath)
+	}
+}

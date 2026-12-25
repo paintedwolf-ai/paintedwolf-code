@@ -57,6 +57,9 @@ func (o *tempOrigins) Opened(name string, read, written, emptied bool) {
 
 func (o *tempOrigins) Moved(from, to string, folder bool) {
 	from, to = filepath.Join(o.dir, filepath.FromSlash(from)), filepath.Join(o.dir, filepath.FromSlash(to))
+	if from == to {
+		return
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.record(evidence.FileChange{Kind: evidence.FileMoved, Path: to, From: []string{from}, Folder: folder})
