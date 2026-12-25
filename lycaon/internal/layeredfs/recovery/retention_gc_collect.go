@@ -28,15 +28,16 @@ func collectGarbage(ctx context.Context, c *Coordinator) (*GarbageCollectionRepo
 	report := &GarbageCollectionReport{}
 	refs, err := collectReferences(c)
 	if err == nil {
-		kept, listedOK, cpErr := collectCheckpoints(c, refs.checkpoints, report)
+		cpErr := collectCheckpoints(c, refs.checkpoints, report)
+		remaining, listErr := c.cfg.CheckpointStore.CheckpointIDs()
 		var expandErr error
-		if len(kept) > 0 {
-			expandErr = expandCheckpointReferences(c, refs, kept)
+		if listErr == nil && len(remaining) > 0 {
+			expandErr = expandCheckpointReferences(c, refs, remaining)
 		}
 		report.RetainedCheckpoints = slices.Sorted(maps.Keys(refs.checkpoints))
 		report.RetainedBlobs = slices.Sorted(maps.Keys(refs.blobs))
-		err = errors.Join(cpErr, expandErr)
-		if listedOK && expandErr == nil {
+		err = errors.Join(cpErr, listErr, expandErr)
+		if listErr == nil && expandErr == nil {
 			err = errors.Join(
 				err,
 				collectBlobs(c, refs.blobs, report),
@@ -53,14 +54,14 @@ func collectGarbage(ctx context.Context, c *Coordinator) (*GarbageCollectionRepo
 	return report, err
 }
 
-func collectCheckpoints(c *Coordinator, referenced map[string]bool, report *GarbageCollectionReport) ([]string, bool, error) {
+func collectCheckpoints(c *Coordinator, referenced map[string]bool, report *GarbageCollectionReport) error {
 	var errs []error
 	if err := c.cfg.CheckpointStore.FinishPendingRemovals(); err != nil {
 		errs = append(errs, err)
 	}
 	stored, err := c.cfg.CheckpointStore.CheckpointIDs()
 	if err != nil {
-		return nil, false, errors.Join(append(errs, err)...)
+		return errors.Join(append(errs, err)...)
 	}
 	unreferenced := make(map[string]bool)
 	for _, id := range stored {
@@ -76,7 +77,7 @@ func collectCheckpoints(c *Coordinator, referenced map[string]bool, report *Garb
 			if errors.Is(rErr, checkpoint.ErrCheckpointNotFound) {
 				continue
 			}
-			return nil, false, fmt.Errorf("read manifest of checkpoint %s: %w", id, rErr)
+			return errors.Join(append(errs, fmt.Errorf("read manifest of checkpoint %s: %w", id, rErr))...)
 		}
 		for _, p := range m.ParentCheckpoints {
 			if unreferenced[p] && p != id {
@@ -92,18 +93,13 @@ func collectCheckpoints(c *Coordinator, referenced map[string]bool, report *Garb
 		}
 	}
 	slices.Sort(ready)
-	removed := make(map[string]bool, len(unreferenced))
 	for len(ready) > 0 {
 		id := ready[0]
 		ready = ready[1:]
 		if err := c.cfg.CheckpointStore.RemoveCheckpoint(id); err != nil {
 			errs = append(errs, err)
-			if live, statErr := c.cfg.CheckpointStore.HasCheckpoint(id); statErr == nil && !live {
-				removed[id] = true
-			}
 			continue
 		}
-		removed[id] = true
 		report.CollectedCheckpoints = append(report.CollectedCheckpoints, id)
 		for _, p := range parents[id] {
 			childCount[p]--
@@ -113,14 +109,7 @@ func collectCheckpoints(c *Coordinator, referenced map[string]bool, report *Garb
 			}
 		}
 	}
-	var kept []string
-	for id := range unreferenced {
-		if !removed[id] {
-			kept = append(kept, id)
-		}
-	}
-	slices.Sort(kept)
-	return kept, true, errors.Join(errs...)
+	return errors.Join(errs...)
 }
 
 func collectBlobs(c *Coordinator, referenced map[string]bool, report *GarbageCollectionReport) error {

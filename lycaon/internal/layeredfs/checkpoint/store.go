@@ -247,21 +247,6 @@ func writeAtomicJSONOrText(dir, name string, raw []byte, mode fs.FileMode) error
 	return err
 }
 
-// HasCheckpoint reports whether checkpointID still exists in the live checkpoints folder.
-func (s *Store) HasCheckpoint(checkpointID string) (bool, error) {
-	if !isSafeStoreID(checkpointID) {
-		return false, fmt.Errorf("%w: invalid checkpoint id %q", ErrInvalidManifest, checkpointID)
-	}
-	_, err := os.Stat(filepath.Join(s.checkpointsDir, checkpointID))
-	if err == nil {
-		return true, nil
-	}
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	return false, err
-}
-
 // RemoveCheckpoint removes a checkpoint's folder, latest pointer, and retention record. Its blobs
 // stay, because another checkpoint may share them. The checkpoint folder is first atomically
 // renamed out of the live checkpoints directory into removing/ (whole or not at all), then latest
