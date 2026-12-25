@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
-	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 

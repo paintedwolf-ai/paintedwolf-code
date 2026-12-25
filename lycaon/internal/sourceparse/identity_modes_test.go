@@ -127,6 +127,27 @@ func definitionMultiset(t *testing.T, snap relation.Snapshot) map[fullDefRow]int
 	return out
 }
 
+// resolutionReasonsByPath counts why the calls of each file are open.
+func resolutionReasonsByPath(t *testing.T, snap relation.Snapshot) map[string]map[string]int {
+	t.Helper()
+	cols := schemaCols(t, "diagnostics")
+	out := map[string]map[string]int{}
+	for _, row := range snap.Tables["diagnostics"] {
+		if optString(t, row, cols, "relation") != "calls" || reqString(t, row, cols, "stage") != "resolution" {
+			continue
+		}
+		file, reason := optString(t, row, cols, "path"), reqString(t, row, cols, "reason")
+		if file == "" || reason == "unknown_result_use" || reason == "partial_provider" {
+			continue
+		}
+		if out[file] == nil {
+			out[file] = map[string]int{}
+		}
+		out[file][reason]++
+	}
+	return out
+}
+
 // pathFacts is everything an analysis says about the calls and definitions
 // written in one file.
 type pathFacts struct {
