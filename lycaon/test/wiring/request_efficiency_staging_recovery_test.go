@@ -112,9 +112,6 @@ func buildReferencesBaselineForWiring(t *testing.T, ctx context.Context, h *Harn
 			t.Fatalf("baseline step %d did not advance ThroughOrd: %d -> %d", step+1, prevThrough, view.Continuation.ThroughOrd)
 		}
 		prevThrough = view.Continuation.ThroughOrd
-		if baselineReady(view.Continuation) {
-			return
-		}
 	}
 	view, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, sessID)
 	testutil.FailErr(t, "verify baseline precondition", err)
