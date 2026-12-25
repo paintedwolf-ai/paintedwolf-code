@@ -478,8 +478,9 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 			evidence.RecordCreditedRecord(sessionID, evidence.RecordKey{Relation: relName, RootID: rootID, RecordID: id})
 		}
 	}
+	type relationRoot struct{ relation, rootID string }
 	seenUncredited := map[string]bool{}
-	cutPinRelations := map[evidence.RecordKey]bool{}
+	cutPinRelations := map[relationRoot]bool{}
 	for _, pin := range emitted {
 		if creditedRecords[pin.SourceID] {
 			continue
@@ -490,7 +491,7 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 		}
 		seenUncredited[pin.SourceID] = true
 		if reason == "cut" {
-			cutPinRelations[evidence.RecordKey{Relation: pin.Relation, RootID: pin.RootID}] = true
+			cutPinRelations[relationRoot{relation: pin.Relation, rootID: pin.RootID}] = true
 		}
 		read := tools.UncreditedRecordRead{
 			Relation:     pin.Relation,
@@ -513,7 +514,7 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 		})
 	}
 	for _, u := range existing {
-		if u.RecordID == "" && u.Reason == "cut" && cutPinRelations[evidence.RecordKey{Relation: u.Relation, RootID: u.RootID}] {
+		if u.RecordID == "" && u.Reason == "cut" && cutPinRelations[relationRoot{relation: u.Relation, rootID: u.RootID}] {
 			continue
 		}
 		evidence.RecordUncreditedRecord(sessionID, evidence.UncreditedRecordEntry{
