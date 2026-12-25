@@ -1074,5 +1074,5 @@ func TestDeliveredProgramReceiptFitsTheOutputBudget(t *testing.T) {
 // LimitSessionSpill gives one session a smaller output space than the catalog
 // declares, divided in the same proportions. Call it before the first command.
 func LimitSessionSpill(r *ProgramRuntime, sessionID string, maximum int64) {
-	r.sessionResources(sessionID).space = r.Recorder.OutputSpace(sessionID, outputspace.Limits{Total: maximum, Result: maximum / 4, Start: commandStartBytes})
+	r.sessionResources(sessionID).space = r.Recorder.OutputSpace(sessionID, outputspace.Limits{Total: maximum, Result: max(int64(0), (maximum-commandStartBytes)/4), Start: commandStartBytes})
 }

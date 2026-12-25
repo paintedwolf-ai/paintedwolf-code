@@ -144,23 +144,40 @@ func TestRemovedOutputLeavesTextThatAnotherRowNames(t *testing.T) {
 
 func TestBatchReleaseOfSharedTextFreesAllRowsAndFiles(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		streams []string
+		name string
+		rows int
 	}{
-		{name: "two_rows", streams: []string{"stdout", "stderr"}},
-		{name: "three_rows", streams: []string{"stdout", "stderr", "progress"}},
+		{name: "two_rows", rows: 2},
+		{name: "three_rows", rows: 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newOutputsFixture(t)
 			var publishedPaths []string
-			for _, stream := range tc.streams {
-				ref := "output:shared-" + stream
-				f.attach(t, stream, ref, "identical shared text")
-				pub := scratch.CommandOutput{ProgramID: f.program, ExecutionID: f.call, Stream: stream}
+			for i := range tc.rows {
+				execID := f.call
+				stream := "stdout"
+				switch i {
+				case 1:
+					stream = "stderr"
+				case 2:
+					execID = f.child(t).Invocation().Identity.ExecutionID
+				}
+				ref := "output:shared-" + stream + "-" + execID
+				_, err := f.outputs.Attach(t.Context(), f.program, invocation.RetainedOutput{ExecutionID: execID, Stream: stream, Reference: ref, Complete: true}, f.store(t, "identical shared text"))
+				testutil.FailErr(t, "attach text", err)
+				pub := scratch.CommandOutput{ProgramID: f.program, ExecutionID: execID, Stream: stream}
 				testutil.FailErr(t, "publish copy", scratch.PublishCommandOutput(f.dir, pub, bytes.NewBufferString("identical shared text")))
 				rel, err := pub.Path()
 				testutil.FailErr(t, "published path", err)
 				publishedPaths = append(publishedPaths, filepath.Join(f.dir, filepath.FromSlash(rel)))
+			}
+			_, err := f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET settled_at = created_at WHERE id = ?`, f.program)
+			testutil.FailErr(t, "settle program", err)
+			for step := 1; step <= 2; step++ {
+				_, err := f.database.ExecContext(t.Context(),
+					`INSERT INTO messages (session_id, ord, role, content, tool_calls_json, ts) VALUES (?, ?, 'assistant', '', '[{}]', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+' || ? || ' minutes'))`,
+					f.session, step, step)
+				testutil.FailErr(t, "insert model step", err)
 			}
 			var keptBefore int64
 			testutil.FailErr(t, "sum kept before", f.database.QueryRowContext(t.Context(), `SELECT COALESCE(SUM(retained_bytes), 0) FROM invocation_program_outputs`).Scan(&keptBefore))
