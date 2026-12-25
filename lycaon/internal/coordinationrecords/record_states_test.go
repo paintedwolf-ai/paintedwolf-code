@@ -93,7 +93,9 @@ func TestCoordinationRecordsSayWhatTheyLack(t *testing.T) {
 	seen = append(seen, recordtest.Answer{State: "visible", SQL: facts, Rows: 1, First: "1"}, recordtest.Answer{State: "no drafts", SQL: "SELECT id FROM workflows"})
 	unseen = append(unseen, recordtest.Answer{State: "hidden", SQL: facts, Rows: 1, First: "0", Lacks: recordrelations.ReasonWithheld},
 		recordtest.Answer{State: "unreadable draft", SQL: "SELECT id FROM workflows", Lacks: recordrelations.ReasonUnreadable})
-	seen = append(seen, recordtest.Answer{State: "task not recorded", SQL: "SELECT path FROM path_reservations WHERE task_id = 'gone'", Rows: 1, First: "b.go"})
+	seen = append(seen,
+		recordtest.Answer{State: "visible", SQL: "SELECT root_id FROM path_reservations WHERE task_id = 'job-1'", Rows: 1, First: "r1"},
+		recordtest.Answer{State: "task not recorded", SQL: "SELECT path || '|' || coalesce(root_id, 'folder unknown') FROM path_reservations WHERE task_id = 'gone'", Rows: 1, First: "b.go|folder unknown"})
 	recordtest.CheckAnswers(t, bind("r1"), true, seen)
 	recordtest.CheckAnswers(t, bind("r2", workflowdrafts.Record{WorkflowID: "w", ManifestYAML: "id: ["}), true, unseen)
 }
