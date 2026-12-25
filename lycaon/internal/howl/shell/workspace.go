@@ -8,7 +8,6 @@ import (
 	"os"
 	"strings"
 	"time"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
@@ -74,7 +73,6 @@ type session struct {
 	scripts []string
 	// askPlanned is the last statement whose approvals were requested.
 	askPlanned int
-	spent      time.Duration
 	// program marks a program's connection, which gets complete rows or an error.
 	program bool
 	spent   time.Duration

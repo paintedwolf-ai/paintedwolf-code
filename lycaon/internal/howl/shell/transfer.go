@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
 // Transfer describes an exported table. Digest identifies its image.
@@ -196,9 +197,6 @@ func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, e
 				}
 				if err := s.store.authorize(ctx, deps); err != nil {
 					return err
-				}
-				if m.RootID != t.RootID || m.Generation != t.Generation || schema.Fold(m.Table) != schema.Fold(t.Table) {
-					return fail(Stale, "transfer scope mismatch")
 				}
 				var collision bool
 				if err := s.store.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name=? COLLATE NOCASE)", t.Table).Scan(&collision); err != nil {
