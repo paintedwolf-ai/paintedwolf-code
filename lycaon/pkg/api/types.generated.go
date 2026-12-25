@@ -13705,7 +13705,9 @@ type WorkflowRunUi struct {
 	// Host-authorized document download after the workflow stored its enabled report and reached a terminal state: an accepted report completes the run, and one the host did not accept fails it with `REPORT_NOT_ACCEPTED`.
 	ReportAvailable bool `json:"report_available,omitempty"`
 	// The current phase is the workflow's last. A run rests here with status still "running" until the next advance finds no target, so a client that paints activity from the phase label must stop when this is true.
-	PhaseTerminal   bool             `json:"phase_terminal,omitempty"`
+	PhaseTerminal bool `json:"phase_terminal,omitempty"`
+	// The run waits because this part of its data cannot be read: its own state or its workers. Absent once a read works again. The run can be canceled meanwhile.
+	WaitsForUnread  string           `json:"waits_for_unread,omitempty"`
 	PlanRevisionAt  *time.Time       `json:"plan_revision_at,omitempty"`
 	PendingFeedback *PendingFeedback `json:"pending_feedback,omitempty"`
 	// Human-actor choice leaves on the current phase (manifest order). Coordinator-only edges are omitted. armed reflects optional when: readiness.
