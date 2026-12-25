@@ -60,6 +60,7 @@ func TestRenderTurnStateBlock(t *testing.T) {
 		testutil.FailErr(t, "NewReader with task", err)
 		for name, in := range map[string]inject.TurnStateInjectInput{
 			"standing rule":    {CoordinationRule: &inject.CoordinationRule{Name: "approvals/rules/deny-coordination", Scope: "project"}},
+			"asking rule":      {CoordinationRule: &inject.CoordinationRule{Name: "approvals/rules/ask-coordination", Scope: "project", Asks: true}},
 			"unreadable rules": {CoordinationRuleUnread: true},
 		} {
 			for canStart, reader := range map[bool]prompts.Reader{true: withTask, false: withoutProgress} {

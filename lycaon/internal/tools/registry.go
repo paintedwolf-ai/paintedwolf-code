@@ -472,6 +472,9 @@ type InvocationHost struct {
 	RecordsApprovalGate hitl.ApprovalGate `json:"-"`
 	// RecordsAdmitAsk raises one interactive approval card for the requested record kinds.
 	RecordsAdmitAsk func(context.Context, []recordrelations.Kind, []recordrelations.Name) error `json:"-"`
+	// AskCoordination has the person answer before the call with these arguments
+	// starts or instructs a worker. It returns nil once a person has allowed it.
+	AskCoordination func(ctx context.Context, args map[string]any) error `json:"-"`
 	// SandboxID is the authoritative sandbox isolation identity for records topology filtering.
 	// It stays empty unless bound by the actual isolation owner (never populated from runner ID).
 	SandboxID string `json:"-"`

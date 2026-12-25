@@ -90,6 +90,9 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 			RootSessionID: tctx.ChatSessionID(),
 			CallerProfile: tctx.ProfileID(),
 		}
+		if ask := tctx.Host.AskCoordination; ask != nil {
+			in.AskPerson = func(ctx context.Context) error { return ask(ctx, args) }
+		}
 		if !tctx.Turn.TurnWorkerRoster.Unreadable && tctx.Turn.TurnWorkerRoster.Known {
 			if expected, observed := tctx.Turn.TurnWorkerRoster.Rounds[in.Worker]; observed {
 				in.RoundCheck = workerops.RoundCheckExact

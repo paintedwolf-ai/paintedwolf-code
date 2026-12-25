@@ -5,11 +5,27 @@ approval_explanations:
     task:
         tool: task
         tier_hint: recoverable
-        what_changes: Dispatch a worker to perform assigned work.
+        what_changes: >-
+          Start {% if name %}worker {{ name }}{% else %}a worker{% endif %}{% if agent_type %} ({{ agent_type }}){% endif %}{% if brief.goal %} with this brief: {{ brief.goal|truncatechars:400 }}{% elif workflow_work_id %} on planned work {{ workflow_work_id }}{% endif %}{% if reads_worker_records %}
+
+          This chat reads the records of its workers while they work and until their results arrive{% endif %}
         who_affected: This session — a write-mode worker may mutate files allowed by its tool profile and confinement.
         if_wrong: Worker changes land in overlays until you promote or discard.
-        allow_line: dispatching workers in this session
+        allow_line: '{% if reads_worker_records %}starting this worker, with the rounds that follow from it{% else %}dispatching workers in this session{% endif %}'
         scenarios:
             - id: default
               vars:
                 project: my-app
+                agent_type: implementer
+                brief: {goal: Fix the failing parser test}
+            - id: planned
+              vars:
+                project: my-app
+                workflow_work_id: parser-fix
+            - id: reads-worker-records
+              vars:
+                project: my-app
+                name: parser-fix
+                agent_type: implementer
+                brief: {goal: Fix the failing parser test}
+                reads_worker_records: true

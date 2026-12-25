@@ -1,13 +1,13 @@
 package settings
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestRecordsApprovalRulesValidationAndEvaluation(t *testing.T) {
@@ -61,54 +61,28 @@ func TestRecordsApprovalRulesValidationAndEvaluation(t *testing.T) {
 	}
 }
 
-func TestCoordinationRecordsRuleMayOnlyBeDeny(t *testing.T) {
-	// deny on coordination is valid.
-	denyRules := []ApprovalRule{{Category: ApprovalCategoryRecords, Pattern: "coordination", Effect: ApprovalEffectDeny}}
-	if err := ValidatePolicyRules(denyRules); err != nil {
-		t.Fatalf("ValidatePolicyRules refused coordination deny: %v", err)
-	}
-	if got := EvaluateRecordsRules(denyRules, recordrelations.CoordinationKind); got != ApprovalEffectDeny {
-		t.Fatalf("EvaluateRecordsRules(coordination deny) = %q, want deny", got)
-	}
+// Every record kind takes both effects, from the device's file and the
+// project's alike.
+func TestEveryRecordKindTakesAskAndDeny(t *testing.T) {
+	for _, kind := range recordrelations.Kinds() {
+		for _, effect := range []ApprovalEffect{ApprovalEffectAsk, ApprovalEffectDeny} {
+			body := "rules:\n  - category: records\n    pattern: " + string(kind) + "\n    effect: " + string(effect) + "\n"
+			device := filepath.Join(t.TempDir(), "approvals.yaml")
+			testutil.FailErr(t, "write device rules", os.WriteFile(device, []byte(body), 0o600))
+			store, err := NewApprovalStoreAt(device)
+			testutil.FailErr(t, "load device rules for "+string(kind)+" "+string(effect), err)
+			if got := EvaluateRecordsRules(store.EffectiveConfig(ProjectRef{}).Rules, kind); got != effect {
+				t.Errorf("device rule on %s = %q, want %q", kind, got, effect)
+			}
 
-	// ask on coordination is refused with a typed configuration error.
-	askRules := []ApprovalRule{{Category: ApprovalCategoryRecords, Pattern: "coordination", Effect: ApprovalEffectAsk}}
-	err := ValidatePolicyRules(askRules)
-	if err == nil {
-		t.Fatal("ValidatePolicyRules accepted ask rule on coordination")
-	}
-	if !errors.Is(err, ErrCoordinationRecordsAskForbidden) {
-		t.Fatalf("ValidatePolicyRules error = %v, want ErrCoordinationRecordsAskForbidden", err)
-	}
-	var cfgErr *RecordsRuleConfigError
-	if !errors.As(err, &cfgErr) || cfgErr.Kind != recordrelations.CoordinationKind || cfgErr.Effect != ApprovalEffectAsk {
-		t.Fatalf("RecordsRuleConfigError = %+v, want coordination/ask", cfgErr)
-	}
-
-	// Device approval store refuses ask on coordination at load.
-	storePath := filepath.Join(t.TempDir(), "approvals.yaml")
-	askYAML := "rules:\n  - category: records\n    pattern: coordination\n    effect: ask\n"
-	if wErr := os.WriteFile(storePath, []byte(askYAML), 0o600); wErr != nil {
-		t.Fatalf("write approvals.yaml: %v", wErr)
-	}
-	if _, loadErr := NewApprovalStoreAt(storePath); !errors.Is(loadErr, ErrCoordinationRecordsAskForbidden) {
-		t.Fatalf("NewApprovalStoreAt(coordination ask) = %v, want ErrCoordinationRecordsAskForbidden", loadErr)
-	}
-
-	// Project approvals.yaml refuses ask on coordination as invalid_entry.
-	projDir := t.TempDir()
-	projFile := projectApprovalsPath(projDir)
-	if mkErr := os.MkdirAll(filepath.Dir(projFile), 0o755); mkErr != nil {
-		t.Fatalf("mkdir project overlay: %v", mkErr)
-	}
-	if wErr := os.WriteFile(projFile, []byte(askYAML), 0o600); wErr != nil {
-		t.Fatalf("write project approvals.yaml: %v", wErr)
-	}
-	proj := readProjectApprovals(projDir)
-	if len(proj.Config.Rules) != 0 {
-		t.Fatalf("project approvals admitted coordination ask rule: %+v", proj.Config.Rules)
-	}
-	if len(proj.Rejected) != 1 || proj.Rejected[0].Code != ProjectApprovalsInvalidEntry {
-		t.Fatalf("project approvals rejections = %+v, want 1 invalid_entry", proj.Rejected)
+			project := t.TempDir()
+			file := projectApprovalsPath(project)
+			testutil.FailErr(t, "create project overlay", os.MkdirAll(filepath.Dir(file), 0o755))
+			testutil.FailErr(t, "write project rules", os.WriteFile(file, []byte(body), 0o600))
+			read := readProjectApprovals(project)
+			if got := EvaluateRecordsRules(read.Config.Rules, kind); got != effect || len(read.Rejected) != 0 {
+				t.Errorf("project rule on %s = %q, rejected %+v, want %q", kind, got, read.Rejected, effect)
+			}
+		}
 	}
 }

@@ -259,11 +259,11 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	b.sessions.Manager.Coordinator.Guards.SetTaskIdentityResolver(taskDeps.IdentityResolver())
 	b.sessions.Manager.Coordinator.Guards.SetAskInstructionCheck(workerOps.CheckAskInstruction)
 	b.sessions.Manager.SetCoordinationRule(func(ctx context.Context, sess *wire.Session) (*inject.CoordinationRule, error) {
-		denial, err := coordGate.RuleDenial(ctx, sess.ProjectID, sess.ID, sess.ID)
-		if err != nil || denial == nil {
+		rule, err := coordGate.Rule(ctx, sess.ProjectID, sess.ID, sess.ID)
+		if err != nil || rule == nil {
 			return nil, err
 		}
-		return &inject.CoordinationRule{Name: denial.RuleName(), Scope: denial.Scope}, nil
+		return &inject.CoordinationRule{Name: rule.RuleName(), Scope: rule.Scope, Asks: rule.Asks}, nil
 	})
 	if b.workflows != nil && b.workflows.Manager != nil {
 		b.workflows.Manager.Verdicts.WorkerJobsSettled = workerOps.Reader.Records.SettledJobs
@@ -396,12 +396,12 @@ func (b *serveBuilder) resolveSessionToolProfile(ctx context.Context, sessionID 
 	return p, p != ""
 }
 
-func evaluateCoordinationRuleDenial(ctx context.Context, gate hitl.ApprovalGate, scope hitl.ActionScope) (*workeradmission.CoordinationRuleDenial, error) {
+func evaluateCoordinationRule(ctx context.Context, gate hitl.ApprovalGate, scope hitl.ActionScope) (*workeradmission.CoordinationRule, error) {
 	if gate == nil {
 		return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "approval_gate_unavailable"}
 	}
 	// Leave Invocation.Tool empty so tool-category deny rules (e.g. tool: task)
-	// are never misclassified as records:coordination denials.
+	// are never taken for rules on records:coordination.
 	res, err := gate.Evaluate(ctx, hitl.ProposedAction{
 		Scope: scope,
 		Resources: hitl.ActionResources{
@@ -415,7 +415,7 @@ func evaluateCoordinationRuleDenial(ctx context.Context, gate hitl.ApprovalGate,
 			Cause:  err,
 		}
 	}
-	if res == nil || !res.Denied {
+	if res == nil {
 		return nil, nil
 	}
 	matched := make([]workeradmission.CoordinationRuleMatch, 0, len(res.MatchedRules))
@@ -429,7 +429,7 @@ func evaluateCoordinationRuleDenial(ctx context.Context, gate hitl.ApprovalGate,
 			Scope:    m.Scope,
 		})
 	}
-	return workeradmission.ExtractCoordinationRecordsDenial(res.Denied, matched), nil
+	return workeradmission.CoordinationRuleFrom(res.Denied, matched), nil
 }
 
 // sessionProjectDir is the folder whose approvals.yaml applies to the session.
@@ -445,7 +445,7 @@ func (b *serveBuilder) sessionProjectDir(ctx context.Context, sessionID string) 
 }
 
 func (b *serveBuilder) coordinationRecordsAuthority() *workeradmission.CoordinationRecordsGate {
-	checkRuleDenial := func(ctx context.Context, projectID, sessionID, rootSessionID string) (*workeradmission.CoordinationRuleDenial, error) {
+	checkRule := func(ctx context.Context, projectID, sessionID, rootSessionID string) (*workeradmission.CoordinationRule, error) {
 		if b.execution.Host == nil || b.execution.Host.Authority == nil {
 			return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "approval_gate_unavailable"}
 		}
@@ -453,7 +453,7 @@ func (b *serveBuilder) coordinationRecordsAuthority() *workeradmission.Coordinat
 		if err != nil {
 			return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "project_rules_unavailable", Cause: err}
 		}
-		return evaluateCoordinationRuleDenial(ctx, b.execution.Host.Authority.ApprovalGate(), hitl.ActionScope{
+		return evaluateCoordinationRule(ctx, b.execution.Host.Authority.ApprovalGate(), hitl.ActionScope{
 			ProjectID:     projectID,
 			ProjectDir:    projectDir,
 			SessionID:     sessionID,
@@ -481,7 +481,7 @@ func (b *serveBuilder) coordinationRecordsAuthority() *workeradmission.Coordinat
 			}
 			return def.ToolProfile, def.ToolProfile != ""
 		},
-		CheckRuleDenial: checkRuleDenial,
+		CheckRule: checkRule,
 	}
 }
 

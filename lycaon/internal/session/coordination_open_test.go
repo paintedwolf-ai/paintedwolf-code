@@ -19,8 +19,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// A rule that denies coordination waits for the work it finds under way and no
-// longer. Every state is also read by a host built anew over the same database,
+// A rule on coordination, denying or asking, waits for the work it finds under
+// way and no longer. Every state is also read by a host built anew over the same database,
 // as after a restart.
 func TestCoordinationRuleHoldsOnceTheWorkHasReachedTheCoordinator(t *testing.T) {
 	const coordinator = "coord"
@@ -55,6 +55,13 @@ func TestCoordinationRuleHoldsOnceTheWorkHasReachedTheCoordinator(t *testing.T) 
 			}
 			if got := reach.AllowedKind(recordrelations.CoordinationKind); got != want {
 				t.Errorf("%s: reads coordination = %t, want %t", step, got, want)
+			}
+			asked, ok := boundary.RecordsReach(ctx, coordinator, profile.ID, nil, rule, recordaccess.Topology(tc))
+			if !ok {
+				t.Fatalf("%s: no reach under an asking rule", step)
+			}
+			if got := asked.NeedsApproval(recordrelations.CoordinationKind); got == want {
+				t.Errorf("%s: a read asks the person = %t, want %t", step, got, !want)
 			}
 		}
 	}

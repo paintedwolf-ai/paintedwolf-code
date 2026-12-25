@@ -67,7 +67,7 @@ func ResolveExplanationKey(action hitl.ProposedAction, tier settings.Reversibili
 // ActionTemplateVars builds approval template data: every invocation argument
 // by name, then the host's own keys, which win over a same-named argument.
 func ActionTemplateVars(action hitl.ProposedAction) map[string]any {
-	vars := make(map[string]any, len(action.Invocation.Args)+5)
+	vars := make(map[string]any, len(action.Invocation.Args)+6)
 	for k, v := range action.Invocation.Args {
 		vars[k] = v
 	}
@@ -78,6 +78,7 @@ func ActionTemplateVars(action hitl.ProposedAction) map[string]any {
 	if action.Resources.ApprovalCategory == "mcp" && strings.TrimSpace(action.Resources.ApprovalSubject) != "" {
 		vars["action_label"] = strings.TrimSpace(action.Resources.ApprovalSubject)
 	}
+	vars["reads_worker_records"] = action.Resources.ReadsWorkerRecords
 	if vars["command"] == "" {
 		vars["command"] = settings.CommandTextFromActionArgs(action.Invocation.Args)
 	}

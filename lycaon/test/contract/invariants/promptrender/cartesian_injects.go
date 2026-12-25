@@ -215,6 +215,7 @@ func runCoordinatorInjectRenders(
 				Workers: nil,
 			},
 			{Reader: cr.auth.Reader, CoordinationRule: &inject.CoordinationRule{Name: "records:coordination", Scope: "device"}},
+			{Reader: cr.auth.Reader, CoordinationRule: &inject.CoordinationRule{Name: "records:coordination", Scope: "project", Asks: true}},
 			{
 				Reader: cr.auth.Reader, CoordinationRule: &inject.CoordinationRule{Name: "approvals/rules/no-workers"},
 				Workers: workerroster.Roster{Rows: []workerroster.Row{{Name: "w-run", Agent: "implementer", State: workerstate.Working}}}.Vars(),

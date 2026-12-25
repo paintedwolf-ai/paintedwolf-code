@@ -86,6 +86,8 @@ type Instruction struct {
 	ProjectID     string
 	RootSessionID string
 	CallerProfile string
+	// AskPerson puts the instruction to the person where a rule asks first.
+	AskPerson func(context.Context) error
 	// RoundCheck selects how ExpectedRound is validated under the worker lock.
 	RoundCheck RoundCheck
 	// ExpectedRound is the worker's latest round ordinal observed when the turn
@@ -179,6 +181,26 @@ func (s *Service) resolve(ctx context.Context, actor workerrecords.Actor, name s
 // for a worker between rounds. An instruction to a delivered worker accounts
 // for its latest complete result: the deliverable stays open on the checklist.
 func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, in Instruction, enqueue Enqueuer) (Receipt, error) {
+	receipt, err := s.instruct(ctx, actor, op, in, enqueue, false)
+	if !errors.Is(err, errPersonAnswersFirst) {
+		return receipt, err
+	}
+	if in.AskPerson == nil {
+		return Receipt{}, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "approval_card_unavailable"}
+	}
+	// The worker is not locked while the person decides, so everything is
+	// checked again afterwards.
+	if err := in.AskPerson(ctx); err != nil {
+		return Receipt{}, err
+	}
+	return s.instruct(ctx, actor, op, in, enqueue, true)
+}
+
+// errPersonAnswersFirst reports an instruction that is admitted once a person
+// allows it.
+var errPersonAnswersFirst = errors.New("a person answers before this instruction")
+
+func (s *Service) instruct(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, in Instruction, enqueue Enqueuer, answered bool) (Receipt, error) {
 	in.Instructions = strings.TrimSpace(in.Instructions)
 	in.Goal = strings.TrimSpace(in.Goal)
 	in.AgentType = strings.TrimSpace(in.AgentType)
@@ -246,6 +268,13 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		}
 	} else {
 		in.AgentType = ""
+	}
+	if !answered {
+		if asks, err := s.CoordinationGate.AsksPerson(ctx, in.ProjectID, actor.SessionID, in.RootSessionID); err != nil {
+			return Receipt{}, err
+		} else if asks {
+			return Receipt{}, errPersonAnswersFirst
+		}
 	}
 	if view.State == workerstate.Working {
 		m, err := s.Reader.Records.AppendMessage(ctx, actor, op, w.ID, workerrecords.MessageSpec{

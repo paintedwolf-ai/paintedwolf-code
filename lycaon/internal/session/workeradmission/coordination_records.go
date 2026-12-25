@@ -58,71 +58,58 @@ type CoordinationRuleMatch struct {
 	Scope    string
 }
 
-// ExtractCoordinationRecordsDenial returns a CoordinationRuleDenial only when
-// denied is backed by a records-category deny rule (or an explicit denial with
-// no matched-rule metadata). Plain tool deny rules (category "tool") are
-// ignored so they are never misclassified as coordination-records denials.
-func ExtractCoordinationRecordsDenial(denied bool, matched []CoordinationRuleMatch) *CoordinationRuleDenial {
-	if !denied {
-		return nil
-	}
-	if len(matched) == 0 {
-		return &CoordinationRuleDenial{
-			Category: "records",
-			Pattern:  string(recordrelations.CoordinationKind),
+// CoordinationRuleFrom returns the records rule that decided, or nil when none
+// did. Rules on tools say nothing about coordination records. A denial that
+// names no rule at all counts as one on coordination records.
+func CoordinationRuleFrom(denied bool, matched []CoordinationRuleMatch) *CoordinationRule {
+	effect := "ask"
+	if denied {
+		effect = "deny"
+		if len(matched) == 0 {
+			return &CoordinationRule{}
 		}
 	}
 	for _, m := range matched {
-		if strings.TrimSpace(m.Category) != "records" {
+		if strings.TrimSpace(m.Category) != recordrelations.ApprovalCategory {
 			continue
 		}
-		eff := strings.TrimSpace(m.Effect)
-		if eff != "" && eff != "deny" {
+		if eff := strings.TrimSpace(m.Effect); eff != effect && (eff != "" || !denied) {
 			continue
 		}
-		pat := strings.TrimSpace(m.Pattern)
-		if pat == "" {
-			pat = string(recordrelations.CoordinationKind)
-		}
-		return &CoordinationRuleDenial{
-			Category: "records",
-			Pattern:  pat,
-			UnitID:   strings.TrimSpace(m.UnitID),
-			PackID:   strings.TrimSpace(m.PackID),
-			Scope:    strings.TrimSpace(m.Scope),
+		return &CoordinationRule{
+			Asks:    !denied,
+			Pattern: strings.TrimSpace(m.Pattern),
+			UnitID:  strings.TrimSpace(m.UnitID),
+			PackID:  strings.TrimSpace(m.PackID),
+			Scope:   strings.TrimSpace(m.Scope),
 		}
 	}
 	return nil
 }
 
-// CoordinationRuleDenial identifies the records approval rule that denies the
-// coordination kind.
-type CoordinationRuleDenial struct {
-	Category string
-	Pattern  string
-	RuleID   string
-	UnitID   string
-	PackID   string
-	Scope    string
+// CoordinationRule identifies the records approval rule on the coordination
+// kind: it denies, or asks the person when Asks is set.
+type CoordinationRule struct {
+	Asks    bool
+	Pattern string
+	UnitID  string
+	PackID  string
+	Scope   string
 }
 
-// RuleName returns a stable identifier naming the denying rule.
-func (d CoordinationRuleDenial) RuleName() string {
-	if s := strings.TrimSpace(d.UnitID); s != "" {
-		return s
+// RuleName returns a stable identifier naming the rule.
+func (d CoordinationRule) RuleName() string {
+	if d.UnitID != "" {
+		return d.UnitID
 	}
-	if s := strings.TrimSpace(d.RuleID); s != "" {
-		return s
+	return recordrelations.ApprovalCategory + ":" + d.pattern()
+}
+
+func (d CoordinationRule) pattern() string {
+	if d.Pattern != "" {
+		return d.Pattern
 	}
-	cat := strings.TrimSpace(d.Category)
-	if cat == "" {
-		cat = "records"
-	}
-	pat := strings.TrimSpace(d.Pattern)
-	if pat == "" {
-		pat = string(recordrelations.CoordinationKind)
-	}
-	return cat + ":" + pat
+	return string(recordrelations.CoordinationKind)
 }
 
 // CoordinationRecordsGate enforces affirmative coordination record eligibility
@@ -135,9 +122,9 @@ type CoordinationRecordsGate struct {
 	ProfileAllowsCoordination func(ctx context.Context, sessionID, profileID string) (allowed bool, ok bool)
 	// ResolveAgentProfile resolves an agent type to its tool profile ID.
 	ResolveAgentProfile func(agentType string) (profileID string, ok bool)
-	// CheckRuleDenial evaluates active records approval rules for the
+	// CheckRule evaluates active records approval rules for the
 	// coordination kind. Returning an error fails closed.
-	CheckRuleDenial func(ctx context.Context, projectID, sessionID, rootSessionID string) (*CoordinationRuleDenial, error)
+	CheckRule func(ctx context.Context, projectID, sessionID, rootSessionID string) (*CoordinationRule, error)
 }
 
 // CoordinationStartInput describes a worker start or dispatch to check.
@@ -228,54 +215,53 @@ func (g *CoordinationRecordsGate) resolveWorkerProfile(explicitProfile, agentTyp
 	return p, nil
 }
 
-// RuleDenial returns the rule that refuses starting and instructing workers for
-// the session now, or nil when none does. CheckStart and CheckInstruct refuse by
-// the same answer; an error refuses as well.
-func (g *CoordinationRecordsGate) RuleDenial(ctx context.Context, projectID, sessionID, rootSessionID string) (*CoordinationRuleDenial, error) {
+// Rule returns the rule that refuses starting and instructing workers for the
+// session now, or asks the person first, or nil when none does. CheckStart and
+// CheckInstruct refuse by the same answer; an error refuses as well.
+func (g *CoordinationRecordsGate) Rule(ctx context.Context, projectID, sessionID, rootSessionID string) (*CoordinationRule, error) {
 	if g == nil {
 		return nil, &CoordinationAuthorityUnavailableError{Reason: "coordination_gate_unavailable"}
 	}
-	if g.CheckRuleDenial == nil {
+	if g.CheckRule == nil {
 		return nil, &CoordinationAuthorityUnavailableError{Reason: "approval_gate_unavailable"}
 	}
 	if strings.TrimSpace(rootSessionID) == "" {
 		rootSessionID = sessionID
 	}
-	denial, err := g.CheckRuleDenial(ctx, projectID, sessionID, rootSessionID)
+	rule, err := g.CheckRule(ctx, projectID, sessionID, rootSessionID)
 	if err != nil && !errors.Is(err, ErrCoordinationAuthorityUnavailable) {
 		err = &CoordinationAuthorityUnavailableError{Reason: "approval_backend_failed", Cause: err}
 	}
-	return denial, err
+	return rule, err
+}
+
+// AsksPerson reports whether a person answers before a worker is started or
+// instructed. The automatic rounds that follow belong to the answered call.
+func (g *CoordinationRecordsGate) AsksPerson(ctx context.Context, projectID, sessionID, rootSessionID string) (bool, error) {
+	rule, err := g.Rule(ctx, projectID, sessionID, rootSessionID)
+	return rule != nil && rule.Asks, err
 }
 
 func (g *CoordinationRecordsGate) checkRule(ctx context.Context, projectID, sessionID, rootSessionID, tool, worker string) error {
-	denial, err := g.RuleDenial(ctx, projectID, sessionID, rootSessionID)
-	if err != nil || denial == nil {
+	rule, err := g.Rule(ctx, projectID, sessionID, rootSessionID)
+	if err != nil || rule == nil || rule.Asks {
 		return err
-	}
-	cat := strings.TrimSpace(denial.Category)
-	if cat == "" {
-		cat = "records"
-	}
-	pat := strings.TrimSpace(denial.Pattern)
-	if pat == "" {
-		pat = string(recordrelations.CoordinationKind)
 	}
 	data := map[string]any{
 		"tool":          tool,
 		"records_kind":  string(recordrelations.CoordinationKind),
-		"rule_category": cat,
-		"rule_pattern":  pat,
-		"rule_id":       denial.RuleName(),
+		"rule_category": recordrelations.ApprovalCategory,
+		"rule_pattern":  rule.pattern(),
+		"rule_id":       rule.RuleName(),
 	}
-	if s := strings.TrimSpace(denial.UnitID); s != "" {
-		data["rule_unit_id"] = s
+	if rule.UnitID != "" {
+		data["rule_unit_id"] = rule.UnitID
 	}
-	if s := strings.TrimSpace(denial.PackID); s != "" {
-		data["rule_pack_id"] = s
+	if rule.PackID != "" {
+		data["rule_pack_id"] = rule.PackID
 	}
-	if s := strings.TrimSpace(denial.Scope); s != "" {
-		data["rule_scope"] = s
+	if rule.Scope != "" {
+		data["rule_scope"] = rule.Scope
 	}
 	if s := strings.TrimSpace(worker); s != "" {
 		data["worker"] = s

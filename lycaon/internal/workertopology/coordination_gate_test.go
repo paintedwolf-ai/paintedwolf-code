@@ -46,18 +46,17 @@ func TestDispatchUnitEnforcesCoordinationGateAndPreservesAdmittedWork(t *testing
 			}
 			return "", false
 		},
-		CheckRuleDenial: func(context.Context, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+		CheckRule: func(context.Context, string, string, string) (*workeradmission.CoordinationRule, error) {
 			if backendErr != nil {
 				return nil, backendErr
 			}
 			if !denied {
 				return nil, nil
 			}
-			return &workeradmission.CoordinationRuleDenial{
-				Category: "records",
-				Pattern:  "coordination",
-				UnitID:   "approvals/rules/deny-coordination",
-				Scope:    "project",
+			return &workeradmission.CoordinationRule{
+				Pattern: "coordination",
+				UnitID:  "approvals/rules/deny-coordination",
+				Scope:   "project",
 			}, nil
 		},
 	}

@@ -14,7 +14,7 @@ func Allow() *workeradmission.CoordinationRecordsGate {
 	return &workeradmission.CoordinationRecordsGate{
 		ProfileAllowsCoordination: func(context.Context, string, string) (bool, bool) { return true, true },
 		ResolveAgentProfile:       func(string) (string, bool) { return "worker", true },
-		CheckRuleDenial: func(context.Context, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+		CheckRule: func(context.Context, string, string, string) (*workeradmission.CoordinationRule, error) {
 			return nil, nil
 		},
 	}

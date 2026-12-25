@@ -56,8 +56,8 @@ type Assembly struct {
 	WatchDelivery assembly.WatchDeliveryRecorder
 	// WorkerRoster lists a coordinator's workers for its requests.
 	WorkerRoster assembly.WorkerRosterSource
-	// CoordinationRule names the rule that refuses starting and instructing
-	// workers, asked for each request.
+	// CoordinationRule names the rule on starting and instructing workers, asked
+	// for each request.
 	CoordinationRule assembly.CoordinationRuleSource
 	PolicyIndex      *policyindex.Service
 	Processes        *processcontrol.Service

@@ -77,8 +77,8 @@ func withdrawCoordination(profile string) func(*workeradmission.CoordinationReco
 }
 
 func denyCoordination(gate *workeradmission.CoordinationRecordsGate) {
-	gate.CheckRuleDenial = func(context.Context, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
-		return &workeradmission.CoordinationRuleDenial{}, nil
+	gate.CheckRule = func(context.Context, string, string, string) (*workeradmission.CoordinationRule, error) {
+		return &workeradmission.CoordinationRule{}, nil
 	}
 }
 
@@ -124,7 +124,7 @@ func TestCheckSettlementAdmission(t *testing.T) {
 		t.Fatalf("denied coordination = (%q, %v), want coordination_denied", ref, err)
 	}
 	unread := errors.New("approvals unreadable")
-	rt.Topology.CoordinationGate.CheckRuleDenial = func(context.Context, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+	rt.Topology.CoordinationGate.CheckRule = func(context.Context, string, string, string) (*workeradmission.CoordinationRule, error) {
 		return nil, unread
 	}
 	ref, err = rt.checkSettlementAdmission(t.Context(), plain)

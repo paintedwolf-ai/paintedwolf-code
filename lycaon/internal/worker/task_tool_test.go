@@ -327,15 +327,14 @@ func newCoordinationGateHarness(t *testing.T) *coordinationGateHarness {
 			}
 			return def.ToolProfile, def.ToolProfile != ""
 		},
-		CheckRuleDenial: func(context.Context, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+		CheckRule: func(context.Context, string, string, string) (*workeradmission.CoordinationRule, error) {
 			if !h.denied {
 				return nil, nil
 			}
-			return &workeradmission.CoordinationRuleDenial{
-				Category: "records",
-				Pattern:  "coordination",
-				UnitID:   "approvals/rules/deny-coordination",
-				Scope:    "project",
+			return &workeradmission.CoordinationRule{
+				Pattern: "coordination",
+				UnitID:  "approvals/rules/deny-coordination",
+				Scope:   "project",
 			}, nil
 		},
 	}

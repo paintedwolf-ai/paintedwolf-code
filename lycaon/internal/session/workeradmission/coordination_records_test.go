@@ -30,15 +30,14 @@ func TestCoordinationRecordsGateMatrix(t *testing.T) {
 						}
 						return "", false
 					},
-					CheckRuleDenial: func(context.Context, string, string, string) (*CoordinationRuleDenial, error) {
+					CheckRule: func(context.Context, string, string, string) (*CoordinationRule, error) {
 						if !ruleDenied {
 							return nil, nil
 						}
-						return &CoordinationRuleDenial{
-							Category: "records",
-							Pattern:  "coordination",
-							UnitID:   "approvals/rules/no-workers",
-							Scope:    "project",
+						return &CoordinationRule{
+							Pattern: "coordination",
+							UnitID:  "approvals/rules/no-workers",
+							Scope:   "project",
 						}, nil
 					},
 				}
@@ -84,7 +83,7 @@ func TestCoordinationRecordsGateMatrix(t *testing.T) {
 func TestCoordinationRecordsGateFailsClosedOnUnavailableAuthority(t *testing.T) {
 	ctx := context.Background()
 	allowAll := func(context.Context, string, string) (bool, bool) { return true, true }
-	noRule := func(context.Context, string, string, string) (*CoordinationRuleDenial, error) {
+	noRule := func(context.Context, string, string, string) (*CoordinationRule, error) {
 		return nil, nil
 	}
 	resolveOK := func(string) (string, bool) { return "worker", true }
@@ -106,19 +105,19 @@ func TestCoordinationRecordsGateFailsClosedOnUnavailableAuthority(t *testing.T) 
 		},
 		{
 			name: "missing_profile_checker",
-			gate: &CoordinationRecordsGate{CheckRuleDenial: noRule, ResolveAgentProfile: resolveOK},
+			gate: &CoordinationRecordsGate{CheckRule: noRule, ResolveAgentProfile: resolveOK},
 			in:   CoordinationInstructInput{SessionID: "s1", CallerProfile: "caller", AgentType: "implementer"},
 		},
 		{
 			name: "empty_caller_profile",
-			gate: &CoordinationRecordsGate{ProfileAllowsCoordination: allowAll, CheckRuleDenial: noRule, ResolveAgentProfile: resolveOK},
+			gate: &CoordinationRecordsGate{ProfileAllowsCoordination: allowAll, CheckRule: noRule, ResolveAgentProfile: resolveOK},
 			in:   CoordinationInstructInput{SessionID: "s1", CallerProfile: "", AgentType: "implementer"},
 		},
 		{
 			name: "unknown_profile_lookup",
 			gate: &CoordinationRecordsGate{
 				ProfileAllowsCoordination: func(context.Context, string, string) (bool, bool) { return false, false },
-				CheckRuleDenial:           noRule,
+				CheckRule:                 noRule,
 				ResolveAgentProfile:       resolveOK,
 			},
 			in: CoordinationInstructInput{SessionID: "s1", CallerProfile: "caller", AgentType: "implementer"},
@@ -127,7 +126,7 @@ func TestCoordinationRecordsGateFailsClosedOnUnavailableAuthority(t *testing.T) 
 			name: "unresolved_worker_agent_profile",
 			gate: &CoordinationRecordsGate{
 				ProfileAllowsCoordination: allowAll,
-				CheckRuleDenial:           noRule,
+				CheckRule:                 noRule,
 				ResolveAgentProfile:       func(string) (string, bool) { return "", false },
 			},
 			in: CoordinationInstructInput{SessionID: "s1", CallerProfile: "caller", AgentType: "unknown-agent"},
@@ -158,7 +157,7 @@ func TestCoordinationRecordsGateFailsClosedOnUnavailableAuthority(t *testing.T) 
 	gateErr := &CoordinationRecordsGate{
 		ProfileAllowsCoordination: allowAll,
 		ResolveAgentProfile:       resolveOK,
-		CheckRuleDenial: func(context.Context, string, string, string) (*CoordinationRuleDenial, error) {
+		CheckRule: func(context.Context, string, string, string) (*CoordinationRule, error) {
 			return nil, ruleErr
 		},
 	}
@@ -172,24 +171,35 @@ func TestCoordinationRecordsGateFailsClosedOnUnavailableAuthority(t *testing.T) 
 	}
 }
 
-func TestExtractCoordinationRecordsDenialDistinguishesToolDenial(t *testing.T) {
+func TestCoordinationRuleFromDistinguishesToolDenial(t *testing.T) {
 	// A plain tool:task deny rule must NOT be classified as a coordination records denial.
-	if got := ExtractCoordinationRecordsDenial(true, []CoordinationRuleMatch{
+	if got := CoordinationRuleFrom(true, []CoordinationRuleMatch{
 		{Category: "tool", Pattern: "task", Effect: "deny", UnitID: "approvals/rules/deny-task", Scope: "project"},
 	}); got != nil {
 		t.Fatalf("tool deny rule misclassified as coordination denial: %+v", got)
 	}
 	// A records:coordination deny rule IS extracted, even alongside a tool rule.
-	got := ExtractCoordinationRecordsDenial(true, []CoordinationRuleMatch{
+	got := CoordinationRuleFrom(true, []CoordinationRuleMatch{
 		{Category: "tool", Pattern: "task", Effect: "deny", UnitID: "approvals/rules/deny-task", Scope: "project"},
 		{Category: "records", Pattern: "coordination", Effect: "deny", UnitID: "approvals/rules/deny-coord", Scope: "project"},
 	})
-	if got == nil || got.RuleName() != "approvals/rules/deny-coord" || got.Category != "records" || got.Pattern != "coordination" {
+	if got == nil || got.RuleName() != "approvals/rules/deny-coord" || got.Pattern != "coordination" || got.Asks {
 		t.Fatalf("records deny extraction = %+v, want approvals/rules/deny-coord", got)
 	}
-	if got := ExtractCoordinationRecordsDenial(false, []CoordinationRuleMatch{
+	if got := CoordinationRuleFrom(false, []CoordinationRuleMatch{
 		{Category: "records", Pattern: "coordination", Effect: "deny"},
 	}); got != nil {
 		t.Fatalf("non-denied result returned denial: %+v", got)
+	}
+	// An ask counts only from a records rule, and only while nothing denies.
+	asking := []CoordinationRuleMatch{
+		{Category: "tool", Pattern: "task", Effect: "ask", UnitID: "approvals/rules/ask-task"},
+		{Category: "records", Pattern: "coordination", Effect: "ask", UnitID: "approvals/rules/ask-coord"},
+	}
+	if got := CoordinationRuleFrom(false, asking); got == nil || !got.Asks || got.RuleName() != "approvals/rules/ask-coord" {
+		t.Fatalf("records ask extraction = %+v, want approvals/rules/ask-coord asking", got)
+	}
+	if got := CoordinationRuleFrom(false, asking[:1]); got != nil {
+		t.Fatalf("a tool's ask rule was taken for one on coordination: %+v", got)
 	}
 }

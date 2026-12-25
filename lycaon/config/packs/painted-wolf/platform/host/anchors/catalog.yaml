@@ -641,6 +641,7 @@ anchors:
         result_admits_shelve: { type: bool }
         coordination_rule: { type: string }
         coordination_rule_scope: { type: string }
+        coordination_rule_asks: { type: bool }
         coordination_rule_unread: { type: bool }
 
   - id: inject.command_jobs
