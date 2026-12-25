@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/writescope"
 )
 
 func testToolContext(root string) tools.ToolContext {
@@ -289,14 +290,14 @@ func TestBR09CommandRedirectAndEffectMapping(t *testing.T) {
 	}
 	scopeErr := &sandbox.ScopeError{
 		Kind:    sandbox.ScopeWrite,
-		Profile: coordinatorProfileID,
+		Profile: writescope.CoordinatorProfile,
 		Path:    "out.txt",
 	}
 
 	for _, surf := range orchestrateSurfaces {
 		for _, dwr := range []bool{false, true} {
 			tctx := tools.ToolContext{
-				Identity: tools.InvocationIdentity{Agent: coordinatorProfileID},
+				Identity: tools.InvocationIdentity{Agent: writescope.CoordinatorProfile},
 				Turn: tools.InvocationTurn{
 					TurnSurfaceID:     surf,
 					WorkersInFlight:   1,
@@ -305,13 +306,13 @@ func TestBR09CommandRedirectAndEffectMapping(t *testing.T) {
 				},
 			}
 
-			err := redirectWriteScopeReject(t.Context(), nil, tctx, "out.txt", coordinatorProfileID, "command", scopeErr)
+			err := writescope.RejectInProgram(t.Context(), nil, tctx, "out.txt", writescope.CoordinatorProfile, "command", "redirect", scopeErr)
 			var tr *toolrejection.ToolReject
 			if !errors.As(err, &tr) || tr.Code != policycode.CoordinatorOrchestrateWriteDenied {
-				t.Fatalf("redirectWriteScopeReject(%s) = %v, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", surf, err)
+				t.Fatalf("RejectInProgram(%s) = %v, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", surf, err)
 			}
 			if tr.Data["workers_in_flight"] != 1 || tr.Data["results_pending"] != 1 || tr.Data["direct_work_returns"] != dwr {
-				t.Fatalf("redirectWriteScopeReject(%s) data = %+v", surf, tr.Data)
+				t.Fatalf("RejectInProgram(%s) data = %+v", surf, tr.Data)
 			}
 
 			effRej := &toolrejection.ToolReject{
@@ -329,7 +330,7 @@ func TestBR09CommandRedirectAndEffectMapping(t *testing.T) {
 	}
 
 	obsCtx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{Agent: coordinatorProfileID},
+		Identity: tools.InvocationIdentity{Agent: writescope.CoordinatorProfile},
 		Turn:     tools.InvocationTurn{TurnSurfaceID: "observe_investigate"},
 	}
 	if mapped := mapOrchestrateCommandEffectReject(obsCtx, &toolrejection.ToolReject{Code: policycode.CommandEffectNotAllowed}); mapped != nil {

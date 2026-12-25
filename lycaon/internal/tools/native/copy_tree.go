@@ -12,13 +12,14 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/writescope"
 )
 
 func canFastResolveCopyTree(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext, source, destination projectpaths.Resolved) bool {
 	if source.External || destination.External {
 		return false
 	}
-	if tc.ProfileID() == coordinatorProfileID {
+	if tc.ProfileID() == writescope.CoordinatorProfile {
 		return false
 	}
 	if _, pinned := sandbox.TurnWritePinFromContext(ctx); pinned {

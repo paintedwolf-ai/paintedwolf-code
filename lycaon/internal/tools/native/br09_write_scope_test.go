@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/writescope"
 )
 
 func TestBR09OrchestrateWriteScopeRefusalsCarrySingleCodeAndFacts(t *testing.T) {
@@ -26,14 +27,14 @@ func TestBR09OrchestrateWriteScopeRefusalsCarrySingleCodeAndFacts(t *testing.T) 
 
 	scopeErr := &sandbox.ScopeError{
 		Kind:    sandbox.ScopeWrite,
-		Profile: coordinatorProfileID,
+		Profile: writescope.CoordinatorProfile,
 		Path:    "Books/chapter1.md",
 	}
 
 	for _, surf := range orchestrateSurfaces {
 		for _, dwr := range []bool{false, true} {
 			tctx := tools.ToolContext{
-				Identity: tools.InvocationIdentity{Agent: coordinatorProfileID},
+				Identity: tools.InvocationIdentity{Agent: writescope.CoordinatorProfile},
 				Turn: tools.InvocationTurn{
 					TurnSurfaceID:     surf,
 					WorkersInFlight:   2,
@@ -43,28 +44,28 @@ func TestBR09OrchestrateWriteScopeRefusalsCarrySingleCodeAndFacts(t *testing.T) 
 			}
 
 			// 1. Direct writeScopeReject (used by write, edit, restore_version, link, etc.).
-			err := writeScopeReject(t.Context(), nil, tctx, "Books/chapter1.md", coordinatorProfileID, "write", scopeErr)
+			err := writescope.Reject(t.Context(), nil, tctx, "Books/chapter1.md", writescope.CoordinatorProfile, "write", scopeErr)
 			assertBR09OrchestrateReject(t, "writeScopeReject/"+surf, err, surf, 2, 1, dwr)
 
 			// 2. writePathReject (used by mkdir, delete, move — must NOT fall back to MKDIR_PATH_DENIED).
-			err = writePathReject(t.Context(), nil, tctx, "Books", coordinatorProfileID, "mkdir", scopeErr, func(path string) error {
+			err = writePathReject(t.Context(), nil, tctx, "Books", writescope.CoordinatorProfile, "mkdir", scopeErr, func(path string) error {
 				t.Fatalf("%s: deny fallback (MKDIR_PATH_DENIED) must not be reached", surf)
 				return &toolrejection.ToolReject{Code: policycode.MkdirPathDenied, Data: map[string]any{"path": path}}
 			})
 			assertBR09OrchestrateReject(t, "writePathReject/mkdir/"+surf, err, surf, 2, 1, dwr)
 
-			// 3. ProgramWriteScopeReject (used by native command children like mkdir/write inside command).
-			err = ProgramWriteScopeReject(t.Context(), nil, tctx, coordinatorProfileID, "mkdir", scopeErr)
-			assertBR09OrchestrateReject(t, "ProgramWriteScopeReject/"+surf, err, surf, 2, 1, dwr)
+			// 3. RejectInProgram (used by native command children like mkdir/write inside command).
+			err = writescope.RejectInProgram(t.Context(), nil, tctx, "", writescope.CoordinatorProfile, "mkdir", "", scopeErr)
+			assertBR09OrchestrateReject(t, "RejectInProgram/"+surf, err, surf, 2, 1, dwr)
 		}
 	}
 
 	// Non-orchestrate surface (implement_investigate) still leaves writeScopeReject raw for ScopeObservation.
 	invCtx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{Agent: coordinatorProfileID},
+		Identity: tools.InvocationIdentity{Agent: writescope.CoordinatorProfile},
 		Turn:     tools.InvocationTurn{TurnSurfaceID: toolcontract.SurfaceImplementInvestigate},
 	}
-	raw := writeScopeReject(t.Context(), nil, invCtx, ".git/config", coordinatorProfileID, "write", scopeErr)
+	raw := writescope.Reject(t.Context(), nil, invCtx, ".git/config", writescope.CoordinatorProfile, "write", scopeErr)
 	if !errors.Is(raw, scopeErr) {
 		t.Fatalf("implement_investigate writeScopeReject = %v, want raw ScopeError", raw)
 	}
@@ -84,7 +85,7 @@ func TestBR09AssertMkdirWritePathOnOrchestrateVsInvestigate(t *testing.T) {
 
 	// On implement_overlay_review, mkdir on a product path is refused with COORDINATOR_ORCHESTRATE_WRITE_DENIED.
 	reviewCtx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{Agent: coordinatorProfileID},
+		Identity: tools.InvocationIdentity{Agent: writescope.CoordinatorProfile},
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{root}},
 		Turn: tools.InvocationTurn{
 			TurnSurfaceID:     surface.SurfaceImplementOverlayReview,
@@ -93,10 +94,10 @@ func TestBR09AssertMkdirWritePathOnOrchestrateVsInvestigate(t *testing.T) {
 			DirectWorkReturns: true,
 		},
 	}
-	_, err = assertMkdirWritePath(t.Context(), boundary, reviewCtx, filepath.Join("Books"), coordinatorProfileID)
+	_, err = assertMkdirWritePath(t.Context(), boundary, reviewCtx, filepath.Join("Books"), writescope.CoordinatorProfile)
 	assertBR09OrchestrateReject(t, "assertMkdirWritePath/review", err, surface.SurfaceImplementOverlayReview, 1, 1, true)
 
-	// Link and PublishAccepted also route through writeScopeReject on orchestrate surfaces.
+	// Link and PublishAccepted also route through writescope.Reject on orchestrate surfaces.
 	wt := &WriteTool{Boundary: boundary}
 	err = wt.Link(t.Context(), LinkInput{Path: "Books/link.md", Target: "README.md"}, reviewCtx)
 	assertBR09OrchestrateReject(t, "WriteTool.Link/review", err, surface.SurfaceImplementOverlayReview, 1, 1, true)
@@ -106,7 +107,7 @@ func TestBR09AssertMkdirWritePathOnOrchestrateVsInvestigate(t *testing.T) {
 	// On implement_investigate, the same mkdir path is admitted.
 	invCtx := reviewCtx
 	invCtx.Turn.TurnSurfaceID = toolcontract.SurfaceImplementInvestigate
-	if _, err := assertMkdirWritePath(t.Context(), boundary, invCtx, filepath.Join("Books"), coordinatorProfileID); err != nil {
+	if _, err := assertMkdirWritePath(t.Context(), boundary, invCtx, filepath.Join("Books"), writescope.CoordinatorProfile); err != nil {
 		t.Fatalf("implement_investigate mkdir should be admitted, got %v", err)
 	}
 }
@@ -132,13 +133,13 @@ func TestBR09SurfaceAdmitsProductWritesMatchesActualWriteScopeForAllSurfaces(t *
 		}
 		checked++
 		tctx := tools.ToolContext{
-			Identity: tools.InvocationIdentity{Agent: coordinatorProfileID},
+			Identity: tools.InvocationIdentity{Agent: writescope.CoordinatorProfile},
 			Turn:     tools.InvocationTurn{TurnSurfaceID: surfID},
 		}
-		admitted := AssertToolWriteScope(t.Context(), boundary, tctx, dir, "src/app.go", "src/app.go", "write") == nil
+		admitted := writescope.AssertAt(t.Context(), boundary, tctx, dir, "src/app.go", "src/app.go", "write") == nil
 		want := surface.SurfaceAdmitsProductWrites(surfID)
 		if admitted != want {
-			t.Fatalf("surface %q: AssertToolWriteScope admitted=%v, SurfaceAdmitsProductWrites=%v", surfID, admitted, want)
+			t.Fatalf("surface %q: AssertAt admitted=%v, SurfaceAdmitsProductWrites=%v", surfID, admitted, want)
 		}
 	}
 	if checked < 20 {

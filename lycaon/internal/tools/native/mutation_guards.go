@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
+	"github.com/lycaon/lycaon/internal/tools/writescope"
 )
 
 const (
@@ -192,33 +193,13 @@ func assertChmodTarget(
 		return mutationTarget{}, projectpaths.Resolved{}, 0, fmt.Errorf("chmod %s: %w", relPath, err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		target, readErr := os.Readlink(resolved.Abs)
-		if readErr != nil {
-			return mutationTarget{}, projectpaths.Resolved{}, 0, fmt.Errorf("chmod %s: read symlink: %w", relPath, readErr)
-		}
-		resolvedRel := sourceview.SymlinkTarget(resolved.Root.Path, resolved.ScopeRel, target)
-		if resolvedRel == "" {
-			return mutationTarget{}, projectpaths.Resolved{}, 0, &toolrejection.ToolReject{
-				Code: policycode.ChmodSymlinkEscape,
-				Data: map[string]any{"path": filepath.ToSlash(relPath)},
-			}
-		}
-		if err := boundary.AssertWriteScope(ctx, resolved.Root.Path, resolvedRel, profileID); err != nil {
-			if reject := writeScopeReject(ctx, boundary, tctx, resolvedRel, profileID, "chmod", err); !errors.Is(reject, err) {
-				return mutationTarget{}, projectpaths.Resolved{}, 0, reject
-			}
-			return mutationTarget{}, projectpaths.Resolved{}, 0, &toolrejection.ToolReject{
-				Code: policycode.ChmodSymlinkEscape,
-				Data: map[string]any{"path": filepath.ToSlash(relPath), "symlink_target": resolvedRel},
-			}
-		}
 		// The descriptor walk refuses symlinks, so the mutation targets the
-		// in-scope link destination the guard just approved.
-		fullPath, resolveErr := boundary.ResolveAbs(resolved.Root.Path, resolvedRel)
-		if resolveErr != nil {
-			return mutationTarget{}, projectpaths.Resolved{}, 0, resolveErr
+		// file the link names.
+		resolved, err = resolveLinkTarget(ctx, boundary, tctx, resolved, relPath, profileID, "chmod", policycode.ChmodSymlinkEscape, assertChmodWritePath)
+		if err != nil {
+			return mutationTarget{}, projectpaths.Resolved{}, 0, err
 		}
-		info, err = os.Lstat(fullPath)
+		info, err = os.Lstat(resolved.Abs)
 		if err != nil {
 			if os.IsNotExist(err) {
 				return mutationTarget{}, projectpaths.Resolved{}, 0, &toolrejection.ToolReject{
@@ -228,7 +209,6 @@ func assertChmodTarget(
 			}
 			return mutationTarget{}, projectpaths.Resolved{}, 0, fmt.Errorf("chmod %s: %w", relPath, err)
 		}
-		resolved.Abs, resolved.ScopeRel = fullPath, resolvedRel
 	}
 	return resolvedMutationTarget(resolved), resolved, info.Mode(), nil
 }
@@ -254,31 +234,10 @@ func assertChownTarget(
 		return mutationTarget{}, 0, 0, fmt.Errorf("chown %s: %w", relPath, err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		target, readErr := os.Readlink(resolved.Abs)
-		if readErr != nil {
-			return mutationTarget{}, 0, 0, fmt.Errorf("chown %s: read symlink: %w", relPath, readErr)
+		resolved, err = resolveLinkTarget(ctx, boundary, tctx, resolved, relPath, profileID, "chown", policycode.ChownSymlinkEscape, assertChownWritePath)
+		if err != nil {
+			return mutationTarget{}, 0, 0, err
 		}
-		resolvedRel := sourceview.SymlinkTarget(resolved.Root.Path, resolved.ScopeRel, target)
-		if resolvedRel == "" {
-			return mutationTarget{}, 0, 0, &toolrejection.ToolReject{
-				Code: policycode.ChownSymlinkEscape,
-				Data: map[string]any{"path": filepath.ToSlash(relPath)},
-			}
-		}
-		if err := boundary.AssertWriteScope(ctx, resolved.Root.Path, resolvedRel, profileID); err != nil {
-			if reject := writeScopeReject(ctx, boundary, tctx, resolvedRel, profileID, "chown", err); !errors.Is(reject, err) {
-				return mutationTarget{}, 0, 0, reject
-			}
-			return mutationTarget{}, 0, 0, &toolrejection.ToolReject{
-				Code: policycode.ChownSymlinkEscape,
-				Data: map[string]any{"path": filepath.ToSlash(relPath), "symlink_target": resolvedRel},
-			}
-		}
-		fullPath, resolveErr := boundary.ResolveAbs(resolved.Root.Path, resolvedRel)
-		if resolveErr != nil {
-			return mutationTarget{}, 0, 0, resolveErr
-		}
-		resolved.Abs, resolved.ScopeRel = fullPath, resolvedRel
 	}
 	uidBefore, gidBefore, err = fileOwnership(resolved.Abs)
 	if err != nil {
@@ -353,13 +312,37 @@ func assertMkdirWritePath(
 	})
 }
 
+type assertPathFunc func(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, path, profileID string) (projectpaths.Resolved, error)
+
+// resolveLinkTarget judges the file a link names as if the call had named it.
+func resolveLinkTarget(
+	ctx context.Context,
+	boundary *sandbox.Boundary,
+	tctx tools.ToolContext,
+	link projectpaths.Resolved,
+	path, profileID, tool string,
+	escapeCode policycode.Code,
+	assertPath assertPathFunc,
+) (projectpaths.Resolved, error) {
+	target, err := os.Readlink(link.Abs)
+	if err != nil {
+		return projectpaths.Resolved{}, fmt.Errorf("%s %s: read symlink: %w", tool, path, err)
+	}
+	rel := sourceview.SymlinkTarget(link.Root.Path, link.ScopeRel, target)
+	if rel == "" {
+		return projectpaths.Resolved{}, &toolrejection.ToolReject{Code: escapeCode, Data: map[string]any{"path": filepath.ToSlash(path)}}
+	}
+	named := projectpaths.QualifyAbs(tctx, link.Root, filepath.Join(link.Root.Path, filepath.FromSlash(rel)))
+	return assertPath(ctx, boundary, tctx, named, profileID)
+}
+
 func assertMutationFileSource(
 	ctx context.Context,
 	boundary *sandbox.Boundary,
 	tctx tools.ToolContext,
 	relPath, profileID, tool string,
 	notFoundCode policycode.Code, isDirCode policycode.Code, symlinkEscapeCode policycode.Code,
-	assertPath func(context.Context, *sandbox.Boundary, tools.ToolContext, string, string) (projectpaths.Resolved, error),
+	assertPath assertPathFunc,
 ) (projectpaths.Resolved, error) {
 	resolved, err := assertPath(ctx, boundary, tctx, relPath, profileID)
 	if err != nil {
@@ -382,33 +365,7 @@ func assertMutationFileSource(
 		}
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		target, readErr := os.Readlink(resolved.Abs)
-		if readErr != nil {
-			return projectpaths.Resolved{}, fmt.Errorf("%s %s: read symlink: %w", tool, relPath, readErr)
-		}
-		resolvedRel := sourceview.SymlinkTarget(resolved.Root.Path, resolved.ScopeRel, target)
-		if resolvedRel == "" {
-			return projectpaths.Resolved{}, &toolrejection.ToolReject{
-				Code: symlinkEscapeCode,
-				Data: map[string]any{"path": filepath.ToSlash(relPath)},
-			}
-		}
-		if err := boundary.AssertWriteScope(ctx, resolved.Root.Path, resolvedRel, profileID); err != nil {
-			if reject := writeScopeReject(ctx, boundary, tctx, resolvedRel, profileID, tool, err); !errors.Is(reject, err) {
-				return projectpaths.Resolved{}, reject
-			}
-			return projectpaths.Resolved{}, &toolrejection.ToolReject{
-				Code: symlinkEscapeCode,
-				Data: map[string]any{"path": filepath.ToSlash(relPath), "symlink_target": resolvedRel},
-			}
-		}
-		fullPath, err := boundary.ResolveAbs(resolved.Root.Path, resolvedRel)
-		if err != nil {
-			return projectpaths.Resolved{}, err
-		}
-		resolved.Abs = fullPath
-		resolved.ScopeRel = resolvedRel
-		return resolved, nil
+		return resolveLinkTarget(ctx, boundary, tctx, resolved, relPath, profileID, tool, symlinkEscapeCode, assertPath)
 	}
 	return resolved, nil
 }
@@ -428,7 +385,7 @@ func assertWritePath(
 	if err != nil {
 		return projectpaths.Resolved{}, writePathReject(ctx, boundary, tctx, relSlash, profileID, tool, err, deny)
 	}
-	if err := assertResolvedProfileWriteScope(ctx, boundary, tctx, resolved, relPath, tool); err != nil {
+	if err := writescope.AssertResolved(ctx, boundary, tctx, resolved, relPath, tool); err != nil {
 		return projectpaths.Resolved{}, writePathReject(ctx, boundary, tctx, relSlash, profileID, tool, err, deny)
 	}
 	return resolved, nil
@@ -442,7 +399,7 @@ func writePathReject(
 	err error,
 	deny func(string) error,
 ) error {
-	if reject := writeScopeReject(ctx, boundary, tctx, relSlash, profileID, tool, err); !errors.Is(reject, err) {
+	if reject := writescope.Reject(ctx, boundary, tctx, relSlash, profileID, tool, err); !errors.Is(reject, err) {
 		return reject
 	}
 	var structured *toolrejection.ToolReject

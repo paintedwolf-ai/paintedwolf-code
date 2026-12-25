@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/writescope"
 )
 
 // OutputCommitter commits redirected stream output to durable storage.
@@ -130,10 +131,10 @@ func CommandIO(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolC
 func resolveOutputTarget(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, path, toolName string) (fseffect.Location, string, error) {
 	resolved, err := projectpaths.ResolveWrite(ctx, boundary, tctx, path)
 	if err != nil {
-		return fseffect.Location{}, "", redirectWriteScopeReject(ctx, boundary, tctx, path, tctx.ProfileID(), toolName, err)
+		return fseffect.Location{}, "", writescope.RejectInProgram(ctx, boundary, tctx, path, tctx.ProfileID(), toolName, "redirect", err)
 	}
-	if err := assertProfileWriteScope(ctx, boundary, tctx, path, toolName); err != nil {
-		return fseffect.Location{}, "", redirectWriteScopeReject(ctx, boundary, tctx, resolved.DisplayPath, tctx.ProfileID(), toolName, err)
+	if err := writescope.Assert(ctx, boundary, tctx, path, toolName); err != nil {
+		return fseffect.Location{}, "", writescope.RejectInProgram(ctx, boundary, tctx, resolved.DisplayPath, tctx.ProfileID(), toolName, "redirect", err)
 	}
 	return resolved.EffectLocation(), resolved.DisplayPath, nil
 }

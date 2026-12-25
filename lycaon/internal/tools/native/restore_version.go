@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/writescope"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -58,8 +59,8 @@ func (t *RestoreVersionTool) Run(ctx context.Context, args map[string]any, tctx 
 		return "", toolkit.MissingArg("path")
 	}
 
-	if err := assertProfileWriteScope(ctx, t.Boundary, tctx, path, "restore_version"); err != nil {
-		return "", writeScopeReject(ctx, t.Boundary, tctx, path, tctx.ProfileID(), "restore_version", err)
+	if err := writescope.Assert(ctx, t.Boundary, tctx, path, "restore_version"); err != nil {
+		return "", writescope.Reject(ctx, t.Boundary, tctx, path, tctx.ProfileID(), "restore_version", err)
 	}
 	if err := beforeWorkerMutation(ctx, tctx, path); err != nil {
 		return "", err

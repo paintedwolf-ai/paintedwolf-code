@@ -1,8 +1,10 @@
 package editorturn
 
 import (
+	"path"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -33,17 +35,28 @@ func TestPresetBoundaryTableIsClosedAndComplete(t *testing.T) {
 	}
 }
 
-func TestPresetWritePins(t *testing.T) {
-	edit, _ := PresetBoundaryFor(api.EditorActionPresetEditFile)
-	if got := edit.WritePins("pkg/main.go"); len(got) != 1 || got[0] != "pkg/main.go" {
-		t.Fatalf("edit_file pins = %v", got)
+// A turn may write its own file whatever the name, and beyond it only what the
+// preset adds.
+func TestPresetsPinTheFileTheyWereStartedOn(t *testing.T) {
+	names := []string{"app/[id].tsx", "[...slug]/page.tsx", "a**b.go", "plain.go"}
+	for char := '!'; char <= '~'; char++ {
+		if char != '/' {
+			names = append(names, "folder"+string(char)+"x/file"+string(char)+"y.go")
+		}
 	}
-	sibling, _ := PresetBoundaryFor(api.EditorActionPresetEditSibling)
-	if got := sibling.WritePins("pkg/main.go"); len(got) != 2 || got[1] != "pkg/*" {
-		t.Fatalf("edit_sibling pins = %v", got)
-	}
-	inspect, _ := PresetBoundaryFor(api.EditorActionPresetInspectFile)
-	if got := inspect.WritePins("pkg/main.go"); got != nil {
-		t.Fatalf("inspect_file must never pin writes: %v", got)
+	root := t.TempDir()
+	for preset, boundary := range presetBoundaries {
+		for _, target := range names {
+			pin := sandbox.TurnWritePin{RootPath: root, Globs: boundary.WritePins(target)}
+			for _, other := range names {
+				want := boundary.Writes && (other == target || boundary.SiblingWrites && path.Dir(other) == path.Dir(target))
+				if got := pin.Allows(root, other); got != want {
+					t.Errorf("%s on %s may write %s = %v, want %v", preset, target, other, got, want)
+				}
+			}
+			if sibling := path.Join(path.Dir(target), "sibling.go"); pin.Allows(root, sibling) != boundary.SiblingWrites {
+				t.Errorf("%s on %s may write %s = %v", preset, target, sibling, !boundary.SiblingWrites)
+			}
+		}
 	}
 }
