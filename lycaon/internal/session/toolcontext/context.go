@@ -112,19 +112,14 @@ func (m *Service) bindRoots(ctx context.Context, sess *api.Session, tctx *tools.
 	return nil
 }
 
-// Current is a call's context with the mode and the folders that its session has
-// now. A call that began in Ask mode stays in it. A worker keeps the folders of
-// its own workspace.
+// Current is a call's context with the folders that its project has now. A worker
+// keeps the folders of its own workspace. The mode needs no second look: a call
+// keeps the one it began in, and a started Agent chat never turns to Ask.
 func (m *Service) Current(ctx context.Context, tctx tools.ToolContext) (tools.ToolContext, error) {
 	sess, err := m.sessionStore.Get(ctx, tctx.Identity.SessionID)
 	if err != nil {
 		return tctx, err
 	}
-	authority, err := m.sessionStore.ResolveEffectiveMode(ctx, sess.ID)
-	if err != nil {
-		return tctx, err
-	}
-	tctx.Source.AskMode = tctx.Source.AskMode || authority.Mode == api.SessionModeAsk
 	if sess.IsWorkerChild() || m.projects == nil || sess.ProjectID == "" {
 		return tctx, nil
 	}
