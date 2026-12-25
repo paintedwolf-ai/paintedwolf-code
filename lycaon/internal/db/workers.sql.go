@@ -123,6 +123,23 @@ func (q *Queries) BindWorkerChildByJob(ctx context.Context, arg BindWorkerChildB
 	return result.RowsAffected()
 }
 
+const closePlannedRunWorkers = `-- name: ClosePlannedRunWorkers :exec
+UPDATE workers SET closed_at = ?1, closed_reason = ?2, updated_at = ?1
+WHERE workflow_run_id = ?3 AND closed_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = workers.id)
+`
+
+type ClosePlannedRunWorkersParams struct {
+	ClosedAt      sql.NullString `json:"closed_at"`
+	ClosedReason  string         `json:"closed_reason"`
+	WorkflowRunID sql.NullString `json:"workflow_run_id"`
+}
+
+func (q *Queries) ClosePlannedRunWorkers(ctx context.Context, arg ClosePlannedRunWorkersParams) error {
+	_, err := q.db.ExecContext(ctx, closePlannedRunWorkers, arg.ClosedAt, arg.ClosedReason, arg.WorkflowRunID)
+	return err
+}
+
 const closeWorker = `-- name: CloseWorker :execrows
 UPDATE workers SET closed_at = ?1, closed_reason = ?2, updated_at = ?1
 WHERE id = ?3 AND closed_at IS NULL
@@ -223,6 +240,18 @@ func (q *Queries) CountWorkerLaterUnsettledRounds(ctx context.Context, jobID str
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const deletePlannedRunWorkerProducerDependencies = `-- name: DeletePlannedRunWorkerProducerDependencies :exec
+DELETE FROM worker_dependencies
+WHERE producer_worker_id IS NOT NULL
+  AND worker_id IN (SELECT id FROM workers WHERE workflow_run_id = ?1 AND closed_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = worker_dependencies.worker_id)
+`
+
+func (q *Queries) DeletePlannedRunWorkerProducerDependencies(ctx context.Context, workflowRunID sql.NullString) error {
+	_, err := q.db.ExecContext(ctx, deletePlannedRunWorkerProducerDependencies, workflowRunID)
+	return err
 }
 
 const deleteRoundlessWorker = `-- name: DeleteRoundlessWorker :execrows
@@ -630,19 +659,21 @@ func (q *Queries) GetWorkerDeliveredThrough(ctx context.Context, arg GetWorkerDe
 }
 
 const getWorkerJobBinding = `-- name: GetWorkerJobBinding :one
-SELECT COALESCE(parent_session_id, '') AS parent_session_id, COALESCE(child_session_id, '') AS child_session_id
+SELECT COALESCE(parent_session_id, '') AS parent_session_id, COALESCE(child_session_id, '') AS child_session_id,
+       COALESCE(workflow_run_id, '') AS workflow_run_id
 FROM worker_jobs WHERE id = ?
 `
 
 type GetWorkerJobBindingRow struct {
 	ParentSessionID string `json:"parent_session_id"`
 	ChildSessionID  string `json:"child_session_id"`
+	WorkflowRunID   string `json:"workflow_run_id"`
 }
 
 func (q *Queries) GetWorkerJobBinding(ctx context.Context, id string) (GetWorkerJobBindingRow, error) {
 	row := q.db.QueryRowContext(ctx, getWorkerJobBinding, id)
 	var i GetWorkerJobBindingRow
-	err := row.Scan(&i.ParentSessionID, &i.ChildSessionID)
+	err := row.Scan(&i.ParentSessionID, &i.ChildSessionID, &i.WorkflowRunID)
 	return i, err
 }
 

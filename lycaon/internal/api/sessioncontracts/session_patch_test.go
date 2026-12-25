@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
+	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -71,5 +73,27 @@ func TestPatchSessionRejectsCompoundCommandWithoutMutation(t *testing.T) {
 	}
 	if after.Title == "Must not land" || after.ArchivedAt != nil {
 		t.Fatalf("rejected compound command mutated session: title=%q archived_at=%v", after.Title, after.ArchivedAt)
+	}
+}
+
+// Whatever a person changes, the answer is the chat as the next read shows it.
+func TestSessionChangeAnswersWithTheWholeChat(t *testing.T) {
+	server := contractfixture.NewTestServer(t)
+	chat := contractfixture.CreateSessionAtPathOnServer(t, server, t.TempDir(), wire.SessionPostureBuild)
+	send := func(method, body string) wire.Session {
+		w := httptest.NewRecorder()
+		server.ServeHTTP(w, contractfixture.NewAuthedRequest(method, "/v1/sessions/"+chat.ID, strings.NewReader(body)))
+		var got wire.Session
+		testutil.FailErr(t, "decode chat", json.Unmarshal(w.Body.Bytes(), &got))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s %s = %d %s", method, body, w.Code, w.Body.String())
+		}
+		return got
+	}
+	for _, change := range []string{`{"mode":"ask"}`, `{"title":"Renamed"}`, `{"pinned":true}`, `{"pin_position":1}`, `{"archived":true}`} {
+		answered := send(http.MethodPatch, change)
+		if read := send(http.MethodGet, ""); answered.WorkspacePath == "" || !reflect.DeepEqual(answered, read) {
+			t.Errorf("%s answered %+v, want %+v", change, answered, read)
+		}
 	}
 }

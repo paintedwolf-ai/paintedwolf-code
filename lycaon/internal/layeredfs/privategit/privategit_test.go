@@ -1,6 +1,7 @@
 package privategit
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -213,6 +214,28 @@ func TestSecurityConfinementGitlinksConfigAndNativeTools(t *testing.T) {
 	testutil.FailErr(t, "write cross-worker .git file", os.WriteFile(filepath.Join(badRoot, ".git"), []byte("gitdir: "+worker1GitDir+"\n"), 0o644))
 	if _, err := badCore.Stat(qp(".git")); !errors.Is(err, ErrUnauthorizedGitTarget) {
 		t.Fatalf("expected ErrUnauthorizedGitTarget for cross-worker gitlink, got %v", err)
+	}
+
+	// 4. Materialized seed limits and context cancellation.
+	_, err = mgr.InitializeMaterializedSeed(t.Context(), MaterializedSeedConfig{
+		ViewID:    "view-limit-entries",
+		TrunkDir:  fix.trunkDir,
+		TargetDir: filepath.Join(fix.tmpDir, "limit-entries"),
+		Limits:    SeedLimits{MaxEntries: 1},
+	})
+	if !errors.Is(err, ErrSeedLimitExceeded) {
+		t.Fatalf("expected ErrSeedLimitExceeded for MaxEntries=1, got %v", err)
+	}
+
+	cancelCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = mgr.InitializeMaterializedSeed(cancelCtx, MaterializedSeedConfig{
+		ViewID:    "view-canceled",
+		TrunkDir:  fix.trunkDir,
+		TargetDir: filepath.Join(fix.tmpDir, "canceled-target"),
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled on canceled seed, got %v", err)
 	}
 
 }

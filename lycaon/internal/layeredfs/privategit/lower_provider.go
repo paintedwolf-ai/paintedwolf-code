@@ -1,14 +1,19 @@
 package privategit
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
 type gitAwareLowerProvider struct {
@@ -263,4 +268,58 @@ func cleanSlashRel(rel string) string {
 		return "."
 	}
 	return rel
+}
+
+func registerSeedBaseIfCore(
+	core *layeredfs.Core,
+	rel string,
+	kind layeredfs.EntryKind,
+	mode fs.FileMode,
+	size int64,
+	mtime time.Time,
+	sha, linkTarget string,
+) error {
+	if core == nil {
+		return nil
+	}
+	return core.RegisterSeedBase(layeredfs.BaseCapture{
+		Path:       layeredfs.QualifiedPath{RootID: projectroot.SingleRootID, Rel: rel},
+		Layer:      layeredfs.LayerTrunk,
+		Kind:       kind,
+		Mode:       mode,
+		Size:       size,
+		ModTime:    mtime,
+		SHA256:     sha,
+		LinkTarget: linkTarget,
+	})
+}
+
+func copyAndHashWorkingFile(src, dst string, mode fs.FileMode) (string, error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = in.Close() }()
+
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return "", err
+	}
+	perm := mode.Perm()
+	if perm == 0 {
+		perm = 0o644
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, perm|0o200)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	_, copyErr := io.Copy(io.MultiWriter(out, h), in)
+	closeErr := out.Close()
+	if copyErr != nil {
+		return "", copyErr
+	}
+	if closeErr != nil {
+		return "", closeErr
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }

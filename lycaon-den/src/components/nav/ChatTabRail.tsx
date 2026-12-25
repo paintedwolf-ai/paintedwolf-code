@@ -78,7 +78,12 @@ export function ChatTabRail(props: ChatTabRailProps) {
   const onExportConversation = (format: "md" | "json") => {
     const client = getLycaonClient();
     if (!client) return;
-    void exportSessionTranscript(client, props.sessionId, format);
+    void exportSessionTranscript(
+      client,
+      props.sessionId,
+      format,
+      props.appStore.state.currentSession?.project_id ?? "",
+    );
   };
 
   const pairedRestore = () => props.navCollapsed && props.conversationSeam != null &&

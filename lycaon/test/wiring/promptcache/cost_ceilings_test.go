@@ -763,8 +763,7 @@ func TestReferenceAccountingSQLiteLedgerAndSummaryParity(t *testing.T) {
 		h := wiring.BuildForTestAt(t, hostDir, wiring.WithProductionCostPricer(), wiring.WithModelFeedFixture())
 		t.Setenv("LYCAON_LLM_MOCK", "0")
 
-		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 30*time.Second)
-		defer cancel()
+		ctx := h.OwnerCtx(t, t.Context())
 
 		// Enable only the offline-cached litellm source via the supported settings API.
 		patchBody := `{"cost_tracking_enabled":true,"sources":[{"id":"litellm","enabled":true},{"id":"models-dev","enabled":false},{"id":"ai-pricing-fyi","enabled":false}]}`
@@ -1652,8 +1651,7 @@ func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 	h := wiring.BuildForTestAt(t, hostDir, wiring.WithProductionCostPricer(), wiring.WithModelFeedFixture())
 	t.Setenv("LYCAON_LLM_MOCK", "0")
 
-	ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 30*time.Second)
-	defer cancel()
+	ctx := h.OwnerCtx(t, t.Context())
 
 	patchBody := `{"cost_tracking_enabled":true,"sources":[{"id":"litellm","enabled":true},{"id":"models-dev","enabled":false},{"id":"ai-pricing-fyi","enabled":false}]}`
 	patchReq := httptest.NewRequestWithContext(ctx, http.MethodPatch, "/v1/settings/pricing", strings.NewReader(patchBody))

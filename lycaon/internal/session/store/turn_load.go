@@ -117,6 +117,10 @@ func (t *sqlTurns) PutTurnLoadReceipt(ctx context.Context, r TurnLoadReceipt) (T
 // ListTurnLoadReceiptsForTurns returns the receipts of the turns the given
 // user messages opened, in the order they were recorded.
 func (t *sqlTurns) ListTurnLoadReceiptsForTurns(ctx context.Context, openingMessageIDs []string) ([]TurnLoadReceipt, error) {
+	return turnLoadReceiptsForTurns(ctx, t.core.queries, openingMessageIDs)
+}
+
+func turnLoadReceiptsForTurns(ctx context.Context, queries *db.Queries, openingMessageIDs []string) ([]TurnLoadReceipt, error) {
 	ids := trimmedIDs(openingMessageIDs)
 	if len(ids) == 0 {
 		return []TurnLoadReceipt{}, nil
@@ -125,7 +129,7 @@ func (t *sqlTurns) ListTurnLoadReceiptsForTurns(ctx context.Context, openingMess
 	for i, id := range ids {
 		keys[i] = db.NullString(id)
 	}
-	rows, err := t.core.queries.ListTurnLoadReceiptsForTurns(ctx, keys)
+	rows, err := queries.ListTurnLoadReceiptsForTurns(ctx, keys)
 	if err != nil {
 		return nil, err
 	}
