@@ -167,7 +167,7 @@ func (l *landingPreview) takeFolder(entry, origin ManifestEntry, cur TargetObser
 	if err != nil {
 		return nil, err
 	}
-	message := ""
+	var message string
 	if kept, holds := l.kept.holds.find(l.plan, place); holds {
 		message = fmt.Sprintf("this takes away the folder that %s is in, which stays", kept.Rel)
 	} else {

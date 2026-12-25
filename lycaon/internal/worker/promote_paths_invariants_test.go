@@ -1031,14 +1031,30 @@ func landCases(t *testing.T, source string, cases []landingCase, name func(strin
 			break
 		}
 	}
+	assertLandingCaseChoices(t, cases, name, named, sent, refused, before, worker, after, at)
+	t.Logf("%d cases, %d refused", len(cases), len(refused))
+}
+
+func assertLandingCaseChoices(
+	t *testing.T,
+	cases []landingCase,
+	name func(string) string,
+	named map[string]bool,
+	sent map[string]api.WorkerPromoteResolutionAction,
+	refused map[int]bool,
+	before, worker, after map[string]pathSnapshot,
+	at func(map[string]pathSnapshot, string) pathSnapshot,
+) {
+	t.Helper()
+	keeps := func(choice api.WorkerPromoteResolutionAction) bool {
+		return choice == api.WorkerPromoteResolutionActionKeepOurs || choice == api.WorkerPromoteResolutionActionDrop
+	}
 	for i, c := range cases {
-		path := folder(i) + "/out/p"
-		other := folder(i) + "/out/P"
+		folder := fmt.Sprintf("c%04d", i)
+		path := folder + "/out/p"
+		other := folder + "/out/P"
 		first, choseFirst := sent[path]
 		second, choseSecond := sent[other]
-		keeps := func(choice api.WorkerPromoteResolutionAction) bool {
-			return choice == api.WorkerPromoteResolutionActionKeepOurs || choice == api.WorkerPromoteResolutionActionDrop
-		}
 		if name(path) == name(other) && choseFirst && choseSecond && first != second && !(keeps(first) && keeps(second)) && !refused[i] {
 			t.Errorf("%+v: two different choices for one file were taken for one", c)
 		}
@@ -1054,9 +1070,12 @@ func landCases(t *testing.T, source string, cases []landingCase, name func(strin
 			if got := at(after, path); at(before, path).Kind != "dir" && string(got.Bytes) != landingMerged {
 				t.Errorf("%+v: merged content was chosen and %s %q landed", c, got.Kind, got.Bytes)
 			}
+		case api.WorkerPromoteResolutionActionDrop, api.WorkerPromoteResolutionActionKeepOurs:
+			if want, got := withoutEntries(at(before, path)), withoutEntries(at(after, path)); want.Kind != got.Kind || !bytes.Equal(want.Bytes, got.Bytes) {
+				t.Errorf("%+v: the project's %s %q was kept and %s %q landed", c, want.Kind, want.Bytes, got.Kind, got.Bytes)
+			}
 		}
 	}
-	t.Logf("%d cases, %d refused", len(cases), len(refused))
 }
 
 func (c landingCase) choices(folder string) map[string]api.WorkerPromoteResolutionAction {
