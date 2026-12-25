@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"log/slog"
 	"math"
@@ -129,8 +131,9 @@ func recordChatGrantsTx(ctx context.Context, tx *sql.Tx, checkpointID string, op
 }
 
 func (s *SQLStore) eachChatGrant(ctx context.Context, state toolcontract.ReviewStateAdmission, now time.Time, visit func(ChatGrant) error) error {
+	var left bootrecovery.Items
 	err := s.withAuthoritySnapshot(ctx, func(snapshot authoritySnapshot) error {
-		return snapshot.queries.ScanChatGrants(ctx, func(row db.ListChatGrantsRow) error {
+		restore := func(row db.ListChatGrantsRow) error {
 			grant := ChatGrant{ChatSessionID: row.ChatSessionID, ID: row.ID, CheckpointID: row.CheckpointID, authorityFormat: row.AuthorityFormat}
 			if err := json.Unmarshal([]byte(row.DeltaJson), &grant.Delta); err != nil {
 				return fmt.Errorf("decode chat grant %s: %w", row.ID, err)
@@ -181,15 +184,18 @@ func (s *SQLStore) eachChatGrant(ctx context.Context, state toolcontract.ReviewS
 				}
 			}
 			return nil
+		}
+		return snapshot.queries.ScanChatGrants(ctx, func(row db.ListChatGrantsRow) error {
+			return left.Settled(ctx, bootrecovery.ItemChatPermission, row.ID, restore(row))
 		})
 	})
 	if err != nil {
-		return err
+		return errors.Join(err, left.Err())
 	}
 	if err := s.queries.DeleteExpiredChatGrants(ctx, db.NullString(timelayout.Format(now))); err != nil {
-		return fmt.Errorf("prune expired chat grants: %w", err)
+		return errors.Join(fmt.Errorf("prune expired chat grants: %w", err), left.Err())
 	}
-	return nil
+	return left.Err()
 }
 
 func (s *SQLStore) recordChatGrant(ctx context.Context, params db.UpsertChatGrantParams) error {

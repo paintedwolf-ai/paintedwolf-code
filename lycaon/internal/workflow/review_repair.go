@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
@@ -154,24 +155,32 @@ func (m *ReviewRepairs) Recover(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, run := range runs {
-		messages, err := m.TranscriptStore.GetMessages(ctx, run.SessionID)
-		if err != nil {
+	var left bootrecovery.Items
+	for i := range runs {
+		if err := left.Settled(ctx, bootrecovery.ItemWorkflow, runs[i].ID, m.recoverRun(ctx, &runs[i])); err != nil {
 			return err
 		}
-		start := 0
-		for i, msg := range messages {
-			if msg.WorkflowRunID == run.ID && msg.ToolResult != nil && msg.ToolResult.Tool == toolcontract.ToolSubmitVerdict && msg.ToolResult.Outcome == api.ToolResultOutcomeCompleted {
-				start = i + 1
-			}
+	}
+	return left.Err()
+}
+
+func (m *ReviewRepairs) recoverRun(ctx context.Context, run *api.WorkflowRun) error {
+	messages, err := m.TranscriptStore.GetMessages(ctx, run.SessionID)
+	if err != nil {
+		return err
+	}
+	start := 0
+	for i, msg := range messages {
+		if msg.WorkflowRunID == run.ID && msg.ToolResult != nil && msg.ToolResult.Tool == toolcontract.ToolSubmitVerdict && msg.ToolResult.Outcome == api.ToolResultOutcomeCompleted {
+			start = i + 1
 		}
-		for _, msg := range messages[start:] {
-			if msg.WorkflowRunID != run.ID {
-				continue
-			}
-			if err := m.RecordReviewToolResult(ctx, run.SessionID, msg); err != nil {
-				return err
-			}
+	}
+	for _, msg := range messages[start:] {
+		if msg.WorkflowRunID != run.ID {
+			continue
+		}
+		if err := m.RecordReviewToolResult(ctx, run.SessionID, msg); err != nil {
+			return err
 		}
 	}
 	return nil

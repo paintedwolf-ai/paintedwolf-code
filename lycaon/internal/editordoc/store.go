@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	storedb "github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/people/peoplestore"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -233,12 +234,14 @@ func (s *Store) updateMutation(ctx context.Context, x execer, m *Mutation) error
 	return err
 }
 
+// PendingMutations returns the readable pending saves, with an item error for each other one.
 func (s *Store) PendingMutations(ctx context.Context) ([]*Mutation, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+mutationColumns+pendingMutationsSQL)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
+	var left bootrecovery.Items
 	var out []*Mutation
 	for rows.Next() {
 		m, err := s.scanMutation(ctx, rows)
@@ -247,12 +250,17 @@ func (s *Store) PendingMutations(ctx context.Context) ([]*Mutation, error) {
 		if errors.Is(err, ErrRecoveryUnavailable) {
 			continue
 		}
-		if err != nil {
+		if m == nil {
 			return nil, err
 		}
-		out = append(out, m)
+		if ended := left.Settled(ctx, bootrecovery.ItemDocument, m.DocumentID, err); ended != nil {
+			return nil, ended
+		}
+		if err == nil {
+			out = append(out, m)
+		}
 	}
-	return out, rows.Err()
+	return out, errors.Join(rows.Err(), left.Err())
 }
 
 func nullableString(value string) any {

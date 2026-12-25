@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"time"
 
@@ -178,8 +180,9 @@ func (s *SQLStore) rollbackApprovalOperation(ctx context.Context, checkpointID s
 }
 
 func (s *SQLStore) eachPreparedApprovalOperation(ctx context.Context, state toolcontract.ReviewStateAdmission, visit func(preparedApprovalOperation) error) error {
-	return s.withAuthoritySnapshot(ctx, func(snapshot authoritySnapshot) error {
-		return snapshot.queries.ScanPreparedApprovalOperations(ctx, func(row db.ListPreparedApprovalOperationsRow) error {
+	var left bootrecovery.Items
+	err := s.withAuthoritySnapshot(ctx, func(snapshot authoritySnapshot) error {
+		settle := func(row db.ListPreparedApprovalOperationsRow) error {
 			op := preparedApprovalOperation{CheckpointID: row.CheckpointID, SessionID: row.SessionID, authorityFormat: row.AuthorityFormat}
 			if err := json.Unmarshal([]byte(row.OptionJson), &op.Option); err != nil {
 				return fmt.Errorf("decode approval operation %s: %w", op.CheckpointID, err)
@@ -193,6 +196,10 @@ func (s *SQLStore) eachPreparedApprovalOperation(ctx context.Context, state tool
 				op.Option = option
 			}
 			return visit(op)
+		}
+		return snapshot.queries.ScanPreparedApprovalOperations(ctx, func(row db.ListPreparedApprovalOperationsRow) error {
+			return left.Settled(ctx, bootrecovery.ItemApproval, row.CheckpointID, settle(row))
 		})
 	})
+	return errors.Join(err, left.Err())
 }

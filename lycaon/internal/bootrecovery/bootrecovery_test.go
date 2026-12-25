@@ -38,30 +38,106 @@ func TestRunOrdersByDeclaredDependency(t *testing.T) {
 	}
 }
 
-func TestRecoveryFailureProducesAnUnsettledReport(t *testing.T) {
-	r := New()
-	boom := errors.New("stale journal row")
-	testutil.FailErr(t, "register failing", r.Register(journal("approvals", nil, func(context.Context) error { return boom })))
-	testutil.FailErr(t, "register healthy", r.Register(journal("rewinds", nil, ok)))
+func TestOnlyAFoundationBlocksServing(t *testing.T) {
+	boom := errors.New("the journal cannot be read")
+	for _, foundation := range []bool{false, true} {
+		t.Run(map[bool]string{false: "a part of the app", true: "a foundation"}[foundation], func(t *testing.T) {
+			r := New()
+			failing := journal("approvals", nil, func(context.Context) error { return boom })
+			failing.Foundation = foundation
+			testutil.FailErr(t, "register failing", r.Register(failing))
+			testutil.FailErr(t, "register healthy", r.Register(journal("rewinds", nil, ok)))
 
-	report, err := r.Run(context.Background(), PhaseBuild)
+			report, err := r.Run(t.Context(), PhaseBuild)
+			testutil.FailErr(t, "run build phase", err)
+			if len(report.Outcomes) != 2 {
+				t.Fatalf("every entry must report an outcome, got %d", len(report.Outcomes))
+			}
+			if left := r.Unsettled(); len(left) != 1 || left[0].Name != "approvals" || !errors.Is(left[0].Err, boom) {
+				t.Fatalf("unsettled = %+v, want the cause of approvals", left)
+			}
+			var unsettled *UnsettledError
+			if blocks := errors.As(report.Err(), &unsettled); blocks != foundation {
+				t.Fatalf("report.Err() = %v, want it to block serving: %t", report.Err(), foundation)
+			}
+		})
+	}
+}
+
+func TestAnUnsettledItemLeavesItsDependentsRunning(t *testing.T) {
+	r := New()
+	damaged := errors.New("damaged")
+	settle := journal("source-mutations", nil, func(ctx context.Context) error {
+		var left Items
+		for _, id := range []string{"a", "b", "c"} {
+			var err error
+			if id == "b" {
+				err = damaged
+			}
+			if err := left.Settled(ctx, ItemFileChange, id, err); err != nil {
+				return err
+			}
+		}
+		return left.Err()
+	})
+	settle.Foundation = true
+	ran := false
+	testutil.FailErr(t, "register source", r.Register(settle))
+	testutil.FailErr(t, "register retarget", r.Register(journal("editor-retargets", []string{"source-mutations"}, func(context.Context) error {
+		ran = true
+		return nil
+	})))
+	report, err := r.Run(t.Context(), PhaseBuild)
 	testutil.FailErr(t, "run build phase", err)
-	if len(report.Outcomes) != 2 {
-		t.Fatalf("every entry must report an outcome, got %d", len(report.Outcomes))
+	testutil.FailErr(t, "serve with one item left", report.Err())
+	if !ran {
+		t.Error("one unsettled item stopped the recovery that depends on it")
 	}
-	degraded := report.Degraded()
-	if len(degraded) != 1 || degraded[0].Name != "approvals" {
-		t.Fatalf("degraded = %+v, want only approvals", degraded)
+	left := r.Unsettled()
+	if len(left) != 1 || len(left[0].Items) != 1 || left[0].Items[0].ID != "b" || !errors.Is(left[0].Items[0], damaged) {
+		t.Errorf("unsettled = %+v, want item b with its cause", left)
 	}
-	if !errors.Is(degraded[0].Err, boom) {
-		t.Fatalf("outcome must carry the cause, got %v", degraded[0].Err)
+}
+
+// The end of the start is no item's failure.
+func TestTheEndOfTheStartIsNoItemsFailure(t *testing.T) {
+	r := New()
+	ctx, end := context.WithCancel(t.Context())
+	testutil.FailErr(t, "register", r.Register(journal("chats", nil, func(ctx context.Context) error {
+		end()
+		var left Items
+		return left.Settled(ctx, ItemChat, "a", ctx.Err())
+	})))
+	if _, err := r.Run(ctx, PhaseBuild); !errors.Is(err, context.Canceled) {
+		t.Errorf("run = %v, want the end of the start", err)
 	}
-	var unsettled *UnsettledError
-	if !errors.As(report.Err(), &unsettled) {
-		t.Fatalf("report.Err() = %v, want UnsettledError", report.Err())
+	if left := r.Unsettled(); len(left) != 0 {
+		t.Errorf("unsettled = %+v, want nothing", left)
 	}
-	if len(unsettled.Outcomes) != 1 || unsettled.Outcomes[0].Name != "approvals" {
-		t.Fatalf("unsettled outcomes = %+v", unsettled.Outcomes)
+}
+
+func TestNextPageReadsOnWhileItemsStay(t *testing.T) {
+	const size = 2
+	for name, tc := range map[string]struct {
+		stay, listed, settled int
+		more, hidden          bool
+	}{
+		"a full page settled":       {listed: 2, settled: 2, more: true},
+		"the last page settled":     {listed: 1, settled: 1},
+		"one stays, one settled":    {stay: 1, listed: 2, settled: 1, more: true},
+		"only the one that stays":   {stay: 1, listed: 1},
+		"a page of items that stay": {stay: 2, listed: 2, hidden: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var left Items
+			for i := range tc.stay {
+				testutil.FailErr(t, "record", left.Settled(t.Context(), ItemChat, string(rune('a'+i)), errors.New("damaged")))
+			}
+			more, err := left.NextPage(size, tc.listed, tc.settled)
+			if more != tc.more || (err != nil) != tc.hidden {
+				t.Errorf("more = %t, err = %v; want more %t, hidden %t", more, err, tc.more, tc.hidden)
+			}
+		})
 	}
 }
 

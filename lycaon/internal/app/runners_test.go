@@ -146,7 +146,7 @@ func TestReportRecoveryBlocksNormalServing(t *testing.T) {
 	err := b.reportRecovery(bootrecovery.Report{
 		Phase: bootrecovery.PhaseBuild,
 		Outcomes: []bootrecovery.Outcome{{
-			Name: "source-mutations", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild, Err: boom,
+			Name: "source-mutations", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild, Foundation: true, Err: boom,
 		}},
 	}, nil)
 	var unsettled *bootrecovery.UnsettledError

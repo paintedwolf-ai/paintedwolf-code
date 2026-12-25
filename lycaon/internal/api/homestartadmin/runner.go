@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/api/sessionadmin"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/homestart"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/people"
@@ -44,14 +45,17 @@ func (h *Handler) ResumeUnfinished(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var left bootrecovery.Items
 	for _, id := range ids {
-		rec, err := h.deps.Store.Load(ctx, id)
-		if err != nil {
+		rec, loadErr := h.deps.Store.Load(ctx, id)
+		if err := left.Settled(ctx, bootrecovery.ItemHomeStart, id, loadErr); err != nil {
 			return err
 		}
-		h.schedule(ctx, rec)
+		if loadErr == nil {
+			h.schedule(ctx, rec)
+		}
 	}
-	return nil
+	return left.Err()
 }
 
 func (h *Handler) schedule(ctx context.Context, rec homestart.Record) {

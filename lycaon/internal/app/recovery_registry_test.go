@@ -40,6 +40,10 @@ func TestBuiltRecoveryRegistryShape(t *testing.T) {
 		}
 	}
 
+	if left := app.recovery.Unsettled(); len(left) != 0 {
+		t.Errorf("a settled store leaves %+v", left)
+	}
+
 	t.Run("both entry kinds", func(t *testing.T) {
 		if kinds[bootrecovery.KindJournal] == 0 || kinds[bootrecovery.KindReconcile] == 0 {
 			t.Fatalf("entry kinds = %v, want journal and reconcile entries", kinds)

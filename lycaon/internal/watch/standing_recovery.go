@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 )
 
 // Session events only prompt a read. They cannot identify a run's outcome.
@@ -65,15 +67,18 @@ func (e *StandingEngine) reconcileExecutions(ctx context.Context, sessionID stri
 		}
 		return dispatchStandingOrRetry(ctx, e, projectID)
 	}
+	var left bootrecovery.Items
 	for _, r := range runs {
-		if err := r.reconcile(ctx, e, startup); err != nil {
-			if !startup || !errors.Is(err, ErrStandingBusy) {
-				return err
-			}
+		settleErr := r.reconcile(ctx, e, startup)
+		if startup && errors.Is(settleErr, ErrStandingBusy) {
 			e.store.heap.Upsert(KindStandingSession, r.session, e.store.clock.Now().Add(time.Second))
+			settleErr = nil
+		}
+		if err := left.Settled(ctx, bootrecovery.ItemChat, r.session, settleErr); err != nil {
+			return err
 		}
 	}
-	return nil
+	return left.Err()
 }
 
 func (r durableExecution) reconcile(ctx context.Context, e *StandingEngine, startup bool) error {
