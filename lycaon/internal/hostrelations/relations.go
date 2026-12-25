@@ -132,6 +132,11 @@ func (s *Source) processes(ctx context.Context, req recordrelations.Request) ([]
 	}
 	if s.External {
 		gaps.add("processes", int64(c.Unread))
+		if !c.ProcessesComplete {
+			gaps.add("processes", 1)
+		}
+	} else {
+		gaps.add("processes", int64(c.OwnUnread))
 	}
 	return rows, gaps.found, nil
 }
@@ -159,9 +164,7 @@ func (s *Source) listeningPorts(ctx context.Context, req recordrelations.Request
 		}
 		rows = append(rows, row)
 	}
-	// The session's own sockets come from its own processes, which the host
-	// can read without the withheld table.
-	if s.External && !c.ListenersComplete {
+	if s.External && !c.ListenersComplete || !s.External && !c.OwnListenersComplete {
 		gaps.add("listening_ports", 1)
 	}
 	return rows, gaps.found, nil

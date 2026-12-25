@@ -220,7 +220,8 @@ func (e *Capabilities) preflightDirectIPCapability(
 		approval = pre
 		// A chat lease answers direct networking only. Settling here skips the
 		// policy stage, so any other reason on the action must reach its card.
-		if directIPLeaseSettles(approval) && e.directIPLeaseAuthorizes(action, tc, lease) {
+		if directIPLeaseSettles(approval) && e.directIPLeaseCovers(action, lease) {
+			e.issueLeasedDirectIPPermit(action, tc, lease)
 			return &directIPCapabilityPreflightResult{
 				Requested:         true,
 				Declared:          declared,
@@ -255,6 +256,20 @@ func (e *Capabilities) preflightDirectIPCapability(
 	}, nil
 }
 
+// directIPVerdict is policy's answer to a command that requests direct network
+// access. The destinations a request names are for display and decide nothing.
+func (e *Capabilities) directIPVerdict(ctx context.Context, tc tools.ToolContext) (*hitl.ApprovalResult, error) {
+	if e.approvalsDisabled != nil && e.approvalsDisabled(tc.ActiveRootPath()) {
+		return &hitl.ApprovalResult{}, nil
+	}
+	review := e.buildDirectIPApprovalReview(ctx, "command", map[string]any{}, tc, nil)
+	result, err := e.Approvals.evaluatePreSpawn(ctx, review.Action)
+	if err != nil || result != nil && result.Denied || !directIPLeaseSettles(result) || !e.directIPLeaseCovers(review.Action, review.Lease) {
+		return result, err
+	}
+	return &hitl.ApprovalResult{}, nil
+}
+
 // directIPLeaseSettles reports whether a chat lease may answer this gate result.
 func directIPLeaseSettles(approval *hitl.ApprovalResult) bool {
 	if approval == nil || approval.Decision == nil {
@@ -263,14 +278,14 @@ func directIPLeaseSettles(approval *hitl.ApprovalResult) bool {
 	return approval.Decision.OnlyDirectIPChannel()
 }
 
-// directIPLeaseAuthorizes issues a permit from a matching chat lease.
-func (e *Capabilities) directIPLeaseAuthorizes(action hitl.ProposedAction, tc tools.ToolContext, lease hitl.DirectIPLease) bool {
-	if e == nil || e.directIPRuntime == nil || !lease.Complete() {
-		return false
-	}
-	if !e.directIPRuntime.LeaseCovers(action.Scope.ChatSession(), lease) {
-		return false
-	}
+// directIPLeaseCovers reports whether a live chat lease matches this request.
+func (e *Capabilities) directIPLeaseCovers(action hitl.ProposedAction, lease hitl.DirectIPLease) bool {
+	return e.directIPRuntime != nil && lease.Complete() &&
+		e.directIPRuntime.LeaseCovers(action.Scope.ChatSession(), lease)
+}
+
+// issueLeasedDirectIPPermit admits this call under the chat lease.
+func (e *Capabilities) issueLeasedDirectIPPermit(action hitl.ProposedAction, tc tools.ToolContext, lease hitl.DirectIPLease) {
 	e.directIPRuntime.IssuePermit(tc.PermitIdentity(), lease.ActionDigest, lease.RequestDigest, lease.ConfinementDigest)
 	e.emitDirectIPLifecycle(tools.DirectIPLifecycleEvent{
 		Phase:                tools.DirectIPLifecycleLeaseReused,
@@ -281,7 +296,6 @@ func (e *Capabilities) directIPLeaseAuthorizes(action hitl.ProposedAction, tc to
 		DeclaredDestinations: lease.DeclaredDestinations,
 		Background:           capabilityrequest.BoolArg(action.Invocation.Args, "background"),
 	})
-	return true
 }
 
 func (e *Capabilities) awaitDirectIPCapability(

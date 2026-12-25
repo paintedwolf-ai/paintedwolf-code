@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -212,7 +213,10 @@ func TestCapabilityCardAndExecutionShareTheBranchExpandedArgv(t *testing.T) {
 // then meets: a question, silent admission, or refusal.
 func TestCapabilityStandingsMatchTheInvocation(t *testing.T) {
 	testutil.RequireConfinement(t, confine.Available())
-	executionFields := []string{"process_control", "credential_store", "host_execution"}
+	requests := []struct {
+		field string
+		value any
+	}{{"process_control", true}, {"credential_store", true}, {"host_execution", true}, {"direct_ip", map[string]any{"declared_destinations": []any{"192.0.2.1:123"}}}}
 	never := true
 	deny := []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "command", Effect: settings.ApprovalEffectDeny}}
 	policies := map[string]settings.ApprovalConfig{
@@ -235,6 +239,8 @@ func TestCapabilityStandingsMatchTheInvocation(t *testing.T) {
 				return "done", nil
 			}))
 			executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvals), registry, "implement")
+			executor.Capabilities.SetDirectIPCapabilityRuntime(approvalstate.NewDirectIPCapabilityRuntime(approvals))
+			executor.Capabilities.SetApprovalsDisabled(func(string) bool { return store.NeverAsk() })
 			call := tools.ToolContext{
 				Identity: tools.InvocationIdentity{SessionID: "chat", ToolCallID: "call", Agent: "implement"},
 				Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: t.TempDir(), IsPrimary: true}}, ActiveRootID: "root"},
@@ -256,13 +262,14 @@ func TestCapabilityStandingsMatchTheInvocation(t *testing.T) {
 				}
 				return found
 			}
-			for _, field := range executionFields {
+			for _, request := range requests {
+				field := request.field
 				manager := &asyncHITL{requested: make(chan struct{}, 4)}
 				manager.approve()
 				executor.Approvals.SetCheckpointManager(t.Context(), manager, approvals)
 				before := standing(field)
 				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-				_, err := executor.Invoke(ctx, "command", map[string]any{"command": "/usr/bin/id", "capability_request": map[string]any{field: true}}, call)
+				_, err := executor.Invoke(ctx, "command", map[string]any{"command": "/usr/bin/id", "capability_request": map[string]any{field: request.value}}, call)
 				cancel()
 				asked := len(manager.requested) > 0
 				if (before.State == capabilitygrants.StateDenied) != (err != nil) {
@@ -294,13 +301,37 @@ func executionLease(t *testing.T, request hitl.CheckpointRequest, field string) 
 	testutil.FailErr(t, "compile approval", err)
 	for _, option := range plan.Options {
 		for _, delta := range option.Authority {
-			if delta.Grant != nil && delta.Grant.Scope == hitl.ApprovalGrantScopeChat && delta.Grant.Predicate.Pattern == field {
+			if delta.Grant != nil && delta.Grant.Scope == hitl.ApprovalGrantScopeChat && (delta.Grant.Predicate.Pattern == field || field == "direct_ip" && delta.Grant.Predicate.DirectIP != nil) {
 				return *delta.Grant
 			}
 		}
 	}
 	t.Fatalf("the %s card offers no chat grant", field)
 	return hitl.ApprovalGrant{}
+}
+
+// Without a sandbox, the two permissions that widen one are unsupported, as the
+// refusal of a command that requests them says.
+func TestCapabilitiesThatNeedASandboxAreUnsupportedWithoutOne(t *testing.T) {
+	t.Setenv("LYCAON_SANDBOX", "off")
+	registry := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register command", registry.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "done", nil }))
+	executor := toolexecution.NewExecutor(nil, registry, "implement")
+	call := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "chat", ToolCallID: "call"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: t.TempDir(), IsPrimary: true}}, ActiveRootID: "root"},
+	}
+	standings, err := executor.Process.CapabilityStandings(t.Context(), call, toolcontract.CapabilityRequestFields())
+	testutil.FailErr(t, "read standings", err)
+	for _, field := range []string{"process_control", "credential_store"} {
+		_, err := executor.Invoke(t.Context(), "command", map[string]any{"command": "/usr/bin/id", "capability_request": map[string]any{field: true}}, call)
+		if err == nil {
+			t.Fatalf("%s ran without a sandbox", field)
+		}
+		if i := slices.IndexFunc(standings, func(s capabilitygrants.Standing) bool { return s.Field == field }); standings[i].State != capabilitygrants.StateUnsupported {
+			t.Errorf("%s = %+v, invocation returned %v", field, standings[i], err)
+		}
+	}
 }
 
 // A field the agent's tools do not accept is unsupported unless it is held.

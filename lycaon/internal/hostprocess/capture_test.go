@@ -21,6 +21,8 @@ type hostFixture struct {
 	running   map[int]Process
 	listeners []lineage.Listener
 	launches  map[int]lineage.ID
+	// refuses holds live processes the host does not describe.
+	refuses map[int]bool
 	// atWalk runs as the session's descendants are counted.
 	atWalk func()
 }
@@ -33,7 +35,7 @@ func (h *hostFixture) service() *Service {
 		list: func() ([]int, error) { return slices.Collect(maps.Keys(h.running)), nil },
 		inspect: func(pid int) (Process, error) {
 			process, ok := h.running[pid]
-			if !ok {
+			if !ok || h.refuses[pid] {
 				return Process{}, ErrStale
 			}
 			return process, nil
@@ -83,7 +85,7 @@ func TestCaptureOwnsAProcessOnlyAcrossTheWalk(t *testing.T) {
 				t.Fatalf("listeners = %+v", got.Listeners)
 			}
 			if tc.absent {
-				if len(got.Processes) != 0 || got.Listeners[0].Process != nil || got.Unread != 1 {
+				if len(got.Processes) != 0 || got.Listeners[0].Process != nil || got.Unread != 1 || got.OwnUnread != 1 {
 					t.Fatalf("a reused PID was attributed or left out unsaid: %+v held by %+v, %d unread", got.Processes, got.Listeners[0].Process, got.Unread)
 				}
 				return
@@ -93,6 +95,42 @@ func TestCaptureOwnsAProcessOnlyAcrossTheWalk(t *testing.T) {
 			holder := got.Listeners[0].Process
 			if len(got.Processes) != 1 || !sameCaptured(got.Processes[0], want, "launch") || holder == nil || !sameCaptured(*holder, want, "launch") {
 				t.Fatalf("captured %+v holding %+v, want %+v", got.Processes, holder, want)
+			}
+		})
+	}
+}
+
+// The session's own view is partial only where something of its own is missing,
+// and the whole host's wherever the host held anything back.
+func TestCaptureSaysWhoseProcessesAndSocketsAreMissing(t *testing.T) {
+	live, first := os.Getpid(), Process{PID: 1}
+	otherUser := uint32(os.Geteuid()) + 1 //nolint:gosec // A user ID fits.
+	unnamed := lineage.Listener{Protocol: lineage.ProtocolTCP, Addr: netip.MustParseAddrPort("127.0.0.1:4000"), UID: otherUser}
+	type missing struct {
+		unread, own                  int
+		processes, listeners, ownSet bool
+	}
+	for _, tc := range []struct {
+		name string
+		host *hostFixture
+		want missing
+	}{
+		{"everything described", &hostFixture{running: map[int]Process{1: first}}, missing{processes: true, listeners: true, ownSet: true}},
+		{"the list leaves processes out", &hostFixture{running: map[int]Process{}}, missing{listeners: true, ownSet: true}},
+		{"another program withheld", &hostFixture{running: map[int]Process{1: first, live: {PID: live}}, refuses: map[int]bool{live: true}},
+			missing{unread: 1, processes: true, listeners: true, ownSet: true}},
+		{"the session's program withheld", &hostFixture{running: map[int]Process{1: first, live: {PID: live}}, refuses: map[int]bool{live: true},
+			launches: map[int]lineage.ID{live: "launch"}}, missing{unread: 1, own: 1, processes: true, listeners: true}},
+		{"a socket of the user the session's program runs as", &hostFixture{running: map[int]Process{1: first, fixturePID: {PID: fixturePID, UID: otherUser}},
+			launches: map[int]lineage.ID{fixturePID: "launch"}, listeners: []lineage.Listener{unnamed}}, missing{processes: true, listeners: true}},
+		{"a socket of a user the session does not run as", &hostFixture{running: map[int]Process{1: first, fixturePID: {PID: fixturePID, UID: otherUser}},
+			listeners: []lineage.Listener{unnamed}}, missing{processes: true, listeners: true, ownSet: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tc.host.service().Capture(t.Context(), "session")
+			testutil.FailErr(t, "capture", err)
+			if found := (missing{got.Unread, got.OwnUnread, got.ProcessesComplete, got.ListenersComplete, got.OwnListenersComplete}); found != tc.want {
+				t.Fatalf("captured %+v, want %+v", found, tc.want)
 			}
 		})
 	}
@@ -130,6 +168,9 @@ func TestCaptureReadsTheRunningHost(t *testing.T) {
 	foreign, foreignPort := startHolder(t, nil)
 	got, err := CaptureHost(t.Context(), "session")
 	testutil.FailErr(t, "capture", err)
+	if !got.ProcessesComplete || got.OwnUnread != 0 || !got.OwnListenersComplete {
+		t.Fatalf("capture is partial: %t, %d own unread, %t", got.ProcessesComplete, got.OwnUnread, got.OwnListenersComplete)
+	}
 	for _, tc := range []struct {
 		pid, port int
 		launch    lineage.ID

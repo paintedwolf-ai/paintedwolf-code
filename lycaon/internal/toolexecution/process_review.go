@@ -23,6 +23,9 @@ func (e *ProcessAuthority) processReviewer(tool string, args map[string]any, tc 
 		action.Execution.ProcessAccess = access
 		action.Execution.ExecutionBoundaryDigest = ""
 		if access == gate.ProcessAccessList {
+			if tc.ObservesHostProcesses() {
+				action.Execution.AuthorizedExecutionCapabilities = append(action.Execution.AuthorizedExecutionCapabilities, string(hitl.ExecutionCapabilityProcessControl))
+			}
 			action.Execution.ProcessTargets = []hitl.ApprovalTarget{{Kind: api.ApprovalTargetKindProcessInventory, Label: hitl.ProcessListTitle, Details: map[string]any{"args": args}}}
 		} else {
 			for _, process := range processes {

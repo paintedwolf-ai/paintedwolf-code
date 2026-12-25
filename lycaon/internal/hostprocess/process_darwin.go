@@ -94,10 +94,9 @@ func inspect(pid int) (Process, error) {
 	}
 	var task C.struct_proc_taskinfo
 	if C.proc_pidinfo(C.int(pid), C.PROC_PIDTASKINFO, 0, unsafe.Pointer(&task), C.int(C.sizeof_struct_proc_taskinfo)) == C.int(C.sizeof_struct_proc_taskinfo) {
-		stats.Available = true
 		stats.VirtualBytes = uint64(task.pti_virtual_size)
 		stats.ResidentBytes = uint64(task.pti_resident_size)
-		stats.CPUTime = machDuration(uint64(task.pti_total_user) + uint64(task.pti_total_system))
+		stats.CPUTime, stats.Available = machDuration(uint64(task.pti_total_user) + uint64(task.pti_total_system))
 	}
 	return Process{PID: pid, ParentPID: int(info.pbi_ppid), UID: uint32(info.pbi_uid),
 		Name: C.GoString(&info.pbi_comm[0]), Executable: C.GoString(&path[0]),
@@ -106,15 +105,15 @@ func inspect(pid int) (Process, error) {
 }
 
 // machDuration converts the kernel's mach time units, which are nanoseconds on
-// Intel and longer on Apple silicon.
-func machDuration(units uint64) time.Duration {
+// Intel and longer on Apple silicon. It reports false without a time base.
+func machDuration(units uint64) (time.Duration, bool) {
 	base := machTimebase()
 	if base.denom == 0 {
-		return 0
+		return 0, false
 	}
 	whole, rest := bits.Mul64(units, uint64(base.numer))
 	quotient, _ := bits.Div64(whole%uint64(base.denom), rest, uint64(base.denom))
-	return time.Duration(quotient) //nolint:gosec // A process's CPU time in nanoseconds fits.
+	return time.Duration(quotient), true //nolint:gosec // A process's CPU time in nanoseconds fits.
 }
 
 var machTimebase = sync.OnceValue(func() C.mach_timebase_info_data_t {

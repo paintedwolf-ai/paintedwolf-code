@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
@@ -110,7 +111,7 @@ FROM listening_ports l JOIN processes p ON p.pid = l.pid AND p.incarnation = l.i
 				t.Fatalf("read %d did not run: %+v", i, result)
 			}
 			// The approved read covers the whole host, which may withhold other
-			// users' sockets; the session's own view is always complete.
+			// users' processes and sockets. This session's own are all its user's.
 			if result.Status != 0 && (i != 2 || result.Status != 3) {
 				t.Errorf("read %d status %d: stdout %q, stderr %q", i, result.Status, result.Stdout, result.Stderr)
 			}
@@ -125,5 +126,30 @@ FROM listening_ports l JOIN processes p ON p.pid = l.pid AND p.incarnation = l.i
 		if !slices.Equal(got["project"], []string{"attached_root"}) || !slices.Equal(got["system"], []string{"1"}) {
 			t.Errorf("read %d: project %q, system %q", i, got["project"], got["system"])
 		}
+	}
+}
+
+// One approval of process control shows other programs' ports in the records
+// and in lsof, whether it is given for the call or for the chat.
+func TestProcessControlAsksOnceForEveryHostListing(t *testing.T) {
+	foreign, err := net.Listen("tcp", "127.0.0.1:0")
+	testutil.FailErr(t, "open unrelated listener", err)
+	t.Cleanup(func() { _ = foreign.Close() })
+	port := foreign.Addr().(*net.TCPAddr).Port
+	p := newProgramHost(t)
+	program := fmt.Sprintf(`sqlite3 -readonly "$db/records.db" "SELECT pid FROM listening_ports WHERE port = %d"; lsof -t -iTCP:%d -sTCP:LISTEN`, port, port)
+	for _, answer := range []string{"once", "recommended"} {
+		t.Run(answer, func(t *testing.T) {
+			s := p.programWithArgs(t, map[string]any{
+				"command": program, "capability_request": map[string]any{"process_control": true},
+			}, wire.CreateSessionRequest{}, "")
+			cards := runCommandWithApprovals(t, s, answer)
+			if kind := cards[0].ToolApproval.Plan.Subject.Kind; kind != wire.ApprovalSubjectKindProcessControl {
+				t.Fatalf("approval subject = %q", kind)
+			}
+			if got, want := s.outcome(t, "program-1"), fmt.Sprintf("%[1]d\n%[1]d\n", os.Getpid()); got.Stdout != want {
+				t.Fatalf("outcome = %+v, want stdout %q", got, want)
+			}
+		})
 	}
 }
