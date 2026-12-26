@@ -72,13 +72,10 @@ func (q *Queries) GetCallReservationHolder(ctx context.Context, arg GetCallReser
 	return agent, err
 }
 
-const insertCallReservation = `-- name: InsertCallReservation :exec
+const insertCallReservation = `-- name: InsertCallReservation :execrows
 
-INSERT INTO call_reservations (path, agent, session_id, created_at)
+INSERT OR IGNORE INTO call_reservations (path, agent, session_id, created_at)
 VALUES (?, ?, ?, ?)
-ON CONFLICT(path, agent) DO UPDATE SET
-    session_id = excluded.session_id,
-    created_at = excluded.created_at
 `
 
 type InsertCallReservationParams struct {
@@ -89,14 +86,17 @@ type InsertCallReservationParams struct {
 }
 
 // Path reservations held by agents for the duration of a call.
-func (q *Queries) InsertCallReservation(ctx context.Context, arg InsertCallReservationParams) error {
-	_, err := q.db.ExecContext(ctx, insertCallReservation,
+func (q *Queries) InsertCallReservation(ctx context.Context, arg InsertCallReservationParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertCallReservation,
 		arg.Path,
 		arg.Agent,
 		arg.SessionID,
 		arg.CreatedAt,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const listActiveCallReservations = `-- name: ListActiveCallReservations :many
