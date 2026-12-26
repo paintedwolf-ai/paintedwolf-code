@@ -32,8 +32,9 @@ type Manager struct {
 	mu          sync.Mutex
 	stores      map[string]*Store
 	extractor   DeclarationExtractor
-	openDBCount atomic.Int64
-	beforeOpen  func(fsPath string) error
+	openDBCount  atomic.Int64
+	beforeOpen   func(fsPath string) error
+	readMetaHook func(context.Context, *sql.DB) (metaRecord, error)
 }
 
 // NewManager constructs a declaration store manager bound to host callbacks.
