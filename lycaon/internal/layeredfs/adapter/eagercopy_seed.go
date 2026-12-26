@@ -180,7 +180,7 @@ func (a *seedAccumulator) walkAndSeedRoot(g RootGrant, seedDir, pristineDir stri
 				return err
 			}
 			if err := a.handleDiscoveredGit(g, rel, srcPath, d); err != nil {
-				return err
+				return gitSeedError(rel, err)
 			}
 			if d.IsDir() {
 				return filepath.SkipDir
