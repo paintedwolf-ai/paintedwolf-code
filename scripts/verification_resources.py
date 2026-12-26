@@ -1,6 +1,7 @@
 """CPU reservations and exclusive resource leases for verification operations."""
 
 import json
+import math
 import os
 import shlex
 import time
@@ -411,12 +412,27 @@ class Reservation:
                 self.write()
                 return {"at": time.time(), "workers": remaining}
 
-    def try_acquire(self):
+    def record_rss(self, rss_mib, sampled_at=None):
+        """Record the runner's latest process-tree RSS measurement on its own reservation."""
+        if type(rss_mib) not in (int, float) or not math.isfinite(rss_mib) or rss_mib < 0:
+            return
+        at = time.time() if sampled_at is None else float(sampled_at)
+        with self.queue.locked():
+            if self.entry.get("state") == "running" and "terminal_settlement" not in self.entry:
+                self.entry["current_rss_mib"] = math.ceil(rss_mib)
+                self.entry["rss_sampled_at"] = at
+                self.write()
+
+    def try_acquire(self, *, mem_ctx=None):
         """One admission attempt through the unified decision path; stays queued when blocked."""
-        from verification_lifecycle.admission import decide_operation
+        from verification_lifecycle.admission import decide_operation, memory_context, memory_context_with_rss
+        base_ctx = mem_ctx if mem_ctx is not None else memory_context(dedicated=dedicated_host())
         with self.queue.locked():
             records = entries(self.queue, self.lock_file)
-            decision = decide_operation(self.entry, records, memory_history=read_memory_peaks(self.queue))
+            ctx = memory_context_with_rss(base_ctx, records)
+            decision = decide_operation(
+                self.entry, records, memory_history=read_memory_peaks(self.queue), mem_ctx=ctx,
+            )
             blocker = decision["first_blocker"]
             self.entry["blocked_on"] = blocker["reason"] if blocker is not None else None
             if decision["admission_state"] == "unschedulable":

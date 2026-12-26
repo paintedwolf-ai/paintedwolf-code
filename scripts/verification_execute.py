@@ -22,9 +22,15 @@ from verification_plan import catalog, digest_command, expand, flag_tags, resolv
 from verification_resources import (Reservation, UnschedulableError, allocated_resources, bounded_environment, capacity,
                                     demand, entries, go_stage_environment, order_of, profile, stage_profile)
 from verification_health import identity
-from verification_lifecycle.admission import decide_operation, ran_at_full_width, serial_phase_admission
+from verification_lifecycle.admission import (
+    decide_operation,
+    memory_context,
+    memory_context_with_rss,
+    ran_at_full_width,
+    serial_phase_admission,
+)
 from verification_lifecycle.grants import limited_git
-from verification_lifecycle.memory import process_tree_rss_mib
+from verification_lifecycle.memory import RSS_SAMPLE_INTERVAL_SECONDS, process_tree_rss_mib
 from verification_lifecycle.tier_exclusion import excluded_tier_tests, exclusion_notice, tier_tags
 from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle import go_scratch, wait_advisory
@@ -308,10 +314,11 @@ class Executor:
                             cancelled = True
                             break
                         now_mono = time.monotonic()
-                        if now_mono - last_rss_at >= 1.0:
+                        if now_mono - last_rss_at >= RSS_SAMPLE_INTERVAL_SECONDS:
                             sample = process_tree_rss_mib(child.pid)
                             if sample is not None:
                                 peak_rss = sample if peak_rss is None else max(peak_rss, sample)
+                                reservation.record_rss(sample)
                             last_rss_at = now_mono
                         time.sleep(0.1)
                     code = child.wait()
@@ -812,6 +819,7 @@ class Executor:
         if not ready:
             return []
         waiting = any(job["reservation"].entry["state"] == "queued" for job in pending.values())
+        base_ctx = memory_context(dedicated=dedicated_host())
         with self.queue.locked():
             records = entries(self.queue, self.queue.lock_file)
         chosen, taken = [], set()
@@ -826,8 +834,11 @@ class Executor:
             peers = shared_peers([item, *(other for other in ready if other is not item)])
             packages = sorted({p for _, _, ps, _ in peers for p in ps})
             candidate = self.candidate(item[0], item[1], packages)
-            decision = decide_operation(candidate, records, capacity_limit=cap,
-                                        memory_history=self.memory_peaks)
+            decision = decide_operation(
+                candidate, records, capacity_limit=cap,
+                memory_history=self.memory_peaks,
+                mem_ctx=memory_context_with_rss(base_ctx, records),
+            )
             admissible = decision["admission_state"] == "admissible"
             unschedulable = decision["admission_state"] == "unschedulable"
             if waiting and not admissible and not unschedulable:

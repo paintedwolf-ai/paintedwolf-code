@@ -5,7 +5,7 @@ Memory sources of truth:
 - System reserve: `max(2 GiB, ceil(15% of total))` via `system_reserve_mib()`.
 - Seed operation memory floors: `SEED_MEMORY_FLOORS_MIB` (`7 GiB` arch-lint, `11 GiB` lint:full).
 - Per-operation charge: `operation_memory_charge()` = `max(2 GiB * workers, floor, observed p95 * 1.25)`.
-- Live attributable resident usage: `attribute_running_rss()` over each operation's process tree.
+- Live attributable resident usage: `attribute_running_rss()` reads runner-recorded RSS from each operation.
 """
 
 import math
@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 from verification_history import memory_peak_estimate_mib, memory_peak_p95_mib
 
@@ -21,6 +22,10 @@ MIB_PER_GIB = 1024
 MEMORY_PER_WORKER_MIB = 2 * MIB_PER_GIB
 SYSTEM_RESERVE_MIN_MIB = 2 * MIB_PER_GIB
 SYSTEM_RESERVE_RATIO = 0.15
+RSS_SAMPLE_INTERVAL_SECONDS = 1.0
+# Keep a runner's last RSS sample fresh for 5 sampling intervals so one slow sample does not
+# drop attribution, while a stalled runner becomes unknown promptly.
+RSS_STALE_SECONDS = 5 * RSS_SAMPLE_INTERVAL_SECONDS
 
 # Architecture lint peaked at 6.57 GiB (6,893,344 KB) after single-pass loading.
 ARCH_LINT_INITIAL_MIB = 7 * MIB_PER_GIB
@@ -420,24 +425,23 @@ def process_tree_rss_mib(root_pid, table=None):
     return (total_kib + 1023) // 1024
 
 
-def attribute_running_rss(operations, table=None):
-    """Attribute current process-tree RSS in MiB for every running operation, or None if unavailable."""
+def attribute_running_rss(operations, *, now=None):
+    """Read fresh runner-recorded RSS in MiB for every running operation, or None if any is missing or stale."""
     running = [op for op in operations if op.get("state") == "running"]
     if not running:
         return {}
-    if all(type(op.get("current_rss_mib")) in (int, float) and math.isfinite(op["current_rss_mib"])
-           and op["current_rss_mib"] >= 0 for op in running):
-        return {op["ticket"]: math.ceil(op["current_rss_mib"]) for op in running if op.get("ticket")}
-    if table is None:
-        table = process_table()
-    if not table:
-        return None
+    at = time.time() if now is None else float(now)
     result = {}
     for op in running:
         ticket = op.get("ticket")
-        pid = op.get("child_pid") or op.get("pid")
-        rss = process_tree_rss_mib(pid, table)
-        if not ticket or rss is None:
+        rss = op.get("current_rss_mib")
+        sampled_at = op.get("rss_sampled_at")
+        if (not ticket
+                or type(rss) not in (int, float) or not math.isfinite(rss) or rss < 0
+                or type(sampled_at) not in (int, float) or not math.isfinite(sampled_at)):
             return None
-        result[ticket] = rss
+        age = at - float(sampled_at)
+        if age < 0 or age > RSS_STALE_SECONDS:
+            return None
+        result[ticket] = math.ceil(rss)
     return result
