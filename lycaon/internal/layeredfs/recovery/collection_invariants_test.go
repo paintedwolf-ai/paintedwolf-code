@@ -584,11 +584,14 @@ func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
 		}
 
 		testutil.FailErr(t, "release worker", fx.coord.ReleaseWorkerResult("w-single"))
-		if got := fx.gitMgr.Store().ActiveLeases(); got != 0 {
-			t.Fatalf("ActiveLeases after release = %d, want 0", got)
+		if got := fx.gitMgr.Store().ActiveLeases(); got != 1 {
+			t.Fatalf("ActiveLeases after release before checkpoint removal = %d, want 1", got)
 		}
 		_, err = fx.coord.CollectGarbage(t.Context())
 		testutil.FailErr(t, "collect", err)
+		if got := fx.gitMgr.Store().ActiveLeases(); got != 0 {
+			t.Fatalf("ActiveLeases after collect = %d, want 0", got)
+		}
 		if got := fx.gitMgr.Store().Metrics().RetainedObjects; got != 0 {
 			t.Errorf("RetainedObjects after collect = %d, want 0", got)
 		}
