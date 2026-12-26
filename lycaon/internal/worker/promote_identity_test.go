@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -163,5 +164,28 @@ func TestLocateIdentityMapsBaselineSpellings(t *testing.T) {
 	}
 	if id.Primary != filepath.Join(secondary, "notes.md") {
 		t.Fatalf("labeled primary abs = %q", id.Primary)
+	}
+}
+
+func TestDropRefusesAnUnreadableParent(t *testing.T) {
+	for _, side := range []string{"worker", "project"} {
+		t.Run(side, func(t *testing.T) {
+			branch, project := t.TempDir(), t.TempDir()
+			dir := branch
+			if side == "project" {
+				dir = project
+			}
+			testutil.FailErr(t, "create inaccessible parent", os.Symlink("loop", filepath.Join(dir, "loop")))
+			work := promoteWork{task: &api.WorkerTask{WorkspaceRoot: branch, WorkspacePath: project}}
+			const name = "loop/child"
+			drop := []api.WorkerPromoteResolution{{Path: name, Action: api.WorkerPromoteResolutionActionDrop}}
+			work.inspection.Paths = []string{name}
+			got, _, _, err := (&MergeService{}).preparePromoteOverlayPlans(t.Context(), work, api.PromoteOverlayInput{Resolutions: drop})
+
+			var pathErr *os.PathError
+			if !errors.As(err, &pathErr) || pathErr.Path != filepath.Join(dir, name) || len(got.all) != 0 || len(got.dropped) != 0 {
+				t.Fatalf("failed directory read produced %v, error %v", got, err)
+			}
+		})
 	}
 }
