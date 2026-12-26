@@ -26,7 +26,7 @@ type Recovery struct {
 func NewRecovery(sessionStore Sessions, turnStore Turns, transcript *transcript.Service, status *Status, rewinds *checkpointcontrol.Rewinds, codes registered.SessionCodes) *Recovery {
 	return &Recovery{sessionStore: sessionStore, turnStore: turnStore, transcript: transcript, status: status, rewinds: rewinds, codes: codes}
 }
-func (m *Recovery) SetRecorder(recorder invocation.Recorder)              { m.invocations = recorder }
+func (m *Recovery) SetRecorder(recorder invocation.Recorder)             { m.invocations = recorder }
 func (m *Recovery) SetRejectFormatter(f *guidance.StaticRejectFormatter) { m.rejects = f }
 func (m *Recovery) InterruptTools(ctx context.Context, id string) error {
 	interrupter, ok := m.invocations.(invocation.SessionProjectionRecoveryRecorder)
