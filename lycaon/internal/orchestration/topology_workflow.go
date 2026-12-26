@@ -108,5 +108,10 @@ func (o *OrchestratorImpl) markTopologyPatternComplete(
 	if err := o.workflows.Topology.RecordTopologyStages(ctx, runID, map[string]string{stage: output}, map[string][]string{stage: workerIDs}, designForkCriterion); err != nil {
 		return err
 	}
+	if len(state.stagePhases) > 0 {
+		if curPhase := o.workflowPhase(ctx, runID); curPhase != "" && !workflowOwnsPhase(state.stagePhases, curPhase) {
+			return nil
+		}
+	}
 	return o.advanceAfterTopologyRecord(ctx, runID)
 }

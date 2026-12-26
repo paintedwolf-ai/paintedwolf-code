@@ -580,18 +580,19 @@ func TestOldTopologyGoroutineExitDoesNotClearNewPipelineMark(t *testing.T) {
 	current, err := wfMgr.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "reload triage run", err)
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, current)
+	// While the second pipeline still holds its mark, no third goroutine may start concurrently.
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	gotWhileHeld := triageCalls
+	mu.Unlock()
+	if gotWhileHeld != 1 {
+		t.Fatalf("concurrent triage pipeline invocations while mark held = %d, want 1 (first goroutine defer must not clear second mark)", gotWhileHeld)
+	}
 	close(releaseSecond)
 	select {
 	case <-secondDone:
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for second pipeline to complete")
-	}
-
-	mu.Lock()
-	gotTriageCalls := triageCalls
-	mu.Unlock()
-	if gotTriageCalls != 1 {
-		t.Fatalf("triage pipeline invocations = %d, want 1 (first goroutine defer must not clear second mark)", gotTriageCalls)
 	}
 }
 

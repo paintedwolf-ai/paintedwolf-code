@@ -480,7 +480,25 @@ func (o *OrchestratorImpl) markCompletedPipelineStages(ctx context.Context, stag
 	if err := o.workflows.Topology.RecordTopologyStages(ctx, state.workflowRunID, completed, workerIDs, ""); err != nil {
 		return err
 	}
+	if len(state.stagePhases) > 0 {
+		if curPhase := o.workflowPhase(ctx, state.workflowRunID); curPhase != "" && !workflowOwnsPhase(state.stagePhases, curPhase) {
+			return nil
+		}
+	}
 	return o.advanceAfterTopologyRecord(ctx, state.workflowRunID)
+}
+
+func workflowOwnsPhase(stagePhases map[string]map[string]bool, phase string) bool {
+	phase = strings.TrimSpace(phase)
+	if phase == "" {
+		return false
+	}
+	for _, phases := range stagePhases {
+		if phases[phase] {
+			return true
+		}
+	}
+	return false
 }
 
 func pipelineProjectDir(req RunRequest) (string, error) {
