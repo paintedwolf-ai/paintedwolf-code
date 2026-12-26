@@ -127,23 +127,49 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 	return m.connections.start(ctx, m, false)
 }
 
-func (c *startupConnections) start(ctx context.Context, m *Manager, retry bool) (reports []recovery.WorkerRuntimeReport, err error) {
+type startupCheck struct {
+	folderCheck
+	reports []recovery.WorkerRuntimeReport
+}
+
+func (c *startupConnections) start(ctx context.Context, m *Manager, retry bool) ([]recovery.WorkerRuntimeReport, error) {
 	c.mu.Lock()
-	if c.loading || len(c.checks) != 0 {
-		c.mu.Unlock()
-		return nil, ErrBranchRetained
+	call := c.loading
+	if call == nil {
+		if retry && !c.failed {
+			c.mu.Unlock()
+			return nil, nil
+		}
+		call = &startupCheck{folderCheck: folderCheck{done: make(chan struct{})}}
+		c.loading = call
+		// Block new checks before waiting for users of the old inventory.
+		var active []*folderCheck
+		for _, check := range c.checks {
+			active = append(active, check)
+		}
+		go c.load(context.WithoutCancel(ctx), m, call, active)
 	}
-	if retry && !c.failed {
-		c.mu.Unlock()
-		return nil, nil
-	}
-	c.loading = true
 	c.mu.Unlock()
+	if err := call.wait(ctx); err != nil {
+		return nil, err
+	}
+	return slices.Clone(call.reports), nil
+}
+
+func (c *startupConnections) load(ctx context.Context, m *Manager, call *startupCheck, active []*folderCheck) {
 	defer func() {
 		c.mu.Lock()
-		c.failed, c.loading = err != nil, false
+		c.failed, c.loading = call.err != nil, nil
+		close(call.done)
 		c.mu.Unlock()
 	}()
+	for _, check := range active {
+		<-check.done
+	}
+	call.reports, call.err = c.recoverViews(ctx, m)
+}
+
+func (c *startupConnections) recoverViews(ctx context.Context, m *Manager) ([]recovery.WorkerRuntimeReport, error) {
 	coord := m.recoveryCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if coord == nil {
 		return nil, errNoRecoveryCoordinator

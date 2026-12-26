@@ -146,11 +146,8 @@ func checkIndependentSettlement(t *testing.T, f *engineFixture, id, root, peer s
 	started, finish := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(finish) })
 	defer release()
-	f.script.onSettle = func(adapter.RecordedConnection) {
-		close(started)
-		<-finish
-	}
-	lease := func(job string) error {
+	f.script.onSettle = holdSettlement(started, finish)
+	lease := func(ctx context.Context, job string) error {
 		_, held, _, err := f.engine.Queue.Branches.EnsureWorkerBranch(ctx, job)
 		if held != nil {
 			held.Release()
@@ -158,7 +155,9 @@ func checkIndependentSettlement(t *testing.T, f *engineFixture, id, root, peer s
 		return err
 	}
 	first := make(chan error, 1)
-	go func() { first <- lease(id) }()
+	caller, stop := context.WithCancel(ctx)
+	defer stop()
+	go func() { first <- lease(caller, id) }()
 	select {
 	case <-started:
 	case err := <-first:
@@ -172,7 +171,11 @@ func checkIndependentSettlement(t *testing.T, f *engineFixture, id, root, peer s
 	case err := <-second:
 		t.Fatalf("second use bypassed settlement: %v", err)
 	}
-	testutil.FailErr(t, "lease unrelated worker", lease(peer))
+	stop()
+	if err := <-first; !errors.Is(err, context.Canceled) {
+		t.Fatalf("stopped caller: %v", err)
+	}
+	testutil.FailErr(t, "lease unrelated worker", lease(ctx, peer))
 	service := workerworkspace.New(nil, nil, func(path string) (tools.BranchWorkspace, error) {
 		return checkedFolder(path), nil
 	})
@@ -183,6 +186,73 @@ func checkIndependentSettlement(t *testing.T, f *engineFixture, id, root, peer s
 	testutil.FailErr(t, "bind unrelated worker", err)
 	testutil.FailErr(t, "use unrelated worker", tools.ValidateWorkerBranch(ctx, call))
 	release()
-	testutil.FailErr(t, "returning lease", <-first)
+	testutil.FailErr(t, "returning lease", lease(ctx, id))
 	testutil.FailErr(t, "second use", <-second)
+}
+
+func TestSharedConnectionDuringDiscoveryAndUse(t *testing.T) {
+	for _, restart := range []bool{true, false} {
+		t.Run(map[bool]string{true: "discovery", false: "use"}[restart], func(t *testing.T) {
+			ctx := t.Context()
+			f := newEngineFixture(t)
+			m := f.engine.Workspace
+			a, b := interruptedCopy(t, f, "first"), interruptedCopy(t, f, "second")
+			for _, dir := range []string{a, b} {
+				testutil.FailErr(t, "create folder", os.MkdirAll(dir, 0o750))
+			}
+			serving := filepath.Join(f.engine.BranchRoot, ".adapter", "project", "earlier")
+			if restart {
+				testutil.FailErr(t, "prepare registration", os.MkdirAll(filepath.Dir(serving), 0o750))
+				testutil.FailErr(t, "block inventory", os.Symlink(a, serving))
+				if _, err := m.RecoverWorkerViews(ctx); err == nil {
+					t.Fatal("discovery followed a linked directory")
+				}
+				testutil.FailErr(t, "restore inventory", os.Remove(serving))
+			}
+			testutil.FailErr(t, "record common parent", adapter.WriteRecordedConnection(serving, adapter.RecordedConnection{
+				AdapterID: adapter.AdapterFUSELinux, ViewID: "earlier", RootID: fixtureRootID,
+				MountPath: filepath.Dir(a), FSName: "earlier", DevMajorMinor: "0:999",
+				Server: adapter.ProcessIdentity{PID: 1 << 30, Started: 1},
+			}))
+			if !restart {
+				f.script.set(adapter.ConnectionServerAlive)
+				_, err := m.RecoverWorkerViews(ctx)
+				testutil.FailErr(t, "inventory", err)
+			}
+			before := len(f.script.calls())
+			started, finish := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(finish) })
+			defer release()
+			f.script.set(adapter.ConnectionDetached)
+			f.script.onSettle = holdSettlement(started, finish)
+			first, second := make(chan error, 1), make(chan error, 1)
+			go func() { first <- m.CheckFolder(ctx, a) }()
+			select {
+			case <-started:
+			case err := <-first:
+				t.Fatalf("first skipped settlement: %v", err)
+			}
+			wait := &waitingForFolder{Context: ctx, waiting: make(chan struct{})}
+			go func() { second <- m.CheckFolder(wait, b) }()
+			select {
+			case <-wait.waiting:
+			case err := <-second:
+				t.Fatalf("second skipped settlement: %v", err)
+			}
+			release()
+			testutil.FailErr(t, "first folder", <-first)
+			testutil.FailErr(t, "second folder", <-second)
+			if got := f.script.calls()[before:]; len(got) != 1 || got[0] != "earlier" {
+				t.Fatalf("settled %v", got)
+			}
+		})
+	}
+}
+
+func holdSettlement(started, finish chan struct{}) func(adapter.RecordedConnection) {
+	signal := sync.OnceFunc(func() { close(started) })
+	return func(adapter.RecordedConnection) {
+		signal()
+		<-finish
+	}
 }

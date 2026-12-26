@@ -145,7 +145,7 @@ func ListJobTrees(ctx context.Context, branchRoot string) ([]JobTree, error) {
 // resolving; otherwise the placed record replaces its state-folder layout record.
 func mergeJobTree(byBranch map[string]JobTree, tree JobTree, inState bool) {
 	key := workerplacement.BranchKey(tree.ProjectKey, tree.JobID)
-	if existing, ok := byBranch[key]; ok && existing.Present && !inState {
+	if existing, ok := byBranch[key]; ok && existing.Presence == TreePresent && !inState {
 		return
 	}
 	if _, ok := byBranch[key]; ok && inState && tree.Presence != TreePresent {
