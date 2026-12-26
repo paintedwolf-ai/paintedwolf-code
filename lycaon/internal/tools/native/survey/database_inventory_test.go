@@ -439,3 +439,58 @@ func TestDatabaseInventoryPartialScanConfirmsReadFiles(t *testing.T) {
 		}
 	})
 }
+
+func TestDatabaseInventoryExpansionUsesOnlyEstablishedAbsence(t *testing.T) {
+	const name = "pkg/a.go"
+	for _, tc := range []struct {
+		label    string
+		create   bool
+		selected string
+		wantErr  error
+	}{
+		{"unreadable", false, name, graph.ErrInventoryPartial},
+		{"absent", true, name, nil},
+		{"leaf alias", false, "pkg/A.go", nil},
+		{"ancestor alias", false, "Pkg/a.go", nil},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			root := t.TempDir()
+			ctx := t.Context()
+			testutil.FailErr(t, "create package", os.Mkdir(filepath.Join(root, "pkg"), 0o700))
+			write := func() {
+				t.Helper()
+				testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(root, name), []byte("package pkg\n"), 0o600))
+			}
+			if !tc.create {
+				write()
+			}
+			toolCtx := testfixture.Context(root)
+			toolCtx.Identity.ProjectID = "p"
+			v, _, _ := scopedSource(t, root, toolCtx)
+			capture := v.Capture
+			v.Capture = func(context.Context, string) (string, func(), error) {
+				return "", nil, os.ErrPermission
+			}
+			got, err := v.FilesAt(ctx, tc.selected)
+			if !errors.Is(err, tc.wantErr) || len(got) != 0 {
+				t.Fatalf("FilesAt(%q) = %v, %v, want no files and %v", tc.selected, got, err, tc.wantErr)
+			}
+			v.Capture = capture
+			if tc.create {
+				write()
+			}
+			notifyWatcherChange(ctx, root, name)
+			files, err := v.Files(ctx)
+			if tc.create {
+				if !errors.Is(err, graph.ErrRevoked) {
+					t.Fatalf("Files after creation = %v, %v, want revocation", files, err)
+				}
+				return
+			}
+			testutil.FailErr(t, "expand unchanged inventory", err)
+			if len(files) != 1 || files[0].Path != name {
+				t.Fatalf("expanded inventory = %v, want only %q", files, name)
+			}
+		})
+	}
+}
