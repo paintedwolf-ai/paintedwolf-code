@@ -56,7 +56,7 @@ func ReconcileStaleSandboxes(
 		if err := ctx.Err(); err != nil {
 			return removed, errors.Join(append(blocked, err)...)
 		}
-		if _, keep := retainJobIDs[dir.jobID]; keep && !placedTreeSuperseded(stateRoot, dir.root) {
+		if _, keep := retainJobIDs[dir.jobID]; keep {
 			continue
 		}
 		didRemove, blockedErr, fatalErr := reconcileStaleSandboxCandidate(ctx, stateRoot, primaryDir, dir, settle, loadRetainedBranches)
@@ -99,7 +99,7 @@ func reconcileStaleSandboxCandidate(
 		if err != nil {
 			return false, err
 		}
-		if _, keep := latest[dir.jobID]; keep && !placedTreeSuperseded(stateRoot, dir.root) {
+		if _, keep := latest[dir.jobID]; keep {
 			return false, nil
 		}
 		info, err := adapter.BoundedLstatIn(dir.project, dir.jobID)
