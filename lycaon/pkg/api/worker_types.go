@@ -349,8 +349,8 @@ type WorkerTask struct {
 	WorkflowWorkID    string                  `json:"workflow_work_id,omitempty"`
 	AgentType         string                  `json:"agent_type"`
 	Status            WorkerStatus            `json:"status"`
-	ExecutionTarget ExecutionTarget `json:"execution_target,omitempty"`
-	RunnerID        string          `json:"runner_id,omitempty"`
+	ExecutionTarget   ExecutionTarget         `json:"execution_target,omitempty"`
+	RunnerID          string                  `json:"runner_id,omitempty"`
 	// Claim metadata binds updates to one durable attempt.
 	WorkerClaimLease
 	SpawnReason SpawnReason `json:"spawn_reason,omitempty"`

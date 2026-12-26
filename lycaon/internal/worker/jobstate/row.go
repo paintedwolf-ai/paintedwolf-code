@@ -77,7 +77,7 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 			ClaimToken: db.StringFromNull(r.ClaimToken),
 			Attempt:    int(r.Attempt),
 		},
-		Prompt: r.Prompt,
+		Prompt:           r.Prompt,
 		Brief:            r.Brief,
 		Error:            db.StringFromNull(r.Error),
 	}
