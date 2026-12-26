@@ -119,7 +119,7 @@ func TestRoundChangeParityAcrossAllReaders(t *testing.T) {
 			testutil.FailErr(t, "AdmitRound job-2", err)
 
 			// 1. workerops.Reader.Read and ReadBounded must agree on Snapshot.RoundChange.
-			reader := workerops.NewReader(records, queue, nil, nil)
+			reader := workerops.NewReader(records, services.Tasks, nil, nil)
 			w, err := records.Worker(ctx, coord, created.WorkerID)
 			testutil.FailErr(t, "Worker", err)
 			fullSnap, err := reader.Read(ctx, coord, w)
@@ -211,7 +211,7 @@ func TestRoundChangeParityAcrossAllReaders(t *testing.T) {
 		_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET merge_status = 'unheard-of' WHERE id = 'job-1'`)
 		testutil.FailErr(t, "damage job-1", err)
 
-		reader := workerops.NewReader(records, queue, nil, nil)
+		reader := workerops.NewReader(records, services.Tasks, nil, nil)
 		w, err := records.Worker(ctx, coord, created.WorkerID)
 		testutil.FailErr(t, "Worker", err)
 		if _, err := reader.ReadBounded(ctx, coord, w, 10); err == nil {
