@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/llm"
-	"github.com/lycaon/lycaon/internal/session/promptinput"
 	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -417,19 +416,7 @@ func TestRefusedWriteFloorRetryAsksOnceOnExactPath(t *testing.T) {
 
 	// Allow the exact-path card raised by the refused write: the second run
 	// succeeds without another question.
-	twoRunModel := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
-		{
-			Pattern:      "run the program",
-			ToolCalls:    []llm.MockToolCall{{ID: "program-1", Name: "command", Args: map[string]any{"command": cmdLine}}},
-			FollowUpText: "First done.",
-		},
-		{
-			Pattern:      "second attempt",
-			ToolCalls:    []llm.MockToolCall{{ID: "program-2", Name: "command", Args: map[string]any{"command": cmdLine}}},
-			FollowUpText: "Second done.",
-		},
-	}})
-	s := p.withClientAt(t, projectDir, twoRunModel, wire.CreateSessionRequest{}, "")
+	s := p.withClientAt(t, projectDir, programModel(map[string]any{"command": cmdLine}), wire.CreateSessionRequest{}, "")
 	s.h.SeedProgress(t, t.Context(), s.session)
 
 	firstCards := answerCards(t, s, func(_ string, plan wire.ApprovalPlan) string {
@@ -444,13 +431,13 @@ func TestRefusedWriteFloorRetryAsksOnceOnExactPath(t *testing.T) {
 	requireFileState(t, creds, "orig\n")
 
 	// Second run in the same session: succeeds with 0 additional cards.
-	done := make(chan error, 1)
-	go func() {
-		_, err := s.h.Sessions.Manager.Submissions.Input(t.Context(), s.session, promptinput.Input{Text: "second attempt"})
-		done <- err
-	}()
-	if err := <-done; err != nil {
-		t.Fatalf("second run failed: %v", err)
+	p.models.use(s.session, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
+		Pattern:      "run the program",
+		ToolCalls:    []llm.MockToolCall{{ID: "program-2", Name: "command", Args: map[string]any{"command": cmdLine}}},
+		FollowUpText: "Second done.",
+	}}}))
+	if secondCards := allowEveryCard(t, s); len(secondCards) != 0 {
+		t.Fatalf("second run asked %d cards, want 0: %+v", len(secondCards), secondCards)
 	}
 	if outcome := s.outcome(t, "program-2"); outcome.Status != 0 {
 		t.Fatalf("second run outcome = %+v, want status 0", outcome)
