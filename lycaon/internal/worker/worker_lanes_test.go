@@ -286,7 +286,7 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 		DataDir: testbaseline.DataDir(t, sqlDB), Workspace: manager,
 	}
 	applied := countWorkerSyncApplies(t)
-	testutil.FailErr(t, "sync r1 skips when marked", session.SyncTaskCheckpointToWorkspace(r1, svc.taskRootRefs(t.Context(), r1)))
+	testutil.FailErr(t, "sync r1 skips when marked", session.SyncTaskCheckpointToWorkspace(r1, recordedPromotionRoots(t, r1)))
 	if got := applied.Load(); got != 0 {
 		t.Fatalf("round 1 sync after completion applied %d entries, want 0", got)
 	}
@@ -303,7 +303,7 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 	}
 	// Proving cp1's mark was cleared by ClaimWorkerBranch: a sync for cp1 must apply entries now.
 	applied.Store(0)
-	testutil.FailErr(t, "sync after r2 claim rebuilds", session.SyncTaskCheckpointToWorkspace(r1, svc.taskRootRefs(t.Context(), r1)))
+	testutil.FailErr(t, "sync after r2 claim rebuilds", session.SyncTaskCheckpointToWorkspace(r1, recordedPromotionRoots(t, r1)))
 	if got := applied.Load(); got == 0 {
 		t.Fatal("ClaimWorkerBranch for round 2 failed to clear round 1's checkpoint mark")
 	}
@@ -451,7 +451,7 @@ func TestI6PropertyPreviewAssessmentMatchesForcedFullSync(t *testing.T) {
 						}
 						return errInjected
 					})
-					_ = session.SyncTaskCheckpointToWorkspace(active, svc.taskRootRefs(t.Context(), active))
+					_ = session.SyncTaskCheckpointToWorkspace(active, recordedPromotionRoots(t, active))
 					restore()
 				case 5: // promote current worker and claim/complete a new one
 					promoted, err := svc.PromoteOverlay(t.Context(), "", active.ID, api.PromoteOverlayInput{})
@@ -482,9 +482,8 @@ func TestI6ClaimRefusesMutationOnNonENOENTInvalidationFailure(t *testing.T) {
 	if !hasCP {
 		t.Fatal("expected published checkpoint")
 	}
-	svc := newMergeServiceForFixture(t, f)
 	applied := countWorkerSyncApplies(t)
-	testutil.FailErr(t, "sync skips when marked", session.SyncTaskCheckpointToWorkspace(completed, svc.taskRootRefs(t.Context(), completed)))
+	testutil.FailErr(t, "sync skips when marked", session.SyncTaskCheckpointToWorkspace(completed, recordedPromotionRoots(t, completed)))
 	if got := applied.Load(); got != 0 {
 		t.Fatalf("expected completed workspace to be marked (applied %d entries)", got)
 	}
@@ -504,7 +503,7 @@ func TestI6ClaimRefusesMutationOnNonENOENTInvalidationFailure(t *testing.T) {
 	// Restore mark dir perms: old mark must still be unusable (sync forces full rebuild) and claim succeeds.
 	testutil.FailErr(t, "restore mark dir perms", os.Chmod(markDir, 0o700))
 	applied.Store(0)
-	testutil.FailErr(t, "sync after failed clear rebuilds", session.SyncTaskCheckpointToWorkspace(completed, svc.taskRootRefs(t.Context(), completed)))
+	testutil.FailErr(t, "sync after failed clear rebuilds", session.SyncTaskCheckpointToWorkspace(completed, recordedPromotionRoots(t, completed)))
 	if got := applied.Load(); got != int64(len(manifest.Entries)) {
 		t.Fatalf("sync after failed clear applied %d entries, want full rebuild %d", got, len(manifest.Entries))
 	}

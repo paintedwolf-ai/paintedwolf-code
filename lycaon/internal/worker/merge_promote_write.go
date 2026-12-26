@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -165,6 +167,7 @@ func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessm
 }
 
 type promoteFinishInput struct {
+	roots         []projectroot.RootRef
 	sessionID     string
 	task          *api.WorkerTask
 	checkpointID  string
@@ -180,11 +183,18 @@ type promoteFinishInput struct {
 }
 
 func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishInput) error {
-	inspection, err := session.InspectOverlayChanges(ctx, in.task, s.taskRootRefs(ctx, in.task), in.checkpointID)
+	roots, err := workspace.LoadBranchRoots(in.task.WorkspaceRoot)
 	if err != nil {
 		return err
 	}
-	fullAssessment, err := s.assessMerge(ctx, in.sessionID, in.task, inspection.Paths, in.checkpointID, nil)
+	if !slices.Equal(roots, in.roots) {
+		return fmt.Errorf("worker %s project roots changed during promotion", in.jobID)
+	}
+	inspection, err := session.InspectOverlayChanges(ctx, in.task, roots, in.checkpointID)
+	if err != nil {
+		return err
+	}
+	fullAssessment, err := s.assessMerge(ctx, in.sessionID, in.task, roots, inspection.Paths, in.checkpointID, nil)
 	if err != nil {
 		return err
 	}
@@ -231,7 +241,7 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 	in.facts.documents.release(postCtx, true)
 	s.clearReconcilePaths(in.sessionID)
 	s.finalizeMergedOverlay(postCtx, in.task, in.jobID, plan)
-	if _, refreshErr := s.Lanes.Refresh(postCtx, in.task, s.taskRootRefs(postCtx, in.task)); refreshErr != nil {
+	if _, refreshErr := s.Lanes.Refresh(postCtx, in.task, in.roots); refreshErr != nil {
 		slog.WarnContext(postCtx, "lane refresh after promotion deferred", "job_id", in.jobID, "err", refreshErr)
 		in.out.Error = refreshErr.Error()
 	}
@@ -278,11 +288,8 @@ func promoteCleanupContext(ctx context.Context) (context.Context, context.Cancel
 	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 }
 
-func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID string, task *api.WorkerTask, mergePaths []string, checkpointID string, choices map[string]checkpoint.ConflictResolution) (PromoteAssessment, bool, error) {
-	var roots []projectroot.RootRef
-	if svc != nil {
-		roots = svc.taskRootRefs(ctx, task)
-	}
+func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID string, task *api.WorkerTask, roots []projectroot.RootRef, mergePaths []string, checkpointID string, choices map[string]checkpoint.ConflictResolution) (PromoteAssessment, bool, error) {
+
 	store, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(task, roots, checkpointID)
 	if err != nil || !ok {
 		return PromoteAssessment{}, ok, err
@@ -349,7 +356,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 			out.CleanPaths = append(out.CleanPaths, rel)
 		}
 	}
-	if err := enrichAssessmentPromoteOrders(ctx, svc, sessionID, task, &out, nil); err != nil {
+	if err := enrichAssessmentPromoteOrders(ctx, svc, sessionID, task, promote, &out, nil); err != nil {
 		return PromoteAssessment{}, true, err
 	}
 	return out, true, nil
@@ -462,14 +469,11 @@ func (s *MergeService) stackedPromotionPlan(ctx context.Context, task *api.Worke
 }
 
 // applyTaskCheckpoint joins a task's checkpoint effects to its promotion transaction, stacked or not.
-func applyTaskCheckpoint(ctx context.Context, s *MergeService, tx *promoteTransaction, task *api.WorkerTask, checkpointID string, choices map[string]checkpoint.ConflictResolution) error {
+func applyTaskCheckpoint(ctx context.Context, s *MergeService, tx *promoteTransaction, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, choices map[string]checkpoint.ConflictResolution) error {
 	if task == nil {
 		return nil
 	}
-	var roots []projectroot.RootRef
-	if s != nil {
-		roots = s.taskRootRefs(ctx, task)
-	}
+
 	_, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(task, roots, checkpointID)
 	if err != nil {
 		return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))

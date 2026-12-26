@@ -162,7 +162,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 			"merge_status": string(task.MergeStatus),
 		})
 	}
-	lease, err := s.holdBranch(ctx, jobID)
+	lease, roots, err := s.holdBranch(ctx, task)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
@@ -177,7 +177,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
-	roots := s.taskRootRefs(ctx, task)
+
 	inspection, err := session.InspectOverlayChanges(ctx, task, roots, checkpointID)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
@@ -191,7 +191,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	out.SuggestedPaths = taskSuggestedPaths(task)
 	out.FilterFolder = detectPreviewFilterFolder(paths, mergePaths)
 	attachOverlayChangedEntries(&out, inspection.Entries, mergePaths)
-	assessment, err := s.assessMerge(ctx, sessionID, task, mergePaths, checkpointID, nil)
+	assessment, err := s.assessMerge(ctx, sessionID, task, roots, mergePaths, checkpointID, nil)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
@@ -279,14 +279,14 @@ func (s *MergeService) attachSourceEvidence(ctx context.Context, task *api.Worke
 }
 
 // assessMerge assesses mergePaths, given the choices already made for a checkpoint's paths.
-func (s *MergeService) assessMerge(ctx context.Context, sessionID string, task *api.WorkerTask, mergePaths []string, checkpointID string, choices map[string]checkpoint.ConflictResolution) (PromoteAssessment, error) {
+func (s *MergeService) assessMerge(ctx context.Context, sessionID string, task *api.WorkerTask, roots []projectroot.RootRef, mergePaths []string, checkpointID string, choices map[string]checkpoint.ConflictResolution) (PromoteAssessment, error) {
 	if task == nil {
 		return PromoteAssessment{}, nil
 	}
-	if assessment, ok, err := assessCheckpointTask(ctx, s, sessionID, task, mergePaths, checkpointID, choices); ok || err != nil {
+	if assessment, ok, err := assessCheckpointTask(ctx, s, sessionID, task, roots, mergePaths, checkpointID, choices); ok || err != nil {
 		return assessment, err
 	}
-	return AssessPromotePaths3Way(ctx, s, sessionID, task, mergePaths)
+	return AssessPromotePaths3Way(ctx, s, sessionID, task, roots, mergePaths)
 }
 
 func (s *MergeService) hostDataDirFor(task *api.WorkerTask) string {
@@ -324,14 +324,6 @@ func (s *MergeService) reject(ctx context.Context, code policycode.Code, data ma
 		formatter, refs = s.Reject, s.Names
 	}
 	return toolrejection.FormatDecisionReject(code, withResultRef(ctx, refs, data), formatter)
-}
-
-func (s *MergeService) taskRootRefs(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
-	var projects ProjectStore
-	if s != nil {
-		projects = s.Projects
-	}
-	return TaskRootRefs(ctx, task, projects)
 }
 
 type MergeReconcileRegistrar interface {

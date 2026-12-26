@@ -404,35 +404,29 @@ func (s *MergeService) teardownBranch(ctx context.Context, task *api.WorkerTask)
 
 // holdBranch leases the overlay's branch tree for a merge read, rebuilding a
 // reclaimed tree. A tree that cannot be rebuilt rejects as not pending.
-func (s *MergeService) holdBranch(ctx context.Context, jobID string) (*BranchLease, error) {
+func (s *MergeService) holdBranch(ctx context.Context, task *api.WorkerTask) (*BranchLease, []projectroot.RootRef, error) {
 	if s.Branches == nil {
-		return nil, fmt.Errorf("worker branch access unavailable")
+		return nil, nil, fmt.Errorf("worker branch access unavailable")
 	}
-	task, exists := s.Queue.Get(jobID)
-	checkpointed := false
-	if exists && task != nil {
-		dir, err := session.ReadCheckpointStoreDir(task)
-		if err != nil {
-			return nil, err
-		}
-		checkpointed = dir != ""
-	}
-	if checkpointed {
-		if err := session.SyncTaskCheckpointToWorkspace(task, s.taskRootRefs(ctx, task)); err != nil {
-			return nil, fmt.Errorf("rehydrate checkpoint branch: %w", err)
-		}
-	}
-	_, lease, _, err := s.Branches.EnsureWorkerBranch(ctx, jobID)
+	roots, err := workspace.LoadBranchRoots(task.WorkspaceRoot)
 	if err != nil {
-		if errors.Is(err, ErrWorkerBranchUnavailable) {
-			if checkpointed {
-				return LeaseExistingBranch(ctx, task, BranchLeaseOptions{Touch: true})
-			}
-			return nil, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
-				"job_id": jobID, "reason": "overlay workspace unavailable",
-			})
-		}
-		return nil, err
+		return nil, nil, err
 	}
-	return lease, nil
+	dir, err := session.ReadCheckpointStoreDir(task)
+	if err != nil {
+		return nil, nil, err
+	}
+	if dir != "" {
+		if err := session.SyncTaskCheckpointToWorkspace(task, roots); err != nil {
+			return nil, nil, fmt.Errorf("rehydrate checkpoint branch: %w", err)
+		}
+	}
+	_, lease, _, err := s.Branches.EnsureWorkerBranch(ctx, task.ID)
+	if errors.Is(err, ErrWorkerBranchUnavailable) {
+		if dir == "" {
+			return nil, nil, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{"job_id": task.ID, "reason": "overlay workspace unavailable"})
+		}
+		lease, err = LeaseExistingBranch(ctx, task, BranchLeaseOptions{Touch: true})
+	}
+	return lease, roots, err
 }

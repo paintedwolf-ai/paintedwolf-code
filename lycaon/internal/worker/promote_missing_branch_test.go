@@ -38,7 +38,7 @@ func TestAssessPromotePaths3WayMissingBranchDoesNotZeroPrimary(t *testing.T) {
 		Status:                api.WorkerStatusComplete,
 	}
 
-	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, []string{"main.go"})
+	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, nil, []string{"main.go"})
 	testutil.FailErr(t, "AssessPromotePaths3Way", err)
 	if len(got.Conflicts) != 0 {
 		t.Fatalf("conflicts=%v want none (noop)", got.Conflicts)
@@ -77,7 +77,7 @@ func TestAssessPromotePaths3WayMissingBranchConflictsWhenPrimaryMoved(t *testing
 		WorkspaceBaselinePath: raw,
 	}
 
-	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess", task, []string{"a.go"})
+	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess", task, nil, []string{"a.go"})
 	testutil.FailErr(t, "AssessPromotePaths3Way", err)
 	if len(got.Conflicts) != 1 {
 		t.Fatalf("conflicts=%v want one", got.Conflicts)

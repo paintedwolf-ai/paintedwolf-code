@@ -21,27 +21,20 @@ type PromotePathOrder struct {
 	PromoteOrderNote string
 }
 
-func siblingVerdictForPath(ctx context.Context, svc *MergeService, task *api.WorkerTask, rel string) (promotePathVerdict, bool) {
-	if task == nil {
-		return promotePathVerdict{}, false
-	}
+func (s promotionSibling) verdict(ctx context.Context, identity promoteIdentity) (promotePathVerdict, bool) {
+	task := s.task
+	rel := projectroot.BaselineDisplayPath(s.promote.Roots, identity.RootID, identity.ScopeRel)
 	baseline, err := workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))
 	if err != nil {
 		return promotePathVerdict{}, false
 	}
 	defer func() { _ = baseline.Close() }()
-	roots := []projectroot.RootRef(nil)
-	if svc != nil {
-		roots = svc.taskRootRefs(ctx, task)
-	}
-	promote := PromoteRootsForTask(task, roots)
-	verdict := assessPromotePath3Way(ctx, promote, task, rel, baseline)
-	return verdict, true
+	return assessPromotePath3Way(ctx, s.promote, task, rel, baseline), true
 }
 
-func computePathPromoteOrder(
+func (promote PromoteRoots) computePathPromoteOrder(
 	ctx context.Context,
-	svc *MergeService,
+	identity promoteIdentity,
 	pending promotionSiblings,
 	task *api.WorkerTask,
 	rel string,
@@ -54,12 +47,8 @@ func computePathPromoteOrder(
 	if len(siblingIDs) == 0 {
 		return out
 	}
-	if svc == nil {
-		return tierAPathOrder(rel, siblingIDs)
-	}
 
-	promote := PromoteRootsForTask(task, svc.taskRootRefs(ctx, task))
-	_, branchRaw, branchPresent, err := promote.ReadPairBytes(task, rel)
+	primaryRaw, branchRaw, branchPresent, err := promote.ReadPairBytes(task, rel)
 	if err != nil || !branchPresent {
 		return tierAPathOrder(rel, siblingIDs)
 	}
@@ -70,7 +59,7 @@ func computePathPromoteOrder(
 	branch := branchText.content
 
 	if verdict.isConflict {
-		return simulateCleanAfter(ctx, svc, pending, task, rel, baseline, branch, siblingIDs)
+		return simulateCleanAfter(ctx, identity, pending, primaryRaw, rel, baseline, branch, siblingIDs)
 	}
 	if verdict.noop {
 		return out
@@ -79,8 +68,7 @@ func computePathPromoteOrder(
 	var blockedBy []string
 	inconclusive := false
 	for _, sibID := range siblingIDs {
-		sibTask := pending.byID[sibID]
-		sibVerdict, ok := siblingVerdictForPath(ctx, svc, sibTask, rel)
+		sibVerdict, ok := pending.byID[sibID].verdict(ctx, identity)
 		if !ok {
 			inconclusive = true
 			continue
@@ -122,30 +110,28 @@ func tierAPathOrder(rel string, siblingIDs []string) PromotePathOrder {
 
 func simulateCleanAfter(
 	ctx context.Context,
-	svc *MergeService,
+	identity promoteIdentity,
 	pending promotionSiblings,
-	task *api.WorkerTask,
+	primaryRaw []byte,
 	rel string,
 	baseline *workspacebaseline.Reader,
 	branch string,
 	siblingIDs []string,
 ) PromotePathOrder {
 	out := PromotePathOrder{Path: rel, Order: api.WorkerPromoteOrderIndependent}
-	promote := PromoteRootsForTask(task, svc.taskRootRefs(ctx, task))
-	primaryRaw, _, branchPresent, err := promote.ReadPairBytes(task, rel)
-	if err != nil || !branchPresent {
-		return out
-	}
+
 	primaryText, ok := openPromoteText(primaryRaw)
 	if !ok {
-		return out
+		return tierAPathOrder(rel, siblingIDs)
 	}
 	simulated := primaryText.content
 	var promoteAfter []string
 	for _, sibID := range siblingIDs {
-		sibTask := pending.byID[sibID]
-		sibVerdict, ok := siblingVerdictForPath(ctx, svc, sibTask, rel)
-		if !ok || sibVerdict.noop || sibVerdict.isConflict {
+		sibVerdict, ok := pending.byID[sibID].verdict(ctx, identity)
+		if !ok {
+			return tierAPathOrder(rel, siblingIDs)
+		}
+		if sibVerdict.noop || sibVerdict.isConflict {
 			continue
 		}
 		simulated = sibVerdict.merged
@@ -169,6 +155,7 @@ func enrichAssessmentPromoteOrders(
 	svc *MergeService,
 	sessionID string,
 	task *api.WorkerTask,
+	promote PromoteRoots,
 	assessment *PromoteAssessment,
 	baseline *workspacebaseline.Reader,
 ) error {
@@ -182,7 +169,13 @@ func enrichAssessmentPromoteOrders(
 	if len(pending.exact) == 0 {
 		return nil
 	}
-	promote := PromoteRootsForTask(task, svc.taskRootRefs(ctx, task))
+
+	var opened *workspacebaseline.Reader
+	defer func() {
+		if opened != nil {
+			_ = opened.Close()
+		}
+	}()
 	addOrder := func(rel string, conflict *PromoteConflict) error {
 		identity, err := promote.locateIdentity(task, rel)
 		if err != nil {
@@ -197,6 +190,13 @@ func enrichAssessmentPromoteOrders(
 			conflict.OverlapJobIDs = siblings
 		}
 		// Only two edits to the same file can be simulated as a text merge.
+		if !nested && baseline == nil && task.WorkspaceBaselinePath != "" {
+			opened, err = workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))
+			if err != nil {
+				return err
+			}
+			baseline = opened
+		}
 		if baseline == nil || nested {
 			assessment.PathOrders = append(assessment.PathOrders, tierAPathOrder(rel, siblings))
 			return nil
@@ -207,7 +207,7 @@ func enrichAssessmentPromoteOrders(
 		} else {
 			verdict = assessPromotePath3Way(ctx, promote, task, rel, baseline)
 		}
-		order := computePathPromoteOrder(ctx, svc, pending, task, rel, baseline, verdict, siblings)
+		order := promote.computePathPromoteOrder(ctx, identity, pending, task, rel, baseline, verdict, siblings)
 		assessment.PathOrders = append(assessment.PathOrders, order)
 		return nil
 	}

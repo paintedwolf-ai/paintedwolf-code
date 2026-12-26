@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -77,9 +78,14 @@ type PromoteAssessment struct {
 	primary           map[string]promotePrimarySnapshot
 }
 
+type promotionSibling struct {
+	task    *api.WorkerTask
+	promote PromoteRoots
+}
+
 // Each assessment uses the same pending jobs and files for overlap and order.
 type promotionSiblings struct {
-	byID        map[string]*api.WorkerTask
+	byID        map[string]promotionSibling
 	exact       map[layeredfs.QualifiedPath][]string
 	descendants map[layeredfs.QualifiedPath][]string
 }
@@ -92,19 +98,22 @@ func (s *MergeService) promotionSiblings(ctx context.Context, sessionID, skip st
 	if err != nil {
 		return promotionSiblings{}, err
 	}
-	out := promotionSiblings{byID: make(map[string]*api.WorkerTask), exact: make(map[layeredfs.QualifiedPath][]string), descendants: make(map[layeredfs.QualifiedPath][]string)}
+	out := promotionSiblings{byID: make(map[string]promotionSibling), exact: make(map[layeredfs.QualifiedPath][]string), descendants: make(map[layeredfs.QualifiedPath][]string)}
 	for i := range tasks {
 		task := &tasks[i]
 		if task.ID == skip {
 			continue
 		}
-		roots := s.taskRootRefs(ctx, task)
+		roots, err := workspace.LoadBranchRoots(task.WorkspaceRoot)
+		if err != nil {
+			return promotionSiblings{}, fmt.Errorf("read pending worker %s roots: %w", task.ID, err)
+		}
 		inspection, err := session.InspectOverlayChanges(ctx, task, roots, "")
 		if err != nil {
 			return promotionSiblings{}, fmt.Errorf("inspect pending worker %s: %w", task.ID, err)
 		}
 		promote := PromoteRootsForTask(task, roots)
-		out.byID[task.ID] = task
+		out.byID[task.ID] = promotionSibling{task: task, promote: promote}
 		for _, rel := range inspection.Paths {
 			identity, err := promote.locateIdentity(task, rel)
 			if err != nil {

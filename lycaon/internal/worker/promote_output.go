@@ -309,16 +309,16 @@ func (s *MergeService) assessChildRebases(ctx context.Context, sessionID, parent
 // assessChildRebase re-reads one stacked child against the moved primary,
 // holding its branch for the read.
 func (s *MergeService) assessChildRebase(ctx context.Context, sessionID string, child api.WorkerTask) (PromoteAssessment, error) {
-	lease, err := s.holdBranch(ctx, child.ID)
+	lease, roots, err := s.holdBranch(ctx, &child)
 	if err != nil {
 		return PromoteAssessment{}, err
 	}
 	defer lease.Release()
-	inspection, err := session.InspectOverlayChanges(ctx, &child, s.taskRootRefs(ctx, &child), "")
+	inspection, err := session.InspectOverlayChanges(ctx, &child, roots, "")
 	if err != nil {
 		return PromoteAssessment{}, err
 	}
-	return s.assessMerge(ctx, sessionID, &child, inspection.Paths, "", nil)
+	return s.assessMerge(ctx, sessionID, &child, roots, inspection.Paths, "", nil)
 }
 
 func (s *MergeService) childOverlaysOf(ctx context.Context, sessionID, parentOverlayID string) ([]api.WorkerTask, error) {

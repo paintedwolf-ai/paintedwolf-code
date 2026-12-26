@@ -51,7 +51,7 @@ func TestAssessPromotePaths3WayCleanIfFirstWhenSiblingWouldConflict(t *testing.T
 	svc := &worker.MergeService{
 		Sessions: overlapSessionLister{tasks: []api.WorkerTask{*taskA, taskB}},
 	}
-	got, err := worker.AssessPromotePaths3Way(context.Background(), svc, "sess-1", taskA, []string{"shared.go"})
+	got, err := worker.AssessPromotePaths3Way(context.Background(), svc, "sess-1", taskA, nil, []string{"shared.go"})
 	testutil.FailErr(t, "AssessPromotePaths3Way", err)
 	if len(got.Conflicts) != 0 {
 		t.Fatalf("conflicts=%v want none", got.Conflicts)
@@ -108,7 +108,7 @@ func TestAssessPromotePaths3WayIndependentWhenLineDistant(t *testing.T) {
 	svc := &worker.MergeService{
 		Sessions: overlapSessionLister{tasks: []api.WorkerTask{*taskA, taskB}},
 	}
-	got, err := worker.AssessPromotePaths3Way(context.Background(), svc, "sess-1", taskA, []string{"shared.go"})
+	got, err := worker.AssessPromotePaths3Way(context.Background(), svc, "sess-1", taskA, nil, []string{"shared.go"})
 	testutil.FailErr(t, "AssessPromotePaths3Way", err)
 	for _, row := range got.PathOrders {
 		if row.Path == "shared.go" && row.Order == api.WorkerPromoteOrderCleanIfFirst {
