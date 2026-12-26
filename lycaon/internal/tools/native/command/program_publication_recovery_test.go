@@ -1325,23 +1325,49 @@ func TestConcurrentCommandOriginRefreshAndPublicationOrder(t *testing.T) {
 
 	t.Run("overwrite_after_concurrent_origin_clears_older_origin", func(t *testing.T) {
 		bStarted, aPublished := make(chan struct{}), make(chan struct{})
-		f := newSyncCopyFixture(t, func(ctx context.Context, dir string) (toolcontract.ProducerResult, error) {
-			close(bStarted)
-			<-aPublished
-			record, err := evidence.BeginFileChanges(ctx)
-			if err != nil {
-				return toolcontract.ProducerResult{Status: 1, EffectCertainty: toolcontract.EffectNone}, err
-			}
-			targetAbs := filepath.Join(dir, "target.txt")
-			if err := os.WriteFile(targetAbs, []byte("local-B\n"), 0o644); err != nil {
-				return toolcontract.ProducerResult{Status: 1, EffectCertainty: toolcontract.EffectUnknown}, err
-			}
-			record(evidence.FileChange{Kind: evidence.FileWritten, Path: targetAbs})
-			return completedProducerResult(), nil
+		f := programtest.New(t, programtest.Options{
+			Owners: func(ports programtest.OwnerPorts) func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+				waitOp := command.NativeOperation{
+					Tool: "command",
+					Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, _ commandprogram.OperationRequest) (command.NativePrepared, error) {
+						return command.NativePrepared{
+							Mode: "read-only",
+							Invoke: func(ctx context.Context, _ tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+								close(bStarted)
+								<-aPublished
+								return completedProducerResult(), nil
+							},
+						}, nil
+					},
+				}
+				cpOp := command.NativeOperation{
+					Tool: "command",
+					Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, _ commandprogram.OperationRequest) (command.NativePrepared, error) {
+						return command.NativePrepared{
+							Mode: "copy-or-move-files",
+							Invoke: func(ctx context.Context, _ tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+								record, err := evidence.BeginFileChanges(ctx)
+								if err != nil {
+									return toolcontract.ProducerResult{Status: 1, EffectCertainty: toolcontract.EffectNone}, err
+								}
+								targetAbs := filepath.Join(ports.Dir, "target.txt")
+								if err := os.WriteFile(targetAbs, []byte("local-B\n"), 0o644); err != nil {
+									return toolcontract.ProducerResult{Status: 1, EffectCertainty: toolcontract.EffectUnknown}, err
+								}
+								record(evidence.FileChange{Kind: evidence.FileWritten, Path: targetAbs})
+								return completedProducerResult(), nil
+							},
+						}, nil
+					},
+				}
+				return func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+					return command.ProgramOwners{Natives: map[string]command.NativeOperation{"sync": waitOp, "cp": cpOp}}, nil
+				}
+			},
 		})
 		st := store.NewSQL(f.Database)
 		bDone := make(chan error, 1)
-		go func() { _, err := f.Call(t, ctx, "cp local target.txt"); bDone <- err }()
+		go func() { _, err := f.Call(t, ctx, "sync; cp local target.txt"); bDone <- err }()
 		<-bStarted
 		testutil.FailErr(t, "write target.txt", os.WriteFile(filepath.Join(f.Dir, "target.txt"), []byte("from-A\n"), 0o644))
 		publishSeedOrigins(t, ctx, f, st, "prog-a-before", []string{originA}, []evidence.FileOrigin{{Path: "target.txt", URLs: []string{originA}}})
