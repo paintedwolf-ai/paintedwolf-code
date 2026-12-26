@@ -3,13 +3,14 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -79,12 +80,22 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
-	msg, failure, _ := executionFailure(q.failureCatalog, runErr)
 	task, err := q.Branches.settlementTask(ctx, claimed)
 	if err != nil {
 		return false, err
 	}
-	kept := q.Branches.keepChanges(ctx, task)
+	kept := keptChanges{unsaved: runErr}
+	_, missing := errors.AsType[*workspace.MissingRepositoryError](runErr)
+	if !missing {
+		kept = q.Branches.keepChanges(ctx, task)
+		if _, missing = errors.AsType[*workspace.MissingRepositoryError](kept.unsaved); missing {
+			runErr = kept.unsaved
+		}
+	}
+	msg, failure, _ := executionFailure(q.failureCatalog, runErr)
+	if missing && failure != nil && failure.Message != "" {
+		msg = strings.TrimSpace(failure.Message + " " + failure.SuggestedAction)
+	}
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, false, "", nil)
 	won, err := q.store.FailJob(ctx, claimed, msg, failure, kept, criteriaJSON)
 	if err != nil {

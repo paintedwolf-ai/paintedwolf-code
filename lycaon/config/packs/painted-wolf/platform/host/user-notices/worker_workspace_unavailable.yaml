@@ -3,11 +3,25 @@ surfaces:
 notification: { tier: non_catastrophic, scope: session }
 title: Worker workspace unavailable
 message: >-
+  {% if reason == "missing_repository" -%}
+  The worker’s Git repository at {{ repository }} is missing. Its latest changes
+  have not been saved in a checkpoint. The worker’s files are in {{ folder }}.
+  {%- else -%}
   Painted Wolf Code could not prepare this worker's isolated workspace for the
   round. No worker changes were applied to the project.
+  {%- endif %}
 suggested_action: >-
+  {% if reason == "missing_repository" -%}
+  Copy the files you need and continue with a new worker.
+  {%- else -%}
   Check project and application-data approvals and available space so the
   coordinator can instruct the worker again.
+  {%- endif %}
 scenarios:
   - id: generic
     vars: {}
+  - id: missing_repository
+    vars:
+      reason: missing_repository
+      repository: /work/worker/library
+      folder: /work/worker
