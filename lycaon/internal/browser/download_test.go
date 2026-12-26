@@ -145,14 +145,14 @@ func TestDownloadWaitEndsWithContext(t *testing.T) {
 	}
 }
 
-func TestFailedPublishReportsCanceled(t *testing.T) {
+func TestFailedHoldReportsFailureNotCanceled(t *testing.T) {
 	shortDownloadWaits(t)
 	dir := t.TempDir()
 	d := newTestDownloads(t.TempDir(), dir, admitAny)
 	d.begin(&proto.BrowserDownloadWillBegin{FrameID: testDownloadFrame, GUID: "missing", SuggestedFilename: "a.txt"})
 	d.progress(&proto.BrowserDownloadProgress{GUID: "missing", State: proto.BrowserDownloadProgressStateCompleted})
 	got := finishDownloads(d, t.Context(), t.Context())
-	if len(got) != 1 || got[0].State != DownloadCanceled || got[0].Path != "" {
+	if len(got) != 1 || got[0].State != DownloadPending || got[0].Path != "" || got[0].Failure == nil || !strings.Contains(got[0].Failure.Error(), "a.txt") {
 		t.Fatalf("downloads = %+v", got)
 	}
 }
