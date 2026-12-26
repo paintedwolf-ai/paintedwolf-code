@@ -49,10 +49,10 @@ func TestCheckpointDistinguishesLiteralAndQualifiedPaths(t *testing.T) {
 			testutil.FailErr(t, "bind worker", err)
 			testutil.FailErr(t, "pending", f.svcs.Promotions.SetMergeStatus(ctx, id, api.WorkerMergeStatusPending))
 			testutil.FailErr(t, "diverge primary", os.WriteFile(primaryFile, []byte("trunk\n"), 0644))
-			for _, selection := range [][]string{{literal}, {qualified}, nil} {
+			for _, selection := range [][]string{{literal}, {qualified}, {literal, qualified}, {"./@library"}, {"@library"}, nil} {
 				out, err := f.merge.PreviewForSession(ctx, f.parent, id, "summary", selection)
 				testutil.FailErr(t, "preview", err)
-				wantLiteral, wantLibrary := selection == nil || selection[0] == literal, selection == nil || selection[0] == qualified
+				wantLiteral, wantLibrary := selection == nil || slices.Contains(selection, literal) || slices.Contains(selection, "./@library"), selection == nil || slices.Contains(selection, qualified) || slices.Contains(selection, "@library")
 				if slices.Contains(out.Paths, literal) != wantLiteral || slices.Contains(out.Paths, qualified) != wantLibrary ||
 					slices.Contains(out.CleanPaths, qualified) != wantLibrary || slices.Contains(out.CleanPaths, literal) ||
 					(wantLiteral && (len(out.Conflicts) != 1 || out.Conflicts[0].Path != literal)) || (!wantLiteral && len(out.Conflicts) != 0) {

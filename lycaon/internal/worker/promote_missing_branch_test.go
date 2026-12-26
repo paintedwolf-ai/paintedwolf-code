@@ -40,16 +40,9 @@ func TestAssessPromotePaths3WayMissingBranchDoesNotZeroPrimary(t *testing.T) {
 
 	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, nil, []string{"main.go"})
 	testutil.FailErr(t, "AssessPromotePaths3Way", err)
-	if len(got.Conflicts) != 0 {
-		t.Fatalf("conflicts=%v want none (noop)", got.Conflicts)
+	if len(got.Conflicts) != 1 || got.Conflicts[0].Reason != api.WorkerPromoteReasonBranchMissing || len(got.CleanPaths) != 0 || len(got.DeletedPaths) != 0 || len(got.MergeResults) != 0 {
+		t.Fatalf("missing worker folder assessed as %+v", got)
 	}
-	if len(got.CleanPaths) != 1 || got.CleanPaths[0] != "main.go" {
-		t.Fatalf("clean=%v", got.CleanPaths)
-	}
-	if len(got.MergeResults) != 0 {
-		t.Fatalf("must not write merge content for missing branch, got %+v", got.MergeResults)
-	}
-
 	after, err := os.ReadFile(filepath.Join(primary, "main.go"))
 	testutil.FailErr(t, "ReadFile primary", err)
 	if string(after) != baseBody {
