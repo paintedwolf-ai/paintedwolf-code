@@ -67,6 +67,9 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager) error 
 		return err
 	}
 	meta, readErr := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+	if readErr == nil && meta.Release != nil && meta.Release.Evicted {
+		return fmt.Errorf("%w: worker folder %s appeared after eviction", ErrBranchRetained, root)
+	}
 	if readErr == nil && !meta.SnapshotComplete && fspath.SameEntryAcrossRestart(meta.Preparing, identity) {
 		return removeVerifiedTree(tree)
 	}

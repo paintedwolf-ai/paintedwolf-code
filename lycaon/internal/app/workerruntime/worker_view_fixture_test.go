@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -78,6 +79,7 @@ type engineFixture struct {
 	writeHook func(dir, name string, raw []byte) error
 	faults    recovery.FaultInjector
 	engine    *Runtime
+	git       *privategit.Manager
 	// bound is the selector whose adapters hold the running engine's views.
 	bound *adapter.Selector
 	// selector is the next boot's workspace selector; nil means this host's unenforced selector.
@@ -112,7 +114,10 @@ func (f *engineFixture) boot() *Runtime {
 	root := enginepaths.WorkerRecoveryRootUnder(f.stateRoot)
 	store, err := checkpoint.NewStore(filepath.Join(root, "checkpoints"))
 	testutil.FailErr(f.t, "open checkpoint store", err)
+	f.git, err = workspace.OpenPrivateGit(engine.BranchRoot)
+	testutil.FailErr(f.t, "open worker repositories", err)
 	coordinator, err := recovery.NewCoordinator(recovery.CoordinatorConfig{
+		GitManager: f.git, GitStore: f.git.Store(),
 		RootDir: filepath.Join(root, "state"), CheckpointStore: store, CurrentBootID: "test-boot",
 		ProcessCtrl:     recovery.RecordedProcessController{},
 		MountReconciler: recovery.ConnectionReconciler{Recoveries: map[adapter.AdapterID]adapter.ConnectionRecovery{adapter.AdapterFUSELinux: f.script}},
@@ -133,7 +138,7 @@ func (f *engineFixture) bindWorkspace(selector *adapter.Selector) {
 		selector = platform.NewSelector(platform.Config{})
 	}
 	f.bound = selector
-	f.engine.Workspace = workspace.NewManager(f.engine.BranchRoot, selector, workspace.Filesystem{}).WithRecovery(f.engine.Recovery)
+	f.engine.Workspace = workspace.NewManager(f.engine.BranchRoot, selector, workspace.Filesystem{}).WithPrivateGit(f.git).WithRecovery(f.engine.Recovery)
 	f.engine.Queue.Branches.SetWorkerWorkspaceManager(f.engine.Workspace)
 }
 
