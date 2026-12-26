@@ -864,6 +864,8 @@ func TestHeldWakeSuppressedWhenRunAdvancesAndReturnsBeforeDelivery(t *testing.T)
 		prompted bool
 	)
 	gate := make(chan struct{})
+	wakeReached := make(chan struct{})
+	var closeReached sync.Once
 	delivered := make(chan struct{})
 	var closeDelivered sync.Once
 
@@ -886,6 +888,7 @@ func TestHeldWakeSuppressedWhenRunAdvancesAndReturnsBeforeDelivery(t *testing.T)
 			Obligations: wfMgr.Obligations,
 		},
 		HostWakeActionable: func(checkCtx context.Context, in loopwake.HostWakeActionableInput) wire.WakeReason {
+			closeReached.Do(func() { close(wakeReached) })
 			<-gate
 			reason := actionable(checkCtx, in)
 			closeDelivered.Do(func() { close(delivered) })
@@ -909,9 +912,11 @@ func TestHeldWakeSuppressedWhenRunAdvancesAndReturnsBeforeDelivery(t *testing.T)
 
 	// Start topology; hunt finishes and advance is held at revision R1, enqueuing a held wake.
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
-	testutil.WaitFor(t, "hunt stages recorded", func() bool {
-		return len(f.rec.dispatched()) >= 3
-	})
+	select {
+	case <-wakeReached:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for held wake to reach actionability check")
+	}
 
 	// Before the held wake is checked, advance the run out of hunt and re-enter
 	// hunt via a higher revision (simulating returning to the same phase).
