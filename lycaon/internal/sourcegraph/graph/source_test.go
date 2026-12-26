@@ -273,3 +273,36 @@ func TestPrefixDemandAnalyzesOnlyMatchingFiles(t *testing.T) {
 		t.Fatal("prefix charges survived close")
 	}
 }
+
+type unreadablePath struct{ *lease }
+
+func (unreadablePath) FilesAt(context.Context, string) ([]File, error) {
+	return nil, ErrInventoryPartial
+}
+
+func TestPathDemandAfterAFullerInventory(t *testing.T) {
+	for _, incomplete := range []bool{true, false} {
+		t.Run("partial_listing="+strconv.FormatBool(incomplete), func(t *testing.T) {
+			v := unreadablePath{fixture(map[string]string{"a.py": "one", "b.py": "two"})}
+			v.incomplete = incomplete
+			c := NewCacheWithBudget(nil)
+			defer c.Close()
+			src := NewSourceWithBudget(c, v, &countedParser{}, c.memory.external)
+			defer src.Close()
+			tables := []string{"files"}
+			narrow, err := src.LoadPath(t.Context(), tables, "a.py")
+			if err != nil || len(narrow.Tables["files"]) != 0 || len(narrow.Tables["diagnostics"]) == 0 {
+				t.Fatalf("expected a gap on the first read, got %v, %v", narrow.Tables, err)
+			}
+			all, err := src.Load(t.Context(), tables)
+			if err != nil || len(all.Tables["files"]) != 2 {
+				t.Fatalf("expanded inventory = %v, %v", all.Tables, err)
+			}
+			again, err := src.LoadPath(t.Context(), tables, "a.py")
+			rows := again.Tables["files"]
+			if err != nil || len(rows) != 1 || rows[0][0] != "a.py" || rows[0][2] != all.Tables["files"][0][2] {
+				t.Fatalf("path after expansion = %v, %v", again.Tables, err)
+			}
+		})
+	}
+}
