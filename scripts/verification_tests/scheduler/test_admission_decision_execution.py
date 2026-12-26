@@ -12,13 +12,8 @@ from unittest.mock import patch
 
 import verification_batch as batch
 import verification_resources as resources
-from verification_lifecycle.admission import decide_operation
-from verification_lifecycle.queue_replay import (
-    compare,
-    replay,
-    replay_admissions_snapshot,
-    replay_snapshot,
-)
+from verification_lifecycle.admission import decide_operation, decide_request
+from verification_lifecycle.queue_replay import compare, replay
 from verification_lifecycle.queue_trace import observations, read_trace, read_trace_full
 
 SCRIPTS = Path(__file__).resolve().parents[2]
@@ -128,11 +123,10 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
                 self.assertTrue(r2.try_acquire())
                 self.assertTrue(r3.try_acquire())
                 status = batch.status_details(q)
-                replayed = replay_snapshot(status["runs"], status["operations"],
-                                           capacity_limit=12, now=status["sampled_at"])
                 started = batch.can_start_batch(status["runs"], status["operations"], req.entry["ticket"])
                 req_status = next(r for r in status["runs"] if r["ticket"] == req.entry["ticket"])
-                req_replay = replayed["requests"][req.entry["ticket"]]
+                req_replay = decide_request(req_status, status["runs"], status["operations"],
+                                            capacity_limit=12, now=status["sampled_at"])
                 self.assertEqual(started, [])
                 self.assertEqual(req_status["admission_state"], "blocked")
                 self.assertEqual(req_status["first_blocker"]["kind"], "capacity")
@@ -157,11 +151,10 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
                     execution.Lease(q, "lint:fast", 6, _request_descriptor("lint:fast", lint_adm)) as req:
                 self.assertTrue(r1.try_acquire())
                 status = batch.status_details(q)
-                replayed = replay_snapshot(status["runs"], status["operations"],
-                                           capacity_limit=12, now=status["sampled_at"])
                 started = batch.can_start_batch(status["runs"], status["operations"], req.entry["ticket"])
                 req_status = next(r for r in status["runs"] if r["ticket"] == req.entry["ticket"])
-                req_replay = replayed["requests"][req.entry["ticket"]]
+                req_replay = decide_request(req_status, status["runs"], status["operations"],
+                                            capacity_limit=12, now=status["sampled_at"])
                 self.assertEqual(started, [])
                 self.assertEqual(req_status["first_blocker"]["kind"], "lock")
                 self.assertEqual(req_status["first_blocker"]["relevant_lock"], "lint")
@@ -179,11 +172,10 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
                                                      "members": ["sub-1"], "directory": str(b1_dir)}) as b1, \
                     execution.Lease(q, "test:digest", 4, _request_descriptor("test:digest", go_adm)) as req:
                 status = batch.status_details(q)
-                replayed = replay_snapshot(status["runs"], status["operations"],
-                                           capacity_limit=12, now=status["sampled_at"])
                 started = batch.can_start_batch(status["runs"], status["operations"], req.entry["ticket"])
                 req_status = next(r for r in status["runs"] if r["ticket"] == req.entry["ticket"])
-                req_replay = replayed["requests"][req.entry["ticket"]]
+                req_replay = decide_request(req_status, status["runs"], status["operations"],
+                                            capacity_limit=12, now=status["sampled_at"])
                 self.assertEqual(started, [])
                 self.assertEqual(req_status["admission_state"], "blocked")
                 self.assertEqual(req_status["first_blocker"]["kind"], "capture_lock")
@@ -209,11 +201,10 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
                     leases.append(lease)
                 with execution.Lease(q, "test:digest", 4, _request_descriptor("test:digest", go_adm)) as req:
                     status = batch.status_details(q)
-                    replayed = replay_snapshot(status["runs"], status["operations"],
-                                               capacity_limit=48, now=status["sampled_at"])
                     started = batch.can_start_batch(status["runs"], status["operations"], req.entry["ticket"])
                     req_status = next(r for r in status["runs"] if r["ticket"] == req.entry["ticket"])
-                    req_replay = replayed["requests"][req.entry["ticket"]]
+                    req_replay = decide_request(req_status, status["runs"], status["operations"],
+                                                capacity_limit=48, now=status["sampled_at"])
                     self.assertEqual(started, [])
                     self.assertEqual(req_status["admission_state"], "blocked")
                     self.assertEqual(req_status["first_blocker"]["kind"], "batch_limit")
@@ -480,48 +471,6 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
             # Legacy checkout blocked capture (before=None), while current checkout admitted it (after=2.0).
             self.assertIsNone(rows[0]["before"])
             self.assertIsNotNone(rows[0]["after"])
-
-    def test_replay_admissions_snapshot_reproduces_capacity_lock_and_batch_limit(self):
-        cap_host = {
-            "capacity": {"workers": 12, "reserved": 12, "available": 0},
-            "operations": [
-                {"name": "coverage:changes", "state": "running", "workers": 3, "requested_max": 6,
-                 "locks": ["go"], "shared_locks": ["go"]},
-                {"name": "lint:full", "state": "running", "workers": 6, "requested_max": 6,
-                 "locks": ["lint"], "shared_locks": []},
-                {"name": "arch-lint:changes", "state": "running", "workers": 3, "requested_max": 6,
-                 "locks": ["go"], "shared_locks": ["go"]},
-            ],
-            "requests": [{"admission": {"locks": ["go"], "shared_locks": ["go"], "workers": 6, "floor": 2}}],
-        }
-        res_cap = replay_admissions_snapshot(cap_host, now=100.0)
-        self.assertEqual(res_cap["requests"]["req-0"]["first_blocker"]["kind"], "capacity")
-
-        lock_host = {
-            "capacity": {"workers": 12, "reserved": 6, "available": 6},
-            "operations": [
-                {"name": "lint:full", "state": "running", "workers": 6, "requested_max": 6,
-                 "locks": ["lint"], "shared_locks": []},
-            ],
-            "requests": [{"admission": {"locks": ["lint"], "shared_locks": [], "workers": 6}}],
-        }
-        res_lock = replay_admissions_snapshot(lock_host, now=100.0)
-        self.assertEqual(res_lock["requests"]["req-0"]["first_blocker"]["kind"], "lock")
-        self.assertEqual(res_lock["requests"]["req-0"]["first_blocker"]["relevant_lock"], "lint")
-
-        batch_host = {
-            "capacity": {"workers": 48, "reserved": 16, "available": 32},
-            "operations": [
-                {"name": "test:digest", "state": "running", "workers": 2, "requested_max": 24,
-                 "locks": ["go"], "shared_locks": ["go"]}
-                for _ in range(8)
-            ],
-            "requests": [{"admission": {"locks": ["go"], "shared_locks": ["go"], "workers": 24, "floor": 2}}],
-        }
-        res_batch = replay_admissions_snapshot(batch_host, now=100.0)
-        self.assertEqual(res_batch["requests"]["req-0"]["first_blocker"]["kind"], "batch_limit")
-        self.assertEqual(res_batch["requests"]["req-0"]["first_blocker"]["active_batches"], 8)
-        self.assertEqual(res_batch["requests"]["req-0"]["first_blocker"]["batch_limit"], 8)
 
     def test_single_source_of_truth_admission_invariant(self):
         """Structural invariant: only admission.py (and named legacy replay helpers) call low-level admission checks."""
