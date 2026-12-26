@@ -163,14 +163,17 @@ func captureOrPreserveBeforeRelease(
 			return nil, nil, err
 		}
 	}
-	proof, err := c.inspectWorkingStorage(ctx, viewID, backingDir, lastManifest)
+	inspection, err := c.inspectWorkingStorage(ctx, viewID, backingDir, lastManifest)
 	if err != nil {
 		return nil, nil, err
 	}
-	if proof == nil {
+	if inspection.proof == nil {
+		if inspection.deletionsOnly {
+			backingDir = ""
+		}
 		rec, qErr := c.PreserveInterruptedWorkingStorage(
 			req.WorkerID, viewID, j.LastPublishedCheckpointID, backingDir,
-			PhaseRelease, "cancel_preserve_unsealed", nil, false,
+			PhaseRelease, "cancel_preserve_unsealed", inspection.paths, false,
 			"unsealed working data preserved on cancellation",
 		)
 		if qErr != nil {

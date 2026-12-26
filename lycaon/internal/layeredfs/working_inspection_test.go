@@ -55,7 +55,7 @@ func TestInspectDisconnectedWorkingState(t *testing.T) {
 				}
 				before, err := os.ReadFile(log)
 				testutil.FailErr(t, "read log", err)
-				got, err := ReadWorkingChanges(f.backing)
+				got, _, err := ReadWorkingChanges(f.backing)
 				if damage == "intact" {
 					testutil.FailErr(t, "inspect", err)
 					if diff := cmp.Diff(want, got); diff != "" {
@@ -90,7 +90,7 @@ func TestDisconnectedUnlinkSurvivesCompaction(t *testing.T) {
 	testutil.FailErr(t, "drop process descriptor", c.state.handles[fd].file.Close())
 	assertChanges := func(want []ChangeEntry) {
 		t.Helper()
-		got, err := ReadWorkingChanges(f.backing)
+		got, _, err := ReadWorkingChanges(f.backing)
 		testutil.FailErr(t, "inspect", err)
 		if len(got) != len(want) || len(want) > 0 && !cmp.Equal(got, want) {
 			t.Fatalf("unexpected changes: %+v, want %+v", got, want)
@@ -111,7 +111,7 @@ func TestDisconnectedUnlinkSurvivesCompaction(t *testing.T) {
 	testutil.FailErr(t, "disconnect", resumed.ReleaseView())
 	assertChanges(want)
 	testutil.FailErr(t, "add unknown file", os.WriteFile(filepath.Join(f.backing, "working", "work-99999999"), nil, 0o600))
-	if _, err := ReadWorkingChanges(f.backing); !errors.Is(err, ErrWorkingStateUnusable) {
+	if _, _, err := ReadWorkingChanges(f.backing); !errors.Is(err, ErrWorkingStateUnusable) {
 		t.Fatalf("unknown working file: %v", err)
 	}
 }

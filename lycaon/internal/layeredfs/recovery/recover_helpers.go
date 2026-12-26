@@ -68,8 +68,8 @@ func salvageIfInterruptedOrUnsealed(
 	prevViewID, prevBacking string,
 	manifest checkpoint.Manifest,
 ) (*InterruptedWorkingRecord, error) {
-	proof, inspectionErr := c.inspectWorkingStorage(ctx, prevViewID, prevBacking, manifest)
-	hasUnsealed := proof == nil
+	inspection, inspectionErr := c.inspectWorkingStorage(ctx, prevViewID, prevBacking, manifest)
+	hasUnsealed := inspection.proof == nil
 	if j.ActivePhase == "" && !hasUnsealed && !j.ActiveUnknownScope {
 		existing, err := c.ListInterruptedRecords(j.WorkerID)
 		if err != nil {
@@ -94,9 +94,12 @@ func salvageIfInterruptedOrUnsealed(
 		salvageFrom, diagnostic = "", "view was not released; namespace changes since its last barrier are unknown"
 	}
 	paths, unknownScope := j.ActivePaths, j.ActiveUnknownScope
-	if logged, complete := layeredfs.WorkingLogPaths(prevBacking); complete {
+	if inspection.deletionsOnly {
+		salvageFrom = ""
+	}
+	if inspection.paths != nil {
 		// The view's working log names every path it changed, so the scope is known.
-		paths, unknownScope = append(append([]layeredfs.QualifiedPath(nil), paths...), logged...), false
+		paths, unknownScope = append(append([]layeredfs.QualifiedPath(nil), paths...), inspection.paths...), false
 		if salvageFrom == "" {
 			diagnostic = "view was not released; its working log names what changed since its last barrier"
 		}

@@ -21,34 +21,59 @@ type WorkingProof struct {
 	removing   bool
 }
 
-func (c *Coordinator) inspectWorkingStorage(ctx context.Context, viewID, backing string, manifest checkpoint.Manifest) (*WorkingProof, error) {
+type storageInspection struct {
+	proof         *WorkingProof
+	paths         []layeredfs.QualifiedPath
+	deletionsOnly bool
+}
+
+func (c *Coordinator) inspectWorkingStorage(ctx context.Context, viewID, backing string, manifest checkpoint.Manifest) (storageInspection, error) {
 	if backing == "" {
 		// Materialized views have no separate working storage.
-		return &WorkingProof{checkpoint: manifest.CheckpointID}, nil
+		return storageInspection{proof: &WorkingProof{checkpoint: manifest.CheckpointID}}, nil
 	}
 	info, err := os.Lstat(backing)
 	if err != nil {
-		return nil, err
+		return storageInspection{}, err
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("%w: invalid backing folder %s", ErrCorruptRecoveryMetadata, backing)
+		return storageInspection{}, fmt.Errorf("%w: invalid backing folder %s", ErrCorruptRecoveryMetadata, backing)
 	}
-	changes, err := layeredfs.ReadWorkingChanges(backing)
+	changes, paths, err := layeredfs.ReadWorkingChanges(backing)
 	if err != nil {
-		return nil, err
+		return storageInspection{}, err
 	}
+	result := storageInspection{paths: paths}
 	changes, err = c.accountMountedGit(ctx, viewID, manifest, changes)
 	if errors.Is(err, ErrEvictUnsealedWorkRefused) {
-		return nil, nil
+		return result, nil
 	}
 	if err != nil {
-		return nil, err
+		return result, err
 	}
 	delta, err := manifest.Differences(changes)
-	if err != nil || len(delta) != 0 {
-		return nil, err
+	if err != nil {
+		return result, err
 	}
-	return &WorkingProof{dir: info, checkpoint: manifest.CheckpointID}, nil
+	if len(delta) == 0 {
+		result.proof = &WorkingProof{dir: info, checkpoint: manifest.CheckpointID}
+	} else {
+		// A deletion needs a recovery record, but no new bytes. Missing
+		// entries (reversions) are not proof of deletion.
+		deleted := make(map[layeredfs.QualifiedPath]bool)
+		for _, change := range changes {
+			if change.Deleted {
+				deleted[change.Path] = true
+			}
+		}
+		for _, path := range delta {
+			if !deleted[path] {
+				return result, nil
+			}
+		}
+		result.deletionsOnly = true
+	}
+	return result, nil
 }
 
 // ProveWorkerRelease is called under exclusive use, after disconnect and
@@ -89,10 +114,11 @@ func (c *Coordinator) ProveWorkerRelease(ctx context.Context, workerID string, r
 	if len(roots) != 0 {
 		m.SelectedRoots = roots
 	}
-	proof, err := c.inspectWorkingStorage(ctx, j.ViewID, j.BackingDir, m)
+	inspection, err := c.inspectWorkingStorage(ctx, j.ViewID, j.BackingDir, m)
 	if err != nil {
 		return nil, err
 	}
+	proof := inspection.proof
 	if proof == nil {
 		return nil, ErrEvictUnsealedWorkRefused
 	}
