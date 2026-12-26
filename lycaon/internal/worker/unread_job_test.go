@@ -910,16 +910,7 @@ func TestDamagedProducerResultEmitsNoRejectionNotice(t *testing.T) {
 	queries := db.New(database)
 	var notices []string
 	checker := &BlockedPrerequisites{
-		List: func(ctx context.Context) ([]BlockedPrerequisite, error) {
-			rows, err := queries.ListBlockedWorkerPrerequisites(ctx)
-			out := make([]BlockedPrerequisite, 0, len(rows))
-			for _, r := range rows {
-				out = append(out, BlockedPrerequisite{ConsumerJobID: r.ConsumerID, ProducerJobID: r.ProducerJobID, Reason: r.Reason})
-			}
-			return out, err
-		},
-		Unreadable: queries.ListUnreadablePrerequisiteProducers,
-		Jobs:       q,
+		List:   queries.WorkerPrerequisiteStates,
 		Notify: func(_ context.Context, _, consumerID, producerID, reason string) {
 			notices = append(notices, consumerID+":"+producerID+":"+reason)
 		},
@@ -935,35 +926,47 @@ func TestDamagedProducerResultEmitsNoRejectionNotice(t *testing.T) {
 	}
 }
 
-// A held job with damaged result_json is still listed so the poller names it as
-// damaged, and delivers its outcome once repaired.
-func TestHeldJobWithDamagedResultIsNamedAndDeliveredAfterRepair(t *testing.T) {
-	q, _ := queueThatFailsOnce(t)
-	id := enqueueCancellationWorker(t, q)
-	won, err := q.Complete(t.Context(), claimCancellationWorker(t, q), api.WorkerResult{Status: "complete", Summary: "question"})
-	if err != nil || !won {
-		t.Fatalf("complete held job: won=%v err=%v", won, err)
-	}
-	_, err = q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'held', result_json = '[]' WHERE id = ?`, id)
-	testutil.FailErr(t, "damage held result_json", err)
-
-	poller, view := tellingPoller(q)
-	entries := errorEntries(t, id)
-	for range 2 {
-		testutil.FailErr(t, "deliver while held job damaged", poller.deliverPendingOutcomes(t.Context()))
-	}
-	if len(view.told) != 0 {
-		t.Fatalf("damaged held job delivered: %v", view.told)
-	}
-	if entries() != 1 {
-		t.Fatalf("two passes logged %d entries for damaged held job, want 1", entries())
-	}
-
-	_, err = q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = '{"status":"needs_decision","summary":"question"}' WHERE id = ?`, id)
-	testutil.FailErr(t, "repair held result_json", err)
-	testutil.FailErr(t, "deliver after repair", poller.deliverPendingOutcomes(t.Context()))
-	if !slices.Equal(view.told, []string{id}) {
-		t.Fatalf("after repair told=%v, want [%s]", view.told, id)
+func TestOnlyKnownHeldQuestionsAreDelivered(t *testing.T) {
+	for _, raw := range []string{"null", `{"status":42}`, `[]`} {
+		t.Run(raw, func(t *testing.T) {
+			ctx := t.Context()
+			q := newTestQueue(t, 4, testdbseed.DefaultProjectID, "parent")
+			id := enqueueCancellationWorker(t, q)
+			healthy := enqueueCancellationWorker(t, q)
+			_, err := q.db.ExecContext(ctx, `UPDATE worker_jobs SET status='held', result_json = CASE WHEN id=? THEN ? ELSE '{"status":"needs_decision"}' END`, id, raw)
+			testutil.FailErr(t, "hold both jobs", err)
+			poller, view := tellingPoller(q)
+			entries := errorEntries(t, id)
+			read := func() ([]api.WorkerTask, error) {
+				return q.ParentReads.ListPendingOutcomesForParent(ctx, testdbseed.DefaultProjectID, "parent")
+			}
+			listed, err := read()
+			if len(listed) != 1 || listed[0].ID != healthy || (raw != "null" && !db.IsDamaged(err)) || (raw == "null" && err != nil) {
+				t.Errorf("parent list = %+v, %v", listed, err)
+			}
+			for range 2 {
+				testutil.FailErr(t, "deliver known question", poller.deliverPendingOutcomes(ctx))
+			}
+			if raw != "null" && entries() != 1 {
+				t.Fatalf("logged %d times for the same damage", entries())
+			}
+			if !slices.Equal(view.told, []string{healthy}) {
+				t.Fatalf("delivered before repair = %v", view.told)
+			}
+			_, err = q.db.ExecContext(ctx, `UPDATE worker_jobs SET result_json = '{"status":"needs_decision"}' WHERE id = ?`, id)
+			testutil.FailErr(t, "restore question", err)
+			listed, err = read()
+			testutil.FailErr(t, "read after repair", err)
+			if len(listed) != 1 || listed[0].ID != id {
+				t.Fatalf("parent after repair = %+v", listed)
+			}
+			for range 2 {
+				testutil.FailErr(t, "deliver repaired question", poller.deliverPendingOutcomes(ctx))
+			}
+			if !slices.Equal(view.told, []string{healthy, id}) {
+				t.Fatalf("delivered after repair = %v", view.told)
+			}
+		})
 	}
 }
 
@@ -996,7 +999,7 @@ func TestDamagedJobReturnsDamagedErrorWithReadableTask(t *testing.T) {
 		ExecutionTarget: api.ExecutionTargetLocal,
 	})
 	testutil.FailErr(t, "enqueue", err)
-	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '{"mode":"bogus"}' WHERE id = ?`, id)
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '{"mode":"bogus"}', files_json = '["ok",42]' WHERE id = ?`, id)
 	testutil.FailErr(t, "damage scope mode", err)
 
 	task, found, readErr := q.ReadTask(t.Context(), id)
@@ -1014,7 +1017,7 @@ func TestDamagedJobReturnsDamagedErrorWithReadableTask(t *testing.T) {
 	if err != nil || !isDamaged || readable == nil {
 		t.Fatalf("ReadableTask = (%v, %v, %v), want (non-nil, true, nil)", readable, isDamaged, err)
 	}
-	if readable.ID != id || readable.ParentSessionID != "parent-1" || readable.Status != api.WorkerStatusPending || readable.Scope != nil {
+	if readable.ID != id || readable.ParentSessionID != "parent-1" || readable.Status != api.WorkerStatusPending || readable.Scope != nil || readable.Files != nil {
 		t.Fatalf("readable task = %+v", readable)
 	}
 	otherErr := errors.New("database locked")
@@ -1024,8 +1027,7 @@ func TestDamagedJobReturnsDamagedErrorWithReadableTask(t *testing.T) {
 }
 
 // When producer A's scope, result, or merge status cannot be read, dependent B
-// stays readable and listable with A marked unreadable, and both the SQL claim
-// query and the jobstate reader refuse to start B until A is repaired.
+// stays readable and listable with A marked unreadable, and cannot start until A is repaired.
 func TestDamagedPrerequisiteKeepsDependentReadableAndBlocksStart(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -1103,10 +1105,6 @@ func TestDamagedPrerequisiteKeepsDependentReadableAndBlocksStart(t *testing.T) {
 				t.Fatalf("ListBySession(pending) = %+v, want [%s]", listed, depID)
 			}
 
-			// Reader and SQL claim query agree: B cannot start while A is unreadable.
-			if ready, reason := jobstate.PrerequisitesReady(depTask); ready || !strings.Contains(reason, producerID) || !strings.Contains(reason, string(api.WorkerDependencyStateUnreadable)) {
-				t.Fatalf("PrerequisitesReady(B) = (%v, %q), want (false, reason naming %s and unreadable)", ready, reason, producerID)
-			}
 			if got, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}); !errors.Is(err, ErrNoPendingJobs) {
 				t.Fatalf("ClaimNext while A damaged = (%+v, %v), want ErrNoPendingJobs", got, err)
 			}
@@ -1116,8 +1114,8 @@ func TestDamagedPrerequisiteKeepsDependentReadableAndBlocksStart(t *testing.T) {
 			testutil.FailErr(t, "repair producer", err)
 			depTask, _, err = q.ReadTask(t.Context(), depID)
 			testutil.FailErr(t, "ReadTask(B) after A repaired", err)
-			if ready, reason := jobstate.PrerequisitesReady(depTask); !ready {
-				t.Fatalf("PrerequisitesReady(B) after repair = (false, %q), want (true, \"\")", reason)
+			if !jobstate.PrerequisitesReady(depTask) {
+				t.Fatalf("not ready after repair: %+v", depTask.Dependencies)
 			}
 			claimedB, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 			testutil.FailErr(t, "ClaimNext(B) after A repaired", err)

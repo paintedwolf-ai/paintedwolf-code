@@ -64,7 +64,20 @@ func (p *ParentReadStore) ListPendingOutcomesForParent(ctx context.Context, proj
 	if err != nil {
 		return nil, err
 	}
-	return p.hydrateJobIDs(ctx, ids)
+	var out []api.WorkerTask
+	var unread unreadOutcomesError
+	for _, id := range ids {
+		task, ok, err := p.store.pendingOutcome(ctx, id)
+		if err != nil {
+			unread = append(unread, unreadOutcome{jobID: id, cause: err})
+		} else if ok {
+			out = append(out, *task)
+		}
+	}
+	if len(unread) > 0 {
+		return out, unread
+	}
+	return out, nil
 }
 
 // ListPendingOverlaysForParent returns only this parent session's completed

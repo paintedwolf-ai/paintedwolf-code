@@ -45,18 +45,17 @@ func ReadableTask(task *api.WorkerTask, err error) (*api.WorkerTask, bool, error
 	return nil, false, err
 }
 
-// PrerequisitesReady reports whether every dependency on task is ready to start.
-// An unreadable, waiting, or blocked dependency returns false and says why.
-func PrerequisitesReady(task *api.WorkerTask) (bool, string) {
-	if task == nil {
-		return false, "worker task unavailable"
+// PrerequisitesReady requires a positive observation of every declared input.
+func PrerequisitesReady(task *api.WorkerTask) bool {
+	if task == nil || len(task.AfterWorkers) != len(task.Dependencies) {
+		return false
 	}
-	for _, dep := range task.Dependencies {
-		if dep.State != api.WorkerDependencyStateReady {
-			return false, fmt.Sprintf("prerequisite %s is %s", dep.WorkerID, dep.State)
+	for i, dep := range task.Dependencies {
+		if dep.WorkerID != task.AfterWorkers[i] || dep.State != api.WorkerDependencyStateReady {
+			return false
 		}
 	}
-	return true, ""
+	return true
 }
 
 // FromRow maps a generated worker_jobs row onto the wire type.
@@ -95,23 +94,15 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	}
 	var damage []error
 	if r.FilesJson.Valid && r.FilesJson.String != "" && r.FilesJson.String != "null" {
-		if err := db.UnmarshalJSON(r.FilesJson, &task.Files); err != nil {
+		var files []string
+		if err := db.UnmarshalJSON(r.FilesJson, &files); err != nil {
 			damage = append(damage, fmt.Errorf("files: %w", err))
-		}
-	}
-	scope, scopeErr := scopeFromRow(r.ScopeJson)
-	if scopeErr != nil {
-		damage = append(damage, scopeErr)
-	} else {
-		task.Scope = scope
-	}
-	if r.ResultJson.Valid && r.ResultJson.String != "" && r.ResultJson.String != "null" {
-		var result api.WorkerResult
-		if err := db.UnmarshalJSON(r.ResultJson, &result); err != nil {
-			damage = append(damage, fmt.Errorf("result: %w", err))
 		} else {
-			task.Result = &result
+			task.Files = files
 		}
+	}
+	if err := readOutput(&task, r.ScopeJson, r.ResultJson, r.MergeStatus); err != nil {
+		damage = append(damage, err)
 	}
 	if r.FailureJson.Valid && r.FailureJson.String != "" && r.FailureJson.String != "null" {
 		var failure api.WorkerFailure
@@ -123,14 +114,6 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	}
 	if err := reader.resolveWorkerWorkspace(r, &task); err != nil {
 		return nil, err
-	}
-	if ms := db.StringFromNull(r.MergeStatus); ms != "" {
-		status := api.WorkerMergeStatus(ms)
-		if err := api.ValidateWorkerMergeStatus(status); err != nil {
-			damage = append(damage, err)
-		} else {
-			task.MergeStatus = status
-		}
 	}
 	if r.ToolLoopsUsed.Valid && r.ToolLoopsUsed.Int64 >= 0 {
 		task.ToolLoopsUsed = int(r.ToolLoopsUsed.Int64)
@@ -199,42 +182,73 @@ func scopeFromRow(raw sql.NullString) (*api.TaskScope, error) {
 	return &normalized, nil
 }
 
+func readOutput(task *api.WorkerTask, rawScope, rawResult, rawMerge sql.NullString) error {
+	var damage []error
+	scope, err := scopeFromRow(rawScope)
+	if err != nil {
+		damage = append(damage, err)
+	} else {
+		task.Scope = scope
+	}
+	var result *api.WorkerResult
+	if err := db.UnmarshalJSON(rawResult, &result); err != nil {
+		damage = append(damage, fmt.Errorf("result: %w", err))
+	} else {
+		task.Result = result
+	}
+	merge := api.WorkerMergeStatus(db.StringFromNull(rawMerge))
+	if err := api.ValidateWorkerMergeStatus(merge); err != nil {
+		damage = append(damage, err)
+	} else {
+		task.MergeStatus = merge
+	}
+	return errors.Join(damage...)
+}
+
 func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.WorkerTask) error {
 	rows, err := db.New(database).WorkerPrerequisiteStates(ctx, task.ID)
 	if err != nil {
 		return err
 	}
 	for _, row := range rows {
+		fact := Prerequisite(row)
 		task.AfterWorkers = append(task.AfterWorkers, row.ID)
-		task.Dependencies = append(task.Dependencies, api.WorkerDependency{
-			WorkerID: row.ID,
-			State:    prerequisiteState(row),
-		})
+		task.Dependencies = append(task.Dependencies, api.WorkerDependency{WorkerID: row.ID, State: fact.State})
 	}
 	return nil
 }
 
-// prerequisiteState reads one upstream prerequisite's state without failing the
-// dependent job when the producer's scope, result, or merge status is damaged.
-func prerequisiteState(row db.WorkerPrerequisiteStatesRow) api.WorkerDependencyState {
-	mergeStatus := api.WorkerMergeStatus(db.StringFromNull(row.MergeStatus))
-	if err := api.ValidateWorkerMergeStatus(mergeStatus); err != nil {
-		return api.WorkerDependencyStateUnreadable
+// Dependency records both the admission state and any cause for notifying
+// the coordinator, from the same observation of the effective producer.
+type Dependency struct {
+	State  api.WorkerDependencyState
+	Reason string
+	Damage error
+}
+
+// Prerequisite evaluates one effective round. A worker can be instructed
+// again, so only closure or a settled refusal warrants a notice for it.
+func Prerequisite(row db.WorkerPrerequisiteStatesRow) Dependency {
+	upstream := api.WorkerTask{Status: api.WorkerStatus(row.Status)}
+	if err := readOutput(&upstream, row.ScopeJson, row.ResultJson, row.MergeStatus); err != nil {
+		return Dependency{State: api.WorkerDependencyStateUnreadable, Damage: err}
 	}
-	upstream := api.WorkerTask{Status: api.WorkerStatus(row.Status), MergeStatus: mergeStatus}
-	scope, err := scopeFromRow(row.ScopeJson)
-	if err != nil {
-		return api.WorkerDependencyStateUnreadable
-	}
-	upstream.Scope = scope
-	if row.ResultJson.Valid && row.ResultJson.String != "" && row.ResultJson.String != "null" {
-		var result api.WorkerResult
-		if err := db.UnmarshalJSON(row.ResultJson, &result); err != nil {
-			return api.WorkerDependencyStateUnreadable
+	fact := Dependency{State: api.WorkerOutputState(&upstream)}
+	switch {
+	case fact.State == api.WorkerDependencyStateReady:
+		return fact
+	case row.WorkerID != "":
+		if row.ClosedAt.Valid {
+			fact.Reason = "closed"
+		} else if row.SettledAt.Valid && upstream.MergeStatus.IsRefused() {
+			fact.Reason = "rejected"
 		}
-		upstream.Result = &result
+	case upstream.Status.IsUnsuccessful():
+		fact.Reason = "failed"
+	case fact.State == api.WorkerDependencyStateBlocked:
+		fact.Reason = "rejected"
 	}
-	return api.WorkerOutputState(&upstream)
+	return fact
 }
 
 func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.WorkerTask) (error, error) {

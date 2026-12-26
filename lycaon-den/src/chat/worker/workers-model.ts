@@ -655,9 +655,17 @@ export function sessionWorkerRows(
 
 export function workerDependencyLabel(worker: WorkerTask): string | undefined {
   if (worker.status !== WORKER_STATUS.PENDING) return undefined;
-  const blocked = worker.dependencies?.filter((item) => item.state === WORKER_DEPENDENCY_STATE.BLOCKED).length ?? 0;
-  if (blocked > 0) return blocked === 1 ? "1 producer needs attention" : `${blocked} producers need attention`;
-  const waiting = worker.dependencies?.filter((item) => item.state === WORKER_DEPENDENCY_STATE.WAITING).length ?? 0;
-  if (waiting > 0) return waiting === 1 ? "Waiting for 1 producer" : `Waiting for ${waiting} producers`;
-  return undefined;
+  const counts = {
+    [WORKER_DEPENDENCY_STATE.READY]: 0,
+    [WORKER_DEPENDENCY_STATE.UNREADABLE]: 0,
+    [WORKER_DEPENDENCY_STATE.BLOCKED]: 0,
+    [WORKER_DEPENDENCY_STATE.WAITING]: 0,
+  };
+  for (const dependency of worker.dependencies ?? []) counts[dependency.state]++;
+  const { unreadable, blocked, waiting } = counts;
+  const reasons = [];
+  if (unreadable) reasons.push(unreadable === 1 ? "1 unreadable producer result" : `${unreadable} unreadable producer results`);
+  if (blocked) reasons.push(blocked === 1 ? "1 producer needs attention" : `${blocked} producers need attention`);
+  if (waiting) reasons.push(waiting === 1 ? "Waiting for 1 producer" : `Waiting for ${waiting} producers`);
+  return reasons.join(" · ") || undefined;
 }

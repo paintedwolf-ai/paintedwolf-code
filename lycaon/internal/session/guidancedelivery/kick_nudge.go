@@ -67,48 +67,38 @@ func (m *Service) DropSubject(sessionID string, id anchor.ID, subject string) bo
 // PendingIDs drops guidance whose live obligation has cleared and
 // lists the kicks the turn opening now delivers.
 func (m *Service) PendingIDs(ctx context.Context, sessionID string) []string {
-	return m.kicks.PendingKickIDsUnless(sessionID, m.cleared(ctx, sessionID))
+	return m.kicks.PendingKickIDsUnless(sessionID, func(id, subject string) bool {
+		cleared, err := m.cleared(ctx, sessionID, id, subject)
+		if err != nil {
+			slog.WarnContext(ctx, "keep worker guidance after read failure", "session_id", sessionID, "job_id", subject, "error", err)
+			return false
+		}
+		return cleared
+	})
 }
 
-// cleared reports guidance whose obligation cleared while it waited.
-func (m *Service) cleared(ctx context.Context, sessionID string) kick.KickSkip {
-	feedbackPending := anchor.InformRender(anchor.FeedbackPending)
-	roundNotice := anchor.InformRender(anchor.WorkerRoundNotice)
-	workerFinished := anchor.InformRender(anchor.WorkerTaskFinished)
-	return func(id, subject string) bool {
-		if anchor.SameInform(id, anchor.ReviewLoopContinue) || anchor.SameInform(id, anchor.ReviewLoopDecide) {
-			return m.workflows != nil && !m.workflows.Policy.ActiveReviewVerdictPending(ctx, sessionID)
+// A failed observation keeps the notice queued without authorizing delivery.
+func (m *Service) cleared(ctx context.Context, sessionID, id, subject string) (bool, error) {
+	switch {
+	case anchor.SameInform(id, anchor.ReviewLoopContinue), anchor.SameInform(id, anchor.ReviewLoopDecide):
+		return m.workflows != nil && !m.workflows.Policy.ActiveReviewVerdictPending(ctx, sessionID), nil
+	case anchor.SameInform(id, anchor.WorkerRoundNotice):
+		if m.rounds == nil {
+			return false, nil
 		}
-		if id == roundNotice {
-			if m.rounds == nil {
-				return false
-			}
-			running, err := m.rounds.RoundRunning(ctx, subject)
-			if err != nil {
-				slog.WarnContext(ctx, "preserve worker round notice after job read failure", "session_id", sessionID, "job_id", subject, "error", err)
-				return false
-			}
-			return !running
+		running, err := m.rounds.RoundRunning(ctx, subject)
+		return !running, err
+	case anchor.SameInform(id, anchor.WorkerTaskFinished):
+		if m.rounds == nil || strings.TrimSpace(subject) == "" {
+			return false, nil
 		}
-		if id == workerFinished || anchor.SameInform(id, anchor.WorkerTaskFinished) {
-			if m.rounds != nil && strings.TrimSpace(subject) != "" {
-				owed, _, err := m.rounds.CompletionOwed(ctx, sessionID, subject)
-				if err != nil {
-					slog.WarnContext(ctx, "preserve worker-finished kick after live completion read failure", "session_id", sessionID, "job_id", subject, "error", err)
-					return false
-				}
-				return !owed
-			}
-			return false
-		}
-		if id != feedbackPending {
-			return false
-		}
+		owed, _, err := m.rounds.CompletionOwed(ctx, sessionID, subject)
+		return !owed, err
+	case anchor.SameInform(id, anchor.FeedbackPending):
 		pending, known := m.pendingInput(ctx, sessionID)
-		if !known {
-			return false
-		}
-		return !pending
+		return known && !pending, nil
+	default:
+		return false, nil
 	}
 }
 
@@ -132,7 +122,6 @@ func (m *Service) EmitEager(ctx context.Context, sessionID string, id anchor.ID,
 // so a turn opened for one fact also sees the facts that waited before it.
 func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 	kicks := m.kicks
-	baseCleared := m.cleared(ctx, sessionID)
 	workerFinished := anchor.InformRender(anchor.WorkerTaskFinished)
 	renderCtx, ok, err := m.renderContext(ctx, sessionID)
 	if err != nil {
@@ -165,11 +154,13 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 				}
 				return false
 			}
-			return baseCleared(id, subject)
+			cleared, err := m.cleared(ctx, sessionID, id, subject)
+			observeErr = err
+			return err == nil && cleared
 		}
 		kickID := kicks.TakePendingKickIDUnless(sessionID, stagingCleared)
 		if observeErr != nil {
-			return fmt.Errorf("observe worker completion for kick staging: %w", observeErr)
+			return fmt.Errorf("observe worker guidance before delivery: %w", observeErr)
 		}
 		if kickID == "" {
 			return nil

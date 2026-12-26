@@ -3,12 +3,13 @@ package worker
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/timelayout"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -70,7 +71,7 @@ func (s *SQLStore) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, e
 			return nil, err
 		}
 		for _, row := range page {
-			task, ok, readErr := s.readTask(ctx, row.ID)
+			task, ok, readErr := s.pendingOutcome(ctx, row.ID)
 			if readErr != nil {
 				unread = append(unread, unreadOutcome{jobID: row.ID, cause: readErr})
 			} else if ok {
@@ -89,6 +90,23 @@ func (s *SQLStore) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, e
 		return out, unread
 	}
 	return out, nil
+}
+
+// A workflow hold has no decision to deliver. Only a decoded question can
+// publish an outcome while the job is still held.
+func (s *SQLStore) pendingOutcome(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found, err := s.readTask(ctx, id)
+	if err != nil || !found {
+		return nil, false, err
+	}
+	if task.Status == api.WorkerStatusHeld && task.Result != nil {
+		status, declared := task.Result.DeclaredStatus()
+		if !declared {
+			return nil, false, fmt.Errorf("%w: held job %s has an unknown result status", db.ErrDamaged, id)
+		}
+		return task, status == api.WorkerSummaryStatusNeedsDecision, nil
+	}
+	return task, task.Status.IsTerminal(), nil
 }
 
 // unreadOutcomesError names the jobs whose outcome is pending and could not be read.

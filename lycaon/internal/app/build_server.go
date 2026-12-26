@@ -446,17 +446,8 @@ func (b *serveBuilder) wireOrchestrator() error {
 func (b *serveBuilder) blockedPrerequisites() *worker.BlockedPrerequisites {
 	queries := db.New(b.storage.Database)
 	return &worker.BlockedPrerequisites{
-		List: func(ctx context.Context) ([]worker.BlockedPrerequisite, error) {
-			rows, err := queries.ListBlockedWorkerPrerequisites(ctx)
-			out := make([]worker.BlockedPrerequisite, 0, len(rows))
-			for _, r := range rows {
-				out = append(out, worker.BlockedPrerequisite{ConsumerJobID: r.ConsumerID, ProducerJobID: r.ProducerJobID, Reason: r.Reason})
-			}
-			return out, err
-		},
-		Unreadable: queries.ListUnreadablePrerequisiteProducers,
-		Jobs:       b.workerRuntime.Queue,
-		Notify:     b.sessions.Manager.Coordinator.Workers.PrerequisiteBlocked,
+		List:   queries.WorkerPrerequisiteStates,
+		Notify: b.sessions.Manager.Coordinator.Workers.PrerequisiteBlocked,
 	}
 }
 

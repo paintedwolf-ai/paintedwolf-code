@@ -45,7 +45,15 @@ describe("workers-model", () => {
   it("summarizes waiting dependencies and makes readiness part of row identity", () => {
     const pending = { ...worker("consumer", "pending"), dependencies: [{ worker_id: "p", state: "waiting" as const }] };
     const blocked = { ...pending, dependencies: [{ worker_id: "p", state: "blocked" as const }] };
-    expect(workerStoreFingerprint(pending)).not.toBe(workerStoreFingerprint(blocked));
+    const damaged = { ...pending, dependencies: [{ worker_id: "d", state: "unreadable" as const }] };
+    const mixed = { ...pending, dependencies: [
+      ...damaged.dependencies, ...pending.dependencies, { worker_id: "b", state: "blocked" as const },
+      { worker_id: "r", state: "ready" as const }, { worker_id: "e", state: "unreadable" as const },
+    ] };
+    expect(new Set([pending, blocked, damaged].map(workerStoreFingerprint)).size).toBe(3);
+    expect(workerDependencyLabel(damaged)).toBeDefined();
+    expect(workerDependencyLabel(mixed)?.match(/\d+/g)).toEqual(["2", "1", "1"]);
+    expect(workerDependencyLabel({ ...pending, dependencies: [{ worker_id: "p", state: "ready" }] })).toBeUndefined();
     expect(workerDependencyLabel({ ...pending, status: "canceled" })).toBeUndefined();
   });
   it.each([

@@ -4,11 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -68,6 +68,10 @@ func (s *SQLStore) ClaimNext(ctx context.Context, req ClaimRequest, maxRunning i
 		if errors.Is(err, ErrNoPendingJobs) {
 			continue
 		}
+		if errors.Is(err, ErrWorkerPrerequisitesPending) {
+			afterCreatedAt, afterID = next.CreatedAt, next.ID
+			continue
+		}
 		if db.IsDamaged(err) {
 			s.damaged.LeaveOut(ctx, next.ID, "a pending worker job cannot be read and is left out until it is repaired",
 				"job_id", next.ID, "error", err)
@@ -98,6 +102,17 @@ func (s *SQLStore) claimJob(ctx context.Context, id string, req ClaimRequest, ma
 		if err != nil {
 			return err
 		}
+		row, err := q.GetWorkerJob(ctx, claimed)
+		if err != nil {
+			return err
+		}
+		task, err = s.jobs.FromRow(ctx, tx, row)
+		if err != nil {
+			return err
+		}
+		if !jobstate.PrerequisitesReady(task) {
+			return ErrWorkerPrerequisitesPending
+		}
 		if err := q.InsertWorkerAttempt(ctx, db.InsertWorkerAttemptParams{
 			ID:          uuid.NewString(),
 			ClaimToken:  claimToken,
@@ -108,17 +123,6 @@ func (s *SQLStore) claimJob(ctx context.Context, id string, req ClaimRequest, ma
 		}
 		if err := s.emitJobTx(ctx, tx, claimed); err != nil {
 			return err
-		}
-		row, err := q.GetWorkerJob(ctx, claimed)
-		if err != nil {
-			return err
-		}
-		task, err = s.jobs.FromRow(ctx, tx, row)
-		if err != nil {
-			return err
-		}
-		if ready, _ := jobstate.PrerequisitesReady(task); !ready {
-			return ErrNoPendingJobs
 		}
 		return nil
 	})

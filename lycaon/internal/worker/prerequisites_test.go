@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -242,7 +243,62 @@ func TestWorkerMergeStatusBoundaryReadsAndWrites(t *testing.T) {
 
 	consumerRow, err := db.New(database).GetWorkerJob(ctx, consumerID)
 	testutil.FailErr(t, "get consumer row", err)
-	if _, err := (jobstate.Reader{}).FromRow(ctx, database, consumerRow); err == nil {
-		t.Fatal("FromRow accepted unknown persisted merge_status on prerequisite; expected error")
+	dependent, err := (jobstate.Reader{}).FromRow(ctx, database, consumerRow)
+	testutil.FailErr(t, "read dependent of damaged producer", err)
+	if len(dependent.Dependencies) != 1 || dependent.Dependencies[0].WorkerID != producerID ||
+		dependent.Dependencies[0].State != api.WorkerDependencyStateUnreadable {
+		t.Fatalf("dependencies after merge status damage = %+v", dependent.Dependencies)
+	}
+}
+
+type distinctAdmissions map[string]bool
+
+func (a distinctAdmissions) WithTaskAdmission(_ context.Context, task api.WorkerTask, claim func() error) error {
+	if a[task.ParentSessionID] {
+		return errors.New("reselected a dependent before considering the other session")
+	}
+	a[task.ParentSessionID] = true
+	return claim()
+}
+
+func TestUnreadableDependencyDoesNotBlockAnotherSession(t *testing.T) {
+	for name, damage := range map[string]string{
+		"scope":  `scope_json = '{"mode":"read","paths":42}'`,
+		"result": `result_json = '{"status":"complete","summary":42}'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			q := newTestQueue(t, 4, testdbseed.DefaultProjectID, "parent", "other")
+			id := enqueueCancellationWorker(t, q)
+			won, err := q.Complete(ctx, claimCancellationWorker(t, q), api.WorkerResult{Status: "complete"})
+			if !won || err != nil {
+				t.Fatalf("complete producer = %v, %v", won, err)
+			}
+			for _, task := range []api.WorkerTask{
+				{ID: "dependent", ParentSessionID: "parent", AfterWorkers: []string{id}},
+				{ID: "independent", ParentSessionID: "other"},
+			} {
+				task.ProjectID, task.AgentType, task.Status = testdbseed.DefaultProjectID, "implementer", api.WorkerStatusPending
+				task.Prompt, task.Brief, task.ExecutionTarget = "work", "work", api.ExecutionTargetLocal
+				testutil.FailErr(t, "insert pending job", q.store.InsertTask(ctx, task))
+			}
+			_, err = q.db.ExecContext(ctx, "UPDATE worker_jobs SET "+damage+" WHERE id = ?", id)
+			testutil.FailErr(t, "damage producer", err)
+			task, err := q.store.ClaimNext(ctx, ClaimRequest{ClaimedBy: "fixture"}, 4, distinctAdmissions{})
+			testutil.FailErr(t, "claim in another session", err)
+			if task.ID != "independent" {
+				t.Fatalf("claimed %s before repair", task.ID)
+			}
+			var attempts int
+			testutil.FailErr(t, "count attempts", q.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM worker_attempts WHERE worker_job_id = 'dependent'`).Scan(&attempts))
+			if attempts != 0 {
+				t.Fatalf("recorded %d attempts before repair", attempts)
+			}
+			_, err = q.db.ExecContext(ctx, `UPDATE worker_jobs SET scope_json = '{"mode":"read"}', result_json = '{"status":"complete"}' WHERE id = ?`, id)
+			testutil.FailErr(t, "repair producer", err)
+			if got := claimCancellationWorker(t, q); got.ID != "dependent" || got.Attempt != 1 {
+				t.Fatalf("after repair claimed %+v", got)
+			}
+		})
 	}
 }

@@ -70,46 +70,6 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
          AND CASE WHEN json_valid(probe.failure_json) THEN json_extract(probe.failure_json, '$.retry_not_before_ms') END > 0
          AND CASE WHEN json_valid(probe.failure_json) THEN json_extract(probe.failure_json, '$.provider_route') END = CASE WHEN json_valid(worker_jobs.failure_json) THEN json_extract(worker_jobs.failure_json, '$.provider_route') END
     ), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER))
-  AND NOT EXISTS (
-    SELECT 1 FROM worker_prerequisites dependency
-    -- A long-lived producer is ready on its latest round, not the one named.
-    JOIN worker_jobs upstream ON upstream.id = COALESCE((SELECT latest.job_id FROM worker_rounds origin
-        JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-        WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
-    WHERE dependency.worker_job_id = worker_jobs.id
-      AND (upstream.status !=
-          -- codegen:WorkerStatus=complete:start
-          'complete'
-          -- codegen:WorkerStatus=complete:end
-        OR COALESCE(CASE WHEN json_valid(upstream.result_json) THEN json_extract(upstream.result_json, '$.status') END, '') NOT IN (
-            -- codegen:WorkerSummaryStatus.satisfies_dependents:start
-            'complete', 'open'
-            -- codegen:WorkerSummaryStatus.satisfies_dependents:end
-          )
-        OR (upstream.scope_json IS NOT NULL AND upstream.scope_json != '' AND upstream.scope_json != 'null'
-            AND (NOT json_valid(upstream.scope_json)
-                 OR CASE WHEN json_valid(upstream.scope_json) THEN json_type(upstream.scope_json) END != 'object'
-                 OR COALESCE(CASE WHEN json_valid(upstream.scope_json) THEN json_extract(upstream.scope_json, '$.mode') END, '') NOT IN ('',
-                     -- codegen:TaskScopeMode=read:start
-                     'read'
-                     -- codegen:TaskScopeMode=read:end
-                     ,
-                     -- codegen:TaskScopeMode=write:start
-                     'write'
-                     -- codegen:TaskScopeMode=write:end
-                 )))
-        OR (COALESCE(upstream.merge_status, '') != ''
-            AND upstream.merge_status NOT IN ('pending', 'applying', 'merged', 'rebasing', 'orphaned', 'rejected', 'aborted'))
-        OR (CASE WHEN json_valid(upstream.scope_json) THEN json_extract(upstream.scope_json, '$.mode') END =
-          -- codegen:TaskScopeMode=write:start
-          'write'
-          -- codegen:TaskScopeMode=write:end
-      AND COALESCE(upstream.merge_status, '') !=
-          -- codegen:WorkerMergeStatus=merged:start
-          'merged'
-          -- codegen:WorkerMergeStatus=merged:end
-      ))
-  )
   AND worker_jobs.execution_target = sqlc.arg(execution_target)
   AND (sqlc.arg(project_id) = '' OR worker_jobs.project_id = sqlc.arg(project_id))
   AND (
@@ -140,46 +100,6 @@ WHERE worker_jobs.id = sqlc.arg(id) AND status = 'pending' AND cancel_requested_
          AND CASE WHEN json_valid(probe.failure_json) THEN json_extract(probe.failure_json, '$.retry_not_before_ms') END > 0
          AND CASE WHEN json_valid(probe.failure_json) THEN json_extract(probe.failure_json, '$.provider_route') END = CASE WHEN json_valid(worker_jobs.failure_json) THEN json_extract(worker_jobs.failure_json, '$.provider_route') END
     ), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER))
-  AND NOT EXISTS (
-    SELECT 1 FROM worker_prerequisites dependency
-    -- A long-lived producer is ready on its latest round, not the one named.
-    JOIN worker_jobs upstream ON upstream.id = COALESCE((SELECT latest.job_id FROM worker_rounds origin
-        JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-        WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
-    WHERE dependency.worker_job_id = worker_jobs.id
-      AND (upstream.status !=
-          -- codegen:WorkerStatus=complete:start
-          'complete'
-          -- codegen:WorkerStatus=complete:end
-        OR COALESCE(CASE WHEN json_valid(upstream.result_json) THEN json_extract(upstream.result_json, '$.status') END, '') NOT IN (
-            -- codegen:WorkerSummaryStatus.satisfies_dependents:start
-            'complete', 'open'
-            -- codegen:WorkerSummaryStatus.satisfies_dependents:end
-          )
-        OR (upstream.scope_json IS NOT NULL AND upstream.scope_json != '' AND upstream.scope_json != 'null'
-            AND (NOT json_valid(upstream.scope_json)
-                 OR CASE WHEN json_valid(upstream.scope_json) THEN json_type(upstream.scope_json) END != 'object'
-                 OR COALESCE(CASE WHEN json_valid(upstream.scope_json) THEN json_extract(upstream.scope_json, '$.mode') END, '') NOT IN ('',
-                     -- codegen:TaskScopeMode=read:start
-                     'read'
-                     -- codegen:TaskScopeMode=read:end
-                     ,
-                     -- codegen:TaskScopeMode=write:start
-                     'write'
-                     -- codegen:TaskScopeMode=write:end
-                 )))
-        OR (COALESCE(upstream.merge_status, '') != ''
-            AND upstream.merge_status NOT IN ('pending', 'applying', 'merged', 'rebasing', 'orphaned', 'rejected', 'aborted'))
-        OR (CASE WHEN json_valid(upstream.scope_json) THEN json_extract(upstream.scope_json, '$.mode') END =
-          -- codegen:TaskScopeMode=write:start
-          'write'
-          -- codegen:TaskScopeMode=write:end
-      AND COALESCE(upstream.merge_status, '') !=
-          -- codegen:WorkerMergeStatus=merged:start
-          'merged'
-          -- codegen:WorkerMergeStatus=merged:end
-      ))
-  )
   AND (CAST(sqlc.arg(max_running) AS INTEGER) <= 0 OR
        (SELECT COUNT(*) FROM worker_jobs active
         WHERE active.status = 'running' AND active.execution_target = worker_jobs.execution_target) < sqlc.arg(max_running))
@@ -489,11 +409,7 @@ WHERE (
         'complete', 'failed', 'canceled'
         -- codegen:WorkerStatus.terminal:end
     ) OR
-    (status = 'held' AND (
-        (result_json IS NOT NULL AND result_json != ''
-         AND (NOT json_valid(result_json) OR CASE WHEN json_valid(result_json) THEN json_type(result_json) END != 'object'))
-        OR CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.status') END = 'needs_decision'
-    ))
+    status = 'held'
 )
   AND NOT EXISTS (
     SELECT 1 FROM worker_outcome_deliveries delivery
@@ -518,11 +434,7 @@ WHERE project_id = sqlc.arg(project_id)
       'complete', 'failed', 'canceled'
       -- codegen:WorkerStatus.terminal:end
     ) OR
-    (status = 'held' AND (
-        (result_json IS NOT NULL AND result_json != ''
-         AND (NOT json_valid(result_json) OR CASE WHEN json_valid(result_json) THEN json_type(result_json) END != 'object'))
-        OR CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.status') END = 'needs_decision'
-    ))
+    status = 'held'
   )
   AND NOT EXISTS (
     SELECT 1 FROM worker_outcome_deliveries delivery
@@ -703,70 +615,26 @@ JOIN worker_jobs consumer ON consumer.id = dependency.worker_job_id
 WHERE dependency.prerequisite_id = ? AND consumer.status = 'pending'
 ORDER BY dependency.worker_job_id;
 
--- name: ListBlockedWorkerPrerequisites :many
--- A job-only producer that failed, or whose changes are gone, can never be
--- met. A long-lived producer can be instructed again, so only closing it, or
--- a rejection of its latest round's changes with no round after, ends it.
-SELECT DISTINCT consumer.id AS consumer_id, dependency.prerequisite_id AS producer_job_id,
-    CAST(CASE
-        WHEN origin.job_id IS NOT NULL AND producer.closed_at IS NOT NULL THEN 'closed'
-        WHEN origin.job_id IS NULL AND upstream.status IN (
-            -- codegen:WorkerStatus.unsuccessful:start
-            'failed', 'canceled'
-            -- codegen:WorkerStatus.unsuccessful:end
-        ) THEN 'failed'
-        ELSE 'rejected'
-    END AS TEXT) AS reason
+-- name: WorkerPrerequisiteStates :many
+-- The declared edge stays fixed. Only the latest round supplies its output.
+-- An empty consumer selects all pending jobs for the notification pass.
+SELECT consumer.id AS consumer_id, consumer.parent_session_id, dependency.prerequisite_id AS id,
+       upstream.id AS producer_id, upstream.status, upstream.scope_json, upstream.result_json,
+       upstream.merge_status, CAST(COALESCE(origin.worker_id, '') AS TEXT) AS worker_id,
+       producer.closed_at, latest.settled_at
 FROM worker_prerequisites dependency
 JOIN worker_jobs consumer ON consumer.id = dependency.worker_job_id
-JOIN worker_jobs upstream ON upstream.id = dependency.prerequisite_id
 LEFT JOIN worker_rounds origin ON origin.job_id = dependency.prerequisite_id
 LEFT JOIN workers producer ON producer.id = origin.worker_id
-WHERE consumer.status = 'pending' AND (
-  (origin.job_id IS NULL AND (
-    upstream.status IN (
-        -- codegen:WorkerStatus.unsuccessful:start
-        'failed', 'canceled'
-        -- codegen:WorkerStatus.unsuccessful:end
-    ) OR
-    (upstream.status = 'complete' AND (
-      ((upstream.result_json IS NULL OR upstream.result_json = ''
-        OR (json_valid(upstream.result_json) AND CASE WHEN json_valid(upstream.result_json) THEN json_type(upstream.result_json) END = 'object'))
-       AND COALESCE(CASE WHEN json_valid(upstream.result_json) THEN json_extract(upstream.result_json, '$.status') END, '') NOT IN (
-          -- codegen:WorkerSummaryStatus.satisfies_dependents:start
-          'complete', 'open'
-          -- codegen:WorkerSummaryStatus.satisfies_dependents:end
-        )) OR
-      (CASE WHEN json_valid(upstream.scope_json) THEN json_extract(upstream.scope_json, '$.mode') END = 'write' AND upstream.merge_status IN (
-          -- codegen:WorkerMergeStatus.unlanded:start
-          'orphaned', 'rejected', 'aborted'
-          -- codegen:WorkerMergeStatus.unlanded:end
-      ))
-    ))
-  )) OR
-  (origin.job_id IS NOT NULL AND (
-    producer.closed_at IS NOT NULL OR
-    EXISTS (
-      SELECT 1 FROM worker_rounds latest JOIN worker_jobs latest_job ON latest_job.id = latest.job_id
-      WHERE latest.worker_id = origin.worker_id AND latest.settled_at IS NOT NULL
-        AND latest.ordinal = (SELECT MAX(ordinal) FROM worker_rounds WHERE worker_id = origin.worker_id)
-        AND latest_job.merge_status IN (
-            -- codegen:WorkerMergeStatus.refused:start
-            'orphaned', 'rejected'
-            -- codegen:WorkerMergeStatus.refused:end
-        )
-    )
-  ))
+LEFT JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
+    AND latest.ordinal = (SELECT MAX(r.ordinal) FROM worker_rounds r WHERE r.worker_id = origin.worker_id)
+JOIN worker_jobs upstream ON upstream.id = COALESCE(latest.job_id, dependency.prerequisite_id)
+WHERE dependency.worker_job_id IN (
+    SELECT CAST(sqlc.arg(consumer_id) AS TEXT)
+    UNION ALL
+    SELECT id FROM worker_jobs WHERE CAST(sqlc.arg(consumer_id) AS TEXT) = '' AND status = 'pending'
 )
-ORDER BY consumer.id;
-
--- name: WorkerPrerequisiteStates :many
-SELECT dependency.prerequisite_id AS id, upstream.status, upstream.scope_json, upstream.result_json, upstream.merge_status
-FROM worker_prerequisites dependency
-JOIN worker_jobs upstream ON upstream.id = COALESCE((SELECT latest.job_id FROM worker_rounds origin
-    JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-    WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
-WHERE dependency.worker_job_id = ? ORDER BY dependency.prerequisite_id;
+ORDER BY consumer.id, dependency.prerequisite_id;
 
 -- name: ListFailedWorkerFindingNotes :many
 WITH RECURSIVE ancestors(id,parent_session_id) AS (
@@ -780,27 +648,15 @@ FROM findings f JOIN ancestors a ON a.id = f.session_id AND a.parent_session_id 
 WHERE f.agent = sqlc.arg(job_id)
 ORDER BY f.id LIMIT 8;
 
--- name: ListUnreadablePrerequisiteProducers :many
-SELECT DISTINCT upstream.id
-FROM worker_prerequisites dependency
-JOIN worker_jobs consumer ON consumer.id = dependency.worker_job_id
-JOIN worker_jobs upstream ON upstream.id = dependency.prerequisite_id
-WHERE consumer.status = 'pending'
-  AND upstream.status = 'complete'
-  AND (
-    (upstream.result_json IS NOT NULL AND upstream.result_json != ''
-     AND (NOT json_valid(upstream.result_json) OR CASE WHEN json_valid(upstream.result_json) THEN json_type(upstream.result_json) END != 'object'))
-    OR (upstream.scope_json IS NOT NULL AND upstream.scope_json != '' AND upstream.scope_json != 'null'
-        AND (NOT json_valid(upstream.scope_json) OR CASE WHEN json_valid(upstream.scope_json) THEN json_type(upstream.scope_json) END != 'object'))
-  )
-ORDER BY upstream.id;
-
 -- name: LatestAcceptedWorkerReport :one
-SELECT CAST(json_extract(m.tool_result_json,'$.worker_report') AS TEXT) AS acceptance, m.ts AS accepted_at
+-- An unreadable candidate must reach the reader before any older acceptance.
+SELECT m.tool_result_json, m.ts AS accepted_at
 FROM messages m JOIN worker_jobs w ON m.session_id = w.child_session_id AND m.worker_job_id = w.id
 WHERE w.id = sqlc.arg(job_id) AND m.role = 'tool'
-  AND json_valid(m.tool_result_json)
-  AND json_extract(m.tool_result_json, '$.tool') = 'complete_leg'
-  AND json_extract(m.tool_result_json, '$.outcome') = 'completed'
-  AND json_extract(m.tool_result_json, '$.worker_report.worker_id') = w.id
+  AND CASE WHEN json_valid(m.tool_result_json) THEN
+      json_type(m.tool_result_json) != 'object' OR
+      (json_extract(m.tool_result_json, '$.tool') = 'complete_leg'
+       AND json_extract(m.tool_result_json, '$.outcome') = 'completed'
+       AND json_type(m.tool_result_json, '$.worker_report') IS NOT NULL)
+      ELSE 1 END
 ORDER BY m.ord DESC LIMIT 1;

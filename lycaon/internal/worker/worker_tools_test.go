@@ -358,35 +358,38 @@ func TestPrerequisiteFollowsTheProducersLatestRound(t *testing.T) {
 		AgentType: "repo-researcher", Status: api.WorkerStatusPending, ExecutionTarget: api.ExecutionTargetLocal,
 		Prompt: "use the survey", Brief: "use the survey", AfterWorkers: []string{"job-1"},
 	}))
-	next := func() string {
+	ready := func() bool {
 		t.Helper()
-		row, err := db.New(f.db).NextPendingWorkerJob(t.Context(), db.NextPendingWorkerJobParams{ExecutionTarget: "local", ProjectID: ""})
-		if db.IsNoRows(err) {
-			return ""
+		task, found, err := f.queue.ReadTask(t.Context(), "job-c")
+		testutil.FailErr(t, "read dependent job", err)
+		if !found || len(task.Dependencies) != 1 || task.Dependencies[0].WorkerID != "job-1" {
+			t.Fatalf("missing declared producer: %+v", task)
 		}
-		testutil.FailErr(t, "next pending", err)
-		return row.ID
+		return task.Dependencies[0].State == api.WorkerDependencyStateReady
 	}
-	if got := next(); got != "job-c" {
-		t.Fatalf("consumer of a delivered producer not runnable: next = %q", got)
+	if !ready() {
+		t.Fatal("consumer of a delivered producer not runnable")
 	}
 	_, err := f.run(t, InstructWorkerTool, "call-1", map[string]any{"worker": "surveyor", "instructions": "recheck the encoder"})
 	testutil.FailErr(t, "send back", err)
 	round2 := latestJob(t, f.db)
-	if got := next(); got != round2 {
-		t.Fatalf("consumer ran while its producer works: next = %q", got)
+	if ready() {
+		t.Fatal("consumer ready while producer works")
 	}
 	if _, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), "job-c"); !errors.Is(err, ErrWorkerPrerequisitesPending) {
 		t.Fatalf("branch claim while the producer works: err = %v", err)
 	}
 	claimed, err := f.queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim producer", err)
+	if claimed.ID != round2 {
+		t.Fatalf("claimed %s instead of %s", claimed.ID, round2)
+	}
 	won, err := f.queue.Complete(t.Context(), claimed, api.WorkerResult{Status: "complete", CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}})
 	if err != nil || !won {
 		t.Fatalf("complete producer: won=%v err=%v", won, err)
 	}
-	if got := next(); got != "job-c" {
-		t.Fatalf("consumer still held after its producer delivered again: next = %q", got)
+	if !ready() {
+		t.Fatal("consumer still held after its producer delivered again")
 	}
 	if _, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), "job-c"); err != nil {
 		t.Fatalf("branch claim after the producer delivered again: %v", err)

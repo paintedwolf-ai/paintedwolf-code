@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
@@ -455,5 +456,28 @@ func TestPollerContinuesAfterInitialMaintenanceFailure(t *testing.T) {
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("poller exit=%v", err)
+	}
+}
+
+func TestUnreadableReportCannotExposeOlderAcceptance(t *testing.T) {
+	ctx := t.Context()
+	q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent", "child")
+	id := enqueueCancellationWorker(t, q)
+	testutil.FailErr(t, "bind child", q.SetChildSessionID(ctx, id, "child"))
+	acceptReport(t, q, id, "child")
+	testdbseed.InsertSessionEntry(t, q.db, "later-entry", "child", 2)
+	_, err := q.db.ExecContext(ctx, `INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, worker_job_id, tool_result_json, seq, ord, ts)
+		SELECT 'later', 'later-entry', session_id, role, content, origin, authority, trust_tier, worker_job_id, '[]', 2, 2, ts FROM messages WHERE id='report'`)
+	testutil.FailErr(t, "insert damaged later result", err)
+	queries := db.New(q.db)
+	if result, _, err := latestAcceptedReport(ctx, queries, id); !db.IsDamaged(err) || result != nil {
+		t.Fatalf("latest accepted report = %+v, %v", result, err)
+	}
+	_, err = q.db.ExecContext(ctx, `UPDATE messages SET tool_result_json='{"tool":"read","outcome":"completed"}' WHERE id='later'`)
+	testutil.FailErr(t, "restore unrelated tool result", err)
+	result, _, err := latestAcceptedReport(ctx, queries, id)
+	testutil.FailErr(t, "read accepted report", err)
+	if result == nil || result.WorkerID != id {
+		t.Fatalf("recovered acceptance = %+v", result)
 	}
 }

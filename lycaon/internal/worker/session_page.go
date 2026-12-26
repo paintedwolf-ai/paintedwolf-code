@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -116,13 +117,14 @@ func (q *SQLQueue) ListSessionPage(ctx context.Context, query SessionPageQuery) 
 		}
 		for _, row := range rows {
 			task, err := q.store.jobs.FromRow(ctx, q.store.db, row)
-			if err != nil {
-				if db.IsDamaged(err) {
-					q.damaged.LeaveOut(ctx, row.ID, "a worker job on the session page cannot be read and is left out until it is repaired",
-						"job_id", row.ID, "error", err)
-					continue
-				}
-				return SessionPage{}, err
+			readable, damaged, readErr := jobstate.ReadableTask(task, err)
+			if readErr != nil {
+				return SessionPage{}, readErr
+			}
+			if damaged {
+				q.damaged.LeaveOut(ctx, readable.ID, "a worker job on the session page cannot be read and is left out until it is repaired",
+					"job_id", readable.ID, "error", err)
+				continue
 			}
 			q.damaged.Read(row.ID)
 			if query.Family && task.ParentSessionID != "" && task.ParentSessionID != rootSessionID {
