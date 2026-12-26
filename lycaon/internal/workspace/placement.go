@@ -247,17 +247,6 @@ func removeLayoutMirror(ctx context.Context, stateRoot, physical, logical string
 	return metadataKept, ErrBranchRetained
 }
 
-// placedTreeSuperseded reports a placed tree that restore replaced with one in
-// the state folder, which is the copy every read now resolves to.
-func placedTreeSuperseded(stateRoot, branchRoot string) bool {
-	if enginepaths.WorkerPlacementFolderOf(branchRoot) == "" {
-		return false
-	}
-	projectKey, jobID := branchIdentity(branchRoot)
-	_, err := os.Lstat(filepath.Join(enginepaths.WorkerBranchesRootUnder(stateRoot), projectKey, jobID))
-	return err == nil
-}
-
 func listAllSandboxEntries(stateRoot, branchRoot, primaryDir string) (sandboxListing, error) {
 	volumes, err := workerplacement.OpenVolumes(stateRoot)
 	if err != nil {

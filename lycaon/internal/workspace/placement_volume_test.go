@@ -575,15 +575,17 @@ func TestStateFolderTreeWinsOverAStaleRecordAfterRestore(t *testing.T) {
 	if physical != restored {
 		t.Fatalf("physical = %s, want the restored tree %s", physical, restored)
 	}
-	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, nil, func(context.Context) (map[string]struct{}, error) {
+	// Reads prefer the restored tree, but both locations share the job's
+	// recovery claims until the job is released.
+	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, fixture.mgr.PrepareFolderRelease, func(context.Context) (map[string]struct{}, error) {
 		return map[string]struct{}{"job": {}}, nil
 	})
 	testutil.FailErr(t, "reconcile", err)
-	if removed != 1 {
+	if removed != 0 {
 		t.Fatalf("removed = %d", removed)
 	}
-	if _, err := os.Lstat(binding.Root); !os.IsNotExist(err) {
-		t.Fatalf("superseded placed tree remains: %v", err)
+	if _, err := os.Lstat(binding.Root); err != nil {
+		t.Fatalf("retained placement was removed: %v", err)
 	}
 	if _, err := os.Lstat(restored); err != nil {
 		t.Fatalf("restored tree was removed: %v", err)
