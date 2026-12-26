@@ -4,8 +4,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
@@ -123,5 +125,55 @@ func TestRemovalPreservesLateChanges(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestRemovalObservesChangesDuringArchiveRead(t *testing.T) {
+	for _, change := range []string{"added", "edited", "replaced"} {
+		t.Run(change, func(t *testing.T) {
+			f, draft := newCommittedSave(t, true)
+			reg := f.reopen(t)
+			engine := NewPromotionEngine(reg, nil)
+			lock := bloblifecycle.ForDevice(filepath.Dir(filepath.Dir(draft)))
+			done := make(chan error, 1)
+			late := filepath.Join(draft, "idea.txt")
+			func() {
+				lock.RLock()
+				defer lock.RUnlock()
+				go func() {
+					_, err := engine.Run(t.Context(), f.projectID)
+					done <- err
+				}()
+				// A pending writer excludes new readers even while this archive is open.
+				for lock.TryRLock() {
+					lock.RUnlock()
+					select {
+					case err := <-done:
+						t.Fatalf("cleanup bypassed the archive reader: %v", err)
+					case <-t.Context().Done():
+						t.Fatal("cleanup never requested exclusive access")
+					default:
+						runtime.Gosched()
+					}
+				}
+				switch change {
+				case "added":
+					late = filepath.Join(draft, "notes", "late.md")
+				case "replaced":
+					testutil.FailErr(t, "move original tree", os.Rename(draft, draft+".aside"))
+					testutil.FailErr(t, "replace tree", os.Mkdir(draft, 0o700))
+				}
+				testutil.FailErr(t, "write while reader holds archive", os.WriteFile(late, []byte("late"), 0o600))
+			}()
+			testutil.FailErr(t, "finish committed save", <-done)
+			if got := f.leftover(t); !SamePath(got, draft) {
+				t.Fatalf("leftover after restart = %q, want %q", got, draft)
+			}
+			got, err := os.ReadFile(late)
+			testutil.FailErr(t, "read retained file", err)
+			if string(got) != "late" {
+				t.Fatalf("retained text = %q", got)
+			}
+		})
 	}
 }
