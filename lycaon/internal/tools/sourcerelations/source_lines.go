@@ -12,7 +12,12 @@ import (
 )
 
 func (b *rootBinder) readSourceLines(ctx context.Context, req recordrelations.Request) ([]recordrelations.SourceLinesRow, []recordrelations.Incomplete, error) {
-	before := b.settle(ctx)
+	return readWithWindowGaps(ctx, b, func() ([]recordrelations.SourceLinesRow, []recordrelations.Incomplete, error) {
+		return b.lineRows(ctx, req)
+	}, nil)
+}
+
+func (b *rootBinder) lineRows(ctx context.Context, req recordrelations.Request) ([]recordrelations.SourceLinesRow, []recordrelations.Incomplete, error) {
 	pathFilter, _ := req.Equal["path"].(string)
 
 	paths := []string{pathFilter}
@@ -27,7 +32,7 @@ func (b *rootBinder) readSourceLines(ctx context.Context, req recordrelations.Re
 	if err != nil {
 		return nil, nil, err
 	}
-	_, gaps := b.windowGaps(before)
+	var gaps []recordrelations.Incomplete
 	var rows []recordrelations.SourceLinesRow
 	hidden := false
 	for _, rel := range paths {
