@@ -44,7 +44,9 @@ type SQLQueue struct {
 	mu                sync.Mutex
 	cancelReports     ChangeReportDeps
 	runnable          *runnableSignal
+	waitLoop          WaitLoop
 	changes           *jobChanges
+	damaged           db.DamagedRows
 }
 
 // SetCancellationReports wires observations for cancellation and crash recovery.

@@ -1,0 +1,1 @@
+{% if completed %}The command completed. Its output is not available yet, and running it again repeats its effects.{% else %}The result of this command could not be read, so it is not known whether it finished. Check what it changed before running it again.{% endif %}

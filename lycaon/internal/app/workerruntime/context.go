@@ -98,10 +98,10 @@ func (r *Runtime) wireWorkerContext(deps Dependencies) error {
 		return fmt.Errorf("playbooks: %w", err)
 	}
 	legToolLister := workercontext.LegToolListerFunc(func(ctx context.Context, sess *wire.Session, profileID string) []string {
-		policy := deps.Sessions.Manager.Coordinator.Guards.Policy()
 		if sess == nil {
 			return nil
 		}
+		policy := deps.Sessions.Manager.Coordinator.Guards.Policy()
 		return offeredLegTools(
 			policy.ListForPrompt(ctx, sess, profileID),
 			deps.Sessions.Manager.Profiles.ProjectMachine(ctx, sess, profileID),
@@ -123,8 +123,8 @@ func (r *Runtime) wireWorkerContext(deps Dependencies) error {
 	records := r.Records
 	r.ContextLoader = &workercontext.CompositeWorkerContext{
 		Records:       records,
-		Tasks:         r.Queue,
-		Runs:          deps.Workflows.Manager.Phases,
+		PromptJob:     deps.Sessions.Manager.Workers.Workspaces.PromptJob,
+		Runs:          deps.Workflows.Store.Runs,
 		Tools:         legToolLister,
 		Scans:         deps.Scanning.Coordinator,
 		AgentsMDChain: deps.Sessions.Manager.Coordinator.PolicyIndex.ForPaths,
@@ -134,13 +134,6 @@ func (r *Runtime) wireWorkerContext(deps Dependencies) error {
 		},
 		AgentsFor:  agentsForSession,
 		MatcherFor: playbooksForSession,
-		WorkflowIDForRun: func(ctx context.Context, runID string) string {
-			run, getErr := deps.Workflows.Store.Runs.Get(ctx, runID)
-			if getErr != nil || run == nil {
-				return ""
-			}
-			return run.WorkflowID
-		},
 		ReviewSubject: func(ctx context.Context, jobID string) (string, string, bool, error) {
 			return reviewSubjectNames(ctx, records, jobID)
 		},
@@ -158,11 +151,17 @@ func reviewSubjectNames(ctx context.Context, records *workerrecords.Store, jobID
 	}
 	subject, reviewer := round.Subject()
 	if !reviewer {
+		if round.ReviewSubject != "" {
+			return "", "", false, fmt.Errorf("damaged review subject for job %q", jobID)
+		}
 		return "", "", false, nil
 	}
-	names, _, err := records.NamesByJob(ctx, subject.JobID)
+	names, found, err := records.NamesByJob(ctx, subject.JobID)
 	if err != nil {
 		return "", "", false, err
+	}
+	if !found || names.Worker == "" {
+		return "", "", false, fmt.Errorf("missing worker for review subject %q", subject.ResultID)
 	}
 	return names.Worker, subject.ResultID, true, nil
 }

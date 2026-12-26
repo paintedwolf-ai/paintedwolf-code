@@ -85,23 +85,11 @@ const (
 	OverlayShelved  OverlayDisposition = "shelved"
 )
 
-// ProducerDisposition describes one prerequisite producer of a held worker.
-type ProducerDisposition struct {
-	WorkerID   string
-	WorkerName string
-	JobID      string
-	State      workerstate.State
-	JobStatus  api.WorkerStatus
-	Ready      bool
-	Active     bool
-	Blocked    bool
-}
-
 // PrerequisiteState captures why a worker is held on prerequisites and whether
 // any producer still owns forward progress.
 type PrerequisiteState struct {
 	Held              bool
-	Producers         []ProducerDisposition
+	Unreadable        bool
 	HasActiveProducer bool
 	ActionableFailure bool
 }

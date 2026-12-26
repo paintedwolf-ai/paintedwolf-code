@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -37,7 +38,23 @@ func TestGetLatestByChildSessionIDReturnsNewestRun(t *testing.T) {
 		testutil.FailErr(t, "enqueue worker run", err)
 	}
 
-	got, ok := q.GetLatestByChildSessionID(t.Context(), "child-1")
+	if _, found, err := q.GetLatestByChildSessionID(t.Context(), "unknown"); found || err != nil {
+		t.Fatalf("absent child found=%t err=%v", found, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, found, err := q.GetLatestByChildSessionID(ctx, "child-1"); found || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled lookup found=%t err=%v", found, err)
+	}
+	_, err := q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json='{"mode":null}' WHERE id='job-new'`)
+	testutil.FailErr(t, "damage latest job", err)
+	if _, found, err := q.GetLatestByChildSessionID(t.Context(), "child-1"); found || !errors.Is(err, db.ErrDamaged) {
+		t.Fatalf("damaged job found=%t err=%v", found, err)
+	}
+	_, err = q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json=NULL WHERE id='job-new'`)
+	testutil.FailErr(t, "repair latest job", err)
+	got, ok, err := q.GetLatestByChildSessionID(t.Context(), "child-1")
+	testutil.FailErr(t, "read latest job", err)
 	if !ok || got.ID != "job-new" {
 		t.Fatalf("worker run = %+v, %v", got, ok)
 	}

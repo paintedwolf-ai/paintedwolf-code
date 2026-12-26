@@ -3,6 +3,7 @@ package transcript
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -10,7 +11,7 @@ import (
 )
 
 func (m *Service) Append(ctx context.Context, sessionID string, msgs ...api.Message) error {
-	return m.append(ctx, sessionID, msgs, func(stamped []api.Message) error {
+	return appendTranscriptMessages(m, ctx, sessionID, msgs, func(stamped []api.Message) error {
 		return m.transcriptStore.AppendMessages(ctx, sessionID, stamped...)
 	})
 }
@@ -18,16 +19,36 @@ func (m *Service) Append(ctx context.Context, sessionID string, msgs ...api.Mess
 // AppendWith appends msgs in one transaction with commit; an error from commit
 // writes neither.
 func (m *Service) AppendWith(ctx context.Context, sessionID string, commit func(*sql.Tx) error, msgs ...api.Message) error {
-	return m.append(ctx, sessionID, msgs, func(stamped []api.Message) error {
+	return appendTranscriptMessages(m, ctx, sessionID, msgs, func(stamped []api.Message) error {
 		return m.transcriptStore.AppendMessagesWith(ctx, sessionID, func(tx *sql.Tx) ([]api.Message, error) {
 			return stamped, commit(tx)
 		})
 	})
 }
 
+// AppendOnce appends a message whose ID names what it carries. Appending it
+// again succeeds if the chat holds that same message, and is refused if it
+// holds another one under the ID.
+func (m *Service) AppendOnce(ctx context.Context, sessionID string, msg api.Message) error {
+	err := m.Append(ctx, sessionID, msg)
+	if !errors.Is(err, store.ErrDuplicateMessageID) {
+		return err
+	}
+	stored, readErr := m.transcriptStore.GetMessage(ctx, sessionID, msg.ID)
+	if readErr != nil {
+		return errors.Join(err, readErr)
+	}
+	sameKind := stored.Kind == msg.Kind || (msg.Role == api.MessageRoleUser && msg.Kind == "" && stored.Kind == api.MessageKindUserContinuation)
+	if stored.Role != msg.Role || !sameKind || stored.HostSignalID != msg.HostSignalID ||
+		stored.Content != m.ScreenSessionText(ctx, sessionID, msg.Content) {
+		return fmt.Errorf("a different message is stored: %w", err)
+	}
+	return nil
+}
+
 func (m *Service) AppendWorkerNotice(ctx context.Context, sessionID string, msg api.Message, notice api.WorkerResultRef) (api.Message, error) {
 	rows := []api.Message{msg}
-	err := m.append(ctx, sessionID, rows, func(stamped []api.Message) (err error) {
+	err := appendTranscriptMessages(m, ctx, sessionID, rows, func(stamped []api.Message) (err error) {
 		stamped[0], err = m.transcriptStore.AppendWorkerNotice(ctx, sessionID, stamped[0], notice)
 		return err
 	})
@@ -37,7 +58,7 @@ func (m *Service) AppendWorkerNotice(ctx context.Context, sessionID string, msg 
 	return rows[0], nil
 }
 
-func (m *Service) append(ctx context.Context, sessionID string, msgs []api.Message, write func([]api.Message) error) error {
+func appendTranscriptMessages(m *Service, ctx context.Context, sessionID string, msgs []api.Message, write func([]api.Message) error) error {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) {
 		return fmt.Errorf("session store not configured")
 	}

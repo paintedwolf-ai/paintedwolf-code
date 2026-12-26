@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -102,6 +103,17 @@ func (e *LocalWorkerExecutor) SetPhaseTouchPaths(src session.WorkerPhaseTouchPat
 	}
 }
 
+var parkedResult = api.WorkerResult{Status: string(api.WorkerStatusWaiting), Response: "parked"}
+
+// isWaiting reports whether the job's session waits on something.
+func (e *LocalWorkerExecutor) isWaiting(ctx context.Context, jobID, sessionID string) (bool, error) {
+	if e.Waits == nil || sessionID == "" {
+		return false, nil
+	}
+	lease, armed, err := e.Waits.ForSession(ctx, sessionID)
+	return armed && lease.WorkerJobID == jobID, err
+}
+
 func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, run WorkerRunContext) (api.WorkerResult, error) {
 	if e.Sessions == nil {
 		return api.WorkerResult{}, &PermanentExecutionError{Err: errors.New("session manager not configured")}
@@ -125,11 +137,15 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	if prompt == "" {
 		return api.WorkerResult{}, &PermanentExecutionError{Err: errors.New("worker task missing prompt")}
 	}
+	// An attempt that ended before its job was parked leaves the wait open.
+	if parked, err := e.isWaiting(ctx, task.ID, task.ChildSessionID); err != nil || parked {
+		return parkedResult, err
+	}
 	var touchPaths []string
 	if e.TouchPaths != nil {
 		touchPaths = e.TouchPaths.PhaseTouchPaths(ctx, parentID)
 	}
-	preambleReader, err := e.Sessions.WorkerRequestReader(ctx, parentID, task.ChildSessionID, agentType)
+	preambleReader, err := e.Sessions.WorkerRequestReader(workercontext.WithJob(ctx, task.ID), parentID, task.ChildSessionID, agentType)
 	if err != nil {
 		return api.WorkerResult{}, fmt.Errorf("worker task preamble reader: %w", err)
 	}
@@ -178,12 +194,8 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	if err != nil {
 		return api.WorkerResult{}, err
 	}
-	if e.Waits != nil {
-		if _, active, waitErr := e.Waits.ForSession(ctx, child.ID); waitErr != nil {
-			return api.WorkerResult{}, waitErr
-		} else if active {
-			return api.WorkerResult{Status: string(api.WorkerStatusWaiting), Response: "parked"}, nil
-		}
+	if parked, err := e.isWaiting(ctx, task.ID, child.ID); err != nil || parked {
+		return parkedResult, err
 	}
 
 	finalizeOpts, err := e.workerFinalizeOpts(ctx, task, child, run.ProjectDir)

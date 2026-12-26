@@ -56,6 +56,12 @@ func (s *Promotion) TryRunPromotion(ctx context.Context, projectID string) {
 	s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, promoted)
 }
 
+// SchedulePromotion tries TryRunPromotion in the background: moving a project's
+// files takes as long as its disk, and a turn or worker that ends waits for neither.
+func (s *Promotion) SchedulePromotion(ctx context.Context, projectID string) {
+	s.background.Go(ctx, func(ctx context.Context) { s.TryRunPromotion(ctx, projectID) })
+}
+
 func (s *Promotion) executeDraftPromote(ctx context.Context, id, destPath string, initGit bool) (*project.Project, error) {
 	if gateErr := s.MutationGate.BeginMutation(id); gateErr != nil {
 		return nil, gateErr

@@ -4,8 +4,9 @@ components:
   schemas:
     WorkerDependencyState:
       type: string
-      description: "Whether an upstream worker's output is ready to use, still in progress, or needs intervention."
+      description: "Whether an upstream worker's output is ready to use, still in progress, unreadable, or needs intervention."
       enum:
         - ready
         - waiting
         - blocked
+        - unreadable

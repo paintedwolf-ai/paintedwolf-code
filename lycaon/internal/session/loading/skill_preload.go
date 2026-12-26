@@ -52,9 +52,13 @@ func (m *Service) decisionReader(ctx context.Context, sess *api.Session, profile
 	if m == nil || m.hostFacts == nil {
 		return prompts.Reader{}, fmt.Errorf("turn load: session host facts not configured")
 	}
-	host, err := m.hostFacts(ctx, sess)
-	if err != nil {
-		return prompts.Reader{}, err
+	host := decision.workerHost
+	if host == nil {
+		facts, err := m.hostFacts(ctx, sess)
+		if err != nil {
+			return prompts.Reader{}, err
+		}
+		host = &facts
 	}
 	if profileID == "" {
 		return prompts.Reader{}, fmt.Errorf("skill preload: profile id required")
@@ -76,7 +80,7 @@ func (m *Service) decisionReader(ctx context.Context, sess *api.Session, profile
 		}
 	}
 	plan := toolsurface.Compile(decision.floor, loadable).Promote(loadable...)
-	return prompts.NewReader(host, prompts.TurnProjection{
+	return prompts.NewReader(*host, prompts.TurnProjection{
 		ProfileID: profileID,
 		SurfaceID: surfaceID,
 		Plan:      plan,

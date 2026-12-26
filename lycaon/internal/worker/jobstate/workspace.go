@@ -20,22 +20,24 @@ func (reader Reader) resolveWorkerWorkspace(row db.WorkerJobs, task *api.WorkerT
 	if err != nil {
 		return err
 	}
-	task.WorkspaceBaselinePath, err = workspacebaseline.Path(dataDir, db.StringFromNull(row.WorkspaceBaselineID))
+	baseline, err := workspacebaseline.Path(dataDir, db.StringFromNull(row.WorkspaceBaselineID))
 	if err != nil {
 		return err
 	}
-	task.WorkspaceOverlayPath, err = workspacebaseline.Path(dataDir, db.StringFromNull(row.WorkspaceOverlayID))
+	overlay, err := workspacebaseline.Path(dataDir, db.StringFromNull(row.WorkspaceOverlayID))
 	if err != nil {
 		return err
 	}
+	var root string
 	if rel := db.StringFromNull(row.WorkspaceRelpath); rel != "" {
-		if !filepath.IsLocal(rel) || !strings.HasPrefix(rel, enginepaths.WorkerBranchesDirName+"/") || strings.Contains(rel, "\\") {
-			return fmt.Errorf("invalid worker branch reference")
+		if filepath.ToSlash(filepath.Clean(rel)) != rel || !filepath.IsLocal(rel) || !strings.HasPrefix(rel, enginepaths.WorkerBranchesDirName+"/") || strings.Contains(rel, "\\") {
+			return fmt.Errorf("%w: invalid worker branch reference", db.ErrDamaged)
 		}
-		task.WorkspaceRoot, err = workerplacement.PhysicalFromLogical(dataDir, rel)
+		root, err = workerplacement.PhysicalFromLogical(dataDir, rel)
 		if err != nil {
 			return err
 		}
 	}
+	task.WorkspaceBaselinePath, task.WorkspaceOverlayPath, task.WorkspaceRoot = baseline, overlay, root
 	return nil
 }

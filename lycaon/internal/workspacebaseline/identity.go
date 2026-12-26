@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 )
@@ -26,9 +27,12 @@ func Path(dataDir, id string) (string, error) {
 	if id == "" {
 		return "", nil
 	}
+	if !filepath.IsAbs(dataDir) {
+		return "", fmt.Errorf("invalid workspace data root")
+	}
 	parsed, err := uuid.Parse(id)
-	if err != nil || parsed.String() != id || !filepath.IsAbs(dataDir) {
-		return "", fmt.Errorf("invalid workspace manifest identity or data root")
+	if err != nil || parsed.String() != id {
+		return "", fmt.Errorf("%w: invalid workspace manifest identity", db.ErrDamaged)
 	}
 	return filepath.Join(dataDir, enginepaths.WorkerBaselinesDirName, id+".db"), nil
 }

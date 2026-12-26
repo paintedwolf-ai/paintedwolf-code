@@ -121,8 +121,6 @@ type WorkerRosterSource func(ctx context.Context, sessionID string) (rows []map[
 type Workers struct {
 	Leg    WorkerContextBuilder
 	Roster WorkerRosterSource
-	// Branch reports the isolated branch root for a worker child session.
-	Branch func(ctx context.Context, sess *api.Session) (string, bool)
 }
 
 // TurnReaderSource derives the Reader of the request a frame projects.

@@ -3100,6 +3100,7 @@ export const WORKER_DEPENDENCY_STATE = {
   READY: "ready",
   WAITING: "waiting",
   BLOCKED: "blocked",
+  UNREADABLE: "unreadable",
 } as const satisfies Record<string, WorkerDependencyState>;
 
 export const WORKER_INSTRUCT_OUTCOME = {
@@ -3173,6 +3174,7 @@ export const WORKER_ROSTER_WORKSPACE_STATE = {
   REFRESHED: "refreshed",
   RESET: "reset",
   RECOVERING: "recovering",
+  UNREADABLE: "unreadable",
 } as const satisfies Record<string, WorkerRosterWorkspaceState>;
 
 export const WORKER_STATE = {

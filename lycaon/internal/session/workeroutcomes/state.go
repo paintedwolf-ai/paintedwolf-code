@@ -22,6 +22,7 @@ type CycleLedger interface {
 	ListBySession(context.Context, string, string, ...api.WorkerStatus) ([]api.WorkerTask, error)
 	ListPendingOutcomes(context.Context) ([]api.WorkerTask, error)
 	Get(string) (*api.WorkerTask, bool)
+	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
 }
 
 type WorkflowVars interface {

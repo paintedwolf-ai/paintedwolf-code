@@ -32,11 +32,10 @@ type GitMutations struct {
 // precondition refusal returns before any effect; an attempted operation
 // returns its observed result, with an error only when Git could not finish.
 func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git.OperationRequest) (git.OperationResult, error) {
-	cwd, finish, managed, prepErr := privategit.PrepareManagerViewOperation(ctx, m.PrivateGit, tools.HostWriteRoot(tc), tc.Identity.WorkerJobID)
-	if prepErr != nil {
-		return git.OperationResult{}, prepErr
+	cwd, managed, err := privategit.WorkerViewFolder(m.PrivateGit, tools.HostWriteRoot(tc), tools.WorkerFolderName(tc))
+	if err != nil {
+		return git.OperationResult{}, err
 	}
-	defer func() { _ = finish() }()
 	if err := workerGitPrecondition(tc, managed); err != nil {
 		return git.OperationResult{}, err
 	}
@@ -79,11 +78,6 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 	}
 	for _, path := range result.Paths {
 		tc.RecordSourcePath(path, api.NavigationEntryKindFile)
-	}
-	if err == nil && result.Status.Succeeded() {
-		if finErr := finish(); finErr != nil {
-			return result, finErr
-		}
 	}
 	return result, err
 }

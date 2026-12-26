@@ -45,8 +45,6 @@ func (m *Host) SetCoordinatorTurnFrameSource(source inject.CoordinatorTurnFrameS
 func (m *Host) SetWorkerContextBuilder(b assembly.WorkerContextBuilder) {
 	if m != nil {
 		m.Coordinator.Assembly.WorkerContext = b
-
-		m.Workers.SetContext(b)
 	}
 }
 

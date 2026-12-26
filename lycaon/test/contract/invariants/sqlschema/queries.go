@@ -10,11 +10,30 @@ import (
 )
 
 var queryRules = []invariants.Invariant{
+	{
+		Name: "only-the-effective-worker-round-decides-producer-readiness",
+		Anchors: []invariants.Anchor{
+			invariants.Func("internal/worker/jobstate", "Prerequisite"),
+			invariants.Func("pkg/api", "WorkerOutputState"),
+			invariants.Func("pkg/api", "WorkerOutputReady"),
+			invariants.Func("internal/worker/jobstate", "loadWorkerPrerequisites"),
+			invariants.Func("internal/worker/jobstate", "Reader.EnqueueJobEventTx"),
+			invariants.Func("internal/app", "serveBuilder.blockedPrerequisites"),
+			invariants.Func("internal/worker", "latestAcceptedReport"),
+		},
+		Check: workerOutputOwner,
+	},
 	{Name: "production-go-does-not-return-err-no-rows", Anchors: []invariants.Anchor{noRowsDoor}, Check: doesNotReturnErrNoRows},
 	{Name: "err-no-rows-is-matched-with-errors-is", Anchors: []invariants.Anchor{noRowsDoor}, Check: errNoRowsMatchedWithErrorsIs},
 	{Name: "production-sql-uses-context-apis", Anchors: []invariants.Anchor{invariants.Package("internal/db")}, Check: productionSQLUsesContextAPIs},
 	{Name: "no-sql-string-interpolation", Anchors: []invariants.Anchor{invariants.Func("internal/db", "INPlaceholders")}, Check: noSQLStringInterpolation},
 	{Name: "store-layer-has-no-hand-written-sql", Anchors: []invariants.Anchor{invariants.Package("internal/db")}, Check: storeLayerHasNoHandWrittenSQL},
+	{
+		Name:    "sql-queries-guard-json-extract-with-json-valid",
+		Anchors: []invariants.Anchor{invariants.Dir(queriesDir)},
+		Exempt:  reviewedExtractions(),
+		Check:   sqlQueriesGuardJSONExtractWithJSONValid,
+	},
 }
 
 var noRowsDoor = invariants.Func("internal/db", "IsNoRows")
@@ -159,5 +178,51 @@ func storeLayerHasNoHandWrittenSQL(r *invariants.Run) {
 				r.ReportAt(call.Pos(), "inline SQL in a store package; add the query to internal/db/queries and call the generated method")
 			}
 		})
+	}
+}
+
+// Observers of a dependent must use its recorded dependency states. A second
+// read of a producer can cross a round transition and undo that observation.
+func workerOutputOwner(r *invariants.Run) {
+	const wire = "github.com/lycaon/lycaon/pkg/api"
+	const database = "github.com/lycaon/lycaon/internal/db"
+	owner := r.FuncDecl("internal/worker/jobstate", "Prerequisite")
+	reader := r.FuncDecl("internal/worker/jobstate", "loadWorkerPrerequisites")
+	events := r.FuncDecl("internal/worker/jobstate", "Reader.EnqueueJobEventTx")
+	poller := r.FuncDecl("internal/app", "serveBuilder.blockedPrerequisites")
+	report := r.FuncDecl("internal/worker", "latestAcceptedReport")
+	reads := map[string]int{}
+	for _, f := range production(r) {
+		if !f.Imports(wire) && !f.Imports(database) {
+			continue
+		}
+		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+			inside := func(fn *ast.FuncDecl) bool { return fn.Pos() <= ref.Pos && ref.Pos < fn.End() }
+			name := ref.Object.Name
+			reads[name]++
+			switch name {
+			case "WorkerOutputState":
+				if inside(owner) {
+					return
+				}
+			case "WorkerPrerequisiteStates":
+				if inside(reader) || inside(poller) || inside(events) {
+					return
+				}
+			case "LatestAcceptedWorkerReport":
+				if inside(report) {
+					return
+				}
+			}
+			r.ReportAt(ref.Pos, "%s bypasses the typed worker observation", name)
+		},
+			invariants.Identity{Pkg: wire, Name: "WorkerOutputState"},
+			invariants.Identity{Pkg: wire, Name: "WorkerOutputReady"},
+			invariants.Identity{Pkg: database, Recv: "Queries", Name: "WorkerPrerequisiteStates"},
+			invariants.Identity{Pkg: database, Recv: "Queries", Name: "LatestAcceptedWorkerReport"},
+		)
+	}
+	for _, name := range []string{"WorkerOutputState", "WorkerPrerequisiteStates", "LatestAcceptedWorkerReport"} {
+		r.Expect(reads[name], name+" observations")
 	}
 }

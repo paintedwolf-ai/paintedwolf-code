@@ -17266,10 +17266,6 @@ components:
         unstaged_count:
           type: integer
           minimum: 0
-        recent_commits:
-          type: array
-          items:
-            type: string
         others:
           type: array
           items:
@@ -35265,11 +35261,12 @@ components:
         - coordinator
     WorkerDependencyState:
       type: string
-      description: Whether an upstream worker's output is ready to use, still in progress, or needs intervention.
+      description: Whether an upstream worker's output is ready to use, still in progress, unreadable, or needs intervention.
       enum:
         - ready
         - waiting
         - blocked
+        - unreadable
     WorkerDependency:
       x-go-generate: true
       type: object
@@ -43867,6 +43864,7 @@ components:
         - refreshed
         - reset
         - recovering
+        - unreadable
     OverlayMergeSharedPath:
       x-go-generate: true
       type: object

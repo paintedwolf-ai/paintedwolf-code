@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -83,52 +84,74 @@ func (q *SQLQueue) ListSessionPage(ctx context.Context, query SessionPageQuery) 
 	if err != nil {
 		return SessionPage{}, err
 	}
-	var (
-		rows          []db.WorkerJobs
-		rootSessionID string
-	)
+	var rootSessionID string
 	if query.Family {
 		rootSessionID, err = resolveRootSessionID(ctx, q.store.queries, query.SessionID)
 		if err != nil {
 			return SessionPage{}, err
 		}
-		rows, err = q.store.queries.ListSessionFamilyWorkerPage(ctx, db.ListSessionFamilyWorkerPageParams{
-			ProjectID: query.ProjectID, RootSessionID: rootSessionID,
-			Status: string(query.Status), BeforeCreatedAt: timelayout.Format(p.Before),
-			AfterCreatedAt: timelayout.Format(p.CreatedAt), AfterID: p.ID, PageLimit: int64(query.Limit + 1),
-		})
-	} else {
-		rows, err = q.store.queries.ListSessionWorkerPage(ctx, db.ListSessionWorkerPageParams{
-			ProjectID: query.ProjectID, ParentSessionID: db.NullString(query.SessionID),
-			Status: string(query.Status), BeforeCreatedAt: timelayout.Format(p.Before),
-			AfterCreatedAt: timelayout.Format(p.CreatedAt), AfterID: p.ID, PageLimit: int64(query.Limit + 1),
-		})
 	}
-	if err != nil {
-		return SessionPage{}, err
-	}
-	tasks := make([]api.WorkerTask, 0, len(rows))
+	fetchLimit := query.Limit + 1
+	beforeCreatedAt := timelayout.Format(p.Before)
+	afterCreatedAt := timelayout.Format(p.CreatedAt)
+	afterID := p.ID
+	tasks := make([]api.WorkerTask, 0, fetchLimit)
 	var parentNames map[string]string
-	for _, row := range rows {
-		task, err := q.store.jobs.FromRow(ctx, q.store.db, row)
+	for len(tasks) < fetchLimit {
+		var rows []db.WorkerJobs
+		if query.Family {
+			rows, err = q.store.queries.ListSessionFamilyWorkerPage(ctx, db.ListSessionFamilyWorkerPageParams{
+				ProjectID: query.ProjectID, RootSessionID: rootSessionID,
+				Status: string(query.Status), BeforeCreatedAt: beforeCreatedAt,
+				AfterCreatedAt: afterCreatedAt, AfterID: afterID, PageLimit: int64(fetchLimit),
+			})
+		} else {
+			rows, err = q.store.queries.ListSessionWorkerPage(ctx, db.ListSessionWorkerPageParams{
+				ProjectID: query.ProjectID, ParentSessionID: db.NullString(query.SessionID),
+				Status: string(query.Status), BeforeCreatedAt: beforeCreatedAt,
+				AfterCreatedAt: afterCreatedAt, AfterID: afterID, PageLimit: int64(fetchLimit),
+			})
+		}
 		if err != nil {
 			return SessionPage{}, err
 		}
-		if query.Family && task.ParentSessionID != "" && task.ParentSessionID != rootSessionID {
-			if parentNames == nil {
-				parentNames = make(map[string]string)
+		for _, row := range rows {
+			task, err := q.store.jobs.FromRow(ctx, q.store.db, row)
+			readable, damaged, readErr := jobstate.ReadableTask(task, err)
+			if readErr != nil {
+				return SessionPage{}, readErr
 			}
-			name, ok := parentNames[task.ParentSessionID]
-			if !ok {
-				name, err = lookupParentWorkerName(ctx, q.store.queries, task.ParentSessionID)
-				if err != nil {
-					return SessionPage{}, err
+			if damaged {
+				q.damaged.LeaveOut(ctx, readable.ID, "a worker job on the session page cannot be read and is left out until it is repaired",
+					"job_id", readable.ID, "error", err)
+				continue
+			}
+			q.damaged.Read(row.ID)
+			if query.Family && task.ParentSessionID != "" && task.ParentSessionID != rootSessionID {
+				if parentNames == nil {
+					parentNames = make(map[string]string)
 				}
-				parentNames[task.ParentSessionID] = name
+				name, ok := parentNames[task.ParentSessionID]
+				if !ok {
+					name, err = lookupParentWorkerName(ctx, q.store.queries, task.ParentSessionID)
+					if err != nil {
+						return SessionPage{}, err
+					}
+					parentNames[task.ParentSessionID] = name
+				}
+				task.ParentWorkerName = name
 			}
-			task.ParentWorkerName = name
+			tasks = append(tasks, *task)
+			if len(tasks) >= fetchLimit {
+				break
+			}
 		}
-		tasks = append(tasks, *task)
+		if len(rows) < fetchLimit {
+			break
+		}
+		lastRow := rows[len(rows)-1]
+		afterCreatedAt = lastRow.CreatedAt
+		afterID = lastRow.ID
 	}
 	q.Branches.decorateWorkspacePreparations(tasks)
 	return query.page(tasks, p)

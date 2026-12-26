@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
@@ -391,5 +392,103 @@ func TestOutagePacingPreservesOtherUpstreamPolicies(t *testing.T) {
 		if status == 400 && executionErrorRetryable(err) {
 			t.Fatal("permanent error treated as retryable")
 		}
+	}
+}
+
+func TestCancellationRecoveryContinuesPastCleanupFailure(t *testing.T) {
+
+	q := cancellationQueue(t)
+	q.maxRunning = 2
+	for range 2 {
+		id := enqueueCancellationWorker(t, q)
+		claimCancellationWorker(t, q)
+		_, err := q.RequestCancellation(t.Context(), id)
+		testutil.FailErr(t, "request cancellation", err)
+		expireCancellationClaim(t, q, id)
+	}
+	calls := 0
+	cleanupErr := errors.New("first runtime has not exited")
+	q.SetRunningCancel(func(context.Context, string) error {
+		calls++
+		if calls == 1 {
+			return cleanupErr
+		}
+		return nil
+	})
+	recovered, err := q.RecoverExpiredClaims(t.Context())
+	if !errors.Is(err, cleanupErr) || calls != 2 || len(recovered) != 1 || recovered[0].Status != api.WorkerStatusCanceled {
+		t.Fatalf("recovery calls=%d outcomes=%+v err=%v", calls, recovered, err)
+	}
+	recovered, err = q.RecoverExpiredClaims(t.Context())
+	testutil.FailErr(t, "retry incomplete cleanup", err)
+	if len(recovered) != 1 || recovered[0].Status != api.WorkerStatusCanceled {
+		t.Fatalf("remaining cancellation=%+v", recovered)
+	}
+
+}
+
+type transientRecoveryQueue struct {
+	WorkerQueue
+	calls atomic.Int32
+}
+
+func (q *transientRecoveryQueue) RecoverExpiredClaims(ctx context.Context) ([]api.WorkerTask, error) {
+	if q.calls.Add(1) == 1 {
+		return nil, errors.New("transient recovery failure")
+	}
+	return q.WorkerQueue.RecoverExpiredClaims(ctx)
+}
+
+func TestPollerContinuesAfterInitialMaintenanceFailure(t *testing.T) {
+	base := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
+	id := enqueueCancellationWorker(t, base)
+	queue := &transientRecoveryQueue{WorkerQueue: base}
+	poller := NewLocalWorkerPoller(queue, &countingStartExecutor{}, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller.MaintenanceInterval = time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- poller.Run(ctx) }()
+	testutil.WaitFor(t, "the task completes after a second queue pass", func() bool {
+		task, ok := base.Get(id)
+		return ok && task.Status == api.WorkerStatusComplete && queue.calls.Load() >= 2
+	})
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("poller exit=%v", err)
+	}
+}
+
+func TestUnreadableReportCannotExposeOlderAcceptance(t *testing.T) {
+	ctx := t.Context()
+	q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent", "child")
+	id := enqueueCancellationWorker(t, q)
+	testutil.FailErr(t, "bind child", q.SetChildSessionID(ctx, id, "child"))
+	acceptReport(t, q, id, "child")
+	testdbseed.InsertSessionEntry(t, q.db, "later-entry", "child", 2)
+	_, err := q.db.ExecContext(ctx, `INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, worker_job_id, tool_result_json, seq, ord, ts)
+		SELECT 'later', 'later-entry', session_id, role, content, origin, authority, trust_tier, worker_job_id, '[]', 2, 2, ts FROM messages WHERE id='report'`)
+	testutil.FailErr(t, "insert damaged later result", err)
+	queries := db.New(q.db)
+	if result, _, err := latestAcceptedReport(ctx, queries, id); !db.IsDamaged(err) || result != nil {
+		t.Fatalf("latest accepted report = %+v, %v", result, err)
+	}
+	for _, raw := range []string{
+		`{"tool":"complete_leg","outcome":42,"worker_report":{}}`,
+		`{"tool":42,"outcome":"completed","worker_report":{}}`,
+		`{"tool":"complete_leg","worker_report":{}}`,
+	} {
+		_, err = q.db.ExecContext(ctx, `UPDATE messages SET tool_result_json=? WHERE id='later'`, raw)
+		testutil.FailErr(t, "damage report discriminator", err)
+		if _, accepted, err := q.AttemptsSpent(ctx, id); !db.IsDamaged(err) || accepted {
+			t.Errorf("attempts after %s: accepted=%v err=%v", raw, accepted, err)
+		}
+	}
+	_, err = q.db.ExecContext(ctx, `UPDATE messages SET tool_result_json='{"tool":"read","outcome":"completed"}' WHERE id='later'`)
+	testutil.FailErr(t, "restore unrelated tool result", err)
+	result, _, err := latestAcceptedReport(ctx, queries, id)
+	testutil.FailErr(t, "read accepted report", err)
+	if result == nil || result.WorkerID != id {
+		t.Fatalf("recovered acceptance = %+v", result)
 	}
 }

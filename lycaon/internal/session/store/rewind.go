@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -200,6 +201,10 @@ func commitRewindSQL(ctx context.Context, s *sqlCore, id, sessionID, anchorMessa
 		return 0, err
 	}
 	if err := interruptCanceledTurns(ctx, queries); err != nil {
+		return 0, err
+	}
+	// The calls that armed the session's waits are among the removed messages.
+	if err := awaitstore.RetireSessionIn(ctx, tx, sessionID, "interrupted", "session rewind"); err != nil {
 		return 0, err
 	}
 	if err := enqueueSessionEvent(ctx, s, tx, sess, api.SessionEventActionUpdated); err != nil {

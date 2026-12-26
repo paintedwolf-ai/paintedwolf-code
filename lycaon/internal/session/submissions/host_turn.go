@@ -8,7 +8,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
@@ -61,8 +63,12 @@ func (m *Service) HostTurnWithAdmission(
 	}
 	ctx, unlockDispatch := m.LockDispatch(ctx, sessionID)
 	defer unlockDispatch()
-	if origin == store.PromptSubmissionOriginLoopWake && m.hostBlocked(ctx, sessionID) {
-		return nil, nil
+	if origin == store.PromptSubmissionOriginLoopWake {
+		if blocked, err := m.hostBlocked(ctx, sessionID); err != nil {
+			return nil, loopwake.UnbegunTurn("", err)
+		} else if blocked {
+			return nil, nil
+		}
 	}
 	operationID := strings.TrimSpace(in.SubmissionID)
 	if operationID == "" {
@@ -73,7 +79,7 @@ func (m *Service) HostTurnWithAdmission(
 	}
 	row, created, err := m.admitPrompt(ctx, sessionID, operationID, origin, hostReceipt{Input: in}, in, admission)
 	if err != nil {
-		return nil, err
+		return nil, loopwake.UnbegunTurn("", err)
 	}
 	if admission != nil && admission.BeforeCommit != nil && !created {
 		return nil, nil
@@ -83,8 +89,34 @@ func (m *Service) HostTurnWithAdmission(
 			return nil, err
 		}
 	}
-	lock := m.promptLocks.Acquire(sessionID)
+	resp, err := m.runHostReceipt(ctx, row, false)
+	var unbegun *loopwake.UnbegunTurnError
+	if job := in.WorkerJobID; job != "" && errors.As(err, &unbegun) && unbegun.ReceiptID != "" {
+		m.owedResumes.Store(job, unbegun.ReceiptID)
+	}
+	return resp, err
+}
+
+// ResumeHostTurn runs a stored receipt whose turn did not begin.
+func (m *Service) ResumeHostTurn(ctx context.Context, sessionID, receiptID string) (*promptresult.Result, error) {
+	ctx, unlockDispatch := m.LockDispatch(ctx, sessionID)
+	defer unlockDispatch()
+	row, err := m.submissionStore.GetPromptSubmission(ctx, receiptID)
+	if err != nil {
+		return nil, loopwake.UnbegunTurn(receiptID, err)
+	}
+	return m.runHostReceipt(ctx, row, true)
+}
+
+// runHostReceipt runs a host turn from its receipt. A receipt that an earlier
+// run claimed is run again only if resumed says that its turn did not begin.
+func (m *Service) runHostReceipt(ctx context.Context, row *store.PromptSubmission, resumed bool) (*promptresult.Result, error) {
+	lock := m.promptLocks.Acquire(row.SessionID)
 	if err := lock.LockContext(ctx); err != nil {
+		var unbegun *loopwake.UnbegunTurnError
+		if kept := loopwake.UnbegunTurn(row.ID, err); owesTurn(row) && errors.As(kept, &unbegun) {
+			return nil, kept
+		}
 		// Stop holds the prompt lock while canceling and draining async host turns.
 		// A receipt already closed by stop is left untouched.
 		claim, claimed, claimErr := m.submissionStore.ClaimPromptSubmission(context.WithoutCancel(ctx), row.ID)
@@ -93,5 +125,28 @@ func (m *Service) HostTurnWithAdmission(
 		}
 		return nil, errors.Join(err, claimErr)
 	}
-	return m.RunClaimedLocked(ctx, row.ID, lock)
+	var claimed *store.PromptSubmission
+	var won bool
+	var turn lifecycle.Turn
+	var err error
+	if m.Gate != nil {
+		turn, err = m.Gate.Take(ctx, row.SessionID, func() (err error) {
+			claimed, won, err = m.submissionStore.ClaimPromptSubmission(ctx, row.ID)
+			return err
+		})
+	} else {
+		claimed, won, err = m.submissionStore.ClaimPromptSubmission(ctx, row.ID)
+	}
+	if err != nil {
+		lock.Unlock()
+		if owesTurn(row) {
+			err = loopwake.UnbegunTurn(row.ID, err)
+		}
+		return nil, err
+	}
+	if !won && (!resumed || claimed.Status != store.PromptSubmissionRunning) {
+		lock.Unlock()
+		return Result(claimed)
+	}
+	return m.runClaimed(ctx, turn, claimed, lock)
 }

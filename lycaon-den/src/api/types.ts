@@ -6262,7 +6262,6 @@ export interface components {
             dirty: boolean;
             staged_count: number;
             unstaged_count: number;
-            recent_commits?: string[];
             others: components["schemas"]["BoardGitRepoLine"][];
             others_truncated: number;
             worktree?: components["schemas"]["BoardGitWorktree"];
@@ -13641,10 +13640,10 @@ export interface components {
          */
         AdvanceWhenGateMet: "auto" | "coordinator";
         /**
-         * @description Whether an upstream worker's output is ready to use, still in progress, or needs intervention.
+         * @description Whether an upstream worker's output is ready to use, still in progress, unreadable, or needs intervention.
          * @enum {string}
          */
-        WorkerDependencyState: "ready" | "waiting" | "blocked";
+        WorkerDependencyState: "ready" | "waiting" | "blocked" | "unreadable";
         WorkerDependency: {
             /** Format: uuid */
             worker_id: string;
@@ -17531,7 +17530,7 @@ export interface components {
          * @description Derived workspace state for this worker.
          * @enum {string}
          */
-        WorkerRosterWorkspaceState: "shared" | "retained" | "preparing" | "refreshed" | "reset" | "recovering";
+        WorkerRosterWorkspaceState: "shared" | "retained" | "preparing" | "refreshed" | "reset" | "recovering" | "unreadable";
         OverlayMergeSharedPath: {
             path: string;
             /** @description Handles of the pending results that change this path. */

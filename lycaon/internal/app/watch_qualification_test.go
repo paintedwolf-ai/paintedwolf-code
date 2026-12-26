@@ -159,7 +159,7 @@ func qualificationHost(ctx context.Context, database *db.Store, engine *watch.St
 	repos := sessionstore.NewSQL(database)
 	q := &watchQualificationTurn{db: database, arrived: make(chan string, 1)}
 	subs := submissions.New(repos.Sessions, repos.Submissions, repos.People, queue.New(), lifecycle.New(repos.Sessions), nil, nil, nil,
-		&submissionstate.Service{}, &promptstate.MutexRegistry{}, q.execute, nil, nil, func(context.Context, string) bool { return false })
+		&submissionstate.Service{}, &promptstate.MutexRegistry{}, q.execute, nil, nil, func(context.Context, string) (bool, error) { return false, nil })
 	b := &serveBuilder{startup: startupBootstrap{ctx: ctx}, storage: persistence.Runtime{Database: database, Sessions: repos}, sessions: &sessions.Runtime{Manager: &session.Host{Submissions: subs}}}
 	wg := new(sync.WaitGroup)
 	tracker := &standingDispatchTracker{}

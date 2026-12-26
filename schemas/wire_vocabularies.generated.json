@@ -3543,7 +3543,8 @@
       "values": [
         "ready",
         "waiting",
-        "blocked"
+        "blocked",
+        "unreadable"
       ]
     },
     "WorkerInstructOutcome": {
@@ -3590,7 +3591,8 @@
         "preparing",
         "refreshed",
         "reset",
-        "recovering"
+        "recovering",
+        "unreadable"
       ]
     },
     "WorkerStatus": {

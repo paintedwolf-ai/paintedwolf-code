@@ -72,7 +72,7 @@ type WorkerQueue interface {
 	ListByWorkspacePath(ctx context.Context, workspacePath string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	Get(jobID string) (*api.WorkerTask, bool)
 	ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
-	GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool)
+	GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool, error)
 	SetChildSessionID(ctx context.Context, jobID, childSessionID string) error
 	PublishWorkerProgress(ctx context.Context, workerJobID string, snap workerprogress.Snapshot, checkpoint bool) error
 	RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error)
@@ -158,7 +158,10 @@ func ExecuteFailureCode(err error) string {
 	if errors.Is(err, workspace.ErrWorkspaceStorageExhausted) {
 		return "worker_workspace_disk_full"
 	}
-	if errors.Is(err, ErrWorkerBranchClaimFailed) || errors.Is(err, workerworkspace.ErrTaskUnavailable) {
+	var unreadable *workspace.BranchUnreadableError
+	if errors.Is(err, ErrWorkerBranchClaimFailed) || errors.Is(err, ErrWorkerBranchUnread) ||
+		errors.Is(err, workerworkspace.ErrTaskUnavailable) || errors.Is(err, workerworkspace.ErrTaskUnread) ||
+		errors.As(err, &unreadable) {
 		return "worker_workspace_unavailable"
 	}
 	if errors.Is(err, promptloop.ErrOwnerUnsettled) {
@@ -245,7 +248,8 @@ func executionErrorRetryable(err error) bool {
 	if errors.As(err, &thinking) {
 		return false
 	}
-	if errors.As(err, &permanent) || errors.Is(err, context.Canceled) || errors.Is(err, lifecycle.ErrStopping) || errors.Is(err, ErrClaimLost) {
+	var unreadable *workspace.BranchUnreadableError
+	if errors.As(err, &permanent) || errors.As(err, &unreadable) || errors.Is(err, context.Canceled) || errors.Is(err, lifecycle.ErrStopping) || errors.Is(err, ErrClaimLost) {
 		return false
 	}
 	if empty, ok := failure.AsProviderEmptyCompletion(err); ok && !empty.Retryable {

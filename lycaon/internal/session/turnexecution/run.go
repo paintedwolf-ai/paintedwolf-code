@@ -72,6 +72,7 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	if err != nil {
 		return nil, err
 	}
+	submissionstate.MarkTurnStored(ctx)
 	records := m.Coordinator.CoordinatorLoop().Outcomes.For(id)
 	ctx, outcome := actionoutcome.BeginTurn(ctx, records.Turns, id, turnExecution.Turn.ID)
 	outcome.RecoverNotice(&records.Notices, in.RecoveryContinuationID)

@@ -2,13 +2,14 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -37,22 +38,89 @@ func (s *SQLStore) ListByWorkspacePath(ctx context.Context, workspacePath string
 	return s.list(ctx, workerListScope{workspaceKey: enginepaths.ProjectKey(workspacePath)}, statuses...)
 }
 
-// ListPendingOutcomes returns terminal or suspended jobs whose side effects are unacknowledged.
+const defaultPendingOutcomePageLimit = 256
+
+// ListPendingOutcomes returns terminal or suspended jobs whose side effects are
+// unacknowledged. It paginates through all pages so unreadable jobs at the front
+// never hide later ones; the next pass begins at the front again so repaired
+// jobs are picked up. The error names each job that could not be read; the
+// others are returned with it.
 func (s *SQLStore) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
-	ids, err := s.queries.ListPendingWorkerOutcomeIDs(ctx)
-	if err != nil {
-		return nil, err
+	limit := s.outcomePageLimit
+	if limit <= 0 {
+		limit = defaultPendingOutcomePageLimit
 	}
-	out := make([]api.WorkerTask, 0, len(ids))
-	for _, id := range ids {
-		task, ok := s.getTask(ctx, id)
-		if !ok {
-			return nil, fmt.Errorf("pending worker outcome %s missing", id)
+	var (
+		out      pendingOutcomes
+		afterID  string
+		afterCmp string
+		afterCrt string
+	)
+	for {
+		page, err := s.queries.ListPendingWorkerOutcomeIDs(ctx, db.ListPendingWorkerOutcomeIDsParams{
+			AfterID:          afterID,
+			AfterCompletedAt: afterCmp,
+			AfterCreatedAt:   afterCrt,
+			PageLimit:        int64(limit),
+		})
+		if err != nil {
+			return out.tasks, errors.Join(append(out.errors, err)...)
 		}
-		out = append(out, *task)
+		for _, row := range page {
+			out.observe(ctx, s, row.ID)
+		}
+		if len(page) < limit {
+			break
+		}
+		last := page[len(page)-1]
+		afterID = last.ID
+		afterCmp = last.CompletedAtKey
+		afterCrt = last.CreatedAt
 	}
-	return out, nil
+	return out.tasks, errors.Join(out.errors...)
 }
+
+type pendingOutcomes struct {
+	tasks  []api.WorkerTask
+	errors []error
+}
+
+func (out *pendingOutcomes) observe(ctx context.Context, store *SQLStore, id string) {
+	task, ok, err := store.pendingOutcome(ctx, id)
+	if err != nil {
+		out.errors = append(out.errors, unreadOutcome{jobID: id, cause: err})
+	} else if ok {
+		out.tasks = append(out.tasks, *task)
+	}
+}
+
+// A workflow hold has no decision to deliver. Only a decoded question can
+// publish an outcome while the job is still held.
+func (s *SQLStore) pendingOutcome(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found, err := s.readTask(ctx, id)
+	if err != nil || !found {
+		return nil, false, err
+	}
+	if task.Status == api.WorkerStatusHeld && task.Result != nil {
+		status, declared := task.Result.DeclaredStatus()
+		if !declared {
+			return nil, false, fmt.Errorf("%w: held job %s has an unknown result status", db.ErrDamaged, id)
+		}
+		return task, status == api.WorkerSummaryStatusNeedsDecision, nil
+	}
+	return task, task.Status.IsTerminal(), nil
+}
+
+type unreadOutcome struct {
+	jobID string
+	cause error
+}
+
+func (o unreadOutcome) Error() string {
+	return "pending worker outcome " + o.jobID + " could not be read: " + o.cause.Error()
+}
+
+func (o unreadOutcome) Unwrap() error { return o.cause }
 
 // MarkOutcomeDelivered acknowledges all post-terminal side effects for a job.
 func (s *SQLStore) MarkOutcomeDelivered(ctx context.Context, jobID string) error {
@@ -117,6 +185,10 @@ func (s *SQLStore) getTask(ctx context.Context, id string) (*api.WorkerTask, boo
 
 func (s *SQLStore) readTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
 	row, err := s.queries.GetWorkerJob(ctx, id)
+	return s.taskFromLookup(ctx, row, err)
+}
+
+func (s *SQLStore) taskFromLookup(ctx context.Context, row db.WorkerJobs, err error) (*api.WorkerTask, bool, error) {
 	if db.IsNoRows(err) {
 		return nil, false, nil
 	}
@@ -131,18 +203,11 @@ func (s *SQLStore) readTask(ctx context.Context, id string) (*api.WorkerTask, bo
 }
 
 // GetLatestByChildSessionID returns the newest run for a child session.
-func (s *SQLStore) GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool) {
+func (s *SQLStore) GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool, error) {
 	childSessionID = strings.TrimSpace(childSessionID)
 	if childSessionID == "" {
-		return nil, false
+		return nil, false, errors.New("worker child session required")
 	}
 	row, err := s.queries.GetLatestWorkerJobByChildSession(ctx, db.NullString(childSessionID))
-	if err != nil {
-		return nil, false
-	}
-	task, err := s.jobs.FromRow(ctx, s.db, row)
-	if err != nil {
-		return nil, false
-	}
-	return task, true
+	return s.taskFromLookup(ctx, row, err)
 }

@@ -11,11 +11,13 @@ import (
 
 // SQLStore persists worker jobs.
 type SQLStore struct {
-	now     func() time.Time
-	db      db.Handle
-	queries *db.Queries
-	jobs    jobstate.Reader
-	outbox  jobstate.JobEventOutbox
+	now              func() time.Time
+	db               db.Handle
+	queries          *db.Queries
+	jobs             jobstate.Reader
+	outbox           jobstate.JobEventOutbox
+	outcomePageLimit int
+	damaged          db.DamagedRows
 }
 
 // NewSQLStore creates a worker job store.

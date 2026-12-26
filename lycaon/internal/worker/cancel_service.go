@@ -49,7 +49,10 @@ func (s *CancelService) CancelJob(ctx context.Context, jobID, reason string) (ap
 	if s == nil || s.Queue == nil {
 		return api.WorkerCancelResult{}, fmt.Errorf("worker cancel not configured")
 	}
-	task, ok := s.Queue.Get(jobID)
+	task, ok, err := s.Queue.ReadTask(context.WithoutCancel(ctx), jobID)
+	if err != nil {
+		return api.WorkerCancelResult{}, err
+	}
 	if !ok {
 		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelNotFound, map[string]any{"job_id": jobID})
 	}
@@ -63,7 +66,10 @@ func (s *CancelService) CancelForSession(ctx context.Context, sessionID, jobID, 
 	if s == nil || s.Queue == nil {
 		return api.WorkerCancelResult{}, fmt.Errorf("worker cancel not configured")
 	}
-	task, ok := s.Queue.Get(jobID)
+	task, ok, err := s.Queue.ReadTask(context.WithoutCancel(ctx), jobID)
+	if err != nil {
+		return api.WorkerCancelResult{}, err
+	}
 	if !ok {
 		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelNotFound, map[string]any{"job_id": jobID})
 	}
@@ -197,7 +203,11 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		if isWorkerReleaseTimeout(ctx, err) {
 			slog.WarnContext(ctx, "fenced worker did not exit within release timeout; poller will settle cancellation",
 				"component", "worker", "job_id", jobID, "session_id", sessionID)
-			if current, ok := s.Queue.Get(jobID); ok {
+			current, ok, err := s.Queue.ReadTask(context.WithoutCancel(ctx), jobID)
+			if err != nil {
+				return api.WorkerCancelResult{}, err
+			}
+			if ok {
 				task = current
 			}
 			return api.WorkerCancelResult{
@@ -209,7 +219,11 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		return api.WorkerCancelResult{}, err
 	}
 	settleCtx := context.WithoutCancel(ctx)
-	if current, ok := s.Queue.Get(jobID); ok {
+	current, ok, err := s.Queue.ReadTask(settleCtx, jobID)
+	if err != nil {
+		return api.WorkerCancelResult{}, err
+	}
+	if ok {
 		task = current
 	}
 	// A task a concurrent stop already canceled still gets this stop's transcript record.
@@ -237,14 +251,10 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		}
 		s.Events.Terminal(settleCtx, sessionID, jobID)
 	}
-	got, ok := s.Queue.Get(jobID)
-	if !ok {
-		return api.WorkerCancelResult{}, fmt.Errorf("job not found after cancel: %s", jobID)
-	}
 	return api.WorkerCancelResult{
-		JobID:     got.ID,
-		Status:    got.Status,
-		AgentType: got.AgentType,
+		JobID:     jobID,
+		Status:    api.WorkerStatusCanceled,
+		AgentType: task.AgentType,
 		Report:    report,
 		Result:    result,
 	}, nil

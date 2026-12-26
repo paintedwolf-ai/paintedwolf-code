@@ -163,9 +163,27 @@ func (b *begunSubmissions) forget(id string) {
 // inside the run begins their turn too.
 type Dispatch struct {
 	ids   []string
+	owed  atomic.Bool
 	began atomic.Bool
 	// stopsItself is set by a stop that this prompt asked for.
 	stopsItself atomic.Bool
+}
+
+// OweTurn marks a dispatch that stands for a wake, whose session waits for its
+// turn. Every other sender has its answer from a run that fails.
+func (s *Dispatch) OweTurn() { s.owed.Store(true) }
+
+// TurnOwed reports whether the dispatch in ctx still owes a wake its turn.
+func TurnOwed(ctx context.Context) bool {
+	dispatch, ok := ctx.Value(submissionDispatchContextKey{}).(*Dispatch)
+	return ok && dispatch.owed.Load()
+}
+
+// MarkTurnStored records that the store took a turn for the dispatch in ctx.
+func MarkTurnStored(ctx context.Context) {
+	if dispatch, ok := ctx.Value(submissionDispatchContextKey{}).(*Dispatch); ok {
+		dispatch.owed.Store(false)
+	}
 }
 
 type submissionDispatchContextKey struct{}

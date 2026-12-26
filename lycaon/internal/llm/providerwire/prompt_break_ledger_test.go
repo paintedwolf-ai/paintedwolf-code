@@ -3,6 +3,7 @@ package providerwire
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -708,8 +709,8 @@ func TestPromptCacheLedgerDispatchBoundStandingTransitions(t *testing.T) {
 	// Failed dispatch carrying an activation and surface switch must not advance baseline.
 	coincidentState := modelcall.StandingState{
 		SurfaceID:      "implement_park",
-		Activations:    []modelcall.StandingActivation{{ID: 1, Tools: []string{"task"}}},
-		ProcedureTools: []string{"task"},
+		Activations:    []modelcall.StandingActivation{{ID: 1, Authority: modelcall.StandingAuthorityRequestTools, Tools: []string{"task"}}},
+		ProcedureTools: takingPart("task"),
 	}
 	_ = ledger.Observe(scope, buildReq("sys-park", "proc-task", "", coincidentState), policy, modelcall.TokenUsage{}, now.Add(2*time.Second), now.Add(3*time.Second), true)
 
@@ -737,10 +738,10 @@ func TestPromptCacheLedgerDispatchBoundStandingTransitions(t *testing.T) {
 	unrelatedActState := modelcall.StandingState{
 		SurfaceID: "implement_park",
 		Activations: []modelcall.StandingActivation{
-			{ID: 1, Tools: []string{"task"}},
-			{ID: 2, Tools: []string{"no_procedure_tool"}},
+			{ID: 1, Authority: modelcall.StandingAuthorityRequestTools, Tools: []string{"task"}},
+			{ID: 2, Authority: modelcall.StandingAuthorityRequestTools, Tools: []string{"no_procedure_tool"}},
 		},
-		ProcedureTools: []string{"task"},
+		ProcedureTools: takingPart("task"),
 	}
 	obsUnrelatedAct := ledger.Observe(scope, buildReq("sys-park", "proc-unrelated", "", unrelatedActState), policy, usage, now.Add(8*time.Second), now.Add(9*time.Second), false)
 	if obsUnrelatedAct.UnattributedEdits == 0 {
@@ -751,10 +752,10 @@ func TestPromptCacheLedgerDispatchBoundStandingTransitions(t *testing.T) {
 	removalState := modelcall.StandingState{
 		SurfaceID: "implement_park",
 		Activations: []modelcall.StandingActivation{
-			{ID: 1, Tools: []string{"task"}},
-			{ID: 3, Tools: []string{"another_unrelated"}},
+			{ID: 1, Authority: modelcall.StandingAuthorityRequestTools, Tools: []string{"task"}},
+			{ID: 3, Authority: modelcall.StandingAuthorityRequestTools, Tools: []string{"another_unrelated"}},
 		},
-		ProcedureTools: nil,
+		ProcedureTools: takingPart(),
 	}
 	obsRemoval := ledger.Observe(scope, buildReq("sys-park", "", "", removalState), policy, usage, now.Add(10*time.Second), now.Add(11*time.Second), false)
 	if obsRemoval.UnattributedEdits == 0 {
@@ -778,5 +779,12 @@ func TestPromptCacheLedgerDispatchBoundStandingTransitions(t *testing.T) {
 				t.Fatalf("%s must fail closed with unattributed edit", tc.name)
 			}
 		})
+	}
+}
+
+// takingPart is a request in whose procedures exactly these tools take part.
+func takingPart(participating ...string) func([]string) []string {
+	return func(tools []string) []string {
+		return slices.DeleteFunc(slices.Clone(tools), func(tool string) bool { return !slices.Contains(participating, tool) })
 	}
 }

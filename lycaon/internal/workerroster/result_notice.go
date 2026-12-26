@@ -14,12 +14,12 @@ import (
 // ok is false for a job that runs no worker round.
 func (s Source) ResultFacts(ctx context.Context, jobID string) (disposition string, acknowledged bool, ok bool, err error) {
 	round, found, err := s.Reader.Records.RoundByJob(ctx, jobID)
-	if err != nil || !found || s.Reader.Jobs == nil {
+	if err != nil || !found {
 		return "", false, false, err
 	}
-	job, hasJob := s.Reader.Jobs.Get(jobID)
-	if !hasJob || job == nil {
-		return "", false, false, nil
+	job, err := s.roundJob(ctx, jobID)
+	if err != nil {
+		return "", false, false, err
 	}
 	actor := workerrecords.Actor{SessionID: job.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: job.ParentSessionID}
 	names, _, err := s.Reader.Records.NamesByJob(ctx, jobID)
@@ -42,12 +42,9 @@ func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any,
 	if err != nil || !ok {
 		return nil, 0, err
 	}
-	if s.Reader.Jobs == nil {
-		return nil, 0, fmt.Errorf("worker job reader unavailable")
-	}
-	job, found := s.Reader.Jobs.Get(jobID)
-	if !found || job == nil {
-		return nil, 0, fmt.Errorf("worker round job %s unavailable", jobID)
+	job, err := s.roundJob(ctx, jobID)
+	if err != nil {
+		return nil, 0, err
 	}
 	actor := workerrecords.Actor{SessionID: job.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: job.ParentSessionID}
 	w, err := s.Reader.Records.Worker(ctx, actor, round.WorkerID)
@@ -83,6 +80,20 @@ func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any,
 	}
 	notice["not_applied"] = bodies
 	return notice, job.Attempt, nil
+}
+
+func (s Source) roundJob(ctx context.Context, jobID string) (*api.WorkerTask, error) {
+	if s.Reader.Jobs == nil {
+		return nil, fmt.Errorf("worker job reader unavailable")
+	}
+	job, found, err := s.Reader.Jobs.ReadTask(ctx, jobID)
+	if err != nil {
+		return nil, fmt.Errorf("read worker round job %s: %w", jobID, err)
+	}
+	if !found || job == nil {
+		return nil, fmt.Errorf("worker round job %s unavailable", jobID)
+	}
+	return job, nil
 }
 
 func (s Source) loadResultDisposition(

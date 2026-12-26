@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -71,7 +72,10 @@ func TestPythonSecretWorkerUsesExistingReferenceWithoutManagementTools(t *testin
 
 			jobCtx := workercontext.WithJob(t.Context(), id)
 			workspaces := h.Sessions.Manager.Workers.Workspaces
-			preclaim := workspaces.PythonSource(jobCtx, &wire.Session{ParentSessionID: parent.ID})
+			preview := &wire.Session{ParentSessionID: parent.ID}
+			job, err := workspaces.PromptJob(jobCtx, preview)
+			testutil.FailErr(t, "observe worker before claim", err)
+			_, preclaim := workerworkspace.PromptSource(preview, job)
 			if !preclaim.Worker || preclaim.OnBranch || preclaim.ReadOnly == writable {
 				t.Fatalf("source before branch claim = %+v", preclaim)
 			}

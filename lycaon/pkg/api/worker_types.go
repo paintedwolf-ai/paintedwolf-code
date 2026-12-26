@@ -522,39 +522,6 @@ type WorkerSourceEvidence struct {
 	EvidenceRefs     []string `json:"evidence_refs,omitempty"`
 }
 
-// WorkerOutputReady reports a successful result whose writes are available on primary.
-func WorkerOutputReady(task *WorkerTask) bool {
-	if task == nil || task.Status != WorkerStatusComplete || task.Result == nil {
-		return false
-	}
-	if !WorkerSummaryStatus(task.Result.Status).IsSucceeded() {
-		return false
-	}
-	return !task.EffectiveScope().IsWrite() || task.MergeStatus == WorkerMergeStatusMerged
-}
-
-// WorkerOutputState distinguishes work in progress from outcomes requiring intervention.
-func WorkerOutputState(task *WorkerTask) WorkerDependencyState {
-	if WorkerOutputReady(task) {
-		return WorkerDependencyStateReady
-	}
-	if task == nil || !slices.Contains(AllWorkerStatusValues(), task.Status) {
-		return WorkerDependencyStateBlocked
-	}
-	if task.Status.IsTerminal() && task.Status != WorkerStatusComplete {
-		return WorkerDependencyStateBlocked
-	}
-	if task.Status == WorkerStatusComplete {
-		if task.Result == nil || !WorkerSummaryStatus(task.Result.Status).IsSucceeded() {
-			return WorkerDependencyStateBlocked
-		}
-		if task.MergeStatus.IsUnlanded() {
-			return WorkerDependencyStateBlocked
-		}
-	}
-	return WorkerDependencyStateWaiting
-}
-
 // WorkerTaskLegStatus is the host-graded leg outcome, or the lifecycle state while unfinished.
 func WorkerTaskLegStatus(task WorkerTask) string {
 	if !task.Status.IsTerminal() {

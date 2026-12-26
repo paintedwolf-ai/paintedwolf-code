@@ -3,6 +3,7 @@ package jobstate
 import (
 	"context"
 	"database/sql"
+	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
@@ -18,6 +19,8 @@ type JobEventOutbox interface {
 }
 
 // EnqueueJobEventTx rereads the job and stages its event in the mutation transaction.
+// A dependent whose row cannot be read has its event left out so its healthy
+// predecessor still commits.
 func (reader Reader) EnqueueJobEventTx(ctx context.Context, tx *sql.Tx, outbox JobEventOutbox, jobID string) error {
 	if outbox == nil || tx == nil {
 		return nil
@@ -25,14 +28,38 @@ func (reader Reader) EnqueueJobEventTx(ctx context.Context, tx *sql.Tx, outbox J
 	if err := reader.enqueueSingleJobEventTx(ctx, tx, outbox, jobID); err != nil {
 		return err
 	}
-	dependents, err := db.New(tx).ListWorkerDependents(ctx, jobID)
+	if reader.damaged != nil {
+		reader.damaged.Read(jobID)
+	}
+	dependents, err := db.New(tx).WorkerPrerequisiteStates(ctx, db.WorkerPrerequisiteStatesParams{ProducerID: jobID})
 	if err != nil {
 		return err
 	}
-	for _, id := range dependents {
-		if err := reader.enqueueSingleJobEventTx(ctx, tx, outbox, id); err != nil {
-			return err
+	// Two declared inputs may now point at the same effective round.
+	var previous string
+	for _, edge := range dependents {
+		id := edge.ConsumerID
+		if id == previous {
+			continue
 		}
+		previous = id
+		err := reader.enqueueSingleJobEventTx(ctx, tx, outbox, id)
+		if err == nil {
+			if reader.damaged != nil {
+				reader.damaged.Read(id)
+			}
+			continue
+		}
+		if db.IsDamaged(err) {
+			const msg = "a dependent worker job cannot be read and its event is left out until it is repaired"
+			if reader.damaged != nil {
+				reader.damaged.LeaveOut(ctx, id, msg, "job_id", id, "predecessor_job_id", jobID, "error", err)
+			} else {
+				slog.ErrorContext(ctx, msg, "job_id", id, "predecessor_job_id", jobID, "error", err)
+			}
+			continue
+		}
+		return err
 	}
 	return nil
 }

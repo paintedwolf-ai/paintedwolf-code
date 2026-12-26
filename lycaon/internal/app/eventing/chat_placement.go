@@ -6,7 +6,6 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
-	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -16,11 +15,10 @@ type presenceSessions interface {
 	Get(context.Context, string) (*api.Session, error)
 }
 
-// presenceChats places sessions in their chats. A session's project, chat, and
-// job never change, so they are cached; titles arrive through session events.
+// Cache durable chat placement only. A child session can serve multiple jobs.
 type presenceChats struct {
 	store      presenceSessions
-	workerJobs func(ctx context.Context, childSessionID string) (*api.WorkerTask, bool)
+	workerJobs func(ctx context.Context, childSessionID string) (*api.WorkerTask, bool, error)
 
 	mu    sync.Mutex
 	cache map[string]agentpresence.ChatRef
@@ -31,37 +29,40 @@ func (c *presenceChats) Chat(ctx context.Context, sessionID string) (agentpresen
 	c.mu.Lock()
 	ref, ok := c.cache[sessionID]
 	c.mu.Unlock()
-	if ok {
-		return ref, true
-	}
-	if c.store == nil {
-		return agentpresence.ChatRef{}, false
-	}
-	sess, err := c.store.Get(ctx, sessionID)
-	if err != nil || sess == nil || strings.TrimSpace(sess.ProjectID) == "" {
-		return agentpresence.ChatRef{}, false
-	}
-	ref = agentpresence.ChatRef{ProjectID: sess.ProjectID, SessionID: sess.ID, Title: sess.Title}
-	if strings.TrimSpace(sess.ParentSessionID) != "" {
-		root := sessiontree.RootID(ctx, c.store, sessionID)
-		chat, err := c.store.Get(ctx, root)
-		if err != nil || chat == nil {
+	if !ok {
+		if c.store == nil {
 			return agentpresence.ChatRef{}, false
 		}
-		ref.SessionID, ref.Title, ref.JobID = chat.ID, chat.Title, sessionID
-		if c.workerJobs != nil {
-			if task, found := c.workerJobs(ctx, sessionID); found && task != nil && task.ID != "" {
-				ref.JobID = task.ID
-			}
+		sess, err := c.store.Get(ctx, sessionID)
+		if err != nil || sess == nil || strings.TrimSpace(sess.ProjectID) == "" {
+			return agentpresence.ChatRef{}, false
 		}
+		ref = agentpresence.ChatRef{ProjectID: sess.ProjectID, SessionID: sess.ID, Title: sess.Title}
+		if sess.IsWorkerChild() {
+			chat, err := c.store.Get(ctx, sess.RootSessionID)
+			if err != nil || chat == nil {
+				return agentpresence.ChatRef{}, false
+			}
+			ref.SessionID, ref.Title = chat.ID, chat.Title
+		}
+		c.mu.Lock()
+		if c.cache == nil || len(c.cache) >= presenceChatCacheSize {
+			c.cache = make(map[string]agentpresence.ChatRef)
+		}
+		cached := ref
+		cached.Title = ""
+		c.cache[sessionID] = cached
+		c.mu.Unlock()
 	}
-	c.mu.Lock()
-	if c.cache == nil || len(c.cache) >= presenceChatCacheSize {
-		c.cache = make(map[string]agentpresence.ChatRef)
+	if ref.SessionID != sessionID {
+		if c.workerJobs == nil {
+			return agentpresence.ChatRef{}, false
+		}
+		task, found, err := c.workerJobs(ctx, sessionID)
+		if err != nil || !found || task == nil || task.ID == "" {
+			return agentpresence.ChatRef{}, false
+		}
+		ref.JobID = task.ID
 	}
-	cached := ref
-	cached.Title = ""
-	c.cache[sessionID] = cached
-	c.mu.Unlock()
 	return ref, true
 }

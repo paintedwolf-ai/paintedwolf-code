@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -64,7 +65,11 @@ func (p *ParentReadStore) ListPendingOutcomesForParent(ctx context.Context, proj
 	if err != nil {
 		return nil, err
 	}
-	return p.hydrateJobIDs(ctx, ids)
+	var out pendingOutcomes
+	for _, id := range ids {
+		out.observe(ctx, p.store, id)
+	}
+	return out.tasks, errors.Join(out.errors...)
 }
 
 // ListPendingOverlaysForParent returns only this parent session's completed

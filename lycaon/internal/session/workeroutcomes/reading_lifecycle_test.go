@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -743,5 +744,74 @@ func TestBoundedParentReadIgnoresHistoryAndUnrelatedParents(t *testing.T) {
 	}
 	if !slices.Equal(reading.PendingOverlayJobs, []string{oldOverlayJob}) {
 		t.Fatalf("older unresolved overlay = %v, want [%s]", reading.PendingOverlayJobs, oldOverlayJob)
+	}
+}
+
+func TestRosterUsesObservedLaterProducerRound(t *testing.T) {
+	f := newLifecycleFixture(t)
+	scope := api.TaskScope{Mode: api.TaskScopeModeRead}
+	producer := f.createWorker(t, "producer", "c-prod", "path-explorer", "read", "")
+	first := f.enqueueAndAdmit(t, producer, "first", api.WorkerStatusRunning, scope, "", nil)
+	f.settleJob(t, producer, 1, first, api.WorkerStatusComplete, "partial", "", "", true)
+	next := f.enqueueAndAdmit(t, producer, "next", api.WorkerStatusRunning, scope, "", nil)
+	dependent := f.createWorker(t, "dependent", "", "path-explorer", "read", "")
+	id := f.enqueueAndAdmit(t, dependent, "dependent", api.WorkerStatusPending, scope, "", []string{first})
+	reader := workerops.Reader{Jobs: f.queue, Records: f.records}
+	for _, tc := range []struct {
+		raw   string
+		state api.WorkerDependencyState
+	}{
+		{`{"status":42}`, api.WorkerDependencyStateUnreadable},
+		{`{"status":"complete"}`, api.WorkerDependencyStateReady},
+	} {
+		_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status='complete', result_json=? WHERE id=?`, tc.raw, next)
+		testutil.FailErr(t, "update second round", err)
+		task, found, err := f.queue.ReadTask(t.Context(), id)
+		if err != nil || !found || len(task.Dependencies) != 1 || task.Dependencies[0].State != tc.state {
+			t.Fatalf("dependent = %+v, %v", task, err)
+		}
+		view, err := reader.Read(t.Context(), f.actor, dependent)
+		testutil.FailErr(t, "read dependent roster entry", err)
+		if latest := view.Facts.Latest; latest == nil || latest.Held != (tc.state != api.WorkerDependencyStateReady) {
+			t.Fatalf("round for %s = %+v", tc.raw, latest)
+		}
+	}
+}
+
+func TestUnreadablePrerequisitePreventsIdle(t *testing.T) {
+	for _, active := range []bool{false, true} {
+		f := newLifecycleFixture(t)
+		ctx := t.Context()
+		job := api.WorkerTask{ProjectID: f.projectID, ParentSessionID: f.parentID, AgentType: "implementer", Prompt: "read", Brief: "read", ExecutionTarget: api.ExecutionTargetLocal}
+		producer, err := f.queue.Enqueue(ctx, job)
+		testutil.FailErr(t, "enqueue producer", err)
+		job.AfterWorkers = []string{producer}
+		consumer, err := f.queue.Enqueue(ctx, job)
+		testutil.FailErr(t, "enqueue dependent", err)
+		if active {
+			job.AfterWorkers = nil
+			_, err = f.queue.Enqueue(ctx, job)
+			testutil.FailErr(t, "enqueue sibling", err)
+		}
+		_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET status='complete',scope_json='[]',result_json='{"status":"complete"}' WHERE id=?`, producer)
+		testutil.FailErr(t, "damage producer", err)
+		testutil.FailErr(t, "acknowledge delivery", f.queue.MarkOutcomeDelivered(ctx, producer))
+		reading, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
+			ProjectID: f.projectID, CoordinatorSessionID: f.parentID, WorkerEnabled: true, Ledger: f.queue,
+			BoundedLedger: f.queue.ParentReads, Facts: workeroutcomes.WorkerFactsPort{Records: f.records},
+		})
+		wait := reading.WholeSetWait("")
+		if _, unknown := workeroutcomes.IsReadUnknown(err); !unknown || reading.Known || wait.Known || wait.Satisfied || wait.InterruptReason != workeroutcomes.WaitInterruptUnknown {
+			t.Errorf("active=%v reading error=%v wait=%+v", active, err, wait)
+		}
+		task, found, err := f.queue.ReadTask(ctx, consumer)
+		if err != nil || !found || len(task.Dependencies) != 1 || task.Dependencies[0].State != api.WorkerDependencyStateUnreadable {
+			t.Fatalf("dependent=%+v err=%v", task, err)
+		}
+		_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET scope_json='{}' WHERE id=?`, producer)
+		testutil.FailErr(t, "repair producer", err)
+		if got := f.read(t).WholeSetWait(""); !got.Known || got.Satisfied || len(got.OutstandingWorkers) == 0 {
+			t.Fatalf("after repair: %+v", got)
+		}
 	}
 }

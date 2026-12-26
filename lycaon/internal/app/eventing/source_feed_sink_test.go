@@ -74,18 +74,29 @@ func TestWorkerPresenceResolvesParentChatAndKeepsWorkerTaskIdentity(t *testing.T
 	testutil.FailErr(t, "read parent chat", err)
 	child, err := sessions.Sessions.CreateChild(t.Context(), parent, api.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create worker session", err)
-	chats := presenceChats{store: sessions.Sessions, workerJobs: func(_ context.Context, id string) (*api.WorkerTask, bool) {
+	job := "task"
+	var fault error
+	chats := presenceChats{store: sessions.Sessions, workerJobs: func(_ context.Context, id string) (*api.WorkerTask, bool, error) {
 		if id != child.ID {
 			t.Fatalf("task lookup changed session:%q", id)
 		}
-		return &api.WorkerTask{ID: "task"}, true
+		return &api.WorkerTask{ID: job}, job != "", fault
 	}}
 	first, ok := chats.Chat(t.Context(), " "+child.ID+" ")
 	if !ok || first.SessionID != parent.ID || first.JobID != "task" || first.ProjectID != parent.ProjectID {
 		t.Fatalf("worker placement=%+v,%v", first, ok)
 	}
+	fault = context.Canceled
+	if _, ok := chats.Chat(t.Context(), child.ID); ok {
+		t.Fatal("failed job lookup reused a stale job")
+	}
+	fault, job = nil, ""
+	if _, ok := chats.Chat(t.Context(), child.ID); ok {
+		t.Fatal("unbound child acquired a job")
+	}
+	job = "next"
 	cached, ok := chats.Chat(t.Context(), child.ID)
-	if !ok || cached.SessionID != first.SessionID || cached.JobID != first.JobID || cached.Title != "" {
+	if !ok || cached.SessionID != first.SessionID || cached.JobID != job || cached.Title != "" {
 		t.Fatalf("cached placement changed durable identity:%+v", cached)
 	}
 	if _, ok := chats.Chat(t.Context(), "missing"); ok {

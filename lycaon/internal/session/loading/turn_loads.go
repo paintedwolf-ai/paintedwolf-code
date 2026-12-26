@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -69,8 +70,8 @@ func (m *Service) OfferOrder(sessionID string, present []string) []string {
 	return ledger.OfferOrder(sessionID, present)
 }
 
-// StandingActivations returns the active request_tools activations bound to
-// current standing membership for sessionID without consuming them.
+// StandingActivations returns the loads whose tools still stand, with what
+// decided each.
 func (m *Service) StandingActivations(sessionID string) []modelcall.StandingActivation {
 	if m == nil {
 		return nil
@@ -81,10 +82,11 @@ func (m *Service) StandingActivations(sessionID string) []modelcall.StandingActi
 	}
 	out := make([]modelcall.StandingActivation, len(records))
 	for i, rec := range records {
-		out[i] = modelcall.StandingActivation{
-			ID:    rec.ID,
-			Tools: rec.Tools,
+		authority := modelcall.StandingAuthorityTurnLoad
+		if rec.Requested {
+			authority = modelcall.StandingAuthorityRequestTools
 		}
+		out[i] = modelcall.StandingActivation{ID: rec.ID, Authority: authority, Tools: rec.Tools}
 	}
 	return out
 }
@@ -98,6 +100,7 @@ func (m *Service) Decider() decide.Decider {
 
 // Decision is what one turn's load decision established.
 type Decision struct {
+	workerHost *prompts.HostFacts
 	host       promptunit.Host
 	state      turnload.State
 	storedUser string
@@ -207,9 +210,18 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 // Begin ranks tools for a new opening and reconciles visibility on replay.
 func (m *Service) Begin(
 	ctx context.Context, sess *api.Session, in promptinput.Input, source, history []api.Message, surfaceID, profileID, openingMessageID string,
-) *Decision {
+) (*Decision, error) {
 	if m == nil || m.Ledger == nil || sess == nil || ctx.Err() != nil {
-		return nil
+		return nil, nil
+	}
+	var workerHost *prompts.HostFacts
+	if sess.IsWorkerChild() && m.hostFacts != nil {
+		facts, err := m.hostFacts(ctx, sess)
+		if err != nil {
+			return nil, err
+		}
+		workerHost = &facts
+		ctx = toolpolicy.WithPythonSource(ctx, facts.PythonSession.Source)
 	}
 	sessionID := sess.ID
 	rootCount := m.Workspace.RootCount(ctx, sess)
@@ -232,33 +244,33 @@ func (m *Service) Begin(
 	openingMessageID, text, ok := m.Request(ctx, in, source, openingMessageID, request)
 	if !ok {
 		m.reconcileVisibility(ctx, sess, openingMessageID, surfaceID, surf, availability)
-		return nil
+		return nil, nil
 	}
 	if sess.IsWorkerChild() {
 		text, ok = m.WorkerRequest(sess, in.WorkerJobID, openingMessageID, source)
 		if !ok {
 			m.beginUndecidedTurn(ctx, sess, surfaceID, profileID, openingMessageID)
 			m.Ledger.ExposeCatalog(sessionID, availability)
-			return nil
+			return nil, nil
 		}
 	}
 	catalog, err := turnload.LoadCatalog()
 	if err != nil {
 		m.Ledger.ReconcileCatalog(sessionID, openingMessageID, surf, turnload.RankingUnavailable)
 		turnLoadLog.Warn("decision catalog unavailable", "error", err)
-		return nil
+		return nil, nil
 	}
 	eff, err := extpacks.CatalogForConsumers()
 	if err != nil {
 		m.Ledger.ReconcileCatalog(sessionID, openingMessageID, surf, turnload.RankingUnavailable)
 		turnLoadLog.Warn("extension catalog unavailable", "error", err)
-		return nil
+		return nil, nil
 	}
 	host := promptunit.HostWorker
 	if guard.IsCoordinatorProfile(profileID) {
 		host = promptunit.HostCoordinator
 	}
-	decision := &Decision{host: host, catalog: catalog, revision: eff.Revision, started: time.Now()}
+	decision := &Decision{workerHost: workerHost, host: host, catalog: catalog, revision: eff.Revision, started: time.Now()}
 	decision.floor = surf.Immediate
 	decision.loadable = surf.Loadable
 	candidates := turnload.ToolCandidates(cards)
@@ -298,7 +310,7 @@ func (m *Service) Begin(
 	}
 	m.Ledger.BeginTurn(sessionID, decision.opening, decision.decision)
 	m.Ledger.ExposeCatalog(sessionID, decision.ranking.Failure)
-	return decision
+	return decision, nil
 }
 
 // decideTurn asks the engine for the turn's tools and then its skill. One

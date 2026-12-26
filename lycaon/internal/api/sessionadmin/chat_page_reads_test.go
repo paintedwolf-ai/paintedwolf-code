@@ -15,7 +15,9 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -131,5 +133,35 @@ func TestSessionBootstrapNamesARunThatCannotContinue(t *testing.T) {
 				t.Fatalf("chat page = %d with coordinator %+v, want %+v", w.Code, page.Coordinator, run)
 			}
 		})
+	}
+}
+
+func TestBootstrapLeavesOutMalformedWorkerBranch(t *testing.T) {
+	server, _, sess := contractfixture.NewCheckpointHandlerFixture(t)
+	database := testdbfixture.Open(t, "workers.db")
+	testdbseed.InsertSession(t, database, sess.ID, sess.ProjectID)
+	q := worker.NewSQLServices(database, 4).Queue
+	server.Admin.SessionAdmin.Bootstrap.Workers = q
+	enqueue := func(prompt string) string {
+		id, err := q.Enqueue(t.Context(), wire.WorkerTask{
+			ProjectID: sess.ProjectID, ParentSessionID: sess.ID, AgentType: "implementer",
+			Prompt: prompt, Brief: prompt, ExecutionTarget: wire.ExecutionTargetLocal,
+		})
+		testutil.FailErr(t, "enqueue worker", err)
+		return id
+	}
+	bad, good := enqueue("one"), enqueue("two")
+	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_baselines(id,job_id,created_at) VALUES('bad',?,CURRENT_TIMESTAMP)`, bad)
+	testutil.FailErr(t, "seed malformed identity", err)
+	for _, field := range []string{"workspace_relpath", "workspace_baseline_id", "workspace_overlay_id"} {
+		_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_relpath=NULL, workspace_baseline_id=NULL, workspace_overlay_id=NULL, `+field+`='bad' WHERE id=?`, bad)
+		testutil.FailErr(t, "damage workspace", err)
+		w := httptest.NewRecorder()
+		server.ServeHTTP(w, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/sessions/"+sess.ID+"/bootstrap", nil))
+		var page wire.SessionBootstrap
+		testutil.FailErr(t, "decode bootstrap", json.Unmarshal(w.Body.Bytes(), &page))
+		if w.Code != http.StatusOK || len(page.Workers) != 1 || page.Workers[0].ID != good {
+			t.Errorf("%s bootstrap = %d workers=%+v", field, w.Code, page.Workers)
+		}
 	}
 }

@@ -5,10 +5,12 @@ import (
 	"errors"
 	"log/slog"
 
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
+	"github.com/lycaon/lycaon/internal/session/submissionstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -34,8 +36,10 @@ func (m *Service) runTurnAndDrain(ctx context.Context, id string, in promptinput
 	if !m.Gate.MayDrain(turn) && lifecycle.CancellationSource(err) == api.TurnCancellationSourceHost && !errors.Is(err, lifecycle.ErrStopping) {
 		err = lifecycle.Interruption{Source: api.TurnCancellationSourceUser, Cause: err}
 	}
-	LogTurnFailure(ctx, id, err)
-	err = m.Turns.ReportFailure(ctx, id, err)
+	if !isUnbegunWake(ctx, err) {
+		LogTurnFailure(ctx, id, err)
+		err = m.Turns.ReportFailure(ctx, id, err)
+	}
 	if m.Gate.MayDrain(turn) {
 		if drainErr := m.Settlement.Drain(ctx, id); drainErr != nil {
 			err = errors.Join(err, drainErr)
@@ -49,6 +53,13 @@ func (m *Service) runTurnAndDrain(ctx context.Context, id string, in promptinput
 		}
 	}
 	return resp, err
+}
+
+// isUnbegunWake reports a wake whose turn is asked for again, so that no turn
+// has failed yet.
+func isUnbegunWake(ctx context.Context, err error) bool {
+	var unbegun *loopwake.UnbegunTurnError
+	return submissionstate.TurnOwed(ctx) && errors.As(loopwake.UnbegunTurn("", err), &unbegun)
 }
 
 func LogTurnFailure(ctx context.Context, sessionID string, err error) {

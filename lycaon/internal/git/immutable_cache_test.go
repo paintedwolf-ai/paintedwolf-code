@@ -7,98 +7,108 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestImmutableCacheCanceledWaiterDoesNotCancelSharedRead(t *testing.T) {
+func TestImmutableCacheReadEndsWithItsLastCaller(t *testing.T) {
 	t.Parallel()
-	var cache immutableCache[string]
-	started, finish := make(chan struct{}), make(chan struct{})
-	var calls atomic.Int32
-	read := func(ctx context.Context) (string, int, error) {
-		calls.Add(1)
-		close(started)
-		select {
-		case <-finish:
-			return "value", 5, nil
-		case <-ctx.Done():
-			return "", 0, ctx.Err()
-		}
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	first := make(chan error, 1)
-	go func() { _, _, err := cache.load(ctx, "key", read); first <- err }()
-	<-started
-	second := make(chan error, 1)
-	go func() { _, _, err := cache.load(t.Context(), "key", read); second <- err }()
-	waitCacheWaiters(t, &cache, "key", 2)
-	cancel()
-	if err := <-first; !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled waiter: %v", err)
-	}
-	close(finish)
-	testutil.FailErr(t, "second waiter", <-second)
-	value, _, err := cache.load(t.Context(), "key", read)
-	testutil.FailErr(t, "shared read", err)
-	if value != "value" || calls.Load() != 1 {
-		t.Fatalf("value=%q reads=%d", value, calls.Load())
-	}
-}
-
-func waitCacheWaiters(t *testing.T, cache *immutableCache[string], key string, want int) {
-	t.Helper()
-	testutil.WaitFor(t, "the shared readers join the flight", func() bool {
-		cache.mu.Lock()
-		defer cache.mu.Unlock()
-		flight := cache.flights[key]
-		return flight != nil && flight.waiters == want
-	})
-}
-
-func TestImmutableCacheLastWaiterCancelsAndCannotPublish(t *testing.T) {
-	t.Parallel()
-	var cache immutableCache[string]
-	started, canceled, finish := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	ctx, cancel := context.WithCancel(t.Context())
-	result := make(chan error, 1)
-	go func() {
-		_, _, err := cache.load(ctx, "key", func(work context.Context) (string, int, error) {
-			close(started)
-			<-work.Done()
-			close(canceled)
-			<-finish
-			return "stale", 5, nil
+	for _, stay := range []bool{true, false} {
+		t.Run(fmt.Sprintf("one stays %t", stay), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var cache immutableCache[string]
+				finish := make(chan struct{})
+				reads, stopped := 0, false
+				read := func(ctx context.Context) (string, int, error) {
+					reads++
+					select {
+					case <-finish:
+						return "value", 5, nil
+					case <-ctx.Done():
+						stopped = true
+						return "", 0, ctx.Err()
+					}
+				}
+				results := make([]chan error, 2)
+				cancels := make([]context.CancelFunc, 2)
+				for i := range results {
+					ctx, cancel := context.WithCancel(t.Context())
+					t.Cleanup(cancel)
+					cancels[i], results[i] = cancel, make(chan error, 1)
+					go func() { _, _, err := cache.load(ctx, "key", read); results[i] <- err }()
+					synctest.Wait()
+				}
+				// Slow is not failed: the read has no limit of its own.
+				time.Sleep(time.Hour)
+				synctest.Wait()
+				if stopped {
+					t.Fatal("the read stopped while both callers waited")
+				}
+				cancels[0]()
+				if err := <-results[0]; !errors.Is(err, context.Canceled) {
+					t.Fatalf("first caller: %v", err)
+				}
+				if !stay {
+					cancels[1]()
+					if err := <-results[1]; !errors.Is(err, context.Canceled) {
+						t.Fatalf("last caller: %v", err)
+					}
+				}
+				synctest.Wait()
+				if stopped == stay || reads != 1 {
+					t.Fatalf("stopped=%t reads=%d", stopped, reads)
+				}
+				close(finish)
+				if stay {
+					testutil.FailErr(t, "remaining caller", <-results[1])
+				}
+				value, disposition, err := cache.load(t.Context(), "key", read)
+				testutil.FailErr(t, "next load", err)
+				if want := map[bool]string{true: "hit", false: "miss"}[stay]; value != "value" || disposition != want {
+					t.Fatalf("next load: %q %q", value, disposition)
+				}
+			})
 		})
-		result <- err
-	}()
-	<-started
-	cache.mu.Lock()
-	abandoned := cache.flights["key"]
-	cache.mu.Unlock()
-	cancel()
-	if err := <-result; !errors.Is(err, context.Canceled) {
-		t.Fatalf("caller: %v", err)
 	}
-	select {
-	case <-canceled:
-	case <-t.Context().Done():
-		t.Fatal("last waiter left a read running")
-	}
-	value, disposition, err := cache.load(t.Context(), "key", func(context.Context) (string, int, error) { return "fresh", 5, nil })
-	testutil.FailErr(t, "new acquisition", err)
-	if value != "fresh" || disposition != "miss" {
-		t.Fatalf("new read: %q %q", value, disposition)
-	}
-	close(finish)
-	<-abandoned.done
-	value, disposition, err = cache.load(t.Context(), "key", func(context.Context) (string, int, error) { t.Error("missed fresh cache entry"); return "", 0, nil })
-	testutil.FailErr(t, "cached new acquisition", err)
-	if value != "fresh" || disposition != "hit" {
-		t.Fatalf("old acquisition replaced new: %q %q", value, disposition)
-	}
+}
+
+func TestImmutableCacheAbandonedReadCannotPublish(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var cache immutableCache[string]
+		finish := make(chan struct{})
+		ctx, cancel := context.WithCancel(t.Context())
+		abandoned := make(chan error, 1)
+		go func() {
+			_, _, err := cache.load(ctx, "key", func(work context.Context) (string, int, error) {
+				<-work.Done()
+				<-finish
+				return "stale", 5, nil
+			})
+			abandoned <- err
+		}()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		value, disposition, err := cache.load(t.Context(), "key", func(context.Context) (string, int, error) { return "fresh", 5, nil })
+		testutil.FailErr(t, "new acquisition", err)
+		if value != "fresh" || disposition != "miss" {
+			t.Fatalf("new read: %q %q", value, disposition)
+		}
+		close(finish)
+		if err := <-abandoned; !errors.Is(err, context.Canceled) {
+			t.Fatalf("caller: %v", err)
+		}
+		value, disposition, err = cache.load(t.Context(), "key", func(context.Context) (string, int, error) { t.Error("missed fresh cache entry"); return "", 0, nil })
+		testutil.FailErr(t, "cached new acquisition", err)
+		if value != "fresh" || disposition != "hit" {
+			t.Fatalf("old acquisition replaced new: %q %q", value, disposition)
+		}
+	})
 }
 
 func TestImmutableCacheBoundsAndRetry(t *testing.T) {

@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/app/server"
 	"github.com/lycaon/lycaon/internal/app/sessions"
+	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/app/workflows"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/configdir"
@@ -378,7 +379,7 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	}
 	quiet := quietBuilder.quietRounds()
 	blocked := quietBuilder.blockedPrerequisites()
-	blockedList, err := blocked.List(t.Context())
+	blockedList, err := blocked.List(t.Context(), db.WorkerPrerequisiteStatesParams{})
 	testutil.FailErr(t, "list blocked prerequisites", err)
 	if len(blockedList) != 0 {
 		t.Fatalf("blocked prerequisites = %+v, want empty", blockedList)
@@ -447,6 +448,60 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	if !strings.Contains(rendered, "auth-fixer") || !strings.Contains(rendered, "check middleware") {
 		t.Fatalf("rendered assignment missing worker or prompt: %s", rendered)
 	}
+}
+
+// A pending worker is not reported as quiet while nobody can say whether it waits for another one.
+func TestAWorkerWhosePrerequisiteCannotBeReadCountsAsWaiting(t *testing.T) {
+	store := testdbfixture.Open(t, "quiet.db")
+	database := &testdbfixture.FailOnce{Handle: store}
+	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
+	queue := worker.NewSQLServices(database, 0).Queue
+	b := &serveBuilder{
+		storage:       persistence.Runtime{Database: store},
+		workerRuntime: &workerruntime.Runtime{Queue: queue},
+		sessions:      &sessions.Runtime{Manager: session.NewHost(sessionstore.NewSQL(store), session.Models{Limits: settings.DefaultSessionLimits()}, nil)},
+		worker:        workerCoordination{cfg: worker.DefaultWorkersConfig()},
+	}
+	job := wire.WorkerTask{
+		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, AgentType: "path-explorer",
+		Prompt: "fixture", Brief: "fixture", Scope: &wire.TaskScope{Mode: wire.TaskScopeModeRead},
+	}
+	producer, err := queue.Enqueue(t.Context(), job)
+	testutil.FailErr(t, "enqueue the producer", err)
+	consumer := job
+	consumer.AfterWorkers = []string{producer}
+
+	id, err := queue.Enqueue(t.Context(), consumer)
+	testutil.FailErr(t, "enqueue consumer", err)
+	waiting := b.quietRounds().Waiting
+	read := func() *wire.WorkerTask {
+		task, found, err := queue.ReadTask(t.Context(), id)
+		if err != nil || !found {
+			t.Fatalf("consumer found=%v error=%v", found, err)
+		}
+		return task
+	}
+	initial := read()
+	if !waiting(t.Context(), initial) {
+		t.Fatal("a worker whose producer has not finished is not waiting")
+	}
+	claimed, err := queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: wire.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim the producer", err)
+	_, err = queue.Complete(t.Context(), claimed, wire.WorkerResult{Status: "complete", Summary: "done"})
+	testutil.FailErr(t, "finish the producer", err)
+	if !waiting(t.Context(), initial) || waiting(t.Context(), read()) {
+		t.Fatal("waiting must follow the observed producer round")
+	}
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json='[]' WHERE id=?`, producer)
+	testutil.FailErr(t, "damage producer", err)
+	if !waiting(t.Context(), read()) {
+		t.Fatal("a damaged producer was treated as ready")
+	}
+	database.During("FROM worker_jobs", 1, func() {
+		if _, _, err := queue.ReadTask(t.Context(), id); !testdbfixture.IsArmedFailure(err) {
+			t.Fatalf("failed consumer lookup = %v", err)
+		}
+	})
 }
 
 func TestWireSecretCapabilitiesChecksVariableAvailability(t *testing.T) {
@@ -1018,8 +1073,10 @@ func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 		},
 	}, tools.ProgramPark{
 		ProgramID: "prog-e2e", Reason: "running long test suite",
-		Claim:     func() bool { return true },
-		Interrupt: func(context.Context) string { return "interrupted" },
+		Claim: func() bool { return true },
+		Interrupt: func(context.Context) tools.ProgramReceipt {
+			return tools.ProgramReceipt{State: wire.CommandProgramStateInterrupted, Result: "interrupted"}
+		},
 	})
 	testutil.FailErr(t, "park program", err)
 	if !svc.CacheRefresh.HasActivePark(sess.ID, "coordinator") {
@@ -1318,7 +1375,9 @@ func setupCoordParkedHost(
 	testutil.FailErr(t, "register contracted command tool", toolReg.Register("command", func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 		p, parkErr := loopwake.ProgramParking{Subscriptions: loopRef.Subscriptions}.ParkProgram(ctx, tc, tools.ProgramPark{
 			ProgramID: "prog-slow-build", Reason: "running build suite",
-			Claim: func() bool { return true }, Interrupt: func(context.Context) string { return "interrupted" },
+			Claim: func() bool { return true }, Interrupt: func(context.Context) tools.ProgramReceipt {
+				return tools.ProgramReceipt{State: wire.CommandProgramStateInterrupted, Result: "interrupted"}
+			},
 		})
 		if parkErr != nil {
 			return "", parkErr
