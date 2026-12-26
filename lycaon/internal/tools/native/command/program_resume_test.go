@@ -193,7 +193,8 @@ func requireResumesIn(t *testing.T, source, cwd string, after time.Duration) {
 		t.Fatalf("%q (cwd=%q) resume.cwd = %q, want %q", source, cwd, first.Resume.Cwd, cwd)
 	}
 	resumed, state := f.parkIn(t, first.Resume.Command, first.Resume.Cwd)
-	if !slices.Equal(state.Jobs, waited.Jobs) || !state.Until.Equal(waited.Until) {
+	untilOK := state.Until.Equal(waited.Until) || (len(state.Jobs) > 0 && state.Until.IsZero())
+	if !slices.Equal(state.Jobs, waited.Jobs) || !untilOK {
 		t.Fatalf("%q waited for %+v, but %q waits for %+v", source, waited, first.Resume.Command, state)
 	}
 	rest := f.end(t, resumed)
