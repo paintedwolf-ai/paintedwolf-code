@@ -38,11 +38,11 @@ type cf07BarrierCatalog struct {
 	observedWaits []time.Duration
 }
 
-func (c *cf07BarrierCatalog) Current(ctx context.Context, projectID string, roots []sourcecatalog.Root) sourcecatalog.Snapshot {
+func (c *cf07BarrierCatalog) CurrentSettled(ctx context.Context, projectID string, roots []sourcecatalog.Root) (sourcecatalog.Snapshot, bool) {
 	if c.mode == "cold_warming" {
-		return sourcecatalog.Snapshot{State: sourcecatalog.StateWarming, Refreshing: true, Revision: 0}
+		return sourcecatalog.Snapshot{State: sourcecatalog.StateWarming, Refreshing: true, Revision: 0}, false
 	}
-	return c.real.Current(ctx, projectID, roots)
+	return c.real.CurrentSettled(ctx, projectID, roots)
 }
 
 func (c *cf07BarrierCatalog) ObserveWithin(ctx context.Context, projectID string, roots []sourcecatalog.Root, wait time.Duration) (sourcecatalog.Snapshot, bool, error) {
@@ -50,7 +50,9 @@ func (c *cf07BarrierCatalog) ObserveWithin(ctx context.Context, projectID string
 	switch c.mode {
 	case "ready":
 		return c.real.ObserveWithin(ctx, projectID, roots, wait)
-	case "stale_timeout", "cold_warming":
+	case "stale_timeout":
+		return c.real.Current(ctx, projectID, roots), false, nil
+	case "cold_warming":
 		return sourcecatalog.Snapshot{}, false, context.DeadlineExceeded
 	default:
 		return c.real.ObserveWithin(ctx, projectID, roots, wait)

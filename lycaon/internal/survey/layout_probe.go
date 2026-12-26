@@ -87,26 +87,45 @@ func runLayoutProbe(
 		records, folded := renderLayoutGroups(probe.Label, displayBase, groups, groupCap)
 		return records, 1, ProbeCoverage{Altitude: layoutAltitude(base), Resolution: "root_metadata", InventoryState: "not_needed", EntriesExamined: 1, InventoryEntries: 1, Groups: 1, GroupsFolded: folded}, nil
 	}
-	catalog := scope.SourceCatalog
-	if catalog == nil {
-		catalog = sourcecatalog.Process()
+	observer := scope.layoutObserver
+	if observer == nil {
+		catalog := scope.SourceCatalog
+		if catalog == nil {
+			catalog = sourcecatalog.Process()
+		}
+		observer = catalog
 	}
 	roots := []sourcecatalog.Root{{ID: root.ID, Path: root.Path}}
 	joinCtx, cancel := context.WithTimeout(ctx, layoutCatalogJoinBudget)
-	snapshot, joinErr := catalog.Observe(joinCtx, scope.ToolCtx.Identity.ProjectID, roots)
+	snapshot, joinErr := observer.Observe(joinCtx, scope.ToolCtx.Identity.ProjectID, roots)
+	joinExpired := errors.Is(joinCtx.Err(), context.DeadlineExceeded)
 	cancel()
 	if joinErr != nil && ctx.Err() != nil {
 		return nil, 0, ProbeCoverage{}, ctx.Err()
 	}
-	if joinErr != nil && !errors.Is(joinCtx.Err(), context.DeadlineExceeded) {
-		return nil, 0, ProbeCoverage{}, joinErr
+	state, err := layoutInventoryState(snapshot, joinErr, joinExpired)
+	if err != nil {
+		return nil, 0, ProbeCoverage{}, err
 	}
-	if joinErr == nil && layoutSnapshotCovers(snapshot, root.ID, base) {
+	if joinErr == nil && state == sourcecatalog.StateReady && layoutSnapshotCovers(snapshot, root.ID, base) {
 		return layoutRecordsFromSnapshot(ctx, probe.Label, snapshot, root.ID, base, displayBase, readFilter, groupCap, scope.LayoutDepth)
 	}
-	return shallowLayoutRecords(probe.Label, resolved.Abs, base, displayBase, snapshot.State, readFilter, groupCap)
+	return shallowLayoutRecords(probe.Label, resolved.Abs, base, displayBase, state, readFilter, groupCap)
 }
 
+// layoutInventoryState is the inventory state an observation supports. An
+// inventory that is still being built, or that a known change overtook, is
+// warming, whatever an older snapshot said; any other failure is an error of
+// the probe.
+func layoutInventoryState(snapshot sourcecatalog.Snapshot, observeErr error, joinExpired bool) (sourcecatalog.State, error) {
+	if observeErr != nil && !joinExpired && !errors.Is(observeErr, sourcecatalog.ErrRefreshUnresolved) {
+		return "", observeErr
+	}
+	if snapshot.State == "" || snapshot.Moving || (observeErr != nil && snapshot.State == sourcecatalog.StateReady) {
+		return sourcecatalog.StateWarming, nil
+	}
+	return snapshot.State, nil
+}
 func layoutFileRecord(label, rel string, info os.FileInfo) []evidence.Record {
 	ext := strings.ToLower(filepath.Ext(rel))
 	if ext == "" {

@@ -130,8 +130,8 @@ func (g *summaryRelations) resolveDocRefAny(ctx context.Context, docDir, tok str
 			continue
 		}
 		if g.access.catalog != nil {
-			current := g.access.catalog.Current(ctx, g.access.projectID, []sourcecatalog.Root{{ID: resolved.Root.ID, Path: resolved.Root.Path}})
-			if current.State == sourcecatalog.StateReady {
+			current, settled := g.access.catalog.CurrentSettled(ctx, g.access.projectID, []sourcecatalog.Root{{ID: resolved.Root.ID, Path: resolved.Root.Path}})
+			if settled {
 				rel := projectroot.ScopeRel(resolved.Root, resolved.Abs)
 				if _, ok := current.Entry(resolved.Root.ID, rel); ok {
 					return resolved.DisplayPath, true

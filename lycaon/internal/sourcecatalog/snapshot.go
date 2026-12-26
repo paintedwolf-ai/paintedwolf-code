@@ -182,7 +182,8 @@ func (c *Catalog) Snapshot(ctx context.Context, projectID string, roots []Root) 
 	return c.snapshot(ctx, projectID, roots, rebuildAlways)
 }
 
-// snapshot returns a ready generation under the given rebuild policy.
+// snapshot returns a generation built under the given rebuild policy. With an
+// error it holds what each root had before.
 func (c *Catalog) snapshot(ctx context.Context, projectID string, roots []Root, policy rebuildPolicy) (Snapshot, error) {
 	if c == nil {
 		return Snapshot{}, errors.New("source catalog is nil")
@@ -191,31 +192,21 @@ func (c *Catalog) snapshot(ctx context.Context, projectID string, roots []Root, 
 	if err != nil {
 		return Snapshot{}, err
 	}
-	type result struct {
-		snapshot Snapshot
-		err      error
-	}
-	results := make([]result, len(cleaned))
+	parts := make([]Snapshot, len(cleaned))
+	errs := make([]error, len(cleaned))
 	var wg sync.WaitGroup
 	for i, root := range cleaned {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[i].snapshot, results[i].err = c.snapshotRoot(ctx, projectID, root, policy)
+			parts[i], errs[i] = c.snapshotRoot(ctx, projectID, root, policy)
 		}()
 	}
 	wg.Wait()
-	parts := make([]Snapshot, 0, len(results))
-	for _, result := range results {
-		if result.err != nil {
-			return combineSnapshots(cleaned, parts), result.err
-		}
-		parts = append(parts, result.snapshot)
-	}
 	if len(parts) == 1 {
-		return parts[0], nil
+		return parts[0], errs[0]
 	}
-	return combineSnapshots(cleaned, parts), nil
+	return combineSnapshots(cleaned, parts), errors.Join(errs...)
 }
 
 // observedChanges drops the changed paths that fall below a boundary of the
