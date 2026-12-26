@@ -2,6 +2,7 @@ package events_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/events"
@@ -33,6 +34,23 @@ func TestScopeLookupProjectID(t *testing.T) {
 	id, _, claimed, err = lookup.ResolveProject(ctx, "unknown")
 	if err != nil || id != "unknown" || claimed {
 		t.Fatalf("unknown = %q err=%v", id, err)
+	}
+}
+
+type unreadableRegistry struct {
+	project.Registry
+	err error
+}
+
+func (r unreadableRegistry) Get(context.Context, string) (*project.Project, error) {
+	return nil, r.err
+}
+
+func TestScopeLookupReportsAnUnreadableProject(t *testing.T) {
+	want := errors.New("projects unavailable")
+	lookup := project.ScopeLookup{Registry: unreadableRegistry{projecttest.NewRegistry(t), want}}
+	if _, _, claimed, err := lookup.ResolveProject(t.Context(), t.TempDir()); claimed || !errors.Is(err, want) {
+		t.Fatalf("lookup = %t, %v, want %v", claimed, err, want)
 	}
 }
 

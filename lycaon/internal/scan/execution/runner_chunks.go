@@ -37,7 +37,10 @@ func (r *Runner) runInChunks(ctx context.Context, job *api.CodeScan, req scanbas
 		return r.runScanner(ctx, job, req)
 	}
 	chunks := chunkPaths(req.Paths, size)
-	dir := r.chunkDir(ctx, job)
+	dir, err := r.chunkDir(ctx, job)
+	if err != nil {
+		return nil, err
+	}
 	merged := &scanoutput.Result{Categories: append([]api.ScanCategory(nil), job.Categories...)}
 	resumed := 0
 	for i, chunk := range chunks {
@@ -86,12 +89,12 @@ func (r *Runner) chunkFiles() int {
 
 // chunkDir is where this scan keeps finished chunks; empty when the scan has
 // no evidence root, in which case chunks are not resumable.
-func (r *Runner) chunkDir(ctx context.Context, job *api.CodeScan) string {
-	root := r.hostDataDir(ctx, job)
-	if root == "" {
-		return ""
+func (r *Runner) chunkDir(ctx context.Context, job *api.CodeScan) (string, error) {
+	root, err := r.hostDataDir(ctx, job)
+	if err != nil || root == "" {
+		return "", err
 	}
-	return filepath.Join(root, scanbase.ScanResultSpillDir, job.ID, chunkSpillDir)
+	return filepath.Join(root, scanbase.ScanResultSpillDir, job.ID, chunkSpillDir), nil
 }
 
 func chunkPaths(paths []string, size int) [][]string {

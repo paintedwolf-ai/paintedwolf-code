@@ -86,7 +86,11 @@ func (r *Runner) baseFindings(ctx context.Context, job *api.CodeScan, targets []
 // stageBaseVersions never substitutes live content for an unavailable base.
 func (r *Runner) stageBaseVersions(ctx context.Context, job *api.CodeScan, entries []sourcesnapshot.Entry) (dir string, err error) {
 	parent := ""
-	if root := r.hostDataDir(ctx, job); root != "" {
+	root, err := r.hostDataDir(ctx, job)
+	if err != nil {
+		return "", err
+	}
+	if root != "" {
 		parent = filepath.Join(root, scanbase.ScanResultSpillDir, job.ID)
 		if err := os.MkdirAll(parent, 0o700); err != nil {
 			return "", err

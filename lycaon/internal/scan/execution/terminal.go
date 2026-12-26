@@ -53,7 +53,10 @@ func (r *Runner) markCompleteWithAuthority(ctx context.Context, job *api.CodeSca
 		}
 		return r.runs.FinalizeCompleteJSON(ctx, job, raw, findings, warnings, coverage)
 	}
-	evidenceRoot := r.hostDataDir(ctx, job)
+	evidenceRoot, err := r.hostDataDir(ctx, job)
+	if err != nil {
+		return false, err
+	}
 	if evidenceRoot == "" {
 		raw, err := literaljson.Marshal(result)
 		if err != nil {
@@ -141,17 +144,21 @@ func (r *Runner) timeout(ctx context.Context, job *api.CodeScan, policy scancata
 	r.notifyTerminal(ctx, job)
 }
 
-// hostDataDir uses the project ID when available and a path key otherwise.
-func (r *Runner) hostDataDir(ctx context.Context, job *api.CodeScan) string {
+// hostDataDir uses the project ID, or a path key when no project has the folder.
+func (r *Runner) hostDataDir(ctx context.Context, job *api.CodeScan) (string, error) {
 	if r == nil || job == nil {
-		return ""
+		return "", nil
 	}
 	if r.Events != nil {
-		if id, ok := events.ResolvedProjectID(ctx, r.Events.Lookup, job.CanonicalPath); ok {
-			return project.HostDataDir(r.DataDir, id)
+		id, err := events.ResolvedProjectID(ctx, r.Events.Lookup, job.CanonicalPath)
+		if err != nil {
+			return "", fmt.Errorf("find the project of scan %s: %w", job.ID, err)
+		}
+		if id != "" {
+			return project.HostDataDir(r.DataDir, id), nil
 		}
 	}
-	return project.PathKeyedHostDataDir(r.DataDir, job.CanonicalPath)
+	return project.PathKeyedHostDataDir(r.DataDir, job.CanonicalPath), nil
 }
 
 func (r *Runner) notifyTerminal(ctx context.Context, job *api.CodeScan) {
