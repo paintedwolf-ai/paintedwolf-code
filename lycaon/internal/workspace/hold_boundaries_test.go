@@ -108,7 +108,7 @@ func TestForgetPlacedBranchBoundaries(t *testing.T) {
 }
 
 func TestPlacedMirrorReleasePreservesUnverifiedLogicalData(t *testing.T) {
-	for _, variant := range []string{"mirror", "attached", "detached", "invalid", "other project", "other view", "linked", "completed", "completed attached"} {
+	for _, variant := range []string{"mirror", "attached", "detached", "invalid", "other project", "other view", "linked", "completed", "completed attached", "physical"} {
 		t.Run(variant, func(t *testing.T) {
 			ctx := t.Context()
 			state, project := t.TempDir(), t.TempDir()
@@ -120,7 +120,16 @@ func TestPlacedMirrorReleasePreservesUnverifiedLogicalData(t *testing.T) {
 			testutil.FailErr(t, "new registry", err)
 			registry.Folders = []workerplacement.Folder{folder}
 			registry.Branches[workerplacement.BranchKey(key, job)] = folder.ID
-			registry.Branches[workerplacement.BranchKey(key, "other")] = folder.ID
+			if variant == "physical" {
+				testutil.FailErr(t, "create placement", os.Mkdir(folder.Path, 0o700))
+				marker := []byte(`{"format_version":1,"id":"volume"}`)
+				testutil.FailErr(t, "mark placement", os.WriteFile(filepath.Join(folder.Path, "placement.json"), marker, 0o600))
+				if !workerplacement.Reachable(folder) {
+					t.Fatal("placement marker was not readable")
+				}
+			} else {
+				registry.Branches[workerplacement.BranchKey(key, "other")] = folder.ID
+			}
 			raw, err := json.Marshal(registry)
 			testutil.FailErr(t, "encode registry", err)
 			testutil.FailErr(t, "write registry", os.WriteFile(filepath.Join(state, enginepaths.WorkerPlacementsFileName), raw, 0o600))
@@ -139,6 +148,20 @@ func TestPlacedMirrorReleasePreservesUnverifiedLogicalData(t *testing.T) {
 			}
 			if variant == "other view" {
 				meta.ViewID = "someone-else"
+			}
+			if variant == "physical" {
+				meta.finishSnapshot()
+				testutil.FailErr(t, "write physical record", WriteJobMeta(enginepaths.MetaDirForBranchRoot(physical), meta))
+				saved := filepath.Join(enginepaths.MetaDirForBranchRoot(physical), "saved")
+				testutil.FailErr(t, "add private file", os.WriteFile(saved, []byte("work"), 0o600))
+				m := NewManager(branches, HostSelector(), Filesystem{})
+				none := func(context.Context) (map[string]struct{}, error) { return nil, nil }
+				count, err := ReconcileStaleSandboxes(ctx, branches, project, m.SettleBranchRuntime, none)
+				got, readErr := os.ReadFile(saved)
+				if count != 1 || err != nil || readErr != nil || string(got) != "work" {
+					t.Fatalf("last worker: removed=%d sweep=%v data=%q read=%v", count, err, got, readErr)
+				}
+				return
 			}
 			testutil.FailErr(t, "write mirror", WriteJobMeta(metaDir, meta))
 			record := jobMetaPath(metaDir)
