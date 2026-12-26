@@ -7,7 +7,6 @@ context_schema:
     - found
     - minimum
     - maximum
-    - artifact
     - reason
     - open_target
 title: The project's settings file cannot be read

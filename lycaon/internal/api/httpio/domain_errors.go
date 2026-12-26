@@ -71,7 +71,15 @@ func (s *Responder) OverlayFormatError(w http.ResponseWriter, err error) bool {
 	if !errors.As(err, &format) {
 		return false
 	}
-	code := wire.ApiErrorCode(format.NoticeCode())
+	var code wire.ApiErrorCode
+	switch format.NoticeCode() {
+	case string(wire.ApiErrorCodeOverlayFormatUnsupported):
+		code = wire.ApiErrorCodeOverlayFormatUnsupported
+	case string(wire.ApiErrorCodeOverlayFormatUnreadable):
+		code = wire.ApiErrorCodeOverlayFormatUnreadable
+	default:
+		code = wire.ApiErrorCodeOverlayFormatInvalid
+	}
 	WriteJSON(w, code.HTTPStatus(), s.ErrorResponse(code, format.NoticeContext(), format.Error()))
 	return true
 }

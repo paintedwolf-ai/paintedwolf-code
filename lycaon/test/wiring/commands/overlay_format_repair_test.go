@@ -200,7 +200,7 @@ func TestThePersonCreatesMissingOverlayFormat(t *testing.T) {
 	// notice pointing at the file.
 	v2 := "overlay_format: 2\n"
 	testutil.FailErr(t, "write v2 overlay.yaml", os.WriteFile(settingsoverlay.FormatPath(dir), []byte(v2), 0o644))
-	var refused wire.Error
+	var refused wire.ErrorResponse
 	f.request(t, http.MethodPost, "/v1/projects/"+sess.ProjectID+"/roots/"+shown.OpenTarget.RootID+"/overlay-format", nil, http.StatusConflict, &refused)
 	if refused.Code != wire.ApiErrorCodeOverlayFormatInvalid || !slices.Equal(refused.Actions, []wire.NoticeAction{wire.NoticeActionOpenFile}) {
 		t.Fatalf("clicking create on existing v2 returned %+v, want overlay_format_invalid with [open_file]", refused)

@@ -240,7 +240,14 @@ func newUA06Harness(t *testing.T, rules []settings.ApprovalRule) *ua06Harness {
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "create approval store", err)
 	if len(rules) > 0 {
-		testutil.FailErr(t, "save rules", store.PutProject(root, settings.ApprovalConfig{Rules: rules}))
+		overlayDir := filepath.Join(root, ".paintedwolf")
+		testutil.FailErr(t, "create overlay dir", os.MkdirAll(overlayDir, 0o755))
+		var b strings.Builder
+		b.WriteString("rules:\n")
+		for _, r := range rules {
+			fmt.Fprintf(&b, "  - category: %s\n    pattern: %q\n    effect: %s\n", r.Category, r.Pattern, r.Effect)
+		}
+		testutil.FailErr(t, "write stored rules", os.WriteFile(filepath.Join(overlayDir, "approvals.yaml"), []byte(b.String()), 0o600))
 	}
 	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	ua06Tools := map[string]bool{

@@ -123,7 +123,7 @@ func TestStoredRuleForEveryRetiredCommandHoldsSuccessor(t *testing.T) {
 		if name == "copy" {
 			neighbour = "rm"
 		}
-		for _, effect := range []string{"deny", "ask", "allow"} {
+		for _, effect := range []string{"deny", "ask"} {
 			for _, neverAsk := range []bool{false, true} {
 				body := "rules:\n  - category: tool\n    pattern: " + name + "\n    effect: " + effect + "\n"
 				if neverAsk {
@@ -173,6 +173,13 @@ func TestStoredRuleForEveryRetiredCommandHoldsSuccessor(t *testing.T) {
 					t.Errorf("%s rule matched neighbouring command %s: %+v", name, neighbour, otherRes)
 				}
 			}
+		}
+
+		// An "allow" effect in approvals.yaml is rejected and grants nothing.
+		allowPath := filepath.Join(t.TempDir(), "approvals.yaml")
+		testutil.FailErr(t, "write allow rule", os.WriteFile(allowPath, []byte("rules:\n  - category: tool\n    pattern: "+name+"\n    effect: allow\n"), 0o600))
+		if _, err := settings.NewApprovalStoreAt(allowPath); err == nil {
+			t.Errorf("%s allow rule was accepted; want error", name)
 		}
 	}
 }

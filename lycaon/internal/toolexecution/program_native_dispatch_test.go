@@ -268,12 +268,18 @@ func testNativeOwnerPolicyAfterRecorder(t *testing.T, phases []string) {
 			}
 			observer := nativeStartFunc(func(context.Context, toolcontract.BoundOperation, string, toolcontract.ReviewedOperationInputs) error {
 				recorded++
+				overlayDir := filepath.Join(root, ".paintedwolf")
 				if phase == "late-deny" {
-					return store.PutProject(root, settings.ApprovalConfig{Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "read", Effect: settings.ApprovalEffectDeny}}})
+					if err := os.MkdirAll(overlayDir, 0o755); err != nil {
+						return err
+					}
+					return os.WriteFile(filepath.Join(overlayDir, "approvals.yaml"), []byte("rules:\n  - category: tool\n    pattern: read\n    effect: deny\n"), 0o600)
 				}
 				if needsReview {
-					askEnabled := false
-					return store.PutProject(root, settings.ApprovalConfig{NeverAsk: &askEnabled, Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "read", Effect: settings.ApprovalEffectAsk}}})
+					if err := os.MkdirAll(overlayDir, 0o755); err != nil {
+						return err
+					}
+					return os.WriteFile(filepath.Join(overlayDir, "approvals.yaml"), []byte("never_ask: false\nrules:\n  - category: tool\n    pattern: read\n    effect: ask\n"), 0o600)
 				}
 				return nil
 			})
@@ -356,7 +362,9 @@ func TestNativePreparationRechecksAuthorityAfterApproval(t *testing.T) {
 			boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
 			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 			testutil.FailErr(t, "create policy store", err)
-			testutil.FailErr(t, "require read review", store.PutProject(tc.ActiveRootPath(), settings.ApprovalConfig{Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "read", Effect: settings.ApprovalEffectAsk}}}))
+			overlayDir := filepath.Join(tc.ActiveRootPath(), ".paintedwolf")
+			testutil.FailErr(t, "create overlay dir", os.MkdirAll(overlayDir, 0o755))
+			testutil.FailErr(t, "require read review", os.WriteFile(filepath.Join(overlayDir, "approvals.yaml"), []byte("rules:\n  - category: tool\n    pattern: read\n    effect: ask\n"), 0o600))
 			gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 			executor := NewExecutor(NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate), tools.NewDefaultRegistry(), "fixture")
 			definition := nativeDefinition(t, "read")

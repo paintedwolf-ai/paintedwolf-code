@@ -141,10 +141,13 @@ paths:
         required: false
         schema:
           type: string
+          format: uuid
         description: Optional checkout worktree whose overlay format file should be written.
       responses:
         '204':
           description: Overlay format written
+        '400':
+          $ref: ../../components/responses.yaml#/components/responses/BadRequest
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '403':
