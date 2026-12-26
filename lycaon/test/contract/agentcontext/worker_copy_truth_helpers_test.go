@@ -45,7 +45,7 @@ func derivedWorkerStateMatrix() []workerStateMatrixCell {
 	for _, closed := range []bool{false, true} {
 		for _, unusable := range []bool{false, true} {
 			for _, planned := range []bool{false, true} {
-				for _, recovery := range []bool{false, true} {
+				for _, recovery := range []workerstate.RecoveryCause{workerstate.NoRecovery, workerstate.RecoveryNeeded, workerstate.RecordUnavailable} {
 					for _, role := range []workerstate.Role{workerstate.RoleUnbound, workerstate.RoleReviewer, workerstate.RolePlanned} {
 						for _, r := range rounds {
 							if planned && r != nil {
@@ -72,13 +72,13 @@ func derivedWorkerStateMatrix() []workerStateMatrixCell {
 									for _, op := range v.Ops {
 										opsKey = append(opsKey, string(op))
 									}
-									key := fmt.Sprintf("%s|%s|%s|%s|%t|%s", v.State, v.Reason, role, strings.Join(opsKey, ","), unaccounted, changeKind)
+									key := fmt.Sprintf("%s|%s|%s|%s|%s|%t|%s", v.State, v.Reason, recovery, role, strings.Join(opsKey, ","), unaccounted, changeKind)
 									if seen[key] {
 										continue
 									}
 									seen[key] = true
 									out = append(out, workerStateMatrixCell{
-										name:  fmt.Sprintf("%s_%s_%s_%s", v.State, v.Reason, role, changeKind),
+										name:  fmt.Sprintf("%s_%s_%s_%s_%s", v.State, v.Reason, recovery, role, changeKind),
 										facts: f,
 										view:  v,
 									})
