@@ -71,6 +71,7 @@ const (
 	ReasonBarrierExpired      ReasonCode = "barrier_expired"
 	ReasonWorkspaceDoesNotFit ReasonCode = "workspace_does_not_fit"
 	ReasonCopyPassedBudget    ReasonCode = "copy_passed_budget"
+	ReasonGitSeedFailed       ReasonCode = "git_seed_failed"
 	ReasonUnauthorizedRoot    ReasonCode = "unauthorized_root"
 	ReasonInvalidSelection    ReasonCode = "invalid_selection"
 	ReasonActiveViewMutated   ReasonCode = "active_view_mutated"

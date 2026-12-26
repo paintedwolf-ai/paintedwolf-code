@@ -1,78 +1,134 @@
 package privategit
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
-// CopyIndex seeds a materialized worktree with the same index capture used by mounts.
-func CopyIndex(gitDir, stageDir string) error {
-	source, err := os.OpenRoot(gitDir)
+// SharedIndexNames lists a split index's shared index files, which Git keeps beside the index as
+// sharedindex.<hash>. A copied index cannot be read without them.
+func SharedIndexNames(gitDir fs.FS) ([]string, error) {
+	entries, err := fs.ReadDir(gitDir, ".")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer func() { _ = source.Close() }()
-	names, locked, err := readDirEntryNamesFromRoot(source)
-	if err != nil {
-		return err
-	}
-	if locked {
-		return fmt.Errorf("%w: source Git metadata is locked", layeredfs.ErrGitPending)
-	}
-	stage, err := os.OpenRoot(stageDir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = stage.Close() }()
-	_, err = stageCapturedIndex(source, stage, names)
-	return err
-}
-
-func stageCapturedIndex(source, stage *os.Root, names map[string]bool) (string, error) {
-	if !names["index"] {
-		return "absent", nil
-	}
-	// Git resolves a split index against its shared files beside the index.
-	for name := range names {
-		if strings.HasPrefix(name, "sharedindex.") {
-			if _, err := copyIndexFile(source, stage, name); err != nil {
-				return "", err
-			}
+	var names []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "sharedindex.") {
+			names = append(names, e.Name())
 		}
 	}
-	raw, err := copyIndexFile(source, stage, "index")
+	return names, nil
+}
+
+type indexCaptureKey struct{}
+
+type indexCaptureHooks struct {
+	opening, opened, read func() error
+}
+
+func stageCapturedIndex(source, stage *os.Root, kind WorktreeKind, hooks indexCaptureHooks) (string, error) {
+	if _, err := source.Lstat("index"); os.IsNotExist(err) {
+		return "absent", nil
+	} else if err != nil {
+		return "", err
+	}
+	// Git publishes shared files before the index naming them. Take the index
+	// first, then discover its siblings, and install it only once they are staged.
+	index, info, err := readIndexFile(source, "index", kind, hooks)
 	if err != nil {
 		return "", err
 	}
-	return sha256HexBytes(raw), nil
+	if hooks.read != nil {
+		if err := hooks.read(); err != nil {
+			return "", err
+		}
+	}
+	sharedNames, err := SharedIndexNames(source.FS())
+	if err != nil {
+		return "", err
+	}
+	for _, name := range sharedNames {
+		if kind == CopiedWorktree && strings.HasSuffix(name, ".lock") {
+			continue
+		}
+		raw, shared, err := readIndexFile(source, name, kind, indexCaptureHooks{})
+		if err != nil {
+			return "", err
+		}
+		if err := writeIndexFile(stage, raw, shared); err != nil {
+			return "", err
+		}
+	}
+	if err := writeIndexFile(stage, index, info); err != nil {
+		return "", err
+	}
+	return sha256HexBytes(index), nil
 }
 
-func copyIndexFile(source, stage *os.Root, name string) ([]byte, error) {
-	if !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
-		return nil, ErrUnauthorizedGitTarget
+func openIndexFile(source *os.Root, name string, kind WorktreeKind) (*os.File, fs.FileInfo, error) {
+	if kind == MountedWorktree {
+		if !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
+			return nil, nil, ErrUnauthorizedGitTarget
+		}
+		return openRegularFromRoot(source, name)
 	}
-	raw, opened, err := readBoundedRegularFromRoot(source, name, maxGitIndexBytes)
+	f, err := gitrepo.OpenDirectFileIn(source, name)
+	if errors.Is(err, gitrepo.ErrNotAFile) {
+		return nil, nil, fmt.Errorf("%w: %w", ErrUnauthorizedGitTarget, err)
+	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	current, err := source.Lstat(name)
+	info, err := f.Stat()
 	if err != nil {
-		return nil, err
+		_ = f.Close()
+		return nil, nil, err
 	}
-	if !os.SameFile(opened, current) || !opened.ModTime().Equal(current.ModTime()) ||
-		opened.Size() != current.Size() || int64(len(raw)) != current.Size() {
-		return nil, fmt.Errorf("%w: source Git index changed during capture", layeredfs.ErrGitPending)
+	return f, info, nil
+}
+
+func readIndexFile(source *os.Root, name string, kind WorktreeKind, hooks indexCaptureHooks) ([]byte, fs.FileInfo, error) {
+	if hooks.opening != nil {
+		if err := hooks.opening(); err != nil {
+			return nil, nil, err
+		}
 	}
-	if err := stage.WriteFile(name, raw, 0o600); err != nil {
-		return nil, err
+	f, opened, err := openIndexFile(source, name, kind)
+	if err != nil {
+		return nil, nil, metadataReadError(name, err)
+	}
+	defer func() { _ = f.Close() }()
+	if hooks.opened != nil {
+		if err := hooks.opened(); err != nil {
+			return nil, nil, err
+		}
+	}
+	raw, err := readOpenedBytes(f, opened, name, maxGitIndexBytes)
+	if err != nil {
+		return nil, nil, metadataReadError(name, err)
+	}
+	// A writer can publish a newer index at the name while this one is open.
+	if int64(len(raw)) < opened.Size() {
+		return nil, nil, metadataReadError(name, io.ErrUnexpectedEOF)
+	}
+	if int64(len(raw)) > opened.Size() {
+		return nil, nil, metadataReadError(name, fs.ErrInvalid)
+	}
+	return raw, opened, nil
+}
+
+func writeIndexFile(stage *os.Root, raw []byte, info fs.FileInfo) error {
+	if err := stage.WriteFile(info.Name(), raw, 0o600); err != nil {
+		return err
 	}
 	// Git checks racy entries against the timestamp of the index it read.
-	if err := stage.Chtimes(name, opened.ModTime(), opened.ModTime()); err != nil {
-		return nil, err
-	}
-	return raw, nil
+	return stage.Chtimes(info.Name(), info.ModTime(), info.ModTime())
 }

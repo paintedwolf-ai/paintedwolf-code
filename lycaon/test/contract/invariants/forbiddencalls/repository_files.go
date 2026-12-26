@@ -71,7 +71,6 @@ var repositoryFiles = []invariants.Invariant{{
 	Exempt: []invariants.Exemption{
 		{Key: "internal/layeredfs/privategit/private_repo.go:openPrivateRepo", Reason: "the reader: opens the trusted folder above the repository and walks down from it"},
 		{Key: "internal/layeredfs/privategit/discovery.go:resolveSourceRepoLayout", Reason: "the person's own project"},
-		{Key: "internal/layeredfs/privategit/discovery.go:ProveLinkedWorktree", Reason: "the person's own project"},
 		{Key: "internal/layeredfs/privategit/discovery.go:statVerifiedObjectDir", Reason: "the person's own project"},
 		{Key: "internal/layeredfs/privategit/discovery.go:collectAuthorizedObjectDirs", Reason: "the person's own project"},
 		{Key: "internal/layeredfs/privategit/init_capture.go:openLayoutRoots", Reason: "the person's own project"},
