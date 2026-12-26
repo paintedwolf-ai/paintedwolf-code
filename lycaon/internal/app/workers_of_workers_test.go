@@ -609,6 +609,10 @@ func TestWorkerReadableRecordsRelationsIsolateDamagedSiblingAndFailOnDamagedChil
 
 	// (a) Corrupt sibling w2's job row; every worker-readable relation must
 	// return the exact same rows as without the damaged sibling.
+	var savedW2StartedAt sql.NullString
+	if err := sqlDB.QueryRowContext(ctx, `SELECT started_at FROM worker_jobs WHERE id = ?`, byName["w2"].jobID).Scan(&savedW2StartedAt); err != nil {
+		t.Fatalf("read sibling w2 started_at: %v", err)
+	}
 	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET started_at = 'not-a-timestamp' WHERE id = ?`, byName["w2"].jobID); err != nil {
 		t.Fatalf("corrupt sibling w2 job: %v", err)
 	}
@@ -657,6 +661,9 @@ func TestWorkerReadableRecordsRelationsIsolateDamagedSiblingAndFailOnDamagedChil
 	var unavail *coordinationrecords.OverlayDataUnavailableError
 	if _, _, err := workerFailReaders.OverlayPaths(ctx, recordrelations.Request{}); !errors.As(err, &unavail) || !errors.Is(err, readErr) {
 		t.Fatalf("worker overlay_paths with unreadable own latest result: err=%v, want OverlayDataUnavailableError(%v)", err, readErr)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET started_at = ? WHERE id = ?`, savedW2StartedAt, byName["w2"].jobID); err != nil {
+		t.Fatalf("restore sibling w2 job: %v", err)
 	}
 	coordFailReaders := &recordrelations.Readers{}
 	coordinationrecords.Bind(coordFailReaders, coordinationrecords.Deps{
