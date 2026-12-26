@@ -136,13 +136,20 @@ describe("createQueueController", () => {
     );
   });
 
-  it("pausing while arranging stores the pause and still releases the transient arrange hold", async () => {
+  it("pausing while arranging builds on the arrange hold's confirmed revision and still releases the transient hold", async () => {
     mocks.setQueueHold.mockClear();
+    let rev = 1;
+    mocks.setQueueHold.mockImplementation(async (_s, _c, _sid, hold) => {
+      rev += 1;
+      return { queue_items: [], hold, sending: false, revision: rev };
+    });
     const queue = makeController(false);
     flush(() => queue.beginArrange());
     queue.setPaused(true);
     flush(() => queue.endArrange());
     await flushPromises();
+    mocks.setQueueHold.mockReset();
+    mocks.setQueueHold.mockResolvedValue(undefined);
     expect(mocks.setQueueHold).toHaveBeenNthCalledWith(
       1,
       expect.anything(),
@@ -159,7 +166,7 @@ describe("createQueueController", () => {
       "sess-1",
       true,
       false,
-      1,
+      2,
     );
     expect(mocks.setQueueHold).toHaveBeenNthCalledWith(
       3,
@@ -168,7 +175,7 @@ describe("createQueueController", () => {
       "sess-1",
       false,
       true,
-      1,
+      3,
     );
   });
 

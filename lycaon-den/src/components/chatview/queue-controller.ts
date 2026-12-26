@@ -103,6 +103,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
   let chainCount = 0;
   let chainFailed = false;
   let chainRevision: number | undefined;
+  let chainSessionId = "";
 
   const getHold = (sid: string): HoldRecord => {
     let hold = memory.holds.get(sid);
@@ -123,7 +124,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
   };
 
   const hostGoal = (itemId: string, fallback?: string): ItemGoal | undefined => {
-    const text = deps.appStore.state.queueDraft?.items.find((it) => it.id === itemId)?.text ?? fallback;
+    const text = deps.appStore.state.queueDraft?.queue_items.find((it) => it.id === itemId)?.text ?? fallback;
     return text !== undefined ? { kind: "text", text } : undefined;
   };
 
@@ -216,10 +217,16 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
           resolveResult(false);
           return;
         }
-        const expectedRevision = dependsOnChain && chainRevision !== undefined ? chainRevision : seenRevision;
+        const expectedRevision = chainRevision !== undefined && chainSessionId === sessionId ? chainRevision : seenRevision;
         const draft = await action(deps.appStore, client, sessionId, expectedRevision);
         if (draft && typeof draft.revision === "number") {
-          chainRevision = !options.transientHold || draft.revision <= expectedRevision + 1 ? draft.revision : undefined;
+          if (!options.transientHold || draft.revision <= expectedRevision + 1) {
+            chainRevision = draft.revision;
+            chainSessionId = sessionId;
+          } else {
+            chainRevision = undefined;
+            chainSessionId = "";
+          }
         }
         if (arrangeMutation) failedHold = false;
         options.onSuccess?.();
@@ -236,6 +243,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
         if (chainCount === 0) {
           chainFailed = false;
           chainRevision = undefined;
+          chainSessionId = "";
         }
         if (arrangeMutation) syncArrangeHold(true, sessionId);
       }

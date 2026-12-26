@@ -504,4 +504,92 @@ describe("createQueueController with real store and queue actions", () => {
 
     dispose();
   });
+
+  it("keeps pause stored when arrange hold answers late before pause and arrange ends", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(makeSession("chat-a"));
+    const items = [
+      { id: "p1", submitted_by: "u1", text: "first", created_at: "2026-01-01T00:00:00Z" },
+    ];
+    appStore.actions.setQueueDraft("chat-a", appStore.state.sessionViewEpoch, {
+      queue_items: items,
+      hold: false,
+      sending: false,
+      revision: 1,
+    });
+
+    let hostRevision = 1;
+    let hostPaused = false;
+    let hostArranging = false;
+    let resolveLateHold!: (draft: QueueDraft) => void;
+    let deferFirstHold = true;
+    const client = {
+      getSessionQueue: vi.fn(async (): Promise<QueueDraft> => ({
+        queue_items: items,
+        hold: hostPaused || hostArranging,
+        sending: false,
+        revision: hostRevision,
+      })),
+      updateSessionQueue: vi.fn(async (_sessionId: string, body: QueueMutateRequest): Promise<QueueDraft> => {
+        if (body.op === "hold" && body.transient) {
+          hostArranging = Boolean(body.hold);
+          hostRevision += 1;
+          const draft: QueueDraft = {
+            queue_items: items,
+            hold: hostPaused || hostArranging,
+            sending: false,
+            revision: hostRevision,
+          };
+          if (deferFirstHold) {
+            deferFirstHold = false;
+            return await new Promise<QueueDraft>((resolve) => {
+              resolveLateHold = resolve;
+            });
+          }
+          return draft;
+        }
+        if (body.expected_revision !== hostRevision) {
+          throw new LycaonApiError("stale revision", 409, API_ERROR_CODE.QUEUE_REVISION_CONFLICT);
+        }
+        if (body.op === "hold") {
+          hostPaused = Boolean(body.hold);
+          if (!hostPaused) hostArranging = false;
+          hostRevision += 1;
+        }
+        return {
+          queue_items: items,
+          hold: hostPaused || hostArranging,
+          sending: false,
+          revision: hostRevision,
+        };
+      }),
+    };
+    activeClient = stubClient(client);
+
+    const [sessionId] = createSignal("chat-a");
+    let dispose!: () => void;
+    const queue = createRoot((d) => {
+      dispose = d;
+      return createQueueController({ appStore, sessionId });
+    });
+
+    // Arrange begins (transient hold delayed), user clicks Pause, arrange ends.
+    flush(() => queue.beginArrange());
+    const pausePromise = queue.setPaused(true);
+    flush(() => queue.endArrange());
+    await flushPromises();
+
+    // Late transient hold answers with revision 2; pause must build on revision 2.
+    resolveLateHold({ queue_items: items, hold: true, sending: false, revision: 2 });
+    expect(await pausePromise).toBe(true);
+    await flushPromises();
+
+    // Load again: persistent pause is still set after arrange hold released.
+    const reloaded = await client.getSessionQueue();
+    expect(reloaded.hold).toBe(true);
+    expect(hostPaused).toBe(true);
+    expect(hostArranging).toBe(false);
+
+    dispose();
+  });
 });
