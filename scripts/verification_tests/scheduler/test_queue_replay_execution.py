@@ -185,7 +185,7 @@ class QueueReplayTests(unittest.TestCase):
 
     def test_later_stage_waits_count_once_per_interval_for_owning_request(self):
         busy = dict(stage("r", "ba", "work", 4), state="running", started_at=1, order=1)
-        req_b = request("b", "s1, s2", 2, queued_at=1)
+        req_b = request("b", "s1, s2", 1)
         req_b["stages"] = ["s1", "s2"]
         batch_b = {"kind": "batch", "ticket": "bb", "state": "running", "phase": "execution",
                    "name": "verification batch", "members": ["b"], "queued_at": 1, "started_at": 1, "workers": 1}
@@ -229,7 +229,7 @@ class QueueReplayTests(unittest.TestCase):
             trace_file = Path(tmp) / "trace.jsonl"
             work = dict(stage("s1", "b1", "work", 1), order=1)
             lines = trace(
-                (1, {"r1.lease": request("r1", "work", 1, queued_at=1),
+                (1, {"r1.lease": request("r1", "work", 1),
                      "b1.lease": {"kind": "batch", "ticket": "b1", "state": "running", "phase": "execution",
                                   "name": "verification batch", "members": ["r1"], "queued_at": 1, "started_at": 1, "workers": 1},
                      "s1.resource": dict(work, state="running", started_at=1)}),
