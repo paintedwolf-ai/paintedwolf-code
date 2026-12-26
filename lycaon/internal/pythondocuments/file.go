@@ -223,6 +223,52 @@ func (f *overlayFile) SeekGuest(offset int64, whence int) (int64, pythonruntime.
 	return f.offset, pythonruntime.ErrnoSuccess
 }
 
+// resizeLocked changes the node's staged size to size, reserving and reading
+// only the prefix of any unloaded backing Text that stays (min(text.Size(), size)).
+// At size == 0 nothing is reserved or read and any unloaded Text is returned
+// for release.
+func (n *overlayNode) resizeLocked(size int64, reserve func(int64) bool) (*Text, pythonruntime.Errno) {
+	if size < 0 {
+		return nil, pythonruntime.ErrnoEINVAL
+	}
+	curSize := n.size()
+	var keepUnloaded int64
+	if n.text != nil {
+		keepUnloaded = min(n.text.Size(), size)
+	}
+	if errno := reserveGrowth(curSize, keepUnloaded, size, reserve); errno != pythonruntime.ErrnoSuccess {
+		return nil, errno
+	}
+	if n.text != nil {
+		old := n.text
+		if size == 0 {
+			n.data, n.text = nil, nil
+			return old, pythonruntime.ErrnoSuccess
+		}
+		buf := make([]byte, size)
+		if keepUnloaded > 0 {
+			got, err := old.ReadAt(buf[:keepUnloaded], 0)
+			if err != nil && !errors.Is(err, io.EOF) {
+				return nil, pythonruntime.ErrnoEIO
+			}
+			if int64(got) != keepUnloaded {
+				return nil, pythonruntime.ErrnoEIO
+			}
+		}
+		n.data, n.text = buf, nil
+		return old, pythonruntime.ErrnoSuccess
+	}
+	curLen := int64(len(n.data))
+	if size < curLen {
+		n.data = append([]byte(nil), n.data[:size]...)
+	} else if size > curLen {
+		grown := make([]byte, size)
+		copy(grown, n.data)
+		n.data = grown
+	}
+	return nil, pythonruntime.ErrnoSuccess
+}
+
 func (f *overlayFile) Truncate(size int64) pythonruntime.Errno {
 	return f.TruncateMetered(size, nil)
 }
@@ -241,27 +287,10 @@ func (f *overlayFile) TruncateMetered(size int64, reserve func(int64) bool) pyth
 		f.node.mu.Unlock()
 		return pythonruntime.ErrnoEISDIR
 	}
-	curSize := f.node.size()
-	var unloaded int64
-	if f.node.text != nil {
-		unloaded = f.node.text.Size()
-	}
-	if errno := reserveGrowth(curSize, unloaded, size, reserve); errno != pythonruntime.ErrnoSuccess {
-		f.node.mu.Unlock()
-		return errno
-	}
-	oldText, errno := f.node.load()
+	oldText, errno := f.node.resizeLocked(size, reserve)
 	if errno != pythonruntime.ErrnoSuccess {
 		f.node.mu.Unlock()
 		return errno
-	}
-	curLen := int64(len(f.node.data))
-	if size < curLen {
-		f.node.data = append([]byte(nil), f.node.data[:size]...)
-	} else if size > curLen {
-		grown := make([]byte, size)
-		copy(grown, f.node.data)
-		f.node.data = grown
 	}
 	f.node.contentModified = true
 	f.node.modTime = f.adapter.now().UTC()

@@ -170,8 +170,7 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(parentOpID string, ov *ov
 	}
 	if req.Flags&pythonruntime.OpenTruncate != 0 {
 		ov.mu.Lock()
-		oldText := ov.text
-		ov.data, ov.text = nil, nil
+		oldText, _ := ov.resizeLocked(0, nil)
 		ov.contentModified = true
 		ov.modTime = a.now().UTC()
 		if ov.writeOriginFrame == nil {
@@ -312,12 +311,7 @@ func openHostSnapshotLocked(a *OverlayAdapter, parentOpID string, k CanonicalKey
 		roNode := newNodeFromSnapshot(snap, nodeFile, a.now().UTC(), snap.Inode, nil)
 		return &overlayFile{adapter: a, node: roNode, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, readText: a.keepTextLocked(snap.Text)}, pythonruntime.ErrnoSuccess
 	}
-	text := snap.Text
-	if req.Flags&pythonruntime.OpenTruncate != 0 {
-		_ = text.Close()
-		text = nil
-	}
-	a.keepTextLocked(text)
+	text := a.keepTextLocked(snap.Text)
 	var node *overlayNode
 	if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {
 		if existing, ok := a.readObjects[k]; ok && !existing.unlinked {
@@ -326,6 +320,10 @@ func openHostSnapshotLocked(a *OverlayAdapter, parentOpID string, k CanonicalKey
 				existing.mu.Lock()
 				oldText := existing.text
 				existing.data, existing.text = nil, text
+				var truncText *Text
+				if req.Flags&pythonruntime.OpenTruncate != 0 {
+					truncText, _ = existing.resizeLocked(0, nil)
+				}
 				existing.modTime = a.now().UTC()
 				existing.contentModified = existing.contentModified || req.Flags&pythonruntime.OpenTruncate != 0
 				existing.mutationSeq = a.allocSeqLocked()
@@ -333,6 +331,7 @@ func openHostSnapshotLocked(a *OverlayAdapter, parentOpID string, k CanonicalKey
 				existing.writeOriginFrame = req.OriginFrame
 				existing.mu.Unlock()
 				a.releaseTextLocked(oldText)
+				a.releaseTextLocked(truncText)
 				existing.openHandles++
 				node = existing
 			} else {
@@ -345,6 +344,10 @@ func openHostSnapshotLocked(a *OverlayAdapter, parentOpID string, k CanonicalKey
 	if node == nil {
 		now := a.now().UTC()
 		node = newNodeFromSnapshot(snap, nodeFile, now, snap.Inode, text)
+		if req.Flags&pythonruntime.OpenTruncate != 0 {
+			truncText, _ := node.resizeLocked(0, nil)
+			a.releaseTextLocked(truncText)
+		}
 		node.modTime = now
 		node.contentModified = req.Flags&pythonruntime.OpenTruncate != 0
 		node.mutationSeq = a.allocSeqLocked()

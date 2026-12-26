@@ -1419,3 +1419,119 @@ func (u *unreadableTargetStore) ReadDocument(ctx context.Context, target pythonr
 	}
 	return u.DocumentStore.ReadDocument(ctx, target)
 }
+
+func TestTruncateLargeFileReservesAndReadsOnlyKeptPrefix(t *testing.T) {
+	const (
+		fileSize = textBlockBytes + 64<<10
+		limit    = 64 << 10
+	)
+	content := make([]byte, fileSize)
+	for i := range content {
+		content[i] = byte('a' + (i % 26))
+	}
+
+	cases := []struct {
+		name      string
+		cutTo     int64
+		wantErrno experimentalsys.Errno
+		wantStage int64
+	}{
+		{name: "cut_to_zero", cutTo: 0, wantErrno: 0, wantStage: 0},
+		{name: "cut_to_small_rest", cutTo: 1024, wantErrno: 0, wantStage: 1024},
+		{name: "cut_to_rest_above_limit", cutTo: limit + 1, wantErrno: experimentalsys.EACCES, wantStage: 0},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			diskPath := filepath.Join(dir, "big.bin")
+			testutil.FailErr(t, "write big.bin", os.WriteFile(diskPath, content, 0o600))
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			latch := pythonruntime.NewStopLatch(cancel)
+			meter := pythonruntime.NewWorkMeter(0, 100, limit, latch)
+			store := &recordingDocumentStore{DocumentStore: NewHostDocumentStore([]HostRootConfig{{ID: "r1", Dir: dir}}, nil, nil)}
+			overlay := NewOverlayAdapter(OverlayConfig{
+				ExecutionID: "exec-trunc-" + tc.name,
+				Store:       store,
+				Roots:       []RootSpec{{ID: "r1", Label: "app", GuestPath: "/app", Default: true}},
+			})
+			defer overlay.Close()
+			wfs := pythonruntime.NewWorkspaceSysFS(pythonruntime.WorkspaceSysFSConfig{
+				Context:     ctx,
+				ExecutionID: "exec-trunc-" + tc.name,
+				Adapter:     overlay,
+				Latch:       latch,
+				Meter:       meter,
+			})
+
+			// Open a second reader before the r+b handle truncates.
+			reader, rErrno := wfs.OpenFile("big.bin", experimentalsys.O_RDONLY, 0)
+			if rErrno != 0 {
+				t.Fatalf("open reader: %v", rErrno)
+			}
+			defer func() { _ = reader.Close() }()
+
+			writer, wErrno := wfs.OpenFile("big.bin", experimentalsys.O_RDWR, 0)
+			if wErrno != 0 {
+				t.Fatalf("open writer: %v", wErrno)
+			}
+			defer func() { _ = writer.Close() }()
+
+			gotErrno := writer.Truncate(tc.cutTo)
+			if gotErrno != tc.wantErrno {
+				t.Fatalf("Truncate(%d) errno = %v, want %v", tc.cutTo, gotErrno, tc.wantErrno)
+			}
+			if meter.StagedBytes() != tc.wantStage {
+				t.Fatalf("StagedBytes = %d, want %d", meter.StagedBytes(), tc.wantStage)
+			}
+
+			// The second reader opened before truncation still reads the full old text.
+			tailOff := int64(fileSize - 32)
+			tailBuf := make([]byte, 32)
+			n, pErrno := reader.Pread(tailBuf, tailOff)
+			if pErrno != 0 || n != len(tailBuf) || !bytes.Equal(tailBuf, content[tailOff:]) {
+				t.Fatalf("prior reader Pread tail = n=%d errno=%v match=%v", n, pErrno, bytes.Equal(tailBuf, content[tailOff:]))
+			}
+
+			if tc.wantErrno == experimentalsys.EACCES {
+				if !latch.Stopped() || latch.Stop().Code != policycode.PythonWorkLimitExceeded {
+					t.Fatalf("expected PythonWorkLimitExceeded latch, got stopped=%v stop=%+v", latch.Stopped(), latch.Stop())
+				}
+				return
+			}
+
+			gotBuf := make([]byte, tc.cutTo+16)
+			wn, wrErrno := writer.Pread(gotBuf, 0)
+			if wrErrno != 0 || int64(wn) != tc.cutTo || !bytes.Equal(gotBuf[:wn], content[:tc.cutTo]) {
+				t.Fatalf("writer Pread = n=%d errno=%v match=%v", wn, wrErrno, bytes.Equal(gotBuf[:wn], content[:tc.cutTo]))
+			}
+
+			// At cutTo == 0, the writer's own Text was released immediately.
+			if tc.cutTo == 0 {
+				writerText := store.texts[len(store.texts)-1]
+				if writerText.inUse() {
+					t.Fatalf("writer Text still in use after Truncate(0)")
+				}
+			}
+
+			if err := writer.Close(); err != 0 {
+				t.Fatalf("close writer: %v", err)
+			}
+			if err := reader.Close(); err != 0 {
+				t.Fatalf("close reader: %v", err)
+			}
+
+			report := overlay.Settle(t.Context())
+			if report.HasConflict || report.PartialFailureError != "" || len(report.Published) != 1 {
+				t.Fatalf("Settle report = %+v, want 1 clean publish", report)
+			}
+			onDisk, err := os.ReadFile(diskPath)
+			testutil.FailErr(t, "read settled big.bin", err)
+			if !bytes.Equal(onDisk, content[:tc.cutTo]) {
+				t.Fatalf("settled len=%d, want %d", len(onDisk), tc.cutTo)
+			}
+		})
+	}
+}
