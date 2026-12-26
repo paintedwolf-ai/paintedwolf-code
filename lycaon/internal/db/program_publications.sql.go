@@ -30,6 +30,27 @@ func (q *Queries) BeginProgramPublication(ctx context.Context, arg BeginProgramP
 	return result.RowsAffected()
 }
 
+const commitPreparingProgramPublication = `-- name: CommitPreparingProgramPublication :execrows
+UPDATE invocation_program_publications
+SET state = 'committed', intent_json = '', intent_digest = ?1,
+    primary_custody_start = 0, chat_session_id = '', shared_custody_start = 0
+WHERE program_id = ?2 AND session_id = ?3 AND state = 'preparing'
+`
+
+type CommitPreparingProgramPublicationParams struct {
+	IntentDigest string `json:"intent_digest"`
+	ProgramID    string `json:"program_id"`
+	SessionID    string `json:"session_id"`
+}
+
+func (q *Queries) CommitPreparingProgramPublication(ctx context.Context, arg CommitPreparingProgramPublicationParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, commitPreparingProgramPublication, arg.IntentDigest, arg.ProgramID, arg.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const commitProgramPublication = `-- name: CommitProgramPublication :execrows
 UPDATE invocation_program_publications
 SET state = 'committed', intent_json = '',
@@ -50,6 +71,26 @@ func (q *Queries) CommitProgramPublication(ctx context.Context, arg CommitProgra
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const deleteProgramPublicationFallback = `-- name: DeleteProgramPublicationFallback :exec
+DELETE FROM invocation_program_publication_fallbacks
+WHERE program_id = ?1
+`
+
+func (q *Queries) DeleteProgramPublicationFallback(ctx context.Context, programID string) error {
+	_, err := q.db.ExecContext(ctx, deleteProgramPublicationFallback, programID)
+	return err
+}
+
+const deleteProgramPublicationPages = `-- name: DeleteProgramPublicationPages :exec
+DELETE FROM invocation_program_publication_pages
+WHERE program_id = ?1
+`
+
+func (q *Queries) DeleteProgramPublicationPages(ctx context.Context, programID string) error {
+	_, err := q.db.ExecContext(ctx, deleteProgramPublicationPages, programID)
+	return err
 }
 
 const getProgramPublication = `-- name: GetProgramPublication :one
@@ -84,15 +125,94 @@ func (q *Queries) GetProgramPublication(ctx context.Context, arg GetProgramPubli
 	return i, err
 }
 
+const getProgramPublicationFallback = `-- name: GetProgramPublicationFallback :one
+SELECT fallback_json, fallback_digest
+FROM invocation_program_publication_fallbacks
+WHERE program_id = ?1 AND session_id = ?2
+`
+
+type GetProgramPublicationFallbackParams struct {
+	ProgramID string `json:"program_id"`
+	SessionID string `json:"session_id"`
+}
+
+type GetProgramPublicationFallbackRow struct {
+	FallbackJson   string `json:"fallback_json"`
+	FallbackDigest string `json:"fallback_digest"`
+}
+
+func (q *Queries) GetProgramPublicationFallback(ctx context.Context, arg GetProgramPublicationFallbackParams) (GetProgramPublicationFallbackRow, error) {
+	row := q.db.QueryRowContext(ctx, getProgramPublicationFallback, arg.ProgramID, arg.SessionID)
+	var i GetProgramPublicationFallbackRow
+	err := row.Scan(&i.FallbackJson, &i.FallbackDigest)
+	return i, err
+}
+
+const insertProgramPublicationPage = `-- name: InsertProgramPublicationPage :exec
+INSERT INTO invocation_program_publication_pages (program_id, page_index, page_json)
+VALUES (?1, ?2, ?3)
+`
+
+type InsertProgramPublicationPageParams struct {
+	ProgramID string `json:"program_id"`
+	PageIndex int64  `json:"page_index"`
+	PageJson  string `json:"page_json"`
+}
+
+func (q *Queries) InsertProgramPublicationPage(ctx context.Context, arg InsertProgramPublicationPageParams) error {
+	_, err := q.db.ExecContext(ctx, insertProgramPublicationPage, arg.ProgramID, arg.PageIndex, arg.PageJson)
+	return err
+}
+
+const listProgramPublicationPages = `-- name: ListProgramPublicationPages :many
+SELECT page_index, page_json
+FROM invocation_program_publication_pages
+WHERE program_id = ?1
+ORDER BY page_index
+`
+
+type ListProgramPublicationPagesRow struct {
+	PageIndex int64  `json:"page_index"`
+	PageJson  string `json:"page_json"`
+}
+
+func (q *Queries) ListProgramPublicationPages(ctx context.Context, programID string) ([]ListProgramPublicationPagesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listProgramPublicationPages, programID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProgramPublicationPagesRow
+	for rows.Next() {
+		var i ListProgramPublicationPagesRow
+		if err := rows.Scan(&i.PageIndex, &i.PageJson); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRecoverableProgramPublications = `-- name: ListRecoverableProgramPublications :many
-SELECT session_id, program_id
-FROM invocation_program_publications
-WHERE state IN (
-    -- codegen:ProgramPublicationState.written:start
-    'staged', 'committed'
-    -- codegen:ProgramPublicationState.written:end
-) AND materialized = 0 AND program_id > ?1
-ORDER BY program_id LIMIT ?2
+SELECT p.session_id, p.program_id
+FROM invocation_program_publications p
+WHERE (
+    p.state IN (
+        -- codegen:ProgramPublicationState.written:start
+        'staged', 'committed'
+        -- codegen:ProgramPublicationState.written:end
+    )
+    OR (p.state = 'preparing' AND EXISTS (
+        SELECT 1 FROM invocation_program_publication_fallbacks f WHERE f.program_id = p.program_id
+    ))
+) AND p.materialized = 0 AND p.program_id > ?1
+ORDER BY p.program_id LIMIT ?2
 `
 
 type ListRecoverableProgramPublicationsParams struct {
@@ -205,4 +325,28 @@ func (q *Queries) StageProgramPublication(ctx context.Context, arg StageProgramP
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const upsertProgramPublicationFallback = `-- name: UpsertProgramPublicationFallback :exec
+INSERT INTO invocation_program_publication_fallbacks (program_id, session_id, fallback_json, fallback_digest)
+VALUES (?1, ?2, ?3, ?4)
+ON CONFLICT (program_id) DO UPDATE
+SET fallback_json = excluded.fallback_json, fallback_digest = excluded.fallback_digest
+`
+
+type UpsertProgramPublicationFallbackParams struct {
+	ProgramID      string `json:"program_id"`
+	SessionID      string `json:"session_id"`
+	FallbackJson   string `json:"fallback_json"`
+	FallbackDigest string `json:"fallback_digest"`
+}
+
+func (q *Queries) UpsertProgramPublicationFallback(ctx context.Context, arg UpsertProgramPublicationFallbackParams) error {
+	_, err := q.db.ExecContext(ctx, upsertProgramPublicationFallback,
+		arg.ProgramID,
+		arg.SessionID,
+		arg.FallbackJson,
+		arg.FallbackDigest,
+	)
+	return err
 }

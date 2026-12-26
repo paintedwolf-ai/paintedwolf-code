@@ -3,8 +3,11 @@
 package toolhost
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -113,6 +116,62 @@ func TestCopiedMovedAndRemovedFilesHaveTheRightOrigin(t *testing.T) {
 			assertFileOrigins(t, f, want.origins)
 		})
 	}
+}
+
+// What an archive is made from gives it its origin, and what is unpacked has
+// the origin of the archive, also when the archive breaks off.
+func TestArchivesCarryTheOriginOfTheirFiles(t *testing.T) {
+	const both = otherURL + " " + pageURL
+	for source, want := range map[string]map[string]string{
+		`tar -cf a.tar page.txt local.txt; mkdir out; tar -xf a.tar -C out`: {"a.tar": pageURL, "out/page.txt": pageURL, "out/local.txt": pageURL},
+		`zip -q a.zip page.txt other.txt; unzip -q a.zip -d out`:            {"a.zip": both, "out/page.txt": both},
+		`gzip page.txt`:                                                                                             {"page.txt": "", "page.txt.gz": pageURL},
+		`gzip page.txt; gunzip page.txt.gz`:                                                                         {"page.txt": pageURL, "page.txt.gz": ""},
+		`tar -cf a.tar local.txt; mkdir out; tar -xf a.tar -C out`:                                                  {"a.tar": "", "out/local.txt": ""},
+		`tar -cf a.tar page.txt; tar -cf a.tar local.txt`:                                                           {"a.tar": ""},
+		`tar -cf a.tar local.txt; mv page.txt local.txt; tar -xf a.tar`:                                             {"local.txt": ""},
+		`mkdir empty; tar -cf page.txt empty`:                                                                       {"page.txt": ""},
+		`tar -cf page.txt local.txt; tar -cf repo/code.txt local.txt`:                                               {"page.txt": "", "repo/code.txt": "", "repo/new.txt": repoURL},
+		"mkdir empty; tar -cf page.txt empty\ncp page.txt copy.txt":                                                 {"copy.txt": ""},
+		"tar -cf a.tar page.txt local.txt; mkdir out\ntar -xf a.tar -C out":                                         {"out/page.txt": pageURL, "out/local.txt": pageURL},
+		"cp page.txt local.txt shelf; tar -cf a.tar shelf; rm -r shelf\ntar -xf a.tar\nmv shelf rack":               {"shelf/page.txt": "", "rack/page.txt": pageURL, "rack/local.txt": pageURL, "rack/new.txt": ""},
+		`cp page.txt other.txt shelf; tar -cf a.tar local.txt; tar -xf a.tar -C repo; cp repo/local.txt copy.txt`:   {"shelf/page.txt": pageURL, "shelf/other.txt": otherURL, "repo/local.txt": "", "repo/code.txt": repoURL, "copy.txt": ""},
+		`tar -cf a.tar sub; tar -xf a.tar -C repo; cp page.txt repo/sub`:                                            {"repo/sub/new.txt": repoURL, "repo/sub/page.txt": pageURL, "repo/code.txt": repoURL},
+		`zip -q a.zip page.txt; unzip -q a.zip -d out/deep; cp local.txt out`:                                       {"out/new.txt": "", "out/deep/new.txt": "", "out/deep/page.txt": pageURL, "out/local.txt": ""},
+		`mkdir empty; tar -cf e.tar empty; rm -r empty; tar -xf e.tar`:                                              {"empty/new.txt": ""},
+		`tar -cf a.tar page.txt other.txt; head -c 1600 a.tar > cut.tar; mkdir out; tar -xf cut.tar -C out || true`: {"cut.tar": both, "out/page.txt": both},
+	} {
+		t.Run(source, func(t *testing.T) {
+			f := originFixture(t)
+			for line := range strings.SplitSeq(source, "\n") {
+				raw, err := f.Call(t, t.Context(), line)
+				testutil.FailErr(t, "run "+line, err)
+				if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+					t.Fatalf("%s: status %d, stderr %q", line, out.Status, out.Stderr)
+				}
+			}
+			assertFileOrigins(t, f, want)
+		})
+	}
+}
+
+func TestEmptyDownloadedArchiveLeavesDestinationLocal(t *testing.T) {
+	f := originFixture(t)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	testutil.FailErr(t, "close empty zip", zw.Close())
+	testutil.FailErr(t, "write empty.zip", os.WriteFile(filepath.Join(f.Dir, "empty.zip"), buf.Bytes(), 0o600))
+	recordOrigin(t, f, "empty.zip", pageURL, false)
+
+	raw, err := f.Call(t, t.Context(), `unzip -q empty.zip -d out/deep`)
+	testutil.FailErr(t, "unzip empty.zip", err)
+	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+		t.Fatalf("unzip empty.zip: status %d, stderr %q", out.Status, out.Stderr)
+	}
+	assertFileOrigins(t, f, map[string]string{
+		"out/notes.txt":      "",
+		"out/deep/notes.txt": "",
+	})
 }
 
 // Between folders of different file systems a move is a copy and a removal.
@@ -268,6 +327,11 @@ func TestAFileThatIsThereHasItsOriginWhenTheOperationFails(t *testing.T) {
 		`cat page.txt > new.txt`:    {"new.txt": pageURL},
 		`cat local.txt > page.txt`:  {"page.txt": ""},
 		`cat page.txt >> local.txt`: {"local.txt": pageURL},
+		`tar -cf new.tar page.txt`:  {"new.tar": pageURL},
+		`zip -q new.zip page.txt`:   {"new.zip": pageURL},
+		`gzip page.txt`:             {"page.txt.gz": pageURL},
+		`tar -xf old.tar`:           {"old.txt": pageURL},
+		`unzip -q old.zip -d out`:   {"out/old.txt": pageURL},
 	} {
 		t.Run(source, func(t *testing.T) {
 			f, journal, _, _ := composedMutationEntry(t)
@@ -275,12 +339,17 @@ func TestAFileThatIsThereHasItsOriginWhenTheOperationFails(t *testing.T) {
 				testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(f.Dir, name), []byte("words of "+name+"\n"), 0o600))
 			}
 			recordOrigin(t, f, "page.txt", pageURL, false)
+			raw, err := f.Call(t, t.Context(), `cp page.txt old.txt; tar -cf old.tar old.txt; zip -q old.zip old.txt; rm old.txt; mkdir out`)
+			testutil.FailErr(t, "make the archives", err)
+			if out := settledProgramOutcome(t, f, raw); out.Status != 0 {
+				t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
+			}
 			configure := f.Configure
 			f.Configure = func(tc *tools.ToolContext) {
 				configure(tc)
 				tc.Source.SourceMutations = unsettledEffects{journal}
 			}
-			raw, err := f.Call(t, t.Context(), source)
+			raw, err = f.Call(t, t.Context(), source)
 			if err == nil && settledProgramOutcome(t, f, raw).Status == 0 {
 				t.Fatal("the operation did not fail")
 			}
@@ -346,6 +415,44 @@ func TestOriginsStagedBeforeARestartAreRecorded(t *testing.T) {
 	assertFileOrigins(t, f, map[string]string{"copy.txt": repoURL})
 }
 
+// Stopping in staging after unpacking an archive leaves a durable pre-extraction
+// fallback so reopening with only the database and files still knows the origin.
+func TestArchiveStopInStagingReopensWithDatabaseAndFilesOnly(t *testing.T) {
+	ctx := t.Context()
+	f := originFixture(t)
+	raw, err := f.Call(t, ctx, `tar -cf bundle.tar page.txt`)
+	testutil.FailErr(t, "pack downloaded archive", err)
+	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+		t.Fatalf("pack archive status %d, stderr %q", out.Status, out.Stderr)
+	}
+
+	_, err = f.Database.ExecContext(ctx, `CREATE TRIGGER stop_in_staging BEFORE UPDATE ON invocation_program_publications
+		WHEN NEW.state = 'staged'
+		BEGIN SELECT RAISE(ABORT, 'stopped in staging'); END`)
+	testutil.FailErr(t, "install staging stop trigger", err)
+
+	if _, err := f.Call(t, ctx, `tar -xf bundle.tar -C out`); err == nil {
+		t.Fatal("unpack did not stop in staging")
+	}
+	if _, err := os.Stat(filepath.Join(f.Dir, "out", "page.txt")); err != nil {
+		t.Fatalf("unpacked file missing on disk after staging stop: %v", err)
+	}
+
+	_, err = f.Database.ExecContext(ctx, `DROP TRIGGER stop_in_staging`)
+	testutil.FailErr(t, "drop trigger", err)
+
+	// Reopen with only the database and the files on disk (fresh runtime, no in-memory origin list).
+	restarted := &command.ProgramRuntime{
+		Recorder:   f.Recorder,
+		Provenance: sessionstore.NewSQL(f.Database).Evidence,
+		Blobs:      f.Runtime.Blobs,
+	}
+	testutil.FailErr(t, "recover after stop in staging", restarted.RecoverProgramPublications(ctx, func(context.Context, string) (string, error) {
+		return f.OutputDir, nil
+	}))
+	assertFileOrigins(t, f, map[string]string{"out/page.txt": pageURL})
+}
+
 func assertFileOrigins(t *testing.T, f *programtest.Fixture, want map[string]string) {
 	t.Helper()
 	custody, err := sessionstore.NewSQL(f.Database).Evidence.ExternalCustody(t.Context(), f.Session, f.Dir)
@@ -365,21 +472,52 @@ func (unreadableOrigins) ExternalCustody(context.Context, string, string) (evide
 	return nil, errOriginsUnreadable
 }
 
-// Without the origin of the source, no file appears that would lack it, and the
-// agent reads why.
-func TestAFileOfUnreadableOriginStaysWhereItIs(t *testing.T) {
-	for _, source := range []string{`cp page.txt copy.txt`, `mv page.txt copy.txt`, `git restore local.txt`} {
-		f := originFixture(t)
-		startOriginRepository(t, f)
-		f.Runtime.Provenance = unreadableOrigins{f.Runtime.Provenance}
-		before := originFiles(t, f)
-		raw, err := f.Call(t, t.Context(), source)
-		testutil.FailErr(t, "run "+source, err)
-		if refusal := decodeProgramOutcome(t, raw).Refusal; refusal == nil || refusal.Code != policycode.FileOriginUnreadable.String() {
-			t.Errorf("%s was not refused for its unreadable origin: %+v", source, refusal)
-		}
-		if after := originFiles(t, f); !slices.Equal(after, before) {
-			t.Errorf("%s changed the files from %v to %v", source, before, after)
-		}
+// Without the origin of the source, no file appears or changes, and the agent
+// reads why.
+func TestFilesOfUnreadableOriginStayAsTheyAre(t *testing.T) {
+	for _, source := range []string{
+		`cp page.txt copy.txt`, `mv page.txt copy.txt`, `tar -cf other.txt page.txt`, `zip -q new.zip page.txt`, `gzip page.txt`,
+		`tar -xf a.tar -C shelf`, `unzip -q a.zip -d out`, `gunzip a.gz`, `git checkout -q -- page.txt`,
+	} {
+		t.Run(source, func(t *testing.T) {
+			f := originFixture(t)
+			raw, err := f.Call(t, t.Context(), `tar -cf a.tar page.txt; zip -q a.zip page.txt; gzip -c page.txt > a.gz; git init -q; git add page.txt; cp local.txt page.txt`)
+			testutil.FailErr(t, "make the archives", err)
+			if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+				t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
+			}
+			before := projectFiles(t, f.Dir)
+			f.Runtime.Provenance = unreadableOrigins{f.Runtime.Provenance}
+			raw, err = f.Call(t, t.Context(), source)
+			testutil.FailErr(t, "run the command", err)
+			if refusal := decodeProgramOutcome(t, raw).Refusal; refusal == nil || refusal.Code != policycode.FileOriginUnreadable.String() {
+				t.Errorf("not refused for the unreadable origin: %+v", refusal)
+			}
+			if after := projectFiles(t, f.Dir); !maps.Equal(after, before) {
+				t.Errorf("the project changed from %q to %q", before, after)
+			}
+		})
 	}
+}
+
+// projectFiles is the content of every file by its path; a folder has none.
+func projectFiles(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	testutil.FailErr(t, "read the project", fs.WalkDir(os.DirFS(dir), ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if path == ".git" {
+			return fs.SkipDir
+		}
+		if entry.IsDir() {
+			files[path] = ""
+			return nil
+		}
+		content, err := os.ReadFile(filepath.Join(dir, path))
+		files[path] = string(content)
+		return err
+	}))
+	return files
 }

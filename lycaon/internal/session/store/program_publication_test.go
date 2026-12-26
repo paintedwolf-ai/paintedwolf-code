@@ -1,9 +1,11 @@
 package store
 
 import (
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -217,7 +219,7 @@ func TestStagedPublicationWithoutStatedOriginsIsRefused(t *testing.T) {
 	} {
 		intent := `{"target":{"SessionID":"` + sess.ID + `"},"provenance":{"ProgramID":"` + programID + `",` + origins + `}}`
 		_, err := st.DB().ExecContext(ctx, `UPDATE invocation_program_publications SET intent_json = ?, intent_digest = ? WHERE program_id = ?`,
-			intent, programPublicationIntentDigest(intent), programID)
+			intent, programPublicationDigest(intent, nil), programID)
 		testutil.FailErr(t, "replace the staged intent", err)
 		if err := st.Evidence.CommitProgramPublication(ctx, sess.ID, programID); err == nil {
 			t.Fatalf("committed an intent with %s", origins)
@@ -249,5 +251,293 @@ func assertRecoverablePublications(t *testing.T, st *Repositories, after string,
 	testutil.FailErr(t, "list recoverable publications", err)
 	if !slices.Equal(got, want) {
 		t.Fatalf("recoverable publications after %q = %v, want %v", after, got, want)
+	}
+}
+
+func TestProgramPublicationPagedArchiveAtEntryLimit(t *testing.T) {
+	ctx := t.Context()
+	dbPath := filepath.Join(t.TempDir(), "paged-archive.db")
+	projectDir := t.TempDir()
+	database := testdbfixture.OpenPath(t, dbPath)
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, projectDir)
+	st := NewSQL(database)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	const (
+		programID   = "archive-25k"
+		entryCount  = 25000
+		downloadURL = "https://downloads.example.invalid/release/archive-25k.tar.gz"
+	)
+	seedPublicationProgram(t, st, sess.ID, programID)
+	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+	longPrefix := "unpacked/" + strings.Repeat("nested-segment/", 8)
+	origins := make([]evidence.FileOrigin, entryCount)
+	for i := range entryCount {
+		origins[i] = evidence.FileOrigin{
+			Path: fmt.Sprintf("%sdir-%03d/entry-%05d.txt", longPrefix, i/100, i),
+			URLs: []string{downloadURL},
+		}
+	}
+	prov := evidence.ProgramHTTPProvenance{
+		ProgramID:        programID,
+		ObservedURLs:     []string{downloadURL},
+		UntrustedContent: true,
+		Origins:          origins,
+	}
+
+	testutil.FailErr(t, "begin publication", st.Evidence.BeginProgramPublication(ctx, sess.ID, programID))
+	testutil.FailErr(t, "stage 25k-entry archive publication", st.Evidence.StageProgramPublication(ctx, target, prov))
+
+	var headerLen, pageCount int
+	testutil.FailErr(t, "read staged header size", st.DB().QueryRowContext(ctx,
+		`SELECT length(CAST(intent_json AS BLOB)) FROM invocation_program_publications WHERE program_id = ?`, programID).Scan(&headerLen))
+	testutil.FailErr(t, "count staged pages", st.DB().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM invocation_program_publication_pages WHERE program_id = ?`, programID).Scan(&pageCount))
+	if headerLen > maxProgramPublicationIntentBytes {
+		t.Fatalf("staged header size %d exceeds 1 MiB limit", headerLen)
+	}
+	if pageCount < 2 {
+		t.Fatalf("expected multi-page staging for 25,000 long paths, got %d page(s)", pageCount)
+	}
+
+	// Reopen store after staging (simulating restart before commit) and finish recovery.
+	testutil.FailErr(t, "close store after staging", database.Close())
+	database = testdbfixture.OpenPath(t, dbPath)
+	st = NewSQL(database)
+	assertRecoverablePublications(t, st, "", evidence.ProgramPublicationKey{SessionID: sess.ID, ProgramID: programID})
+	testutil.FailErr(t, "commit recovered 25k publication", st.Evidence.CommitProgramPublication(ctx, sess.ID, programID))
+
+	var remainingPages int
+	testutil.FailErr(t, "count pages after commit", st.DB().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM invocation_program_publication_pages WHERE program_id = ?`, programID).Scan(&remainingPages))
+	if remainingPages != 0 {
+		t.Fatalf("staged pages not cleaned up after commit: %d remain", remainingPages)
+	}
+
+	// Reopen again and verify both the first and the last unpacked file carry the download URL.
+	testutil.FailErr(t, "close store after commit", database.Close())
+	database = testdbfixture.OpenPath(t, dbPath)
+	st = NewSQL(database)
+	for _, checkPath := range []string{origins[0].Path, origins[entryCount-1].Path} {
+		urls, err := externalCustody(ctx, st, sess.ID, target.ProjectDir, checkPath)
+		testutil.FailErr(t, "read custody for "+checkPath, err)
+		if !slices.Equal(urls, []string{downloadURL}) {
+			t.Fatalf("custody of %s = %v, want [%s]", checkPath, urls, downloadURL)
+		}
+	}
+}
+
+func TestProgramPublicationStopBetweenPagesNeverSilentlyShort(t *testing.T) {
+	ctx := t.Context()
+	const downloadURL = "https://downloads.example.invalid/release/paged.tar.gz"
+	longPrefix := "unpacked/" + strings.Repeat("nested-segment/", 8)
+	makeOrigins := func(n int) []evidence.FileOrigin {
+		origins := make([]evidence.FileOrigin, n)
+		for i := range n {
+			origins[i] = evidence.FileOrigin{
+				Path: fmt.Sprintf("%sdir-%03d/entry-%05d.txt", longPrefix, i/100, i),
+				URLs: []string{downloadURL},
+			}
+		}
+		return origins
+	}
+	origins := makeOrigins(3000)
+
+	t.Run("stop_between_two_pages_rolls_back_and_retries_whole", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "stop-between-pages.db")
+		database := testdbfixture.OpenPath(t, dbPath)
+		testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+		st := NewSQL(database)
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+		const programID = "stop-mid-stage"
+		seedPublicationProgram(t, st, sess.ID, programID)
+		target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+		prov := evidence.ProgramHTTPProvenance{ProgramID: programID, ObservedURLs: []string{downloadURL}, UntrustedContent: true, Origins: origins}
+
+		testutil.FailErr(t, "begin publication", st.Evidence.BeginProgramPublication(ctx, sess.ID, programID))
+		_, err = st.DB().ExecContext(ctx, `CREATE TRIGGER stop_after_first_page BEFORE INSERT ON invocation_program_publication_pages
+			WHEN NEW.page_index = 1
+			BEGIN SELECT RAISE(ABORT, 'stopped between pages'); END`)
+		testutil.FailErr(t, "install page stop trigger", err)
+
+		if err := st.Evidence.StageProgramPublication(ctx, target, prov); err == nil {
+			t.Fatal("staging succeeded despite stop between page 0 and page 1")
+		}
+		var pageCount int
+		testutil.FailErr(t, "count pages after aborted stage", st.DB().QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM invocation_program_publication_pages WHERE program_id = ?`, programID).Scan(&pageCount))
+		if pageCount != 0 {
+			t.Fatalf("aborted multi-page staging left %d orphaned page(s)", pageCount)
+		}
+		if err := st.Evidence.CommitProgramPublication(ctx, sess.ID, programID); err == nil {
+			t.Fatal("commit succeeded after aborted multi-page staging")
+		}
+
+		_, err = st.DB().ExecContext(ctx, `DROP TRIGGER stop_after_first_page`)
+		testutil.FailErr(t, "drop trigger", err)
+		testutil.FailErr(t, "retry staging whole publication", st.Evidence.StageProgramPublication(ctx, target, prov))
+		testutil.FailErr(t, "close store before commit", database.Close())
+		database = testdbfixture.OpenPath(t, dbPath)
+		st = NewSQL(database)
+		testutil.FailErr(t, "commit retried publication", st.Evidence.CommitProgramPublication(ctx, sess.ID, programID))
+		for _, checkPath := range []string{origins[0].Path, origins[len(origins)-1].Path} {
+			urls, err := externalCustody(ctx, st, sess.ID, target.ProjectDir, checkPath)
+			testutil.FailErr(t, "read custody", err)
+			if !slices.Equal(urls, []string{downloadURL}) {
+				t.Fatalf("custody of %s = %v, want [%s]", checkPath, urls, downloadURL)
+			}
+		}
+	})
+
+	t.Run("missing_page_on_recovery_fails_explicitly", func(t *testing.T) {
+		st := newSQLTestStore(t)
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+		const programID = "missing-page"
+		seedPublicationProgram(t, st, sess.ID, programID)
+		target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+		prov := evidence.ProgramHTTPProvenance{ProgramID: programID, ObservedURLs: []string{downloadURL}, UntrustedContent: true, Origins: origins}
+
+		testutil.FailErr(t, "begin publication", st.Evidence.BeginProgramPublication(ctx, sess.ID, programID))
+		testutil.FailErr(t, "stage publication", st.Evidence.StageProgramPublication(ctx, target, prov))
+		_, err = st.DB().ExecContext(ctx, `DELETE FROM invocation_program_publication_pages WHERE program_id = ? AND page_index = 1`, programID)
+		testutil.FailErr(t, "delete second page", err)
+
+		if err := st.Evidence.CommitProgramPublication(ctx, sess.ID, programID); err == nil {
+			t.Fatal("commit silently succeeded with a missing page")
+		}
+		for _, checkPath := range []string{origins[0].Path, origins[len(origins)-1].Path} {
+			urls, err := externalCustody(ctx, st, sess.ID, target.ProjectDir, checkPath)
+			testutil.FailErr(t, "read custody after failed commit", err)
+			if len(urls) != 0 {
+				t.Fatalf("failed commit leaked custody for %s: %v", checkPath, urls)
+			}
+		}
+	})
+}
+
+func TestProgramPublicationRefusesMissingURLSetIndexAndNullURLSet(t *testing.T) {
+	ctx := t.Context()
+	st := newSQLTestStore(t)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	const programID = "bad-url-set"
+	seedPublicationProgram(t, st, sess.ID, programID)
+	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+	testutil.FailErr(t, "begin publication", st.Evidence.BeginProgramPublication(ctx, sess.ID, programID))
+	testutil.FailErr(t, "stage valid baseline", st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{
+		ProgramID: programID, Origins: []evidence.FileOrigin{{Path: "a.txt", URLs: []string{"https://example.invalid/a"}}},
+	}))
+
+	for _, tc := range []struct {
+		name   string
+		header string
+		page   string
+	}{
+		{
+			name:   "missing_u_field",
+			header: fmt.Sprintf(`{"target":{"SessionID":%q,"ProjectDir":%q},"program_id":%q,"url_sets":[["https://example.invalid/a"]],"page_count":1,"origin_count":1}`, sess.ID, sess.WorkspacePath, programID),
+			page:   `[{"p":"a.txt"}]`,
+		},
+		{
+			name:   "null_url_set",
+			header: fmt.Sprintf(`{"target":{"SessionID":%q,"ProjectDir":%q},"program_id":%q,"url_sets":[null],"page_count":1,"origin_count":1}`, sess.ID, sess.WorkspacePath, programID),
+			page:   `[{"p":"a.txt","u":0}]`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			digest := programPublicationDigest(tc.header, []string{tc.page})
+			_, err := st.DB().ExecContext(ctx, `UPDATE invocation_program_publications SET intent_json=?, intent_digest=? WHERE program_id=?`, tc.header, digest, programID)
+			testutil.FailErr(t, "overwrite header", err)
+			_, err = st.DB().ExecContext(ctx, `UPDATE invocation_program_publication_pages SET page_json=? WHERE program_id=? AND page_index=0`, tc.page, programID)
+			testutil.FailErr(t, "overwrite page", err)
+			if err := st.Evidence.CommitProgramPublication(ctx, sess.ID, programID); err == nil {
+				t.Fatalf("%s: CommitProgramPublication accepted invalid origin encoding", tc.name)
+			}
+		})
+	}
+}
+
+func TestProgramPublicationConcurrentPublishersCommitCleanly(t *testing.T) {
+	ctx := t.Context()
+	st := newSQLTestStore(t)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	const (
+		programID   = "concurrent-paged"
+		downloadURL = "https://downloads.example.invalid/concurrent.tar.gz"
+	)
+	seedPublicationProgram(t, st, sess.ID, programID)
+	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+	longPrefix := "unpacked/" + strings.Repeat("nested-segment/", 8)
+	origins := make([]evidence.FileOrigin, 3000)
+	for i := range origins {
+		origins[i] = evidence.FileOrigin{
+			Path: fmt.Sprintf("%sdir-%03d/entry-%05d.txt", longPrefix, i/100, i),
+			URLs: []string{downloadURL},
+		}
+	}
+	testutil.FailErr(t, "begin publication", st.Evidence.BeginProgramPublication(ctx, sess.ID, programID))
+	testutil.FailErr(t, "stage publication", st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{
+		ProgramID: programID, ObservedURLs: []string{downloadURL}, UntrustedContent: true, Origins: origins,
+	}))
+
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i := range 2 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			errs[idx] = st.Evidence.CommitProgramPublication(ctx, sess.ID, programID)
+		}(i)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("publisher %d failed: %v", i, err)
+		}
+	}
+	urls, err := externalCustody(ctx, st, sess.ID, target.ProjectDir, origins[len(origins)-1].Path)
+	testutil.FailErr(t, "read custody after concurrent commit", err)
+	if !slices.Equal(urls, []string{downloadURL}) {
+		t.Fatalf("custody = %v, want [%s]", urls, downloadURL)
+	}
+}
+
+func TestProgramPublicationFallbackMergesSameFolderURLs(t *testing.T) {
+	ctx := t.Context()
+	st := newSQLTestStore(t)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	const programID = "merge-two-archives"
+	seedPublicationProgram(t, st, sess.ID, programID)
+	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+	testutil.FailErr(t, "begin publication", st.Evidence.BeginProgramPublication(ctx, sess.ID, programID))
+
+	const urlA = "https://a.example/one.tar"
+	const urlB = "https://b.example/two.tar"
+	testutil.FailErr(t, "record first archive fallback", st.Evidence.RecordProgramPublicationFallback(ctx, target, evidence.ProgramHTTPProvenance{
+		ProgramID:        programID,
+		ObservedURLs:     []string{urlA},
+		UntrustedContent: true,
+		Origins:          []evidence.FileOrigin{{Path: "out", Folder: true, URLs: []string{urlA}}},
+	}))
+	testutil.FailErr(t, "record second archive fallback into same folder", st.Evidence.RecordProgramPublicationFallback(ctx, target, evidence.ProgramHTTPProvenance{
+		ProgramID:        programID,
+		ObservedURLs:     []string{urlB},
+		UntrustedContent: true,
+		Origins:          []evidence.FileOrigin{{Path: "out", Folder: true, URLs: []string{urlB}}},
+	}))
+
+	// Commit without staging (simulating a stop before StageProgramPublication).
+	testutil.FailErr(t, "recover fallback on commit", st.Evidence.CommitProgramPublication(ctx, sess.ID, programID))
+	urls, err := externalCustody(ctx, st, sess.ID, target.ProjectDir, "out/file.txt")
+	testutil.FailErr(t, "read recovered custody", err)
+	slices.Sort(urls)
+	want := []string{urlA, urlB}
+	if !slices.Equal(urls, want) {
+		t.Fatalf("recovered custody for out/file.txt = %v, want %v", urls, want)
 	}
 }

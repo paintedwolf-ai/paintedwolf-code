@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -77,16 +78,30 @@ func (t *ExtractArchiveTool) Extract(ctx context.Context, in ExtractInput, tctx 
 	if err != nil {
 		return ExtractResult{}, err
 	}
-	dest, relDest, err := t.prepareDest(ctx, tctx, in.Dest, prof)
-	if err != nil {
-		return ExtractResult{}, err
-	}
 	budget, err := newExtractBudget(size)
 	if err != nil {
 		return ExtractResult{}, err
 	}
+	recordOrigins, err := evidence.BeginFileChanges(ctx)
+	if err != nil {
+		return ExtractResult{}, err
+	}
+	defer func() {
+		for _, made := range budget.made {
+			made.Kind, made.From = evidence.FileWritten, []string{archive.Abs}
+			recordOrigins(made)
+		}
+	}()
+	dest, relDest, err := t.prepareDest(ctx, tctx, in.Dest, prof)
+	if err != nil {
+		return ExtractResult{}, err
+	}
+	if err := evidence.BeginFolderUnpack(ctx, archive.Abs, dest.Abs); err != nil {
+		return ExtractResult{}, err
+	}
 	sink := extractSink{ctx: ctx, tctx: tctx, dest: resolvedMutationTarget(dest), strip: in.StripComponents, overwrite: in.Overwrite, selected: in.Select, flatten: in.Flatten}
-	if err := spec.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard); err != nil {
+	err = spec.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard)
+	if err != nil {
 		afterSuccessfulMutationResolved(ctx, tctx, dest)
 		return ExtractResult{}, extractionFailure(err, relArchive, relDest, budget)
 	}

@@ -143,6 +143,7 @@ type originModel struct {
 	folders map[string]bool
 	store   contentOrigins
 	indexed map[string]bool
+	unpack  func() string // what the next change must be, if there is an archive
 	named   int
 }
 
@@ -188,9 +189,13 @@ type originStep struct {
 // next makes one change that is possible now, or one that is refused, and
 // returns its command.
 func (m *originModel) next() originStep {
+	if unpack := m.unpack; unpack != nil {
+		m.unpack = nil
+		return originStep{command: unpack()}
+	}
 	for {
 		var step originStep
-		switch m.rng.IntN(12) {
+		switch m.rng.IntN(14) {
 		case 0, 1, 2:
 			step = m.write()
 		case 3, 4:
@@ -205,6 +210,8 @@ func (m *originModel) next() originStep {
 			step.command = m.restore()
 		case 10:
 			step.command = m.refill()
+		case 11, 12:
+			step = m.pack()
 		default:
 			step.command = m.refuse()
 		}
@@ -381,6 +388,50 @@ func (m *originModel) transfer(from, to string, leave bool) {
 	}
 }
 
+// pack leaves an archive for the next change to unpack. An archive does not say
+// which of its files came from where.
+func (m *originModel) pack() originStep {
+	files := slices.DeleteFunc(slices.Sorted(maps.Keys(m.files)), func(file string) bool { return strings.HasPrefix(file, "@") })
+	if len(files) == 0 {
+		return originStep{}
+	}
+	first, second := files[m.rng.IntN(len(files))], files[m.rng.IntN(len(files))]
+	kind := m.rng.IntN(3)
+	if kind == 0 {
+		return originStep{command: m.compress(first)}
+	}
+	members := slices.Compact([]string{first, second})
+	create, extract, into, suffix := "tar -cf ", "tar -xf ", " -C ", ".tar"
+	if kind == 1 {
+		create, extract, into, suffix = "zip -q ", "unzip -qo ", " -d ", ".zip"
+	}
+	archive, place := path.Join(m.pick(m.folders), m.name()+suffix), m.pick(m.folders)
+	from := m.files[first] | m.files[second]
+	m.files[archive] = from
+	m.unpack = func() string {
+		for _, member := range members {
+			m.put(path.Join(place, member), from)
+		}
+		return extract + originWord(archive) + into + originWord(place)
+	}
+	return originStep{create + originWord(archive) + " " + strings.Join(members, " "), inProject(archive)}
+}
+
+func (m *originModel) compress(file string) string {
+	archive, from := file+".gz", m.files[file]
+	if _, there := m.files[archive]; there {
+		return ""
+	}
+	delete(m.files, file)
+	m.files[archive] = from
+	m.unpack = func() string {
+		delete(m.files, archive)
+		m.files[file] = from
+		return "gunzip " + archive
+	}
+	return "gzip " + file
+}
+
 func (m *originModel) add() string {
 	file := m.pickFile()
 	git, name := originRepository(file)
@@ -400,11 +451,16 @@ func (m *originModel) restore() string {
 	if _, there := m.files[file]; there {
 		command = "echo edited >> " + originWord(file) + "; " + command
 	}
-	m.files[file] = m.store
+	m.put(file, m.store)
+	return command
+}
+
+// put places a file and the folders it needs.
+func (m *originModel) put(file string, from contentOrigins) {
+	m.files[file] = from
 	for dir := path.Dir(file); !m.folders[dir]; dir = path.Dir(dir) {
 		m.folders[dir] = true
 	}
-	return command
 }
 
 // originRepository is the Git command for the work tree of a file, and the name
