@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 
@@ -644,4 +645,143 @@ func TestPythonMutationRefusedBeforeItsEffectCanRunLater(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPythonMutationDoorStreamedMoveLargeFileAndPostRenameReadFailure(t *testing.T) {
+	t.Run("unchanged move of file larger than mutation allowance streams in blocks with zero BytesWritten", func(t *testing.T) {
+		dir := t.TempDir()
+		const size = readcaps.MaxMutationBytes + (4 << 20)
+		srcPath := filepath.Join(dir, "huge.bin")
+		f, err := os.Create(srcPath)
+		testutil.FailErr(t, "create huge.bin", err)
+		chunk := bytes.Repeat([]byte("M"), 1<<20)
+		for written := 0; written < size; written += len(chunk) {
+			_, err = f.Write(chunk)
+			testutil.FailErr(t, "write huge.bin", err)
+		}
+		testutil.FailErr(t, "close huge.bin", f.Close())
+
+		rf, err := os.Open(srcPath)
+		testutil.FailErr(t, "open huge.bin", err)
+		wantSHA, gotSize, err := streamFileSHA256(t.Context(), rf)
+		_ = rf.Close()
+		testutil.FailErr(t, "stream digest", err)
+		if gotSize != size {
+			t.Fatalf("streamed size = %d, want %d", gotSize, size)
+		}
+
+		tctx := provenanceCtx(dir, &fakeSourceLedger{})
+		door := NewPythonMutationDoor(tctx, []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}})
+		operations := memoryOperations{}
+		door.SetOperationLedger(operations)
+
+		runtime.GC()
+		var before runtime.MemStats
+		runtime.ReadMemStats(&before)
+
+		res, err := door.RenamePath(t.Context(), pythondocuments.PublishMoveRequest{
+			OperationID:        "op-huge-move",
+			Source:             pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "huge.bin"},
+			Target:             pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "moved.bin"},
+			SourceBaseRevision: pythondocuments.DocumentRevision{RootID: "r1", DiskSHA256: wantSHA},
+			TargetBaseRevision: pythondocuments.DocumentRevision{RootID: "r1", Absent: true},
+		})
+		testutil.FailErr(t, "RenamePath huge.bin", err)
+
+		var after runtime.MemStats
+		runtime.ReadMemStats(&after)
+		if allocDelta := after.TotalAlloc - before.TotalAlloc; allocDelta >= size {
+			t.Fatalf("RenamePath allocated %d bytes for a %d-byte file; expected block-bounded streaming", allocDelta, size)
+		}
+		if res.BytesWritten != 0 {
+			t.Fatalf("unchanged move BytesWritten = %d, want 0", res.BytesWritten)
+		}
+		if res.CommittedRevision.DiskSHA256 != wantSHA {
+			t.Fatalf("committed SHA256 = %q, want %q", res.CommittedRevision.DiskSHA256, wantSHA)
+		}
+		if got := operations["op-huge-move"].Status; got != pythondocuments.OperationCommitted {
+			t.Fatalf("operation status = %q, want committed", got)
+		}
+	})
+
+	t.Run("post-rename read failure still reports landed move to both caller and ledger", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("chmod 000 does not deny open as root")
+		}
+		dir := t.TempDir()
+		srcPath := filepath.Join(dir, "secret.bin")
+		dstPath := filepath.Join(dir, "moved.bin")
+		body := []byte("payload-after-rename\n")
+		testutil.FailErr(t, "seed secret.bin", os.WriteFile(srcPath, body, 0o600))
+		wantSHA := pythondocuments.SHA256Hex(body)
+
+		ledger := &fakeSourceLedger{}
+		tctx := provenanceCtx(dir, ledger)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		tctx.Source.SourceLedger = &postCommitHookLedger{
+			fakeSourceLedger: ledger,
+			afterCommit: func() {
+				_ = os.Chmod(dstPath, 0o000)
+				cancel()
+			},
+		}
+		t.Cleanup(func() { _ = os.Chmod(dstPath, 0o600) })
+
+		door := NewPythonMutationDoor(tctx, []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}})
+		operations := memoryOperations{}
+		door.SetOperationLedger(operations)
+
+		res, err := door.RenamePath(ctx, pythondocuments.PublishMoveRequest{
+			OperationID:        "op-post-read-fail",
+			Source:             pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "secret.bin"},
+			Target:             pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "moved.bin"},
+			SourceBaseRevision: pythondocuments.DocumentRevision{RootID: "r1", DiskSHA256: wantSHA},
+			TargetBaseRevision: pythondocuments.DocumentRevision{RootID: "r1", Absent: true},
+		})
+		testutil.FailErr(t, "RenamePath should report landed move even when post-rename read fails", err)
+		if res.CommittedRevision.DiskSHA256 != wantSHA {
+			t.Fatalf("committed SHA256 = %q, want %q", res.CommittedRevision.DiskSHA256, wantSHA)
+		}
+		if res.BytesWritten != 0 {
+			t.Fatalf("BytesWritten = %d, want 0", res.BytesWritten)
+		}
+		if got := operations["op-post-read-fail"].Status; got != pythondocuments.OperationCommitted {
+			t.Fatalf("operation ledger status = %q, want committed", got)
+		}
+	})
+}
+
+type postCommitHookLedger struct {
+	*fakeSourceLedger
+	afterCommit func()
+}
+
+func (l *postCommitHookLedger) Record(ctx context.Context, input sourceledger.RecordInput) error {
+	err := l.fakeSourceLedger.Record(ctx, input)
+	if l.afterCommit != nil {
+		l.afterCommit()
+	}
+	return err
+}
+
+func (l *postCommitHookLedger) Prepare(ctx context.Context, inputs []sourceledger.RecordInput) (sourceledger.PreparedRecording, error) {
+	prep, err := l.fakeSourceLedger.Prepare(ctx, inputs)
+	if err != nil {
+		return nil, err
+	}
+	return &postCommitPrepared{PreparedRecording: prep, afterCommit: l.afterCommit}, nil
+}
+
+type postCommitPrepared struct {
+	sourceledger.PreparedRecording
+	afterCommit func()
+}
+
+func (p *postCommitPrepared) Commit(ctx context.Context) error {
+	err := p.PreparedRecording.Commit(ctx)
+	if p.afterCommit != nil {
+		p.afterCommit()
+	}
+	return err
 }

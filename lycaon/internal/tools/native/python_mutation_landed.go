@@ -1,7 +1,7 @@
 package native
 
 import (
-	"io"
+	"context"
 	"os"
 	"path/filepath"
 
@@ -33,8 +33,8 @@ func fileIs(root pythondocuments.HostRootConfig, target pythonruntime.CanonicalT
 		return false
 	}
 	defer func() { _ = file.Close() }()
-	found, err := io.ReadAll(file)
-	return err == nil && textfile.SHA256(found) == sha256
+	found, _, err := streamFileSHA256(context.Background(), file)
+	return err == nil && found == sha256
 }
 
 func entryAbsent(root pythondocuments.HostRootConfig, target pythonruntime.CanonicalTarget) bool {
