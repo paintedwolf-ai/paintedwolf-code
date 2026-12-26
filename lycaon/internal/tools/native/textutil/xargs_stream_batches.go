@@ -43,6 +43,12 @@ func newXargsBatcher(input *xargsInput, plan xargsPlan) (*xargsBatcher, error) {
 		}
 	}
 	b.size = b.commandBytes()
+	// With -I the command is a template, and only what it becomes has a size.
+	if !plan.replacing {
+		if err := b.overflow(b.size, b.words()); err != nil {
+			return nil, err
+		}
+	}
 	return b, nil
 }
 
@@ -51,11 +57,8 @@ func (b *xargsBatcher) next() (commandprogram.Fields, error) {
 		item, err := b.nextItem()
 		if errors.Is(err, io.EOF) {
 			b.ended = true
-			if len(b.items) > 0 {
+			if len(b.items) > 0 || b.batches == 0 && !b.plan.replacing && !b.inv.flag("-r") {
 				return b.flush()
-			}
-			if b.batches == 0 && !b.plan.replacing && !b.inv.flag("-r") {
-				return b.accept(b.command)
 			}
 			return nil, io.EOF
 		}
@@ -64,34 +67,22 @@ func (b *xargsBatcher) next() (commandprogram.Fields, error) {
 		}
 		if item.present {
 			if strings.IndexByte(item.value, 0) >= 0 {
-				return nil, b.inv.usage(b.inv.commandWord(), "items without NUL bytes")
+				return nil, b.inv.usage(b.inv.commandWord(), "items without NUL bytes, or -0, which ends an item at each")
 			}
 			if b.plan.replacing {
-				argv, err := b.plan.replaced(b.inv, b.command, [][]string{{item.value}})
+				argv, err := b.plan.replaced(b.inv, b.command, item.value)
 				if err != nil {
 					return nil, err
 				}
-				return b.accept(argv[0])
+				return b.accept(argv)
 			}
 			next := int64(len(item.value))
-			fields := int64(len(b.command) + len(b.items) + 1)
-			resourceFull := !b.budget.Fits(b.size+next, fields)
-			tooLarge := b.size+next > b.plan.maxChars || fields > b.inv.limit("expanded_fields") || resourceFull
-			if tooLarge && len(b.items) > 0 {
-				if b.plan.count > 0 && b.plan.exact {
-					if resourceFull {
-						return nil, b.budget.Refusal(b.size+next, fields)
-					}
-					return nil, tools.CommandLimitExceeded("argv_bytes", b.plan.maxChars, b.size+next)
+			if err := b.overflow(b.size+next, b.words()+1); err != nil {
+				if len(b.items) == 0 || b.plan.exact {
+					return nil, err
 				}
 				b.pending = &item
 				return b.flush()
-			}
-			if tooLarge {
-				if resourceFull {
-					return nil, b.budget.Refusal(b.size+next, fields)
-				}
-				return nil, tools.CommandLimitExceeded("argv_bytes", b.plan.maxChars, b.size+next)
 			}
 			b.items = append(b.items, commandprogram.Field{Value: item.value, Span: b.inv.request.Invocation.Span})
 			b.size += next
@@ -131,14 +122,35 @@ func (b *xargsBatcher) accept(argv commandprogram.Fields) (commandprogram.Fields
 	for _, word := range argv {
 		size += int64(len(word.Value))
 	}
-	if !b.budget.Fits(size, int64(len(argv))) {
-		return nil, b.budget.Refusal(size, int64(len(argv)))
+	if err := b.overflow(size, int64(len(argv))); err != nil {
+		return nil, err
 	}
 	b.batches++
 	if maximum := b.inv.limit("child_executions"); b.batches > maximum {
 		return nil, tools.CommandLimitExceeded("child_executions", maximum, b.batches)
 	}
 	return argv, nil
+}
+
+// overflow refuses a command line beyond the host's limits or -s, which counts
+// a terminator after every word.
+func (b *xargsBatcher) overflow(size, words int64) error {
+	if !b.budget.Fits(size, words) {
+		return b.budget.Refusal(size, words)
+	}
+	if maximum := b.plan.maxChars; maximum > 0 && size+words > maximum {
+		return tools.CommandLimitExceeded("argv_bytes", maximum, size+words)
+	}
+	return nil
+}
+
+// words counts the words of the batch so far, without -J's argument.
+func (b *xargsBatcher) words() int64 {
+	words := len(b.command) + len(b.items)
+	if b.at < len(b.command) {
+		words--
+	}
+	return int64(words)
 }
 
 func (b *xargsBatcher) commandBytes() int64 {

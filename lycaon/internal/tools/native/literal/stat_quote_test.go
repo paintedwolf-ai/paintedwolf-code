@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gnuref"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 )
 
 func TestStatQuotedNames(t *testing.T) {
@@ -35,8 +36,8 @@ func TestStatQuotedNames(t *testing.T) {
 				err := os.WriteFile(filepath.Join(h.root, name), []byte("x"), 0o644)
 				if errors.Is(err, syscall.EILSEQ) {
 					// The filesystem stores only UTF-8 names (APFS), so no such file can exist.
-					if got := statQuote(name); got != want {
-						t.Fatalf("statQuote(%q) = %q, want %q", name, got, want)
+					if got := nativeutility.ShellEscape(name); got != want {
+						t.Fatalf("ShellEscape(%q) = %q, want %q", name, got, want)
 					}
 					return
 				}
