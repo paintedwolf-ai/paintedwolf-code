@@ -908,6 +908,8 @@ func TestStoppingDamagedRoundLeavesWaitForItsPeer(t *testing.T) {
 			scope := api.TaskScope{Mode: api.TaskScopeModeRead}
 			blocked := f.createWorker(t, "damaged", "child-b", "path-explorer", "read", "")
 			peer := f.createWorker(t, "peer", "child-p", "path-explorer", "read", "")
+			f.enqueueAndAdmit(t, blocked, "previous", api.WorkerStatusRunning, scope, "", nil)
+			prior := f.settleJob(t, blocked, 1, "previous", api.WorkerStatusComplete, "complete", "", "", true)
 			f.enqueueAndAdmit(t, blocked, "blocked", api.WorkerStatusPending, scope, "", nil)
 			f.enqueueAndAdmit(t, peer, "active", api.WorkerStatusRunning, scope, "", nil)
 			_, err := f.db.ExecContext(ctx, "UPDATE workers SET criteria_json='[null]' WHERE id=?", blocked.ID)
@@ -922,12 +924,33 @@ func TestStoppingDamagedRoundLeavesWaitForItsPeer(t *testing.T) {
 				t.Fatalf("mixed workers=%+v wait=%+v", r.Work(), wait)
 			}
 			svc := workerops.Service{Reader: workerops.Reader{Records: f.records, Jobs: f.queue}}
+			roster := workerroster.Source{Reader: svc.Reader}
+			checkRoster := func(beforeStop bool) {
+				t.Helper()
+				rows, omitted, err := roster.Template(ctx, f.parentID)
+				testutil.FailErr(t, "live roster", err)
+				if omitted != 0 || len(rows) != 2 {
+					t.Fatalf("rows=%+v omitted=%d", rows, omitted)
+				}
+				row := rows[0]
+				if row["name"] != blocked.Name || row["state"] != string(workerstate.Recovering) || row["reason"] != strings.ReplaceAll(string(workerstate.ReasonUnreadable), "_", " ") {
+					t.Fatalf("blocked worker not reported: %+v", rows)
+				}
+				if beforeStop && row["result_handle"] != prior {
+					t.Fatalf("lost earlier result %s in %+v", prior, row)
+				}
+			}
+			if selected := wait.SelectInterruptions([]string{peer.Name}); selected.InterruptReason != workeroutcomes.WaitInterruptNone || selected.Satisfied {
+				t.Fatalf("unaffected peer's wait=%+v", selected)
+			}
+			checkRoster(true)
 			stopped, err := svc.Stop(ctx, f.actor, workerrecords.Op{ID: "stop"}, blocked.Name, "", func(ctx context.Context, id string) error { return f.queue.Cancel(ctx, id, nil) })
 			testutil.FailErr(t, "stop", err)
 			if stopped.JobID != "blocked" {
 				t.Fatalf("stopped %+v", stopped)
 			}
 			testutil.FailErr(t, "deliver stop", f.queue.MarkOutcomeDelivered(ctx, "blocked"))
+			checkRoster(false)
 			wait = f.read(t).WholeSetWait("")
 			if wait.Satisfied || wait.InterruptReason != workeroutcomes.WaitInterruptNone || len(wait.OutstandingWorkers) != 1 || wait.OutstandingWorkers[0].WorkerID != peer.ID {
 				t.Fatalf("after stop=%+v", wait)

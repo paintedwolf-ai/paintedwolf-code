@@ -898,3 +898,34 @@ func TestProcessAlternativesKeepUnfilteredSubscription(t *testing.T) {
 		}
 	}
 }
+
+func TestNamedWaitUsesOnlyItsCurrentRound(t *testing.T) {
+	w := workerSubscription([]WaitTrigger{WaitTriggerNextWorkerDone}, []string{"reader"})
+	reader := parkedWorkerReading("parent", "reader", "new")
+	reader.Key.Ordinal = 2
+	reader.LatestResultOrdinal, reader.LatestResultJobID = 1, "old"
+	read := workeroutcomes.ParentReading{Known: true, Workers: []workeroutcomes.WorkerReading{reader}}
+	judge := func(in *waitMatchInput, want string) {
+		t.Helper()
+		matched, ok := w.condition(read.WholeSetWait(""), workeroutcomes.WaitReports{}, in)
+		if ok != (want != "") || matched.Kind != want {
+			t.Fatalf("condition=%+v matched=%v want=%q on %+v", matched, ok, want, read.Workers)
+		}
+	}
+	judge(nil, "")
+	judge(&waitMatchInput{Worker: "reader", CompletingJobID: "old"}, "")
+	read.Workers[0] = idleWorkerReading("parent", "reader", "new", "complete")
+	read.Workers[0].DeliveryOutstanding = true
+	read.PendingDeliveryJobs = []string{"new"}
+	judge(nil, "")
+	judge(&waitMatchInput{Worker: "reader", CompletingJobID: "new"}, string(WaitTriggerNextWorkerDone))
+	read.Workers[0].DeliveryOutstanding = false
+	read.PendingDeliveryJobs = nil
+	judge(nil, string(WaitTriggerNextWorkerDone))
+	judge(&waitMatchInput{Worker: "reader", CompletingJobID: "old"}, "")
+	read.Workers = []workeroutcomes.WorkerReading{
+		{Key: workeroutcomes.WorkerRoundKey{WorkerName: "other"}, State: workerstate.Recovering, Reason: workerstate.ReasonUnreadable, Queued: true},
+		{Key: reader.Key, State: workerstate.Waiting, Prerequisite: workeroutcomes.PrerequisiteState{Held: true, ActionableFailure: true}},
+	}
+	judge(nil, string(workeroutcomes.WaitInterruptPrerequisiteAction))
+}
