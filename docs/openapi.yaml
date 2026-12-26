@@ -35311,6 +35311,7 @@ components:
         - volume_root_unwritable
         - volume_not_identified
         - placement_folder_not_private
+        - placement_folder_unrecognized
         - volume_ignores_ownership
     WorkspacePreparation:
       x-go-generate: true

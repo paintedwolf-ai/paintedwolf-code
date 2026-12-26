@@ -208,19 +208,12 @@ func (s *Service) attachmentProjectPage(ctx context.Context, after string) ([]st
 // placedBranchBytes adds branch folders on other volumes. An absent one counts as
 // nothing rather than failing the storage report.
 func placedBranchBytes(ctx context.Context, dataDir string) (int64, error) {
-	folders, err := workerplacement.AvailableFolders(dataDir)
+	volumes, err := workerplacement.OpenVolumes(dataDir)
 	if err != nil {
 		return 0, err
 	}
-	var total int64
-	for _, folder := range folders {
-		size, err := directoryBytes(ctx, folder.BranchesRoot())
-		if err != nil {
-			return 0, err
-		}
-		total += size
-	}
-	return total, nil
+	defer volumes.Close()
+	return volumes.StoredBytes(ctx)
 }
 
 func directoryBytes(ctx context.Context, path string) (int64, error) {

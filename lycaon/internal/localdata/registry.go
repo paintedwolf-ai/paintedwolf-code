@@ -213,7 +213,7 @@ func (r *Registry) Status(ctx context.Context, id string) (Status, error) {
 			st.Present, st.Bytes, st.Unavailable = branches.Present, branches.Bytes, branches.Unavailable
 			break
 		}
-		st, err = r.workerBranchesWithoutEngine()
+		st, err = r.workerBranchesWithoutEngine(ctx)
 	case BucketSessionScratch:
 		st.Present, st.Bytes, err = scratch.New(r.baseDir).Inventory(ctx)
 	default:
@@ -234,7 +234,7 @@ func purgeWorkerPlacements(ctx context.Context, base string) error {
 	return err
 }
 
-func (r *Registry) workerBranchesWithoutEngine() (Status, error) {
+func (r *Registry) workerBranchesWithoutEngine(ctx context.Context) (Status, error) {
 	st := Status{ID: BucketWorkerBranches}
 	p := enginepaths.WorkerBranchesRootUnder(r.baseDir)
 	st.Present = dirNonEmpty(p)
@@ -243,19 +243,20 @@ func (r *Registry) workerBranchesWithoutEngine() (Status, error) {
 		return st, err
 	}
 	st.Bytes = bytes
-	placed, err := workerplacement.PlacedBranches(r.baseDir)
+	volumes, err := workerplacement.OpenVolumes(r.baseDir)
 	if errors.Is(err, workerplacement.ErrUnknownRegistryFormat) {
 		return st, nil
 	}
 	if err != nil {
 		return st, err
 	}
-	for _, branch := range placed {
+	defer volumes.Close()
+	for _, branch := range volumes.PlacedBranches() {
 		if !branch.Available {
 			st.Unavailable++
 			continue
 		}
-		bytes, err := dirOrFileBytes(branch.Root)
+		bytes, err := volumes.TreeBytes(ctx, branch)
 		if err != nil {
 			return st, err
 		}

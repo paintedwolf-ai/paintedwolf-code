@@ -25,6 +25,7 @@ const publishOperation = "publish_checkpoint"
 
 // layeredServices are the host services every view on this Manager's branch root shares.
 type layeredServices struct {
+	stateRoot   string
 	privateGit  *privategit.Manager
 	recovery    *recovery.Coordinator
 	retention   claim.RetentionRegistrar
@@ -119,7 +120,7 @@ func (m *Manager) openLayeredServices() (*layeredServices, error) {
 		}
 	}
 	return &layeredServices{
-		privateGit: gitManager, recovery: claims, retention: durableRetention{claims: claims},
+		stateRoot: m.stateRoot, privateGit: gitManager, recovery: claims, retention: durableRetention{claims: claims},
 		coordinator: claim.NewCoordinator(m.selector),
 	}, nil
 }
@@ -257,7 +258,7 @@ func branchCaptureView(ctx context.Context, branchRoot string) (view *branchLaye
 	if ok && rec.layered == nil && rec.reopen != nil {
 		layered, err := rec.reopen(ctx)
 		if err != nil {
-			return nil, true, branchUnreadable(ctx, branchRoot, err)
+			return nil, true, err
 		}
 		rec.layered = layered
 		ok = true
@@ -267,7 +268,7 @@ func branchCaptureView(ctx context.Context, branchRoot string) (view *branchLaye
 	}
 	if materializedBranchLostItsView(branchRoot) {
 		// An empty baseline would seal the whole tree as this worker's change.
-		return nil, true, branchUnreadable(ctx, branchRoot, errors.New("no view to capture through"))
+		return nil, true, branchUnreadable(ctx, "", branchRoot, errors.New("no view to capture through"))
 	}
 	return nil, false, nil
 }
@@ -292,10 +293,15 @@ func publishLayeredCheckpoint(ctx context.Context, branchRoot string, view *bran
 	if _, err := view.services.coordinator.RecordCheckpointPublished(view.viewID, result.Manifest.CheckpointID); err != nil {
 		return err
 	}
-	return recordBranchCheckpoint(branchRoot, coordinator.CheckpointStore(), result.Manifest)
+	dir, err := openBranchMeta(view.services.stateRoot, branchRoot)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	return recordBranchCheckpoint(dir, branchRoot, coordinator.CheckpointStore(), result.Manifest)
 }
 
-func recordBranchCheckpoint(branchRoot string, store *checkpoint.Store, manifest checkpoint.Manifest) error {
+func recordBranchCheckpoint(dir *os.Root, branchRoot string, store *checkpoint.Store, manifest checkpoint.Manifest) error {
 	digest, err := manifest.ContentDigest()
 	if err != nil {
 		return err
@@ -303,14 +309,13 @@ func recordBranchCheckpoint(branchRoot string, store *checkpoint.Store, manifest
 	lifecycle := bloblifecycle.ForDevice(branchLifecycleDataDir(branchRoot))
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
-	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
-	meta, err := LoadJobMeta(metaDir)
+	meta, err := loadHeldMeta(dir)
 	if err != nil {
 		return err
 	}
 	meta.LastPublishedCheckpointID, meta.LastPublishedCheckpointDigest = manifest.CheckpointID, digest
 	meta.CheckpointStoreDir = store.RootDir()
-	return WriteJobMeta(metaDir, meta)
+	return writeHeldMeta(dir, meta)
 }
 
 func publishWithPrivateGit(ctx context.Context, view *branchLayeredView, checkpointID, contentDigest string) (checkpoint.PublishResult, error) {

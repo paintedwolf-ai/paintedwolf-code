@@ -109,7 +109,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 		}
 		root = task.WorkspaceRoot
 	} else {
-		testutil.FailErr(t, "evict", workspace.EvictJobTree(ctx, root))
+		testutil.FailErr(t, "evict", workspace.EvictJobTree(ctx, "", root))
 	}
 	if workspace.BranchTreePresent(root) {
 		t.Fatal("tree should be gone")
@@ -138,11 +138,11 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 			t.Fatalf("changes after rebuild = %v want %v", gotChanged, wantChanged)
 		}
 	}
-	if err := workspace.EvictJobTree(ctx, root); err == nil {
+	if err := workspace.EvictJobTree(ctx, "", root); err == nil {
 		t.Fatal("eviction must wait for the lease")
 	}
 	lease.Release()
-	testutil.FailErr(t, "evict again", workspace.EvictJobTree(ctx, root))
+	testutil.FailErr(t, "evict again", workspace.EvictJobTree(ctx, "", root))
 
 	svc := &MergeService{Queue: q, Branches: q.Branches, Store: qServices.Promotions, Workspace: mgr, DataDir: t.TempDir()}
 	out, err := svc.PromoteOverlay(ctx, "", id, api.PromoteOverlayInput{})

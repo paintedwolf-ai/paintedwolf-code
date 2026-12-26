@@ -118,19 +118,29 @@ const gitDirPrefix = "gitdir:"
 
 // IsGitlinkFile reports whether path is a regular .git file whose first line starts with "gitdir:".
 func IsGitlinkFile(path string) bool {
+	return isGitlinkFile(path, os.Lstat, File(path).Read)
+}
+
+// IsGitlinkFileIn applies the same gitlink rule below an opened directory.
+func IsGitlinkFileIn(root *os.Root, path string) bool {
+	return isGitlinkFile(path, root.Lstat, func(limit int64) ([]byte, error) {
+		return ReadFileIn(root, path, limit)
+	})
+}
+
+func isGitlinkFile(path string, stat func(string) (os.FileInfo, error), read func(int64) ([]byte, error)) bool {
 	if filepath.Base(path) != dotGit {
 		return false
 	}
-	info, err := os.Lstat(path)
+	info, err := stat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	line, ok := readFirstLine(path)
+	line, ok := readFirstLine(read(MaxRefBytes))
 	return ok && strings.HasPrefix(line, gitDirPrefix)
 }
 
-func readFirstLine(path string) (string, bool) {
-	raw, err := File(path).Read(MaxRefBytes)
+func readFirstLine(raw []byte, err error) (string, bool) {
 	if err != nil {
 		return "", false
 	}
@@ -270,7 +280,7 @@ func dirContainsGitlink(dir string) bool {
 // readGitDirPointer resolves a .git file to the git directory it names, relative to the
 // work tree holding it. Anything unparsable returns "" rather than a guess.
 func readGitDirPointer(root, dot string) string {
-	line, ok := readFirstLine(dot)
+	line, ok := readFirstLine(File(dot).Read(MaxRefBytes))
 	if !ok {
 		return ""
 	}

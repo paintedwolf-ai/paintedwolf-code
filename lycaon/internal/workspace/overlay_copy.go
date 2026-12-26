@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 // CreateWorkerWorkspace creates a complete single-root branch.
@@ -33,27 +34,39 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 		return nil
 	}
 	root := strings.TrimSpace(binding.Root)
-	if err := branchVolumeAvailable(root); err != nil {
-		return err
+	project, err := openBranchProject(m.stateRoot, root, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return forgetPlacedBranch(ctx, m.stateRoot, root)
 	}
-	jobID := BranchName(root)
-	if err := m.releaseBranchRuntime(binding, root, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-		return err
-	}
-	if err := RefuseMountedBranch(root); err != nil {
-		return err
-	}
-	if err := m.releaseBranchRetention(jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-		return err
-	}
-	releaseBranchClaimState(root)
-	err := errors.Join(os.RemoveAll(enginepaths.MetaDirForBranchRoot(root)), os.RemoveAll(root))
-	removeBranchLocks(root)
 	if err != nil {
 		return err
 	}
-	m.advanceIncarnation(root)
+	defer func() { _ = project.Close() }()
+	if err := m.removeWorkerFiles(project, binding); err != nil { //nolint:contextcheck // Runtime release owns its cleanup.
+		return err
+	}
+	removeHeldLocks(project, BranchName(root))
 	return forgetPlacedBranch(ctx, m.stateRoot, root)
+}
+
+func (m *Manager) removeWorkerFiles(project *os.Root, binding *Binding) error {
+	root := strings.TrimSpace(binding.Root)
+	jobID := BranchName(root)
+	if err := m.releaseBranchRuntime(binding, root, jobID); err != nil {
+		return err
+	}
+	if err := refuseMountedProject(project, jobID); err != nil {
+		return err
+	}
+	if err := m.releaseBranchRetention(jobID); err != nil {
+		return err
+	}
+	releaseBranchClaimState(root)
+	if err := removeJobSandboxTreeAndMeta(project, jobID); err != nil {
+		return err
+	}
+	m.advanceIncarnation(root)
+	return nil
 }
 
 func (m *Manager) releaseBranchRuntime(binding *Binding, root, jobID string) error {
@@ -110,9 +123,13 @@ func (m *Manager) settleMountedBranch(branchRoot, jobID string) (bool, error) {
 	return true, services.coordinator.ReleaseWorkerView(context.Background(), jobID, services.retention)
 }
 
-func markSnapshotCompleteWithClaim(branchRoot string, choice WorkspaceStrategySelection, view *adapter.PreparedView, cv *claim.ClaimedView, hints []string) error {
-	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
-	meta, err := LoadJobMeta(metaDir)
+func markSnapshotCompleteWithClaim(project *os.Root, branchRoot string, choice WorkspaceStrategySelection, view *adapter.PreparedView, cv *claim.ClaimedView, hints []string) error {
+	dir, err := workerplacement.OpenDirectory(project, filepath.Base(branchRoot)+enginepaths.JobMetaDirSuffix)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	meta, err := loadHeldMeta(dir)
 	if err != nil {
 		return err
 	}
@@ -141,7 +158,7 @@ func markSnapshotCompleteWithClaim(branchRoot string, choice WorkspaceStrategySe
 	} else {
 		recordBranchClaimState(branchRoot, nil, snapshotFromJobMeta(branchRoot, meta), nil)
 	}
-	return WriteJobMeta(metaDir, meta)
+	return writeHeldMeta(dir, meta)
 }
 
 func snapshotFromJobMeta(branchRoot string, meta JobMeta) claim.WorkspaceStateSnapshot {
