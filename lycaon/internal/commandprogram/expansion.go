@@ -69,7 +69,15 @@ func (e *WordExpander) ExpandFields(ctx context.Context, scope ExpansionScope, w
 	if err != nil {
 		return nil, err
 	}
-	return run.fields(ctx)
+	out, err := run.fields(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].wordIndex = i
+		out[i].wordCount = len(out)
+	}
+	return out, nil
 }
 
 func (e *WordExpander) ExpandScalar(ctx context.Context, scope ExpansionScope, word commandsurface.DeferredWord) (string, error) {

@@ -10,7 +10,27 @@ func WalkSimpleCommands(stmts []Statement, visit func(SimpleCommand)) {
 	if visit == nil {
 		return
 	}
-	w := simpleCommandWalker{visit: visit}
+	w := simpleCommandWalker{visitSimple: visit}
+	w.walkStmts(stmts)
+}
+
+// WalkStatements visits every Statement anywhere in stmts, including nested
+// compound commands and substitutions.
+func WalkStatements(stmts []Statement, visit func(Statement)) {
+	if visit == nil {
+		return
+	}
+	w := simpleCommandWalker{visitStmt: visit}
+	w.walkStmts(stmts)
+}
+
+// WalkWordNodes visits every WordNode anywhere in stmts, including redirects,
+// here-documents, assignments, tests, arithmetic, and nested substitutions.
+func WalkWordNodes(stmts []Statement, visit func(WordNode)) {
+	if visit == nil {
+		return
+	}
+	w := simpleCommandWalker{visitWord: visit}
 	w.walkStmts(stmts)
 }
 
@@ -50,7 +70,9 @@ func appendStaticWordPart(b *strings.Builder, node WordNode) bool {
 }
 
 type simpleCommandWalker struct {
-	visit func(SimpleCommand)
+	visitSimple func(SimpleCommand)
+	visitStmt   func(Statement)
+	visitWord   func(WordNode)
 }
 
 func (w simpleCommandWalker) walkStmts(list []Statement) {
@@ -60,6 +82,9 @@ func (w simpleCommandWalker) walkStmts(list []Statement) {
 }
 
 func (w simpleCommandWalker) walkStmt(stmt Statement) {
+	if w.visitStmt != nil {
+		w.visitStmt(stmt)
+	}
 	for _, redir := range stmt.Redirects {
 		w.walkWord(redir.Target)
 		if redir.HereDocument != nil {
@@ -80,7 +105,9 @@ func (w simpleCommandWalker) walkStmt(stmt Statement) {
 		for _, word := range cmd.Words {
 			w.walkWord(word)
 		}
-		w.visit(cmd)
+		if w.visitSimple != nil {
+			w.visitSimple(cmd)
+		}
 	case EnvironmentDeclaration:
 		for _, a := range cmd.Assignments {
 			w.walkWord(a.Value)
@@ -134,6 +161,9 @@ func (w simpleCommandWalker) walkWord(word DeferredWord) {
 
 func (w simpleCommandWalker) walkNodes(nodes []WordNode) {
 	for _, node := range nodes {
+		if w.visitWord != nil {
+			w.visitWord(node)
+		}
 		switch v := node.(type) {
 		case DoubleQuotedPart:
 			w.walkNodes(v.Parts)

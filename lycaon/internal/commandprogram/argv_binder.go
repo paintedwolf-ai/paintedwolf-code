@@ -38,6 +38,8 @@ type Field struct {
 	Substitution *ProcessSubstitution
 	unset        *[]UnsetExpansion
 	parts        *[]FieldPart
+	wordIndex    int
+	wordCount    int
 }
 
 // UnsetExpansions returns any unset variable expansions that contributed an
@@ -118,12 +120,12 @@ func (f Field) SliceFrom(offset int) Field {
 	}
 	slicedUnset := unsetPointer(sliceUnsetFrom(f.UnsetExpansions(), offset))
 	if offset >= len(f.Value) {
-		return Field{Value: "", Span: f.Span, unset: slicedUnset}
+		return Field{Value: "", Span: f.Span, unset: slicedUnset, wordIndex: f.wordIndex, wordCount: f.wordCount}
 	}
 	suffix := f.Value[offset:]
 	parts := f.Parts()
 	if len(parts) == 0 {
-		return Field{Value: suffix, Span: f.Span, unset: slicedUnset}
+		return Field{Value: suffix, Span: f.Span, unset: slicedUnset, wordIndex: f.wordIndex, wordCount: f.wordCount}
 	}
 	remaining := offset
 	var sliced []FieldPart
@@ -141,6 +143,7 @@ func (f Field) SliceFrom(offset int) Field {
 	}
 	out := NewFieldWithParts(suffix, f.Span, sliced)
 	out.unset = slicedUnset
+	out.wordIndex, out.wordCount = f.wordIndex, f.wordCount
 	return out
 }
 

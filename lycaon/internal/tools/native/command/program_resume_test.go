@@ -192,6 +192,12 @@ var resumableWaits = []string{
 	`sleep 900 & timeout 600 wait %1`,
 	`sleep 900 & sleep 600; wait $!`,
 	`sleep 900 & sleep 600; wait`,
+	`sleep 900 | read -t 600 v`,
+	`d=900; s=600; timeout $d sleep $s`,
+	`sleep 900 & job=$!; sleep 600; wait "$job"`,
+	`sleep 900 & wait $!; echo "a & b $!"`,
+	"sleep 900 & wait $!; cat <<'EOF'\na & b\nEOF\necho \"$!\"",
+	"sleep 900 & wait $!; echo hi # &\necho \"$!\"",
 }
 
 func TestInterruptedWaitResumesWithTheTimeLeft(t *testing.T) {
@@ -239,6 +245,11 @@ func TestInterruptedProgramStatesWhyItCannotResume(t *testing.T) {
 		`sleep 900 & v=$(kill $!; sleep 600)`:                              commandprogram.ResumeGapEffects,
 		`trap 'echo bye' EXIT; sleep 600`:                                  commandprogram.ResumeGapState,
 		`sleep 900 & timeout 600 wait`:                                     commandprogram.ResumeGapState,
+		`args='900 sleep'; timeout $args 600`:                              commandprogram.ResumeGapPosition,
+		`args='900 sleep 600'; timeout $args`:                              commandprogram.ResumeGapPosition,
+		`sleep 900 & sleep 600; if false; then sleep 1 & fi; wait $!`:      commandprogram.ResumeGapState,
+		`sleep 900 & sleep 600; (sleep 1 &); wait $!`:                      commandprogram.ResumeGapState,
+		`sleep 900 & sleep 600; while false; do sleep 1 & done; wait $!`:   commandprogram.ResumeGapState,
 		"read v <<E; sleep 600\nbody\nE\necho $v":                          commandprogram.ResumeGapSource,
 		`x=` + strings.Repeat("long", 2<<10) + `; sleep 600; echo "${#x}"`: commandprogram.ResumeGapLength,
 	} {
@@ -264,6 +275,10 @@ func TestLostProgramResumesFromItsLatestWait(t *testing.T) {
 		{`sleep 600; echo between; sleep 600; echo end`, 2, commandprogram.Resume{Command: `sleep 500s; echo end`}},
 		{`until test -e made; do sleep 600; done; echo made`, 3, commandprogram.Resume{Command: `sleep 500s; until test -e made; do sleep 600; done; echo made`}},
 		{`sleep 900 & wait $!`, 1, commandprogram.Resume{Unavailable: commandprogram.ResumeGapJobs}},
+		{`sleep 900 & job=$!; sleep 600; wait "$job"`, 1, commandprogram.Resume{Unavailable: commandprogram.ResumeGapJobs}},
+		{`sleep 900 & sleep 600; wait $!`, 1, commandprogram.Resume{Unavailable: commandprogram.ResumeGapJobs}},
+		{`sleep 900 & sleep 600; wait`, 1, commandprogram.Resume{Unavailable: commandprogram.ResumeGapJobs}},
+		{`sleep 900 & true; sleep 600; echo done`, 1, commandprogram.Resume{Command: `sleep 500s; echo done`}},
 		{`{ sleep 600; echo in; }`, 1, commandprogram.Resume{Unavailable: commandprogram.ResumeGapPosition}},
 	} {
 		t.Run(tc.source, func(t *testing.T) {
