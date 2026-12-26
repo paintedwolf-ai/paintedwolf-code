@@ -197,6 +197,9 @@ func prepareRecoveredView(
 		}
 	}
 
+	if adp.Facts().PreparationKind == adapter.PreparationMaterialized {
+		return view, nil
+	}
 	if err := recordPreparedViewIdentity(c, workerID, adp, view); err != nil {
 		_, _ = adp.Release(ctx, view.ViewID)
 		return nil, err

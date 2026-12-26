@@ -139,6 +139,9 @@ func finishRecovery(
 	j.ViewID = view.ViewID
 	j.AdapterID = req.Adapter.ID()
 	j.BackingDir = view.BackingDir
+	if req.Adapter.Facts().PreparationKind == adapter.PreparationMaterialized {
+		j.BackingDir = ""
+	}
 	j.BootID = c.cfg.CurrentBootID
 	j.ActivePhase = ""
 	j.ActiveOperation = ""

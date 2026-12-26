@@ -362,11 +362,16 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool
 		viewID := fmt.Sprintf("%s-%s", jobID, uuid.NewString()[:8])
 		runtimeDir := workerRuntimeDir(m.branchRoot, root)
 		req := adapter.PrepareRequest{
-			ViewID: viewID, RuntimeDir: runtimeDir, BackingDir: recoveredBacking(runtimeDir, viewID),
+			ViewID: viewID, RuntimeDir: runtimeDir,
 			PristineDir: enginepaths.PristineTreeForBranchRoot(root), StatManifestPath: enginepaths.StatManifestForBranchRoot(root),
 			CopyBudget: choice.CopyBudget, SelectionFacts: choice.Selection, CloneFile: m.filesystem.CloneFile,
 			HiddenPaths: m.hiddenEnginePaths(),
 			HiddenNames: m.hiddenEngineNames(),
+		}
+		// A copy derives its cache from the tree and releases it with the
+		// runtime. Only a mount needs working storage outside the view.
+		if choice.Facts.PreparationKind == adapter.PreparationMounted {
+			req.BackingDir = recoveredBacking(runtimeDir, viewID)
 		}
 		result, _, err := m.RebuildWorkerWorkspaceFromCheckpoint(ctx, root, coord, recovery.RecoverRequest{
 			WorkerID: jobID, ExpectedTaskID: journal.TaskID, ExpectedProjectID: journal.ProjectID, NewViewID: viewID,
