@@ -108,6 +108,8 @@ func TestUnlistedValueExplainsTheEmptyAnswer(t *testing.T) {
 		"SELECT 'model', body FROM messages WHERE role = lower('MODEL')":                                     true,
 		"SELECT body FROM messages WHERE body = 'model' AND role = lower('MODEL')":                           true,
 		"SELECT body FROM messages WHERE role = 'mod' || 'el'":                                               true,
+		"SELECT c.part FROM costs c JOIN costs c2 ON NOT EXISTS (SELECT 1 FROM messages WHERE role = 'model') LIMIT 1 OFFSET 999": false,
+		"SELECT body FROM messages WHERE role = 'model' LIMIT 1 OFFSET 999":                                                       true,
 	} {
 		if found := unlistedIn(t, recordsPath, query, readers); (len(found) > 0) != reported {
 			t.Errorf("%s: reported %+v, want %t", query, found, reported)

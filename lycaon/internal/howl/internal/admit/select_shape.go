@@ -62,22 +62,22 @@ func ClassifySelect(p *Plan) SelectShape {
 	if Fold(toks[0]) != "select" {
 		// CTEs or other non-SELECT statements never earn row credit, but inspect
 		// them for aggregation diagnostics and table references.
-		_, agg := inspectNonSelect(toks, shape.Tables)
+		_, agg := inspectNonSelect(toks, shape.Tables, false)
 		shape.Aggregated = agg
 		return shape
 	}
-	plain, agg := classifySelectCore(toks, shape.Tables, false)
+	plain, agg := classifySelectCore(toks, shape.Tables, false, false)
 	shape.PlainSelect = plain
 	shape.Aggregated = agg
 	return shape
 }
 
-func inspectNonSelect(toks []string, tables map[string]TableRef) (bool, bool) {
+func inspectNonSelect(toks []string, tables map[string]TableRef, nested bool) (bool, bool) {
 	agg := false
 	for i := 0; i < len(toks); i++ {
 		if Fold(toks[i]) == "select" {
 			end := selectCoreEnd(toks, i)
-			_, subAgg := classifySelectCore(toks[i:end], tables, false)
+			_, subAgg := classifySelectCore(toks[i:end], tables, false, nested)
 			agg = agg || subAgg
 			i = end - 1
 		}
@@ -105,7 +105,7 @@ func selectCoreEnd(toks []string, start int) int {
 	return len(toks)
 }
 
-func classifySelectCore(toks []string, tables map[string]TableRef, parentNullable bool) (plain bool, aggregated bool) {
+func classifySelectCore(toks []string, tables map[string]TableRef, parentNullable, nested bool) (plain bool, aggregated bool) {
 	if len(toks) == 0 || Fold(toks[0]) != "select" {
 		return false, false
 	}
@@ -156,7 +156,7 @@ func classifySelectCore(toks []string, tables map[string]TableRef, parentNullabl
 		switch f {
 		case "from":
 			clause = "from"
-			end, subPlain, subAgg := parseFromClause(toks, i+1, tables, parentNullable)
+			end, subPlain, subAgg := parseFromClause(toks, i+1, tables, parentNullable, nested)
 			if !subPlain {
 				plain = false
 			}
@@ -177,18 +177,8 @@ func classifySelectCore(toks []string, tables map[string]TableRef, parentNullabl
 		}
 	}
 	// Also count any tables referenced inside scalar/WHERE/ORDER subqueries so
-	// self-references through subqueries are accounted for.
-	before := map[string]int{}
-	for name, ref := range tables {
-		before[name] = ref.Count
-	}
+	// self-references through subqueries are accounted for as nested.
 	scanNestedSubqueries(toks, tables)
-	for name, ref := range tables {
-		if ref.Count > before[name] {
-			ref.Nested = true
-			tables[name] = ref
-		}
-	}
 	return plain, aggregated
 }
 
@@ -212,13 +202,13 @@ func scanNestedSubqueries(toks []string, tables map[string]TableRef) {
 				inner := toks[i+1 : end]
 				if len(inner) > 0 && (Fold(inner[0]) == "select" || Fold(inner[0]) == "with") {
 					if Fold(inner[0]) == "select" {
-						classifySelectCore(inner, tables, false)
+						classifySelectCore(inner, tables, false, true)
 					} else {
-						inspectNonSelect(inner, tables)
+						inspectNonSelect(inner, tables, true)
 					}
+					i = end
+					continue
 				}
-				i = end
-				continue
 			}
 			depth++
 			continue
@@ -237,7 +227,7 @@ type tableOccurrence struct {
 // parseFromClause scans one FROM clause starting after the FROM keyword and
 // returns the index of the last consumed token plus whether all derived SELECTs
 // within it kept plain provenance.
-func parseFromClause(toks []string, start int, tables map[string]TableRef, parentNullable bool) (last int, plain bool, aggregated bool) {
+func parseFromClause(toks []string, start int, tables map[string]TableRef, parentNullable, nested bool) (last int, plain bool, aggregated bool) {
 	var leftTables []tableOccurrence
 	nextNullable := parentNullable
 	plain = true
@@ -246,7 +236,7 @@ func parseFromClause(toks []string, start int, tables map[string]TableRef, paren
 		if isFromTerminator(toks[i]) {
 			return i - 1, plain, aggregated
 		}
-		factorTables, next, fPlain, fAgg := parseTableFactor(toks, i, tables, nextNullable)
+		factorTables, next, fPlain, fAgg := parseTableFactor(toks, i, tables, nextNullable, nested)
 		if !fPlain {
 			plain = false
 		}
@@ -290,7 +280,7 @@ func parseFromClause(toks []string, start int, tables map[string]TableRef, paren
 	return len(toks) - 1, plain, aggregated
 }
 
-func addTableOccurrence(tables map[string]TableRef, name, schema string, nullable bool) {
+func addTableOccurrence(tables map[string]TableRef, name, schema string, nullable, nested bool) {
 	ref := tables[name]
 	if ref.Schemas == nil {
 		ref.Schemas = map[string]int{}
@@ -301,6 +291,9 @@ func addTableOccurrence(tables map[string]TableRef, name, schema string, nullabl
 	if nullable {
 		ref.Nullable = true
 		ref.SchemaNullable[schema] = true
+	}
+	if nested {
+		ref.Nested = true
 	}
 	tables[name] = ref
 }
@@ -315,7 +308,7 @@ func markNullable(tables map[string]TableRef, name, schema string) {
 	tables[name] = ref
 }
 
-func parseTableFactor(toks []string, i int, tables map[string]TableRef, nullable bool) ([]tableOccurrence, int, bool, bool) {
+func parseTableFactor(toks []string, i int, tables map[string]TableRef, nullable, nested bool) ([]tableOccurrence, int, bool, bool) {
 	if i >= len(toks) {
 		return nil, i, true, false
 	}
@@ -325,11 +318,11 @@ func parseTableFactor(toks []string, i int, tables map[string]TableRef, nullable
 		before := snapshotSchemaCounts(tables)
 		var plain, agg bool
 		if len(inner) > 0 && Fold(inner[0]) == "select" {
-			plain, agg = classifySelectCore(inner, tables, nullable)
+			plain, agg = classifySelectCore(inner, tables, nullable, nested)
 		} else if len(inner) > 0 && (Fold(inner[0]) == "with" || Fold(inner[0]) == "values") {
-			plain, agg = inspectNonSelect(inner, tables)
+			plain, agg = inspectNonSelect(inner, tables, nested)
 		} else {
-			_, plain, agg = parseFromClause(inner, 0, tables, nullable)
+			_, plain, agg = parseFromClause(inner, 0, tables, nullable, nested)
 		}
 		var found []tableOccurrence
 		for name, ref := range tables {
@@ -357,7 +350,7 @@ func parseTableFactor(toks []string, i int, tables map[string]TableRef, nullable
 	}
 	name := Identifier(nameTok)
 	if name != "" {
-		addTableOccurrence(tables, name, schemaName, nullable)
+		addTableOccurrence(tables, name, schemaName, nullable, nested)
 	}
 	if i < len(toks) && toks[i] == "(" {
 		end := matchingParen(toks, i)
@@ -450,7 +443,7 @@ func skipJoinExpr(toks []string, i int, tables map[string]TableRef) int {
 		}
 		if depth > 0 && Fold(tok) == "select" {
 			end := selectCoreEnd(toks, i)
-			classifySelectCore(toks[i:end], tables, false)
+			classifySelectCore(toks[i:end], tables, false, true)
 			i = end
 			continue
 		}
