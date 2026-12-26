@@ -113,5 +113,8 @@ func (c *Coordinator) withdrawBacking(proof *WorkingProof) error {
 	if err := saveWorkerJournalLocked(c, j); err != nil {
 		return err
 	}
+	if err := injectFault(c, PhaseRelease, "after_storage_withdrawal"); err != nil {
+		return err
+	}
 	return os.Remove(removalPath(proof.backing))
 }

@@ -13,6 +13,42 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func TestDispositionRestart(t *testing.T) {
+	ctx := t.Context()
+	f := newEngineFixture(t)
+	f.faults = func(phase recovery.TransitionPhase, step string) error {
+		if phase == recovery.PhaseRelease && step == "after_storage_withdrawal" {
+			return errSimulatedCrash
+		}
+		return nil
+	}
+	f.boot()
+	task := f.claimMountedWorker()
+	root := task.WorkspaceRoot
+	mutate(t, f.liveView(root), "saved\n")
+	journalFromBranch(f, task)
+	won, err := f.engine.Queue.Complete(ctx, task, api.WorkerResult{Status: "complete"})
+	if !won || err != nil {
+		t.Fatalf("complete worker: %v, %v", won, err)
+	}
+	_, err = f.database.ExecContext(ctx, "UPDATE worker_jobs SET merge_status = ? WHERE id = ?", api.WorkerMergeStatusRejected, task.ID)
+	testutil.FailErr(t, "record disposition", err)
+	err = f.engine.Promotions.ReleaseDisposedBranch(ctx, task.ID, f.engine.Workspace)
+	if !errors.Is(err, errSimulatedCrash) {
+		t.Fatalf("release did not reach withdrawal: %v", err)
+	}
+	f.faults = nil
+	engine := f.boot()
+	testutil.FailErr(t, "restart", engine.RecoverWorkerViews(ctx))
+	_, err = engine.ReconcileWorkerSandboxes(ctx, []string{f.project})
+	testutil.FailErr(t, "resume removal", err)
+	for _, path := range []string{root, enginepaths.MetaDirForBranchRoot(root)} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("release left %s: %v", path, err)
+		}
+	}
+}
+
 func TestEvictionRestart(t *testing.T) {
 	for _, kind := range []string{"copy", "mount"} {
 		stops := []string{"before_storage_move", "after_tree_clear"}

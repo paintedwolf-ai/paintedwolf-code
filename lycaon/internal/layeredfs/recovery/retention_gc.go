@@ -273,9 +273,6 @@ func (c *Coordinator) EvictDisposableWorkingMaterial(ctx context.Context, proof 
 		if err := c.withdrawBacking(proof); err != nil {
 			return nil, err
 		}
-		if err := injectFault(c, PhaseRelease, "after_storage_withdrawal"); err != nil {
-			return nil, err
-		}
 		removed = append(removed, proof.backing)
 	}
 	if viewID != "" {
