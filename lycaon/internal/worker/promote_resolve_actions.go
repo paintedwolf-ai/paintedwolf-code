@@ -2,13 +2,11 @@ package worker
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"sort"
 	"strings"
-	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -16,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -132,7 +131,7 @@ func notFile(path string) bool {
 // readWorkerFile reads the worker's side of a changed path, which is absent when the worker
 // deleted it.
 func readWorkerFile(path string) ([]byte, bool, error) {
-	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+	if _, err := os.Lstat(path); workspacebaseline.PathGone(err) {
 		return nil, false, nil
 	}
 	body, err := readPromoteFile(path)
@@ -221,7 +220,7 @@ func applyHunkResolutionsToBytes(data []byte, path string, hunks []api.WorkerPro
 func readOptionalPromoteFile(path string) ([]byte, bool, os.FileMode, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+		if workspacebaseline.PathGone(err) {
 			return nil, false, 0, nil
 		}
 		return nil, false, 0, err
