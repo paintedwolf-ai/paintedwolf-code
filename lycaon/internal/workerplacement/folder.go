@@ -84,17 +84,17 @@ func reserve(ctx context.Context, stateRoot, path, volumeRoot string, kind Kind)
 			for i := range registry.Folders {
 				if registry.Folders[i].ID == folder.ID {
 					registry.Folders[i] = folder
-					return nil
+					return save(stateRoot, *registry)
 				}
 			}
 			registry.Folders = append(registry.Folders, folder)
-			return nil
+			return save(stateRoot, *registry)
 		})
 	}
 	folder = Folder{ID: uuid.NewString(), Path: path, VolumeRoot: volumeRoot, Kind: kind}
 	if err := mutate(ctx, stateRoot, func(registry *Registry) error {
 		registry.Folders = append(registry.Folders, folder)
-		return nil
+		return save(stateRoot, *registry)
 	}); err != nil {
 		return Folder{}, false, err
 	}
@@ -122,37 +122,24 @@ func reserve(ctx context.Context, stateRoot, path, volumeRoot string, kind Kind)
 }
 
 func dropFolder(ctx context.Context, stateRoot, id string) error {
-	return mutate(ctx, stateRoot, func(registry *Registry) error {
-		kept := registry.Folders[:0]
-		for _, folder := range registry.Folders {
-			if folder.ID != id {
-				kept = append(kept, folder)
-			}
+	return mutate(ctx, stateRoot, func(r *Registry) error {
+		if r.inUse(id) {
+			return nil
 		}
-		registry.Folders = kept
-		for key, owner := range registry.Branches {
-			if owner == id {
-				delete(registry.Branches, key)
-			}
-		}
-		return nil
+		return r.dropFolder(stateRoot, id)
 	})
 }
 
-// release removes a folder this decision created and no branch uses.
 func release(ctx context.Context, stateRoot string, folder Folder) error {
-	return errors.Join(removeMarkedFolder(folder), dropFolder(ctx, stateRoot, folder.ID))
-}
-
-// removeMarkedFolder deletes only a folder that proves it is the registered one.
-func removeMarkedFolder(folder Folder) error {
-	if !enginepaths.IsWorkerPlacementDirName(filepath.Base(folder.Path)) {
-		return fmt.Errorf("refusing to remove unrecognized placement folder")
-	}
-	if !Reachable(folder) {
-		return fmt.Errorf("refusing to remove unavailable placement folder")
-	}
-	return os.RemoveAll(folder.Path)
+	return mutate(ctx, stateRoot, func(r *Registry) error {
+		if r.inUse(folder.ID) {
+			return nil
+		}
+		if err := removeUnusedFolder(folder); err != nil {
+			return err
+		}
+		return r.dropFolder(stateRoot, folder.ID)
+	})
 }
 
 // FolderPresent reports whether path still holds a placement marker. It answers
@@ -169,65 +156,14 @@ func RecordBranch(ctx context.Context, stateRoot, folderID, projectKey, jobID st
 			return fmt.Errorf("worker placement folder %s is not registered", folderID)
 		}
 		registry.Branches[BranchKey(projectKey, jobID)] = folderID
-		return nil
+		return save(stateRoot, *registry)
 	})
 }
 
-// ForgetBranch drops a job's record and removes a folder nothing else uses. A
-// folder on an absent volume keeps its record until the volume returns.
-func ForgetBranch(ctx context.Context, stateRoot, projectKey, jobID string) error {
-	var emptied *Folder
-	err := mutate(ctx, stateRoot, func(registry *Registry) error {
-		key := BranchKey(projectKey, jobID)
-		id, ok := registry.Branches[key]
-		if !ok {
-			return nil
-		}
-		delete(registry.Branches, key)
-		for _, other := range registry.Branches {
-			if other == id {
-				return nil
-			}
-		}
-		if folder, found := registry.folder(id); found && Reachable(folder) {
-			emptied = &folder
-		}
-		return nil
-	})
-	if err != nil || emptied == nil {
-		return err
-	}
-	return release(ctx, stateRoot, *emptied)
-}
-
-// PurgeReport says what a purge removed and what it could not reach.
-type PurgeReport struct {
-	Removed     []string
-	Unavailable []string
-}
-
-// Purge removes every reachable folder and its records. A folder on an absent
-// volume stays recorded, so a later purge can still find it.
-func Purge(ctx context.Context, stateRoot string) (PurgeReport, error) {
-	registry, err := Load(stateRoot)
-	if err != nil {
-		return PurgeReport{}, err
-	}
-	var report PurgeReport
+func writeExclusions(folder string) error {
 	var errs []error
-	for _, folder := range registry.Folders {
-		if err := ctx.Err(); err != nil {
-			return report, err
-		}
-		if !Reachable(folder) {
-			report.Unavailable = append(report.Unavailable, folder.Path)
-			continue
-		}
-		if err := release(ctx, stateRoot, folder); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		report.Removed = append(report.Removed, folder.Path)
+	for name, content := range exclusionFiles() {
+		errs = append(errs, writeFolderFile(filepath.Join(folder, name), []byte(content)))
 	}
-	return report, errors.Join(errs...)
+	return errors.Join(errs...)
 }

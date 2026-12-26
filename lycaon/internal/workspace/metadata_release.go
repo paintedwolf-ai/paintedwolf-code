@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 type metadataUse uint8
@@ -25,35 +26,44 @@ const (
 // the directory afresh under its provision lock.
 var reportedMetadata sync.Map
 
-func reportMetadataOnce(ctx context.Context, dir string, err error) {
+type metadataResult uint8
+
+const (
+	metadataGone metadataResult = iota
+	metadataKept
+	metadataAlreadyReported
+)
+
+func reportMetadataOnce(ctx context.Context, dir string, err error) metadataResult {
 	if _, reported := reportedMetadata.LoadOrStore(dir, struct{}{}); !reported {
 		slog.WarnContext(ctx, "retaining worker metadata", "path", dir, "error", err)
+		return metadataKept
 	}
+	return metadataAlreadyReported
 }
 
 // Inspect the whole directory before releasing the journal or its backing.
 // The record remains until every other entry is gone, including after a stop.
-func removeBranchMetadata(ctx context.Context, root string, use metadataUse, release func() error) error {
+func removeBranchMetadata(ctx context.Context, root string, use metadataUse, release func() error) (metadataResult, error) {
 	dir := enginepaths.MetaDirForBranchRoot(root)
 	entries, err := metadataEntries(dir, use)
 	if err != nil {
 		if use == replaceMetadata || !errors.Is(err, ErrBranchRetained) {
-			return err
+			return metadataKept, err
 		}
-		reportMetadataOnce(ctx, dir, err)
-		return nil
+		return reportMetadataOnce(ctx, dir, err), nil
 	}
 	if release != nil {
 		if err := release(); err != nil {
-			return err
+			return metadataKept, err
 		}
 	}
 	if entries == nil {
-		return nil
+		return metadataGone, nil
 	}
 	parent, err := os.OpenRoot(dir)
 	if err != nil {
-		return err
+		return metadataKept, err
 	}
 	defer func() { _ = parent.Close() }()
 	for _, entry := range entries {
@@ -63,10 +73,13 @@ func removeBranchMetadata(ctx context.Context, root string, use metadataUse, rel
 			err = parent.Remove(entry.Name())
 		}
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+			return metadataKept, err
 		}
 	}
-	return os.Remove(dir)
+	if err := os.Remove(dir); err != nil {
+		return metadataKept, err
+	}
+	return metadataGone, nil
 }
 
 func metadataEntries(dir string, use metadataUse) ([]os.DirEntry, error) {
@@ -85,6 +98,7 @@ func metadataEntries(dir string, use metadataUse) ([]os.DirEntry, error) {
 		return nil, err
 	}
 	var record os.DirEntry
+	needsRecord := false
 	others := make([]os.DirEntry, 0, len(entries))
 	for _, entry := range entries {
 		name := entry.Name()
@@ -96,8 +110,18 @@ func metadataEntries(dir string, use metadataUse) ([]os.DirEntry, error) {
 		if !ok || !entry.IsDir() && !entry.Type().IsRegular() || use == mirrorMetadata && part != enginepaths.WorkerRecord {
 			return nil, fmt.Errorf("%w: unexpected metadata at %s", ErrBranchRetained, filepath.Join(dir, name))
 		}
-		if target != name && (entry.IsDir() || fseffect.IsStaging(dir, name)) {
-			return nil, fmt.Errorf("%w: staging entry %s", ErrBranchRetained, filepath.Join(dir, name))
+		if target != name {
+			active, err := fseffect.IsStagingAt(name, func() (string, error) {
+				return fspath.EntryIdentity(dir + string(os.PathSeparator) + ".")
+			})
+			if err != nil {
+				return nil, err
+			}
+			if entry.IsDir() || active {
+				return nil, fmt.Errorf("%w: staging entry %s", ErrBranchRetained, filepath.Join(dir, name))
+			}
+		} else if part != enginepaths.WorkerLastUse {
+			needsRecord = true
 		}
 		if part == enginepaths.WorkerRecord && name == target {
 			record = entry
@@ -108,7 +132,7 @@ func metadataEntries(dir string, use metadataUse) ([]os.DirEntry, error) {
 	if record != nil {
 		return append(others, record), nil
 	}
-	if len(others) != 0 {
+	if needsRecord {
 		return nil, fmt.Errorf("%w: no worker record in %s", ErrBranchRetained, dir)
 	}
 	return others, nil
