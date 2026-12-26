@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
@@ -137,4 +138,97 @@ func (m *Manager) rollbackPreparation(ctx context.Context, decision workerplacem
 	// A new lock at this name would let a retry borrow our registration.
 	err := decision.Rollback(ctx, m.stateRoot)
 	return errors.Join(err, logical.removeCreated())
+}
+
+// DiscardUnboundBranch runs under the job or lane claim lock. Only the
+// publisher can prove that no binding was recorded before the interruption.
+func (m *Manager) DiscardUnboundBranch(ctx context.Context, roots []projectroot.RootRef, activeID, jobID string, confirm func(context.Context) error) error {
+	if !validBranchName(jobID) {
+		return ErrBranchInUse
+	}
+	layout, sources, keyPath, err := branchInputs(ctx, roots, roots, activeID)
+	if err != nil {
+		return err
+	}
+	release, err := acquireBranchReconcile(ctx, jobID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	logical := m.jobRoot(keyPath, jobID)
+	key, _ := branchIdentity(logical)
+	root, placed, err := workerplacement.PhysicalBranchRoot(m.stateRoot, key, jobID)
+	if err != nil {
+		return err
+	}
+	if !placed {
+		root = logical
+	}
+	if err := workerplacement.AssertOutsideRoots(root, placementRoots(layout.Roots, sources.Roots)); err != nil {
+		return err
+	}
+	project, err := openBranchProject(m.stateRoot, root, false)
+	if errors.Is(err, os.ErrNotExist) {
+		if !placed {
+			return nil
+		}
+		if err := m.confirmDiscard(ctx, logical, root, jobID, confirm); err != nil {
+			return err
+		}
+		return forgetPlacedBranch(ctx, m.stateRoot, root)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = project.Close() }()
+	if !placed {
+		if err := requireAbsentTree(project, jobID); !errors.Is(err, ErrBranchInUse) {
+			return err
+		}
+	}
+	unlock, err := tryExclusiveBranchUse(project, root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	provision, err := tryWorkspaceProvisionLock(project, jobID)
+	if err != nil {
+		return err
+	}
+	defer provision()
+	meta, err := readProjectMeta(project, jobID)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if meta.LastPublishedCheckpointID != "" {
+		return ErrBranchRetained
+	}
+	if err := m.confirmDiscard(ctx, logical, root, jobID, confirm); err != nil {
+		return err
+	}
+	if err := m.removeWorkerFiles(project, &Binding{ID: jobID, Root: root}); err != nil { //nolint:contextcheck // Runtime release owns its cleanup.
+		return err
+	}
+	removeHeldLocks(project, jobID)
+	return forgetPlacedBranch(ctx, m.stateRoot, root)
+}
+
+func (m *Manager) confirmDiscard(ctx context.Context, logical, root, jobID string, confirm func(context.Context) error) error {
+	if logical != root {
+		mirror, err := readBranchMeta(m.stateRoot, logical)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if mirror.LastPublishedCheckpointID != "" {
+			return ErrBranchRetained
+		}
+	}
+	_, journal, err := m.recoveryCoordinatorForJob(jobID)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if journal.LastPublishedCheckpointID != "" {
+		return ErrBranchRetained
+	}
+	return confirm(ctx)
 }

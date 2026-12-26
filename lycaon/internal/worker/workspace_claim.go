@@ -30,6 +30,7 @@ var workerWorkspaceLog = observability.LazyComponent("worker_workspace")
 
 // WorkerWorkspaceManager provisions isolated sandbox copies for write workers.
 type WorkerWorkspaceManager interface {
+	DiscardUnboundBranch(ctx context.Context, roots []projectroot.RootRef, activeID, jobID string, confirm func(context.Context) error) error
 	CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, jobID string) (*workspace.Binding, workspace.SandboxLayout, error)
 	CreateStackedWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, jobID, parentCheckpointID string) (*workspace.Binding, workspace.SandboxLayout, error)
 	PublishSealedOverlayCheckpoint(ctx context.Context, sealed workspace.SealedOverlay) (string, error)
@@ -143,6 +144,19 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 		return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
 	}
 	activeID := strings.TrimSpace(task.WorkspaceRootID)
+	err = ws.DiscardUnboundBranch(ctx, roots, activeID, task.ID, func(ctx context.Context) error {
+		current, found, err := b.store.readTask(ctx, task.ID)
+		if err != nil {
+			return err
+		}
+		if !found || current.Status.IsTerminal() || current.WorkspaceRoot != "" || current.WorkspaceOverlayPath != "" || current.WorkspaceBaselinePath != "" {
+			return workspace.ErrBranchInUse
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+	}
 	binding, layout, err := createTaskBranch(ctx, ws, roots, activeID, task.ID, parentCheckpoint)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)

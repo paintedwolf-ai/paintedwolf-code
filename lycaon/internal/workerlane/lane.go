@@ -15,6 +15,7 @@ import (
 
 // Workspaces prepares and evicts workspace branches for a lane.
 type Workspaces interface {
+	DiscardUnboundBranch(ctx context.Context, roots []projectroot.RootRef, activeID, jobID string, confirm func(context.Context) error) error
 	CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID string) (*workspace.Binding, workspace.SandboxLayout, error)
 	CreateStackedWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID, parentCheckpointID string) (*workspace.Binding, workspace.SandboxLayout, error)
 	EvictWorkerBranch(ctx context.Context, branchRoot string) error
@@ -174,6 +175,24 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	}
 	generation := previous.Generation + 1
 	viewID := laneViewID(req.WorkerID, generation)
+	err = s.workspaces.DiscardUnboundBranch(ctx, req.Roots, req.ActiveRootID, viewID, func(ctx context.Context) error {
+		current, found, err := s.records.LatestPreparation(ctx, req.Actor, req.WorkerID)
+		if err != nil {
+			return err
+		}
+		if found != hadLane || current.BindingGeneration != previous.Generation {
+			return workspace.ErrBranchInUse
+		}
+		if closed, err := s.isClosed(ctx, req.Actor, req.WorkerID); err != nil {
+			return err
+		} else if closed {
+			return ErrClosed
+		}
+		return nil
+	})
+	if err != nil {
+		return Binding{}, fmt.Errorf("prepare lane generation %d: %w", generation, err)
+	}
 	releasePrep, err := workspace.AcquireBranchPreparation(ctx, viewID)
 	if err != nil {
 		return Binding{}, fmt.Errorf("prepare lane generation %d: %w", generation, err)

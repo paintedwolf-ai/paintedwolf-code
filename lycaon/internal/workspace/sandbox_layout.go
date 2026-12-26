@@ -123,12 +123,6 @@ func createWorkerWorkspaceFromSources(
 	roots, sourceRoots []projectroot.RootRef,
 	activeRootID, jobID, parentCheckpointID string,
 ) (*Binding, SandboxLayout, error) {
-	if len(roots) == 0 {
-		return nil, SandboxLayout{}, fmt.Errorf("project roots required")
-	}
-	if len(sourceRoots) != len(roots) {
-		return nil, SandboxLayout{}, fmt.Errorf("workspace source roots do not match project roots")
-	}
 	jobID = strings.TrimSpace(jobID)
 	if jobID == "" {
 		jobID = uuid.NewString()
@@ -136,39 +130,7 @@ func createWorkerWorkspaceFromSources(
 	if !validBranchName(jobID) {
 		return nil, SandboxLayout{}, ErrBranchInUse
 	}
-	layout := SandboxLayout{Roots: append([]projectroot.RootRef(nil), roots...)}
-	sources := SandboxLayout{Roots: append([]projectroot.RootRef(nil), sourceRoots...)}
-	for i := range layout.Roots {
-		abs, err := absDir(layout.Roots[i].Path)
-		if err != nil {
-			return nil, SandboxLayout{}, err
-		}
-		layout.Roots[i].Path = abs
-		sourceAbs, err := absDir(sources.Roots[i].Path)
-		if err != nil {
-			return nil, SandboxLayout{}, err
-		}
-		sources.Roots[i].Path = sourceAbs
-		if layout.Roots[i].ID != sources.Roots[i].ID ||
-			layout.Roots[i].Label != sources.Roots[i].Label ||
-			layout.Roots[i].IsPrimary != sources.Roots[i].IsPrimary {
-			return nil, SandboxLayout{}, fmt.Errorf("workspace source root %d identity mismatch", i)
-		}
-	}
-	if sel, _, ok := workspaceSelectionFromContext(ctx); ok {
-		var selErr error
-		layout, sources, activeRootID, selErr = applyWorkspaceSelectionToLayout(layout, sources, sel, activeRootID)
-		if selErr != nil {
-			return nil, SandboxLayout{}, selErr
-		}
-	}
-	if err := validateLayout(layout); err != nil {
-		return nil, SandboxLayout{}, err
-	}
-	if err := validateLayout(sources); err != nil {
-		return nil, SandboxLayout{}, err
-	}
-	keyPath, err := branchKeyPath(layout, activeRootID)
+	layout, sources, keyPath, err := branchInputs(ctx, roots, sourceRoots, activeRootID)
 	if err != nil {
 		return nil, SandboxLayout{}, err
 	}
@@ -251,6 +213,49 @@ func (m *Manager) prepareReserved(ctx context.Context, logical *provisionLock, r
 		return nil, err
 	}
 	return binding, nil
+}
+
+func branchInputs(ctx context.Context, roots, sourceRoots []projectroot.RootRef, activeRootID string) (SandboxLayout, SandboxLayout, string, error) {
+	if len(roots) == 0 {
+		return SandboxLayout{}, SandboxLayout{}, "", fmt.Errorf("project roots required")
+	}
+	if len(sourceRoots) != len(roots) {
+		return SandboxLayout{}, SandboxLayout{}, "", fmt.Errorf("workspace source roots do not match project roots")
+	}
+	layout := SandboxLayout{Roots: append([]projectroot.RootRef(nil), roots...)}
+	sources := SandboxLayout{Roots: append([]projectroot.RootRef(nil), sourceRoots...)}
+	for i := range layout.Roots {
+		abs, err := absDir(layout.Roots[i].Path)
+		if err != nil {
+			return SandboxLayout{}, SandboxLayout{}, "", err
+		}
+		layout.Roots[i].Path = abs
+		sourceAbs, err := absDir(sources.Roots[i].Path)
+		if err != nil {
+			return SandboxLayout{}, SandboxLayout{}, "", err
+		}
+		sources.Roots[i].Path = sourceAbs
+		if layout.Roots[i].ID != sources.Roots[i].ID ||
+			layout.Roots[i].Label != sources.Roots[i].Label ||
+			layout.Roots[i].IsPrimary != sources.Roots[i].IsPrimary {
+			return SandboxLayout{}, SandboxLayout{}, "", fmt.Errorf("workspace source root %d identity mismatch", i)
+		}
+	}
+	if sel, _, ok := workspaceSelectionFromContext(ctx); ok {
+		var selErr error
+		layout, sources, activeRootID, selErr = applyWorkspaceSelectionToLayout(layout, sources, sel, activeRootID)
+		if selErr != nil {
+			return SandboxLayout{}, SandboxLayout{}, "", selErr
+		}
+	}
+	if err := validateLayout(layout); err != nil {
+		return SandboxLayout{}, SandboxLayout{}, "", err
+	}
+	if err := validateLayout(sources); err != nil {
+		return SandboxLayout{}, SandboxLayout{}, "", err
+	}
+	keyPath, err := branchKeyPath(layout, activeRootID)
+	return layout, sources, keyPath, err
 }
 
 func branchKeyPath(layout SandboxLayout, activeRootID string) (string, error) {

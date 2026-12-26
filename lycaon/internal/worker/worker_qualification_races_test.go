@@ -53,6 +53,10 @@ type faultWorkspaces struct {
 	evicted   []string
 }
 
+func (w *faultWorkspaces) DiscardUnboundBranch(ctx context.Context, roots []projectroot.RootRef, activeID, jobID string, confirm func(context.Context) error) error {
+	return w.inner.DiscardUnboundBranch(ctx, roots, activeID, jobID, confirm)
+}
+
 func (w *faultWorkspaces) CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID string) (*workspace.Binding, workspace.SandboxLayout, error) {
 	w.calls.Add(1)
 	w.mu.Lock()
