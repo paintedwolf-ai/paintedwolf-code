@@ -18,6 +18,7 @@ import {
   workersForSession,
   summaryRowStatus,
   workerRowStatus,
+  workerDependencyCounts,
   workerDependencyLabel,
   workerRowAgentHeading,
   workerStoreFingerprint,
@@ -52,7 +53,8 @@ describe("workers-model", () => {
     ] };
     expect(new Set([pending, blocked, damaged].map(workerStoreFingerprint)).size).toBe(3);
     expect(workerDependencyLabel(damaged)).toBeDefined();
-    expect(workerDependencyLabel(mixed)?.match(/\d+/g)).toEqual(["2", "1", "1"]);
+    expect(workerDependencyCounts(mixed)).toEqual({ unreadable: 2, blocked: 1, waiting: 1, ready: 1 });
+    expect(workerDependencyLabel(mixed)).not.toBe(workerDependencyLabel(damaged));
     expect(workerDependencyLabel({ ...pending, dependencies: [{ worker_id: "p", state: "ready" }] })).toBeUndefined();
     expect(workerDependencyLabel({ ...pending, status: "canceled" })).toBeUndefined();
   });

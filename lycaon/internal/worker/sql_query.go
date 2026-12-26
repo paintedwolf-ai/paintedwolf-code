@@ -51,8 +51,7 @@ func (s *SQLStore) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, e
 		limit = defaultPendingOutcomePageLimit
 	}
 	var (
-		out      []api.WorkerTask
-		unread   unreadOutcomesError
+		out      pendingOutcomes
 		afterID  string
 		afterCmp string
 		afterCrt string
@@ -65,18 +64,10 @@ func (s *SQLStore) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, e
 			PageLimit:        int64(limit),
 		})
 		if err != nil {
-			if len(out) > 0 || len(unread) > 0 {
-				return out, errors.Join(unread, err)
-			}
-			return nil, err
+			return out.tasks, errors.Join(append(out.errors, err)...)
 		}
 		for _, row := range page {
-			task, ok, readErr := s.pendingOutcome(ctx, row.ID)
-			if readErr != nil {
-				unread = append(unread, unreadOutcome{jobID: row.ID, cause: readErr})
-			} else if ok {
-				out = append(out, *task)
-			}
+			out.observe(ctx, s, row.ID)
 		}
 		if len(page) < limit {
 			break
@@ -86,10 +77,21 @@ func (s *SQLStore) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, e
 		afterCmp = last.CompletedAtKey
 		afterCrt = last.CreatedAt
 	}
-	if len(unread) > 0 {
-		return out, unread
+	return out.tasks, errors.Join(out.errors...)
+}
+
+type pendingOutcomes struct {
+	tasks  []api.WorkerTask
+	errors []error
+}
+
+func (out *pendingOutcomes) observe(ctx context.Context, store *SQLStore, id string) {
+	task, ok, err := store.pendingOutcome(ctx, id)
+	if err != nil {
+		out.errors = append(out.errors, unreadOutcome{jobID: id, cause: err})
+	} else if ok {
+		out.tasks = append(out.tasks, *task)
 	}
-	return out, nil
 }
 
 // A workflow hold has no decision to deliver. Only a decoded question can
@@ -109,9 +111,6 @@ func (s *SQLStore) pendingOutcome(ctx context.Context, id string) (*api.WorkerTa
 	return task, task.Status.IsTerminal(), nil
 }
 
-// unreadOutcomesError names the jobs whose outcome is pending and could not be read.
-type unreadOutcomesError []unreadOutcome
-
 type unreadOutcome struct {
 	jobID string
 	cause error
@@ -122,16 +121,6 @@ func (o unreadOutcome) Error() string {
 }
 
 func (o unreadOutcome) Unwrap() error { return o.cause }
-
-func (e unreadOutcomesError) Error() string { return errors.Join(e.Unwrap()...).Error() }
-
-func (e unreadOutcomesError) Unwrap() []error {
-	causes := make([]error, 0, len(e))
-	for _, outcome := range e {
-		causes = append(causes, outcome)
-	}
-	return causes
-}
 
 // MarkOutcomeDelivered acknowledges all post-terminal side effects for a job.
 func (s *SQLStore) MarkOutcomeDelivered(ctx context.Context, jobID string) error {

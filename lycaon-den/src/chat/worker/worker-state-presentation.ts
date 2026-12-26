@@ -7,8 +7,8 @@ import type {
 import { isWorkerStatusInProgress } from "../../api/vocab-groups.generated.ts";
 import type { PendingWorkerApproval } from "./worker-approval-model.ts";
 import { workerFailureDisplay } from "./worker-failure-model.ts";
-import { summaryRowStatus, workerDependencyLabel } from "./workers-model.ts";
-import { WORKER_DEPENDENCY_STATE, WORKER_ROSTER_WORKSPACE_STATE, WORKER_STATE, WORKER_STATE_REASON, WORKER_STATUS } from "../../api/vocab.generated.ts";
+import { summaryRowStatus, workerDependencyCounts, workerDependencyLabel } from "./workers-model.ts";
+import { WORKER_ROSTER_WORKSPACE_STATE, WORKER_STATE, WORKER_STATE_REASON, WORKER_STATUS } from "../../api/vocab.generated.ts";
 
 export type WorkerDispositionBadge = {
   disposition: WorkerResultDisposition;
@@ -52,7 +52,7 @@ function derivedWorkerState(
     return "working";
   }
   if (worker.status === WORKER_STATUS.PENDING) {
-    return worker.dependencies?.some((d) => d.state !== WORKER_DEPENDENCY_STATE.READY)
+    return workerDependencyCounts(worker).ready !== (worker.dependencies?.length ?? 0)
       ? "waiting"
       : "working";
   }
