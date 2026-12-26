@@ -111,80 +111,18 @@ var ErrOverlayWorkspaceUnavailable = errors.New("overlay workspace unavailable")
 // read error. When no live folder, checkpoint, or sealed overlay is present, it returns
 // ErrOverlayWorkspaceUnavailable so callers distinguish "not there" from "no changes".
 func InspectOverlayChanges(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) ([]string, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if task == nil {
-		return nil, ErrOverlayWorkspaceUnavailable
-	}
-	if overlay := strings.TrimSpace(task.WorkspaceOverlayPath); overlay != "" {
-		return inspectSealedOverlayChanges(ctx, overlay, roots)
-	}
-	if readable, err := OverlayChangesReadable(task); err != nil {
-		return nil, err
-	} else if !readable {
-		return nil, ErrOverlayWorkspaceUnavailable
-	}
-	if _, manifest, hasCheckpoint, err := OpenTaskCheckpointStore(task, checkpointID); err != nil {
-		return nil, err
-	} else if hasCheckpoint {
-		return CheckpointManifestChangedPaths(manifest, roots), nil
-	}
-	return inspectLiveOverlayChanges(ctx, task, roots)
-}
-
-func inspectSealedOverlayChanges(ctx context.Context, overlayPath string, roots []projectroot.RootRef) ([]string, error) {
-	overlay, err := workspacebaseline.Open(ctx, overlayPath, workspacebaseline.ContentStore(overlayPath))
+	entries, err := InspectOverlayChangedEntries(ctx, task, roots, checkpointID)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = overlay.Close() }()
-	var paths []string
-	err = overlay.Each(ctx, func(path string, _ workspacebaseline.File) error {
-		paths = append(paths, path)
-		return nil
-	})
-	if err != nil {
-		return nil, err
+	paths := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		paths = append(paths, entry.Path)
 	}
 	if len(roots) > 0 {
 		return FilterOverlayPromoteCandidatePathsForRoots(roots, paths), nil
 	}
 	return promotionstate.FilterOverlayPromoteCandidatePaths(paths), nil
-}
-
-func inspectLiveOverlayChanges(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]string, error) {
-	if task.WorkspaceRoot == "" {
-		return nil, nil
-	}
-	if paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, task.WorkspaceRoot); handled {
-		if err != nil {
-			return nil, err
-		}
-		if len(roots) > 0 {
-			return FilterOverlayPromoteCandidatePathsForRoots(roots, paths), nil
-		}
-		return promotionstate.FilterOverlayPromoteCandidatePaths(paths), nil
-	}
-	baseline, err := workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = baseline.Close() }()
-	if len(roots) == 0 {
-		roots, err = workspace.LoadBranchRoots(task.WorkspaceRoot)
-		if err != nil {
-			return nil, err
-		}
-	}
-	changed, err := baseline.Changes(ctx, roots, task.WorkspaceRoot)
-	if err != nil {
-		return nil, err
-	}
-	if len(roots) > 0 {
-		return FilterOverlayPromoteCandidatePathsForRoots(roots, changed), nil
-	}
-	return promotionstate.FilterOverlayPromoteCandidatePaths(changed), nil
 }
 
 // OverlayTree compares a running worker's branch with its base for its own tools, over the paths
@@ -429,13 +367,25 @@ func InspectOverlayChangedEntries(ctx context.Context, task *api.WorkerTask, roo
 }
 
 func inspectSealedOverlayChangedEntries(ctx context.Context, overlayPath string, roots []projectroot.RootRef) ([]workercompletion.ChangedEntry, error) {
-	paths, err := inspectSealedOverlayChanges(ctx, overlayPath, roots)
+	overlay, err := workspacebaseline.Open(ctx, overlayPath, workspacebaseline.ContentStore(overlayPath))
 	if err != nil {
 		return nil, err
 	}
-	entries := make([]workercompletion.ChangedEntry, 0, len(paths))
-	for _, p := range paths {
-		entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
+	defer func() { _ = overlay.Close() }()
+	var entries []workercompletion.ChangedEntry
+	err = overlay.Each(ctx, func(path string, file workspacebaseline.File) error {
+		if !overlayCandidatePathAllowed(path, roots) {
+			return nil
+		}
+		entries = append(entries, workercompletion.ChangedEntry{
+			Path:    path,
+			Kind:    changedEntryKindFromMode(os.FileMode(file.Mode)),
+			Deleted: file.Deleted,
+		})
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return entries, nil
 }
@@ -445,15 +395,83 @@ func LiveOverlayChangedEntries(ctx context.Context, task *api.WorkerTask, roots 
 	if task.WorkspaceRoot == "" {
 		return nil, errors.New("worker checkpoint unavailable")
 	}
-	paths, err := inspectLiveOverlayChanges(ctx, task, roots)
+	if divEntries, handled, err := workspace.OverlayWorkspaceDivergenceEntries(ctx, task.WorkspaceRoot); handled {
+		if err != nil {
+			return nil, err
+		}
+		entries := make([]workercompletion.ChangedEntry, 0, len(divEntries))
+		for _, de := range divEntries {
+			if !overlayCandidatePathAllowed(de.Path, roots) {
+				continue
+			}
+			kind, ok := changedEntryKindFromLayeredFS(de.Kind, layeredfs.EntryRegular, de.Deleted)
+			if !ok {
+				continue
+			}
+			entries = append(entries, workercompletion.ChangedEntry{
+				Path:    de.Path,
+				Kind:    kind,
+				Deleted: de.Deleted,
+			})
+		}
+		return entries, nil
+	}
+	baseline, err := workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))
 	if err != nil {
 		return nil, err
 	}
-	entries := make([]workercompletion.ChangedEntry, 0, len(paths))
-	for _, p := range paths {
-		entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
+	defer func() { _ = baseline.Close() }()
+	if len(roots) == 0 {
+		roots, err = workspace.LoadBranchRoots(task.WorkspaceRoot)
+		if err != nil {
+			return nil, err
+		}
+	}
+	changes, err := baseline.ChangeSet(ctx, roots, task.WorkspaceRoot)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]workercompletion.ChangedEntry, 0, len(changes))
+	for _, ch := range changes {
+		if !overlayCandidatePathAllowed(ch.Path, roots) {
+			continue
+		}
+		deleted := ch.Kind == workspacebaseline.ChangeDeleted
+		kind := workercompletion.ChangedEntryKindFile
+		if !deleted {
+			if loc, locErr := workspacebaseline.LocateInBranch(roots, task.WorkspaceRoot, ch.Path); locErr == nil {
+				if info, statErr := os.Lstat(loc.Abs); statErr == nil {
+					kind = changedEntryKindFromMode(info.Mode())
+				}
+			}
+		} else if baseFile, found, bErr := baseline.Lookup(ctx, ch.Path); bErr == nil && found {
+			kind = changedEntryKindFromMode(os.FileMode(baseFile.Mode))
+		}
+		entries = append(entries, workercompletion.ChangedEntry{
+			Path:    ch.Path,
+			Kind:    kind,
+			Deleted: deleted,
+		})
 	}
 	return entries, nil
+}
+
+func overlayCandidatePathAllowed(path string, roots []projectroot.RootRef) bool {
+	if len(roots) > 0 {
+		return len(FilterOverlayPromoteCandidatePathsForRoots(roots, []string{path})) > 0
+	}
+	return !promotionstate.OmitOverlayPromotePath(path)
+}
+
+func changedEntryKindFromMode(mode os.FileMode) workercompletion.ChangedEntryKind {
+	switch {
+	case mode.IsDir():
+		return workercompletion.ChangedEntryKindDirectory
+	case mode&os.ModeSymlink != 0:
+		return workercompletion.ChangedEntryKindSymlink
+	default:
+		return workercompletion.ChangedEntryKindFile
+	}
 }
 
 // CheckpointChangedPaths returns the filtered promote candidate paths from the

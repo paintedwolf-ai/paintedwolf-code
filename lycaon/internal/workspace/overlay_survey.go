@@ -31,16 +31,31 @@ func (d layeredSurveyDirEntry) Mode() fs.FileMode          { return d.mode }
 func (d layeredSurveyDirEntry) ModTime() time.Time         { return d.mod }
 func (d layeredSurveyDirEntry) Sys() any                   { return nil }
 
+// OverlayWorkspaceDivergenceEntries returns workspace divergence entries without a baseline:
+// O(changed) from a mounted view's consumer.Engine, and from a materialized view's stat manifest,
+// preserving entry kind and deletion state.
+func OverlayWorkspaceDivergenceEntries(ctx context.Context, branchRoot string) ([]consumer.RelativeDivergenceEntry, bool, error) {
+	eng, ok := consumer.LookupBranchEngine(branchRoot)
+	if !ok || eng == nil {
+		return materializedDivergenceEntries(ctx, branchRoot)
+	}
+	entries, err := eng.DivergenceRelativeEntries(ctx, "")
+	return entries, true, err
+}
+
 // OverlayWorkspaceDivergencePaths returns workspace divergence paths without a baseline: O(changed)
 // from a mounted view's consumer.Engine, and from a materialized view's stat manifest, which
 // reads only files whose stat differs.
 func OverlayWorkspaceDivergencePaths(ctx context.Context, branchRoot string) ([]string, bool, error) {
-	eng, ok := consumer.LookupBranchEngine(branchRoot)
-	if !ok || eng == nil {
-		return materializedDivergencePaths(ctx, branchRoot)
+	entries, handled, err := OverlayWorkspaceDivergenceEntries(ctx, branchRoot)
+	if !handled || err != nil {
+		return nil, handled, err
 	}
-	paths, err := eng.DivergenceRelativePaths(ctx, "")
-	return paths, true, err
+	paths := make([]string, 0, len(entries))
+	for _, e := range entries {
+		paths = append(paths, e.Path)
+	}
+	return paths, true, nil
 }
 
 func inventoryItemToSurveyEntry(branchRoot, childRel string, item consumer.InventoryEntry) sandbox.SurveyEntry {

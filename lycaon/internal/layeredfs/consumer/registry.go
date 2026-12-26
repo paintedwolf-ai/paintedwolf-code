@@ -138,15 +138,24 @@ func (e *Engine) MountedRootSpecs() []layeredfs.RootSpec {
 
 // DivergenceRelativePaths returns sorted relative (or root-prefixed when multi-root) divergence
 // paths for promotion preview and completion checks in O(changed) time.
-func (e *Engine) DivergenceRelativePaths(ctx context.Context, checkpointID string) ([]string, error) {
+// RelativeDivergenceEntry describes one diverged entry in a branch engine.
+type RelativeDivergenceEntry struct {
+	Path    string
+	Kind    layeredfs.EntryKind
+	Deleted bool
+}
+
+// DivergenceRelativeEntries returns the diverged entries of the branch engine,
+// preserving entry kind and deletion state.
+func (e *Engine) DivergenceRelativeEntries(ctx context.Context, checkpointID string) ([]RelativeDivergenceEntry, error) {
 	sum, err := e.ComputeDivergence(ctx, checkpointID)
 	if err != nil {
 		return nil, err
 	}
 	multiRoot := len(e.rootOrder) > 1
-	seen := make(map[string]struct{}, len(sum.Entries)*2)
-	out := make([]string, 0, len(sum.Entries))
-	addQP := func(qp layeredfs.QualifiedPath) {
+	seen := make(map[string]int, len(sum.Entries)*2)
+	out := make([]RelativeDivergenceEntry, 0, len(sum.Entries))
+	addQP := func(qp layeredfs.QualifiedPath, kind layeredfs.EntryKind, deleted bool) {
 		if qp.Rel == "" || qp.Rel == "." || IsInternalStoragePath(qp.Rel) {
 			return
 		}
@@ -154,17 +163,32 @@ func (e *Engine) DivergenceRelativePaths(ctx context.Context, checkpointID strin
 		if multiRoot && qp.RootID != "" {
 			p = qp.RootID + "/" + qp.Rel
 		}
-		if _, exists := seen[p]; !exists {
-			seen[p] = struct{}{}
-			out = append(out, p)
+		if idx, exists := seen[p]; !exists {
+			seen[p] = len(out)
+			out = append(out, RelativeDivergenceEntry{Path: p, Kind: kind, Deleted: deleted})
+		} else if !deleted && out[idx].Deleted {
+			out[idx] = RelativeDivergenceEntry{Path: p, Kind: kind, Deleted: false}
 		}
 	}
 	for _, d := range sum.Entries {
 		if d.PreviousPath != nil {
-			addQP(*d.PreviousPath)
+			addQP(*d.PreviousPath, d.EntryKind, true)
 		}
-		addQP(d.Path)
+		addQP(d.Path, d.EntryKind, d.Kind == DivergenceDeleted)
 	}
-	sort.Strings(out)
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out, nil
+}
+
+// DivergenceRelativePaths returns sorted relative paths of diverged entries.
+func (e *Engine) DivergenceRelativePaths(ctx context.Context, checkpointID string) ([]string, error) {
+	entries, err := e.DivergenceRelativeEntries(ctx, checkpointID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, entry.Path)
+	}
 	return out, nil
 }

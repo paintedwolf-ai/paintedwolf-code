@@ -545,7 +545,7 @@ func reopenForRead(ctx context.Context, branchRoot, manifest string) (*adapter.P
 	return eager.Reopen(ctx, adapter.ReopenRequest{ViewID: viewID, RuntimeDir: filepath.Join(metaDir, "read"), BackingDir: filepath.Join(metaDir, "read", "backing"), StatManifestPath: manifest, ParentLayers: parentLayers})
 }
 
-func materializedDivergencePaths(ctx context.Context, branchRoot string) ([]string, bool, error) {
+func materializedDivergenceEntries(ctx context.Context, branchRoot string) ([]consumer.RelativeDivergenceEntry, bool, error) {
 	view, ok, err := materializedViewOf(ctx, branchRoot)
 	if !ok || err != nil {
 		return nil, ok, err
@@ -554,7 +554,8 @@ func materializedDivergencePaths(ctx context.Context, branchRoot string) ([]stri
 	if err != nil {
 		return nil, true, err
 	}
-	out := make([]string, 0, len(changed))
+	pristineRoot := enginepaths.PristineTreeForBranchRoot(branchRoot)
+	out := make([]consumer.RelativeDivergenceEntry, 0, len(changed))
 	for _, qp := range changed {
 		if consumer.IsInternalStoragePath(qp.Rel) {
 			continue
@@ -563,7 +564,29 @@ func materializedDivergencePaths(ctx context.Context, branchRoot string) ([]stri
 		if len(view.Roots) > 1 {
 			p = qp.RootID + "/" + qp.Rel
 		}
-		out = append(out, p)
+		abs := filepath.Join(branchRoot, filepath.FromSlash(p))
+		info, statErr := os.Lstat(abs)
+		deleted := errors.Is(statErr, os.ErrNotExist)
+		kind := layeredfs.EntryRegular
+		if deleted {
+			if baseInfo, bErr := os.Lstat(filepath.Join(pristineRoot, filepath.FromSlash(p))); bErr == nil {
+				kind = layeredEntryKindFromMode(baseInfo.Mode())
+			}
+		} else if statErr == nil {
+			kind = layeredEntryKindFromMode(info.Mode())
+		}
+		out = append(out, consumer.RelativeDivergenceEntry{Path: p, Kind: kind, Deleted: deleted})
 	}
 	return out, true, nil
+}
+
+func layeredEntryKindFromMode(mode os.FileMode) layeredfs.EntryKind {
+	switch {
+	case mode.IsDir():
+		return layeredfs.EntryDirectory
+	case mode&os.ModeSymlink != 0:
+		return layeredfs.EntrySymlink
+	default:
+		return layeredfs.EntryRegular
+	}
 }
