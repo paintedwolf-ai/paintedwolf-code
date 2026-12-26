@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -29,7 +28,7 @@ type promotePathVerdict struct {
 }
 
 func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.WorkerTask, rel string, baseline *workspacebaseline.Reader) (out promotePathVerdict) {
-	rel = filepath.ToSlash(strings.TrimSpace(rel))
+	rel = filepath.ToSlash(rel)
 	if rel == "" {
 		return promotePathVerdict{}
 	}
@@ -97,7 +96,7 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 }
 
 func assessPromotePathWithContent(ctx context.Context, primary, branch, rel string, baseline *workspacebaseline.Reader, branchPresent, branchAvailable bool) promotePathVerdict {
-	rel = filepath.ToSlash(strings.TrimSpace(rel))
+	rel = filepath.ToSlash(rel)
 	if rel == "" {
 		return promotePathVerdict{}
 	}
@@ -158,7 +157,7 @@ func (s *MergeService) overlapJobsForPath(ctx context.Context, sessionID, path s
 	if err != nil {
 		return nil
 	}
-	path = filepath.ToSlash(strings.TrimSpace(path))
+	path = filepath.ToSlash(path)
 	var ids []string
 	for _, task := range tasks {
 		if task.ID == skipJobID {

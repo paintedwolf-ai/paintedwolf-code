@@ -261,3 +261,26 @@ type fixtureConfinement struct{}
 
 func (fixtureConfinement) Available(context.Context, adapter.ProbeConfig) error    { return nil }
 func (fixtureConfinement) VerifyView(context.Context, *adapter.PreparedView) error { return nil }
+
+func TestWorkspaceObservesEachLiteralName(t *testing.T) {
+	svc := workerworkspace.New(nil, nil, nil)
+	t.Cleanup(svc.Close)
+	trunk, branch := t.TempDir(), t.TempDir()
+	roots := []projectroot.RootRef{{ID: "primary", IsPrimary: true, Path: trunk}}
+	tracker := svc.EnsureTracker("job", "child", trunk, branch, roots)
+	if tracker == nil {
+		t.Fatal("no tracker for workspace")
+	}
+	for _, name := range []string{" ", "x", " x", "x "} {
+		facts := tools.WorkerFileObservationFacts{RootID: "primary", RelPath: name}
+		got, ok := svc.ObserveReadWithFacts("job", "child", trunk, branch, roots, facts)
+		q := layeredfs.QualifiedPath{RootID: "primary", Rel: name}
+		if !ok || got.Path != q {
+			t.Fatalf("read %q recorded as %q, present %v", name, got.Path.Rel, ok)
+		}
+		svc.RecordUpperWrite("job", "child", trunk, branch, roots, name)
+		if event, found := tracker.LatestObservationForPath(q); !found || event.Layer != layeredfs.LayerPrivate {
+			t.Fatalf("write to %q has layer %q, present %v", name, event.Layer, found)
+		}
+	}
+}

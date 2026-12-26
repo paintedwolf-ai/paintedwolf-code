@@ -106,7 +106,7 @@ func (s *MergeService) preparePromoteOverlayPlans(
 	resolutions := unionPromoteResolutions(autoResolutions, callerResolutions)
 	resolutionByPath := make(map[string]api.WorkerPromoteResolution, len(resolutions))
 	for _, resolution := range resolutions {
-		if path := strings.TrimSpace(resolution.Path); path != "" {
+		if path := resolution.Path; path != "" {
 			resolutionByPath[path] = resolution
 		}
 	}
@@ -170,7 +170,7 @@ func (s *MergeService) assessPromoteOverlay(
 ) (PromoteAssessment, error) {
 	callerPaths := map[string]struct{}{}
 	for _, r := range callerResolutions {
-		if p := strings.TrimSpace(r.Path); p != "" {
+		if p := r.Path; p != "" {
 			callerPaths[p] = struct{}{}
 		}
 	}

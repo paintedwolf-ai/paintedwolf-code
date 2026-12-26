@@ -32,7 +32,7 @@ func expandResolutionDropFolders(resolutions []api.WorkerPromoteResolution, allo
 	var nonDrops []api.WorkerPromoteResolution
 	droppedSet := make(map[string]struct{})
 	for _, res := range resolutions {
-		p := strings.TrimSpace(res.Path)
+		p := res.Path
 		if res.Action != api.WorkerPromoteResolutionActionDrop || p == "" {
 			nonDrops = append(nonDrops, res)
 			continue
@@ -97,7 +97,7 @@ func closeDroppedDirectoriesWithKinds(
 	}
 	droppedSet, chosen := make(map[string]struct{}, len(expandedResolutions)), map[string]bool{}
 	for _, res := range expandedResolutions {
-		p := strings.TrimSpace(res.Path)
+		p := res.Path
 		if p == "" {
 			continue
 		}
@@ -112,7 +112,7 @@ func closeDroppedDirectoriesWithKinds(
 		if api.WorkerPromoteResolutionAction(strings.TrimSpace(string(res.Action))) != api.WorkerPromoteResolutionActionDrop {
 			continue
 		}
-		clean := strings.TrimSuffix(filepath.ToSlash(filepath.Clean(strings.TrimSpace(res.Path))), "/")
+		clean := strings.TrimSuffix(filepath.ToSlash(filepath.Clean(res.Path)), "/")
 		if clean == "" || clean == "." {
 			continue
 		}

@@ -36,7 +36,7 @@ func PromoteRootsForTask(task *api.WorkerTask, roots []projectroot.RootRef) Prom
 
 // ReadPairBytes loads exact primary and branch bytes for a qualified promote path.
 func (p PromoteRoots) ReadPairBytes(task *api.WorkerTask, qualifiedPath string) (primary, branch []byte, branchPresent bool, err error) {
-	qualifiedPath = filepath.ToSlash(strings.TrimSpace(qualifiedPath))
+	qualifiedPath = filepath.ToSlash(qualifiedPath)
 	if qualifiedPath == "" {
 		return nil, nil, false, nil
 	}
@@ -105,7 +105,7 @@ func (p PromoteRoots) identityAt(task *api.WorkerTask, rootID, scopeRel string) 
 	if task == nil {
 		return promoteIdentity{}, projectroot.ErrNoProjectRoots
 	}
-	scopeRel = filepath.ToSlash(filepath.Clean(strings.TrimSpace(scopeRel)))
+	scopeRel = filepath.ToSlash(filepath.Clean(scopeRel))
 	if !filepath.IsLocal(scopeRel) || strings.ContainsRune(scopeRel, 0) {
 		return promoteIdentity{}, fmt.Errorf("invalid root-relative promote path %q", scopeRel)
 	}
@@ -161,7 +161,7 @@ func branchAbsFor(p PromoteRoots, rootID, scopeRel string) (string, error) {
 }
 
 func (p PromoteRoots) writePrimaryBytes(task *api.WorkerTask, qualifiedPath string, content []byte, restoreMode *os.FileMode, verify func(fseffect.Target) error) error {
-	qualifiedPath = filepath.ToSlash(strings.TrimSpace(qualifiedPath))
+	qualifiedPath = filepath.ToSlash(qualifiedPath)
 	if qualifiedPath == "" || qualifiedPath == "." || sandbox.HasParentTraversal(qualifiedPath) {
 		return nil
 	}
@@ -173,7 +173,7 @@ func (p PromoteRoots) writePrimaryBytes(task *api.WorkerTask, qualifiedPath stri
 }
 
 func (p PromoteRoots) writePrimaryBytesAt(task *api.WorkerTask, rootID, scopeRel string, content []byte, restoreMode *os.FileMode, verify func(fseffect.Target) error) error {
-	scopeRel = filepath.ToSlash(filepath.Clean(strings.TrimSpace(scopeRel)))
+	scopeRel = filepath.ToSlash(filepath.Clean(scopeRel))
 	if scopeRel == "" || scopeRel == "." || sandbox.HasParentTraversal(scopeRel) {
 		return nil
 	}
@@ -264,7 +264,7 @@ func syncPromoteDirectoryTree(root, leaf string) error {
 }
 
 func (p PromoteRoots) dropPrimary(task *api.WorkerTask, qualifiedPath string, verify func(fseffect.Target) error) error {
-	qualifiedPath = filepath.ToSlash(strings.TrimSpace(qualifiedPath))
+	qualifiedPath = filepath.ToSlash(qualifiedPath)
 	if qualifiedPath == "" || qualifiedPath == "." || sandbox.HasParentTraversal(qualifiedPath) {
 		return nil
 	}
@@ -277,7 +277,7 @@ func (p PromoteRoots) dropPrimary(task *api.WorkerTask, qualifiedPath string, ve
 
 // dropPrimaryAt removes the structured source-root location.
 func (p PromoteRoots) dropPrimaryAt(task *api.WorkerTask, rootID, scopeRel string, verify func(fseffect.Target) error) error {
-	scopeRel = filepath.ToSlash(filepath.Clean(strings.TrimSpace(scopeRel)))
+	scopeRel = filepath.ToSlash(filepath.Clean(scopeRel))
 	if scopeRel == "" || scopeRel == "." || sandbox.HasParentTraversal(scopeRel) {
 		return nil
 	}

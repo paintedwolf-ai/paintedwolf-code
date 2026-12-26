@@ -83,7 +83,6 @@ func FilterOverlayPromoteCandidatePathsForRoots(roots []projectroot.RootRef, pat
 	}
 	out := make([]string, 0, len(paths))
 	for _, p := range paths {
-		p = strings.TrimSpace(p)
 		if p == "" {
 			continue
 		}

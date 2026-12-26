@@ -30,7 +30,6 @@ func mergeComplete(assessment PromoteAssessment) bool {
 func remainingPromoteWork(assessment PromoteAssessment, applied []string) PromoteAssessment {
 	done := map[string]struct{}{}
 	for _, p := range applied {
-		p = strings.TrimSpace(p)
 		if p != "" {
 			done[p] = struct{}{}
 		}
@@ -80,8 +79,7 @@ func unionPromotePaths(groups ...[]string) []string {
 	seen := map[string]struct{}{}
 	var out []string
 	for _, group := range groups {
-		for _, raw := range group {
-			p := strings.TrimSpace(raw)
+		for _, p := range group {
 			if p == "" {
 				continue
 			}
@@ -111,7 +109,6 @@ func allowedPromotePathSet(task *api.WorkerTask, roots []projectroot.RootRef, al
 }
 
 func normalizeAllowedPromotePath(promote PromoteRoots, raw string) string {
-	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""
 	}
@@ -195,7 +192,7 @@ func validatePromoteResolutionPaths(task *api.WorkerTask, roots []projectroot.Ro
 	}
 	seen := map[string]struct{}{}
 	for _, res := range resolutions {
-		p := strings.TrimSpace(res.Path)
+		p := res.Path
 		if p == "" {
 			continue
 		}
@@ -290,7 +287,7 @@ func validatePromoteSyntaxWith(
 func uniquePromotePlanKey(plan promoteMutation) string {
 	key := pathglob.NormalizeRel(plan.path)
 	if key == "" {
-		key = strings.TrimSpace(plan.path)
+		key = plan.path
 	}
 	return plan.rootID + "\x00" + key
 }

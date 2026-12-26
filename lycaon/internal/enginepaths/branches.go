@@ -67,7 +67,7 @@ func ProjectKey(projectDir string) string {
 
 // NormalizeRepoRel canonicalizes a repo-relative path for prefix checks.
 func NormalizeRepoRel(path string) string {
-	path = strings.TrimSpace(filepath.ToSlash(path))
+	path = filepath.ToSlash(path)
 	for strings.HasPrefix(path, "./") {
 		path = strings.TrimPrefix(path, "./")
 	}
@@ -119,7 +119,7 @@ func WorkerBranchDisplayRel(path string) string {
 	}
 	_, after, ok := strings.Cut(p, WorkerBranchPathSegment)
 	if !ok {
-		return NormalizeRepoRel(path)
+		return NormalizeRepoRel(p)
 	}
 	parts := strings.SplitN(after, "/", 3)
 	if len(parts) < 2 || parts[1] == "" {

@@ -110,7 +110,6 @@ func notifyMergeWorktreeChanged(ctx context.Context, task *api.WorkerTask, roots
 	dirs := make([]string, 0, len(roots)+1)
 	seen := map[string]struct{}{}
 	add := func(p string) {
-		p = strings.TrimSpace(p)
 		if p == "" {
 			return
 		}
@@ -292,7 +291,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 
 	wanted := make(map[string]struct{}, len(mergePaths))
 	for _, p := range mergePaths {
-		wanted[filepath.ToSlash(filepath.Clean(strings.TrimSpace(p)))] = struct{}{}
+		wanted[filepath.ToSlash(filepath.Clean(p))] = struct{}{}
 	}
 	promote := PromoteRootsForTask(task, roots)
 	out := PromoteAssessment{checkpointID: manifest.CheckpointID, checkpointPreview: cpPreview, primary: make(map[string]promotePrimarySnapshot, len(mergePaths))}
@@ -345,7 +344,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 		out.Conflicts = append(out.Conflicts, pc)
 	}
 	for _, raw := range mergePaths {
-		rel := filepath.ToSlash(filepath.Clean(strings.TrimSpace(raw)))
+		rel := filepath.ToSlash(filepath.Clean(raw))
 		if rel != "" && !seen[rel] {
 			seen[rel] = true
 			out.CleanPaths = append(out.CleanPaths, rel)
