@@ -37,18 +37,7 @@ func removeVerifiedTree(stateRoot string, project *os.Root, tree verifiedTree, s
 	}
 	meta, err := workerplacement.OpenDirectory(project, jobID+enginepaths.JobMetaDirSuffix)
 	if errors.Is(err, os.ErrNotExist) && !evict {
-		if storage != nil && storage.BackingDir() != "" {
-			return ErrBranchRetained
-		}
-		if tree.identity == "" {
-			return nil
-		}
-		lock := bloblifecycle.ForDevice(stateRoot)
-		if !lock.TryLock() {
-			return ErrBranchRetained
-		}
-		defer lock.Unlock()
-		return project.Remove(jobID)
+		return removeEmptySkeleton(stateRoot, project, tree, storage)
 	}
 	if err != nil {
 		return err
@@ -58,6 +47,29 @@ func removeVerifiedTree(stateRoot string, project *os.Root, tree verifiedTree, s
 		return err
 	}
 	return finishTreeRemoval(meta)
+}
+
+// Before the first layout write there is no record to own a staged
+// removal. Only an empty directory can be taken back in this state.
+func removeEmptySkeleton(stateRoot string, project *os.Root, tree verifiedTree, storage *recovery.WorkingProof) error {
+	if storage != nil && storage.BackingDir() != "" {
+		return ErrBranchRetained
+	}
+	if tree.identity == "" {
+		return nil
+	}
+	if err := tree.validate(); err != nil {
+		return err
+	}
+	lock := bloblifecycle.ForDevice(stateRoot)
+	if !lock.TryLock() {
+		return ErrBranchRetained
+	}
+	defer lock.Unlock()
+	if err := checkProject(project); err != nil {
+		return err
+	}
+	return project.Remove(BranchName(tree.root))
 }
 
 func stageWorkerRemoval(stateRoot string, project, dir *os.Root, tree verifiedTree, storage *recovery.WorkingProof, evict bool) error {
