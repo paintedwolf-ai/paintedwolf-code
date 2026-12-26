@@ -51,7 +51,9 @@ func TestIndexCost(t *testing.T) {
 				copy(data, fmt.Sprintf("%08d",n))
 				testutil.FailErr(t,"write sample",os.WriteFile(filepath.Join(source,fmt.Sprintf("file-%d",n)),data,0644))
 			}
-			gittest.InitCommit(t, source, "input")
+			gittest.Init(t, source)
+			gittest.Run(t,source,"add","-A")
+			gittest.Run(t,source,"commit","-q","-m","input")
 			selector := platform.NewSelector(platform.Config{})
 			selector.BudgetFor = func(c adapter.BudgetClass) adapter.BudgetFact {return adapter.BudgetFact{Class:c, Limit:1<<34,EntryCost:1}}
 			if shape=="mounted" {
@@ -94,7 +96,7 @@ func TestIndexCost(t *testing.T) {
 					binding,err=mgr.CreateWorkerWorkspace(t.Context(),source,id)
 					testutil.FailErr(t,"create",err)
 				})
-				t.Logf("COST %s adapter=%s files=%d",shape,binding.Selection.AdapterID,len(strings.Split(gittest.Run(t,source,"ls-files"),"\n"))-1)
+				t.Logf("COST %s adapter=%s top_dirs=%d",shape,binding.Selection.AdapterID,strings.Count(gittest.Run(t,source,"ls-tree","-d","HEAD"),"\n"))
 				root:=binding.Root
 				probe:="file-0"
 				if shape=="project" {probe="Taskfile.yml"}
