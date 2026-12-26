@@ -70,13 +70,14 @@ func (m *Service) fitRequestRun(ctx context.Context, sess *api.Session, history 
 		err = validateRequestIntent(history, fitted.Messages)
 	}
 	if !preview && err == nil && m != nil && sess != nil {
+		provenanceMessages := fitted.Messages
 		if callerProjected {
-			fitted.Messages = transcript.Project(fitted.Messages)
+			provenanceMessages = transcript.Project(fitted.Messages)
 		}
-		historyState := buildHistoryCutState(*build, history, fitted.Messages, m.cutoffs.consumeRebuilt(sess.ID))
+		historyState := buildHistoryCutState(*build, history, provenanceMessages, m.cutoffs.consumeRebuilt(sess.ID))
 		facts := historyState.Facts()
 		fitted.Debug.HistoryCut = facts
-		attachFittedProvenance(&fitted, sess.ID, facts, historyState, nil)
+		attachFittedProvenance(&fitted, sess.ID, provenanceMessages, facts, historyState, nil)
 	}
 	return fitted, err
 }

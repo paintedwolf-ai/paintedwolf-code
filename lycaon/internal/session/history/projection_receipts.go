@@ -96,6 +96,7 @@ func maxCanonicalOrd(rows []api.Message) int64 {
 func attachFittedProvenance(
 	req *modelcall.CompletionRequest,
 	sessionID string,
+	provenanceMessages []api.Message,
 	facts modelcall.HistoryCutFacts,
 	historyState modelcall.HistoryCutState,
 	receipts []modelcall.PromptChangeReceipt,
@@ -123,12 +124,16 @@ func attachFittedProvenance(
 			toolsOnly = append(toolsOnly, src)
 		}
 	}
-	standingEnd, historyEnd := fittedTierBounds(req.Messages)
+	messages := provenanceMessages
+	if len(messages) == 0 {
+		messages = req.Messages
+	}
+	standingEnd, historyEnd := fittedTierBounds(messages)
 	rev := fmt.Sprintf("gen:%d", facts.Generation)
 
-	rebuilt := make([]modelcall.PromptSourceEntry, 0, len(toolsOnly)+len(req.Messages))
+	rebuilt := make([]modelcall.PromptSourceEntry, 0, len(toolsOnly)+len(messages))
 	rebuilt = append(rebuilt, toolsOnly...)
-	for i, msg := range req.Messages {
+	for i, msg := range messages {
 		tier := modelcall.PromptSourceTierTail
 		if i < standingEnd {
 			tier = modelcall.PromptSourceTierStanding

@@ -761,7 +761,7 @@ func TestShortenedRowReceiptsTable(t *testing.T) {
 		}
 		facts := state.Facts()
 		req.Debug.HistoryCut = facts
-		attachFittedProvenance(&req, "shortened-tbl", facts, state, nil)
+		attachFittedProvenance(&req, "shortened-tbl", nil, facts, state, nil)
 		return req
 	}
 
