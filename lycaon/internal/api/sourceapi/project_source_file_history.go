@@ -363,9 +363,9 @@ func (s *Mutations) HandleRestoreProjectSourceCommitState(w http.ResponseWriter,
 		return
 	}
 	blobOID := strings.TrimSpace(req.BlobOid)
-	sourcePath, sourcePathOK := commitSourcePath(strings.TrimSpace(req.SourcePath))
+	sourcePath, sourcePathOK := commitSourcePath(req.SourcePath)
 	if strings.TrimSpace(req.FileID) == "" || strings.TrimSpace(req.RootID) == "" ||
-		strings.TrimSpace(req.Path) == "" || blobOID == "" || !sourcePathOK {
+		req.Path == "" || blobOID == "" || !sourcePathOK {
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest,
 			"file_id, root_id, path, source_path, and blob_oid are required")
 		return

@@ -40,7 +40,7 @@ func MakeSourceEditable(p ProjectSource, req SourceMakeEditableRequest) (*Source
 	if p == nil || len(p.SourceRoots()) == 0 {
 		return nil, ErrSourceNoRoot
 	}
-	pathQuery := strings.TrimSpace(req.Path)
+	pathQuery := req.Path
 	baseSHA := strings.ToLower(strings.TrimSpace(req.BaseSHA256))
 	if pathQuery == "" || baseSHA == "" {
 		return nil, ErrSourcePathInvalid
@@ -55,7 +55,7 @@ func MakeSourceEditable(p ProjectSource, req SourceMakeEditableRequest) (*Source
 		normalized bool
 	)
 	for _, candidate := range roots {
-		abs, candidateRel, ok := evidence.ResolveCitationAbs(candidate.Path, pathQuery)
+		abs, candidateRel, ok := evidence.ResolveRecordedAbs(candidate.Path, pathQuery)
 		if !ok {
 			continue
 		}
