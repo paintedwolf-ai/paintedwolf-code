@@ -2,6 +2,8 @@ package survey
 
 import (
 	"context"
+	"maps"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -9,46 +11,91 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer/consumertest"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
 
 func TestWorkerFindRespectsProfileFolders(t *testing.T) {
-	for _, mode := range []string{"live", "indexed"} {
+	for _, mode := range []string{"project", "live", "indexed", "warming"} {
 		t.Run(mode, func(t *testing.T) {
 			root, err := filepath.EvalSymlinks(t.TempDir())
 			testutil.FailErr(t, "resolve root", err)
 			tctx := nativefixture.Context(root)
-			tctx.Source.WorkerBranchRoot = root
-			tctx.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
 			id := tctx.Source.Roots[0].ID
-			roots := []layeredfs.RootSpec{{ID: id, TrunkPath: root, IsPrimary: true}}
-			core, err := layeredfs.New(layeredfs.Config{ViewID: "find", BackingDir: t.TempDir(), Roots: roots})
-			testutil.FailErr(t, "create view", err)
-			t.Cleanup(func() { _ = core.ReleaseView() })
-			cfg := consumer.EngineConfig{Core: core, Roots: roots, MountedRootPaths: map[string]string{id: root}}
-			if mode == "indexed" {
-				cfg.Index = consumertest.IndexFunc(func(context.Context, consumer.SourceIndexQuery) (consumer.SourceIndexResult, error) {
-					return consumer.SourceIndexResult{Coverage: consumer.CoverageComplete}, nil
-				})
+			final := map[string]string{"changed.txt": "replacement", "added.txt": "addition"}
+			dirs := []string{"src/nested", "src/blocked", "docs/nested"}
+			for _, dir := range dirs {
+				testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Join(root, dir), 0o755))
+				testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(root, dir, "changed.txt"), []byte("original"), 0o644))
 			}
-			engine, err := consumer.NewEngine(cfg)
-			testutil.FailErr(t, "register view", err)
-			t.Cleanup(func() { consumer.UnregisterEngine(engine) })
-			for _, dir := range []string{"src", "docs"} {
-				_, err = core.Mkdir(layeredfs.QualifiedPath{RootID: id, Rel: dir}, 0o755)
-				testutil.FailErr(t, "create private folder", err)
-				_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: id, Rel: dir + "/notes.txt"}, []byte(dir), 0o644)
-				testutil.FailErr(t, "create private child", err)
+			if mode == "project" {
+				for _, dir := range dirs {
+					for file, body := range final {
+						testutil.FailErr(t, "write project file", os.WriteFile(filepath.Join(root, dir, file), []byte(body), 0o644))
+					}
+				}
+			} else {
+				tctx.Source.WorkerBranchRoot = root
+				tctx.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
+				prepareFindBranch(t, root, id, mode, dirs, final)
 			}
 			boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{
-				{ID: tctx.ProfileID(), ReadGlobs: []string{"src/**"}},
+				{ID: tctx.ProfileID(), ReadGlobs: []string{"src/nested/changed.txt"}},
 			})
-			records, total, err := ProbeFindRecords(t.Context(), boundary, nil, tctx, ".", "*.txt", "notes", 8)
+			catalog := sourcecatalog.New()
+			results, total, err := probeFind(t.Context(), boundary, catalog, tctx, ".", "*.txt", "notes", 8)
 			testutil.FailErr(t, "find notes", err)
-			if total != 1 || len(records) != 1 || records[0].Path != "src/notes.txt" {
-				t.Errorf("got %d results %v, want only src/notes.txt", total, records)
+			seen := make(map[string]int64)
+			for _, result := range results {
+				if result.Size == nil {
+					t.Fatalf("missing size for %q", result.Path)
+				}
+				seen[result.Path] = *result.Size
+			}
+			records, count, err := ProbeFindRecords(t.Context(), boundary, catalog, tctx, ".", "*.txt", "notes", 8)
+			testutil.FailErr(t, "find records", err)
+			want := map[string]int64{"src/nested/added.txt": 8, "src/nested/changed.txt": 11}
+			if total != len(want) || !maps.Equal(seen, want) || count != len(want) || len(records) != len(want) {
+				t.Fatalf("got %d results %v, records %v, want %v", total, seen, records, want)
+			}
+			for _, record := range records {
+				if _, ok := want[record.Path]; !ok {
+					t.Errorf("unexpected record for %q", record.Path)
+				}
 			}
 		})
+	}
+}
+
+func prepareFindBranch(t *testing.T, root, id, mode string, dirs []string, final map[string]string) {
+	t.Helper()
+	roots := []layeredfs.RootSpec{{ID: id, TrunkPath: root, IsPrimary: true}}
+	core, err := layeredfs.New(layeredfs.Config{ViewID: "find", BackingDir: t.TempDir(), Roots: roots})
+	testutil.FailErr(t, "create view", err)
+	t.Cleanup(func() { _ = core.ReleaseView() })
+	cfg := consumer.EngineConfig{Core: core, Roots: roots, MountedRootPaths: map[string]string{id: root}}
+	if mode != "live" {
+		cfg.Index = consumertest.IndexFunc(func(context.Context, consumer.SourceIndexQuery) (consumer.SourceIndexResult, error) {
+			if mode == "warming" {
+				return consumer.SourceIndexResult{Coverage: consumer.CoverageAbsent}, nil
+			}
+			index := consumer.SourceIndexResult{Coverage: consumer.CoverageComplete}
+			for _, dir := range append([]string{"docs", "src"}, dirs...) {
+				index.Entries = append(index.Entries, consumer.SourceIndexEntry{
+					Path: layeredfs.QualifiedPath{RootID: id, Rel: dir}, Kind: layeredfs.EntryDirectory,
+				})
+			}
+			return index, nil
+		})
+	}
+	engine, err := consumer.NewEngine(cfg)
+	testutil.FailErr(t, "register view", err)
+	t.Cleanup(func() { consumer.UnregisterEngine(engine) })
+	for _, dir := range dirs {
+		for file, body := range final {
+			_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: id, Rel: dir + "/" + file}, []byte(body), 0o644)
+			testutil.FailErr(t, "write private file", err)
+		}
 	}
 }
