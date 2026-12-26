@@ -149,9 +149,10 @@ func (m *Manager) prepareReserved(ctx context.Context, logical *provisionLock, r
 	jobID := filepath.Base(root)
 	var physical *provisionLock
 	var mirror *os.Root
+	var unresolvedMirror bool
 	var binding *Binding
 	defer func() {
-		if err != nil {
+		if err != nil && !unresolvedMirror {
 			err = errors.Join(err, m.rollbackPreparation(context.WithoutCancel(ctx), decision, logical, physical, mirror, binding, jobID))
 		}
 		if mirror != nil {
@@ -177,14 +178,19 @@ func (m *Manager) prepareReserved(ctx context.Context, logical *provisionLock, r
 		// Keep a layout at the logical address for backup on another device.
 		name := jobID + enginepaths.JobMetaDirSuffix
 		if err := logical.project.Mkdir(name, 0o700); err != nil {
+			unresolvedMirror = !errors.Is(err, os.ErrExist)
 			return nil, err
 		}
 		mirror, err = workerplacement.OpenDirectory(logical.project, name)
 		if err != nil {
+			unresolvedMirror = true
 			return nil, err
 		}
 		if err := writeHeldMeta(mirror, jobMetaFromLayout(layout), firstRecord); err != nil {
+			// A failed sync can leave a committed record. Keep its reservation
+			// unless we withdrew the same empty folder we created.
 			clearErr := withdrawEmptyRecord(logical.project, mirror, jobID)
+			unresolvedMirror = clearErr != nil
 			_ = mirror.Close()
 			mirror = nil
 			return nil, errors.Join(classifyProvisionError(err), clearErr)

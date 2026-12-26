@@ -86,11 +86,6 @@ func (m *Manager) rollbackPreparation(ctx context.Context, decision workerplacem
 			return ErrBranchRetained
 		}
 	}
-	if physical != logical {
-		if err := requireAbsentTree(logical.project, jobID); err != nil {
-			return err
-		}
-	}
 	if physical != nil && physical != logical {
 		if err := physical.removeCreated(); err != nil {
 			return err
