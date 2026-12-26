@@ -382,3 +382,32 @@ func TestDownloadReportsAFileThatIsInPlace(t *testing.T) {
 		}
 	}
 }
+
+func TestTakenDownloadsStoreInHostDirAndNameDropped(t *testing.T) {
+	staging := t.TempDir()
+	dir := t.TempDir()
+	d := newTestDownloads(staging, dir, admitAny)
+	completeDownload(t, d, "g1", "report.pdf", []byte("pdf-bytes"))
+	completeDownload(t, d, "g2", "data.csv", []byte("csv-bytes"))
+
+	taken := d.take()
+	holdDir := taken.holdDir
+	if holdDir == "" {
+		t.Fatal("expected host holdDir for completed downloads")
+	}
+	if _, err := os.Stat(holdDir); err != nil {
+		t.Fatalf("holdDir missing before close: %v", err)
+	}
+	names := taken.completedNames()
+	if len(names) != 2 || names[0] != "report.pdf" || names[1] != "data.csv" {
+		t.Fatalf("completedNames() = %v, want [report.pdf data.csv]", names)
+	}
+	// Staged files are already removed while held copies rest in holdDir.
+	if _, err := os.Stat(filepath.Join(staging, "g1")); !os.IsNotExist(err) {
+		t.Fatalf("staged file g1 still present: %v", err)
+	}
+	taken.close()
+	if _, err := os.Stat(holdDir); !os.IsNotExist(err) {
+		t.Fatalf("holdDir survived close(): %v", err)
+	}
+}

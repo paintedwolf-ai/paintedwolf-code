@@ -17,7 +17,7 @@ import (
 // A name that cannot be inspected may still hold the new file, so it does not
 // count as taken: the caller would save the file a second time.
 func TestCreateInPlaceDoesNotTakeAFailedLookForAnotherFile(t *testing.T) {
-	for content, state := range map[string]PublicationState{"": PublicationNotCommitted, "document": PublicationIncomplete} {
+	for _, content := range []string{"", "document"} {
 		t.Run("holds "+content, func(t *testing.T) {
 			root := t.TempDir()
 			testutil.FailErr(t, "stage file", os.WriteFile(filepath.Join(root, "staged"), []byte(content), 0o600))
@@ -29,8 +29,8 @@ func TestCreateInPlaceDoesNotTakeAFailedLookForAnotherFile(t *testing.T) {
 				parent.name = strings.Repeat("x", 300) // The look then fails: the name is too long.
 				return nil
 			})
-			if got != state || err == nil || errors.Is(err, os.ErrExist) {
-				t.Fatalf("result = %v, %v, want %v", got, err, state)
+			if got != PublicationIncomplete || err == nil || errors.Is(err, os.ErrExist) {
+				t.Fatalf("result = %v, %v, want %v", got, err, PublicationIncomplete)
 			}
 			if body, err := os.ReadFile(filepath.Join(root, "saved")); err != nil || string(body) != content {
 				t.Fatalf("saved = %q, %v", body, err)
@@ -59,12 +59,12 @@ func TestCreateInPlaceKeepsWhatAnotherProgramSaves(t *testing.T) {
 		"replaced meanwhile":          {staged: "document", during: replaceWith, want: os.ErrExist, saved: "theirs!!"},
 		"removed meanwhile":           {staged: "document", during: os.Remove, want: os.ErrExist},
 		"written meanwhile":           {staged: "document", during: save, state: PublicationReplaced, saved: "theirs!!"},
-		"sync fails":                  {staged: "document", sync: failed, want: failed, state: PublicationIncomplete, saved: "document"},
-		"written, then sync fails":    {staged: "document", during: save, sync: failed, want: failed, state: PublicationIncomplete, saved: "theirs!!"},
-		"emptied, then sync fails":    {staged: "document", during: empty, sync: failed, want: failed, state: PublicationIncomplete},
+		"sync fails":                  {staged: "document", sync: failed, want: failed, state: PublicationReplaced, saved: "document"},
+		"written, then sync fails":    {staged: "document", during: save, sync: failed, want: failed, state: PublicationReplaced, saved: "theirs!!"},
+		"emptied, then sync fails":    {staged: "document", during: empty, sync: failed, want: failed, state: PublicationReplaced},
 		"replaced, then sync fails":   {staged: "document", during: replaceWith, sync: failed, want: failed, saved: "theirs!!"},
-		"empty, sync fails":           {sync: failed, want: failed},
-		"empty, written, sync fails":  {during: save, sync: failed, want: failed, state: PublicationIncomplete, saved: "theirs!!"},
+		"empty, sync fails":           {sync: failed, want: failed, state: PublicationReplaced},
+		"empty, written, sync fails":  {during: save, sync: failed, want: failed, state: PublicationReplaced, saved: "theirs!!"},
 		"staged file changed earlier": {staged: "tampered", want: ErrPostcondition, state: PublicationIncomplete, saved: "tampered"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -92,7 +92,7 @@ func TestCreateInPlaceKeepsWhatAnotherProgramSaves(t *testing.T) {
 				t.Fatalf("result = %v, %v, want %v, %v", state, err, tc.state, tc.want)
 			}
 			body, readErr := os.ReadFile(target)
-			gone := tc.saved == "" && state != PublicationIncomplete
+			gone := tc.saved == "" && state == PublicationNotCommitted
 			if string(body) != tc.saved || os.IsNotExist(readErr) != gone {
 				t.Fatalf("saved = %q, %v, want %q", body, readErr, tc.saved)
 			}

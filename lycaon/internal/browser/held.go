@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/go-rod/rod"
@@ -352,6 +353,8 @@ func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureR
 	// A failure without details could not name the files, so none is saved.
 	if rejected := new(browserengine.RejectError); err == nil || errors.As(err, &rejected) {
 		out.Downloads = downloads.publish(ctx)
+	} else if dropped := downloads.completedNames(); len(dropped) > 0 {
+		err = fmt.Errorf("%w (finished downloads not saved: %s)", err, strings.Join(dropped, ", "))
 	}
 	return out, err
 }
