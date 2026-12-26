@@ -440,26 +440,23 @@ class MixedVersionAndCrashRecoveryTests(TerminalFixture):
 
     @unittest.skipIf(os.name == "nt", "POSIX flock crash recovery")
     def test_killed_holder_releases_flock_grants_and_locks_for_waiting_work(self):
-        ready_file = self.root / "holder-ready"
         res_path = self.queue.root / "00000000000000000001-crash.resource"
         holder_code = (
             "import fcntl, json, os, sys, time\n"
-            "res_path, ready_path = sys.argv[1], sys.argv[2]\n"
+            "res_path = sys.argv[1]\n"
             "with open(res_path, 'x+') as fh:\n"
             "    fcntl.flock(fh.fileno(), fcntl.LOCK_EX)\n"
             "    fh.write(json.dumps({'ticket': '00000000000000000001-crash', 'order': 1,\n"
             "        'batch': 'b-crash', 'name': 'lint:full', 'locks': ['lint'], 'shared_locks': [],\n"
             "        'workers': 6, 'requested_max': 6, 'floor': 2, 'state': 'running', 'pid': os.getpid()}))\n"
             "    fh.flush()\n"
-            "    open(ready_path, 'w').close()\n"
+            "    print('READY', flush=True)\n"
             "    time.sleep(60)\n"
         )
-        holder = subprocess.Popen([sys.executable, "-c", holder_code, str(res_path), str(ready_file)])
+        holder = subprocess.Popen([sys.executable, "-c", holder_code, str(res_path)],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
-            deadline = time.monotonic() + 10.0
-            while not ready_file.exists() and time.monotonic() < deadline:
-                time.sleep(0.02)
-            self.assertTrue(ready_file.exists())
+            self.assertEqual(holder.stdout.readline().strip(), "READY")
 
             with patch("verification_resources.capacity", return_value=12), \
                     patch("verification_resources.dedicated_host", return_value=False):
@@ -471,7 +468,7 @@ class MixedVersionAndCrashRecoveryTests(TerminalFixture):
 
                     # Kill holder abruptly with SIGKILL; OS releases flock immediately.
                     os.kill(holder.pid, signal.SIGKILL)
-                    holder.wait(timeout=5)
+                    holder.wait()
 
                     # Waiter immediately reclaims the crashed reservation and acquires its nominal grant and lock.
                     self.assertTrue(waiter.try_acquire())
@@ -480,7 +477,7 @@ class MixedVersionAndCrashRecoveryTests(TerminalFixture):
         finally:
             if holder.poll() is None:
                 holder.kill()
-                holder.wait(timeout=5)
+                holder.wait()
 
     def test_stage_boundaries_single_source_of_truth_invariant(self):
         """Structural invariant: no production script outside grants.py calls useful_width() directly."""

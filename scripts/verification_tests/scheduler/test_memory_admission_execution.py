@@ -352,7 +352,7 @@ class MemoryAdmissionTests(unittest.TestCase):
                     # 12 GiB + 12 GiB = 24 GiB > 20.4 GiB budget -> blocked while holder is alive.
                     self.assertFalse(waiter.try_acquire())
                     os.kill(proc.pid, signal.SIGKILL)
-                    proc.wait(timeout=5)
+                    proc.wait()
                     mem_24["operation_rss_mib"] = {}
                     # OS released the flock; entries() reclaims the dead file and waiter acquires immediately.
                     self.assertTrue(waiter.try_acquire())
@@ -360,7 +360,7 @@ class MemoryAdmissionTests(unittest.TestCase):
             finally:
                 if proc.poll() is None:
                     proc.kill()
-                    proc.wait(timeout=5)
+                    proc.wait()
 
     def test_replay_enforces_recorded_memory_limit_and_pressure(self):
         # 30 GiB host trace: arch-lint (12 GiB) + lint:full (12 GiB) running; 6 GiB stage waits until lint:full ends.
