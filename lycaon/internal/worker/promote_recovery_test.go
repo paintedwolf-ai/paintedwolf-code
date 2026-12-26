@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -206,5 +207,46 @@ func TestRecoverOrphanedMergeAppliesEndsWithoutWaitingAfterRepair(t *testing.T) 
 	testutil.FailErr(t, "recover", svc.RecoverOrphanedMergeApplies(ctx))
 	if task, ok := queue.Get(id); !ok || task.MergeStatus == api.WorkerMergeStatusApplying {
 		t.Fatalf("crashed promotion left applying: %+v", task)
+	}
+}
+
+func TestRecoveryKeepsClaimsWithUnreadableEvidence(t *testing.T) {
+	for _, failure := range []string{"roots", "journal", "store"} {
+		t.Run(failure, func(t *testing.T) {
+			ctx := t.Context()
+			f := overlayNewSQLFixture(t, map[string][]byte{"a": []byte("old")})
+			id := "expired"
+			f.seedPendingWorker(t, id, []string{"a"}, map[string][]byte{"a": []byte("new")}, nil)
+			task, ok := f.svcs.Queue.Get(id)
+			if !ok {
+				t.Fatal("missing worker")
+			}
+			dir := f.merge.hostDataDirFor(task)
+			_, ok, err := f.svcs.Promotions.BeginMergeApply(ctx, id)
+			testutil.FailErr(t, "claim", err)
+			if !ok {
+				t.Fatal("missing claim")
+			}
+			_, err = beginPromoteTransaction(dir, id, nil)
+			testutil.FailErr(t, "record transaction", err)
+			_, err = f.sqlDB.ExecContext(ctx, "UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?", id)
+			testutil.FailErr(t, "expire claim", err)
+			var path string
+			switch failure {
+			case "roots":
+				path = enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)
+			case "journal":
+				path = promoteTransactionDir(dir, id)
+			case "store":
+				path = dir
+			}
+			testutil.FailErr(t, "set aside original", os.Rename(path, path+".held"))
+			testutil.FailErr(t, "make inaccessible", os.WriteFile(path, []byte("blocked"), 0600))
+			_, err = f.merge.reclaimOrphanedApply(ctx, task, id)
+			current, ok := f.svcs.Queue.Get(id)
+			if err == nil || !ok || current.MergeStatus != api.WorkerMergeStatusApplying {
+				t.Fatalf("interrupted claim = %+v, found %v, error %v", current, ok, err)
+			}
+		})
 	}
 }
