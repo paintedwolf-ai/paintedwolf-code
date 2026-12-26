@@ -9,6 +9,7 @@ import { isTauriRuntime } from "../../platform/runtime.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenInput } from "../primitives/DenInput.tsx";
 import { databaseFailureCopy, nothingSaved } from "./database-failure-copy.ts";
+import { incompleteInputsFact } from "./database-review-copy.ts";
 import { type PendingRequest, PendingRequests } from "./pending-requests.ts";
 
 // A review stays bound to the database it showed. Once submitted, only its
@@ -81,7 +82,11 @@ async function submit(operation: PendingArchive, client: LycaonClient, sessionId
   }
   try {
     const receipt = await send();
-    operation.update({ state: "ended", message: `Committed at generation ${receipt.generation}.`, generation: receipt.generation });
+    operation.update({
+      state: "ended",
+      message: `Committed at generation ${receipt.generation}${incompleteInputsFact(receipt.partial)}.`,
+      generation: receipt.generation,
+    });
   } catch (error) {
     operation.update(nothingSaved(error, checking)
       ? { state: "ended", message: checking ? "Nothing was saved." : databaseFailureCopy(error, changedSinceReview) }
@@ -91,9 +96,10 @@ async function submit(operation: PendingArchive, client: LycaonClient, sessionId
 
 function ReviewedArchive(props: { work: ArchiveOperation | undefined }) {
   const result = () => props.work?.result;
+  const incomplete = () => incompleteInputsFact(result()?.partial);
   return <>
-    <p>{props.work?.request.action} · {props.work?.name} · generation {result()?.generation} · tables {result()?.tables.join(", ")}</p>
-    <p>Inputs {result()?.sources.join(", ")} {result()?.source_generation ? `at generation ${result()?.source_generation}` : ""}</p>
+    <p>{props.work?.request.action} · {props.work?.name} · generation {result()?.generation}{!result()?.source_generation ? incomplete() : ""} · tables {result()?.tables.join(", ")}</p>
+    <p>Inputs {result()?.sources.join(", ")}{result()?.source_generation ? ` at generation ${result()?.source_generation}${incomplete()}` : ""}</p>
     <Show when={props.work?.request.action === "restore"}><p>Replace {result()?.replaced_rows} current rows with the saved checkpoint.</p></Show>
   </>;
 }

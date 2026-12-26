@@ -9,7 +9,7 @@ import { DenButton } from "../primitives/DenButton.tsx";
 import { databaseFailureCopy, databaseMayHaveSaved } from "./database-failure-copy.ts";
 import { databaseGapCopy } from "./database-gap-copy.ts";
 import {
-  databaseReviewCopy, databaseReviewNextStep, databaseReviewOperationCopy, databaseWriteEffectCopy,
+  databaseReviewCopy, databaseReviewNextStep, databaseReviewOperationCopy, databaseWriteEffectCopy, incompleteInputsFact,
 } from "./database-review-copy.ts";
 import { copies, InvestigationActions } from "./InvestigationActions.tsx";
 import { requestKey } from "./pending-requests.ts";
@@ -147,7 +147,7 @@ export function SessionDatabasesPanel(props: Props) {
         <For each={entries()}>{(row) => (
           <section class="mb-2 wrap-break-word">
             <strong>{row.name}</strong> · {row.label}
-            <p>Generation {row.generation}{row.bytes ? ` · ${formatBytes(row.bytes)}` : ""}{row.read_only ? " · Read only" : ""}</p>
+            <p>Generation {row.generation}{incompleteInputsFact(row.partial)}{row.bytes ? ` · ${formatBytes(row.bytes)}` : ""}{row.read_only ? " · Read only" : ""}</p>
             <Show when={row.last_commit}><p>Last saved {new Date(row.last_commit).toLocaleString()}</p></Show>
             <Show when={!props.review && keyOf(row)} keyed>{(key) => <Show when={!row.read_only} fallback={
               <ReadOnlyRequestStatus requestKey={key} client={props.client} />
