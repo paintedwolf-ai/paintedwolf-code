@@ -371,3 +371,21 @@ func TestWorkerLandingAfterRename(t *testing.T) {
 		t.Fatalf("promoted path %q bytes %q, results %+v", got.Path, got.Draft, results)
 	}
 }
+
+func TestWorkerLandingAfterRelativeOpen(t *testing.T) {
+	ctx := t.Context()
+	f := newExternalFixture(t, map[string]string{" z": "selected\n", "z": "other\n"})
+	doc := f.open(t, "./ z")
+	if doc.Path != " z" || doc.Draft != "selected\n" {
+		t.Fatalf("open returned path %q bytes %q", doc.Path, doc.Draft)
+	}
+	hold := holdPromoted(t, f, " z")
+	defer hold.Release(ctx, false)
+	f.write(t, " z", "landed\n")
+	results := promote(t, f, hold, promotedSync(f, " z", 2))
+	got, err := f.store.Get(ctx, doc.ID)
+	testutil.FailErr(t, "read promoted document", err)
+	if got.Path != " z" || got.Draft != "landed\n" {
+		t.Fatalf("promoted path %q bytes %q, results %+v", got.Path, got.Draft, results)
+	}
+}
