@@ -29,9 +29,9 @@ func openReplyStore(t *testing.T, dataDir string) (*db.Store, *sessionstore.Repo
 	repos := sessionstore.NewSQL(sqlDB)
 	repos.SetDataDir(dataDir)
 	repos.SetEventOutbox(eventoutbox.New(sqlDB, events.NewMemoryHub()), &events.Publisher{})
-	sess, err := repos.Sessions.Create(t.Context(), wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create session", err)
-	return sqlDB, repos, sess.ID
+	sessID := uuid.NewString()
+	testdbseed.InsertSession(t, sqlDB, sessID, testdbseed.DefaultProjectID)
+	return sqlDB, repos, sessID
 }
 
 func saveReply(t *testing.T, repos *sessionstore.Repositories, sessionID, text string) {
