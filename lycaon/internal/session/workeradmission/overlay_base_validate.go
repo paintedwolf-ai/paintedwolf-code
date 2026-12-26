@@ -48,6 +48,15 @@ func (id TaskIdentity) JobScope(parentSessionID string) (api.TaskScope, *toolrej
 	if scope.BaseOverlayID == "" {
 		return scope, nil
 	}
+	if !scope.IsWrite() {
+		return api.TaskScope{}, &toolrejection.ToolReject{
+			Code: policycode.ToolArgsInvalid,
+			Data: map[string]any{
+				"tool": "task", "field": "scope.base_overlay_id",
+				"reason": "base_overlay_requires_write_scope", "read_worker_with_base": true,
+			},
+		}
+	}
 	job := id.base
 	data := map[string]any{"base_overlay_id": scope.BaseOverlayID}
 	code := policycode.OverlayBaseMissing

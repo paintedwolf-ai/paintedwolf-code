@@ -7,13 +7,15 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
-func TestTaskStacksOnTheNamedResult(t *testing.T) {
-	f := newWorkerFlow(t, "stacked-task")
+func pendingSource(t *testing.T, project string) (*workerFlow, workerrecords.Round) {
+	t.Helper()
+	f := newWorkerFlow(t, project)
 	f.seed("source.txt", "original\n")
 	f.scripts.Push("implementer", writes("source.txt", "pending\n"), delivers("complete", "Changed source."))
 	f.start("producer", "implementer", "Change the source.", "source.txt")
@@ -23,6 +25,52 @@ func TestTaskStacksOnTheNamedResult(t *testing.T) {
 	if first.JobID == first.ResultID || first.JobID == "" {
 		t.Fatalf("expected distinct job and result handles, got %+v", first)
 	}
+	return f, first
+}
+
+func TestReadTaskUsesReviewOfForPendingChanges(t *testing.T) {
+	f, first := pendingSource(t, "read-task")
+	args := wiring.TaskToolArgs("code-reviewer", "Review source.txt.")
+	args["name"] = "reader"
+	args["scope"] = map[string]any{"mode": "read", "base_overlay_id": first.ResultID}
+	_, _, err := f.h.Sessions.Manager.Coordinator.Guards.BeforeTool(f.ctx, f.sess, nil, "task", args)
+	check := func(rej *toolrejection.ToolReject) {
+		t.Helper()
+		if rej == nil || rej.Code != policycode.ToolArgsInvalid || rej.Data["field"] != "scope.base_overlay_id" ||
+			rej.Data["reason"] != "base_overlay_requires_write_scope" || rej.Data["read_worker_with_base"] != true {
+			t.Errorf("read task with a base = %+v, want a write-scope rejection", rej)
+		}
+	}
+	check(toolrejection.AsToolReject(err))
+	check(f.refused("task", args, policycode.ToolArgsInvalid.String()))
+	if n := f.workerCount(); n != 1 {
+		t.Fatalf("refusal left %d workers, want only the producer", n)
+	}
+
+	args["scope"] = map[string]any{"mode": "read"}
+	args["review_of"] = first.ResultID
+	read := reads("source.txt")
+	f.scripts.Push("code-reviewer", read, delivers("complete", "Reviewed source."))
+	f.run("task", args)
+	f.drain()
+	f.wantPrimary("source.txt", "original\n")
+	child := f.worker("reader").Worker.ChildSessionID
+	messages, err := f.h.Sessions.Manager.Runner.Transcript.GetMessages(f.ctx, child)
+	testutil.FailErr(t, "read reviewer transcript", err)
+	for _, msg := range messages {
+		if result := msg.ToolResult; result != nil && result.ToolCallID == read.ID {
+			out := f.h.SettledCommandOutcome(t, child, result.Content)
+			if out.Status != 0 || out.Stdout != "pending\n" {
+				t.Fatalf("review read %+v, want the pending text", out)
+			}
+			return
+		}
+	}
+	t.Fatal("reviewer did not read the file")
+}
+
+func TestTaskStacksOnTheNamedResult(t *testing.T) {
+	f, first := pendingSource(t, "stacked-task")
 	stack := func(name, handle string) (map[string]any, error) {
 		args := wiring.TaskToolArgs("implementer", "Copy the source.", "copy.txt")
 		args["name"] = name

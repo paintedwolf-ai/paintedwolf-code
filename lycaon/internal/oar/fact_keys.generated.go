@@ -545,6 +545,7 @@ var (
 	KeyReadRangeCall                            = NewFactKey[string]("paintedwolf.read_range_call", oarcore.TypeString)
 	KeyReadSymbolCall                           = NewFactKey[string]("paintedwolf.read_symbol_call", oarcore.TypeString)
 	KeyReadWindowCalls                          = NewFactKey[[]string]("paintedwolf.read_window_calls", oarcore.TypeListString)
+	KeyReadWorkerWithBase                       = NewFactKey[bool]("paintedwolf.read_worker_with_base", oarcore.TypeBool)
 	KeyRecallAllowedFields                      = NewFactKey[[]string]("paintedwolf.recall_allowed_fields", oarcore.TypeListString)
 	KeyRecallHistoryBodyMissing                 = NewFactKey[bool]("paintedwolf.recall_history_body_missing", oarcore.TypeBool)
 	KeyRecallHistoryBoundsInvalid               = NewFactKey[bool]("paintedwolf.recall_history_bounds_invalid", oarcore.TypeBool)
