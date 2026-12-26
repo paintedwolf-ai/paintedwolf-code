@@ -185,7 +185,10 @@ func adoptClaimedView(cv *claim.ClaimedView, projectID string, coordinator *reco
 	if err != nil {
 		return err
 	}
-	mountPaths := connectionMountPaths(connections)
+	mountPaths := make([]string, 0, len(connections))
+	for _, connection := range connections {
+		mountPaths = append(mountPaths, connection.MountPath)
+	}
 	if len(mountPaths) == 0 {
 		for _, root := range prepared.Roots {
 			mountPaths = append(mountPaths, root.WorkspacePath)

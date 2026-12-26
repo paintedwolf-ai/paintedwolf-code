@@ -77,14 +77,14 @@ func (m *Manager) releaseBranchRuntime(ctx context.Context, binding *Binding, ro
 		forgetSettledBranchClaim(root)
 		return nil
 	}
-	settled, err := m.releaseBranchViews(root)
+	settled, err := m.releaseBranchViews(ctx, root)
 	if err != nil {
 		return err
 	}
 	if binding.Adapter == nil || binding.View == nil || settled[binding.View.ViewID] {
 		return nil
 	}
-	return releaseAdapterView(binding.Adapter, binding.View.ViewID)
+	return releaseAdapterView(ctx, binding.Adapter, binding.View.ViewID)
 }
 
 // releaseBranchRetention drops what recovery retained for a worker whose branch is going away, for a
