@@ -115,7 +115,6 @@ func normalizeHeldEdit(in HeldEdit) HeldEdit {
 	in.ProjectID = strings.TrimSpace(in.ProjectID)
 	in.FileID = strings.TrimSpace(in.FileID)
 	in.RootID = strings.TrimSpace(in.RootID)
-	in.Path = strings.TrimSpace(in.Path)
 	if in.TS.IsZero() {
 		in.TS = time.Now().UTC()
 	}

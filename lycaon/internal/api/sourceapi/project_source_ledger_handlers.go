@@ -171,7 +171,7 @@ func (s *Mutations) HandleRestoreProjectSourceVersion(w http.ResponseWriter, r *
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "operation_id must be a UUID")
 		return
 	}
-	if strings.TrimSpace(req.FileID) == "" || strings.TrimSpace(req.RootID) == "" || strings.TrimSpace(req.Path) == "" {
+	if strings.TrimSpace(req.FileID) == "" || strings.TrimSpace(req.RootID) == "" || req.Path == "" {
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "file_id, root_id, and path are required")
 		return
 	}
