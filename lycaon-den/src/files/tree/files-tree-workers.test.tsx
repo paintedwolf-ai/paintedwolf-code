@@ -747,7 +747,7 @@ describe("FilesTree Workers section UI", () => {
   });
 
   it("shares one in-flight Restore across quick double press and tree row + document banner, and links Restore report counts to worker detail", async () => {
-    const clearedWs = { ...cleared, binding_job_id: "job-sf" };
+    const clearedWs = { ...cleared, binding_job_id: "previous-job" };
     const { promise, resolve: resolveRestore } = pendingRestore();
     const restoreSpy = vi.fn(() => promise);
     const { client, onOpenWorker, onOpenWorkerDetail } = renderRestoreReaders(clearedWs, restoreSpy);
@@ -765,7 +765,7 @@ describe("FilesTree Workers section UI", () => {
       expect(screen.getByTestId("files-editor-worker-cleared").textContent).toContain("Restoring…");
       expect(screen.queryByTestId("files-editor-worker-restore")).toBeNull();
     });
-    recordWorkerWorkspaces("p1", [{ ...clearedWs, binding_job_id: undefined }]);
+    recordWorkerWorkspaces("p1", [{ ...clearedWs, binding_job_id: "job-sf" }]);
     const joinedPromise = restoreWorkerWorkspace(client, "p1", "chat-sf", "ws-single-flight");
     expect(restoreSpy).toHaveBeenCalledTimes(1);
 
@@ -778,7 +778,6 @@ describe("FilesTree Workers section UI", () => {
       substituted_files: ["data/base.bin", "data/extra.bin"],
     });
     await joinedPromise;
-    recordWorkerWorkspaces("p1", [clearedWs]);
 
     // Tree row shows only the highest-priority restore count in compact form (full copy in data-tip / aria-label).
     const treeUnavail = await screen.findByTestId("files-tree-workspace-restore-unavailable");

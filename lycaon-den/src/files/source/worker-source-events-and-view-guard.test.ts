@@ -160,8 +160,8 @@ describe("source-events.ts worker routing", () => {
       expect(onCleanDiskChange).not.toHaveBeenCalled();
 
       recordWorkerWorkspaces("p1", [
-        { workspace_key: "ws-1", label: "Audit", roots: [], state: "ready", incarnation: "inc-2" },
-        { workspace_key: "ws-2", label: "Parser", roots: [], state: "ready", incarnation: "inc-3" },
+        { workspace_key: "ws-1", preparation: 2, label: "Audit", roots: [], state: "ready", incarnation: "inc-2" },
+        { workspace_key: "ws-2", preparation: 1, label: "Parser", roots: [], state: "ready", incarnation: "inc-3" },
         { workspace_key: "ws-3", preparation: 1, binding_job_id: "job-3", label: "Docs", roots: [], state: "ready" },
       ]);
       const change = {
