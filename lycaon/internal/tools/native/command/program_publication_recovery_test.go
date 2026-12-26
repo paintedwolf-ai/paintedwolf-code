@@ -531,7 +531,7 @@ func newUnpackFixture(t *testing.T, archiveRel, format string) *programtest.Fixt
 				Tool: "command",
 				Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, _ commandprogram.OperationRequest) (command.NativePrepared, error) {
 					return command.NativePrepared{
-						Mode: "extract",
+						Mode: "create-extract-compress-decompress-to-path",
 						Invoke: func(ctx context.Context, _ tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 							archiveAbs := filepath.Join(ports.Dir, archiveRel)
 							pageAbs := filepath.Join(ports.Dir, "out", "page.txt")
@@ -608,6 +608,9 @@ func TestArchiveUnpackFallbackRealStartupOrderAndErrorPath(t *testing.T) {
 			_, callErr := f.Call(t, ctx, cmd)
 			if callErr == nil || !strings.Contains(callErr.Error(), "stop before staging") {
 				t.Fatalf("expected staging failure for %s, got %v", cmd, callErr)
+			}
+			if _, statErr := os.Stat(filepath.Join(outDir, "page.txt")); statErr != nil {
+				t.Fatalf("expected extracted out/page.txt to exist on disk: %v", statErr)
 			}
 
 			// Without any restart, the error path settled the fallback per-file origins.
