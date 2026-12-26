@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -254,11 +253,11 @@ func TestToolEventUsesAttachedRootCountForRestrictedFolder(t *testing.T) {
 	if err != nil || home == "" {
 		t.Skip("user home unavailable")
 	}
-	restrictedPath := filepath.Join(home, ".ssh")
+	restrictedPath := home
 	ws := sessionscope.New(nil)
 	ws.SetProjects(staticProjectReader{proj: &project.Project{
 		ID:    "proj-restricted",
-		Roots: []project.Root{{ID: "r1", Label: "ssh", Path: restrictedPath, IsPrimary: true}},
+		Roots: []project.Root{{ID: "r1", Label: "home", Path: restrictedPath, IsPrimary: true}},
 	}})
 	sess := &api.Session{ID: "s-restricted", ProjectID: "proj-restricted"}
 

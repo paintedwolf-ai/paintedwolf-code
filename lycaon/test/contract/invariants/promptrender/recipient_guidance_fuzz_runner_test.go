@@ -670,11 +670,11 @@ func newMutableCoordFuzzEngine(bundle fuzzOverlayBundle, st hoststate.Coordinato
 			m.mu.Lock()
 			cur := m.st
 			m.mu.Unlock()
-			return prompts.AgentPromptSurface{, nil
+			return prompts.AgentPromptSurface{
 				Posture:               cur.ApprovalPosture,
 				CommandExternalHidden: cur.CommandExternalHidden,
 				SessionScratchDir:     cur.SessionScratchDir,
-			}
+			}, nil
 		},
 		CoordinatorFrame: dynamicCoordFrame{fn: func(sess *api.Session) api.CoordinatorRunContext {
 			m.mu.Lock()

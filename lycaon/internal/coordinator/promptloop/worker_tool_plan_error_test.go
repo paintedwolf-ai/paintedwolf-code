@@ -90,7 +90,7 @@ func TestWorkerToolListingErrorsStopBeforeReconcilingAndRecoverOnRetry(t *testin
 			},
 		})
 
-		_, _, err := loop.Turn.buildTurnCandidate(
+		_, _, err := loop.Model.buildTurnCandidate(
 			t.Context(), workerSess, workerSess.ID, nil, nil, "implementer", 0, 5, false,
 			inject.CoordinatorTurnFrame{}, &promptLoopTurnState{},
 			func(*api.Session) map[string]bool { return standing },
@@ -108,7 +108,7 @@ func TestWorkerToolListingErrorsStopBeforeReconcilingAndRecoverOnRetry(t *testin
 			t.Fatalf("first attempt rootCalls = %d, want 1", rootCalls)
 		}
 
-		cand, _, err := loop.Turn.buildTurnCandidate(
+		cand, _, err := loop.Model.buildTurnCandidate(
 			t.Context(), workerSess, workerSess.ID, nil, nil, "implementer", 0, 5, false,
 			inject.CoordinatorTurnFrame{}, &promptLoopTurnState{},
 			func(*api.Session) map[string]bool { return standing },
@@ -169,7 +169,7 @@ func TestWorkerToolListingErrorsStopBeforeReconcilingAndRecoverOnRetry(t *testin
 			},
 		})
 
-		_, _, err := loop.Turn.buildTurnCandidate(
+		_, _, err := loop.Model.buildTurnCandidate(
 			t.Context(), workerSess, workerSess.ID, nil, nil, "implementer", 0, 5, false,
 			inject.CoordinatorTurnFrame{}, &promptLoopTurnState{},
 			func(*api.Session) map[string]bool { return standing },
@@ -184,7 +184,7 @@ func TestWorkerToolListingErrorsStopBeforeReconcilingAndRecoverOnRetry(t *testin
 			t.Fatal("standing tool was withdrawn on capturePolicyFacts failure")
 		}
 
-		cand, _, err := loop.Turn.buildTurnCandidate(
+		cand, _, err := loop.Model.buildTurnCandidate(
 			t.Context(), workerSess, workerSess.ID, nil, nil, "implementer", 0, 5, false,
 			inject.CoordinatorTurnFrame{}, &promptLoopTurnState{},
 			func(*api.Session) map[string]bool { return standing },
