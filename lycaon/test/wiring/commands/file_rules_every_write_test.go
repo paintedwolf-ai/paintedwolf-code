@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/session/promptinput"
 	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -388,7 +389,8 @@ func TestNativeGitRestoreAsksForWorktreeNotIndex(t *testing.T) {
 }
 
 // A refused write to a write-floor path is asked once by the exact-path card:
-// allowing it runs without a second rule card, and declining leaves the file untouched.
+// allowing it lets the second run succeed without another question, and
+// declining leaves the file untouched.
 func TestRefusedWriteFloorRetryAsksOnceOnExactPath(t *testing.T) {
 	confinefixture.RequireRefusalReports(t)
 	t.Setenv("LYCAON_SANDBOX", "on")
@@ -404,41 +406,54 @@ func TestRefusedWriteFloorRetryAsksOnceOnExactPath(t *testing.T) {
 	p := newProgramHost(t, gate.PostureBalanced)
 	admissiontest.Enable(t)
 
-	// First run without write_root: sandbox refuses writing to the write-floor file.
-	refusedSession := p.withClientAt(t, projectDir, programModel(map[string]any{"command": cmdLine}), wire.CreateSessionRequest{}, "")
-	refusedSession.h.SeedProgress(t, t.Context(), refusedSession.session)
-	if cards := allowEveryCard(t, refusedSession); len(cards) != 0 {
-		t.Fatalf("initial refused run asked %d cards, want 0: %+v", len(cards), cards)
-	}
-	if outcome := refusedSession.outcome(t, "program-1"); outcome.Status == 0 {
-		t.Fatalf("initial write to %s succeeded without approval: %+v", creds, outcome)
-	}
-	requireFileState(t, creds, "orig\n")
-
-	// Retry with exact-path write_root and decline: asks once and writes nothing.
-	retryArgs := map[string]any{
-		"command":            cmdLine,
-		"capability_request": map[string]any{"write_root": creds},
-	}
-	declinedSession := p.withClientAt(t, projectDir, programModel(retryArgs), wire.CreateSessionRequest{}, "")
+	// Decline the exact-path card raised by the refused write: nothing is written.
+	declinedSession := p.withClientAt(t, projectDir, programModel(map[string]any{"command": cmdLine}), wire.CreateSessionRequest{}, "")
 	declinedSession.h.SeedProgress(t, t.Context(), declinedSession.session)
-	if cards := answerEveryCard(t, declinedSession, true, func() {}); len(cards) != 1 {
-		t.Fatalf("declined retry asked %d cards, want 1: %+v", len(cards), cards)
+	declinedCards := answerEveryCard(t, declinedSession, true, func() {})
+	if len(declinedCards) != 1 || len(declinedCards[0].PathSubjects) != 1 || !declinedCards[0].PathSubjects[0].Exact || declinedCards[0].PathSubjects[0].Path != creds {
+		t.Fatalf("declined cards = %+v, want 1 exact-path card for %s", declinedCards, creds)
 	}
 	requireFileState(t, creds, "orig\n")
 
-	// Retry with exact-path write_root and allow: asks once on the exact path and writes without a second card.
-	allowedSession := p.withClientAt(t, projectDir, programModel(retryArgs), wire.CreateSessionRequest{}, "")
-	allowedSession.h.SeedProgress(t, t.Context(), allowedSession.session)
-	cards := allowEveryCard(t, allowedSession)
-	if len(cards) != 1 {
-		t.Fatalf("allowed retry asked %d cards, want 1 exact-path card: %+v", len(cards), cards)
+	// Allow the exact-path card raised by the refused write: the second run
+	// succeeds without another question.
+	twoRunModel := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
+		{
+			Pattern:      "run the program",
+			ToolCalls:    []llm.MockToolCall{{ID: "program-1", Name: "command", Args: map[string]any{"command": cmdLine}}},
+			FollowUpText: "First done.",
+		},
+		{
+			Pattern:      "second attempt",
+			ToolCalls:    []llm.MockToolCall{{ID: "program-2", Name: "command", Args: map[string]any{"command": cmdLine}}},
+			FollowUpText: "Second done.",
+		},
+	}})
+	s := p.withClientAt(t, projectDir, twoRunModel, wire.CreateSessionRequest{}, "")
+	s.h.SeedProgress(t, t.Context(), s.session)
+
+	firstCards := answerCards(t, s, func(_ string, plan wire.ApprovalPlan) string {
+		return plan.RecommendedOptionID
+	}, func() {})
+	if len(firstCards) != 1 || len(firstCards[0].PathSubjects) != 1 || !firstCards[0].PathSubjects[0].Exact || firstCards[0].PathSubjects[0].Path != creds {
+		t.Fatalf("first run cards = %+v, want 1 exact-path card for %s", firstCards, creds)
 	}
-	if cards[0].Subject.Kind != wire.ApprovalSubjectKindPathAccess {
-		t.Fatalf("card subject kind = %q, want %q", cards[0].Subject.Kind, wire.ApprovalSubjectKindPathAccess)
+	if outcome := s.outcome(t, "program-1"); outcome.Status == 0 {
+		t.Fatalf("initial refused write succeeded: %+v", outcome)
 	}
-	if outcome := allowedSession.outcome(t, "program-1"); outcome.Status != 0 {
-		t.Fatalf("allowed retry failed: %+v", outcome)
+	requireFileState(t, creds, "orig\n")
+
+	// Second run in the same session: succeeds with 0 additional cards.
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.h.Sessions.Manager.Submissions.Input(t.Context(), s.session, promptinput.Input{Text: "second attempt"})
+		done <- err
+	}()
+	if err := <-done; err != nil {
+		t.Fatalf("second run failed: %v", err)
+	}
+	if outcome := s.outcome(t, "program-2"); outcome.Status != 0 {
+		t.Fatalf("second run outcome = %+v, want status 0", outcome)
 	}
 	requireFileState(t, creds, "updated")
 }
