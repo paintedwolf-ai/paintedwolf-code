@@ -87,7 +87,7 @@ func (r *Reader) EachChange(ctx context.Context, roots []projectroot.RootRef, br
 
 func (r *Reader) eachChange(ctx context.Context, roots []projectroot.RootRef, branch string, visit func(Change) error) error {
 	err := r.EachIdentity(ctx, roots, func(entry Entry) error {
-		abs, err := branchPathAt(roots, branch, entry.RootID, entry.ScopeRel)
+		abs, err := BranchPathAt(roots, branch, entry.RootID, entry.ScopeRel)
 		if err != nil {
 			return err
 		}
@@ -263,7 +263,8 @@ func (r *Reader) MoveUnchanged(ctx context.Context, roots []projectroot.RootRef,
 	return hex.EncodeToString(hash.Sum(nil)) == before.SHA256, nil
 }
 
-func branchPathAt(roots []projectroot.RootRef, branch, rootID, scopeRel string) (string, error) {
+// BranchPathAt locates a recorded file without interpreting its name as a root label.
+func BranchPathAt(roots []projectroot.RootRef, branch, rootID, scopeRel string) (string, error) {
 	base, rel, err := branchLocationAt(roots, branch, rootID, scopeRel)
 	if err != nil {
 		return "", err

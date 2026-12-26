@@ -105,3 +105,41 @@ func TestBranchTreeAnswersFromTheViewOnEveryProvider(t *testing.T) {
 		})
 	}
 }
+
+func TestBranchTreeDistinguishesPrimaryFolderFromRootLabel(t *testing.T) {
+	state := t.TempDir()
+	roots := []projectroot.RootRef{
+		{ID: "p", Label: "primary", Path: t.TempDir(), IsPrimary: true},
+		{ID: "s", Label: "docs", Path: t.TempDir()},
+	}
+	testutil.FailErr(t, "seed folder", os.Mkdir(filepath.Join(roots[0].Path, "@docs"), 0o700))
+	testutil.FailErr(t, "seed secondary", os.WriteFile(filepath.Join(roots[1].Path, "a"), []byte("secondary"), 0o600))
+	mgr := workspace.NewManager(enginepaths.WorkerBranchesRootUnder(state), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	t.Cleanup(mgr.CloseRecovery)
+	binding, _, err := mgr.CreateWorkerBranch(t.Context(), roots, "p", "job-label")
+	testutil.FailErr(t, "create branch", err)
+	t.Cleanup(func() {
+		testutil.FailErr(t, "settle worker", mgr.SettleBranchRuntime(context.WithoutCancel(t.Context()), binding.Root, nil))
+	})
+	primary, err := projectroot.BranchDirForID("p")
+	testutil.FailErr(t, "primary folder", err)
+	other, err := projectroot.BranchDirForID("s")
+	testutil.FailErr(t, "secondary folder", err)
+	testutil.FailErr(t, "add primary file", os.WriteFile(filepath.Join(binding.Root, primary, "@docs", "a"), []byte("primary"), 0o600))
+	testutil.FailErr(t, "delete secondary file", os.Remove(filepath.Join(binding.Root, other, "a")))
+	got, ok, err := workspace.BranchTreeChanges(t.Context(), state, binding.Root, roots)
+	testutil.FailErr(t, "read changes", err)
+	want := []workspacebaseline.Change{
+		{Path: "./@docs/a", Kind: workspacebaseline.ChangeCreated},
+		{Path: "@docs/a", Kind: workspacebaseline.ChangeDeleted},
+	}
+	if !ok || !slices.Equal(got, want) {
+		t.Fatalf("changes = %+v ok=%v, want %+v", got, ok, want)
+	}
+	for _, entry := range want {
+		comparison, ok, err := workspace.BranchPathChange(t.Context(), state, binding.Root, roots, entry.Path)
+		if err != nil || !ok || comparison.Kind != entry.Kind {
+			t.Fatalf("read %q: %+v ok=%v err=%v", entry.Path, comparison, ok, err)
+		}
+	}
+}
