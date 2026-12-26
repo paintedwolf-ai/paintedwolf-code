@@ -21,7 +21,7 @@ func saveChat(t *testing.T, dir string, databases ...string) {
 	t.Helper()
 	testutil.FailErr(t, "chat folder", os.MkdirAll(dir, 0o700))
 	testutil.FailErr(t, "create ledger", createLedger(t.Context(), dir))
-	ledger, err := privateDB(dir, "rw")
+	ledger, err := openLedger(t.Context(), dir, "rw")
 	testutil.FailErr(t, "ledger", err)
 	defer func() { _ = ledger.Close() }()
 	for _, name := range databases {
@@ -149,6 +149,16 @@ func TestCopyAndWriteExcludeEachOther(t *testing.T) {
 	}()
 	free()
 	testutil.FailErr(t, "write after a copy", <-acquired)
+
+	free, err = claimFile(t.Context(), filepath.Join(chat, ledgerName), true)
+	testutil.FailErr(t, "ledger copy in progress", err)
+	defer free()
+	for mode, want := range map[string]error{"ro": nil, "rw": context.Canceled} {
+		ran := false
+		if err := d.inTurn(canceled, mode, func() error { ran = true; return nil }); !errors.Is(err, want) || ran != (want == nil) {
+			t.Errorf("%s during a copy of the ledger: ran %t, %v", mode, ran, err)
+		}
+	}
 }
 
 // A person can keep the data folder behind a link, and only the host's writers
@@ -223,7 +233,7 @@ func TestCopyReturnsAnUnreadableLedger(t *testing.T) {
 	source := t.TempDir()
 	chat := filepath.Join(source, "chat")
 	saveChat(t, chat, "a")
-	ledger, err := privateDB(chat, "rw")
+	ledger, err := openLedger(t.Context(), chat, "rw")
 	testutil.FailErr(t, "ledger", err)
 	_, err = ledger.ExecContext(t.Context(), "ALTER TABLE activations RENAME COLUMN owner TO other")
 	testutil.FailErr(t, "change the ledger", errors.Join(err, ledger.Close()))

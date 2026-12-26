@@ -1,7 +1,7 @@
 package native
 
 import (
-	"io"
+	"context"
 	"os"
 	"path/filepath"
 
@@ -18,7 +18,7 @@ import (
 func landedRevision(root pythondocuments.HostRootConfig, target pythonruntime.CanonicalTarget, sha256 string) pythondocuments.DocumentRevision {
 	backingID, modNano, hasMod := observeBackingMeta(diskPath(root, target))
 	return pythondocuments.DocumentRevision{
-		RootID: target.RootID, Branch: target.Branch, DiskSHA256: sha256,
+		RootID: target.RootID, DocumentID: target.DocumentID, Branch: target.Branch, DiskSHA256: sha256,
 		BackingIdentity: backingID, ModTimeUnixNano: modNano, HasModTime: hasMod,
 	}
 }
@@ -27,14 +27,14 @@ func diskPath(root pythondocuments.HostRootConfig, target pythonruntime.Canonica
 	return filepath.Join(root.Dir, filepath.FromSlash(target.RelPath))
 }
 
-func fileIs(root pythondocuments.HostRootConfig, target pythonruntime.CanonicalTarget, sha256 string) bool {
+func fileIs(ctx context.Context, root pythondocuments.HostRootConfig, target pythonruntime.CanonicalTarget, sha256 string) bool {
 	file, err := fseffect.OpenRead(fseffect.Location{Root: root.Dir, Rel: filepath.FromSlash(target.RelPath)})
 	if err != nil {
 		return false
 	}
 	defer func() { _ = file.Close() }()
-	found, err := io.ReadAll(file)
-	return err == nil && textfile.SHA256(found) == sha256
+	found, err := streamFileSHA256(ctx, file)
+	return err == nil && found == sha256
 }
 
 func entryAbsent(root pythondocuments.HostRootConfig, target pythonruntime.CanonicalTarget) bool {
@@ -49,9 +49,13 @@ func isFolder(root pythondocuments.HostRootConfig, target pythonruntime.Canonica
 
 // WriteLanded implements pythondocuments.MutationDoor.
 func (d *PythonMutationDoor) WriteLanded(req pythondocuments.PublishWriteRequest) (pythondocuments.PublishResult, bool) {
+	return d.writeLanded(context.Background(), req)
+}
+
+func (d *PythonMutationDoor) writeLanded(ctx context.Context, req pythondocuments.PublishWriteRequest) (pythondocuments.PublishResult, bool) {
 	root, err := d.rootFor(req.Target)
 	sha := textfile.SHA256(req.Bytes)
-	if err != nil || !fileIs(root, req.Target, sha) {
+	if err != nil || !fileIs(ctx, root, req.Target, sha) {
 		return pythondocuments.PublishResult{}, false
 	}
 	return pythondocuments.PublishResult{CommittedRevision: landedRevision(root, req.Target, sha), BytesWritten: int64(len(req.Bytes))}, true
@@ -59,13 +63,13 @@ func (d *PythonMutationDoor) WriteLanded(req pythondocuments.PublishWriteRequest
 
 func removalLanded(root pythondocuments.HostRootConfig, target pythonruntime.CanonicalTarget) (pythondocuments.PublishResult, bool) {
 	return pythondocuments.PublishResult{
-		CommittedRevision: pythondocuments.DocumentRevision{RootID: target.RootID, Branch: target.Branch, Absent: true},
+		CommittedRevision: pythondocuments.DocumentRevision{RootID: target.RootID, DocumentID: target.DocumentID, Branch: target.Branch, Absent: true},
 	}, entryAbsent(root, target)
 }
 
-func renameLanded(root pythondocuments.HostRootConfig, req pythondocuments.PublishMoveRequest) (pythondocuments.PublishResult, bool) {
+func renameLanded(ctx context.Context, root pythondocuments.HostRootConfig, req pythondocuments.PublishMoveRequest) (pythondocuments.PublishResult, bool) {
 	sha := req.SourceBaseRevision.DiskSHA256
-	if !entryAbsent(root, req.Source) || !isFolder(root, req.Target) && (sha == "" || !fileIs(root, req.Target, sha)) {
+	if !entryAbsent(root, req.Source) || !isFolder(root, req.Target) && (sha == "" || !fileIs(ctx, root, req.Target, sha)) {
 		return pythondocuments.PublishResult{}, false
 	}
 	return pythondocuments.PublishResult{CommittedRevision: landedRevision(root, req.Target, sha)}, true

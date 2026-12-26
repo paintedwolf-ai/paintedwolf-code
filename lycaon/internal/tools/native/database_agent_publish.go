@@ -17,13 +17,13 @@ import (
 // (preview=0 or apply_requests) while preserving agent write admission,
 // exact-path approval checks, mutation recording, and revision verification.
 func (e ExecutionRevisions) PublishAgentDatabaseChanges(tc tools.ToolContext, entry workspace.Entry, tool string) workspace.Publish {
-	return func(ctx context.Context, in relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) (int, bool, error) {
+	return func(ctx context.Context, in relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) ([]workspace.FileResult, error) {
 		if tc.Source.SourceMutations == nil || tc.Source.ReadOnly || tc.Source.AskMode || e.Boundary == nil || in.RootID != entry.Key || prepared == nil || tool == "" {
-			return 0, false, workspace.ErrUnavailable
+			return nil, workspace.ErrUnavailable
 		}
 		edits, err := e.databaseEdits(ctx, tc, entry, p, bases)
 		if err != nil {
-			return 0, false, err
+			return nil, err
 		}
 		defer func() {
 			for _, d := range edits {
@@ -31,25 +31,25 @@ func (e ExecutionRevisions) PublishAgentDatabaseChanges(tc tools.ToolContext, en
 			}
 		}()
 		if len(edits) == 0 {
-			return 0, false, workspace.ErrStale
+			return nil, workspace.ErrStale
 		}
 		var plans []sourceeffect.Plan
 		var pins []toolcontract.ExecutionRevision
 		for _, d := range edits {
 			resolved, err := projectpaths.ResolveWrite(ctx, e.Boundary, tc, d.path.Abs)
 			if err != nil {
-				return 0, false, err
+				return nil, err
 			}
 			if resolved.Root.ID != entry.RootID() {
-				return 0, false, ErrDatabaseDestinationScope
+				return nil, workspace.ErrUnavailable
 			}
 			if err := assertResolvedProfileWriteScope(ctx, e.Boundary, tc, resolved, d.pin.Path, tool); err != nil {
-				return 0, false, err
+				return nil, err
 			}
 			pins = append(pins, d.pin)
 			if d.editor != nil {
 				if err := tc.ReviewFileChanges(ctx, d.change); err != nil {
-					return 0, false, err
+					return nil, err
 				}
 				continue
 			}
@@ -63,27 +63,27 @@ func (e ExecutionRevisions) PublishAgentDatabaseChanges(tc tools.ToolContext, en
 				},
 			})
 			if err != nil {
-				return 0, false, err
+				return nil, err
 			}
 			d.stream = stream
 			record, change, ok := agentCommitInputs(tc, stream.mutation)
 			if !ok || record.RootID != entry.RootID() || stream.mutation.AfterSHA256 != d.change.Preview.AfterSHA256 {
-				return 0, false, workspace.ErrUnavailable
+				return nil, workspace.ErrUnavailable
 			}
 			plans = append(plans, sourceeffect.Plan{Record: record, Change: change, Target: target.Location})
 		}
 		if err := e.Verify(ctx, tc, pins...); err != nil {
-			return 0, false, err
+			return nil, err
 		}
 		if err := tc.Host.Databases.Guard(ctx, []string{entry.Key}, func() error { return nil }); err != nil {
-			return 0, false, err
+			return nil, err
 		}
 		var pending sourceeffect.PendingEffects
 		var diskIDs []string
 		if len(plans) > 0 {
 			pending, err = tc.Source.SourceMutations.PrepareEffects(ctx, e.Memory, plans)
 			if err != nil {
-				return 0, false, err
+				return nil, err
 			}
 			defer pending.Close()
 			diskIDs = pending.IDs()

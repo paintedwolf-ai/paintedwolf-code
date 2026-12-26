@@ -90,14 +90,14 @@ func interruptOnDone(
 		done = &d
 	}
 	// SQLite clears an interrupt delivered before the first active VM starts.
-	// Check every 1000 VM steps; shorter statements may still finish after a
+	// Check every ProgressInstructions VM steps; shorter statements may still finish after a
 	// lost interrupt. The driver owns the connection's only progress-handler slot.
 	if !c.canceledRegistered {
 		cancellationFlags.Store(c.db, c)
 		c.canceledRegistered = true
 	}
 	c.canceled.Store(0)
-	sqlite3.Xsqlite3_progress_handler(c.tls, c.db, 1000, cFuncPointer(canceledProgress), c.db)
+	sqlite3.Xsqlite3_progress_handler(c.tls, c.db, ProgressInstructions, cFuncPointer(canceledProgress), c.db)
 	// donemu prevents a TOCTOU logical race between checking the done flag and
 	// calling interrupt in the select statement below.
 	var donemu sync.Mutex

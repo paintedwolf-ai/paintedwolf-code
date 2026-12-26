@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 )
@@ -137,6 +138,8 @@ type Rule struct {
 	Audience []string
 	// NextSteps is the host catalog entry for this rule. It never reaches a decision.
 	NextSteps *NextSteps
+	// Reasons holds the copy's words for each value of the reason fact.
+	Reasons *oarcopy.ReasonTable
 	// Scenarios are the authored conformance fixtures for this rule.
 	Scenarios []guidance.ScenarioEntry
 

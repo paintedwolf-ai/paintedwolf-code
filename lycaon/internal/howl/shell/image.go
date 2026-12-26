@@ -3,9 +3,9 @@ package shell
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
@@ -14,16 +14,9 @@ import (
 	"modernc.org/sqlite"
 )
 
-// A transfer image is a small ordinary SQLite database containing a single
-// selected user table, its indexes and a provenance manifest. Never deserialize
-// bytes from an external source before verifying the detached signature.
+// A transfer image is a small ordinary SQLite database with one user table and
+// its indexes. Never deserialize one from outside before OpenTransfer verified it.
 const ImageBytes = 8 << 20
-
-type imageManifest struct {
-	RootID, Table, Schema string
-	Generation            int64
-	Sources               []Source
-}
 
 func (s *workspaceStore) withImage(ctx context.Context, b []byte, fn func(context.Context, *sql.Conn) error) (err error) {
 	if len(b) > ImageBytes {
@@ -57,39 +50,26 @@ func (s *workspaceStore) withImage(ctx context.Context, b []byte, fn func(contex
 	if limit <= 0 || limit > ImageBytes/page {
 		return errors.New("invalid portable page limit")
 	}
-	return sqlconn.Meter(ctx, c, sqlconn.StorageDeadline, func(ctx context.Context) error { return fn(ctx, c) })
+	return fn(ctx, c)
 }
 
-func (s *workspaceStore) snapshotTable(ctx context.Context, name string) ([]byte, proof, error) {
+func (s *workspaceStore) snapshotTable(ctx context.Context, name string) (image []byte, canonical string, deps proof, err error) {
 	if s.policy.Reserved(name) {
-		return nil, nil, fail(Unsupported, "protected table")
+		return nil, "", nil, fail(Unsupported, "protected table")
 	}
-	deps, err := s.objects(ctx, "main", name)
+	deps, err = s.objects(ctx, "main", name)
 	if err != nil {
-		return nil, nil, err
+		return nil, "", nil, err
 	}
 	if err := s.authorize(ctx, deps); err != nil {
-		return nil, nil, err
+		return nil, "", nil, err
 	}
-	var canonical string
 	if err := s.c.QueryRowContext(ctx, "SELECT name FROM main.howl_objects WHERE name=? AND kind='table'", name).Scan(&canonical); errors.Is(err, sql.ErrNoRows) {
-		return nil, nil, classify(UnknownObject, err)
+		return nil, "", nil, classify(UnknownObject, err)
 	} else if err != nil {
-		return nil, nil, err
+		return nil, "", nil, err
 	}
-	m := imageManifest{s.leases["main"].RootID, canonical, schema.Digest(), s.generations["main"], deps.ordered()}
-	manifest, err := json.Marshal(m)
-	if err != nil {
-		return nil, nil, err
-	}
-	var image []byte
 	err = s.withImage(ctx, nil, func(ctx context.Context, c *sql.Conn) error {
-		if _, err := c.ExecContext(ctx, "CREATE TABLE howl_manifest(value TEXT NOT NULL)"); err != nil {
-			return err
-		}
-		if _, err := c.ExecContext(ctx, "INSERT INTO howl_manifest VALUES(?)", string(manifest)); err != nil {
-			return err
-		}
 		if _, err := copyTable(ctx, s.c, c, canonical, s.policy); err != nil {
 			return err
 		}
@@ -105,7 +85,7 @@ func (s *workspaceStore) snapshotTable(ctx context.Context, name string) ([]byte
 			return nil
 		})
 	})
-	return image, deps, err
+	return image, canonical, deps, err
 }
 
 // Reprepare every declaration in the destination, limiting its effects to
@@ -126,10 +106,37 @@ func copyTable(ctx context.Context, from, to *sql.Conn, name string, policy admi
 }
 
 func copyValues(ctx context.Context, from, to *sql.Conn, name, target string) error {
-	names, err := storedColumns(ctx, from, name)
+	if err := wide([]*sql.Conn{from, to}, func() error { return copyRows(ctx, from, to, name, target) }); err != nil {
+		return err
+	}
+	var seq bool
+	if err := from.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name='sqlite_sequence')").Scan(&seq); err != nil {
+		return err
+	}
+	if seq {
+		var n int64
+		err := from.QueryRowContext(ctx, "SELECT seq FROM main.sqlite_sequence WHERE name=?", name).Scan(&n)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := to.ExecContext(ctx, "DELETE FROM main.sqlite_sequence WHERE name=?", target); err != nil {
+			return err
+		}
+		_, err = to.ExecContext(ctx, "INSERT INTO main.sqlite_sequence VALUES(?,?)", target, n)
+		return err
+	}
+	return nil
+}
+
+func copyRows(ctx context.Context, from, to *sql.Conn, name, target string) error {
+	columns, err := storedColumns(ctx, from, name)
 	if err != nil {
 		return err
 	}
+	names := columns.all()
 	relation := "main." + quote(name)
 	// Unary plus preserves SQLite storage classes and suppresses driver-side
 	// DATE, BOOLEAN and TIMESTAMP conversions.
@@ -157,63 +164,65 @@ func copyValues(ctx context.Context, from, to *sql.Conn, name, target string) er
 			return err
 		}
 	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return err
-	}
-	var seq bool
-	if err := from.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name='sqlite_sequence')").Scan(&seq); err != nil {
-		return err
-	}
-	if seq {
-		var n int64
-		err := from.QueryRowContext(ctx, "SELECT seq FROM main.sqlite_sequence WHERE name=?", name).Scan(&n)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if _, err := to.ExecContext(ctx, "DELETE FROM main.sqlite_sequence WHERE name=?", target); err != nil {
-			return err
-		}
-		_, err = to.ExecContext(ctx, "INSERT INTO main.sqlite_sequence VALUES(?,?)", target, n)
-		return err
-	}
-	return nil
+	return errors.Join(rows.Err(), rows.Close())
 }
 
-func storedColumns(ctx context.Context, from *sql.Conn, name string) ([]string, error) {
-	var withoutRowID bool
-	if err := from.QueryRowContext(ctx, "SELECT wr FROM pragma_table_list WHERE schema='main' AND name=?", name).Scan(&withoutRowID); err != nil {
-		return nil, err
+// stored is what a table keeps of each row. A table without an addressable
+// rowid is named by its key instead.
+type stored struct {
+	names []string
+	rowid string
+	// key and at are positions of the key among all and among stored columns.
+	key, at []int
+}
+
+// all lists every value to copy, the row id last.
+func (c stored) all() []string {
+	if c.rowid == "" {
+		return c.names
 	}
-	cols, err := from.QueryContext(ctx, "SELECT name,hidden FROM pragma_table_xinfo(?,'main') ORDER BY cid", name)
+	return append(slices.Clone(c.names), c.rowid)
+}
+
+func storedColumns(ctx context.Context, from *sql.Conn, name string) (stored, error) {
+	var out stored
+	var withoutRowID bool
+	if err := from.QueryRowContext(ctx, "SELECT wr FROM pragma_table_list WHERE schema='main' AND name=? COLLATE NOCASE", name).Scan(&withoutRowID); err != nil {
+		return out, err
+	}
+	cols, err := from.QueryContext(ctx, "SELECT cid,name,hidden,pk FROM pragma_table_xinfo(?,'main') ORDER BY cid", name)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	defer func() { _ = cols.Close() }()
-	var names []string
 	used := map[string]bool{}
 	for cols.Next() {
 		var col string
-		var hidden int
-		if err := cols.Scan(&col, &hidden); err != nil {
-			return nil, err
+		var cid, hidden, pk int
+		if err := cols.Scan(&cid, &col, &hidden, &pk); err != nil {
+			return out, err
 		}
 		used[schema.Fold(col)] = true
+		if pk > 0 {
+			out.key, out.at = append(out.key, cid), append(out.at, len(out.names))
+		}
 		if hidden == 0 {
-			names = append(names, quote(col))
+			out.names = append(out.names, quote(col))
 		}
 	}
 	if err := errors.Join(cols.Err(), cols.Close()); err != nil {
-		return nil, err
+		return out, err
 	}
 	if !withoutRowID {
-		if alias := rowIDAlias(used); alias != "" {
-			names = append(names, alias)
+		out.key, out.at = nil, nil
+		for _, id := range []string{"rowid", "_rowid_", "oid"} {
+			if !used[id] {
+				out.rowid = id
+				break
+			}
 		}
 	}
-	return names, nil
+	return out, nil
 }
 
 // rowIDAlias is the name that reaches a table's rowid, or empty when the

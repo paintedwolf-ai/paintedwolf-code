@@ -35,6 +35,10 @@ type intervalSwitchingEditorBridge struct {
 	publishHits int
 }
 
+func (b *intervalSwitchingEditorBridge) StatDraft(ctx context.Context, rootID, branch, relPath string) (pythondocuments.EditorDraft, bool, error) {
+	return b.CaptureDraft(ctx, rootID, branch, relPath)
+}
+
 func (b *intervalSwitchingEditorBridge) CaptureDraft(_ context.Context, _, _, _ string) (pythondocuments.EditorDraft, bool, error) {
 	if !b.open {
 		return pythondocuments.EditorDraft{}, false, nil

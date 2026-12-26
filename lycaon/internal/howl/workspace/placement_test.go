@@ -271,3 +271,52 @@ func TestADecidedChangeNeverReplacesAnotherDatabase(t *testing.T) {
 		})
 	}
 }
+
+// Two writers that both already checked: A decides and fails placement once,
+// releasing the writer; B then acquires the writer and must finish A's decided
+// change before it can copy or place its own.
+func TestSecondWriterFinishesDecidedChangeBeforeOverwriting(t *testing.T) {
+	ctx := t.Context()
+	fx := newHeldFixture(t, 1)
+	db := fx.databases[0]
+
+	// Writer B ALSO stages and preflights against generation 0 before A decides.
+	stB := db.stage(ctx)
+	rB := db.connect(ctx, stB)
+	mustRun(t, rB, "INSERT INTO facts VALUES(99)")
+	testutil.FailErr(t, "close B", rB.Close())
+	reqB := shell.PublishStagedRequest{
+		Stage:      stB,
+		Invocation: shell.Invocation{Args: []string{db.operand}, Broker: fx.broker, Budget: fx.budget, OperationID: "writer-B"},
+	}
+	prepB, err := shell.PreflightStaged(ctx, reqB)
+	testutil.FailErr(t, "preflight B", err)
+	t.Cleanup(prepB.Release)
+
+	// A holds, seals, decides, fails placement once (does not call Place), and releases.
+	heldA, opsA := fx.hold()
+	imagesA, err := heldA.Seal(ctx, opsA)
+	testutil.FailErr(t, "seal A", err)
+	record := &waitingImages{images: slices.Clone(imagesA)}
+	fx.d.Decide(record)
+	heldA.Release(ctx)
+
+	// B now acquires the writer via Hold: acquiring the writer must finish A's
+	// decided image FIRST, so A's rows are committed and B's CommitStaged sees
+	// A's newer generation instead of overwriting A.
+	heldB, err := fx.broker.Hold(ctx, []shell.Staging{stB})
+	if err == nil {
+		reqB.Invocation.Broker = heldB
+		_, _, commitErr := shell.CommitStaged(ctx, reqB, prepB)
+		heldB.Release(ctx)
+		if commitErr == nil {
+			t.Fatal("writer B committed on top of A's decided change")
+		}
+	}
+	if len(record.images) != 0 {
+		t.Fatalf("decided image A was not finished under B's writer acquisition: remaining=%v", record.images)
+	}
+	if got := fx.rows(); !slices.Equal(got, []string{"2\n"}) {
+		t.Fatalf("committed rows = %q, want [\"2\\n\"] (A's decided change)", got)
+	}
+}

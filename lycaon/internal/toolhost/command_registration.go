@@ -392,15 +392,12 @@ func buildPortablePythonRequest(
 	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, layout)
 
 	door := native.NewPythonMutationDoor(tc, roots)
-	editorBridge := newEditorDocumentsBridge(ctx, tc, roots)
+	editor := NewEditorDocumentsBridge(ctx, tc, roots)
+	editorBridge, _ := editor.(*editorDocumentsBridge)
 
-	var workspaceHelp func(context.Context, string, string, bool) (string, error)
-	if hasMatchedDatabaseRoot(tc.Host.Databases, roots) {
-		workspaceHelp = renderWorkspaceHelp
-	}
 	http.Tool = tc
 	return portablepython.ToolRequest{
-		Databases:          portablepython.DatabaseAccess{Open: pythonDatabases(ctx, boundary, tc, roots, initiatingTool, !readOnly && runnerEffects.AllowMutation), Help: workspaceHelp},
+		Databases:          portablepython.DatabaseAccess{Open: pythonDatabases(ctx, boundary, tc, roots, initiatingTool, !readOnly && runnerEffects.AllowMutation), Help: databaseHelp(tc.Host.Databases)},
 		Settlement:         pythonSettlement(tc, door, editorBridge),
 		ManagedRequestHelp: authority.ResolvesSecrets,
 		HTTP:               http,
@@ -420,7 +417,7 @@ func buildPortablePythonRequest(
 			SharedTempDir:   layout.SharedTempDir,
 			AllowSharedTemp: !readOnly && runnerEffects.AllowMutation && layout.SharedTempDir != "",
 		},
-		Editor:       editorBridge.bridge(),
+		Editor:       editor,
 		MutationDoor: door,
 	}, layout
 }

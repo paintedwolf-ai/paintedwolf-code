@@ -386,6 +386,13 @@ components:
         - watch_not_person_owned
         - watch_keep_unavailable
         - watch_condition_invalid
+        - database_access_changed
+        - database_busy
+        - database_limit_reached
+        - database_damaged
+        - database_commit_unconfirmed
+        - database_source_refused
+        - database_unreadable
         - watch_capacity_reached
       x-error-recovery:
         provider_catalog_unavailable: provider_setup

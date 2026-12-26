@@ -307,7 +307,7 @@ func wireRecordsRecovery(t *testing.T, f *programtest.Fixture) *[]oar.ResolvedSt
 // that reason, changed nothing and offered no call to repeat it.
 func requireRecordsReadOnly(t *testing.T, what string, out command.ProgramOutcome, observed []oar.ResolvedSteps) {
 	t.Helper()
-	if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.Refusal == nil || out.Refusal.Code != policycode.CommandRecordsReadOnly.String() || out.Refusal.Details["database_kind"] != string(shell.RecordsReadOnly) {
+	if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.Refusal == nil || out.Refusal.Code != policycode.CommandRecordsReadOnly.String() || out.Refusal.Details["records_write_target"] != "forbidden" {
 		t.Fatalf("%s: outcome=%+v refusal=%+v", what, out, out.Refusal)
 	}
 	for _, steps := range observed {
@@ -363,7 +363,7 @@ func verifyWritableRootAndNarrowedRecords(t *testing.T, ctx context.Context, py 
 	testutil.FailErr(t, "call missing table", err)
 	var missOut command.ProgramOutcome
 	testutil.FailErr(t, "decode missing table", json.Unmarshal([]byte(rawMiss), &missOut))
-	if missOut.Status == 0 || missOut.CompletedEffects != 0 || missOut.Refusal == nil || missOut.Refusal.Code != policycode.CommandDatabaseStopped.String() || missOut.Refusal.Details["database_kind"] != string(shell.UnknownObject) || len(*observed) != 1 || len((*observed)[0].Calls) != 1 {
+	if missOut.Status == 0 || missOut.CompletedEffects != 0 || missOut.Refusal == nil || missOut.Refusal.Code != policycode.CommandDatabaseStopped.String() || missOut.Refusal.Details["database_reason"] != string(shell.UnknownObject) || len(*observed) != 1 || len((*observed)[0].Calls) != 1 {
 		t.Fatalf("root live recovery: outcome=%+v refusal=%+v observed=%+v", missOut, missOut.Refusal, *observed)
 	}
 	recoveryCmd, _ := (*observed)[0].Calls[0].Args["command"].(string)
@@ -385,8 +385,8 @@ func verifyWritableRootAndNarrowedRecords(t *testing.T, ctx context.Context, py 
 	if allProvider == nil {
 		t.Fatal("all-roots host boundary returned nil provider")
 	}
-	allDBs, err := allProvider(ctx, "all-boundary-check")
-	testutil.FailErr(t, "all-roots host boundary", err)
+	allDBs := allProvider(ctx, "all-boundary-check")
+	testutil.FailErr(t, "all-roots host boundary", allDBs.Fault)
 	if !slices.Equal(allDBs.Order, []string{"root.db", "peer.db", workspace.RecordsName}) {
 		t.Fatalf("all-roots host boundary order: %+v", allDBs.Order)
 	}
@@ -484,8 +484,8 @@ func verifyNarrowedAndShadowedRecords(t *testing.T, ctx context.Context, f *prog
 	if narrowProvider == nil {
 		t.Fatal("narrowed host boundary returned nil provider")
 	}
-	narrowDBs, err := narrowProvider(ctx, "narrow-boundary-check")
-	testutil.FailErr(t, "narrowed host boundary", err)
+	narrowDBs := narrowProvider(ctx, "narrow-boundary-check")
+	testutil.FailErr(t, "narrowed host boundary", narrowDBs.Fault)
 	if !slices.Equal(narrowDBs.Order, []string{"root.db", workspace.RecordsName}) || narrowDBs.Roots["peer.db"] != "" {
 		t.Fatalf("narrowed host boundary order/roots: %+v %+v", narrowDBs.Order, narrowDBs.Roots)
 	}
@@ -592,19 +592,19 @@ with sqlite3.connect(os.path.join(os.environ["db"], "records.db")) as con:
 	if got := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": code}); got.Stdout != "[('m1', 'kept')]\n" {
 		t.Fatalf("records read from Python without a folder: %+v", got)
 	}
-	// Structured guidance consistency: buildPortablePythonRequest omits database help
-	// when no workspace root is matched, authorizes only records.db, and
-	// portablepython.help sqlite3 emits only the ordinary manifest help.
+	// Structured guidance consistency: without a workspace root, a run is
+	// given only records.db, and portablepython.help sqlite3 emits only the
+	// ordinary manifest help.
 	rootlessHelpTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
 		Host:     tools.InvocationHost{Databases: noRootFrame, RecordsApprovalGate: settings.NewBypassApprovalGate(), SessionScratchDir: t.TempDir()},
 	}
 	req, _ := buildPortablePythonRequest(ctx, f.Boundary, pythonhttp.HTTPAuthority{}, nil, rootlessHelpTC, "python", true)
-	if req.Databases.Help != nil || req.Databases.Open == nil {
-		t.Fatalf("rootless python request: WorkspaceHelp=%v Databases=%v, want nil help and non-nil Databases", req.Databases.Help != nil, req.Databases.Open != nil)
+	if req.Databases.Open == nil {
+		t.Fatal("a chat without folders cannot open its records")
 	}
-	rootlessDBs, err := req.Databases.Open(ctx, "rootless-boundary-check")
-	testutil.FailErr(t, "rootless host boundary", err)
+	rootlessDBs := req.Databases.Open(ctx, "rootless-boundary-check")
+	testutil.FailErr(t, "rootless host boundary", rootlessDBs.Fault)
 	if !slices.Equal(rootlessDBs.Order, []string{workspace.RecordsName}) {
 		t.Fatalf("rootless host boundary order: %+v", rootlessDBs.Order)
 	}

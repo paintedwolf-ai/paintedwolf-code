@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"modernc.org/sqlite"
 )
@@ -87,7 +88,7 @@ func (h *held) take(ctx context.Context, db *heldDatabase, reserved *int64) erro
 		return ErrBusy
 	}
 	db.free = append(db.free, func() { initializing.Delete(committed) })
-	if ready, _, err := d.activation(ctx, key, "ro"); err != nil || ready {
+	if ready, err := d.activation(ctx, key, "ro"); err != nil || ready {
 		return ErrUnavailable // A database that had a file has lost it.
 	}
 	return d.announce(ctx, key)
@@ -228,6 +229,12 @@ func (h *held) Release(ctx context.Context) {
 // PlaceDecided places an image whose program is gone. It returns
 // shell.ErrReplaced when the change can never be placed.
 func (d *Directory) PlaceDecided(ctx context.Context, image shell.PreparedImage) error {
+	return d.withPlacementWriter(ctx, image.RootID, func() error {
+		return d.placeUnderWriter(ctx, image)
+	})
+}
+
+func (d *Directory) placeUnderWriter(ctx context.Context, image shell.PreparedImage) error {
 	d.mu.Lock()
 	err := d.open(ctx)
 	d.mu.Unlock()
@@ -239,12 +246,6 @@ func (d *Directory) PlaceDecided(ctx context.Context, image shell.PreparedImage)
 		return err
 	}
 	defer unpin()
-	var reserved int64
-	free, err := d.acquireHeld(ctx, image.RootID, &reserved)
-	if err != nil {
-		return err
-	}
-	defer free()
 	mode := "rw"
 	if image.Prior < 0 {
 		mode = "rwc"
@@ -257,6 +258,27 @@ func (d *Directory) PlaceDecided(ctx context.Context, image shell.PreparedImage)
 	}
 	defer live.close(ctx)
 	return d.place(ctx, live, image)
+}
+
+type heldPlacer struct {
+	d   *Directory
+	key string
+}
+
+func (p heldPlacer) PlaceDecided(ctx context.Context, image shell.PreparedImage) error {
+	if image.RootID != p.key {
+		return ErrUnavailable
+	}
+	return p.d.placeUnderWriter(ctx, image)
+}
+
+func (p heldPlacer) DropImage(image shell.PreparedImage) error { return p.d.DropImage(image) }
+
+func (d *Directory) finishDecidedUnderWriter(ctx context.Context, key string) error {
+	if d.decisions == nil {
+		return nil
+	}
+	return d.decisions.Finish(ctx, key, heldPlacer{d: d, key: key})
 }
 
 // DropImage removes an image that no decided change needs any more.
@@ -291,7 +313,7 @@ func (d *Directory) place(ctx context.Context, live *liveFile, image shell.Prepa
 	if err := d.observeImage(image.RootID, info); err != nil {
 		return err
 	}
-	ready, _, err := d.activation(ctx, image.RootID, "ro")
+	ready, err := d.activation(ctx, image.RootID, "ro")
 	if err != nil {
 		return err
 	}
@@ -341,7 +363,7 @@ func (d *Directory) seize(ctx context.Context, key, mode string) (_ *liveFile, e
 		return nil, err
 	}
 	// Exclusive locking mode keeps the lock after the transaction that took it.
-	_, err = live.conn.ExecContext(ctx, "PRAGMA synchronous=FULL; PRAGMA main.locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT")
+	err = sqlconn.Change(ctx, live.conn, "PRAGMA synchronous=FULL; PRAGMA main.locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT")
 	return live, err
 }
 

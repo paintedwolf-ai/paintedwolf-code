@@ -104,33 +104,35 @@ type MountSpec struct {
 
 // Invocation configures one fresh guest execution.
 type Invocation struct {
-	ExecutionID       string
-	Actor             string
-	View              string
-	Surface           string
-	Mode              ExecutionMode
-	Code              string
-	Script            string
-	Module            string
-	CLI               string
-	ConsoleEntry      string
-	CWD               string
-	Args              []string
-	Env               map[string]string
-	Stdin             io.Reader
-	Stdout            io.Writer
-	Stderr            io.Writer
-	Limits            ResourceLimits
-	Workspace         SettledWorkspace
-	Mounts            []MountSpec
-	ViewGate          *ViewGate
-	TempGuestPath     string
-	TempHostFS        experimentalsys.FS
-	Observer          OperationObserver
-	StopLatch         *StopLatch
-	ExtraSysMounts    map[string]experimentalsys.FS
-	HTTPBridgePath    string
-	DatabaseNamespace string
+	ExecutionID    string
+	Actor          string
+	View           string
+	Surface        string
+	Mode           ExecutionMode
+	Code           string
+	Script         string
+	Module         string
+	CLI            string
+	ConsoleEntry   string
+	CWD            string
+	Args           []string
+	Env            map[string]string
+	Stdin          io.Reader
+	Stdout         io.Writer
+	Stderr         io.Writer
+	Limits         ResourceLimits
+	Workspace      SettledWorkspace
+	Mounts         []MountSpec
+	ViewGate       *ViewGate
+	TempGuestPath  string
+	TempHostFS     experimentalsys.FS
+	Observer       OperationObserver
+	StopLatch      *StopLatch
+	ExtraSysMounts map[string]experimentalsys.FS
+	HTTPBridgePath string
+	// DatabaseNames is a pattern of the names the run's databases have. Without
+	// one the run has none.
+	DatabaseNames string
 }
 
 // Validate checks that exactly one execution mode is configured with its

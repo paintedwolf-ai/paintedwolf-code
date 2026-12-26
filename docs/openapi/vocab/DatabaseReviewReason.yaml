@@ -1,0 +1,52 @@
+# DatabaseReviewReason: why a source proposal was refused, failed or stopped part
+# of the way. Stored in review payloads, read as catalog.edit_plans.reason and
+# carried by DatabasePlan.reason.
+name: DatabaseReviewReason
+go_package: lycaon/internal/sourcegraph/relation
+openapi: true
+go_type: ReviewReason
+go_const_prefix: Reason
+description: Why a source proposal came to nothing, or to less than it proposed.
+groups:
+  undecided: It does not show what the source holds, so a proposal that is ready stays open. A request that meets it before it has a proposal is refused.
+values:
+  - id: stale_snapshot
+    comment: is a request made from an earlier reading of the source.
+  - id: incomplete_inventory
+    comment: is a source folder that was not listed in full.
+    groups: [undecided]
+  - id: incomplete_source
+    comment: is a source folder that was not analyzed in full.
+    groups: [undecided]
+  - id: unsafe_rename
+  - id: unsafe_retarget
+  - id: result_too_large
+    comment: is a change after which a file is too large to analyze.
+  - id: binding_changed
+    comment: is a change after which other code would mean something else.
+  - id: incomplete_recheck
+    comment: is a change whose result could not be analyzed in full.
+    groups: [undecided]
+  - id: preview_too_large
+    comment: is a proposal with more places than a review can show.
+  - id: reviews_full
+    comment: is a proposal without room beside the ones a person has yet to decide.
+  - id: cannot_validate_source
+    comment: is a source that changed or stopped answering while the proposal was made.
+  - id: destination_scope
+    comment: is a file this chat may not change.
+    groups: [undecided]
+  - id: destination_read_only
+    groups: [undecided]
+  - id: destination_too_large
+    comment: is a file larger than the editing limit.
+    groups: [undecided]
+  - id: destination_unavailable
+    comment: is a file outside this database's folder, or one this chat cannot reach.
+    groups: [undecided]
+  - id: source_changed
+    comment: is a file that changed after the proposal was made.
+  - id: no_publication
+    comment: is a publication that saved no file.
+  - id: inspect_source_ledger
+    comment: is a publication whose result is not known for every file.

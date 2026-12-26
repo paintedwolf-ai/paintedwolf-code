@@ -429,6 +429,9 @@ type InvocationFiles struct {
 // InvocationHost carries host realization and scratch paths.
 type InvocationHost struct {
 	Databases *workspace.Frame `json:"-"`
+	// DatabaseFault is why Databases is nil although this caller may have
+	// databases. Nil means that it has none.
+	DatabaseFault error `json:"-"`
 	// BindRecords attaches record readers and worker lineage when an invocation
 	// opens a managed database, after its worker identity and roots are final.
 	BindRecords   func(context.Context, *ToolContext) error `json:"-"`
@@ -436,8 +439,6 @@ type InvocationHost struct {
 	// RootRecordReaders returns the readers of one root's database, by logical
 	// root and roots generation.
 	RootRecordReaders func(rootID, incarnation string) *recordrelations.Readers `json:"-"`
-	// DatabasesUnread is why Databases was not read. It is nil when there are none.
-	DatabasesUnread error `json:"-"`
 	// HostDataDir contains readable project-scoped host data.
 	HostDataDir string
 	// SessionScratchDir contains writable session-scoped scratch data.

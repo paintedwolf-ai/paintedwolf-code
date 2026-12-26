@@ -15,12 +15,32 @@ components:
         source_generation: {type: integer, format: int64}
         destination_generation: {type: integer, format: int64}
         partial: {type: boolean}
+    InvestigationGap:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: A worker of this chat whose tables could not be read, reported on the page that reaches it.
+      required: [worker, reason]
+      properties:
+        worker: {type: string}
+        reason: {$ref: ../database-gap-reason.generated.yaml#/components/schemas/DatabaseGapReason}
+    InvestigationCoverage:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: The workers whose tables this page could not offer.
+      required: [gaps]
+      properties:
+        gaps:
+          type: array
+          items: {$ref: '#/components/schemas/InvestigationGap'}
     InvestigationOptions:
       type: object
       x-go-generate: true
       additionalProperties: false
-      required: [offers]
+      required: [offers, coverage]
       properties:
+        coverage: {$ref: '#/components/schemas/InvestigationCoverage'}
         next_cursor: {type: string}
         offers:
           type: array

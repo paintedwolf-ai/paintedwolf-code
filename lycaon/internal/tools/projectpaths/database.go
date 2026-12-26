@@ -1,6 +1,7 @@
 package projectpaths
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/url"
@@ -102,14 +103,18 @@ func DatabasePath(p *ProgramPaths, value string) (string, bool) {
 	return raw, true
 }
 
-func DatabaseMention(p *ProgramPaths, argv []string) bool {
-	_, ok := DatabaseMentioned(p, argv)
-	return ok
+// DatabaseMentioned returns the first word of a program's argv that addresses
+// the namespace. A bare program name is looked up and is never a path, also
+// when the working directory is the database folder.
+func DatabaseMentioned(p *ProgramPaths, argv []string) (string, bool) {
+	if len(argv) > 0 && filepath.Base(argv[0]) == argv[0] {
+		argv = argv[1:]
+	}
+	return databaseWord(p, argv)
 }
 
-// DatabaseMentioned returns the first argv value that addresses the namespace.
-func DatabaseMentioned(p *ProgramPaths, argv []string) (string, bool) {
-	for _, word := range argv {
+func databaseWord(p *ProgramPaths, args []string) (string, bool) {
+	for _, word := range args {
 		if _, value, ok := strings.Cut(word, "="); ok && strings.HasPrefix(word, "-") && DatabaseAddress(p, value) {
 			return value, true
 		}
@@ -124,6 +129,9 @@ func DatabaseMentioned(p *ProgramPaths, argv []string) (string, bool) {
 // Never reinterpret them as a native spelling or pass them to a process.
 func DatabaseAddress(p *ProgramPaths, word string) bool {
 	if _, ok := DatabasePath(p, word); ok {
+		return true
+	}
+	if p.context.Host.DatabaseFault != nil && faultedAddress(word) {
 		return true
 	}
 	decoded, uri := databaseURI(word)
@@ -141,16 +149,25 @@ func DatabaseAddress(p *ProgramPaths, word string) bool {
 	return false
 }
 
+// faultedAddress recognizes a database address without the namespace, which a
+// chat whose databases could not be read does not have.
+func faultedAddress(word string) bool {
+	name, ok := strings.CutPrefix(word, "@")
+	name, _, _ = strings.Cut(filepath.ToSlash(name), "/")
+	return ok && workspace.NamespaceName(name)
+}
+
 func DatabaseOperand(p *ProgramPaths, operand string) (string, workspace.Entry, error) {
 	path, managed := DatabasePath(p, operand)
 	tc := p.ToolContext()
-	if tc.Host.DatabasesUnread != nil {
-		return "", workspace.Entry{}, tc.Host.DatabasesUnread
+	if !managed {
+		return "", workspace.Entry{}, cmp.Or(tc.Host.DatabaseFault, shell.ErrUnmanagedOperand)
 	}
-	if !managed || filepath.Dir(path) != DatabaseDir(tc) {
-		return "", workspace.Entry{}, shell.ErrUnknownName
+	name, err := workspace.ManagedName(tc.Host.Databases.Namespace(), path)
+	if err != nil {
+		return "", workspace.Entry{}, err
 	}
-	e, err := tc.Host.Databases.Lookup(filepath.Base(path))
+	e, err := tc.Host.Databases.Lookup(name)
 	if err != nil {
 		return "", workspace.Entry{}, err
 	}

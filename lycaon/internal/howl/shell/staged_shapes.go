@@ -266,7 +266,7 @@ func tableRowSnapshot(ctx context.Context, c *sql.Conn, ti tableInfo, where stri
 	if err != nil {
 		return nil, err
 	}
-	return rowDigests(ctx, c, ti.Name, cols, where)
+	return rowDigests(ctx, c, ti.Name, cols.all(), where)
 }
 
 // rowDigests returns one sorted digest per row over the storage class and

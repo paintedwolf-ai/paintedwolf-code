@@ -33,7 +33,7 @@ func TestSQLiteVerifiedStdlib(t *testing.T) {
 	testutil.FailErr(t, "digest fixture", err)
 	pin := *bundle.Image
 	pin.ManifestSHA256 = digest
-	if assembleSQLite(image, &pin) != nil {
+	if assembleSQLite(image, &pin, nil) != nil {
 		t.Fatal("unsupported module bytes admitted")
 	}
 	mount := sqliteStdlib{newHostDirSysFS(root, true), installed}

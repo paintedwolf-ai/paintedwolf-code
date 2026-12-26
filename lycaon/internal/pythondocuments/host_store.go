@@ -1,10 +1,10 @@
 package pythondocuments
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -30,6 +30,7 @@ var ErrMutationDoorUnavailable = errors.New("host mutation door not configured")
 type EditorDraft struct {
 	DocumentID string
 	Revision   int64
+	Size       int64
 	Bytes      []byte
 	BaseSHA256 string
 	Dirty      bool
@@ -38,9 +39,12 @@ type EditorDraft struct {
 
 func (d EditorDraft) identity() string { return fmt.Sprintf("doc=%s|rev=%d", d.DocumentID, d.Revision) }
 
-// EditorBridge reads and changes open documents. When CaptureDraft fails, the
-// text is unknown: the file on disk may be older and is no substitute.
+// EditorBridge reads and changes open documents. When StatDraft or CaptureDraft
+// fails, the state is unknown: the file on disk may be older and is no substitute.
 type EditorBridge interface {
+	// StatDraft reports an unsaved editor document's metadata without opening
+	// any document or materializing its text.
+	StatDraft(ctx context.Context, rootID, branch, relPath string) (EditorDraft, bool, error)
 	CaptureDraft(ctx context.Context, rootID, branch, relPath string) (EditorDraft, bool, error)
 	// PublishDraft calls begin immediately before the edit reaches the document.
 	// An error before begin leaves the document unchanged. An UnsavedEditError
@@ -136,6 +140,12 @@ func (s *HostDocumentStore) rootFor(target pythonruntime.CanonicalTarget) (HostR
 }
 
 func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonruntime.CanonicalTarget) (DocumentSnapshot, pythonruntime.Errno) {
+	return s.lookAt(ctx, target, true)
+}
+
+// lookAt describes a document. Only with read does it open a file on disk, to
+// return its text and identify it by content.
+func (s *HostDocumentStore) lookAt(ctx context.Context, target pythonruntime.CanonicalTarget, read bool) (DocumentSnapshot, pythonruntime.Errno) {
 	root, errno := s.rootFor(target)
 	if errno != pythonruntime.ErrnoSuccess {
 		return DocumentSnapshot{Target: target}, errno
@@ -196,14 +206,23 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 	}
 
 	if s.editor != nil && rel != "" {
-		draft, ok, err := s.editor.CaptureDraft(ctx, target.RootID, target.Branch, rel)
+		var (
+			draft EditorDraft
+			ok    bool
+			err   error
+		)
+		if !read {
+			draft, ok, err = s.editor.StatDraft(ctx, target.RootID, target.Branch, rel)
+		} else {
+			draft, ok, err = s.editor.CaptureDraft(ctx, target.RootID, target.Branch, rel)
+		}
 		if err != nil {
 			// Never silently fall back to saved disk bytes when editor capture
 			// fails; doing so could select a stale or wrong revision.
 			return DocumentSnapshot{Target: target}, mapOSErrno(err)
 		}
 		if ok {
-			return snapshotFromEditorDraft(target, draft, linfo, lstatErr), pythonruntime.ErrnoSuccess
+			return snapshotFromEditorDraft(target, draft, linfo, lstatErr, read), pythonruntime.ErrnoSuccess
 		}
 	}
 
@@ -217,23 +236,44 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 		return DocumentSnapshot{Target: target}, mapOSErrno(lstatErr)
 	}
 
-	f, err := fseffect.OpenRead(fseffect.Location{Root: root.Dir, Rel: filepath.FromSlash(rel)})
+	if !read {
+		dev, ino, backingID, atime := statBackingMeta(linfo)
+		return DocumentSnapshot{
+			Target:     target,
+			Size:       linfo.Size(),
+			Mode:       linfo.Mode(),
+			AccessTime: atime,
+			ModTime:    linfo.ModTime().UTC(),
+			Dev:        dev,
+			Inode:      ino,
+			Revision: DocumentRevision{
+				RootID:          target.RootID,
+				Branch:          target.Branch,
+				DocumentID:      target.DocumentID,
+				BackingIdentity: backingID,
+				ModTimeUnixNano: linfo.ModTime().UnixNano(),
+				HasModTime:      true,
+			},
+		}, pythonruntime.ErrnoSuccess
+	}
+	loc := fseffect.Location{Root: root.Dir, Rel: filepath.FromSlash(rel)}
+	reopen := func() (*os.File, error) { return fseffect.OpenRead(loc) }
+	f, err := reopen()
 	if err != nil {
 		return DocumentSnapshot{Target: target}, mapOSErrno(err)
 	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(f)
+	txt, sha, finfo, err := readFileTextWithInfo(ctx, f, reopen)
 	if err != nil {
 		return DocumentSnapshot{Target: target}, mapOSErrno(err)
 	}
-	sha := SHA256Hex(data)
-	dev, ino, backingID, atime := statBackingMeta(linfo)
+	dev, ino, backingID, atime := statBackingMeta(finfo)
 	return DocumentSnapshot{
 		Target:     target,
-		Bytes:      data,
-		Mode:       linfo.Mode(),
+		Text:       txt,
+		Size:       txt.Size(),
+		Mode:       finfo.Mode(),
 		AccessTime: atime,
-		ModTime:    linfo.ModTime().UTC(),
+		ModTime:    finfo.ModTime().UTC(),
 		Dev:        dev,
 		Inode:      ino,
 		Revision: DocumentRevision{
@@ -242,7 +282,7 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 			DocumentID:      target.DocumentID,
 			DiskSHA256:      sha,
 			BackingIdentity: backingID,
-			ModTimeUnixNano: linfo.ModTime().UnixNano(),
+			ModTimeUnixNano: finfo.ModTime().UnixNano(),
 			HasModTime:      true,
 		},
 	}, pythonruntime.ErrnoSuccess
@@ -261,10 +301,14 @@ func statBackingMeta(info os.FileInfo) (dev, ino uint64, backingID string, atime
 	return dev, ino, backingID, atime
 }
 
-func snapshotFromEditorDraft(target pythonruntime.CanonicalTarget, draft EditorDraft, linfo os.FileInfo, lstatErr error) DocumentSnapshot {
+func snapshotFromEditorDraft(target pythonruntime.CanonicalTarget, draft EditorDraft, linfo os.FileInfo, lstatErr error, read bool) DocumentSnapshot {
 	diskSHA := draft.BaseSHA256
-	if diskSHA == "" {
+	if read && diskSHA == "" {
 		diskSHA = SHA256Hex(draft.Bytes)
+	}
+	size := draft.Size
+	if size == 0 {
+		size = int64(len(draft.Bytes))
 	}
 	resolved := target
 	resolved.DocumentID = draft.DocumentID
@@ -289,10 +333,15 @@ func snapshotFromEditorDraft(target pythonruntime.CanonicalTarget, draft EditorD
 		rev.ModTimeUnixNano = linfo.ModTime().UnixNano()
 		rev.HasModTime = true
 	}
+	var text *Text
+	if read {
+		text = memoryText(bytes.Clone(draft.Bytes))
+	}
 	return DocumentSnapshot{
 		Target:     resolved,
 		Revision:   rev,
-		Bytes:      append([]byte(nil), draft.Bytes...),
+		Size:       size,
+		Text:       text,
 		Mode:       mode,
 		AccessTime: atime,
 		ModTime:    mtime,
@@ -330,7 +379,7 @@ func (s *HostDocumentStore) StatDocument(ctx context.Context, target pythonrunti
 			Inode:      ino,
 		}, pythonruntime.ErrnoSuccess
 	}
-	return s.ReadDocument(ctx, target)
+	return s.lookAt(ctx, target, false)
 }
 
 func (s *HostDocumentStore) ListDir(ctx context.Context, target pythonruntime.CanonicalTarget) ([]pythonruntime.DirEntry, pythonruntime.Errno) {

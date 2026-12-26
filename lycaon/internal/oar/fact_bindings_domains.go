@@ -37,6 +37,7 @@ const (
 	DiagnosticKnowledgeSourceSymbol  = "github.com/lycaon/lycaon/internal/oarcopy.PublishDiagnosticKnowledge"
 	DiagnosticProjectionSourceSymbol = "github.com/lycaon/lycaon/internal/oarcopy.DiagnosticFactsFromData"
 	NextStepsSourceSymbol            = "github.com/lycaon/lycaon/internal/oar.ResolveNextSteps"
+	PackWordsSourceSymbol            = "github.com/lycaon/lycaon/internal/oarcopy.BindWords"
 )
 
 // DomainBindingProvider supplies typed OAR bindings for one domain during host assembly.

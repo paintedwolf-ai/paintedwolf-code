@@ -19,11 +19,13 @@ import (
 )
 
 type testEditorBridge struct {
-	mu         sync.Mutex
-	rootDir    string
-	drafts     map[string]EditorDraft
-	captureErr error
-	revSeq     int64
+	mu           sync.Mutex
+	rootDir      string
+	drafts       map[string]EditorDraft
+	captureErr   error
+	revSeq       int64
+	captureCalls int
+	statCalls    int
 }
 
 func newTestEditorBridge(rootDir string) *testEditorBridge {
@@ -47,9 +49,31 @@ func (b *testEditorBridge) setDraft(rel string, data []byte) EditorDraft {
 	return d
 }
 
+func (b *testEditorBridge) StatDraft(_ context.Context, _, _, rel string) (EditorDraft, bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.statCalls++
+	if b.captureErr != nil {
+		return EditorDraft{}, false, b.captureErr
+	}
+	d, ok := b.drafts[rel]
+	if !ok {
+		return EditorDraft{}, false, nil
+	}
+	return EditorDraft{
+		DocumentID: d.DocumentID,
+		Revision:   d.Revision,
+		Size:       int64(len(d.Bytes)),
+		BaseSHA256: d.BaseSHA256,
+		Dirty:      d.Dirty,
+		Absent:     d.Absent,
+	}, true, nil
+}
+
 func (b *testEditorBridge) CaptureDraft(_ context.Context, _, _, rel string) (EditorDraft, bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.captureCalls++
 	if b.captureErr != nil {
 		return EditorDraft{}, false, b.captureErr
 	}
@@ -209,7 +233,15 @@ func (d *testMutationDoor) RemovePath(_ context.Context, req PublishDeleteReques
 }
 
 func (d *testMutationDoor) RenamePath(ctx context.Context, req PublishMoveRequest) (PublishResult, error) {
-	res, err := d.ApplyFile(ctx, PublishWriteRequest{Target: req.Target, BaseRevision: req.TargetBaseRevision, Bytes: req.Bytes, Mode: req.Mode, Create: req.TargetBaseRevision.Absent})
+	body := req.Bytes
+	if !req.HasModifiedBytes {
+		var err error
+		body, err = os.ReadFile(filepath.Join(d.rootDir, filepath.FromSlash(cleanRelPath(req.Source.RelPath))))
+		if err != nil {
+			return PublishResult{}, err
+		}
+	}
+	res, err := d.ApplyFile(ctx, PublishWriteRequest{Target: req.Target, BaseRevision: req.TargetBaseRevision, Bytes: body, Mode: req.Mode, Create: req.TargetBaseRevision.Absent})
 	if err != nil {
 		return res, err
 	}
@@ -584,5 +616,293 @@ func TestHostDocumentStoreMapsPathKindErrorsByErrno(t *testing.T) {
 		if _, errno := withEditor.ReadDocument(t.Context(), target("file.txt")); errno != tc.want {
 			t.Fatalf("editor capture error %v: errno %v, want %v", tc.err, errno, tc.want)
 		}
+	}
+}
+
+func TestStatDocumentEditorOpenDoesNotCopyText(t *testing.T) {
+	root := t.TempDir()
+	editor := newTestEditorBridge(root)
+	payload := []byte("open draft payload in editor\n")
+	editor.setDraft("notes.md", payload)
+	store := NewHostDocumentStore([]HostRootConfig{{ID: "workspace", Dir: root}}, editor, nil)
+
+	snap, errno := store.StatDocument(t.Context(), pythonruntime.CanonicalTarget{
+		Namespace: pythonruntime.NamespaceWorkspace,
+		RootID:    "workspace",
+		RelPath:   "notes.md",
+	})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("StatDocument: %v", errno)
+	}
+	if snap.Size != int64(len(payload)) {
+		t.Fatalf("Size = %d, want %d", snap.Size, len(payload))
+	}
+	if snap.Text != nil {
+		t.Fatalf("expected StatDocument on editor-open file to leave Text nil, got %+v", snap.Text)
+	}
+	if editor.statCalls != 1 || editor.captureCalls != 0 {
+		t.Fatalf("expected StatDraft=1 CaptureDraft=0, got stat=%d capture=%d", editor.statCalls, editor.captureCalls)
+	}
+}
+
+func TestOverlayReadWriteCloseReleasesDescriptorsAndKeepsRevision(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	const fileCount = 32
+	for i := range fileCount {
+		name := fmt.Sprintf("f%02d.txt", i)
+		if err := os.WriteFile(filepath.Join(root, name), []byte(fmt.Sprintf("payload-%02d\n", i)), 0o600); err != nil {
+			t.Fatalf("seed %s: %v", name, err)
+		}
+	}
+	store := NewHostDocumentStore([]HostRootConfig{{ID: "workspace", Dir: root}}, nil, nil)
+	overlay := NewOverlayAdapter(OverlayConfig{
+		ExecutionID: "exec-rw-close",
+		Store:       store,
+		Roots: []RootSpec{{
+			ID:          "workspace",
+			Label:       "main",
+			GuestPath:   "/workspace",
+			PhysicalDir: root,
+			Default:     true,
+		}},
+		CWD: "/workspace",
+	})
+	defer overlay.Close()
+
+	// 1. Opening many files with r+ and closing them without writing holds at most 1 descriptor
+	//    while keeping every pinned revision.
+	maxTexts := 0
+	for i := range fileCount {
+		guest := fmt.Sprintf("/workspace/f%02d.txt", i)
+		f, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: guest, Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Open(%s r+): %v", guest, errno)
+		}
+		overlay.mu.Lock()
+		if len(overlay.texts) > maxTexts {
+			maxTexts = len(overlay.texts)
+		}
+		overlay.mu.Unlock()
+		if errno := f.Close(); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Close(%s): %v", guest, errno)
+		}
+	}
+	if maxTexts > 1 {
+		t.Fatalf("peak open descriptors across sequential r+ opens = %d, want <= 1", maxTexts)
+	}
+	overlay.mu.Lock()
+	remaining := len(overlay.texts)
+	overlay.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("open descriptors after closing all unchanged r+ handles = %d, want 0", remaining)
+	}
+	for i := range fileCount {
+		target := pythonruntime.CanonicalTarget{
+			Namespace: pythonruntime.NamespaceWorkspace,
+			RootID:    "workspace",
+			RelPath:   fmt.Sprintf("f%02d.txt", i),
+		}
+		if _, ok := overlay.Pins().Get(target); !ok {
+			t.Fatalf("lost remembered revision for %s after closing unchanged r+ handle", target.RelPath)
+		}
+	}
+
+	// 2. A reader still open beside an r+ handle keeps its content when r+ closes untouched.
+	rf, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: "/workspace/f00.txt", Flags: pythonruntime.OpenRead})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Open(f00.txt r): %v", errno)
+	}
+	wf, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: "/workspace/f00.txt", Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Open(f00.txt r+): %v", errno)
+	}
+	if errno := wf.Close(); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Close(f00.txt r+): %v", errno)
+	}
+	buf := make([]byte, 32)
+	n, errno := rf.Read(buf)
+	if errno != pythonruntime.ErrnoSuccess || string(buf[:n]) != "payload-00\n" {
+		t.Fatalf("reader after r+ close: n=%d got=%q errno=%v", n, string(buf[:n]), errno)
+	}
+	if errno := rf.Close(); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Close(f00.txt r): %v", errno)
+	}
+	overlay.mu.Lock()
+	remaining = len(overlay.texts)
+	overlay.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("open descriptors after closing reader and r+ = %d, want 0", remaining)
+	}
+
+	// 3. A changed file stays in the overlay until Settle.
+	cf, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: "/workspace/f01.txt", Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Open(f01.txt r+): %v", errno)
+	}
+	if _, errno := cf.Write([]byte("changed")); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Write(f01.txt): %v", errno)
+	}
+	if errno := cf.Close(); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Close(f01.txt): %v", errno)
+	}
+	overlay.mu.Lock()
+	muts := overlay.collectSurvivingMutationsLocked()
+	overlay.mu.Unlock()
+	if len(muts) != 1 || muts[0].target.RelPath != "f01.txt" {
+		t.Fatalf("changed file did not stay in overlay: muts=%+v", muts)
+	}
+}
+
+func TestOverlayZeroByteWriteBehindEOFChangesNothing(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "small.txt"), []byte("hello"), 0o600); err != nil {
+		t.Fatalf("seed small.txt: %v", err)
+	}
+	store := NewHostDocumentStore([]HostRootConfig{{ID: "workspace", Dir: root}}, nil, nil)
+	overlay := NewOverlayAdapter(OverlayConfig{
+		ExecutionID: "exec-zero-write",
+		Store:       store,
+		Roots: []RootSpec{{
+			ID:          "workspace",
+			Label:       "main",
+			GuestPath:   "/workspace",
+			PhysicalDir: root,
+			Default:     true,
+		}},
+		CWD: "/workspace",
+	})
+	defer overlay.Close()
+
+	f, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: "/workspace/small.txt", Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Open(small.txt r+): %v", errno)
+	}
+	if off, errno := f.SeekGuest(100, 0); errno != pythonruntime.ErrnoSuccess || off != 100 {
+		t.Fatalf("SeekGuest(100): off=%d errno=%v", off, errno)
+	}
+	if n, errno := f.Write(nil); errno != pythonruntime.ErrnoSuccess || n != 0 {
+		t.Fatalf("Write(nil) behind EOF: n=%d errno=%v", n, errno)
+	}
+	info, errno := overlay.Stat(ctx, "/workspace/small.txt")
+	if errno != pythonruntime.ErrnoSuccess || info.Size != 5 {
+		t.Fatalf("Stat after zero-byte write behind EOF: size=%d errno=%v, want size=5", info.Size, errno)
+	}
+	if errno := f.Close(); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Close: %v", errno)
+	}
+	overlay.mu.Lock()
+	muts := overlay.collectSurvivingMutationsLocked()
+	openTexts := len(overlay.texts)
+	overlay.mu.Unlock()
+	if len(muts) != 0 || openTexts != 0 {
+		t.Fatalf("zero-byte write behind EOF left muts=%d openTexts=%d, want 0, 0", len(muts), openTexts)
+	}
+}
+
+func TestOverlayOpenFileStatAfterRemoveOrReplaceAndLoadRelease(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	removedContent := []byte("removed-file-content")
+	replacedContent := []byte("replaced-original-bytes")
+	loadedContent := []byte("file-backed-then-edited")
+	testutil.FailErr(t, "seed removed.txt", os.WriteFile(filepath.Join(root, "removed.txt"), removedContent, 0o600))
+	testutil.FailErr(t, "seed replaced.txt", os.WriteFile(filepath.Join(root, "replaced.txt"), replacedContent, 0o600))
+	testutil.FailErr(t, "seed replacement.txt", os.WriteFile(filepath.Join(root, "replacement.txt"), []byte("short"), 0o600))
+	testutil.FailErr(t, "seed loaded.txt", os.WriteFile(filepath.Join(root, "loaded.txt"), loadedContent, 0o600))
+
+	store := NewHostDocumentStore([]HostRootConfig{{ID: "workspace", Dir: root}}, nil, nil)
+	overlay := NewOverlayAdapter(OverlayConfig{
+		ExecutionID: "exec-unlinked-stat",
+		Store:       store,
+		Roots: []RootSpec{{
+			ID:          "workspace",
+			Label:       "main",
+			GuestPath:   "/workspace",
+			PhysicalDir: root,
+			Default:     true,
+		}},
+		CWD: "/workspace",
+	})
+	defer overlay.Close()
+
+	// 1. Open read-only, then remove the file: Stat, seek-end, and Read must all agree.
+	rf, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: "/workspace/removed.txt", Flags: pythonruntime.OpenRead})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Open(removed.txt): %v", errno)
+	}
+	if errno := overlay.Unlink(ctx, "/workspace/removed.txt"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Unlink(removed.txt): %v", errno)
+	}
+	rStat, errno := rf.Stat()
+	if errno != pythonruntime.ErrnoSuccess || rStat.Size != int64(len(removedContent)) {
+		t.Fatalf("removed open handle Stat: size=%d errno=%v, want %d", rStat.Size, errno, len(removedContent))
+	}
+	rEnd, errno := rf.SeekGuest(0, 2)
+	if errno != pythonruntime.ErrnoSuccess || rEnd != int64(len(removedContent)) {
+		t.Fatalf("removed open handle SeekEnd: off=%d errno=%v, want %d", rEnd, errno, len(removedContent))
+	}
+	if _, errno := rf.SeekGuest(0, 0); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("removed open handle SeekStart: %v", errno)
+	}
+	buf := make([]byte, len(removedContent)+8)
+	n, errno := rf.Read(buf)
+	if errno != pythonruntime.ErrnoSuccess || string(buf[:n]) != string(removedContent) {
+		t.Fatalf("removed open handle Read: got %q errno=%v, want %q", string(buf[:n]), errno, string(removedContent))
+	}
+	if errno := rf.Close(); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Close(removed.txt): %v", errno)
+	}
+
+	// 2. Open read-only, then replace the path by rename: open handle keeps original size/bytes.
+	pf, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: "/workspace/replaced.txt", Flags: pythonruntime.OpenRead})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Open(replaced.txt): %v", errno)
+	}
+	if errno := overlay.Rename(ctx, "/workspace/replacement.txt", "/workspace/replaced.txt"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Rename replacement -> replaced: %v", errno)
+	}
+	pStat, errno := pf.Stat()
+	if errno != pythonruntime.ErrnoSuccess || pStat.Size != int64(len(replacedContent)) {
+		t.Fatalf("replaced open handle Stat: size=%d errno=%v, want %d", pStat.Size, errno, len(replacedContent))
+	}
+	pEnd, errno := pf.SeekGuest(0, 2)
+	if errno != pythonruntime.ErrnoSuccess || pEnd != int64(len(replacedContent)) {
+		t.Fatalf("replaced open handle SeekEnd: off=%d errno=%v, want %d", pEnd, errno, len(replacedContent))
+	}
+	if _, errno := pf.SeekGuest(0, 0); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("replaced open handle SeekStart: %v", errno)
+	}
+	pBuf := make([]byte, len(replacedContent)+8)
+	pn, errno := pf.Read(pBuf)
+	if errno != pythonruntime.ErrnoSuccess || string(pBuf[:pn]) != string(replacedContent) {
+		t.Fatalf("replaced open handle Read: got %q errno=%v, want %q", string(pBuf[:pn]), errno, string(replacedContent))
+	}
+	if errno := pf.Close(); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Close(replaced.txt): %v", errno)
+	}
+	// Path stat sees the new replacement file, not the old handle's text.
+	newPathStat, errno := overlay.Stat(ctx, "/workspace/replaced.txt")
+	if errno != pythonruntime.ErrnoSuccess || newPathStat.Size != int64(len("short")) {
+		t.Fatalf("path Stat(replaced.txt): size=%d errno=%v, want %d", newPathStat.Size, errno, len("short"))
+	}
+
+	// 3. Loading a file-backed node on write releases its entry from overlay.texts immediately.
+	wf, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: "/workspace/loaded.txt", Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Open(loaded.txt r+): %v", errno)
+	}
+	if _, errno := wf.Write([]byte("X")); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Write(loaded.txt): %v", errno)
+	}
+	overlay.mu.Lock()
+	openTextsAfterLoad := len(overlay.texts)
+	overlay.mu.Unlock()
+	if openTextsAfterLoad != 0 {
+		t.Fatalf("overlay.texts after load() = %d, want 0", openTextsAfterLoad)
+	}
+	if errno := wf.Close(); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Close(loaded.txt): %v", errno)
 	}
 }

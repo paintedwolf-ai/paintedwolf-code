@@ -13,10 +13,10 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/lineage"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // PortInventory reads host listeners and the processes holding them, marking
@@ -40,7 +40,7 @@ type listenerInspection struct {
 
 func (o listenerInspection) operation(spec toolcontract.CommandSpecification) NativeOperation {
 	return preparedHostBuiltin(spec, func(_ commandprogram.OperationRequest, bound commandprogram.BoundArgv) (hostedBody, error) {
-		query, err := lsofQuery(bound)
+		query, err := lsofQuery(spec, bound)
 		if err != nil {
 			return nil, err
 		}
@@ -51,20 +51,20 @@ func (o listenerInspection) operation(spec toolcontract.CommandSpecification) Na
 	})
 }
 
-func lsofQuery(bound commandprogram.BoundArgv) (lineage.ListenerQuery, error) {
+func lsofQuery(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) (lineage.ListenerQuery, error) {
 	if len(bound.Operands()) != 0 {
-		return lineage.ListenerQuery{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "lsof", "reason": "takes no operands"})
+		return lineage.ListenerQuery{}, projectpaths.RefuseArguments(spec.Name, spec.Argv)
 	}
 	var query lineage.ListenerQuery
 	if option, ok := bound.Last("-i"); ok {
 		value, err := lsofEndpoint(option.Values[0].Value)
 		if err != nil {
-			return lineage.ListenerQuery{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "lsof", "word": option.Values[0].Value, "expected": ":PORT, TCP:PORT or UDP:PORT"})
+			return lineage.ListenerQuery{}, projectpaths.RefuseOperandEarly(spec.Name, spec.Argv, option.Values[0].Value, ":PORT, TCP:PORT or UDP:PORT")
 		}
 		query = value
 	}
 	if option, ok := bound.Last("-s"); ok && !strings.EqualFold(option.Values[0].Value, "TCP:LISTEN") {
-		return lineage.ListenerQuery{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "lsof", "word": option.Values[0].Value, "expected": "TCP:LISTEN"})
+		return lineage.ListenerQuery{}, projectpaths.RefuseOperandEarly(spec.Name, spec.Argv, option.Values[0].Value, "TCP:LISTEN")
 	}
 	return query, nil
 }

@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-requires_facts: [paintedwolf.database_namespace, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.next_steps, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_commits, paintedwolf.database_generation, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_namespace, paintedwolf.database_resume, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_DATABASE_NAME_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable
@@ -16,9 +16,9 @@ what: >-
 cause: >-
   Only the databases listed for this session can be opened.
 why: >-
-  Nothing was read or changed.
+  Nothing was opened under that name.{% if paintedwolf.database_commits %} Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}{% if paintedwolf.database_generation %}, saved as generation {{ paintedwolf.database_generation }}{% endif %}.{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
 fix: >-
-  {% if paintedwolf.database_visible %}Session databases: {{ paintedwolf.database_visible }}{% if paintedwolf.database_visible_more %} and {{ paintedwolf.database_visible_more }} more{% endif %}.{% else %}{% if paintedwolf.database_namespace %}No session database is visible in this view.{% endif %}{% endif %} {{ paintedwolf.next_steps }}
+  {% if paintedwolf.database_commits %}Keep the confirmed commits and do not replay them. {% endif %}{% if paintedwolf.database_resume %}{{ paintedwolf.database_resume }} {% endif %}{% if paintedwolf.database_visible %}Session databases: {{ paintedwolf.database_visible }}{% if paintedwolf.database_visible_more %} and {{ paintedwolf.database_visible_more }} more{% endif %}.{% else %}{% if paintedwolf.database_namespace %}No session database is visible in this view.{% endif %}{% endif %} {{ paintedwolf.next_steps }}
 instead: ''
 x-paintedwolf-scenarios:
   - id: listed
@@ -42,3 +42,17 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_namespace: '"$db"'
+  - id: after-commits
+    vars:
+      tool: command
+      database_visible: ['"$db/app.db"']
+      database_commits: 2
+      database_generation: 47
+      database_resume_line: 3
+      database_resume_text: '`ATTACH ''@db/lost.db'' AS lost`'
+      program_effects_final: true
+      program_completed_effects: 1
+      program_uncertain_effects: 0
+    expect_contains:
+      - "47"
+      - '"$db/app.db"'

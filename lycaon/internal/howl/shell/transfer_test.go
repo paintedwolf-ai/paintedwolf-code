@@ -16,7 +16,6 @@ func transferOwner(h *testHost, op, path string) Invocation {
 func TestTableHandoff(t *testing.T) {
 	h := graphHost(t)
 	key := [32]byte{1, 2, 3}
-	const peer = "/db/peer.db"
 	invoke(t, h, "seed", 0, "", mainPath, `
  BEGIN;
  CREATE TABLE queue(id INTEGER PRIMARY KEY AUTOINCREMENT,n TEXT UNIQUE,value,created TIMESTAMP,nlen AS(length(n)));
@@ -27,40 +26,61 @@ func TestTableHandoff(t *testing.T) {
  COMMIT;`)
 	var image bytes.Buffer
 	tfr, err := Export(t.Context(), transferOwner(h, "export", mainPath), "queue", &image, key)
-	if err != nil || !strings.HasPrefix(image.String(), "SQLite format 3") || strings.Contains(image.String(), "excluded-content") || tfr.Generation != 1 {
+	if err != nil || !strings.HasPrefix(image.String(), "SQLite format 3") || strings.Contains(image.String(), "excluded-content") || strings.Contains(image.String(), tfr.RootID) || tfr.Generation != 1 {
 		t.Fatalf("export %+v %v", tfr, err)
 	}
 	corrupted := bytes.Clone(image.Bytes())
 	corrupted[0]++
-	for _, data := range [][]byte{corrupted, image.Bytes()[1:], nil} {
-		r, err := Import(t.Context(), transferOwner(h, "deny", peer), bytes.NewReader(data), key, tfr, 0)
+	described := bytes.Clone(image.Bytes())
+	described[len(described)-40]++
+	longer := bytes.Clone(image.Bytes())
+	longer[len(longer)-1]++
+	for _, data := range [][]byte{corrupted, described, longer, image.Bytes()[1:], image.Bytes()[:image.Len()-1], nil} {
+		r, err := Import(t.Context(), transferOwner(h, "deny", peer), bytes.NewReader(data), key, 0)
 		if err == nil || len(r.Commits) > 0 {
 			t.Fatalf("unverified import %+v", r)
 		}
 	}
-	rejected := func(gen int64, id string, tfr Transfer) {
+	rejected := func(gen int64, id string, key [32]byte) {
 		t.Helper()
-		r, err := Import(t.Context(), transferOwner(h, id, peer), bytes.NewReader(image.Bytes()), key, tfr, gen)
+		r, err := Import(t.Context(), transferOwner(h, id, peer), bytes.NewReader(image.Bytes()), key, gen)
 		if err == nil || len(r.Commits) > 0 {
 			t.Fatalf("forbidden import %+v", r)
 		}
 	}
-	forged := tfr
-	forged.Table = "calls"
-	rejected(0, "forged", forged)
+	rejected(0, "another chat", [32]byte{3, 2, 1})
 	h.blocked["rootA"] = true
-	rejected(0, "revoked", tfr)
+	rejected(0, "revoked", key)
 	h.blocked["rootA"] = false
 	invoke(t, h, "other", 0, "", peer, "CREATE TABLE existing(x)")
-	rejected(0, "stale", tfr)
-	r, err := Import(t.Context(), transferOwner(h, "ok", peer), bytes.NewReader(image.Bytes()), key, tfr, 1)
+	rejected(0, "stale", key)
+	r, err := Import(t.Context(), transferOwner(h, "ok", peer), bytes.NewReader(image.Bytes()), key, 1)
 	if err != nil || len(r.Commits) != 1 || r.Commits[0].Generation != 2 {
 		t.Fatalf("import %+v %v", r, err)
 	}
-	rejected(2, "collision", tfr)
+	rejected(2, "collision", key)
 	invoke(t, h, "check", 0, "1|José|blob|00FF|2024-01-01|4\n3||null|||\n9\n", peer, "SELECT id,n,typeof(value),hex(value),+created,nlen FROM queue INDEXED BY reviewer ORDER BY id; INSERT INTO queue(n) VALUES('new') RETURNING id")
 	h.blocked["rootA"] = true
 	invoke(t, h, "hidden", 1, "", peer, "SELECT count(*) FROM queue")
+}
+
+// Every table that cannot be exported has its own reason, so the caller never
+// mistakes a refusal for a failure to read the database.
+func TestRefusedExportHasAReason(t *testing.T) {
+	h := graphHost(t)
+	invoke(t, h, "seed", 0, "", mainPath, `
+ BEGIN;
+ CREATE TABLE parent(id INTEGER PRIMARY KEY);
+ CREATE TABLE child(id INTEGER PRIMARY KEY,p REFERENCES parent(id));
+ CREATE TABLE payload AS SELECT zeroblob(8388609) AS v;
+ COMMIT;`)
+	for table, want := range map[string]ErrorKind{"absent": UnknownObject, "calls": Unsupported, "child": Unsupported, "payload": BudgetExceeded} {
+		var image bytes.Buffer
+		_, err := Export(t.Context(), transferOwner(h, "export-"+table, mainPath), table, &image, [32]byte{1})
+		if Kind(err) != want || image.Len() != 0 {
+			t.Errorf("%s: %v, want kind %v, %d bytes", table, err, want, image.Len())
+		}
+	}
 }
 
 func TestCheckpointRestore(t *testing.T) {
@@ -128,7 +148,7 @@ func TestCheckpointTierAndCascades(t *testing.T) {
 }
 
 func TestCheckpointIdentity(t *testing.T) {
-	for _, mutation := range []string{"", "c0=1", "c0=x'31'", "c2=8"} {
+	for _, mutation := range []string{"", "c0=1", "c0=x'31'", "rowid=8"} {
 		h := graphHost(t)
 		invoke(t, h, "prepare", 0, "", mainPath, `BEGIN; CREATE TABLE q(v,score REAL); CREATE UNIQUE INDEX by_value ON q(v); INSERT INTO q(rowid,v,score) VALUES(7,'1',-1.5),(40,NULL,2); COMMIT;`)
 		invoke(t, h, "discard", 0, "", mainPath, "CREATE TEMP TABLE q(v); DROP TABLE main.q")
@@ -136,7 +156,7 @@ func TestCheckpointIdentity(t *testing.T) {
 		if mutation != "" {
 			s, err := openWorkspace(t.Context(), in, mainPath, false)
 			testutil.FailErr(t, "open workspace", err)
-			if _, err = s.store.c.ExecContext(t.Context(), "UPDATE main."+backupName("q")+" SET "+mutation+" WHERE rowid=1"); err != nil {
+			if _, err = s.store.c.ExecContext(t.Context(), "UPDATE main."+backupName("q")+" SET "+mutation+" WHERE rowid=7"); err != nil {
 				testutil.FailErr(t, "exec context", err)
 			}
 			if err := s.close(t.Context()); err != nil {

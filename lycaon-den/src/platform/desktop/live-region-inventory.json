@@ -15,6 +15,7 @@
   "components/CriticalStopStage.tsx": 1,
   "components/databases/DatabaseArchiveActions.tsx": 1,
   "components/databases/InvestigationActions.tsx": 1,
+  "components/databases/ReadOnlyRequestStatus.tsx": 1,
   "components/databases/SessionDatabasesPanel.tsx": 2,
   "components/EngineStartupStage.tsx": 6,
   "components/git/GitCheckoutModal.tsx": 1,

@@ -110,6 +110,9 @@ func (d *Directory) stage(ctx context.Context, e Entry) (*Stage, error) {
 			_ = d.dropImage(st.id)
 		}
 	}()
+	if _, err := d.activation(ctx, e.Key, "ro"); err != nil {
+		return nil, err
+	}
 	committed := filepath.Join(d.dir, e.Key+".sqlite")
 	info, err := os.Lstat(committed)
 	switch {

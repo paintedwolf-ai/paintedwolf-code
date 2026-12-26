@@ -439,7 +439,8 @@ func (p *handlerErrorProgram) isCodeType(t types.Type) bool {
 }
 
 // indexStores records every value the program stores into a code-typed field,
-// map, or package variable, so a code read back from one resolves to them.
+// map, or package variable, so a code read back from one resolves to them. It
+// also records what function a package variable holds.
 func (p *handlerErrorProgram) indexStores() {
 	for fn := range p.funcs {
 		for _, block := range fn.Blocks {
@@ -450,6 +451,12 @@ func (p *handlerErrorProgram) indexStores() {
 						p.callSites[callee] = append(p.callSites[callee], callSite{in.Common(), fn})
 					}
 				case *ssa.Store:
+					if _, ok := in.Val.Type().Underlying().(*types.Signature); ok {
+						if global, ok := in.Addr.(*ssa.Global); ok {
+							p.globalStores[global] = append(p.globalStores[global], storedValue{in.Val, fn})
+						}
+						continue
+					}
 					if !p.isCodeType(in.Val.Type()) {
 						continue
 					}

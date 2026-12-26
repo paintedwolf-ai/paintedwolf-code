@@ -3,6 +3,7 @@ package projectpaths
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
@@ -58,17 +59,21 @@ func (p *ProgramPaths) commandOutput(ctx context.Context, name string, argv comm
 			return 0, pathLimit("argument_bytes", "bytes", p.argumentLimit, int64(len(arg.Value)))
 		}
 		if strings.IndexByte(arg.Value, 0) >= 0 {
-			return 0, invalidOperand(arg.Value, "NUL in scalar operand")
+			return 0, invalidOperand(arg.Value, OperandEmptyOrNUL)
 		}
 	}
 	spec, ok := p.specs[name]
 	if !ok {
-		return 0, invalidOperand(name, "not a path operation")
+		return 0, fmt.Errorf("%s is not a path operation", name)
 	}
 	bound, err := commandprogram.CatalogBinder{}.Bind(spec, argv)
 	var argvErr *commandprogram.ArgvError
 	if errors.As(err, &argvErr) {
-		return 0, &PathError{Code: argvErr.Code, Operand: argvErr.Word, Command: name, ExpectedForm: spec.Argv, Cause: errors.New(argvErr.Expected)}
+		refused := &PathError{Code: argvErr.Code, Operand: argvErr.Word, Command: name, ExpectedForm: spec.Argv}
+		if refused.Code == policycode.CommandOperandInvalid {
+			refused.Reason = OperandArguments
+		}
+		return 0, refused
 	}
 	if err != nil {
 		return 0, err
@@ -79,12 +84,10 @@ func (p *ProgramPaths) commandOutput(ctx context.Context, name string, argv comm
 		return 0, err
 	}
 	args := bound.Operands().Values()
-	usage := func(reason string) error {
-		return &PathError{Code: policycode.CommandOperandInvalid, Operand: name, Command: name, ExpectedForm: spec.Argv, Cause: errors.New(reason)}
-	}
+	usage := &PathError{Code: policycode.CommandOperandInvalid, Reason: OperandArguments, Operand: name, Command: name, ExpectedForm: spec.Argv}
 	if name == "native_path" {
 		if !bound.EndOfOptions || len(args) == 0 || !operandsFollowEnd(argv) {
-			return 0, usage("expected [-0] -- PATH ...")
+			return 0, usage
 		}
 		_, nul := bound.Last("-0")
 		return 0, p.NativePaths(ctx, args, nul, output)
@@ -95,18 +98,18 @@ func (p *ProgramPaths) commandOutput(ctx context.Context, name string, argv comm
 		return 0, basenameOutput(bound, args, output, usage)
 	case "dirname":
 		if len(args) != 1 {
-			return 0, usage("expected one PATH")
+			return 0, usage
 		}
 		_, err := io.WriteString(output, filepath.Dir(args[0])+"\n")
 		return 0, err
 	case "pwd":
 		if len(args) != 0 {
-			return 0, usage("pwd accepts no operands")
+			return 0, usage
 		}
 		return 0, p.printWorkingDirectory(ctx, physicalForm(bound), output)
 	case "cd":
 		if len(args) > 1 {
-			return 0, usage("cd accepts at most one PATH")
+			return 0, usage
 		}
 		operand := ""
 		if len(args) == 1 {
@@ -115,16 +118,16 @@ func (p *ProgramPaths) commandOutput(ctx context.Context, name string, argv comm
 		return 0, p.changeDirectory(ctx, operand, physicalForm(bound), output)
 	case "realpath":
 		if len(args) == 0 {
-			return 0, usage("expected at least one PATH")
+			return 0, usage
 		}
 		return p.realpathOutput(ctx, bound, args, output, nonNilWriter(streams.Error))
 	case "readlink":
 		if len(args) == 0 {
-			return 0, usage("expected at least one PATH")
+			return 0, usage
 		}
 		return p.readlinkOutput(ctx, bound, args, output)
 	}
-	return 0, invalidOperand(name, "not a path operation")
+	return 0, fmt.Errorf("%s is not a path operation", name)
 }
 
 // WithPathRejection joins a catalog path diagnostic with its public rejection,
@@ -134,7 +137,8 @@ func WithPathRejection(err error, span toolcontract.SourceSpan) error {
 	if !errors.As(err, &pathErr) {
 		return err
 	}
-	data := map[string]any{"path": pathErr.Operand, "reason": pathErr.Cause.Error(), "source_start_byte": span.StartByte, "source_end_byte": span.EndByte, "source_line": span.Line, "source_column": span.Column, "limit_id": pathErr.LimitID, "maximum": pathErr.Maximum, "observed": pathErr.Observed, "command": pathErr.Command, "expected_form": pathErr.ExpectedForm, "resource_unit": pathErr.ResourceUnit}
+	data := pathErr.Facts()
+	data["source_start_byte"], data["source_end_byte"], data["source_line"], data["source_column"] = span.StartByte, span.EndByte, span.Line, span.Column
 	return errors.Join(err, &toolrejection.ToolReject{Code: pathErr.Code, Data: data})
 }
 

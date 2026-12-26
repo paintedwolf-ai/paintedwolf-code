@@ -92,7 +92,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	launch := agentCommandLaunch(tctx, "command", bound.confinement, bound.lease, commandLine).WithTrustedEnvironment(l.BaseEnvironment)
 	opts, err := lycexec.AgentLaunchOptions(launch, cwd, request.Environment, tctx.Host.HostResourcePathExtra)
 	if err != nil {
-		return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": toolcontract.ExternalLaunchForm(), "reason": err.Error(), "expected": "an environment without host-reserved keys"})
+		return refusedResult(policycode.CommandOperandInvalid), errors.Join(err, projectpaths.RefuseOperandEarly(toolcontract.ExternalLaunchForm(), "", argv[0], "an environment without host-reserved keys"))
 	}
 	if _, err := lycexec.LaunchLookup(argv[0], opts); confine.IsCommandNotFound(err) {
 		_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "bash: %s: command not found\n", argv[0])

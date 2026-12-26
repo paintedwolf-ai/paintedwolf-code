@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -161,17 +162,20 @@ func TestReviewEffects(t *testing.T) {
         CREATE TABLE linked(n REFERENCES records(id) ON UPDATE CASCADE ON DELETE CASCADE);
         INSERT INTO records VALUES(1,'unchanged');
         INSERT INTO linked VALUES(1); COMMIT`)
-	for _, test := range []struct{ sql, effect, nested string }{
-		{"DELETE FROM records", "delete (all rows)", "delete (up to all rows)"},
-		{"DELETE FROM main.records WHERE id=1", "delete (filtered)", "delete (up to all rows)"},
-		{"UPDATE records SET id=2 WHERE value='private literal'", "update (filtered)", "update (up to all rows)"},
-		{"UPDATE records SET value=(SELECT 'redact' WHERE id=1)", "update (all rows)", ""},
-		{"WITH inputs AS (SELECT 1 WHERE 1) DELETE FROM records WHERE id IN inputs", "delete (up to all rows)", "delete (up to all rows)"},
-		{"INSERT OR REPLACE INTO records VALUES(1,'private literal')", "replace", ""},
-		{"ALTER TABLE records DROP COLUMN value", "drop column", ""},
-		{"DROP TABLE records", "drop table", "delete (up to all rows)"},
+	for _, test := range []struct {
+		sql            string
+		effect, nested schema.WriteEffect
+	}{
+		{"DELETE FROM records", schema.EffectDeleteAll, schema.EffectDelete},
+		{"DELETE FROM main.records WHERE id=1", schema.EffectDeleteFiltered, schema.EffectDelete},
+		{"UPDATE records SET id=2 WHERE value='private literal'", schema.EffectUpdateFiltered, schema.EffectUpdate},
+		{"UPDATE records SET value=(SELECT 'redact' WHERE id=1)", schema.EffectUpdateAll, ""},
+		{"WITH inputs AS (SELECT 1 WHERE 1) DELETE FROM records WHERE id IN inputs", schema.EffectDelete, schema.EffectDelete},
+		{"INSERT OR REPLACE INTO records VALUES(1,'private literal')", schema.EffectReplace, ""},
+		{"ALTER TABLE records DROP COLUMN value", schema.EffectDropColumn, ""},
+		{"DROP TABLE records", schema.EffectDropTable, schema.EffectDelete},
 	} {
-		t.Run(test.effect, func(t *testing.T) {
+		t.Run(string(test.effect), func(t *testing.T) {
 			refused := errors.New("refused")
 			in := transferOwner(h, "refuse", mainPath)
 			in.Args = append(in.Args, test.sql)

@@ -37,9 +37,11 @@ type workerHistoryTestEnv struct {
 	// investigations applies reviewed investigation transfers.
 	investigations workerresults.InvestigationAssignments
 	records        *workerrecords.Store
-	projectID      string
-	sessionID      string
-	childID        string
+	// databases holds every actor's private database files once bound.
+	databases string
+	projectID string
+	sessionID string
+	childID   string
 }
 
 func newWorkerHistoryTestEnv(t *testing.T) *workerHistoryTestEnv {

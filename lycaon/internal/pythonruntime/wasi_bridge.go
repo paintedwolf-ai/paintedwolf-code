@@ -712,17 +712,28 @@ func (f *workspaceSysFile) Pread(buf []byte, offset int64) (int, experimentalsys
 	return n, ErrnoToSys(readErr)
 }
 
+func (f *workspaceSysFile) reserveStagedBytes() func(int64) bool {
+	if f.fs.meter == nil {
+		return nil
+	}
+	return func(delta int64) bool {
+		return f.fs.meter.ReserveStagedBytes(delta, "")
+	}
+}
+
 func (f *workspaceSysFile) Write(buf []byte) (int, experimentalsys.Errno) {
 	if f.fs.latch != nil && f.fs.latch.Stopped() {
 		return 0, experimentalsys.EACCES
 	}
-	if f.fs.meter != nil && len(buf) > 0 {
-		if !f.fs.meter.ReserveStagedBytes(int64(len(buf)), "") {
-			return 0, experimentalsys.EACCES
-		}
-		if !f.fs.meter.ReserveHostWork(1, "") {
-			return 0, experimentalsys.EACCES
-		}
+	if f.fs.meter != nil && len(buf) > 0 && !f.fs.meter.ReserveHostWork(1, "") {
+		return 0, experimentalsys.EACCES
+	}
+	if mf, ok := f.file.(MeteredGuestFile); ok {
+		n, errno := mf.WriteMetered(buf, f.reserveStagedBytes())
+		return n, ErrnoToSys(errno)
+	}
+	if f.fs.meter != nil && !f.fs.meter.ReserveStagedBytes(int64(len(buf)), "") {
+		return 0, experimentalsys.EACCES
 	}
 	n, errno := f.file.Write(buf)
 	return n, ErrnoToSys(errno)
@@ -735,13 +746,8 @@ func (f *workspaceSysFile) Pwrite(buf []byte, offset int64) (int, experimentalsy
 	if f.fs.latch != nil && f.fs.latch.Stopped() {
 		return 0, experimentalsys.EACCES
 	}
-	if f.fs.meter != nil && len(buf) > 0 {
-		if !f.fs.meter.ReserveStagedBytes(int64(len(buf)), "") {
-			return 0, experimentalsys.EACCES
-		}
-		if !f.fs.meter.ReserveHostWork(1, "") {
-			return 0, experimentalsys.EACCES
-		}
+	if f.fs.meter != nil && len(buf) > 0 && !f.fs.meter.ReserveHostWork(1, "") {
+		return 0, experimentalsys.EACCES
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -752,7 +758,19 @@ func (f *workspaceSysFile) Pwrite(buf []byte, offset int64) (int, experimentalsy
 	if _, errno = f.file.SeekGuest(offset, io.SeekStart); errno != ErrnoSuccess {
 		return 0, ErrnoToSys(errno)
 	}
-	n, writeErr := f.file.Write(buf)
+	var (
+		n        int
+		writeErr Errno
+	)
+	if mf, ok := f.file.(MeteredGuestFile); ok {
+		n, writeErr = mf.WriteMetered(buf, f.reserveStagedBytes())
+	} else {
+		if f.fs.meter != nil && !f.fs.meter.ReserveStagedBytes(int64(len(buf)), "") {
+			_, _ = f.file.SeekGuest(origPos, io.SeekStart)
+			return 0, experimentalsys.EACCES
+		}
+		n, writeErr = f.file.Write(buf)
+	}
 	_, _ = f.file.SeekGuest(origPos, io.SeekStart)
 	return n, ErrnoToSys(writeErr)
 }
@@ -773,6 +791,9 @@ func (f *workspaceSysFile) Seek(offset int64, whence int) (int64, experimentalsy
 func (f *workspaceSysFile) Truncate(size int64) experimentalsys.Errno {
 	if f.fs.latch != nil && f.fs.latch.Stopped() {
 		return experimentalsys.EACCES
+	}
+	if mf, ok := f.file.(MeteredGuestFile); ok {
+		return ErrnoToSys(mf.TruncateMetered(size, f.reserveStagedBytes()))
 	}
 	return ErrnoToSys(f.file.Truncate(size))
 }

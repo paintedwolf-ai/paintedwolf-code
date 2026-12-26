@@ -146,17 +146,28 @@ func (r DocumentRevision) Matches(other DocumentRevision) bool {
 	if r.Absent != other.Absent {
 		return false
 	}
+	if r.UnsavedDraft != other.UnsavedDraft {
+		return false
+	}
 	if r.Absent {
 		return r.Version == 0 || other.Version == 0 || r.Version == other.Version
 	}
 	if r.DocumentID != "" && other.DocumentID != "" && r.DocumentID != other.DocumentID {
 		return false
 	}
-	if r.Version != other.Version {
+	if r.Version != 0 && other.Version != 0 && r.Version != other.Version {
 		return false
 	}
 	if r.DiskSHA256 != "" && other.DiskSHA256 != "" && r.DiskSHA256 != other.DiskSHA256 {
 		return false
+	}
+	if (r.Version == 0 || other.Version == 0) && (r.DiskSHA256 == "" || other.DiskSHA256 == "") {
+		if r.BackingIdentity != "" && other.BackingIdentity != "" && r.BackingIdentity != other.BackingIdentity {
+			return false
+		}
+		if r.HasModTime && other.HasModTime && r.ModTimeUnixNano != other.ModTimeUnixNano {
+			return false
+		}
 	}
 	return true
 }
@@ -181,7 +192,8 @@ type RootSpec struct {
 type DocumentSnapshot struct {
 	Target     pythonruntime.CanonicalTarget
 	Revision   DocumentRevision
-	Bytes      []byte
+	Size       int64
+	Text       *Text // only of a file, from ReadDocument; its reader closes it
 	Mode       fs.FileMode
 	AccessTime time.Time
 	ModTime    time.Time
@@ -645,7 +657,8 @@ func (s *MemoryDocumentStore) ReadDocument(_ context.Context, target pythonrunti
 	return DocumentSnapshot{
 		Target:     resolvedTarget,
 		Revision:   rev,
-		Bytes:      payload,
+		Size:       int64(len(payload)),
+		Text:       memoryText(payload),
 		Mode:       e.mode,
 		ModTime:    e.modTime,
 		IsDir:      e.isDir,

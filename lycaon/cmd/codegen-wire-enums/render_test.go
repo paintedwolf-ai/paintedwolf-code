@@ -10,7 +10,7 @@ import (
 )
 
 func TestConstNaming(t *testing.T) {
-	e := EnumDef{Name: "EventTopic", GoConstPrefix: "EventTopic", Values: []EnumValue{
+	e := EnumDef{Name: "EventTopic", GoConstPrefix: new("EventTopic"), Values: []EnumValue{
 		{ID: "llm", Go: "LLM"},
 		{ID: "model_policy"},
 	}}
@@ -23,7 +23,7 @@ func TestConstNaming(t *testing.T) {
 		t.Fatalf("model_policy → %q %v", n, err)
 	}
 
-	bucket := EnumDef{Name: "LocalDataBucketId", GoConstPrefix: "LocalDataBucket", Values: []EnumValue{
+	bucket := EnumDef{Name: "LocalDataBucketId", GoConstPrefix: new("LocalDataBucket"), Values: []EnumValue{
 		{ID: "osv_cache", Go: "OSVCache"},
 		{ID: "web_index"},
 	}}
@@ -38,7 +38,7 @@ func TestConstNaming(t *testing.T) {
 }
 
 func TestRenderGoEmitsAllValues(t *testing.T) {
-	e := EnumDef{Name: "FindingLevel", GoConstPrefix: "FindingLevel", Values: []EnumValue{
+	e := EnumDef{Name: "FindingLevel", GoConstPrefix: new("FindingLevel"), Values: []EnumValue{
 		{ID: "critical"},
 		{ID: "high"},
 	}}
@@ -59,7 +59,7 @@ func TestRenderGoEmitsAllValues(t *testing.T) {
 }
 
 func TestRenderGoEmitsDeprecatedSuccessors(t *testing.T) {
-	e := EnumDef{Name: "FindingKind", GoConstPrefix: "FindingKind", Values: []EnumValue{
+	e := EnumDef{Name: "FindingKind", GoConstPrefix: new("FindingKind"), Values: []EnumValue{
 		{ID: "old_kind", Deprecated: true, Successor: "new_kind"},
 		{ID: "new_kind"},
 	}}
@@ -93,7 +93,7 @@ func TestRetiredValueKeepsItsDeclarationWithoutSuccessor(t *testing.T) {
 			}
 		})
 	}
-	body, err := renderGo(EnumDef{Name: "FindingKind", GoConstPrefix: "FindingKind", Values: []EnumValue{retired, {ID: "new_kind"}}})
+	body, err := renderGo(EnumDef{Name: "FindingKind", GoConstPrefix: new("FindingKind"), Values: []EnumValue{retired, {ID: "new_kind"}}})
 	testutil.FailErr(t, "renderGo failed", err)
 	if got := strings.Count(string(body), "// Retired:"); got != 1 {
 		t.Fatalf("retired markers = %d, want 1:\n%s", got, body)
@@ -104,7 +104,7 @@ func TestRetiredValueKeepsItsDeclarationWithoutSuccessor(t *testing.T) {
 }
 
 func TestRenderGoEmitsHTTPStatus(t *testing.T) {
-	e := EnumDef{Name: "ApiErrorCode", GoConstPrefix: "ApiErrorCode", HTTPStatus: true, Values: []EnumValue{
+	e := EnumDef{Name: "ApiErrorCode", GoConstPrefix: new("ApiErrorCode"), HTTPStatus: true, Values: []EnumValue{
 		{ID: "scan_not_found", Status: 404},
 		{ID: "session_not_found", Status: 404},
 		{ID: "invalid_request", Status: 400},

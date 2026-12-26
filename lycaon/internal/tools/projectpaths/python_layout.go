@@ -1,6 +1,7 @@
 package projectpaths
 
 import (
+	"errors"
 	"path"
 	"path/filepath"
 	"slices"
@@ -60,6 +61,7 @@ type PythonLayout struct {
 	SessionScratchDir    string
 	SessionOutputDir     string
 	SharedTempDir        string
+	UnavailableRoots     map[string]error
 }
 
 // BuildPythonLayout constructs the caller's immutable Python invocation layout
@@ -67,6 +69,16 @@ type PythonLayout struct {
 func BuildPythonLayout(tc tools.ToolContext, readOnly bool) PythonLayout {
 	active, _ := projectroot.ActiveRoot(tc.Source.Roots, tc.Source.ActiveRootID)
 	raw := make([]PythonMountEntry, 0, len(tc.Source.Roots)+2)
+	var unavailable map[string]error
+	recordUnavailable := func(rootID string, err error) {
+		if unavailable == nil {
+			unavailable = make(map[string]error)
+		}
+		if err == nil {
+			err = errors.New("root directory unavailable")
+		}
+		unavailable[rootID] = err
+	}
 
 	for _, root := range tc.Source.Roots {
 		if root.Outside || root.Path == "" || root.ID == "" {
@@ -74,10 +86,12 @@ func BuildPythonLayout(tc tools.ToolContext, readOnly bool) PythonLayout {
 		}
 		dir, err := tools.CallerRootDir(tc, root)
 		if err != nil || strings.TrimSpace(dir) == "" {
+			recordUnavailable(root.ID, err)
 			continue
 		}
 		branch, err := tc.SourceBranch(root.ID)
 		if err != nil {
+			recordUnavailable(root.ID, err)
 			continue
 		}
 		label := root.Label
@@ -194,6 +208,7 @@ func BuildPythonLayout(tc tools.ToolContext, readOnly bool) PythonLayout {
 		SessionScratchDir: scratchDir,
 		SessionOutputDir:  outputDir,
 		SharedTempDir:     sharedTempDir,
+		UnavailableRoots:  unavailable,
 	}
 	for p := range blockedSet {
 		layout.BlockedPaths = append(layout.BlockedPaths, p)

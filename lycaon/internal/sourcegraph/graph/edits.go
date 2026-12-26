@@ -20,7 +20,7 @@ func identifier(s string) bool {
 }
 
 func (q *selection) edit(d *document, at place, original, next, evidence string) bool {
-	if len(q.hunks) >= 4096 || at.node == 0 || d.unit.generated() || d.unit.text[at.start:at.end] != original || original == next || !identifier(next) {
+	if at.node == 0 || d.unit.generated() || d.unit.text[at.start:at.end] != original || original == next || !identifier(next) {
 		return false
 	}
 	q.hunks = append(q.hunks, relation.Hunk{Path: d.unit.file.Path, EvidenceID: evidence, Original: original, Replacement: next, Digest: d.unit.file.Digest, Start: at.start, End: at.end})

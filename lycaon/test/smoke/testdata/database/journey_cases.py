@@ -229,7 +229,8 @@ def crash(client):
     """
     proc = client.process
     if hasattr(proc, "crash"):
-        proc.crash()
+        status = proc.crash()
+        require(status == -signal.SIGKILL, f"crashed sidecar reported status {status}")
         print("crashed sidecar", proc.pid, flush=True)
         return
     require(proc.poll() is None, f"sidecar already exited ({proc.returncode})")

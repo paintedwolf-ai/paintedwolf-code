@@ -135,8 +135,8 @@ func TestScriptBoundaries(t *testing.T) {
 	if err := b.run(t.Context(), s); err != nil {
 		t.Fatalf("adversarial input: %v", err)
 	}
-	if s.statements != 1 || s.bytes != 40001 {
-		t.Fatalf("statements=%d output=%d", s.statements, s.bytes)
+	if s.statements != 1 || s.output != (outputBytes{delivered: 40001}) {
+		t.Fatalf("statements=%d output=%d", s.statements, s.output.delivered)
 	}
 	invoke(t, h, "comments", 0, "a\r\nb\n", mainPath, "SELECT 'a\r\nb';")
 	invoke(t, h, "verify", 1, "", mainPath, "SELECT * FROM danger")

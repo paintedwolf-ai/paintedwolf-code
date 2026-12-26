@@ -20,13 +20,21 @@ type previewQueue struct {
 	count  int
 }
 
-func (q *previewQueue) Enqueue(ctx context.Context, intent relation.Intent) error {
-	q.count++
-	q.intent = intent
-	plan, err := q.source.Preview(ctx, intent)
-	q.plan = plan
-	return err
+func (q *previewQueue) Admit(context.Context, []relation.Intent) error { return nil }
+
+func (q *previewQueue) Enqueue(ctx context.Context, waiting []relation.Intent) map[string]error {
+	left := map[string]error{}
+	for _, intent := range waiting {
+		q.count++
+		q.intent = intent
+		var err error
+		if q.plan, err = q.source.Preview(ctx, intent); err != nil {
+			left[intent.PlanID] = err
+		}
+	}
+	return left
 }
+
 func (q *previewQueue) Catalog(context.Context, string) (map[string][][]any, error) {
 	return map[string][][]any{"edit_plans": nil, "edit_hunks": nil}, nil
 }

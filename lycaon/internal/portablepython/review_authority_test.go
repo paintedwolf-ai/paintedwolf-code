@@ -49,7 +49,7 @@ conn.close()
 			View:      "primary",
 			Surface:   "agent",
 			Roots:     []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir()}},
-			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
+			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) portablepython.Databases { return s.databases }},
 		})
 		testutil.FailErr(t, "execute", err)
 		if resp.ExitCode != 0 || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePublished {
@@ -93,7 +93,7 @@ conn.close()
 			View:      "primary",
 			Surface:   "agent",
 			Roots:     []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir()}},
-			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
+			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) portablepython.Databases { return s.databases }},
 		})
 		testutil.FailErr(t, "execute", err)
 		if resp.ExitCode != 0 {
@@ -138,7 +138,7 @@ conn.close()
 			View:      "primary",
 			Surface:   "agent",
 			Roots:     []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir()}},
-			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
+			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) portablepython.Databases { return s.databases }},
 		})
 		testutil.FailErr(t, "execute", err)
 		if resp.ExitCode != 0 || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePublished {
@@ -191,7 +191,7 @@ conn.close()
 			View:      "primary",
 			Surface:   "agent",
 			Roots:     []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir()}},
-			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
+			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) portablepython.Databases { return s.databases }},
 		})
 		testutil.FailErr(t, "execute", err)
 		if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseRefused {
@@ -243,7 +243,7 @@ with open("/workspace/secret_note.txt", "w") as f:
 				}
 				return review, nil
 			}},
-			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
+			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) portablepython.Databases { return s.databases }},
 		})
 		testutil.FailErr(t, "execute", err)
 		if resp.ExitCode != 0 || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePublished {
@@ -301,7 +301,7 @@ conn.close()
 		View:      "primary",
 		Surface:   "agent",
 		Roots:     []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir()}},
-		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
+		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) portablepython.Databases { return s.databases }},
 	})
 	testutil.FailErr(t, "execute", err)
 	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseRefused {
