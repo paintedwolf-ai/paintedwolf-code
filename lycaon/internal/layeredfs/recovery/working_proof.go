@@ -141,20 +141,18 @@ func (c *Coordinator) ProveWorkerRelease(ctx context.Context, workerID string, r
 	return proof, nil
 }
 
-// PreparedManifests returns the retained layers that supplied the
-// folder's initial files, in the same precedence order as preparation.
-func (p *WorkingProof) PreparedManifests(ctx context.Context, ids []string) ([]checkpoint.Manifest, error) {
+// Preparation returns only the layers the worker still owns.
+func (p *WorkingProof) Preparation(ctx context.Context, ids []string) (StackedParents, error) {
 	if p == nil || p.owner == nil {
 		if len(ids) == 0 {
-			return nil, nil
+			return StackedParents{}, nil
 		}
-		return nil, ErrUnresolvedSettlement
+		return StackedParents{}, ErrUnresolvedSettlement
 	}
 	if p.view != "" && !slices.Equal(p.parents, ids) {
-		return nil, ErrUnresolvedSettlement
+		return StackedParents{}, ErrUnresolvedSettlement
 	}
-	parents, err := p.owner.WorkerParents(ctx, p.worker, ids)
-	return parents.Manifests, err
+	return p.owner.WorkerParents(ctx, p.worker, ids)
 }
 
 // CoversMount ties the observation to the branch being surrendered.

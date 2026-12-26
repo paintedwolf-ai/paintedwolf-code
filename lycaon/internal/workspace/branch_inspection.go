@@ -34,6 +34,7 @@ type BranchEvidence struct {
 	Baseline, Overlay string
 	Checkpoint        *checkpoint.Manifest
 	StartCheckpointID string
+	ReviewCheckpoint  string
 	Storage           *recovery.WorkingProof
 	Roots             []projectroot.RootRef
 }
@@ -94,7 +95,7 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 		}
 		roots = layout.Roots
 	}
-	qualified, layered, err := viewChanges(ctx, root, use, evidence.StartCheckpointID)
+	qualified, layered, err := viewChanges(ctx, root, use, evidence)
 	if err != nil {
 		return BranchChanges{}, err
 	}
@@ -129,7 +130,7 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 		if len(changes.Paths) != 0 {
 			return BranchChanges{}, ErrBranchRetained
 		}
-		return accountBranchFiles(ctx, root, use, BranchEvidence{Baseline: evidence.Baseline, Storage: evidence.Storage})
+		return accountBranchFiles(ctx, root, use, evidence)
 	}
 	return changes, nil
 }
@@ -154,8 +155,8 @@ func branchChanges(roots []projectroot.RootRef, paths []layeredfs.QualifiedPath)
 	return out, nil
 }
 
-func viewChanges(ctx context.Context, root string, use BranchUse, start string) ([]layeredfs.QualifiedPath, bool, error) {
-	if start != "" {
+func viewChanges(ctx context.Context, root string, use BranchUse, evidence BranchEvidence) ([]layeredfs.QualifiedPath, bool, error) {
+	if start := evidence.StartCheckpointID; start != "" {
 		paths, err := changesSincePublication(ctx, root, start)
 		return paths, true, err
 	}
@@ -163,7 +164,7 @@ func viewChanges(ctx context.Context, root string, use BranchUse, start string) 
 		paths, err := eng.DivergencePaths(ctx)
 		return paths, true, err
 	}
-	return materializedDivergencePaths(ctx, root, use)
+	return materializedDivergencePaths(ctx, root, use, evidence.Storage)
 }
 
 func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidence BranchEvidence) (BranchChanges, error) {
@@ -205,9 +206,13 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 	proof := workspacebaseline.DisposalProof{
 		Baseline: evidence.Baseline, Overlay: evidence.Overlay, Landed: use == ReleaseLandedBranch,
 	}
-	parents, err := evidence.Storage.PreparedManifests(ctx, meta.ParentCheckpointIDs)
+	prep, err := evidence.Storage.Preparation(ctx, meta.ParentCheckpointIDs)
 	if err != nil {
 		return BranchChanges{}, err
+	}
+	parents := prep.Manifests
+	if evidence.ReviewCheckpoint != "" && (len(parents) == 0 || parents[0].CheckpointID != evidence.ReviewCheckpoint) {
+		return BranchChanges{}, ErrBranchRetained
 	}
 	proof.Checkpoint = checkpointFiles(evidence.Checkpoint, parents)
 	repository := evidence.Checkpoint
