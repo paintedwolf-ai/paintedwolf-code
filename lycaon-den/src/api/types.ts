@@ -1103,7 +1103,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Accept project deletion and reviewed optional extension cleanup */
+        /** Accept the deletion of a project with reviewed extension cleanup, or the removal of one of its folders */
         post: operations["createProjectRemoval"];
         delete?: never;
         options?: never;
@@ -1430,8 +1430,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Detach a folder root from a project */
-        delete: operations["detachProjectRoot"];
+        delete?: never;
         options?: never;
         head?: never;
         /** Update a folder root (set primary or label) */
@@ -14704,8 +14703,14 @@ export interface components {
         ProjectRemovalRequest: {
             /** Format: uuid */
             operation_id: string;
+            /**
+             * Format: uuid
+             * @description Folder to remove from the project. Without this field, the whole project is deleted; an empty or null one is refused. A folder removal takes no extensions.
+             */
+            root_id?: string;
             assessment_token: string;
             remove_extensions: string[];
+            /** @description Ends the work that still uses the folder or project, then removes it. Otherwise that work keeps it, with the failure code root_busy. A forced removal also keeps it when some of the work does not end. */
             force: boolean;
         };
         /** @description Live host-owned progress; absent once the recorded operation settles. */
@@ -14727,8 +14732,18 @@ export interface components {
             operation_id: string;
             /** Format: uuid */
             project_id: string;
+            /**
+             * Format: uuid
+             * @description Folder that this operation removes. Absent when it deletes the project.
+             */
+            root_id?: string;
             /** @enum {string} */
             project_state: "deleted" | "retained" | "unknown";
+            /**
+             * @description Whether the project still has the folder. Present with root_id.
+             * @enum {string}
+             */
+            root_state?: "removed" | "retained" | "unknown";
             /** @enum {string} */
             cleanup_state: "not_requested" | "removed" | "retained" | "failed" | "interrupted";
             managed_files_state?: components["schemas"]["ManagedFilesState"];
@@ -14738,8 +14753,15 @@ export interface components {
             documents: number;
             sessions: number;
             workers: number;
+            /** @description Changes of workers that were neither merged nor rejected, however the worker ended. */
             overlays: number;
-            /** @description Running background commands in this project that blocked an unforced removal. */
+            /** @description How many of the overlays come from a worker that failed. */
+            failed_overlays?: number;
+            /** @description How many of the overlays come from a worker that was stopped. */
+            canceled_overlays?: number;
+            /** @description Files that an interrupted merge left changed and that cannot be restored, named by their folder. The removal leaves them as they are. */
+            merged_files?: string[];
+            /** @description Running background commands that kept the folder or project. */
             background_processes?: components["schemas"]["ProjectBackgroundProcess"][];
         };
         AgentContextInstruction: {
@@ -22705,7 +22727,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Durably accepted operation with live progress, or its settled outcome */
+            /** @description Durably accepted operation with live progress, or its settled outcome. While the same removal already runs, the answer is that operation under its own operation_id. One that would remove other extensions is refused as busy. */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -23560,45 +23582,6 @@ export interface operations {
             };
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
-            429: components["responses"]["TooManyRequests"];
-            default: components["responses"]["Error"];
-        };
-    };
-    detachProjectRoot: {
-        parameters: {
-            query?: {
-                /** @description When true, cancel in-flight dependents then detach; otherwise bound work refuses the detach with root_busy. */
-                force?: boolean;
-            };
-            header?: never;
-            path: {
-                id: components["parameters"]["ProjectId"];
-                root_id: components["parameters"]["RootId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Root detached */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description Folder has in-flight dependents (root_busy) */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
             429: components["responses"]["TooManyRequests"];
             default: components["responses"]["Error"];
         };

@@ -1,0 +1,3 @@
+scope: app
+title: Files changed by an interrupted merge
+message: An interrupted merge was changing files that cannot be restored.

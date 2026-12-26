@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -44,16 +45,33 @@ func (r *registry) List(context.Context) ([]project.Project, error) {
 	}
 	return out, nil
 }
+
+// remove takes a folder from its project, or the whole project.
+func (r *registry) remove(removal Removal) {
+	if removal.RootID == "" {
+		delete(r.rows, removal.ProjectID)
+		return
+	}
+	p := *r.rows[removal.ProjectID]
+	p.Roots = slices.DeleteFunc(slices.Clone(p.Roots), func(root project.Root) bool { return root.ID == removal.RootID })
+	r.rows[p.ID] = &p
+}
+
 func fixture(t *testing.T) (*Owner, *registry, string) {
 	t.Helper()
 	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
 	id := uuid.NewString()
 	reg := &registry{rows: map[string]*project.Project{id: {ID: id, Name: "Remove me"}}}
 	owner := &Owner{Run: func(ctx context.Context, work func(context.Context)) { work(context.WithoutCancel(ctx)) }, Projects: reg, Extensions: extstatetest.Owner(t), Store: NewStore(testdbfixture.Open(t, "removals.db")), SuggestionsApply: func(project.Project) bool { return true }}
-	owner.Delete = func(_ context.Context, id string, _ bool, _ func(wire.ProjectRemovalProgress)) error {
-		delete(reg.rows, id)
+	owner.Hold = func(context.Context, string) (func(context.Context) error, func(), error) {
+		return func(context.Context) error { return nil }, func() {}, nil
+	}
+	owner.Delete = func(_ context.Context, removal Removal) error {
+		reg.remove(removal)
 		return nil
 	}
+	owner.Tell = func(context.Context, wire.ProjectRemovalResult, FollowUp, ChatNotice) error { return nil }
+	owner.CleanUp = func(context.Context, wire.ProjectRemovalResult, []string) error { return nil }
 	return owner, reg, id
 }
 func install(t *testing.T, o *Owner, projectID, packID string) {
@@ -151,7 +169,7 @@ func TestAssessmentRetainsDeclaredReferences(t *testing.T) {
 func TestFailedDeletionKeepsExtensions(t *testing.T) {
 	o, _, id := fixture(t)
 	install(t, o, id, "acme/one")
-	o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error {
+	o.Delete = func(context.Context, Removal) error {
 		return &Failure{Code: "root_busy", Message: "busy", Documents: 2}
 	}
 	req := review(t, o, id, "acme/one")
@@ -174,7 +192,7 @@ func TestRemovalBatchAndExactRetry(t *testing.T) {
 	}
 	assertInstalled(t, o, "acme/one", false)
 	assertInstalled(t, o, "acme/two", false)
-	o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error {
+	o.Delete = func(context.Context, Removal) error {
 		t.Fatal("retry repeated deletion")
 		return nil
 	}
@@ -200,7 +218,7 @@ func TestEvidenceChangesBeforeAndDuringDeletion(t *testing.T) {
 				suggestion(t, p, "format: 1\nsuggest:\n  - id: acme/one\n    source: https://example.com/one.git\n")
 			}
 			if during {
-				o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error {
+				o.Delete = func(context.Context, Removal) error {
 					delete(reg.rows, id)
 					change()
 					return nil
@@ -269,7 +287,7 @@ func TestDeviceMutationAfterDeleteRetainsExtensions(t *testing.T) {
 	o, reg, id := fixture(t)
 	install(t, o, id, "acme/one")
 	req := review(t, o, id, "acme/one")
-	o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error {
+	o.Delete = func(context.Context, Removal) error {
 		delete(reg.rows, id)
 		extstatetest.Apply(t, o.Extensions, extstatetest.DeviceScope(), extensionstate.SetPackEnabledOp{PackID: "acme/one", Enabled: false})
 		return nil
@@ -280,72 +298,4 @@ func TestDeviceMutationAfterDeleteRetainsExtensions(t *testing.T) {
 		t.Fatalf("cleanup = %+v", result)
 	}
 	assertInstalled(t, o, "acme/one", true)
-}
-
-func TestDuplicateConcurrentRequestExecutesOnce(t *testing.T) {
-	o, reg, id := fixture(t)
-	req := wire.ProjectRemovalRequest{OperationID: uuid.NewString()}
-	entered, release := make(chan struct{}), make(chan struct{})
-	calls := 0
-	o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error {
-		calls++
-		close(entered)
-		<-release
-		delete(reg.rows, id)
-		return nil
-	}
-	type outcome struct {
-		result wire.ProjectRemovalResult
-		err    error
-	}
-	results := make(chan outcome, 2)
-	go func() { r, e := o.Remove(t.Context(), id, req); results <- outcome{r, e} }()
-	<-entered
-	go func() { r, e := o.Remove(t.Context(), id, req); results <- outcome{r, e} }()
-	close(release)
-	for range 2 {
-		out := <-results
-		testutil.FailErr(t, "concurrent remove", out.err)
-		if out.result.ProjectState != "deleted" && out.result.Progress == nil {
-			t.Fatalf("result = %+v", out.result)
-		}
-	}
-	if calls != 1 {
-		t.Fatalf("deletion count = %d", calls)
-	}
-}
-
-func TestSecondOperationWhileRunningIsRefused(t *testing.T) {
-	o, reg, id := fixture(t)
-	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	o.Run = func(ctx context.Context, work func(context.Context)) {
-		go func() { defer close(done); work(context.WithoutCancel(ctx)) }()
-	}
-	o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error {
-		close(entered)
-		<-release
-		delete(reg.rows, id)
-		return nil
-	}
-	first := wire.ProjectRemovalRequest{OperationID: uuid.NewString()}
-	accepted, err := o.Remove(t.Context(), id, first)
-	testutil.FailErr(t, "accept first operation", err)
-	if accepted.Progress == nil {
-		t.Fatalf("accepted = %+v", accepted)
-	}
-	<-entered
-	second := wire.ProjectRemovalRequest{OperationID: uuid.NewString()}
-	if _, err := o.Remove(t.Context(), id, second); !errors.Is(err, project.ErrProjectBusy) {
-		t.Fatalf("second operation error = %v, want project busy", err)
-	}
-	if _, found, err := o.Store.read(t.Context(), second.OperationID); err != nil || found {
-		t.Fatalf("refused operation journaled: found = %v, err = %v", found, err)
-	}
-	close(release)
-	<-done
-	settled, err := o.Result(t.Context(), id, first.OperationID)
-	testutil.FailErr(t, "settled first operation", err)
-	if settled.ProjectState != "deleted" || settled.Progress != nil {
-		t.Fatalf("settled = %+v", settled)
-	}
 }

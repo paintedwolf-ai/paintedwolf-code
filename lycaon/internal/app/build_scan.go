@@ -39,8 +39,8 @@ func (b *serveBuilder) wireScan() error {
 		},
 	}
 	b.sessions.Manager.SetScanGuidance(b.scanning.Guidance)
-	if b.worker.merge != nil {
-		b.worker.merge.Scans = b.scanning.Cadence
+	if b.workerRuntime.Merge != nil {
+		b.workerRuntime.Merge.Scans = b.scanning.Cadence
 	}
 	if err := b.scanning.RegisterTools(b.execution.Host.Registry, b.execution.Rejections, b.settings.Service, b.workflows.Manager.Inventory); err != nil {
 		return err

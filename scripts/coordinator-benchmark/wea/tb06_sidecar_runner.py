@@ -36,6 +36,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from capture_storage import config_directory, ledger_path
+from harness_requests import folder_removal_request
 from vocab_catalog import worker_unsuccessful
 from wea.evidence_records import RewindRequest
 from wea.checker import check_evidence, record_family_verdict
@@ -191,6 +192,21 @@ def _http_call(app: Any, path: str, body: dict[str, Any] | None = None, *, metho
         return int(exc.code), parsed
     except Exception as exc:
         return 599, {"error": str(exc)}
+
+
+def _remove_folder(app: Any, project_id: str, root_id: str, *, max_wait_s: float = 60.0) -> dict[str, Any]:
+    """Removes a folder and returns the outcome once it settles; any other answer comes back as an error."""
+    path = f"/v1/projects/{project_id}/removals"
+    status, answer = _http_call(app, path, folder_removal_request(operation_id=str(uuid.uuid4()), root_id=root_id, force=False))
+    deadline = time.monotonic() + max_wait_s
+    # _http_call reports every success with a body as 200.
+    while status == 200 and isinstance(answer, dict) and answer.get("progress") and time.monotonic() < deadline:
+        time.sleep(0.05)
+        # The host answers with the removal that already runs for the same folder.
+        status, answer = _http_call(app, f"{path}/{answer['operation_id']}")
+    if status != 200 or not isinstance(answer, dict):
+        return {"status": status, "error": answer}
+    return answer
 
 
 def _git(cwd: pathlib.Path, *args: str) -> str:
@@ -1860,8 +1876,12 @@ def _drive_e09_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
     # root_set_mutation_preserves_identity
     _run_agent_edit_turn(app, session_id, "shared.txt", "trunk-orig", "trunk-v2", "Edit shared.txt.")
     before_ver = observe_latest_file_version(db_path, project_id, "shared.txt")
-    if wt_root_id:
-        _http_call(app, f"/v1/projects/{project_id}/roots/{urllib.parse.quote(wt_root_id)}", method="DELETE")
+    if not wt_root_id:
+        failures.append("e09_folder_not_attached")
+    else:
+        removal = _remove_folder(app, project_id, wt_root_id)
+        if removal.get("root_state") != "removed":
+            failures.append(f"e09_folder_not_removed: {removal}")
     after_ver = observe_latest_file_version(db_path, project_id, "shared.txt")
     if not before_ver.get("file_id") or before_ver.get("file_id") != after_ver.get("file_id"):
         failures.append("e09_root_mutation_forked_file_id")

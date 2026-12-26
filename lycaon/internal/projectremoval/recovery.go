@@ -9,66 +9,77 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// Recover settles abandoned receipts without replaying deletion or extension effects.
+// Recover settles abandoned receipts without replaying deletion or extension
+// effects, and cleans up after the removals that were cut off. It tells no chat,
+// since turns can run beside it. A record that it cannot settle keeps no other
+// one from it.
 func (o *Owner) Recover(ctx context.Context) error {
-	after := ""
-	for {
-		ids, err := o.Store.unsettled(ctx, after)
-		if err != nil || len(ids) == 0 {
+	return eachPage(func(after string) ([]string, error) { return o.Store.unsettled(ctx, after) }, func(id string) error {
+		row, err := o.recoverOperation(ctx, id)
+		if err != nil || !row.due() {
 			return err
 		}
-		for _, id := range ids {
-			if err := o.recoverOperation(ctx, id); err != nil {
-				return err
-			}
-		}
-		after = ids[len(ids)-1]
-	}
+		return o.cleanUp(ctx, row)
+	})
 }
 
-func (o *Owner) recoverOperation(ctx context.Context, id string) error {
+func (o *Owner) recoverOperation(ctx context.Context, id string) (record, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	row, found, err := o.Store.read(ctx, id)
 	if err != nil || !found {
-		return err
+		return record{}, err
 	}
 	if _, active := o.live(row.ProjectID, id); active {
-		return nil
+		return record{}, nil
 	}
-	_, err = o.replay(ctx, row)
-	return err
+	return o.replay(ctx, row)
 }
 
-func (o *Owner) replay(ctx context.Context, row record) (wire.ProjectRemovalResult, error) {
+// replay answers from a record that no run holds. An interrupted removal gets
+// the outcome that the registry shows; what it owes is left to the caller.
+func (o *Owner) replay(ctx context.Context, row record) (record, error) {
 	if row.Settled {
 		if row.Result.ManagedFilesState == wire.ManagedFilesStatePending {
 			o.settleManagedFiles(ctx, &row.Result)
 			if row.Result.ManagedFilesState != wire.ManagedFilesStatePending {
-				return row.Result, o.Store.save(ctx, row.Result, true)
+				return row, o.Store.save(ctx, row)
 			}
 		}
-		return row.Result, nil
+		return row, nil
 	}
-	_, err := project.GetForRemoval(ctx, o.Projects, row.ProjectID)
-	switch {
-	case errors.Is(err, project.ErrNotFound):
-		row.Result.ProjectState = "deleted"
-	case err != nil:
-		return row.Result, err
-	default:
-		row.Result.ProjectState = "retained"
+	if row.due() {
+		return row, nil
+	}
+	if err := o.observe(ctx, &row.Result); err != nil {
+		return row, err
 	}
 	o.settleManagedFiles(ctx, &row.Result)
 	row.Result.Progress = nil
-	row.Result.CleanupState = "interrupted"
+	if row.Result.RootID == "" {
+		row.Result.CleanupState = "interrupted"
+	}
 	row.Result.FailureCode = "removal_interrupted"
-	row.Result.Reason = "Removal was interrupted. Review the project and extension settings before starting another operation."
-	return row.Result, o.Store.save(ctx, row.Result, true)
+	reasons := reasonsFor(row.Result.RootID != "")
+	row.Result.Reason = reasons.stoppedRetained
+	if removed(row.Result) {
+		row.Result.Reason = reasons.stoppedRemoved
+	}
+	row.conclude()
+	return row, o.Store.save(ctx, row)
 }
 
 func (s *Store) unsettled(ctx context.Context, after string) ([]string, error) {
-	rows, err := s.database.QueryContext(ctx, `SELECT operation_id FROM project_removals WHERE (settled=0 OR json_extract(result_json, '$.managed_files_state')='pending') AND operation_id>? ORDER BY operation_id LIMIT 128`, after)
+	return s.operations(ctx, `SELECT operation_id FROM project_removals WHERE (settled=0 OR json_extract(result_json, '$.managed_files_state')='pending') AND operation_id>? ORDER BY operation_id LIMIT 128`, after)
+}
+
+// openFolders lists the unsettled folder removals of a project, or of all.
+func (s *Store) openFolders(ctx context.Context, projectID, after string) ([]string, error) {
+	return s.operations(ctx, `SELECT operation_id FROM project_removals WHERE settled=0 AND json_extract(result_json, '$.root_id') IS NOT NULL AND (?='' OR project_id=?) AND operation_id>? ORDER BY operation_id LIMIT 128`, projectID, projectID, after)
+}
+
+func (s *Store) operations(ctx context.Context, query string, args ...any) ([]string, error) {
+	rows, err := s.database.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

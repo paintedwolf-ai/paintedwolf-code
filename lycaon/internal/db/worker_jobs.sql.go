@@ -257,6 +257,27 @@ func (q *Queries) CompleteWorkerJob(ctx context.Context, arg CompleteWorkerJobPa
 	return result.RowsAffected()
 }
 
+const countLapsedWorkerJobMergeApply = `-- name: CountLapsedWorkerJobMergeApply :one
+SELECT COUNT(*) FROM worker_jobs
+WHERE id = ?1 AND merge_status = 'applying'
+  AND (merge_claim_token IS NULL OR merge_lease_expires_at IS NULL
+       OR merge_lease_expires_at < ?2)
+`
+
+type CountLapsedWorkerJobMergeApplyParams struct {
+	ID            string         `json:"id"`
+	ExpiredBefore sql.NullString `json:"expired_before"`
+}
+
+// CountLapsedWorkerJobMergeApply counts the job when
+// ReclaimExpiredWorkerJobMergeApply would take it over.
+func (q *Queries) CountLapsedWorkerJobMergeApply(ctx context.Context, arg CountLapsedWorkerJobMergeApplyParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countLapsedWorkerJobMergeApply, arg.ID, arg.ExpiredBefore)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countRunningWorkerJobs = `-- name: CountRunningWorkerJobs :one
 SELECT COUNT(*) FROM worker_jobs WHERE status = 'running' AND execution_target = ?
 `

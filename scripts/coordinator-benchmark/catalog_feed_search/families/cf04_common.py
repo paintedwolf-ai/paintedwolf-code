@@ -19,6 +19,9 @@ from typing import Any
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
+
+from harness_requests import folder_removal_request
 
 from ..driver_provenance import RunProvenance, file_sha256, write_evidence_manifest
 from ..driver_sidecar import HTTPTransport, SidecarDriver
@@ -286,9 +289,18 @@ class CF04SidecarClient:
             payload["is_primary"] = is_primary
         return self.raw_call("PATCH", f"/v1/projects/{project_id}/roots/{root_id}", payload)
 
-    def detach_root(self, project_id: str, root_id: str, *, force: bool = True) -> HTTPResponse:
-        qs = "?force=true" if force else ""
-        return self.raw_call("DELETE", f"/v1/projects/{project_id}/roots/{root_id}{qs}")
+    def detach_root(self, project_id: str, root_id: str, *, force: bool = True, max_wait_s: float = 60.0) -> HTTPResponse:
+        """Removes a folder and returns the outcome once it settles, or the last answer when it does not."""
+        if not root_id:
+            raise ValueError("a folder removal needs the folder's id")
+        path = f"/v1/projects/{project_id}/removals"
+        answer = self.raw_call("POST", path, folder_removal_request(operation_id=str(uuid.uuid4()), root_id=root_id, force=force))
+        deadline = time.monotonic() + max_wait_s
+        while root_removal_answered(answer) and answer.json_body.get("progress") and time.monotonic() < deadline:
+            time.sleep(0.05)
+            # The host answers with the removal that already runs for the same folder.
+            answer = self.raw_call("GET", f"{path}/{answer.json_body['operation_id']}")
+        return answer
 
     def get_source_workspace(self, project_id: str) -> HTTPResponse:
         return self.raw_call("GET", f"/v1/projects/{project_id}/source/workspace")
@@ -372,6 +384,14 @@ def count_workspace_live_watchers(workspace_payload: dict[str, object]) -> dict[
         "unwatched_count": unwatched,
         "by_root": by_root,
     }
+
+
+def root_removal_answered(answer: HTTPResponse) -> bool:
+    return answer.status in (200, 202) and isinstance(answer.json_body, dict)
+
+
+def root_detached(answer: HTTPResponse) -> bool:
+    return root_removal_answered(answer) and answer.json_body.get("root_state") == "removed"
 
 
 def wait_root_watch_state(

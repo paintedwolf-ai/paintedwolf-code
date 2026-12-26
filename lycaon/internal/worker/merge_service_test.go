@@ -79,6 +79,8 @@ func (s *mergeStoreStub) ReclaimExpiredMergeApply(context.Context, string) (stri
 	return "stub-reclaim", true, nil
 }
 
+func (s *mergeStoreStub) MergeApplyLapsed(context.Context, string) (bool, error) { return true, nil }
+
 func (s *mergeStoreStub) ListMergeApplying(context.Context) ([]string, error) {
 	return nil, nil
 }

@@ -78,3 +78,43 @@ func TestProjectRemovalAssessmentAndRecordedOutcome(t *testing.T) {
 		t.Fatalf("retry = %d %s", retry.Code, retry.Body.String())
 	}
 }
+
+// A folder field that names no folder is refused. Taken as absent, it would
+// delete the project with its chats.
+func TestARemovalWithAnEmptyFolderIsRefused(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	database := testdbfixture.Open(t, "removals.db")
+	reg := project.NewSQLRegistry(database)
+	p, err := reg.Create(t.Context(), project.CreateParams{Roots: []project.AttachRootParams{{Path: t.TempDir()}}})
+	testutil.FailErr(t, "create project", err)
+	server := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{
+		Core:    hostapi.CoreDependencies{Store: sessionstore.NewSQL(database), Projects: reg},
+		Storage: hostapi.StorageDependencies{DataDir: t.TempDir()},
+	}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, server)
+	path := "/v1/projects/" + p.ID + "/removals"
+	for name, field := range map[string]string{
+		"empty": `"root_id":""`, "blank": `"root_id":" "`, "null": `"root_id":null`, "no id": `"root_id":"notes"`, "other case": `"Root_ID":""`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			operation := uuid.NewString()
+			body := `{"operation_id":"` + operation + `",` + field + `,"assessment_token":"","remove_extensions":[],"force":true}`
+			response := httptest.NewRecorder()
+			server.ServeHTTP(response, contractfixture.NewAuthedRequest(http.MethodPost, path, bytes.NewReader([]byte(body))))
+			var refusal wire.ErrorResponse
+			testutil.FailErr(t, "decode the refusal", json.Unmarshal(response.Body.Bytes(), &refusal))
+			if response.Code != http.StatusBadRequest || refusal.Code != wire.ApiErrorCodeInvalidRequest {
+				t.Fatalf("removal = %d %s; want it refused", response.Code, response.Body.String())
+			}
+			contractfixture.DrainBackground(t, server)
+			response = httptest.NewRecorder()
+			server.ServeHTTP(response, contractfixture.NewAuthedRequest(http.MethodGet, path+"/"+operation, nil))
+			if response.Code != http.StatusNotFound {
+				t.Fatalf("record = %d %s; want none", response.Code, response.Body.String())
+			}
+			if kept, err := reg.Get(t.Context(), p.ID); err != nil || len(kept.Roots) != 1 {
+				t.Fatalf("project = %+v, %v; want it untouched", kept, err)
+			}
+		})
+	}
+}

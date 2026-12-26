@@ -110,7 +110,6 @@ var (
 	operationDeleteSession                      = generatedOperation{ID: "deleteSession", Method: "DELETE", Path: "/v1/sessions/{id}", Params: []string{"id"}, RecordsPersonAction: true}
 	operationDeleteStandingWatch                = generatedOperation{ID: "deleteStandingWatch", Method: "DELETE", Path: "/v1/projects/{id}/watches/{watch_id}", Params: []string{"id", "watch_id"}, RecordsPersonAction: true}
 	operationDeleteWebResearchCredential        = generatedOperation{ID: "deleteWebResearchCredential", Method: "DELETE", Path: "/v1/web-research/providers/{provider_id}/credential", Params: []string{"provider_id"}, RecordsPersonAction: true}
-	operationDetachProjectRoot                  = generatedOperation{ID: "detachProjectRoot", Method: "DELETE", Path: "/v1/projects/{id}/roots/{root_id}", Params: []string{"id", "root_id"}, RecordsPersonAction: true}
 	operationDetectFolder                       = generatedOperation{ID: "detectFolder", Method: "GET", Path: "/v1/projects/detect"}
 	operationDigestSourceComparisons            = generatedOperation{ID: "digestSourceComparisons", Method: "POST", Path: "/v1/projects/{id}/source/comparison-digests", Params: []string{"id"}, RateLimit: rateLimitSource}
 	operationDiscardEditorDocument              = generatedOperation{ID: "discardEditorDocument", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/discard", Params: []string{"id", "document_id"}, RecordsPersonAction: true}
@@ -486,7 +485,6 @@ var allGeneratedOperations = []generatedOperation{
 	operationDeleteSession,
 	operationDeleteStandingWatch,
 	operationDeleteWebResearchCredential,
-	operationDetachProjectRoot,
 	operationDetectFolder,
 	operationDigestSourceComparisons,
 	operationDiscardEditorDocument,

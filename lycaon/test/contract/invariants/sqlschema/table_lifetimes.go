@@ -43,7 +43,7 @@ var tableLifetimes = map[string]tableLifetime{
 
 	"approval_operations":          {Class: lifetimeReceiptWithRetention, Reason: "human approval decision receipts"},
 	"command_invocations":          {Class: lifetimeReceiptWithRetention, Reason: "execution plane command journals"},
-	"project_removals":             {Class: lifetimeReceiptWithRetention, Reason: "project deletion receipts"},
+	"project_removals":             {Class: lifetimeReceiptWithRetention, Reason: "receipts of project deletions and folder removals"},
 	"rewind_operations":            {Class: lifetimeReceiptWithRetention, Reason: "filesystem rewind journals"},
 	"workflow_commands":            {Class: lifetimeReceiptWithRetention, Reason: "workflow command receipts"},
 	"workflow_start_operations":    {Class: lifetimeReceiptWithRetention, Reason: "workflow start receipts"},

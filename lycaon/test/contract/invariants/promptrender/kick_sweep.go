@@ -384,7 +384,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"advance_when_gate_met":        "coordinator",
 		"completed_ago":                "1m ago",
 		"workers":                      []map[string]any{{"worker": "w1", "state": "working"}, {"worker": "", "state": "queued"}},
-		"overlays":                     []map[string]any{{"worker": "w1", "id": "ov-1"}, {"worker": "", "id": "ov-2"}},
+		"overlays":                     []map[string]any{{"worker": "w1", "id": "ov-1", "files": []string{"app/a.go", "app/b.go"}}, {"worker": "", "id": "ov-2"}},
 		"label":                        "@secondary",
 		"command_external_changed":     true,
 		"command_external_shown":       true,
@@ -495,6 +495,10 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"document_issues":  []map[string]any{{"message": "bad citation", "offenders": []string{"ungrounded-ref"}}},
 		"offenders_sample": []string{"ungrounded-ref"},
 		"repair_targets":   []map[string]any{{"claim": "c1", "web_link": true}, {"claim": "c2", "web_link": false}},
+	}
+	if kick == "coordinator-root-detach-canceled" {
+		// A chat can lose workers alone, or changes alone.
+		out = append(out, map[string]any{"label": "web", "workers": extraA["workers"]}, map[string]any{"label": "web", "overlays": extraA["overlays"]})
 	}
 	if kick == "coordinator-roots-changed" {
 		protected := maps.Clone(extraA)

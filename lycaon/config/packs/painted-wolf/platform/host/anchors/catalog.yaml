@@ -337,7 +337,7 @@ anchors:
 
   - id: project.root.detach_canceled
     title: Root detach canceled work
-    description: DELETE root?force=true stopped workers, overlays, or busy sessions.
+    description: A folder was removed and workers or open changes ended with it.
     trigger_class: host_api
     surface: coordinator
     planes: [inform]

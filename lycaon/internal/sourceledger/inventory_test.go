@@ -273,7 +273,7 @@ func TestEnsureInventorySkipsSupersededRootsGenerationAndDeletedProject(t *testi
 		repochange.CloseRoot(surviving)
 	})
 
-	// Controlled interleaving of HandleDetachProjectRoot:
+	// Controlled interleaving with the removal of a folder:
 	// SuspendInventory -> DetachRoot bumps roots_generation -> CloseRoot -> resume ->
 	// pre-detach scheduleWorkspaceInventory goroutine calls EnsureInventory with stale gen.
 	resume, err := st.Inventory.SuspendInventory(ctx, "p1")

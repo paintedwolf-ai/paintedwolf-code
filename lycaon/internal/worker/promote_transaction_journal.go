@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -120,6 +121,38 @@ func recoverShippedPromoteJournal(dataDir, jobID string, promote PromoteRoots, t
 		return true, err
 	}
 	return true, removeShippedPromoteJournal(path)
+}
+
+func inspectShippedPromoteJournal(dataDir, jobID string, promote PromoteRoots, task *api.WorkerTask) checkpoint.TransactionRemains {
+	journal, found, err := readShippedPromoteJournal(shippedPromoteJournalPath(dataDir, jobID))
+	if err != nil || !found {
+		return checkpoint.TransactionRemains{Blocked: err}
+	}
+	var remains checkpoint.TransactionRemains
+	if journal.JobID != jobID {
+		remains.Blocked = fmt.Errorf("promote transaction identity mismatch for %q", jobID)
+	}
+	for _, mutation := range journal.Mutations {
+		identity, err := promote.locateIdentity(task, mutation.Path)
+		if err != nil {
+			remains.Blocked = errors.Join(remains.Blocked, err)
+			continue
+		}
+		current, exists, mode, err := readOptionalPromoteFile(identity.Primary)
+		if err != nil {
+			remains.Blocked = errors.Join(remains.Blocked, err)
+			remains.Changed = append(remains.Changed, identity.Primary)
+			continue
+		}
+		if promoteStateMatches(exists, mode, current, mutation.OriginalExists, os.FileMode(mutation.OriginalMode), contentSHA256(mutation.Original)) {
+			continue
+		}
+		remains.Changed = append(remains.Changed, identity.Primary)
+		if !promoteStateMatches(exists, mode, current, mutation.TargetExists, os.FileMode(mutation.TargetMode), mutation.TargetSHA256) {
+			remains.Blocked = errors.Join(remains.Blocked, fmt.Errorf("%q diverged after interruption", mutation.Path))
+		}
+	}
+	return remains
 }
 
 func verifyPromoteTarget(target fseffect.Target, wantExists bool, wantMode os.FileMode, wantSHA, path string) error {

@@ -54,6 +54,17 @@ func (s *SQLStore) SetMergeStatuses(ctx context.Context, updates []MergeStatusUp
 			if err != nil {
 				return err
 			}
+			if update.ClaimToken != "" {
+				released, err := q.ReleaseWorkerJobMergeApply(ctx, db.ReleaseWorkerJobMergeApplyParams{
+					ID: jobID, ClaimToken: db.NullString(update.ClaimToken),
+				})
+				if err != nil {
+					return err
+				}
+				if released != 1 {
+					return errMergeApplyClaimLost
+				}
+			}
 			n, err := q.SetLiveWorkerJobMergeStatus(ctx, db.SetLiveWorkerJobMergeStatusParams{
 				MergeStatus: db.NullString(string(update.Status)), ID: jobID,
 			})

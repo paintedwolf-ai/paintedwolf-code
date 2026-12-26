@@ -178,6 +178,26 @@ func (k *KickEngine) renderCoordinatorKick(ctx context.Context, sessionID, kickI
 	return cfg.engine.RenderKick(ctx, live.Reader, strings.TrimSpace(kickID), data)
 }
 
+// RenderSaved renders a kick that is written into a chat instead of queued.
+func (k *KickEngine) RenderSaved(ctx context.Context, sessionID, kickID string, reader prompts.Reader, opts ...KickOption) (RenderedKick, error) {
+	if !reader.Valid() {
+		return RenderedKick{}, fmt.Errorf("kick %q has no reader", kickID)
+	}
+	var meta kickMeta
+	for _, opt := range opts {
+		opt(&meta)
+	}
+	live := CoordinatorKickRenderContext{Reader: reader}
+	if meta.renderTarget.parts == PartsInstructionThenWorkerData {
+		live.splitPartsDelim = kickPartBoundary
+	}
+	raw, err := k.renderCoordinatorKick(ctx, sessionID, kickID, meta, live)
+	if err != nil {
+		return RenderedKick{}, err
+	}
+	return kickParts(kickID, raw, meta.renderTarget.parts)
+}
+
 // unreadKick carries the kick's signal as its host marker when the model call
 // it precedes has no Reader to render its copy against.
 func unreadKick(ctx context.Context, kickID string) string {

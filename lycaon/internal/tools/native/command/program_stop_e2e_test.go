@@ -212,7 +212,7 @@ func TestProgramStopDuringContinuationRegistrationViaProjectEvent(t *testing.T) 
 	registry.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 	t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
 
-	projSvc = projectcontrol.New(nil, nil, nil, nil, nil, nil, nil, nil)
+	projSvc = projectcontrol.New(nil, nil, nil, nil, nil, nil, nil)
 	projSvc.SetProjects(stubProjects{byID: map[string]*project.Project{
 		testdbseed.DefaultProjectID: {ID: testdbseed.DefaultProjectID, Name: "test"},
 	}})
@@ -262,7 +262,7 @@ func TestProgramStopIsolationAndAccessChecks(t *testing.T) {
 	registry.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 	t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
 
-	projSvc := projectcontrol.New(nil, nil, nil, nil, nil, nil, nil, nil)
+	projSvc := projectcontrol.New(nil, nil, nil, nil, nil, nil, nil)
 	projSvc.SetProjects(stubProjects{byID: map[string]*project.Project{
 		testdbseed.DefaultProjectID: {ID: testdbseed.DefaultProjectID, Name: "p1"},
 		"other-project":             {ID: "other-project", Name: "p2"},

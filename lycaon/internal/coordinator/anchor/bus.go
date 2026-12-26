@@ -2,6 +2,7 @@ package anchor
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 
@@ -138,6 +139,25 @@ func (b *Bus) registryFor(ctx context.Context, sessionID string) *Registry {
 		return r
 	}
 	return b.Registry()
+}
+
+// Render returns the text of an inform for a notice that is saved, not queued.
+func (b *Bus) Render(ctx context.Context, sessionID string, id ID, vars map[string]any, reader prompts.Reader) (kick.RenderedKick, error) {
+	if b == nil || b.kicks == nil {
+		return kick.RenderedKick{}, fmt.Errorf("inform %s: guidance not configured", id)
+	}
+	reg := b.registryFor(ctx, sessionID)
+	if reg == nil {
+		return kick.RenderedKick{}, fmt.Errorf("inform %s: no registry", id)
+	}
+	binding, err := reg.ResolveInform(id, MatchContext{SessionID: sessionID, Surface: anchorcatalog.SurfaceFor(string(id))})
+	if err != nil {
+		return kick.RenderedKick{}, err
+	}
+	if binding == nil || strings.TrimSpace(binding.Render) == "" {
+		return kick.RenderedKick{}, fmt.Errorf("inform %s has no text", id)
+	}
+	return b.kicks.RenderSaved(ctx, sessionID, binding.Render, reader, kick.WithVars(vars), targetKickOption(binding, reg))
 }
 
 // EmitEager stages worker data for first-prompt rendering.

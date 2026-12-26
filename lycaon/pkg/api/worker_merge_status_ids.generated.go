@@ -46,7 +46,8 @@ func WorkerMergeStatusByBoardOrder() []WorkerMergeStatus {
 
 // IsInFlight reports whether the value is in the in_flight group: The overlay
 // still has a merge to run or one under way, so its project is busy and the
-// overlay stays live.
+// overlay stays live, whatever became of its worker. This is what an open
+// change means.
 func (v WorkerMergeStatus) IsInFlight() bool {
 	switch v {
 	case WorkerMergeStatusPending, WorkerMergeStatusApplying, WorkerMergeStatusRebasing:

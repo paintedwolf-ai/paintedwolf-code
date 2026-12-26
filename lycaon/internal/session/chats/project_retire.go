@@ -57,7 +57,9 @@ func (m *Service) retireSessionForProjectDelete(
 	}
 	for _, id := range tree {
 		if m.workers != nil && strings.TrimSpace(id) == strings.TrimSpace(sess.ID) {
-			_ = m.workers.AbortAllWorkers(ctx, id, sess.ProjectID, "project deleted")
+			if err := m.workers.AbortAllWorkers(ctx, id, sess.ProjectID, "project deletion"); err != nil {
+				return fmt.Errorf("stop workers of chat %s: %w", id, err)
+			}
 		}
 		if err := m.DisposeRuntime(ctx, id); err != nil {
 			return fmt.Errorf("dispose session runtime: %w", err)

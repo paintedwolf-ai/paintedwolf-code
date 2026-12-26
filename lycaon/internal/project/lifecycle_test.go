@@ -457,3 +457,22 @@ func TestSQLForcedDeleteRemovesABusyProjectAndItsHistory(t *testing.T) {
 		t.Fatalf("delete again = %v want ErrNotFound", err)
 	}
 }
+
+// A forced detach discards unsaved edits, but keeps a folder that a chat still
+// works in.
+func TestSQLForcedDetachKeepsAFolderInUse(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "forced-detach.db")
+	reg := project.NewSQLRegistry(sqlDB)
+	p, err := reg.Create(ctx, project.CreateParams{Roots: []project.AttachRootParams{{Path: t.TempDir()}}})
+	testutil.FailErr(t, "create project", err)
+	_, err = sqlDB.ExecContext(ctx, `
+		INSERT INTO sessions (
+			id, project_id, owner_person_id, workspace_root_id, posture, status, created_at, activity_at, updated_at, root_session_id, mode
+		) VALUES ('busy-session', ?, (SELECT id FROM people WHERE role = 'owner'), ?, 'build', 'busy', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'busy-session', 'agent')
+	`, p.ID, p.Roots[0].ID)
+	testutil.FailErr(t, "insert busy session", err)
+	if _, err := reg.DetachRoot(project.WithForcedLifecycle(ctx), p.ID, p.Roots[0].ID); !errors.Is(err, project.ErrRootBusy) {
+		t.Fatalf("forced detach = %v want ErrRootBusy", err)
+	}
+}

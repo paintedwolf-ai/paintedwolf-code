@@ -4,6 +4,7 @@ context_schema:
   optional:
     - background_processes
     - documents
+    - merged_files
     - overlays
     - sessions
     - workers

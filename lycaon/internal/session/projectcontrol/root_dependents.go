@@ -3,14 +3,16 @@ package projectcontrol
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// RootDependentWorker is an in-flight worker job bound to a folder root.
+// RootDependentWorker is an unsettled worker job bound to a folder root.
 type RootDependentWorker struct {
 	JobID     string           `json:"job_id"`
 	SessionID string           `json:"session_id"`
@@ -18,11 +20,17 @@ type RootDependentWorker struct {
 	Status    api.WorkerStatus `json:"status"`
 }
 
-// RootDependentOverlay is a completed write overlay awaiting promote/reject on a root.
+// RootDependentOverlay is a settled worker's open change to a root: its merge is
+// in flight, whatever became of the worker.
 type RootDependentOverlay struct {
 	OverlayID string `json:"overlay_id"`
 	JobID     string `json:"job_id"`
+	// WorkerStatus is how the worker ended.
+	WorkerStatus api.WorkerStatus `json:"worker_status"`
+	// SessionID is empty once the chat is deleted.
 	SessionID string `json:"session_id"`
+	// MergedFiles names what an interrupted merge changed and cannot restore.
+	MergedFiles []string `json:"merged_files,omitempty"`
 }
 
 // RootDependentSession is a busy coordinator session bound to a root mid-turn.
@@ -64,6 +72,29 @@ func (d RootDependents) HasAny() bool {
 	return len(d.Workers) > 0 || len(d.Overlays) > 0 || len(d.Sessions) > 0 || len(d.Documents) > 0 || len(d.BackgroundProcesses) > 0
 }
 
+// OverlaysOf counts the open changes whose worker ended with status.
+func (d RootDependents) OverlaysOf(status api.WorkerStatus) int {
+	count := 0
+	for _, change := range d.Overlays {
+		if change.WorkerStatus == status {
+			count++
+		}
+	}
+	return count
+}
+
+// MergedFiles names the files that interrupted merges of the open changes leave
+// changed.
+func (d RootDependents) MergedFiles() []string { return mergedFiles(d.Overlays) }
+
+func mergedFiles(changes []RootDependentOverlay) []string {
+	var files []string
+	for _, change := range changes {
+		files = append(files, change.MergedFiles...)
+	}
+	return append([]string{}, idset.UnionSorted(files)...)
+}
+
 // Details returns the enumerated dependents for structured root_busy rejects.
 func (d RootDependents) Details() map[string]any {
 	workers := make([]map[string]any, 0, len(d.Workers))
@@ -78,9 +109,10 @@ func (d RootDependents) Details() map[string]any {
 	overlays := make([]map[string]any, 0, len(d.Overlays))
 	for _, o := range d.Overlays {
 		overlays = append(overlays, map[string]any{
-			"overlay_id": o.OverlayID,
-			"job_id":     o.JobID,
-			"session_id": o.SessionID,
+			"overlay_id":    o.OverlayID,
+			"job_id":        o.JobID,
+			"worker_status": string(o.WorkerStatus),
+			"session_id":    o.SessionID,
 		})
 	}
 	sessions := make([]map[string]any, 0, len(d.Sessions))
@@ -125,77 +157,8 @@ func (d RootDependents) Details() map[string]any {
 		"sessions":             sessions,
 		"documents":            documents,
 		"background_processes": backgroundProcesses,
+		"merged_files":         d.MergedFiles(),
 	}
-}
-
-func (d RootDependents) merge(other RootDependents) RootDependents {
-	seenWorker := map[string]struct{}{}
-	seenOverlay := map[string]struct{}{}
-	seenSession := map[string]struct{}{}
-	seenDocument := map[string]struct{}{}
-	seenProcess := map[string]struct{}{}
-	out := RootDependents{}
-	appendUnique := func() {
-		for _, w := range d.Workers {
-			if _, ok := seenWorker[w.JobID]; ok {
-				continue
-			}
-			seenWorker[w.JobID] = struct{}{}
-			out.Workers = append(out.Workers, w)
-		}
-		for _, w := range other.Workers {
-			if _, ok := seenWorker[w.JobID]; ok {
-				continue
-			}
-			seenWorker[w.JobID] = struct{}{}
-			out.Workers = append(out.Workers, w)
-		}
-		for _, o := range d.Overlays {
-			if _, ok := seenOverlay[o.JobID]; ok {
-				continue
-			}
-			seenOverlay[o.JobID] = struct{}{}
-			out.Overlays = append(out.Overlays, o)
-		}
-		for _, o := range other.Overlays {
-			if _, ok := seenOverlay[o.JobID]; ok {
-				continue
-			}
-			seenOverlay[o.JobID] = struct{}{}
-			out.Overlays = append(out.Overlays, o)
-		}
-		for _, s := range d.Sessions {
-			if _, ok := seenSession[s.SessionID]; ok {
-				continue
-			}
-			seenSession[s.SessionID] = struct{}{}
-			out.Sessions = append(out.Sessions, s)
-		}
-		for _, s := range other.Sessions {
-			if _, ok := seenSession[s.SessionID]; ok {
-				continue
-			}
-			seenSession[s.SessionID] = struct{}{}
-			out.Sessions = append(out.Sessions, s)
-		}
-		for _, document := range append(d.Documents, other.Documents...) {
-			if _, ok := seenDocument[document.DocumentID]; ok {
-				continue
-			}
-			seenDocument[document.DocumentID] = struct{}{}
-			out.Documents = append(out.Documents, document)
-		}
-		for _, proc := range append(d.BackgroundProcesses, other.BackgroundProcesses...) {
-			key := proc.SessionID + "/" + proc.Handle
-			if _, ok := seenProcess[key]; ok {
-				continue
-			}
-			seenProcess[key] = struct{}{}
-			out.BackgroundProcesses = append(out.BackgroundProcesses, proc)
-		}
-	}
-	appendUnique()
-	return out
 }
 
 // RootDependents returns sandbox-bound work that would break if rootID were removed.
@@ -220,10 +183,11 @@ func (m *Service) RootDependents(ctx context.Context, projectID, rootID string) 
 	if !ok {
 		return RootDependents{}, fmt.Errorf("%w: %s", project.ErrRootNotFound, rootID)
 	}
-	return m.rootDependentsFor(ctx, projectID, detached, roots)
+	return m.dependentsOf(ctx, projectID, roots, &detached)
 }
 
-// ProjectDependents aggregates dependents across every root on the project (delete / full stop).
+// ProjectDependents returns the work of a whole project, with or without
+// folders. Commands count while they run in one of its folders.
 func (m *Service) ProjectDependents(ctx context.Context, projectID string) (RootDependents, error) {
 	if m == nil || m.projects == nil {
 		return RootDependents{}, fmt.Errorf("project registry not configured")
@@ -236,107 +200,112 @@ func (m *Service) ProjectDependents(ctx context.Context, projectID string) (Root
 	if err != nil {
 		return RootDependents{}, err
 	}
-	roots := p.SourceRoots()
-	var all RootDependents
-	for _, root := range roots {
-		dep, err := m.rootDependentsFor(ctx, projectID, root, roots)
-		if err != nil {
-			return RootDependents{}, err
-		}
-		all = all.merge(dep)
-	}
-	return all, nil
+	return m.dependentsOf(ctx, projectID, p.SourceRoots(), nil)
 }
 
-func (m *Service) rootDependentsFor(ctx context.Context, projectID string, detached projectroot.RootRef, projectRoots []projectroot.RootRef) (RootDependents, error) {
+// dependentsOf lists the work that needs folder, or all work of the project
+// when folder is nil.
+func (m *Service) dependentsOf(ctx context.Context, projectID string, roots []projectroot.RootRef, folder *projectroot.RootRef) (RootDependents, error) {
 	var out RootDependents
-	if lister := m.workers; lister != nil {
-		inFlight, err := lister.List(ctx, projectID,
-			api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusHeld)
+	if err := m.addWorkerDependents(ctx, &out, projectID, roots, folder); err != nil {
+		return RootDependents{}, err
+	}
+	sessionIDs := map[string]struct{}(nil)
+	if m.sessionStore != nil {
+		sessions, err := m.sessionStore.List(ctx)
 		if err != nil {
 			return RootDependents{}, err
 		}
-		for _, task := range inFlight {
-			if !projectroot.WorkerTaskBindsRoot(task, detached, projectRoots) {
+		sessionIDs = make(map[string]struct{}, len(sessions))
+		for _, sess := range sessions {
+			if sess == nil || sess.ProjectID != projectID {
 				continue
 			}
+			sessionIDs[sess.ID] = struct{}{}
+			// With several folders a chat reaches all of them.
+			elsewhere := folder != nil && len(roots) <= 1 && strings.TrimSpace(sess.WorkspaceRootID) != folder.ID
+			if sess.Status == api.SessionStatusBusy && !elsewhere {
+				out.Sessions = append(out.Sessions, RootDependentSession{SessionID: sess.ID, Status: sess.Status})
+			}
+		}
+	}
+	if folder != nil {
+		m.addCommandDependents(ctx, &out, projectID, sessionIDs, roots, *folder)
+		return out, nil
+	}
+	for _, root := range roots {
+		m.addCommandDependents(ctx, &out, projectID, sessionIDs, roots, root)
+	}
+	return out, nil
+}
+
+func (m *Service) addWorkerDependents(ctx context.Context, out *RootDependents, projectID string, roots []projectroot.RootRef, folder *projectroot.RootRef) error {
+	if m.workers == nil {
+		return nil
+	}
+	tasks, err := m.workers.List(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	for _, task := range tasks {
+		unsettled := task.Status.IsUnsettled()
+		if !unsettled && !task.MergeStatus.IsInFlight() {
+			continue
+		}
+		if folder != nil && !projectroot.WorkerTaskBindsRoot(task, *folder, roots) {
+			continue
+		}
+		if unsettled {
 			out.Workers = append(out.Workers, RootDependentWorker{
 				JobID:     task.ID,
 				SessionID: task.ParentSessionID,
 				AgentType: task.AgentType,
 				Status:    task.Status,
 			})
+			continue
 		}
-		complete, err := lister.List(ctx, projectID, api.WorkerStatusComplete)
-		if err != nil {
-			return RootDependents{}, err
+		change := RootDependentOverlay{OverlayID: strings.TrimSpace(task.OverlayID), JobID: task.ID, WorkerStatus: task.Status, SessionID: task.ParentSessionID}
+		if change.OverlayID == "" {
+			change.OverlayID = task.ID
 		}
-		for _, task := range complete {
-			if !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" {
-				continue
+		if m.changes != nil {
+			if change.MergedFiles, err = m.changes.LeftByInterruptedMerge(ctx, change.OverlayID); err != nil {
+				return err
 			}
-			if task.MergeStatus != api.WorkerMergeStatusPending {
-				continue
-			}
-			if !projectroot.WorkerTaskBindsRoot(task, detached, projectRoots) {
-				continue
-			}
-			overlayID := strings.TrimSpace(task.OverlayID)
-			if overlayID == "" {
-				overlayID = task.ID
-			}
-			out.Overlays = append(out.Overlays, RootDependentOverlay{
-				OverlayID: overlayID,
-				JobID:     task.ID,
-				SessionID: task.ParentSessionID,
-			})
 		}
+		out.Overlays = append(out.Overlays, change)
 	}
-	projectSessionIDs := map[string]struct{}(nil)
-	if m.sessionStore != nil {
-		sessions, err := m.sessionStore.List(ctx)
-		if err != nil {
-			return RootDependents{}, err
-		}
-		projectSessionIDs = make(map[string]struct{}, len(sessions))
-		for _, sess := range sessions {
-			if sess == nil || sess.ProjectID != projectID {
-				continue
-			}
-			projectSessionIDs[sess.ID] = struct{}{}
-			if len(projectRoots) <= 1 && strings.TrimSpace(sess.WorkspaceRootID) != detached.ID {
-				continue
-			}
-			if sess.Status != api.SessionStatusBusy {
-				continue
-			}
-			out.Sessions = append(out.Sessions, RootDependentSession{
-				SessionID: sess.ID,
-				Status:    sess.Status,
-			})
-		}
+	return nil
+}
+
+func (m *Service) addCommandDependents(ctx context.Context, out *RootDependents, projectID string, sessionIDs map[string]struct{}, roots []projectroot.RootRef, folder projectroot.RootRef) {
+	if m.processes == nil {
+		return
 	}
-	if m.processes != nil {
-		sessionCache := make(map[string]hydratedSessionMeta)
-		for _, proc := range m.processes.ProjectProcessesUnderRoot(ctx, projectID, projectSessionIDs, detached.Path) {
-			hydrated := m.hydrateProjectProcess(ctx, proc, projectRoots, sessionCache)
-			rootID := hydrated.RootID
-			if rootID == "" {
-				rootID = detached.ID
-			}
-			out.BackgroundProcesses = append(out.BackgroundProcesses, RootDependentBackgroundProcess{
-				Handle:          proc.Handle,
-				ProcessID:       proc.Handle,
-				SessionID:       hydrated.SessionID,
-				SessionTitle:    hydrated.SessionTitle,
-				SessionArchived: hydrated.SessionArchived,
-				Command:         hydrated.Command,
-				RootID:          rootID,
-				WorkingDir:      hydrated.WorkingDir,
-				Cwd:             proc.Cwd,
-				Ports:           hydrated.Ports,
-			})
+	sessionCache := make(map[string]hydratedSessionMeta)
+	for _, proc := range m.processes.ProjectProcessesUnderRoot(ctx, projectID, sessionIDs, folder.Path) {
+		hydrated := m.hydrateProjectProcess(ctx, proc, roots, sessionCache)
+		// Folders can lie inside one another.
+		if slices.ContainsFunc(out.BackgroundProcesses, func(known RootDependentBackgroundProcess) bool {
+			return known.Handle == proc.Handle && known.SessionID == hydrated.SessionID
+		}) {
+			continue
 		}
+		rootID := hydrated.RootID
+		if rootID == "" {
+			rootID = folder.ID
+		}
+		out.BackgroundProcesses = append(out.BackgroundProcesses, RootDependentBackgroundProcess{
+			Handle:          proc.Handle,
+			ProcessID:       proc.Handle,
+			SessionID:       hydrated.SessionID,
+			SessionTitle:    hydrated.SessionTitle,
+			SessionArchived: hydrated.SessionArchived,
+			Command:         hydrated.Command,
+			RootID:          rootID,
+			WorkingDir:      hydrated.WorkingDir,
+			Cwd:             proc.Cwd,
+			Ports:           hydrated.Ports,
+		})
 	}
-	return out, nil
 }

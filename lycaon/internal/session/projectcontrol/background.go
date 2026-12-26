@@ -105,7 +105,8 @@ func (m *Service) ListProjectBackground(
 	if projectID == "" {
 		return api.ProjectBackgroundProcessListResponse{}, project.ErrNotFound
 	}
-	p, err := m.projects.Get(ctx, projectID)
+	// A removal can leave a project without folders while its commands still run.
+	p, err := project.GetForRemoval(ctx, m.projects, projectID)
 	if err != nil {
 		return api.ProjectBackgroundProcessListResponse{}, err
 	}
@@ -159,7 +160,7 @@ func (m *Service) StopProjectBackgroundProcess(
 	if projectID == "" {
 		return nil, project.ErrNotFound
 	}
-	if _, err := m.projects.Get(ctx, projectID); err != nil {
+	if _, err := project.GetForRemoval(ctx, m.projects, projectID); err != nil {
 		return nil, err
 	}
 	if m.processes == nil {

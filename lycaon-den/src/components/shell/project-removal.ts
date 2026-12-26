@@ -1,73 +1,25 @@
 import type { LycaonClient } from "../../api/client.ts";
-import { LycaonApiError } from "../../api/http.ts";
-import { isApiErrorCodeProjectRemovalUnconfirmed } from "../../api/vocab-groups.generated.ts";
-import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";
 import type {
-  ProjectBackgroundProcess,
   ProjectRemovalAssessment,
-  ProjectRemovalRequest,
   ProjectRemovalProgress,
-  ProjectRemovalResult,
 } from "../../api/types.ts";
 import type { ConfirmDestructivePresenter } from "../../platform/interaction/confirm-dialog.ts";
-import {
-  formatBackgroundCommandWithChat,
-  sameRunningCommandList,
-  type RunningCommandSummary,
-} from "../../session/confirm-chat-delete.ts";
+import { sameRunningCommandList } from "../../session/confirm-chat-delete.ts";
 import { CLIENT_NOTICES } from "../../notices/client-notices.generated.ts";
 import { clientNoticeError } from "../../notices/client-notices.ts";
 import type { NoticeInput } from "../../notices/notice-model.ts";
-import { API_ERROR_CODE, MANAGED_FILES_STATE } from "../../api/vocab.generated.ts";
+import { MANAGED_FILES_STATE } from "../../api/vocab.generated.ts";
+import { createRemovalOperation, runningCommands, type RemovalClient, type RemovalTiming } from "./removal-operation.ts";
+import { mergedFilesNotice, removalQuestion } from "./removal-question.ts";
 
-/** Consecutive unanswered status reads before the outcome is reported as unconfirmed. */
-const STATUS_TRANSPORT_RETRIES = 8;
-
-const statusPause = (unanswered: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, Math.min(15_000, 1000 * 2 ** Math.min(unanswered, 4))));
-
-type RemovalClient = Pick<
-  LycaonClient,
-  "assessProjectRemoval" | "createProjectRemoval" | "getProjectRemoval"
-> &
-  Partial<Pick<LycaonClient, "listProjectBackgroundProcesses">>;
-
-export function forceRemovalMessage(
-  result: Pick<ProjectRemovalResult, "documents" | "sessions" | "workers" | "overlays"> & {
-    background_processes?: readonly RunningCommandSummary[];
-  },
-  fallbackProcesses?: readonly RunningCommandSummary[],
-): string {
-  const bgProcesses = result.background_processes ?? fallbackProcesses ?? [];
-  const parts = [
-    [result.documents, "open or unsaved file"],
-    [result.sessions, "active turn"],
-    [result.workers, "worker"],
-    [result.overlays, "unmerged worker result"],
-    [bgProcesses.length, "background command"],
-  ]
-    .filter(([count]) => Number(count) > 0)
-    .map(([count, label]) => `${count} ${label}${count === 1 ? "" : "s"}`);
-  const summary = `${parts.join(", ") || "In-flight project work"} will be discarded or stopped. Any edits made before removal completes may also be lost. This cannot be undone.`;
-  if (bgProcesses.length === 0) {
-    return summary;
-  }
-  const lines = [
-    summary,
-    bgProcesses.length === 1
-      ? "1 background command in this project will stop:"
-      : `${bgProcesses.length} background commands in this project will stop:`,
-    ...bgProcesses.map((proc) => `• ${formatBackgroundCommandWithChat(proc)}`),
-  ];
-  return lines.join("\n");
-}
+type ProjectRemovalClient = RemovalClient & Pick<LycaonClient, "assessProjectRemoval">;
 
 export type ProjectRemovalOptions = {
   confirmed?: boolean;
 };
 
-export function createProjectRemoval(options: {
-  client: () => RemovalClient | null;
+export function createProjectRemoval(options: RemovalTiming & {
+  client: () => ProjectRemovalClient | null;
   confirm: ConfirmDestructivePresenter;
   review: (assessment: ProjectRemovalAssessment | null, projectId: string) => Promise<string[] | null>;
   prepare: (projectId: string) => Promise<void>;
@@ -76,20 +28,15 @@ export function createProjectRemoval(options: {
   notify: (notice: NoticeInput) => void;
   extensionsChanged: () => void;
   progress?: (projectId: string, progress: ProjectRemovalProgress | null) => void;
-  /** Waits before the next status read; `unanswered` counts consecutive transport gaps. */
-  pause?: (unanswered: number) => Promise<void>;
-  operationId?: () => string;
 }) {
   const active = new Map<string, Promise<void>>();
-  // An uncertain transport result keeps its identity for an exact retry.
-  const pending = new Map<string, ProjectRemovalRequest>();
-  const newID = options.operationId ?? (() => crypto.randomUUID());
+  const removeProject = createRemovalOperation(options);
 
   const review = async (
-    client: RemovalClient,
+    client: ProjectRemovalClient,
     projectId: string,
     opts?: ProjectRemovalOptions,
-  ): Promise<{ request: ProjectRemovalRequest; assessment: ProjectRemovalAssessment | null }> => {
+  ): Promise<{ selected: string[]; assessment: ProjectRemovalAssessment | null }> => {
     let assessment: ProjectRemovalAssessment | null = null;
     try {
       assessment = await client.assessProjectRemoval(projectId);
@@ -107,86 +54,13 @@ export function createProjectRemoval(options: {
         ? []
         : await options.review(assessment, projectId);
       if (selected === null) throw new RemovalCancelled();
-      if (typeof client.listProjectBackgroundProcesses === "function") {
-        let liveRunning: ProjectBackgroundProcess[] | null = null;
-        try {
-          const resp = await client.listProjectBackgroundProcesses(projectId);
-          liveRunning = (resp.processes ?? []).filter((p) => p.running);
-        } catch {
-          liveRunning = null;
-        }
-        if (
-          liveRunning !== null &&
-          !sameRunningCommandList(assessment?.background_processes ?? [], liveRunning)
-        ) {
-          assessment = assessment
-            ? { ...assessment, background_processes: liveRunning }
-            : null;
-          continue;
-        }
+      const live = await runningCommands(client, projectId);
+      if (live && !sameRunningCommandList(assessment?.background_processes ?? [], live)) {
+        assessment = assessment ? { ...assessment, background_processes: live } : null;
+        continue;
       }
-      return {
-        request: {
-          operation_id: newID(),
-          assessment_token: assessment?.assessment_token ?? "",
-          remove_extensions: selected,
-          force: false,
-        },
-        assessment,
-      };
+      return { selected, assessment };
     }
-  };
-
-  const readStatus = async (client: RemovalClient, projectId: string, operationId: string) => {
-    let unanswered = 0;
-    for (;;) {
-      try {
-        return await client.getProjectRemoval(projectId, operationId);
-      } catch (cause) {
-        if (cause instanceof BackendTransportError && ++unanswered < STATUS_TRANSPORT_RETRIES) {
-          await (options.pause ?? statusPause)(unanswered);
-          continue;
-        }
-        const error = clientNoticeError("project_removal_unconfirmed");
-        error.cause = cause;
-        throw error;
-      }
-    }
-  };
-
-  const execute = async (
-    client: RemovalClient,
-    projectId: string,
-    req: ProjectRemovalRequest,
-  ) => {
-    pending.set(projectId, req);
-    try {
-      return await client.createProjectRemoval(projectId, req);
-    } catch (error) {
-      if (error instanceof LycaonApiError && error.code === API_ERROR_CODE.PROJECT_REMOVAL_ASSESSMENT_CHANGED) {
-        pending.delete(projectId);
-        throw error;
-      }
-      if (error instanceof LycaonApiError && !isApiErrorCodeProjectRemovalUnconfirmed(error.code)) {
-        pending.delete(projectId);
-        throw error;
-      }
-      // A lost acceptance response gets the same bounded status recovery as accepted work.
-      return readStatus(client, projectId, req.operation_id);
-    }
-  };
-
-  const settle = async (client: RemovalClient, projectId: string, req: ProjectRemovalRequest) => {
-    let result = await execute(client, projectId, req);
-    let lastProgress = "";
-    while (result.progress) {
-      const current = JSON.stringify(result.progress);
-      if (current !== lastProgress) options.progress?.(projectId, result.progress);
-      lastProgress = current;
-      await (options.pause ?? statusPause)(0);
-      result = await readStatus(client, projectId, req.operation_id);
-    }
-    return result;
   };
 
   const remove = async (
@@ -198,50 +72,28 @@ export function createProjectRemoval(options: {
       options.report(clientNoticeError("offline"));
       return;
     }
+    let assessment: ProjectRemovalAssessment | null = null;
     try {
-      let request = pending.get(projectId);
-      let reviewedAssessment: ProjectRemovalAssessment | null = null;
-      if (!request) {
-        await options.prepare(projectId);
-        const reviewed = await review(client, projectId, opts);
-        request = reviewed.request;
-        reviewedAssessment = reviewed.assessment;
-      }
-      let result = await settle(client, projectId, request);
-      if (result.failure_code === "root_busy") {
-        pending.delete(projectId);
-        let fallbackBg: readonly RunningCommandSummary[] | undefined =
-          result.background_processes ?? reviewedAssessment?.background_processes;
-        for (;;) {
-          const force = await options.confirm({
-            title: "Delete project",
-            message: forceRemovalMessage(result, fallbackBg),
-            okLabel: "Delete anyway",
-          });
-          if (!force) return;
-          if (typeof client.listProjectBackgroundProcesses === "function") {
-            let liveRunning: ProjectBackgroundProcess[] | null = null;
-            try {
-              const resp = await client.listProjectBackgroundProcesses(projectId);
-              liveRunning = (resp.processes ?? []).filter((p) => p.running);
-            } catch {
-              liveRunning = null;
-            }
-            if (
-              liveRunning !== null &&
-              !sameRunningCommandList(fallbackBg ?? [], liveRunning)
-            ) {
-              fallbackBg = liveRunning;
-              result = { ...result, background_processes: liveRunning };
-              continue;
-            }
-          }
-          break;
-        }
-        request = { ...request, force: true, operation_id: newID() };
-        result = await settle(client, projectId, request);
-      }
-      pending.delete(projectId);
+      const settled = await removeProject(client, {
+        projectId,
+        target: { kind: "project" },
+        begin: async () => {
+          await options.prepare(projectId);
+          const reviewed = await review(client, projectId, opts);
+          assessment = reviewed.assessment;
+          return {
+            assessment_token: assessment?.assessment_token ?? "",
+            remove_extensions: reviewed.selected,
+            force: false,
+          };
+        },
+        question: (result, commands, kept) => removalQuestion("project", result, commands, kept),
+        reviewedCommands: () => assessment?.background_processes,
+        progress: (progress) => options.progress?.(projectId, progress),
+        unconfirmed: "project_removal_unconfirmed",
+      });
+      if (!settled) return;
+      const { result, told } = settled;
       const cleanupRefreshesExtensions = {
         not_requested: false,
         removed: true,
@@ -259,6 +111,8 @@ export function createProjectRemoval(options: {
           options.report(error);
         }
       }
+      const mergedFiles = mergedFilesNotice(result.merged_files, told);
+      if (mergedFiles) options.notify(mergedFiles);
       const managedFilesMessage = result.managed_files_state === MANAGED_FILES_STATE.PENDING
         ? "The project was removed. Cleanup of its managed files is pending."
         : result.managed_files_state === MANAGED_FILES_STATE.RETAINED && result.project_state === "deleted"
