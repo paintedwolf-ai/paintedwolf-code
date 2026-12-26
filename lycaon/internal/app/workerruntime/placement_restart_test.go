@@ -180,7 +180,7 @@ func restartClaim(t *testing.T, f *engineFixture, owner string) (string, func(bo
 		s := workerlane.New(f.engine.Workspace, f.engine.Records)
 		b, err := s.Admit(t.Context(), workerlane.Request{
 			Actor: actor, Op: workerrecords.Op{ID: "prepare"}, WorkerID: w.WorkerID,
-			Roots: []projectroot.RootRef{{ID: fixtureRootID, Label: filepath.Base(f.project), Path: f.project, IsPrimary: true}},
+			Roots:        []projectroot.RootRef{{ID: fixtureRootID, Label: filepath.Base(f.project), Path: f.project, IsPrimary: true}},
 			ActiveRootID: fixtureRootID, Facts: workerlane.Facts{Write: true, HasLane: bound},
 		})
 		return b.Root, err

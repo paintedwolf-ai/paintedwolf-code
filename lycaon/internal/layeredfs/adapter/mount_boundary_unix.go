@@ -14,7 +14,7 @@ import (
 func MountBoundaryPresent(path string) (bool, error) {
 	info, err := BoundedLstat(path)
 	if err != nil {
-		return MountUnanswered(err), nil //nolint:nilerr // A failed stat is itself the boundary evidence.
+		return MountUnanswered(err), nil
 	}
 	if !info.IsDir() {
 		return false, nil

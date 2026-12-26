@@ -223,7 +223,7 @@ func (m *Manager) confirmDiscard(ctx context.Context, logical, root, jobID strin
 			return ErrBranchRetained
 		}
 	}
-	_, journal, err := m.recoveryCoordinatorForJob(jobID)
+	_, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The private Git store belongs to the engine lifetime.
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
