@@ -12,6 +12,7 @@ from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle.grants import allocated, minimum, phase_spec
 from verification_lifecycle.io_pressure import (
     cache_present_for,
+    entry_build_caches,
     is_build_operation,
     is_cold_build,
     read_warm_builds,
@@ -197,8 +198,17 @@ def stage_profile(queue, stage, catalog, requested, environment, packages=None):
     return phase_spec(spec, workers, packages=packages, bounds=env, durations=history)
 
 
+_COMBINABLE_FIELDS = frozenset({
+    "locks", "workers", "shared_locks", "progress",
+    "browser_artifacts", "continuable", "floor", "ceiling", "build_cache",
+})
+
+
 def combine(specs):
     """One reservation covering several declarations: every lock, shared only where all holders share it."""
+    unknown = sorted({key for spec in specs for key in spec if key not in _COMBINABLE_FIELDS})
+    if unknown:
+        raise ValueError(f"cannot combine resource field(s): {', '.join(unknown)}")
     locks = sorted({lock for spec in specs for lock in spec["locks"]})
     shared = [lock for lock in locks
               if all(lock in spec.get("shared_locks", []) for spec in specs if lock in spec["locks"])]
@@ -208,6 +218,11 @@ def combine(specs):
     progress = next((spec["progress"] for spec in specs if "progress" in spec), None)
     if progress is not None:
         combined["progress"] = progress
+    caches = sorted({cache for spec in specs for cache in entry_build_caches(spec)})
+    if len(caches) == 1:
+        combined["build_cache"] = caches[0]
+    elif len(caches) > 1:
+        combined["build_cache"] = caches
     return combined
 
 

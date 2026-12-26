@@ -771,7 +771,7 @@
         "rust"
       ],
       "workers": "shared",
-      "build_cache": "rust"
+      "build_cache": "generation-rust"
     },
     "generation:test": {
       "locks": [
@@ -779,7 +779,7 @@
         "rust"
       ],
       "workers": "shared",
-      "build_cache": "rust"
+      "build_cache": "generation-rust"
     },
     "generation:bench": {
       "locks": [
@@ -828,7 +828,8 @@
     },
     "codegen:detection-packs:check": {
       "locks": [],
-      "workers": "shared"
+      "workers": "shared",
+      "build_cache": "go"
     },
     "lint:fast": {
       "locks": [
@@ -925,7 +926,7 @@
         "rust"
       ],
       "workers": "shared",
-      "build_cache": "rust"
+      "build_cache": "den"
     },
     "test:runner": {
       "locks": [
@@ -952,79 +953,98 @@
     },
     "codegen:approval-explanations:check": {
       "locks": [],
-      "workers": "shared"
+      "workers": "shared",
+      "build_cache": "go"
     },
     "codegen:client-notices:check": {
       "locks": [],
-      "workers": "shared"
+      "workers": "shared",
+      "build_cache": "go"
     },
     "codegen:contribution-facts:check": {
       "locks": [],
-      "workers": "shared"
+      "workers": "shared",
+      "build_cache": "go"
     },
     "codegen:contribution-inventory:check": {
       "locks": [],
-      "workers": "shared"
+      "workers": "shared",
+      "build_cache": "go"
     },
     "codegen:den-fonts:check": {
       "locks": [],
-      "workers": "shared"
+      "workers": "shared",
+      "build_cache": "go"
     },
     "codegen:den-types:check": {
       "locks": [],
-      "workers": "shared"
+      "workers": "shared",
+      "build_cache": "go"
     },
     "codegen:guidance-registry:check": {
       "locks": [],
-      "workers": "shared"
+      "workers": "shared",
+      "build_cache": "go"
     },
     "codegen:host-markers:check": {
       "locks": [],
-      "workers": "shared"
+      "workers": "shared",
+      "build_cache": "go"
     },
     "codegen:credential-names:check": {
       "locks": [],
-      "workers": "shared"
+      "workers": "shared",
+      "build_cache": "go"
     },
     "codegen:native-tool-contracts:check": {
       "locks": [],
-      "workers": "shared"
+      "workers": "shared",
+      "build_cache": "go"
     },
     "codegen:theme-tokens:check": {
       "locks": [],
-      "workers": "shared"
+      "workers": "shared",
+      "build_cache": "go"
     },
     "codegen:dependency-inventory:check": {
       "locks": [],
-      "workers": "shared"
+      "workers": "shared",
+      "build_cache": "go"
     },
     "codegen:tool-command-equivalence:check": {
       "locks": [],
-      "workers": "shared"
+      "workers": "shared",
+      "build_cache": "go"
     },
     "codegen:toolchain-catalog:check": {
       "locks": [],
-      "workers": "shared"
+      "workers": "shared",
+      "build_cache": "go"
     },
     "codegen:vocabulary-catalog:check": {
       "locks": [],
-      "workers": "shared"
+      "workers": "shared",
+      "build_cache": "go"
     },
     "codegen:tool-presentation:check": {
       "locks": [],
-      "workers": "shared"
+      "workers": "shared",
+      "build_cache": "go"
     },
     "codegen:web-research-catalog:check": {
       "locks": [],
-      "workers": "shared"
+      "workers": "shared",
+      "build_cache": "go"
     },
     "codegen:wire-enums:check": {
       "locks": [],
-      "workers": "shared"
+      "workers": "shared",
+      "build_cache": "go"
     },
     "codegen:worker-branch-tools:check": {
       "locks": [],
-      "workers": "shared"
+      "workers": "shared",
+      "build_cache": "go"
     },
     "comments:check": {
       "locks": [],
@@ -1092,7 +1112,7 @@
         "rust"
       ],
       "workers": "shared",
-      "build_cache": "rust"
+      "build_cache": ["decide", "document-core", "generation-rust", "go"]
     },
     "upgrade:corpus:seed": {
       "locks": [
@@ -1102,7 +1122,7 @@
         "rust"
       ],
       "workers": "shared",
-      "build_cache": "rust"
+      "build_cache": ["decide", "document-core", "generation-rust", "go"]
     },
     "upgrade:corpus:boot": {
       "locks": [
@@ -1112,7 +1132,7 @@
         "rust"
       ],
       "workers": "shared",
-      "build_cache": "rust"
+      "build_cache": ["decide", "document-core", "generation-rust", "go"]
     },
     "gocache:trim": {
       "locks": [
@@ -1152,21 +1172,21 @@
         "rust"
       ],
       "workers": "shared",
-      "build_cache": "rust"
+      "build_cache": "decide"
     },
     "build:document-core": {
       "locks": [
         "rust"
       ],
       "workers": "shared",
-      "build_cache": "rust"
+      "build_cache": "document-core"
     },
     "decide:test": {
       "locks": [
         "rust"
       ],
       "workers": "shared",
-      "build_cache": "rust"
+      "build_cache": "decide"
     },
     "licenses:notices": {
       "locks": [
@@ -2025,9 +2045,7 @@
       "run": [
         "codegen:vocabulary-catalog:check"
       ],
-      "generators": [
-        "./cmd/codegen-vocabulary-catalog"
-      ],
+      "generators": ["./cmd/codegen-vocabulary-catalog"],
       "inputs": [
         "schemas/workflow_vocabulary.json",
         "schemas/agent-public-retirements.json",
@@ -2039,9 +2057,7 @@
       "run": [
         "codegen:toolchain-catalog:check"
       ],
-      "generators": [
-        "./cmd/codegen-toolchain-catalog"
-      ],
+      "generators": ["./cmd/codegen-toolchain-catalog"],
       "inputs": [
         "lycaon/internal/toolchain/catalog.yaml",
         "lycaon/internal/toolchain/catalog.generated.go",
@@ -2052,9 +2068,7 @@
       "run": [
         "codegen:wire-enums:check"
       ],
-      "generators": [
-        "./cmd/codegen-wire-enums"
-      ],
+      "generators": ["./cmd/codegen-wire-enums"],
       "inputs": [
         "docs/openapi/*",
         "docs/schemas/events/*",
@@ -2073,9 +2087,7 @@
       "run": [
         "codegen:web-research-catalog:check"
       ],
-      "generators": [
-        "./cmd/codegen-web-research-catalog"
-      ],
+      "generators": ["./cmd/codegen-web-research-catalog"],
       "inputs": [
         "lycaon/config/packs/*/web-research-providers.yaml",
         "lycaon/internal/webresearch/catalog.go",
@@ -2088,9 +2100,7 @@
       "run": [
         "codegen:contribution-facts:check"
       ],
-      "generators": [
-        "./cmd/codegen-contribution-facts"
-      ],
+      "generators": ["./cmd/codegen-contribution-facts"],
       "inputs": [
         "lycaon/internal/contribution/vocabulary.go",
         "lycaon-den/shared/shell-vocabulary.generated.ts",
@@ -2102,9 +2112,7 @@
       "run": [
         "codegen:contribution-inventory:check"
       ],
-      "generators": [
-        "./cmd/codegen-contribution-inventory"
-      ],
+      "generators": ["./cmd/codegen-contribution-inventory"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/contributions/*",
         "lycaon/internal/theme/*",
@@ -2116,9 +2124,7 @@
       "run": [
         "codegen:theme-tokens:check"
       ],
-      "generators": [
-        "./cmd/codegen-theme-tokens"
-      ],
+      "generators": ["./cmd/codegen-theme-tokens"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/contributions/themes/*",
         "lycaon/internal/theme/*",
@@ -2133,9 +2139,7 @@
       "run": [
         "codegen:den-fonts:check"
       ],
-      "generators": [
-        "./cmd/codegen-den-fonts"
-      ],
+      "generators": ["./cmd/codegen-den-fonts"],
       "inputs": [
         "lycaon/internal/browser/designkit/*",
         "lycaon-den/fonts.yaml",
@@ -2147,9 +2151,7 @@
       "run": [
         "codegen:client-notices:check"
       ],
-      "generators": [
-        "./cmd/codegen-client-notices"
-      ],
+      "generators": ["./cmd/codegen-client-notices"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/host/client-notices/*",
         "lycaon/config/packs/painted-wolf/platform/host/user-notices/*",
@@ -2163,9 +2165,7 @@
       "run": [
         "codegen:host-markers:check"
       ],
-      "generators": [
-        "./cmd/codegen-host-markers"
-      ],
+      "generators": ["./cmd/codegen-host-markers"],
       "inputs": [
         "lycaon/internal/hostmarker/*",
         "lycaon/internal/session/workercompletion/leg_status.go",
@@ -2180,9 +2180,7 @@
       "run": [
         "codegen:credential-names:check"
       ],
-      "generators": [
-        "./cmd/codegen-credential-names"
-      ],
+      "generators": ["./cmd/codegen-credential-names"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/security/host/credential-names.yaml",
         "lycaon/internal/credentialname/*",
@@ -2194,9 +2192,7 @@
       "run": [
         "codegen:detection-packs:check"
       ],
-      "generators": [
-        "./cmd/codegen-detection-packs"
-      ],
+      "generators": ["./cmd/codegen-detection-packs"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/security/host/detection-pack-upstream/*",
         "lycaon/config/packs/painted-wolf/security/host/detection-packs/*"
@@ -2206,9 +2202,7 @@
       "run": [
         "codegen:tool-command-equivalence:check"
       ],
-      "generators": [
-        "./cmd/codegen-tool-command-equivalence"
-      ],
+      "generators": ["./cmd/codegen-tool-command-equivalence"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/tools/*",
         "lycaon/internal/toolcontract/*"
@@ -2240,9 +2234,7 @@
       "run": [
         "codegen:native-tool-contracts:check"
       ],
-      "generators": [
-        "./cmd/codegen-native-tool-contracts"
-      ],
+      "generators": ["./cmd/codegen-native-tool-contracts"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/tools/native-*.yaml",
         "lycaon/config/packs/painted-wolf/platform/tools/schemas/*",
@@ -2261,9 +2253,7 @@
       "run": [
         "codegen:worker-branch-tools:check"
       ],
-      "generators": [
-        "./cmd/codegen-worker-branch-tools"
-      ],
+      "generators": ["./cmd/codegen-worker-branch-tools"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/tools/native-*.yaml",
         "lycaon/internal/nativemanifest/*",
@@ -2274,9 +2264,7 @@
       "run": [
         "codegen:approval-explanations:check"
       ],
-      "generators": [
-        "./cmd/codegen-approval-explanations"
-      ],
+      "generators": ["./cmd/codegen-approval-explanations"],
       "inputs": [
         "lycaon/config/packs/*/approvals/*",
         "lycaon/internal/approvals/*",
@@ -2288,9 +2276,7 @@
       "run": [
         "codegen:tool-presentation:check"
       ],
-      "generators": [
-        "./cmd/codegen-tool-presentation"
-      ],
+      "generators": ["./cmd/codegen-tool-presentation"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/tools/*",
         "schemas/agent-public-retirements.json",
@@ -2302,9 +2288,7 @@
       "run": [
         "codegen:den-types:check"
       ],
-      "generators": [
-        "./cmd/codegen-operations"
-      ],
+      "generators": ["./cmd/codegen-operations"],
       "inputs": [
         "docs/openapi.yaml",
         "lycaon-den/package.json",

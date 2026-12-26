@@ -51,9 +51,6 @@ from verification_lifecycle.provenance import (
     historical_evidence_record,
     request_selection,
 )
-
-
-MAX_ACTIVE_BATCHES = DEFAULT_MAX_ACTIVE_BATCHES
 KEEP_BATCHES = 20
 MAX_RETAINED_BYTES = 512 * 1024 * 1024
 LEASE_FD = 200

@@ -417,7 +417,7 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(batch.batch_prefix([subscriber, active, waiting], [exclusive]), [])
         self.assertEqual(batch.batch_prefix([subscriber, active, {**waiting, "queued_at": 15}], [exclusive]),
                          [{**waiting, "queued_at": 15}])
-        self.assertEqual(batch.batch_prefix([active] * batch.MAX_ACTIVE_BATCHES + [waiting], []), [])
+        self.assertEqual(batch.batch_prefix([active] * batch.DEFAULT_MAX_ACTIVE_BATCHES + [waiting], []), [])
 
     def test_admission_passes_independent_work_but_not_an_earlier_conflicting_waiter(self):
         def request(ticket, locks, arrival):

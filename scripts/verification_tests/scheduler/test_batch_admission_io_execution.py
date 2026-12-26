@@ -46,6 +46,15 @@ def _healthy_samples(start=0.0, avg60=1.5):
     return [{"at": start + 15.0 * step, "avg60": avg60} for step in range(5)]
 
 
+def _eval_samples(samples, *, now, platform_name="linux", dedicated=False):
+    state = io_pressure.initial_io_state()
+    for item in samples:
+        state = io_pressure.advance_io_state(state, item["at"], item["avg60"])
+    return io_pressure.evaluate_stored_io_state(
+        state, now=now, platform_name=platform_name, dedicated=dedicated,
+    )
+
+
 def _batch_entry(index, *, phase="execution"):
     return {
         "ticket": f"{index:020d}-batch",
@@ -94,7 +103,7 @@ class BatchAdmissionIoTests(unittest.TestCase):
         self.queue = execution.Queue(self.root / "queue", self.root / "history")
 
     def test_batch_limit_across_slot_counts_platforms_and_dedicated(self):
-        healthy = io_pressure.evaluate_io_pressure(
+        healthy = _eval_samples(
             _healthy_samples(0.0, 2.0), now=60.0, platform_name="linux", dedicated=False,
         )
         self.assertTrue(healthy["expansion_allowed"])
@@ -126,7 +135,7 @@ class BatchAdmissionIoTests(unittest.TestCase):
 
     def test_io_pressure_hysteresis_startup_window_gaps_and_lost_telemetry(self):
         # Startup requires 60 continuous seconds below 5% with gaps <= 15s.
-        warming = io_pressure.evaluate_io_pressure(
+        warming = _eval_samples(
             [{"at": 0.0, "avg60": 1.0}, {"at": 15.0, "avg60": 1.0},
              {"at": 30.0, "avg60": 1.0}, {"at": 45.0, "avg60": 1.0}],
             now=45.0, platform_name="linux",
@@ -137,12 +146,12 @@ class BatchAdmissionIoTests(unittest.TestCase):
 
         # At 60s continuous <5% -> expansion enabled.
         samples = _healthy_samples(0.0, 2.0)
-        ready = io_pressure.evaluate_io_pressure(samples, now=60.0, platform_name="linux")
+        ready = _eval_samples(samples, now=60.0, platform_name="linux")
         self.assertTrue(ready["expansion_allowed"])
         self.assertFalse(ready["io_pressured"])
 
         # Hysteresis band [5%, 10%): stays expanded until >= 10%.
-        band_high = io_pressure.evaluate_io_pressure(
+        band_high = _eval_samples(
             [*samples, {"at": 70.0, "avg60": 9.9}], now=70.0, platform_name="linux",
         )
         self.assertTrue(band_high["expansion_allowed"])
@@ -150,20 +159,20 @@ class BatchAdmissionIoTests(unittest.TestCase):
 
         # Reaching 10.0% disables expansion and activates IO pressure.
         pressured_samples = [*samples, {"at": 70.0, "avg60": 10.0}]
-        pressured = io_pressure.evaluate_io_pressure(pressured_samples, now=70.0, platform_name="linux")
+        pressured = _eval_samples(pressured_samples, now=70.0, platform_name="linux")
         self.assertFalse(pressured["expansion_allowed"])
         self.assertTrue(pressured["io_pressured"])
         self.assertEqual(batch_limit(capacity_limit=48, io_state=pressured, dedicated=False, platform_name="linux"), 8)
 
         # Dropping to 5.0% (not < 5%) keeps pressure active and does not start recovery.
-        still_pressured = io_pressure.evaluate_io_pressure(
+        still_pressured = _eval_samples(
             [*pressured_samples, {"at": 80.0, "avg60": 5.0}], now=80.0, platform_name="linux",
         )
         self.assertFalse(still_pressured["expansion_allowed"])
         self.assertTrue(still_pressured["io_pressured"])
 
         # A gap > 15s (16s) breaks the recovery window.
-        gapped = io_pressure.evaluate_io_pressure(
+        gapped = _eval_samples(
             [*pressured_samples,
              {"at": 80.0, "avg60": 2.0}, {"at": 95.0, "avg60": 2.0},
              {"at": 111.0, "avg60": 2.0}, {"at": 126.0, "avg60": 2.0}, {"at": 141.0, "avg60": 2.0}],
@@ -173,7 +182,7 @@ class BatchAdmissionIoTests(unittest.TestCase):
         self.assertTrue(gapped["io_pressured"])
 
         # Full 60s recovery below 5% with <=15s gaps restores expansion and clears pressure.
-        recovered = io_pressure.evaluate_io_pressure(
+        recovered = _eval_samples(
             [*pressured_samples, *_healthy_samples(80.0, 4.9)],
             now=140.0, platform_name="linux",
         )
@@ -181,10 +190,10 @@ class BatchAdmissionIoTests(unittest.TestCase):
         self.assertFalse(recovered["io_pressured"])
 
         # Stale telemetry (>15s old) drops expansion back to 8; lost telemetry after pressure stays conservative.
-        stale = io_pressure.evaluate_io_pressure(samples, now=76.0, platform_name="linux")
+        stale = _eval_samples(samples, now=76.0, platform_name="linux")
         self.assertFalse(stale["expansion_allowed"])
         self.assertEqual(stale["reason"], "stale_telemetry")
-        lost_after_pressure = io_pressure.evaluate_io_pressure(
+        lost_after_pressure = _eval_samples(
             [*pressured_samples, {"at": 80.0, "avg60": None}], now=80.0, platform_name="linux",
         )
         self.assertFalse(lost_after_pressure["expansion_allowed"])
@@ -213,8 +222,8 @@ class BatchAdmissionIoTests(unittest.TestCase):
 
     def test_ceiling_drop_never_evicts_active_batches_and_ninth_batch_names_real_blocker(self):
         mem_128 = _mem(128, 120)
-        healthy = io_pressure.evaluate_io_pressure(_healthy_samples(0.0, 1.0), now=60.0, platform_name="linux")
-        pressured = io_pressure.evaluate_io_pressure(
+        healthy = _eval_samples(_healthy_samples(0.0, 1.0), now=60.0, platform_name="linux")
+        pressured = _eval_samples(
             [*_healthy_samples(0.0, 1.0), {"at": 70.0, "avg60": 12.0}], now=70.0, platform_name="linux",
         )
 
@@ -283,7 +292,7 @@ class BatchAdmissionIoTests(unittest.TestCase):
 
     def test_under_io_pressure_throttles_cold_builds_and_captures_but_allows_light_and_warm(self):
         mem_64 = _mem(64, 60)
-        pressured = io_pressure.evaluate_io_pressure(
+        pressured = _eval_samples(
             [{"at": 10.0, "avg60": 14.0}], now=10.0, platform_name="linux",
         )
         self.assertTrue(pressured["io_pressured"])
@@ -292,10 +301,11 @@ class BatchAdmissionIoTests(unittest.TestCase):
         go_op = {"ticket": "q-go", "name": "test:digest", "state": "queued", "workers": 2,
                  "locks": ["go"], "shared_locks": ["go"], "build_cache": "go", "order": 2}
         self.assertTrue(io_pressure.is_cold_build(go_op, warm_builds=set(), cache_present=True))
-        key = io_pressure.build_key_for(go_op)
-        io_pressure.record_warm_build(self.queue, key)
+        keys = io_pressure.build_keys_for(go_op)
+        self.assertEqual(keys, (f"go|{sys.platform}",))
+        io_pressure.record_warm_builds(self.queue, go_op)
         warm_keys = io_pressure.read_warm_builds(self.queue)
-        self.assertIn(key, warm_keys)
+        self.assertIn(keys[0], warm_keys)
         self.assertFalse(io_pressure.is_cold_build(go_op, warm_builds=warm_keys, cache_present=True))
         self.assertTrue(io_pressure.is_cold_build(go_op, warm_builds=warm_keys, cache_present=False))
 
@@ -598,7 +608,7 @@ class BatchAdmissionIoTests(unittest.TestCase):
                     step_state = io_pressure.record_io_sample(
                         q, now=at, avg60=val, platform_name="linux", dedicated=False,
                     )
-                oracle_state = io_pressure.evaluate_io_pressure(
+                oracle_state = _eval_samples(
                     history_so_far, now=at, platform_name="linux", dedicated=False,
                 )
                 self.assertEqual(step_state, oracle_state)
@@ -616,7 +626,7 @@ class BatchAdmissionIoTests(unittest.TestCase):
 
         data = catalog()
         mem_64 = _mem(64, 60)
-        pressured = io_pressure.evaluate_io_pressure(
+        pressured = _eval_samples(
             [{"at": 10.0, "avg60": 14.0}], now=10.0, platform_name="linux",
         )
         with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared"}):
@@ -630,9 +640,13 @@ class BatchAdmissionIoTests(unittest.TestCase):
             }
             self.assertEqual(running_build["build_cache"], "go")
 
-            # Real-plan build:cross (empty locks, build_cache="go") and den:test:rust (rust lock, build_cache="rust")
-            # must both be throttled as cold builds under IO pressure.
-            for name, expected_cache in (("build:cross", "go"), ("den:test:rust", "rust")):
+            # Real-plan build:cross (go), den:test:rust (den), and codegen:den-types:check (go)
+            # must all be throttled as cold builds under IO pressure.
+            for name, expected_cache in (
+                ("build:cross", "go"),
+                ("den:test:rust", "den"),
+                ("codegen:den-types:check", "go"),
+            ):
                 with self.subTest(stage=name):
                     stage = expand([name])[0]
                     spec = stage_profile(self.queue, stage, data, 12, {})
@@ -663,6 +677,141 @@ class BatchAdmissionIoTests(unittest.TestCase):
                 io_state=pressured, warm_builds=set(), dedicated=False, platform_name="linux", now=10.0,
             )
             self.assertEqual(trim_dec["admission_state"], "admissible")
+
+    def test_combine_preserves_build_caches_and_rejects_unknown_fields(self):
+        import os
+        from verification_plan import catalog
+        from verification_resources import allocated_resources, combine, demand
+
+        data = catalog()
+        mem_64 = _mem(64, 60)
+        pressured = _eval_samples([{"at": 10.0, "avg60": 14.0}], now=10.0, platform_name="linux")
+
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared"}):
+            # build:document-core called by itself via combine() retains build_cache and waits beside a capture under pressure.
+            doc_spec = combine([data["resources"]["build:document-core"]])
+            self.assertEqual(doc_spec["build_cache"], "document-core")
+            doc_cand = {
+                **allocated_resources(doc_spec, workers=demand(doc_spec, 12)),
+                "ticket": "q-doc", "name": "build:document-core", "state": "queued", "order": 2,
+            }
+            running_capture = [{
+                "ticket": "r-cap", "name": "Source capture", "state": "running",
+                "workers": 1, "locks": ["snapshot"], "shared_locks": [], "memory_mib": 2048, "order": 1,
+            }]
+            dec = decide_operation(
+                doc_cand, running_capture, capacity_limit=12, memory=mem_64,
+                io_state=pressured, warm_builds=set(), dedicated=False, platform_name="linux", now=10.0,
+            )
+            self.assertEqual(dec["admission_state"], "blocked")
+            self.assertEqual(dec["first_blocker"]["kind"], "io_pressure")
+
+            # Combined call with one warm part (go) and one cold part (document-core) counts as cold.
+            combined_spec = combine([data["resources"]["build"], data["resources"]["build:document-core"]])
+            self.assertEqual(combined_spec["build_cache"], ["document-core", "go"])
+            self.assertTrue(io_pressure.is_cold_build(
+                combined_spec, warm_builds={f"go|{sys.platform}"}, cache_present=True,
+            ))
+            # Recording warm builds for the combined entry records every part so both become warm.
+            io_pressure.record_warm_builds(self.queue, combined_spec)
+            warm = io_pressure.read_warm_builds(self.queue)
+            self.assertFalse(io_pressure.is_cold_build(combined_spec, warm_builds=warm, cache_present=True))
+
+            # Unknown field on a resource profile fails explicitly instead of being silently dropped.
+            with self.assertRaises(ValueError):
+                combine([{"locks": ["go"], "workers": 1, "unhandled_field": True}])
+
+    def test_decide_test_warm_without_cargo_target_dir_and_cold_when_cleared_with_foreign_var(self):
+        import os
+        import shutil
+        from artifact_paths import compiler_cache_path
+        from verification_plan import catalog
+
+        data = catalog()
+        decide_spec = dict(data["resources"]["decide:test"], name="decide:test")
+        self.assertEqual(decide_spec["build_cache"], "decide")
+
+        cache_root = self.root / "compiler-cache"
+        decide_dir = cache_root / "decide"
+        decide_dir.mkdir(parents=True)
+        (decide_dir / "sentinel").write_text("ok", encoding="utf-8")
+
+        env_no_cargo = {"PW_COMPILER_CACHE_DIR": str(cache_root)}
+        self.assertEqual(compiler_cache_path("decide", environment=env_no_cargo), decide_dir.resolve())
+        io_pressure.record_warm_builds(self.queue, decide_spec)
+        warm = io_pressure.read_warm_builds(self.queue)
+        # After a successful run, decide:test is NOT cold even without CARGO_TARGET_DIR set.
+        self.assertFalse(io_pressure.is_cold_build(
+            decide_spec, warm_builds=warm, environment=env_no_cargo,
+        ))
+
+        # After clearing its decide folder, it IS cold even when a foreign CARGO_TARGET_DIR is populated.
+        shutil.rmtree(decide_dir)
+        foreign = self.root / "foreign-cargo-target"
+        foreign.mkdir()
+        (foreign / "artifact").write_text("foreign", encoding="utf-8")
+        env_foreign = {"PW_COMPILER_CACHE_DIR": str(cache_root), "CARGO_TARGET_DIR": str(foreign)}
+        self.assertTrue(io_pressure.is_cold_build(
+            decide_spec, warm_builds=warm, environment=env_foreign,
+        ))
+
+    def test_launcher_cache_folders_match_artifact_paths_for_every_cache_name(self):
+        import os
+        import subprocess
+        from artifact_paths import COMPILER_CACHES, compiler_cache_path
+        from generation import runtime as gen_runtime
+
+        repo_root = SCRIPTS.parent
+        cache_root = self.root / "launcher-cache"
+        go_cache = self.root / "go-cache"
+        foreign_cargo = self.root / "foreign-target"
+        base_env = {
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": str(self.root),
+            "PW_COMPILER_CACHE_DIR": str(cache_root),
+            "GOCACHE": str(go_cache),
+            "CARGO_TARGET_DIR": str(foreign_cargo),
+        }
+
+        def _cli_path(cache_name, env):
+            out = subprocess.check_output(
+                [sys.executable, str(SCRIPTS / "artifact_paths.py"), "compiler-cache", cache_name, str(repo_root)],
+                env=env, text=True,
+            ).strip()
+            return Path(out).resolve()
+
+        # Verify every named cache via CLI matches compiler_cache_path().
+        for name in sorted(COMPILER_CACHES):
+            self.assertEqual(_cli_path(name, base_env), compiler_cache_path(name, repo_root, environment=base_env))
+
+        # 1. decide-environment.sh -> decide
+        decide_out = subprocess.check_output(
+            ["bash", "-c", f'ROOT="{repo_root}"; source "{SCRIPTS}/toolchain/decide-environment.sh"; printf %s "$CARGO_TARGET_DIR"'],
+            env=base_env, text=True,
+        ).strip()
+        self.assertEqual(Path(decide_out).resolve(), _cli_path("decide", base_env))
+
+        # 2. build-document-core.sh -> document-core
+        doc_line = (SCRIPTS / "build-document-core.sh").read_text(encoding="utf-8")
+        self.assertIn('artifact_paths.py" compiler-cache document-core', doc_line)
+        self.assertEqual(_cli_path("document-core", base_env), (cache_root / "document-core").resolve())
+
+        # 3. generation/runtime.py -> generation-rust
+        with patch.dict(os.environ, base_env, clear=False):
+            _, gen_dir = gen_runtime.paths("native")
+        self.assertEqual(gen_dir.resolve(), _cli_path("generation-rust", base_env))
+
+        # 4. den: non-CI uses compiler-cache/den; GITHUB_ACTIONS=true honors CARGO_TARGET_DIR (or repo/lycaon-den/target).
+        snap_text = (SCRIPTS / "test-source-snapshot.sh").read_text(encoding="utf-8")
+        self.assertIn('artifact_paths.py" compiler-cache den', snap_text)
+        self.assertEqual(_cli_path("den", base_env), (cache_root / "den").resolve())
+        ci_env = {**base_env, "GITHUB_ACTIONS": "true"}
+        self.assertEqual(_cli_path("den", ci_env), foreign_cargo.resolve())
+        ci_default_env = {k: v for k, v in ci_env.items() if k != "CARGO_TARGET_DIR"}
+        self.assertEqual(_cli_path("den", ci_default_env), (repo_root / "lycaon-den" / "target").resolve())
+
+        # 5. go: GOCACHE
+        self.assertEqual(_cli_path("go", base_env), go_cache.resolve())
 
     def test_backward_clock_jump_breaks_healthy_window_and_treats_negative_age_as_not_fresh(self):
         # Establish an expanded healthy state at t=100.0.

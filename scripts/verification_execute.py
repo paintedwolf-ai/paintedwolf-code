@@ -24,7 +24,7 @@ from verification_resources import (Reservation, UnschedulableError, allocated_r
 from verification_health import identity
 from verification_lifecycle.admission import decide_operation, ran_at_full_width, serial_phase_admission
 from verification_lifecycle.grants import limited_git
-from verification_lifecycle.io_pressure import build_key_for, read_io_state, read_warm_builds, record_warm_build
+from verification_lifecycle.io_pressure import read_io_state, read_warm_builds, record_warm_builds
 from verification_lifecycle.memory import process_tree_rss_mib
 from verification_lifecycle.tier_exclusion import excluded_tier_tests, exclusion_notice, tier_tags
 from verification_lifecycle.go_flags import go_flags
@@ -692,9 +692,7 @@ class Executor:
                     result["workers"], combined_peak,
                 )
         if code == 0:
-            build_key = build_key_for(job["reservation"].entry)
-            if build_key is not None:
-                record_warm_build(self.queue, build_key)
+            record_warm_builds(self.queue, job["reservation"].entry)
         if code == 130 and all(c in self.finished for c in consumers):
             self.stages.append(result)
             write_json(self.directory / "stages.json", self.stages)

@@ -8,6 +8,8 @@ import re
 import shlex
 import sys
 
+from artifact_paths import COMPILER_CACHES
+
 
 CATALOG = Path(__file__).with_name("verification-plan.json")
 GO_MODULE = CATALOG.parent.parent / "lycaon"
@@ -206,7 +208,12 @@ def catalog():
         if name in value["groups"] or name in value["go"]:
             raise ValueError(f"resources describe executed stages, not {name}")
         if (set(spec) - {"locks", "workers", "shared_locks", "progress", "browser_artifacts", "continuable", "floor", "ceiling", "build_cache"}
-                or ("build_cache" in spec and spec["build_cache"] not in {"go", "rust"})
+                or ("build_cache" in spec and not (
+                    spec["build_cache"] in COMPILER_CACHES
+                    or (isinstance(spec["build_cache"], list) and bool(spec["build_cache"])
+                        and all(isinstance(c, str) and c in COMPILER_CACHES for c in spec["build_cache"])
+                        and len(set(spec["build_cache"])) == len(spec["build_cache"]))
+                ))
                 or ("floor" in spec and (name not in {"go", "arch-lint:changes", "coverage:changes"} or spec.get("workers") != "shared"
                                          or type(spec["floor"]) is not int or spec["floor"] < 1))
                 or ("ceiling" in spec and (spec.get("workers") != "shared"
