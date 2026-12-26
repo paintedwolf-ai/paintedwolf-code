@@ -469,6 +469,13 @@ func TestWorkerFocusApproval(t *testing.T) {
 				if asked {
 					return
 				}
+				if route == "row" {
+					out := s.outcome(t, call.ID)
+					if out.Refusal == nil || out.Refusal.Code != policycode.ToolArgsInvalid.String() || out.Refusal.Details["field"] != tc.field || out.Refusal.Details["reason"] != tc.reason {
+						t.Fatalf("want %s at %s, got %+v", tc.reason, tc.field, out.Refusal)
+					}
+					return
+				}
 				messages, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
 				testutil.FailErr(t, "read refusal", err)
 				for _, msg := range messages {
@@ -476,7 +483,7 @@ func TestWorkerFocusApproval(t *testing.T) {
 						continue
 					}
 					for _, f := range msg.ToolResult.Feedback {
-						if f.Code == policycode.ToolArgsInvalid.String() && f.Details["rejection_field"] == tc.field && f.Details["rejection_reason"] == tc.reason {
+						if f.Code == policycode.ToolArgsInvalid.String() && f.Details["field"] == tc.field && f.Details["reason"] == tc.reason {
 							return
 						}
 					}
