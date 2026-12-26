@@ -212,11 +212,11 @@ func filterSupersededLocalOrigins(ctx context.Context, q *db.Queries, sessionID 
 	return filtered, nil
 }
 
-// EvidenceVersion returns the highest evidence record rowid for sessionID so
-// callers can check whether new records were written without reloading the
-// full ledger.
+// EvidenceVersion returns the count of append-only evidence records for
+// sessionID so callers can check whether new records were written without
+// reloading the full ledger.
 func (ev *sqlEvidence) EvidenceVersion(ctx context.Context, sessionID string) (int64, error) {
-	return ev.core.queries.MaxEvidenceRowID(ctx, sessionID)
+	return ev.core.queries.CountEvidenceRecords(ctx, sessionID)
 }
 
 // ExternalCustody reads the session's record of files that came from outside.

@@ -6,10 +6,10 @@ FROM evidence_records
 WHERE session_id = ?
 ORDER BY ordinal ASC;
 
--- MaxEvidenceRowID returns the highest SQLite rowid for a session's evidence
+-- CountEvidenceRecords returns the count of a session's append-only evidence
 -- records so callers can detect new writes without reloading the full ledger.
--- name: MaxEvidenceRowID :one
-SELECT CAST(COALESCE(MAX(rowid), 0) AS INTEGER) AS max_rowid
+-- name: CountEvidenceRecords :one
+SELECT CAST(COUNT(*) AS INTEGER) AS record_count
 FROM evidence_records
 WHERE session_id = ?;
 

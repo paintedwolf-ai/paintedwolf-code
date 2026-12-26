@@ -87,7 +87,7 @@ func TestAMovedFolderIsRecordedWithoutLookingAtIt(t *testing.T) {
 	run := &programRun{tc: tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}}}}
 	const origin = "https://git.example.test/org/repo.git"
 	run.provenance.origins.replace("repo/page.txt", []string{origin}, false)
-	run.recordFileChange(evidence.FileChange{Kind: evidence.FileMoved, From: []string{filepath.Join(root, "repo")}, Path: filepath.Join(root, "moved"), Folder: true}, nil, sessionOrigins{})
+	run.recordFileChange(evidence.FileChange{Kind: evidence.FileMoved, From: []string{filepath.Join(root, "repo")}, Path: filepath.Join(root, "moved"), Folder: true}, nil, sessionOrigins{}, nil)
 	if urls := run.provenance.origins.of("moved/page.txt", sessionOrigins{}); !slices.Equal(urls, []string{origin}) {
 		t.Fatalf("the moved file has the origin %v", urls)
 	}
