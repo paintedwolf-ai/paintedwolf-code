@@ -103,8 +103,12 @@ func (b *BranchService) keepWorkspace(ctx context.Context, task *api.WorkerTask)
 	if held || task.WorkspaceRoot == "" {
 		return held
 	}
+	return projectDisconnected(task.WorkspaceRoot)
+}
+
+func projectDisconnected(root string) bool {
 	// A disconnected project may leave the branch as the only accessible copy.
-	roots, err := workspace.LoadBranchRoots(task.WorkspaceRoot)
+	roots, err := workspace.LoadBranchRoots(root)
 	if err != nil {
 		return true
 	}

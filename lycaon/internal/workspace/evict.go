@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -27,8 +28,6 @@ func EvictJobTree(ctx context.Context, branchRoot string, saved *SavedBranch) er
 		return check(evidence)
 	})
 }
-
-type verifiedTree struct{ root string }
 
 func evictTree(ctx context.Context, branchRoot string, prepare func(func(BranchEvidence) error) error) error {
 	branchRoot, err := cleanBranchRoot(branchRoot)
@@ -87,7 +86,7 @@ func removeEvictedTree(proof verifiedTree) error {
 			return err
 		}
 	}
-	if err := os.RemoveAll(branchRoot); err != nil {
+	if err := removeVerifiedTree(proof); err != nil {
 		return fmt.Errorf("evict worker branch: %w", err)
 	}
 	// A rebuild materializes a fresh base, so the old one only holds space. Its bytes that mattered
@@ -135,8 +134,7 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 		return SandboxLayout{}, err
 	}
 	if err := restore(ctx, layout, binding.Root); err != nil {
-		_ = os.RemoveAll(binding.Root)
-		return SandboxLayout{}, err
+		return SandboxLayout{}, errors.Join(err, removeReleasedTree(ctx, binding.Root))
 	}
 	if err := markSnapshotComplete(enginepaths.MetaDirForBranchRoot(binding.Root)); err != nil {
 		return SandboxLayout{}, err

@@ -2,9 +2,12 @@ package workspacebaseline
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -28,13 +31,13 @@ type DisposalProof struct {
 
 // VerifyDisposal checks surviving files before giving up a baseline-backed
 // folder. A sealed result proves only the bytes it actually recorded.
-func VerifyDisposal(ctx context.Context, roots []projectroot.RootRef, branch string, proof DisposalProof) error {
+func VerifyDisposal(ctx context.Context, roots []projectroot.RootRef, branch string, proof DisposalProof) (string, error) {
 	var baseline *Reader
 	var err error
 	if proof.Baseline != "" {
 		baseline, err = Open(ctx, proof.Baseline, ContentStore(proof.Baseline))
 		if err != nil {
-			return err
+			return "", err
 		}
 		defer func() { _ = baseline.Close() }()
 	}
@@ -42,31 +45,11 @@ func VerifyDisposal(ctx context.Context, roots []projectroot.RootRef, branch str
 	if proof.Overlay != "" {
 		overlay, err = Open(ctx, proof.Overlay, ContentStore(proof.Overlay))
 		if err != nil {
-			return err
+			return "", err
 		}
 		defer func() { _ = overlay.Close() }()
 	}
-	held, err := fseffect.OpenReadRoot(branch)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = held.Close() }()
-	buffer := make([]byte, 128<<10)
-	return EntireBranch(roots, branch)(ctx, func(file CaptureFile) error {
-		if fseffect.FinderMetadata(file.Info.Name(), file.Info.Mode().IsRegular()) {
-			return nil
-		}
-		if file.RootID == "" {
-			return fmt.Errorf("unmapped worker file %q", file.Path)
-		}
-		rel, err := filepath.Rel(branch, file.Abs)
-		if err != nil {
-			return err
-		}
-		body, err := disposalIdentity(ctx, held, rel, file.Info, true, false, buffer)
-		if err != nil {
-			return err
-		}
+	return folderDigest(ctx, roots, branch, func(file CaptureFile, body string, buffer []byte) error {
 		if proof.Checkpoint[ProvenFile{RootID: file.RootID, Rel: file.ScopeRel, Mode: file.Info.Mode(), Body: body}] {
 			return nil
 		}
@@ -110,6 +93,55 @@ func VerifyDisposal(ctx context.Context, roots []projectroot.RootRef, branch str
 		}
 		return nil
 	})
+}
+
+// ReleasedDigest reads the same physical files after the database has let
+// go of the last owner. Only a digest from a completed check may match it.
+func ReleasedDigest(ctx context.Context, branch string) (digest string, empty bool, err error) {
+	digest, err = folderDigest(ctx, nil, branch, nil)
+	return digest, err == nil && digest == fmt.Sprintf("%x", sha256.Sum256(nil)), err
+}
+
+func folderDigest(ctx context.Context, roots []projectroot.RootRef, branch string, check func(CaptureFile, string, []byte) error) (string, error) {
+	held, err := fseffect.OpenReadRoot(branch)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = held.Close() }()
+	buffer := make([]byte, 128<<10)
+	var leaves []string
+	err = EntireBranch(roots, branch)(ctx, func(file CaptureFile) error {
+		if fseffect.FinderMetadata(file.Info.Name(), file.Info.Mode().IsRegular()) {
+			return nil
+		}
+		if check != nil && file.RootID == "" {
+			return fmt.Errorf("unmapped worker file %q", file.Path)
+		}
+		rel, err := filepath.Rel(branch, file.Abs)
+		if err != nil {
+			return err
+		}
+		body, err := disposalIdentity(ctx, held, rel, file.Info, true, false, buffer)
+		if err != nil {
+			return err
+		}
+		if check != nil {
+			if err := check(file, body, buffer); err != nil {
+				return fmt.Errorf("worker file %q: %w", file.Path, err)
+			}
+		}
+		leaves = append(leaves, fmt.Sprintf("%q %o %q\n", file.Path, file.Info.Mode(), body))
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	slices.Sort(leaves)
+	h := sha256.New()
+	for _, leaf := range leaves {
+		_, _ = h.Write([]byte(leaf))
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func disposalIdentity(ctx context.Context, root *fseffect.ReadRoot, rel string, expected os.FileInfo, sameEntry, legacy bool, buffer []byte) (string, error) {

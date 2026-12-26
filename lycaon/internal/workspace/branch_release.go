@@ -1,0 +1,92 @@
+package workspace
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
+)
+
+// A release survives a stop between dropping the last reference and
+// removing the folder. It cannot authorize dropping a reference.
+type folderRelease struct {
+	Identity string `json:"identity"`
+	Digest   string `json:"digest"`
+}
+
+type verifiedTree struct{ root, identity string }
+
+func (tree verifiedTree) validate() error {
+	info, err := os.Lstat(tree.root)
+	if err != nil {
+		return err
+	}
+	id, err := fspath.EntryIdentity(tree.root)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || !fspath.SameEntryAcrossRestart(tree.identity, id) {
+		return fmt.Errorf("%w: replaced worker folder %s", ErrBranchRetained, tree.root)
+	}
+	return RefuseMountedBranch(tree.root)
+}
+
+func removeVerifiedTree(tree verifiedTree) error {
+	if err := tree.validate(); err != nil {
+		return err
+	}
+	return os.RemoveAll(tree.root)
+}
+
+func removeBranchMetadata(root string) error {
+	return os.RemoveAll(enginepaths.MetaDirForBranchRoot(root))
+}
+
+// The caller owns the folder exclusively and has settled any view.
+// Only an unfinished preparation has never been exposed to a worker.
+func removeReleasedTree(ctx context.Context, root string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	identity, err := fspath.EntryIdentity(root)
+	if err != nil {
+		return err
+	}
+	tree := verifiedTree{root: root, identity: identity}
+	if err := tree.validate(); err != nil {
+		return err
+	}
+	meta, readErr := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+	if readErr == nil && !meta.SnapshotComplete && fspath.SameEntryAcrossRestart(meta.Preparing, identity) {
+		return removeVerifiedTree(tree)
+	}
+	digest, empty, err := workspacebaseline.ReleasedDigest(ctx, root)
+	if err != nil {
+		return err
+	}
+	if empty {
+		return removeVerifiedTree(tree)
+	}
+	if readErr != nil {
+		return fmt.Errorf("%w: worker folder %s: %w", ErrBranchRetained, root, readErr)
+	}
+	if p := meta.Release; p != nil && fspath.SameEntryAcrossRestart(p.Identity, identity) && p.Digest == digest {
+		return removeVerifiedTree(tree)
+	}
+	// Earlier releases did not record a proof. An identical project
+	// file is still another copy, even after the job is gone.
+	checked, err := InspectBranch(ctx, root, ReleaseSavedBranch, BranchEvidence{})
+	if err != nil {
+		return fmt.Errorf("%w: worker folder %s: %w", ErrBranchRetained, root, err)
+	}
+	return removeVerifiedTree(checked.verified)
+}

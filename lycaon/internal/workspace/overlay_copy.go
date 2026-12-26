@@ -2,8 +2,6 @@ package workspace
 
 import (
 	"context"
-	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -40,14 +38,14 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 	if err := m.releaseBranchRuntime(binding, root, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 		return err
 	}
-	if err := RefuseMountedBranch(root); err != nil {
+	if err := removeReleasedTree(ctx, root); err != nil {
 		return err
 	}
 	if err := m.releaseBranchRetention(jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 		return err
 	}
 	releaseBranchClaimState(root)
-	err := errors.Join(os.RemoveAll(enginepaths.MetaDirForBranchRoot(root)), os.RemoveAll(root))
+	err := removeBranchMetadata(root)
 	removeBranchLocks(root)
 	if err != nil {
 		return err
@@ -120,7 +118,7 @@ func markSnapshotCompleteWithClaim(branchRoot string, choice WorkspaceStrategySe
 	if view != nil && view.Facts.AdapterID != "" {
 		cpFacts = view.Facts
 	}
-	meta.FormatVersion, meta.SnapshotComplete = JobMetaFormatV2, true
+	meta.FormatVersion, meta.SnapshotComplete, meta.Preparing = JobMetaFormatV2, true, ""
 	meta.AdapterID, meta.PreparationKind = choice.AdapterID, choice.Facts.PreparationKind
 	meta.VisibilityMode = choice.Facts.UntouchedSourceVisibility
 	meta.SelectionReason, meta.DeclaredCost = choice.Selection.Reason, choice.Selection.DeclaredCost

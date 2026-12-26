@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -30,7 +29,7 @@ func verifyDisposedTree(ctx context.Context, task *api.WorkerTask) error {
 		use = workspace.ReleaseLandedBranch
 	}
 	evidence := workspace.BranchEvidence{Baseline: task.WorkspaceBaselinePath, Overlay: task.WorkspaceOverlayPath}
-	if meta.PreparationKind != adapter.PreparationMounted && meta.LastPublishedCheckpointID != "" && evidence.Overlay == "" {
+	if meta.LastPublishedCheckpointID != "" && evidence.Overlay == "" {
 		_, manifest, present, err := session.OpenTaskCheckpointStore(ctx, task, meta.LastPublishedCheckpointID)
 		if err != nil {
 			return err
@@ -60,12 +59,16 @@ func (s *SQLStore) releaseBranch(ctx context.Context, id string, empty bool, rem
 	if err != nil {
 		return err
 	}
-	finished := disposedResult(task.MergeStatus) || empty && task.MergeStatus == api.WorkerMergeStatusAborted
+	review := task.MergeStatus == "" && task.ReviewOf != "" && task.Scope != nil && task.Scope.Mode == api.TaskScopeModeRead
+	finished := disposedResult(task.MergeStatus) || empty && (task.MergeStatus == api.WorkerMergeStatusAborted || review)
 	if task.WorkspaceRoot == "" || !task.Status.IsTerminal() || !finished {
 		return fmt.Errorf("worker %s has no bound final result", id)
 	}
 	return workspace.WithExclusiveBranch(task.WorkspaceRoot, func() error {
 		if empty {
+			if projectDisconnected(task.WorkspaceRoot) {
+				return workspace.ErrBranchRetained
+			}
 			if _, err := workspace.InspectBranch(ctx, task.WorkspaceRoot, workspace.ReleaseEmptyBranch, workspace.BranchEvidence{Baseline: task.WorkspaceBaselinePath}); err != nil {
 				return err
 			}
@@ -126,16 +129,11 @@ func (b *BranchService) ReleaseDisposedBranches(ctx context.Context) error {
 	}
 	for _, row := range rows {
 		status := api.WorkerMergeStatus(row.MergeStatus.String)
-		empty := status == api.WorkerMergeStatusAborted
-		if empty {
-			task, found, err := b.store.readTask(ctx, row.ID)
-			if err != nil {
-				return err
-			}
-			if !found || b.keepWorkspace(ctx, task) {
-				continue
-			}
-		} else if !disposedResult(status) {
+		if !api.WorkerStatus(row.Status).IsTerminal() {
+			continue
+		}
+		empty := status == api.WorkerMergeStatusAborted || status == ""
+		if !empty && !disposedResult(status) {
 			continue
 		}
 		if err := b.store.releaseBranch(ctx, row.ID, empty, nil); err != nil {

@@ -230,9 +230,9 @@ func removeUnownedBranch(
 		releaseFileLocks()
 		return false, err, nil
 	}
-	if err := removeJobSandboxTreeAndMeta(root); err != nil {
+	if err := removeJobSandboxTreeAndMeta(ctx, root); err != nil {
 		releaseFileLocks()
-		return false, nil, err
+		return false, err, nil
 	}
 	releaseFileLocks()
 	removeBranchLocks(root)

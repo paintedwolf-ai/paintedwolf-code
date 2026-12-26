@@ -46,6 +46,9 @@ func Branch(roots []projectroot.RootRef, branch string) Walk {
 // and inside directories excluded from ordinary change listings.
 func EntireBranch(roots []projectroot.RootRef, branch string) Walk {
 	return func(ctx context.Context, visit func(CaptureFile) error) error {
+		if len(roots) == 0 {
+			return walkRoot(ctx, branch, true, visit)
+		}
 		if err := validateRoots(roots); err != nil {
 			return err
 		}

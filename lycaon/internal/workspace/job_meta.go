@@ -49,9 +49,11 @@ type JobMetaLineage struct {
 
 // JobMeta is durable state for one worker branch.
 type JobMeta struct {
-	FormatVersion    int           `json:"format_version"`
-	Roots            []JobMetaRoot `json:"roots"`
-	SnapshotComplete bool          `json:"snapshot_complete"`
+	FormatVersion    int            `json:"format_version"`
+	Roots            []JobMetaRoot  `json:"roots"`
+	SnapshotComplete bool           `json:"snapshot_complete"`
+	Preparing        string         `json:"preparing_identity,omitempty"`
+	Release          *folderRelease `json:"release,omitempty"`
 	JobMetaPreparation
 	JobMetaLineage
 }
@@ -185,7 +187,7 @@ func markSnapshotComplete(metaDir string) error {
 	if err != nil {
 		return err
 	}
-	meta.SnapshotComplete = true
+	meta.SnapshotComplete, meta.Preparing = true, ""
 	return WriteJobMeta(metaDir, meta)
 }
 

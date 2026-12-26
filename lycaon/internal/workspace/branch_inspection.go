@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -45,10 +46,7 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 	}
 	switch use {
 	case ReleaseSavedBranch, ReleaseLandedBranch:
-		if err := accountBranchFiles(ctx, root, use, evidence); err != nil {
-			return BranchChanges{}, err
-		}
-		return BranchChanges{verified: verifiedTree{root: root}}, nil
+		return accountBranchFiles(ctx, root, use, evidence)
 	case ReviewBranch:
 		if evidence.Checkpoint != nil {
 			roots := evidence.Roots
@@ -108,9 +106,7 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 		if len(paths) != 0 {
 			return BranchChanges{}, ErrBranchRetained
 		}
-		if err := accountBranchFiles(ctx, root, use, BranchEvidence{Baseline: evidence.Baseline}); err != nil {
-			return BranchChanges{}, err
-		}
+		return accountBranchFiles(ctx, root, use, BranchEvidence{Baseline: evidence.Baseline})
 	}
 	return BranchChanges{Paths: paths, Roots: roots}, nil
 }
@@ -123,17 +119,21 @@ func viewChanges(ctx context.Context, root string) ([]string, bool, error) {
 	return materializedDivergencePaths(ctx, root)
 }
 
-func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidence BranchEvidence) error {
+func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidence BranchEvidence) (BranchChanges, error) {
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
 	if err != nil {
-		return err
+		return BranchChanges{}, err
 	}
 	if err := RefuseMountedBranch(root); err != nil {
-		return err
+		return BranchChanges{}, err
 	}
 	layout, err := layoutFromJobMeta(meta)
 	if err != nil {
-		return err
+		return BranchChanges{}, err
+	}
+	identity, err := fspath.EntryIdentity(root)
+	if err != nil {
+		return BranchChanges{}, err
 	}
 	proof := workspacebaseline.DisposalProof{
 		Baseline: evidence.Baseline, Overlay: evidence.Overlay, Landed: use == ReleaseLandedBranch,
@@ -153,5 +153,17 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 			}] = true
 		}
 	}
-	return workspacebaseline.VerifyDisposal(ctx, layout.Roots, root, proof)
+	digest, err := workspacebaseline.VerifyDisposal(ctx, layout.Roots, root, proof)
+	if err != nil {
+		return BranchChanges{}, err
+	}
+	tree := verifiedTree{root: root, identity: identity}
+	if err := tree.validate(); err != nil {
+		return BranchChanges{}, err
+	}
+	meta.Release = &folderRelease{Identity: identity, Digest: digest}
+	if err := WriteJobMeta(enginepaths.MetaDirForBranchRoot(root), meta); err != nil {
+		return BranchChanges{}, err
+	}
+	return BranchChanges{verified: tree, Roots: layout.Roots}, nil
 }
