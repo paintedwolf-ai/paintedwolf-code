@@ -421,9 +421,12 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 }
 
 func (inv *invocation) removeReplaced(operand string, expected *toolcontract.ExecutionRevision) (int, string, error) {
-	bound, err := inv.bind(operand, true)
+	bound, err := inv.paths.Bind(inv.ctx, operand, true)
 	if err != nil {
 		return 0, "", err
+	}
+	if bound.Null {
+		return 0, "", inv.usage(operand, "a filesystem path, not the null device")
 	}
 	result, err := inv.owners.Operations.Delete.Delete(inv.ctx, native.DeleteInput{
 		Memory:           inv.owners.Revisions.Memory,

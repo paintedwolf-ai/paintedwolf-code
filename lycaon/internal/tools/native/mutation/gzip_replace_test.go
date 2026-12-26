@@ -281,6 +281,7 @@ func TestGzipSourceChangedBetweenPublishAndRemove(t *testing.T) {
 	h := newHarness(t, map[string]string{"a.txt": "original content\n"})
 	mutated := false
 	h.tc.Identity.WorkerJobID = "worker-test"
+	h.tc.Source.WorkerBranchRoot = h.root
 	h.tc.Source.WorkerCoord = postPublishHook{
 		onAfter: func(relPath string) {
 			if !mutated && filepath.Base(relPath) == "a.txt.gz" {
