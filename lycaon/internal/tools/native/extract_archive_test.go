@@ -724,6 +724,7 @@ func TestExtractFailureAfterCommitMatchesDiskAndOrigins(t *testing.T) {
 					}, nil
 				})
 				tctx := nativefixture.Context(tmpDir)
+				tctx.Identity.ProjectID = "p1"
 				tctx.Source.SourceLedger = &failOnNthRecordLedger{fakeSourceLedger: &fakeSourceLedger{}, failAt: failAt}
 				tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
 				_, err := tool.Run(obsCtx, map[string]any{"path": f.archive, "dest": "out"}, tctx)
