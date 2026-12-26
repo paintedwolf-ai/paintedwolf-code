@@ -90,16 +90,16 @@ func (l *WorkerLanes) Refresh(ctx context.Context, task *api.WorkerTask, roots [
 
 // Holds reports whether a job's workspace is its worker's lane, which
 // outlives the job: completion, failure and cancellation leave it in place.
-func (l *WorkerLanes) Holds(ctx context.Context, task *api.WorkerTask) bool {
+func (l *WorkerLanes) Holds(ctx context.Context, task *api.WorkerTask) (bool, error) {
 	if task == nil {
-		return false
+		return false, nil
 	}
 	round, ok, err := l.round(ctx, task.ID)
 	if err != nil || !ok {
-		return false
+		return false, err
 	}
 	_, reviewer := round.Subject()
-	return task.EffectiveScope().IsWrite() || reviewer
+	return task.EffectiveScope().IsWrite() || reviewer, nil
 }
 
 // Reviews reports whether a read job reviews a sealed result, and so runs in

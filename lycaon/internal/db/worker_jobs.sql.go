@@ -45,9 +45,9 @@ SET status = 'canceled', hold_reason = '', result_json = ?1, error = NULL, failu
     completed_at = COALESCE(completed_at, ?2),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
     merge_status = CASE WHEN CAST(?3 AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
-    workspace_relpath = CASE WHEN CAST(?3 AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
+    workspace_relpath = CASE WHEN CAST(?3 AS TEXT) != '' OR CAST(?4 AS INTEGER) != 0 THEN workspace_relpath ELSE NULL END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
-WHERE id = ?4 AND status NOT IN (
+WHERE id = ?5 AND status NOT IN (
     -- codegen:WorkerStatus.terminal:start
     'complete', 'failed', 'canceled'
     -- codegen:WorkerStatus.terminal:end
@@ -58,6 +58,7 @@ type CancelWorkerJobParams struct {
 	ResultJson     sql.NullString `json:"result_json"`
 	CompletedAt    sql.NullString `json:"completed_at"`
 	KeptCheckpoint string         `json:"kept_checkpoint"`
+	KeepWorkspace  int64          `json:"keep_workspace"`
 	ID             string         `json:"id"`
 }
 
@@ -67,6 +68,7 @@ func (q *Queries) CancelWorkerJob(ctx context.Context, arg CancelWorkerJobParams
 		arg.ResultJson,
 		arg.CompletedAt,
 		arg.KeptCheckpoint,
+		arg.KeepWorkspace,
 		arg.ID,
 	)
 	if err != nil {
@@ -313,10 +315,10 @@ SET status = 'failed', result_json = ?1, error = ?2, failure_json = ?3,
     completed_at = COALESCE(completed_at, ?4),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
     merge_status = CASE WHEN CAST(?5 AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
-    workspace_relpath = CASE WHEN CAST(?5 AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
+    workspace_relpath = CASE WHEN CAST(?5 AS TEXT) != '' OR CAST(?6 AS INTEGER) != 0 THEN workspace_relpath ELSE NULL END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
-WHERE id = ?6 AND status = 'running'
-  AND claim_token = ?7 AND cancel_requested_at IS NULL
+WHERE id = ?7 AND status = 'running'
+  AND claim_token = ?8 AND cancel_requested_at IS NULL
 `
 
 type FailWorkerJobParams struct {
@@ -325,6 +327,7 @@ type FailWorkerJobParams struct {
 	FailureJson    sql.NullString `json:"failure_json"`
 	CompletedAt    sql.NullString `json:"completed_at"`
 	KeptCheckpoint string         `json:"kept_checkpoint"`
+	KeepWorkspace  int64          `json:"keep_workspace"`
 	ID             string         `json:"id"`
 	ClaimToken     sql.NullString `json:"claim_token"`
 }
@@ -337,6 +340,7 @@ func (q *Queries) FailWorkerJob(ctx context.Context, arg FailWorkerJobParams) (i
 		arg.FailureJson,
 		arg.CompletedAt,
 		arg.KeptCheckpoint,
+		arg.KeepWorkspace,
 		arg.ID,
 		arg.ClaimToken,
 	)
