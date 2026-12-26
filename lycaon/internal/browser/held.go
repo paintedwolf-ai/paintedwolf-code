@@ -351,12 +351,19 @@ func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureR
 	out, downloads, err := held.captureAndClose(ctx, req)
 	defer downloads.close()
 	// A failure without details could not name the files, so none is saved.
+	err = settleCaptureDownloads(ctx, &out, downloads, err)
+	return out, err
+}
+
+func settleCaptureDownloads(ctx context.Context, out *CaptureResult, downloads *takenDownloads, err error) error {
 	if rejected := new(browserengine.RejectError); err == nil || errors.As(err, &rejected) {
 		out.Downloads = downloads.publish(ctx)
-	} else if dropped := downloads.completedNames(); len(dropped) > 0 {
-		err = fmt.Errorf("%w (finished downloads not saved: %s)", err, strings.Join(dropped, ", "))
+		return err
 	}
-	return out, err
+	if dropped := downloads.completedNames(); len(dropped) > 0 {
+		return fmt.Errorf("%w (finished downloads not saved: %s)", err, strings.Join(dropped, ", "))
+	}
+	return err
 }
 
 // captureAndClose ends the page once its capture and its attachments are taken.
