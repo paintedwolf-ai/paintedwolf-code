@@ -14,7 +14,6 @@ func ResolveSourceFormatSettings(p ProjectSource, pathQuery, rootID string) (str
 	if p == nil || len(p.SourceRoots()) == 0 {
 		return "", nil, ErrSourceNoRoot
 	}
-	pathQuery = strings.TrimSpace(pathQuery)
 	if pathQuery == "" || strings.TrimSpace(rootID) == "" {
 		return "", nil, ErrSourcePathInvalid
 	}
@@ -23,7 +22,7 @@ func ResolveSourceFormatSettings(p ProjectSource, pathQuery, rootID string) (str
 		return "", nil, err
 	}
 	root := roots[0]
-	_, rel, ok := evidence.ResolveCitationAbs(root.Path, pathQuery)
+	_, rel, ok := evidence.ResolveRecordedAbs(root.Path, pathQuery)
 	if !ok {
 		return "", nil, ErrSourcePathDenied
 	}

@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // ResolveProjectPath resolves every existing component. A partial name cannot
@@ -42,10 +44,47 @@ func resolvedFolderName(path string) (string, error) {
 }
 
 func openResolvedFolder(name string) (*os.Root, error) {
-	volume := filepath.VolumeName(name) + string(filepath.Separator)
-	opened, err := openPrivateRepo(volume, name)
+	cleaned := filepath.Clean(name)
+	if cleaned == "" || !filepath.IsAbs(cleaned) {
+		return nil, ErrUnauthorizedGitTarget
+	}
+	info, err := os.Lstat(cleaned)
 	if err != nil {
 		return nil, err
 	}
-	return opened.root, nil
+	if !info.IsDir() {
+		return nil, ErrUnauthorizedGitTarget
+	}
+	root, err := os.OpenRoot(fspath.DirectoryRootPath(cleaned))
+	if err != nil {
+		return nil, err
+	}
+	opened, err := root.Stat(".")
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	if !opened.IsDir() || !os.SameFile(info, opened) {
+		_ = root.Close()
+		return nil, ErrUnauthorizedGitTarget
+	}
+	resolved, err := filepath.EvalSymlinks(cleaned)
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	if filepath.Clean(resolved) != cleaned {
+		_ = root.Close()
+		return nil, ErrUnauthorizedGitTarget
+	}
+	current, err := os.Lstat(cleaned)
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	if !os.SameFile(opened, current) {
+		_ = root.Close()
+		return nil, ErrUnauthorizedGitTarget
+	}
+	return root, nil
 }

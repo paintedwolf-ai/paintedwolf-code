@@ -174,7 +174,7 @@ func (w *projectWatch) observe(ctx context.Context, event repochange.Event) {
 		if change.Source != repochange.SourceWatcher {
 			continue
 		}
-		rel := filepath.ToSlash(filepath.Clean(strings.TrimSpace(change.Path)))
+		rel := filepath.ToSlash(filepath.Clean(change.Path))
 		if rel == "." {
 			w.changes.queueResync(ctx)
 			continue

@@ -21,9 +21,6 @@ func (m *Manager) InitRepo(ctx context.Context, viewID, repoRel string) (InitMet
 	if err != nil {
 		return InitMetrics{}, err
 	}
-	if strings.TrimSpace(repoRel) == "" {
-		repoRel = "."
-	}
 	if err := ensureViewRepoInitialized(ctx, m, view, repoRel); err != nil {
 		return InitMetrics{}, err
 	}

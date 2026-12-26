@@ -57,12 +57,10 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		resolutions := parsePromoteResolutions(args["resolutions"])
 		// A folder drop applies to every changed file below it.
 		for _, p := range parseStringListArg(args["drop"]) {
-			if p = strings.TrimSpace(p); p != "" {
-				resolutions = append(resolutions, api.WorkerPromoteResolution{
-					Path:   p,
-					Action: api.WorkerPromoteResolutionActionDrop,
-				})
-			}
+			resolutions = append(resolutions, api.WorkerPromoteResolution{
+				Path:   p,
+				Action: api.WorkerPromoteResolutionActionDrop,
+			})
 		}
 		in := api.PromoteOverlayInput{
 			Detail:      parsePromoteDetailArg(args["detail"]),
@@ -173,7 +171,6 @@ func parseOverlayPathFilter(raw any) []string {
 	if !ok {
 		return nil
 	}
-	path = strings.TrimSpace(path)
 	if path == "" {
 		return nil
 	}
@@ -188,7 +185,6 @@ func parseStringListArg(raw any) []string {
 	var out []string
 	for _, item := range items {
 		s, _ := item.(string)
-		s = strings.TrimSpace(s)
 		if s != "" {
 			out = append(out, s)
 		}
@@ -214,7 +210,6 @@ func parsePromoteResolutions(raw any) []api.WorkerPromoteResolution {
 		}
 		path, _ := m["path"].(string)
 		content, _ := m["content"].(string)
-		path = strings.TrimSpace(path)
 		if path == "" {
 			continue
 		}

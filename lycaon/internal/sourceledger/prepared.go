@@ -445,7 +445,7 @@ func (s *Store) prepareWithCache(ctx context.Context, inputs []RecordInput, shar
 }
 
 func (s *Store) lookupRenameSnapshotIdentity(ctx context.Context, projectID, branchID, rootPath, rel string) (sha, gitOID string, size int64, ok bool) {
-	if s == nil || s.queries == nil || s.Snapshots == nil || strings.TrimSpace(projectID) == "" || strings.TrimSpace(rootPath) == "" || strings.TrimSpace(rel) == "" {
+	if s == nil || s.queries == nil || s.Snapshots == nil || strings.TrimSpace(projectID) == "" || strings.TrimSpace(rootPath) == "" || rel == "" {
 		return "", "", 0, false
 	}
 	row, err := s.queries.GetSourceInventoryState(ctx, db.GetSourceInventoryStateParams{
@@ -544,7 +544,7 @@ func (p *preparedRecording) commitObserved(ctx context.Context, tx *sql.Tx, scop
 func validateBatch(inputs []RecordInput) error {
 	first := inputs[0]
 	if strings.TrimSpace(first.ProjectID) == "" || strings.TrimSpace(first.RootID) == "" ||
-		strings.TrimSpace(first.Path) == "" || first.Op == "" || first.Origin == "" {
+		first.Path == "" || first.Op == "" || first.Origin == "" {
 		return fmt.Errorf("source history requires project, root, path, operation, and origin")
 	}
 	switch first.Origin {

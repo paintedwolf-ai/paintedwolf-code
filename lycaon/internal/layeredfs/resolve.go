@@ -127,7 +127,7 @@ func resolveWith(c *Core, qpath QualifiedPath, followFinal, writeIntent, wantXat
 	if !rootOK {
 		return resolvedLayerEntry{}, ErrInvalidRoot
 	}
-	rel, err := sanitizeRelPath(qpath.Rel)
+	rel, err := SanitizeRelPath(qpath.Rel)
 	if err != nil {
 		return resolvedLayerEntry{}, err
 	}
@@ -246,7 +246,7 @@ func expandSymlinkTarget(c *Core, rootID, rawTarget string, remaining []string) 
 }
 
 func resolveParentDir(c *Core, qpath QualifiedPath, writeIntent bool) (QualifiedPath, string, error) {
-	rel, err := sanitizeRelPath(qpath.Rel)
+	rel, err := SanitizeRelPath(qpath.Rel)
 	if err != nil {
 		return QualifiedPath{}, "", err
 	}

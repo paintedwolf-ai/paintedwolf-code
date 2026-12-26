@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -285,20 +284,13 @@ func ResolveWorkerSummaryStatus(ctx context.Context, status api.WorkerSummarySta
 	return api.WorkerSummaryStatusOpen
 }
 
-// QualifyCheckpointPath formats a checkpoint path as a qualified promote path across multi-root scopes.
+// QualifyCheckpointPath uses the same spelling for checkpoint paths as baseline manifests.
 func QualifyCheckpointPath(qpath layeredfs.QualifiedPath, roots []projectroot.RootRef) string {
-	rel := filepath.ToSlash(filepath.Clean(strings.TrimSpace(qpath.Rel)))
+	rel := qpath.Rel
 	if rel == "" || rel == "." {
 		return ""
 	}
-	if len(roots) > 1 {
-		for _, r := range roots {
-			if r.ID == qpath.RootID {
-				return projectroot.BaselineDisplayPath(roots, r.ID, rel)
-			}
-		}
-	}
-	return rel
+	return projectroot.BaselineDisplayPath(roots, qpath.RootID, rel)
 }
 
 // InspectOverlayChangedEntries returns overlay changed entries with their manifest kinds.

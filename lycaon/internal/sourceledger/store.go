@@ -278,7 +278,7 @@ func ignoreNoRows(err error) error {
 func normalizeTrackInput(in TrackInput) TrackInput {
 	in.ProjectID = strings.TrimSpace(in.ProjectID)
 	in.RootID = strings.TrimSpace(in.RootID)
-	in.Path = filepath.ToSlash(strings.TrimSpace(in.Path))
+	in.Path = filepath.ToSlash(in.Path)
 	if in.EntryKind == "" {
 		in.EntryKind = EntryKindFile
 	}

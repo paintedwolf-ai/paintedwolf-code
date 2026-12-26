@@ -72,7 +72,7 @@ func (s *Mutations) HandleReplaceProjectSource(w http.ResponseWriter, r *http.Re
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "operation_id must be a UUID")
 		return
 	}
-	if strings.TrimSpace(req.Path) == "" || strings.TrimSpace(req.BaseSHA256) == "" || req.Encoding == "" {
+	if req.Path == "" || strings.TrimSpace(req.BaseSHA256) == "" || req.Encoding == "" {
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "path, encoding, and base_sha256 are required")
 		return
 	}
@@ -115,7 +115,7 @@ func (s *Mutations) HandleMakeProjectSourceEditable(w http.ResponseWriter, r *ht
 	if s.rejectWorkerMutation(w, req.WorkspaceKey) {
 		return
 	}
-	if strings.TrimSpace(req.Path) == "" || strings.TrimSpace(req.RootID) == "" || strings.TrimSpace(req.BaseSHA256) == "" {
+	if req.Path == "" || strings.TrimSpace(req.RootID) == "" || strings.TrimSpace(req.BaseSHA256) == "" {
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "path, root_id, and base_sha256 are required")
 		return
 	}
@@ -146,7 +146,7 @@ func (s *Mutations) HandleCreateProjectSourceEntry(w http.ResponseWriter, r *htt
 	if s.rejectWorkerMutation(w, req.WorkspaceKey) {
 		return
 	}
-	if strings.TrimSpace(req.Path) == "" {
+	if req.Path == "" {
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "path is required")
 		return
 	}

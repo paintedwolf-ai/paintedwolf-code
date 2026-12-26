@@ -135,7 +135,6 @@ func (l *mutationLedger) Clear(sessionID string) {
 }
 
 func NormalizePath(relPath string) string {
-	relPath = strings.TrimSpace(relPath)
 	if relPath == "" {
 		return ""
 	}
