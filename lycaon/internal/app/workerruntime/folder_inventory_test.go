@@ -426,3 +426,60 @@ func TestReleaseFollowsServingViewWithAnotherActiveRoot(t *testing.T) {
 		})
 	}
 }
+
+func TestReleaseBetweenAdapterConnectionAndWorkerJournal(t *testing.T) {
+	for _, view := range []string{"initial", "rebuilt"} {
+		t.Run(view, func(t *testing.T) {
+			ctx := t.Context()
+			f := newEngineFixture(t)
+			const job = "initial"
+			root := enginepaths.JobBranchDir(f.engine.BranchRoot, f.project, job)
+			testutil.FailErr(t, "make mounted folder", os.MkdirAll(root, 0o750))
+			identity, err := fspath.EntryIdentity(root)
+			testutil.FailErr(t, "identify preparation", err)
+			metaDir := enginepaths.MetaDirForBranchRoot(root)
+			testutil.FailErr(t, "record preparation", workspace.WriteJobMeta(metaDir, workspace.JobMeta{
+				Roots:     []workspace.JobMetaRoot{{ID: fixtureRootID, Label: "main", Path: f.project, IsPrimary: true}},
+				Preparing: identity,
+			}))
+			runtimeDir := filepath.Join(f.engine.BranchRoot, ".adapter", "another-project-key", view)
+			testutil.FailErr(t, "record connection", adapter.WriteRecordedConnection(runtimeDir, adapter.RecordedConnection{
+				AdapterID: adapter.AdapterFUSELinux, ViewID: view, RootID: fixtureRootID, MountPath: root,
+				FSName: "worker-" + view, DevMajorMinor: "0:999", Server: adapter.ProcessIdentity{PID: 1 << 30, Started: 1},
+			}))
+			release := func() error {
+				return f.engine.Workspace.DestroyWorkerWorkspace(ctx, &workspace.Binding{ID: job, Root: root})
+			}
+			retained := func() {
+				t.Helper()
+				if err := release(); err == nil {
+					t.Fatal("released without establishing the owner")
+				}
+				_, err := os.Stat(root)
+				testutil.FailErr(t, "preserve worker", err)
+				_, err = workspace.LoadJobMeta(metaDir)
+				testutil.FailErr(t, "preserve metadata", err)
+			}
+			f.script.set(adapter.ConnectionServerAlive)
+			retained()
+			testutil.FailErr(t, "discover adapter", f.boot().RecoverWorkerViews(ctx))
+			retained()
+			f.script.set(adapter.ConnectionDetached)
+			testutil.FailErr(t, "restart after detach", f.boot().RecoverWorkerViews(ctx))
+			if view != job {
+				retained()
+				if len(f.script.calls()) != 0 {
+					t.Fatalf("claimed a rebuilt view by name: %v", f.script.calls())
+				}
+				return
+			}
+			if len(f.script.calls()) < 2 {
+				t.Fatalf("missing settlement after detach: %v", f.script.calls())
+			}
+			testutil.FailErr(t, "release after recovery", release())
+			if _, err := os.Stat(root); !os.IsNotExist(err) {
+				t.Fatalf("worker after cleanup: %v", err)
+			}
+		})
+	}
+}
