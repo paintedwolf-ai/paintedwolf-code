@@ -99,32 +99,6 @@ func applyPlannedWorkerTask(
 	return &w, mergedAfter, files, nil
 }
 
-func ensureTaskWorker(
-	ctx context.Context,
-	deps TaskToolDeps,
-	tctx tools.ToolContext,
-	task api.WorkerTask,
-	name string,
-	charter api.WorkerTaskCharter,
-	planned *workerrecords.Worker,
-) (workerrecords.WorkerReceipt, bool, error) {
-	if planned != nil {
-		if !reflect.DeepEqual(charter, planned.Charter) {
-			if _, err := deps.WorkerRecords.SetCharter(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "brief"), planned.ID, charter); err != nil {
-				return workerrecords.WorkerReceipt{}, false, err
-			}
-		}
-		return workerrecords.WorkerReceipt{WorkerID: planned.ID, Name: planned.Name}, false, nil
-	}
-	if task.WorkflowRunID != "" && task.WorkflowWorkID != "" {
-		if err := deps.Plan.SupersedeSettledWorkflowWorker(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "supersede"), task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID); err != nil {
-			return workerrecords.WorkerReceipt{}, false, err
-		}
-	}
-	created, err := createTaskWorker(ctx, deps, tctx, task, name, charter)
-	return created, err == nil, err
-}
-
 func workerNameArg(args map[string]any) (string, error) {
 	raw, ok := args["name"]
 	if !ok || raw == nil {
@@ -181,7 +155,6 @@ func buildTaskRoundSpec(task api.WorkerTask, subject *workerrecords.ReviewSubjec
 // one SQLite transaction, then records any review start and releases the job.
 func startAtomicTask(
 	ctx context.Context,
-	sqlQueue *SQLQueue,
 	deps TaskToolDeps,
 	tctx tools.ToolContext,
 	task api.WorkerTask,
@@ -213,7 +186,7 @@ func startAtomicTask(
 	}
 
 	var created workerrecords.WorkerReceipt
-	enqueuedID, err := sqlQueue.EnqueueWithTx(ctx, "", task, func(ctx context.Context, prepared api.WorkerTask, insertJob func(ctx context.Context, tx *sql.Tx) error) (string, error) {
+	enqueuedID, err := deps.Queue.EnqueueWithTx(ctx, "", task, func(ctx context.Context, prepared api.WorkerTask, insertJob func(ctx context.Context, tx *sql.Tx) error) (string, error) {
 		roundSpec, err := buildTaskRoundSpec(prepared, subject)
 		if err != nil {
 			return "", err
@@ -246,11 +219,18 @@ func startAtomicTask(
 	}
 	task.ID = enqueuedID
 	if created.Name == "" {
-		if round, admitted, rErr := deps.WorkerRecords.RoundByJob(ctx, task.ID); rErr == nil && admitted {
-			if w, wErr := deps.WorkerRecords.Worker(ctx, actor, round.WorkerID); wErr == nil {
-				created = workerrecords.WorkerReceipt{WorkerID: w.ID, Name: w.Name}
-			}
+		round, admitted, rErr := deps.WorkerRecords.RoundByJob(ctx, task.ID)
+		if rErr != nil {
+			return task, created, runstate.RefuseToolCall("task", rErr)
 		}
+		if !admitted {
+			return task, created, runstate.RefuseToolCall("task", fmt.Errorf("worker round missing for job %s", task.ID))
+		}
+		w, wErr := deps.WorkerRecords.Worker(ctx, actor, round.WorkerID)
+		if wErr != nil {
+			return task, created, runstate.RefuseToolCall("task", wErr)
+		}
+		created = workerrecords.WorkerReceipt{WorkerID: w.ID, Name: w.Name}
 	}
 	err = workerops.StartHeldJob(ctx, deps.Queue, task.ID, func() error {
 		if subject == nil {
@@ -262,40 +242,6 @@ func startAtomicTask(
 		return task, created, runstate.RefuseToolCall("task", err)
 	}
 	return task, created, nil
-}
-
-// createTaskWorker records the worker a task starts. Without a name the host
-// derives one from the agent.
-func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, name string, charter api.WorkerTaskCharter) (workerrecords.WorkerReceipt, error) {
-	if strings.TrimSpace(tctx.Identity.ToolCallID) == "" {
-		return workerrecords.WorkerReceipt{}, fmt.Errorf("task requires a tool call identity")
-	}
-	receipt, err := deps.WorkerRecords.CreateWorker(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "worker"), buildTaskWorkerSpec(ctx, deps, task, name, charter))
-	if errors.Is(err, workerrecords.ErrNameTaken) {
-		return receipt, &toolrejection.ToolReject{Code: policycode.TaskWorkerNameTaken, Data: map[string]any{"tool": "task", "worker": name}}
-	}
-	return receipt, err
-}
-
-// startTaskJob records the first round of the task's worker and starts its job.
-// A worker that was created for the task and got no round goes again.
-func startTaskJob(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, created *workerrecords.WorkerReceipt, subject *workerrecords.ReviewSubject, discardOnFail bool) error {
-	admitted := false
-	err := workerops.StartHeldJob(ctx, deps.Queue, task.ID, func() error {
-		name, err := startWorkerRound(ctx, deps, tctx, task, created, subject)
-		if err != nil {
-			return err
-		}
-		admitted, created.Name = true, name
-		if subject == nil {
-			return nil
-		}
-		return deps.Reviews.ReviewStarted(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "review"), *subject)
-	})
-	if err != nil && !admitted && discardOnFail {
-		return errors.Join(err, deps.WorkerRecords.Discard(context.WithoutCancel(ctx), coordinatorActor(tctx), taskWorkerOp(tctx, "worker"), created.WorkerID))
-	}
-	return err
 }
 
 // startWorkerRound admits the task's job as its worker's first round, bound

@@ -2,6 +2,7 @@ package worker_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -111,9 +112,14 @@ type captureQueue struct {
 	out *api.WorkerTask
 }
 
-func (c *captureQueue) Enqueue(ctx context.Context, task api.WorkerTask) (string, error) {
+func (c *captureQueue) EnqueueWithTx(
+	ctx context.Context,
+	projectID string,
+	task api.WorkerTask,
+	write func(ctx context.Context, prepared api.WorkerTask, insert func(ctx context.Context, tx *sql.Tx) error) (string, error),
+) (string, error) {
 	*c.out = task
-	return c.WorkerQueue.Enqueue(ctx, task)
+	return c.WorkerQueue.EnqueueWithTx(ctx, projectID, task, write)
 }
 
 func TestTaskToolDraftScratchSpawnsImplementerWithWorkspacePath(t *testing.T) {
@@ -350,6 +356,11 @@ func TestTaskStartBrokenOffAtEveryStepLeavesNameUsableAndKeepsPlannedWorker(t *t
 	}
 	if job.Status != api.WorkerStatusPending {
 		t.Fatalf("gamma job status after restart = %s, want pending", job.Status)
+	}
+	if _, err := callTask("call-before-release-2", "gamma"); err == nil {
+		t.Fatal("fresh task call with gamma name succeeded despite committed pending worker")
+	} else if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.TaskWorkerNameTaken {
+		t.Fatalf("fresh task call with gamma name = %v (%+v), want TASK_WORKER_NAME_TAKEN", err, reject)
 	}
 	assertPlannedStillThere("crash_before_release")
 
