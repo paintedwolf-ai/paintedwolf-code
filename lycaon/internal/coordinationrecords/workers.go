@@ -2,7 +2,6 @@ package coordinationrecords
 
 import (
 	"context"
-	"fmt"
 	"sort"
 	"strings"
 
@@ -127,71 +126,6 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].WorkerId < out[j].WorkerId })
-	return out, nil
-}
-
-// readWorkerRounds reads round messages without accounting for any pending result.
-func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerRoundsRow, error) {
-	workerID := strings.TrimSpace(d.WorkerID)
-	if d.IsWorker && workerID == "" {
-		return nil, nil
-	}
-	sessionID := d.effectiveRootSession()
-	recs, err := d.Workers.WorkerRecords(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	filterID, _ := req.Equal["worker_id"].(string)
-	var out []recordrelations.WorkerRoundsRow
-	for _, w := range recs {
-		if filterID != "" && w.ID != filterID {
-			continue
-		}
-		if d.IsWorker && w.ID != workerID {
-			continue
-		}
-		rounds, msgs, err := d.Workers.WorkerRounds(ctx, w.ID)
-		if err != nil {
-			return nil, err
-		}
-		roundByOrd := make(map[int64]workerrecords.Round, len(rounds))
-		for _, r := range rounds {
-			roundByOrd[r.Ordinal] = r
-		}
-		for _, m := range msgs {
-			r := roundByOrd[m.RoundOrdinal]
-			var replyTo *string
-			if m.ReplyToSeq > 0 {
-				replyTo = strPtr(fmt.Sprintf("[%d]", m.ReplyToSeq))
-			}
-			out = append(out, recordrelations.WorkerRoundsRow{
-				WorkerId:     w.ID,
-				Round:        m.RoundOrdinal,
-				Seq:          m.Seq,
-				AgentType:    strPtr(w.AgentType),
-				ScopeMode:    strPtr(w.ScopeMode),
-				FromActor:    string(m.SenderRole),
-				Text:         strPtr(m.Body),
-				Settled:      boolInt64(r.SettledAt != ""),
-				Changed:      boolInt64(r.CheckpointID != ""),
-				OverlayId:    strPtr(r.ResultID),
-				NeedsReply:   boolInt64(m.NeedsReply),
-				ReplyTo:      replyTo,
-				ResultHandle: strPtr(r.ResultID),
-				CreatedAt:    m.CreatedAt,
-				RowUntrusted: m.Body != "",
-			})
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].WorkerId != out[j].WorkerId {
-			return out[i].WorkerId < out[j].WorkerId
-		}
-		if out[i].Round != out[j].Round {
-			return out[i].Round < out[j].Round
-		}
-		return out[i].Seq < out[j].Seq
-	})
 	return out, nil
 }
 
