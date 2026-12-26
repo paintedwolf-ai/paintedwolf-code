@@ -1,6 +1,8 @@
 package gitrelations_test
 
 import (
+	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -44,4 +46,32 @@ func TestStatusJoinsPairedRecordsWithAndWithoutPathFilter(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("paired_porcelain_merge_precedence", func(t *testing.T) {
+		porcelain := "?? first.txt\x00D  first.txt\x00M  second.txt\x00   second.txt\x00A  third.txt\x00M  third.txt\x00"
+		stub := gitrelations.NewReader(gitrelations.Config{
+			RootID:  "r-status-merge",
+			RootDir: dir,
+			RunGit: func(_ context.Context, _ string, _ []string, dst io.Writer) (int, error) {
+				_, _ = io.WriteString(dst, porcelain)
+				return 0, nil
+			},
+		})
+		rows, gaps, err := stub.Status(t.Context(), recordrelations.Request{})
+		testutil.FailErr(t, "stub status", err)
+		if len(gaps) != 0 || len(rows) != 3 {
+			t.Fatalf("stub status = (%+v, gaps=%+v), want 3 rows with no gaps", rows, gaps)
+		}
+		want := map[string][2]string{
+			"first.txt":  {"D", "?"},
+			"second.txt": {"M", ""},
+			"third.txt":  {"M", ""},
+		}
+		for _, row := range rows {
+			w, ok := want[row.Path]
+			if !ok || row.IndexStatus != w[0] || row.WorktreeStatus != w[1] {
+				t.Fatalf("unexpected merged row %+v", row)
+			}
+		}
+	})
 }
