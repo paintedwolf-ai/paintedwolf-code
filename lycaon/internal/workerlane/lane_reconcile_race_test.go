@@ -167,11 +167,11 @@ func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), f.sandboxRoot, f.primaryDir,
-			func(_ context.Context, jobID, _ string) error {
+			func(_ context.Context, binding *workspace.Binding) (workspace.FolderRelease, error) {
 				settledMu.Lock()
-				settled[jobID]++
+				settled[binding.ID]++
 				settledMu.Unlock()
-				return nil
+				return workspace.FolderRelease{}, nil
 			},
 			func(ctx context.Context) (map[string]struct{}, error) {
 				res, err := f.records.ReferencedBranchNames(ctx)
@@ -275,11 +275,11 @@ func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *te
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), f.sandboxRoot, f.primaryDir,
-			func(_ context.Context, jobID, _ string) error {
+			func(_ context.Context, binding *workspace.Binding) (workspace.FolderRelease, error) {
 				settledMu.Lock()
-				settled[jobID]++
+				settled[binding.ID]++
 				settledMu.Unlock()
-				return nil
+				return workspace.FolderRelease{}, nil
 			},
 			func(ctx context.Context) (map[string]struct{}, error) {
 				res, err := f.records.ReferencedBranchNames(ctx)

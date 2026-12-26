@@ -284,7 +284,7 @@ func (c *Coordinator) ReleaseWorkerResult(proof *WorkingProof) error {
 		}
 	}
 	if j.BackingDir != "" {
-		if rmErr := os.RemoveAll(j.BackingDir); rmErr != nil {
+		if rmErr := proof.removeBacking(); rmErr != nil {
 			errs = append(errs, rmErr)
 		}
 	}

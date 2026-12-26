@@ -95,7 +95,7 @@ func TestSettlementWithoutDisposalEvidence(t *testing.T) {
 
 func (f *layeredWorkerFixture) reconcileAttachedProject(t *testing.T) {
 	t.Helper()
-	removed, err := workspace.ReconcileStaleSandboxes(t.Context(), f.branches, f.source, f.manager.SettleBranchRuntime, workerrecords.New(f.db).ReferencedBranchNames)
+	removed, err := workspace.ReconcileStaleSandboxes(t.Context(), f.branches, f.source, f.manager.PrepareFolderRelease, workerrecords.New(f.db).ReferencedBranchNames)
 	if err != nil || removed != 0 {
 		t.Fatalf("reconcile attached project: removed=%d err=%v", removed, err)
 	}
@@ -192,7 +192,7 @@ func TestRejectClearedWorker(t *testing.T) {
 			} else if !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("journal after rejection=%+v err=%v", after, err)
 			}
-			_, err = workspace.ReconcileStaleSandboxes(ctx, f.branches, f.source, f.manager.SettleBranchRuntime, workerrecords.New(f.db).ReferencedBranchNames)
+			_, err = workspace.ReconcileStaleSandboxes(ctx, f.branches, f.source, f.manager.PrepareFolderRelease, workerrecords.New(f.db).ReferencedBranchNames)
 			testutil.FailErr(t, "sweep", err)
 			if scenario == "replacement" {
 				body, err := os.ReadFile(filepath.Join(root, "new"))

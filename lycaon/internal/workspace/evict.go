@@ -183,5 +183,5 @@ func (b *Binding) discardFailedCopy(ctx context.Context) error {
 	if err := WriteJobMeta(dir, meta); err != nil {
 		return err
 	}
-	return removeReleasedTree(ctx, b.Root, nil)
+	return removeReleasedTree(ctx, b.Root, nil, nil)
 }

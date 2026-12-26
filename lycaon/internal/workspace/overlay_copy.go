@@ -35,33 +35,8 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 	if binding == nil || strings.TrimSpace(binding.Root) == "" {
 		return nil
 	}
-	root := strings.TrimSpace(binding.Root)
-	if err := branchVolumeAvailable(root); err != nil {
-		return err
-	}
-	jobID := jobIDForBranch(root)
-	if err := m.settleBranchRuntime(ctx, jobID, root, binding); err != nil {
-		return &SettlementError{Err: err}
-	}
-	if err := RefuseMountedBranch(root); err != nil {
-		return &SettlementError{Err: err}
-	}
-	proof, err := m.proveBranchStorage(ctx, jobID, root)
-	if err != nil {
-		return err
-	}
-	if binding.ReleaseReference != nil {
-		last, err := binding.ReleaseReference(proof)
-		if err != nil || !last {
-			return err
-		}
-	}
-	if err := removeReleasedTree(ctx, root, m); err != nil {
-		return err
-	}
-	metadata, err := removeBranchMetadata(ctx, root, disposeMetadata, func() error {
-		return m.releaseBranchRetention(ctx, proof)
-	})
+	root := binding.Root
+	metadata, err := releaseFolder(ctx, m.PrepareFolderRelease, binding)
 	if err != nil || metadata != metadataGone {
 		return err
 	}

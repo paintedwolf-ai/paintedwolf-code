@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -80,4 +81,61 @@ func verifyMountStorage(root string, meta JobMeta, proof *recovery.WorkingProof)
 		}
 	}
 	return nil
+}
+
+// FolderRelease binds the settled view to the coordinator that keeps its storage.
+type FolderRelease struct {
+	manager *Manager
+	proof   *recovery.WorkingProof
+}
+
+// PrepareFolderRelease ends access before reading the disconnected view.
+func (m *Manager) PrepareFolderRelease(ctx context.Context, binding *Binding) (FolderRelease, error) {
+	root := binding.Root
+	id := jobIDForBranch(root)
+	if err := m.settleBranchRuntime(ctx, id, root, binding); err != nil {
+		return FolderRelease{}, &SettlementError{Err: err}
+	}
+	if err := RefuseMountedBranch(root); err != nil {
+		return FolderRelease{}, &SettlementError{Err: err}
+	}
+	proof, err := m.proveBranchStorage(ctx, id, root)
+	return FolderRelease{manager: m, proof: proof}, err
+}
+
+// The caller holds exclusive use through the last reference check and removal.
+func releaseFolder(ctx context.Context, settle SandboxSettler, binding *Binding) (metadataResult, error) {
+	root := binding.Root
+	if root == "" || root != strings.TrimSpace(root) {
+		return metadataKept, ErrBranchRetained
+	}
+	if err := branchVolumeAvailable(root); err != nil {
+		return metadataKept, err
+	}
+	var release FolderRelease
+	if settle != nil {
+		var err error
+		release, err = settle(ctx, binding)
+		if err != nil {
+			return metadataKept, err
+		}
+	}
+	if err := RefuseMountedBranch(root); err != nil {
+		return metadataKept, &SettlementError{Err: err}
+	}
+	if binding.ReleaseReference != nil {
+		last, err := binding.ReleaseReference(release.proof)
+		if err != nil || !last {
+			return metadataAlreadyReported, err
+		}
+	}
+	if err := removeReleasedTree(ctx, root, release.manager, release.proof); err != nil {
+		return metadataKept, err
+	}
+	return removeBranchMetadata(ctx, root, disposeMetadata, func() error {
+		if release.manager == nil {
+			return nil
+		}
+		return release.manager.releaseBranchRetention(ctx, release.proof)
+	})
 }

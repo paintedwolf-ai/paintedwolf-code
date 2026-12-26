@@ -186,9 +186,9 @@ func TestPlacedMirrorReleasePreservesUnverifiedLogicalData(t *testing.T) {
 				testutil.FailErr(t, "restart before sweep", err)
 				none := func(context.Context) (map[string]struct{}, error) { return nil, nil }
 				if variant == "attached" || variant == "completed attached" {
-					_, err = ReconcileStaleSandboxes(ctx, branches, project, m.SettleBranchRuntime, none)
+					_, err = ReconcileStaleSandboxes(ctx, branches, project, m.PrepareFolderRelease, none)
 				} else {
-					_, err = ReconcileSandboxRoots(ctx, branches, nil, m.SettleBranchRuntime, none)
+					_, err = ReconcileSandboxRoots(ctx, branches, nil, m.PrepareFolderRelease, none)
 				}
 				got, readErr := os.ReadFile(filepath.Join(metaDir, "saved"))
 				if err != nil || readErr != nil || string(got) != "work" {
@@ -228,9 +228,9 @@ func checkLastPlacement(t *testing.T, variant, state, branches, project, root, s
 	none := func(context.Context) (map[string]struct{}, error) { return nil, nil }
 	sweep := func() (int, error) {
 		if variant == "physical detached" {
-			return ReconcileSandboxRoots(ctx, branches, nil, m.SettleBranchRuntime, none)
+			return ReconcileSandboxRoots(ctx, branches, nil, m.PrepareFolderRelease, none)
 		}
-		return ReconcileStaleSandboxes(ctx, branches, project, m.SettleBranchRuntime, none)
+		return ReconcileStaleSandboxes(ctx, branches, project, m.PrepareFolderRelease, none)
 	}
 	if variant == "physical direct" {
 		testutil.FailErr(t, "end placed worker", m.DestroyWorkerWorkspace(ctx, &Binding{ID: job, Root: root}))

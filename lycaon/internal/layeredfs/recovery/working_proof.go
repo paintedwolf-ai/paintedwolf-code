@@ -102,3 +102,44 @@ func (p *WorkingProof) validate(j WorkerLifecycleJournal) error {
 	}
 	return nil
 }
+
+// Remove ancillary data first. A refusal there must leave the journal
+// and working files together for the next inspection.
+func (p *WorkingProof) removeBacking() error {
+	dir, err := os.OpenRoot(p.backing)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	info, err := dir.Stat(".")
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(info, p.dir) {
+		return ErrUnresolvedSettlement
+	}
+	list, err := dir.Open(".")
+	if err != nil {
+		return err
+	}
+	names, err := list.Readdirnames(-1)
+	_ = list.Close()
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		switch name {
+		case "journal", "working", "bases":
+			continue
+		}
+		if err := dir.RemoveAll(name); err != nil {
+			return err
+		}
+	}
+	for _, name := range []string{"working", "bases", "journal"} {
+		if err := dir.RemoveAll(name); err != nil {
+			return err
+		}
+	}
+	return os.Remove(p.backing)
+}
