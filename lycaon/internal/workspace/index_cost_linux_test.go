@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
@@ -38,7 +39,7 @@ func TestIndexCost(t *testing.T) {
 						if entry.Name() == ".git" || entry.Name() == "node_modules" || rel == "lycaon-den/src-tauri/engine-root" { return filepath.SkipDir }
 						return os.MkdirAll(filepath.Join(source, rel), 0755)
 					}
-					if !entry.Type().IsRegular() { return nil }
+					if entry.Name() == ".git" || !entry.Type().IsRegular() { return nil }
 					b, err := os.ReadFile(path)
 					if err != nil { return err }
 					return os.WriteFile(filepath.Join(source, rel), b, 0644)
@@ -77,8 +78,15 @@ func TestIndexCost(t *testing.T) {
 					x,y:=ioCounts()
 					t.Logf("COST %s %d %s us=%d rchar=%d storage=%d", shape,run,stage,d.Microseconds(),x-a,y-b)
 				}
-				branches:=t.TempDir()
+				state:=t.TempDir()
+				t.Setenv("LYCAON_CONFIG_DIR",state)
+				branches:=filepath.Join(state,"worker-branches")
 				mgr:=newMaterializedManager(t,branches,selector,nil)
+				if shape=="mounted" {
+					priv,err:=OpenPrivateGit(branches)
+					testutil.FailErr(t,"open Git",err)
+					mgr=NewManager(branches,selector,Filesystem{}).WithPrivateGit(priv)
+				}
 				id:=fmt.Sprintf("index-%s-%d",shape,run)
 				var binding *Binding
 				measure("start",func(){
@@ -88,12 +96,23 @@ func TestIndexCost(t *testing.T) {
 				})
 				t.Logf("COST %s adapter=%s files=%d",shape,binding.Selection.AdapterID,len(strings.Split(gittest.Run(t,source,"ls-files"),"\n"))-1)
 				root:=binding.Root
+				probe:="file-0"
+				if shape=="project" {probe="Taskfile.yml"}
 				status:=func(){
 					dir,finish,managed,err:=privategit.PrepareManagerViewOperation(t.Context(),mgr.privateGit,root,id)
 					testutil.FailErr(t,"prepare",err)
 					if !managed {t.Fatal("worker unmanaged")}
 					defer func(){testutil.FailErr(t,"finish",finish())}()
+					fd,werr:=syscall.InotifyInit1(syscall.IN_NONBLOCK|syscall.IN_CLOEXEC)
+					testutil.FailErr(t,"watch",werr)
+					defer syscall.Close(fd)
+					_,werr=syscall.InotifyAddWatch(fd,filepath.Join(dir,probe),syscall.IN_ACCESS)
+					testutil.FailErr(t,"watch file",werr)
 					if s:=gittest.Run(t,dir,"status","--porcelain"); s!="" {t.Fatalf("status: %.160s",s)}
+					var buf [4096]byte
+					n,werr:=syscall.Read(fd,buf[:])
+					if werr!=nil && werr!=syscall.EAGAIN {t.Fatal(werr)}
+					t.Logf("COST %s access=%t",shape,n>0)
 				}
 				measure("first",status)
 				measure("second",status)
