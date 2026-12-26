@@ -42,6 +42,9 @@ func Markdown() (string, error) {
 		if o.Qualified() == "changes" {
 			b.WriteString("\nA modified declaration can carry a `documentation_only` diagnostic. This marks a substitution of ordinary prose in existing Go or Python line comments, with every intervening byte and delimiter unchanged. The location identifies the first changed comment. The comparison remains `modified` and the prose substitution supplies no changed value seed. This observation makes no runtime equivalence claim. Directives, strings, cgo preambles, malformed syntax and unsupported changes receive no such classification. A missing diagnostic says nothing about behavior.\n\n```sql\nSELECT x.path, x.name, d.line, d.col\nFROM changes x JOIN diagnostics d ON x.change_id=d.entity_id\nWHERE d.stage='comparison' AND d.relation='changes'\n  AND d.reason='documentation_only';\n```\n")
 		}
+		if o.Qualified() == "scan_runs" {
+			b.WriteString("\n`coverage_state` is `NULL` while the scan has not ended.\n")
+		}
 	}
 	return b.String(), nil
 }

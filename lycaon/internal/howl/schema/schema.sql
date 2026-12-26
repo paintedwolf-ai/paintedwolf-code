@@ -77,7 +77,7 @@ CREATE TABLE scan_runs(scan_id TEXT NOT NULL PRIMARY KEY, pass_id TEXT, scanner 
 -- codegen:CodeScanStatus:start
 'pending', 'running', 'complete', 'failed', 'timed_out', 'canceled', 'superseded'
 -- codegen:CodeScanStatus:end
-)), coverage_state TEXT NOT NULL CHECK(coverage_state IN (
+)), coverage_state TEXT CHECK(coverage_state IN (
 -- codegen:ScanCoverageStatus:start
 'complete', 'bounded', 'partial', 'unavailable'
 -- codegen:ScanCoverageStatus:end

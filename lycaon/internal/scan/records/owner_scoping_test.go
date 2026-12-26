@@ -547,3 +547,133 @@ func TestResolveScanPassForScopeBoundedWorkStructuredMetrics(t *testing.T) {
 		t.Fatalf("instrumentation control did not observe full-table scan: pages=%d ticks=%d", controlPages, controlTicks)
 	}
 }
+
+func TestRealScanRunsAllStates(t *testing.T) {
+	ctx := context.Background()
+	store, sqlStore, coord := openRealScanRecordsStore(t)
+	canonicalPath := filepath.Join(t.TempDir(), "all-states-root")
+	baseTime := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
+
+	insertScan := func(id, scanner string) {
+		t.Helper()
+		rec := api.CodeScan{
+			ID:               id,
+			AssessmentID:     "assess-" + id,
+			CanonicalPath:    canonicalPath,
+			SourceSnapshotID: "snap-all-states",
+			ScannerID:        scanner,
+			Categories:       []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecurity},
+			Status:           api.CodeScanStatusPending,
+			Trigger:          api.ScanTriggerManual,
+			TargetKind:       api.ScanTargetFull,
+			ExecutionManifest: &api.ScanExecutionManifest{
+				SchemaVersion:         "v1",
+				ScannerID:             scanner,
+				Engine:                "test",
+				Driver:                "test",
+				ScopeKind:             string(scancatalog.ScopeSourceDriver),
+				DefinitionFingerprint: strings.Repeat("a", 64),
+				FingerprintScheme:     api.ScanFingerprintScheme,
+			},
+			ExecutionFingerprint: strings.Repeat("b", 64),
+			FingerprintScheme:    api.ScanFingerprintScheme,
+			SourceCaptureQuality: "exact",
+			SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
+			CreatedAt:            baseTime,
+		}
+		testutil.FailErr(t, "insert "+id, sqlStore.Runs.Insert(ctx, rec, nil, ""))
+	}
+
+	// 1. complete
+	insertScan("scan-1-complete", "opengrep")
+	claimed, err := sqlStore.Runs.ClaimNext(ctx)
+	testutil.FailErr(t, "claim complete", err)
+	won, err := sqlStore.Runs.MarkComplete(ctx, claimed, &scanoutput.Result{})
+	testutil.FailErr(t, "mark complete", err)
+	if !won {
+		t.Fatal("MarkComplete lost")
+	}
+
+	// 2. failed
+	insertScan("scan-2-failed", "opengrep")
+	claimed, err = sqlStore.Runs.ClaimNext(ctx)
+	testutil.FailErr(t, "claim failed", err)
+	won, err = sqlStore.Runs.FinalizeFailure(ctx, claimed, api.CodeScanStatusFailed, "SCAN_FAILED", "boom")
+	testutil.FailErr(t, "finalize failed", err)
+	if !won {
+		t.Fatal("FinalizeFailure(failed) lost")
+	}
+
+	// 3. timed_out
+	insertScan("scan-3-timed-out", "opengrep")
+	claimed, err = sqlStore.Runs.ClaimNext(ctx)
+	testutil.FailErr(t, "claim timed_out", err)
+	won, err = sqlStore.Runs.FinalizeFailure(ctx, claimed, api.CodeScanStatusTimedOut, "SCAN_TIMEOUT", "timeout")
+	testutil.FailErr(t, "finalize timed_out", err)
+	if !won {
+		t.Fatal("FinalizeFailure(timed_out) lost")
+	}
+
+	// 4. canceled
+	insertScan("scan-4-canceled", "opengrep")
+	claimed, err = sqlStore.Runs.ClaimNext(ctx)
+	testutil.FailErr(t, "claim canceled", err)
+	won, err = sqlStore.Runs.FinalizeFailure(ctx, claimed, api.CodeScanStatusCanceled, "SCAN_CANCELED", "canceled")
+	testutil.FailErr(t, "finalize canceled", err)
+	if !won {
+		t.Fatal("FinalizeFailure(canceled) lost")
+	}
+
+	// 5. superseded (must share canonical_path, scanner_id, reuse_key, source_snapshot_id with scan-1-complete)
+	insertScan("scan-5-superseded", "opengrep")
+	won, err = sqlStore.Runs.MarkPendingSuperseded(ctx, "scan-5-superseded", "scan-1-complete")
+	testutil.FailErr(t, "mark superseded", err)
+	if !won {
+		t.Fatal("MarkPendingSuperseded lost")
+	}
+
+	// 6. running (claimed, no coverage_status yet)
+	insertScan("scan-6-running", "opengrep")
+	claimed, err = sqlStore.Runs.ClaimNext(ctx)
+	testutil.FailErr(t, "claim running", err)
+	if claimed == nil || claimed.ID != "scan-6-running" {
+		t.Fatalf("claimed running = %+v, want scan-6-running", claimed)
+	}
+
+	// 7. pending (unclaimed, no coverage_status yet)
+	insertScan("scan-7-pending", "opengrep")
+
+	_ = store
+	provider := &scanrecords.Provider{
+		Coordinator: coord,
+		Passes:      sqlStore.FullPasses,
+	}
+	readers := &recordrelations.Readers{}
+	provider.RegisterRoot(readers, scanrecords.RootScope{
+		ProjectID:     "proj-all-states",
+		RootID:        "root-all-states",
+		CanonicalPath: canonicalPath,
+		PathReadable:  allPaths,
+	})
+
+	allRows, err := runSQL(ctx, readers, false, "SELECT * FROM scan_runs")
+	testutil.FailErr(t, "SELECT * FROM scan_runs", err)
+	if got := len(strings.Split(allRows, "\n")); got != 7 {
+		t.Fatalf("SELECT * FROM scan_runs returned %d rows, want 7:\n%s", got, allRows)
+	}
+
+	got, err := runSQL(ctx, readers, false, "SELECT scan_id, state, COALESCE(coverage_state, '<null>') FROM scan_runs ORDER BY scan_id")
+	testutil.FailErr(t, "SELECT scan_runs state/coverage", err)
+	want := strings.Join([]string{
+		"scan-1-complete|complete|complete",
+		"scan-2-failed|failed|unavailable",
+		"scan-3-timed-out|timed_out|unavailable",
+		"scan-4-canceled|canceled|unavailable",
+		"scan-5-superseded|superseded|unavailable",
+		"scan-6-running|running|<null>",
+		"scan-7-pending|pending|<null>",
+	}, "\n")
+	if got != want {
+		t.Fatalf("scan_runs states/coverage =\n%s\nwant:\n%s", got, want)
+	}
+}

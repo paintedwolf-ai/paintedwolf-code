@@ -779,7 +779,7 @@ type ScanRunsRow struct {
 	RootId               *string
 	CanonicalPath        *string
 	State                api.CodeScanStatus
-	CoverageState        api.ScanCoverageStatus
+	CoverageState        *api.ScanCoverageStatus
 	FingerprintScheme    string
 	TargetKind           *string
 	TargetPaths          *string
@@ -811,15 +811,15 @@ type ScanRunsRow struct {
 }
 
 func (r ScanRunsRow) values() []any {
-	return []any{r.ScanId, text(r.PassId), r.Scanner, text(r.RootId), text(r.CanonicalPath), string(r.State), string(r.CoverageState), r.FingerprintScheme, text(r.TargetKind), text(r.TargetPaths), text(r.DeletedPaths), text(r.Categories), text(r.ScanScope), text(r.FindingSetId), text(r.ExecutionFingerprint), text(r.SourceCaptureQuality), text(r.SourceAdmissionMode), integer(r.FindingsStored), integer(r.FindingsMerged), text(r.FailureCode), text(r.Error), text(r.HeadSha), text(r.SourceSnapshotId), text(r.ReplacementScanId), text(r.WorkflowRunId), text(r.DelegationId), text(r.SessionId), text(r.Trigger), text(r.DetailPrunedAt), text(r.LongRunningAt), text(r.CreatedAt), r.StartedAt, text(r.CompletedAt)}
+	return []any{r.ScanId, text(r.PassId), r.Scanner, text(r.RootId), text(r.CanonicalPath), string(r.State), text(r.CoverageState), r.FingerprintScheme, text(r.TargetKind), text(r.TargetPaths), text(r.DeletedPaths), text(r.Categories), text(r.ScanScope), text(r.FindingSetId), text(r.ExecutionFingerprint), text(r.SourceCaptureQuality), text(r.SourceAdmissionMode), integer(r.FindingsStored), integer(r.FindingsMerged), text(r.FailureCode), text(r.Error), text(r.HeadSha), text(r.SourceSnapshotId), text(r.ReplacementScanId), text(r.WorkflowRunId), text(r.DelegationId), text(r.SessionId), text(r.Trigger), text(r.DetailPrunedAt), text(r.LongRunningAt), text(r.CreatedAt), r.StartedAt, text(r.CompletedAt)}
 }
 func (r ScanRunsRow) isUntrusted() bool { return r.RowUntrusted }
 func (r ScanRunsRow) validate() error {
 	if !slices.Contains([]string{"pending", "running", "complete", "failed", "timed_out", "canceled", "superseded"}, string(r.State)) {
 		return fmt.Errorf("record relation scan_runs.state: unlisted value %q", string(r.State))
 	}
-	if !slices.Contains([]string{"complete", "bounded", "partial", "unavailable"}, string(r.CoverageState)) {
-		return fmt.Errorf("record relation scan_runs.coverage_state: unlisted value %q", string(r.CoverageState))
+	if r.CoverageState != nil && !slices.Contains([]string{"complete", "bounded", "partial", "unavailable"}, string(*r.CoverageState)) {
+		return fmt.Errorf("record relation scan_runs.coverage_state: unlisted value %q", string(*r.CoverageState))
 	}
 	return nil
 }

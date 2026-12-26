@@ -180,7 +180,7 @@ func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, cache *sta
 			RootId:               stringPtr(scope.RootID),
 			CanonicalPath:        stringPtr(s.CanonicalPath),
 			State:                s.Status,
-			CoverageState:        s.CoverageStatus,
+			CoverageState:        stringPtr(s.CoverageStatus),
 			FingerprintScheme:    s.FingerprintScheme,
 			TargetKind:           stringPtr(string(s.TargetKind)),
 			TargetPaths:          marshalJSONPtr(visible.PathsReadable(s.TargetPaths)),

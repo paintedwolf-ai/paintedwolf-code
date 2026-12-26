@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 65240928e16ee7fc4103ac1c84a249a3171fa91bc73ee95738ccbe1557ae2b4b
+DDL SHA-256 64fba1bd1f57e97dfea796e3232e34167d025f43ca33173604978142ddbedce0
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -312,8 +312,10 @@ CREATE TABLE scan_passes(pass_id TEXT NOT NULL PRIMARY KEY, started_at TEXT NOT 
 ## scan_runs
 
 ```sql
-CREATE TABLE scan_runs(scan_id TEXT NOT NULL PRIMARY KEY, pass_id TEXT, scanner TEXT NOT NULL, root_id TEXT, canonical_path TEXT, state TEXT NOT NULL CHECK(state IN ('pending', 'running', 'complete', 'failed', 'timed_out', 'canceled', 'superseded')), coverage_state TEXT NOT NULL CHECK(coverage_state IN ('complete', 'bounded', 'partial', 'unavailable')), fingerprint_scheme TEXT NOT NULL, target_kind TEXT, target_paths TEXT, deleted_paths TEXT, categories TEXT, scan_scope TEXT, finding_set_id TEXT, execution_fingerprint TEXT, source_capture_quality TEXT, source_admission_mode TEXT, findings_stored INTEGER, findings_merged INTEGER, failure_code TEXT, error TEXT, head_sha TEXT, source_snapshot_id TEXT, replacement_scan_id TEXT, workflow_run_id TEXT, delegation_id TEXT, session_id TEXT, trigger TEXT, detail_pruned_at TEXT, long_running_at TEXT, created_at TEXT, started_at TEXT NOT NULL, completed_at TEXT);
+CREATE TABLE scan_runs(scan_id TEXT NOT NULL PRIMARY KEY, pass_id TEXT, scanner TEXT NOT NULL, root_id TEXT, canonical_path TEXT, state TEXT NOT NULL CHECK(state IN ('pending', 'running', 'complete', 'failed', 'timed_out', 'canceled', 'superseded')), coverage_state TEXT CHECK(coverage_state IN ('complete', 'bounded', 'partial', 'unavailable')), fingerprint_scheme TEXT NOT NULL, target_kind TEXT, target_paths TEXT, deleted_paths TEXT, categories TEXT, scan_scope TEXT, finding_set_id TEXT, execution_fingerprint TEXT, source_capture_quality TEXT, source_admission_mode TEXT, findings_stored INTEGER, findings_merged INTEGER, failure_code TEXT, error TEXT, head_sha TEXT, source_snapshot_id TEXT, replacement_scan_id TEXT, workflow_run_id TEXT, delegation_id TEXT, session_id TEXT, trigger TEXT, detail_pruned_at TEXT, long_running_at TEXT, created_at TEXT, started_at TEXT NOT NULL, completed_at TEXT);
 ```
+
+`coverage_state` is `NULL` while the scan has not ended.
 
 ## scan_findings
 
