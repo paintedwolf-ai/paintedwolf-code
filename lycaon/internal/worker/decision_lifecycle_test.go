@@ -68,7 +68,7 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 	ctx := t.Context()
 	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: queue, Decisions: decisions, Digests: workeroutcomes.NewDigests()})
 	sink := &invariantMockSessions{}
-	bridge := SessionOutcomeBridge{Workers: sink, State: sink, Closure: sink, Results: results}
+	bridge := SessionOutcomeBridge{Workers: sink, State: sink, Results: results}
 	deliver := func(status api.WorkerSummaryStatus, claim *api.WorkerTask) {
 		t.Helper()
 		input, ok := results.TaskByID(held.ID)

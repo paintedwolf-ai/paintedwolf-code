@@ -291,3 +291,25 @@ func CurrentWorkerNotices(messages []api.Message) []string {
 	}
 	return ids
 }
+
+// CurrentWorkerSummaries selects persisted worker summary message IDs whose
+// decision-free results appear in the request sent to the model.
+func CurrentWorkerSummaries(messages []api.Message) []string {
+	var ids []string
+	seen := make(map[string]struct{})
+	for _, msg := range messages {
+		if msg.WorkerSummary == nil || msg.WorkerSummary.DecisionRequest != nil {
+			continue
+		}
+		id := strings.TrimSpace(msg.ID)
+		if id == "" || strings.TrimSpace(msg.WorkerSummary.ResultHandle) == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	return ids
+}

@@ -63,10 +63,6 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	progressStore := progresstest.New(t, sid)
 	progresstest.SeedRows(t, progressStore, sid, progress.RowSpec{Label: "task"})
 	m.SetProgressStore(progressStore)
-	m.Coordinator.ProgressClosure.SetNames(closureTestNames{
-		"job-closure": {Worker: "fixture", Handle: "fixture#1"},
-	})
-	m.Coordinator.ProgressClosure.Arm(t.Context(), sid, "job-closure")
 	m.Runner.Closeouts.RecordGroundingFriction(t.Context(), sid)
 	m.Runner.Closeouts.NoteCloseoutGroundingReject(t.Context(), sid, "citation", "offender", guidance.ParseCloseoutDraft("draft", citationmd.Options{}), nil)
 	m.Coordinator.Batch.AcceptSynthesis(t.Context(), sid)
@@ -100,9 +96,8 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	}
 
 	held := map[string]func() bool{
-		"progressClosureExpect": func() bool { _, ok := m.Coordinator.ProgressClosure.Baseline(sid); return ok },
-		"coordinatorBatchTurn":  func() bool { return m.Coordinator.Batch.TurnGuard(sid).SynthesisAcceptedThisTurn },
-		"mergeReconcile":        func() bool { return m.Promotion.Allowed(sid, "a.go") },
+		"coordinatorBatchTurn": func() bool { return m.Coordinator.Batch.TurnGuard(sid).SynthesisAcceptedThisTurn },
+		"mergeReconcile":       func() bool { return m.Promotion.Allowed(sid, "a.go") },
 		"compactionTokenCalibration": func() bool {
 			return m.Runner.History.Calibration(t.Context(), calibrationSession) != (compaction.PromptTokenCalibration{})
 		},

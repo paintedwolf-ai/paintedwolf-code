@@ -214,3 +214,122 @@ func stageWorkerPresentationNotice(t *testing.T, st *Repositories, session strin
 	}
 	return saved.ID
 }
+
+func TestWorkerPresentationSummaryStandingInHistory(t *testing.T) {
+	ctx := t.Context()
+	st := openTurnSQLStore(t)
+	st.SetEventOutbox(eventoutbox.New(st.DB(), events.NewMemoryHub()), &events.Publisher{})
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	foreignSess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create foreign session", err)
+
+	seedResult := func(owner string) api.WorkerResultRef {
+		ref := api.WorkerResultRef{JobID: uuid.NewString(), ResultID: uuid.NewString(), Attempt: 1}
+		_, err := st.DB().ExecContext(ctx, `INSERT INTO worker_jobs(id,project_id,parent_session_id,agent_type,status,prompt,brief,created_at)
+ VALUES(?,?,?,'implementer','complete','edit','edit',CURRENT_TIMESTAMP)`, ref.JobID, testdbseed.DefaultProjectID, owner)
+		testutil.FailErr(t, "insert worker_job", err)
+		attemptID := uuid.NewString()
+		_, err = st.DB().ExecContext(ctx, `INSERT INTO worker_attempts(id,worker_job_id,attempt,claim_token,status,started_at)
+ VALUES(?,?,1,?,'succeeded',CURRENT_TIMESTAMP)`, attemptID, ref.JobID, uuid.NewString())
+		testutil.FailErr(t, "insert worker_attempt", err)
+		_, err = st.DB().ExecContext(ctx, `INSERT INTO worker_results(id,worker_job_id,worker_attempt_id,status,created_at)
+ VALUES(?,?,?,'complete',CURRENT_TIMESTAMP)`, ref.ResultID, ref.JobID, attemptID)
+		testutil.FailErr(t, "insert worker_result", err)
+		return ref
+	}
+
+	own := seedResult(sess.ID)
+	foreign := seedResult(foreignSess.ID)
+	sumID := uuid.NewString()
+	dupSumID := uuid.NewString()
+	emptySumID := uuid.NewString()
+	missingSumID := uuid.NewString()
+	mismatchSumID := uuid.NewString()
+	foreignSumID := uuid.NewString()
+	appendSummary := func(sessionID, msgID, workerID, resultHandle string) {
+		t.Helper()
+		testutil.FailErr(t, "append summary", st.Transcript.AppendMessages(ctx, sessionID, api.Message{
+			ID:      msgID,
+			Role:    api.MessageRoleTool,
+			Content: "summary",
+			WorkerSummary: &api.WorkerSummaryMeta{
+				WorkerID:     workerID,
+				ResultHandle: resultHandle,
+				Status:       api.WorkerSummaryStatusOpen,
+				AgentType:    "implementer",
+			},
+		}))
+	}
+	appendSummary(sess.ID, sumID, own.JobID, own.ResultID)
+	appendSummary(sess.ID, dupSumID, own.JobID, own.ResultID)
+	appendSummary(sess.ID, emptySumID, own.JobID, "")
+	appendSummary(sess.ID, missingSumID, own.JobID, "missing-handle")
+	appendSummary(sess.ID, mismatchSumID, "wrong-job", own.ResultID)
+	appendSummary(foreignSess.ID, foreignSumID, foreign.JobID, foreign.ResultID)
+	// User writes next after the summary (no notice, no wait lease).
+	testutil.FailErr(t, "append user message", st.Transcript.AppendMessages(ctx, sess.ID, api.Message{
+		ID:      uuid.NewString(),
+		Role:    api.MessageRoleUser,
+		Content: "continue",
+	}))
+	history, err := st.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "read history", err)
+	summaries := workercompletion.CurrentWorkerSummaries(history)
+	if !slices.Contains(summaries, sumID) {
+		t.Fatalf("CurrentWorkerSummaries = %v, want %s", summaries, sumID)
+	}
+
+	execTurn, err := st.Turns.BeginTurn(ctx, TurnStart{
+		SessionID: sess.ID,
+		ProjectID: testdbseed.DefaultProjectID,
+		Origin:    TurnOriginUser,
+		InputJSON: "{}",
+	})
+	testutil.FailErr(t, "begin turn", err)
+
+	out := ModelOutput{
+		ID:              uuid.NewString(),
+		TurnAttemptID:   execTurn.Attempt.ID,
+		SessionID:       sess.ID,
+		Iteration:       1,
+		MessageID:       uuid.NewString(),
+		Content:         "reply",
+		WorkerSummaries: []string{sumID, dupSumID, emptySumID, missingSumID, mismatchSumID, foreignSumID},
+	}
+	committed, err := st.Turns.SettleModelOutput(ctx, out)
+	testutil.FailErr(t, "settle summary output", err)
+	if len(committed.WorkerResults) != 0 {
+		t.Fatalf("summary route must not acquire batch credit: %+v", committed.WorkerResults)
+	}
+	if _, seen, err := NewSQL(st.core.db).WorkerPresentation(ctx, sess.ID, own.JobID); err != nil || !seen {
+		t.Fatalf("own presentation = (%v, %v), want true", seen, err)
+	}
+	if _, seen, err := NewSQL(st.core.db).WorkerPresentation(ctx, foreignSess.ID, foreign.JobID); err != nil || seen {
+		t.Fatalf("foreign presentation = (%v, %v), want false", seen, err)
+	}
+	// A subsequent output referencing the already-presented summary skips re-inserting it.
+	second := ModelOutput{
+		ID:              uuid.NewString(),
+		TurnAttemptID:   execTurn.Attempt.ID,
+		SessionID:       sess.ID,
+		Iteration:       2,
+		MessageID:       uuid.NewString(),
+		Content:         "follow-up",
+		WorkerSummaries: []string{sumID},
+	}
+	if _, err := st.Turns.SettleModelOutput(ctx, second); err != nil {
+		t.Fatalf("second output with already-presented summary failed: %v", err)
+	}
+	// Replay succeeds even after transcript pruning, while dropping WorkerSummaries fails.
+	_, err = st.DB().ExecContext(ctx, `DELETE FROM messages WHERE id IN (?, ?)`, sumID, dupSumID)
+	testutil.FailErr(t, "prune summary message", err)
+	if _, err := st.Turns.SettleModelOutput(ctx, out); err != nil {
+		t.Fatalf("replay after pruning failed: %v", err)
+	}
+	conflict := out
+	conflict.WorkerSummaries = nil
+	if _, err := st.Turns.SettleModelOutput(ctx, conflict); !errors.Is(err, errPresentationConflict) {
+		t.Fatalf("conflicting replay err = %v, want errPresentationConflict", err)
+	}
+}

@@ -12,13 +12,10 @@ type AckOutcome struct {
 	UnknownHandles  []string
 }
 
-// TxReconciler coordinates durable result accounting inside the progress transaction
-// and releases in-memory latches after commit.
+// TxReconciler coordinates durable result accounting inside the progress transaction.
 type TxReconciler interface {
-	Reconciliation(root string) *Reconciliation
-	UnaccountedResults(root string) []UnaccountedResult
+	ReconciliationTx(ctx context.Context, tx *sql.Tx, root string) (*Reconciliation, error)
 	AcknowledgeTx(ctx context.Context, tx *sql.Tx, root, principalID string, handles []string) (AckOutcome, error)
-	Release(root string, jobIDs []string)
 }
 
 // ApplyOptions carries optional host context for Store.Apply.

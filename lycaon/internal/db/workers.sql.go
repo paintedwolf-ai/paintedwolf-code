@@ -1553,13 +1553,61 @@ func (q *Queries) ListShelvedWorkerJobs(ctx context.Context, sessionID string) (
 	return items, nil
 }
 
+const listUnaccountedSucceededWorkerResults = `-- name: ListUnaccountedSucceededWorkerResults :many
+SELECT u.job_id, u.worker_name, u.agent_type, u.brief, u.result_id, u.result_json,
+       CAST(p.result_id IS NOT NULL AS INTEGER) AS presented
+FROM unaccounted_worker_results u
+LEFT JOIN worker_result_presentations p ON p.result_id = u.result_id
+WHERE u.session_id = ?1 AND u.result_status = 'complete'
+ORDER BY u.settled_at ASC, u.job_id ASC
+`
+
+type ListUnaccountedSucceededWorkerResultsRow struct {
+	JobID      string `json:"job_id"`
+	WorkerName string `json:"worker_name"`
+	AgentType  string `json:"agent_type"`
+	Brief      string `json:"brief"`
+	ResultID   string `json:"result_id"`
+	ResultJson string `json:"result_json"`
+	Presented  int64  `json:"presented"`
+}
+
+func (q *Queries) ListUnaccountedSucceededWorkerResults(ctx context.Context, sessionID string) ([]ListUnaccountedSucceededWorkerResultsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listUnaccountedSucceededWorkerResults, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUnaccountedSucceededWorkerResultsRow
+	for rows.Next() {
+		var i ListUnaccountedSucceededWorkerResultsRow
+		if err := rows.Scan(
+			&i.JobID,
+			&i.WorkerName,
+			&i.AgentType,
+			&i.Brief,
+			&i.ResultID,
+			&i.ResultJson,
+			&i.Presented,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnaccountedWorkerResultJobs = `-- name: ListUnaccountedWorkerResultJobs :many
-SELECT r.job_id
-FROM worker_rounds r
-JOIN worker_results res ON res.worker_job_id = r.job_id
-LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-WHERE r.worker_id = ?1 AND r.settled_at IS NOT NULL AND d.accounted_at IS NULL
-ORDER BY r.ordinal DESC LIMIT ?2
+SELECT job_id
+FROM unaccounted_worker_results
+WHERE worker_id = ?1
+ORDER BY ordinal DESC LIMIT ?2
 `
 
 type ListUnaccountedWorkerResultJobsParams struct {

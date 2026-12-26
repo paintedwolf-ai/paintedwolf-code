@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -35,13 +36,6 @@ func (p *progressSessions) GetMessages(context.Context, string) ([]api.Message, 
 	return nil, p.historyErr
 }
 
-type staticJobNames map[string]workerrecords.JobNames
-
-func (s staticJobNames) NamesByJob(_ context.Context, jobID string) (workerrecords.JobNames, bool, error) {
-	names, ok := s[jobID]
-	return names, ok, nil
-}
-
 func TestCurrentProgressSnapshotUsesRootStoreIndependentlyOfHistory(t *testing.T) {
 	store := progresstest.New(t, "root", "child")
 	progresstest.SeedRows(t, store, "root",
@@ -50,10 +44,21 @@ func TestCurrentProgressSnapshotUsesRootStoreIndependentlyOfHistory(t *testing.T
 	)
 	progresstest.SeedRows(t, store, "child", progress.RowSpec{Label: "Wrong scope"})
 
-	closure := progressclosure.New(workerrecords.New(testdbfixture.Open(t, "worker-progress.db")))
-	closure.SetProgress(store)
-	closure.SetNames(staticJobNames{"worker-one": {Worker: "scout", Handle: "scout#1"}})
-	closure.Arm(t.Context(), "root", "worker-one")
+	sqlDB := testdbfixture.Open(t, "worker-progress.db")
+	testdbseed.InsertSession(t, sqlDB, "root", testdbseed.DefaultProjectID)
+	_, err := sqlDB.ExecContext(t.Context(), `
+INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
+VALUES ('worker-one', ?, 'root', 'researcher', 'complete', 'inspect', 'inspect', '2026-01-01T00:00:00Z');
+INSERT INTO workers (id, project_id, session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at)
+VALUES ('w-1', ?, 'root', 'scout', 'researcher', 'read', 'op-w-1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, brief, operation_id, created_at, settled_at)
+VALUES ('w-1', 1, 'worker-one', 'local', 'inspect', 'op-1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z');
+INSERT INTO worker_results (id, worker_job_id, status, result_json, created_at)
+VALUES ('scout#1', 'worker-one', 'complete', '{"status":"complete","summary":"found it"}', '2026-01-01T00:00:01Z');
+INSERT INTO worker_result_presentations (result_id, notice_id) VALUES ('scout#1', 'notice-1');
+`, testdbseed.DefaultProjectID, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "seed presented unaccounted worker result", err)
+	closure := progressclosure.New(workerrecords.New(sqlDB))
 
 	sessions := &progressSessions{}
 	state := workeroutcomes.NewState(workeroutcomes.StatePorts{SessionStore: sessions, TranscriptStore: sessions})
