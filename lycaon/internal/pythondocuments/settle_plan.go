@@ -195,9 +195,9 @@ func buildSettlementPlan(
 	pins *RevisionPinTable,
 	store DocumentStore,
 	keyFn func(pythonruntime.CanonicalTarget) CanonicalKey,
-) []plannedStep {
+) ([]plannedStep, error) {
 	if len(st.entries) == 0 && len(st.deletes) == 0 && len(st.fileTimes) == 0 && len(st.dirTimes) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	origPin := func(target pythonruntime.CanonicalTarget) DocumentRevision {
@@ -213,60 +213,58 @@ func buildSettlementPlan(
 		}
 	}
 
-	ordered := orderNonCycleNodes(st, sortedKeys, inCycle)
+	ordered := orderCondensedNodes(st, sortedKeys, inCycle, cycles)
 
 	var steps []plannedStep
 	stepIndexByTarget := make(map[CanonicalKey]int)
-	var deleteNodes []*planGraphNode
-	for _, gn := range ordered {
-		if gn.isDelete {
-			deleteNodes = append(deleteNodes, gn)
-			continue
-		}
-		step := buildNonCycleStep(gn.entry, st.filled, vacatedByDirMove, origPin)
-		stepIndexByTarget[gn.entry.key] = len(steps)
-		steps = append(steps, step)
-	}
-
 	usedStaging := make(map[CanonicalKey]bool)
-	for _, cyc := range cycles {
-		cycStart := len(steps)
-		for _, step := range buildCycleSteps(ctx, cyc, st, pins, store, keyFn, origPin, usedStaging) {
-			if step.targetBaseFromStep >= 0 {
-				step.targetBaseFromStep += cycStart
+	for _, gn := range ordered {
+		switch {
+		case len(gn.cycle) > 0:
+			cycStart := len(steps)
+			cycSteps, err := buildCycleSteps(ctx, gn.cycle, st, pins, store, keyFn, origPin, usedStaging)
+			if err != nil {
+				return nil, err
 			}
-			if step.sourceBaseFromStep >= 0 {
-				step.sourceBaseFromStep += cycStart
+			for _, step := range cycSteps {
+				if step.targetBaseFromStep >= 0 {
+					step.targetBaseFromStep += cycStart
+				}
+				if step.sourceBaseFromStep >= 0 {
+					step.sourceBaseFromStep += cycStart
+				}
+				if !step.internalStaging {
+					stepIndexByTarget[step.key] = len(steps)
+				}
+				steps = append(steps, step)
 			}
-			if !step.internalStaging {
-				stepIndexByTarget[step.key] = len(steps)
-			}
+		case gn.isDelete:
+			d := gn.deleteItem
+			steps = append(steps, plannedStep{
+				survivingMutation: survivingMutation{
+					key:              d.key,
+					seq:              d.seq,
+					op:               pythonruntime.WorkspaceDelete,
+					target:           d.target,
+					isDir:            d.mode&fs.ModeDir != 0,
+					parentOpID:       d.parentOpID,
+					writeOriginFrame: d.writeOriginFrame,
+					flushCloseFrame:  d.flushCloseFrame,
+				},
+				targetBase:         origPin(d.target),
+				targetBaseFromStep: -1,
+				sourceBaseFromStep: -1,
+			})
+		default:
+			step := buildNonCycleStep(gn.entry, st.filled, vacatedByDirMove, origPin)
+			stepIndexByTarget[gn.entry.key] = len(steps)
 			steps = append(steps, step)
 		}
 	}
 
-	for _, gn := range deleteNodes {
-		d := gn.deleteItem
-		steps = append(steps, plannedStep{
-			survivingMutation: survivingMutation{
-				key:              d.key,
-				seq:              d.seq,
-				op:               pythonruntime.WorkspaceDelete,
-				target:           d.target,
-				isDir:            d.mode&fs.ModeDir != 0,
-				parentOpID:       d.parentOpID,
-				writeOriginFrame: d.writeOriginFrame,
-				flushCloseFrame:  d.flushCloseFrame,
-			},
-			targetBase:         origPin(d.target),
-			targetBaseFromStep: -1,
-			sourceBaseFromStep: -1,
-		})
-	}
-
 	steps = appendTimeSteps(steps, st.fileTimes, stepIndexByTarget, origPin)
 	steps = appendTimeSteps(steps, st.dirTimes, stepIndexByTarget, origPin)
-	return steps
+	return steps, nil
 }
 
 func buildNonCycleStep(

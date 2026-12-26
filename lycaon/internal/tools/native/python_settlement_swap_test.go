@@ -685,3 +685,206 @@ func TestPythonMutationDoorEndStateContentInvariant(t *testing.T) {
 		})
 	}
 }
+
+func TestPythonMutationDoorStagingStatErrorDoesNotHangOrMutate(t *testing.T) {
+	dir := t.TempDir()
+	testutil.FailErr(t, "seed a.txt", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("alpha\n"), 0o644))
+	testutil.FailErr(t, "seed b.txt", os.WriteFile(filepath.Join(dir, "b.txt"), []byte("beta\n"), 0o644))
+
+	recLedger := &recordingPythonLedger{fakeSourceLedger: &fakeSourceLedger{}}
+	tctx := provenanceCtx(dir, recLedger.fakeSourceLedger)
+	tctx.Source.SourceLedger = recLedger
+
+	roots := []pythondocuments.HostRootConfig{{
+		ID:  "r1",
+		Dir: dir,
+		AdmitPath: func(_ context.Context, rel string, _, _ bool) error {
+			if strings.HasPrefix(filepath.Base(rel), ".pw-settle-") {
+				return errors.New("denied staging path")
+			}
+			return nil
+		},
+	}}
+	door := NewPythonMutationDoor(tctx, roots)
+	store := pythondocuments.NewHostDocumentStore(roots, nil, door)
+	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
+		ExecutionID: "exec-staging-err",
+		Store:       store,
+		Roots:       []pythondocuments.RootSpec{{ID: "r1", Label: "workspace", Default: true}},
+	})
+	ctx := context.Background()
+
+	for _, pair := range [][2]string{{"a.txt", "tmp.txt"}, {"b.txt", "a.txt"}, {"tmp.txt", "b.txt"}} {
+		if errno := overlay.Rename(ctx, pair[0], pair[1]); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename %s->%s: %v", pair[0], pair[1], errno)
+		}
+	}
+
+	report, err := overlay.Settle(ctx, true)
+	if err == nil {
+		t.Fatalf("expected staging stat error, got clean report %+v", report)
+	}
+	if len(report.Published) != 0 {
+		t.Fatalf("expected 0 published steps on planning error, got %+v", report.Published)
+	}
+	assertDiskFile(t, dir, "a.txt", "alpha\n")
+	assertDiskFile(t, dir, "b.txt", "beta\n")
+}
+
+func TestPythonMutationDoorFolderSwapAndCreateChild(t *testing.T) {
+	dir := t.TempDir()
+	testutil.FailErr(t, "mkdir dirA", os.MkdirAll(filepath.Join(dir, "dirA"), 0o755))
+	testutil.FailErr(t, "mkdir dirB", os.MkdirAll(filepath.Join(dir, "dirB"), 0o755))
+	testutil.FailErr(t, "seed dirA/one.txt", os.WriteFile(filepath.Join(dir, "dirA", "one.txt"), []byte("from-A\n"), 0o644))
+	testutil.FailErr(t, "seed dirB/two.txt", os.WriteFile(filepath.Join(dir, "dirB", "two.txt"), []byte("from-B\n"), 0o644))
+
+	recLedger := &recordingPythonLedger{fakeSourceLedger: &fakeSourceLedger{}}
+	tctx := provenanceCtx(dir, recLedger.fakeSourceLedger)
+	tctx.Source.SourceLedger = recLedger
+
+	overlay := newTestPythonOverlay(t, dir, tctx)
+	ctx := context.Background()
+
+	for _, pair := range [][2]string{{"dirA", "tmpDir"}, {"dirB", "dirA"}, {"tmpDir", "dirB"}} {
+		if errno := overlay.Rename(ctx, pair[0], pair[1]); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename %s->%s: %v", pair[0], pair[1], errno)
+		}
+	}
+	overlayWriteFile(t, ctx, overlay, "dirA/new.txt", []byte("created-after-swap\n"), pythonruntime.OpenWrite|pythonruntime.OpenCreate|pythonruntime.OpenTruncate)
+
+	report, err := overlay.Settle(ctx, true)
+	testutil.FailErr(t, "settle folder swap + create child", err)
+	if !report.CleanCompletion {
+		t.Fatalf("expected clean completion, got %+v", report)
+	}
+
+	assertDiskFile(t, dir, "dirA/new.txt", "created-after-swap\n")
+	assertDiskFile(t, dir, "dirA/two.txt", "from-B\n")
+	assertDiskFile(t, dir, "dirB/one.txt", "from-A\n")
+	assertDiskAbsent(t, dir, "dirB/new.txt")
+}
+
+func TestPythonMutationDoorUnlinkAndMoveOutBeforeFolderRename(t *testing.T) {
+	t.Run("unlink child then rename folder", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "mkdir dirA", os.MkdirAll(filepath.Join(dir, "dirA"), 0o755))
+		testutil.FailErr(t, "seed one", os.WriteFile(filepath.Join(dir, "dirA", "one.txt"), []byte("gone\n"), 0o644))
+		testutil.FailErr(t, "seed keep", os.WriteFile(filepath.Join(dir, "dirA", "keep.txt"), []byte("stay\n"), 0o644))
+
+		recLedger := &recordingPythonLedger{fakeSourceLedger: &fakeSourceLedger{}}
+		tctx := provenanceCtx(dir, recLedger.fakeSourceLedger)
+		tctx.Source.SourceLedger = recLedger
+		overlay := newTestPythonOverlay(t, dir, tctx)
+		ctx := context.Background()
+
+		if errno := overlay.Unlink(ctx, "dirA/one.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("unlink dirA/one.txt: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "dirA", "dirB"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename dirA->dirB: %v", errno)
+		}
+
+		report, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "settle unlink + dir rename", err)
+		if !report.CleanCompletion {
+			t.Fatalf("expected clean completion, got %+v", report)
+		}
+
+		assertDiskAbsent(t, dir, "dirA")
+		assertDiskAbsent(t, dir, "dirB/one.txt")
+		assertDiskFile(t, dir, "dirB/keep.txt", "stay\n")
+	})
+
+	t.Run("move child out, rename folder, append child", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "mkdir dirA", os.MkdirAll(filepath.Join(dir, "dirA"), 0o755))
+		testutil.FailErr(t, "seed one", os.WriteFile(filepath.Join(dir, "dirA", "one.txt"), []byte("from-A\n"), 0o644))
+		testutil.FailErr(t, "seed keep", os.WriteFile(filepath.Join(dir, "dirA", "keep.txt"), []byte("stay\n"), 0o644))
+
+		recLedger := &recordingPythonLedger{fakeSourceLedger: &fakeSourceLedger{}}
+		tctx := provenanceCtx(dir, recLedger.fakeSourceLedger)
+		tctx.Source.SourceLedger = recLedger
+		overlay := newTestPythonOverlay(t, dir, tctx)
+		ctx := context.Background()
+
+		if errno := overlay.Rename(ctx, "dirA/one.txt", "out.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename dirA/one.txt->out.txt: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "dirA", "dirB"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename dirA->dirB: %v", errno)
+		}
+		overlayWriteFile(t, ctx, overlay, "out.txt", []byte("!\n"), pythonruntime.OpenWrite|pythonruntime.OpenAppend)
+
+		report, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "settle move-out + dir rename + append", err)
+		if !report.CleanCompletion {
+			t.Fatalf("expected clean completion, got %+v", report)
+		}
+
+		assertDiskAbsent(t, dir, "dirA")
+		assertDiskAbsent(t, dir, "dirB/one.txt")
+		assertDiskFile(t, dir, "dirB/keep.txt", "stay\n")
+		assertDiskFile(t, dir, "out.txt", "from-A\n!\n")
+	})
+}
+
+func TestPythonMutationDoorMixedFileAndFolderSwapAndStagingCollision(t *testing.T) {
+	t.Run("mixed file and folder cycle", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "seed fileA", os.WriteFile(filepath.Join(dir, "fileA"), []byte("plain-file\n"), 0o644))
+		testutil.FailErr(t, "mkdir dirB", os.MkdirAll(filepath.Join(dir, "dirB"), 0o755))
+		testutil.FailErr(t, "seed dirB/inside.txt", os.WriteFile(filepath.Join(dir, "dirB", "inside.txt"), []byte("nested\n"), 0o644))
+
+		recLedger := &recordingPythonLedger{fakeSourceLedger: &fakeSourceLedger{}}
+		tctx := provenanceCtx(dir, recLedger.fakeSourceLedger)
+		tctx.Source.SourceLedger = recLedger
+		overlay := newTestPythonOverlay(t, dir, tctx)
+		ctx := context.Background()
+
+		for _, pair := range [][2]string{{"fileA", "tmpEntry"}, {"dirB", "fileA"}, {"tmpEntry", "dirB"}} {
+			if errno := overlay.Rename(ctx, pair[0], pair[1]); errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("rename %s->%s: %v", pair[0], pair[1], errno)
+			}
+		}
+
+		report, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "settle mixed file/dir swap", err)
+		if !report.CleanCompletion {
+			t.Fatalf("expected clean completion, got %+v", report)
+		}
+
+		assertDiskFile(t, dir, "fileA/inside.txt", "nested\n")
+		assertDiskFile(t, dir, "dirB", "plain-file\n")
+		assertDiskAbsent(t, dir, "tmpEntry")
+	})
+
+	t.Run("pre-existing .pw-settle-1 is preserved untouched", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "seed .pw-settle-1", os.WriteFile(filepath.Join(dir, ".pw-settle-1"), []byte("user-file\n"), 0o644))
+		testutil.FailErr(t, "seed a.txt", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("alpha\n"), 0o644))
+		testutil.FailErr(t, "seed b.txt", os.WriteFile(filepath.Join(dir, "b.txt"), []byte("beta\n"), 0o644))
+
+		recLedger := &recordingPythonLedger{fakeSourceLedger: &fakeSourceLedger{}}
+		tctx := provenanceCtx(dir, recLedger.fakeSourceLedger)
+		tctx.Source.SourceLedger = recLedger
+		overlay := newTestPythonOverlay(t, dir, tctx)
+		ctx := context.Background()
+
+		for _, pair := range [][2]string{{"a.txt", "tmp.txt"}, {"b.txt", "a.txt"}, {"tmp.txt", "b.txt"}} {
+			if errno := overlay.Rename(ctx, pair[0], pair[1]); errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("rename %s->%s: %v", pair[0], pair[1], errno)
+			}
+		}
+
+		report, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "settle swap with .pw-settle-1 present", err)
+		if !report.CleanCompletion {
+			t.Fatalf("expected clean completion, got %+v", report)
+		}
+
+		assertDiskFile(t, dir, ".pw-settle-1", "user-file\n")
+		assertDiskFile(t, dir, "a.txt", "beta\n")
+		assertDiskFile(t, dir, "b.txt", "alpha\n")
+		assertDiskAbsent(t, dir, ".pw-settle-2")
+	})
+}

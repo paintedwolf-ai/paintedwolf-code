@@ -55,7 +55,13 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 	}
 
 	st := a.captureOverlayEndState()
-	plan := buildSettlementPlan(ctx, st, a.pins, a.store, a.canonicalKey)
+	plan, err := buildSettlementPlan(ctx, st, a.pins, a.store, a.canonicalKey)
+	if err != nil {
+		report.CleanCompletion = false
+		report.PartialFailure = err
+		report.PartialFailureError = err.Error()
+		return report, err
+	}
 	if len(plan) == 0 {
 		a.mu.Lock()
 		clear(a.overlay)
