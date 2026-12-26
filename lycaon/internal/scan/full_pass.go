@@ -54,13 +54,17 @@ func (p FullPass) Finished() bool {
 	return true
 }
 
-func (p FullPass) Covers(scannerIDs []string) bool {
-	runs := make(map[string]bool, len(p.Members))
+func (p FullPass) Covers(wanted []FullPassTarget) bool {
+	runs := make(map[FullPassTarget]bool, len(p.Members))
 	for _, member := range p.Members {
-		runs[member.ScannerID] = member.Phase != api.FullPassMemberNotStarted
+		path := member.CanonicalPath
+		if path == "" {
+			path = p.CanonicalPath
+		}
+		runs[FullPassTarget{CanonicalPath: path, ScannerID: member.ScannerID}] = member.Phase != api.FullPassMemberNotStarted
 	}
-	for _, id := range scannerIDs {
-		if !runs[id] {
+	for _, target := range wanted {
+		if !runs[target] {
 			return false
 		}
 	}
