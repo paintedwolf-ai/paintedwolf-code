@@ -22,6 +22,9 @@ var workerBranchOwnership = []invariants.Invariant{{
 		invariants.Func("internal/layeredfs/recovery", "Coordinator.ApplyCheckpointToView"),
 	},
 	Exempt: []invariants.Exemption{
+		{Key: "internal/workspace/branch_removal.go:withdrawEmptyRecord:Remove", Reason: "only the original empty folder held across a failed first write"},
+		{Key: "internal/workspace/branch_removal.go:removeEmptySkeleton:withdrawEmptyRecord", Reason: "keeps a committed record with the tree it identifies"},
+		{Key: "internal/workspace/sandbox_layout.go:prepareReserved:withdrawEmptyRecord", Reason: "withdraws an empty mirror after a failed first write"},
 		{Key: "internal/workspace/overlay_copy.go:DestroyWorkerWorkspace:removeHeldLocks", Reason: "withdraws both locks after release of the last binding"},
 		{Key: "internal/workspace/placement.go:forgetPlacedBranch:removeHeldLocks", Reason: "withdraws logical locks only after the checked mirror is gone"},
 		{Key: "internal/workspace/reconcile.go:reconcileStaleSandboxCandidate:removeHeldLocks", Reason: "retires a swept project branch under both leases"},
@@ -160,6 +163,7 @@ func checkBranchOwnership(r *invariants.Run) {
 		{Pkg: workspace, Name: "removeBranchLock"},
 		{Pkg: workspace, Recv: "exclusiveBranch", Name: "removeHeldLocks"},
 		{Pkg: workspace, Name: "removeEmptySkeleton"},
+		{Pkg: workspace, Name: "withdrawEmptyRecord"},
 		{Pkg: workspace, Name: "removeReleasedTree"},
 		{Pkg: workspace, Name: "removeVerifiedTree"},
 		{Pkg: workspace, Name: "removeBranchMetadata"},

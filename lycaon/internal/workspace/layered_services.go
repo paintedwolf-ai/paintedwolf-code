@@ -326,7 +326,7 @@ func recordBranchCheckpoint(dir *os.Root, stateRoot string, store *checkpoint.St
 	if finish != nil {
 		finish(&meta)
 	}
-	return writeHeldMeta(dir, meta)
+	return writeHeldMeta(dir, meta, replaceRecord)
 }
 
 func publishWithPrivateGit(ctx context.Context, view *branchLayeredView, checkpointID, contentDigest string) (checkpoint.PublishResult, error) {

@@ -285,7 +285,7 @@ func markBranchNeedsRebuild(stateRoot, root string) error {
 		return ErrBranchRetained
 	}
 	meta.markSettled()
-	return writeHeldMeta(dir, meta)
+	return writeHeldMeta(dir, meta, replaceRecord)
 }
 
 // SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view

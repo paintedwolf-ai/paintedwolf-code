@@ -84,7 +84,9 @@ func removeReleasedTree(ctx context.Context, stateRoot string, project *os.Root,
 	if err := tree.validate(); err != nil {
 		return err
 	}
-	if readErr == nil && meta.folderState() == folderCleared {
+	state := meta.folderState()
+	samePreparation := state == folderSettled && fspath.SameEntryAcrossRestart(meta.Preparing, identity)
+	if state == folderCleared || state == folderSettled && meta.Preparing != "" && !samePreparation {
 		// Rebuilding creates the directory before recording its identity.
 		// Only a non-recursive removal can take back this interruption.
 		if err := removeEmptySkeleton(stateRoot, project, tree, storage, nil); err != nil {
@@ -95,11 +97,8 @@ func removeReleasedTree(ctx context.Context, stateRoot string, project *os.Root,
 	if !meta.permitsCopyRemoval(evidence) {
 		return errPublishedCopy
 	}
-	if readErr == nil {
-		state := meta.folderState()
-		if state == folderSettled && fspath.SameEntryAcrossRestart(meta.Preparing, identity) {
-			return removeVerifiedTree(stateRoot, project, tree, storage, false)
-		}
+	if samePreparation {
+		return removeVerifiedTree(stateRoot, project, tree, storage, false)
 	}
 	repos, err := repositoryEvidence(ctx, stateRoot, root, nil, nil, false)
 	if err != nil {

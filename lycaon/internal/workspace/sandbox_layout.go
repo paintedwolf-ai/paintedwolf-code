@@ -183,8 +183,11 @@ func (m *Manager) prepareReserved(ctx context.Context, logical *provisionLock, r
 		if err != nil {
 			return nil, err
 		}
-		if err := writeHeldMeta(mirror, jobMetaFromLayout(layout)); err != nil {
-			return nil, err
+		if err := writeHeldMeta(mirror, jobMetaFromLayout(layout), firstRecord); err != nil {
+			clearErr := withdrawEmptyRecord(logical.project, mirror, jobID)
+			_ = mirror.Close()
+			mirror = nil
+			return nil, errors.Join(classifyProvisionError(err), clearErr)
 		}
 	}
 	binding, err = m.createBranchSkeleton(ctx, physical.project, root, jobMetaFromLayout(layout), newWorker)
