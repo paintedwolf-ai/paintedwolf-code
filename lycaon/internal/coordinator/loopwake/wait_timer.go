@@ -83,18 +83,18 @@ func (l *Waits) enterSleep(ctx context.Context, sessionID string, arm sleepArm) 
 		l.publishWaitLease(ctx, opened)
 	}
 	if leaseID != "" {
-		l.checkUnshownProcessRefusals(wakeCtx, sessionID, waitTriggers, processHandles, refusalHandles)
+		checkUnshownProcessRefusals(wakeCtx, l.loopDeps().CheckProcessRefusals, sessionID, waitTriggers, processHandles, refusalHandles)
 	}
 }
 
-func (l *Waits) checkUnshownProcessRefusals(
+func checkUnshownProcessRefusals(
 	ctx context.Context,
+	check func(ctx context.Context, sessionID string, handles []string, anyProcess bool),
 	sessionID string,
 	triggers []WaitTrigger,
 	processHandles []string,
 	refusalHandles []string,
 ) {
-	check := l.loopDeps().CheckProcessRefusals
 	if check == nil {
 		return
 	}
