@@ -337,13 +337,17 @@ func TestGzipAndGunzipPreserveUnsavedEditorText(t *testing.T) {
 	h.tc.Files.FileChangeAsks = func(context.Context, tools.FileChange) (bool, error) { return true, nil }
 	h.tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return nil }
 
-	ctx := context.Background()
-	opened, err := svc.Open(ctx, h.project.ID, sourcebranch.DefaultID, "primary", "a.txt")
+	ctx := t.Context()
+	opened, ok, err := svc.OpenText(ctx, h.project.ID, sourcebranch.Trunk, h.project.Roots[0].ID, "a.txt")
 	testutil.FailErr(t, "open a.txt", err)
+	if !ok {
+		t.Fatal("expected open document for a.txt")
+	}
 	unsavedText := "saved line\nunsaved typed line\n"
-	_, err = svc.ApplyUserEdit(ctx, h.project.ID, opened.ID, editordoc.ApplyUserEditInput{
-		BaseRevision: opened.Revision,
-		Text:         unsavedText,
+	_, err = svc.ReplaceSnapshot(ctx, opened.ID, h.project.ID, editordoc.SnapshotReplacement{
+		DocumentCommand: editordoc.DocumentCommand{ClientID: "window-1", OperationID: "op-gzip-unsaved", ExpectedRevision: opened.Revision},
+		Content:         unsavedText,
+		EOL:             "lf",
 	})
 	testutil.FailErr(t, "apply unsaved edit", err)
 
