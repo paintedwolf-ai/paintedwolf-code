@@ -117,7 +117,7 @@ func TestStoreLifecycleParserSwitchAndDetachDrain(t *testing.T) {
 	cancel()
 	retireDone := make(chan struct{})
 	go func() {
-		mgr.ReleaseRoot(canceledCtx, rootDir)
+		testutil.FailErr(t, "release root with canceled context", mgr.ReleaseRoot(canceledCtx, rootDir))
 		close(retireDone)
 	}()
 
@@ -192,7 +192,7 @@ func TestStoreSuspendToReleaseUnlinkEscalation(t *testing.T) {
 
 	releaseDone := make(chan struct{})
 	go func() {
-		mgr.ReleaseRoot(ctx, rootDir)
+		testutil.FailErr(t, "release root during suspend", mgr.ReleaseRoot(ctx, rootDir))
 		close(releaseDone)
 	}()
 	testutil.WaitFor(t, "release escalated retireUnlink", func() bool {
@@ -718,7 +718,7 @@ func TestManagerEvictsIdleStoresAboveLimitAndReopensWarm(t *testing.T) {
 	s2, err := mgr.StoreFor("k-2", "p", "r-2", roots[2])
 	testutil.FailErr(t, "store 2", err)
 	s2File := s2.File()
-	mgr.ReleaseRoot(t.Context(), roots[2])
+	testutil.FailErr(t, "release evicted root 2", mgr.ReleaseRoot(t.Context(), roots[2]))
 	for _, suffix := range []string{"", "-wal", "-shm"} {
 		if _, statErr := os.Stat(s2File + suffix); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("expected %s to be unlinked after ReleaseRoot on evicted store, stat err=%v", s2File+suffix, statErr)
@@ -1049,5 +1049,65 @@ func TestTransientReadErrorNotPersistedAndRecoversWithoutFileChange(t *testing.T
 	testutil.FailErr(t, "root2 clean fast-path enumerate", err)
 	if r3.TreeWalks != 0 || r3.FilesScanned != 0 || r3.Incomplete || len(r3.Rows) != 2 {
 		t.Fatalf("root2 clean fast-path = walks:%d scanned:%d incomplete:%v rows:%d, want 0, 0, false, 2", r3.TreeWalks, r3.FilesScanned, r3.Incomplete, len(r3.Rows))
+	}
+}
+
+func TestCoveredOwedReadPropagatesReadMetaFailureAndNextQuerySucceeds(t *testing.T) {
+	root := t.TempDir()
+	storeDir := t.TempDir()
+	testutil.FailErr(t, "write good.go", os.WriteFile(filepath.Join(root, "good.go"), []byte("DECL function Good\n"), 0o600))
+	testutil.FailErr(t, "write beta.go", os.WriteFile(filepath.Join(root, "beta.go"), []byte("DECL function Beta\n"), 0o600))
+
+	var failOpen atomic.Bool
+	failOpen.Store(true)
+	mgr := NewManager(Host{
+		DirPath: func() (string, error) { return storeDir, nil },
+	})
+	mgr.beforeOpen = func(fsPath string) error {
+		if filepath.ToSlash(fsPath) == "beta.go" && failOpen.Load() {
+			return os.ErrPermission
+		}
+		return nil
+	}
+	t.Cleanup(func() { mgr.Clear(context.Background()) })
+
+	q := Query{
+		ProjectID: "p1",
+		RootID:    "r1",
+		RootPath:  root,
+		Scope:     Scope{HumanAudience: true, IncludeHidden: true},
+		Extractor: &testVersionedExtractor{version: "v1"},
+		WatchState: func(context.Context) WatchProof {
+			return WatchProof{WatchRoot: root, WatchEpoch: 1, BootID: "boot-1", Epoch: 1, Opened: 1, Valid: true}
+		},
+	}
+
+	// First query records coverage with beta.go owed.
+	r1, err := mgr.Enumerate(t.Context(), "root-1", q)
+	testutil.FailErr(t, "first enumerate", err)
+	if !r1.Incomplete || len(r1.Rows) != 1 || r1.Rows[0].Name != "Good" {
+		t.Fatalf("first enumerate = incomplete:%v rows:%+v, want incomplete with [Good]", r1.Incomplete, r1.Rows)
+	}
+
+	// Second query publishes beta.go, then readMeta fails once; error must propagate.
+	failOpen.Store(false)
+	readMetaErr := errors.New("simulated readMeta failure")
+	var failMetaOnce atomic.Bool
+	failMetaOnce.Store(true)
+	mgr.readMetaHook = func(ctx context.Context, db *sql.DB) (metaRecord, error) {
+		if failMetaOnce.Swap(false) {
+			return metaRecord{}, readMetaErr
+		}
+		return readMeta(ctx, db)
+	}
+	if _, err := mgr.Enumerate(t.Context(), "root-1", q); !errors.Is(err, readMetaErr) {
+		t.Fatalf("second enumerate err = %v, want %v", err, readMetaErr)
+	}
+
+	// Third query succeeds with both declarations and complete coverage.
+	r3, err := mgr.Enumerate(t.Context(), "root-1", q)
+	testutil.FailErr(t, "third enumerate", err)
+	if r3.Incomplete || len(r3.Errors) != 0 || len(r3.Rows) != 2 {
+		t.Fatalf("third enumerate = incomplete:%v errs:%+v rows:%+v, want complete with 2 rows", r3.Incomplete, r3.Errors, r3.Rows)
 	}
 }

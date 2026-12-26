@@ -298,6 +298,7 @@ func TestStructuralCheckpointDrainCancelsQueuedIO(t *testing.T) {
 func TestStructuralCheckpointRetention(t *testing.T) {
 	catalog := New()
 	catalog.Trees.treeDir = t.TempDir()
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
 	file := filepath.Join(catalog.Trees.treeDir, "expired.tree")
 	testutil.FailErr(t, "write expired cache", os.WriteFile(file, []byte("cache"), 0o600))
 	old := time.Now().Add(-2 * defaultTreeStorePolicy().retention)

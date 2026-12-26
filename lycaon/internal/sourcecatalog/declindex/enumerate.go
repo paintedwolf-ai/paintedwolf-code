@@ -38,7 +38,7 @@ func (m *Manager) Warm(
 	if extractor == nil {
 		return
 	}
-	store, err := m.StoreFor(key, projectID, rootID, rootPath)
+	store, err := m.storeFor(ctx, key, projectID, rootID, rootPath)
 	if err != nil {
 		return
 	}
@@ -121,7 +121,7 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 	if extractor == nil {
 		return DeclarationResult{}, errors.New("sourcecatalog: declaration extractor is required")
 	}
-	store, err := m.StoreFor(key, req.ProjectID, req.RootID, req.RootPath)
+	store, err := m.storeFor(ctx, key, req.ProjectID, req.RootID, req.RootPath)
 	if err != nil {
 		return DeclarationResult{}, err
 	}
@@ -358,10 +358,7 @@ func (m *Manager) reconcileStore(
 	}
 
 	stale, reused := partitionStaleFiles(osRoot, m.stampOf, broadFiles, admittedSet, draftPaths, existing, dirty, parserVersion)
-	maxBytes := req.MaxFileBytes
-	if maxBytes <= 0 {
-		maxBytes = maxDeclarationFileBytes
-	}
+	maxBytes, batchSize := scanLimits(req)
 
 	filesScanned := 0
 	var prePublishErrors []DeclarationFileError
@@ -371,14 +368,6 @@ func (m *Manager) reconcileStore(
 			incompleteReasons = appendUniqueReason(incompleteReasons, ReasonUncovered)
 		}
 	} else if len(stale) > 0 {
-		batchSize := req.MaxFilesPerBatch
-		if batchSize <= 0 {
-			if req.BackgroundWarm {
-				batchSize = 16
-			} else {
-				batchSize = defaultDeclForegroundBatchSize
-			}
-		}
 		scanned, rev, pubErrs, pubReasons, scanErr := scanBatches(
 			ctx, m, store, osRoot, opener, db, parserVersion, scanGen, dirty.seq, len(existing) == 0,
 			req.Boundary.Path, req.Scope, req.Admits, req.AdmitsDir, extractor, stale, batchSize, maxBytes, req.BackgroundWarm,
@@ -683,6 +672,29 @@ func overlayDrafts(
 	return rows, nil
 }
 
+func scanLimits(req Query) (int64, int) {
+	maxBytes := req.MaxFileBytes
+	if maxBytes <= 0 {
+		maxBytes = maxDeclarationFileBytes
+	}
+	batchSize := req.MaxFilesPerBatch
+	if batchSize <= 0 {
+		if req.BackgroundWarm {
+			batchSize = 16
+		} else {
+			batchSize = defaultDeclForegroundBatchSize
+		}
+	}
+	return maxBytes, batchSize
+}
+
+func (m *Manager) readMetaRecord(ctx context.Context, db *sql.DB) (metaRecord, error) {
+	if m != nil && m.readMetaHook != nil {
+		return m.readMetaHook(ctx, db)
+	}
+	return readMeta(ctx, db)
+}
+
 func (m *Manager) enumerateCovered(
 	ctx context.Context,
 	db *sql.DB,
@@ -754,18 +766,7 @@ func (m *Manager) enumerateCovered(
 	opener.beforeOpen = m.beforeOpen
 	defer func() { _ = opener.Close() }()
 
-	maxBytes := req.MaxFileBytes
-	if maxBytes <= 0 {
-		maxBytes = maxDeclarationFileBytes
-	}
-	batchSize := req.MaxFilesPerBatch
-	if batchSize <= 0 {
-		if req.BackgroundWarm {
-			batchSize = 16
-		} else {
-			batchSize = defaultDeclForegroundBatchSize
-		}
-	}
+	maxBytes, batchSize := scanLimits(req)
 	scanGen := store.nextGeneration()
 	scanned, rev, pubErrs, pubReasons, scanErr := scanBatches(
 		ctx, m, store, osRoot, opener, db, parserVersion, scanGen, seq, false,
@@ -775,9 +776,6 @@ func (m *Manager) enumerateCovered(
 	totalFiles := meta.totalFiles
 	if rev > 0 {
 		revision = rev
-		if curMeta, metaErr := readMeta(ctx, db); metaErr == nil {
-			totalFiles = curMeta.totalFiles
-		}
 	}
 	if scanErr != nil {
 		return DeclarationResult{
@@ -787,6 +785,13 @@ func (m *Manager) enumerateCovered(
 			Incomplete:        true,
 			IncompleteReasons: pubReasons,
 		}, scanErr
+	}
+	if rev > 0 {
+		curMeta, metaErr := m.readMetaRecord(ctx, db)
+		if metaErr != nil {
+			return DeclarationResult{}, metaErr
+		}
+		totalFiles = curMeta.totalFiles
 	}
 
 	failed := make(map[string]struct{}, len(pubErrs))
