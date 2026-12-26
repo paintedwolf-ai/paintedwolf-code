@@ -1,6 +1,7 @@
 package workerworkspace_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,12 +14,35 @@ import (
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerworkspace"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+type heldPreparation struct {
+	*countingBranches
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *heldPreparation) LeasePreparedBranch(ctx context.Context, id string, generation int64, restore bool) (*worker.BranchLease, bool, error) {
+	if restore && b.entered != nil {
+		select {
+		case <-b.entered:
+		default:
+			close(b.entered)
+			select {
+			case <-b.release:
+			case <-ctx.Done():
+				return nil, false, ctx.Err()
+			}
+		}
+	}
+	return b.countingBranches.LeasePreparedBranch(ctx, id, generation, restore)
+}
 
 func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	database, repos, projects, q, tasks, project, primary, sess := newTestEnv(t)
@@ -40,9 +64,10 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	previous := workertest.NewBranch(t, database)
 	writeBranchMeta(t, previous, project, true)
 	workertest.BindBranch(t, database, id, previous)
-	branches := &countingBranches{inner: q.Branches}
+	branches := &heldPreparation{countingBranches: &countingBranches{inner: q.Branches}}
+	reg := branchgen.New()
 	svc := workerworkspace.New(workerworkspace.Dependencies{
-		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: branches, Projects: projects, Incarnations: branchgen.New(),
+		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: branches, Projects: projects, Incarnations: reg,
 	})
 	owner := people.Person{ID: sess.OwnerPersonID}
 	defer svc.Close()
@@ -97,12 +122,29 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 		t.Fatalf("missing checkpoint reached %d jobs, returned %v", branches.calls.Load(), err)
 	}
 
-	mgr := workspace.NewManager(enginepaths.WorkerBranchesRootUnder(db.DataDir(database)), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	mgr := workspace.NewManager(enginepaths.WorkerBranchesRootUnder(db.DataDir(database)), platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithIncarnations(reg)
 	q.Branches.SetWorkerWorkspaceManager(mgr)
 	primaryRoot := project.Roots[0]
 	roots := []projectroot.RootRef{{ID: primaryRoot.ID, Label: primaryRoot.Label, Path: primary, IsPrimary: true}}
 	b, _, err := mgr.CreateWorkerBranch(t.Context(), roots, primaryRoot.ID, "refreshed")
 	testutil.FailErr(t, "prepare refresh", err)
+	// The previous preparation's restore cannot stand in for a new one,
+	// even though both share a workspace key and neither has a job.
+	branches.entered, branches.release = make(chan struct{}), make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	svc.SetRestoreJoinHookForTest(cancel)
+	old := make(chan error, 1)
+	go func() {
+		r, err := svc.Resolve(t.Context(), owner, project.ID, sess.ID, first.WorkspaceKey, "", workerworkspace.IntentRestore)
+		r.Release()
+		old <- err
+	}()
+	select {
+	case <-branches.entered:
+	case err := <-old:
+		t.Fatalf("previous preparation did not enter restore: %v", err)
+	}
 	record("refresh", b.Root, 3)
 	file := filepath.Join(b.Root, "edit.txt")
 	testutil.FailErr(t, "edit", os.WriteFile(file, []byte("refresh"), 0o600))
@@ -114,7 +156,11 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	if cleared.State != workerworkspace.StateCleared || cleared.BindingJobID != "" || cleared.WorkspaceKey != first.WorkspaceKey {
 		t.Fatalf("cleared lane = %+v", cleared)
 	}
-	res, err = svc.Resolve(t.Context(), owner, project.ID, sess.ID, first.WorkspaceKey, "", workerworkspace.IntentRestore)
+	res, err = svc.Resolve(ctx, owner, project.ID, sess.ID, first.WorkspaceKey, "", workerworkspace.IntentRestore)
+	close(branches.release)
+	if err := <-old; err == nil {
+		t.Fatal("restored a superseded preparation")
+	}
 	testutil.FailErr(t, "restore latest preparation", err)
 	defer res.Release()
 	bytes, err := os.ReadFile(file)
