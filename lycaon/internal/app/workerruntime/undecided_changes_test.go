@@ -483,9 +483,22 @@ func TestEditsAfterPublishedCheckpointAreCapturedOnEnd(t *testing.T) {
 								_, err = w.database.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'running' WHERE id = ?`, round.ID)
 								testutil.FailErr(t, "resume job", err)
 							case "claim_lost":
-								_, err := w.database.ExecContext(t.Context(), `UPDATE worker_jobs SET claim_token = 'reclaimed-token', attempt = attempt + 1 WHERE id = ?`, round.ID)
+								// Expire the active claim, recover it to pending, and claim the
+								// next attempt under the same job ID.
+								_, err := w.database.ExecContext(t.Context(), `UPDATE worker_jobs SET lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, round.ID)
+								testutil.FailErr(t, "expire claim", err)
+								_, err = w.engine.Queue.RecoverExpiredClaims(t.Context())
+								testutil.FailErr(t, "recover expired claim", err)
+								reclaimed, err := w.engine.Queue.ClaimNext(t.Context(), worker.ClaimRequest{
+									ProjectID:       round.ProjectID,
+									ClaimedBy:       "test-reclaim",
+									ExecutionTarget: api.ExecutionTargetLocal,
+								})
 								testutil.FailErr(t, "reclaim job", err)
-								round.ClaimLease.ClaimToken = "reclaimed-token"
+								if reclaimed == nil || reclaimed.ID != round.ID {
+									t.Fatalf("reclaimed = %+v, want %s", reclaimed, round.ID)
+								}
+								round.ClaimLease = reclaimed.ClaimLease
 							case "commit_fails":
 								// Job stayed running after publication failed to commit.
 							}
