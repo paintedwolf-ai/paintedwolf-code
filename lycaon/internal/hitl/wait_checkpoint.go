@@ -3,8 +3,10 @@ package hitl
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
@@ -76,14 +78,21 @@ func WaitForCheckpoint(ctx context.Context, poller checkpointPoller, checkpointI
 			tick.Wake()
 			resp, err := poller.PollCheckpoint(ctx, checkpointID)
 			if err != nil {
-				if errors.Is(err, ErrCheckpointNotFound) {
+				if isRetryableCheckpointPollError(err) {
+					continue
+				}
+				if errors.Is(err, ErrCheckpointNotFound) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 					return nil, err
 				}
-				continue
+				return nil, fmt.Errorf("%w: %w", ErrCheckpointUnreadable, err)
 			}
 			if resp != nil && resp.Status != DecisionStatusPending {
 				return resp, nil
 			}
 		}
 	}
+}
+
+func isRetryableCheckpointPollError(err error) bool {
+	return errors.Is(err, ErrCheckpointPollTransient) || db.IsTransientLock(err)
 }

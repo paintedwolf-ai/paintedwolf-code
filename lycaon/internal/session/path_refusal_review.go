@@ -125,12 +125,24 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 	}
 	answer, err := settleSandboxAsk(ctx, b.Checkpoints, checkpointID)
 	if err != nil {
-		if errors.Is(err, hitl.ErrCheckpointNotFound) {
+		if errors.Is(err, hitl.ErrCheckpointNotFound) || errors.Is(err, hitl.ErrCheckpointUnreadable) {
 			return answered
 		}
-		return append(answered, pendingReviews(asked)...)
+		if b.checkpointPending(ctx, checkpointID) {
+			return append(answered, pendingReviews(asked)...)
+		}
+		return answered
 	}
 	return append(answered, answerReviews(asked, answer)...)
+}
+
+// checkpointPending reports whether checkpointID was read and is still pending.
+func (b *WriteRootCheckpointBroker) checkpointPending(ctx context.Context, checkpointID string) bool {
+	if b == nil || b.Checkpoints == nil || strings.TrimSpace(checkpointID) == "" {
+		return false
+	}
+	resp, err := b.Checkpoints.PollCheckpoint(context.WithoutCancel(ctx), checkpointID)
+	return err == nil && resp != nil && resp.Status == hitl.DecisionStatusPending
 }
 
 // publishPathReview opens the card, or joins the one already open for the same

@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
@@ -675,19 +677,21 @@ func TestLiveDirectoryAndFileCreationRefusalReviewParity(t *testing.T) {
 
 type controllablePendingCheckpoints struct {
 	cannedWriteRootCheckpoints
-	mu         sync.Mutex
-	requests   []hitl.CheckpointRequest
-	states     map[string]*hitl.CheckpointResponse
-	onRequest  func(req hitl.CheckpointRequest)
-	pollErrors map[string]int
-	polls      map[string]int
+	mu            sync.Mutex
+	requests      []hitl.CheckpointRequest
+	states        map[string]*hitl.CheckpointResponse
+	onRequest     func(req hitl.CheckpointRequest)
+	pollErrors    map[string]int
+	permanentErrs map[string]error
+	polls         map[string]int
 }
 
 func newControllablePendingCheckpoints() *controllablePendingCheckpoints {
 	return &controllablePendingCheckpoints{
-		states:     make(map[string]*hitl.CheckpointResponse),
-		pollErrors: make(map[string]int),
-		polls:      make(map[string]int),
+		states:        make(map[string]*hitl.CheckpointResponse),
+		pollErrors:    make(map[string]int),
+		permanentErrs: make(map[string]error),
+		polls:         make(map[string]int),
 	}
 }
 
@@ -711,9 +715,12 @@ func (c *controllablePendingCheckpoints) PollCheckpoint(_ context.Context, check
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.polls[checkpointID]++
+	if err := c.permanentErrs[checkpointID]; err != nil {
+		return nil, err
+	}
 	if remaining := c.pollErrors[checkpointID]; remaining > 0 {
 		c.pollErrors[checkpointID] = remaining - 1
-		return nil, fmt.Errorf("transient lookup error")
+		return nil, fmt.Errorf("transient lookup error: %w", hitl.ErrCheckpointPollTransient)
 	}
 	if resp, ok := c.states[checkpointID]; ok {
 		cp := *resp
@@ -1426,6 +1433,75 @@ func TestStoppedCallPreservesOpenCardRegistrationAndReportsPending(t *testing.T)
 		wantApproved := []confine.AccessReview{{Access: confine.AccessWrite, Path: target, Answer: confine.AccessApproved}}
 		if got2 := <-done2; !slices.Equal(got2, wantApproved) {
 			t.Fatalf("second call answers = %+v, want %+v", got2, wantApproved)
+		}
+	})
+}
+
+func TestPathRefusalReviewReportsPendingOnlyWhenCardIsReadAsPending(t *testing.T) {
+	t.Run("resumption_failure_after_person_answered_is_not_pending", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			answer *hitl.CheckpointResponse
+		}{
+			{"approved", &hitl.CheckpointResponse{Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}}},
+			{"declined", &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByHuman, Result: &hitl.DecisionResult{Approved: false}}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+				target := filepath.Join(outsideDir, "out.bin")
+				ctx := hitl.WithCheckpointExecution(t.Context(), func(context.Context, string) (func(context.Context) error, error) {
+					return func(context.Context) error {
+						return errors.New("execution slot unavailable")
+					}, nil
+				})
+				done := make(chan []confine.AccessReview, 1)
+				go func() {
+					done <- broker.ReviewPathRefusals(ctx, awaitedWriteReview(projectDir, target, "call-1"))
+				}()
+				testutil.WaitFor(t, "call waits on cp-1", func() bool { return cp.pollCount("cp-1") >= 1 })
+				cp.resolve("cp-1", tc.answer)
+				got := <-done
+				if len(got) != 0 {
+					t.Fatalf("resumption failure after %s returned %+v, want none (not pending, not answered)", tc.name, got)
+				}
+			})
+		}
+	})
+
+	t.Run("closed_store_ends_immediately_and_is_not_pending_or_declined", func(t *testing.T) {
+		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+		target := filepath.Join(outsideDir, "out.bin")
+		cp.mu.Lock()
+		cp.permanentErrs["cp-1"] = db.ErrDatabaseClosed
+		cp.mu.Unlock()
+
+		got := broker.ReviewPathRefusals(t.Context(), awaitedWriteReview(projectDir, target, "call-1"))
+		if len(got) != 0 {
+			t.Fatalf("closed store returned %+v, want none (not pending, not declined)", got)
+		}
+		if polls := cp.pollCount("cp-1"); polls != 1 {
+			t.Fatalf("polls = %d, want 1", polls)
+		}
+	})
+
+	t.Run("canceled_wait_on_already_closed_card_is_not_pending", func(t *testing.T) {
+		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+		target := filepath.Join(outsideDir, "out.bin")
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan []confine.AccessReview, 1)
+		go func() {
+			done <- broker.ReviewPathRefusals(ctx, awaitedWriteReview(projectDir, target, "call-1"))
+		}()
+		testutil.WaitFor(t, "call waits on cp-1", func() bool { return cp.pollCount("cp-1") >= 1 })
+		cp.resolve("cp-1", &hitl.CheckpointResponse{
+			Status:     hitl.DecisionStatusRejected,
+			ResolvedBy: "stopped",
+		})
+		cancel()
+		got := <-done
+		if len(got) != 0 {
+			t.Fatalf("canceled wait on closed card returned %+v, want none (not pending)", got)
 		}
 	})
 }
