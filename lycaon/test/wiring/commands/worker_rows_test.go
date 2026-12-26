@@ -206,21 +206,26 @@ func bindProgramWorktree(t *testing.T, s *commandProgramSession) {
 // row so worker-leg record operations (such as path_reservations) are authorized.
 func (p *programHost) startsWorkerLeg(t *testing.T, program string, rules string) *commandProgramSession {
 	t.Helper()
-	s := p.withClient(t, programModel(map[string]any{"command": program}), wire.CreateSessionRequest{}, rules)
-	parent, err := s.h.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: s.project}, s.project)
-	testutil.FailErr(t, "create parent session", err)
-	_, err = s.h.DB.ExecContext(t.Context(), `UPDATE sessions SET parent_session_id = ? WHERE id = ?`, parent.ID, s.session)
-	testutil.FailErr(t, "bind child parent_session_id", err)
-	jobID := "job-" + s.session
-	legID := "leg-" + s.session
-	_, err = s.h.DB.ExecContext(t.Context(), `
+	parent := p.withClient(t, programModel(map[string]any{"command": program}), wire.CreateSessionRequest{}, rules)
+	parentSess, err := parent.h.Store.Sessions.Get(t.Context(), parent.session)
+	testutil.FailErr(t, "load parent session", err)
+	child, err := parent.h.Store.Sessions.CreateChild(t.Context(), parentSess, wire.SpawnChildRequest{
+		AgentType: "implementer",
+	})
+	testutil.FailErr(t, "create child session", err)
+	p.models.use(child.ID, programModel(map[string]any{"command": program}))
+	jobID := "job-" + child.ID
+	legID := "leg-" + child.ID
+	_, err = parent.h.DB.ExecContext(t.Context(), `
 		INSERT INTO worker_jobs (
 			id, project_id, workspace_path, leg_id, parent_session_id, child_session_id,
 			agent_type, status, prompt, brief, files_json, scope_json, created_at
 		) VALUES (?, ?, ?, ?, ?, ?, 'implementer', 'running', 'reserve', '{}', '[]', '{}', '2026-01-01T00:00:00Z')`,
-		jobID, s.project, s.dir, legID, parent.ID, s.session)
+		jobID, parent.project, parent.dir, legID, parent.session, child.ID)
 	testutil.FailErr(t, "insert worker_jobs row", err)
-	return s
+	s := *parent
+	s.session = child.ID
+	return &s
 }
 
 // What the person changes while the card is open holds for the commit that they

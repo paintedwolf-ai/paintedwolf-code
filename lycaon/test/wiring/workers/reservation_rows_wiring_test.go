@@ -1,6 +1,8 @@
 package workers
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -19,6 +21,7 @@ import (
 // retired handoff_* tools stay absent from the implement profile yet callable.
 func TestImplementerReservesAndReleasesPathsAsRows(t *testing.T) {
 	f := newWorkerFlow(t, "path-reservations-rows")
+	testutil.FailErr(t, "mkdir src", os.MkdirAll(filepath.Join(f.dir, "src"), 0o755))
 	f.seed("src/a.go", "package src\n")
 	f.seed("src/b.go", "package src\n")
 
@@ -120,6 +123,7 @@ func TestImplementerReservesAndReleasesPathsAsRows(t *testing.T) {
 // another worker after the caller's last board read is still reported blocked.
 func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 	f := newWorkerFlow(t, "path-reservations-blocked-outcomes")
+	testutil.FailErr(t, "mkdir src", os.MkdirAll(filepath.Join(f.dir, "src"), 0o755))
 	f.seed("src/a.go", "package src\n")
 	f.seed("src/b.go", "package src\n")
 	f.seed("src/c.go", "package src\n")
@@ -236,6 +240,7 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 // another worker can reserve it.
 func TestPathReservationCommandReportsNormalizedPathForRelease(t *testing.T) {
 	f := newWorkerFlow(t, "path-reservations-normalized")
+	testutil.FailErr(t, "mkdir src", os.MkdirAll(filepath.Join(f.dir, "src"), 0o755))
 	f.seed("src/a.go", "package src\n")
 	f.seed("src/b.go", "package src\n")
 	f.seed("src/c.go", "package src\n")
