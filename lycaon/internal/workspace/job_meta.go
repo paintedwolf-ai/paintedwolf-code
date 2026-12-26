@@ -182,15 +182,6 @@ func loadHeldMeta(dir *os.Root) (JobMeta, error) {
 	return decodeJobMeta(raw)
 }
 
-func setSnapshotComplete(dir *os.Root, complete bool) error {
-	meta, err := loadHeldMeta(dir)
-	if err != nil || meta.SnapshotComplete == complete {
-		return err
-	}
-	meta.SnapshotComplete = complete
-	return writeHeldMeta(dir, meta, replaceRecord)
-}
-
 func decodeJobMeta(raw []byte) (JobMeta, error) {
 	var meta JobMeta
 	decoder := json.NewDecoder(bytes.NewReader(raw))
