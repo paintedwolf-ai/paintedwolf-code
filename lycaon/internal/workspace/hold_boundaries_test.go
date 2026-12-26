@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -107,7 +108,7 @@ func TestForgetPlacedBranchBoundaries(t *testing.T) {
 }
 
 func TestPlacedMirrorReleasePreservesUnverifiedLogicalData(t *testing.T) {
-	for _, variant := range []string{"mirror", "attached", "detached", "invalid", "other project", "other view", "linked"} {
+	for _, variant := range []string{"mirror", "attached", "detached", "invalid", "other project", "other view", "linked", "completed"} {
 		t.Run(variant, func(t *testing.T) {
 			ctx := t.Context()
 			state, project := t.TempDir(), t.TempDir()
@@ -129,10 +130,13 @@ func TestPlacedMirrorReleasePreservesUnverifiedLogicalData(t *testing.T) {
 			}
 			metaDir := enginepaths.MetaDirForBranchRoot(enginepaths.JobBranchDir(branches, project, job))
 			source := project
-			if variant == "other project" {
+			if variant == "other project" || variant == "completed" {
 				source = t.TempDir()
 			}
-			meta := jobMetaFromLayout(SandboxLayout{Roots: []projectroot.RootRef{{ID: "primary", Path: source, IsPrimary: true}}})
+			meta := jobMetaFromLayout(SandboxLayout{Roots: []projectroot.RootRef{{ID: "primary", Label: "repo", Path: source, IsPrimary: true}}})
+			if variant == "completed" {
+				meta.finishSnapshot()
+			}
 			if variant == "other view" {
 				meta.ViewID = "someone-else"
 			}
@@ -145,7 +149,7 @@ func TestPlacedMirrorReleasePreservesUnverifiedLogicalData(t *testing.T) {
 				target := filepath.Join(t.TempDir(), "elsewhere")
 				testutil.FailErr(t, "move mirror", os.Rename(record, target))
 				testutil.FailErr(t, "link mirror", os.Symlink(target, record))
-			case "attached", "detached":
+			case "attached", "detached", "other project", "other view", "completed":
 				testutil.FailErr(t, "write unrelated contents", os.WriteFile(filepath.Join(metaDir, "saved"), []byte("work"), 0o600))
 			}
 			testutil.FailErr(t, "forget physical branch", forgetPlacedBranch(ctx, state, physical))
@@ -157,15 +161,20 @@ func TestPlacedMirrorReleasePreservesUnverifiedLogicalData(t *testing.T) {
 				if _, err := os.Stat(metaDir); !os.IsNotExist(err) {
 					t.Fatalf("empty mirror directory: %v", err)
 				}
-			case "attached", "detached":
-				if _, err := os.Lstat(record); !os.IsNotExist(err) {
-					t.Fatalf("verified layout remained: %v", err)
+			case "attached", "detached", "other project", "other view", "completed":
+				_, statErr := os.Lstat(record)
+				mirror := variant == "attached" || variant == "detached"
+				if mirror != errors.Is(statErr, os.ErrNotExist) || !mirror && statErr != nil {
+					t.Fatalf("layout after release: %v", statErr)
 				}
+				m := NewManager(branches, HostSelector(), Filesystem{})
+				_, err := m.RecoverWorkerViews(ctx)
+				testutil.FailErr(t, "restart before sweep", err)
 				none := func(context.Context) (map[string]struct{}, error) { return nil, nil }
 				if variant == "attached" {
-					_, err = ReconcileStaleSandboxes(ctx, branches, project, nil, none)
+					_, err = ReconcileStaleSandboxes(ctx, branches, project, m.SettleBranchRuntime, none)
 				} else {
-					_, err = ReconcileSandboxRoots(ctx, branches, nil, nil, none)
+					_, err = ReconcileSandboxRoots(ctx, branches, nil, m.SettleBranchRuntime, none)
 				}
 				got, readErr := os.ReadFile(filepath.Join(metaDir, "saved"))
 				if err == nil || readErr != nil || string(got) != "work" {
