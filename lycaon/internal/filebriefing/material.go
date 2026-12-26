@@ -28,11 +28,12 @@ type Material struct {
 }
 
 type fileFacts struct {
-	Path              string `json:"path"`
-	Language          string `json:"language,omitempty"`
-	PhysicalLines     int    `json:"physical_lines"`
-	Bytes             int    `json:"bytes"`
-	DeclarationsTotal int    `json:"declarations_total"`
+	Path          string `json:"path"`
+	Language      string `json:"language,omitempty"`
+	PhysicalLines int    `json:"physical_lines"`
+	Bytes         int    `json:"bytes"`
+	// DeclarationsTotal is nil when the outline cannot say how many there are.
+	DeclarationsTotal *int   `json:"declarations_total,omitempty"`
 	OutlineSource     string `json:"outline_source,omitempty"`
 }
 
@@ -50,7 +51,7 @@ type materialCoverage struct {
 	LeadingTruncated     bool          `json:"leading_excerpt_truncated"`
 	SelectedSymbolRanges []sourceRange `json:"selected_symbol_ranges"`
 	DeclarationsSupplied int           `json:"declarations_supplied"`
-	DeclarationsTotal    int           `json:"declarations_total"`
+	DeclarationsTotal    *int          `json:"declarations_total,omitempty"`
 }
 
 type leadingExcerpt struct {
@@ -69,8 +70,9 @@ func BuildMaterial(ctx context.Context, input Input, cfg Config) (Material, erro
 	outline := fileoutline.AnalyzeText(ctx, input.Path, []byte(input.Source))
 	outlineBudget := cfg.Material.PromptBudgetTokens - cfg.Material.HeaderBudgetTokens -
 		cfg.Material.EnvelopeReserveTokens - cfg.Material.MinimumPackTokens
-	outlineSymbols := fitOutlineSymbols(caps, outline.Symbols, cfg.Material.OutlineSymbols, outlineBudget)
-	outlineInventory := renderOutlineInventory(outlineSymbols, len(outline.Symbols))
+	facts := factsForMaterial(input, outline)
+	outlineSymbols := fitOutlineSymbols(caps, outline.Symbols, facts.DeclarationsTotal, cfg.Material.OutlineSymbols, outlineBudget)
+	outlineInventory := renderOutlineInventory(outlineSymbols, facts.DeclarationsTotal)
 	selectionSymbols := sampleOutlineSymbols(outline.Symbols, min(6, cfg.Material.OutlineSymbols))
 	header := numberedHeader(input.Source, cfg.Material.HeaderLines, cfg.Material.HeaderBudgetTokens)
 	reserve := caps.EstimateTokens(header.Text) + caps.EstimateTokens(outlineInventory) + cfg.Material.EnvelopeReserveTokens
@@ -86,10 +88,6 @@ func BuildMaterial(ctx context.Context, input Input, cfg Config) (Material, erro
 	if err != nil {
 		return Material{}, err
 	}
-	facts := fileFacts{
-		Path: input.Path, Language: outline.Language, PhysicalLines: physicalLineCount(input.Source),
-		Bytes: len(input.Source), DeclarationsTotal: len(outline.Symbols), OutlineSource: outline.Source,
-	}
 	preview := Preview{Language: outline.Language, LineCount: facts.PhysicalLines}
 	coverage := coverageForMaterial(outline, facts, header, outlineSymbols, result.Pack)
 	prompt := renderPrompt(input, header, facts, coverage, outlineInventory, result.Pack)
@@ -99,6 +97,18 @@ func BuildMaterial(ctx context.Context, input Input, cfg Config) (Material, erro
 		Prompt:    prompt,
 		Manifest:  materialManifest(input, facts, coverage, prompt, cfg),
 	}, nil
+}
+
+func factsForMaterial(input Input, outline fileoutline.Result) fileFacts {
+	facts := fileFacts{
+		Path: input.Path, Language: outline.Language, PhysicalLines: physicalLineCount(input.Source),
+		Bytes: len(input.Source), OutlineSource: outline.Source,
+	}
+	if outline.SymbolsComplete() {
+		total := len(outline.Symbols)
+		facts.DeclarationsTotal = &total
+	}
+	return facts
 }
 
 func physicalLineCount(source string) int {
@@ -137,24 +147,24 @@ func boundOutlineSymbols(symbols []fileoutline.Symbol) []fileoutline.Symbol {
 	return out
 }
 
-func fitOutlineSymbols(caps summarize.Caps, symbols []fileoutline.Symbol, limit, budget int) []fileoutline.Symbol {
+func fitOutlineSymbols(caps summarize.Caps, symbols []fileoutline.Symbol, total *int, limit, budget int) []fileoutline.Symbol {
 	for count := min(len(symbols), limit); count > 0; count-- {
 		sampled := sampleOutlineSymbols(symbols, count)
-		if caps.EstimateTokens(renderOutlineInventory(sampled, len(symbols))) <= budget {
+		if caps.EstimateTokens(renderOutlineInventory(sampled, total)) <= budget {
 			return sampled
 		}
 	}
 	return nil
 }
 
-func renderOutlineInventory(symbols []fileoutline.Symbol, total int) string {
+func renderOutlineInventory(symbols []fileoutline.Symbol, total *int) string {
 	var out strings.Builder
 	out.WriteString("<outline_inventory_jsonl>\n")
 	for _, symbol := range symbols {
 		fmt.Fprintf(&out, `{"kind":%s,"name":%s,"line":%d}`+"\n", jsonString(symbol.Kind), jsonString(symbol.Name), symbol.Line)
 	}
-	if omitted := total - len(symbols); omitted > 0 {
-		fmt.Fprintf(&out, `{"omitted_declarations":%d}`+"\n", omitted)
+	if total != nil && *total > len(symbols) {
+		fmt.Fprintf(&out, `{"omitted_declarations":%d}`+"\n", *total-len(symbols))
 	}
 	out.WriteString("</outline_inventory_jsonl>")
 	return out.String()
@@ -188,7 +198,7 @@ func coverageForMaterial(outline fileoutline.Result, facts fileFacts, header lea
 	}
 	coverage := materialCoverage{
 		SelectionMethod:      method,
-		OutlineComplete:      len(outlineSymbols) == facts.DeclarationsTotal,
+		OutlineComplete:      facts.DeclarationsTotal != nil && len(outlineSymbols) == *facts.DeclarationsTotal,
 		LeadingExcerpt:       headerRange,
 		LeadingTruncated:     !header.Complete,
 		DeclarationsSupplied: len(outlineSymbols), DeclarationsTotal: facts.DeclarationsTotal,

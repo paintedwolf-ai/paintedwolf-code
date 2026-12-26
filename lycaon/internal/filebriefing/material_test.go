@@ -6,8 +6,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/odvcencio/gotreesitter"
+
+	"github.com/lycaon/lycaon/internal/fileoutline"
+	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestBuildMaterialReturnsImmediatePreviewAndBoundedPrompt(t *testing.T) {
@@ -54,6 +60,52 @@ func TestBuildMaterialCarriesExactOutlineLocationsOutsideThePrompt(t *testing.T)
 	}
 	if !strings.Contains(material.Prompt, `"name":"Serve"`) {
 		t.Fatalf("prompt outline omitted navigable declaration: %s", material.Prompt)
+	}
+}
+
+func TestDeclarationsAreCountedOnlyWhenKnown(t *testing.T) {
+	read := func(path, source string) fileoutline.Result {
+		return fileoutline.AnalyzeText(t.Context(), path, []byte(source))
+	}
+	stopped := func(reason string) fileoutline.Result {
+		return fileoutline.Result{
+			Language: "c_sharp", Source: "tree_sitter", Symbols: []fileoutline.Symbol{{Kind: "class", Name: "Long", Line: 1}},
+			ParseFailure: &tsparse.Failure{Reason: reason},
+		}
+	}
+	for name, tc := range map[string]struct {
+		outline fileoutline.Result
+		total   int
+		known   bool
+	}{
+		"declarations":     {read("one.go", "package one\n\nfunc Run() {}\n"), 1, true},
+		"no declarations":  {read("none.go", "package none\n"), 0, true},
+		"stopped":          {stopped(string(gotreesitter.ParseStopTimeout)), 0, false},
+		"failed":           {stopped("panic"), 0, false},
+		"no grammar":       {read("notes.txt", "ordinary prose\nsecond line\n"), 0, false},
+		"names by pattern": {read("notes.txt", "ordinary prose\nclass Meeting\n"), 0, false},
+		"no tag query": {fileoutline.Result{
+			Language: "sample", Source: "regex", Diagnostics: &repomap.Diagnostics{SkipReasons: repomap.SkipStats{NoTagger: 1}},
+		}, 0, false},
+		"log": {fileoutline.Result{Kind: api.OutlineKindLogDigest, Source: "log"}, 0, false},
+		"names by pattern in a large file": {
+			read("large.go", "package large\n\nfunc Run() {}\n"+strings.Repeat("// filler\n", repomap.DefaultWalkMaxFileBytes/10+1)), 0, false,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			facts := factsForMaterial(Input{}, tc.outline)
+			if known := facts.DeclarationsTotal != nil; known != tc.known || known && *facts.DeclarationsTotal != tc.total {
+				t.Fatalf("total = %v, want %d, known = %t", facts.DeclarationsTotal, tc.total, tc.known)
+			}
+			coverage := coverageForMaterial(tc.outline, facts, leadingExcerpt{}, tc.outline.Symbols, summarize.ContextPack{})
+			if coverage.OutlineComplete != tc.known {
+				t.Fatalf("outline complete = %t, want %t", coverage.OutlineComplete, tc.known)
+			}
+			omits := strings.Contains(renderOutlineInventory(nil, facts.DeclarationsTotal), "omitted_declarations")
+			if omits != (tc.known && tc.total > 0) {
+				t.Fatalf("inventory counts omitted declarations = %t", omits)
+			}
+		})
 	}
 }
 
