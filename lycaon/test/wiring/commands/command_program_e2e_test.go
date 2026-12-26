@@ -151,6 +151,15 @@ func (s *commandProgramSession) prompt(ctx context.Context) error {
 // approval the host announces for this session, with the prompt's result.
 func (s *commandProgramSession) promptUntilApproval(t *testing.T) (wire.CheckpointEvent, <-chan error) {
 	t.Helper()
+	checkpoint, done := s.promptOrApproval(t)
+	if checkpoint.ID == "" {
+		t.Fatalf("prompt ended before an approval was announced: %v", <-done)
+	}
+	return checkpoint, done
+}
+
+func (s *commandProgramSession) promptOrApproval(t *testing.T) (wire.CheckpointEvent, <-chan error) {
+	t.Helper()
 	stream, unsubscribe, err := s.h.Events.Subscribe(t.Context(), events.Subscription{Project: s.project, Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "subscribe to checkpoints", err)
 	defer unsubscribe()
@@ -159,7 +168,8 @@ func (s *commandProgramSession) promptUntilApproval(t *testing.T) (wire.Checkpoi
 	for {
 		select {
 		case err := <-done:
-			t.Fatalf("prompt ended before an approval was announced: %v", err)
+			done <- err
+			return wire.CheckpointEvent{}, done
 		case env := <-stream:
 			if env.Topic != wire.EventTopicCheckpoint {
 				continue

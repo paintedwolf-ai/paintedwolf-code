@@ -40,13 +40,18 @@ func insertsWorkers(agent, scope string, names ...string) string {
 func (p *programHost) startsWorkers(t *testing.T, program string, request wire.CreateSessionRequest, rules string) *commandProgramSession {
 	t.Helper()
 	s := p.withClient(t, programModel(map[string]any{"command": program}), request, rules)
+	s.orientCoordinator(t, request)
+	return s
+}
+
+func (s *commandProgramSession) orientCoordinator(t *testing.T, request wire.CreateSessionRequest) {
+	t.Helper()
 	testutil.FailErr(t, "set agent type", s.h.Sessions.Manager.Chats.SetAgentType(t.Context(), s.session, orchestration.ProfileCoordinator))
 	// An Ask session has no workflow to hold a plan or an orientation.
 	if request.Mode == nil {
 		s.h.SeedProgress(t, t.Context(), s.session)
 		testutil.FailErr(t, "orient", s.h.Workflows.Manager.Fanout.RecordBoardOrientReady(t.Context(), s.session, "program-orient"))
 	}
-	return s
 }
 
 const readScope = `{"mode":"read"}`
@@ -399,4 +404,42 @@ func (s *commandProgramSession) toolTextOf(t *testing.T, callID string) string {
 	}
 	t.Fatal("the program has no result")
 	return ""
+}
+
+func TestWorkerFocusApproval(t *testing.T) {
+	p := newProgramHost(t)
+	for _, route := range []string{"task", "row"} {
+		for _, valid := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/valid=%t", route, valid), func(t *testing.T) {
+				file := "  "
+				if valid {
+					file = "notes.txt"
+				}
+				call := llm.MockToolCall{ID: "program-1", Name: "task", Args: map[string]any{
+					"agent_type": "path-explorer", "scope": map[string]any{"mode": "read"},
+					"brief": map[string]any{"goal": "Read the notes", "done_when": []any{"The notes are read"}},
+					"files": []any{file},
+				}}
+				if route == "row" {
+					program := fmt.Sprintf(`sqlite3 "$db/records.db" "INSERT INTO workers(agent_type, brief, scope, files) VALUES ('path-explorer', '{\"goal\":\"Read the notes\",\"done_when\":[\"The notes are read\"]}', '{\"mode\":\"read\"}', '[\"%s\"]')"`, file)
+					call.Name, call.Args = "command", map[string]any{"command": program}
+				}
+				model := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
+					Pattern: "run the program", ToolCalls: []llm.MockToolCall{call}, FollowUpText: "Finished.",
+				}}})
+				request := wire.CreateSessionRequest{}
+				s := p.withClient(t, model, request, askForTask)
+				s.orientCoordinator(t, request)
+				card, done := s.promptOrApproval(t)
+				asked := card.ID != ""
+				if asked {
+					declineCard(t, s, card)
+				}
+				testutil.FailErr(t, "prompt", <-done)
+				if asked != valid || len(s.startedWorkers(t)) != 0 || (!valid && !strings.Contains(s.toolText(t), policycode.ToolArgsInvalid.String())) {
+					t.Fatalf("asked=%t for files %q: %s", asked, file, s.toolText(t))
+				}
+			})
+		}
+	}
 }
