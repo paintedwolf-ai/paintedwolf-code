@@ -6,7 +6,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -181,19 +180,19 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 	if mixedOut.Status != 0 {
 		t.Fatalf("mixed insert status = %d, want 0 (out=%+v)", mixedOut.Status, mixedOut)
 	}
-	if !strings.Contains(mixedOut.Output, "src/a.go") || !strings.Contains(mixedOut.Output, "held by another worker") {
-		t.Fatalf("mixed insert output = %q, want src/a.go named as held by another worker", mixedOut.Output)
+	if !strings.Contains(mixedOut.Stdout, "src/a.go") || !strings.Contains(mixedOut.Stdout, "held by another worker") {
+		t.Fatalf("mixed insert stdout = %q, want src/a.go named as held by another worker", mixedOut.Stdout)
 	}
-	if strings.Contains(mixedOut.Output, "src/b.go") {
-		t.Fatalf("mixed insert output = %q, must not report free path src/b.go as blocked", mixedOut.Output)
+	if strings.Contains(mixedOut.Stdout, "src/b.go") {
+		t.Fatalf("mixed insert stdout = %q, must not report free path src/b.go as blocked", mixedOut.Stdout)
 	}
 
 	freeOut := commandResult(taskB.ChildSessionID, freeCall.ID)
 	if freeOut.Status != 0 {
 		t.Fatalf("all-free insert status = %d, want 0 (out=%+v)", freeOut.Status, freeOut)
 	}
-	if strings.TrimSpace(freeOut.Output) != "" {
-		t.Fatalf("all-free insert output = %q, want empty", freeOut.Output)
+	if strings.TrimSpace(freeOut.Stdout) != "" {
+		t.Fatalf("all-free insert stdout = %q, want empty", freeOut.Stdout)
 	}
 
 	// Verify partial success: b.go and c.go are reserved by B, a.go stays held by A.
@@ -210,11 +209,7 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 	}
 
 	// Worker A takes src/d.go after Worker B's last look at the board.
-	_, err = f.h.Boards.Calls.Reserve(f.ctx, call.Holder{
-		SessionID:  f.sess.ID,
-		ProjectDir: f.dir,
-		Agent:      taskA.ID,
-	}, []string{"src/d.go"})
+	_, err = f.h.Boards.Calls.Reserve(f.ctx, f.sess.ID, []string{"src/d.go"}, taskA.ID)
 	testutil.FailErr(t, "worker A reserves src/d.go after B's board read", err)
 
 	// Worker B tries to reserve src/d.go in its next round and hears it is held by another worker.
@@ -230,7 +225,7 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 	if staleOut.Status != 0 {
 		t.Fatalf("stale-board insert status = %d, want 0 (out=%+v)", staleOut.Status, staleOut)
 	}
-	if !strings.Contains(staleOut.Output, "src/d.go") || !strings.Contains(staleOut.Output, "held by another worker") {
-		t.Fatalf("stale-board insert output = %q, want src/d.go named as held by another worker", staleOut.Output)
+	if !strings.Contains(staleOut.Stdout, "src/d.go") || !strings.Contains(staleOut.Stdout, "held by another worker") {
+		t.Fatalf("stale-board insert stdout = %q, want src/d.go named as held by another worker", staleOut.Stdout)
 	}
 }
