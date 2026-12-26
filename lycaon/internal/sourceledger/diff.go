@@ -307,9 +307,20 @@ type Comparisons struct {
 	queries   *db.Queries
 	recordMu  *sync.Mutex
 	sqlDB     db.Handle
+	tx        *sql.Tx
 	history   comparisonsHistoryPort
 	retention comparisonsRetentionPort
 	walk      comparisonsWalkPort
+}
+
+func (s *Comparisons) withTx(tx *sql.Tx) historyComparisonsPort {
+	if s == nil || tx == nil {
+		return s
+	}
+	cp := *s
+	cp.tx = tx
+	cp.queries = s.queries.WithTx(tx)
+	return &cp
 }
 
 type comparisonsWalkPort interface {
