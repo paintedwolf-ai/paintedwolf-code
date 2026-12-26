@@ -63,6 +63,8 @@ func EntireBranch(roots []projectroot.RootRef, branch string) Walk {
 		return walkRoot(ctx, branch, true, func(file CaptureFile) error {
 			if len(roots) == 1 {
 				file.RootID = roots[0].ID
+			} else if file.Info.IsDir() && mapped[file.Path] != "" {
+				file.RootID, file.ScopeRel = mapped[file.Path], "."
 			} else if dir, rel, ok := strings.Cut(file.Path, "/"); ok && mapped[dir] != "" {
 				file.RootID, file.ScopeRel = mapped[dir], rel
 			}

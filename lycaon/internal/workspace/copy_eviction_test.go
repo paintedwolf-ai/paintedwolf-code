@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"golang.org/x/sys/unix"
 )
@@ -103,7 +104,7 @@ func TestEvictionAccountsForThePreparedCopy(t *testing.T) {
 }
 
 func TestReleasePreservesTreeUntilItCanBeRemoved(t *testing.T) {
-	for _, change := range []string{"mode", "distinct names", "unchanged"} {
+	for _, change := range []string{"mode", "distinct names", "unregistered repository", "unchanged"} {
 		t.Run(change, func(t *testing.T) {
 			ctx, source := t.Context(), materializedSource(t)
 			mgr := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
@@ -116,6 +117,8 @@ func TestReleasePreservesTreeUntilItCanBeRemoved(t *testing.T) {
 			dir := filepath.Join(b.Root, "kept")
 			t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 			switch change {
+			case "unregistered repository":
+				testutil.FailErr(t, "create repository", os.Mkdir(filepath.Join(b.Root, ".git"), 0o700))
 			case "mode":
 				testutil.FailErr(t, "remove write access", os.Chmod(dir, 0o555))
 			case "distinct names":
@@ -132,7 +135,11 @@ func TestReleasePreservesTreeUntilItCanBeRemoved(t *testing.T) {
 				}
 				return
 			}
-			if change == "mode" {
+			if change == "unregistered repository" {
+				if info, e := os.Stat(filepath.Join(b.Root, ".git")); e != nil || !info.IsDir() {
+					t.Fatalf("release %v removed repository: %v", err, e)
+				}
+			} else if change == "mode" {
 				if info, statErr := os.Stat(dir); statErr != nil || info.Mode().Perm() != 0o555 {
 					t.Fatalf("release %v changed the protected directory: %v %v", err, info, statErr)
 				}
@@ -141,6 +148,33 @@ func TestReleasePreservesTreeUntilItCanBeRemoved(t *testing.T) {
 			}
 			if !errors.Is(err, ErrBranchRetained) {
 				t.Fatalf("release with an unsaved change: %v", err)
+			}
+		})
+	}
+}
+
+func TestReleaseRequiresEveryEntryInAPreparedRoot(t *testing.T) {
+	for _, extra := range []string{"", "unknown", ".git"} {
+		t.Run("extra="+extra, func(t *testing.T) {
+			ctx := t.Context()
+			mgr := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
+			roots := []projectroot.RootRef{
+				{ID: "p", Label: "one", Path: materializedSource(t), IsPrimary: true},
+				{ID: "s", Label: "two", Path: materializedSource(t)},
+			}
+			b, _, err := mgr.CreateWorkerBranch(ctx, roots, "p", "job")
+			testutil.FailErr(t, "prepare roots", err)
+			if extra != "" {
+				testutil.FailErr(t, "add folder outside roots", os.Mkdir(filepath.Join(b.Root, extra), 0o700))
+			}
+			err = mgr.DestroyWorkerWorkspace(ctx, b)
+			if extra == "" {
+				testutil.FailErr(t, "release mapped roots", err)
+				if _, e := os.Stat(b.Root); !os.IsNotExist(e) {
+					t.Fatalf("mapped roots remain: %v", e)
+				}
+			} else if info, e := os.Stat(filepath.Join(b.Root, extra)); !errors.Is(err, ErrBranchRetained) || e != nil || !info.IsDir() {
+				t.Fatalf("unmapped directory after release: %v, %v", err, e)
 			}
 		})
 	}

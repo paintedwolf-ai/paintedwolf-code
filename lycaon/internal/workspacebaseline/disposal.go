@@ -150,6 +150,14 @@ func folderDigest(ctx context.Context, roots []projectroot.RootRef, branch strin
 		leaves = append(leaves, fmt.Sprintf("%q git %q\n", path, state))
 	}
 	err = EntireBranch(roots, branch)(ctx, func(file CaptureFile) error {
+		if check != nil {
+			if file.RootID == "" || strings.TrimSpace(file.ScopeRel) != file.ScopeRel {
+				return fmt.Errorf("unmapped worker entry %q", file.Path)
+			}
+			if file.Info.Name() == ".git" && repositories[file.Path] == "" {
+				return fmt.Errorf("unregistered worker repository %q", file.Path)
+			}
+		}
 		if fseffect.FinderMetadata(file.Info.Name(), file.Info.Mode().IsRegular()) {
 			return nil
 		}
@@ -163,9 +171,6 @@ func folderDigest(ctx context.Context, roots []projectroot.RootRef, branch strin
 		if file.Info.IsDir() {
 			leaves = append(leaves, fmt.Sprintf("%q dir %o %x\n", file.Path, file.Info.Mode(), meta))
 			return nil
-		}
-		if check != nil && file.RootID == "" {
-			return fmt.Errorf("unmapped worker file %q", file.Path)
 		}
 		rel, err := filepath.Rel(branch, file.Abs)
 		if err != nil {

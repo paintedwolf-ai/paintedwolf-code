@@ -77,7 +77,7 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 			return BranchChanges{}, err
 		}
 		if disconnectedMount(meta) || meta.PreparedViewID != "" || meta.SelectionReason != "" {
-			if meta.LastPublishedCheckpointID != "" {
+			if disconnectedMount(meta) && meta.LastPublishedCheckpointID != "" {
 				return BranchChanges{}, ErrBranchRetained
 			}
 			return accountBranchFiles(ctx, root, use, evidence)
@@ -193,6 +193,9 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 		}
 		return BranchChanges{}, fmt.Errorf("%w: a folder appeared after eviction", ErrBranchRetained)
 	}
+	if !meta.permitsCopyRemoval(evidence) {
+		return BranchChanges{}, ErrBranchRetained
+	}
 	if disconnectedMount(meta) {
 		if err := verifyMountStorage(root, meta, evidence.Storage); err != nil {
 			return BranchChanges{}, err
@@ -227,7 +230,7 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 		if err != nil {
 			return BranchChanges{}, err
 		}
-		proof.ProjectFiles, err = compareCopy(ctx, root, meta, layout.Roots, prep.Layers, evidence.Checkpoint)
+		proof.ProjectFiles, err = compareCopy(ctx, root, meta, layout.Roots, prep.Layers)
 		if err != nil {
 			return BranchChanges{}, errors.Join(ErrBranchRetained, err)
 		}
@@ -253,7 +256,7 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 
 // The serving adapter may already be gone. Capture privately against the
 // retained preparation, including its parent layers, without publishing.
-func compareCopy(ctx context.Context, root string, meta JobMeta, roots []projectroot.RootRef, parents []layeredfs.ParentLayer, saved *checkpoint.Manifest) (map[layeredfs.QualifiedPath]bool, error) {
+func compareCopy(ctx context.Context, root string, meta JobMeta, roots []projectroot.RootRef, parents []layeredfs.ParentLayer) (map[layeredfs.QualifiedPath]bool, error) {
 	grants := grantsForSources(roots)
 	targets, err := branchTargetDirs(root, grants)
 	if err != nil {
@@ -274,16 +277,6 @@ func compareCopy(ctx context.Context, root string, meta JobMeta, roots []project
 		return nil, err
 	}
 	project := make(map[layeredfs.QualifiedPath]bool)
-	if saved != nil {
-		delta, err := saved.Differences(current)
-		if err != nil || len(delta) != 0 {
-			return nil, errors.Join(ErrBranchRetained, err)
-		}
-		return project, nil
-	}
-	if meta.LastPublishedCheckpointID != "" {
-		return nil, ErrBranchRetained
-	}
 	for _, ch := range current {
 		if ch.Deleted || ch.Kind != layeredfs.EntryRegular || len(ch.Final.Xattrs) != 0 || len(ch.Base.Xattrs) != 0 ||
 			len(ch.Final.HardLinkPaths) > 0 || ch.Base.Kind != layeredfs.EntryRegular && ch.Base.Kind != layeredfs.EntryAbsent {

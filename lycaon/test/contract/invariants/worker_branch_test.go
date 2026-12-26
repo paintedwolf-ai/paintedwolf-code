@@ -69,6 +69,11 @@ func ReleaseBranchReference(q *db.Queries) {
 	q.ReleaseWorkerPreparationFolder()
 }
 `,
+		"lycaon/internal/layeredfs/adapter/eagercopy_git.go": `package adapter
+func RemoveAllForceWritable(string) error { return nil }
+func cleanupFailedPrepare() { _ = RemoveAllForceWritable("failed") }`,
+		"lycaon/internal/layeredfs/adapter/eagercopy_release.go": `package adapter
+func settleRelease() { _ = RemoveAllForceWritable("runtime") }`,
 		"lycaon/internal/workspacebaseline/proof.go": "package workspacebaseline\nfunc VerifyDisposal() {}",
 		"lycaon/internal/workspace/branch_inspection.go": `package workspace
 import "github.com/lycaon/lycaon/internal/workspacebaseline"
@@ -76,11 +81,11 @@ func ReconcileStaleSandboxes(read func()) { read() }
 func ReconcileSandboxRoots(read func()) { read() }
 func InspectBranch() { viewChanges(); accountBranchFiles() }
 func viewChanges() {}
-func accountBranchFiles() { workspacebaseline.VerifyDisposal() }
+func accountBranchFiles() { JobMeta{}.permitsCopyRemoval(); workspacebaseline.VerifyDisposal() }
 `,
 		"lycaon/internal/workspace/evict_checkpoint.go": `package workspace
 import "github.com/lycaon/lycaon/internal/layeredfs/recovery"
-func (m Manager) EvictWorkerBranch() { EvictJobTree(); branchStorage{}.evictCheckpointStorage(); m.settleEvictedMaterializedView() }
+func (m Manager) EvictWorkerBranch() { EvictJobTree(); branchStorage{}.evictCheckpointStorage() }
 func EvictJobTree() {}
 type branchStorage struct{}
 func (branchStorage) evictCheckpointStorage() { evictTree(); recovery.Coordinator{}.EvictDisposableWorkingMaterial() }
@@ -112,13 +117,14 @@ func PublishSealedOverlayCheckpoint() { recovery.Coordinator{}.OpenCheckpointCha
 		"metadata_release": `import "os"
 func removeBranchMetadata() { var r *os.Root; _ = r.RemoveAll("backing"); _ = r.Remove("state") }`,
 		"branch_release": `import (
-	"os"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 )
+func (JobMeta) permitsCopyRemoval() {}
 func removeVerifiedTree() { fseffect.RenameGuarded(); finishTreeRemoval() }
-func finishTreeRemoval() { recovery.WorkingProof{}.MoveToRemoving(); _ = os.RemoveAll("tree") }
-func removeReleasedTree() { removeVerifiedTree(); finishTreeRemoval() }`,
+func finishTreeRemoval() { recovery.WorkingProof{}.MoveToRemoving(); _ = adapter.RemoveAllForceWritable("tree") }
+func removeReleasedTree() { JobMeta{}.permitsCopyRemoval(); removeVerifiedTree(); finishTreeRemoval() }`,
 		"branch_storage": `import "github.com/lycaon/lycaon/internal/layeredfs/recovery"
 func (m Manager) PrepareFolderRelease() { m.settleBranchRuntime() }
 func (branchStorage) checkStorage() { recovery.Coordinator{}.ProveWorkerRelease() }
@@ -143,7 +149,6 @@ func (m Manager) settleBranchRuntime() { m.releaseBranchRuntime() }`,
 func forgetPlacedBranch() { workerplacement.ForgetBranch() }
 func removeLayoutMirror() { removeBranchMetadata() }`,
 		"materialized_branch": `import "os"
-func (Manager) settleEvictedMaterializedView() { _ = os.RemoveAll("backing") }
 func reopenMaterializedBranch() { _ = os.RemoveAll("backing") }`,
 	} {
 		files["lycaon/internal/workspace/"+name+".go"] = "package workspace\n" + body
@@ -212,7 +217,7 @@ func guess(m JobMeta, p folderRelease, o other) bool {
 func lose(m Manager) {
 	removeBranchMetadata()
 	m.releaseBranchRetention()
-	m.settleEvictedMaterializedView()
+	JobMeta{}.permitsCopyRemoval()
 	EvictJobTree()
 	branchStorage{}.evictCheckpointStorage()
 }
@@ -230,7 +235,7 @@ func parents(m JobMeta) []string { return m.ParentCheckpointIDs }
 	invariantstest.ExpectSite(t, result.Violations, replay, 11, replay+":read:clearDirEntries")
 	invariantstest.ExpectSite(t, result.Violations, state, 9, state+":lose:removeBranchMetadata")
 	invariantstest.ExpectSite(t, result.Violations, state, 10, state+":lose:releaseBranchRetention")
-	invariantstest.ExpectSite(t, result.Violations, state, 11, state+":lose:settleEvictedMaterializedView")
+	invariantstest.ExpectSite(t, result.Violations, state, 11, state+":lose:permitsCopyRemoval")
 	invariantstest.ExpectSite(t, result.Violations, state, 12, state+":lose:EvictJobTree")
 	invariantstest.ExpectSite(t, result.Violations, state, 13, state+":lose:evictCheckpointStorage")
 	invariantstest.ExpectSite(t, result.Violations, state, 4, state+":guess:SnapshotComplete")

@@ -92,15 +92,15 @@ func cleanupFailedPrepare(req PrepareRequest, runtimeViewDir, pristineDir, manif
 	if core != nil {
 		_ = core.ReleaseView()
 	}
-	_ = removeAllForceWritable(runtimeViewDir)
-	_ = removeAllForceWritable(pristineDir)
+	_ = RemoveAllForceWritable(runtimeViewDir)
+	_ = RemoveAllForceWritable(pristineDir)
 	_ = os.Remove(manifestPath)
 	if req.BackingDir != "" {
-		_ = removeAllForceWritable(req.BackingDir)
+		_ = RemoveAllForceWritable(req.BackingDir)
 	}
 	for _, dir := range req.TargetRootDirs {
 		if strings.TrimSpace(dir) != "" {
-			_ = removeAllForceWritable(dir)
+			_ = RemoveAllForceWritable(dir)
 		}
 	}
 }

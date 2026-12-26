@@ -265,7 +265,6 @@ func TestRestartRechecksFilesAfterRelease(t *testing.T) {
 					keep = false
 				case "empty directory":
 					testutil.FailErr(t, "empty directory", os.Mkdir(filepath.Join(dir, "empty"), 0o700))
-					keep = false
 				case "unchanged":
 					keep = false
 				}
