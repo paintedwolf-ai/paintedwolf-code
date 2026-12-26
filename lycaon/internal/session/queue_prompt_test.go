@@ -996,7 +996,7 @@ func TestArrangeHoldSurvivesRestartAndPreservesPause(t *testing.T) {
 
 			// A second window joins and then releases its own hold: window:a's hold must remain
 			// and an immediate drain must start nothing.
-			draft, err = mgr.Chats.Drafts.SetTransientHold(ctx, sess.ID, "window:b", true)
+			_, err = mgr.Chats.Drafts.SetTransientHold(ctx, sess.ID, "window:b", true)
 			testutil.FailErr(t, "begin arrange hold for window:b", err)
 			draft, err = mgr.Chats.Drafts.SetTransientHold(ctx, sess.ID, "window:b", false)
 			testutil.FailErr(t, "end arrange hold for window:b", err)
@@ -1009,7 +1009,7 @@ func TestArrangeHoldSurvivesRestartAndPreservesPause(t *testing.T) {
 			}
 
 			// Edit the waiting message before the host restarts.
-			draft, err = mgr.Chats.Drafts.UpdateText(ctx, sess.ID, draft.Revision, row.ID, "Read main.go carefully.")
+			_, err = mgr.Chats.Drafts.UpdateText(ctx, sess.ID, draft.Revision, row.ID, "Read main.go carefully.")
 			testutil.FailErr(t, "update queued prompt text", err)
 
 			// While arranging in the same process, nothing drains either way.
