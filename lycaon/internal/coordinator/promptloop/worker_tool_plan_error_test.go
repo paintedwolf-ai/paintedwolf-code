@@ -36,16 +36,16 @@ func (allowAllRules) Evaluate(context.Context, rules.EvalContext) (*rules.RuleOu
 
 func testWorkerSessionAndMetas() (*api.Session, []tools.ToolMeta) {
 	return &api.Session{
-			ID:              "worker-1",
-			ParentSessionID: "coord-1",
-			ProjectID:       "proj-1",
-			AgentType:       "implementer",
-			WorkspacePath:   "/tmp/project",
-		}, []tools.ToolMeta{
-			{Name: "read"},
-			{Name: "write"},
-			{Name: "complete_leg"},
-		}
+		ID:              "worker-1",
+		ParentSessionID: "coord-1",
+		ProjectID:       "proj-1",
+		AgentType:       "implementer",
+		WorkspacePath:   "/tmp/project",
+	}, []tools.ToolMeta{
+		{Name: "read"},
+		{Name: "write"},
+		{Name: "complete_leg"},
+	}
 }
 
 func TestWorkerToolListingRootCountFailureStopsAndRecovers(t *testing.T) {
