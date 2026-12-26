@@ -249,3 +249,12 @@ func (s *Runs) RunManifest(ctx context.Context, id string) (string, error) {
 	}
 	return data, err
 }
+
+// RunManifestInTx reads a run's saved workflow manifest inside tx.
+func RunManifestInTx(ctx context.Context, tx *sql.Tx, id string) (string, error) {
+	data, err := db.New(tx).GetRunManifest(ctx, id)
+	if db.IsNoRows(err) {
+		return "", nil
+	}
+	return data, err
+}

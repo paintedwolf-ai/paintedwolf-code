@@ -17,9 +17,10 @@ import (
 type WorkflowFacts struct {
 	// Runs returns every run of the session, child runs included, as tx sees them.
 	Runs func(ctx context.Context, tx *sql.Tx, sessionID string) ([]api.WorkflowRun, error)
-	// Manifest returns the definition a run follows. It fails with
-	// runstate.WorkflowVersionUnavailableError when that version is gone.
-	Manifest func(ctx context.Context, run *api.WorkflowRun) (workflowdef.Manifest, error)
+	// Manifest returns the definition a run follows, reading any saved workflow
+	// inside tx. It fails with runstate.WorkflowVersionUnavailableError when
+	// that version is gone.
+	Manifest func(ctx context.Context, tx *sql.Tx, run *api.WorkflowRun) (workflowdef.Manifest, error)
 }
 
 // readWorkflowRuns returns the runs of the reader's own chat, or the one named
@@ -54,7 +55,6 @@ func readWorkflowRunTasks(ctx context.Context, rc ReaderContext, id, activeEpoch
 	if err != nil {
 		return nil, err
 	}
-	now := rc.nowUTC()
 	out := make([]recordrelations.TasksRow, 0, len(runs))
 	for _, run := range runs {
 		mapped, err := questionledgers.MapWorkflowRunStatus(run.Status)
@@ -65,7 +65,7 @@ func readWorkflowRunTasks(ctx context.Context, rc ReaderContext, id, activeEpoch
 		if err != nil {
 			return nil, err
 		}
-		row := recordrelations.TasksRow{
+		out = append(out, recordrelations.TasksRow{
 			Id:         run.ID,
 			Kind:       questionledgers.TaskKindWorkflowRun,
 			State:      string(mapped.State),
@@ -73,12 +73,7 @@ func readWorkflowRunTasks(ctx context.Context, rc ReaderContext, id, activeEpoch
 			Outcome:    optString(string(mapped.Outcome)),
 			StartedSeq: startedSeq,
 			SettledSeq: settledSeq,
-		}
-		if mapped.State == questionledgers.TaskRunning && !run.CreatedAt.IsZero() {
-			ms := max(int64(0), now.Sub(run.CreatedAt.UTC()).Milliseconds())
-			row.RunningMs = &ms
-		}
-		out = append(out, row)
+		})
 	}
 	return out, nil
 }
@@ -130,7 +125,7 @@ func ReadWorkflowPhases(ctx context.Context, rc ReaderContext, req recordrelatio
 	var out []recordrelations.WorkflowPhasesRow
 	var gaps []recordrelations.Incomplete
 	for _, run := range runs {
-		manifest, err := rc.Workflows.Manifest(ctx, &run)
+		manifest, err := rc.Workflows.Manifest(ctx, rc.Tx, &run)
 		if _, gone := errors.AsType[*runstate.WorkflowVersionUnavailableError](err); gone {
 			gaps = append(gaps, recordrelations.Incomplete{
 				Reason: recordrelations.ReasonUnrecordedHistory, Subject: run.ID, Count: 1,

@@ -13,7 +13,9 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/workflow/persistence"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowruntime "github.com/lycaon/lycaon/internal/workflow/runtime"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type recordsReadTxDB interface {
@@ -69,7 +71,12 @@ func newQuestionReadersBinder(database recordsReadTxDB, workflows questionrelati
 func (b *serveBuilder) workflowFacts() questionrelations.WorkflowFacts {
 	facts := questionrelations.WorkflowFacts{Runs: persistence.SessionRunsInTx}
 	if b.workflows != nil {
-		facts.Manifest = b.workflows.Resolver.ForRun
+		resolver := b.workflows.Resolver
+		facts.Manifest = func(ctx context.Context, tx *sql.Tx, run *api.WorkflowRun) (workflowdef.Manifest, error) {
+			return resolver.ForRunWithManifest(ctx, run, func(ctx context.Context, id string) (string, error) {
+				return persistence.RunManifestInTx(ctx, tx, id)
+			})
+		}
 	}
 	return facts
 }

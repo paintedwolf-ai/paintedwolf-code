@@ -147,3 +147,38 @@ func TestPhasesOfARemovedWorkflowAreAGap(t *testing.T) {
 		t.Fatalf("tasks = %d, gaps = %+v, phases = %+v", len(tasks), gaps, phases)
 	}
 }
+
+// Workflow runs omit running_ms so a paused and resumed run never reports pause
+// time as running time.
+func TestWorkflowRunRunningMsOmittedAcrossPauseAndResume(t *testing.T) {
+	store := openHostRecordsTestDB(t)
+	registry, err := workflowdef.RegistryFromDirs("")
+	testutil.FailErr(t, "load shipped workflows", err)
+	runs := persistence.New(store)
+	session := uuid.NewString()
+	testdbseed.InsertSession(t, store, session, testdbseed.DefaultProjectID)
+	run := &api.WorkflowRun{
+		SessionID: session, WorkflowID: "implement", WorkflowVersion: "1.0.0",
+		CurrentPhase: "boot", Status: api.WorkflowRunStatusRunning,
+	}
+	testutil.FailErr(t, "create run", runs.State.CreateState(t.Context(), run, "", nil))
+	run.Status = api.WorkflowRunStatusPaused
+	testutil.FailErr(t, "pause run", runs.State.Update(t.Context(), run))
+	run.Status = api.WorkflowRunStatusRunning
+	testutil.FailErr(t, "resume run", runs.State.Update(t.Context(), run))
+
+	readers := &recordrelations.Readers{}
+	builder := &serveBuilder{workflows: &workflows.Runtime{Resolver: workflowcatalog.Resolver{Overlay: registry}}}
+	newQuestionReadersBinder(store, builder.workflowFacts())(recordrelations.Reach{
+		Topology: recordrelations.Topology{SessionID: session},
+		Kinds:    map[recordrelations.Kind]bool{recordrelations.SessionKind: true},
+	}, readers)
+	tasks, _, err := readers.Tasks(t.Context(), recordrelations.Request{Equal: map[string]any{"id": run.ID}})
+	testutil.FailErr(t, "read tasks", err)
+	if len(tasks) != 1 || tasks[0].State != "running" {
+		t.Fatalf("tasks = %+v, want 1 running workflow task", tasks)
+	}
+	if tasks[0].RunningMs != nil {
+		t.Fatalf("running_ms = %d, want nil for workflow run", *tasks[0].RunningMs)
+	}
+}

@@ -53,11 +53,25 @@ func (r Resolver) SessionScoped(ctx context.Context, projectDir, sessionID, work
 }
 
 func (r Resolver) ForRun(ctx context.Context, run *api.WorkflowRun) (workflowdef.Manifest, error) {
+	var readManifest func(context.Context, string) (string, error)
+	if r.Runs != nil {
+		readManifest = r.Runs.RunManifest
+	}
+	return r.ForRunWithManifest(ctx, run, readManifest)
+}
+
+// ForRunWithManifest resolves run's workflow using readManifest when supplied
+// (for example, inside a read transaction alongside the runs query).
+func (r Resolver) ForRunWithManifest(
+	ctx context.Context,
+	run *api.WorkflowRun,
+	readManifest func(context.Context, string) (string, error),
+) (workflowdef.Manifest, error) {
 	if run == nil {
 		return workflowdef.Manifest{}, fmt.Errorf("workflow run required")
 	}
-	if r.Runs != nil {
-		data, err := r.Runs.RunManifest(ctx, run.ID)
+	if readManifest != nil {
+		data, err := readManifest(ctx, run.ID)
 		if err != nil {
 			return workflowdef.Manifest{}, err
 		}
