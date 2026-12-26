@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -237,13 +238,7 @@ func (q *SQLQueue) evaluateRoundCriteria(
 			diverged = session.OverlayWorkspaceDivergencePaths(task, roots) //nolint:contextcheck // Divergence summary inspects baseline snapshots synchronously.
 		}
 	}
-	projectDir := strings.TrimSpace(task.WorkspacePath)
-	if projectDir == "" {
-		if refs := roots; len(refs) > 0 {
-			projectDir = strings.TrimSpace(refs[0].Path)
-		}
-	}
-	return eval(ctx, task, projectDir, jobComplete, summary, diverged, report)
+	return eval(ctx, task, workerplan.CriteriaDirectory(task), jobComplete, summary, diverged, report)
 }
 
 func notifyRoundSettled(ctx context.Context, q *SQLQueue, task *api.WorkerTask) {

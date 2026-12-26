@@ -286,16 +286,15 @@ type stubPlanCloseout struct {
 	err     error
 }
 
-func (s stubPlanCloseout) CheckSessionCloseout(context.Context, string, string) (workerplan.CloseoutVerdict, error) {
+func (s stubPlanCloseout) CheckSessionCloseout(context.Context, string) (workerplan.CloseoutVerdict, error) {
 	return s.verdict, s.err
 }
 
 type stubWorkspace struct{ path string }
 
-func (w stubWorkspace) ActivePath(context.Context, *api.Session) (string, error) { return w.path, nil }
-func (w stubWorkspace) SettingsPath(context.Context, *api.Session) string        { return w.path }
-func (w stubWorkspace) RootCount(context.Context, *api.Session) int              { return 1 }
-func (w stubWorkspace) SettingsRoots(context.Context, *api.Session) []string     { return []string{w.path} }
+func (w stubWorkspace) SettingsPath(context.Context, *api.Session) string    { return w.path }
+func (w stubWorkspace) RootCount(context.Context, *api.Session) int          { return 1 }
+func (w stubWorkspace) SettingsRoots(context.Context, *api.Session) []string { return []string{w.path} }
 
 func TestPlanCloseoutBlocksUnmetCriteriaAndAssertCompletion(t *testing.T) {
 	testutil.FailErr(t, "install anchors", anchorcatalog.InstallBundled())

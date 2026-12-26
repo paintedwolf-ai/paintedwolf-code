@@ -34,7 +34,7 @@ func TestPlanBoundWorkWithNoEvidenceFailsOnlyItsEvidenceCriteria(t *testing.T) {
 	env.startRound(t, settled.ID, "job-a")
 	env.settleRound(t, "job-a")
 	env.jobs["job-a"] = &api.WorkerTask{ID: "job-a", Status: api.WorkerStatusComplete}
-	verdict, err := env.svc.CheckSessionCloseout(t.Context(), env.coord.SessionID, "/repo")
+	verdict, err := env.svc.CheckSessionCloseout(t.Context(), env.coord.SessionID)
 	testutil.FailErr(t, "closeout", err)
 	if !verdict.OK {
 		t.Fatalf("verdict = %+v for a settled worker with no criteria", verdict)

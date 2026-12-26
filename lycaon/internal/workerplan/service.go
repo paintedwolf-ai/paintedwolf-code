@@ -54,7 +54,7 @@ type SourceRunReader interface {
 
 // JobStatusReader looks up worker jobs.
 type JobStatusReader interface {
-	Get(id string) (*api.WorkerTask, bool)
+	ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error)
 }
 
 // SecurityGate checks the scan obligation of a session's latest landed change.
