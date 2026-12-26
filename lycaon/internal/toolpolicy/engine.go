@@ -78,7 +78,7 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 	if e.deps.ToolAccess != nil {
 		filter.ToolAccess = e.deps.ToolAccess(ctx, sess)
 	}
-	if roots, ok := coordinatorTurnFrameProjectRootCount(ctx); ok {
+	if roots, ok := projectRootCountFromContext(ctx); ok {
 		filter.ProjectRootCount = roots
 		filter.Rootless = roots == 0
 	} else if e.deps.ProjectRootCount != nil && sess != nil {
