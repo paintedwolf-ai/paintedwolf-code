@@ -319,6 +319,20 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 	if len(reads) != 0 {
 		t.Fatalf("GET /v1/workers/history recorded coordinator reads: %+v", reads)
 	}
+
+	// An accounted round without changes is read only when projecting the page.
+	_, err = env.records.AccountResult(ctx, coord, workerrecords.Op{ID: "account-2"}, res2)
+	testutil.FailErr(t, "account round 2", err)
+	_, err = env.sqlDB.ExecContext(ctx, "UPDATE worker_jobs SET merge_status = 'invalid' WHERE id = ?", job2)
+	testutil.FailErr(t, "damage round 2", err)
+	failed, _ := env.getHistory(t, url.Values{
+		"project_id": {env.projectID},
+		"session_id": {env.sessionID},
+		"worker":     {created.WorkerID},
+	})
+	if failed.Code != http.StatusInternalServerError {
+		t.Fatalf("history with an unreadable round returned %d", failed.Code)
+	}
 }
 
 func TestListWorkersFamilyScopeAndRoundWorkerSummary(t *testing.T) {
