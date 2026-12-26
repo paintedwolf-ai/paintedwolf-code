@@ -186,7 +186,6 @@ func (ev *sqlEvidence) ExternalCustody(ctx context.Context, sessionID, projectDi
 	return evidence.LedgerOrigins{Ledger: metaLedger, Roots: roots}, nil
 }
 
-
 // AbandonProgramPublication is the single operation for giving up a preparing
 // publication when a command fails before staging or is recovered after host
 // loss: if an early fallback record exists, its verified written origins are
