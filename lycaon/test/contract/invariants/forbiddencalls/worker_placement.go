@@ -9,8 +9,7 @@ import (
 const placementDir = "internal/workerplacement"
 
 var workerPlacement = []invariants.Invariant{{
-	Name:  "worker-placement-ownership",
-	Claim: "Folder reservations and releases hold the registry lock. Only an explicit purge may recursively remove a placement folder.",
+	Name: "worker-placement-ownership",
 	Anchors: []invariants.Anchor{
 		invariants.Func(placementDir, "reserve"),
 		invariants.Func(placementDir, "forget"),

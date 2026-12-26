@@ -96,6 +96,10 @@ func removeUnusedFolder(folder Folder) error {
 			return nil
 		}
 		if want, known := exclusionFiles()[path]; known && entry.Type().IsRegular() {
+			info, err := entry.Info()
+			if err != nil || info.Size() != int64(len(want)) {
+				return fmt.Errorf("unexpected file in placement folder: %s", path)
+			}
 			body, err := root.ReadFile(path)
 			if err == nil && string(body) == want {
 				files = append(files, path)

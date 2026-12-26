@@ -1,0 +1,54 @@
+//go:build darwin || linux
+
+package workspace
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testvolume"
+	"github.com/lycaon/lycaon/internal/workerplacement"
+)
+
+func TestPlacementResumesBeforeFirstWorkerFile(t *testing.T) {
+	volume, ran := testvolume.Shared(t, testvolume.Movable)
+	if ran {
+		return
+	}
+	project := volume.Dir(t, "project")
+	writeTree(t, project, map[string]string{"file": "base"})
+	filesystem := Filesystem{CloneFile: testvolume.CopyAsClone}
+	before := newPlacementFixture(t, filesystem)
+	roots := []projectroot.RootRef{{ID: projectroot.SingleRootID, Label: "source", Path: project, IsPrimary: true}}
+	logical := before.mgr.jobRoot(project, "interrupted")
+	placement, err := before.mgr.decidePlacement(t.Context(), logical, roots, roots)
+	testutil.FailErr(t, "reserve before interruption", err)
+	if placement.Folder == nil {
+		t.Fatal("expected a second volume placement")
+	}
+	root := enginepaths.JobBranchDir(placement.Base, project, "interrupted")
+	if _, err := os.Lstat(root); !os.IsNotExist(err) {
+		t.Fatalf("worker folder before preparation: %v", err)
+	}
+	after := placementFixtureAt(t, before.state, filesystem)
+	other, err := after.mgr.CreateWorkerWorkspace(t.Context(), project, "other")
+	testutil.FailErr(t, "create other worker", err)
+	testutil.FailErr(t, "finish other worker", after.mgr.DestroyWorkerWorkspace(t.Context(), other))
+	if !workerplacement.Reachable(*placement.Folder) {
+		t.Fatal("interrupted placement disappeared when the other worker finished")
+	}
+	resumed, err := after.mgr.CreateWorkerWorkspace(t.Context(), project, "interrupted")
+	testutil.FailErr(t, "resume preparation", err)
+	data, err := os.ReadFile(filepath.Join(resumed.Root, "file"))
+	if resumed.Root != root || err != nil || string(data) != "base" {
+		t.Fatalf("resumed at %q, want %q with base file, got %q err=%v", resumed.Root, root, data, err)
+	}
+	testutil.FailErr(t, "finish resumed worker", after.mgr.DestroyWorkerWorkspace(t.Context(), resumed))
+	if _, err := os.Lstat(placement.Folder.Path); !os.IsNotExist(err) {
+		t.Fatalf("placement after last user: %v", err)
+	}
+}
