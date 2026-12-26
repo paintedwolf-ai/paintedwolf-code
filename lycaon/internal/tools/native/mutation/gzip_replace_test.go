@@ -23,12 +23,12 @@ func TestGzipAndGunzipDuplicateOperands(t *testing.T) {
 	} {
 		t.Run(askMode.name, func(t *testing.T) {
 			for _, tc := range []struct {
-				name      string
-				cmd       []string
-				src       string
-				dst       string
-				seedSrc   func(*testing.T) []byte
-				checkDst  func(*testing.T, []byte)
+				name     string
+				cmd      []string
+				src      string
+				dst      string
+				seedSrc  func(*testing.T) []byte
+				checkDst func(*testing.T, []byte)
 			}{
 				{
 					name:    "gzip_no_force",
@@ -117,13 +117,13 @@ func TestGzipAndGunzipDuplicateOperands(t *testing.T) {
 
 func TestGzipAndGunzipSourceChangedBetweenAskAndAnswer(t *testing.T) {
 	for _, op := range []struct {
-		name       string
-		cmd        []string
-		src        string
-		dst        string
-		initial    func(*testing.T) []byte
-		modified   func(*testing.T) []byte
-		checkKept  func(*testing.T, []byte, bool)
+		name      string
+		cmd       []string
+		src       string
+		dst       string
+		initial   func(*testing.T) []byte
+		modified  func(*testing.T) []byte
+		checkKept func(*testing.T, []byte, bool)
 	}{
 		{
 			name:     "gzip",
