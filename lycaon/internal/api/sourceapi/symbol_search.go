@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/symbolsearch"
 )
 
@@ -208,8 +209,8 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 				return false
 			}
 			defer func() { _ = r.Close() }()
-			info, err := r.Lstat(filepath.FromSlash(relPath))
-			if err != nil {
+			info, err := declindex.LstatInRoot(r, filepath.FromSlash(relPath))
+			if err != nil || !info.Mode().IsRegular() {
 				return false
 			}
 			return sourcecatalog.FileRevisionKey(info) == revisionKey

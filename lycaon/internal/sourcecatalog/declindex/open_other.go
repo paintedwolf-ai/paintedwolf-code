@@ -3,8 +3,14 @@
 package declindex
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+)
+
+var (
+	errSymlinkComponent = errors.New("symlink in path")
+	errNotDirComponent  = errors.New("not a directory")
 )
 
 func (o *rootFileOpener) initRootFD() {}
@@ -12,6 +18,8 @@ func (o *rootFileOpener) initRootFD() {}
 func (o *rootFileOpener) closeRootFD() error { return nil }
 
 func isSymlinkOrEscapeErr(error) bool { return false }
+
+func isNotDirErr(error) bool { return false }
 
 func openRootFallback(osRoot *os.Root, fsPath string) (*os.File, error) {
 	return osRoot.Open(fsPath)
