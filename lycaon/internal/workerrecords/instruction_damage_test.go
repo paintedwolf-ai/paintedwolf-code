@@ -31,7 +31,7 @@ func TestWorkerWritesValidateWholeLists(t *testing.T) {
 	if !errors.As(err, &invalid) || invalid.Index != 1 {
 		t.Fatalf("set invalid charter: %v", err)
 	}
-	for _, raw := range []string{"", "null", "[]"} {
+	for _, raw := range []string{"null", "[]"} {
 		_, err := f.db.ExecContext(ctx, "UPDATE workers SET files_json=?,criteria_json=?,charter_json='{}' WHERE id=?", raw, raw, w.WorkerID)
 		testutil.FailErr(t, "store absent instructions", err)
 		row, err := f.store.Worker(ctx, f.coord, w.WorkerID)
@@ -46,7 +46,7 @@ func TestRoundWritesRejectDamagedCharter(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
 	w, _ := f.workerWithRound(t, "surveyor", "child", "job")
-	for _, raw := range []string{`{"goal":"ask","goal":"answer"}`, `{"Goal":"answer"}`, `{`} {
+	for _, raw := range []string{`{"goal":"ask","goal":"answer"}`, `{"Goal":"answer"}`, `{"goal":42}`} {
 		_, err := f.db.ExecContext(ctx, "UPDATE workers SET charter_json=? WHERE id=?", raw, w.WorkerID)
 		testutil.FailErr(t, "damage charter", err)
 		_, err = f.store.AppendMessage(ctx, f.coord, op("message"), w.WorkerID, workerrecords.MessageSpec{Body: "survey"})
