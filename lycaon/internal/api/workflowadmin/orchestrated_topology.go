@@ -69,7 +69,8 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 		releaseMark()
 		if runErr == nil && runCtx.Err() == nil {
 			if current, getErr := s.Runs.Runs.Get(runCtx, run.ID); getErr == nil && current != nil &&
-				current.Status == wire.WorkflowRunStatusRunning && s.phaseHasUnrecordedTopologyStage(runCtx, manifest, current) {
+				current.Status == wire.WorkflowRunStatusRunning && current.Revision != run.Revision &&
+				s.phaseHasUnrecordedTopologyStage(runCtx, manifest, current) {
 				s.StartOrchestratedTopologyForRun(runCtx, sessionID, current)
 			}
 			return

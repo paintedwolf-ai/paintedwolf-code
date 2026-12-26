@@ -988,8 +988,16 @@ func TestStartOrchestratedTopologyRestartsWhenPhaseReenteredBeforeMarkRelease(t 
 		secondDone:   secondDone,
 	}
 	wrapper.onFirstReturn = func(rCtx context.Context) {
-		// Re-entry start arrives while the first run still holds its active mark:
-		// this call returns silently, and the first run must re-read after releaseMark.
+		// Advance into triage (bumping revision with an unrecorded bound stage)
+		// and attempt StartOrchestratedTopologyForRun while the first run still
+		// holds its active mark: that call returns silently, and the first run
+		// must re-read after releaseMark and start triage.
+		_ = wfMgr.Phases.RecordTopologyStages(rCtx, run.ID, map[string]string{
+			"hunt_races":       "ok",
+			"hunt_correctness": "ok",
+			"hunt_edges":       "ok",
+		}, nil, "")
+		_, _ = wfMgr.Phases.TryAutoAdvance(rCtx, run.ID)
 		cur, getErr := wfMgr.Store.Runs.Get(rCtx, run.ID)
 		if getErr == nil && cur != nil {
 			f.handler.Topology.StartOrchestratedTopologyForRun(rCtx, sess.ID, cur)

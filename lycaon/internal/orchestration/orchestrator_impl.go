@@ -711,6 +711,9 @@ func (o *OrchestratorImpl) executePipelineStage(
 		case api.LegStatusDispatched, api.LegStatusRunning, api.LegStatusHeld, api.LegStatusRetryPending:
 		}
 		if _, err := o.waitForUnit(ctx, batchID, unitID); err != nil {
+			if errors.Is(err, ErrTopologyUnitNotFound) {
+				return pipelineStageResult{}, nil
+			}
 			return pipelineStageResult{}, err
 		}
 	}
