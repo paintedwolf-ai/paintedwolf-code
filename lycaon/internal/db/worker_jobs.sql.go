@@ -1994,6 +1994,7 @@ func (q *Queries) ListWorkerJobs(ctx context.Context, statusesJson string) ([]Wo
 const listWorkerJobsForBranchRetention = `-- name: ListWorkerJobsForBranchRetention :many
 SELECT id, project_id, status, merge_status, workspace_overlay_id, workspace_relpath
 FROM worker_jobs
+WHERE workspace_relpath IS NOT NULL AND workspace_relpath != ''
 ORDER BY created_at, id
 `
 
@@ -2058,97 +2059,6 @@ type ListWorkflowWorkerJobsParams struct {
 
 func (q *Queries) ListWorkflowWorkerJobs(ctx context.Context, arg ListWorkflowWorkerJobsParams) ([]WorkerJobs, error) {
 	rows, err := q.db.QueryContext(ctx, listWorkflowWorkerJobs, arg.WorkflowRunID, arg.StatusesJson)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []WorkerJobs
-	for rows.Next() {
-		var i WorkerJobs
-		if err := rows.Scan(
-			&i.ID,
-			&i.ProjectID,
-			&i.WorkspaceRootID,
-			&i.WorkspacePath,
-			&i.WorkspaceKey,
-			&i.DelegationID,
-			&i.LegID,
-			&i.ParentSessionID,
-			&i.SourceToolCallID,
-			&i.SourceArgsDigest,
-			&i.ChildSessionID,
-			&i.WorkflowRunID,
-			&i.WorkflowPhase,
-			&i.WorkflowWorkID,
-			&i.ExecutionTarget,
-			&i.RunnerID,
-			&i.ClaimedBy,
-			&i.ClaimToken,
-			&i.Attempt,
-			&i.HeartbeatAt,
-			&i.LeaseExpiresAt,
-			&i.AgentType,
-			&i.Status,
-			&i.SpawnReason,
-			&i.Prompt,
-			&i.Brief,
-			&i.FilesJson,
-			&i.ScopeJson,
-			&i.ResultJson,
-			&i.Error,
-			&i.FailureJson,
-			&i.CreatedAt,
-			&i.StartedAt,
-			&i.CompletedAt,
-			&i.WorkspaceBaselineID,
-			&i.WorkspaceOverlayID,
-			&i.WorkspaceRelpath,
-			&i.MergeStatus,
-			&i.OverlayID,
-			&i.MaxToolLoops,
-			&i.BudgetRequestJson,
-			&i.ToolLoopsUsed,
-			&i.ToolCallsUsed,
-			&i.CancelRequestedAt,
-			&i.MergeClaimToken,
-			&i.MergeHeartbeatAt,
-			&i.MergeLeaseExpiresAt,
-			&i.HoldReason,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listWorkspaceWorkerJobs = `-- name: ListWorkspaceWorkerJobs :many
-WITH filter AS (SELECT CAST(?2 AS TEXT) AS statuses)
-SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,
-       execution_target, runner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at,
-       agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
-       error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
-       overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason
-FROM worker_jobs, filter
-WHERE workspace_key = ?1
-  AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
-ORDER BY created_at, id
-`
-
-type ListWorkspaceWorkerJobsParams struct {
-	WorkspaceKey string `json:"workspace_key"`
-	StatusesJson string `json:"statuses_json"`
-}
-
-func (q *Queries) ListWorkspaceWorkerJobs(ctx context.Context, arg ListWorkspaceWorkerJobsParams) ([]WorkerJobs, error) {
-	rows, err := q.db.QueryContext(ctx, listWorkspaceWorkerJobs, arg.WorkspaceKey, arg.StatusesJson)
 	if err != nil {
 		return nil, err
 	}

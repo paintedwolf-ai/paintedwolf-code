@@ -20,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workertopology"
 	"github.com/lycaon/lycaon/internal/workspace"
-	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // Runtime manages worker queues, records, executors, cancellations, and workspaces.
@@ -41,10 +40,7 @@ type Runtime struct {
 	Records         *workerrecords.Store
 	Plan            *workerplan.Service
 	Topology        *workertopology.Runtime
-	// LaneRoots lists every open worker's current lane, which branch
-	// reconciliation keeps.
-	LaneRoots func(context.Context) ([]string, error)
-	deps      Dependencies
+	deps            Dependencies
 }
 
 // SetRepoProvider binds the repo provider to the worker context loader.
@@ -146,30 +142,14 @@ func (r *Runtime) ReconcileWorkerSandboxes(ctx context.Context, roots []string) 
 	if r.BranchRoot == "" || r.Queue == nil {
 		return 0, nil
 	}
-	loadRetainedJobs := func(c context.Context) (map[string]struct{}, error) {
-		jobs, err := r.Queue.Branches.ListBranchJobs(c)
-		if err != nil {
-			return nil, err
-		}
-		retained := make(map[string]struct{}, len(jobs))
-		for _, job := range jobs {
-			retained[job.ID] = struct{}{}
-			if job.Branch != "" {
-				retained[job.Branch] = struct{}{}
-			}
-		}
-		return retained, worker.RetainLanes(c, retained, r.LaneRoots)
-	}
 	settle := r.SandboxSettler()
-	removed, err := workspace.ReconcileSandboxRoots(ctx, r.BranchRoot, roots, settle, loadRetainedJobs)
+	removed, err := workspace.ReconcileSandboxRoots(ctx, r.BranchRoot, roots, settle, r.Queue.Branches.ReferencedBranchNames)
 	var errs []error
 	if err != nil {
 		errs = append(errs, err)
 	}
 	for _, root := range roots {
-		removedJobs, jobErr := worker.ReconcileProjectSandboxes(ctx, r.BranchRoot, root, settle, func(c context.Context) ([]wire.WorkerTask, error) {
-			return r.Tasks.ListByWorkspacePath(c, root)
-		}, r.LaneRoots)
+		removedJobs, jobErr := workspace.ReconcileStaleSandboxes(ctx, r.BranchRoot, root, settle, r.Queue.Branches.ReferencedBranchNames)
 		removed += removedJobs
 		if jobErr != nil {
 			errs = append(errs, jobErr)

@@ -6,8 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/worker"
-	wire "github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/workspace"
 )
 
 const (
@@ -59,7 +58,7 @@ func (s *Sandboxes) ScheduleProjectSandboxReconcile(projectID, workspacePath str
 }
 
 func (s *Sandboxes) reconcileProjectSandboxes(ctx context.Context, projectID, workspacePath string) int {
-	if s.Tasks == nil {
+	if s.Branches == nil {
 		return 0
 	}
 	projectID = strings.TrimSpace(projectID)
@@ -67,9 +66,7 @@ func (s *Sandboxes) reconcileProjectSandboxes(ctx context.Context, projectID, wo
 	if projectID == "" || workspacePath == "" {
 		return 0
 	}
-	removed, err := worker.ReconcileProjectSandboxes(ctx, s.WorkerBranchRoot, workspacePath, s.SettleWorker, func(ctx context.Context) ([]wire.WorkerTask, error) {
-		return s.Tasks.ListByWorkspacePath(ctx, workspacePath)
-	}, s.LaneRoots)
+	removed, err := workspace.ReconcileStaleSandboxes(ctx, s.WorkerBranchRoot, workspacePath, s.SettleWorker, s.Branches.ReferencedBranchNames)
 	if err != nil {
 		slog.WarnContext(ctx, "reconcile worker sandboxes", "project_id", projectID, "workspace_path", workspacePath, "err", err)
 		return removed

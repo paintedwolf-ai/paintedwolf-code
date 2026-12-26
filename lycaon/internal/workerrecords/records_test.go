@@ -2,11 +2,11 @@ package workerrecords_test
 
 import (
 	"errors"
-	"slices"
 	"strconv"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 )
 
@@ -256,10 +256,15 @@ func TestOpenLaneRootsListCurrentLanesOfOpenWorkers(t *testing.T) {
 	_, err = f.store.Close(t.Context(), f.coord, op("close"), closed.WorkerID, "withdrawn")
 	testutil.FailErr(t, "close", err)
 
-	roots, err := f.store.OpenLaneRoots(t.Context())
-	testutil.FailErr(t, "open lane roots", err)
-	if !slices.Equal(roots, []string{"/lanes/open.2"}) {
-		t.Fatalf("open lane roots = %v", roots)
+	roots, err := worker.NewSQLServices(f.db, 4).Queue.Branches.ReferencedBranchNames(t.Context())
+	testutil.FailErr(t, "read referenced branches", err)
+	for _, name := range []string{"open.2", "job-1", "job-2"} {
+		if _, ok := roots[name]; !ok {
+			t.Fatalf("missing current lane or preparing job %q in %v", name, roots)
+		}
+	}
+	if len(roots) != 3 {
+		t.Fatalf("closed or superseded lane still referenced: %v", roots)
 	}
 }
 

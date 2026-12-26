@@ -23,7 +23,11 @@ func TestSandboxReconciliationPreservesDetachedDurableWorker(t *testing.T) {
 	detached, current := t.TempDir(), t.TempDir()
 	id, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "enqueue retained worker", err)
-	retained := enginepaths.JobBranchDir(runtime.BranchRoot, detached, id)
+	retained := enginepaths.JobBranchDir(runtime.BranchRoot, detached, "lane.1")
+	rel, err := filepath.Rel(filepath.Dir(runtime.BranchRoot), retained)
+	testutil.FailErr(t, "relative branch", err)
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_relpath = ?, status = 'failed' WHERE id = ?`, rel, id)
+	testutil.FailErr(t, "bind detached worker", err)
 	orphan := enginepaths.JobBranchDir(runtime.BranchRoot, detached, "orphan")
 	for _, dir := range []string{retained, orphan} {
 		testutil.FailErr(t, "create sandbox", os.MkdirAll(dir, 0755))
@@ -74,6 +78,44 @@ func TestSandboxReconciliationPreservesDetachedDurableWorker(t *testing.T) {
 	for _, dir := range []string{retained, unresolved} {
 		if _, err := os.Stat(dir); err != nil {
 			t.Fatalf("failed durable lookup removed %s: %v", dir, err)
+		}
+	}
+}
+
+func TestProjectOpenKeepsOnlyReferencedWorkerFolders(t *testing.T) {
+	ctx := t.Context()
+	database := testdbfixture.Open(t, "reopen.db")
+	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
+	root := enginepaths.WorkerBranchesRootUnder(t.TempDir())
+	project := t.TempDir()
+	for _, status := range []api.WorkerStatus{api.WorkerStatusFailed, api.WorkerStatusCanceled, api.WorkerStatusComplete} {
+		for _, keep := range []bool{false, true} {
+			q := New(database, nil, worker.WorkersConfig{}).Queue
+			id, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal})
+			testutil.FailErr(t, "enqueue job", err)
+			dir := enginepaths.JobBranchDir(root, project, id)
+			testutil.FailErr(t, "create branch", os.MkdirAll(dir, 0o755))
+			testutil.FailErr(t, "record evidence", os.WriteFile(filepath.Join(dir, "edit"), []byte(id), 0o600))
+			rel, err := filepath.Rel(filepath.Dir(root), dir)
+			testutil.FailErr(t, "relative branch", err)
+			_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET status = ?, merge_status = 'aborted', workspace_relpath = CASE WHEN ? THEN ? END WHERE id = ?`, status, keep, rel, id)
+			testutil.FailErr(t, "record settlement", err)
+			for start := range 2 {
+				engine := New(database, nil, worker.WorkersConfig{})
+				engine.BranchRoot = root
+				removed, err := engine.ReconcileWorkerSandboxes(ctx, []string{project})
+				want := 0
+				if !keep && start == 0 {
+					want = 1
+				}
+				if err != nil || removed != want {
+					t.Fatalf("%s keep=%v start=%d removed=%d err=%v", status, keep, start, removed, err)
+				}
+				raw, err := os.ReadFile(filepath.Join(dir, "edit"))
+				if keep && (err != nil || string(raw) != id) || !keep && !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("%s keep=%v start=%d bytes=%q err=%v", status, keep, start, raw, err)
+				}
+			}
 		}
 	}
 }
