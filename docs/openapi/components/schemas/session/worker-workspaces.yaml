@@ -45,7 +45,7 @@ components:
       x-go-generate: true
       type: object
       additionalProperties: false
-      required: [workspace_key, binding_job_id, label, state, roots]
+      required: [workspace_key, label, state, roots]
       description: Summary of one worker's own copy of the project in a session family.
       properties:
         workspace_key:
@@ -59,6 +59,7 @@ components:
           type: string
           format: uuid
         binding_job_id:
+          description: Job bound to this preparation. Absent when no job has used it.
           type: string
           format: uuid
         worker_name:
