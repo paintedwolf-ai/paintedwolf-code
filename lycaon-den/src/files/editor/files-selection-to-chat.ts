@@ -44,7 +44,7 @@ export async function addEditorSelectionToChat(
   args: AddSelectionToChatArgs,
 ): Promise<{ ok: true; attachedRange: boolean } | { ok: false; reason: string }> {
   const rootId = args.rootId.trim();
-  const path = args.path.trim();
+  const path = args.path;
   if (!rootId || !path) {
     return { ok: false, reason: "No file open." };
   }

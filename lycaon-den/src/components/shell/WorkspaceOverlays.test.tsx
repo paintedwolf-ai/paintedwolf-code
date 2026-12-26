@@ -17,14 +17,18 @@ const seams = vi.hoisted(() => ({
   help: null as unknown as ComponentProps<typeof ShortcutHelpOverlay>, diff: null as unknown as ComponentProps<typeof DiffViewerDrawer>,
   focus: vi.fn(async () => undefined), close: vi.fn(async () => undefined),
   diffRequest: { projectId: "project", path: "notes.txt" } as Record<string, unknown>,
-  resolveSourceRequest: vi.fn((args: Record<string, unknown>) => ({
-    status: "resolved" as const,
-    request: {
-      absolutePath: args.rootId === "outside" ? "/tmp/notes.txt" : "/garden/notes.txt",
-      rootId: (args.rootId as string | undefined) ?? "root",
-      ...(args.fileId ? { fileId: args.fileId as string } : {}),
-    },
-  })),
+  resolveSourceRequest: vi.fn((args: Record<string, unknown>) => {
+    const addr = args.address as { kind?: string; rootId?: string } | undefined;
+    const rootId = addr?.kind === "exact" ? addr.rootId : undefined;
+    return {
+      status: "resolved" as const,
+      request: {
+        absolutePath: rootId === "outside" ? "/tmp/notes.txt" : "/garden/notes.txt",
+        rootId: rootId ?? "root",
+        ...(args.fileId ? { fileId: args.fileId as string } : {}),
+      },
+    };
+  }),
 }));
 vi.mock("../project/ProjectLauncher.tsx", () => ({ ProjectLauncher: (p: typeof seams.launcher) => { createEffect(() => ({ ...p }), (next) => { seams.launcher = next; }); return null; } }));
 vi.mock("../search/Crossbar.tsx", () => ({ Crossbar: (p: typeof seams.crossbar) => { createEffect(() => ({ ...p }), (next) => { seams.crossbar = next; }); return null; } }));
@@ -126,8 +130,7 @@ describe("workspace overlays", () => {
       mountOverlays();
       expect(seams.resolveSourceRequest).toHaveBeenCalledWith({
         projectId: "project",
-        rootId: "outside",
-        path: "tmp/notes.txt",
+        address: { kind: "exact", rootId: "outside", path: "tmp/notes.txt" },
         fileId: "file-1",
         intent: "transient",
       });

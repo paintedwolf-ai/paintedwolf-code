@@ -11,6 +11,7 @@ import { type HomeSection } from "../../home/home-model.ts";
 import { diffViewerRequest } from "../../platform/navigation/in-app-diff.ts";
 import { closeItemWindow } from "../../platform/windows/item-windows.ts";
 import { resolveSourceRequest } from "../../platform/navigation/open-source.ts";
+import { displaySourcePath, exactRootAddress } from "../../api/project-path.ts";
 import { focusEditorWindow } from "../../platform/windows/editor-windows.ts";
 import { searchHitToNavTarget } from "../../search/search-hit-nav.ts";
 import { openSearchHit } from "../../search/search-hit-open.ts";
@@ -166,8 +167,9 @@ export function WorkspaceOverlays(props: Props) {
           let request = req;
           const resolved = resolveSourceRequest({
             projectId: req.projectId ?? "",
-            rootId: req.rootId,
-            path: req.path,
+            address: req.rootId
+              ? exactRootAddress(req.rootId, req.path)
+              : displaySourcePath(req.path),
             fileId: req.fileId,
             intent: "transient",
           });

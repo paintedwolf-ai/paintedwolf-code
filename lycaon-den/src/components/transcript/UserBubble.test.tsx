@@ -67,7 +67,9 @@ describe("opening a place from a user message", () => {
     const publish = show({ viewContext: outsideView });
     fireEvent.click(screen.getByTestId("message-view"));
     expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({
-      projectId: "project-1", rootId: "outside", fileId: "file-1", entryKind: "file", line: 4, endLine: 9,
+      projectId: "project-1",
+      address: expect.objectContaining({ kind: "exact", rootId: "outside" }),
+      fileId: "file-1", entryKind: "file", line: 4, endLine: 9,
     }));
     await openSourceLocation.mock.results[0]!.value;
     expect(publish).not.toHaveBeenCalled();
@@ -90,7 +92,8 @@ describe("opening a place from a user message", () => {
     });
     fireEvent.click(screen.getByTestId("transcript-attachment-chip"));
     expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({
-      rootId: "a", path: "src/main.go", entryKind: "file", line: 2, endLine: 5,
+      address: { kind: "exact", rootId: "a", path: "src/main.go" },
+      entryKind: "file", line: 2, endLine: 5,
     }));
   });
 });
@@ -101,7 +104,8 @@ describe("opening a worker's file from a user message", () => {
     show({ viewContext: workerView });
     fireEvent.click(screen.getByTestId("message-view"));
     expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({
-      projectId: "project-1", rootId: "r1", path: "src/config.ts",
+      projectId: "project-1",
+      address: { kind: "exact", rootId: "r1", path: "src/config.ts" },
       workspaceKey: "ws-1", workerLabel: "worker-a", expectedIncarnation: "inc-1",
     }));
   });

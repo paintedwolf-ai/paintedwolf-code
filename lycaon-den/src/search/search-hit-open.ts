@@ -1,6 +1,14 @@
 import type { SearchHit } from "../api/types.ts";
 import { searchHitDisplay } from "./search-hit-display.ts";
-import { openSourceLocation } from "../platform/navigation/open-source.ts";
+import {
+  lookupOpenSourceProjectRoots,
+  openSourceLocation,
+} from "../platform/navigation/open-source.ts";
+import {
+  displaySourcePath,
+  exactRootAddress,
+  resolveExactProjectFile,
+} from "../api/project-path.ts";
 import { confirmAndOpenExternalLink } from "../platform/desktop/external-link.ts";
 
 // File and URL targets bypass transcript navigation.
@@ -11,11 +19,20 @@ export function openSearchHit(
   const display = searchHitDisplay(hit);
   const projectId = hit.project_id?.trim() ?? "";
   if (display.openPath && projectId) {
+    const hitRootId = hit.root_id?.trim();
+    const resolved = !hitRootId
+      ? resolveExactProjectFile(
+          { roots: lookupOpenSourceProjectRoots(projectId) },
+          display.openPath.path,
+        )
+      : null;
+    const rootId = hitRootId || (resolved && !("error" in resolved) ? resolved.rootId : undefined);
     void openSourceLocation({
       intent: "transient",
       projectId,
-      rootId: hit.root_id,
-      path: display.openPath.path,
+      address: rootId
+        ? exactRootAddress(rootId, display.openPath.path)
+        : displaySourcePath(display.openPath.path),
       entryKind: "file",
       line: display.openPath.line,
       focus: true,

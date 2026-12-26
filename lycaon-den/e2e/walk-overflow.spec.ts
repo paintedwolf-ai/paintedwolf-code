@@ -14,7 +14,7 @@ modelIndependentWebE2e("long walks browse, jump by recognizable content, and ret
     const navigationUrl = "/src/platform/navigation/open-source.ts";
     const navigation = await import(/* @vite-ignore */ navigationUrl) as typeof import("../src/platform/navigation/open-source.ts");
     for (let i = 0; i < 12; i++) await navigation.openSourceLocation({
-      projectId, rootId, path: `existing-file-${i}.ts`, intent: "permanent",
+      projectId, address: { kind: "exact", rootId, path: `existing-file-${i}.ts` }, intent: "permanent",
     });
   }, { projectId: project.id, rootId: project.roots[0]!.id });
   await expect.poll(() => page.evaluate(() => document.body.scrollHeight - innerHeight)).toBe(0);

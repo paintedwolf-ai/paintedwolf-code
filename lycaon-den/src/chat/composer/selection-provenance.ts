@@ -25,10 +25,21 @@ function attr(el: Element, name: string): string | undefined {
   return v ? v : undefined;
 }
 
+function rawAttr(el: Element, name: string): string | undefined {
+  const v = el.getAttribute(name);
+  return v && v.length > 0 ? v : undefined;
+}
+
 function closestAttr(from: Element, selector: string, name: string): string | undefined {
   const el = from.closest(selector);
   if (!el) return undefined;
   return attr(el, name);
+}
+
+function closestRawAttr(from: Element, selector: string, name: string): string | undefined {
+  const el = from.closest(selector);
+  if (!el) return undefined;
+  return rawAttr(el, name);
 }
 
 /** Tool viewport rows use `{messageId}:{callId}` — keep the message UUID prefix. */
@@ -77,8 +88,8 @@ export function resolveSelectionProvenance(
     (stream ? attr(stream, "data-project-id") : undefined);
   if (project) prov.projectId = project;
 
-  const denPath = closestAttr(target, "[data-den-source-path]", "data-den-source-path");
-  const dataPath = closestAttr(target, "[data-path]", "data-path");
+  const denPath = closestRawAttr(target, "[data-den-source-path]", "data-den-source-path");
+  const dataPath = closestRawAttr(target, "[data-path]", "data-path");
   const path = denPath ?? dataPath;
   if (path) prov.path = path;
 
@@ -139,9 +150,8 @@ export function formatSelectedTextAttachmentBody(
 }
 
 export function selectionAttachmentFilename(path: string | undefined): string {
-  const p = path?.trim();
+  const p = path ?? "";
   if (!p) return "selection.txt";
-  const norm = p.replace(/\\/g, "/");
-  const base = norm.split("/").filter(Boolean).pop() || p;
+  const base = p.split("/").filter(Boolean).pop() || p;
   return `${base} (selection).txt`;
 }

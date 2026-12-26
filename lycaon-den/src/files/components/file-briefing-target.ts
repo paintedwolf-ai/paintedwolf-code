@@ -168,7 +168,7 @@ function unavailable(
 export function briefingTargetIdentity(target: FileBriefingTarget): string {
   return JSON.stringify([
     target.root_id.trim(),
-    target.path.trim(),
+    target.path,
     target.presentation,
     target.session_id?.trim() ?? "",
     target.workspace_key?.trim() ?? "",

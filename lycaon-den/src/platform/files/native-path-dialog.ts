@@ -30,7 +30,7 @@ export async function nativePathDialog(
     const picked = await invoke<NativePick | null>("pick_path", {
       options: { title, target },
     });
-    const path = typeof picked?.path === "string" ? picked.path.trim() : "";
+    const path = typeof picked?.path === "string" ? picked.path : "";
     if (!path) return null;
     return { path, grant: picked?.grant ?? null };
   } catch (error) {
