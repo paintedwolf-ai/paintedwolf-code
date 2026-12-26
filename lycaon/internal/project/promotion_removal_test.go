@@ -2,7 +2,6 @@ package project
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -555,11 +554,12 @@ func TestInterruptedRemovalUsesOnlyItsOwnProofOfAnEmptyDraft(t *testing.T) {
 				}
 				return
 			}
-			raw, err := os.ReadFile(stageFilePath(p, stageStateFilename))
+			state, err := loadStageState(p)
 			testutil.FailErr(t, "read removal record", err)
-			var state map[string]any
-			testutil.FailErr(t, "decode removal record", json.Unmarshal(raw, &state))
-			delete(state["removal"].(map[string]any), "empty_draft")
+			if state.Removal == nil || !state.Removal.EmptyDraft {
+				t.Fatal("removal did not record the empty draft")
+			}
+			state.Removal.EmptyDraft = false
 			testutil.FailErr(t, "drop proof", writeStageJSON(p, stageStateFilename, state, nil))
 			for range 2 {
 				_, err = NewPromotionEngine(f.reopen(t), nil).Cancel(t.Context(), f.projectID)

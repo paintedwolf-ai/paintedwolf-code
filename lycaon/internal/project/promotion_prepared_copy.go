@@ -26,13 +26,20 @@ const (
 // record RemovalRefused or overwrite an unread stage state.
 var errPreparedCopyChanged = errors.New("prepared workspace changed; it was preserved")
 
-// The plan written before copying stays intact through removal. Only it
-// distinguishes an empty draft from one emptied after the copy.
+// The plan written before copying distinguishes an empty draft from one
+// emptied after the copy. Removal leaves the original plan untouched.
 type stageManifest struct {
 	StagePath string               `json:"stage_path"`
 	SourceID  string               `json:"source_id"`
 	RootMode  os.FileMode          `json:"root_mode"`
 	Entries   []fseffect.TreeEntry `json:"entries"`
+}
+
+// A restart needs the verified subset and its origin from the same write.
+// Without affirmative proof of an empty draft the surviving folder is checked.
+type stageRemoval struct {
+	stageManifest
+	EmptyDraft bool `json:"empty_draft,omitempty"`
 }
 
 // The database digest governs a staged copy until removal starts. A
@@ -42,7 +49,7 @@ type stageState struct {
 	StageID        string               `json:"stage_id,omitempty"`
 	TempName       string               `json:"temp_name,omitempty"`
 	GitEntries     []fseffect.TreeEntry `json:"git_entries,omitempty"`
-	Removal        *stageManifest       `json:"removal,omitempty"`
+	Removal        *stageRemoval        `json:"removal,omitempty"`
 	RemovalRefused bool                 `json:"removal_refused,omitempty"`
 }
 
