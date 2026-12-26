@@ -99,28 +99,28 @@ INSERT INTO worker_rounds (
 
 -- name: GetUnsettledWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, legacy_folder_owners, brief
 FROM worker_rounds WHERE worker_id = ? AND settled_at IS NULL;
 
 -- name: GetWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, legacy_folder_owners, brief
 FROM worker_rounds WHERE worker_id = ? AND ordinal = ?;
 
 -- name: GetWorkerRoundByJob :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, legacy_folder_owners, brief
 FROM worker_rounds WHERE job_id = ?;
 
 -- name: ListWorkerRounds :many
 SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
-       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.brief,
+       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.legacy_folder_owners, r.brief,
        COALESCE(res.id, '') AS result_id
 FROM worker_rounds r LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 WHERE r.worker_id = ? ORDER BY r.ordinal;
 
 -- name: SettleWorkerRoundByJob :execrows
-UPDATE worker_rounds SET settled_at = sqlc.arg(settled_at), checkpoint_id = sqlc.arg(checkpoint_id)
+UPDATE worker_rounds SET settled_at = sqlc.arg(settled_at), checkpoint_id = NULLIF(CAST(sqlc.arg(checkpoint_id) AS TEXT), '')
 WHERE job_id = sqlc.arg(job_id) AND settled_at IS NULL;
 
 -- name: InsertWorkerMessage :exec
@@ -481,7 +481,7 @@ SELECT CAST(COALESCE((SELECT latest.job_id FROM worker_rounds origin
 
 -- name: ListWorkerRoundsBefore :many
 SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
-       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.brief,
+       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.legacy_folder_owners, r.brief,
        COALESCE(res.id, '') AS result_id
 FROM worker_rounds r LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 WHERE r.worker_id = sqlc.arg(worker_id) AND r.ordinal < sqlc.arg(before_ordinal)
@@ -489,7 +489,7 @@ ORDER BY r.ordinal DESC LIMIT sqlc.arg(page_limit);
 
 -- name: GetLatestSettledWorkerResultRound :one
 SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
-       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.brief,
+       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.legacy_folder_owners, r.brief,
        res.id AS result_id,
        CAST(COALESCE(d.change_state, '') AS TEXT) AS change_state,
        CAST(COALESCE(d.accounted_at, '') AS TEXT) AS accounted_at
@@ -508,7 +508,7 @@ FROM worker_rounds r
 LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.worker_id = sqlc.arg(worker_id) AND r.ordinal < sqlc.arg(before_ordinal)
-  AND r.settled_at IS NOT NULL AND r.checkpoint_id != ''
+  AND r.settled_at IS NOT NULL AND r.checkpoint_id IS NOT NULL
 ORDER BY r.ordinal DESC LIMIT 1;
 
 -- name: ListRecentSettledWorkerResultIDsBefore :many
@@ -526,14 +526,14 @@ SELECT CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = w.id) AS I
            SELECT 1 FROM worker_rounds r
            JOIN worker_results res ON res.worker_job_id = r.job_id
            LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-           WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL AND r.checkpoint_id != ''
+           WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL AND r.checkpoint_id IS NOT NULL
              AND COALESCE(d.change_state, '') = ''
        ) AS INTEGER) AS has_open_changes,
        CAST(EXISTS (
            SELECT 1 FROM worker_rounds r
            JOIN worker_results res ON res.worker_job_id = r.job_id
            JOIN worker_result_dispositions d ON d.result_id = res.id
-           WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL AND r.checkpoint_id != ''
+           WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL AND r.checkpoint_id IS NOT NULL
              AND d.change_state = 'shelved'
        ) AS INTEGER) AS has_shelved_changes
 FROM workers w
