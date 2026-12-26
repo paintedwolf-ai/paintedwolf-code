@@ -225,7 +225,10 @@ func TestWriteWorkerEnrichmentBindsPersistedBranchRoots(t *testing.T) {
 		}
 		return branch, nil
 	})
-	service.SetTasks(&enrichmentJobs{task: &api.WorkerTask{ID: "write-job", WorkerFolders: api.WorkerFolders{WorkspaceRoot: root}, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}})
+	defer service.Close()
+	jobs := &enrichmentJobs{task: &api.WorkerTask{ID: "write-job", WorkerFolders: api.WorkerFolders{WorkspaceRoot: root}, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}}
+	service.SetTasks(jobs)
+	service.SetBranches(jobs)
 	out, err := service.Enrich(t.Context(), &api.Session{ID: "child", ParentSessionID: "parent"}, tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "write-job"}})
 	testutil.FailErr(t, "bind write branch invocation", err)
 	if out.Source.RecordViewProcess == nil {
