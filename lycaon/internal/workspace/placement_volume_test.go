@@ -552,7 +552,7 @@ func TestStateFolderTreeWinsOverAStaleRecordAfterRestore(t *testing.T) {
 	testutil.FailErr(t, "create", err)
 	restored := fixture.mgr.jobRoot(project, "job")
 	testutil.FailErr(t, "restore tree", os.MkdirAll(restored, 0o750))
-	restoredMeta := filepath.Join(enginepaths.MetaDirForBranchRoot(restored), jobMetaFileName)
+	restoredMeta := filepath.Join(enginepaths.MetaDirForBranchRoot(restored), enginepaths.WorkerRecord.Name())
 
 	logical, ok, err := workerplacement.LogicalFromPhysical(fixture.state, binding.Root)
 	testutil.FailErr(t, "logical", err)

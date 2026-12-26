@@ -43,29 +43,6 @@ func removeVerifiedTree(tree verifiedTree) error {
 	return os.RemoveAll(tree.root)
 }
 
-func removeBranchMetadata(root string) error {
-	dir := enginepaths.MetaDirForBranchRoot(root)
-	// No record can authorize deleting the other contents of this directory.
-	if info, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
-	} else if !info.IsDir() {
-		return fmt.Errorf("%w: %s", ErrBranchRetained, dir)
-	}
-	if info, err := os.Lstat(jobMetaPath(dir)); errors.Is(err, os.ErrNotExist) {
-		if err := os.Remove(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("%w: %w", ErrBranchRetained, err)
-		}
-		return nil
-	} else if err != nil {
-		return err
-	} else if !info.Mode().IsRegular() {
-		return fmt.Errorf("%w: %s", ErrBranchRetained, jobMetaPath(dir))
-	}
-	return os.RemoveAll(dir)
-}
-
 // The caller owns the folder exclusively and has settled any view.
 // Only an unfinished preparation has never been exposed to a worker.
 func removeReleasedTree(ctx context.Context, root string, owner *Manager) error {

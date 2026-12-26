@@ -3,9 +3,9 @@ package workspace
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -108,7 +108,7 @@ func TestForgetPlacedBranchBoundaries(t *testing.T) {
 }
 
 func TestPlacedMirrorReleasePreservesUnverifiedLogicalData(t *testing.T) {
-	for _, variant := range []string{"mirror", "attached", "detached", "invalid", "other project", "other view", "linked", "completed"} {
+	for _, variant := range []string{"mirror", "attached", "detached", "invalid", "other project", "other view", "linked", "completed", "completed attached"} {
 		t.Run(variant, func(t *testing.T) {
 			ctx := t.Context()
 			state, project := t.TempDir(), t.TempDir()
@@ -130,11 +130,11 @@ func TestPlacedMirrorReleasePreservesUnverifiedLogicalData(t *testing.T) {
 			}
 			metaDir := enginepaths.MetaDirForBranchRoot(enginepaths.JobBranchDir(branches, project, job))
 			source := project
-			if variant == "other project" || variant == "completed" {
+			if variant == "other project" || strings.HasPrefix(variant, "completed") {
 				source = t.TempDir()
 			}
 			meta := jobMetaFromLayout(SandboxLayout{Roots: []projectroot.RootRef{{ID: "primary", Label: "repo", Path: source, IsPrimary: true}}})
-			if variant == "completed" {
+			if strings.HasPrefix(variant, "completed") {
 				meta.finishSnapshot()
 			}
 			if variant == "other view" {
@@ -149,7 +149,7 @@ func TestPlacedMirrorReleasePreservesUnverifiedLogicalData(t *testing.T) {
 				target := filepath.Join(t.TempDir(), "elsewhere")
 				testutil.FailErr(t, "move mirror", os.Rename(record, target))
 				testutil.FailErr(t, "link mirror", os.Symlink(target, record))
-			case "attached", "detached", "other project", "other view", "completed":
+			case "attached", "detached", "other project", "other view", "completed", "completed attached":
 				testutil.FailErr(t, "write unrelated contents", os.WriteFile(filepath.Join(metaDir, "saved"), []byte("work"), 0o600))
 			}
 			testutil.FailErr(t, "forget physical branch", forgetPlacedBranch(ctx, state, physical))
@@ -161,25 +161,27 @@ func TestPlacedMirrorReleasePreservesUnverifiedLogicalData(t *testing.T) {
 				if _, err := os.Stat(metaDir); !os.IsNotExist(err) {
 					t.Fatalf("empty mirror directory: %v", err)
 				}
-			case "attached", "detached", "other project", "other view", "completed":
+			case "attached", "detached", "other project", "other view", "completed", "completed attached":
 				_, statErr := os.Lstat(record)
-				mirror := variant == "attached" || variant == "detached"
-				if mirror != errors.Is(statErr, os.ErrNotExist) || !mirror && statErr != nil {
-					t.Fatalf("layout after release: %v", statErr)
-				}
+				testutil.FailErr(t, "keep record beside unknown contents", statErr)
 				m := NewManager(branches, HostSelector(), Filesystem{})
 				_, err := m.RecoverWorkerViews(ctx)
 				testutil.FailErr(t, "restart before sweep", err)
 				none := func(context.Context) (map[string]struct{}, error) { return nil, nil }
-				if variant == "attached" {
+				if variant == "attached" || variant == "completed attached" {
 					_, err = ReconcileStaleSandboxes(ctx, branches, project, m.SettleBranchRuntime, none)
 				} else {
 					_, err = ReconcileSandboxRoots(ctx, branches, nil, m.SettleBranchRuntime, none)
 				}
 				got, readErr := os.ReadFile(filepath.Join(metaDir, "saved"))
-				if err == nil || readErr != nil || string(got) != "work" {
+				if err != nil || readErr != nil || string(got) != "work" {
 					t.Fatalf("sweep=%v data=%q read=%v", err, got, readErr)
 				}
+				_, statErr = os.Lstat(record)
+				testutil.FailErr(t, "keep record through sweep", statErr)
+				b, err := m.CreateWorkerWorkspace(ctx, project, "new-job")
+				testutil.FailErr(t, "start unrelated worker", err)
+				testutil.FailErr(t, "release unrelated worker", m.DestroyWorkerWorkspace(ctx, b))
 			default:
 				_, err := os.Lstat(record)
 				testutil.FailErr(t, "retain unverified record", err)

@@ -105,8 +105,8 @@ func (m *Manager) prepareMaterializedWorkspaceView(ctx context.Context, binding 
 		Identity:    claim.ClaimIdentity{WorkerID: binding.ID, ProjectID: projectID, ViewID: binding.ID, SourceGeneration: 1},
 		Storage: claim.ClaimStorage{
 			RuntimeDir:     workerRuntimeDir(m.branchRoot, binding.Root),
-			BackingDir:     filepath.Join(metaDir, "backing"),
-			MetadataPath:   filepath.Join(metaDir, "view-metadata.json"),
+			BackingDir:     filepath.Join(metaDir, enginepaths.WorkerBacking.Name()),
+			MetadataPath:   filepath.Join(metaDir, enginepaths.WorkerView.Name()),
 			TargetRootDirs: targetDirs,
 		},
 		Grants: grants, FocusPathHints: hints, SelectionFacts: choice.Selection,
@@ -244,7 +244,7 @@ func (m *Manager) settleEvictedMaterializedView(ctx context.Context, branchRoot 
 	}
 	m.forgetBranchViews(clean)
 	releaseBranchClaimState(clean)
-	return os.RemoveAll(filepath.Join(enginepaths.MetaDirForBranchRoot(clean), "backing"))
+	return os.RemoveAll(filepath.Join(enginepaths.MetaDirForBranchRoot(clean), enginepaths.WorkerBacking.Name()))
 }
 
 const materializedGitFormat = 1
@@ -267,7 +267,7 @@ type materializedGitView struct {
 }
 
 func materializedGitRecordPath(branchRoot string) string {
-	return filepath.Join(enginepaths.MetaDirForBranchRoot(branchRoot), "materialized-git.json")
+	return filepath.Join(enginepaths.MetaDirForBranchRoot(branchRoot), enginepaths.WorkerGit.Name())
 }
 
 // Both a new view and a rebuilt one must be identifiable after restart.
@@ -423,7 +423,7 @@ func (m *Manager) reopenMaterializedBranch(ctx context.Context, branchRoot, jobI
 	}
 	eager := adapter.NewEagerCopyAdapter()
 	// The tree holds the result; the old backing only held what the last capture derived from it.
-	backing := filepath.Join(metaDir, "backing")
+	backing := filepath.Join(metaDir, enginepaths.WorkerBacking.Name())
 	if err := os.RemoveAll(backing); err != nil {
 		return nil, err
 	}
@@ -549,7 +549,11 @@ func reopenForRead(ctx context.Context, branchRoot, manifest string) (*adapter.P
 	if view, ok := eager.LoadedView(viewID); ok {
 		return view, nil
 	}
-	return eager.Reopen(ctx, adapter.ReopenRequest{ViewID: viewID, RuntimeDir: filepath.Join(metaDir, "read"), BackingDir: filepath.Join(metaDir, "read", "backing"), StatManifestPath: manifest, ParentLayers: parentLayers})
+	cache := filepath.Join(metaDir, enginepaths.WorkerReadCache.Name())
+	return eager.Reopen(ctx, adapter.ReopenRequest{
+		ViewID: viewID, RuntimeDir: cache, BackingDir: filepath.Join(cache, enginepaths.WorkerBacking.Name()),
+		StatManifestPath: manifest, ParentLayers: parentLayers,
+	})
 }
 
 func materializedDivergencePaths(ctx context.Context, branchRoot string, use BranchUse) ([]string, bool, error) {

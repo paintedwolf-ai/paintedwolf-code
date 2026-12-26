@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -167,8 +166,8 @@ func forgetPlacedBranch(ctx context.Context, stateRoot, branchRoot string) error
 	logical := filepath.Join(enginepaths.WorkerBranchesRootUnder(stateRoot), projectKey, jobID)
 	// A tree here came from restore, and this layout record is its own.
 	if _, err := os.Lstat(logical); os.IsNotExist(err) {
-		if err := removeLayoutMirror(stateRoot, branchRoot, logical); err != nil {
-			slog.WarnContext(ctx, "retaining worker metadata", "path", enginepaths.MetaDirForBranchRoot(logical), "error", err)
+		if err := removeLayoutMirror(ctx, stateRoot, branchRoot, logical); err != nil {
+			reportMetadataOnce(ctx, enginepaths.MetaDirForBranchRoot(logical), err)
 		}
 		removeBranchLocks(logical)
 	} else if err != nil {
@@ -179,7 +178,7 @@ func forgetPlacedBranch(ctx context.Context, stateRoot, branchRoot string) error
 
 // Placement writes only a layout here. It has no authority over a
 // restored checkpoint, another worker's record or additional files.
-func removeLayoutMirror(stateRoot, physical, logical string) error {
+func removeLayoutMirror(ctx context.Context, stateRoot, physical, logical string) error {
 	dir := enginepaths.MetaDirForBranchRoot(logical)
 	info, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -194,7 +193,7 @@ func removeLayoutMirror(stateRoot, physical, logical string) error {
 	path := jobMetaPath(dir)
 	info, err = os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return os.Remove(dir)
+		return removeBranchMetadata(ctx, logical, mirrorMetadata, nil)
 	}
 	if err != nil {
 		return err
@@ -219,10 +218,7 @@ func removeLayoutMirror(stateRoot, physical, logical string) error {
 	}
 	for _, source := range meta.Roots {
 		if enginepaths.ProjectKey(source.Path) == key {
-			if err := os.Remove(path); err != nil {
-				return err
-			}
-			return os.Remove(dir)
+			return removeBranchMetadata(ctx, logical, mirrorMetadata, nil)
 		}
 	}
 	return ErrBranchRetained

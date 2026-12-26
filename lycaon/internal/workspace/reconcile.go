@@ -242,7 +242,7 @@ func removeJobSandboxTreeAndMeta(ctx context.Context, root string) error {
 	if err := removeReleasedTree(ctx, root, nil); err != nil {
 		return err
 	}
-	return removeBranchMetadata(root)
+	return removeBranchMetadata(ctx, root, disposeMetadata, nil)
 }
 
 func sandboxDirModTime(root string) (time.Time, error) {

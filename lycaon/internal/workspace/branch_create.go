@@ -174,8 +174,8 @@ func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Bindi
 		},
 		Storage: claim.ClaimStorage{
 			RuntimeDir:     workerRuntimeDir(m.branchRoot, binding.Root),
-			BackingDir:     filepath.Join(metaDir, "backing"),
-			MetadataPath:   filepath.Join(metaDir, "view-metadata.json"),
+			BackingDir:     filepath.Join(metaDir, enginepaths.WorkerBacking.Name()),
+			MetadataPath:   filepath.Join(metaDir, enginepaths.WorkerView.Name()),
 			TargetRootDirs: targetDirs,
 		},
 		Grants:              grants,
@@ -317,7 +317,7 @@ func (m *Manager) createBranchSkeleton(
 	if err := removeReleasedTree(ctx, branchRoot, m); err != nil {
 		return nil, err
 	}
-	if err := removeBranchMetadata(branchRoot); err != nil {
+	if err := removeBranchMetadata(ctx, branchRoot, replaceMetadata, nil); err != nil {
 		return nil, err
 	}
 	if err := os.Mkdir(branchRoot, 0o750); err != nil {
