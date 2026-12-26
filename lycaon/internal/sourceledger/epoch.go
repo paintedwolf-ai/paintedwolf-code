@@ -120,12 +120,12 @@ func ensureProjectEpochQuery(ctx context.Context, q *db.Queries, cache *TxBatchC
 }
 
 // QueryRootEffects reads the project's (epoch, ordinal) revision and ordered
-// source_effects for one root and branch within a single read transaction snapshot.
+// source_effects for one root and branch within a single read snapshot.
 func (s *History) QueryRootEffects(ctx context.Context, q RootEffectsQuery) (RootEffectsSnapshot, error) {
 	if s == nil || s.sqlDB == nil {
 		return RootEffectsSnapshot{}, fmt.Errorf("ledger not configured")
 	}
-	tx, err := s.sqlDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.BeginReadSnapshot(ctx, s.sqlDB)
 	if err != nil {
 		return RootEffectsSnapshot{}, err
 	}
@@ -140,11 +140,14 @@ func (s *History) QueryRootEffects(ctx context.Context, q RootEffectsQuery) (Roo
 	if err != nil {
 		return RootEffectsSnapshot{}, fmt.Errorf("read source history snapshot revision: %w", err)
 	}
+	if s.readSnapshotHook != nil {
+		s.readSnapshotHook("after_revision")
+	}
 	if snap.Effects, err = rootEffectsTx(ctx, tx, q, snap.Epoch); err != nil {
 		return RootEffectsSnapshot{}, err
 	}
 	if len(snap.Effects) > 0 {
-		if err := s.walk.hydrateEffectAuthors(ctx, q.ProjectID, snap.Effects); err != nil {
+		if err := s.walk.hydrateEffectAuthorsTx(ctx, tx, q.ProjectID, snap.Effects); err != nil {
 			return RootEffectsSnapshot{}, err
 		}
 	}
@@ -256,7 +259,7 @@ func (s *History) IsVersionVisibleOnBranch(
 	if s == nil || s.sqlDB == nil {
 		return false, fmt.Errorf("ledger not configured")
 	}
-	tx, err := s.sqlDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.BeginReadSnapshot(ctx, s.sqlDB)
 	if err != nil {
 		return false, err
 	}
