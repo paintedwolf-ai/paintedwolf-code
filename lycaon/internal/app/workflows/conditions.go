@@ -171,8 +171,6 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 	r.Rules = ruleEngine
 	r.ProjectRules = rules.NewProjectRulesOverlay(r.Conditions, deps.PolicyCodes)
 	r.Rules.Overlay = r.ProjectRules
-	if deps.ProjectSettingsGate != nil {
-		r.Rules.ProjectSettingsApply = deps.ProjectSettingsGate.Applies
-	}
+	r.ProjectSettingsApply = deps.ProjectSettingsGate.Applies
 	return nil
 }

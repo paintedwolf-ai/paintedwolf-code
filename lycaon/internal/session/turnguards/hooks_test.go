@@ -43,7 +43,7 @@ type stubState struct {
 	progress Progress
 }
 
-func (s stubState) ForSession(context.Context, *api.Session) surface.ImplementSessionState {
+func (s stubState) WorkflowForSession(context.Context, *api.Session) surface.ImplementSessionState {
 	return s.state
 }
 

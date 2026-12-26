@@ -47,7 +47,7 @@ func (m *Service) BeforeTool(
 		}
 		return "", blocked, err
 	}
-	implState := m.state.ForSession(ctx, sess)
+	implState := m.state.WorkflowForSession(ctx, sess)
 	surfaceID := m.surface.PromptTurnSurfaceID(sess.ID)
 	progressState, currentProgress := m.progressPrerequisitesWithSnapshot(ctx, sess)
 	root, reviewLoopActive := progressState.RootSessionID, progressState.ReviewLoopActive

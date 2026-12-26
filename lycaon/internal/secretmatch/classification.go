@@ -103,13 +103,20 @@ func (m *Matcher) ClassificationSnapshot(ctx context.Context) map[SecretFingerpr
 
 // CheckClassification refuses a release prepared under withdrawn exceptions.
 func (m *Matcher) CheckClassification(ctx context.Context, previous map[SecretFingerprint]bool) error {
+	if m.classificationWithdrawn(ctx, previous) {
+		return NewAskFault(FaultStageRaise, errors.New("secret classifications changed during review; retry the request"))
+	}
+	return nil
+}
+
+func (m *Matcher) classificationWithdrawn(ctx context.Context, previous map[SecretFingerprint]bool) bool {
 	current := m.ClassificationSnapshot(ctx)
 	for fp := range previous {
 		if !current[fp] {
-			return NewAskFault(FaultStageRaise, errors.New("secret classifications changed during review; retry the request"))
+			return true
 		}
 	}
-	return nil
+	return false
 }
 
 // Protected detects non-disclosable evidence inside a proposed public value.

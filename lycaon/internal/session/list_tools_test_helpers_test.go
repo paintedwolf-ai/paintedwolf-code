@@ -161,7 +161,7 @@ func wireBundledToolPolicyForTest(t *testing.T, mgr *session.Host) {
 	engine, err := rules.NewPostureRuleEngine(postures, packs, condReg)
 	testutil.FailErr(t, "NewPostureRuleEngine", err)
 	mgr.Profiles.SetPostureRegistry(postures)
-	mgr.Coordinator.Guards.SetRules(engine)
+	mgr.Coordinator.Guards.SetRules(engine, nil)
 }
 
 // wirePromptTestManager wires toolhost + posture rules so coordinator Prompt has visible_tools.

@@ -131,6 +131,8 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 		turnProfile, implState := l.resolveTurnProfile(ctx, sess, history, frame)
 		if st != nil {
 			st.turnImplState = implState
+			// The turn outlives the request; the chat does not go with it.
+			st.turnImplState.Transcript = nil
 			st.turnImplStateLoaded = true
 		}
 		surfaceID = turnProfile.SurfaceID

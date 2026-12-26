@@ -27,7 +27,7 @@ type countingState struct {
 	readings int
 }
 
-func (c *countingState) ForSession(context.Context, *api.Session) surface.ImplementSessionState {
+func (c *countingState) WorkflowForSession(context.Context, *api.Session) surface.ImplementSessionState {
 	c.readings++
 	return c.state
 }

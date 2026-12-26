@@ -50,6 +50,8 @@ type EngineDeps struct {
 	ProjectChat      func(context.Context, *api.Session) bool
 	OverlayRootPaths func(context.Context, *api.Session) []string
 	WorkspaceRoots   func(context.Context, *api.Session) ([]projectroot.RootRef, error)
+	// ProjectSettingsApply reports whether a project's own rules bind. Nil is closed.
+	ProjectSettingsApply func(ctx context.Context, projectID string) bool
 }
 
 type engine struct {

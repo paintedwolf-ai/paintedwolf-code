@@ -103,6 +103,9 @@ type ImplementSessionState struct {
 	ProgressSnapshot string
 	// ProgressGatedToolAttemptedSinceIntent includes rejected attempts.
 	ProgressGatedToolAttemptedSinceIntent bool
+	// Transcript is the stored chat these facts were read from, for the rest of
+	// the same step. It is shared, never edited, and nil when the read failed.
+	Transcript []api.Message
 }
 
 // HostLoopWakeTurn reports an explicitly tagged host loop re-entry.

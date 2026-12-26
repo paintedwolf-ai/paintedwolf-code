@@ -1,6 +1,8 @@
 package workflows
 
 import (
+	"context"
+
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/inspector"
@@ -29,4 +31,7 @@ type Runtime struct {
 	Blueprints   *blueprint.Manager
 	Evidence     inspector.EvidenceStore
 	Inspector    *inspector.SimpleInspector
+
+	// ProjectSettingsApply gates a project's own rules.
+	ProjectSettingsApply func(ctx context.Context, projectID string) bool
 }

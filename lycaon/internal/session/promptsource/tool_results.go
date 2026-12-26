@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -20,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/session/toolpresentation"
 	"github.com/lycaon/lycaon/internal/session/turnguards"
-	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -29,14 +29,13 @@ import (
 
 // ToolResults applies host feedback to a returned tool invocation.
 type ToolResults struct {
-	Batch       *batchcontrol.Service
-	Enricher    *guidance.ToolOutputEnricher
-	Frame       inject.CoordinatorTurnFrameSource
-	Guards      *turnguards.Service
-	Guidance    *guidancedelivery.Service
-	Policy      *policyfacts.Service
-	Runtime     *coordinator.Runtime
-	WorkerState *workeroutcomes.State
+	Batch    *batchcontrol.Service
+	Enricher *guidance.ToolOutputEnricher
+	Frame    inject.CoordinatorTurnFrameSource
+	Guards   *turnguards.Service
+	Guidance *guidancedelivery.Service
+	Policy   *policyfacts.Service
+	Runtime  *coordinator.Runtime
 }
 
 func (m *ToolResults) AfterTool(
@@ -99,15 +98,16 @@ func (m *ToolResults) EnrichTool(
 		hostArgs["_pending_feedback_line"] = fmt.Sprintf("pending_feedback: phase `%s`", phaseID)
 	}
 	wfEval := feedback.WorkflowEvaluationContext{}
+	batchPhase := ""
 	if m.Frame != nil {
 		if frame, err := m.Frame.BuildCoordinatorTurnFrame(ctx, sess.ID, sess); err == nil {
 			wfEval = inject.WorkflowEvaluation(frame)
+			batchPhase = batch.Read(frame.ScaffoldVars).Phase
 		} else {
 			slog.ErrorContext(ctx, "coordinator turn frame unavailable; tool-output gate feedback degrades to empty workflow context",
 				"session_id", sess.ID, "tool", tool, "err", err)
 		}
 	}
-	batchPhase := m.WorkerState.ForSession(ctx, sess).BatchPhase
 	enriched := m.Enricher.Enrich(ctx, guidance.EnrichInput{
 		SessionID: sess.ID, Session: sess, Tool: tool, Args: hostArgs, Output: output,
 		PlanProgress: eval.PlanProgress, PlanContent: eval.PlanContent, BlueprintPath: eval.BlueprintPath,

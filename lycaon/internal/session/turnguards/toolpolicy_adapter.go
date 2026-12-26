@@ -57,6 +57,8 @@ func (m *Service) PolicyDependencies() toolpolicy.EngineDeps {
 		ProjectChat:      projectChat,
 		OverlayRootPaths: m.Workspace.SettingsRoots,
 		WorkspaceRoots:   workspaceRoots,
+
+		ProjectSettingsApply: m.projectRulesApply,
 	}
 }
 

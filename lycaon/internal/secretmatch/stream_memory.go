@@ -85,7 +85,6 @@ const (
 type StreamResult struct {
 	InputBytes, OutputBytes int64
 	Redacted                bool
-	ClassificationRevision  string
 }
 
 type streamNeedle struct {

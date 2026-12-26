@@ -36,7 +36,7 @@ type Progress interface {
 	Snapshot(context.Context, string) (progress.Snapshot, error)
 }
 type State interface {
-	ForSession(context.Context, *api.Session) surface.ImplementSessionState
+	WorkflowForSession(context.Context, *api.Session) surface.ImplementSessionState
 	ForSessionWithReading(context.Context, *api.Session) workeroutcomes.SessionReading
 }
 type Decisions interface {
@@ -101,6 +101,7 @@ type Service struct {
 	repoProvider        repoinfo.Provider
 	toolLister          tools.ToolProfileLister
 	rules               toolpolicy.RuleEvaluator
+	projectRulesApply   func(ctx context.Context, projectID string) bool
 	Profiles            *profiles.Service
 	Limits              *sessionlimits.Service
 	toolRejectFormatter *guidance.ToolRejectFormatter
@@ -161,7 +162,11 @@ func (m *Service) ProgramTable(ctx context.Context, profileID, surfaceID string)
 	return table
 }
 
-func (m *Service) SetRules(rules toolpolicy.RuleEvaluator) { m.rules = rules }
+// SetRules installs the rule engine and the gate on a project's own rules.
+func (m *Service) SetRules(rules toolpolicy.RuleEvaluator, projectRulesApply func(ctx context.Context, projectID string) bool) {
+	m.rules, m.projectRulesApply = rules, projectRulesApply
+}
+
 func (m *Service) SetRejects(formatter *guidance.StaticRejectFormatter, toolFormatter *guidance.ToolRejectFormatter) {
 	m.Rejects = formatter
 	m.toolRejectFormatter = toolFormatter

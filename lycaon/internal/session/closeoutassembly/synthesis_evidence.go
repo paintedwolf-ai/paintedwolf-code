@@ -26,7 +26,7 @@ func (m *Service) SetSynthesisCurator(c llm.Curator) {
 }
 
 func (m *Service) synthesisEvidenceDigest(ctx context.Context, sessionID, surfaceID string, state surface.ImplementSessionState) string {
-	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.evidenceStore == nil) || m.synthesisCurator == nil {
+	if m == nil || m.sessionStore == nil || m.evidenceStore == nil || m.synthesisCurator == nil {
 		return ""
 	}
 	sessionID = strings.TrimSpace(sessionID)
@@ -55,8 +55,8 @@ func (m *Service) synthesisEvidenceDigest(ctx context.Context, sessionID, surfac
 		scaffold, _ = m.workflows.Policy.ScaffoldVarsForSession(ctx, sessionID)
 		workflowPhase = m.workflows.Policy.CurrentPhase(ctx, sessionID)
 	}
-	msgs, err := m.transcriptStore.GetMessages(ctx, sessionID)
-	if err != nil || len(msgs) == 0 {
+	msgs := state.Transcript
+	if len(msgs) == 0 {
 		return scaffoldEvidenceDigest(scaffold)
 	}
 	since := api.UserIntentBoundary(msgs)
@@ -121,13 +121,14 @@ func surveyWorkerEnvelope(env workercompletion.WorkerCompletionEnvelope) survey.
 }
 
 // SynthesisEvidenceForAssembly returns a system inject block for wrapup and
-// adjudication alongside the exact closeout observations rendered into it.
+// adjudication alongside the exact closeout observations rendered into it, from
+// the chat state was read from.
 func (m *Service) SynthesisEvidenceForAssembly(ctx context.Context, sess *api.Session, surfaceID string, state surface.ImplementSessionState) (string, *modelcall.CloseoutObservations) {
 	if m == nil || sess == nil || sess.IsWorkerChild() {
 		return "", nil
 	}
 	digest := m.synthesisEvidenceDigest(ctx, sess.ID, surfaceID, state)
-	obs, obsJSON := m.executionObservations(ctx, sess.ID)
+	obs, obsJSON := m.executionObservations(ctx, sess.ID, state)
 	if digest == "" && obsJSON == "" {
 		return "", nil
 	}

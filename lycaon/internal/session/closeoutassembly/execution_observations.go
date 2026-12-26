@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/runeclamp"
@@ -19,19 +20,16 @@ type SourceVerification interface {
 
 func (m *Service) SetSourceVerification(source SourceVerification) { m.sourceVerification = source }
 
-func (m *Service) executionObservations(ctx context.Context, sessionID string) (*modelcall.CloseoutObservations, string) {
-	if m.sessionStore == nil || m.transcriptStore == nil || m.evidenceStore == nil {
-		return nil, ""
-	}
-	messages, err := m.transcriptStore.GetMessages(ctx, sessionID)
-	if err != nil {
+func (m *Service) executionObservations(ctx context.Context, sessionID string, state surface.ImplementSessionState) (*modelcall.CloseoutObservations, string) {
+	// Without the chat the user's current request is unknown.
+	if m.sessionStore == nil || m.evidenceStore == nil || !state.WrapupGatesLoaded {
 		return nil, ""
 	}
 	var summary *api.CompletionReportVerificationSummary
 	if m.sourceVerification != nil {
 		sess, err := m.sessionStore.Get(ctx, sessionID)
 		if err == nil && sess != nil {
-			summary = m.sourceVerification.AssemblyVerificationSummary(ctx, sess, messages)
+			summary = m.sourceVerification.AssemblyVerificationSummary(ctx, sess, state.Transcript)
 		}
 	}
 	var snapshot *progress.Snapshot
@@ -41,7 +39,7 @@ func (m *Service) executionObservations(ctx context.Context, sessionID string) (
 			snapshot = &loaded
 		}
 	}
-	return executionObservationPayload(messages, summary, snapshot)
+	return executionObservationPayload(state.Transcript, summary, snapshot)
 }
 
 // Checklist rows remain model-authored and cannot establish source freshness.

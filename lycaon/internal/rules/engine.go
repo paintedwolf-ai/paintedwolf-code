@@ -52,6 +52,9 @@ type EvalContext struct {
 	PlanProgress     guidance.PlanProgress
 	PostureRules     []string
 	ManifestRules    []string
+
+	// ProjectSettingsApply admits project rules; the zero value is closed.
+	ProjectSettingsApply bool
 }
 
 // RuleOutcome is the result of evaluating ordered rules.

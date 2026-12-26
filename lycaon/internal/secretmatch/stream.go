@@ -12,8 +12,10 @@ const streamReadBytes = 64 << 10
 const referenceContextBytes = len(referenceTokenPrefix) + 36 + 2
 
 // ScreenBytes screens complete streams using the existing catalog window
-// schedule, global exact-match cursors and union rewrite. check is called before
-// every emitted chunk and final settlement. observe must charge retained metadata.
+// schedule, global exact-match cursors and union rewrite. The caller binds the
+// exceptions to ctx and settles them before it releases the output. check is
+// called before every emitted chunk and at the end, so it must be cheap.
+// observe must charge retained metadata.
 // admission charges actual allocations against an aggregate ledger. Pure local
 // reference callers may pass nil; production capture requires aggregate admission.
 func (m *Matcher) ScreenBytes(ctx context.Context, src io.Reader, dst io.Writer, label string, policy StreamPolicy, bounds StreamBounds, admission StreamMemoryAdmission, check func() error, observe func(context.Context, StreamSpan) error) (result StreamResult, err error) {
@@ -26,21 +28,15 @@ func (m *Matcher) ScreenBytes(ctx context.Context, src io.Reader, dst io.Writer,
 	if err := memory.take(8192); err != nil {
 		return result, err
 	}
-	ctx, revision, checkClass, err := m.streamClassifications(ctx, memory)
-	if err != nil {
-		return result, err
-	}
 	originalCheck := check
 	check = func() error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if originalCheck != nil {
-			if err := originalCheck(); err != nil {
-				return err
-			}
+			return originalCheck()
 		}
-		return checkClass()
+		return nil
 	}
 	needles, err := m.streamEvidence(ctx, memory)
 	if err != nil {
@@ -68,7 +64,6 @@ func (m *Matcher) ScreenBytes(ctx context.Context, src io.Reader, dst io.Writer,
 		return result, &StreamLimitError{"screen_label_bytes", int64(window), int64(len(prefix))}
 	}
 	state := streamScreen{matcher: m, memory: memory, needles: needles, hits: streamHits{memory: memory}, bounds: bounds, policy: policy, check: check, observe: observe}
-	state.result.ClassificationRevision = revision
 	if err := state.grow(len(prefix) + streamReadBytes); err != nil {
 		return result, err
 	}

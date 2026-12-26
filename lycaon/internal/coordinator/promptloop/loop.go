@@ -426,7 +426,9 @@ func (l *promptContext) refreshCoordinatorSurface(
 	if l.Deps.OverlayRootPaths != nil {
 		st.coordinatorFrame.OverlayRootPaths = append([]string(nil), l.Deps.OverlayRootPaths(ctx, sess)...)
 	}
-	profile, _ := l.resolveTurnProfile(ctx, sess, st.history, st.coordinatorFrame)
+	profile, state := l.resolveTurnProfile(ctx, sess, st.history, st.coordinatorFrame)
+	// The request built next uses this reading; building it drops the reading.
+	st.coordinatorFrame.SessionState = &state
 	l.pinTurnSurface(st, sessionID, profile.SurfaceID)
 	return nil
 }
