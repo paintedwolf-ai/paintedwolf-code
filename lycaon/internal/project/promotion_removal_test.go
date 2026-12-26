@@ -484,3 +484,46 @@ func TestFinderNameDoesNotHideADirectory(t *testing.T) {
 		t.Fatalf("directory did not survive: %v", err)
 	}
 }
+
+func TestInterruptedRemovalCannotAdoptAReplacementPlan(t *testing.T) {
+	for _, initial := range []string{"queued", "staged", "no state", "digest only"} {
+		t.Run(initial, func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t)
+			stopPromotionAt(t, f, reg, string(PromotionStaged), initial != "queued")
+			p, err := reg.GetPromotion(t.Context(), f.projectID)
+			testutil.FailErr(t, "read promotion", err)
+			plan, err := loadStageManifest(p)
+			testutil.FailErr(t, "read original plan", err)
+			switch initial {
+			case "no state":
+				testutil.FailErr(t, "lose state", os.Remove(stageFilePath(p, stageStateFilename)))
+			case "digest only":
+				clearStageRecord(p)
+			}
+			run := func(engine *PromotionEngine) error {
+				if initial == "queued" {
+					_, err := engine.Run(t.Context(), f.projectID)
+					return err
+				}
+				_, err := engine.Cancel(t.Context(), f.projectID)
+				return err
+			}
+			engine := NewPromotionEngine(f.reopen(t), nil)
+			engine.stageHooks = &stageTestHooks{removeTree: func(string) error { return errPromotionCrash }}
+			if err := run(engine); !errors.Is(err, errPromotionCrash) {
+				t.Fatalf("stop before first unlink: %v", err)
+			}
+			leaveOnlyFinderMetadata(t, f.source)
+			testutil.FailErr(t, "empty draft", os.Remove(filepath.Join(f.source, finderFile)))
+			plan.Entries = plan.Entries[:0]
+			testutil.FailErr(t, "replace plan", writeStageJSON(p, stageManifestFilename, plan, nil))
+			for range 2 {
+				err := run(NewPromotionEngine(f.reopen(t), nil))
+				got, readErr := workspace.TreeSHA256(t.Context(), p.StagePath)
+				if err == nil || readErr != nil || got != f.digest {
+					t.Fatalf("removal returned %v, last copy = %q, %v", err, got, readErr)
+				}
+			}
+		})
+	}
+}
