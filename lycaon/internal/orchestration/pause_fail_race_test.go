@@ -551,18 +551,14 @@ func TestSupervisorBoundWorkflowPhaseAdvancesStraightAndAcrossRestart(t *testing
 			cat := &extpacks.EffectiveCatalog{
 				Loaded: map[string]extpacks.UnitEffective{
 					wfUnitID: {
-						Unit: extpacks.Unit{
-							ID: wfUnitID, Kind: extpacks.KindWorkflow,
-							RelPath: "workflows/sup-flow/workflow.yaml",
-							Raw:     []byte(supervisorWorkflowYAML),
-						},
+						ID: wfUnitID, Kind: extpacks.KindRootForUnitID(wfUnitID), WinnerPackID: "test",
+						Content: []byte(supervisorWorkflowYAML), Status: extpacks.UnitStatusLoaded,
+						Contributions: []extpacks.UnitContribution{{PackID: "test", Path: extpacks.OnDisk("workflows/sup-flow/workflow.yaml"), Content: []byte(supervisorWorkflowYAML)}},
 					},
 					topoUnitID: {
-						Unit: extpacks.Unit{
-							ID: topoUnitID, Kind: extpacks.KindTopology,
-							RelPath: "workflows/_topologies/sup-topo.yaml",
-							Raw:     []byte(supervisorTopologyYAML),
-						},
+						ID: topoUnitID, Kind: extpacks.KindRootForUnitID(topoUnitID), WinnerPackID: "test",
+						Content: []byte(supervisorTopologyYAML), Status: extpacks.UnitStatusLoaded,
+						Contributions: []extpacks.UnitContribution{{PackID: "test", Path: extpacks.OnDisk("workflows/_topologies/sup-topo.yaml"), Content: []byte(supervisorTopologyYAML)}},
 					},
 				},
 			}
