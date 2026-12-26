@@ -32,6 +32,14 @@ const (
 	invocationReceiptSettledAt       = "settled_at TEXT,"
 	invocationReceiptStartCheck      = "settled_at TEXT,\n    CHECK (invoked IS NOT NULL OR owner_started = 1),"
 	invocationReceiptOwnerBackfill   = "CASE WHEN invoked = 1 OR status = 'running' OR (status = 'interrupted' AND invoked = 0) THEN 1 ELSE 0 END"
+
+	invocationMessageHasObject = `tool_result_json IS NOT NULL
+		AND tool_result_json != ''
+		AND json_valid(tool_result_json)
+		AND json_type(tool_result_json, '$.invocation') = 'object'`
+	invocationReceiptNeedsBackfillPre  = `(r.status = 'running' OR (r.status = 'interrupted' AND r.invoked = 0) OR r.failure_code = 'TOOL_OWNER_INTERRUPTED')`
+	invocationReceiptNeedsBackfillPost = `(r.invoked IS NULL OR r.failure_code = 'TOOL_OWNER_INTERRUPTED')`
+	invocationOrphanNeedsBackfill      = `((json_extract(tool_result_json, '$.invocation.status') = 'interrupted' AND json_type(tool_result_json, '$.invocation.invoked') = 'false') OR json_extract(tool_result_json, '$.invocation.failure.code') = 'TOOL_OWNER_INTERRUPTED')`
 )
 
 func applyInvocationReceiptStartState(ctx context.Context, tx *sql.Tx) error {
@@ -49,57 +57,54 @@ func applyInvocationReceiptStartState(ctx context.Context, tx *sql.Tx) error {
 }
 
 func backfillToolResultInvocations(ctx context.Context, tx *sql.Tx) error {
+	const matchedInvokedExpr = `CASE
+		WHEN (SELECT r.invoked IS NULL FROM invocation_receipts r WHERE r.id = json_extract(messages.tool_result_json, '$.invocation.id'))
+		THEN json_set(json_remove(tool_result_json, '$.invocation.invoked'), '$.invocation.owner_started', json('true'))
+		ELSE tool_result_json
+	END`
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE messages
 		SET tool_result_json = CASE
-			WHEN (SELECT r.status FROM invocation_receipts r WHERE r.id = json_extract(messages.tool_result_json, '$.invocation.id')) = 'interrupted'
+			WHEN (SELECT r.failure_code FROM invocation_receipts r WHERE r.id = json_extract(messages.tool_result_json, '$.invocation.id')) = 'TOOL_OWNER_INTERRUPTED'
 			 AND json_type(tool_result_json, '$.invocation.failure') = 'object'
 			THEN json_set(
-				json_remove(tool_result_json, '$.invocation.invoked'),
-				'$.invocation.owner_started', json('true'),
+				`+matchedInvokedExpr+`,
 				'$.invocation.failure.retryable',
 				CASE WHEN (SELECT r.failure_retryable FROM invocation_receipts r WHERE r.id = json_extract(messages.tool_result_json, '$.invocation.id')) = 1
 					THEN json('true') ELSE json('false') END
 			)
-			ELSE json_set(
-				json_remove(tool_result_json, '$.invocation.invoked'),
-				'$.invocation.owner_started', json('true')
-			)
+			ELSE `+matchedInvokedExpr+`
 		END
-		WHERE tool_result_json IS NOT NULL
-		  AND tool_result_json != ''
-		  AND json_valid(tool_result_json)
-		  AND json_type(tool_result_json, '$.invocation') = 'object'
+		WHERE `+invocationMessageHasObject+`
 		  AND json_type(tool_result_json, '$.invocation.id') = 'text'
 		  AND EXISTS (
 			  SELECT 1 FROM invocation_receipts r
 			  WHERE r.id = json_extract(messages.tool_result_json, '$.invocation.id')
-				AND r.invoked IS NULL
+				AND `+invocationReceiptNeedsBackfillPost+`
 		  )`); err != nil {
 		return fmt.Errorf("backfill matched tool result invocations: %w", err)
 	}
+	const orphanInvokedExpr = `CASE
+		WHEN json_extract(tool_result_json, '$.invocation.status') = 'interrupted'
+		 AND json_type(tool_result_json, '$.invocation.invoked') = 'false'
+		THEN json_set(json_remove(tool_result_json, '$.invocation.invoked'), '$.invocation.owner_started', json('true'))
+		ELSE tool_result_json
+	END`
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE messages
 		SET tool_result_json = CASE
-			WHEN json_type(tool_result_json, '$.invocation.failure') = 'object'
+			WHEN json_extract(tool_result_json, '$.invocation.failure.code') = 'TOOL_OWNER_INTERRUPTED'
+			 AND json_type(tool_result_json, '$.invocation.failure') = 'object'
 			THEN json_set(
-				json_remove(tool_result_json, '$.invocation.invoked'),
-				'$.invocation.owner_started', json('true'),
+				`+orphanInvokedExpr+`,
 				'$.invocation.failure.retryable',
 				CASE WHEN json_extract(tool_result_json, '$.invocation.recovery_policy') = 'none'
 					THEN json('true') ELSE json('false') END
 			)
-			ELSE json_set(
-				json_remove(tool_result_json, '$.invocation.invoked'),
-				'$.invocation.owner_started', json('true')
-			)
+			ELSE `+orphanInvokedExpr+`
 		END
-		WHERE tool_result_json IS NOT NULL
-		  AND tool_result_json != ''
-		  AND json_valid(tool_result_json)
-		  AND json_type(tool_result_json, '$.invocation') = 'object'
-		  AND json_extract(tool_result_json, '$.invocation.status') = 'interrupted'
-		  AND json_type(tool_result_json, '$.invocation.invoked') = 'false'
+		WHERE `+invocationMessageHasObject+`
+		  AND `+invocationOrphanNeedsBackfill+`
 		  AND (
 			  json_type(tool_result_json, '$.invocation.id') != 'text'
 			  OR NOT EXISTS (
@@ -109,7 +114,7 @@ func backfillToolResultInvocations(ctx context.Context, tx *sql.Tx) error {
 		  )`); err != nil {
 		return fmt.Errorf("backfill orphaned interrupted tool result invocations: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM compaction_views WHERE instr(view_json, '"interrupted"') > 0`); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM compaction_views WHERE instr(view_json, '"interrupted"') > 0 OR instr(view_json, '"TOOL_OWNER_INTERRUPTED"') > 0`); err != nil {
 		return fmt.Errorf("invalidate interrupted compaction views: %w", err)
 	}
 	return nil
@@ -125,18 +130,23 @@ func invocationReceiptStartStateWrites(ctx context.Context, store DBTX, _ uint64
 	var msgBytes uint64
 	if err := store.QueryRowContext(ctx, `SELECT COALESCE(SUM(length(CAST(tool_result_json AS BLOB)) + 4096), 0)
 		FROM messages
-		WHERE tool_result_json IS NOT NULL
-		  AND tool_result_json != ''
-		  AND json_valid(tool_result_json)
-		  AND json_type(tool_result_json, '$.invocation') = 'object'
+		WHERE `+invocationMessageHasObject+`
 		  AND (
 			  (json_type(tool_result_json, '$.invocation.id') = 'text' AND EXISTS (
 				  SELECT 1 FROM invocation_receipts r
 				  WHERE r.id = json_extract(messages.tool_result_json, '$.invocation.id')
-					AND (r.status = 'running' OR (r.status = 'interrupted' AND r.invoked = 0))
+					AND `+invocationReceiptNeedsBackfillPre+`
 			  ))
-			  OR (json_extract(tool_result_json, '$.invocation.status') = 'interrupted'
-				  AND json_type(tool_result_json, '$.invocation.invoked') = 'false')
+			  OR (
+				  `+invocationOrphanNeedsBackfill+`
+				  AND (
+					  json_type(tool_result_json, '$.invocation.id') != 'text'
+					  OR NOT EXISTS (
+						  SELECT 1 FROM invocation_receipts r
+						  WHERE r.id = json_extract(messages.tool_result_json, '$.invocation.id')
+					  )
+				  )
+			  )
 		  )`).Scan(&msgBytes); err != nil {
 		return 0, err
 	}

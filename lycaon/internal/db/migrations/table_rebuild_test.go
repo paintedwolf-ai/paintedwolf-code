@@ -237,6 +237,7 @@ func TestInvocationReceiptStartStateApplyAndWrites(t *testing.T) {
     id TEXT PRIMARY KEY,
     status TEXT NOT NULL,
     recovery_policy TEXT NOT NULL DEFAULT 'none',
+    failure_code TEXT,
     failure_retryable INTEGER NOT NULL DEFAULT 0,
     invoked INTEGER NOT NULL DEFAULT 0 CHECK (invoked IN (0,1)),
     created_at TEXT NOT NULL,
@@ -248,20 +249,31 @@ func TestInvocationReceiptStartStateApplyAndWrites(t *testing.T) {
 		`CREATE VIEW v_invocation_receipts AS SELECT id, status, invoked FROM invocation_receipts`,
 		`CREATE TABLE messages (id TEXT PRIMARY KEY, tool_result_json TEXT)`,
 		`CREATE TABLE compaction_views (session_id TEXT PRIMARY KEY, view_json TEXT NOT NULL)`,
-		`INSERT INTO invocation_receipts (id, status, recovery_policy, failure_retryable, invoked, settled_at, created_at) VALUES
-			('running_read', 'running', 'none', 0, 0, NULL, '2026-01-01T00:00:00Z'),
-			('interrupted_read', 'interrupted', 'none', 0, 0, '2026-01-01T00:00:01Z', '2026-01-01T00:00:00Z'),
-			('interrupted_write', 'interrupted', 'explicit', 1, 0, '2026-01-01T00:00:01Z', '2026-01-01T00:00:00Z'),
-			('completed_call', 'completed', 'none', 0, 1, '2026-01-01T00:00:01Z', '2026-01-01T00:00:00Z'),
-			('rejected_call', 'rejected', 'none', 0, 0, '2026-01-01T00:00:01Z', '2026-01-01T00:00:00Z')`,
+		`INSERT INTO invocation_receipts (id, status, recovery_policy, failure_code, failure_retryable, invoked, settled_at, created_at) VALUES
+			('running_read', 'running', 'none', NULL, 0, 0, NULL, '2026-01-01T00:00:00Z'),
+			('interrupted_read', 'interrupted', 'none', 'TOOL_OWNER_INTERRUPTED', 0, 0, '2026-01-01T00:00:01Z', '2026-01-01T00:00:00Z'),
+			('interrupted_write', 'interrupted', 'explicit', 'TOOL_OWNER_INTERRUPTED', 1, 0, '2026-01-01T00:00:01Z', '2026-01-01T00:00:00Z'),
+			('ran_int_write', 'interrupted', 'abandon', 'TOOL_OWNER_INTERRUPTED', 1, 1, '2026-01-01T00:00:01Z', '2026-01-01T00:00:00Z'),
+			('ran_int_read', 'interrupted', 'none', 'TOOL_OWNER_INTERRUPTED', 1, 1, '2026-01-01T00:00:01Z', '2026-01-01T00:00:00Z'),
+			('err_int_write', 'error', 'abandon', 'TOOL_OWNER_INTERRUPTED', 1, 1, '2026-01-01T00:00:01Z', '2026-01-01T00:00:00Z'),
+			('completed_call', 'completed', 'none', NULL, 0, 1, '2026-01-01T00:00:01Z', '2026-01-01T00:00:00Z'),
+			('rejected_call', 'rejected', 'abandon', 'DENIED', 1, 0, '2026-01-01T00:00:01Z', '2026-01-01T00:00:00Z')`,
 		`INSERT INTO messages (id, tool_result_json) VALUES
 			('m_int_read', '{"content":"stopped","tool":"read","invocation":{"id":"interrupted_read","status":"interrupted","invoked":false,"recovery_policy":"none","failure":{"code":"TOOL_OWNER_INTERRUPTED","class":"interrupted","retryable":false}}}'),
 			('m_int_write', '{"content":"stopped","tool":"write","tool_args":{"path":"a.txt"},"invocation":{"id":"interrupted_write","status":"interrupted","invoked":false,"recovery_policy":"explicit","failure":{"code":"TOOL_OWNER_INTERRUPTED","class":"interrupted","retryable":true}}}'),
+			('m_ran_int_write', '{"content":"stopped","tool":"write","invocation":{"id":"ran_int_write","status":"interrupted","invoked":true,"recovery_policy":"abandon","failure":{"code":"TOOL_OWNER_INTERRUPTED","class":"interrupted","retryable":true}}}'),
+			('m_ran_int_read', '{"content":"stopped","tool":"read","invocation":{"id":"ran_int_read","status":"interrupted","invoked":true,"recovery_policy":"none","failure":{"code":"TOOL_OWNER_INTERRUPTED","class":"interrupted","retryable":true}}}'),
+			('m_err_int_write', '{"content":"stopped","tool":"write","invocation":{"id":"err_int_write","status":"error","invoked":true,"recovery_policy":"abandon","failure":{"code":"TOOL_OWNER_INTERRUPTED","class":"interrupted","retryable":true}}}'),
 			('m_orphan_int', '{"content":"orphan","tool":"write","invocation":{"id":"deleted_receipt","status":"interrupted","invoked":false,"recovery_policy":"abandon","failure":{"code":"TOOL_OWNER_INTERRUPTED","class":"interrupted","retryable":true}}}'),
-			('m_rejected', '{"content":"denied","tool":"write","invocation":{"id":"rejected_call","status":"rejected","invoked":false,"recovery_policy":"abandon","failure":{"code":"DENIED","class":"host_rejection","retryable":false}}}'),
+			('m_orphan_ran_write', '{"content":"orphan-ran-w","tool":"write","invocation":{"id":"deleted_ran_w","status":"interrupted","invoked":true,"recovery_policy":"abandon","failure":{"code":"TOOL_OWNER_INTERRUPTED","class":"interrupted","retryable":true}}}'),
+			('m_orphan_ran_read', '{"content":"orphan-ran-r","tool":"read","invocation":{"id":"deleted_ran_r","status":"interrupted","invoked":true,"recovery_policy":"none","failure":{"code":"TOOL_OWNER_INTERRUPTED","class":"interrupted","retryable":true}}}'),
+			('m_orphan_err_int', '{"content":"orphan-err","tool":"write","invocation":{"id":"deleted_err","status":"error","invoked":true,"recovery_policy":"abandon","failure":{"code":"TOOL_OWNER_INTERRUPTED","class":"interrupted","retryable":true}}}'),
+			('m_orphan_rejected', '{"content":"orphan-rej","tool":"write","invocation":{"id":"deleted_rej","status":"rejected","invoked":false,"recovery_policy":"abandon","failure":{"code":"DENIED","class":"host_rejection","retryable":true}}}'),
+			('m_rejected', '{"content":"denied","tool":"write","invocation":{"id":"rejected_call","status":"rejected","invoked":false,"recovery_policy":"abandon","failure":{"code":"DENIED","class":"host_rejection","retryable":true}}}'),
 			('m_completed', '{"content":"ok","tool":"read","invocation":{"id":"completed_call","status":"completed","invoked":true,"recovery_policy":"none"}}')`,
 		`INSERT INTO compaction_views (session_id, view_json) VALUES
 			('sess_stale', '{"format":1,"messages":[{"tool_result":{"invocation":{"status":"interrupted","invoked":false}}}]}'),
+			('sess_stale_err', '{"format":1,"messages":[{"tool_result":{"invocation":{"status":"error","invoked":true,"failure":{"code":"TOOL_OWNER_INTERRUPTED"}}}}]}'),
 			('sess_clean', '{"format":1,"messages":[{"tool_result":{"invocation":{"status":"completed","invoked":true}}}]}')`,
 	} {
 		_, err := db.Exec(stmt)
@@ -290,8 +302,11 @@ func TestInvocationReceiptStartStateApplyAndWrites(t *testing.T) {
 		"running_read":      {ownerStarted: 1, invokedValid: false, failureRetryable: 0},
 		"interrupted_read":  {ownerStarted: 1, invokedValid: false, failureRetryable: 1},
 		"interrupted_write": {ownerStarted: 1, invokedValid: false, failureRetryable: 0},
+		"ran_int_write":     {ownerStarted: 1, invokedValid: true, invokedValue: 1, failureRetryable: 0},
+		"ran_int_read":      {ownerStarted: 1, invokedValid: true, invokedValue: 1, failureRetryable: 1},
+		"err_int_write":     {ownerStarted: 1, invokedValid: true, invokedValue: 1, failureRetryable: 0},
 		"completed_call":    {ownerStarted: 1, invokedValid: true, invokedValue: 1, failureRetryable: 0},
-		"rejected_call":     {ownerStarted: 0, invokedValid: true, invokedValue: 0, failureRetryable: 0},
+		"rejected_call":     {ownerStarted: 0, invokedValid: true, invokedValue: 0, failureRetryable: 1},
 	}
 	for id, w := range want {
 		var ownerStarted, failureRetryable int
@@ -323,11 +338,18 @@ func TestInvocationReceiptStartStateApplyAndWrites(t *testing.T) {
 		content       string
 	}
 	wantMsgs := map[string]wantMsg{
-		"m_int_read":   {invokedType: sql.NullString{}, ownerStarted: sql.NullString{String: "true", Valid: true}, retryableType: sql.NullString{String: "true", Valid: true}, content: "stopped"},
-		"m_int_write":  {invokedType: sql.NullString{}, ownerStarted: sql.NullString{String: "true", Valid: true}, retryableType: sql.NullString{String: "false", Valid: true}, content: "stopped"},
-		"m_orphan_int": {invokedType: sql.NullString{}, ownerStarted: sql.NullString{String: "true", Valid: true}, retryableType: sql.NullString{String: "false", Valid: true}, content: "orphan"},
-		"m_rejected":   {invokedType: sql.NullString{String: "false", Valid: true}, ownerStarted: sql.NullString{}, retryableType: sql.NullString{String: "false", Valid: true}, content: "denied"},
-		"m_completed":  {invokedType: sql.NullString{String: "true", Valid: true}, ownerStarted: sql.NullString{}, retryableType: sql.NullString{}, content: "ok"},
+		"m_int_read":         {invokedType: sql.NullString{}, ownerStarted: sql.NullString{String: "true", Valid: true}, retryableType: sql.NullString{String: "true", Valid: true}, content: "stopped"},
+		"m_int_write":        {invokedType: sql.NullString{}, ownerStarted: sql.NullString{String: "true", Valid: true}, retryableType: sql.NullString{String: "false", Valid: true}, content: "stopped"},
+		"m_ran_int_write":    {invokedType: sql.NullString{String: "true", Valid: true}, ownerStarted: sql.NullString{}, retryableType: sql.NullString{String: "false", Valid: true}, content: "stopped"},
+		"m_ran_int_read":     {invokedType: sql.NullString{String: "true", Valid: true}, ownerStarted: sql.NullString{}, retryableType: sql.NullString{String: "true", Valid: true}, content: "stopped"},
+		"m_err_int_write":    {invokedType: sql.NullString{String: "true", Valid: true}, ownerStarted: sql.NullString{}, retryableType: sql.NullString{String: "false", Valid: true}, content: "stopped"},
+		"m_orphan_int":       {invokedType: sql.NullString{}, ownerStarted: sql.NullString{String: "true", Valid: true}, retryableType: sql.NullString{String: "false", Valid: true}, content: "orphan"},
+		"m_orphan_ran_write": {invokedType: sql.NullString{String: "true", Valid: true}, ownerStarted: sql.NullString{}, retryableType: sql.NullString{String: "false", Valid: true}, content: "orphan-ran-w"},
+		"m_orphan_ran_read":  {invokedType: sql.NullString{String: "true", Valid: true}, ownerStarted: sql.NullString{}, retryableType: sql.NullString{String: "true", Valid: true}, content: "orphan-ran-r"},
+		"m_orphan_err_int":   {invokedType: sql.NullString{String: "true", Valid: true}, ownerStarted: sql.NullString{}, retryableType: sql.NullString{String: "false", Valid: true}, content: "orphan-err"},
+		"m_orphan_rejected":  {invokedType: sql.NullString{String: "false", Valid: true}, ownerStarted: sql.NullString{}, retryableType: sql.NullString{String: "true", Valid: true}, content: "orphan-rej"},
+		"m_rejected":         {invokedType: sql.NullString{String: "false", Valid: true}, ownerStarted: sql.NullString{}, retryableType: sql.NullString{String: "true", Valid: true}, content: "denied"},
+		"m_completed":        {invokedType: sql.NullString{String: "true", Valid: true}, ownerStarted: sql.NullString{}, retryableType: sql.NullString{}, content: "ok"},
 	}
 	for id, w := range wantMsgs {
 		var invokedType, ownerStarted, retryableType sql.NullString
