@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -61,7 +62,32 @@ type waitSubscription struct {
 	UntilComplete      bool
 }
 
+// Phase and the pending question come from the same workflow observation.
+type waitWorkflow struct {
+	phase            string
+	pendingUserInput bool
+}
+
+func (l *SessionFacts) waitWorkflow(ctx context.Context, sessionID string) (waitWorkflow, error) {
+	_, vars, err := l.activeRunAndVarsStrict(ctx, sessionID)
+	if err != nil {
+		return waitWorkflow{}, fmt.Errorf("read workflow state for wait: %w", err)
+	}
+	return waitWorkflow{phase: batch.Read(vars).Phase, pendingUserInput: scaffoldvars.HasPendingUserInput(vars)}, nil
+}
+
+func (w waitWorkflow) mustPark() bool {
+	return w.pendingUserInput || w.phase == batch.PhaseClosed
+}
+
+// Before dispatch an idle set can satisfy an explicit all-workers wait.
+// It cannot stand in for an actual completion.
+func (w waitWorkflow) holdIdle(explicitAll bool) bool {
+	return w.phase == batch.PhasePreDispatch && !explicitAll
+}
+
 type waitRequest struct {
+	workflow waitWorkflow
 	waitSubscription
 	Resume         bool
 	TimeoutMS      int
@@ -144,10 +170,7 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 			triggerNames[i] = string(t)
 		}
 		// These states require a real wait even when workers are already idle.
-		batchPhase := loop.Policy.coordinatorBatchState(ctx, tctx.Identity.SessionID).Phase
-		batchClosed := batchPhase == batch.PhaseClosed
-		pendingUserInput := loop.Facts.sessionHasPendingUserInput(ctx, tctx.Identity.SessionID)
-		if !batchClosed && !pendingUserInput && waitSubscribesScanDone(triggers) && !loop.scanCycleOpen(ctx, tctx.Identity.SessionID) {
+		if !request.workflow.mustPark() && waitSubscribesScanDone(triggers) && !loop.scanCycleOpen(ctx, tctx.Identity.SessionID) {
 			retStatus = "scan_done"
 			return waitAlreadySatisfied(
 				"scan_done",
@@ -155,7 +178,7 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 				triggerNames,
 			)
 		}
-		if len(processHandles) == 0 && !batchClosed && !pendingUserInput && waitSubscribesProcessDone(triggers) && !loop.processCycleOpen(tctx.Identity.SessionID, processHandles) {
+		if len(processHandles) == 0 && !request.workflow.mustPark() && waitSubscribesProcessDone(triggers) && !loop.processCycleOpen(tctx.Identity.SessionID, processHandles) {
 			retStatus = "process_done"
 			return waitAlreadySatisfied(
 				"process_done",
@@ -180,7 +203,7 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 				if request.ResumeDeadline.After(loop.clock().Now()) {
 					until, resumed = request.ResumeDeadline, true
 				}
-				if pendingUserInput && args["timeout_ms"] == nil {
+				if request.workflow.pendingUserInput && args["timeout_ms"] == nil {
 					if pendingUntil := loop.Facts.pendingUserInputWaitDeadline(ctx, tctx.Identity.SessionID); pendingUntil.After(until) {
 						until = pendingUntil
 					}
@@ -272,6 +295,10 @@ func prepareWaitRequest(ctx context.Context, loop *WaitSubscriptions, deps WaitT
 		if deps.Store == nil {
 			return waitRequest{}, waitRequestReject(fmt.Errorf("completion waits require a durable wait store"))
 		}
+	}
+	request.workflow, err = loop.Facts.waitWorkflow(ctx, tctx.Identity.SessionID)
+	if err != nil {
+		return waitRequest{}, err
 	}
 	return request, nil
 }

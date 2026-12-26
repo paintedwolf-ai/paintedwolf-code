@@ -938,7 +938,7 @@ func TestWorkerWaitBeforeWriterDispatch(t *testing.T) {
 		{"pending question", pendingAskIdleWaitLoopDeps().WorkflowSource, true, "parked"},
 		{"closed", workflowFixturePorts(closedBatchLoopWF(1)), true, "parked"},
 	} {
-		for _, stage := range []string{"admit", "restart"} {
+		for _, stage := range []string{"admit", "restart", "resume"} {
 			t.Run(tc.name+"/"+stage, func(t *testing.T) {
 				h := newWholeSetHarness(t, "read-only")
 				ctx := t.Context()
@@ -951,19 +951,26 @@ func TestWorkerWaitBeforeWriterDispatch(t *testing.T) {
 				}
 				h.setReading(r, nil)
 				got := "parked"
-				if stage == "admit" {
-					result, err := h.callWait(map[string]any{"conditions": []any{map[string]any{"kind": string(WaitTriggerNextWorkerDone)}}})
-					testutil.FailErr(t, "wait", err)
-					got = result.Status
-				} else {
+				if stage != "admit" {
 					_, err := h.awaitDB.Arm(ctx, awaitstore.Lease{SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator", Deadline: time.Now().UTC().Add(10 * time.Minute), Conditions: []awaitstore.Condition{{Kind: string(WaitTriggerNextWorkerDone)}}, Reason: "wait"})
 					testutil.FailErr(t, "arm", err)
+				}
+				if stage == "restart" {
 					testutil.FailErr(t, "recover", RecoverWaitLeases(ctx, h.loop.Subscriptions, h.awaitDB))
 					_, active, err := h.awaitDB.ForSession(ctx, h.sessionID)
 					testutil.FailErr(t, "lease", err)
 					if !active {
 						got = testutil.Receive(t, "recovered wait", h.resumeCh).Condition.Kind
 					}
+				} else {
+					args := map[string]any{"conditions": []any{map[string]any{"kind": string(WaitTriggerNextWorkerDone)}}}
+					if stage == "resume" {
+						testutil.FailErr(t, "interrupt", h.awaitDB.RetireSession(ctx, h.sessionID, "interrupted", "test"))
+						args = map[string]any{"resume": true}
+					}
+					result, err := h.callWait(args)
+					testutil.FailErr(t, "wait", err)
+					got = result.Status
 				}
 				if got != tc.want {
 					t.Fatalf("wait = %q, want %q", got, tc.want)

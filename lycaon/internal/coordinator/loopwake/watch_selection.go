@@ -9,7 +9,6 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -114,13 +113,10 @@ func evaluateDirectCondition(ctx context.Context, loop *WaitSubscriptions, sessi
 	if workerWinner != nil {
 		return workerWinner, genGuard, nil
 	}
-	batchPhase := loop.Policy.coordinatorBatchState(ctx, sessionID).Phase
-	batchClosed := batchPhase == batch.PhaseClosed
-	pendingUserInput := loop.Facts.sessionHasPendingUserInput(ctx, sessionID)
-	if !batchClosed && !pendingUserInput && waitSubscribesScanDone(triggers) && !loop.scanCycleOpen(ctx, sessionID) {
+	if !request.workflow.mustPark() && waitSubscribesScanDone(triggers) && !loop.scanCycleOpen(ctx, sessionID) {
 		return &awaitstore.Condition{Kind: string(WaitTriggerScanDone), Outcome: awaitstore.OutcomeSatisfied, Report: "No security scans are pending or running for this project."}, genGuard, nil
 	}
-	if len(request.ProcessHandles) == 0 && !batchClosed && !pendingUserInput && waitSubscribesProcessDone(triggers) && !loop.processCycleOpen(sessionID, request.ProcessHandles) {
+	if len(request.ProcessHandles) == 0 && !request.workflow.mustPark() && waitSubscribesProcessDone(triggers) && !loop.processCycleOpen(sessionID, request.ProcessHandles) {
 		return &awaitstore.Condition{Kind: string(WaitTriggerProcessDone), Outcome: awaitstore.OutcomeSatisfied, Report: "No selected commands are running for this session."}, genGuard, nil
 	}
 	return nil, genGuard, nil
@@ -138,7 +134,7 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 	if request.ResumeDeadline.After(watchStore.Clock().Now()) {
 		until, resumed = request.ResumeDeadline, true
 	}
-	if loop.Facts.sessionHasPendingUserInput(ctx, sessionID) && args["timeout_ms"] == nil {
+	if request.workflow.pendingUserInput && args["timeout_ms"] == nil {
 		if pendingUntil := loop.Facts.pendingUserInputWaitDeadline(ctx, sessionID); pendingUntil.After(until) {
 			until = pendingUntil
 		}

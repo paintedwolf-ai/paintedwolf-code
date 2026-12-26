@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -31,6 +30,7 @@ const (
 // idleness, or both. Only the next-completion alternative can narrow the set.
 type workerWait struct {
 	next, all bool
+	holdIdle  bool
 	handles   []string
 }
 
@@ -70,7 +70,7 @@ func (w workerWait) condition(proj workeroutcomes.WholeSetProjection, reports wo
 	case workeroutcomes.WaitInterruptUnknown:
 		return awaitstore.Condition{}, false
 	case workeroutcomes.WaitInterruptNone:
-		if !proj.Satisfied {
+		if w.holdIdle || !proj.Satisfied {
 			return awaitstore.Condition{}, false
 		}
 		if w.all {
@@ -105,15 +105,9 @@ func wholeSetDirectOutcome(
 	triggers []WaitTrigger,
 	request waitRequest,
 ) (*awaitstore.Condition, *awaitstore.ParentGenerationGuard, error) {
-	batchPhase := loop.Policy.coordinatorBatchState(ctx, sessionID).Phase
-	batchClosed := batchPhase == batch.PhaseClosed
-	soloDurationWait := !request.ExplicitConditions && batchPhase == batch.PhasePreDispatch
-	pendingUserInput := loop.Facts.sessionHasPendingUserInput(ctx, sessionID)
-
 	sub := workerSubscription(triggers, request.WorkerHandles)
-	sub.next = sub.next && batchPhase != batch.PhasePreDispatch
-	sub.all = sub.all && !soloDurationWait
-	if batchClosed || pendingUserInput || (!sub.next && !sub.all) {
+	sub.holdIdle = request.workflow.holdIdle(sub.all && request.ExplicitConditions)
+	if request.workflow.mustPark() || (!sub.next && !sub.all) {
 		return nil, nil, nil
 	}
 
@@ -176,6 +170,14 @@ func reconcileRecoveredWholeSetLease(
 	if recoveryLeaseInactive(ctx, loop, lease) {
 		return recoveredWholeSetUnchanged, nil
 	}
+	workflow, err := loop.Facts.waitWorkflow(ctx, lease.SessionID)
+	if err != nil {
+		return recoveredWholeSetNeedsRecheck, err
+	}
+	if workflow.mustPark() {
+		return recoveredWholeSetUnchanged, nil
+	}
+	sub.holdIdle = workflow.holdIdle(sub.all)
 	for attempt := range maxGenerationCommitAttempts {
 		if recoveryLeaseInactive(ctx, loop, lease) {
 			return recoveredWholeSetUnchanged, nil
