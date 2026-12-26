@@ -125,6 +125,7 @@ func setManifestState(t *testing.T, store, id, state string) {
 		testutil.FailErr(t, "remove manifest", os.Remove(file))
 		testutil.FailErr(t, "unreadable manifest", os.Symlink("manifest.json", file))
 	case "damaged":
+		testutil.FailErr(t, "remove published manifest", os.Remove(file))
 		testutil.FailErr(t, "damage manifest", os.WriteFile(file, []byte("{"), 0o600))
 	default:
 		t.Fatal(state)
