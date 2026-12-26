@@ -351,7 +351,7 @@ func makeDirsWritable(root string) {
 	})
 }
 
-func removeAllForceWritable(root string) error {
+func RemoveAllForceWritable(root string) error {
 	if root == "" {
 		return nil
 	}

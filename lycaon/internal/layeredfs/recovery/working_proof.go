@@ -23,6 +23,10 @@ type WorkingProof struct {
 	parents    []string
 }
 
+func (p *WorkingProof) HasPublication() bool {
+	return p != nil && p.checkpoint != ""
+}
+
 type storageInspection struct {
 	proof         *WorkingProof
 	paths         []layeredfs.QualifiedPath

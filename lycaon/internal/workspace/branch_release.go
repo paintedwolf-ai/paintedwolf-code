@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
@@ -86,7 +87,14 @@ func finishTreeRemoval(root string, storage *recovery.WorkingProof) error {
 	if err := RefuseMountedBranch(tree); err != nil {
 		return err
 	}
-	return os.RemoveAll(tree)
+	return adapter.RemoveAllForceWritable(tree)
+}
+
+// A publication describes captured changes, never the entire physical copy.
+// Disconnected mounts instead require a separate working storage proof.
+func (meta JobMeta) permitsCopyRemoval(evidence BranchEvidence) bool {
+	return disconnectedMount(meta) ||
+		meta.LastPublishedCheckpointID == "" && evidence.Checkpoint == nil && !evidence.Storage.HasPublication()
 }
 
 // The caller owns the folder exclusively and has settled any view.
@@ -115,6 +123,10 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager, storag
 		return finishTreeRemoval(root, storage)
 	} else if err != nil {
 		return err
+	}
+	evidence := BranchEvidence{Storage: storage}
+	if !meta.permitsCopyRemoval(evidence) {
+		return ErrBranchRetained
 	}
 	identity, err := fspath.EntryIdentity(root)
 	if err != nil {
@@ -153,12 +165,12 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager, storag
 	if readErr != nil {
 		return fmt.Errorf("%w: worker folder %s: %w", ErrBranchRetained, root, readErr)
 	}
-	if p := meta.Release; p != nil && fspath.SameEntryAcrossRestart(p.Identity, identity) && p.Digest == digest {
+	if p := meta.Release; p != nil {
+		if !fspath.SameEntryAcrossRestart(p.Identity, identity) || p.Digest != digest {
+			return ErrBranchRetained
+		}
 		return removeVerifiedTree(tree, storage)
 	}
-	// A direct teardown can still prove a published result through its
-	// runtime. Sweeps without a receipt can rely only on project copies.
-	evidence := BranchEvidence{Storage: storage}
 	if owner != nil && meta.LastPublishedCheckpointID != "" {
 		coord, journal, err := owner.recoveryCoordinatorForJob(jobIDForBranch(root)) //nolint:contextcheck // The coordinator is shared across jobs.
 		if err != nil {
