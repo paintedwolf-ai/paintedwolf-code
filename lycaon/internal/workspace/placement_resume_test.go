@@ -142,7 +142,10 @@ func TestPlacementSweepLosesItsFolderDuringSettlement(t *testing.T) {
 			address = filepath.Dir(binding.Root)
 		}
 		swapped := false
-		settle := func(context.Context, string, string) error {
+		settle := func(_ context.Context, _ string, root string) error {
+			if root != binding.Root {
+				t.Fatalf("attempted to settle a mirror at %q instead of %q", root, binding.Root)
+			}
 			testutil.FailErr(t, "disconnect", os.Rename(address, address+".original"))
 			if replaceProject {
 				testutil.FailErr(t, "create sibling", os.Mkdir(address+".other", 0o700))

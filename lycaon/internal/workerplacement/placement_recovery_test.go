@@ -157,3 +157,41 @@ func TestPlacementStagingRecoveryLeavesOtherEntriesAlone(t *testing.T) {
 		})
 	}
 }
+
+func TestPlacementSizeUsesTheOpenedDisk(t *testing.T) {
+	state := t.TempDir()
+	first := placedFolder(t, state, "first")
+	savePlacementEdit(t, first, "first")
+	testutil.FailErr(t, "disconnect first", os.Rename(first.Path, first.Path+".first"))
+	second, err := reserve(t.Context(), testRequest(state, "second"), first.Path, KindVolumeRoot)
+	testutil.FailErr(t, "reserve second", err)
+	savePlacementEdit(t, *second.Folder, "second")
+	savePlacementEdit(t, *second.Folder, "first")
+	otherMeta := filepath.Join(second.Base, "k", "first"+enginepaths.JobMetaDirSuffix)
+	testutil.FailErr(t, "unrelated metadata", os.Mkdir(otherMeta, 0o700))
+	testutil.FailErr(t, "write unrelated file", os.WriteFile(filepath.Join(otherMeta, "foreign"), []byte("not ours"), 0o600))
+
+	volumes, err := OpenVolumes(state)
+	testutil.FailErr(t, "open second disk", err)
+	defer volumes.Close()
+	testutil.FailErr(t, "disconnect second", os.Rename(first.Path, first.Path+".second"))
+	testutil.FailErr(t, "return first", os.Rename(first.Path+".first", first.Path))
+	size, err := volumes.StoredBytes(t.Context())
+	if err != nil || size != int64(len("second")) {
+		t.Fatalf("wrong folder size: %d err=%v", size, err)
+	}
+	rows := volumes.PlacedBranches()
+	if len(rows) != 2 || rows[0].Available || !rows[1].Available {
+		t.Fatalf("wrong availability after swap: %+v", rows)
+	}
+	for _, row := range rows {
+		want := int64(0)
+		if row.JobID == "second" {
+			want = int64(len("second"))
+		}
+		size, err := volumes.TreeBytes(t.Context(), row)
+		if err != nil || size != want {
+			t.Fatalf("size of %s: %d, want %d err=%v", row.JobID, size, want, err)
+		}
+	}
+}

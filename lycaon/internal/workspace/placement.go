@@ -241,16 +241,6 @@ func branchIsPlaced(stateRoot, logicalRoot string) bool {
 	return err != nil || placed
 }
 
-// placedBranchAbsent reports a state-folder address whose tree is on an absent volume.
-func placedBranchAbsent(stateRoot, logicalRoot string) bool {
-	projectKey, jobID := branchIdentity(logicalRoot)
-	physical, placed, err := workerplacement.PhysicalBranchRoot(stateRoot, projectKey, jobID)
-	if err != nil {
-		return true
-	}
-	return placed && BranchVolumeAvailable(stateRoot, physical) != nil
-}
-
 // sourceAdmit excludes engine storage that a broad root would otherwise copy: the
 // state folder holds the store, credentials and earlier branches.
 type sourceAdmit = func(rel, abs string, isDir bool) bool

@@ -178,7 +178,8 @@ func reconcileDetachedBranchBucket(
 			continue
 		}
 		root := filepath.Join(project.Name(), jobID)
-		if placedBranchAbsent(stateRoot, root) {
+		// A placed worker owns the state-side mirror until its physical tree is removed.
+		if base.id == "" && branchIsPlaced(stateRoot, root) {
 			continue
 		}
 		removed, blockedErr, err := removeUnownedBranch(ctx, project, stateRoot, jobID, root, settle, loadRetainedJobs)
