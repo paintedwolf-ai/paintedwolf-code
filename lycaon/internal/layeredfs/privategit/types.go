@@ -43,6 +43,9 @@ var (
 	// ErrInvalidRepoStateRecord is returned when a persisted per-view repository state
 	// record cannot be read, parsed, or validated.
 	ErrInvalidRepoStateRecord = errors.New("privategit: invalid or unreadable repository state record")
+
+	// ErrLeaseNotFound is returned when a lease ID is unknown or already released.
+	ErrLeaseNotFound = errors.New("privategit: lease not found")
 )
 
 // LeaseKind classifies an active object retention lease in the engine-retained store.

@@ -215,8 +215,8 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 				return result, fmt.Errorf("reviewed staging changed: %w", err)
 			}
 		}
-		if err := unix.Renameat(parent.fd, tmpName, parent.fd, parent.name); err != nil {
-			return result, fmt.Errorf("commit replacement: %w", err)
+		if err := commitStagedFile(parent, tmpName, req.noReplace); err != nil {
+			return result, err
 		}
 		committed = true
 		result.Publication = PublicationReplaced
@@ -250,6 +250,22 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		return result, injectAt(inject, stageVerified)
 	}
 	return staged, result, nil
+}
+
+func commitStagedFile(parent *openedParent, tmpName string, noReplace bool) error {
+	if noReplace {
+		if err := renameNoReplace(parent.fd, tmpName, parent.fd, parent.name); err != nil {
+			if errors.Is(err, unix.EEXIST) || errors.Is(err, os.ErrExist) {
+				return fmt.Errorf("commit exclusive create: %w", os.ErrExist)
+			}
+			return fmt.Errorf("commit exclusive create: %w", err)
+		}
+		return nil
+	}
+	if err := unix.Renameat(parent.fd, tmpName, parent.fd, parent.name); err != nil {
+		return fmt.Errorf("commit replacement: %w", err)
+	}
+	return nil
 }
 
 func posixChmodMode(mode os.FileMode) uint32 {
