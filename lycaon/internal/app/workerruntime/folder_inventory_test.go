@@ -279,7 +279,7 @@ func TestRestartRechecksFilesAfterRelease(t *testing.T) {
 }
 
 func TestRecordedConnectionGuardsEveryFolderRelease(t *testing.T) {
-	for _, route := range []string{"restart", "merged", "rejected", "cancel", "stopped start", "before final record"} {
+	for _, route := range []string{"restart", "merged", "rejected", "cancel", "stopped start", "before final record", "journal only"} {
 		t.Run(route, func(t *testing.T) {
 			ctx := t.Context()
 			f := newEngineFixture(t)
@@ -305,8 +305,11 @@ func TestRecordedConnectionGuardsEveryFolderRelease(t *testing.T) {
 				release = func() error { return engine.Promotions.ReleaseDisposedBranch(ctx, task.ID, engine.Workspace) }
 			case "cancel":
 				release = func() error { return engine.Queue.Cancel(ctx, task.ID, nil) }
-			case "stopped start", "before final record":
-				if route == "before final record" {
+			case "stopped start", "before final record", "journal only":
+				if route == "journal only" {
+					testutil.FailErr(t, "stop before saving mount identity", engine.Recovery.RemoveMountIdentity(task.ID, task.ID))
+				}
+				if route != "stopped start" {
 					dir := enginepaths.MetaDirForBranchRoot(root)
 					meta, err := workspace.LoadJobMeta(dir)
 					testutil.FailErr(t, "read mounted roots", err)
@@ -327,7 +330,7 @@ func TestRecordedConnectionGuardsEveryFolderRelease(t *testing.T) {
 			}
 			got, found, err := engine.Tasks.ReadTask(ctx, task.ID)
 			want := root
-			if route == "stopped start" || route == "before final record" {
+			if route == "stopped start" || route == "before final record" || route == "journal only" {
 				want = ""
 			}
 			if err != nil || !found || got.WorkspaceRoot != want {
