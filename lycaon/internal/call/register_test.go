@@ -8,6 +8,8 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -69,9 +71,10 @@ func TestHandoffToolsPreserveSessionAgentAndReservationEffects(t *testing.T) {
 	if len(rows) != 0 {
 		t.Fatalf("release all left reservations: %+v", rows)
 	}
-	for _, paths := range []any{[]string{""}, []any{" ", 3}, "other.go"} {
-		if _, err := registry.Run(t.Context(), "handoff_reserve", map[string]any{"paths": paths}, invocation); err == nil {
-			t.Fatalf("invalid paths accepted: %+v", paths)
+	for _, paths := range []any{[]string{}, []string{""}, []any{" ", 3}, "other.go"} {
+		_, err := registry.Run(t.Context(), "handoff_reserve", map[string]any{"paths": paths}, invocation)
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ToolArgsInvalid {
+			t.Fatalf("invalid paths %+v returned %v", paths, err)
 		}
 	}
 }

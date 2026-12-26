@@ -2,8 +2,11 @@ package call
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -50,15 +53,12 @@ func parsePathList(raw any) ([]string, error) {
 		paths = items
 	case []any:
 		for _, item := range items {
-			path, ok := item.(string)
-			if !ok {
-				return nil, fmt.Errorf("paths must be strings")
-			}
+			path, _ := item.(string)
 			paths = append(paths, path)
 		}
 	}
-	if len(paths) == 0 {
-		return nil, fmt.Errorf("paths required")
+	if len(paths) == 0 || slices.Contains(paths, "") {
+		return nil, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"field": "paths"})
 	}
 	return paths, nil
 }
