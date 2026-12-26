@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -513,5 +514,70 @@ func TestMissingFileIdentityIsNotAPathFallback(t *testing.T) {
 	_, _, err := store.History.ResolveFile(ctx, "p1", sourcebranch.Trunk, "r1", "missing.txt")
 	if !errors.Is(err, ErrHistoryNotFound) {
 		t.Fatalf("resolve missing error = %v", err)
+	}
+}
+
+func TestWorkerHistoryKeepsEachLandedName(t *testing.T) {
+	store, ctx := openLedger(t)
+	worker, err := sourcebranch.ForWorker("job")
+	testutil.FailErr(t, "make worker branch", err)
+	paths := []string{"z", " z", " ", "z "}
+	var batch []RecordInput
+	for _, path := range paths {
+		batch = append(batch, RecordInput{
+			RecordLocation: RecordLocation{RootID: "r1", Path: path},
+			ProjectID: "p1", JobID: "job", BranchID: worker, OperationID: "write",
+			Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginAgent, After: []byte("content " + path),
+		})
+	}
+	testutil.FailErr(t, "record worker changes", store.RecordBatch(ctx, batch))
+	got, err := store.Walk.JobPathFirstWriteOrder(ctx, "p1", "job")
+	testutil.FailErr(t, "read worker file order", err)
+	if !slices.Equal(got, paths) {
+		t.Errorf("worker order = %q, want %q", got, paths)
+	}
+	for _, path := range paths {
+		mustRecord(t, store, ctx, RecordInput{
+			RecordLocation: RecordLocation{RootID: "r1", Path: path},
+			ProjectID: "p1", JobID: "job", Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginAgent, After: []byte("content " + path),
+		})
+		file, _ := mustResolve(t, store, ctx, path)
+		name := "new/" + path
+		mustRecord(t, store, ctx, RecordInput{
+			RecordLocation: RecordLocation{RootID: "r1", Path: name, FromPath: path},
+			ProjectID: "p1", Op: api.SourceChangeOpRename, Origin: api.SourceChangeOriginUser,
+		})
+		if moved, _ := mustResolve(t, store, ctx, name); file == "" || file != moved {
+			t.Fatalf("rename %q to %q changed identity %q to %q", path, name, file, moved)
+		}
+	}
+}
+
+func TestTrackedAndHeldVersionsKeepEachName(t *testing.T) {
+	store, ctx := openLedger(t)
+	seen := map[string]string{}
+	for _, path := range []string{"z", " z", " ", "z "} {
+		t.Run(strings.ReplaceAll(path, " ", "_"), func(t *testing.T) {
+			tracked, err := store.TrackFile(ctx, TrackInput{ProjectID: "p1", RootID: "r1", Path: path, Content: []byte("base")})
+			testutil.FailErr(t, "track file", err)
+			if prior, ok := seen[tracked.FileID]; ok {
+				t.Errorf("names %q and %q share file %s", prior, path, tracked.FileID)
+			}
+			seen[tracked.FileID] = path
+			held, err := store.PrepareHeldEdit(ctx, HeldEdit{ProjectID: "p1", RootID: "r1", FileID: tracked.FileID, Path: path, Content: []byte("held")})
+			testutil.FailErr(t, "prepare held edit", err)
+			defer held.Close()
+			tx, err := store.sqlDB.BeginTx(ctx, nil)
+			testutil.FailErr(t, "begin held edit", err)
+			defer func() { _ = tx.Rollback() }()
+			id, err := held.CommitTx(ctx, tx)
+			testutil.FailErr(t, "store held edit", err)
+			testutil.FailErr(t, "commit held edit", tx.Commit())
+			row, err := store.queries.GetSourceVersion(ctx, id)
+			testutil.FailErr(t, "read held version", err)
+			if row.Path != path || row.FileID != tracked.FileID {
+				t.Fatalf("held version of %q stored as %q for %s", path, row.Path, row.FileID)
+			}
+		})
 	}
 }
