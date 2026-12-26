@@ -1757,8 +1757,8 @@ func TestAwaitedPathRefusalReviewWaitsForActiveSingleUseAsk(t *testing.T) {
 
 			if tc.wantSecondCard {
 				testutil.WaitFor(t, "call-2 opens its own cp-2", func() bool { return cp.count() >= 2 && cp.pollCount("cp-2") >= 1 })
-				if roots := broker.Runtime.SessionWriteRoots("sess-1", "proj-1"); len(roots) != 0 {
-					t.Fatalf("unauthorized chat grant installed before cp-2 was answered: %v", roots)
+				if grants := auth.PathGrants("sess-1", "proj-1"); len(grants) != 0 {
+					t.Fatalf("unauthorized chat grant installed before cp-2 was answered: %+v", grants)
 				}
 				want := tc.wantAnswers(target)
 				if want[0].Answer == confine.AccessApproved {
@@ -1787,7 +1787,7 @@ func TestAwaitedPathRefusalReviewWaitsForActiveSingleUseAsk(t *testing.T) {
 			if cp.count() != wantCards {
 				t.Fatalf("total cards = %d, want %d", cp.count(), wantCards)
 			}
-			hasGrant := len(broker.Runtime.SessionWriteRoots("sess-1", "proj-1")) > 0
+			hasGrant := len(auth.PathGrants("sess-1", "proj-1")) > 0
 			if hasGrant != tc.wantChatGrant {
 				t.Fatalf("chat write grant installed = %v, want %v", hasGrant, tc.wantChatGrant)
 			}
