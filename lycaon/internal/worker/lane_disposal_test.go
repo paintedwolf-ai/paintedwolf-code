@@ -270,6 +270,10 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 				} else if err != nil || got.WorkspaceRoot != task.WorkspaceRoot || string(data) != want {
 					t.Fatalf("lost branch: root=%q data=%q err=%v", got.WorkspaceRoot, data, err)
 				}
+				if fault != "none" {
+					f.reconcileAttachedProject(t, NewSQLServices(f.db, 4).Queue)
+					assertFileHolds(t, path, want)
+				}
 				if fault == "changed" && end == api.WorkerStatusCanceled {
 					landed, err := newMergeServiceForFixture(t, f).PromoteOverlay(ctx, "", got.ID, api.PromoteOverlayInput{})
 					testutil.FailErr(t, "land stopped edit", err)

@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -79,11 +80,22 @@ func TestSettlementWithoutDisposalEvidence(t *testing.T) {
 					testutil.FailErr(t, "restore branch record", workspace.WriteJobMeta(dir, meta))
 				}
 				testutil.FailErr(t, "release runtime", f.manager.SettleBranchRuntime(ctx, task.ID, root))
+				f.reconcileAttachedProject(t, fresh)
 				paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, got.WorkspaceRoot)
 				if !handled || err != nil || len(paths) != 0 {
 					t.Fatalf("reopen: paths=%v handled=%v err=%v", paths, handled, err)
 				}
 			})
 		}
+	}
+}
+
+func (f *layeredWorkerFixture) reconcileAttachedProject(t *testing.T, fresh *SQLQueue) {
+	t.Helper()
+	removed, err := ReconcileProjectSandboxes(t.Context(), f.branches, f.source, f.manager.SettleBranchRuntime, func(ctx context.Context) ([]api.WorkerTask, error) {
+		return fresh.reads.ListByWorkspacePath(ctx, f.source)
+	}, nil)
+	if err != nil || removed != 0 {
+		t.Fatalf("reconcile attached project: removed=%d err=%v", removed, err)
 	}
 }
