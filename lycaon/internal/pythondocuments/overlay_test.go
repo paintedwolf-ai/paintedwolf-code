@@ -468,16 +468,16 @@ func TestOverlayReadWitnessSkipsTruncatingReadWriteOpen(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	store := newFakeStore()
-	store.put("wplus.txt", []byte("prior-bytes"))
-	store.put("rplus.txt", []byte("prior-bytes"))
+	store := NewMemoryDocumentStore()
+	store.SetSaved("root-main", "", "wplus.txt", []byte("prior-bytes"), 0o644)
+	store.SetSaved("root-main", "", "rplus.txt", []byte("prior-bytes"), 0o644)
 	ev := NewEvidenceLog()
-	adapter, err := NewOverlayAdapter(OverlayConfig{
-		Store:    store,
-		Evidence: ev,
-		Mounts:   defaultTestMounts(),
+	adapter := NewOverlayAdapter(OverlayConfig{
+		ExecutionID: "exec-wplus",
+		Store:       store,
+		Roots:       []RootSpec{{ID: "root-main", Label: "main", Default: true}},
+		Evidence:    ev,
 	})
-	testutil.FailErr(t, "create overlay adapter", err)
 
 	wf, errno := adapter.Open(ctx, pythonruntime.OpenRequest{
 		Path:  "wplus.txt",
