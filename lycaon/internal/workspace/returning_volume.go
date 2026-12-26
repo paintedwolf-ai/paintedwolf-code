@@ -70,12 +70,8 @@ func (d *deferredWorker) recheck(coord *recovery.Coordinator, job string) error 
 	return nil
 }
 
-func (c *startupConnections) resume(m *Manager, root string, d *deferredWorker) error {
+func (c *startupConnections) resume(coord *recovery.Coordinator, stateRoot, root string, d *deferredWorker) error {
 	idx := c.index
-	coord := m.recoveryCoordinator() //nolint:contextcheck // The coordinator is shared across jobs.
-	if coord == nil {
-		return errNoRecoveryCoordinator
-	}
 	job := BranchName(root)
 	if err := d.recheck(coord, job); err != nil {
 		return err
@@ -99,7 +95,7 @@ func (c *startupConnections) resume(m *Manager, root string, d *deferredWorker) 
 			}
 		}
 	}
-	found, err := idx.discoverFolder(coord, m.stateRoot, job, root)
+	found, err := idx.discoverFolder(coord, stateRoot, job, root)
 	if err != nil {
 		return err
 	}

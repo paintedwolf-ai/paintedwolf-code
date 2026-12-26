@@ -166,7 +166,9 @@ func TestSweepRequiresKnownAge(t *testing.T) {
 		Jobs: func(context.Context) (map[string]JobState, error) {
 			return map[string]JobState{"sealed": {Sealed: true}}, nil
 		},
-		Evict: func(ctx context.Context, root string) error { return workspace.EvictJobTree(ctx, filepath.Dir(base), root, nil) },
+		Evict: func(ctx context.Context, root string) error {
+			return workspace.EvictJobTree(ctx, filepath.Dir(base), root, nil)
+		},
 		Now:   func() time.Time { return now },
 	}
 	cfg := Config{IdleAge: time.Hour, BudgetBytes: 1 << 20, SweepInterval: time.Hour}

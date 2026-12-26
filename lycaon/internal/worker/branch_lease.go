@@ -161,7 +161,7 @@ func ensureWorkerBranch(ctx context.Context, stateRoot string, task *api.WorkerT
 			return &BranchLease{Root: root, release: release}, BranchEnsureReport{Rebuilt: true}, nil
 		}
 	}
-	if strings.TrimSpace(task.WorkspaceOverlayPath) == "" || ws == nil {
+	if strings.TrimSpace(task.WorkspaceOverlayPath) == "" {
 		release()
 		if BranchRecoverable(task) {
 			return nil, BranchEnsureReport{}, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnavailable, task.ID, ErrWorkerBranchCleared)

@@ -88,9 +88,9 @@ func (m *Manager) CheckFolder(ctx context.Context, root string) error {
 }
 
 type folderCheck struct {
-	done   chan struct{}
-	stop   context.CancelFunc
-	err    error
+	done chan struct{}
+	stop context.CancelFunc
+	err  error
 }
 
 // CloseRecovery stops admission and drains the users of the recovery
@@ -180,22 +180,26 @@ func (c *startupConnections) checkOne(ctx context.Context, m *Manager, root stri
 	}
 	c.mu.Lock()
 	d := c.index.offline[root]
-	c.mu.Unlock()
-	if d != nil {
-		if err := c.resume(m, root, d); err != nil {
-			return errors.Join(ErrBranchRetained, err)
-		}
-	}
-	c.mu.Lock()
 	found, pending := c.pending[root]
-	free := !pending && c.index.held(root) == nil
+	free := d == nil && !pending && c.index.held(root) == nil
 	c.mu.Unlock()
 	if free {
 		return nil
 	}
 	coord := m.recoveryCoordinator() //nolint:contextcheck // Private Git opens once for the engine.
 	if coord == nil {
+		if d != nil {
+			return errors.Join(ErrBranchRetained, errNoRecoveryCoordinator)
+		}
 		return errNoRecoveryCoordinator
+	}
+	if d != nil {
+		if err := c.resume(coord, m.stateRoot, root, d); err != nil {
+			return errors.Join(ErrBranchRetained, err)
+		}
+		c.mu.Lock()
+		found, pending = c.pending[root]
+		c.mu.Unlock()
 	}
 	if err := c.settle(ctx, coord, root); err != nil {
 		return err
