@@ -742,3 +742,55 @@ func TestReleaseNeedsEverySavedGitBranch(t *testing.T) {
 		})
 	}
 }
+
+func TestReleaseNeedsObjectsUsedOnlyByProjectMetadata(t *testing.T) {
+	for _, kind := range []string{"tag", "index", "stash"} {
+		t.Run(kind, func(t *testing.T) {
+			selector := platform.NewSelector(platform.Config{})
+			selector.Confinement = nil
+			f := newLayeredWorkerFixture(t, selector)
+			project := func(args ...string) string { return strings.TrimSpace(gittest.Run(t, f.source, args...)) }
+			testutil.FailErr(t, "prepare separate blob", os.WriteFile(filepath.Join(f.source, "main.go"), []byte(kind), 0o644))
+			project("add", "main.go")
+			oid := project("rev-parse", ":main.go")
+			ref := ":main.go"
+			switch kind {
+			case "stash":
+				project("stash", "push", "--", "main.go")
+				ref = "stash:main.go"
+			case "tag":
+				project("tag", "saved", oid)
+				project("restore", "--staged", "--worktree", "main.go")
+				ref = "refs/tags/saved"
+			case "index":
+				project("restore", "--source=HEAD", "--worktree", "main.go")
+			}
+			job := f.claim(t)
+			root := job.WorkspaceRoot
+			read := func() string { return strings.TrimSpace(gittest.Run(t, root, "cat-file", "blob", ref)) }
+			if got := read(); got != kind {
+				t.Fatalf("prepared %s holds %q", ref, got)
+			}
+			release := func() error {
+				return f.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: job.ID, Root: root})
+			}
+			path := filepath.Join(f.source, ".git", "objects", oid[:2], oid[2:])
+			testutil.FailErr(t, "lose project object", os.Rename(path, path+".lost"))
+			if err := release(); err == nil || read() != kind {
+				t.Fatalf("missing %s object did not protect worker: %v", kind, err)
+			}
+			testutil.FailErr(t, "repair project object", os.Rename(path+".lost", path))
+			err := release()
+			if kind == "stash" {
+				if err == nil || read() != kind {
+					t.Fatalf("released unverified stash history: %v", err)
+				}
+				return
+			}
+			testutil.FailErr(t, "release after object repair", err)
+			if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("worker after release: %v", err)
+			}
+		})
+	}
+}
