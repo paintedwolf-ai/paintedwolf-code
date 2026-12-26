@@ -497,3 +497,56 @@ func TestConfinedPolicyFolderMoveRefusalApprovalAndRetry(t *testing.T) {
 		}
 	})
 }
+
+func TestPolicyFolderRefusalReviewAndExactCoveringGrant(t *testing.T) {
+	t.Parallel()
+	f := newCapabilityReviewFixture(t, true)
+	broker := &WriteRootCheckpointBroker{
+		Checkpoints: f.checkpoints,
+		Runtime:     f.checkpoints.write,
+		ReadRuntime: f.checkpoints.read,
+		Authority:   f.checkpoints.authority,
+	}
+	projectDir := fspath.CanonicalPath(f.context.ActiveRootPath())
+	pwDir := filepath.Join(projectDir, ".paintedwolf")
+	approvals := filepath.Join(pwDir, "approvals.yaml")
+	testutil.FailErr(t, "mkdir .paintedwolf", os.MkdirAll(pwDir, 0o755))
+	testutil.FailErr(t, "write approvals.yaml", os.WriteFile(approvals, []byte("rules: []\n"), 0o600))
+
+	if got := reviewedRefusalPath(confine.SandboxRefusal{Target: pwDir, Layer: confine.FloorAgentPolicy}, projectDir); got != pwDir {
+		t.Fatalf("reviewedRefusalPath(populated folder) = %q, want %q", got, pwDir)
+	}
+	if got := reviewedRefusalPath(confine.SandboxRefusal{Target: approvals, Layer: confine.FloorAgentPolicy}, projectDir); got != "" {
+		t.Fatalf("reviewedRefusalPath(policy file) = %q, want empty", got)
+	}
+
+	// A wider project-root grant never covers a populated policy folder.
+	if covering, ok := broker.coveringWriteGrant(f.context.Identity.SessionID, f.context.Identity.ProjectID, pwDir, confine.WriteSubjectOrdinary, true, []string{projectDir}); ok {
+		t.Fatalf("wider project root covered policy folder: %q", covering)
+	}
+	// An exact chat root covers the policy folder.
+	if covering, ok := broker.coveringWriteGrant(f.context.Identity.SessionID, f.context.Identity.ProjectID, pwDir, confine.WriteSubjectOrdinary, true, []string{pwDir}); !ok || !confine.PathEqual(covering, pwDir) {
+		t.Fatalf("exact chat root did not cover policy folder: (%q, %v)", covering, ok)
+	}
+
+	// Authorizing asks once, installs the exact grant, and a second call reuses it.
+	ask := command.SandboxWriteRootAsk{
+		SessionID:         f.context.Identity.SessionID,
+		ProjectID:         f.context.Identity.ProjectID,
+		ToolCallID:        "policy-folder-unit",
+		ProjectDir:        projectDir,
+		ToolName:          "command",
+		Command:           "mv .paintedwolf old-pw",
+		ProposedWriteRoot: pwDir,
+	}
+	res, err := broker.Authorize(t.Context(), ask)
+	testutil.FailErr(t, "first authorize", err)
+	if !res.Authorized || len(f.checkpoints.requests) != 1 {
+		t.Fatalf("first authorize = (%+v, cards=%d), want authorized with 1 card", res, len(f.checkpoints.requests))
+	}
+	res2, err := broker.Authorize(t.Context(), ask)
+	testutil.FailErr(t, "second authorize", err)
+	if !res2.Authorized || len(f.checkpoints.requests) != 1 {
+		t.Fatalf("second authorize = (%+v, cards=%d), want reused grant with 1 total card", res2, len(f.checkpoints.requests))
+	}
+}
