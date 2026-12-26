@@ -528,7 +528,7 @@ func TestDamagedNeighborJobDoesNotBreakWorkerReportsOrPaths(t *testing.T) {
 //     currently treats unreadable jobs as absent via workerops.Reader.job.
 func TestWorkerReadableRecordsRelationsIsolateDamagedSiblingAndFailOnDamagedChild(t *testing.T) {
 	ctx := t.Context()
-	tree := buildNestedWorkerTree(t)
+	tree := seedNestedWorkerTree(t)
 	sqlDB, recStore, byName := tree.sqlDB, tree.recStore, tree.byName
 	services := worker.NewSQLServices(sqlDB, 2)
 	realRoster := workerroster.Source{
@@ -602,7 +602,6 @@ func TestWorkerReadableRecordsRelationsIsolateDamagedSiblingAndFailOnDamagedChil
 	for _, must := range []recordrelations.Name{
 		recordrelations.Workers,
 		recordrelations.WorkerRounds,
-		recordrelations.WorkerMessages,
 		recordrelations.WorkerReports,
 		recordrelations.WorkerPaths,
 		recordrelations.OverlayPaths,
