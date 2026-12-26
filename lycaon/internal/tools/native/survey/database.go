@@ -330,7 +330,7 @@ func (v *DatabaseView) pin(ctx context.Context, name string, state tools.EditorD
 	if item, ok := added[name]; ok {
 		return item, false, nil
 	}
-	if _, missing := v.narrow[name]; missing {
+	if v.provedAbsent(name) {
 		return databaseCapture{}, false, graph.ErrRevoked
 	}
 	source, err := v.capture(ctx, name, state)

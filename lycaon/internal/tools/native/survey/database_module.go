@@ -29,7 +29,7 @@ func (m *moduleRequest) close() {
 }
 
 func (v *DatabaseView) captureModule(ctx context.Context, draft tools.EditorDocumentState, blocked bool) (databaseCapture, bool) {
-	if blocked || draft.DraftBytes > moduleLimit || v.module.item.close != nil {
+	if blocked || draft.DraftBytes > moduleLimit {
 		return databaseCapture{}, true
 	}
 	item, err := v.capture(ctx, "go.mod", draft)
