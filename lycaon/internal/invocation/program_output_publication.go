@@ -15,7 +15,7 @@ func (r *SQLRecorder) ProgramPublicationPending(ctx context.Context, session, pr
 	var pending bool
 	err := r.database.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM invocation_program_publications
-		WHERE program_id=? AND session_id=? AND materialized=0
+		WHERE program_id=? AND session_id=? AND materialized=0 AND damaged_error=''
 		  AND state IN (
 			-- codegen:ProgramPublicationState.unfinished:start
 			'preparing', 'staged', 'committed'

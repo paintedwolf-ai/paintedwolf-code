@@ -23,6 +23,7 @@ type EvidenceRepository interface {
 	ExternalCustody(ctx context.Context, sessionID, projectDir string) (evidence.RecordedOrigins, error)
 	ListRecoverableProgramPublications(ctx context.Context, afterProgramID string, limit int) ([]evidence.ProgramPublicationKey, error)
 	LoadLedger(ctx context.Context, sessionID string) (evidence.Ledger, error)
+	MarkProgramPublicationDamaged(ctx context.Context, sessionID, programID, damagedError string) error
 	MarkProgramPublicationMaterialized(ctx context.Context, sessionID, programID string) error
 	MarkSecretExposureOnRead(ctx context.Context, sessionID, relPath string) error
 	MintWatchMatchReceiptTx(ctx context.Context, tx *sql.Tx, sessionID, projectID, delivered string) (string, error)

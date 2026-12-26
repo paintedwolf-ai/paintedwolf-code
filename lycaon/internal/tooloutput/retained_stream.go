@@ -29,12 +29,12 @@ type RetainedStreamReference struct {
 func OpenRetainedStream(ctx context.Context, store blobstore.Store, reference RetainedStreamReference, memory StreamMemoryAdmission) (io.ReadCloser, error) {
 	blob := reference.Blob
 	if blob.ID == "" || blob.Name != retainedStreamName || blob.Size < 0 || blob.Size > 256<<20 || reference.InitiatingClaimID == "" || !strings.HasPrefix(reference.RetentionClaimID, reference.InitiatingClaimID+":stream-reference:") {
-		return nil, fmt.Errorf("invalid retained command stream identity")
+		return nil, fmt.Errorf("%w: invalid retained command stream identity", blobstore.ErrCorruptStream)
 	}
 	// The store finds the text by its content identity; a recorded path that
 	// disagrees belongs to something else.
 	if blob.Rel != ToolOutputSpillDir+"/"+blob.ID+"/"+blob.Name {
-		return nil, fmt.Errorf("retained stream path disagrees with content identity")
+		return nil, fmt.Errorf("%w: retained stream path disagrees with content identity", blobstore.ErrCorruptStream)
 	}
 	release, err := memory.Reserve(ctx, zstdcodec.StreamReaderMemoryReservation)
 	if err != nil {

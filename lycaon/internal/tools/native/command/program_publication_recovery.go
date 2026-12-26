@@ -3,9 +3,12 @@ package command
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/outputspace"
@@ -76,30 +79,55 @@ func (r *ProgramRuntime) recoverProgramPublication(ctx context.Context, key evid
 	if err != nil {
 		return err
 	}
-	if err := r.materializeProgramOutputs(ctx, outputs, key.SessionID, key.ProgramID, dir); err != nil {
+	damaged, err := r.materializeProgramOutputs(ctx, outputs, key.SessionID, key.ProgramID, dir)
+	if err != nil {
 		return err
+	}
+	if damaged != "" {
+		slog.WarnContext(ctx, "command output publication ended with damaged stored content", "program_id", key.ProgramID, "damaged", damaged)
+		return r.Provenance.MarkProgramPublicationDamaged(ctx, key.SessionID, key.ProgramID, damaged)
 	}
 	return r.Provenance.MarkProgramPublicationMaterialized(ctx, key.SessionID, key.ProgramID)
 }
 
-func (r *ProgramRuntime) materializeProgramOutputs(ctx context.Context, outputs *invocation.ProgramOutputRetention, session, program, outputDir string) error {
+func (r *ProgramRuntime) materializeProgramOutputs(ctx context.Context, outputs *invocation.ProgramOutputRetention, session, program, outputDir string) (string, error) {
 	var after string
+	var damaged []string
+	var transientErr error
 	for {
 		files, err := r.Recorder.ProgramOutputPublicationFiles(ctx, session, program, after)
-		if err != nil || len(files) == 0 {
-			return err
+		if err != nil {
+			return "", err
+		}
+		if len(files) == 0 {
+			if transientErr != nil {
+				return "", transientErr
+			}
+			return strings.Join(damaged, "; "), nil
 		}
 		for _, file := range files {
+			after = file.ID
 			body, err := outputs.Open(ctx, session, program, file.Reference)
 			if err != nil {
-				return err
+				if errors.Is(err, invocation.ErrOutputReleased) {
+					continue
+				}
+				if errors.Is(err, blobstore.ErrCorruptStream) {
+					damaged = append(damaged, fmt.Sprintf("%s: %v", file.Reference, err))
+					continue
+				}
+				transientErr = errors.Join(transientErr, err)
+				continue
 			}
 			output := scratch.CommandOutput{ProgramID: program, ExecutionID: file.ExecutionID, Stream: file.Stream}
 			publishErr := scratch.PublishCommandOutput(outputDir, output, body.Reader)
 			if err := errors.Join(publishErr, body.Reader.Close()); err != nil {
-				return err
+				if errors.Is(err, blobstore.ErrCorruptStream) {
+					damaged = append(damaged, fmt.Sprintf("%s: %v", file.Reference, err))
+					continue
+				}
+				transientErr = errors.Join(transientErr, err)
 			}
-			after = file.ID
 		}
 	}
 }

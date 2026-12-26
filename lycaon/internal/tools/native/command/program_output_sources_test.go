@@ -97,6 +97,9 @@ func (noopProgramProvenance) CommitProgramPublication(context.Context, string, s
 	return nil
 }
 
+func (noopProgramProvenance) MarkProgramPublicationDamaged(context.Context, string, string, string) error {
+	return nil
+}
 func (noopProgramProvenance) MarkProgramPublicationMaterialized(context.Context, string, string) error {
 	return nil
 }

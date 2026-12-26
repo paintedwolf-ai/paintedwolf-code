@@ -6011,9 +6011,11 @@ CREATE TABLE invocation_program_publications (
     chat_session_id TEXT NOT NULL DEFAULT '',
     shared_custody_start INTEGER NOT NULL DEFAULT 0 CHECK (shared_custody_start >= 0),
     materialized INTEGER NOT NULL DEFAULT 0 CHECK (materialized IN (0,1)),
+    damaged_error TEXT NOT NULL DEFAULT '',
     CHECK ((chat_session_id = '') = (shared_custody_start = 0)),
     CHECK (state = 'staged' OR (primary_custody_start = 0 AND shared_custody_start = 0)),
     CHECK (materialized = 0 OR state = 'committed'),
+    CHECK (damaged_error = '' OR (state = 'committed' AND materialized = 0)),
     CHECK ((state IN (
         -- codegen:ProgramPublicationState.unwritten:start
         'preparing', 'abandoned'
@@ -6029,7 +6031,7 @@ CREATE INDEX idx_program_publications_pending
         -- codegen:ProgramPublicationState.written:start
         'staged', 'committed'
         -- codegen:ProgramPublicationState.written:end
-    ) AND materialized = 0;
+    ) AND materialized = 0 AND damaged_error = '';
 
 CREATE INDEX idx_program_publications_primary_custody
     ON invocation_program_publications(session_id, primary_custody_start)

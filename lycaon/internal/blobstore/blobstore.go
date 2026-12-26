@@ -762,11 +762,21 @@ func (s Store) Open(b Blob) (io.ReadCloser, error) { return s.openReader(b, fals
 // both together.
 type decompressingBlob struct {
 	file *os.File
+	src  *ioErrReader
 	dec  *zstd.Decoder
 }
 
 func (d *decompressingBlob) Read(p []byte) (int, error) {
-	return d.dec.Read(p)
+	n, err := d.dec.Read(p)
+	if err != nil && err != io.EOF {
+		if d.src != nil && d.src.err != nil {
+			return n, d.src.err
+		}
+		if d.src != nil && d.src.readAny {
+			return n, fmt.Errorf("%w: %w", ErrCorruptStream, err)
+		}
+	}
+	return n, err
 }
 
 func (d *decompressingBlob) Close() error {

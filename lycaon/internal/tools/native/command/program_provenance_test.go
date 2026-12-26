@@ -190,8 +190,8 @@ func TestObserveProvenanceFileReadTrackers(t *testing.T) {
 	nilRun.observeProvenanceFileRead(context.Background(), "a.txt")
 
 	run := &programRun{}
-	run.provenance.origins.replace("a.txt", []string{"https://ext.example/a"}, false)
-	run.provenance.origins.replace("b.txt", []string{"https://ext.example/b"}, false)
+	run.provenance.origins.replaceAt("a.txt", []string{"https://ext.example/a"}, false, nil)
+	run.provenance.origins.replaceAt("b.txt", []string{"https://ext.example/b"}, false, nil)
 	ctxTracker := &opProvenanceTracker{}
 	ctx := withOpTracker(context.Background(), ctxTracker)
 	run.observeProvenanceFileRead(ctx, "a.txt")
@@ -214,8 +214,8 @@ func TestNoteInputRedirectReadRoutesCustody(t *testing.T) {
 	nilRun.noteInputRedirectRead(nil, "")
 
 	run := &programRun{}
-	run.provenance.origins.replace("a.txt", []string{"https://ext.example/a"}, false)
-	run.provenance.origins.replace("b.txt", []string{"https://ext.example/b"}, false)
+	run.provenance.origins.replaceAt("a.txt", []string{"https://ext.example/a"}, false, nil)
+	run.provenance.origins.replaceAt("b.txt", []string{"https://ext.example/b"}, false, nil)
 	run.noteInputRedirectRead(nil, "")
 
 	tracker := &opProvenanceTracker{}
@@ -235,8 +235,8 @@ func TestOverlappingPipelineStagesKeepSeparateOriginsInBothStartOrders(t *testin
 	runOrder := func(t *testing.T, firstStageStartsFirst bool) map[string][]string {
 		t.Helper()
 		run := &programRun{}
-		run.provenance.origins.replace("download.txt", []string{"https://ext.example/download"}, false)
-		run.provenance.origins.replace("local.txt", nil, false)
+		run.provenance.origins.replaceAt("download.txt", []string{"https://ext.example/download"}, false, nil)
+		run.provenance.origins.replaceAt("local.txt", nil, false, nil)
 
 		var stageA, stageB *opProvenanceTracker
 		var ctxA, ctxB context.Context
@@ -404,7 +404,7 @@ func TestARedirectReplacesOrJoinsTheOriginOfItsFile(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			run := &programRun{}
-			run.provenance.origins.replace("out.txt", []string{before}, false)
+			run.provenance.origins.replaceAt("out.txt", []string{before}, false, nil)
 			redirect := &trackedStagedOutput{StagedOutput: publishedOutput{published: commandprogram.OutputPublished{PublishedRevision: tc.revision, Appended: tc.appends}, err: tc.err}, run: run, path: "out.txt"}
 			for _, urls := range tc.writes {
 				tracker := run.beginOpTracker()
@@ -516,8 +516,8 @@ func TestFileOriginStateAndLookup(t *testing.T) {
 		t.Fatalf("origin of f.txt = %v, want deduped trimmed URLs", got)
 	}
 
-	origins.replace("", nil, false)
-	origins.replace("f.txt", nil, false)
+	origins.replaceAt("", nil, false, nil)
+	origins.replaceAt("f.txt", nil, false, nil)
 	requireNoOutsideOrigin(t, run, "f.txt")
 	origins.add("f.txt", []string{"https://x.example/3"}, false)
 	if got := mustLookupCustody(t, run, []string{"f.txt", ""}); !slices.Equal(got, []string{"https://x.example/3"}) {
@@ -537,7 +537,7 @@ func TestFileOriginStateAndLookup(t *testing.T) {
 	}
 
 	cleared := &programRun{custody: store}
-	cleared.provenance.origins.replace("alpha.txt", nil, false)
+	cleared.provenance.origins.replaceAt("alpha.txt", nil, false, nil)
 	if got := mustLookupCustody(t, cleared, []string{"alpha.txt"}); len(got) != 0 {
 		t.Fatalf("cleared path lookup = %v, want empty (cleared paths skip the store)", got)
 	}
@@ -645,6 +645,9 @@ func (c *cancelCheckingProvenance) CommitProgramPublication(context.Context, str
 	return nil
 }
 
+func (c *cancelCheckingProvenance) MarkProgramPublicationDamaged(context.Context, string, string, string) error {
+	return nil
+}
 func (c *cancelCheckingProvenance) MarkProgramPublicationMaterialized(context.Context, string, string) error {
 	return nil
 }

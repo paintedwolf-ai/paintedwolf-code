@@ -460,6 +460,27 @@ func (ev *sqlEvidence) MarkProgramPublicationMaterialized(ctx context.Context, s
 	return nil
 }
 
+func (ev *sqlEvidence) MarkProgramPublicationDamaged(ctx context.Context, sessionID, programID, damagedError string) error {
+	damagedError = strings.TrimSpace(damagedError)
+	if damagedError == "" {
+		return fmt.Errorf("damaged program publication requires an error description")
+	}
+	const maxDamagedErrorBytes = 4096
+	if len(damagedError) > maxDamagedErrorBytes {
+		damagedError = strings.ToValidUTF8(damagedError[:maxDamagedErrorBytes], "")
+	}
+	count, err := ev.core.queries.MarkProgramPublicationDamaged(ctx, db.MarkProgramPublicationDamagedParams{
+		SessionID: sessionID, ProgramID: programID, DamagedError: damagedError,
+	})
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return fmt.Errorf("program publication must be committed and unmaterialized before recording damage")
+	}
+	return nil
+}
+
 func (ev *sqlEvidence) ListRecoverableProgramPublications(ctx context.Context, afterProgramID string, limit int) ([]evidence.ProgramPublicationKey, error) {
 	if limit < 1 || limit > maxProgramPublicationPage {
 		return nil, fmt.Errorf("invalid program publication page size")

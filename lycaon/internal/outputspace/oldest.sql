@@ -11,7 +11,7 @@ WHERE i.session_id = ?1
   AND p.settled_at IS NOT NULL
   AND NOT EXISTS (
       SELECT 1 FROM invocation_program_publications w
-      WHERE w.program_id = p.id AND w.materialized = 0
+      WHERE w.program_id = p.id AND w.materialized = 0 AND w.damaged_error = ''
         AND w.state IN (
             -- codegen:ProgramPublicationState.unfinished:start
             'preparing', 'staged', 'committed'

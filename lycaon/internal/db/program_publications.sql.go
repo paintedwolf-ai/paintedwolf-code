@@ -259,7 +259,7 @@ WHERE (
             SELECT 1 FROM invocation_program_publication_fallbacks f WHERE f.program_id = p.program_id
         )
     ))
-) AND p.materialized = 0 AND p.program_id > ?1
+) AND p.materialized = 0 AND p.damaged_error = '' AND p.program_id > ?1
 ORDER BY p.program_id LIMIT ?2
 `
 
@@ -297,10 +297,32 @@ func (q *Queries) ListRecoverableProgramPublications(ctx context.Context, arg Li
 	return items, nil
 }
 
+const markProgramPublicationDamaged = `-- name: MarkProgramPublicationDamaged :execrows
+UPDATE invocation_program_publications
+SET damaged_error = ?1
+WHERE program_id = ?2 AND session_id = ?3
+    AND state = 'committed' AND materialized = 0
+`
+
+type MarkProgramPublicationDamagedParams struct {
+	DamagedError string `json:"damaged_error"`
+	ProgramID    string `json:"program_id"`
+	SessionID    string `json:"session_id"`
+}
+
+func (q *Queries) MarkProgramPublicationDamaged(ctx context.Context, arg MarkProgramPublicationDamagedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markProgramPublicationDamaged, arg.DamagedError, arg.ProgramID, arg.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const markProgramPublicationMaterialized = `-- name: MarkProgramPublicationMaterialized :execrows
 UPDATE invocation_program_publications
 SET materialized = 1
-WHERE program_id = ?1 AND session_id = ?2 AND state = 'committed'
+WHERE program_id = ?1 AND session_id = ?2
+    AND state = 'committed' AND damaged_error = ''
 `
 
 type MarkProgramPublicationMaterializedParams struct {

@@ -3,16 +3,21 @@ package blobstore
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"hash"
 	"io"
 )
 
+// ErrCorruptStream reports a stored stream whose content or metadata is proven
+// damaged rather than transiently unreadable.
+var ErrCorruptStream = errors.New("blobstore: stored stream is damaged")
+
 // OpenVerifiedStream opens a stored stream whose last read fails unless the
 // bytes were the ones blob names. The caller reserves the decoder, as for OpenStream.
 func (s Store) OpenVerifiedStream(blob Blob) (io.ReadCloser, error) {
 	if blob.Size < 0 {
-		return nil, fmt.Errorf("blobstore: stored stream has a negative size")
+		return nil, fmt.Errorf("%w: stored stream has a negative size", ErrCorruptStream)
 	}
 	reader, err := s.OpenStream(blob)
 	if err != nil {
@@ -32,11 +37,11 @@ func (v *verifiedStream) Read(p []byte) (int, error) {
 	n, err := v.ReadCloser.Read(p)
 	v.size += int64(n)
 	if v.size > v.blob.Size {
-		return 0, fmt.Errorf("blobstore: stored stream is longer than the %d bytes recorded", v.blob.Size)
+		return 0, fmt.Errorf("%w: stored stream is longer than the %d bytes recorded", ErrCorruptStream, v.blob.Size)
 	}
 	_, _ = v.digest.Write(p[:n])
 	if err == io.EOF && (v.size != v.blob.Size || !v.blob.MatchesContentDigest(hex.EncodeToString(v.digest.Sum(nil)))) {
-		return n, fmt.Errorf("blobstore: stored stream differs from the bytes recorded")
+		return n, fmt.Errorf("%w: stored stream differs from the bytes recorded", ErrCorruptStream)
 	}
 	return n, err
 }

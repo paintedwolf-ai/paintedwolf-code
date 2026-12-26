@@ -122,7 +122,7 @@ func (r *ProgramOutputRetention) Open(ctx context.Context, session, program, ref
 		sum := sha256.Sum256(body)
 		if int64(len(body)) != inlineSize || hex.EncodeToString(sum[:]) != digest {
 			releaseBody()
-			return nil, fmt.Errorf("inline input body differs from its durable digest")
+			return nil, fmt.Errorf("%w: inline input body differs from its durable digest", blobstore.ErrCorruptStream)
 		}
 		if err = tx.Commit(); err != nil {
 			releaseBody()
@@ -143,7 +143,7 @@ func (r *ProgramOutputRetention) Open(ctx context.Context, session, program, ref
 		return nil, ErrOutputReleased
 	}
 	if err := json.Unmarshal([]byte(encoded), &reading.Blob); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", blobstore.ErrCorruptStream, err)
 	}
 	reader, err := tooloutput.OpenRetainedStream(ctx, r.store, reading, r.resources)
 	if err != nil {

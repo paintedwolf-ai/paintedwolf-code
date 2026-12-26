@@ -27,7 +27,14 @@ WHERE program_id = sqlc.arg(program_id) AND session_id = sqlc.arg(session_id) AN
 -- name: MarkProgramPublicationMaterialized :execrows
 UPDATE invocation_program_publications
 SET materialized = 1
-WHERE program_id = sqlc.arg(program_id) AND session_id = sqlc.arg(session_id) AND state = 'committed';
+WHERE program_id = sqlc.arg(program_id) AND session_id = sqlc.arg(session_id)
+    AND state = 'committed' AND damaged_error = '';
+
+-- name: MarkProgramPublicationDamaged :execrows
+UPDATE invocation_program_publications
+SET damaged_error = sqlc.arg(damaged_error)
+WHERE program_id = sqlc.arg(program_id) AND session_id = sqlc.arg(session_id)
+    AND state = 'committed' AND materialized = 0;
 
 -- name: AbandonProgramPublication :execrows
 UPDATE invocation_program_publications
@@ -50,7 +57,7 @@ WHERE (
             SELECT 1 FROM invocation_program_publication_fallbacks f WHERE f.program_id = p.program_id
         )
     ))
-) AND p.materialized = 0 AND p.program_id > sqlc.arg(after_program_id)
+) AND p.materialized = 0 AND p.damaged_error = '' AND p.program_id > sqlc.arg(after_program_id)
 ORDER BY p.program_id LIMIT sqlc.arg(page_size);
 
 -- name: MaxPrimaryStagedProgramCustodyStart :one

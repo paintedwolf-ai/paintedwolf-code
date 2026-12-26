@@ -942,6 +942,7 @@ type InvocationProgramPublications struct {
 	ChatSessionID       string `json:"chat_session_id"`
 	SharedCustodyStart  int64  `json:"shared_custody_start"`
 	Materialized        int64  `json:"materialized"`
+	DamagedError        string `json:"damaged_error"`
 }
 
 type InvocationProgramRevisionPinSegments struct {

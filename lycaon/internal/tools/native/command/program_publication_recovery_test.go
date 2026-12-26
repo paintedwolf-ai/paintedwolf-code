@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/invocation"
@@ -1382,6 +1383,130 @@ func TestConcurrentCommandOriginRefreshAndPublicationOrder(t *testing.T) {
 		testutil.FailErr(t, "command B", <-bDone)
 		if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "target.txt"); !slices.Equal(got, []string{originA}) {
 			t.Fatalf("target.txt origins after concurrent newer origin = %v, want [%s]", got, originA)
+		}
+	})
+}
+
+func stageTwoStreamProgramForRecovery(t *testing.T, ctx context.Context) (*programtest.Fixture, string, string) {
+	t.Helper()
+	f := programtest.New(t, programtest.Options{})
+	_, err := f.Database.ExecContext(ctx, `CREATE TRIGGER reject_program_publication BEFORE UPDATE ON invocation_program_publications
+		WHEN NEW.state = 'committed'
+		BEGIN SELECT RAISE(ABORT, 'provenance write failed'); END`)
+	testutil.FailErr(t, "install publication failure", err)
+
+	if _, err := f.Call(t, ctx, "printf 'healthy-out\\n'; printf 'healthy-err\\n' >&2"); err == nil {
+		t.Fatal("expected publication failure before materialization")
+	}
+	_, err = f.Database.ExecContext(ctx, `DROP TRIGGER reject_program_publication`)
+	testutil.FailErr(t, "drop publication failure", err)
+
+	var programID string
+	testutil.FailErr(t, "read program id", f.Database.QueryRowContext(ctx, `SELECT id FROM invocation_programs`).Scan(&programID))
+	var blobJSON string
+	testutil.FailErr(t, "read stdout blob json", f.Database.QueryRowContext(ctx,
+		`SELECT blob_json FROM invocation_program_outputs WHERE program_id = ? AND stream = 'stdout' AND execution_id IS NULL`,
+		programID).Scan(&blobJSON))
+	var blob blobstore.Blob
+	testutil.FailErr(t, "decode stdout blob json", json.Unmarshal([]byte(blobJSON), &blob))
+	blobPath := filepath.Join(f.Runtime.Blobs.Root, filepath.FromSlash(blob.Rel))
+	return f, programID, blobPath
+}
+
+func TestRecoverProgramPublicationDamagedVsUnreadableOutputs(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("proven_damaged_ends_as_recorded_result_while_siblings_publish", func(t *testing.T) {
+		f, programID, stdoutBlobPath := stageTwoStreamProgramForRecovery(t, ctx)
+		testutil.FailErr(t, "corrupt stdout blob", os.WriteFile(stdoutBlobPath, []byte("corrupt-zstd-payload"), 0o600))
+
+		resolver := func(_ context.Context, _ string) (string, error) { return f.OutputDir, nil }
+		restarted := &command.ProgramRuntime{Recorder: f.Recorder, Provenance: f.Runtime.Provenance, Blobs: f.Runtime.Blobs}
+		testutil.FailErr(t, "first recovery", restarted.RecoverProgramPublications(ctx, resolver))
+
+		stderrBody, err := os.ReadFile(filepath.Join(f.OutputDir, programID+".stderr"))
+		testutil.FailErr(t, "read sibling stderr", err)
+		if string(stderrBody) != "healthy-err\n" {
+			t.Fatalf("sibling stderr = %q, want %q", stderrBody, "healthy-err\n")
+		}
+		if _, err := os.Stat(filepath.Join(f.OutputDir, programID+".stdout")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("damaged stdout should not be published, stat err = %v", err)
+		}
+
+		var state, damagedErr string
+		var materialized int
+		testutil.FailErr(t, "read publication row", f.Database.QueryRowContext(ctx,
+			`SELECT state, materialized, damaged_error FROM invocation_program_publications WHERE program_id = ?`,
+			programID).Scan(&state, &materialized, &damagedErr))
+		if state != "committed" || materialized != 0 || damagedErr == "" {
+			t.Fatalf("publication row = state=%q materialized=%d damaged_error=%q, want committed/0/non-empty", state, materialized, damagedErr)
+		}
+		pending, err := f.Recorder.ProgramPublicationPending(ctx, f.Session, programID)
+		testutil.FailErr(t, "check pending", err)
+		if pending {
+			t.Fatal("damaged publication should no longer be pending")
+		}
+		recoverable, err := f.Runtime.Provenance.ListRecoverableProgramPublications(ctx, "", 10)
+		testutil.FailErr(t, "list recoverable", err)
+		if len(recoverable) != 0 {
+			t.Fatalf("recoverable publications = %+v, want empty", recoverable)
+		}
+
+		testutil.FailErr(t, "second recovery", restarted.RecoverProgramPublications(ctx, resolver))
+		var secondDamagedErr string
+		testutil.FailErr(t, "re-read damaged_error", f.Database.QueryRowContext(ctx,
+			`SELECT damaged_error FROM invocation_program_publications WHERE program_id = ?`,
+			programID).Scan(&secondDamagedErr))
+		if secondDamagedErr != damagedErr {
+			t.Fatalf("second recovery altered damaged_error: %q -> %q", damagedErr, secondDamagedErr)
+		}
+	})
+
+	t.Run("unreadable_content_stays_open_while_siblings_publish", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("chmod 000 remains readable as root")
+		}
+		f, programID, stdoutBlobPath := stageTwoStreamProgramForRecovery(t, ctx)
+		testutil.FailErr(t, "make stdout blob unreadable", os.Chmod(stdoutBlobPath, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(stdoutBlobPath, 0o600) })
+
+		resolver := func(_ context.Context, _ string) (string, error) { return f.OutputDir, nil }
+		restarted := &command.ProgramRuntime{Recorder: f.Recorder, Provenance: f.Runtime.Provenance, Blobs: f.Runtime.Blobs}
+		testutil.FailErr(t, "recovery with unreadable stdout", restarted.RecoverProgramPublications(ctx, resolver))
+
+		stderrBody, err := os.ReadFile(filepath.Join(f.OutputDir, programID+".stderr"))
+		testutil.FailErr(t, "read sibling stderr", err)
+		if string(stderrBody) != "healthy-err\n" {
+			t.Fatalf("sibling stderr = %q, want %q", stderrBody, "healthy-err\n")
+		}
+
+		var state, damagedErr string
+		var materialized int
+		testutil.FailErr(t, "read publication row while unreadable", f.Database.QueryRowContext(ctx,
+			`SELECT state, materialized, damaged_error FROM invocation_program_publications WHERE program_id = ?`,
+			programID).Scan(&state, &materialized, &damagedErr))
+		if state != "committed" || materialized != 0 || damagedErr != "" {
+			t.Fatalf("unreadable publication row = state=%q materialized=%d damaged_error=%q, want committed/0/empty", state, materialized, damagedErr)
+		}
+		pending, err := f.Recorder.ProgramPublicationPending(ctx, f.Session, programID)
+		testutil.FailErr(t, "check pending while unreadable", err)
+		if !pending {
+			t.Fatal("unreadable publication must stay pending")
+		}
+
+		testutil.FailErr(t, "restore stdout blob permissions", os.Chmod(stdoutBlobPath, 0o600))
+		testutil.FailErr(t, "recovery after restore", restarted.RecoverProgramPublications(ctx, resolver))
+
+		stdoutBody, err := os.ReadFile(filepath.Join(f.OutputDir, programID+".stdout"))
+		testutil.FailErr(t, "read recovered stdout", err)
+		if string(stdoutBody) != "healthy-out\n" {
+			t.Fatalf("recovered stdout = %q, want %q", stdoutBody, "healthy-out\n")
+		}
+		testutil.FailErr(t, "read publication row after recovery", f.Database.QueryRowContext(ctx,
+			`SELECT state, materialized, damaged_error FROM invocation_program_publications WHERE program_id = ?`,
+			programID).Scan(&state, &materialized, &damagedErr))
+		if state != "committed" || materialized != 1 || damagedErr != "" {
+			t.Fatalf("recovered publication row = state=%q materialized=%d damaged_error=%q, want committed/1/empty", state, materialized, damagedErr)
 		}
 	})
 }

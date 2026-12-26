@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 
+	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -104,8 +106,13 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 	if err := r.Provenance.CommitProgramPublication(ctx, target.SessionID, programID); err != nil {
 		return ProgramOutcome{}, err
 	}
-	if err := r.materializeProgramOutputs(ctx, outputs, target.SessionID, programID, run.tc.Host.SessionOutputDir); err != nil {
+	damaged, err := r.materializeProgramOutputs(ctx, outputs, target.SessionID, programID, run.tc.Host.SessionOutputDir)
+	if err != nil {
 		return ProgramOutcome{}, err
+	}
+	if damaged != "" {
+		_ = r.Provenance.MarkProgramPublicationDamaged(ctx, target.SessionID, programID, damaged)
+		return ProgramOutcome{}, fmt.Errorf("%w: %s", blobstore.ErrCorruptStream, damaged)
 	}
 	projection, err := r.Recorder.ProjectProgram(ctx, run.tc.Identity.SessionID, programID, receiptNonzeroExecutions)
 	if err != nil {

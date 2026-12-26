@@ -614,3 +614,31 @@ func TestEvidenceVersionUsesCoveringIndexPlan(t *testing.T) {
 		t.Fatalf("committed EvidenceVersion = %+v, want MaxCustodySeq>0 and HasStaged=false", verCommitted)
 	}
 }
+
+func TestMarkProgramPublicationDamaged(t *testing.T) {
+	ctx := t.Context()
+	st := newSQLTestStore(t)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	progID := "prog-damaged-1"
+	seedPublicationProgram(t, st, sess.ID, progID)
+	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+	testutil.FailErr(t, "begin", st.Evidence.BeginProgramPublication(ctx, sess.ID, progID))
+	if err := st.Evidence.MarkProgramPublicationDamaged(ctx, sess.ID, progID, "corrupt"); err == nil {
+		t.Fatal("expected MarkProgramPublicationDamaged to reject preparing publication")
+	}
+	testutil.FailErr(t, "stage", st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{
+		ProgramID: progID, Origins: []evidence.FileOrigin{},
+	}))
+	testutil.FailErr(t, "commit", st.Evidence.CommitProgramPublication(ctx, sess.ID, progID))
+	if err := st.Evidence.MarkProgramPublicationDamaged(ctx, sess.ID, progID, "   "); err == nil {
+		t.Fatal("expected MarkProgramPublicationDamaged to reject empty error")
+	}
+
+	testutil.FailErr(t, "mark damaged", st.Evidence.MarkProgramPublicationDamaged(ctx, sess.ID, progID, "stdout: corrupt stream"))
+	assertRecoverablePublications(t, st, "")
+	if err := st.Evidence.MarkProgramPublicationMaterialized(ctx, sess.ID, progID); err == nil {
+		t.Fatal("expected MarkProgramPublicationMaterialized to reject damaged publication")
+	}
+}
