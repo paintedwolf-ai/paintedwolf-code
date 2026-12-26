@@ -59,28 +59,10 @@ func roundFocus(scope api.TaskScope, files []string, plan workerrecords.Worker, 
 	return scope, files
 }
 
-// bindReviewSubject validates review_of and resolves the sealed result it addresses.
-func bindReviewSubject(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, args map[string]any, workflowWorkID string, after []string, scope api.TaskScope) (*workerrecords.ReviewSubject, error) {
-	raw, given := args["review_of"]
-	if !given || raw == nil {
+// bindReviewSubject resolves the sealed result the task addresses.
+func bindReviewSubject(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, handle string) (*workerrecords.ReviewSubject, error) {
+	if handle == "" {
 		return nil, nil
-	}
-	handle, _ := raw.(string)
-	handle = strings.TrimSpace(handle)
-	invalid := func(reason string) error {
-		return &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "task", "field": "review_of", "reason": reason}}
-	}
-	switch {
-	case handle == "":
-		return nil, invalid("result_handle_required")
-	case scope.IsWrite():
-		return nil, invalid("review_requires_read_scope")
-	case strings.TrimSpace(scope.BaseOverlayID) != "":
-		return nil, invalid("review_excludes_base_overlay_id")
-	case len(after) > 0:
-		return nil, invalid("review_excludes_after_workers")
-	case workflowWorkID != "":
-		return nil, invalid("review_excludes_workflow_work_id")
 	}
 	subject, err := deps.Reviews.Review(ctx, coordinatorActor(tctx), handle)
 	if err != nil {

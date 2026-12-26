@@ -415,9 +415,14 @@ func TestWorkerFocusApproval(t *testing.T) {
 			{"brief.goal", "required_string"},
 			{"name", "invalid_worker_name"},
 			{"after_workers", "empty_or_repeated_worker_name"},
+			{"review_of", "result_handle_required"},
+			{"review_of", "review_requires_read_scope"},
+			{"review_of", "review_excludes_base_overlay_id"},
+			{"review_of", "review_excludes_after_workers"},
+			{"review_of", "review_excludes_workflow_work_id"},
 			{"valid", ""},
 		} {
-			t.Run(route+"/"+tc.field, func(t *testing.T) {
+			t.Run(route+"/"+tc.field+"/"+tc.reason, func(t *testing.T) {
 				brief := map[string]any{"goal": "Read the notes", "done_when": []any{"The notes are read"}}
 				args := map[string]any{
 					"agent_type": "path-explorer", "scope": map[string]any{"mode": "read"},
@@ -433,10 +438,29 @@ func TestWorkerFocusApproval(t *testing.T) {
 				case "after_workers":
 					args["after_workers"] = []any{"  "}
 				}
+				if tc.field == "review_of" {
+					args["review_of"] = "result-1"
+					switch tc.reason {
+					case "result_handle_required":
+						args["review_of"] = " "
+					case "review_requires_read_scope":
+						args["scope"] = map[string]any{"mode": "write"}
+					case "review_excludes_base_overlay_id":
+						args["scope"] = map[string]any{"mode": "read", "base_overlay_id": "result-2"}
+					case "review_excludes_after_workers":
+						args["after_workers"] = []any{"producer"}
+					case "review_excludes_workflow_work_id":
+						args["workflow_work_id"] = "leg-1"
+					}
+				}
 				call := llm.MockToolCall{ID: "program-1", Name: "task", Args: args}
 				if route == "row" {
-					var values []string
-					for _, key := range []string{"agent_type", "scope", "name", "brief", "files", "after_workers"} {
+					var columns, values []string
+					for _, key := range []string{"agent_type", "scope", "name", "brief", "files", "after_workers", "review_of", "workflow_work_id"} {
+						if _, given := args[key]; !given {
+							continue
+						}
+						columns = append(columns, key)
 						text, ok := args[key].(string)
 						if !ok {
 							data, err := json.Marshal(args[key])
@@ -445,7 +469,7 @@ func TestWorkerFocusApproval(t *testing.T) {
 						}
 						values = append(values, "'"+text+"'")
 					}
-					program := `sqlite3 "$db/records.db" "INSERT INTO workers(agent_type, scope, name, brief, files, after_workers) VALUES (` + strings.Join(values, ",") + `)"`
+					program := `sqlite3 "$db/records.db" "INSERT INTO workers(` + strings.Join(columns, ",") + `) VALUES (` + strings.Join(values, ",") + `)"`
 					call.Name, call.Args = "command", map[string]any{"command": program}
 				}
 				model := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{

@@ -127,7 +127,7 @@ func (s *WorkerStarts) alreadyStarted(ctx context.Context, actor workerrecords.A
 // Prepare checks a request and completes it, prompt included. It starts
 // nothing.
 func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedStart, error) {
-	args, tctx := req.args, req.tctx
+	tctx := req.tctx
 	identity, err := s.identify(ctx, req)
 	if err != nil {
 		return PreparedStart{}, err
@@ -139,7 +139,7 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 	if err != nil {
 		return PreparedStart{}, err
 	}
-	subject, err := bindReviewSubject(ctx, s.deps, tctx, args, identity.WorkflowWorkID, after, scope)
+	subject, err := bindReviewSubject(ctx, s.deps, tctx, identity.ReviewOf)
 	if err != nil {
 		return PreparedStart{}, err
 	}
@@ -177,7 +177,7 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 	if req.row != "" {
 		p.opID += ":" + req.row
 	}
-	if err := s.completeTask(ctx, req, brief, home, &p); err != nil {
+	if err := s.completeTask(ctx, tctx, identity, home, &p); err != nil {
 		return PreparedStart{}, err
 	}
 	if err := s.completeWorker(ctx, req, name, brief, planned, &p); err != nil {
@@ -225,19 +225,18 @@ func (s *WorkerStarts) checkWorkspace(agentType string, home project.ProjectScop
 
 // completeTask binds the job to its workflow, composes its prompt and applies
 // the queue's rules.
-func (s *WorkerStarts) completeTask(ctx context.Context, req StartRequest, brief api.WorkerTaskCharter, home project.ProjectScope, p *PreparedStart) (err error) {
+func (s *WorkerStarts) completeTask(ctx context.Context, tctx tools.ToolContext, identity workeradmission.TaskIdentity, home project.ProjectScope, p *PreparedStart) (err error) {
 	task := &p.Task
 	var review *reviewcoverage.Binding
 	if s.deps.Workflow != nil {
-		workID := strings.TrimSpace(stringArg(req.args["workflow_work_id"]))
-		if p.Review, err = s.deps.Workflow.BindWorkflowTask(ctx, req.tctx, workID, task); err != nil {
+		if p.Review, err = s.deps.Workflow.BindWorkflowTask(ctx, tctx, identity.WorkflowWorkID, task); err != nil {
 			return err
 		}
 		if p.Review != nil {
 			review = &p.Review.Binding
 		}
 	}
-	composed, err := s.deps.ComposePrompt(ctx, req.tctx, task.AgentType, brief, task, review)
+	composed, err := s.deps.ComposePrompt(ctx, tctx, task.AgentType, identity.Charter, task, review)
 	if err != nil {
 		return err
 	}

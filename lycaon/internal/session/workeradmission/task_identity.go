@@ -21,6 +21,7 @@ type TaskIdentity struct {
 	Files           []string
 	AfterWorkers    []string
 	Name            string
+	ReviewOf        string
 }
 
 // TaskIdentityResolver resolves the identity a workflow leg supplies.
@@ -79,7 +80,26 @@ func (r TaskIdentityResolver) Resolve(ctx context.Context, sessionID string, arg
 		return id, err
 	}
 	id.Name, err = workerNameArg(args)
-	return id, err
+	if err != nil {
+		return id, err
+	}
+	if raw, given := args["review_of"]; given {
+		id.ReviewOf, _ = raw.(string)
+		id.ReviewOf = strings.TrimSpace(id.ReviewOf)
+		switch {
+		case id.ReviewOf == "":
+			return id, InvalidTaskArgument("review_of", "result_handle_required")
+		case id.Scope.IsWrite():
+			return id, InvalidTaskArgument("review_of", "review_requires_read_scope")
+		case id.Scope.BaseOverlayID != "":
+			return id, InvalidTaskArgument("review_of", "review_excludes_base_overlay_id")
+		case len(id.AfterWorkers) != 0:
+			return id, InvalidTaskArgument("review_of", "review_excludes_after_workers")
+		case id.WorkflowWorkID != "":
+			return id, InvalidTaskArgument("review_of", "review_excludes_workflow_work_id")
+		}
+	}
+	return id, nil
 }
 
 func (id *TaskIdentity) workflowWork(ctx context.Context, r TaskIdentityResolver, sessionID string) (spawn.WorkflowWork, bool, error) {
