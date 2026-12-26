@@ -62,6 +62,15 @@ func TestRecoveredCopyCanMoveToAMount(t *testing.T) {
 			testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(b.Root, dir, "main.go"), []byte("package edited\n"), 0o644))
 			cp, err := PublishBranchCheckpoint(ctx, b.Root)
 			testutil.FailErr(t, "publish", err)
+			parent := ""
+			if n == 2 {
+				parent = cp
+				b, _, err = mgr.CreateStackedWorkerBranch(ctx, roots, "a", "recover-child", parent)
+				testutil.FailErr(t, "stack on published copy", err)
+				testutil.FailErr(t, "edit child", os.WriteFile(filepath.Join(b.Root, dir, "child.go"), []byte("package child\n"), 0o644))
+				cp, err = PublishBranchCheckpoint(ctx, b.Root)
+				testutil.FailErr(t, "publish child", err)
+			}
 			preparePreviouslyEvictedCopy(t, mgr, b.Root)
 			reopened, mounts := overBudgetManager(t, branches)
 			built, err := reopened.RebuildRecoveredBranch(ctx, b.Root)
@@ -69,6 +78,9 @@ func TestRecoveredCopyCanMoveToAMount(t *testing.T) {
 			meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(b.Root))
 			if err != nil || !built || mounts.Load() != 1 || meta.folderState() != folderMounted || meta.LastPublishedCheckpointID != cp {
 				t.Fatalf("rebuild=%v mounts=%d checkpoint=%s meta=%+v err=%v", built, mounts.Load(), cp, meta, err)
+			}
+			if parent != "" && (len(meta.ParentCheckpointIDs) != 1 || meta.ParentCheckpointIDs[0] != parent) {
+				t.Fatalf("recovered parents %q, want %s", meta.ParentCheckpointIDs, parent)
 			}
 			testutil.FailErr(t, "release", reopened.DestroyWorkerWorkspace(ctx, &Binding{ID: b.ID, Root: b.Root}))
 		})
