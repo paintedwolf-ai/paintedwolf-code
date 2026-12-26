@@ -36,6 +36,7 @@ func recordedNameAnchors() []invariants.Anchor {
 
 var workerPaths = []invariants.Invariant{{
 	Name:    "worker-paths-keep-their-spelling",
+	Claim:   "Recorded paths keep their exact spelling because trimming a name can select a different file.",
 	Anchors: recordedNameAnchors(),
 	Check: func(r *invariants.Run) {
 		fields := make(map[types.Object]bool)
