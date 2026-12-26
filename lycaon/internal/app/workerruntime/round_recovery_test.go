@@ -55,6 +55,10 @@ func TestRestartSettlesMountedRoundByItsRecordedFolder(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newEngineFixture(t)
 			task := f.claimMountedRound()
+			other, err := f.engine.Queue.Enqueue(t.Context(), api.WorkerTask{
+				ProjectID: task.ProjectID, AgentType: "implementer", Prompt: "Read notes", Brief: "Read notes",
+			})
+			testutil.FailErr(t, "enqueue independent job", err)
 			view := f.liveView(task.WorkspaceRoot)
 			branch := string(enginepaths.BranchNameOf(task.WorkspaceRoot))
 			mutate(t, view, "only-copy\n")
@@ -63,7 +67,13 @@ func TestRestartSettlesMountedRoundByItsRecordedFolder(t *testing.T) {
 			}
 			engine := f.boot()
 			testutil.FailErr(t, "recover after restart", engine.RecoverWorkerViews(t.Context()))
-			row, err := db.New(f.database).GetWorkerJob(t.Context(), task.ID)
+			jobs := db.New(f.database)
+			unrelated, err := jobs.GetWorkerJob(t.Context(), other)
+			testutil.FailErr(t, "read unrelated job", err)
+			if unrelated.CancelRequestedAt.Valid || unrelated.Status != string(api.WorkerStatusPending) {
+				t.Fatal("recovery disturbed a job without a folder")
+			}
+			row, err := jobs.GetWorkerJob(t.Context(), task.ID)
 			testutil.FailErr(t, "read recovered job", err)
 			if alive {
 				idents, err := engine.Recovery.ListMountIdentities(branch)
