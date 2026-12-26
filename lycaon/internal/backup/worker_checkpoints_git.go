@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -92,6 +93,9 @@ func (s *gitClosureSession) close() {
 }
 
 func sha256FileInSession(ctx context.Context, path string) (string, int64, error) {
+	if err := ctx.Err(); err != nil {
+		return "", 0, err
+	}
 	clean := filepath.Clean(path)
 	s := gitClosureSessionFromContext(ctx)
 	if s != nil {
@@ -223,7 +227,10 @@ func checkpointGitObjectPrefixes(branchRel, storePrefix, checkpointID string, pg
 	return prefixes
 }
 
-func computeStorePrefixesDigest(ctx context.Context, branchRel, storePrefix string, prefixes []string, files map[string]archiveSource) (string, bool) {
+func computeStorePrefixesDigest(ctx context.Context, branchRel, storePrefix string, prefixes []string, files map[string]archiveSource) (string, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return "", false, err
+	}
 	var matchingRels []string
 	for _, pfx := range prefixes {
 		prefixSlash := pfx + "/"
@@ -239,15 +246,18 @@ func computeStorePrefixesDigest(ctx context.Context, branchRel, storePrefix stri
 	for _, rel := range matchingRels {
 		src := files[rel]
 		if src.kind != fileKindRegular {
-			return "", false
+			return "", false, nil
 		}
 		sum, size, err := sha256FileInSession(ctx, src.path)
 		if err != nil {
-			return "", false
+			if errors.Is(err, os.ErrNotExist) {
+				return "", false, nil
+			}
+			return "", false, fmt.Errorf("read git object %s: %w", rel, err)
 		}
 		_, _ = fmt.Fprintf(h, "file:%s:%d:%s\x00", rel, size, sum)
 	}
-	return hex.EncodeToString(h.Sum(nil)), true
+	return hex.EncodeToString(h.Sum(nil)), true, nil
 }
 
 func stageAndVerifyStoreRepo(ctx context.Context, checkpointID string, prefixes []string, files map[string]archiveSource) (*verifiedStoreRepo, error) {
@@ -299,7 +309,10 @@ func verifyPrefixesGitClosure(ctx context.Context, s *gitClosureSession, branchR
 	if len(requiredOIDs) == 0 && len(requiredPacks) == 0 {
 		return nil
 	}
-	storeDigest, cacheable := computeStorePrefixesDigest(ctx, branchRel, storePrefix, prefixes, files)
+	storeDigest, cacheable, err := computeStorePrefixesDigest(ctx, branchRel, storePrefix, prefixes, files)
+	if err != nil {
+		return err
+	}
 	var repo *verifiedStoreRepo
 	if cacheable && s != nil {
 		s.mu.Lock()
@@ -505,7 +518,13 @@ func stageClosureObjectsFromFiles(ctx context.Context, tmpRepo string, prefixes 
 			if len(parts) == 2 && len(parts[0]) == 2 && isHexOnly(parts[0]) && (len(parts[1]) == 38 || len(parts[1]) == 62) && isHexOnly(parts[1]) {
 				dst := filepath.Join(tmpRepo, "objects", strings.ToLower(parts[0]), strings.ToLower(parts[1]))
 				if err := linkOrCopyVerifyObject(ctx, src.path, dst, stagedSources); err != nil {
-					return nil, &InvalidError{Detail: fmt.Sprintf("stage loose git object %s: %v", rel, err)}
+					if errors.Is(err, ErrInvalid) {
+						return nil, err
+					}
+					if errors.Is(err, os.ErrNotExist) {
+						return nil, &InvalidError{Detail: fmt.Sprintf("missing loose git object %s", rel)}
+					}
+					return nil, fmt.Errorf("stage loose git object %s: %w", rel, err)
 				}
 			}
 		}
@@ -517,10 +536,22 @@ func stageClosureObjectsFromFiles(ctx context.Context, tmpRepo string, prefixes 
 			dstPack := filepath.Join(tmpRepo, "objects", "pack", base+".pack")
 			dstIdx := filepath.Join(tmpRepo, "objects", "pack", base+".idx")
 			if err := linkOrCopyVerifyObject(ctx, packPath, dstPack, stagedSources); err != nil {
-				return nil, &InvalidError{Detail: fmt.Sprintf("stage git pack %s: %v", base, err)}
+				if errors.Is(err, ErrInvalid) {
+					return nil, err
+				}
+				if errors.Is(err, os.ErrNotExist) {
+					return nil, &InvalidError{Detail: fmt.Sprintf("missing git pack %s", base)}
+				}
+				return nil, fmt.Errorf("stage git pack %s: %w", base, err)
 			}
 			if err := linkOrCopyVerifyObject(ctx, idxPath, dstIdx, stagedSources); err != nil {
-				return nil, &InvalidError{Detail: fmt.Sprintf("stage git pack index %s: %v", base, err)}
+				if errors.Is(err, ErrInvalid) {
+					return nil, err
+				}
+				if errors.Is(err, os.ErrNotExist) {
+					return nil, &InvalidError{Detail: fmt.Sprintf("missing git pack index %s", base)}
+				}
+				return nil, fmt.Errorf("stage git pack index %s: %w", base, err)
 			}
 			installedPacks[base] = dstIdx
 		}
@@ -536,9 +567,15 @@ func stageClosureObjectsFromFiles(ctx context.Context, tmpRepo string, prefixes 
 func linkOrCopyVerifyObject(ctx context.Context, srcPath, dstPath string, stagedSources map[string]string) error {
 	if prevSrc, ok := stagedSources[dstPath]; ok {
 		sum1, size1, err1 := sha256FileInSession(ctx, prevSrc)
+		if err1 != nil {
+			return err1
+		}
 		sum2, size2, err2 := sha256FileInSession(ctx, srcPath)
-		if err1 != nil || err2 != nil || sum1 != sum2 || size1 != size2 {
-			return fmt.Errorf("conflicting duplicate git object content between %s and %s", prevSrc, srcPath)
+		if err2 != nil {
+			return err2
+		}
+		if sum1 != sum2 || size1 != size2 {
+			return &InvalidError{Detail: fmt.Sprintf("conflicting duplicate git object content between %s and %s", prevSrc, srcPath)}
 		}
 		return nil
 	}

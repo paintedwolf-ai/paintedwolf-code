@@ -197,10 +197,10 @@ func importObjects(
 
 	reachable, err := verifyStoreConnectivity(ctx, s.objectsDir, tipOIDs)
 	if err != nil {
-		if gitexec.IsOutputTruncated(err) {
-			return InitMetrics{}, nil, errors.Join(because(CauseStoreFailed, err), rollback())
+		if causeOf(err) == CauseCheckFailed {
+			return InitMetrics{}, nil, errors.Join(fmt.Errorf("%w: %w", ErrCorruptObjectStore, err), rollback())
 		}
-		return InitMetrics{}, nil, errors.Join(fmt.Errorf("%w: %w", ErrCorruptObjectStore, err), rollback())
+		return InitMetrics{}, nil, errors.Join(err, rollback())
 	}
 	for oid, sz := range looseAddedSizes {
 		recordLooseObjectLocked(s, oid, sz)
@@ -464,7 +464,10 @@ func importStorePacksFromRoot(ctx context.Context, s *RetainedObjectStore, srcRo
 				}
 				oids, comp, err := parsePackAndIndexOIDsFromRoot(ctx, s.rootDir, dstObjRoot, packRel, idxRel, pInfo.Size())
 				if err != nil {
-					return added, packNames, addedPackBases, fmt.Errorf("%w: verify pack %s: %w", ErrCorruptObjectStore, base, err)
+					if errors.Is(err, ErrCorruptObjectStore) || causeOf(err) == CauseCheckFailed {
+						return added, packNames, addedPackBases, fmt.Errorf("%w: verify pack %s: %w", ErrCorruptObjectStore, base, err)
+					}
+					return added, packNames, addedPackBases, err
 				}
 				addedPackBases = append(addedPackBases, base)
 				recordPackLocked(s, base, pInfo.Size()+iInfo.Size(), oids, comp)
@@ -505,6 +508,9 @@ func (r *checkRepo) packIndexOIDs(ctx context.Context, rawIdx []byte) (map[strin
 }
 
 func verifyStoreConnectivity(ctx context.Context, objectsDir string, tipOIDs []string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if len(tipOIDs) == 0 {
 		return nil, nil
 	}

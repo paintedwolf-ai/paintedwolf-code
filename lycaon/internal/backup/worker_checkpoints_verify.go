@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -67,6 +68,9 @@ func validateWorkerCheckpoints(ctx context.Context, snapshot db.DBTX, files map[
 
 	visitState := sessionFileVisitState(ctx)
 	for _, root := range roots {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		metaRel := root + ".meta/state.json"
 		metaSrc, ok := files[metaRel]
 		if !ok || metaSrc.kind != fileKindRegular {
@@ -74,7 +78,10 @@ func validateWorkerCheckpoints(ctx context.Context, snapshot db.DBTX, files map[
 		}
 		raw, err := os.ReadFile(metaSrc.path)
 		if err != nil {
-			return &InvalidError{Detail: "retained worker metadata is unreadable: " + metaRel}
+			if errors.Is(err, os.ErrNotExist) {
+				return &InvalidError{Detail: "retained worker metadata is missing: " + metaRel}
+			}
+			return fmt.Errorf("read retained worker metadata %s: %w", metaRel, err)
 		}
 		var meta workerCheckpointMeta
 		if err := json.Unmarshal(raw, &meta); err != nil {
@@ -132,7 +139,7 @@ func verifyCheckpointChainInFiles(ctx context.Context, branchRel, checkpointID s
 	if visitState == nil {
 		visitState = make(map[string]uint8)
 	}
-	storePrefix, m, err := findCheckpointManifestInFiles(checkpointID, files)
+	storePrefix, m, err := findCheckpointManifestInFiles(ctx, checkpointID, files)
 	if err != nil {
 		return err
 	}
@@ -181,7 +188,10 @@ func verifyCheckpointChainInFiles(ctx context.Context, branchRel, checkpointID s
 	return nil
 }
 
-func findCheckpointManifestInFiles(checkpointID string, files map[string]archiveSource) (string, checkpoint.Manifest, error) {
+func findCheckpointManifestInFiles(ctx context.Context, checkpointID string, files map[string]archiveSource) (string, checkpoint.Manifest, error) {
+	if err := ctx.Err(); err != nil {
+		return "", checkpoint.Manifest{}, err
+	}
 	rel := archiveCheckpointStoreRel + "/checkpoints/" + checkpointID + "/manifest.json"
 	src, ok := files[rel]
 	if !ok || src.kind != fileKindRegular {
@@ -189,7 +199,10 @@ func findCheckpointManifestInFiles(checkpointID string, files map[string]archive
 	}
 	raw, err := os.ReadFile(src.path)
 	if err != nil {
-		return "", checkpoint.Manifest{}, &InvalidError{Detail: "checkpoint manifest is unreadable: " + rel}
+		if errors.Is(err, os.ErrNotExist) {
+			return "", checkpoint.Manifest{}, &InvalidError{Detail: "retained worker checkpoint manifest is missing: " + checkpointID}
+		}
+		return "", checkpoint.Manifest{}, fmt.Errorf("read checkpoint manifest %s: %w", rel, err)
 	}
 	var m checkpoint.Manifest
 	if err := json.Unmarshal(raw, &m); err != nil {
@@ -202,6 +215,9 @@ func findCheckpointManifestInFiles(checkpointID string, files map[string]archive
 }
 
 func verifyBlobInFiles(ctx context.Context, storePrefix, sha string, expectedSize int64, files map[string]archiveSource) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if len(sha) != 64 {
 		return &InvalidError{Detail: "checkpoint manifest names invalid blob sha256: " + sha}
 	}
@@ -212,7 +228,10 @@ func verifyBlobInFiles(ctx context.Context, storePrefix, sha string, expectedSiz
 	}
 	actual, size, err := sha256FileInSession(ctx, src.path)
 	if err != nil {
-		return &InvalidError{Detail: "checkpoint blob is unreadable: " + rel}
+		if errors.Is(err, os.ErrNotExist) {
+			return &InvalidError{Detail: "retained checkpoint blob is missing: " + sha}
+		}
+		return fmt.Errorf("read checkpoint blob %s: %w", rel, err)
 	}
 	if actual != sha || (expectedSize >= 0 && size != expectedSize) {
 		return &InvalidError{Detail: "checkpoint blob digest or size mismatch: " + rel}

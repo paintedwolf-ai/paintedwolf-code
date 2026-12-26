@@ -81,9 +81,6 @@ func TestRunReturnsTypedOutputTruncatedErrorAndRunLinesStreamsPastLimit(t *testi
 		Profile:   ProfileHermetic,
 		MaxOutput: 256,
 	})
-	if !IsOutputTruncated(err) {
-		t.Fatalf("Run error = %v, want IsOutputTruncated", err)
-	}
 	if !errors.Is(err, ErrOutputTruncated) || !errors.Is(err, exec.ErrOutputTruncated) {
 		t.Fatalf("Run error = %v, want both gitexec.ErrOutputTruncated and exec.ErrOutputTruncated", err)
 	}

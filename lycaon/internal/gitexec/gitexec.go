@@ -130,12 +130,6 @@ func (e *OutputTruncatedError) Unwrap() []error {
 	return []error{ErrOutputTruncated}
 }
 
-// IsOutputTruncated reports whether err represents a cut-off Git response rather than
-// repository damage or a Git command failure.
-func IsOutputTruncated(err error) bool {
-	return errors.Is(err, ErrOutputTruncated)
-}
-
 // SigningUnsupportedError reports unavailable commit or tag signing.
 type SigningUnsupportedError struct {
 	Detail string
