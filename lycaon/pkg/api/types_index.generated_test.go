@@ -544,6 +544,7 @@ var generatedDTOs = map[string]any{
 	"QueueMutateRequest":                    api.QueueMutateRequest{},
 	"ReadOutlineResponse":                   api.ReadOutlineResponse{},
 	"RedactedSpan":                          api.RedactedSpan{},
+	"RefusedProtectionFile":                 api.RefusedProtectionFile{},
 	"ReissueHomeStartFirstPromptRequest":    api.ReissueHomeStartFirstPromptRequest{},
 	"RenameProjectSourceRequest":            api.RenameProjectSourceRequest{},
 	"ReplaceEditorDocumentRequest":          api.ReplaceEditorDocumentRequest{},

@@ -2,9 +2,12 @@
 package sensitivepath
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -85,17 +88,36 @@ type nameEntry struct {
 	glob string
 }
 
-// Layer is a bundled catalog or host directory.
+// Layer is the bundled catalog or one overlay file.
 type Layer struct {
 	bundled config.Rel
-	dir     string
+	file    string
+	data    []byte
 }
 
 // Bundled is the stock catalog compiled into the binary.
 func Bundled() Layer { return Layer{bundled: config.AskTriggerPathsDir} }
 
-// Dir is a user or project overlay. Missing directories are empty layers.
-func Dir(path string) Layer { return Layer{dir: strings.TrimSpace(path)} }
+// File is one overlay file with its name.
+func File(name string, data []byte) Layer { return Layer{file: name, data: data} }
+
+// LoadForDevice merges the person's own files into the bundled catalog.
+func LoadForDevice(files *securityoverlay.DeviceFiles) (*Catalog, error) {
+	layers := []Layer{Bundled()}
+	catalog, err := Load(layers...)
+	if err != nil {
+		return nil, err
+	}
+	files.ReadFolder(securityoverlay.SensitiveLocations, func(name string, data []byte) error {
+		next := append(slices.Clone(layers), File(name, data))
+		merged, err := Load(next...)
+		if err == nil {
+			layers, catalog = next, merged
+		}
+		return err
+	})
+	return catalog, nil
+}
 
 // Load merges layers and expands home-relative paths. An overlay adds
 // locations under new IDs only: one that reuses a bundled or earlier ID is
@@ -121,7 +143,7 @@ func Load(layers ...Layer) (*Catalog, error) {
 	}
 	merged, err := securityoverlay.AddNew(config.AskTriggerPathsDir.String(), func(loc Location) string { return loc.ID }, bundled, overlays...)
 	if err != nil {
-		return nil, fmt.Errorf("sensitivepath: %w", err)
+		return nil, fmt.Errorf("sensitivepath: %w", securityoverlay.AtCollision(err, "locations"))
 	}
 
 	cat := &Catalog{}
@@ -165,51 +187,55 @@ func (c *Catalog) ProtectedPaths() []string {
 }
 
 func (l Layer) read() ([]Location, error) {
-	var files map[string][]byte
-	var err error
+	files := map[string][]byte{l.file: l.data}
 	if l.bundled != "" {
-		files, err = readBundled(l.bundled)
-	} else if l.dir != "" {
-		files, err = readDir(l.dir)
+		var err error
+		if files, err = readBundled(l.bundled); err != nil {
+			return nil, err
+		}
 	}
-	if err != nil {
-		return nil, err
-	}
-	paths := make([]string, 0, len(files))
-	for name := range files {
-		paths = append(paths, name)
-	}
-	sort.Strings(paths)
-
 	var out []Location
-	for _, name := range paths {
-		var parsed catalogFile
-		if err := config.DecodeYAML(files[name], &parsed); err != nil {
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		locations, err := parseLocations(files[name])
+		if err != nil {
 			return nil, fmt.Errorf("sensitivepath: %s: %w", name, err)
 		}
-		if parsed.Version != catalogVersion {
-			return nil, fmt.Errorf("sensitivepath: %s: catalog version %d is not supported (want %d)",
-				name, parsed.Version, catalogVersion)
-		}
-		for _, loc := range parsed.Locations {
-			loc.ID = strings.TrimSpace(loc.ID)
-			loc.Title = strings.TrimSpace(loc.Title)
-			if loc.ID == "" || loc.Title == "" {
-				return nil, fmt.Errorf("sensitivepath: %s: every location needs an id and a title", name)
-			}
-			if !loc.Mode.valid() {
-				return nil, fmt.Errorf("sensitivepath: %s: %s: mode must be read, write, or any", name, loc.ID)
-			}
-			if len(loc.Paths) == 0 && len(loc.Names) == 0 {
-				return nil, fmt.Errorf("sensitivepath: %s: %s: needs paths or names", name, loc.ID)
-			}
-			if loc.ExistingFallback && (loc.Protected || len(loc.Names) != 0 || loc.Mode != ModeRead) {
-				return nil, fmt.Errorf("sensitivepath: %s: %s: existing_fallback applies only to ordinary read paths", name, loc.ID)
-			}
-			out = append(out, loc)
-		}
+		out = append(out, locations...)
 	}
 	return out, nil
+}
+
+func parseLocations(data []byte) ([]Location, error) {
+	var parsed catalogFile
+	if err := config.DecodeYAML(data, &parsed); err != nil {
+		return nil, err
+	}
+	if parsed.Version != catalogVersion {
+		return nil, &securityoverlay.EntryError{At: []any{"version"},
+			Err: fmt.Errorf("catalog version %d is not supported (want %d)", parsed.Version, catalogVersion)}
+	}
+	for i := range parsed.Locations {
+		loc := &parsed.Locations[i]
+		loc.ID, loc.Title = strings.TrimSpace(loc.ID), strings.TrimSpace(loc.Title)
+		if err := loc.validate(); err != nil {
+			return nil, &securityoverlay.EntryError{At: []any{"locations", i}, Err: err}
+		}
+	}
+	return parsed.Locations, nil
+}
+
+func (l Location) validate() error {
+	switch {
+	case l.ID == "" || l.Title == "":
+		return errors.New("every location needs an id and a title")
+	case !l.Mode.valid():
+		return fmt.Errorf("%s: mode must be read, write, or any", l.ID)
+	case len(l.Paths) == 0 && len(l.Names) == 0:
+		return fmt.Errorf("%s: needs paths or names", l.ID)
+	case l.ExistingFallback && (l.Protected || len(l.Names) != 0 || l.Mode != ModeRead):
+		return fmt.Errorf("%s: existing_fallback applies only to ordinary read paths", l.ID)
+	}
+	return nil
 }
 
 func readBundled(rel config.Rel) (map[string][]byte, error) {
@@ -228,29 +254,6 @@ func readBundled(rel config.Rel) (map[string][]byte, error) {
 			return nil, fmt.Errorf("sensitivepath: %s: %w", name, err)
 		}
 		out[name] = raw
-	}
-	return out, nil
-}
-
-func readDir(dir string) (map[string][]byte, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("sensitivepath: %s: %w", dir, err)
-	}
-	out := map[string][]byte{}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".yaml") {
-			continue
-		}
-		// #nosec G304 -- e.Name is a direct child returned by ReadDir.
-		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			return nil, fmt.Errorf("sensitivepath: %s: %w", e.Name(), err)
-		}
-		out[e.Name()] = raw
 	}
 	return out, nil
 }

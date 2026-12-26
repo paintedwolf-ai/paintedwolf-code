@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/securityoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
@@ -208,7 +209,7 @@ func TestDetectionPackUniqueIDsValidLevelsFixturesLogsource(t *testing.T) {
 	}
 
 	// Corpus smoke: one positive per pack still matches through its production source.
-	semantics, err := detectionpack.LoadActionSemantics(t.TempDir())
+	semantics, err := detectionpack.LoadActionSemantics(securityoverlay.NewDeviceFiles(""))
 	testutil.FailErr(t, "load action semantics", err)
 	for _, p := range cat.Packs {
 		fxPath := config.DetectionPacksDir.Join(p.ID, "fixtures.yaml")

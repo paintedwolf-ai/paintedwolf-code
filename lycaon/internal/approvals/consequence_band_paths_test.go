@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/approvals"
+	"github.com/lycaon/lycaon/internal/securityoverlay"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -38,7 +39,7 @@ func TestLoadMergedConsequenceBandPathsMissingDeviceNoOp(t *testing.T) {
   host:
     - /only/host
 `)
-	merged, err := approvals.LoadMergedConsequenceBandPaths(t.TempDir())
+	merged, err := approvals.LoadMergedConsequenceBandPaths(securityoverlay.NewDeviceFiles(t.TempDir()))
 	testutil.FailErr(t, "LoadMergedConsequenceBandPaths", err)
 	if !merged.Intersects("/only/host") {
 		t.Fatal("expected host catalog entry")
@@ -64,20 +65,12 @@ func TestLoadMergedConsequenceBandPathsNoProjectLayer(t *testing.T) {
 		testutil.FailErr(t, "write project overlay", err)
 	}
 
-	merged, err := approvals.LoadMergedConsequenceBandPaths(projectDir)
+	merged, err := approvals.LoadMergedConsequenceBandPaths(securityoverlay.NewDeviceFiles(projectDir))
 	testutil.FailErr(t, "LoadMergedConsequenceBandPaths", err)
 	if !merged.Intersects("/only/host") {
 		t.Fatal("expected host catalog entry")
 	}
 	if merged.Intersects("/project/only") {
 		t.Fatal("project-layer overlay must not be merged")
-	}
-}
-
-func TestUserConsequenceBandPath(t *testing.T) {
-	got := approvals.UserConsequenceBandPath("/cfg")
-	want := filepath.Join("/cfg", "consequence-band.yaml")
-	if got != want {
-		t.Fatalf("UserConsequenceBandPath = %q want %q", got, want)
 	}
 }

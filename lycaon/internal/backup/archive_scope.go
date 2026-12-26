@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/localdata"
 )
 
 // Version 1 shipped before configured command programs and worker recovery joined the backup set.
@@ -44,15 +44,8 @@ func upgradeArchiveScope(manifest Manifest) Manifest {
 	if manifest.FormatVersion >= FormatVersion {
 		return manifest
 	}
-	manifest.ReplaceRelPaths = append([]string(nil), manifest.ReplaceRelPaths...)
-	manifest.ReplaceRelDirs = append([]string(nil), manifest.ReplaceRelDirs...)
-	if manifest.FormatVersion == 1 && !slices.Contains(manifest.ReplaceRelPaths, "command-programs.yaml") {
-		manifest.ReplaceRelPaths = append(manifest.ReplaceRelPaths, "command-programs.yaml")
-	}
-	if !slices.Contains(manifest.ReplaceRelDirs, enginepaths.WorkerRecoveryDirName) {
-		manifest.ReplaceRelDirs = append(manifest.ReplaceRelDirs, enginepaths.WorkerRecoveryDirName)
-		slices.Sort(manifest.ReplaceRelDirs)
-	}
+	manifest.ReplaceRelPaths = localdata.BackupRelPaths()
+	manifest.ReplaceRelDirs = localdata.BackupRelDirs()
 	manifest.FormatVersion = FormatVersion
 	return manifest
 }

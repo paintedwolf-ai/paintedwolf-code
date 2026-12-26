@@ -6,8 +6,10 @@ import (
 	"os"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/securityoverlay"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"gopkg.in/yaml.v3"
 )
@@ -175,6 +177,8 @@ type Service struct {
 	Pricing          *PricingStore
 	TrustSurfaces    *TrustSurfacesStore
 	Verify           *VerifyStore
+	// Protections reads the protection lists the person extends.
+	Protections *securityoverlay.DeviceFiles
 }
 
 // NewService loads device settings.
@@ -211,6 +215,10 @@ func NewService() (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("trust surfaces: %w", err)
 	}
+	configDir, err := configdir.UserConfigDir()
+	if err != nil {
+		return nil, fmt.Errorf("configuration directory: %w", err)
+	}
 	verify, err := NewVerifyStore()
 	if err != nil {
 		return nil, fmt.Errorf("verify: %w", err)
@@ -225,5 +233,6 @@ func NewService() (*Service, error) {
 		Pricing:          pricingStore,
 		TrustSurfaces:    trustSurfaces,
 		Verify:           verify,
+		Protections:      securityoverlay.NewDeviceFiles(configDir),
 	}, nil
 }

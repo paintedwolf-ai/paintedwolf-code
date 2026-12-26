@@ -23,10 +23,8 @@ func TestDeclaredFileTargetDisclosesBatchWorstCase(t *testing.T) {
 	testutil.FailErr(t, "mkdir vault", os.MkdirAll(storeDir, 0o755))
 	protectedFile := filepath.Join(storeDir, "credentials.json")
 
-	catalogDir := t.TempDir()
 	yamlBody := "version: 1\nlocations:\n  - id: test-credential-store\n    title: Test credential store\n    mode: any\n    protected: true\n    paths: [\"" + filepath.ToSlash(storeDir) + "\"]\n"
-	testutil.FailErr(t, "write catalog", os.WriteFile(filepath.Join(catalogDir, "test.yaml"), []byte(yamlBody), 0o644))
-	cat, err := sensitivepath.Load(sensitivepath.Dir(catalogDir))
+	cat, err := sensitivepath.Load(sensitivepath.File("test.yaml", []byte(yamlBody)))
 	testutil.FailErr(t, "load catalog", err)
 
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))

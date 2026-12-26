@@ -17,11 +17,6 @@ type ConsequenceBandPaths struct {
 	home    string
 }
 
-// UserConsequenceBandPath returns {configDir}/consequence-band.yaml (device layer).
-func UserConsequenceBandPath(configDir string) string {
-	return filepath.Join(configDir, "consequence-band.yaml")
-}
-
 type consequenceBandFile struct {
 	Paths map[string][]string `yaml:"consequence_band_paths"`
 }
@@ -35,29 +30,24 @@ func LoadConsequenceBandPaths() (ConsequenceBandPaths, error) {
 	return parseConsequenceBandPathsYAML(data)
 }
 
-// LoadMergedConsequenceBandPaths merges host then device layers. An empty
-// deviceConfigDir skips the device layer. There is no project layer.
-func LoadMergedConsequenceBandPaths(deviceConfigDir string) (ConsequenceBandPaths, error) {
+// LoadMergedConsequenceBandPaths adds the person's own destinations to the
+// shipped ones. There is no project layer.
+func LoadMergedConsequenceBandPaths(files *securityoverlay.DeviceFiles) (ConsequenceBandPaths, error) {
 	host, err := LoadConsequenceBandPaths()
 	if err != nil {
 		return ConsequenceBandPaths{}, err
 	}
-	dir := strings.TrimSpace(deviceConfigDir)
-	if dir == "" {
-		return host, nil
-	}
-	// The device layer is a host file, so it is read as one. Calling the bundled
-	// loader here would re-read the shipped catalog and make the merge a no-op.
-	raw, err := os.ReadFile(UserConsequenceBandPath(dir)) // #nosec G304 -- device config dir
-	if err != nil {
-		if os.IsNotExist(err) {
-			return host, nil
+	var device ConsequenceBandPaths
+	var haveDevice bool
+	files.Read(securityoverlay.HighRiskDestinations, func(data []byte) error {
+		parsed, err := parseConsequenceBandPathsYAML(data)
+		if err == nil {
+			device, haveDevice = parsed, true
 		}
-		return ConsequenceBandPaths{}, fmt.Errorf("read device consequence-band paths: %w", err)
-	}
-	device, err := parseConsequenceBandPathsYAML(raw)
-	if err != nil {
-		return ConsequenceBandPaths{}, err
+		return err
+	})
+	if !haveDevice {
+		return host, nil
 	}
 	return mergeConsequenceBandPaths(host, device), nil
 }
@@ -82,15 +72,16 @@ func parseConsequenceBandPathsYAML(data []byte) (ConsequenceBandPaths, error) {
 	}
 	home, _ := os.UserHomeDir()
 	var paths []string
-	for _, group := range file.Paths {
-		for _, raw := range group {
+	for name, group := range file.Paths {
+		for i, raw := range group {
 			raw = strings.TrimSpace(raw)
 			if raw == "" {
 				continue
 			}
 			p, err := normalizeDestinationPath(raw, home)
 			if err != nil {
-				return ConsequenceBandPaths{}, fmt.Errorf("sensitive destination %q: %w", raw, err)
+				return ConsequenceBandPaths{}, &securityoverlay.EntryError{At: []any{"consequence_band_paths", name, i},
+					Err: fmt.Errorf("sensitive destination %q: %w", raw, err)}
 			}
 			paths = append(paths, p)
 		}

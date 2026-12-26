@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/securityoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"gopkg.in/yaml.v3"
 )
@@ -38,7 +39,7 @@ func TestApprovalNoiseCorpusThroughProductionAdapter(t *testing.T) {
 
 	catalog, err := LoadCatalog(shippedInput(t))
 	testutil.FailErr(t, "load detection catalog", err)
-	semantics, err := LoadActionSemantics("")
+	semantics, err := LoadActionSemantics(securityoverlay.NewDeviceFiles(""))
 	testutil.FailErr(t, "load action semantics", err)
 	source := NewGateSource(NewMatcher(catalog), semantics)
 	seen := map[string]struct{}{}

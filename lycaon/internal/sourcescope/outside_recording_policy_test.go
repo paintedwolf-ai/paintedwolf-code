@@ -31,10 +31,8 @@ func TestOutsideRecordingPolicyLocationIndependentParity(t *testing.T) {
 	scratchDir := filepath.Join(configDir, "scratch", "sess-1")
 
 	protectedVault := filepath.Join(home, "vault-root", "secrets")
-	overlayDir := t.TempDir()
 	overlayYAML := "version: 1\nlocations:\n  - id: synthetic-vault\n    title: Synthetic vault\n    mode: any\n    protected: true\n    paths: [" + protectedVault + "]\n"
-	testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(overlayDir, "paths.yaml"), []byte(overlayYAML), 0o600))
-	cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.Dir(overlayDir))
+	cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.File("paths.yaml", []byte(overlayYAML)))
 	testutil.FailErr(t, "load sensitivepath catalog", err)
 	releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(cat.ProtectedPaths)
 	t.Cleanup(func() { _ = releaseProtected(context.Background()) })

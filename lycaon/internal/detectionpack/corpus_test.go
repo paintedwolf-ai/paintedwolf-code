@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/securityoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"gopkg.in/yaml.v3"
 )
@@ -18,7 +19,7 @@ var (
 
 func productionFixtureSemantics() (*ActionSemanticsCatalog, error) {
 	fixtureSemanticsOnce.Do(func() {
-		fixtureSemantics, fixtureSemanticsErr = LoadActionSemantics("")
+		fixtureSemantics, fixtureSemanticsErr = LoadActionSemantics(securityoverlay.NewDeviceFiles(""))
 	})
 	return fixtureSemantics, fixtureSemanticsErr
 }

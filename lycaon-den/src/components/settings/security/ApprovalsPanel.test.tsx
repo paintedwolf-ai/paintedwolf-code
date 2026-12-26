@@ -2,6 +2,7 @@ import { flush } from "solid-js";
 import { stubClient } from "../../../test/client-fixture.ts";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
+import { APPROVALS_SETTINGS_COPY } from "../../../settings/security/approvals-settings-copy.ts";
 import { ApprovalsPanel } from "./ApprovalsPanel.tsx";
 import {
   createSettingsStore,
@@ -526,5 +527,26 @@ describe("ApprovalsPanel", () => {
     ));
 
     expect(screen.queryByTestId("approval-rejected")).toBeNull();
+  });
+
+  it("names each protection file it could not read and whether its protections still apply", () => {
+    const files = [
+      { file: "ask-triggers/own.yaml", detail: "line 7: other: mode must be read, write, or any", kept: true },
+      { file: "consequence-band.yaml", detail: "line 4: not a list", kept: false },
+    ];
+    const settingsStore = createSettingsStore({
+      ...INITIAL_SETTINGS_STATE,
+      approvals: { ...projectApprovals(), scope: "global", refused_protection_files: files },
+    });
+
+    render(() => <ApprovalsPanel client={stubClient({})} settingsStore={settingsStore} initialTab="ask" />);
+
+    const rows = files.map((_, index) => screen.getByTestId(`protection-files-refused-row-${index}`).textContent);
+    files.forEach((file, index) => {
+      expect(rows[index]).toContain(file.file);
+      expect(rows[index]).toContain(file.detail);
+      expect(rows[index]).toContain(APPROVALS_SETTINGS_COPY.refusedFileEffect(file.kept));
+    });
+    expect(screen.getByTestId("approval-posture-balanced").closest("fieldset")?.disabled).toBe(false);
   });
 });

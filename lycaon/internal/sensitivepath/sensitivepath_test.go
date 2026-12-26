@@ -70,10 +70,8 @@ func TestClassifyResolvedFollowsSymlinkAlias(t *testing.T) {
 	resolvedReal, err := filepath.EvalSymlinks(real)
 	testutil.FailErr(t, "eval symlinks real", err)
 
-	catalogDir := t.TempDir()
 	yamlBody := "version: 1\nlocations:\n  - id: test-sensitive\n    title: Test Sensitive\n    mode: write\n    protected: true\n    paths: [\"" + filepath.ToSlash(resolvedReal) + "\"]\n"
-	testutil.FailErr(t, "write catalog", os.WriteFile(filepath.Join(catalogDir, "test.yaml"), []byte(yamlBody), 0o644))
-	cat, err := sensitivepath.Load(sensitivepath.Dir(catalogDir))
+	cat, err := sensitivepath.Load(sensitivepath.File("test.yaml", []byte(yamlBody)))
 	testutil.FailErr(t, "load catalog", err)
 
 	alias := filepath.Join(dir, "alias")
@@ -201,7 +199,6 @@ func TestExternalVolumeFallbackPreservesProtectedReview(t *testing.T) {
 		testutil.FailErr(t, "write fixture", os.WriteFile(name, []byte("fixture"), 0o600))
 	}
 
-	overlay := t.TempDir()
 	catalog := []byte(`
 version: 1
 locations:
@@ -216,8 +213,7 @@ locations:
     protected: true
     paths: ["` + privateDir + `"]
 `)
-	testutil.FailErr(t, "write catalog", os.WriteFile(filepath.Join(overlay, "volumes.yaml"), catalog, 0o600))
-	cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.Dir(overlay))
+	cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.File("volumes.yaml", catalog))
 	testutil.FailErr(t, "load catalog", err)
 
 	if got, ok := cat.ClassifyResolved(ordinary, sensitivepath.ModeRead); !ok || got.ID != "fixture-volume" || got.Protected {
@@ -237,12 +233,6 @@ locations:
 	}
 }
 
-// Missing overlay directories are empty layers.
-func TestMissingOverlayIsNotAnError(t *testing.T) {
-	_, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.Dir(filepath.Join(t.TempDir(), "absent")))
-	testutil.FailErr(t, "load with absent overlay", err)
-}
-
 // Malformed entries fail the whole catalog load.
 func TestMalformedEntryFailsTheLoad(t *testing.T) {
 	for name, body := range map[string]string{
@@ -251,9 +241,7 @@ func TestMalformedEntryFailsTheLoad(t *testing.T) {
 		"no subject": "version: 1\nlocations:\n  - id: x\n    title: x\n    mode: read\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			testutil.FailErr(t, "write", os.WriteFile(filepath.Join(dir, "bad.yaml"), []byte(body), 0o600))
-			if _, err := sensitivepath.Load(sensitivepath.Dir(dir)); err == nil {
+			if _, err := sensitivepath.Load(sensitivepath.File("bad.yaml", []byte(body))); err == nil {
 				t.Fatal("malformed catalog loaded without error")
 			}
 		})

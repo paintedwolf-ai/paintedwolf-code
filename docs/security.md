@@ -98,6 +98,8 @@ The layers compose. A policy allow cannot widen kernel confinement; a detection 
 
 Project trust admits content, not authority: repository policy may tighten the host but never grants or lowers the floor ([Project overlay](project-overlay.md#project-trust)). Inbound external content stays data. The outbound secret screen inspects host-built plaintext before it leaves. MCP definition consent admits an exact sanitized definition.
 
+User-added protections in the configuration directory (`ask-triggers/*.yaml`, `consequence-band.yaml`, `detection-action-semantics.yaml`) load at startup. If a file becomes unusable, its last usable version stays in force and **Settings → Approvals** names the file and line; only deleting the file ends its protections.
+
 ---
 
 ## Confinement

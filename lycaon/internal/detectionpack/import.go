@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/securityoverlay"
 )
 
 // Sentinel errors for ImportPack / RemoveDevicePack. API maps these to status codes.
@@ -314,7 +316,7 @@ func rehearseImport(pack Pack, candidates []importCandidate) []RehearsalFinding 
 	if err != nil {
 		return []RehearsalFinding{{PackID: pack.ID, Kind: RehearsalUnknownRule, Rule: PackFixturesFile}}
 	}
-	semantics, err := LoadActionSemantics("")
+	semantics, err := LoadActionSemantics(securityoverlay.NewDeviceFiles(""))
 	if err != nil {
 		return nil
 	}
