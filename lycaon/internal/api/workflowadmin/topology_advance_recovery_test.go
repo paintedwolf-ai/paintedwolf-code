@@ -989,6 +989,7 @@ func TestStartOrchestratedTopologyRestartsWhenPhaseReenteredBeforeMarkRelease(t 
 		// and attempt StartOrchestratedTopologyForRun while the first run still
 		// holds its active mark: that call returns silently, and the first run
 		// must re-read after releaseMark and restart.
+		sqlDB := f.sessions.DB()
 		stageWorkers := make(map[string][]string, 3)
 		for _, stage := range []string{"hunt_races", "hunt_correctness", "hunt_edges"} {
 			wid := "w-" + run.ID + "-" + stage

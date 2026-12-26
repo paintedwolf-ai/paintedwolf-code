@@ -41,10 +41,11 @@ var allFourReentryPatterns = []reentryPatternCase{
 		stage: "work",
 		topologyYAML: `id: reentry-pipeline
 pattern: pipeline
-stages:
-  - name: work
-    agent_type: implementer
-    prompt: "do work"
+pipeline:
+  stages:
+    - name: work
+      label: Work
+      profile: implementer
 `,
 		workersPerVisit: 1,
 	},
@@ -94,15 +95,18 @@ func customPatternCatalog(t *testing.T, wfID, topoID, wfYAML, topoYAML string) *
 	t.Helper()
 	base := extpackstest.StockCatalog(t)
 	cloned := *base
-	cloned.Workflows = maps.Clone(base.Workflows)
-	cloned.Topologies = maps.Clone(base.Topologies)
-	cloned.Workflows[wfID+"@1.0.0"] = extpacks.EffectiveAsset{
-		Path:    "workflows/" + wfID + "/v1.0.0/workflow.yaml",
-		Content: []byte(wfYAML),
+	cloned.Loaded = maps.Clone(base.Loaded)
+	wfUnitID := extpacks.WorkflowUnitIDPrefix + wfID
+	topoUnitID := extpacks.TopologyUnitID(topoID)
+	cloned.Loaded[wfUnitID] = extpacks.UnitEffective{
+		ID: wfUnitID, Kind: extpacks.KindRootForUnitID(wfUnitID), WinnerPackID: "test",
+		Content: []byte(wfYAML), Status: extpacks.UnitStatusLoaded,
+		Contributions: []extpacks.UnitContribution{{PackID: "test", Path: extpacks.OnDisk("workflows/" + wfID + "/workflow.yaml"), Content: []byte(wfYAML)}},
 	}
-	cloned.Topologies[topoID] = extpacks.EffectiveAsset{
-		Path:    "topologies/" + topoID + ".yaml",
-		Content: []byte(topoYAML),
+	cloned.Loaded[topoUnitID] = extpacks.UnitEffective{
+		ID: topoUnitID, Kind: extpacks.KindRootForUnitID(topoUnitID), WinnerPackID: "test",
+		Content: []byte(topoYAML), Status: extpacks.UnitStatusLoaded,
+		Contributions: []extpacks.UnitContribution{{PackID: "test", Path: extpacks.OnDisk("workflows/_topologies/" + topoID + ".yaml"), Content: []byte(topoYAML)}},
 	}
 	return &cloned
 }
@@ -143,23 +147,29 @@ func TestAllFourTopologyPatternsSurvivePhaseReentry(t *testing.T) {
 				}
 				wfYAML := fmt.Sprintf(`id: %s
 version: 1.0.0
-title: Reentry %s
-topology_id: %s
+name: Reentry %s
+topology: %s
 phases:
   - id: work
+    activity_label: Working
     bind_topology_stage: %s
     complete_when: topology_stage_complete
     advance_when_gate_met: auto
     next: review
     transitions:
       - id: leave
-        target: review
-        allowed_actors: [human]
+        label: Leave
+        to: review
+        actors: [human]
   - id: review
+    activity_label: Reviewing
     transitions:
       - id: rework
-        target: work
-        allowed_actors: [human]
+        label: Rework
+        to: work
+        actors: [human]
+controls:
+  phase_advance: host
 `, wfID, tc.name, topoID, tc.stage)
 
 				cat := customPatternCatalog(t, wfID, topoID, wfYAML, tc.topologyYAML)
@@ -355,16 +365,20 @@ func TestUndeliveredBoundStageStartsAtMostOnceMore(t *testing.T) {
 	const topoID = "undelivered-pack"
 	const wfYAML = `id: undelivered-bound-stage
 version: 1.0.0
-title: Undelivered bound stage
-topology_id: undelivered-pack
+name: Undelivered bound stage
+topology: undelivered-pack
 phases:
   - id: work
+    activity_label: Working
     bind_parallel_group: [pack, never_delivered]
     complete_when: parallel_stages_complete
     advance_when_gate_met: auto
     next: done
   - id: done
+    activity_label: Done
     terminal: true
+controls:
+  phase_advance: host
 `
 	const topoYAML = `id: undelivered-pack
 pattern: pack
@@ -467,16 +481,20 @@ func TestRestoredBatchGetsRequestFieldsOnNewRuntimeForAllFourPatterns(t *testing
 				}
 				wfYAML := fmt.Sprintf(`id: %s
 version: 1.0.0
-title: Restore %s
-topology_id: %s
+name: Restore %s
+topology: %s
 phases:
   - id: work
+    activity_label: Working
     bind_topology_stage: %s
     complete_when: topology_stage_complete
     advance_when_gate_met: auto
     next: done
   - id: done
+    activity_label: Done
     terminal: true
+controls:
+  phase_advance: host
 `, wfID, tc.name, topoID, tc.stage)
 
 				cat := customPatternCatalog(t, wfID, topoID, wfYAML, tc.topologyYAML)
