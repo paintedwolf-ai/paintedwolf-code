@@ -82,11 +82,11 @@ func (w *faultWorkspaces) CreateStackedWorkerBranch(ctx context.Context, roots [
 	return w.inner.CreateStackedWorkerBranch(ctx, roots, activeRootID, viewID, parentCheckpointID)
 }
 
-func (w *faultWorkspaces) EvictWorkerBranch(ctx context.Context, branchRoot string) error {
+func (w *faultWorkspaces) DestroyWorkerWorkspace(ctx context.Context, binding *workspace.Binding) error {
 	w.mu.Lock()
-	w.evicted = append(w.evicted, branchRoot)
+	w.evicted = append(w.evicted, binding.Root)
 	w.mu.Unlock()
-	return w.inner.EvictWorkerBranch(ctx, branchRoot)
+	return w.inner.DestroyWorkerWorkspace(ctx, binding)
 }
 
 type mutableLaneState struct {

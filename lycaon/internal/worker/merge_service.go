@@ -46,7 +46,7 @@ type MergeStore interface {
 	// changes: those whose changes are pending, and whether one still runs.
 	LaterRounds(ctx context.Context, jobID string) (pending []string, working bool, err error)
 	CommitPromotion(ctx context.Context, jobID, claimToken string, commit PromotionCommit) error
-	ClearWorkerWorkspace(ctx context.Context, jobID string) error
+	ReleaseDisposedBranch(ctx context.Context, jobID string, remove func(string) error) error
 }
 
 type MergeStatusUpdate struct {

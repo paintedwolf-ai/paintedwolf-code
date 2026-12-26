@@ -155,20 +155,30 @@ func (m *Manager) recoveryCoordinator() *recovery.Coordinator {
 	return nil
 }
 
+var errNoWorkerJournal = errors.New("worker journal absent")
+
 func (m *Manager) recoveryCoordinatorForJob(jobID string) (*recovery.Coordinator, recovery.WorkerLifecycleJournal, error) {
-	coord := m.recoveryCoordinator()
-	if coord == nil {
-		return nil, recovery.WorkerLifecycleJournal{}, os.ErrNotExist
-	}
-	journal, err := coord.LoadWorkerJournal(jobID)
-	if errors.Is(err, os.ErrNotExist) && m.recovery != nil {
-		if services, sErr := m.layered(); sErr == nil && services != nil && services.recovery != nil && services.recovery != coord {
-			if j2, err2 := services.recovery.LoadWorkerJournal(jobID); err2 == nil {
-				return services.recovery, j2, nil
-			}
+	var empty recovery.WorkerLifecycleJournal
+	if m.recovery != nil {
+		journal, err := m.recovery.LoadWorkerJournal(jobID)
+		if !errors.Is(err, os.ErrNotExist) {
+			return m.recovery, journal, err
 		}
 	}
-	return coord, journal, err
+	services, err := m.layered()
+	if err != nil {
+		return nil, empty, err
+	}
+	if services == nil || services.recovery == nil {
+		return nil, empty, errors.New("worker recovery coordinator unavailable")
+	}
+	if services.recovery != m.recovery {
+		journal, err := services.recovery.LoadWorkerJournal(jobID)
+		if !errors.Is(err, os.ErrNotExist) {
+			return services.recovery, journal, err
+		}
+	}
+	return services.recovery, empty, errNoWorkerJournal
 }
 
 // RecoverWorkerViews runs once at engine startup, before any worker can run: it settles every
@@ -315,7 +325,7 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root str
 // the caller's other rebuild source still gets its turn.
 func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string) (bool, error) {
 	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-	if errors.Is(err, os.ErrNotExist) || coord == nil {
+	if errors.Is(err, errNoWorkerJournal) {
 		return false, nil
 	}
 	if err != nil {

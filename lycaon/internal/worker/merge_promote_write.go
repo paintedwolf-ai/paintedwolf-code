@@ -250,16 +250,6 @@ func (s *MergeService) finalizeMergedOverlay(ctx context.Context, task *api.Work
 	if s.OnPromoted != nil && task != nil {
 		s.OnPromoted(ctx, *task)
 	}
-	if err := s.teardownBranch(ctx, task); err != nil {
-		slog.WarnContext(ctx, "merged overlay cleanup deferred", "job_id", jobID, "err", err)
-		return
-	}
-	cleanupCtx, cancel := promoteCleanupContext(ctx)
-	err := s.Store.ClearWorkerWorkspace(cleanupCtx, jobID)
-	cancel()
-	if err != nil {
-		slog.WarnContext(ctx, "merged overlay metadata cleanup deferred", "job_id", jobID, "err", err)
-	}
 }
 
 func deletedPromotionPaths(changes []sourcefeed.Change) []string {

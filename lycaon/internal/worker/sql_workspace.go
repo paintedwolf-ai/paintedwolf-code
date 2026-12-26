@@ -76,17 +76,6 @@ func (s *SQLStore) ListPendingOverlays(ctx context.Context) ([]PendingOverlay, e
 	return out, nil
 }
 
-// ClearWorkerWorkspace clears branch metadata after merge or abort.
-func (s *SQLStore) ClearWorkerWorkspace(ctx context.Context, jobID string) error {
-	jobID = strings.TrimSpace(jobID)
-	if jobID == "" {
-		return nil
-	}
-	return s.mutateInTx(ctx, jobID, func(q *db.Queries) error {
-		return q.ClearWorkerJobWorkspaceRoot(ctx, jobID)
-	})
-}
-
 // workspaceIdentity maps a branch and its baseline to their stored addresses.
 func (s *SQLStore) workspaceIdentity(root, baseline string) (string, string, error) {
 	dataDir, err := s.jobs.DataDir()

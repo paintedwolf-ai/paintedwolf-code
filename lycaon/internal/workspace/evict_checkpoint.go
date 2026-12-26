@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
@@ -33,13 +32,14 @@ func branchLifecycleDataDir(branchRoot string) string {
 var ErrBranchRetained = errors.New("worker branch is retained")
 
 // EvictWorkerBranch is the retention path. A worker with a recovery journal evicts only from a
-// complete verified checkpoint; any other tree evicts on its sealed overlay record.
+// complete verified checkpoint. Without a journal, require proof from the current project.
 func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) error {
 	jobID := jobIDForBranch(branchRoot)
 	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-	if errors.Is(err, os.ErrNotExist) || coord == nil {
-		if evictErr := EvictJobTree(ctx, branchRoot); evictErr != nil {
-			return evictErr
+	if errors.Is(err, errNoWorkerJournal) {
+		evictErr := EvictJobTree(ctx, branchRoot)
+		if evictErr != nil {
+			return fmt.Errorf("%w: %w", ErrBranchRetained, evictErr)
 		}
 		m.advanceIncarnation(branchRoot)
 		return nil
