@@ -145,21 +145,21 @@ func TestUndecidedOverlaysUseTheView(t *testing.T) {
 	}{
 		"view query and update assignment pass": {
 			files: map[string]string{
-				"lycaon/internal/db/schema.sql":             baseSchema,
+				"lycaon/internal/db/schema.sql":              baseSchema,
 				"lycaon/internal/db/queries/worker_jobs.sql": "SELECT id FROM undecided_worker_overlays;\nUPDATE worker_jobs SET merge_status = 'pending' WHERE id = ?;\n",
 			},
 			want: invariantstest.Passes,
 		},
 		"direct WHERE merge_status = pending fails": {
 			files: map[string]string{
-				"lycaon/internal/db/schema.sql":             baseSchema,
+				"lycaon/internal/db/schema.sql":              baseSchema,
 				"lycaon/internal/db/queries/worker_jobs.sql": "SELECT id FROM worker_jobs WHERE merge_status = 'pending';\n",
 			},
 			want: invariantstest.Violates,
 		},
 		"aliased AND j.merge_status = pending fails": {
 			files: map[string]string{
-				"lycaon/internal/db/schema.sql":         baseSchema,
+				"lycaon/internal/db/schema.sql":          baseSchema,
 				"lycaon/internal/db/queries/workers.sql": "SELECT j.id FROM worker_jobs j WHERE j.project_id = ? AND j.merge_status = 'pending';\n",
 			},
 			want: invariantstest.Violates,
