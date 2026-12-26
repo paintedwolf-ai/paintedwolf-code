@@ -94,8 +94,16 @@ func TestPartialReconcileNeverStampsOldFolderFilesWithNewPlace(t *testing.T) {
 	testutil.FailErr(t, "mkdir dirB", os.MkdirAll(dirB, 0o755))
 	writeIndexFile(t, dirA, "old_a.txt", "old-a")
 	writeIndexFile(t, dirA, "shared.txt", "v1")
+	writeIndexFile(t, dirA, "shared.go", "DECL function DeclFromA\n")
 	writeIndexFile(t, dirB, "new_b.txt", "new-b")
 	writeIndexFile(t, dirB, "shared.txt", "v1")
+	writeIndexFile(t, dirB, "shared.go", "DECL function DeclFromB\n")
+	// Match mtime and size on shared.go so CatalogMetaOnly prefix comparison
+	// would falsely reuse dirA's row unless placeStamp forces a full refresh.
+	sharedInfoA, err := os.Stat(filepath.Join(dirA, "shared.go"))
+	testutil.FailErr(t, "stat dirA/shared.go", err)
+	testutil.FailErr(t, "chtimes dirB/shared.go", os.Chtimes(filepath.Join(dirB, "shared.go"), sharedInfoA.ModTime(), sharedInfoA.ModTime()))
+	ext := &stubDeclExtractor{version: "test-v1"}
 
 	ctx := t.Context()
 	repochange.EnsureRoot(ctx, dirA)
@@ -117,15 +125,20 @@ func TestPartialReconcileNeverStampsOldFolderFilesWithNewPlace(t *testing.T) {
 		list1, settled1, err = catalog.ObserveWithin(ctx, "p1", []Root{linkRoot}, 5*time.Second)
 		testutil.FailErr(t, "retry initial ObserveWithin", err)
 	}
-	if !settled1 || len(list1.Entries) != 2 {
-		t.Fatalf("initial list settled=%v entries=%+v, want 2 entries", settled1, list1.Entries)
+	if !settled1 || len(list1.Entries) != 3 {
+		t.Fatalf("initial list settled=%v entries=%+v, want 3 entries", settled1, list1.Entries)
 	}
 	idx1, _, err := catalog.Trees.OpenIndex(ctx, "p1", linkRoot, 5*time.Second)
 	testutil.FailErr(t, "initial OpenIndex", err)
 	gotIdx1 := indexPaths(t, idx1)
 	testutil.FailErr(t, "close idx1", idx1.Close())
-	if !slices.Equal(gotIdx1, []string{"old_a.txt", "shared.txt"}) {
-		t.Fatalf("initial index = %v, want [old_a.txt shared.txt]", gotIdx1)
+	if !slices.Equal(gotIdx1, []string{"old_a.txt", "shared.go", "shared.txt"}) {
+		t.Fatalf("initial index = %v, want [old_a.txt shared.go shared.txt]", gotIdx1)
+	}
+	decl1, err := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{ProjectID: "p1", Root: linkRoot, Extractor: ext})
+	testutil.FailErr(t, "initial EnumerateDeclarations", err)
+	if len(decl1.Rows) != 1 || decl1.Rows[0].Name != "DeclFromA" {
+		t.Fatalf("initial decls = %+v, want [DeclFromA]", decl1.Rows)
 	}
 
 	// Hold marking after the move is recorded in places.
@@ -179,6 +192,11 @@ func TestPartialReconcileNeverStampsOldFolderFilesWithNewPlace(t *testing.T) {
 	testutil.FailErr(t, "close idx2", idx2.Close())
 	if status2.State == StateReady && !status2.Refreshing && slices.Contains(gotIdx2, "old_a.txt") {
 		t.Fatalf("index store settled with old folder file after single-path edit: %v", gotIdx2)
+	}
+	decl2, err := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{ProjectID: "p1", Root: linkRoot, Extractor: ext})
+	testutil.FailErr(t, "EnumerateDeclarations while onPlaceMoved held", err)
+	if len(decl2.Rows) != 1 || decl2.Rows[0].Name != "DeclFromB" {
+		t.Fatalf("declarations reused old folder row while onPlaceMoved held: %+v, want [DeclFromB]", decl2.Rows)
 	}
 
 	unlockOnMoved()

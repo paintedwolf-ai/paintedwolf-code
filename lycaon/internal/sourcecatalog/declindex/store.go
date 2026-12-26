@@ -401,6 +401,7 @@ type Store struct {
 	invalidationSeq uint64
 	dirtyAllSeq     uint64
 	dirtyPathSeq    map[string]uint64
+	placeStamp      uint64
 	warming         bool
 	warmDone        chan struct{}
 	warmCancel      context.CancelFunc
@@ -445,6 +446,17 @@ func (s *Store) syncGenFloor(floor uint64) {
 		if s.genSeq.CompareAndSwap(cur, floor) {
 			return
 		}
+	}
+}
+
+func (s *Store) syncPlace(stamp uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if stamp == 0 || s.placeStamp != stamp {
+		s.invalidationSeq++
+		s.dirtyAllSeq = s.invalidationSeq
+		s.coverage = nil
+		s.placeStamp = stamp
 	}
 }
 

@@ -174,6 +174,13 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	}
 	defer releaseDB()
 
+	if !req.WarmOnly && m.host.ResolveRoot != nil {
+		m.host.ResolveRoot(store.rootPath)
+	}
+	if m.host.RootPlace != nil {
+		store.syncPlace(m.host.RootPlace(store.rootPath))
+	}
+
 	// Snapshot invalidation sequence WITHOUT consuming it; consumption occurs
 	// only after successful publication of the affected paths/scope.
 	dirty := store.snapshotDirty()
@@ -191,9 +198,6 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		}
 	}
 
-	if !req.WarmOnly && m.host.ResolveRoot != nil {
-		m.host.ResolveRoot(store.rootPath)
-	}
 	proof := m.currentProof(ctx, req, cleanIdx)
 	if seq, ok := store.matchesCoverage(proof, meta, req); ok {
 		res, err := finalizeResult(ctx, db, store, req, extractor, parserVersion, meta.revision, meta.totalFiles, subtree, drafts, draftPaths, nil, nil, false, nil, 0, 0, true, m.pathAllowed)
