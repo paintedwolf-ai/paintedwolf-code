@@ -424,17 +424,22 @@ func TestTakenDownloadsStoreInHostDirAndNameDropped(t *testing.T) {
 
 func TestHeldDownloadsClearedOnRestartAndReportHoldFailure(t *testing.T) {
 	cacheDir := t.TempDir()
-	profiles := profileParent(cacheDir)
+	pool := NewPool(cacheDir)
+	profiles, owned := profileParent(cacheDir)
+	if !owned {
+		t.Fatalf("profileParent(%q) owned = false, want true", cacheDir)
+	}
 	profileDir := filepath.Join(profiles, "profile-prev")
 	staging := filepath.Join(profileDir, "downloads")
 	testutil.FailErr(t, "mkdir staging", os.MkdirAll(staging, 0o700))
 
 	d := newTestDownloads(staging, t.TempDir(), admitAny)
+	d.holdRoot = pool.holdRoot
 	completeDownload(t, d, "g1", "report.pdf", []byte("pdf"))
 	taken := d.take()
 	holdDir := taken.holdDir
-	if !strings.HasPrefix(holdDir, filepath.Join(profiles, heldDownloadsDirName)) {
-		t.Fatalf("holdDir = %q, want under %q", holdDir, filepath.Join(profiles, heldDownloadsDirName))
+	if !strings.HasPrefix(holdDir, pool.holdRoot) {
+		t.Fatalf("holdDir = %q, want under %q", holdDir, pool.holdRoot)
 	}
 	// Simulate process ending while a person decides (without calling taken.close()):
 	// starting a new Pool clears the leftover held-downloads folder.
@@ -443,15 +448,26 @@ func TestHeldDownloadsClearedOnRestartAndReportHoldFailure(t *testing.T) {
 		t.Fatalf("leftover holdDir survived NewPool restart: %v", err)
 	}
 
+	// Fallback temp dir is not host-owned, so NewPool("") must not wipe other holds there.
+	tempHold := filepath.Join(os.TempDir(), heldDownloadsDirName, "hold-foreign-"+t.Name())
+	testutil.FailErr(t, "mkdir foreign temp hold", os.MkdirAll(tempHold, 0o700))
+	t.Cleanup(func() { _ = os.RemoveAll(tempHold) })
+	_ = NewPool("")
+	if _, err := os.Stat(tempHold); err != nil {
+		t.Fatalf("fallback NewPool cleared foreign temp hold %q: %v", tempHold, err)
+	}
+
 	// If holding fails (e.g., held-downloads path is blocked by a file), the record
 	// reports incomplete with the file name and reason, not canceled.
 	blockedCache := t.TempDir()
-	blockedProfiles := profileParent(blockedCache)
+	blockedPool := NewPool(blockedCache)
+	blockedProfiles, _ := profileParent(blockedCache)
 	blockedStaging := filepath.Join(blockedProfiles, "profile-blocked", "downloads")
 	testutil.FailErr(t, "mkdir blocked staging", os.MkdirAll(blockedStaging, 0o700))
-	testutil.FailErr(t, "block held-downloads", os.WriteFile(filepath.Join(blockedProfiles, heldDownloadsDirName), []byte("not-a-dir"), 0o600))
+	testutil.FailErr(t, "block held-downloads", os.WriteFile(blockedPool.holdRoot, []byte("not-a-dir"), 0o600))
 
 	dFail := newTestDownloads(blockedStaging, t.TempDir(), admitAny)
+	dFail.holdRoot = blockedPool.holdRoot
 	completeDownload(t, dFail, "g2", "budget.xlsx", []byte("xlsx"))
 	failedTaken := dFail.take()
 	defer failedTaken.close()

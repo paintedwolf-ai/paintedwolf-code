@@ -99,20 +99,21 @@ type downloadEntry struct {
 // saves into staging, inside its own write roots; the host publishes completed files
 // into dir, the destination the user chose.
 type pageDownloads struct {
-	staging string
-	dir     string
-	admit   AdmitDownloads
-	frame   proto.PageFrameID
-	mu      sync.Mutex
-	entries []*downloadEntry
-	changed chan struct{}
+	staging  string
+	holdRoot string
+	dir      string
+	admit    AdmitDownloads
+	frame    proto.PageFrameID
+	mu       sync.Mutex
+	entries  []*downloadEntry
+	changed  chan struct{}
 }
 
 // watchDownloads listens for the page's lifetime, or until ctx ends.
 //
 //nolint:contextcheck // Download events follow the page lifetime, bounded by the request.
-func watchDownloads(ctx context.Context, page *rod.Page, staging, dir string, admit AdmitDownloads) *pageDownloads {
-	d := &pageDownloads{staging: staging, dir: dir, admit: admit, frame: proto.PageFrameID(page.TargetID), changed: make(chan struct{}, 1)}
+func watchDownloads(ctx context.Context, page *rod.Page, staging, holdRoot, dir string, admit AdmitDownloads) *pageDownloads {
+	d := &pageDownloads{staging: staging, holdRoot: holdRoot, dir: dir, admit: admit, frame: proto.PageFrameID(page.TargetID), changed: make(chan struct{}, 1)}
 	listenCtx, cancel := context.WithCancel(page.GetContext())
 	context.AfterFunc(ctx, cancel)
 	b := page.Browser().Context(listenCtx)
@@ -214,19 +215,11 @@ type takenDownloads struct {
 
 const heldDownloadsDirName = "held-downloads"
 
-func clearHeldDownloads(parent string) {
-	if strings.TrimSpace(parent) == "" {
+func clearHeldDownloads(holdRoot string) {
+	if strings.TrimSpace(holdRoot) == "" {
 		return
 	}
-	_ = os.RemoveAll(filepath.Join(parent, heldDownloadsDirName))
-}
-
-func heldDownloadsVolumeRoot(staging string) string {
-	profileDir := filepath.Dir(filepath.Clean(staging))
-	if strings.HasPrefix(filepath.Base(profileDir), "profile-") {
-		return filepath.Dir(profileDir)
-	}
-	return profileDir
+	_ = os.RemoveAll(holdRoot)
 }
 
 // take detaches the attachments from staging. The page can end afterwards.
@@ -238,15 +231,17 @@ func (d *pageDownloads) take() *takenDownloads {
 		entry.done = true
 		snapshot[i] = *entry
 	}
-	staging, dir, admit := d.staging, d.dir, d.admit
+	staging, holdRoot, dir, admit := d.staging, d.holdRoot, d.dir, d.admit
 	d.mu.Unlock()
 
 	taken := &takenDownloads{dir: dir, admit: admit, files: map[int]string{}}
-	var volumeRoot, holdRoot string
+	var volumeRoot string
 	var holdDirErr error
 	if staging != "" {
-		volumeRoot = heldDownloadsVolumeRoot(staging)
-		holdRoot = filepath.Join(volumeRoot, heldDownloadsDirName)
+		if holdRoot == "" {
+			holdRoot = filepath.Join(filepath.Dir(filepath.Clean(staging)), heldDownloadsDirName)
+		}
+		volumeRoot = filepath.Dir(holdRoot)
 	}
 	for i, entry := range snapshot {
 		record := entry.record
