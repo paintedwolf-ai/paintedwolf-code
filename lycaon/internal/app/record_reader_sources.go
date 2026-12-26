@@ -232,6 +232,43 @@ func (r recordReaders) newOverlaySource(tctx tools.ToolContext, top recordrelati
 	}
 }
 
+func (s appOverlaySource) resolveOverlayMergePlan(ctx context.Context, sessionID string, scopeToSelf bool, tasks []api.WorkerTask) (*api.OverlayMergePlan, error) {
+	if scopeToSelf {
+		if s.mergePlanForWorker == nil {
+			return nil, &coordinationrecords.OverlayDataUnavailableError{
+				OverlayID: s.workerID,
+				Stage:     "merge_plan",
+				Cause:     errors.New("worker merge plan source unavailable"),
+			}
+		}
+		plan, err := s.mergePlanForWorker(ctx, sessionID, s.workerID, tasks)
+		if err != nil {
+			return nil, &coordinationrecords.OverlayDataUnavailableError{
+				OverlayID: s.workerID,
+				Stage:     "merge_plan",
+				Cause:     err,
+			}
+		}
+		return plan, nil
+	}
+	if s.mergePlan == nil {
+		return nil, &coordinationrecords.OverlayDataUnavailableError{
+			OverlayID: sessionID,
+			Stage:     "merge_plan",
+			Cause:     errors.New("session merge plan source unavailable"),
+		}
+	}
+	plan, err := s.mergePlan(ctx, sessionID, tasks)
+	if err != nil {
+		return nil, &coordinationrecords.OverlayDataUnavailableError{
+			OverlayID: sessionID,
+			Stage:     "merge_plan",
+			Cause:     err,
+		}
+	}
+	return plan, nil
+}
+
 // OverlayPaths projects each authorized pending overlay strictly from its
 // durable result, job, round, and published checkpoint manifest so every row
 // carries the overlay owner's actual per-path root, change kind, and stale
@@ -263,42 +300,9 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 	if len(tasks) == 0 {
 		return nil, nil
 	}
-	var plan *api.OverlayMergePlan
-	if scopeToSelf {
-		if s.mergePlanForWorker == nil {
-			return nil, &coordinationrecords.OverlayDataUnavailableError{
-				OverlayID: s.workerID,
-				Stage:     "merge_plan",
-				Cause:     errors.New("worker merge plan source unavailable"),
-			}
-		}
-		plan, err = s.mergePlanForWorker(ctx, sessionID, s.workerID, tasks)
-		if err != nil {
-			return nil, &coordinationrecords.OverlayDataUnavailableError{
-				OverlayID: s.workerID,
-				Stage:     "merge_plan",
-				Cause:     err,
-			}
-		}
-	} else {
-		if s.mergePlan == nil {
-			return nil, &coordinationrecords.OverlayDataUnavailableError{
-				OverlayID: sessionID,
-				Stage:     "merge_plan",
-				Cause:     errors.New("session merge plan source unavailable"),
-			}
-		}
-		plan, err = s.mergePlan(ctx, sessionID, tasks)
-		if err != nil {
-			return nil, &coordinationrecords.OverlayDataUnavailableError{
-				OverlayID: sessionID,
-				Stage:     "merge_plan",
-				Cause:     err,
-			}
-		}
-	}
-	if plan == nil || len(plan.Entries) == 0 {
-		return nil, nil
+	plan, err := s.resolveOverlayMergePlan(ctx, sessionID, scopeToSelf, tasks)
+	if err != nil || plan == nil || len(plan.Entries) == 0 {
+		return nil, err
 	}
 	actor := workerrecords.Actor{
 		SessionID:   sessionID,
