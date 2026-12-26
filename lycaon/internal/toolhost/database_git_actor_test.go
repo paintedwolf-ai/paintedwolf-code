@@ -1,4 +1,4 @@
-package database
+package toolhost
 
 import (
 	"context"
@@ -17,12 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-type writeLegWorkspace struct{}
-
-func (writeLegWorkspace) ValidateMeta(context.Context) error { return nil }
-
-func (writeLegWorkspace) EnsureParents(context.Context, string) error { return nil }
 
 func runGitCommandFixture(t *testing.T, dir string, args ...string) string {
 	t.Helper()
