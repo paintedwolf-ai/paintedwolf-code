@@ -14,6 +14,7 @@ import (
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/rootfacts"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -248,10 +249,16 @@ func (*rootCountCapturingPolicy) EvaluateInvoke(context.Context, *api.Session, s
 }
 
 func TestToolEventUsesAttachedRootCountForRestrictedFolder(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", "")
+	facts := rootfacts.Install(t)
+	protected := facts.Protected()
+	if len(protected) == 0 {
+		t.Fatal("rootfacts.Install returned no protected root")
+	}
 	ws := sessionscope.New(nil)
 	ws.SetProjects(staticProjectReader{proj: &project.Project{
 		ID:    "proj-restricted",
-		Roots: []project.Root{{ID: "r1", Label: "root", Path: "/", IsPrimary: true}},
+		Roots: []project.Root{{ID: "r1", Label: "protected", Path: protected[0].Path, IsPrimary: true}},
 	}})
 	sess := &api.Session{ID: "s-restricted", ProjectID: "proj-restricted"}
 
