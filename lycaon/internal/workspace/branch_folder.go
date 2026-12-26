@@ -58,7 +58,8 @@ func openBranchProject(stateRoot, root string, create bool) (*os.Root, error) {
 	}
 	volume, err := workerplacement.OpenFolder(folder)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %v", ErrBranchVolumeUnavailable, root, err)
+		// A missing volume must not be mistaken for an absent project.
+		return nil, fmt.Errorf("%w: %s: %s", ErrBranchVolumeUnavailable, root, err.Error())
 	}
 	defer func() { _ = volume.Close() }()
 	base, err := workerplacement.OpenDirectory(volume, enginepaths.WorkerBranchesDirName)

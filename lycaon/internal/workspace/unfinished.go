@@ -106,7 +106,7 @@ func (m *Manager) rollbackPreparation(ctx context.Context, decision workerplacem
 			return err
 		}
 		if binding != nil {
-			if err := m.removeWorkerFiles(physical.project, binding); err != nil {
+			if err := m.removeWorkerFiles(physical.project, binding); err != nil { //nolint:contextcheck // Runtime release owns its cleanup.
 				return err
 			}
 		}

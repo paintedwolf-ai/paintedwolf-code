@@ -36,7 +36,7 @@ func readMarker(folder string) (marker, error) {
 }
 
 func markerIn(root *os.Root) (marker, error) {
-	raw, err := readPrivateFile(root, markerFileName)
+	raw, err := ReadPrivateFile(root, markerFileName)
 	if err != nil {
 		return marker{}, err
 	}

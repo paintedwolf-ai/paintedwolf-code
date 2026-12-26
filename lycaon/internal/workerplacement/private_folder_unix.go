@@ -3,7 +3,6 @@
 package workerplacement
 
 import (
-	"io"
 	"os"
 	"syscall"
 
@@ -15,7 +14,7 @@ func privateOwner(info os.FileInfo, uid int) bool {
 	return ok && int(stat.Uid) == uid && info.Mode().Perm()&0o077 == 0
 }
 
-func readPrivateFile(folder *os.Root, name string) ([]byte, error) {
+func openPrivateFile(folder *os.Root, name string) (*os.File, error) {
 	dir, err := folder.Open(".")
 	if err != nil {
 		return nil, err
@@ -25,7 +24,5 @@ func readPrivateFile(folder *os.Root, name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	handle := os.NewFile(uintptr(file), name)
-	defer func() { _ = handle.Close() }()
-	return io.ReadAll(handle)
+	return os.NewFile(uintptr(file), name), nil
 }

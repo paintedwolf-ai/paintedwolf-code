@@ -161,3 +161,54 @@ func TestPlacementDirectoryRefusesFIFO(t *testing.T) {
 		t.Fatalf("child FIFO: root=%v err=%v", child, err)
 	}
 }
+
+func TestPlacementPrivateRecords(t *testing.T) {
+	for _, kind := range []string{"absent", "dangling", "pipe"} {
+		t.Run("marker/"+kind, func(t *testing.T) {
+			folder := placedFolder(t, t.TempDir(), "worker")
+			path := filepath.Join(folder.Path, markerFileName)
+			replaceRecord(t, path, kind)
+			_, err := readMarker(folder.Path)
+			if err == nil || errors.Is(err, os.ErrNotExist) != (kind == "absent") {
+				t.Fatalf("marker %s: %v", kind, err)
+			}
+			if Reachable(folder) {
+				t.Fatal("invalid marker proved ownership")
+			}
+		})
+		for name := range exclusionFiles() {
+			t.Run(name+"/"+kind, func(t *testing.T) {
+				folder := placedFolder(t, t.TempDir(), "worker")
+				path := filepath.Join(folder.Path, name)
+				replaceRecord(t, path, kind)
+				err := removeUnusedFolder(folder)
+				if kind == "absent" {
+					testutil.FailErr(t, "release without exclusion", err)
+					if _, err := os.Lstat(folder.Path); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("empty folder remains: %v", err)
+					}
+					return
+				}
+				if err == nil || !Reachable(folder) {
+					t.Fatalf("unsafe release of %s: %v", kind, err)
+				}
+				if _, err := os.Lstat(path); err != nil {
+					t.Fatalf("lost exclusion replacement: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func replaceRecord(t *testing.T, path, kind string) {
+	t.Helper()
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("remove private record: %v", err)
+	}
+	switch kind {
+	case "dangling":
+		testutil.FailErr(t, "link private record", os.Symlink("missing", path))
+	case "pipe":
+		testutil.FailErr(t, "create FIFO", syscall.Mkfifo(path, 0o600))
+	}
+}

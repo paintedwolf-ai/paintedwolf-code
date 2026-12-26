@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -250,5 +251,27 @@ func TestPlacementRollbackDoesNotUnlinkAReplacementLock(t *testing.T) {
 			release()
 		}
 		t.Fatalf("replacement lock lost its exclusion: %v", err)
+	}
+}
+
+func TestPlacementHeldMetadataDistinguishesAbsence(t *testing.T) {
+	for _, kind := range []string{"absent", "dangling", "pipe"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := t.TempDir()
+			path := jobMetaPath(dir)
+			switch kind {
+			case "dangling":
+				testutil.FailErr(t, "link metadata", os.Symlink("missing", path))
+			case "pipe":
+				testutil.FailErr(t, "create FIFO", syscall.Mkfifo(path, 0o600))
+			}
+			root, err := os.OpenRoot(dir)
+			testutil.FailErr(t, "open metadata parent", err)
+			defer func() { _ = root.Close() }()
+			_, err = loadHeldMeta(root)
+			if err == nil || errors.Is(err, os.ErrNotExist) != (kind == "absent") {
+				t.Fatalf("metadata %s: %v", kind, err)
+			}
+		})
 	}
 }

@@ -109,7 +109,7 @@ func removeUnusedFolder(folder Folder) error {
 			if err != nil || info.Size() != int64(len(want)) {
 				return fmt.Errorf("unexpected file in placement folder: %s", path)
 			}
-			body, err := root.ReadFile(path)
+			body, err := ReadPrivateFile(root, path)
 			if err == nil && string(body) == want {
 				files = append(files, path)
 				return nil

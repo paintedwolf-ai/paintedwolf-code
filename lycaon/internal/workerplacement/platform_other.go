@@ -21,8 +21,8 @@ func volumeIgnoresOwnership(string) bool { return false }
 
 func privateOwner(os.FileInfo, int) bool { return true }
 
-func readPrivateFile(folder *os.Root, name string) ([]byte, error) {
-	return folder.ReadFile(name)
+func openPrivateFile(folder *os.Root, name string) (*os.File, error) {
+	return folder.Open(name)
 }
 
 func excludeFromBackupsAndIndexing(*os.Root) error { return nil }

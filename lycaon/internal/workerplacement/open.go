@@ -3,6 +3,7 @@ package workerplacement
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -59,6 +60,37 @@ func OpenDirectory(parent *os.Root, name string) (*os.Root, error) {
 		return nil, fmt.Errorf("directory changed: %s", name)
 	}
 	return child, nil
+}
+
+// ReadPrivateFile reads one regular record in a held directory. Only a
+// missing entry counts as absence. A broken link or a replacement does not.
+func ReadPrivateFile(folder *os.Root, name string) ([]byte, error) {
+	if !filepath.IsLocal(name) || name == "." || filepath.Base(name) != name {
+		return nil, os.ErrInvalid
+	}
+	entry, err := folder.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !entry.Mode().IsRegular() {
+		return nil, fmt.Errorf("not a regular file: %s: %w", name, os.ErrInvalid)
+	}
+	handle, err := openPrivateFile(folder, name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("record disappeared: %s: %w", name, os.ErrInvalid)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = handle.Close() }()
+	info, err := handle.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(entry, info) {
+		return nil, fmt.Errorf("record changed: %s: %w", name, os.ErrInvalid)
+	}
+	return io.ReadAll(handle)
 }
 
 // BranchFolder resolves only the registration, without probing a disk.

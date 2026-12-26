@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 const (
@@ -136,7 +137,7 @@ func LoadJobMeta(metaDir string) (JobMeta, error) {
 }
 
 func loadHeldMeta(dir *os.Root) (JobMeta, error) {
-	raw, err := dir.ReadFile(jobMetaFileName)
+	raw, err := workerplacement.ReadPrivateFile(dir, jobMetaFileName)
 	if err != nil {
 		return JobMeta{}, err
 	}

@@ -48,13 +48,13 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 func (m *Manager) removeWorkerFiles(project *os.Root, binding *Binding) error {
 	root := strings.TrimSpace(binding.Root)
 	jobID := jobIDForBranch(root)
-	if err := m.releaseBranchRuntime(binding, root, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	if err := m.releaseBranchRuntime(binding, root, jobID); err != nil {
 		return err
 	}
 	if err := refuseMountedProject(project, jobID); err != nil {
 		return err
 	}
-	if err := m.releaseBranchRetention(jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	if err := m.releaseBranchRetention(jobID); err != nil {
 		return err
 	}
 	releaseBranchClaimState(root)
