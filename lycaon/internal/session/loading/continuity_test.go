@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -193,5 +194,41 @@ func TestCanceledOpeningLeavesCurrentTurnActive(t *testing.T) {
 	got, err := svc.Begin(ctx, sess, promptinput.Input{}, nil, nil, "implement_investigate", "coordinator", "u2")
 	if !errors.Is(err, context.Canceled) || got != nil || svc.Ledger.TurnMessageID(sess.ID) != "u1" {
 		t.Fatalf("canceled opening returned decision %v and error %v with current turn %q", got, err, svc.Ledger.TurnMessageID(sess.ID))
+	}
+}
+
+func TestWorkerOpeningSharesOneWorkspaceObservationWithSkillSelection(t *testing.T) {
+	child := &api.Session{ID: "child", ParentSessionID: "parent", AgentType: "implementer"}
+	task := &api.WorkerTask{ID: "job", ParentSessionID: child.ParentSessionID, ChildSessionID: child.ID, AgentType: child.AgentType, Brief: "Repair the parser"}
+	svc := &Service{
+		Ledger: turnload.NewLedger(), turnStore: &decisionReceiptStore{}, workerQueue: requestWorker{task},
+		implement: func(context.Context, *api.Session) surface.ImplementSessionState { return surface.ImplementSessionState{} },
+	}
+	svc.Ledger.BeginTurn(child.ID, turnload.TurnOpening{OpeningMessageID: "prior"}, turnload.Decision{})
+	assignment := api.Message{
+		ID: "opening", WorkerID: task.ID, Kind: api.MessageKindWorkerAssignment,
+		Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "assignment",
+	}
+	begin := func() (*Decision, error) {
+		return svc.Begin(t.Context(), child, promptinput.Input{WorkerJobID: task.ID}, []api.Message{assignment}, nil, "", "worker", assignment.ID)
+	}
+	unread := errors.New("worker workspace unavailable")
+	failRead := func(context.Context, *api.Session) (prompts.HostFacts, error) { return prompts.HostFacts{}, unread }
+	svc.SetHostFacts(failRead)
+	if got, err := begin(); !errors.Is(err, unread) || got != nil || svc.Ledger.TurnMessageID(child.ID) != "prior" {
+		t.Fatalf("unread workspace returned %v, %v with turn %q", got, err, svc.Ledger.TurnMessageID(child.ID))
+	}
+
+	svc.SetHostFacts(testHostFacts)
+	decision, err := begin()
+	testutil.FailErr(t, "open assigned turn", err)
+	if decision == nil || decision.state.User != task.Brief || svc.Ledger.TurnMessageID(child.ID) != assignment.ID {
+		t.Fatalf("opening did not bind to the worker job: %v", decision)
+	}
+	svc.SetHostFacts(failRead)
+	reader, err := svc.decisionReader(t.Context(), child, "worker", decision)
+	testutil.FailErr(t, "reuse the opening's workspace for skill selection", err)
+	if !reader.Valid() {
+		t.Fatal("skill selection lost the worker profile")
 	}
 }
