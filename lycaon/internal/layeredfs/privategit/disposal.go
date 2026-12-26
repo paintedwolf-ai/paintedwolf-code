@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -154,12 +153,8 @@ func checkProjectObjects(ctx context.Context, tmp, common string, tips []string)
 	if err := writeInspectionFile(tmp, "objects/info/alternates", objects+"\n"); err != nil {
 		return err
 	}
-	_, code, err := gitexec.RunTo(ctx, tmp, []string{"--git-dir=" + tmp, "rev-list", "--objects", "--no-object-names", "--stdin"},
-		gitexec.Opts{Profile: gitexec.ProfileHermetic, Offline: true, Input: []byte(strings.Join(tips, "\n"))}, io.Discard)
-	if err != nil || code != 0 {
-		return errors.Join(err, fmt.Errorf("verify project objects (exit %d)", code))
-	}
-	return nil
+	_, err := verifyStoreConnectivity(ctx, filepath.Join(tmp, "objects"), tips)
+	return err
 }
 
 func indexState(ctx context.Context, dir string) (string, error) {
@@ -207,6 +202,18 @@ func (s RepositoryState) RebuildsFrom(ctx context.Context, head string, refs map
 		paths.WriteString(dir + "\n")
 	}
 	if err := writeInspectionFile(tmp, "objects/info/alternates", paths.String()); err != nil {
+		return false, err
+	}
+	// The checkpoint restores the index from HEAD. Verify every saved
+	// history against the retained objects before comparing that index.
+	tips := make([]string, 0, len(refs))
+	for _, tip := range refs {
+		if len(tip) != 40 || !isHexString(tip) {
+			return false, ErrCorruptObjectStore
+		}
+		tips = append(tips, tip)
+	}
+	if _, err := verifyStoreConnectivity(ctx, filepath.Join(tmp, "objects"), tips); err != nil {
 		return false, err
 	}
 	if err := writeInspectionFile(tmp, "HEAD", oid+"\n"); err != nil {
