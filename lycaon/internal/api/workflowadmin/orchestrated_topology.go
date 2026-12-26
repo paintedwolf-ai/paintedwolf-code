@@ -119,7 +119,7 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 			}
 			// Handle this round's outcome first, as if nothing had been remembered.
 			stopNow, heldAdvance, heldFromPhase := s.handleTopologyRoundOutcome(
-				runCtx, curSessionID, curRun, curProjectID, curProjectDir, manifest, entry, runErr,
+				runCtx, curSessionID, curRun, curProjectID, curProjectDir, manifest.BoundPhases, entry, runErr,
 			)
 			if stopNow {
 				releaseMarkNow()
@@ -146,7 +146,7 @@ func (s *Topology) handleTopologyRoundOutcome(
 	curSessionID string,
 	curRun wire.WorkflowRun,
 	curProjectID, curProjectDir string,
-	manifest orchestration.WorkflowManifest,
+	boundPhases map[string]bool,
 	entry *activeTopologyRun,
 	runErr error,
 ) (bool, *anchor.PhaseEntryPrompt, string) {
@@ -168,7 +168,7 @@ func (s *Topology) handleTopologyRoundOutcome(
 		}
 		if curPhase := strings.TrimSpace(current.CurrentPhase); curPhase != "" && fromPhase != "" && curPhase != fromPhase {
 			// The advance committed before a post-commit hook failed; continue if the new phase is bound.
-			if manifest.BoundPhases[curPhase] {
+			if boundPhases[curPhase] {
 				s.activeMu.Lock()
 				if !entry.restart {
 					entry.restart = true
