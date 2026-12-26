@@ -696,6 +696,88 @@ func TestArchiveUnpackFallbackRealStartupOrderAndErrorPath(t *testing.T) {
 			t.Fatalf("out/plan.txt origins = %v, want empty", got)
 		}
 	})
+
+	t.Run("non_enoent_stat_error_keeps_fallback_for_next_recovery_and_aborts_announce", func(t *testing.T) {
+		f := newUnpackFixture(t, "pkg.tar", "tar")
+		st := store.NewSQL(f.Database)
+		target := evidence.ProgramProvenanceTarget{SessionID: f.Session, ProjectDir: f.Dir}
+
+		// Create a regular file at "out" so Lstat("out/page.txt") fails with ENOTDIR (non-ENOENT)
+		// regardless of process privileges.
+		outPath := filepath.Join(f.Dir, "out")
+		testutil.FailErr(t, "write blocking file out", os.WriteFile(outPath, []byte("blocker"), 0o644))
+		pageAbs := filepath.Join(outPath, "page.txt")
+		goneAbs := filepath.Join(f.Dir, "gone.txt")
+
+		// Part 1 (329 C): recovery with 1 unreadable entry (ENOTDIR) and 1 gone entry (ENOENT)
+		// must fail and preserve the fallback record and preparing publication until readable.
+		_, err := f.Database.ExecContext(ctx, `INSERT INTO invocation_receipts (id, project_id, session_id, tool_call_id, tool_name, contract_digest, args_digest, owner, lifecycle, reversibility, evidence_policy, recovery_policy, status, started_at)
+			VALUES ('rec-stat', (SELECT project_id FROM sessions WHERE id=?), ?, 'call-stat', 'command', 'c', 'a', 'o', 'effect_attempt', 'irreversible', 'result', 'abandon', 'running', '2026-01-01T00:00:00Z')`, f.Session, f.Session)
+		testutil.FailErr(t, "seed receipt", err)
+		_, err = f.Database.ExecContext(ctx, `INSERT INTO invocation_programs (id, parent_receipt_id, root_execution_id, language_version, catalog_digest, source_unit_id, source_digest, source_ref, source_exact, plan_ref, syntax_validated, state, started_at)
+			VALUES ('prog-stat', 'rec-stat', 'exec-stat', 1, 'cat', 'u', 'src', 'ref', 1, 'p', 1, 'running', '2026-01-01T00:00:00Z')`)
+		testutil.FailErr(t, "seed program", err)
+		testutil.FailErr(t, "begin stat pub", st.Evidence.BeginProgramPublication(ctx, f.Session, "prog-stat"))
+		testutil.FailErr(t, "record fallback", st.Evidence.RecordProgramPublicationFallback(ctx, target, evidence.ProgramHTTPProvenance{
+			ProgramID:        "prog-stat",
+			ObservedURLs:     []string{originB},
+			UntrustedContent: true,
+			Origins:          []evidence.FileOrigin{},
+			AnnouncedFiles: []evidence.AnnouncedUnpackFile{
+				{Path: "out/page.txt", AbsPath: pageAbs, URLs: []string{originB}, PreExists: false},
+				{Path: "gone.txt", AbsPath: goneAbs, URLs: []string{originB}, PreExists: false},
+			},
+		}))
+		_, err = f.Recorder.InterruptRunning(ctx)
+		testutil.FailErr(t, "InterruptRunning", err)
+
+		restarted := &command.ProgramRuntime{Recorder: f.Recorder, Provenance: f.Runtime.Provenance, Blobs: f.Runtime.Blobs}
+		if recErr := restarted.RecoverProgramPublications(ctx, func(context.Context, string) (string, error) {
+			return f.OutputDir, nil
+		}); recErr == nil {
+			t.Fatalf("expected recovery error on non-ENOENT Lstat, got nil")
+		}
+		var pubState string
+		var fbCount int
+		testutil.FailErr(t, "read pub state", f.Database.QueryRowContext(ctx,
+			`SELECT state FROM invocation_program_publications WHERE program_id='prog-stat'`).Scan(&pubState))
+		testutil.FailErr(t, "read fallback count", f.Database.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM invocation_program_publication_fallbacks WHERE program_id='prog-stat'`).Scan(&fbCount))
+		if pubState != "preparing" || fbCount != 1 {
+			t.Fatalf("after stat error: pubState=%q fbCount=%d, want preparing + 1", pubState, fbCount)
+		}
+
+		// Part 2 (331 C): unpackFilesObserver aborts before writing on non-ENOENT Lstat.
+		seedTestProgramRow(t, ctx, f, "seed-stat-arch")
+		testutil.FailErr(t, "begin seed arch", st.Evidence.BeginProgramPublication(ctx, f.Session, "seed-stat-arch"))
+		testutil.FailErr(t, "stage seed arch", st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{
+			ProgramID:        "seed-stat-arch",
+			ObservedURLs:     []string{originB},
+			UntrustedContent: true,
+			Origins:          []evidence.FileOrigin{{Path: "pkg.tar", URLs: []string{originB}}},
+		}))
+		testutil.FailErr(t, "commit seed arch", st.Evidence.CommitProgramPublication(ctx, f.Session, "seed-stat-arch"))
+		testutil.FailErr(t, "materialize seed arch", st.Evidence.MarkProgramPublicationMaterialized(ctx, f.Session, "seed-stat-arch"))
+		writeTarArchive(t, filepath.Join(f.Dir, "pkg.tar"), map[string]string{"page.txt": "from-B\n"})
+		res, callErr := f.Call(t, ctx, "tar -xf pkg.tar -C out")
+		if callErr == nil && !strings.Contains(res, "stat unpack target") {
+			t.Fatalf("expected unpack announce to abort on non-ENOENT Lstat, got res=%q err=%v", res, callErr)
+		}
+
+		// Make out/page.txt readable again -> next recovery succeeds and records originB.
+		testutil.FailErr(t, "remove blocker", os.Remove(outPath))
+		testutil.FailErr(t, "mkdir out", os.MkdirAll(outPath, 0o755))
+		testutil.FailErr(t, "write page.txt", os.WriteFile(pageAbs, []byte("from-B\n"), 0o644))
+		testutil.FailErr(t, "retry recovery", restarted.RecoverProgramPublications(ctx, func(context.Context, string) (string, error) {
+			return f.OutputDir, nil
+		}))
+		if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "out/page.txt"); !slices.Equal(got, []string{originB}) {
+			t.Fatalf("out/page.txt origins after retry = %v, want [%s]", got, originB)
+		}
+		if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "gone.txt"); len(got) != 0 {
+			t.Fatalf("gone.txt origins after retry = %v, want empty", got)
+		}
+	})
 }
 
 func TestRecordBindingFailureInterruptsAndReclaimsSource(t *testing.T) {

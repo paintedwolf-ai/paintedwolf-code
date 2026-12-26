@@ -2,6 +2,8 @@ package command
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"os"
@@ -126,6 +128,8 @@ func (r *programRun) unpackFilesObserver(ctx context.Context) func(archivePath s
 				if dev, ino, ok := fspath.StatDevIno(info); ok {
 					item.PreDevIno = strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
 				}
+			} else if !errors.Is(statErr, os.ErrNotExist) {
+				return fmt.Errorf("stat unpack target %s: %w", norm, statErr)
 			}
 			announced = append(announced, item)
 		}

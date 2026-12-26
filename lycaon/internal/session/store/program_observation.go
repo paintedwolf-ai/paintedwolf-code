@@ -346,8 +346,10 @@ func appendUniqueURL(dst []string, u string) []string {
 }
 
 // resolveAnnouncedUnpackOrigins filters announced unpack files against current
-// disk state so only files actually created or replaced receive origins.
-func resolveAnnouncedUnpackOrigins(announced []evidence.AnnouncedUnpackFile) []evidence.FileOrigin {
+// disk state so only files actually created or replaced receive origins. Only
+// os.ErrNotExist means the file was not unpacked; any other stat error fails
+// recovery so the fallback record and preparing publication stay intact.
+func resolveAnnouncedUnpackOrigins(announced []evidence.AnnouncedUnpackFile) ([]evidence.FileOrigin, error) {
 	var out []evidence.FileOrigin
 	for _, af := range announced {
 		if af.AbsPath == "" || af.Path == "" || len(af.URLs) == 0 {
@@ -355,7 +357,10 @@ func resolveAnnouncedUnpackOrigins(announced []evidence.AnnouncedUnpackFile) []e
 		}
 		info, err := os.Lstat(af.AbsPath)
 		if err != nil {
-			continue
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, fmt.Errorf("stat announced unpack path %s: %w", af.Path, err)
 		}
 		if af.PreExists && samePreExtractionFile(info, af) {
 			continue
@@ -366,7 +371,7 @@ func resolveAnnouncedUnpackOrigins(announced []evidence.AnnouncedUnpackFile) []e
 			URLs:   append([]string(nil), af.URLs...),
 		})
 	}
-	return out
+	return out, nil
 }
 
 func samePreExtractionFile(info os.FileInfo, af evidence.AnnouncedUnpackFile) bool {
@@ -401,7 +406,10 @@ func (ev *sqlEvidence) commitPreparingFallback(ctx context.Context, sessionID, p
 		return fmt.Errorf("program publication fallback belongs to another program")
 	}
 
-	resolved := resolveAnnouncedUnpackOrigins(intent.Provenance.AnnouncedFiles)
+	resolved, err := resolveAnnouncedUnpackOrigins(intent.Provenance.AnnouncedFiles)
+	if err != nil {
+		return err
+	}
 	intent.Provenance.Origins = mergeFallbackOrigins(intent.Provenance.Origins, resolved)
 	intent.Provenance.AnnouncedFiles = nil
 
