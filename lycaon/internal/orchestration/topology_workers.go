@@ -2,10 +2,15 @@ package orchestration
 
 import (
 	"context"
+	"errors"
 
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// ErrTopologyUnitNotFound reports that a topology unit is no longer present in
+// its batch (for example because a phase re-entry superseded its worker).
+var ErrTopologyUnitNotFound = errors.New("topology unit not found")
 
 // TopologyBatchStatus describes batch-level settlement for a topology run.
 type TopologyBatchStatus string

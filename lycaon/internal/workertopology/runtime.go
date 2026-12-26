@@ -251,7 +251,7 @@ func (r *Runtime) GetUnit(ctx context.Context, batchID, unitID string) (*orchest
 			return &out, nil
 		}
 	}
-	return nil, fmt.Errorf("topology unit %q not found in batch %q", unitID, batchID)
+	return nil, fmt.Errorf("%w: %q in batch %q", orchestration.ErrTopologyUnitNotFound, unitID, batchID)
 }
 
 func (r *Runtime) ListUnits(ctx context.Context, batchID string) ([]orchestration.TopologyUnit, error) {
