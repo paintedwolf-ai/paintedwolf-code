@@ -16,6 +16,7 @@ type VarsReader interface {
 
 type VarsWriter interface {
 	UpdateVars(context.Context, *api.WorkflowRun, string, map[string]any) error
+	UpdateTopologyVars(context.Context, *api.WorkflowRun, string, map[string]any, map[string]string, map[string]string, string) error
 }
 
 type Variables struct {
@@ -119,6 +120,47 @@ func (m *Variables) stampLocked(ctx context.Context, runID, projectDir string, m
 			dir = m.projectDirForSession(ctx, run.SessionID)
 		}
 		err = m.writes.UpdateVars(ctx, run, dir, next)
+		if err == nil {
+			return run, nil
+		}
+		if !errors.Is(err, ErrRevisionConflict) {
+			return nil, err
+		}
+		lastConflict = err
+	}
+	return nil, lastConflict
+}
+
+// StampTopologyStages records completed topology stages in one transaction,
+// skipping any stage whose worker is already closed or superseded.
+func (m *Variables) StampTopologyStages(ctx context.Context, runID string, outputs map[string]string, workerIDs map[string]string, designForkCriterion string) (*api.WorkflowRun, error) {
+	if m == nil || m.reads == nil || m.writes == nil {
+		return nil, nil
+	}
+	runID = strings.TrimSpace(runID)
+	if runID == "" {
+		return nil, nil
+	}
+	unlock := m.Lock(runID)
+	defer unlock()
+	var lastConflict error
+	for attempt := 0; attempt < runVarsCommitAttempts; attempt++ {
+		run, err := m.reads.Get(ctx, runID)
+		if errors.Is(err, ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil || run == nil {
+			return nil, err
+		}
+		if err := RefuseEnded(run); err != nil {
+			return nil, err
+		}
+		vars, err := m.reads.GetScaffoldVars(ctx, runID)
+		if err != nil {
+			return nil, err
+		}
+		dir := m.projectDirForSession(ctx, run.SessionID)
+		err = m.writes.UpdateTopologyVars(ctx, run, dir, vars, outputs, workerIDs, designForkCriterion)
 		if err == nil {
 			return run, nil
 		}

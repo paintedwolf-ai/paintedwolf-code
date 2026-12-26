@@ -62,11 +62,11 @@ func TestBugbashManifestBindsAndAdvances(t *testing.T) {
 	if _, err := mgr.Phases.Advance(ctx, run.ID); err == nil {
 		t.Fatal("expected advance blocked before hunt parallel stages complete")
 	}
-	for _, stage := range []string{"hunt_correctness", "hunt_edges", "hunt_races"} {
-		if err := mgr.Phases.MarkTopologyStageComplete(ctx, run.ID, stage, "", ""); err != nil {
-			testutil.FailErr(t, "MarkTopologyStageComplete "+stage, err)
-		}
-	}
+	testutil.FailErr(t, "RecordTopologyStages hunt", mgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{
+		"hunt_correctness": "", "hunt_edges": "", "hunt_races": "",
+	}, nil, ""))
+	_, err = mgr.Phases.TryAutoAdvance(ctx, run.ID)
+	testutil.FailErr(t, "TryAutoAdvance after hunt", err)
 	run, err = mgr.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "mgr.Store.Runs.Get after hunt stages", err)
 	if run.CurrentPhase != "triage" {
@@ -80,9 +80,9 @@ func TestBugbashManifestBindsAndAdvances(t *testing.T) {
 	if err != nil || okGate {
 		t.Fatalf("triage gate before stage complete = %v err=%v", okGate, err)
 	}
-	if err := mgr.Phases.MarkTopologyStageComplete(ctx, run.ID, "triage", "", ""); err != nil {
-		testutil.FailErr(t, "mgr.Phases.MarkTopologyStageComplete failed", err)
-	}
+	testutil.FailErr(t, "RecordTopologyStages triage", mgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{"triage": ""}, nil, ""))
+	_, err = mgr.Phases.TryAutoAdvance(ctx, run.ID)
+	testutil.FailErr(t, "TryAutoAdvance after triage", err)
 	run, err = mgr.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "mgr.Store.Runs.Get after triage stage", err)
 	if run.CurrentPhase != "expand" {
@@ -131,9 +131,16 @@ func TestBugbashApprovedBlueprintRunsImplementChildAndCompletes(t *testing.T) {
 
 	parent, err := startRun(ctx, mgr, "sess-1", "bugbash", "1.1.1")
 	testutil.FailErr(t, "start bugbash", err)
-	for _, stage := range []string{"hunt_correctness", "hunt_edges", "hunt_races", "triage"} {
-		testutil.FailErr(t, "complete topology stage "+stage, mgr.Phases.MarkTopologyStageComplete(ctx, parent.ID, stage, stage+" complete", ""))
-	}
+	testutil.FailErr(t, "complete hunt stages", mgr.Phases.RecordTopologyStages(ctx, parent.ID, map[string]string{
+		"hunt_correctness": "hunt_correctness complete",
+		"hunt_edges":       "hunt_edges complete",
+		"hunt_races":       "hunt_races complete",
+	}, nil, ""))
+	_, err = mgr.Phases.TryAutoAdvance(ctx, parent.ID)
+	testutil.FailErr(t, "advance after hunt", err)
+	testutil.FailErr(t, "complete triage stage", mgr.Phases.RecordTopologyStages(ctx, parent.ID, map[string]string{"triage": "triage complete"}, nil, ""))
+	_, err = mgr.Phases.TryAutoAdvance(ctx, parent.ID)
+	testutil.FailErr(t, "advance after triage", err)
 	parent, err = mgr.Store.Runs.Get(ctx, parent.ID)
 	testutil.FailErr(t, "get expand phase", err)
 	if parent.CurrentPhase != "expand" {

@@ -110,25 +110,8 @@ func (m *Runs) attachChoiceTransitionsFromManifest(ctx context.Context, run *api
 			EdgeID: edge.ID,
 			Actor:  workflowdef.TransitionActorHuman,
 		})
-		if check, refused := eval.Refusal(); refused {
-			switch check.Reason {
-			case workflowphases.ReasonNotRunnable,
-				workflowphases.ReasonAskPhaseRestricted,
-				workflowphases.ReasonPendingInput,
-				workflowphases.ReasonGateUnmet,
-				workflowphases.ReasonChildGateUnmet,
-				workflowphases.ReasonTargetEntryUnmet,
-				workflowphases.ReasonObligationHeld,
-				workflowphases.ReasonHumanApprovalPending,
-				workflowphases.ReasonChildRunOpen,
-				workflowphases.ReasonTargetNotFound:
-			case workflowphases.ReasonEvaluationFailed,
-				workflowphases.ReasonManifestUnavailable,
-				workflowphases.ReasonScaffoldUnavailable:
-				return check.Refusal()
-			default:
-				return check.Refusal()
-			}
+		if check, refused := eval.Refusal(); refused && check.Reason.IsEvaluationError() {
+			return check.Refusal()
 		}
 		label := strings.TrimSpace(edge.Label)
 		if label == "" {

@@ -42,9 +42,9 @@ type spyWorkflowRuns struct {
 	recordCalls     int
 }
 
-func (s *spyWorkflowRuns) RecordTopologyStages(ctx context.Context, runID string, outputs map[string]string, designForkCriterion string) error {
+func (s *spyWorkflowRuns) RecordTopologyStages(ctx context.Context, runID string, outputs map[string]string, workerIDs map[string]string, designForkCriterion string) error {
 	s.recordCalls++
-	if err := s.inner.Phases.RecordTopologyStages(ctx, runID, outputs, designForkCriterion); err != nil {
+	if err := s.inner.Phases.RecordTopologyStages(ctx, runID, outputs, workerIDs, designForkCriterion); err != nil {
 		return err
 	}
 	if s.afterMark != nil {

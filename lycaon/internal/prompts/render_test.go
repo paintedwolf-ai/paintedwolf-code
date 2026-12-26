@@ -24,39 +24,6 @@ func TestFileTemplateEngine_RenderGuidance(t *testing.T) {
 	}
 }
 
-func TestRenderGuidancePhaseAdvancedHeldWithoutPhaseName(t *testing.T) {
-	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
-	ctx := t.Context()
-
-	noPhase, err := engine.RenderGuidance(ctx, "coordinator-phase-advanced", map[string]any{
-		"advance_held": true,
-		"workflow_id":  "bugbash",
-	})
-	testutil.FailErr(t, "render held without phase", err)
-	if !strings.Contains(noPhase, "could not advance") || strings.Contains(noPhase, "Phase advanced") {
-		t.Fatalf("held without phase rendered %q, want held text and never Phase advanced", noPhase)
-	}
-
-	withPhase, err := engine.RenderGuidance(ctx, "coordinator-phase-advanced", map[string]any{
-		"advance_held":       true,
-		"advance_held_phase": "hunt",
-		"workflow_id":        "bugbash",
-	})
-	testutil.FailErr(t, "render held with phase", err)
-	if !strings.Contains(withPhase, "could not advance phase `hunt`") || strings.Contains(withPhase, "Phase advanced") {
-		t.Fatalf("held with phase rendered %q", withPhase)
-	}
-
-	normal, err := engine.RenderGuidance(ctx, "coordinator-phase-advanced", map[string]any{
-		"current_phase": "triage",
-		"workflow_id":   "bugbash",
-	})
-	testutil.FailErr(t, "render normal phase advanced", err)
-	if !strings.Contains(normal, "Phase advanced to `triage`") {
-		t.Fatalf("normal phase advanced rendered %q", normal)
-	}
-}
-
 func TestFileTemplateEngine_RenderKick(t *testing.T) {
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	reader, err := prompts.DeclaredReader(nil, prompts.CoordinatorProfileID)

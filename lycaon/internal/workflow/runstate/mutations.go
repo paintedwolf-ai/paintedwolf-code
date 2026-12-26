@@ -16,9 +16,10 @@ type CommandMutation struct {
 }
 
 type WorkerMutation struct {
-	HoldPending   bool
-	CancelRunning bool
-	CancelAll     bool
+	HoldPending    bool
+	CancelRunning  bool
+	CancelAll      bool
+	SupersedePhase string
 }
 
 type CommandRejection struct {

@@ -69,11 +69,11 @@ type failOnceAdvanceTopology struct {
 	recordCalls     int
 }
 
-func (f *failOnceAdvanceTopology) RecordTopologyStages(ctx context.Context, runID string, outputs map[string]string, designForkCriterion string) error {
+func (f *failOnceAdvanceTopology) RecordTopologyStages(ctx context.Context, runID string, outputs map[string]string, workerIDs map[string]string, designForkCriterion string) error {
 	f.mu.Lock()
 	f.recordCalls++
 	f.mu.Unlock()
-	return f.inner.RecordTopologyStages(ctx, runID, outputs, designForkCriterion)
+	return f.inner.RecordTopologyStages(ctx, runID, outputs, workerIDs, designForkCriterion)
 }
 
 func (f *failOnceAdvanceTopology) TryAutoAdvance(ctx context.Context, runID string) (*wire.WorkflowRun, error) {
@@ -850,5 +850,89 @@ func TestAdvanceHeldRestartAfterRetriesExhaustedContinuesRun(t *testing.T) {
 	})
 	if got := rec.dispatched(); len(got) != 4 {
 		t.Fatalf("dispatched stages after restart = %d (%v), want 4 (hunt not repeated, triage once)", len(got), got)
+	}
+}
+
+func TestHeldWakeSuppressedWhenRunAdvancesAndReturnsBeforeDelivery(t *testing.T) {
+	ctx := t.Context()
+	f := newTopologyAdvanceRecoveryFixture(t)
+	wfMgr := f.wfMgr
+	sess := f.sess
+
+	var (
+		mu       sync.Mutex
+		prompted bool
+	)
+	gate := make(chan struct{})
+	delivered := make(chan struct{})
+	var closeDelivered sync.Once
+
+	loopDeps := loopwake.LoopDeps{
+		GetSession: f.sessions.Sessions.Get,
+		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
+			return s != nil && !s.IsWorkerChild()
+		},
+		ParentWorkerReading: func(_ context.Context, s *wire.Session) (workeroutcomes.ParentReading, error) {
+			return workeroutcomes.ParentReading{CoordinatorSessionID: s.ID, Known: true}, nil
+		},
+		WorkflowSource: &loopwake.WorkflowDomains{
+			Runs:        wfMgr.Store.Runs,
+			Approvals:   noHumanApproval{},
+			Obligations: wfMgr.Obligations,
+		},
+		HostWakeActionable: func(checkCtx context.Context, in loopwake.HostWakeActionableInput) (bool, error) {
+			<-gate
+			ok, err := loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
+				GetMessages: f.sessions.Transcript.GetMessages,
+				ActiveRun:   wfMgr.Store.Runs.ActiveBySession,
+			})(checkCtx, in)
+			closeDelivered.Do(func() { close(delivered) })
+			return ok, err
+		},
+		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+			mu.Lock()
+			prompted = true
+			mu.Unlock()
+			return &promptresult.Result{}, nil
+		},
+	}
+	f.handler.Topology.Sessions.Coordinator.Runtime = coordinator.NewRuntime(coordinator.RuntimeDeps{
+		LoopWakeDeps: func() loopwake.LoopDeps { return loopDeps },
+	})
+
+	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
+		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check bugs",
+	})
+	testutil.FailErr(t, "StartHuman bugbash", err)
+
+	// Start topology; hunt finishes and advance is held at revision R1, enqueuing a held wake.
+	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
+	testutil.WaitFor(t, "hunt stages recorded", func() bool {
+		return len(f.rec.dispatched()) >= 3
+	})
+
+	// Before the held wake is checked, advance the run out of hunt and re-enter
+	// hunt via a higher revision (simulating returning to the same phase).
+	_, err = wfMgr.Phases.Advance(ctx, run.ID)
+	testutil.FailErr(t, "advance out of hunt", err)
+	advancedRun, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "get advanced run", err)
+	if advancedRun.Revision <= run.Revision {
+		t.Fatalf("expected revision to advance beyond %d, got %d", run.Revision, advancedRun.Revision)
+	}
+
+	close(gate)
+	select {
+	case <-delivered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for delayed held wake evaluation")
+	}
+
+	mu.Lock()
+	gotPrompted := prompted
+	mu.Unlock()
+	if gotPrompted {
+		t.Fatal("expected delayed held wake from earlier visit to be suppressed")
 	}
 }

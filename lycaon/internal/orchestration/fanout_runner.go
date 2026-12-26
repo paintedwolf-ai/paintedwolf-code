@@ -120,15 +120,10 @@ func (o *OrchestratorImpl) setupFanOutBatch(
 ) (string, []string, error) {
 	wfID, wfVer, wfRunID := workflowFieldsFromState(wf)
 	keys := make([]string, len(fanSpec.Subtasks))
+	byKey := make(map[string]int, len(fanSpec.Subtasks))
 	for i := range keys {
 		keys[i] = fanOutSubtaskKey(i)
-	}
-	restored, err := o.restoreWorkflowBatch(ctx, wfRunID, keys, state)
-	if err != nil {
-		return "", nil, err
-	}
-	if restored != nil {
-		return restored.ID, restored.UnitIDs, nil
+		byKey[keys[i]] = i
 	}
 	projectID, err := pipelineProjectID(req)
 	if err != nil {
@@ -146,20 +141,10 @@ func (o *OrchestratorImpl) setupFanOutBatch(
 		WorkflowRunID:   wfRunID,
 	}
 	phase := boundPhaseForStage(state, TopologyBindStageFanOut)
-	units := make([]TopologyUnit, len(fanSpec.Subtasks))
-	for i := range fanSpec.Subtasks {
-		units[i] = buildFanOutUnit(profileID, fanSpec.Subtasks[i], task, phase, i)
-	}
-	created, createdUnits, err := o.workers.CreateBatch(ctx, batch, units)
-	if err != nil {
-		return "", nil, err
-	}
-	unitIDs := make([]string, len(createdUnits))
-	for i := range createdUnits {
-		unitIDs[i] = createdUnits[i].ID
-		state.stageUnits[fanOutSubtaskKey(i)] = createdUnits[i].ID
-	}
-	return created.ID, unitIDs, nil
+	return o.ensureWorkflowBatch(ctx, "", batch, keys, func(key string) TopologyUnit {
+		i := byKey[key]
+		return buildFanOutUnit(profileID, fanSpec.Subtasks[i], task, phase, i)
+	}, state, false)
 }
 
 func buildFanOutUnit(profileID, subtask, task, phase string, index int) TopologyUnit {
@@ -202,7 +187,7 @@ func (o *OrchestratorImpl) dispatchFanOutUnitsParallel(
 			}()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			if err := o.dispatchFanOutUnit(ctx, batchID, unitID, workflowRunID); err != nil {
+			if err := o.dispatchPendingUnit(ctx, batchID, unitID, workflowRunID); err != nil {
 				errCh <- err
 			}
 		}(unitID)
@@ -215,22 +200,4 @@ func (o *OrchestratorImpl) dispatchFanOutUnitsParallel(
 		}
 	}
 	return nil
-}
-
-func (o *OrchestratorImpl) dispatchFanOutUnit(
-	ctx context.Context,
-	batchID, unitID, workflowRunID string,
-) error {
-	unit, err := o.workers.GetUnit(ctx, batchID, unitID)
-	if err != nil {
-		return err
-	}
-	if unit.Status != api.LegStatusPending {
-		return nil
-	}
-	if err := o.assertWorkflowRunnable(ctx, workflowRunID); err != nil {
-		return err
-	}
-	_, err = o.workers.DispatchUnit(ctx, batchID, unitID)
-	return err
 }

@@ -38,7 +38,9 @@ func TestResumeReconcilesTopologyCompletedWhilePaused(t *testing.T) {
 				_, err = mgr.Controls.Pause(ctx, run.ID, "review")
 				testutil.FailErr(t, "pause run", err)
 				for _, stage := range tc.stages {
-					testutil.FailErr(t, "complete paused stage", mgr.Phases.MarkTopologyStageComplete(ctx, run.ID, stage, "observed result", ""))
+					testutil.FailErr(t, "complete paused stage", mgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{stage: "observed result"}, nil, ""))
+					_, err = mgr.Phases.TryAutoAdvance(ctx, run.ID)
+					testutil.FailErr(t, "try auto advance paused stage", err)
 				}
 				paused, err := mgr.Store.Runs.Get(ctx, run.ID)
 				testutil.FailErr(t, "read paused run", err)
