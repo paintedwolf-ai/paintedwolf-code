@@ -193,9 +193,9 @@ def status_details(queue):
     run_kinds = {entry["ticket"]: entry.get("kind") for entry in status["runs"]}
     reservations_by_batch = {}
     for operation in status["operations"]:
-        op_paused = paused and run_kinds.get(operation.get("batch")) != "batch"
-        op_decision = decide_operation(operation, status["operations"], paused=op_paused,
-                                       memory_history=memory_history, mem_ctx=mem_ctx, snapshot=snapshot)
+        op_decision = decide_operation(operation, status["operations"], paused=paused,
+                                       entries=status["runs"], memory_history=memory_history,
+                                       mem_ctx=mem_ctx, snapshot=snapshot)
         operation.update(effective_operation_resources(operation, memory_history=memory_history))
         operation["scope"] = _operation_scope(operation, run_kinds)
         operation["admission_state"] = op_decision["admission_state"]

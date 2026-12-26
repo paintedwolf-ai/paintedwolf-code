@@ -115,14 +115,21 @@ def read_memory_peaks(queue):
     return read_state(memory_peaks_path(queue))
 
 
-def memory_peak_key(tool, platform_name, width):
-    return f"{tool}|{platform_name}|{int(width)}"
+def memory_peak_key(tool, platform_name, width, total_mib=None):
+    base = f"{tool}|{platform_name}|{int(width)}"
+    if type(total_mib) is int and total_mib > 0:
+        return f"{base}|{total_mib}"
+    return base
 
 
-def memory_peak_samples(history, tool, platform_name, width):
+def memory_peak_samples(history, tool, platform_name, width, *, total_mib=None):
     if not isinstance(history, dict) or not tool or not platform_name or type(width) is not int or width < 1:
         return []
-    record = history.get(memory_peak_key(tool, platform_name, width))
+    record = None
+    if type(total_mib) is int and total_mib > 0:
+        record = history.get(memory_peak_key(tool, platform_name, width, total_mib))
+    if record is None:
+        record = history.get(memory_peak_key(tool, platform_name, width))
     values = record.get("samples") if isinstance(record, dict) else None
     if not isinstance(values, list):
         return []
@@ -130,19 +137,25 @@ def memory_peak_samples(history, tool, platform_name, width):
             if type(value) in (int, float) and math.isfinite(value) and value > 0]
 
 
-def record_memory_peak(queue, tool, platform_name, width, peak_mib):
-    """Record a clean aggregate process-tree RSS peak in MiB for (tool, platform, width)."""
+def record_memory_peak(queue, tool, platform_name, width, peak_mib, *, total_mib=None):
+    """Record a clean aggregate process-tree RSS peak in MiB for (tool, platform, width[, total_mib])."""
     if (not isinstance(tool, str) or not tool.strip()
             or not isinstance(platform_name, str) or not platform_name.strip()
             or type(width) is not int or width < 1
             or type(peak_mib) not in (int, float) or not math.isfinite(peak_mib) or peak_mib <= 0):
         return
-    key = memory_peak_key(tool.strip(), platform_name.strip(), width)
+    sized_total = int(total_mib) if type(total_mib) is int and total_mib > 0 else None
+    key = memory_peak_key(tool.strip(), platform_name.strip(), width, sized_total)
     sample = math.ceil(peak_mib)
     with queue.locked():
         path = memory_peaks_path(queue)
         history = read_state(path)
-        previous = memory_peak_samples(history, tool.strip(), platform_name.strip(), width)
+        record = history.get(key)
+        values = record.get("samples") if isinstance(record, dict) else None
+        previous = (
+            [math.ceil(v) for v in values if type(v) in (int, float) and math.isfinite(v) and v > 0]
+            if isinstance(values, list) else []
+        )
         history[key] = {"samples": [*previous, sample][-MEMORY_PEAK_SAMPLES:],
                         "updated_at": time.time()}
         if len(history) > MEMORY_PEAK_KEYS:
@@ -151,16 +164,16 @@ def record_memory_peak(queue, tool, platform_name, width, peak_mib):
         write_json(path, history)
 
 
-def memory_peak_p95_mib(history, tool, platform_name, width):
+def memory_peak_p95_mib(history, tool, platform_name, width, *, total_mib=None):
     """After five clean samples, return the nearest-rank p95 of the last 20 in MiB."""
-    values = sorted(memory_peak_samples(history, tool, platform_name, width))
+    values = sorted(memory_peak_samples(history, tool, platform_name, width, total_mib=total_mib))
     if len(values) < MEMORY_PEAK_MIN_SAMPLES:
         return None
     index = min(len(values) - 1, math.ceil(MEMORY_PEAK_QUANTILE * len(values)) - 1)
     return values[index]
 
 
-def memory_peak_estimate_mib(history, tool, platform_name, width):
+def memory_peak_estimate_mib(history, tool, platform_name, width, *, total_mib=None):
     """After five clean samples, return ceil(1.25 * nearest-rank p95 of the last 20)."""
-    p95 = memory_peak_p95_mib(history, tool, platform_name, width)
+    p95 = memory_peak_p95_mib(history, tool, platform_name, width, total_mib=total_mib)
     return None if p95 is None else math.ceil(MEMORY_PEAK_MULTIPLIER * p95)

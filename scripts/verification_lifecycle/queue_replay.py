@@ -9,11 +9,12 @@ import subprocess
 import sys
 
 
-def prepare(events):
+def prepare(events, *, operations_fn=None):
     """Hold recorded batch membership fixed. Follow-up operations move with their triggering transition."""
-    from verification_lifecycle.queue_trace import operations
+    if operations_fn is None:
+        from verification_lifecycle.queue_trace import operations as operations_fn
     leases = {rows[0][1]["ticket"]: rows[0][1] for key, rows in events.items() if key.endswith(".lease")}
-    jobs = list(operations(events))
+    jobs = list(operations_fn(events))
     for job in jobs:
         parent = leases.get(job["batch"], {})
         job["members"] = parent.get("members", [job["batch"]])
@@ -114,13 +115,15 @@ def _legacy_replay_admit(job, records, limit, now, resources_module):
     return candidate
 
 
-def replay(trace):
+def replay(trace, *, parsed_trace=None, operations_fn=None):
     """Run the checkout's real admission functions with a virtual clock and the recorded worker limit."""
     import verification_batch as batch
     import verification_resources as resources
-    from verification_lifecycle.queue_trace import read_trace_full
+    if parsed_trace is None:
+        from verification_lifecycle.queue_trace import read_trace_full
+        parsed_trace = read_trace_full(trace)
     admission = _target_admission_module(batch)
-    header, begin, end, events, pressure_samples = read_trace_full(trace)
+    header, begin, end, events, pressure_samples = parsed_trace
     limit = header["capacity"]
     batch_ceiling = header.get("batch_limit")
     replay_memory = (
@@ -138,7 +141,8 @@ def replay(trace):
     if header.get("memory_total_mib") is not None and "dedicated" in adm_params:
         mem_kw["dedicated"] = False
     supports_pressure = "pressure" in adm_params
-    leases, jobs = prepare(events)
+    supports_entries = "entries" in adm_params
+    leases, jobs = prepare(events, operations_fn=operations_fn)
     grouped = {}
     for job in jobs:
         grouped.setdefault(job["batch"], []).append(job)
@@ -247,6 +251,7 @@ def replay(trace):
             next_now = min(future)
             dt = max(0.0, min(next_now, end) - now)
             if dt > 0 and admission is not None:
+                counted_requests = set()
                 for req in requests:
                     ticket = req["ticket"]
                     decision = admission.decide_request(req, all_entries, records, paused=paused,
@@ -254,18 +259,21 @@ def replay(trace):
                                                         now=now, **extra_kw)
                     blocker = decision["first_blocker"]
                     if blocker is not None:
+                        counted_requests.add(ticket)
                         first_blockers.setdefault(ticket, blocker)
                         bucket = _blocker_bucket(blocker)
                         if bucket:
                             counts = wait_breakdown.setdefault(ticket, {})
                             counts[bucket] = round(counts.get(bucket, 0.0) + dt, 6)
+                op_entries_kw = {"entries": all_entries} if supports_entries else {}
                 for res in reservations:
                     parent = leases.get(res["batch"], {})
-                    if parent.get("kind") == "invocation":
+                    parent_kind = parent.get("kind")
+                    if parent_kind == "invocation":
                         ticket = res["batch"]
                         decision = admission.decide_operation(res, records, paused=paused,
                                                               capacity_limit=limit,
-                                                              now=now, **extra_kw)
+                                                              now=now, **op_entries_kw, **extra_kw)
                         blocker = decision["first_blocker"]
                         if blocker is not None:
                             first_blockers.setdefault(ticket, blocker)
@@ -273,6 +281,22 @@ def replay(trace):
                             if bucket:
                                 counts = wait_breakdown.setdefault(ticket, {})
                                 counts[bucket] = round(counts.get(bucket, 0.0) + dt, 6)
+                    elif parent_kind == "batch":
+                        members = [m for m in parent.get("members", []) if m not in counted_requests]
+                        if not members:
+                            continue
+                        decision = admission.decide_operation(res, records, paused=paused,
+                                                              capacity_limit=limit,
+                                                              now=now, **op_entries_kw, **extra_kw)
+                        blocker = decision["first_blocker"]
+                        if blocker is not None:
+                            bucket = _blocker_bucket(blocker)
+                            for member_ticket in members:
+                                counted_requests.add(member_ticket)
+                                first_blockers.setdefault(member_ticket, blocker)
+                                if bucket:
+                                    counts = wait_breakdown.setdefault(member_ticket, {})
+                                    counts[bucket] = round(counts.get(bucket, 0.0) + dt, 6)
             now = next_now
     return waits(leases, jobs, transitions, begin, events=events,
                  wait_breakdown=wait_breakdown, first_blockers=first_blockers)
@@ -355,7 +379,8 @@ def replay_snapshot(entries, operations, *, capacity_limit, paused=False, batch_
                 batch_ceiling=batch_ceiling, memory_history=memory_history,
                 mem_ctx=mem_ctx, snapshot=snap, now=snap["sampled_at"])
     operation_decisions = {
-        op["ticket"]: decide_operation(op, operations, paused=paused, capacity_limit=capacity_limit,
+        op["ticket"]: decide_operation(op, operations, paused=paused, entries=entries,
+                                       capacity_limit=capacity_limit,
                                        memory_history=memory_history, mem_ctx=mem_ctx,
                                        snapshot=snap, now=snap["sampled_at"])
         for op in operations if op.get("ticket")
@@ -440,8 +465,16 @@ def compare(path, checkouts):
 
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--project":
-        sys.path[:0] = [sys.argv[2], str(Path(__file__).resolve().parents[1])]
-        print(json.dumps(replay(sys.stdin)))
+        replaying_scripts = str(Path(__file__).resolve().parents[1])
+        sys.path.insert(0, replaying_scripts)
+        from verification_lifecycle.queue_trace import operations as replaying_operations, read_trace_full
+        parsed_trace = read_trace_full(sys.stdin)
+        for mod_name in list(sys.modules):
+            if mod_name in ("verification_batch", "verification_resources") or mod_name.startswith("verification_lifecycle"):
+                if mod_name != __name__:
+                    sys.modules.pop(mod_name, None)
+        sys.path[:0] = [sys.argv[2]]
+        print(json.dumps(replay(None, parsed_trace=parsed_trace, operations_fn=replaying_operations)))
         return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--record", type=float, metavar="SECONDS", help="write a read-only queue trace to stdout")
