@@ -168,7 +168,7 @@ func TestCaptureSaysWhatIsUncertainAboutASavedDownload(t *testing.T) {
 	}
 	unheld := browser.DownloadRecord{SuggestedFilename: "report.txt", State: browser.DownloadPending, Failure: errors.New("disk full")}
 	gotUnheld := capturedDownloads(t.Context(), []browser.DownloadRecord{unheld})[0]
-	if gotUnheld.State != browser.DownloadPending || !strings.Contains(gotUnheld.Hint, "report.txt") || !strings.Contains(gotUnheld.Hint, "disk full") {
+	if gotUnheld.State != browser.DownloadPending || gotUnheld.SuggestedFilename != "report.txt" || gotUnheld.Path != "" || gotUnheld.Hint != "" || !strings.Contains(gotUnheld.Failure, "disk full") {
 		t.Errorf("unheld download reported as %+v", gotUnheld)
 	}
 	if len(hints) != 2 {

@@ -93,10 +93,11 @@ func downloadAdmission(tctx tools.ToolContext, dir projectpaths.Resolved) browse
 }
 
 // capturedDownload states why an attachment was refused, by the code its refusal
-// carries, or what is uncertain about one that is saved.
+// carries, why it could not be saved, or what is uncertain about one that is saved.
 type capturedDownload struct {
 	browser.DownloadRecord
 	Refusal string `json:"refusal,omitempty"`
+	Failure string `json:"failure,omitempty"`
 	Hint    string `json:"hint,omitempty"`
 }
 
@@ -110,13 +111,12 @@ func capturedDownloads(ctx context.Context, downloads []browser.DownloadRecord) 
 			out[i].Refusal = download.Refusal.Error()
 		}
 		if download.Failure != nil {
-			path := download.Path
-			if path == "" {
-				path = download.SuggestedFilename
+			out[i].Failure = download.Failure.Error()
+			if download.Path != "" {
+				out[i].Hint = bundledhint.Message(ctx, policycode.CaptureDownloadIncomplete.String(), map[string]any{
+					"path": download.Path, "detail": download.Failure.Error(),
+				})
 			}
-			out[i].Hint = bundledhint.Message(ctx, policycode.CaptureDownloadIncomplete.String(), map[string]any{
-				"path": path, "detail": download.Failure.Error(),
-			})
 		} else if published := download.Publication; published.Committed() && published != fseffect.PublicationVerified {
 			out[i].Hint = bundledhint.Message(ctx, policycode.CaptureDownloadUnconfirmed.String(), map[string]any{
 				"path": download.Path, "synced": published == fseffect.PublicationDurable,
