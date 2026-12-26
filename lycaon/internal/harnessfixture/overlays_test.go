@@ -69,7 +69,7 @@ func TestPreparedOverlaysUseRealQueueAndConflict(t *testing.T) {
 			t.Fatalf("child parent: %s", child.ParentSessionID)
 		}
 	}
-	service := &worker.MergeService{Queue: queue, Branches: queue.Branches, Store: worker.NewSQLStore(database), Projects: projects, Workspace: manager, DataDir: t.TempDir(), SourceLedger: ledger, SourceHistory: ledger.Walk}
+	service := &worker.MergeService{Queue: queue, Branches: queue.Branches, Store: services.Promotions, Projects: projects, Workspace: manager, DataDir: t.TempDir(), SourceLedger: ledger, SourceHistory: ledger.Walk}
 	first := evidence.Overlays[0].JobID
 	landed, err := service.PromoteOverlay(t.Context(), parent.ID, first, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "promote first overlay", err)

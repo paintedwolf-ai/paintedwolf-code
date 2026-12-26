@@ -80,7 +80,7 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res ap
 	if err != nil {
 		return promoteMutation{}, false, err
 	}
-		if action == api.WorkerPromoteResolutionActionKeepTheirs {
+	if action == api.WorkerPromoteResolutionActionKeepTheirs {
 		var special bool
 		if store != nil {
 			if entry.Path.RootID == "" {

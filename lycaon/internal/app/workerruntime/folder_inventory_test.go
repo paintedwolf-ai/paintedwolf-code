@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -278,7 +279,7 @@ func TestRestartRechecksFilesAfterRelease(t *testing.T) {
 }
 
 func TestRecordedConnectionGuardsEveryFolderRelease(t *testing.T) {
-	for _, route := range []string{"restart", "merged", "rejected", "cancel", "stopped start"} {
+	for _, route := range []string{"restart", "merged", "rejected", "cancel", "stopped start", "before final record"} {
 		t.Run(route, func(t *testing.T) {
 			ctx := t.Context()
 			f := newEngineFixture(t)
@@ -304,7 +305,15 @@ func TestRecordedConnectionGuardsEveryFolderRelease(t *testing.T) {
 				release = func() error { return engine.Promotions.ReleaseDisposedBranch(ctx, task.ID, engine.Workspace) }
 			case "cancel":
 				release = func() error { return engine.Queue.Cancel(ctx, task.ID, nil) }
-			case "stopped start":
+			case "stopped start", "before final record":
+				if route == "before final record" {
+					dir := enginepaths.MetaDirForBranchRoot(root)
+					meta, err := workspace.LoadJobMeta(dir)
+					testutil.FailErr(t, "read mounted roots", err)
+					id, err := fspath.EntryIdentity(root)
+					testutil.FailErr(t, "read prepared folder", err)
+					testutil.FailErr(t, "leave unfinished preparation", workspace.WriteJobMeta(dir, workspace.JobMeta{Roots: meta.Roots, Preparing: id}))
+				}
 				_, err := f.database.ExecContext(ctx, "UPDATE worker_jobs SET workspace_relpath = NULL, workspace_baseline_id = NULL WHERE id = ?", task.ID)
 				testutil.FailErr(t, "leave unbound start", err)
 				release = func() error {
@@ -317,7 +326,11 @@ func TestRecordedConnectionGuardsEveryFolderRelease(t *testing.T) {
 				t.Fatalf("unsettled release: %v", err)
 			}
 			got, found, err := engine.Tasks.ReadTask(ctx, task.ID)
-			if err != nil || !found || (route == "stopped start" && got.WorkspaceRoot != "") || (route != "stopped start" && got.WorkspaceRoot != root) {
+			want := root
+			if route == "stopped start" || route == "before final record" {
+				want = ""
+			}
+			if err != nil || !found || got.WorkspaceRoot != want {
 				t.Fatalf("worker custody: %+v, %v", got, err)
 			}
 			_, err = os.Stat(root)
