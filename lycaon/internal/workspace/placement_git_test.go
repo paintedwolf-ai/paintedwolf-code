@@ -5,6 +5,7 @@ package workspace
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -161,4 +162,44 @@ func TestPlacedGitPreparationRestartsBeforeInstall(t *testing.T) {
 		t.Fatalf("worker used stale repository: %q", got)
 	}
 	testutil.FailErr(t, "destroy restarted branch", f.mgr.DestroyWorkerWorkspace(t.Context(), binding))
+}
+
+func TestPlacedGitRejectsSplitTargetsWithoutRemovingAnotherSeed(t *testing.T) {
+	volume, ran := testvolume.Shared(t, testvolume.Movable)
+	if ran {
+		return
+	}
+	source := t.TempDir()
+	writeTree(t, source, map[string]string{"file": "contents"})
+	gittest.InitCommit(t, source, "source")
+	meta := volume.Dir(t, "metadata")
+	adp := adapter.NewEagerCopyAdapter()
+	req := adapter.PrepareRequest{
+		ViewID: "kept", RuntimeDir: t.TempDir(), PristineDir: filepath.Join(meta, "kept"),
+		TargetRootDirs: map[string]string{"one": volume.Dir(t, "one")},
+		Grants:         []adapter.RootGrant{{RootID: "one", SourcePath: source, IsPrimary: true}},
+	}
+	view, err := adp.Prepare(t.Context(), req)
+	testutil.FailErr(t, "prepare first repository", err)
+	seed := view.SeededGitRepos["one:."].PrivateMetaDir
+	before := volumeListing(t, meta)
+	req.ViewID = "split"
+	req.PristineDir = filepath.Join(meta, "split")
+	req.TargetRootDirs = map[string]string{"one": volume.Dir(t, "other"), "two": t.TempDir()}
+	req.Grants = append(req.Grants, adapter.RootGrant{RootID: "two", SourcePath: source})
+	_, err = adp.Prepare(t.Context(), req)
+	var refusal *adapter.AdapterError
+	if !errors.As(err, &refusal) || refusal.ReasonCode != adapter.ReasonInvalidSelection {
+		t.Fatalf("split targets: %v", err)
+	}
+	if after := volumeListing(t, meta); !maps.Equal(before, after) {
+		t.Fatalf("metadata before and after failed preparation: %v, %v", before, after)
+	}
+	_, err = os.Stat(filepath.Join(seed, "HEAD"))
+	testutil.FailErr(t, "read surviving repository", err)
+	_, err = adp.Release(t.Context(), view.ViewID)
+	testutil.FailErr(t, "release first repository", err)
+	if _, err := os.Lstat(seed); !os.IsNotExist(err) {
+		t.Fatalf("released seed remains: %v", err)
+	}
 }

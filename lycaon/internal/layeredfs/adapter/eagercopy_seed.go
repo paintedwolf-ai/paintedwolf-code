@@ -25,6 +25,7 @@ type seedOutcome struct {
 	records         []statRecord
 	seededRepos     map[string]SeedGitInitResult
 	gitInterceptMap map[layeredfs.QualifiedPath]layeredfs.QualifiedPath
+	gitSeedDir      string
 	gitStore        *privategit.RetainedObjectStore
 	gitLeases       []string
 	stats           MaterializeStats
@@ -42,7 +43,7 @@ type seededDirMode struct {
 type seedAccumulator struct {
 	ctx            context.Context
 	req            PrepareRequest
-	runtimeViewDir string
+	gitSeedParent  string
 	narrowed       []RootGrant
 	gitStores      *gitStoreRegistry
 	gitReposBuilt  int
@@ -74,7 +75,7 @@ func seedSelectedRoots(
 		}
 	}
 	acc := &seedAccumulator{
-		ctx: ctx, req: req, runtimeViewDir: runtimeViewDir,
+		ctx: ctx, req: req, gitSeedParent: filepath.Dir(pristineDir),
 		narrowed: narrowed, gitStores: gitStores, clone: clone, dirClone: dirClone, out: out,
 	}
 	defer func() { out.stats.ContentBytesRead = acc.meter.read.Load() }()
@@ -107,7 +108,7 @@ func seedSelectedRoots(
 	}
 	if len(out.gitInterceptMap) > 0 {
 		out.rootSpecs = append(out.rootSpecs, layeredfs.RootSpec{
-			ID: "__privategit__", Label: "privategit", TrunkPath: filepath.Join(runtimeViewDir, "privategit"),
+			ID: "__privategit__", Label: "privategit", TrunkPath: out.gitSeedDir,
 		})
 	}
 	return out, nil
@@ -178,7 +179,7 @@ func (a *seedAccumulator) walkAndSeedRoot(g RootGrant, seedDir, pristineDir stri
 			if err := leave(srcPath); err != nil {
 				return err
 			}
-			if err := a.handleDiscoveredGit(g, rel, srcPath, d); err != nil {
+			if err := a.handleDiscoveredGit(g, seedDir, rel, srcPath, d); err != nil {
 				return err
 			}
 			if d.IsDir() {
@@ -211,7 +212,7 @@ func (a *seedAccumulator) walkAndSeedRoot(g RootGrant, seedDir, pristineDir stri
 	return nil
 }
 
-func (a *seedAccumulator) handleDiscoveredGit(g RootGrant, gitRel, srcGitPath string, d fs.DirEntry) error {
+func (a *seedAccumulator) handleDiscoveredGit(g RootGrant, seedDir, gitRel, srcGitPath string, d fs.DirEntry) error {
 	if a.out.gitStore == nil && a.req.GitObjectStore != nil {
 		a.out.gitStore = a.req.GitObjectStore
 	}
@@ -227,7 +228,10 @@ func (a *seedAccumulator) handleDiscoveredGit(g RootGrant, gitRel, srcGitPath st
 		repoRel = "."
 	}
 	privGitRel := filepath.ToSlash(filepath.Join(g.RootID, gitRel))
-	privGitDir := filepath.Join(a.runtimeViewDir, "privategit", filepath.FromSlash(privGitRel))
+	privGitDir, err := a.out.gitSeedPath(a.gitSeedParent, filepath.Join(seedDir, repoRel), privGitRel)
+	if err != nil {
+		return err
+	}
 	authDirs := make([]string, 0, len(a.req.Grants)+len(a.narrowed))
 	for _, rg := range append(append([]RootGrant(nil), a.req.Grants...), a.narrowed...) {
 		authDirs = append(authDirs, rg.SourcePath)

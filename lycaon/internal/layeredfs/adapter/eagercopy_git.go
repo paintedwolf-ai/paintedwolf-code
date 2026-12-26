@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
@@ -62,18 +63,24 @@ func storeDirExists(s *privategit.RetainedObjectStore) bool {
 	return err == nil && st.IsDir()
 }
 
-func outcomeStore(out *seedOutcome) *privategit.RetainedObjectStore {
-	if out == nil {
-		return nil
+// The pristine tree and every worktree share one placement, including during
+// recovery. Stage beside the pristine tree so installing .git is one rename.
+func (out *seedOutcome) gitSeedPath(parent, worktree, rel string) (string, error) {
+	same, err := fspath.SameFilesystem(parent, worktree)
+	if err != nil {
+		return "", err
 	}
-	return out.gitStore
-}
-
-func outcomeLeases(out *seedOutcome) []string {
-	if out == nil {
-		return nil
+	if !same || !filepath.IsLocal(rel) {
+		return "", &AdapterError{AdapterID: AdapterEagerCopy, Op: "seed_git", ReasonCode: ReasonInvalidSelection, Diagnostic: "Git seed and worktree require one placement"}
 	}
-	return out.gitLeases
+	if out.gitSeedDir == "" {
+		dir, err := os.MkdirTemp(parent, ".git-seed-")
+		if err != nil {
+			return "", err
+		}
+		out.gitSeedDir = dir
+	}
+	return filepath.Join(out.gitSeedDir, rel), nil
 }
 
 func releaseGitLeases(store *privategit.RetainedObjectStore, leases []string) {
@@ -88,7 +95,8 @@ func releaseGitLeases(store *privategit.RetainedObjectStore, leases []string) {
 }
 
 func cleanupFailedPrepare(req PrepareRequest, runtimeViewDir, pristineDir, manifestPath string, out *seedOutcome, core *layeredfs.Core) {
-	releaseGitLeases(outcomeStore(out), outcomeLeases(out))
+	releaseGitLeases(out.gitStore, out.gitLeases)
+	_ = removeAllForceWritable(out.gitSeedDir)
 	if core != nil {
 		_ = core.ReleaseView()
 	}

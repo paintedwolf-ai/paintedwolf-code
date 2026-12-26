@@ -23,6 +23,7 @@ type eagerViewState struct {
 	releasing       atomic.Bool
 	settled         bool
 	denySourcePaths []string
+	gitSeedDir      string
 	gitStore        *privategit.RetainedObjectStore
 	gitLeases       []string
 	quiesceHook     func(ctx context.Context, viewID string) error
@@ -208,6 +209,7 @@ func (a *EagerCopyAdapter) Prepare(ctx context.Context, req PrepareRequest) (*Pr
 		view:            view,
 		capture:         capture,
 		denySourcePaths: outcome.denyPaths,
+		gitSeedDir:      outcome.gitSeedDir,
 		gitStore:        outcome.gitStore,
 		gitLeases:       outcome.gitLeases,
 		quiesceHook:     req.QuiesceHook,
