@@ -109,7 +109,7 @@ func (s SQLStore) releaseVerifiedBranch(q *db.Queries) { workerrecords.ReleaseBr
 		"folder_state": `type JobMeta struct{ SnapshotComplete, Settled bool; ParentCheckpointIDs []string }
 type folderRelease struct{ Evicted bool }
 func (m JobMeta) folderState() bool { return m.SnapshotComplete || m.Settled }`,
-		"job_meta": "func setSnapshotComplete(m *JobMeta) { m.SnapshotComplete = true }\nfunc hasLayeredV2Fields(m JobMeta) bool { return len(m.ParentCheckpointIDs) > 0 }",
+		"job_meta": "func hasLayeredV2Fields(m JobMeta) bool { return len(m.ParentCheckpointIDs) > 0 }",
 		"stacked_parent": `import "github.com/lycaon/lycaon/internal/layeredfs/recovery"
 func (m JobMeta) checkedParents() { _ = m.ParentCheckpointIDs }
 func (m JobMeta) surveyParents() { _ = m.ParentCheckpointIDs }

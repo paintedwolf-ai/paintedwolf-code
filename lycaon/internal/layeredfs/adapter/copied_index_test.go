@@ -109,7 +109,8 @@ func TestCopiedIndexPreservesBothVersionsOfAFile(t *testing.T) {
 
 func reopenCopiedIndex(t *testing.T, mgr *privategit.Manager, cfg privategit.ManagerConfig, viewID, trunk, root string) *privategit.Manager {
 	t.Helper()
-	installed := mgr.MaterializedReposOf(viewID)
+	installed, err := mgr.MaterializedReposOf(viewID)
+	testutil.FailErr(t, "read installed repositories", err)
 	testutil.FailErr(t, "close first view", mgr.ReleaseView(viewID))
 	read := func(name string) string {
 		t.Helper()

@@ -221,13 +221,15 @@ func listProjectJobTrees(ctx context.Context, base branchBase, projectKey string
 		if owner := base.owners[workerplacement.BranchKey(projectKey, t.JobID)]; owner != "" && owner != base.id {
 			continue
 		}
-		err := inspectJobTree(ctx, project, t)
+		inspected := *t
+		err := inspectJobTree(ctx, project, &inspected)
 		if errors.Is(err, ErrBranchVolumeUnavailable) || checkProject(project) != nil {
-			*t = JobTree{ProjectKey: projectKey, JobID: t.JobID, Root: t.Root, Presence: VolumeUnavailable}
+			inspected = *t
+			inspected.Presence = VolumeUnavailable
 		} else if err != nil {
 			return nil, err
 		}
-		out = append(out, *t)
+		out = append(out, inspected)
 	}
 	return out, nil
 }

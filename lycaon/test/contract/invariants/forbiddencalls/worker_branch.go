@@ -33,7 +33,6 @@ var workerBranchOwnership = []invariants.Invariant{{
 		{Key: "internal/workspace/branch_removal.go:removeVerifiedTree:stageWorkerRemoval", Reason: "stages the verified identity under the device lock"},
 		{Key: "internal/workspace/branch_removal.go:removeEmptySkeleton:Remove", Reason: "takes back an empty directory before a record exists"},
 		{Key: "internal/workspace/branch_removal.go:finishTreeRemoval:Remove", Reason: "clears the staged manifest"},
-		{Key: "internal/workspace/job_meta.go:setSnapshotComplete:SnapshotComplete", Reason: "writes the checked snapshot state"},
 		{Key: "internal/workspace/reconcile_roots.go:reconcileDetachedBranchBucket:Remove", Reason: "removes only an empty detached bucket"},
 		{Key: "internal/workspace/branch_folder.go:removeBranchLock:Remove", Reason: "removes a checked lock name from the held project"},
 		{Key: "internal/workspace/unfinished.go:rollbackPreparation:removeBranchMetadata", Reason: "withdraws a failed preparation through its metadata owner"},
