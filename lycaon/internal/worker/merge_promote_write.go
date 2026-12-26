@@ -174,6 +174,7 @@ func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessm
 }
 
 type promoteFinishInput struct {
+	tx            *promoteTransaction
 	worker        map[string]workerVersion
 	roots         []projectroot.RootRef
 	sessionID     string
@@ -245,6 +246,12 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 	}
 	if cause := context.Cause(ctx); cause != nil {
 		return cause
+	}
+	if err := verifyPromoteOriginals(ctx, PromoteRootsForTask(in.task, in.roots), in.task, in.tx.kept); err != nil {
+		return err
+	}
+	if err := in.tx.txn.VerifyPostimages(ctx); err != nil {
+		return err
 	}
 	in.facts.stageDocuments(ctx)
 	in.claim.stop()

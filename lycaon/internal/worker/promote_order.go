@@ -51,7 +51,7 @@ func (promote PromoteRoots) computePathPromoteOrder(
 		return out
 	}
 
-	primaryRaw, branchRaw, branchPresent, err := promote.ReadPairBytes(task, rel)
+	_, branchRaw, branchPresent, err := promote.ReadPairBytes(task, rel)
 	if err != nil || !branchPresent {
 		return tierAPathOrder(rel, siblingIDs)
 	}
@@ -62,7 +62,7 @@ func (promote PromoteRoots) computePathPromoteOrder(
 	branch := branchText.content
 
 	if verdict.isConflict {
-		return simulateCleanAfter(ctx, identity, pending, primaryRaw, rel, baseline, branch, siblingIDs)
+		return simulateCleanAfter(ctx, identity, pending, rel, baseline, branch, siblingIDs)
 	}
 	if verdict.noop {
 		return out
@@ -83,7 +83,7 @@ func (promote PromoteRoots) computePathPromoteOrder(
 			inconclusive = true
 			continue
 		}
-		after := assessPromotePathWithContent(ctx, sibVerdict.merged, branch, rel, baseline, true)
+		after := assessPromotePathWithContent(ctx, mergeEntry{sibVerdict.merged, !sibVerdict.isDelete}, mergeEntry{branch, true}, rel, baseline)
 		if after.isConflict {
 			blockedBy = append(blockedBy, sibID)
 		}
@@ -115,7 +115,6 @@ func simulateCleanAfter(
 	ctx context.Context,
 	identity promoteIdentity,
 	pending promotionSiblings,
-	primaryRaw []byte,
 	rel string,
 	baseline *workspacebaseline.Reader,
 	branch string,
@@ -123,11 +122,7 @@ func simulateCleanAfter(
 ) PromotePathOrder {
 	out := PromotePathOrder{Path: rel, Order: api.WorkerPromoteOrderIndependent}
 
-	primaryText, ok := openPromoteText(primaryRaw)
-	if !ok {
-		return tierAPathOrder(rel, siblingIDs)
-	}
-	simulated := primaryText.content
+	var simulated mergeEntry
 	var promoteAfter []string
 	for _, sibID := range siblingIDs {
 		sibVerdict, ok := pending.byID[sibID].verdict(ctx, identity)
@@ -137,13 +132,13 @@ func simulateCleanAfter(
 		if sibVerdict.noop || sibVerdict.isConflict {
 			continue
 		}
-		simulated = sibVerdict.merged
+		simulated = mergeEntry{sibVerdict.merged, !sibVerdict.isDelete}
 		promoteAfter = append(promoteAfter, sibID)
 	}
 	if len(promoteAfter) == 0 {
 		return out
 	}
-	after := assessPromotePathWithContent(ctx, simulated, branch, rel, baseline, true)
+	after := assessPromotePathWithContent(ctx, simulated, mergeEntry{branch, true}, rel, baseline)
 	if after.isConflict || after.noop {
 		return out
 	}

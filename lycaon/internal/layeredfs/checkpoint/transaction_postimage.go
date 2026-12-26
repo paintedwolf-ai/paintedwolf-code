@@ -2,6 +2,7 @@ package checkpoint
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -108,4 +109,65 @@ func (txn *Transaction) recordPostimage(path layeredfs.QualifiedPath, file *os.F
 		return err
 	}
 	return writeAtomicJSONOrText(txn.dir, filepath.Join("postimages", fmt.Sprintf("target-%06d.json", idx)), raw, 0o600)
+}
+
+// VerifyPostimages checks the journal's promised entries, including parents
+// the transaction created along the way, before the caller commits its result.
+func (txn *Transaction) VerifyPostimages(ctx context.Context) error {
+	if len(txn.journal.Targets) == 0 {
+		return nil
+	}
+	txn.targets.holdRoots()
+	defer txn.targets.releaseRoots()
+	roots, err := txn.rootIdentities()
+	if err != nil {
+		return err
+	}
+	if !maps.EqualFunc(roots, txn.journal.Roots, sameRoot) {
+		return ErrStalePreviewTargetChanged
+	}
+	for _, target := range txn.journal.Targets {
+		if err := context.Cause(ctx); err != nil {
+			return err
+		}
+		current, err := txn.postimage(target.Path)
+		if err != nil {
+			return err
+		}
+		if !sameTarget(current, target.After) {
+			return fmt.Errorf("%w: %s", ErrStalePreviewTargetChanged, pathKey(target.Path))
+		}
+		if source, linked := txn.hardLinks[target.Path]; linked {
+			peer, err := txn.postimage(source)
+			if err != nil {
+				return err
+			}
+			if current.identity == "" || current.identity != peer.identity {
+				return fmt.Errorf("%w: hard link %s", ErrStalePreviewTargetChanged, pathKey(target.Path))
+			}
+		}
+	}
+	return nil
+}
+
+// Never follow a new link where the transaction used a directory. A
+// replacement of the whole tree may legitimately leave its children absent.
+func (txn *Transaction) postimage(path layeredfs.QualifiedPath) (targetImage, error) {
+	root, err := txn.targets.openTargetRoot(path.RootID)
+	if err != nil {
+		return targetImage{}, err
+	}
+	defer func() { _ = root.Close() }()
+	dir := ""
+	for name := range strings.SplitSeq(filepath.Dir(path.Rel), string(filepath.Separator)) {
+		dir = filepath.Join(dir, name)
+		info, err := root.Lstat(dir)
+		if isAbsent(err) || err == nil && !info.IsDir() {
+			return targetImage{Kind: layeredfs.EntryAbsent}, nil
+		}
+		if err != nil {
+			return targetImage{}, err
+		}
+	}
+	return txn.captureTarget(path)
 }

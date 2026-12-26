@@ -3,22 +3,19 @@ package worker
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
+
 	"fmt"
-	"github.com/lycaon/lycaon/internal/sourceblob"
-	"io"
+
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -28,6 +25,7 @@ import (
 // promoteTarget is one candidate path's project-root state before an overlay lands.
 type promoteTarget struct {
 	rootID    string
+	dir       string
 	relPath   string
 	abs       string
 	existed   bool
@@ -36,16 +34,16 @@ type promoteTarget struct {
 }
 
 // snapshotPromoteTargets captures promotion pre-images in attached roots.
-func (s *MergeService) snapshotPromoteTargets(
+func snapshotPromoteTargets(
 	task *api.WorkerTask,
 	roots []projectroot.RootRef,
-	paths []string,
+	paths map[string]promotePrimarySnapshot,
 ) (map[string]promoteTarget, error) {
 	if task == nil || strings.TrimSpace(task.ProjectID) == "" || len(paths) == 0 {
 		return nil, nil
 	}
 	out := make(map[string]promoteTarget, len(paths))
-	for _, raw := range paths {
+	for raw, snapshot := range paths {
 		p := strings.TrimSpace(raw)
 		if p == "" {
 			continue
@@ -57,19 +55,16 @@ func (s *MergeService) snapshotPromoteTargets(
 			continue
 		}
 		abs := filepath.Join(root.Path, filepath.FromSlash(scopeRel))
-		t := promoteTarget{rootID: root.ID, relPath: scopeRel, abs: abs}
-		info, statErr := os.Stat(abs)
-		switch {
-		case statErr == nil && !info.IsDir():
+		t := promoteTarget{rootID: root.ID, dir: root.Path, relPath: scopeRel, abs: abs}
+		if snapshot.unread {
+			return nil, fmt.Errorf("unreadable project entry %q", p)
+		}
+		if snapshot.exists && snapshot.mode.IsRegular() {
 			t.existed = true
-			before, beforeSHA, readErr := readForLedger(abs)
-			if readErr != nil {
-				return nil, fmt.Errorf("read promotion pre-image %s: %w", t.relPath, readErr)
+			t.beforeSHA = contentSHA256(snapshot.content)
+			if len(snapshot.content) <= sourceblob.MaxRevisionContentBytes {
+				t.before = snapshot.content
 			}
-			t.before = before
-			t.beforeSHA = beforeSHA
-		case statErr != nil && !os.IsNotExist(statErr) && !errors.Is(statErr, syscall.ENOTDIR):
-			return nil, fmt.Errorf("stat promotion target %s: %w", t.relPath, statErr)
 		}
 		out[p] = t
 	}
@@ -190,7 +185,7 @@ func (s *MergeService) promotedSourceFacts(
 		if !ok || target.abs == "" {
 			continue
 		}
-		after, afterSHA, err := readForLedger(target.abs)
+		after, afterSHA, err := readForLedger(target)
 		if err == nil && target.existed && afterSHA == target.beforeSHA && (target.before == nil || after == nil || bytes.Equal(after, target.before)) {
 			continue
 		}
@@ -329,34 +324,17 @@ func orderAppliedByFirstWrite(
 	return out
 }
 
-// readForLedger hashes large files without retaining their content.
-func readForLedger(abs string) (content []byte, sha string, err error) {
-	info, err := os.Stat(abs)
+// Source records describe regular files, never the destinations of links.
+func readForLedger(target promoteTarget) ([]byte, string, error) {
+	body, version, err := readPromotionEntry(target.dir, target.relPath)
 	if err != nil {
-		if errors.Is(err, syscall.ENOTDIR) {
-			return nil, "", os.ErrNotExist
-		}
 		return nil, "", err
 	}
-	if info.IsDir() {
+	if !version.exists || !version.mode.IsRegular() {
 		return nil, "", os.ErrNotExist
 	}
-	if info.Size() <= sourceblob.MaxRevisionContentBytes {
-		b, readErr := os.ReadFile(abs)
-		if readErr != nil {
-			return nil, "", readErr
-		}
-		sum := sha256.Sum256(b)
-		return b, hex.EncodeToString(sum[:]), nil
+	if len(body) > sourceblob.MaxRevisionContentBytes {
+		body = nil
 	}
-	f, err := os.Open(abs)
-	if err != nil {
-		return nil, "", err
-	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return nil, "", err
-	}
-	return nil, hex.EncodeToString(h.Sum(nil)), nil
+	return body, version.digest, nil
 }

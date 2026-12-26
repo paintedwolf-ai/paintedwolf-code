@@ -30,7 +30,7 @@ type promoteMutation struct {
 	notFile bool
 }
 
-func preparePromoteResolutions(work promoteWork, versions map[string]workerVersion, paths []string, byPath map[string]api.WorkerPromoteResolution) ([]promoteMutation, error) {
+func preparePromoteResolutions(work promoteWork, assessment *PromoteAssessment, paths []string, byPath map[string]api.WorkerPromoteResolution) ([]promoteMutation, error) {
 	promote := PromoteRootsForTask(work.task, work.roots)
 	plans := make([]promoteMutation, 0, len(paths))
 	for _, path := range paths {
@@ -38,7 +38,7 @@ func preparePromoteResolutions(work promoteWork, versions map[string]workerVersi
 		if !ok {
 			return nil, fmt.Errorf("promote resolution missing for %q", path)
 		}
-		plan, mutates, err := preparePromoteResolution(promote, work, versions, res)
+		plan, mutates, err := preparePromoteResolution(promote, work, assessment, res)
 		if err != nil {
 			return nil, err
 		}
@@ -49,7 +49,7 @@ func preparePromoteResolutions(work promoteWork, versions map[string]workerVersi
 	return plans, nil
 }
 
-func preparePromoteResolution(promote PromoteRoots, work promoteWork, versions map[string]workerVersion, res api.WorkerPromoteResolution) (promoteMutation, bool, error) {
+func preparePromoteResolution(promote PromoteRoots, work promoteWork, assessment *PromoteAssessment, res api.WorkerPromoteResolution) (promoteMutation, bool, error) {
 	path := strings.TrimSpace(res.Path)
 	if path == "" {
 		return promoteMutation{}, false, nil
@@ -59,6 +59,14 @@ func preparePromoteResolution(promote PromoteRoots, work promoteWork, versions m
 	if err != nil {
 		return promoteMutation{}, false, err
 	}
+	originalEntry, ok := assessment.primary[path]
+	if !ok {
+		originalEntry = readPromotePrimary(promote, work.task, path)
+		assessment.primary[path] = originalEntry
+	}
+	if originalEntry.unread {
+		return promoteMutation{}, false, fmt.Errorf("cannot read project entry %q", path)
+	}
 	var target []byte
 	var exists, special bool
 	if work.inspection.CheckpointID == "" {
@@ -66,12 +74,12 @@ func preparePromoteResolution(promote PromoteRoots, work promoteWork, versions m
 		if err != nil {
 			return promoteMutation{}, false, err
 		}
-		if prior, ok := versions[path]; ok && prior != version {
+		if prior, ok := assessment.worker[path]; ok && prior != version {
 			return promoteMutation{}, false, fmt.Errorf("worker changed while resolving %q", path)
 		}
-		versions[path] = version
+		assessment.worker[path] = version
 		if action == api.WorkerPromoteResolutionActionKeepTheirs && version.mode.IsDir() {
-			verdict := assessLiveFolder(identity, path, version.mode)
+			verdict := assessLiveFolder(originalEntry, path, version.mode)
 			if verdict.isConflict {
 				return promoteMutation{}, false, fmt.Errorf("cannot create worker folder at %q", path)
 			}
@@ -88,16 +96,14 @@ func preparePromoteResolution(promote PromoteRoots, work promoteWork, versions m
 	if action == api.WorkerPromoteResolutionActionDrop || action == api.WorkerPromoteResolutionActionKeepOurs {
 		return promoteMutation{}, false, nil
 	}
-	if action == api.WorkerPromoteResolutionActionKeepTheirs && (notFile(identity.Primary) || special) {
+	if action == api.WorkerPromoteResolutionActionKeepTheirs && (originalEntry.exists && !originalEntry.mode.IsRegular() || special) {
 		return promoteMutation{path: path, rootID: identity.RootID, notFile: true}, true, nil
 	}
-	if info, err := os.Stat(identity.Primary); err == nil && info.IsDir() {
-		return promoteMutation{}, false, fmt.Errorf("the project has a folder at %q, which merged content cannot replace; choose keep_theirs, keep_ours, or drop", path)
+	if originalEntry.exists && !originalEntry.mode.IsRegular() {
+		return promoteMutation{}, false, fmt.Errorf("merged content cannot replace project entry %q", path)
 	}
-	original, originalExists, originalMode, err := readOptionalPromoteFile(identity.Primary)
-	if err != nil {
-		return promoteMutation{}, false, err
-	}
+	original, originalExists, originalMode := originalEntry.content, originalEntry.exists, originalEntry.mode
+
 	plan := promoteMutation{
 		path: path, rootID: identity.RootID, original: original, originalExists: originalExists, originalMode: originalMode, targetExists: true,
 	}
@@ -113,11 +119,6 @@ func preparePromoteResolution(promote PromoteRoots, work promoteWork, versions m
 		return promoteMutation{}, false, err
 	}
 	return plan, true, nil
-}
-
-func notFile(path string) bool {
-	info, err := os.Lstat(path)
-	return err == nil && !info.Mode().IsRegular()
 }
 
 // checkpointChoices states resolutions as choices for the checkpoint's own changes.

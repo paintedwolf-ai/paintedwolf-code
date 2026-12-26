@@ -43,26 +43,68 @@ func readPromotionInput(promote PromoteRoots, id promoteIdentity) ([]byte, worke
 	if err != nil {
 		return nil, workerVersion{}, err
 	}
+	return readPromotionEntry(dir, id.ScopeRel)
+}
+
+// Each ancestor must be a real directory. A link is an entry in its own
+// right, never the contents of its destination.
+func readPromotionEntry(dir, rel string) ([]byte, workerVersion, error) {
 	info, err := os.Lstat(dir)
 	if err != nil {
 		return nil, workerVersion{}, err
 	}
 	if !info.IsDir() {
-		return nil, workerVersion{}, fmt.Errorf("worker folder unavailable: %s", dir)
+		return nil, workerVersion{}, fmt.Errorf("promotion root unavailable: %s", dir)
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, workerVersion{}, err
 	}
-	defer func() { _ = root.Close() }()
+	defer func(r *os.Root) { _ = r.Close() }(root)
 	current, err := root.Stat(".")
 	if err != nil {
 		return nil, workerVersion{}, err
 	}
 	if !os.SameFile(info, current) {
-		return nil, workerVersion{}, fmt.Errorf("worker folder changed: %s", dir)
+		return nil, workerVersion{}, fmt.Errorf("promotion root changed: %s", dir)
 	}
-	name := filepath.FromSlash(id.ScopeRel)
+	if !filepath.IsLocal(rel) {
+		return nil, workerVersion{}, fmt.Errorf("invalid promotion path %q", rel)
+	}
+	name := filepath.FromSlash(filepath.Clean(rel))
+	for {
+		part, rest, found := strings.Cut(name, string(filepath.Separator))
+		if !found {
+			break
+		}
+		info, err := root.Lstat(part)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, workerVersion{}, nil
+		}
+		if err != nil {
+			return nil, workerVersion{}, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, workerVersion{}, fmt.Errorf("link above promotion path %q", rel)
+		}
+		if !info.IsDir() {
+			return nil, workerVersion{}, nil
+		}
+		child, err := root.OpenRoot(part)
+		if err != nil {
+			return nil, workerVersion{}, err
+		}
+		defer func() { _ = child.Close() }()
+		held, err := child.Stat(".")
+		if err != nil {
+			return nil, workerVersion{}, err
+		}
+		if !os.SameFile(held, info) {
+			return nil, workerVersion{}, fmt.Errorf("parent changed for %q", rel)
+		}
+		root = child
+		name = rest
+	}
 	entry, err := root.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return nil, workerVersion{}, nil
@@ -74,13 +116,13 @@ func readPromotionInput(promote PromoteRoots, id promoteIdentity) ([]byte, worke
 	if entry.Mode()&os.ModeSymlink != 0 {
 		target, err := root.Readlink(name)
 		version.digest = contentSHA256([]byte(target))
-		return nil, version, err
+		return []byte(target), version, err
 	}
 	if entry.IsDir() {
 		return nil, version, nil
 	}
 	if !entry.Mode().IsRegular() {
-		return nil, workerVersion{}, fmt.Errorf("unsupported worker path %q", name)
+		return nil, workerVersion{}, fmt.Errorf("unsupported promotion path %q", name)
 	}
 	f, err := root.Open(name)
 	if err != nil {
@@ -92,11 +134,18 @@ func readPromotionInput(promote PromoteRoots, id promoteIdentity) ([]byte, worke
 		return nil, workerVersion{}, err
 	}
 	if !os.SameFile(entry, opened) {
-		return nil, workerVersion{}, fmt.Errorf("worker file changed: %s", name)
+		return nil, workerVersion{}, fmt.Errorf("promotion file changed: %s", name)
 	}
 	body, err := io.ReadAll(f)
 	if err != nil {
 		return nil, workerVersion{}, err
+	}
+	after, err := f.Stat()
+	if err != nil {
+		return nil, workerVersion{}, err
+	}
+	if after.Size() != int64(len(body)) || opened.Size() != after.Size() || !after.ModTime().Equal(opened.ModTime()) || after.Mode() != opened.Mode() {
+		return nil, workerVersion{}, fmt.Errorf("promotion file changed: %s", name)
 	}
 	version.mode = opened.Mode()
 	version.digest = contentSHA256(body)
@@ -105,18 +154,14 @@ func readPromotionInput(promote PromoteRoots, id promoteIdentity) ([]byte, worke
 
 // A live directory can create its own entry or use an identical one.
 // Replacing a project file or changing an existing folder needs reconciliation.
-func assessLiveFolder(identity promoteIdentity, path string, mode os.FileMode) promotePathVerdict {
-	current, err := promoteEntry(identity.Primary)
-	if err != nil {
-		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: path, Reason: promoteReasonUnreadable}}
-	}
-	if current == nil {
+func assessLiveFolder(current promotePrimarySnapshot, path string, mode os.FileMode) promotePathVerdict {
+	if !current.exists {
 		return promotePathVerdict{}
 	}
-	if !current.IsDir() || current.Mode().Perm() != mode.Perm() {
+	if !current.mode.IsDir() || current.mode.Perm() != mode.Perm() {
 		return promotePathVerdict{isConflict: true, conflict: artifactConflict(path)}
 	}
-	return promotePathVerdict{noop: true, primary: promotePrimarySnapshot{exists: true, mode: current.Mode()}}
+	return promotePathVerdict{noop: true}
 }
 
 func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.WorkerTask, rel string, baseline *workspacebaseline.Reader) (out promotePathVerdict) {
@@ -137,22 +182,19 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 		}
 		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: reason}}
 	}
-	defer func() { out.worker = &version }()
-	if version.mode.IsDir() {
-		return assessLiveFolder(identity, rel, version.mode)
+	primary := readPromotePrimary(promote, task, rel)
+	defer func() { out.worker = &version; out.primary = primary }()
+	if primary.unread {
+		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
 	}
-	if version.exists && !version.mode.IsRegular() {
+	if version.mode.IsDir() {
+		return assessLiveFolder(primary, rel, version.mode)
+	}
+	if version.exists && !version.mode.IsRegular() || primary.exists && !primary.mode.IsRegular() {
 		return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel)}
 	}
 	branchPresent := version.exists
-	primaryBytes, primaryExists, primaryMode, err := readOptionalPromoteFile(identity.Primary)
-	if err != nil {
-		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
-	}
-	defer func() {
-		out.primary = promotePrimarySnapshot{content: primaryBytes, exists: primaryExists, mode: primaryMode}
-	}()
-	primaryText, primaryTextOK := openPromoteText(primaryBytes)
+	primaryText, primaryTextOK := openPromoteText(primary.content)
 	if !primaryTextOK {
 		return promotePathVerdict{
 			isConflict: true,
@@ -166,7 +208,7 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 		if !branchTextOK {
 			return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel)}
 		}
-		if len(primaryBytes) > 0 && primaryText.encoding != branchText.encoding {
+		if len(primary.content) > 0 && primaryText.encoding != branchText.encoding {
 			return promotePathVerdict{
 				isConflict: true,
 				conflict:   encodingConflict(rel, primaryText, branchText),
@@ -174,8 +216,7 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 		}
 	}
 	verdict := assessPromotePathWithContent(ctx,
-		primaryText.content, branchText.content, rel, baseline,
-		branchPresent,
+		mergeEntry{primaryText.content, primary.exists}, mergeEntry{branchText.content, branchPresent}, rel, baseline,
 	)
 	if verdict.isConflict || verdict.noop || verdict.isDelete || !branchPresent {
 		return verdict
@@ -188,38 +229,29 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 	return verdict
 }
 
-func assessPromotePathWithContent(ctx context.Context, primary, branch, rel string, baseline *workspacebaseline.Reader, branchPresent bool) promotePathVerdict {
-	rel = filepath.ToSlash(strings.TrimSpace(rel))
-	if rel == "" {
-		return promotePathVerdict{}
+type mergeEntry struct {
+	content string
+	exists  bool
+}
+
+func assessPromotePathWithContent(ctx context.Context, project, worker mergeEntry, rel string, baseline *workspacebaseline.Reader) promotePathVerdict {
+	if project == worker {
+		return promotePathVerdict{noop: true}
 	}
 	base, existed, err := baseline.Content(ctx, rel)
 	if err != nil {
 		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: "unreadable workspace baseline"}}
 	}
-	if !branchPresent {
-		if primary == base {
-			if existed {
-				return promotePathVerdict{isDelete: true}
-			}
-			return promotePathVerdict{noop: true}
+	primary, branch := project.content, worker.content
+	if !worker.exists {
+		if existed && primary == base {
+			return promotePathVerdict{isDelete: true}
 		}
-		return promotePathVerdict{
-			isConflict: true,
-			conflict: PromoteConflict{
-				Path:    rel,
-				Reason:  api.WorkerPromoteReasonBranchMissing,
-				Base:    base,
-				Primary: primary,
-				Branch:  branch,
-			},
-		}
-	}
-	if primary == branch {
-		return promotePathVerdict{noop: true}
+		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonBranchMissing, Base: base, Primary: primary, Branch: branch}}
 	}
 	merged, hunks, clean := ThreeWayMerge(base, primary, branch)
-	if clean {
+	// An empty string cannot stand for a concurrent deletion or creation.
+	if clean && project.exists == existed {
 		return promotePathVerdict{merged: merged}
 	}
 	conflict := PromoteConflict{

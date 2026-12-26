@@ -1,11 +1,13 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 
@@ -18,6 +20,7 @@ import (
 type promoteTransaction struct {
 	txn   *checkpoint.Transaction
 	plans []promoteMutation
+	kept  map[string]promotePrimarySnapshot
 	// afterCommit closes what the promotion joined, once its commit fact is durable.
 	afterCommit func() error
 }
@@ -46,11 +49,16 @@ func jobIDFromPromoteTransactionID(id string) (string, bool) {
 }
 
 func (tx *promoteTransaction) apply(ctx context.Context, promote PromoteRoots, task *api.WorkerTask) error {
+	originals := make(map[string]promotePrimarySnapshot, len(tx.plans)+len(tx.kept))
+	maps.Copy(originals, tx.kept)
+	for _, plan := range tx.plans {
+		originals[plan.path] = promotePrimarySnapshot{content: plan.original, exists: plan.originalExists, mode: plan.originalMode}
+	}
+	if err := verifyPromoteOriginals(ctx, promote, task, originals); err != nil {
+		return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
+	}
 	if len(tx.plans) == 0 {
 		return nil
-	}
-	if err := verifyPromoteOriginals(ctx, promote, task, tx.plans); err != nil {
-		return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
 	}
 	roots, changes, err := promoteChanges(promote, task, tx.plans)
 	if err != nil {
@@ -107,33 +115,17 @@ func (p PromoteRoots) qualifiedTarget(task *api.WorkerTask, path string) (layere
 	return layeredfs.QualifiedPath{RootID: "promote-" + contentSHA256([]byte(rootDir))[:12], Rel: filepath.FromSlash(id.ScopeRel)}, rootDir, nil
 }
 
-// verifyPromoteOriginals refuses plans whose project file is not the one they were made from.
-func verifyPromoteOriginals(ctx context.Context, promote PromoteRoots, task *api.WorkerTask, plans []promoteMutation) error {
-	for _, plan := range plans {
+// The same check guards every original before applying, then the entries
+// left untouched while the journal verifies the writes.
+func verifyPromoteOriginals(ctx context.Context, promote PromoteRoots, task *api.WorkerTask, originals map[string]promotePrimarySnapshot) error {
+	for path, want := range originals {
 		if err := context.Cause(ctx); err != nil {
 			return err
 		}
-		if plan.notFile {
-			continue
+		got := readPromotePrimary(promote, task, path)
+		if want.unread || got.unread || got.exists != want.exists || got.mode != want.mode || !bytes.Equal(got.content, want.content) {
+			return fmt.Errorf("primary changed while promoting %q", path)
 		}
-		if err := verifyPromoteOriginal(promote, task, plan); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func verifyPromoteOriginal(promote PromoteRoots, task *api.WorkerTask, plan promoteMutation) error {
-	identity, err := promote.locateIdentity(task, plan.path)
-	if err != nil {
-		return err
-	}
-	content, exists, mode, err := readOptionalPromoteFile(identity.Primary)
-	if err != nil {
-		return err
-	}
-	if !promoteStateMatches(exists, mode, content, plan.originalExists, plan.originalMode, contentSHA256(plan.original)) {
-		return fmt.Errorf("primary changed while promoting %q", plan.path)
 	}
 	return nil
 }

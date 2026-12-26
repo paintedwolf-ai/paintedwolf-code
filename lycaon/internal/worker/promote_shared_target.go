@@ -60,7 +60,7 @@ func sharedConflictPaths(conflicts []PromoteConflict) []string {
 
 // conflictsAfterResolutions reports what still stops the landing once the choices are made, from the
 // plan the landing follows.
-func (s *MergeService) conflictsAfterResolutions(ctx context.Context, work promoteWork, plans promotePlans) ([]PromoteConflict, error) {
+func (s *MergeService) conflictsAfterResolutions(ctx context.Context, work promoteWork, plans *promotePlans) ([]PromoteConflict, error) {
 	promote := PromoteRootsForTask(work.task, work.roots)
 	if work.inspection.CheckpointID == "" {
 		return sharedTargetConflicts(promote, work.task, plans.all)
@@ -72,6 +72,7 @@ func (s *MergeService) conflictsAfterResolutions(ctx context.Context, work promo
 	if err != nil || preview == nil {
 		return nil, err
 	}
+	plans.preview = preview
 	var conflicts []PromoteConflict
 	for _, conflict := range preview.Conflicts {
 		path := session.QualifyCheckpointPath(conflict.Path, work.roots)
@@ -146,8 +147,12 @@ func readPromotePrimary(promote PromoteRoots, task *api.WorkerTask, path string)
 	if err != nil {
 		return promotePrimarySnapshot{unread: true}
 	}
-	content, exists, mode, err := readOptionalPromoteFile(identity.Primary)
-	return promotePrimarySnapshot{content: content, exists: exists, mode: mode, unread: err != nil}
+	dir := task.WorkspacePath
+	if len(promote.Roots) > 1 {
+		dir = identity.Root.Path
+	}
+	content, version, err := readPromotionEntry(dir, identity.ScopeRel)
+	return promotePrimarySnapshot{content: content, exists: version.exists, mode: version.mode, unread: err != nil}
 }
 
 // sharedTargetConflicts asks the promotion transaction which of these changes it would refuse.

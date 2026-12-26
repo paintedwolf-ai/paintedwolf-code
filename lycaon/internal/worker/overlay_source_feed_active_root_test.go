@@ -26,7 +26,11 @@ func TestSnapshotPromoteTargetsResolveBaselineSpellings(t *testing.T) {
 	}
 	task := &api.WorkerTask{ProjectID: "proj", WorkspaceRootID: "secondary-id"}
 
-	targets, err := (&MergeService{}).snapshotPromoteTargets(task, roots, []string{"notes.md", "@den/readme.md", "@den/gone.md"})
+	snapshots := map[string]promotePrimarySnapshot{}
+	for _, path := range []string{"notes.md", "@den/readme.md", "@den/gone.md"} {
+		snapshots[path] = readPromotePrimary(PromoteRootsForTask(task, roots), task, path)
+	}
+	targets, err := snapshotPromoteTargets(task, roots, snapshots)
 	testutil.FailErr(t, "snapshot promote targets", err)
 	if len(targets) != 3 {
 		t.Fatalf("targets = %+v", targets)
