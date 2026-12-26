@@ -1,13 +1,16 @@
 package upgradefixture
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/harnessfixture"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -48,8 +51,43 @@ func TestWorkerFixtureReconstructsAfterOriginalWorkspaceRemoval(t *testing.T) {
 	testutil.FailErr(t, "open read-only verification database", err)
 	defer func() { _ = readOnly.Close() }()
 	testutil.FailErr(t, "reconstruct retained worker", VerifyWorkerHistory(t.Context(), readOnly, dataDir, attached.ID, evidence))
+	verify := func() error {
+		return VerifyWorkerHistory(t.Context(), readOnly, dataDir, attached.ID, evidence)
+	}
+	meta, err := workspace.ReadBranchMeta(dataDir, task.WorkspaceRoot)
+	testutil.FailErr(t, "read publication", err)
+	if meta.LastPublishedCheckpointID == "" || meta.LastPublishedCheckpointDigest == "" {
+		t.Fatal("worker did not publish a checkpoint with its digest")
+	}
+	installed := meta.CheckpointStoreDir
+	original := filepath.Join(t.TempDir(), "original")
+	meta.CheckpointStoreDir = original
+	dir := enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)
+	testutil.FailErr(t, "record source location", workspace.WriteJobMeta(dir, meta))
+	testutil.FailErr(t, "leave only the original", os.Rename(installed, original))
+	if err := verify(); !errors.Is(err, checkpoint.ErrCheckpointNotFound) {
+		t.Errorf("missing restored checkpoint with healthy original: %v", err)
+	}
+	if _, err := os.Lstat(installed); !os.IsNotExist(err) {
+		t.Fatalf("verification created the absent store: %v", err)
+	}
+	testutil.FailErr(t, "restore checkpoint without original", os.Rename(original, installed))
+	if err := verify(); err != nil {
+		t.Errorf("verify restored checkpoint without original: %v", err)
+	}
+	if _, err := os.Lstat(original); !os.IsNotExist(err) {
+		t.Errorf("verification wrote to the original location: %v", err)
+	}
+	correct := meta.LastPublishedCheckpointDigest
+	meta.LastPublishedCheckpointDigest = digest([]byte("a different publication"))
+	testutil.FailErr(t, "replace expected digest", workspace.WriteJobMeta(dir, meta))
+	if err := verify(); !errors.Is(err, checkpoint.ErrContentChanged) {
+		t.Errorf("wrong restored checkpoint digest: %v", err)
+	}
+	meta.LastPublishedCheckpointDigest = correct
+	testutil.FailErr(t, "restore expected digest", workspace.WriteJobMeta(dir, meta))
 	evidence.Overlay["new.txt"] = digest([]byte("wrong\n"))
-	if err := VerifyWorkerHistory(t.Context(), readOnly, dataDir, attached.ID, evidence); err == nil {
+	if err := verify(); err == nil {
 		t.Fatal("changed semantic expectation passed")
 	}
 }
