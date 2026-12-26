@@ -64,7 +64,10 @@ type record struct {
 	place         placeStamp
 	dirtyPaths    map[string]struct{}
 	fullReconcile bool
+	released      bool
 }
+
+var errRootReleased = errors.New("catalog root released")
 
 // settle ends the record's build. The build context carries its caller's
 // values, such as an HTTP request and the host serving it; the record outlives both.
@@ -92,9 +95,10 @@ type Catalog struct {
 	rootLimit   int
 	scopedLimit int
 	byteBudget  int64
-	now         func() time.Time
-	build       func(context.Context, []Root, walkPolicy) (Snapshot, error)
-	Literals    *LiteralSearch
+	now                func() time.Time
+	build              func(context.Context, []Root, walkPolicy) (Snapshot, error)
+	beforeBuildPublish func(rootPath string)
+	Literals           *LiteralSearch
 }
 
 type scopeRegistration struct {
@@ -233,6 +237,10 @@ func (c *Catalog) onRootReleased(rootPath string) {
 		for _, r := range rec.roots {
 			if cleanAbs(r.Path) == cleaned || cleanAbs(r.watchRoot()) == cleaned {
 				delete(c.records, k)
+				rec.released = true
+				if rec.build != nil {
+					rec.build.cancel()
+				}
 				break
 			}
 		}
@@ -373,8 +381,9 @@ func (c *TreeStores) declManager() *declindex.Manager {
 					_, _ = c.resolveAndNotePhysicalDir(rootPath)
 				}
 			},
-			RootPlace: func(rootPath string) uint64 {
-				return c.places.stamp(rootPath)
+			RootPlace: func(rootPath string) (string, uint64) {
+				phys := c.places.known(rootPath)
+				return string(phys), c.places.stamp(rootPath)
 			},
 			StampOf: func(info os.FileInfo) declindex.FileStamp {
 				stamp := directoryStampOf(info)

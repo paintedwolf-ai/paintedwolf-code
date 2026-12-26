@@ -1,6 +1,7 @@
 package sourcecatalog
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -276,4 +278,228 @@ func TestLinkOnlyProjectCompleteWatchNoExtraFullScanAndOneAfterMove(t *testing.T
 	if gen3 != gen2+1 {
 		t.Fatalf("after link move generations = %d -> %d, want exactly one full walk (%d)", gen2, gen3, gen2+1)
 	}
+}
+
+func TestRootReleaseDuringBuildStopsWaitersAndIsolatesReattach(t *testing.T) {
+	stages := []string{"before_pass_taken", "during_walk", "before_publish"}
+	modes := []bool{false, true} // false = release only, true = release and reattach at dirB
+
+	for _, stage := range stages {
+		for _, reattach := range modes {
+			name := stage + "/release_only"
+			if reattach {
+				name = stage + "/release_and_reattach"
+			}
+			t.Run(name, func(t *testing.T) {
+				base := t.TempDir()
+				dirA := filepath.Join(base, "dirA")
+				dirB := filepath.Join(base, "dirB")
+				linkPath := filepath.Join(base, "link")
+				testutil.FailErr(t, "mkdir dirA", os.MkdirAll(dirA, 0o755))
+				testutil.FailErr(t, "mkdir dirB", os.MkdirAll(dirB, 0o755))
+				testutil.FailErr(t, "write only_a.go", os.WriteFile(filepath.Join(dirA, "only_a.go"), []byte("package a\n"), 0o644))
+				testutil.FailErr(t, "write only_b.go", os.WriteFile(filepath.Join(dirB, "only_b.go"), []byte("package b\n"), 0o644))
+				testutil.FailErr(t, "symlink dirA", os.Symlink(dirA, linkPath))
+
+				catalog := New()
+				catalog.Trees.treeDir = t.TempDir()
+				t.Cleanup(catalog.follow())
+				root := Root{ID: "r1", Path: linkPath}
+
+				entered := make(chan struct{})
+				releaseHold := make(chan struct{})
+				var holdOnce sync.Once
+				var brokerRelease func()
+
+				switch stage {
+				case "before_pass_taken":
+					// Hold the root's metadata lane in the broker so the first build
+					// blocks in admitMetadata before reconcile is ever taken.
+					_, rel, err := admitMetadata(t.Context(), catalog.Trees.broker, backgroundwork.Request{
+						Lane:      linkPath,
+						Priority:  backgroundwork.PriorityInteractive,
+						Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
+					}, catalog.Trees.volumesBelow(linkPath), linkPath)
+					testutil.FailErr(t, "hold broker lane", err)
+					brokerRelease = rel
+					t.Cleanup(func() {
+						if brokerRelease != nil {
+							brokerRelease()
+						}
+					})
+				case "during_walk":
+					origBuild := catalog.build
+					catalog.build = func(ctx context.Context, roots []Root, policy walkPolicy) (Snapshot, error) {
+						shouldHold := false
+						holdOnce.Do(func() { shouldHold = true })
+						if shouldHold {
+							close(entered)
+							select {
+							case <-releaseHold:
+							case <-ctx.Done():
+								return Snapshot{Roots: roots}, ctx.Err()
+							}
+						}
+						return origBuild(ctx, roots, policy)
+					}
+				case "before_publish":
+					catalog.beforeBuildPublish = func(string) {
+						shouldHold := false
+						holdOnce.Do(func() { shouldHold = true })
+						if shouldHold {
+							close(entered)
+							<-releaseHold
+						}
+					}
+				}
+
+				waitDone := make(chan error, 1)
+				go func() {
+					waitCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+					defer cancel()
+					_, err := catalog.Snapshot(waitCtx, "p1", []Root{root})
+					waitDone <- err
+				}()
+
+				if stage == "before_pass_taken" {
+					deadline := time.Now().Add(3 * time.Second)
+					for {
+						catalog.mu.Lock()
+						rec := catalog.records[rootKey("p1", root)]
+						hasBuild := rec != nil && rec.build != nil
+						catalog.mu.Unlock()
+						if hasBuild {
+							break
+						}
+						if time.Now().After(deadline) {
+							t.Fatal("timed out waiting for first build to start")
+						}
+						time.Sleep(5 * time.Millisecond)
+					}
+				} else {
+					select {
+					case <-entered:
+					case <-time.After(5 * time.Second):
+						t.Fatalf("timed out waiting for build to reach %s", stage)
+					}
+				}
+
+				// Release the root while the build is held.
+				catalog.Trees.ReleaseTreeRoot(linkPath)
+
+				if reattach {
+					// Repoint link to dirB and start a new build while the old build
+					// may still be unwinding.
+					testutil.FailErr(t, "remove link", os.Remove(linkPath))
+					testutil.FailErr(t, "repoint link to dirB", os.Symlink(dirB, linkPath))
+				}
+
+				// Release the hold (if any) so before_publish / broker lane can unwind.
+				close(releaseHold)
+				if brokerRelease != nil {
+					brokerRelease()
+					brokerRelease = nil
+				}
+
+				// Waiter on the released build must receive an answer promptly.
+				select {
+				case err := <-waitDone:
+					if err == nil {
+						t.Fatal("waiter on released build unexpectedly succeeded")
+					}
+				case <-time.After(3 * time.Second):
+					t.Fatal("waiter on released build did not wake promptly after release")
+				}
+
+				if !reattach {
+					// No stale place recorded by the released build may remain.
+					if got := catalog.Trees.places.known(linkPath); got != "" {
+						t.Fatalf("released build left stale place %q recorded", got)
+					}
+					return
+				}
+
+				// New build on re-attached dirB must settle ONLY with dirB's files.
+				snap, err := catalog.Snapshot(t.Context(), "p1", []Root{root})
+				testutil.FailErr(t, "reattached snapshot", err)
+				var paths []string
+				for _, e := range snap.Entries {
+					paths = append(paths, e.Path)
+				}
+				if !slices.Equal(paths, []string{"only_b.go"}) {
+					t.Fatalf("reattached snapshot entries = %v, want [only_b.go]", paths)
+				}
+			})
+		}
+	}
+}
+
+func TestDeclIndexPhysicalDirInvalidatesAcrossSuspendAndFreshCatalog(t *testing.T) {
+	run := func(t *testing.T, mode string) {
+		base := t.TempDir()
+		dirA := filepath.Join(base, "dirA")
+		dirB := filepath.Join(base, "dirB")
+		linkPath := filepath.Join(base, "link")
+		testutil.FailErr(t, "mkdir dirA", os.MkdirAll(dirA, 0o755))
+		testutil.FailErr(t, "mkdir dirB", os.MkdirAll(dirB, 0o755))
+		contentA := "package p\nfunc DeclFromA() {}\n"
+		contentB := "package p\nfunc DeclFromB() {}\n"
+		fixedTime := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+		testutil.FailErr(t, "write dirA/shared.go", os.WriteFile(filepath.Join(dirA, "shared.go"), []byte(contentA), 0o644))
+		testutil.FailErr(t, "write dirB/shared.go", os.WriteFile(filepath.Join(dirB, "shared.go"), []byte(contentB), 0o644))
+		testutil.FailErr(t, "chtimes dirA/shared.go", os.Chtimes(filepath.Join(dirA, "shared.go"), fixedTime, fixedTime))
+		testutil.FailErr(t, "chtimes dirB/shared.go", os.Chtimes(filepath.Join(dirB, "shared.go"), fixedTime, fixedTime))
+		testutil.FailErr(t, "symlink dirA", os.Symlink(dirA, linkPath))
+
+		sharedTreeDir := t.TempDir()
+		root := Root{ID: "r1", Path: linkPath}
+		ctx := t.Context()
+
+		cat1 := New()
+		cat1.Trees.treeDir = sharedTreeDir
+		t.Cleanup(cat1.follow())
+
+		resA, err := cat1.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+			ProjectID: "p1", Root: root, Limit: 32,
+		})
+		testutil.FailErr(t, "initial decls on dirA", err)
+		var namesA []string
+		for _, r := range resA.Rows {
+			namesA = append(namesA, r.Name)
+		}
+		if !slices.Equal(namesA, []string{"DeclFromA"}) {
+			t.Fatalf("initial decls = %v, want [DeclFromA]", namesA)
+		}
+
+		var cat2 *Catalog
+		switch mode {
+		case "suspend_repoint_resume":
+			cat1.Trees.SuspendProject("p1")
+			testutil.FailErr(t, "remove link", os.Remove(linkPath))
+			testutil.FailErr(t, "repoint link to dirB", os.Symlink(dirB, linkPath))
+			cat2 = cat1
+		case "fresh_catalog_same_dir":
+			testutil.FailErr(t, "drain cat1", cat1.Trees.Drain(ctx))
+			testutil.FailErr(t, "remove link", os.Remove(linkPath))
+			testutil.FailErr(t, "repoint link to dirB", os.Symlink(dirB, linkPath))
+			cat2 = New()
+			cat2.Trees.treeDir = sharedTreeDir
+			t.Cleanup(cat2.follow())
+		}
+
+		resB, err := cat2.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+			ProjectID: "p1", Root: root, Limit: 32,
+		})
+		testutil.FailErr(t, "decl after repoint", err)
+		var namesB []string
+		for _, r := range resB.Rows {
+			namesB = append(namesB, r.Name)
+		}
+		if !slices.Equal(namesB, []string{"DeclFromB"}) {
+			t.Fatalf("after %s decls = %v, want [DeclFromB]", mode, namesB)
+		}
+	}
+
+	t.Run("suspend_repoint_resume", func(t *testing.T) { run(t, "suspend_repoint_resume") })
+	t.Run("fresh_catalog_same_dir", func(t *testing.T) { run(t, "fresh_catalog_same_dir") })
 }

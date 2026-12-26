@@ -386,6 +386,7 @@ type Store struct {
 	dbClosing       bool
 	dbIdle          chan struct{}
 	dbParserVersion string
+	dbPhysicalDir   string
 	dbIdentity      os.FileInfo
 	dbIncarnation   string
 
@@ -401,7 +402,6 @@ type Store struct {
 	invalidationSeq uint64
 	dirtyAllSeq     uint64
 	dirtyPathSeq    map[string]uint64
-	placeStamp      uint64
 	warming         bool
 	warmDone        chan struct{}
 	warmCancel      context.CancelFunc
@@ -449,26 +449,10 @@ func (s *Store) syncGenFloor(floor uint64) {
 	}
 }
 
-func (s *Store) syncPlace(stamp uint64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if stamp == 0 {
-		s.invalidationSeq++
-		s.dirtyAllSeq = s.invalidationSeq
-		s.coverage = nil
-		s.placeStamp = 0
-		return
-	}
-	if s.placeStamp == 0 {
-		s.placeStamp = stamp
-		return
-	}
-	if s.placeStamp != stamp {
-		s.invalidationSeq++
-		s.dirtyAllSeq = s.invalidationSeq
-		s.coverage = nil
-		s.placeStamp = stamp
-	}
+func (s *Store) currentPhysicalDir() string {
+	s.dbMu.Lock()
+	defer s.dbMu.Unlock()
+	return s.dbPhysicalDir
 }
 
 func (s *Store) markDirty(paths []string) {
@@ -555,7 +539,7 @@ type coverageProof struct {
 func (m *Manager) currentProof(ctx context.Context, req Query, idx CleanIndex) coverageProof {
 	var placeStamp uint64 = 1
 	if m != nil && m.host.RootPlace != nil {
-		placeStamp = m.host.RootPlace(req.RootPath)
+		_, placeStamp = m.host.RootPlace(req.RootPath)
 		if placeStamp == 0 {
 			return coverageProof{}
 		}
@@ -720,6 +704,13 @@ func (s *Store) releaseDB() {
 
 // acquireDB acquires a leased *sql.DB handle verified for parserVersion.
 func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, metaRecord, func(), error) {
+	return s.acquireDBForPlace(ctx, parserVersion, "")
+}
+
+// acquireDBForPlace acquires a leased *sql.DB handle verified for both
+// parserVersion and physicalDir, discarding persisted rows if either changed
+// or if physical_dir is missing on disk.
+func (s *Store) acquireDBForPlace(ctx context.Context, parserVersion, physicalDir string) (*sql.DB, metaRecord, func(), error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, metaRecord{}, nil, err
@@ -739,7 +730,7 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 				continue
 			}
 		}
-		if s.db != nil && s.dbParserVersion == parserVersion {
+		if s.db != nil && s.dbParserVersion == parserVersion && s.dbPhysicalDir == physicalDir {
 			db := s.db
 			s.dbUsers++
 			s.lastUsedNano.Store(time.Now().UnixNano())
@@ -750,11 +741,12 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 				s.releaseDB()
 				return nil, metaRecord{}, nil, err
 			}
-			// A different owner can switch the persisted parser without
-			// consulting this process's lease. Re-enter exclusive setup.
-			if meta.parserVersion != parserVersion {
+			// A different owner can switch the persisted parser or physical
+			// folder without consulting this process's lease. Re-enter setup.
+			if meta.parserVersion != parserVersion || (physicalDir != "" && meta.physicalDir != physicalDir) {
 				s.dbMu.Lock()
 				s.dbParserVersion = ""
+				s.dbPhysicalDir = ""
 				s.dbMu.Unlock()
 				s.releaseDB()
 				continue
@@ -772,7 +764,7 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 			}
 		}
 
-		// Exclusive initialization or parser-version transition: dbUsers == 0.
+		// Exclusive initialization or parser/place transition: dbUsers == 0.
 		s.dbSwitching = true
 		existingDB := s.db
 		s.dbMu.Unlock()
@@ -786,10 +778,11 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 			}
 		}
 		var meta metaRecord
+		var discarded bool
 		var metaErr error
 		if openErr == nil {
 			s.writeMu.Lock()
-			meta, _, metaErr = ensureParserVersion(ctx, db, parserVersion)
+			meta, discarded, metaErr = ensureParserAndPlace(ctx, db, parserVersion, physicalDir)
 			s.writeMu.Unlock()
 		}
 
@@ -808,6 +801,7 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 		}
 		s.db = db
 		s.dbParserVersion = parserVersion
+		s.dbPhysicalDir = physicalDir
 		openedNew := existingDB == nil
 		if openedNew {
 			s.noteDBOpenedLocked()
@@ -816,6 +810,7 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 			toClose := s.db
 			s.db = nil
 			s.dbParserVersion = ""
+			s.dbPhysicalDir = ""
 			if toClose != nil {
 				s.dbClosing = true
 				s.noteDBClosedLocked()
@@ -835,6 +830,9 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 		s.lastUsedNano.Store(time.Now().UnixNano())
 		s.broadcastIdleLocked()
 		s.dbMu.Unlock()
+		if discarded {
+			s.markDirty(nil)
+		}
 		if openedNew && s.manager != nil {
 			s.manager.evictIdleDBs(s)
 		}

@@ -24,6 +24,7 @@ import (
 type claimResult struct {
 	snapshot Snapshot
 	place    placeStamp
+	record   *record
 	// build is the build in flight, nil when the record needs none.
 	build *rootBuild
 	// context is set when this claim must run the build.
@@ -35,7 +36,7 @@ func (c *Catalog) startBuild(ctx context.Context, projectID string, root Root) (
 	key := rootKey(projectID, root)
 	claim := c.claim(ctx, key, projectID, []Root{root})
 	if claim.context != nil {
-		go c.runRootBuild(claim.context, projectID, root, key, claim.build) //nolint:contextcheck // claim derives and registers this cancelable context from ctx.
+		go c.runRootBuild(claim.context, root, key, claim.record, claim.build) //nolint:contextcheck // claim derives and registers this cancelable context from ctx.
 	}
 	return claim.snapshot, claim.place, claim.build
 }
@@ -61,14 +62,18 @@ func (c *Catalog) joinBuild(ctx context.Context, projectID string, root Root, bu
 }
 
 // runRootBuild detaches admitted walks from request cancellation.
-func (c *Catalog) runRootBuild(ctx context.Context, projectID string, root Root, key string, build *rootBuild) {
+func (c *Catalog) runRootBuild(ctx context.Context, root Root, key string, rec *record, build *rootBuild) {
+	if ctx.Err() != nil {
+		c.publish(key, rec, root, Snapshot{Roots: []Root{root}}, placeStamp{}, ctx.Err())
+		return
+	}
 	started := time.Now()
 	_, _ = c.Trees.resolveAndNotePhysicalDir(root.Path)
 	if watchRoot := root.watchRoot(); watchRoot != root.Path {
 		_, _ = c.Trees.resolveAndNotePhysicalDir(watchRoot)
 	}
 	place := c.Trees.places.rootStamp(root)
-	snapshot, buildErr := c.buildRoot(ctx, projectID, root, place, &build.readers)
+	snapshot, buildErr := c.buildRoot(ctx, rec, root, place, &build.readers)
 	if buildErr != nil {
 		slog.WarnContext(ctx, "source catalog root walk failed",
 			"root", root.Path, "duration_ms", time.Since(started).Milliseconds(), "err", buildErr)
@@ -77,17 +82,20 @@ func (c *Catalog) runRootBuild(ctx context.Context, projectID string, root Root,
 			"root", root.Path, "duration_ms", time.Since(started).Milliseconds(),
 			"entries", len(snapshot.Entries), "moving", snapshot.Moving)
 	}
-	c.publish(key, root, snapshot, place, buildErr)
+	if hook := c.beforeBuildPublish; hook != nil {
+		hook(root.Path)
+	}
+	c.publish(key, rec, root, snapshot, place, buildErr)
 }
 
 // buildStopped reports a canceled build, which says nothing about the tree.
 func buildStopped(err error) bool {
-	return errors.Is(err, context.Canceled)
+	return errors.Is(err, context.Canceled) || errors.Is(err, errRootReleased)
 }
 
 func (c *Catalog) buildRoot(
 	ctx context.Context,
-	projectID string,
+	rec *record,
 	root Root,
 	place placeStamp,
 	readers *backgroundwork.PriorityGroup,
@@ -105,14 +113,14 @@ func (c *Catalog) buildRoot(
 	}
 	defer release()
 	epoch := repochange.CurrentEpoch(root.Path)
-	snapshot, err := c.reconcile(ctx, projectID, root, place)
+	snapshot, err := c.reconcile(ctx, rec, root, place)
 	if err != nil || snapshot.Moving {
 		return snapshot, err
 	}
 	if !repochange.EpochCurrent(root.Path, epoch) {
 		// Changes this catalog classified during the walk are pending in the
 		// record; only an unclassified advance leaves the generation unpinned.
-		observed := c.observedEpoch(rootKey(projectID, root))
+		observed := c.observedEpoch(rec)
 		if !repochange.EpochCurrent(root.Path, observed) {
 			snapshot.Moving = true
 			snapshot.Epochs = nil
@@ -124,13 +132,13 @@ func (c *Catalog) buildRoot(
 	return snapshot, nil
 }
 
-func (c *Catalog) observedEpoch(key string) repochange.Epoch {
+func (c *Catalog) observedEpoch(rec *record) repochange.Epoch {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if rec := c.records[key]; rec != nil {
-		return rec.observed
+	if rec == nil || rec.released {
+		return repochange.Epoch{}
 	}
-	return repochange.Epoch{}
+	return rec.observed
 }
 
 func (c *Catalog) recordPhysicalKeys(_ string, root Root) (repochange.PhysicalKey, repochange.PhysicalKey) {
@@ -161,14 +169,19 @@ func (c *Catalog) claim(ctx context.Context, key, projectID string, roots []Root
 	snapshot, place, build := rec.snapshot, rec.place, rec.build
 	c.mu.Unlock()
 	c.Trees.forgetUnusedPlaces(evicted)
-	return claimResult{snapshot: snapshot, place: place, build: build, context: buildCtx}
+	return claimResult{snapshot: snapshot, place: place, record: rec, build: build, context: buildCtx}
 }
 
-func (c *Catalog) publish(key string, root Root, snapshot Snapshot, place placeStamp, buildErr error) Snapshot {
+func (c *Catalog) publish(key string, rec *record, root Root, snapshot Snapshot, place placeStamp, buildErr error) Snapshot {
 	c.mu.Lock()
-	rec := c.records[key]
 	if rec == nil || rec.build == nil {
 		c.mu.Unlock()
+		return snapshot
+	}
+	if rec.released {
+		rec.settle(errRootReleased)
+		c.mu.Unlock()
+		c.Trees.forgetUnusedPlaces([]string{root.Path, root.watchRoot()})
 		return snapshot
 	}
 	if buildErr == nil && (rec.fullReconcile || len(rec.dirtyPaths) > 0 || !place.valid() || place != c.Trees.places.rootStamp(root)) {
@@ -398,10 +411,13 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 // reconcile brings root's generation up to the changes delivered so far. It is
 // moving when a known change was still on its way as those were taken; a full
 // walk reads that change from the disk.
-func (c *Catalog) reconcile(ctx context.Context, projectID string, root Root, place placeStamp) (Snapshot, error) {
+func (c *Catalog) reconcile(ctx context.Context, rec *record, root Root, place placeStamp) (Snapshot, error) {
 	delivering := repochange.Delivering(root.watchRoot(), root.Path)
 	c.mu.Lock()
-	rec := c.records[rootKey(projectID, root)]
+	if rec == nil || rec.released {
+		c.mu.Unlock()
+		return Snapshot{Roots: []Root{root}}, errRootReleased
+	}
 	base := rec.snapshot
 	full := rec.fullReconcile || base.State != StateReady || !place.valid() || rec.place != place
 	paths := make([]string, 0, len(rec.dirtyPaths))

@@ -52,6 +52,7 @@ INSERT INTO decl_incarnation(id, token)
 CREATE TABLE IF NOT EXISTS decl_meta (
 	id INTEGER PRIMARY KEY CHECK(id=1),
 	parser_version TEXT NOT NULL,
+	physical_dir TEXT NOT NULL DEFAULT '',
 	revision INTEGER NOT NULL,
 	total_files INTEGER NOT NULL DEFAULT 0
 );
@@ -105,6 +106,11 @@ func openDB(ctx context.Context, file string) (*sql.DB, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if err := ensurePhysicalDirColumn(ctx, tx); err != nil {
+		_ = tx.Rollback()
+		_ = db.Close()
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		_ = tx.Rollback()
 		_ = db.Close()
@@ -113,13 +119,49 @@ func openDB(ctx context.Context, file string) (*sql.DB, error) {
 	return db, nil
 }
 
+// ensurePhysicalDirColumn upgrades an older cache file in place with an empty
+// physical_dir so the first open under a known place discards its stale rows.
+func ensurePhysicalDirColumn(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, "PRAGMA table_info(decl_meta)")
+	if err != nil {
+		return err
+	}
+	hasCol := false
+	for rows.Next() {
+		var (
+			cid        int
+			name, typ  string
+			notNull    int
+			defaultVal sql.NullString
+			pk         int
+		)
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &defaultVal, &pk); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if name == "physical_dir" {
+			hasCol = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	_ = rows.Close()
+	if hasCol {
+		return nil
+	}
+	_, err = tx.ExecContext(ctx, "ALTER TABLE decl_meta ADD COLUMN physical_dir TEXT NOT NULL DEFAULT ''")
+	return err
+}
+
 // readMeta reads the singleton decl_meta record.
 func readMeta(ctx context.Context, db *sql.DB) (metaRecord, error) {
 	var meta metaRecord
 
 	err := db.QueryRowContext(ctx,
-		"SELECT parser_version, revision, total_files FROM decl_meta WHERE id=1",
-	).Scan(&meta.parserVersion, &meta.revision, &meta.totalFiles)
+		"SELECT parser_version, physical_dir, revision, total_files FROM decl_meta WHERE id=1",
+	).Scan(&meta.parserVersion, &meta.physicalDir, &meta.revision, &meta.totalFiles)
 	if err != nil {
 		return metaRecord{}, err
 	}
@@ -130,6 +172,13 @@ func readMeta(ctx context.Context, db *sql.DB) (metaRecord, error) {
 // ensureParserVersion checks decl_meta.parser_version and atomically discards
 // stale persisted rows if the parser version changed.
 func ensureParserVersion(ctx context.Context, db *sql.DB, parserVersion string) (metaRecord, bool, error) {
+	return ensureParserAndPlace(ctx, db, parserVersion, "")
+}
+
+// ensureParserAndPlace checks decl_meta.parser_version and decl_meta.physical_dir
+// and atomically discards stale persisted rows when either changed or when a
+// known physicalDir finds a missing physical_dir on disk.
+func ensureParserAndPlace(ctx context.Context, db *sql.DB, parserVersion, physicalDir string) (metaRecord, bool, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return metaRecord{}, false, err
@@ -139,29 +188,30 @@ func ensureParserVersion(ctx context.Context, db *sql.DB, parserVersion string) 
 	var meta metaRecord
 
 	err = tx.QueryRowContext(ctx,
-		"SELECT parser_version, revision, total_files FROM decl_meta WHERE id=1",
-	).Scan(&meta.parserVersion, &meta.revision, &meta.totalFiles)
+		"SELECT parser_version, physical_dir, revision, total_files FROM decl_meta WHERE id=1",
+	).Scan(&meta.parserVersion, &meta.physicalDir, &meta.revision, &meta.totalFiles)
 	if errors.Is(err, sql.ErrNoRows) {
 		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO decl_meta(id, parser_version, revision, total_files) VALUES(1, ?, 1, 0)",
-			parserVersion,
+			"INSERT INTO decl_meta(id, parser_version, physical_dir, revision, total_files) VALUES(1, ?, ?, 1, 0)",
+			parserVersion, physicalDir,
 		); err != nil {
 			return metaRecord{}, false, err
 		}
 		if err := tx.Commit(); err != nil {
 			return metaRecord{}, false, err
 		}
-		return metaRecord{parserVersion: parserVersion, revision: 1}, false, nil
+		return metaRecord{parserVersion: parserVersion, physicalDir: physicalDir, revision: 1}, false, nil
 	}
 	if err != nil {
 		return metaRecord{}, false, err
 	}
 
-	if meta.parserVersion == parserVersion {
+	placeMatches := physicalDir == "" || meta.physicalDir == physicalDir
+	if meta.parserVersion == parserVersion && placeMatches {
 		return meta, false, nil
 	}
 
-	// Parser version changed: discard all stale rows and files transactionally.
+	// Parser version or physical folder changed: discard all stale rows and files transactionally.
 	if _, err := tx.ExecContext(ctx, "DELETE FROM decl_rows"); err != nil {
 		return metaRecord{}, false, err
 	}
@@ -170,15 +220,15 @@ func ensureParserVersion(ctx context.Context, db *sql.DB, parserVersion string) 
 	}
 	newRev := meta.revision + 1
 	if _, err := tx.ExecContext(ctx,
-		"UPDATE decl_meta SET parser_version=?, revision=?, total_files=0 WHERE id=1",
-		parserVersion, newRev,
+		"UPDATE decl_meta SET parser_version=?, physical_dir=?, revision=?, total_files=0 WHERE id=1",
+		parserVersion, physicalDir, newRev,
 	); err != nil {
 		return metaRecord{}, false, err
 	}
 	if err := tx.Commit(); err != nil {
 		return metaRecord{}, false, err
 	}
-	return metaRecord{parserVersion: parserVersion, revision: newRev}, true, nil
+	return metaRecord{parserVersion: parserVersion, physicalDir: physicalDir, revision: newRev}, true, nil
 }
 
 // loadFiles loads all persisted decl_files entries and the maximum observed write_gen.
@@ -241,6 +291,10 @@ func loadFilesForPaths(ctx context.Context, db *sql.DB, paths []string) (map[str
 // paths in a single SQLite transaction, enforcing monotonic write_gen so an
 // older scan finishing last can never overwrite newer rows.
 func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen uint64, updates []fileUpdate, tombstones []string, fastInsert bool) (uint64, []string, error) {
+	return applyUpdatesAt(ctx, db, parserVersion, "", scanGen, updates, tombstones, fastInsert)
+}
+
+func applyUpdatesAt(ctx context.Context, db *sql.DB, parserVersion, physicalDir string, scanGen uint64, updates []fileUpdate, tombstones []string, fastInsert bool) (uint64, []string, error) {
 	if len(updates) == 0 && len(tombstones) == 0 {
 		var rev uint64
 		_ = db.QueryRowContext(ctx, "SELECT revision FROM decl_meta WHERE id=1").Scan(&rev)
@@ -363,10 +417,18 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 	}
 
 	var revision uint64
-	if err := tx.QueryRowContext(ctx,
-		`UPDATE decl_meta SET revision=revision+1, total_files=(SELECT COUNT(*) FROM decl_files) WHERE id=1 AND parser_version=? RETURNING revision`, parserVersion,
-	).Scan(&revision); err != nil {
-		return 0, nil, err
+	if physicalDir != "" {
+		if err := tx.QueryRowContext(ctx,
+			`UPDATE decl_meta SET physical_dir=?, revision=revision+1, total_files=(SELECT COUNT(*) FROM decl_files) WHERE id=1 AND parser_version=? RETURNING revision`, physicalDir, parserVersion,
+		).Scan(&revision); err != nil {
+			return 0, nil, err
+		}
+	} else {
+		if err := tx.QueryRowContext(ctx,
+			`UPDATE decl_meta SET revision=revision+1, total_files=(SELECT COUNT(*) FROM decl_files) WHERE id=1 AND parser_version=? RETURNING revision`, parserVersion,
+		).Scan(&revision); err != nil {
+			return 0, nil, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, nil, err

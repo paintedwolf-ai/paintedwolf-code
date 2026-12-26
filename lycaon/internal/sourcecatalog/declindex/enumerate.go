@@ -102,7 +102,7 @@ func (m *Manager) checkWarmOnlyEarly(store *Store, req Query, parserVersion stri
 		}, true
 	}
 	if m != nil && m.host.RootPlace != nil {
-		if m.host.RootPlace(store.rootPath) == 0 {
+		if _, stamp := m.host.RootPlace(store.rootPath); stamp == 0 {
 			return DeclarationResult{
 				Rows:              []DeclarationRow{},
 				Incomplete:        true,
@@ -160,13 +160,19 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 	return m.enumerateStore(ctx, store, req, extractor, parserVersion)
 }
 
-func (m *Manager) syncStorePlace(store *Store, warmOnly bool) {
+func (m *Manager) resolveStorePlace(store *Store, warmOnly bool) string {
 	if !warmOnly && m.host.ResolveRoot != nil {
 		m.host.ResolveRoot(store.rootPath)
 	}
 	if m.host.RootPlace != nil {
-		store.syncPlace(m.host.RootPlace(store.rootPath))
+		phys, stamp := m.host.RootPlace(store.rootPath)
+		if stamp == 0 || phys == "" {
+			store.markDirty(nil)
+			return ""
+		}
+		return phys
 	}
+	return store.rootPath
 }
 
 func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, extractor DeclarationExtractor, parserVersion string) (DeclarationResult, error) {
@@ -177,13 +183,12 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		draftPaths[p] = struct{}{}
 	}
 
-	db, meta, releaseDB, err := store.acquireDB(ctx, parserVersion)
+	physicalDir := m.resolveStorePlace(store, req.WarmOnly)
+	db, meta, releaseDB, err := store.acquireDBForPlace(ctx, parserVersion, physicalDir)
 	if err != nil {
 		return DeclarationResult{}, err
 	}
 	defer releaseDB()
-
-	m.syncStorePlace(store, req.WarmOnly)
 
 	// Snapshot invalidation sequence WITHOUT consuming it; consumption occurs
 	// only after successful publication of the affected paths/scope.
@@ -377,7 +382,7 @@ func (m *Manager) reconcileStore(
 			return revision, 0, 0, nil, discoveryIncomplete, incompleteReasons, pagedview.ErrExpired
 		}
 		store.writeMu.Lock()
-		rev, published, tErr := applyUpdates(ctx, db, parserVersion, scanGen, nil, tombstones, false)
+		rev, published, tErr := applyUpdatesAt(ctx, db, parserVersion, store.currentPhysicalDir(), scanGen, nil, tombstones, false)
 		store.writeMu.Unlock()
 		if tErr != nil {
 			return revision, 0, 0, nil, discoveryIncomplete, incompleteReasons, tErr

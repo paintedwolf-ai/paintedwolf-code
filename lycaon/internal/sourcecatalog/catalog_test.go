@@ -439,8 +439,8 @@ func TestStoppedRefreshLeavesTheRecordStaleNotFailed(t *testing.T) {
 	key := rootKey("p1", roots[0])
 
 	// A cold record whose only build was stopped carries no answer about the tree.
-	catalog.claim(t.Context(), key, "p1", roots)
-	catalog.publish(key, roots[0], Snapshot{Roots: roots}, placeStamp{}, context.Canceled)
+	claim := catalog.claim(t.Context(), key, "p1", roots)
+	catalog.publish(key, claim.record, roots[0], Snapshot{Roots: roots}, placeStamp{}, context.Canceled)
 
 	catalog.mu.Lock()
 	rec := catalog.records[key]
@@ -488,9 +488,10 @@ func buildForCaller(t *testing.T, catalog *Catalog, key string, root Root) weak.
 	t.Helper()
 	host := &callerHost{services: []string{"closed host"}}
 	ctx := context.WithValue(t.Context(), callerValueKey{}, host)
-	if claim := catalog.claim(ctx, key, "p1", []Root{root}); claim.context == nil {
+	claim := catalog.claim(ctx, key, "p1", []Root{root})
+	if claim.context == nil {
 		t.Fatal("a cold record did not start a build")
 	}
-	catalog.publish(key, root, Snapshot{Roots: []Root{root}}, placeStamp{}, nil)
+	catalog.publish(key, claim.record, root, Snapshot{Roots: []Root{root}}, placeStamp{}, nil)
 	return weak.Make(host)
 }
