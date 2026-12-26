@@ -172,7 +172,7 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 		}
 
 		roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
-		bridge := newEditorDocumentsBridge(tc)
+		bridge := NewEditorDocumentsBridge(tc)
 		door := native.NewPythonMutationDoor(tc, roots)
 		store := pythondocuments.NewHostDocumentStore(roots, bridge, door)
 		overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
@@ -241,7 +241,7 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 			},
 			Effects: tools.InvocationEffects{Out: out},
 		}
-		bridge := newEditorDocumentsBridge(tc)
+		bridge := NewEditorDocumentsBridge(tc)
 		_, handled, err := bridge.PublishDraft(ctx, "r1", "", "empty.txt", pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "1"}, []byte("filled\n"))
 		testutil.FailErr(t, "publish empty.txt", err)
 		if !handled {
@@ -314,7 +314,7 @@ func TestEditorBridgeA16ConflictAndPublicationError(t *testing.T) {
 				}
 
 				roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
-				store := pythondocuments.NewHostDocumentStore(roots, newEditorDocumentsBridge(tc), native.NewPythonMutationDoor(tc, roots))
+				store := pythondocuments.NewHostDocumentStore(roots, NewEditorDocumentsBridge(tc), native.NewPythonMutationDoor(tc, roots))
 				overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
 					ExecutionID: "exec-a16",
 					Store:       store,
@@ -346,7 +346,7 @@ func (bundledToolPythonRunner) ExecuteCommand(ctx context.Context, req command.P
 	roots := []pythondocuments.HostRootConfig{{ID: req.RootID, Dir: req.RootPath, ReadOnly: req.ReadOnly}}
 	store := pythondocuments.NewHostDocumentStore(
 		roots,
-		newEditorDocumentsBridge(req.ToolCtx),
+		NewEditorDocumentsBridge(req.ToolCtx),
 		native.NewPythonMutationDoor(req.ToolCtx, roots),
 	)
 	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
@@ -414,7 +414,7 @@ func TestEditorBridgeReviewsAnEditBeforeApplyingIt(t *testing.T) {
 			}},
 			Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 		}
-		_, _, err := newEditorDocumentsBridge(tc).PublishDraft(t.Context(), "r1", "", "open.txt", pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "1"}, []byte("after\n"))
+		_, _, err := NewEditorDocumentsBridge(tc).PublishDraft(t.Context(), "r1", "", "open.txt", pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "1"}, []byte("after\n"))
 		if errors.Is(err, refusal) != refuse || (docs.applied == 0) != refuse {
 			t.Fatalf("refuse=%t: err=%v applied=%d", refuse, err, docs.applied)
 		}
@@ -468,7 +468,7 @@ func TestEditorBridgeConflictReportsNewRevisionDuringReview(t *testing.T) {
 		DocumentRevision: "5",
 		DiskSHA256:       baseSHA,
 	}
-	_, _, err := newEditorDocumentsBridge(tc).PublishDraft(t.Context(), "r1", "", "open.txt", baseRev, []byte("agent edit\n"))
+	_, _, err := NewEditorDocumentsBridge(tc).PublishDraft(t.Context(), "r1", "", "open.txt", baseRev, []byte("agent edit\n"))
 	var conflictErr *pythondocuments.RevisionConflictError
 	if !errors.As(err, &conflictErr) {
 		t.Fatalf("PublishDraft = %v, want *pythondocuments.RevisionConflictError", err)
@@ -603,7 +603,7 @@ func TestPublishDraftReceiptMatchesCaptureAcrossUnsavedNewFileAndCRLF(t *testing
 				},
 				Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 			}
-			bridge := newEditorDocumentsBridge(tc)
+			bridge := NewEditorDocumentsBridge(tc)
 
 			cap0, ok, err := bridge.CaptureDraft(t.Context(), "r1", "", tcCase.rel)
 			testutil.FailErr(t, "capture initial", err)

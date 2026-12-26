@@ -33,11 +33,8 @@ type editorDocumentsBridge struct {
 
 var _ pythondocuments.EditorBridge = (*editorDocumentsBridge)(nil)
 
+// NewEditorDocumentsBridge adapts the invocation's live editor documents onto pythondocuments.EditorBridge.
 func NewEditorDocumentsBridge(tc tools.ToolContext) pythondocuments.EditorBridge {
-	return newEditorDocumentsBridge(tc)
-}
-
-func newEditorDocumentsBridge(tc tools.ToolContext) pythondocuments.EditorBridge {
 	docs, ok := tools.ProjectDocuments(tc)
 	if !ok || docs == nil {
 		return nil
