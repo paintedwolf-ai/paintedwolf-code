@@ -166,6 +166,22 @@ func (fakeReservationService) Apply(_ context.Context, _ *sql.Tx, _ recordcommit
 	return out, nil
 }
 
+type reservationBroker struct {
+	shell.Broker
+	ops []string
+}
+
+func (b reservationBroker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
+	lease, err := b.Broker.Open(ctx, operand, readonly)
+	if err == nil && lease.Records && lease.Reach != nil {
+		lease.Reach.Topology.IsWorker = true
+		for _, op := range b.ops {
+			lease.Reach.WriteOperations[op] = true
+		}
+	}
+	return lease, nil
+}
+
 // Python writes settled through workspaceDevice.close preserve their outcome
 // notices in recordcommits.Store.CallOutcomeNotices so tool-result feedback
 // renders blocked and normalized paths once without touching stdout.
@@ -175,7 +191,9 @@ func TestPythonWorkspaceDeviceCollectsOutcomeNotices(t *testing.T) {
 	if !ok {
 		t.Fatal("path_reservations relation not found")
 	}
+	var opIDs []string
 	for _, op := range rel.Write.Operations {
+		opIDs = append(opIDs, op.ID)
 		if !r.bench.Store.Serves(op.Service) {
 			testutil.FailErr(t, "bind "+op.Service, r.bench.Store.Bind(op.Service, fakeReservationService{}))
 		}
@@ -185,7 +203,7 @@ func TestPythonWorkspaceDeviceCollectsOutcomeNotices(t *testing.T) {
 	s := newWorkspaceSession(context.Background(), Databases{
 		Namespace: "db", Order: []string{workspace.RecordsName},
 		Roots:  map[string]string{workspace.RecordsName: filepath.Join(r.public, workspace.RecordsName)},
-		Broker: r.broker, Budget: p, Validate: func(ctx context.Context) error { return ctx.Err() }, Refusal: testRefusal,
+		Broker: reservationBroker{Broker: r.broker, ops: opIDs}, Budget: p, Validate: func(ctx context.Context) error { return ctx.Err() }, Refusal: testRefusal,
 		OperationID: "py-reserve", ToolCallID: "call-py-reserve",
 		RecordRequests: &shell.RecordRequestHost{
 			Store: r.bench.Store, SessionID: "s", Principal: "worker",
@@ -196,6 +214,8 @@ func TestPythonWorkspaceDeviceCollectsOutcomeNotices(t *testing.T) {
 	if s == nil {
 		t.Fatal("no Python database session")
 	}
+	dev := &workspaceDevice{session: s}
+	defer func() { _ = dev.close(context.Background()) }()
 	reply, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/" + workspace.RecordsName})
 	testutil.FailErr(t, "connect", err)
 	_, _, err = s.handle(workspaceRequestFrame{
@@ -205,7 +225,7 @@ func TestPythonWorkspaceDeviceCollectsOutcomeNotices(t *testing.T) {
 	testutil.FailErr(t, "execute insert", err)
 	_, _, err = s.handle(workspaceRequestFrame{Action: "close", Connection: reply.Connection})
 	testutil.FailErr(t, "close conn", err)
-	testutil.FailErr(t, "close device", (&workspaceDevice{session: s}).close(context.Background()))
+	testutil.FailErr(t, "close device", dev.close(context.Background()))
 
 	notices, err := r.bench.Store.CallOutcomeNotices(context.Background(), "s", "call-py-reserve")
 	testutil.FailErr(t, "CallOutcomeNotices", err)
