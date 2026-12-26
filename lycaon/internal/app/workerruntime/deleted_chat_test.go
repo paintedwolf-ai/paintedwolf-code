@@ -26,10 +26,14 @@ func TestPublishedCopyAfterChatDeletion(t *testing.T) {
 			testdbseed.InsertSession(t, f.database, "parent", testdbseed.DefaultProjectID)
 			q := f.engine.Queue
 			_, err := q.Enqueue(ctx, api.WorkerTask{
-				ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "parent",
-				WorkspacePath: f.project, WorkspaceRootID: "root-id",
-				Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
-				AgentType: "implementer", Prompt: "Edit", Brief: "Edit",
+				ProjectID:       testdbseed.DefaultProjectID,
+				ParentSessionID: "parent",
+				WorkspacePath:   f.project,
+				WorkspaceRootID: "root-id",
+				Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
+				AgentType:       "implementer",
+				Prompt:          "Edit",
+				Brief:           "Edit",
 			})
 			testutil.FailErr(t, "enqueue", err)
 			task, err := q.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})

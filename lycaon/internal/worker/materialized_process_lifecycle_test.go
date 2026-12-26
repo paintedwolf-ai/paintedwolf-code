@@ -169,10 +169,6 @@ func runWorkerLifecyclePhase(t *testing.T, root, phase string, mounted, sourceCo
 	if recoveredCheckpoint == "" {
 		t.Fatalf("recovery did not report the recorded worker checkpoint: %+v", reports)
 	}
-	task, ok := queue.reads.Get(fields[0])
-	if !ok {
-		t.Fatal("restart lost worker")
-	}
 	task, lease, _, err := queue.Branches.EnsureWorkerBranch(t.Context(), fields[0])
 	testutil.FailErr(t, "lease recovered worker branch", err)
 	t.Cleanup(lease.Release)

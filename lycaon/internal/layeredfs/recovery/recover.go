@@ -24,13 +24,13 @@ type RecoverRequest struct {
 
 // RecoveryResult reports the reconstructed worker view and any salvaged interrupted work.
 type RecoveryResult struct {
-	WorkerID             string
-	ViewID               string
-	ParentCheckpointIDs  []string
-	CurrentCheckpointID  string
-	Manifest             checkpoint.Manifest
-	PreparedView         *adapter.PreparedView
-	QuarantinedWork      *InterruptedWorkingRecord
+	WorkerID            string
+	ViewID              string
+	ParentCheckpointIDs []string
+	CurrentCheckpointID string
+	Manifest            checkpoint.Manifest
+	PreparedView        *adapter.PreparedView
+	QuarantinedWork     *InterruptedWorkingRecord
 	// ResumedWorkingState is set when the view kept its working storage instead of starting from
 	// a checkpoint.
 	ResumedWorkingState *layeredfs.ResumeReport
