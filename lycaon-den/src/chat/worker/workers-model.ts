@@ -1,6 +1,7 @@
 import type {
   EventScope,
   WorkerContextUsage,
+  WorkerDependencyState,
   WorkerSummaryStatus,
   WorkerTask,
   WorkerEvent,
@@ -654,12 +655,9 @@ export function sessionWorkerRows(
 }
 
 export function workerDependencyCounts(worker: WorkerTask) {
-  const counts = {
-    [WORKER_DEPENDENCY_STATE.READY]: 0,
-    [WORKER_DEPENDENCY_STATE.UNREADABLE]: 0,
-    [WORKER_DEPENDENCY_STATE.BLOCKED]: 0,
-    [WORKER_DEPENDENCY_STATE.WAITING]: 0,
-  };
+  const counts = Object.fromEntries(
+    Object.values(WORKER_DEPENDENCY_STATE).map((state) => [state, 0]),
+  ) as Record<WorkerDependencyState, number>;
   for (const dependency of worker.dependencies ?? []) counts[dependency.state]++;
   return counts;
 }

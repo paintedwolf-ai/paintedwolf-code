@@ -31,11 +31,18 @@ func (reader Reader) EnqueueJobEventTx(ctx context.Context, tx *sql.Tx, outbox J
 	if reader.damaged != nil {
 		reader.damaged.Read(jobID)
 	}
-	dependents, err := db.New(tx).ListWorkerDependents(ctx, jobID)
+	dependents, err := db.New(tx).WorkerPrerequisiteStates(ctx, db.WorkerPrerequisiteStatesParams{ProducerID: jobID})
 	if err != nil {
 		return err
 	}
-	for _, id := range dependents {
+	// Two declared inputs may now point at the same effective round.
+	var previous string
+	for _, edge := range dependents {
+		id := edge.ConsumerID
+		if id == previous {
+			continue
+		}
+		previous = id
 		err := reader.enqueueSingleJobEventTx(ctx, tx, outbox, id)
 		if err == nil {
 			if reader.damaged != nil {

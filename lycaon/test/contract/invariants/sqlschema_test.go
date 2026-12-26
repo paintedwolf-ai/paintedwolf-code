@@ -156,7 +156,59 @@ func TestSQLSchemaGuardedExtractions(t *testing.T) {
 			fixture := invariantstest.Fixture(t, map[string]string{
 				"lycaon/internal/db/queries/items.sql": "-- name: Item :one\nSELECT " + protected + ", " + tc.expr + ";",
 			})
-			invariantstest.Expect(t, invariants.Evaluate(fixture, rule), tc.want, 1)
+			result := invariants.Evaluate(fixture, rule)
+			invariantstest.Expect(t, result, tc.want, 1)
+			if tc.want == invariantstest.Violates {
+				invariantstest.ExpectSite(t, result.Violations, "internal/db/queries/items.sql", 1, "")
+			}
 		})
+	}
+}
+
+func TestWorkerObservationOwners(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, sqlschema.Family, "only-the-effective-worker-round-decides-producer-readiness")
+	fixture := invariantstest.Fixture(t, map[string]string{
+		"lycaon/pkg/api/api.go": `package api
+func WorkerOutputState() {}
+func WorkerOutputReady() {}
+`,
+		"lycaon/internal/db/db.go": `package db
+type Queries struct{}
+func (Queries) WorkerPrerequisiteStates() {}
+func (Queries) LatestAcceptedWorkerReport() {}
+`,
+		"lycaon/internal/worker/jobstate/reader.go": `package jobstate
+import "github.com/lycaon/lycaon/internal/db"
+import "github.com/lycaon/lycaon/pkg/api"
+type Reader struct{}
+func Prerequisite() { api.WorkerOutputState() }
+func loadWorkerPrerequisites(q db.Queries) { q.WorkerPrerequisiteStates() }
+func (Reader) EnqueueJobEventTx(q db.Queries) { q.WorkerPrerequisiteStates() }
+`,
+		"lycaon/internal/app/build.go": `package app
+import "github.com/lycaon/lycaon/internal/db"
+type serveBuilder struct{}
+func (serveBuilder) blockedPrerequisites(q db.Queries) { _ = q.WorkerPrerequisiteStates }
+`,
+		"lycaon/internal/worker/report.go": `package worker
+import "github.com/lycaon/lycaon/internal/db"
+func latestAcceptedReport(q db.Queries) { q.LatestAcceptedWorkerReport() }
+`,
+		"lycaon/internal/roster/roster.go": `package roster
+import "github.com/lycaon/lycaon/internal/db"
+import "github.com/lycaon/lycaon/pkg/api"
+func read(q db.Queries) {
+	api.WorkerOutputReady()
+	_ = q.WorkerPrerequisiteStates
+	q.LatestAcceptedWorkerReport()
+	api.WorkerOutputState()
+}
+`,
+	})
+	result := invariants.Evaluate(fixture, rule)
+	invariantstest.Expect(t, result, invariantstest.Violates, 4)
+	for line := 5; line <= 8; line++ {
+		invariantstest.ExpectSite(t, result.Violations, "internal/roster/roster.go", line, "")
 	}
 }

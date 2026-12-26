@@ -89,6 +89,7 @@ const (
 // any producer still owns forward progress.
 type PrerequisiteState struct {
 	Held              bool
+	Unreadable        bool
 	HasActiveProducer bool
 	ActionableFailure bool
 }

@@ -1702,36 +1702,6 @@ func (q *Queries) ListSessionWorkerPage(ctx context.Context, arg ListSessionWork
 	return items, nil
 }
 
-const listWorkerDependents = `-- name: ListWorkerDependents :many
-SELECT dependency.worker_job_id FROM worker_prerequisites dependency
-JOIN worker_jobs consumer ON consumer.id = dependency.worker_job_id
-WHERE dependency.prerequisite_id = ? AND consumer.status = 'pending'
-ORDER BY dependency.worker_job_id
-`
-
-func (q *Queries) ListWorkerDependents(ctx context.Context, prerequisiteID string) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listWorkerDependents, prerequisiteID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var worker_job_id string
-		if err := rows.Scan(&worker_job_id); err != nil {
-			return nil, err
-		}
-		items = append(items, worker_job_id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listWorkerJobIDsInSessionFamily = `-- name: ListWorkerJobIDsInSessionFamily :many
 WITH RECURSIVE family(id) AS (
     SELECT sessions.id FROM sessions WHERE sessions.id = ?2
@@ -2613,8 +2583,14 @@ WHERE dependency.worker_job_id IN (
     UNION ALL
     SELECT id FROM worker_jobs WHERE CAST(?1 AS TEXT) = '' AND status = 'pending'
 )
+  AND (CAST(?2 AS TEXT) = '' OR upstream.id = CAST(?2 AS TEXT))
 ORDER BY consumer.id, dependency.prerequisite_id
 `
+
+type WorkerPrerequisiteStatesParams struct {
+	ConsumerID string `json:"consumer_id"`
+	ProducerID string `json:"producer_id"`
+}
 
 type WorkerPrerequisiteStatesRow struct {
 	ConsumerID      string         `json:"consumer_id"`
@@ -2631,9 +2607,10 @@ type WorkerPrerequisiteStatesRow struct {
 }
 
 // The declared edge stays fixed. Only the latest round supplies its output.
-// An empty consumer selects all pending jobs for the notification pass.
-func (q *Queries) WorkerPrerequisiteStates(ctx context.Context, consumerID string) ([]WorkerPrerequisiteStatesRow, error) {
-	rows, err := q.db.QueryContext(ctx, workerPrerequisiteStates, consumerID)
+// Without a consumer select pending jobs, optionally limited to the
+// effective producer whose transition is being published.
+func (q *Queries) WorkerPrerequisiteStates(ctx context.Context, arg WorkerPrerequisiteStatesParams) ([]WorkerPrerequisiteStatesRow, error) {
+	rows, err := q.db.QueryContext(ctx, workerPrerequisiteStates, arg.ConsumerID, arg.ProducerID)
 	if err != nil {
 		return nil, err
 	}

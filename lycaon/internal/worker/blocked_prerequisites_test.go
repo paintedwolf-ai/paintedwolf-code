@@ -26,12 +26,12 @@ func TestBlockedPrerequisitesNotifyOncePerJob(t *testing.T) {
 	queries := db.New(f.db)
 	unavailable := true
 	b := &BlockedPrerequisites{
-		List: func(ctx context.Context, id string) ([]db.WorkerPrerequisiteStatesRow, error) {
+		List: func(ctx context.Context, params db.WorkerPrerequisiteStatesParams) ([]db.WorkerPrerequisiteStatesRow, error) {
 			if unavailable {
 				unavailable = false
 				return nil, errors.New("database unavailable")
 			}
-			return queries.WorkerPrerequisiteStates(ctx, id)
+			return queries.WorkerPrerequisiteStates(ctx, params)
 		},
 		Notify: func(_ context.Context, parent, consumer, producer, reason string) {
 			got = append(got, notice{parent, consumer, producer, reason})

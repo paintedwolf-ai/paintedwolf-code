@@ -3,6 +3,7 @@ package sqlschema
 import (
 	"fmt"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -71,6 +72,10 @@ func sqlQueriesGuardJSONExtractWithJSONValid(r *invariants.Run) {
 	checked := 0
 	for _, tf := range r.Tree(queriesDir, ".sql") {
 		name := ""
+		source := r.Text(path.Join(queriesDir, tf.Rel))
+		file := r.Go().Fset.AddFile(filepath.Join(r.Go().ModuleDir, "internal/db/queries", tf.Rel), -1, len(source))
+		file.SetLinesForContent([]byte(source))
+		start := 0
 		var tokens []string
 		check := func() {
 			stmt := sqlGroup(&tokens, "")
@@ -83,16 +88,17 @@ func sqlQueriesGuardJSONExtractWithJSONValid(r *invariants.Run) {
 				seen[args]++
 				key := fmt.Sprintf("%s:%s:%s:%d", path.Base(tf.Rel), name, args, seen[args])
 				if !r.Exempt(key) {
-					r.Report("%s: protect this extraction in the THEN arm of CASE WHEN json_valid on its stored input", key)
+					r.ReportAt(file.Pos(start), "%s: protect this extraction in the THEN arm of CASE WHEN json_valid on its stored input", key)
 				}
 			})
 		}
-		for _, t := range sqlToken.FindAllString(r.Text(path.Join(queriesDir, tf.Rel)), -1) {
+		for _, loc := range sqlToken.FindAllStringIndex(source, -1) {
+			t := source[loc[0]:loc[1]]
 			switch {
 			case strings.HasPrefix(t, "--"):
 				if fields := strings.Fields(t[2:]); len(fields) >= 2 && fields[0] == "name:" {
 					check()
-					name = fields[1]
+					name, start = fields[1], loc[0]
 				}
 			case !strings.HasPrefix(t, "/*"):
 				tokens = append(tokens, t)

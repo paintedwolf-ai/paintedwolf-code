@@ -17,6 +17,7 @@ var queryRules = []invariants.Invariant{
 			invariants.Func("pkg/api", "WorkerOutputState"),
 			invariants.Func("pkg/api", "WorkerOutputReady"),
 			invariants.Func("internal/worker/jobstate", "loadWorkerPrerequisites"),
+			invariants.Func("internal/worker/jobstate", "Reader.EnqueueJobEventTx"),
 			invariants.Func("internal/app", "serveBuilder.blockedPrerequisites"),
 			invariants.Func("internal/worker", "latestAcceptedReport"),
 		},
@@ -187,6 +188,7 @@ func workerOutputOwner(r *invariants.Run) {
 	const database = "github.com/lycaon/lycaon/internal/db"
 	owner := r.FuncDecl("internal/worker/jobstate", "Prerequisite")
 	reader := r.FuncDecl("internal/worker/jobstate", "loadWorkerPrerequisites")
+	events := r.FuncDecl("internal/worker/jobstate", "Reader.EnqueueJobEventTx")
 	poller := r.FuncDecl("internal/app", "serveBuilder.blockedPrerequisites")
 	report := r.FuncDecl("internal/worker", "latestAcceptedReport")
 	reads := map[string]int{}
@@ -204,7 +206,7 @@ func workerOutputOwner(r *invariants.Run) {
 					return
 				}
 			case "WorkerPrerequisiteStates":
-				if inside(reader) || inside(poller) {
+				if inside(reader) || inside(poller) || inside(events) {
 					return
 				}
 			case "LatestAcceptedWorkerReport":

@@ -379,7 +379,7 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	}
 	quiet := quietBuilder.quietRounds()
 	blocked := quietBuilder.blockedPrerequisites()
-	blockedList, err := blocked.List(t.Context(), "")
+	blockedList, err := blocked.List(t.Context(), db.WorkerPrerequisiteStatesParams{})
 	testutil.FailErr(t, "list blocked prerequisites", err)
 	if len(blockedList) != 0 {
 		t.Fatalf("blocked prerequisites = %+v, want empty", blockedList)

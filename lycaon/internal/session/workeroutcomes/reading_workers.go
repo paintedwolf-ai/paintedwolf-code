@@ -359,7 +359,9 @@ func resolvePrerequisiteState(job *api.WorkerTask) PrerequisiteState {
 			st.HasActiveProducer = true
 		case api.WorkerDependencyStateBlocked:
 			st.ActionableFailure = true
-		case api.WorkerDependencyStateReady, api.WorkerDependencyStateUnreadable:
+		case api.WorkerDependencyStateUnreadable:
+			st.Unreadable = true
+		case api.WorkerDependencyStateReady:
 		}
 	}
 	return st

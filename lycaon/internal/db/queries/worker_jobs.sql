@@ -609,15 +609,10 @@ LIMIT sqlc.arg(page_limit);
 -- name: InsertWorkerPrerequisite :exec
 INSERT INTO worker_prerequisites (worker_job_id, prerequisite_id) VALUES (?, ?);
 
--- name: ListWorkerDependents :many
-SELECT dependency.worker_job_id FROM worker_prerequisites dependency
-JOIN worker_jobs consumer ON consumer.id = dependency.worker_job_id
-WHERE dependency.prerequisite_id = ? AND consumer.status = 'pending'
-ORDER BY dependency.worker_job_id;
-
 -- name: WorkerPrerequisiteStates :many
 -- The declared edge stays fixed. Only the latest round supplies its output.
--- An empty consumer selects all pending jobs for the notification pass.
+-- Without a consumer select pending jobs, optionally limited to the
+-- effective producer whose transition is being published.
 SELECT consumer.id AS consumer_id, consumer.parent_session_id, dependency.prerequisite_id AS id,
        upstream.id AS producer_id, upstream.status, upstream.scope_json, upstream.result_json,
        upstream.merge_status, CAST(COALESCE(origin.worker_id, '') AS TEXT) AS worker_id,
@@ -634,6 +629,7 @@ WHERE dependency.worker_job_id IN (
     UNION ALL
     SELECT id FROM worker_jobs WHERE CAST(sqlc.arg(consumer_id) AS TEXT) = '' AND status = 'pending'
 )
+  AND (CAST(sqlc.arg(producer_id) AS TEXT) = '' OR upstream.id = CAST(sqlc.arg(producer_id) AS TEXT))
 ORDER BY consumer.id, dependency.prerequisite_id;
 
 -- name: ListFailedWorkerFindingNotes :many

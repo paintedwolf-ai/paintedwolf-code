@@ -165,7 +165,19 @@ func scopeFromRow(raw sql.NullString) (*api.TaskScope, error) {
 	if scope == nil {
 		return nil, nil
 	}
-	if scope.Mode != "" && !slices.Contains(api.AllTaskScopeModeValues(), scope.Mode) {
+	if scope.Mode == "" {
+		// JSON null and a missing field both leave a Go string empty.
+		// Only an omitted mode inherits the default.
+		var stored struct {
+			Mode json.RawMessage `json:"mode"`
+		}
+		if err := db.UnmarshalJSON(raw, &stored); err != nil {
+			return nil, fmt.Errorf("worker scope mode: %w", err)
+		}
+		if stored.Mode != nil {
+			return nil, errors.New("worker scope: empty mode")
+		}
+	} else if !slices.Contains(api.AllTaskScopeModeValues(), scope.Mode) {
 		return nil, fmt.Errorf("worker scope: unknown mode %q", scope.Mode)
 	}
 	normalized := scope.Normalized()
@@ -196,7 +208,7 @@ func readOutput(task *api.WorkerTask, rawScope, rawResult, rawMerge sql.NullStri
 }
 
 func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.WorkerTask) error {
-	rows, err := db.New(database).WorkerPrerequisiteStates(ctx, task.ID)
+	rows, err := db.New(database).WorkerPrerequisiteStates(ctx, db.WorkerPrerequisiteStatesParams{ConsumerID: task.ID})
 	if err != nil {
 		return err
 	}
@@ -222,6 +234,9 @@ func Prerequisite(row db.WorkerPrerequisiteStatesRow) Dependency {
 	upstream := api.WorkerTask{Status: api.WorkerStatus(row.Status)}
 	if err := readOutput(&upstream, row.ScopeJson, row.ResultJson, row.MergeStatus); err != nil {
 		return Dependency{State: api.WorkerDependencyStateUnreadable, Damage: err}
+	}
+	if upstream.Status == api.WorkerStatusComplete && upstream.Result == nil {
+		return Dependency{State: api.WorkerDependencyStateUnreadable, Damage: fmt.Errorf("%w: missing producer result", db.ErrDamaged)}
 	}
 	if upstream.Result != nil {
 		if _, declared := upstream.Result.DeclaredStatus(); !declared {
