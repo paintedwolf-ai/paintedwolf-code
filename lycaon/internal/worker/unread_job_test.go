@@ -529,7 +529,7 @@ func TestDamagedWorkerJSONFieldsAreNotTickedOffUntilRepaired(t *testing.T) {
 // still reaches and delivers later pages, and a later pass starting from the
 // front delivers the first page once repaired.
 func TestPendingOutcomesPaginatePastUnreadableFirstPage(t *testing.T) {
-	q, _ := queueThatFailsOnce(t)
+	q, database := queueThatFailsOnce(t)
 	q.store.outcomePageLimit = 2
 	var ids []string
 	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
@@ -551,6 +551,13 @@ func TestPendingOutcomesPaginatePastUnreadableFirstPage(t *testing.T) {
 	}
 
 	poller, view := tellingPoller(q)
+	var pageErr error
+	database.During("-- name: ListPendingWorkerOutcomeIDs ", 2, func() {
+		pageErr = poller.deliverPendingOutcomes(t.Context())
+	})
+	if !testdbfixture.IsArmedFailure(pageErr) || len(view.told) != 0 {
+		t.Fatalf("page after damaged jobs: error=%v delivered=%v", pageErr, view.told)
+	}
 	testutil.FailErr(t, "pass 1 across pages", poller.deliverPendingOutcomes(t.Context()))
 	if !slices.Equal(view.told, ids[2:]) {
 		t.Fatalf("pass 1 told=%v, want later pages %v", view.told, ids[2:])
