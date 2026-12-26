@@ -20,6 +20,7 @@ func Descriptor(d workerworkspace.Descriptor, marks *workerworkspace.ChangeMarks
 		WorkspaceKey:   d.WorkspaceKey,
 		WorkerRecordID: d.WorkerRecordID,
 		BindingJobID:   d.BindingJobID,
+		Preparation:    d.Preparation,
 		Label:          d.Label(),
 		WorkerName:     d.WorkerName,
 		AgentType:      d.AgentType,

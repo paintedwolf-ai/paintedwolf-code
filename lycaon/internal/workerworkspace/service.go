@@ -59,6 +59,7 @@ type Descriptor struct {
 	WorkspaceKey   string
 	WorkerRecordID string
 	BindingJobID   string
+	Preparation    int64
 	WorkerName     string
 	AgentType      string
 	Brief          string
@@ -230,7 +231,6 @@ func (s *Service) Stats() Stats {
 type laneBinding struct {
 	descriptor  Descriptor
 	bindingTask *wire.WorkerTask
-	preparation int64
 }
 
 // Descriptors returns the session family's worker workspaces grouped by
@@ -490,11 +490,12 @@ func (s *Service) buildLaneBinding(
 		BranchRoot:     branchRoot,
 		ChildSessionID: strings.TrimSpace(latest.ChildSessionID),
 		LaneGeneration: laneGen,
+		Preparation:    preparation,
 	}
 	if bindingTask != nil {
 		desc.BindingJobID = bindingTask.ID
 	}
-	return laneBinding{descriptor: desc, bindingTask: bindingTask, preparation: preparation}, nil
+	return laneBinding{descriptor: desc, bindingTask: bindingTask}, nil
 }
 
 func (s *Service) classifyLaneState(

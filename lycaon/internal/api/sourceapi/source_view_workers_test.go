@@ -63,7 +63,14 @@ func TestWorkerWorkspaceHelpersAndDescriptorMapping(t *testing.T) {
 		t.Fatal("expected different states to be unequal")
 	}
 
-	// workersource.Descriptor with nil, ready, and unavailable marks
+	cleared := workerworkspace.Descriptor{WorkspaceKey: "k1", Preparation: 2, State: workerworkspace.StateCleared}
+	before := workersource.Descriptor(cleared, nil)
+	cleared.Preparation++
+	after := workersource.Descriptor(cleared, nil)
+	if after.Preparation != cleared.Preparation || workerDescriptorsEqual([]wire.WorkerWorkspaceDescriptor{before}, []wire.WorkerWorkspaceDescriptor{after}) {
+		t.Fatalf("cleared workspace replacement lost in projection: %+v -> %+v", before, after)
+	}
+
 	desc := workerworkspace.Descriptor{
 		WorkspaceKey:   "k1",
 		WorkerRecordID: "rec-1",

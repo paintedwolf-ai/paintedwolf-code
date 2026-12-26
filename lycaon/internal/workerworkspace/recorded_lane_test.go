@@ -71,21 +71,22 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	})
 	owner := people.Person{ID: sess.OwnerPersonID}
 	defer svc.Close()
-	record := func(op, root string, generation int64) {
+	record := func(op, root string, generation int64) int64 {
 		t.Helper()
-		_, err := records.RecordPreparation(t.Context(), actor, workerrecords.Op{ID: op}, w.WorkerID, workerrecords.Preparation{
+		receipt, err := records.RecordPreparation(t.Context(), actor, workerrecords.Op{ID: op}, w.WorkerID, workerrecords.Preparation{
 			PreparationRef: root, BindingGeneration: generation,
 		})
 		testutil.FailErr(t, "record lane", err)
+		return receipt.Generation
 	}
-	record("original", previous, 1)
+	original := record("original", previous, 10)
 	first, err := svc.DescriptorForJob(t.Context(), owner, project.ID, sess.ID, id)
 	testutil.FailErr(t, "read first lane", err)
-	if first.BindingJobID != id || first.BranchRoot != previous {
+	if first.Preparation != original || first.BindingJobID != id || first.BranchRoot != previous {
 		t.Fatalf("job binding = %+v", first)
 	}
 	root := filepath.Join(filepath.Dir(previous), "new-lane")
-	record("prepare", root, 2)
+	prepared := record("prepare", root, 20)
 	desc, err := svc.DescriptorForJob(t.Context(), owner, project.ID, sess.ID, id)
 	testutil.FailErr(t, "read missing lane", err)
 	if desc.BindingJobID != "" || desc.State != workerworkspace.StateRecovering || desc.Incarnation != "" || desc.BranchRoot != root {
@@ -101,7 +102,7 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	writeBranchMeta(t, root, project, true)
 	desc, err = svc.DescriptorForJob(t.Context(), owner, project.ID, sess.ID, id)
 	testutil.FailErr(t, "read recovered lane", err)
-	if desc.BindingJobID != "" || desc.State != workerworkspace.StateReady || desc.BranchRoot != root || desc.Incarnation == "" {
+	if desc.Preparation != prepared || desc.BindingJobID != "" || desc.State != workerworkspace.StateReady || desc.BranchRoot != root || desc.Incarnation == "" {
 		t.Fatalf("restored lane = %+v", desc)
 	}
 	live, err := svc.Resolve(t.Context(), owner, project.ID, sess.ID, first.WorkspaceKey, desc.Incarnation, workerworkspace.IntentLive)
@@ -145,7 +146,7 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	case err := <-old:
 		t.Fatalf("previous preparation did not enter restore: %v", err)
 	}
-	record("refresh", b.Root, 3)
+	refreshed := record("refresh", b.Root, 20)
 	file := filepath.Join(b.Root, "edit.txt")
 	testutil.FailErr(t, "edit", os.WriteFile(file, []byte("refresh"), 0o600))
 	_, err = workspace.PublishBranchCheckpoint(t.Context(), b.Root)
@@ -153,7 +154,7 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	testutil.FailErr(t, "evict", mgr.EvictWorkerBranch(t.Context(), b.Root))
 	cleared, err := svc.DescriptorForJob(t.Context(), owner, project.ID, sess.ID, id)
 	testutil.FailErr(t, "read evicted lane", err)
-	if cleared.State != workerworkspace.StateCleared || cleared.BindingJobID != "" || cleared.WorkspaceKey != first.WorkspaceKey {
+	if cleared.Preparation != refreshed || cleared.State != workerworkspace.StateCleared || cleared.BindingJobID != "" || cleared.WorkspaceKey != first.WorkspaceKey {
 		t.Fatalf("cleared lane = %+v", cleared)
 	}
 	res, err = svc.Resolve(ctx, owner, project.ID, sess.ID, first.WorkspaceKey, "", workerworkspace.IntentRestore)
@@ -163,6 +164,9 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	}
 	testutil.FailErr(t, "restore latest preparation", err)
 	defer res.Release()
+	if res.Descriptor.Preparation != cleared.Preparation || res.Descriptor.Incarnation == "" {
+		t.Fatalf("restore changed preparation or failed to open it: %+v -> %+v", cleared, res.Descriptor)
+	}
 	bytes, err := os.ReadFile(file)
 	testutil.FailErr(t, "read restored edit", err)
 	if string(bytes) != "refresh" || !res.Restore.Restored || res.Lease.Root != b.Root || res.BindingJobID != "" || branches.calls.Load() != 0 {

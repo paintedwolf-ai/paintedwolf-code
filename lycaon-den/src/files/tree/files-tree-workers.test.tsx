@@ -769,7 +769,6 @@ describe("FilesTree Workers section UI", () => {
     const joinedPromise = restoreWorkerWorkspace(client, "p1", "chat-sf", "ws-single-flight");
     expect(restoreSpy).toHaveBeenCalledTimes(1);
 
-    recordWorkerWorkspaces("p1", [clearedWs]);
     // Resolve Restore with unavailable + substituted file counts and verify both surfaces link to worker detail.
     resolveRestore({
       descriptor: { ...clearedWs, state: "ready", incarnation: "inc-2" },
@@ -779,6 +778,7 @@ describe("FilesTree Workers section UI", () => {
       substituted_files: ["data/base.bin", "data/extra.bin"],
     });
     await joinedPromise;
+    recordWorkerWorkspaces("p1", [clearedWs]);
 
     // Tree row shows only the highest-priority restore count in compact form (full copy in data-tip / aria-label).
     const treeUnavail = await screen.findByTestId("files-tree-workspace-restore-unavailable");

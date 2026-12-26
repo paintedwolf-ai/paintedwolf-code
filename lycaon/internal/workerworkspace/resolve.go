@@ -140,7 +140,7 @@ func (s *Service) leaseLive(ctx context.Context, b *laneBinding) (*worker.Branch
 	if s.branches == nil {
 		return nil, worker.ErrWorkerBranchUnread
 	}
-	lease, _, err := s.branches.LeasePreparedBranch(ctx, b.descriptor.WorkerRecordID, b.preparation, false)
+	lease, _, err := s.branches.LeasePreparedBranch(ctx, b.descriptor.WorkerRecordID, b.descriptor.Preparation, false)
 	return lease, err
 }
 
@@ -250,7 +250,7 @@ func (s *Service) runRestoreSingleFlight(ctx context.Context, b *laneBinding) (R
 	if err := ctx.Err(); err != nil {
 		return RestoreResult{}, err
 	}
-	key := restoreKey{workspace: b.descriptor.WorkspaceKey, job: b.descriptor.BindingJobID, preparation: b.preparation}
+	key := restoreKey{workspace: b.descriptor.WorkspaceKey, job: b.descriptor.BindingJobID, preparation: b.descriptor.Preparation}
 	s.restoreMu.Lock()
 	if s.closed {
 		s.restoreMu.Unlock()
@@ -313,7 +313,7 @@ func (s *Service) runRestoreFlight(flightCtx context.Context, key restoreKey, f 
 		err    error
 	)
 	if binding.bindingTask == nil {
-		lease, report.Rebuilt, err = s.branches.LeasePreparedBranch(runCtx, binding.descriptor.WorkerRecordID, binding.preparation, true)
+		lease, report.Rebuilt, err = s.branches.LeasePreparedBranch(runCtx, binding.descriptor.WorkerRecordID, binding.descriptor.Preparation, true)
 	} else {
 		_, lease, report, err = s.branches.EnsureWorkerBranch(runCtx, binding.bindingTask.ID)
 	}

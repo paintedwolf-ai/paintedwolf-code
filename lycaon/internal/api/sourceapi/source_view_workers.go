@@ -26,25 +26,11 @@ type workerWorkspaceProjection struct {
 	familySessions map[string]struct{}
 }
 
-// workerDescriptorKey is the comparison tuple for chat-switch replacement.
-type workerDescriptorKey struct {
-	workspaceKey string
-	bindingJobID string
-	incarnation  string
-	state        wire.WorkerWorkspaceState
-}
-
 func workerDescriptorsEqual(a, b []wire.WorkerWorkspaceDescriptor) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if (workerDescriptorKey{a[i].WorkspaceKey, a[i].BindingJobID, a[i].Incarnation, a[i].State}) !=
-			(workerDescriptorKey{b[i].WorkspaceKey, b[i].BindingJobID, b[i].Incarnation, b[i].State}) {
-			return false
-		}
-	}
-	return true
+	return slices.EqualFunc(a, b, func(x, y wire.WorkerWorkspaceDescriptor) bool {
+		return x.WorkspaceKey == y.WorkspaceKey && x.Preparation == y.Preparation &&
+			x.BindingJobID == y.BindingJobID && x.Incarnation == y.Incarnation && x.State == y.State
+	})
 }
 
 func (s *Trees) chatWorkerWorkspaces(ctx context.Context, scope pagedview.Scope, chatID string, includeWorkers bool) (workerWorkspaceProjection, error) {
@@ -155,12 +141,12 @@ func (s *Trees) refreshTreeWorkers(ctx context.Context, view *sourceView) {
 		s.markTreeWorkersUnavailable(view, chatID)
 		return
 	}
-	clearedUnavailable := view.navigation.workersUnavailable
+	detailsChanged := view.navigation.workersUnavailable || !workerDescriptorsEqual(view.navigation.workers, proj.details)
 	view.navigation.workers = proj.details
 	view.navigation.workerBranchRoots = proj.branchRoots
 	view.navigation.workerFamilySessions = proj.familySessions
 	view.navigation.workersUnavailable = false
-	if clearedUnavailable {
+	if detailsChanged {
 		view.projectionRevision = uuid.NewString()
 	}
 	view.mu.Unlock()
@@ -168,7 +154,7 @@ func (s *Trees) refreshTreeWorkers(ctx context.Context, view *sourceView) {
 	if changed {
 		s.retainSourceWork(view, tree.Prepare())
 		view.notifier.Notify(true)
-	} else if clearedUnavailable {
+	} else if detailsChanged {
 		view.notifier.Notify(true)
 	}
 }
