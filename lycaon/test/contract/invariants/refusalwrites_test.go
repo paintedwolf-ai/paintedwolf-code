@@ -559,7 +559,7 @@ func replaceOuterMapMap(m map[string]map[string]any) { m["other"] = nil }
 			result := invariants.Evaluate(corpus, rule)
 			invariantstest.Expect(t, result, outcome, tc.sites)
 			if outcome == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, ownerFile, 40, funcKey)
+				invariantstest.ExpectSite(t, result.Violations, ownerFile, 39, funcKey)
 			}
 		})
 	}
