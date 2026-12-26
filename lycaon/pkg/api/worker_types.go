@@ -321,6 +321,12 @@ const (
 	WorkspaceProvisionDirectCopy WorkspaceProvisionStrategy = "direct_copy"
 )
 
+// WorkerSourceCall identifies the originating tool call for idempotent enqueue.
+type WorkerSourceCall struct {
+	ID         string
+	ArgsDigest string
+}
+
 type WorkerTask struct {
 	Label             string                  `json:"label"`
 	Dependencies      []WorkerDependency      `json:"dependencies,omitempty"`
@@ -343,8 +349,7 @@ type WorkerTask struct {
 	DelegationID      string                  `json:"delegation_id,omitempty"`
 	LegID             string                  `json:"leg_id,omitempty"`
 	ParentSessionID   string                  `json:"parent_session_id,omitempty"`
-	SourceToolCallID  string                  `json:"-"`
-	SourceArgsDigest  string                  `json:"-"`
+	SourceCall        WorkerSourceCall        `json:"-"`
 	WorkflowRunID     string                  `json:"workflow_run_id,omitempty"`
 	WorkflowPhase     string                  `json:"workflow_phase,omitempty"`
 	WorkflowWorkID    string                  `json:"workflow_work_id,omitempty"`

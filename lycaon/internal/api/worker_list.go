@@ -302,7 +302,7 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 			if strings.TrimSpace(task.ParentSessionID) != "" {
 				parentSessionID = task.ParentSessionID
 			}
-			sourceCallID = task.SourceToolCallID
+			sourceCallID = task.SourceCall.ID
 		}
 	}
 	summary, err := s.loadRoundWorkerSummary(ctx, parentSessionID, r.JobID, sourceCallID)

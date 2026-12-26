@@ -57,18 +57,18 @@ func (q *SQLQueue) enqueueAdmitted(ctx context.Context, projectID string, task a
 }
 
 func (q *SQLQueue) idempotentTask(ctx context.Context, task api.WorkerTask) (*api.WorkerTask, bool) {
-	if strings.TrimSpace(task.ParentSessionID) == "" || strings.TrimSpace(task.SourceToolCallID) == "" {
+	if strings.TrimSpace(task.ParentSessionID) == "" || strings.TrimSpace(task.SourceCall.ID) == "" {
 		return nil, false
 	}
-	current, err := q.reads.TaskReceipt(ctx, task.ParentSessionID, task.SourceToolCallID)
+	current, err := q.reads.TaskReceipt(ctx, task.ParentSessionID, task.SourceCall.ID)
 	return current, err == nil && current != nil
 }
 
 func compareTaskReceipt(current *api.WorkerTask, proposed api.WorkerTask) error {
-	if current != nil && current.SourceArgsDigest == proposed.SourceArgsDigest && proposed.SourceArgsDigest != "" {
+	if current != nil && current.SourceCall.ArgsDigest == proposed.SourceCall.ArgsDigest && proposed.SourceCall.ArgsDigest != "" {
 		return nil
 	}
-	return fmt.Errorf("task tool call %s was already used for different arguments", proposed.SourceToolCallID)
+	return fmt.Errorf("task tool call %s was already used for different arguments", proposed.SourceCall.ID)
 }
 
 // PrepareEnqueue applies queue invariants without writing.

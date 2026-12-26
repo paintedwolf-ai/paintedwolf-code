@@ -165,7 +165,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		if err := ApplyEnqueueDefaults(&task, projScope, deps.Workers); err != nil {
 			return "", err
 		}
-		task.SourceToolCallID = strings.TrimSpace(tctx.Identity.ToolCallID)
+		task.SourceCall.ID = strings.TrimSpace(tctx.Identity.ToolCallID)
 		if deps.BindWorkflowTask != nil {
 			if err := deps.BindWorkflowTask(ctx, tctx, identity.WorkflowWorkID, &task); err != nil {
 				return "", err
@@ -181,7 +181,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			task.Prompt += "\n\nOrientation: this scope is a git checkout (linked worktree or submodule) without VCS access in this workspace; history or branch work belongs to a read-scoped leg or the coordinator."
 		}
 
-		task.SourceArgsDigest = sourceDigest
+		task.SourceCall.ArgsDigest = sourceDigest
 		created, discardOnFail, err := ensureTaskWorker(ctx, deps, tctx, task, name, brief, plannedWorker)
 		if err != nil {
 			return "", runstate.RefuseToolCall("task", err)

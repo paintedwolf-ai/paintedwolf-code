@@ -95,8 +95,8 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 		DelegationID:      db.NullString(task.DelegationID),
 		LegID:             db.NullString(task.LegID),
 		ParentSessionID:   db.NullString(task.ParentSessionID),
-		SourceToolCallID:  task.SourceToolCallID,
-		SourceArgsDigest:  task.SourceArgsDigest,
+		SourceToolCallID:  task.SourceCall.ID,
+		SourceArgsDigest:  task.SourceCall.ArgsDigest,
 		ChildSessionID:    db.NullString(task.ChildSessionID),
 		WorkflowRunID:     db.NullString(task.WorkflowRunID),
 		WorkflowPhase:     task.WorkflowPhase,
@@ -128,7 +128,7 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 	if err != nil {
 		return err
 	}
-	if err := queries.BindWatchWorker(ctx, task.ID, task.ParentSessionID, task.SourceToolCallID); err != nil {
+	if err := queries.BindWatchWorker(ctx, task.ID, task.ParentSessionID, task.SourceCall.ID); err != nil {
 		return err
 	}
 	for _, id := range task.AfterWorkers {

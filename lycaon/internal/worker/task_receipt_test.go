@@ -52,7 +52,7 @@ func TestTaskToolReplaysReceiptAfterWorkflowMovedOn(t *testing.T) {
 			return "Bound assignment", nil
 		},
 		TaskReceipt: func(_ context.Context, parent, call string) (*api.WorkerTask, error) {
-			if enqueued.SourceToolCallID == call && enqueued.ParentSessionID == parent {
+			if enqueued.SourceCall.ID == call && enqueued.ParentSessionID == parent {
 				return &enqueued, nil
 			}
 			return nil, nil
@@ -170,7 +170,7 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 	}, worker.TaskToolDeps{
 		Plan: planSvc,
 		TaskReceipt: func(_ context.Context, parent, call string) (*api.WorkerTask, error) {
-			if enqueued.SourceToolCallID == call && enqueued.ParentSessionID == parent {
+			if enqueued.SourceCall.ID == call && enqueued.ParentSessionID == parent {
 				return &enqueued, nil
 			}
 			return nil, nil
