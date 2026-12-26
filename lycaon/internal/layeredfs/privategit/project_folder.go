@@ -30,6 +30,10 @@ func OpenProjectGitFolder(path string) (*os.Root, error) {
 }
 
 func resolvedFolderName(path string) (string, error) {
+	if strings.TrimSpace(path) == "" {
+		return "", ErrUnauthorizedGitTarget
+	}
+	path = filepath.Clean(path)
 	parent, err := ResolveProjectPath(filepath.Dir(path))
 	if err != nil {
 		return "", err

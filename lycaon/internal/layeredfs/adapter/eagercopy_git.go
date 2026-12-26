@@ -234,16 +234,10 @@ func resolveAndValidateGitSpec(spec SeedGitRepoSpec) (*seedGitSource, error) {
 
 	target := spec.SourceGitPath
 	if spec.IsGitlink {
-		line := strings.TrimSpace(spec.GitlinkContent)
-		if !strings.HasPrefix(line, "gitdir:") {
+		var err error
+		target, err = privategit.ParseGitdirPointer(worktreeDir, spec.GitlinkContent)
+		if err != nil {
 			return nil, unauthorizedGitError("invalid gitlink syntax")
-		}
-		target = strings.TrimSpace(strings.TrimPrefix(line, "gitdir:"))
-		if target == "" || strings.ContainsRune(target, 0) {
-			return nil, unauthorizedGitError("empty gitlink target")
-		}
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(worktreeDir, target)
 		}
 	}
 	git, err := privategit.OpenProjectGitFolder(target)

@@ -104,9 +104,9 @@ func resolveSourceRepoLayout(
 		if rErr != nil {
 			return sourceRepoLayout{}, rErr
 		}
-		target, ok := parseGitdirPointer(worktreeDir, string(raw))
-		if !ok {
-			return sourceRepoLayout{}, ErrUnauthorizedGitTarget
+		target, err := ParseGitdirPointer(worktreeDir, string(raw))
+		if err != nil {
+			return sourceRepoLayout{}, err
 		}
 		gitDir = canonicalCleanPath(target)
 		if gitDir == "" || isUnderAny(gitDir, forbiddenDirs) {
@@ -169,21 +169,6 @@ func resolveSourceRepoLayout(
 func (m *Manager) SourceObjectDirs(viewID, projectDir, repoRel string, granted []string) ([]string, error) {
 	layout, err := resolveSourceRepoLayout(projectDir, repoRel, granted, forbiddenTargetDirs(m, viewID))
 	return layout.objectDirs, err
-}
-
-func parseGitdirPointer(baseDir, content string) (string, bool) {
-	line := strings.TrimSpace(content)
-	if !strings.HasPrefix(line, "gitdir:") {
-		return "", false
-	}
-	val := strings.TrimSpace(strings.TrimPrefix(line, "gitdir:"))
-	if val == "" || strings.ContainsRune(val, 0) {
-		return "", false
-	}
-	if !filepath.IsAbs(val) {
-		val = filepath.Join(baseDir, val)
-	}
-	return filepath.Clean(val), true
 }
 
 func resolveCommonDirFile(gitDir string) (string, bool, error) {

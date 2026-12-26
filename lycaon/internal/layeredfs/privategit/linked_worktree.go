@@ -62,6 +62,15 @@ func linkedTarget(git *os.Root, marker string) (string, error) {
 	return ResolveMarker(git.Name(), raw)
 }
 
+// ParseGitdirPointer resolves the gitdir: line of a worktree's .git file.
+func ParseGitdirPointer(baseDir, content string) (string, error) {
+	raw, ok := strings.CutPrefix(strings.TrimSpace(content), "gitdir:")
+	if !ok {
+		return "", ErrUnauthorizedGitTarget
+	}
+	return ResolveMarker(baseDir, []byte(raw))
+}
+
 // ResolveMarker reads the target of a gitdir or commondir marker relative to its folder.
 func ResolveMarker(gitDir string, raw []byte) (string, error) {
 	val := strings.TrimSpace(string(raw))
