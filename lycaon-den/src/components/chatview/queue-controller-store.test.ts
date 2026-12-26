@@ -145,6 +145,7 @@ describe("createQueueController with real store and queue actions", () => {
             ...initialItems,
           ],
           hold: hostArranging,
+          arranging: hostArranging,
           sending: false,
           revision: hostRevision,
         })),

@@ -323,7 +323,12 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
   createEffect(
     () => [deps.sessionId(), deps.appStore.state.queueDraft, deps.appStore.state.sidecarStatus] as const,
     ([sid, draft, status]) => {
-      if (status === "connected" || status === undefined) untrack(() => reconcile(false, sid, draft));
+      if (status === "connected" || status === undefined) {
+        untrack(() => {
+          const target = arrangeSessionId || sid;
+          reconcile(false, target, target === sid ? draft : null);
+        });
+      }
     },
   );
 
