@@ -376,7 +376,8 @@ func (l *WaitSubscriptions) matchInput(ctx context.Context, sessionID string, pe
 	if !isOwedParentWorkerWake(pending.wake, pending.completingJobID) {
 		return in
 	}
-	worker, nameErr := l.workerName(ctx, pending.completingJobID)
+	worker, nameErr := l.workerName(ctx, wakeWorkerJob(in.Wake, in.Subject, in.CompletingJobID))
+	in.nameUnread = nameErr != nil
 	whole, hasGeneration, wholeErr := l.Cycles.WholeSetWait(ctx, sessionID, pending.completingJobID)
 	overlayDue, overlayErr := l.OverlayPromoteDue(ctx, sessionID)
 	in.Worker, in.WholeSet, in.hasGeneration, in.OverlayPromoteDue = worker, whole, hasGeneration, overlayDue
@@ -445,15 +446,8 @@ func (l *WaitSubscriptions) matchesActiveWait(ctx context.Context, sessionID str
 }
 
 func isOwedParentWorkerWake(wake anchor.ID, completingJobID string) bool {
-	if strings.TrimSpace(completingJobID) != "" {
-		return true
-	}
-	switch wake {
-	case anchor.WorkerTaskFinished, anchor.LegFinished, anchor.WorkerRoundNotice, anchor.WorkerPrerequisiteBlocked, anchor.WorkerMessageReceived:
-		return true
-	default:
-		return false
-	}
+	return strings.TrimSpace(completingJobID) != "" || anchor.AboutRunningWorker(wake) ||
+		wake == anchor.WorkerTaskFinished || wake == anchor.LegFinished
 }
 
 func holdReasonForKind(kind SleepHoldKind) api.WakeReason {

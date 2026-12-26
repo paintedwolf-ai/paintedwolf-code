@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -48,7 +49,7 @@ func (c *ww03ManualClock) Advance(d time.Duration) time.Time {
 	return c.Now()
 }
 
-func ww03WaitFixture(t *testing.T, clock *ww03ManualClock, profiles map[string]map[string]bool, workerKnown func(context.Context, string, string) bool) (*LoopEngine, *awaitstore.Store, *tools.DefaultRegistry) {
+func ww03WaitFixture(t *testing.T, clock *ww03ManualClock, profiles map[string]map[string]bool, workerKnown func(context.Context, string, string) (bool, error)) (*LoopEngine, *awaitstore.Store, *tools.DefaultRegistry) {
 	t.Helper()
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "s1", testdbseed.DefaultProjectID)
@@ -56,7 +57,7 @@ func ww03WaitFixture(t *testing.T, clock *ww03ManualClock, profiles map[string]m
 	loop := NewLoopEngine()
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
 	if workerKnown == nil {
-		workerKnown = func(context.Context, string, string) bool { return true }
+		workerKnown = func(context.Context, string, string) (bool, error) { return true, nil }
 	}
 	deps := WaitToolDeps{
 		Store:             store,
@@ -301,7 +302,7 @@ func TestWW03C03DeadlinesResume(t *testing.T) {
 		testutil.FailErr(t, "register restarted wait", RegisterWaitTool(restartedReg, restarted.Subscriptions, WaitToolDeps{
 			Store:          store,
 			RuntimeContext: t.Context(),
-			WorkerKnown:    func(context.Context, string, string) bool { return true },
+			WorkerKnown:    func(context.Context, string, string) (bool, error) { return true, nil },
 		}))
 
 		out, err := restartedReg.Run(t.Context(), "wait", map[string]any{"resume": true}, tctx)
@@ -449,7 +450,7 @@ func TestWW03C02EligibilityAlternatives(t *testing.T) {
 			orchestration.ProfileCoordinator: {"next_worker_done": true, "process_done": true, "http_ready": true},
 			"worker_readonly":                {"http_ready": true, "port_ready": true},
 		}
-		known := func(_ context.Context, _, h string) bool { return h == "worker-known" }
+		known := func(_ context.Context, _, h string) (bool, error) { return h == "worker-known", nil }
 		loop, _, reg := ww03WaitFixture(t, nil, profiles, known)
 		loop.SetDeps(busyWaitLoopDeps())
 
@@ -593,7 +594,7 @@ func TestWW03C04WorkersWorkflow(t *testing.T) {
 	t.Run("next_worker_done_qualifying_and_control", func(t *testing.T) {
 		named := []WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}
 		// Qualifying: watched worker finishes.
-		inQual := waitMatchInput{Wake: anchor.WorkerTaskFinished, CompletingJobID: "worker-a", WorkerHandles: []string{"worker-a"}}
+		inQual := waitMatchInput{Wake: anchor.WorkerTaskFinished, CompletingJobID: "worker-a", hasGeneration: true, WholeSet: workeroutcomes.WholeSetProjection{Known: true}, WorkerHandles: []string{"worker-a"}}
 		if !waitEventMatches(named, inQual) {
 			t.Fatal("next_worker_done did not match qualifying worker-a")
 		}
@@ -602,7 +603,7 @@ func TestWW03C04WorkersWorkflow(t *testing.T) {
 			t.Fatalf("qualifying next_worker_done cond = %+v ok=%v", cond, ok)
 		}
 		// Nonqualifying control: different worker finishes.
-		inNonQual := waitMatchInput{Wake: anchor.WorkerTaskFinished, CompletingJobID: "worker-b", WorkerHandles: []string{"worker-a"}}
+		inNonQual := waitMatchInput{Wake: anchor.WorkerTaskFinished, CompletingJobID: "worker-b", hasGeneration: true, WholeSet: workeroutcomes.WholeSetProjection{Known: true}, WorkerHandles: []string{"worker-a"}}
 		if waitEventMatches(named, inNonQual) {
 			t.Fatal("next_worker_done matched nonqualifying worker-b")
 		}

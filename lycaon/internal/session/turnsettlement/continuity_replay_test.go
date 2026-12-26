@@ -243,7 +243,7 @@ func (f *replayFixture) mountHostServices() {
 		Store:          f.awaitDB,
 		Watches:        f.watchDB,
 		RuntimeContext: t.Context(),
-		WorkerKnown:    func(context.Context, string, string) bool { return true },
+		WorkerKnown:    func(context.Context, string, string) (bool, error) { return true, nil },
 	})
 	testutil.FailErr(t, "RegisterWaitTool", err)
 

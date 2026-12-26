@@ -81,7 +81,7 @@ func newNamedWait(t *testing.T) *namedWait {
 		Store: f.leases, Watches: watches, WorkerKnown: known, RuntimeContext: t.Context(), WaitReports: worker.DefaultWorkersConfig().Wait,
 	}))
 	testutil.FailErr(t, "register watch", watch.RegisterWatchTools(f.reg, watch.ToolDeps{
-		Store: watches, WorkerKnown: func(session, handle string) bool { return known(t.Context(), session, handle) },
+		Store: watches, WorkerKnown: known,
 	}))
 	return f
 }
@@ -202,7 +202,13 @@ func TestNamedWaitReceivesRunningWorkerNotices(t *testing.T) {
 			}
 			nudge(peer)
 			f.checkActive(true)
+			f.db.Arm("GetWorkerJobNames", 1)
 			nudge(id)
+			if !f.db.Fired() {
+				t.Fatal("notice bypassed the worker name lookup")
+			}
+			f.checkActive(true)
+			f.loop.Subscriptions.AskAgain(t.Context())
 			f.checkActive(false)
 		})
 	}
@@ -225,13 +231,13 @@ func TestNamedWaitRequiresCurrentRoundDuringRepair(t *testing.T) {
 	f.job(peer, "child-peer", "job-peer", "parent")
 	f.arm()
 	f.repair = peer
-	if _, ok, err := f.loop.Cycles.WholeSetWait(t.Context(), "parent", old); err == nil || ok {
+	if proj, ok, err := f.loop.Cycles.WholeSetWait(t.Context(), "parent", old); err == nil || ok || proj.Unknown == nil || proj.Unknown.Kind != workeroutcomes.ReadUnknownRecoveryRequired {
 		t.Fatalf("repair read guard=%v error=%v", ok, err)
 	}
 	f.loop.Cycles.OnWorkerCycleTerminal(t.Context(), "parent", old)
 	f.checkActive(true)
 	f.repair = ""
-	f.loop.Cycles.OnWorkerCycleTerminal(t.Context(), "parent", old)
+	f.loop.Subscriptions.AskAgain(t.Context())
 	f.checkActive(true)
 	settle(current)
 	f.loop.Cycles.OnWorkerCycleTerminal(t.Context(), "parent", current)

@@ -88,9 +88,7 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 		Store:             watchStore,
 		ProfileConditions: watchConditions,
 		SecretMatcher:     b.security.Matcher,
-		WorkerKnown: func(sessionID, handle string) bool {
-			return workerKnownFn == nil || workerKnownFn(b.startup.ctx, sessionID, handle)
-		},
+		WorkerKnown:       workerKnownFn,
 		ProcessKnown: func(sessionID, handle string) bool {
 			if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Processes == nil || b.sessions.Manager.Processes.Background == nil {
 				return true

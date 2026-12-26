@@ -48,7 +48,7 @@ func TestWaitWithWatchMatchModeTimeoutsUntilCompleteAndResume(t *testing.T) {
 			"implement": {"process_done": true, "watch_match": true},
 		},
 		RuntimeContext: t.Context(),
-		WorkerKnown:    func(context.Context, string, string) bool { return true },
+		WorkerKnown:    func(context.Context, string, string) (bool, error) { return true, nil },
 	})
 	testutil.FailErr(t, "register wait tool", err)
 

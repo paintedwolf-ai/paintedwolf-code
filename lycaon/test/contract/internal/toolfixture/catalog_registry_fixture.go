@@ -237,7 +237,7 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 		contractcheck.FailErr(t, "worker.RegisterWorkerTools failed", err)
 	}
 	if err := loopwake.RegisterWaitTool(rt.Registry, loopwake.NewLoopEngine().Subscriptions, loopwake.WaitToolDeps{
-		WorkerKnown: func(context.Context, string, string) bool { return true },
+		WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil },
 	}); err != nil {
 		contractcheck.FailErr(t, "loopwake.RegisterWaitTool failed", err)
 	}

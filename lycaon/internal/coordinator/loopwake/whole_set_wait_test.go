@@ -124,7 +124,7 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 		WaitReports:    workeroutcomes.WaitReports{InstructionsUnreadable: "failure-detail", AllIdle: "idle-detail", DecisionPending: "decision-detail", PrerequisiteAction: "prerequisite-detail", RecoveryRequired: "repair-detail", DispatchedFinished: "finished-detail"},
 		Watches:        h.watchDB,
 		RuntimeContext: t.Context(),
-		WorkerKnown:    func(context.Context, string, string) bool { return true },
+		WorkerKnown:    func(context.Context, string, string) (bool, error) { return true, nil },
 	})
 	testutil.FailErr(t, "RegisterWaitTool", err)
 	return h
@@ -857,7 +857,7 @@ func TestWaitSelectionAcrossWorkerTransitions(t *testing.T) {
 							got = result.Status
 						}
 					case "live":
-						in := waitMatchInput{Wake: anchor.WorkerTaskFinished, WholeSet: read.WholeSetWait(""), WorkerHandles: selection.WorkerHandles}
+						in := waitMatchInput{Wake: anchor.WorkerTaskFinished, WholeSet: read.WholeSetWait(""), hasGeneration: true, WorkerHandles: selection.WorkerHandles}
 						if disposition == "finished" {
 							in.Worker = "reader"
 							in.CompletingJobID = "current"
@@ -909,16 +909,17 @@ func TestNamedWaitUsesOnlyItsCurrentRound(t *testing.T) {
 		}
 	}
 	judge(nil, "")
-	judge(&waitMatchInput{Worker: "reader", CompletingJobID: "old"}, "")
+	judge(&waitMatchInput{hasGeneration: true, Worker: "reader", CompletingJobID: "old"}, "")
 	read.Workers[0] = idleWorkerReading("parent", "reader", "new", "complete")
 	read.Workers[0].DeliveryOutstanding = true
 	read.PendingDeliveryJobs = []string{"new"}
 	judge(nil, "")
-	judge(&waitMatchInput{Worker: "reader", CompletingJobID: "new"}, string(WaitTriggerNextWorkerDone))
+	judge(&waitMatchInput{Worker: "reader", CompletingJobID: "new"}, "")
+	judge(&waitMatchInput{hasGeneration: true, Worker: "reader", CompletingJobID: "new"}, string(WaitTriggerNextWorkerDone))
 	read.Workers[0].DeliveryOutstanding = false
 	read.PendingDeliveryJobs = nil
 	judge(nil, string(WaitTriggerNextWorkerDone))
-	judge(&waitMatchInput{Worker: "reader", CompletingJobID: "old"}, "")
+	judge(&waitMatchInput{hasGeneration: true, Worker: "reader", CompletingJobID: "old"}, "")
 	read.Workers = []workeroutcomes.WorkerReading{
 		{Key: workeroutcomes.WorkerRoundKey{WorkerName: "other"}, State: workerstate.Recovering, Reason: workerstate.ReasonUnreadable, Queued: true},
 		{Key: reader.Key, State: workerstate.Waiting, Prerequisite: workeroutcomes.PrerequisiteState{Held: true, ActionableFailure: true}},

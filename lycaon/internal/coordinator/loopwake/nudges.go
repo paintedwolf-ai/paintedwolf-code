@@ -145,11 +145,17 @@ func (l *Nudges) nudgeNow(ctx context.Context, sessionID string, pending pending
 	return ticket
 }
 
-func buildWakeDedupKey(sessionID, runID string, wake anchor.ID, legID, completingJobID, leaseID string, env anchor.Envelope) wakeDedupKey {
-	jobID := strings.TrimSpace(completingJobID)
-	if jobID == "" && anchor.AboutRunningWorker(wake) {
-		jobID = strings.TrimSpace(legID)
+func wakeWorkerJob(wake anchor.ID, subject, completingJobID string) string {
+	if id := strings.TrimSpace(completingJobID); id != "" {
+		return id
 	}
+	if anchor.AboutRunningWorker(wake) {
+		return strings.TrimSpace(subject)
+	}
+	return ""
+}
+
+func buildWakeDedupKey(sessionID, runID string, wake anchor.ID, legID, completingJobID, leaseID string, env anchor.Envelope) wakeDedupKey {
 	outcome := string(wake)
 	if env.HasWorkerDecision() {
 		outcome += ":decision"
@@ -157,7 +163,7 @@ func buildWakeDedupKey(sessionID, runID string, wake anchor.ID, legID, completin
 	return wakeDedupKey{
 		owner:   strings.TrimSpace(sessionID),
 		runID:   strings.TrimSpace(runID),
-		jobID:   jobID,
+		jobID:   wakeWorkerJob(wake, legID, completingJobID),
 		attempt: env.WorkerAttempt,
 		outcome: outcome,
 		leaseID: strings.TrimSpace(leaseID),

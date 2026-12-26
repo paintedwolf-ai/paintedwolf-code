@@ -137,7 +137,7 @@ func (s *clockedSession) runWaitTool(t *testing.T, timeoutMS int) {
 	t.Helper()
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register wait", RegisterWaitTool(reg, s.loop.Subscriptions, WaitToolDeps{
-		Store: s.store, WorkerKnown: func(context.Context, string, string) bool { return true },
+		Store: s.store, WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil },
 	}))
 	_, err := reg.Run(t.Context(), "wait", map[string]any{"timeout_ms": timeoutMS}, s.toolContext("wait-"+uuid.NewString()))
 	testutil.FailErr(t, "wait", err)

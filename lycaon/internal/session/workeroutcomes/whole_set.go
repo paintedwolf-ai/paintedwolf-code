@@ -140,16 +140,22 @@ func (p WholeSetProjection) SelectInterruptions(handles []string) WholeSetProjec
 // publish a result whose delivery is still pending, but a notice for an
 // earlier round must not settle the successor's wait.
 func (p WholeSetProjection) NamedCompletion(names []string, eventName, eventJob string) string {
+	if !p.Known {
+		return ""
+	}
 	if eventJob != "" {
-		if !slices.Contains(names, eventName) {
-			return ""
+		// A standalone job is its own handle and has no successor round.
+		if eventName == "" && slices.Contains(names, eventJob) {
+			return eventJob
 		}
-		for _, w := range p.workers {
-			if w.Key.waitHandle() == eventName && w.Key.JobID != eventJob {
-				return ""
+		if slices.Contains(names, eventName) {
+			for _, w := range p.workers {
+				if w.Key.WorkerName == eventName && w.Key.JobID == eventJob {
+					return eventName
+				}
 			}
 		}
-		return eventName
+		return ""
 	}
 	for _, w := range p.workers {
 		if w.Key.JobID == "" || !w.JobStatus.IsTerminal() || w.State == workerstate.Working || w.DeliveryOutstanding {

@@ -49,7 +49,7 @@ type WaitToolDeps struct {
 	Clock             commandprogram.Clock
 	// WorkerKnown reports whether handle names a worker of the session, or a
 	// job of it that runs no worker round.
-	WorkerKnown func(ctx context.Context, sessionID, handle string) bool
+	WorkerKnown func(ctx context.Context, sessionID, handle string) (bool, error)
 }
 
 type waitSubscription struct {
@@ -278,7 +278,11 @@ func prepareWaitRequest(ctx context.Context, loop *WaitSubscriptions, deps WaitT
 		return waitRequest{}, err
 	}
 	for _, handle := range conditionTargets(request.Conditions, WaitTriggerNextWorkerDone).named {
-		if !deps.WorkerKnown(ctx, tctx.Identity.SessionID, handle) {
+		known, err := deps.WorkerKnown(ctx, tctx.Identity.SessionID, handle)
+		if err != nil {
+			return waitRequest{}, err
+		}
+		if !known {
 			return waitRequest{}, &toolrejection.ToolReject{Code: policycode.WorkerNameUnknown, Data: map[string]any{"tool": "wait", "worker": handle}}
 		}
 	}

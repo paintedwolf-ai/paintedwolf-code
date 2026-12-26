@@ -55,9 +55,10 @@ func (w workerWait) condition(proj workeroutcomes.WholeSetProjection, reports wo
 				handle = proj.NamedCompletion(w.handles, "", "")
 			}
 		} else if id := strings.TrimSpace(event.CompletingJobID); id != "" {
-			handle = event.workerHandle(id)
-			if len(w.handles) > 0 {
-				handle = proj.NamedCompletion(w.handles, handle, id)
+			if len(w.handles) == 0 {
+				handle = event.workerHandle(id)
+			} else if event.hasGeneration && !event.nameUnread {
+				handle = proj.NamedCompletion(w.handles, event.Worker, id)
 			}
 		}
 		if handle != "" {

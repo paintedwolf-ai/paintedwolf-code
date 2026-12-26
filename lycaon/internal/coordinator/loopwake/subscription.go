@@ -207,13 +207,14 @@ type waitMatchInput struct {
 	// hasGeneration says that WholeSet's generation can guard an ending.
 	hasGeneration bool
 	// unread is why a fact about the workers could not be read.
-	unread error
+	unread     error
+	nameUnread bool
 }
 
 // undecided reports whether a wait must be asked about this wake again. State
 // that needs repair keeps only a wake it leaves unmatched.
 func (in waitMatchInput) undecided(triggers []WaitTrigger, matched bool) bool {
-	return in.unread != nil && waitsOnWorkers(triggers) && (!matched || !NeedsRepair(in.unread))
+	return in.unread != nil && waitsOnWorkers(triggers) && (in.nameUnread || !matched || !NeedsRepair(in.unread))
 }
 
 func waitsOnWorkers(triggers []WaitTrigger) bool {
@@ -249,9 +250,9 @@ func refusalEndsWait(set map[WaitTrigger]struct{}, in waitMatchInput) bool {
 }
 
 // runningWorkerCondition finds the worker subscription a wake about running
-// job jobID resumes: a wait on that worker, or on all workers.
-func runningWorkerCondition(set map[WaitTrigger]struct{}, handles []string, jobID string) (WaitTrigger, bool) {
-	if _, ok := set[WaitTriggerNextWorkerDone]; ok && handleMatches(handles, jobID) {
+// work resumes, either a wait on that worker or on all workers.
+func runningWorkerCondition(set map[WaitTrigger]struct{}, handles []string, handle string) (WaitTrigger, bool) {
+	if _, ok := set[WaitTriggerNextWorkerDone]; ok && handleMatches(handles, handle) {
 		return WaitTriggerNextWorkerDone, true
 	}
 	if _, ok := set[WaitTriggerAllWorkersIdle]; ok {
