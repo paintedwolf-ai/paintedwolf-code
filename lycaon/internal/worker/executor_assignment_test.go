@@ -37,7 +37,7 @@ func TestExecuteRetrySendsTheAssignmentUnlessItsRowIsDeclared(t *testing.T) {
 			exec := newTestWorkerExecutor(t, runner)
 			_, err := exec.Execute(t.Context(), api.WorkerTask{
 				ID: "job-1", ParentSessionID: "parent-1", ChildSessionID: "child-1",
-				Prompt: prompt, Brief: "fixture", AgentType: "implementer", Attempt: attempt,
+				Prompt: prompt, Brief: "fixture", AgentType: "implementer", WorkerClaimLease: api.WorkerClaimLease{Attempt: attempt},
 			}, WorkerRunContext{ProjectDir: "/p"})
 			testutil.FailErr(t, "execute worker retry", err)
 			if runner.childID != "child-1" || runner.jobID != "job-1" {
@@ -91,7 +91,7 @@ func TestExecuteSettlesAReclaimedJobFromItsAcceptedReport(t *testing.T) {
 				}}
 				result, err := newTestWorkerExecutor(t, runner).Execute(t.Context(), api.WorkerTask{
 					ID: "job-1", ParentSessionID: "parent-1", ChildSessionID: "child-1",
-					Prompt: "inspect", Brief: "fixture", AgentType: "path-explorer", Attempt: 2,
+					Prompt: "inspect", Brief: "fixture", AgentType: "path-explorer", WorkerClaimLease: api.WorkerClaimLease{Attempt: 2},
 				}, WorkerRunContext{ProjectDir: t.TempDir()})
 				testutil.FailErr(t, "execute reclaimed job", err)
 				delivered := reporter == "job-1" && outcome == api.ToolResultOutcomeCompleted

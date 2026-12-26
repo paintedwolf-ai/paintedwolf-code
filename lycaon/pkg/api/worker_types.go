@@ -349,15 +349,12 @@ type WorkerTask struct {
 	WorkflowWorkID    string                  `json:"workflow_work_id,omitempty"`
 	AgentType         string                  `json:"agent_type"`
 	Status            WorkerStatus            `json:"status"`
-	ExecutionTarget   ExecutionTarget         `json:"execution_target,omitempty"`
-	RunnerID          string                  `json:"runner_id,omitempty"`
-	ClaimedBy         string                  `json:"claimed_by,omitempty"`
+	ExecutionTarget ExecutionTarget `json:"execution_target,omitempty"`
+	RunnerID        string          `json:"runner_id,omitempty"`
 	// Claim metadata binds updates to one durable attempt.
-	ClaimToken  string           `json:"-"`
-	Attempt     int              `json:"-"`
-	Lease       WorkerClaimLease `json:"-"`
-	SpawnReason SpawnReason      `json:"spawn_reason,omitempty"`
-	Prompt         string      `json:"-"`
+	WorkerClaimLease
+	SpawnReason SpawnReason `json:"spawn_reason,omitempty"`
+	Prompt      string      `json:"-"`
 	// Brief is the worker card title.
 	Brief         string            `json:"brief,omitempty"`
 	Scope         *TaskScope        `json:"scope,omitempty"`
@@ -394,10 +391,14 @@ type WorkerTask struct {
 	CompletedAt          *time.Time            `json:"completed_at,omitempty"`
 }
 
-// WorkerClaimLease holds the active claim's heartbeat and expiry timestamps.
+// WorkerClaimLease holds the active claim's ownership, fencing token, attempt,
+// and lease timestamps for one durable attempt.
 type WorkerClaimLease struct {
-	HeartbeatAt    *time.Time
-	LeaseExpiresAt *time.Time
+	ClaimedBy      string     `json:"claimed_by,omitempty"`
+	ClaimToken     string     `json:"-"`
+	Attempt        int        `json:"-"`
+	HeartbeatAt    *time.Time `json:"-"`
+	LeaseExpiresAt *time.Time `json:"-"`
 }
 
 // EffectiveScope returns the job scope or default read scope when unset.

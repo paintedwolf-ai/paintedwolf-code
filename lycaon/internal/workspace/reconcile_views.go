@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -278,41 +279,61 @@ func (m *Manager) EndBranchWriters(ctx context.Context, root string) error {
 	return nil
 }
 
+// runtimeSettler settles a branch's live and recorded views using the manager's recovery
+// coordinator and live view table.
+type runtimeSettler struct {
+	branchRoot string
+	recovery   *recovery.Coordinator
+	viewsMu    *sync.Mutex
+	views      map[string]branchViewState
+	forget     func(branchRoot string)
+}
+
+func (m *Manager) runtimeSettler() runtimeSettler {
+	return runtimeSettler{
+		branchRoot: m.branchRoot,
+		recovery:   m.recovery,
+		viewsMu:    &m.viewsMu,
+		views:      m.views,
+		forget:     m.forgetBranchViews,
+	}
+}
+
 // SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view
 // this process serves releases through its adapter; anything else settles by recorded identity.
 func (m *Manager) SettleBranchRuntime(ctx context.Context, jobID, root string) error {
-	_, err := settleBranchRuntime(ctx, m, jobID, root)
+	_, err := m.runtimeSettler().settle(ctx, jobID, root)
 	return err
 }
 
-func settleBranchRuntime(ctx context.Context, m *Manager, jobID, root string) (StoppedBranchRelease, error) {
-	if m.recovery == nil {
+func (s runtimeSettler) settle(ctx context.Context, jobID, root string) (StoppedBranchRelease, error) {
+	if s.recovery == nil {
 		return StoppedBranchRelease{Files: StoppedFilesNone}, nil
 	}
 	if IsMaterializedBranch(root) {
-		if err := m.settleMaterializedRuntime(ctx, root); err != nil {
+		if err := s.settleMaterializedRuntime(ctx, root); err != nil {
 			return StoppedBranchRelease{}, err
 		}
 		return StoppedBranchRelease{Files: StoppedFilesStay}, nil
 	}
-	view, recorded, err := recordedViewForBranch(m.branchRoot, jobID, root)
+	view, recorded, err := recordedViewForBranch(s.branchRoot, jobID, root)
 	if err != nil {
 		return StoppedBranchRelease{}, &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
 			WorkerID: jobID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
 		}}
 	}
 	if recorded {
-		if _, err := adoptUnlessReleased(m.recovery, view); err != nil {
+		if _, err := adoptUnlessReleased(s.recovery, view); err != nil {
 			return StoppedBranchRelease{}, &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
 				WorkerID: jobID, ViewID: view.ViewID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
 			}}
 		}
 	}
-	recoveryID, err := m.releaseLiveJournaledViews(ctx, jobID, root)
+	recoveryID, err := s.releaseLiveJournaledViews(ctx, jobID, root)
 	if err != nil {
 		return StoppedBranchRelease{}, err
 	}
-	report := m.recovery.RecoverWorkerRuntime(ctx, jobID)
+	report := s.recovery.RecoverWorkerRuntime(ctx, jobID)
 	if !report.Deletable() {
 		return StoppedBranchRelease{}, &recovery.RuntimeBlockedError{Report: report}
 	}
@@ -325,8 +346,8 @@ func settleBranchRuntime(ctx context.Context, m *Manager, jobID, root string) (S
 	return StoppedBranchRelease{Files: StoppedFilesNone}, nil
 }
 
-func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root string) (string, error) {
-	if _, err := m.recovery.LoadWorkerJournal(jobID); err != nil {
+func (s runtimeSettler) releaseLiveJournaledViews(ctx context.Context, jobID, root string) (string, error) {
+	if _, err := s.recovery.LoadWorkerJournal(jobID); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", nil
 		}
@@ -335,9 +356,9 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root str
 		}}
 	}
 	key := filepath.Clean(root)
-	m.viewsMu.Lock()
-	state, live := m.views[key]
-	m.viewsMu.Unlock()
+	s.viewsMu.Lock()
+	state, live := s.views[key]
+	s.viewsMu.Unlock()
 	if !live || state.selection.Adapter == nil {
 		return "", nil
 	}
@@ -346,7 +367,7 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root str
 		if view == nil {
 			continue
 		}
-		res, err := m.recovery.CancelAndRelease(ctx, recovery.CancelReleaseRequest{
+		res, err := s.recovery.CancelAndRelease(ctx, recovery.CancelReleaseRequest{
 			WorkerID: jobID, ViewID: view.ViewID, View: view, Adapter: state.selection.Adapter,
 		})
 		if err != nil {
@@ -356,9 +377,26 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root str
 			recoveryID = res.QuarantinedWork.ID
 		}
 	}
-	m.forgetBranchViews(key)
+	s.forget(key)
 	forgetSettledBranchClaim(key)
 	return recoveryID, nil
+}
+
+// settleMaterializedRuntime settles a materialized branch before its data may go. It writes nothing
+// durable, because a cancel must finish on a full volume and no mount or writer record exists.
+func (s runtimeSettler) settleMaterializedRuntime(ctx context.Context, branchRoot string) error {
+	clean := filepath.Clean(branchRoot)
+	branchClaimsMu.RLock()
+	rec := branchClaimStates[clean]
+	branchClaimsMu.RUnlock()
+	if rec.layered != nil && rec.layered.engine == nil {
+		if err := settleMaterializedBranchView(ctx, rec.layered); err != nil {
+			return err
+		}
+	}
+	s.forget(clean)
+	releaseBranchClaimState(clean)
+	return nil
 }
 
 // rebuildCheckpoint is the checkpoint a lost view is rebuilt from: the last one it published, else

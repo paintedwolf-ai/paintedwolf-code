@@ -624,7 +624,7 @@ func TestPromotionRefreshFailureHoldAndClosedWorkerCallback(t *testing.T) {
 	// Late preparation callback on a closed worker is ignored and evicts the orphan branch.
 	w, err := e.records.Resolve(t.Context(), e.coord, "builder")
 	testutil.FailErr(t, "resolve builder", err)
-	won, err = e.queue.Fail(t.Context(), &api.WorkerTask{ID: claimed2.ID, ClaimToken: claimed2.ClaimToken}, errors.New("session lost"))
+	won, err = e.queue.Fail(t.Context(), &api.WorkerTask{ID: claimed2.ID, WorkerClaimLease: api.WorkerClaimLease{ClaimToken: claimed2.ClaimToken}}, errors.New("session lost"))
 	if err != nil || !won {
 		t.Fatalf("fail r2: won=%v err=%v", won, err)
 	}

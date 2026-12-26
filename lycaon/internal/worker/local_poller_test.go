@@ -475,7 +475,7 @@ func TestPollerTransitionsToFailureWhenCompletionCommitFailsExhausted(t *testing
 	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
-		Attempt: 3,
+		WorkerClaimLease: api.WorkerClaimLease{Attempt: 3},
 	})
 	testutil.FailErr(t, "enqueue worker", err)
 

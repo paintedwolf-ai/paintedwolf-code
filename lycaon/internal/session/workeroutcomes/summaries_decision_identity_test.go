@@ -103,7 +103,7 @@ func TestSummariesAppendDecisionIdentityBindsToOriginatingAttempt(t *testing.T) 
 	}
 
 	// 1. Initial projection with originating attempt 2.
-	status, err := newSummaries(stubTaskLookup{task: &api.WorkerTask{ID: jobID, Attempt: 2}}).Append(ctx, parent.ID, input)
+	status, err := newSummaries(stubTaskLookup{task: &api.WorkerTask{ID: jobID, WorkerClaimLease: api.WorkerClaimLease{Attempt: 2}}}).Append(ctx, parent.ID, input)
 	testutil.FailErr(t, "initial needs_decision append", err)
 	if status != string(api.WorkerSummaryStatusNeedsDecision) {
 		t.Fatalf("status = %q, want needs_decision", status)
@@ -114,7 +114,7 @@ func TestSummariesAppendDecisionIdentityBindsToOriginatingAttempt(t *testing.T) 
 	testutil.FailErr(t, "replay with nil tasks", err)
 
 	// 3. Replay after a later attempt (Attempt: 3) starts still retains originating attempt 2.
-	_, err = newSummaries(stubTaskLookup{task: &api.WorkerTask{ID: jobID, Attempt: 3}}).Append(ctx, parent.ID, input)
+	_, err = newSummaries(stubTaskLookup{task: &api.WorkerTask{ID: jobID, WorkerClaimLease: api.WorkerClaimLease{Attempt: 3}}}).Append(ctx, parent.ID, input)
 	testutil.FailErr(t, "replay after later attempt", err)
 
 	msgs, err := data.Transcript.GetMessages(ctx, parent.ID)
@@ -133,7 +133,7 @@ func TestSummariesAppendDecisionIdentityBindsToOriginatingAttempt(t *testing.T) 
 	// 4. Missing originating attempt fails closed even when a live task lookup exists.
 	missingAttempt := input
 	missingAttempt.Attempt = 0
-	if _, err := newSummaries(stubTaskLookup{task: &api.WorkerTask{ID: jobID, Attempt: 3}}).Append(ctx, parent.ID, missingAttempt); err == nil {
+	if _, err := newSummaries(stubTaskLookup{task: &api.WorkerTask{ID: jobID, WorkerClaimLease: api.WorkerClaimLease{Attempt: 3}}}).Append(ctx, parent.ID, missingAttempt); err == nil {
 		t.Fatal("expected error when needs_decision SummaryInput omits originating Attempt")
 	}
 }

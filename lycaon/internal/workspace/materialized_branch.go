@@ -200,23 +200,6 @@ func settleMaterializedBranchView(ctx context.Context, view *branchLayeredView) 
 	return view.services.recovery.ForgetReleasedView(view.workerID, view.viewID)
 }
 
-// settleMaterializedRuntime settles a materialized branch before its data may go. It writes nothing
-// durable, because a cancel must finish on a full volume and no mount or writer record exists.
-func (m *Manager) settleMaterializedRuntime(ctx context.Context, branchRoot string) error {
-	clean := filepath.Clean(branchRoot)
-	branchClaimsMu.RLock()
-	rec := branchClaimStates[clean]
-	branchClaimsMu.RUnlock()
-	if rec.layered != nil && rec.layered.engine == nil {
-		if err := settleMaterializedBranchView(ctx, rec.layered); err != nil {
-			return err
-		}
-	}
-	m.forgetBranchViews(clean)
-	releaseBranchClaimState(clean)
-	return nil
-}
-
 // IsMaterializedBranch reports whether a branch is a copy of its sources and not a mounted view.
 func IsMaterializedBranch(branchRoot string) bool {
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
