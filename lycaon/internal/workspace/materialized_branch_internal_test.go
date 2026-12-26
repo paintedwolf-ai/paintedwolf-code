@@ -797,3 +797,49 @@ func TestMaterializedBranchRecoveryFailsClosedOnMissingGitObjectsOrSymlinkEscape
 		}
 	}
 }
+
+func TestReleaseNeedsCompleteRepository(t *testing.T) {
+	for _, name := range []string{"index.lock", "refs/heads/main.lock", "HEAD.lock", "packed-refs.lock", "HEAD"} {
+		t.Run(name, func(t *testing.T) {
+			source := materializedSource(t)
+			gittest.InitCommit(t, source, "initial")
+			mgr := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
+			binding, err := mgr.CreateWorkerWorkspace(t.Context(), source, "job-release")
+			testutil.FailErr(t, "create", err)
+			root := binding.Root
+			path := filepath.Join(root, ".git", name)
+			head := filepath.Join(root, ".git", "HEAD")
+			original, err := os.ReadFile(head)
+			testutil.FailErr(t, "read HEAD", err)
+			if name == "HEAD" {
+				testutil.FailErr(t, "remove HEAD", os.Remove(head))
+			} else {
+				testutil.FailErr(t, "lock", os.WriteFile(path, []byte("unfinished"), 0o600))
+			}
+			evidence := BranchEvidence{StateRoot: mgr.stateRoot}
+			_, err = InspectBranch(t.Context(), root, ReleaseSavedBranch, evidence)
+			if err == nil {
+				t.Fatal("authorized release with incomplete repository")
+			}
+			t.Logf("retained: %v", err)
+			meta, err := ReadBranchMeta(mgr.stateRoot, root)
+			testutil.FailErr(t, "read release", err)
+			if meta.Release != nil {
+				t.Fatal("recorded release")
+			}
+			if name == "HEAD" {
+				if _, err := os.Lstat(head); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("missing HEAD changed: %v", err)
+				}
+				testutil.FailErr(t, "restore HEAD", os.WriteFile(head, original, 0o600))
+			} else {
+				if data, err := os.ReadFile(path); err != nil || string(data) != "unfinished" {
+					t.Fatalf("lock changed: %q, %v", data, err)
+				}
+				testutil.FailErr(t, "unlock", os.Remove(path))
+			}
+			_, err = InspectBranch(t.Context(), root, ReleaseSavedBranch, evidence)
+			testutil.FailErr(t, "release complete repository", err)
+		})
+	}
+}
