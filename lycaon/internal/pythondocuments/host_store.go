@@ -245,7 +245,9 @@ func statBackingMeta(info os.FileInfo) (dev, ino uint64, backingID string, atime
 // this builder so a fresh capture matches the preceding write receipt.
 func RevisionFromEditorDraft(rootID, branch string, draft EditorDraft) DocumentRevision {
 	diskSHA := draft.BaseSHA256
-	if diskSHA == "" {
+	if draft.Absent {
+		diskSHA = ""
+	} else if diskSHA == "" {
 		diskSHA = SHA256Hex(draft.Bytes)
 	}
 	return DocumentRevision{

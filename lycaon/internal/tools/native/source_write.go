@@ -301,17 +301,47 @@ func setAsideUnversionedFile(ctx context.Context, tctx tools.ToolContext, target
 }
 
 func removeAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, memory *toolcontract.ProgramMemory) error {
-	return removeAgentPathObserved(ctx, tctx, target, memory, nil)
+	return removeAgentPathWithExpected(ctx, tctx, target, memory, nil, nil)
+}
+
+func removeAgentPathExpected(ctx context.Context, tctx tools.ToolContext, target mutationTarget, memory *toolcontract.ProgramMemory, expected *toolcontract.ExecutionRevision) error {
+	return removeAgentPathWithExpected(ctx, tctx, target, memory, expected, nil)
 }
 
 func removeAgentPathObserved(ctx context.Context, tctx tools.ToolContext, target mutationTarget, memory *toolcontract.ProgramMemory, onRemoved func(agentFileEvidence)) error {
+	return removeAgentPathWithExpected(ctx, tctx, target, memory, nil, onRemoved)
+}
+
+func removeAgentPathWithExpected(ctx context.Context, tctx tools.ToolContext, target mutationTarget, memory *toolcontract.ProgramMemory, expected *toolcontract.ExecutionRevision, onRemoved func(agentFileEvidence)) error {
 	before, err := captureRemovedEntry(ctx, target.Location, memory, true)
 	if err != nil {
+		if expected != nil && os.IsNotExist(err) {
+			return &ExecutionRevisionConflict{Path: target.DisplayPath, Pinned: *expected, Cause: err}
+		}
 		return err
 	}
 
 	if before.release != nil {
 		defer before.release()
+	}
+	if expected != nil {
+		if before.isDir || before.isLink || before.sha256 != expected.ContentSHA256 || before.size != expected.ContentBytes {
+			return &ExecutionRevisionConflict{
+				Path:   target.DisplayPath,
+				Pinned: *expected,
+				Current: toolcontract.ExecutionRevision{
+					Role:           expected.Role,
+					Mode:           toolcontract.PublishedDiskRevision,
+					Basis:          toolcontract.CapturedRevision,
+					RootID:         expected.RootID,
+					Path:           expected.Path,
+					DiskSHA256:     before.sha256,
+					Representation: toolcontract.OriginalEncodedBytes,
+					ContentSHA256:  before.sha256,
+					ContentBytes:   before.size,
+				},
+			}
+		}
 	}
 	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: target.Abs,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size, IsDir: before.isDir, IsLink: before.isLink}

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -123,7 +125,8 @@ func TestGzipAndGunzipSourceChangedBetweenAskAndAnswer(t *testing.T) {
 		dst       string
 		initial   func(*testing.T) []byte
 		modified  func(*testing.T) []byte
-		checkKept func(*testing.T, []byte, bool)
+		checkKept func(*testing.T, []byte)
+		checkDst  func(*testing.T, []byte)
 	}{
 		{
 			name:     "gzip",
@@ -132,14 +135,16 @@ func TestGzipAndGunzipSourceChangedBetweenAskAndAnswer(t *testing.T) {
 			dst:      "a.txt.gz",
 			initial:  func(*testing.T) []byte { return []byte("original content\n") },
 			modified: func(*testing.T) []byte { return []byte("updated content!\n") },
-			checkKept: func(t *testing.T, got []byte, recreatedSame bool) {
+			checkKept: func(t *testing.T, got []byte) {
 				t.Helper()
-				want := "updated content!\n"
-				if recreatedSame {
-					want = "original content\n"
+				if string(got) != "updated content!\n" {
+					t.Fatalf("kept a.txt = %q, want %q", string(got), "updated content!\n")
 				}
-				if string(got) != want {
-					t.Fatalf("kept a.txt = %q, want %q", string(got), want)
+			},
+			checkDst: func(t *testing.T, got []byte) {
+				t.Helper()
+				if s := gunzipString(t, got); s != "original content\n" {
+					t.Fatalf("a.txt.gz decoded = %q, want %q", s, "original content\n")
 				}
 			},
 		},
@@ -150,38 +155,50 @@ func TestGzipAndGunzipSourceChangedBetweenAskAndAnswer(t *testing.T) {
 			dst:      "a.txt",
 			initial:  func(t *testing.T) []byte { return gzipBytes(t, []byte("original content\n")) },
 			modified: func(t *testing.T) []byte { return gzipBytes(t, []byte("updated content!\n")) },
-			checkKept: func(t *testing.T, got []byte, recreatedSame bool) {
+			checkKept: func(t *testing.T, got []byte) {
 				t.Helper()
-				want := "updated content!\n"
-				if recreatedSame {
-					want = "original content\n"
+				if s := gunzipString(t, got); s != "updated content!\n" {
+					t.Fatalf("kept a.txt.gz decoded = %q, want %q", s, "updated content!\n")
 				}
-				if s := gunzipString(t, got); s != want {
-					t.Fatalf("kept a.txt.gz decoded = %q, want %q", s, want)
+			},
+			checkDst: func(t *testing.T, got []byte) {
+				t.Helper()
+				if string(got) != "original content\n" {
+					t.Fatalf("a.txt = %q, want %q", string(got), "original content\n")
 				}
 			},
 		},
 	} {
 		t.Run(op.name, func(t *testing.T) {
 			for _, mutate := range []struct {
-				name          string
-				recreatedSame bool
-				apply         func(*testing.T, string, []byte, []byte)
+				name         string
+				wantConflict bool
+				apply        func(*testing.T, string, []byte, []byte)
 			}{
 				{
-					name: "modified_in_place",
+					name:         "modified_in_place",
+					wantConflict: true,
 					apply: func(t *testing.T, path string, _, next []byte) {
 						t.Helper()
 						testutil.FailErr(t, "overwrite in place", os.WriteFile(path, next, 0o644))
 					},
 				},
 				{
-					name:          "removed_and_recreated",
-					recreatedSame: true,
+					name:         "removed_and_recreated_different_bytes",
+					wantConflict: true,
+					apply: func(t *testing.T, path string, _, next []byte) {
+						t.Helper()
+						testutil.FailErr(t, "remove original", os.Remove(path))
+						testutil.FailErr(t, "recreate file with new bytes", os.WriteFile(path, next, 0o644))
+					},
+				},
+				{
+					name:         "removed_and_recreated_same_bytes",
+					wantConflict: false,
 					apply: func(t *testing.T, path string, orig, _ []byte) {
 						t.Helper()
 						testutil.FailErr(t, "remove original", os.Remove(path))
-						testutil.FailErr(t, "recreate file", os.WriteFile(path, orig, 0o644))
+						testutil.FailErr(t, "recreate file with same bytes", os.WriteFile(path, orig, 0o644))
 						future := time.Now().Add(2 * time.Second)
 						testutil.FailErr(t, "bump mtime", os.Chtimes(path, future, future))
 					},
@@ -206,6 +223,18 @@ func TestGzipAndGunzipSourceChangedBetweenAskAndAnswer(t *testing.T) {
 					}
 
 					r := h.run("", op.cmd...)
+					if !mutate.wantConflict {
+						if r.err != nil || r.result.Status != 0 {
+							t.Fatalf("%v failed after %s: status=%d err=%v stderr=%q", op.cmd, mutate.name, r.result.Status, r.err, r.stderr)
+						}
+						if !h.absent(op.src) {
+							t.Fatalf("%v left source %q behind after identical recreation", op.cmd, op.src)
+						}
+						dstBytes, err := os.ReadFile(h.path(op.dst))
+						testutil.FailErr(t, "read "+op.dst, err)
+						op.checkDst(t, dstBytes)
+						return
+					}
 					if r.err == nil {
 						t.Fatalf("%v succeeded after %s, want revision conflict", op.cmd, mutate.name)
 					}
@@ -216,14 +245,131 @@ func TestGzipAndGunzipSourceChangedBetweenAskAndAnswer(t *testing.T) {
 					if conflict.Path != op.src || !strings.Contains(r.err.Error(), op.src) {
 						t.Fatalf("%v conflict must name %q; path=%q err=%q", op.cmd, op.src, conflict.Path, r.err.Error())
 					}
+					if conflict.Pinned.ContentSHA256 == "" || conflict.Current.ContentSHA256 == "" {
+						t.Fatalf("%v conflict missing pinned/current revisions: pinned=%+v current=%+v", op.cmd, conflict.Pinned, conflict.Current)
+					}
 					if !h.absent(op.dst) {
 						t.Fatalf("%v published %q even though %q changed before execution", op.cmd, op.dst, op.src)
 					}
 					keptBytes, err := os.ReadFile(h.path(op.src))
 					testutil.FailErr(t, "read kept "+op.src, err)
-					op.checkKept(t, keptBytes, mutate.recreatedSame)
+					op.checkKept(t, keptBytes)
 				})
 			}
 		})
+	}
+}
+
+type postPublishHook struct {
+	tools.WorkerWriteCoordinator
+	onAfter func(relPath string)
+}
+
+func (p postPublishHook) BeforeWorkerWrite(context.Context, tools.ToolContext, string) error {
+	return nil
+}
+
+func (p postPublishHook) AfterWorkerWrite(_ context.Context, _ tools.ToolContext, relPath string) {
+	if p.onAfter != nil {
+		p.onAfter(relPath)
+	}
+}
+
+func TestGzipSourceChangedBetweenPublishAndRemove(t *testing.T) {
+	h := newHarness(t, map[string]string{"a.txt": "original content\n"})
+	mutated := false
+	h.tc.Source.WorkerCoord = postPublishHook{
+		onAfter: func(relPath string) {
+			if !mutated && relPath == "a.txt.gz" {
+				mutated = true
+				testutil.FailErr(t, "mutate source after publish", os.WriteFile(h.path("a.txt"), []byte("newer content\n"), 0o644))
+			}
+		},
+	}
+
+	r := h.run("", "gzip", "a.txt")
+	if !mutated {
+		t.Fatal("post-publish hook did not fire for a.txt.gz")
+	}
+	if r.err == nil {
+		t.Fatal("gzip succeeded after source changed between publish and remove, want revision conflict")
+	}
+	var conflict *native.ExecutionRevisionConflict
+	if !errors.As(r.err, &conflict) {
+		t.Fatalf("err = %T (%v), want *native.ExecutionRevisionConflict", r.err, r.err)
+	}
+	if conflict.Path != "a.txt" || !strings.Contains(r.err.Error(), "a.txt") {
+		t.Fatalf("conflict must name a.txt; path=%q err=%q", conflict.Path, r.err.Error())
+	}
+	if conflict.Pinned.ContentSHA256 == "" || conflict.Current.ContentSHA256 == "" {
+		t.Fatalf("conflict missing pinned/current revisions: pinned=%+v current=%+v", conflict.Pinned, conflict.Current)
+	}
+	keptBytes, err := os.ReadFile(h.path("a.txt"))
+	testutil.FailErr(t, "read kept a.txt", err)
+	if string(keptBytes) != "newer content\n" {
+		t.Fatalf("kept a.txt = %q, want %q", string(keptBytes), "newer content\n")
+	}
+}
+
+type unsavedEditorAdapter struct {
+	testEditorAdapter
+}
+
+func (a unsavedEditorAdapter) VisitUnsavedDocuments(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string, descendants bool, visit func(tools.EditorDocumentState) error) error {
+	return a.service.VisitUnsavedDocuments(ctx, projectID, branch, rootID, path, descendants, func(d editordoc.DocumentPathState) error {
+		return visit(tools.EditorDocumentState{ID: d.ID, RootID: d.RootID, Path: d.Path, Revision: d.Revision, BaseSHA256: d.BaseSHA256, Absent: d.Absent})
+	})
+}
+
+func (a unsavedEditorAdapter) SaveForAgentOperation(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string, descendants bool, call tools.EditorAgentCall) error {
+	return a.service.SaveForAgentOperation(ctx, projectID, branch, rootID, path, descendants, editordoc.AgentCall{
+		SessionID:  call.SessionID,
+		Turn:       call.Turn,
+		ToolCallID: call.ToolCallID,
+		ToolName:   call.ToolName,
+	})
+}
+
+func TestGzipAndGunzipPreserveUnsavedEditorText(t *testing.T) {
+	h := newHarness(t, map[string]string{"a.txt": "saved line\n"})
+	svc, _ := wireRealEditorDocs(t, h)
+	h.tc.Source.EditorDocuments = unsavedEditorAdapter{testEditorAdapter: testEditorAdapter{service: svc}}
+	h.tc.Files.FileChangeAsks = func(context.Context, tools.FileChange) (bool, error) { return true, nil }
+	h.tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return nil }
+
+	ctx := context.Background()
+	opened, err := svc.Open(ctx, h.project.ID, sourcebranch.DefaultID, "primary", "a.txt")
+	testutil.FailErr(t, "open a.txt", err)
+	unsavedText := "saved line\nunsaved typed line\n"
+	_, err = svc.ApplyUserEdit(ctx, h.project.ID, opened.ID, editordoc.ApplyUserEditInput{
+		BaseRevision: opened.Revision,
+		Text:         unsavedText,
+	})
+	testutil.FailErr(t, "apply unsaved edit", err)
+
+	gz := h.run("", "gzip", "a.txt")
+	if gz.err != nil || gz.result.Status != 0 {
+		t.Fatalf("gzip a.txt with unsaved text failed: status=%d err=%v stderr=%q", gz.result.Status, gz.err, gz.stderr)
+	}
+	if !h.absent("a.txt") {
+		t.Fatal("gzip left a.txt behind")
+	}
+	gzBytes, err := os.ReadFile(h.path("a.txt.gz"))
+	testutil.FailErr(t, "read a.txt.gz", err)
+	if got := gunzipString(t, gzBytes); got != unsavedText {
+		t.Fatalf("a.txt.gz decoded = %q, want %q", got, unsavedText)
+	}
+
+	un := h.run("", "gunzip", "a.txt.gz")
+	if un.err != nil || un.result.Status != 0 {
+		t.Fatalf("gunzip a.txt.gz failed: status=%d err=%v stderr=%q", un.result.Status, un.err, un.stderr)
+	}
+	if !h.absent("a.txt.gz") {
+		t.Fatal("gunzip left a.txt.gz behind")
+	}
+	restored, err := os.ReadFile(h.path("a.txt"))
+	testutil.FailErr(t, "read restored a.txt", err)
+	if string(restored) != unsavedText {
+		t.Fatalf("restored a.txt = %q, want %q", string(restored), unsavedText)
 	}
 }

@@ -50,11 +50,12 @@ type deleteResponse struct {
 // as one reviewed, recoverable operation. A tree exceeding the history
 // owner's recovery byte quota requires explicit permanent-removal review. Force skips operands that do not exist.
 type DeleteInput struct {
-	Memory    *toolcontract.ProgramMemory `json:"-"`
-	Paths     []string
-	FilesOnly bool
-	Recursive bool
-	Force     bool
+	Memory           *toolcontract.ProgramMemory     `json:"-"`
+	ExpectedRevision *toolcontract.ExecutionRevision `json:"-"`
+	Paths            []string
+	FilesOnly        bool
+	Recursive        bool
+	Force            bool
 }
 
 // DeleteResult lists removed entries in removal order, including the entries
@@ -125,9 +126,33 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 	if err != nil {
 		return err
 	}
+	if in.ExpectedRevision != nil {
+		unsaved, unsavedErr := sourceview.HoldsUnsavedText(ctx, tctx, resolved)
+		if unsavedErr != nil {
+			return unsavedErr
+		}
+		if in.ExpectedRevision.Mode == toolcontract.AcceptedDocumentRevision || unsaved {
+			revisions := ExecutionRevisions{Boundary: t.Boundary, Memory: in.Memory}
+			if err := revisions.Verify(ctx, tctx, *in.ExpectedRevision); err != nil {
+				return err
+			}
+			if in.ExpectedRevision.Mode == toolcontract.AcceptedDocumentRevision {
+				if err := SaveResolvedDrafts(ctx, tctx, resolved, false); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	info, err := os.Lstat(resolved.Abs)
 	if err != nil {
 		if os.IsNotExist(err) {
+			if in.ExpectedRevision != nil {
+				display := resolved.DisplayPath
+				if display == "" {
+					display = relSlash
+				}
+				return &ExecutionRevisionConflict{Path: display, Pinned: *in.ExpectedRevision, Cause: err}
+			}
 			if in.Force {
 				return nil
 			}
@@ -182,7 +207,11 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 		}
 	}
 	removed := removedText(ctx, tctx, resolved, info)
-	if err := removeAgentPath(ctx, tctx, resolvedMutationTarget(resolved), in.Memory); err != nil {
+	if err := removeAgentPathExpected(ctx, tctx, resolvedMutationTarget(resolved), in.Memory, in.ExpectedRevision); err != nil {
+		var conflict *ExecutionRevisionConflict
+		if errors.As(err, &conflict) {
+			return conflict
+		}
 		return fmt.Errorf("delete %s: %w", relSlash, err)
 	}
 	if removed != nil {

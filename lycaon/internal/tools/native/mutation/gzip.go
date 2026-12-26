@@ -3,17 +3,16 @@ package mutation
 import (
 	"bytes"
 	"compress/gzip"
-	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -44,21 +43,21 @@ func runGzip(inv *invocation) error {
 		_, err = inv.stdout.Write(compressed)
 		return err
 	}
-	compress := func(inv *invocation, operand string) ([]byte, gzipSourceSnapshot, error) {
-		data, info, err := inv.readBound(operand, inv.owners.limit("archive_create_input_bytes"), "archive_create_input_bytes")
+	compress := func(inv *invocation, operand string) ([]byte, toolcontract.ExecutionRevision, string, error) {
+		data, modified, pin, absPath, err := inv.captureGzipInput(operand, inv.owners.limit("archive_create_input_bytes"), "archive_create_input_bytes")
 		if err != nil {
-			return nil, gzipSourceSnapshot{}, err
+			return nil, toolcontract.ExecutionRevision{}, "", err
 		}
-		name, modified := filepath.Base(operand), info.ModTime()
+		name := filepath.Base(operand)
 		if inv.flag("-n") {
 			name, modified = "", time.Time{}
 		}
 		compressed, err := gzipMember(data, name, modified, level)
-		return compressed, snapshotGzipSource(info, data), err
+		return compressed, pin, absPath, err
 	}
 	if inv.flag("-c") {
 		return inv.each(inv.operands(), func(operand string) (int, error) {
-			compressed, _, err := compress(inv, operand)
+			compressed, _, _, err := compress(inv, operand)
 			if err != nil {
 				return 0, err
 			}
@@ -66,13 +65,13 @@ func runGzip(inv *invocation) error {
 			return 0, err
 		})
 	}
-	return inv.replaceEach(func(inv *invocation, operand string) (replacement, gzipSourceSnapshot, error) {
+	return inv.replaceEach(func(inv *invocation, operand string) (replacement, toolcontract.ExecutionRevision, string, error) {
 		if strings.HasSuffix(operand, ".gz") {
 			inv.fail(operand, "already has .gz suffix -- unchanged")
-			return replacement{}, gzipSourceSnapshot{}, nil
+			return replacement{}, toolcontract.ExecutionRevision{}, "", nil
 		}
-		compressed, snap, err := compress(inv, operand)
-		return replacement{output: operand + ".gz", data: compressed}, snap, err
+		compressed, pin, absPath, err := compress(inv, operand)
+		return replacement{output: operand + ".gz", data: compressed}, pin, absPath, err
 	})
 }
 
@@ -159,7 +158,7 @@ func runGunzip(inv *invocation) error {
 	}
 	if testOnly {
 		return inv.each(inv.operands(), func(operand string) (int, error) {
-			if _, _, err := inv.gunzipFile(operand); err != nil {
+			if _, _, _, err := inv.gunzipFile(operand); err != nil {
 				if _, ok := ordinary(err); ok || toolrejection.AsToolReject(err) != nil {
 					return 0, err
 				}
@@ -168,14 +167,14 @@ func runGunzip(inv *invocation) error {
 			return 0, nil
 		})
 	}
-	return inv.replaceEach(func(inv *invocation, operand string) (replacement, gzipSourceSnapshot, error) {
+	return inv.replaceEach(func(inv *invocation, operand string) (replacement, toolcontract.ExecutionRevision, string, error) {
 		output, ok := gunzipOutput(operand)
 		if !ok {
 			inv.fail(operand, "unknown suffix -- ignored")
-			return replacement{}, gzipSourceSnapshot{}, nil
+			return replacement{}, toolcontract.ExecutionRevision{}, "", nil
 		}
-		decoded, snap, err := inv.gunzipFile(operand)
-		return replacement{output: output, data: decoded}, snap, err
+		decoded, pin, absPath, err := inv.gunzipFile(operand)
+		return replacement{output: output, data: decoded}, pin, absPath, err
 	})
 }
 
@@ -263,72 +262,34 @@ func gzipRatio(num, den int64) string {
 	return fmt.Sprintf("%s%2d.%1d%%", sign, ratio/10, ratio%10)
 }
 
-type gzipSourceSnapshot struct {
-	info os.FileInfo
-	sha  [32]byte
-	size int64
+func (inv *invocation) captureGzipInput(operand string, maximum int64, limit string) ([]byte, time.Time, toolcontract.ExecutionRevision, string, error) {
+	bound, err := inv.bind(operand, false)
+	if err != nil {
+		return nil, time.Time{}, toolcontract.ExecutionRevision{}, "", err
+	}
+	captured, err := inv.owners.Revisions.CaptureBytes(inv.ctx, inv.tc, bound.Resolved.Abs, maximum)
+	if err != nil {
+		if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == policycode.ReadFileTooLarge {
+			return nil, time.Time{}, toolcontract.ExecutionRevision{}, "", limitRefusal(limit, "bytes", maximum, maximum+1)
+		}
+		return nil, time.Time{}, toolcontract.ExecutionRevision{}, "", err
+	}
+	defer captured.Close()
+	data := append([]byte(nil), captured.Bytes...)
+	var modified time.Time
+	if info, statErr := os.Stat(bound.Resolved.Abs); statErr == nil {
+		modified = info.ModTime()
+	}
+	return data, modified, captured.Revision, bound.Resolved.Abs, nil
 }
 
-func snapshotGzipSource(info os.FileInfo, data []byte) gzipSourceSnapshot {
-	return gzipSourceSnapshot{info: info, sha: sha256.Sum256(data), size: int64(len(data))}
-}
-
-func (inv *invocation) verifyGzipSource(operand string, snap gzipSourceSnapshot, removedPaths map[string]bool) error {
-	bound, err := inv.bindInput(operand)
+func (inv *invocation) gunzipFile(operand string) ([]byte, toolcontract.ExecutionRevision, string, error) {
+	data, _, pin, absPath, err := inv.captureGzipInput(operand, inv.owners.limit("archive_input_bytes"), "archive_input_bytes")
 	if err != nil {
-		return err
-	}
-	display := bound.Resolved.DisplayPath
-	if display == "" {
-		display = operand
-	}
-	f, err := bound.Open()
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			if removedPaths != nil && removedPaths[filepath.Clean(bound.Resolved.Abs)] {
-				return err
-			}
-			return &native.ExecutionRevisionConflict{
-				Path:   display,
-				Pinned: toolcontract.ExecutionRevision{Role: toolcontract.SourceRevision, Path: display},
-				Cause:  err,
-			}
-		}
-		return err
-	}
-	defer func() { _ = f.Close() }()
-	curInfo, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(snap.info, curInfo) || curInfo.Size() != snap.size || !curInfo.ModTime().Equal(snap.info.ModTime()) {
-		return &native.ExecutionRevisionConflict{
-			Path:   display,
-			Pinned: toolcontract.ExecutionRevision{Role: toolcontract.SourceRevision, Path: display},
-		}
-	}
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return err
-	}
-	var curSHA [32]byte
-	copy(curSHA[:], h.Sum(nil))
-	if curSHA != snap.sha {
-		return &native.ExecutionRevisionConflict{
-			Path:   display,
-			Pinned: toolcontract.ExecutionRevision{Role: toolcontract.SourceRevision, Path: display},
-		}
-	}
-	return nil
-}
-
-func (inv *invocation) gunzipFile(operand string) ([]byte, gzipSourceSnapshot, error) {
-	data, info, err := inv.readBound(operand, inv.owners.limit("archive_input_bytes"), "archive_input_bytes")
-	if err != nil {
-		return nil, gzipSourceSnapshot{}, err
+		return nil, toolcontract.ExecutionRevision{}, "", err
 	}
 	decoded, err := inv.gunzipBytes(data)
-	return decoded, snapshotGzipSource(info, data), err
+	return decoded, pin, absPath, err
 }
 
 func (inv *invocation) gunzipBytes(data []byte) ([]byte, error) {
@@ -351,7 +312,7 @@ type replacement struct {
 // the new file, refusing to replace an existing one unless -f, then recoverably
 // removes the operand unless -k. Both are one change to a person, asked about
 // once for all operands before the first.
-func (inv *invocation) replaceEach(convert func(*invocation, string) (replacement, gzipSourceSnapshot, error)) error {
+func (inv *invocation) replaceEach(convert func(*invocation, string) (replacement, toolcontract.ExecutionRevision, string, error)) error {
 	keep := inv.flag("-k")
 	operands := inv.operands()
 	type step struct {
@@ -368,8 +329,9 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 	}
 	type preparedEntry struct {
 		replacement
-		snap  gzipSourceSnapshot
-		ready bool
+		pin     toolcontract.ExecutionRevision
+		absPath string
+		ready   bool
 	}
 	prepared := make([]preparedEntry, len(operands))
 	publishes := false
@@ -379,15 +341,15 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 			if !publishes {
 				return nil
 			}
-			_, _, err := preparing.removeReplaced(next.operand)
+			_, _, err := preparing.removeReplaced(next.operand, nil)
 			return stopping(err)
 		}
 		publishes = false
-		made, snap, err := convert(preparing, next.operand)
+		made, pin, absPath, err := convert(preparing, next.operand)
 		if err != nil || made.output == "" {
 			return stopping(err)
 		}
-		prepared[next.index] = preparedEntry{replacement: made, snap: snap, ready: true}
+		prepared[next.index] = preparedEntry{replacement: made, pin: pin, absPath: absPath, ready: true}
 		_, err = preparing.publishCreated(made.output, made.data, !inv.flag("-f"))
 		err = stopping(err)
 		// Preparing stops at the review of a file that would be published.
@@ -401,20 +363,25 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 		}
 		var (
 			made replacement
-			snap gzipSourceSnapshot
+			pin  toolcontract.ExecutionRevision
 			err  error
 		)
 		if entry := prepared[i]; entry.ready {
-			if verifyErr := inv.verifyGzipSource(operand, entry.snap, removedPaths); verifyErr != nil {
-				if reason, ok := ordinary(verifyErr); ok {
-					inv.fail(operand, reason)
-					continue
+			if verifyErr := inv.owners.Revisions.Verify(inv.ctx, inv.tc, entry.pin); verifyErr != nil {
+				if entry.absPath != "" && removedPaths[filepath.Clean(entry.absPath)] {
+					var conflict *native.ExecutionRevisionConflict
+					if errors.As(verifyErr, &conflict) && conflict.Cause != nil {
+						if reason, ok := ordinary(conflict.Cause); ok {
+							inv.fail(operand, reason)
+							continue
+						}
+					}
 				}
 				return verifyErr
 			}
-			made, snap = entry.replacement, entry.snap
+			made, pin = entry.replacement, entry.pin
 		} else {
-			made, snap, err = convert(inv, operand)
+			made, pin, _, err = convert(inv, operand)
 			if err != nil {
 				if reason, ok := ordinary(err); ok {
 					inv.fail(operand, reason)
@@ -437,10 +404,7 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 		if !published || keep {
 			continue
 		}
-		if verifyErr := inv.verifyGzipSource(operand, snap, nil); verifyErr != nil {
-			return verifyErr
-		}
-		removed, absPath, err := inv.removeReplaced(operand)
+		removed, absPath, err := inv.removeReplaced(operand, &pin)
 		inv.effects += removed
 		if err != nil {
 			if reason, ok := ordinary(err); ok {
@@ -456,12 +420,17 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 	return nil
 }
 
-func (inv *invocation) removeReplaced(operand string) (int, string, error) {
+func (inv *invocation) removeReplaced(operand string, expected *toolcontract.ExecutionRevision) (int, string, error) {
 	bound, err := inv.bind(operand, true)
 	if err != nil {
 		return 0, "", err
 	}
-	result, err := inv.owners.Operations.Delete.Delete(inv.ctx, native.DeleteInput{Paths: []string{bound.Resolved.Abs}, FilesOnly: true}, inv.tc)
+	result, err := inv.owners.Operations.Delete.Delete(inv.ctx, native.DeleteInput{
+		Memory:           inv.owners.Revisions.Memory,
+		ExpectedRevision: expected,
+		Paths:            []string{bound.Resolved.Abs},
+		FilesOnly:        true,
+	}, inv.tc)
 	return len(result.Deleted), bound.Resolved.Abs, err
 }
 
