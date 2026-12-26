@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -428,8 +429,9 @@ func TestReleaseFollowsServingViewWithAnotherActiveRoot(t *testing.T) {
 }
 
 func TestReleaseBetweenAdapterConnectionAndWorkerJournal(t *testing.T) {
-	for _, view := range []string{"initial", "rebuilt"} {
-		t.Run(view, func(t *testing.T) {
+	for _, variant := range []string{"initial", "rebuilt", "initial legacy", "rebuilt legacy"} {
+		t.Run(variant, func(t *testing.T) {
+			view, legacy := strings.CutSuffix(variant, " legacy")
 			ctx := t.Context()
 			f := newEngineFixture(t)
 			const job = "initial"
@@ -437,6 +439,9 @@ func TestReleaseBetweenAdapterConnectionAndWorkerJournal(t *testing.T) {
 			testutil.FailErr(t, "make mounted folder", os.MkdirAll(root, 0o750))
 			identity, err := fspath.EntryIdentity(root)
 			testutil.FailErr(t, "identify preparation", err)
+			if legacy {
+				identity = ""
+			}
 			metaDir := enginepaths.MetaDirForBranchRoot(root)
 			testutil.FailErr(t, "record preparation", workspace.WriteJobMeta(metaDir, workspace.JobMeta{
 				Roots:     []workspace.JobMetaRoot{{ID: fixtureRootID, Label: "main", Path: f.project, IsPrimary: true}},
@@ -462,6 +467,9 @@ func TestReleaseBetweenAdapterConnectionAndWorkerJournal(t *testing.T) {
 			}
 			f.script.set(adapter.ConnectionServerAlive)
 			retained()
+			if removed, err := f.engine.ReconcileWorkerSandboxes(ctx, []string{f.project}); removed != 0 || err == nil {
+				t.Fatalf("sweep before recovery: removed=%d err=%v", removed, err)
+			}
 			testutil.FailErr(t, "discover adapter", f.boot().RecoverWorkerViews(ctx))
 			retained()
 			f.script.set(adapter.ConnectionDetached)
