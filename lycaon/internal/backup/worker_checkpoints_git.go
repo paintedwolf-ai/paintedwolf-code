@@ -274,7 +274,7 @@ func stageAndVerifyStoreRepo(ctx context.Context, checkpointID string, prefixes 
 	if out, code, err := gitexec.Run(ctx, tmpRepo, []string{"init", "--bare", "-q"}, gitexec.Opts{Profile: gitexec.ProfileHermetic}); err != nil {
 		return nil, fmt.Errorf("initialize git verification repo: %w", err)
 	} else if code != 0 {
-		return nil, &InvalidError{Detail: fmt.Sprintf("initialize git verification repo: %s", strings.TrimSpace(string(out)))}
+		return nil, fmt.Errorf("initialize git verification repo: %s", strings.TrimSpace(string(out)))
 	}
 	installedPacks, err := stageClosureObjectsFromFiles(ctx, tmpRepo, prefixes, files)
 	if err != nil {
