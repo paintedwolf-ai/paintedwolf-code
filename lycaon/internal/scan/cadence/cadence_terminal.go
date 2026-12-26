@@ -73,13 +73,6 @@ func (p seriesPlanner) recordPassRootProofsLocked(ctx context.Context, scan api.
 	if p.c.fullPasses == nil {
 		return nil
 	}
-	if p.c.PassIDsReadHook != nil {
-		if err := p.c.PassIDsReadHook(ctx, scan.ID); err != nil {
-			slog.WarnContext(ctx, "read passes for scan; owed proofs stay in store",
-				"scan_id", scan.ID, "path", scan.CanonicalPath, "error", err)
-			return err
-		}
-	}
 	passIDs, err := p.c.fullPasses.PassIDsForScan(ctx, scan.ID)
 	if err != nil {
 		return err

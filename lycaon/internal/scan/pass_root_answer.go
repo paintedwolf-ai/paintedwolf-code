@@ -22,6 +22,17 @@ type PassRootAnswer struct {
 	InventoryRevision string
 }
 
+// CoverageUsable reports whether a completed scan's coverage produced usable
+// results.
+func CoverageUsable(status api.ScanCoverageStatus) bool {
+	switch status {
+	case api.ScanCoverageComplete, api.ScanCoverageBounded, api.ScanCoveragePartial:
+		return true
+	default:
+		return false
+	}
+}
+
 // AnswerPassRoot is the only place that decides whether a pass covered a root.
 // wanted is the pass's scanners for the root; scans are the pass's scans of it,
 // newest first, and the newest scan of each scanner decides.
@@ -37,9 +48,7 @@ func AnswerPassRoot(passID string, wanted []string, scans []api.CodeScan) (PassR
 	out.Running = slices.ContainsFunc(scans, func(s api.CodeScan) bool { return s.Status.IsActive() })
 	results, missing := passRootResults(wanted, scans)
 	out.ResultsAvailable = len(wanted) > 0 && len(missing) == 0 && !out.Running &&
-		!slices.ContainsFunc(results, func(s api.CodeScan) bool {
-			return s.CoverageStatus == "" || s.CoverageStatus == api.ScanCoverageUnavailable
-		})
+		!slices.ContainsFunc(results, func(s api.CodeScan) bool { return !CoverageUsable(s.CoverageStatus) })
 	out.Complete = out.ResultsAvailable &&
 		!slices.ContainsFunc(results, func(s api.CodeScan) bool { return s.CoverageStatus != api.ScanCoverageComplete })
 	return out, nil
