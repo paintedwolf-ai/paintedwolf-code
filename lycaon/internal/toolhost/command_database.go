@@ -283,7 +283,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 func writeRecordOutcomeNotices(w io.Writer, records []recordcommits.Record) error {
 	for _, rec := range records {
 		for _, part := range []*recordcommits.Outcome{rec.CommitOutcome, rec.EndOutcome} {
-			if part == nil || part.Status != recordcommits.StatusApplied {
+			if part == nil || (part.Status != recordcommits.StatusApplied && part.Status != recordcommits.StatusUnchanged) {
 				continue
 			}
 			for _, row := range part.Rows {
