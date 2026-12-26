@@ -442,8 +442,8 @@ func TestDeclIndexPhysicalDirInvalidatesAcrossSuspendAndFreshCatalog(t *testing.
 		linkPath := filepath.Join(base, "link")
 		testutil.FailErr(t, "mkdir dirA", os.MkdirAll(dirA, 0o755))
 		testutil.FailErr(t, "mkdir dirB", os.MkdirAll(dirB, 0o755))
-		contentA := "package p\nfunc DeclFromA() {}\n"
-		contentB := "package p\nfunc DeclFromB() {}\n"
+		contentA := "DECL function DeclFromA\n"
+		contentB := "DECL function DeclFromB\n"
 		fixedTime := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 		testutil.FailErr(t, "write dirA/shared.go", os.WriteFile(filepath.Join(dirA, "shared.go"), []byte(contentA), 0o644))
 		testutil.FailErr(t, "write dirB/shared.go", os.WriteFile(filepath.Join(dirB, "shared.go"), []byte(contentB), 0o644))
@@ -453,6 +453,7 @@ func TestDeclIndexPhysicalDirInvalidatesAcrossSuspendAndFreshCatalog(t *testing.
 
 		sharedTreeDir := t.TempDir()
 		root := Root{ID: "r1", Path: linkPath}
+		ext := &stubDeclExtractor{version: "test-v1"}
 		ctx := t.Context()
 
 		cat1 := New()
@@ -460,7 +461,7 @@ func TestDeclIndexPhysicalDirInvalidatesAcrossSuspendAndFreshCatalog(t *testing.
 		t.Cleanup(cat1.follow())
 
 		resA, err := cat1.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-			ProjectID: "p1", Root: root, Limit: 32,
+			ProjectID: "p1", Root: root, Extractor: ext, Limit: 32,
 		})
 		testutil.FailErr(t, "initial decls on dirA", err)
 		var namesA []string
@@ -488,7 +489,7 @@ func TestDeclIndexPhysicalDirInvalidatesAcrossSuspendAndFreshCatalog(t *testing.
 		}
 
 		resB, err := cat2.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-			ProjectID: "p1", Root: root, Limit: 32,
+			ProjectID: "p1", Root: root, Extractor: ext, Limit: 32,
 		})
 		testutil.FailErr(t, "decl after repoint", err)
 		var namesB []string
