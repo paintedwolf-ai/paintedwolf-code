@@ -8,7 +8,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestBuildOverlayMergePlanPromoteSequenceFromBlockedBy(t *testing.T) {
+func TestBuildOverlayMergePlanRetainsDisjointResultBesideCycle(t *testing.T) {
 	tasks := []api.WorkerTask{
 		{ID: "job-themes", ParentSessionID: "sess-1", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
 			Scope:  &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"suggested.py"}},
@@ -43,15 +43,41 @@ func TestBuildOverlayMergePlanPromoteSequenceFromBlockedBy(t *testing.T) {
 	if len(plan.SharedPaths) != 2 {
 		t.Fatalf("shared_paths=%v", plan.SharedPaths)
 	}
-	seq := plan.PromoteSequence
-	if len(seq) != 4 {
-		t.Fatalf("sequence=%v", seq)
+	if !slices.Equal(plan.PromoteSequence, []string{"r-themes"}) {
+		t.Fatalf("sequence includes a cycle: %v", plan.PromoteSequence)
 	}
-	if seq[0] != "r-themes" {
-		t.Fatalf("themes should promote first: %v", seq)
-	}
-	if seq[len(seq)-1] != "r-alias" {
-		t.Fatalf("alias should promote last: %v", seq)
+}
+
+func TestSequenceRequiresProofForSharedResults(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		a, b overlayplan.PreviewSnapshot
+		want []string
+	}{
+		{"stale", overlayplan.PreviewSnapshot{}, overlayplan.PreviewSnapshot{}, []string{"r-c"}},
+		{"sequential", overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderSequential}, overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanIfFirst, BlockedBy: []string{"a"}}, []string{"r-c"}},
+		{"one_direction", overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{"b"}}, overlayplan.PreviewSnapshot{}, []string{"r-b", "r-a", "r-c"}},
+		{"missing_direction", overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter}, overlayplan.PreviewSnapshot{}, []string{"r-c"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var tasks []api.WorkerTask
+			latest := map[string]overlayplan.LatestResult{}
+			for _, id := range []string{"a", "b", "c"} {
+				path := "shared"
+				if id == "c" {
+					path = "separate"
+				}
+				tasks = append(tasks, api.WorkerTask{ID: id, ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending, TouchedPaths: []string{path}})
+				latest[id] = overlayplan.LatestResult{Handle: "r-" + id}
+			}
+			plan := overlayplan.Build("s", tasks, func(_, id string) (overlayplan.PreviewSnapshot, bool) {
+				snap := map[string]overlayplan.PreviewSnapshot{"a": tc.a, "b": tc.b}[id]
+				return snap, snap.PromoteOrder != ""
+			}, latest)
+			if len(plan.SharedPaths) != 1 || !slices.Equal(plan.SharedPaths[0].OverlayIDs, []string{"r-a", "r-b"}) || !slices.Equal(plan.PromoteSequence, tc.want) {
+				t.Fatalf("plan %+v, want sequence %v", plan, tc.want)
+			}
+		})
 	}
 }
 

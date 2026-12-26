@@ -794,13 +794,13 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 			snap, ok := previews[jobID]
 			return snap, ok
 		}, latest)
-		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
-			t.Fatalf("overlapping overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
+		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 0 {
+			t.Fatalf("contradictory directions yielded a sequence: %+v", plan)
 		}
 
-		// Step 1: First overlay in promote_sequence lands cleanly.
-		firstJob := handleToJob[plan.PromoteSequence[0]]
-		secondJob := handleToJob[plan.PromoteSequence[1]]
+		// Neither order lands both. Choose one explicitly and reconcile the other.
+		firstJob := handleToJob["r-ov-1"]
+		secondJob := handleToJob["r-ov-2"]
 		out1, err := f.merge.PromoteOverlay(ctx, f.parent, firstJob, api.PromoteOverlayInput{})
 		testutil.FailErr(t, "promote first in sequence", err)
 		if out1.Status != api.WorkerMergeStatusMerged {
