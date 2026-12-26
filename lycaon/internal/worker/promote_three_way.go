@@ -17,10 +17,13 @@ import (
 )
 
 type promotePathVerdict struct {
-	conflict   PromoteConflict
-	isConflict bool
-	merged     string
-	encoding   string
+	conflict     PromoteConflict
+	isConflict   bool
+	merged       string
+	encoding     string
+	sourcePath   string
+	sourceSHA256 string
+	sourceSize   int64
 	// noop keeps unchanged paths visible in the merge result.
 	noop bool
 	// isDelete distinguishes tombstones from absent create intents.
@@ -39,27 +42,32 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 	}
 	rel = projectroot.BaselineDisplayPath(promote.Roots, identity.RootID, identity.ScopeRel)
 	primaryAbs, branchAbs := identity.Primary, identity.Branch
-	primaryBytes, primaryExists, primaryMode, err := readOptionalPromoteFile(primaryAbs)
+	primarySnap, err := inspectPromoteFile(primaryAbs, promoteConflictMaxFileBytes)
 	if err != nil {
 		return promotePathVerdict{
 			isConflict: true,
 			conflict:   PromoteConflict{Path: rel, Reason: promoteReasonUnreadable},
 		}
 	}
-	out.primary = promotePrimarySnapshot{content: primaryBytes, exists: primaryExists, mode: primaryMode}
+	out.primary = primarySnap
 	defer func() {
-		out.primary = promotePrimarySnapshot{content: primaryBytes, exists: primaryExists, mode: primaryMode}
+		out.primary = primarySnap
 	}()
 	branchAvailable := session.OverlayWorkspaceAvailable(task)
-	var branchBytes []byte
+	var branchSnap promotePrimarySnapshot
 	branchPresent := false
 	if branchAvailable {
-		branchBytes, err = readPromoteFile(branchAbs)
-		branchPresent = err == nil
+		branchSnap, err = inspectPromoteFile(branchAbs, promoteConflictMaxFileBytes)
 		if err != nil && !os.IsNotExist(err) {
 			return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
 		}
+		branchPresent = err == nil && branchSnap.exists
 	}
+	if (primarySnap.exists && primarySnap.content == nil) || (branchPresent && branchSnap.content == nil) {
+		return assessPromoteLargePath(ctx, rel, primarySnap, branchSnap, branchAbs, branchPresent, branchAvailable, baseline)
+	}
+	primaryBytes := primarySnap.content
+	branchBytes := branchSnap.content
 	primaryText, primaryTextOK := openPromoteText(primaryBytes)
 	if !primaryTextOK {
 		return promotePathVerdict{
@@ -94,6 +102,55 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 	}
 	verdict.encoding = branchText.encoding
 	return verdict
+}
+
+func assessPromoteLargePath(
+	ctx context.Context,
+	rel string,
+	primary, branch promotePrimarySnapshot,
+	branchAbs string,
+	branchPresent, branchAvailable bool,
+	baseline *workspacebaseline.Reader,
+) promotePathVerdict {
+	baseFile, baseExisted, err := baseline.Lookup(ctx, rel)
+	if err != nil {
+		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: "unreadable workspace baseline"}}
+	}
+	primaryMatchesBase := primary.exists == baseExisted && (!primary.exists || (baseFile.SHA256 != "" && primary.sha256 == baseFile.SHA256))
+	if !branchPresent {
+		if primaryMatchesBase {
+			if branchAvailable && baseExisted {
+				return promotePathVerdict{isDelete: true}
+			}
+			return promotePathVerdict{noop: true}
+		}
+		return promotePathVerdict{
+			isConflict: true,
+			conflict: PromoteConflict{
+				Path:    rel,
+				Reason:  api.WorkerPromoteReasonBranchMissing,
+				Summary: []string{"too large to show — choose keep_ours, keep_theirs, or drop"},
+			},
+		}
+	}
+	if primary.exists && primary.sha256 == branch.sha256 {
+		return promotePathVerdict{noop: true}
+	}
+	if primaryMatchesBase {
+		return promotePathVerdict{
+			sourcePath:   branchAbs,
+			sourceSHA256: branch.sha256,
+			sourceSize:   branch.size,
+		}
+	}
+	return promotePathVerdict{
+		isConflict: true,
+		conflict: PromoteConflict{
+			Path:    rel,
+			Reason:  api.WorkerPromoteReasonThreeWayUnresolved,
+			Summary: []string{"file changed on both sides and is too large to merge or show — choose keep_ours, keep_theirs, or drop"},
+		},
+	}
 }
 
 func assessPromotePathWithContent(ctx context.Context, primary, branch, rel string, baseline *workspacebaseline.Reader, branchPresent, branchAvailable bool) promotePathVerdict {
@@ -243,6 +300,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 			out.CleanPaths = append(out.CleanPaths, rel)
 			out.MergeResults = append(out.MergeResults, PromoteMergeResult{
 				Path: rel, Content: verdict.merged, Encoding: verdict.encoding,
+				SourcePath: verdict.sourcePath, SourceSHA256: verdict.sourceSHA256, SourceSize: verdict.sourceSize,
 			})
 			recordSiblingOverlap(rel)
 		}

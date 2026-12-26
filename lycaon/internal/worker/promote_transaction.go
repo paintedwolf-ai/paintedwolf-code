@@ -76,9 +76,16 @@ func promoteChanges(promote PromoteRoots, task *api.WorkerTask, plans []promoteM
 		roots[path.RootID] = rootDir
 		change := checkpoint.PlannedChange{Path: path, Action: checkpoint.ActionDelete}
 		if plan.targetExists {
-			change.Action, change.MergedBytes = checkpoint.ActionWriteRegular, plan.target
-			if change.MergedBytes == nil {
-				change.MergedBytes = []byte{}
+			change.Action = checkpoint.ActionWriteRegular
+			if plan.targetSourcePath != "" {
+				change.SourcePath = plan.targetSourcePath
+				change.SourceSize = plan.targetSize
+				change.MergedSHA256 = plan.targetSHA256
+			} else {
+				change.MergedBytes = plan.target
+				if change.MergedBytes == nil {
+					change.MergedBytes = []byte{}
+				}
 			}
 			change.Mode = 0o600
 			if plan.originalExists {
@@ -112,11 +119,15 @@ func verifyPromoteOriginal(promote PromoteRoots, task *api.WorkerTask, plan prom
 	if err != nil {
 		return err
 	}
-	content, exists, mode, err := readOptionalPromoteFile(identity.Primary)
+	snap, err := inspectPromoteFile(identity.Primary, -1)
 	if err != nil {
 		return err
 	}
-	if !promoteStateMatches(exists, mode, content, plan.originalExists, plan.originalMode, contentSHA256(plan.original)) {
+	wantSHA := plan.originalSHA256
+	if wantSHA == "" && plan.originalExists {
+		wantSHA = contentSHA256(plan.original)
+	}
+	if !promoteDigestMatches(snap.exists, snap.mode, snap.sha256, plan.originalExists, plan.originalMode, wantSHA) {
 		return fmt.Errorf("primary changed while promoting %q", plan.path)
 	}
 	return nil
@@ -141,13 +152,17 @@ func recoverPromoteTransaction(ctx context.Context, dataDir, jobID string, promo
 }
 
 func promoteStateMatches(exists bool, mode os.FileMode, content []byte, wantExists bool, wantMode os.FileMode, wantSHA string) bool {
+	return promoteDigestMatches(exists, mode, contentSHA256(content), wantExists, wantMode, wantSHA)
+}
+
+func promoteDigestMatches(exists bool, mode os.FileMode, sha string, wantExists bool, wantMode os.FileMode, wantSHA string) bool {
 	if exists != wantExists {
 		return false
 	}
 	if !exists {
 		return true
 	}
-	return mode.Perm() == wantMode.Perm() && contentSHA256(content) == wantSHA
+	return mode.Perm() == wantMode.Perm() && sha == wantSHA
 }
 
 func contentSHA256(content []byte) string {

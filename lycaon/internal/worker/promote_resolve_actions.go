@@ -1,6 +1,8 @@
 package worker
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -17,13 +19,17 @@ import (
 )
 
 type promoteMutation struct {
-	path           string
-	rootID         string
-	original       []byte
-	originalExists bool
-	originalMode   os.FileMode
-	target         []byte
-	targetExists   bool
+	path             string
+	rootID           string
+	original         []byte
+	originalSHA256   string
+	originalExists   bool
+	originalMode     os.FileMode
+	target           []byte
+	targetSourcePath string
+	targetSHA256     string
+	targetSize       int64
+	targetExists     bool
 }
 
 func preparePromoteResolutions(task *api.WorkerTask, roots []projectroot.RootRef, paths []string, byPath map[string]api.WorkerPromoteResolution) ([]promoteMutation, error) {
@@ -61,18 +67,38 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res ap
 	if err != nil {
 		return promoteMutation{}, false, err
 	}
-	original, originalExists, originalMode, err := readOptionalPromoteFile(identity.Primary)
+	primarySnap, err := inspectPromoteFile(identity.Primary, promoteConflictMaxFileBytes)
 	if err != nil {
 		return promoteMutation{}, false, err
 	}
 	plan := promoteMutation{
-		path: path, rootID: identity.RootID, original: original, originalExists: originalExists, originalMode: originalMode, targetExists: true,
+		path: path, rootID: identity.RootID,
+		original: primarySnap.content, originalSHA256: primarySnap.sha256,
+		originalExists: primarySnap.exists, originalMode: primarySnap.mode,
+		targetExists: true,
 	}
 	switch action {
 	case api.WorkerPromoteResolutionActionKeepTheirs:
-		plan.target, err = readPromoteFile(identity.Branch)
+		branchSnap, bErr := inspectPromoteFile(identity.Branch, promoteConflictMaxFileBytes)
+		if bErr != nil {
+			err = bErr
+		} else if !branchSnap.exists {
+			err = os.ErrNotExist
+		} else if branchSnap.content != nil {
+			plan.target = branchSnap.content
+		} else {
+			plan.targetSourcePath = identity.Branch
+			plan.targetSHA256 = branchSnap.sha256
+			plan.targetSize = branchSnap.size
+		}
 	case "", api.WorkerPromoteResolutionActionKeepBoth:
-		plan.target, err = resolvedPrimaryBytes(original, originalExists, path, res)
+		original := primarySnap.content
+		if primarySnap.exists && original == nil {
+			original, _, _, err = readOptionalPromoteFile(identity.Primary)
+		}
+		if err == nil {
+			plan.target, err = resolvedPrimaryBytes(original, primarySnap.exists, path, res)
+		}
 	default:
 		err = fmt.Errorf("unknown promote resolution action %q for %q", action, path)
 	}
@@ -139,6 +165,60 @@ func applyHunkResolutionsToBytes(data []byte, path string, hunks []api.WorkerPro
 		lines = out
 	}
 	return textfile.EncodeBounded(joinMergeLines(lines), doc.Encoding(), resolvedTextLimits(data))
+}
+
+// inspectPromoteFile reads a file's metadata and SHA-256 without buffering files larger than maxInline.
+// When maxInline < 0, the file is always streamed and content is left nil.
+func inspectPromoteFile(path string, maxInline int64) (promotePrimarySnapshot, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+			return promotePrimarySnapshot{}, nil
+		}
+		return promotePrimarySnapshot{}, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return promotePrimarySnapshot{}, err
+	}
+	if info.IsDir() {
+		return promotePrimarySnapshot{}, os.ErrNotExist
+	}
+	snap := promotePrimarySnapshot{
+		exists: true,
+		mode:   info.Mode().Perm(),
+		size:   info.Size(),
+	}
+	if maxInline >= 0 && info.Size() <= maxInline {
+		raw, readErr := io.ReadAll(io.LimitReader(f, maxInline+1))
+		if readErr != nil {
+			return promotePrimarySnapshot{}, readErr
+		}
+		if int64(len(raw)) <= maxInline {
+			snap.content = raw
+			snap.size = int64(len(raw))
+			snap.sha256 = contentSHA256(raw)
+			return snap, nil
+		}
+		h := sha256.New()
+		_, _ = h.Write(raw)
+		rest, copyErr := io.Copy(h, f)
+		if copyErr != nil {
+			return promotePrimarySnapshot{}, copyErr
+		}
+		snap.size = int64(len(raw)) + rest
+		snap.sha256 = hex.EncodeToString(h.Sum(nil))
+		return snap, nil
+	}
+	h := sha256.New()
+	n, copyErr := io.Copy(h, f)
+	if copyErr != nil {
+		return promotePrimarySnapshot{}, copyErr
+	}
+	snap.size = n
+	snap.sha256 = hex.EncodeToString(h.Sum(nil))
+	return snap, nil
 }
 
 func readOptionalPromoteFile(path string) ([]byte, bool, os.FileMode, error) {
