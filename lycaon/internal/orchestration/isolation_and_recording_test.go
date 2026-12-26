@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	"github.com/lycaon/lycaon/internal/testutil/workertopologytest"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workertopology"
@@ -203,20 +204,24 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 			if _, err := makeOrch("stop_before_dispatch").Run(ctx, req); err == nil {
 				t.Fatal("expected canceled error when stopping before dispatch")
 			}
-			_, err := wsMgr.Reconcile(ctx, nil)
+			_, err := workspace.ReconcileStaleSandboxes(ctx, branchDir, f.dir, nil, func(context.Context) (map[string]struct{}, error) {
+				return map[string]struct{}{}, nil
+			})
 			testutil.FailErr(t, "reconcile in pre-job gap", err)
 
 			// Gap 2: restart ended after job admission, before claim/start; cleanup runs in the gap.
 			if _, err := makeOrch("stop_after_job_before_claim").Run(ctx, req); err == nil {
 				t.Fatal("expected canceled error when stopping after job admission")
 			}
-			_, err = wsMgr.Reconcile(ctx, nil)
+			_, err = workspace.ReconcileStaleSandboxes(ctx, branchDir, f.dir, nil, func(context.Context) (map[string]struct{}, error) {
+				return map[string]struct{}{}, nil
+			})
 			testutil.FailErr(t, "reconcile in post-job pre-claim gap", err)
 
 			// Settle the already-admitted pending jobs through the real claim path on restart.
 			// First, simulate an orphan folder on disk for each pending job (ended after folder,
 			// before binding) so DiscardUnboundBranch cleans it up at ClaimWorkerBranch.
-			pendingJobs, err := f.tasks.ListByParent(ctx, f.sess.ID)
+			pendingJobs, err := f.tasks.ListBySession(ctx, f.sess.ProjectID, f.sess.ID)
 			testutil.FailErr(t, "list pending jobs", err)
 			for _, pj := range pendingJobs {
 				if pj.Status != api.WorkerStatusPending {
