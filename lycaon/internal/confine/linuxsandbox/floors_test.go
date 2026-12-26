@@ -142,3 +142,22 @@ func TestCreationFloorsIgnoreNonAbsolutePaths(t *testing.T) {
 		}
 	}
 }
+
+func TestCreationFloorsPinHeldFoldersAgainstRename(t *testing.T) {
+	t.Parallel()
+	f := newCreationFloors(Filesystem{
+		HeldFolders: []string{"/p/.paintedwolf", "relative/held"},
+	})
+	if !f.refuses(renameSource, "/p/.paintedwolf") {
+		t.Error("refuses(renameSource, /p/.paintedwolf) = false, want true")
+	}
+	if !f.refuses(placeEntry, "/p/.paintedwolf") {
+		t.Error("refuses(placeEntry, /p/.paintedwolf) = false, want true")
+	}
+	if f.refuses(createDirectory, "/p/.paintedwolf") {
+		t.Error("refuses(createDirectory, /p/.paintedwolf) = true, want false")
+	}
+	if f.refuses(renameSource, "relative/held") {
+		t.Error("refuses(renameSource, relative/held) = true, want false")
+	}
+}

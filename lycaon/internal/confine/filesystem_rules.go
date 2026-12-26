@@ -125,7 +125,7 @@ type fsMatch struct {
 	literal string
 	subpath string
 	regex   string
-	except []string
+	except  []string
 	// extension narrows regex to the files macOS has marked with it for the
 	// process that asks.
 	extension string
