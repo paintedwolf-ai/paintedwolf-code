@@ -296,10 +296,9 @@ type fileRecord struct {
 	// another program holds unflushed in a memory map.
 	settled       bool
 	parserVersion string
-	state            DeclarationState
-	errorMsg         string
-	incompleteReason string
-	writeGen         uint64
+	state         DeclarationState
+	errorMsg      string
+	writeGen      uint64
 }
 
 // fileUpdate describes one scanned file ready for pre-publish recheck and commit.
