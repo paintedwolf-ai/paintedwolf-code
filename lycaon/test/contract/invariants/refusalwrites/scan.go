@@ -24,10 +24,23 @@ type change struct {
 	pos     token.Pos
 	target  ssa.Value
 	aspect  aspect
+	depth   writeDepth
 	through string
 }
 
-type writers map[*ssa.Function]map[int]bool
+type writeDepth uint8
+
+const (
+	writeOuter writeDepth = 1 << iota
+	writeNested
+)
+
+type containerWrite struct {
+	target ssa.Value
+	depth  writeDepth
+}
+
+type writers map[*ssa.Function]map[int]writeDepth
 
 // Scan lists the writes into refusals of the type that their function neither
 // made nor cloned, and those it cannot follow.
@@ -86,9 +99,11 @@ func Scan(prog *ssa.Program, reject *types.Named, modulePrefix string) []Write {
 	}
 	found := map[Write]bool{}
 	for _, c := range changes {
-		for o := range t.ask(c.target, c.aspect, c.at) {
-			if o.isViolation() {
-				found[Write{Pos: c.pos, Func: origin0(c.at.Parent()).String(), Origin: strings.TrimSpace(o.String() + " " + c.through)}] = true
+		for raw := range t.ask(c.target, c.aspect, c.at) {
+			for o := range applyWriteDepth(raw, c.depth) {
+				if o.isViolation() {
+					found[Write{Pos: c.pos, Func: origin0(c.at.Parent()).String(), Origin: strings.TrimSpace(o.String() + " " + c.through)}] = true
+				}
 			}
 		}
 	}
@@ -119,42 +134,57 @@ func (t *tracer) index(fn *ssa.Function) {
 	}
 }
 
-// containerWrites lists the maps and lists an instruction changes.
-func (t *tracer) containerWrites(instr ssa.Instruction, written writers) []ssa.Value {
+// containerWrites lists the maps and lists an instruction changes, and whether
+// each write changes the outer container, something nested inside it, or both.
+func (t *tracer) containerWrites(instr ssa.Instruction, written writers) []containerWrite {
 	switch instr := instr.(type) {
 	case *ssa.MapUpdate:
-		return []ssa.Value{instr.Map}
+		return []containerWrite{{target: instr.Map, depth: writeOuter}}
 	case *ssa.Store:
 		if place, ok := instr.Addr.(*ssa.IndexAddr); ok {
-			return []ssa.Value{place.X}
+			return []containerWrite{{target: place.X, depth: writeOuter}}
 		}
 		if base := t.memberStructBase(instr.Addr); base != nil {
-			return []ssa.Value{base}
+			return []containerWrite{{target: base, depth: writeOuter}}
 		}
 	case ssa.CallInstruction:
 		common := instr.Common()
 		if builtin, ok := common.Value.(*ssa.Builtin); ok {
 			if slices.Contains([]string{"append", "delete", "clear", "copy"}, builtin.Name()) {
-				return common.Args[:1]
+				return []containerWrite{{target: common.Args[0], depth: writeOuter}}
 			}
 			return nil
 		}
 		if isStandard(common, "maps", "Copy", "DeleteFunc", "Insert") ||
 			isStandard(common, "slices", "Sort", "SortFunc", "SortStableFunc", "Reverse", "Delete", "DeleteFunc", "Compact", "CompactFunc", "Replace", "Insert") {
-			return common.Args[:1]
+			return []containerWrite{{target: common.Args[0], depth: writeOuter}}
 		}
-		var out []ssa.Value
+		var out []containerWrite
 		callees, given := t.callees(common)
 		for _, callee := range callees {
-			for index := range written[callee] {
-				if index >= 0 && index < len(given) {
-					out = append(out, given[index])
+			for index, depth := range written[callee] {
+				if depth != 0 && index >= 0 && index < len(given) {
+					out = append(out, containerWrite{target: given[index], depth: depth})
 				}
 			}
 		}
 		return out
 	}
 	return nil
+}
+
+func applyWriteDepth(o origin, depth writeDepth) origins {
+	if depth == 0 || depth == writeOuter {
+		return one(o)
+	}
+	out := origins{}
+	if depth&writeOuter != 0 {
+		out[o] = true
+	}
+	if depth&writeNested != 0 {
+		out[stepInto(o)] = true
+	}
+	return out
 }
 
 func isContainer(typ types.Type) bool {
@@ -166,8 +196,8 @@ func isContainer(typ types.Type) bool {
 }
 
 // parameterWriters finds the container parameters each function changes for its
-// callers, directly, through nested containers, through phis, or through helpers,
-// using the same origin analysis as direct write checks.
+// callers, recording whether each parameter writes the outer container,
+// something nested inside it, or both.
 func (t *tracer) parameterWriters(functions []*ssa.Function) writers {
 	out := writers{}
 	for changed := true; changed; {
@@ -175,15 +205,25 @@ func (t *tracer) parameterWriters(functions []*ssa.Function) writers {
 		for _, fn := range functions {
 			for _, block := range fn.Blocks {
 				for _, instr := range block.Instrs {
-					for _, target := range t.containerWrites(instr, out) {
-						for o := range t.ask(target, container, instr) {
-							if o.kind != param || o.aspect != container || o.shallow || o.owner == nil || o.index < 0 || o.index >= len(o.owner.Params) || out[o.owner][o.index] {
-								continue
+					for _, cw := range t.containerWrites(instr, out) {
+						for raw := range t.ask(cw.target, container, instr) {
+							for o := range applyWriteDepth(raw, cw.depth) {
+								if o.kind != param || o.aspect != container || o.shallow || o.owner == nil || o.index < 0 || o.index >= len(o.owner.Params) {
+									continue
+								}
+								d := writeOuter
+								if o.nested {
+									d = writeNested
+								}
+								if out[o.owner][o.index]&d == d {
+									continue
+								}
+								if out[o.owner] == nil {
+									out[o.owner] = map[int]writeDepth{}
+								}
+								out[o.owner][o.index] |= d
+								changed = true
 							}
-							if out[o.owner] == nil {
-								out[o.owner] = map[int]bool{}
-							}
-							out[o.owner][o.index], changed = true, true
 						}
 					}
 				}
@@ -204,13 +244,13 @@ func (t *tracer) changes(fn *ssa.Function, written writers) []change {
 		for _, instr := range block.Instrs {
 			if store, ok := instr.(*ssa.Store); ok {
 				if field, _, ok := t.factField(store.Addr); ok {
-					out = append(out, change{at: instr, pos: store.Pos(), target: field.X, aspect: refusal})
+					out = append(out, change{at: instr, pos: store.Pos(), target: field.X, aspect: refusal, depth: writeOuter})
 				} else if t.holdsRefusal(store.Addr) {
-					out = append(out, change{at: instr, pos: store.Pos(), target: store.Addr, aspect: refusal})
+					out = append(out, change{at: instr, pos: store.Pos(), target: store.Addr, aspect: refusal, depth: writeOuter})
 				}
 			}
-			for _, target := range t.containerWrites(instr, written) {
-				out = append(out, change{at: instr, pos: instr.Pos(), target: target, aspect: container})
+			for _, cw := range t.containerWrites(instr, written) {
+				out = append(out, change{at: instr, pos: instr.Pos(), target: cw.target, aspect: container, depth: cw.depth})
 			}
 			call, ok := instr.(ssa.CallInstruction)
 			if !ok {
@@ -224,7 +264,7 @@ func (t *tracer) changes(fn *ssa.Function, written writers) []change {
 			}
 			for _, arg := range call.Common().Args {
 				if isContainer(arg.Type()) {
-					out = append(out, change{at: instr, pos: instr.Pos(), target: arg, aspect: container, through: "and gave to " + calleeName(call.Common())})
+					out = append(out, change{at: instr, pos: instr.Pos(), target: arg, aspect: container, depth: writeOuter | writeNested, through: "and gave to " + calleeName(call.Common())})
 				}
 			}
 		}

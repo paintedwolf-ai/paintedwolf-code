@@ -44,6 +44,9 @@ type origin struct {
 	// shallow reports that the outer container was copied here (such as with
 	// maps.Clone or slices.Clone) while nested values may still be shared.
 	shallow bool
+	// nested reports that this origin was reached by stepping into an element
+	// of a container.
+	nested bool
 }
 
 func (o origin) isViolation() bool {
@@ -340,6 +343,21 @@ func (t *tracer) extracted(v *ssa.Extract, a aspect, at ssa.Instruction, seen ma
 	return t.unknown(fmt.Sprintf("read through %T", v.Tuple), a)
 }
 
+// stepInto maps a container's origin to the origin of a value taken out of it.
+// A shallow copy still shares its nested values; stepping into a parameter
+// marks the origin as nested so callers distinguish nested from outer writes.
+func stepInto(o origin) origin {
+	switch {
+	case o.kind == made && o.shallow:
+		return origin{kind: held, why: "whose nested values were not copied with Clone"}
+	case o.kind == param:
+		o.shallow = false
+		o.nested = true
+		return o
+	}
+	return o
+}
+
 // found asks for a value taken out of a map or a list. What lies inside the
 // facts of a refusal is its own only after a full copy.
 func (t *tracer) found(outer ssa.Value, a aspect, at ssa.Instruction, seen map[visit]bool) origins {
@@ -348,13 +366,7 @@ func (t *tracer) found(outer ssa.Value, a aspect, at ssa.Instruction, seen map[v
 	}
 	out := origins{}
 	for o := range t.trace(outer, container, at, seen) {
-		switch {
-		case o.kind == made && o.shallow:
-			o = origin{kind: held, why: "whose nested values were not copied with Clone"}
-		case o.kind == param && o.shallow:
-			o.shallow = false
-		}
-		out[o] = true
+		out[stepInto(o)] = true
 	}
 	return out
 }
@@ -599,6 +611,9 @@ func (t *tracer) result(call *ssa.Call, index int, a aspect, seen map[visit]bool
 	for o := range t.summary(question{fn, index, a}) {
 		if o.kind == param && o.owner == fn && o.index >= 0 && o.index < len(common.Args) {
 			for sub := range t.trace(common.Args[o.index], o.aspect, call, seen) {
+				if o.nested {
+					sub = stepInto(sub)
+				}
 				if o.shallow {
 					switch {
 					case sub.kind == param && sub.aspect == container:

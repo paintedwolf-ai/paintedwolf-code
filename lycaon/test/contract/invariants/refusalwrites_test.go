@@ -10,10 +10,7 @@ import (
 
 const refusalFixture = `package toolrejection
 
-import (
-	"errors"
-	"maps"
-)
+import "errors"
 
 type Hop struct {
 	URL   string
@@ -36,9 +33,47 @@ type ToolReject struct {
 
 func (e *ToolReject) Error() string { return e.Code }
 
+func cloneValue(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		if v == nil {
+			return nil
+		}
+		out := make(map[string]any, len(v))
+		for k, val := range v {
+			out[k] = cloneValue(val)
+		}
+		return out
+	case []any:
+		if v == nil {
+			return nil
+		}
+		out := make([]any, len(v))
+		for i, val := range v {
+			out[i] = cloneValue(val)
+		}
+		return out
+	case []string:
+		return append([]string(nil), v...)
+	case [][]string:
+		if v == nil {
+			return nil
+		}
+		out := make([][]string, len(v))
+		for i, inner := range v {
+			out[i] = append([]string(nil), inner...)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
 func (e *ToolReject) Clone() *ToolReject {
 	clone := *e
-	clone.Data = maps.Clone(e.Data)
+	if e.Data != nil {
+		clone.Data = cloneValue(e.Data).(map[string]any)
+	}
 	if e.Redirect != nil {
 		cp := *e.Redirect
 		cp.References = append([]string(nil), e.Redirect.References...)
@@ -398,6 +433,99 @@ func resetList(list []string, x string) []string {
 			invariantstest.Expect(t, result, outcome, tc.sites)
 			if outcome == invariantstest.Violates {
 				invariantstest.ExpectSite(t, result.Violations, ownerFile, 44, funcKey)
+			}
+		})
+	}
+}
+
+func TestRefusalsCallerShallowCloneDistinguishesNestedFromOuterHelperWrites(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, refusalwrites.Family, "refusals-are-changed-only-as-copies")
+	const head = `package owner
+
+import (
+	"maps"
+	"slices"
+
+	"github.com/lycaon/lycaon/internal/toolrejection"
+)
+
+var _, _ = maps.Clone[map[string]any], slices.Clone[[][]string]
+
+func mutateNested(facts map[string]any) {
+	if items, ok := facts["items"].([]string); ok && len(items) > 0 {
+		items[0] = "changed"
+	}
+}
+func replaceOuter(facts map[string]any) {
+	facts["items"] = []string{"fresh"}
+}
+func forwardNested(facts map[string]any) { mutateNested(facts) }
+func forwardOuter(facts map[string]any)  { replaceOuter(facts) }
+
+func mutateNestedMatrix(rows [][]string) {
+	if len(rows) > 0 && len(rows[0]) > 0 {
+		rows[0][0] = "changed"
+	}
+}
+func replaceOuterMatrix(rows [][]string) {
+	if len(rows) > 0 {
+		rows[0] = []string{"fresh"}
+	}
+}
+func forwardNestedMatrix(rows [][]string) { mutateNestedMatrix(rows) }
+func forwardOuterMatrix(rows [][]string)  { replaceOuterMatrix(rows) }
+`
+	const ownerFile = "internal/owner/owner.go"
+	const funcKey = "github.com/lycaon/lycaon/internal/owner.f"
+	for name, tc := range map[string]struct {
+		source string
+		sites  int
+	}{
+		"caller maps.Clone + nested write in helper": {
+			source: `func f(r *toolrejection.ToolReject) { mutateNested(maps.Clone(r.Data)) }`,
+			sites:  1,
+		},
+		"caller maps.Clone + outer replace in helper": {
+			source: `func f(r *toolrejection.ToolReject) { replaceOuter(maps.Clone(r.Data)) }`,
+		},
+		"caller maps.Clone + nested write through two helpers": {
+			source: `func f(r *toolrejection.ToolReject) { forwardNested(maps.Clone(r.Data)) }`,
+			sites:  1,
+		},
+		"caller maps.Clone + outer replace through two helpers": {
+			source: `func f(r *toolrejection.ToolReject) { forwardOuter(maps.Clone(r.Data)) }`,
+		},
+		"caller slices.Clone + nested write in list of lists": {
+			source: `func f(r *toolrejection.ToolReject) { if rows, ok := r.Data["rows"].([][]string); ok { mutateNestedMatrix(slices.Clone(rows)) } }`,
+			sites:  1,
+		},
+		"caller slices.Clone + outer replace in list of lists": {
+			source: `func f(r *toolrejection.ToolReject) { if rows, ok := r.Data["rows"].([][]string); ok { replaceOuterMatrix(slices.Clone(rows)) } }`,
+		},
+		"caller slices.Clone + nested write through two helpers in list of lists": {
+			source: `func f(r *toolrejection.ToolReject) { if rows, ok := r.Data["rows"].([][]string); ok { forwardNestedMatrix(slices.Clone(rows)) } }`,
+			sites:  1,
+		},
+		"caller slices.Clone + outer replace through two helpers in list of lists": {
+			source: `func f(r *toolrejection.ToolReject) { if rows, ok := r.Data["rows"].([][]string); ok { forwardOuterMatrix(slices.Clone(rows)) } }`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			outcome := invariantstest.Passes
+			if tc.sites > 0 {
+				outcome = invariantstest.Violates
+			}
+			corpus := invariantstest.Fixture(t, map[string]string{
+				"lycaon/internal/toolrejection/tool_reject.go": refusalFixture,
+				"lycaon/" + ownerFile:                          head + "\n" + tc.source + "\n",
+			})
+			defer corpus.Close()
+			result := invariants.Evaluate(corpus, rule)
+			invariantstest.Expect(t, result, outcome, tc.sites)
+			if outcome == invariantstest.Violates {
+				invariantstest.ExpectSite(t, result.Violations, ownerFile, 37, funcKey)
 			}
 		})
 	}
