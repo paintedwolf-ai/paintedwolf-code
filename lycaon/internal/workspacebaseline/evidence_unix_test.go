@@ -52,6 +52,7 @@ func TestBaselineEvidence(t *testing.T) {
 			case "body":
 				put("new")
 			case "unknown":
+				testutil.FailErr(t, "prepare legacy manifest", os.Chmod(manifest, 0o600))
 				db, err := sql.Open("sqlite", manifest)
 				testutil.FailErr(t, "open manifest", err)
 				_, err = db.ExecContext(ctx, "UPDATE files SET opaque=1, sha256=''")
@@ -81,5 +82,19 @@ func TestBaselineEvidence(t *testing.T) {
 				t.Fatalf("want %q, got changes %v, detail %v, overlay %v", want, delta, detail, overlay)
 			}
 		})
+	}
+}
+
+// BenchmarkCaptureOversized measures the cost of preserving identity without pinning the body.
+func BenchmarkCaptureOversized(b *testing.B) {
+	root, branch := b.TempDir(), b.TempDir()
+	store := workspacebaseline.New(nil, sourceblob.New(filepath.Join(root, "source-content")), filepath.Join(root, "manifests"))
+	const size = 64 << 20
+	testutil.FailErr(b, "create large file", os.WriteFile(filepath.Join(branch, "large"), make([]byte, size), 0o644))
+	b.SetBytes(size)
+	b.ResetTimer()
+	for range b.N {
+		_, err := store.Capture(b.Context(), "job", workspacebaseline.Branch(singleRoots(), branch))
+		testutil.FailErr(b, "capture", err)
 	}
 }
