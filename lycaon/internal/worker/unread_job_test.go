@@ -3,11 +3,13 @@ package worker
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -188,8 +190,8 @@ func TestAFailedReadDoesNotChangeHowARoundEnds(t *testing.T) {
 	}
 }
 
-// A heartbeat ends an execution only for a reason it has read.
-func TestAClaimThatCannotBeCheckedStillStands(t *testing.T) {
+// The renewal decides whether execution may continue. The read after a refusal only identifies the reason.
+func TestClaimRenewalAndReasonAreSeparate(t *testing.T) {
 	for name, c := range map[string]struct {
 		arrange func(*testing.T, *SQLQueue, string)
 		want    error
@@ -215,12 +217,17 @@ func TestAClaimThatCannotBeCheckedStillStands(t *testing.T) {
 
 				database.Arm(statement, 1)
 				poller.renewActiveClaims(t.Context())
-				if cause := context.Cause(ctx); database.Fired() && cause != nil {
-					t.Fatalf("an unchecked claim ended with %v", cause)
+				want := c.want
+				if statement == claimRenewal {
+					if !database.Fired() || context.Cause(ctx) != nil {
+						t.Fatalf("failed renewal ended claim: %v", context.Cause(ctx))
+					}
+					poller.renewActiveClaims(t.Context())
+				} else if database.Fired() {
+					want = ErrClaimLost
 				}
-				poller.renewActiveClaims(t.Context())
-				if cause := context.Cause(ctx); !errors.Is(cause, c.want) {
-					t.Fatalf("claim ended with %v, want %v", cause, c.want)
+				if cause := context.Cause(ctx); !errors.Is(cause, want) {
+					t.Fatalf("claim ended with %v want %v", cause, want)
 				}
 			})
 		}
@@ -840,7 +847,7 @@ func TestDamagedProducerResultEmitsNoRejectionNotice(t *testing.T) {
 	queries := db.New(database)
 	var notices []string
 	checker := &BlockedPrerequisites{
-		List:   queries.WorkerPrerequisiteStates,
+		List: queries.WorkerPrerequisiteStates,
 		Notify: func(_ context.Context, _, consumerID, producerID, reason string) {
 			notices = append(notices, consumerID+":"+producerID+":"+reason)
 		},
@@ -1077,5 +1084,83 @@ func TestDamagedPrerequisiteKeepsDependentReadableAndBlocksStart(t *testing.T) {
 				t.Fatalf("claimed = %+v, want %s", claimedB, depID)
 			}
 		})
+	}
+}
+
+type interruptedJobReads struct {
+	db.Handle
+	blocked atomic.Bool
+}
+
+func (d *interruptedJobReads) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if d.blocked.Load() && strings.Contains(query, jobRead) {
+		unavailable, cancel := context.WithCancel(ctx)
+		cancel()
+		return d.Handle.QueryRowContext(unavailable, query, args...)
+	}
+	return d.Handle.QueryRowContext(ctx, query, args...)
+}
+
+func TestRenewalStopsExecutionBeforeJobReadsRecover(t *testing.T) {
+	ctx := t.Context()
+	database := &interruptedJobReads{Handle: testdbfixture.Open(t, "blocked.db")}
+	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
+	q := newTestQueueOnDatabase(database, 1)
+	id := enqueueCancellationWorker(t, q)
+	task := claimCancellationWorker(t, q)
+	var p *LocalWorkerPoller
+	var run context.Context
+	var execution *pollerExecution
+	var cause error
+	p = NewLocalWorkerPoller(q, scriptedExecutor{run: func() (api.WorkerResult, error) {
+		stopped, err := q.RequestCancellation(ctx, id)
+		if err != nil || !stopped {
+			t.Fatalf("stop=%t error=%v", stopped, err)
+		}
+		database.blocked.Store(true)
+		p.renewActiveClaims(ctx)
+		cause = context.Cause(run)
+		return api.WorkerResult{}, context.Canceled
+	}}, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	run, execution = p.registerExecution(ctx, task)
+	p.execute(run, task)
+	p.unregisterExecution(id, execution)
+	close(execution.done)
+	if _, _, err := q.ReadTask(ctx, id); err == nil || !errors.Is(cause, ErrClaimLost) {
+		t.Fatalf("read error=%v stopped with %v", err, cause)
+	}
+	database.blocked.Store(false)
+	if got := jobStatus(t, q, id); got != api.WorkerStatusRunning {
+		t.Fatalf("lost owner settled %s", got)
+	}
+	expireCancellationClaim(t, q, id)
+	for _, want := range []int{1, 0} {
+		jobs, err := q.RecoverExpiredClaims(ctx)
+		testutil.FailErr(t, "recover", err)
+		if len(jobs) != want || jobStatus(t, q, id) != api.WorkerStatusCanceled {
+			t.Fatalf("recovered %+v want %d stops", jobs, want)
+		}
+	}
+}
+
+func TestRecordedStopInterruptsBeforeTheJobCanBeRead(t *testing.T) {
+	q, database := queueThatFailsOnce(t)
+	id := enqueueCancellationWorker(t, q)
+	task := claimCancellationWorker(t, q)
+	p := NewLocalWorkerPoller(q, &countingStartExecutor{}, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	run, execution := p.registerExecution(t.Context(), task)
+	q.SetRunningCancel(p.Abort)
+	go func() {
+		select {
+		case <-run.Done():
+		case <-t.Context().Done():
+		}
+		p.unregisterExecution(id, execution)
+		close(execution.done)
+	}()
+	database.Arm(jobRead, 2)
+	err := q.StopExecution(t.Context(), id)
+	if !testdbfixture.IsArmedFailure(err) || !errors.Is(context.Cause(run), context.Canceled) {
+		t.Fatalf("stop=%v cause=%v", err, context.Cause(run))
 	}
 }
