@@ -381,3 +381,27 @@ func TestCancelStagedSaveWithoutRecordFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestRemovalPreservesLastCopyAfterDraftEmptied(t *testing.T) {
+	for _, action := range []string{"cancel", "retry"} {
+		t.Run(action, func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t)
+			stopPromotionAt(t, f, reg, string(PromotionStaged), false)
+			stage, _ := promotionPaths(f.projectID, f.destination)
+			leaveOnlyFinderMetadata(t, f.source)
+			for range 2 {
+				next := NewPromotionEngine(f.reopen(t), nil)
+				var err error
+				if action == "cancel" {
+					_, err = next.Cancel(t.Context(), f.projectID)
+				} else {
+					_, err = next.Run(t.Context(), f.projectID)
+				}
+				got, readErr := workspace.TreeSHA256(t.Context(), stage)
+				if err == nil || readErr != nil || got != f.digest {
+					t.Fatalf("%s returned %v, last copy = %q, %v", action, err, got, readErr)
+				}
+			}
+		})
+	}
+}
