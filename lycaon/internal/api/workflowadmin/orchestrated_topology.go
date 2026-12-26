@@ -118,59 +118,13 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 				return
 			}
 			// Handle this round's outcome first, as if nothing had been remembered.
-			var heldAdvance *anchor.PhaseEntryPrompt
-			var heldFromPhase string
-			if runErr != nil && !errors.Is(runErr, orchestration.ErrTopologyUnitNotFound) {
-				if _, notRunnable := runstate.IsNotRunnable(runErr); !notRunnable {
-					slog.ErrorContext(runCtx, "topology settlement failed", "workflow_run_id", curRun.ID, "err", runErr)
-					if fromPhase, heldRevision, isAdvanceErr := orchestration.AdvancePhaseErrorDetails(runErr); isAdvanceErr {
-						current, getErr := s.Runs.Runs.Get(runCtx, curRun.ID)
-						if getErr == nil && current != nil {
-							if current.Status != wire.WorkflowRunStatusRunning {
-								releaseMarkNow()
-								s.breakTopologySleep(runCtx, curSessionID, "topology_settlement_failed")
-								return
-							}
-							if curPhase := strings.TrimSpace(current.CurrentPhase); curPhase != "" && fromPhase != "" && curPhase != fromPhase {
-								// The advance committed before a post-commit hook failed; continue if the new phase is bound.
-								if manifest.BoundPhases[curPhase] {
-									s.activeMu.Lock()
-									if !entry.restart {
-										entry.restart = true
-										entry.sessionID = curSessionID
-										entry.run = *current
-										entry.projectID = curProjectID
-										entry.projectDir = curProjectDir
-									}
-									s.activeMu.Unlock()
-								}
-							} else {
-								heldFromPhase = fromPhase
-								if strings.TrimSpace(curRun.ID) != "" && fromPhase != "" && heldRevision > 0 {
-									heldAdvance = &anchor.PhaseEntryPrompt{
-										RunID:    curRun.ID,
-										PhaseID:  fromPhase,
-										Revision: heldRevision,
-									}
-								}
-							}
-						} else {
-							heldFromPhase = fromPhase
-							if strings.TrimSpace(curRun.ID) != "" && fromPhase != "" && heldRevision > 0 {
-								heldAdvance = &anchor.PhaseEntryPrompt{
-									RunID:    curRun.ID,
-									PhaseID:  fromPhase,
-									Revision: heldRevision,
-								}
-							}
-						}
-					} else {
-						// Failed for good: log, release mark, wake chat, done.
-						releaseMarkNow()
-						s.breakTopologySleep(runCtx, curSessionID, "topology_settlement_failed")
-						return
-					}
-				}
+			stopNow, heldAdvance, heldFromPhase := s.handleTopologyRoundOutcome(
+				runCtx, curSessionID, curRun, curProjectID, curProjectDir, manifest, entry, runErr,
+			)
+			if stopNow {
+				releaseMarkNow()
+				s.breakTopologySleep(runCtx, curSessionID, "topology_settlement_failed")
+				return
 			}
 			// Take a remembered start under the same lock, or release the mark if none is remembered.
 			shouldRestart, nextSessionID, nextRun, nextProjectID, nextProjectDir := takeRestartOrRelease()
@@ -185,6 +139,58 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 			return
 		}
 	})
+}
+
+func (s *Topology) handleTopologyRoundOutcome(
+	runCtx context.Context,
+	curSessionID string,
+	curRun wire.WorkflowRun,
+	curProjectID, curProjectDir string,
+	manifest orchestration.WorkflowManifest,
+	entry *activeTopologyRun,
+	runErr error,
+) (bool, *anchor.PhaseEntryPrompt, string) {
+	if runErr == nil || errors.Is(runErr, orchestration.ErrTopologyUnitNotFound) {
+		return false, nil, ""
+	}
+	if _, notRunnable := runstate.IsNotRunnable(runErr); notRunnable {
+		return false, nil, ""
+	}
+	slog.ErrorContext(runCtx, "topology settlement failed", "workflow_run_id", curRun.ID, "err", runErr)
+	fromPhase, heldRevision, isAdvanceErr := orchestration.AdvancePhaseErrorDetails(runErr)
+	if !isAdvanceErr {
+		return true, nil, ""
+	}
+	current, getErr := s.Runs.Runs.Get(runCtx, curRun.ID)
+	if getErr == nil && current != nil {
+		if current.Status != wire.WorkflowRunStatusRunning {
+			return true, nil, ""
+		}
+		if curPhase := strings.TrimSpace(current.CurrentPhase); curPhase != "" && fromPhase != "" && curPhase != fromPhase {
+			// The advance committed before a post-commit hook failed; continue if the new phase is bound.
+			if manifest.BoundPhases[curPhase] {
+				s.activeMu.Lock()
+				if !entry.restart {
+					entry.restart = true
+					entry.sessionID = curSessionID
+					entry.run = *current
+					entry.projectID = curProjectID
+					entry.projectDir = curProjectDir
+				}
+				s.activeMu.Unlock()
+			}
+			return false, nil, ""
+		}
+	}
+	var heldAdvance *anchor.PhaseEntryPrompt
+	if strings.TrimSpace(curRun.ID) != "" && fromPhase != "" && heldRevision > 0 {
+		heldAdvance = &anchor.PhaseEntryPrompt{
+			RunID:    curRun.ID,
+			PhaseID:  fromPhase,
+			Revision: heldRevision,
+		}
+	}
+	return false, heldAdvance, fromPhase
 }
 
 func (s *Topology) notifyHeldTopologyAdvance(ctx context.Context, sessionID string, heldAdvance *anchor.PhaseEntryPrompt, heldFromPhase string) {

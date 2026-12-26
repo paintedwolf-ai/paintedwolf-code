@@ -129,41 +129,7 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 						if _, orphanErr := wsMgr.CreateWorkerWorkspace(dCtx, f.dir, unit.JobID); orphanErr != nil {
 							return nil, orphanErr
 						}
-						claimed, err := f.queue.ClaimNext(dCtx, worker.ClaimRequest{
-							ProjectID:       f.sess.ProjectID,
-							ClaimedBy:       "isolated-test",
-							ExecutionTarget: api.ExecutionTargetLocal,
-						})
-						if err != nil {
-							return nil, err
-						}
-						branched, err := sqlQueue.Branches.ClaimWorkerBranch(dCtx, claimed.ID)
-						if err != nil {
-							return nil, err
-						}
-						branched.ClaimToken = claimed.ClaimToken
-						if branched.WorkspaceRoot == "" || branched.WorkspaceRoot == f.dir {
-							t.Errorf("isolated job %s fell back to project dir %q", branched.ID, f.dir)
-						}
-						if !branched.IsolatedWorkspace {
-							t.Errorf("isolated job %s did not persist IsolatedWorkspace=true", branched.ID)
-						}
-						claimedRoots[unitID] = branched.WorkspaceRoot
-						if tc.profile == orchestration.ProfilePathExplorer {
-							// Mutate the project file while the read-only isolated worker runs;
-							// its isolated copy must still see the v1 state captured at claim.
-							testutil.FailErr(t, "mutate project state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v2\n"), 0o644))
-							got, readErr := os.ReadFile(filepath.Join(branched.WorkspaceRoot, "state.txt"))
-							testutil.FailErr(t, "read isolated state.txt", readErr)
-							if string(got) != "v1\n" {
-								t.Errorf("read-only isolated worker saw %q after project edit, want v1", string(got))
-							}
-							testutil.FailErr(t, "restore project state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v1\n"), 0o644))
-						}
-						if _, err := f.queue.Complete(dCtx, branched, api.WorkerResult{
-							Status:  "complete",
-							Summary: "done:" + unitID,
-						}); err != nil {
+						if err := claimAndCompleteIsolatedUnit(t, dCtx, f, sqlQueue, tc.profile, unitID, claimedRoots); err != nil {
 							return nil, err
 						}
 						return rt.GetUnit(dCtx, batchID, unitID)
@@ -239,6 +205,51 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 			}
 		})
 	}
+}
+
+func claimAndCompleteIsolatedUnit(
+	t *testing.T,
+	dCtx context.Context,
+	f *reworkFixture,
+	sqlQueue *worker.SQLQueue,
+	profile, unitID string,
+	claimedRoots map[string]string,
+) error {
+	t.Helper()
+	claimed, err := f.queue.ClaimNext(dCtx, worker.ClaimRequest{
+		ProjectID:       f.sess.ProjectID,
+		ClaimedBy:       "isolated-test",
+		ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	if err != nil {
+		return err
+	}
+	branched, err := sqlQueue.Branches.ClaimWorkerBranch(dCtx, claimed.ID)
+	if err != nil {
+		return err
+	}
+	branched.ClaimToken = claimed.ClaimToken
+	if branched.WorkspaceRoot == "" || branched.WorkspaceRoot == f.dir {
+		t.Errorf("isolated job %s fell back to project dir %q", branched.ID, f.dir)
+	}
+	if !branched.IsolatedWorkspace {
+		t.Errorf("isolated job %s did not persist IsolatedWorkspace=true", branched.ID)
+	}
+	claimedRoots[unitID] = branched.WorkspaceRoot
+	if profile == orchestration.ProfilePathExplorer {
+		testutil.FailErr(t, "mutate project state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v2\n"), 0o644))
+		got, readErr := os.ReadFile(filepath.Join(branched.WorkspaceRoot, "state.txt"))
+		testutil.FailErr(t, "read isolated state.txt", readErr)
+		if string(got) != "v1\n" {
+			t.Errorf("read-only isolated worker saw %q after project edit, want v1", string(got))
+		}
+		testutil.FailErr(t, "restore project state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v1\n"), 0o644))
+	}
+	_, err = f.queue.Complete(dCtx, branched, api.WorkerResult{
+		Status:  "complete",
+		Summary: "done:" + unitID,
+	})
+	return err
 }
 
 func settlePendingIsolatedJobs(
