@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // ResolveProjectPath resolves every existing component. A partial name cannot
@@ -46,7 +48,14 @@ func openResolvedFolder(name string) (*os.Root, error) {
 	if cleaned == "" || !filepath.IsAbs(cleaned) {
 		return nil, ErrUnauthorizedGitTarget
 	}
-	root, err := os.OpenRoot(cleaned)
+	info, err := os.Lstat(cleaned)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, ErrUnauthorizedGitTarget
+	}
+	root, err := os.OpenRoot(fspath.DirectoryRootPath(cleaned))
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +64,7 @@ func openResolvedFolder(name string) (*os.Root, error) {
 		_ = root.Close()
 		return nil, err
 	}
-	if !opened.IsDir() {
+	if !opened.IsDir() || !os.SameFile(info, opened) {
 		_ = root.Close()
 		return nil, ErrUnauthorizedGitTarget
 	}

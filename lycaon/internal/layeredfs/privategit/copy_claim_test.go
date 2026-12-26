@@ -181,9 +181,9 @@ func TestCopyClaimRefusesAnIndexLinkAtOpen(t *testing.T) {
 
 func TestCopyClaimPreservesRefsAcrossPackRefs(t *testing.T) {
 	for _, tc := range []struct {
-		name              string
-		priorPackedRefs   bool
-		packAtRefOpening  bool
+		name             string
+		priorPackedRefs  bool
+		packAtRefOpening bool
 	}{
 		{name: "between_loose_and_packed_without_prior_packed_refs"},
 		{name: "between_loose_and_packed_with_prior_packed_refs", priorPackedRefs: true},
@@ -235,5 +235,35 @@ func TestCopyClaimPreservesRefsAcrossPackRefs(t *testing.T) {
 				t.Fatalf("worker refs mismatch:\ngot:\n%s\nwant:\n%s", gotRefs, wantRefs)
 			}
 		})
+	}
+}
+
+func TestCopyClaimContinuesWhenRefSubfolderDisappears(t *testing.T) {
+	source := copySource(t)
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		return gittest.Run(t, dir, args...)
+	}
+	git(source, "branch", "aaa/disappearing")
+	git(source, "branch", "zzz-unpacked")
+	wantCommit := strings.TrimSpace(git(source, "rev-parse", "refs/heads/zzz-unpacked"))
+
+	removed := false
+	ctx := privategit.WithRefDirOpeningHook(t.Context(), func(rel string) error {
+		if filepath.ToSlash(rel) != "refs/heads/aaa" {
+			return nil
+		}
+		removed = true
+		gittest.Run(t, source, "branch", "-D", "aaa/disappearing")
+		return nil
+	})
+	worker, _, err := claimCopy(t, ctx, source)
+	testutil.FailErr(t, "copy when ref subfolder disappears", err)
+	if !removed {
+		t.Fatal("ref subfolder hook did not run")
+	}
+	gotCommit := strings.TrimSpace(git(worker, "rev-parse", "refs/heads/zzz-unpacked"))
+	if gotCommit != wantCommit {
+		t.Fatalf("unpacked branch zzz-unpacked = %q, want %q", gotCommit, wantCommit)
 	}
 }

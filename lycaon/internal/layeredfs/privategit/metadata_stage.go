@@ -127,7 +127,13 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, kind WorktreeKind, h
 		if commonNames["refs"] {
 			walkErr := walkRootTree(commonRoot, "refs", func(rel string, d fs.DirEntry) error {
 				if d.IsDir() {
-					return stageRoot.MkdirAll(rel, 0o755)
+					if err := stageRoot.MkdirAll(rel, 0o755); err != nil {
+						return err
+					}
+					if hooks.refDirOpening != nil {
+						return hooks.refDirOpening(rel)
+					}
+					return nil
 				}
 				if strings.HasSuffix(d.Name(), ".lock") {
 					if kind == CopiedWorktree {
@@ -153,7 +159,7 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, kind WorktreeKind, h
 				setDigest(filepath.ToSlash(rel), sha256HexBytes(raw))
 				return stageRoot.WriteFile(rel, raw, 0o644)
 			})
-			if walkErr != nil && !errors.Is(walkErr, fs.SkipAll) && !errors.Is(walkErr, fs.ErrNotExist) {
+			if walkErr != nil && !errors.Is(walkErr, fs.SkipAll) {
 				setErr(walkErr)
 				return
 			}

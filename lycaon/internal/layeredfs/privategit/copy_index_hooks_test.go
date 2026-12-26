@@ -24,3 +24,12 @@ func WithRefCaptureHooks(ctx context.Context, refOpening, refsRead func() error)
 		hooks:   indexCaptureHooks{refOpening: refOpening, refsRead: refsRead},
 	}
 }
+
+// WithRefDirOpeningHook installs a hook run after a refs subfolder is listed
+// and before it is opened.
+func WithRefDirOpeningHook(ctx context.Context, refDirOpening func(rel string) error) context.Context {
+	return indexCaptureHookContext{
+		Context: ctx,
+		hooks:   indexCaptureHooks{refDirOpening: refDirOpening},
+	}
+}

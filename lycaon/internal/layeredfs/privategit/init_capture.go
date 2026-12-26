@@ -117,6 +117,9 @@ func walkRootTree(root *os.Root, relDir string, fn func(rel string, d fs.DirEntr
 				if errors.Is(err, fs.SkipAll) {
 					return fs.SkipAll
 				}
+				if errors.Is(err, fs.ErrNotExist) {
+					continue
+				}
 				return err
 			}
 		}

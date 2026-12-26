@@ -3,9 +3,11 @@
 package adapter
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -70,5 +72,30 @@ func TestPrivateRepositoryIsSeededFromOrdinaryFilesOnly(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			gittest.RequireOrdinaryFile(t, file.path, file.limit, file.read)
 		})
+	}
+}
+
+func TestGitfilePointingToPipeRefusedImmediately(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve test folder", err)
+	pipe := filepath.Join(base, "gitdir-pipe")
+	testutil.FailErr(t, "mkfifo", syscall.Mkfifo(pipe, 0o600))
+	worktree := filepath.Join(base, "worktree")
+	testutil.FailErr(t, "mkdir worktree", os.Mkdir(worktree, 0o700))
+	dotGit := filepath.Join(worktree, ".git")
+	gitlink := "gitdir: " + pipe + "\n"
+	testutil.FailErr(t, "write gitfile", os.WriteFile(dotGit, []byte(gitlink), 0o600))
+
+	source, err := resolveAndValidateGitSpec(SeedGitRepoSpec{
+		SourceGitPath:     dotGit,
+		IsGitlink:         true,
+		GitlinkContent:    gitlink,
+		AuthorizedGitDirs: []string{base},
+	})
+	if err == nil {
+		source.close()
+	}
+	if !errors.Is(err, privategit.ErrUnauthorizedGitTarget) {
+		t.Fatalf("gitfile pointing to pipe returned %v, want ErrUnauthorizedGitTarget", err)
 	}
 }
