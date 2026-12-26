@@ -143,6 +143,9 @@ func TestPropertyBreakLedgerAttributesAllHistoryTransitionsAcrossOrders(t *testi
 			}
 			nextGen := 1
 			publishNextView := func() {
+				var gerr error
+				canonical, gerr = st.Transcript.GetMessages(ctx, sess.ID)
+				testutil.FailErr(t, "reload canonical before publish", gerr)
 				if len(canonical) < 4 {
 					return
 				}
@@ -150,12 +153,18 @@ func TestPropertyBreakLedgerAttributesAllHistoryTransitionsAcrossOrders(t *testi
 				if coverIdx < 1 {
 					coverIdx = 1
 				}
+				var maxSeq int64
+				for _, m := range canonical {
+					if m.Seq > maxSeq {
+						maxSeq = m.Seq
+					}
+				}
 				sumID := fmt.Sprintf("sum-s%d-g%d", seed, nextGen)
 				view := store.CompactionView{
 					Generation:        nextGen,
 					CoveredThroughOrd: canonical[coverIdx].Ord,
 					CoveredThroughID:  canonical[coverIdx].ID,
-					SourceSeq:         canonical[len(canonical)-1].Seq,
+					SourceSeq:         maxSeq,
 					Messages:          []api.Message{makeCompactionSummaryMsg(sumID, fmt.Sprintf("Summary seed %d gen %d", seed, nextGen))},
 				}
 				testutil.FailErr(t, "publish view", st.Compaction.PutCompactionView(ctx, sess.ID, view))

@@ -125,7 +125,6 @@ func attachFittedProvenance(
 	}
 	standingEnd, historyEnd := fittedTierBounds(req.Messages)
 	rev := fmt.Sprintf("gen:%d", facts.Generation)
-	lineage := fmt.Sprintf("%s:gen:%d:cov:%d", sessionID, facts.Generation, facts.CoveredThroughOrd)
 
 	rebuilt := make([]modelcall.PromptSourceEntry, 0, len(toolsOnly)+len(req.Messages))
 	rebuilt = append(rebuilt, toolsOnly...)
@@ -137,19 +136,22 @@ func attachFittedProvenance(
 			tier = modelcall.PromptSourceTierHistory
 		}
 		digest, n := fittedMessageDigest(msg)
-		rebuilt = append(rebuilt, modelcall.PromptSourceEntry{
+		entry := modelcall.PromptSourceEntry{
 			SourceID:        fittedSourceID(tier, i, msg),
 			Tier:            tier,
 			RowKind:         fittedRowKind(tier, msg),
 			OrdFrom:         msg.Ord,
 			OrdThrough:      msg.Ord,
-			Lineage:         lineage,
-			Revision:        rev,
 			ContentDigest:   digest,
 			ByteLen:         n,
 			MessageIndex:    i,
 			CacheBreakpoint: msg.PromptCacheBreakpoint,
-		})
+		}
+		if tier == modelcall.PromptSourceTierHistory {
+			entry.Lineage = sessionID
+			entry.Revision = rev
+		}
+		rebuilt = append(rebuilt, entry)
 	}
 	prov.Sources = rebuilt
 }
