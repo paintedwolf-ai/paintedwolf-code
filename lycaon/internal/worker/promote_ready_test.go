@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -188,7 +189,7 @@ func applyTestPromoteResolution(task *api.WorkerTask, roots []projectroot.RootRe
 		return nil
 	}
 	promote := PromoteRootsForTask(task, roots)
-	plan, mutates, err := preparePromoteResolution(promote, task, res)
+	plan, mutates, err := preparePromoteResolution(promote, task, res, nil, checkpoint.ManifestEntry{})
 	if err != nil || !mutates {
 		return err
 	}

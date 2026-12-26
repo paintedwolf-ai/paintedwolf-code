@@ -7,7 +7,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -59,7 +58,7 @@ func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.Work
 	// Checkpoint-backed views publish directly; baseline-backed branches capture their delta.
 	// A budget-exceeded overlay stays unsealed for review.
 	if strings.TrimSpace(task.WorkspaceOverlayPath) == "" {
-		checkpointID, err = publishRound(ctx, task)
+		checkpointID, err = workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
 		if err != nil {
 			return branchCompletion{}, fmt.Errorf("worker %s: publish checkpoint: %w", task.ID, err)
 		}
@@ -133,7 +132,7 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) k
 			return keptChanges{changes: changes, unsaved: changes.Err}
 		}
 		if len(changes.Paths) != 0 {
-			id, err := publishRound(ctx, task)
+			id, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
 			if err == nil && id == "" {
 				err = fmt.Errorf("worker %s has changes without a checkpoint publisher", task.ID)
 			}
@@ -144,17 +143,6 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) k
 		}
 	}
 	return keptChanges{held: b.keepWorkspace(ctx, task)}
-}
-
-func publishRound(ctx context.Context, task *api.WorkerTask) (string, error) {
-	id, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
-	if err != nil || id == "" {
-		return "", err
-	}
-	if err := session.MarkWorkspaceAtCheckpoint(ctx, task, id); err != nil {
-		workerWorkspaceLog.Warn("failed to mark workspace at published checkpoint", "job_id", task.ID, "checkpoint_id", id, "error", err)
-	}
-	return id, nil
 }
 
 func (b *BranchService) settlementTask(ctx context.Context, claimed *api.WorkerTask) (*api.WorkerTask, error) {

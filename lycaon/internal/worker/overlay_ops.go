@@ -202,7 +202,7 @@ func (s *MergeService) buildValidatedPromotePlans(
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
-	resolutionPlans, err := preparePromoteResolutions(work.task, work.roots, validated, resolutionByPath)
+	resolutionPlans, err := preparePromoteResolutions(ctx, work, validated, resolutionByPath)
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteResolutionsRequired, map[string]any{
 			"job_id": work.overlayID,
@@ -339,7 +339,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 			})
 		}
 	}
-	lease, err := s.holdBranch(ctx, overlayID)
+	lease, err := s.holdBranch(ctx, task)
 	if err != nil {
 		return promoteWork{}, err
 	}

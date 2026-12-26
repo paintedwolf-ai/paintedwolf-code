@@ -183,3 +183,21 @@ func BranchTreePresent(branchRoot string) bool {
 	}
 	return meta.SnapshotComplete
 }
+
+// HoldBranchAddress excludes both eviction and provisioning, even when
+// only the metadata remains. Use the same lock order as eviction.
+func HoldBranchAddress(ctx context.Context, root string) (func(), error) {
+	use, err := AcquireBranchUse(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	unlock, err := acquireWorkspaceProvisionLock(ctx, root)
+	if err != nil {
+		use()
+		return nil, err
+	}
+	return func() {
+		unlock()
+		use()
+	}, nil
+}
