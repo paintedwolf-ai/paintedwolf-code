@@ -228,17 +228,17 @@ func TestPackBoardToolCarriesChangedSummaryNotChangedPaths(t *testing.T) {
 					ChangedPaths: allPaths[:6], ChangedOmitted: len(allPaths) - 6,
 				}}, nil
 			},
-		},
-		OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) *api.OverlayMergePlan {
-			return &api.OverlayMergePlan{
-				PendingCount: 1,
-				Entries: []api.OverlayMergePlanEntry{{
-					OverlayID:    "r-builder",
-					Worker:       "builder",
-					AgentType:    "implementer",
-					ChangedPaths: allPaths,
-				}},
-			}
+			OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) (api.OverlayMergePlan, error) {
+				return api.OverlayMergePlan{
+					PendingCount: 1,
+					Entries: []api.OverlayMergePlanEntry{{
+						OverlayID:    "r-builder",
+						Worker:       "builder",
+						AgentType:    "implementer",
+						ChangedPaths: allPaths,
+					}},
+				}, nil
+			},
 		},
 		ChangedSummary: func(jobID string) (*api.ChangedPathSummary, bool) {
 			if jobID == "job-3574" {
@@ -311,18 +311,18 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 					LatestJobID: "job-newer", ResultHandle: "r-newer", ResultDisposition: api.WorkerResultOpen,
 				}}, nil
 			},
-		},
-		OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) *api.OverlayMergePlan {
-			return &api.OverlayMergePlan{
-				PendingCount: 1,
-				SharedPaths:  sharedRows,
-				Entries: []api.OverlayMergePlanEntry{{
-					OverlayID:    "r-old",
-					Worker:       "builder", // same worker name as newer round, different overlay handle!
-					AgentType:    "implementer",
-					ChangedPaths: longPaths,
-				}},
-			}
+			OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) (api.OverlayMergePlan, error) {
+				return api.OverlayMergePlan{
+					PendingCount: 1,
+					SharedPaths:  sharedRows,
+					Entries: []api.OverlayMergePlanEntry{{
+						OverlayID:    "r-old",
+						Worker:       "builder", // same worker name as newer round, different overlay handle!
+						AgentType:    "implementer",
+						ChangedPaths: longPaths,
+					}},
+				}, nil
+			},
 		},
 		ChangedSummary: func(jobID string) (*api.ChangedPathSummary, bool) {
 			if jobID == "job-newer" {

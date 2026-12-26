@@ -9,7 +9,6 @@ import (
 type Service struct {
 	mu             sync.Mutex
 	mergeReconcile scopedstore.LRU[map[string]struct{}]
-	latestResults  LatestResults
 }
 
 func New() *Service { return &Service{} }

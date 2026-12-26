@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
@@ -652,7 +653,7 @@ func (s redirectOnClaim) BeginMergeApply(ctx context.Context, id string) (string
 
 type redirectAfterApply struct{ redirect func() }
 
-func (redirectAfterApply) ListPendingOverlayPromote(context.Context, string) ([]api.WorkerTask, error) {
+func (redirectAfterApply) OpenResults(_ context.Context, _, skip string) ([]overlayplan.LatestResult, error) {
 	return nil, nil
 }
 func (s redirectAfterApply) ListLiveOverlaysForSession(context.Context, string) ([]api.WorkerTask, error) {

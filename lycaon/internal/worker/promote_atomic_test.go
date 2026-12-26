@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -263,13 +264,17 @@ func (j promotionJobs) EnsureWorkerBranch(ctx context.Context, id string) (*api.
 	task, _ := j.Get(id)
 	return (&mergeQueueStub{task: task}).EnsureWorkerBranch(ctx, id)
 }
-func (j promotionJobs) ListPendingOverlayPromote(context.Context, string) ([]api.WorkerTask, error) {
+func (j promotionJobs) OpenResults(_ context.Context, _, skip string) ([]overlayplan.LatestResult, error) {
 	switch j.stage {
 	case "pending":
 		return nil, os.ErrPermission
 	case "sibling":
 		j.listed()
-		return j.pending, nil
+		var results []overlayplan.LatestResult
+		for _, job := range j.pending {
+			results = append(results, overlayplan.LatestResult{Handle: "r-" + job.ID, Worker: job.WorkerName, Jobs: []api.WorkerTask{job}})
+		}
+		return results, nil
 	}
 	return nil, nil
 }

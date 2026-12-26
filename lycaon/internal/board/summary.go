@@ -38,7 +38,7 @@ func BuildBoardSummary(snap api.BoardSnapshot) string {
 			inFlight++
 		}
 	}
-	merges := packboard.CountOverlayMerges(tasks)
+	merges := packboard.CountOverlayMerges(tasks, packboard.OverlayMergePlanFromSnapshot(snap))
 	var parts []string
 	switch {
 	case inFlight > 0:

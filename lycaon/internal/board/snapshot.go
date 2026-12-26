@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -80,7 +81,8 @@ type SnapshotBuilder struct {
 	// CostTrackingEnabled gates the live cost chip.
 	CostTrackingEnabled func() bool
 	// Worktree is nil when worktree bindings are unavailable.
-	Worktree func(ctx context.Context, sessionID string) *api.BoardGitWorktree
+	Worktree         func(ctx context.Context, sessionID string) *api.BoardGitWorktree
+	OverlayMergePlan func(context.Context, string, []api.WorkerTask) (api.OverlayMergePlan, error)
 	// NamedWorkers lists the session's open workers; nil leaves them out.
 	NamedWorkers func(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
 
@@ -141,6 +143,16 @@ func (b *SnapshotBuilder) Build(ctx context.Context, projectID, workspacePath, s
 		workersSlice["workers"] = named
 	}
 
+	if b.OverlayMergePlan != nil && sessionID != "" {
+		plan, err := b.OverlayMergePlan(ctx, sessionID, tasks)
+		if err != nil {
+			slog.WarnContext(ctx, "read pending worker changes", "session_id", sessionID, "error", err)
+			plan = api.OverlayMergePlan{Unreadable: worker.DefaultWorkersConfig().UnreadableChanges}
+		}
+		if plan.PendingCount > 0 || plan.Unreadable != "" {
+			workersSlice["overlay_merge_plan"] = &plan
+		}
+	}
 	var activeRun *api.WorkflowRun
 	if b.Workflow != nil && sessionID != "" {
 		activeRun, _ = b.Workflow.Runs.ActiveBySession(ctx, sessionID)

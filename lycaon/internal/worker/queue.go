@@ -272,8 +272,9 @@ func executionErrorRetryable(err error) bool {
 
 // WorkersConfig configures the local worker poller and executor instance.
 type WorkersConfig struct {
-	OverlapGuidance string `yaml:"overlap_guidance"`
-	Poller          struct {
+	UnreadableChanges string `yaml:"unreadable_changes"`
+	OverlapGuidance   string `yaml:"overlap_guidance"`
+	Poller            struct {
 		MaxConcurrency        int `yaml:"max_concurrency"`
 		MaintenanceIntervalMs int `yaml:"maintenance_interval_ms"`
 	} `yaml:"poller"`
@@ -326,6 +327,9 @@ func LoadWorkersConfig() (WorkersConfig, error) {
 	var cfg WorkersConfig
 	if err := config.DecodeYAML(data, &cfg); err != nil {
 		return WorkersConfig{}, fmt.Errorf("parse workers config: %w", err)
+	}
+	if strings.TrimSpace(cfg.UnreadableChanges) == "" {
+		return WorkersConfig{}, fmt.Errorf("missing unreadable_changes in workers config")
 	}
 	if strings.TrimSpace(cfg.OverlapGuidance) == "" {
 		return WorkersConfig{}, fmt.Errorf("missing overlap_guidance in workers config")

@@ -6840,7 +6840,9 @@ type OverlappingStandingWatch struct {
 
 // OverlayMergePlan
 type OverlayMergePlan struct {
-	PendingCount int                      `json:"pending_count"`
+	// Reason the pending results are unavailable. No counts or paths accompany it.
+	Unreadable   string                   `json:"unreadable,omitempty"`
+	PendingCount int                      `json:"pending_count,omitempty"`
 	SharedPaths  []OverlayMergeSharedPath `json:"shared_paths,omitempty"`
 	Entries      []OverlayMergePlanEntry  `json:"entries,omitempty"`
 }

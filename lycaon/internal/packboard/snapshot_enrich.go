@@ -1,8 +1,6 @@
 package packboard
 
 import (
-	"context"
-
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -32,33 +30,6 @@ func OverlayMergePlanFromSnapshot(snap api.BoardSnapshot) *api.OverlayMergePlan 
 	}
 	raw, _ := (*snap.Workers)["overlay_merge_plan"].(*api.OverlayMergePlan)
 	return raw
-}
-
-// EnrichSnapshotOverlayMergePlan attaches session-level overlay merge planning for orientation lines.
-func EnrichSnapshotOverlayMergePlan(snap *api.BoardSnapshot, plan *api.OverlayMergePlan) {
-	if snap == nil || plan == nil || plan.PendingCount == 0 {
-		return
-	}
-	if snap.Workers == nil {
-		snap.Workers = &api.BoardWorkersSlice{}
-	}
-	(*snap.Workers)["overlay_merge_plan"] = plan
-}
-
-// EnrichSnapshotOverlay attaches pending results and shared paths to a board snapshot.
-func EnrichSnapshotOverlay(
-	ctx context.Context,
-	sessionID string,
-	snap *api.BoardSnapshot,
-	planFn func(context.Context, string, []api.WorkerTask) *api.OverlayMergePlan,
-) {
-	if snap == nil {
-		return
-	}
-	if planFn != nil {
-		tasks := WorkerTasksFromSnapshot(*snap)
-		EnrichSnapshotOverlayMergePlan(snap, planFn(ctx, sessionID, tasks))
-	}
 }
 
 // ChangedSummariesFromSnapshot returns stored changed-path summaries keyed by job ID.

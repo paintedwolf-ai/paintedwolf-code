@@ -118,11 +118,12 @@ func (h overlayStaticScanHook) PrepareOverlayPromotion(_ context.Context, task a
 func (overlayStaticScanHook) PublishObligation(context.Context, obligation.Plan) error { return nil }
 
 type overlayPendingSessionLister struct {
+	merge *MergeService
 	queue *SQLQueue
 	ids   []string
 }
 
-func (l overlayPendingSessionLister) ListPendingOverlayPromote(_ context.Context, sessionID string) ([]api.WorkerTask, error) {
+func (l overlayPendingSessionLister) ListLiveOverlaysForSession(_ context.Context, sessionID string) ([]api.WorkerTask, error) {
 	var out []api.WorkerTask
 	for _, id := range l.ids {
 		task, ok := l.queue.Get(id)
@@ -139,8 +140,27 @@ func (l overlayPendingSessionLister) ListPendingOverlayPromote(_ context.Context
 	return out, nil
 }
 
-func (l overlayPendingSessionLister) ListLiveOverlaysForSession(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
-	return l.ListPendingOverlayPromote(ctx, sessionID)
+func (l overlayPendingSessionLister) OpenResults(ctx context.Context, sessionID, skip string) ([]overlayplan.LatestResult, error) {
+	tasks, err := l.ListLiveOverlaysForSession(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	var results []overlayplan.LatestResult
+	for _, task := range tasks {
+		if task.ID == skip {
+			continue
+		}
+		result := overlayplan.LatestResult{Handle: task.ID, Jobs: []api.WorkerTask{task}}
+		if l.merge.Names != nil {
+			name, _, err := l.merge.Names.NamesByJob(ctx, task.ID)
+			if err != nil {
+				return nil, err
+			}
+			result.Worker, result.Handle = name.Worker, name.Handle
+		}
+		results = append(results, result)
+	}
+	return results, nil
 }
 
 // =============================================================================
@@ -709,7 +729,7 @@ func TestMultiWorkerOverlayMergePlanAndPromotion(t *testing.T) {
 		f.seedPendingWorker(t, "overlay-plan-2", []string{"two.go"}, map[string][]byte{
 			"two.go": []byte("package p\nconst Two = 20\n"),
 		}, nil)
-		f.merge.Sessions = overlayPendingSessionLister{queue: f.svcs.Queue, ids: []string{"overlay-plan-1", "overlay-plan-2"}}
+		f.merge.Sessions = overlayPendingSessionLister{merge: f.merge, queue: f.svcs.Queue, ids: []string{"overlay-plan-1", "overlay-plan-2"}}
 
 		t1, _ := f.svcs.Queue.Get("overlay-plan-1")
 		t2, _ := f.svcs.Queue.Get("overlay-plan-2")
@@ -722,11 +742,11 @@ func TestMultiWorkerOverlayMergePlanAndPromotion(t *testing.T) {
 			t.Fatal("disjoint changes reported as overlapping")
 		}
 		handleToJob := map[string]string{"r-plan-1": "overlay-plan-1", "r-plan-2": "overlay-plan-2"}
-		latest := map[string]overlayplan.LatestResult{
-			"overlay-plan-1": {Worker: "w-one", Handle: "r-plan-1"},
-			"overlay-plan-2": {Worker: "w-two", Handle: "r-plan-2"},
+		latest := []overlayplan.LatestResult{
+			{Worker: "w-1", Handle: "r-plan-1", Jobs: []api.WorkerTask{*t1}},
+			{Worker: "w-2", Handle: "r-plan-2", Jobs: []api.WorkerTask{*t2}},
 		}
-		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, latest)
+		plan := overlayplan.Build(latest)
 		if plan.PendingCount != 2 || len(plan.Entries) != 2 || len(plan.SharedPaths) != 0 {
 			t.Fatalf("unexpected disjoint plan %+v", plan)
 		}
@@ -760,7 +780,7 @@ func TestMultiWorkerOverlayMergePlanAndPromotion(t *testing.T) {
 			"shared.go":  []byte("package p\nconst Shared = \"from-2\"\n"),
 			"b_extra.go": []byte("package p\nconst BExtra = 2\n"),
 		}, nil)
-		f.merge.Sessions = overlayPendingSessionLister{queue: f.svcs.Queue, ids: []string{"overlay-ov-1", "overlay-ov-2"}}
+		f.merge.Sessions = overlayPendingSessionLister{merge: f.merge, queue: f.svcs.Queue, ids: []string{"overlay-ov-1", "overlay-ov-2"}}
 		f.merge.Names = overlayJobNamesMap{
 			"overlay-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1"},
 			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
@@ -775,11 +795,11 @@ func TestMultiWorkerOverlayMergePlanAndPromotion(t *testing.T) {
 		if !slices.Equal(p1.OverlapOverlayIDs, []string{"r-ov-2"}) || !slices.Equal(p2.OverlapOverlayIDs, []string{"r-ov-1"}) {
 			t.Fatalf("shared file results %v %v", p1.OverlapOverlayIDs, p2.OverlapOverlayIDs)
 		}
-		latest := map[string]overlayplan.LatestResult{
-			"overlay-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1"},
-			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
+		latest := []overlayplan.LatestResult{
+			{Worker: "w-ov-1", Handle: "r-ov-1", Jobs: []api.WorkerTask{*t1}},
+			{Worker: "w-ov-2", Handle: "r-ov-2", Jobs: []api.WorkerTask{*t2}},
 		}
-		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, latest)
+		plan := overlayplan.Build(latest)
 		if len(plan.Entries) != 2 {
 			t.Fatalf("pending: %+v", plan)
 		}
@@ -831,7 +851,7 @@ func TestPreviewOverlapCoversOnlySelectedPaths(t *testing.T) {
 	f.seedPendingWorker(t, "a", paths, files("mine", "mine"), nil)
 	overlayWriteFiles(t, f.primary, files("now", "now"))
 	f.seedPendingWorker(t, "b", paths, files("rival", "base"), nil)
-	roster := overlayPendingSessionLister{queue: f.svcs.Queue, ids: []string{"a", "b"}}
+	roster := overlayPendingSessionLister{merge: f.merge, queue: f.svcs.Queue, ids: []string{"a", "b"}}
 	f.merge.Sessions = roster
 	f.merge.Names = overlayJobNamesMap{"b": {Handle: "result-b"}}
 	for _, selection := range [][]string{paths[:1], paths[1:], nil} {
@@ -875,7 +895,7 @@ func TestPreviewOverlapsNameOnlyPendingResultsOnTheSamePath(t *testing.T) {
 	f.seedPendingWorker(t, "author", []string{"books/chapter", "notes/page"}, map[string][]byte{"books/chapter": []byte("first"), "notes/page": []byte("page")}, nil)
 	f.merge.Names = overlayJobNamesMap{"author": {Handle: "r-author"}, "editor": {Handle: "r-editor"}}
 	for _, jobs := range [][]string{nil, {"author"}, {"editor"}, {"author", "editor"}} {
-		f.merge.Sessions = overlayPendingSessionLister{queue: f.svcs.Queue, ids: append([]string{"chosen"}, jobs...)}
+		f.merge.Sessions = overlayPendingSessionLister{merge: f.merge, queue: f.svcs.Queue, ids: append([]string{"chosen"}, jobs...)}
 		var want []string
 		for _, id := range jobs {
 			want = append(want, "r-"+id)
@@ -911,8 +931,7 @@ func TestPreviewOverlapAfterProjectEdit(t *testing.T) {
 	ctx := t.Context()
 	f := overlayNewSQLFixture(t, map[string][]byte{"conflict": []byte("base\n"), "clean": []byte("base\n")})
 	names := overlayJobNamesMap{"chosen": {Handle: "r-chosen"}, "a": {Handle: "r-a"}, "b": {Handle: "r-b"}}
-	latest := map[string]overlayplan.LatestResult{}
-	var tasks []api.WorkerTask
+	var latest []overlayplan.LatestResult
 	for _, id := range []string{"chosen", "a", "b"} {
 		edits := map[string][]byte{}
 		if id != "b" {
@@ -928,12 +947,11 @@ func TestPreviewOverlapAfterProjectEdit(t *testing.T) {
 		}
 		report := BuildChangeReport(ctx, *task, f.merge.Reports)
 		task.Result.ChangeReport = &report
-		tasks = append(tasks, *task)
-		latest[id] = overlayplan.LatestResult{Worker: id, Handle: names[id].Handle}
+		latest = append(latest, overlayplan.LatestResult{Worker: id, Handle: names[id].Handle, Jobs: []api.WorkerTask{*task}})
 	}
 	f.merge.Names = names
-	f.merge.Sessions = overlayPendingSessionLister{queue: f.svcs.Queue, ids: []string{"chosen", "a", "b"}}
-	before := overlayplan.Build(f.parent, tasks, latest)
+	f.merge.Sessions = overlayPendingSessionLister{merge: f.merge, queue: f.svcs.Queue, ids: []string{"chosen", "a", "b"}}
+	before := overlayplan.Build(latest)
 	if len(before.SharedPaths) != 2 {
 		t.Fatalf("recorded shares %+v", before)
 	}
@@ -948,7 +966,7 @@ func TestPreviewOverlapAfterProjectEdit(t *testing.T) {
 	if len(second.Conflicts) != 1 || !slices.Equal(second.Conflicts[0].OverlapOverlayIDs, []string{"r-a"}) {
 		t.Fatalf("fresh conflicts %+v", second.Conflicts)
 	}
-	if after := overlayplan.Build(f.parent, tasks, latest); !reflect.DeepEqual(before, after) {
+	if after := overlayplan.Build(latest); !reflect.DeepEqual(before, after) {
 		t.Fatalf("recorded rows changed after preview %+v", after)
 	}
 	for _, known := range []bool{true, false} {
@@ -983,15 +1001,14 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 			roster := workerroster.Source{Reader: h.ops.Reader}
 			check := func(job string, want ...string) {
 				t.Helper()
-				latest, err := roster.LatestResults(ctx, h.parent)
-				testutil.FailErr(t, "latest", err)
 				tasks, err := q.ListBySession(ctx, "", h.parent)
 				testutil.FailErr(t, "read tasks", err)
-				plan := overlayplan.Build(h.parent, tasks, latest)
+				plan, err := roster.MergePlan(ctx, h.parent, tasks)
+				testutil.FailErr(t, "plan", err)
 				result, err := h.merge.PreviewForSession(ctx, h.parent, job, "summary", nil)
 				testutil.FailErr(t, "preview", err)
 				if plan.PendingCount != 1+len(want) || len(plan.SharedPaths) != len(want) || result.UnknownOverlap != nil || !slices.Equal(result.OverlapOverlayIDs, want) {
-					t.Errorf("job %q latest %+v plan %+v overlaps %v unknown %+v want %v", job, latest, plan, result.OverlapOverlayIDs, result.UnknownOverlap, want)
+					t.Errorf("job %q plan %+v overlaps %v unknown %+v want %v", job, plan, result.OverlapOverlayIDs, result.UnknownOverlap, want)
 				}
 			}
 			check("a", b)
@@ -1031,7 +1048,7 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 			check(claimed.ID, a)
 			check("b", a)
 			_, err = h.runTool(t, "preview_overlay", "older", map[string]any{"overlay_id": b})
-			t.Logf("older preview error %v", err)
+			testutil.FailErr(t, "preview older result", err)
 		})
 	}
 }

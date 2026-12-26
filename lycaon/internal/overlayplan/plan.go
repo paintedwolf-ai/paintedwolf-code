@@ -9,58 +9,31 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// LatestResult names a job whose result is its worker's latest.
+// LatestResult groups a worker's open rounds, newest first.
 type LatestResult struct {
 	Worker, Handle string
+	Jobs           []api.WorkerTask
 }
 
-// Build assembles a session-level overlap graph over each
-// worker's latest pending result, named by handle. Landing that result
-// disposes the worker's earlier rounds, so they take no place of their own.
-func Build(
-	sessionID string,
-	tasks []api.WorkerTask,
-	latest map[string]LatestResult,
-) api.OverlayMergePlan {
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		return api.OverlayMergePlan{}
-	}
-	var pending []api.WorkerTask
-	for _, task := range tasks {
-		if strings.TrimSpace(task.ParentSessionID) != sessionID {
-			continue
-		}
-		if task.Status != api.WorkerStatusComplete || !task.MergeStatus.IsInFlight() {
-			continue
-		}
-		if latest[task.ID].Handle == "" {
-			continue
-		}
-		pending = append(pending, task)
-	}
+// Build lists the recorded paths of every round that lands with a result.
+func Build(pending []LatestResult) api.OverlayMergePlan {
 	if len(pending) == 0 {
 		return api.OverlayMergePlan{}
 	}
-	sort.Slice(pending, func(i, j int) bool { return pending[i].ID < pending[j].ID })
-
 	pathToHandles := map[string][]string{}
 	entries := make([]api.OverlayMergePlanEntry, 0, len(pending))
-
-	for _, task := range pending {
-		named := latest[task.ID]
-		paths := planPaths(task)
+	for _, named := range pending {
+		var paths []string
+		for _, job := range named.Jobs {
+			paths = append(paths, planPaths(job)...)
+		}
+		paths = idset.UnionSorted(paths)
 		for _, p := range paths {
 			pathToHandles[p] = append(pathToHandles[p], named.Handle)
 		}
-		entry := api.OverlayMergePlanEntry{
-			OverlayID:    named.Handle,
-			Worker:       named.Worker,
-			AgentType:    strings.TrimSpace(task.AgentType),
-			ChangedPaths: paths,
-		}
-		entries = append(entries, entry)
+		entries = append(entries, api.OverlayMergePlanEntry{OverlayID: named.Handle, Worker: named.Worker, AgentType: strings.TrimSpace(named.Jobs[0].AgentType), ChangedPaths: paths})
 	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].OverlayID < entries[j].OverlayID })
 
 	for path := range pathToHandles {
 		pathToHandles[path] = idset.UnionSorted(nil, pathToHandles[path])

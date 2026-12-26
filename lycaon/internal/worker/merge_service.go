@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -71,7 +72,7 @@ type PromotedDocumentWriter interface {
 
 // MergeSessionLister supplies pending and live overlay sets.
 type MergeSessionLister interface {
-	ListPendingOverlayPromote(ctx context.Context, sessionID string) ([]api.WorkerTask, error)
+	OpenResults(ctx context.Context, sessionID, previewJob string) ([]overlayplan.LatestResult, error)
 	ListLiveOverlaysForSession(ctx context.Context, sessionID string) ([]api.WorkerTask, error)
 }
 

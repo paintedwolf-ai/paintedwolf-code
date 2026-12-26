@@ -383,9 +383,15 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 	if len(tmplRows) != workerroster.MaxRows || omitted != 50-workerroster.MaxRows {
 		t.Fatalf("template rows=%d omitted=%d", len(tmplRows), omitted)
 	}
-	latestMap, err := f.source.LatestResults(t.Context(), "coord")
-	testutil.FailErr(t, "latest results", err)
-	if latestMap["job-lh-45"].Worker != "long-history" {
-		t.Fatalf("latest results missing long-history: %+v", latestMap)
+	var tasks []api.WorkerTask
+	for _, job := range f.jobs {
+		tasks = append(tasks, *job)
+	}
+	plan, err := f.source.MergePlan(t.Context(), "coord", tasks)
+	testutil.FailErr(t, "open results", err)
+	for _, e := range plan.Entries {
+		if e.Worker == "long-history" {
+			t.Fatalf("no-change history appeared as pending: %+v", e)
+		}
 	}
 }

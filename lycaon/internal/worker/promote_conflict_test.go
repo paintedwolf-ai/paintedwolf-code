@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -200,10 +201,16 @@ type overlapSessionLister struct {
 	tasks []api.WorkerTask
 }
 
-func (s overlapSessionLister) ListPendingOverlayPromote(context.Context, string) ([]api.WorkerTask, error) {
-	return append([]api.WorkerTask(nil), s.tasks...), nil
+func (s overlapSessionLister) OpenResults(_ context.Context, _, skip string) ([]overlayplan.LatestResult, error) {
+	var results []overlayplan.LatestResult
+	for _, job := range s.tasks {
+		if job.ID != skip {
+			results = append(results, overlayplan.LatestResult{Handle: "result", Jobs: []api.WorkerTask{job}})
+		}
+	}
+	return results, nil
 }
 
 func (s overlapSessionLister) ListLiveOverlaysForSession(context.Context, string) ([]api.WorkerTask, error) {
-	return s.ListPendingOverlayPromote(context.Background(), "")
+	return append([]api.WorkerTask(nil), s.tasks...), nil
 }

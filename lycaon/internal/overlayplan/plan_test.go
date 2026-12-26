@@ -8,41 +8,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestOverlayPlansOnlyIncludeRecognizedLiveJobs(t *testing.T) {
-	t.Parallel()
-	var eligible, excluded []api.WorkerTask
-	latest := make(map[string]overlayplan.LatestResult)
-	expected := make(map[string]string)
-	for _, status := range append(api.AllWorkerMergeStatusValues(), "", "future") {
-		id := "job-" + string(status)
-		task := api.WorkerTask{ID: id, ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: status}
-		latest[id] = overlayplan.LatestResult{Worker: id, Handle: "result-" + id}
-		if slices.Contains(api.WorkerMergeStatusInFlightValues(), status) {
-			eligible = append(eligible, task)
-			expected[id] = latest[id].Handle
-			task.Status = api.WorkerStatusRunning
-			task.ID += "-active"
-			latest[task.ID] = overlayplan.LatestResult{Handle: "result-" + task.ID}
-		}
-		excluded = append(excluded, task)
-	}
-	if len(eligible) == 0 {
-		t.Fatal("no recognized live merge phases")
-	}
-	empty := overlayplan.Build("s", excluded, latest)
-	if empty.PendingCount != 0 || len(empty.Entries) != 0 {
-		t.Fatalf("excluded tasks entered the plan: %+v", empty)
-	}
-	plan := overlayplan.Build("s", append(excluded, eligible...), latest)
-	if plan.PendingCount != len(eligible) || len(plan.Entries) != len(eligible) {
-		t.Fatalf("mixed plan: %+v", plan)
-	}
-	for _, entry := range plan.Entries {
-		if entry.OverlayID != expected[entry.Worker] {
-			t.Fatalf("wrong pending result %+v", entry)
-		}
-	}
-}
 func TestUnfinishedLegsStillShowSharedFiles(t *testing.T) {
 	tasks := []api.WorkerTask{
 		{
@@ -63,7 +28,7 @@ func TestUnfinishedLegsStillShowSharedFiles(t *testing.T) {
 			WorkspaceRoot: "/tmp/o-blocked",
 		},
 	}
-	plan := overlayplan.Build("sess-1", tasks, map[string]overlayplan.LatestResult{"job-partial": {Worker: "a", Handle: "r-a"}, "job-blocked": {Worker: "b", Handle: "r-b"}})
+	plan := overlayplan.Build([]overlayplan.LatestResult{{Worker: "a", Handle: "r-a", Jobs: tasks[:1]}, {Worker: "b", Handle: "r-b", Jobs: tasks[1:]}})
 	if plan.PendingCount != 2 {
 		t.Fatalf("pending_count = %d, want 2", plan.PendingCount)
 	}
@@ -76,8 +41,10 @@ func TestMergePlanCoversEachWorkersLatestResult(t *testing.T) {
 		return api.WorkerTask{ID: id, ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
 			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: paths}}, WorkspaceRoot: "/tmp/" + id}
 	}
-	tasks := []api.WorkerTask{pending("fixer-1", "total.go"), pending("fixer-2", "total.go"), pending("docs-1", "total.go")}
-	plan := overlayplan.Build("s", tasks, map[string]overlayplan.LatestResult{"fixer-2": {Worker: "fixer", Handle: "r-fixer"}, "docs-1": {Worker: "docs", Handle: "r-docs"}})
+	plan := overlayplan.Build([]overlayplan.LatestResult{
+		{Worker: "fixer", Handle: "r-fixer", Jobs: []api.WorkerTask{pending("fixer-2", "new.go"), pending("fixer-1", "total.go")}},
+		{Worker: "docs", Handle: "r-docs", Jobs: []api.WorkerTask{pending("docs-1", "total.go")}},
+	})
 	if plan.PendingCount != 2 || len(plan.Entries) != 2 {
 		t.Fatalf("plan = %+v", plan)
 	}

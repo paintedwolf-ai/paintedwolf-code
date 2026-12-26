@@ -101,37 +101,37 @@ func (s *MergeService) promotionSiblings(ctx context.Context, sessionID, skip st
 	if s == nil || s.Sessions == nil {
 		return promotionSiblings{}, nil
 	}
-	tasks, err := s.Sessions.ListPendingOverlayPromote(ctx, sessionID)
+	results, err := s.Sessions.OpenResults(ctx, sessionID, skip)
 	if err != nil {
 		return promotionSiblings{}, err
 	}
 	out := promotionSiblings{exact: make(map[layeredfs.QualifiedPath][]string), descendants: make(map[layeredfs.QualifiedPath][]string)}
-	for i := range tasks {
-		task := &tasks[i]
-		if task.ID == skip {
-			continue
-		}
-		// Publish a sibling only after its entire listing succeeds.
+	for _, result := range results {
 		var paths []layeredfs.QualifiedPath
-		err := readSiblingChanges(ctx, task, func(q layeredfs.QualifiedPath) { paths = append(paths, q) })
-		if err != nil {
+		for i := range result.Jobs {
+			err = readSiblingChanges(ctx, &result.Jobs[i], func(q layeredfs.QualifiedPath) { paths = append(paths, q) })
+			if err != nil {
+				break
+			}
+		}
+		if err != nil || result.Handle == "" {
 			if ctx.Err() != nil {
 				return promotionSiblings{}, ctx.Err()
 			}
 			if out.unknown == nil {
 				out.unknown = &api.WorkerUnknownOverlap{}
 			}
-			if task.WorkerName == "" {
+			if result.Worker == "" {
 				out.unknown.UnnamedCount++
 			} else {
-				out.unknown.Workers = append(out.unknown.Workers, task.WorkerName)
+				out.unknown.Workers = append(out.unknown.Workers, result.Worker)
 			}
 			continue
 		}
 		for _, q := range paths {
-			out.exact[q] = append(out.exact[q], task.ID)
+			out.exact[q] = append(out.exact[q], result.Handle)
 			for q.Rel = slashParent(q.Rel); q.Rel != ""; q.Rel = slashParent(q.Rel) {
-				out.descendants[q] = append(out.descendants[q], task.ID)
+				out.descendants[q] = append(out.descendants[q], result.Handle)
 			}
 		}
 	}
@@ -255,37 +255,14 @@ func (s *MergeService) assessOverlaps(ctx context.Context, sessionID string, tas
 		return nil
 	}
 	a.overlaps = make(map[string][]string)
-	// Resolve a sibling only once, even when it shares several paths.
-	handles := make(map[string]string)
 	inspect := func(path string) error {
 		identity, err := promote.locateIdentity(task, path)
 		if err != nil {
 			return err
 		}
-		var shared []string
-		for _, id := range pending.overlap(identity) {
-			h, seen := handles[id]
-			if !seen {
-				names := overlayHandles(ctx, s.Names, []string{id})
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				if len(names) == 1 {
-					h = names[0]
-				} else {
-					if a.UnknownOverlap == nil {
-						a.UnknownOverlap = &api.WorkerUnknownOverlap{}
-					}
-					a.UnknownOverlap.UnnamedCount++
-				}
-				handles[id] = h
-			}
-			if h != "" {
-				shared = append(shared, h)
-			}
-		}
+		shared := pending.overlap(identity)
 		if len(shared) > 0 {
-			a.overlaps[path] = idset.UnionSorted(shared)
+			a.overlaps[path] = shared
 		}
 		return nil
 	}

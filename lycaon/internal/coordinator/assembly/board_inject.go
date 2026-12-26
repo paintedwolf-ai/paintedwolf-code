@@ -41,7 +41,6 @@ type BoardEngine struct {
 	state              *scopedstore.LRU[boardInjectState]
 	omitDelegation     func() bool
 	includeScanLegend  func() bool
-	overlayMergePlan   func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan
 	activeReservations func(sessionID string) []api.BoardReservationEntry
 	changedSummary     func(jobID string) (*api.ChangedPathSummary, bool)
 	now                func() time.Time
@@ -78,13 +77,6 @@ func (b *BoardEngine) SetBuilder(builder BoardSnapshotBuilder, formatter BoardPa
 	}
 	b.builder = builder
 	b.formatter = formatter
-}
-
-func (b *BoardEngine) SetOverlayMergePlan(fn func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan) {
-	if b == nil {
-		return
-	}
-	b.overlayMergePlan = fn
 }
 
 func (b *BoardEngine) SetActiveReservations(fn func(sessionID string) []api.BoardReservationEntry) {
@@ -156,9 +148,6 @@ func (b *BoardEngine) PrependBoardIfChanged(
 	snap, err := b.builder.BuildBoardSnapshot(ctx, projectID, workspacePath, boardWorkerSessionID(sess), api.BoardDetailLevelCompact, nil)
 	if err != nil || snap == nil {
 		return "", false
-	}
-	if b.overlayMergePlan != nil {
-		packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.overlayMergePlan)
 	}
 	if b.activeReservations != nil {
 		packboard.EnrichSnapshotReservationsForSession(boardWorkerSessionID(sess), snap, b.activeReservations)
@@ -236,9 +225,6 @@ func (b *BoardEngine) WorkerBoard(
 	snap, err := b.builder.BuildBoardSnapshot(ctx, projectID, workspacePath, boardWorkerSessionID(sess), api.BoardDetailLevelCompact, roots)
 	if err != nil || snap == nil {
 		return "", false
-	}
-	if b.overlayMergePlan != nil {
-		packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.overlayMergePlan)
 	}
 	if b.activeReservations != nil {
 		packboard.EnrichSnapshotReservationsForSession(boardWorkerSessionID(sess), snap, b.activeReservations)
@@ -329,9 +315,6 @@ func (b *BoardEngine) BoardWillForceInject(ctx context.Context, sess *api.Sessio
 	snap, err := b.builder.BuildBoardSnapshot(ctx, projectID, workspacePath, boardWorkerSessionID(sess), api.BoardDetailLevelCompact, nil)
 	if err != nil || snap == nil {
 		return false
-	}
-	if b.overlayMergePlan != nil {
-		packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.overlayMergePlan)
 	}
 	if b.activeReservations != nil {
 		packboard.EnrichSnapshotReservationsForSession(boardWorkerSessionID(sess), snap, b.activeReservations)

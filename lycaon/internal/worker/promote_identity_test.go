@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -68,8 +69,8 @@ type pendingInspection struct {
 	sibling api.WorkerTask
 }
 
-func (p pendingInspection) ListPendingOverlayPromote(context.Context, string) ([]api.WorkerTask, error) {
-	return []api.WorkerTask{p.sibling}, nil
+func (p pendingInspection) OpenResults(_ context.Context, _, skip string) ([]overlayplan.LatestResult, error) {
+	return []overlayplan.LatestResult{{Handle: p.sibling.ID, Jobs: []api.WorkerTask{p.sibling}}}, nil
 }
 
 func pendingInspector(t *testing.T, roots []projectroot.RootRef, branch string) func() promotionSiblings {

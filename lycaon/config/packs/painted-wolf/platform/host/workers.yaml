@@ -17,4 +17,5 @@ rounds:
   # notices follow at each doubling.
   quiet_notice_after_ms: 600000
 
+unreadable_changes: Pending worker changes could not be read.
 overlap_guidance: Land one result, then preview the others again.

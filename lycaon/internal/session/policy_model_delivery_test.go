@@ -214,7 +214,6 @@ func TestCoordinatorPromptIncludesPackBoardInject(t *testing.T) {
 	mgr.Coordinator.ConfigureBoard(
 		&board.InjectBuilder{SnapshotBuilder: &board.SnapshotBuilder{Repo: repotest.NewProvider(t)}},
 		board.DefaultInjectFormatter(),
-		mgr.Promotion,
 	)
 	mgr.SetCoordinatorTurnFrameSource(planBoardContextStub{
 		ctx: api.CoordinatorRunContext{WorkflowID: "plan", CurrentPhase: "stub"},

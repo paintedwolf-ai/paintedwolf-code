@@ -417,14 +417,6 @@ func (r *Runtime) SetIncludeScanLegend(fn func() bool) {
 	r.Board().SetIncludeScanLegend(fn)
 }
 
-// SetOverlayMergePlan wires session-level overlay overlap planning into pack board inject.
-func (r *Runtime) SetOverlayMergePlan(fn func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan) {
-	if r == nil {
-		return
-	}
-	r.Board().SetOverlayMergePlan(fn)
-}
-
 // SetActiveReservations wires handoff_reserve holds into pack board inject.
 func (r *Runtime) SetActiveReservations(fn func(sessionID string) []api.BoardReservationEntry) {
 	if r == nil {

@@ -17527,7 +17527,9 @@ export interface components {
             changed_paths?: string[];
         };
         OverlayMergePlan: {
-            pending_count: number;
+            /** @description Reason the pending results are unavailable. No counts or paths accompany it. */
+            unreadable?: string;
+            pending_count?: number;
             shared_paths?: components["schemas"]["OverlayMergeSharedPath"][];
             entries?: components["schemas"]["OverlayMergePlanEntry"][];
         };
