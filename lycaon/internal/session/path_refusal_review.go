@@ -38,7 +38,7 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 	}
 	seen := make(map[reviewKey]bool)
 	for _, refusal := range obs.Refusals.With(confine.RecoverWriteRoot, confine.RecoverReadPath) {
-		path := reviewedRefusalPath(refusal)
+		path := reviewedRefusalPath(refusal, in.ProjectDir)
 		if path == "" {
 			continue
 		}
@@ -140,13 +140,18 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 	}
 }
 
-func reviewedRefusalPath(refusal confine.SandboxRefusal) string {
+func reviewedRefusalPath(refusal confine.SandboxRefusal, projectDir string) string {
 	if !filepath.IsAbs(refusal.Target) || strings.HasSuffix(refusal.Target, " (deleted)") {
 		return ""
 	}
 	switch refusal.Layer {
 	case confine.FloorReadConfigured, confine.FloorReadKeyMaterial, confine.FloorProtected:
 		return refusal.Target
+	case confine.FloorAgentPolicy:
+		if confine.AgentPolicyFolder(refusal.Target, projectDir) {
+			return refusal.Target
+		}
+		return ""
 	case confine.FloorOutsideWriteRoots, confine.FloorBaseline:
 		if refusal.ReviewsDirectoryCreation() {
 			return refusal.Target

@@ -3,6 +3,7 @@ package confine
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -159,14 +160,41 @@ func agentPolicySpecs(roots []string) []HardDenyWriteSpec {
 type policyLookups struct {
 	// folders lie above a location. What takes such a name brings its content along.
 	folders []string
+	// populatedFolders are folders below which a protected location exists at start.
+	populatedFolders []string
 	// links are locations that were themselves links; the content they led to
 	// is protected where it lies.
 	links []string
 }
 
+// AgentPolicyFolder reports whether path is an ancestor folder holding an
+// existing agent-policy location below roots or a registered project.
+func AgentPolicyFolder(path string, roots ...string) bool {
+	path = strings.TrimSpace(path)
+	if path == "" || !filepath.IsAbs(path) {
+		return false
+	}
+	canonical := fspath.CanonicalPath(path)
+	if canonical == "" {
+		return false
+	}
+	resolved := agentPolicyRoots(roots)
+	if len(resolved) == 0 {
+		return false
+	}
+	writeRoots := append(slices.Clone(resolved), filepath.Dir(canonical))
+	for _, folder := range agentPolicyLookups(resolved, writeRoots).populatedFolders {
+		if PathEqual(folder, canonical) {
+			return true
+		}
+	}
+	return false
+}
+
 func agentPolicyLookups(roots, writeRoots []string) policyLookups {
 	var out policyLookups
 	seen := map[string]bool{}
+	seenPopulated := map[string]bool{}
 	links := map[string]string{}
 	add := func(list *[]string, name string) {
 		if !seen[name] {
@@ -181,6 +209,8 @@ func agentPolicyLookups(roots, writeRoots []string) policyLookups {
 			if location.Name != "" {
 				continue
 			}
+			_, locErr := os.Lstat(location.Path(root))
+			locExists := locErr == nil
 			for _, step := range lookupSteps(location.Path(root), links) {
 				switch {
 				case !underAny(filepath.Dir(step.name), writeRoots):
@@ -191,6 +221,10 @@ func agentPolicyLookups(roots, writeRoots []string) policyLookups {
 					// A project that is not there yet has still to be made.
 				default:
 					add(&out.folders, step.name)
+					if locExists && !seenPopulated[step.name] {
+						seenPopulated[step.name] = true
+						out.populatedFolders = append(out.populatedFolders, step.name)
+					}
 				}
 			}
 		}

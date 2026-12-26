@@ -194,3 +194,28 @@ func TestReopenedDirectoryIsTheHeldOneOrRefused(t *testing.T) {
 		t.Fatal("another folder was opened under the reported name")
 	}
 }
+
+func TestRedundantWritableSubtree(t *testing.T) {
+	t.Parallel()
+	fs := Filesystem{
+		WriteRoots:      []string{"/p", "/p/.paintedwolf", "/p/masked/sub", "/p/pinned", "/other"},
+		ReadOnly:        []string{"/p/.paintedwolf/approvals.yaml", "/p/masked"},
+		Restored:        []string{"/p/masked/sub"},
+		PinnedAncestors: []string{"/p/pinned"},
+	}
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{"/p", false},
+		{"/other", false},
+		{"/p/.paintedwolf", true},
+		{"/p/masked/sub", false},
+		{"/p/pinned", false},
+		{"/not-a-write-root", false},
+	} {
+		if got := redundantWritableSubtree(fs, tc.path); got != tc.want {
+			t.Errorf("redundantWritableSubtree(%q) = %v, want %v", tc.path, got, tc.want)
+		}
+	}
+}

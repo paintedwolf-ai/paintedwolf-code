@@ -18,7 +18,7 @@ func TestPreparedMutationClassesRefuseStalePolicyWithoutEffects(t *testing.T) {
 			return chmodAgentPath(ctx, tc, testMutationTarget(filepath.Join(root, "source.txt")), 0o600)
 		},
 		"rename": func(ctx context.Context, tc tools.ToolContext, root string) error {
-			return renameAgentEntry(ctx, tc, testMutationTarget(filepath.Join(root, "source.txt")), testMutationTarget(filepath.Join(root, "destination")), 0, nil, nil)
+			return renameAgentEntry(ctx, tc, testMutationTarget(filepath.Join(root, "source.txt")), testMutationTarget(filepath.Join(root, "destination")), nil, renameTreeReview{})
 		},
 		"directory create": func(ctx context.Context, tc tools.ToolContext, root string) error {
 			_, err := mkdirAgentPath(ctx, tc, testMutationTarget(filepath.Join(root, "destination")), 0o755)
@@ -31,7 +31,7 @@ func TestPreparedMutationClassesRefuseStalePolicyWithoutEffects(t *testing.T) {
 			return removeAgentPath(ctx, tc, testMutationTarget(filepath.Join(root, "alias")), nil)
 		},
 		"directory remove": func(ctx context.Context, tc tools.ToolContext, root string) error {
-			return removeAgentTree(ctx, tc, testMutationTarget(filepath.Join(root, "tree")), "tree", int64(len("child bytes")), nil, nil)
+			return removeAgentTree(ctx, tc, testMutationTarget(filepath.Join(root, "tree")), "tree", deleteTreeSummary{inspected: true, bytes: int64(len("child bytes"))}, nil, nil)
 		},
 		"link create": func(ctx context.Context, tc tools.ToolContext, root string) error {
 			path := filepath.Join(root, "destination")
@@ -86,7 +86,7 @@ func TestDirectoryReplacementRechecksPolicyBeforeDisplacingDestination(t *testin
 		change()
 		return nil
 	}
-	err := renameAgentEntry(ctx, tc, testMutationTarget(filepath.Join(root, "tree")), testMutationTarget(destination), 0, nil, nil)
+	err := renameAgentEntry(ctx, tc, testMutationTarget(filepath.Join(root, "tree")), testMutationTarget(destination), nil, renameTreeReview{moved: deleteTreeSummary{inspected: true}, displaced: deleteTreeSummary{inspected: true}})
 	if !errors.Is(err, stale) {
 		t.Fatalf("directory replacement = %v, want stale policy", err)
 	}

@@ -237,7 +237,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 
 	from := d.mutationTargetFor(root, req.Source.RelPath)
 	to := d.mutationTargetFor(root, req.Target.RelPath)
-	if err := renameAgentEntry(ctx, d.tctx, from, to, 0, nil, nil); err != nil {
+	if err := renameAgentEntry(ctx, d.tctx, from, to, nil, renameTreeReview{}); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
 	f, err := fseffect.OpenRead(to.Location)
