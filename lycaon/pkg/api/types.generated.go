@@ -5898,7 +5898,7 @@ type InvocationReceipt struct {
 	Status         InvocationStatus `json:"status"`
 	// True once the host recorded that control was about to enter the tool handler.
 	OwnerStarted bool `json:"owner_started,omitempty"`
-	// Whether the tool handler ran. False means execution never started; true means it ran; absent means the call was interrupted after the start mark so whether it ran is unknown.
+	// Whether the tool handler ran. False means execution never started; true means it ran; absent means not known.
 	Invoked   *bool                `json:"invoked,omitempty"`
 	Evidence  InvocationEvidence   `json:"evidence"`
 	Failure   *InvocationFailure   `json:"failure,omitempty"`

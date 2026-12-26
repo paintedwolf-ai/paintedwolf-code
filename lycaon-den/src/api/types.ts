@@ -13034,7 +13034,7 @@ export interface components {
             status: components["schemas"]["InvocationStatus"];
             /** @description True once the host recorded that control was about to enter the tool handler. */
             owner_started?: boolean;
-            /** @description Whether the tool handler ran. False means execution never started; true means it ran; absent means the call was interrupted after the start mark so whether it ran is unknown. */
+            /** @description Whether the tool handler ran. False means execution never started; true means it ran; absent means not known. */
             invoked?: boolean;
             evidence: components["schemas"]["InvocationEvidence"];
             failure?: components["schemas"]["InvocationFailure"];

@@ -33989,7 +33989,7 @@ components:
         invoked:
           type: boolean
           x-go-pointer: true
-          description: Whether the tool handler ran. False means execution never started; true means it ran; absent means the call was interrupted after the start mark so whether it ran is unknown.
+          description: Whether the tool handler ran. False means execution never started; true means it ran; absent means not known.
         evidence:
           $ref: '#/components/schemas/InvocationEvidence'
         failure:
