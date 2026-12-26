@@ -647,6 +647,14 @@ type Invocation struct {
 	// beforeOwnerStart records that execution is about to enter the tool handler.
 	// Populated only by RecordedInvocation; a non-nil error prevents the handler from running.
 	beforeOwnerStart func(context.Context) error
+	// started closes once beforeOwnerStart has recorded the start mark.
+	started chan struct{}
+}
+
+// Started returns a channel that closes once this recorded invocation's start
+// mark has been recorded. Returns nil for unrecorded invocations.
+func (i Invocation) Started() <-chan struct{} {
+	return i.started
 }
 
 // StartMarker records that a begun invocation receipt is about to enter its tool handler.
@@ -678,11 +686,18 @@ func RecordedInvocation(
 	receiptID := strings.TrimSpace(receipt.ID)
 	inv.ID = receiptID
 	if receiptID != "" && marker != nil {
+		started := make(chan struct{})
+		var closeStarted sync.Once
+		inv.started = started
 		inv.beforeOwnerStart = func(runCtx context.Context) error {
 			if runCtx.Err() != nil {
 				return runCtx.Err()
 			}
-			return marker.MarkStarted(context.WithoutCancel(runCtx), receiptID)
+			if err := marker.MarkStarted(context.WithoutCancel(runCtx), receiptID); err != nil {
+				return err
+			}
+			closeStarted.Do(func() { close(started) })
+			return nil
 		}
 	}
 	return inv
