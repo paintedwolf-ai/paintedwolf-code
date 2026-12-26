@@ -28,12 +28,22 @@ var darwinNoFollowStat = func() bool {
 	return ok && err == nil && v >= 24
 }()
 
+// lstatInRoot stats path relative to root without following a symlink in any
+// path component (neither parent directories nor the leaf). On Darwin 24+ it
+// uses fstatat(AT_SYMLINK_NOFOLLOW_ANY), falling back to component-by-component
+// Lstat when the fast syscall or root descriptor is unavailable.
 func lstatInRoot(root *os.Root, o *rootFileOpener, path string) (os.FileInfo, error) {
+	if path == "." {
+		if root == nil {
+			return nil, &os.PathError{Op: "lstat", Path: path, Err: os.ErrInvalid}
+		}
+		return root.Lstat(".")
+	}
 	if err := validateRelPath(path); err != nil {
 		return nil, &os.PathError{Op: "fstatat", Path: path, Err: err}
 	}
 	if o == nil || o.osRoot != root || o.rootFD < 0 || o.fallback.Load() || !darwinNoFollowStat {
-		return root.Lstat(path)
+		return lstatInRootWalk(root, path)
 	}
 	var st unix.Stat_t
 	for {
@@ -42,7 +52,7 @@ func lstatInRoot(root *os.Root, o *rootFileOpener, path string) (os.FileInfo, er
 			continue
 		}
 		if err == unix.EINVAL || err == unix.ENOSYS || err == unix.ENOTSUP {
-			return root.Lstat(path)
+			return lstatInRootWalk(root, path)
 		}
 		if err != nil {
 			return nil, &os.PathError{Op: "fstatat", Path: path, Err: err}

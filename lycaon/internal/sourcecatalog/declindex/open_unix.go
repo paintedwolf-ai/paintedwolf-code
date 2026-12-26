@@ -86,8 +86,17 @@ func sameRootFD(fd int, osRoot *os.Root) bool {
 	return st.Dev == rootSys.Dev && st.Ino == rootSys.Ino
 }
 
+var (
+	errSymlinkComponent = unix.ELOOP
+	errNotDirComponent  = unix.ENOTDIR
+)
+
 func isSymlinkOrEscapeErr(err error) bool {
 	return errors.Is(err, unix.ELOOP) || errors.Is(err, unix.EXDEV)
+}
+
+func isNotDirErr(err error) bool {
+	return errors.Is(err, unix.ENOTDIR)
 }
 
 func openRootFallback(osRoot *os.Root, fsPath string) (*os.File, error) {

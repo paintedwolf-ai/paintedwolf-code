@@ -263,7 +263,10 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cach
 	if !newAllowed || newRec.CanonicalPath != scope.CanonicalPath {
 		return nil, nil, &scanbase.CompareReject{Code: policycode.ScanCompareProjectMismatch, Data: map[string]any{"new_scan_id": newScanID}}
 	}
-	resolvedOld, err := scanbase.ResolveCompareBaseline(ctx, p.Coordinator, oldScanID, newScanID)
+	resolvedOld, err := scanbase.ResolveCompareBaseline(ctx, p.Coordinator, oldScanID, newScanID, func(ctx context.Context, candidate api.CodeScan) (bool, error) {
+		_, allowed, err := p.matchAuthorizedPassForScan(ctx, scope, cache, candidate.ID)
+		return allowed, err
+	})
 	if err != nil {
 		return nil, nil, err
 	}
