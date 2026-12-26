@@ -406,18 +406,19 @@ class Reservation:
             self.write()
         return self
 
-    def release_excess(self, remaining):
+    def release_excess(self, remaining, *, mem_ctx=None):
         """Lower only this running stage's worker count. Its locks and lease stay in force."""
         if not 0 < remaining < self.entry["workers"]:
             return
         from verification_lifecycle.memory import host_memory_mib, operation_memory_charge
+        total_mib = mem_ctx["total_mib"] if mem_ctx is not None else host_memory_mib().get("total_mib")
         with self.queue.locked():
             if self.entry["state"] == "running" and "terminal_settlement" not in self.entry:
                 self.entry["workers"] = remaining
                 charge_mib, charge_source = operation_memory_charge(
                     {**self.entry, "state": "queued"}, remaining,
                     memory_history=read_memory_peaks(self.queue),
-                    total_mib=host_memory_mib().get("total_mib"),
+                    total_mib=total_mib,
                 )
                 self.entry["memory_mib"] = charge_mib
                 self.entry["memory_source"] = charge_source

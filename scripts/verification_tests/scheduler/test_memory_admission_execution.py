@@ -904,6 +904,7 @@ class MemoryAdmissionTests(unittest.TestCase):
                 patch("subprocess.run", side_effect=_counted_run), \
                 patch("subprocess.Popen", side_effect=_counted_popen), \
                 patch.object(memory_mod, "process_table", side_effect=_counted_proc_table), \
+                patch.object(memory_mod, "host_memory_mib", side_effect=_counted_host_mem), \
                 patch("verification_lifecycle.admission.host_memory_mib", side_effect=_counted_host_mem):
             with resources.Reservation(q, execution.lock_file, "b1", "test:digest",
                                        {"locks": ["go"], "shared_locks": ["go"], "workers": 4}, 8, order=1) as r1, \
@@ -912,6 +913,8 @@ class MemoryAdmissionTests(unittest.TestCase):
                 self.assertTrue(r1.try_acquire())
                 r1.record_rss(1024)
                 self.assertTrue(r2.try_acquire())
+                self.assertIsNotNone(r1.release_excess(2))
+                self.assertIsNotNone(r2.release_excess(2, mem_ctx={"total_mib": 32 * MIB_PER_GIB}))
         self.assertEqual(counts, {"subprocess": 0, "process_table": 0, "host_memory": 0})
 
 
