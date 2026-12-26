@@ -353,11 +353,10 @@ type WorkerTask struct {
 	RunnerID          string                  `json:"runner_id,omitempty"`
 	ClaimedBy         string                  `json:"claimed_by,omitempty"`
 	// Claim metadata binds updates to one durable attempt.
-	ClaimToken     string      `json:"-"`
-	Attempt        int         `json:"-"`
-	HeartbeatAt    *time.Time  `json:"-"`
-	LeaseExpiresAt *time.Time  `json:"-"`
-	SpawnReason    SpawnReason `json:"spawn_reason,omitempty"`
+	ClaimToken  string           `json:"-"`
+	Attempt     int              `json:"-"`
+	Lease       WorkerClaimLease `json:"-"`
+	SpawnReason SpawnReason      `json:"spawn_reason,omitempty"`
 	Prompt         string      `json:"-"`
 	// Brief is the worker card title.
 	Brief         string            `json:"brief,omitempty"`
@@ -393,6 +392,12 @@ type WorkerTask struct {
 	CreatedAt            time.Time             `json:"created_at"`
 	StartedAt            *time.Time            `json:"started_at,omitempty"`
 	CompletedAt          *time.Time            `json:"completed_at,omitempty"`
+}
+
+// WorkerClaimLease holds the active claim's heartbeat and expiry timestamps.
+type WorkerClaimLease struct {
+	HeartbeatAt    *time.Time
+	LeaseExpiresAt *time.Time
 }
 
 // EffectiveScope returns the job scope or default read scope when unset.

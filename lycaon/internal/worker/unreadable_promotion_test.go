@@ -137,7 +137,7 @@ func newSharedFileResult(t *testing.T, seed func(*testing.T, string), work func(
 	})
 	testutil.FailErr(t, "enqueue", err)
 	out.jobID = jobID
-	overlay := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", jobID)
+	overlay := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", testdbseed.DefaultProjectID, jobID)
 	testutil.FailErr(t, "create branch folder", os.MkdirAll(overlay, 0o755))
 	core, err := layeredfs.New(layeredfs.Config{
 		ViewID: "view", BackingDir: t.TempDir(),

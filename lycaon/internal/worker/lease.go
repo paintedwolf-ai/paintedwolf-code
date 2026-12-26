@@ -49,8 +49,8 @@ func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, ids []stri
 			errs = append(errs, fmt.Errorf("read worker %s cancellation: %w", id, err))
 			continue
 		}
-		if !ok || task.Status != api.WorkerStatusRunning || canceled || (task.LeaseExpiresAt == nil && damage == nil) ||
-			(task.LeaseExpiresAt != nil && task.LeaseExpiresAt.After(time.Now())) {
+		if !ok || task.Status != api.WorkerStatusRunning || canceled || (task.Lease.LeaseExpiresAt == nil && damage == nil) ||
+			(task.Lease.LeaseExpiresAt != nil && task.Lease.LeaseExpiresAt.After(time.Now())) {
 			continue
 		}
 		var won bool
