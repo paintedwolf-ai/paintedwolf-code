@@ -14,11 +14,13 @@ afterEach(cleanup);
 describe("MoveSourceDialog", () => {
   it("quotes filenames and folder names with leading or trailing spaces", async () => {
     const browse = vi.fn(async () => ({
+      workspace_id: "ws-1",
       root_id: "r1",
       dir: ".",
+      watch_complete: true,
       entries: [
-        { name: " ", is_dir: true, size_bytes: 0 },
-        { name: "sub", is_dir: true, size_bytes: 0 },
+        { name: " ", is_dir: true },
+        { name: "sub", is_dir: true },
       ],
     }));
 
@@ -26,7 +28,7 @@ describe("MoveSourceDialog", () => {
       <MoveSourceDialog
         projectId="proj-1"
         state={{ rootId: "r1", path: " z", isDir: false }}
-        roots={[{ id: "r1", path: "/repo", label: "repo", is_primary: true }]}
+        roots={[{ id: "r1", path: "/repo", label: "repo", is_primary: true, added_at: "2026-01-01T00:00:00Z" }]}
         browse={browse}
         busy={false}
         error={null}
