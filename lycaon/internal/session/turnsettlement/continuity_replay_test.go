@@ -325,7 +325,7 @@ func (f *replayFixture) settleRound(w workerrecords.Worker, ordinal int64, jobID
 		resultID, jobID, string(api.WorkerStatusComplete), resStr, now)
 	testutil.FailErr(f.t, "insert worker_results "+jobID, err)
 	_, err = f.sqlDB.ExecContext(f.t.Context(),
-		`UPDATE worker_rounds SET settled_at = ? WHERE worker_id = ? AND ordinal = ?`,
+		`UPDATE worker_rounds SET settled_at = ?, checkpoint_id = '' WHERE worker_id = ? AND ordinal = ?`,
 		now, w.ID, ordinal)
 	testutil.FailErr(f.t, "settle worker_rounds "+jobID, err)
 	if deliver {
