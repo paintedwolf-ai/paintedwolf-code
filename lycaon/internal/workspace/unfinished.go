@@ -162,7 +162,18 @@ func (m *Manager) DiscardUnboundBranch(ctx context.Context, roots []projectroot.
 	if err := m.confirmDiscard(ctx, logical, root, jobID, confirm); err != nil {
 		return err
 	}
-	if result, err := m.releaseWorkerFiles(ctx, project, &Binding{ID: jobID, Root: root}); err != nil {
+	binding := &Binding{ID: jobID, Root: root}
+	if meta.folderState() == folderUnfinished && meta.Preparing != "" {
+		if err := checkProject(project); err != nil {
+			return err
+		}
+		tree := verifiedTree{root: root, identity: meta.Preparing}
+		if err := tree.validate(); err != nil {
+			return err
+		}
+		binding.preparing = meta.Preparing
+	}
+	if result, err := m.releaseWorkerFiles(ctx, project, binding); err != nil {
 		return err
 	} else if result != metadataGone {
 		return ErrBranchRetained
