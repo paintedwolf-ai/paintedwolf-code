@@ -76,7 +76,7 @@ var workerBranchOwnership = []invariants.Invariant{{
 		{Key: "internal/workspace/branch_storage.go:PrepareFolderRelease:settleBranchRuntime", Reason: "closes the recorded runtime before the release transaction"},
 		{Key: "internal/workspace/reconcile_views.go:SettleBranchRuntime:settleBranchRuntime", Reason: "uses the same settlement for cancellation and sweeps"},
 		{Key: "internal/workspace/reconcile_views.go:settleBranchRuntime:releaseBranchRuntime", Reason: "settles the live adapter under the recorded view"},
-		{Key: "internal/worker/branch_disposal.go:releaseVerifiedBranch:ReleaseBranchReference", Reason: "holds exclusive use from inspection through the final job release"},
+		{Key: "internal/worker/branch_disposal.go:releaseVerifiedBranch:ReleaseBranchReference", Reason: "withdraws only the checked reference and verifies the remaining ownership in one transaction"},
 		{Key: "internal/workspace/evict.go:evictTree:removeEvictedTree", Reason: "verifies the saved files under exclusive use"},
 		{Key: "internal/workspace/reconcile.go:reconcileStaleSandboxCandidate:sweepFolder", Reason: "rechecks references and settles the live project branch"},
 		{Key: "internal/workspace/reconcile_roots.go:removeUnownedBranch:sweepFolder", Reason: "rechecks references and settles the detached project branch"},
