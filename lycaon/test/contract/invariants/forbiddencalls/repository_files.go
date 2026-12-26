@@ -42,6 +42,7 @@ var plainOpens = []string{
 var repositoryFiles = []invariants.Invariant{{
 	// A pipe, a device or an endless file under a name Git uses must not hold the host up.
 	Name:    "repository-files-are-read-by-one-reader",
+	Claim:   "Readers use gitrepo to open files controlled by a repository.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/gitrepo", "OpenFileIn")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/gitexec/env.go:firstReadableFile", Reason: "probes system CA bundle files, not repository files"},
@@ -59,7 +60,7 @@ var repositoryFiles = []invariants.Invariant{{
 	},
 	Check: func(r *invariants.Run) {
 		eachUse(r, repositoryReaders, func(f *invariants.GoFile, call *ast.CallExpr, ident *ast.Ident, name string, info *types.Info) {
-			if slices.Contains(plainOpens, name) && !opensNoFileContent(info, name, call) && !r.Exempt(f.Site(ident.Pos())) {
+			if slices.Contains(plainOpens, name) && !opensNoFileContent(info, name, call) {
 				r.ReportAt(ident.Pos(), f.Site(ident.Pos()), "%s: read a repository's file through gitrepo.File, gitrepo.ReadFileIn or gitrepo.OpenFileIn", name)
 			}
 		})
@@ -67,6 +68,7 @@ var repositoryFiles = []invariants.Invariant{{
 }, {
 	// A worker can put a link or another folder in place of its repository between a check and its use.
 	Name:    "worker-repositories-are-opened-by-one-reader",
+	Claim:   "Worker repositories are opened through the private Git reader.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/layeredfs/privategit", "openPrivateRepo"), invariants.Func("internal/layeredfs/privategit", "openFolderIn")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/layeredfs/privategit/private_repo.go:openPrivateRepo", Reason: "the reader: opens the trusted folder above the repository and walks down from it"},
@@ -99,7 +101,7 @@ var repositoryFiles = []invariants.Invariant{{
 	},
 	Check: func(r *invariants.Run) {
 		eachUse(r, workerRepositoryReaders, func(f *invariants.GoFile, _ *ast.CallExpr, ident *ast.Ident, name string, _ *types.Info) {
-			if name == "os.OpenRoot" && !r.Exempt(f.Site(ident.Pos())) {
+			if name == "os.OpenRoot" {
 				r.ReportAt(ident.Pos(), f.Site(ident.Pos()), "open a worker's repository through openPrivateRepo or openViewRepo")
 			}
 		})
@@ -107,6 +109,7 @@ var repositoryFiles = []invariants.Invariant{{
 }, {
 	// In a linked worktree or a submodule .git is a file, so nothing lies below it by that name.
 	Name:    "a-repository-is-found-by-the-resolver",
+	Claim:   "Repository discovery resolves the Git directory even when .git is a file.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/layeredfs/privategit", "resolveSourceRepoLayout")},
 	Check: func(r *invariants.Run) {
 		eachUse(r, projectRepositoryUsers, func(f *invariants.GoFile, call *ast.CallExpr, ident *ast.Ident, name string, info *types.Info) {

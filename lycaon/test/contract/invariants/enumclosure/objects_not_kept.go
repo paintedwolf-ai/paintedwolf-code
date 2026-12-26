@@ -20,7 +20,8 @@ const (
 // Every reason why a worker's objects were not kept has the fact that states it, and the policy has
 // words for that fact. A reason without them reads as "not known".
 var objectsNotKeptRule = invariants.Invariant{
-	Name: "every-cause-of-objects-not-kept-is-told",
+	Name:  "every-cause-of-objects-not-kept-is-told",
+	Claim: "Each reason for losing Git objects has a fact, an explanation and a scenario in the tool feedback.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl(privateGitDir, "KeepCause"),
 		invariants.Decl(privateGitDir, "EntryKind"),
