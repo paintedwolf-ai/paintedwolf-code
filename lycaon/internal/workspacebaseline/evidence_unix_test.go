@@ -3,7 +3,11 @@
 package workspacebaseline_test
 
 import (
+	"bytes"
+	"context"
 	"database/sql"
+	"errors"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"os"
 	"path/filepath"
 	"testing"
@@ -68,7 +72,9 @@ func TestBaselineEvidence(t *testing.T) {
 			if edit == "unknown" {
 				testutil.FailErr(t, "seal legacy branch", sealErr)
 				dropErr := reader.EachChange(ctx, roots, branch, func(path string) error { t.Errorf("reported %q without evidence", path); return nil })
-				if dropErr == nil || len(delta) != 0 || detail.Kind != "" || overlay.Path == "" || overlay.Changed != 0 {
+				proof, proofErr := reader.Survey(ctx, roots, branch)
+				testutil.FailErr(t, "inspect legacy branch", proofErr)
+				if detailErr == nil || deltaErr != nil || proof.Unproven == nil || len(proof.Changed) != 0 || dropErr == nil || len(delta) != 0 || detail.Kind != "" || overlay.Path == "" || overlay.Changed != 0 {
 					t.Fatalf("disposal error %v, missing evidence gave changes %v (%v), detail %v (%v), overlay %v (%v)", dropErr, delta, deltaErr, detail, detailErr, overlay, sealErr)
 				}
 				return
@@ -124,4 +130,106 @@ func BenchmarkCaptureOversized(b *testing.B) {
 			testutil.FailErr(b, "seal", err)
 		}
 	})
+}
+
+func TestOversizedBaselineEvidence(t *testing.T) {
+	ctx, branch, root := t.Context(), t.TempDir(), t.TempDir()
+	path := filepath.Join(branch, "big")
+	stamp := time.Unix(1700000000, 0)
+	body := bytes.Repeat([]byte("w"), workspacebaseline.MaxContentBytes+1)
+	put := func(p string) {
+		writeFile(t, p, body, 0o644)
+		testutil.FailErr(t, "stamp body", os.Chtimes(p, stamp, stamp))
+	}
+	put(path)
+	blobs := sourceblob.New(filepath.Join(root, "source-content"))
+	store := workspacebaseline.New(nil, blobs, filepath.Join(root, "manifests"))
+	roots := singleRoots()
+	walk := workspacebaseline.Branch(roots, branch)
+	manifest, err := store.Capture(ctx, "base", walk)
+	testutil.FailErr(t, "capture", err)
+	r, err := workspacebaseline.Open(ctx, manifest, blobs)
+	testutil.FailErr(t, "read", err)
+	defer func() { _ = r.Close() }()
+	file, found, err := r.Lookup(ctx, "big")
+	testutil.FailErr(t, "lookup", err)
+	if !found || !file.Opaque || file.SHA256 == "" {
+		t.Fatalf("expected an unpinned digest, got %+v", file)
+	}
+	if _, err := blobs.GetSHA(file.SHA256); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected no stored body, got %v", err)
+	}
+	body[0] = 'x'
+	put(path)
+	detail, err := r.ComparePath(ctx, roots, branch, "big")
+	testutil.FailErr(t, "read path", err)
+	survey, err := r.Survey(ctx, roots, branch)
+	testutil.FailErr(t, "survey", err)
+	overlay, err := store.CaptureOverlay(ctx, "changed", manifest, roots, branch)
+	testutil.FailErr(t, "seal overlay", err)
+	if detail.Kind != workspacebaseline.ChangeModified || survey.Unproven != nil || len(survey.Changed) != 1 || survey.Changed[0].Path != "big" || overlay.Changed != 1 {
+		t.Fatalf("changed bytes: detail %v, survey %+v, sealed %+v", detail, survey, overlay)
+	}
+	restored := t.TempDir()
+	_, err = workspacebaseline.Materialize(ctx, manifest, overlay.Path, blobs, roots, restored, nil)
+	testutil.FailErr(t, "materialize", err)
+	got, err := os.ReadFile(filepath.Join(restored, "big"))
+	testutil.FailErr(t, "read restored bytes", err)
+	if !bytes.Equal(got, body) {
+		t.Fatal("overlay lost changed large bytes")
+	}
+	replacement := filepath.Join(root, "replacement")
+	put(replacement)
+	published, err := store.Capture(ctx, "race", func(ctx context.Context, visit func(workspacebaseline.CaptureFile) error) error {
+		return walk(ctx, func(f workspacebaseline.CaptureFile) error {
+			testutil.FailErr(t, "replace before read", os.Rename(replacement, path))
+			return visit(f)
+		})
+	})
+	if !errors.Is(err, sourceblob.ErrFileChanged) || published != "" {
+		t.Fatalf("path replacement published %q, error %v", published, err)
+	}
+}
+
+func TestBranchRejectsRootSubstitution(t *testing.T) {
+	for _, target := range []string{"outside", "sibling"} {
+		t.Run(target, func(t *testing.T) {
+			ctx, branch, root := t.Context(), t.TempDir(), t.TempDir()
+			roots := twoRoots(t)
+			roots[0].ID = "11111111-1111-4111-8111-111111111111"
+			roots[1].ID = "22222222-2222-4222-8222-222222222222"
+			primary, err := projectroot.BranchDirForID(roots[0].ID)
+			testutil.FailErr(t, "primary", err)
+			shared, err := projectroot.BranchDirForID(roots[1].ID)
+			testutil.FailErr(t, "shared", err)
+			other := t.TempDir()
+			for _, dir := range []string{filepath.Join(branch, primary), other} {
+				writeFile(t, filepath.Join(dir, "item"), []byte("original"), 0o644)
+			}
+			subdir := filepath.Join(branch, shared)
+			testutil.FailErr(t, "create shared", os.MkdirAll(subdir, 0o755))
+			blobs := sourceblob.New(filepath.Join(root, "source-content"))
+			store := workspacebaseline.New(nil, blobs, filepath.Join(root, "manifests"))
+			walk := workspacebaseline.Branch(roots, branch)
+			manifest, err := store.Capture(ctx, "base", walk)
+			testutil.FailErr(t, "capture", err)
+			r, err := workspacebaseline.Open(ctx, manifest, blobs)
+			testutil.FailErr(t, "open", err)
+			defer func() { _ = r.Close() }()
+			testutil.FailErr(t, "remove empty root", os.Remove(subdir))
+			if target == "sibling" {
+				other = primary
+			}
+			testutil.FailErr(t, "substitute root", os.Symlink(other, subdir))
+			const dst = "@shared/item"
+			detail, pathErr := r.ComparePath(ctx, roots, branch, dst)
+			matched, moveErr := r.MoveUnchanged(ctx, roots, branch, workspacebaseline.PathMove{From: "item", To: dst})
+			survey, inspectErr := r.Survey(ctx, roots, branch)
+			overlay, sealErr := store.CaptureOverlay(ctx, "overlay", manifest, roots, branch)
+			captured, captureErr := store.Capture(ctx, "capture", walk)
+			if pathErr == nil || detail.HasAfter || matched || moveErr == nil || inspectErr == nil || len(survey.Changed) > 0 || sealErr == nil || overlay.Path != "" || captureErr == nil || captured != "" {
+				t.Fatalf("substitution: path %v / %v, match %t / %v, survey %v / %v, overlay %v / %v, capture %q / %v", detail, pathErr, matched, moveErr, survey, inspectErr, overlay, sealErr, captured, captureErr)
+			}
+		})
+	}
 }
