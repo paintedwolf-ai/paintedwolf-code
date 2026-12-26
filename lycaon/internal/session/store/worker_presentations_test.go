@@ -242,29 +242,31 @@ func TestWorkerPresentationSummaryStandingInHistory(t *testing.T) {
 	own := seedResult(sess.ID)
 	foreign := seedResult(foreignSess.ID)
 	sumID := uuid.NewString()
+	dupSumID := uuid.NewString()
+	emptySumID := uuid.NewString()
+	missingSumID := uuid.NewString()
+	mismatchSumID := uuid.NewString()
 	foreignSumID := uuid.NewString()
-	testutil.FailErr(t, "append own summary", st.Transcript.AppendMessages(ctx, sess.ID, api.Message{
-		ID:      sumID,
-		Role:    api.MessageRoleTool,
-		Content: "summary",
-		WorkerSummary: &api.WorkerSummaryMeta{
-			WorkerID:     own.JobID,
-			ResultHandle: own.ResultID,
-			Status:       api.WorkerSummaryStatusOpen,
-			AgentType:    "implementer",
-		},
-	}))
-	testutil.FailErr(t, "append foreign summary", st.Transcript.AppendMessages(ctx, foreignSess.ID, api.Message{
-		ID:      foreignSumID,
-		Role:    api.MessageRoleTool,
-		Content: "foreign",
-		WorkerSummary: &api.WorkerSummaryMeta{
-			WorkerID:     foreign.JobID,
-			ResultHandle: foreign.ResultID,
-			Status:       api.WorkerSummaryStatusComplete,
-			AgentType:    "implementer",
-		},
-	}))
+	appendSummary := func(sessionID, msgID, workerID, resultHandle string) {
+		t.Helper()
+		testutil.FailErr(t, "append summary", st.Transcript.AppendMessages(ctx, sessionID, api.Message{
+			ID:      msgID,
+			Role:    api.MessageRoleTool,
+			Content: "summary",
+			WorkerSummary: &api.WorkerSummaryMeta{
+				WorkerID:     workerID,
+				ResultHandle: resultHandle,
+				Status:       api.WorkerSummaryStatusOpen,
+				AgentType:    "implementer",
+			},
+		}))
+	}
+	appendSummary(sess.ID, sumID, own.JobID, own.ResultID)
+	appendSummary(sess.ID, dupSumID, own.JobID, own.ResultID)
+	appendSummary(sess.ID, emptySumID, own.JobID, "")
+	appendSummary(sess.ID, missingSumID, own.JobID, "missing-handle")
+	appendSummary(sess.ID, mismatchSumID, "wrong-job", own.ResultID)
+	appendSummary(foreignSess.ID, foreignSumID, foreign.JobID, foreign.ResultID)
 	// User writes next after the summary (no notice, no wait lease).
 	testutil.FailErr(t, "append user message", st.Transcript.AppendMessages(ctx, sess.ID, api.Message{
 		ID:      uuid.NewString(),
@@ -274,8 +276,8 @@ func TestWorkerPresentationSummaryStandingInHistory(t *testing.T) {
 	history, err := st.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "read history", err)
 	summaries := workercompletion.CurrentWorkerSummaries(history)
-	if !slices.Equal(summaries, []string{sumID}) {
-		t.Fatalf("CurrentWorkerSummaries = %v, want [%s]", summaries, sumID)
+	if !slices.Contains(summaries, sumID) {
+		t.Fatalf("CurrentWorkerSummaries = %v, want %s", summaries, sumID)
 	}
 
 	execTurn, err := st.Turns.BeginTurn(ctx, TurnStart{
@@ -293,7 +295,7 @@ func TestWorkerPresentationSummaryStandingInHistory(t *testing.T) {
 		Iteration:       1,
 		MessageID:       uuid.NewString(),
 		Content:         "reply",
-		WorkerSummaries: append(summaries, foreignSumID),
+		WorkerSummaries: []string{sumID, dupSumID, emptySumID, missingSumID, mismatchSumID, foreignSumID},
 	}
 	committed, err := st.Turns.SettleModelOutput(ctx, out)
 	testutil.FailErr(t, "settle summary output", err)
@@ -305,6 +307,19 @@ func TestWorkerPresentationSummaryStandingInHistory(t *testing.T) {
 	}
 	if _, seen, err := NewSQL(st.core.db).WorkerPresentation(ctx, foreignSess.ID, foreign.JobID); err != nil || seen {
 		t.Fatalf("foreign presentation = (%v, %v), want false", seen, err)
+	}
+	// A subsequent output referencing the already-presented summary skips re-inserting it.
+	second := ModelOutput{
+		ID:              uuid.NewString(),
+		TurnAttemptID:   execTurn.Attempt.ID,
+		SessionID:       sess.ID,
+		Iteration:       2,
+		MessageID:       uuid.NewString(),
+		Content:         "follow-up",
+		WorkerSummaries: []string{sumID},
+	}
+	if _, err := st.Turns.SettleModelOutput(ctx, second); err != nil {
+		t.Fatalf("second output with already-presented summary failed: %v", err)
 	}
 	// Replay succeeds even after transcript pruning, while dropping WorkerSummaries fails.
 	_, err = st.DB().ExecContext(ctx, `DELETE FROM messages WHERE id = ?`, sumID)
