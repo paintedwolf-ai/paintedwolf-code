@@ -74,7 +74,7 @@ func (e *Executor) prepareOwnerDispatch(ctx context.Context, qualifiedName, prof
 		}
 	}
 	tc.Execution.ProcessReview = e.Process.processReviewer(qualifiedName, canonicalArgs, *tc)
-	tc.Files.FileChangeReview = e.reviewRetiredEdits(profileID, observation, e.Boundary.fileChangeReviewer(qualifiedName, canonicalArgs, *tc))
+	tc.Files.FileChangeReview = e.reviewRetiredEdits(profileID, *tc, observation, e.Boundary.fileChangeReviewer(qualifiedName, canonicalArgs, *tc))
 	if e.Rejections.blockPlane != nil {
 		for _, anchor := range []string{oar.AnchorToolPreInvoke, oar.AnchorToolHandler} {
 			var err error
@@ -87,7 +87,7 @@ func (e *Executor) prepareOwnerDispatch(ctx context.Context, qualifiedName, prof
 				return ctx, nil, err
 			}
 		}
-		if err := observation.evaluateRetiredTools(ctx, e.Rejections.blockPlane, profileID, canonicalArgs); err != nil {
+		if err := observation.evaluateRetiredTools(ctx, e.Rejections.blockPlane, profileID, *tc, canonicalArgs); err != nil {
 			return ctx, nil, err
 		}
 	}

@@ -112,6 +112,43 @@ func TestReleasedPackRulesHoldTheRetiredToolsWork(t *testing.T) {
 	}
 }
 
+// A released pack's path-matching rule holds the resolved project-relative path
+// across direct, ./, cd subdir, and full-path invocations without confusing
+// same-basename files in different folders.
+func TestReleasedPackRulePathForms(t *testing.T) {
+	dir := t.TempDir()
+	testutil.FailErr(t, "mkdir docs", os.MkdirAll(filepath.Join(dir, "docs"), 0o700))
+	for _, rel := range []string{"gone.txt", "dot.txt", "abs.txt", "docs/gone.txt", "docs/kept.txt"} {
+		testutil.FailErr(t, "seed "+rel, os.WriteFile(filepath.Join(dir, rel), []byte("old\n"), 0o600))
+	}
+	wiring.WriteTestProjectApprovalsAllowWrite(t, dir)
+	units := map[string]string{
+		"policy/ACME_HOLD_ROOT.yaml": releasedRule("ACME_HOLD_ROOT", "delete", `tool_arg_string("path") == "gone.txt" || tool_arg_string("path") == "dot.txt" || tool_arg_string("path") == "abs.txt"`),
+		"policy/ACME_HOLD_DOCS.yaml": releasedRule("ACME_HOLD_DOCS", "delete", `tool_arg_string("path") == "docs/kept.txt"`),
+	}
+	script := &wiring.CitableScriptLLM{Steps: []wiring.CitableStep{
+		{Command: "rm gone.txt"},
+		{Command: "rm ./dot.txt"},
+		{Command: "rm " + filepath.Join(dir, "abs.txt")},
+		{Command: "cd docs && rm gone.txt"},
+		{Command: "cd docs && rm kept.txt"},
+	}}
+	h := wiring.BuildForTest(t, wiring.WithLLMClient(script), wiring.WithPackFromARelease(writeReleasedPack(t, units)))
+	h.Start(t)
+	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
+	testutil.FailErr(t, "create session", err)
+	wiring.AttachDefaultAmbient(t, h, t.Context(), sess.ID)
+	h.SeedProgress(t, t.Context(), sess.ID)
+	_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "delete across path forms")
+	testutil.FailErr(t, "prompt", err)
+	wiring.WaitForSessionIdleGate(t, h, t.Context(), sess.ID)
+	assertContent(t, dir, "gone.txt", "old\n")
+	assertContent(t, dir, "dot.txt", "old\n")
+	assertContent(t, dir, "abs.txt", "old\n")
+	assertContent(t, dir, "docs/kept.txt", "old\n")
+	assertContent(t, dir, "docs/gone.txt", "")
+}
+
 // A released pack's profile that denies a retired editor refuses a change to an
 // existing file and leaves creation alone. Its grants of retired tools give
 // nothing.
