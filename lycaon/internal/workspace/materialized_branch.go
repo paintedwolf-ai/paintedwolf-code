@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
-	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -556,7 +555,7 @@ func reopenForRead(ctx context.Context, branchRoot, manifest string) (*adapter.P
 	})
 }
 
-func materializedDivergencePaths(ctx context.Context, branchRoot string, use BranchUse) ([]string, bool, error) {
+func materializedDivergencePaths(ctx context.Context, branchRoot string, use BranchUse) ([]layeredfs.QualifiedPath, bool, error) {
 	view, ok, err := materializedViewOf(ctx, branchRoot)
 	if !ok || err != nil {
 		return nil, ok, err
@@ -575,7 +574,7 @@ func materializedDivergencePaths(ctx context.Context, branchRoot string, use Bra
 	if err != nil {
 		return nil, true, err
 	}
-	return consumer.RelativeChangePaths(changed, len(view.Roots)), true, nil
+	return changed, true, nil
 }
 
 func materializedChangedWorkingFiles(ctx context.Context, branchRoot string) ([]recovery.ChangedWorkingFile, error) {

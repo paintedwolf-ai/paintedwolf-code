@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -61,15 +63,11 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 					return BranchChanges{}, err
 				}
 			}
-			out := BranchChanges{Roots: roots}
+			paths := make([]layeredfs.QualifiedPath, 0, len(evidence.Checkpoint.Entries))
 			for _, entry := range evidence.Checkpoint.Entries {
-				q := entry.Path
-				if _, err := projectroot.ActiveRoot(roots, q.RootID); err != nil {
-					return BranchChanges{}, err
-				}
-				out.Paths = append(out.Paths, projectroot.BaselineDisplayPath(roots, q.RootID, q.Rel))
+				paths = append(paths, entry.Path)
 			}
-			return out, nil
+			return branchChanges(roots, paths)
 		}
 	case ReleaseEmptyBranch:
 		if evidence.Storage != nil {
@@ -96,21 +94,29 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 		}
 		roots = layout.Roots
 	}
-	paths, layered, err := viewChanges(ctx, root, use, evidence.StartCheckpointID)
+	qualified, layered, err := viewChanges(ctx, root, use, evidence.StartCheckpointID)
 	if err != nil {
 		return BranchChanges{}, err
 	}
-	if !layered {
+	var changes BranchChanges
+	if layered {
+		changes, err = branchChanges(roots, qualified)
+		if err != nil {
+			return BranchChanges{}, err
+		}
+	} else {
 		baseline, err := workspacebaseline.Open(ctx, evidence.Baseline, workspacebaseline.ContentStore(evidence.Baseline))
 		if err != nil {
 			return BranchChanges{}, err
 		}
 		defer func() { _ = baseline.Close() }()
-		paths, err = baseline.Changes(ctx, roots, root)
+		changes.Roots = roots
+		changes.Paths, err = baseline.Changes(ctx, roots, root)
 		if err != nil {
 			return BranchChanges{}, err
 		}
-	} else if use == SettleBranch {
+	}
+	if layered && use == SettleBranch {
 		// A view reopened only for browsing cannot publish private repositories.
 		branchClaimsMu.RLock()
 		view := branchClaimStates[filepath.Clean(root)].layered
@@ -120,21 +126,41 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 		}
 	}
 	if use == ReleaseEmptyBranch {
-		if len(paths) != 0 {
+		if len(changes.Paths) != 0 {
 			return BranchChanges{}, ErrBranchRetained
 		}
 		return accountBranchFiles(ctx, root, use, BranchEvidence{Baseline: evidence.Baseline})
 	}
-	return BranchChanges{Paths: paths, Roots: roots}, nil
+	return changes, nil
 }
 
-func viewChanges(ctx context.Context, root string, use BranchUse, start string) ([]string, bool, error) {
+func branchChanges(roots []projectroot.RootRef, paths []layeredfs.QualifiedPath) (BranchChanges, error) {
+	out := BranchChanges{Roots: roots}
+	seen := make(map[string]bool, len(paths))
+	for _, q := range paths {
+		if _, err := projectroot.ActiveRoot(roots, q.RootID); err != nil {
+			return BranchChanges{}, err
+		}
+		if q.Rel == "" || q.Rel == "." || consumer.IsInternalStoragePath(q.Rel) {
+			continue
+		}
+		path := projectroot.BaselineDisplayPath(roots, q.RootID, q.Rel)
+		if !seen[path] {
+			seen[path] = true
+			out.Paths = append(out.Paths, path)
+		}
+	}
+	sort.Strings(out.Paths)
+	return out, nil
+}
+
+func viewChanges(ctx context.Context, root string, use BranchUse, start string) ([]layeredfs.QualifiedPath, bool, error) {
 	if start != "" {
 		paths, err := changesSincePublication(ctx, root, start)
 		return paths, true, err
 	}
 	if eng, ok := consumer.LookupBranchEngine(root); ok && eng != nil {
-		paths, err := eng.DivergenceRelativePaths(ctx, "")
+		paths, err := eng.DivergencePaths(ctx)
 		return paths, true, err
 	}
 	return materializedDivergencePaths(ctx, root, use)

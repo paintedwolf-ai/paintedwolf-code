@@ -115,6 +115,12 @@ func salvageIfInterruptedOrUnsealed(
 	if err != nil {
 		return nil, err
 	}
+	if n := len(j.Transitions); n > 0 {
+		last := j.Transitions[n-1]
+		if last.State == StateInterrupted && last.ViewID == prevViewID && last.CheckpointID == manifest.CheckpointID {
+			return rec, nil
+		}
+	}
 	j.Transitions = append(j.Transitions, LifecycleTransitionRecord{
 		Seq:          uint64(len(j.Transitions) + 1),
 		Phase:        phase,

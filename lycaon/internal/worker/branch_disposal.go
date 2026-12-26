@@ -110,8 +110,12 @@ func (s *SQLStore) releaseVerifiedBranch(ctx context.Context, task *api.WorkerTa
 		if _, err := workspace.InspectBranch(ctx, task.WorkspaceRoot, workspace.ReleaseEmptyBranch, workspace.BranchEvidence{Storage: proof, Baseline: task.WorkspaceBaselinePath}); err != nil {
 			return false, err
 		}
-	} else if err := verifyDisposedTree(ctx, task, proof); err != nil {
-		return false, err
+	} else if sole {
+		// A shared folder remains in use. Only its last owner can
+		// disconnect the view and prove its storage disposable.
+		if err := verifyDisposedTree(ctx, task, proof); err != nil {
+			return false, err
+		}
 	}
 	var last bool
 	commit := func(q *db.Queries) error {
