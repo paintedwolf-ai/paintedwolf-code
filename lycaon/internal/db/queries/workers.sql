@@ -441,7 +441,7 @@ SELECT w.name FROM worker_rounds r JOIN workers w ON w.id = r.worker_id WHERE r.
 
 -- name: ListReferencedWorkerBranches :many
 -- Read job bindings and lanes in one snapshot. Before publication the job's own ID names its tree.
-WITH terminal AS (SELECT value FROM json_each(CAST(sqlc.arg(terminal_statuses) AS TEXT)))
+WITH terminal AS (SELECT CAST(sqlc.arg(terminal_statuses) AS TEXT) AS statuses)
 SELECT p.preparation_ref
 FROM worker_workspace_preparations p
 JOIN workers w ON w.id = p.worker_id
@@ -450,9 +450,9 @@ WHERE w.closed_at IS NULL
   AND p.generation = (SELECT MAX(q.generation) FROM worker_workspace_preparations q WHERE q.worker_id = p.worker_id)
 UNION ALL
 SELECT COALESCE(NULLIF(workspace_relpath, ''), id)
-FROM worker_jobs
+FROM worker_jobs, terminal
 WHERE COALESCE(workspace_relpath, '') != ''
-   OR status NOT IN (SELECT value FROM terminal);
+   OR status NOT IN (SELECT value FROM json_each(terminal.statuses));
 
 -- name: GetWorkerJobNames :one
 -- A job's worker name and, once its round settles, the result handle and what
