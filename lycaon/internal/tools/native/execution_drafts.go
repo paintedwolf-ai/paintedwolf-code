@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"errors"
+	"math"
 
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -53,7 +54,11 @@ func (e ExecutionRevisions) captureDocument(ctx context.Context, tctx tools.Tool
 	if err != nil || !open || !doc.Dirty {
 		return nil, revision, nil, false, err
 	}
-	encoded, err := textfile.EncodeDocument(doc.Text, doc.EOL, doc.Encoding, textfile.LimitsForRaw(maxBytes))
+	limits := textfile.LimitsForRaw(maxBytes)
+	if maxBytes <= 0 {
+		limits = textfile.LimitsForRaw(math.MaxInt64)
+	}
+	encoded, err := textfile.EncodeDocument(doc.Text, doc.EOL, doc.Encoding, limits)
 	if errors.Is(err, textfile.ErrRawTooLarge) || errors.Is(err, textfile.ErrTextTooLarge) {
 		return nil, revision, nil, false, sourceview.AccessRead.SizeReject("read", resolved.DisplayPath, int64(len(doc.Text)), maxBytes)
 	}

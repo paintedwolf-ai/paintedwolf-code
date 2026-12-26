@@ -186,7 +186,7 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 // moves or replaces; empty when the change reaches no link or follows one.
 func changedLink(action hitl.ProposedAction, i int) string {
 	targets := action.Invocation.NativePathTargets
-	if targets == nil || !targets[i].Change.ChangesEntry() {
+	if i >= len(targets) || !targets[i].Change.ChangesEntry() {
 		return ""
 	}
 	path := strings.TrimSpace(targets[i].Path)

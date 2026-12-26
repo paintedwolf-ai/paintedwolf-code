@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -282,7 +283,7 @@ func TestGzipSourceChangedBetweenPublishAndRemove(t *testing.T) {
 	h.tc.Identity.WorkerJobID = "worker-test"
 	h.tc.Source.WorkerCoord = postPublishHook{
 		onAfter: func(relPath string) {
-			if !mutated && relPath == "a.txt.gz" {
+			if !mutated && filepath.Base(relPath) == "a.txt.gz" {
 				mutated = true
 				testutil.FailErr(t, "mutate source after publish", os.WriteFile(h.path("a.txt"), []byte("newer content\n"), 0o644))
 			}
