@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,6 +22,7 @@ type stubWorkerSource struct {
 	tasks        []api.WorkerTask
 	records      []workerrecords.Worker
 	rounds       map[string][]workerrecords.Round
+	roundChanges map[string]workerstate.ResultChange
 	messages     map[string][]workerrecords.Message
 	reservations []api.BoardReservationEntry
 }
@@ -34,8 +36,18 @@ func (s *stubWorkerSource) WorkerTasks(_ context.Context, _ string) ([]api.Worke
 func (s *stubWorkerSource) WorkerRecords(_ context.Context, _ string) ([]workerrecords.Worker, error) {
 	return s.records, nil
 }
-func (s *stubWorkerSource) WorkerRounds(_ context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error) {
-	return s.rounds[workerID], s.messages[workerID], nil
+func (s *stubWorkerSource) WorkerRounds(_ context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, map[string]workerstate.ResultChange, error) {
+	changes := make(map[string]workerstate.ResultChange, len(s.rounds[workerID]))
+	for _, r := range s.rounds[workerID] {
+		if r.ResultID != "" {
+			if c, ok := s.roundChanges[r.ResultID]; ok {
+				changes[r.ResultID] = c
+			} else if r.CheckpointID != "" {
+				changes[r.ResultID] = workerstate.ResultChangeOpen
+			}
+		}
+	}
+	return s.rounds[workerID], s.messages[workerID], changes, nil
 }
 func (s *stubWorkerSource) Reservations(_ context.Context, _ string) ([]api.BoardReservationEntry, error) {
 	return s.reservations, nil

@@ -12,7 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
@@ -82,24 +84,49 @@ func (s appWorkerRosterSource) WorkerRecords(ctx context.Context, sessionID stri
 	})
 }
 
-func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error) {
+func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, map[string]workerstate.ResultChange, error) {
 	if s.records == nil || strings.TrimSpace(workerID) == "" || s.rootSession == "" {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	actor := workerrecords.Actor{SessionID: s.rootSession, Role: workerrecords.RoleCoordinator, PrincipalID: s.rootSession}
 	rounds, err := s.records.Rounds(ctx, actor, workerID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
+	}
+	disps, err := s.records.Dispositions(ctx, actor, workerID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	dispByResult := make(map[string]workerrecords.Disposition, len(disps))
+	for _, d := range disps {
+		dispByResult[d.ResultID] = d
+	}
+	changes := make(map[string]workerstate.ResultChange, len(rounds))
+	for _, r := range rounds {
+		if r.SettledAt == "" || r.ResultID == "" {
+			continue
+		}
+		var job api.WorkerTask
+		if s.tasks != nil {
+			task, ok, err := s.tasks.ReadTask(ctx, r.JobID)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if ok && task != nil {
+				job = *task
+			}
+		}
+		changes[r.ResultID] = workerops.RoundChangeForJob(r, job, dispByResult[r.ResultID])
 	}
 	var msgs []workerrecords.Message
 	for before := int64(0); ; before = msgs[len(msgs)-1].Seq {
 		page, err := s.records.Messages.History(ctx, actor, workerID, before, workerrecords.MaxPageMessages)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		msgs = append(msgs, page...)
 		if len(page) < workerrecords.MaxPageMessages {
-			return rounds, msgs, nil
+			return rounds, msgs, changes, nil
 		}
 	}
 }

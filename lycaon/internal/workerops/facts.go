@@ -82,13 +82,10 @@ func (s Snapshot) RoundChange(round workerrecords.Round) workerstate.ResultChang
 	if round.ResultID == "" {
 		return workerstate.ResultChangeNone
 	}
-	if s.RoundChanges != nil {
-		return s.RoundChanges[round.ResultID]
+	if c, ok := s.RoundChanges[round.ResultID]; ok {
+		return c
 	}
-	return workerstate.RoundChange(workerstate.RoundChangeFacts{
-		HasCheckpoint: round.CheckpointID != "",
-		ChangeState:   s.Dispositions[round.ResultID].ChangeState,
-	})
+	return workerstate.ResultChangeNone
 }
 
 // LatestChanged returns the newest settled round that recorded file changes.
@@ -244,6 +241,7 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 	snap := Snapshot{
 		Worker:               w,
 		Dispositions:         map[string]workerrecords.Disposition{},
+		RoundChanges:         map[string]workerstate.ResultChange{},
 		LatestResultRound:    summary.LatestResult,
 		LatestChangedSettled: summary.LatestChangedSettled,
 	}
@@ -262,8 +260,44 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 		}
 		slices.Reverse(recent)
 		snap.Rounds = recent
+		disps, dErr := r.Records.Dispositions(ctx, actor, w.ID)
+		if dErr != nil {
+			return Snapshot{}, dErr
+		}
+		for _, d := range disps {
+			snap.Dispositions[d.ResultID] = d
+		}
 	} else if summary.LatestRound != nil {
 		snap.Rounds = []workerrecords.Round{*summary.LatestRound}
+	}
+	fillRoundChange := func(round workerrecords.Round) error {
+		if round.SettledAt == "" || round.ResultID == "" {
+			return nil
+		}
+		if _, exists := snap.RoundChanges[round.ResultID]; exists {
+			return nil
+		}
+		job, _, jErr := r.readJob(ctx, round.JobID)
+		if jErr != nil {
+			return jErr
+		}
+		snap.RoundChanges[round.ResultID] = RoundChangeForJob(round, job, snap.Dispositions[round.ResultID])
+		return nil
+	}
+	for _, round := range snap.Rounds {
+		if err := fillRoundChange(round); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	if summary.LatestResult != nil {
+		if err := fillRoundChange(*summary.LatestResult); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	if summary.LatestChangedSettled != nil {
+		if err := fillRoundChange(*summary.LatestChangedSettled); err != nil {
+			return Snapshot{}, err
+		}
 	}
 	f := workerstate.Facts{
 		Closed:         w.ClosedAt != "",
@@ -615,11 +649,17 @@ func (r Reader) jobPromotionInFlight(ctx context.Context, jobID string) (bool, e
 	return job.MergeStatus == api.WorkerMergeStatusApplying || job.MergeStatus == api.WorkerMergeStatusRebasing, nil
 }
 
-func roundChange(round workerrecords.Round, job api.WorkerTask, disp workerrecords.Disposition) workerstate.ResultChange {
+// RoundChangeForJob derives a settled round's change state from its round
+// record, job facts, and recorded disposition.
+func RoundChangeForJob(round workerrecords.Round, job api.WorkerTask, disp workerrecords.Disposition) workerstate.ResultChange {
 	return workerstate.RoundChange(workerstate.RoundChangeFacts{
 		HasCheckpoint: round.CheckpointID != "",
 		ChangeState:   disp.ChangeState,
 		WriteScope:    job.EffectiveScope().IsWrite(),
 		MergeStatus:   api.WorkerMergeStatus(strings.TrimSpace(string(job.MergeStatus))),
 	})
+}
+
+func roundChange(round workerrecords.Round, job api.WorkerTask, disp workerrecords.Disposition) workerstate.ResultChange {
+	return RoundChangeForJob(round, job, disp)
 }

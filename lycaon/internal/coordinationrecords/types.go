@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
 	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
@@ -146,7 +147,7 @@ type WorkerRosterSource interface {
 	BoardWorkers(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
 	WorkerTasks(ctx context.Context, sessionID string) ([]api.WorkerTask, error)
 	WorkerRecords(ctx context.Context, sessionID string) ([]workerrecords.Worker, error)
-	WorkerRounds(ctx context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error)
+	WorkerRounds(ctx context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, map[string]workerstate.ResultChange, error)
 	Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 }
 

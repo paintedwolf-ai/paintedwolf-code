@@ -626,7 +626,7 @@ func TestLongWorkerConversationKeepsItsFirstMessage(t *testing.T) {
 	for i := range workerrecords.MaxPageMessages + 5 {
 		f.message(t, f.first, fmt.Sprintf("op-long-%d", i), "more")
 	}
-	_, history, err := f.host.recordReaders().newWorkerRosterSource(testdbseed.DefaultProjectID, "sess-coord").WorkerRounds(t.Context(), f.first)
+	_, history, _, err := f.host.recordReaders().newWorkerRosterSource(testdbseed.DefaultProjectID, "sess-coord").WorkerRounds(t.Context(), f.first)
 	if err != nil || len(history) != workerrecords.MaxPageMessages+6 || history[len(history)-1].Body != "round one of job-1" {
 		t.Fatalf("history has %d messages (%v), want every one back to the first", len(history), err)
 	}

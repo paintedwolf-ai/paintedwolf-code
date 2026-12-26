@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil/recordtest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -214,8 +215,8 @@ func (e emptySources) WorkerRecords(context.Context, string) ([]workerrecords.Wo
 	return nil, e.err
 }
 
-func (e emptySources) WorkerRounds(context.Context, string) ([]workerrecords.Round, []workerrecords.Message, error) {
-	return nil, nil, e.err
+func (e emptySources) WorkerRounds(context.Context, string) ([]workerrecords.Round, []workerrecords.Message, map[string]workerstate.ResultChange, error) {
+	return nil, nil, nil, e.err
 }
 
 func (e emptySources) Reservations(context.Context, string) ([]api.BoardReservationEntry, error) {

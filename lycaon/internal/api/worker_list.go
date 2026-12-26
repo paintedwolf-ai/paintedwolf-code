@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -286,25 +287,16 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 	if subject, ok := r.Subject(); ok {
 		out.ReviewOf = subject.ResultID
 	}
-	if r.SettledAt != "" && r.ResultID != "" {
-		out.ResultHandle = r.ResultID
-		d := dispMap[r.ResultID]
-		out.ShelveReason = d.ShelveReason
-		switch {
-		case d.ChangeState != "":
-			out.ResultDisposition = wire.WorkerResultDisposition(d.ChangeState)
-		case r.CheckpointID != "":
-			out.ResultDisposition = wire.WorkerResultOpen
-		case d.AccountedAt != "":
-			out.ResultDisposition = wire.WorkerResultAccounted
-		default:
-			out.ResultDisposition = wire.WorkerResultUnaccounted
-		}
-	}
 	parentSessionID := actor.SessionID
 	sourceCallID := ""
+	var job wire.WorkerTask
 	if s.tasks != nil {
-		if task, ok := s.tasks.Get(r.JobID); ok && task != nil {
+		task, ok, err := s.tasks.ReadTask(ctx, r.JobID)
+		if err != nil {
+			return wire.WorkerHistoryRound{}, err
+		}
+		if ok && task != nil {
+			job = *task
 			out.Status = task.Status
 			out.Result = task.Result
 			out.Failure = task.Failure
@@ -312,6 +304,27 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 				parentSessionID = task.ParentSessionID
 			}
 			sourceCallID = task.SourceToolCallID
+		}
+	}
+	if r.SettledAt != "" && r.ResultID != "" {
+		out.ResultHandle = r.ResultID
+		d := dispMap[r.ResultID]
+		out.ShelveReason = d.ShelveReason
+		switch workerops.RoundChangeForJob(r, job, d) {
+		case workerstate.ResultChangeLanded:
+			out.ResultDisposition = wire.WorkerResultLanded
+		case workerstate.ResultChangeRejected:
+			out.ResultDisposition = wire.WorkerResultRejected
+		case workerstate.ResultChangeShelved:
+			out.ResultDisposition = wire.WorkerResultShelved
+		case workerstate.ResultChangeOpen:
+			out.ResultDisposition = wire.WorkerResultOpen
+		default:
+			if d.AccountedAt != "" {
+				out.ResultDisposition = wire.WorkerResultAccounted
+			} else {
+				out.ResultDisposition = wire.WorkerResultUnaccounted
+			}
 		}
 	}
 	summary, err := s.loadRoundWorkerSummary(ctx, parentSessionID, r.JobID, sourceCallID)

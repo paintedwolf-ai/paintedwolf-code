@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,9 +19,9 @@ func (s Source) ResultFacts(ctx context.Context, jobID string) (disposition stri
 	if err != nil || !found || s.Reader.Jobs == nil {
 		return "", false, false, err
 	}
-	job, hasJob := s.Reader.Jobs.Get(jobID)
-	if !hasJob || job == nil {
-		return "", false, false, nil
+	job, hasJob, err := s.Reader.Jobs.ReadTask(ctx, jobID)
+	if err != nil || !hasJob || job == nil {
+		return "", false, false, err
 	}
 	actor := workerrecords.Actor{SessionID: job.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: job.ParentSessionID}
 	names, _, err := s.Reader.Records.NamesByJob(ctx, jobID)
@@ -30,7 +32,9 @@ func (s Source) ResultFacts(ctx context.Context, jobID string) (disposition stri
 	if err != nil {
 		return "", false, false, err
 	}
-	return resultNoticeDisposition(changeState, round.CheckpointID, job), strings.TrimSpace(disp.AccountedAt) != "", true, nil
+	disp.ChangeState = changeState
+	change := workerops.RoundChangeForJob(round, *job, disp)
+	return resultNoticeDisposition(change), strings.TrimSpace(disp.AccountedAt) != "", true, nil
 }
 
 // ResultNotice describes a settled round for its coordinator's notice: the
@@ -45,7 +49,10 @@ func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any,
 	if s.Reader.Jobs == nil {
 		return nil, 0, fmt.Errorf("worker job reader unavailable")
 	}
-	job, found := s.Reader.Jobs.Get(jobID)
+	job, found, err := s.Reader.Jobs.ReadTask(ctx, jobID)
+	if err != nil {
+		return nil, 0, err
+	}
 	if !found || job == nil {
 		return nil, 0, fmt.Errorf("worker round job %s unavailable", jobID)
 	}
@@ -62,10 +69,12 @@ func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any,
 	if err != nil {
 		return nil, 0, err
 	}
+	disp.ChangeState = changeState
+	change := workerops.RoundChangeForJob(round, *job, disp)
 	notice := map[string]any{
 		"worker":       w.Name,
 		"leg_status":   api.WorkerTaskLegStatus(*job),
-		"disposition":  resultNoticeDisposition(changeState, round.CheckpointID, job),
+		"disposition":  resultNoticeDisposition(change),
 		"acknowledged": strings.TrimSpace(disp.AccountedAt) != "",
 	}
 	if resultID != "" {
@@ -104,20 +113,19 @@ func (s Source) loadResultDisposition(
 	return disp, changeState, resultID, nil
 }
 
-func resultNoticeDisposition(changeState, checkpointID string, job *api.WorkerTask) string {
-	switch strings.TrimSpace(changeState) {
-	case workerrecords.ChangeLanded:
+func resultNoticeDisposition(change workerstate.ResultChange) string {
+	switch change {
+	case workerstate.ResultChangeLanded:
 		return "landed"
-	case workerrecords.ChangeRejected:
+	case workerstate.ResultChangeRejected:
 		return "rejected"
-	case workerrecords.ChangeShelved:
+	case workerstate.ResultChangeShelved:
 		return "shelved"
-	}
-	if strings.TrimSpace(checkpointID) != "" {
+	case workerstate.ResultChangeOpen:
 		return "pending"
+	case workerstate.ResultChangeNone:
+		return "none"
+	default:
+		return "none"
 	}
-	if job != nil && job.HasUndecidedOverlay() {
-		return "pending"
-	}
-	return "none"
 }

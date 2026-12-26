@@ -576,14 +576,14 @@ func countEarlierUnresolved(snap workerops.Snapshot, latest *Result) int {
 	laterUnsettled := snap.Facts.Latest != nil && !snap.Facts.Latest.Settled
 	count := 0
 	for _, r := range snap.Rounds {
-		if r.SettledAt == "" || r.ResultID == "" || r.CheckpointID == "" {
+		if r.SettledAt == "" || r.ResultID == "" {
 			continue
 		}
 		if !laterUnsettled && latest != nil && r.ResultID == latest.Handle {
 			continue
 		}
-		switch snap.Dispositions[r.ResultID].ChangeState {
-		case "", workerrecords.ChangeShelved:
+		switch snap.RoundChange(r) {
+		case workerstate.ResultChangeOpen, workerstate.ResultChangeShelved:
 			count++
 		}
 	}

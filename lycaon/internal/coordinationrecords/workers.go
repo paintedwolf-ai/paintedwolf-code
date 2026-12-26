@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -150,7 +151,7 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 		if d.IsWorker && w.ID != workerID {
 			continue
 		}
-		rounds, msgs, err := d.Workers.WorkerRounds(ctx, w.ID)
+		rounds, msgs, changes, err := d.Workers.WorkerRounds(ctx, w.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -164,6 +165,7 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 			if err != nil {
 				return nil, err
 			}
+			changed := r.ResultID != "" && changes[r.ResultID] != workerstate.ResultChangeNone && changes[r.ResultID] != ""
 			out = append(out, recordrelations.WorkerRoundsRow{
 				WorkerId:     w.ID,
 				Round:        m.RoundOrdinal,
@@ -173,7 +175,7 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 				FromActor:    string(m.SenderRole),
 				Text:         strPtr(m.Body),
 				Settled:      boolInt64(r.SettledAt != ""),
-				Changed:      boolInt64(r.CheckpointID != ""),
+				Changed:      boolInt64(changed),
 				OverlayId:    strPtr(r.ResultID),
 				NeedsReply:   boolInt64(m.NeedsReply),
 				ReplyTo:      replyTo,
