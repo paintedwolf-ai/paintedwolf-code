@@ -43,10 +43,12 @@ type Service struct {
 	// ProofPersistHook is an optional fault-injection / observation hook called
 	// before persisting a durable PassRootProof.
 	ProofPersistHook func(ctx context.Context, proof scanbase.PassRootProof) error
+	// PassIDsReadHook is an optional fault-injection hook called before reading
+	// the passes a terminal scan answers.
+	PassIDsReadHook func(ctx context.Context, scanID string) error
 
-	mu                 sync.Mutex
-	roots              rootTracker
-	pendingProofPasses map[string]bool
+	mu    sync.Mutex
+	roots rootTracker
 }
 
 func New(store *scanbase.SQLStore, coord scanbase.ScanCoordinator, registry scanbase.CodeScannerRegistry, settingsStore *settings.SecurityScannersStore, gates scancfg.GatesConfig, triggers *scanbase.TriggerService) *Service {
@@ -214,7 +216,7 @@ func (c *Service) Tick(ctx context.Context) {
 	for _, root := range dispatcher.dueRoots(ctx) {
 		dispatcher.dispatchRoot(ctx, root)
 	}
-	c.reconcilePendingProofs(ctx)
+	c.reconcileOwedProofs(ctx)
 }
 
 func drifted(delta, baseline int, cfg scancfg.CadenceConfig) bool {
