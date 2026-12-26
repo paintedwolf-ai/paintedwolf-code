@@ -79,7 +79,12 @@ func TestProgramCompletionPreservesRefusalAcrossHandoff(t *testing.T) {
 		}
 		reject := &toolrejection.ToolReject{
 			Code: policycode.GitObjectsNotKept,
-			Data: map[string]any{"head": "0123456789abcdef", "cause": "ref path too deep"},
+			Data: map[string]any{
+				"git_head":                    "0123456789abcdef",
+				"git_objects_not_copied":      true,
+				"git_too_many_ref_name_parts": true,
+				"limit":                       64,
+			},
 		}
 		return commandprogram.ProgramOutcome{
 			Status: 1,
