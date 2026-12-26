@@ -120,7 +120,7 @@ FROM worker_rounds r LEFT JOIN worker_results res ON res.worker_job_id = r.job_i
 WHERE r.worker_id = ? ORDER BY r.ordinal;
 
 -- name: SettleWorkerRoundByJob :execrows
-UPDATE worker_rounds SET settled_at = sqlc.arg(settled_at), checkpoint_id = NULLIF(CAST(sqlc.arg(checkpoint_id) AS TEXT), '')
+UPDATE worker_rounds SET settled_at = sqlc.arg(settled_at), checkpoint_id = CAST(sqlc.arg(checkpoint_id) AS TEXT)
 WHERE job_id = sqlc.arg(job_id) AND settled_at IS NULL;
 
 -- name: InsertWorkerMessage :exec
@@ -508,7 +508,7 @@ FROM worker_rounds r
 LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.worker_id = sqlc.arg(worker_id) AND r.ordinal < sqlc.arg(before_ordinal)
-  AND r.settled_at IS NOT NULL AND r.checkpoint_id IS NOT NULL
+  AND r.settled_at IS NOT NULL AND r.checkpoint_id != ''
 ORDER BY r.ordinal DESC LIMIT 1;
 
 -- name: ListRecentSettledWorkerResultIDsBefore :many
@@ -526,14 +526,14 @@ SELECT CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = w.id) AS I
            SELECT 1 FROM worker_rounds r
            JOIN worker_results res ON res.worker_job_id = r.job_id
            LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-           WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL AND r.checkpoint_id IS NOT NULL
+           WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL AND r.checkpoint_id != ''
              AND COALESCE(d.change_state, '') = ''
        ) AS INTEGER) AS has_open_changes,
        CAST(EXISTS (
            SELECT 1 FROM worker_rounds r
            JOIN worker_results res ON res.worker_job_id = r.job_id
            JOIN worker_result_dispositions d ON d.result_id = res.id
-           WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL AND r.checkpoint_id IS NOT NULL
+           WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL AND r.checkpoint_id != ''
              AND d.change_state = 'shelved'
        ) AS INTEGER) AS has_shelved_changes
 FROM workers w
