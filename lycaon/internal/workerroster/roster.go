@@ -86,8 +86,9 @@ type Touches interface {
 
 // Source gathers rows for a coordinator session.
 type Source struct {
-	Reader  workerops.Reader
-	Touches Touches
+	Reader      workerops.Reader
+	Touches     Touches
+	Preparation func(jobID string) *api.WorkspacePreparation
 	// Shown records the questions each request frame shows.
 	Shown          *ShownQuestions
 	ChangedSummary func(jobID string) (*api.ChangedPathSummary, bool)
@@ -297,10 +298,8 @@ func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, s
 	if err != nil {
 		return "", err
 	}
-	if latest, ok := snap.Latest(); ok && latest.SettledAt == "" {
-		if job := snap.LatestJob; job != nil && job.WorkspacePreparation != nil {
-			return api.WorkerRosterWorkspaceStatePreparing, nil
-		}
+	if latest, ok := snap.Latest(); ok && latest.SettledAt == "" && s.Preparation != nil && s.Preparation(latest.JobID) != nil {
+		return api.WorkerRosterWorkspaceStatePreparing, nil
 	}
 	if !hadPrep && len(snap.Rounds) == 0 {
 		return api.WorkerRosterWorkspaceStatePreparing, nil

@@ -16,17 +16,26 @@ type BranchService struct {
 	changes         *jobChanges
 	mu              sync.Mutex
 	branchClaims    keylock.Group
-	preparations    map[string]*api.WorkspacePreparation
+	preparations    map[string]api.WorkspacePreparation
 	workerWorkspace WorkerWorkspaceManager
 	projects        ProjectStore
 	baselines       *workspacebaseline.Store
 	lanes           *WorkerLanes
 }
 
-func (b *BranchService) decorateTask(task *api.WorkerTask) {
+// WorkspacePreparation returns a copy of this process's live progress for display.
+func (b *BranchService) WorkspacePreparation(jobID string) *api.WorkspacePreparation {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	task.WorkspacePreparation = b.preparations[task.ID]
+	progress, ok := b.preparations[jobID]
+	if !ok {
+		return nil
+	}
+	return &progress
+}
+
+func (b *BranchService) decorateTask(task *api.WorkerTask) {
+	task.WorkspacePreparation = b.WorkspacePreparation(task.ID)
 }
 
 func (b *BranchService) rootRefs(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {

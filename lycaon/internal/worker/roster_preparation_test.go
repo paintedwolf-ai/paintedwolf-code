@@ -46,10 +46,14 @@ func TestRosterShowsOnlyTheLiveLanePreparation(t *testing.T) {
 				return failure
 			})
 			q := lane.queue
-			roster := workerroster.Source{
-				Reader: workerops.NewReader(lane.records, q, nil, nil),
-				Shown:  workerroster.NewShownQuestions(),
+			source := func(queue *SQLQueue) workerroster.Source {
+				return workerroster.Source{
+					Reader:      workerops.NewReader(lane.records, queue, nil, nil),
+					Preparation: queue.Branches.WorkspacePreparation,
+					Shown:       workerroster.NewShownQuestions(),
+				}
 			}
+			roster := source(q)
 			task, err := q.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 			testutil.FailErr(t, "claim first round", err)
 			if task == nil || task.ID != "job-1" {
@@ -60,6 +64,20 @@ func TestRosterShowsOnlyTheLiveLanePreparation(t *testing.T) {
 				job, found := q.Get(task.ID)
 				if !found || (job.WorkspacePreparation != nil) != (want == api.WorkerRosterWorkspaceStatePreparing) {
 					t.Fatalf("job = %+v, want workspace %s", job, want)
+				}
+				if progress := job.WorkspacePreparation; progress != nil {
+					progress.Stage = "changed by reader"
+					list, err := q.ListBySession(ctx, testdbseed.DefaultProjectID, "coord")
+					testutil.FailErr(t, "list jobs", err)
+					if len(list) != 1 || list[0].WorkspacePreparation == nil || list[0].WorkspacePreparation.Stage == progress.Stage {
+						t.Fatalf("preparation was shared with a reader: %+v", list)
+					}
+					reopened := source(NewSQLServices(q.db, 4).Queue)
+					stored, err := reopened.Board(ctx, "coord")
+					testutil.FailErr(t, "read stored board", err)
+					if len(stored) != 1 || stored[0].WorkspaceState == api.WorkerRosterWorkspaceStatePreparing {
+						t.Fatalf("stored worker retained live progress: %+v", stored)
+					}
 				}
 				board, err := roster.Board(ctx, "coord")
 				testutil.FailErr(t, "read board", err)

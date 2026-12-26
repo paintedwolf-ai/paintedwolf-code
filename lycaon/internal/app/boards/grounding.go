@@ -266,6 +266,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	r.deps.Sessions.Manager.SetSessionWorkerAbort(r.deps.Workers.Cancel)
 	roster := workerroster.Source{
 		Reader:         r.WorkerReader(),
+		Preparation:    r.deps.Workers.Queue.Branches.WorkspacePreparation,
 		Touches:        r.deps.Sessions.Manager.Workers.Workspaces.Touches,
 		Shown:          shown,
 		ChangedSummary: r.deps.Sessions.Manager.Workers.Digests.ChangedSummary,

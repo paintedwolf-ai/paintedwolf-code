@@ -114,7 +114,7 @@ func NewSQLServices(database db.Handle, maxRunning int) SQLServices {
 		ParentReads: &ParentReadStore{store: store},
 		db:          database, store: store, changes: changes, runnable: runnable,
 		maxRunning: maxRunning, defaultTarget: api.ExecutionTargetLocal,
-		Branches: &BranchService{store: store, changes: changes, preparations: make(map[string]*api.WorkspacePreparation)},
+		Branches: &BranchService{store: store, changes: changes, preparations: make(map[string]api.WorkspacePreparation)},
 	}
 
 	return SQLServices{Queue: q, Promotions: &PromotionStore{store: store, changes: changes, runnable: runnable}}
