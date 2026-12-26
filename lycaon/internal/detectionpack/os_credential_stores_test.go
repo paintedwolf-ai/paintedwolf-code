@@ -6,7 +6,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -61,8 +60,10 @@ func TestFloorWriteRulesIgnoreReadsMatchWritesAndPreserveLegacyTargetFileOverlay
 
 	// A user overlay rule extending credential-stores with legacy TargetFile still extends the floor.
 	overlayDir := t.TempDir()
-	ruleDir := filepath.Join(overlayDir, "detection-packs", CredentialStorePackID, "rules")
+	packDir := filepath.Join(overlayDir, "detection-packs", CredentialStorePackID)
+	ruleDir := filepath.Join(packDir, "rules")
 	testutil.FailErr(t, "mkdir overlay rules", os.MkdirAll(ruleDir, 0o755))
+	testutil.FailErr(t, "write overlay pack.yaml", os.WriteFile(filepath.Join(packDir, "pack.yaml"), []byte("id: credential-stores\nname: Credential Stores Overlay\nversion: '1.0.0'\n"), 0o644))
 	legacyRule := `title: Custom CLI store
 id: 11111111-2222-4333-8444-555555555555
 status: stable
@@ -76,9 +77,9 @@ level: low
 tags: [lycaon.effect.local]
 `
 	testutil.FailErr(t, "write legacy overlay rule", os.WriteFile(filepath.Join(ruleDir, "custom.yml"), []byte(legacyRule), 0o644))
-	cat, err := LoadCatalog(LoadOptions{DeviceConfigDir: overlayDir})
+	cat, err := LoadCatalog(deviceInput(t, overlayDir, ""))
 	testutil.FailErr(t, "LoadCatalog with overlay", err)
-	matcher := NewMatcher(cat, gate.PostureStrict)
+	matcher := NewMatcher(cat)
 	if !slices.Contains(matcher.CredentialStorePaths(), "~/.custom-cli/token") {
 		t.Fatalf("CredentialStorePaths did not include legacy TargetFile overlay: %v", matcher.CredentialStorePaths())
 	}
@@ -146,7 +147,7 @@ tags: [lycaon.effect.local]
 			name: "builtin delete ssh key",
 			action: hitl.ProposedAction{Invocation: hitl.ActionInvocation{
 				Tool: "delete", Files: []string{sshKey},
-				NativePathTargets: []hitl.NativePathTarget{{Path: sshKey, Write: true, Change: hitl.FileRemove}},
+				NativePathTargets: []hitl.NativePathTarget{{Path: sshKey, Write: true, Change: hitl.FileRemoval}},
 			}},
 			wantPack: KeyMaterialPackID,
 		},
@@ -155,7 +156,7 @@ tags: [lycaon.effect.local]
 			action: hitl.ProposedAction{Invocation: hitl.ActionInvocation{
 				Tool: "command", Args: map[string]any{"command": "mv tmp " + sshKey},
 				Files:             []string{sshKey},
-				NativePathTargets: []hitl.NativePathTarget{{Path: sshKey, Write: true, Change: hitl.FileReplace}},
+				NativePathTargets: []hitl.NativePathTarget{{Path: sshKey, Write: true, Change: hitl.FileMove}},
 			}},
 			wantPack: KeyMaterialPackID,
 		},
