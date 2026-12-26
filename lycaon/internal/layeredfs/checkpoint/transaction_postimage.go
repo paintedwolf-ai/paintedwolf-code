@@ -134,7 +134,7 @@ func (txn *Transaction) VerifyPostimages(ctx context.Context, preview *Promotion
 		for _, obs := range preview.TargetObservations {
 			// If a path reached another place through a folder link, the
 			// journal protects that place. Its name must still lead there.
-			if obs.target.RootID == "" || plan.names.samePlace(obs.target, obs.Path) {
+			if obs.target.RootID == "" || plan.names.samePlace(obs.target, obs.Path) || txn.removedByParent(obs.Path) {
 				continue
 			}
 			at, err := plan.locate(obs.Path)
@@ -199,5 +199,16 @@ func (txn *Transaction) postimage(path layeredfs.QualifiedPath) (targetImage, er
 // when the choice to write it came from another name.
 func (txn *Transaction) HasPostimage(path layeredfs.QualifiedPath) bool {
 	_, known := txn.index[path]
-	return known
+	return known || txn.removedByParent(path)
+}
+
+// Replacing or deleting an entire folder also removes the entries
+// beneath it, even when a child had already disappeared in the project.
+func (txn *Transaction) removedByParent(path layeredfs.QualifiedPath) bool {
+	for parent := range foldersAbove(path) {
+		if index, ok := txn.index[parent]; ok && txn.journal.Targets[index].After.Kind != layeredfs.EntryDirectory {
+			return true
+		}
+	}
+	return false
 }

@@ -60,6 +60,7 @@ type PlannedChange struct {
 // PromotionPreview binds planned changes, conflicts, and verification obligations
 // to a specific immutable CheckpointID and observed target state.
 type PromotionPreview struct {
+	renamed             map[layeredfs.QualifiedPath]layeredfs.QualifiedPath
 	fresh               map[layeredfs.QualifiedPath]bool
 	PreviewID           string                       `json:"preview_id"`
 	CheckpointID        string                       `json:"checkpoint_id"`
@@ -81,6 +82,9 @@ type PromotionPreview struct {
 // ProjectEntry identifies the place already inspected for a checkpoint
 // path. A new child beneath a replaced link has no project entry.
 func (preview *PromotionPreview) ProjectEntry(path layeredfs.QualifiedPath) (layeredfs.QualifiedPath, bool) {
+	if current, renamed := preview.renamed[path]; renamed {
+		path = current
+	}
 	if preview.fresh[path] {
 		return path, false
 	}
@@ -153,6 +157,7 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 		ProjectID:            m.ProjectID,
 		SourceGeneration:     m.SourceGeneration,
 		TargetObservations:   landing.observed,
+		renamed:              landing.renamed,
 		fresh:                landing.fresh,
 		StaleSourceWarnings:  landing.warnings,
 		PlannedChanges:       landing.planned,
