@@ -129,6 +129,9 @@ func (b *BranchService) ReleaseDisposedBranches(ctx context.Context) error {
 		return err
 	}
 	for _, ref := range refs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if ref.Retired != 0 {
 			if err := b.store.releaseRetiredPreparation(ctx, ref); err != nil {
 				workerWorkspaceLog.Warn("keeping retired worker folder", "worker_id", ref.LaneWorker, "error", err)
@@ -143,6 +146,9 @@ func (b *BranchService) ReleaseDisposedBranches(ctx context.Context) error {
 		return err
 	}
 	for _, row := range rows {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		status := api.WorkerMergeStatus(row.MergeStatus.String)
 		if !api.WorkerStatus(row.Status).IsTerminal() {
 			continue
