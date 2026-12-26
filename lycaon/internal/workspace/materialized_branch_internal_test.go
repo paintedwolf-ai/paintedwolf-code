@@ -248,6 +248,13 @@ func TestRestartReDerivesChangesAndRepositoryState(t *testing.T) {
 	gittest.Run(t, root, "commit", "-m", "worker commit")
 	commit := strings.TrimSpace(gittest.Run(t, root, "rev-parse", "HEAD"))
 
+	other := t.TempDir()
+	testutil.FailErr(t, "seed unrelated project", os.WriteFile(filepath.Join(other, "foreign"), []byte("unrelated"), 0o600))
+	gittest.InitCommit(t, other, "unrelated")
+	oid := strings.TrimSpace(gittest.Run(t, other, "rev-parse", "HEAD:foreign"))
+	alt := filepath.Join(root, ".git", "objects", "info", "alternates")
+	testutil.FailErr(t, "change object source", os.WriteFile(alt, []byte(filepath.Join(other, ".git", "objects")+"\n"), 0o600))
+
 	// Nothing in memory crosses a restart.
 	releaseBranchClaimState(root)
 	sharedBranchViews.Delete(filepath.Clean(root))
@@ -259,6 +266,10 @@ func TestRestartReDerivesChangesAndRepositoryState(t *testing.T) {
 	testutil.FailErr(t, "publish after restart", err)
 	if !handled {
 		t.Fatal("recovery did not offer the branch")
+	}
+	foreign := filepath.Join(next.privateGit.Store().ObjectsDir(), oid[:2], oid[2:])
+	if _, err := os.Lstat(foreign); !os.IsNotExist(err) {
+		t.Errorf("unrelated object in worker store after restart: %v", err)
 	}
 	storeDir, checkpointID, ok := BranchCheckpoint(root)
 	if !ok {
