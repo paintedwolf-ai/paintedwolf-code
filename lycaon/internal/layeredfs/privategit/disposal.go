@@ -33,6 +33,8 @@ func (s RepositoryState) Digest() string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+var ErrUnstableRepository = errors.New("Git metadata is incomplete, locked or changing")
+
 // ReadRepositoryState runs Git only on a private scratch copy. In particular
 // neither the repository's config nor its alternates select code or objects.
 func ReadRepositoryState(ctx context.Context, dir, common string, requireObjects bool) (RepositoryState, error) {
@@ -47,7 +49,7 @@ func ReadRepositoryState(ctx context.Context, dir, common string, requireObjects
 		return RepositoryState{}, err
 	}
 	if !ok {
-		return RepositoryState{}, fmt.Errorf("git metadata changed during inspection of %s", dir)
+		return RepositoryState{}, fmt.Errorf("%w: %s", ErrUnstableRepository, dir)
 	}
 	if err := os.Remove(filepath.Join(tmp, "config")); err != nil {
 		return RepositoryState{}, err

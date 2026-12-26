@@ -818,10 +818,9 @@ func TestReleaseNeedsCompleteRepository(t *testing.T) {
 			}
 			evidence := BranchEvidence{StateRoot: mgr.stateRoot}
 			_, err = InspectBranch(t.Context(), root, ReleaseSavedBranch, evidence)
-			if err == nil {
-				t.Fatal("authorized release with incomplete repository")
+			if !errors.Is(err, privategit.ErrUnstableRepository) {
+				t.Fatalf("expected refusal from repository inspection, got %v", err)
 			}
-			t.Logf("retained: %v", err)
 			meta, err := ReadBranchMeta(mgr.stateRoot, root)
 			testutil.FailErr(t, "read release", err)
 			if meta.Release != nil {
