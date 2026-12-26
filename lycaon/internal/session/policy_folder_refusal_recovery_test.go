@@ -115,7 +115,7 @@ func TestConfinedPolicyFolderMoveRefusalApprovalAndRetry(t *testing.T) {
 			t.Fatalf("expected write_root grant %s, got %+v", pwDir, writeRefusals)
 		}
 
-		// Post-refusal review raises one card for the refused folder.
+		// Post-refusal review raises one card for the refused folder and approves it.
 		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
 			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
 				SessionID:  f.context.Identity.SessionID,
@@ -132,8 +132,7 @@ func TestConfinedPolicyFolderMoveRefusalApprovalAndRetry(t *testing.T) {
 			t.Fatalf("post-refusal review raised %d approval cards, want 1", len(f.checkpoints.requests))
 		}
 
-		// Approval of the refusal's named write_root asks once and grants authority.
-		f.checkpoints.requests = nil
+		// Retrying with the refusal's named write_root reuses that single approval without asking again.
 		res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 			SessionID:         f.context.Identity.SessionID,
 			ProjectID:         f.context.Identity.ProjectID,
@@ -148,7 +147,7 @@ func TestConfinedPolicyFolderMoveRefusalApprovalAndRetry(t *testing.T) {
 			t.Fatalf("policy folder write_root was not authorized: %+v", res)
 		}
 		if len(f.checkpoints.requests) != 1 {
-			t.Fatalf("write_root approval raised %d cards, want 1", len(f.checkpoints.requests))
+			t.Fatalf("total approval cards = %d, want 1", len(f.checkpoints.requests))
 		}
 
 		var extra []pathgrant.Path
