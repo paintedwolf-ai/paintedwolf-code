@@ -11,7 +11,7 @@ import (
 func TestWarmCoalescesWhileWorkerOwnsPublication(t *testing.T) {
 	m := newTestManager(t)
 	root := t.TempDir()
-	store, err := m.StoreFor("k", "p", "r", root)
+	store, err := m.StoreFor(t.Context(), "k", "p", "r", root)
 	testutil.FailErr(t, "open warm store", err)
 	t.Cleanup(func() { testutil.FailErr(t, "drain warm store", m.Drain(context.Background())) })
 	ext := &testVersionedExtractor{version: "v1"}

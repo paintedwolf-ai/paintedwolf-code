@@ -63,7 +63,7 @@ func TestStoreLifecycleParserSwitchAndDetachDrain(t *testing.T) {
 		t.Fatalf("unexpected v1 result: %+v", res1)
 	}
 
-	store, err := mgr.StoreFor("p1|r1", "p1", "r1", rootDir)
+	store, err := mgr.StoreFor(t.Context(), "p1|r1", "p1", "r1", rootDir)
 	testutil.FailErr(t, "StoreFor", err)
 
 	// 1. Overlapping v1 lease + v2 parser switch: v2 MUST wait until the active
@@ -173,7 +173,7 @@ func TestStoreSuspendToReleaseUnlinkEscalation(t *testing.T) {
 	})
 	testutil.FailErr(t, "enumerate initial", err)
 
-	store2, err := mgr.StoreFor("p1|r1", "p1", "r1", rootDir)
+	store2, err := mgr.StoreFor(t.Context(), "p1|r1", "p1", "r1", rootDir)
 	testutil.FailErr(t, "StoreFor", err)
 	_, _, releaseLease2, err := store2.acquireDB(ctx, "v2")
 	testutil.FailErr(t, "acquire lease2", err)
@@ -213,7 +213,7 @@ func TestApplyUpdatesOlderGenerationCannotOverwriteNewer(t *testing.T) {
 	ctx := context.Background()
 	mgr := newTestManager(t)
 	rootDir := t.TempDir()
-	store, err := mgr.StoreFor("p1|r1", "p1", "r1", rootDir)
+	store, err := mgr.StoreFor(t.Context(), "p1|r1", "p1", "r1", rootDir)
 	testutil.FailErr(t, "StoreFor", err)
 
 	db, err := openDB(ctx, store.file)
@@ -314,7 +314,7 @@ func TestApplyUpdatesFastInsertMultiBatchAndReadFileBounded(t *testing.T) {
 	ctx := t.Context()
 	rootDir := t.TempDir()
 	mgr := newTestManager(t)
-	store, err := mgr.StoreFor("k", "p", "r", rootDir)
+	store, err := mgr.StoreFor(t.Context(), "k", "p", "r", rootDir)
 	testutil.FailErr(t, "StoreFor", err)
 	db, err := openDB(ctx, store.file)
 	testutil.FailErr(t, "openDB", err)
@@ -376,7 +376,7 @@ func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
 
 	makeStore := func() (*Store, *sql.DB) {
 		mgr := newTestManager(t)
-		store, err := mgr.StoreFor("k", "p", "r", t.TempDir())
+		store, err := mgr.StoreFor(t.Context(), "k", "p", "r", t.TempDir())
 		testutil.FailErr(t, "StoreFor", err)
 		db, err := openDB(ctx, store.file)
 		testutil.FailErr(t, "openDB", err)
@@ -461,7 +461,7 @@ func TestFinalizeResultReportsUncoveredOnConcurrentRemovalAndExtraDrafts(t *test
 	testutil.FailErr(t, "write b.go", os.WriteFile(filepath.Join(rootDir, "b.go"), []byte("DECL Beta\n"), 0o644))
 
 	mgr := newTestManager(t)
-	store, err := mgr.StoreFor("k-cov", "p", "r", rootDir)
+	store, err := mgr.StoreFor(t.Context(), "k-cov", "p", "r", rootDir)
 	testutil.FailErr(t, "StoreFor", err)
 	db, err := openDB(ctx, store.file)
 	testutil.FailErr(t, "openDB", err)
@@ -519,7 +519,7 @@ func TestApplyUpdatesBatchDisjointnessLaterChunkOverlapAndDuplicates(t *testing.
 	ctx := t.Context()
 	mgr := newTestManager(t)
 	rootDir := t.TempDir()
-	store, err := mgr.StoreFor("k-disjoint", "p", "r", rootDir)
+	store, err := mgr.StoreFor(t.Context(), "k-disjoint", "p", "r", rootDir)
 	testutil.FailErr(t, "StoreFor", err)
 	db, err := openDB(ctx, store.file)
 	testutil.FailErr(t, "openDB", err)
@@ -715,7 +715,7 @@ func TestManagerEvictsIdleStoresAboveLimitAndReopensWarm(t *testing.T) {
 	}
 
 	// ReleaseRoot on an evicted root (roots[2] has its DB closed) must still unlink DB/WAL/SHM.
-	s2, err := mgr.StoreFor("k-2", "p", "r-2", roots[2])
+	s2, err := mgr.StoreFor(t.Context(), "k-2", "p", "r-2", roots[2])
 	testutil.FailErr(t, "store 2", err)
 	s2File := s2.File()
 	testutil.FailErr(t, "release evicted root 2", mgr.ReleaseRoot(t.Context(), roots[2]))
@@ -743,7 +743,7 @@ func TestManagerConcurrentForegroundOverflowConvergesOnRelease(t *testing.T) {
 	releases := make([]func(), 4)
 	for i := range 4 {
 		r := t.TempDir()
-		s, err := mgr.StoreFor(fmt.Sprintf("ov-%d", i), "p", fmt.Sprintf("r-%d", i), r)
+		s, err := mgr.StoreFor(t.Context(), fmt.Sprintf("ov-%d", i), "p", fmt.Sprintf("r-%d", i), r)
 		testutil.FailErr(t, "StoreFor", err)
 		_, _, rel, err := s.acquireDB(t.Context(), "v1")
 		testutil.FailErr(t, "acquireDB", err)
