@@ -277,7 +277,7 @@ describe("exact file paths across Den", () => {
 
     it("live delete, write, and rename events affect only the matching buffer, never neighbor 'z'", () => {
       const neighborKey = openLoaded(NEIGHBOR, "neighbor");
-      const targetKey = openLoaded(name, "target");
+      openLoaded(name, "target");
       const onClean = vi.fn();
       const onDirty = vi.fn();
       const onForeignDeleteDirty = vi.fn();
@@ -361,7 +361,7 @@ describe("exact file paths across Den", () => {
         old_root_relative_path: name,
         before_blob_oid: "blob-before",
         after_blob_oid: "blob-after",
-        additions: 1,
+        insertions: 1,
         deletions: 0,
         status: "modified",
       };
@@ -409,6 +409,7 @@ describe("exact file paths across Den", () => {
 
       // Search hit
       const hit: SearchHit = {
+        hit_id: "h1",
         hit_kind: "file",
         project_id: PROJECT,
         root_id: ROOT_ID,
@@ -453,7 +454,7 @@ describe("exact file paths across Den", () => {
 
       // Native file drop
       const dropped = classifyDroppedItem(
-        { source: "native", absolutePath: abs },
+        { source: "path", absolutePath: abs },
         PROJECT,
         [{ id: ROOT_ID, path: ROOT_PATH, is_primary: true, label: "repo" }],
         "file",
