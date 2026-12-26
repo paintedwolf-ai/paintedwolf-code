@@ -225,37 +225,22 @@ func removeUnownedBranch(
 		return false, nil, err
 	}
 	defer releaseLifecycle()
-	releaseUse, err := tryExclusiveBranchUse(project, root)
+	locks, err := tryBranchRemoval(project, root)
 	if errors.Is(err, ErrBranchInUse) {
 		return false, nil, nil
 	}
 	if err != nil {
 		return false, nil, err
 	}
-	releaseProvision, err := tryWorkspaceProvisionLock(project, jobID)
-	if errors.Is(err, ErrBranchInUse) {
-		releaseUse()
-		return false, nil, nil
-	}
-	if err != nil {
-		releaseUse()
-		return false, nil, err
-	}
-	releaseFileLocks := func() {
-		releaseProvision()
-		releaseUse()
-	}
+	defer locks.close()
 	if err := ctx.Err(); err != nil {
-		releaseFileLocks()
 		return false, nil, err
 	}
 	latestRetained, err := loadRetainedJobs(ctx)
 	if err != nil {
-		releaseFileLocks()
 		return false, nil, err
 	}
 	if _, keep := latestRetained[jobID]; keep {
-		releaseFileLocks()
 		return false, nil, nil
 	}
 	metadata, err := sweepFolder(ctx, stateRoot, project, root, settle, func() (bool, error) {
@@ -263,14 +248,15 @@ func removeUnownedBranch(
 		_, keep := current[jobID]
 		return !keep && err == nil, err
 	})
-	releaseFileLocks()
 	if err != nil {
 		return false, err, nil
 	}
 	if metadata != metadataGone {
 		return metadata == metadataKept, nil, nil
 	}
-	removeHeldLocks(project, jobID)
+	if err := locks.removeHeldLocks(); err != nil {
+		return false, nil, err
+	}
 	if err := forgetPlacedBranch(ctx, stateRoot, root); err != nil {
 		return false, nil, err
 	}

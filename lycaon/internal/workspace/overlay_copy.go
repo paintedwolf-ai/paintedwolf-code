@@ -32,7 +32,7 @@ func (e *SettlementError) Error() string { return e.Err.Error() }
 func (e *SettlementError) Unwrap() error { return e.Err }
 
 // DestroyWorkerWorkspace settles recorded and live writers before giving up
-// the last reference. The caller holds exclusive use or owns the preparation.
+// the last reference. It takes exclusive use before releasing the reference.
 func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) error {
 	if binding == nil || strings.TrimSpace(binding.Root) == "" {
 		return nil
@@ -46,11 +46,18 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 		return err
 	}
 	defer func() { _ = project.Close() }()
+	locks, err := tryBranchRemoval(project, root)
+	if err != nil {
+		return err
+	}
+	defer locks.close()
 	metadata, err := m.releaseWorkerFiles(ctx, project, binding)
 	if err != nil || metadata != metadataGone {
 		return err
 	}
-	removeHeldLocks(project, BranchName(root))
+	if err := locks.removeHeldLocks(); err != nil {
+		return err
+	}
 	return forgetPlacedBranch(ctx, m.stateRoot, root)
 }
 

@@ -95,29 +95,6 @@ func BranchWorkspaceState(branchRoot string) (claim.WorkspaceStateSnapshot, bool
 
 const provisionLockSuffix = ".provision.lock"
 
-func tryWorkspaceProvisionLock(project *os.Root, jobID string) (func(), error) {
-	file, err := openBranchLock(project, jobID+provisionLockSuffix)
-	if err != nil {
-		return nil, err
-	}
-	held, err := filelock.TryExclusive(file)
-	if err != nil || !held {
-		_ = file.Close()
-		if err != nil {
-			return nil, err
-		}
-		return nil, ErrBranchInUse
-	}
-	if err := checkHeldLock(project, file); err != nil {
-		_ = file.Close()
-		return nil, err
-	}
-	return func() {
-		_ = filelock.Unlock(file)
-		_ = file.Close()
-	}, nil
-}
-
 type provisionLock struct {
 	project *os.Root
 	unlock  func()
@@ -134,10 +111,7 @@ func (lock *provisionLock) removeCreated() error {
 	if !lock.created {
 		return nil
 	}
-	if err := checkHeldLock(lock.project, lock.file); err != nil {
-		return err
-	}
-	return removeBranchLock(lock.project, filepath.Base(lock.file.Name()))
+	return removeBranchLock(lock.project, lock.file)
 }
 
 func acquireWorkspaceProvisionLock(ctx context.Context, stateRoot, branchRoot string) (*provisionLock, error) {

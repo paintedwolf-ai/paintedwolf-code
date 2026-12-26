@@ -119,21 +119,14 @@ func checkHeldLock(project *os.Root, file *os.File) error {
 	return nil
 }
 
-func removeHeldLocks(project *os.Root, jobID string) {
-	_ = removeBranchLock(project, jobID+branchUseLockSuffix)
-	_ = removeBranchLock(project, jobID+provisionLockSuffix)
-}
-
-func removeBranchLock(project *os.Root, name string) error {
+func removeBranchLock(project *os.Root, file *os.File) error {
+	name := filepath.Base(file.Name())
 	for _, suffix := range []string{branchUseLockSuffix, provisionLockSuffix} {
 		if job, ok := strings.CutSuffix(name, suffix); ok && validBranchName(job) {
-			if err := checkProject(project); err != nil {
+			if err := checkHeldLock(project, file); err != nil {
 				return err
 			}
-			if err := project.Remove(name); !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
-			return nil
+			return project.Remove(name)
 		}
 	}
 	return os.ErrInvalid

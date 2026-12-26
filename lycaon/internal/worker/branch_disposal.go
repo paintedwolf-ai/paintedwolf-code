@@ -151,22 +151,20 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 		return false, &workspace.SettlementError{Err: errors.New("worker workspace manager unavailable")}
 	}
 	root := task.WorkspaceRoot
-	err = workspace.WithExclusiveBranch(stateRoot, root, func() error {
-		release := func(proof *recovery.WorkingProof) (bool, error) {
-			if empty {
-				if projectDisconnected(root) {
-					return false, workspace.ErrBranchRetained
-				}
-				if _, err := workspace.InspectBranch(ctx, root, workspace.ReleaseEmptyBranch, workspace.BranchEvidence{StateRoot: task.WorkspaceStateRoot, Storage: proof, Baseline: task.WorkspaceBaselinePath, ReviewCheckpoint: reviewCheckpoint}); err != nil {
-					return false, err
-				}
-			} else if err := verifyDisposedTree(ctx, task, proof); err != nil {
+	release := func(proof *recovery.WorkingProof) (bool, error) {
+		if empty {
+			if projectDisconnected(root) {
+				return false, workspace.ErrBranchRetained
+			}
+			if _, err := workspace.InspectBranch(ctx, root, workspace.ReleaseEmptyBranch, workspace.BranchEvidence{StateRoot: task.WorkspaceStateRoot, Storage: proof, Baseline: task.WorkspaceBaselinePath, ReviewCheckpoint: reviewCheckpoint}); err != nil {
 				return false, err
 			}
-			return commit()
+		} else if err := verifyDisposedTree(ctx, task, proof); err != nil {
+			return false, err
 		}
-		return manager.DestroyWorkerWorkspace(ctx, &workspace.Binding{Root: root, ID: task.ID, ReleaseReference: release})
-	})
+		return commit()
+	}
+	err = manager.DestroyWorkerWorkspace(ctx, &workspace.Binding{Root: root, ID: task.ID, ReleaseReference: release})
 	return err == nil, err
 }
 
