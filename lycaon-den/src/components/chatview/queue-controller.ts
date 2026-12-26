@@ -11,6 +11,7 @@ import {
   updateQueueItem,
 } from "../../chat/actions/queue-actions.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
+import { clientIdentity } from "../../platform/connection/client-identity.ts";
 import { reportSessionNoticeError } from "../../notices/notice-store.ts";
 import type { QueueDraft } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
@@ -18,6 +19,8 @@ import type { AppStore } from "../../store/app-state-model.ts";
 export type QueueControllerDeps = {
   appStore: AppStore;
   sessionId: Accessor<string>;
+  /** Window identity for per-window arranging holds (defaults to clientIdentity()). */
+  clientId?: string;
   /** Marks an explicit user send. */
   onSend?: () => void;
 };
@@ -86,14 +89,15 @@ type QueueActionOptions = {
   onSuccess?: (draft?: QueueDraft) => void;
 };
 
-/** Controls persistent pauses and transient arrangement holds. */
+/** Controls persistent pauses and per-window arranging holds. */
 export function createQueueController(deps: QueueControllerDeps): QueueController {
   const memory = getQueueSessionMemory(deps.appStore);
+  const myClientId = deps.clientId ?? clientIdentity();
   const [arranging, setArranging] = createSignal(false);
   let arrangeDepth = 0;
+  let openSessionId = "";
   let savingCount = 0;
   let failedHold = false;
-  let arrangeSessionId = "";
 
   let pending: Promise<void> = Promise.resolve();
   let chainCount = 0;
@@ -170,37 +174,25 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
   };
 
   const reconcile = (dependsOnChain = true, targetOverride?: string, draftOverride?: QueueDraft | null) => {
-    const targetId = targetOverride || arrangeSessionId || deps.sessionId();
+    const targetId = targetOverride || deps.sessionId();
     if (!targetId) return;
     const draft = draftFor(targetId, draftOverride);
     pruneMatchedItems(targetId, draft);
     const hold = getHold(targetId);
-    const prevDesired = hold.desired;
+    const wasDesired = hold.desired;
     const wantHold = arrangeDepth > 0 || savingCount > 0 || failedHold || hasPendingItems(targetId, draft);
     hold.desired = wantHold;
-    if (!wantHold && !prevDesired) return;
-    const hostHeld = draft ? Boolean(draft.arranging) : arrangeSessionId === targetId;
+    const hostHeld = draft ? Boolean(draft.arranging_clients?.includes(myClientId)) : wasDesired;
     if (wantHold === (hold.inFlight ?? hostHeld)) return;
 
     hold.inFlight = wantHold;
-    if (wantHold) arrangeSessionId = targetId;
-    else if (arrangeSessionId === targetId) arrangeSessionId = "";
     let ok = false;
     void runQueueAction(
-      (s, c, sid, rev) => setQueueHold(s, c, sid, wantHold, true, rev),
-      {
-        targetSessionId: targetId,
-        dependsOnChain: wantHold ? false : dependsOnChain,
-        transientHold: true,
-        onSuccess: () => {
-          ok = true;
-        },
-      },
+      (s, c, sid, rev) => setQueueHold(s, c, sid, wantHold, true, rev, myClientId),
+      { targetSessionId: targetId, dependsOnChain: wantHold ? false : dependsOnChain, transientHold: true, onSuccess: () => { ok = true; } },
     ).finally(() => {
       if (hold.inFlight === wantHold) hold.inFlight = undefined;
-      if (ok && hold.desired !== wantHold && !hold.inFlight) {
-        reconcile(false, targetId);
-      }
+      if (ok && hold.desired !== wantHold && !hold.inFlight) reconcile(false, targetId);
     });
   };
 
@@ -253,7 +245,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
         resolveResult(true);
       } catch (err: unknown) {
         if (dependsOnChain) chainFailed = true;
-        if (arrangeMutation && (Boolean(draftFor(sessionId)?.arranging) || getHold(sessionId).desired)) failedHold = true;
+        if (arrangeMutation && (Boolean(draftFor(sessionId)?.arranging_clients?.includes(myClientId)) || getHold(sessionId).desired)) failedHold = true;
         // Queue failures have no inline status surface.
         reportSessionNoticeError(err, projectId, sessionId);
         resolveResult(false);
@@ -325,16 +317,14 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     () => [deps.sessionId(), deps.appStore.state.queueDraft, deps.appStore.state.sidecarStatus] as const,
     ([sid, draft, status]) => {
       if (status === "connected" || status === undefined) {
-        untrack(() => {
-          const target = arrangeSessionId || sid;
-          reconcile(false, target, target === sid ? draft : null);
-        });
+        untrack(() => reconcile(false, sid, draft ?? null));
       }
     },
   );
 
   onCleanup(() => {
-    const targetId = arrangeSessionId || deps.sessionId();
+    const targetId = openSessionId || deps.sessionId();
+    openSessionId = "";
     arrangeDepth = 0;
     setArranging(false);
     reconcile(false, targetId);
@@ -365,15 +355,18 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
       reconcile(true, sid);
     },
     beginArrange: () => {
+      if (arrangeDepth === 0) openSessionId = deps.sessionId();
       arrangeDepth += 1;
       setArranging(arrangeDepth > 0);
-      reconcile(false);
+      reconcile(false, openSessionId);
     },
     endArrange: () => {
       if (arrangeDepth === 0) return;
       arrangeDepth -= 1;
       setArranging(arrangeDepth > 0);
-      reconcile(true);
+      const target = openSessionId || deps.sessionId();
+      if (arrangeDepth === 0) openSessionId = "";
+      reconcile(true, target);
     },
     setPaused: (paused) => {
       const sid = deps.sessionId();

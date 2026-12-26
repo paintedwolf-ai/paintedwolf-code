@@ -343,7 +343,7 @@ func (m *Service) queueHeld(ctx context.Context, sessionID string) bool {
 	}
 	held, err := m.queue.Held(sessionID, func() (queue.HoldState, error) {
 		state, readErr := m.submissionStore.QueueHold(ctx, sessionID)
-		return queue.HoldState{Paused: state.Paused, Arranging: state.Arranging}, readErr
+		return queue.HoldState{Paused: state.Paused, ArrangingClients: state.ArrangingClients}, readErr
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "the stored hold of a queue is unreadable; the queue waits", "session_id", sessionID, "error", err)

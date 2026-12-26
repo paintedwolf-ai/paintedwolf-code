@@ -1,19 +1,16 @@
--- name: SessionQueueHold :one
-SELECT paused, arranging FROM queue_holds WHERE session_id = ?;
+-- name: ListSessionQueueHolders :many
+SELECT holder FROM queue_holds WHERE session_id = ? ORDER BY holder;
 
 -- name: HoldSessionQueue :exec
-INSERT INTO queue_holds (session_id, paused, arranging) VALUES (?, 1, 0)
-ON CONFLICT(session_id) DO UPDATE SET paused = 1;
+INSERT INTO queue_holds (session_id, holder) VALUES (?, '')
+ON CONFLICT(session_id, holder) DO NOTHING;
 
 -- name: SetSessionQueueArranging :exec
-INSERT INTO queue_holds (session_id, paused, arranging) VALUES (?, 0, 1)
-ON CONFLICT(session_id) DO UPDATE SET arranging = 1;
+INSERT INTO queue_holds (session_id, holder) VALUES (?, ?)
+ON CONFLICT(session_id, holder) DO NOTHING;
 
--- name: DeleteUnpausedSessionQueueHold :exec
-DELETE FROM queue_holds WHERE session_id = ? AND paused = 0;
-
--- name: ClearPausedSessionQueueArranging :exec
-UPDATE queue_holds SET arranging = 0 WHERE session_id = ? AND paused = 1;
+-- name: ClearSessionQueueArranging :exec
+DELETE FROM queue_holds WHERE session_id = ? AND holder = ?;
 
 -- name: ReleaseSessionQueue :exec
 DELETE FROM queue_holds WHERE session_id = ?;

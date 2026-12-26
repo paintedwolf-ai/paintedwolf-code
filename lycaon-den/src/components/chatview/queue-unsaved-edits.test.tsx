@@ -45,7 +45,7 @@ function makeStatefulHost(initialItems: QueueItem[]) {
   let items = initialItems.map((entry) => ({ ...entry }));
   let revision = 1;
   let paused = false;
-  let arranging = false;
+  const arrangingClients = new Set<string>();
   const deferredUpdates: DeferredUpdate[] = [];
   const sentTexts: string[] = [];
   let holdFirstUpdate = false;
@@ -56,8 +56,8 @@ function makeStatefulHost(initialItems: QueueItem[]) {
 
   const snapshot = (): QueueDraft => ({
     queue_items: items.map((entry) => ({ ...entry })),
-    hold: paused || arranging,
-    arranging,
+    hold: paused || arrangingClients.size > 0,
+    arranging_clients: [...arrangingClients].sort(),
     sending: false,
     revision,
   });
@@ -82,7 +82,7 @@ function makeStatefulHost(initialItems: QueueItem[]) {
       const head = items.shift();
       if (head) sentTexts.push(head.text);
       paused = false;
-      arranging = false;
+      arrangingClients.clear();
       revision += 1;
     } else if (body.op === "fire_now" && body.item_ids?.[0]) {
       const fired = items.find((entry) => entry.id === body.item_ids?.[0]);
@@ -90,7 +90,7 @@ function makeStatefulHost(initialItems: QueueItem[]) {
       revision += 1;
     } else if (body.op === "hold") {
       paused = Boolean(body.hold);
-      if (!paused) arranging = false;
+      if (!paused) arrangingClients.clear();
       revision += 1;
     }
     return snapshot();
@@ -104,7 +104,11 @@ function makeStatefulHost(initialItems: QueueItem[]) {
           failNextTransientHold = false;
           throw new Error("host unreachable");
         }
-        arranging = Boolean(body.hold);
+        if (!body.client_id) {
+          throw new Error("transient hold requires client_id");
+        }
+        if (body.hold) arrangingClients.add(body.client_id);
+        else arrangingClients.delete(body.client_id);
         revision += 1;
         return snapshot();
       }
@@ -155,9 +159,9 @@ function makeStatefulHost(initialItems: QueueItem[]) {
       revision += 1;
       return snapshot();
     },
-    /** Simulates a second window clearing the arrange hold on the host. */
+    /** Simulates a second window resuming the queue on the host (clears all holds). */
     secondWindowEndHold: () => {
-      arranging = false;
+      arrangingClients.clear();
       paused = false;
       revision += 1;
       return snapshot();
@@ -165,9 +169,9 @@ function makeStatefulHost(initialItems: QueueItem[]) {
     deferredUpdates,
     sentTexts,
     storedText: (id: string) => items.find((entry) => entry.id === id)?.text,
-    isHeld: () => paused || arranging,
+    isHeld: () => paused || arrangingClients.size > 0,
     /** Simulates what the host takes when the current turn ends. */
-    takeNextTurn: () => (paused || arranging ? null : items[0]?.text ?? null),
+    takeNextTurn: () => (paused || arrangingClients.size > 0 ? null : items[0]?.text ?? null),
     snapshot,
   };
 }
@@ -897,6 +901,7 @@ describe("QueuePopover unsaved edits outlive the editor and card", () => {
       op: "hold",
       hold: true,
       transient: true,
+      client_id: "window:other",
       expected_revision: 1,
     });
     expect(host.isHeld()).toBe(true);
@@ -990,6 +995,227 @@ describe("QueuePopover unsaved edits outlive the editor and card", () => {
         }
       }
       view.unmount();
+    }
+  });
+
+  it("keeps window A's hold when window B opens and escapes, even if a turn tries to start immediately", async () => {
+    const host = makeStatefulHost(initialItems());
+    activeClient = host.client;
+
+    const storeA = createAppStore();
+    storeA.actions.setSidecarStatus("connected");
+    storeA.actions.setCurrentSession(makeSession("chat-two"));
+    storeA.actions.setQueueDraft("chat-two", storeA.state.sessionViewEpoch, host.snapshot());
+
+    const storeB = createAppStore();
+    storeB.actions.setSidecarStatus("connected");
+    storeB.actions.setCurrentSession(makeSession("chat-two"));
+    storeB.actions.setQueueDraft("chat-two", storeB.state.sessionViewEpoch, host.snapshot());
+
+    const [sidA] = createSignal("chat-two");
+    const [sidB] = createSignal("chat-two");
+    let ctrlA!: ReturnType<typeof createQueueController>;
+    let ctrlB!: ReturnType<typeof createQueueController>;
+    const viewA = render(() => {
+      ctrlA = createQueueController({ appStore: storeA, sessionId: sidA, clientId: "window:a" });
+      return null;
+    });
+    const viewB = render(() => {
+      ctrlB = createQueueController({ appStore: storeB, sessionId: sidB, clientId: "window:b" });
+      return null;
+    });
+    await flushPromises();
+
+    // Window A edits a waiting message.
+    flush(() => ctrlA.beginArrange());
+    ctrlA.setDraftText("a", "A-editing", "A0");
+    await flushPromises();
+    expect(host.snapshot().arranging_clients).toEqual(["window:a"]);
+
+    // Window B receives the draft showing window:a, opens an editor too, then closes with Escape.
+    flush(() => storeB.actions.setQueueDraft("chat-two", storeB.state.sessionViewEpoch, host.snapshot()));
+    await flushPromises();
+    flush(() => ctrlB.beginArrange());
+    await flushPromises();
+    expect(host.snapshot().arranging_clients).toEqual(["window:a", "window:b"]);
+
+    flush(() => ctrlB.endArrange());
+    await flushPromises();
+
+    // Directly after B's release — before A hears anything — the host checks whether a turn may start.
+    expect(host.snapshot().arranging_clients).toEqual(["window:a"]);
+    expect(host.isHeld()).toBe(true);
+    expect(host.takeNextTurn()).toBeNull();
+
+    viewB.unmount();
+    viewA.unmount();
+    await flushPromises();
+  });
+
+  it("releases its own hold on reconnect after Escape while disconnected", async () => {
+    const host = makeStatefulHost(initialItems());
+    activeClient = host.client;
+    const appStore = createAppStore();
+    appStore.actions.setSidecarStatus("connected");
+    appStore.actions.setCurrentSession(makeSession("chat-esc"));
+    appStore.actions.setQueueDraft("chat-esc", appStore.state.sessionViewEpoch, host.snapshot());
+
+    const [sid] = createSignal("chat-esc");
+    let ctrl!: ReturnType<typeof createQueueController>;
+    const view = render(() => {
+      ctrl = createQueueController({ appStore, sessionId: sid, clientId: "window:esc" });
+      return null;
+    });
+    await flushPromises();
+
+    flush(() => ctrl.beginArrange());
+    ctrl.setDraftText("a", "A-draft", "A0");
+    await flushPromises();
+    expect(host.snapshot().arranging_clients).toEqual(["window:esc"]);
+
+    // Disconnect, then press Escape (discard + endArrange) while offline.
+    activeClient = null;
+    appStore.actions.setSidecarStatus("disconnected");
+    ctrl.discardDraft("a");
+    flush(() => ctrl.endArrange());
+    await flushPromises();
+    // Host still holds window:esc because the release could not be sent while offline.
+    expect(host.snapshot().arranging_clients).toEqual(["window:esc"]);
+    expect(host.isHeld()).toBe(true);
+
+    // Reconnect and deliver the host's draft: window:esc sees itself in arranging_clients and releases.
+    activeClient = host.client;
+    appStore.actions.setSidecarStatus("connected");
+    flush(() => appStore.actions.setQueueDraft("chat-esc", appStore.state.sessionViewEpoch, host.snapshot()));
+    await flushPromises();
+    await flushPromises();
+
+    expect(host.snapshot().arranging_clients).toEqual([]);
+    expect(host.isHeld()).toBe(false);
+    expect(host.takeNextTurn()).toBe("A0");
+
+    view.unmount();
+    await flushPromises();
+  });
+
+  it("holds across two windows over random open/type/save/Escape/disconnect/restart/Resume sequences", async () => {
+    for (const seed0 of [7, 23, 51]) {
+      let seed = seed0;
+      const nextRand = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed;
+      };
+      const host = makeStatefulHost(initialItems());
+      activeClient = host.client;
+
+      const storeA = createAppStore();
+      const storeB = createAppStore();
+      for (const s of [storeA, storeB]) {
+        s.actions.setSidecarStatus("connected");
+        s.actions.setCurrentSession(makeSession("chat-2r"));
+        s.actions.setQueueDraft("chat-2r", s.state.sessionViewEpoch, host.snapshot());
+      }
+      const [sidA] = createSignal("chat-2r");
+      const [sidB] = createSignal("chat-2r");
+      let ctrlA!: ReturnType<typeof createQueueController>;
+      let ctrlB!: ReturnType<typeof createQueueController>;
+      const viewA = render(() => {
+        ctrlA = createQueueController({ appStore: storeA, sessionId: sidA, clientId: "window:a" });
+        return null;
+      });
+      const viewB = render(() => {
+        ctrlB = createQueueController({ appStore: storeB, sessionId: sidB, clientId: "window:b" });
+        return null;
+      });
+      const open = [false, false];
+      const stores = [storeA, storeB];
+      const ctrls = [ctrlA, ctrlB];
+      const syncDrafts = () => {
+        const snap = host.snapshot();
+        for (const s of stores) {
+          flush(() => s.actions.setQueueDraft("chat-2r", s.state.sessionViewEpoch, snap));
+        }
+      };
+
+      let step = 0;
+      for (let i = 0; i < 35; i++) {
+        step += 1;
+        const w = nextRand() % 2;
+        const op = nextRand() % 7;
+        const ctrl = at(ctrls, w);
+        const items = host.snapshot().queue_items;
+        const target = at(items, 0);
+
+        if (op === 0 && !open[w]) {
+          // Open editor.
+          open[w] = true;
+          flush(() => ctrl.beginArrange());
+        } else if (op === 1) {
+          // Type unsaved text.
+          ctrl.setDraftText(target.id, `w${w}-v${step}`, target.text);
+        } else if (op === 2) {
+          // Save current text.
+          const text = ctrl.unsavedText(target.id) ?? target.text;
+          await ctrl.update(target.id, text);
+          syncDrafts();
+        } else if (op === 3) {
+          // Escape: discard and close editor.
+          ctrl.discardDraft(target.id);
+          if (open[w]) {
+            open[w] = false;
+            flush(() => ctrl.endArrange());
+          }
+        } else if (op === 4) {
+          // Toggle disconnect/reconnect.
+          if (activeClient) {
+            activeClient = null;
+            for (const s of stores) s.actions.setSidecarStatus("disconnected");
+          } else {
+            activeClient = host.client;
+            for (const s of stores) s.actions.setSidecarStatus("connected");
+            syncDrafts();
+          }
+        } else if (op === 5) {
+          // Host restart keeping stored holds.
+          const restarted = host.restartHost();
+          for (const s of stores) {
+            flush(() => s.actions.setQueueDraft("chat-2r", s.state.sessionViewEpoch, restarted));
+          }
+        } else if (activeClient) {
+          // Resume (clears all holds).
+          await ctrl.setPaused(false);
+          syncDrafts();
+        }
+        await flushPromises();
+        await flushPromises();
+
+        // Invariant: while any window's client_id is in arranging_clients, no turn starts.
+        if (host.snapshot().arranging_clients && host.snapshot().arranging_clients!.length > 0) {
+          expect(host.takeNextTurn()).toBeNull();
+        }
+      }
+
+      // Reconnect, close both windows' editors & discard drafts -> queue must unblock and go on!
+      activeClient = host.client;
+      for (const s of stores) s.actions.setSidecarStatus("connected");
+      for (let w = 0; w < 2; w++) {
+        at(ctrls, w).discardDraft("a");
+        at(ctrls, w).discardDraft("b");
+        if (open[w]) {
+          open[w] = false;
+          flush(() => at(ctrls, w).endArrange());
+        }
+      }
+      syncDrafts();
+      await flushPromises();
+      await flushPromises();
+      expect(host.snapshot().arranging_clients).toEqual([]);
+      expect(host.isHeld()).toBe(false);
+      expect(host.takeNextTurn()).toBe(host.storedText("a"));
+
+      viewB.unmount();
+      viewA.unmount();
+      await flushPromises();
     }
   });
 });

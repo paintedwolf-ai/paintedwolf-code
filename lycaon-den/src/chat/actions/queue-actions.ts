@@ -124,9 +124,10 @@ export const setQueueHold = (
   hold: boolean,
   transient = false,
   expectedRevision?: number,
+  clientId?: string,
 ) =>
   mutateQueue(appStore, client, sessionId, {
     op: "hold",
     hold,
-    ...(transient && { transient: true }),
+    ...(transient && { transient: true, ...(clientId ? { client_id: clientId } : {}) }),
   }, expectedRevision);

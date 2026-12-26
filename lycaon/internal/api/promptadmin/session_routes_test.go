@@ -171,7 +171,7 @@ func TestResumeClearsUnfinishedArrangeHoldThroughQueueAPI(t *testing.T) {
 	testutil.FailErr(t, "route draft", s.sessions.Submissions.RouteDraft(ctx, row, "Run after resume."))
 
 	rev := s.sessions.Chats.Drafts.Snapshot(s.sessionID).Revision
-	arrangeResp := s.serve(t, http.MethodPatch, queuePath, fmt.Sprintf(`{"op":"hold","hold":true,"transient":true,"expected_revision":%d}`, rev))
+	arrangeResp := s.serve(t, http.MethodPatch, queuePath, fmt.Sprintf(`{"op":"hold","hold":true,"transient":true,"client_id":"window:main","expected_revision":%d}`, rev))
 	if arrangeResp.Code != http.StatusOK {
 		t.Fatalf("arrange hold status = %d body = %s", arrangeResp.Code, arrangeResp.Body.String())
 	}
@@ -211,7 +211,7 @@ func TestTransientArrangeHoldIgnoresRevisionChangesThroughQueueAPI(t *testing.T)
 	testutil.FailErr(t, "route first draft", s.sessions.Submissions.RouteDraft(ctx, first, "First."))
 
 	revBeforeArrange := s.sessions.Chats.Drafts.Snapshot(s.sessionID).Revision
-	arrangeResp := s.serve(t, http.MethodPatch, queuePath, fmt.Sprintf(`{"op":"hold","hold":true,"transient":true,"expected_revision":%d}`, revBeforeArrange))
+	arrangeResp := s.serve(t, http.MethodPatch, queuePath, fmt.Sprintf(`{"op":"hold","hold":true,"transient":true,"client_id":"window:main","expected_revision":%d}`, revBeforeArrange))
 	if arrangeResp.Code != http.StatusOK {
 		t.Fatalf("arrange hold status = %d body = %s", arrangeResp.Code, arrangeResp.Body.String())
 	}
@@ -233,7 +233,7 @@ func TestTransientArrangeHoldIgnoresRevisionChangesThroughQueueAPI(t *testing.T)
 	}
 
 	// Release with the stale pre-append revision; transient release must succeed.
-	releaseResp := s.serve(t, http.MethodPatch, queuePath, fmt.Sprintf(`{"op":"hold","hold":false,"transient":true,"expected_revision":%d}`, arranging.Revision))
+	releaseResp := s.serve(t, http.MethodPatch, queuePath, fmt.Sprintf(`{"op":"hold","hold":false,"transient":true,"client_id":"window:main","expected_revision":%d}`, arranging.Revision))
 	if releaseResp.Code != http.StatusOK {
 		t.Fatalf("transient release status = %d body = %s", releaseResp.Code, releaseResp.Body.String())
 	}

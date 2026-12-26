@@ -4,7 +4,9 @@ package queue
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,21 +25,22 @@ type Store struct {
 	awaiting sync.Map // session ID -> map[item ID]struct{}
 }
 
-// HoldState is the stored queue hold for one session: an explicit pause, an
-// arranging hold, or both.
+// HoldState is the stored queue hold for one session: an explicit pause, the
+// window client IDs holding arranging holds, or both.
 type HoldState struct {
-	Paused    bool
-	Arranging bool
+	Paused           bool
+	ArrangingClients []string
 }
 
 type draft struct {
 	items        []api.QueueItem
 	admissionSeq map[string]int64
-	// hold and arranging project the stored pause and arranging hold; holdRead
-	// reports that both were read or cleared since the app started.
-	hold, holdRead, arranging bool
-	sending                   []string
-	revision                  uint64
+	// hold and arranging project the stored pause and per-window arranging holds;
+	// holdRead reports that both were read or cleared since the app started.
+	hold, holdRead bool
+	arranging      map[string]struct{}
+	sending        []string
+	revision       uint64
 	// taken lists the prompts of the latest claimed turn in its order.
 	taken []string
 }
@@ -316,7 +319,7 @@ func (s *Store) Remove(sessionID string, expectedRevision uint64, ids []string, 
 			return err
 		}
 		if released {
-			target.hold, target.holdRead, target.arranging = false, true, false
+			target.hold, target.holdRead, target.arranging = false, true, nil
 		}
 		return nil
 	})
@@ -372,8 +375,8 @@ func (s *Store) MoveFront(sessionID string, expectedRevision uint64, ids []strin
 }
 
 // SetHold toggles the stored drain-hold flag, suppressing round-end draining
-// across restarts. Ending the pause clears any arranging hold as well so
-// resume always unblocks the queue. commit stores the change first.
+// across restarts. Ending the pause clears every window's arranging hold as
+// well so resume always unblocks the queue. commit stores the change first.
 func (s *Store) SetHold(sessionID string, expectedRevision uint64, hold bool, commit func() error) (api.QueueDraft, error) {
 	return s.mutateCommitted(sessionID, expectedRevision, true, func(d *draft) error {
 		if err := d.requireEditable(); err != nil {
@@ -381,21 +384,26 @@ func (s *Store) SetHold(sessionID string, expectedRevision uint64, hold bool, co
 		}
 		d.hold = hold
 		if !hold {
-			d.holdRead, d.arranging = true, false
+			d.holdRead, d.arranging = true, nil
 		}
 		return nil
 	}, commit)
 }
 
-// SetTransientHold toggles the stored arranging hold without touching the
-// explicit pause or checking the caller's list revision. Allowed while a head
-// reservation is in flight so remaining waiting items stay held when the turn
-// ends. commit stores the change first.
-func (s *Store) SetTransientHold(sessionID string, hold bool, commit func() error) (api.QueueDraft, error) {
+// SetTransientHold toggles one window's stored arranging hold without touching
+// the explicit pause, other windows' holds, or the caller's list revision.
+// Allowed while a head reservation is in flight so remaining waiting items stay
+// held when the turn ends. commit stores the change first.
+func (s *Store) SetTransientHold(sessionID, clientID string, hold bool, commit func() error) (api.QueueDraft, error) {
+	clientID = strings.TrimSpace(clientID)
+	if clientID == "" {
+		return s.Snapshot(sessionID), fmt.Errorf("queue: arranging hold requires client_id")
+	}
 	s.mu.Lock()
 	defer s.finishMutation(sessionID)
 	d := s.ensure(sessionID)
-	if d.arranging == hold && d.holdRead {
+	_, has := d.arranging[clientID]
+	if has == hold && d.holdRead {
 		return d.snapshot(), nil
 	}
 	if commit != nil {
@@ -403,9 +411,18 @@ func (s *Store) SetTransientHold(sessionID string, hold bool, commit func() erro
 			return d.snapshot(), err
 		}
 	}
-	changed := d.arranging != hold
-	d.arranging = hold
-	if !changed {
+	if hold {
+		if d.arranging == nil {
+			d.arranging = make(map[string]struct{}, 1)
+		}
+		d.arranging[clientID] = struct{}{}
+	} else {
+		delete(d.arranging, clientID)
+		if len(d.arranging) == 0 {
+			d.arranging = nil
+		}
+	}
+	if has == hold {
 		return d.snapshot(), nil
 	}
 	return d.bump(), nil
@@ -433,9 +450,18 @@ func (d *draft) syncHold(read func() (HoldState, error)) (bool, error) {
 	if err != nil {
 		state.Paused = true
 	}
-	changed := d.hold != state.Paused || d.arranging != state.Arranging
+	nextArranging := make(map[string]struct{}, len(state.ArrangingClients))
+	for _, id := range state.ArrangingClients {
+		if id != "" {
+			nextArranging[id] = struct{}{}
+		}
+	}
+	if len(nextArranging) == 0 {
+		nextArranging = nil
+	}
+	changed := d.hold != state.Paused || !maps.Equal(d.arranging, nextArranging)
 	d.hold = state.Paused
-	d.arranging = state.Arranging
+	d.arranging = nextArranging
 	d.holdRead = err == nil
 	return changed, err
 }
@@ -509,7 +535,7 @@ func (s *Store) RequestSend(
 		if len(d.items) == 0 {
 			return ErrNothingToSend
 		}
-		d.hold, d.holdRead, d.arranging = false, true, false
+		d.hold, d.holdRead, d.arranging = false, true, nil
 		d.sending = d.nextRequest()
 		reserved = d.itemsByID(d.sending)
 		return nil
@@ -575,7 +601,7 @@ func (s *Store) CancelAll(sessionID string) api.QueueDraft {
 	d := s.ensure(sessionID)
 	d.items = nil
 	d.admissionSeq = make(map[string]int64)
-	d.hold, d.holdRead, d.arranging = false, false, false
+	d.hold, d.holdRead, d.arranging = false, false, nil
 	d.sending = nil
 	d.revision++
 	return d.snapshot()
@@ -633,9 +659,13 @@ func (d *draft) clone() *draft {
 	for id, seq := range d.admissionSeq {
 		admissionSeq[id] = seq
 	}
+	var arranging map[string]struct{}
+	if len(d.arranging) > 0 {
+		arranging = maps.Clone(d.arranging)
+	}
 	return &draft{
 		items: append([]api.QueueItem(nil), d.items...), admissionSeq: admissionSeq,
-		hold: d.hold, holdRead: d.holdRead, arranging: d.arranging, sending: append([]string(nil), d.sending...), taken: append([]string(nil), d.taken...), revision: d.revision,
+		hold: d.hold, holdRead: d.holdRead, arranging: arranging, sending: append([]string(nil), d.sending...), taken: append([]string(nil), d.taken...), revision: d.revision,
 	}
 }
 
@@ -728,12 +758,24 @@ func (d *draft) normalizeGroups() {
 	}
 }
 
-func (d *draft) held() bool { return d.hold || d.arranging }
+func (d *draft) held() bool { return d.hold || len(d.arranging) > 0 }
+
+func (d *draft) arrangingClients() []string {
+	if len(d.arranging) == 0 {
+		return nil
+	}
+	clients := make([]string, 0, len(d.arranging))
+	for id := range d.arranging {
+		clients = append(clients, id)
+	}
+	slices.Sort(clients)
+	return clients
+}
 
 func (d *draft) snapshot() api.QueueDraft {
 	items := make([]api.QueueItem, len(d.items))
 	copy(items, d.items)
-	return api.QueueDraft{QueueItems: items, Hold: d.held(), Arranging: d.arranging, Sending: len(d.sending) > 0, Revision: d.revision}
+	return api.QueueDraft{QueueItems: items, Hold: d.held(), ArrangingClients: d.arrangingClients(), Sending: len(d.sending) > 0, Revision: d.revision}
 }
 
 // bump increments the revision and returns the post-mutation snapshot.

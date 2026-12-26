@@ -2,8 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -204,16 +202,21 @@ func (sub *sqlSubmissions) ReturnStoppedPromptSubmissions(ctx context.Context, s
 	return unopened, nil
 }
 
-// QueueHold reports the stored pause and arranging state for the session's queue.
+// QueueHold reports the stored pause and per-window arranging holders for the session's queue.
 func (sub *sqlSubmissions) QueueHold(ctx context.Context, sessionID string) (QueueHoldState, error) {
-	row, err := sub.core.queries.SessionQueueHold(ctx, sessionID)
+	holders, err := sub.core.queries.ListSessionQueueHolders(ctx, sessionID)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return QueueHoldState{}, nil
-		}
 		return QueueHoldState{}, fmt.Errorf("read whether the queue is held: %w", err)
 	}
-	return QueueHoldState{Paused: row.Paused != 0, Arranging: row.Arranging != 0}, nil
+	var state QueueHoldState
+	for _, holder := range holders {
+		if holder == "" {
+			state.Paused = true
+		} else {
+			state.ArrangingClients = append(state.ArrangingClients, holder)
+		}
+	}
+	return state, nil
 }
 
 // SetQueueHold stores that the person holds the session's queue or lets it go.
@@ -230,28 +233,27 @@ func (sub *sqlSubmissions) SetQueueHold(ctx context.Context, sessionID string, h
 	return nil
 }
 
-// SetQueueArranging stores or clears the arranging hold without changing any explicit pause.
-func (sub *sqlSubmissions) SetQueueArranging(ctx context.Context, sessionID string, arranging bool) error {
+// SetQueueArranging stores or clears one window's arranging hold without touching
+// any explicit pause or another window's hold.
+func (sub *sqlSubmissions) SetQueueArranging(ctx context.Context, sessionID, clientID string, arranging bool) error {
+	clientID = strings.TrimSpace(clientID)
+	if clientID == "" {
+		return fmt.Errorf("store the arranging hold of the queue: client_id required")
+	}
+	var err error
 	if arranging {
-		if err := sub.core.queries.SetSessionQueueArranging(ctx, sessionID); err != nil {
-			return fmt.Errorf("store the arranging hold of the queue: %w", err)
-		}
-		return nil
+		err = sub.core.queries.SetSessionQueueArranging(ctx, db.SetSessionQueueArrangingParams{
+			SessionID: sessionID,
+			Holder:    clientID,
+		})
+	} else {
+		err = sub.core.queries.ClearSessionQueueArranging(ctx, db.ClearSessionQueueArrangingParams{
+			SessionID: sessionID,
+			Holder:    clientID,
+		})
 	}
-	tx, err := sub.core.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin clearing the arranging hold of the queue: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	queries := sub.core.queries.WithTx(tx)
-	if err := queries.DeleteUnpausedSessionQueueHold(ctx, sessionID); err != nil {
-		return fmt.Errorf("clear unpaused arranging hold of the queue: %w", err)
-	}
-	if err := queries.ClearPausedSessionQueueArranging(ctx, sessionID); err != nil {
-		return fmt.Errorf("clear arranging hold of paused queue: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit clearing the arranging hold of the queue: %w", err)
+		return fmt.Errorf("store the arranging hold of the queue: %w", err)
 	}
 	return nil
 }

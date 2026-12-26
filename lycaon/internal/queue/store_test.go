@@ -646,16 +646,16 @@ func TestSetTransientHoldDuringSendHoldsRemainingItems(t *testing.T) {
 
 	reserved, err := s.RequestSend("sess", d.Revision, commitQueueTurn)
 	testutil.FailErr(t, "request send", err)
-	if !reserved.Sending || reserved.Arranging {
-		t.Fatalf("reserved = %+v, want Sending=true Arranging=false", reserved)
+	if !reserved.Sending || len(reserved.ArrangingClients) != 0 {
+		t.Fatalf("reserved = %+v, want Sending=true ArrangingClients=[]", reserved)
 	}
 
 	// Arranging while the head reservation is in flight must succeed and report
-	// both Arranging=true and Hold=true (since Hold reflects d.hold || d.arranging).
-	held, err := s.SetTransientHold("sess", true, nil)
+	// both ArrangingClients=[window:a] and Hold=true.
+	held, err := s.SetTransientHold("sess", "window:a", true, nil)
 	testutil.FailErr(t, "transient hold during send", err)
-	if !held.Arranging || !held.Hold || !held.Sending {
-		t.Fatalf("held during send = %+v, want Arranging=true Hold=true Sending=true", held)
+	if !slices.Equal(held.ArrangingClients, []string{"window:a"}) || !held.Hold || !held.Sending {
+		t.Fatalf("held during send = %+v, want ArrangingClients=[window:a] Hold=true Sending=true", held)
 	}
 
 	// The reserved head still drains, while the remaining item stays held by
@@ -670,18 +670,18 @@ func TestSetTransientHoldDuringSendHoldsRemainingItems(t *testing.T) {
 		t.Fatalf("sent = %+v, want [a]", sent)
 	}
 	afterTake := s.Snapshot("sess")
-	if !afterTake.Arranging || !afterTake.Hold || afterTake.Sending {
-		t.Fatalf("after take = %+v, want Arranging=true Hold=true Sending=false", afterTake)
+	if !slices.Equal(afterTake.ArrangingClients, []string{"window:a"}) || !afterTake.Hold || afterTake.Sending {
+		t.Fatalf("after take = %+v, want ArrangingClients=[window:a] Hold=true Sending=false", afterTake)
 	}
 	if !s.AwaitsPerson("sess", "b") {
 		t.Fatal("remaining item b should stay held by arranging hold after reserved head drains")
 	}
 
-	// Ending the arranging hold clears Arranging and releases b.
-	released, err := s.SetTransientHold("sess", false, nil)
+	// Ending the arranging hold clears ArrangingClients and releases b.
+	released, err := s.SetTransientHold("sess", "window:a", false, nil)
 	testutil.FailErr(t, "release transient hold", err)
-	if released.Arranging || released.Hold {
-		t.Fatalf("released = %+v, want Arranging=false Hold=false", released)
+	if len(released.ArrangingClients) != 0 || released.Hold {
+		t.Fatalf("released = %+v, want ArrangingClients=[] Hold=false", released)
 	}
 	if s.AwaitsPerson("sess", "b") {
 		t.Fatal("item b should no longer wait once arranging hold ends")

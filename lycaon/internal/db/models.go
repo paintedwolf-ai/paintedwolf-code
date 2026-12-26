@@ -1438,8 +1438,7 @@ type PythonReceipts struct {
 
 type QueueHolds struct {
 	SessionID string `json:"session_id"`
-	Paused    int64  `json:"paused"`
-	Arranging int64  `json:"arranging"`
+	Holder    string `json:"holder"`
 }
 
 type RecoveryStorage struct {

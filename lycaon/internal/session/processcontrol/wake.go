@@ -24,7 +24,7 @@ import (
 )
 
 // nudgeProcessWait wakes only the owning session's matching process subscription.
-func (m *Service) nudgeProcessWait(ctx context.Context, sessionID, handle string, wake anchor.ID, env anchor.Envelope) bool {
+func (m *Service) nudgeProcessWait(ctx context.Context, sessionID, handle string, env anchor.Envelope) bool {
 	if m == nil || strings.TrimSpace(sessionID) == "" {
 		return false
 	}
@@ -126,7 +126,7 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 
 	if m.waits != nil && m.nudges != nil && m.waits.SessionSleepingOnProcess(completion.SessionID, completion.Handle) {
 		m.claimDirectProcessWait(ctx, completion.SessionID, occID, handle, fact)
-		if m.nudgeProcessWait(ctx, completion.SessionID, completion.Handle, anchor.ProcessFinished, env) {
+		if m.nudgeProcessWait(ctx, completion.SessionID, completion.Handle, env) {
 			return
 		}
 	}

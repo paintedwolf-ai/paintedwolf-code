@@ -988,10 +988,24 @@ func TestArrangeHoldSurvivesRestartAndPreservesPause(t *testing.T) {
 			_, err = mgr.Chats.Drafts.SetHold(ctx, sess.ID, mgr.Chats.Drafts.Snapshot(sess.ID).Revision, paused)
 			testutil.FailErr(t, "set initial pause", err)
 
-			draft, err := mgr.Chats.Drafts.SetTransientHold(ctx, sess.ID, true)
-			testutil.FailErr(t, "begin arrange hold", err)
-			if !draft.Hold || !draft.Arranging {
-				t.Fatalf("arrange hold = %+v, want Hold=true Arranging=true", draft)
+			draft, err := mgr.Chats.Drafts.SetTransientHold(ctx, sess.ID, "window:a", true)
+			testutil.FailErr(t, "begin arrange hold for window:a", err)
+			if !draft.Hold || !slices.Equal(draft.ArrangingClients, []string{"window:a"}) {
+				t.Fatalf("arrange hold = %+v, want Hold=true ArrangingClients=[window:a]", draft)
+			}
+
+			// A second window joins and then releases its own hold: window:a's hold must remain
+			// and an immediate drain must start nothing.
+			draft, err = mgr.Chats.Drafts.SetTransientHold(ctx, sess.ID, "window:b", true)
+			testutil.FailErr(t, "begin arrange hold for window:b", err)
+			draft, err = mgr.Chats.Drafts.SetTransientHold(ctx, sess.ID, "window:b", false)
+			testutil.FailErr(t, "end arrange hold for window:b", err)
+			if !draft.Hold || !slices.Equal(draft.ArrangingClients, []string{"window:a"}) {
+				t.Fatalf("after window:b release = %+v, want Hold=true ArrangingClients=[window:a]", draft)
+			}
+			testutil.FailErr(t, "drain after window:b release", mgr.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+			if asked := userTexts(t, repos, sess.ID); len(asked) != 0 {
+				t.Fatalf("prompt ran after window:b released while window:a still held: %q", asked)
 			}
 
 			// Edit the waiting message before the host restarts.
@@ -1014,17 +1028,17 @@ func TestArrangeHoldSurvivesRestartAndPreservesPause(t *testing.T) {
 				t.Fatalf("prompt ran after restart while arranging hold persisted: %q", asked)
 			}
 			afterDraft := after.Chats.Drafts.Snapshot(sess.ID)
-			if !afterDraft.Hold || !afterDraft.Arranging || len(afterDraft.QueueItems) != 1 {
-				t.Fatalf("draft after restart = %+v, want Hold=true Arranging=true with 1 item", afterDraft)
+			if !afterDraft.Hold || !slices.Equal(afterDraft.ArrangingClients, []string{"window:a"}) || len(afterDraft.QueueItems) != 1 {
+				t.Fatalf("draft after restart = %+v, want Hold=true ArrangingClients=[window:a] with 1 item", afterDraft)
 			}
 
-			// End the arranging hold after restart.
-			released, err := after.Chats.Drafts.SetTransientHold(ctx, sess.ID, false)
+			// End window:a's arranging hold after restart.
+			released, err := after.Chats.Drafts.SetTransientHold(ctx, sess.ID, "window:a", false)
 			testutil.FailErr(t, "end arrange hold after restart", err)
 			testutil.FailErr(t, "drain after ending arrange hold", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
 
 			if !paused {
-				if released.Hold || released.Arranging {
+				if released.Hold || len(released.ArrangingClients) != 0 {
 					t.Fatalf("draft after ending arrange hold = %+v, want unheld", released)
 				}
 				if asked := userTexts(t, repos, sess.ID); !slices.Equal(asked, []string{"Read main.go carefully."}) {
@@ -1032,8 +1046,8 @@ func TestArrangeHoldSurvivesRestartAndPreservesPause(t *testing.T) {
 				}
 				return
 			}
-			if !released.Hold || released.Arranging {
-				t.Fatalf("paused draft after ending arrange hold = %+v, want Hold=true Arranging=false", released)
+			if !released.Hold || len(released.ArrangingClients) != 0 {
+				t.Fatalf("paused draft after ending arrange hold = %+v, want Hold=true ArrangingClients=[]", released)
 			}
 			if asked := userTexts(t, repos, sess.ID); len(asked) != 0 {
 				t.Fatalf("explicitly paused prompt ran after ending arrange hold: %q", asked)

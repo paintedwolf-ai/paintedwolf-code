@@ -1,6 +1,5 @@
 CREATE TABLE IF NOT EXISTS queue_holds (
-    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
-    paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
-    arranging INTEGER NOT NULL DEFAULT 0 CHECK (arranging IN (0, 1)),
-    CHECK (paused = 1 OR arranging = 1)
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    holder TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (session_id, holder)
 ) STRICT, WITHOUT ROWID;

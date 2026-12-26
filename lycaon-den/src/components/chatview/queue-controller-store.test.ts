@@ -6,7 +6,10 @@ import type { QueueDraft, QueueMutateRequest } from "../../api/types.ts";
 import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { stubClient } from "../../test/client-fixture.ts";
+import { clientIdentity } from "../../platform/connection/client-identity.ts";
 import { createQueueController } from "./queue-controller.ts";
+
+const testClient = () => clientIdentity();
 
 let activeClient: LycaonClient | null = null;
 
@@ -52,7 +55,7 @@ describe("createQueueController with real store and queue actions", () => {
     const client = {
       getSessionQueue: vi.fn(async (sessionId: string): Promise<QueueDraft> => {
         const entry = hostState.get(sessionId) ?? { revision: 0, hold: false, arranging: false };
-        return { queue_items: [], hold: entry.hold || entry.arranging, arranging: entry.arranging, sending: false, revision: entry.revision };
+        return { queue_items: [], hold: entry.hold || entry.arranging, arranging_clients: entry.arranging ? [testClient()] : [], sending: false, revision: entry.revision };
       }),
       updateSessionQueue: vi.fn(async (sessionId: string, body: QueueMutateRequest): Promise<QueueDraft> => {
         calls.push({ sessionId, body });
@@ -62,7 +65,7 @@ describe("createQueueController with real store and queue actions", () => {
           entry.arranging = Boolean(body.hold);
           entry.revision += 1;
           hostState.set(sessionId, entry);
-          return { queue_items: [], hold: entry.hold || entry.arranging, arranging: entry.arranging, sending: false, revision: entry.revision };
+          return { queue_items: [], hold: entry.hold || entry.arranging, arranging_clients: entry.arranging ? [testClient()] : [], sending: false, revision: entry.revision };
         }
         if (body.expected_revision !== entry.revision) {
           throw new LycaonApiError("stale revision", 409, API_ERROR_CODE.QUEUE_REVISION_CONFLICT);
@@ -73,7 +76,7 @@ describe("createQueueController with real store and queue actions", () => {
           entry.revision += 1;
         }
         hostState.set(sessionId, entry);
-        return { queue_items: [], hold: entry.hold || entry.arranging, arranging: entry.arranging, sending: false, revision: entry.revision };
+        return { queue_items: [], hold: entry.hold || entry.arranging, arranging_clients: entry.arranging ? [testClient()] : [], sending: false, revision: entry.revision };
       }),
     };
     activeClient = stubClient(client);
@@ -106,11 +109,11 @@ describe("createQueueController with real store and queue actions", () => {
     expect(calls).toHaveLength(2);
     expect(calls[0]).toEqual({
       sessionId: "chat-a",
-      body: { op: "hold", hold: true, transient: true, expected_revision: 5 },
+      body: { op: "hold", hold: true, transient: true, client_id: testClient(), expected_revision: 5 },
     });
     expect(calls[1]).toEqual({
       sessionId: "chat-a",
-      body: { op: "hold", hold: false, transient: true, expected_revision: 99 },
+      body: { op: "hold", hold: false, transient: true, client_id: testClient(), expected_revision: 99 },
     });
     expect(hostState.get("chat-a")?.arranging).toBe(false);
     expect(hostState.get("chat-b")?.arranging).toBe(false);
@@ -145,7 +148,7 @@ describe("createQueueController with real store and queue actions", () => {
             ...initialItems,
           ],
           hold: hostArranging,
-          arranging: hostArranging,
+          arranging_clients: hostArranging ? [testClient()] : [],
           sending: false,
           revision: hostRevision,
         })),
@@ -154,7 +157,7 @@ describe("createQueueController with real store and queue actions", () => {
           if (body.op === "hold" && body.transient) {
             hostArranging = Boolean(body.hold);
             hostRevision += 1;
-            return { queue_items: initialItems, hold: hostArranging, arranging: hostArranging, sending: false, revision: hostRevision };
+            return { queue_items: initialItems, hold: hostArranging, arranging_clients: hostArranging ? [testClient()] : [], sending: false, revision: hostRevision };
           }
           if ((body.op === "update" || body.op === "remove" || body.op === "reorder") && deferFirstMutation) {
             deferFirstMutation = false;
@@ -245,7 +248,7 @@ describe("createQueueController with real store and queue actions", () => {
         if (body.op === "hold" && body.transient) {
           hostArranging = Boolean(body.hold);
           hostRevision += 1;
-          return { queue_items: items, hold: hostArranging, arranging: hostArranging, sending: false, revision: hostRevision };
+          return { queue_items: items, hold: hostArranging, arranging_clients: hostArranging ? [testClient()] : [], sending: false, revision: hostRevision };
         }
         if (body.expected_revision !== hostRevision) {
           throw new LycaonApiError("stale revision", 409, API_ERROR_CODE.QUEUE_REVISION_CONFLICT);
@@ -272,7 +275,7 @@ describe("createQueueController with real store and queue actions", () => {
     expect(await updateOk).toBe(true);
     expect(await sendOk).toBe(true);
     expect(calls).toEqual([
-      { op: "hold", hold: true, transient: true, expected_revision: 5 },
+      { op: "hold", hold: true, transient: true, client_id: testClient(), expected_revision: 5 },
       { op: "update", item_ids: ["p1"], text: "edited", expected_revision: 6 },
       { op: "send", expected_revision: 7 },
     ]);
@@ -306,7 +309,7 @@ describe("createQueueController with real store and queue actions", () => {
         if (body.op === "hold" && body.transient) {
           hostArranging = Boolean(body.hold);
           hostRevision += 1;
-          return { queue_items: items, hold: hostArranging, arranging: hostArranging, sending: false, revision: hostRevision };
+          return { queue_items: items, hold: hostArranging, arranging_clients: hostArranging ? [testClient()] : [], sending: false, revision: hostRevision };
         }
         if (body.op === "update" && body.item_ids?.[0] === "a") {
           return await new Promise<QueueDraft>((resolve) => {
@@ -314,7 +317,7 @@ describe("createQueueController with real store and queue actions", () => {
           });
         }
         hostRevision += 1;
-        return { queue_items: items, hold: hostArranging, arranging: hostArranging, sending: false, revision: hostRevision };
+        return { queue_items: items, hold: hostArranging, arranging_clients: hostArranging ? [testClient()] : [], sending: false, revision: hostRevision };
       }),
     };
     activeClient = stubClient(client);
@@ -337,7 +340,7 @@ describe("createQueueController with real store and queue actions", () => {
 
     // Resolve A's save while B is still open: host hold must NOT be released.
     hostRevision += 1;
-    resolveA({ queue_items: items, hold: hostArranging, arranging: hostArranging, sending: false, revision: hostRevision });
+    resolveA({ queue_items: items, hold: hostArranging, arranging_clients: hostArranging ? [testClient()] : [], sending: false, revision: hostRevision });
     expect(await saveA).toBe(true);
     await flushPromises();
     expect(hostArranging).toBe(true);
@@ -384,7 +387,7 @@ describe("createQueueController with real store and queue actions", () => {
         if (body.op === "hold" && body.transient) {
           hostArranging = Boolean(body.hold);
           hostRevision += 1;
-          return { queue_items: items, hold: hostArranging, arranging: hostArranging, sending: false, revision: hostRevision };
+          return { queue_items: items, hold: hostArranging, arranging_clients: hostArranging ? [testClient()] : [], sending: false, revision: hostRevision };
         }
         if (body.op === "reorder" && failFirstReorder) {
           failFirstReorder = false;
@@ -392,7 +395,7 @@ describe("createQueueController with real store and queue actions", () => {
           throw new LycaonApiError("stale revision", 409, API_ERROR_CODE.QUEUE_REVISION_CONFLICT);
         }
         hostRevision += 1;
-        return { queue_items: items, hold: hostArranging, arranging: hostArranging, sending: false, revision: hostRevision };
+        return { queue_items: items, hold: hostArranging, arranging_clients: hostArranging ? [testClient()] : [], sending: false, revision: hostRevision };
       }),
     };
     activeClient = stubClient(client);
@@ -466,7 +469,7 @@ describe("createQueueController with real store and queue actions", () => {
             });
           }
           hostRevision += 1;
-          return { queue_items: items, hold: hostArranging, arranging: hostArranging, sending: false, revision: hostRevision };
+          return { queue_items: items, hold: hostArranging, arranging_clients: hostArranging ? [testClient()] : [], sending: false, revision: hostRevision };
         }
         if (body.expected_revision !== hostRevision) {
           throw new LycaonApiError("stale revision", 409, API_ERROR_CODE.QUEUE_REVISION_CONFLICT);
@@ -538,7 +541,7 @@ describe("createQueueController with real store and queue actions", () => {
           const draft: QueueDraft = {
             queue_items: items,
             hold: hostPaused || hostArranging,
-            arranging: hostArranging,
+            arranging_clients: hostArranging ? [testClient()] : [],
             sending: false,
             revision: hostRevision,
           };
@@ -582,7 +585,7 @@ describe("createQueueController with real store and queue actions", () => {
     await flushPromises();
 
     // Late transient hold answers with revision 2; pause must build on revision 2.
-    resolveLateHold({ queue_items: items, hold: true, arranging: true, sending: false, revision: 2 });
+    resolveLateHold({ queue_items: items, hold: true, arranging_clients: [testClient()], sending: false, revision: 2 });
     expect(await pausePromise).toBe(true);
     await flushPromises();
 
