@@ -85,5 +85,6 @@ x-paintedwolf-scenarios:
       operation: promote_overlay
       state: closed
       result_change: open
+      overlay_id: ov-1
       later_round_unsettled: false
       promotion_in_flight: false

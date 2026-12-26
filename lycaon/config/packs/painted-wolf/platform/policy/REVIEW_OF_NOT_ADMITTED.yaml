@@ -38,6 +38,7 @@ x-paintedwolf-scenarios:
       tool: task
       merge_status: ""
       state: closed
+      overlay_id: ov-1
   - id: recovering
     vars:
       session_role: coordinator
