@@ -284,6 +284,9 @@ facts:
   - name: worker_check_ins
     type: "[]map[string]any"
     states: Worker tools, offered or loadable, that reach the coordinator, each with the chat item its presentation catalog entry declares (note or question); empty for coordinators.
+  - name: worker_leg
+    type: bool
+    states: The session was started by a coordinator and reports to it.
   - name: write_globs
     type: "[]string"
     states: Writable path globs for this reader scope.

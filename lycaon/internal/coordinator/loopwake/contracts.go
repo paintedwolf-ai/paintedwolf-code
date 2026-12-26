@@ -78,6 +78,7 @@ type LoopProcessDeps struct {
 	// ProcessReport returns the published account of an ended process job;
 	// false until its completion is published.
 	ProcessReport                  func(sessionID, handle string) (report string, published bool)
+	CheckProcessRefusals           func(ctx context.Context, sessionID string, handles []string, anyProcess bool)
 	DropPendingKicksForBatchSeq    func(sessionID string, batchSeq int)
 	DropPendingKicksBeforeBatchSeq func(sessionID string, liveSeq int)
 	OnLoopQuiescent                func(ctx context.Context, sessionID string)

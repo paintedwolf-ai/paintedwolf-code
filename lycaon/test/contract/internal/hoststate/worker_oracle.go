@@ -52,7 +52,7 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		state.AgentID, state.ToolProfile, state.RootCount,
 		state.WebSearch, state.CommandExternalHidden, mcpState, sortedBoolKeys(state.Loaded),
 	)
-	cacheKey += fmt.Sprintf("|python-host=%+v", state.PythonHost)
+	cacheKey += fmt.Sprintf("|python-host=%+v|editor=%t", state.PythonHost, state.EditorTurn)
 	fullKey := fmt.Sprintf(
 		"%s|bv=%s|sec=%t|git=%t/%t|on=%t|appr=%s|scratch=%s|vision=%t",
 		cacheKey, state.BranchView, state.SecondaryRootGit, state.HasGit, state.HasAnyGitRoot,
@@ -159,6 +159,9 @@ func workerFixtureSession(state WorkerState) *api.Session {
 		Mode:            state.ParentSessionMode,
 		Posture:         state.Posture,
 		AgentType:       state.AgentID,
+	}
+	if state.EditorTurn {
+		sess.ParentSessionID, sess.AgentType = "", ""
 	}
 	if state.RootCount > 0 {
 		sess.WorkspacePath = workerFixturePrimary

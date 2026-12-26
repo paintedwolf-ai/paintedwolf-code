@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/session/postturn"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -214,14 +213,14 @@ func TestRecoveryResolvesHostReceiptsWithoutReplay(t *testing.T) {
 	}
 }
 
-func newPostHookManager(t *testing.T) *Host {
+func newPostHookManager(t *testing.T) (*Host, *store.Repositories) {
 	t.Helper()
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	hints, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "load hint registry", err)
-	mgr, _ := newTestManager(t)
+	mgr, sessionStore := newTestManager(t)
 	mgr.SetRejectFormatter(guidance.NewStaticRejectFormatter(hints))
-	return mgr
+	return mgr, sessionStore
 }
 
 func pendingProgressMissingNudge(mgr *Host, sessionID string) bool {
@@ -255,7 +254,8 @@ func (s postHookWorkflowContext) BuildCoordinatorTurnFrame(_ context.Context, _ 
 }
 
 func TestProgressMissingNudgesOnDispatchWithoutPlan(t *testing.T) {
-	mgr := newPostHookManager(t)
+	mgr, sessionStore := newPostHookManager(t)
+	testdbseed.InsertSession(t, sessionStore.DB(), "root-1", testdbseed.DefaultProjectID)
 	mgr.SetProgressStore(progresstest.New(t, "root-1"))
 
 	mgr.Runner.PostTurn.ProgressMissing(t.Context(), "root-1", []string{"task"})
@@ -265,7 +265,8 @@ func TestProgressMissingNudgesOnDispatchWithoutPlan(t *testing.T) {
 }
 
 func TestProgressMissingSkipsAfterRejectedDispatchTurn(t *testing.T) {
-	mgr := newPostHookManager(t)
+	mgr, sessionStore := newPostHookManager(t)
+	testdbseed.InsertSession(t, sessionStore.DB(), "root-1", testdbseed.DefaultProjectID)
 	mgr.SetProgressStore(progresstest.New(t, "root-1"))
 
 	mgr.Runner.PostTurn.ProgressMissing(t.Context(), "root-1", []string{"list_dir"})
@@ -275,15 +276,12 @@ func TestProgressMissingSkipsAfterRejectedDispatchTurn(t *testing.T) {
 }
 
 func TestProgressMissingSkipsWorkerChild(t *testing.T) {
-	mgr := newPostHookManager(t)
-	sessionStore := storetest.New(t, "proj-1")
+	mgr, sessionStore := newPostHookManager(t)
 	ctx := t.Context()
-	parent, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, "proj-1")
+	parent, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "Create parent", err)
 	child, err := sessionStore.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "CreateChild", err)
-	mgr.Coordinator.Context.Sessions = sessionStore.Sessions
-	mgr.Runner.PostTurn = postturn.New(sessionStore.Sessions, sessionStore.Transcript, mgr.Coordinator.Guidance)
 	mgr.SetProgressStore(progress.NewSQLStore(sessionStore.DB(), sessionStore))
 
 	mgr.Runner.PostTurn.ProgressMissing(ctx, child.ID, []string{"task"})
@@ -299,12 +297,9 @@ func TestProgressMissingSkipsWorkerChild(t *testing.T) {
 }
 
 func TestProgressMissingSkipsSpecWorkflowArtifacts(t *testing.T) {
-	mgr := newPostHookManager(t)
-	sessionStore := storetest.New(t, "proj-1")
-	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureSpec}, "proj-1")
+	mgr, sessionStore := newPostHookManager(t)
+	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureSpec}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "Create session", err)
-	mgr.Coordinator.Context.Sessions = sessionStore.Sessions
-	mgr.Runner.PostTurn = postturn.New(sessionStore.Sessions, sessionStore.Transcript, mgr.Coordinator.Guidance)
 	mgr.SetProgressStore(progress.NewSQLStore(sessionStore.DB(), sessionStore))
 
 	mgr.Runner.PostTurn.ProgressMissing(t.Context(), sess.ID, []string{"write"})
@@ -314,12 +309,9 @@ func TestProgressMissingSkipsSpecWorkflowArtifacts(t *testing.T) {
 }
 
 func TestWorkflowPhaseExitNudgesAfterUnrelatedToolArc(t *testing.T) {
-	mgr := newPostHookManager(t)
-	sessionStore := storetest.New(t, "proj-1")
-	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, "proj-1")
+	mgr, sessionStore := newPostHookManager(t)
+	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "Create session", err)
-	mgr.Coordinator.Context.Sessions = sessionStore.Sessions
-	mgr.Runner.PostTurn = postturn.New(sessionStore.Sessions, sessionStore.Transcript, mgr.Coordinator.Guidance)
 	mgr.SetCoordinatorTurnFrameSource(postHookWorkflowContext{wf: feedback.WorkflowEvaluationContext{
 		WorkflowID:         "example",
 		CurrentPhase:       "intake",
@@ -339,12 +331,9 @@ func TestWorkflowPhaseExitNudgesAfterUnrelatedToolArc(t *testing.T) {
 }
 
 func TestWorkflowPhaseExitAllowsAnotherAsk(t *testing.T) {
-	mgr := newPostHookManager(t)
-	sessionStore := storetest.New(t, "proj-1")
-	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, "proj-1")
+	mgr, sessionStore := newPostHookManager(t)
+	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "Create session", err)
-	mgr.Coordinator.Context.Sessions = sessionStore.Sessions
-	mgr.Runner.PostTurn = postturn.New(sessionStore.Sessions, sessionStore.Transcript, mgr.Coordinator.Guidance)
 	mgr.SetCoordinatorTurnFrameSource(postHookWorkflowContext{wf: feedback.WorkflowEvaluationContext{
 		WorkflowID:         "example",
 		CurrentPhase:       "intake",

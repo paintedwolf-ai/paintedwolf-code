@@ -336,6 +336,7 @@ func TestLiveReaderObservationBindingsCatchSameTypeSwapsAndSessionLeakage(t *tes
 		HasGit:                false,
 		HasAnyGitRoot:         true,
 		OnWorkerBranch:        true,
+		WorkerLeg:             true,
 		WebSearch:             true,
 		ReviewsConfinedWrites: false,
 		CommandExternalHidden: true,
@@ -365,6 +366,7 @@ func TestLiveReaderObservationBindingsCatchSameTypeSwapsAndSessionLeakage(t *tes
 	assertReaderScalar(t, varsA, ReaderFactHasGit, true)
 	assertReaderScalar(t, varsA, ReaderFactHasAnyGitRoot, true)
 	assertReaderScalar(t, varsA, ReaderFactOnWorkerBranch, false)
+	assertReaderScalar(t, varsA, ReaderFactWorkerLeg, false)
 	assertReaderScalar(t, varsA, ReaderFactReviewsConfinedWrites, true)
 	assertReaderScalar(t, varsA, ReaderFactCommandExternalHidden, false)
 	assertReaderScalar(t, varsA, ReaderFactCommandExternalShown, true)
@@ -378,6 +380,7 @@ func TestLiveReaderObservationBindingsCatchSameTypeSwapsAndSessionLeakage(t *tes
 	assertReaderScalar(t, varsB, ReaderFactHasGit, false)
 	assertReaderScalar(t, varsB, ReaderFactHasAnyGitRoot, true)
 	assertReaderScalar(t, varsB, ReaderFactOnWorkerBranch, true)
+	assertReaderScalar(t, varsB, ReaderFactWorkerLeg, true)
 	assertReaderScalar(t, varsB, ReaderFactReviewsConfinedWrites, false)
 	assertReaderScalar(t, varsB, ReaderFactCommandExternalHidden, true)
 	assertReaderScalar(t, varsB, ReaderFactCommandExternalShown, false)

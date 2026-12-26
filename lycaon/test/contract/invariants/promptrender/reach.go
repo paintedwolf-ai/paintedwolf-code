@@ -216,6 +216,19 @@ func informKickIDs(reg *anchor.Registry, prefix string, extra ...string) []strin
 	return ids
 }
 
+// workerKickIDs lists the notices a worker reads: its own, and each session
+// notice whose binding limits it to no surface.
+func workerKickIDs(reg *anchor.Registry) []string {
+	ids := informKickIDs(reg, "worker-")
+	for _, b := range reg.AllInform() {
+		if b != nil && b.IsInform() && strings.HasPrefix(b.Render, "coordinator-") && b.Selector.Surface == "" && !slices.Contains(ids, b.Render) {
+			ids = append(ids, b.Render)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
 // coordinatorKicksNameOnlyOffered verifies every non-phase coordinator kick
 // across the coordinator host states and anchor envelopes.
 func coordinatorKicksNameOnlyOffered(r *invariants.Run) {
@@ -306,6 +319,7 @@ func closeoutTurnReader(st hoststate.CoordinatorState, worker bool) (prompts.Rea
 		RootCount:             st.RootCount,
 		HasGit:                st.HasGit,
 		HasAnyGitRoot:         st.HasAnyGitRoot,
+		WorkerLeg:             worker,
 		WebSearch:             st.WebSearch,
 		CommandExternalHidden: st.CommandExternalHidden,
 		SessionScratchDir:     st.SessionScratchDir,
@@ -347,7 +361,7 @@ func workerKicksNameOnlyOffered(r *invariants.Run) {
 	r.Must(err)
 	sweep := newKickSweep(stock(r), anchorReg, hoststate.NewRenderCache(), func(v string) { r.Report("%s", v) })
 	sweep.envelopes = canonicalKickEnvelope
-	r.Must(sweep.workerKicks(context.Background(), anchorReg, informKickIDs(anchorReg, "worker-"), reps))
+	r.Must(sweep.workerKicks(context.Background(), anchorReg, workerKickIDs(anchorReg), reps))
 	r.Expect(sweep.rendered, "worker kick renders")
 }
 
@@ -365,6 +379,7 @@ func workerCloseoutReader(ws hoststate.WorkerState) (prompts.Reader, error) {
 		HasGit:                ws.HasGit,
 		HasAnyGitRoot:         ws.HasAnyGitRoot,
 		OnWorkerBranch:        ws.OnWorkerBranch,
+		WorkerLeg:             true,
 		WebSearch:             ws.WebSearch,
 		CommandExternalHidden: ws.CommandExternalHidden,
 	}, prompts.TurnProjection{

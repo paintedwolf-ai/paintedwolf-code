@@ -35,7 +35,7 @@ Stop when every checklist row is closed by an integrated overlay, an explicit re
 - [Parallelize a configuration matrix](references/parallelize_a_configuration_matrix.md): one contract across platforms, versions, providers, or flags.
 - [Parallelize independent fixes](references/parallelize_independent_fixes.md): separable failures partitioned by root cause on disjoint paths.
 - [Sweep a policy class](references/sweep_a_policy_class.md): one rule applied across scope with a regression guard.
-{% else %}The procedure and references are held by the coordinator; request specifics in your report if needed.
+{% else %}The procedure and references are for a session that can dispatch workers; put what you need from them in your report.
 {% endif %}
 ## Report
 

@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -17,11 +16,12 @@ type Bus struct {
 	kicks    *kick.KickEngine
 	registry *Registry
 	inject   *prompts.InjectRenderer
+	sessions SessionLookup
 }
 
 // NewBus creates an inform bus.
 func NewBus(kicks *kick.KickEngine) *Bus {
-	b := &Bus{kicks: kicks, registry: DefaultRegistry()}
+	b := &Bus{kicks: kicks, registry: DefaultRegistry(), sessions: noSessions}
 	b.bindKickHintLookup()
 	return b
 }
@@ -66,9 +66,13 @@ func (b *Bus) Kicks() *kick.KickEngine {
 	return b.kicks
 }
 
-// Emit queues an inform with its catalog surface.
+// Emit queues an inform for the surface its session reads on.
 func (b *Bus) Emit(ctx context.Context, sessionID string, id ID, partial Envelope) {
-	b.EmitMatch(ctx, sessionID, id, partial, MatchContext{Surface: anchorcatalog.SurfaceFor(string(id))})
+	sessionID = strings.TrimSpace(sessionID)
+	if b == nil || sessionID == "" {
+		return
+	}
+	b.EmitMatch(ctx, sessionID, id, partial, MatchContext{Surface: b.surfaceFor(ctx, sessionID, id)})
 }
 
 // EmitMatch queues an inform with selector facts.
@@ -153,7 +157,7 @@ func (b *Bus) EmitEager(ctx context.Context, sessionID string, id ID, data map[s
 	if reg == nil {
 		return
 	}
-	binding, err := reg.ResolveInform(id, MatchContext{SessionID: sessionID, Surface: anchorcatalog.SurfaceFor(string(id))})
+	binding, err := reg.ResolveInform(id, MatchContext{SessionID: sessionID, Surface: b.surfaceFor(ctx, sessionID, id)})
 	if err != nil || binding == nil || strings.TrimSpace(binding.Render) == "" {
 		return
 	}

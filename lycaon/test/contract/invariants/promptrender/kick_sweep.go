@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -247,9 +248,28 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 	return nil
 }
 
+// editorTurnReps are the readers of the two editor presets: turns in a chat the
+// user addresses, without a coordinator surface.
+func editorTurnReps(ctx context.Context, reps []workerRep) ([]workerRep, error) {
+	overlay, err := stockWorkerOverlay(reps)
+	if err != nil {
+		return nil, err
+	}
+	var out []workerRep
+	for _, profileID := range []string{editorturn.InspectToolProfileID, editorturn.ToolProfileID} {
+		rep, err := stockEditorRep(ctx, overlay, profileID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rep)
+	}
+	return out, nil
+}
+
 // workerKicks renders every worker kick for leg-holding workers, the canonical
 // fixture across every worker authority and each further fixture across one
-// worker per distinct reader.
+// worker per distinct reader. A notice shared with chats also renders for the
+// editor turns.
 func (k *kickSweep) workerKicks(ctx context.Context, anchorReg *anchor.Registry, kicks []string, allReps []workerRep) error {
 	var reps []workerRep
 	for _, wr := range allReps {
@@ -257,9 +277,21 @@ func (k *kickSweep) workerKicks(ctx context.Context, anchorReg *anchor.Registry,
 			reps = append(reps, wr)
 		}
 	}
+	editors, err := editorTurnReps(ctx, allReps)
+	if err != nil {
+		return err
+	}
 	distinct := distinctReaderIndexes(len(reps), func(i int) prompts.Reader { return reps[i].auth.Reader })
 	for _, kick := range kicks {
+		shared := strings.HasPrefix(kick, "coordinator-")
 		for envIdx, envBase := range k.envelopes(anchorReg, kick) {
+			if shared {
+				for _, editor := range editors {
+					if err := k.workerKick(ctx, kick, envBase, editor); err != nil {
+						return err
+					}
+				}
+			}
 			indexes := distinct
 			if envIdx == 0 {
 				indexes = allIndexes(len(reps))

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/descriptors"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -123,6 +125,21 @@ type PromptSubmissionInputUpdate struct {
 type PromptSubmissionFailure struct {
 	Message string
 	Code    string
+}
+
+// PromptSubmissionFailureFromError builds the persisted failure record for a
+// prompt submission error, preserving any structured notice code.
+func PromptSubmissionFailureFromError(err error) PromptSubmissionFailure {
+	if err == nil {
+		return PromptSubmissionFailure{}
+	}
+	failure := PromptSubmissionFailure{Message: err.Error()}
+	if descriptors.Classify(err) != descriptors.NoLimit {
+		failure.Code = string(api.NoticeCodePromptFileLimit)
+	} else if code, ok := noticeerr.CodeOf(err); ok {
+		failure.Code = string(code)
+	}
+	return failure
 }
 
 // PromptAttachmentRetention is one durable blob-retention claim.

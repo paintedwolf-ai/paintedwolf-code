@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/queue"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
@@ -269,7 +270,7 @@ func (m *Service) dispatchPromptSubmissions(ctx context.Context, sessionID, targ
 			return Result(row)
 		}
 		drafts := queued[1:]
-		if m.queue != nil && m.queue.Snapshot(sessionID).Hold {
+		if m.queueHeld(ctx, sessionID) {
 			drafts = queued
 		}
 		if err := m.routeWaitingQueueableSubmissions(ctx, drafts); err != nil {
@@ -332,6 +333,22 @@ func (m *Service) waitingPromptSubmissionResult(ctx context.Context, targetID st
 		return &promptresult.Result{}, nil
 	}
 	return Result(row)
+}
+
+// queueHeld reports whether the session's drafts wait for the person. A hold
+// that cannot be read holds them, and the draft shows it.
+func (m *Service) queueHeld(ctx context.Context, sessionID string) bool {
+	if m.queue == nil {
+		return false
+	}
+	held, err := m.queue.Held(sessionID, func() (queue.HoldState, error) {
+		state, readErr := m.submissionStore.QueueHold(ctx, sessionID)
+		return queue.HoldState{Paused: state.Paused, ArrangingClients: state.ArrangingClients}, readErr
+	})
+	if err != nil {
+		slog.ErrorContext(ctx, "the stored hold of a queue is unreadable; the queue waits", "session_id", sessionID, "error", err)
+	}
+	return held
 }
 
 func (m *Service) routeWaitingQueueableSubmissions(ctx context.Context, rows []store.PromptSubmission) error {

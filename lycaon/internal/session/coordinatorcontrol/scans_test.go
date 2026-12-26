@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	setupanchor "github.com/lycaon/lycaon/internal/testsetup/anchor"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 	"reflect"
 	"testing"
@@ -43,6 +44,7 @@ func (scanEvidence) ActiveRunOwnsScanEvidence(_ context.Context, id string) bool
 func TestScanDeltaPagesRecipientsWithoutDuplicatingWorkflowEvidence(t *testing.T) {
 	setupanchor.Install()
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
+	rt.Anchors().SetSessions(testutil.ChatSession)
 	recipients := &scanRecipients{t: t}
 	scans := &Scans{Runtime: rt, Sessions: recipients, Evidence: scanEvidence{}}
 	findings := []api.SecurityFinding{{RuleID: "rule", Message: "observed finding"}}

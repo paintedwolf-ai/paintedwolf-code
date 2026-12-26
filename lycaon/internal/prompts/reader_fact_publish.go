@@ -25,6 +25,7 @@ func publishSessionScalars(sessionPub *ReaderSourcePublisher, host HostFacts, ha
 		PublishReaderScalar(sessionPub, ReaderFactHasGit, host.HasGit),
 		PublishReaderScalar(sessionPub, ReaderFactHasAnyGitRoot, hasAnyGit),
 		PublishReaderScalar(sessionPub, ReaderFactOnWorkerBranch, host.OnWorkerBranch),
+		PublishReaderScalar(sessionPub, ReaderFactWorkerLeg, host.WorkerLeg),
 		PublishReaderScalar(sessionPub, ReaderFactReviewsConfinedWrites, host.ReviewsConfinedWrites),
 		PublishReaderScalar(sessionPub, ReaderFactSessionMode, host.SessionMode),
 		PublishReaderScalar(sessionPub, ReaderFactSessionScratchDir, strings.TrimSpace(host.SessionScratchDir)),
