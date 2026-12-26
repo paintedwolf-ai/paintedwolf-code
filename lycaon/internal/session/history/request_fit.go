@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/session/promptassembly"
@@ -59,6 +60,7 @@ func (m *Service) PreviewFitRequest(ctx context.Context, sess *api.Session, hist
 
 func (m *Service) fitRequestRun(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies, preview bool) (modelcall.CompletionRequest, error) {
 	ctx = toolreach.WithRequest(ctx, requestReachFromCompletionRequest(req))
+	callerProjected := requestHasProjectedTranscript(req.Messages)
 	history, req, err := prepareRequestHistory(ctx, m, sess, history, req)
 	if err != nil {
 		return req, err
@@ -68,12 +70,32 @@ func (m *Service) fitRequestRun(ctx context.Context, sess *api.Session, history 
 		err = validateRequestIntent(history, fitted.Messages)
 	}
 	if !preview && err == nil && m != nil && sess != nil {
+		if callerProjected {
+			fitted.Messages = transcript.Project(fitted.Messages)
+		}
 		historyState := buildHistoryCutState(*build, history, fitted.Messages, m.cutoffs.consumeRebuilt(sess.ID))
 		facts := historyState.Facts()
 		fitted.Debug.HistoryCut = facts
 		attachFittedProvenance(&fitted, sess.ID, facts, historyState, nil)
 	}
 	return fitted, err
+}
+
+func requestHasProjectedTranscript(messages []api.Message) bool {
+	hasProjected := false
+	hasNotice := false
+	for _, msg := range messages {
+		if msg.RequestAssembly.ModelProjected {
+			hasProjected = true
+		}
+		if transcript.HasAuthorityNotice(msg) {
+			hasNotice = true
+		}
+		if hasProjected && hasNotice {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Service) prepareRequestBuild(
