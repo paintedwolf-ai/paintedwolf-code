@@ -233,3 +233,24 @@ func TestRecoveryFormatProtectsUnconfirmedPriorEnvelope(t *testing.T) {
 		t.Fatal("unverified prior bytes persisted without protection")
 	}
 }
+
+func TestRetargetRecoveryPreservesRecordedNames(t *testing.T) {
+	ctx := t.Context()
+	f := newExternalFixture(t, map[string]string{"z": "other\n", " z": "moved\n"})
+	moved := f.open(t, " z")
+	other := f.open(t, "z")
+	op := uuid.NewString()
+	_, err := f.service.PrepareRetarget(ctx, f.project, projectsource.SourceRenamePlan{OperationID: op, RootID: f.rootID, From: " z", To: " "})
+	testutil.FailErr(t, "prepare exact rename", err)
+	mutations := projectsource.NewSourceMutationService(f.store.db, nil)
+	_, err = mutations.Rename(ctx, op, f.project, projectsource.SourceRenameRequest{RootID: f.rootID, From: " z", To: " "})
+	testutil.FailErr(t, "rename", err)
+	testutil.FailErr(t, "resolve pending rename", f.service.ReconcilePendingRetargets(ctx))
+	for id, want := range map[string]string{moved.ID: " ", other.ID: "z"} {
+		got, err := f.store.Get(ctx, id)
+		testutil.FailErr(t, "read recovered document", err)
+		if got.Path != want {
+			t.Fatalf("recovered path %q, want %q", got.Path, want)
+		}
+	}
+}

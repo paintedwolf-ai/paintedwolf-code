@@ -3,7 +3,11 @@ package editordoc
 import (
 	"database/sql"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -213,5 +217,100 @@ func TestPromotedDocumentIgnoresUntrackedPath(t *testing.T) {
 	hold := holdPromoted(t, f, "untracked.txt")
 	if results := promote(t, f, hold, promotedSync(f, "untracked.txt", 1)); len(results) != 0 {
 		t.Fatalf("untracked path staged: %+v", results)
+	}
+}
+
+func TestPromotionHoldsOnlyTheExactDocument(t *testing.T) {
+	for _, path := range []string{" z", " ", "z "} {
+		t.Run(fmt.Sprintf("%q", path), func(t *testing.T) {
+			files := map[string]string{"z": "base\n", " z": "other\n", " ": "space\n", "z ": "tail\n"}
+			f := newExternalFixture(t, files)
+			document := f.open(t, path)
+			if document.Path != path || document.Draft != files[path] {
+				t.Fatalf("opening %q returned %q with bytes %q", path, document.Path, document.Draft)
+			}
+			hold := holdPromoted(t, f, " z", "z", " ", "z ")
+			defer hold.Release(t.Context(), false)
+			var syncs []PromotedDocumentSync
+			for name, base := range files {
+				f.write(t, name, base+"landed\n")
+				syncs = append(syncs, promotedSync(f, name, 2))
+			}
+			results := promote(t, f, hold, syncs...)
+			got := results[PathRef{RootID: f.rootID, Path: path}]
+			if len(results) != 1 || got.DocumentID != document.ID || got.TextAfter == nil {
+				t.Fatalf("staged %q under %+v", path, results)
+			}
+			stored, err := f.store.Get(t.Context(), document.ID)
+			testutil.FailErr(t, "read promoted document", err)
+			if stored.Path != path || stored.Draft != files[path]+"landed\n" {
+				t.Fatalf("document %q has path %q and content %q", path, stored.Path, stored.Draft)
+			}
+			var job string
+			testutil.FailErr(t, "read landed author", f.store.db.QueryRowContext(t.Context(),
+				"SELECT job_id FROM source_text_contributions WHERE document_id=? AND revision=?", document.ID, stored.Revision).Scan(&job))
+			if job != "worker-job-42" {
+				t.Fatalf("author on %q = %q", path, job)
+			}
+		})
+	}
+}
+
+func TestDuplicatePromotionRejectedBeforeAnyWrite(t *testing.T) {
+	f := newExternalFixture(t, map[string]string{"z": "base\n"})
+	f.open(t, "z")
+	ref := PathRef{RootID: f.rootID, Path: "z"}
+	hold, err := f.service.HoldPromotedDocuments(t.Context(), f.project, []PathRef{ref, ref})
+	if err == nil {
+		hold.Release(t.Context(), false)
+		t.Fatal("accepted two imports for the same document")
+	}
+	body, err := os.ReadFile(filepath.Join(f.root, "z"))
+	testutil.FailErr(t, "read project", err)
+	if string(body) != "base\n" {
+		t.Fatalf("refused promotion changed file to %q", body)
+	}
+	next := holdPromoted(t, f, "z")
+	f.write(t, "z", "next\n")
+	if got := promote(t, f, next, promotedSync(f, "z", 3)); len(got) != 1 {
+		t.Fatal("a refused promotion left the document reserved")
+	}
+}
+
+func TestDocumentLockSetAcquiresEachKeyOnce(t *testing.T) {
+	s := &Service{}
+	opener := documentOpener{s: s}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 2 {
+			unlock := opener.lockDocuments([]string{"b", "a", "a", " b "})
+			unlock()
+		}
+	}()
+	select {
+	case <-done:
+		if len(s.docLocks.locks) != 0 {
+			t.Fatalf("remaining document locks = %d", len(s.docLocks.locks))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("duplicate keys prevented document lock acquisition or release")
+	}
+}
+
+func TestPromotionReleaseObservesOnlyTheSelectedName(t *testing.T) {
+	f := newExternalFixture(t, map[string]string{"z": "first\n", " z": "second\n"})
+	first := f.open(t, "z")
+	second := f.open(t, " z")
+	hold := holdPromoted(t, f, " z")
+	f.write(t, "z", "unselected\n")
+	f.write(t, " z", "selected\n")
+	hold.Release(t.Context(), false)
+	for id, want := range map[string]string{first.ID: "first\n", second.ID: "selected\n"} {
+		got, err := f.store.Get(t.Context(), id)
+		testutil.FailErr(t, "read observed document", err)
+		if got.Draft != want {
+			t.Errorf("document %q after release = %q, want %q", got.Path, got.Draft, want)
+		}
 	}
 }
