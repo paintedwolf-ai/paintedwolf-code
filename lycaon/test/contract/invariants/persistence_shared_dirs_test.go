@@ -146,6 +146,7 @@ func wipe() { fs.RemoveTreeGuarded() }`,
 func wipe() { b.RemoveTree() }`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			seed := invariantstest.With(files, map[string]string{
 				"lycaon/internal/project/wipe.go": "package project\n" + code,
 			})
