@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -63,6 +64,17 @@ func TestDatabaseStopRecordsCopyRefused(t *testing.T) {
 	}
 	if code, text := databaseGuestRefusal(cause); code != "COMMAND_RECORDS_COPY_REFUSED" || text != code {
 		t.Fatalf("databaseGuestRefusal = %q %q, want COMMAND_RECORDS_COPY_REFUSED", code, text)
+	}
+}
+
+func TestDatabaseGuestRefusalUsesPolicyCauseSentence(t *testing.T) {
+	code, text := databaseGuestRefusal(shell.ErrReadOnly)
+	if code != "COMMAND_DATABASE_STOPPED" {
+		t.Fatalf("code = %q, want COMMAND_DATABASE_STOPPED", code)
+	}
+	want := guidance.ReasonCause(code, map[string]any{"database_reason": string(shell.ReadOnly)})
+	if want == "" || text != want {
+		t.Fatalf("text = %q, want policy cause %q", text, want)
 	}
 }
 
