@@ -703,6 +703,7 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 		carryOverlayDescendants(a.overlay, a.readObjects, a.dirModTime, a.canonicalKey, oldKey, newTarget, !oldNode.createdInOverlay)
 	}
 	if existedOld {
+		recordDiskRemoval(a.diskRemovals, a.canonicalKey, oldHostOrig, oldNode.mode, a.allocSeqLocked(), parentOpID, nil, nil)
 		a.overlay[oldKey] = &overlayNode{
 			kind:        nodeTombstone,
 			target:      oldTarget,
