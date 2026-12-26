@@ -40,7 +40,7 @@ func materializedBranchLostItsView(branchRoot string) bool {
 		return true
 	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
-	return err == nil && meta.PreparationKind == adapter.PreparationMaterialized && meta.SelectionReason != ""
+	return err == nil && meta.SnapshotComplete && meta.PreparationKind == adapter.PreparationMaterialized && meta.SelectionReason != ""
 }
 
 func branchTargetDirs(branchRoot string, grants []adapter.RootGrant) (map[string]string, error) {
@@ -102,7 +102,7 @@ func (m *Manager) prepareMaterializedWorkspaceView(ctx context.Context, binding 
 		HiddenNames: m.hiddenEngineNames(),
 		Identity:    claim.ClaimIdentity{WorkerID: binding.ID, ProjectID: projectID, ViewID: binding.ID, SourceGeneration: 1},
 		Storage: claim.ClaimStorage{
-			RuntimeDir:     filepath.Join(m.branchRoot, adapterRuntimeDirName, projKey),
+			RuntimeDir:     workerRuntimeDir(m.branchRoot, binding.Root),
 			BackingDir:     filepath.Join(metaDir, "backing"),
 			MetadataPath:   filepath.Join(metaDir, "view-metadata.json"),
 			TargetRootDirs: targetDirs,
@@ -224,7 +224,7 @@ func (m *Manager) settleMaterializedRuntime(ctx context.Context, branchRoot stri
 
 func isMaterializedBranch(branchRoot string) bool {
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
-	return err == nil && meta.PreparationKind == adapter.PreparationMaterialized
+	return err == nil && meta.SnapshotComplete && meta.PreparationKind == adapter.PreparationMaterialized
 }
 
 // settleEvictedMaterializedView drops the live view of a tree retention just reclaimed.
@@ -435,7 +435,7 @@ func (m *Manager) reopenMaterializedBranch(ctx context.Context, branchRoot, jobI
 		return nil, err
 	}
 	view, err := eager.Reopen(ctx, adapter.ReopenRequest{
-		ViewID: viewID, RuntimeDir: filepath.Join(m.branchRoot, adapterRuntimeDirName, filepath.Base(filepath.Dir(branchRoot))),
+		ViewID: viewID, RuntimeDir: workerRuntimeDir(m.branchRoot, branchRoot),
 		BackingDir: backing, StatManifestPath: enginepaths.StatManifestForBranchRoot(branchRoot),
 		WorkspaceDirs: targets, PristineDir: enginepaths.PristineTreeForBranchRoot(branchRoot), ParentLayers: parentLayers,
 	})

@@ -58,10 +58,16 @@ func OpenPrivateGit(branchRoot string) (*privategit.Manager, error) {
 	return privategit.NewManager(privategit.ManagerConfig{BackingDir: enginepaths.PrivateGitDirUnder(branchRoot)})
 }
 
+// workerRuntimeDir places new and rebuilt views under the same project key.
+// Recovery uses the actual directory saved with the mount identity.
+func workerRuntimeDir(base, root string) string {
+	return filepath.Join(base, adapterRuntimeDirName, filepath.Base(filepath.Dir(root)))
+}
+
 // branchRuntimeDir is the adapter runtime directory of a branch's project, beside its branches.
 func branchRuntimeDir(branchRoot string) string {
 	clean := filepath.Clean(branchRoot)
-	return filepath.Join(filepath.Dir(filepath.Dir(clean)), adapterRuntimeDirName, filepath.Base(filepath.Dir(clean)))
+	return workerRuntimeDir(filepath.Dir(filepath.Dir(clean)), clean)
 }
 
 // BranchGitObjectStores are the engine's retained object stores a branch's repositories borrow from,

@@ -173,7 +173,7 @@ func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Bindi
 			SourceGeneration: 1,
 		},
 		Storage: claim.ClaimStorage{
-			RuntimeDir:     filepath.Join(m.branchRoot, adapterRuntimeDirName, projKey),
+			RuntimeDir:     workerRuntimeDir(m.branchRoot, binding.Root),
 			BackingDir:     filepath.Join(metaDir, "backing"),
 			MetadataPath:   filepath.Join(metaDir, "view-metadata.json"),
 			TargetRootDirs: targetDirs,

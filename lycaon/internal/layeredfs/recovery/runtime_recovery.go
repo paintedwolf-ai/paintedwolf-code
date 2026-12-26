@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -56,7 +57,14 @@ func (c *Coordinator) AdoptRecordedView(v RecordedView) error {
 		return err
 	}
 	if ok {
-		ident.Connections = v.Connections
+		for _, next := range v.Connections {
+			if next.ViewID != v.ViewID || next.AdapterID != ident.AdapterID {
+				return ErrCorruptRecoveryMetadata
+			}
+			if !slices.Contains(ident.Connections, next) {
+				ident.Connections = append(ident.Connections, next)
+			}
+		}
 		ident.Mounted = ident.Mounted || v.Mounted
 	} else {
 		ident = MountIdentityRecord{

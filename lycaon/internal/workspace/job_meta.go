@@ -156,14 +156,18 @@ func normalizeLoadedJobMeta(meta *JobMeta) error {
 		if meta.PreparationKind == adapter.PreparationMounted || meta.VisibilityMode == adapter.VisibilityLive {
 			return fmt.Errorf("format v1 worker metadata cannot declare mounted or live view")
 		}
-		if meta.AdapterID == "" {
-			meta.AdapterID = adapter.AdapterEagerCopy
-		}
-		if meta.PreparationKind == "" {
-			meta.PreparationKind = adapter.PreparationMaterialized
-		}
-		if meta.VisibilityMode == "" {
-			meta.VisibilityMode = adapter.VisibilityFixed
+		// The skeleton precedes the adapter claim. Only a completed
+		// legacy snapshot identifies a materialized tree.
+		if meta.SnapshotComplete {
+			if meta.AdapterID == "" {
+				meta.AdapterID = adapter.AdapterEagerCopy
+			}
+			if meta.PreparationKind == "" {
+				meta.PreparationKind = adapter.PreparationMaterialized
+			}
+			if meta.VisibilityMode == "" {
+				meta.VisibilityMode = adapter.VisibilityFixed
+			}
 		}
 	} else if meta.VisibilityMode == "" {
 		switch meta.PreparationKind {
