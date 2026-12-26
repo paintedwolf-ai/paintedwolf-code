@@ -99,6 +99,7 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 		return false, fmt.Errorf("worker folder %s has no owner", ref.Folder)
 	}
 	empty := row.ID != "" && !disposedResult(api.WorkerMergeStatus(row.MergeStatus.String))
+	var reviewCheckpoint string
 	if empty {
 		round, found, err := workerrecords.New(s.db).RoundByJob(ctx, row.ID)
 		if err != nil {
@@ -110,9 +111,11 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 			if err := db.UnmarshalJSON(row.ScopeJson, &scope); err != nil {
 				return false, err
 			}
-			if _, review := round.Subject(); !review || scope.Mode != api.TaskScopeModeRead {
+			subject, review := round.Subject()
+			if !review || scope.Mode != api.TaskScopeModeRead {
 				return false, workspace.ErrBranchRetained
 			}
+			reviewCheckpoint = subject.CheckpointID
 		} else if holders > 1 || found {
 			ok, err := cleanRound(row)
 			if err != nil || !ok {
@@ -143,7 +146,7 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 				if projectDisconnected(root) {
 					return false, workspace.ErrBranchRetained
 				}
-				if _, err := workspace.InspectBranch(ctx, root, workspace.ReleaseEmptyBranch, workspace.BranchEvidence{Storage: proof, Baseline: task.WorkspaceBaselinePath}); err != nil {
+				if _, err := workspace.InspectBranch(ctx, root, workspace.ReleaseEmptyBranch, workspace.BranchEvidence{Storage: proof, Baseline: task.WorkspaceBaselinePath, ReviewCheckpoint: reviewCheckpoint}); err != nil {
 					return false, err
 				}
 			} else if err := verifyDisposedTree(ctx, task, proof); err != nil {

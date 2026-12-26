@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session"
@@ -22,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workerlane"
@@ -220,7 +222,7 @@ func TestPreviewAndPromoteLeaveLaterChangesAlone(t *testing.T) {
 }
 
 func TestEachLaneRoundPublishesItsOwnResult(t *testing.T) {
-	for _, mode := range []string{"copy", "mount", "settled", "review", "conflict", "clean", "inherited", "failed-first", "failed-last", "unreadable", "missing", "null", "duplicate", "offline"} {
+	for _, mode := range []string{"copy", "mount", "settled", "review", "conflict", "git-review", "git-edit", "clean", "inherited", "failed-first", "failed-last", "unreadable", "missing", "null", "duplicate", "offline"} {
 		t.Run(mode, func(t *testing.T) {
 			checkLaneResult(t, mode)
 		})
@@ -255,7 +257,12 @@ func checkLaneResult(t *testing.T, mode string) {
 	q.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
 	branches := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches")
 	selector := platform.NewSelector(platform.Config{})
-	if mode != "copy" && mode != "review" && mode != "conflict" {
+	if mode == "git-review" || mode == "git-edit" {
+		selector = workspace.HostSelector()
+		selector.BudgetFor = adaptertest.ZeroBudget
+		skipWithoutMount(t, selector)
+		gittest.InitCommit(t, dir, "initial")
+	} else if mode != "copy" && mode != "review" && mode != "conflict" {
 		selector = fixtureMountedSelector()
 	}
 	recovery := openFixtureRecovery(t, branches)
@@ -282,7 +289,7 @@ func checkLaneResult(t *testing.T, mode string) {
 		testutil.FailErr(t, "admit r1", err)
 	})
 	switch mode {
-	case "review", "conflict":
+	case "review", "conflict", "git-review", "git-edit":
 		f.review(t, r1, mode)
 	case "copy", "mount", "settled":
 		f.publish(t, mode, r1)
@@ -327,6 +334,12 @@ func (f laneRounds) review(t *testing.T, r1 *api.WorkerTask, mode string) {
 	sqlDB, q, coord, records := f.database, f.services.Queue, f.coord, f.records
 	ctx := t.Context()
 	testutil.FailErr(t, "edit subject", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "main.go"), []byte("package updated\n"), 0o644))
+	var head string
+	if mode == "git-review" || mode == "git-edit" {
+		defer func() { testutil.FailErr(t, "settle writer", f.manager.SettleBranchRuntime(ctx, r1.WorkspaceRoot, nil)) }()
+		gittest.CommitAll(t, r1.WorkspaceRoot, "review this")
+		head = gittest.Run(t, r1.WorkspaceRoot, "rev-parse", "HEAD")
+	}
 	f.complete(t, r1)
 	_, checkpoint, err := workspace.ReadBranchCheckpoint(r1.WorkspaceRoot)
 	testutil.FailErr(t, "read subject checkpoint", err)
@@ -348,6 +361,19 @@ func (f laneRounds) review(t *testing.T, r1 *api.WorkerTask, mode string) {
 		})
 		testutil.FailErr(t, "admit review", err)
 	})
+	if head != "" {
+		defer func() {
+			if mounted, err := differentDevice(first.WorkspaceRoot); err == nil && mounted {
+				testutil.FailErr(t, "settle reader", f.manager.SettleBranchRuntime(ctx, first.WorkspaceRoot, nil))
+			}
+		}()
+		if mounted, err := differentDevice(first.WorkspaceRoot); !mounted || err != nil {
+			t.Fatalf("review mount: %v, %v", mounted, err)
+		}
+		if got := gittest.Run(t, first.WorkspaceRoot, "rev-parse", "HEAD"); got != head {
+			t.Fatalf("reader started at %q, want %q", got, head)
+		}
+	}
 	f.complete(t, first)
 	next := f.claimAs(t, "read-2", child, agent, scope, func() {
 		_, err := records.StartRound(ctx, coord, workerrecords.Op{ID: "again"}, reader.WorkerID, workerrecords.RoundStart{
@@ -359,6 +385,9 @@ func (f laneRounds) review(t *testing.T, r1 *api.WorkerTask, mode string) {
 		t.Fatal("review did not reuse its sealed folder")
 	}
 	f.complete(t, next)
+	if mode == "git-edit" {
+		gittest.Run(t, next.WorkspaceRoot, "branch", "after-review")
+	}
 	_, err = records.Close(ctx, coord, workerrecords.Op{ID: "close"}, reader.WorkerID, "done")
 	testutil.FailErr(t, "close reader", err)
 	if mode == "conflict" {
@@ -388,10 +417,18 @@ func (f laneRounds) review(t *testing.T, r1 *api.WorkerTask, mode string) {
 		return
 	}
 	n, err := q.Branches.ReleaseDisposedBranches(ctx)
+	if mode == "git-edit" {
+		if n != 0 {
+			t.Fatalf("removed changed repository: %d, %v", n, err)
+		}
+		return
+	}
 	if n != 1 || err != nil {
 		t.Fatalf("review folder not released: %d, %v", n, err)
 	}
-	assertFileHolds(t, filepath.Join(r1.WorkspaceRoot, "main.go"), "package updated\n")
+	if head == "" {
+		assertFileHolds(t, filepath.Join(r1.WorkspaceRoot, "main.go"), "package updated\n")
+	}
 }
 
 func (f laneRounds) release(t *testing.T, mode string, r1 *api.WorkerTask) {

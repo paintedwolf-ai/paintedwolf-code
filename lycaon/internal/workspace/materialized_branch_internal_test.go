@@ -387,7 +387,7 @@ func TestABranchWithoutAManifestKeepsItsBaselinePath(t *testing.T) {
 	if BranchUsesCheckpoints(root) {
 		t.Fatal("a retained materialized branch keeps its baseline")
 	}
-	if _, handled, err := viewChanges(t.Context(), root, ReviewBranch, ""); handled || err != nil {
+	if _, handled, err := viewChanges(t.Context(), root, ReviewBranch, BranchEvidence{}); handled || err != nil {
 		t.Fatalf("handled=%v err=%v", handled, err)
 	}
 }

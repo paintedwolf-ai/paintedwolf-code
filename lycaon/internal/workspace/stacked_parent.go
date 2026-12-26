@@ -155,7 +155,10 @@ func hasExplicitParentEntry(layers []layeredfs.ParentLayer, path layeredfs.Quali
 	return false, nil
 }
 
-func surveyParents(ctx context.Context, root string, meta JobMeta) (recovery.StackedParents, error) {
+func surveyParents(ctx context.Context, root string, meta JobMeta, storage *recovery.WorkingProof) (recovery.StackedParents, error) {
+	if storage != nil {
+		return storage.Preparation(ctx, meta.ParentCheckpointIDs)
+	}
 	if len(meta.ParentCheckpointIDs) == 0 {
 		return recovery.StackedParents{}, nil
 	}

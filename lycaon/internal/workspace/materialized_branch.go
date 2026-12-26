@@ -512,7 +512,7 @@ func (m *Manager) adoptRecoveredMaterializedView(ctx context.Context, branchRoot
 
 // materializedViewOf finds a branch's materialized view: the live one, one an earlier process left
 // that recovery offered, or, for a read alone, one reopened just to list changes.
-func materializedViewOf(ctx context.Context, branchRoot string) (*adapter.PreparedView, bool, error) {
+func materializedViewOf(ctx context.Context, branchRoot string, storage *recovery.WorkingProof) (*adapter.PreparedView, bool, error) {
 	clean := filepath.Clean(branchRoot)
 	branchClaimsMu.RLock()
 	rec, ok := branchClaimStates[clean]
@@ -524,7 +524,7 @@ func materializedViewOf(ctx context.Context, branchRoot string) (*adapter.Prepar
 		if _, err := rec.reopen(ctx); err != nil {
 			return nil, true, err
 		}
-		return materializedViewOf(ctx, clean)
+		return materializedViewOf(ctx, clean, storage)
 	}
 	manifest := enginepaths.StatManifestForBranchRoot(clean)
 	if _, err := os.Lstat(manifest); errors.Is(err, os.ErrNotExist) {
@@ -532,17 +532,17 @@ func materializedViewOf(ctx context.Context, branchRoot string) (*adapter.Prepar
 	} else if err != nil {
 		return nil, true, err
 	}
-	view, err := reopenForRead(ctx, clean, manifest)
+	view, err := reopenForRead(ctx, clean, manifest, storage)
 	return view, true, err
 }
 
-func reopenForRead(ctx context.Context, branchRoot, manifest string) (*adapter.PreparedView, error) {
+func reopenForRead(ctx context.Context, branchRoot, manifest string, storage *recovery.WorkingProof) (*adapter.PreparedView, error) {
 	metaDir, viewID := enginepaths.MetaDirForBranchRoot(branchRoot), filepath.Base(branchRoot)+"-read"
 	meta, err := LoadJobMeta(metaDir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	parents, err := surveyParents(ctx, branchRoot, meta)
+	parents, err := surveyParents(ctx, branchRoot, meta, storage)
 	if err != nil {
 		return nil, err
 	}
@@ -557,8 +557,8 @@ func reopenForRead(ctx context.Context, branchRoot, manifest string) (*adapter.P
 	})
 }
 
-func materializedDivergencePaths(ctx context.Context, branchRoot string, use BranchUse) ([]layeredfs.QualifiedPath, bool, error) {
-	view, ok, err := materializedViewOf(ctx, branchRoot)
+func materializedDivergencePaths(ctx context.Context, branchRoot string, use BranchUse, storage *recovery.WorkingProof) ([]layeredfs.QualifiedPath, bool, error) {
+	view, ok, err := materializedViewOf(ctx, branchRoot, storage)
 	if !ok || err != nil {
 		return nil, ok, err
 	}
@@ -580,7 +580,7 @@ func materializedDivergencePaths(ctx context.Context, branchRoot string, use Bra
 }
 
 func materializedChangedWorkingFiles(ctx context.Context, branchRoot string) ([]recovery.ChangedWorkingFile, error) {
-	view, ok, err := materializedViewOf(ctx, branchRoot)
+	view, ok, err := materializedViewOf(ctx, branchRoot, nil)
 	if err != nil {
 		return nil, err
 	}
