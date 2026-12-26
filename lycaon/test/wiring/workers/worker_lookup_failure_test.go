@@ -5,8 +5,11 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -59,5 +62,71 @@ func TestWorkerTaskLookupFailureStopsReadScopedTurn(t *testing.T) {
 	testutil.FailErr(t, "count child tool calls", err)
 	if receipts != 0 {
 		t.Errorf("worker dispatched %d tool calls after the failed lookup", receipts)
+	}
+}
+
+type instructionReads struct {
+	task  *api.WorkerTask
+	fault error
+}
+
+func (r *instructionReads) GetLatestByChildSessionID(context.Context, string) (*api.WorkerTask, bool) {
+	return r.task, true
+}
+
+func (r *instructionReads) PhaseForRun(context.Context, string) (string, error) {
+	if r.fault != nil {
+		err := r.fault
+		r.fault = nil
+		return "", err
+	}
+	return "execute", nil
+}
+
+func TestWorkerInstructionReadStopsBeforeModel(t *testing.T) {
+	ctx := t.Context()
+	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
+		{Pattern: ".", Text: wiring.MockWorkerCompletionJSON("complete", "Surveyed.", []string{"survey"})},
+	}}))
+	h := wiring.BuildForTest(t, wiring.WithLLMClient(rec), wiring.WithoutCoordinatorLoop())
+	dir := t.TempDir()
+	parent, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, dir)
+	testutil.FailErr(t, "create session", err)
+	child, err := h.Sessions.Manager.Workers.SpawnChild(ctx, parent.ID, api.SpawnChildRequest{AgentType: orchestration.ProfileRepoResearcher, Prompt: "survey"})
+	testutil.FailErr(t, "spawn worker", err)
+	id := bindLegToolsJob(t, h, child, child.AgentType, dir)
+	q := h.Workers.Queue
+	claim := func() *api.WorkerTask {
+		t.Helper()
+		task, err := q.ClaimNext(ctx, worker.ClaimRequest{ProjectID: parent.ProjectID, ExecutionTarget: api.ExecutionTargetLocal, ClaimedBy: "survey"})
+		testutil.FailErr(t, "claim job", err)
+		if task == nil || task.ID != id {
+			t.Fatalf("unexpected claim %+v", task)
+		}
+		return task
+	}
+	task := claim()
+	fault := errors.New("workflow read unavailable")
+	copyTask := *task
+	copyTask.WorkflowRunID = "run"
+	reads := &instructionReads{task: &copyTask, fault: fault}
+	loader := h.Workers.ContextLoader
+	loader.Tasks, loader.Runs = reads, reads
+	loader.WorkflowIDForRun = func(context.Context, string) string { return "implement" }
+	exec := wiring.WiringWorkerExecutor(h)
+	_, err = exec.Execute(ctx, *task, worker.RunContextForTask(*task, dir))
+	if !errors.Is(err, workerworkspace.ErrTaskUnread) || !errors.Is(err, fault) || len(rec.AllRequests()) != 0 {
+		t.Fatalf("failed read err=%v requests=%d", err, len(rec.AllRequests()))
+	}
+	won, err := q.Retry(ctx, task, err)
+	testutil.FailErr(t, "return job", err)
+	if !won {
+		t.Fatal("failed attempt lost its claim")
+	}
+	task = claim()
+	_, err = exec.Execute(ctx, *task, worker.RunContextForTask(*task, dir))
+	testutil.FailErr(t, "execute repaired job", err)
+	if len(rec.AllRequests()) == 0 {
+		t.Fatal("no request after repair")
 	}
 }
