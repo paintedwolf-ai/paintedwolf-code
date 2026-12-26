@@ -262,7 +262,7 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 			WorkerName:            "worker-e2e",
 			ResultHandle:          "res-" + jobID,
 			WorkspacePath:         primaryDir,
-			WorkerFolders:         api.WorkerFolders{WorkspaceRoot: branchDir},
+			WorkerFolders:         testbaseline.Folders(t, branchDir),
 			MergeStatus:           api.WorkerMergeStatusPending,
 			AgentType:             "implementer",
 			Scope:                 &scope,
@@ -276,7 +276,7 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 			Queue:    queue,
 			Branches: queue,
 			Store:    store,
-			DataDir:  t.TempDir(),
+			DataDir:  task.WorkspaceStateRoot,
 		}
 		res, err := svc.PromoteOverlay(ctx, task.ParentSessionID, jobID, api.PromoteOverlayInput{})
 		testutil.FailErr(t, "PromoteOverlay "+jobID, err)
