@@ -367,11 +367,11 @@ func extractOutputVersionRef(cleanOutputDir, arg string) (VersionRef, bool) {
 	if !filepath.IsAbs(arg) {
 		return VersionRef{}, false
 	}
-	rel, err := filepath.Rel(cleanOutputDir, filepath.Clean(arg))
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	prefix := cleanOutputDir + string(filepath.Separator)
+	if !strings.HasPrefix(arg, prefix) {
 		return VersionRef{}, false
 	}
-	return ParseVersionPath(filepath.ToSlash(rel))
+	return ParseVersionPath(filepath.ToSlash(strings.TrimPrefix(arg, prefix)))
 }
 
 // findVisibleRootByLabel finds the root a version path names, spelled as
