@@ -351,13 +351,21 @@ func forgetSettledBranchClaim(branchRoot string) {
 	releaseBranchClaimState(branchRoot)
 }
 
+type skeletonPurpose uint8
+
+const (
+	newWorker skeletonPurpose = iota
+	rebuildWorker
+)
+
 func (m *Manager) createBranchSkeleton(
 	ctx context.Context,
 	project *os.Root,
 	branchRoot string,
 	meta JobMeta,
-	jobID string,
+	purpose skeletonPurpose,
 ) (*Binding, error) {
+	jobID := BranchName(branchRoot)
 	layout, err := layoutFromJobMeta(meta)
 	if err != nil {
 		return nil, err
@@ -371,10 +379,14 @@ func (m *Manager) createBranchSkeleton(
 	if err := checkProject(project); err != nil {
 		return nil, err
 	}
-	if err := removeReleasedTree(ctx, m.stateRoot, project, branchRoot, m, nil); err != nil {
-		return nil, err
-	}
-	if _, err := removeBranchMetadata(ctx, branchRoot, replaceMetadata, nil); err != nil {
+	if purpose == rebuildWorker {
+		if err := removeReleasedTree(ctx, m.stateRoot, project, branchRoot, m, nil); err != nil {
+			return nil, err
+		}
+		if _, err := removeBranchMetadata(ctx, branchRoot, replaceMetadata, nil); err != nil {
+			return nil, err
+		}
+	} else if err := requireAbsentTree(project, jobID); err != nil {
 		return nil, err
 	}
 	if err := checkProject(project); err != nil {
@@ -390,8 +402,10 @@ func (m *Manager) createBranchSkeleton(
 		return nil, err
 	}
 	tree := verifiedTree{root: branchRoot, identity: identity}
-	if err := project.Mkdir(metaName, 0o700); err != nil {
-		return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil))
+	if purpose == newWorker {
+		if err := project.Mkdir(metaName, 0o700); err != nil {
+			return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil))
+		}
 	}
 	meta.Preparing = identity
 	dir, err := workerplacement.OpenDirectory(project, metaName)
@@ -400,11 +414,9 @@ func (m *Manager) createBranchSkeleton(
 		_ = dir.Close()
 	}
 	if err != nil {
-		if clearErr := removeEmptySkeleton(m.stateRoot, project, tree, nil); clearErr != nil {
-			return nil, errors.Join(err, clearErr)
-		}
-		_, clearErr := removeBranchMetadata(ctx, branchRoot, mirrorMetadata, nil)
-		return nil, errors.Join(err, clearErr)
+		// The write may have refused a different directory. Never reopen
+		// the name to delete a record we could not establish as ours.
+		return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil))
 	}
 	// Create children only after the record identifies this preparation.
 	binding := &Binding{ID: jobID, StateRoot: m.stateRoot, Root: branchRoot, preparing: identity}
@@ -412,11 +424,11 @@ func (m *Manager) createBranchSkeleton(
 		return nil, err
 	}
 	if err := createBranchDirectories(project, name, layout.Roots); err != nil {
-		if clearErr := binding.discardFailedCopy(context.WithoutCancel(ctx), m.stateRoot, project); clearErr != nil {
-			return nil, errors.Join(classifyProvisionError(err), clearErr)
+		if purpose == newWorker {
+			// The reservation owner rolls back the whole unpublished binding.
+			return binding, classifyProvisionError(err)
 		}
-		_, clearErr := removeBranchMetadata(ctx, branchRoot, replaceMetadata, nil)
-		return nil, errors.Join(classifyProvisionError(err), clearErr)
+		return nil, errors.Join(classifyProvisionError(err), binding.discardFailedCopy(context.WithoutCancel(ctx), m.stateRoot, project))
 	}
 	reportPreparation(ctx, PreparationProgress{Stage: "branch_created"})
 	return binding, nil

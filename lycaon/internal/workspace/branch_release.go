@@ -76,9 +76,6 @@ func removeReleasedTree(ctx context.Context, stateRoot string, project *os.Root,
 		return err
 	}
 	evidence := BranchEvidence{StateRoot: stateRoot, Storage: storage}
-	if !meta.permitsCopyRemoval(evidence) {
-		return errPublishedCopy
-	}
 	identity, err := fspath.EntryIdentity(root)
 	if err != nil {
 		return err
@@ -87,11 +84,19 @@ func removeReleasedTree(ctx context.Context, stateRoot string, project *os.Root,
 	if err := tree.validate(); err != nil {
 		return err
 	}
+	if readErr == nil && meta.folderState() == folderCleared {
+		// Rebuilding creates the directory before recording its identity.
+		// Only a non-recursive removal can take back this interruption.
+		if err := removeEmptySkeleton(stateRoot, project, tree, storage); err != nil {
+			return errors.Join(ErrBranchRetained, err)
+		}
+		return nil
+	}
+	if !meta.permitsCopyRemoval(evidence) {
+		return errPublishedCopy
+	}
 	if readErr == nil {
 		state := meta.folderState()
-		if state == folderCleared {
-			return fmt.Errorf("%w: worker folder %s appeared after eviction", ErrBranchRetained, root)
-		}
 		if state == folderSettled && fspath.SameEntryAcrossRestart(meta.Preparing, identity) {
 			return removeVerifiedTree(stateRoot, project, tree, storage, false)
 		}

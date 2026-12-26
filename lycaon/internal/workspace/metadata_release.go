@@ -53,6 +53,14 @@ func removeBranchMetadata(ctx context.Context, root string, use metadataUse, rel
 		}
 		return reportMetadataOnce(ctx, dir, err), nil
 	}
+	if use == replaceMetadata {
+		// Reconstruction replaces the record atomically. Keep its roots
+		// and ordered parents until the next preparation is durable.
+		if len(entries) == 0 || entries[len(entries)-1].Name() != enginepaths.WorkerRecord.Name() {
+			return metadataKept, ErrBranchRetained
+		}
+		entries = entries[:len(entries)-1]
+	}
 	if release != nil {
 		if err := release(); err != nil {
 			return metadataKept, err
@@ -77,6 +85,9 @@ func removeBranchMetadata(ctx context.Context, root string, use metadataUse, rel
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return metadataKept, err
 		}
+	}
+	if use == replaceMetadata {
+		return metadataUnchanged, nil
 	}
 	if err := os.Remove(dir); err != nil {
 		return metadataKept, err
