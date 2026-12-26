@@ -1545,7 +1545,7 @@ func TestPythonMutationDoorSwapPreservesArrivingModeAndMovedFileUtimens(t *testi
 
 		overlay := newTestPythonOverlay(t, dir, provenanceCtx(dir, &fakeSourceLedger{}))
 		wantTime := time.Date(2025, 3, 15, 10, 30, 0, 0, time.UTC)
-		if errno := overlay.Utimens(ctx, "dirA/file.txt", wantTime, wantTime, false); errno != pythonruntime.ErrnoSuccess {
+		if errno := overlay.Utimens(ctx, "dirA/file.txt", wantTime.UnixNano(), wantTime.UnixNano(), false); errno != pythonruntime.ErrnoSuccess {
 			t.Fatalf("utimens dirA/file.txt: %v", errno)
 		}
 		if errno := overlay.Rename(ctx, "dirA", "dirB"); errno != pythonruntime.ErrnoSuccess {
@@ -1720,7 +1720,11 @@ func TestPythonMutationDoorSeededGenerativeDifferential(t *testing.T) {
 						_ = f.Close()
 					}
 					realErr = err
-					ovFile, errno := overlay.Open(ctx, p, pythonruntime.OpenWrite|pythonruntime.OpenCreate|pythonruntime.OpenTruncate, perm)
+					ovFile, errno := overlay.Open(ctx, pythonruntime.OpenRequest{
+						Path:  p,
+						Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
+						Mode:  perm,
+					})
 					ovErrno = errno
 					if errno == pythonruntime.ErrnoSuccess {
 						_, werrno := ovFile.Write([]byte(body))
@@ -1784,7 +1788,7 @@ func TestPythonMutationDoorSeededGenerativeDifferential(t *testing.T) {
 						continue
 					}
 					realErr = os.Chtimes(abs, mt, mt)
-					ovErrno = overlay.Utimens(ctx, p, mt, mt, false)
+					ovErrno = overlay.Utimens(ctx, p, mt.UnixNano(), mt.UnixNano(), false)
 					if realErr == nil {
 						explicitMtimes[p] = true
 					}
@@ -1807,7 +1811,7 @@ func TestPythonMutationDoorSeededGenerativeDifferential(t *testing.T) {
 							rNames = append(rNames, e.Name())
 						}
 						for _, e := range ovEntries {
-							oNames = append(oNames, e.Name())
+							oNames = append(oNames, e.Name)
 						}
 						sort.Strings(rNames)
 						sort.Strings(oNames)
@@ -2100,10 +2104,13 @@ func TestPythonMutationDoorSwapOpenFilesPreCheckAndReplacedFolder(t *testing.T) 
 		testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("saved-A\n"), 0o644))
 		testutil.FailErr(t, "write b.txt", os.WriteFile(filepath.Join(dir, "b.txt"), []byte("saved-B\n"), 0o644))
 
-		editor := newFakeEditorBridge(map[string]pythondocuments.EditorDraftSnapshot{
-			"a.txt": {DocumentID: "doc-a", Revision: "rev-1", Bytes: []byte("unsaved-A\n"), Unsaved: true},
-			"b.txt": {DocumentID: "doc-b", Revision: "rev-1", Bytes: []byte("unsaved-B\n"), Unsaved: true},
-		})
+		editor := &swapTestEditorBridge{
+			dir: dir,
+			drafts: map[string]pythondocuments.EditorDraft{
+				"r1//a.txt": {DocumentID: "doc-a", Revision: "rev-1", Bytes: []byte("unsaved-A\n"), Dirty: true},
+				"r1//b.txt": {DocumentID: "doc-b", Revision: "rev-1", Bytes: []byte("unsaved-B\n"), Dirty: true},
+			},
+		}
 		overlay := newTestPythonOverlayWithDeps(t, dir, provenanceCtx(dir, &fakeSourceLedger{}), editor, nil)
 		for _, pair := range [][2]string{{"a.txt", "tmp"}, {"b.txt", "a.txt"}, {"tmp", "b.txt"}} {
 			if errno := overlay.Rename(ctx, pair[0], pair[1]); errno != pythonruntime.ErrnoSuccess {
@@ -2113,7 +2120,7 @@ func TestPythonMutationDoorSwapOpenFilesPreCheckAndReplacedFolder(t *testing.T) 
 
 		// User types in a.txt in the editor before Settle.
 		editor.mu.Lock()
-		editor.drafts["a.txt"] = pythondocuments.EditorDraftSnapshot{DocumentID: "doc-a", Revision: "rev-2", Bytes: []byte("typed-A\n"), Unsaved: true}
+		editor.drafts["r1//a.txt"] = pythondocuments.EditorDraft{DocumentID: "doc-a", Revision: "rev-2", Bytes: []byte("typed-A\n"), Dirty: true}
 		editor.mu.Unlock()
 
 		_, err := overlay.Settle(ctx, true)
@@ -2123,8 +2130,8 @@ func TestPythonMutationDoorSwapOpenFilesPreCheckAndReplacedFolder(t *testing.T) 
 		}
 		// Both editor drafts remain untouched and NO .pw-settle-* file exists on disk.
 		editor.mu.Lock()
-		gotA := string(editor.drafts["a.txt"].Bytes)
-		gotB := string(editor.drafts["b.txt"].Bytes)
+		gotA := string(editor.drafts["r1//a.txt"].Bytes)
+		gotB := string(editor.drafts["r1//b.txt"].Bytes)
 		editor.mu.Unlock()
 		if gotA != "typed-A\n" || gotB != "unsaved-B\n" {
 			t.Fatalf("editor drafts changed on conflict: a=%q b=%q", gotA, gotB)
@@ -2275,18 +2282,18 @@ func TestPythonMutationDoorRingFailureMatrixPreservesAllContent(t *testing.T) {
 		for failAt := 1; failAt <= len(ring.items)+2; failAt++ {
 			t.Run(fmt.Sprintf("%s_fail_at_%d", ring.name, failAt), func(t *testing.T) {
 				dir := t.TempDir()
-				drafts := map[string]pythondocuments.EditorDraftSnapshot{}
+				drafts := map[string]pythondocuments.EditorDraft{}
 				for _, it := range ring.items {
 					abs := filepath.Join(dir, it.name)
 					switch it.kind {
 					case "file":
 						testutil.FailErr(t, "seed file", os.WriteFile(abs, []byte(it.body), 0o644))
 						if ring.unsaved {
-							drafts[it.name] = pythondocuments.EditorDraftSnapshot{
+							drafts["r1//"+it.name] = pythondocuments.EditorDraft{
 								DocumentID: "doc-" + it.name,
 								Revision:   "rev-1",
 								Bytes:      []byte("unsaved-" + it.body),
-								Unsaved:    true,
+								Dirty:      true,
 							}
 						}
 					case "dir":
@@ -2297,9 +2304,9 @@ func TestPythonMutationDoorRingFailureMatrixPreservesAllContent(t *testing.T) {
 					}
 				}
 				var editor pythondocuments.EditorBridge
-				var fakeEd *fakeEditorBridge
+				var fakeEd *swapTestEditorBridge
 				if len(drafts) > 0 {
-					fakeEd = newFakeEditorBridge(drafts)
+					fakeEd = &swapTestEditorBridge{dir: dir, drafts: drafts}
 					editor = fakeEd
 				}
 				overlay := newTestPythonOverlayWithDeps(t, dir, provenanceCtx(dir, &fakeSourceLedger{}), editor, func(inner pythondocuments.MutationDoor) pythondocuments.MutationDoor {
@@ -2516,7 +2523,7 @@ func TestPythonMutationDoorPreSettleChecksEveryVersionBeforeFirstWrite(t *testin
 				} else {
 					testutil.FailErr(t, "external edit "+mutateRel, os.WriteFile(mutAbs, []byte("external-override\n"), 0o644))
 				}
-				before := snapshotDiskTree(t, dir, nil)
+				before := snapshotDiskTreeFull(t, dir, nil)
 
 				report, err := ov.Settle(ctx, true)
 				if err == nil {
@@ -2532,7 +2539,7 @@ func TestPythonMutationDoorPreSettleChecksEveryVersionBeforeFirstWrite(t *testin
 				if len(report.Conflicts) != 1 || report.Conflicts[0].Target.RelPath != mutateRel {
 					t.Fatalf("report.Conflicts = %+v, want conflict naming %q", report.Conflicts, mutateRel)
 				}
-				after := snapshotDiskTree(t, dir, nil)
+				after := snapshotDiskTreeFull(t, dir, nil)
 				if !reflect.DeepEqual(before, after) {
 					t.Fatalf("disk changed despite pre-settle conflict:\nbefore=%+v\nafter=%+v", before, after)
 				}
@@ -2545,8 +2552,8 @@ func TestPythonMutationDoorPreSettleChecksEveryVersionBeforeFirstWrite(t *testin
 		testutil.FailErr(t, "seed a", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("disk-a\n"), 0o644))
 		testutil.FailErr(t, "seed b", os.WriteFile(filepath.Join(dir, "b.txt"), []byte("disk-b\n"), 0o644))
 
-		fakeEd := &fakeEditorPort{drafts: map[string]pythondocuments.EditorDraft{
-			"a.txt": {DocumentID: "doc-a", Revision: "rev-a-1", Bytes: []byte("unsaved-a\n"), Dirty: true},
+		fakeEd := &swapTestEditorBridge{dir: dir, drafts: map[string]pythondocuments.EditorDraft{
+			"r1//a.txt": {DocumentID: "doc-a", Revision: "rev-a-1", Bytes: []byte("unsaved-a\n"), Dirty: true},
 		}}
 		roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
 		door := NewPythonMutationDoor(provenanceCtx(dir, &fakeSourceLedger{}), roots)
@@ -2564,7 +2571,7 @@ func TestPythonMutationDoorPreSettleChecksEveryVersionBeforeFirstWrite(t *testin
 
 		// User edits unsaved draft of a.txt before settlement.
 		fakeEd.mu.Lock()
-		fakeEd.drafts["a.txt"] = pythondocuments.EditorDraft{DocumentID: "doc-a", Revision: "rev-a-2", Bytes: []byte("user-typed\n"), Dirty: true}
+		fakeEd.drafts["r1//a.txt"] = pythondocuments.EditorDraft{DocumentID: "doc-a", Revision: "rev-a-2", Bytes: []byte("user-typed\n"), Dirty: true}
 		fakeEd.mu.Unlock()
 
 		report, err := ov.Settle(ctx, true)
