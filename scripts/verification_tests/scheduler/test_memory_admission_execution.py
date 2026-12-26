@@ -283,7 +283,7 @@ class MemoryAdmissionTests(unittest.TestCase):
                     res.acquire(lambda: True)
                 self.assertEqual(ctx.exception.blocker["kind"], "unschedulable")
                 self.assertTrue(ctx.exception.blocker["permanent"])
-                self.assertEqual(ctx.exception.blocker["required_memory_mib"], 12 * MIB_PER_GIB)
+                self.assertEqual(ctx.exception.blocker["required_memory_mib"], 7 * MIB_PER_GIB)
 
             # 3. Existing standalone Lease.acquire terminates with UnschedulableError.
             with execution.Lease(self.queue, "lint:full", 4, {"kind": "invocation"}) as lease, \
@@ -310,7 +310,7 @@ class MemoryAdmissionTests(unittest.TestCase):
                 with patch.dict(os.environ, PW_TEST_RESOURCE_FD=str(parent_res.file.fileno())):
                     inherited = self.queue.inherited_admission(parent)
                 self.assertEqual(inherited["workers"], 3)
-                self.assertEqual(inherited["memory_mib"], 12 * MIB_PER_GIB)
+                self.assertEqual(inherited["memory_mib"], 7 * MIB_PER_GIB)
                 self.assertEqual(inherited["memory_source"], "seed_floor")
 
             # 2. Legacy running reservation (missing memory_mib & scheduler_revision) is charged conservatively,
@@ -319,9 +319,9 @@ class MemoryAdmissionTests(unittest.TestCase):
                          "locks": ["lint"], "shared_locks": [], "order": 1}
             cand = {"ticket": "new-1", "name": "arch-lint:changes", "state": "queued", "workers": 3,
                     "locks": ["go"], "shared_locks": ["go"], "order": 2}
-            # legacy lint:full (11 GiB seed) + arch-lint (12 GiB) = 23 GiB > 20.4 GiB budget on 24 GiB host.
+            # legacy lint:full (11 GiB seed) + arch-lint (7 GiB) = 18 GiB > 17 GiB budget on 20 GiB host.
             dec_legacy = decide_operation(cand, [legacy_ok, cand], capacity_limit=12,
-                                          memory=_mem(24, 22, rss={"leg-1": 2048}), dedicated=False)
+                                          memory=_mem(20, 18, rss={"leg-1": 2048}), dedicated=False)
             self.assertEqual(dec_legacy["admission_state"], "blocked")
             self.assertEqual(dec_legacy["first_blocker"]["memory_reason"], "budget")
 
