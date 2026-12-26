@@ -478,9 +478,13 @@ func TestEachRoundOpensItsOwnCheckpointInASharedLane(t *testing.T) {
 		testutil.FailErr(t, "Publish "+id, err)
 	}
 	bindCheckpoint("chk-round-2")
-	session.SetRoundCheckpoints(func(jobID string) (string, bool) {
+	readErr := errors.New("round checkpoint read failed")
+	session.SetRoundCheckpoints(func(jobID string) (string, bool, error) {
+		if jobID == "job-unreadable" {
+			return "", false, readErr
+		}
 		cp, ok := map[string]string{"job-1": "chk-round-1", "job-2": "chk-round-2"}[jobID]
-		return cp, ok
+		return cp, ok, nil
 	})
 	t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
@@ -491,6 +495,14 @@ func TestEachRoundOpensItsOwnCheckpointInASharedLane(t *testing.T) {
 		if !ok || manifest.CheckpointID != want {
 			t.Fatalf("%s opened %q, want %q", job, manifest.CheckpointID, want)
 		}
+	}
+	unreadable := &api.WorkerTask{ID: "job-unreadable", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: lane, Scope: &scope}
+	if _, manifest, _, err := session.OpenTaskCheckpointStore(unreadable, ""); !errors.Is(err, readErr) {
+		t.Fatalf("unreadable round opened %q with err=%v, want %v", manifest.CheckpointID, err, readErr)
+	}
+	roots := []projectroot.RootRef{{ID: "primary", Label: "primary", Path: primary, IsPrimary: true}}
+	if err := session.RevalidateTaskCheckpointPreview(t.Context(), unreadable, roots, &checkpoint.PromotionPreview{CheckpointID: "chk-round-1"}); !errors.Is(err, readErr) {
+		t.Fatalf("revalidate unreadable round err=%v, want %v", err, readErr)
 	}
 }
 
