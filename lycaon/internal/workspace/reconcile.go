@@ -124,9 +124,9 @@ func reconcileStaleSandboxCandidate(
 		releaseFileLocks()
 		return false, err, nil
 	}
-	if err := removeJobSandboxTreeAndMeta(dir.root); err != nil {
+	if err := removeJobSandboxTreeAndMeta(ctx, dir.root); err != nil {
 		releaseFileLocks()
-		return false, nil, err
+		return false, err, nil
 	}
 	releaseFileLocks()
 	removeBranchLocks(dir.root)
@@ -333,22 +333,14 @@ func reconcileOrphanMetaCandidate(
 	return true, nil
 }
 
-func removeJobSandboxTreeAndMeta(root string) error {
-	root = strings.TrimSpace(root)
-	if root == "" {
+func removeJobSandboxTreeAndMeta(ctx context.Context, root string) error {
+	if strings.TrimSpace(root) == "" {
 		return fmt.Errorf("sandbox root required")
 	}
-	if err := RefuseMountedBranch(root); err != nil {
+	if err := removeReleasedTree(ctx, root); err != nil {
 		return err
 	}
-	meta := enginepaths.MetaDirForBranchRoot(root)
-	if err := os.RemoveAll(root); err != nil {
-		return fmt.Errorf("remove stale sandbox %s: %w", root, err)
-	}
-	if err := os.RemoveAll(meta); err != nil {
-		return fmt.Errorf("remove stale sandbox meta %s: %w", meta, err)
-	}
-	return nil
+	return removeBranchMetadata(root)
 }
 
 func sandboxDirModTime(root string) (time.Time, error) {
