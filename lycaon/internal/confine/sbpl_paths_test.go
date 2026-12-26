@@ -68,9 +68,9 @@ func TestRenderSeatbeltProfileKeepsSpecialPathsOutOfSource(t *testing.T) {
 	root := fspath.CanonicalPath(t.TempDir())
 	special := filepath.Join(root, "a${x-$(echo 1)}9")
 	c := Confinement{
-		Roots:         []string{root},
-		ReadOnlyRoots: []string{special},
-		Network:       NetworkDeny,
+		Roots:     []string{root},
+		ReadRoots: []string{special},
+		Network:   NetworkDeny,
 	}
 	p, err := renderSeatbeltProfile(c, socketref.Adapter{CommandEndpoint: false})
 	testutil.FailErr(t, "renderSeatbeltProfile", err)

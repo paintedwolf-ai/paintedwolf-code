@@ -41,9 +41,9 @@ func TestSpecialPathNamesEnforcedAndMatchVerdict(t *testing.T) {
 				allowedSibling := filepath.Join(root, "allowed.txt")
 
 				c := confine.Confinement{
-					Roots:         []string{root},
-					ReadOnlyRoots: []string{deniedDir},
-					Network:       confine.NetworkDeny,
+					Roots:     []string{root},
+					ReadRoots: []string{deniedDir},
+					Network:   confine.NetworkDeny,
 				}
 				b := confine.BoundaryOf(&c)
 				if v := b.Filesystem.Verdict(confine.AccessWrite, deniedFile); v.Allowed {
@@ -66,7 +66,7 @@ func TestSpecialPathNamesEnforcedAndMatchVerdict(t *testing.T) {
 
 				c := confine.Confinement{
 					Roots:             []string{root},
-					ReadOnlyRoots:     []string{deniedParent},
+					ReadRoots:         []string{deniedParent},
 					GrantedWriteRoots: []string{allowedDir},
 					Network:           confine.NetworkDeny,
 				}
@@ -89,10 +89,10 @@ func TestSpecialPathNamesEnforcedAndMatchVerdict(t *testing.T) {
 				deniedSibling := filepath.Join(deniedParent, "blocked.txt")
 
 				c := confine.Confinement{
-					Roots:         []string{root},
-					ReadOnlyRoots: []string{deniedParent},
-					GrantedPaths:  confine.GrantedPaths{WriteFiles: []string{allowedFile}},
-					Network:       confine.NetworkDeny,
+					Roots:        []string{root},
+					ReadRoots:    []string{deniedParent},
+					GrantedPaths: confine.GrantedPathSet{WriteFiles: []string{allowedFile}},
+					Network:      confine.NetworkDeny,
 				}
 				b := confine.BoundaryOf(&c)
 				if v := b.Filesystem.Verdict(confine.AccessWrite, allowedFile); !v.Allowed {

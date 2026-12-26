@@ -9,7 +9,11 @@ package confine
 #include <sys/types.h>
 
 // Direct declarations keep compiler attributes out of the binding.
-extern int  sandbox_init_with_parameters(const char *profile, uint64_t flags, const char *const parameters[], char **errorbuf);
+extern int sandbox_init_with_parameters(
+    const char *profile,
+    uint64_t flags,
+    const char *const parameters[],
+    char **errorbuf);
 extern void sandbox_free_error(char *errorbuf);
 
 static int confine_sandbox_init(const char *profile, char **params, char **errorbuf) {
