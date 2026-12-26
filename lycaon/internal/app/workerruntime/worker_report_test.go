@@ -252,7 +252,7 @@ func TestWorkerReportJudgesTheBoundFolder(t *testing.T) {
 				host.Workers.WorkspaceCheck = probe
 				runtime := New(database, nil, worker.WorkersConfig{})
 				runtime.SetDependencies(Dependencies{Storage: persistence.Runtime{Sessions: store}, Sessions: &sessions.Runtime{Manager: host}})
-				id, err := runtime.Queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Edit", Brief: "Edit", ExecutionTarget: api.ExecutionTargetLocal, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}})
+				id, err := runtime.Queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", WorkspaceRootID: rootID, WorkspacePath: primary, Prompt: "Edit", Brief: "Edit", ExecutionTarget: api.ExecutionTargetLocal, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}})
 				testutil.FailErr(t, "enqueue", err)
 				testutil.FailErr(t, "bind child", runtime.Queue.SetChildSessionID(ctx, id, child.ID))
 				if state != "no folder" {
