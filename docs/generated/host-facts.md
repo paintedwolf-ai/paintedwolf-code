@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 808 |
+| OAR host facts | 807 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 96 |
 | Reader fact families | 6 |
@@ -552,7 +552,6 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.progress_open_items` | `int` | `internal/oar.ProgressFacts` (`lycaon/internal/oar/context_facts.go`, `ledger_record`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `PROGRESS_OPEN_BEFORE_CLOSEOUT`, `PROGRESS_OPEN_BEFORE_CLOSEOUT (copy)` |
 | `paintedwolf.progress_reconcile_needed` | `bool` | `internal/oar.ProgressFacts` (`lycaon/internal/oar/context_facts.go`, `ledger_record`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `PROGRESS_SYNTHESIS_RECONCILE_ONLY` |
 | `paintedwolf.project_dir` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SCAN_PACK_NO_HOST_ENGINE (copy)` |
-| `paintedwolf.promote_order` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | 0 shipped consumers; available to extensions |
 | `paintedwolf.provider` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `MCP_CONSENT_STATE_UNAVAILABLE (copy)`, `MCP_TRANSPORT_UNAVAILABLE (copy)`, `SESSION_ASK_MODE_ACTIVE (copy)` |
 | `paintedwolf.purpose_check_patch` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_EFFECT_NOT_ALLOWED (copy)` |
 | `paintedwolf.purpose_dry_run_preview` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_EFFECT_NOT_ALLOWED (copy)` |
