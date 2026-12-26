@@ -233,6 +233,10 @@ type untrustedRow interface {
 	isUntrusted() bool
 }
 
+type validatingRow interface {
+	validate() error
+}
+
 func adapt[T row](name Name, read func(context.Context, Request) ([]T, []Incomplete, error)) reader {
 	if read == nil {
 		return nil
@@ -252,6 +256,11 @@ func adapt[T row](name Name, read func(context.Context, Request) ([]T, []Incompl
 		}
 		out := make([]ReadRow, len(rows))
 		for i, r := range rows {
+			if v, ok := any(r).(validatingRow); ok {
+				if err := v.validate(); err != nil {
+					return nil, nil, err
+				}
+			}
 			var untrusted bool
 			if u, ok := any(r).(untrustedRow); ok {
 				untrusted = u.isUntrusted()

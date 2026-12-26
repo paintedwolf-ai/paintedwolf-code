@@ -41,7 +41,7 @@ func (s *Source) capabilityGrants(ctx context.Context, _ recordrelations.Request
 	rows := make([]recordrelations.GrantsRow, 0, len(standings))
 	for _, standing := range standings {
 		row := recordrelations.GrantsRow{
-			Name: standing.Field, State: standing.State,
+			Name: standing.Field, State: string(standing.State),
 			Scope: known(string(standing.Scope), standing.State == capabilitygrants.StateGranted),
 		}
 		if standing.AskRequired != nil {

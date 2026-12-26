@@ -4,8 +4,9 @@ package recordrelations
 
 import (
 	"context"
+	"fmt"
+	"slices"
 
-	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -293,15 +294,21 @@ func (r GitWorktreeRow) isUntrusted() bool { return false }
 // GrantsRow is one row of grants.
 type GrantsRow struct {
 	Name        string
-	State       capabilitygrants.State
+	State       string
 	Scope       *string
 	AskRequired *int64
 }
 
 func (r GrantsRow) values() []any {
-	return []any{r.Name, string(r.State), text(r.Scope), integer(r.AskRequired)}
+	return []any{r.Name, r.State, text(r.Scope), integer(r.AskRequired)}
 }
 func (r GrantsRow) isUntrusted() bool { return false }
+func (r GrantsRow) validate() error {
+	if !slices.Contains([]string{"granted", "requestable", "denied", "unsupported"}, r.State) {
+		return fmt.Errorf("record relation grants.state: unlisted value %q", r.State)
+	}
+	return nil
+}
 
 // HostResourcesRow is one row of host_resources.
 type HostResourcesRow struct {
