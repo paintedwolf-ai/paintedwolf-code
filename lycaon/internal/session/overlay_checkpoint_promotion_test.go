@@ -1053,12 +1053,16 @@ func TestCheckpointChoicesAffectOnlyTheNamedFile(t *testing.T) {
 			manifest.Entries = append(manifest.Entries, checkpoint.ManifestEntry{Path: q, Kind: layeredfs.EntryRegular})
 		}
 	}
-	got := session.CheckpointResolutions(nil, manifest, roots, map[string]checkpoint.ConflictResolution{
-		"z":        {Choice: checkpoint.ResolutionKeepTarget},
-		"@other/ ": {Choice: checkpoint.ResolutionApplyWorker},
-	})
 	keep := layeredfs.QualifiedPath{RootID: "r", Rel: "z"}
 	apply := layeredfs.QualifiedPath{RootID: "s", Rel: " "}
+	blank := projectroot.BaselineDisplayPath(roots, apply.RootID, apply.Rel)
+	if blank != "@other/ " {
+		t.Fatalf("secondary blank displayed as %q", blank)
+	}
+	got := session.CheckpointResolutions(nil, manifest, roots, map[string]checkpoint.ConflictResolution{
+		"z":   {Choice: checkpoint.ResolutionKeepTarget},
+		blank: {Choice: checkpoint.ResolutionApplyWorker},
+	})
 	if len(got) != 2 || got[keep].Choice != checkpoint.ResolutionKeepTarget || got[apply].Choice != checkpoint.ResolutionApplyWorker {
 		t.Fatalf("expected one decision per selected name, got %+v", got)
 	}
