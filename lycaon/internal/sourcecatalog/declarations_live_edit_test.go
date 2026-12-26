@@ -63,7 +63,6 @@ func writeInPlace(t *testing.T, path, body string) {
 	testutil.FailErr(t, "close in-place "+path, closeErr)
 }
 
-// Through the real filesystem watcher (without calling invalidation directly),
 func sortedDeclarationNames(res declindex.DeclarationResult) []string {
 	names := make([]string, 0, len(res.Rows))
 	for _, row := range res.Rows {
