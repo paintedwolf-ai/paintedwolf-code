@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -24,46 +25,7 @@ func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.
 		// macOS fseventsd does not guarantee ordered barriers; exercise the
 		// flushStatus -> debouncer ordering contract with a controlled ordered
 		// platform watcher on Darwin.
-		ctx := t.Context()
-		root := t.TempDir()
-		key, err := filepath.Abs(root)
-		testutil.FailErr(t, "abs root", err)
-		r := newWatcherRegistry()
-		t.Cleanup(r.CloseAll)
-		r.debounce.mu.Lock()
-		r.debounce.delay = 5 * time.Second
-		r.debounce.mu.Unlock()
-		fw := &stubBarrierWatcher{
-			events: make(chan fsnotify.Event, 32),
-			resync: make(chan struct{}, 4),
-			errs:   make(chan error, 4),
-			flush:  func(context.Context) SettleStatus { return SettleQuiet },
-		}
-		w := &worktreeWatcher{
-			root: key, scope: sourcescope.New(key, sourcescope.Options{}), watcher: fw, done: make(chan struct{}),
-			watched: map[string]int{key: 0}, syncCh: make(chan chan SettleStatus), debounce: r.debounce,
-		}
-		go w.loop(ctx, nil)
-		t.Cleanup(func() { w.close() })
-		for i := range 20 {
-			fw.events <- fsnotify.Event{Name: filepath.Join(key, fmt.Sprintf("burst-%02d.go", i)), Op: fsnotify.Create}
-		}
-		flushCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
-		if got := w.flushStatus(flushCtx); got != SettleQuiet {
-			t.Fatalf("flushStatus = %v, want SettleQuiet", got)
-		}
-		debounceKey := physicalDir(root)
-		r.debounce.mu.Lock()
-		ent := r.debounce.pending[debounceKey]
-		gotCount := 0
-		if ent != nil {
-			gotCount = len(ent.changes)
-		}
-		r.debounce.mu.Unlock()
-		if gotCount != 20 {
-			t.Fatalf("debouncer pending changes = %d, want 20", gotCount)
-		}
+		synctest.Test(t, burstReachesDebouncerFromAnOrderedStub)
 		return
 	}
 	ctx := t.Context()
@@ -147,6 +109,49 @@ func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.
 	}
 }
 
+func burstReachesDebouncerFromAnOrderedStub(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	key, err := filepath.Abs(root)
+	testutil.FailErr(t, "abs root", err)
+	r := newWatcherRegistry()
+	t.Cleanup(r.CloseAll)
+	r.debounce.mu.Lock()
+	r.debounce.delay = 5 * time.Second
+	r.debounce.mu.Unlock()
+	fw := &stubBarrierWatcher{
+		events: make(chan fsnotify.Event, 32),
+		resync: make(chan struct{}, 4),
+		errs:   make(chan error, 4),
+		flush:  func(context.Context) SettleStatus { return SettleQuiet },
+	}
+	w := &worktreeWatcher{
+		root: key, scope: sourcescope.New(key, sourcescope.Options{}), watcher: fw, done: make(chan struct{}),
+		watched: map[string]int{key: 0}, syncCh: make(chan chan SettleStatus), debounce: r.debounce,
+	}
+	go w.loop(ctx, nil)
+	t.Cleanup(func() { w.close() })
+	for i := range 20 {
+		fw.events <- fsnotify.Event{Name: filepath.Join(key, fmt.Sprintf("burst-%02d.go", i)), Op: fsnotify.Create}
+	}
+	flushCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if got := w.flushStatus(flushCtx); got != SettleQuiet {
+		t.Fatalf("flushStatus = %v, want SettleQuiet", got)
+	}
+	debounceKey := physicalDir(root)
+	r.debounce.mu.Lock()
+	ent := r.debounce.pending[debounceKey]
+	gotCount := 0
+	if ent != nil {
+		gotCount = len(ent.changes)
+	}
+	r.debounce.mu.Unlock()
+	if gotCount != 20 {
+		t.Fatalf("debouncer pending changes = %d, want 20", gotCount)
+	}
+}
+
 type stubBarrierWatcher struct {
 	events chan fsnotify.Event
 	resync chan struct{}
@@ -213,173 +218,168 @@ func newStubBarrierWatcher(t *testing.T, ctx context.Context, r *watcherRegistry
 }
 
 func TestSettleStatusPreservesSingleBudgetAndFailClosedInvariants(t *testing.T) {
-	ctx := t.Context()
 	root := t.TempDir()
 	key, err := filepath.Abs(root)
 	testutil.FailErr(t, "abs root", err)
 
 	t.Run("healthy ordered stream reports quiet", func(t *testing.T) {
-		r := newWatcherRegistry()
-		t.Cleanup(r.CloseAll)
-		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleQuiet, true)
-		r.byDir[key] = w
-		if got := r.SettleStatus(ctx, root, 120*time.Millisecond); got != SettleQuiet {
-			t.Fatalf("SettleStatus = %v, want SettleQuiet", got)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			ctx := t.Context()
+			r := newWatcherRegistry()
+			t.Cleanup(r.CloseAll)
+			w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleQuiet, true)
+			r.byDir[key] = w
+			if got := r.SettleStatus(ctx, root, 120*time.Millisecond); got != SettleQuiet {
+				t.Fatalf("SettleStatus = %v, want SettleQuiet", got)
+			}
+		})
 	})
 
 	t.Run("healthy unproven stream drains syncCh and debouncer", func(t *testing.T) {
-		r := newWatcherRegistry()
-		t.Cleanup(r.CloseAll)
-		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
-		r.byDir[key] = w
-		if got := r.SettleStatus(ctx, root, 120*time.Millisecond); got != SettleUnproven {
-			t.Fatalf("SettleStatus = %v, want SettleUnproven", got)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			ctx := t.Context()
+			r := newWatcherRegistry()
+			t.Cleanup(r.CloseAll)
+			w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
+			r.byDir[key] = w
+			if got := r.SettleStatus(ctx, root, 120*time.Millisecond); got != SettleUnproven {
+				t.Fatalf("SettleStatus = %v, want SettleUnproven", got)
+			}
+		})
 	})
 
 	t.Run("unresponsive loop fails closed even on unproven stream", func(t *testing.T) {
-		r := newWatcherRegistry()
-		t.Cleanup(r.CloseAll)
-		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, false)
-		r.byDir[key] = w
-		if got := r.SettleStatus(ctx, root, 40*time.Millisecond); got != SettleUnsettled {
-			t.Fatalf("SettleStatus without live loop = %v, want SettleUnsettled", got)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			ctx := t.Context()
+			r := newWatcherRegistry()
+			t.Cleanup(r.CloseAll)
+			w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, false)
+			r.byDir[key] = w
+			if got := r.SettleStatus(ctx, root, 40*time.Millisecond); got != SettleUnsettled {
+				t.Fatalf("SettleStatus without live loop = %v, want SettleUnsettled", got)
+			}
+		})
 	})
 
 	t.Run("closed watcher fails closed", func(t *testing.T) {
-		r := newWatcherRegistry()
-		t.Cleanup(r.CloseAll)
-		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
-		r.byDir[key] = w
-		w.close()
-		if got := r.SettleStatus(ctx, root, 40*time.Millisecond); got != SettleUnsettled {
-			t.Fatalf("SettleStatus on closed watcher = %v, want SettleUnsettled", got)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			ctx := t.Context()
+			r := newWatcherRegistry()
+			t.Cleanup(r.CloseAll)
+			w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
+			r.byDir[key] = w
+			w.close()
+			if got := r.SettleStatus(ctx, root, 40*time.Millisecond); got != SettleUnsettled {
+				t.Fatalf("SettleStatus on closed watcher = %v, want SettleUnsettled", got)
+			}
+		})
 	})
 
 	t.Run("stream error reports unproven", func(t *testing.T) {
-		r := newWatcherRegistry()
-		t.Cleanup(r.CloseAll)
-		w, fw := newStubBarrierWatcher(t, ctx, r, key, SettleQuiet, true)
-		r.byDir[key] = w
-		fw.errs <- fmt.Errorf("stream fault")
-		if got := r.SettleStatus(ctx, root, 80*time.Millisecond); got != SettleUnproven {
-			t.Fatalf("SettleStatus after stream error = %v, want SettleUnproven", got)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			ctx := t.Context()
+			r := newWatcherRegistry()
+			t.Cleanup(r.CloseAll)
+			w, fw := newStubBarrierWatcher(t, ctx, r, key, SettleQuiet, true)
+			r.byDir[key] = w
+			fw.errs <- fmt.Errorf("stream fault")
+			if got := r.SettleStatus(ctx, root, 80*time.Millisecond); got != SettleUnproven {
+				t.Fatalf("SettleStatus after stream error = %v, want SettleUnproven", got)
+			}
+		})
 	})
 
 	t.Run("caller cancellation fails closed", func(t *testing.T) {
-		r := newWatcherRegistry()
-		t.Cleanup(r.CloseAll)
-		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
-		r.byDir[key] = w
-		canceled, cancel := context.WithCancel(ctx)
-		cancel()
-		if got := r.SettleStatus(canceled, root, 40*time.Millisecond); got != SettleUnsettled {
-			t.Fatalf("SettleStatus with canceled caller ctx = %v, want SettleUnsettled", got)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			ctx := t.Context()
+			r := newWatcherRegistry()
+			t.Cleanup(r.CloseAll)
+			w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
+			r.byDir[key] = w
+			canceled, cancel := context.WithCancel(ctx)
+			cancel()
+			if got := r.SettleStatus(canceled, root, 40*time.Millisecond); got != SettleUnsettled {
+				t.Fatalf("SettleStatus with canceled caller ctx = %v, want SettleUnsettled", got)
+			}
+		})
 	})
 }
 
+// blockedDelivery starts a delivery for root that ends once release is called.
+func blockedDelivery(t *testing.T, r *watcherRegistry, root string) (release func()) {
+	t.Helper()
+	entered, released := make(chan struct{}), make(chan struct{})
+	release = sync.OnceFunc(func() { close(released) })
+	enter := sync.OnceFunc(func() { close(entered) })
+	unregister := RegisterObserver(func(_ context.Context, ev Event) {
+		if filepath.Clean(ev.ProjectDir) == filepath.Clean(root) {
+			enter()
+			<-released
+		}
+	})
+	t.Cleanup(func() {
+		release()
+		unregister()
+	})
+	r.debounce.NotifyWorktreeChanges(t.Context(), root, []WorktreeChange{{Path: "a.go", Kind: WorktreeChangeContent}}, SourceWatcher)
+	r.debounce.expedite(root)
+	<-entered
+	return release
+}
+
 func TestSettleStatusEnforcesSingleDeadlineOnBlockedDelivery(t *testing.T) {
-	ctx := t.Context()
-	root := t.TempDir()
-	key, err := filepath.Abs(root)
+	const maxWait = 120 * time.Millisecond
+	key, err := filepath.Abs(t.TempDir())
 	testutil.FailErr(t, "abs root", err)
-
-	t.Run("blocked observer delivery fails closed within single maxWait budget", func(t *testing.T) {
-		r := newWatcherRegistry()
-		t.Cleanup(r.CloseAll)
-		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
-		r.byDir[key] = w
-
-		entered := make(chan struct{})
-		release := make(chan struct{})
-		var once sync.Once
-		unregister := RegisterObserver(func(_ context.Context, ev Event) {
-			if filepath.Clean(ev.ProjectDir) != filepath.Clean(key) {
-				return
-			}
-			once.Do(func() { close(entered) })
-			<-release
+	for _, tc := range []struct {
+		name     string
+		endsLate bool
+	}{
+		{"delivery never ends", false},
+		{"delivery ends after the deadline", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := newWatcherRegistry()
+				t.Cleanup(r.CloseAll)
+				w, fw := newStubBarrierWatcher(t, t.Context(), r, key, SettleQuiet, true)
+				r.byDir[key] = w
+				release := blockedDelivery(t, r, key)
+				fw.flush = func(wait context.Context) SettleStatus {
+					if tc.endsLate {
+						context.AfterFunc(wait, release)
+					}
+					return SettleQuiet
+				}
+				started := time.Now()
+				if got := r.SettleStatus(t.Context(), key, maxWait); got != SettleUnsettled {
+					t.Fatalf("SettleStatus = %v, want SettleUnsettled", got)
+				}
+				if elapsed := time.Since(started); elapsed != maxWait {
+					t.Fatalf("SettleStatus took %v, want its one budget of %v", elapsed, maxWait)
+				}
+			})
 		})
-		t.Cleanup(func() {
-			close(release)
-			unregister()
-		})
-		r.debounce.NotifyWorktreeChanges(ctx, key, []WorktreeChange{{Path: "a.go", Kind: WorktreeChangeContent}}, SourceWatcher)
-		r.debounce.expedite(key)
-		awaitDeliveryEntered(t, entered, func() {
-			select {
-			case <-release:
-			default:
-				close(release)
-			}
-			unregister()
-		})
+	}
+}
 
-		const maxWait = 120 * time.Millisecond
-		started := time.Now()
-		if got := r.SettleStatus(ctx, root, maxWait); got != SettleUnsettled {
-			t.Fatalf("SettleStatus with blocked observer = %v, want SettleUnsettled", got)
-		}
-		if elapsed := time.Since(started); elapsed > maxWait+DefaultDebounce/2 {
-			t.Fatalf("blocked SettleStatus elapsed %v exceeded single maxWait budget %v", elapsed, maxWait)
-		}
-	})
-
-	t.Run("late completion after maxWait expiry still returns SettleUnsettled", func(t *testing.T) {
-		r := newWatcherRegistry()
-		t.Cleanup(r.CloseAll)
-		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleQuiet, true)
-		r.byDir[key] = w
-
-		entered := make(chan struct{})
-		release := make(chan struct{})
-		var once sync.Once
-		unregister := RegisterObserver(func(_ context.Context, ev Event) {
-			if filepath.Clean(ev.ProjectDir) != filepath.Clean(key) {
-				return
-			}
-			once.Do(func() { close(entered) })
-			<-release
-		})
-		t.Cleanup(func() {
-			select {
-			case <-release:
-			default:
-				close(release)
-			}
-			unregister()
-		})
-
-		r.debounce.NotifyWorktreeChanges(ctx, key, []WorktreeChange{{Path: "late.go", Kind: WorktreeChangeContent}}, SourceWatcher)
-		r.debounce.expedite(key)
-		awaitDeliveryEntered(t, entered, func() {
-			select {
-			case <-release:
-			default:
-				close(release)
-			}
-			unregister()
-		})
-
-		// Release just after maxWait expires so both <-done and <-settleCtx.Done()
-		// can be selectable; SettleStatus must enforce settleCtx.Err().
-		const maxWait = 20 * time.Millisecond
-		time.AfterFunc(maxWait+5*time.Millisecond, func() {
-			select {
-			case <-release:
-			default:
-				close(release)
-			}
-		})
-		if got := r.SettleStatus(ctx, root, maxWait); got != SettleUnsettled {
-			t.Fatalf("SettleStatus with late completion = %v, want SettleUnsettled", got)
-		}
-	})
+// A root with nothing left to deliver is still unsettled once the deadline has
+// passed. The held lock keeps the wait from looking before then.
+func TestSettleStatusIsUnsettledWhenNothingIsPendingAfterTheDeadline(t *testing.T) {
+	key, err := filepath.Abs(t.TempDir())
+	testutil.FailErr(t, "abs root", err)
+	r := newWatcherRegistry()
+	t.Cleanup(r.CloseAll)
+	w, fw := newStubBarrierWatcher(t, t.Context(), r, key, SettleQuiet, true)
+	r.byDir[key] = w
+	r.debounce.mu.Lock()
+	fw.flush = func(wait context.Context) SettleStatus {
+		context.AfterFunc(wait, r.debounce.mu.Unlock)
+		return SettleQuiet
+	}
+	if got := r.SettleStatus(t.Context(), key, 120*time.Millisecond); got != SettleUnsettled {
+		t.Fatalf("SettleStatus = %v, want SettleUnsettled", got)
+	}
 }
 
 func awaitDeliveryEntered(t testing.TB, entered <-chan struct{}, cleanup func()) {
