@@ -200,7 +200,6 @@ func startAtomicTask(
 			existingWorkerID,
 			workerSpec,
 			roundSpec,
-			subject,
 			insertJob,
 		)
 		if err != nil {

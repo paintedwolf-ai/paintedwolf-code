@@ -145,7 +145,6 @@ func (s *Store) StartWorkerRound(
 	existingWorkerID string,
 	workerSpec WorkerSpec,
 	roundSpec RoundSpec,
-	reviewSubject *ReviewSubject,
 	insertJob func(ctx context.Context, tx *sql.Tx) error,
 ) (WorkerReceipt, RoundReceipt, error) {
 	if existingWorkerID == "" {
@@ -157,6 +156,14 @@ func (s *Store) StartWorkerRound(
 	roundSpec.JobID = strings.TrimSpace(roundSpec.JobID)
 	if !validRoundSpec(roundSpec) {
 		return WorkerReceipt{}, RoundReceipt{}, ErrInvalidRound
+	}
+	var reviewSubject *ReviewSubject
+	if len(roundSpec.ReviewSubject) > 0 {
+		var subj ReviewSubject
+		if err := json.Unmarshal(roundSpec.ReviewSubject, &subj); err != nil || strings.TrimSpace(subj.ResultID) == "" {
+			return WorkerReceipt{}, RoundReceipt{}, ErrInvalidRound
+		}
+		reviewSubject = &subj
 	}
 	if insertJob == nil {
 		return WorkerReceipt{}, RoundReceipt{}, ErrJobBinding
