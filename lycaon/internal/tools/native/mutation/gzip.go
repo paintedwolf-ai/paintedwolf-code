@@ -7,17 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // runGzip replaces each PATH with PATH.gz; the original is removed through
@@ -280,60 +279,41 @@ func (inv *invocation) captureGzipInput(operand string, maximum int64, limit str
 	return data, captured.ModTime, captured.Revision, bound.Resolved.Abs, nil
 }
 
-func resolveLinkEntryAbs(inv *invocation, operand string) (string, string, string, error) {
+func resolveLinkEntry(inv *invocation, operand string) (projectpaths.Resolved, error) {
 	parent := filepath.Dir(operand)
 	base := filepath.Base(operand)
 	if base == "" || base == "." || base == ".." || base == string(filepath.Separator) {
 		bound, err := bindWritePath(inv, operand)
 		if err != nil {
-			return "", "", "", err
+			return projectpaths.Resolved{}, err
 		}
-		return bound.Resolved.Abs, bound.Resolved.Root.ID, filepath.ToSlash(bound.Resolved.ScopeRel), nil
+		return bound.Resolved, nil
 	}
 	parentBound, err := bindWritePath(inv, parent)
 	if err != nil {
-		return "", "", "", err
+		return projectpaths.Resolved{}, err
 	}
-	entryAbs := filepath.Join(parentBound.Resolved.Abs, base)
+	resolved := parentBound.Resolved
+	resolved.Abs = filepath.Join(parentBound.Resolved.Abs, base)
 	scopeRel := base
 	if parentBound.Resolved.ScopeRel != "" && parentBound.Resolved.ScopeRel != "." {
 		scopeRel = filepath.ToSlash(filepath.Join(parentBound.Resolved.ScopeRel, base))
 	}
-	return entryAbs, parentBound.Resolved.Root.ID, scopeRel, nil
+	resolved.ScopeRel = scopeRel
+	if resolved.DisplayPath != "" && resolved.DisplayPath != "." {
+		resolved.DisplayPath = filepath.ToSlash(filepath.Join(resolved.DisplayPath, base))
+	} else {
+		resolved.DisplayPath = scopeRel
+	}
+	return resolved, nil
 }
 
 func (inv *invocation) inspectReplaceLink(operand string) (toolcontract.ExecutionRevision, bool, error) {
-	entryAbs, rootID, scopeRel, err := resolveLinkEntryAbs(inv, operand)
+	resolved, err := resolveLinkEntry(inv, operand)
 	if err != nil {
 		return toolcontract.ExecutionRevision{}, false, err
 	}
-	info, err := os.Lstat(entryAbs)
-	if errors.Is(err, os.ErrNotExist) {
-		return toolcontract.ExecutionRevision{}, false, nil
-	}
-	if err != nil {
-		return toolcontract.ExecutionRevision{}, false, err
-	}
-	if info.Mode()&os.ModeSymlink == 0 {
-		return toolcontract.ExecutionRevision{}, false, nil
-	}
-	target, err := os.Readlink(entryAbs)
-	if err != nil {
-		return toolcontract.ExecutionRevision{}, false, err
-	}
-	sha := textfile.SHA256([]byte(target))
-	pin := toolcontract.ExecutionRevision{
-		Role:           toolcontract.SourceRevision,
-		Mode:           toolcontract.PublishedDiskRevision,
-		Basis:          toolcontract.CapturedRevision,
-		RootID:         rootID,
-		Path:           scopeRel,
-		DiskSHA256:     sha,
-		Representation: toolcontract.OriginalEncodedBytes,
-		ContentSHA256:  sha,
-		ContentBytes:   int64(len(target)),
-	}
-	return pin, true, nil
+	return native.CaptureResolvedLinkRevision(resolved)
 }
 
 func (inv *invocation) gunzipFile(operand string) ([]byte, toolcontract.ExecutionRevision, string, error) {
@@ -507,11 +487,11 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 func (inv *invocation) removeReplaced(operand string, expected *toolcontract.ExecutionRevision, expectedLink bool) (int, string, error) {
 	var targetAbs string
 	if expectedLink {
-		abs, _, _, err := resolveLinkEntryAbs(inv, operand)
+		resolved, err := resolveLinkEntry(inv, operand)
 		if err != nil {
 			return 0, "", err
 		}
-		targetAbs = abs
+		targetAbs = resolved.Abs
 	} else {
 		bound, err := bindWritePath(inv, operand)
 		if err != nil {

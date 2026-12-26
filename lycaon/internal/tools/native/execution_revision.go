@@ -278,13 +278,10 @@ func textDestinationRevision(resolved projectpaths.Resolved, st sourceview.Text,
 	return revision
 }
 
-// CaptureLinkRevision reports whether path is a symbolic link and, when it is,
-// returns the pinned revision of the link entry itself (its target string).
-func (e ExecutionRevisions) CaptureLinkRevision(ctx context.Context, tctx tools.ToolContext, path string) (toolcontract.ExecutionRevision, bool, error) {
-	resolved, err := projectpaths.ResolveWrite(ctx, e.Boundary, tctx, path)
-	if err != nil {
-		return toolcontract.ExecutionRevision{}, false, err
-	}
+// CaptureResolvedLinkRevision reports whether resolved is a symbolic link and,
+// when it is, returns the validated pinned revision of the link entry itself
+// (its target string) using linkRevision without following the symlink target.
+func CaptureResolvedLinkRevision(resolved projectpaths.Resolved) (toolcontract.ExecutionRevision, bool, error) {
 	root, rel := revisionLocation(resolved)
 	base := toolcontract.ExecutionRevision{
 		Role:   toolcontract.SourceRevision,

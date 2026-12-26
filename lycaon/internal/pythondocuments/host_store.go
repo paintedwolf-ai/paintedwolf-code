@@ -474,11 +474,17 @@ func (s *HostDocumentStore) PublishMove(ctx context.Context, req PublishMoveRequ
 		payload := req.Bytes
 		shouldPublishDraft := req.HasModifiedBytes
 		if !shouldPublishDraft {
-			if _, open, capErr := s.editor.CaptureDraft(ctx, req.Target.RootID, req.Target.Branch, rel); capErr == nil && open {
-				if snap, errno := s.ReadDocument(ctx, req.Source); errno == pythonruntime.ErrnoSuccess {
-					payload = snap.Bytes
-					shouldPublishDraft = true
+			_, open, capErr := s.editor.CaptureDraft(ctx, req.Target.RootID, req.Target.Branch, rel)
+			if capErr != nil {
+				return PublishResult{}, capErr
+			}
+			if open {
+				snap, errno := s.ReadDocument(ctx, req.Source)
+				if errno != pythonruntime.ErrnoSuccess {
+					return PublishResult{}, errno
 				}
+				payload = snap.Bytes
+				shouldPublishDraft = true
 			}
 		}
 		if shouldPublishDraft {
