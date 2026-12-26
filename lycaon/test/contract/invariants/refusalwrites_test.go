@@ -475,6 +475,9 @@ func replaceOuterMatrix(rows [][]string) {
 }
 func forwardNestedMatrix(rows [][]string) { mutateNestedMatrix(rows) }
 func forwardOuterMatrix(rows [][]string)  { replaceOuterMatrix(rows) }
+
+func mutateNestedMapMap(m map[string]map[string]any) { m["facts"]["command"] = "changed" }
+func replaceOuterMapMap(m map[string]map[string]any) { m["other"] = nil }
 `
 	const ownerFile = "internal/owner/owner.go"
 	const funcKey = "github.com/lycaon/lycaon/internal/owner.f"
@@ -524,6 +527,23 @@ func forwardOuterMatrix(rows [][]string)  { replaceOuterMatrix(rows) }
 		"caller append single element holding refusal list + outer replace": {
 			source: `func f(r *toolrejection.ToolReject) { replaceOuterMatrix(append([][]string(nil), r.Redirect.References)) }`,
 		},
+		"new map literal holding r.Data + nested write in helper": {
+			source: `func f(r *toolrejection.ToolReject) { mutateNestedMapMap(map[string]map[string]any{"facts": r.Data}) }`,
+			sites:  1,
+		},
+		"new map literal holding r.Clone().Data + nested write in helper": {
+			source: `func f(r *toolrejection.ToolReject) { mutateNestedMapMap(map[string]map[string]any{"facts": r.Clone().Data}) }`,
+		},
+		"new map literal holding r.Data + outer replace in helper": {
+			source: `func f(r *toolrejection.ToolReject) { replaceOuterMapMap(map[string]map[string]any{"facts": r.Data}) }`,
+		},
+		"append into zero-capacity three-index slice": {
+			source: `func f(r *toolrejection.ToolReject) { _ = append(r.Redirect.References[:0:0], "x") }`,
+		},
+		"append into uncapped slice": {
+			source: `func f(r *toolrejection.ToolReject) { _ = append(r.Redirect.References[:0], "x") }`,
+			sites:  1,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -539,7 +559,7 @@ func forwardOuterMatrix(rows [][]string)  { replaceOuterMatrix(rows) }
 			result := invariants.Evaluate(corpus, rule)
 			invariantstest.Expect(t, result, outcome, tc.sites)
 			if outcome == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, ownerFile, 37, funcKey)
+				invariantstest.ExpectSite(t, result.Violations, ownerFile, 40, funcKey)
 			}
 		})
 	}

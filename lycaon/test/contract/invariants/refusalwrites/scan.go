@@ -149,7 +149,10 @@ func (t *tracer) containerWrites(instr ssa.Instruction, written writers) []conta
 		}
 	case ssa.CallInstruction:
 		common := instr.Common()
-		if dst, _, ok := appendArgs(common); ok {
+		if dst, _, writesDst, ok := appendArgs(common); ok {
+			if !writesDst {
+				return nil
+			}
 			return []containerWrite{{target: dst, depth: writeOuter}}
 		}
 		if builtin, ok := common.Value.(*ssa.Builtin); ok {

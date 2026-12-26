@@ -275,7 +275,12 @@ func (t *tracer) initial(v ssa.Value, a aspect, at ssa.Instruction, seen map[vis
 		return t.allocated(v, a, seen)
 	case *ssa.FieldAddr:
 		return t.embedded(v, a)
-	case *ssa.MakeMap, *ssa.MakeSlice:
+	case *ssa.MakeMap:
+		if a == container {
+			return t.madeMap(v, seen)
+		}
+		return one(origin{kind: made})
+	case *ssa.MakeSlice:
 		return one(origin{kind: made})
 	case *ssa.Phi:
 		out := origins{}
@@ -396,18 +401,67 @@ func shallowOrigin(o origin) origin {
 }
 
 // appendArgs describes the two sides of a builtin append call: dst is the
-// slice written in place and shared directly, while src holds the elements
-// copied into the outer slice (keeping any nested containers shared).
-func appendArgs(common *ssa.CallCommon) (dst, src ssa.Value, ok bool) {
+// slice argument, src holds the appended elements, and writesDst reports
+// whether append can write into dst's backing array.
+func appendArgs(common *ssa.CallCommon) (dst, src ssa.Value, writesDst, ok bool) {
 	builtin, isBuiltin := common.Value.(*ssa.Builtin)
 	if !isBuiltin || builtin.Name() != "append" || len(common.Args) == 0 {
-		return nil, nil, false
+		return nil, nil, false, false
 	}
 	dst = common.Args[0]
 	if len(common.Args) > 1 {
 		src = common.Args[1]
 	}
-	return dst, src, true
+	return dst, src, appendWritesDst(dst), true
+}
+
+// appendWritesDst reports whether append(dst, ...) can write into dst's
+// backing array. A nil slice or a three-index slice whose high and max indices
+// match (such as list[:0:0] or list[:n:n]) has zero spare capacity, so any
+// appended element allocates a new backing array.
+func appendWritesDst(dst ssa.Value) bool {
+	if c, ok := dst.(*ssa.Const); ok && c.IsNil() {
+		return false
+	}
+	sl, ok := dst.(*ssa.Slice)
+	if !ok || sl.Max == nil || sl.High == nil {
+		return true
+	}
+	if sl.High == sl.Max {
+		return false
+	}
+	hi, okH := sl.High.(*ssa.Const)
+	ma, okM := sl.Max.(*ssa.Const)
+	if okH && okM && hi.Value != nil && ma.Value != nil && hi.Int64() == ma.Int64() {
+		return false
+	}
+	return true
+}
+
+func isEmptySlice(v ssa.Value) bool {
+	if c, ok := v.(*ssa.Const); ok && c.IsNil() {
+		return true
+	}
+	sl, ok := v.(*ssa.Slice)
+	if !ok || sl.High == nil {
+		return false
+	}
+	hi, ok := sl.High.(*ssa.Const)
+	return ok && hi.Value != nil && hi.Int64() == 0
+}
+
+func (t *tracer) madeMap(v *ssa.MakeMap, seen map[visit]bool) origins {
+	out := one(origin{kind: made})
+	for _, ref := range *v.Referrers() {
+		upd, ok := ref.(*ssa.MapUpdate)
+		if !ok || upd.Map != v {
+			continue
+		}
+		for o := range t.trace(upd.Value, container, upd, seen) {
+			out[shallowOrigin(o)] = true
+		}
+	}
+	return out
 }
 
 func (t *tracer) shallowCopyOrigins(src ssa.Value, at ssa.Instruction, seen map[visit]bool) origins {
@@ -653,8 +707,18 @@ func calleeName(call *ssa.CallCommon) string {
 // result follows one result of a call into the function it calls.
 func (t *tracer) result(call *ssa.Call, index int, a aspect, seen map[visit]bool) origins {
 	common := call.Common()
-	if dst, src, ok := appendArgs(common); ok {
-		out := t.trace(dst, a, call, seen)
+	if dst, src, writesDst, ok := appendArgs(common); ok {
+		var out origins
+		switch {
+		case writesDst:
+			out = t.trace(dst, a, call, seen)
+		case a == container && !isEmptySlice(dst):
+			out = t.shallowCopyOrigins(dst, call, seen)
+		case a == container:
+			out = one(origin{kind: made})
+		default:
+			out = origins{}
+		}
 		if a == container && src != nil {
 			out.add(t.shallowCopyOrigins(src, call, seen))
 		}
