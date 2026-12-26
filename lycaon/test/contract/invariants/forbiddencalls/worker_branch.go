@@ -9,7 +9,7 @@ import (
 
 var workerBranchOwnership = []invariants.Invariant{{
 	Name:  "worker-folder-ownership",
-	Claim: "Both worker folder sweeps read the same durable references. Only their owner releases them after the last user settles, and only branch inspection proves disposal. Only rebuilding a view writes its checkpoint entries. JobMeta classifies folder readiness and settlement.",
+	Claim: "Both worker folder sweeps read the same durable references. Only their owner releases them after the last user settles, and only branch inspection proves disposal. Only rebuilding a view writes its checkpoint entries. JobMeta classifies folder readiness and settlement. Only a retained child claim supplies inherited files and Git state.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/workspace", "ReconcileStaleSandboxes"),
 		invariants.Func("internal/workspace", "ReconcileSandboxRoots"),
@@ -17,10 +17,18 @@ var workerBranchOwnership = []invariants.Invariant{{
 		invariants.Func("internal/workerrecords", "ReleaseBranchReference"),
 		invariants.Func("internal/workspace", "InspectBranch"),
 		invariants.Func("internal/workspace", "JobMeta.folderState"),
+		invariants.Func("internal/layeredfs/recovery", "Coordinator.WorkerParents"),
 		invariants.Func("internal/workspace", "Manager.DestroyWorkerWorkspace"),
 		invariants.Func("internal/layeredfs/recovery", "Coordinator.ApplyCheckpointToView"),
 	},
 	Exempt: []invariants.Exemption{
+		{Key: "internal/workspace/overlay_copy.go:markSnapshotCompleteWithClaim:ParentCheckpointIDs", Reason: "records the preparation that created this folder"},
+		{Key: "internal/workspace/job_meta.go:hasLayeredV2Fields:ParentCheckpointIDs", Reason: "identifies the record format"},
+		{Key: "internal/workspace/stacked_parent.go:checkedParents:ParentCheckpointIDs", Reason: "checks the record against the retained preparation"},
+		{Key: "internal/workspace/stacked_parent.go:surveyParents:ParentCheckpointIDs", Reason: "locates the store for read-only inspection and checks its claim"},
+		{Key: "internal/layeredfs/recovery/stacked.go:stackedParents:OpenCheckpointChainLayers", Reason: "opens the preparation in its original order"},
+		{Key: "internal/layeredfs/recovery/stacked_promote.go:resolveStackedPromotionPlan:OpenCheckpointChainLayers", Reason: "plans promotion from the selected publication"},
+		{Key: "internal/workspace/stacked_parent.go:PublishSealedOverlay:OpenCheckpointChainLayers", Reason: "publishes a named overlay and its explicit base"},
 		{Key: "internal/workspace/branch_storage.go:releaseFolder:removeReleasedTree", Reason: "checks the physical folder after settlement"},
 		{Key: "internal/workspace/branch_storage.go:releaseFolder:removeBranchMetadata", Reason: "removes the record after both moves"},
 		{Key: "internal/workspace/branch_storage.go:releaseFolder:releaseBranchRetention", Reason: "keeps the journal through storage verification"},
@@ -84,14 +92,14 @@ var workerBranchOwnership = []invariants.Invariant{{
 	Check: checkBranchOwnership,
 }}
 
-func folderStateFlag(obj types.Object) bool {
+func ownedFolderField(obj types.Object) bool {
 	field, ok := obj.(*types.Var)
 	if !ok || !field.IsField() || field.Pkg() == nil || field.Pkg().Path() != internalPath+"workspace" {
 		return false
 	}
 	var owner string
 	switch field.Name() {
-	case "SnapshotComplete", "Settled":
+	case "SnapshotComplete", "Settled", "ParentCheckpointIDs":
 		owner = "JobMeta"
 	case "Evicted":
 		owner = "folderRelease"
@@ -145,6 +153,7 @@ func checkBranchOwnership(r *invariants.Run) {
 		{Pkg: workspace, Name: "releaseFolder"},
 		{Pkg: workspace, Name: "finishTreeRemoval"},
 		{Pkg: recovery, Recv: "Coordinator", Name: "ProveWorkerRelease"},
+		{Pkg: recovery, Recv: "Coordinator", Name: "OpenCheckpointChainLayers"},
 		{Pkg: recovery, Recv: "WorkingProof", Name: "MoveToRemoving"},
 		{Pkg: recovery, Recv: "WorkingProof", Name: "retireBacking"},
 		{Pkg: recovery, Name: "clearDirEntries"},
@@ -171,8 +180,8 @@ func checkBranchOwnership(r *invariants.Run) {
 			if f.Rel != "internal/workspace/folder_state.go" {
 				ast.Inspect(file, func(n ast.Node) bool {
 					sel, ok := n.(*ast.SelectorExpr)
-					if ok && folderStateFlag(pkg.Info.Uses[sel.Sel]) {
-						r.ReportAt(sel.Pos(), f.Site(sel.Pos())+":"+sel.Sel.Name, "read folder readiness through JobMeta.folderState")
+					if ok && ownedFolderField(pkg.Info.Uses[sel.Sel]) {
+						r.ReportAt(sel.Pos(), f.Site(sel.Pos())+":"+sel.Sel.Name, "read folder readiness through JobMeta.folderState and parents through the retained claim")
 					}
 					return true
 				})

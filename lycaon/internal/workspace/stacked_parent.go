@@ -155,9 +155,18 @@ func hasExplicitParentEntry(layers []layeredfs.ParentLayer, path layeredfs.Quali
 	return false, nil
 }
 
-func surveyParents(ctx context.Context, root string, meta JobMeta, storage *recovery.WorkingProof) (recovery.StackedParents, error) {
+type preparationOwner interface {
+	WorkerParents(context.Context, string, []string) (recovery.StackedParents, error)
+}
+
+// The folder record can contradict the claim but cannot create one.
+func (meta JobMeta) checkedParents(ctx context.Context, root string, owner preparationOwner) (recovery.StackedParents, error) {
+	return owner.WorkerParents(ctx, jobIDForBranch(root), meta.ParentCheckpointIDs)
+}
+
+func (meta JobMeta) surveyParents(ctx context.Context, root string, storage *recovery.WorkingProof) (recovery.StackedParents, error) {
 	if storage != nil {
-		return storage.Preparation(ctx, meta.ParentCheckpointIDs)
+		return meta.checkedParents(ctx, root, storage)
 	}
 	if len(meta.ParentCheckpointIDs) == 0 {
 		return recovery.StackedParents{}, nil

@@ -141,15 +141,15 @@ func (c *Coordinator) ProveWorkerRelease(ctx context.Context, workerID string, r
 	return proof, nil
 }
 
-// Preparation returns only the layers the worker still owns.
-func (p *WorkingProof) Preparation(ctx context.Context, ids []string) (StackedParents, error) {
+// WorkerParents returns only the layers the worker still owns.
+func (p *WorkingProof) WorkerParents(ctx context.Context, worker string, ids []string) (StackedParents, error) {
 	if p == nil || p.owner == nil {
 		if len(ids) == 0 {
 			return StackedParents{}, nil
 		}
 		return StackedParents{}, ErrUnresolvedSettlement
 	}
-	if p.view != "" && !slices.Equal(p.parents, ids) {
+	if worker != p.worker || p.view != "" && !slices.Equal(p.parents, ids) {
 		return StackedParents{}, ErrUnresolvedSettlement
 	}
 	return p.owner.WorkerParents(ctx, p.worker, ids)

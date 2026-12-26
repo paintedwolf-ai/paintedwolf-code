@@ -157,7 +157,7 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 		return SandboxLayout{}, err
 	}
 	if coord != nil {
-		if _, err := coord.WorkerParents(ctx, jobIDForBranch(branchRoot), meta.ParentCheckpointIDs); err != nil {
+		if _, err := meta.checkedParents(ctx, branchRoot, coord); err != nil {
 			return SandboxLayout{}, err
 		}
 	}
