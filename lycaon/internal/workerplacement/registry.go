@@ -223,7 +223,12 @@ func save(stateRoot string, registry Registry) (err error) {
 // Publish hands the registered folders to path rewriting.
 func Publish(registry Registry) {
 	folders := make([]string, 0, len(registry.Folders))
+	seen := make(map[string]bool, len(registry.Folders))
 	for _, folder := range registry.Folders {
+		if seen[folder.Path] {
+			continue
+		}
+		seen[folder.Path] = true
 		folders = append(folders, folder.Path)
 	}
 	enginepaths.PublishWorkerPlacementFolders(folders)
@@ -265,10 +270,12 @@ func PhysicalBranchRoot(stateRoot, projectKey, jobID string) (root string, place
 	}
 	folder, ok := registry.folder(id)
 	if !ok {
-		return stateTree, false, nil
+		return "", false, fmt.Errorf("%w: unregistered branch folder %q", ErrUnknownRegistryFormat, id)
 	}
 	if _, err := os.Lstat(stateTree); err == nil {
 		return stateTree, false, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", false, err
 	}
 	return filepath.Join(folder.BranchesRoot(), projectKey, jobID), true, nil
 }
@@ -299,6 +306,10 @@ func LogicalFromPhysical(stateRoot, root string) (string, bool, error) {
 	}
 	for _, folder := range registry.Folders {
 		if logical, ok := logicalUnder(folder.Path, root); ok {
+			available, err := BranchAvailable(stateRoot, root)
+			if err != nil || !available {
+				return "", false, err
+			}
 			return logical, true, nil
 		}
 	}

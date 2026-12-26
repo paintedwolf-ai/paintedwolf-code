@@ -194,6 +194,29 @@ func Replace(req ReplaceRequest) (Result, error) {
 	return replace(req, nil)
 }
 
+// StagingTarget gives the intended basename, or empty for an unrelated file.
+func StagingTarget(name string) string {
+	if !strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".tmp") {
+		return ""
+	}
+	trimmed := strings.TrimSuffix(name[1:], ".tmp")
+	dot := strings.LastIndexByte(trimmed, '.')
+	if dot <= 0 {
+		return ""
+	}
+	nonce := trimmed[dot+1:]
+	if len(nonce) != 24 {
+		return ""
+	}
+	for i := range len(nonce) {
+		c := nonce[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return ""
+		}
+	}
+	return trimmed[:dot]
+}
+
 // PathLocation scopes an effect to a file's immediate parent.
 func PathLocation(abs string) Location {
 	return Location{Root: filepath.Dir(abs), Rel: filepath.Base(abs)}

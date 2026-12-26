@@ -141,7 +141,8 @@ func TestReservationAfterStopBeforeSavingRemoval(t *testing.T) {
 		next, err := reserve(t.Context(), testRequest(state, "next"), folder.Path, KindVolumeRoot)
 		if replacement {
 			content, readErr := os.ReadFile(filepath.Join(folder.Path, "mine"))
-			if err == nil || FolderPresent(folder.Path) || readErr != nil || string(content) != "keep" {
+			_, markerErr := readMarker(folder.Path)
+			if err == nil || markerErr == nil || readErr != nil || string(content) != "keep" {
 				t.Fatalf("took over unrelated folder: reserve=%v file=%q read=%v", err, content, readErr)
 			}
 			continue
@@ -247,6 +248,19 @@ func checkFolderLifetime(t *testing.T, order string) {
 			if _, err := os.Stat(path); !os.IsNotExist(err) {
 				t.Fatalf("folder survived last departure: %v", err)
 			}
+		}
+		if len(active) != 0 {
+			testutil.FailErr(t, "disconnect shared folder", os.Rename(path, path+".away"))
+			rows, err := PlacedBranches(state)
+			if err != nil || len(rows) != len(active) {
+				t.Fatalf("disconnected users after %s: %+v err=%v", job, rows, err)
+			}
+			for _, row := range rows {
+				if row.Available || row.Folder.ID != active[row.JobID].Folder.ID {
+					t.Fatalf("wrong owner while disconnected: %+v", row)
+				}
+			}
+			testutil.FailErr(t, "reconnect shared folder", os.Rename(path+".away", path))
 		}
 		for key, holder := range active {
 			if registry.Branches[BranchKey("k", key)] != holder.Folder.ID || !Reachable(*holder.Folder) {

@@ -75,7 +75,8 @@ func checkMountedWorker(t *testing.T, state, job string, folder Folder) {
 		t.Fatalf("branch rows: %+v err=%v", rows, err)
 	}
 	for _, row := range rows {
-		if row.Available != (row.JobID == job) {
+		present, err := BranchAvailable(state, row.Root)
+		if err != nil || present != row.Available || row.Available != (row.JobID == job) {
 			t.Fatalf("wrong branch availability for %s: %+v", job, rows)
 		}
 	}

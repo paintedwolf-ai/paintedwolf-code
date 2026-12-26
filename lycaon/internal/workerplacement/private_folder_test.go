@@ -71,7 +71,7 @@ func TestForgedMarkerInAForeignFolderIsNotTrusted(t *testing.T) {
 	if Reachable(Folder{ID: "forged", Path: path}) {
 		t.Fatal("a folder open to others reads as reachable")
 	}
-	if FolderPresent(path) {
+	if _, err := readMarker(path); err == nil {
 		t.Fatal("a folder open to others reads as present")
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
 // Rollback gives up only the branch this preparation added.
@@ -96,6 +97,13 @@ func removeUnusedFolder(folder Folder) error {
 		if path == markerFileName {
 			return nil
 		}
+		if entry.Type().IsRegular() && filepath.Base(path) == path {
+			target := fseffect.StagingTarget(path)
+			if _, exclusion := exclusionFiles()[target]; exclusion || target == markerFileName {
+				files = append(files, path)
+				return nil
+			}
+		}
 		if want, known := exclusionFiles()[path]; known && entry.Type().IsRegular() {
 			info, err := entry.Info()
 			if err != nil || info.Size() != int64(len(want)) {
@@ -122,6 +130,34 @@ func removeUnusedFolder(folder Folder) error {
 		return err
 	}
 	return removeEmptyFolder(folder.Path)
+}
+
+// A stop between mkdir and the first marker rename can leave only the
+// marker's staging file. Inspect everything before removing anything.
+func removeFirstWrite(path string) error {
+	if err := verifyPrivateFolder(path); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || fseffect.StagingTarget(entry.Name()) != markerFileName {
+			return fmt.Errorf("unrecognized contents in %s: %w", path, fs.ErrPermission)
+		}
+	}
+	for _, entry := range entries {
+		if err := root.Remove(entry.Name()); err != nil {
+			return err
+		}
+	}
+	return removeEmptyFolder(path)
 }
 
 func removeEmptyFolder(path string) error {

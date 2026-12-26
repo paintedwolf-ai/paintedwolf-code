@@ -58,11 +58,30 @@ func writeFolderFile(path string, raw []byte) error {
 	return err
 }
 
-// FolderPresent reports whether path still holds a placement marker. It answers
-// for code that has only a branch path, before anything creates directories there.
-func FolderPresent(path string) bool {
-	_, err := readMarker(path)
-	return err == nil
+// BranchAvailable checks the disk at use time. Resolving a saved address
+// must still work while its disk is away, even if another disk is there.
+func BranchAvailable(stateRoot, root string) (bool, error) {
+	path := enginepaths.WorkerPlacementFolderOf(root)
+	if path == "" {
+		return true, nil
+	}
+	if stateRoot == "" {
+		return false, nil
+	}
+	registry, err := Load(stateRoot)
+	if err != nil {
+		return false, err
+	}
+	key := BranchKey(filepath.Base(filepath.Dir(root)), filepath.Base(root))
+	id, found := registry.Branches[key]
+	if !found {
+		return false, nil
+	}
+	folder, ok := registry.folder(id)
+	if !ok {
+		return false, fmt.Errorf("%w: unregistered branch folder %q", ErrUnknownRegistryFormat, id)
+	}
+	return folder.Path == path && filepath.Dir(filepath.Dir(root)) == folder.BranchesRoot() && Reachable(folder), nil
 }
 
 // A failed save can follow the registry rename. A fallback could then
@@ -113,30 +132,19 @@ func reserve(ctx context.Context, req Request, path string, kind Kind) (Decision
 	return decision, nil
 }
 
-// A moved volume keeps its marker. A stop after removal can instead
-// leave the old registry row at an empty address.
+// A mount point can serve several disks in turn. A marker identifies the
+// disk's folder. Without it, only an idle registration can be reused.
 func (r *Registry) resolveFolder(stateRoot, path string, kind Kind) (Folder, bool, error) {
 	m, err := readMarker(path)
 	missing := errors.Is(err, fs.ErrNotExist)
 	switch {
 	case missing:
 		for _, old := range r.Folders {
-			if old.Path != path {
-				continue
+			if old.Path == path && !r.inUse(old.ID) {
+				return old, true, nil
 			}
-			if r.inUse(old.ID) {
-				return Folder{}, false, fmt.Errorf("registered placement folder unavailable: %s", path)
-			}
-			// The last release may have removed the marker but stopped
-			// before removing the now empty, still registered directory.
-			if err := removeEmptyFolder(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return Folder{}, false, err
-			}
-			return old, true, nil
 		}
-		if _, readErr := os.Lstat(path); !errors.Is(readErr, fs.ErrNotExist) {
-			return Folder{}, false, fmt.Errorf("placement folder has no marker: %w", fs.ErrPermission)
-		}
+		m.ID = uuid.NewString()
 	case errors.Is(err, ErrFolderNotPrivate):
 		return Folder{}, false, err
 	case err != nil:
@@ -146,16 +154,10 @@ func (r *Registry) resolveFolder(stateRoot, path string, kind Kind) (Folder, boo
 	}
 	folder := Folder{ID: m.ID, Path: path, VolumeRoot: filepath.Dir(path), Kind: kind}
 	for i, old := range r.Folders {
-		if old.Path == path && old.ID != m.ID {
-			return Folder{}, false, fmt.Errorf("placement identity changed at %s", path)
-		}
 		if old.ID == m.ID {
 			r.Folders[i] = folder
 			return folder, false, nil
 		}
-	}
-	if missing {
-		folder.ID = uuid.NewString()
 	}
 	r.Folders = append(r.Folders, folder)
 	return folder, missing, nil
@@ -163,7 +165,15 @@ func (r *Registry) resolveFolder(stateRoot, path string, kind Kind) (Folder, boo
 
 func (f Folder) initialize(ctx context.Context, stateRoot string) error {
 	if err := os.Mkdir(f.Path, 0o700); err != nil {
-		return err
+		if !errors.Is(err, fs.ErrExist) || filepath.Base(f.Path) != enginepaths.WorkerPlacementDirName(os.Getuid(), stateRoot) {
+			return err
+		}
+		if err := removeFirstWrite(f.Path); err != nil {
+			return err
+		}
+		if err := os.Mkdir(f.Path, 0o700); err != nil {
+			return err
+		}
 	}
 	if err := verifyPrivateFolder(f.Path); err != nil {
 		return err

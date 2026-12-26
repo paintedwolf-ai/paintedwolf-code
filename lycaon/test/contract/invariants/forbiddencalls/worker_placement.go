@@ -31,9 +31,10 @@ func checkPlacementOwnership(r *invariants.Run) {
 		{invariants.Identity{Pkg: pkg, Name: "removeUnusedFolder"}, []string{"forget"}},
 		{invariants.Identity{Pkg: "os", Name: "RemoveAll"}, []string{"Purge"}},
 		{invariants.Identity{Pkg: "os", Name: "Remove"}, []string{"save"}},
-		{invariants.Identity{Pkg: "os", Recv: "Root", Name: "Remove"}, []string{"removeUnusedFolder"}},
+		{invariants.Identity{Pkg: "os", Recv: "Root", Name: "Remove"}, []string{"removeUnusedFolder", "removeFirstWrite"}},
 		{invariants.Identity{Pkg: "os", Recv: "Root", Name: "RemoveAll"}, nil},
-		{invariants.Identity{Pkg: pkg, Name: "removeEmptyFolder"}, []string{"removeUnusedFolder", "Registry.resolveFolder"}},
+		{invariants.Identity{Pkg: pkg, Name: "removeEmptyFolder"}, []string{"removeUnusedFolder", "removeFirstWrite"}},
+		{invariants.Identity{Pkg: pkg, Name: "removeFirstWrite"}, []string{"Folder.initialize"}},
 		{invariants.Identity{Pkg: "syscall", Name: "Rmdir"}, []string{"removeEmptyFolder"}},
 	} {
 		var seen int

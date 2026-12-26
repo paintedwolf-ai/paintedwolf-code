@@ -23,6 +23,9 @@ func forget() { mutate(); removeUnusedFolder(); Registry{}.dropFolder() }
 func removeUnusedFolder() { var r *files.Root; _ = r.Remove("file"); removeEmptyFolder() }
 func removeEmptyFolder() { _ = syscall.Rmdir("folder") }
 func Purge() { mutate(); _ = files.RemoveAll("folder") }
+type Folder struct{}
+func (Folder) initialize() { removeFirstWrite() }
+func removeFirstWrite() { removeEmptyFolder() }
 type unrelated struct{}
 func (unrelated) dropFolder() {}
 func valid() { unrelated{}.dropFolder() }
@@ -41,6 +44,7 @@ func valid() { unrelated{}.dropFolder() }
 		{"second writer", "func bypass() { mutate() }", invariantstest.Violates, 1},
 		{"second release", "func bypass() { removeUnusedFolder() }", invariantstest.Violates, 1},
 		{"empty directory", "func bypass() { removeEmptyFolder() }", invariantstest.Violates, 1},
+		{"unmarked folder", "func bypass() { removeFirstWrite() }", invariantstest.Violates, 1},
 		{"directory removal", "var erase = syscall.Rmdir", invariantstest.Violates, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -48,7 +52,7 @@ func valid() { unrelated{}.dropFolder() }
 			result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 			invariantstest.Expect(t, result, tc.want, tc.count)
 			if tc.want == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, "internal/workerplacement/folder.go", 17, "")
+				invariantstest.ExpectSite(t, result.Violations, "internal/workerplacement/folder.go", 20, "")
 			}
 		})
 	}
