@@ -176,21 +176,21 @@ func TestProgramReadsSerializesAsksAndAdoptsNewPlaces(t *testing.T) {
 	}
 	done()
 
-	placeA := pathgrant.Path{Path: "/outside/a"}
-	placeB := pathgrant.Path{Path: "/outside/b"}
-	reads.Open([]pathgrant.Path{placeA})
+	placeA := hitl.ProgramRead{Place: pathgrant.Path{Path: "/outside/a"}}
+	placeB := hitl.ProgramRead{Place: pathgrant.Path{Path: "/outside/b"}}
+	reads.Open([]hitl.ProgramRead{placeA})
 
 	tc := ToolContext{}
 	tc.Files.ProgramReads = reads
-	if !tc.AdoptProgramReads() {
+	if !tc.AdoptProgramReads("") {
 		t.Fatal("first AdoptProgramReads() = false, want true")
 	}
-	if tc.AdoptProgramReads() {
+	if tc.AdoptProgramReads("") {
 		t.Fatal("repeated AdoptProgramReads() = true with no new places, want false")
 	}
 
-	reads.Open([]pathgrant.Path{placeA, placeB})
-	if !tc.AdoptProgramReads() {
+	reads.Open([]hitl.ProgramRead{placeA, placeB})
+	if !tc.AdoptProgramReads("") {
 		t.Fatal("AdoptProgramReads() = false after new place opened, want true")
 	}
 	if len(tc.Files.ApprovedFileAccess) != 2 {
