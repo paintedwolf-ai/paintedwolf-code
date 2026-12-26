@@ -16,30 +16,22 @@ import (
 
 type stubReservationOutcomeService struct{}
 
-func (stubReservationOutcomeService) Prepare(_ context.Context, req recordrelations.WriteRequest) (recordrelations.WriteRequest, error) {
-	return req, nil
-}
-
-func (stubReservationOutcomeService) Validate(_ context.Context, _ *sql.Tx, _ recordcommits.Commit, _ []recordrelations.WriteRequest, _ recordcommits.Owed) error {
+func (stubReservationOutcomeService) Validate(context.Context, *sql.Tx, recordcommits.Commit, recordcommits.Owed, []recordrelations.WriteRequest) error {
 	return nil
 }
 
-func (stubReservationOutcomeService) Apply(_ context.Context, _ *sql.Tx, _ recordcommits.Commit, requests []recordrelations.WriteRequest, _ recordcommits.Owed) ([]recordcommits.RowOutcome, error) {
-	rows := make([]recordcommits.RowOutcome, 0, len(requests))
+func (stubReservationOutcomeService) Apply(_ context.Context, _ *sql.Tx, _ recordcommits.Commit, requests []recordrelations.WriteRequest) ([]recordcommits.RowResult, error) {
+	rows := make([]recordcommits.RowResult, 0, len(requests))
 	for _, req := range requests {
 		path, _ := req.Values["path"].(string)
-		outcome := "reserved"
 		switch path {
 		case "src/a.go":
-			outcome = "blocked"
-		case "src/c.go":
-			outcome = "normalized"
+			rows = append(rows, recordcommits.RowResult{Relation: req.Relation, RowID: path, Changed: false, Outcome: "blocked"})
+		case "./src/c.go":
+			rows = append(rows, recordcommits.RowResult{Relation: req.Relation, RowID: "src/c.go", Changed: true, Outcome: "reserved_normalized"})
+		default:
+			rows = append(rows, recordcommits.RowResult{Relation: req.Relation, RowID: path, Changed: true, Outcome: "reserved"})
 		}
-		rows = append(rows, recordcommits.RowOutcome{
-			Relation: req.Relation,
-			RowID:    path,
-			Outcome:  outcome,
-		})
 	}
 	return rows, nil
 }
@@ -62,7 +54,7 @@ func TestRecordsCollectOutcomeNoticesAttachesFacts(t *testing.T) {
 	reqs := []recordrelations.WriteRequest{
 		{Relation: recordrelations.PathReservations, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/a.go"}},
 		{Relation: recordrelations.PathReservations, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/b.go"}},
-		{Relation: recordrelations.PathReservations, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/c.go"}},
+		{Relation: recordrelations.PathReservations, Operation: "path_reservations.reserve", Values: map[string]any{"path": "./src/c.go"}},
 	}
 	prop, err := call.Propose(t.Context(), "op-1", reqs, recordcommits.Admission{})
 	testutil.FailErr(t, "propose", err)
@@ -75,33 +67,33 @@ func TestRecordsCollectOutcomeNoticesAttachesFacts(t *testing.T) {
 	records.SetWrites(RecordWrites{Store: bench.Store})
 
 	// Missing identity or output does nothing.
-	out := &tools.LockedToolInvocationOut{}
+	out := &tools.ToolInvocationOut{}
 	records.collectOutcomeNotices(t.Context(), tools.ToolContext{
-		Identity: tools.Identity{SessionID: "", ToolCallID: "call-outcome-1"},
-		Effects:  tools.Effects{Out: out},
+		Identity: tools.InvocationIdentity{SessionID: "", ToolCallID: "call-outcome-1"},
+		Effects:  tools.InvocationEffects{Out: out},
 	})
-	if len(out.Snapshot().Facts.RecordOutcomeNotices()) != 0 {
-		t.Fatalf("expected no notices for empty session id, got %+v", out.Snapshot().Facts.RecordOutcomeNotices())
+	if len(out.Facts.RecordOutcomeNotices()) != 0 {
+		t.Fatalf("expected no notices for empty session id, got %+v", out.Facts.RecordOutcomeNotices())
 	}
 
 	// Call with no commits attaches no notices.
 	records.collectOutcomeNotices(t.Context(), tools.ToolContext{
-		Identity: tools.Identity{SessionID: "s", ToolCallID: "call-empty"},
-		Effects:  tools.Effects{Out: out},
+		Identity: tools.InvocationIdentity{SessionID: "s", ToolCallID: "call-empty"},
+		Effects:  tools.InvocationEffects{Out: out},
 	})
-	if len(out.Snapshot().Facts.RecordOutcomeNotices()) != 0 {
-		t.Fatalf("expected no notices for empty call, got %+v", out.Snapshot().Facts.RecordOutcomeNotices())
+	if len(out.Facts.RecordOutcomeNotices()) != 0 {
+		t.Fatalf("expected no notices for empty call, got %+v", out.Facts.RecordOutcomeNotices())
 	}
 
 	// Call with blocked + normalized commits attaches both notices in order.
 	records.collectOutcomeNotices(t.Context(), tools.ToolContext{
-		Identity: tools.Identity{SessionID: "s", ToolCallID: "call-outcome-1"},
-		Effects:  tools.Effects{Out: out},
+		Identity: tools.InvocationIdentity{SessionID: "s", ToolCallID: "call-outcome-1"},
+		Effects:  tools.InvocationEffects{Out: out},
 	})
-	got := out.Snapshot().Facts.RecordOutcomeNotices()
+	got := out.Facts.RecordOutcomeNotices()
 	want := []guidance.RecordOutcomeNotice{
 		{Relation: string(recordrelations.PathReservations), RowID: "src/a.go", Outcome: "blocked"},
-		{Relation: string(recordrelations.PathReservations), RowID: "src/c.go", Outcome: "normalized"},
+		{Relation: string(recordrelations.PathReservations), RowID: "src/c.go", Outcome: "reserved_normalized"},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("collected outcome notices = %#v, want %#v", got, want)
