@@ -19,6 +19,7 @@ import (
 
 // RepositoryState excludes volatile stat data. Stash history matters even
 // when several stacks have the same tip.
+// Commits reachable only through other reflogs do not keep the worker folder.
 type RepositoryState struct {
 	Head, Detached, Index, Stash string
 	Refs                         map[string]string
