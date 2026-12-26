@@ -140,6 +140,7 @@ func (branchStorage) checkStorage() { recovery.Coordinator{}.ProveWorkerRelease(
 func releaseFolder() { removeReleasedTree(); Manager{}.releaseBranchRetention(); removeBranchMetadata() }`,
 		"evict": `func evictTree() { removeVerifiedTree() }
 func (m Manager) rebuildWorkerWorkspace(next *JobMeta) { next.ParentCheckpointIDs = nil; branchStorage{}.evictCheckpointStorage(); removeVerifiedTree() }
+func withdrawReplacement() { removeEmptySkeleton() }
 func discardFailedCopy() { removeReleasedTree() }`,
 		"reconcile": `func reconcileStaleSandboxCandidate() { new(exclusiveBranch).removeHeldLocks(); sweepFolder() }
 func sweepFolder() { releaseFolder() }`,
