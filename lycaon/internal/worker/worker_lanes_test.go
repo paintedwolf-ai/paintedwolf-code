@@ -676,7 +676,9 @@ func (f laneRounds) review(t *testing.T, r1 *api.WorkerTask, mode string) {
 	testutil.FailErr(t, "edit subject", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "main.go"), []byte("package updated\n"), 0o644))
 	var head string
 	if mode == "git-review" || mode == "git-edit" {
-		defer func() { testutil.FailErr(t, "settle writer", f.manager.SettleBranchRuntime(ctx, r1.WorkspaceRoot, nil)) }()
+		defer func() {
+			testutil.FailErr(t, "settle writer", f.manager.SettleBranchRuntime(ctx, r1.WorkspaceRoot, nil))
+		}()
 		gittest.CommitAll(t, r1.WorkspaceRoot, "review this")
 		head = gittest.Run(t, r1.WorkspaceRoot, "rev-parse", "HEAD")
 	}
