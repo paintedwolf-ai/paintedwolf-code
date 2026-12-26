@@ -263,39 +263,12 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cach
 	if !newAllowed || newRec.CanonicalPath != scope.CanonicalPath {
 		return nil, nil, &scanbase.CompareReject{Code: policycode.ScanCompareProjectMismatch, Data: map[string]any{"new_scan_id": newScanID}}
 	}
-	resolvedOld := oldScanID
-	if resolvedOld == "" && p.Passes != nil && scope.ProjectID != "" && scope.RootID != "" {
-		scopedScans, _, err := p.listRootScans(ctx, scope, false)
-		if err != nil {
-			return nil, nil, err
-		}
-		seenNew := false
-		for _, candidate := range scopedScans {
-			if !seenNew {
-				if candidate.ID == newScanID {
-					seenNew = true
-					continue
-				}
-				if candidate.CreatedAt.After(newRec.CreatedAt) {
-					continue
-				}
-			}
-			if scanbase.CompatibleBaseline(candidate, *newRec) {
-				resolvedOld = candidate.ID
-				break
-			}
-		}
-		if resolvedOld == "" {
-			return nil, nil, &scanbase.CompareReject{
-				Code: policycode.ScanCompareOldNotFound,
-				Data: map[string]any{"reason": "no_previous_complete", "scan_baseline_missing": true},
-			}
-		}
-	} else {
-		resolvedOld, err = scanbase.ResolveCompareBaseline(ctx, p.Coordinator, oldScanID, newScanID)
-		if err != nil {
-			return nil, nil, err
-		}
+	resolvedOld, err := scanbase.ResolveCompareBaseline(ctx, p.Coordinator, oldScanID, newScanID, func(ctx context.Context, candidate api.CodeScan) (bool, error) {
+		_, allowed, err := p.matchAuthorizedPassForScan(ctx, scope, cache, candidate.ID)
+		return allowed, err
+	})
+	if err != nil {
+		return nil, nil, err
 	}
 	oldPassID, oldAllowed, err := p.matchAuthorizedPassForScan(ctx, scope, cache, resolvedOld)
 	if err != nil {
