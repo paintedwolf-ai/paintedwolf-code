@@ -144,7 +144,7 @@ func TestPromotionReviewsOnlyContentItsCallerSupplies(t *testing.T) {
 		reviews := 0
 		_, err := svc.PromoteReviewedOverlay(t.Context(), "parent-1", task.ID, api.PromoteOverlayInput{Resolutions: merged}, func(_ context.Context, files []worker.AuthoredResolution) error {
 			reviews++
-			if len(files) != 1 || files[0].Path != target || string(files[0].Before) != "primary\n" || string(files[0].After) != "merged\n" || !files[0].Exists {
+			if len(files) != 1 || files[0].Path != target || string(files[0].Before) != "primary\n" || files[0].BeforeSize != int64(len("primary\n")) || files[0].BeforeSHA256 == "" || string(files[0].After) != "merged\n" || !files[0].Exists {
 				t.Errorf("reviewed = %+v", files)
 			}
 			assertFileContent(t, target, "primary\n")

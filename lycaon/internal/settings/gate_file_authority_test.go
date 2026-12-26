@@ -41,3 +41,21 @@ func TestNativeWriteTargetsRequireMutationAuthority(t *testing.T) {
 		t.Fatalf("reviewed write = %+v", targets)
 	}
 }
+
+func TestDeclaredFileWritesFollowsDestinationArg(t *testing.T) {
+	readAction := hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{Tool: "capture_page"},
+	}
+	if write, declared := declaredFileWrites(readAction); write || !declared {
+		t.Fatalf("capture_page without download_dir = (%v, %v), want (false, true)", write, declared)
+	}
+	writeAction := hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{
+			Tool: "capture_page",
+			Args: map[string]any{"download_dir": "out"},
+		},
+	}
+	if write, declared := declaredFileWrites(writeAction); !write || !declared {
+		t.Fatalf("capture_page with download_dir = (%v, %v), want (true, true)", write, declared)
+	}
+}

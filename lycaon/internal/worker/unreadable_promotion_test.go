@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -564,4 +566,42 @@ func TestPromoteLargeFileAllCasesWithBoundedMemory(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestAuthoredResolutionCarriesOmittedBeforeMetadataAndReasksOnChange(t *testing.T) {
+	project := t.TempDir()
+	work := promoteWork{task: &api.WorkerTask{WorkspacePath: project}}
+	const largeSize int64 = 2 << 20
+	const shaA = "1111111111111111111111111111111111111111111111111111111111111111"
+	const shaB = "2222222222222222222222222222222222222222222222222222222222222222"
+
+	planA := promoteMutation{
+		path:           "big.dat",
+		original:       nil,
+		originalSize:   largeSize,
+		originalSHA256: shaA,
+		originalExists: true,
+		target:         []byte("merged\n"),
+		authored:       true,
+	}
+	authoredA, err := authoredResolutions(work, []promoteMutation{planA})
+	testutil.FailErr(t, "authoredResolutions A", err)
+	if len(authoredA) != 1 {
+		t.Fatalf("len(authoredA) = %d, want 1", len(authoredA))
+	}
+	changeA := authoredResolutionChange(tools.ToolContext{}, authoredA[0])
+	if changeA.Preview.BeforeBytes != largeSize || changeA.Preview.BeforeSHA256 != shaA {
+		t.Fatalf("preview before = (%d, %q), want (%d, %q)", changeA.Preview.BeforeBytes, changeA.Preview.BeforeSHA256, largeSize, shaA)
+	}
+	if changeA.Preview.Before != "" || changeA.Preview.PreviewNote == "" {
+		t.Fatalf("preview text/note = (%q, %q), want empty text and non-empty note", changeA.Preview.Before, changeA.Preview.PreviewNote)
+	}
+
+	planB := planA
+	planB.originalSHA256 = shaB
+	authoredB, err := authoredResolutions(work, []promoteMutation{planB})
+	testutil.FailErr(t, "authoredResolutions B", err)
+	if reflect.DeepEqual(authoredA, authoredB) {
+		t.Fatal("authored resolutions matched after original digest changed with unloaded text")
+	}
 }

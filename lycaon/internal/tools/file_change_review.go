@@ -248,8 +248,31 @@ func FileChangeText(raw []byte, size int64) (string, string) {
 	return text, ""
 }
 
-// ContentChange describes a whole-file change whose bytes the caller holds.
-func ContentChange(tc ToolContext, path string, before []byte, exists bool, after []byte) FileChange {
+// FileBefore describes the existing file a whole-file change replaces. When
+// Bytes is omitted (for example, a file above the text preview limit), Size and
+// SHA256 still carry what was measured on disk.
+type FileBefore struct {
+	Exists bool
+	Bytes  []byte
+	Size   int64
+	SHA256 string
+}
+
+// FileBeforeBytes constructs a FileBefore from bytes already held in memory.
+func FileBeforeBytes(raw []byte, exists bool) FileBefore {
+	if !exists {
+		return FileBefore{}
+	}
+	return FileBefore{
+		Exists: true,
+		Bytes:  raw,
+		Size:   int64(len(raw)),
+		SHA256: textfile.SHA256(raw),
+	}
+}
+
+// ContentChange describes a whole-file change whose replacement bytes the caller holds.
+func ContentChange(tc ToolContext, path string, before FileBefore, after []byte) FileChange {
 	preview := api.ApprovalFileChange{
 		Path: path, Operation: string(api.SourceChangeOpCreate),
 		AfterSHA256: textfile.SHA256(after), AfterBytes: int64(len(after)),
@@ -261,10 +284,10 @@ func ContentChange(tc ToolContext, path string, before []byte, exists bool, afte
 		}
 	}
 	var beforeNote string
-	if exists {
+	if before.Exists {
 		preview.Operation = string(api.SourceChangeOpWrite)
-		preview.BeforeSHA256, preview.BeforeBytes = textfile.SHA256(before), int64(len(before))
-		preview.Before, beforeNote = FileChangeText(before, preview.BeforeBytes)
+		preview.BeforeSHA256, preview.BeforeBytes = before.SHA256, before.Size
+		preview.Before, beforeNote = FileChangeText(before.Bytes, before.Size)
 	}
 	preview.After, preview.PreviewNote = FileChangeText(after, preview.AfterBytes)
 	if preview.PreviewNote == "" {

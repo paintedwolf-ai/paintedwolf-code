@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // declaredFileTarget returns the highest-risk uncovered crossing.
@@ -88,7 +89,7 @@ func declaredFileWrites(action hitl.ProposedAction) (write, declared bool) {
 	if IsCommandToolName(action.Invocation.Tool) {
 		return true, len(action.Mutations.FileChanges) > 0
 	}
-	return IsPathMutatingTool(action.Invocation.Tool), true
+	return toolcontract.WritesFiles(action.Invocation.Tool, action.Invocation.Args), true
 }
 
 // declaredFileWrite reports whether the action writes its i-th file.

@@ -24,8 +24,10 @@ func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID 
 // AuthoredResolution is file content a caller supplied for one conflict. The
 // worker's own changes were reviewed where the worker made them; this was not.
 type AuthoredResolution struct {
-	Path   string
-	Before []byte
+	Path         string
+	Before       []byte
+	BeforeSize   int64
+	BeforeSHA256 string
 	// Exists tells an empty file from an absent one.
 	Exists bool
 	After  []byte
@@ -193,7 +195,14 @@ func authoredResolutions(work promoteWork, plans []promoteMutation) ([]AuthoredR
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, AuthoredResolution{Path: identity.Primary, Before: plan.original, Exists: plan.originalExists, After: plan.target})
+		out = append(out, AuthoredResolution{
+			Path:         identity.Primary,
+			Before:       plan.original,
+			BeforeSize:   plan.originalSize,
+			BeforeSHA256: plan.originalSHA256,
+			Exists:       plan.originalExists,
+			After:        plan.target,
+		})
 	}
 	return out, nil
 }

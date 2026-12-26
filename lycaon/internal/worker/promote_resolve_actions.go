@@ -22,6 +22,7 @@ type promoteMutation struct {
 	path             string
 	rootID           string
 	original         []byte
+	originalSize     int64
 	originalSHA256   string
 	originalExists   bool
 	originalMode     os.FileMode
@@ -75,7 +76,7 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res ap
 	}
 	plan := promoteMutation{
 		path: path, rootID: identity.RootID,
-		original: primarySnap.content, originalSHA256: primarySnap.sha256,
+		original: primarySnap.content, originalSize: primarySnap.size, originalSHA256: primarySnap.sha256,
 		originalExists: primarySnap.exists, originalMode: primarySnap.mode,
 		targetExists: true,
 	}

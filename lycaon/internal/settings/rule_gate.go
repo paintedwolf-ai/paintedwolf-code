@@ -458,7 +458,7 @@ func controlPlaneDenyResult(ctx context.Context, action hitl.ProposedAction) *hi
 	if IsCommandToolName(action.Invocation.Tool) && action.Invocation.NativePathTargets == nil {
 		return nil
 	}
-	write := IsPathMutatingTool(action.Invocation.Tool)
+	write := toolcontract.WritesFiles(action.Invocation.Tool, action.Invocation.Args)
 	for i, f := range action.Invocation.Files {
 		pathWrite := write
 		if action.Invocation.NativePathTargets != nil && i < len(action.Invocation.NativePathTargets) {

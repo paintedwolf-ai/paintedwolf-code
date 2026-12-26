@@ -424,7 +424,7 @@ func TestPromoteOverlayWithWriteAskRuleAsksOnceShowingSuppliedContent(t *testing
 	t.Run("supplied content asks once and shows the content", func(t *testing.T) {
 		registry := tools.NewDefaultRegistry()
 		testutil.FailErr(t, "register promote_overlay", registry.Register("promote_overlay", func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
-			return "promoted", tc.ReviewFileChanges(ctx, tools.ContentChange(tc, target, []byte("before\n"), true, []byte("coordinator-merged\n")))
+			return "promoted", tc.ReviewFileChanges(ctx, tools.ContentChange(tc, target, tools.FileBeforeBytes([]byte("before\n"), true), []byte("coordinator-merged\n")))
 		}))
 		executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvalGate), registry, "implement")
 		mgr := &recordingApproveHITL{}

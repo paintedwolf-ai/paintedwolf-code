@@ -1,8 +1,10 @@
 package tools
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,5 +58,47 @@ func TestContentDecisionCoversARetriedProposal(t *testing.T) {
 	}
 	if _, ok := tc.ContentDecision("/project/AGENTS.md", "old", "other"); ok {
 		t.Fatal("a different proposal must review again")
+	}
+}
+
+func TestContentChangePreservesOmittedBeforeMetadata(t *testing.T) {
+	tc := ToolContext{}
+	largeSize := int64(sourceblob.MaxRevisionContentBytes) + 4096
+	const shaA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const shaB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+	changeA := ContentChange(tc, "/project/big.bin", FileBefore{
+		Exists: true,
+		Bytes:  nil,
+		Size:   largeSize,
+		SHA256: shaA,
+	}, []byte("replacement\n"))
+	if changeA.Preview.Operation != string(api.SourceChangeOpWrite) {
+		t.Fatalf("operation = %q, want write", changeA.Preview.Operation)
+	}
+	if changeA.Preview.BeforeBytes != largeSize {
+		t.Fatalf("BeforeBytes = %d, want %d", changeA.Preview.BeforeBytes, largeSize)
+	}
+	if changeA.Preview.BeforeSHA256 != shaA {
+		t.Fatalf("BeforeSHA256 = %q, want %q", changeA.Preview.BeforeSHA256, shaA)
+	}
+	if changeA.Preview.Before != "" {
+		t.Fatalf("Before = %q, want empty", changeA.Preview.Before)
+	}
+	if !strings.Contains(changeA.Preview.PreviewNote, "too large") {
+		t.Fatalf("PreviewNote = %q, want too-large note", changeA.Preview.PreviewNote)
+	}
+
+	omitted := ContentChange(tc, "/project/mid.txt", FileBefore{
+		Exists: true,
+		Bytes:  nil,
+		Size:   128,
+		SHA256: shaB,
+	}, []byte("replacement\n"))
+	if omitted.Preview.BeforeBytes != 128 || omitted.Preview.BeforeSHA256 != shaB {
+		t.Fatalf("omitted metadata = (%d, %q), want (128, %q)", omitted.Preview.BeforeBytes, omitted.Preview.BeforeSHA256, shaB)
+	}
+	if omitted.Preview.PreviewNote != PreviewOmitted {
+		t.Fatalf("omitted PreviewNote = %q, want %q", omitted.Preview.PreviewNote, PreviewOmitted)
 	}
 }

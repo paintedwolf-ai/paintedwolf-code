@@ -39,7 +39,7 @@ func RegisterPersistTool(reg *tools.DefaultRegistry, persister *workflowcomposit
 			CreatedBy:  workflowdrafts.Coordinator,
 			Review: func(ctx context.Context, file workflowcomposition.PersistFile) error {
 				target := filepath.Join(tctx.ActiveRootPath(), filepath.FromSlash(file.Rel))
-				return tctx.ReviewFileChanges(ctx, tools.ContentChange(tctx, target, file.Before, file.Exists, file.After))
+				return tctx.ReviewFileChanges(ctx, tools.ContentChange(tctx, target, tools.FileBeforeBytes(file.Before, file.Exists), file.After))
 			},
 		})
 		if err != nil {

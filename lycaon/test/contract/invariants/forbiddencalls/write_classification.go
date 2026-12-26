@@ -64,8 +64,9 @@ func checkWriteClassificationSingleOwner(r *invariants.Run) {
 							if dir == settingsPackageDir {
 								settingsCalls++
 							}
-						case res.Object.Is(toolContractPkg.Path, "MutatesContent"),
-							res.Object.Is(settingsPkg.Path, "IsPathMutatingTool"):
+						case res.Object.Is(settingsPkg.Path, "IsPathMutatingTool"):
+							r.ReportAt(node.Pos(), "%s calls settings.IsPathMutatingTool; call toolcontract.WritesFiles with the call's arguments instead", fn.Name.Name)
+						case res.Object.Is(toolContractPkg.Path, "MutatesContent"):
 							usesMutationAxis = true
 						case res.Object.Is(toolContractPkg.Path, "FileDestination"):
 							usesFileChangeAxis = true

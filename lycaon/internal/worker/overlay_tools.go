@@ -76,7 +76,7 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		out, err := deps.Merge.PromoteReviewedOverlay(ctx, tctx.Identity.SessionID, overlayID, in, func(ctx context.Context, authored []AuthoredResolution) error {
 			changes := make([]tools.FileChange, 0, len(authored))
 			for _, file := range authored {
-				changes = append(changes, tools.ContentChange(tctx, file.Path, file.Before, file.Exists, file.After))
+				changes = append(changes, authoredResolutionChange(tctx, file))
 			}
 			return tctx.ReviewFileChanges(ctx, changes...)
 		})
@@ -323,6 +323,15 @@ func formatOverlayRejectHostContent(ctx context.Context, overlayID string, out a
 		return "", runErr
 	}
 	return content, runErr
+}
+
+func authoredResolutionChange(tctx tools.ToolContext, file AuthoredResolution) tools.FileChange {
+	return tools.ContentChange(tctx, file.Path, tools.FileBefore{
+		Exists: file.Exists,
+		Bytes:  file.Before,
+		Size:   file.BeforeSize,
+		SHA256: file.BeforeSHA256,
+	}, file.After)
 }
 
 func hasPromoteRejectPayload(out api.WorkerMergeResult) bool {
