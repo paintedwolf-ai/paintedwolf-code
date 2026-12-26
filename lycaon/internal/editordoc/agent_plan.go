@@ -75,15 +75,9 @@ func (e agentEditPlanner) planAgentEdit(ctx context.Context, current *Document, 
 }
 
 func revisionConflict(current *Document, expected int64) *RevisionConflict {
-	diskSHA := current.BaseSHA256
-	if current.Absent {
-		diskSHA = ""
-	}
 	return &RevisionConflict{
 		DocumentID: current.ID,
 		Expected:   expected,
 		Current:    current.Revision,
-		DiskSHA256: diskSHA,
-		Absent:     current.Absent,
 	}
 }

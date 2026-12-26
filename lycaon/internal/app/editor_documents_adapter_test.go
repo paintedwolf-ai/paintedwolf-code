@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -12,11 +14,16 @@ import (
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type adapterRoots struct{ p *project.Project }
@@ -150,8 +157,8 @@ func TestDocumentEditErrorPreservesCurrentRevisionAndDiskState(t *testing.T) {
 	if !errors.As(err, &moved) {
 		t.Fatalf("reviewed revision mismatch = %v, want *tools.EditorDocumentMoved", err)
 	}
-	if moved.DocumentID != opened.ID || moved.Expected != opened.Revision || moved.Current != typed.Revision || moved.DiskSHA256 != typed.BaseSHA256 || moved.Absent {
-		t.Fatalf("moved = %+v, want doc=%s expected=%d current=%d sha=%s", moved, opened.ID, opened.Revision, typed.Revision, typed.BaseSHA256)
+	if moved.DocumentID != opened.ID || moved.Expected != opened.Revision || moved.Current != typed.Revision || moved.DiskSHA256 != "" || moved.Absent {
+		t.Fatalf("moved = %+v, want doc=%s expected=%d current=%d with unread disk state omitted", moved, opened.ID, opened.Revision, typed.Revision)
 	}
 	current, ok, err := adapter.OpenDocument(ctx, p.ID, p.SourceBranch, rootID, "a.txt")
 	testutil.FailErr(t, "reopen", err)
@@ -174,5 +181,145 @@ func TestDocumentEditErrorPreservesCurrentRevisionAndDiskState(t *testing.T) {
 	}
 	if fileChanged.DocumentID != opened.ID || fileChanged.CurrentRevision != typed.Revision || fileChanged.DiskSHA256 == "" || fileChanged.DiskSHA256 == typed.BaseSHA256 || fileChanged.DiskAbsent {
 		t.Fatalf("fileChanged = %+v, want doc=%s rev=%d new disk sha", fileChanged, opened.ID, typed.Revision)
+	}
+}
+
+type openHookEditorDocuments struct {
+	tools.EditorDocuments
+	afterOpen func(ctx context.Context) error
+}
+
+func (w *openHookEditorDocuments) OpenDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error) {
+	doc, ok, err := w.EditorDocuments.OpenDocument(ctx, projectID, branch, rootID, path)
+	if err == nil && ok && w.afterOpen != nil {
+		hook := w.afterOpen
+		w.afterOpen = nil
+		if hookErr := hook(ctx); hookErr != nil {
+			return tools.EditorDocumentText{}, false, hookErr
+		}
+	}
+	return doc, ok, err
+}
+
+// When a person types another line between OpenDocument and PreviewAgentEdits,
+// PublishDraft records the edit from the reviewed Before text so the recorded
+// diff contains only the program's lines.
+func TestPublishDraftRecordsOnlyProgramDiffWhenPersonTypesBeforePreview(t *testing.T) {
+	adapter, service, p, rootID := newAdapterFixture(t)
+	ctx := t.Context()
+	testutil.FailErr(t, "seed multi-line", os.WriteFile(filepath.Join(p.Roots[0].Path, "a.txt"), []byte("line1\nline2\nline3\n"), 0o644))
+	opened, err := service.Open(ctx, p, "a.txt", rootID, "", "window", nil)
+	testutil.FailErr(t, "open", err)
+
+	docs := &openHookEditorDocuments{
+		EditorDocuments: adapter,
+		afterOpen: func(ctx context.Context) error {
+			_, err := service.ReplaceSnapshot(ctx, opened.ID, p.ID, editordoc.SnapshotReplacement{
+				DocumentCommand: editordoc.DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: opened.Revision},
+				Content:         "person line\nline1\nline2\nline3\n",
+				EOL:             "lf",
+			})
+			return err
+		},
+	}
+
+	out := &tools.ToolInvocationOut{}
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: p.ID, SessionID: "sess-1", ToolCallID: "call-1"},
+		Source: tools.InvocationSource{
+			SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+			ActiveRootID:        rootID,
+			Roots:               []projectroot.RootRef{{ID: rootID, Label: "workspace", Path: p.Roots[0].Path}},
+			EditorDocuments:     docs,
+		},
+		Files:   tools.InvocationFiles{FileChangeReview: func(context.Context, []tools.FileChange) error { return nil }},
+		Effects: tools.InvocationEffects{Out: out},
+	}
+	baseRev := pythondocuments.DocumentRevision{
+		RootID:           rootID,
+		DocumentID:       opened.ID,
+		DocumentRevision: strconv.FormatInt(opened.Revision, 10),
+		DiskSHA256:       opened.BaseSHA256,
+	}
+	_, handled, err := toolhost.NewEditorDocumentsBridge(tc).PublishDraft(ctx, rootID, "", "a.txt", baseRev, []byte("line1\nline2\nprogram line\n"))
+	testutil.FailErr(t, "PublishDraft", err)
+	if !handled {
+		t.Fatal("PublishDraft handled = false, want true")
+	}
+	if len(out.FileEdits) != 1 {
+		t.Fatalf("recorded FileEdits = %+v, want 1", out.FileEdits)
+	}
+	rec := out.FileEdits[0]
+	wantBefore := "person line\nline1\nline2\nline3\n"
+	wantAfter := "person line\nline1\nline2\nprogram line\n"
+	if rec.Before == nil || *rec.Before != wantBefore || rec.After != wantAfter {
+		var gotBefore string
+		if rec.Before != nil {
+			gotBefore = *rec.Before
+		}
+		t.Fatalf("recorded edit before=%q after=%q, want before=%q after=%q", gotBefore, rec.After, wantBefore, wantAfter)
+	}
+}
+
+// If the file on disk is replaced by a binary file while review is open, the
+// conflict does not report the old BaseSHA256 as the present file state on disk.
+func TestBinaryReplacementWhileReviewOpenDoesNotReportOldBaseSHA(t *testing.T) {
+	adapter, service, p, rootID := newAdapterFixture(t)
+	ctx := t.Context()
+	opened, err := service.Open(ctx, p, "a.txt", rootID, "", "window", nil)
+	testutil.FailErr(t, "open", err)
+	oldSHA := opened.BaseSHA256
+
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: p.ID, SessionID: "sess-1", ToolCallID: "call-2"},
+		Source: tools.InvocationSource{
+			SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+			ActiveRootID:        rootID,
+			Roots:               []projectroot.RootRef{{ID: rootID, Label: "workspace", Path: p.Roots[0].Path}},
+			EditorDocuments:     adapter,
+		},
+		Files: tools.InvocationFiles{FileChangeReview: func(ctx context.Context, _ []tools.FileChange) error {
+			if err := os.WriteFile(filepath.Join(p.Roots[0].Path, "a.txt"), []byte{0x00, 0x01, 0x02, 0xff}, 0o644); err != nil {
+				return err
+			}
+			return service.ObserveExternal(ctx, p, []editordoc.PathRef{{RootID: rootID, Path: "a.txt"}})
+		}},
+		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+	}
+	baseRev := pythondocuments.DocumentRevision{
+		RootID:           rootID,
+		DocumentID:       opened.ID,
+		DocumentRevision: strconv.FormatInt(opened.Revision, 10),
+		DiskSHA256:       oldSHA,
+	}
+	_, handled, err := toolhost.NewEditorDocumentsBridge(tc).PublishDraft(ctx, rootID, "", "a.txt", baseRev, []byte("program text\n"))
+	if !handled {
+		t.Fatal("PublishDraft handled = false, want true")
+	}
+	var conflictErr *pythondocuments.RevisionConflictError
+	if !errors.As(err, &conflictErr) {
+		t.Fatalf("PublishDraft = %v, want *pythondocuments.RevisionConflictError", err)
+	}
+	if strings.Contains(conflictErr.Conflict.ActualRevision, oldSHA) {
+		t.Fatalf("ActualRevision %q must not name old BaseSHA256 %q as present disk state", conflictErr.Conflict.ActualRevision, oldSHA)
+	}
+	wantActual := "doc=" + opened.ID + "|rev=" + strconv.FormatInt(opened.Revision, 10)
+	if conflictErr.Conflict.ActualRevision != wantActual {
+		t.Fatalf("ActualRevision = %q, want %q", conflictErr.Conflict.ActualRevision, wantActual)
+	}
+
+	_, err = adapter.ApplyAgentEdit(ctx, p.ID, tools.EditorDocumentEdit{
+		DocumentID:       opened.ID,
+		ExpectedRevision: opened.Revision,
+		Content:          "program text\n",
+		OperationID:      uuid.NewString(),
+		Pin:              &tools.EditorDocumentPin{Revision: opened.Revision, BaseSHA256: oldSHA},
+	})
+	var fileChanged *tools.EditorFileChanged
+	if !errors.As(err, &fileChanged) {
+		t.Fatalf("ApplyAgentEdit = %v, want *tools.EditorFileChanged", err)
+	}
+	if fileChanged.DiskSHA256 != "" || fileChanged.DiskAbsent || fileChanged.CurrentRevision != opened.Revision {
+		t.Fatalf("fileChanged = %+v, want empty DiskSHA256, DiskAbsent=false, CurrentRevision=%d", fileChanged, opened.Revision)
 	}
 }

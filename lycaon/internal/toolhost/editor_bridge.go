@@ -33,6 +33,10 @@ type editorDocumentsBridge struct {
 
 var _ pythondocuments.EditorBridge = (*editorDocumentsBridge)(nil)
 
+func NewEditorDocumentsBridge(tc tools.ToolContext) pythondocuments.EditorBridge {
+	return newEditorDocumentsBridge(tc)
+}
+
 func newEditorDocumentsBridge(tc tools.ToolContext) pythondocuments.EditorBridge {
 	docs, ok := tools.ProjectDocuments(tc)
 	if !ok || docs == nil {
@@ -113,7 +117,7 @@ func (b *editorDocumentsBridge) PublishDraft(
 			Absent:     baseRev.Absent,
 		},
 	}
-	res, err := b.applyReviewed(ctx, rootID, relPath, edit)
+	res, beforeDoc, err := b.applyReviewed(ctx, rootID, relPath, edit)
 	if err != nil {
 		var fileChanged *tools.EditorFileChanged
 		if errors.Is(err, tools.ErrEditorDocumentMoved) || errors.Is(err, tools.ErrEditorExecutionConflict) || errors.As(err, &fileChanged) {
@@ -139,8 +143,8 @@ func (b *editorDocumentsBridge) PublishDraft(
 
 	if _, ok := native.DecodeEditableText(data); ok {
 		var before *string
-		if !doc.Absent || doc.Text != "" {
-			beforeText := doc.Text
+		if !beforeDoc.Absent || beforeDoc.Text != "" {
+			beforeText := beforeDoc.Text
 			before = &beforeText
 		}
 		native.RecordFileEdit(b.tc, rootID, relPath, before, res.Document.Text, false)
@@ -151,27 +155,28 @@ func (b *editorDocumentsBridge) PublishDraft(
 
 // applyReviewed puts an edit through the review every other write to an open
 // document passes, then applies exactly the revision that was reviewed.
-func (b *editorDocumentsBridge) applyReviewed(ctx context.Context, rootID, relPath string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
+func (b *editorDocumentsBridge) applyReviewed(ctx context.Context, rootID, relPath string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, tools.EditorDocumentText, error) {
 	at := slices.IndexFunc(b.tc.Source.Roots, func(root projectroot.RootRef) bool { return root.ID == rootID })
 	if at < 0 {
-		return tools.EditorDocumentApplied{}, fmt.Errorf("open document root %s is not attached", rootID)
+		return tools.EditorDocumentApplied{}, tools.EditorDocumentText{}, fmt.Errorf("open document root %s is not attached", rootID)
 	}
 	root := b.tc.Source.Roots[at]
 	resolved := projectpaths.Resolved{Abs: filepath.Join(root.Path, filepath.FromSlash(relPath)), DisplayPath: relPath, ScopeRel: relPath, Root: root}
 	previews, err := b.docs.PreviewAgentEdits(ctx, b.projectID, []tools.EditorDocumentEdit{edit})
 	if err != nil {
-		return tools.EditorDocumentApplied{}, err
+		return tools.EditorDocumentApplied{}, tools.EditorDocumentText{}, err
 	}
 	if check := b.tc.Effects.CheckMutationProgress; check != nil {
 		if err := check(ctx, root.ID, resolved.Abs); err != nil {
-			return tools.EditorDocumentApplied{}, err
+			return tools.EditorDocumentApplied{}, tools.EditorDocumentText{}, err
 		}
 	}
 	if err := b.tc.ReviewFileChanges(ctx, native.EditorFileChange(b.tc, resolved, previews[0])); err != nil {
-		return tools.EditorDocumentApplied{}, err
+		return tools.EditorDocumentApplied{}, tools.EditorDocumentText{}, err
 	}
 	edit.ReviewedRevision = previews[0].Before.Revision
-	return b.docs.ApplyAgentEdit(ctx, b.projectID, edit)
+	applied, err := b.docs.ApplyAgentEdit(ctx, b.projectID, edit)
+	return applied, previews[0].Before, err
 }
 
 func conflictActualRevision(fallbackDocID string, err error) string {
