@@ -8,11 +8,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -156,5 +158,75 @@ func TestPromoteOverlayConflictMenuCannotLandCleanOrResolvedSubset(t *testing.T)
 	assertFileContent(t, filepath.Join(primary, "clean.txt"), "worker\n")
 	for _, path := range paths[1:] {
 		assertFileContent(t, filepath.Join(primary, path), "resolved\n")
+	}
+}
+
+type promotionClaimStore struct {
+	*mergeStoreStub
+	onClaim func()
+}
+
+func (s *promotionClaimStore) BeginMergeApply(ctx context.Context, id string) (string, bool, error) {
+	s.onClaim()
+	return s.mergeStoreStub.BeginMergeApply(ctx, id)
+}
+
+type promotionFolders struct {
+	worker.WorkerWorkspaceManager
+	released string
+}
+
+func (f *promotionFolders) DestroyWorkerWorkspace(_ context.Context, b *workspace.Binding) error {
+	f.released = b.Root
+	return os.Rename(b.Root, b.Root+".released")
+}
+
+func TestIncompletePromotionKeepsTheWorkerFolder(t *testing.T) {
+	for _, hide := range []bool{false, true} {
+		name := "readable"
+		if hide {
+			name = "unreadable"
+		}
+		t.Run(name, func(t *testing.T) {
+			primary := t.TempDir()
+			branch := filepath.Join(t.TempDir(), "branch")
+			testutil.FailErr(t, "mkdir worker", os.Mkdir(branch, 0o755))
+			paths := []string{"chosen.go", "other.go"}
+			for _, p := range paths {
+				testutil.FailErr(t, "original file", os.WriteFile(filepath.Join(primary, p), []byte("base\n"), 0o644))
+				testutil.FailErr(t, "private copy", os.WriteFile(filepath.Join(branch, p), []byte("base\n"), 0o644))
+			}
+			baseline := workspaceBaselinePath(t, primary)
+			other := filepath.Join(branch, paths[1])
+			original, err := os.Stat(filepath.Join(primary, paths[1]))
+			testutil.FailErr(t, "stat original", err)
+			testutil.FailErr(t, "match baseline", os.Chtimes(other, original.ModTime(), original.ModTime()))
+			testutil.FailErr(t, "worker change", os.WriteFile(filepath.Join(branch, paths[0]), []byte("changed\n"), 0o644))
+			task := &api.WorkerTask{ID: "job", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
+				WorkspacePath: primary, WorkspaceRoot: branch, WorkspaceBaselinePath: baseline,
+				MergeStatus: api.WorkerMergeStatusPending, Status: api.WorkerStatusComplete,
+				Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: paths}}
+			testbaseline.RecordBranch(t, "root", primary, branch)
+			queue := &mergeQueueStub{task: task}
+			folders := &promotionFolders{}
+			store := &promotionClaimStore{mergeStoreStub: &mergeStoreStub{}, onClaim: func() {
+				// A second edit appears after the plan is fixed. Only the final listing
+				// needs the recorded roots again; the plan already holds its own copy.
+				testutil.FailErr(t, "second edit", os.WriteFile(other, []byte("outstanding\n"), 0o644))
+				if hide {
+					meta := enginepaths.MetaDirForBranchRoot(branch)
+					testutil.FailErr(t, "hide branch topology", os.Rename(meta, meta+".hidden"))
+				}
+			}}
+			svc := &worker.MergeService{Queue: queue, Branches: queue, Store: store, Workspace: folders, Reject: mergeRejectFmt(t), DataDir: t.TempDir()}
+			out, err := svc.PromoteOverlay(t.Context(), "parent", task.ID, api.PromoteOverlayInput{})
+			if err == nil || out.Status == api.WorkerMergeStatusMerged || !store.claimed || !store.released || store.status != api.WorkerMergeStatusPending || folders.released != "" {
+				t.Fatalf("promotion status %q, applied %v, claim %v, released %v, stored %q, folder released %q, error %v", out.Status, out.Applied, store.claimed, store.released, store.status, folders.released, err)
+			}
+			for _, p := range paths {
+				assertFileContent(t, filepath.Join(primary, p), "base\n")
+			}
+			assertFileContent(t, other, "outstanding\n")
+		})
 	}
 }
