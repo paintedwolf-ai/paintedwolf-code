@@ -251,15 +251,28 @@ func (q *SQLQueue) RequestCancellation(ctx context.Context, jobID string, stop w
 	})
 }
 
-func (q *SQLQueue) fence(ctx context.Context, jobID string, record func(ctx context.Context, queries *db.Queries, jobID, at string) (bool, error)) (bool, error) {
-	var won bool
+// A full disk can roll back a stop before another attempt sees a different
+// job or claim. Only the committed transaction chooses what to cancel.
+func cancellationWrite[T any](ctx context.Context, q *SQLQueue, write func(*db.Queries) (T, error)) (T, error) {
+	var committed T
 	err := q.Branches.retryOnFullDisk(func() error {
-		return q.store.inTx(ctx, func(queries *db.Queries, _ *sql.Tx) (err error) {
-			won, err = record(ctx, queries, jobID, timelayout.Format(time.Now().UTC()))
+		var candidate T
+		err := q.store.inTx(ctx, func(queries *db.Queries, _ *sql.Tx) (err error) {
+			candidate, err = write(queries)
 			return err
 		})
+		if err == nil {
+			committed = candidate
+		}
+		return err
 	})
-	return won, err
+	return committed, err
+}
+
+func (q *SQLQueue) fence(ctx context.Context, jobID string, record func(ctx context.Context, queries *db.Queries, jobID, at string) (bool, error)) (bool, error) {
+	return cancellationWrite(ctx, q, func(queries *db.Queries) (bool, error) {
+		return record(ctx, queries, jobID, timelayout.Format(time.Now().UTC()))
+	})
 }
 
 // fenceJobTx fences a job for the stop already recorded for it. Without one the
@@ -276,51 +289,34 @@ func fenceJobTx(ctx context.Context, queries *db.Queries, jobID, at string) (boo
 	return n == 1, err
 }
 
-// requestWorkerStopByJob handles a stop that raced with the settlement of
-// jobID. Following next_round from jobID via ObservedWorkerRoundReach in the
-// same transaction as recording the stop, it stops the worker's unsettled
-// round only when jobID's settlement chain actually reaches that round.
-// Otherwise raced is false and nothing is recorded.
-func requestWorkerStopByJob(ctx context.Context, q *SQLQueue, jobID string, stop workerrecords.Stop) (unsettledJobID string, raced bool, err error) {
-	err = q.Branches.retryOnFullDisk(func() error {
-		return q.store.inTx(ctx, func(queries *db.Queries, _ *sql.Tx) error {
-			round, err := queries.GetWorkerRoundByJob(ctx, jobID)
-			if db.IsNoRows(err) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			if !round.NextRound.Valid {
-				return nil
-			}
-			reach, err := queries.ObservedWorkerRoundReach(ctx, db.ObservedWorkerRoundReachParams{
-				WorkerID: round.WorkerID,
-				Observed: round.Ordinal,
-			})
-			if err != nil {
-				return err
-			}
-			if reach.Live == 0 || reach.Reached != reach.Live {
-				return nil
-			}
-			unsettled, err := queries.GetUnsettledWorkerRound(ctx, round.WorkerID)
-			if db.IsNoRows(err) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			if unsettled.Ordinal != reach.Live {
-				return nil
-			}
-			raced = true
-			unsettledJobID = unsettled.JobID
-			_, err = workerrecords.RecordStopTx(ctx, queries, unsettled.JobID, stop, timelayout.Format(time.Now().UTC()))
-			return err
+// A late stop follows only the continuation chain admitted by settlement.
+// Read the chain and record the stop in the same transaction.
+func requestWorkerStopByJob(ctx context.Context, q *SQLQueue, jobID string, stop workerrecords.Stop) (string, error) {
+	return cancellationWrite(ctx, q, func(queries *db.Queries) (string, error) {
+		round, err := queries.GetWorkerRoundByJob(ctx, jobID)
+		if db.IsNoRows(err) {
+			return "", nil
+		}
+		if err != nil || !round.NextRound.Valid {
+			return "", err
+		}
+		reach, err := queries.ObservedWorkerRoundReach(ctx, db.ObservedWorkerRoundReachParams{
+			WorkerID: round.WorkerID,
+			Observed: round.Ordinal,
 		})
+		if err != nil || reach.Live == 0 || reach.Reached != reach.Live {
+			return "", err
+		}
+		unsettled, err := queries.GetUnsettledWorkerRound(ctx, round.WorkerID)
+		if db.IsNoRows(err) {
+			return "", nil
+		}
+		if err != nil || unsettled.Ordinal != reach.Live {
+			return "", err
+		}
+		_, err = workerrecords.RecordStopTx(ctx, queries, unsettled.JobID, stop, timelayout.Format(time.Now().UTC()))
+		return unsettled.JobID, err
 	})
-	return unsettledJobID, raced, err
 }
 
 // RequestClaimCancellation preserves a stopped attempt when runtime cleanup must be retried.
@@ -328,24 +324,19 @@ func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.Wo
 	if claimed == nil || claimed.ClaimToken == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
-	var won bool
-	err := q.Branches.retryOnFullDisk(func() error {
-		return q.store.inTx(ctx, func(queries *db.Queries, _ *sql.Tx) error {
-			job, err := queries.GetWorkerJob(ctx, claimed.ID)
-			if db.IsNoRows(err) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			if api.WorkerStatus(job.Status) != api.WorkerStatusRunning || db.StringFromNull(job.ClaimToken) != claimed.ClaimToken || job.CancelRequestedAt.Valid {
-				return nil
-			}
-			won, err = fenceJobTx(ctx, queries, claimed.ID, timelayout.Format(time.Now().UTC()))
-			return err
-		})
+	return cancellationWrite(ctx, q, func(queries *db.Queries) (bool, error) {
+		job, err := queries.GetWorkerJob(ctx, claimed.ID)
+		if db.IsNoRows(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if api.WorkerStatus(job.Status) != api.WorkerStatusRunning || db.StringFromNull(job.ClaimToken) != claimed.ClaimToken || job.CancelRequestedAt.Valid {
+			return false, nil
+		}
+		return fenceJobTx(ctx, queries, claimed.ID, timelayout.Format(time.Now().UTC()))
 	})
-	return won, err
 }
 
 // FinishCanceled settles a stopped round. What it changed is published while its view is held, so
