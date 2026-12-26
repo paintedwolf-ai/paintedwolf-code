@@ -113,7 +113,7 @@ describe("createQueueController with real store and queue actions", () => {
     });
     expect(calls[1]).toEqual({
       sessionId: "chat-a",
-      body: { op: "hold", hold: false, transient: true, client_id: testClient(), expected_revision: 99 },
+      body: { op: "hold", hold: false, transient: true, client_id: testClient(), expected_revision: 6 },
     });
     expect(hostState.get("chat-a")?.arranging).toBe(false);
     expect(hostState.get("chat-b")?.arranging).toBe(false);

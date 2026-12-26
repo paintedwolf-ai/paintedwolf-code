@@ -1138,10 +1138,11 @@ describe("QueuePopover unsaved edits outlive the editor and card", () => {
       };
 
       let step = 0;
-      for (let i = 0; i < 35; i++) {
+      let views = [viewA, viewB];
+      for (let i = 0; i < 40; i++) {
         step += 1;
         const w = nextRand() % 2;
-        const op = nextRand() % 7;
+        const op = nextRand() % 8;
         const ctrl = at(ctrls, w);
         const items = host.snapshot().queue_items;
         const target = at(items, 0);
@@ -1181,6 +1182,18 @@ describe("QueuePopover unsaved edits outlive the editor and card", () => {
           for (const s of stores) {
             flush(() => s.actions.setQueueDraft("chat-2r", s.state.sessionViewEpoch, restarted));
           }
+        } else if (op === 6) {
+          // Leave and return to the chat in window w (unmount and remount controller on same store).
+          at(views, w).unmount();
+          open[w] = false;
+          const sidSignal = w === 0 ? sidA : sidB;
+          const cid = w === 0 ? "window:a" : "window:b";
+          let remounted!: ReturnType<typeof createQueueController>;
+          views[w] = render(() => {
+            remounted = createQueueController({ appStore: at(stores, w), sessionId: sidSignal, clientId: cid });
+            return null;
+          });
+          ctrls[w] = remounted;
         } else if (activeClient) {
           // Resume (clears all holds).
           await ctrl.setPaused(false);
@@ -1213,9 +1226,155 @@ describe("QueuePopover unsaved edits outlive the editor and card", () => {
       expect(host.isHeld()).toBe(false);
       expect(host.takeNextTurn()).toBe(host.storedText("a"));
 
-      viewB.unmount();
-      viewA.unmount();
+      at(views, 1).unmount();
+      at(views, 0).unmount();
       await flushPromises();
     }
   });
+
+  it("keeps hidden chat A's unsaved edit after a failed save when chat B's queue arrives in the same project", async () => {
+    const hostA = makeStatefulHost([
+      { id: "item-a", submitted_by: "u1", text: "A0", created_at: "2026-01-01T00:00:00Z" },
+    ]);
+    const hostB = makeStatefulHost([
+      { id: "item-b", submitted_by: "u1", text: "B0", created_at: "2026-01-01T00:00:00Z" },
+    ]);
+    activeClient = stubClient({
+      getSessionQueue: vi.fn(async (sid: string) => (sid === "chat-a" ? hostA.snapshot() : hostB.snapshot())),
+      updateSessionQueue: vi.fn(async (sid: string, body: QueueMutateRequest) =>
+        sid === "chat-a" ? hostA.client.updateSessionQueue(sid, body) : hostB.client.updateSessionQueue(sid, body),
+      ),
+    });
+
+    const appStore = createAppStore();
+    appStore.actions.setSidecarStatus("connected");
+    appStore.actions.setCurrentSession(makeSession("chat-a"));
+    appStore.actions.setQueueDraft("chat-a", appStore.state.sessionViewEpoch, hostA.snapshot());
+
+    // Mount BOTH chat A and chat B controllers at once (as kept mounted for chats of one project).
+    const [sidA] = createSignal("chat-a");
+    const [sidB] = createSignal("chat-b");
+    let ctrlA!: ReturnType<typeof createQueueController>;
+    let ctrlB!: ReturnType<typeof createQueueController>;
+    const viewA = render(() => {
+      ctrlA = createQueueController({ appStore, sessionId: sidA, clientId: "window:proj" });
+      return null;
+    });
+    const viewB = render(() => {
+      ctrlB = createQueueController({ appStore, sessionId: sidB, clientId: "window:proj" });
+      return null;
+    });
+    await flushPromises();
+
+    // Edit item-a in chat A and fail the save with a revision conflict.
+    hostA.deferNextUpdate();
+    flush(() => ctrlA.beginArrange());
+    ctrlA.setDraftText("item-a", "A-unsaved", "A0");
+    const savePromise = ctrlA.update("item-a", "A-unsaved");
+    await flushPromises();
+    at(hostA.deferredUpdates, 0).failConflict();
+    await savePromise;
+    await flushPromises();
+    expect(ctrlA.unsavedText("item-a")).toBe("A-unsaved");
+
+    // Switch open chat to chat B while chat A stays mounted hidden; chat B's queue arrives.
+    appStore.actions.setCurrentSession(makeSession("chat-b"));
+    appStore.actions.setQueueDraft("chat-b", appStore.state.sessionViewEpoch, hostB.snapshot());
+    await flushPromises();
+    await flushPromises();
+
+    // Chat A must still have its unsaved edit (not pruned by chat B's queue!).
+    expect(ctrlA.unsavedText("item-a")).toBe("A-unsaved");
+    expect(ctrlB.unsavedText("item-b")).toBeUndefined();
+    expect(hostA.isHeld()).toBe(true);
+    expect(hostA.takeNextTurn()).toBeNull();
+
+    viewB.unmount();
+    viewA.unmount();
+    await flushPromises();
+  });
+
+  for (const action of ["send", "resume", "fireNow"] as const) {
+    for (const outcome of ["succeeds", "fails"] as const) {
+      it(`serializes ${action} behind an in-flight save across leave/reopen when the save ${outcome}`, async () => {
+        const host = makeStatefulHost(initialItems());
+        const seenOps: string[] = [];
+        const baseUpdate = host.client.updateSessionQueue;
+        activeClient = stubClient({
+          getSessionQueue: host.client.getSessionQueue,
+          updateSessionQueue: vi.fn(async (sid: string, body: QueueMutateRequest) => {
+            if (!body.transient) seenOps.push(body.op);
+            return await baseUpdate(sid, body);
+          }),
+        });
+
+        const appStore = createAppStore();
+        appStore.actions.setSidecarStatus("connected");
+        appStore.actions.setCurrentSession(makeSession("chat-reopen"));
+        appStore.actions.setQueueDraft("chat-reopen", appStore.state.sessionViewEpoch, host.snapshot());
+
+        const [sid] = createSignal("chat-reopen");
+        let ctrl1!: ReturnType<typeof createQueueController>;
+        const view1 = render(() => {
+          ctrl1 = createQueueController({ appStore, sessionId: sid, clientId: "window:reopen" });
+          return null;
+        });
+        await flushPromises();
+
+        // Start a save and hold it back on the host.
+        host.deferNextUpdate();
+        const saveP = ctrl1.update("a", "A-fresh");
+        await flushPromises();
+        expect(host.deferredUpdates.length).toBe(1);
+
+        // Leave the project (unmount view1) and reopen it (mount view2 on the same store).
+        view1.unmount();
+        await flushPromises();
+        let ctrl2!: ReturnType<typeof createQueueController>;
+        const view2 = render(() => {
+          ctrl2 = createQueueController({ appStore, sessionId: sid, clientId: "window:reopen" });
+          return null;
+        });
+        await flushPromises();
+
+        // Trigger Send / Resume / fireNow on the reopened view while the save is still in flight.
+        const actionP =
+          action === "send"
+            ? ctrl2.send()
+            : action === "resume"
+              ? ctrl2.setPaused(false)
+              : ctrl2.fireNow("a");
+        await flushPromises();
+
+        // Host must have received ONLY the save so far — action must wait behind it!
+        expect(seenOps).toEqual(["update"]);
+
+        if (outcome === "succeeds") {
+          at(host.deferredUpdates, 0).resolve();
+          await Promise.all([saveP, actionP]);
+          await flushPromises();
+          expect(seenOps[0]).toBe("update");
+          expect(host.storedText("a") ?? host.sentTexts[0]).toBe("A-fresh");
+          if (action === "send" || action === "fireNow") {
+            expect(host.sentTexts).toEqual(["A-fresh"]);
+          } else {
+            expect(host.takeNextTurn()).toBe("A-fresh");
+          }
+        } else {
+          at(host.deferredUpdates, 0).failConflict();
+          await Promise.all([saveP, actionP]);
+          await flushPromises();
+          // Save failed -> action must NOT have run and nothing stale was sent!
+          expect(seenOps).toEqual(["update"]);
+          expect(host.sentTexts).toEqual([]);
+          expect(host.isHeld()).toBe(true);
+          expect(host.takeNextTurn()).toBeNull();
+          expect(ctrl2.unsavedText("a")).toBe("A-fresh");
+        }
+
+        view2.unmount();
+        await flushPromises();
+      });
+    }
+  }
 });

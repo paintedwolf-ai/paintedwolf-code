@@ -50,23 +50,29 @@ export type QueueController = {
 };
 
 type ItemGoal = { kind: "text"; text: string } | { kind: "removed" };
-type ItemRecord = { desired?: ItemGoal; inFlight?: ItemGoal };
-type HoldRecord = { desired: boolean; inFlight?: boolean };
-
-type QueueSessionMemory = {
-  items: Map<string, Map<string, ItemRecord>>;
-  holds: Map<string, HoldRecord>;
-  rev: Accessor<number>;
-  touch: () => void;
+type InFlightItem = { goal: ItemGoal; promise: Promise<boolean> };
+type ItemRecord = { desired?: ItemGoal; inFlight?: InFlightItem };
+type ChatQueueRecord = {
+  items: Map<string, ItemRecord>;
+  holdDesired: boolean;
+  holdInFlight?: boolean;
+  arrangeDepth: number;
+  savingCount: number;
+  failedHold: boolean;
+  pending: Promise<void>;
+  chainCount: number;
+  chainFailed: boolean;
+  chainRevision?: number;
 };
 
+type QueueSessionMemory = { chats: Map<string, ChatQueueRecord>; rev: Accessor<number>; touch: () => void };
 const sessionMemoryByStore = new WeakMap<AppStore, QueueSessionMemory>();
 
 function getQueueSessionMemory(appStore: AppStore): QueueSessionMemory {
   let memory = sessionMemoryByStore.get(appStore);
   if (!memory) {
     const [rev, setRev] = createSignal(0);
-    memory = { items: new Map(), holds: new Map(), rev, touch: () => setRev((n) => n + 1) };
+    memory = { chats: new Map(), rev, touch: () => setRev((n) => n + 1) };
     sessionMemoryByStore.set(appStore, memory);
   }
   return memory;
@@ -78,50 +84,37 @@ const goalsEqual = (a?: ItemGoal, b?: ItemGoal): boolean =>
   (a?.kind === "text" && b?.kind === "text" && a.text.trim() === b.text.trim());
 
 type QueueActionOptions = {
-  targetSessionId?: string;
-  /** When true, skips execution if an earlier step in the active chain failed. */
+  /** When true, skips execution if an earlier step in the chat's active chain failed. */
   dependsOnChain?: boolean;
-  /** Marks an arrange mutation whose in-flight status keeps the transient hold active. */
+  /** Marks an arrange mutation whose in-flight status keeps the arranging hold active. */
   arrangeMutation?: boolean;
-  /** Marks a transient arrange-hold request whose host handler skips expected_revision. */
+  /** Marks a per-window arrange-hold request whose host handler skips expected_revision. */
   transientHold?: boolean;
   /** Called only when this step actually runs and succeeds. */
   onSuccess?: (draft?: QueueDraft) => void;
 };
 
-/** Controls persistent pauses and per-window arranging holds. */
+/** Controls persistent pauses and per-window arranging holds via one per-chat store record. */
 export function createQueueController(deps: QueueControllerDeps): QueueController {
   const memory = getQueueSessionMemory(deps.appStore);
   const myClientId = deps.clientId ?? clientIdentity();
   const [arranging, setArranging] = createSignal(false);
-  let arrangeDepth = 0;
-  let openSessionId = "";
-  let savingCount = 0;
-  let failedHold = false;
+  let localArrangeDepth = 0;
+  let localArrangeSid = "";
 
-  let pending: Promise<void> = Promise.resolve();
-  let chainCount = 0;
-  let chainFailed = false;
-  let chainRevision: number | undefined;
-  let chainSessionId = "";
-
-  const getHold = (sid: string): HoldRecord => {
-    let hold = memory.holds.get(sid);
-    if (!hold) {
-      hold = { desired: false };
-      memory.holds.set(sid, hold);
+  const getChat = (sid: string): ChatQueueRecord => {
+    let chat = memory.chats.get(sid);
+    if (!chat) {
+      chat = { items: new Map(), holdDesired: false, arrangeDepth: 0, savingCount: 0, failedHold: false, pending: Promise.resolve(), chainCount: 0, chainFailed: false };
+      memory.chats.set(sid, chat);
     }
-    return hold;
+    return chat;
   };
 
-  const draftFor = (sid: string, draftOverride?: QueueDraft | null): QueueDraft | null => {
-    if (draftOverride !== undefined) return draftOverride;
-    const draftSessionId = deps.appStore.state.currentSession?.id ?? deps.sessionId();
-    return sid === draftSessionId ? (deps.appStore.state.queueDraft ?? null) : null;
-  };
+  const draftFor = (sid: string): QueueDraft | null => deps.appStore.state.queueDrafts?.[sid] ?? null;
 
-  const confirmedGoal = (sid: string, itemId: string, fallback?: string, draftOverride?: QueueDraft | null): ItemGoal | undefined => {
-    const draft = draftFor(sid, draftOverride);
+  const confirmedGoal = (sid: string, itemId: string, fallback?: string): ItemGoal | undefined => {
+    const draft = draftFor(sid);
     if (draft) {
       const found = draft.queue_items.find((it) => it.id === itemId);
       return found ? { kind: "text", text: found.text } : { kind: "removed" };
@@ -130,179 +123,153 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
   };
 
   const setItem = (sid: string, itemId: string, rec?: ItemRecord) => {
-    let map = memory.items.get(sid);
+    const chat = getChat(sid);
     if (!rec || (!rec.desired && !rec.inFlight)) {
-      if (!map?.delete(itemId)) return;
-      if (map.size === 0) memory.items.delete(sid);
+      if (!chat.items.delete(itemId)) return;
     } else {
-      if (!map) {
-        map = new Map();
-        memory.items.set(sid, map);
-      }
-      map.set(itemId, rec);
+      chat.items.set(itemId, rec);
     }
     memory.touch();
   };
 
   const pruneMatchedItems = (sid: string, draft: QueueDraft | null) => {
-    if (!draft) return;
-    const map = memory.items.get(sid);
-    if (!map) return;
+    const chat = memory.chats.get(sid);
+    if (!draft || !chat) return;
     let changed = false;
-    for (const [itemId, rec] of [...map.entries()]) {
+    for (const [itemId, rec] of [...chat.items.entries()]) {
       if (rec.inFlight) continue;
       const found = draft.queue_items.find((it) => it.id === itemId);
       const host: ItemGoal = found ? { kind: "text", text: found.text } : { kind: "removed" };
       // A desired edit ends when the host has the exact text or the item is gone.
       if (!rec.desired || host.kind === "removed" || goalsEqual(rec.desired, host)) {
-        map.delete(itemId);
+        chat.items.delete(itemId);
         changed = true;
       }
     }
-    if (map.size === 0) memory.items.delete(sid);
     if (changed) memory.touch();
   };
 
-  const hasPendingItems = (sid: string, draftOverride?: QueueDraft | null) => {
-    const map = memory.items.get(sid);
-    if (!map) return false;
-    for (const [itemId, rec] of map.entries()) {
+  const hasPendingItems = (sid: string): boolean => {
+    const chat = memory.chats.get(sid);
+    if (!chat) return false;
+    for (const [itemId, rec] of chat.items.entries()) {
       if (rec.inFlight) return true;
-      if (rec.desired && !goalsEqual(rec.desired, confirmedGoal(sid, itemId, undefined, draftOverride))) return true;
+      if (rec.desired && !goalsEqual(rec.desired, confirmedGoal(sid, itemId))) return true;
     }
     return false;
   };
 
-  const reconcile = (dependsOnChain = true, targetOverride?: string, draftOverride?: QueueDraft | null) => {
-    const targetId = targetOverride || deps.sessionId();
-    if (!targetId) return;
-    const draft = draftFor(targetId, draftOverride);
-    pruneMatchedItems(targetId, draft);
-    const hold = getHold(targetId);
-    const wasDesired = hold.desired;
-    const wantHold = arrangeDepth > 0 || savingCount > 0 || failedHold || hasPendingItems(targetId, draft);
-    hold.desired = wantHold;
+  const reconcile = (sid: string, dependsOnChain = true) => {
+    if (!sid) return;
+    const draft = draftFor(sid);
+    pruneMatchedItems(sid, draft);
+    const chat = getChat(sid);
+    const wasDesired = chat.holdDesired;
+    const wantHold = chat.arrangeDepth > 0 || chat.savingCount > 0 || chat.failedHold || hasPendingItems(sid);
+    chat.holdDesired = wantHold;
     const hostHeld = draft ? Boolean(draft.arranging_clients?.includes(myClientId)) : wasDesired;
-    if (wantHold === (hold.inFlight ?? hostHeld)) return;
+    if (wantHold === (chat.holdInFlight ?? hostHeld)) return;
 
-    hold.inFlight = wantHold;
+    chat.holdInFlight = wantHold;
     let ok = false;
     void runQueueAction(
-      (s, c, sid, rev) => setQueueHold(s, c, sid, wantHold, true, rev, myClientId),
-      { targetSessionId: targetId, dependsOnChain: wantHold ? false : dependsOnChain, transientHold: true, onSuccess: () => { ok = true; } },
+      sid,
+      (s, c, id, rev) => setQueueHold(s, c, id, wantHold, true, rev, myClientId),
+      { dependsOnChain: wantHold ? false : dependsOnChain, transientHold: true, onSuccess: () => { ok = true; } },
     ).finally(() => {
-      if (hold.inFlight === wantHold) hold.inFlight = undefined;
-      if (ok && hold.desired !== wantHold && !hold.inFlight) reconcile(false, targetId);
+      if (chat.holdInFlight === wantHold) chat.holdInFlight = undefined;
+      if (ok && chat.holdDesired !== wantHold && chat.holdInFlight === undefined) reconcile(sid, false);
     });
   };
 
   const runQueueAction = (
-    action: (
-      appStore: AppStore,
-      client: NonNullable<ReturnType<typeof getLycaonClient>>,
-      sessionId: string,
-      expectedRevision: number,
-    ) => Promise<QueueDraft | undefined | void>,
+    sessionId: string,
+    action: (appStore: AppStore, client: NonNullable<ReturnType<typeof getLycaonClient>>, sessionId: string, expectedRevision: number) => Promise<QueueDraft | undefined | void>,
     options: QueueActionOptions = {},
   ): Promise<boolean> => {
-    const sessionId = options.targetSessionId ?? deps.sessionId();
+    if (!sessionId) return Promise.resolve(false);
+    const chat = getChat(sessionId);
     const projectId = deps.appStore.state.currentSession?.project_id ?? "";
-    const seenRevision = deps.appStore.state.queueDraft?.revision ?? 0;
+    const seenRevision = draftFor(sessionId)?.revision ?? 0;
     const dependsOnChain = options.dependsOnChain ?? true;
     const arrangeMutation = options.arrangeMutation ?? false;
-    chainCount += 1;
-    if (arrangeMutation) savingCount += 1;
+    chat.chainCount += 1;
+    if (arrangeMutation) chat.savingCount += 1;
 
     let resolveResult!: (ok: boolean) => void;
-    const result = new Promise<boolean>((resolve) => {
-      resolveResult = resolve;
-    });
+    const result = new Promise<boolean>((resolve) => { resolveResult = resolve; });
 
     const run = async () => {
       try {
-        if (dependsOnChain && chainFailed) {
-          resolveResult(false);
-          return;
-        }
+        if (dependsOnChain && chat.chainFailed) { resolveResult(false); return; }
         const client = getLycaonClient();
-        if (!client) {
-          resolveResult(false);
-          return;
-        }
-        const expectedRevision = chainRevision !== undefined && chainSessionId === sessionId ? chainRevision : seenRevision;
+        if (!client) { resolveResult(false); return; }
+        const expectedRevision = chat.chainRevision ?? seenRevision;
         const draft = await action(deps.appStore, client, sessionId, expectedRevision);
         if (draft && typeof draft.revision === "number") {
-          if (!options.transientHold || draft.revision <= expectedRevision + 1) {
-            chainRevision = draft.revision;
-            chainSessionId = sessionId;
-          } else {
-            chainRevision = undefined;
-            chainSessionId = "";
-          }
+          chat.chainRevision = !options.transientHold || draft.revision <= expectedRevision + 1 ? draft.revision : undefined;
         }
-        if (arrangeMutation) failedHold = false;
+        if (arrangeMutation) chat.failedHold = false;
         options.onSuccess?.(draft ?? undefined);
         resolveResult(true);
       } catch (err: unknown) {
-        if (dependsOnChain) chainFailed = true;
-        if (arrangeMutation && (Boolean(draftFor(sessionId)?.arranging_clients?.includes(myClientId)) || getHold(sessionId).desired)) failedHold = true;
+        if (dependsOnChain) chat.chainFailed = true;
+        if (arrangeMutation && (Boolean(draftFor(sessionId)?.arranging_clients?.includes(myClientId)) || chat.holdDesired)) {
+          chat.failedHold = true;
+        }
         // Queue failures have no inline status surface.
         reportSessionNoticeError(err, projectId, sessionId);
         resolveResult(false);
       } finally {
-        if (arrangeMutation) savingCount -= 1;
-        chainCount -= 1;
-        if (chainCount === 0) {
-          chainFailed = false;
-          chainRevision = undefined;
-          chainSessionId = "";
-        }
-        if (arrangeMutation) reconcile(true, sessionId);
+        if (arrangeMutation) chat.savingCount -= 1;
+        chat.chainCount -= 1;
+        if (chat.chainCount === 0) { chat.chainFailed = false; chat.chainRevision = undefined; }
+        if (arrangeMutation) reconcile(sessionId, true);
       }
     };
-    pending = pending.then(run, run);
+    chat.pending = chat.pending.then(run, run);
     return result;
   };
 
   const sendItemGoal = (sid: string, itemId: string, goal: ItemGoal): Promise<boolean> => {
     const normalized: ItemGoal = goal.kind === "text" ? { kind: "text", text: goal.text.trim() } : { kind: "removed" };
-    const cur = memory.items.get(sid)?.get(itemId);
+    const cur = memory.chats.get(sid)?.items.get(itemId);
     const confirmed = confirmedGoal(sid, itemId);
-    if (goalsEqual(normalized, cur?.inFlight ?? confirmed)) {
+    if (goalsEqual(normalized, cur?.inFlight?.goal ?? confirmed)) {
       setItem(sid, itemId, !cur?.inFlight && goalsEqual(normalized, confirmed) ? undefined : { desired: normalized, inFlight: cur?.inFlight });
-      reconcile(true, sid);
-      return Promise.resolve(true);
+      reconcile(sid, true);
+      return cur?.inFlight ? cur.inFlight.promise : Promise.resolve(true);
     }
-    setItem(sid, itemId, { desired: normalized, inFlight: normalized });
     const req = normalized.kind === "removed"
       ? (s: AppStore, c: NonNullable<ReturnType<typeof getLycaonClient>>, id: string, rev: number) => removeQueueItems(s, c, id, [itemId], rev)
       : (s: AppStore, c: NonNullable<ReturnType<typeof getLycaonClient>>, id: string, rev: number) => updateQueueItem(s, c, id, itemId, normalized.text, rev);
-    return runQueueAction(req, {
-      targetSessionId: sid,
+    const promise = runQueueAction(sid, req, {
       arrangeMutation: true,
       dependsOnChain: true,
       onSuccess: (draft) => {
-        const latest = memory.items.get(sid)?.get(itemId);
+        const latest = memory.chats.get(sid)?.items.get(itemId);
         if (!latest) return;
-        const inFlight = latest.inFlight === normalized ? undefined : latest.inFlight;
+        const inFlight = latest.inFlight?.goal === normalized ? undefined : latest.inFlight;
         const desired = !inFlight && goalsEqual(latest.desired, normalized) ? undefined : latest.desired;
         setItem(sid, itemId, { desired, inFlight });
         if (draft) pruneMatchedItems(sid, draft);
       },
     }).finally(() => {
-      const latest = memory.items.get(sid)?.get(itemId);
-      if (!latest || latest.inFlight !== normalized) return;
+      const latest = memory.chats.get(sid)?.items.get(itemId);
+      if (!latest || latest.inFlight?.goal !== normalized) return;
       const desired = goalsEqual(latest.desired, confirmedGoal(sid, itemId)) ? undefined : latest.desired;
       setItem(sid, itemId, { desired, inFlight: undefined });
     });
+    setItem(sid, itemId, { desired: normalized, inFlight: { goal: normalized, promise } });
+    return promise;
   };
 
   const flushSessionItems = (sid: string, onlyItemId?: string): { removedTarget: boolean } => {
-    const map = memory.items.get(sid);
-    if (!map) return { removedTarget: false };
+    const chat = memory.chats.get(sid);
+    if (!chat) return { removedTarget: false };
     const entries = onlyItemId !== undefined
-      ? (map.has(onlyItemId) ? [[onlyItemId, map.get(onlyItemId)!] as const] : [])
-      : [...map.entries()];
+      ? (chat.items.has(onlyItemId) ? [[onlyItemId, chat.items.get(onlyItemId)!] as const] : [])
+      : [...chat.items.entries()];
     let removedTarget = false;
     for (const [itemId, rec] of entries) {
       if (!rec.desired) continue;
@@ -313,85 +280,79 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     return { removedTarget };
   };
 
+  const adjustArrange = (delta: number, dependsOnChain: boolean) => {
+    const sid = localArrangeSid || deps.sessionId();
+    if (!sid) return;
+    if (delta > 0 && localArrangeDepth === 0) localArrangeSid = sid;
+    const applied = delta < 0 ? -Math.min(localArrangeDepth, -delta) : delta;
+    localArrangeDepth += applied;
+    if (localArrangeDepth === 0) localArrangeSid = "";
+    setArranging(localArrangeDepth > 0);
+    if (applied !== 0) {
+      const chat = getChat(sid);
+      chat.arrangeDepth = Math.max(0, chat.arrangeDepth + applied);
+    }
+    reconcile(sid, dependsOnChain);
+  };
+
   createEffect(
-    () => [deps.sessionId(), deps.appStore.state.queueDraft, deps.appStore.state.sidecarStatus] as const,
-    ([sid, draft, status]) => {
-      if (status === "connected" || status === undefined) {
-        untrack(() => reconcile(false, sid, draft ?? null));
-      }
+    () => {
+      const sid = deps.sessionId();
+      return [sid, sid ? deps.appStore.state.queueDrafts?.[sid] : undefined, deps.appStore.state.sidecarStatus] as const;
+    },
+    ([sid, _draft, status]) => {
+      if (sid && (status === "connected" || status === undefined)) untrack(() => reconcile(sid, false));
     },
   );
 
-  onCleanup(() => {
-    const targetId = openSessionId || deps.sessionId();
-    openSessionId = "";
-    arrangeDepth = 0;
-    setArranging(false);
-    reconcile(false, targetId);
-  });
+  onCleanup(() => adjustArrange(-localArrangeDepth, false));
 
   return {
     arranging,
     unsavedText: (itemId) => {
       memory.rev();
-      const desired = memory.items.get(deps.sessionId())?.get(itemId)?.desired;
+      const desired = memory.chats.get(deps.sessionId())?.items.get(itemId)?.desired;
       return !desired ? undefined : desired.kind === "removed" ? "" : desired.text;
     },
     setDraftText: (itemId, text, savedText) => {
       const sid = deps.sessionId();
       if (!sid) return;
-      const cur = memory.items.get(sid)?.get(itemId);
+      const cur = memory.chats.get(sid)?.items.get(itemId);
       const confirmed = confirmedGoal(sid, itemId, savedText);
       const goal: ItemGoal = text.trim() ? { kind: "text", text } : { kind: "removed" };
       setItem(sid, itemId, !cur?.inFlight && goalsEqual(goal, confirmed) ? undefined : { desired: goal, inFlight: cur?.inFlight });
-      reconcile(false, sid);
+      reconcile(sid, false);
     },
     discardDraft: (itemId) => {
       const sid = deps.sessionId();
       if (!sid) return;
-      const cur = memory.items.get(sid)?.get(itemId);
+      const cur = memory.chats.get(sid)?.items.get(itemId);
       setItem(sid, itemId, cur?.inFlight ? { ...cur, desired: undefined } : undefined);
-      if (!hasPendingItems(sid)) failedHold = false;
-      reconcile(true, sid);
+      if (!hasPendingItems(sid)) getChat(sid).failedHold = false;
+      reconcile(sid, true);
     },
-    beginArrange: () => {
-      if (arrangeDepth === 0) openSessionId = deps.sessionId();
-      arrangeDepth += 1;
-      setArranging(arrangeDepth > 0);
-      reconcile(false, openSessionId);
-    },
-    endArrange: () => {
-      if (arrangeDepth === 0) return;
-      arrangeDepth -= 1;
-      setArranging(arrangeDepth > 0);
-      const target = openSessionId || deps.sessionId();
-      if (arrangeDepth === 0) openSessionId = "";
-      reconcile(true, target);
-    },
+    beginArrange: () => adjustArrange(1, false),
+    endArrange: () => { if (localArrangeDepth > 0) adjustArrange(-1, true); },
     setPaused: (paused) => {
       const sid = deps.sessionId();
       if (!paused) flushSessionItems(sid);
-      return runQueueAction((s, c, id, rev) => setQueueHold(s, c, id, paused, false, rev), {
-        targetSessionId: sid,
+      return runQueueAction(sid, (s, c, id, rev) => setQueueHold(s, c, id, paused, false, rev), {
         dependsOnChain: !paused,
-        onSuccess: () => {
-          if (!paused) failedHold = false;
-        },
+        onSuccess: () => { if (!paused) getChat(sid).failedHold = false; },
       });
     },
     fireNow: (id) => {
       const sid = deps.sessionId();
       if (flushSessionItems(sid, id).removedTarget) return Promise.resolve(false);
-      return runQueueAction((s, c, sessionId, rev) => fireQueueItemNow(s, c, sessionId, id, rev), {
-        targetSessionId: sid,
+      return runQueueAction(sid, (s, c, sessionId, rev) => fireQueueItemNow(s, c, sessionId, id, rev), {
         dependsOnChain: true,
         onSuccess: () => deps.onSend?.(),
       });
     },
     remove: (id) => sendItemGoal(deps.sessionId(), id, { kind: "removed" }),
-    link: (ids) => runQueueAction((s, c, sid, rev) => linkQueueItems(s, c, sid, ids, rev), { arrangeMutation: true }),
-    unlink: (ids) => runQueueAction((s, c, sid, rev) => unlinkQueueItems(s, c, sid, ids, rev), { arrangeMutation: true }),
-    reorder: (ids) => runQueueAction((s, c, sid, rev) => reorderQueue(s, c, sid, ids, rev), { arrangeMutation: true }),
+    link: (ids) => runQueueAction(deps.sessionId(), (s, c, sid, rev) => linkQueueItems(s, c, sid, ids, rev), { arrangeMutation: true }),
+    unlink: (ids) => runQueueAction(deps.sessionId(), (s, c, sid, rev) => unlinkQueueItems(s, c, sid, ids, rev), { arrangeMutation: true }),
+    reorder: (ids) => runQueueAction(deps.sessionId(), (s, c, sid, rev) => reorderQueue(s, c, sid, ids, rev), { arrangeMutation: true }),
     update: (id, text) => {
       const trimmed = text.trim();
       return sendItemGoal(deps.sessionId(), id, trimmed ? { kind: "text", text: trimmed } : { kind: "removed" });
@@ -399,16 +360,15 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     send: () => {
       const sid = deps.sessionId();
       flushSessionItems(sid);
-      return runQueueAction((s, c, sessionId, rev) => sendQueue(s, c, sessionId, rev), {
-        targetSessionId: sid,
+      return runQueueAction(sid, (s, c, sessionId, rev) => sendQueue(s, c, sessionId, rev), {
         dependsOnChain: true,
         onSuccess: (draft) => {
           deps.onSend?.();
-          failedHold = false;
+          getChat(sid).failedHold = false;
           if (draft) pruneMatchedItems(sid, draft);
         },
       });
     },
-    cancelSend: () => runQueueAction((s, c, sid, rev) => cancelQueueSend(s, c, sid, rev)),
+    cancelSend: () => runQueueAction(deps.sessionId(), (s, c, sid, rev) => cancelQueueSend(s, c, sid, rev)),
   };
 }

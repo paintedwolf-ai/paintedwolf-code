@@ -12,8 +12,8 @@ const applyArranging = (draft: { arranging_clients?: string[] } | undefined, hol
 };
 
 const mocks = vi.hoisted(() => ({
-  setQueueHold: vi.fn<(...args: unknown[]) => Promise<unknown>>(async (store, _client, _sid, hold, transient, _rev, clientId) => {
-    const draft = (store as { state?: { queueDraft?: { arranging_clients?: string[] } } })?.state?.queueDraft;
+  setQueueHold: vi.fn<(...args: unknown[]) => Promise<unknown>>(async (store, _client, sid, hold, transient, _rev, clientId) => {
+    const draft = (store as { state?: { queueDrafts?: Record<string, { arranging_clients?: string[] }> } })?.state?.queueDrafts?.[String(sid)];
     if (draft && transient && typeof clientId === "string") {
       const set = new Set(draft.arranging_clients ?? []);
       if (hold) set.add(clientId);
@@ -44,12 +44,14 @@ function makeController(hold = false, onSend?: () => void) {
     return createQueueController({
       appStore: {
         state: {
-          queueDraft: {
-            queue_items: [{ id: "a", submitted_by: "u1", text: "alpha", created_at: "2026-01-01T00:00:00Z" }],
-            hold,
-            arranging_clients: [],
-            sending: false,
-            revision: 1,
+          queueDrafts: {
+            "sess-1": {
+              queue_items: [{ id: "a", submitted_by: "u1", text: "alpha", created_at: "2026-01-01T00:00:00Z" }],
+              hold,
+              arranging_clients: [],
+              sending: false,
+              revision: 1,
+            },
           },
         },
       } as unknown as AppStore,
@@ -148,7 +150,7 @@ describe("createQueueController", () => {
     const queue = createRoot((d) => {
       dispose = d;
       return createQueueController({
-        appStore: { state: { queueDraft: { queue_items: [], hold: false, sending: false, revision: 1 } } } as unknown as AppStore,
+        appStore: { state: { queueDrafts: { "sess-1": { queue_items: [], hold: false, sending: false, revision: 1 } } } } as unknown as AppStore,
         sessionId: () => "sess-1",
         clientId: "window:test",
       });
@@ -172,9 +174,9 @@ describe("createQueueController", () => {
   it("pausing while arranging builds on the arrange hold's confirmed revision and still releases the transient hold", async () => {
     mocks.setQueueHold.mockClear();
     let rev = 1;
-    mocks.setQueueHold.mockImplementation(async (store, _c, _sid, hold, transient, _rev, clientId) => {
+    mocks.setQueueHold.mockImplementation(async (store, _c, sid, hold, transient, _rev, clientId) => {
       rev += 1;
-      const draft = (store as { state?: { queueDraft?: { arranging_clients?: string[] } } })?.state?.queueDraft;
+      const draft = (store as { state?: { queueDrafts?: Record<string, { arranging_clients?: string[] }> } })?.state?.queueDrafts?.[String(sid)];
       applyArranging(draft, hold, transient, clientId);
       return { queue_items: [], hold, arranging_clients: draft?.arranging_clients ?? [], sending: false, revision: rev };
     });
@@ -213,8 +215,8 @@ describe("createQueueController", () => {
       "window:test",
     );
     mocks.setQueueHold.mockReset();
-    mocks.setQueueHold.mockImplementation(async (store, _c, _sid, hold, transient, _rev, clientId) => {
-      const draft = (store as { state?: { queueDraft?: { arranging_clients?: string[] } } })?.state?.queueDraft;
+    mocks.setQueueHold.mockImplementation(async (store, _c, sid, hold, transient, _rev, clientId) => {
+      const draft = (store as { state?: { queueDrafts?: Record<string, { arranging_clients?: string[] }> } })?.state?.queueDrafts?.[String(sid)];
       applyArranging(draft, hold, transient, clientId);
       return undefined;
     });
@@ -223,23 +225,24 @@ describe("createQueueController", () => {
   it("serializes edit/reorder and endArrange so release sees the updated revision", async () => {
     mocks.setQueueHold.mockClear();
     mocks.updateQueueItem.mockClear();
-    const state = { queueDraft: { queue_items: [], hold: false, arranging_clients: [] as string[], sending: false, revision: 1 } };
+    const draft = { queue_items: [], hold: false, arranging_clients: [] as string[], sending: false, revision: 1 };
+    const state = { queueDrafts: { "sess-1": draft } };
     let resolveUpdate!: () => void;
     const seenRevisions: string[] = [];
     mocks.updateQueueItem.mockImplementationOnce(
       () =>
         new Promise<void>((resolve) => {
-          seenRevisions.push(`update:${state.queueDraft.revision}`);
+          seenRevisions.push(`update:${draft.revision}`);
           resolveUpdate = () => {
-            state.queueDraft.revision = 2;
+            draft.revision = 2;
             resolve();
           };
         }),
     );
     mocks.setQueueHold.mockImplementation(
       async (_s: unknown, _c: unknown, _sid: unknown, hold: unknown, transient: unknown, _rev: unknown, clientId: unknown) => {
-        applyArranging(state.queueDraft, hold, transient, clientId);
-        seenRevisions.push(`hold(${String(hold)},${Boolean(transient)}):${state.queueDraft.revision}`);
+        applyArranging(draft, hold, transient, clientId);
+        seenRevisions.push(`hold(${String(hold)},${Boolean(transient)}):${draft.revision}`);
       },
     );
     const queue = createRoot((dispose) => {
@@ -261,9 +264,9 @@ describe("createQueueController", () => {
     resolveUpdate();
     await flushPromises();
     expect(seenRevisions).toEqual(["hold(true,true):1", "update:1", "hold(false,true):2"]);
-    mocks.setQueueHold.mockImplementation(async (store, _c, _sid, hold, transient, _rev, clientId) => {
-      const draft = (store as { state?: { queueDraft?: { arranging_clients?: string[] } } })?.state?.queueDraft;
-      applyArranging(draft, hold, transient, clientId);
+    mocks.setQueueHold.mockImplementation(async (store, _c, sid, hold, transient, _rev, clientId) => {
+      const d = (store as { state?: { queueDrafts?: Record<string, { arranging_clients?: string[] }> } })?.state?.queueDrafts?.[String(sid)];
+      applyArranging(d, hold, transient, clientId);
       return undefined;
     });
   });
