@@ -139,21 +139,31 @@ func borrowingRepository(stage string, dirs []string) (string, error) {
 			return "", err
 		}
 	}
-	var alternates strings.Builder
+	var sources []string
 	for _, dir := range dirs {
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			alternates.WriteString(dir + "\n")
+		info, err := os.Stat(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
 		}
+		if err != nil {
+			return "", err
+		}
+		if !info.IsDir() {
+			return "", fmt.Errorf("Git object source %q is not a directory", dir)
+		}
+		sources = append(sources, dir)
 	}
 	files := map[string]string{
-		"HEAD":                    "ref: refs/heads/main\n",
-		"config":                  "[core]\n\trepositoryformatversion = 0\n\tbare = true\n",
-		"objects/info/alternates": alternates.String(),
+		"HEAD":   "ref: refs/heads/main\n",
+		"config": "[core]\n\trepositoryformatversion = 0\n\tbare = true\n",
 	}
 	for name, content := range files {
 		if err := os.WriteFile(filepath.Join(gitDir, name), []byte(content), 0o600); err != nil {
 			return "", err
 		}
+	}
+	if err := gitrepo.WriteAlternates(gitDir, 0o600, sources...); err != nil {
+		return "", err
 	}
 	return gitDir, nil
 }

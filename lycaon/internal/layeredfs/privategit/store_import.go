@@ -18,55 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
-// ImportRepositoryObjects imports loose and packed objects from srcObjectDirs into the
-// retained object store, verifies object integrity and commit connectivity for tipOIDs,
-// and returns the import metrics and complete set of reachable OIDs + pack identifiers.
-func (s *RetainedObjectStore) ImportRepositoryObjects(
-	ctx context.Context,
-	srcObjectDirs []string,
-	tipOIDs []string,
-) (InitMetrics, []string, error) {
-	return importRepositoryObjectsWithOpener(ctx, s, len(srcObjectDirs), func(i int) (*os.Root, bool, error) {
-		return openHostObjectRoot(srcObjectDirs[i])
-	}, tipOIDs)
-}
-
-func openHostObjectRoot(srcDir string) (*os.Root, bool, error) {
-	srcInfo, err := os.Lstat(srcDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, false, nil
-		}
-		return nil, false, err
-	}
-	if srcInfo.Mode()&fs.ModeSymlink != 0 || !srcInfo.IsDir() {
-		return nil, false, ErrUnauthorizedGitTarget
-	}
-	srcRoot, err := os.OpenRoot(srcDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, false, nil
-		}
-		return nil, false, err
-	}
-	dot, err := srcRoot.Open(".")
-	if err != nil {
-		_ = srcRoot.Close()
-		return nil, false, err
-	}
-	openedInfo, stErr := dot.Stat()
-	_ = dot.Close()
-	if stErr != nil {
-		_ = srcRoot.Close()
-		return nil, false, stErr
-	}
-	if !openedInfo.IsDir() || !os.SameFile(srcInfo, openedInfo) {
-		_ = srcRoot.Close()
-		return nil, false, ErrUnauthorizedGitTarget
-	}
-	return srcRoot, true, nil
-}
-
 func openAuthorizedObjectRoot(src authorizedObjectDir) (*os.Root, error) {
 	if src.info == nil {
 		return nil, ErrUnauthorizedGitTarget
@@ -103,26 +54,10 @@ func openAuthorizedObjectRoot(src authorizedObjectDir) (*os.Root, error) {
 	return srcRoot, nil
 }
 
-func importRepositoryObjectsAuthorized(
+// ImportRepositoryObjects verifies the identity of every source again at open.
+func (s *RetainedObjectStore) ImportRepositoryObjects(
 	ctx context.Context,
-	s *RetainedObjectStore,
-	srcObjects []authorizedObjectDir,
-	tipOIDs []string,
-) (InitMetrics, []string, error) {
-	return importRepositoryObjectsWithOpener(ctx, s, len(srcObjects), func(i int) (*os.Root, bool, error) {
-		root, err := openAuthorizedObjectRoot(srcObjects[i])
-		if err != nil {
-			return nil, false, err
-		}
-		return root, true, nil
-	}, tipOIDs)
-}
-
-func importRepositoryObjectsWithOpener(
-	ctx context.Context,
-	s *RetainedObjectStore,
-	count int,
-	openAt func(i int) (*os.Root, bool, error),
+	sources ObjectSources,
 	tipOIDs []string,
 ) (InitMetrics, []string, error) {
 	start := time.Now()
@@ -150,16 +85,13 @@ func importRepositoryObjectsWithOpener(
 		return s.rollbackImportLocked(ctx, packDstDir, preexistingPackBases, addedPackBases, addedPaths)
 	}
 
-	for i := 0; i < count; i++ {
+	for _, src := range sources {
 		if err := ctx.Err(); err != nil {
 			return InitMetrics{}, nil, errors.Join(err, rollback())
 		}
-		srcRoot, exists, err := openAt(i)
+		srcRoot, err := openAuthorizedObjectRoot(src)
 		if err != nil {
 			return InitMetrics{}, nil, errors.Join(err, rollback())
-		}
-		if !exists {
-			continue
 		}
 		looseAdded, looseErr := importStoreLooseFromRoot(ctx, s, srcRoot, &metrics, looseAddedSizes)
 		addedPaths = append(addedPaths, looseAdded...)
@@ -541,8 +473,7 @@ func verifyStoreConnectivity(ctx context.Context, objectsDir string, tipOIDs []s
 	if err := os.WriteFile(filepath.Join(tmpRepo, "config"), []byte("[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = true\n"), 0o600); err != nil {
 		return nil, err
 	}
-	altFile := filepath.Join(tmpRepo, "objects", "info", "alternates")
-	if err := os.WriteFile(altFile, []byte(objectsDir+"\n"), 0o600); err != nil {
+	if err := gitrepo.WriteAlternates(tmpRepo, 0o600, objectsDir); err != nil {
 		return nil, err
 	}
 

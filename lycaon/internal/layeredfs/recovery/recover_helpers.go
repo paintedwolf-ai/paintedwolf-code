@@ -207,7 +207,7 @@ func bindMaterializedViewToGitManager(ctx context.Context, mgr *privategit.Manag
 			if rootID == r.RootID && seeded.PrivateMetaDir != "" {
 				repos = append(repos, privategit.SeededRepo{
 					RepoRel:       repoRel,
-					PrivateGitDir: seeded.PrivateMetaDir,
+					PrivateGitDir: seeded.PrivateMetaDir, RetainedStore: seeded.RetainedStore,
 					Metrics: privategit.InitMetrics{
 						ObjectsReused: seeded.ObjectsReused,
 						BytesImported: seeded.BytesImported,

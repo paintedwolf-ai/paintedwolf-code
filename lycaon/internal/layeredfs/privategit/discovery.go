@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
 type authorizedObjectDir struct {
@@ -19,8 +21,7 @@ type sourceRepoLayout struct {
 	worktreeDir       string
 	gitDir            string
 	commonDir         string
-	objectDirs        []string
-	authorizedObjects []authorizedObjectDir
+	authorizedObjects ObjectSources
 	isLinkedWT        bool
 	worktreeName      string
 	submoduleRels     []string
@@ -87,6 +88,9 @@ func resolveSourceRepoLayout(
 			gitDir = canonicalCleanPath(dotGit)
 		}
 		commonDir = gitDir
+		if !isUnderAny(gitDir, allowed) || isUnderAny(gitDir, forbiddenDirs) {
+			return sourceRepoLayout{}, ErrUnauthorizedGitTarget
+		}
 	} else if linfo.Mode().IsRegular() {
 		raw, _, rErr := readBoundedRegularFromRoot(wtRoot, ".git", maxGitPointerBytes)
 		if rErr != nil {
@@ -112,21 +116,25 @@ func resolveSourceRepoLayout(
 			isLinkedWT = true
 			wtName = filepath.Base(gitDir)
 		}
-		if !isAuthorizedGitDir(dotGit, gitDir, commonDir, allowed) {
-			return sourceRepoLayout{}, ErrUnauthorizedGitTarget
+		if !isUnderAny(gitDir, allowed) || !isUnderAny(commonDir, allowed) {
+			proven, err := ProveLinkedWorktree(dotGit, gitDir)
+			if err != nil || proven != commonDir {
+				return sourceRepoLayout{}, ErrUnauthorizedGitTarget
+			}
+			allowed = append(allowed, gitDir, commonDir)
 		}
 	} else {
 		return sourceRepoLayout{}, ErrUnauthorizedGitTarget
 	}
 
-	var objDirs []authorizedObjectDir
+	var objDirs ObjectSources
 	var objErr error
 	var subRels []string
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		objDirs, objErr = collectAuthorizedObjectDirs(commonDir, gitDir, allowed, forbiddenDirs)
+		objDirs, objErr = DiscoverObjectSources(commonDir, gitDir, allowed, forbiddenDirs)
 	}()
 	go func() {
 		defer wg.Done()
@@ -136,15 +144,10 @@ func resolveSourceRepoLayout(
 	if objErr != nil {
 		return sourceRepoLayout{}, objErr
 	}
-	objPaths := make([]string, 0, len(objDirs))
-	for _, d := range objDirs {
-		objPaths = append(objPaths, d.path)
-	}
 	return sourceRepoLayout{
 		worktreeDir:       worktreeDir,
 		gitDir:            gitDir,
 		commonDir:         commonDir,
-		objectDirs:        objPaths,
 		authorizedObjects: objDirs,
 		isLinkedWT:        isLinkedWT,
 		worktreeName:      wtName,
@@ -183,14 +186,6 @@ func resolveCommonDirFile(gitDir string) (string, bool, error) {
 		val = filepath.Join(gitDir, val)
 	}
 	return canonicalCleanPath(val), true, nil
-}
-
-func isAuthorizedGitDir(dotGit, gitDir, commonDir string, allowed []string) bool {
-	if isUnderAny(gitDir, allowed) && isUnderAny(commonDir, allowed) {
-		return true
-	}
-	proven, err := ProveLinkedWorktree(dotGit, gitDir)
-	return err == nil && proven == commonDir
 }
 
 // ProveLinkedWorktree returns the common Git directory of the linked worktree whose .git file is
@@ -300,7 +295,8 @@ func statVerifiedObjectDir(path string) (fs.FileInfo, bool, error) {
 	return openedInfo, true, nil
 }
 
-func collectAuthorizedObjectDirs(commonDir, gitDir string, allowed, forbidden []string) ([]authorizedObjectDir, error) {
+// DiscoverObjectSources resolves project alternates only inside authorized roots.
+func DiscoverObjectSources(commonDir, gitDir string, allowed, forbidden []string) (ObjectSources, error) {
 	commonRoot, err := os.OpenRoot(commonDir)
 	if err != nil {
 		return nil, err
@@ -313,7 +309,7 @@ func collectAuthorizedObjectDirs(commonDir, gitDir string, allowed, forbidden []
 	}
 
 	primaryObj := filepath.Join(commonDir, "objects")
-	var dirs []authorizedObjectDir
+	var dirs ObjectSources
 	if primaryExists && primaryInfo != nil {
 		dirs = append(dirs, authorizedObjectDir{path: primaryObj, info: primaryInfo})
 	}
@@ -334,32 +330,59 @@ func collectAuthorizedObjectDirs(commonDir, gitDir string, allowed, forbidden []
 	if !primaryExists {
 		return dirs, nil
 	}
-	raw, _, err := readBoundedRegularFromRoot(commonRoot, filepath.Join("objects", "info", "alternates"), maxGitMetadataBytes)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return dirs, nil
+	// Breadth first so the first visit to a store is its shortest chain.
+	frontier := dirs[:1]
+	seen := map[string]bool{primaryObj: true}
+	for depth := 0; depth < gitrepo.MaxAlternateDepth && len(frontier) != 0; depth++ {
+		start := len(dirs)
+		for _, src := range frontier {
+			next, err := projectAlternates(src, allowed, forbidden, seen)
+			if err != nil {
+				return nil, err
+			}
+			dirs = append(dirs, next...)
 		}
+		frontier = dirs[start:]
+	}
+	return dirs, nil
+}
+
+func projectAlternates(src authorizedObjectDir, allowed, forbidden []string, seen map[string]bool) (ObjectSources, error) {
+	root, err := openAuthorizedObjectRoot(src)
+	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = root.Close() }()
+	raw, _, err := readBoundedRegularFromRoot(root, filepath.Join("info", "alternates"), maxGitMetadataBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var dirs ObjectSources
 	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		target := line
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(primaryObj, target)
-		}
-		cleanTarget := canonicalCleanPath(target)
-		if cleanTarget == "" || isUnderAny(cleanTarget, forbidden) || !isUnderAny(cleanTarget, allowed) {
+		target, err := gitrepo.AlternateTarget(src.path, line)
+		if err != nil {
 			return nil, ErrUnauthorizedGitTarget
 		}
-		altInfo, altExists, aErr := statVerifiedObjectDir(cleanTarget)
-		if aErr != nil {
-			return nil, aErr
+		if target == "" {
+			continue
 		}
-		if altExists && altInfo != nil {
-			dirs = append(dirs, authorizedObjectDir{path: cleanTarget, info: altInfo})
+		clean := canonicalCleanPath(target)
+		if clean == "" || isUnderAny(clean, forbidden) || !isUnderAny(clean, allowed) {
+			return nil, ErrUnauthorizedGitTarget
+		}
+		if seen[clean] {
+			continue
+		}
+		info, exists, err := statVerifiedObjectDir(target)
+		if err != nil {
+			return nil, err
+		}
+		if exists {
+			seen[clean] = true
+			dirs = append(dirs, authorizedObjectDir{path: clean, info: info})
 		}
 	}
 	return dirs, nil
@@ -415,4 +438,13 @@ func isUnderAny(target string, roots []string) bool {
 		}
 	}
 	return false
+}
+
+// Compare bytes only. A private alternates file never grants access to a directory.
+func hasStoreBinding(root *os.Root, want string) (bool, error) {
+	raw, _, err := readBoundedRegularFromRoot(root, filepath.Join("objects", "info", "alternates"), maxGitMetadataBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return string(raw) == want, err
 }

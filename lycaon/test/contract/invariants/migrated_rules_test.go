@@ -215,3 +215,38 @@ func main() {
 		"lycaon/internal/osprocess/signal_linux.go": "package osprocess; func Signal() {}",
 	})), check), invariantstest.StaleExemption, 0)
 }
+
+func TestGitObjectSourcesThroughDiscovery(t *testing.T) {
+	t.Parallel()
+	check := invariantstest.Rule(t, forbiddencalls.Family, "git-object-sources-through-discovery")
+	const file = "internal/other/borrow.go"
+	for _, tc := range []struct {
+		name, source string
+	}{
+		{"writer", "gitrepo.WriteAlternates()"},
+		{"path", `_ = "objects/info/alternates"`},
+		{"component", `const leaf = "alternates"; _ = leaf`},
+		{"path function", "_ = gitrepo.AlternatesPath"},
+		{"open", "_ = gitrepo.AlternatesPath()"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{
+				"lycaon/internal/gitrepo/metadata.go": `package gitrepo; func WriteAlternates() {}; func AlternatesPath() string { return "info/alternates" }`,
+				"lycaon/internal/layeredfs/privategit/discovery.go": `package privategit; func DiscoverObjectSources() { _ = "alternates" }`,
+				"lycaon/internal/workspace/materialized_git_restore.go": `package workspace
+import "github.com/lycaon/lycaon/internal/gitrepo"
+func resolveConfinedRepoGitDir() { _ = gitrepo.AlternatesPath() }`,
+				"lycaon/" + file: `package other
+import "github.com/lycaon/lycaon/internal/gitrepo"
+func borrow() { gitrepo.WriteAlternates(); ` + tc.source + " }",
+			}
+			res := invariants.Evaluate(invariantstest.Fixture(t, files), check)
+			if tc.name == "writer" {
+				invariantstest.Expect(t, res, invariantstest.Passes, 0)
+				return
+			}
+			invariantstest.Expect(t, res, invariantstest.Violates, 1)
+			invariantstest.ExpectSite(t, res.Violations, file, 3, "")
+		})
+	}
+}

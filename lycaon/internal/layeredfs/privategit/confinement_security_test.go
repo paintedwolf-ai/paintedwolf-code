@@ -97,8 +97,8 @@ func TestResolveSourceRepoLayoutLinkedWorktreeAndNegativeConfinement(t *testing.
 		if layout.commonDir != canonicalCleanPath(mainGit) || layout.gitDir != canonicalCleanPath(wtGit) {
 			t.Fatalf("unexpected dirs: common=%q git=%q", layout.commonDir, layout.gitDir)
 		}
-		if len(layout.objectDirs) != 2 {
-			t.Fatalf("objectDirs = %v, want 2 dirs", layout.objectDirs)
+		if len(layout.authorizedObjects) != 2 {
+			t.Fatalf("objectDirs = %v, want 2 dirs", layout.authorizedObjects)
 		}
 	})
 
@@ -127,14 +127,14 @@ func TestResolveSourceRepoLayoutLinkedWorktreeAndNegativeConfinement(t *testing.
 		outsideObj := t.TempDir()
 		commonDir := t.TempDir()
 		testutil.FailErr(t, "symlink objects", os.Symlink(outsideObj, filepath.Join(commonDir, "objects")))
-		if _, err := collectAuthorizedObjectDirs(commonDir, commonDir, []string{commonDir}, nil); !errors.Is(err, ErrUnauthorizedGitTarget) {
+		if _, err := DiscoverObjectSources(commonDir, commonDir, []string{commonDir}, nil); !errors.Is(err, ErrUnauthorizedGitTarget) {
 			t.Fatalf("symlinked objects err = %v, want ErrUnauthorizedGitTarget", err)
 		}
 
 		commonDir2 := t.TempDir()
 		testutil.FailErr(t, "mkdir objects/info", os.MkdirAll(filepath.Join(commonDir2, "objects", "info"), 0o755))
 		testutil.FailErr(t, "symlink alternates", os.Symlink(outside, filepath.Join(commonDir2, "objects", "info", "alternates")))
-		if _, err := collectAuthorizedObjectDirs(commonDir2, commonDir2, []string{commonDir2}, nil); !errors.Is(err, ErrUnauthorizedGitTarget) {
+		if _, err := DiscoverObjectSources(commonDir2, commonDir2, []string{commonDir2}, nil); !errors.Is(err, ErrUnauthorizedGitTarget) {
 			t.Fatalf("symlinked alternates err = %v, want ErrUnauthorizedGitTarget", err)
 		}
 	})
@@ -296,11 +296,8 @@ func TestStoreImportAndCopyRejectSymlinksAndEnforceBounds(t *testing.T) {
 		shard := filepath.Join(srcObj, "ab")
 		testutil.FailErr(t, "mkdir shard", os.MkdirAll(shard, 0o755))
 		testutil.FailErr(t, "symlink loose", os.Symlink(outside, filepath.Join(shard, strings.Repeat("c", 38))))
-		srcRoot, exists, err := openHostObjectRoot(srcObj)
-		testutil.FailErr(t, "open host object root", err)
-		if !exists {
-			t.Fatal("openHostObjectRoot returned exists=false for temp objects dir")
-		}
+		srcRoot, err := openAuthorizedObjectRoot(fixtureSources(t, srcObj)[0])
+		testutil.FailErr(t, "open object root", err)
 		defer func() { _ = srcRoot.Close() }()
 		metrics := &InitMetrics{}
 		if _, err := importStoreLooseFromRoot(ctx, store, srcRoot, metrics, map[string]int64{}); !errors.Is(err, ErrUnauthorizedGitTarget) {
@@ -315,11 +312,8 @@ func TestStoreImportAndCopyRejectSymlinksAndEnforceBounds(t *testing.T) {
 		packDir := filepath.Join(srcObj, "pack")
 		testutil.FailErr(t, "mkdir pack", os.MkdirAll(packDir, 0o755))
 		testutil.FailErr(t, "symlink pack", os.Symlink(outside, filepath.Join(packDir, "pack-"+strings.Repeat("a", 40)+".pack")))
-		srcRoot, exists, err := openHostObjectRoot(srcObj)
-		testutil.FailErr(t, "open host object root", err)
-		if !exists {
-			t.Fatal("openHostObjectRoot returned exists=false for temp objects dir")
-		}
+		srcRoot, err := openAuthorizedObjectRoot(fixtureSources(t, srcObj)[0])
+		testutil.FailErr(t, "open object root", err)
 		defer func() { _ = srcRoot.Close() }()
 		metrics := &InitMetrics{}
 		if _, _, _, err := importStorePacksFromRoot(ctx, store, srcRoot, metrics); !errors.Is(err, ErrUnauthorizedGitTarget) {
@@ -414,7 +408,7 @@ func TestAuthorizedObjectRootRejectsDirectorySubstitutionBetweenDiscoveryAndImpo
 
 	store, err := NewRetainedObjectStore(t.TempDir())
 	testutil.FailErr(t, "new store", err)
-	if _, _, err := importRepositoryObjectsAuthorized(ctx, store, layout.authorizedObjects, nil); !errors.Is(err, ErrUnauthorizedGitTarget) {
+	if _, _, err := store.ImportRepositoryObjects(ctx, layout.authorizedObjects, nil); !errors.Is(err, ErrUnauthorizedGitTarget) {
 		t.Fatalf("importRepositoryObjectsAuthorized after directory substitution err = %v, want ErrUnauthorizedGitTarget", err)
 	}
 }
@@ -424,8 +418,8 @@ func TestAbsentObjectDirAtDiscoveryNotImportedAndNilIdentityRefused(t *testing.T
 
 	t.Run("missing primary objects dir is omitted and not imported if created later", func(t *testing.T) {
 		commonDir := t.TempDir()
-		dirs, err := collectAuthorizedObjectDirs(commonDir, commonDir, []string{commonDir}, nil)
-		testutil.FailErr(t, "collectAuthorizedObjectDirs missing primary", err)
+		dirs, err := DiscoverObjectSources(commonDir, commonDir, []string{commonDir}, nil)
+		testutil.FailErr(t, "DiscoverObjectSources missing primary", err)
 		if len(dirs) != 0 {
 			t.Fatalf("expected 0 authorized dirs when objects absent, got %+v", dirs)
 		}
@@ -435,7 +429,7 @@ func TestAbsentObjectDirAtDiscoveryNotImportedAndNilIdentityRefused(t *testing.T
 
 		store, err := NewRetainedObjectStore(t.TempDir())
 		testutil.FailErr(t, "new store", err)
-		metrics, _, err := importRepositoryObjectsAuthorized(ctx, store, dirs, nil)
+		metrics, _, err := store.ImportRepositoryObjects(ctx, dirs, nil)
 		testutil.FailErr(t, "import empty authorized list", err)
 		if metrics.ObjectsImported != 0 {
 			t.Fatalf("expected 0 imported objects, got %d", metrics.ObjectsImported)
@@ -449,8 +443,8 @@ func TestAbsentObjectDirAtDiscoveryNotImportedAndNilIdentityRefused(t *testing.T
 		testutil.FailErr(t, "mkdir objects/info", os.MkdirAll(filepath.Join(commonDir, "objects", "info"), 0o755))
 		testutil.FailErr(t, "write alternates", os.WriteFile(filepath.Join(commonDir, "objects", "info", "alternates"), []byte(missingAlt+"\n"), 0o644))
 
-		dirs, err := collectAuthorizedObjectDirs(commonDir, commonDir, []string{base}, nil)
-		testutil.FailErr(t, "collectAuthorizedObjectDirs missing alternate", err)
+		dirs, err := DiscoverObjectSources(commonDir, commonDir, []string{base}, nil)
+		testutil.FailErr(t, "DiscoverObjectSources missing alternate", err)
 		if len(dirs) != 1 || dirs[0].path != filepath.Join(commonDir, "objects") {
 			t.Fatalf("expected only primary objects dir, got %+v", dirs)
 		}
@@ -460,7 +454,7 @@ func TestAbsentObjectDirAtDiscoveryNotImportedAndNilIdentityRefused(t *testing.T
 
 		store, err := NewRetainedObjectStore(t.TempDir())
 		testutil.FailErr(t, "new store", err)
-		metrics, _, err := importRepositoryObjectsAuthorized(ctx, store, dirs, nil)
+		metrics, _, err := store.ImportRepositoryObjects(ctx, dirs, nil)
 		testutil.FailErr(t, "import authorized dirs", err)
 		if metrics.ObjectsImported != 0 {
 			t.Fatalf("expected 0 imported objects from late alternate, got %d", metrics.ObjectsImported)

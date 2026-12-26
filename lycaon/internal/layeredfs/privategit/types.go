@@ -158,6 +158,7 @@ type MaterializedSeedResult struct {
 
 // SeededRepo names private metadata a materialized seed built for one repository in its worktree.
 type SeededRepo struct {
+	RetainedStore *RetainedObjectStore
 	RepoRel       string
 	PrivateGitDir string
 	Metrics       InitMetrics

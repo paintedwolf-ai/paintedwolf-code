@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
@@ -82,7 +83,7 @@ func initializePrivateRepo(
 		}
 	}
 
-	importMetrics, reachableOIDs, err := importRepositoryObjectsAuthorized(ctx, mgr.store, layout.authorizedObjects, tipOIDs)
+	importMetrics, reachableOIDs, err := mgr.store.ImportRepositoryObjects(ctx, layout.authorizedObjects, tipOIDs)
 	if err != nil {
 		cleanupStage()
 		return nil, fmt.Errorf("%w: %w", layeredfs.ErrGitPending, err)
@@ -94,13 +95,7 @@ func initializePrivateRepo(
 		return nil, err
 	}
 
-	altPath := filepath.Join(stageGitDir, "objects", "info", "alternates")
-	if err := os.MkdirAll(filepath.Dir(altPath), 0o755); err != nil {
-		_ = mgr.store.ReleaseLease(leaseID)
-		cleanupStage()
-		return nil, err
-	}
-	if err := os.WriteFile(altPath, []byte(mgr.store.ObjectsDir()+"\n"), 0o644); err != nil {
+	if err := gitrepo.WriteAlternates(stageGitDir, 0o644, mgr.store.ObjectsDir()); err != nil {
 		_ = mgr.store.ReleaseLease(leaseID)
 		cleanupStage()
 		return nil, err
@@ -213,6 +208,10 @@ func retainNewPrivateObjects(ctx context.Context, mgr *Manager, view *managedVie
 	if repo == nil || repo.privateGitDir == "" {
 		return nil
 	}
+	objDirs, err := mgr.store.privateSources(repo.privateGitDir, "")
+	if err != nil {
+		return err
+	}
 	tipOIDs, _, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
 	if err != nil {
 		return err
@@ -220,7 +219,6 @@ func retainNewPrivateObjects(ctx context.Context, mgr *Manager, view *managedVie
 	if len(tipOIDs) == 0 {
 		return nil
 	}
-	objDirs := []string{filepath.Join(repo.privateGitDir, "objects"), mgr.store.ObjectsDir()}
 	_, reachable, err := mgr.store.ImportRepositoryObjects(ctx, objDirs, tipOIDs)
 	if err != nil {
 		return err

@@ -49,7 +49,7 @@ func captureCheckpointGitState(
 	if err := ensureViewRepoInitialized(ctx, m, view, "."); err != nil {
 		return nil, err
 	}
-	if err := syncViewGitOverlay(view); err != nil {
+	if err := prepareViewRepositories(m, view); err != nil {
 		return nil, err
 	}
 
@@ -110,8 +110,11 @@ func captureCheckpointGitState(
 		return nil, cfgErr
 	}
 
-	privObjDir := filepath.Join(repo.privateGitDir, "objects")
-	impMetrics, reachableOIDs, err := m.store.ImportRepositoryObjects(ctx, []string{privObjDir}, tipOIDs)
+	sources, err := m.store.privateSources(repo.privateGitDir, "")
+	if err != nil {
+		return nil, err
+	}
+	impMetrics, reachableOIDs, err := m.store.ImportRepositoryObjects(ctx, sources, tipOIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -343,7 +346,7 @@ func (m *Manager) ExportCheckpointObjects(ctx context.Context, viewID string, st
 	if err := ensureViewRepoInitialized(ctx, m, view, "."); err != nil {
 		return err
 	}
-	if err := syncViewGitOverlay(view); err != nil {
+	if err := prepareViewRepositories(m, view); err != nil {
 		return err
 	}
 	view.mu.Lock()

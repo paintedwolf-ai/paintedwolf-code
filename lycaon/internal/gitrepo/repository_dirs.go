@@ -9,8 +9,8 @@ import (
 	"strings"
 )
 
-// maxAlternateDepth matches Git's own limit on chained alternates.
-const maxAlternateDepth = 5
+// MaxAlternateDepth matches Git's own limit on chained alternates.
+const MaxAlternateDepth = 5
 
 // RepositoryDirs are the directories Git uses when it opens path as a
 // repository, symlinks resolved: own holds its git directory, the common
@@ -64,7 +64,7 @@ func isBareRepository(path string) bool {
 // alternates lists the object stores objects/info/alternates names, each
 // relative to the object store that names it, and theirs in turn.
 func alternates(objects string, depth int) []string {
-	if depth >= maxAlternateDepth {
+	if depth >= MaxAlternateDepth {
 		return nil
 	}
 	// #nosec G304 -- the alternates file is fixed inside the object store.
@@ -76,21 +76,28 @@ func alternates(objects string, depth int) []string {
 	var out []string
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
+		alternate, err := AlternateTarget(objects, scanner.Text())
+		if err != nil || alternate == "" {
 			continue
 		}
-		// Git C-quotes an alternate whose path needs it.
-		if strings.HasPrefix(line, `"`) {
-			unquoted, err := strconv.Unquote(line)
-			if err != nil {
-				continue
-			}
-			line = unquoted
-		}
-		alternate := resolveAgainst(objects, line)
 		out = append(out, alternate)
 		out = append(out, alternates(alternate, depth+1)...)
 	}
 	return out
+}
+
+// AlternateTarget resolves an object record relative to the object store naming it.
+func AlternateTarget(objects, record string) (string, error) {
+	line := strings.TrimSpace(record)
+	if line == "" || strings.HasPrefix(line, "#") {
+		return "", nil
+	}
+	if strings.HasPrefix(line, `"`) {
+		unquoted, err := strconv.Unquote(line)
+		if err != nil {
+			return "", err
+		}
+		line = unquoted
+	}
+	return resolveAgainst(objects, line), nil
 }
