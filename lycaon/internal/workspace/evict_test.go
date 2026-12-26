@@ -37,7 +37,7 @@ func TestEvictJobTreeKeepsRecordAndRebuildRestores(t *testing.T) {
 		t.Fatal("fresh branch must read as present")
 	}
 
-	testutil.FailErr(t, "evict", workspace.EvictJobTree(context.Background(), "", root, nil))
+	testutil.FailErr(t, "evict", workspace.EvictJobTree(context.Background(), filepath.Dir(mgr.BranchBase()), root, nil))
 	if _, err := os.Stat(root); !os.IsNotExist(err) {
 		t.Fatalf("tree survived eviction: %v", err)
 	}
@@ -81,11 +81,11 @@ func TestEvictJobTreeRefusesWhileLeased(t *testing.T) {
 	_, root := createBranch(t, mgr, "job-lease")
 	release, err := workspace.AcquireBranchUse(context.Background(), "", root)
 	testutil.FailErr(t, "lease", err)
-	if err := workspace.EvictJobTree(context.Background(), "", root, nil); !errors.Is(err, workspace.ErrBranchInUse) {
+	if err := workspace.EvictJobTree(context.Background(), filepath.Dir(mgr.BranchBase()), root, nil); !errors.Is(err, workspace.ErrBranchInUse) {
 		t.Fatalf("evict under lease = %v want ErrBranchInUse", err)
 	}
 	release()
-	testutil.FailErr(t, "evict after release", workspace.EvictJobTree(context.Background(), "", root, nil))
+	testutil.FailErr(t, "evict after release", workspace.EvictJobTree(context.Background(), filepath.Dir(mgr.BranchBase()), root, nil))
 }
 
 func TestListJobTreesReportsPresenceSizeAndLastUse(t *testing.T) {
@@ -97,7 +97,7 @@ func TestListJobTreesReportsPresenceSizeAndLastUse(t *testing.T) {
 	workspace.TouchBranchUse("", kept)
 	stamp := filepath.Join(enginepaths.MetaDirForBranchRoot(kept), "LAST_USED")
 	testutil.FailErr(t, "age stamp", os.Chtimes(stamp, old, old))
-	testutil.FailErr(t, "evict", workspace.EvictJobTree(context.Background(), "", evicted, nil))
+	testutil.FailErr(t, "evict", workspace.EvictJobTree(context.Background(), filepath.Dir(mgr.BranchBase()), evicted, nil))
 
 	trees, err := workspace.ListJobTrees(context.Background(), branches)
 	testutil.FailErr(t, "list", err)
@@ -215,7 +215,7 @@ func TestRebuildLeavesReplacementAtEvictedAddress(t *testing.T) {
 	ctx := t.Context()
 	mgr := workspace.NewManager(t.TempDir(), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	_, root := createBranch(t, mgr, "job-replaced")
-	testutil.FailErr(t, "evict", workspace.EvictJobTree(ctx, "", root, nil))
+	testutil.FailErr(t, "evict", workspace.EvictJobTree(ctx, filepath.Dir(mgr.BranchBase()), root, nil))
 	testutil.FailErr(t, "replace with unrelated folder", os.Mkdir(root, 0o700))
 	before, err := os.Stat(root)
 	testutil.FailErr(t, "identify replacement", err)

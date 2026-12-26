@@ -44,7 +44,7 @@ func TestCompletionRetainsBranchUntilBaselineTopologyCanBeLoaded(t *testing.T) {
 	if !bound {
 		t.Fatal("branch not bound")
 	}
-	task.WorkspaceRoot, task.WorkspaceBaselinePath = branch, baseline
+	task = readBoundWorker(t, queue.reads, id)
 	if committed, err := queue.Complete(ctx, task, api.WorkerResult{Summary: "done"}); err == nil || committed {
 		t.Fatalf("missing topology completion = %v, %v", committed, err)
 	}

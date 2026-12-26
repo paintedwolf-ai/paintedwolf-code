@@ -38,7 +38,7 @@ func TestSweepDoesNotAgeAMountThatGoesAway(t *testing.T) {
 			testutil.FailErr(t, "unmount after inventory", unix.Unmount(root, 0))
 			return map[string]JobState{"sealed": {Sealed: true}}, nil
 		},
-		Evict: func(ctx context.Context, root string) error { return workspace.EvictJobTree(ctx, "", root, nil) },
+		Evict: func(ctx context.Context, root string) error { return workspace.EvictJobTree(ctx, filepath.Dir(base), root, nil) },
 	}
 	report, err := Sweep(t.Context(), deps, Config{IdleAge: time.Hour, BudgetBytes: 1 << 20, SweepInterval: time.Hour})
 	if err != nil || report.Skipped != 1 || report.EvictedIdle != 0 || !workspace.BranchTreePresent(root) {

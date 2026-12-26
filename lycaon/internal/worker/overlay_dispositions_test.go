@@ -432,8 +432,7 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 			t.Fatalf("SetWorkerWorkspace(%s) returned false", jobID)
 		}
 		overlayWriteFiles(t, branch, branchEdits)
-		claimed.WorkspaceRoot = branch
-		claimed.WorkspaceBaselinePath = baseline
+		claimed = readBoundWorker(t, h.svcs.Queue.reads, jobID)
 	}
 
 	if scopeMode == string(api.TaskScopeModeWrite) && len(branchEdits) > 0 {

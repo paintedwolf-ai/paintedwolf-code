@@ -15,7 +15,14 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
+	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// Folders supplies an isolated installation for a standalone branch without a job store.
+func Folders(t testing.TB, branch string) api.WorkerFolders {
+	t.Helper()
+	return api.WorkerFolders{WorkspaceStateRoot: t.TempDir(), WorkspaceRoot: branch}
+}
 
 func Capture(t testing.TB, rootID, dir string) string {
 	t.Helper()

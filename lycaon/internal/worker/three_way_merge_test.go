@@ -73,7 +73,7 @@ func TestTaskRootRefsUsesBranchSnapshotAfterProjectRename(t *testing.T) {
 	_, err = reg.PatchRoot(ctx, p.ID, roots[1].ID, project.PatchRootParams{Label: &renamed})
 	testutil.FailErr(t, "rename root", err)
 
-	refs := worker.TaskRootRefs(ctx, &api.WorkerTask{ProjectID: p.ID, WorkerFolders: api.WorkerFolders{WorkspaceRoot: binding.Root}}, reg)
+	refs := worker.TaskRootRefs(ctx, &api.WorkerTask{ProjectID: p.ID, WorkerFolders: api.WorkerFolders{WorkspaceStateRoot: binding.StateRoot, WorkspaceRoot: binding.Root}}, reg)
 	if len(refs) != 2 || refs[1].Label != "docs" || refs[1].ID != roots[1].ID {
 		t.Fatalf("refs = %+v", refs)
 	}
@@ -122,7 +122,7 @@ func TestPromoteOverlayDoesNotInferSatisfiedEditsFromLinePresence(t *testing.T) 
 			testutil.FailErr(t, "change worker", os.WriteFile(filepath.Join(branch, path), []byte(tc.branch), 0o644))
 			task := &api.WorkerTask{
 				ID: "content-identity", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
-				WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: branch}, WorkspaceBaselinePath: baseline,
+				WorkspacePath: primary, WorkerFolders: testbaseline.Folders(t, branch), WorkspaceBaselinePath: baseline,
 				MergeStatus: api.WorkerMergeStatusPending, Status: api.WorkerStatusComplete,
 				Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{path}},
 			}
@@ -156,7 +156,7 @@ func TestAssessPromoteSafeWithPrimaryContentBaselineDespiteOverlayMtime(t *testi
 	task := &api.WorkerTask{
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         dir,
-		WorkerFolders:         api.WorkerFolders{WorkspaceRoot: branchRoot},
+		WorkerFolders:         testbaseline.Folders(t, branchRoot),
 		WorkspaceBaselinePath: raw,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
@@ -187,7 +187,7 @@ func TestAssessPromotePaths3WayDetectsDeletedBranchFile(t *testing.T) {
 		ParentSessionID:       "sess-1",
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         primary,
-		WorkerFolders:         api.WorkerFolders{WorkspaceRoot: branchRoot},
+		WorkerFolders:         testbaseline.Folders(t, branchRoot),
 		MergeStatus:           api.WorkerMergeStatusPending,
 		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go"}},
 		WorkspaceBaselinePath: raw,
