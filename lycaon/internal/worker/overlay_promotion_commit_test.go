@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -379,6 +380,85 @@ func TestAtomicPromotionCommitAndLeaseBoundary(t *testing.T) {
 	// Second promotion on already-merged job must be rejected with OVERLAY_PROMOTE_NOT_PENDING.
 	_, err = f.merge.PromoteOverlay(ctx, f.parent, "overlay-atomic", api.PromoteOverlayInput{})
 	overlayRequireRejectCode(t, err, policycode.OverlayPromoteNotPending.String())
+}
+
+// refusingPromotion answers a commit with an error, whether or not it was made, and can stop the
+// job from being read from then on.
+type refusingPromotion struct {
+	MergeStore
+	MergeQueue
+	refused            error
+	commit, unreadable bool
+	answered           bool
+}
+
+func (r *refusingPromotion) CommitPromotion(ctx context.Context, jobID, token string, commit PromotionCommit) error {
+	if r.answered {
+		return r.MergeStore.CommitPromotion(ctx, jobID, token, commit)
+	}
+	r.answered = true
+	if r.commit {
+		return errors.Join(r.refused, r.MergeStore.CommitPromotion(ctx, jobID, token, commit))
+	}
+	return r.refused
+}
+
+func (r *refusingPromotion) Get(jobID string) (*api.WorkerTask, bool) {
+	if r.answered && r.unreadable {
+		return nil, false
+	}
+	return r.MergeQueue.Get(jobID)
+}
+
+// The job row alone says whether a landing is committed. Whatever the commit answered, the project
+// holds the worker's files exactly when the row says merged, at once if the row can be read and
+// after the next start if it cannot.
+func TestProjectFilesFollowTheCommittedLanding(t *testing.T) {
+	ctx := t.Context()
+	for _, committed := range []bool{true, false} {
+		for _, unreadable := range []bool{false, true} {
+			t.Run(fmt.Sprintf("committed %t, row unreadable %t", committed, unreadable), func(t *testing.T) {
+				f := overlayNewSQLFixture(t, map[string][]byte{"edit.go": []byte("package p\nvar v = 1\n"), "delete.go": []byte("package p\n")})
+				f.seedPendingWorker(t, "job", []string{"edit.go", "create.go", "delete.go"}, map[string][]byte{
+					"edit.go": []byte("package p\nvar v = 2\n"), "create.go": []byte("package p\nvar created = 1\n"),
+				}, []string{"delete.go"})
+				landed := t.TempDir()
+				overlayWriteFiles(t, landed, map[string][]byte{"edit.go": []byte("package p\nvar v = 2\n"), "create.go": []byte("package p\nvar created = 1\n")})
+				want, status := overlayHashTree(t, f.primary), api.WorkerMergeStatusPending
+				if committed {
+					want, status = overlayHashTree(t, landed), api.WorkerMergeStatusMerged
+				}
+				check := func(when string) {
+					t.Helper()
+					task, ok := f.svcs.Queue.Get("job")
+					if !ok || task.MergeStatus != status {
+						t.Errorf("%s: job = %+v, want %s", when, task, status)
+					}
+					if got := overlayHashTree(t, f.primary); got != want {
+						t.Errorf("%s: the project does not hold the files of a %s landing", when, status)
+					}
+				}
+				refusing := &refusingPromotion{MergeStore: f.merge.Store, MergeQueue: f.merge.Queue,
+					refused: errors.New("the database refused the call"), commit: committed, unreadable: unreadable}
+				f.merge.Store, f.merge.Queue = refusing, refusing
+
+				_, err := f.merge.PromoteOverlay(ctx, f.parent, "job", api.PromoteOverlayInput{})
+				if reported := err == nil; reported != (committed && !unreadable) {
+					t.Errorf("the landing returned %v", err)
+				}
+				if !unreadable {
+					check("returned")
+				}
+				_, err = f.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ? AND merge_claim_token IS NOT NULL`, "job")
+				testutil.FailErr(t, "let the lease expire", err)
+				for _, start := range []string{"first start", "second start"} {
+					f.reopen(t)
+					testutil.FailErr(t, start, f.merge.RecoverOrphanedMergeApplies(ctx))
+					check(start)
+				}
+			})
+		}
+	}
 }
 
 // Concurrent promotion conflict — two overlapping workers race behind a barrier;

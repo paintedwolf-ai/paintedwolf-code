@@ -57,9 +57,36 @@ func (s *MergeService) reclaimOrphanedApply(ctx context.Context, task *api.Worke
 	return true, nil
 }
 
+// errPromotionUnconfirmed reports a landing whose job row could not be read after its commit failed.
+var errPromotionUnconfirmed = errors.New("whether the landing was committed is not known")
+
+// confirmPromotion asks the job row about a commit that returned cause: an error after the commit
+// does not undo it. It returns nil for a committed landing.
+func (s *MergeService) confirmPromotion(ctx context.Context, in promoteFinishInput, commit PromotionCommit, cause error) error {
+	task, ok := s.Queue.Get(in.jobID)
+	if !ok || task == nil {
+		return errors.Join(errPromotionUnconfirmed, cause)
+	}
+	if task.MergeStatus != api.WorkerMergeStatusMerged {
+		return cause
+	}
+	slog.WarnContext(ctx, "landing committed although its commit returned an error", "job_id", in.jobID, "err", cause)
+	// Committing a merged job again changes nothing and tells those who wait for it.
+	commitCtx, cancel := promoteCleanupContext(ctx)
+	defer cancel()
+	if err := s.Store.CommitPromotion(commitCtx, in.jobID, in.claim.token, commit); err != nil {
+		slog.WarnContext(ctx, "committed landing not announced", "job_id", in.jobID, "err", err)
+	}
+	return nil
+}
+
 // failPromoteTransaction rolls the target back before the job returns to pending. If rollback
 // cannot finish the job stays applying, so its expired lease brings recovery back to the record.
+// So does a landing that may be committed: its files stay until recovery has read the job row.
 func failPromoteTransaction(ctx context.Context, tx *promoteTransaction, revertPending func() error, cause error) error {
+	if errors.Is(cause, errPromotionUnconfirmed) {
+		return cause
+	}
 	cleanupCtx, cancel := promoteCleanupContext(ctx)
 	defer cancel()
 	if err := tx.rollback(cleanupCtx); err != nil {
