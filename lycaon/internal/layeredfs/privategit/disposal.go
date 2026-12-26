@@ -52,11 +52,16 @@ func ReadRepositoryState(ctx context.Context, dir, common string, requireObjects
 	if err := os.Remove(filepath.Join(tmp, "config")); err != nil {
 		return RepositoryState{}, err
 	}
-	head, oid, detached, err := resolveHeadState(tmp)
+	repo, err := openPrivateRepo(filepath.Dir(tmp), tmp)
 	if err != nil {
 		return RepositoryState{}, err
 	}
-	tips, refs, err := collectCapturedRefAndIndexOIDs(ctx, tmp)
+	defer repo.close()
+	head, err := repo.head()
+	if err != nil {
+		return RepositoryState{}, err
+	}
+	tips, refs, err := repo.tips(ctx, filepath.Join(tmp, "objects"))
 	if err != nil {
 		return RepositoryState{}, err
 	}
@@ -65,9 +70,9 @@ func ReadRepositoryState(ctx context.Context, dir, common string, requireObjects
 	if err := checkCapturedRefs(tmp, refs); err != nil {
 		return RepositoryState{}, err
 	}
-	state := RepositoryState{Head: head, Refs: refs}
-	if detached {
-		state.Detached = oid
+	state := RepositoryState{Head: head.symbolic, Refs: refs}
+	if head.symbolic == "" {
+		state.Detached = head.oid
 	}
 	raw, err := readBoundedRegularFromDir(filepath.Join(tmp, "logs", "refs"), "stash", maxGitMetadataBytes)
 	if err == nil {
@@ -182,12 +187,7 @@ func (s RepositoryState) RebuildsFrom(ctx context.Context, head string, refs map
 		return false, err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
-	for _, sub := range gitrepo.BorrowingMetadataDirs() {
-		if err := os.MkdirAll(filepath.Join(tmp, sub), 0o700); err != nil {
-			return false, err
-		}
-	}
-	var paths strings.Builder
+	var paths []string
 	for _, dir := range stores {
 		if !filepath.IsAbs(dir) || strings.ContainsAny(dir, "\r\n") {
 			return false, ErrUnauthorizedGitTarget
@@ -199,9 +199,9 @@ func (s RepositoryState) RebuildsFrom(ctx context.Context, head string, refs map
 		} else if !info.IsDir() {
 			return false, ErrCorruptObjectStore
 		}
-		paths.WriteString(dir + "\n")
+		paths = append(paths, dir)
 	}
-	if err := writeInspectionFile(tmp, "objects/info/alternates", paths.String()); err != nil {
+	if err := gitrepo.CreateBorrowing(tmp, paths...); err != nil {
 		return false, err
 	}
 	// The checkpoint restores the index from HEAD. Verify every saved
@@ -214,9 +214,6 @@ func (s RepositoryState) RebuildsFrom(ctx context.Context, head string, refs map
 		tips = append(tips, tip)
 	}
 	if _, err := verifyStoreConnectivity(ctx, filepath.Join(tmp, "objects"), tips); err != nil {
-		return false, err
-	}
-	if err := writeInspectionFile(tmp, "HEAD", oid+"\n"); err != nil {
 		return false, err
 	}
 	_, code, err := gitexec.Run(ctx, tmp, []string{"--git-dir=" + tmp, "read-tree", oid}, gitexec.Opts{Profile: gitexec.ProfileHermetic, Offline: true})

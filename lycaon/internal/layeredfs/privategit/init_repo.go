@@ -234,7 +234,7 @@ func retainNewPrivateObjects(ctx context.Context, mgr *Manager, view *managedVie
 		return because(CauseRepositoryUnreadable, err)
 	}
 	defer opened.close()
-	tipOIDs, _, err := opened.tips(ctx, mgr.store)
+	tipOIDs, _, err := opened.tips(ctx, mgr.store.ObjectsDir())
 	if err != nil {
 		return err
 	}

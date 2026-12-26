@@ -151,7 +151,7 @@ func (r *openedRepo) checkpointState(ctx context.Context, store *RetainedObjectS
 	if err != nil {
 		return checkpointedRepo{}, nil, err
 	}
-	tips, refs, err := r.tips(ctx, store)
+	tips, refs, err := r.tips(ctx, store.ObjectsDir())
 	if err != nil {
 		return checkpointedRepo{}, nil, err
 	}
