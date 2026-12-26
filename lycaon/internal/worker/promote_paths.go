@@ -287,7 +287,7 @@ func validatePromoteSyntaxWith(
 func uniquePromotePlanKey(plan promoteMutation) string {
 	key := pathglob.NormalizeRel(plan.path)
 	if key == "" {
-		key = plan.path
+		key = strings.TrimSpace(plan.path)
 	}
 	return plan.rootID + "\x00" + key
 }
