@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -102,8 +103,7 @@ func newRealReconcileFixture(t *testing.T) *realReconcileFixture {
 	staleMeta := enginepaths.MetaDirForBranchRoot(staleRoot)
 	testutil.FailErr(t, "mkdir stale tree", os.MkdirAll(staleRoot, 0o755))
 	testutil.FailErr(t, "write stale file", os.WriteFile(filepath.Join(staleRoot, "old.txt"), []byte("stale"), 0o644))
-	testutil.FailErr(t, "mkdir stale meta", os.MkdirAll(staleMeta, 0o700))
-	testutil.FailErr(t, "write stale meta", os.WriteFile(filepath.Join(staleMeta, "state.json"), []byte(`{"strategy":"direct_copy"}`), 0o600))
+	testbaseline.InterruptedPreparation(t, primaryDir, staleRoot)
 
 	return &realReconcileFixture{
 		sandboxRoot: sandboxRoot,

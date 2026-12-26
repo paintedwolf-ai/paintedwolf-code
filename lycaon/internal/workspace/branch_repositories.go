@@ -2,7 +2,9 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -26,6 +28,13 @@ func repositoryEvidence(ctx context.Context, root string, roots []projectroot.Ro
 			}
 			rel, err := filepath.Rel(root, dir)
 			if err != nil {
+				return nil, err
+			}
+			// A restored archive may carry only the old preparation record.
+			// No repository is exempt when its directory is absent.
+			if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) && !verify {
+				continue
+			} else if err != nil {
 				return nil, err
 			}
 			state, err := privategit.ReadRepositoryState(ctx, dir, dir)

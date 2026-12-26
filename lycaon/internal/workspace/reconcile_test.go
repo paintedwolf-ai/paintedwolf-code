@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
@@ -22,6 +23,7 @@ func seedSandbox(t *testing.T, sandboxRoot, primary, jobID string) string {
 	if err := os.WriteFile(filepath.Join(dir, "touch.txt"), []byte("x"), 0o644); err != nil {
 		testutil.FailErr(t, "write sandbox file", err)
 	}
+	testbaseline.InterruptedPreparation(t, primary, dir)
 	return dir
 }
 
@@ -95,12 +97,6 @@ func seedSandboxPair(t *testing.T, sandboxRoot, primary, jobID string) (jobDir, 
 	t.Helper()
 	jobDir = seedSandbox(t, sandboxRoot, primary, jobID)
 	metaDir = enginepaths.MetaDirForBranchRoot(jobDir)
-	if err := os.MkdirAll(metaDir, 0o700); err != nil {
-		testutil.FailErr(t, "mkdir meta", err)
-	}
-	if err := os.WriteFile(filepath.Join(metaDir, "state.json"), []byte(`{"strategy":"direct_copy"}`), 0o600); err != nil {
-		testutil.FailErr(t, "write meta", err)
-	}
 	return jobDir, metaDir
 }
 

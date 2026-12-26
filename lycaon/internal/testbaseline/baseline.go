@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -69,4 +70,14 @@ func DataDir(t testing.TB, database db.DBTX) string {
 func RecordBranch(t testing.TB, rootID, project, branch string) {
 	t.Helper()
 	testutil.FailErr(t, "record branch topology", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), workspace.JobMeta{SnapshotComplete: true, Roots: []workspace.JobMetaRoot{{ID: rootID, Label: "root", Path: project, IsPrimary: true}}}))
+}
+
+// InterruptedPreparation records the directory created before a copy starts.
+func InterruptedPreparation(t testing.TB, project, branch string) {
+	t.Helper()
+	id, err := fspath.EntryIdentity(branch)
+	testutil.FailErr(t, "preparation directory", err)
+	testutil.FailErr(t, "record preparation", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), workspace.JobMeta{
+		Preparing: id, Roots: []workspace.JobMetaRoot{{ID: "root", Label: "root", Path: project, IsPrimary: true}},
+	}))
 }

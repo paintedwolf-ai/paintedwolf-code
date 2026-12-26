@@ -134,7 +134,7 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 		return SandboxLayout{}, err
 	}
 	if err := restore(ctx, layout, binding.Root); err != nil {
-		return SandboxLayout{}, errors.Join(err, removeReleasedTree(ctx, binding.Root))
+		return SandboxLayout{}, errors.Join(err, removeReleasedTree(ctx, binding.Root, nil))
 	}
 	if err := markSnapshotComplete(enginepaths.MetaDirForBranchRoot(binding.Root)); err != nil {
 		return SandboxLayout{}, err
