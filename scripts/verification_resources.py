@@ -447,7 +447,6 @@ class Reservation:
                 self.entry, records, memory_history=read_memory_peaks(self.queue),
                 mem_ctx=ctx, io_state=io_state, warm_builds=read_warm_builds(self.queue),
             )
-            )
             blocker = decision["first_blocker"]
             self.entry["blocked_on"] = blocker["reason"] if blocker is not None else None
             if decision["admission_state"] == "unschedulable":
