@@ -143,15 +143,26 @@ func (e *Engine) DivergenceRelativePaths(ctx context.Context, checkpointID strin
 	if err != nil {
 		return nil, err
 	}
-	multiRoot := len(e.rootOrder) > 1
-	seen := make(map[string]struct{}, len(sum.Entries)*2)
-	out := make([]string, 0, len(sum.Entries))
-	addQP := func(qp layeredfs.QualifiedPath) {
+	paths := make([]layeredfs.QualifiedPath, 0, len(sum.Entries))
+	for _, d := range sum.Entries {
+		if d.PreviousPath != nil {
+			paths = append(paths, *d.PreviousPath)
+		}
+		paths = append(paths, d.Path)
+	}
+	return RelativeChangePaths(paths, len(e.rootOrder)), nil
+}
+
+// RelativeChangePaths gives mounted and copied changes the same names.
+func RelativeChangePaths(paths []layeredfs.QualifiedPath, roots int) []string {
+	seen := make(map[string]struct{}, len(paths))
+	out := make([]string, 0, len(paths))
+	for _, qp := range paths {
 		if qp.Rel == "" || qp.Rel == "." || IsInternalStoragePath(qp.Rel) {
-			return
+			continue
 		}
 		p := qp.Rel
-		if multiRoot && qp.RootID != "" {
+		if roots > 1 && qp.RootID != "" {
 			p = qp.RootID + "/" + qp.Rel
 		}
 		if _, exists := seen[p]; !exists {
@@ -159,12 +170,6 @@ func (e *Engine) DivergenceRelativePaths(ctx context.Context, checkpointID strin
 			out = append(out, p)
 		}
 	}
-	for _, d := range sum.Entries {
-		if d.PreviousPath != nil {
-			addQP(*d.PreviousPath)
-		}
-		addQP(d.Path)
-	}
 	sort.Strings(out)
-	return out, nil
+	return out
 }
