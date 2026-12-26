@@ -79,7 +79,7 @@ func (t *SourceHistoryTool) runOverview(ctx context.Context, tctx tools.ToolCont
 	if settleBudget == 0 {
 		settleBudget = sourceledger.WindowSettleBudget
 	}
-	tools.AwaitClosingWindows(ctx, listWindows(), settleBudget)
+	sourceledger.AwaitClosingWindows(ctx, listWindows(), settleBudget)
 	beforeRead := listWindows()
 	effects, err := ledger.Files.EffectsBetweenOnBranch(ctx, tctx.Identity.ProjectID, rootBranches, floor, 0, overviewEffectCap+1)
 	if err != nil {

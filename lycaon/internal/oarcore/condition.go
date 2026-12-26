@@ -36,6 +36,62 @@ func ConditionReferences(source string) ([]string, error) {
 	return out, nil
 }
 
+// RenameConditionReferences rewrites the symbols of a condition and leaves
+// everything else, its literals included, as written.
+func RenameConditionReferences(source string, rename func(string) string) (string, error) {
+	toks, err := tokenize(source)
+	if err != nil {
+		return "", err
+	}
+	runes := []rune(source)
+	var out strings.Builder
+	at := 0
+	for _, tok := range toks {
+		if tok.kind != tokName {
+			continue
+		}
+		out.WriteString(string(runes[at:tok.at]))
+		out.WriteString(rename(tok.text))
+		at = tok.at + len([]rune(tok.text))
+	}
+	out.WriteString(string(runes[at:]))
+	return out.String(), nil
+}
+
+// ReplaceConditionCalls puts before and after around the argument of each call
+// of name, in place of the call.
+func ReplaceConditionCalls(source, name, before, after string) (string, error) {
+	toks, err := tokenize(source)
+	if err != nil {
+		return "", err
+	}
+	runes := []rune(source)
+	var out strings.Builder
+	at, depth := 0, 0
+	var closes []int
+	for i, tok := range toks {
+		switch {
+		case tok.kind == tokName && tok.text == name && i+1 < len(toks) && toks[i+1].kind == tokPunct && toks[i+1].text == "(":
+			out.WriteString(string(runes[at:tok.at]))
+			out.WriteString(before)
+			at = toks[i+1].at + 1
+			closes = append(closes, depth)
+		case tok.kind == tokPunct && tok.text == "(":
+			depth++
+		case tok.kind == tokPunct && tok.text == ")":
+			depth--
+			if len(closes) > 0 && closes[len(closes)-1] == depth {
+				closes = closes[:len(closes)-1]
+				out.WriteString(string(runes[at:tok.at]))
+				out.WriteString(after)
+				at = tok.at + 1
+			}
+		}
+	}
+	out.WriteString(string(runes[at:]))
+	return out.String(), nil
+}
+
 // FactComparison captures a comparison involving a fact and a literal string.
 type FactComparison struct {
 	Fact  string

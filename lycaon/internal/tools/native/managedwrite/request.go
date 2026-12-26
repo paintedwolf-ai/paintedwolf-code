@@ -52,22 +52,9 @@ type Request struct {
 	ScalarAssign *ScalarAssignment
 }
 
-// LegacyDeniedTools returns the legacy tool identities whose explicit profile
-// denial must also block this managed secret write, and whether the typed
-// (Kind, Command) operation is a supported managed-write variant. Unsupported
-// variants return (nil, false) so callers fail closed.
-func (r *Request) LegacyDeniedTools() ([]string, bool) {
-	if r == nil {
-		return nil, false
-	}
-	switch {
-	case r.Kind == KindGuardedLineReplace && r.Command == "sed":
-		return []string{"write", "edit", "replace_lines"}, true
-	case r.Kind == KindScalarAssign && r.Command == "yq":
-		return []string{"write", "jq_edit"}, true
-	default:
-		return nil, false
-	}
+// Supported reports whether the host publishes this (Kind, Command) operation.
+func (r *Request) Supported() bool {
+	return r != nil && (r.Kind == KindGuardedLineReplace && r.Command == "sed" || r.Kind == KindScalarAssign && r.Command == "yq")
 }
 
 // Operands returns the distinct opaque secret operands in deterministic order.
@@ -109,7 +96,7 @@ func (r *Request) LineOriented() bool {
 // ToToolRequest projects this managed write onto the tools-layer request
 // carried through Executor.InvokeNative admission.
 func (r *Request) ToToolRequest() *tools.FileSecretWriteRequest {
-	if r == nil {
+	if !r.Supported() {
 		return nil
 	}
 	ops := r.Operands()
@@ -117,16 +104,11 @@ func (r *Request) ToToolRequest() *tools.FileSecretWriteRequest {
 	for _, op := range ops {
 		ids = append(ids, op.ID)
 	}
-	legacyDenied, ok := r.LegacyDeniedTools()
-	if !ok {
-		return nil
-	}
 	return &tools.FileSecretWriteRequest{
 		Command:           r.Command,
 		TargetDisplayPath: r.Target,
 		ReferenceIDs:      ids,
 		LineOriented:      r.LineOriented(),
-		LegacyDeniedTools: legacyDenied,
 	}
 }
 

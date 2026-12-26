@@ -255,7 +255,7 @@ func TestLightHonorsExplicitAskAndDenyRules(t *testing.T) {
 		Posture: gate.PostureLight,
 		Rules: []settings.ApprovalRule{
 			{Category: settings.ApprovalCategoryTool, Pattern: "write", Effect: settings.ApprovalEffectAsk},
-			{Category: settings.ApprovalCategoryTool, Pattern: "edit", Effect: settings.ApprovalEffectDeny},
+			{Category: settings.ApprovalCategoryTool, Pattern: "restore_version", Effect: settings.ApprovalEffectDeny},
 		},
 	})
 	testutil.FailErr(t, "store.PutGlobal failed", err)
@@ -278,7 +278,7 @@ func TestLightHonorsExplicitAskAndDenyRules(t *testing.T) {
 
 	denied, err := approvalGate.Evaluate(context.Background(), hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
-			Tool:  "edit",
+			Tool:  "restore_version",
 			Files: []string{filepath.Join(project, "denied.txt")},
 		},
 		Scope: hitl.ActionScope{

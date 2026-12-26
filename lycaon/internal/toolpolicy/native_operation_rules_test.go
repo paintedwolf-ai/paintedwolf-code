@@ -3,6 +3,7 @@ package toolpolicy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -46,11 +46,8 @@ rules:
 	ruleEngine.ProjectSettingsApply = func(context.Context, string) bool { return trusted }
 
 	eng := NewEngine(EngineDeps{
-		ToolLister: overlayTestToolLister(),
+		ToolLister: listInvoker{},
 		Rules:      ruleEngine,
-		WorkspaceRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
-			return []projectroot.RootRef{{ID: "r1", Path: projectDir, IsPrimary: true}}, nil
-		},
 		OverlayRootPaths: func(context.Context, *api.Session) []string {
 			return []string{projectDir}
 		},
@@ -158,14 +155,13 @@ rules:
 		t.Fatalf("expected redirect publication allowed when project settings do not apply, got %v", err)
 	}
 
-	// Overlay remediation write still bypasses ErrFormatInvalid for .paintedwolf/format.yaml.
+	// No publication is allowed while the project's rules cannot be read.
 	trusted = true
-	testutil.FailErr(t, "write invalid format", os.WriteFile(filepath.Join(projectDir, settingsoverlay.Rel(settingsoverlay.FormatFileName)), []byte("other: true\n"), 0o644))
-	if err := nativeEval.EvaluateNativeOperation(t.Context(), sess, redirectBound, map[string]any{"path": settingsoverlay.Rel(settingsoverlay.FormatFileName)}); err != nil {
-		t.Fatalf("expected overlay remediation write allowed on ErrFormatInvalid, got %v", err)
-	}
-	if err := nativeEval.EvaluateNativeOperation(t.Context(), sess, redirectBound, map[string]any{"path": "out.txt"}); err == nil {
-		t.Fatal("expected non-remediation write to fail on ErrFormatInvalid")
+	testutil.FailErr(t, "write invalid format", os.WriteFile(settingsoverlay.FormatPath(projectDir), []byte("other: true\n"), 0o644))
+	for _, path := range []string{"out.txt", settingsoverlay.Rel(settingsoverlay.FormatFileName)} {
+		if err := nativeEval.EvaluateNativeOperation(t.Context(), sess, redirectBound, map[string]any{"path": path}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
+			t.Fatalf("redirect into %s = %v, want the unreadable rules to refuse it", path, err)
+		}
 	}
 }
 

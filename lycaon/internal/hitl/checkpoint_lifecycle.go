@@ -21,7 +21,7 @@ type Checkpoints struct {
 }
 
 // SetInvocationTerminalCheck configures the durable invocation-owner check used
-// by RestorePending to settle orphaned tool approvals whose owning invocations
+// by RestorePending to settle approvals and edit reviews whose owning invocations
 // have already durably ended (for example, interrupted across host restart).
 func (c *Checkpoints) SetInvocationTerminalCheck(fn func(ctx context.Context, sessionID string, toolCallIDs []string) (bool, error)) {
 	c.invocationEnded = fn

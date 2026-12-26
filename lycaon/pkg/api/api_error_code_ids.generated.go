@@ -383,6 +383,9 @@ const (
 	// ApiErrorCodeOverlayFormatInvalid workspace .paintedwolf/overlay.yaml has a
 	// missing or invalid overlay_format
 	ApiErrorCodeOverlayFormatInvalid ApiErrorCode = "overlay_format_invalid"
+	// ApiErrorCodeOverlayFormatUnreadable workspace .paintedwolf/overlay.yaml
+	// exists and cannot be read
+	ApiErrorCodeOverlayFormatUnreadable ApiErrorCode = "overlay_format_unreadable"
 	// ApiErrorCodeProjectSettingsNeedRepair the project's
 	// .paintedwolf/limits.yaml, verify.yaml, or review.yaml has content the host
 	// did not apply; saving would replace it, so the file must be fixed first
@@ -1197,6 +1200,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeExtensionSuggestionInvalid,
 	ApiErrorCodeOverlayFormatUnsupported,
 	ApiErrorCodeOverlayFormatInvalid,
+	ApiErrorCodeOverlayFormatUnreadable,
 	ApiErrorCodeProjectSettingsNeedRepair,
 	ApiErrorCodeProjectLimitsDeviceOnly,
 	ApiErrorCodeProjectSpendLooser,
@@ -2114,6 +2118,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeExtensionSuggestionInvalid,
 		ApiErrorCodeOverlayFormatUnsupported,
 		ApiErrorCodeOverlayFormatInvalid,
+		ApiErrorCodeOverlayFormatUnreadable,
 		ApiErrorCodeProjectSettingsNeedRepair,
 		ApiErrorCodeProjectApprovalsNeedRepair,
 		ApiErrorCodeRootBusy,

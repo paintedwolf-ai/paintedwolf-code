@@ -49,9 +49,10 @@ type executionStateProjection struct {
 	Retired                              []executionStateRow
 }
 
-// projectExecutionState is a pure read of a canonical window, so ages depend
-// only on durable rows and never on what the prompt history retained.
-func projectExecutionState(window []api.Message, declared string) executionStateProjection {
+// projectExecutionState is a pure read of a canonical window and the changes
+// recorded for its calls, so ages depend only on durable rows and never on what
+// the prompt history retained.
+func projectExecutionState(window []api.Message, declared string, changes PathChanges) executionStateProjection {
 	messages := window[api.UserIntentBoundary(window):]
 	ages := executionBatchAges(messages)
 	var operations, executions []executionStateRow
@@ -71,6 +72,9 @@ func projectExecutionState(window []api.Message, declared string) executionState
 		if row.completed && row.Invoked {
 			notePrerequisite(operations, result.Tool)
 		}
+		var changed []executionStateRow
+		operations, changed = withoutChangedPaths(operations, row.CallID, changes)
+		retired = append(retired, changed...)
 		if rejectedChange(result) {
 			operations = append(refreshedOperations(operations, row), row)
 		} else if row.completed && row.Invoked {
@@ -204,16 +208,30 @@ func refreshedOperations(operations []executionStateRow, repeated executionState
 	return kept
 }
 
-// withoutRetiredOperations resolves rows linked to a completed call: the same
-// operation by tool and argument digest, or a change to the same path.
+// withoutChangedPaths resolves rows whose file the call is recorded as changing,
+// whatever tool made the change and however the call ended.
+func withoutChangedPaths(operations []executionStateRow, call string, changes PathChanges) (kept, resolved []executionStateRow) {
+	kept = operations[:0]
+	for _, row := range operations {
+		if changes[row.rawPath][call] {
+			row.State = reminderResolved
+			resolved = append(resolved, row)
+			continue
+		}
+		kept = append(kept, row)
+	}
+	return kept, resolved
+}
+
+// withoutRetiredOperations resolves rows repeated by a completed call: the same
+// operation by tool and argument digest, or the same command.
 func withoutRetiredOperations(operations []executionStateRow, completed executionStateRow) (kept, resolved []executionStateRow) {
 	kept = operations[:0]
 	for _, row := range operations {
-		samePath := toolcontract.RecordedFileChange(completed.Tool) && toolcontract.RecordedFileChange(row.Tool) && row.rawPath != "" && row.rawPath == completed.rawPath
 		sameOperation := completed.ArgsDigest != "" && row.Tool == completed.Tool && row.ArgsDigest == completed.ArgsDigest
 		sameCommand := row.Tool == toolcontract.ToolCommand && completed.Tool == toolcontract.ToolCommand && row.rawCwd == completed.rawCwd &&
 			(row.Command != "" && row.Command == completed.Command || resolvesExecution(row, completed))
-		if samePath || sameOperation || sameCommand {
+		if sameOperation || sameCommand {
 			row.State = reminderResolved
 			resolved = append(resolved, row)
 			continue

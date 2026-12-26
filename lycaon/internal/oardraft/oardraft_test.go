@@ -50,7 +50,7 @@ func TestUpgradeRewritesACandidateRuleInTheOAR10Shape(t *testing.T) {
 	}
 	want := map[string]any{
 		"spec_version": "1.0", "id": "WEAK_CREDENTIAL_LITERAL", "kind": "policy", "on": "credential.assignment",
-		"selector": map[string]any{}, "requires_facts": []any{"paintedwolf.credential_fingerprint"},
+		"selector": map[string]any{}, "requires_facts": []any{"paintedwolf.credential_fingerprint", "paintedwolf.credential_decisions"},
 		"when": "paintedwolf.credential_decisions == 0", "x-paintedwolf-counter-scope": "paintedwolf.credential_fingerprint",
 		"on_fire": []any{"increment_counter"}, "on_error": "fail_open", "effect": "warn",
 		"what": "A literal looks like a weak credential.", "fix": "Use a managed reference.",
@@ -71,6 +71,18 @@ func TestUpgradeRenamesTheToolSelector(t *testing.T) {
 	testutil.FailErr(t, "upgrade", err)
 	if got := decode(t, out)["selector"]; !reflect.DeepEqual(got, map[string]any{"tools": []any{"ask_user"}}) {
 		t.Fatalf("selector = %v", got)
+	}
+}
+
+func TestUpgradeStatesAPathOutsideScopeOfTheCall(t *testing.T) {
+	out, _, err := oardraft.Upgrade([]byte("oar: '1.0'\nid: X\nkind: policy\nanchor: tool.pre_invoke\neffect: block\nwhen: 'path_outside_scope(tool) || (size(tool) > 9 && !path_outside_scope(\"read\"))'\n"))
+	testutil.FailErr(t, "upgrade", err)
+	doc := decode(t, out)
+	if doc["when"] != `(path_outside_scope && tool == (tool)) || (size(tool) > 9 && !(path_outside_scope && tool == ("read")))` {
+		t.Errorf("condition = %v", doc["when"])
+	}
+	if !reflect.DeepEqual(doc["requires_facts"], []any{"path_outside_scope"}) {
+		t.Errorf("facts = %v", doc["requires_facts"])
 	}
 }
 

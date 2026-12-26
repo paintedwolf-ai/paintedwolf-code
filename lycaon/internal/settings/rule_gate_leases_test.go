@@ -465,7 +465,8 @@ rules:
 	}
 	result, err = approvalGate.Evaluate(context.Background(), hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
-			Tool: "edit",
+			Tool:              "write",
+			NativePathTargets: []hitl.NativePathTarget{{Edits: true}},
 		},
 	})
 	testutil.FailErr(t, "evaluate tool deny", err)

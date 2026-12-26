@@ -81,6 +81,7 @@ var (
 	operationCreateProjectFindingIgnore         = generatedOperation{ID: "createProjectFindingIgnore", Method: "POST", Path: "/v1/projects/{id}/findings/ignores", Params: []string{"id"}, RecordsPersonAction: true}
 	operationCreateProjectManagedSecret         = generatedOperation{ID: "createProjectManagedSecret", Method: "POST", Path: "/v1/projects/{id}/secrets", Params: []string{"id"}, RecordsPersonAction: true}
 	operationCreateProjectRemoval               = generatedOperation{ID: "createProjectRemoval", Method: "POST", Path: "/v1/projects/{id}/removals", Params: []string{"id"}, RecordsPersonAction: true}
+	operationCreateProjectRootOverlayFormat     = generatedOperation{ID: "createProjectRootOverlayFormat", Method: "POST", Path: "/v1/projects/{id}/roots/{root_id}/overlay-format", Params: []string{"id", "root_id"}, RecordsPersonAction: true}
 	operationCreateProjectSecretIgnore          = generatedOperation{ID: "createProjectSecretIgnore", Method: "POST", Path: "/v1/projects/{id}/secret-ignores", Params: []string{"id"}, RecordsPersonAction: true}
 	operationCreateProjectSourceEntry           = generatedOperation{ID: "createProjectSourceEntry", Method: "POST", Path: "/v1/projects/{id}/source", Params: []string{"id"}, RecordsPersonAction: true}
 	operationCreateProjectSourcePin             = generatedOperation{ID: "createProjectSourcePin", Method: "POST", Path: "/v1/projects/{id}/source/pins", Params: []string{"id"}, RecordsPersonAction: true}
@@ -457,6 +458,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationCreateProjectFindingIgnore,
 	operationCreateProjectManagedSecret,
 	operationCreateProjectRemoval,
+	operationCreateProjectRootOverlayFormat,
 	operationCreateProjectSecretIgnore,
 	operationCreateProjectSourceEntry,
 	operationCreateProjectSourcePin,

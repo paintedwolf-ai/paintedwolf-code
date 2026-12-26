@@ -130,12 +130,11 @@ requires_worker_branch:
   - verify
   - terminal_open
 
-# Tools whose arguments carry file content the model authored. Read by human
-# content review, the coordinator write-surface rejects, and worker completion
-# proof; a tool missing here writes past content review.
+# Tools whose arguments carry file content the model authored. Read by review
+# rules that match a tool and by the coordinator write-surface rejects.
 #
 # Narrower than mutates_path: copy, move, and extract_archive change bytes on
-# disk and author none, so a review card for one would show nothing.
+# disk and author none. Review reaches those at the write door, as writes.
 # content_apply is host-produced, so rules selecting on this fact see it even
 # though the review gate is called with the originating tool.
 # Codegen: ./task codegen:native-tool-contracts

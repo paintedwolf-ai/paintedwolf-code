@@ -34,6 +34,7 @@ type options struct {
 	secretMatcher           *secretmatch.Matcher
 	mcpConnector            mcp.SessionConnector
 	installedPackDirs       []string
+	releasedPackDirs        []string
 	changeDebounce          time.Duration
 	fileOperationHold       func(context.Context, fileops.Request)
 	programClock            commandprogram.Clock
@@ -67,6 +68,12 @@ type Option func(*options)
 // Packs are installed into the isolated extension cache before app construction.
 func WithInstalledPack(dirs ...string) Option {
 	return func(o *options) { o.installedPackDirs = append(o.installedPackDirs, dirs...) }
+}
+
+// WithPackFromARelease holds packs an earlier release installed: this release's
+// install check never saw their units.
+func WithPackFromARelease(dirs ...string) Option {
+	return func(o *options) { o.releasedPackDirs = append(o.releasedPackDirs, dirs...) }
 }
 
 // WithRecordingLLM wraps the mock provider in a RecordingClient exposed on

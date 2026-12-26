@@ -27,11 +27,8 @@ func Settings(r *http.Request, registry project.Registry) (llm.SettingsScope, se
 		if err != nil {
 			return "", settings.ProjectRef{}, err
 		}
-		overlay, err := project.ResolveProjectOverlay(p, "")
+		overlay, err := project.CompatibleProjectOverlay(p, "")
 		if err != nil {
-			return "", settings.ProjectRef{}, err
-		}
-		if err := overlay.CheckCompatibility(); err != nil {
 			return "", settings.ProjectRef{}, err
 		}
 		return llm.SettingsScopeProject, settings.ProjectRef{ID: projectID, Dir: overlay.Primary.Path}, nil
@@ -53,11 +50,8 @@ func ProjectDir(r *http.Request, registry project.Registry) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	overlay, err := project.ResolveProjectOverlay(p, "")
+	overlay, err := project.CompatibleProjectOverlay(p, "")
 	if err != nil {
-		return "", err
-	}
-	if err := overlay.CheckCompatibility(); err != nil {
 		return "", err
 	}
 	return overlay.Primary.Path, nil

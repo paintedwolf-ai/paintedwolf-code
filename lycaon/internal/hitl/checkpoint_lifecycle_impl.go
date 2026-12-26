@@ -59,7 +59,7 @@ func (m *Checkpoints) RestorePending(ctx context.Context) error {
 			}
 			continue
 		}
-		if row.Kind == api.CheckpointKindToolApproval && m.invocationEnded != nil {
+		if m.invocationEnded != nil {
 			if ids := checkpointToolCallIDs(row); len(ids) > 0 {
 				ended, err := m.invocationEnded(ctx, row.SessionID, ids)
 				if err != nil {
@@ -95,9 +95,7 @@ func checkpointToolCallIDs(row StoredCheckpoint) []string {
 		seen[id] = struct{}{}
 		out = append(out, id)
 	}
-	if id, ok := row.Payload["tool_call_id"].(string); ok {
-		add(id)
-	}
+	add(checkpointToolCallID(row))
 	if raw, ok := row.Payload["joined_tool_call_ids"].([]any); ok {
 		for _, v := range raw {
 			if id, ok := v.(string); ok {

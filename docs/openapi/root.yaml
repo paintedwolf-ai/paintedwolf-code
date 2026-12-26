@@ -239,6 +239,8 @@ paths:
     $ref: paths/projects/roots.yaml#/paths/~1v1~1projects~1{id}~1roots
   /v1/projects/{id}/roots/{root_id}:
     $ref: paths/projects/roots.yaml#/paths/~1v1~1projects~1{id}~1roots~1{root_id}
+  /v1/projects/{id}/roots/{root_id}/overlay-format:
+    $ref: paths/projects/roots.yaml#/paths/~1v1~1projects~1{id}~1roots~1{root_id}~1overlay-format
   /v1/projects/{id}/background:
     $ref: paths/projects/background.yaml#/paths/~1v1~1projects~1{id}~1background
   /v1/projects/{id}/background/{process_id}/stop:

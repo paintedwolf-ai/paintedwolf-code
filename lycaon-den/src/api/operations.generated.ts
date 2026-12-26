@@ -84,6 +84,9 @@ export const API_OPERATIONS = {
   ] },
   createProjectManagedSecret: { method: "POST", path: "/v1/projects/{id}/secrets" },
   createProjectRemoval: { method: "POST", path: "/v1/projects/{id}/removals" },
+  createProjectRootOverlayFormat: { method: "POST", path: "/v1/projects/{id}/roots/{root_id}/overlay-format", query: [
+    {"name":"worktree_id","type":"string"},
+  ] },
   createProjectSecretIgnore: { method: "POST", path: "/v1/projects/{id}/secret-ignores" },
   createProjectSourceEntry: { method: "POST", path: "/v1/projects/{id}/source", query: [
     {"name":"session_id","type":"string"},
@@ -932,6 +935,7 @@ export type OperationPathParameters = {
   createProjectFindingIgnore: { id: string | number; };
   createProjectManagedSecret: { id: string | number; };
   createProjectRemoval: { id: string | number; };
+  createProjectRootOverlayFormat: { id: string | number; root_id: string | number; };
   createProjectSecretIgnore: { id: string | number; };
   createProjectSourceEntry: { id: string | number; };
   createProjectSourcePin: { id: string | number; };

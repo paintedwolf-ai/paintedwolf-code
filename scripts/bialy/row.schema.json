@@ -207,7 +207,7 @@
             "delegate",
             null
           ],
-          "description": "The kind the turn's tool calls imply; null for a turn that did not complete."
+          "description": "The kind the turn's tool calls and the file changes recorded for them imply; null for a turn that did not complete."
         },
         "tool_scores": {
           "type": "object",

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/policycode"
 )
 
@@ -38,6 +39,7 @@ var contentContractID = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+
 type vocabularyRetirements struct {
 	FormatVersion         int                                        `json:"format_version"`
 	PriorToolDispositions map[string]string                          `json:"prior_tool_dispositions,omitempty"`
+	PriorToolEffects      map[string]string                          `json:"prior_tool_effects,omitempty"`
 	ContentContracts      map[string]contentContract                 `json:"content_contracts"`
 	Vocabularies          map[string]map[string]retirementSuccessors `json:"vocabularies"`
 }
@@ -115,7 +117,27 @@ func parseRetirements(raw []byte) (vocabularyRetirements, error) {
 	}); err != nil {
 		return retired, err
 	}
+	if err := ValidatePriorToolEffects(retired.PriorToolEffects, func(name string) bool {
+		_, ok := retired.Vocabularies["tools"][name]
+		return ok
+	}); err != nil {
+		return retired, err
+	}
 	return retired, nil
+}
+
+// ValidatePriorToolEffects checks prior_tool_effects, which states what a
+// retired tool did to files, so a rule written for its name still applies.
+func ValidatePriorToolEffects(prior map[string]string, isRetiredTool func(string) bool) error {
+	for name, effect := range prior {
+		if isRetiredTool == nil || !isRetiredTool(name) {
+			return fmt.Errorf("prior_tool_effects names non-retired tool %q", name)
+		}
+		if effect != nativemanifest.RetiredEditsFiles && effect != nativemanifest.RetiredNoEffect {
+			return fmt.Errorf("prior_tool_effects[%q] has unsupported effect %q", name, effect)
+		}
+	}
+	return nil
 }
 
 // ValidatePriorToolDispositions is the single validation owner for the
@@ -203,6 +225,11 @@ func checkReleasedRetirements(previous, current vocabularyRetirements) error {
 	for name, priorDisp := range previous.PriorToolDispositions {
 		if current.PriorToolDispositions[name] != priorDisp {
 			return fmt.Errorf("released prior_tool_dispositions %s (%s) was removed or changed", name, priorDisp)
+		}
+	}
+	for name, effect := range previous.PriorToolEffects {
+		if current.PriorToolEffects[name] != effect {
+			return fmt.Errorf("released prior_tool_effects %s (%s) was removed or changed", name, effect)
 		}
 	}
 	return nil

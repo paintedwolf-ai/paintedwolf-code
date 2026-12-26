@@ -9,6 +9,9 @@ components:
         - grounding_escalated
         - host_fault
         - model_refused
+        - overlay_format_invalid
+        - overlay_format_unreadable
+        - overlay_format_unsupported
         - project_mutation_in_progress
         - prompt_failed
         - prompt_file_limit

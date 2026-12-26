@@ -81,3 +81,37 @@ func TestUnreadableProjectSettingsAreReportedAndProtected(t *testing.T) {
 		}
 	}
 }
+
+// A save that adds a rule for a retired tool is refused with the field, the
+// tool and what to name instead.
+func TestNewRuleForARetiredToolIsRefusedWithItsField(t *testing.T) {
+	deps := apitestdeps.Deps{}
+	apitestdeps.Fill(t, &deps)
+	h := &Handler{
+		Deps:      Deps{Events: deps.Events, Projects: deps.Projects, Sessions: deps.Sessions, Service: deps.Settings},
+		responses: &httpio.Responder{Logger: slog.New(slog.DiscardHandler)},
+	}
+	for _, tc := range []struct {
+		field, body string
+		update      http.HandlerFunc
+	}{
+		{"rules[0]", `{"rules":[{"category":"tool","pattern":"edit","effect":"deny"}]}`, h.HandleUpdateApprovals},
+		{"review_paths[0]", `{"review_paths":[{"path":"**","tool":"edit"}]}`, h.HandleUpdateReview},
+	} {
+		req := httptest.NewRequest(http.MethodPut, "/v1/settings/x?scope=global", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		tc.update(rec, req)
+		var refusal struct {
+			Details struct {
+				Field     string   `json:"field"`
+				Tool      string   `json:"retired_tool"`
+				Successor []string `json:"successor"`
+			} `json:"details"`
+		}
+		testutil.FailErr(t, "decode refusal", json.Unmarshal(rec.Body.Bytes(), &refusal))
+		if rec.Code != http.StatusBadRequest || refusal.Details.Field != tc.field || refusal.Details.Tool != "edit" || len(refusal.Details.Successor) == 0 {
+			t.Fatalf("%s: status=%d body=%s", tc.field, rec.Code, rec.Body.String())
+		}
+	}
+}

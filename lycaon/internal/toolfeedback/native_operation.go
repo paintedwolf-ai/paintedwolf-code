@@ -3,6 +3,7 @@ package toolfeedback
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -29,4 +30,24 @@ func (bp *BlockPlane) EvaluateProgram(ctx context.Context, anchor, tool, profile
 		return err
 	}
 	return freezeProgramPolicyBlock(ctx, anchor, decision, operation, retain)
+}
+
+// EvaluateRetiredTool judges an operation by the rules that select the retired
+// tool which did its work, as the call that tool would have been. A nil
+// operation is a call of a structured tool.
+func (bp *BlockPlane) EvaluateRetiredTool(ctx context.Context, name, profile string, args map[string]any, operation *toolcontract.BoundOperation, retain func(context.Context, int64) error) error {
+	if bp == nil || !bp.Pipeline.SelectsTool(ctx, curationctx.SessionFrom(ctx).SessionID, oar.AnchorToolPreInvoke, name) {
+		return nil
+	}
+	decision, err := bp.evaluateBlock(ctx, oar.AnchorToolPreInvoke, name, profile, args, func(gc *oar.GuardContext) error {
+		gc.Invocation.RetiredTool = name
+		return nil
+	})
+	if err != nil || decision == nil {
+		return err
+	}
+	if operation == nil {
+		return bp.renderBlock(ctx, oar.AnchorToolPreInvoke, decision)
+	}
+	return freezeProgramPolicyBlock(ctx, oar.AnchorToolPreInvoke, decision, operation, retain)
 }

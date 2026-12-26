@@ -299,11 +299,8 @@ func (s *Lifecycle) prepareSessionWorkspace(
 		return nil
 	}
 	s.Git.WarmRepoBrief(workspacePath)
-	overlay, err := project.ResolveProjectOverlay(p, rootID)
+	overlay, err := project.CompatibleProjectOverlay(p, rootID)
 	if err != nil {
-		return err
-	}
-	if err := overlay.CheckCompatibility(); err != nil {
 		return err
 	}
 	if err := s.Sessions.Profiles.WarmPostureOverlayForProject(p, workspacePath); err != nil {

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -364,4 +365,38 @@ func heldOut(eff *extpacks.EffectiveCatalog, packID string) bool {
 		}
 	}
 	return false
+}
+
+// Every kind of unit that can name a tool may name a retired one in an
+// installed pack: the pack still contributes, the use is reported, and
+// installing the same pack is refused.
+func TestARetiredToolNameKeepsAnInstalledPackAndRefusesANewOne(t *testing.T) {
+	const pack = "acme/released"
+	profile := "id: acme_released\ndescription: Released\ntools:\n  command: sticky\n"
+	for site, files := range map[string]map[string]string{
+		"profile grant": {"tools/profiles/acme_released.yaml": profile + "  edit: sticky\n"},
+		"profile deny":  {"tools/profiles/acme_released.yaml": profile + "deny_tools: [edit]\n"},
+		"approval rule": {"approvals/rules/hold-edits.yaml": "category: tool\npattern: edit\neffect: ask\n"},
+		"tool schema":   {"tools/schemas/edit.yaml": "description: Edit a file\nparameters:\n  type: object\n  properties:\n    path:\n      type: string\n"},
+		"rule": {"policy/ACME_EDIT.yaml": "oar: '1.0'\nid: ACME_EDIT\nkind: policy\nanchor: tool.pre_invoke\nselector:\n  tool: [edit]\n" +
+			"requires:\n  profiles: [session, tool]\nwhen: tool_arg_string(\"path\") == \"a.txt\"\neffect: block\nenforcement: enforce\non_error: fail_closed\n" +
+			"copy:\n  title: Held\n  what: Held.\n  fix: Ask.\nx-paintedwolf-emit: rule:acme\nx-paintedwolf-message: Held.\n"},
+	} {
+		t.Run(site, func(t *testing.T) {
+			eff := resolveWithFixtures(t, fixturePack(t, pack, files))
+			cache := catalogview.NewCache(configlayout.FindModuleRoot(), slog.New(slog.DiscardHandler))
+			current := cache.InForce(t.Context(), eff)
+			if !current.PackContributed(pack) {
+				t.Fatalf("the pack was left out: %+v", current.Diagnostics)
+			}
+			if !slices.ContainsFunc(current.Diagnostics, func(d extpacks.Diagnostic) bool {
+				return d.Code == extpacks.DiagRetiredToolNamed && d.PackID == pack
+			}) {
+				t.Errorf("the retired name is not reported: %+v", current.Diagnostics)
+			}
+			if _, _, err := cache.ForCandidate(t.Context(), eff, []string{pack}); err == nil {
+				t.Error("a new pack may name a retired tool")
+			}
+		})
+	}
 }

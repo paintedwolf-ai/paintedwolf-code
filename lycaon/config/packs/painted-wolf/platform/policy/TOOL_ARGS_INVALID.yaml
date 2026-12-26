@@ -49,7 +49,7 @@ x-paintedwolf-scenarios:
       profile: implement
       suggested_tool: write
       tool: write
-      argument_schema_tool: edit
+      argument_schema_tool: write
       reason: missing old_string
   - id: misplaced-field
     vars:

@@ -17,6 +17,7 @@ type toolRetirement struct {
 	Successors       []string
 	ContentContract  string
 	PriorDisposition string
+	PriorEffect      string
 }
 
 func (r *toolRetirement) UnmarshalJSON(raw []byte) error {
@@ -44,6 +45,7 @@ func loadToolRetirements(path string) (map[string]toolRetirement, error) {
 	}
 	var doc struct {
 		PriorToolDispositions map[string]string `json:"prior_tool_dispositions"`
+		PriorToolEffects      map[string]string `json:"prior_tool_effects"`
 		Vocabularies          struct {
 			Tools map[string]toolRetirement `json:"tools"`
 		} `json:"vocabularies"`
@@ -65,6 +67,17 @@ func loadToolRetirements(path string) (map[string]toolRetirement, error) {
 	for name, disp := range doc.PriorToolDispositions {
 		entry := doc.Vocabularies.Tools[name]
 		entry.PriorDisposition = disp
+		doc.Vocabularies.Tools[name] = entry
+	}
+	if err := releasecontract.ValidatePriorToolEffects(doc.PriorToolEffects, func(name string) bool {
+		_, ok := doc.Vocabularies.Tools[name]
+		return ok
+	}); err != nil {
+		return nil, err
+	}
+	for name, effect := range doc.PriorToolEffects {
+		entry := doc.Vocabularies.Tools[name]
+		entry.PriorEffect = effect
 		doc.Vocabularies.Tools[name] = entry
 	}
 	return doc.Vocabularies.Tools, nil
@@ -99,6 +112,10 @@ func renderRetirements(b *bytes.Buffer, retirements map[string]toolRetirement) {
 		if retirement.PriorDisposition != "" {
 			b.WriteString(", PriorDisposition: ")
 			b.WriteString(strconv.Quote(retirement.PriorDisposition))
+		}
+		if retirement.PriorEffect != "" {
+			b.WriteString(", PriorEffect: ")
+			b.WriteString(strconv.Quote(retirement.PriorEffect))
 		}
 		b.WriteString("},\n")
 	}

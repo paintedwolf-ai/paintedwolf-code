@@ -2,7 +2,6 @@ package toolpolicy
 
 import (
 	"context"
-	"errors"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -12,10 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/platform"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -100,7 +97,6 @@ type EngineDeps struct {
 	ProjectRootCount func(context.Context, *api.Session) int
 	ProjectChat      func(context.Context, *api.Session) bool
 	OverlayRootPaths func(context.Context, *api.Session) []string
-	WorkspaceRoots   func(context.Context, *api.Session) ([]projectroot.RootRef, error)
 }
 
 type engine struct {
@@ -193,9 +189,6 @@ func (e *engine) EvaluateNativeOperation(ctx context.Context, sess *api.Session,
 	evalCtx := facts.forNativeOperation(sess, bound, args)
 	outcome, err := projectRules.EvaluateProjectOverlay(ctx, evalCtx)
 	if err != nil {
-		if errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(ctx, e.deps, sess, evalCtx, evalCtx.ToolName, args) {
-			return nil
-		}
 		return err
 	}
 	if outcome != nil && !outcome.Allowed {
@@ -219,9 +212,6 @@ func (e *engine) EvaluateReachedEffect(ctx context.Context, sess *api.Session, e
 	evalCtx := facts.forReachedEffect(sess, effect)
 	outcome, err := projectRules.EvaluateProjectOverlay(ctx, evalCtx)
 	if err != nil {
-		if errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(ctx, e.deps, sess, evalCtx, evalCtx.ToolName, evalCtx.ToolArgs) {
-			return nil
-		}
 		return err
 	}
 	if outcome != nil && !outcome.Allowed {
@@ -283,9 +273,6 @@ func (e *engine) checkInvocation(ctx context.Context, sess *api.Session, tool st
 	}
 	eval := facts.forTool(sess, tool, args)
 	outcome, err := e.deps.Rules.Evaluate(ctx, eval)
-	if err != nil && errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(ctx, e.deps, sess, eval, tool, args) {
-		return eval, outcome, nil
-	}
 	return eval, outcome, err
 }
 

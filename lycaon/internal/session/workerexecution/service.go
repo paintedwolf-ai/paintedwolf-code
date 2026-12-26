@@ -74,9 +74,11 @@ type Service struct {
 	workerContext  assembly.WorkerContextBuilder
 	workflowHints  *guidance.HintConfig
 	WorkspaceCheck workercompletion.WorkspaceChangeChecker
-	pipeline       *oar.GuardPipeline
-	decisions      Decisions
-	requestReader  func(ctx context.Context, sess *api.Session, history []api.Message) (prompts.Reader, error)
+	// RecordedChanges reads the changes source history holds for a job.
+	RecordedChanges workercompletion.RecordedChangeReader
+	pipeline        *oar.GuardPipeline
+	decisions       Decisions
+	requestReader   func(ctx context.Context, sess *api.Session, history []api.Message) (prompts.Reader, error)
 }
 
 func New(sessionStore Sessions, evidenceStore Evidence, workspace Workspace, gate Admission, guidance Guidance, limits Limits, router *llm.StaticModelRouter, peers PeerServices) *Service {

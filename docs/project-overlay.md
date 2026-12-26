@@ -131,7 +131,7 @@ A `findings` entry naming no predicate is refused rather than ignoring everythin
 
 ## Compatibility
 
-Overlay files are `user-repo` surfaces ([Compatibility](compatibility.md)). The primary root's `.paintedwolf/overlay.yaml` carries `overlay_format`; a missing file reads as format 1. The host checks it before reading any project-controlled artifact and refuses a newer format rather than partially applying policy it does not understand. Unknown shapes are refused without modification; there is no automatic conversion.
+Overlay files are `user-repo` surfaces ([Compatibility](compatibility.md)). Each root's `.paintedwolf/overlay.yaml` carries `overlay_format`; a missing file reads as format 1 unless an artifact in that root requires a newer format. The host checks `overlay_format` before reading any project-controlled artifact: if the file is missing, unreadable, invalid, or newer than this version reads, work on that root stops without modifying the file until a person creates or repairs it. There is no automatic conversion.
 
 ## Invariants
 

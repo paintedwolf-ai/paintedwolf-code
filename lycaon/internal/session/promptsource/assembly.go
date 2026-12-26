@@ -103,6 +103,7 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 			return toolpresentation.EnrichHistory(sessionID, history, m.Stash)
 		},
 		ReadMessageWindow:       m.Messages,
+		CallsChangingPaths:      m.ToolContext.CallsChangingPaths,
 		Selection:               m.Loading,
 		SkillPreload:            m.Loading.SkillPreload,
 		SkillPointer:            m.Loading.SkillPointer,

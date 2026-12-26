@@ -41,6 +41,9 @@ func (m *Summaries) Proof(ctx context.Context, task *api.WorkerTask, messages []
 		changeErr = summaryErr
 		observation.Err = summaryErr
 	}
+	if task != nil {
+		proof = proof.WithRecordedChanges(m.recorded.Read(ctx, task.ProjectID, task.ChildSessionID, task.ID))
+	}
 	command := strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, projectDir))
 	proof.DeclaredCommand = &command
 	if changeErr != nil {

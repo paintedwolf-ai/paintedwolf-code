@@ -343,6 +343,42 @@ func ParseCopy(source string) ([]CopyBinding, error) {
 	return out, nil
 }
 
+// RenameCopyReferences rewrites the facts a copy source interpolates or tests.
+// Source outside the copy language is returned as written.
+func RenameCopyReferences(source string, rename func(string) string) string {
+	if _, err := parseCopySource(source); err != nil {
+		return source
+	}
+	var out strings.Builder
+	at := 0
+	for i := 0; i+1 < len(source); {
+		start := -1
+		switch source[i : i+2] {
+		case "{{":
+			start = copySkipWS(source, i+2)
+		case "{%":
+			if word, next := copyReadWord(source, copySkipWS(source, i+2)); word == "if" {
+				start = next
+				if strings.HasPrefix(source[start:], "not") && copyIsWS(source[start+3]) {
+					start = copySkipWS(source, start+3)
+				}
+			}
+		}
+		i++
+		if start < 0 {
+			continue
+		}
+		if name, next, ok := copyReadIdent(source, start); ok {
+			out.WriteString(source[at:start])
+			out.WriteString(rename(name))
+			at = start + len(name)
+			i = next
+		}
+	}
+	out.WriteString(source[at:])
+	return out.String()
+}
+
 func copyIsZero(v value) bool {
 	switch x := v.(type) {
 	case bool:
