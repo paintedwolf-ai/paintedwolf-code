@@ -61,7 +61,7 @@ func claimCopy(t *testing.T, ctx context.Context, source string) (string, claim.
 }
 
 func TestCopyClaimUsesPublishedFilesBesideGitLocks(t *testing.T) {
-	for _, lock := range []string{"index.lock", "HEAD.lock", "config.lock", "packed-refs.lock", "refs/heads/pending.lock"} {
+	for _, lock := range []string{"index.lock", "HEAD.lock", "config.lock", "packed-refs.lock", "refs/heads/pending.lock", "sharedindex." + strings.Repeat("a", 40) + ".lock"} {
 		t.Run(lock, func(t *testing.T) {
 			source := copySource(t)
 			path := filepath.Join(source, ".git", lock)
@@ -104,7 +104,7 @@ func TestCopyClaimIdentifiesUnreadableIndex(t *testing.T) {
 }
 
 func TestCopyClaimKeepsTheOpenedSplitIndex(t *testing.T) {
-	for _, boundary := range []string{"after open", "before shared files"} {
+	for _, boundary := range []string{"before open", "after open", "before shared files"} {
 		t.Run(boundary, func(t *testing.T) {
 			source := copySource(t)
 			index := filepath.Join(source, ".git", "index")
@@ -126,22 +126,27 @@ func TestCopyClaimKeepsTheOpenedSplitIndex(t *testing.T) {
 			testutil.FailErr(t, "hold replacement", os.Rename(index, replacement))
 			testutil.FailErr(t, "publish original", os.Rename(old, index))
 			replace := func() error { return os.Rename(replacement, index) }
-			var opened, read func() error
-			if boundary == "after open" {
+			want, status := before, "MM tracked\n"
+			var opening, opened, read func() error
+			switch boundary {
+			case "before open":
+				opening = replace
+				want, status = after, "M  tracked\n"
+			case "after open":
 				opened = replace
-			} else {
+			case "before shared files":
 				read = replace
 			}
-			ctx := privategit.WithIndexCaptureHooks(t.Context(), opened, read)
+			ctx := privategit.WithIndexCaptureHooks(t.Context(), opening, opened, read)
 			worker, _, err := claimCopy(t, ctx, source)
 			testutil.FailErr(t, "copy across replacement", err)
 			if got := git("ls-files", "--stage"); got != after {
 				t.Fatalf("source staged state %q, want replacement %q", got, after)
 			}
-			if got := gittest.Run(t, worker, "ls-files", "--stage"); got != before {
-				t.Fatalf("copy staged state %q, want opened index %q", got, before)
+			if got := gittest.Run(t, worker, "ls-files", "--stage"); got != want {
+				t.Fatalf("copy staged state %q, want opened index %q", got, want)
 			}
-			if got := gittest.Run(t, worker, "status", "--porcelain"); got != "MM tracked\n" {
+			if got := gittest.Run(t, worker, "status", "--porcelain"); got != status {
 				t.Fatalf("worker status across replacement %q", got)
 			}
 		})
@@ -150,11 +155,26 @@ func TestCopyClaimKeepsTheOpenedSplitIndex(t *testing.T) {
 
 func TestCopyClaimRejectsShortIndexRead(t *testing.T) {
 	source := copySource(t)
-	ctx := privategit.WithIndexCaptureHooks(t.Context(), func() error {
+	ctx := privategit.WithIndexCaptureHooks(t.Context(), nil, func() error {
 		return os.Truncate(filepath.Join(source, ".git", "index"), 1)
 	}, nil)
 	_, state, err := claimCopy(t, ctx, source)
 	if !errors.Is(err, io.ErrUnexpectedEOF) || state.Notice.ReasonCode != adapter.ReasonGitSeedFailed {
 		t.Fatalf("short read returned %v, notice %+v", err, state.Notice)
+	}
+}
+
+func TestCopyClaimRefusesAnIndexLinkAtOpen(t *testing.T) {
+	source := copySource(t)
+	index := filepath.Join(source, ".git", "index")
+	ctx := privategit.WithIndexCaptureHooks(t.Context(), func() error {
+		if err := os.Rename(index, index+".real"); err != nil {
+			return err
+		}
+		return os.Symlink("index.real", index)
+	}, nil, nil)
+	_, state, err := claimCopy(t, ctx, source)
+	if !errors.Is(err, privategit.ErrUnauthorizedGitTarget) || state.Notice.ReasonCode != adapter.ReasonGitSeedFailed {
+		t.Fatalf("index link returned %v, notice %+v", err, state.Notice)
 	}
 }

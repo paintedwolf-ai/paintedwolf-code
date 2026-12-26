@@ -27,7 +27,7 @@ func SharedIndexNames(gitDir fs.FS) ([]string, error) {
 type indexCaptureKey struct{}
 
 type indexCaptureHooks struct {
-	opened, read func() error
+	opening, opened, read func() error
 }
 
 func stageCapturedIndex(source, stage *os.Root, hooks indexCaptureHooks) (string, error) {
@@ -38,7 +38,7 @@ func stageCapturedIndex(source, stage *os.Root, hooks indexCaptureHooks) (string
 	}
 	// Git publishes shared files before the index naming them. Take the index
 	// first, then discover its siblings, and install it only once they are staged.
-	index, info, err := readIndexFile(source, "index", hooks.opened)
+	index, info, err := readIndexFile(source, "index", hooks)
 	if err != nil {
 		return "", err
 	}
@@ -52,7 +52,7 @@ func stageCapturedIndex(source, stage *os.Root, hooks indexCaptureHooks) (string
 		return "", err
 	}
 	for _, name := range sharedNames {
-		raw, shared, err := readIndexFile(source, name, nil)
+		raw, shared, err := readIndexFile(source, name, indexCaptureHooks{})
 		if err != nil {
 			return "", err
 		}
@@ -66,17 +66,17 @@ func stageCapturedIndex(source, stage *os.Root, hooks indexCaptureHooks) (string
 	return sha256HexBytes(index), nil
 }
 
-func readIndexFile(source *os.Root, name string, afterOpen func() error) ([]byte, fs.FileInfo, error) {
+func readIndexFile(source *os.Root, name string, hooks indexCaptureHooks) ([]byte, fs.FileInfo, error) {
 	if !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
 		return nil, nil, metadataReadError(name, ErrUnauthorizedGitTarget)
 	}
-	f, opened, err := openRegularFromRoot(source, name)
+	f, opened, err := openRegularBeforeRead(source, name, hooks.opening)
 	if err != nil {
 		return nil, nil, metadataReadError(name, err)
 	}
 	defer func() { _ = f.Close() }()
-	if afterOpen != nil {
-		if err := afterOpen(); err != nil {
+	if hooks.opened != nil {
+		if err := hooks.opened(); err != nil {
 			return nil, nil, err
 		}
 	}
