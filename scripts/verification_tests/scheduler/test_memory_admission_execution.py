@@ -445,7 +445,7 @@ class MemoryAdmissionTests(unittest.TestCase):
             ("above_budget_12000", 12000, budget_16),
         ):
             with self.subTest(case=label):
-                case_queue = execution.Queue(self.root / f"q-{label}")
+                case_queue = execution.Queue(self.root / f"q-{label}", self.root / f"h-{label}")
                 for _ in range(5):
                     history.record_memory_peak(case_queue, "lint:full", sys.platform, 4, peak_mib)
                 mem_16 = _mem(16, 14.5, rss={})
@@ -471,7 +471,9 @@ class MemoryAdmissionTests(unittest.TestCase):
 
         # On a genuinely tight host (12.5 GiB = 12800 MiB available; 12800 - 11264 = 1536 < 2458),
         # even an empty queue still blocks on available_memory to protect the system reserve.
-        tight_peaks = history.read_memory_peaks(execution.Queue(self.root / "q-near_budget_10963"))
+        tight_peaks = history.read_memory_peaks(
+            execution.Queue(self.root / "q-near_budget_10963", self.root / "h-near_budget_10963")
+        )
         tight = decide_operation(
             {"ticket": "q1", "name": "lint:full", "state": "queued", "order": 1, **lint_spec},
             [], capacity_limit=8, memory=_mem(16, 12.5, rss={}), memory_history=tight_peaks, dedicated=False,
