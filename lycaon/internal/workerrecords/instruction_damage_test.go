@@ -45,10 +45,16 @@ func TestWorkerWritesValidateWholeLists(t *testing.T) {
 func TestRoundWritesRejectDamagedCharter(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
-	w, _ := f.workerWithRound(t, "surveyor", "child", "job")
+	w, child := f.workerWithRound(t, "surveyor", "child", "job")
+	if _, ok, err := f.store.RoundFrame(ctx, child); err != nil || !ok || f.store.CachedRoundFrameCount() != 1 {
+		t.Fatalf("first frame ok=%t err=%v", ok, err)
+	}
 	for _, raw := range []string{`{"goal":"ask","goal":"answer"}`, `{"Goal":"answer"}`, `{"goal":42}`} {
 		_, err := f.db.ExecContext(ctx, "UPDATE workers SET charter_json=? WHERE id=?", raw, w.WorkerID)
 		testutil.FailErr(t, "damage charter", err)
+		if _, ok, err := f.store.RoundFrame(ctx, child); !errors.Is(err, db.ErrDamaged) || ok || f.store.CachedRoundFrameCount() != 0 {
+			t.Fatalf("damaged frame ok=%t err=%v", ok, err)
+		}
 		_, err = f.store.AppendMessage(ctx, f.coord, op("message"), w.WorkerID, workerrecords.MessageSpec{Body: "survey"})
 		wantErr(t, "append to damaged round", err, db.ErrDamaged)
 	}

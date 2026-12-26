@@ -172,7 +172,7 @@ func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Acto
 		if snap.View.State == workerstate.Working || snap.View.State == workerstate.Asking {
 			aff.Wait = true
 		}
-		if r.workerHasOpenWork(snap, scope) {
+		if workerHasOpenWork(snap, scope) {
 			if snap.View.Admits(workerstate.OpInstruct) {
 				aff.InstructWorker = true
 			}
@@ -184,7 +184,7 @@ func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Acto
 	return aff, nil
 }
 
-func (r Reader) workerHasOpenWork(snap Snapshot, scope AffordanceScope) bool {
+func workerHasOpenWork(snap Snapshot, scope AffordanceScope) bool {
 	switch snap.View.State {
 	case workerstate.Working, workerstate.Delivered:
 		return true
@@ -196,7 +196,7 @@ func (r Reader) workerHasOpenWork(snap Snapshot, scope AffordanceScope) bool {
 		if scope.HasPlan && !scope.HasPendingPlan {
 			return false
 		}
-		if !r.workerInActiveScope(snap, scope) {
+		if !workerInActiveScope(snap, scope) {
 			return false
 		}
 		if scope.HasPlan {
@@ -210,9 +210,8 @@ func (r Reader) workerHasOpenWork(snap Snapshot, scope AffordanceScope) bool {
 		if snap.Facts.OpenChanges {
 			return true
 		}
-		if res, ok := snap.LatestResult(); ok {
-			job, _ := r.job(res.JobID)
-			switch api.WorkerTaskLegStatus(job) {
+		if job := snap.LatestResultJob; job != nil {
+			switch api.WorkerTaskLegStatus(*job) {
 			case "partial", "blocked":
 				return true
 			}
@@ -225,7 +224,7 @@ func (r Reader) workerHasOpenWork(snap Snapshot, scope AffordanceScope) bool {
 // user intent based on explicit active-intent job provenance or creation/settle
 // timestamp. An empty scope never confers authority on settled workers, and
 // ResumedAssignment never bypasses per-worker scoping.
-func (r Reader) workerInActiveScope(snap Snapshot, scope AffordanceScope) bool {
+func workerInActiveScope(snap Snapshot, scope AffordanceScope) bool {
 	latest, ok := snap.Latest()
 	if !ok {
 		return false
@@ -240,7 +239,7 @@ func (r Reader) workerInActiveScope(snap Snapshot, scope AffordanceScope) bool {
 		return false
 	}
 	if !scope.ActiveIntentSince.IsZero() {
-		if job, found := r.job(latest.JobID); found && !job.CreatedAt.IsZero() {
+		if job := snap.LatestJob; job != nil && !job.CreatedAt.IsZero() {
 			return !job.CreatedAt.Before(scope.ActiveIntentSince)
 		}
 		if settledAt, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(latest.SettledAt)); err == nil {

@@ -899,3 +899,46 @@ func TestDamagedRoundRosterAndWait(t *testing.T) {
 		})
 	}
 }
+
+func TestStoppingDamagedRoundLeavesWaitForItsPeer(t *testing.T) {
+	for _, name := range []string{"live", "reopened"} {
+		t.Run(name, func(t *testing.T) {
+			f := newLifecycleFixture(t)
+			ctx := t.Context()
+			scope := api.TaskScope{Mode: api.TaskScopeModeRead}
+			blocked := f.createWorker(t, "damaged", "child-b", "path-explorer", "read", "")
+			peer := f.createWorker(t, "peer", "child-p", "path-explorer", "read", "")
+			f.enqueueAndAdmit(t, blocked, "blocked", api.WorkerStatusPending, scope, "", nil)
+			f.enqueueAndAdmit(t, peer, "active", api.WorkerStatusRunning, scope, "", nil)
+			_, err := f.db.ExecContext(ctx, "UPDATE workers SET criteria_json='[null]' WHERE id=?", blocked.ID)
+			testutil.FailErr(t, "damage", err)
+			if name == "reopened" {
+				f.records = workerrecords.New(f.db)
+				f.queue = worker.NewSQLServices(f.db, 8).Queue
+			}
+			r := f.read(t)
+			wait := r.WholeSetWait("")
+			if wait.Satisfied || wait.InterruptReason != workeroutcomes.WaitInterruptInstructions || !slices.Equal(wait.InterruptHandles(), []string{blocked.Name}) || r.Work().OutstandingCount != 2 || r.Work().RunnableCount != 1 || r.Capacity().OccupiedSlots != 1 {
+				t.Fatalf("mixed workers=%+v wait=%+v", r.Work(), wait)
+			}
+			svc := workerops.Service{Reader: workerops.Reader{Records: f.records, Jobs: f.queue}}
+			stopped, err := svc.Stop(ctx, f.actor, workerrecords.Op{ID: "stop"}, blocked.Name, "", func(ctx context.Context, id string) error { return f.queue.Cancel(ctx, id, nil) })
+			testutil.FailErr(t, "stop", err)
+			if stopped.JobID != "blocked" {
+				t.Fatalf("stopped %+v", stopped)
+			}
+			testutil.FailErr(t, "deliver stop", f.queue.MarkOutcomeDelivered(ctx, "blocked"))
+			wait = f.read(t).WholeSetWait("")
+			if wait.Satisfied || wait.InterruptReason != workeroutcomes.WaitInterruptNone || len(wait.OutstandingWorkers) != 1 || wait.OutstandingWorkers[0].WorkerID != peer.ID {
+				t.Fatalf("after stop=%+v", wait)
+			}
+		})
+	}
+}
+
+func TestWaitWorkerHandlesNameEachWorkerOnce(t *testing.T) {
+	p := workeroutcomes.WholeSetProjection{InterruptReason: workeroutcomes.WaitInterruptInstructions, BlockedByInstructions: []workeroutcomes.WorkerRoundKey{{WorkerName: "reader", JobID: "job"}, {WorkerName: " reader "}, {JobID: "j"}, {WorkerID: "w"}, {}}}
+	if got := p.InterruptHandles(); !slices.Equal(got, []string{"reader", "j", "w"}) {
+		t.Fatalf("handles=%v", got)
+	}
+}

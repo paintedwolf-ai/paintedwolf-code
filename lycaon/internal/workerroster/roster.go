@@ -276,7 +276,11 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 		if s.Touches != nil {
 			read = append(read, s.Touches.Paths(round.JobID)...)
 		}
-		changed = append(changed, s.changedPaths(round.JobID)...)
+		paths, err := s.changedPaths(ctx, snap, round.JobID)
+		if err != nil {
+			return Row{}, err
+		}
+		changed = append(changed, paths...)
 	}
 	row.Read, row.Changed = bound(read), bound(changed)
 	return row, nil
@@ -397,15 +401,27 @@ func (s Source) about(ctx context.Context, actor workerrecords.Actor, snap worke
 	return clip(snap.Worker.Charter.Goal), nil
 }
 
-func (s Source) changedPaths(jobID string) []string {
+func (s Source) changedPaths(ctx context.Context, snap workerops.Snapshot, jobID string) ([]string, error) {
 	if s.Reader.Jobs == nil {
-		return nil
+		return nil, nil
 	}
-	job, ok := s.Reader.Jobs.Get(jobID)
-	if !ok || job == nil || job.Result == nil || job.Result.ChangeReport == nil {
-		return nil
+	var job *api.WorkerTask
+	switch {
+	case snap.LatestJob != nil && snap.LatestJob.ID == jobID:
+		job = snap.LatestJob
+	case snap.LatestResultJob != nil && snap.LatestResultJob.ID == jobID:
+		job = snap.LatestResultJob
+	default:
+		earlier, ok, err := s.Reader.Jobs.ReadTask(ctx, jobID)
+		if err != nil || !ok {
+			return nil, err
+		}
+		job = earlier
 	}
-	return job.Result.ChangeReport.ChangedPaths
+	if job == nil || job.Result == nil || job.Result.ChangeReport == nil {
+		return nil, nil
+	}
+	return job.Result.ChangeReport.ChangedPaths, nil
 }
 
 // bound dedupes paths in first-seen order and keeps MaxPaths of them.

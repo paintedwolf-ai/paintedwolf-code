@@ -26,7 +26,7 @@ func buildRecordWorkerReading(
 	if err != nil {
 		return WorkerReading{}, err
 	}
-	f, view, latestJob := snap.Facts, snap.View, snap.LatestJob
+	f, latestJob := snap.Facts, snap.LatestJob
 	wr := WorkerReading{
 		Key: WorkerRoundKey{
 			ProjectID:            projectID,
@@ -34,18 +34,11 @@ func buildRecordWorkerReading(
 			WorkerID:             w.ID,
 			WorkerName:           w.Name,
 		},
-		ChildSessionID:   w.ChildSessionID,
-		AgentType:        w.AgentType,
-		ScopeMode:        api.TaskScopeMode(w.ScopeMode),
-		Role:             f.Role,
-		State:            view.State,
-		Reason:           view.Reason,
-		Ops:              append([]workerstate.Operation(nil), view.Ops...),
-		RecoveryRequired: f.Recovery,
-		Closed:           f.Closed || f.SessionUnusable,
-		Planned:          f.Planned,
-		Reusable:         view.Admits(workerstate.OpInstruct),
+		ChildSessionID: w.ChildSessionID,
+		AgentType:      w.AgentType,
+		ScopeMode:      api.TaskScopeMode(w.ScopeMode),
 	}
+	wr.applyState(snap)
 
 	if summary.LatestRound != nil {
 		wr.Key.Ordinal = summary.LatestRound.Ordinal
@@ -53,25 +46,7 @@ func buildRecordWorkerReading(
 		if summary.LatestRound.ResultID != "" {
 			wr.ResultID = summary.LatestRound.ResultID
 		}
-		if latestJob != nil {
-			wr.job = latestJob
-			wr.JobStatus = latestJob.Status
-			wr.ScopeMode = latestJob.EffectiveScope().Mode
-			wr.Isolated = latestJob.EffectiveScope().IsWrite() && strings.TrimSpace(latestJob.WorkspaceRoot) != ""
-			wr.OutcomeStatus = outcomeStatusFromJob(*latestJob)
-		}
 	}
-
-	if f.Latest != nil {
-		wr.DecisionPending = f.Latest.DecisionPending
-		wr.ApprovalWait = f.Latest.ApprovalWait
-		wr.Parked = f.Latest.Parked
-		wr.Queued = f.Latest.Queued
-		if f.Latest.Held {
-			wr.Prerequisite = resolvePrerequisiteState(latestJob)
-		}
-	}
-
 	for _, jobID := range summary.UnaccountedJobs {
 		if id := strings.TrimSpace(jobID); id != "" && !slices.Contains(wr.UnaccountedJobs, id) {
 			wr.UnaccountedJobs = append(wr.UnaccountedJobs, id)
@@ -137,7 +112,7 @@ func buildJobWorkerReading(
 	pendingDeliveryByJob map[string]api.WorkerTask,
 	pendingOverlayByJob map[string]api.WorkerTask,
 ) (WorkerReading, error) {
-	copied := task
+
 	wr := WorkerReading{
 		Key: WorkerRoundKey{
 			ProjectID:            projectID,
@@ -148,15 +123,7 @@ func buildJobWorkerReading(
 		},
 		ChildSessionID: task.ChildSessionID,
 		AgentType:      task.AgentType,
-		ScopeMode:      task.EffectiveScope().Mode,
-		Isolated:       task.EffectiveScope().IsWrite() && strings.TrimSpace(task.WorkspaceRoot) != "",
-		Role:           workerstate.RoleUnbound,
-		JobStatus:      task.Status,
-		OutcomeStatus:  outcomeStatusFromJob(task),
-
-		job: &copied,
 	}
-
 	if _, ok := pendingDeliveryByJob[task.ID]; ok {
 		wr.DeliveryOutstanding = true
 		wr.PendingDeliveryJobs = []string{task.ID}
@@ -166,23 +133,37 @@ func buildJobWorkerReading(
 		wr.PendingOverlayJobs = []string{task.ID}
 	}
 
-	snap, err := stateReader(req).Observe(ctx, workerrecords.Actor{}, workerrecords.Worker{}, workerrecords.StateSummary{HasOpenChanges: wr.Overlay == OverlayPending}, &copied)
+	snap, err := stateReader(req).Observe(ctx, workerrecords.Actor{}, workerrecords.Worker{}, workerrecords.StateSummary{HasOpenChanges: wr.Overlay == OverlayPending}, &task)
 	if err != nil {
 		return WorkerReading{}, err
 	}
-	view, round := snap.View, snap.Facts.Latest
-	wr.Reusable = view.Admits(workerstate.OpInstruct)
-	wr.State = view.State
-	wr.Reason = view.Reason
-	wr.Ops = append([]workerstate.Operation(nil), view.Ops...)
-	wr.DecisionPending = round.DecisionPending
-	wr.ApprovalWait = round.ApprovalWait
-	wr.Parked = round.Parked
-	wr.Queued = round.Queued
-	if round.Held {
-		wr.Prerequisite = resolvePrerequisiteState(&copied)
-	}
+	wr.applyState(snap)
 	return wr, nil
+}
+
+func (wr *WorkerReading) applyState(s observation.State) {
+	wr.Role = s.Facts.Role
+	wr.State, wr.Reason, wr.Ops = s.View.State, s.View.Reason, s.View.Ops
+	wr.Closed = wr.State == workerstate.Closed
+	wr.RecoveryRequired = s.Facts.Recovery
+	wr.Planned = s.Facts.Planned
+	wr.Reusable = s.View.Admits(workerstate.OpInstruct)
+	if job := s.LatestJob; job != nil {
+		wr.job = job
+		wr.JobStatus = job.Status
+		wr.ScopeMode = job.EffectiveScope().Mode
+		wr.Isolated = job.EffectiveScope().IsWrite() && strings.TrimSpace(job.WorkspaceRoot) != ""
+		wr.OutcomeStatus = outcomeStatusFromJob(*job)
+	}
+	if round := s.Facts.Latest; round != nil {
+		wr.DecisionPending = round.DecisionPending
+		wr.ApprovalWait = round.ApprovalWait
+		wr.Parked = round.Parked
+		wr.Queued = round.Queued
+		if round.Held {
+			wr.Prerequisite = resolvePrerequisiteState(s.LatestJob)
+		}
+	}
 }
 
 func resolveOverlayDisposition(

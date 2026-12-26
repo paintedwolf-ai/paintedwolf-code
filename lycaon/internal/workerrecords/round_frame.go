@@ -159,6 +159,9 @@ func (c *roundFrameCache) delete(workerID string) {
 func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, error) {
 	w, err := s.Self(ctx, actor)
 	if err != nil {
+		if w.Damage != nil {
+			s.frameCache.delete(w.ID)
+		}
 		return RoundFrame{}, false, err
 	}
 	current, err := s.q.GetUnsettledWorkerRound(ctx, w.ID)

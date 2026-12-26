@@ -18,7 +18,6 @@ import (
 
 // Jobs reads worker jobs.
 type Jobs interface {
-	Get(jobID string) (*api.WorkerTask, bool)
 	ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
 }
 
@@ -93,17 +92,31 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 	if err != nil {
 		return Snapshot{}, err
 	}
-	rounds, err := r.Records.Rounds(ctx, actor, w.ID)
-	if err != nil {
-		return Snapshot{}, err
+	latest, ok := snap.Latest()
+	if !ok || latest.Ordinal <= 1 {
+		return snap, nil
 	}
-	snap.Rounds = rounds
+	// Keep the round used to choose the operation even if a newer round starts.
+	for before := latest.Ordinal; before > 1; {
+		older, err := r.Records.RoundsBefore(ctx, actor, w.ID, before, workerrecords.MaxPageRounds)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		if len(older) == 0 {
+			break
+		}
+		snap.Rounds = append(snap.Rounds, older...)
+		before = older[len(older)-1].Ordinal
+	}
+	slices.Reverse(snap.Rounds)
 	dispositions, err := r.Records.Dispositions(ctx, actor, w.ID)
 	if err != nil {
 		return Snapshot{}, err
 	}
 	for _, d := range dispositions {
-		snap.Dispositions[d.ResultID] = d
+		if _, seen := snap.Dispositions[d.ResultID]; !seen {
+			snap.Dispositions[d.ResultID] = d
+		}
 	}
 	return snap, nil
 }
@@ -137,15 +150,16 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 	}
 	snap.Facts, snap.View = state.Facts, state.View
 	snap.LatestJob, snap.LatestResultJob = state.LatestJob, state.LatestResultJob
-	if recentLimit > 0 && summary.HasRounds {
-		recent, rErr := r.Records.RoundsBefore(ctx, actor, w.ID, 0, recentLimit)
-		if rErr != nil {
-			return Snapshot{}, rErr
+	if latest := summary.LatestRound; latest != nil {
+		if recentLimit > 1 && latest.Ordinal > 1 {
+			older, err := r.Records.RoundsBefore(ctx, actor, w.ID, latest.Ordinal, recentLimit-1)
+			if err != nil {
+				return Snapshot{}, err
+			}
+			slices.Reverse(older)
+			snap.Rounds = older
 		}
-		slices.Reverse(recent)
-		snap.Rounds = recent
-	} else if summary.LatestRound != nil {
-		snap.Rounds = []workerrecords.Round{*summary.LatestRound}
+		snap.Rounds = append(snap.Rounds, *latest)
 	}
 	return snap, nil
 }
@@ -200,15 +214,4 @@ func (r Reader) StateResultJobIDs(ctx context.Context, actor workerrecords.Actor
 		}
 	}
 	return ids, nil
-}
-
-func (r Reader) job(jobID string) (api.WorkerTask, bool) {
-	if r.Jobs == nil {
-		return api.WorkerTask{}, false
-	}
-	job, ok := r.Jobs.Get(jobID)
-	if !ok || job == nil {
-		return api.WorkerTask{}, false
-	}
-	return *job, true
 }
