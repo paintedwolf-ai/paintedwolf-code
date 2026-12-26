@@ -138,7 +138,7 @@ func (m *Manager) recoverWorkerViews(ctx context.Context) (reports []recovery.Wo
 	if err != nil {
 		return nil, err
 	}
-	discovered, reports, err := m.discoverRecordedViews(ctx, coord, workerIDs)
+	discovered, reports, err := m.connections.discover(ctx, m.branchRoot, coord, workerIDs)
 	if err != nil {
 		return nil, err
 	}

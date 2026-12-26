@@ -9,7 +9,6 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 )
@@ -32,6 +31,7 @@ type connectionSet struct {
 type connectionState struct {
 	owner   string
 	settled bool
+	offline bool
 }
 
 func (idx *connectionInventory) load(dir string) ([]adapter.RecordedConnection, error) {
@@ -160,7 +160,7 @@ func (idx *connectionInventory) settle(ctx context.Context, coord *recovery.Coor
 		}
 		for _, rec := range set.records {
 			state := set.states[rec]
-			if state.settled || state.owner != "" || !filepath.IsAbs(rec.MountPath) {
+			if state.settled || state.offline || state.owner != "" || !filepath.IsAbs(rec.MountPath) {
 				continue
 			}
 			if root != "" {
@@ -227,18 +227,19 @@ func (idx *connectionInventory) journalView(coord *recovery.Coordinator, tree Jo
 	return match, match.ViewID != "", nil
 }
 
-func (m *Manager) discoverRecordedViews(ctx context.Context, coord *recovery.Coordinator, journals []string) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {
-	trees, err := ListJobTrees(ctx, m.branchRoot)
+func (c *startupConnections) discover(ctx context.Context, branchRoot string, coord *recovery.Coordinator, journals []string) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {
+	trees, err := ListJobTrees(ctx, branchRoot)
 	if err != nil {
 		return nil, nil, err
 	}
-	idx, err := scanConnections(m.branchRoot)
+	idx, err := scanConnections(branchRoot)
 	if err != nil {
 		return nil, nil, err
 	}
 	idx.prior = make(map[string]bool)
 	var views []discoveredView
 	var refused []recovery.WorkerRuntimeReport
+	offline := make(map[string]bool)
 	reject := func(id string, err error) {
 		report := recovery.WorkerRuntimeReport{
 			WorkerID: id, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
@@ -248,7 +249,17 @@ func (m *Manager) discoverRecordedViews(ctx context.Context, coord *recovery.Coo
 	}
 	for _, tree := range trees {
 		idx.prior[tree.JobID] = true
-		view, ok, err := recordedViewForBranch(coord, m.stateRoot, tree.JobID, tree.Root, idx.load)
+		view, ok, err := recordedViewForBranch(coord, filepath.Dir(branchRoot), tree.JobID, tree.Root, idx.load)
+		if errors.Is(err, ErrBranchVolumeUnavailable) {
+			offline[tree.Root] = true
+			report := recovery.WorkerRuntimeReport{
+				WorkerID: tree.JobID, Disposition: recovery.RuntimeUnresolved, Reason: recovery.ReasonVolumeUnavailable,
+				Err: errors.Join(err, idx.keepOffline(coord, tree)),
+			}
+			logWorkerRecovery(ctx, report)
+			refused = append(refused, report)
+			continue
+		}
 		if errors.Is(err, errMissingIdentity) && !tree.Unavailable {
 			view, ok, err = idx.journalView(coord, tree)
 			if !ok && err == nil {
@@ -256,7 +267,7 @@ func (m *Manager) discoverRecordedViews(ctx context.Context, coord *recovery.Coo
 			}
 		}
 		if errors.Is(err, errMissingIdentity) && !tree.Unavailable {
-			meta, readErr := LoadJobMeta(enginepaths.MetaDirForBranchRoot(tree.Root))
+			meta, readErr := ReadBranchMeta(filepath.Dir(branchRoot), tree.Root)
 			if readErr == nil && meta.folderState() == folderUnfinished {
 				// A copy or a connection that never reached registration.
 				// Journal recovery must still confirm settlement.
@@ -272,18 +283,23 @@ func (m *Manager) discoverRecordedViews(ctx context.Context, coord *recovery.Coo
 		if ok {
 			set := idx.dirs[filepath.Clean(view.RuntimeViewDir)]
 			for _, rec := range view.Connections {
-				set.states[rec] = connectionState{owner: tree.Root}
+				state := set.states[rec]
+				state.owner = tree.Root
+				set.states[rec] = state
 			}
 			views = append(views, discoveredView{view: view, root: tree.Root})
 		}
 	}
 	idx.settle(ctx, coord, "")
-	m.connections.index = idx
-	m.connections.pending = make(map[string]discoveredView)
+	c.index = idx
+	c.pending = make(map[string]discoveredView)
 	for _, found := range views {
-		m.connections.pending[filepath.Clean(found.root)] = found
+		c.pending[filepath.Clean(found.root)] = found
 	}
 	for _, tree := range trees {
+		if offline[tree.Root] {
+			continue
+		}
 		if err := idx.held(tree.Root); err != nil {
 			reject(tree.JobID, err)
 		}
@@ -300,4 +316,33 @@ func (m *Manager) discoverRecordedViews(ctx context.Context, coord *recovery.Coo
 		}
 	}
 	return views, refused, nil
+}
+
+// Missing media prevents matching a mount to the layout. Neither a view
+// named by its records nor a connection targeting that tree is an orphan.
+func (idx *connectionInventory) keepOffline(coord *recovery.Coordinator, tree JobTree) error {
+	views := map[string]bool{tree.JobID: true}
+	journal, err := coord.LoadWorkerJournal(tree.JobID)
+	if err == nil {
+		views[journal.ViewID] = true
+	} else if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	mounts, mountErr := coord.ListMountIdentities(tree.JobID)
+	for _, mount := range mounts {
+		views[mount.ViewID] = true
+	}
+	err = errors.Join(err, mountErr)
+	for dir, set := range idx.dirs {
+		unknown := err != nil && filepath.Base(filepath.Dir(dir)) == tree.ProjectKey
+		for _, rec := range set.records {
+			_, targets := relativeAddress(tree.Root, rec.MountPath)
+			if unknown || targets || views[rec.ViewID] || views[filepath.Base(dir)] {
+				state := set.states[rec]
+				state.offline = true
+				set.states[rec] = state
+			}
+		}
+	}
+	return err
 }
