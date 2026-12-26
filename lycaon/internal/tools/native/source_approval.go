@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/sourceblob"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -38,7 +40,11 @@ func reviewAgentMutation(ctx context.Context, tc tools.ToolContext, m agentMutat
 		// A removed or replaced entry is the entry itself, never a link's target.
 		verifyTarget = verifyEntrySnapshot
 	}
-	if err := verifyTarget(ctx, target, m.BeforeSHA256, m.IsDir); err != nil {
+	targetIsDir := m.IsDir
+	if m.Op == api.SourceChangeOpRename {
+		targetIsDir = m.BeforeIsDir
+	}
+	if err := verifyTarget(ctx, target, m.BeforeSHA256, targetIsDir); err != nil {
 		return err
 	}
 	if m.FromAbsPath != "" {
@@ -93,6 +99,23 @@ func verifyEntrySnapshot(ctx context.Context, location fseffect.Location, expect
 // errMutationSnapshotMoved marks a target that changed while its mutation was
 // prepared or reviewed.
 var errMutationSnapshotMoved = errors.New("file changed while preparing or reviewing the change")
+
+// timesAgentPath sets access and modification times through the reviewed
+// metadata path; a nil time is left unchanged.
+func timesAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, access, modify *time.Time) error {
+	return timesAgentPathChecked(ctx, tctx, target, access, modify, nil)
+}
+
+func timesDescription(access, modify *time.Time) string {
+	parts := make([]string, 0, 2)
+	if access != nil {
+		parts = append(parts, "access time "+access.UTC().Format(time.RFC3339))
+	}
+	if modify != nil {
+		parts = append(parts, "modification time "+modify.UTC().Format(time.RFC3339))
+	}
+	return "Set " + strings.Join(parts, " and ") + "."
+}
 
 func snapshotMatches(location fseffect.Location, current agentFileEvidence, err error, expected string, directory bool) error {
 	if err != nil {

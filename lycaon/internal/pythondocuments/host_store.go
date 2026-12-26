@@ -3,6 +3,7 @@ package pythondocuments
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -127,6 +128,7 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 	if lstatErr == nil {
 		dev, ino, backingID, atime := statBackingMeta(linfo)
 		if linfo.IsDir() {
+			entryID, _ := fspath.EntryIdentity(abs)
 			return DocumentSnapshot{
 				Target:     target,
 				Mode:       linfo.Mode(),
@@ -140,6 +142,7 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 					Branch:          target.Branch,
 					DocumentID:      target.DocumentID,
 					BackingIdentity: backingID,
+					EntryIdentity:   entryID,
 					ModTimeUnixNano: linfo.ModTime().UnixNano(),
 					HasModTime:      true,
 				},
@@ -150,6 +153,7 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 			if lerr != nil {
 				return DocumentSnapshot{Target: target}, mapOSErrno(lerr)
 			}
+			entryID, _ := fspath.EntryIdentity(abs)
 			return DocumentSnapshot{
 				Target:     target,
 				Mode:       linfo.Mode(),
@@ -165,6 +169,7 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 					DocumentID:      target.DocumentID,
 					DiskSHA256:      SHA256Hex([]byte(linkTarget)),
 					BackingIdentity: backingID,
+					EntryIdentity:   entryID,
 					ModTimeUnixNano: linfo.ModTime().UnixNano(),
 					HasModTime:      true,
 				},
@@ -372,55 +377,90 @@ func (s *HostDocumentStore) ListDir(ctx context.Context, target pythonruntime.Ca
 func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRequest) (PublishResult, error) {
 	root, errno := s.rootFor(req.Target)
 	if errno != pythonruntime.ErrnoSuccess {
-		return PublishResult{}, errno
+		return PublishResult{Outcome: PublishOutcomeNotChanged}, errno
 	}
 	if root.ReadOnly {
-		return PublishResult{}, pythonruntime.ErrnoEROFS
+		return PublishResult{Outcome: PublishOutcomeNotChanged}, pythonruntime.ErrnoEROFS
 	}
 	if root.AdmitPath != nil {
 		if err := root.AdmitPath(ctx, req.Target.RelPath, true, false); err != nil {
-			return PublishResult{}, err
+			return PublishResult{Outcome: PublishOutcomeNotChanged}, err
+		}
+	}
+	if req.ContentSource != nil {
+		conflict, checkErr := verifyTargetRevision(ctx, s, *req.ContentSource, req.ContentSourceBaseRevision)
+		if checkErr != nil {
+			return PublishResult{Outcome: PublishOutcomeNotChanged}, checkErr
+		}
+		if conflict != nil {
+			return PublishResult{Outcome: PublishOutcomeNotChanged, Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
 		}
 	}
 	rel := cleanRelPath(req.Target.RelPath)
-	if s.editor != nil {
+	if s.editor != nil && !req.InternalStaging {
 		rev, handled, err := s.editor.PublishDraft(ctx, req.Target.RootID, req.Target.Branch, rel, req.BaseRevision, req.Bytes)
 		if err != nil {
 			var conflictErr *RevisionConflictError
 			if errors.As(err, &conflictErr) {
 				c := conflictErr.Conflict
-				return PublishResult{Conflict: &c}, err
+				return PublishResult{Outcome: PublishOutcomeNotChanged, Conflict: &c}, err
 			}
-			return PublishResult{}, err
+			return PublishResult{Outcome: PublishOutcomeUnknown}, err
 		}
 		if handled {
 			return PublishResult{
+				Outcome:           PublishOutcomeChanged,
 				CommittedRevision: rev,
 				BytesWritten:      int64(len(req.Bytes)),
 			}, nil
 		}
 	}
 	if s.door == nil {
-		return PublishResult{}, ErrMutationDoorUnavailable
+		return PublishResult{Outcome: PublishOutcomeNotChanged}, ErrMutationDoorUnavailable
 	}
 	return s.door.ApplyFile(ctx, req)
+}
+
+func verifyTargetRevision(ctx context.Context, store DocumentStore, target pythonruntime.CanonicalTarget, base DocumentRevision) (*pythonruntime.RevisionConflict, error) {
+	snap, errno := store.ReadDocument(ctx, target)
+	if errno == pythonruntime.ErrnoENOENT {
+		if base.Absent {
+			return nil, nil
+		}
+		return &pythonruntime.RevisionConflict{
+			Target:           target,
+			ExpectedRevision: base.Identity(),
+			ActualRevision:   "absent",
+		}, nil
+	}
+	if errno != pythonruntime.ErrnoSuccess {
+		return nil, fmt.Errorf("read %s before settlement: %w", target.RelPath, errno)
+	}
+	if !snap.Revision.Matches(base) {
+		return &pythonruntime.RevisionConflict{
+			Target:           target,
+			ExpectedRevision: base.Identity(),
+			ActualRevision:   snap.Revision.Identity(),
+		}, nil
+	}
+	return nil, nil
 }
 
 func (s *HostDocumentStore) PublishDelete(ctx context.Context, req PublishDeleteRequest) (PublishResult, error) {
 	root, errno := s.rootFor(req.Target)
 	if errno != pythonruntime.ErrnoSuccess {
-		return PublishResult{}, errno
+		return PublishResult{Outcome: PublishOutcomeNotChanged}, errno
 	}
 	if root.ReadOnly {
-		return PublishResult{}, pythonruntime.ErrnoEROFS
+		return PublishResult{Outcome: PublishOutcomeNotChanged}, pythonruntime.ErrnoEROFS
 	}
 	if root.AdmitPath != nil {
 		if err := root.AdmitPath(ctx, req.Target.RelPath, true, false); err != nil {
-			return PublishResult{}, err
+			return PublishResult{Outcome: PublishOutcomeNotChanged}, err
 		}
 	}
 	if s.door == nil {
-		return PublishResult{}, ErrMutationDoorUnavailable
+		return PublishResult{Outcome: PublishOutcomeNotChanged}, ErrMutationDoorUnavailable
 	}
 	return s.door.RemovePath(ctx, req)
 }
@@ -428,30 +468,30 @@ func (s *HostDocumentStore) PublishDelete(ctx context.Context, req PublishDelete
 func (s *HostDocumentStore) PublishMove(ctx context.Context, req PublishMoveRequest) (PublishResult, error) {
 	source, errno := s.rootFor(req.Source)
 	if errno != pythonruntime.ErrnoSuccess {
-		return PublishResult{}, errno
+		return PublishResult{Outcome: PublishOutcomeNotChanged}, errno
 	}
 	if source.ReadOnly {
-		return PublishResult{}, pythonruntime.ErrnoEROFS
+		return PublishResult{Outcome: PublishOutcomeNotChanged}, pythonruntime.ErrnoEROFS
 	}
 	if source.AdmitPath != nil {
 		if err := source.AdmitPath(ctx, req.Source.RelPath, true, false); err != nil {
-			return PublishResult{}, err
+			return PublishResult{Outcome: PublishOutcomeNotChanged}, err
 		}
 	}
 	root, errno := s.rootFor(req.Target)
 	if errno != pythonruntime.ErrnoSuccess {
-		return PublishResult{}, errno
+		return PublishResult{Outcome: PublishOutcomeNotChanged}, errno
 	}
 	if root.ReadOnly {
-		return PublishResult{}, pythonruntime.ErrnoEROFS
+		return PublishResult{Outcome: PublishOutcomeNotChanged}, pythonruntime.ErrnoEROFS
 	}
 	if root.AdmitPath != nil {
 		if err := root.AdmitPath(ctx, req.Target.RelPath, true, false); err != nil {
-			return PublishResult{}, err
+			return PublishResult{Outcome: PublishOutcomeNotChanged}, err
 		}
 	}
 	if s.door == nil {
-		return PublishResult{}, ErrMutationDoorUnavailable
+		return PublishResult{Outcome: PublishOutcomeNotChanged}, ErrMutationDoorUnavailable
 	}
 	return s.door.RenamePath(ctx, req)
 }
@@ -459,18 +499,18 @@ func (s *HostDocumentStore) PublishMove(ctx context.Context, req PublishMoveRequ
 func (s *HostDocumentStore) PublishMkdir(ctx context.Context, req PublishMkdirRequest) (PublishResult, error) {
 	root, errno := s.rootFor(req.Target)
 	if errno != pythonruntime.ErrnoSuccess {
-		return PublishResult{}, errno
+		return PublishResult{Outcome: PublishOutcomeNotChanged}, errno
 	}
 	if root.ReadOnly {
-		return PublishResult{}, pythonruntime.ErrnoEROFS
+		return PublishResult{Outcome: PublishOutcomeNotChanged}, pythonruntime.ErrnoEROFS
 	}
 	if root.AdmitPath != nil {
 		if err := root.AdmitPath(ctx, req.Target.RelPath, true, false); err != nil {
-			return PublishResult{}, err
+			return PublishResult{Outcome: PublishOutcomeNotChanged}, err
 		}
 	}
 	if s.door == nil {
-		return PublishResult{}, ErrMutationDoorUnavailable
+		return PublishResult{Outcome: PublishOutcomeNotChanged}, ErrMutationDoorUnavailable
 	}
 	return s.door.MkdirPath(ctx, req)
 }
@@ -478,18 +518,18 @@ func (s *HostDocumentStore) PublishMkdir(ctx context.Context, req PublishMkdirRe
 func (s *HostDocumentStore) PublishSetTimes(ctx context.Context, req PublishSetTimesRequest) (PublishResult, error) {
 	root, errno := s.rootFor(req.Target)
 	if errno != pythonruntime.ErrnoSuccess {
-		return PublishResult{}, errno
+		return PublishResult{Outcome: PublishOutcomeNotChanged}, errno
 	}
 	if root.ReadOnly {
-		return PublishResult{}, pythonruntime.ErrnoEROFS
+		return PublishResult{Outcome: PublishOutcomeNotChanged}, pythonruntime.ErrnoEROFS
 	}
 	if root.AdmitPath != nil {
 		if err := root.AdmitPath(ctx, req.Target.RelPath, true, req.IsDir); err != nil {
-			return PublishResult{}, err
+			return PublishResult{Outcome: PublishOutcomeNotChanged}, err
 		}
 	}
 	if s.door == nil {
-		return PublishResult{}, ErrMutationDoorUnavailable
+		return PublishResult{Outcome: PublishOutcomeNotChanged}, ErrMutationDoorUnavailable
 	}
 	return s.door.SetTimesPath(ctx, req)
 }

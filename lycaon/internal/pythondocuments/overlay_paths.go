@@ -181,7 +181,11 @@ func (a *OverlayAdapter) readlinkSingleLocked(ctx context.Context, target python
 	if a.store == nil {
 		return "", false, pythonruntime.ErrnoENOENT
 	}
-	snap, errno := a.store.StatDocument(ctx, target)
+	hostTarget, ok := a.hostOriginForTargetLocked(target)
+	if !ok {
+		return "", false, pythonruntime.ErrnoENOENT
+	}
+	snap, errno := a.store.StatDocument(ctx, hostTarget)
 	if errno != pythonruntime.ErrnoSuccess {
 		return "", false, errno
 	}
@@ -283,11 +287,20 @@ func (a *OverlayAdapter) statTargetLocked(ctx context.Context, target pythonrunt
 	if a.store == nil {
 		return pythonruntime.StatInfo{}, pythonruntime.ErrnoENOENT
 	}
-	snap, errno := a.store.StatDocument(ctx, target)
+	hostTarget, ok := a.hostOriginForTargetLocked(target)
+	if !ok {
+		return pythonruntime.StatInfo{}, pythonruntime.ErrnoENOENT
+	}
+	snap, errno := a.store.StatDocument(ctx, hostTarget)
 	if errno != pythonruntime.ErrnoSuccess {
 		return pythonruntime.StatInfo{}, errno
 	}
-	return applyOverlayDirModTime(snapshotStatInfo(snap), a.dirModTime, k), pythonruntime.ErrnoSuccess
+	info := snapshotStatInfo(snap)
+	info.Target = target
+	if target.RelPath != "" {
+		info.Name = path.Base(target.RelPath)
+	}
+	return applyOverlayDirModTime(info, a.dirModTime, k), pythonruntime.ErrnoSuccess
 }
 
 func parentTarget(target pythonruntime.CanonicalTarget) pythonruntime.CanonicalTarget {

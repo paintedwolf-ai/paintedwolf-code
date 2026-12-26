@@ -3,6 +3,7 @@ package native
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/sourceeffect"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -72,7 +75,10 @@ func (d *PythonMutationDoor) mutationTargetFor(root pythondocuments.HostRootConf
 func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.PublishWriteRequest) (pythondocuments.PublishResult, error) {
 	root, err := d.rootFor(req.Target)
 	if err != nil {
-		return pythondocuments.PublishResult{}, err
+		return pythondocuments.PublishResult{Outcome: pythondocuments.PublishOutcomeNotChanged}, err
+	}
+	if req.InternalStaging {
+		return d.applyStagingFile(root, req)
 	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
 	var conflict *pythonruntime.RevisionConflict
@@ -81,6 +87,7 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 		Target:      target,
 		Source:      bytes.NewReader(req.Bytes),
 		KnownAbsent: req.Create,
+		ReplaceMode: req.ReplaceMode,
 		BeforeCommit: func(current fseffect.Target, _ fseffect.Result) error {
 			if c := checkHeldTargetRevision(current, req.Target, req.BaseRevision); c != nil {
 				conflict = c
@@ -90,7 +97,7 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 		},
 	})
 	if err != nil {
-		return pythondocuments.PublishResult{Conflict: conflict}, err
+		return pythondocuments.PublishResult{Outcome: pythondocuments.PublishOutcomeNotChanged, Conflict: conflict}, err
 	}
 	defer stage.Close()
 	// Capture the pre-commit create/write classification before Commit can set
@@ -98,12 +105,41 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	created := stage.mutation.Op == api.SourceChangeOpCreate
 	beforeRaw := stage.mutation.Before
 	res, err := stage.Commit(ctx, d.tctx)
+	var appliedErr *sourceeffect.AppliedError
+	committed := res.Publication.Committed() || errors.As(err, &appliedErr)
 	if err != nil {
-		return pythondocuments.PublishResult{Conflict: conflict}, err
+		if committed {
+			d.recordWriteEdit(req.Target, target, created, beforeRaw, req.Bytes)
+			sha := res.SHA256
+			if sha == "" {
+				sha = pythondocuments.SHA256Hex(req.Bytes)
+			}
+			backingID, modNano, hasMod := observeBackingMeta(target.Abs)
+			return pythondocuments.PublishResult{
+				Outcome: pythondocuments.PublishOutcomeChanged,
+				CommittedRevision: pythondocuments.DocumentRevision{
+					RootID:           req.Target.RootID,
+					Branch:           req.Target.Branch,
+					DocumentRevision: "disk:" + sha,
+					DiskSHA256:       sha,
+					BackingIdentity:  backingID,
+					ModTimeUnixNano:  modNano,
+					HasModTime:       hasMod,
+				},
+				BytesWritten: int64(len(req.Bytes)),
+				Conflict:     conflict,
+			}, err
+		}
+		outcome := pythondocuments.PublishOutcomeUnknown
+		if res.Publication == fseffect.PublicationNotCommitted {
+			outcome = pythondocuments.PublishOutcomeNotChanged
+		}
+		return pythondocuments.PublishResult{Outcome: outcome, Conflict: conflict}, err
 	}
 	d.recordWriteEdit(req.Target, target, created, beforeRaw, req.Bytes)
 	backingID, modNano, hasMod := observeBackingMeta(target.Abs)
 	return pythondocuments.PublishResult{
+		Outcome: pythondocuments.PublishOutcomeChanged,
 		CommittedRevision: pythondocuments.DocumentRevision{
 			RootID:           req.Target.RootID,
 			Branch:           req.Target.Branch,
@@ -123,23 +159,32 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments.PublishDeleteRequest) (pythondocuments.PublishResult, error) {
 	root, err := d.rootFor(req.Target)
 	if err != nil {
-		return pythondocuments.PublishResult{}, err
+		return pythondocuments.PublishResult{Outcome: pythondocuments.PublishOutcomeNotChanged}, err
+	}
+	if req.InternalStaging {
+		return d.removeStagingPath(root, req)
 	}
 	if c := checkLocationRevision(root.Dir, req.Target, req.BaseRevision); c != nil {
-		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
+		return pythondocuments.PublishResult{Outcome: pythondocuments.PublishOutcomeNotChanged, Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
+	deletedRev := pythondocuments.DocumentRevision{
+		RootID: req.Target.RootID,
+		Branch: req.Target.Branch,
+		Absent: true,
+	}
 	if err := removeAgentPathObserved(ctx, d.tctx, target, nil, func(before agentFileEvidence) {
 		d.recordDeleteEdit(req.Target, target, before)
 	}); err != nil {
-		return pythondocuments.PublishResult{}, err
+		var appliedErr *sourceeffect.AppliedError
+		if errors.As(err, &appliedErr) {
+			return pythondocuments.PublishResult{Outcome: pythondocuments.PublishOutcomeChanged, CommittedRevision: deletedRev}, err
+		}
+		return pythondocuments.PublishResult{Outcome: errorPublishOutcome(err)}, err
 	}
 	return pythondocuments.PublishResult{
-		CommittedRevision: pythondocuments.DocumentRevision{
-			RootID: req.Target.RootID,
-			Branch: req.Target.Branch,
-			Absent: true,
-		},
+		Outcome:           pythondocuments.PublishOutcomeChanged,
+		CommittedRevision: deletedRev,
 	}, nil
 }
 
@@ -194,39 +239,43 @@ func (d *PythonMutationDoor) recordDeleteEdit(target pythonruntime.CanonicalTarg
 func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments.PublishMoveRequest) (pythondocuments.PublishResult, error) {
 	root, err := d.rootFor(req.Target)
 	if err != nil {
-		return pythondocuments.PublishResult{}, err
+		return pythondocuments.PublishResult{Outcome: pythondocuments.PublishOutcomeNotChanged}, err
 	}
 	if _, err := d.rootFor(req.Source); err != nil {
-		return pythondocuments.PublishResult{}, err
+		return pythondocuments.PublishResult{Outcome: pythondocuments.PublishOutcomeNotChanged}, err
 	}
 
 	// Validate both source and target revision preconditions BEFORE touching disk.
 	if c := checkLocationRevision(root.Dir, req.Source, req.SourceBaseRevision); c != nil {
-		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
+		return pythondocuments.PublishResult{Outcome: pythondocuments.PublishOutcomeNotChanged, Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 	}
 	if c := checkLocationRevision(root.Dir, req.Target, req.TargetBaseRevision); c != nil {
-		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
+		return pythondocuments.PublishResult{Outcome: pythondocuments.PublishOutcomeNotChanged, Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 	}
 
 	if req.HasModifiedBytes {
 		writeRes, err := d.ApplyFile(ctx, pythondocuments.PublishWriteRequest{
-			Target:       req.Target,
-			BaseRevision: req.TargetBaseRevision,
-			Bytes:        req.Bytes,
-			Mode:         req.Mode,
-			Create:       req.TargetBaseRevision.Absent,
+			Target:          req.Target,
+			BaseRevision:    req.TargetBaseRevision,
+			Bytes:           req.Bytes,
+			Mode:            req.Mode,
+			Create:          req.TargetBaseRevision.Absent,
+			ReplaceMode:     true,
+			InternalStaging: req.InternalStaging,
 		})
 		if err != nil {
 			return writeRes, err
 		}
 		rmRes, rmErr := d.RemovePath(ctx, pythondocuments.PublishDeleteRequest{
-			Target:       req.Source,
-			BaseRevision: req.SourceBaseRevision,
+			Target:          req.Source,
+			BaseRevision:    req.SourceBaseRevision,
+			InternalStaging: req.LogicalSource != nil,
 		})
 		if rmErr != nil {
 			// Preserve the already-committed destination write so Settle reports
 			// exact agreement with disk state alongside the partial failure.
 			return pythondocuments.PublishResult{
+				Outcome:           pythondocuments.PublishOutcomeChanged,
 				CommittedRevision: writeRes.CommittedRevision,
 				BytesWritten:      writeRes.BytesWritten,
 				Conflict:          rmRes.Conflict,
@@ -235,52 +284,55 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		return writeRes, nil
 	}
 
+	if req.InternalStaging {
+		return d.renameStagingPath(ctx, root, req)
+	}
 	from := d.mutationTargetFor(root, req.Source.RelPath)
 	to := d.mutationTargetFor(root, req.Target.RelPath)
-	if err := renameAgentEntry(ctx, d.tctx, from, to, 0, nil, nil); err != nil {
-		return pythondocuments.PublishResult{}, err
+	var moveErr error
+	if req.LogicalSource != nil {
+		logicalFrom := d.mutationTargetFor(root, req.LogicalSource.RelPath)
+		moveErr = renameAgentEntryWithLogicalSource(ctx, d.tctx, from, to, logicalFrom, req.SourceBaseRevision.EntryIdentity)
+	} else {
+		moveErr = renameAgentEntry(ctx, d.tctx, from, to, 0, nil, nil)
 	}
-	f, err := fseffect.OpenRead(to.Location)
-	if err != nil {
-		return pythondocuments.PublishResult{}, err
+	if moveErr != nil {
+		var appliedErr *sourceeffect.AppliedError
+		if errors.As(moveErr, &appliedErr) {
+			landed, _ := movedPublishResult(req.Target, to, req.SourceBaseRevision.DiskSHA256)
+			return landed, moveErr
+		}
+		return pythondocuments.PublishResult{Outcome: errorPublishOutcome(moveErr)}, moveErr
 	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return pythondocuments.PublishResult{}, err
-	}
-	sha := pythondocuments.SHA256Hex(data)
-	return pythondocuments.PublishResult{
-		CommittedRevision: pythondocuments.DocumentRevision{
-			RootID:           req.Target.RootID,
-			Branch:           req.Target.Branch,
-			DocumentRevision: "disk:" + sha,
-			DiskSHA256:       sha,
-		},
-		BytesWritten: int64(len(data)),
-	}, nil
+	return movedPublishResult(req.Target, to, req.SourceBaseRevision.DiskSHA256)
 }
 
 // MkdirPath creates a directory through mkdirAgentPath.
 func (d *PythonMutationDoor) MkdirPath(ctx context.Context, req pythondocuments.PublishMkdirRequest) (pythondocuments.PublishResult, error) {
 	root, err := d.rootFor(req.Target)
 	if err != nil {
-		return pythondocuments.PublishResult{}, err
+		return pythondocuments.PublishResult{Outcome: pythondocuments.PublishOutcomeNotChanged}, err
 	}
 	mode := req.Mode
 	if mode == 0 {
 		mode = 0o755
 	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
+	createdRev := pythondocuments.DocumentRevision{
+		RootID:           req.Target.RootID,
+		Branch:           req.Target.Branch,
+		DocumentRevision: "dir:created",
+	}
 	if _, err := mkdirAgentPath(ctx, d.tctx, target, mode); err != nil {
-		return pythondocuments.PublishResult{}, err
+		var appliedErr *sourceeffect.AppliedError
+		if errors.As(err, &appliedErr) {
+			return pythondocuments.PublishResult{Outcome: pythondocuments.PublishOutcomeChanged, CommittedRevision: createdRev}, err
+		}
+		return pythondocuments.PublishResult{Outcome: errorPublishOutcome(err)}, err
 	}
 	return pythondocuments.PublishResult{
-		CommittedRevision: pythondocuments.DocumentRevision{
-			RootID:           req.Target.RootID,
-			Branch:           req.Target.Branch,
-			DocumentRevision: "dir:created",
-		},
+		Outcome:           pythondocuments.PublishOutcomeChanged,
+		CommittedRevision: createdRev,
 	}, nil
 }
 
@@ -314,7 +366,28 @@ func checkHeldTargetRevision(
 			ActualRevision:   "exists",
 		}
 	}
-	if info.IsDir() || base.DiskSHA256 == "" {
+	if info.IsDir() {
+		if base.BackingIdentity != "" {
+			dev, ino, ok := fspath.StatDevIno(info)
+			if !ok {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity() + "|id=" + base.BackingIdentity,
+					ActualRevision:   "id=unavailable",
+				}
+			}
+			actualID := strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
+			if actualID != base.BackingIdentity {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity() + "|id=" + base.BackingIdentity,
+					ActualRevision:   "id=" + actualID,
+				}
+			}
+		}
+		return nil
+	}
+	if base.DiskSHA256 == "" {
 		return nil
 	}
 	f, err := current.Open()
@@ -377,8 +450,49 @@ func checkLocationRevision(
 			ActualRevision:   "exists",
 		}
 	}
-	if info.IsDir() || base.DiskSHA256 == "" {
+	if info.IsDir() {
+		if base.BackingIdentity != "" {
+			dev, ino, ok := fspath.StatDevIno(info)
+			if !ok {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity() + "|id=" + base.BackingIdentity,
+					ActualRevision:   "id=unavailable",
+				}
+			}
+			actualID := strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
+			if actualID != base.BackingIdentity {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity() + "|id=" + base.BackingIdentity,
+					ActualRevision:   "id=" + actualID,
+				}
+			}
+		}
+		if base.EntryIdentity != "" {
+			actualEntry, err := fspath.EntryIdentity(abs)
+			if err != nil {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity() + "|entry=" + base.EntryIdentity,
+					ActualRevision:   "entry=unavailable",
+				}
+			}
+			if actualEntry != base.EntryIdentity {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity() + "|entry=" + base.EntryIdentity,
+					ActualRevision:   "entry=" + actualEntry,
+				}
+			}
+		}
 		return nil
+	}
+	if base.DiskSHA256 == "" {
+		return nil
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return checkSymlinkLocationRevision(abs, target, base)
 	}
 	f, err := fseffect.OpenRead(fseffect.Location{Root: rootDir, Rel: rel})
 	if err != nil {
@@ -415,7 +529,7 @@ func checkLocationRevision(
 func (d *PythonMutationDoor) SetTimesPath(ctx context.Context, req pythondocuments.PublishSetTimesRequest) (pythondocuments.PublishResult, error) {
 	root, err := d.rootFor(req.Target)
 	if err != nil {
-		return pythondocuments.PublishResult{}, err
+		return pythondocuments.PublishResult{Outcome: pythondocuments.PublishOutcomeNotChanged}, err
 	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
 	var conflict *pythonruntime.RevisionConflict
@@ -427,27 +541,63 @@ func (d *PythonMutationDoor) SetTimesPath(ctx context.Context, req pythondocumen
 		return nil
 	})
 	if err != nil {
-		return pythondocuments.PublishResult{Conflict: conflict}, err
+		var appliedErr *sourceeffect.AppliedError
+		if errors.As(err, &appliedErr) {
+			return pythondocuments.PublishResult{
+				Outcome:           pythondocuments.PublishOutcomeChanged,
+				CommittedRevision: setTimesCommittedRevision(target.Abs, req),
+				BytesWritten:      0,
+				Conflict:          conflict,
+			}, err
+		}
+		return pythondocuments.PublishResult{Outcome: errorPublishOutcome(err), Conflict: conflict}, err
 	}
-	backingID, modNano, hasMod := observeBackingMeta(target.Abs)
+	return pythondocuments.PublishResult{
+		Outcome:           pythondocuments.PublishOutcomeChanged,
+		CommittedRevision: setTimesCommittedRevision(target.Abs, req),
+		BytesWritten:      0,
+	}, nil
+}
+
+func setTimesCommittedRevision(abs string, req pythondocuments.PublishSetTimesRequest) pythondocuments.DocumentRevision {
+	backingID, modNano, hasMod := observeBackingMeta(abs)
 	revStr := "meta:" + strconv.FormatInt(modNano, 10)
 	if req.BaseRevision.DiskSHA256 != "" {
 		revStr = "disk:" + req.BaseRevision.DiskSHA256 + "@mtime:" + strconv.FormatInt(modNano, 10)
 	}
-	return pythondocuments.PublishResult{
-		CommittedRevision: pythondocuments.DocumentRevision{
-			RootID:           req.Target.RootID,
-			Branch:           req.Target.Branch,
-			DocumentID:       req.BaseRevision.DocumentID,
-			DocumentRevision: revStr,
-			DiskSHA256:       req.BaseRevision.DiskSHA256,
-			BackingIdentity:  backingID,
-			ModTimeUnixNano:  modNano,
-			HasModTime:       hasMod,
-			UnsavedDraft:     req.BaseRevision.UnsavedDraft,
-		},
-		BytesWritten: 0,
-	}, nil
+	return pythondocuments.DocumentRevision{
+		RootID:           req.Target.RootID,
+		Branch:           req.Target.Branch,
+		DocumentID:       req.BaseRevision.DocumentID,
+		DocumentRevision: revStr,
+		DiskSHA256:       req.BaseRevision.DiskSHA256,
+		BackingIdentity:  backingID,
+		ModTimeUnixNano:  modNano,
+		HasModTime:       hasMod,
+		UnsavedDraft:     req.BaseRevision.UnsavedDraft,
+	}
+}
+
+func errorPublishOutcome(err error) pythondocuments.PublishOutcome {
+	if err == nil {
+		return pythondocuments.PublishOutcomeChanged
+	}
+	var appliedErr *sourceeffect.AppliedError
+	if errors.As(err, &appliedErr) {
+		return pythondocuments.PublishOutcomeChanged
+	}
+	var conflictErr *pythondocuments.RevisionConflictError
+	if errors.As(err, &conflictErr) {
+		return pythondocuments.PublishOutcomeNotChanged
+	}
+	var rejectErr *toolrejection.ToolReject
+	if errors.As(err, &rejectErr) {
+		return pythondocuments.PublishOutcomeNotChanged
+	}
+	if errors.Is(err, fseffect.ErrSymlink) || errors.Is(err, fseffect.ErrInvalidPath) {
+		return pythondocuments.PublishOutcomeNotChanged
+	}
+	return pythondocuments.PublishOutcomeUnknown
 }
 
 func observeBackingMeta(abs string) (string, int64, bool) {

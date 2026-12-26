@@ -89,14 +89,24 @@ type OverlayAdapter struct {
 
 	pins *RevisionPinTable
 
-	mu          sync.Mutex
-	overlay     map[CanonicalKey]*overlayNode
-	readObjects map[CanonicalKey]*overlayNode
-	scratch     map[CanonicalKey]*overlayNode
-	dirModTime  map[CanonicalKey]time.Time
-	nextSeq     uint64
-	nextOpID    uint64
-	nextInode   uint64
+	mu           sync.Mutex
+	overlay      map[CanonicalKey]*overlayNode
+	diskRemovals map[CanonicalKey]*diskRemoval
+	readObjects  map[CanonicalKey]*overlayNode
+	scratch      map[CanonicalKey]*overlayNode
+	dirModTime   map[CanonicalKey]time.Time
+	nextSeq      uint64
+	nextOpID     uint64
+	nextInode    uint64
+}
+
+type diskRemoval struct {
+	origin           pythonruntime.CanonicalTarget
+	mode             fs.FileMode
+	seq              uint64
+	parentOpID       string
+	writeOriginFrame *pythonruntime.DeclaredFrame
+	flushCloseFrame  *pythonruntime.DeclaredFrame
 }
 
 var _ pythonruntime.WorkspaceAdapter = (*OverlayAdapter)(nil)
@@ -148,6 +158,7 @@ func NewOverlayAdapter(cfg OverlayConfig) *OverlayAdapter {
 		cwd:            cleanRelPath(cfg.CWD),
 		roFiles:        roFiles,
 		overlay:        make(map[CanonicalKey]*overlayNode),
+		diskRemovals:   make(map[CanonicalKey]*diskRemoval),
 		readObjects:    make(map[CanonicalKey]*overlayNode),
 		scratch:        make(map[CanonicalKey]*overlayNode),
 		dirModTime:     make(map[CanonicalKey]time.Time),
@@ -241,40 +252,33 @@ func (a *OverlayAdapter) pinHostStateLocked(ctx context.Context, target pythonru
 	if target.Namespace != pythonruntime.NamespaceWorkspace {
 		return DocumentSnapshot{Target: target}, pythonruntime.ErrnoENOENT
 	}
-	if a.store == nil {
+	hostTarget, hasHost := a.hostOriginForTargetLocked(target)
+	if !hasHost {
 		rev := absentDocumentRevision(target)
 		a.pins.PinEarliest(target, rev, origin)
 		return DocumentSnapshot{Target: target, Revision: rev}, pythonruntime.ErrnoENOENT
 	}
-	snap, errno := a.store.ReadDocument(ctx, target)
+	if a.store == nil {
+		rev := absentDocumentRevision(hostTarget)
+		a.pins.PinEarliest(hostTarget, rev, origin)
+		return DocumentSnapshot{Target: target, Revision: rev}, pythonruntime.ErrnoENOENT
+	}
+	snap, errno := a.store.ReadDocument(ctx, hostTarget)
 	if errno == pythonruntime.ErrnoENOENT {
 		rev := snap.Revision
 		rev.Absent = true
 		if rev.RootID == "" {
-			rev.RootID = target.RootID
+			rev.RootID = hostTarget.RootID
 		}
 		if rev.Branch == "" {
-			rev.Branch = target.Branch
+			rev.Branch = hostTarget.Branch
 		}
-		a.pins.PinEarliest(target, rev, origin)
+		a.pins.PinEarliest(hostTarget, rev, origin)
+		snap.Target = target
 		return DocumentSnapshot{Target: target, Revision: rev}, pythonruntime.ErrnoENOENT
 	}
 	if errno == pythonruntime.ErrnoSuccess {
 		a.pins.PinEarliest(snap.Target, snap.Revision, origin)
 	}
 	return snap, errno
-}
-
-func (a *OverlayAdapter) existedInHostLocked(ctx context.Context, target pythonruntime.CanonicalTarget) bool {
-	if target.Namespace != pythonruntime.NamespaceWorkspace {
-		return false
-	}
-	if pin, ok := a.pins.Get(target); ok {
-		return !pin.BaseRevision.Absent
-	}
-	if a.store == nil {
-		return false
-	}
-	_, errno := a.store.StatDocument(ctx, target)
-	return errno == pythonruntime.ErrnoSuccess
 }
