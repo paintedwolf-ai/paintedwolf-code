@@ -58,14 +58,18 @@ type interleavingScenario struct {
 func seedInterleavingProgram(t *testing.T, database *db.Store, st *sessionstore.Repositories, sessionID, receiptID, programID string) {
 	t.Helper()
 	ctx := t.Context()
-	_, err := database.ExecContext(ctx,
-		`INSERT INTO invocation_receipts (id, session_id, project_id, tool_name, started_at) VALUES (?, ?, ?, 'command', '2026-01-01T00:00:00Z')`,
-		receiptID, sessionID, testdbseed.DefaultProjectID,
+	_, err := database.ExecContext(ctx, `INSERT INTO invocation_receipts
+		(id, project_id, session_id, tool_call_id, tool_name, contract_digest, args_digest, owner, lifecycle,
+		reversibility, evidence_policy, recovery_policy, status, started_at)
+		VALUES (?, ?, ?, ?, 'command', '', '', 'command', 'effect_attempt', 'irreversible', 'result', 'abandon', 'running', '')`,
+		receiptID, testdbseed.DefaultProjectID, sessionID, programID,
 	)
 	testutil.FailErr(t, "seed receipt", err)
-	_, err = database.ExecContext(ctx,
-		`INSERT INTO invocation_programs (id, parent_receipt_id, started_at, state) VALUES (?, ?, '2026-01-01T00:00:00Z', 'running')`,
-		programID, receiptID,
+	_, err = database.ExecContext(ctx, `INSERT INTO invocation_programs
+		(id, parent_receipt_id, root_execution_id, language_version, catalog_digest, source_unit_id, source_digest,
+		source_ref, source_exact, plan_ref, syntax_validated, state, started_at)
+		VALUES (?, ?, ?, 1, '', '', '', '', 0, '', 0, 'running', '')`,
+		programID, receiptID, "root-"+programID,
 	)
 	testutil.FailErr(t, "seed program", err)
 	testutil.FailErr(t, "begin pub", st.Evidence.BeginProgramPublication(ctx, sessionID, programID))

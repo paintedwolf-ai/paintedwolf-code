@@ -1325,12 +1325,12 @@ func TestConcurrentCommandOriginRefreshAndPublicationOrder(t *testing.T) {
 	t.Run("overwrite_after_concurrent_origin_clears_older_origin", func(t *testing.T) {
 		bStarted, aPublished := make(chan struct{}), make(chan struct{})
 		f := newSyncCopyFixture(t, func(ctx context.Context, dir string) (toolcontract.ProducerResult, error) {
+			close(bStarted)
+			<-aPublished
 			record, err := evidence.BeginFileChanges(ctx)
 			if err != nil {
 				return toolcontract.ProducerResult{Status: 1, EffectCertainty: toolcontract.EffectNone}, err
 			}
-			close(bStarted)
-			<-aPublished
 			targetAbs := filepath.Join(dir, "target.txt")
 			if err := os.WriteFile(targetAbs, []byte("local-B\n"), 0o644); err != nil {
 				return toolcontract.ProducerResult{Status: 1, EffectCertainty: toolcontract.EffectUnknown}, err
