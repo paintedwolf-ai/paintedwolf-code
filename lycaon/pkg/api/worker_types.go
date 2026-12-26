@@ -184,6 +184,8 @@ const (
 	WorkerPromoteOrderCleanIfFirst WorkerPromoteOrderKind = "clean_if_first"
 	// WorkerPromoteOrderCleanAfter becomes clean after listed siblings land.
 	WorkerPromoteOrderCleanAfter WorkerPromoteOrderKind = "clean_after"
+	// WorkerPromoteOrderUnknown means a pending worker could not be compared.
+	WorkerPromoteOrderUnknown WorkerPromoteOrderKind = "unknown"
 )
 
 // WorkerPromoteConflictTier classifies why a path conflicts (language-agnostic).
@@ -259,6 +261,7 @@ type WorkerMergeResult struct {
 	OverlapJobIDs []string `json:"-"`
 	// OverlapOverlayIDs are the result handles of those siblings.
 	OverlapOverlayIDs []string                      `json:"overlap_overlay_ids,omitempty"`
+	UnknownOverlap    *WorkerUnknownOverlap         `json:"unknown_overlap,omitempty"`
 	PromoteOrder      WorkerPromoteOrderKind        `json:"promote_order,omitempty"`
 	PromoteAfter      []string                      `json:"promote_after,omitempty"`
 	BlockedBy         []string                      `json:"blocked_by,omitempty"`

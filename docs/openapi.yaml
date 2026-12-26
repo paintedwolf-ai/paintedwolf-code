@@ -28949,11 +28949,13 @@ components:
         sequential — shares paths with siblings; promote one at a time and re-preview.
         clean_if_first — clean now but conflicts if listed siblings land first.
         clean_after — not clean now; becomes clean after listed siblings promote.
+        unknown — changes from one or more pending workers could not be compared.
       enum:
         - independent
         - sequential
         - clean_if_first
         - clean_after
+        - unknown
     WorkerPromoteConflictTier:
       type: string
       description: |
@@ -29162,6 +29164,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerPromotePathStatus'
+        unknown_overlap:
+          $ref: '#/components/schemas/WorkerUnknownOverlap'
+          x-go-pointer: true
         overlap_overlay_ids:
           type: array
           items:
@@ -43884,6 +43889,20 @@ components:
           items:
             type: string
             format: uuid
+    WorkerUnknownOverlap:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: Pending workers whose changes could not be compared with this result.
+      properties:
+        workers:
+          type: array
+          items:
+            type: string
+        unnamed_count:
+          type: integer
+          minimum: 0
+          description: Results with no recorded worker name.
     OverlayMergePlanEntry:
       x-go-generate: true
       description: One worker's latest pending result.
@@ -43915,6 +43934,9 @@ components:
           type: array
           items:
             type: string
+        unknown_overlap:
+          $ref: '#/components/schemas/WorkerUnknownOverlap'
+          x-go-pointer: true
         promote_order:
           $ref: '#/components/schemas/WorkerPromoteOrderKind'
         promote_after:

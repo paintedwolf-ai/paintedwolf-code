@@ -918,6 +918,7 @@ var generatedDTOs = map[string]any{
 	"WorkerResult":                          api.WorkerResult{},
 	"WorkerResultBriefingTarget":            api.WorkerResultBriefingTarget{},
 	"WorkerSummaryMeta":                     api.WorkerSummaryMeta{},
+	"WorkerUnknownOverlap":                  api.WorkerUnknownOverlap{},
 	"WorkerWorkspaceChangeSummary":          api.WorkerWorkspaceChangeSummary{},
 	"WorkerWorkspaceDescriptor":             api.WorkerWorkspaceDescriptor{},
 	"WorkerWorkspaceRoot":                   api.WorkerWorkspaceRoot{},
