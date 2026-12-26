@@ -80,6 +80,7 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 		Store: waitStore, Watches: watchStore, ProfileConditions: waitConditions,
 		SecretMatcher: b.security.Matcher, RuntimeContext: b.startup.ctx,
 		WorkerKnown: workerKnownFn,
+		WaitReports: b.worker.cfg.Wait,
 	}); err != nil {
 		return fmt.Errorf("wait tool: %w", err)
 	}

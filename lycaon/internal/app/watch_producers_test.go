@@ -397,6 +397,16 @@ func TestLookupCoordinatorWatchStatePropagatesReadErrorAndInterrupts(t *testing.
 	if !snap.HasParentGeneration || snap.ParentGeneration != 3 {
 		t.Fatalf("generation = (%v, %d), want (true, 3)", snap.HasParentGeneration, snap.ParentGeneration)
 	}
+	reading.Workers = []workeroutcomes.WorkerReading{
+		{Key: workeroutcomes.WorkerRoundKey{WorkerName: "reader", JobID: "q"}, State: workerstate.Recovering, Reason: workerstate.ReasonUnreadable, Queued: true},
+		{Key: workeroutcomes.WorkerRoundKey{WorkerName: "writer", JobID: "r"}, State: workerstate.Working},
+	}
+	snap, err = lookupCoordinatorWatchState(b, t.Context(), parent.ID)
+	testutil.FailErr(t, "blocked snapshot", err)
+	if snap.AllWorkersIdle || snap.WholeSetInterruptReason != workeroutcomes.WaitInterruptInstructions || len(snap.WholeSetInterruptHandles) != 1 || snap.WholeSetInterruptHandles[0] != "reader" {
+		t.Fatalf("blocked workers=%+v", snap)
+	}
+
 }
 
 // A settled worker round classifies the same way live and on replay, for every

@@ -304,47 +304,16 @@ func coordinatorLevelFacts(b *serveBuilder, ctx context.Context, sessionID, excl
 			interruptReason: workeroutcomes.WaitInterruptUnknown,
 		}, err
 	}
-	var handles []string
-	switch proj.InterruptReason {
-	case workeroutcomes.WaitInterruptDecision:
-		handles = watchHandlesFromWorkerKeys(proj.AskingWorkers)
-	case workeroutcomes.WaitInterruptInstructions:
-		handles = watchHandlesFromWorkerKeys(proj.BlockedByInstructions)
-	case workeroutcomes.WaitInterruptPrerequisiteAction:
-		handles = watchHandlesFromWorkerKeys(proj.ActionableDependents)
-	case workeroutcomes.WaitInterruptNone, workeroutcomes.WaitInterruptUnknown:
-		// No interrupt handles to attach.
-	}
 	hasWorkers := len(proj.OutstandingWorkers) > 0 || len(proj.OutstandingDeliveryJobs) > 0 || len(proj.AskingWorkers) > 0 || len(proj.ActionableDependents) > 0
 	return coordinatorWatchLevelFacts{
 		allIdle:          proj.Satisfied,
 		overlayPending:   overlayPending,
 		hasWorkers:       hasWorkers,
 		interruptReason:  proj.InterruptReason,
-		interruptHandles: handles,
+		interruptHandles: proj.InterruptHandles(),
 		generation:       proj.Generation,
 		hasGeneration:    hasGen,
 	}, nil
-}
-
-func watchHandlesFromWorkerKeys(keys []workeroutcomes.WorkerRoundKey) []string {
-	if len(keys) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(keys))
-	for _, k := range keys {
-		h := strings.TrimSpace(k.WorkerName)
-		if h == "" {
-			h = strings.TrimSpace(k.JobID)
-		}
-		if h == "" {
-			h = strings.TrimSpace(k.WorkerID)
-		}
-		if h != "" {
-			out = append(out, h)
-		}
-	}
-	return out
 }
 
 // workerName is the name of the worker whose round a job is, "" without one.

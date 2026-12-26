@@ -7,6 +7,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/fstest"
+
+	"github.com/lycaon/lycaon/config"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
@@ -161,5 +164,16 @@ func TestWorkerPolicyFeedbackSurvivesQueueReopen(t *testing.T) {
 	testutil.FailErr(t, "load pending projection", err)
 	if len(pending) != 1 || !reflect.DeepEqual(pending[0].Result.PolicyFeedback, feedback) {
 		t.Fatalf("pending delivery lost feedback: %+v", pending)
+	}
+}
+
+func TestWorkersConfigRequiresWaitDetail(t *testing.T) {
+	for _, input := range []string{"{}", "wait: {instructions_unreadable: '  '}"} {
+		restore := config.UseFS(fstest.MapFS{string(config.Workers): &fstest.MapFile{Data: []byte(input)}})
+		_, err := LoadWorkersConfig()
+		restore()
+		if err == nil {
+			t.Fatal("worker configuration accepted without a wait detail")
+		}
 	}
 }

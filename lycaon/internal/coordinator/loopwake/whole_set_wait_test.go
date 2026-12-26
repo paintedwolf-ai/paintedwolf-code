@@ -3,6 +3,7 @@ package loopwake
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -118,6 +119,7 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 	h.loop.SetDeps(deps)
 	err := RegisterWaitTool(h.reg, h.loop.Subscriptions, WaitToolDeps{
 		Store:          h.awaitDB,
+		WaitReports:    workeroutcomes.WaitReports{InstructionsUnreadable: "failure-detail", AllIdle: "idle-detail", DecisionPending: "decision-detail", PrerequisiteAction: "prerequisite-detail", RecoveryRequired: "repair-detail", DispatchedFinished: "finished-detail"},
 		Watches:        h.watchDB,
 		RuntimeContext: t.Context(),
 		WorkerKnown:    func(context.Context, string, string) bool { return true },
@@ -315,8 +317,8 @@ func TestImmediateWaitAllWorkersIdleTruthfulCases(t *testing.T) {
 		if res.Status != "all_workers_idle" {
 			t.Fatalf("status=%q, want all_workers_idle", res.Status)
 		}
-		if res.Reason != allWorkersIdleSatisfiedReport {
-			t.Fatalf("reason=%q, want %q", res.Reason, allWorkersIdleSatisfiedReport)
+		if res.Reason != h.loop.Subscriptions.waitReports.AllIdle {
+			t.Fatalf("reason=%q, want %q", res.Reason, h.loop.Subscriptions.waitReports.AllIdle)
 		}
 	})
 }
@@ -775,6 +777,9 @@ func TestUnreadableInstructionsInterruptWholeSetWait(t *testing.T) {
 					t.Fatalf("wait=%+v", result)
 				}
 				winner = result.Conditions[0]
+			}
+			if winner.Report != "failure-detail" || !strings.Contains(WaitEndedText(winner), winner.Report) || !strings.Contains(WaitEndedText(winner), "reader") {
+				t.Fatalf("missing wait details: %+v", winner)
 			}
 			if !conditionDependsOnWorkerGeneration(winner) || winner.Outcome != awaitstore.Outcome(workeroutcomes.WaitInterruptInstructions) || len(winner.Handles) != 1 || winner.Handles[0] != "reader" {
 				t.Fatalf("winner=%+v", winner)

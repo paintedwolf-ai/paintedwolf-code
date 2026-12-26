@@ -142,9 +142,8 @@ func initialAllWorkersIdleMatch(sessionID string, snap WorkerWatchStateSnapshot,
 			Expected:        snap.ParentGeneration,
 		}
 	}
-	switch reason := snap.WholeSetInterruptReason; reason {
-	case workeroutcomes.WaitInterruptNone:
-	case workeroutcomes.WaitInterruptDecision, workeroutcomes.WaitInterruptPrerequisiteAction, workeroutcomes.WaitInterruptInstructions:
+	reason := snap.WholeSetInterruptReason
+	if reason.Interrupts() {
 		sourceKind := wholeSetInterruptSourceKind(reason)
 		sig := wholeSetInterruptSignature(reason, snap.WholeSetInterruptHandles)
 		return MatchInput{
@@ -161,11 +160,8 @@ func initialAllWorkersIdleMatch(sessionID string, snap WorkerWatchStateSnapshot,
 				levelInterruptSigCursorKey(altIdx): sig,
 				levelInterruptEpCursorKey(altIdx):  "1",
 			}, true
-	default:
-		// Unknown and undeclared reasons never certify the set.
-		return MatchInput{}, nil, false
 	}
-	if !snap.HasWorkerCycle || !snap.AllWorkersIdle {
+	if reason != workeroutcomes.WaitInterruptNone || !snap.HasWorkerCycle || !snap.AllWorkersIdle {
 		return MatchInput{}, nil, false
 	}
 	match := MatchInput{
@@ -187,10 +183,7 @@ func evaluateAllWorkersIdleEvent(s *Store, ctx context.Context, reg Registration
 	if ev.WholeSetUnknown {
 		return false, nil
 	}
-	switch reason {
-	case workeroutcomes.WaitInterruptNone, workeroutcomes.WaitInterruptDecision, workeroutcomes.WaitInterruptPrerequisiteAction, workeroutcomes.WaitInterruptInstructions:
-	default:
-		// Unknown and undeclared reasons never certify the set.
+	if reason != workeroutcomes.WaitInterruptNone && !reason.Interrupts() {
 		return false, nil
 	}
 	var guard *awaitstore.ParentGenerationGuard

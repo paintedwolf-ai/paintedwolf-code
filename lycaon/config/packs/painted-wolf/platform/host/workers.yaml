@@ -16,3 +16,10 @@ rounds:
   # Time without durable progress before the first quiet notice; later
   # notices follow at each doubling.
   quiet_notice_after_ms: 600000
+wait:
+  instructions_unreadable: A worker cannot start because its saved instructions are damaged.
+  all_idle: No working or asking rounds remain.
+  dispatched_finished: The dispatched workers have finished.
+  decision_pending: A worker decision is pending.
+  prerequisite_action_required: A dependent worker is held on a failed or rejected prerequisite.
+  recovery_required: Worker state needs repair before this wait can be judged.

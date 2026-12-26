@@ -10,6 +10,16 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// WaitReports holds the whole-set wait messages loaded with the worker configuration.
+type WaitReports struct {
+	InstructionsUnreadable string `yaml:"instructions_unreadable"`
+	AllIdle                string `yaml:"all_idle"`
+	DispatchedFinished     string `yaml:"dispatched_finished"`
+	DecisionPending        string `yaml:"decision_pending"`
+	PrerequisiteAction     string `yaml:"prerequisite_action_required"`
+	RecoveryRequired       string `yaml:"recovery_required"`
+}
+
 // WaitInterruptReason classifies why a whole-set wait cannot sleep or settle as
 // satisfied and must instead wake with a specific priority reason.
 type WaitInterruptReason string
@@ -21,6 +31,16 @@ const (
 	WaitInterruptInstructions       WaitInterruptReason = WaitInterruptReason(workerstate.ReasonUnreadable)
 	WaitInterruptPrerequisiteAction WaitInterruptReason = "prerequisite_action_required"
 )
+
+// Interrupts distinguishes actionable wait outcomes from unknown or unrecognized state.
+func (reason WaitInterruptReason) Interrupts() bool {
+	switch reason {
+	case WaitInterruptDecision, WaitInterruptInstructions, WaitInterruptPrerequisiteAction:
+		return true
+	case WaitInterruptUnknown, WaitInterruptNone:
+	}
+	return false
+}
 
 // WorkProjection summarizes active, parked, asking, prerequisite-held,
 // delivered, and idle worker counts derived from a ParentReading.
@@ -298,6 +318,44 @@ func (r ParentReading) WholeSetWait(excludingJobID string) WholeSetProjection {
 		p.Satisfied = true
 	}
 	return p
+}
+
+// InterruptHandles names each affected worker once, in the order of the parent reading.
+func (p WholeSetProjection) InterruptHandles() []string {
+	var keys []WorkerRoundKey
+	switch p.InterruptReason {
+	case WaitInterruptDecision:
+		keys = p.AskingWorkers
+	case WaitInterruptInstructions:
+		keys = p.BlockedByInstructions
+	case WaitInterruptPrerequisiteAction:
+		keys = p.ActionableDependents
+	case WaitInterruptUnknown, WaitInterruptNone:
+		return nil
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(keys))
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		h := strings.TrimSpace(k.WorkerName)
+		if h == "" {
+			h = strings.TrimSpace(k.JobID)
+		}
+		if h == "" {
+			h = strings.TrimSpace(k.WorkerID)
+		}
+		if h == "" {
+			continue
+		}
+		if _, ok := seen[h]; ok {
+			continue
+		}
+		seen[h] = struct{}{}
+		out = append(out, h)
+	}
+	return out
 }
 
 // Obligations derives the unresolved coordinator obligations from r.

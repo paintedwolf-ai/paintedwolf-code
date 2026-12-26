@@ -274,7 +274,7 @@ func (l *WaitSubscriptions) recheckRecoveredWait(ctx context.Context, sessionID 
 		"component", loopLogComponent, "session_id", sessionID, "lease_id", lease.ID, "error", err)
 	winner := awaitstore.Condition{
 		Kind: string(WaitTriggerAllWorkersIdle), Outcome: awaitstore.Outcome(workeroutcomes.WaitInterruptUnknown),
-		Code: workerStateUnknownCode, Report: workerStateUnknownRecoveryReport,
+		Code: workerStateUnknownCode, Report: l.waitReports.RecoveryRequired,
 	}
 	l.end(ctx, &waitEnding{lease: lease, status: "resolved", winner: winner, settled: func(ctx context.Context, answer waitAnswer) {
 		if answer.won {

@@ -31,7 +31,8 @@ type WaitSubscriptionsDeps struct {
 	HasMessage                func(ctx context.Context, sessionID, messageID string) (bool, error)
 }
 type WaitSubscriptions struct {
-	Policy *HostWakePolicy
+	waitReports workeroutcomes.WaitReports
+	Policy      *HostWakePolicy
 
 	depsMu       sync.RWMutex
 	deps         WaitSubscriptionsDeps
@@ -368,7 +369,8 @@ func (l *WaitSubscriptions) processCycleOpen(sessionID string, handles []string)
 // wait it is judged against.
 func (l *WaitSubscriptions) matchInput(ctx context.Context, sessionID string, pending pendingLoopWake) waitMatchInput {
 	in := waitMatchInput{
-		Wake: pending.wake, CompletingJobID: pending.completingJobID, Subject: pending.legID,
+		waitReports: l.waitReports,
+		Wake:        pending.wake, CompletingJobID: pending.completingJobID, Subject: pending.legID,
 		NeedsDecision: pending.env.HasWorkerDecision(),
 	}
 	if !isOwedParentWorkerWake(pending.wake, pending.completingJobID) {

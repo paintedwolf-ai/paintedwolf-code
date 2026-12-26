@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
@@ -38,6 +39,7 @@ type WaitToolResult struct {
 }
 
 type WaitToolDeps struct {
+	WaitReports       workeroutcomes.WaitReports
 	Store             *awaitstore.Store
 	Watches           *watch.Store
 	ProfileConditions map[string]map[string]bool
@@ -73,6 +75,7 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 	if reg == nil || loop == nil || deps.WorkerKnown == nil {
 		return fmt.Errorf("registry, loop engine and worker lookup required")
 	}
+	loop.waitReports = deps.WaitReports
 	loop.SetWaitStore(deps.Store)
 	if deps.Watches != nil {
 		loop.SetWatchStore(deps.Watches)

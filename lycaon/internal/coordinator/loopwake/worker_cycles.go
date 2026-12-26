@@ -115,10 +115,7 @@ func (l *WorkerCycles) WorkerCycleIsIdle(ctx context.Context, sessionID string) 
 // decision or prerequisite interrupt is open). Strict idle checks (quiescence
 // and timer disarm) continue to use workerCycleIdle (proj.Satisfied only).
 func workerWakeProjectionAdmissible(proj workeroutcomes.WholeSetProjection) bool {
-	return proj.Satisfied ||
-		proj.InterruptReason == workeroutcomes.WaitInterruptDecision ||
-		proj.InterruptReason == workeroutcomes.WaitInterruptInstructions ||
-		proj.InterruptReason == workeroutcomes.WaitInterruptPrerequisiteAction
+	return proj.Satisfied || proj.InterruptReason.Interrupts()
 }
 
 func (l *WorkerCycles) wakeAdmissionState(ctx context.Context, sessionID, completingJobID string) (admissible bool, readErr error) {
