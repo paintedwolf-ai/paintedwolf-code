@@ -35,6 +35,7 @@ type HostFacts struct {
 	HasGit                bool
 	HasAnyGitRoot         bool
 	OnWorkerBranch        bool
+	WorkerLeg             bool
 	PythonSession         toolcontract.PythonSession
 	WebSearch             bool
 	ReviewsConfinedWrites bool
@@ -464,6 +465,7 @@ func computeReaderFingerprint(
 		HasGit                 bool
 		HasAnyGitRoot          bool
 		OnWorkerBranch         bool
+		WorkerLeg              bool
 		PythonSession          toolcontract.PythonSession
 		WebSearch              bool
 		PythonServices         toolcontract.PythonServices
@@ -489,6 +491,7 @@ func computeReaderFingerprint(
 		HasGit:                 host.HasGit,
 		HasAnyGitRoot:          host.HasGit || host.HasAnyGitRoot,
 		OnWorkerBranch:         host.OnWorkerBranch,
+		WorkerLeg:              host.WorkerLeg,
 		PythonSession:          host.PythonSession,
 		WebSearch:              host.WebSearch,
 		PythonServices:         host.PythonServices,

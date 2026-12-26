@@ -3,7 +3,7 @@ id: SANDBOX_APPROVAL_UNAVAILABLE
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.approval_expired, paintedwolf.approval_refused_automatically, paintedwolf.approval_stopped_by_host, paintedwolf.approval_stopped_by_user, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.approval_expired, paintedwolf.approval_refused_automatically, paintedwolf.approval_stopped_by_host, paintedwolf.approval_stopped_by_user, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.worker_leg]
 when: paintedwolf.rejection_code == "SANDBOX_APPROVAL_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
@@ -13,7 +13,7 @@ message: capability approval was unavailable
 what: The requested capability was not approved, and no person declined it.
 cause: '{% if paintedwolf.approval_refused_automatically %}A host approval policy refused the request without asking a person.{% else %}{% if paintedwolf.approval_stopped_by_user %}The person stopped the run before deciding the request.{% else %}{% if paintedwolf.approval_stopped_by_host %}The session stopped before anyone decided the request.{% else %}{% if paintedwolf.approval_expired %}The request expired before anyone decided it.{% else %}{% if paintedwolf.rejection_reason %}{{ paintedwolf.rejection_reason }}{% else %}The host did not install the reviewed authority on this invocation.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}'
 why: '{% if paintedwolf.approval_refused_automatically %}No person reviewed this request, so it says nothing about what the person would decide.{% else %}This is an approval-path failure, not a security verdict about the requested effect.{% endif %}'
-fix: '{% if paintedwolf.approval_refused_automatically %}Use an invocation that stays within the authority already installed; the same request meets the same policy.{% else %}{% if paintedwolf.approval_stopped_by_user %}Wait for new user direction before requesting this authority again.{% else %}Retry after the approval surface is available, or use an invocation that stays within the authority already installed.{% endif %}{% endif %}'
+fix: '{% if paintedwolf.approval_refused_automatically %}Use an invocation that stays within the authority already installed; the same request meets the same policy.{% else %}{% if paintedwolf.approval_stopped_by_user %}{% if paintedwolf.worker_leg %}Ask your coordinator for{% else %}Wait for{% endif %} new user direction before requesting this authority again.{% else %}Retry after the approval surface is available, or use an invocation that stays within the authority already installed.{% endif %}{% endif %}'
 instead: '{% if paintedwolf.approval_refused_automatically %}Branch on Code; report the policy refusal, not a decision by the person{% else %}Branch on Code; do not report the requested effect as forbidden{% endif %}'
 x-paintedwolf-scenarios:
   - id: default
@@ -31,3 +31,7 @@ x-paintedwolf-scenarios:
   - id: expired
     vars:
       approval_expired: true
+  - id: worker_leg
+    vars:
+      approval_stopped_by_user: true
+      worker_leg: true

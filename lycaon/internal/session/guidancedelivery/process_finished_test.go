@@ -40,7 +40,9 @@ func TestDeliverPendingObservesOneExitAndKeepsSeparateRefusals(t *testing.T) {
 	kicks.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
 	var signals recordedSignals
 	svc := &Service{transcript: &signals}
-	svc.Bind(kicks, anchor.NewBus(kicks))
+	bus := anchor.NewBus(kicks)
+	bus.SetSessions(testutil.ChatSession)
+	svc.Bind(kicks, bus)
 	testutil.FailErr(t, "install anchor registry", svc.InstallAnchorRegistry())
 
 	// A read shows the first terminal state after its signal queues.
@@ -69,7 +71,7 @@ func TestDeliverPendingObservesOneExitAndKeepsSeparateRefusals(t *testing.T) {
 		t.Fatal("completed job retention did not evict the older observed job")
 	}
 	svc.Emit(t.Context(), session, anchor.ProcessRefused, anchor.Envelope{
-		Subject: jobs[0], CommandRefusalDigest: "unshown_refusals=1",
+		Subject: jobs[0], CommandRefusal: func(context.Context) string { return "unshown_refusals=1" },
 	})
 	for range 2 {
 		testutil.FailErr(t, "deliver queued guidance", svc.DeliverPending(t.Context(), session))
@@ -94,7 +96,9 @@ func TestDropSubjectAndKickAdmittedObserver(t *testing.T) {
 	kicks.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
 	var signals recordedSignals
 	svc := &Service{transcript: &signals}
-	svc.Bind(kicks, anchor.NewBus(kicks))
+	bus := anchor.NewBus(kicks)
+	bus.SetSessions(testutil.ChatSession)
+	svc.Bind(kicks, bus)
 	testutil.FailErr(t, "install anchor registry", svc.InstallAnchorRegistry())
 
 	var admitted []string

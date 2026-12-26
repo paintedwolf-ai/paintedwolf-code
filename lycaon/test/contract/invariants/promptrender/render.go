@@ -171,7 +171,7 @@ var cachedStockSkillAudit = sync.OnceValues(func() (SkillSurfaceAudit, error) {
 
 // AuditStockSkillSurfaces evaluates skill admission, exclusion, discovery
 // listings, preloads, warm/cold projected-schema narrowing, and body/resource
-// renders across CoordinatorStates and WorkerStates.
+// renders across CoordinatorStates, WorkerStates and the editor turns.
 func AuditStockSkillSurfaces(ctx context.Context, stock *Stock, cache *hoststate.RenderCache) (SkillSurfaceAudit, error) {
 	if stock != nil && !hasSiteOverlayFiles(stock.Site) && pongoplain.ActiveBranchRecorder.Load() == nil {
 		if defaultStock, err := LoadStock(ctx); err == nil && defaultStock.Catalog.Revision == stock.Catalog.Revision {
@@ -275,10 +275,10 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 			if len(parts) > 0 {
 				renderedBody[sk.Name] = parts[0].Text
 			}
-			pairKey := fmt.Sprintf("%s\x00%s\x00%s\x00%v/%v/%v/%v/%v/%v/%v/%v/%v",
+			pairKey := fmt.Sprintf("%s\x00%s\x00%s\x00%v/%v/%v/%v/%v/%v/%v/%v/%v/%v",
 				catalogRev, sk.Name, auth.Digest, vars["can_git_read"], vars["can_any_git_read"], vars["can_git_commit"],
 				vars["has_git"], vars["has_any_git_root"], vars["root_count"], vars["can_ask_user_secret"],
-				vars["session_scratch_dir"], vars["on_worker_branch"])
+				vars["session_scratch_dir"], vars["on_worker_branch"], vars["worker_leg"])
 			if !seenRenderAuth[pairKey] {
 				seenRenderAuth[pairKey] = true
 				audit.Renders = append(audit.Renders, SkillRender{
@@ -340,6 +340,15 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 	workerPairs, err := cachedWorkerPairs()
 	if err != nil {
 		return audit, err
+	}
+	editors, err := editorTurnReps(ctx, workerPairs)
+	if err != nil {
+		return audit, err
+	}
+	for _, e := range editors {
+		if err := processState(e.ws.ID, "stock", stock.Catalog.Revision, e.ws.ToolProfile, stock.Profiles, e.ws.ParentSessionMode, e.ws.Posture, e.auth, nil, false); err != nil {
+			return audit, err
+		}
 	}
 	for _, wp := range workerPairs {
 		overlaySkills, catalogRev, err := effectiveSkillsOf(wp.ws.Overlay)

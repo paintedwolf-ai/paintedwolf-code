@@ -1227,7 +1227,6 @@ func TestVerificationOwnerWakeAndExternalLauncherFailure(t *testing.T) {
 			OriginTool: "command",
 			Mode:       bgprocess.JobModeBackground,
 			StartedAt:  time.Now().UTC(),
-			Unshown:    1,
 		})
 	})
 

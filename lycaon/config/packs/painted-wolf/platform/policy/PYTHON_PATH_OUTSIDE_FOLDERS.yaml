@@ -11,6 +11,7 @@ requires_facts:
   - paintedwolf.python_outside_read_route
   - paintedwolf.python_outside_route_command
   - paintedwolf.python_outside_route_read
+  - paintedwolf.worker_leg
 when: 'paintedwolf.python_outside_attempts > 0 && paintedwolf.python_outside_read_route != ""'
 effect: warn
 x-paintedwolf-category: advisory
@@ -19,7 +20,7 @@ message: Python refused a path outside its folders
 what: '{% if paintedwolf.python_outside_paths_display %}Refused paths include {{ paintedwolf.python_outside_paths_display }}.{% if paintedwolf.python_outside_withheld %} Some refused paths were too long to show.{% endif %}{% else %}{% if paintedwolf.python_outside_withheld %}The refused paths were too long to show.{% else %}Python did not record which paths it refused.{% endif %}{% endif %}'
 cause: '{% if paintedwolf.python_folders_display %}Python can use {{ paintedwolf.python_folders_display }}.{% else %}Python can use only its mounted folders.{% endif %}'
 why: Python cannot request additional file access during a run.
-fix: '{% if paintedwolf.python_outside_route_command %}For a host file operation, use an admitted native utility in `command`. For an outside read, use `cat`.{% else %}{% if paintedwolf.python_outside_route_read %}For an outside read, use `read`. To work in Python, ask the person to attach the folder.{% else %}Ask the person to attach the folder, then use its folder variable in Python.{% endif %}{% endif %}'
+fix: '{% if paintedwolf.python_outside_route_command %}For a host file operation, use an admitted native utility in `command`. For an outside read, use `cat`.{% else %}{% if paintedwolf.python_outside_route_read %}For an outside read, use `read`. To work in Python, ask the person{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to attach the folder.{% else %}Ask the person{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to attach the folder, then use its folder variable in Python.{% endif %}{% endif %}'
 x-paintedwolf-scenarios:
   - id: command_route
     vars:
@@ -87,3 +88,14 @@ x-paintedwolf-scenarios:
       python_outside_route_read: false
     expect_contains:
       - 'The refused paths were too long to show.'
+  - id: worker_leg
+    vars:
+      tool: command
+      python_outside_attempts: 3
+      python_outside_paths_display: '"/tmp/other.txt"'
+      python_outside_withheld: false
+      python_folders_display: ''
+      python_outside_read_route: attach
+      python_outside_route_command: false
+      python_outside_route_read: false
+      worker_leg: true

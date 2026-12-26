@@ -71,6 +71,18 @@ func (t *Ticket) Await(ctx context.Context) (WakeRecord, error) {
 	return t.history.Await(ctx, t.key)
 }
 
+// State returns the ticket's latest recorded wake state and reason.
+func (t *Ticket) State() (api.WakeState, api.WakeReason, bool) {
+	if t == nil || t.history == nil {
+		return "", "", false
+	}
+	r, ok := t.history.Current(t.key)
+	if !ok {
+		return "", "", false
+	}
+	return r.State, r.Reason, true
+}
+
 func (t *Ticket) Record(state api.WakeState, reason api.WakeReason, turnID, leaseID string) {
 	if t == nil {
 		return

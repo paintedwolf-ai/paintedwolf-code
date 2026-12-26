@@ -155,7 +155,9 @@ func TestBR07InvariantI7LiveKickStagingAndRender(t *testing.T) {
 						svc.SetRequestReader(func(context.Context, *api.Session, []api.Message) (prompts.Reader, error) {
 							return reader, nil
 						})
-						svc.Bind(kicks, anchor.NewBus(kicks))
+						bus := anchor.NewBus(kicks)
+						bus.SetSessions(testutil.ChatSession)
+						svc.Bind(kicks, bus)
 						testutil.FailErr(t, "install anchor registry", svc.InstallAnchorRegistry())
 
 						// Schedule the kick at completion time (carrying job identity, not frozen facts).
@@ -279,7 +281,9 @@ func TestBR07KickStagingTransientDecisionReadFailureThenRecovery(t *testing.T) {
 	svc.SetRequestReader(func(context.Context, *api.Session, []api.Message) (prompts.Reader, error) {
 		return reader, nil
 	})
-	svc.Bind(kicks, anchor.NewBus(kicks))
+	bus := anchor.NewBus(kicks)
+	bus.SetSessions(testutil.ChatSession)
+	svc.Bind(kicks, bus)
 	testutil.FailErr(t, "install anchor registry", svc.InstallAnchorRegistry())
 
 	// Queue kick with subject jobID.

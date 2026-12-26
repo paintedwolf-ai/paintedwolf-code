@@ -559,6 +559,7 @@ func TestQueueEagerDelivery(t *testing.T) {
 	reg, err := anchor.LoadRegistryFromConfigRoot()
 	testutil.FailErr(t, "LoadRegistryFromConfigRoot", err)
 	bus := anchor.NewBus(engine)
+	bus.SetSessions(testutil.WorkerSession)
 	bus.SetRegistry(reg)
 	bus.EmitEager(t.Context(), "child-1", anchor.WorkerTaskStarted, map[string]string{"agent_type": "implementer"})
 	text, _, ok, _ := engine.RenderPendingNudge(t.Context(), "child-1", kick.CoordinatorKickRenderContext{Reader: declaredKickReader(t)})

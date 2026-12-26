@@ -103,6 +103,7 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 		HasGit:                hasGit,
 		HasAnyGitRoot:         hasAnyGit,
 		OnWorkerBranch:        obs.OnWorkerBranch,
+		WorkerLeg:             sess.IsWorkerChild(),
 		PythonSession:         toolcontract.SessionPythonSource(sess, obs.PythonSource),
 		WebSearch:             obs.WebSearch,
 		ReviewsConfinedWrites: obs.ApprovalPosture.ReviewsConfinedWrites(),

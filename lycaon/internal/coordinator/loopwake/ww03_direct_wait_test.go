@@ -849,7 +849,7 @@ func TestWW03C06RefusalWhileLiveAndGitSSHTransport(t *testing.T) {
 				testutil.FailErr(t, "park wait for git ssh transport refusal", err)
 
 				digest := "handle=command-1 state=running\ngit_ssh_transport_refusal code=" + code + " host=github.com port=22"
-				loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "command-1", anchor.Envelope{CommandRefusalDigest: digest})
+				loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "command-1", anchor.Envelope{CommandRefusal: func(context.Context) string { return digest }})
 				testutil.WaitFor(t, "git ssh refusal delivered", func() bool { return len(delivered()) == 1 })
 				loop.Turns.WaitForAsyncTurns(t.Context())
 
@@ -930,13 +930,13 @@ func checkWW03LiveRefusalThenTerminalExit(t *testing.T) {
 	testutil.FailErr(t, "park before refusal via real toolexecution.Executor", err)
 
 	// Nonqualifying control: refusal on unrelated handle does not wake.
-	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "unrelated-cmd", anchor.Envelope{CommandRefusalDigest: "unrelated refusal"})
+	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "unrelated-cmd", anchor.Envelope{CommandRefusal: func(context.Context) string { return "unrelated refusal" }})
 	if !loop.Waits.IsSleeping("s1") {
 		t.Fatal("unrelated refusal broke wait on command-1")
 	}
 
 	// Live refusal wakes wait with Outcome="refused" while process remains running.
-	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", handle, anchor.Envelope{CommandRefusalDigest: refusalReport})
+	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", handle, anchor.Envelope{CommandRefusal: func(context.Context) string { return refusalReport }})
 	testutil.WaitFor(t, "refusal delivered", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
