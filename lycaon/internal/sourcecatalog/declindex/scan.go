@@ -82,9 +82,12 @@ func scanBatches(
 		}
 
 		// Pre-publish identity, revision, and authority recheck for each completed file.
-		verified, chunkPubErrs, chunkPubReasons := recheckChunk(
-			osRoot, opener, updates, boundary, scope, admits, admitsDir, m.pathAllowed, m.stampOf, recheckWorkers,
+		verified, chunkPubErrs, chunkPubReasons, recheckErr := recheckChunk(
+			ctx, osRoot, opener, updates, boundary, scope, admits, admitsDir, m.pathAllowed, m.stampOf, m.nextMetadataEntry, recheckWorkers,
 		)
+		if recheckErr != nil {
+			return recheckErr
+		}
 		pubErrors = append(pubErrors, chunkPubErrs...)
 		for _, r := range chunkPubReasons {
 			pubReasons = appendUniqueReason(pubReasons, r)
@@ -275,6 +278,7 @@ func scanChunk(
 }
 
 func recheckChunk(
+	ctx context.Context,
 	osRoot *os.Root,
 	opener *rootFileOpener,
 	updates []fileUpdate,
@@ -284,8 +288,9 @@ func recheckChunk(
 	admitsDir func(string) bool,
 	pathAllowed func(string, Scope) bool,
 	stampOf func(os.FileInfo) FileStamp,
+	nextEntry func(context.Context, string) error,
 	workers int,
-) ([]fileUpdate, []DeclarationFileError, []IncompleteReason) {
+) ([]fileUpdate, []DeclarationFileError, []IncompleteReason, error) {
 	// Always evaluate caller Admits/AdmitsDir callbacks sequentially on the
 	// calling goroutine so custom callbacks never face unsynchronized concurrency.
 	// Cache only immutable walkPolicy boundary checks per chunk; caller AdmitsDir
@@ -309,6 +314,13 @@ func recheckChunk(
 
 	if workers <= 1 || len(fsIndexes) <= 1 {
 		for _, idx := range fsIndexes {
+			if nextEntry != nil {
+				if err := nextEntry(ctx, filepath.Join(osRoot.Name(), filepath.FromSlash(updates[idx].path))); err != nil {
+					return nil, nil, nil, err
+				}
+			} else if err := ctx.Err(); err != nil {
+				return nil, nil, nil, err
+			}
 			recheckReasons[idx], recheckErrs[idx] = recheckFileBeforePublish(osRoot, opener, updates[idx], stampOf)
 		}
 	} else {
@@ -320,6 +332,9 @@ func recheckChunk(
 			go func() {
 				defer wg.Done()
 				for {
+					if ctx.Err() != nil {
+						return
+					}
 					pos := int(nextIdx.Add(1) - 1)
 					if pos >= len(fsIndexes) {
 						return
@@ -330,6 +345,9 @@ func recheckChunk(
 			}()
 		}
 		wg.Wait()
+		if err := ctx.Err(); err != nil {
+			return nil, nil, nil, err
+		}
 	}
 
 	verified := make([]fileUpdate, 0, len(updates))
@@ -343,7 +361,7 @@ func recheckChunk(
 		}
 		verified = append(verified, u)
 	}
-	return verified, pubErrors, pubReasons
+	return verified, pubErrors, pubReasons, nil
 }
 
 // recheckFileBeforePublish validates that the file still has the exact same

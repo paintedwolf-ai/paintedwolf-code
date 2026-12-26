@@ -276,6 +276,14 @@ func TestBusDeliveryMatchesSymlinkedRootAcrossAliasesAndRepoint(t *testing.T) {
 	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{linkRoot}); settled {
 		t.Fatal("CurrentSettled claimed settled for a root behind an unwatched symlink")
 	}
+	// Wait for the async link check started by CurrentSettled so it does not
+	// race with the resolveCalls counter during bus delivery checks below.
+	testutil.WaitFor(t, "CurrentSettled link check finishes", func() bool {
+		catalog.Trees.places.mu.RLock()
+		idle := len(catalog.Trees.places.checking) == 0
+		catalog.Trees.places.mu.RUnlock()
+		return idle
+	})
 	if resolveCalls.Load() == 0 {
 		t.Fatal("expected symlink resolution during root open")
 	}

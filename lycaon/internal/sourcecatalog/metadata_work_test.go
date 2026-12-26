@@ -2,13 +2,18 @@ package sourcecatalog
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -138,5 +143,148 @@ func TestUnreachableFoldersLeaveOthersTheirPlaces(t *testing.T) {
 	}
 	if paths := indexedPaths(t, waitIndex(t, catalog, reachable), FileScope{}); len(paths) != 1 {
 		t.Fatalf("index of the reachable folder = %v", paths)
+	}
+}
+
+type simpleDeclExtractor struct {
+	extracted atomic.Int32
+}
+
+func (e *simpleDeclExtractor) ParserVersion() string { return "v1" }
+
+func (e *simpleDeclExtractor) ExtractDeclarations(_ context.Context, _ string, content []byte) declindex.DeclarationExtraction {
+	e.extracted.Add(1)
+	var decls []declindex.ExtractedDeclaration
+	for idx, line := range strings.Split(string(content), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 3 && fields[0] == "DECL" {
+			decls = append(decls, declindex.ExtractedDeclaration{Name: fields[2], Kind: fields[1], Line: idx + 1})
+		}
+	}
+	return declindex.DeclarationExtraction{Supported: true, Declarations: decls}
+}
+
+func TestDeclIndexRecheckAcquiresEachFilesVolumeSlot(t *testing.T) {
+	rootDir := t.TempDir()
+	subDir := filepath.Join(rootDir, "sub")
+	testutil.FailErr(t, "mkdir sub", os.MkdirAll(subDir, 0o755))
+	testutil.FailErr(t, "write a.go", os.WriteFile(filepath.Join(rootDir, "a.go"), []byte("DECL function Alpha\n"), 0o600))
+	testutil.FailErr(t, "write sub/z.go", os.WriteFile(filepath.Join(subDir, "z.go"), []byte("DECL function Zeta\n"), 0o600))
+
+	broker := backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
+		backgroundwork.ResourceMetadata: {Total: 2, PerLane: 1, PerVolume: 1},
+	})
+	volumes := fspath.NewVolumes([]string{"/", subDir}, rootDir)
+	free := func(vol string) bool {
+		probeCtx, cancel := context.WithCancel(t.Context())
+		cancel()
+		release, err := broker.Acquire(probeCtx, backgroundwork.Request{
+			Lane: "probe", Volume: vol,
+			Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
+		})
+		if err != nil {
+			return false
+		}
+		release()
+		return true
+	}
+
+	ext := &simpleDeclExtractor{}
+	var recheckChecks []string
+	storeDir := t.TempDir()
+	mgr := declindex.NewManager(declindex.Host{
+		DirPath: func() (string, error) { return storeDir, nil },
+		NextMetadataEntry: func(ctx context.Context, path string) error {
+			if err := nextMetadataEntry(ctx, path); err != nil {
+				return err
+			}
+			// After both files have been extracted, subsequent calls belong to
+			// recheckChunk (the second look before publication).
+			if ext.extracted.Load() == 2 {
+				rel, err := filepath.Rel(rootDir, path)
+				if err != nil {
+					return err
+				}
+				rel = filepath.ToSlash(rel)
+				recheckChecks = append(recheckChecks, rel)
+				switch rel {
+				case "a.go":
+					if free("/") || !free(subDir) {
+						t.Errorf("recheckChunk on a.go held wrong volume (rootFree=%v subFree=%v)", free("/"), free(subDir))
+					}
+				case "sub/z.go":
+					if !free("/") || free(subDir) {
+						t.Errorf("recheckChunk on sub/z.go held wrong volume (rootFree=%v subFree=%v)", free("/"), free(subDir))
+					}
+				}
+			}
+			return nil
+		},
+	})
+	t.Cleanup(func() { mgr.Clear(context.Background()) })
+
+	bgCtx, release, err := admitMetadata(t.Context(), broker, backgroundwork.Request{
+		Lane: "decl", Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
+	}, volumes, rootDir)
+	testutil.FailErr(t, "admit decl background work", err)
+	defer release()
+
+	res, err := mgr.Enumerate(bgCtx, "p1|r1", declindex.Query{
+		ProjectID:      "p1",
+		RootID:         "r1",
+		RootPath:       rootDir,
+		Scope:          declindex.Scope{HumanAudience: true, IncludeHidden: true},
+		Extractor:      ext,
+		BackgroundWarm: true,
+	})
+	testutil.FailErr(t, "enumerate across two volumes", err)
+	if len(res.Rows) != 2 {
+		t.Fatalf("rows = %+v, want 2", res.Rows)
+	}
+	if len(recheckChecks) != 2 || recheckChecks[0] != "a.go" || recheckChecks[1] != "sub/z.go" {
+		t.Fatalf("recheckChunk volume acquisitions = %v, want [a.go sub/z.go]", recheckChecks)
+	}
+
+	// If acquiring the volume slot fails during recheckChunk, the batch fails
+	// without publishing the file or recording it as changed/missing.
+	ext2 := &simpleDeclExtractor{}
+	storeDir2 := t.TempDir()
+	slotErr := errors.New("volume slot refused during recheck")
+	mgr2 := declindex.NewManager(declindex.Host{
+		DirPath: func() (string, error) { return storeDir2, nil },
+		NextMetadataEntry: func(ctx context.Context, path string) error {
+			if ext2.extracted.Load() == 2 {
+				return slotErr
+			}
+			return nextMetadataEntry(ctx, path)
+		},
+	})
+	t.Cleanup(func() { mgr2.Clear(context.Background()) })
+
+	failRes, err := mgr2.Enumerate(bgCtx, "p1|r2", declindex.Query{
+		ProjectID:      "p1",
+		RootID:         "r2",
+		RootPath:       rootDir,
+		Scope:          declindex.Scope{HumanAudience: true, IncludeHidden: true},
+		Extractor:      ext2,
+		BackgroundWarm: true,
+	})
+	if !errors.Is(err, slotErr) {
+		t.Fatalf("enumerate with recheck slot error = %v, want %v", err, slotErr)
+	}
+	if len(failRes.Errors) != 0 {
+		t.Fatalf("recheck slot error recorded file errors = %+v, want none", failRes.Errors)
+	}
+	warmCheck, err := mgr2.Enumerate(t.Context(), "p1|r2", declindex.Query{
+		ProjectID: "p1",
+		RootID:    "r2",
+		RootPath:  rootDir,
+		Scope:     declindex.Scope{HumanAudience: true, IncludeHidden: true},
+		Extractor: ext2,
+		WarmOnly:  true,
+	})
+	testutil.FailErr(t, "warm-only check after aborted recheck", err)
+	if len(warmCheck.Rows) != 0 {
+		t.Fatalf("aborted recheck published rows = %+v, want none", warmCheck.Rows)
 	}
 }
