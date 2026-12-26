@@ -130,7 +130,7 @@ class PlanningTests(unittest.TestCase):
             self.assertEqual(set(dev["locks"]), set(catalog["resources"]["build:lycaon-dev"]["locks"]))
             self.assertNotIn("*", dev["locks"])
             digest = planning.invocation_profile(["test:digest"], ["./internal/api", "-count=2"])
-            self.assertEqual(digest, {"locks": ["go"], "shared_locks": ["go"], "workers": 3})
+            self.assertEqual(digest, {"locks": ["go"], "shared_locks": ["go"], "workers": 3, "build_caches": ["go"]})
             gate = planning.invocation_profile(["check-fast"])
             self.assertIn("frontend", gate["locks"])
             self.assertIn("lint", gate["locks"])

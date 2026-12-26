@@ -768,7 +768,15 @@ class BatchAdmissionIoTests(unittest.TestCase):
         import os
         import subprocess
         from artifact_paths import COMPILER_CACHES, compiler_cache_path
-        from generation import runtime as gen_runtime
+        gen_dir_path = str(SCRIPTS / "generation")
+        added_gen_path = gen_dir_path not in sys.path
+        if added_gen_path:
+            sys.path.insert(0, gen_dir_path)
+        try:
+            import runtime as gen_runtime
+        finally:
+            if added_gen_path and gen_dir_path in sys.path:
+                sys.path.remove(gen_dir_path)
 
         repo_root = SCRIPTS.parent
         cache_root = self.root / "launcher-cache"
@@ -891,7 +899,7 @@ class BatchAdmissionIoTests(unittest.TestCase):
                             f"{req_entry['ticket']}.lease": None,
                         }}),
                     ]
-                    _, _, _, _, events, _ = queue_trace.read_trace_full(lines)
+                    _, _, _, events, _ = queue_trace.read_trace_full(lines)
                     reloaded_req = events[f"{req_entry['ticket']}.lease"][0][1]
                     reloaded_stage = events[f"{stage_entry['ticket']}.resource"][0][1]
                     self.assertEqual(reloaded_req["admissions"][0].get("build_caches"), expected)
