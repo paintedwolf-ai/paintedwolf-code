@@ -127,14 +127,21 @@ func (c *Service) reconcileOwedProofs(ctx context.Context) {
 	if c == nil || c.fullPasses == nil {
 		return
 	}
-	owed, err := c.fullPasses.PassIDsOwingProofs(ctx)
+	owed, err := c.fullPasses.OwedPassProofs(ctx, "")
 	if err != nil {
-		slog.WarnContext(ctx, "list passes owing proofs", "error", err)
+		slog.WarnContext(ctx, "list owed pass proofs", "error", err)
 		return
 	}
-	for _, passID := range owed {
-		if err := c.ReconcilePassRootProofs(ctx, passID); err != nil {
-			slog.WarnContext(ctx, "reconcile owed pass proofs", "pass_id", passID, "error", err)
+	type passFolder struct{ passID, canonicalPath string }
+	seen := make(map[passFolder]bool, len(owed))
+	for _, item := range owed {
+		key := passFolder{passID: item.PassID, canonicalPath: item.CanonicalPath}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if err := c.recordProofsForPassPath(ctx, item.PassID, item.CanonicalPath, "", true); err != nil {
+			slog.WarnContext(ctx, "reconcile owed pass proofs", "pass_id", item.PassID, "path", item.CanonicalPath, "error", err)
 		}
 	}
 }

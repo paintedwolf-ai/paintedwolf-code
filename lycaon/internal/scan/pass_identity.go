@@ -286,13 +286,38 @@ func (s *FullPassStore) RecordPassRootProof(ctx context.Context, proof PassRootP
 	})
 }
 
-// PassIDsOwingProofs returns the passes with frozen roots whose scans of a root
-// have ended without a proof for the host or for one of the pass's sessions.
-func (s *FullPassStore) PassIDsOwingProofs(ctx context.Context) ([]string, error) {
+// OwedPassProof names one (pass, folder, audience) proof that has not yet been
+// stored for a frozen root whose scans have ended.
+type OwedPassProof struct {
+	PassID        string
+	CanonicalPath string
+	Audience      string
+}
+
+// OwedPassProofs returns the (pass, folder, audience) proofs still owed in the
+// store. An empty passID returns owed proofs across all passes; a non-empty
+// passID scopes to that pass.
+func (s *FullPassStore) OwedPassProofs(ctx context.Context, passID string) ([]OwedPassProof, error) {
 	if s == nil || s.tx.db == nil {
 		return nil, nil
 	}
-	return s.tx.queries.ListFullPassesOwingProofs(ctx, PassCompletionAudience)
+	rows, err := s.tx.queries.ListOwedPassProofs(ctx, db.ListOwedPassProofsParams{
+		PassID:                strings.TrimSpace(passID),
+		HostAudience:          PassCompletionAudience,
+		SessionAudienceSuffix: sessionProofAudienceSuffix,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]OwedPassProof, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, OwedPassProof{
+			PassID:        r.PassID,
+			CanonicalPath: r.CanonicalPath,
+			Audience:      r.Audience,
+		})
+	}
+	return out, nil
 }
 
 // ListPassRootProofs returns all durably recorded per-root proofs for passID.
@@ -502,7 +527,7 @@ func (s *FullPassStore) passRecords(ctx context.Context, scope db.ListFullPasses
 		if err := json.Unmarshal([]byte(r.ScannersJson), &scanners); err != nil {
 			return nil, fmt.Errorf("full pass %s scanners: %w", r.ID, err)
 		}
-		state, complete, proofsOwed, err := s.evaluatePassState(ctx, r.ID, r.StartOrder, reqRoots)
+		state, complete, proofsOwed, err := s.evaluatePassState(ctx, r.ID, reqRoots)
 		if err != nil {
 			return nil, err
 		}
@@ -533,7 +558,7 @@ func (s *FullPassStore) passRecords(ctx context.Context, scope db.ListFullPasses
 // no scanner owes it a scan and none of its scans is running. It is complete
 // when every required root is then proven and no proof is still owed; passes
 // without frozen roots never are.
-func (s *FullPassStore) evaluatePassState(ctx context.Context, passID string, startOrder int64, reqRoots []RequiredRoot) (string, bool, int64, error) {
+func (s *FullPassStore) evaluatePassState(ctx context.Context, passID string, reqRoots []RequiredRoot) (string, bool, int64, error) {
 	awaits, err := s.tx.queries.FullPassAwaitsScan(ctx, passID)
 	if err != nil {
 		return "", false, 0, err
@@ -552,38 +577,17 @@ func (s *FullPassStore) evaluatePassState(ctx context.Context, passID string, st
 	if err != nil {
 		return "", false, 0, err
 	}
-	sessions, err := s.tx.queries.ListFullPassSessions(ctx, passID)
+	owed, err := s.OwedPassProofs(ctx, passID)
 	if err != nil {
 		return "", false, 0, err
 	}
-	type proofKey struct{ rootID, audience string }
-	hasProof := make(map[proofKey]bool, len(proofs))
+	proofsOwed := int64(len(owed))
 	proofByRoot := make(map[string]PassRootProof, len(proofs))
 	for _, pr := range proofs {
-		hasProof[proofKey{rootID: pr.RootID, audience: pr.Audience}] = true
 		prev, exists := proofByRoot[pr.RootID]
 		if !exists || pr.Audience == PassCompletionAudience ||
 			(prev.Audience != PassCompletionAudience && (!prev.Complete || prev.Withheld) && (pr.Complete && !pr.Withheld)) {
 			proofByRoot[pr.RootID] = pr
-		}
-	}
-	var proofsOwed int64
-	if startOrder > 0 {
-		for _, req := range reqRoots {
-			if req.CanonicalPath == "" {
-				continue
-			}
-			if !slices.ContainsFunc(scans, func(sc db.CodeScans) bool { return sc.CanonicalPath == req.CanonicalPath }) {
-				continue
-			}
-			if !hasProof[proofKey{rootID: req.RootID, audience: PassCompletionAudience}] {
-				proofsOwed++
-			}
-			for _, sid := range sessions {
-				if aud := SessionProofAudience(sid); aud != "" && !hasProof[proofKey{rootID: req.RootID, audience: aud}] {
-					proofsOwed++
-				}
-			}
 		}
 	}
 	unproven := slices.ContainsFunc(reqRoots, func(req RequiredRoot) bool {
