@@ -243,6 +243,7 @@ func verifyRecoveredMountAndStackedChild(
 	testutil.FailErr(t, "checkpoint.NewPromoter failed", err)
 	if err := promoteStackedAndCommit(t, coord, recovery.StackedPromotionRequest{
 		ChildCheckpointID: "cp-nfs-child-C",
+		Unlanded:          []string{"cp-nfs-A"},
 		TargetRoots:       map[string]string{"primary": trunkDir},
 		Promoter:          promoter,
 	}); err != nil {
