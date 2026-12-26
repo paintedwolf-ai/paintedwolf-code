@@ -487,10 +487,20 @@ func testBackingFolderRefusalKeepsGitCheckpoint(t *testing.T) {
 	ctx := t.Context()
 	fx := newRecoveryFixture(t)
 	cpGit := publishGitCommitInView(t, fx, "w-git-backing", "view-git-backing", "cp-git-backing", true)
-	backingDir := fx.prepareRequest("view-git-backing").BackingDir
+	// Reopen the published bytes in a new view with no private Git activity.
+	const view = "restored"
+	backingDir := fx.prepareRequest(view).BackingDir
+	core, err := layeredfs.New(layeredfs.Config{
+		ViewID: view, BackingDir: backingDir,
+		Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: fx.trunkDir, IsPrimary: true}},
+	})
+	testutil.FailErr(t, "prepare restored view", err)
+	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "app.go"}, []byte("package main // cp-git-backing\n"), 0o644)
+	testutil.FailErr(t, "restore published bytes", err)
+	testutil.FailErr(t, "disconnect restored view", core.ReleaseView())
 	j, err := fx.coord.LoadWorkerJournal("w-git-backing")
 	testutil.FailErr(t, "load journal", err)
-	j.BackingDir = backingDir
+	j.ViewID, j.BackingDir = view, backingDir
 	testutil.FailErr(t, "save journal with backing dir", fx.coord.SaveWorkerJournal(j))
 
 	testutil.FailErr(t, "chmod backing read-only", os.Chmod(backingDir, 0o500))
@@ -499,8 +509,8 @@ func testBackingFolderRefusalKeepsGitCheckpoint(t *testing.T) {
 		_ = os.Chmod(staged, 0o700)
 		_ = os.Chmod(backingDir, 0o700)
 	})
-	if err := releaseWorker(t, fx.coord, "w-git-backing"); err == nil {
-		t.Fatal("ReleaseWorkerResult err = nil, want backing dir removal error")
+	if err := releaseWorker(t, fx.coord, "w-git-backing"); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("release = %v, want backing removal refused", err)
 	}
 	_, err = fx.coord.CollectGarbage(ctx)
 	testutil.FailErr(t, "collect while backing removal refused", err)
