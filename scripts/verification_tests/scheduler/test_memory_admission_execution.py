@@ -703,7 +703,7 @@ class MemoryAdmissionTests(unittest.TestCase):
                 "future": types.SimpleNamespace(result=lambda: 0),
                 "reservation": types.SimpleNamespace(entry={"requested_max": 4, "admitted_workers": 4},
                                                      peak_rss_mib=peak_part1),
-                "needs": [], "prior": None, "continuation_path": cont_path,
+                "needs": [], "continued_from": None, "continuation_path": cont_path,
             }
             with patch("verification_execute.host_memory_mib", return_value={"total_mib": 32 * MIB_PER_GIB}):
                 vexec.Executor.publish_stage(executor, job1)
@@ -714,7 +714,7 @@ class MemoryAdmissionTests(unittest.TestCase):
                     "result": {**job1["result"], "stage_id": "stage-002", "started_at": 25.0, "finished_at": 30.0},
                     "reservation": types.SimpleNamespace(entry={"requested_max": 4, "admitted_workers": 4},
                                                          peak_rss_mib=peak_part2),
-                    "prior": executor.continuations.pop("task:coverage:changes"),
+                    "continued_from": executor.continuations.pop("task:coverage:changes"),
                 }
                 vexec.Executor.publish_stage(executor, job2)
             return history.read_memory_peaks(q)
