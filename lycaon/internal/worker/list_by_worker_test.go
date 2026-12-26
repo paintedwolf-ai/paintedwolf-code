@@ -22,11 +22,11 @@ func TestListByWorkerIgnoresDamagedNeighborAndFailsOnDamagedSelf(t *testing.T) {
 	records := workerrecords.New(sqlDB)
 	coord := workerrecords.Actor{SessionID: "parent-1", Role: workerrecords.RoleCoordinator, PrincipalID: "parent-1"}
 
-	w1, err := records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create-w1"}, workerrecords.CreateSpec{
+	w1, err := records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create-w1"}, workerrecords.WorkerSpec{
 		Name: "w1", AgentType: "implementer", ChildSessionID: "child-1",
 	})
 	testutil.FailErr(t, "create w1", err)
-	w2, err := records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create-w2"}, workerrecords.CreateSpec{
+	w2, err := records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create-w2"}, workerrecords.WorkerSpec{
 		Name: "w2", AgentType: "implementer", ChildSessionID: "child-2",
 	})
 	testutil.FailErr(t, "create w2", err)

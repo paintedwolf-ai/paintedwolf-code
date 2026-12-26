@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/internal/workerroster"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ResourceTracker registers closers for lifecycle management.

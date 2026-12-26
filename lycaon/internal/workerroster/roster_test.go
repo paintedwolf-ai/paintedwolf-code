@@ -566,12 +566,13 @@ func TestBoardReadsConstantRowsWithLongHistory(t *testing.T) {
 func TestBoardWorkerReadsOnlyTargetWorker(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
-	w1 := f.create(t, "alpha", "child-alpha")
+	w1 := f.worker(t, "alpha", "implementer")
 	f.admit(t, w1, "job-alpha-1", api.WorkerStatusRunning)
 	f.touches["job-alpha-1"] = []string{"pkg/a.go"}
 
-	wClosed := f.create(t, "beta", "child-beta")
-	testutil.FailErr(t, "close beta", f.records.Close(ctx, f.coord, workerrecords.Op{ID: "close-beta"}, wClosed, "done"))
+	wClosed := f.worker(t, "beta", "implementer")
+	_, closeErr := f.records.Close(ctx, f.coord, workerrecords.Op{ID: "close-beta"}, wClosed, "done")
+	testutil.FailErr(t, "close beta", closeErr)
 
 	bw, ok, err := f.source.BoardWorker(ctx, "coord", w1)
 	testutil.FailErr(t, "BoardWorker open", err)
