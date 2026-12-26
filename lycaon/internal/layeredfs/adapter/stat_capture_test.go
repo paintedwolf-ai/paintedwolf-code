@@ -248,6 +248,27 @@ func TestASameSizeEditRightAfterTheManifestIsFound(t *testing.T) {
 	}
 }
 
+// A write that keeps the size and sets the old mtime back can fall into the same clock tick as the
+// capture before it.
+func TestEveryCaptureHoldsWhatTheFolderHolds(t *testing.T) {
+	adp, view := prepareClonedView(t, "same-tick", agedTree(t, 1))
+	path := filepath.Join(view.PrimaryWorkPath, "repeated.txt")
+	old := time.Now().Add(-time.Hour)
+	for round := range 200 {
+		for _, half := range []string{"a", "b"} {
+			content := fmt.Sprintf("%s%04d\n", half, round)
+			testutil.FailErr(t, "write", os.WriteFile(path, []byte(content), 0o644))
+			testutil.FailErr(t, "restore mtime", os.Chtimes(path, old, old))
+			captureView(t, adp, "same-tick")
+			held, err := view.Core.ReadFile(layeredfs.QualifiedPath{RootID: view.PrimaryRootID, Rel: "repeated.txt"})
+			testutil.FailErr(t, "read captured file", err)
+			if string(held) != content {
+				t.Fatalf("capture holds %q, the folder %q", held, content)
+			}
+		}
+	}
+}
+
 func TestStatRecordRules(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "f")
@@ -263,6 +284,15 @@ func TestStatRecordRules(t *testing.T) {
 	}
 	if rec.unchangedBy(info, rec.MtimeNS+racyWindow.Nanoseconds()) {
 		t.Fatal("an mtime inside the window of the manifest's time must count as changed")
+	}
+	captured := rec
+	captured.recordedNS = rec.CtimeNS + racyWindow.Nanoseconds()
+	if captured.unchangedBy(info, now) {
+		t.Fatal("a file whose stat changed inside the window of its capture must count as changed")
+	}
+	captured.recordedNS++
+	if !captured.unchangedBy(info, now) {
+		t.Fatal("a file that settled before its capture must count as unchanged")
 	}
 	for name, change := range map[string]func(*statRecord){
 		"size":  func(r *statRecord) { r.Size++ },

@@ -134,26 +134,14 @@ func presentObjects(ctx context.Context, repoRoot, commonGitDir string, oids []s
 // borrowingRepository is a scratch bare repository that reads objects from dirs and holds none.
 func borrowingRepository(stage string, dirs []string) (string, error) {
 	gitDir := filepath.Join(stage, "source.git")
-	for _, dir := range gitrepo.BorrowingMetadataDirs() {
-		if err := os.MkdirAll(filepath.Join(gitDir, dir), 0o700); err != nil {
-			return "", err
-		}
-	}
-	var alternates strings.Builder
+	var present []string
 	for _, dir := range dirs {
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			alternates.WriteString(dir + "\n")
+			present = append(present, dir)
 		}
 	}
-	files := map[string]string{
-		"HEAD":                    "ref: refs/heads/main\n",
-		"config":                  "[core]\n\trepositoryformatversion = 0\n\tbare = true\n",
-		"objects/info/alternates": alternates.String(),
-	}
-	for name, content := range files {
-		if err := os.WriteFile(filepath.Join(gitDir, name), []byte(content), 0o600); err != nil {
-			return "", err
-		}
+	if err := gitrepo.CreateBorrowing(gitDir, present...); err != nil {
+		return "", err
 	}
 	return gitDir, nil
 }

@@ -2061,6 +2061,7 @@ export const MESSAGE_KIND = {
   WORKER_ASSIGNMENT: "worker_assignment",
   WORKER_DECISION_ANSWER: "worker_decision_answer",
   CLOSEOUT_BLOCKED: "closeout_blocked",
+  PROMPT_NOT_RESTORED: "prompt_not_restored",
 } as const satisfies Record<string, MessageKind>;
 
 export const MESSAGE_LIVE_STATUS = {
@@ -3172,6 +3173,7 @@ export const WORKER_ROSTER_WORKSPACE_STATE = {
   REFRESHED: "refreshed",
   RESET: "reset",
   RECOVERING: "recovering",
+  UNREADABLE: "unreadable",
 } as const satisfies Record<string, WorkerRosterWorkspaceState>;
 
 export const WORKER_STATE = {

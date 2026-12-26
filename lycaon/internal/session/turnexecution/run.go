@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/submissionstate"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -79,7 +80,12 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	defer finishPromptExecution()
 	ctx = workercontext.WithJob(ctx, in.WorkerJobID)
 	finalOutputID, closeoutID := "", ""
+	opened := false
 	defer func() {
+		// A stop that comes before the opening message leaves its text in the chat.
+		if !opened && errors.Is(context.Cause(ctx), sessionexecution.ErrUserCancelled) {
+			runErr = errors.Join(runErr, m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in))
+		}
 		resp, runErr = m.finishTurn(ctx, turnExecution, finalOutputID, resp, runErr, outcome)
 	}()
 
@@ -153,6 +159,7 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	if err != nil {
 		return nil, err
 	}
+	opened = true
 	if newUserTurn {
 		m.Clocks.Anchor(ctx, id, openingMessageID)
 	}
@@ -189,7 +196,7 @@ type routedRequest struct {
 // workflow may also rewrite its text or change the session posture.
 func (m *Service) routeUserRequest(ctx context.Context, id string, sess *api.Session, in promptinput.Input, text string) (routedRequest, bool, error) {
 	if m.slash != nil {
-		if resp, handled, err := m.slash.TrySlashPrompt(ctx, id, text, in.SubmissionID); handled {
+		if resp, handled, err := m.slash.TrySlashPrompt(submissionstate.WithPrompt(ctx, id), id, text, in.SubmissionMessageID()); handled {
 			return routedRequest{response: resp}, true, err
 		}
 	}
@@ -225,11 +232,25 @@ func (m *Service) checkTurnAdmission(ctx context.Context, id string, sess *api.S
 
 	if err := m.Spend.Check(ctx, id, sess); err != nil {
 		if errors.Is(err, spendguard.ErrCeiling) {
-			return errors.Join(err, m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in))
+			return m.refuseTurn(context.WithoutCancel(ctx), id, sess, in, err)
 		}
 		slog.WarnContext(ctx, "check spend ceiling", "session_id", id, "error", err)
 	}
 	return nil
+}
+
+// refuseTurn keeps a refused prompt in the chat. It opens the turn first, because
+// only a turn tells which prompts one message was sent with, and ends it.
+func (m *Service) refuseTurn(ctx context.Context, id string, sess *api.Session, in promptinput.Input, refusal error) error {
+	if in.IsHostTurn() || in.SubmissionMessageID() == "" {
+		return refusal
+	}
+	turn, err := m.Turns.Begin(ctx, sess, in)
+	if err != nil {
+		return errors.Join(refusal, err)
+	}
+	refusal = errors.Join(refusal, m.Transcript.PreserveAcceptedPrompt(ctx, id, in))
+	return errors.Join(refusal, m.Turns.Finish(ctx, turn, "", nil, refusal))
 }
 
 func (m *Service) finishTurn(ctx context.Context, execution store.TurnExecution, outputID string, resp *promptresult.Result, runErr error, outcome *actionoutcome.Turn) (*promptresult.Result, error) {

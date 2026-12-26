@@ -24,7 +24,6 @@ type GitStatus struct {
 	StagedCount   int              `json:"staged_count"`
 	UnstagedCount int              `json:"unstaged_count"`
 	Files         []GitStatusEntry `json:"files,omitempty"`
-	RecentCommits []string         `json:"recent_commits,omitempty"`
 }
 
 // GitDiffStatEntry summarizes line changes for one path. Untracked marks a
@@ -37,23 +36,6 @@ type GitDiffStatEntry struct {
 	Untracked     bool   `json:"untracked,omitempty"`
 	BeforeBlobOID string `json:"before_blob_oid,omitempty"`
 	AfterBlobOID  string `json:"after_blob_oid,omitempty"`
-}
-
-// GitCommit is one entry from git_log.
-type GitCommit struct {
-	Hash    string    `json:"hash"`
-	Subject string    `json:"subject"`
-	Author  string    `json:"author"`
-	Date    time.Time `json:"date"`
-}
-
-// GitLogOpts configures git log queries.
-type GitLogOpts struct {
-	Limit  int
-	Offset int
-	Ref    string
-	Path   string
-	All    bool
 }
 
 // GitDiffOpts configures git diff queries. Staged compares the index against
@@ -126,13 +108,11 @@ type GitBranchEntry struct {
 
 // Commit paths are capped for argv and approval size; restore has a lower destructive scope limit.
 const (
-	DefaultGitShowMaxBytes      = 256 * 1024
-	DefaultGitBlameMaxLines     = 500
-	DefaultGitRestoreMaxPaths   = 20
-	DefaultGitCommitMaxPaths    = 500
-	DefaultGitLogPathMaxCommits = 50
-	DefaultGitLogDefaultCommits = 10
-	DefaultGitBranchesMax       = 100
+	DefaultGitShowMaxBytes    = 256 * 1024
+	DefaultGitBlameMaxLines   = 500
+	DefaultGitRestoreMaxPaths = 20
+	DefaultGitCommitMaxPaths  = 500
+	DefaultGitBranchesMax     = 100
 	// DefaultGitDiffPageBytes leaves room for JSON escaping below the compaction threshold.
 	DefaultGitDiffPageBytes = 5 << 10
 	// MaxGitDiffPageBytes permits pages that may be compacted in transit.
@@ -158,7 +138,6 @@ type GitManager interface {
 	UntrackedPaths(ctx context.Context, projectDir string, paths []string) ([]string, error)
 	UntrackedFileDiff(ctx context.Context, projectDir, rel string) (string, error)
 	DiffStat(ctx context.Context, projectDir string, opts GitDiffOpts) ([]GitDiffStatEntry, error)
-	Log(ctx context.Context, projectDir string, opts GitLogOpts) ([]GitCommit, error)
 	LastTouchByPath(ctx context.Context, projectDir string) (map[string]time.Time, error)
 	Show(ctx context.Context, projectDir string, opts GitShowOpts) (*GitShowResult, error)
 	TreeOIDs(ctx context.Context, projectDir, ref string, paths []string) (map[string]string, error)

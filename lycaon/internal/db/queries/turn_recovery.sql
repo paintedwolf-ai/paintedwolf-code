@@ -29,23 +29,37 @@ WHERE turn_attempts.status = 'running' AND turn_attempts.phase = 'finalizing'
         AND turns.session_id = ?
   );
 
--- name: CompleteSubmissionsForRecoveredTurnsForSession :exec
+-- name: CloseSubmissionsOfEndedTurnsForSession :exec
 UPDATE prompt_submissions
-SET status = 'complete',
+SET status = (
+        SELECT turns.status
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
     result_json = (
         SELECT turns.result_json
         FROM turn_submissions
         JOIN turns ON turns.id = turn_submissions.turn_id
         WHERE turn_submissions.submission_id = prompt_submissions.id
-          AND turns.status = 'complete'
     ),
-    error = '', completed_at = ?
+    error = (
+        SELECT turns.error
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
+    completed_at = ?
 WHERE prompt_submissions.session_id = ? AND prompt_submissions.status = 'running' AND EXISTS (
     SELECT 1
     FROM turn_submissions
     JOIN turns ON turns.id = turn_submissions.turn_id
     WHERE turn_submissions.submission_id = prompt_submissions.id
-      AND turns.status = 'complete'
+      AND turns.status NOT IN (
+          -- codegen:TurnStatus.unpublished:start
+          'running', 'recovering'
+          -- codegen:TurnStatus.unpublished:end
+      )
 );
 
 -- name: InterruptRunningTurnAttemptsForSession :exec
@@ -99,6 +113,18 @@ WHERE (sqlc.arg(session_filter) = '' OR t.session_id = sqlc.arg(session_filter))
         AND (json_extract(a.checkpoint_json, '$.provider_completed_output_id') IS NULL
              OR m.id = json_extract(a.checkpoint_json, '$.provider_completed_output_id'))
   );
+
+-- A canceled prompt never runs again, so neither does the turn it had opened.
+-- name: InterruptTurnsOfCanceledSubmissions :exec
+UPDATE turns
+SET status = 'interrupted', error = 'stopped before it ran again', revision = revision + 1,
+    updated_at = sqlc.arg(stamp), completed_at = sqlc.arg(stamp)
+WHERE status = 'recovering' AND EXISTS (
+    SELECT 1
+    FROM turn_submissions
+    JOIN prompt_submissions ON prompt_submissions.id = turn_submissions.submission_id
+    WHERE turn_submissions.turn_id = turns.id AND prompt_submissions.status = 'canceled'
+);
 
 -- name: InterruptUnpublishedAttempt :execrows
 UPDATE turn_attempts SET status = 'interrupted', error = sqlc.arg(reason),

@@ -2,5 +2,5 @@
 
 package layeredfs
 
-// ProbeNameFolding reports no folding where the platform offers no answer.
-func ProbeNameFolding(string) NameFolding { return NameFolding{} }
+// KnownNameFolding knows nothing where the platform offers no answer.
+func KnownNameFolding(string) (NameFolding, bool) { return NameFolding{}, false }

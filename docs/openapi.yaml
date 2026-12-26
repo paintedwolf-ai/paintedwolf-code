@@ -17266,10 +17266,6 @@ components:
         unstaged_count:
           type: integer
           minimum: 0
-        recent_commits:
-          type: array
-          items:
-            type: string
         others:
           type: array
           items:
@@ -23264,6 +23260,7 @@ components:
         - worker_assignment
         - worker_decision_answer
         - closeout_blocked
+        - prompt_not_restored
     MessageRole:
       type: string
       enum:
@@ -43866,6 +43863,7 @@ components:
         - refreshed
         - reset
         - recovering
+        - unreadable
     OverlayMergeSharedPath:
       x-go-generate: true
       type: object

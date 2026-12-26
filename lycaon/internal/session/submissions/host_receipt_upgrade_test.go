@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -71,12 +72,12 @@ func TestHostReceiptSurvivesUpgradeAndRetriesExactlyOnce(t *testing.T) {
 	svc := newAuthorshipService(t, st, "")
 	execute := svc.execute
 	calls := 0
-	svc.execute = func(ctx context.Context, session string, restored promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+	svc.execute = func(ctx context.Context, turn lifecycle.Turn, session string, restored promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 		calls++
 		if !restored.IsHostTurn() || restored.HostSignalID() != signal.ID || restored.SubmissionID != id {
 			t.Error("restored turn lost its host or operation identity")
 		}
-		return execute(ctx, session, restored, lock)
+		return execute(ctx, turn, session, restored, lock)
 	}
 	retry := func(input promptinput.Input) error {
 		_, err := svc.HostTurnWithAdmission(ctx, "chat", store.PromptSubmissionOriginLoopWake, input, nil)

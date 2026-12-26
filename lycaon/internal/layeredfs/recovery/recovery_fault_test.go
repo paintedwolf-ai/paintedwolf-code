@@ -341,6 +341,68 @@ func TestOverwriteAndDeleteAfterCheckpointACrashReconstructsA(t *testing.T) {
 	}
 }
 
+// losesContentAfterPrepare takes the checkpoint's content away once the next view is prepared.
+type losesContentAfterPrepare struct {
+	adapter.Adapter
+	blobs    string
+	prepared *adapter.PreparedView
+}
+
+func (a *losesContentAfterPrepare) Prepare(ctx context.Context, req adapter.PrepareRequest) (*adapter.PreparedView, error) {
+	view, err := a.Adapter.Prepare(ctx, req)
+	a.prepared = view
+	return view, errors.Join(err, os.RemoveAll(a.blobs))
+}
+
+// A view recovery cannot fill is gone with its Git, so the worker's folder asks for neither.
+func TestAnUnfinishedRecoveryLeavesNoViewBound(t *testing.T) {
+	for _, kind := range []string{"mounted", "copied"} {
+		t.Run(kind, func(t *testing.T) {
+			fx := newRecoveryFixture(t)
+			var adp adapter.Adapter = fx.mountedAdp
+			if kind == "copied" {
+				adp = adapter.NewEagerCopyAdapter()
+			}
+			const workerID = "worker-unfinished"
+			testutil.FailErr(t, "journal", fx.coord.SaveWorkerJournal(recovery.WorkerLifecycleJournal{
+				FormatVersion: recovery.FormatVersion, WorkerID: workerID, ViewID: "view-a",
+				TaskID: "task-a", ProjectID: "proj-a", AdapterID: adp.ID(),
+			}))
+			view, err := adp.Prepare(t.Context(), fx.prepareRequest("view-a"))
+			testutil.FailErr(t, "prepare", err)
+			_, err = view.Core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "app.go"}, []byte("package main // A\n"), 0o644)
+			testutil.FailErr(t, "edit", err)
+			pub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
+				Core: view.Core, Store: fx.cpStore, WorkerID: workerID, TaskID: "task-a", ProjectID: "proj-a", SourceGeneration: "gen-a",
+				SelectedRoots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: fx.trunkDir, IsPrimary: true}},
+			})
+			testutil.FailErr(t, "publisher", err)
+			_, err = pub.Publish(t.Context(), checkpoint.PublishRequest{CheckpointID: "cp-A"})
+			testutil.FailErr(t, "publish", err)
+			testutil.FailErr(t, "record", fx.coord.RecordTransition(workerID, view.ViewID, recovery.PhasePublication, recovery.StateCommitted, "cp-A", "publish", nil, false))
+			_, err = adp.Release(t.Context(), view.ViewID)
+			testutil.FailErr(t, "release", err)
+			fx.coord = fx.coordinatorOnBoot("boot-2")
+
+			losing := &losesContentAfterPrepare{Adapter: adp, blobs: filepath.Join(fx.cpStore.RootDir(), "blobs")}
+			if _, err := fx.coord.RecoverWorkerView(t.Context(), recovery.RecoverRequest{
+				WorkerID: workerID, NewViewID: "view-b", Adapter: losing, PrepareReq: fx.prepareRequest("view-b"),
+			}); err == nil {
+				t.Fatal("a view without its content was recovered")
+			}
+			if losing.prepared == nil {
+				t.Fatal("recovery prepared no view")
+			}
+			if _, managed, err := privategit.WorkerViewFolder(fx.gitMgr, losing.prepared.PrimaryWorkPath, workerID); managed || err != nil {
+				t.Fatalf("the abandoned view still answers for the worker: managed=%t err=%v", managed, err)
+			}
+			if _, err := adp.CommandAccess("view-b"); err == nil {
+				t.Fatal("the adapter still serves the abandoned view")
+			}
+		})
+	}
+}
+
 // An engine that exits in the same boot leaves working storage its next start resumes: the
 // worker's unsealed renames, deletions and edits come back and nothing is quarantined.
 func TestSameBootEngineExitResumesUnsealedWork(t *testing.T) {
@@ -382,6 +444,9 @@ func TestSameBootEngineExitResumesUnsealedWork(t *testing.T) {
 	defer func() { _, _ = fx.mountedAdp.Release(ctx, rec.ViewID) }()
 	if rec.ResumedWorkingState == nil || rec.QuarantinedWork != nil || rec.ViewID != viewA.ViewID || rec.PreparedView.BackingDir != viewA.BackingDir {
 		t.Fatalf("recovery did not resume: %+v", rec)
+	}
+	if _, managed, err := privategit.WorkerViewFolder(fx.gitMgr, rec.PreparedView.PrimaryWorkPath, workerID); err != nil || !managed {
+		t.Fatalf("the worker's Git does not find its folder after recovery: managed %t, %v", managed, err)
 	}
 	core := rec.PreparedView.Core
 	if got, err := core.ReadFile(qp("app.go")); err != nil || string(got) != "unsealed after A\n" {

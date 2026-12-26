@@ -62,14 +62,23 @@ func TestRecoverOrphanedTurnsClearsStuckBusy(t *testing.T) {
 
 func awaitIdleDisposition(t *testing.T, ch <-chan api.EventEnvelope) api.SessionIdleDisposition {
 	t.Helper()
+	defer testutil.TrackWaitPhase(t, "session idle disposition", testutil.WaitPhaseSessionIdlePublication)()
+	disposition, err := readIdleDisposition(t.Context(), ch)
+	testutil.FailErr(t, "await idle disposition", err)
+	return disposition
+}
+
+func readIdleDisposition(ctx context.Context, ch <-chan api.EventEnvelope) (api.SessionIdleDisposition, error) {
 	for {
 		select {
 		case envelope, ok := <-ch:
 			if !ok {
-				t.Fatal("event stream closed before a session idle event")
+				return "", fmt.Errorf("event stream closed before a session idle event")
 			}
 			raw, err := json.Marshal(envelope.Data)
-			testutil.FailErr(t, "marshal envelope data", err)
+			if err != nil {
+				return "", fmt.Errorf("marshal envelope data: %w", err)
+			}
 			var ev api.SessionEvent
 			if err := json.Unmarshal(raw, &ev); err != nil {
 				continue
@@ -77,11 +86,41 @@ func awaitIdleDisposition(t *testing.T, ch <-chan api.EventEnvelope) api.Session
 			if ev.Status != api.SessionStatusIdle {
 				continue
 			}
-			return ev.IdleDisposition
-		case <-t.Context().Done():
-			t.Fatal("no session idle event published")
-			return ""
+			return ev.IdleDisposition, nil
+		case <-ctx.Done():
+			return "", fmt.Errorf("no session idle event published: %w", ctx.Err())
 		}
+	}
+}
+
+func TestAwaitIdleDispositionHandlesUnrelatedEventsCloseAndCancel(t *testing.T) {
+	marshalEvent := func(v any) json.RawMessage {
+		t.Helper()
+		raw, err := json.Marshal(v)
+		testutil.FailErr(t, "marshal fixture event", err)
+		return raw
+	}
+	ch := make(chan api.EventEnvelope, 3)
+	ch <- api.EventEnvelope{Data: marshalEvent("unrelated-non-session-payload")}
+	ch <- api.EventEnvelope{Data: marshalEvent(api.SessionEvent{Status: api.SessionStatusBusy})}
+	ch <- api.EventEnvelope{Data: marshalEvent(api.SessionEvent{
+		Status:          api.SessionStatusIdle,
+		IdleDisposition: api.SessionIdleDispositionCompleted,
+	})}
+	if got := awaitIdleDisposition(t, ch); got != api.SessionIdleDispositionCompleted {
+		t.Fatalf("disposition = %q, want completed", got)
+	}
+
+	closed := make(chan api.EventEnvelope)
+	close(closed)
+	if _, err := readIdleDisposition(t.Context(), closed); err == nil {
+		t.Fatal("expected error on closed event stream")
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := readIdleDisposition(ctx, make(chan api.EventEnvelope)); err == nil {
+		t.Fatal("expected error on cancelled context")
 	}
 }
 

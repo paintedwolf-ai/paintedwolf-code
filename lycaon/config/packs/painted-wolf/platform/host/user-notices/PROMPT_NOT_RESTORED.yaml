@@ -1,0 +1,9 @@
+surfaces: [transcript]
+notification: { tier: non_catastrophic, scope: session }
+title: Prompt not restored
+message: >-
+  A canceled prompt could not be read, so its content is missing here.
+suggested_action: Send the prompt again if you still need it.
+scenarios:
+  - id: default
+    vars: {}

@@ -18,13 +18,12 @@ import (
 	brtypes "github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
-	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
-	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
 )
 
 type headerTimeoutError struct{}
@@ -315,7 +314,7 @@ func TestBedrockValidationIsARejectionNotATransportFault(t *testing.T) {
 }
 
 func TestBedrockInterruptedConverseResponseIsTypedFault(t *testing.T) {
-	outboundBefore := descriptors.Process().Snapshot().ByClass[descriptors.Outbound]
+	handles := resourceguard.CaptureHandles()
 	srv, calls, stop := converseServer(t, func(w http.ResponseWriter) bool {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Length", "4096")
@@ -365,9 +364,9 @@ func TestBedrockInterruptedConverseResponseIsTypedFault(t *testing.T) {
 	// A response read can report its error before the HTTP read loop closes the socket.
 	p.CloseIdleConnections()
 	stop()
-	testutil.WaitFor(t, "the interrupted Bedrock connections release their descriptor leases", func() bool {
-		return descriptors.Process().Snapshot().ByClass[descriptors.Outbound] == outboundBefore
-	})
+	if err := handles.Wait(resourceguard.DefaultHandleSettle); err != nil {
+		t.Fatalf("interrupted Bedrock connections did not release descriptor leases: %v", err)
+	}
 }
 
 func TestBedrockNearExpiryNonAdaptive429UsesSharedWaitAndPreservesRetryAfter(t *testing.T) {

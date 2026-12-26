@@ -27,6 +27,10 @@ type State struct {
 	// NoticeMessageID preserves the persisted notice message ID on a projected
 	// live tail kick without exposing it on the wire.
 	NoticeMessageID string
+	// OmittedFromOrd and OmittedThroughOrd carry the inclusive canonical
+	// ordinal interval omitted by a HistoryCoverage frame.
+	OmittedFromOrd    int64
+	OmittedThroughOrd int64
 }
 
 var roleProperties = map[Role]Properties{

@@ -21,6 +21,7 @@ from toolchain import python_tools
 
 REQUIREMENTS = Path(__file__).resolve().with_name("requirements.txt")
 STARTUP = """import os, sys
+_pw_prev_cov_start = os.environ.get("COVERAGE_PROCESS_START")
 os.environ["COVERAGE_PROCESS_START"] = {rc!r}
 # A parent's coverage.py hands an exec'd child its own configuration this way; this hook decides.
 os.environ.pop("COVERAGE_PROCESS_CONFIG", None)
@@ -31,6 +32,12 @@ try:
         open(os.path.join({data!r}, "started.%d" % os.getpid()), "a").close()
 except Exception:
     pass
+finally:
+    if _pw_prev_cov_start is None:
+        os.environ.pop("COVERAGE_PROCESS_START", None)
+    else:
+        os.environ["COVERAGE_PROCESS_START"] = _pw_prev_cov_start
+    del _pw_prev_cov_start
 """
 
 

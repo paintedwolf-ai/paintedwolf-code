@@ -89,7 +89,7 @@ func runAdvanceWorkload(t *testing.T, window int, cfg compaction.CompactionConfi
 				held = append(held, row)
 			}
 			if messageview.IsHistoryCoverageNotice(row) {
-				from, to, ok := parseOmissionSignal(row.HostSignalID)
+				from, to, ok := coverageNoticeInterval(row)
 				if !ok {
 					t.Fatalf("step %d: omission notice without its interval: %+v", step, row)
 				}

@@ -321,7 +321,7 @@ func commitTaskCheckpoint(t *testing.T, task *api.WorkerTask, roots []projectroo
 	t.Helper()
 	txn, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "promotion"})
 	testutil.FailErr(t, "begin transaction", err)
-	if err := session.ApplyTaskCheckpoint(t.Context(), txn, task, roots, checkpointID); err != nil {
+	if err := session.ApplyTaskCheckpoint(t.Context(), txn, task, roots, checkpointID, nil); err != nil {
 		return err
 	}
 	return txn.Commit()
@@ -485,9 +485,13 @@ func TestEachRoundOpensItsOwnCheckpointInASharedLane(t *testing.T) {
 		testutil.FailErr(t, "Publish "+id, err)
 	}
 	bindCheckpoint("chk-round-2")
-	session.SetRoundCheckpoints(func(jobID string) (string, bool) {
+	readErr := errors.New("round checkpoint read failed")
+	session.SetRoundCheckpoints(func(jobID string) (string, bool, error) {
+		if jobID == "job-unreadable" {
+			return "", false, readErr
+		}
 		cp, ok := map[string]string{"job-1": "chk-round-1", "job-2": "chk-round-2"}[jobID]
-		return cp, ok
+		return cp, ok, nil
 	})
 	t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
@@ -498,6 +502,85 @@ func TestEachRoundOpensItsOwnCheckpointInASharedLane(t *testing.T) {
 		if !ok || manifest.CheckpointID != want {
 			t.Fatalf("%s opened %q, want %q", job, manifest.CheckpointID, want)
 		}
+	}
+	unreadable := &api.WorkerTask{ID: "job-unreadable", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: lane, Scope: &scope}
+	if _, manifest, _, err := session.OpenTaskCheckpointStore(unreadable, ""); !errors.Is(err, readErr) {
+		t.Fatalf("unreadable round opened %q with err=%v, want %v", manifest.CheckpointID, err, readErr)
+	}
+	roots := []projectroot.RootRef{{ID: "primary", Label: "primary", Path: primary, IsPrimary: true}}
+	if err := session.RevalidateTaskCheckpointPreview(t.Context(), unreadable, roots, &checkpoint.PromotionPreview{CheckpointID: "chk-round-1"}); !errors.Is(err, readErr) {
+		t.Fatalf("revalidate unreadable round err=%v, want %v", err, readErr)
+	}
+}
+
+// A round whose own checkpoint A is lost keeps its unreadable mark when the round
+// lookup fails: the store is asked once, an error is returned, and the folder's
+// newer checkpoint B is not opened or substituted.
+func TestOpenTaskCheckpointStoreFailedRoundLookupKeepsUnreadableMark(t *testing.T) {
+	primary, lane := t.TempDir(), t.TempDir()
+	testutil.FailErr(t, "write primary", os.WriteFile(filepath.Join(primary, "total.go"), []byte("v0\n"), 0o644))
+	store, bindCheckpoint := recoveryStoreFor(t, lane, primary)
+	publishNamedCheckpoint(t, store, bindCheckpoint, primary, "chk-round-b", func(core *layeredfs.Core) {
+		_, err := core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "total.go"}, []byte("vB\n"), 0o644)
+		testutil.FailErr(t, "write B", err)
+	})
+	// Folder now points at B; checkpoint A was never stored (lost).
+	readErr := errors.New("round checkpoint lookup failed")
+	var failLookup bool
+	var lookups int
+	session.SetRoundCheckpoints(func(jobID string) (string, bool, error) {
+		lookups++
+		if failLookup {
+			return "", false, readErr
+		}
+		if jobID == "job-a" {
+			return "chk-round-a", true, nil
+		}
+		return "", false, nil
+	})
+	t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
+
+	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
+	taskA := &api.WorkerTask{ID: "job-a", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: lane, Scope: &scope}
+
+	// Opening job-a with lost checkpoint A sets the unreadable mark and asks once.
+	lookups = 0
+	var unreadableErr *session.ResultUnreadableError
+	if _, manifest, _, err := session.OpenTaskCheckpointStore(taskA, ""); !errors.As(err, &unreadableErr) || !errors.Is(err, checkpoint.ErrCheckpointNotFound) {
+		t.Fatalf("lost checkpoint A opened %q with err=%v, want ResultUnreadableError(ErrCheckpointNotFound)", manifest.CheckpointID, err)
+	}
+	if lookups != 1 {
+		t.Fatalf("first open performed %d round lookups, want 1", lookups)
+	}
+	if !session.ResultUnreadable(taskA.ID) {
+		t.Fatal("ResultUnreadable(job-a) = false after missing checkpoint A, want true")
+	}
+
+	// Now the round lookup fails once: must return the lookup error, keep the
+	// unreadable mark, ask once, and never substitute or open folder checkpoint B.
+	failLookup = true
+	lookups = 0
+	if _, manifest, _, err := session.OpenTaskCheckpointStore(taskA, ""); !errors.Is(err, readErr) || manifest.CheckpointID != "" {
+		t.Fatalf("failed lookup opened %q with err=%v, want empty manifest and %v", manifest.CheckpointID, err, readErr)
+	}
+	if lookups != 1 {
+		t.Fatalf("failed lookup performed %d round lookups, want 1", lookups)
+	}
+	if !session.ResultUnreadable(taskA.ID) {
+		t.Fatal("failed round lookup cleared ResultUnreadable(job-a), want mark preserved")
+	}
+
+	// A failed lookup on a job without the mark neither sets it nor opens B.
+	fresh := &api.WorkerTask{ID: "job-fresh-lookup-fail", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: lane, Scope: &scope}
+	lookups = 0
+	if _, manifest, _, err := session.OpenTaskCheckpointStore(fresh, ""); !errors.Is(err, readErr) || manifest.CheckpointID != "" {
+		t.Fatalf("fresh failed lookup opened %q with err=%v, want empty manifest and %v", manifest.CheckpointID, err, readErr)
+	}
+	if lookups != 1 {
+		t.Fatalf("fresh failed lookup performed %d round lookups, want 1", lookups)
+	}
+	if session.ResultUnreadable(fresh.ID) {
+		t.Fatal("failed round lookup set ResultUnreadable on fresh job, want false")
 	}
 }
 

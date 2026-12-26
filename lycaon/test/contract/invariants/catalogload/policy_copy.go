@@ -52,17 +52,15 @@ var policyCopy = []invariants.Invariant{{
 	},
 }, {
 	// A shipped policy unit is reachable: a hint ships copy beyond its bare
-	// code, and only a deprecated unit with a successor may never apply.
+	// code, and a rule can apply.
 	Name:    "shipped-policy-units-are-reachable",
 	Anchors: []invariants.Anchor{invariants.Func("internal/guidance", "NormalizeRejectCodeView")},
 	Check: func(r *invariants.Run) {
 		for _, rel := range r.Glob(policyGlob) {
 			var unit struct {
-				ID        string `yaml:"id"`
-				Kind      string `yaml:"kind"`
-				When      string `yaml:"when"`
-				Status    string `yaml:"x-paintedwolf-status"`
-				Successor string `yaml:"x-paintedwolf-successor"`
+				ID   string `yaml:"id"`
+				Kind string `yaml:"kind"`
+				When string `yaml:"when"`
 			}
 			raw := r.Bytes(rel)
 			r.Must(yaml.Unmarshal(raw, &unit))
@@ -74,8 +72,7 @@ var policyCopy = []invariants.Invariant{{
 					r.Report("%s: hint ships no copy beyond its bare code", rel)
 				}
 			}
-			retired := strings.TrimSpace(unit.Status) == "deprecated" && strings.TrimSpace(unit.Successor) != ""
-			if strings.TrimSpace(unit.When) == "false" && !retired {
+			if strings.TrimSpace(unit.When) == "false" {
 				r.Report("%s: when 'false' is unreachable; the agent would receive the bare code %s", rel, unit.ID)
 			}
 		}

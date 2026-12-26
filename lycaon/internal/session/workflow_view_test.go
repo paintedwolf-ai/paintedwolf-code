@@ -144,14 +144,9 @@ func (r *recordingWorkflowView) TryResolveUserFeedback(ctx context.Context, sess
 	return r.feedbackErr
 }
 
-func (r *recordingWorkflowView) StampAndAppendMessages(ctx context.Context, sessionID string, msgs ...api.Message) error {
-	r.record("StampAndAppendMessages")
+func (r *recordingWorkflowView) StampMessages(ctx context.Context, sessionID string, msgs []api.Message) error {
+	r.record("StampMessages")
 	return nil
-}
-
-func (r *recordingWorkflowView) StampAndAppendWorkerNotice(ctx context.Context, sessionID string, msg api.Message, _ api.WorkerResultRef) (api.Message, error) {
-	r.record("StampAndAppendWorkerNotice")
-	return msg, nil
 }
 
 func (r *recordingWorkflowView) AnnouncePendingAsk(ctx context.Context, sessionID string) {

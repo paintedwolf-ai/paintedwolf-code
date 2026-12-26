@@ -69,8 +69,8 @@ func (m *Service) OfferOrder(sessionID string, present []string) []string {
 	return ledger.OfferOrder(sessionID, present)
 }
 
-// StandingActivations returns the active request_tools activations bound to
-// current standing membership for sessionID without consuming them.
+// StandingActivations returns the loads whose tools still stand, with what
+// decided each.
 func (m *Service) StandingActivations(sessionID string) []modelcall.StandingActivation {
 	if m == nil {
 		return nil
@@ -81,10 +81,11 @@ func (m *Service) StandingActivations(sessionID string) []modelcall.StandingActi
 	}
 	out := make([]modelcall.StandingActivation, len(records))
 	for i, rec := range records {
-		out[i] = modelcall.StandingActivation{
-			ID:    rec.ID,
-			Tools: rec.Tools,
+		authority := modelcall.StandingAuthorityTurnLoad
+		if rec.Requested {
+			authority = modelcall.StandingAuthorityRequestTools
 		}
+		out[i] = modelcall.StandingActivation{ID: rec.ID, Authority: authority, Tools: rec.Tools}
 	}
 	return out
 }

@@ -3,13 +3,16 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -126,8 +129,23 @@ type MergeService struct {
 func (s *MergeService) PreviewForSession(ctx context.Context, sessionID, jobID, detail string, paths []string) (api.WorkerMergeResult, error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
 	out, err := s.previewForSession(ctx, sessionID, jobID, detail, paths)
+	err = s.refuseUnreadableResult(ctx, jobID, err)
 	s.nameOverlaps(ctx, &out)
 	return out, err
+}
+
+// refuseUnreadableResult says what is left of a result whose saved copy is gone.
+func (s *MergeService) refuseUnreadableResult(ctx context.Context, jobID string, err error) error {
+	var unreadable *session.ResultUnreadableError
+	if !errors.As(err, &unreadable) {
+		return err
+	}
+	slog.WarnContext(ctx, "worker result cannot be read", "job_id", jobID, "err", err)
+	data := map[string]any{"job_id": strings.TrimSpace(jobID)}
+	if info, statErr := os.Stat(unreadable.WorkspaceRoot); statErr == nil && info.IsDir() {
+		data["path"] = unreadable.WorkspaceRoot
+	}
+	return s.reject(ctx, policycode.OverlayResultUnreadable, data)
 }
 
 func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, detail string, paths []string) (api.WorkerMergeResult, error) {
@@ -188,11 +206,13 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	if entriesErr == nil {
 		attachOverlayChangedEntries(&out, entries, mergePaths)
 	}
-	assessment, err := s.assessMerge(ctx, sessionID, task, mergePaths, checkpointID)
+	assessment, err := s.assessMerge(ctx, sessionID, task, mergePaths, checkpointID, nil)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
-	fillMergeResult(&out, assessment, opts)
+	if err := fillMergeResult(ctx, &out, assessment, opts); err != nil {
+		return api.WorkerMergeResult{}, err
+	}
 	s.attachPromoteSpill(out.SpillHostDir, jobID, &out, assessment)
 	s.registerReconcilePaths(sessionID, assessment)
 	enrichMergeChangedPaths(&out, *task, s.reports(), ctx)
@@ -282,11 +302,12 @@ func (s *MergeService) attachSourceEvidence(ctx context.Context, task *api.Worke
 	out.SourceEvidence = ev
 }
 
-func (s *MergeService) assessMerge(ctx context.Context, sessionID string, task *api.WorkerTask, mergePaths []string, checkpointID string) (PromoteAssessment, error) {
+// assessMerge assesses mergePaths, given the choices already made for a checkpoint's paths.
+func (s *MergeService) assessMerge(ctx context.Context, sessionID string, task *api.WorkerTask, mergePaths []string, checkpointID string, choices map[string]checkpoint.ConflictResolution) (PromoteAssessment, error) {
 	if task == nil {
 		return PromoteAssessment{}, nil
 	}
-	if assessment, ok, err := assessCheckpointTask(ctx, s, sessionID, task, mergePaths, checkpointID); ok || err != nil {
+	if assessment, ok, err := assessCheckpointTask(ctx, s, sessionID, task, mergePaths, checkpointID, choices); ok || err != nil {
 		return assessment, err
 	}
 	return AssessPromotePaths3Way(ctx, s, sessionID, task, mergePaths)

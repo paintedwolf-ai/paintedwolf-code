@@ -2,6 +2,7 @@ package gitrepo
 
 import (
 	"bufio"
+	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
@@ -67,14 +68,12 @@ func alternates(objects string, depth int) []string {
 	if depth >= maxAlternateDepth {
 		return nil
 	}
-	// #nosec G304 -- the alternates file is fixed inside the object store.
-	file, err := os.Open(filepath.Join(objects, "info", "alternates"))
+	raw, err := File(filepath.Join(objects, "info", "alternates")).Read(MaxConfigBytes)
 	if err != nil {
 		return nil
 	}
-	defer func() { _ = file.Close() }()
 	var out []string
-	scanner := bufio.NewScanner(file)
+	scanner := bufio.NewScanner(bytes.NewReader(raw))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {

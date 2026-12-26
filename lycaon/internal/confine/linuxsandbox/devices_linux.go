@@ -3,7 +3,9 @@
 package linuxsandbox
 
 import (
+	"bytes"
 	"os"
+	"strconv"
 
 	"golang.org/x/sys/unix"
 )
@@ -15,11 +17,9 @@ var devNodes = []string{"null", "zero", "full", "random", "urandom", "tty"}
 // pseudo-terminals, a fresh shared-memory tmpfs, and the descriptor links. Raw
 // disks and other devices are absent rather than denied.
 //
-// A command gets its own devpts instance, because the kernel refuses a ptmx
-// bound alone: it finds the instance through the pts directory beside the node,
-// which only a whole devtmpfs mount would provide. A command whose standard
-// streams are a host terminal keeps the host's instance instead, so that
-// terminal keeps its name; it cannot allocate another.
+// A command gets its own devpts instance, which holds the terminals it
+// allocates and no others. A terminal it is started on belongs to the host's
+// instance; it alone is added, as /dev/console, so programs can find its name.
 func mountDev() error {
 	clones := map[string]int{}
 	defer func() {
@@ -27,31 +27,25 @@ func mountDev() error {
 			_ = unix.Close(fd)
 		}
 	}()
+	sources := map[string]string{}
 	for _, name := range devNodes {
-		fd, err := unix.OpenTree(unix.AT_FDCWD, "/dev/"+name, unix.OPEN_TREE_CLONE|unix.O_CLOEXEC)
+		sources[name] = "/dev/" + name
+	}
+	if terminal := hostTerminalOnStandardStreams(); terminal != "" {
+		sources["console"] = terminal
+	}
+	for name, source := range sources {
+		fd, err := unix.OpenTree(unix.AT_FDCWD, source, unix.OPEN_TREE_CLONE|unix.O_CLOEXEC)
 		if err != nil {
-			return mountFailure("/dev/"+name, err)
+			return mountFailure(source, err)
 		}
 		clones[name] = fd
 	}
-	ptmxLink := ""
-	if !hostTerminalOnStandardStreams() {
-		if fd, err := newDevpts(); err == nil {
-			clones["pts"] = fd
-			ptmxLink = "pts/ptmx"
-		}
+	pts, err := newDevpts()
+	if err != nil {
+		return mountFailure("/dev/pts", err)
 	}
-	if ptmxLink == "" {
-		if fd, err := cloneTree("/dev/pts"); err == nil {
-			clones["pts"] = fd
-		}
-		ptmxLink, _ = os.Readlink("/dev/ptmx")
-		if ptmxLink == "" {
-			if fd, err := unix.OpenTree(unix.AT_FDCWD, "/dev/ptmx", unix.OPEN_TREE_CLONE|unix.O_CLOEXEC); err == nil {
-				clones["ptmx"] = fd
-			}
-		}
-	}
+	clones["pts"] = pts
 	dev, err := newTmpfs("0755", maskTmpfsSize)
 	if err != nil {
 		return mountFailure("/dev", err)
@@ -75,12 +69,7 @@ func mountDev() error {
 			return mountFailure(target, err)
 		}
 	}
-	if ptmxLink != "" {
-		if err := os.Symlink(ptmxLink, "/dev/ptmx"); err != nil {
-			return mountFailure("/dev/ptmx", err)
-		}
-	}
-	for link, target := range map[string]string{"fd": "/proc/self/fd", "stdin": "/proc/self/fd/0", "stdout": "/proc/self/fd/1", "stderr": "/proc/self/fd/2"} {
+	for link, target := range map[string]string{"ptmx": "pts/ptmx", "fd": "/proc/self/fd", "stdin": "/proc/self/fd/0", "stdout": "/proc/self/fd/1", "stderr": "/proc/self/fd/2"} {
 		if err := os.Symlink(target, "/dev/"+link); err != nil {
 			return mountFailure("/dev/"+link, err)
 		}
@@ -108,19 +97,71 @@ const (
 	unixPtySlaveMajorLast  = 143
 )
 
-// hostTerminalOnStandardStreams reports a pseudo-terminal slave on a standard
-// stream, which can only have come from outside this mount namespace.
-func hostTerminalOnStandardStreams() bool {
+// hostTerminalOnStandardStreams returns the path of a pseudo-terminal slave on
+// a standard stream, which can only have come from outside this mount
+// namespace, or "" without one.
+func hostTerminalOnStandardStreams() string {
 	for fd := range 3 {
-		var st unix.Stat_t
-		if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFCHR {
+		var stream, named unix.Stat_t
+		if unix.Fstat(fd, &stream) != nil || stream.Mode&unix.S_IFMT != unix.S_IFCHR {
 			continue
 		}
-		if major := unix.Major(uint64(st.Rdev)); major >= unixPtySlaveMajorFirst && major <= unixPtySlaveMajorLast {
-			return true
+		index, ok := terminalIndex(uint64(stream.Rdev))
+		if !ok {
+			continue
+		}
+		path := "/dev/pts/" + strconv.FormatUint(index, 10)
+		if unix.Stat(path, &named) == nil && named.Dev == stream.Dev && named.Ino == stream.Ino {
+			return path
 		}
 	}
-	return false
+	return ""
+}
+
+// controllingTerminal returns the path at which the performer reaches the
+// controlling terminal of process pid. /dev/tty is the performer's own, which
+// is that of every process still in the session the sandbox started in; any
+// other session's terminal was allocated in the sandbox's devpts instance.
+func controllingTerminal(pid int) (string, unix.Errno) {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return "", unix.ENXIO
+	}
+	session, device, ok := parseSession(raw)
+	started, err := unix.Getsid(0)
+	if !ok || err != nil {
+		return "", unix.ENXIO
+	}
+	if session == started {
+		return "/dev/tty", 0
+	}
+	index, ok := terminalIndex(device)
+	if !ok {
+		return "", unix.ENXIO
+	}
+	return "/dev/pts/" + strconv.FormatUint(index, 10), 0
+}
+
+// parseSession reads the session and the controlling terminal's device from a
+// process's stat record. The command name before them may hold anything but
+// ends at the last parenthesis.
+func parseSession(stat []byte) (session int, device uint64, ok bool) {
+	fields := bytes.Fields(stat[bytes.LastIndexByte(stat, ')')+1:])
+	if len(fields) < 5 {
+		return 0, 0, false
+	}
+	session, sessionErr := strconv.Atoi(string(fields[3]))
+	device, deviceErr := strconv.ParseUint(string(fields[4]), 10, 32)
+	return session, device, sessionErr == nil && deviceErr == nil
+}
+
+// terminalIndex is a pseudo-terminal slave's number in its devpts instance.
+func terminalIndex(device uint64) (uint64, bool) {
+	major, minor := unix.Major(device), unix.Minor(device)
+	if major < unixPtySlaveMajorFirst || major > unixPtySlaveMajorLast {
+		return 0, false
+	}
+	return uint64(major-unixPtySlaveMajorFirst)<<8 | uint64(minor), true
 }
 
 // newDevpts creates a devpts instance only this sandbox can reach.

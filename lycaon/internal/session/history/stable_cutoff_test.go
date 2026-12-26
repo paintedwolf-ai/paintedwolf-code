@@ -349,7 +349,9 @@ func TestTighterFitFeedsLaterProjectionAC_KV_04(t *testing.T) {
 		testutil.FailErr(t, "append exchange", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, turnExchange(1000+step, body)...))
 		history, err := svc.Load(t.Context(), sess)
 		testutil.FailErr(t, "load", err)
-		fitted, err := svc.FitRequest(t.Context(), sess, history, requestFor(sess, frame, history), budgets, nil)
+		req := requestFor(sess, frame, history)
+		req.Provenance = &modelcall.PromptProvenance{AgentID: "coordinator"}
+		fitted, err := svc.FitRequest(t.Context(), sess, history, req, budgets, nil)
 		testutil.FailErr(t, "fit", err)
 		assertPairedExchanges(t, fitted.Messages)
 		if input := modelcall.EstimateRequestInput(fitted); input > cfg.HardCeilingTokens {
@@ -380,8 +382,10 @@ func TestTighterFitFeedsLaterProjectionAC_KV_04(t *testing.T) {
 			t.Fatalf("advance of %d rows from %d: an independent sliding cutoff", starts[i]-starts[i-1], starts[i-1])
 		}
 	}
-	if facts := svc.cutoffs.takeFacts(sess.ID); facts.FitOrd != starts[len(starts)-1] {
-		t.Fatalf("final start %d did not come from the fit: %+v", starts[len(starts)-1], facts)
+	history, err := svc.Load(t.Context(), sess)
+	testutil.FailErr(t, "load final", err)
+	if held, _ := svc.cutoffs.peekHeldFitMark(svc.cutoffKey(t.Context(), sess, cfg, nil), sess.ID, history); held.ord != starts[len(starts)-1] {
+		t.Fatalf("final start %d did not come from the fit: fit=%+v", starts[len(starts)-1], held)
 	}
 	if held := svc.cutoffs.heldWorkingSet(sess.ID); held < starts[len(starts)-1] {
 		t.Fatalf("working set %d stayed below the fit cut %d", held, starts[len(starts)-1])
@@ -402,24 +406,30 @@ func TestSecondCollapseSignatureHoldsBehindAViewAC_KV_07(t *testing.T) {
 	frame := strings.Repeat("Standing instructions. ", 400)
 	budgets := fixedBudgets{window: cfg.ModelContextWindow}
 	var previous []api.Message
+	var prevHistory modelcall.HistoryCutState
 	moved, held := 0, 0
 	for step := range 120 {
 		testutil.FailErr(t, "append exchange", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, turnExchange(3000+step, body)...))
 		history, err := svc.Load(t.Context(), sess)
 		testutil.FailErr(t, "load", err)
-		fitted, err := svc.FitRequest(t.Context(), sess, history, requestFor(sess, frame, history), budgets, nil)
+		req := requestFor(sess, frame, history)
+		req.Provenance = &modelcall.PromptProvenance{AgentID: "coordinator"}
+		fitted, err := svc.FitRequest(t.Context(), sess, history, req, budgets, nil)
 		testutil.FailErr(t, "fit", err)
+		curHistory := fitted.Provenance.History
 		if previous != nil {
 			if common := commonRows(previous, fitted.Messages); common == len(previous) {
 				held++
 			} else {
 				moved++
-				if fitted.Debug.HistoryCut.Change == "" {
+				facts, _ := curHistory.Transition(prevHistory, prevHistory.Present)
+				if facts.Change == "" {
 					t.Fatalf("step %d: first difference at %s with no cutoff change", step, previous[common].ID)
 				}
 			}
 		}
 		previous = fitted.Messages
+		prevHistory = curHistory
 	}
 	t.Logf("held %d, moved %d", held, moved)
 	if moved*16 > (moved+held)*2 {
@@ -435,24 +445,37 @@ func TestCutoffStateInvalidatesAndRebuildsAC_KV_08(t *testing.T) {
 		seedTurn(t, sqlStore, sess.ID, 100, "recorded observation")
 		return svc, sqlStore, sess
 	}
-	project := func(t *testing.T, svc *Service, sess *api.Session) (int64, modelcall.HistoryCutFacts) {
+	project := func(t *testing.T, svc *Service, sess *api.Session, prev *modelcall.HistoryCutState) (int64, modelcall.HistoryCutFacts) {
 		t.Helper()
 		history, err := svc.Load(t.Context(), sess)
 		testutil.FailErr(t, "load", err)
-		start := svc.cutoffs.holdWorkingSet(svc.cutoffKey(t.Context(), sess, svc.compactionConfig(t.Context(), sess), nil), sess.ID, history, activeTurnAllocation(svc.compactionConfig(t.Context(), sess)))
-		return start, svc.cutoffs.takeFacts(sess.ID)
+		key := svc.cutoffKey(t.Context(), sess, svc.compactionConfig(t.Context(), sess), nil)
+		start, workMark, workDim, _ := svc.cutoffs.holdWorkingSetMark(key, sess.ID, history, activeTurnAllocation(svc.compactionConfig(t.Context(), sess)))
+		tailMark, tailDim := svc.cutoffs.peekTailMark(key, sess.ID, history)
+		cur := buildHistoryCutState(requestBuild{
+			key:             key,
+			tail:            tailMark,
+			tailDim:         tailDim,
+			work:            workMark,
+			workDim:         workDim,
+			canonicalSource: history,
+		}, history, history, svc.cutoffs.consumeRebuilt(sess.ID))
+		facts, _ := cur.Transition(*prev, prev.Present)
+		*prev = cur
+		return start, facts
 	}
 	t.Run("cache loss is one explained reset then stable appends", func(t *testing.T) {
 		svc, sqlStore, sess := setup(t)
-		first, _ := project(t, svc, sess)
+		var prev modelcall.HistoryCutState
+		first, _ := project(t, svc, sess, &prev)
 		svc.ForgetSessionState(sess.ID)
-		rebuilt, facts := project(t, svc, sess)
+		rebuilt, facts := project(t, svc, sess, &prev)
 		if facts.Change != cutoffRebuilt || rebuilt != first {
 			t.Fatalf("rebuilt start %d (first %d), change %q", rebuilt, first, facts.Change)
 		}
 		for i := range 8 {
 			testutil.FailErr(t, "append exchange", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, turnExchange(4000+i, "recorded observation")...))
-			held, facts := project(t, svc, sess)
+			held, facts := project(t, svc, sess, &prev)
 			if held != rebuilt || facts.Change != "" {
 				t.Fatalf("append %d: start %d, change %q", i, held, facts.Change)
 			}
@@ -463,17 +486,18 @@ func TestCutoffStateInvalidatesAndRebuildsAC_KV_08(t *testing.T) {
 		key := svc.cutoffKey(t.Context(), sess, cfg, nil)
 		rows := ordExchange(40, "x")
 		svc.cutoffs.update(sess.ID, key, rows, func(st *cutoffState) { st.fit = markRow(rows[0]) })
-		_ = svc.cutoffs.takeFacts(sess.ID)
+		prev := buildHistoryCutState(requestBuild{key: key, fit: markRow(rows[0]), canonicalSource: rows}, rows, rows, false)
 		replaced := []api.Message{{ID: "other", Ord: 40, Role: api.MessageRoleAssistant}, {ID: "next", Ord: 41, Role: api.MessageRoleAssistant}}
-		if held, _ := svc.cutoffs.heldFit(key, sess.ID, replaced); held != 0 {
-			t.Fatalf("held %d across a replaced row", held)
+		if held, _ := svc.cutoffs.heldFitMark(key, sess.ID, replaced); held.ord != 0 {
+			t.Fatalf("held %d across a replaced row", held.ord)
 		}
-		if facts := svc.cutoffs.takeFacts(sess.ID); facts.Change != cutoffLineageChanged {
+		cur := buildHistoryCutState(requestBuild{key: key, canonicalSource: replaced}, replaced, replaced, false)
+		if facts, _ := cur.Transition(prev, true); facts.Change != cutoffLineageChanged {
 			t.Fatalf("change = %q", facts.Change)
 		}
 		svc.cutoffs.update(sess.ID, key, rows, func(st *cutoffState) { st.fit = markRow(rows[0]) })
-		if held, _ := svc.cutoffs.heldFit(key, sess.ID, []api.Message{{ID: "early", Ord: 39, Role: api.MessageRoleAssistant}}); held != 0 {
-			t.Fatalf("held %d past a rewound tail", held)
+		if held, _ := svc.cutoffs.heldFitMark(key, sess.ID, []api.Message{{ID: "early", Ord: 39, Role: api.MessageRoleAssistant}}); held.ord != 0 {
+			t.Fatalf("held %d past a rewound tail", held.ord)
 		}
 	})
 	t.Run("window change and published view reset the key", func(t *testing.T) {
@@ -481,18 +505,21 @@ func TestCutoffStateInvalidatesAndRebuildsAC_KV_08(t *testing.T) {
 		key := svc.cutoffKey(t.Context(), sess, cfg, nil)
 		rows := ordExchange(40, "x")
 		svc.cutoffs.update(sess.ID, key, rows, func(st *cutoffState) { st.fit = markRow(rows[0]) })
+		prev := buildHistoryCutState(requestBuild{key: key, fit: markRow(rows[0]), canonicalSource: rows}, rows, rows, false)
 		wider := key
 		wider.window *= 2
-		if held, _ := svc.cutoffs.heldFit(wider, sess.ID, rows); held != 0 {
-			t.Fatalf("held %d across a window change", held)
+		if held, _ := svc.cutoffs.heldFitMark(wider, sess.ID, rows); held.ord != 0 {
+			t.Fatalf("held %d across a window change", held.ord)
 		}
-		if facts := svc.cutoffs.takeFacts(sess.ID); facts.Change != cutoffConfigChanged {
+		curWider := buildHistoryCutState(requestBuild{key: wider, canonicalSource: rows}, rows, rows, false)
+		if facts, _ := curWider.Transition(prev, true); facts.Change != cutoffConfigChanged {
 			t.Fatalf("change = %q", facts.Change)
 		}
 		published := wider
 		published.generation++
-		svc.cutoffs.update(sess.ID, published, rows, func(*cutoffState) {})
-		if facts := svc.cutoffs.takeFacts(sess.ID); facts.Change != cutoffViewChanged {
+		view := &store.CompactionView{Generation: published.generation, CoveredThroughOrd: 40, CoveredThroughID: rows[0].ID}
+		curPub := buildHistoryCutState(requestBuild{key: published, view: view, canonicalSource: rows}, rows, rows, false)
+		if facts, _ := curPub.Transition(curWider, true); facts.Change != cutoffViewChanged {
 			t.Fatalf("change = %q", facts.Change)
 		}
 	})
@@ -531,9 +558,4 @@ func TestCutoffStateInvalidatesAndRebuildsAC_KV_08(t *testing.T) {
 			t.Fatalf("suffix %+v exceeds %+v", used, alloc)
 		}
 	})
-}
-
-func (t *cutoffTracker) takeFacts(sessionID string) modelcall.HistoryCutFacts {
-	facts, _ := t.takeFactsAndReceipts(sessionID, nil, nil, nil)
-	return facts
 }

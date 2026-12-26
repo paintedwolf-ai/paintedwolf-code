@@ -4,12 +4,13 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
-// For every ordinal bound pair: a valid range formats to a signal that parses
-// back to the same range, an invalid one formats to no signal, and no other
-// host signal grammar reads as an omission or the reverse.
-func TestOmissionSignalRoundTrip(t *testing.T) {
+// For every ordinal bound pair: a valid range formats to a host signal that
+// never reads as recovery guidance, an invalid one formats to no signal, and
+// coverageNoticeInterval reads only valid structured RequestAssembly bounds.
+func TestOmissionSignalAndCoverageNoticeInterval(t *testing.T) {
 	for _, from := range []int64{-1, 0, 1, 41} {
 		for _, through := range []int64{from - 1, from, from + 100} {
 			signal := formatOmissionSignal(from, through)
@@ -17,22 +18,29 @@ func TestOmissionSignalRoundTrip(t *testing.T) {
 			if (signal != "") != valid {
 				t.Fatalf("formatOmissionSignal(%d, %d) = %q", from, through, signal)
 			}
-			gotFrom, gotThrough, ok := parseOmissionSignal(signal)
-			if ok != valid || (valid && (gotFrom != from || gotThrough != through)) {
-				t.Fatalf("%q parsed to (%d, %d, %v)", signal, gotFrom, gotThrough, ok)
-			}
 			if target, _, repair := api.ParseHostSignal(signal); valid && (repair != nil || target != "") {
 				t.Fatalf("%q reads as recovery guidance: draft %q, repair %+v", signal, target, repair)
 			}
+			msg := api.Message{
+				ID:           historyCoverageNoticeID,
+				HostSignalID: signal,
+				RequestAssembly: requestframe.State{
+					Role:              requestframe.HistoryCoverage,
+					OmittedFromOrd:    from,
+					OmittedThroughOrd: through,
+				},
+			}
+			gotFrom, gotThrough, ok := coverageNoticeInterval(msg)
+			if ok != valid || (valid && (gotFrom != from || gotThrough != through)) {
+				t.Fatalf("coverageNoticeInterval(%d..%d) = (%d, %d, %v)", from, through, gotFrom, gotThrough, ok)
+			}
 		}
 	}
-	for _, other := range []string{
-		api.HostSignalPolicyFeedback,
-		api.RepairSignal(api.ToolFeedback{Code: "CODE", Subject: &api.FeedbackSubject{Kind: "kind", ID: "1:2"}}),
-		api.DraftRecoverySignal("draft", api.RepairSignal(api.ToolFeedback{Code: "CODE"})),
-	} {
-		if _, _, ok := parseOmissionSignal(other); ok {
-			t.Fatalf("%q reads as an omission signal", other)
-		}
+	// A host signal without structured RequestAssembly bounds is never parsed back.
+	if _, _, ok := coverageNoticeInterval(api.Message{
+		ID:           historyCoverageNoticeID,
+		HostSignalID: formatOmissionSignal(1, 10),
+	}); ok {
+		t.Fatal("coverageNoticeInterval must not parse HostSignalID without structured RequestAssembly bounds")
 	}
 }

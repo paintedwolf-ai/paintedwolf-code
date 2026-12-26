@@ -22,7 +22,7 @@ from verification_lifecycle.package_workers import GO_CONCURRENCY_ENV_VARS
 from verification_lifecycle.terminal import TerminalSettlement, retained
 from artifact_paths import run_root, user_cache_base
 from verification_history import record_duration
-from verification_resources import (EXCLUSIVE, Reservation, admission_identity, blocked_reason, bounded_environment,
+from verification_resources import (EXCLUSIVE, Reservation, admission_identity, bounded_environment,
                                     foreground_git_environment, inherited_resources, order_of, worker_budget)
 from verification_health import identity, owner_identity, report, SAMPLE_SECONDS
 
@@ -395,16 +395,18 @@ class Lease:
         while True:
             with self.queue.locked():
                 paused = (self.queue.root / "paused.json").exists()
+                from verification_lifecycle.admission import decide_operation
                 from verification_resources import entries as reservations
-                reason = "paused" if paused else blocked_reason(
-                    reservation.entry, reservations(self.queue, lock_file))
-                if reason is None:
+                decision = decide_operation(reservation.entry, reservations(self.queue, lock_file), paused=paused)
+                if decision["admission_state"] == "admissible":
                     started = time.time()
                     reservation.entry.update(state="running", started_at=started, blocked_on=None)
                     reservation.write()
                     self.entry.update(state="running", started_at=started)
                     self.write()
                     return
+                blocker = decision["first_blocker"]
+                reason = blocker["reason"] if blocker is not None else "paused"
                 reservation.entry["blocked_on"] = reason
                 reservation.write()
             if reason != last_state:
@@ -654,6 +656,11 @@ def main():
             return submit(root, binary, background_arguments, str(Path(__file__).resolve()), callback)
         refuse_below_shell_floor(arguments)
         if not scheduled_task(arguments):
+            parsed = task_arguments(arguments)
+            if (not any(parsed["options"].get(flag) for flag in INFO_FLAGS)
+                    and parsed["names"] == ["test:status"] and "--" in arguments):
+                from verification_lifecycle.comparison import run_status
+                return run_status(queue, root, arguments[arguments.index("--") + 1:], binary=binary)
             os.execv(binary, [binary, "-d", root, *arguments])
         validate_task_selection(arguments)
         validate_worktree_inputs(root, arguments)
@@ -667,7 +674,8 @@ def main():
     if args.action == "job-supervise":
         from verification_jobs import supervise
         directory, binary, root, *arguments = command
-        return supervise(directory, binary, root, arguments, str(Path(__file__).resolve()), lock_file)
+        return supervise(directory, binary, root, arguments, str(Path(__file__).resolve()), lock_file,
+                         task_names(arguments))
     if args.action == "holding":
         return 0 if queue.inherited() else 1
     if args.action == "pause":
@@ -679,12 +687,8 @@ def main():
         print("Test execution resumed.")
         return 0
     if args.action == "status":
-        from verification_batch import status_details
-        from verification_lifecycle.cache_use import cache_advisories
-        status = status_details(queue)
-        status["advisories"].extend(cache_advisories(os.environ))
-        print(json.dumps(status, indent=2))
-        return 0
+        from verification_lifecycle.comparison import run_status
+        return run_status(queue, Path.cwd(), command)
     if args.action == "cancel":
         from verification_cancel import cancel
         if queue.inherited():

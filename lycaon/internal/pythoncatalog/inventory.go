@@ -17,7 +17,7 @@ type PipResult struct {
 }
 
 // ExecuteReadOnlyPip formats read-only pip inventory forms bound to manifest.
-// Supported forms: list, list --format=json (or --format json), show NAME..., freeze.
+// Supported forms: list, list --format=json (or --format json), show NAME..., freeze, help.
 // Mutation subcommands return a non-zero status and a DiagnosticImageMutation diagnostic.
 func ExecuteReadOnlyPip(manifest ImageManifest, args []string, managedRequestHelp bool) (PipResult, error) {
 	if err := manifest.Validate(); err != nil {
@@ -25,13 +25,15 @@ func ExecuteReadOnlyPip(manifest ImageManifest, args []string, managedRequestHel
 	}
 	if len(args) == 0 {
 		return PipResult{
-			Stderr:     "Usage: python -m pip <list|show|freeze> [options]\nRead-only inventory for the immutable Portable Python image.\n",
+			Stderr:     mustHelpText().guidance.Diagnostics.PipUsage.render(nil),
 			ExitStatus: 2,
 		}, nil
 	}
 	sub := strings.TrimSpace(args[0])
 	rest := args[1:]
 	switch sub {
+	case InventorySubcommand, "-h", "--help":
+		return PipResult{Stdout: RenderPackageHelp(manifest)}, nil
 	case "list":
 		return executePipList(manifest, rest), nil
 	case "show":
@@ -47,7 +49,7 @@ func ExecuteReadOnlyPip(manifest ImageManifest, args []string, managedRequestHel
 		}, nil
 	default:
 		return PipResult{
-			Stderr:     fmt.Sprintf("pip subcommand %q is unsupported in the read-only Portable Python image; supported read-only forms are: list, list --format=json, show NAME, freeze.\n", sub),
+			Stderr:     mustHelpText().guidance.Diagnostics.PipUnsupported.render(map[string]any{"requested": strconv.Quote(sub)}),
 			ExitStatus: 2,
 		}, nil
 	}
@@ -274,14 +276,15 @@ func RenderCompactDiscoverySummary(manifest ImageManifest) string {
 		}
 	}
 	return guidance.Pages.Summary.render(map[string]any{
-		"version":        manifest.Interpreter.Version,
-		"interpreter":    manifest.Interpreter.Name,
-		"target":         manifest.Target,
-		"package_count":  len(manifest.PublicDistributions()),
-		"highlights":     highlights,
-		"font_families":  strings.Join(families, ", "),
-		"queries":        strings.Join(queries, ", "),
-		"external_route": ExternalPythonRoute,
+		"version":           manifest.Interpreter.Version,
+		"interpreter":       manifest.Interpreter.Name,
+		"target":            manifest.Target,
+		"package_count":     len(manifest.PublicDistributions()),
+		"highlights":        highlights,
+		"font_families":     strings.Join(families, ", "),
+		"queries":           strings.Join(queries, ", "),
+		"external_route":    ExternalPythonRoute,
+		"inventory_command": InventoryCommand,
 	})
 }
 
@@ -304,7 +307,7 @@ func RenderTargetedHelp(manifest ImageManifest, query string, managedRequestHelp
 	examples, matchedExamples := RenderPackageExamples(manifest, q)
 	pages := mustHelpText().guidance.Pages
 	if len(matchedDists) == 0 && matchedExamples == 0 {
-		return pages.NoMatch.render(nil)
+		return pages.NoMatch.render(map[string]any{"inventory_command": InventoryCommand})
 	}
 
 	var b strings.Builder

@@ -9,3 +9,4 @@ values:
   - id: refreshed
   - id: reset
   - id: recovering
+  - id: unreadable

@@ -3,14 +3,10 @@ package git
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 )
-
-const MaxGitLogPage = 80
 
 // resolveCommit freezes a single revision and rejects ambiguous or non-commit objects.
 func resolveCommit(ctx context.Context, dir, ref string) (string, error) {
@@ -60,96 +56,6 @@ func validObjectID(oid string) bool {
 		}
 	}
 	return true
-}
-
-// historyRevision accepts one revision or Git's two- and three-dot ranges.
-func historyRevision(ctx context.Context, dir, ref string) (string, error) {
-	if ref == "" {
-		ref = "HEAD"
-	}
-	separator := ".."
-	if strings.Contains(ref, "...") {
-		separator = "..."
-	}
-	parts := strings.Split(ref, separator)
-	if len(parts) > 2 {
-		return "", fmt.Errorf("expected a revision or one revision range")
-	}
-	for i, part := range parts {
-		if part == "" {
-			part = "HEAD"
-		}
-		oid, err := resolveCommit(ctx, dir, part)
-		if err != nil {
-			return "", err
-		}
-		parts[i] = oid
-	}
-	return strings.Join(parts, separator), nil
-}
-
-func (m *gitCommitManager) Log(ctx context.Context, projectDir string, opts GitLogOpts) ([]GitCommit, error) {
-	dir, err := repositoryProjectDir(projectDir)
-	if err != nil {
-		return nil, err
-	}
-	limit := opts.Limit
-	if limit <= 0 {
-		limit = DefaultGitLogDefaultCommits
-		if opts.Path != "" {
-			limit = DefaultGitLogPathMaxCommits
-		}
-	}
-	if limit > MaxGitLogPage+1 || opts.Offset < 0 {
-		return nil, fmt.Errorf("history page exceeds bounds")
-	}
-	var ref string
-	if opts.Ref != "" || !opts.All {
-		var err error
-		ref, err = historyRevision(ctx, dir, opts.Ref)
-		if err != nil {
-			return nil, err
-		}
-	}
-	args := []string{"log", "-z", "--format=%H%x00%an%x00%at%x00%s", fmt.Sprintf("--max-count=%d", limit), fmt.Sprintf("--skip=%d", opts.Offset)}
-	if opts.All {
-		args = append(args, "--all")
-	}
-	args = append(args, "--end-of-options")
-	if ref != "" {
-		args = append(args, ref)
-	}
-	args = append(args, "--")
-	if opts.Path != "" {
-		args = append(args, ":(literal)"+opts.Path)
-	}
-	out, code, err := gitexec.Run(ctx, dir, args, hermeticOpts(0))
-	if err != nil {
-		return nil, err
-	}
-	if code != 0 {
-		return nil, fmt.Errorf("git log failed: %s", out)
-	}
-	return parseHistory(out)
-}
-
-func parseHistory(out []byte) ([]GitCommit, error) {
-	fields := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
-	commits := []GitCommit{}
-	if len(out) == 0 {
-		return commits, nil
-	}
-	if len(fields)%4 != 0 {
-		return nil, fmt.Errorf("malformed Git history records")
-	}
-	for i := 0; i < len(fields); i += 4 {
-		sec, err := strconv.ParseInt(fields[i+2], 10, 64)
-		if err != nil || !validObjectID(fields[i]) {
-			return nil, fmt.Errorf("malformed Git history metadata")
-		}
-		commits = append(commits, GitCommit{Hash: fields[i], Author: fields[i+1], Date: time.Unix(sec, 0).UTC(), Subject: fields[i+3]})
-	}
-	return commits, nil
 }
 
 // GitComparison counts commits unique to each frozen tip.

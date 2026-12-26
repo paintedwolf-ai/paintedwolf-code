@@ -1100,6 +1100,45 @@ host_facts:
  - name: paintedwolf.git_addressed_session_required
    type: bool
    diagnostic: true
+ - name: paintedwolf.git_command_succeeded
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_head
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_repository
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_objects_not_copied
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_check_timed_out
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_check_not_confined
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_check_failed
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_store_failed
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_repository_unreadable
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_too_many_refs
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_too_many_ref_name_parts
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_too_many_loose_objects
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_too_many_pack_files
+   type: bool
+   diagnostic: true
  - name: paintedwolf.git_changed_path_count
    type: int
    diagnostic: true
@@ -1534,6 +1573,15 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.conflict_paths
    type: list<string>
+   diagnostic: true
+ - name: paintedwolf.shared_file_paths
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.shared_file_paths_omitted
+   type: int
+   diagnostic: true
+ - name: paintedwolf.content_conflict_count
+   type: int
    diagnostic: true
  - name: paintedwolf.unhealthy_count
    type: int
