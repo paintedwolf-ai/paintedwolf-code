@@ -48,7 +48,7 @@ func TestCaptureMetadataThroughHeldRootsLinkedWorktree(t *testing.T) {
 	layout := seedMinimalGitLayout(t, true)
 	stageDir := t.TempDir()
 
-	digests, hasLock, err := copyAndDigestCapturedMetadataToStage(layout, stageDir)
+	digests, hasLock, err := copyAndDigestCapturedMetadataToStage(layout, stageDir, MountedWorktree)
 	testutil.FailErr(t, "capture linked worktree metadata", err)
 	if hasLock {
 		t.Fatal("unexpected lock detected")
@@ -70,7 +70,7 @@ func TestCaptureMetadataRejectsSymlinksAndHookRace(t *testing.T) {
 	t.Run("symlink in refs", func(t *testing.T) {
 		layout := seedMinimalGitLayout(t, false)
 		testutil.FailErr(t, "symlink ref", os.Symlink(outside, filepath.Join(layout.commonDir, "refs", "heads", "evil")))
-		if _, _, err := copyAndDigestCapturedMetadataToStage(layout, t.TempDir()); !errors.Is(err, ErrUnauthorizedGitTarget) {
+		if _, _, err := copyAndDigestCapturedMetadataToStage(layout, t.TempDir(), MountedWorktree); !errors.Is(err, ErrUnauthorizedGitTarget) {
 			t.Fatalf("err = %v, want ErrUnauthorizedGitTarget", err)
 		}
 	})
@@ -78,7 +78,7 @@ func TestCaptureMetadataRejectsSymlinksAndHookRace(t *testing.T) {
 	t.Run("symlink in logs", func(t *testing.T) {
 		layout := seedMinimalGitLayout(t, false)
 		testutil.FailErr(t, "symlink log", os.Symlink(outside, filepath.Join(layout.commonDir, "logs", "evil")))
-		if _, _, err := copyAndDigestCapturedMetadataToStage(layout, t.TempDir()); !errors.Is(err, ErrUnauthorizedGitTarget) {
+		if _, _, err := copyAndDigestCapturedMetadataToStage(layout, t.TempDir(), MountedWorktree); !errors.Is(err, ErrUnauthorizedGitTarget) {
 			t.Fatalf("err = %v, want ErrUnauthorizedGitTarget", err)
 		}
 	})
@@ -88,7 +88,7 @@ func TestCaptureMetadataRejectsSymlinksAndHookRace(t *testing.T) {
 		stageDir := filepath.Join(t.TempDir(), "stage")
 		testutil.FailErr(t, "mkdir stage", os.MkdirAll(stageDir, 0o755))
 
-		ok, err := tryCaptureSourceMetadataOnce(layout, stageDir, 1, func(string, int) {
+		ok, err := tryCaptureSourceMetadataOnce(layout, stageDir, MountedWorktree, 1, func(string, int) {
 			headPath := filepath.Join(layout.gitDir, "HEAD")
 			_ = os.Remove(headPath)
 			_ = os.Symlink(outside, headPath)
@@ -137,4 +137,53 @@ func TestCaptureMetadataRejectsSymlinksAndHookRace(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestResolvedRepositoryRefusesAReplacedAncestor(t *testing.T) {
+	base := t.TempDir()
+	parent := filepath.Join(base, "parent")
+	folder := filepath.Join(parent, ".git")
+	testutil.FailErr(t, "create folder", os.MkdirAll(folder, 0o700))
+	name, err := ResolveProjectPath(folder)
+	testutil.FailErr(t, "resolve repository", err)
+	held, err := openResolvedFolder(name)
+	testutil.FailErr(t, "open resolved repository", err)
+	defer func() { _ = held.Close() }()
+
+	// Replace only the spelling of a parent, keeping even the final directory
+	// identity unchanged. A second lookup by absolute name would still agree.
+	moved := filepath.Join(base, "moved")
+	testutil.FailErr(t, "move parent", os.Rename(parent, moved))
+	testutil.FailErr(t, "alias moved parent", os.Symlink(moved, parent))
+	current, err := os.Lstat(name)
+	testutil.FailErr(t, "find same folder", err)
+	original, err := held.Stat(".")
+	testutil.FailErr(t, "inspect held folder", err)
+	if !os.SameFile(original, current) {
+		t.Fatal("the link must still point to the original folder")
+	}
+	reopened, err := openResolvedFolder(name)
+	if err == nil {
+		_ = reopened.Close()
+	}
+	if !errors.Is(err, ErrUnauthorizedGitTarget) {
+		t.Fatalf("open through a replaced parent returned %v", err)
+	}
+}
+
+func TestProjectGitFolderRejectsLinksAtTheLastComponent(t *testing.T) {
+	parent := t.TempDir()
+	folder := filepath.Join(parent, "real")
+	testutil.FailErr(t, "create repository", os.Mkdir(folder, 0o700))
+	link := filepath.Join(parent, "alias")
+	testutil.FailErr(t, "link repository", os.Symlink(folder, link))
+	for _, suffix := range []string{"", "/", "/."} {
+		root, err := OpenProjectGitFolder(link + suffix)
+		if err == nil {
+			_ = root.Close()
+		}
+		if !errors.Is(err, ErrUnauthorizedGitTarget) {
+			t.Errorf("link with suffix %q returned %v", suffix, err)
+		}
+	}
 }
