@@ -1,11 +1,13 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -532,6 +534,9 @@ func CheckpointManifestChangedEntries(manifest checkpoint.Manifest, roots []proj
 			Deleted: e.Deleted,
 		})
 	}
+	slices.SortFunc(entries, func(a, b workercompletion.ChangedEntry) int {
+		return cmp.Compare(a.Path, b.Path)
+	})
 	return entries
 }
 
