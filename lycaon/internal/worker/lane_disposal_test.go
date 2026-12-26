@@ -271,7 +271,7 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 					t.Fatalf("lost branch: root=%q data=%q err=%v", got.WorkspaceRoot, data, err)
 				}
 				if fault != "none" {
-					f.reconcileAttachedProject(t, NewSQLServices(f.db, 4).Queue)
+					f.reconcileAttachedProject(t)
 					assertFileHolds(t, path, want)
 				}
 				if fault == "changed" && end == api.WorkerStatusCanceled {
