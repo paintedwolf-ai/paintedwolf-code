@@ -236,8 +236,8 @@ controls:
 					TopologyWorkers: topoRuntime,
 					onDispatch: func(dCtx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error) {
 						mu.Lock()
+						defer mu.Unlock()
 						dispatchCount[unitID]++
-						mu.Unlock()
 						visitTag := "visit-1"
 						if reentered.Load() {
 							visitTag = "visit-2"
@@ -602,6 +602,8 @@ controls:
 				freshWorkers := &hookTopologyWorkers{
 					TopologyWorkers: freshRT,
 					onDispatch: func(dCtx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error) {
+						mu.Lock()
+						defer mu.Unlock()
 						u, dErr := workertopologytest.DispatchAndSettle(dCtx, freshRT, queue, tasks, batchID, unitID, wire.WorkerResult{
 							Status: "complete", Summary: "restored-ok",
 						})
@@ -612,9 +614,7 @@ controls:
 						if !ok || job == nil {
 							return nil, fmt.Errorf("dispatched job %q missing", u.JobID)
 						}
-						mu.Lock()
 						checkedPaths = append(checkedPaths, job.WorkspacePath)
-						mu.Unlock()
 						return u, nil
 					},
 				}
