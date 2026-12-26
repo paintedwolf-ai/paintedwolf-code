@@ -49,6 +49,9 @@ export type QueueController = {
 type UnsavedEditsMap = Readonly<Record<string, Readonly<Record<string, string>>>>;
 
 type QueueSessionMemory = {
+  /** Synchronous source of truth for imperative hold/save checks. */
+  currentDrafts: UnsavedEditsMap;
+  /** Reactive mirror for Solid JSX consumers. */
   drafts: Accessor<UnsavedEditsMap>;
   setDrafts: (next: UnsavedEditsMap) => void;
   heldSessions: Set<string>;
@@ -60,7 +63,7 @@ function getQueueSessionMemory(appStore: AppStore): QueueSessionMemory {
   let memory = sessionMemoryByStore.get(appStore);
   if (!memory) {
     const [drafts, setDrafts] = createSignal<UnsavedEditsMap>({});
-    memory = { drafts, setDrafts, heldSessions: new Set() };
+    memory = { currentDrafts: {}, drafts, setDrafts, heldSessions: new Set() };
     sessionMemoryByStore.set(appStore, memory);
   }
   return memory;
@@ -99,22 +102,27 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
   let chainRevision: number | undefined;
 
   const hasUnsavedEdits = (sessionId: string) => {
-    const sessionDrafts = memory.drafts()[sessionId];
+    const sessionDrafts = memory.currentDrafts[sessionId];
     return !!sessionDrafts && Object.keys(sessionDrafts).length > 0;
   };
 
+  const commitDrafts = (next: UnsavedEditsMap) => {
+    memory.currentDrafts = next;
+    memory.setDrafts(next);
+  };
+
   const setSessionDraft = (sessionId: string, itemId: string, text: string) => {
-    const prev = memory.drafts();
+    const prev = memory.currentDrafts;
     const sessionDrafts = prev[sessionId] ?? {};
     if (sessionDrafts[itemId] === text) return;
-    memory.setDrafts({
+    commitDrafts({
       ...prev,
       [sessionId]: { ...sessionDrafts, [itemId]: text },
     });
   };
 
   const deleteSessionDraft = (sessionId: string, itemId: string) => {
-    const prev = memory.drafts();
+    const prev = memory.currentDrafts;
     const sessionDrafts = prev[sessionId];
     if (!sessionDrafts || !(itemId in sessionDrafts)) return;
     const nextSession = { ...sessionDrafts };
@@ -125,19 +133,19 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     } else {
       next[sessionId] = nextSession;
     }
-    memory.setDrafts(next);
+    commitDrafts(next);
   };
 
   const clearSessionDrafts = (sessionId: string) => {
-    const prev = memory.drafts();
+    const prev = memory.currentDrafts;
     if (!(sessionId in prev)) return;
     const next = { ...prev };
     delete next[sessionId];
-    memory.setDrafts(next);
+    commitDrafts(next);
   };
 
   const clearDraftIfMatches = (sessionId: string, itemId: string, savedText: string) => {
-    const current = memory.drafts()[sessionId]?.[itemId];
+    const current = memory.currentDrafts[sessionId]?.[itemId];
     if (current !== undefined && current.trim() === savedText.trim()) {
       deleteSessionDraft(sessionId, itemId);
     }
@@ -338,7 +346,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
       }),
     update: (id, text) => {
       const sid = deps.sessionId();
-      if (sid && memory.drafts()[sid]?.[id] === undefined) {
+      if (sid && memory.currentDrafts[sid]?.[id] === undefined) {
         setSessionDraft(sid, id, text);
       }
       return runQueueAction((s, c, sessionId, rev) => updateQueueItem(s, c, sessionId, id, text, rev), {
