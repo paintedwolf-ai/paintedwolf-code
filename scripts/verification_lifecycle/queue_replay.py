@@ -117,6 +117,15 @@ def _legacy_replay_admit(job, records, limit, now, resources_module):
 
 def replay(trace, *, parsed_trace=None, operations_fn=None):
     """Run the checkout's real admission functions with a virtual clock and the recorded worker limit."""
+    import verification_resources as resources
+    previous_capacity = resources.capacity
+    try:
+        return _replay_with_capacity(trace, parsed_trace=parsed_trace, operations_fn=operations_fn)
+    finally:
+        resources.capacity = previous_capacity
+
+
+def _replay_with_capacity(trace, *, parsed_trace=None, operations_fn=None):
     import verification_batch as batch
     import verification_resources as resources
     if parsed_trace is None:
