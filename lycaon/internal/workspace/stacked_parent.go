@@ -161,7 +161,7 @@ type preparationOwner interface {
 
 // The folder record can contradict the claim but cannot create one.
 func (meta JobMeta) checkedParents(ctx context.Context, root string, owner preparationOwner) (recovery.StackedParents, error) {
-	return owner.WorkerParents(ctx, jobIDForBranch(root), meta.ParentCheckpointIDs)
+	return owner.WorkerParents(ctx, BranchName(root), meta.ParentCheckpointIDs)
 }
 
 func (meta JobMeta) surveyParents(ctx context.Context, stateRoot, root string, storage *recovery.WorkingProof) (recovery.StackedParents, error) {
@@ -175,5 +175,5 @@ func (meta JobMeta) surveyParents(ctx context.Context, stateRoot, root string, s
 	if err != nil {
 		return recovery.StackedParents{}, fmt.Errorf("%w: %w", recovery.ErrIncompleteCheckpoint, err)
 	}
-	return recovery.ReadWorkerParents(ctx, store, jobIDForBranch(root), meta.ParentCheckpointIDs)
+	return recovery.ReadWorkerParents(ctx, store, BranchName(root), meta.ParentCheckpointIDs)
 }

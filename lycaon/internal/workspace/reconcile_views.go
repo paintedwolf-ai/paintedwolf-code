@@ -237,7 +237,7 @@ func (m *Manager) SettleBranchRuntime(ctx context.Context, root string, publish 
 }
 
 func (m *Manager) settleBranchRuntime(ctx context.Context, root string, removal *Binding, publish func()) error {
-	jobID := jobIDForBranch(root)
+	jobID := BranchName(root)
 	if err := m.checkFolder(ctx, root); err != nil {
 		return err
 	}
@@ -333,7 +333,7 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, coord *recovery
 // whichever adapter selection now chooses. It reports false when no checkpoint could apply, so
 // the caller's other rebuild source still gets its turn.
 func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool, error) {
-	jobID := jobIDForBranch(root)
+	jobID := BranchName(root)
 	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, errNoWorkerJournal) {
 		return false, nil

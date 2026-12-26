@@ -123,7 +123,7 @@ func removeReleasedTree(ctx context.Context, stateRoot string, project *os.Root,
 		return removeVerifiedTree(stateRoot, project, tree, storage, false)
 	}
 	if owner != nil && meta.LastPublishedCheckpointID != "" {
-		coord, journal, err := owner.recoveryCoordinatorForJob(jobIDForBranch(root)) //nolint:contextcheck // The coordinator is shared across jobs.
+		coord, journal, err := owner.recoveryCoordinatorForJob(BranchName(root)) //nolint:contextcheck // The coordinator is shared across jobs.
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 		}

@@ -20,7 +20,7 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string, save
 	if err := m.checkFolder(ctx, branchRoot); err != nil {
 		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
-	jobID := jobIDForBranch(branchRoot)
+	jobID := BranchName(branchRoot)
 	coord, _, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, errNoWorkerJournal) {
 		evictErr := EvictJobTree(ctx, m.stateRoot, branchRoot, saved)
