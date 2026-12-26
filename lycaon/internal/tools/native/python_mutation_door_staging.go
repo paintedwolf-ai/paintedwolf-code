@@ -159,6 +159,7 @@ func movedPublishResult(target pythonruntime.CanonicalTarget, to mutationTarget)
 				CommittedRevision: pythondocuments.DocumentRevision{
 					RootID:           target.RootID,
 					Branch:           target.Branch,
+					DocumentID:       target.DocumentID,
 					DocumentRevision: "dir:moved",
 					BackingIdentity:  backingID,
 					ModTimeUnixNano:  modNano,
@@ -176,6 +177,7 @@ func movedPublishResult(target pythonruntime.CanonicalTarget, to mutationTarget)
 				CommittedRevision: pythondocuments.DocumentRevision{
 					RootID:           target.RootID,
 					Branch:           target.Branch,
+					DocumentID:       target.DocumentID,
 					DocumentRevision: "symlink:" + sha,
 					DiskSHA256:       sha,
 					BackingIdentity:  backingID,
@@ -199,6 +201,7 @@ func movedPublishResult(target pythonruntime.CanonicalTarget, to mutationTarget)
 		CommittedRevision: pythondocuments.DocumentRevision{
 			RootID:           target.RootID,
 			Branch:           target.Branch,
+			DocumentID:       target.DocumentID,
 			DocumentRevision: "disk:" + sha,
 			DiskSHA256:       sha,
 		},
