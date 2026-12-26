@@ -957,6 +957,49 @@ class MemoryAdmissionTests(unittest.TestCase):
                 self.assertEqual(published["memory_source"], "observed_peak")
         self.assertEqual(counts, {"subprocess": 0, "process_table": 0, "host_memory": 0})
 
+    def test_every_catalog_operation_alone_across_host_sizes_is_admitted_or_unschedulable_never_waits(self):
+        from verification_plan import catalog
+
+        cat = catalog()
+        for cpus in (1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48):
+            for total_gib in (4, 6, 8, 12, 16, 24, 32, 64, 128, 256):
+                total_mib = total_gib * MIB_PER_GIB
+                cap = max(1, min(cpus * 3 // 4, total_gib // 2))
+                mem = _mem(total_gib, total_gib, rss={})
+                for name, spec in cat["resources"].items():
+                    workers = spec["workers"]
+                    if workers == "shared":
+                        w = max(1, cap // 2)
+                    elif workers == "quarter":
+                        w = max(1, cap // 4)
+                    elif workers == "all":
+                        w = cap
+                    else:
+                        w = workers
+                    if spec.get("ceiling") is not None:
+                        w = min(w, spec["ceiling"])
+                    w = min(w, cap)
+                    cand = {
+                        **resources.allocated_resources(spec, workers=w),
+                        "ticket": f"q-{name}", "name": name, "state": "queued", "order": 1,
+                    }
+                    if "floor" in spec:
+                        cand["floor"] = spec["floor"]
+                    dec = decide_operation(cand, [], capacity_limit=cap, memory=mem, dedicated=False)
+                    self.assertIn(
+                        dec["admission_state"], ("admissible", "unschedulable"),
+                        f"solo catalog operation waited: cpus={cpus} total={total_gib}GiB cap={cap} "
+                        f"op={name} w={w} dec={dec}",
+                    )
+
+    def test_memory_workers_respects_linux_cgroup_limit(self):
+        import verification_lifecycle.memory as memory_mod
+
+        with patch.object(sys, "platform", "linux"), \
+                patch.object(os, "sysconf", side_effect=[4096, (128 << 30) // 4096]), \
+                patch.object(memory_mod, "_cgroup_memory_limits", return_value=(16 << 30, 12 << 30)):
+            self.assertEqual(resources.memory_workers(), 8)
+
 
 if __name__ == "__main__":
     unittest.main()
