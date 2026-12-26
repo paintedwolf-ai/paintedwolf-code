@@ -442,17 +442,22 @@ SELECT w.name FROM worker_rounds r JOIN workers w ON w.id = r.worker_id WHERE r.
 -- name: ListReferencedWorkerBranches :many
 -- Read job bindings and lanes in one snapshot. Before publication the job's own ID names its tree.
 WITH terminal AS (SELECT CAST(sqlc.arg(terminal_statuses) AS TEXT) AS statuses)
-SELECT p.preparation_ref
+SELECT p.preparation_ref AS folder, p.worker_id AS lane_worker, p.generation,
+       CAST(w.closed_at IS NOT NULL OR p.generation < (
+           SELECT MAX(q.generation) FROM worker_workspace_preparations q WHERE q.worker_id = p.worker_id
+       ) AS INTEGER) AS retired
 FROM worker_workspace_preparations p
 JOIN workers w ON w.id = p.worker_id
-WHERE w.closed_at IS NULL
-  AND p.preparation_ref != ''
-  AND p.generation = (SELECT MAX(q.generation) FROM worker_workspace_preparations q WHERE q.worker_id = p.worker_id)
+WHERE p.preparation_ref != ''
 UNION ALL
-SELECT COALESCE(NULLIF(workspace_relpath, ''), id)
+SELECT COALESCE(NULLIF(workspace_relpath, ''), id), '', 0, 0
 FROM worker_jobs, terminal
 WHERE COALESCE(workspace_relpath, '') != ''
    OR status NOT IN (SELECT value FROM json_each(terminal.statuses));
+
+-- name: ReleaseWorkerPreparationFolder :execrows
+UPDATE worker_workspace_preparations SET preparation_ref = ''
+WHERE worker_id = ? AND generation = ? AND preparation_ref = ?;
 
 -- name: GetWorkerJobNames :one
 -- A job's worker name and, once its round settles, the result handle and what
