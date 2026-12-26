@@ -105,9 +105,11 @@ type RunControl struct {
 }
 
 type activeTopologyRun struct {
-	restart   bool
-	sessionID string
-	run       wire.WorkflowRun
+	restart    bool
+	sessionID  string
+	run        wire.WorkflowRun
+	projectID  string
+	projectDir string
 }
 
 type Topology struct {

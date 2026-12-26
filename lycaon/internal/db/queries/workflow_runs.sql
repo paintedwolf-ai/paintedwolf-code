@@ -209,7 +209,7 @@ WHERE workflow_run_id = sqlc.arg(workflow_run_id) AND status IN (
 
 -- name: SupersedePhaseWorkers :exec
 UPDATE workers
-SET closed_at = sqlc.arg(closed_at), closed_reason = 'superseded', updated_at = sqlc.arg(closed_at)
+SET closed_at = sqlc.arg(closed_at), closed_reason = sqlc.arg(closed_reason), updated_at = sqlc.arg(closed_at)
 WHERE workers.workflow_run_id = sqlc.arg(workflow_run_id)
   AND workers.workflow_phase = sqlc.arg(workflow_phase)
   AND workers.workflow_work_id != ''

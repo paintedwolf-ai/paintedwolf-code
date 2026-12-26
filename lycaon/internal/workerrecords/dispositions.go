@@ -110,14 +110,6 @@ func resultOwner(ctx context.Context, q *db.Queries, actor Actor, resultID strin
 	return w, owner, err
 }
 
-func openResultWorker(ctx context.Context, q *db.Queries, actor Actor, resultID string) (db.Workers, db.GetWorkerResultOwnerRow, error) {
-	w, owner, err := resultOwner(ctx, q, actor, resultID)
-	if err == nil && w.ClosedAt.Valid {
-		return db.Workers{}, owner, ErrWorkerClosed
-	}
-	return w, owner, err
-}
-
 // SettledJobs checks the same ownership as accounting without acknowledging results.
 func (s *Store) SettledJobs(ctx context.Context, sessionID string, jobs []string) (bool, error) {
 	actor := Actor{SessionID: sessionID, Role: RoleCoordinator, PrincipalID: sessionID}
@@ -191,7 +183,7 @@ func (s *Store) SetChange(ctx context.Context, actor Actor, op Op, resultID stri
 		return Disposition{}, ErrInvalidDisposition
 	}
 	return run(ctx, s, actor, op, "set_change", []any{resultID, change}, func(q *db.Queries, _ *sql.Tx) (Disposition, error) {
-		w, owner, err := openResultWorker(ctx, q, actor, resultID)
+		w, owner, err := resultOwner(ctx, q, actor, resultID)
 		if err != nil {
 			return Disposition{}, err
 		}
@@ -249,12 +241,12 @@ type ResultRef struct {
 	LandedChangeID string `json:"landed_change_id,omitempty"`
 }
 
-// Result resolves a result for its worker's coordinator.
+// Result resolves a result for its worker's coordinator, also when the worker is closed.
 func (s *Store) Result(ctx context.Context, actor Actor, resultID string) (ResultRef, error) {
 	if err := actor.check(); err != nil {
 		return ResultRef{}, err
 	}
-	w, owner, err := openResultWorker(ctx, s.q, actor, resultID)
+	w, owner, err := resultOwner(ctx, s.q, actor, resultID)
 	if err != nil {
 		return ResultRef{}, err
 	}
