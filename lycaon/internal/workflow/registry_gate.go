@@ -30,9 +30,9 @@ func (e RegistryGateEvaluator) PhaseGateMet(ctx context.Context, manifest workfl
 	if run == nil {
 		return true, workflowgates.GateCheckResult{}, nil
 	}
-	def, ok := manifest.PhaseForRun(run, run.CurrentPhase)
-	if !ok {
-		return true, workflowgates.GateCheckResult{}, nil
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return false, workflowgates.GateCheckResult{}, err
 	}
 	// Review evidence may be prepared before its command commits. Only the
 	// committed host gate can authorize leaving a review phase.

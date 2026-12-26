@@ -86,7 +86,10 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, id string, in pr
 	}
 	m.SourceBriefs.Record(ctx, sess, openingMessageID)
 	// Select turn additions before constructing their tool context.
-	decision := m.Loading.Begin(ctx, sess, in, source, history, surfaceID, profileID, openingMessageID)
+	decision, err := m.Loading.Begin(ctx, sess, in, source, history, surfaceID, profileID, openingMessageID)
+	if err != nil {
+		return zero, err
+	}
 	machine := m.Profiles.CompileMachine(ctx, sess, profileID)
 	tctx, err := m.ToolContext.Build(ctx, sess, profileID, machine)
 	if err != nil {

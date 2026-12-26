@@ -75,8 +75,11 @@ func RegisterFanoutPlanTool(reg *tools.DefaultRegistry, runs *Fanout) error {
 		if err != nil {
 			return "", err
 		}
-		def, ok := manifest.PhaseByID(active.CurrentPhase)
-		if !ok || !workflowdef.PhaseHasGate(def, "fanout_planned") {
+		def, err := manifest.CurrentPhase(active)
+		if err != nil {
+			return "", err
+		}
+		if !workflowdef.PhaseHasGate(def, "fanout_planned") {
 			return marshalFanoutPlanResult(FanoutPlanToolResult{
 				Error:   "fanout_plan_not_available",
 				Message: fmt.Sprintf("fanout_plan is only available on phases with fanout_planned gate (current phase %q)", active.CurrentPhase),

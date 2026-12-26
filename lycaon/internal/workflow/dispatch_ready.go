@@ -2,8 +2,11 @@ package workflow
 
 import (
 	"context"
+	"errors"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,20 +24,29 @@ type RegistryWorkflowReadyChecker struct {
 }
 
 // ImplementWorkflowReady evaluates implement handoff readiness for blueprintPath.
+// A session, run or variables that cannot be read are an error, never readiness.
 func (c RegistryWorkflowReadyChecker) ImplementWorkflowReady(ctx context.Context, sessionID, blueprintPath string) (bool, error) {
 	if c.Registry == nil {
 		return false, nil
 	}
 	var sess *api.Session
 	if c.Sessions != nil && sessionID != "" {
-		sess, _ = c.Sessions.Get(ctx, sessionID)
+		var err error
+		if sess, err = c.Sessions.Get(ctx, sessionID); err != nil && !errors.Is(err, store.ErrSessionNotFound) {
+			return false, runstate.Unread("session of workflow", err)
+		}
 	}
 	var run *api.WorkflowRun
 	var vars map[string]any
 	if c.Runs != nil && sessionID != "" {
-		if active, err := c.Runs.ActiveBySession(ctx, sessionID); err == nil && active != nil {
-			run = active
-			vars, _ = c.Runs.GetScaffoldVars(ctx, active.ID)
+		var err error
+		if run, err = c.Runs.ActiveBySession(ctx, sessionID); err != nil {
+			return false, runstate.Unread("active workflow run", err)
+		}
+		if run != nil {
+			if vars, err = c.Runs.GetScaffoldVars(ctx, run.ID); err != nil {
+				return false, runstate.Unread("variables of workflow run", err)
+			}
 		}
 	}
 	if sess != nil && sess.Posture != api.SessionPostureSpec && (run == nil || run.BlueprintPath != blueprintPath) {

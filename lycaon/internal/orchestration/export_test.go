@@ -26,7 +26,7 @@ func (o *OrchestratorImpl) BindUnitWorkspacesIfIsolatedForTest(
 	projectDir, batchID string,
 	unitIDs []string,
 ) ([]*workspace.Binding, error) {
-	return o.bindUnitWorkspacesIfIsolated(ctx, spec, projectDir, batchID, unitIDs)
+	return o.bindUnitWorkspacesIfIsolated(ctx, spec, "", projectDir, batchID, unitIDs)
 }
 
 // pipelineDispatchOrder returns stage names in a valid topological order for tests.

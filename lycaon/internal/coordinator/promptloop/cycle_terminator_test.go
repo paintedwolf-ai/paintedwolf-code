@@ -2,6 +2,8 @@ package promptloop
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -116,7 +118,7 @@ func TestExecuteToolCallsInTurnHumanApprovalEndsCycle(t *testing.T) {
 			},
 		},
 		Control: ControlDeps{
-			HumanApprovalAwaiting: func(context.Context, string) bool { return awaiting },
+			HumanApprovalAwaiting: func(context.Context, string) (bool, error) { return awaiting, nil },
 		},
 	})
 	sess := &api.Session{ID: "sess-hitl"}
@@ -132,6 +134,53 @@ func TestExecuteToolCallsInTurnHumanApprovalEndsCycle(t *testing.T) {
 	testutil.FailErr(t, "execute write while awaiting approval", err)
 	if !breakLoop {
 		t.Fatal("landing on human_approval must end the tool cycle")
+	}
+}
+
+// While it is not known whether an approval is awaited or the host holds the
+// phase, the turn ends with that reason: before any call when the read fails at
+// the start, and before the model goes on when it fails later.
+func TestUnreadHoldEndsTheBatchWithItsReason(t *testing.T) {
+	unread := errors.New("run cannot be read")
+	for name, control := range map[string]func(read func() (bool, error)) ControlDeps{
+		"approval": func(read func() (bool, error)) ControlDeps {
+			return ControlDeps{HumanApprovalAwaiting: func(context.Context, string) (bool, error) { return read() }}
+		},
+		"host hold": func(read func() (bool, error)) ControlDeps {
+			return ControlDeps{HostObligationHeld: func(context.Context, string) (bool, error) { return read() }}
+		},
+	} {
+		for failFrom, wantRan := range map[int]int{0: 0, 1: 1} {
+			t.Run(fmt.Sprintf("%s unread after %d calls", name, failFrom), func(t *testing.T) {
+				ran := 0
+				reg := toolstest.NewRegistry()
+				testutil.FailErr(t, "register scan_list", reg.Register("scan_list", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+					ran++
+					return `{"scans":[]}`, nil
+				}))
+				loop := NewPromptLoopForTest(PromptLoopDeps{
+					Context:    ContextDeps{Tools: reg},
+					Projection: ProjectionDeps{AppendMessages: func(context.Context, string, ...api.Message) error { return nil }},
+					Control: control(func() (bool, error) {
+						if ran >= failFrom {
+							return false, unread
+						}
+						return false, nil
+					}),
+				})
+				plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: toolcontract.SurfaceAwaitHost}, 1)
+				testutil.FailErr(t, "compile surface", err)
+				calls := []api.ToolCall{{ID: "call-1", Name: "scan_list", Args: map[string]any{}}}
+				_, err = loop.Batch.executeToolCallsInTurn(
+					t.Context(), &api.Session{ID: "unread"}, "unread", calls, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "unread"}},
+					[]api.Message{{ID: "assistant-1", Role: api.MessageRoleAssistant, ToolCalls: calls}}, "continue", "assistant-1", toolcontract.SurfaceAwaitHost,
+					&promptLoopTurnState{turnBatchState: turnBatchState{turnToolPlan: plan}},
+				)
+				if !errors.Is(err, unread) || ran != wantRan {
+					t.Fatalf("batch = %v after %d calls, want the failed read after %d", err, ran, wantRan)
+				}
+			})
+		}
 	}
 }
 
@@ -185,8 +234,8 @@ func runHostHoldBatch(t *testing.T, held *atomic.Bool, surfaceID string, onCall 
 			},
 		},
 		Control: ControlDeps{
-			HumanApprovalAwaiting: func(context.Context, string) bool { return false },
-			HostObligationHeld:    func(context.Context, string) bool { return held.Load() },
+			HumanApprovalAwaiting: func(context.Context, string) (bool, error) { return false, nil },
+			HostObligationHeld:    func(context.Context, string) (bool, error) { return held.Load(), nil },
 		},
 	})
 	sess := &api.Session{ID: "sess-obligation"}
@@ -226,7 +275,7 @@ func TestExecuteToolCallsInTurnWriteContinuesWhenNotAwaiting(t *testing.T) {
 			},
 		},
 		Control: ControlDeps{
-			HumanApprovalAwaiting: func(context.Context, string) bool { return false },
+			HumanApprovalAwaiting: func(context.Context, string) (bool, error) { return false, nil },
 		},
 	})
 	sess := &api.Session{ID: "sess-write"}

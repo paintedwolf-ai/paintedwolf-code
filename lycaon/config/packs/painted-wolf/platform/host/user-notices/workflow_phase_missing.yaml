@@ -1,0 +1,25 @@
+surfaces:
+  - host_error
+  - http
+notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  optional:
+    - workflow_id
+    - version
+    - phase
+title: Workflow phase missing
+message: >-
+  {% if workflow_id and version and phase -%}
+  This run is in the phase {{ phase }}, which workflow {{ workflow_id }}@{{ version }} does not have. The run cannot continue.
+  {%- else -%}
+  This run is in a phase its workflow does not have. The run cannot continue.
+  {%- endif %}
+suggested_action: Leave the workflow with /exit, then start a new run if you still need it.
+scenarios:
+  - id: named
+    vars:
+      workflow_id: security-survey
+      version: 1.0.0
+      phase: triage
+  - id: generic
+    vars: {}
