@@ -283,6 +283,12 @@ func TestSpecialPathNamesEnforcedAndMatchVerdict(t *testing.T) {
 		{"square_brackets", "a[a]b"},
 		{"parens", "a(a)b"},
 	}
+	if runtime.GOOS == "linux" {
+		cases = append(cases, struct {
+			label string
+			name  string
+		}{"non_utf8", "a\xffb"})
+	}
 
 	for _, tc := range cases {
 		t.Run(tc.label, func(t *testing.T) {

@@ -41,6 +41,44 @@ func TestPlanRoundTripSortsAndDedupes(t *testing.T) {
 	}
 }
 
+func TestPlanRoundTripPreservesNonUTF8PathBytes(t *testing.T) {
+	t.Parallel()
+	rawDir := "/tmp/a\xffb"
+	rawFile := rawDir + "/c\xfed"
+	in := Plan{
+		Version: PlanVersion,
+		Attest:  Attest{HostNamespaces: map[string]string{NamespaceUser: "user:[1]"}},
+		Filesystem: Filesystem{
+			WriteRoots:             []string{rawDir},
+			WriteFiles:             []string{rawFile},
+			ControlPlaneWriteFiles: []string{rawFile},
+			WriteOnlyFiles:         []string{rawFile},
+			ReadOnly:               []string{rawDir + "/ro\xff"},
+			Hidden:                 []string{rawDir + "/hid\xfe"},
+			Restored:               []string{rawDir + "/hid\xfe/ok\xfd"},
+			ReadOnlyNames:          []NamedFloor{{Below: rawDir, Name: "n\xff"}},
+			PinnedAncestors:        []string{rawDir},
+		},
+		Network: Network{
+			Mode:                NetworkDeny,
+			SessionSocketRoot:   rawDir,
+			ReviewedSocketRoots: []string{rawDir + "/sock\xff"},
+			SocketGrants:        []SocketGrant{{Path: rawDir + "/s\xff.sock", FD: SocketReferenceFD}},
+		},
+	}
+	encoded, err := in.Encode()
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	out, err := DecodePlan(encoded)
+	if err != nil {
+		t.Fatalf("DecodePlan: %v", err)
+	}
+	if !reflect.DeepEqual(out, in) {
+		t.Fatalf("non-UTF-8 plan round trip changed bytes:\ngot  %+v\nwant %+v", out, in)
+	}
+}
+
 func TestCredentialReadRequiresItsPolicyAndCannotDelegateOrChangeTransport(t *testing.T) {
 	policy, err := linuxbus.LoadCredentialReadPolicy()
 	if err != nil {

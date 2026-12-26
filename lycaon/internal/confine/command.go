@@ -41,10 +41,7 @@ func CommandWithLaunchMark(ctx context.Context, self, name string, args []string
 		if err := c.prepareControlPlaneEntries(); err != nil {
 			return nil, func() {}, err
 		}
-		var launchPaths sbplPathRuleWriter
-		launchPaths.prefix = "L"
-		launchRule := sandboxMarkerRule(mark.Path(), &launchPaths)
-		profile, err = renderProfile(c, sbplProfile{Source: launchRule, Params: launchPaths.params})
+		profile, err = renderProfile(c, mark.Path())
 		if err != nil {
 			return nil, func() {}, err
 		}
@@ -138,12 +135,4 @@ func CommandWithLaunchMark(ctx context.Context, self, name string, args []string
 	}
 	registeredMark = false
 	return cmd, cleanup, nil
-}
-
-// sandboxMarkerRule admits only an individual read-only ownership marker.
-func sandboxMarkerRule(path string, paths *sbplPathRuleWriter) string {
-	if path == "" {
-		return ""
-	}
-	return "(allow file-write-data " + paths.pathRule(sbplLiteral, path) + ")\n"
 }

@@ -22,16 +22,24 @@ func TestAttestationDetectsUnconfined(t *testing.T) {
 func TestSBPLProfileCodec(t *testing.T) {
 	t.Parallel()
 
+	rawPath := "/tmp/a\xffb/c${x-$(echo 1)}9"
 	p := sbplProfile{
 		Source: "(version 1)\n(allow file-write* (subpath (param \"P0\")))\n",
-		Params: []string{"P0", "/tmp/a${x-$(echo 1)}9"},
+		Params: []string{"P0", rawPath},
 	}
 	encoded, err := p.encode()
 	testutil.FailErr(t, "encode", err)
 	decoded, err := decodeSBPLProfile([]byte(encoded))
 	testutil.FailErr(t, "decode", err)
-	if decoded.Source != p.Source || len(decoded.Params) != len(p.Params) {
+	if decoded.Source != p.Source || len(decoded.Params) != len(p.Params) || decoded.Params[1] != rawPath {
 		t.Fatalf("round-trip mismatch: got %+v, want %+v", decoded, p)
+	}
+	var markerWriter sbplPathRuleWriter
+	if got := sandboxMarkerRule("", &markerWriter); got != "" {
+		t.Fatalf("empty marker rule = %q, want empty", got)
+	}
+	if got := sandboxMarkerRule("/tmp/mark", &markerWriter); got != "(allow file-write-data (literal (param \"P0\")))\n" {
+		t.Fatalf("marker rule = %q", got)
 	}
 
 	for _, bad := range []struct {

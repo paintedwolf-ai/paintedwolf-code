@@ -184,27 +184,222 @@ func (u *Unsupported) Error() string {
 	return "linux sandbox cannot express this boundary: " + u.Code + ": " + u.Detail
 }
 
+// RawPath carries a filesystem path or name across a JSON boundary as raw
+// bytes (base64) so non-UTF-8 bytes survive unchanged instead of turning into
+// U+FFFD.
+type RawPath string
+
+func (p RawPath) MarshalJSON() ([]byte, error) {
+	return json.Marshal([]byte(p))
+}
+
+func (p *RawPath) UnmarshalJSON(data []byte) error {
+	var b []byte
+	if err := json.Unmarshal(data, &b); err != nil {
+		return err
+	}
+	*p = RawPath(b)
+	return nil
+}
+
+// RawPaths converts path strings into their byte-preserving wire form.
+func RawPaths(in []string) []RawPath {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]RawPath, len(in))
+	for i, s := range in {
+		out[i] = RawPath(s)
+	}
+	return out
+}
+
+// PlainPaths converts byte-preserving wire paths back into strings.
+func PlainPaths(in []RawPath) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, len(in))
+	for i, p := range in {
+		out[i] = string(p)
+	}
+	return out
+}
+
+type planWire struct {
+	Version        int            `json:"version"`
+	Probe          bool           `json:"probe,omitempty"`
+	ProcessControl bool           `json:"process_control,omitempty"`
+	Attest         Attest         `json:"attest"`
+	Filesystem     filesystemWire `json:"filesystem"`
+	Network        networkWire    `json:"network"`
+}
+
+type filesystemWire struct {
+	WriteRoots             []RawPath        `json:"write_roots"`
+	WriteFiles             []RawPath        `json:"write_files"`
+	ControlPlaneWriteFiles []RawPath        `json:"control_plane_write_files,omitempty"`
+	WriteOnlyFiles         []RawPath        `json:"write_only_files,omitempty"`
+	ReadOnly               []RawPath        `json:"read_only"`
+	Hidden                 []RawPath        `json:"hidden"`
+	Restored               []RawPath        `json:"restored"`
+	ReadOnlyNames          []namedFloorWire `json:"read_only_names,omitempty"`
+	PinnedAncestors        []RawPath        `json:"pinned_ancestors,omitempty"`
+}
+
+type namedFloorWire struct {
+	Below RawPath `json:"below"`
+	Name  RawPath `json:"name"`
+}
+
+type networkWire struct {
+	SessionSocketRoot    RawPath                        `json:"session_socket_root,omitempty"`
+	ReviewedSocketRoots  []RawPath                      `json:"reviewed_socket_roots,omitempty"`
+	Mode                 string                         `json:"mode"`
+	LoopbackConnect      bool                           `json:"loopback_connect,omitempty"`
+	LoopbackConnectPorts []uint16                       `json:"loopback_connect_ports,omitempty"`
+	Listen               bool                           `json:"listen,omitempty"`
+	ListenPorts          []uint16                       `json:"listen_ports,omitempty"`
+	ProxyAddr            string                         `json:"proxy_addr,omitempty"`
+	SocksProxyAddr       string                         `json:"socks_proxy_addr,omitempty"`
+	DirectIPPermits      []DirectIPPermit               `json:"direct_ip_permits,omitempty"`
+	SocketGrants         []socketGrantWire              `json:"socket_grants,omitempty"`
+	CredentialReadPolicy *linuxbus.CredentialReadPolicy `json:"credential_read_policy,omitempty"`
+	Resolvers            []string                       `json:"resolvers,omitempty"`
+	Browser              bool                           `json:"browser,omitempty"`
+}
+
+type socketGrantWire struct {
+	Path           RawPath          `json:"path"`
+	FD             int              `json:"fd"`
+	CredentialRead bool             `json:"credential_read,omitempty"`
+	Delegated      DelegatedService `json:"delegated,omitempty"`
+}
+
 // Encode renders the plan for the inherited pipe.
 func (p Plan) Encode() ([]byte, error) {
 	p.Filesystem = p.Filesystem.sorted()
-	return json.Marshal(p)
+	var named []namedFloorWire
+	if len(p.Filesystem.ReadOnlyNames) > 0 {
+		named = make([]namedFloorWire, len(p.Filesystem.ReadOnlyNames))
+		for i, n := range p.Filesystem.ReadOnlyNames {
+			named[i] = namedFloorWire{Below: RawPath(n.Below), Name: RawPath(n.Name)}
+		}
+	}
+	var grants []socketGrantWire
+	if len(p.Network.SocketGrants) > 0 {
+		grants = make([]socketGrantWire, len(p.Network.SocketGrants))
+		for i, g := range p.Network.SocketGrants {
+			grants[i] = socketGrantWire{
+				Path:           RawPath(g.Path),
+				FD:             g.FD,
+				CredentialRead: g.CredentialRead,
+				Delegated:      g.Delegated,
+			}
+		}
+	}
+	w := planWire{
+		Version:        p.Version,
+		Probe:          p.Probe,
+		ProcessControl: p.ProcessControl,
+		Attest:         p.Attest,
+		Filesystem: filesystemWire{
+			WriteRoots:             RawPaths(p.Filesystem.WriteRoots),
+			WriteFiles:             RawPaths(p.Filesystem.WriteFiles),
+			ControlPlaneWriteFiles: RawPaths(p.Filesystem.ControlPlaneWriteFiles),
+			WriteOnlyFiles:         RawPaths(p.Filesystem.WriteOnlyFiles),
+			ReadOnly:               RawPaths(p.Filesystem.ReadOnly),
+			Hidden:                 RawPaths(p.Filesystem.Hidden),
+			Restored:               RawPaths(p.Filesystem.Restored),
+			ReadOnlyNames:          named,
+			PinnedAncestors:        RawPaths(p.Filesystem.PinnedAncestors),
+		},
+		Network: networkWire{
+			SessionSocketRoot:    RawPath(p.Network.SessionSocketRoot),
+			ReviewedSocketRoots:  RawPaths(p.Network.ReviewedSocketRoots),
+			Mode:                 p.Network.Mode,
+			LoopbackConnect:      p.Network.LoopbackConnect,
+			LoopbackConnectPorts: p.Network.LoopbackConnectPorts,
+			Listen:               p.Network.Listen,
+			ListenPorts:          p.Network.ListenPorts,
+			ProxyAddr:            p.Network.ProxyAddr,
+			SocksProxyAddr:       p.Network.SocksProxyAddr,
+			DirectIPPermits:      p.Network.DirectIPPermits,
+			SocketGrants:         grants,
+			CredentialReadPolicy: p.Network.CredentialReadPolicy,
+			Resolvers:            p.Network.Resolvers,
+			Browser:              p.Network.Browser,
+		},
+	}
+	return json.Marshal(w)
 }
 
 // DecodePlan reads a plan the host rendered and checks its version.
 func DecodePlan(raw []byte) (Plan, error) {
-	var p Plan
+	var w planWire
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&p); err != nil {
+	if err := decoder.Decode(&w); err != nil {
 		return Plan{}, fmt.Errorf("decode boundary plan: %w", err)
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return Plan{}, fmt.Errorf("boundary plan must contain one object")
 	}
-	if p.Version != PlanVersion {
-		return Plan{}, &Unsupported{Code: UnsupportedPlanVersion, Detail: fmt.Sprintf("version %d, helper reads %d", p.Version, PlanVersion)}
+	if w.Version != PlanVersion {
+		return Plan{}, &Unsupported{Code: UnsupportedPlanVersion, Detail: fmt.Sprintf("version %d, helper reads %d", w.Version, PlanVersion)}
 	}
-	return p, nil
+	var named []NamedFloor
+	if len(w.Filesystem.ReadOnlyNames) > 0 {
+		named = make([]NamedFloor, len(w.Filesystem.ReadOnlyNames))
+		for i, n := range w.Filesystem.ReadOnlyNames {
+			named[i] = NamedFloor{Below: string(n.Below), Name: string(n.Name)}
+		}
+	}
+	var grants []SocketGrant
+	if len(w.Network.SocketGrants) > 0 {
+		grants = make([]SocketGrant, len(w.Network.SocketGrants))
+		for i, g := range w.Network.SocketGrants {
+			grants[i] = SocketGrant{
+				Path:           string(g.Path),
+				FD:             g.FD,
+				CredentialRead: g.CredentialRead,
+				Delegated:      g.Delegated,
+			}
+		}
+	}
+	return Plan{
+		Version:        w.Version,
+		Probe:          w.Probe,
+		ProcessControl: w.ProcessControl,
+		Attest:         w.Attest,
+		Filesystem: Filesystem{
+			WriteRoots:             PlainPaths(w.Filesystem.WriteRoots),
+			WriteFiles:             PlainPaths(w.Filesystem.WriteFiles),
+			ControlPlaneWriteFiles: PlainPaths(w.Filesystem.ControlPlaneWriteFiles),
+			WriteOnlyFiles:         PlainPaths(w.Filesystem.WriteOnlyFiles),
+			ReadOnly:               PlainPaths(w.Filesystem.ReadOnly),
+			Hidden:                 PlainPaths(w.Filesystem.Hidden),
+			Restored:               PlainPaths(w.Filesystem.Restored),
+			ReadOnlyNames:          named,
+			PinnedAncestors:        PlainPaths(w.Filesystem.PinnedAncestors),
+		},
+		Network: Network{
+			SessionSocketRoot:    string(w.Network.SessionSocketRoot),
+			ReviewedSocketRoots:  PlainPaths(w.Network.ReviewedSocketRoots),
+			Mode:                 w.Network.Mode,
+			LoopbackConnect:      w.Network.LoopbackConnect,
+			LoopbackConnectPorts: w.Network.LoopbackConnectPorts,
+			Listen:               w.Network.Listen,
+			ListenPorts:          w.Network.ListenPorts,
+			ProxyAddr:            w.Network.ProxyAddr,
+			SocksProxyAddr:       w.Network.SocksProxyAddr,
+			DirectIPPermits:      w.Network.DirectIPPermits,
+			SocketGrants:         grants,
+			CredentialReadPolicy: w.Network.CredentialReadPolicy,
+			Resolvers:            w.Network.Resolvers,
+			Browser:              w.Network.Browser,
+		},
+	}, nil
 }
 
 // Validate reports the first part of the plan this helper cannot express.

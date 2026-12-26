@@ -20,7 +20,6 @@ const (
 // sbplPathRuleWriter is the single encoder that turns filesystem paths into
 // SBPL path filters backed by out-of-band sandbox_init_with_parameters entries.
 type sbplPathRuleWriter struct {
-	prefix string
 	keys   map[string]string
 	params []string
 }
@@ -31,11 +30,7 @@ func (w *sbplPathRuleWriter) pathRule(kind sbplPathKind, path string) string {
 	}
 	key, ok := w.keys[path]
 	if !ok {
-		prefix := w.prefix
-		if prefix == "" {
-			prefix = "P"
-		}
-		key = prefix + strconv.Itoa(len(w.params)/2)
+		key = "P" + strconv.Itoa(len(w.params)/2)
 		w.keys[path] = key
 		w.params = append(w.params, key, path)
 	}

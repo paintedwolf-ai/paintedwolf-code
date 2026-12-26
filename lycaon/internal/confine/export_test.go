@@ -36,7 +36,7 @@ func BuildSeatbeltProfile(c Confinement) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	profile, err := renderSeatbeltProfile(c, socketref.Platform(), nil)
+	profile, err := renderSeatbeltProfile(c, socketref.Platform(), &sbplPathRuleWriter{})
 	if err != nil {
 		return "", err
 	}

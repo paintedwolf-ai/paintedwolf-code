@@ -280,15 +280,6 @@ func TestSBPLPathRuleWriter(t *testing.T) {
 		t.Fatalf("unexpected params = %q", w.params)
 	}
 
-	var prefixed sbplPathRuleWriter
-	prefixed.prefix = "L"
-	if got := sandboxMarkerRule("", &prefixed); got != "" {
-		t.Fatalf("empty marker rule = %q, want empty", got)
-	}
-	if got := sandboxMarkerRule("/tmp/mark", &prefixed); got != "(allow file-write-data (literal (param \"L0\")))\n" {
-		t.Fatalf("marker rule = %q", got)
-	}
-
 	p := sbplProfile{Source: "(version 1)\n(allow file-write* " + sub + ")\n", Params: w.params}
 	expanded := p.expandForInspection()
 	if !strings.Contains(expanded, "(subpath "+sbplString(special)+")") {
@@ -309,7 +300,7 @@ func TestRenderSeatbeltProfileKeepsSpecialPathsOutOfSource(t *testing.T) {
 		ReadRoots: []string{special},
 		Network:   NetworkDeny,
 	}
-	p, err := renderSeatbeltProfile(c, socketref.Adapter{CommandEndpoint: false}, nil)
+	p, err := renderSeatbeltProfile(c, socketref.Adapter{CommandEndpoint: false}, &sbplPathRuleWriter{})
 	testutil.FailErr(t, "renderSeatbeltProfile", err)
 	if strings.Contains(p.Source, "${x-") {
 		t.Fatalf("SBPL source must not embed path bytes directly:\n%s", p.Source)

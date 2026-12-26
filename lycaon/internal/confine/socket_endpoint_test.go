@@ -93,7 +93,7 @@ func TestSeatbeltSocketGrantFollowsTheAdapter(t *testing.T) {
 				binding.ID = "reference"
 			}
 			c := Confinement{SocketGrants: []SocketGrant{{ApprovedPath: "/run/service.sock", ResolvedPath: "/run/service.sock", Binding: binding}}}
-			_, err := renderSeatbeltProfile(c, socketref.Adapter{CommandEndpoint: endpoint}, nil)
+			_, err := renderSeatbeltProfile(c, socketref.Adapter{CommandEndpoint: endpoint}, &sbplPathRuleWriter{})
 			var refused *SocketResolveError
 			mismatch := errors.As(err, &refused) && refused.Code == SocketResolveRefused
 			if mismatch != (mode != want) || (mode == want && !endpoint && err != nil) {

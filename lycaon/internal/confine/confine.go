@@ -368,9 +368,6 @@ func validateProfileInputs(c Confinement) (Confinement, error) {
 }
 
 func renderSeatbeltProfile(c Confinement, sockets socketref.Adapter, paths *sbplPathRuleWriter) (sbplProfile, error) {
-	if paths == nil {
-		paths = &sbplPathRuleWriter{}
-	}
 	if sockets.CommandEndpoint {
 		if err := validateSocketRealization(c.SocketGrants, socketref.RetainedObject); err != nil {
 			return sbplProfile{}, err
