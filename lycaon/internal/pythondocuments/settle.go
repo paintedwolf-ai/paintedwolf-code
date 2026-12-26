@@ -133,35 +133,7 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 			parentOpID = m.parentOpID
 		}
 		if err != nil {
-			if activeStaging != nil && !activeStaging.firstRealReplaced {
-				switch activeStaging.step.stagingKind {
-				case StagingCopy:
-					if _, rmErr := a.store.PublishDelete(ctx, PublishDeleteRequest{
-						Target:          activeStaging.step.target,
-						BaseRevision:    activeStaging.committed,
-						InternalStaging: true,
-						StagingKind:     StagingCopy,
-					}); rmErr == nil {
-						activeStaging = nil
-					}
-				case StagingOriginal:
-					// An original staging entry is never deleted; before any
-					// other entry has been replaced, try moving it back to its
-					// original place (checked like any other move).
-					if activeStaging.step.source != nil {
-						origPlace := *activeStaging.step.source
-						if _, mvErr := a.store.PublishMove(ctx, PublishMoveRequest{
-							Source:             activeStaging.step.target,
-							SourceBaseRevision: activeStaging.committed,
-							Target:             origPlace,
-							TargetBaseRevision: absentDocumentRevision(origPlace),
-							InternalStaging:    true,
-						}); mvErr == nil {
-							activeStaging = nil
-						}
-					}
-				}
-			}
+			activeStaging = rollbackUnusedStaging(ctx, a.store, activeStaging)
 			err = recordSettleStepFailure(a, report, activeStaging, m, res, baseRev, parentOpID, err)
 			return report, err
 		}
@@ -450,4 +422,39 @@ func recordSettleStepFailure(
 	report.PartialFailureError = err.Error()
 	a.recordPublication(parentOpID, m, baseRev, nil, 0, conflict, len(report.Published) > 0)
 	return err
+}
+
+func rollbackUnusedStaging(ctx context.Context, store DocumentStore, activeStaging *liveStagingState) *liveStagingState {
+	if activeStaging == nil || activeStaging.firstRealReplaced {
+		return activeStaging
+	}
+	switch activeStaging.step.stagingKind {
+	case StagingNone:
+		return activeStaging
+	case StagingCopy:
+		if _, rmErr := store.PublishDelete(ctx, PublishDeleteRequest{
+			Target:          activeStaging.step.target,
+			BaseRevision:    activeStaging.committed,
+			InternalStaging: true,
+			StagingKind:     StagingCopy,
+		}); rmErr == nil {
+			return nil
+		}
+	case StagingOriginal:
+		// An original staging entry is never deleted; before any other entry
+		// has been replaced, try moving it back to its original place.
+		if activeStaging.step.source != nil {
+			origPlace := *activeStaging.step.source
+			if _, mvErr := store.PublishMove(ctx, PublishMoveRequest{
+				Source:             activeStaging.step.target,
+				SourceBaseRevision: activeStaging.committed,
+				Target:             origPlace,
+				TargetBaseRevision: absentDocumentRevision(origPlace),
+				InternalStaging:    true,
+			}); mvErr == nil {
+				return nil
+			}
+		}
+	}
+	return activeStaging
 }

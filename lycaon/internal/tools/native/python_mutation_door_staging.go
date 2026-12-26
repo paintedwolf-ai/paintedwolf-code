@@ -73,41 +73,45 @@ func (d *PythonMutationDoor) removeStagingPath(root pythondocuments.HostRootConf
 	}, nil
 }
 
+func (d *PythonMutationDoor) reviewCycleMovePair(ctx context.Context, root pythondocuments.HostRootConfig, pair pythondocuments.PublishMovePair) error {
+	pairFrom := d.mutationTargetFor(root, pair.Source.RelPath)
+	pairTo := d.mutationTargetFor(root, pair.Target.RelPath)
+	after, err := captureAgentFileAt(pairFrom.Location, ctx, nil, true)
+	if err != nil {
+		return err
+	}
+	if after.release != nil {
+		defer after.release()
+	}
+	before, err := captureRemovedEntry(ctx, pairTo.Location, nil, true)
+	if err != nil {
+		return err
+	}
+	if before.release != nil {
+		defer before.release()
+	}
+	mutation := agentMutation{
+		Op:           api.SourceChangeOpRename,
+		AbsPath:      pairTo.Abs,
+		FromAbsPath:  pairFrom.Abs,
+		Before:       before.content,
+		BeforeSHA256: before.sha256,
+		BeforeSize:   before.size,
+		After:        after.content,
+		AfterSHA256:  after.sha256,
+		AfterSize:    after.size,
+		IsDir:        after.isDir,
+		BeforeIsDir:  before.isDir,
+	}
+	return reviewAgentMutation(ctx, d.tctx, mutation, pairTo.Location, pairFrom.Location, false)
+}
+
 func (d *PythonMutationDoor) renameStagingPath(ctx context.Context, root pythondocuments.HostRootConfig, req pythondocuments.PublishMoveRequest) (pythondocuments.PublishResult, error) {
 	// Review every real source-to-target move in a cyclic relocation before
 	// moving the first entry to its temporary staging path, so a refusal
 	// leaves every original path untouched on disk.
 	for _, pair := range req.CycleReviewMoves {
-		pairFrom := d.mutationTargetFor(root, pair.Source.RelPath)
-		pairTo := d.mutationTargetFor(root, pair.Target.RelPath)
-		after, err := captureAgentFileAt(pairFrom.Location, ctx, nil, true)
-		if err != nil {
-			return pythondocuments.PublishResult{}, err
-		}
-		if after.release != nil {
-			defer after.release()
-		}
-		before, err := captureRemovedEntry(ctx, pairTo.Location, nil, true)
-		if err != nil {
-			return pythondocuments.PublishResult{}, err
-		}
-		if before.release != nil {
-			defer before.release()
-		}
-		mutation := agentMutation{
-			Op:           api.SourceChangeOpRename,
-			AbsPath:      pairTo.Abs,
-			FromAbsPath:  pairFrom.Abs,
-			Before:       before.content,
-			BeforeSHA256: before.sha256,
-			BeforeSize:   before.size,
-			After:        after.content,
-			AfterSHA256:  after.sha256,
-			AfterSize:    after.size,
-			IsDir:        after.isDir,
-			BeforeIsDir:  before.isDir,
-		}
-		if err := reviewAgentMutation(ctx, d.tctx, mutation, pairTo.Location, pairFrom.Location, false); err != nil {
+		if err := d.reviewCycleMovePair(ctx, root, pair); err != nil {
 			return pythondocuments.PublishResult{}, err
 		}
 	}
