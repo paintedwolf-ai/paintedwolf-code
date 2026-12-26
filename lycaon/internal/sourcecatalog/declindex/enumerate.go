@@ -579,6 +579,9 @@ func finalizeResult(
 	if result.FilesReused > 0 {
 		declFilesReused.Add(store.rootID, int64(result.FilesReused))
 	}
+	if req.BackgroundWarm {
+		return result, nil
+	}
 
 	persistedRows, examined, subseqSteps, err := queryPersisted(ctx, db, req, draftPaths, subtree, pathAllowed)
 	if err != nil {

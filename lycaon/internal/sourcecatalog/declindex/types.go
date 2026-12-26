@@ -120,6 +120,27 @@ type DeclarationResult struct {
 	Revision          uint64
 }
 
+// ScanCouldHelp reports whether running another index scan could resolve any
+// reason this result is incomplete (missing, stale, or still-owed files).
+// A running scan, an unproven folder, or a lasting parse, size, or draft
+// problem on the current file revisions cannot be resolved by scanning again
+// until a file changes.
+func (r DeclarationResult) ScanCouldHelp() bool {
+	if !r.Incomplete {
+		return false
+	}
+	for _, reason := range r.IncompleteReasons {
+		switch reason {
+		case ReasonUncovered, ReasonUncoveredFile, ReasonConcurrentModification:
+			return true
+		case ReasonWarming, ReasonUnproven,
+			ReasonParseOrReadError, ReasonFileOversized, ReasonDraftParseError,
+			ReasonDiscoveryError, ReasonPermissionDenied, ReasonAuthorityRevoked, ReasonNotRegular:
+		}
+	}
+	return false
+}
+
 // Scope selects audience and hidden-file admission for declaration queries.
 type Scope struct {
 	HumanAudience bool
