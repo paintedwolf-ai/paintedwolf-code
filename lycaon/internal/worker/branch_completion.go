@@ -184,24 +184,18 @@ func (b *BranchService) KeepEndedChanges(ctx context.Context, root string) error
 // KeepAllEndedChanges asks KeepEndedChanges for every workspace that has such changes. It runs at
 // startup, once the views that an earlier process left can be opened again.
 func (b *BranchService) KeepAllEndedChanges(ctx context.Context) error {
-	rows, err := b.store.queries.ListWorkerJobsForBranchRetention(ctx)
+	rows, err := b.store.queries.ListKeptWorkerWorkspaces(ctx)
 	if err != nil {
 		return err
 	}
-	seen := make(map[string]struct{})
 	var errs []error
 	for _, row := range rows {
-		relpath := db.StringFromNull(row.WorkspaceRelpath)
-		if _, asked := seen[relpath]; asked || relpath == "" || db.StringFromNull(row.MergeStatus) != string(api.WorkerMergeStatusAborted) {
-			continue
-		}
 		task, _, err := b.store.readTask(ctx, row.ID)
 		if task, err = jobstate.Readable(task, err); err != nil {
 			errs = append(errs, err)
 			continue
 		}
 		if task != nil && task.KeptWorkspace != "" {
-			seen[relpath] = struct{}{}
 			errs = append(errs, b.KeepEndedChanges(ctx, task.WorkspaceRoot))
 		}
 	}

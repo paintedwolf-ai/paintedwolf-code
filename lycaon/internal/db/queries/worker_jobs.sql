@@ -397,6 +397,43 @@ WHERE job.workspace_relpath = CAST(sqlc.arg(workspace_relpath) AS TEXT)
   )
 ORDER BY (r.ordinal IS NULL) ASC, r.ordinal DESC, job.id DESC;
 
+-- Every workspace with an ended round that kept changes and no live round
+-- running there, returning one row per workspace ordered by round ordinal.
+-- name: ListKeptWorkerWorkspaces :many
+SELECT job.id, job.workspace_relpath, r.ordinal AS round_ordinal
+FROM worker_jobs AS job
+LEFT JOIN worker_rounds AS r ON r.job_id = job.id
+WHERE job.workspace_relpath IS NOT NULL AND TRIM(job.workspace_relpath) != ''
+  AND job.merge_status = 'aborted' AND job.status IN (
+        -- codegen:WorkerStatus.unsuccessful:start
+        'failed', 'canceled'
+        -- codegen:WorkerStatus.unsuccessful:end
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_jobs AS live
+    WHERE live.workspace_relpath = job.workspace_relpath AND live.status NOT IN (
+        -- codegen:WorkerStatus.terminal:start
+        'complete', 'failed', 'canceled'
+        -- codegen:WorkerStatus.terminal:end
+    )
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_jobs AS later
+    LEFT JOIN worker_rounds AS lr ON lr.job_id = later.id
+    WHERE later.workspace_relpath = job.workspace_relpath
+      AND later.merge_status = 'aborted' AND later.status IN (
+            -- codegen:WorkerStatus.unsuccessful:start
+            'failed', 'canceled'
+            -- codegen:WorkerStatus.unsuccessful:end
+      )
+      AND (
+        (lr.ordinal IS NOT NULL AND r.ordinal IS NULL)
+        OR (lr.ordinal IS NOT NULL AND r.ordinal IS NOT NULL AND lr.ordinal > r.ordinal)
+        OR (lr.ordinal IS NULL AND r.ordinal IS NULL AND later.id > job.id)
+      )
+  )
+ORDER BY job.workspace_relpath ASC;
+
 -- A later checkpoint keeps such changes pending under their result; without
 -- changes the workspace is given up.
 -- name: SettleWorkerJobKeptInWorkspace :execrows
