@@ -151,10 +151,7 @@ func forgetPlacedBranch(ctx context.Context, stateRoot, branchRoot string) error
 	}
 	projectKey, jobID := branchIdentity(branchRoot)
 	logical := filepath.Join(enginepaths.WorkerBranchesRootUnder(stateRoot), projectKey, jobID)
-	project, err := openBranchProject(stateRoot, logical, false)
-	if errors.Is(err, os.ErrNotExist) {
-		return workerplacement.ForgetBranch(ctx, stateRoot, projectKey, jobID)
-	}
+	project, err := openBranchProject(stateRoot, logical, true)
 	if err != nil {
 		return err
 	}
@@ -164,6 +161,24 @@ func forgetPlacedBranch(ctx context.Context, stateRoot, branchRoot string) error
 		return err
 	}
 	defer locks.close()
+	// A reservation precedes its tree. Reopen the registered disk through
+	// its marker under the logical leases before treating absence as final.
+	physical, err := openBranchProject(stateRoot, branchRoot, false)
+	if err == nil {
+		defer func() { _ = physical.Close() }()
+		if err := requireAbsentTree(physical, jobID); err != nil {
+			return err
+		}
+		for _, suffix := range []string{branchUseLockSuffix, provisionLockSuffix} {
+			if _, err := physical.Lstat(jobID + suffix); err == nil {
+				return ErrBranchInUse
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	clearLocks := false
 	// A tree here came from restore, and this layout record is its own.
 	if _, err := os.Lstat(logical); os.IsNotExist(err) {
@@ -260,18 +275,16 @@ func listAllSandboxEntries(stateRoot, branchRoot, primaryDir string) (sandboxLis
 			return err
 		}
 		out.projects = append(out.projects, project)
-		listing, err := listSandboxEntries(project)
+		candidates, err := base.sweepCandidates(project, key, base.registeredJobs()[key])
 		if err != nil {
 			return err
 		}
-		for _, job := range listing.jobs {
-			if !base.owns(key, job.jobID) {
+		for job, present := range candidates {
+			root := filepath.Join(project.Name(), job)
+			if !present && base.id == "" && branchIsPlaced(stateRoot, root) {
 				continue
 			}
-			if job.metadataOnly && base.id == "" && branchIsPlaced(stateRoot, job.root) {
-				continue
-			}
-			out.jobs = append(out.jobs, job)
+			out.jobs = append(out.jobs, sandboxDir{project: project, jobID: job, root: root, metadataOnly: !present})
 		}
 		return nil
 	})

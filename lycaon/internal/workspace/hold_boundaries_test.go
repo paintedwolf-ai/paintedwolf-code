@@ -93,24 +93,14 @@ func TestForgetPlacedBranchBoundaries(t *testing.T) {
 		t.Fatalf("forgetPlacedBranch removed meta for non-placed path: %v", err)
 	}
 
-	// Negative: when logical tree exists in stateRoot, forgetPlacedBranch preserves logical meta.
+	// An address alone cannot authorize cleanup without its registered volume.
 	placedFolder := filepath.Join(t.TempDir(), enginepaths.WorkerPlacementDirName(os.Getuid(), stateRoot))
-	placedBranch := filepath.Join(placedFolder, "proj-a", "job-1")
-	testutil.FailErr(t, "mkdir logical tree", os.MkdirAll(logical, 0o755))
-	testutil.FailErr(t, "forget with logical present", forgetPlacedBranch(ctx, stateRoot, placedBranch))
+	placedBranch := filepath.Join(placedFolder, enginepaths.WorkerBranchesDirName, "proj-a", "job-1")
+	if err := forgetPlacedBranch(ctx, stateRoot, placedBranch); !errors.Is(err, ErrBranchVolumeUnavailable) {
+		t.Fatalf("unregistered placement: %v", err)
+	}
 	if _, err := os.Stat(logicalMeta); err != nil {
-		t.Fatalf("forgetPlacedBranch removed meta while logical tree exists: %v", err)
-	}
-
-	// Positive: when logical tree is absent, forgetPlacedBranch cleans up logical meta and locks.
-	testutil.FailErr(t, "remove logical tree", os.RemoveAll(logical))
-	testutil.FailErr(t, "write logical lock", os.WriteFile(logical+branchUseLockSuffix, []byte("l"), 0o644))
-	testutil.FailErr(t, "forget with logical absent", forgetPlacedBranch(ctx, stateRoot, placedBranch))
-	if _, err := os.Stat(logicalMeta); !os.IsNotExist(err) {
-		t.Fatalf("logicalMeta not removed when logical absent: %v", err)
-	}
-	if _, err := os.Stat(logical + branchUseLockSuffix); !os.IsNotExist(err) {
-		t.Fatalf("logical lock not removed when logical absent: %v", err)
+		t.Fatalf("lost unverified logical metadata: %v", err)
 	}
 }
 
@@ -127,14 +117,13 @@ func TestPlacedMirrorReleasePreservesUnverifiedLogicalData(t *testing.T) {
 			testutil.FailErr(t, "new registry", err)
 			registry.Folders = []workerplacement.Folder{folder}
 			registry.Branches[workerplacement.BranchKey(key, job)] = folder.ID
-			if strings.HasPrefix(variant, "physical") {
-				testutil.FailErr(t, "create placement", os.Mkdir(folder.Path, 0o700))
-				marker := []byte(`{"format_version":1,"id":"volume"}`)
-				testutil.FailErr(t, "mark placement", os.WriteFile(filepath.Join(folder.Path, "placement.json"), marker, 0o600))
-				if !workerplacement.Reachable(folder) {
-					t.Fatal("placement marker was not readable")
-				}
-			} else {
+			testutil.FailErr(t, "create placement", os.Mkdir(folder.Path, 0o700))
+			marker := []byte(`{"format_version":1,"id":"volume"}`)
+			testutil.FailErr(t, "mark placement", os.WriteFile(filepath.Join(folder.Path, "placement.json"), marker, 0o600))
+			if !workerplacement.Reachable(folder) {
+				t.Fatal("placement marker was not readable")
+			}
+			if !strings.HasPrefix(variant, "physical") {
 				registry.Branches[workerplacement.BranchKey(key, "other")] = folder.ID
 			}
 			raw, err := json.Marshal(registry)
@@ -386,6 +375,40 @@ func TestSweepResumesWithdrawalAfterTheLastRecord(t *testing.T) {
 				}
 				sweep()
 				retained = nil
+				if point == "registration" {
+					volume := enginepaths.WorkerPlacementFolderOf(root)
+					marker := filepath.Join(volume, "placement.json")
+					testutil.FailErr(t, "unplug", os.Rename(volume, volume+".away"))
+					sweep()
+					testutil.FailErr(t, "other disk", os.MkdirAll(filepath.Dir(root), 0o700))
+					testutil.FailErr(t, "different marker", os.WriteFile(marker, []byte(`{"format_version":1,"id":"elsewhere"}`), 0o600))
+					sweep()
+					if _, found, err := workerplacement.BranchFolder(state, root); err != nil || !found {
+						t.Fatalf("lost offline registration: found=%v err=%v", found, err)
+					}
+					testutil.FailErr(t, "set aside other disk", os.Rename(volume, volume+".other"))
+					testutil.FailErr(t, "return disk", os.Rename(volume+".away", volume))
+					testutil.FailErr(t, "deny project listing", os.Chmod(filepath.Dir(root), 0))
+					if os.Geteuid() != 0 {
+						var sweepErr error
+						if scope == "attached" {
+							_, sweepErr = ReconcileStaleSandboxes(ctx, branches, project, m.PrepareFolderRelease, read)
+						} else {
+							_, sweepErr = ReconcileSandboxRoots(ctx, branches, nil, m.PrepareFolderRelease, read)
+						}
+						if !errors.Is(sweepErr, os.ErrPermission) {
+							t.Errorf("unreadable project answered: %v", sweepErr)
+						}
+					}
+					testutil.FailErr(t, "restore project access", os.Chmod(filepath.Dir(root), 0o700))
+					prep, err := acquireWorkspaceProvisionLock(ctx, state, logical)
+					testutil.FailErr(t, "prepare worker", err)
+					sweep()
+					prep.close()
+					if _, found, err := workerplacement.BranchFolder(state, root); err != nil || !found {
+						t.Fatalf("lost reservation before publication: found=%v err=%v", found, err)
+					}
+				}
 				release, err := AcquireBranchUse(ctx, state, logical)
 				testutil.FailErr(t, "hold logical lease", err)
 				sweep()

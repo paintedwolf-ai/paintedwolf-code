@@ -71,7 +71,7 @@ func ReconcileSandboxRoots(ctx context.Context, branchRoot string, liveProjectDi
 type detachedBranchBucket struct {
 	key  string
 	info os.FileInfo
-	jobs map[string]struct{}
+	jobs map[string]bool
 }
 
 func detachedBranchCandidates(ctx context.Context, base branchBase, live map[string]struct{}) ([]detachedBranchBucket, error) {
@@ -82,6 +82,7 @@ func detachedBranchCandidates(ctx context.Context, base branchBase, live map[str
 	if err != nil {
 		return nil, err
 	}
+	registered := base.registeredJobs()
 	var candidates []detachedBranchBucket
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
@@ -98,7 +99,7 @@ func detachedBranchCandidates(ctx context.Context, base branchBase, live map[str
 			return nil, err
 		}
 		info, statErr := project.Stat(".")
-		children, err := workerplacement.DirectoryNames(project)
+		jobs, err := base.sweepCandidates(project, entry.Name(), registered[entry.Name()])
 		_ = project.Close()
 		if statErr != nil {
 			return nil, statErr
@@ -106,19 +107,7 @@ func detachedBranchCandidates(ctx context.Context, base branchBase, live map[str
 		if err != nil {
 			return nil, err
 		}
-		bucket := detachedBranchBucket{key: entry.Name(), info: info, jobs: make(map[string]struct{})}
-		for _, jobID := range children {
-			for _, suffix := range []string{enginepaths.JobMetaDirSuffix, branchUseLockSuffix, provisionLockSuffix} {
-				if strings.HasSuffix(jobID, suffix) {
-					jobID = strings.TrimSuffix(jobID, suffix)
-					break
-				}
-			}
-			if validBranchName(jobID) && base.owns(entry.Name(), jobID) {
-				bucket.jobs[jobID] = struct{}{}
-			}
-		}
-		candidates = append(candidates, bucket)
+		candidates = append(candidates, detachedBranchBucket{key: entry.Name(), info: info, jobs: jobs})
 	}
 	return candidates, nil
 }
@@ -243,7 +232,7 @@ func removeUnownedBranch(
 	if _, keep := latestRetained[jobID]; keep {
 		return false, nil, nil
 	}
-	metadata, err := sweepFolder(ctx, stateRoot, project, root, settle, func() (bool, error) {
+	metadata, err := sweepFolder(ctx, stateRoot, locks, root, settle, func() (bool, error) {
 		current, err := loadRetainedJobs(ctx)
 		_, keep := current[jobID]
 		return !keep && err == nil, err
@@ -253,12 +242,6 @@ func removeUnownedBranch(
 	}
 	if metadata != metadataGone {
 		return metadata == metadataKept, nil, nil
-	}
-	if err := locks.removeHeldLocks(); err != nil {
-		return false, nil, err
-	}
-	if err := forgetPlacedBranch(ctx, stateRoot, root); err != nil {
-		return false, nil, err
 	}
 	return true, nil, nil
 }

@@ -90,7 +90,7 @@ func EvictJobTree() {}
 type branchStorage struct{}
 func (branchStorage) evictCheckpointStorage() { evictTree(); recovery.Coordinator{}.EvictDisposableWorkingMaterial() }
 func RebuildWorkerWorkspaceFromCheckpoint(c recovery.Coordinator) { c.RecoverWorkerView() }`,
-		"lycaon/internal/workspace/reconcile_roots.go": "package workspace\nimport \"os\"\nfunc removeUnownedBranch() { new(exclusiveBranch).removeHeldLocks(); sweepFolder() }\nfunc reconcileDetachedBranchBucket(r *os.Root) { _ = r.Remove(\"bucket\") }",
+		"lycaon/internal/workspace/reconcile_roots.go": "package workspace\nimport \"os\"\nfunc removeUnownedBranch() { sweepFolder() }\nfunc reconcileDetachedBranchBucket(r *os.Root) { _ = r.Remove(\"bucket\") }",
 		"lycaon/internal/worker/sql_workspace.go": `package worker
 import "github.com/lycaon/lycaon/internal/db"
 func (SQLStore) SetWorkerWorkspace(q *db.Queries) { q.BindWorkerRoundStart(); q.SetWorkerJobWorkspace() }
@@ -142,8 +142,8 @@ func releaseFolder() { removeReleasedTree(); Manager{}.releaseBranchRetention();
 func (m Manager) rebuildWorkerWorkspace(next *JobMeta) { next.ParentCheckpointIDs = nil; branchStorage{}.evictCheckpointStorage(); removeVerifiedTree() }
 func withdrawReplacement() { removeEmptySkeleton() }
 func discardFailedCopy() { removeReleasedTree() }`,
-		"reconcile": `func reconcileStaleSandboxCandidate() { new(exclusiveBranch).removeHeldLocks(); sweepFolder() }
-func sweepFolder() { releaseFolder() }`,
+		"reconcile": `func reconcileStaleSandboxCandidate() { sweepFolder() }
+func sweepFolder() { releaseFolder(); new(exclusiveBranch).removeHeldLocks() }`,
 		"sandbox_layout": "func prepareReserved() { withdrawEmptyRecord() }",
 		"branch_create": "func removeCreated() { removeBranchLock() }\nfunc createBranchSkeleton() { removeEmptySkeleton(); removeReleasedTree(); removeBranchMetadata() }",
 		"overlay_copy": `import "github.com/lycaon/lycaon/internal/layeredfs/recovery"
