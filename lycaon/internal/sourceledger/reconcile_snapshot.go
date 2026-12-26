@@ -68,6 +68,10 @@ func (s *Inventory) reconcileSnapshot(
 		return out, s.seedTrackingBoundary(ctx, projectID)
 	}
 	rootIDs := rootIDsByPath(roots)
+	out.recorded, err = s.observeMoves(ctx, projectID, roots, s.placesIn(snapshot, rootIDs), transitionByRoot, nil)
+	if err != nil {
+		return out, err
+	}
 	heads, err := s.observedRootHeads(ctx, projectID, roots)
 	if err != nil {
 		return out, err

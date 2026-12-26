@@ -1112,6 +1112,14 @@ components:
         from_path:
           type: string
           description: Path before a rename, relative to from_root_id when present and root_id otherwise.
+        staying_documents:
+          type: array
+          items:
+            type: string
+          description: >-
+            Paths of open documents a rename left behind, relative like
+            from_path, because unsaved text holds their new path. Every other
+            document at or below from_path went with it.
         op:
           $ref: events.yaml#/components/schemas/SourceChangeOp
         origin:

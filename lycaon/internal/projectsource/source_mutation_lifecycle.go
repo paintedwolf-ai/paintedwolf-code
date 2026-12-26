@@ -11,14 +11,14 @@ import (
 )
 
 func (s *SourceMutationService) Rename(ctx context.Context, operationID string, p ProjectSource, req SourceRenameRequest) (*SourceLifecycleResult, error) {
-	return s.lifecycle(ctx, operationID, p, sourcePlanRename, req.RootID, req.From, req.To, false, req.SessionID, req.Turn, req.Prepare)
+	return s.lifecycle(ctx, operationID, p, sourcePlanRename, req.RootID, req.From, req.To, false, req.SessionID, req.Turn)
 }
 
 func (s *SourceMutationService) Copy(ctx context.Context, operationID string, p ProjectSource, req SourceCopyRequest) (*SourceLifecycleResult, error) {
-	return s.lifecycle(ctx, operationID, p, sourcePlanCopy, req.RootID, req.From, req.To, false, req.SessionID, req.Turn, nil)
+	return s.lifecycle(ctx, operationID, p, sourcePlanCopy, req.RootID, req.From, req.To, false, req.SessionID, req.Turn)
 }
 
-func (s *SourceMutationService) lifecycle(ctx context.Context, operationID string, p ProjectSource, kind sourcePlanKind, rootID, from, to string, recursive bool, sessionID string, turn int, prepareRename func(context.Context, SourceRenamePlan) error) (*SourceLifecycleResult, error) {
+func (s *SourceMutationService) lifecycle(ctx context.Context, operationID string, p ProjectSource, kind sourcePlanKind, rootID, from, to string, recursive bool, sessionID string, turn int) (*SourceLifecycleResult, error) {
 	memory, err := newSourceOperationMemory()
 	if err != nil {
 		return nil, err
@@ -50,11 +50,6 @@ func (s *SourceMutationService) lifecycle(ctx context.Context, operationID strin
 		if resolveErr != nil {
 			return nil, resolveErr
 		}
-		if prepareRename != nil {
-			if err := prepareRename(ctx, SourceRenamePlan{OperationID: operationID, RootID: root.ID, From: fromRel, To: toRel}); err != nil {
-				return nil, err
-			}
-		}
 		identity, identityErr := fspath.EntryIdentity(fromAbs)
 		if identityErr != nil {
 			return nil, identityErr
@@ -62,7 +57,7 @@ func (s *SourceMutationService) lifecycle(ctx context.Context, operationID strin
 		encoded, _ := json.Marshal(SourceLifecycleResult{RootID: root.ID, Path: toRel})
 		plan := &sourceMutationPlan{
 			sourceMutationPublication: sourceMutationPublication{EntryIdentity: identity},
-			sourceMutationAttribution: sourceMutationAttribution{ProjectID: p.SourceID(), WorkspaceID: p.WorkspaceID(), SessionID: sessionID, Turn: turn},
+			sourceMutationAttribution: sourceMutationAttribution{ProjectID: p.SourceID(), WorkspaceID: p.WorkspaceID(), BranchID: p.BranchForRoot(root.ID), SessionID: sessionID, Turn: turn},
 			Kind:                      kind,
 			RootID:                    root.ID,
 			RootPath:                  root.Path,
@@ -154,7 +149,7 @@ func (s *SourceMutationService) Delete(ctx context.Context, operationID string, 
 		plan := &sourceMutationPlan{
 			sourceMutationContent:     sourceMutationContent{BeforeSize: info.Size()},
 			sourceMutationRecovery:    sourceMutationRecovery{NativeTrash: &sourceTrashRecovery{}, Disposal: sourceDisposalTrash},
-			sourceMutationAttribution: sourceMutationAttribution{ProjectID: p.SourceID(), WorkspaceID: p.WorkspaceID(), SessionID: req.SessionID, Turn: req.Turn},
+			sourceMutationAttribution: sourceMutationAttribution{ProjectID: p.SourceID(), WorkspaceID: p.WorkspaceID(), BranchID: p.BranchForRoot(root.ID), SessionID: req.SessionID, Turn: req.Turn},
 			Kind:                      "delete",
 			RootID:                    root.ID,
 			RootPath:                  root.Path,

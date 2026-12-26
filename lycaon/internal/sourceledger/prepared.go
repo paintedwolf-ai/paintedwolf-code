@@ -355,6 +355,8 @@ type preparedRecording struct {
 	store   *Store
 	inputs  []preparedRecord
 	release func()
+	// documents publishes the documents this recording moved once it closes.
+	documents movedDocuments
 }
 
 // Prepare publishes content before the caller acquires a database writer.
@@ -501,17 +503,20 @@ func (p *preparedRecording) CommitTxWithCache(ctx context.Context, tx *sql.Tx, c
 	if len(p.inputs) == 0 {
 		return TrackedFile{}, nil
 	}
-	return p.store.recordBatchIdentityTx(ctx, p.store.queries.WithTx(tx), p.inputs, cache)
+	return p.store.recordBatchIdentityTx(ctx, p.store.queries.WithTx(tx), p.inputs, cache, &p.documents)
 }
 
 func (p *preparedRecording) Close() {
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	documents := p.documents
+	p.documents = movedDocuments{}
 	if p.release != nil {
 		p.release()
 		p.release = nil
 		p.inputs = nil
 	}
+	p.mu.Unlock()
+	documents.publish(p.store)
 }
 
 type preparedTrack struct {
@@ -535,7 +540,7 @@ func (p *preparedRecording) commitObserved(ctx context.Context, tx *sql.Tx, scop
 	if len(admitted) == 0 {
 		return 0, nil
 	}
-	_, err := p.store.recordBatchIdentityTx(ctx, p.store.queries.WithTx(tx), admitted, nil)
+	_, err := p.store.recordBatchIdentityTx(ctx, p.store.queries.WithTx(tx), admitted, nil, &p.documents)
 	return len(admitted), err
 }
 

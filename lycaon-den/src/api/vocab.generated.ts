@@ -631,6 +631,7 @@ export const API_ERROR_CODE = {
   EDITOR_ROOT_DETACHED: "editor_root_detached",
   SOURCE_PRESENTATION_EFFECT_CHANGED: "source_presentation_effect_changed",
   SOURCE_ALREADY_EXISTS: "source_already_exists",
+  SOURCE_HAS_UNSAVED_TEXT: "source_has_unsaved_text",
   SOURCE_CROSS_ROOT: "source_cross_root",
   SOURCE_NOT_EMPTY: "source_not_empty",
   SOURCE_INVENTORY_PENDING: "source_inventory_pending",

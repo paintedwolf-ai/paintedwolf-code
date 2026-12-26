@@ -51,6 +51,7 @@ func (p sourceMutationPlan) ledgerInput(operationID string) sourceledger.RecordI
 		in.BeforeSize, in.AfterSize = p.BeforeSize, p.AfterSize
 	case api.SourceChangeOpDelete:
 		in.Before, in.BeforeSHA256, in.BeforeSize = p.Before, p.BaseSHA256, p.BeforeSize
+		in.MovedTo = p.MovedTo
 	}
 	return in
 }
@@ -82,7 +83,7 @@ func (p sourceMutationPlan) sourceChanges() []sourcefeed.Change {
 			isDir := p.AgentEffect.Record.EntryKind == sourceledger.EntryKindDirectory
 			change.IsDir = &isDir
 		}
-		return []sourcefeed.Change{change}
+		return []sourcefeed.Change{arrivedAt(change, p.AgentEffect.Record.MovedTo)}
 	}
 	if p.Kind == sourcePlanBatchWrite {
 		changes := make([]sourcefeed.Change, 0, len(p.Writes))
@@ -98,7 +99,7 @@ func (p sourceMutationPlan) sourceChanges() []sourcefeed.Change {
 		absPath = p.ToAbs
 	}
 	change := sourcefeed.Change{ProjectID: p.ProjectID, WorkspaceID: p.WorkspaceID,
-		WorkspaceKind: api.SourceWorkspaceKindProject, RootID: p.RootID, Path: p.Path,
+		WorkspaceKind: api.SourceWorkspaceKindProject, BranchID: p.BranchID, RootID: p.RootID, Path: p.Path,
 		Origin: api.SourceChangeOriginUser, SessionID: strings.TrimSpace(p.SessionID), Turn: p.Turn, AbsPath: absPath}
 	if p.Agent != nil {
 		change.Origin, change.JobID, change.ToolCallID = api.SourceChangeOriginAgent, p.Agent.JobID, p.Agent.ToolCallID
@@ -121,5 +122,5 @@ func (p sourceMutationPlan) sourceChanges() []sourcefeed.Change {
 	case api.SourceChangeOpCreate, api.SourceChangeOpDelete:
 		// The base change already describes creation and deletion.
 	}
-	return []sourcefeed.Change{change}
+	return []sourcefeed.Change{arrivedAt(change, p.MovedTo)}
 }

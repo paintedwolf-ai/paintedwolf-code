@@ -1,0 +1,19 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  required:
+    - path
+  optional:
+    - others
+title: Unsaved text at that path
+message: >-
+  "{{ path }}"{% if others %} and {{ others }} more{% endif %} has no file, but
+  still holds unsaved text in the editor. Nothing was moved.
+suggested_action: >-
+  Open "{{ path }}" and discard its changes, then try again. For a rename you
+  can also pick a different name.
+scenarios:
+  - id: one
+    vars: {path: notes/draft.md}
+  - id: several
+    vars: {path: notes/draft.md, others: 2}

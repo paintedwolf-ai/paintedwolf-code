@@ -34,8 +34,7 @@ type sourceReservation struct {
 	paths []string
 }
 
-// Path reservations span preparation and publication across user and agent mutations.
-func (s *SourcePaths) reserveSourcePlan(plan sourceMutationPlan) (func(), error) {
+func planPaths(plan sourceMutationPlan) []string {
 	var paths []string
 	var collect func(sourceMutationPlan)
 	collect = func(p sourceMutationPlan) {
@@ -59,16 +58,37 @@ func (s *SourcePaths) reserveSourcePlan(plan sourceMutationPlan) (func(), error)
 		}
 	}
 	collect(plan)
+	return paths
+}
+
+// running reports whether an operation holds a path of the plan.
+func (s *SourcePaths) running(plan sourceMutationPlan) bool {
+	paths := planPaths(plan)
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
+	return s.heldLocked(paths)
+}
+
+func (s *SourcePaths) heldLocked(paths []string) bool {
 	for held := range s.reservations {
 		for _, a := range held.paths {
 			for _, b := range paths {
 				if overlappingSourcePaths(a, b) {
-					return nil, ErrSourceBusy
+					return true
 				}
 			}
 		}
+	}
+	return false
+}
+
+// Path reservations span preparation and publication across user and agent mutations.
+func (s *SourcePaths) reserveSourcePlan(plan sourceMutationPlan) (func(), error) {
+	paths := planPaths(plan)
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	if s.heldLocked(paths) {
+		return nil, ErrSourceBusy
 	}
 	held := &sourceReservation{paths: paths}
 	if s.reservations == nil {

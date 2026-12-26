@@ -159,11 +159,12 @@ export function rekeyFilesEditorHostsUnderPath(
   fromPath: string,
   toPath: string,
   toRootId = rootId,
+  staying: readonly string[] = [],
 ): void {
   const moves: Array<{ from: string; to: string; entry: LiveEntry }> = [];
   for (const [from, entry] of live) {
     if (entry.projectId !== projectId) continue;
-    const nextPath = retargetPathUnderPath(entry.path, fromPath, toPath);
+    const nextPath = retargetPathUnderPath(entry.path, fromPath, toPath, staying);
     const parsed = parseFileBufferKey(entry.key);
     // Stable file identities retain their key across moves.
     if (

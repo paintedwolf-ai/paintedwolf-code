@@ -163,7 +163,6 @@ var tableLifetimes = map[string]tableLifetime{
 	"editor_documents":                cascadeOwnedBy("projects"),
 	"editor_replica_updates":          cascadeOwnedBy("editor_documents"),
 	"editor_replicas":                 cascadeOwnedBy("editor_documents"),
-	"editor_retargets":                cascadeOwnedBy("projects"),
 	"evidence_records":                cascadeOwnedBy("sessions"),
 	"findings":                        cascadeOwnedBy("sessions"),
 	"full_pass_session_bindings":      cascadeOwnedBy("sessions"),

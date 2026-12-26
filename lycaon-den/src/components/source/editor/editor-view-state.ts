@@ -117,12 +117,14 @@ export class EditorViewStateMap {
     fromPath: string,
     toPath: string,
     toRootId = rootId,
+    staying: readonly string[] = [],
   ): void {
     const moves: { from: string; to: string }[] = [];
     const prefix = `${rootId}\u0000`;
     for (const key of this.entries.keys()) {
       if (!key.startsWith(prefix)) continue;
       const path = key.slice(prefix.length);
+      if (staying.includes(path)) continue;
       let nextPath: string | null = null;
       if (path === fromPath) nextPath = toPath;
       else if (fromPath !== "." && path.startsWith(`${fromPath}/`)) {

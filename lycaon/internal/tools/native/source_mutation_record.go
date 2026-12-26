@@ -102,6 +102,7 @@ type agentMutation struct {
 	Op              api.SourceChangeOp
 	AbsPath         string
 	FromAbsPath     string
+	MovedToAbsPath  string
 	After           []byte
 	Before          []byte
 	BeforeSHA256    string
@@ -232,6 +233,12 @@ func agentCommitInputsWithWorkspace(tctx tools.ToolContext, m agentMutation, wor
 	if m.Op == api.SourceChangeOpRename {
 		// The approval previews the overwritten target; history follows the moved entry.
 		in.Before, in.BeforeSHA256, in.BeforeSize = in.After, in.AfterSHA256, in.AfterSize
+	}
+	if m.MovedToAbsPath != "" {
+		toRoot, to, ok := tctx.RecordedWriteLocation(m.MovedToAbsPath)
+		if toBranch, err := tctx.SourceBranch(toRoot.ID); ok && err == nil {
+			in.MovedTo = &sourceledger.MovedTo{BranchID: toBranch, RootID: toRoot.ID, Path: to}
+		}
 	}
 	isDir := m.IsDir
 	if m.IsDir {

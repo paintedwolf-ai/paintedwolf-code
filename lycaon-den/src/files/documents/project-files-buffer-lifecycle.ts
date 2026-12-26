@@ -431,6 +431,7 @@ export function retargetFilesBufferStoreUnderPath(
   fromPath: string,
   toPath: string,
   toRootId = rootId,
+  staying: readonly string[] = [],
 ): void {
   ensureProject(projectId);
   setFilesStore(
@@ -441,7 +442,7 @@ export function retargetFilesBufferStoreUnderPath(
         const buf = state.byKey[key];
         if (!buf || buf.rootId !== rootId) continue;
         if (buf.source || isWorkerFileBuffer(buf)) continue; // Scoped and worker views retain their address.
-        const nextPath = retargetPathUnderPath(buf.path, fromPath, toPath);
+        const nextPath = retargetPathUnderPath(buf.path, fromPath, toPath, staying);
         if (nextPath == null) continue;
         updates.push({ oldKey: key, buf: { ...buf, rootId: toRootId, path: nextPath } });
       }

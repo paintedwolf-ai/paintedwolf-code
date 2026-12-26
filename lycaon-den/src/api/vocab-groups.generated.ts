@@ -239,6 +239,7 @@ export const API_ERROR_CODE_GROUPS = {
   editor_root_detached: [],
   source_presentation_effect_changed: ["source_presentation_history_stale", "source_presentation_stale"],
   source_already_exists: ["file_changed"],
+  source_has_unsaved_text: ["file_changed"],
   source_cross_root: [],
   source_not_empty: ["file_changed"],
   source_inventory_pending: [],

@@ -388,7 +388,11 @@ func (s *Workspace) WriteProjectSourceError(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var incomplete *projectsource.SourceMoveIncompleteError
+	var unsaved *projectsource.UnsavedTextError
 	switch {
+	case errors.As(err, &unsaved):
+		s.responses.FailDetails(w, wire.ApiErrorCodeSourceHasUnsavedText,
+			map[string]any{"path": unsaved.Path, "others": unsaved.Others}, unsaved.Error())
 	case errors.As(err, &incomplete):
 		s.responses.Logger.WarnContext(r.Context(), "source move needs recovery", "held_path", incomplete.HeldPath, "err", incomplete.Cause)
 		s.responses.FailDetails(w, wire.ApiErrorCodeSourceMoveIncomplete,

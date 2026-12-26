@@ -1,10 +1,7 @@
-import { filesBufferText } from "../documents/files-buffer-state.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";
-import { applyFilesBufferDraft, applyFilesBufferLoad } from "../documents/project-files-buffer-io.ts";
 import { openFilesBuffer, resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
 import { projectFilesState } from "../documents/files-buffer-state.ts";
-import { scheduleFilesDraftSync } from "../documents/files-draft-sync.ts";
 import {
   deleteSourcePath,
   nextDuplicatePath,
@@ -49,48 +46,17 @@ describe("trashConfirmBody", () => {
 describe("renameSourcePath", () => {
   beforeEach(() => resetProjectFilesForTests());
 
-  it("retargets a dirty buffer to the canonical path", async () => {
-    const key = openFilesBuffer(PROJECT, {
-      intent: "permanent",
-      rootId: "r1",
-      rootLabel: "repo",
-      path: "old.ts",
-    });
-    applyFilesBufferLoad(PROJECT, key, {
-      file_id: "",
-      version_id: "",
-      workspace_id: "workspace-1",
-      workspace_kind: "project",
-      path: "old.ts",
-      content: "base",
-      over_limit: false,
-      writable: true,
-      binary: false,
-      size_bytes: 4,
-      sha256: "abc",
-    });
-    applyFilesBufferDraft(PROJECT, key, "edited");
-    scheduleFilesDraftSync(PROJECT, key, () => {
-      applyFilesBufferDraft(PROJECT, key, "latest keystroke");
-    });
-
+  it("leaves the tabs to the host's event", async () => {
+    const key = openFilesBuffer(PROJECT, { intent: "permanent", rootId: "r1", rootLabel: "repo", path: "old.ts" });
     const confirmChange = vi.fn();
-    const c = clientMock();
     await renameSourcePath(
-      c,
+      clientMock(),
       PROJECT,
       { rootId: "r1", from: "old.ts", to: "new.ts", isDir: false },
-      {
-        guardDirtyUnderPath: async () => "proceed",
-        confirmChange,
-        rootLabelFor: () => "repo",
-      },
+      { guardDirtyUnderPath: async () => "proceed", confirmChange, rootLabelFor: () => "repo" },
     );
 
-    const buf = projectFilesState(PROJECT).byKey[`path:r1\u0000new.ts`];
-    expect(buf?.path).toBe("new.ts");
-    expect(buf?.dirty).toBe(true);
-    expect(filesBufferText(buf!)).toBe("latest keystroke");
+    expect(projectFilesState(PROJECT).byKey[key]?.path).toBe("old.ts");
     expect(confirmChange).toHaveBeenCalledWith(expect.objectContaining({
       root_id: "r1",
       path: "new.ts",

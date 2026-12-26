@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -83,26 +84,27 @@ type sourceMutationPlan struct {
 	sourceMutationPublication
 	sourceMutationRecovery
 	sourceMutationAttribution
-	AgentEffect           *sourceeffect.Plan   `json:"agent_effect,omitempty"`
-	Kind                  sourcePlanKind       `json:"kind"`
-	RootID                string               `json:"root_id"`
-	RootPath              string               `json:"root_path"`
-	OutsideParentIdentity string               `json:"outside_parent_identity,omitempty"`
-	Path                  string               `json:"path,omitempty"`
-	FromPath              string               `json:"from_path,omitempty"`
-	ToPath                string               `json:"to_path,omitempty"`
-	AbsPath               string               `json:"abs_path,omitempty"`
-	FromAbs               string               `json:"from_abs,omitempty"`
-	ToAbs                 string               `json:"to_abs,omitempty"`
-	EntryKind             SourceEntryKind      `json:"entry_kind,omitempty"`
-	Recursive             bool                 `json:"recursive,omitempty"`
-	Changed               bool                 `json:"changed"`
-	HistoryEntryID        string               `json:"history_entry_id,omitempty"`
-	BeforeMode            os.FileMode          `json:"-"`
-	HistoryTransition     string               `json:"history_transition,omitempty"`
-	CreateParents         bool                 `json:"create_parents,omitempty"`
-	Writes                []sourceMutationPlan `json:"writes,omitempty"`
-	Response              json.RawMessage      `json:"response"`
+	AgentEffect           *sourceeffect.Plan    `json:"agent_effect,omitempty"`
+	Kind                  sourcePlanKind        `json:"kind"`
+	RootID                string                `json:"root_id"`
+	RootPath              string                `json:"root_path"`
+	OutsideParentIdentity string                `json:"outside_parent_identity,omitempty"`
+	Path                  string                `json:"path,omitempty"`
+	FromPath              string                `json:"from_path,omitempty"`
+	ToPath                string                `json:"to_path,omitempty"`
+	MovedTo               *sourceledger.MovedTo `json:"moved_to,omitempty"`
+	AbsPath               string                `json:"abs_path,omitempty"`
+	FromAbs               string                `json:"from_abs,omitempty"`
+	ToAbs                 string                `json:"to_abs,omitempty"`
+	EntryKind             SourceEntryKind       `json:"entry_kind,omitempty"`
+	Recursive             bool                  `json:"recursive,omitempty"`
+	Changed               bool                  `json:"changed"`
+	HistoryEntryID        string                `json:"history_entry_id,omitempty"`
+	BeforeMode            os.FileMode           `json:"-"`
+	HistoryTransition     string                `json:"history_transition,omitempty"`
+	CreateParents         bool                  `json:"create_parents,omitempty"`
+	Writes                []sourceMutationPlan  `json:"writes,omitempty"`
+	Response              json.RawMessage       `json:"response"`
 }
 
 type sourceMutationRow struct {

@@ -1,8 +1,6 @@
 package sourceapi
 
 import (
-	"context"
-	"errors"
 	"net/http"
 	"strings"
 
@@ -59,16 +57,10 @@ func (s *Mutations) handleProjectSourceHistoryMutation(w http.ResponseWriter, r 
 		return
 	}
 	sessionID, turn := s.Workspace.UserSourceChatAffiliation(r)
-	var retargetID string
 	historyReq := projectsource.SourceHistoryMutationRequest{
 		ExpectedEntryID: strings.TrimSpace(req.ExpectedEntryID),
 		SessionID:       sessionID,
 		Turn:            turn,
-		Prepare: func(ctx context.Context, plan projectsource.SourceRenamePlan) error {
-			var prepareErr error
-			retargetID, prepareErr = s.EditorDocuments.PrepareRetarget(ctx, p, plan)
-			return prepareErr
-		},
 	}
 	var result *projectsource.SourceHistoryMutationResult
 	if direction == "redo" {
@@ -76,33 +68,14 @@ func (s *Mutations) handleProjectSourceHistoryMutation(w http.ResponseWriter, r 
 	} else {
 		result, err = s.SourceMutations.Undo(r.Context(), operationID.String(), p, historyReq)
 	}
-	retargetErr := s.reconcileSourceHistoryRetarget(r.Context(), retargetID, err == nil)
 	if err != nil {
-		if retargetErr != nil {
-			s.responses.Logger.ErrorContext(r.Context(), "reconcile editor documents after source history failure", "error", retargetErr)
-		}
 		s.Workspace.WriteProjectSourceError(w, r, err)
-		return
-	}
-	if retargetErr != nil {
-		s.responses.InternalError(w, r, retargetErr)
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, wire.SourceHistoryMutationResponse{
 		EntryID: result.EntryID, RootID: result.RootID, Path: result.Path,
 		FromPath: result.FromPath, Op: wire.SourceChangeOp(result.Op), IsDir: result.IsDir,
 	})
-}
-
-func (s *Mutations) reconcileSourceHistoryRetarget(ctx context.Context, retargetID string, committed bool) error {
-	var err error
-	if retargetID != "" {
-		err = s.EditorDocuments.ReconcileRetarget(ctx, retargetID)
-	}
-	if committed {
-		err = errors.Join(err, s.EditorDocuments.ReconcilePendingRetargets(ctx))
-	}
-	return err
 }
 
 func toSourceHistoryStateDTO(state projectsource.SourceHistoryState) wire.SourceHistoryState {
