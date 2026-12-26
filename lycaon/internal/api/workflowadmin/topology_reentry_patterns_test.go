@@ -21,10 +21,10 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workertopology"
-	"github.com/lycaon/lycaon/internal/workspace"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -140,12 +140,14 @@ func TestAllFourTopologyPatternsSurvivePhaseReentry(t *testing.T) {
 	for _, tc := range allFourReentryPatterns {
 		for _, timing := range []string{"while_running", "before_recording"} {
 			t.Run(tc.name+"/"+timing, func(t *testing.T) {
-				wfID := "reentry-" + tc.name
-				topoID := "reentry-" + tc.name
-				if tc.name == "fan_out" {
-					topoID = "reentry-fanout"
-				}
-				wfYAML := fmt.Sprintf(`id: %s
+				runReentryPatternCase(t, tc, timing)
+			})
+		}
+	}
+}
+
+func reentryWorkflowYAML(wfID, name, topoID, stage string) string {
+	return fmt.Sprintf(`id: %s
 version: 1.0.0
 name: Reentry %s
 topology: %s
@@ -169,168 +171,171 @@ phases:
         actors: [human]
 controls:
   phase_advance: host
-`, wfID, tc.name, topoID, tc.stage)
+`, wfID, name, topoID, stage)
+}
 
-				cat := customPatternCatalog(t, wfID, topoID, wfYAML, tc.topologyYAML)
-				prevActive := extpacks.Active()
-				extpacks.SetActive(cat)
-				t.Cleanup(func() { extpacks.SetActive(prevActive) })
+func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
+	t.Helper()
+	wfID := "reentry-" + tc.name
+	topoID := "reentry-" + tc.name
+	if tc.name == "fan_out" {
+		topoID = "reentry-fanout"
+	}
+	wfYAML := reentryWorkflowYAML(wfID, tc.name, topoID, tc.stage)
 
-				manifest, err := workflowdef.ParseManifestYAML([]byte(wfYAML))
-				testutil.FailErr(t, "parse workflow manifest", err)
+	cat := customPatternCatalog(t, wfID, topoID, wfYAML, tc.topologyYAML)
+	prevActive := extpacks.Active()
+	extpacks.SetActive(cat)
+	t.Cleanup(func() { extpacks.SetActive(prevActive) })
 
-				f := newRoutesFixture(t, nil)
-				ctx := t.Context()
-				wfMgr := f.handler.RunControl.Workflows
-				wfMgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{
-					wfID + "@1.0.0": workflowdef.FinalizeManifest(manifest),
-				})
-				condReg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
-				testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
-				wfMgr.SetConditionRegistry(condReg)
+	manifest, err := workflowdef.ParseManifestYAML([]byte(wfYAML))
+	testutil.FailErr(t, "parse workflow manifest", err)
 
-				sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureOrchestrate)
-				testutil.FailErr(t, "CreateForProject", err)
+	f := newRoutesFixture(t, nil)
+	ctx := t.Context()
+	wfMgr := f.handler.RunControl.Workflows
+	wfMgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{
+		wfID + "@1.0.0": workflowdef.FinalizeManifest(manifest),
+	})
+	condReg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
+	wfMgr.SetConditionRegistry(condReg)
 
-				sqlDB := f.sessions.DB()
-				records := workerrecords.New(sqlDB)
-				services := worker.NewSQLServices(sqlDB, 10)
-				queue, tasks := services.Queue, services.Tasks
-				queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: wfMgr.Policy, Tasks: wfMgr.Fanout})
-				topoRuntime := workertopology.New(records, queue, tasks)
+	sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureOrchestrate)
+	testutil.FailErr(t, "CreateForProject", err)
 
-				wfMgr.Phases.PhaseEnterHook = func(enterCtx context.Context, rc *workflowphases.RunContext, def workflowdef.PhaseDef) error {
-					if rc == nil || rc.IsRunStart() || !def.TopologyBound() {
-						return nil
-					}
-					if cur, getErr := wfMgr.Store.Runs.Get(enterCtx, rc.RunID); getErr == nil && cur != nil {
-						cur.CurrentPhase = rc.Phase
-						f.handler.Topology.StartOrchestratedTopologyForRun(enterCtx, rc.SessionID, cur)
-					}
-					return nil
-				}
+	sqlDB := f.sessions.DB()
+	records := workerrecords.New(sqlDB)
+	services := worker.NewSQLServices(sqlDB, 10)
+	queue, tasks := services.Queue, services.Tasks
+	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: wfMgr.Policy, Tasks: wfMgr.Fanout})
+	topoRuntime := workertopology.New(records, queue, tasks)
 
-				run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
-					WorkflowID: wfID, WorkflowVersion: "1.0.0", Request: "test reentry",
-				})
-				testutil.FailErr(t, "StartHuman", err)
-
-				var (
-					reenterOnce   sync.Once
-					reentered     atomic.Bool
-					mu            sync.Mutex
-					dispatchCount = map[string]int{}
-				)
-
-				triggerReentry := func() {
-					reenterOnce.Do(func() {
-						_, err := wfMgr.Phases.FireTransition(ctx, run.ID, "leave", workflowdef.TransitionActorHuman)
-						testutil.FailErr(t, "fire leave", err)
-						_, err = wfMgr.Phases.FireTransition(ctx, run.ID, "rework", workflowdef.TransitionActorHuman)
-						testutil.FailErr(t, "fire rework", err)
-						reentered.Store(true)
-					})
-				}
-
-				workersHook := &hookTopologyWorkers{
-					TopologyWorkers: topoRuntime,
-					onDispatch: func(dCtx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error) {
-						mu.Lock()
-						defer mu.Unlock()
-						dispatchCount[unitID]++
-						visitTag := "visit-1"
-						if reentered.Load() {
-							visitTag = "visit-2"
-						}
-						// Dispatch and claim first so the worker has an admitted round and is actually running.
-						unit, err := topoRuntime.DispatchUnit(dCtx, batchID, unitID, binding)
-						if err != nil {
-							return nil, err
-						}
-						task, ok := tasks.Get(unit.JobID)
-						if !ok || task == nil {
-							return nil, fmt.Errorf("dispatched job %q missing", unit.JobID)
-						}
-						claimed, err := queue.ClaimNext(ctx, worker.ClaimRequest{
-							ProjectID:       task.ProjectID,
-							ClaimedBy:       "topology-fixture",
-							ExecutionTarget: wire.ExecutionTargetLocal,
-						})
-						if err != nil {
-							return nil, err
-						}
-						if timing == "while_running" && visitTag == "visit-1" {
-							triggerReentry()
-						}
-						if claimed != nil {
-							_, _ = queue.Complete(ctx, claimed, wire.WorkerResult{
-								Status:  "complete",
-								Summary: fmt.Sprintf("%s:%s", visitTag, claimed.ID),
-							})
-						}
-						return topoRuntime.GetUnit(dCtx, batchID, unitID)
-					},
-				}
-
-				topoHook := &hookRecordTopology{inner: wfMgr.Phases}
-				if timing == "before_recording" {
-					topoHook.beforeRecord = func(_ context.Context, _ string) {
-						triggerReentry()
-					}
-				}
-
-				agentReg := orchestration.NewMemoryAgentRegistry()
-				testutil.FailErr(t, "load agent registry", orchestration.LoadRequiredAgentRegistry(ctx, agentReg))
-				f.handler.Topology.Orchestrator = orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
-					Workers: workersHook,
-					Agents:  agentReg,
-					Workflows: &orchestration.WorkflowRunLifecycle{
-						Runs:     wfMgr.Store.Runs,
-						Starts:   wfMgr.Starts,
-						Controls: wfMgr.Controls,
-						Policy:   wfMgr.Policy,
-						Topology: topoHook,
-					},
-					Catalog: func() (*extpacks.EffectiveCatalog, error) { return cat, nil },
-				})
-
-				f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
-
-				testutil.WaitFor(t, "reentered "+tc.name+" advances to review with visit-2 result", func() bool {
-					cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
-					if getErr != nil || cur == nil {
-						return false
-					}
-					if cur.Status == wire.WorkflowRunStatusFailed {
-						t.Fatalf("run failed on %s/%s reentry", tc.name, timing)
-					}
-					return cur.Status == wire.WorkflowRunStatusRunning && cur.CurrentPhase == "review" && reentered.Load()
-				})
-
-				vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
-				testutil.FailErr(t, "get final vars", err)
-				out := runstate.TopologyStageOutput(vars, tc.stage)
-				if !strings.Contains(out, "visit-2:") {
-					t.Fatalf("final stage output = %q, want visit-2 result", out)
-				}
-				allWorkers, err := records.ByWorkflowRun(ctx, run.ID)
-				testutil.FailErr(t, "list workers after reentry", err)
-				openWorkers := 0
-				mu.Lock()
-				for _, w := range allWorkers {
-					if w.ClosedReason == "" {
-						openWorkers++
-						if dispatchCount[w.ID] != 1 {
-							t.Fatalf("visit-2 worker %s dispatched %d times, want 1", w.ID, dispatchCount[w.ID])
-						}
-					}
-				}
-				mu.Unlock()
-				if openWorkers != tc.workersPerVisit {
-					t.Fatalf("visit-2 open workers = %d, want %d", openWorkers, tc.workersPerVisit)
-				}
-			})
+	wfMgr.Phases.PhaseEnterHook = func(enterCtx context.Context, rc *workflowphases.RunContext, def workflowdef.PhaseDef) error {
+		if rc == nil || rc.IsRunStart() || !def.TopologyBound() {
+			return nil
 		}
+		if cur, getErr := wfMgr.Store.Runs.Get(enterCtx, rc.RunID); getErr == nil && cur != nil {
+			cur.CurrentPhase = rc.Phase
+			f.handler.Topology.StartOrchestratedTopologyForRun(enterCtx, rc.SessionID, cur)
+		}
+		return nil
+	}
+
+	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
+		WorkflowID: wfID, WorkflowVersion: "1.0.0", Request: "test reentry",
+	})
+	testutil.FailErr(t, "StartHuman", err)
+
+	var (
+		reenterOnce   sync.Once
+		reentered     atomic.Bool
+		mu            sync.Mutex
+		dispatchCount = map[string]int{}
+	)
+
+	triggerReentry := func() {
+		reenterOnce.Do(func() {
+			_, err := wfMgr.Phases.FireTransition(ctx, run.ID, "leave", workflowdef.TransitionActorHuman)
+			testutil.FailErr(t, "fire leave", err)
+			_, err = wfMgr.Phases.FireTransition(ctx, run.ID, "rework", workflowdef.TransitionActorHuman)
+			testutil.FailErr(t, "fire rework", err)
+			reentered.Store(true)
+		})
+	}
+
+	workersHook := &hookTopologyWorkers{
+		TopologyWorkers: topoRuntime,
+		onDispatch: func(dCtx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			dispatchCount[unitID]++
+			visitTag := "visit-1"
+			if reentered.Load() {
+				visitTag = "visit-2"
+			}
+			// Dispatch and claim first so the worker has an admitted round and is actually running.
+			unit, err := topoRuntime.DispatchUnit(dCtx, batchID, unitID, binding)
+			if err != nil {
+				return nil, err
+			}
+			task, ok := tasks.Get(unit.JobID)
+			if !ok || task == nil {
+				return nil, fmt.Errorf("dispatched job %q missing", unit.JobID)
+			}
+			claimed, err := queue.ClaimNext(ctx, worker.ClaimRequest{
+				ProjectID:       task.ProjectID,
+				ClaimedBy:       "topology-fixture",
+				ExecutionTarget: wire.ExecutionTargetLocal,
+			})
+			if err != nil {
+				return nil, err
+			}
+			if timing == "while_running" && visitTag == "visit-1" {
+				triggerReentry()
+			}
+			if claimed != nil {
+				_, _ = queue.Complete(ctx, claimed, wire.WorkerResult{
+					Status:  "complete",
+					Summary: fmt.Sprintf("%s:%s", visitTag, claimed.ID),
+				})
+			}
+			return topoRuntime.GetUnit(dCtx, batchID, unitID)
+		},
+	}
+
+	topoHook := &hookRecordTopology{inner: wfMgr.Phases}
+	if timing == "before_recording" {
+		topoHook.beforeRecord = func(_ context.Context, _ string) {
+			triggerReentry()
+		}
+	}
+
+	agentReg := orchestration.NewMemoryAgentRegistry()
+	testutil.FailErr(t, "load agent registry", orchestration.LoadRequiredAgentRegistry(ctx, agentReg))
+	f.handler.Topology.Orchestrator = orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
+		Workers: workersHook,
+		Agents:  agentReg,
+		Workflows: &orchestration.WorkflowRunLifecycle{
+			Runs: wfMgr.Store.Runs, Starts: wfMgr.Starts, Controls: wfMgr.Controls, Policy: wfMgr.Policy, Topology: topoHook,
+		},
+		Catalog: func() (*extpacks.EffectiveCatalog, error) { return cat, nil },
+	})
+
+	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
+
+	testutil.WaitFor(t, "reentered "+tc.name+" advances to review with visit-2 result", func() bool {
+		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
+		if getErr != nil || cur == nil {
+			return false
+		}
+		if cur.Status == wire.WorkflowRunStatusFailed {
+			t.Fatalf("run failed on %s/%s reentry", tc.name, timing)
+		}
+		return cur.Status == wire.WorkflowRunStatusRunning && cur.CurrentPhase == "review" && reentered.Load()
+	})
+
+	vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "get final vars", err)
+	out := runstate.TopologyStageOutput(vars, tc.stage)
+	if !strings.Contains(out, "visit-2:") {
+		t.Fatalf("final stage output = %q, want visit-2 result", out)
+	}
+	allWorkers, err := records.ByWorkflowRun(ctx, run.ID)
+	testutil.FailErr(t, "list workers after reentry", err)
+	openWorkers := 0
+	mu.Lock()
+	for _, w := range allWorkers {
+		if w.ClosedReason == "" {
+			openWorkers++
+			if dispatchCount[w.ID] != 1 {
+				t.Fatalf("visit-2 worker %s dispatched %d times, want 1", w.ID, dispatchCount[w.ID])
+			}
+		}
+	}
+	mu.Unlock()
+	if openWorkers != tc.workersPerVisit {
+		t.Fatalf("visit-2 open workers = %d, want %d", openWorkers, tc.workersPerVisit)
 	}
 }
 
