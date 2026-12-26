@@ -157,12 +157,18 @@ func projectDirectories(project *os.Root) ([]projectDirectory, error) {
 	if err != nil {
 		return nil, err
 	}
+	return classifyProjectEntries(names, func(name string) (os.FileInfo, error) {
+		return adapter.BoundedLstatIn(project, name)
+	}), nil
+}
+
+func classifyProjectEntries(names []string, stat func(string) (os.FileInfo, error)) []projectDirectory {
 	var dirs []projectDirectory
 	for _, name := range names {
 		if !validBranchName(strings.TrimSuffix(name, enginepaths.JobMetaDirSuffix)) {
 			continue
 		}
-		info, err := adapter.BoundedLstatIn(project, name)
+		info, err := stat(name)
 		switch {
 		case adapter.MountUnanswered(err):
 			dirs = append(dirs, projectDirectory{name: name, unavailable: true})
@@ -172,5 +178,5 @@ func projectDirectories(project *os.Root) ([]projectDirectory, error) {
 			dirs = append(dirs, projectDirectory{name: name})
 		}
 	}
-	return dirs, nil
+	return dirs
 }

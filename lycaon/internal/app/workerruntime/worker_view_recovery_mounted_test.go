@@ -206,16 +206,18 @@ func checkSweepBesideDeadMount(t *testing.T, engine *Runtime, project string, wo
 	t.Helper()
 	trees, err := workspace.ListJobTrees(t.Context(), engine.BranchRoot)
 	testutil.FailErr(t, "inventory after restart", err)
-	var found, unavailable bool
+	var found, retained bool
 	for _, tree := range trees {
 		if tree.Root == healthy {
 			found = tree.Present && !tree.Unavailable
 		}
 		if tree.Root == foreign {
-			unavailable = tree.Unavailable && !tree.Present
+			// The kernel may answer a later stat from its cache. Neither
+			// that mount nor a failed stat gives an age or a usable size.
+			retained = tree.Present != tree.Unavailable && tree.LastUsed.IsZero() && tree.AllocatedBytes == 0
 		}
 	}
-	if !found || !unavailable {
+	if !found || !retained {
 		t.Fatalf("worker inventory beside the dead mount: %+v", trees)
 	}
 	checked := false

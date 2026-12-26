@@ -189,3 +189,46 @@ func TestPlacementSweepLosesItsFolderDuringSettlement(t *testing.T) {
 		testutil.FailErr(t, "finish worker", f.mgr.DestroyWorkerWorkspace(t.Context(), binding))
 	}
 }
+
+func TestPlacementDistinguishesUnansweredEntries(t *testing.T) {
+	base := t.TempDir()
+	entries := classifyProjectEntries([]string{"lost", "dead", "healthy", "blocked.meta"}, func(name string) (os.FileInfo, error) {
+		switch name {
+		case "lost":
+			return os.Lstat(filepath.Join(base, name))
+		case "dead":
+			return nil, &os.PathError{Op: "stat", Path: name, Err: context.DeadlineExceeded}
+		case "blocked.meta":
+			return nil, os.ErrPermission
+		default:
+			return os.Stat(base)
+		}
+	})
+	if len(entries) != 3 || entries[0] != (projectDirectory{name: "dead", unavailable: true}) ||
+		entries[1] != (projectDirectory{name: "healthy"}) || entries[2] != (projectDirectory{name: "blocked.meta", unavailable: true}) {
+		t.Fatalf("unexpected discovery candidates: %+v", entries)
+	}
+}
+
+func TestDiscardRechecksBindingBeforeRemoval(t *testing.T) {
+	fixture := newPlacementFixture(t, Filesystem{})
+	source := t.TempDir()
+	roots := []projectroot.RootRef{{ID: projectroot.SingleRootID, Label: "source", Path: source, IsPrimary: true}}
+	root := fixture.mgr.jobRoot(source, "unbound")
+	writeTree(t, root, map[string]string{"edit": "kept"})
+	changed := errors.New("another caller recorded this binding")
+	err := fixture.mgr.DiscardUnboundBranch(t.Context(), roots, projectroot.SingleRootID, "unbound", func(context.Context) error {
+		if lock := branchUseLock(root); lock.TryRLock() {
+			lock.RUnlock()
+			t.Fatal("branch became usable during confirmation")
+		}
+		return changed
+	})
+	if !errors.Is(err, changed) {
+		t.Fatalf("expected the binding refusal, got %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "edit"))
+	if err != nil || string(raw) != "kept" {
+		t.Fatalf("refused discard lost work: %q, %v", raw, err)
+	}
+}
