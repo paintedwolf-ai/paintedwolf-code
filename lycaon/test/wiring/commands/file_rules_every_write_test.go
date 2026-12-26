@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/llm"
@@ -401,6 +402,7 @@ func TestRefusedWriteFloorRetryAsksOnceOnExactPath(t *testing.T) {
 	projectDir := outsideCommandFolder(t)
 	cmdLine := fmt.Sprintf("sh -c 'printf updated > \"$1\"' _ '%s'", creds)
 	p := newProgramHost(t, gate.PostureBalanced)
+	admissiontest.Enable(t)
 
 	// First run without write_root: sandbox refuses writing to the write-floor file.
 	refusedSession := p.withClientAt(t, projectDir, programModel(map[string]any{"command": cmdLine}), wire.CreateSessionRequest{}, "")
