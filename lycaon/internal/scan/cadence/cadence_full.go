@@ -130,6 +130,23 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, al
 	if err != nil {
 		return "", err
 	}
+	additional := make([]rootMembers, 0, len(allPaths)-1)
+	for _, path := range allPaths[1:] {
+		extra := rootMembers{}
+		if extra.series, err = seriesPlanner(f).syncLocked(ctx, path); err != nil {
+			return "", err
+		}
+		if extra.scanners, err = f.members(ctx, path, extra.series, scannerIDs); err != nil {
+			return "", err
+		}
+		for i := range validatedRoots {
+			if validatedRoots[i].CanonicalPath == path && !slices.Equal(extra.scanners, members) {
+				validatedRoots[i].Scanners = extra.scanners
+			}
+		}
+		additional = append(additional, extra)
+	}
+	wanted := scanbase.PassTargets(canonical, members, validatedRoots)
 	passes, err := f.c.fullPasses.FullPassesForPath(ctx, canonical)
 	if err != nil {
 		return "", err
@@ -152,26 +169,10 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, al
 					return open.ID, f.oweLocked(ctx, series, members, open.ID, trigger)
 				}
 			}
-			if open.Covers(members) {
+			if open.Covers(wanted) {
 				return open.ID, nil
 			}
 		}
-	}
-	additional := make([]rootMembers, 0, len(allPaths)-1)
-	for _, path := range allPaths[1:] {
-		extra := rootMembers{}
-		if extra.series, err = seriesPlanner(f).syncLocked(ctx, path); err != nil {
-			return "", err
-		}
-		if extra.scanners, err = f.members(ctx, path, extra.series, scannerIDs); err != nil {
-			return "", err
-		}
-		for i := range validatedRoots {
-			if validatedRoots[i].CanonicalPath == path && !slices.Equal(extra.scanners, members) {
-				validatedRoots[i].Scanners = extra.scanners
-			}
-		}
-		additional = append(additional, extra)
 	}
 	startOrder, err := f.c.fullPasses.NextStartOrder(ctx)
 	if err != nil {
@@ -306,7 +307,9 @@ func (f fullPassAdmission) preemptPathScans(ctx context.Context, canonical, pass
 	}
 	members := make(map[string]bool, len(pass.Members))
 	for _, m := range pass.Members {
-		members[m.ScannerID] = true
+		if m.CanonicalPath == "" || m.CanonicalPath == canonical {
+			members[m.ScannerID] = true
+		}
 	}
 	open, err := f.c.reads.OpenScansForPath(ctx, canonical)
 	if err != nil {

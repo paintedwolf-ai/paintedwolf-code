@@ -279,9 +279,9 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	if proof.valid() && !req.WarmOnly && !priorDiscoveryIncomplete &&
 		!slices.Contains(incompleteReasons, ReasonAuthorityRevoked) &&
 		subtree == "." && len(drafts) == 0 && !m.isRootFenced(req.ProjectID, store.rootPath) {
-		complete := !skippedByAdmits && req.Boundary.Path == nil
+		complete := !skippedByAdmits
 		if catalogClean {
-			complete = (req.Admits == nil && req.AdmitsDir == nil && req.Boundary.Path == nil) || len(admittedSet) == len(broadSet)
+			complete = (req.Admits == nil && req.AdmitsDir == nil) || len(admittedSet) == len(broadSet)
 		}
 		if complete && currentProof(ctx, req, cleanIdx) == proof {
 			var owedReads []string
@@ -561,6 +561,9 @@ func finalizeResult(
 	}
 	if result.FilesReused > 0 {
 		declFilesReused.Add(store.rootID, int64(result.FilesReused))
+	}
+	if req.BackgroundWarm {
+		return result, nil
 	}
 
 	persistedRows, examined, subseqSteps, err := queryPersisted(ctx, db, req, draftPaths, subtree, pathAllowed)

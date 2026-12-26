@@ -3,6 +3,7 @@ package declindex
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -31,13 +32,16 @@ func discoveryReason(err error) IncompleteReason {
 	return ReasonDiscoveryError
 }
 
-// discoverFilesFromRoot walks the held os.Root within the caller's admitted
-// scope, ancestor, and file filters, skipping denied directories and files
-// before Lstat/Open while preserving admitted directory/stat/permission errors
-// in coverage rather than dropping them.
+// isIndexableFile reports whether info describes a regular, non-symlink file
+// that belongs in the declaration index.
+func isIndexableFile(info os.FileInfo) bool {
+	return info != nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular()
+}
+
 // resolveStartRelInRoot stats startRel without following symlinks in any
 // component and resolves each segment's exact spelling from its parent
-// directory's listing so case-insensitive filesystems never emit stale casing.
+// directory's listing so case-insensitive or Unicode-normalizing filesystems
+// never emit a caller spelling that differs from the listing.
 func resolveStartRelInRoot(osRoot *os.Root, opener *rootFileOpener, startRel string) (string, os.FileInfo, error) {
 	info, err := lstatInRoot(osRoot, opener, filepath.FromSlash(startRel))
 	if err != nil {
@@ -46,12 +50,13 @@ func resolveStartRelInRoot(osRoot *os.Root, opener *rootFileOpener, startRel str
 	if startRel == "." {
 		return ".", info, nil
 	}
-	return listingCaseSpelling(osRoot, startRel), info, nil
+	return listingSpelling(osRoot, opener, startRel), info, nil
 }
 
-// listingCaseSpelling returns startRel with each segment spelled as its parent
-// directory listing reports it, falling back to startRel if a parent cannot be read.
-func listingCaseSpelling(osRoot *os.Root, startRel string) string {
+// listingSpelling returns startRel with each segment spelled as its parent
+// directory listing reports it, matching by exact name first and then by
+// sameRootFile identity, falling back to startRel if a parent cannot be read.
+func listingSpelling(osRoot *os.Root, opener *rootFileOpener, startRel string) string {
 	parts := strings.Split(startRel, "/")
 	curDir := "."
 	resolved := make([]string, 0, len(parts))
@@ -67,13 +72,30 @@ func listingCaseSpelling(osRoot *os.Root, startRel string) string {
 		}
 		matched := ""
 		for _, e := range entries {
-			name := e.Name()
-			if name == seg {
-				matched = name
+			if e.Name() == seg {
+				matched = seg
 				break
 			}
-			if matched == "" && strings.EqualFold(name, seg) {
-				matched = name
+		}
+		if matched == "" {
+			wantRel := seg
+			if curDir != "." {
+				wantRel = path.Join(curDir, seg)
+			}
+			wantInfo, statErr := lstatInRoot(osRoot, opener, filepath.FromSlash(wantRel))
+			if statErr != nil {
+				return startRel
+			}
+			for _, e := range entries {
+				candRel := e.Name()
+				if curDir != "." {
+					candRel = path.Join(curDir, candRel)
+				}
+				candInfo, candErr := lstatInRoot(osRoot, opener, filepath.FromSlash(candRel))
+				if candErr == nil && sameRootFile(wantInfo, candInfo) {
+					matched = e.Name()
+					break
+				}
 			}
 		}
 		if matched == "" {
@@ -85,6 +107,10 @@ func listingCaseSpelling(osRoot *os.Root, startRel string) string {
 	return path.Join(resolved...)
 }
 
+// discoverFilesFromRoot walks the held os.Root within the caller's admitted
+// scope, ancestor, and file filters, skipping denied directories and files
+// before Lstat/Open while preserving admitted directory/stat/permission errors
+// in coverage rather than dropping them.
 func discoverFilesFromRoot(
 	ctx context.Context,
 	osRoot *os.Root,
@@ -115,11 +141,10 @@ func discoverFilesFromRoot(
 	}
 	startRel = resolvedStart
 	if !info.IsDir() {
-		if info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
-			rel := normalizeRelPath(startRel)
-			if rel != "" && callerAdmitsFile(rel, scope, boundary, admits, admitsDir, pathAllowed) {
+		if isIndexableFile(info) {
+			if startRel != "." && fs.ValidPath(startRel) && callerAdmitsFile(startRel, scope, boundary, admits, admitsDir, pathAllowed) {
 				return []DiscoveredFile{{
-					Path:        rel,
+					Path:        startRel,
 					RevisionKey: FormatRevisionKey(info, stampOf(info)),
 				}}, nil, false, nil, false, startRel, nil
 			}
@@ -211,7 +236,7 @@ func discoverFilesFromRoot(
 				discErrors = append(discErrors, DeclarationFileError{Path: childRel, Error: infoErr.Error()})
 				continue
 			}
-			if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+			if !isIndexableFile(fi) {
 				continue
 			}
 			out = append(out, DiscoveredFile{
