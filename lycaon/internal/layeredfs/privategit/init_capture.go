@@ -18,8 +18,8 @@ import (
 	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
-func tryCaptureSourceMetadataOnce(layout sourceRepoLayout, stageGitDir string, attempt int, hook func(worktreeDir string, attempt int)) (bool, error) {
-	before, hasLock, err := copyAndDigestCapturedMetadataToStage(layout, stageGitDir)
+func tryCaptureSourceMetadataOnce(layout sourceRepoLayout, stageGitDir string, kind WorktreeKind, attempt int, hook func(worktreeDir string, attempt int)) (bool, error) {
+	before, hasLock, err := copyAndDigestCapturedMetadataToStage(layout, stageGitDir, kind)
 	if err != nil {
 		_ = os.RemoveAll(stageGitDir)
 		if os.IsNotExist(err) {
@@ -260,7 +260,7 @@ func sha256HexBytes(raw []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func copyAndDigestCapturedMetadataToStage(layout sourceRepoLayout, stageGitDir string) (map[string]string, bool, error) {
+func copyAndDigestCapturedMetadataToStage(layout sourceRepoLayout, stageGitDir string, kind WorktreeKind) (map[string]string, bool, error) {
 	gitRoot, commonRoot, closeRoots, err := openLayoutRoots(layout)
 	if err != nil {
 		return nil, false, err
@@ -321,7 +321,7 @@ func copyAndDigestCapturedMetadataToStage(layout sourceRepoLayout, stageGitDir s
 	}()
 	go func() {
 		defer wg.Done()
-		digest, iErr := stageCapturedIndex(gitRoot, stageRoot, layout.gitDir, gitNames["index"])
+		digest, iErr := stageCapturedIndex(gitRoot, stageRoot, gitNames)
 		if iErr != nil {
 			setErr(iErr)
 			return
@@ -342,7 +342,7 @@ func copyAndDigestCapturedMetadataToStage(layout sourceRepoLayout, stageGitDir s
 		} else {
 			setDigest("config", "absent")
 		}
-		sanitized, sErr := SanitizeGitConfig(cfgBytes)
+		sanitized, sErr := SanitizeGitConfig(cfgBytes, kind)
 		if sErr != nil {
 			setErr(sErr)
 			return
@@ -416,36 +416,6 @@ func copyAndDigestCapturedMetadataToStage(layout sourceRepoLayout, stageGitDir s
 		return nil, false, firstErr
 	}
 	return digests, hasLock, nil
-}
-
-func stageCapturedIndex(gitRoot, stageRoot *os.Root, gitDir string, present bool) (string, error) {
-	if !present {
-		return "absent", nil
-	}
-	idxBytes, idxInfo, err := readBoundedRegularFromRoot(gitRoot, "index", maxGitIndexBytes)
-	if err != nil {
-		return "", err
-	}
-	shared, err := SharedIndexNames(gitDir)
-	if err != nil {
-		return "", err
-	}
-	for _, name := range shared {
-		if !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
-			return "", ErrUnauthorizedGitTarget
-		}
-		if err := copyOptionalStageFileFromRoot(gitRoot, stageRoot, name, maxGitIndexBytes); err != nil {
-			return "", err
-		}
-	}
-	if err := stageRoot.WriteFile("index", idxBytes, 0o644); err != nil {
-		return "", err
-	}
-	// Keep the source index timestamp so Git re-hashes same-second same-size edits under checkStat=minimal.
-	if err := stageRoot.Chtimes("index", idxInfo.ModTime(), idxInfo.ModTime()); err != nil {
-		return "", err
-	}
-	return sha256HexBytes(idxBytes), nil
 }
 
 func copyOptionalStageFileFromRoot(srcRoot, dstRoot *os.Root, rel string, maxBytes int64) error {

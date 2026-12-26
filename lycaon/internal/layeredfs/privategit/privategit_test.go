@@ -327,7 +327,7 @@ func TestUnifiedCaptureProductionPathMutationLockAndCleanup(t *testing.T) {
 	testutil.FailErr(t, "mkdir stage1", os.MkdirAll(stage1, 0o755))
 	origConfig, err := os.ReadFile(filepath.Join(repoDir, ".git", "config"))
 	testutil.FailErr(t, "read config", err)
-	coherent, err := tryCaptureSourceMetadataOnce(layout, stage1, 0, func(wt string, _ int) {
+	coherent, err := tryCaptureSourceMetadataOnce(layout, stage1, MountedWorktree, 0, func(wt string, _ int) {
 		_ = os.WriteFile(filepath.Join(wt, ".git", "config"), append(origConfig, []byte("\n# mutated\n")...), 0o644)
 	})
 	testutil.FailErr(t, "restore config", os.WriteFile(filepath.Join(repoDir, ".git", "config"), origConfig, 0o644))
@@ -342,7 +342,7 @@ func TestUnifiedCaptureProductionPathMutationLockAndCleanup(t *testing.T) {
 	stage2 := filepath.Join(t.TempDir(), "stage-lock")
 	testutil.FailErr(t, "mkdir stage2", os.MkdirAll(stage2, 0o755))
 	lockFile := filepath.Join(repoDir, ".git", "refs", "heads", "main.lock")
-	coherent, err = tryCaptureSourceMetadataOnce(layout, stage2, 0, func(_ string, _ int) {
+	coherent, err = tryCaptureSourceMetadataOnce(layout, stage2, MountedWorktree, 0, func(_ string, _ int) {
 		_ = os.WriteFile(lockFile, []byte("lock"), 0o644)
 	})
 	_ = os.Remove(lockFile)
