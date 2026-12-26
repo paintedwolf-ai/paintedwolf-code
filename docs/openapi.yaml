@@ -36849,6 +36849,7 @@ components:
       additionalProperties: false
       required:
         - workspace_key
+        - preparation
         - label
         - state
         - roots
@@ -36864,6 +36865,11 @@ components:
         worker_record_id:
           type: string
           format: uuid
+        preparation:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Preparation number within this workspace (zero if unrecorded), stable across restores while incarnation identifies the open folder.
         binding_job_id:
           description: Job bound to this preparation. Absent when no job has used it.
           type: string

@@ -67,6 +67,7 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
   it("removes the previous job action when an idle folder takes its place", async () => {
     const previous = {
       workspace_key: "ws-1", worker_record_id: "rec-1", label: "Audit imports",
+      preparation: 1,
       binding_job_id: "job-1", state: "ready" as const, incarnation: "inc-1", roots: [],
     };
     recordWorkerWorkspaces("p1", [previous]);
@@ -86,7 +87,7 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
     const stale = restoreWorkerWorkspace(client, "p1", "chat-1", "ws-1");
     recordWorkerWorkspaces("p1", [{
       workspace_key: "ws-1", worker_record_id: "rec-1", label: "Audit imports",
-      state: "ready", incarnation: "inc-2", roots: [],
+      preparation: 2, state: "ready", incarnation: "inc-2", roots: [],
     }]);
     await expect(stale).rejects.toMatchObject({ name: "AbortError" });
     flush();
@@ -180,6 +181,7 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
     const restoreWorkerWorkspace = vi.fn(async (): Promise<RestoreWorkerWorkspaceResponse> => ({
       descriptor: {
         workspace_key: "ws-1",
+        preparation: 1,
         binding_job_id: "job-1",
         label: "Audit imports",
         worker_name: "Audit imports",
@@ -239,6 +241,7 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
     recordWorkerWorkspaces("p1", [
       {
         workspace_key: "ws-1",
+        preparation: 1,
         binding_job_id: "job-1",
         label: "Audit imports",
         worker_name: "Audit imports",
@@ -529,6 +532,7 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
     recordWorkerWorkspaces("p1", [
       {
         workspace_key: "ws-1",
+        preparation: 1,
         binding_job_id: "job-1",
         label: "worker-a",
         state: "ready",
@@ -582,6 +586,7 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
     recordWorkerWorkspaces("p1", [
       {
         workspace_key: "ws-1",
+        preparation: 1,
         binding_job_id: "job-1",
         label: "worker-a",
         state: "cleared",
@@ -610,6 +615,7 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
     recordWorkerWorkspaces("p1", [
       {
         workspace_key: "ws-1",
+        preparation: 1,
         binding_job_id: "job-1",
         label: "worker-a",
         state: "ready",

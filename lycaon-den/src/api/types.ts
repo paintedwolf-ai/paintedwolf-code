@@ -14290,6 +14290,11 @@ export interface components {
             /** Format: uuid */
             worker_record_id?: string;
             /**
+             * Format: int64
+             * @description Preparation number within this workspace (zero if unrecorded), stable across restores while incarnation identifies the open folder.
+             */
+            preparation: number;
+            /**
              * Format: uuid
              * @description Job bound to this preparation. Absent when no job has used it.
              */

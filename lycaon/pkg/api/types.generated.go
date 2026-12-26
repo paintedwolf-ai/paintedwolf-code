@@ -13675,6 +13675,8 @@ type WorkerWorkspaceDescriptor struct {
 	// Name people see for this workspace; the host derives it from the worker's name, agent type, or key.
 	Label          string `json:"label"`
 	WorkerRecordID string `json:"worker_record_id,omitempty"`
+	// Preparation number within this workspace (zero if unrecorded), stable across restores while incarnation identifies the open folder.
+	Preparation int64 `json:"preparation"`
 	// Job bound to this preparation. Absent when no job has used it.
 	BindingJobID       string                        `json:"binding_job_id,omitempty"`
 	WorkerName         string                        `json:"worker_name,omitempty"`

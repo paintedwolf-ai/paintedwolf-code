@@ -25,6 +25,7 @@ describe("source-events.ts worker routing", () => {
     recordWorkerWorkspaces("p1", [
       {
         workspace_key: "ws-1",
+        preparation: 1,
         binding_job_id: "job-1",
         label: "Audit imports",
         worker_name: "Audit imports",
@@ -161,7 +162,7 @@ describe("source-events.ts worker routing", () => {
       recordWorkerWorkspaces("p1", [
         { workspace_key: "ws-1", label: "Audit", roots: [], state: "ready", incarnation: "inc-2" },
         { workspace_key: "ws-2", label: "Parser", roots: [], state: "ready", incarnation: "inc-3" },
-        { workspace_key: "ws-3", binding_job_id: "job-3", label: "Docs", roots: [], state: "ready" },
+        { workspace_key: "ws-3", preparation: 1, binding_job_id: "job-3", label: "Docs", roots: [], state: "ready" },
       ]);
       const change = {
         op: "write", root_id: "r1", path: "src/config.ts",
