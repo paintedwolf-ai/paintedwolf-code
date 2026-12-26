@@ -225,3 +225,112 @@ func TestFailedDiscoveryBlocksUseUntilItCanReadAgain(t *testing.T) {
 	testutil.FailErr(t, "create after repair", err)
 	testutil.FailErr(t, "release new", m.DestroyWorkerWorkspace(ctx, b))
 }
+
+func TestRecoveryProtectsEachTargetEvenWhenARegistrationNamesAnotherWorker(t *testing.T) {
+	for _, sibling := range []string{"0000-before", "zzzz-after"} {
+		t.Run(sibling, func(t *testing.T) {
+			ctx := t.Context()
+			f := newEngineFixture(t)
+			task := f.claimMountedWorker()
+			older := f.liveView(task.WorkspaceRoot)
+			target := interruptedCopy(t, f, sibling)
+			testutil.FailErr(t, "create second worker", os.MkdirAll(target, 0o750))
+			crossed := adapter.RecordedConnection{
+				ViewID: task.ID, RootID: "crossed", AdapterID: adapter.AdapterFUSELinux, MountPath: target,
+				FSName: "crossed", DevMajorMinor: "0:998", Server: adapter.ProcessIdentity{PID: 1 << 30, Started: 1},
+			}
+			testutil.FailErr(t, "add crossed registration", adapter.WriteRecordedConnection(older.RuntimeViewDir, crossed))
+			f.script.set(adapter.ConnectionServerAlive)
+			mgr := f.boot().Workspace
+			_, err := mgr.RecoverWorkerViews(ctx)
+			testutil.FailErr(t, "inventory views", err)
+			remove := func() error {
+				return mgr.DestroyWorkerWorkspace(ctx, &workspace.Binding{ID: sibling, Root: target})
+			}
+			if err := remove(); err == nil {
+				t.Fatal("removed the other worker's serving folder")
+			}
+			id, found, err := f.engine.Recovery.LoadMountIdentity(task.ID, task.ID)
+			if !found || err != nil || len(id.Connections) != 0 {
+				t.Fatalf("adopted a mixed view: %+v found=%v err=%v", id, found, err)
+			}
+			f.script.set(adapter.ConnectionDetached)
+			testutil.FailErr(t, "release after target settles", remove())
+		})
+	}
+}
+
+func TestStartupRetainsEveryUnsettledIdentityUntilRelease(t *testing.T) {
+	for _, variant := range []string{"peer", "replaced peer", "registered replacement", "journal and foreign"} {
+		t.Run(variant, func(t *testing.T) {
+			ctx := t.Context()
+			f := newEngineFixture(t)
+			root := ""
+			dir := ""
+			job := "interrupted"
+			if variant == "registered replacement" || variant == "journal and foreign" {
+				task := f.claimMountedWorker()
+				job, root = task.ID, task.WorkspaceRoot
+				dir = f.liveView(root).RuntimeViewDir
+				if variant == "journal and foreign" {
+					testutil.FailErr(t, "interrupt registration", f.engine.Recovery.RemoveMountIdentity(job, job))
+				}
+			} else {
+				root = interruptedCopy(t, f, job)
+				testutil.FailErr(t, "seed worker folder", os.MkdirAll(root, 0o750))
+				dir = filepath.Join(f.engine.BranchRoot, ".adapter", "prior", "earlier")
+			}
+			record := func(dir, id, path string, started int64) {
+				t.Helper()
+				testutil.FailErr(t, "write connection", adapter.WriteRecordedConnection(dir, adapter.RecordedConnection{
+					ViewID: filepath.Base(dir), RootID: id, MountPath: path, AdapterID: adapter.AdapterFUSELinux,
+					FSName: id, DevMajorMinor: "0:333", Server: adapter.ProcessIdentity{PID: 1 << 30, Started: started},
+				}))
+			}
+			switch variant {
+			case "journal and foreign":
+				record(filepath.Join(filepath.Dir(dir), "other"), "foreign", root, 1)
+			case "peer", "replaced peer":
+				record(dir, "first", filepath.Join(root, "a"), 1)
+				record(dir, "second", filepath.Join(root, "b"), 1)
+			}
+			calls := make(map[string]int)
+			f.script.onSettle = func(rec adapter.RecordedConnection) {
+				calls[rec.RootID]++
+				f.script.disposition = adapter.ConnectionServerAlive
+				if rec.RootID == "first" || rec.RootID == "foreign" && calls[rec.RootID] > 1 {
+					f.script.disposition = adapter.ConnectionDetached
+				}
+			}
+			mgr := f.boot().Workspace
+			_, err := mgr.RecoverWorkerViews(ctx)
+			testutil.FailErr(t, "discover connection", err)
+			remove := func() error {
+				return mgr.DestroyWorkerWorkspace(ctx, &workspace.Binding{ID: job, Root: root})
+			}
+			if variant == "journal and foreign" {
+				if err := remove(); err == nil || calls[fixtureRootID] == 0 {
+					t.Fatalf("journal connection was forgotten: %v calls=%v", err, calls)
+				}
+			}
+			f.script.onSettle = nil
+			f.script.set(adapter.ConnectionDetached)
+			if variant == "registered replacement" || variant == "replaced peer" {
+				if variant == "registered replacement" {
+					record(dir, fixtureRootID, root, 2)
+				} else {
+					record(dir, "first", filepath.Join(root, "a"), 2)
+				}
+				before := len(f.script.calls())
+				if err := remove(); err == nil || len(f.script.calls()) != before {
+					t.Fatalf("used a new identity: %v calls=%v", err, f.script.calls())
+				}
+				return
+			}
+			testutil.FailErr(t, "release after settlement", remove())
+			if variant == "peer" && len(f.script.calls()) != 3 {
+				t.Fatalf("settled a peer twice: %v", f.script.calls())
+			}
+		})
+	}
+}
