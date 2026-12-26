@@ -77,28 +77,6 @@ func (q *Queries) BeginProgramPublication(ctx context.Context, arg BeginProgramP
 	return result.RowsAffected()
 }
 
-const commitPreparingProgramPublication = `-- name: CommitPreparingProgramPublication :execrows
-UPDATE invocation_program_publications
-SET state = 'committed', intent_json = '', intent_digest = ?1,
-    primary_custody_start = 0, chat_session_id = '', shared_custody_start = 0,
-    materialized = 1
-WHERE program_id = ?2 AND session_id = ?3 AND state = 'preparing'
-`
-
-type CommitPreparingProgramPublicationParams struct {
-	IntentDigest string `json:"intent_digest"`
-	ProgramID    string `json:"program_id"`
-	SessionID    string `json:"session_id"`
-}
-
-func (q *Queries) CommitPreparingProgramPublication(ctx context.Context, arg CommitPreparingProgramPublicationParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, commitPreparingProgramPublication, arg.IntentDigest, arg.ProgramID, arg.SessionID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const commitProgramPublication = `-- name: CommitProgramPublication :execrows
 UPDATE invocation_program_publications
 SET state = 'committed', intent_json = '',
