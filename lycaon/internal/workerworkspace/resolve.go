@@ -101,9 +101,8 @@ func (r *Resolved) Revalidate() error {
 // Resolve validates session-family and project membership for workspaceKey and
 // resolves it according to intent.
 //
-// IntentLive uses LeaseExistingBranch(Touch: false) and never rebuilds.
-// IntentRestore runs EnsureWorkerBranch(binding_job_id) single-flight per
-// binding and returns the restore report alongside a live lease.
+// IntentLive never rebuilds. IntentRestore shares a restore only for the
+// same binding and returns the report alongside a live lease.
 func (s *Service) Resolve(
 	ctx context.Context,
 	person people.Person,
@@ -251,7 +250,7 @@ func (s *Service) runRestoreSingleFlight(ctx context.Context, b *laneBinding) (R
 	if err := ctx.Err(); err != nil {
 		return RestoreResult{}, err
 	}
-	key := b.descriptor.WorkspaceKey
+	key := restoreKey{workspace: b.descriptor.WorkspaceKey, job: b.descriptor.BindingJobID, preparation: b.preparation}
 	s.restoreMu.Lock()
 	if s.closed {
 		s.restoreMu.Unlock()
@@ -291,7 +290,7 @@ func (s *Service) runRestoreSingleFlight(ctx context.Context, b *laneBinding) (R
 	}
 }
 
-func (s *Service) runRestoreFlight(flightCtx context.Context, key string, f *restoreFlight, binding laneBinding) {
+func (s *Service) runRestoreFlight(flightCtx context.Context, key restoreKey, f *restoreFlight, binding laneBinding) {
 	defer s.flights.Done()
 	runCtx, cancel := context.WithCancel(flightCtx)
 	stopLife := context.AfterFunc(s.lifeCtx, cancel) //nolint:contextcheck // Service shutdown triggers cancellation.

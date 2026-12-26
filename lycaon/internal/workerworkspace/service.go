@@ -141,11 +141,18 @@ type Service struct {
 
 	restoreMu       sync.Mutex
 	closed          bool
-	restores        map[string]*restoreFlight
+	restores        map[restoreKey]*restoreFlight
 	restoreJoinHook func()
 
 	treeErrMu      sync.Mutex
 	treeReadFailed map[string]bool
+}
+
+// A workspace key survives a new preparation, even one with no job.
+type restoreKey struct {
+	workspace   string
+	job         string
+	preparation int64
 }
 
 type restoreFlight struct {
@@ -190,7 +197,7 @@ func New(deps Dependencies) *Service {
 		background:     deps.Background,
 		lifeCtx:        lifeCtx,
 		lifeCancel:     lifeCancel,
-		restores:       make(map[string]*restoreFlight),
+		restores:       make(map[restoreKey]*restoreFlight),
 	}
 }
 
