@@ -105,8 +105,7 @@ func BuildWorkerTaskAssignmentData(ctx context.Context, in WorkerTaskAssignmentI
 		}
 		verdicts[i].Fields = fields
 	}
-	_, discoveredGit := gitrepo.Discover(in.ProjectDir)
-	hasGit := norm.Mode != api.TaskScopeModeWrite && (in.HasGit || discoveredGit)
+	hasGit := norm.Mode != api.TaskScopeModeWrite && (in.HasGit || gitrepo.MayHold(in.ProjectDir))
 	data := WorkerTaskAssignmentData{
 		WorkerName:        strings.TrimSpace(in.WorkerName),
 		RoundInstructions: strings.TrimSpace(in.RoundInstructions),

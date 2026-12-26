@@ -131,7 +131,8 @@ func awaitDeliveryHeld(ctx context.Context, entered <-chan struct{}, release fun
 	}
 }
 
-// ControlStream replaces kernel events with explicit notifications for this root.
+// ControlStream replaces kernel events with explicit notifications for this
+// root and its .git folder.
 // Set the barrier result before starting the watch.
 func ControlStream(t testing.TB, root string, barrier repochange.SettleStatus) {
 	t.Helper()

@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/sourceblob"
 	"io"
 	"os"
 	"path/filepath"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 )
 
 type operationIndexKey struct {
@@ -38,9 +38,9 @@ func (m *Manager) IndexBlobOID(ctx context.Context, projectDir, repoRelPath stri
 	if err != nil {
 		return "", err
 	}
-	repo, ok := gitrepo.Discover(dir)
-	if !ok {
-		return "", ErrNotRepository
+	repo, err := gitrepo.Discover(dir)
+	if err != nil {
+		return "", err
 	}
 	clean := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(repoRelPath)), "/")
 	if clean == "" || clean == "." {
@@ -128,9 +128,12 @@ func indexModeToFileMode(mode uint32) os.FileMode {
 // verifyRepoIndexConfinement performs a preflight check rejecting symlinked or
 // non-regular index files before falling back to bundled git ls-files.
 func verifyRepoIndexConfinement(dir string) error {
-	repo, ok := gitrepo.Discover(dir)
-	if !ok || repo.GitDir == "" {
+	repo, err := gitrepo.Discover(dir)
+	if errors.Is(err, ErrNotRepository) {
 		return nil
+	}
+	if err != nil {
+		return err
 	}
 	gitRoot, err := os.OpenRoot(repo.GitDir)
 	if err != nil {
@@ -148,9 +151,12 @@ func verifyRepoIndexConfinement(dir string) error {
 }
 
 func readOperationIndexFastWithLimit(dir string, maxBytes int64) (operationIndex, bool, error) {
-	repo, ok := gitrepo.Discover(dir)
-	if !ok || repo.GitDir == "" {
+	repo, err := gitrepo.Discover(dir)
+	if errors.Is(err, ErrNotRepository) {
 		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
 	}
 	gitRoot, err := os.OpenRoot(repo.GitDir)
 	if err != nil {
@@ -246,9 +252,12 @@ func readLooseGitObject(dir, oid string) (string, []byte, bool, error) {
 	if !validObjectID(oid) {
 		return "", nil, false, nil
 	}
-	repo, ok := gitrepo.Discover(dir)
-	if !ok || repo.CommonDir == "" {
+	repo, err := gitrepo.Discover(dir)
+	if errors.Is(err, ErrNotRepository) {
 		return "", nil, false, nil
+	}
+	if err != nil {
+		return "", nil, false, err
 	}
 	commonRoot, err := os.OpenRoot(repo.CommonDir)
 	if err != nil {

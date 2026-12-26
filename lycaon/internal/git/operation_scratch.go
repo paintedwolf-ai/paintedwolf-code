@@ -116,9 +116,9 @@ func (p *preparedOperation) copyStashes(ctx context.Context, source, scratch str
 			return err
 		}
 	}
-	repo, ok := gitrepo.Discover(source)
-	if !ok {
-		return ErrNotRepository
+	repo, err := gitrepo.Discover(source)
+	if err != nil {
+		return err
 	}
 	return p.copyFile(filepath.Join(repo.CommonDir, "logs", "refs", "stash"), filepath.Join(scratch, ".git", "logs", "refs", "stash"))
 }
@@ -212,7 +212,7 @@ func (p *preparedOperation) checkTreeBudget(ctx context.Context, dir string) err
 		}
 	}
 	var autoStash string
-	if repo, ok := gitrepo.Discover(dir); !ok || p.inputs[filepath.Join(repo.GitDir, "MERGE_AUTOSTASH")].Exists {
+	if repo, repoErr := gitrepo.Discover(dir); repoErr != nil || p.inputs[filepath.Join(repo.GitDir, "MERGE_AUTOSTASH")].Exists {
 		var err error
 		autoStash, err = ResolveOptionalObject(ctx, dir, "MERGE_AUTOSTASH")
 		if err != nil {

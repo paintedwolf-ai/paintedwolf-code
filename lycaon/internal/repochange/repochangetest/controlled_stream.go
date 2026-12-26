@@ -25,6 +25,9 @@ func controlledWatcher(root string) repochange.PlatformWatcher {
 	key := repochange.PhysicalKey(root)
 	controlledMu.Lock()
 	control, active := controlledRoots[key]
+	if !active && filepath.Base(key) == ".git" {
+		control, active = controlledRoots[filepath.Dir(key)]
+	}
 	controlledMu.Unlock()
 	if !active {
 		return nil

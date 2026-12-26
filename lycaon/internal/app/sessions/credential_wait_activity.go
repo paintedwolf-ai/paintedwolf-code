@@ -59,7 +59,7 @@ func (r credentialProducerReason) repairsCoverage() bool {
 		reasonWatcherResync, reasonDebounceCollapse:
 		return true
 	case reasonNone, reasonColdAdmit, reasonFullRequested, reasonEpochMismatch, reasonWatcherEvent, reasonMutationEvent,
-		reasonGitHostEvent, reasonTTLEvent, reasonIndexOnly, reasonHeadMoved, reasonPublicationWait, reasonPendingOverflow,
+		reasonGitHostEvent, reasonTTLEvent, reasonIndexOnly, reasonHeadMoved, reasonRefsChanged, reasonPublicationWait, reasonPendingOverflow,
 		reasonUnknown, reasonOpeningBind,
 		reasonCoverageResync, reasonMutationResync,
 		reasonWatcherOverflow, reasonWatcherDrop,
@@ -76,7 +76,7 @@ func (c credentialStepCause) repairsCoverage() bool {
 	case causeExpired, causeTransientRepair:
 		return true
 	case causeNone, causeCold, causeGap, causeOverflow, causeResync, causeFullRequested, causeDeliberateRetry, causeProbeRecovered, causeCredentialDelta,
-		causeWorktreeDelta, causeIndexOnly, causeHeadCovered, causeOpeningSuppressed, causeIrrelevantContent, causePublicationWait:
+		causeWorktreeDelta, causeOutsideTree, causeHeadCovered, causeOpeningSuppressed, causeIrrelevantContent, causePublicationWait:
 		return false
 	}
 	return false

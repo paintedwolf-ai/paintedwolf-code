@@ -162,8 +162,8 @@ func (c *Catalog) observeRepoChange(_ context.Context, event repochange.Event) {
 		}
 		// Complete watcher coverage supplies the worktree events for a ref move.
 		c.observeEpoch(event.ProjectDir)
-	case repochange.IndexChanged:
-		// An index write leaves the tree as it was.
+	case repochange.IndexChanged, repochange.RefsChanged:
+		// Neither touches a file of the tree.
 		c.observeEpoch(event.ProjectDir)
 	}
 }

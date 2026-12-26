@@ -46,8 +46,8 @@ func (b Binding) projectRoot(r projectroot.RootRef) (string, bool) {
 	if top == "" {
 		return "", false
 	}
-	repo, ok := gitrepo.Discover(rootPath)
-	if !ok || repo.Root != top {
+	// The top level alone decides, also where the rest of the layout is not known.
+	if repo, _ := gitrepo.Discover(rootPath); repo.Root != top {
 		return "", false
 	}
 	return gitrepo.ProjectSubtree(top, b.WorktreePath, rootPath)

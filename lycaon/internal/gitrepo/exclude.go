@@ -15,14 +15,17 @@ const recoveryExcludePattern = ".paintedwolf/recovery/"
 // EnsureRecoveryExcluded records .paintedwolf/recovery/ in the repository's
 // .git/info/exclude when dir belongs to a Git repository. It never edits .gitignore.
 func EnsureRecoveryExcluded(dir string) error {
-	repo, ok := Discover(dir)
-	if !ok || repo.CommonDir == "" {
+	repo, err := Discover(dir)
+	if errors.Is(err, ErrNotRepository) {
 		return nil
+	}
+	if err != nil {
+		return err
 	}
 	if err := ensureExcludePattern(filepath.Join(repo.CommonDir, "info", "exclude"), recoveryExcludePattern); err != nil {
 		return err
 	}
-	if repo.GitDir != "" && repo.GitDir != repo.CommonDir {
+	if repo.GitDir != repo.CommonDir {
 		_ = ensureExcludePattern(filepath.Join(repo.GitDir, "info", "exclude"), recoveryExcludePattern)
 	}
 	return nil

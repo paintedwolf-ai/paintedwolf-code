@@ -496,7 +496,7 @@ func (m *gitBranchManager) PushRef(ctx context.Context, projectDir, remote, ref 
 	if err != nil {
 		return err
 	}
-	return m.runRemote(ctx, projectDir, "push", args)
+	return m.runRemote(ctx, projectDir, "push", args, repochange.RefsChanged)
 }
 
 // Pull fast-forwards the current branch from its upstream.
@@ -510,7 +510,7 @@ func (m *gitBranchManager) PullRef(ctx context.Context, projectDir, remote, ref 
 	if err != nil {
 		return err
 	}
-	return m.runRemote(ctx, projectDir, "pull", args)
+	return m.runRemote(ctx, projectDir, "pull", args, repochange.HeadMoved)
 }
 
 func remoteSyncArgs(verb string, flags []string, remote, ref string) ([]string, error) {
@@ -538,7 +538,7 @@ func remoteSyncArgs(verb string, flags []string, remote, ref string) ([]string, 
 	return args, nil
 }
 
-func (m *gitBranchManager) runRemote(ctx context.Context, projectDir, label string, args []string) error {
+func (m *gitBranchManager) runRemote(ctx context.Context, projectDir, label string, args []string, changes repochange.Kind) error {
 	dir, err := repositoryProjectDir(projectDir)
 	if err != nil {
 		return err
@@ -558,7 +558,7 @@ func (m *gitBranchManager) runRemote(ctx context.Context, projectDir, label stri
 	if code != 0 {
 		return fmt.Errorf("git %s failed: %s", label, strings.TrimSpace(string(out)))
 	}
-	notifyRepoChange(ctx, dir, repochange.HeadMoved)
+	notifyRepoChange(ctx, dir, changes)
 	return nil
 }
 
