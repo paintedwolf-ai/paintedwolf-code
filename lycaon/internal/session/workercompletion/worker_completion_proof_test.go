@@ -1,10 +1,13 @@
 package workercompletion_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -98,5 +101,40 @@ func TestBuildWorkerCompletionProofChangedPathsRequireBaseline(t *testing.T) {
 	proof := workercompletion.BuildWorkerCompletionProof(msgs, nil, workercompletion.SourceRevision{})
 	if len(proof.ChangedPaths) != 0 {
 		t.Fatalf("ChangedPaths = %v, want none without leg-start baseline", proof.ChangedPaths)
+	}
+}
+
+func TestCompletionProofKeepsRecordedNames(t *testing.T) {
+	roots := []projectroot.RootRef{{ID: "primary", IsPrimary: true}, {ID: "secondary", Label: "docs"}}
+	local := projectroot.BaselineDisplayPath(roots, "primary", "@docs/a")
+	attached := projectroot.BaselineDisplayPath(roots, "secondary", "a")
+	if local != "./@docs/a" || attached != "@docs/a" {
+		t.Fatalf("checkpoint names = %q and %q", local, attached)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		paths  []string
+		groups []api.ChangedPathGroup
+	}{
+		{"space only", []string{" "}, []api.ChangedPathGroup{{Segment: ".", Files: 1}}},
+		{"siblings", []string{"z.go", " z.go", "z.go "}, []api.ChangedPathGroup{{Segment: ".", Files: 3, InScope: 1}}},
+		{"root label", []string{local, attached}, []api.ChangedPathGroup{{Segment: "./@docs", Files: 1}, {Segment: "@docs", Files: 1}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var entries []workercompletion.ChangedEntry
+			for _, path := range tc.paths {
+				entries = append(entries, workercompletion.ChangedEntry{Path: path, Kind: workercompletion.ChangedEntryKindFile})
+			}
+			proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(nil, entries, []string{"z.go"}, workercompletion.SourceRevision{})
+			testutil.FailErr(t, "build completion proof", err)
+			if !proof.WorkspaceDirty || !slices.Equal(proof.ChangedPaths, tc.paths) {
+				t.Fatalf("dirty = %v, changed paths = %q, want %q", proof.WorkspaceDirty, proof.ChangedPaths, tc.paths)
+			}
+			summary := proof.EffectiveChangedSummary()
+			if summary == nil || summary.Files != len(tc.paths) || !slices.Equal(summary.Sample, tc.paths) || !slices.Equal(summary.Groups, tc.groups) {
+				t.Fatalf("summary for %q = %+v, want groups %+v", tc.paths, summary, tc.groups)
+			}
+		})
 	}
 }
