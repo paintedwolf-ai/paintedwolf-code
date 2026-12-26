@@ -72,8 +72,8 @@ func TestRecordsCollectOutcomeNoticesAttachesFacts(t *testing.T) {
 		Identity: tools.InvocationIdentity{SessionID: "", ToolCallID: "call-outcome-1"},
 		Effects:  tools.InvocationEffects{Out: out},
 	})
-	if len(out.Facts.RecordOutcomeNotices()) != 0 {
-		t.Fatalf("expected no notices for empty session id, got %+v", out.Facts.RecordOutcomeNotices())
+	if len(out.Facts.RecordOutcomeNotices) != 0 {
+		t.Fatalf("expected no notices for empty session id, got %+v", out.Facts.RecordOutcomeNotices)
 	}
 
 	// Call with no commits attaches no notices.
@@ -81,8 +81,8 @@ func TestRecordsCollectOutcomeNoticesAttachesFacts(t *testing.T) {
 		Identity: tools.InvocationIdentity{SessionID: "s", ToolCallID: "call-empty"},
 		Effects:  tools.InvocationEffects{Out: out},
 	})
-	if len(out.Facts.RecordOutcomeNotices()) != 0 {
-		t.Fatalf("expected no notices for empty call, got %+v", out.Facts.RecordOutcomeNotices())
+	if len(out.Facts.RecordOutcomeNotices) != 0 {
+		t.Fatalf("expected no notices for empty call, got %+v", out.Facts.RecordOutcomeNotices)
 	}
 
 	// Call with blocked + normalized commits attaches both notices in order.
@@ -90,7 +90,7 @@ func TestRecordsCollectOutcomeNoticesAttachesFacts(t *testing.T) {
 		Identity: tools.InvocationIdentity{SessionID: "s", ToolCallID: "call-outcome-1"},
 		Effects:  tools.InvocationEffects{Out: out},
 	})
-	got := out.Facts.RecordOutcomeNotices()
+	got := out.Facts.RecordOutcomeNotices
 	want := []guidance.RecordOutcomeNotice{
 		{Relation: string(recordrelations.PathReservations), RowID: "src/a.go", Outcome: "blocked"},
 		{Relation: string(recordrelations.PathReservations), RowID: "src/c.go", Outcome: "reserved_normalized"},
