@@ -105,13 +105,7 @@ func removeReleasedTree(ctx context.Context, stateRoot string, project *os.Root,
 		return err
 	}
 	if empty && readErr != nil {
-		if storage != nil && storage.BackingDir() != "" {
-			return ErrBranchRetained
-		}
-		if err := tree.validate(); err != nil {
-			return err
-		}
-		return removeVerifiedTree(stateRoot, project, tree, storage, false)
+		return removeEmptySkeleton(stateRoot, project, tree, storage)
 	}
 	if readErr != nil {
 		return fmt.Errorf("%w: worker folder %s: %w", ErrBranchRetained, root, readErr)

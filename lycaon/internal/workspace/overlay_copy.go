@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +39,9 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 	}
 	root := binding.Root
 	project, err := openBranchProject(m.stateRoot, root, false)
+	if errors.Is(err, os.ErrNotExist) && binding.ReleaseReference == nil {
+		return forgetPlacedBranch(ctx, m.stateRoot, root)
+	}
 	if err != nil {
 		return err
 	}
