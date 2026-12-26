@@ -22,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
-	"github.com/lycaon/lycaon/internal/testvolume"
 )
 
 type passingConfinement struct{}
@@ -144,28 +143,7 @@ func TestCompletionCheckpointTakesBaseBytesFromThePristineTree(t *testing.T) {
 
 func TestACopyThatPassesItsBudgetMovesOnToTheMount(t *testing.T) {
 	source := materializedSource(t)
-	var mounted atomic.Int32
-	mount := adaptertest.NewMounted(adaptertest.MountedConfig{
-		AdapterID: adapter.AdapterFUSELinux,
-		MountProbeFn: func(context.Context, string, string) (adapter.ReasonCode, string, error) {
-			return adapter.ReasonNone, "", nil
-		},
-		MountViewFn: func(context.Context, string, []adapter.PreparedRoot) error { mounted.Add(1); return nil },
-	})
-	selector := adapter.NewSelector("linux", mount, nil, adapter.NewEagerCopyAdapter())
-	selector.RequireConfinement, selector.Confinement = true, passingConfinement{}
-	// Clones cost nothing here, so the survey says under budget; then no clone succeeds.
-	selector.BudgetFor = func(class adapter.BudgetClass) adapter.BudgetFact {
-		return adapter.BudgetFact{Class: class, Limit: 30, EntryCost: 1}
-	}
-	branches := t.TempDir()
-	mgr := newMaterializedManager(t, branches, selector, func(src, dst string) (bool, error) {
-		if strings.HasPrefix(filepath.Base(filepath.Dir(dst)), ".clone-source-probe-") {
-			return testvolume.CopyAsClone(src, dst)
-		}
-		return false, nil
-	})
-
+	mgr, mounted := overBudgetManager(t, t.TempDir())
 	binding, err := mgr.CreateWorkerWorkspace(t.Context(), source, "job-overrun")
 	testutil.FailErr(t, "create", err)
 	t.Cleanup(func() { _ = mgr.DestroyWorkerWorkspace(t.Context(), binding) })
