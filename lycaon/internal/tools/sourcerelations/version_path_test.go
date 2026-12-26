@@ -74,6 +74,7 @@ func TestStageExternalVersionArgsPathBoundaries(t *testing.T) {
 			cases = append(cases, struct{ name, arg string }{sp.name + "-reenter", sp.prefix + "versions/../" + rel})
 		}
 		cases = append(cases,
+			struct{ name, arg string }{"at-triple-slash", "@output///" + rel},
 			struct{ name, arg string }{"abs-dot", outputDir + "/./" + rel},
 			struct{ name, arg string }{"abs-double-slash", outputDir + "//" + rel},
 		)
@@ -136,6 +137,7 @@ func TestStageExternalVersionArgsReservedAndExactNames(t *testing.T) {
 
 		reservedRels := []string{
 			"versions",
+			"//versions/" + vPlain.VersionID,
 			"versions/" + vPlain.VersionID,
 			"versions/" + vPlain.VersionID + "/app",
 		}
