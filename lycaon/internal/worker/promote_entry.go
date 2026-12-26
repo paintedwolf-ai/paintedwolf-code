@@ -79,7 +79,7 @@ func readPromotionEntry(dir, rel string, purpose promotionRead) ([]byte, promoti
 			return nil, promotionVersion{}, err
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, promotionVersion{}, fmt.Errorf("%w %q", errPromotionParentLink, rel)
+			return nil, promotionVersion{}, &os.PathError{Op: "lstat", Path: filepath.Join(dir, rel), Err: errPromotionParentLink}
 		}
 		if !info.IsDir() {
 			return nil, promotionVersion{}, nil
