@@ -389,3 +389,44 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 		t.Fatalf("latest results missing long-history: %+v", latestMap)
 	}
 }
+
+// A worker shows that its saved changes are damaged while its result waits for a decision, and no
+// longer once a new round replaces it or the result is decided.
+func TestADamagedResultShowsOnItsWorkerUntilItIsReplacedOrDecided(t *testing.T) {
+	for name, tc := range map[string]struct {
+		then func(t *testing.T, f *fixture, workerID string)
+		want api.WorkerRosterWorkspaceState
+	}{
+		"waiting": {func(*testing.T, *fixture, string) {}, api.WorkerRosterWorkspaceStateUnreadable},
+		"shelved": {func(t *testing.T, f *fixture, _ string) {
+			_, err := f.records.SetChange(t.Context(), f.coord, workerrecords.Op{ID: "shelve"}, "result-job-1", workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: "later"})
+			testutil.FailErr(t, "shelve", err)
+		}, api.WorkerRosterWorkspaceStateUnreadable},
+		"working again": {func(t *testing.T, f *fixture, workerID string) {
+			_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+				VALUES ('job-2', ?, 'coord', 'child-writer', 'implementer', 'running', 'p', 'b', ?)`, testdbseed.DefaultProjectID, now())
+			testutil.FailErr(t, "insert job", err)
+			f.jobs["job-2"] = &api.WorkerTask{ID: "job-2", ParentSessionID: "coord", Status: api.WorkerStatusRunning}
+			_, err = f.records.StartRound(t.Context(), f.coord, workerrecords.Op{ID: "start-2"}, workerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "again"})
+			testutil.FailErr(t, "start round", err)
+		}, api.WorkerRosterWorkspaceStateRetained},
+		"rejected": {func(t *testing.T, f *fixture, _ string) {
+			_, err := f.records.SetChange(t.Context(), f.coord, workerrecords.Op{ID: "reject"}, "result-job-1", workerrecords.Change{State: workerrecords.ChangeRejected})
+			testutil.FailErr(t, "reject", err)
+		}, api.WorkerRosterWorkspaceStateReset},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.source.ResultUnreadable = func(jobID string) bool { return jobID == "job-1" }
+			workerID := f.worker(t, "writer", "implementer")
+			f.admit(t, workerID, "job-1", api.WorkerStatusRunning)
+			f.settle(t, workerID, "job-1", "cp-1", []string{"pkg/a.go"})
+			tc.then(t, f, workerID)
+			board, err := f.source.Board(t.Context(), "coord")
+			testutil.FailErr(t, "board", err)
+			if len(board) != 1 || board[0].WorkspaceState != tc.want {
+				t.Fatalf("board = %+v, want workspace %s", board, tc.want)
+			}
+		})
+	}
+}

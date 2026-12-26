@@ -123,14 +123,7 @@ func truncatePathAdmitted(c *Core, qpath QualifiedPath, size int64) (EntryAttr, 
 	if tErr != nil {
 		return EntryAttr{}, tErr
 	}
-	now := time.Now()
-	node.size = size
-	node.mtime = now
-	node.ctime = now
-	node.flags.contentChanged = true
-	if node.flags.backingPath != "" {
-		markDirtyBackingFileLocked(c, node.flags.backingPath)
-	}
+	contentWrittenLocked(c, node, size)
 	recordJournalLocked(c, JournalOpTruncate, res.qpath, nil, node, size)
 	return nodeToAttrLocked(node), nil
 }

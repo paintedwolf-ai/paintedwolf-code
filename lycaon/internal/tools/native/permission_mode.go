@@ -6,13 +6,13 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 )
 
-var allowedChmodPerm = map[uint32]struct{}{
+// allowedPermissionModes is the one list of permissions the agent may give a
+// file or directory, whichever command sets them.
+var allowedPermissionModes = map[uint32]struct{}{
 	0o755: {},
 	0o750: {},
 	0o744: {},
@@ -23,21 +23,30 @@ var allowedChmodPerm = map[uint32]struct{}{
 	0o664: {},
 }
 
-func resolveChmodMode(current os.FileMode, spec string) (os.FileMode, error) {
+// permissionModeDenial is a requested mode outside the list. Each command
+// reports it under its own rejection code.
+type permissionModeDenial struct {
+	mode string
+	// special reports a request for setuid, setgid or the sticky bit.
+	special bool
+}
+
+func (d *permissionModeDenial) Error() string {
+	return fmt.Sprintf("permission mode %s is not allowed", d.mode)
+}
+
+func resolvePermissionMode(current os.FileMode, spec string) (os.FileMode, error) {
 	spec = strings.TrimSpace(spec)
 	if spec == "" {
 		return 0, toolkit.MissingArg("mode")
 	}
 	if strings.ContainsAny(spec, "sStT") {
-		return 0, &toolrejection.ToolReject{
-			Code: policycode.ChmodSpecialBitDenied,
-			Data: map[string]any{"mode": spec},
-		}
+		return 0, &permissionModeDenial{mode: spec, special: true}
 	}
 	if isOctalModeSpec(spec) {
-		return parseOctalChmodMode(spec)
+		return parseOctalPermissionMode(spec)
 	}
-	return applySymbolicChmodMode(current, spec)
+	return applySymbolicPermissionMode(current, spec)
 }
 
 func isOctalModeSpec(spec string) bool {
@@ -52,20 +61,17 @@ func isOctalModeSpec(spec string) bool {
 	return len(spec) == 3 || len(spec) == 4
 }
 
-func parseOctalChmodMode(spec string) (os.FileMode, error) {
+func parseOctalPermissionMode(spec string) (os.FileMode, error) {
 	if !isOctalModeSpec(spec) {
-		return 0, chmodModeDenied(spec)
+		return 0, &permissionModeDenial{mode: spec}
 	}
 	if len(spec) == 4 {
 		var special uint32
 		if _, err := fmt.Sscanf(spec, "%o", &special); err != nil {
-			return 0, chmodModeDenied(spec)
+			return 0, &permissionModeDenial{mode: spec}
 		}
 		if special&0o7000 != 0 {
-			return 0, &toolrejection.ToolReject{
-				Code: policycode.ChmodSpecialBitDenied,
-				Data: map[string]any{"mode": spec},
-			}
+			return 0, &permissionModeDenial{mode: spec, special: true}
 		}
 	}
 	key := spec
@@ -74,16 +80,16 @@ func parseOctalChmodMode(spec string) (os.FileMode, error) {
 	}
 	var perm uint32
 	if _, err := fmt.Sscanf(key, "%o", &perm); err != nil {
-		return 0, chmodModeDenied(spec)
+		return 0, &permissionModeDenial{mode: spec}
 	}
 	mode := os.FileMode(perm & 0o777)
-	if err := validateChmodResult(mode); err != nil {
+	if err := validatePermissionMode(mode); err != nil {
 		return 0, err
 	}
 	return mode, nil
 }
 
-func applySymbolicChmodMode(current os.FileMode, spec string) (os.FileMode, error) {
+func applySymbolicPermissionMode(current os.FileMode, spec string) (os.FileMode, error) {
 	who := "a"
 	var op byte
 	var perm string
@@ -97,24 +103,24 @@ func applySymbolicChmodMode(current os.FileMode, spec string) (os.FileMode, erro
 			i++
 		}
 		if i == 0 || i >= len(spec) {
-			return 0, chmodModeDenied(spec)
+			return 0, &permissionModeDenial{mode: spec}
 		}
 		who = spec[:i]
 		if spec[i] != '+' && spec[i] != '-' {
-			return 0, chmodModeDenied(spec)
+			return 0, &permissionModeDenial{mode: spec}
 		}
 		op = spec[i]
 		perm = spec[i+1:]
 	}
 	if op != '+' && op != '-' {
-		return 0, chmodModeDenied(spec)
+		return 0, &permissionModeDenial{mode: spec}
 	}
 	if perm == "" {
-		return 0, chmodModeDenied(spec)
+		return 0, &permissionModeDenial{mode: spec}
 	}
 	for _, r := range perm {
 		if !strings.ContainsRune("rwx", r) {
-			return 0, chmodModeDenied(spec)
+			return 0, &permissionModeDenial{mode: spec}
 		}
 	}
 
@@ -133,7 +139,7 @@ func applySymbolicChmodMode(current os.FileMode, spec string) (os.FileMode, erro
 		case 'o':
 			rBit, wBit, xBit = 0o004, 0o002, 0o001
 		default:
-			return 0, chmodModeDenied(spec)
+			return 0, &permissionModeDenial{mode: spec}
 		}
 		for _, r := range perm {
 			var bit uint32
@@ -153,33 +159,23 @@ func applySymbolicChmodMode(current os.FileMode, spec string) (os.FileMode, erro
 		}
 	}
 	mode := os.FileMode(cur)
-	if err := validateChmodResult(mode); err != nil {
+	if err := validatePermissionMode(mode); err != nil {
 		return 0, err
 	}
 	return mode, nil
 }
 
-func validateChmodResult(mode os.FileMode) error {
+func validatePermissionMode(mode os.FileMode) error {
 	perm := uint32(mode & 0o777)
-	if perm == 0o777 || perm == 0o666 {
-		return chmodModeDenied(sourceview.FormatFileMode(perm))
-	}
-	if _, ok := allowedChmodPerm[perm]; !ok {
-		return chmodModeDenied(sourceview.FormatFileMode(perm))
+	if _, ok := allowedPermissionModes[perm]; !ok {
+		return &permissionModeDenial{mode: sourceview.FormatFileMode(perm)}
 	}
 	return nil
 }
 
-func chmodModeDenied(mode string) error {
-	return &toolrejection.ToolReject{
-		Code: policycode.ChmodModeDenied,
-		Data: map[string]any{"mode": mode, "chmod_allowed_modes": allowedChmodModes()},
-	}
-}
-
-func allowedChmodModes() []string {
-	modes := make([]string, 0, len(allowedChmodPerm))
-	for mode := range allowedChmodPerm {
+func allowedPermissionModeNames() []string {
+	modes := make([]string, 0, len(allowedPermissionModes))
+	for mode := range allowedPermissionModes {
 		modes = append(modes, sourceview.FormatFileMode(mode))
 	}
 	sort.Strings(modes)

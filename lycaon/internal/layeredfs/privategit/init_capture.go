@@ -2,19 +2,15 @@ package privategit
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
@@ -90,27 +86,11 @@ func readDirEntryNamesFromRoot(root *os.Root) (map[string]bool, bool, error) {
 }
 
 func walkRootTree(root *os.Root, relDir string, fn func(rel string, d fs.DirEntry) error) error {
-	info, err := root.Lstat(relDir)
+	dir, err := openFolderIn(root, relDir)
 	if err != nil {
 		return err
 	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return ErrUnauthorizedGitTarget
-	}
-	dir, err := root.Open(relDir)
-	if err != nil {
-		return err
-	}
-	openedInfo, err := dir.Stat()
-	if err != nil {
-		_ = dir.Close()
-		return err
-	}
-	if !openedInfo.IsDir() || !os.SameFile(info, openedInfo) {
-		_ = dir.Close()
-		return ErrUnauthorizedGitTarget
-	}
-	entries, readErr := dir.ReadDir(-1)
+	entries, readErr := fs.ReadDir(dir.FS(), ".")
 	_ = dir.Close()
 	if readErr != nil {
 		return readErr
@@ -167,7 +147,7 @@ func snapshotMetadataDigests(layout sourceRepoLayout) (map[string]string, bool, 
 		maxBytes int64
 		present  bool
 	}{
-		{"HEAD", gitRoot, "HEAD", maxGitPointerBytes, gitNames["HEAD"]},
+		{"HEAD", gitRoot, "HEAD", gitrepo.MaxRefBytes, gitNames["HEAD"]},
 		{"index", gitRoot, "index", maxGitIndexBytes, gitNames["index"]},
 		{"config", commonRoot, "config", maxGitMetadataBytes, commonNames["config"]},
 		{"packed-refs", commonRoot, "packed-refs", maxGitMetadataBytes, commonNames["packed-refs"]},
@@ -228,7 +208,7 @@ func snapshotMetadataDigests(layout sourceRepoLayout) (map[string]string, bool, 
 					mu.Unlock()
 					return fs.SkipAll
 				}
-				raw, _, hErr := readBoundedRegularFromRoot(commonRoot, rel, maxGitPointerBytes)
+				raw, _, hErr := readBoundedRegularFromRoot(commonRoot, rel, gitrepo.MaxRefBytes)
 				if hErr != nil {
 					if os.IsNotExist(hErr) {
 						mu.Lock()
@@ -311,7 +291,7 @@ func copyAndDigestCapturedMetadataToStage(layout sourceRepoLayout, stageGitDir s
 	wg.Add(4)
 	go func() {
 		defer wg.Done()
-		headBytes, _, hErr := readBoundedRegularFromRoot(gitRoot, "HEAD", maxGitPointerBytes)
+		headBytes, _, hErr := readBoundedRegularFromRoot(gitRoot, "HEAD", gitrepo.MaxRefBytes)
 		if hErr != nil {
 			setErr(hErr)
 			return
@@ -377,7 +357,7 @@ func copyAndDigestCapturedMetadataToStage(layout sourceRepoLayout, stageGitDir s
 					mu.Unlock()
 					return fs.SkipAll
 				}
-				raw, _, readErr := readBoundedRegularFromRoot(commonRoot, rel, maxGitPointerBytes)
+				raw, _, readErr := readBoundedRegularFromRoot(commonRoot, rel, gitrepo.MaxRefBytes)
 				if readErr != nil {
 					return readErr
 				}
@@ -426,7 +406,7 @@ func stageCapturedIndex(gitRoot, stageRoot *os.Root, gitDir string, present bool
 	if err != nil {
 		return "", err
 	}
-	shared, err := SharedIndexNames(gitDir)
+	shared, err := SharedIndexNames(os.DirFS(gitDir))
 	if err != nil {
 		return "", err
 	}
@@ -531,7 +511,7 @@ func setupPrivateLinkedWorktreeMetadata(privateGitDir, worktreeDir, wtName strin
 	if err := root.MkdirAll(wtRel, 0o755); err != nil {
 		return err
 	}
-	headBytes, _, err := readBoundedRegularFromRoot(root, "HEAD", maxGitPointerBytes)
+	headBytes, _, err := readBoundedRegularFromRoot(root, "HEAD", gitrepo.MaxRefBytes)
 	if err != nil {
 		return err
 	}
@@ -542,105 +522,6 @@ func setupPrivateLinkedWorktreeMetadata(privateGitDir, worktreeDir, wtName strin
 		return err
 	}
 	return root.WriteFile(filepath.Join(wtRel, "gitdir"), []byte(filepath.Join(worktreeDir, ".git")+"\n"), 0o644)
-}
-
-func collectCapturedRefAndIndexOIDs(ctx context.Context, stageGitDir string) ([]string, map[string]string, error) {
-	refs := make(map[string]string)
-	if packed, err := os.ReadFile(filepath.Join(stageGitDir, "packed-refs")); err == nil {
-		for _, line := range strings.Split(string(packed), "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "^") {
-				continue
-			}
-			fields := strings.Fields(line)
-			if len(fields) >= 2 && len(fields[0]) == 40 && isHexString(fields[0]) {
-				refs[fields[1]] = strings.ToLower(fields[0])
-			}
-		}
-	} else if !os.IsNotExist(err) {
-		return nil, nil, err
-	}
-	refsRoot := filepath.Join(stageGitDir, "refs")
-	walkErr := filepath.WalkDir(refsRoot, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if os.IsNotExist(err) {
-				return nil
-			}
-			return err
-		}
-		if d.IsDir() || strings.HasSuffix(d.Name(), ".lock") {
-			return nil
-		}
-		rel, rErr := filepath.Rel(stageGitDir, path)
-		if rErr != nil {
-			return rErr
-		}
-		refName := filepath.ToSlash(rel)
-		raw, rErr := os.ReadFile(path)
-		if rErr != nil {
-			if os.IsNotExist(rErr) {
-				return nil
-			}
-			return rErr
-		}
-		val := strings.TrimSpace(string(raw))
-		if len(val) == 40 && isHexString(val) {
-			refs[refName] = strings.ToLower(val)
-			return nil
-		}
-		if strings.HasPrefix(val, "ref:") {
-			return nil
-		}
-		return fmt.Errorf("%w: invalid ref %s", ErrCorruptObjectStore, refName)
-	})
-	if walkErr != nil && !os.IsNotExist(walkErr) {
-		return nil, nil, walkErr
-	}
-	var oids []string
-	for _, oid := range refs {
-		oids = append(oids, oid)
-	}
-	headRaw, err := os.ReadFile(filepath.Join(stageGitDir, "HEAD"))
-	if err != nil {
-		return nil, nil, err
-	}
-	headStr := strings.TrimSpace(string(headRaw))
-	if strings.HasPrefix(headStr, "ref:") {
-		targetRef := strings.TrimSpace(strings.TrimPrefix(headStr, "ref:"))
-		if oid, ok := refs[targetRef]; ok {
-			oids = append(oids, oid)
-		}
-	} else if len(headStr) == 40 && isHexString(headStr) {
-		oids = append(oids, strings.ToLower(headStr))
-	} else {
-		return nil, nil, fmt.Errorf("%w: invalid HEAD %q", ErrCorruptObjectStore, headStr)
-	}
-	idxPath := filepath.Join(stageGitDir, "index")
-	if _, err := os.Stat(idxPath); err == nil {
-		sink := &lsFilesStageSink{seen: make(map[string]struct{})}
-		out, code, gErr := gitexec.RunTo(ctx, filepath.Dir(stageGitDir), []string{"--git-dir=" + stageGitDir, "ls-files", "--stage"}, gitexec.Opts{
-			Profile:   gitexec.ProfileHermetic,
-			IndexFile: idxPath,
-		}, sink)
-		sink.flush()
-		if gErr != nil || code != 0 {
-			return nil, nil, fmt.Errorf("%w: invalid git index (exit %d): %w: %s", ErrCorruptObjectStore, code, gErr, strings.TrimSpace(string(out)))
-		}
-		seen := make(map[string]struct{}, len(oids)+len(sink.oids))
-		for _, oid := range oids {
-			seen[oid] = struct{}{}
-		}
-		for _, oid := range sink.oids {
-			if _, exists := seen[oid]; !exists {
-				seen[oid] = struct{}{}
-				oids = append(oids, oid)
-			}
-		}
-	} else if !os.IsNotExist(err) {
-		return nil, nil, fmt.Errorf("%w: stat git index %s: %w", ErrCorruptObjectStore, idxPath, err)
-	}
-	sort.Strings(oids)
-	return oids, refs, nil
 }
 
 type lsFilesStageSink struct {
