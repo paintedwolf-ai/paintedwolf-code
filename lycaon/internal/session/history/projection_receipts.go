@@ -103,7 +103,7 @@ func attachFittedProvenance(
 	if req == nil {
 		return
 	}
-	if req.Provenance == nil && !historyState.Present && len(receipts) == 0 && len(facts.Omissions) == 0 {
+	if req.Provenance == nil && len(receipts) == 0 && len(facts.Omissions) == 0 {
 		return
 	}
 	if req.Provenance == nil {
