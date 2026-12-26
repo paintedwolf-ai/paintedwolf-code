@@ -101,36 +101,14 @@ func createWorkerWorkspace(
 	roots []projectroot.RootRef,
 	activeRootID, jobID, parentCheckpointID string,
 ) (*Binding, SandboxLayout, error) {
-	if len(roots) == 0 {
-		return nil, SandboxLayout{}, fmt.Errorf("project roots required")
-	}
 	jobID = strings.TrimSpace(jobID)
 	if jobID == "" {
 		jobID = uuid.NewString()
 	}
-	layout := SandboxLayout{Roots: append([]projectroot.RootRef(nil), roots...)}
-	for i := range layout.Roots {
-		abs, err := absDir(layout.Roots[i].Path)
-		if err != nil {
-			return nil, SandboxLayout{}, err
-		}
-		layout.Roots[i].Path = abs
+	if !validBranchName(jobID) {
+		return nil, SandboxLayout{}, fmt.Errorf("invalid worker branch name")
 	}
-	sources := SandboxLayout{Roots: append([]projectroot.RootRef(nil), layout.Roots...)}
-	if sel, _, ok := workspaceSelectionFromContext(ctx); ok {
-		var selErr error
-		layout, sources, activeRootID, selErr = applyWorkspaceSelectionToLayout(layout, sources, sel, activeRootID)
-		if selErr != nil {
-			return nil, SandboxLayout{}, selErr
-		}
-	}
-	if err := validateLayout(layout); err != nil {
-		return nil, SandboxLayout{}, err
-	}
-	if err := validateLayout(sources); err != nil {
-		return nil, SandboxLayout{}, err
-	}
-	keyPath, err := branchKeyPath(layout, activeRootID)
+	layout, sources, keyPath, err := branchInputs(ctx, roots, activeRootID)
 	if err != nil {
 		return nil, SandboxLayout{}, err
 	}
@@ -145,14 +123,19 @@ func createWorkerWorkspace(
 		return nil, SandboxLayout{}, err
 	}
 	defer release()
-	if existing, err := m.completeBranch(logicalRoot, layout); err != nil {
+	occupied, err := m.occupiedBranch(logicalRoot)
+	if err != nil {
 		return nil, SandboxLayout{}, err
-	} else if existing != "" {
-		b := &Binding{ID: jobID, Root: existing}
-		if sel, view, ok := m.lookupBranchViews(existing); ok {
-			b.Selection, b.View, b.Adapter = sel, view, sel.Adapter
-		}
-		return b, layout, nil
+	}
+	services, err := m.layered() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	if err != nil {
+		return nil, SandboxLayout{}, err
+	}
+	if services.coordinator.SettlementUnresolved(jobID) {
+		return nil, SandboxLayout{}, claim.ErrSettlementUnresolved
+	}
+	if occupied != "" {
+		return nil, SandboxLayout{}, ErrBranchInUse
 	}
 	decision, err := m.decidePlacement(ctx, layout.Roots, sources.Roots)
 	if err != nil {
@@ -168,13 +151,16 @@ func createWorkerWorkspace(
 			return nil, SandboxLayout{}, err
 		}
 		defer releasePlaced()
+		if err := requireAbsentTree(branchRoot); err != nil {
+			return nil, SandboxLayout{}, err
+		}
 	}
 	binding, err := m.createPlacedSkeleton(ctx, logicalRoot, branchRoot, layout, jobID, decision)
 	if err != nil {
 		return nil, SandboxLayout{}, err
 	}
 	binding.Preparation = placementPreparation(decision)
-	if err := snapshotSourceRoots(ctx, m, binding, sources.Roots, parentCheckpointID, decision); err != nil {
+	if err := snapshotSourceRoots(ctx, m, services.recovery, binding, sources.Roots, parentCheckpointID, decision); err != nil {
 		return nil, SandboxLayout{}, errors.Join(err, m.DestroyWorkerWorkspace(ctx, binding))
 	}
 	return binding, layout, nil
@@ -195,28 +181,39 @@ func branchKeyPath(layout SandboxLayout, activeRootID string) (string, error) {
 	return active.Path, nil
 }
 
-func completeBranchMatchesLayout(branchRoot string, want SandboxLayout) bool {
-	got, err := LoadBranchLayout(branchRoot)
-	if err != nil || len(got.Roots) != len(want.Roots) {
-		return false
+func branchInputs(ctx context.Context, roots []projectroot.RootRef, activeRootID string) (SandboxLayout, SandboxLayout, string, error) {
+	if len(roots) == 0 {
+		return SandboxLayout{}, SandboxLayout{}, "", fmt.Errorf("project roots required")
 	}
-	for i := range want.Roots {
-		if got.Roots[i].ID != want.Roots[i].ID || got.Roots[i].Label != want.Roots[i].Label ||
-			got.Roots[i].IsPrimary != want.Roots[i].IsPrimary ||
-			filepath.Clean(got.Roots[i].Path) != filepath.Clean(want.Roots[i].Path) {
-			return false
+	layout := SandboxLayout{Roots: append([]projectroot.RootRef(nil), roots...)}
+	for i := range layout.Roots {
+		abs, err := absDir(layout.Roots[i].Path)
+		if err != nil {
+			return SandboxLayout{}, SandboxLayout{}, "", err
+		}
+		layout.Roots[i].Path = abs
+	}
+	sources := SandboxLayout{Roots: append([]projectroot.RootRef(nil), layout.Roots...)}
+	if sel, _, ok := workspaceSelectionFromContext(ctx); ok {
+		var selErr error
+		layout, sources, activeRootID, selErr = applyWorkspaceSelectionToLayout(layout, sources, sel, activeRootID)
+		if selErr != nil {
+			return SandboxLayout{}, SandboxLayout{}, "", selErr
 		}
 	}
-	return true
+	if err := validateLayout(layout); err != nil {
+		return SandboxLayout{}, SandboxLayout{}, "", err
+	}
+	if err := validateLayout(sources); err != nil {
+		return SandboxLayout{}, SandboxLayout{}, "", err
+	}
+	keyPath, err := branchKeyPath(layout, activeRootID)
+	return layout, sources, keyPath, err
 }
 
 // snapshotSourceRoots gives a worker its one provider. A copy that passes its budget has cleaned up
 // after itself, so the rule runs again knowing that and moves on to the mount.
-func snapshotSourceRoots(ctx context.Context, m *Manager, binding *Binding, sources []projectroot.RootRef, parentCheckpointID string, decision workerplacement.Decision) error {
-	services, err := m.layered() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-	if err != nil {
-		return err
-	}
+func snapshotSourceRoots(ctx context.Context, m *Manager, checkpoints *recovery.Coordinator, binding *Binding, sources []projectroot.RootRef, parentCheckpointID string, decision workerplacement.Decision) error {
 	grants := grantsForSources(sources)
 	projectID := workspaceProjectFromContext(ctx, "")
 	_, hints, _ := workspaceSelectionFromContext(ctx)
@@ -250,7 +247,7 @@ func snapshotSourceRoots(ctx context.Context, m *Manager, binding *Binding, sour
 		if parentCheckpointID == "" {
 			_, err = prepare(ctx, recovery.StackedParents{})
 		} else {
-			_, err = services.recovery.PrepareStackedWorkerView(ctx, recovery.StackedViewRequest{
+			_, err = checkpoints.PrepareStackedWorkerView(ctx, recovery.StackedViewRequest{
 				ChildWorkerID: binding.ID, ChildViewID: binding.ID, ProjectID: projectID,
 				ParentCheckpointID: parentCheckpointID, AdapterID: choice.Adapter.ID(),
 				Prepare: prepare,
