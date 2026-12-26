@@ -430,29 +430,36 @@ func (s *RetainedObjectStore) ReleaseOrphanedCheckpointLeases(
 	if err := loadPersistedLeasesStrictLocked(s, nil); err != nil {
 		return err
 	}
-	var ids []string
+	byHolder := make(map[string][]string)
 	for id, rec := range s.leases {
 		if rec != nil && rec.kind == LeaseCheckpoint {
-			ids = append(ids, id)
+			byHolder[rec.holder] = append(byHolder[rec.holder], id)
 		}
 	}
-	slices.Sort(ids)
-	keptHolder := make(map[string]bool)
+	holders := make([]string, 0, len(byHolder))
+	for h := range byHolder {
+		holders = append(holders, h)
+	}
+	slices.Sort(holders)
 	var errs []error
-	for _, id := range ids {
-		rec := s.leases[id]
-		held, err := hasHolder(rec.holder)
+	for _, holder := range holders {
+		held, err := hasHolder(holder)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if held && !keptHolder[rec.holder] {
-			keptHolder[rec.holder] = true
+		if held {
+			if _, err := consolidateCheckpointLeasesLocked(s, holder, nil, nil, false); err != nil {
+				errs = append(errs, err)
+			}
 			continue
 		}
-		if err := releaseLeaseLocked(s, id); err != nil {
-			errs = append(errs, err)
-			continue
+		ids := byHolder[holder]
+		slices.Sort(ids)
+		for _, id := range ids {
+			if err := releaseLeaseLocked(s, id); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	}
 	return errors.Join(errs...)
