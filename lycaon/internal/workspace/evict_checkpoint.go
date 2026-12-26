@@ -38,7 +38,7 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string, save
 		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
 	jobID := jobIDForBranch(branchRoot)
-	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	coord, _, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, errNoWorkerJournal) {
 		evictErr := EvictJobTree(ctx, branchRoot, saved)
 		if evictErr != nil {
@@ -50,14 +50,9 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string, save
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
-	idents, err := coord.ListMountIdentities(jobID)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
-	}
-	if len(idents) > 0 {
-		return fmt.Errorf("%w: %d recorded views of %s have not settled", ErrBranchRetained, len(idents), jobID)
-	}
-	if _, err := EvictVerifiedCheckpointBranch(ctx, branchRoot, coord, jobID, journal.ViewID, journal.BackingDir); err != nil {
+	if err := evictTree(ctx, branchRoot, func(clear func(BranchEvidence) error) error {
+		return m.evictCheckpointStorage(ctx, branchRoot, coord, clear)
+	}); err != nil {
 		if errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
 			return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 		}
@@ -70,22 +65,17 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string, save
 	return nil
 }
 
-// EvictVerifiedCheckpointBranch evicts a worker branch tree and disposable working material only
-// when no reader holds the branch and a complete, verified checkpoint in coord can rebuild it.
-// The lease is taken first, so a refusal leaves a reader's working material untouched.
-func EvictVerifiedCheckpointBranch(ctx context.Context, branchRoot string, coord *recovery.Coordinator, workerID, viewID, backingDir string) (*recovery.EvictionReport, error) {
-	if coord == nil {
-		return nil, fmt.Errorf("evict checkpoint branch: coordinator is required")
-	}
-	var report *recovery.EvictionReport
-	err := evictTree(ctx, branchRoot, func(check func(BranchEvidence) error) error {
-		var err error
-		report, err = coord.EvictDisposableWorkingMaterial(ctx, workerID, viewID, backingDir, func(manifest checkpoint.Manifest) error {
-			return check(BranchEvidence{Checkpoint: &manifest})
-		})
+// The provision lock covers removal and finishing an interrupted eviction
+// before reusing the address. Only the journal identifies the working storage.
+func (m *Manager) evictCheckpointStorage(ctx context.Context, root string, coord *recovery.Coordinator, clear func(BranchEvidence) error) error {
+	proof, err := m.checkStorage(ctx, coord, jobIDForBranch(root), root)
+	if err != nil {
 		return err
+	}
+	_, err = coord.EvictDisposableWorkingMaterial(ctx, proof, func(manifest checkpoint.Manifest) error {
+		return clear(BranchEvidence{Checkpoint: &manifest, Storage: proof})
 	})
-	return report, err
+	return err
 }
 
 // RebuildWorkerWorkspaceFromCheckpoint recreates an evicted branch tree at branchRoot and
@@ -101,7 +91,7 @@ func (m *Manager) RebuildWorkerWorkspaceFromCheckpoint(ctx context.Context, bran
 	if req.Adapter == nil {
 		return nil, SandboxLayout{}, fmt.Errorf("rebuild checkpoint branch: adapter is required")
 	}
-	layout, err := m.rebuildWorkerWorkspace(ctx, branchRoot, req.Adapter.Facts().PreparationKind, func(rCtx context.Context, layout SandboxLayout, root string) (rErr error) {
+	layout, err := m.rebuildWorkerWorkspace(ctx, branchRoot, req.Adapter.Facts().PreparationKind, coord, func(rCtx context.Context, layout SandboxLayout, root string) (rErr error) {
 		if err := fillRecoveryTargets(&req.PrepareReq, layout, root); err != nil {
 			return err
 		}

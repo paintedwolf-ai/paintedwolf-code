@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 )
 
 // SavedBranch identifies the durable records available for rebuilding an earlier branch.
@@ -45,22 +46,16 @@ func evictTree(ctx context.Context, branchRoot string, prepare func(func(BranchE
 			return err
 		}
 		defer release()
-		var proof verifiedTree
-		err = prepare(func(evidence BranchEvidence) error {
+		return prepare(func(evidence BranchEvidence) error {
 			changes, err := InspectBranch(ctx, branchRoot, ReleaseSavedBranch, evidence)
 			if err != nil {
 				return err
 			}
-			proof = changes.verified
-			if proof.root == "" {
+			if changes.verified.root == "" {
 				return ErrBranchRetained
 			}
-			return nil
+			return removeEvictedTree(changes.verified)
 		})
-		if err != nil {
-			return err
-		}
-		return removeEvictedTree(proof)
 	})
 }
 
@@ -97,7 +92,13 @@ func removeEvictedTree(proof verifiedTree) error {
 			return err
 		}
 	}
-	if err := removeVerifiedTree(proof); err != nil {
+	if _, err := os.Lstat(branchRoot); errors.Is(err, os.ErrNotExist) {
+		if err := finishTreeRemoval(branchRoot); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	} else if err := removeVerifiedTree(proof); err != nil {
 		return fmt.Errorf("evict worker branch: %w", err)
 	}
 	// A rebuild materializes a fresh base, so the old one only holds space. Its bytes that mattered
@@ -114,10 +115,10 @@ func removeEvictedTree(proof verifiedTree) error {
 
 // RebuildWorkerWorkspace materializes a saved overlay without a serving adapter.
 func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string, restore func(ctx context.Context, layout SandboxLayout, branchRoot string) error) (SandboxLayout, error) {
-	return m.rebuildWorkerWorkspace(ctx, branchRoot, adapter.PreparationMaterialized, restore)
+	return m.rebuildWorkerWorkspace(ctx, branchRoot, adapter.PreparationMaterialized, nil, restore)
 }
 
-func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string, kind adapter.PreparationKind, restore func(context.Context, SandboxLayout, string) error) (SandboxLayout, error) {
+func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string, kind adapter.PreparationKind, coord *recovery.Coordinator, restore func(context.Context, SandboxLayout, string) error) (SandboxLayout, error) {
 	branchRoot, err := cleanBranchRoot(branchRoot)
 	if err != nil {
 		return SandboxLayout{}, err
@@ -142,6 +143,18 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	layout, err := layoutFromJobMeta(meta)
 	if err != nil {
 		return SandboxLayout{}, err
+	}
+	if meta.Release != nil && coord != nil {
+		if _, err := os.Lstat(branchRoot); errors.Is(err, os.ErrNotExist) {
+			if err := m.evictCheckpointStorage(ctx, branchRoot, coord, func(BranchEvidence) error {
+				return removeEvictedTree(verifiedTree{root: branchRoot, identity: meta.Release.Identity})
+			}); err != nil {
+				return SandboxLayout{}, err
+			}
+			meta.Release.Evicted = true
+		} else if err != nil {
+			return SandboxLayout{}, err
+		}
 	}
 	var binding *Binding
 	if disconnectedMount(meta) {

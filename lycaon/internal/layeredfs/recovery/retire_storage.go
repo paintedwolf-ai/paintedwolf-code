@@ -72,3 +72,22 @@ func (p *WorkingProof) retireBacking() error {
 	}
 	return clearDirEntries(path)
 }
+
+func (c *Coordinator) withdrawBacking(proof *WorkingProof) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	j, err := loadWorkerJournalLocked(c, proof.worker)
+	if err != nil {
+		return err
+	}
+	staged := *proof
+	staged.removing = true
+	if err := staged.validate(j); err != nil {
+		return err
+	}
+	j.BackingDir = ""
+	if err := saveWorkerJournalLocked(c, j); err != nil {
+		return err
+	}
+	return os.Remove(removalPath(proof.backing))
+}

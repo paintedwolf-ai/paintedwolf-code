@@ -90,7 +90,7 @@ func TestFailedRestoreReleasesOnlyItsOwnCopy(t *testing.T) {
 				kind = adapter.PreparationMounted
 			}
 			want := os.ErrNotExist
-			_, err := mgr.rebuildWorkerWorkspace(ctx, root, kind, func(ctx context.Context, _ SandboxLayout, target string) error {
+			_, err := mgr.rebuildWorkerWorkspace(ctx, root, kind, nil, func(ctx context.Context, _ SandboxLayout, target string) error {
 				switch failure {
 				case "replacement":
 					testutil.FailErr(t, "move copy", os.Rename(target, target+".old"))

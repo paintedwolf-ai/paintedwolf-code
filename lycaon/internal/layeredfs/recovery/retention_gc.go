@@ -224,19 +224,19 @@ func listClaimsLocked(c *Coordinator) ([]RetentionClaim, error) {
 	return out, nil
 }
 
-// EvictDisposableWorkingMaterial checks backing storage and the caller's
-// physical view against the same reconstructible publication before clearing either.
-func (c *Coordinator) EvictDisposableWorkingMaterial(ctx context.Context, workerID, viewID, backingDir string, verify func(checkpoint.Manifest) error) (*EvictionReport, error) {
-	if verify == nil {
-		return nil, fmt.Errorf("%w: missing worker folder check", ErrEvictUnsealedWorkRefused)
+// EvictDisposableWorkingMaterial leaves the checkpoint and its claims in
+// place. A stopped eviction can finish after either folder has moved.
+func (c *Coordinator) EvictDisposableWorkingMaterial(ctx context.Context, proof *WorkingProof, evict func(checkpoint.Manifest) error) (*EvictionReport, error) {
+	if evict == nil || proof == nil || proof.owner != c || proof.checkpoint == "" {
+		return nil, ErrEvictUnsealedWorkRefused
 	}
+	workerID, viewID := proof.worker, proof.view
 	j, err := c.LoadWorkerJournal(workerID)
 	if err != nil {
 		return nil, err
 	}
-	if j.LastPublishedCheckpointID == "" || j.ActivePhase != "" {
-		return nil, fmt.Errorf("%w: worker=%s checkpoint=%q active_phase=%q",
-			ErrEvictUnsealedWorkRefused, workerID, j.LastPublishedCheckpointID, j.ActivePhase)
+	if err := proof.validate(j); err != nil {
+		return nil, err
 	}
 	claims, err := c.ListClaims()
 	if err != nil {
@@ -251,30 +251,25 @@ func (c *Coordinator) EvictDisposableWorkingMaterial(ctx context.Context, worker
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEvictUnsealedWorkRefused, err)
 	}
-	proof, err := c.inspectWorkingStorage(ctx, viewID, backingDir, manifest)
-	if err != nil {
+	if err := evict(manifest); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEvictUnsealedWorkRefused, err)
 	}
-	if proof == nil {
-		return nil, fmt.Errorf("%w: backing dir has unsealed mutations beyond %s", ErrEvictUnsealedWorkRefused, manifest.CheckpointID)
-	}
-
-	if err := verify(manifest); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrEvictUnsealedWorkRefused, err)
-	}
-
 	var reclaimed int64
 	var removed []string
-	for _, sub := range []string{"working", "bases"} {
-		target := filepath.Join(backingDir, sub)
-		reclaimed += dirSizeBytes(target)
-		if err := clearDirEntries(target); err != nil {
+	if proof.backing != "" {
+		reclaimed = dirSizeBytes(proof.backing)
+		if err := proof.retireBacking(); err != nil {
 			return nil, err
 		}
-		removed = append(removed, target)
+		if err := c.withdrawBacking(proof); err != nil {
+			return nil, err
+		}
+		removed = append(removed, proof.backing)
 	}
 	if viewID != "" {
-		_ = c.RemoveInventoryEntry("inv-runtime-" + viewID)
+		if err := c.RemoveInventoryEntry("inv-runtime-" + viewID); err != nil {
+			return nil, err
+		}
 	}
 	return &EvictionReport{
 		WorkerID:       workerID,
