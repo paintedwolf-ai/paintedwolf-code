@@ -258,9 +258,9 @@ func (m *Manager) closeIdleDBs() {
 
 // retire stops warming, closes pooled DBs, optionally unlinks DB files, and
 // removes matching stores from the registry.
-func (m *Manager) retire(match func(*Store) bool, unlinkFiles bool) {
+func (m *Manager) retire(match func(*Store) bool, unlinkFiles bool) []string {
 	if m == nil {
-		return
+		return nil
 	}
 	type retiringEntry struct {
 		key   string
@@ -341,6 +341,11 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles bool) {
 	for _, done := range waitRetiring {
 		<-done
 	}
+	roots := make([]string, 0, len(entries))
+	for _, e := range entries {
+		roots = append(roots, e.store.rootPath)
+	}
+	return roots
 }
 
 // Clear retires all registered stores without deleting DB files.
@@ -357,8 +362,8 @@ func (m *Manager) ReleaseRoot(_ context.Context, rootPath string) {
 }
 
 // SuspendProject retires all stores belonging to projectID without unlinking DB files.
-func (m *Manager) SuspendProject(projectID string) {
-	m.retire(func(s *Store) bool {
+func (m *Manager) SuspendProject(projectID string) []string {
+	return m.retire(func(s *Store) bool {
 		return s.projectID == projectID
 	}, false)
 }

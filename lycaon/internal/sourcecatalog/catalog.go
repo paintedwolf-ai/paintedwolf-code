@@ -657,6 +657,6 @@ func (c *TreeStores) releaseDeclarationRoot(ctx context.Context, rootPath string
 	c.declManager().ReleaseRoot(ctx, rootPath)
 }
 
-func (c *TreeStores) suspendProjectDeclarations(projectID string) {
-	c.declManager().SuspendProject(projectID)
+func (c *TreeStores) suspendProjectDeclarations(projectID string) []string {
+	return c.declManager().SuspendProject(projectID)
 }

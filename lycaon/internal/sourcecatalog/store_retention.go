@@ -406,10 +406,8 @@ func (c *TreeStores) SuspendProjectStores(projectID string) {
 		return
 	}
 	var closes deferredCloses
-	defer func() { closes.run() }()
-	c.suspendProjectDeclarations(projectID)
+	roots := c.suspendProjectDeclarations(projectID)
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	for key, s := range c.trees {
 		core := s.core()
 		if core.projectID != projectID {
@@ -420,9 +418,13 @@ func (c *TreeStores) SuspendProjectStores(projectID string) {
 		core.mu.Unlock()
 		closes = append(closes, release)
 		if retired {
+			roots = append(roots, core.rootPath)
 			delete(c.trees, key)
 		}
 	}
+	c.mu.Unlock()
+	closes.run()
+	c.forgetUnusedPlaces(roots)
 }
 
 // evictTreeStores runs under the map lock; the returned close releases the
