@@ -168,7 +168,7 @@ func (s *SourceMutationService) Create(ctx context.Context, operationID string, 
 		if req.Kind != SourceEntryFile && req.Kind != SourceEntryFolder {
 			return nil, ErrSourceKindInvalid
 		}
-		pathQuery := strings.TrimSpace(req.Path)
+		pathQuery := req.Path
 		if pathQuery == "" {
 			return nil, ErrSourcePathInvalid
 		}

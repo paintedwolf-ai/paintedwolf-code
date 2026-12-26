@@ -148,7 +148,7 @@ func (s *Store) anchorDir(sessionID, anchorMessageID string) (string, bool) {
 
 // skipCheckpointPath rejects paths outside the project tree.
 func skipCheckpointPath(rel string) bool {
-	rel = strings.TrimSpace(filepath.ToSlash(rel))
+	rel = filepath.ToSlash(rel)
 	if rel == "" || rel == "." {
 		return true
 	}

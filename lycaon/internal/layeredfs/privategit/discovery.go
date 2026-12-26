@@ -350,7 +350,6 @@ func parseSubmodulePaths(gitmodulesPath string) []string {
 }
 
 func canonicalCleanPath(p string) string {
-	p = strings.TrimSpace(p)
 	if p == "" {
 		return ""
 	}

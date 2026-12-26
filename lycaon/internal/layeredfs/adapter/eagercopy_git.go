@@ -241,6 +241,9 @@ func resolveAndValidateGitSpec(spec SeedGitRepoSpec) (*seedGitSource, error) {
 	for _, grant := range grants {
 		resolved, err := privategit.ResolveProjectPath(grant)
 		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
 			return nil, err
 		}
 		allowed = append(allowed, resolved)
