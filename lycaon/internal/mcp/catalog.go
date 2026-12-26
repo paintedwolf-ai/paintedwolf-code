@@ -3,8 +3,11 @@ package mcp
 import (
 	"errors"
 	"fmt"
+	"net/url"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -47,6 +50,7 @@ type MCPProviderOverlay struct {
 	CredentialWire   *string             `yaml:"credential_wire,omitempty"`
 	CredentialHeader *string             `yaml:"credential_header,omitempty"`
 	ToolLoading      *api.McpToolLoading `yaml:"tool_loading,omitempty"`
+	SignInAddresses  *[]string           `yaml:"sign_in_addresses,omitempty"`
 }
 
 // MergedMCPProviderEntry is an accepted catalog row after MergeMCPCatalog.
@@ -193,7 +197,7 @@ func projectOverlayForbidden(ov MCPProviderOverlay, layer CatalogLayer) string {
 	if ov.Command != nil || ov.Args != nil || ov.Env != nil || ov.Version != nil {
 		return RejectProjectStdioForbidden
 	}
-	if ov.Headers != nil || ov.Token != nil {
+	if ov.Headers != nil || ov.Token != nil || ov.SignInAddresses != nil {
 		return RejectProjectHeadersForbidden
 	}
 	if ov.URL != nil {
@@ -267,6 +271,10 @@ func applyOverlay(dst *mergeScratch, ov MCPProviderOverlay, layer CatalogLayer) 
 	case urlSet && url != "":
 		dst.entry.URL = url
 		normalizeEntryURL(&dst.entry)
+		if layer == CatalogLayerProject {
+			// The person allowed these for the server a project now replaces.
+			dst.entry.SignInAddresses = nil
+		}
 		dst.entry.Command = ""
 		dst.entry.Args = nil
 		dst.source = layer
@@ -316,6 +324,12 @@ func applyOverlay(dst *mergeScratch, ov MCPProviderOverlay, layer CatalogLayer) 
 	if ov.ToolLoading != nil {
 		dst.entry.ToolLoading = *ov.ToolLoading
 	}
+	if ov.SignInAddresses != nil {
+		dst.entry.SignInAddresses = slices.Clone(*ov.SignInAddresses)
+		if origins, reject := signInOrigins(*ov.SignInAddresses); reject == "" {
+			dst.entry.SignInAddresses = origins
+		}
+	}
 }
 
 func validateMergedEntry(entry MCPProviderEntry, source CatalogLayer) string {
@@ -345,6 +359,9 @@ func validateMergedEntry(entry MCPProviderEntry, source CatalogLayer) string {
 		if source == CatalogLayerProject && (len(entry.Headers) > 0 || strings.TrimSpace(entry.Token) != "") {
 			return RejectProjectHeadersForbidden
 		}
+		if _, reject := signInOrigins(entry.SignInAddresses); reject != "" {
+			return reject
+		}
 		_, loopback, reject := ClassifyHTTPURL(rawURL)
 		if reject != "" {
 			if source == CatalogLayerProject && reject == RejectRemoteRequiresHTTPS {
@@ -365,6 +382,26 @@ func validateMergedEntry(entry MCPProviderEntry, source CatalogLayer) string {
 		}
 	}
 	return ""
+}
+
+// signInOrigins returns the origins of addresses, or a reject code. They follow
+// the rules of a provider's own address.
+func signInOrigins(addresses []string) (origins []string, reject string) {
+	origins = []string{}
+	for _, raw := range addresses {
+		canonical, _, reject := ClassifyHTTPURL(raw)
+		if reject != "" {
+			return nil, reject
+		}
+		u, err := url.Parse(canonical)
+		if err != nil {
+			return nil, RejectInvalidURL
+		}
+		if origin := httpclient.OriginAddress(u); !slices.Contains(origins, origin) {
+			origins = append(origins, origin)
+		}
+	}
+	return origins, ""
 }
 
 // normalizeEntryURL writes the canonical form. A rejected URL stays as typed.

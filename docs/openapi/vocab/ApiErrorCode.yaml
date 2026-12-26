@@ -978,6 +978,11 @@ values:
     status: 502
     comment: >-
       provider returned a terminal HTTP request rejection (SSE host_error)
+  - id: endpoint_redirected
+    status: 502
+    comment: >-
+      a provider address answered with a redirect that would take the request
+      and its credentials elsewhere
   - id: provider_unreachable
     groups: [provider_transient]
     status: 502
@@ -1056,6 +1061,15 @@ values:
     status: 400
     comment: >-
       Authorization server does not accept dynamic client registration
+  - id: mcp_sign_in_address_refused
+    status: 502
+    comment: >-
+      an MCP server named a sign-in address nearer to this computer than itself
+  - id: mcp_sign_in_address_unknown
+    status: 502
+    comment: >-
+      an MCP server named a sign-in address whose name could not be looked up
+      and so not checked
   - id: mcp_recipe_not_found
     status: 404
     comment: >-

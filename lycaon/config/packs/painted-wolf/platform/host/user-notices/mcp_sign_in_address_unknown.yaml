@@ -1,0 +1,20 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: app }
+context_schema:
+  optional:
+    - provider_id
+    - address
+title: The sign-in address could not be checked
+message: >-
+  {% if provider_id %}{{ provider_id }}{% else %}The provider{% endif %} asks to sign in through
+  {% if address %}{{ address }}{% else %}another address{% endif %}. This computer could not look up
+  that name, so Painted Wolf Code did not contact it.
+suggested_action: >-
+  Check the network connection and try again. If you know this address and only your proxy can look
+  it up, open the provider in Settings, add {% if address %}{{ address }}{% else %}it{% endif %}
+  under Allowed sign-in addresses and sign in again.
+scenarios:
+  - id: named
+    vars: { provider_id: tracker, address: "https://login.corp.example" }
+  - id: default
+    vars: {}

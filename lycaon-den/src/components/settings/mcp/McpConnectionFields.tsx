@@ -23,6 +23,7 @@ type ConnectionFieldsProps = {
   tokenHint?: string;
   showToken?: boolean;
   lockCredentialWire?: boolean;
+  showSignInAddresses?: boolean;
 };
 
 function httpUrlField(
@@ -257,6 +258,23 @@ export function McpConnectionFields(props: ConnectionFieldsProps) {
               value={props.draft().token}
               onInput={(e) =>
                 props.setDraft((d) => ({ ...d, token: e.currentTarget.value }))
+              }
+            />
+          </DenField>
+        </Show>
+        <Show when={props.showSignInAddresses}>
+          <DenField
+            label={MCP_SETTINGS_COPY.fieldSignInAddresses}
+            hint={MCP_SETTINGS_COPY.fieldSignInAddressesHint}
+          >
+            <textarea
+              id="mcp-editor-sign-in-addresses"
+              class="den-settings-mcp-env"
+              data-testid="mcp-editor-sign-in-addresses"
+              rows={2}
+              value={props.draft().signInAddresses}
+              onInput={(e) =>
+                props.setDraft((d) => ({ ...d, signInAddresses: e.currentTarget.value }))
               }
             />
           </DenField>

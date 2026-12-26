@@ -22,6 +22,9 @@ const (
 	CodeRecipeNotFound            = "mcp_recipe_not_found"
 	CodePersistFailed             = "mcp_persist_failed"
 	CodeSyncFailed                = "mcp_sync_failed"
+	CodeEndpointRedirected        = "endpoint_redirected"
+	CodeSignInAddressRefused      = "mcp_sign_in_address_refused"
+	CodeSignInAddressUnknown      = "mcp_sign_in_address_unknown"
 	CodeProviderUnreachable       = "mcp_provider_unreachable"
 	CodeConfinementUnavailable    = "mcp_confinement_unavailable"
 	// CodeToolPinUnreadable marks a provider held at its last published
@@ -33,7 +36,9 @@ const (
 type AdminError struct {
 	Code       string
 	ProviderID string
-	cause      error
+	// Address is what the failure is about, when Code names one.
+	Address string
+	cause   error
 }
 
 func (e *AdminError) Error() string {
@@ -94,8 +99,14 @@ func oauthErr(err error) error {
 	if errors.As(err, &ae) {
 		return err
 	}
+	if refused, ok := errors.AsType[*SignInAddressError](err); ok {
+		return signInAddressErr(refused, err)
+	}
 	if errors.Is(err, ErrOAuthRegistrationRequired) {
 		return AdminErr(CodeOAuthRegistrationRequired)
+	}
+	if refused, ok := httpclient.AsRedirectRefused(err); ok {
+		return redirectedErr(refused, err)
 	}
 	if httpclient.Unreachable(err) {
 		return AdminWrap(CodeProviderUnreachable, err)
@@ -111,18 +122,30 @@ func syncErr(err error) error {
 	if errors.As(err, &ae) {
 		return err
 	}
-	return AdminWrap(SyncFailureCode(err), err)
+	return SyncFailure(err)
 }
 
-func SyncFailureCode(err error) string {
-	if err == nil {
-		return ""
-	}
+// SyncFailure names why a provider could not be reached or listed.
+func SyncFailure(err error) *AdminError {
 	if errors.Is(err, confine.ErrNotConfined) {
-		return CodeConfinementUnavailable
+		return AdminWrap(CodeConfinementUnavailable, err)
+	}
+	if refused, ok := errors.AsType[*SignInAddressError](err); ok {
+		return signInAddressErr(refused, err)
+	}
+	if refused, ok := httpclient.AsRedirectRefused(err); ok {
+		return redirectedErr(refused, err)
 	}
 	if httpclient.Unreachable(err) {
-		return CodeProviderUnreachable
+		return AdminWrap(CodeProviderUnreachable, err)
 	}
-	return CodeSyncFailed
+	return AdminWrap(CodeSyncFailed, err)
+}
+
+func redirectedErr(refused *httpclient.RedirectRefusedError, err error) *AdminError {
+	return &AdminError{Code: CodeEndpointRedirected, Address: refused.Address, cause: err}
+}
+
+func signInAddressErr(refused *SignInAddressError, err error) *AdminError {
+	return &AdminError{Code: refused.Code, Address: refused.Address, cause: err}
 }

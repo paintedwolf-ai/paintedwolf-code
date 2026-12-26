@@ -149,7 +149,7 @@ func (f *fakeAS) handleMCP(w http.ResponseWriter, r *http.Request) {
 func TestOAuthPKCEAndRefresh(t *testing.T) {
 	as := startFakeAS(t)
 	store := mcptest.OpenOAuthStore(t, t.TempDir()+"/oauth.yaml")
-	client := mcp.NewOAuthClient(store, "http://127.0.0.1:8766/mcp/oauth/callback", as.client)
+	client := mcp.NewOAuthClient(store, "http://127.0.0.1:8766/mcp/oauth/callback")
 	entry := mcp.MCPProviderEntry{ID: "remote", URL: as.URL + "/mcp"}
 
 	start, err := client.Start(t.Context(), entry, "", nil)
@@ -188,7 +188,7 @@ func TestOAuthPKCEAndRefresh(t *testing.T) {
 	}
 	rec.Expiry = time.Now().Add(-time.Minute)
 	testutil.FailErr(t, "put expired", store.Put("remote", rec))
-	tok, err := client.RefreshAccessToken(t.Context(), "remote")
+	tok, err := client.RefreshAccessToken(t.Context(), entry)
 	testutil.FailErr(t, "refresh", err)
 	if tok != "access-2" {
 		t.Fatalf("refreshed=%q", tok)
@@ -221,7 +221,7 @@ func TestOAuthStartRequiresRegistration(t *testing.T) {
 	})
 
 	store := mcptest.OpenOAuthStore(t, t.TempDir()+"/oauth.yaml")
-	client := mcp.NewOAuthClient(store, "http://127.0.0.1:8766/mcp/oauth/callback", srv.Client())
+	client := mcp.NewOAuthClient(store, "http://127.0.0.1:8766/mcp/oauth/callback")
 	_, err := client.Start(t.Context(), mcp.MCPProviderEntry{ID: "remote", URL: srv.URL + "/mcp"}, "", nil)
 	if !errors.Is(err, mcp.ErrOAuthRegistrationRequired) {
 		t.Fatalf("err = %v", err)

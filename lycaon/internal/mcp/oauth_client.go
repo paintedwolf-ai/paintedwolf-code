@@ -19,7 +19,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	"golang.org/x/oauth2"
 
-	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/httpclient"
 )
 
@@ -102,6 +101,8 @@ type pendingOAuth struct {
 	TokenURL     string
 	Scopes       []string
 	CreatedAt    time.Time
+	// route carries the token request to an address this sign-in may reach.
+	route *signInRoute
 	// listener is the loopback server waiting for this authorization's redirect.
 	listener *callbackListener
 }
@@ -114,7 +115,7 @@ func (p pendingOAuth) expired(now time.Time) bool {
 type OAuthClient struct {
 	mu      sync.Mutex
 	store   *OAuthTokenStore
-	http    *http.Client
+	network oauthNetwork
 	pending map[string]pendingOAuth // providerID -> pending
 	// redirectOverride pins the redirect URI instead of binding a loopback listener.
 	// Tests set it; the app does not.
@@ -127,17 +128,24 @@ type OAuthClient struct {
 //
 // redirectURI is normally empty: each authorization binds its own ephemeral loopback
 // listener and advertises that. A non-empty value pins the redirect for tests.
-func NewOAuthClient(store *OAuthTokenStore, redirectURI string, httpClient *http.Client) *OAuthClient {
-	if httpClient == nil {
-		httpClient = httpclient.Bounded(egressclass.MCPRemoteHTTP, 30*time.Second)
-	}
+func NewOAuthClient(store *OAuthTokenStore, redirectURI string) *OAuthClient {
 	return &OAuthClient{
 		store:            store,
-		http:             httpClient,
+		network:          hostOAuthNetwork(),
 		pending:          map[string]pendingOAuth{},
 		redirectOverride: strings.TrimSpace(redirectURI),
 		now:              time.Now,
 	}
+}
+
+// signInAddress is the endpoint as a sign-in names it: without the query or user
+// information, where a person may have put a key.
+func signInAddress(endpoint string) string {
+	u, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil {
+		return ""
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}).String()
 }
 
 func (c *OAuthClient) clock() time.Time {
@@ -163,20 +171,40 @@ func (c *OAuthClient) Start(ctx context.Context, entry MCPProviderEntry, project
 	if tr != TransportHTTP {
 		return OAuthStartResult{}, fmt.Errorf("oauth is only supported for HTTP MCP providers")
 	}
-	resource := strings.TrimSpace(entry.URL)
-	prm, scopes, err := c.discoverPRM(ctx, resource)
+	resource := signInAddress(entry.URL)
+	if resource == "" {
+		return OAuthStartResult{}, fmt.Errorf("mcp address cannot be parsed")
+	}
+	route, err := c.network.routeFor(ctx, entry)
 	if err != nil {
 		return OAuthStartResult{}, err
 	}
+	found, err := discoverPRM(ctx, route, resource)
+	if err != nil {
+		return OAuthStartResult{}, err
+	}
+	prm, scopes := found.prm, found.scopes
 	if len(prm.AuthorizationServers) == 0 {
 		return OAuthStartResult{}, fmt.Errorf("protected resource metadata has no authorization servers")
 	}
-	asm, err := mcpauth.GetAuthServerMetadata(ctx, prm.AuthorizationServers[0], c.http)
+	asm, err := mcpauth.GetAuthServerMetadata(ctx, prm.AuthorizationServers[0], route.discoveryClient())
+	if err != nil || asm == nil || strings.TrimSpace(asm.RegistrationEndpoint) == "" {
+		// Either of these explains missing metadata better than its absence does.
+		if found.moved != nil && (err != nil || asm == nil) {
+			return OAuthStartResult{}, found.moved
+		}
+		if refused := route.refused.Load(); refused != nil {
+			return OAuthStartResult{}, refused
+		}
+	}
 	if err != nil {
 		return OAuthStartResult{}, fmt.Errorf("authorization server metadata: %w", err)
 	}
 	if asm == nil || strings.TrimSpace(asm.RegistrationEndpoint) == "" {
 		return OAuthStartResult{}, ErrOAuthRegistrationRequired
+	}
+	if err := route.admit(ctx, asm.AuthorizationEndpoint, asm.TokenEndpoint, asm.RegistrationEndpoint); err != nil {
+		return OAuthStartResult{}, fmt.Errorf("authorization server metadata: %w", err)
 	}
 
 	if prm.Resource != "" {
@@ -203,7 +231,7 @@ func (c *OAuthClient) Start(ctx context.Context, entry MCPProviderEntry, project
 		return OAuthStartResult{}, err
 	}
 
-	clientID, clientSecret, err := c.resolveClient(ctx, asm, redirect)
+	clientID, clientSecret, err := resolveClient(ctx, route, asm, redirect)
 	if err != nil {
 		listener.finish(ctx)
 		return OAuthStartResult{}, err
@@ -243,6 +271,7 @@ func (c *OAuthClient) Start(ctx context.Context, entry MCPProviderEntry, project
 		TokenURL:     asm.TokenEndpoint,
 		Scopes:       scopes,
 		CreatedAt:    c.clock(),
+		route:        route,
 		listener:     listener,
 	}
 	c.mu.Unlock()
@@ -321,7 +350,7 @@ func (c *OAuthClient) Complete(ctx context.Context, providerID, projectID string
 		form.Set("client_secret", pending.ClientSecret)
 	}
 
-	tok, err := c.postToken(ctx, pending.TokenURL, form)
+	tok, err := postToken(ctx, pending.route, pending.TokenURL, form)
 	if err != nil {
 		return err
 	}
@@ -409,10 +438,11 @@ func (c *OAuthClient) Close(ctx context.Context) {
 }
 
 // RefreshAccessToken silently refreshes when possible; a failure means the provider needs re-authorization.
-func (c *OAuthClient) RefreshAccessToken(ctx context.Context, providerID string) (string, error) {
+func (c *OAuthClient) RefreshAccessToken(ctx context.Context, entry MCPProviderEntry) (string, error) {
 	if c == nil || c.store == nil {
 		return "", fmt.Errorf("oauth client unavailable")
 	}
+	providerID := entry.ID
 	rec, ok := c.store.Get(providerID)
 	if !ok {
 		return "", fmt.Errorf("not signed in: %w", errReauthRequired)
@@ -427,11 +457,16 @@ func (c *OAuthClient) RefreshAccessToken(ctx context.Context, providerID string)
 	form.Set("grant_type", "refresh_token")
 	form.Set("refresh_token", rec.RefreshToken)
 	form.Set("client_id", rec.ClientID)
-	form.Set("resource", rec.Resource)
+	// Records saved before sign-in left the query out still hold it.
+	form.Set("resource", signInAddress(rec.Resource))
 	if rec.ClientSecret != "" {
 		form.Set("client_secret", rec.ClientSecret)
 	}
-	tok, err := c.postToken(ctx, rec.TokenURL, form)
+	route, err := c.network.routeFor(ctx, entry)
+	if err != nil {
+		return "", err
+	}
+	tok, err := postToken(ctx, route, rec.TokenURL, form)
 	if err != nil {
 		// Drop the grant only when the authorization server rejected the refresh
 		// token itself; a network fault or a 5xx is transient.
@@ -453,7 +488,7 @@ func (c *OAuthClient) RefreshAccessToken(ctx context.Context, providerID string)
 	return rec.AccessToken, nil
 }
 
-func (c *OAuthClient) resolveClient(ctx context.Context, asm *oauthex.AuthServerMeta, redirect string) (clientID, clientSecret string, err error) {
+func resolveClient(ctx context.Context, route *signInRoute, asm *oauthex.AuthServerMeta, redirect string) (clientID, clientSecret string, err error) {
 	if asm.RegistrationEndpoint == "" {
 		return "", "", ErrOAuthRegistrationRequired
 	}
@@ -465,7 +500,10 @@ func (c *OAuthClient) resolveClient(ctx context.Context, asm *oauthex.AuthServer
 		ClientName:              "Painted Wolf Code",
 		ApplicationType:         "native",
 	}
-	reg, regErr := oauthex.RegisterClient(ctx, asm.RegistrationEndpoint, meta, c.http)
+	reg, regErr := oauthex.RegisterClient(ctx, asm.RegistrationEndpoint, meta, route.client())
+	if refused, ok := errors.AsType[*SignInAddressError](regErr); ok {
+		return "", "", refused
+	}
 	if regErr != nil {
 		return "", "", fmt.Errorf("%w: %w", ErrOAuthRegistrationRequired, regErr)
 	}
@@ -475,15 +513,25 @@ func (c *OAuthClient) resolveClient(ctx context.Context, asm *oauthex.AuthServer
 	return reg.ClientID, reg.ClientSecret, nil
 }
 
-func (c *OAuthClient) discoverPRM(ctx context.Context, mcpServerURL string) (*oauthex.ProtectedResourceMetadata, []string, error) {
+// resourceDiscovery is what an endpoint says about signing in to it.
+type resourceDiscovery struct {
+	prm    *oauthex.ProtectedResourceMetadata
+	scopes []string
+	// moved is set when the endpoint itself redirects elsewhere.
+	moved *httpclient.RedirectRefusedError
+}
+
+// discoverPRM finds the metadata of the protected resource at mcpServerURL.
+func discoverPRM(ctx context.Context, route *signInRoute, mcpServerURL string) (resourceDiscovery, error) {
 	// Probe the MCP endpoint for a 401 challenge with resource_metadata.
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, mcpServerURL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
 	if err != nil {
-		return nil, nil, err
+		return resourceDiscovery{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	resp, err := c.http.Do(req)
+	resp, err := route.client().Do(req)
+	moved, _ := httpclient.AsRedirectRefused(err)
 	var challenges []oauthex.Challenge
 	if err == nil && resp != nil {
 		defer func() { _ = resp.Body.Close() }()
@@ -495,28 +543,30 @@ func (c *OAuthClient) discoverPRM(ctx context.Context, mcpServerURL string) (*oa
 
 	metaURL := resourceMetadataURLFromChallenges(challenges)
 	for _, candidate := range protectedResourceMetadataURLs(metaURL, mcpServerURL) {
-		prm, err := oauthex.GetProtectedResourceMetadata(ctx, candidate.url, candidate.resource, c.http)
+		prm, err := oauthex.GetProtectedResourceMetadata(ctx, candidate.url, candidate.resource, route.discoveryClient())
 		if err != nil || prm == nil {
 			continue
 		}
 		if len(prm.AuthorizationServers) == 0 {
-			return nil, nil, fmt.Errorf("protected resource metadata has no authorization servers")
+			return resourceDiscovery{}, fmt.Errorf("protected resource metadata has no authorization servers")
 		}
-		return prm, scopesFromChallenges(challenges), nil
+		return resourceDiscovery{prm: prm, scopes: scopesFromChallenges(challenges), moved: moved}, nil
 	}
 
 	u, err := url.Parse(mcpServerURL)
 	if err != nil {
-		return nil, nil, fmt.Errorf("parse mcp url: %w", err)
+		return resourceDiscovery{}, fmt.Errorf("parse mcp url: %w", err)
 	}
 	root := *u
 	root.Path = ""
-	root.RawQuery = ""
-	root.Fragment = ""
-	return &oauthex.ProtectedResourceMetadata{
-		AuthorizationServers: []string{root.String()},
-		Resource:             mcpServerURL,
-	}, scopesFromChallenges(challenges), nil
+	return resourceDiscovery{
+		prm: &oauthex.ProtectedResourceMetadata{
+			AuthorizationServers: []string{root.String()},
+			Resource:             mcpServerURL,
+		},
+		scopes: scopesFromChallenges(challenges),
+		moved:  moved,
+	}, nil
 }
 
 type prmCandidate struct {
@@ -568,13 +618,17 @@ type tokenResponse struct {
 	ExpiresIn    int64  `json:"expires_in"`
 }
 
-func (c *OAuthClient) postToken(ctx context.Context, tokenURL string, form url.Values) (*oauth2.Token, error) {
+func postToken(ctx context.Context, route *signInRoute, tokenURL string, form url.Values) (*oauth2.Token, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := c.http.Do(req)
+	resp, err := route.client().Do(req)
+	if refused, ok := httpclient.AsRedirectRefused(err); ok {
+		// The server named this address, so no setting corrects it.
+		return nil, &tokenEndpointError{Status: refused.Status}
+	}
 	if err != nil {
 		return nil, err
 	}

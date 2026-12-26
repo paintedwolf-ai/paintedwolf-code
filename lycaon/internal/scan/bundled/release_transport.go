@@ -15,11 +15,9 @@ import (
 const maxReleaseManifestBytes = 2 << 20
 
 func releaseClient(client *http.Client) *http.Client {
-	var selected http.Client
+	selected := *httpclient.Download(egressclass.BundledScannerDownload)
 	if client != nil {
 		selected = *client
-	} else {
-		selected = *httpclient.Download(egressclass.BundledScannerDownload)
 	}
 	previous := selected.CheckRedirect
 	selected.CheckRedirect = func(request *http.Request, via []*http.Request) error {

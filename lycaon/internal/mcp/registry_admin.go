@@ -376,6 +376,13 @@ func (r *ProviderAdministration) UpdateProvider(ctx context.Context, scope CallS
 			req.URL = &canonical
 		}
 	}
+	if req.SignInAddresses != nil {
+		origins, reject := signInOrigins(*req.SignInAddresses)
+		if reject != "" {
+			return api.McpProvider{}, AdminErrID(reject, providerID)
+		}
+		req.SignInAddresses = &origins
+	}
 	if err := validateUpdateCredential(req); err != nil {
 		return api.McpProvider{}, err
 	}
@@ -447,7 +454,8 @@ func updateNamesAField(req api.UpdateMcpProviderRequest) bool {
 	return req.Enabled != nil || req.Command != nil ||
 		req.Args != nil || req.URL != nil || req.Env != nil ||
 		req.Headers != nil || req.Token != nil ||
-		req.CredentialWire != nil || req.CredentialHeader != nil || req.ToolLoading != nil
+		req.CredentialWire != nil || req.CredentialHeader != nil || req.ToolLoading != nil ||
+		req.SignInAddresses != nil
 }
 
 // applyUpdateToOverlay writes a wire patch onto an overlay row.
@@ -459,6 +467,9 @@ func applyUpdateToOverlay(ov *MCPProviderOverlay, req api.UpdateMcpProviderReque
 	}
 	if req.ToolLoading != nil {
 		ov.ToolLoading = req.ToolLoading
+	}
+	if req.SignInAddresses != nil {
+		ov.SignInAddresses = req.SignInAddresses
 	}
 	if req.URL != nil {
 		u := strings.TrimSpace(*req.URL)
@@ -629,6 +640,13 @@ func (r *ProviderAdministration) ListDiscoveredTools(ctx context.Context, scope 
 	return out, nil
 }
 
+func failedCheckRow(providerID string, failed *AdminError) api.McpCheckRow {
+	return api.McpCheckRow{
+		ProviderID: providerID, Status: api.McpCheckRowStatusError,
+		Code: failed.Code, FailureAddress: failed.Address,
+	}
+}
+
 // Check verifies each catalog provider for a scope and surfaces rejected trust rows.
 func (r *ProviderAdministration) Check(ctx context.Context, scope CallScope) []api.McpCheckRow {
 	view := r.Catalog.projectView(ctx, scope.ProjectDir)
@@ -649,16 +667,12 @@ func (r *ProviderAdministration) Check(ctx context.Context, scope CallScope) []a
 		}
 		sess, err := r.Connections.ensureSession(ctx, scope, s.MCPProviderEntry)
 		if err != nil {
-			row.Status = api.McpCheckRowStatusError
-			row.Code = string(SyncFailureCode(err))
-			out = append(out, row)
+			out = append(out, failedCheckRow(s.ID, SyncFailure(err)))
 			continue
 		}
 		if _, err := sess.ListTools(ctx); err != nil {
 			r.Connections.evictDeadSession(scope, s.ID, err)
-			row.Status = api.McpCheckRowStatusError
-			row.Code = string(SyncFailureCode(err))
-			out = append(out, row)
+			out = append(out, failedCheckRow(s.ID, SyncFailure(err)))
 			continue
 		}
 		row.Status = api.McpCheckRowStatusHealthy

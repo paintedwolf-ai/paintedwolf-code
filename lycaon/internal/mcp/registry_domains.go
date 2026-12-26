@@ -240,7 +240,7 @@ type ToolDiscovery struct {
 	Connections  *ConnectionPool
 	syncMu       sync.Mutex
 	pins         *toolPins
-	syncErrors   map[string]string
+	syncErrors   map[string]*AdminError
 	syncOK       map[string]bool
 	toolRefs     map[string]registeredTool
 	toolDefs     map[string][]sanitizedToolDefinition

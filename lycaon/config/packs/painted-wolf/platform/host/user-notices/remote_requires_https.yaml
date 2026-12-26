@@ -3,13 +3,19 @@ notification: { tier: non_catastrophic, scope: app }
 context_schema:
   optional:
     - provider_id
+    - address
 title: Remote MCP must use HTTPS
 message: >-
-  A remote MCP provider can only be reached over HTTPS. Plain HTTP is allowed
+  {% if address %}{% if provider_id %}{{ provider_id }}{% else %}The provider{% endif %} asks to sign in
+  through {{ address }}, which is not encrypted. Painted Wolf Code did not contact it.{% else %}A remote
+  MCP provider can only be reached over HTTPS.{% endif %} Plain HTTP is allowed
   only for loopback addresses on this computer.
 suggested_action: >-
+  {% if address %}Ask whoever runs the provider for an https:// sign-in address.{% else %}
   Use an https:// URL, or point at 127.0.0.1 / localhost if the provider is
-  running locally — including a Docker port published on this machine.
+  running locally — including a Docker port published on this machine.{% endif %}
 scenarios:
+  - id: sign_in
+    vars: { provider_id: tracker, address: "http://login.example.com" }
   - id: default
     vars: {}

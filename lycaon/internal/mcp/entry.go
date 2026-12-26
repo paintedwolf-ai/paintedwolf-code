@@ -39,6 +39,8 @@ type MCPProviderEntry struct {
 	// Empty CredentialWire means bearer.
 	CredentialWire   string `yaml:"credential_wire,omitempty"`
 	CredentialHeader string `yaml:"credential_header,omitempty"`
+	// SignInAddresses are origins the person lets this provider name for sign-in.
+	SignInAddresses []string `yaml:"sign_in_addresses,omitempty"`
 }
 
 // NormalizedToolLoading returns the effective schema loading mode.

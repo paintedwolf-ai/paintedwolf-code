@@ -102,6 +102,9 @@ export const MCP_SETTINGS_COPY = {
   wireTokenToken: "Authorization: Token token=",
   wireHeader: "Named header",
   fieldCredentialHeader: "Header name",
+  fieldSignInAddresses: "Allowed sign-in addresses",
+  fieldSignInAddressesHint:
+    "One per line, for example https://login.example.com. Needed only when sign-in goes through a private address, such as a company sign-in server.",
   headerPlaceholder: "X-Api-Key",
   fieldEnv: "Env (KEY=value per line)",
   tokenConfigured: "Token configured",

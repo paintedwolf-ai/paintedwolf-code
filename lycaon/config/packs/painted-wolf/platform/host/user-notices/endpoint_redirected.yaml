@@ -1,0 +1,31 @@
+surfaces:
+  - host_error
+  - http
+notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  optional:
+    - provider_id
+    - model
+    - status
+    - address
+title: This address redirects elsewhere
+message: >-
+  {% if provider_id %}{{ provider_id }}{% else %}The provider{% endif %} answered with a redirect to
+  {% if address %}{{ address }}{% else %}another address on the same server{% endif %}.
+  Painted Wolf Code did not follow it, because the request carries your credentials or your messages.
+suggested_action: >-
+  {% if address %}If you trust {{ address }}, enter it as the provider's address in Settings, then try again.
+  {% else %}Correct the provider's address in Settings, then try again.{% endif %}
+actions:
+  - '{% if turn_progress == "made" %}prompt_keep_going{% elif turn_progress == "none" %}prompt_retry{% endif %}'
+  - '{% if turn_progress == "made" %}prompt_rewind_and_retry{% endif %}'
+  - '{% if model %}open_ai_providers{% endif %}'
+scenarios:
+  - id: another_address
+    vars: { provider_id: models-1, model: example-model, status: 308, address: "https://models.example.com" }
+  - id: same_server
+    vars: { provider_id: models-1, model: example-model, status: 302 }
+  - id: tools_provider
+    vars: { provider_id: tracker, address: "https://mcp.example.com" }
+  - id: unnamed
+    vars: {}

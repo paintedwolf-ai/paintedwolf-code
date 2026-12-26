@@ -33,9 +33,9 @@ func TestRefreshKeepsGrantOnTransientFailure(t *testing.T) {
 	defer srv.Close()
 
 	store := seedExpiredGrant(t, srv.URL+"/token")
-	client := mcp.NewOAuthClient(store, "http://127.0.0.1:8766/mcp/oauth/callback", srv.Client())
+	client := mcp.NewOAuthClient(store, "http://127.0.0.1:8766/mcp/oauth/callback")
 
-	if _, err := client.RefreshAccessToken(t.Context(), "remote"); err == nil {
+	if _, err := client.RefreshAccessToken(t.Context(), mcp.MCPProviderEntry{ID: "remote", URL: srv.URL + "/mcp"}); err == nil {
 		t.Fatal("refresh against a 502 must fail")
 	}
 	if !store.SignedIn("remote") {
@@ -56,9 +56,9 @@ func TestRefreshDropsGrantOnInvalidGrant(t *testing.T) {
 	defer srv.Close()
 
 	store := seedExpiredGrant(t, srv.URL+"/token")
-	client := mcp.NewOAuthClient(store, "http://127.0.0.1:8766/mcp/oauth/callback", srv.Client())
+	client := mcp.NewOAuthClient(store, "http://127.0.0.1:8766/mcp/oauth/callback")
 
-	if _, err := client.RefreshAccessToken(t.Context(), "remote"); err == nil {
+	if _, err := client.RefreshAccessToken(t.Context(), mcp.MCPProviderEntry{ID: "remote", URL: srv.URL + "/mcp"}); err == nil {
 		t.Fatal("refresh against invalid_grant must fail")
 	}
 	if store.SignedIn("remote") {
@@ -73,9 +73,9 @@ func TestRefreshDropsGrantOnUnauthorized(t *testing.T) {
 	defer srv.Close()
 
 	store := seedExpiredGrant(t, srv.URL+"/token")
-	client := mcp.NewOAuthClient(store, "http://127.0.0.1:8766/mcp/oauth/callback", srv.Client())
+	client := mcp.NewOAuthClient(store, "http://127.0.0.1:8766/mcp/oauth/callback")
 
-	if _, err := client.RefreshAccessToken(t.Context(), "remote"); err == nil {
+	if _, err := client.RefreshAccessToken(t.Context(), mcp.MCPProviderEntry{ID: "remote", URL: srv.URL + "/mcp"}); err == nil {
 		t.Fatal("refresh against a 401 must fail")
 	}
 	if store.SignedIn("remote") {

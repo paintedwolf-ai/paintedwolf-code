@@ -65,6 +65,9 @@ func ClassifyAttempt(
 	if ctx != nil && ctx.Err() != nil {
 		return Fault{Kind: FaultCanceled, Elapsed: elapsed, Err: ctx.Err()}
 	}
+	if refused, ok := httpclient.AsRedirectRefused(err); ok {
+		return Fault{Kind: FaultStatus, Status: refused.Status, Elapsed: elapsed, Err: refused}
+	}
 	if err != nil {
 		kind := FaultUnreachable
 		if obs.Delivered() {

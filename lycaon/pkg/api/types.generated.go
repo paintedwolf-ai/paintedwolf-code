@@ -6421,8 +6421,10 @@ type McpCheckRow struct {
 	ProviderID string            `json:"provider_id,omitempty"`
 	Status     McpCheckRowStatus `json:"status"`
 	// Catalog code when the row failed a trust gate or sync.
-	Code   string      `json:"code,omitempty"`
-	Notice *NoticeCopy `json:"notice,omitempty"`
+	Code string `json:"code,omitempty"`
+	// Address the failure is about, when `code` names one.
+	FailureAddress string      `json:"failure_address,omitempty"`
+	Notice         *NoticeCopy `json:"notice,omitempty"`
 }
 
 // McpOAuthCancelRequest
@@ -6461,6 +6463,8 @@ type McpProvider struct {
 	Status           McpProviderStatus `json:"status,omitempty"`
 	// Catalog code for the most recent sync failure or RejectedRow reason.
 	LastError string `json:"last_error,omitempty"`
+	// Address the failure is about, when `last_error` names one.
+	FailureAddress string `json:"failure_address,omitempty"`
 	// Rendered copy for `last_error`.
 	Notice    *NoticeCopy `json:"notice,omitempty"`
 	ToolCount *int        `json:"tool_count,omitempty"`
@@ -6490,6 +6494,8 @@ type McpProvider struct {
 	CredentialWire  McpCredentialWire `json:"credential_wire,omitempty"`
 	// Header name when credential_wire is header.
 	CredentialHeader string `json:"credential_header,omitempty"`
+	// Origins the person lets this provider name for sign-in, wherever they are.
+	SignInAddresses []string `json:"sign_in_addresses,omitempty"`
 }
 
 // McpProviderListResponse
@@ -12454,6 +12460,8 @@ type UpdateMcpProviderRequest struct {
 	CredentialWire *McpCredentialWire `json:"credential_wire,omitempty"`
 	// Header name when credential_wire is header.
 	CredentialHeader *string `json:"credential_header,omitempty"`
+	// Origins this provider may name for sign-in, wherever they are. Replaces the list; remote http:// is refused.
+	SignInAddresses *[]string `json:"sign_in_addresses,omitempty"`
 }
 
 // UpdatePowerSettingsRequest

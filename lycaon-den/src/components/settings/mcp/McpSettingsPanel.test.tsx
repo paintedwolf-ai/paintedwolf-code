@@ -1059,6 +1059,38 @@ describe("McpSettingsPanel", () => {
     expect(queryByTestId("mcp-editor-credential-wire")).toBeNull();
   });
 
+  it("saves the sign-in addresses a person allows for a provider", async () => {
+    const provider: McpProvider = {
+      id: "remote", enabled: true, class: "web", tool_loading: "auto",
+      transport: "http", url: "https://example.test/mcp", status: "needs_auth",
+      sign_in_addresses: ["https://login.corp.example"],
+    };
+    const updateMcpProvider = vi.fn().mockResolvedValue(provider);
+    const client = mockClient({
+      listMcpProviders: vi.fn().mockResolvedValue([provider]),
+      updateMcpProvider,
+    });
+    const { getByTestId } = render(() => <McpSettingsPanel client={client as never} />);
+    await waitFor(() => expect(getByTestId("mcp-provider-remote")).toBeTruthy());
+    fireEvent.click(getByTestId("mcp-provider-remote"));
+    flush();
+    const field = await waitFor(() => getByTestId("mcp-editor-sign-in-addresses") as HTMLTextAreaElement);
+    expect(field.value).toBe("https://login.corp.example");
+    fireEvent.input(field, { target: { value: "https://login.corp.example\nhttps://sso.corp.example\n" } });
+    flush();
+    fireEvent.click(getByTestId("mcp-save-connection-remote"));
+    flush();
+    await waitFor(() =>
+      expect(updateMcpProvider).toHaveBeenCalledWith(
+        "remote",
+        expect.objectContaining({
+          sign_in_addresses: ["https://login.corp.example", "https://sso.corp.example"],
+        }),
+        undefined,
+      ),
+    );
+  });
+
   it("lets Custom choose Token token= placement", async () => {
     const client = mockClient({
       createMcpProvider: vi.fn().mockResolvedValue({

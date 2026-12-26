@@ -108,7 +108,7 @@ func NewRuntime(opts RuntimeOptions) (*Runtime, error) {
 	r.Connections.lifeCancel = lifeCancel
 	r.Connections.sessions = map[sessionRef]*pooledSession{}
 	r.Calls.breakers = map[string]*gobreaker.CircuitBreaker{}
-	r.Tools.syncErrors = map[string]string{}
+	r.Tools.syncErrors = map[string]*AdminError{}
 	r.Tools.syncOK = map[string]bool{}
 	r.Credentials.authRequired = map[string]bool{}
 	r.Tools.toolRefs = map[string]registeredTool{}
@@ -151,7 +151,7 @@ func NewRuntime(opts RuntimeOptions) (*Runtime, error) {
 	r.Calls.Connections = r.Connections
 	r.Calls.Tools = r.Tools
 	if r.Credentials.oauth == nil {
-		r.Credentials.oauth = NewOAuthClient(oauthStore, opts.OAuthRedirectURI, nil)
+		r.Credentials.oauth = NewOAuthClient(oauthStore, opts.OAuthRedirectURI)
 	}
 	conn := opts.Connector
 	if conn == nil {
@@ -390,7 +390,10 @@ func (r *ProviderCatalog) RegisteredMCPTools() []string {
 func (r *ProviderCatalog) LastSyncError(providerID string) string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.Tools.syncErrors[providerID]
+	if failed := r.Tools.syncErrors[providerID]; failed != nil {
+		return failed.Code
+	}
+	return ""
 }
 
 // projectView merges the device layer with one project's overlay for display and call-time narrowing.

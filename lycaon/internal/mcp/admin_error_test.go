@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/httpclient"
 )
 
 // IsAdminCode reports whether err carries the admin code, for tests in this directory.
@@ -38,15 +40,24 @@ func TestAdminWrapUnwrapsCause(t *testing.T) {
 	}
 }
 
-func TestSyncFailureCodeUnreachable(t *testing.T) {
-	if got := SyncFailureCode(nil); got != "" {
-		t.Fatalf("nil = %q", got)
+func TestSyncFailureNamesItsCause(t *testing.T) {
+	redirected := fmt.Errorf("initialize: %w", &httpclient.RedirectRefusedError{Status: http.StatusFound, Address: "https://moved.example"})
+	cases := []struct {
+		err           error
+		code, address string
+	}{
+		{errors.New("register_tool: duplicate"), CodeSyncFailed, ""},
+		{fmt.Errorf("local mcp: %w", confine.ErrNotConfined), CodeConfinementUnavailable, ""},
+		{redirected, CodeEndpointRedirected, "https://moved.example"},
 	}
-	if got := SyncFailureCode(errors.New("register_tool: duplicate")); got != CodeSyncFailed {
-		t.Fatalf("generic = %q", got)
+	for _, tc := range cases {
+		if got := SyncFailure(tc.err); got.Code != tc.code || got.Address != tc.address {
+			t.Errorf("SyncFailure(%v) = %q at %q, want %q at %q", tc.err, got.Code, got.Address, tc.code, tc.address)
+		}
 	}
-	if got := SyncFailureCode(fmt.Errorf("local mcp: %w", confine.ErrNotConfined)); got != CodeConfinementUnavailable {
-		t.Fatalf("confinement = %q, want %q", got, CodeConfinementUnavailable)
+	var signIn *AdminError
+	if !errors.As(oauthErr(redirected), &signIn) || signIn.Code != CodeEndpointRedirected || signIn.Address == "" {
+		t.Errorf("sign-in failure = %+v, want the redirect and its address", signIn)
 	}
 }
 

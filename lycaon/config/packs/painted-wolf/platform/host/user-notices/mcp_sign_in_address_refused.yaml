@@ -1,0 +1,21 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: app }
+context_schema:
+  optional:
+    - provider_id
+    - address
+title: Sign-in leads to a private address
+message: >-
+  {% if provider_id %}{{ provider_id }}{% else %}The provider{% endif %} asks to sign in through
+  {% if address %}{{ address }}{% else %}another address{% endif %}, which is on this computer or
+  a private network. Painted Wolf Code did not contact it, because a server elsewhere should not
+  choose what is reached there.
+suggested_action: >-
+  If you know this address, for example as your company's sign-in server, open the provider in
+  Settings, add {% if address %}{{ address }}{% else %}it{% endif %} under Allowed sign-in addresses
+  and sign in again.
+scenarios:
+  - id: named
+    vars: { provider_id: tracker, address: "https://login.corp.example" }
+  - id: default
+    vars: {}
