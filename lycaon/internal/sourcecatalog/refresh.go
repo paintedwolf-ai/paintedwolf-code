@@ -172,17 +172,17 @@ func (c *Catalog) claim(ctx context.Context, key, projectID string, roots []Root
 	return claimResult{snapshot: snapshot, place: place, record: rec, build: build, context: buildCtx}
 }
 
-func (c *Catalog) publish(key string, rec *record, root Root, snapshot Snapshot, place placeStamp, buildErr error) Snapshot {
+func (c *Catalog) publish(key string, rec *record, root Root, snapshot Snapshot, place placeStamp, buildErr error) {
 	c.mu.Lock()
 	if rec == nil || rec.build == nil {
 		c.mu.Unlock()
-		return snapshot
+		return
 	}
 	if rec.released {
 		rec.settle(errRootReleased)
 		c.mu.Unlock()
 		c.Trees.forgetUnusedPlaces([]string{root.Path, root.watchRoot()})
-		return snapshot
+		return
 	}
 	if buildErr == nil && (rec.fullReconcile || len(rec.dirtyPaths) > 0 || !place.valid() || place != c.Trees.places.rootStamp(root)) {
 		snapshot.Moving = true
@@ -227,10 +227,8 @@ func (c *Catalog) publish(key string, rec *record, root Root, snapshot Snapshot,
 	}
 	rec.settle(buildErr)
 	evicted := c.evictLocked(key)
-	published := rec.snapshot
 	c.mu.Unlock()
 	c.Trees.forgetUnusedPlaces(evicted)
-	return published
 }
 
 func sameCatalogMaterial(left, right Snapshot) bool {

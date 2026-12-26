@@ -707,11 +707,6 @@ func (s *Store) releaseDB() {
 	}
 }
 
-// acquireDB acquires a leased *sql.DB handle verified for parserVersion.
-func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, metaRecord, func(), error) {
-	return s.acquireDBForPlace(ctx, parserVersion, "")
-}
-
 // acquireDBForPlace acquires a leased *sql.DB handle verified for both
 // parserVersion and physicalDir, discarding persisted rows if either changed
 // or if physical_dir is missing on disk.

@@ -68,7 +68,7 @@ func TestStoreLifecycleParserSwitchAndDetachDrain(t *testing.T) {
 
 	// 1. Overlapping v1 lease + v2 parser switch: v2 MUST wait until the active
 	// v1 lease releases and MUST NOT reset the DB while v1 is still reading.
-	dbV1, metaV1, releaseV1, err := store.acquireDB(ctx, "v1")
+	dbV1, metaV1, releaseV1, err := store.acquireDBForPlace(ctx, "v1", \"\")
 	testutil.FailErr(t, "acquire v1 lease", err)
 	if metaV1.parserVersion != "v1" {
 		releaseV1()
@@ -110,7 +110,7 @@ func TestStoreLifecycleParserSwitchAndDetachDrain(t *testing.T) {
 	// 2. Overlapping foreground reader during ReleaseRoot with an already-canceled
 	// caller context: retirement must wait for the reader, close the pooled DB,
 	// remove DB files, and allow clean root reuse.
-	_, _, releaseReader, err := store.acquireDB(ctx, "v2")
+	_, _, releaseReader, err := store.acquireDBForPlace(ctx, "v2", \"\")
 	testutil.FailErr(t, "acquire foreground reader lease", err)
 
 	canceledCtx, cancel := context.WithCancel(ctx)
@@ -149,7 +149,7 @@ func TestStoreLifecycleParserSwitchAndDetachDrain(t *testing.T) {
 	if _, statErr := os.Stat(store.file); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("expected retired declaration DB file removed, statErr=%v", statErr)
 	}
-	if _, _, _, err := store.acquireDB(ctx, "v2"); !errors.Is(err, pagedview.ErrExpired) {
+	if _, _, _, err := store.acquireDBForPlace(ctx, "v2", \"\"); !errors.Is(err, pagedview.ErrExpired) {
 		t.Fatalf("expected pagedview.ErrExpired on retired store, got %v", err)
 	}
 
@@ -175,7 +175,7 @@ func TestStoreSuspendToReleaseUnlinkEscalation(t *testing.T) {
 
 	store2, err := mgr.StoreFor("p1|r1", "p1", "r1", rootDir)
 	testutil.FailErr(t, "StoreFor", err)
-	_, _, releaseLease2, err := store2.acquireDB(ctx, "v2")
+	_, _, releaseLease2, err := store2.acquireDBForPlace(ctx, "v2", \"\")
 	testutil.FailErr(t, "acquire lease2", err)
 
 	suspendDone := make(chan struct{})
@@ -219,13 +219,13 @@ func TestApplyUpdatesOlderGenerationCannotOverwriteNewer(t *testing.T) {
 	db, err := openDB(ctx, store.file)
 	testutil.FailErr(t, "openDB", err)
 	defer func() { _ = db.Close() }()
-	_, _, err = ensureParserVersion(ctx, db, "test-v1")
+	_, _, err = ensureParserAndPlace(ctx, db, "test-v1", \"\")
 	testutil.FailErr(t, "ensureParserVersion", err)
 
 	gen1 := store.nextGeneration()
 	gen2 := store.nextGeneration()
 
-	_, _, err = applyUpdates(ctx, db, "test-v1", gen2, []fileUpdate{{
+	_, _, err = applyUpdatesAt(ctx, db, "test-v1", \"\", gen2, []fileUpdate{{
 		path:        "race.go",
 		revisionKey: "rev-2",
 		state:       DeclarationStateComplete,
@@ -237,7 +237,7 @@ func TestApplyUpdatesOlderGenerationCannotOverwriteNewer(t *testing.T) {
 	}}, nil, false)
 	testutil.FailErr(t, "publish gen2", err)
 
-	_, published, err := applyUpdates(ctx, db, "test-v1", gen1, []fileUpdate{{
+	_, published, err := applyUpdatesAt(ctx, db, "test-v1", \"\", gen1, []fileUpdate{{
 		path:        "race.go",
 		revisionKey: "rev-1",
 		state:       DeclarationStateComplete,
@@ -321,7 +321,7 @@ func TestApplyUpdatesFastInsertMultiBatchAndReadFileBounded(t *testing.T) {
 	db, err := openDB(ctx, store.file)
 	testutil.FailErr(t, "openDB", err)
 	defer func() { _ = db.Close() }()
-	_, _, err = ensureParserVersion(ctx, db, "test-v1")
+	_, _, err = ensureParserAndPlace(ctx, db, "test-v1", \"\")
 	testutil.FailErr(t, "ensureParserVersion", err)
 
 	gen := store.nextGeneration()
@@ -341,7 +341,7 @@ func TestApplyUpdatesFastInsertMultiBatchAndReadFileBounded(t *testing.T) {
 			}},
 		}
 	}
-	_, published, err := applyUpdates(ctx, db, "test-v1", gen, updates, nil, true)
+	_, published, err := applyUpdatesAt(ctx, db, "test-v1", \"\", gen, updates, nil, true)
 	testutil.FailErr(t, "applyUpdates fastInsert", err)
 	if len(published) != n {
 		t.Fatalf("published = %d, want %d", len(published), n)
@@ -384,7 +384,7 @@ func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
 		db, err := openDB(ctx, store.file)
 		testutil.FailErr(t, "openDB", err)
 		t.Cleanup(func() { _ = db.Close() })
-		_, _, err = ensureParserVersion(ctx, db, "test-v1")
+		_, _, err = ensureParserAndPlace(ctx, db, "test-v1", \"\")
 		testutil.FailErr(t, "ensureParserVersion", err)
 		return store, db
 	}
@@ -408,12 +408,12 @@ func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
 	store1, db1 := makeStore()
 	g1 := store1.nextGeneration()
 	g2 := store1.nextGeneration()
-	_, pub1, err := applyUpdates(ctx, db1, "test-v1", g1, []fileUpdate{makeUpdate("a.go", "rev-1", "OldSym", g1)}, nil, true)
+	_, pub1, err := applyUpdatesAt(ctx, db1, "test-v1", \"\", g1, []fileUpdate{makeUpdate("a.go", "rev-1", "OldSym", g1)}, nil, true)
 	testutil.FailErr(t, "order1 gen1", err)
 	if len(pub1) != 1 {
 		t.Fatalf("order1 gen1 published = %d, want 1", len(pub1))
 	}
-	_, pub2, err := applyUpdates(ctx, db1, "test-v1", g2, []fileUpdate{makeUpdate("a.go", "rev-2", "NewSym", g2)}, nil, true)
+	_, pub2, err := applyUpdatesAt(ctx, db1, "test-v1", \"\", g2, []fileUpdate{makeUpdate("a.go", "rev-2", "NewSym", g2)}, nil, true)
 	testutil.FailErr(t, "order1 gen2 fastInsert fallback", err)
 	if len(pub2) != 1 {
 		t.Fatalf("order1 gen2 published = %d, want 1", len(pub2))
@@ -429,9 +429,9 @@ func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
 	store2, db2 := makeStore()
 	h1 := store2.nextGeneration()
 	h2 := store2.nextGeneration()
-	_, _, err = applyUpdates(ctx, db2, "test-v1", h2, []fileUpdate{makeUpdate("a.go", "rev-2", "NewSym", h2)}, nil, true)
+	_, _, err = applyUpdatesAt(ctx, db2, "test-v1", \"\", h2, []fileUpdate{makeUpdate("a.go", "rev-2", "NewSym", h2)}, nil, true)
 	testutil.FailErr(t, "order2 gen2", err)
-	_, pubOld, err := applyUpdates(ctx, db2, "test-v1", h1, []fileUpdate{makeUpdate("a.go", "rev-1", "OldSym", h1)}, nil, true)
+	_, pubOld, err := applyUpdatesAt(ctx, db2, "test-v1", \"\", h1, []fileUpdate{makeUpdate("a.go", "rev-1", "OldSym", h1)}, nil, true)
 	testutil.FailErr(t, "order2 gen1 rejected", err)
 	if len(pubOld) != 0 {
 		t.Fatalf("order2 older gen1 published = %v, want empty", pubOld)
@@ -447,7 +447,7 @@ func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
 	cGen := store3.nextGeneration()
 	cancelCtx, cancel := context.WithCancel(ctx)
 	cancel()
-	_, _, cancelErr := applyUpdates(cancelCtx, db3, "test-v1", cGen, []fileUpdate{makeUpdate("c.go", "rev-c", "CancelSym", cGen)}, nil, true)
+	_, _, cancelErr := applyUpdatesAt(cancelCtx, db3, "test-v1", \"\", cGen, []fileUpdate{makeUpdate("c.go", "rev-c", "CancelSym", cGen)}, nil, true)
 	if cancelErr == nil {
 		t.Fatal("expected error for canceled context")
 	}
@@ -470,13 +470,13 @@ func TestFinalizeResultReportsUncoveredOnConcurrentRemovalAndExtraDrafts(t *test
 	db, err := openDB(ctx, store.file)
 	testutil.FailErr(t, "openDB", err)
 	defer func() { _ = db.Close() }()
-	_, _, err = ensureParserVersion(ctx, db, "v1")
+	_, _, err = ensureParserAndPlace(ctx, db, "v1", \"\")
 	testutil.FailErr(t, "ensureParserVersion", err)
 
 	// Publish only a.go; simulate b.go missing due to concurrent tombstone/removal.
 	// Also pass two extra drafts outside admittedSet so len(draftPaths) cannot mask missing b.go.
 	gen := store.nextGeneration()
-	rev, _, err := applyUpdates(ctx, db, "v1", gen, []fileUpdate{{
+	rev, _, err := applyUpdatesAt(ctx, db, "v1", \"\", gen, []fileUpdate{{
 		path:        "a.go",
 		revisionKey: "rev-a",
 		state:       DeclarationStateComplete,
@@ -529,7 +529,7 @@ func TestApplyUpdatesBatchDisjointnessLaterChunkOverlapAndDuplicates(t *testing.
 	db, err := openDB(ctx, store.file)
 	testutil.FailErr(t, "openDB", err)
 	defer func() { _ = db.Close() }()
-	_, _, err = ensureParserVersion(ctx, db, "v1")
+	_, _, err = ensureParserAndPlace(ctx, db, "v1", \"\")
 	testutil.FailErr(t, "ensureParserVersion", err)
 
 	makeUpd := func(path, sym string, gen uint64) fileUpdate {
@@ -550,14 +550,14 @@ func TestApplyUpdatesBatchDisjointnessLaterChunkOverlapAndDuplicates(t *testing.
 	for i := range batch1 {
 		batch1[i] = makeUpd(fmt.Sprintf("b1/f%03d.go", i), fmt.Sprintf("B1Sym%03d", i), g1)
 	}
-	_, pub1, err := applyUpdates(ctx, db, "v1", g1, batch1, nil, true)
+	_, pub1, err := applyUpdatesAt(ctx, db, "v1", \"\", g1, batch1, nil, true)
 	testutil.FailErr(t, "batch1", err)
 	if len(pub1) != 300 {
 		t.Fatalf("batch1 published = %d, want 300", len(pub1))
 	}
 
 	// Concurrent higher-gen scan commits b2/f010.go before g1's Batch 2 arrives.
-	_, _, err = applyUpdates(ctx, db, "v1", g2, []fileUpdate{makeUpd("b2/f010.go", "NewerG2Sym", g2)}, nil, true)
+	_, _, err = applyUpdatesAt(ctx, db, "v1", \"\", g2, []fileUpdate{makeUpd("b2/f010.go", "NewerG2Sym", g2)}, nil, true)
 	testutil.FailErr(t, "g2 overlap", err)
 
 	// Batch 2 (g1, fastInsert=true) spans disjoint paths PLUS overlapping b2/f010.go:
@@ -567,7 +567,7 @@ func TestApplyUpdatesBatchDisjointnessLaterChunkOverlapAndDuplicates(t *testing.
 	for i := range batch2 {
 		batch2[i] = makeUpd(fmt.Sprintf("b2/f%03d.go", i), fmt.Sprintf("B2OldSym%03d", i), g1)
 	}
-	_, pub2, err := applyUpdates(ctx, db, "v1", g1, batch2, nil, true)
+	_, pub2, err := applyUpdatesAt(ctx, db, "v1", \"\", g1, batch2, nil, true)
 	testutil.FailErr(t, "batch2 overlap", err)
 	if len(pub2) != 299 {
 		t.Fatalf("batch2 published = %d, want 299 (b2/f010.go guarded by g2)", len(pub2))
@@ -750,7 +750,7 @@ func TestManagerConcurrentForegroundOverflowConvergesOnRelease(t *testing.T) {
 		r := t.TempDir()
 		s, err := mgr.StoreFor(fmt.Sprintf("ov-%d", i), "p", fmt.Sprintf("r-%d", i), r)
 		testutil.FailErr(t, "StoreFor", err)
-		_, _, rel, err := s.acquireDB(t.Context(), "v1")
+		_, _, rel, err := s.acquireDBForPlace(t.Context(), "v1", \"\")
 		testutil.FailErr(t, "acquireDB", err)
 		releases[i] = rel
 	}
@@ -891,9 +891,9 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 	db, err := openDB(t.Context(), filepath.Join(t.TempDir(), "decl.db"))
 	testutil.FailErr(t, "openDB", err)
 	t.Cleanup(func() { _ = db.Close() })
-	_, _, err = ensureParserVersion(t.Context(), db, "v1")
+	_, _, err = ensureParserAndPlace(t.Context(), db, "v1", \"\")
 	testutil.FailErr(t, "ensureParserVersion", err)
-	_, _, err = applyUpdates(t.Context(), db, "v1", 1, verified2, nil, false)
+	_, _, err = applyUpdatesAt(t.Context(), db, "v1", \"\", 1, verified2, nil, false)
 	testutil.FailErr(t, "applyUpdates", err)
 	var validCount, staleCount int
 	testutil.FailErr(t, "count valid declarations", db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM decl_rows WHERE path = ? AND name = ?`, validRel, "ValidDecl").Scan(&validCount))

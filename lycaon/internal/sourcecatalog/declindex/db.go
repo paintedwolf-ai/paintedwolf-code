@@ -169,12 +169,6 @@ func readMeta(ctx context.Context, db *sql.DB) (metaRecord, error) {
 	return meta, nil
 }
 
-// ensureParserVersion checks decl_meta.parser_version and atomically discards
-// stale persisted rows if the parser version changed.
-func ensureParserVersion(ctx context.Context, db *sql.DB, parserVersion string) (metaRecord, bool, error) {
-	return ensureParserAndPlace(ctx, db, parserVersion, "")
-}
-
 // ensureParserAndPlace checks decl_meta.parser_version and decl_meta.physical_dir
 // and atomically discards stale persisted rows when either changed or when a
 // known physicalDir finds a missing physical_dir on disk.
@@ -290,10 +284,6 @@ func loadFilesForPaths(ctx context.Context, db *sql.DB, paths []string) (map[str
 // applyUpdates atomically replaces per-file declarations and removes tombstoned
 // paths in a single SQLite transaction, enforcing monotonic write_gen so an
 // older scan finishing last can never overwrite newer rows.
-func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen uint64, updates []fileUpdate, tombstones []string, fastInsert bool) (uint64, []string, error) {
-	return applyUpdatesAt(ctx, db, parserVersion, "", scanGen, updates, tombstones, fastInsert)
-}
-
 func applyUpdatesAt(ctx context.Context, db *sql.DB, parserVersion, physicalDir string, scanGen uint64, updates []fileUpdate, tombstones []string, fastInsert bool) (uint64, []string, error) {
 	if len(updates) == 0 && len(tombstones) == 0 {
 		var rev uint64
