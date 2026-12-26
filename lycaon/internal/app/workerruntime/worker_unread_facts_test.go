@@ -162,7 +162,7 @@ func TestStoppedRoundOwnsSetAsideWorkAndJournalWriteFailureBlocksClaim(t *testin
 		w.useRecords(w.records)
 		r1 := w.startRound("job-1")
 		writeTreeFile(t, r1.WorkspaceRoot, "app.txt", "stopped-edit\n")
-		testutil.FailErr(t, "stop round 1", w.engine.Queue.Cancel(t.Context(), "job-1", nil))
+		testutil.FailErr(t, "stop round 1", w.engine.Queue.FinishCanceled(t.Context(), "job-1", nil))
 
 		r1Before, err := w.engine.Queue.Branches.MissingWork(t.Context(), "job-1")
 		testutil.FailErr(t, "round 1 MissingWork before r2", err)
@@ -199,7 +199,7 @@ func TestStoppedRoundOwnsSetAsideWorkAndJournalWriteFailureBlocksClaim(t *testin
 
 		// Enqueue and admit round 2, then block writes to the recovery journals directory.
 		w.admitRound("job-2")
-		journalsDir := filepath.Join(filepath.Dir(r1.WorkspaceRoot), "..", "worker-recovery", "journals")
+		journalsDir := filepath.Join(w.engine.Recovery.RootDir(), "journals")
 		testutil.FailErr(t, "chmod journals 0555", os.Chmod(journalsDir, 0o555))
 		t.Cleanup(func() { _ = os.Chmod(journalsDir, 0o755) })
 
