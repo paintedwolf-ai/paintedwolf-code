@@ -160,6 +160,36 @@ func (c *TreeStores) Good(s store, p string) {
 	invariantstest.ExpectSite(t, res.Violations, "internal/sourcecatalog/stores.go", 26, "internal/sourcecatalog/stores.go:BadInterfaceAndCrossPkg:os.Lstat")
 }
 
+func TestNavigationResourcesMuForbidsFileIO(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		"lycaon/internal/sourcecatalog/nav.go": `package sourcecatalog
+
+import (
+	"os"
+	"sync"
+)
+
+type navigationResources struct{ mu sync.Mutex }
+
+func (n *navigationResources) Bad(p string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	_, _ = os.OpenRoot(p)
+}
+
+func (n *navigationResources) Good(p string) {
+	_, _ = os.OpenRoot(p)
+	n.mu.Lock()
+	n.mu.Unlock()
+}
+`,
+	}
+	res := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "navigation-resources-mu-forbids-file-io"))
+	invariantstest.Expect(t, res, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, res.Violations, "internal/sourcecatalog/nav.go", 13, "internal/sourcecatalog/nav.go:Bad:os.OpenRoot")
+}
+
 // PhysicalDir may be stored only inside rootPlaces; struct fields, maps, or
 // package variables elsewhere in sourcecatalog must ask rootPlaces instead.
 func TestRootPhysicalDirSingleOwner(t *testing.T) {

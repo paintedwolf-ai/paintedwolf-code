@@ -500,8 +500,8 @@ func TestCurrentSettledReconcilesSymlinkedRootWithoutCompleteCoverage(t *testing
 	catalog.Trees.places.startCheck(hungRoot, catalog.Trees.resolvePhysicalDir, onMoved)
 	shortCtx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	if catalog.Trees.places.resolveWithin(shortCtx, []Root{hungRoot}, catalog.Trees.resolvePhysicalDir, onMoved) {
-		t.Fatal("resolveWithin reported true on hung drive")
+	if catalog.Trees.places.resolveWithin(shortCtx, []Root{hungRoot}, catalog.Trees.resolvePhysicalDir, onMoved) != placesFailed {
+		t.Fatal("resolveWithin did not report placesFailed on hung drive")
 	}
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("hung root resolve calls = %d, want 1 shared check", got)
@@ -750,4 +750,219 @@ func TestDeclarationWarmSwitchesVolumeOnNestedMount(t *testing.T) {
 
 	unlock()
 	testutil.FailErr(t, "drain declarations", catalog.Trees.drainDeclarations(t.Context()))
+}
+
+// Holding os.OpenRoot (not link resolution) in navigationResources.Acquire must
+// not hold navigationResources.mu: Detach under TreeStores.mu and Drain finish
+// immediately, another project opens and receives changes, and the late-opened
+// root descriptor is closed and discarded.
+func TestNavigationAcquireOpensOutsideLockDuringDetachAndDrain(t *testing.T) {
+	catalog, healthy := indexFixture(t)
+	stuckDir := t.TempDir()
+	writeIndexFile(t, stuckDir, "stuck.txt", "held")
+	stuck := Root{ID: "stuck", Path: stuckDir}
+	cleanedStuck := filepath.Clean(stuckDir)
+
+	var openCalls atomic.Int32
+	openEntered := make(chan struct{}, 4)
+	var gateMu sync.Mutex
+	openRelease := make(chan struct{})
+	releaseCurrent := func() {
+		gateMu.Lock()
+		ch := openRelease
+		openRelease = make(chan struct{})
+		gateMu.Unlock()
+		close(ch)
+	}
+	t.Cleanup(func() {
+		gateMu.Lock()
+		ch := openRelease
+		gateMu.Unlock()
+		select {
+		case <-ch:
+		default:
+			close(ch)
+		}
+	})
+
+	catalog.Trees.openRoot = func(path string) (*os.Root, error) {
+		if filepath.Clean(path) == cleanedStuck {
+			openCalls.Add(1)
+			gateMu.Lock()
+			ch := openRelease
+			gateMu.Unlock()
+			select {
+			case openEntered <- struct{}{}:
+			default:
+			}
+			<-ch
+		}
+		return os.OpenRoot(path)
+	}
+
+	stuckStore, err := catalog.Trees.indexStore(t.Context(), "p-stuck", stuck)
+	testutil.FailErr(t, "admit stuck store", err)
+
+	// Start first Acquire (blocks inside openRoot) and a second waiter whose own
+	// context expires immediately without starting a second open.
+	firstCtx, cancelFirst := context.WithCancel(t.Context())
+	defer cancelFirst()
+	firstDone := make(chan error, 1)
+	go func() {
+		_, rel, acqErr := stuckStore.navigation.Acquire(firstCtx, stuck.Path)
+		if rel != nil {
+			rel()
+		}
+		firstDone <- acqErr
+	}()
+	<-openEntered
+
+	shortCtx, cancelShort := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancelShort()
+	if _, _, acqErr := stuckStore.navigation.Acquire(shortCtx, stuck.Path); !errors.Is(acqErr, context.DeadlineExceeded) {
+		t.Fatalf("second waiter err = %v, want DeadlineExceeded", acqErr)
+	}
+	if got := openCalls.Load(); got != 1 {
+		t.Fatalf("stuck openRoot calls = %d, want 1 shared in-flight open", got)
+	}
+
+	// While stuck's openRoot is still blocked, Detach under TreeStores.mu and
+	// healthy project open + change delivery must proceed without stalling.
+	detachDone := make(chan struct{})
+	go func() {
+		catalog.Trees.onTreePlaceMoved(stuck.Path, PhysicalDir(cleanedStuck), PhysicalDir(cleanedStuck+"-moved"))
+		close(detachDone)
+	}()
+	select {
+	case <-detachDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("onTreePlaceMoved/Detach stalled while navigationResources.Acquire was opening folder")
+	}
+
+	writeIndexFile(t, healthy.Path, "fresh.txt", "ok")
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: healthy.Path,
+		Kind:       repochange.WorktreeChanged,
+		Paths:      []string{"fresh.txt"},
+	})
+	healthySnap, _, err := catalog.ObserveWithin(t.Context(), "p-healthy", []Root{healthy}, 5*time.Second)
+	testutil.FailErr(t, "healthy ObserveWithin while stuck open held", err)
+	hasFresh := false
+	for _, entry := range healthySnap.Entries {
+		if entry.Path == "fresh.txt" {
+			hasFresh = true
+			break
+		}
+	}
+	if !hasFresh {
+		t.Fatalf("healthy project missed change delivery while stuck open was held: %+v", healthySnap.Entries)
+	}
+
+	// Cancel the first waiter, release the detached open, and verify the late
+	// descriptor is discarded purely because Detach ran in between.
+	cancelFirst()
+	<-firstDone
+	releaseCurrent()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		stuckStore.navigation.mu.Lock()
+		hasRoot := stuckStore.navigation.root != nil
+		hasOpening := stuckStore.navigation.opening != nil
+		stuckStore.navigation.mu.Unlock()
+		if !hasRoot && !hasOpening {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	stuckStore.navigation.mu.Lock()
+	if stuckStore.navigation.root != nil {
+		stuckStore.navigation.mu.Unlock()
+		t.Fatal("late-opened root was installed after Detach")
+	}
+	stuckStore.navigation.mu.Unlock()
+
+	// Now start a second blocked open and Drain while it is still held: Drain
+	// must not block, must wake the waiter, and must discard the late open.
+	drainDone := make(chan error, 1)
+	go func() {
+		_, rel, acqErr := stuckStore.navigation.Acquire(t.Context(), stuck.Path)
+		if rel != nil {
+			rel()
+		}
+		drainDone <- acqErr
+	}()
+	<-openEntered
+
+	if idle := stuckStore.navigation.Drain(); idle != nil {
+		t.Fatal("Drain returned non-nil idle channel with zero active users")
+	}
+	select {
+	case acqErr := <-drainDone:
+		if acqErr == nil {
+			t.Fatal("Acquire succeeded after Drain, want draining error")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Acquire waiter did not wake on Drain")
+	}
+
+	releaseCurrent()
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		stuckStore.navigation.mu.Lock()
+		hasRoot := stuckStore.navigation.root != nil
+		hasOpening := stuckStore.navigation.opening != nil
+		stuckStore.navigation.mu.Unlock()
+		if !hasRoot && !hasOpening {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("late-opened root was not discarded after Drain")
+}
+
+// ObserveWithin never reports a generation as settled when its physical-place
+// check fails, even for a plain non-symlink folder whose place was already known.
+func TestObserveWithinNonSymlinkFolderUnsettledOnFailedPlaceCheck(t *testing.T) {
+	catalog := New()
+	catalog.Trees.treeDir = t.TempDir()
+	t.Cleanup(catalog.follow())
+
+	plainDir, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve plain temp dir", err)
+	writeIndexFile(t, plainDir, "alpha.txt", "one")
+	plainRoot := Root{ID: "plain", Path: plainDir}
+
+	var failCheck atomic.Bool
+	catalog.Trees.resolveRoot = func(path string) (string, error) {
+		if failCheck.Load() {
+			return "", errors.New("volume temporarily unreachable")
+		}
+		return filepath.EvalSymlinks(path)
+	}
+
+	// Initial call proves the non-symlink folder's place and settles.
+	list, settled, err := catalog.ObserveWithin(t.Context(), "p", []Root{plainRoot}, 5*time.Second)
+	testutil.FailErr(t, "initial ObserveWithin", err)
+	if !settled || len(list.Entries) != 1 || list.Entries[0].Path != "alpha.txt" {
+		t.Fatalf("initial settled=%v entries=%+v, want settled with alpha.txt", settled, list.Entries)
+	}
+	if catalog.Trees.places.needsLinkCheck(plainRoot) {
+		t.Fatalf("expected plain non-symlink folder %q to have needsLinkCheck == false", plainDir)
+	}
+
+	// Next place check fails: ObserveWithin must NOT report settled.
+	failCheck.Store(true)
+	list, settled, err = catalog.ObserveWithin(t.Context(), "p", []Root{plainRoot}, 5*time.Second)
+	testutil.FailErr(t, "ObserveWithin during failed place check", err)
+	if settled {
+		t.Fatalf("ObserveWithin reported settled=true after failed place check on non-symlink folder (entries=%+v)", list.Entries)
+	}
+
+	// Once the place check succeeds again, ObserveWithin settles.
+	failCheck.Store(false)
+	list, settled, err = catalog.ObserveWithin(t.Context(), "p", []Root{plainRoot}, 5*time.Second)
+	testutil.FailErr(t, "ObserveWithin after place check recovers", err)
+	if !settled || len(list.Entries) != 1 || list.Entries[0].Path != "alpha.txt" {
+		t.Fatalf("recovered settled=%v entries=%+v, want settled with alpha.txt", settled, list.Entries)
+	}
 }

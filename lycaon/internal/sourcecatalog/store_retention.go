@@ -559,6 +559,8 @@ type TreeStores struct {
 	watch func(context.Context, string) error
 	// resolveRoot overrides filepath.EvalSymlinks in tests; nil uses filepath.EvalSymlinks.
 	resolveRoot func(string) (string, error)
+	// openRoot overrides os.OpenRoot in tests; nil uses os.OpenRoot.
+	openRoot func(string) (*os.Root, error)
 	// places is the single owner of each root path's resolved physical directory.
 	places          rootPlaces
 	onPlaceMoved    func(rootPath string, oldPhys, newPhys PhysicalDir)

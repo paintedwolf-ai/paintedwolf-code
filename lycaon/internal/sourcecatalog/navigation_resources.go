@@ -8,40 +8,98 @@ import (
 	"sync"
 )
 
+type navOpenCall struct {
+	done chan struct{}
+	err  error
+}
+
 // navigationResources reuses one confined root descriptor. Active filesystem
 // readers pin it across catalog eviction and drain; structural readers pin their
 // immutable generation separately.
 type navigationResources struct {
-	mu      sync.Mutex
-	root    *os.Root
-	closing []*os.Root
-	users   int
-	idle    chan struct{}
-	retired bool
+	mu       sync.Mutex
+	root     *os.Root
+	closing  []*os.Root
+	users    int
+	idle     chan struct{}
+	retired  bool
+	gen      uint64
+	opening  *navOpenCall
+	drained  chan struct{}
+	openRoot func(string) (*os.Root, error)
 }
 
 func (n *navigationResources) Acquire(ctx context.Context, path string) (*os.Root, func(), error) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return nil, nil, err
-	}
-	if n.retired {
-		return nil, nil, errors.New("source navigation is draining")
-	}
-	if n.root == nil {
-		root, err := os.OpenRoot(path)
-		if err != nil {
+	for {
+		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
-		n.root = root
+		n.mu.Lock()
+		if n.retired {
+			n.mu.Unlock()
+			return nil, nil, errors.New("source navigation is draining")
+		}
+		if n.root != nil {
+			if n.users == 0 {
+				n.idle = make(chan struct{})
+			}
+			n.users++
+			root := n.root
+			n.mu.Unlock()
+			var once sync.Once
+			return root, func() { once.Do(n.release) }, nil
+		}
+		if n.drained == nil {
+			n.drained = make(chan struct{})
+		}
+		drained := n.drained
+		call := n.opening
+		if call == nil {
+			call = &navOpenCall{done: make(chan struct{})}
+			n.opening = call
+			gen := n.gen
+			openFn := n.openRoot
+			if openFn == nil {
+				openFn = os.OpenRoot
+			}
+			n.mu.Unlock()
+			go n.runOpen(gen, path, call, openFn)
+		} else {
+			n.mu.Unlock()
+		}
+		select {
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		case <-drained:
+			return nil, nil, errors.New("source navigation is draining")
+		case <-call.done:
+			if call.err != nil {
+				return nil, nil, call.err
+			}
+		}
 	}
-	if n.users == 0 {
-		n.idle = make(chan struct{})
+}
+
+func (n *navigationResources) runOpen(gen uint64, path string, call *navOpenCall, openFn func(string) (*os.Root, error)) {
+	root, err := openFn(path)
+	var discard *os.Root
+	n.mu.Lock()
+	if n.opening == call {
+		n.opening = nil
 	}
-	n.users++
-	var once sync.Once
-	return n.root, func() { once.Do(n.release) }, nil
+	if err == nil {
+		if n.retired || n.gen != gen {
+			discard = root
+		} else {
+			n.root = root
+		}
+	}
+	call.err = err
+	close(call.done)
+	n.mu.Unlock()
+	if discard != nil {
+		_ = discard.Close()
+	}
 }
 
 func (n *navigationResources) release() {
@@ -70,6 +128,8 @@ func (n *navigationResources) closeDetachedLocked() {
 func (n *navigationResources) Detach() *os.Root {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.gen++
+	n.opening = nil
 	old := n.root
 	if old == nil {
 		return nil
@@ -92,7 +152,14 @@ func (n *navigationResources) closeLocked() {
 func (n *navigationResources) Drain() <-chan struct{} {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.retired = true
+	if !n.retired {
+		n.retired = true
+		n.gen++
+		n.opening = nil
+		if n.drained != nil {
+			close(n.drained)
+		}
+	}
 	if n.users == 0 {
 		n.closeLocked()
 		return nil

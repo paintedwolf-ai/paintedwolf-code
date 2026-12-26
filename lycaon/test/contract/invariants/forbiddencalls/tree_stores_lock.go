@@ -16,28 +16,14 @@ var treeStoresLock = []invariants.Invariant{{
 	Claim:   "TreeStores.mu guards in-memory store maps only: no filesystem call may execute while it is held, directly, through interface dispatch, or across packages, so an unresponsive volume cannot stall other projects.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/sourcecatalog", "TreeStores.mu")},
 	Check: func(r *invariants.Run) {
-		pkg := r.TypedPackage("internal/sourcecatalog")
-		if pkg == nil {
-			return
-		}
-		cg := newTypedIOGraph(r)
-		cg.indexPackage(pkg)
-		for _, f := range pkg.Files {
-			if f.IsTest {
-				continue
-			}
-			f.Funcs(func(fn *ast.FuncDecl) {
-				if fn.Recv == nil || fn.Body == nil {
-					return
-				}
-				if star, ok := fn.Recv.List[0].Type.(*ast.StarExpr); !ok || invariants.TypeName(star) != "TreeStores" {
-					return
-				}
-				for _, hit := range lockedTypedTreeStoreIOCalls(pkg, fn, cg) {
-					r.ReportAt(hit.pos, f.Rel+":"+fn.Name.Name+":"+hit.target, "%s reaches %s (filesystem I/O) while TreeStores.mu is held via %s", fn.Name.Name, hit.target, strings.Join(hit.chain, " -> "))
-				}
-			})
-		}
+		checkTypeMuForbidsFileIO(r, "TreeStores")
+	},
+}, {
+	Name:    "navigation-resources-mu-forbids-file-io",
+	Claim:   "navigationResources.mu guards descriptor state only: no filesystem call may execute while it is held, so Detach under TreeStores.mu and Drain never stall on a hung folder open.",
+	Anchors: []invariants.Anchor{invariants.Decl("internal/sourcecatalog", "navigationResources.mu")},
+	Check: func(r *invariants.Run) {
+		checkTypeMuForbidsFileIO(r, "navigationResources")
 	},
 }, {
 	Name:    "root-physical-dir-single-owner",
@@ -49,6 +35,31 @@ var treeStoresLock = []invariants.Invariant{{
 		}
 	},
 }}
+
+func checkTypeMuForbidsFileIO(r *invariants.Run, typeName string) {
+	pkg := r.TypedPackage("internal/sourcecatalog")
+	if pkg == nil {
+		return
+	}
+	cg := newTypedIOGraph(r)
+	cg.indexPackage(pkg)
+	for _, f := range pkg.Files {
+		if f.IsTest {
+			continue
+		}
+		f.Funcs(func(fn *ast.FuncDecl) {
+			if fn.Recv == nil || fn.Body == nil {
+				return
+			}
+			if star, ok := fn.Recv.List[0].Type.(*ast.StarExpr); !ok || invariants.TypeName(star) != typeName {
+				return
+			}
+			for _, hit := range lockedTypedTreeStoreIOCalls(pkg, fn, cg) {
+				r.ReportAt(hit.pos, f.Rel+":"+fn.Name.Name+":"+hit.target, "%s reaches %s (filesystem I/O) while %s.mu is held via %s", fn.Name.Name, hit.target, typeName, strings.Join(hit.chain, " -> "))
+			}
+		})
+	}
+}
 
 func checkPhysicalDirSingleOwner(r *invariants.Run, pkg *invariants.TypedPackage) {
 	for _, f := range pkg.Files {

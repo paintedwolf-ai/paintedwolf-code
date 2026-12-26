@@ -247,7 +247,7 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 	if gate := c.gates.covering(root.Path, file, structureFile); gate != nil {
 		return nil, storeAdmission{gate: gate}, nil
 	}
-	s := &indexStore{stores: c, structureFile: structureFile, storeCore: storeCore{
+	s := &indexStore{stores: c, structureFile: structureFile, navigation: navigationResources{openRoot: c.openRoot}, storeCore: storeCore{
 		instance: pageCacheSerial.Add(1), projectID: projectID, root: root, places: &c.places, file: file,
 		full: true, lastUsed: time.Now(), policy: policy,
 	}}

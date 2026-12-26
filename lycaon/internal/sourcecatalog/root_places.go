@@ -251,6 +251,14 @@ func (p *rootPlaces) startCheck(root Root, resolve func(string) (PhysicalDir, bo
 	}
 }
 
+type placeVerification uint8
+
+const (
+	placesNotAsked placeVerification = iota
+	placesProven
+	placesFailed
+)
+
 // resolveWithin waits within ctx for a resolution that began after this call
 // for each root's physical directory (and watch root when different), outside
 // every lock.
@@ -259,9 +267,9 @@ func (p *rootPlaces) resolveWithin(
 	roots []Root,
 	resolve func(string) (PhysicalDir, bool),
 	onMoved func(string, PhysicalDir, PhysicalDir),
-) bool {
+) placeVerification {
 	if p == nil || resolve == nil {
-		return true
+		return placesProven
 	}
 	checks := make([]*placeCheck, 0, len(roots))
 	for _, root := range roots {
@@ -274,18 +282,18 @@ func (p *rootPlaces) resolveWithin(
 			}
 		}
 	}
-	okAll := true
+	result := placesProven
 	for _, ch := range checks {
 		select {
 		case <-ch.done:
 			if !ch.ok {
-				okAll = false
+				result = placesFailed
 			}
 		case <-ctx.Done():
-			return false
+			return placesFailed
 		}
 	}
-	return okAll
+	return result
 }
 
 // resolvePhysicalDir resolves rootPath's physical directory outside store and
