@@ -24,13 +24,6 @@ SET state = 'committed', intent_json = '',
 WHERE program_id = sqlc.arg(program_id) AND session_id = sqlc.arg(session_id) AND state = 'staged'
     AND intent_digest = sqlc.arg(intent_digest);
 
--- name: CommitPreparingProgramPublication :execrows
-UPDATE invocation_program_publications
-SET state = 'committed', intent_json = '', intent_digest = sqlc.arg(intent_digest),
-    primary_custody_start = 0, chat_session_id = '', shared_custody_start = 0,
-    materialized = 1
-WHERE program_id = sqlc.arg(program_id) AND session_id = sqlc.arg(session_id) AND state = 'preparing';
-
 -- name: MarkProgramPublicationMaterialized :execrows
 UPDATE invocation_program_publications
 SET materialized = 1

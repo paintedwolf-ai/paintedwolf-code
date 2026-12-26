@@ -1036,3 +1036,187 @@ func TestRecordBindingFailureInterruptsAndReclaimsSource(t *testing.T) {
 		rel()
 	}
 }
+
+func newDualStreamUnpackFixture(t *testing.T, archiveRel string) *programtest.Fixture {
+	t.Helper()
+	return programtest.New(t, programtest.Options{
+		Owners: func(ports programtest.OwnerPorts) func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+			op := command.NativeOperation{
+				Tool: "command",
+				Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, _ commandprogram.OperationRequest) (command.NativePrepared, error) {
+					return command.NativePrepared{
+						Mode: "create-extract-compress-decompress-to-path",
+						Invoke: func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+							archiveAbs := filepath.Join(ports.Dir, archiveRel)
+							pageAbs := filepath.Join(ports.Dir, "out", "page.txt")
+							if err := evidence.AnnounceUnpackFiles(ctx, archiveAbs, []string{pageAbs}); err != nil {
+								return toolcontract.ProducerResult{Status: 1, EffectCertainty: toolcontract.EffectNone}, err
+							}
+							if err := os.WriteFile(pageAbs, []byte("from-archive\n"), 0o644); err != nil {
+								return toolcontract.ProducerResult{Status: 1, EffectCertainty: toolcontract.EffectUnknown}, err
+							}
+							if streams.Stdout != nil {
+								_, _ = streams.Stdout.Write([]byte("stdout-from-unpack\n"))
+							}
+							if streams.Stderr != nil {
+								_, _ = streams.Stderr.Write([]byte("stderr-from-unpack\n"))
+							}
+							return toolcontract.ProducerResult{
+								Status:              0,
+								Terminal:            toolcontract.ProducerCompleted,
+								Complete:            true,
+								PublicationEligible: true,
+								EffectCertainty:     toolcontract.EffectCompleted,
+							}, nil
+						},
+					}, nil
+				},
+			}
+			return func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+				return command.ProgramOwners{Natives: map[string]command.NativeOperation{"tar": op}}, nil
+			}
+		},
+	})
+}
+
+func assertAbandonedOutputWithOrigin(t *testing.T, ctx context.Context, f *programtest.Fixture, st *store.Repositories, progID, wantOrigin string) {
+	t.Helper()
+	if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "out/page.txt"); !slices.Equal(got, []string{wantOrigin}) {
+		t.Fatalf("out/page.txt origins = %v, want [%s]", got, wantOrigin)
+	}
+	var pubState string
+	var materialized, fbCount int
+	testutil.FailErr(t, "read publication row", f.Database.QueryRowContext(ctx,
+		`SELECT state, materialized FROM invocation_program_publications WHERE program_id=?`, progID).Scan(&pubState, &materialized))
+	testutil.FailErr(t, "read fallback count", f.Database.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM invocation_program_publication_fallbacks WHERE program_id=?`, progID).Scan(&fbCount))
+	if pubState != "abandoned" || materialized != 0 || fbCount != 0 {
+		t.Fatalf("publication = (state=%q, materialized=%d, fallbacks=%d), want (abandoned, 0, 0)", pubState, materialized, fbCount)
+	}
+	pending, err := f.Recorder.ProgramPublicationPending(ctx, f.Session, progID)
+	testutil.FailErr(t, "ProgramPublicationPending", err)
+	if pending {
+		t.Fatalf("ProgramPublicationPending(%s) = true, want false", progID)
+	}
+	proj, err := f.Recorder.ProjectProgram(ctx, f.Session, progID, 1)
+	testutil.FailErr(t, "ProjectProgram", err)
+	if len(proj.Program.Outputs) != 0 {
+		t.Fatalf("ProjectProgram outputs = %+v, want none", proj.Program.Outputs)
+	}
+	pubFiles, err := f.Recorder.ProgramOutputPublicationFiles(ctx, f.Session, progID, "")
+	testutil.FailErr(t, "ProgramOutputPublicationFiles", err)
+	if len(pubFiles) != 0 {
+		t.Fatalf("ProgramOutputPublicationFiles = %+v, want none", pubFiles)
+	}
+	if recovered, recErr := f.Runtime.ReceiptResult(ctx, f.Session, progID); recErr == nil || recovered != "" {
+		t.Fatalf("ReceiptResult(%s) = (%q, %v), want error and empty", progID, recovered, recErr)
+	}
+	for _, ext := range []string{".stdout", ".stderr"} {
+		if _, statErr := os.Stat(filepath.Join(f.OutputDir, progID+ext)); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("expected no public output file %s%s, got stat err %v", progID, ext, statErr)
+		}
+	}
+}
+
+func TestArchiveUnpackFallbackDoesNotPublishIncompleteOutput(t *testing.T) {
+	ctx := t.Context()
+	const originB = "https://origin-b.example/archive"
+
+	stopPoints := []struct {
+		name    string
+		trigger string
+	}{
+		{
+			name: "after_first_stream",
+			trigger: `CREATE TRIGGER stop_unpack_pub BEFORE INSERT ON invocation_program_outputs
+				WHEN NEW.stream = 'stderr'
+				BEGIN SELECT RAISE(ABORT, 'stop after first stream'); END`,
+		},
+		{
+			name: "after_second_stream",
+			trigger: `CREATE TRIGGER stop_unpack_pub BEFORE INSERT ON invocation_program_outputs
+				WHEN NEW.stream = 'detail'
+				BEGIN SELECT RAISE(ABORT, 'stop after second stream'); END`,
+		},
+		{
+			name: "after_delivery_window",
+			trigger: `CREATE TRIGGER stop_unpack_pub BEFORE UPDATE ON invocation_program_publications
+				WHEN NEW.state = 'staged'
+				BEGIN SELECT RAISE(ABORT, 'stop after delivery window'); END`,
+		},
+	}
+
+	for _, sp := range stopPoints {
+		for _, restart := range []bool{false, true} {
+			mode := "without_restart"
+			if restart {
+				mode = "after_restart"
+			}
+			t.Run(sp.name+"_"+mode, func(t *testing.T) {
+				f := newDualStreamUnpackFixture(t, "pkg.tar")
+				st := store.NewSQL(f.Database)
+				target := evidence.ProgramProvenanceTarget{SessionID: f.Session, ProjectDir: f.Dir}
+
+				testutil.FailErr(t, "mkdir out", os.MkdirAll(filepath.Join(f.Dir, "out"), 0o755))
+				writeTarArchive(t, filepath.Join(f.Dir, "pkg.tar"), map[string]string{"page.txt": "from-archive\n"})
+
+				seedTestProgramRow(t, ctx, f, "seed-370")
+				testutil.FailErr(t, "begin seed", st.Evidence.BeginProgramPublication(ctx, f.Session, "seed-370"))
+				testutil.FailErr(t, "stage seed", st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{
+					ProgramID:        "seed-370",
+					ObservedURLs:     []string{originB},
+					UntrustedContent: true,
+					Origins:          []evidence.FileOrigin{{Path: "pkg.tar", URLs: []string{originB}}},
+				}))
+				testutil.FailErr(t, "commit seed", st.Evidence.CommitProgramPublication(ctx, f.Session, "seed-370"))
+				testutil.FailErr(t, "materialize seed", st.Evidence.MarkProgramPublicationMaterialized(ctx, f.Session, "seed-370"))
+
+				_, err := f.Database.ExecContext(ctx, sp.trigger)
+				testutil.FailErr(t, "install stop trigger", err)
+				if restart {
+					_, err = f.Database.ExecContext(ctx, `CREATE TRIGGER block_abandon_during_crash BEFORE UPDATE ON invocation_program_publications
+						WHEN NEW.state = 'abandoned'
+						BEGIN SELECT RAISE(ABORT, 'simulated crash before abandon'); END`)
+					testutil.FailErr(t, "install crash trigger", err)
+				}
+
+				_, callErr := f.Call(t, ctx, "tar -xf pkg.tar -C out")
+				if callErr == nil {
+					t.Fatalf("expected failure at %s (%s), got nil", sp.name, mode)
+				}
+
+				_, err = f.Database.ExecContext(ctx, `DROP TRIGGER stop_unpack_pub`)
+				testutil.FailErr(t, "drop stop trigger", err)
+				if restart {
+					_, err = f.Database.ExecContext(ctx, `DROP TRIGGER block_abandon_during_crash`)
+					testutil.FailErr(t, "drop crash trigger", err)
+				}
+
+				var progID string
+				testutil.FailErr(t, "find unpack program id", f.Database.QueryRowContext(ctx,
+					`SELECT id FROM invocation_programs WHERE id <> 'seed-370'`).Scan(&progID))
+
+				restarted := &command.ProgramRuntime{Recorder: f.Recorder, Provenance: f.Runtime.Provenance, Blobs: f.Runtime.Blobs}
+				resolver := func(context.Context, string) (string, error) { return f.OutputDir, nil }
+				if restart {
+					_, err = f.Recorder.InterruptRunning(ctx)
+					testutil.FailErr(t, "InterruptRunning", err)
+					testutil.FailErr(t, "RecoverProgramPublications (1st)", restarted.RecoverProgramPublications(ctx, resolver))
+				}
+
+				assertAbandonedOutputWithOrigin(t, ctx, f, st, progID, originB)
+
+				// A second startup recovery changes nothing.
+				var beforeEvidence int
+				testutil.FailErr(t, "count evidence before 2nd start", f.Database.QueryRowContext(ctx, `SELECT COUNT(*) FROM evidence_records`).Scan(&beforeEvidence))
+				testutil.FailErr(t, "RecoverProgramPublications (2nd)", restarted.RecoverProgramPublications(ctx, resolver))
+				var afterEvidence int
+				testutil.FailErr(t, "count evidence after 2nd start", f.Database.QueryRowContext(ctx, `SELECT COUNT(*) FROM evidence_records`).Scan(&afterEvidence))
+				if afterEvidence != beforeEvidence {
+					t.Fatalf("second recovery changed evidence_records count: %d -> %d", beforeEvidence, afterEvidence)
+				}
+				assertAbandonedOutputWithOrigin(t, ctx, f, st, progID, originB)
+			})
+		}
+	}
+}

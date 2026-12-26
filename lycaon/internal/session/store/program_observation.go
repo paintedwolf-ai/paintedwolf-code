@@ -220,7 +220,7 @@ func (ev *sqlEvidence) AbandonProgramPublication(ctx context.Context, sessionID,
 		_, err := s.queries.AbandonProgramPublication(ctx, db.AbandonProgramPublicationParams{SessionID: sessionID, ProgramID: programID})
 		return err
 	}
-	return ev.commitPreparingFallback(ctx, sessionID, programID, rows)
+	return ev.abandonPreparingWithFallback(ctx, sessionID, programID, rows)
 }
 
 const maxFallbackAnnouncedPerPortion = 256
@@ -416,9 +416,8 @@ func samePreExtractionFile(info os.FileInfo, af evidence.AnnouncedUnpackFile) bo
 	return true
 }
 
-func (ev *sqlEvidence) commitPreparingFallback(ctx context.Context, sessionID, programID string, rows []db.ListProgramPublicationFallbacksRow) error {
+func (ev *sqlEvidence) abandonPreparingWithFallback(ctx context.Context, sessionID, programID string, rows []db.ListProgramPublicationFallbacksRow) error {
 	portions := make([]programPublicationIntent, 0, len(rows))
-	digests := make([]string, 0, len(rows))
 	var combined programPublicationIntent
 	for i, fb := range rows {
 		if programPublicationDigest(fb.FallbackJson, nil) != fb.FallbackDigest {
@@ -446,7 +445,6 @@ func (ev *sqlEvidence) commitPreparingFallback(ctx context.Context, sessionID, p
 		combined.Provenance.UntrustedContent = combined.Provenance.UntrustedContent || portion.Provenance.UntrustedContent
 		combined.Provenance.Origins = mergeFallbackOrigins(combined.Provenance.Origins, portion.Provenance.Origins)
 		portions = append(portions, portion)
-		digests = append(digests, fb.FallbackDigest)
 	}
 
 	resolved, err := resolveAnnouncedPortions(portions)
@@ -468,47 +466,41 @@ func (ev *sqlEvidence) commitPreparingFallback(ctx context.Context, sessionID, p
 	defer func() { _ = tx.Rollback() }()
 	q := s.queries.WithTx(tx)
 
-	if len(combined.Provenance.Origins) == 0 {
-		// Nothing announced was actually written on disk: clear the fallback and abandon.
-		if err := q.DeleteProgramPublicationFallback(ctx, programID); err != nil {
-			return err
-		}
-		if _, err := q.AbandonProgramPublication(ctx, db.AbandonProgramPublicationParams{
-			SessionID: sessionID, ProgramID: programID,
-		}); err != nil {
-			return err
-		}
-		return tx.Commit()
+	// Delete fallback rows before abandoning the output publication (trigger-enforced),
+	// then record verified unpacked file origins in the same transaction. Output
+	// publication always ends as abandoned because staging never completed.
+	if err := q.DeleteProgramPublicationFallback(ctx, programID); err != nil {
+		return err
 	}
-
-	combinedDigest := programPublicationDigest(digests[0], digests[1:])
-	count, err := q.CommitPreparingProgramPublication(ctx, db.CommitPreparingProgramPublicationParams{
-		SessionID: sessionID, ProgramID: programID, IntentDigest: combinedDigest,
+	count, err := q.AbandonProgramPublication(ctx, db.AbandonProgramPublicationParams{
+		SessionID: sessionID, ProgramID: programID,
 	})
 	if err != nil {
 		return err
 	}
 	if count == 0 {
 		row, err := q.GetProgramPublication(ctx, db.GetProgramPublicationParams{SessionID: sessionID, ProgramID: programID})
-		if err != nil || programPublicationState(row.State) == programPublicationCommitted {
+		if err != nil || programPublicationState(row.State) == programPublicationAbandoned {
 			return err
 		}
-		return fmt.Errorf("preparing program publication changed before fallback commit")
+		return fmt.Errorf("preparing program publication changed before fallback abandonment")
 	}
-	if err := q.DeleteProgramPublicationFallback(ctx, programID); err != nil {
-		return err
-	}
-	reservation, err := combined.reserveCustody(ctx, q)
-	if err != nil {
-		return err
-	}
-	records, err := ev.writeProgramProvenanceTargets(ctx, q, combined, reservation)
-	if err != nil {
-		return err
+	var records writtenProgramProvenance
+	if len(combined.Provenance.Origins) > 0 {
+		reservation, err := combined.reserveCustody(ctx, q)
+		if err != nil {
+			return err
+		}
+		records, err = ev.writeProgramProvenanceTargets(ctx, q, combined, reservation)
+		if err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	records.applyTrust(s, combined.Target)
+	if len(combined.Provenance.Origins) > 0 {
+		records.applyTrust(s, combined.Target)
+	}
 	return nil
 }
