@@ -2,11 +2,15 @@ package workflow
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -332,8 +336,94 @@ func TestFailedChildInPhaseADoesNotFailPhaseB(t *testing.T) {
 	}
 }
 
-func TestRecoverTerminalChildrenTakesOverLegacy102PausedParentWithoutChildID(t *testing.T) {
+type failOnceGetRun struct {
+	runstate.RunsRepository
+	targetID string
+	failed   bool
+	err      error
+}
+
+func (f *failOnceGetRun) Get(ctx context.Context, id string) (*api.WorkflowRun, error) {
+	if !f.failed && id == f.targetID {
+		f.failed = true
+		return nil, f.err
+	}
+	return f.RunsRepository.Get(ctx, id)
+}
+
+func TestUpgrade102BackfillsPausedChildIDAndPreventsDuplicateChildAfterHoldResume(t *testing.T) {
 	ctx := t.Context()
+	src, err := os.ReadFile(filepath.Join("..", "..", "testdata", "upgrade-corpus", "1.0.2", "store.db"))
+	testutil.FailErr(t, "read 1.0.2 corpus store", err)
+	storePath := filepath.Join(t.TempDir(), "store.db")
+	testutil.FailErr(t, "copy 1.0.2 corpus store", os.WriteFile(storePath, src, 0o600))
+
+	// Seed legacy 1.0.2 workflow runs before upgrade:
+	// 1. paused_on_child parent with no child_run.id and a completed child.
+	// 2. paused_on_child parent with no child row (must stay untouched).
+	// 3. running parent with a completed child (must stay untouched).
+	raw, err := sql.Open("sqlite", storePath)
+	testutil.FailErr(t, "open raw 1.0.2 store", err)
+	var sessionID, projectID string
+	testutil.FailErr(t, "find existing session in 1.0.2 store", raw.QueryRowContext(
+		ctx, `SELECT id, project_id FROM sessions LIMIT 1`,
+	).Scan(&sessionID, &projectID))
+	now := time.Now().UTC().Format(time.RFC3339)
+	insertLegacyRun := func(id, status, parentID, phase, varsJSON string) {
+		t.Helper()
+		var p sql.NullString
+		if parentID != "" {
+			p = sql.NullString{String: parentID, Valid: true}
+		}
+		_, execErr := raw.ExecContext(ctx, `
+			INSERT INTO workflow_runs (
+				id, session_id, project_id, workflow_id, workflow_version, attach_policy, status,
+				parent_run_id, revision, current_phase, project_dir, vars_json, created_at, updated_at
+			) VALUES (?, ?, ?, ?, '1.0.0', 'exclusive', ?, ?, 1, ?, '', ?, ?, ?)`,
+			id, sessionID, projectID, func() string {
+				if parentID != "" {
+					return "child-x"
+				}
+				return "parent-legacy-102"
+			}(), status, p, phase, varsJSON, now, now)
+		testutil.FailErr(t, "insert legacy run "+id, execErr)
+	}
+	insertLegacyRun("legacy-parent-1", "paused_on_child", "", "execute", `{"request":"legacy"}`)
+	insertLegacyRun("legacy-child-1", "complete", "legacy-parent-1", "done", `{}`)
+	insertLegacyRun("legacy-parent-no-child", "paused_on_child", "", "execute", `{"request":"alone"}`)
+	insertLegacyRun("legacy-parent-running", "running", "", "execute", `{"request":"active"}`)
+	insertLegacyRun("legacy-child-2", "complete", "legacy-parent-running", "done", `{}`)
+	testutil.FailErr(t, "close raw 1.0.2 store", raw.Close())
+
+	// Upgrade the real 1.0.2 store to current revision.
+	testutil.FailErr(t, "UpgradeStaged 1.0.2 store", db.UpgradeStaged(ctx, storePath))
+	sqlDB, err := db.Open(ctx, storePath)
+	testutil.FailErr(t, "open upgraded store", err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	// Verify backfill touched ONLY the paused_on_child parent that had a child.
+	wfStore := testRunStore(t, sqlDB)
+	vars1, err := wfStore.Runs.GetScaffoldVars(ctx, "legacy-parent-1")
+	testutil.FailErr(t, "get upgraded legacy-parent-1 vars", err)
+	if got := ChildRunIDFromVars(vars1); got != "legacy-child-1" {
+		t.Fatalf("upgraded legacy-parent-1 child_run.id = %q, want legacy-child-1", got)
+	}
+	var noChildVars, runningVars string
+	testutil.FailErr(t, "read legacy-parent-no-child vars", sqlDB.QueryRowContext(
+		ctx, `SELECT vars_json FROM workflow_runs WHERE id = 'legacy-parent-no-child'`,
+	).Scan(&noChildVars))
+	if noChildVars != `{"request":"alone"}` {
+		t.Fatalf("legacy-parent-no-child vars_json changed to %s, want unchanged", noChildVars)
+	}
+	testutil.FailErr(t, "read legacy-parent-running vars", sqlDB.QueryRowContext(
+		ctx, `SELECT vars_json FROM workflow_runs WHERE id = 'legacy-parent-running'`,
+	).Scan(&runningVars))
+	if runningVars != `{"request":"active"}` {
+		t.Fatalf("legacy-parent-running vars_json changed to %s, want unchanged", runningVars)
+	}
+
+	// Build a RunManager over the upgraded store, fail one child read at startup so
+	// holdUnrecoverableRun pauses the parent, then resume: still only 1 child.
 	parentManifest := workflowdef.Manifest{
 		ID:       "parent-legacy-102",
 		Version:  "1.0.0",
@@ -355,34 +445,35 @@ func TestRecoverTerminalChildrenTakesOverLegacy102PausedParentWithoutChildID(t *
 			{ID: "done", ActivityLabel: "Done", Terminal: true},
 		},
 	}
-	f := newChildBindingFixture(t, parentManifest, simpleChildManifest("child-x"))
-	parent, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
-		WorkflowID: "parent-legacy-102", WorkflowVersion: "1.0.0", Request: "legacy 1.0.2",
-	})
-	testutil.FailErr(t, "start parent", err)
-	child, err := f.wfStore.Runs.LatestChildByParentRunID(ctx, parent.ID)
-	testutil.FailErr(t, "get child", err)
+	regMap := map[string]workflowdef.Manifest{
+		workflowdef.ManifestKey(parentManifest.ID, parentManifest.Version): workflowdef.FinalizeManifest(parentManifest),
+		workflowdef.ManifestKey("child-x", "1.0.0"):                        workflowdef.FinalizeManifest(simpleChildManifest("child-x")),
+	}
+	sessStore := store.NewSQL(sqlDB)
+	mgr := NewManager(wfStore, sessStore, workflowdef.NewRegistry(regMap), nil)
+	setTestRegistry(t, mgr, nil, conditionstest.Dependencies())
 
-	// Simulate a 1.0.2-saved run: parent is paused_on_child with no child_run.id in vars,
-	// and its child completed before parent reconciliation ran.
-	vars, err := f.wfStore.Runs.GetScaffoldVars(ctx, parent.ID)
-	testutil.FailErr(t, "get parent vars", err)
-	delete(vars, "child_run")
-	_, err = f.mgr.Vars.Set(ctx, parent.ID, vars)
-	testutil.FailErr(t, "strip child_run from 1.0.2 parent", err)
+	origRuns := mgr.Children.Runs
+	mgr.Children.Runs = &failOnceGetRun{RunsRepository: origRuns, targetID: "legacy-child-1", err: errors.New("transient read failure")}
+	testutil.FailErr(t, "RecoverTerminalChildren with failing child read", mgr.Children.RecoverTerminalChildren(ctx))
+	mgr.Children.Runs = origRuns
 
-	now := time.Now().UTC()
-	child.Status = api.WorkflowRunStatusComplete
-	child.CurrentPhase = "done"
-	child.CompletedAt = &now
-	child.UpdatedAt = now
-	testutil.FailErr(t, "mark child complete directly", f.wfStore.State.Update(ctx, child))
+	held, err := wfStore.Runs.Get(ctx, "legacy-parent-1")
+	testutil.FailErr(t, "get held legacy-parent-1", err)
+	if held.Status != api.WorkflowRunStatusPaused {
+		t.Fatalf("legacy-parent-1 status after failed recovery read = %q, want paused", held.Status)
+	}
 
-	testutil.FailErr(t, "RecoverTerminalChildren", f.mgr.Children.RecoverTerminalChildren(ctx))
-
-	got, err := f.wfStore.Runs.Get(ctx, parent.ID)
-	testutil.FailErr(t, "reload recovered 1.0.2 parent", err)
-	if got.CurrentPhase != "done" || got.Status != api.WorkflowRunStatusComplete {
-		t.Fatalf("recovered 1.0.2 parent = (%q, %q), want (done, complete)", got.CurrentPhase, got.Status)
+	resumed, err := mgr.Controls.Resume(ctx, "legacy-parent-1")
+	testutil.FailErr(t, "Resume held legacy-parent-1", err)
+	if resumed.CurrentPhase != "done" || resumed.Status != api.WorkflowRunStatusComplete {
+		t.Fatalf("resumed legacy-parent-1 = (%q, %q), want (done, complete)", resumed.CurrentPhase, resumed.Status)
+	}
+	var childCount int
+	testutil.FailErr(t, "count children of legacy-parent-1", sqlDB.QueryRowContext(
+		ctx, `SELECT COUNT(*) FROM workflow_runs WHERE parent_run_id = 'legacy-parent-1'`,
+	).Scan(&childCount))
+	if childCount != 1 {
+		t.Fatalf("children of legacy-parent-1 = %d, want 1 (no duplicate child after hold+resume)", childCount)
 	}
 }

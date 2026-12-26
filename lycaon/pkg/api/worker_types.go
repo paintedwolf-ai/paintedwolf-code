@@ -354,8 +354,8 @@ type WorkerTask struct {
 	HoldReason        string          `json:"-"`
 	IsolatedWorkspace bool            `json:"-"`
 	ExecutionTarget   ExecutionTarget `json:"execution_target,omitempty"`
-	RunnerID        string          `json:"runner_id,omitempty"`
-	ClaimedBy       string          `json:"claimed_by,omitempty"`
+	RunnerID          string          `json:"runner_id,omitempty"`
+	ClaimedBy         string          `json:"claimed_by,omitempty"`
 	// Claim metadata binds updates to one durable attempt.
 	ClaimToken     string      `json:"-"`
 	Attempt        int         `json:"-"`
