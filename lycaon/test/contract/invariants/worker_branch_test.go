@@ -35,6 +35,8 @@ func (p WorkingProof) retireBacking() { p.MoveToRemoving(); clearDirEntries() }`
 		"lycaon/internal/layeredfs/recovery/recover.go": `package recovery
 type Coordinator struct{}
 func (Coordinator) ProveWorkerRelease() {}
+func (Coordinator) WorkerParents() {}
+func (Coordinator) OpenCheckpointChainLayers() {}
 type WorkingProof struct{}
 func clearDirEntries() {}
 func (c Coordinator) RecoverWorkerView() { recoverWorkerView(c) }
@@ -99,9 +101,14 @@ func (s SQLStore) releaseVerifiedBranch(q *db.Queries) { workerrecords.ReleaseBr
 `,
 	}
 	for name, body := range map[string]string{
-		"folder_state": `type JobMeta struct{ SnapshotComplete, Settled bool }
+		"folder_state": `type JobMeta struct{ SnapshotComplete, Settled bool; ParentCheckpointIDs []string }
 type folderRelease struct{ Evicted bool }
 func (m JobMeta) folderState() bool { return m.SnapshotComplete || m.Settled }`,
+		"job_meta": "func hasLayeredV2Fields(m JobMeta) bool { return len(m.ParentCheckpointIDs) > 0 }",
+		"stacked_parent": `import "github.com/lycaon/lycaon/internal/layeredfs/recovery"
+func (m JobMeta) checkedParents() { _ = m.ParentCheckpointIDs }
+func (m JobMeta) surveyParents() { _ = m.ParentCheckpointIDs }
+func PublishSealedOverlay() { recovery.Coordinator{}.OpenCheckpointChainLayers() }`,
 		"metadata_release": `import "os"
 func removeBranchMetadata() { var r *os.Root; _ = r.RemoveAll("backing"); _ = r.Remove("state") }`,
 		"branch_release": `import (
@@ -126,6 +133,7 @@ func sweepFolder() { releaseFolder() }`,
 		"branch_create": "func createBranchSkeleton() { removeReleasedTree(); removeBranchMetadata() }",
 		"overlay_copy": `import "github.com/lycaon/lycaon/internal/layeredfs/recovery"
 type Manager struct{}
+func markSnapshotCompleteWithClaim(m *JobMeta) { m.ParentCheckpointIDs = nil }
 func (m Manager) releaseBranchRetention() { recovery.Coordinator{}.ReleaseWorkerResult() }
 func (m Manager) DestroyWorkerWorkspace() { releaseFolder() }
 func (m Manager) releaseBranchRuntime() {}`,
@@ -140,6 +148,8 @@ func reopenMaterializedBranch() { _ = os.RemoveAll("backing") }`,
 	} {
 		files["lycaon/internal/workspace/"+name+".go"] = "package workspace\n" + body
 	}
+	files["lycaon/internal/layeredfs/recovery/stacked.go"] = "package recovery\nfunc stackedParents(c Coordinator) { c.OpenCheckpointChainLayers() }"
+	files["lycaon/internal/layeredfs/recovery/stacked_promote.go"] = "package recovery\nfunc resolveStackedPromotionPlan(c Coordinator) { c.OpenCheckpointChainLayers() }"
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "worker-folder-ownership")
 	result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 	invariantstest.Expect(t, result, invariantstest.Passes, 0)
@@ -188,6 +198,7 @@ func read(c Coordinator) {
 	move()
 	WorkingProof{}.retireBacking()
 	clearDirEntries()
+	_ = c.OpenCheckpointChainLayers
 }
 `
 	const state = "internal/workspace/bypass.go"
@@ -205,9 +216,12 @@ func lose(m Manager) {
 	EvictJobTree()
 	branchStorage{}.evictCheckpointStorage()
 }
+func parents(m JobMeta) []string { return m.ParentCheckpointIDs }
 `
 	result = invariants.Evaluate(invariantstest.Fixture(t, files), rule)
-	invariantstest.Expect(t, result, invariantstest.Violates, 30)
+	invariantstest.Expect(t, result, invariantstest.Violates, 32)
+	invariantstest.ExpectSite(t, result.Violations, replay, 12, replay+":read:OpenCheckpointChainLayers")
+	invariantstest.ExpectSite(t, result.Violations, state, 15, state+":parents:ParentCheckpointIDs")
 	invariantstest.ExpectSite(t, result.Violations, caller, 25, caller+":bypassBinding:BindWorkerRoundStart")
 	invariantstest.ExpectSite(t, result.Violations, caller, 26, caller+":bypassBinding:SetWorkerJobWorkspace")
 	invariantstest.ExpectSite(t, result.Violations, replay, 7, replay+":read:ProveWorkerRelease")

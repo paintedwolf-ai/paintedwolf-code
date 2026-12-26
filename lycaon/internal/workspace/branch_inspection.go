@@ -206,7 +206,7 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 	proof := workspacebaseline.DisposalProof{
 		Baseline: evidence.Baseline, Overlay: evidence.Overlay, Landed: use == ReleaseLandedBranch,
 	}
-	prep, err := evidence.Storage.Preparation(ctx, meta.ParentCheckpointIDs)
+	prep, err := meta.checkedParents(ctx, root, evidence.Storage)
 	if err != nil {
 		return BranchChanges{}, err
 	}

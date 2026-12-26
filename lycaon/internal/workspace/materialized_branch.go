@@ -434,7 +434,7 @@ func (m *Manager) reopenMaterializedBranch(ctx context.Context, branchRoot, jobI
 	if err != nil {
 		return nil, err
 	}
-	parents, err := services.recovery.WorkerParents(ctx, jobID, meta.ParentCheckpointIDs)
+	parents, err := meta.checkedParents(ctx, branchRoot, services.recovery)
 	if err != nil {
 		return nil, err
 	}
@@ -542,7 +542,7 @@ func reopenForRead(ctx context.Context, branchRoot, manifest string, storage *re
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	parents, err := surveyParents(ctx, branchRoot, meta, storage)
+	parents, err := meta.surveyParents(ctx, branchRoot, storage)
 	if err != nil {
 		return nil, err
 	}

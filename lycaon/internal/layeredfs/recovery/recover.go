@@ -12,14 +12,14 @@ import (
 
 // RecoverRequest specifies parameters for recovering a worker view from durable state.
 type RecoverRequest struct {
-	WorkerID             string
-	ExpectedTaskID       string
-	ExpectedProjectID    string
-	NewViewID            string
-	Adapter              adapter.Adapter
-	PrepareReq           adapter.PrepareRequest
-	PreviousViewID       string
-	PreviousBackingDir   string
+	WorkerID           string
+	ExpectedTaskID     string
+	ExpectedProjectID  string
+	NewViewID          string
+	Adapter            adapter.Adapter
+	PrepareReq         adapter.PrepareRequest
+	PreviousViewID     string
+	PreviousBackingDir string
 }
 
 // RecoveryResult reports the reconstructed worker view and any salvaged interrupted work.
