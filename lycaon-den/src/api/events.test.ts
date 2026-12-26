@@ -9,7 +9,6 @@ import {
   SSE_DISCONNECTED_AFTER_ATTEMPTS,
   TOPIC_STORE_INVALIDATION,
   isHeartbeatComment,
-  reconnectDelayMs,
   reconnectStatus,
   subscribeEvents,
 } from "./events.ts";
@@ -17,7 +16,6 @@ import { isBackendReachable } from "../platform/connection/sidecar-status.ts";
 import {
   buildEventsUrl,
   parseEventEnvelope,
-  parseSSEBuffer,
 } from "./events-sse.ts";
 import { createAppStore } from "../store/app-state.ts";
 import { createNoticeStore, registerNoticePublisher } from "../notices/notice-store.ts";
@@ -33,14 +31,6 @@ function eventEnvelope(value: Record<string, unknown>): string {
     ...value,
   });
 }
-
-describe("reconnectDelayMs", () => {
-  it("caps exponential backoff at 60s", () => {
-    expect(reconnectDelayMs(0)).toBe(1000);
-    expect(reconnectDelayMs(6)).toBe(60_000);
-    expect(reconnectDelayMs(10)).toBe(60_000);
-  });
-});
 
 describe("buildEventsUrl", () => {
   const connection = { baseUrl: "http://127.0.0.1:8787", apiToken: "tok" };
@@ -94,18 +84,6 @@ describe("reconnectStatus", () => {
 describe("isHeartbeatComment", () => {
   it("detects ping comments", () => {
     expect(isHeartbeatComment(": ping")).toBe(true);
-  });
-});
-
-describe("parseSSEBuffer", () => {
-  it("parses data and comment events", () => {
-    const { messages, rest } = parseSSEBuffer(
-      ": connected\n\ndata: {\"v\":1,\"topic\":\"session\",\"published_at\":\"t\",\"data\":{\"id\":\"s1\",\"status\":\"idle\"}}\n\n",
-    );
-    expect(rest).toBe("");
-    expect(messages).toHaveLength(2);
-    expect(messages[0]?.comment).toBe("connected");
-    expect(messages[1]?.data).toContain("session");
   });
 });
 

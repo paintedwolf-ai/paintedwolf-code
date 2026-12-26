@@ -1,10 +1,12 @@
 import type { LycaonClient } from "../../api/client.ts";
-import { parseSSEBuffer } from "../../api/events-sse.ts";
-import { requireSuccessfulResponse } from "../../api/http.ts";
+import { readSSE } from "../../api/events-sse.ts";
+import { LycaonApiError, requireSuccessfulResponse } from "../../api/http.ts";
+import { createReconnectBackoff } from "../../api/reconnect-backoff.ts";
 import type { Message, PromptStreamChunk } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { createLiveChunkBatch } from "./live-chunk-batch.ts";
-import { MESSAGE_LIVE_STATUS, MESSAGE_ROLE } from "../../api/vocab.generated.ts";
+import { isSessionNotFoundError } from "../session/session-not-found.ts";
+import { API_ERROR_CODE, MESSAGE_LIVE_STATUS, MESSAGE_ROLE } from "../../api/vocab.generated.ts";
 
 export type LiveStreamChunk = Partial<PromptStreamChunk>;
 
@@ -56,74 +58,70 @@ export function applyLiveStreamChunkToMessage(
   return next;
 }
 
-/** Follow one session stream until done or abort; apply content in the store. */
-export async function followSessionLiveStream(opts: {
+type LiveStreamFollow = {
   client: LycaonClient;
   appStore: AppStore;
   target: PaintedLiveTarget;
   signal: AbortSignal;
-}): Promise<void> {
+};
+
+/** Whether the host no longer has the message, so that no later read can succeed. */
+function isMissingStream(error: unknown): boolean {
+  return isSessionNotFoundError(error) || (error instanceof LycaonApiError && error.code === API_ERROR_CODE.MESSAGE_NOT_FOUND);
+}
+
+/** Follow a message until the host says it is done, no longer has it, or the signal aborts. */
+export async function followSessionLiveStream(opts: LiveStreamFollow): Promise<void> {
+  const { signal, target } = opts;
+  if (!target.sessionId.trim() || !target.messageId.trim()) return;
+  const backoff = createReconnectBackoff();
+  signal.addEventListener("abort", backoff.wake, { once: true });
+  try {
+    while (!signal.aborted) {
+      // An error and an end without `done` both interrupt the stream. The next one opens with the present state.
+      const done = await readSessionLiveStream(opts, backoff.reset).catch(isMissingStream);
+      if (done || signal.aborted) return;
+      await backoff.wait(backoff.fail());
+    }
+  } finally {
+    signal.removeEventListener("abort", backoff.wake);
+  }
+}
+
+/** Read one connection into the store and report whether it reached `done`. */
+async function readSessionLiveStream(opts: LiveStreamFollow, delivered: () => void): Promise<boolean> {
   const { client, appStore, target, signal } = opts;
   const sessionId = target.sessionId.trim();
   const messageId = target.messageId.trim();
-  if (!sessionId || !messageId) return;
-
-  if (signal.aborted) return;
   let res: Response;
   try {
     res = await requireSuccessfulResponse(
       await client.streamSession(sessionId, { messageId, signal }),
     );
   } catch (error) {
-    if (signal.aborted) return;
+    if (signal.aborted) return false;
     throw error;
   }
-  if (!res.body) return;
-  if (signal.aborted) {
-    try {
-      await res.body.cancel();
-    } catch {
-      /* ignore */
-    }
-    return;
-  }
-
-  const reader = res.body.getReader();
+  if (!res.body) return false;
   const chunks = createLiveChunkBatch((chunk) => applyPaintedLiveChunk(appStore, target, chunk));
-  const cancelReader = () => {
-    chunks.cancel();
-    void reader.cancel(signal.reason).catch(() => undefined);
-  };
-  signal.addEventListener("abort", cancelReader, { once: true });
-  const decoder = new TextDecoder();
-  let buffer = "";
+  signal.addEventListener("abort", chunks.cancel, { once: true });
   try {
-    while (!signal.aborted) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const parsed = parseSSEBuffer(buffer);
-      buffer = parsed.rest;
-      for (const msg of parsed.messages) {
-        if (!msg.data) continue;
-        const chunk = parseLiveStreamChunk(msg.data);
-        if (!chunk) continue;
-        chunks.push(chunk);
-        if (chunk.done) return;
-      }
+    for await (const { data } of readSSE(res.body, { signal })) {
+      if (signal.aborted) return false;
+      const chunk = data ? parseLiveStreamChunk(data) : null;
+      if (!chunk) continue;
+      delivered();
+      chunks.push(chunk);
+      if (chunk.done) return true;
     }
   } catch (error) {
     if (!signal.aborted) throw error;
   } finally {
     if (signal.aborted) chunks.cancel();
     else chunks.flush();
-    signal.removeEventListener("abort", cancelReader);
-    try {
-      await reader.cancel(signal.reason);
-    } catch {
-      /* ignore */
-    }
+    signal.removeEventListener("abort", chunks.cancel);
   }
+  return false;
 }
 
 // Settled rows ignore trailing live chunks.
