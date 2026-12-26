@@ -56,6 +56,9 @@ func CheckBranchRelease(ctx context.Context, q *db.Queries, jobID string) error 
 }
 
 func (r Round) checkFolderOwnership() error {
+	if _, _, err := r.Subject(); err != nil {
+		return err
+	}
 	if r.SettledAt == "" {
 		return fmt.Errorf("worker round %s has not settled", r.JobID)
 	}
@@ -119,9 +122,11 @@ type RoundReceipt struct {
 // and its job must belong to the worker's sessions.
 func (s *Store) AdmitRound(ctx context.Context, actor Actor, op Op, workerID string, spec RoundSpec) (RoundReceipt, error) {
 	spec.JobID = strings.TrimSpace(spec.JobID)
+	if _, _, err := DecodeReviewSubject(spec.JobID, string(spec.ReviewSubject)); err != nil {
+		return RoundReceipt{}, fmt.Errorf("%w: %w", ErrInvalidRound, err)
+	}
 	if spec.JobID == "" || !knownExecutionTarget(spec.ExecutionTarget) ||
-		(spec.InstructionFirstSeq == 0) != (spec.InstructionLastSeq == 0) || spec.InstructionLastSeq < spec.InstructionFirstSeq ||
-		(len(spec.ReviewSubject) > 0 && !json.Valid(spec.ReviewSubject)) {
+		(spec.InstructionFirstSeq == 0) != (spec.InstructionLastSeq == 0) || spec.InstructionLastSeq < spec.InstructionFirstSeq {
 		return RoundReceipt{}, ErrInvalidRound
 	}
 	return run(ctx, s, actor, op, "admit_round", []any{workerID, spec}, func(q *db.Queries, _ *sql.Tx) (RoundReceipt, error) {
@@ -225,11 +230,13 @@ type RoundStartReceipt struct {
 // transaction.
 func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID string, start RoundStart) (RoundStartReceipt, error) {
 	start.JobID = strings.TrimSpace(start.JobID)
+	if _, _, err := DecodeReviewSubject(start.JobID, string(start.ReviewSubject)); err != nil {
+		return RoundStartReceipt{}, fmt.Errorf("%w: %w", ErrInvalidRound, err)
+	}
 	start.Instruction = strings.TrimSpace(start.Instruction)
 	start.Goal = strings.TrimSpace(start.Goal)
 	start.AgentType = strings.TrimSpace(start.AgentType)
-	if start.JobID == "" || start.Instruction == "" || !knownExecutionTarget(start.ExecutionTarget) ||
-		(len(start.ReviewSubject) > 0 && !json.Valid(start.ReviewSubject)) {
+	if start.JobID == "" || start.Instruction == "" || !knownExecutionTarget(start.ExecutionTarget) {
 		return RoundStartReceipt{}, ErrInvalidRound
 	}
 	if (start.AgentType == "") != (start.ScopeMode == "") || (start.ScopeMode != "" && start.ScopeMode != ScopeRead && start.ScopeMode != ScopeWrite) {

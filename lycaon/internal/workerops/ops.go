@@ -165,6 +165,10 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if snap, err = s.resolve(ctx, actor, in.Worker); err != nil {
 		return Receipt{}, err
 	}
+	subject, err := reviewSubject(snap)
+	if err != nil {
+		return Receipt{}, err
+	}
 	if prior, ok, err := s.replay(ctx, actor, op, snap); err != nil || ok {
 		return prior, err
 	}
@@ -226,7 +230,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if err := StartHeldJob(ctx, s.Held, jobID, func() (err error) {
 		start, err = s.Reader.Records.StartRound(ctx, actor, op, w.ID, workerrecords.RoundStart{
 			JobID: jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
-			ReviewSubject: reviewSubject(snap),
+			ReviewSubject: subject,
 		})
 		return err
 	}); err != nil {
@@ -622,11 +626,14 @@ func (s *Service) AccountVerdictJobs(ctx context.Context, sessionID, toolCallID 
 }
 
 // reviewSubject is the sealed subject a reviewer's every round reads.
-func reviewSubject(snap Snapshot) json.RawMessage {
+func reviewSubject(snap Snapshot) (json.RawMessage, error) {
+	var subject json.RawMessage
 	for _, r := range snap.Rounds {
-		if r.ReviewSubject != "" {
-			return json.RawMessage(r.ReviewSubject)
+		if _, review, err := r.Subject(); err != nil {
+			return nil, err
+		} else if review && subject == nil {
+			subject = json.RawMessage(r.ReviewSubject)
 		}
 	}
-	return nil
+	return subject, nil
 }

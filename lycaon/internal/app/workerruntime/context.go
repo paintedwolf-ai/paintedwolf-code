@@ -156,7 +156,10 @@ func reviewSubjectNames(ctx context.Context, records *workerrecords.Store, jobID
 	if err != nil || !ok {
 		return "", "", false, err
 	}
-	subject, reviewer := round.Subject()
+	subject, reviewer, err := round.Subject()
+	if err != nil {
+		return "", "", false, err
+	}
 	if !reviewer {
 		return "", "", false, nil
 	}

@@ -337,7 +337,10 @@ func accountReplayedReview(ctx context.Context, deps TaskToolDeps, tctx tools.To
 	if err != nil || !ok {
 		return err
 	}
-	subject, reviewer := round.Subject()
+	subject, reviewer, err := round.Subject()
+	if err != nil {
+		return err
+	}
 	if !reviewer {
 		return nil
 	}

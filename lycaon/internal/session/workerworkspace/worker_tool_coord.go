@@ -58,7 +58,7 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	}
 	// A write worker claims its branch; a reviewer its view of the subject.
 	needsFolder := task.EffectiveScope().IsWrite()
-	if !needsFolder && m.branches != nil && strings.TrimSpace(task.WorkspaceRoot) == "" {
+	if !needsFolder && m.branches != nil {
 		needsFolder, err = m.branches.ReviewsWorker(ctx, task)
 		if err != nil {
 			return tctx, fmt.Errorf("read worker round: %w", err)
