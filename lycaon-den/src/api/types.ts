@@ -9888,6 +9888,8 @@ export interface components {
             expected_revision: number;
             item_ids?: string[];
             hold?: boolean;
+            /** @description When true on op "hold", holds the queue in memory only while the user arranges waiting prompts; it ends when the host exits and leaves any stored pause unchanged. */
+            transient?: boolean;
             /** @description Replacement message body for op "update" (targets item_ids[0]). */
             text?: string;
         };

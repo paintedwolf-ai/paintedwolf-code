@@ -8061,6 +8061,8 @@ type QueueMutateRequest struct {
 	ExpectedRevision uint64   `json:"expected_revision"`
 	ItemIDs          []string `json:"item_ids,omitempty"`
 	Hold             *bool    `json:"hold,omitempty"`
+	// When true on op "hold", holds the queue in memory only while the user arranges waiting prompts; it ends when the host exits and leaves any stored pause unchanged.
+	Transient bool `json:"transient,omitempty"`
 	// Replacement message body for op "update" (targets item_ids[0]).
 	Text *string `json:"text,omitempty"`
 }

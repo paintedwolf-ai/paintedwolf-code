@@ -30,6 +30,7 @@ type Submissions interface {
 	GetPromptSubmission(ctx context.Context, id string) (*store.PromptSubmission, error)
 	ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]store.PromptSubmission, error)
 	OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error)
+	QueueHeld(ctx context.Context, sessionID string) (bool, error)
 	PutPromptSubmission(ctx context.Context, in store.PromptSubmission) (*store.PromptSubmission, bool, error)
 	SettleSentPromptsTx(ctx context.Context, tx *sql.Tx, ids []string) error
 	RecoverPromptSubmissions(ctx context.Context) ([]string, error)

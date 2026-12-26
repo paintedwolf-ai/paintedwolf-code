@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -519,7 +521,7 @@ func TestDrainQueuedNextTurnRespectsHold(t *testing.T) {
 	const id = "sess-hold"
 
 	draft := mgr.Resources.Queue.AppendOrdered(id, "", testutil.HostOwner().ID, "queued", 0, time.Time{}, nil)
-	if _, err := mgr.Resources.Queue.SetHold(id, draft.Revision, true); err != nil {
+	if _, err := mgr.Resources.Queue.SetHold(id, draft.Revision, true, nil); err != nil {
 		testutil.FailErr(t, "hold queue", err)
 	}
 
@@ -714,4 +716,508 @@ func TestCoalescePromptInputs(t *testing.T) {
 
 func (*queueRoundWorkerQueue) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
 	return nil, nil
+}
+
+// unreadableHold fails every read of a stored hold while broken is set.
+type unreadableHold struct {
+	store.SubmissionRepository
+	broken bool
+}
+
+func (u *unreadableHold) QueueHeld(ctx context.Context, sessionID string) (bool, error) {
+	if u.broken {
+		return false, errors.New("the hold cannot be read")
+	}
+	return u.SubmissionRepository.QueueHeld(ctx, sessionID)
+}
+
+// A queue whose hold cannot be read waits and says so; once it can be read, it
+// goes on as it was left.
+func TestAQueueWithAnUnreadableHoldWaits(t *testing.T) {
+	for _, paused := range []bool{true, false} {
+		t.Run(fmt.Sprintf("paused=%v", paused), func(t *testing.T) {
+			ctx := t.Context()
+			repos := storetest.New(t, testdbseed.DefaultProjectID)
+			holds := &unreadableHold{SubmissionRepository: repos.Submissions}
+			repos.Submissions = holds
+			mgr := newTestManagerWithStore(t, repos)
+			sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			testdbseed.BindSessionWorkspace(t, repos.DB(), sess.ID, t.TempDir())
+			row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "prompt", promptinput.Input{TurnKind: turnkind.User, Text: "Read main.go."})
+			testutil.FailErr(t, "admit the prompt", err)
+			testutil.FailErr(t, "place the draft", mgr.Submissions.RouteDraft(ctx, row, "Read main.go."))
+			_, err = mgr.Chats.Drafts.SetHold(ctx, sess.ID, mgr.Chats.Drafts.Snapshot(sess.ID).Revision, paused)
+			testutil.FailErr(t, "set the pause", err)
+
+			after := newTestManagerWithStore(t, repos)
+			for _, broken := range []bool{true, false} {
+				holds.broken = broken
+				testutil.FailErr(t, "drain", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+				waits := broken || paused
+				draft := after.Chats.Drafts.Snapshot(sess.ID)
+				if draft.Hold != waits || (len(draft.QueueItems) == 1) != waits {
+					t.Errorf("unreadable=%v: queue = %+v, want it to wait: %v", broken, draft, waits)
+				}
+				if asked := userTexts(t, repos, sess.ID); (len(asked) == 0) != waits {
+					t.Errorf("unreadable=%v: asked %q", broken, asked)
+				}
+			}
+		})
+	}
+}
+
+// A queue that a person paused starts nothing until the person lets it go,
+// however often the app restarts in between.
+func TestAPausedQueueStaysPausedAcrossRestarts(t *testing.T) {
+	for waiting := 1; waiting <= 3; waiting++ {
+		for _, paused := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%d waiting, paused=%v", waiting, paused), func(t *testing.T) {
+				ctx := t.Context()
+				mgr, repos := newTestManager(t)
+				sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+				testutil.FailErr(t, "create session", err)
+				testdbseed.BindSessionWorkspace(t, repos.DB(), sess.ID, t.TempDir())
+				var texts []string
+				for i := range waiting {
+					text := fmt.Sprintf("Prompt %d.", i+1)
+					row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), text, promptinput.Input{TurnKind: turnkind.User, Text: text})
+					testutil.FailErr(t, "admit the prompt", err)
+					testutil.FailErr(t, "place the draft", mgr.Submissions.RouteDraft(ctx, row, text))
+					texts = append(texts, text)
+				}
+				_, err = mgr.Chats.Drafts.SetHold(ctx, sess.ID, mgr.Chats.Drafts.Snapshot(sess.ID).Revision, paused)
+				testutil.FailErr(t, "set the pause", err)
+
+				asked := func() []string { return userTexts(t, repos, sess.ID) }
+				start := func() {
+					mgr = newTestManagerWithStore(t, repos)
+					_, err := mgr.Submissions.RecoverPromptSubmissions(ctx)
+					testutil.FailErr(t, "recover the prompts", err)
+					testutil.FailErr(t, "drain after the start", mgr.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+				}
+				for restart := range 2 {
+					start()
+					if !paused {
+						break
+					}
+					if got := asked(); len(got) != 0 {
+						t.Fatalf("restart %d started the paused prompts %q", restart+1, got)
+					}
+					draft := mgr.Chats.Drafts.Snapshot(sess.ID)
+					if !draft.Hold || len(draft.QueueItems) != waiting {
+						t.Fatalf("restart %d shows the queue as %+v, want it paused with %d prompts", restart+1, draft, waiting)
+					}
+				}
+				if paused {
+					_, err = mgr.Chats.Drafts.SetHold(ctx, sess.ID, mgr.Chats.Drafts.Snapshot(sess.ID).Revision, false)
+					testutil.FailErr(t, "end the pause", err)
+					testutil.FailErr(t, "drain after the pause", mgr.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+				}
+				if got := asked(); !slices.Equal(got, texts) {
+					t.Fatalf("asked %q, want each waiting prompt once: %q", got, texts)
+				}
+			})
+		}
+	}
+}
+
+type failingQueuedList struct {
+	store.SubmissionRepository
+	broken bool
+}
+
+func (f *failingQueuedList) ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]store.PromptSubmission, error) {
+	if f.broken {
+		return nil, errors.New("queued list unreadable")
+	}
+	return f.SubmissionRepository.ListQueuedUserPromptSubmissions(ctx, sessionID)
+}
+
+// When Stop stores a pause and the list read right after fails, the prompt
+// still waits until the person resumes, both in the same process and after a
+// restart.
+func TestStopKeepsPauseWhenListReadFails(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		name := "same process"
+		if restart {
+			name = "after restart"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			repos := storetest.New(t, testdbseed.DefaultProjectID)
+			listed := &failingQueuedList{SubmissionRepository: repos.Submissions}
+			repos.Submissions = listed
+			mgr := newTestManagerWithStore(t, repos)
+			sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			testdbseed.BindSessionWorkspace(t, repos.DB(), sess.ID, t.TempDir())
+
+			// Read the queue hold as not paused before the prompt starts.
+			_, err = mgr.Chats.Drafts.SetHold(ctx, sess.ID, 0, false)
+			testutil.FailErr(t, "read queue as unpaused", err)
+
+			row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "Read main.go.", promptinput.Input{TurnKind: turnkind.User, Text: "Read main.go."})
+			testutil.FailErr(t, "admit the prompt", err)
+			testutil.FailErr(t, "place the draft", mgr.Submissions.RouteDraft(ctx, row, "Read main.go."))
+
+			// Take the prompt out of the draft to start, before its turn opens.
+			_, ok, err := mgr.Resources.Queue.TakeNextTurn(sess.ID, func(items []api.QueueItem) error {
+				_, claimed, claimErr := repos.Submissions.ClaimPromptSubmissions(ctx, []string{items[0].ID})
+				if claimErr != nil {
+					return claimErr
+				}
+				if !claimed {
+					return errors.New("prompt not claimed")
+				}
+				return nil
+			})
+			testutil.FailErr(t, "take prompt to start", err)
+			if !ok {
+				t.Fatal("queued prompt was not taken")
+			}
+
+			// Fail the list read right after ReturnStoppedPromptSubmissions stores the pause.
+			listed.broken = true
+			if err := mgr.Stops.Abort(ctx, sess.ID, "user stopped"); err == nil {
+				t.Fatal("stop succeeded despite failing queued list read")
+			}
+			listed.broken = false
+
+			if restart {
+				mgr = newTestManagerWithStore(t, repos)
+				_, err = mgr.Submissions.RecoverPromptSubmissions(ctx)
+				testutil.FailErr(t, "recover prompts after restart", err)
+			}
+
+			testutil.FailErr(t, "drain while paused", mgr.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+			if asked := userTexts(t, repos, sess.ID); len(asked) != 0 {
+				t.Fatalf("stopped prompt ran before resume: %q", asked)
+			}
+			draft := mgr.Chats.Drafts.Snapshot(sess.ID)
+			if !draft.Hold || len(draft.QueueItems) != 1 {
+				t.Fatalf("draft after stop = %+v, want held with 1 prompt", draft)
+			}
+
+			_, err = mgr.Chats.Drafts.SetHold(ctx, sess.ID, draft.Revision, false)
+			testutil.FailErr(t, "resume the queue", err)
+			testutil.FailErr(t, "drain after resume", mgr.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+			if asked := userTexts(t, repos, sess.ID); !slices.Equal(asked, []string{"Read main.go."}) {
+				t.Fatalf("asked after resume = %q, want stopped prompt once", asked)
+			}
+		})
+	}
+}
+
+// While a turn runs, Send marks Continuation on the prompt and releases the
+// pause in one transaction: if either write fails, both pause and prompt stay
+// as before.
+func TestFailedSendLeavesPauseAndContinuationUnchanged(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		trigger string
+	}{
+		{
+			name: "prompt update fails",
+			trigger: `CREATE TRIGGER fail_prompt_update BEFORE UPDATE ON prompt_submissions
+				BEGIN SELECT RAISE(ABORT, 'inject prompt update failure'); END`,
+		},
+		{
+			name: "hold release fails",
+			trigger: `CREATE TRIGGER fail_hold_release BEFORE DELETE ON queue_holds
+				BEGIN SELECT RAISE(ABORT, 'inject hold release failure'); END`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			mgr, repos := newTestManager(t)
+			sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			testdbseed.BindSessionWorkspace(t, repos.DB(), sess.ID, t.TempDir())
+			testutil.FailErr(t, "mark session busy", repos.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
+
+			row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "Follow up.", promptinput.Input{TurnKind: turnkind.User, Text: "Follow up."})
+			testutil.FailErr(t, "admit the prompt", err)
+			testutil.FailErr(t, "place the draft", mgr.Submissions.RouteDraft(ctx, row, "Follow up."))
+			draft, err := mgr.Chats.Drafts.SetHold(ctx, sess.ID, mgr.Chats.Drafts.Snapshot(sess.ID).Revision, true)
+			testutil.FailErr(t, "pause the queue", err)
+
+			_, err = repos.DB().ExecContext(ctx, tc.trigger)
+			testutil.FailErr(t, "install failure trigger", err)
+
+			if _, err := mgr.Chats.Drafts.Send(ctx, sess.ID, draft.Revision); err == nil {
+				t.Fatalf("Send succeeded despite %s", tc.name)
+			}
+
+			held, err := repos.Submissions.QueueHeld(ctx, sess.ID)
+			testutil.FailErr(t, "read stored hold", err)
+			if !held {
+				t.Fatal("failed Send released stored pause")
+			}
+			after := mgr.Chats.Drafts.Snapshot(sess.ID)
+			if !after.Hold || after.Sending || after.Revision != draft.Revision {
+				t.Fatalf("failed Send changed in-memory draft: got %+v, want %+v", after, draft)
+			}
+			stored, err := repos.Submissions.GetPromptSubmission(ctx, row.ID)
+			testutil.FailErr(t, "read stored prompt", err)
+			in, err := promptinput.FromSubmission(stored)
+			testutil.FailErr(t, "decode stored prompt", err)
+			if in.Continuation {
+				t.Fatal("failed Send left Continuation mark on prompt")
+			}
+		})
+	}
+}
+
+// Arranging holds the queue in memory only: if the host restarts while
+// arranging, an unpaused queue starts running again, while an explicit pause
+// made before arranging stays paused.
+func TestArrangeHoldEndsOnRestartWhilePreservingPause(t *testing.T) {
+	for _, paused := range []bool{false, true} {
+		t.Run(fmt.Sprintf("paused=%v", paused), func(t *testing.T) {
+			ctx := t.Context()
+			mgr, repos := newTestManager(t)
+			sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			testdbseed.BindSessionWorkspace(t, repos.DB(), sess.ID, t.TempDir())
+
+			row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "Read main.go.", promptinput.Input{TurnKind: turnkind.User, Text: "Read main.go."})
+			testutil.FailErr(t, "admit the prompt", err)
+			testutil.FailErr(t, "place the draft", mgr.Submissions.RouteDraft(ctx, row, "Read main.go."))
+			_, err = mgr.Chats.Drafts.SetHold(ctx, sess.ID, mgr.Chats.Drafts.Snapshot(sess.ID).Revision, paused)
+			testutil.FailErr(t, "set initial pause", err)
+
+			draft, err := mgr.Chats.Drafts.SetTransientHold(ctx, sess.ID, true)
+			testutil.FailErr(t, "begin arrange hold", err)
+			if !draft.Hold {
+				t.Fatal("arrange hold did not mark draft held")
+			}
+
+			// While arranging in the same process, nothing drains either way.
+			testutil.FailErr(t, "drain while arranging", mgr.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+			if asked := userTexts(t, repos, sess.ID); len(asked) != 0 {
+				t.Fatalf("prompt ran while arranging: %q", asked)
+			}
+
+			// Restart without endArrange.
+			after := newTestManagerWithStore(t, repos)
+			_, err = after.Submissions.RecoverPromptSubmissions(ctx)
+			testutil.FailErr(t, "recover prompts after restart", err)
+			testutil.FailErr(t, "drain after restart", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+
+			if !paused {
+				if asked := userTexts(t, repos, sess.ID); !slices.Equal(asked, []string{"Read main.go."}) {
+					t.Fatalf("unpaused prompt after restart during arrange = %q, want it to run", asked)
+				}
+				return
+			}
+			if asked := userTexts(t, repos, sess.ID); len(asked) != 0 {
+				t.Fatalf("paused prompt ran after restart during arrange: %q", asked)
+			}
+			afterDraft := after.Chats.Drafts.Snapshot(sess.ID)
+			if !afterDraft.Hold || len(afterDraft.QueueItems) != 1 {
+				t.Fatalf("draft after restart = %+v, want paused with 1 item", afterDraft)
+			}
+		})
+	}
+}
+
+// Removing the last waiting prompt releases the stored pause in the same
+// transaction, so after a restart the next prompt sent runs instead of waiting.
+func TestRemovingLastQueuedPromptReleasesPauseAcrossRestart(t *testing.T) {
+	ctx := t.Context()
+	mgr, repos := newTestManager(t)
+	sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	testdbseed.BindSessionWorkspace(t, repos.DB(), sess.ID, t.TempDir())
+
+	first, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "First.", promptinput.Input{TurnKind: turnkind.User, Text: "First."})
+	testutil.FailErr(t, "admit first", err)
+	testutil.FailErr(t, "route first", mgr.Submissions.RouteDraft(ctx, first, "First."))
+	second, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "Second.", promptinput.Input{TurnKind: turnkind.User, Text: "Second."})
+	testutil.FailErr(t, "admit second", err)
+	testutil.FailErr(t, "route second", mgr.Submissions.RouteDraft(ctx, second, "Second."))
+
+	draft, err := mgr.Chats.Drafts.SetHold(ctx, sess.ID, mgr.Chats.Drafts.Snapshot(sess.ID).Revision, true)
+	testutil.FailErr(t, "pause queue", err)
+
+	// Removing one of two items keeps the pause.
+	draft, err = mgr.Chats.Drafts.Remove(ctx, sess.ID, draft.Revision, []string{first.ID})
+	testutil.FailErr(t, "remove first prompt", err)
+	if !draft.Hold {
+		t.Fatal("removing one of two prompts cleared the pause")
+	}
+	held, err := repos.Submissions.QueueHeld(ctx, sess.ID)
+	testutil.FailErr(t, "check stored hold after partial remove", err)
+	if !held {
+		t.Fatal("stored hold cleared while a prompt still waited")
+	}
+
+	// Removing the last item releases the stored pause in the same transaction.
+	draft, err = mgr.Chats.Drafts.Remove(ctx, sess.ID, draft.Revision, []string{second.ID})
+	testutil.FailErr(t, "remove last prompt", err)
+	if draft.Hold || len(draft.QueueItems) != 0 {
+		t.Fatalf("draft after emptying = %+v, want empty and unheld", draft)
+	}
+	held, err = repos.Submissions.QueueHeld(ctx, sess.ID)
+	testutil.FailErr(t, "check stored hold after emptying", err)
+	if held {
+		t.Fatal("stored hold survived removing the last waiting prompt")
+	}
+
+	// Restart, then send a new prompt: it runs immediately.
+	after := newTestManagerWithStore(t, repos)
+	_, err = after.Submissions.RecoverPromptSubmissions(ctx)
+	testutil.FailErr(t, "recover after restart", err)
+	third, _, err := after.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "Third.", promptinput.Input{TurnKind: turnkind.User, Text: "Third."})
+	testutil.FailErr(t, "admit third", err)
+	testutil.FailErr(t, "drain third", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+	_ = third
+	if asked := userTexts(t, repos, sess.ID); !slices.Equal(asked, []string{"Third."}) {
+		t.Fatalf("asked after restart = %q, want [\"Third.\"]", asked)
+	}
+}
+
+type hookQueuedList struct {
+	store.SubmissionRepository
+	onList func(ctx context.Context, sessionID string)
+}
+
+func (h *hookQueuedList) ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]store.PromptSubmission, error) {
+	if h.onList != nil {
+		fn := h.onList
+		h.onList = nil
+		fn(ctx, sessionID)
+	}
+	return h.SubmissionRepository.ListQueuedUserPromptSubmissions(ctx, sessionID)
+}
+
+// If the person ends the pause between Stop storing it and TakeBack running,
+// TakeBack reads the current stored hold under the lock and does not put the
+// ended pause back in memory.
+func TestStopDoesNotRestorePauseEndedBeforeTakeBack(t *testing.T) {
+	ctx := t.Context()
+	repos := storetest.New(t, testdbseed.DefaultProjectID)
+	hooked := &hookQueuedList{SubmissionRepository: repos.Submissions}
+	repos.Submissions = hooked
+	mgr := newTestManagerWithStore(t, repos)
+	sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	testdbseed.BindSessionWorkspace(t, repos.DB(), sess.ID, t.TempDir())
+
+	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "Read main.go.", promptinput.Input{TurnKind: turnkind.User, Text: "Read main.go."})
+	testutil.FailErr(t, "admit the prompt", err)
+	testutil.FailErr(t, "place the draft", mgr.Submissions.RouteDraft(ctx, row, "Read main.go."))
+
+	_, ok, err := mgr.Resources.Queue.TakeNextTurn(sess.ID, func(items []api.QueueItem) error {
+		_, claimed, claimErr := repos.Submissions.ClaimPromptSubmissions(ctx, []string{items[0].ID})
+		if claimErr != nil {
+			return claimErr
+		}
+		if !claimed {
+			return errors.New("prompt not claimed")
+		}
+		return nil
+	})
+	testutil.FailErr(t, "take prompt to start", err)
+	if !ok {
+		t.Fatal("queued prompt was not taken")
+	}
+
+	// Between ReturnStoppedPromptSubmissions storing the pause and TakeBack
+	// running, the person ends the pause.
+	hooked.onList = func(ctx context.Context, sessionID string) {
+		rev := mgr.Chats.Drafts.Snapshot(sessionID).Revision
+		_, setErr := mgr.Chats.Drafts.SetHold(ctx, sessionID, rev, false)
+		testutil.FailErr(t, "end pause between stop steps", setErr)
+	}
+
+	testutil.FailErr(t, "stop session", mgr.Stops.Abort(ctx, sess.ID, "user stopped"))
+
+	if draft := mgr.Chats.Drafts.Snapshot(sess.ID); draft.Hold {
+		t.Fatalf("TakeBack restored ended pause in memory: %+v", draft)
+	}
+	held, err := repos.Submissions.QueueHeld(ctx, sess.ID)
+	testutil.FailErr(t, "read stored hold", err)
+	if held {
+		t.Fatal("stored hold unexpectedly true after person ended it")
+	}
+}
+
+// If Stop returns prompt A and stores the pause, then listing fails so only
+// prompt B is shown in memory, removing B must not end the pause because A
+// still waits on disk.
+func TestRemovingLastVisiblePromptKeepsPauseWhenAnotherWaitsOnDisk(t *testing.T) {
+	ctx := t.Context()
+	repos := storetest.New(t, testdbseed.DefaultProjectID)
+	listed := &failingQueuedList{SubmissionRepository: repos.Submissions}
+	repos.Submissions = listed
+	mgr := newTestManagerWithStore(t, repos)
+	sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	testdbseed.BindSessionWorkspace(t, repos.DB(), sess.ID, t.TempDir())
+
+	promptA, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "Prompt A.", promptinput.Input{TurnKind: turnkind.User, Text: "Prompt A."})
+	testutil.FailErr(t, "admit A", err)
+	testutil.FailErr(t, "route A", mgr.Submissions.RouteDraft(ctx, promptA, "Prompt A."))
+	promptB, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "Prompt B.", promptinput.Input{TurnKind: turnkind.User, Text: "Prompt B."})
+	testutil.FailErr(t, "admit B", err)
+	testutil.FailErr(t, "route B", mgr.Submissions.RouteDraft(ctx, promptB, "Prompt B."))
+
+	// Claim A to start before its turn opens; only B remains in memory.
+	_, ok, err := mgr.Resources.Queue.TakeNextTurn(sess.ID, func(items []api.QueueItem) error {
+		_, claimed, claimErr := repos.Submissions.ClaimPromptSubmissions(ctx, []string{items[0].ID})
+		if claimErr != nil {
+			return claimErr
+		}
+		if !claimed {
+			return errors.New("prompt A not claimed")
+		}
+		return nil
+	})
+	testutil.FailErr(t, "take A to start", err)
+	if !ok {
+		t.Fatal("prompt A was not taken")
+	}
+
+	// Stop returns A and stores the pause, then the list read fails so only B
+	// stays visible in the draft.
+	listed.broken = true
+	if err := mgr.Stops.Abort(ctx, sess.ID, "user stopped"); err == nil {
+		t.Fatal("stop succeeded despite failing queued list read")
+	}
+	listed.broken = false
+
+	// Removing B empties the in-memory draft, but A still waits in the store.
+	before := mgr.Chats.Drafts.Snapshot(sess.ID)
+	afterRemove, err := mgr.Chats.Drafts.Remove(ctx, sess.ID, before.Revision, []string{promptB.ID})
+	testutil.FailErr(t, "remove B", err)
+	if !afterRemove.Hold {
+		t.Fatalf("removing B cleared hold while A still waited: %+v", afterRemove)
+	}
+	held, err := repos.Submissions.QueueHeld(ctx, sess.ID)
+	testutil.FailErr(t, "read stored hold after removing B", err)
+	if !held {
+		t.Fatal("stored hold cleared while A still waited on disk")
+	}
+
+	// After a restart, A must still wait until the person resumes.
+	after := newTestManagerWithStore(t, repos)
+	_, err = after.Submissions.RecoverPromptSubmissions(ctx)
+	testutil.FailErr(t, "recover after restart", err)
+	testutil.FailErr(t, "drain after restart", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+	if asked := userTexts(t, repos, sess.ID); len(asked) != 0 {
+		t.Fatalf("prompt A ran after restart without resume: %q", asked)
+	}
+	draft := after.Chats.Drafts.Snapshot(sess.ID)
+	if !draft.Hold || len(draft.QueueItems) != 1 || draft.QueueItems[0].ID != promptA.ID {
+		t.Fatalf("draft after restart = %+v, want held with prompt A", draft)
+	}
+
+	_, err = after.Chats.Drafts.SetHold(ctx, sess.ID, draft.Revision, false)
+	testutil.FailErr(t, "resume after restart", err)
+	testutil.FailErr(t, "drain after resume", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+	if asked := userTexts(t, repos, sess.ID); !slices.Equal(asked, []string{"Prompt A."}) {
+		t.Fatalf("asked after resume = %q, want [\"Prompt A.\"]", asked)
+	}
 }
