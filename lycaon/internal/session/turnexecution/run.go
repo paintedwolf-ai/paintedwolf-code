@@ -2,6 +2,7 @@ package turnexecution
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	sessionexecution "github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
@@ -52,6 +54,13 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 		ctx = llm.WithThinkingPolicy(ctx, policy)
 	}
 
+	// A user prompt can only continue a turn that is already running; when the
+	// session is idle (for example after a restart), clear the mark before
+	// admission or refusal reads it.
+	if in.IsUserTurn() && sess.Status != api.SessionStatusBusy {
+		in.Continuation = false
+	}
+
 	if err := m.checkTurnAdmission(ctx, id, sess, in); err != nil {
 		return nil, err
 	}
@@ -84,7 +93,7 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	defer func() {
 		// A stop that comes before the opening message leaves its text in the chat.
 		if !opened && errors.Is(context.Cause(ctx), sessionexecution.ErrUserCancelled) {
-			runErr = errors.Join(runErr, m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in))
+			runErr = errors.Join(runErr, m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in, nil))
 		}
 		resp, runErr = m.finishTurn(ctx, turnExecution, finalOutputID, resp, runErr, outcome)
 	}()
@@ -209,7 +218,7 @@ func (m *Service) routeUserRequest(ctx context.Context, id string, sess *api.Ses
 	}
 	if handled {
 		if len(in.ContentParts) > 0 || len(in.ArtifactIDs) > 0 {
-			return routedRequest{response: workflowResp}, true, m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in)
+			return routedRequest{response: workflowResp}, true, m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in, nil)
 		}
 		return routedRequest{response: workflowResp}, true, nil
 	}
@@ -240,17 +249,45 @@ func (m *Service) checkTurnAdmission(ctx context.Context, id string, sess *api.S
 }
 
 // refuseTurn keeps a refused prompt in the chat. It opens the turn first, because
-// only a turn tells which prompts one message was sent with, and ends it.
+// only a turn tells which prompts one message was sent with, and ends it. When the
+// turn cannot open, the text and all linked receipt failures commit in one
+// transaction so a crash cannot leave part of a linked turn open.
 func (m *Service) refuseTurn(ctx context.Context, id string, sess *api.Session, in promptinput.Input, refusal error) error {
 	if in.IsHostTurn() || in.SubmissionMessageID() == "" {
 		return refusal
 	}
 	turn, err := m.Turns.Begin(ctx, sess, in)
 	if err != nil {
+		ids := refusedSubmissionIDs(in)
+		var settle func(*sql.Tx) error
+		if m.submissions != nil && len(ids) > 0 {
+			failure := store.PromptSubmissionFailure{Message: refusal.Error()}
+			if code, ok := noticeerr.CodeOf(refusal); ok {
+				failure.Code = string(code)
+			}
+			settle = func(tx *sql.Tx) error {
+				return m.submissions.FailRefusedPromptsTx(ctx, tx, ids, failure)
+			}
+		}
+		if preserveErr := m.Transcript.PreserveAcceptedPrompt(ctx, id, in, settle); preserveErr != nil {
+			return errors.Join(refusal, err, preserveErr, store.ErrSettlementPending)
+		}
 		return errors.Join(refusal, err)
 	}
-	refusal = errors.Join(refusal, m.Transcript.PreserveAcceptedPrompt(ctx, id, in))
+	if preserveErr := m.Transcript.PreserveAcceptedPrompt(ctx, id, in, nil); preserveErr != nil {
+		return errors.Join(refusal, preserveErr, store.ErrSettlementPending)
+	}
 	return errors.Join(refusal, m.Turns.Finish(ctx, turn, "", nil, refusal))
+}
+
+func refusedSubmissionIDs(in promptinput.Input) []string {
+	if len(in.SubmissionIDs) > 0 {
+		return in.SubmissionIDs
+	}
+	if id := strings.TrimSpace(in.SubmissionID); id != "" {
+		return []string{id}
+	}
+	return nil
 }
 
 func (m *Service) finishTurn(ctx context.Context, execution store.TurnExecution, outputID string, resp *promptresult.Result, runErr error, outcome *actionoutcome.Turn) (*promptresult.Result, error) {
