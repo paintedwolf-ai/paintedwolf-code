@@ -135,3 +135,52 @@ func TestCaptureRefusesChangedFolderAfterApproval(t *testing.T) {
 		})
 	}
 }
+
+func TestSnapshotChecksFolderAtPublication(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replace=%t", replace), func(t *testing.T) {
+			f, gate := commandWithReview(t)
+			branch, coord, calls := commandWorker(t, f, false)
+			const cwd = "sub "
+			dir := filepath.Join(branch, cwd)
+			testutil.FailErr(t, "make folder", os.Mkdir(dir, 0o755))
+			seedCapture(t, branch, "pwd")
+			replaced := false
+			if replace {
+				gate.afterReview = func() error {
+					if err := os.Rename(dir, dir+".held"); err != nil {
+						return err
+					}
+					err := os.Mkdir(dir, 0o755)
+					replaced = err == nil
+					return err
+				}
+			}
+			raw, err := invokeReviewedCommand(t, f, map[string]any{"command": "/bin/sh ../capture.sh >> 'z '", "snapshot_capture": map[string]any{}, "cwd": cwd})
+			testutil.FailErr(t, "run capture", err)
+			var result struct {
+				OK bool `json:"ok"`
+			}
+			testutil.FailErr(t, "read capture result", json.Unmarshal([]byte(raw), &result))
+			if replaced != replace || result.OK == replace {
+				t.Fatalf("folder changed=%t, result=%s", replaced, raw)
+			}
+			if replaced {
+				for _, folder := range []string{dir, dir + ".held"} {
+					if _, err := os.Stat(filepath.Join(folder, "z ")); !errors.Is(err, os.ErrNotExist) {
+						t.Errorf("redirect published after replacement in %q: %v", folder, err)
+					}
+				}
+				return
+			}
+			const rel = "sub /z "
+			reservations, err := calls.ListActiveReservations(t.Context(), f.Session)
+			testutil.FailErr(t, "read worker reservations", err)
+			body, err := os.ReadFile(filepath.Join(branch, rel))
+			testutil.FailErr(t, "read worker redirect", err)
+			if touches := coord.Touches.Paths("job"); string(body) != dir+"\n" || !slices.Equal(touches, []string{rel}) || len(reservations) != 1 || reservations[0].Path != rel {
+				t.Fatalf("capture from %q touched %q reserved %+v", body, touches, reservations)
+			}
+		})
+	}
+}

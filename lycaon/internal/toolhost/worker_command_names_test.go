@@ -29,6 +29,7 @@ import (
 type pathEvidence struct {
 	hitl.ApprovalGate
 	afterApproval            func() error
+	afterReview              func() error
 	mu                       sync.Mutex
 	files, resolved, changes []string
 }
@@ -42,6 +43,10 @@ func (p *pathEvidence) Evaluate(ctx context.Context, action hitl.ProposedAction)
 	}
 	after := p.afterApproval
 	p.afterApproval = nil
+	if len(action.Mutations.FileChanges) > 0 && p.afterReview != nil {
+		after = p.afterReview
+		p.afterReview = nil
+	}
 	p.mu.Unlock()
 	result, err := p.ApprovalGate.Evaluate(ctx, action)
 	if err == nil && after != nil {
@@ -120,9 +125,8 @@ func TestWorkerCommandNames(t *testing.T) {
 	})
 }
 
-func checkWorkerRedirect(t *testing.T, tt redirectExample, cwd string, background, refuse bool) {
+func commandWorker(t *testing.T, f *programtest.Fixture, refuse bool) (string, *workerworkspace.Service, *call.SQLManager) {
 	t.Helper()
-	f, gate := commandWithReview(t)
 	branch, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve branch", err)
 	calls := call.NewSQLManager(f.Database, call.StoreSessionLookup{Get: func(context.Context, string) (string, error) {
@@ -139,6 +143,13 @@ func checkWorkerRedirect(t *testing.T, tt redirectExample, cwd string, backgroun
 		tc.Source.WorkerBranchRoot, tc.Source.BranchWorkspace = branch, testutil.CompleteBranchWorkspace{}
 		tc.Source.WorkerCoord = coord
 	}
+	return branch, coord, calls
+}
+
+func checkWorkerRedirect(t *testing.T, tt redirectExample, cwd string, background, refuse bool) {
+	t.Helper()
+	f, gate := commandWithReview(t)
+	branch, coord, calls := commandWorker(t, f, refuse)
 	args := map[string]any{"command": tt.command}
 	if cwd != "" {
 		args["cwd"] = cwd
