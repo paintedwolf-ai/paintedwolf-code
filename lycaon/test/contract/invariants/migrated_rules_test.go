@@ -247,7 +247,7 @@ func TestPrivateGitUsesTheRecordedBranch(t *testing.T) {
 func TestPrivateGitEffects(t *testing.T) {
 	t.Parallel()
 	check := invariantstest.Rule(t, forbiddencalls.Family, "private-git-effects")
-	const file = "internal/layeredfs/privategit/init_repo.go"
+	const file = "internal/layeredfs/privategit/view_registry.go"
 	for _, tc := range []struct {
 		name, body string
 	}{
@@ -264,7 +264,7 @@ func TestPrivateGitEffects(t *testing.T) {
 				"lycaon/" + file: `package privategit
 import git "github.com/lycaon/lycaon/internal/gitexec"
 import fs "github.com/lycaon/lycaon/internal/layeredfs"
-func retainNewPrivateObjects() { git.WithHostPurpose() }
+func prepareManagedViewOperation() { git.WithHostPurpose() }
 func command(c *fs.Core) { ` + tc.body + " }",
 			}
 			res := invariants.Evaluate(invariantstest.Fixture(t, files), check)

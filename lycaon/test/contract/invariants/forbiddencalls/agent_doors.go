@@ -83,12 +83,12 @@ var agentDoors = []invariants.Invariant{{
 	Name: "private-git-effects",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/gitexec", "WithHostPurpose"),
-		invariants.Func("internal/layeredfs/privategit", "retainNewPrivateObjects"),
+		invariants.Func("internal/layeredfs/privategit", "prepareManagedViewOperation"),
 		invariants.Decl("internal/layeredfs", "Core"),
 	},
 	Exempt: []invariants.Exemption{{
-		Key:    "internal/layeredfs/privategit/init_repo.go:retainNewPrivateObjects",
-		Reason: "the host retains objects named by the private index and refs after Git returns",
+		Key:    "internal/layeredfs/privategit/view_registry.go:prepareManagedViewOperation",
+		Reason: "the host opens and retains private refs and index objects before and after the separate command launch",
 	}},
 	Check: func(r *invariants.Run) {
 		const fs = "internal/layeredfs"

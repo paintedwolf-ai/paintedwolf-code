@@ -248,7 +248,7 @@ func TestSecurityConfinementGitlinksConfigAndNativeTools(t *testing.T) {
 	}
 
 	// Pointing gitlink at another worker's private .git directory must also be refused.
-	worker1GitDir, err := readyPrivateGitDir(mgr, "view-sec", ".")
+	worker1GitDir, err := readyPrivateGitDir(t.Context(), mgr, "view-sec", ".")
 	testutil.FailErr(t, "readyPrivateGitDir view-sec", err)
 	testutil.FailErr(t, "write cross-worker .git file", os.WriteFile(filepath.Join(badRoot, ".git"), []byte("gitdir: "+worker1GitDir+"\n"), 0o644))
 	if _, err := badCore.Stat(qp(".git")); !errors.Is(err, ErrUnauthorizedGitTarget) {
@@ -398,7 +398,7 @@ func TestPrivateGitFallbackDistinguishesNoSourceRepoFromEstablishedAndFailed(t *
 		if rErr != nil || !ok || rec.Status != repoStatusNoSourceRepo {
 			t.Fatalf("expected durable status %q for nested, got rec=%+v ok=%v err=%v", repoStatusNoSourceRepo, rec, ok, rErr)
 		}
-		if _, gErr := readyPrivateGitDir(mgr, "view-nonrepo", "nested"); !errors.Is(gErr, ErrNoSourceRepository) {
+		if _, gErr := readyPrivateGitDir(t.Context(), mgr, "view-nonrepo", "nested"); !errors.Is(gErr, ErrNoSourceRepository) {
 			t.Fatalf("expected ErrNoSourceRepository from readyPrivateGitDir, got %v", gErr)
 		}
 	})

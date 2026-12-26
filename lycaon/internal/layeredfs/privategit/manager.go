@@ -173,7 +173,7 @@ func (m *Manager) InterceptGitAccess(
 	if err != nil {
 		return layeredfs.GitInterceptOutcome{}, layeredfs.ErrGitPending
 	}
-	outcome, err := interceptViewAccess(m, view, qpath, writeIntent)
+	outcome, err := interceptViewAccess(context.Background(), m, view, qpath, writeIntent)
 	if errors.Is(err, ErrNoSourceRepository) {
 		if writeIntent {
 			// Genuinely no source repository ever lived here, so what the worker creates is its own:
@@ -195,7 +195,7 @@ func viewServingRoot(m *Manager, viewID, rootID string) (*managedView, error) {
 	return getManagedView(m, SecondaryViewID(viewID, rootID))
 }
 
-func interceptViewAccess(m *Manager, view *managedView, qpath layeredfs.QualifiedPath, writeIntent bool) (layeredfs.GitInterceptOutcome, error) {
+func interceptViewAccess(ctx context.Context, m *Manager, view *managedView, qpath layeredfs.QualifiedPath, writeIntent bool) (layeredfs.GitInterceptOutcome, error) {
 	repoRel, _, isGit := splitGitRelPath(qpath.Rel)
 	if !isGit {
 		return layeredfs.GitInterceptOutcome{}, nil
@@ -213,7 +213,7 @@ func interceptViewAccess(m *Manager, view *managedView, qpath layeredfs.Qualifie
 		}
 	}
 
-	if err := ensureViewRepoInitialized(context.Background(), m, view, repoRel); err != nil {
+	if err := ensureViewRepoInitialized(ctx, m, view, repoRel); err != nil {
 		return layeredfs.GitInterceptOutcome{}, err
 	}
 	return layeredfs.GitInterceptOutcome{Intercepted: true}, nil
@@ -311,7 +311,7 @@ func getManagedView(m *Manager, viewID string) (*managedView, error) {
 	return view, nil
 }
 
-func readyPrivateGitDir(m *Manager, viewID, repoRel string) (string, error) {
+func readyPrivateGitDir(ctx context.Context, m *Manager, viewID, repoRel string) (string, error) {
 	view, err := getManagedView(m, viewID)
 	if err != nil {
 		return "", layeredfs.ErrGitPending
@@ -320,7 +320,7 @@ func readyPrivateGitDir(m *Manager, viewID, repoRel string) (string, error) {
 	view.mu.Lock()
 	defer view.mu.Unlock()
 	repo := view.repos[repoRel]
-	lookup, err := establishedRepoLocked(m, view, repoRel)
+	lookup, err := establishedRepoLocked(ctx, m, view, repoRel)
 	if err != nil {
 		return "", err
 	}
