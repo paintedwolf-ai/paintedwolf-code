@@ -253,7 +253,8 @@ func validatePromoteSyntaxWith(
 	eval func(context.Context, string, []byte) syntaxhealth.Change,
 ) *promoteSyntaxIssue {
 	var issue *promoteSyntaxIssue
-	seenUnhealthy := make(map[string]struct{})
+	type fileKey struct{ root, path string }
+	seenUnhealthy := make(map[fileKey]struct{})
 	for _, plan := range plans {
 		if !plan.targetExists {
 			continue
@@ -271,7 +272,7 @@ func validatePromoteSyntaxWith(
 		if issue == nil {
 			issue = &promoteSyntaxIssue{path: plan.path, change: change}
 		}
-		key := uniquePromotePlanKey(plan)
+		key := fileKey{plan.rootID, strings.TrimPrefix(filepath.ToSlash(plan.path), "./")}
 		if _, dup := seenUnhealthy[key]; dup {
 			continue
 		}
@@ -282,14 +283,6 @@ func validatePromoteSyntaxWith(
 		}
 	}
 	return issue
-}
-
-func uniquePromotePlanKey(plan promoteMutation) string {
-	key := pathglob.NormalizeRel(plan.path)
-	if key == "" {
-		key = strings.TrimSpace(plan.path)
-	}
-	return plan.rootID + "\x00" + key
 }
 
 func pathInSuggestedScope(relPath string, scopePaths []string) bool {
