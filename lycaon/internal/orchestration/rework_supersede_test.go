@@ -63,7 +63,6 @@ controls:
 
 const reworkTopologyYAML = `
 id: rework-topo
-name: Rework Topology
 pattern: pipeline
 pipeline:
   stages:
