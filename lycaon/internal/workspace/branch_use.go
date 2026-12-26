@@ -177,9 +177,13 @@ func tryExclusiveBranchUse(project *os.Root, branchRoot string) (release func(),
 }
 
 // removeBranchLocks drops the lock files that sit beside a branch tree.
-func removeBranchLocks(branchRoot string) {
-	_ = os.Remove(branchRoot + branchUseLockSuffix)
-	_ = os.Remove(branchRoot + provisionLockSuffix)
+func removeBranchLocks(stateRoot, branchRoot string) {
+	project, err := openBranchProject(stateRoot, branchRoot, false)
+	if err != nil {
+		return
+	}
+	defer func() { _ = project.Close() }()
+	removeHeldLocks(project, BranchName(branchRoot))
 }
 
 // BranchTreePresent reports whether the branch tree is on disk and, when it

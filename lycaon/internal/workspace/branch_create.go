@@ -137,10 +137,7 @@ func (lock *provisionLock) removeCreated() error {
 	if err := checkHeldLock(lock.project, lock.file); err != nil {
 		return err
 	}
-	if err := lock.project.Remove(filepath.Base(lock.file.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
+	return removeBranchLock(lock.project, filepath.Base(lock.file.Name()))
 }
 
 func acquireWorkspaceProvisionLock(ctx context.Context, stateRoot, branchRoot string) (*provisionLock, error) {
@@ -388,15 +385,13 @@ func (m *Manager) createBranchSkeleton(
 	if err := project.Mkdir(name, 0o750); err != nil {
 		return nil, classifyProvisionError(err)
 	}
-	if err := createBranchDirectories(project, name, layout.Roots); err != nil {
-		return nil, errors.Join(classifyProvisionError(err), project.RemoveAll(name))
-	}
-	if err := project.Mkdir(metaName, 0o700); err != nil {
-		return nil, errors.Join(classifyProvisionError(err), project.RemoveAll(name))
-	}
 	identity, err := fspath.EntryIdentity(branchRoot)
 	if err != nil {
 		return nil, err
+	}
+	tree := verifiedTree{root: branchRoot, identity: identity}
+	if err := project.Mkdir(metaName, 0o700); err != nil {
+		return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil))
 	}
 	meta.Preparing = identity
 	dir, err := workerplacement.OpenDirectory(project, metaName)
@@ -405,10 +400,26 @@ func (m *Manager) createBranchSkeleton(
 		_ = dir.Close()
 	}
 	if err != nil {
-		return nil, errors.Join(err, project.RemoveAll(name), project.RemoveAll(metaName))
+		if clearErr := removeEmptySkeleton(m.stateRoot, project, tree, nil); clearErr != nil {
+			return nil, errors.Join(err, clearErr)
+		}
+		_, clearErr := removeBranchMetadata(ctx, branchRoot, mirrorMetadata, nil)
+		return nil, errors.Join(err, clearErr)
+	}
+	// Create children only after the record identifies this preparation.
+	binding := &Binding{ID: jobID, StateRoot: m.stateRoot, Root: branchRoot, preparing: identity}
+	if err := tree.validate(); err != nil {
+		return nil, err
+	}
+	if err := createBranchDirectories(project, name, layout.Roots); err != nil {
+		if clearErr := binding.discardFailedCopy(context.WithoutCancel(ctx), m.stateRoot, project); clearErr != nil {
+			return nil, errors.Join(classifyProvisionError(err), clearErr)
+		}
+		_, clearErr := removeBranchMetadata(ctx, branchRoot, replaceMetadata, nil)
+		return nil, errors.Join(classifyProvisionError(err), clearErr)
 	}
 	reportPreparation(ctx, PreparationProgress{Stage: "branch_created"})
-	return &Binding{ID: jobID, StateRoot: m.stateRoot, Root: branchRoot, preparing: identity}, nil
+	return binding, nil
 }
 
 func validateBranchDirectories(branchRoot string, layout SandboxLayout) error {

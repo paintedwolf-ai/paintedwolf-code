@@ -156,7 +156,7 @@ func forgetPlacedBranch(ctx context.Context, stateRoot, branchRoot string) error
 		if err := removeLayoutMirror(ctx, stateRoot, branchRoot, logical); err != nil {
 			reportMetadataOnce(ctx, enginepaths.MetaDirForBranchRoot(logical), err)
 		}
-		removeBranchLocks(logical)
+		removeBranchLocks(stateRoot, logical)
 	} else if err != nil {
 		return err
 	}
