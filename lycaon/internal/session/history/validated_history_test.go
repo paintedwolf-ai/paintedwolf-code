@@ -2028,7 +2028,7 @@ func ValidateHistoryContinuity(
 	viewCurrent := currentView != nil
 	if prior.CoveredThroughOrd > 0 {
 		if compactionStore == nil {
-			return unprovableDecision(1, prior.CoveredThroughOrd, "compaction_store_unavailable"), nil
+			return unprovableDecision(1, prior.CoveredThroughOrd), nil
 		}
 		cur, err := compactionStore.CompactionViewCurrent(ctx, sessionID, prior.CoveredThroughOrd, prior.CoveredThroughID, prior.SourceSeq)
 		if err != nil {
