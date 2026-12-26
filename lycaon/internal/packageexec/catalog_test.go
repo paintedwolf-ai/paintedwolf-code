@@ -88,7 +88,7 @@ func TestCatalogLeavesOrdinaryDependencyWorkQuiet(t *testing.T) {
 	testutil.FailErr(t, "load package execution catalog", err)
 	service := offlineService(cat)
 	for _, command := range []string{
-		"npm ci", "npm install", "pnpm install --frozen-lockfile",
+		"npm ci", "npm install", "npm --prefix web ci", "npm --prefix web install", "npm install --prefix web", "yarn", "timeout 60 npm ci", "nice -n 5 npm install", "bash -xc 'npm ci'", "pnpm install --frozen-lockfile",
 		"pip install -r requirements.txt", "uv sync --frozen", "bundle install",
 		"cargo build --locked", "go mod download", "dotnet restore", "mvn package",
 		"go run ./cmd/local-tool", "uv run script.py",
@@ -295,6 +295,37 @@ func TestBunRuntimeFlagDoesNotConsumePackage(t *testing.T) {
 		testutil.FailErr(t, "classify bun runtime option", preflightErr)
 		if got == nil || len(got.Packages) != 1 || got.Packages[0].Name != "cowsay" {
 			t.Fatalf("%q execution=%+v", command, got)
+		}
+	}
+}
+
+// A package run is the same action behind a program that only starts another
+// one, and with the tool's own options before the verb.
+func TestPackageRunIsRecognizedBehindEveryWrapper(t *testing.T) {
+	cat, err := loadCatalog()
+	testutil.FailErr(t, "load package execution catalog", err)
+	service := offlineService(cat)
+	starts := []string{"env CI=1 %s", "env -C web %s", "timeout -k 5 -- 60 %s", "nice -n 5 %s", "xargs -n 1 %s", "bash -xc '%s'", "bash -eo pipefail -c '%s'"}
+	for name, w := range cat.wrappers {
+		switch w.Mode {
+		case "module_command":
+		case "shell_command", "posix_shell_command":
+			starts = append(starts, name+" "+w.CommandFlags[0]+" '%s'")
+		default:
+			starts = append(starts, name+" "+strings.Repeat("60 ", w.Operands)+"%s")
+		}
+	}
+	for _, run := range []string{
+		"npx cowsay@1.6.0", "npm --prefix web install cowsay@1.6.0", "npm --prefix=web install cowsay@1.6.0",
+		"npm install --prefix web cowsay@1.6.0", "pnpm -C web add cowsay@1.6.0", "yarn --cwd web dlx cowsay@1.6.0",
+	} {
+		for _, start := range append(starts, "%s") {
+			command := fmt.Sprintf(start, run)
+			execution, err := service.Preflight(t.Context(), map[string]any{"command": command}, "")
+			testutil.FailErr(t, "preflight "+command, err)
+			if execution == nil || len(execution.Packages) != 1 || execution.Packages[0].Name != "cowsay" {
+				t.Errorf("%q: %+v", command, execution)
+			}
 		}
 	}
 }
