@@ -558,7 +558,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 	rules.add(protectedGrantRule(c.ProtectedWriteGrants))
 	rules.add(denySpecRule(specs, FloorAgentPolicy))
 	rules.add(protectedGrantRule(c.PolicyWriteGrants))
-	addPolicyLookups(&rules, agentPolicyLookups(c.Roots, writeRoots), c.PolicyWriteGrants)
+	addPolicyLookups(&rules, agentPolicyLookups(c.Roots, writeRoots), c.PolicyWriteGrants, c.GrantedWriteRoots, c.GrantedPaths.WriteFiles)
 	rules.add(denySpecRule(specs, FloorControlPlane))
 	// Raw disk devices stay unwritable under every grant.
 	rules.add(fsRule{op: opWrite, matches: []fsMatch{
@@ -672,9 +672,9 @@ func protectedGrantRule(grants []ProtectedPathGrant) fsRule {
 }
 
 // addPolicyLookups keeps what a program prepared elsewhere from becoming
-// project configuration. No grant answers these denials: the content is
-// approved where the loaders read it.
-func addPolicyLookups(rules *FilesystemRules, lookups policyLookups, grants []ProtectedPathGrant) {
+// project configuration, and pins folders holding existing protected
+// locations against unlink or rename until that folder is approved.
+func addPolicyLookups(rules *FilesystemRules, lookups policyLookups, grants []ProtectedPathGrant, grantedWriteRoots, grantedWriteFiles []string) {
 	matches := subpathMatches(lookups.links, FloorAgentPolicy)
 	for _, folder := range lookups.folders {
 		m := fsMatch{literal: folder, layer: FloorAgentPolicy}
@@ -684,9 +684,35 @@ func addPolicyLookups(rules *FilesystemRules, lookups policyLookups, grants []Pr
 		matches = append(matches, m)
 	}
 	rules.add(fsRule{op: opCreate, matches: matches})
-	if len(lookups.folders) > 0 {
-		rules.add(fsRule{op: opUnlink, matches: literalMatches(lookups.folders, FloorAgentPolicy)})
+	var unlinkFolders []string
+	for _, folder := range lookups.populatedFolders {
+		if policyFolderUnlinkGranted(folder, grants, grantedWriteRoots, grantedWriteFiles) {
+			continue
+		}
+		unlinkFolders = append(unlinkFolders, folder)
 	}
+	if len(unlinkFolders) > 0 {
+		rules.add(fsRule{op: opUnlink, matches: literalMatches(unlinkFolders, FloorAgentPolicy)})
+	}
+}
+
+func policyFolderUnlinkGranted(folder string, grants []ProtectedPathGrant, grantedWriteRoots, grantedWriteFiles []string) bool {
+	for _, g := range grants {
+		if PathEqual(g.ResolvedPath, folder) {
+			return true
+		}
+	}
+	for _, root := range resolveEach(grantedWriteRoots) {
+		if PathEqual(root, folder) {
+			return true
+		}
+	}
+	for _, file := range grantedWriteFileSpellings(grantedWriteFiles) {
+		if PathEqual(file, folder) {
+			return true
+		}
+	}
+	return false
 }
 
 func writeHostCapabilityDenials(b *strings.Builder, deny string) {

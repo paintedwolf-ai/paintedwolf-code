@@ -35,7 +35,7 @@ type creationFloors struct {
 	protected map[string]bool
 	// above are the folded names whose entry leads to a protected location.
 	above map[string]bool
-	// folders are the folded HeldFolders pinned against rename and unlink.
+	// folders are the folded PinnedFolders held against rename and unlink.
 	folders map[string]bool
 	pinned  []string
 	// names are basenames protected at any depth below a directory.
@@ -76,6 +76,12 @@ func newCreationFloors(fs Filesystem) creationFloors {
 			continue
 		}
 		f.above[fp] = true
+	}
+	for _, p := range fs.PinnedFolders {
+		fp := foldPath(p)
+		if !filepath.IsAbs(fp) {
+			continue
+		}
 		f.folders[fp] = true
 	}
 	for _, n := range fs.ReadOnlyNames {

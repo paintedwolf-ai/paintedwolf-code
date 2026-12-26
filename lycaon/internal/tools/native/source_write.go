@@ -460,11 +460,10 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 	if before.isDir && trees.displaced.bytes > 0 {
 		beforeSize = trees.displaced.bytes
 	}
-	extraChanges, verifyExtra, displacedReviewed, releaseExtra, err := prepareRenamePolicyChanges(ctx, tctx, memory, trees)
+	extraChanges, verifyExtra, displacedReviewed, err := prepareRenamePolicyChanges(ctx, tctx, memory, trees)
 	if err != nil {
 		return err
 	}
-	defer releaseExtra()
 	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpRename, AbsPath: to.Abs, FromAbsPath: from.Abs,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: beforeSize,
 		After: after.content, AfterSHA256: after.sha256, AfterSize: after.size, IsDir: after.isDir}

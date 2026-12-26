@@ -316,6 +316,52 @@ func TestNothingPreparedElsewhereBecomesProjectConfiguration(t *testing.T) {
 	}
 }
 
+func TestAgentPolicyFolderAndUnlinkGrantOpening(t *testing.T) {
+	t.Parallel()
+	root := resolvedTempDir(t)
+	pwDir := filepath.Join(root, ".paintedwolf")
+	agentsDir := filepath.Join(root, ".agents")
+	testutil.FailErr(t, "mkdir .paintedwolf", os.MkdirAll(pwDir, 0o755))
+	testutil.FailErr(t, "mkdir .agents", os.MkdirAll(agentsDir, 0o755))
+	testutil.FailErr(t, "write ordinary note", os.WriteFile(filepath.Join(agentsDir, "notes.txt"), []byte("note\n"), 0o600))
+
+	if confine.AgentPolicyFolder("", root) || confine.AgentPolicyFolder("relative", root) {
+		t.Fatal("empty or relative paths must not match AgentPolicyFolder")
+	}
+	if confine.AgentPolicyFolder(pwDir, root) {
+		t.Fatal("empty .paintedwolf must not match AgentPolicyFolder")
+	}
+	if confine.AgentPolicyFolder(agentsDir, root) {
+		t.Fatal("unpopulated .agents must not match AgentPolicyFolder")
+	}
+
+	approvals := filepath.Join(pwDir, "approvals.yaml")
+	testutil.FailErr(t, "write approvals.yaml", os.WriteFile(approvals, []byte("rules: []\n"), 0o600))
+	if !confine.AgentPolicyFolder(pwDir, root) {
+		t.Fatal("populated .paintedwolf must match AgentPolicyFolder")
+	}
+
+	// Without a grant for .paintedwolf, moving it is denied.
+	base := confine.BoundaryOf(&confine.Confinement{Roots: []string{root}})
+	if got := base.Filesystem.Verdict(confine.AccessWrite, approvals); got.Allowed || got.Layer != confine.FloorAgentPolicy {
+		t.Fatalf("approvals.yaml verdict = %+v, want FloorAgentPolicy denial", got)
+	}
+
+	// Granting .paintedwolf as a write root or exact write file opens unlink
+	// without opening writes to protected files inside it.
+	for name, c := range map[string]confine.Confinement{
+		"write_root": {Roots: []string{root}, GrantedWriteRoots: []string{pwDir}},
+		"write_file": {Roots: []string{root}, GrantedPaths: confine.GrantedPathSet{WriteFiles: []string{pwDir}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := confine.BoundaryOf(&c)
+			if got := b.Filesystem.Verdict(confine.AccessWrite, approvals); got.Allowed || got.Layer != confine.FloorAgentPolicy {
+				t.Fatalf("approvals.yaml verdict with folder grant = %+v, want FloorAgentPolicy denial", got)
+			}
+		})
+	}
+}
+
 func resolvedTempDir(t *testing.T) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())

@@ -155,10 +155,11 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		return out, err
 	}
 	inRoots := confine.PathWithinRoots(proposed, writeRoots)
-	if covering, ok := b.coveringWriteGrant(rootSessionID, in.ProjectID, proposed, subject.Kind, grants); ok {
+	policyFolder := confine.AgentPolicyFolder(proposed, roots...)
+	if covering, ok := b.coveringWriteGrant(rootSessionID, in.ProjectID, proposed, subject.Kind, policyFolder, grants); ok {
 		return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: covering}, nil
 	}
-	if subject.Kind == confine.WriteSubjectOrdinary && inRoots {
+	if subject.Kind == confine.WriteSubjectOrdinary && !policyFolder && inRoots {
 		return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
 	}
 	var userRule *gate.UserRule
@@ -203,7 +204,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		OutsideRoots: !inRoots,
 	}
 	// Protected subjects ask regardless of root or catalog coverage.
-	if pathSubject.Exact || subject.Kind != confine.WriteSubjectOrdinary {
+	if pathSubject.Exact || subject.Kind != confine.WriteSubjectOrdinary || policyFolder {
 		target.ProtectedSubject = true
 	}
 	// ClassifyResolved covers sensitive descendants and symlink aliases using the file-write boundary.
@@ -287,10 +288,17 @@ func writeRootAskSubject(in command.SandboxWriteRootAsk) (pathgrant.Subject, com
 }
 
 // coveringWriteGrant returns the granted path that already covers proposed.
-// A protected subject needs a grant that names protected authority; ordinary
+// A protected subject needs a grant that names protected authority; a populated
+// policy ancestor folder needs an exact grant naming that folder; ordinary
 // paths may also use a covering chat write root.
-func (b *WriteRootCheckpointBroker) coveringWriteGrant(rootSessionID, projectID, proposed string, kind confine.WriteSubjectKind, chatRoots []string) (string, bool) {
+func (b *WriteRootCheckpointBroker) coveringWriteGrant(rootSessionID, projectID, proposed string, kind confine.WriteSubjectKind, policyFolder bool, chatRoots []string) (string, bool) {
 	for _, g := range b.gatePathGrants(rootSessionID, projectID) {
+		if policyFolder {
+			if g.Access == pathgrant.AccessWrite && confine.PathEqual(pathgrant.Canonical(g.Path), proposed) {
+				return g.Path, true
+			}
+			continue
+		}
 		if !pathgrant.CoversCanonicalTarget(g, proposed, pathgrant.AccessWrite) {
 			continue
 		}
@@ -303,6 +311,12 @@ func (b *WriteRootCheckpointBroker) coveringWriteGrant(rootSessionID, projectID,
 		return "", false
 	}
 	for _, root := range chatRoots {
+		if policyFolder {
+			if confine.PathEqual(pathgrant.Canonical(root), proposed) {
+				return root, true
+			}
+			continue
+		}
 		if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true}, proposed, pathgrant.AccessWrite) {
 			return root, true
 		}

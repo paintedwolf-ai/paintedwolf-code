@@ -18,13 +18,15 @@ import (
 )
 
 type protectedMoveCase struct {
-	direction string
-	shape     string
-	setup     map[string]string
-	mkdirs    []string
-	from      string
-	to        string
-	protected string
+	direction       string
+	shape           string
+	setup           map[string]string
+	mkdirs          []string
+	from            string
+	to              string
+	protected       string
+	extraRoot       string
+	confinedAllowed bool
 }
 
 // TestProtectedMoveMatrix covers direction (out, in, both, parent folder
@@ -80,7 +82,15 @@ func TestProtectedMoveMatrix(t *testing.T) {
 			direction: "parent", shape: "folder",
 			setup: map[string]string{"pkg/sub/AGENTS.md": "instructions\n"},
 			from:  "pkg", to: "moved-pkg",
-			protected: "pkg/sub/AGENTS.md",
+			protected:       "pkg/sub/AGENTS.md",
+			confinedAllowed: true,
+		},
+		{
+			direction: "nested_root", shape: "folder",
+			setup: map[string]string{"ws/proj/.paintedwolf/approvals.yaml": "rules: []\n"},
+			from:  "ws/proj", to: "ws/moved-proj",
+			protected: "ws/proj/.paintedwolf/approvals.yaml",
+			extraRoot: "ws/proj",
 		},
 	}
 
@@ -134,6 +144,9 @@ func runBuiltinMoveCase(t *testing.T, mc protectedMoveCase, worker bool) {
 		tc.Source.WorkerBranchRoot, tc.Source.BranchWorkspace = root, tools.BranchWorkspace(writeLegBranch{})
 		tc.Source.Roots = []projectroot.RootRef{{ID: "r1", Path: projectDir}}
 	}
+	if mc.extraRoot != "" {
+		tc.Source.Roots = append(tc.Source.Roots, projectroot.RootRef{ID: "nested", Path: filepath.Join(root, filepath.FromSlash(mc.extraRoot))})
+	}
 	tool := &native.MoveTool{Boundary: nativefixture.Boundary(t)}
 
 	tc.Files.FileChangeReview = nil
@@ -173,6 +186,9 @@ func runGitMoveCase(t *testing.T, mc protectedMoveCase, worker bool) {
 		projectDir := fspath.CanonicalPath(t.TempDir())
 		h.tc.Source.WorkerBranchRoot, h.tc.Source.BranchWorkspace = root, tools.BranchWorkspace(writeLegBranch{})
 		h.tc.Source.Roots = []projectroot.RootRef{{ID: "r1", Path: projectDir}}
+	}
+	if mc.extraRoot != "" {
+		h.tc.Source.Roots = append(h.tc.Source.Roots, projectroot.RootRef{ID: "nested", Path: filepath.Join(root, filepath.FromSlash(mc.extraRoot))})
 	}
 
 	h.tc.Files.FileChangeReview = nil
@@ -224,19 +240,25 @@ func runConfinedMoveCase(t *testing.T, mc protectedMoveCase, worker bool) {
 	} else {
 		roots = []string{root}
 	}
-	if mc.direction == "parent" && mc.shape == "folder" {
-		parent := filepath.Join(root, "ws", "proj")
-		testutil.FailErr(t, "mkdir project", os.MkdirAll(filepath.Join(parent, ".paintedwolf"), 0o755))
-		testutil.FailErr(t, "write approvals", os.WriteFile(filepath.Join(parent, ".paintedwolf", "approvals.yaml"), []byte("rules: []\n"), 0o600))
-		fromAbs = parent
-		toAbs = filepath.Join(root, "ws", "moved-proj")
-		roots = append(roots, parent)
+	if mc.extraRoot != "" {
+		roots = append(roots, filepath.Join(root, filepath.FromSlash(mc.extraRoot)))
 	}
 	c := confine.Confinement{Roots: roots, Network: confine.NetworkDeny}
 	cmd, cleanup, err := confinetest.Command(t.Context(), self, "/bin/mv", []string{fromAbs, toAbs}, c)
 	testutil.FailErr(t, "confinetest.Command", err)
 	defer cleanup()
-	if out, runErr := cmd.CombinedOutput(); runErr == nil {
+	out, runErr := cmd.CombinedOutput()
+	if mc.confinedAllowed {
+		if runErr != nil {
+			t.Fatalf("confined mv %s -> %s failed unexpectedly: %v (%s)", fromAbs, toAbs, runErr, out)
+		}
+		movedProtected := filepath.Join(toAbs, "sub", "AGENTS.md")
+		if _, statErr := os.Lstat(movedProtected); statErr != nil {
+			t.Fatalf("moved protected file %s missing: %v", movedProtected, statErr)
+		}
+		return
+	}
+	if runErr == nil {
 		t.Fatalf("confined mv %s -> %s succeeded unexpectedly: %s", fromAbs, toAbs, out)
 	}
 	if _, statErr := os.Lstat(fromAbs); statErr != nil {

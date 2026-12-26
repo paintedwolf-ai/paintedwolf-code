@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -216,35 +217,50 @@ func canRenameOutsideFile(tc tools.ToolContext, from, to string) bool {
 	}
 }
 
-func prepareRenamePolicyChanges(ctx context.Context, tctx tools.ToolContext, memory *toolcontract.ProgramMemory, trees renameTreeReview) ([]tools.FileChange, func() error, []sourceeffect.ReviewedFile, func(), error) {
+func prepareRenamePolicyChanges(ctx context.Context, tctx tools.ToolContext, memory *toolcontract.ProgramMemory, trees renameTreeReview) ([]tools.FileChange, func() error, []sourceeffect.ReviewedFile, error) {
 	if len(trees.moved.movedPolicy) == 0 && len(trees.displaced.policyTargets) == 0 {
-		return nil, func() error { return nil }, nil, func() {}, nil
+		return nil, func() error { return nil }, nil, nil
 	}
-	var releases []func()
-	release := func() {
-		for i := len(releases) - 1; i >= 0; i-- {
-			releases[i]()
+	var previewBytes int64
+	const maxRenameCardPreviewBytes = sourceblob.MaxRevisionContentBytes
+	capture := func(loc fseffect.Location, removed bool) (agentFileEvidence, error) {
+		retain := previewBytes < maxRenameCardPreviewBytes
+		if retain {
+			if info, err := os.Lstat(filepath.Join(loc.Root, loc.Rel)); err == nil && info.Mode().IsRegular() && previewBytes+info.Size() > maxRenameCardPreviewBytes {
+				retain = false
+			}
 		}
+		var (
+			ev  agentFileEvidence
+			err error
+		)
+		if removed {
+			ev, err = captureRemovedEntry(ctx, loc, memory, retain)
+		} else {
+			ev, err = captureAgentFileAt(loc, ctx, memory, retain)
+		}
+		if err != nil {
+			return agentFileEvidence{}, err
+		}
+		if retain && len(ev.content) > 0 {
+			previewBytes += int64(len(ev.content))
+		}
+		return ev, nil
 	}
 	var checks []func() error
 	changes := make([]tools.FileChange, 0, len(trees.moved.movedPolicy)+len(trees.displaced.policyTargets))
 	seenMovedTo := make(map[string]bool, len(trees.moved.movedPolicy))
 	for _, entry := range trees.moved.movedPolicy {
-		after, err := captureAgentFileAt(entry.from.EffectLocation(), ctx, memory, true)
+		after, err := capture(entry.from.EffectLocation(), false)
 		if err != nil {
-			release()
-			return nil, nil, nil, nil, err
+			return nil, nil, nil, err
 		}
-		if after.release != nil {
-			releases = append(releases, after.release)
-		}
-		before, err := captureRemovedEntry(ctx, entry.to.EffectLocation(), memory, true)
+		before, err := capture(entry.to.EffectLocation(), true)
 		if err != nil {
-			release()
-			return nil, nil, nil, nil, err
-		}
-		if before.release != nil {
-			releases = append(releases, before.release)
+			if after.release != nil {
+				after.release()
+			}
+			return nil, nil, nil, err
 		}
 		m := agentMutation{
 			Memory: memory, Op: api.SourceChangeOpRename, AbsPath: entry.to.Abs, FromAbsPath: entry.from.Abs,
@@ -252,6 +268,12 @@ func prepareRenamePolicyChanges(ctx context.Context, tctx tools.ToolContext, mem
 			After: after.content, AfterSHA256: after.sha256, AfterSize: after.size, IsDir: after.isDir,
 		}
 		preview := agentMutationPreview(tctx, m, entry.to.EffectLocation(), entry.from.EffectLocation())
+		if before.release != nil {
+			before.release()
+		}
+		if after.release != nil {
+			after.release()
+		}
 		changes = append(changes, tools.FileChange{Preview: preview, Path: entry.to.Abs, FromPath: entry.from.Abs})
 		seenMovedTo[entry.to.Abs] = true
 		fromLoc, afterSHA, isDir := entry.from.EffectLocation(), after.sha256, after.isDir
@@ -259,18 +281,17 @@ func prepareRenamePolicyChanges(ctx context.Context, tctx tools.ToolContext, mem
 	}
 	var displacedReviewed []sourceeffect.ReviewedFile
 	for _, target := range trees.displaced.policyTargets {
-		before, err := captureRemovedEntry(ctx, target.EffectLocation(), memory, true)
+		before, err := capture(target.EffectLocation(), true)
 		if err != nil {
-			release()
-			return nil, nil, nil, nil, err
-		}
-		if before.release != nil {
-			releases = append(releases, before.release)
+			return nil, nil, nil, err
 		}
 		displacedReviewed = append(displacedReviewed, sourceeffect.ReviewedFile{Rel: target.ScopeRel, SHA256: before.sha256})
 		loc, beforeSHA, isDir := target.EffectLocation(), before.sha256, before.isDir
 		checks = append(checks, func() error { return verifyEntrySnapshot(ctx, loc, beforeSHA, isDir) })
 		if seenMovedTo[target.Abs] {
+			if before.release != nil {
+				before.release()
+			}
 			continue
 		}
 		m := agentMutation{
@@ -278,6 +299,9 @@ func prepareRenamePolicyChanges(ctx context.Context, tctx tools.ToolContext, mem
 			Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size, IsDir: before.isDir,
 		}
 		preview := agentMutationPreview(tctx, m, target.EffectLocation(), fseffect.Location{})
+		if before.release != nil {
+			before.release()
+		}
 		changes = append(changes, tools.FileChange{Preview: preview, Path: target.Abs})
 	}
 	verify := func() error {
@@ -288,5 +312,5 @@ func prepareRenamePolicyChanges(ctx context.Context, tctx tools.ToolContext, mem
 		}
 		return nil
 	}
-	return changes, verify, displacedReviewed, release, nil
+	return changes, verify, displacedReviewed, nil
 }
