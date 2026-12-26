@@ -176,9 +176,9 @@ func (f *engineFixture) claimMountedWorker() *api.WorkerTask {
 	if claimed.ID != id || claimed.WorkspaceRoot == "" {
 		f.t.Fatalf("claimed %+v", claimed)
 	}
-	projectKey := filepath.Base(filepath.Dir(claimed.WorkspaceRoot))
+	view := f.liveView(claimed.WorkspaceRoot)
 	testutil.FailErr(f.t, "record connection", adapter.WriteRecordedConnection(
-		filepath.Join(enginepaths.WorkerBranchesRootUnder(f.stateRoot), ".adapter", projectKey, claimed.ID),
+		view.RuntimeViewDir,
 		adapter.RecordedConnection{
 			AdapterID: adapter.AdapterFUSELinux, ViewID: claimed.ID, RootID: fixtureRootID, MountPath: claimed.WorkspaceRoot,
 			FSName: "lycaon-" + claimed.ID + "-" + fixtureRootID, DevMajorMinor: "0:999", Server: adapter.ProcessIdentity{PID: 1 << 30, Started: 1},

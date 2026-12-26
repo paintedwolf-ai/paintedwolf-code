@@ -64,7 +64,9 @@ func checkFolderInventory(t *testing.T, kind adapter.PreparationKind) {
 				root, project := enginepaths.WorkerBranchesRootUnder(data), t.TempDir()
 				engine := New(database, nil, worker.WorkersConfig{})
 				engine.BranchRoot = root
-				engine.Workspace = workspace.NewManager(root, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+				coord, err := newWorkerRecovery(data, nil)
+				testutil.FailErr(t, "open recovery", err)
+				engine.Workspace = workspace.NewManager(root, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithRecovery(coord)
 				engine.Queue.Branches.SetWorkerWorkspaceManager(engine.Workspace)
 				id, err := engine.Queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 					ParentSessionID: "parent", AgentType: "implementer", Prompt: "Edit", Brief: "Edit", ExecutionTarget: api.ExecutionTargetLocal,
@@ -87,6 +89,12 @@ func checkFolderInventory(t *testing.T, kind adapter.PreparationKind) {
 					}
 				}
 				testutil.FailErr(t, "save layout", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(dir), workspace.JobMeta{SnapshotComplete: true, Roots: roots, JobMetaPreparation: workspace.JobMetaPreparation{PreparationKind: kind}}))
+				if kind == adapter.PreparationMounted {
+					testutil.FailErr(t, "record idle mount", coord.AdoptRecordedView(recovery.RecordedView{
+						WorkerID: id, ViewID: id, ProjectID: testdbseed.DefaultProjectID, AdapterID: adapter.AdapterFUSELinux,
+						Mounted: true, MountPaths: []string{dir}, RuntimeViewDir: t.TempDir(),
+					}))
+				}
 				path := filepath.Join(base, name)
 				if name != "" {
 					testutil.FailErr(t, "make parent", os.MkdirAll(filepath.Dir(path), 0o755))
@@ -325,6 +333,12 @@ func TestRecordedConnectionGuardsEveryFolderRelease(t *testing.T) {
 			}
 			f.script.set(adapter.ConnectionServerAlive)
 			var unresolved *recovery.UnresolvedSettlementError
+			if route == "journal only" {
+				if err := release(); err == nil {
+					t.Fatal("direct removal trusted an unfinished view without its identity")
+				}
+				testutil.FailErr(t, "discover serving connection", engine.RecoverWorkerViews(ctx))
+			}
 			if err := release(); !errors.As(err, &unresolved) {
 				t.Fatalf("unsettled release: %v", err)
 			}
