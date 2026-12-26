@@ -3592,6 +3592,37 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         default:
           $ref: '#/components/responses/Error'
+  /v1/projects/{id}/roots/{root_id}/overlay-format:
+    post:
+      tags:
+        - projects
+      operationId: createProjectRootOverlayFormat
+      x-person-action: record
+      summary: Create or update the root's overlay format file
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/RootId'
+        - name: worktree_id
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Optional checkout worktree whose overlay format file should be written.
+      responses:
+        '204':
+          description: Overlay format written
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/projects/{id}/background:
     get:
       tags:
@@ -31651,6 +31682,7 @@ components:
         - prompt_keep_going
         - prompt_rewind_and_retry
         - open_file
+        - create_overlay_format
     NavigationEntryKind:
       type: string
       description: Navigable project filesystem entry identity.

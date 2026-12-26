@@ -24,6 +24,9 @@ const (
 	NoticeActionPromptRewindAndRetry NoticeAction = "prompt_rewind_and_retry"
 	// NoticeActionOpenFile opens the file named by `open_target` in the editor.
 	NoticeActionOpenFile NoticeAction = "open_file"
+	// NoticeActionCreateOverlayFormat creates the project root's
+	// `.paintedwolf/overlay.yaml` with the current overlay format.
+	NoticeActionCreateOverlayFormat NoticeAction = "create_overlay_format"
 )
 
 var allNoticeActionValues = []NoticeAction{
@@ -33,6 +36,7 @@ var allNoticeActionValues = []NoticeAction{
 	NoticeActionPromptKeepGoing,
 	NoticeActionPromptRewindAndRetry,
 	NoticeActionOpenFile,
+	NoticeActionCreateOverlayFormat,
 }
 
 // AllNoticeActionValues returns every NoticeAction in vocab order.

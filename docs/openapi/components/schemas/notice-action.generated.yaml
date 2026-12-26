@@ -11,3 +11,4 @@ components:
         - prompt_keep_going
         - prompt_rewind_and_retry
         - open_file
+        - create_overlay_format

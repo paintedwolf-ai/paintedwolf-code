@@ -2321,7 +2321,8 @@
         "prompt_retry",
         "prompt_keep_going",
         "prompt_rewind_and_retry",
-        "open_file"
+        "open_file",
+        "create_overlay_format"
       ]
     },
     "NoticeScope": {

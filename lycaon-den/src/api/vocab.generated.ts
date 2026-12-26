@@ -2138,6 +2138,7 @@ export const NOTICE_ACTION = {
   PROMPT_KEEP_GOING: "prompt_keep_going",
   PROMPT_REWIND_AND_RETRY: "prompt_rewind_and_retry",
   OPEN_FILE: "open_file",
+  CREATE_OVERLAY_FORMAT: "create_overlay_format",
 } as const satisfies Record<string, NoticeAction>;
 
 export const NOTICE_CODE = {
