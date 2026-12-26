@@ -28,7 +28,7 @@ var workerBranchOwnership = []invariants.Invariant{{
 		{Key: "internal/workspace/stacked_parent.go:surveyParents:ParentCheckpointIDs", Reason: "locates the store for read-only inspection and checks its claim"},
 		{Key: "internal/layeredfs/recovery/stacked.go:stackedParents:OpenCheckpointChainLayers", Reason: "opens the preparation in its original order"},
 		{Key: "internal/layeredfs/recovery/stacked_promote.go:resolveStackedPromotionPlan:OpenCheckpointChainLayers", Reason: "plans promotion from the selected publication"},
-		{Key: "internal/workspace/stacked_parent.go:PublishSealedOverlay:OpenCheckpointChainLayers", Reason: "publishes a named overlay and its explicit base"},
+		{Key: "internal/workspace/stacked_parent.go:PublishSealedOverlayCheckpoint:OpenCheckpointChainLayers", Reason: "publishes a named overlay and its explicit base"},
 		{Key: "internal/workspace/branch_storage.go:releaseFolder:removeReleasedTree", Reason: "checks the physical folder after settlement"},
 		{Key: "internal/workspace/branch_storage.go:releaseFolder:removeBranchMetadata", Reason: "removes the record after both moves"},
 		{Key: "internal/workspace/branch_storage.go:releaseFolder:releaseBranchRetention", Reason: "keeps the journal through storage verification"},

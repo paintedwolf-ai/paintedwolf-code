@@ -102,7 +102,7 @@ func (m *Manager) settleMountedBranch(ctx context.Context, branchRoot, jobID str
 	return true, services.coordinator.ReleaseWorkerView(ctx, jobID, services.retention)
 }
 
-func markSnapshotCompleteWithClaim(branchRoot string, choice WorkspaceStrategySelection, view *adapter.PreparedView, cv *claim.ClaimedView, hints []string) error {
+func markSnapshotCompleteWithClaim(branchRoot string, choice WorkspaceStrategySelection, view *adapter.PreparedView, journal string, parents, hints []string) error {
 	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
 	meta, err := LoadJobMeta(metaDir)
 	if err != nil {
@@ -126,14 +126,10 @@ func markSnapshotCompleteWithClaim(branchRoot string, choice WorkspaceStrategySe
 			meta.JournalPath = filepath.Join(view.BackingDir, "journal")
 		}
 	}
-	if cv != nil {
-		meta.JournalPath = cv.Metadata.JournalPath
-		if len(cv.Metadata.Checkpoints.ParentCheckpointIDs) > 0 {
-			meta.ParentCheckpointIDs = append([]string(nil), cv.Metadata.Checkpoints.ParentCheckpointIDs...)
-		}
-	} else {
-		recordBranchClaimState(branchRoot, nil, snapshotFromJobMeta(branchRoot, meta), nil)
+	if journal != "" {
+		meta.JournalPath = journal
 	}
+	meta.ParentCheckpointIDs = append([]string(nil), parents...)
 	return WriteJobMeta(metaDir, meta)
 }
 
