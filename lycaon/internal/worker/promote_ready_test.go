@@ -207,7 +207,7 @@ func applyTestPromoteResolution(task *api.WorkerTask, roots []projectroot.RootRe
 	return tx.close()
 }
 
-func TestExpandOverlayPromoteFilesMultiRootUsesStructuredMappingOnCollision(t *testing.T) {
+func TestSiblingInspectionUsesStructuredMappingOnCollision(t *testing.T) {
 	branchRoot := t.TempDir()
 	primaryRoot := t.TempDir()
 	secondaryRoot := t.TempDir()
@@ -228,17 +228,21 @@ func TestExpandOverlayPromoteFilesMultiRootUsesStructuredMappingOnCollision(t *t
 
 	realPrimaryFile := filepath.Join(branchRoot, primaryDir, "conflict.txt")
 	testutil.FailErr(t, "mkdir primary branch dir", os.MkdirAll(filepath.Dir(realPrimaryFile), 0o700))
-	testutil.FailErr(t, "write primary conflict.txt", os.WriteFile(realPrimaryFile, []byte("real-primary"), 0o600))
 
 	realSecondaryFile := filepath.Join(branchRoot, secondaryDir, "sub", "guide.md")
 	testutil.FailErr(t, "mkdir secondary branch dir", os.MkdirAll(filepath.Dir(realSecondaryFile), 0o700))
+	inspect := pendingInspector(t, roots, branchRoot)
+	testutil.FailErr(t, "write primary conflict.txt", os.WriteFile(realPrimaryFile, []byte("real-primary"), 0o600))
 	testutil.FailErr(t, "write secondary guide.md", os.WriteFile(realSecondaryFile, []byte("real-secondary"), 0o600))
 
-	promote := PromoteRoots{BranchRoot: branchRoot, Roots: roots}
-	got, err := expandOverlayPromoteFiles(promote, []string{"conflict.txt", "@docs/sub", secondaryDir + "/sub/guide.md"})
-	testutil.FailErr(t, "expandOverlayPromoteFiles", err)
-	want := []string{"@docs/sub/guide.md", "conflict.txt"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("expandOverlayPromoteFiles = %v, want %v", got, want)
+	inventory := inspect()
+	for _, entry := range []promoteIdentity{{RootID: "primary-id", ScopeRel: "conflict.txt"}, {RootID: "secondary-id", ScopeRel: "sub/guide.md"}} {
+		ids, nested := inventory.overlap(entry)
+		if nested || !slices.Equal(ids, []string{"pending"}) {
+			t.Fatalf("wrong identity %+v: %v, nested %t", entry, ids, nested)
+		}
+	}
+	if len(inventory.exact) != 2 {
+		t.Fatalf("unrelated branch files counted: %+v", inventory.exact)
 	}
 }

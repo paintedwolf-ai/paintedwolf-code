@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -448,6 +449,7 @@ func TestOverlayPromoteConsultsLayeredConsumerDivergenceWithoutFullBaseline(t *t
 	}
 	rootRefs := []projectroot.RootRef{{ID: "code", Label: "code", Path: srcDir, IsPrimary: true}}
 
+	testbaseline.RecordBranch(t, "code", srcDir, mountDir)
 	changed, err := session.InspectOverlayChanges(ctx, task, rootRefs, "")
 	if err != nil {
 		t.Fatalf("InspectOverlayChanges: %v", err)

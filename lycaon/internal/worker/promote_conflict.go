@@ -2,18 +2,14 @@ package worker
 
 import (
 	"context"
-	"errors"
-	"io/fs"
+	"fmt"
 	"os"
-	"path/filepath"
-	"sort"
-	"strings"
-	"syscall"
+	"path"
 
+	"github.com/lycaon/lycaon/internal/idset"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
-	"github.com/lycaon/lycaon/internal/oswalk"
-	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -81,129 +77,62 @@ type PromoteAssessment struct {
 	primary           map[string]promotePrimarySnapshot
 }
 
-func expandOverlayPromoteFiles(promote PromoteRoots, roots []string) ([]string, error) {
-	if len(promote.Roots) <= 1 {
-		return expandOverlayPromoteFilesFlat(promote, roots)
-	}
-	return expandOverlayPromoteFilesMultiRoot(promote, roots)
+// Each assessment uses the same pending jobs and files for overlap and order.
+type promotionSiblings struct {
+	byID        map[string]*api.WorkerTask
+	exact       map[layeredfs.QualifiedPath][]string
+	descendants map[layeredfs.QualifiedPath][]string
 }
 
-func expandOverlayPromoteFilesFlat(promote PromoteRoots, roots []string) ([]string, error) {
-	seen := map[string]struct{}{}
-	var files []string
-	add := func(rel string) {
-		rel = filepath.ToSlash(filepath.Clean(strings.TrimSpace(rel)))
-		rel = projectroot.BaselineDisplayPath(promote.Roots, promote.singleRootID(), rel)
-		if rel == "" || rel == "." || sandbox.HasParentTraversal(rel) {
-			return
-		}
-		if _, ok := seen[rel]; ok {
-			return
-		}
-		seen[rel] = struct{}{}
-		files = append(files, rel)
+func (s *MergeService) promotionSiblings(ctx context.Context, sessionID, skip string) (promotionSiblings, error) {
+	if s == nil || s.Sessions == nil {
+		return promotionSiblings{}, nil
 	}
-	for _, raw := range roots {
-		raw = strings.TrimSpace(raw)
-		if raw == "" {
+	tasks, err := s.Sessions.ListPendingOverlayPromote(ctx, sessionID)
+	if err != nil {
+		return promotionSiblings{}, err
+	}
+	out := promotionSiblings{byID: make(map[string]*api.WorkerTask), exact: make(map[layeredfs.QualifiedPath][]string), descendants: make(map[layeredfs.QualifiedPath][]string)}
+	for i := range tasks {
+		task := &tasks[i]
+		if task.ID == skip {
 			continue
 		}
-		abs := filepath.Join(promote.BranchRoot, filepath.FromSlash(raw))
-		info, err := os.Stat(abs)
+		roots := s.taskRootRefs(ctx, task)
+		inspection, err := session.InspectOverlayChanges(ctx, task, roots, "")
 		if err != nil {
-			if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
-				continue
-			}
-			return nil, err
+			return promotionSiblings{}, fmt.Errorf("inspect pending worker %s: %w", task.ID, err)
 		}
-		if !info.IsDir() {
-			add(raw)
-			continue
-		}
-		err = filepath.WalkDir(abs, func(walked string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return oswalk.Skip(walkErr)
+		promote := PromoteRootsForTask(task, roots)
+		out.byID[task.ID] = task
+		for _, rel := range inspection.Paths {
+			identity, err := promote.locateIdentity(task, rel)
+			if err != nil {
+				return promotionSiblings{}, err
 			}
-			if d.IsDir() {
-				return nil
+			q := layeredfs.QualifiedPath{RootID: identity.RootID, Rel: identity.ScopeRel}
+			out.exact[q] = append(out.exact[q], task.ID)
+			for q.Rel = path.Dir(q.Rel); q.Rel != "."; q.Rel = path.Dir(q.Rel) {
+				out.descendants[q] = append(out.descendants[q], task.ID)
 			}
-			rel, relErr := filepath.Rel(promote.BranchRoot, walked)
-			if relErr != nil {
-				return oswalk.Skip(relErr)
-			}
-			add(filepath.ToSlash(rel))
-			return nil
-		})
-		if err != nil {
-			return nil, err
 		}
 	}
-	sort.Strings(files)
-	return files, nil
+	return out, nil
 }
 
-func expandOverlayPromoteFilesMultiRoot(promote PromoteRoots, roots []string) ([]string, error) {
-	seen := map[string]struct{}{}
-	var files []string
-	add := func(qualified string) {
-		qualified = filepath.ToSlash(strings.TrimSpace(qualified))
-		if qualified == "" || qualified == "." || sandbox.HasParentTraversal(qualified) {
-			return
-		}
-		if _, ok := seen[qualified]; ok {
-			return
-		}
-		seen[qualified] = struct{}{}
-		files = append(files, qualified)
-	}
-	for _, raw := range roots {
-		raw = strings.TrimSpace(raw)
-		if raw == "" {
-			continue
-		}
-		// Requested paths are baseline spellings: bare rel paths are
-		// primary-relative and "@label/rel" addresses another attached root.
-		// Resolve each to its structured identity, then stat the branch
-		// location that identity maps to.
-		root, scopeRel, ok := projectroot.ParseBaselinePath(promote.Roots, raw)
-		if !ok || scopeRel == "" || scopeRel == "." {
-			continue
-		}
-		branchAbs, err := branchAbsFor(promote, root.ID, scopeRel)
-		if err != nil {
-			continue
-		}
-		info, err := os.Stat(branchAbs)
-		if err != nil {
-			if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
-				continue
-			}
-			return nil, err
-		}
-		if !info.IsDir() {
-			add(projectroot.BaselineDisplayPath(promote.Roots, root.ID, scopeRel))
-			continue
-		}
-		err = filepath.WalkDir(branchAbs, func(walked string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return oswalk.Skip(walkErr)
-			}
-			if d.IsDir() {
-				return nil
-			}
-			rel, relErr := filepath.Rel(branchAbs, walked)
-			if relErr != nil {
-				return oswalk.Skip(relErr)
-			}
-			add(projectroot.BaselineDisplayPath(promote.Roots, root.ID, scopeRel+"/"+filepath.ToSlash(rel)))
-			return nil
-		})
-		if err != nil {
-			return nil, err
+// A directory removal or replacement also overlaps a file below it.
+// Inventory includes deletions, which no walk of the remaining tree can see.
+func (s promotionSiblings) overlap(identity promoteIdentity) (ids []string, nested bool) {
+	q := layeredfs.QualifiedPath{RootID: identity.RootID, Rel: identity.ScopeRel}
+	ids = idset.UnionSorted(s.exact[q], s.descendants[q])
+	nested = len(s.descendants[q]) > 0
+	for q.Rel = path.Dir(q.Rel); q.Rel != "."; q.Rel = path.Dir(q.Rel) {
+		if parents := s.exact[q]; len(parents) > 0 {
+			nested = true
+			ids = idset.UnionSorted(ids, parents)
 		}
 	}
-	sort.Strings(files)
-	return files, nil
+	return ids, nested
 }
 
 func readPromoteFile(path string) ([]byte, error) {

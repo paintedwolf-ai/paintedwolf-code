@@ -237,7 +237,8 @@ func TestCheckpointManifestChangedEntriesPreservesKindsAndFilter(t *testing.T) {
 		},
 	}
 
-	gotEntries := checkpointManifestChangedEntries(manifest, nil)
+	inspected := inspectCheckpoint(manifest, nil)
+	gotEntries := inspected.Entries
 	wantEntries := []workercompletion.ChangedEntry{
 		{Path: "a", Kind: workercompletion.ChangedEntryKindDirectory},
 		{Path: "a/b", Kind: workercompletion.ChangedEntryKindDirectory},
@@ -248,10 +249,10 @@ func TestCheckpointManifestChangedEntriesPreservesKindsAndFilter(t *testing.T) {
 		{Path: "removed_dir", Kind: workercompletion.ChangedEntryKindDirectory, Deleted: true},
 	}
 	if !reflect.DeepEqual(gotEntries, wantEntries) {
-		t.Fatalf("checkpointManifestChangedEntries =\n%+v\nwant:\n%+v", gotEntries, wantEntries)
+		t.Fatalf("checkpoint entries =\n%+v\nwant:\n%+v", gotEntries, wantEntries)
 	}
 
-	gotPaths := checkpointManifestChangedPaths(manifest, nil)
+	gotPaths := inspected.Paths
 	if len(gotPaths) != len(gotEntries) {
 		t.Fatalf("path count %d != entry count %d", len(gotPaths), len(gotEntries))
 	}

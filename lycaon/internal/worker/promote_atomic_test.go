@@ -230,3 +230,81 @@ func TestIncompletePromotionKeepsTheWorkerFolder(t *testing.T) {
 		})
 	}
 }
+
+type promotionJobs struct {
+	chosen, other *api.WorkerTask
+	stage         string
+}
+
+func (j promotionJobs) Get(id string) (*api.WorkerTask, bool) {
+	if id == j.other.ID {
+		return j.other, true
+	}
+	return j.chosen, id == j.chosen.ID
+}
+func (j promotionJobs) EnsureWorkerBranch(ctx context.Context, id string) (*api.WorkerTask, *worker.BranchLease, worker.BranchEnsureReport, error) {
+	task, _ := j.Get(id)
+	return (&mergeQueueStub{task: task}).EnsureWorkerBranch(ctx, id)
+}
+func (j promotionJobs) ListPendingOverlayPromote(context.Context, string) ([]api.WorkerTask, error) {
+	switch j.stage {
+	case "pending":
+		return nil, os.ErrPermission
+	case "sibling":
+		return []api.WorkerTask{*j.other}, nil
+	}
+	return nil, nil
+}
+func (j promotionJobs) ListLiveOverlaysForSession(context.Context, string) ([]api.WorkerTask, error) {
+	if j.stage == "child" {
+		return []api.WorkerTask{*j.other}, nil
+	}
+	return nil, nil
+}
+
+func TestPromotionPropagatesFailedListings(t *testing.T) {
+	for _, stage := range []string{"plan", "empty", "pending", "sibling", "child"} {
+		t.Run(stage, func(t *testing.T) {
+			primary := t.TempDir()
+			file := filepath.Join(primary, "edit.txt")
+			testutil.FailErr(t, "create project file", os.WriteFile(file, []byte("base"), 0o644))
+			makeTask := func(id string) *api.WorkerTask {
+				branch := filepath.Join(t.TempDir(), "branch")
+				testutil.FailErr(t, "create branch", os.Mkdir(branch, 0o755))
+				baseline := map[string]testbaseline.File{"edit.txt": {Content: "base"}}
+				if stage == "empty" {
+					baseline = nil
+				} else {
+					testutil.FailErr(t, "worker edit", os.WriteFile(filepath.Join(branch, "edit.txt"), []byte(id), 0o644))
+				}
+				task := promoteTask(t, primary, branch, baseline, []string{"edit.txt"})
+				task.ID = id
+				return task
+			}
+			jobs := promotionJobs{chosen: makeTask("chosen"), other: makeTask("another"), stage: stage}
+			jobs.other.Scope.BaseOverlayID = jobs.chosen.ID
+			fail := func(task *api.WorkerTask) {
+				testutil.FailErr(t, "move baseline", os.Rename(task.WorkspaceBaselinePath, task.WorkspaceBaselinePath+".held"))
+			}
+			if stage == "plan" {
+				fail(jobs.chosen)
+			}
+			if stage == "sibling" || stage == "child" {
+				fail(jobs.other)
+			}
+			store := &promotionClaimStore{mergeStoreStub: &mergeStoreStub{status: api.WorkerMergeStatusPending}, onClaim: func() {
+				if stage == "empty" {
+					fail(jobs.chosen)
+				}
+			}}
+			dirs := &promotionFolders{}
+			svc := &worker.MergeService{Queue: jobs, Branches: jobs, Sessions: jobs, Store: store, Workspace: dirs, Reject: mergeRejectFmt(t), DataDir: t.TempDir()}
+			out, err := svc.PromoteOverlay(t.Context(), jobs.chosen.ParentSessionID, jobs.chosen.ID, api.PromoteOverlayInput{})
+			wantClaim := stage == "child" || stage == "empty"
+			if err == nil || store.claimed != wantClaim || store.released != wantClaim || store.status != api.WorkerMergeStatusPending || dirs.released != "" || out.OverlayPromotion != nil {
+				t.Fatalf("claimed %v released %v status %s folder %q result %s error %v", store.claimed, store.released, store.status, dirs.released, out.Status, err)
+			}
+			assertFileContent(t, file, "base")
+		})
+	}
+}
