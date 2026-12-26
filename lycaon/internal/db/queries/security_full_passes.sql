@@ -195,63 +195,78 @@ FROM scan_pass_root_proofs
 WHERE pass_id = sqlc.arg(pass_id)
 ORDER BY root_id, audience;
 
--- Passes with frozen roots whose scans of a root have ended without a proof for
--- the host or for one of the pass's bound sessions.
--- name: ListFullPassesOwingProofs :many
-WITH input AS (SELECT CAST(sqlc.arg(host_audience) AS TEXT) AS host_audience)
-SELECT p.id
-FROM security_full_passes AS p
-CROSS JOIN input
-WHERE p.start_order > 0
-  AND p.required_roots_json != '[]'
-  AND json_valid(p.required_roots_json)
-  AND json_type(p.required_roots_json) = 'array'
-  AND EXISTS (
+-- Owed (pass_id, canonical_path, audience) triples: frozen roots whose scans
+-- have ended without a proof for the host or for one of the pass's sessions.
+-- Empty pass_id selects every pass; non-empty pass_id scopes to that pass.
+-- name: ListOwedPassProofs :many
+WITH input AS (
+  SELECT CAST(sqlc.arg(pass_id) AS TEXT) AS pass_id,
+         CAST(sqlc.arg(host_audience) AS TEXT) AS host_audience,
+         CAST(sqlc.arg(session_audience_suffix) AS TEXT) AS session_audience_suffix
+),
+candidate_roots AS (
+  SELECT p.id AS pass_id,
+         p.start_order,
+         CAST(json_extract(root.value, '$.root_id') AS TEXT) AS root_id,
+         CAST(json_extract(root.value, '$.canonical_path') AS TEXT) AS canonical_path
+  FROM security_full_passes AS p
+  CROSS JOIN input
+  CROSS JOIN json_each(p.required_roots_json) AS root
+  WHERE p.start_order > 0
+    AND (input.pass_id = '' OR p.id = input.pass_id)
+    AND p.required_roots_json != '[]'
+    AND json_valid(p.required_roots_json)
+    AND json_type(p.required_roots_json) = 'array'
+    AND CAST(COALESCE(json_extract(root.value, '$.root_id'), '') AS TEXT) != ''
+    AND CAST(COALESCE(json_extract(root.value, '$.canonical_path'), '') AS TEXT) != ''
+),
+missing_proofs AS (
+  SELECT cr.pass_id, cr.start_order, cr.root_id, cr.canonical_path, input.host_audience AS audience
+  FROM candidate_roots AS cr
+  CROSS JOIN input
+  WHERE NOT EXISTS (
     SELECT 1
-    FROM json_each(p.required_roots_json) AS root
-    WHERE CAST(COALESCE(json_extract(root.value, '$.root_id'), '') AS TEXT) != ''
-      AND CAST(COALESCE(json_extract(root.value, '$.canonical_path'), '') AS TEXT) != ''
-      AND EXISTS (
-        SELECT 1
-        FROM assessment_scan_bindings AS binding
-        JOIN code_scans AS scan ON scan.id = binding.scan_id
-        WHERE binding.assessment_id = p.id
-          AND scan.canonical_path = CAST(json_extract(root.value, '$.canonical_path') AS TEXT)
-      )
-      AND NOT EXISTS (
-        SELECT 1
-        FROM assessment_scan_bindings AS binding
-        JOIN code_scans AS scan ON scan.id = binding.scan_id
-        WHERE binding.assessment_id = p.id
-          AND scan.canonical_path = CAST(json_extract(root.value, '$.canonical_path') AS TEXT)
-          AND scan.status IN ('pending', 'running')
-      )
-      AND NOT EXISTS (
-        SELECT 1
-        FROM scan_series AS series
-        WHERE series.canonical_path = CAST(json_extract(root.value, '$.canonical_path') AS TEXT)
-          AND (series.desired_pass_id = p.id OR series.dispatch_pass_id = p.id)
-      )
-      AND (
-        NOT EXISTS (
-          SELECT 1
-          FROM scan_pass_root_proofs AS proof
-          WHERE proof.pass_id = p.id
-            AND proof.root_id = CAST(json_extract(root.value, '$.root_id') AS TEXT)
-            AND proof.audience = input.host_audience
-        )
-        OR EXISTS (
-          SELECT 1
-          FROM full_pass_session_bindings AS sess
-          WHERE sess.pass_id = p.id
-            AND NOT EXISTS (
-              SELECT 1
-              FROM scan_pass_root_proofs AS proof
-              WHERE proof.pass_id = p.id
-                AND proof.root_id = CAST(json_extract(root.value, '$.root_id') AS TEXT)
-                AND proof.audience = sess.session_id || ':workflow'
-            )
-        )
-      )
+    FROM scan_pass_root_proofs AS proof
+    WHERE proof.pass_id = cr.pass_id
+      AND proof.root_id = cr.root_id
+      AND proof.audience = input.host_audience
   )
-ORDER BY p.start_order, p.id;
+  UNION ALL
+  SELECT cr.pass_id, cr.start_order, cr.root_id, cr.canonical_path,
+         trim(sess.session_id) || input.session_audience_suffix AS audience
+  FROM candidate_roots AS cr
+  CROSS JOIN input
+  JOIN full_pass_session_bindings AS sess ON sess.pass_id = cr.pass_id
+  WHERE trim(sess.session_id) != ''
+    AND NOT EXISTS (
+      SELECT 1
+      FROM scan_pass_root_proofs AS proof
+      WHERE proof.pass_id = cr.pass_id
+        AND proof.root_id = cr.root_id
+        AND proof.audience = trim(sess.session_id) || input.session_audience_suffix
+    )
+)
+SELECT mp.pass_id, mp.canonical_path, mp.audience
+FROM missing_proofs AS mp
+WHERE EXISTS (
+    SELECT 1
+    FROM assessment_scan_bindings AS binding
+    JOIN code_scans AS scan ON scan.id = binding.scan_id
+    WHERE binding.assessment_id = mp.pass_id
+      AND scan.canonical_path = mp.canonical_path
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM assessment_scan_bindings AS binding
+    JOIN code_scans AS scan ON scan.id = binding.scan_id
+    WHERE binding.assessment_id = mp.pass_id
+      AND scan.canonical_path = mp.canonical_path
+      AND scan.status IN ('pending', 'running')
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM scan_series AS series
+    WHERE series.canonical_path = mp.canonical_path
+      AND (series.desired_pass_id = mp.pass_id OR series.dispatch_pass_id = mp.pass_id)
+  )
+ORDER BY mp.start_order, mp.pass_id, mp.canonical_path, mp.audience;

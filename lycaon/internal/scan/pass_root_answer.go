@@ -165,6 +165,8 @@ func (p PassRecord) WantedScanners(rootID string) []string {
 	return p.RequiredRoots[i].WantedScanners(p.Scanners)
 }
 
+const sessionProofAudienceSuffix = ":workflow"
+
 // SessionProofAudience is the recipient a session's pass proofs are bound to.
 // Durable proofs, SQL answers and the workflow gate all name it.
 func SessionProofAudience(sessionID string) string {
@@ -172,5 +174,5 @@ func SessionProofAudience(sessionID string) string {
 	if sessionID == "" {
 		return ""
 	}
-	return sessionID + ":workflow"
+	return sessionID + sessionProofAudienceSuffix
 }

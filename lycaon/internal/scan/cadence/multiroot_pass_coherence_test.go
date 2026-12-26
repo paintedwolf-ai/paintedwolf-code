@@ -3,11 +3,13 @@ package cadence
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -455,10 +457,10 @@ func TestOwedProofsRecoverAfterRestartWithoutNewScan(t *testing.T) {
 
 	checkOwedAndGap := func(label string) {
 		t.Helper()
-		owed, err := f.store.FullPasses.PassIDsOwingProofs(t.Context())
-		testutil.FailErr(t, label+" PassIDsOwingProofs", err)
-		if !slices.Contains(owed, p2.ID) {
-			t.Fatalf("%s: owed passes = %v, want %s", label, owed, p2.ID)
+		owed, err := f.store.FullPasses.OwedPassProofs(t.Context(), "")
+		testutil.FailErr(t, label+" OwedPassProofs", err)
+		if !slices.ContainsFunc(owed, func(o scanbase.OwedPassProof) bool { return o.PassID == p2.ID }) {
+			t.Fatalf("%s: owed proofs = %+v, want entries for %s", label, owed, p2.ID)
 		}
 
 		readers := &recordrelations.Readers{}
@@ -520,10 +522,10 @@ func TestOwedProofsRecoverAfterRestartWithoutNewScan(t *testing.T) {
 	f.svc.ProofPersistHook = nil
 	f.svc.Tick(t.Context())
 
-	owedAfter, err := f.store.FullPasses.PassIDsOwingProofs(t.Context())
-	testutil.FailErr(t, "PassIDsOwingProofs after reconcile", err)
+	owedAfter, err := f.store.FullPasses.OwedPassProofs(t.Context(), "")
+	testutil.FailErr(t, "OwedPassProofs after reconcile", err)
 	if len(owedAfter) != 0 {
-		t.Fatalf("owed passes after reconcile = %v, want empty", owedAfter)
+		t.Fatalf("owed proofs after reconcile = %+v, want empty", owedAfter)
 	}
 
 	scansAfter, err := f.store.FullPasses.PassScans(t.Context(), p2.ID)
@@ -556,4 +558,288 @@ func TestOwedProofsRecoverAfterRestartWithoutNewScan(t *testing.T) {
 	if st := f.gateStatus(t, "wf-a", "sess-a", "complete"); st.Status != api.ObligationStatusComplete {
 		t.Fatalf("complete gate after reconcile = %q (err=%q), want complete", st.Status, st.Error)
 	}
+}
+
+func TestOwedPassProofsInvariantAcrossSequences(t *testing.T) {
+	cases := []struct {
+		name         string
+		bindSecond   bool
+		coverageB    api.ScanCoverageStatus
+		failB        bool
+		dropHostA    bool
+		dropChatA    bool
+		dropReadB    bool
+		restartFirst bool
+	}{
+		{name: "host_only_fault_complete", dropHostA: true, coverageB: api.ScanCoverageComplete},
+		{name: "chat_only_fault_complete", dropChatA: true, coverageB: api.ScanCoverageComplete},
+		{name: "read_fault_two_sessions_partial", bindSecond: true, dropReadB: true, coverageB: api.ScanCoveragePartial, restartFirst: true},
+		{name: "all_faults_with_failed_scan", bindSecond: true, dropHostA: true, dropChatA: true, dropReadB: true, failB: true, restartFirst: true},
+		{name: "host_and_chat_fault_partial_restart", dropHostA: true, dropChatA: true, coverageB: api.ScanCoveragePartial, restartFirst: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTwoFolderFixture(t)
+			pass := f.requestAll(t, "wf-a", "sess-a", nil)
+			if tc.bindSecond {
+				if joined := f.requestAll(t, "wf-b", "sess-b", nil); joined.ID != pass.ID {
+					t.Fatalf("sess-b started %s instead of joining %s", joined.ID, pass.ID)
+				}
+			}
+			scans := f.claimPassScans(t, pass.ID, 3)
+			scanIDs := make([]string, 0, len(scans))
+			for _, sc := range scans {
+				scanIDs = append(scanIDs, sc.ID)
+			}
+			slices.Sort(scanIDs)
+
+			var hostDropped, chatDropped, readDropped bool
+			f.svc.ProofPersistHook = func(_ context.Context, proof scanbase.PassRootProof) error {
+				if proof.PassID != pass.ID || proof.RootID != "root-a" {
+					return nil
+				}
+				if tc.dropHostA && proof.Audience == scanbase.PassCompletionAudience && !hostDropped {
+					hostDropped = true
+					return errors.New("injected host fault")
+				}
+				if tc.dropChatA && proof.Audience == scanbase.SessionProofAudience("sess-a") && !chatDropped {
+					chatDropped = true
+					return errors.New("injected chat fault")
+				}
+				return nil
+			}
+			lastB := scans[pairKey{f.pathB, "lycaon-secrets"}]
+			f.svc.PassIDsReadHook = func(_ context.Context, scanID string) error {
+				if tc.dropReadB && scanID == lastB.ID && !readDropped {
+					readDropped = true
+					return errors.New("injected read fault")
+				}
+				return nil
+			}
+
+			f.completeScan(t, scans[pairKey{f.pathA, "lycaon-sast"}], api.ScanCoverageComplete)
+			f.completeScan(t, scans[pairKey{f.pathB, "lycaon-sast"}], api.ScanCoverageComplete)
+			if tc.failB {
+				f.failScan(t, lastB, "secondary failed")
+			} else {
+				f.completeScan(t, lastB, tc.coverageB)
+			}
+			if tc.restartFirst {
+				f.restart(t)
+			}
+			f.svc.ProofPersistHook = nil
+			f.svc.PassIDsReadHook = nil
+
+			assertAgreement := func(phase string) []scanbase.OwedPassProof {
+				t.Helper()
+				allOwed, err := f.store.FullPasses.OwedPassProofs(t.Context(), "")
+				testutil.FailErr(t, phase+" OwedPassProofs(all)", err)
+				passOwed, err := f.store.FullPasses.OwedPassProofs(t.Context(), pass.ID)
+				testutil.FailErr(t, phase+" OwedPassProofs(pass)", err)
+				if !slices.Equal(allOwed, passOwed) {
+					t.Fatalf("%s: all owed %+v != pass owed %+v", phase, allOwed, passOwed)
+				}
+				recs, err := f.store.FullPasses.ListAllPasses(t.Context())
+				testutil.FailErr(t, phase+" ListAllPasses", err)
+				idx := slices.IndexFunc(recs, func(r scanbase.PassRecord) bool { return r.PassID == pass.ID })
+				if idx < 0 {
+					t.Fatalf("%s: pass %s missing from ListAllPasses", phase, pass.ID)
+				}
+				if recs[idx].ProofsOwed != int64(len(passOwed)) {
+					t.Fatalf("%s: pass ProofsOwed=%d != query len=%d (%+v)", phase, recs[idx].ProofsOwed, len(passOwed), passOwed)
+				}
+				return passOwed
+			}
+
+			before := assertAgreement("before round")
+			if len(before) == 0 {
+				t.Fatal("expected at least one owed proof before scheduler round")
+			}
+
+			var repaired []scanbase.OwedPassProof
+			f.svc.ProofPersistHook = func(_ context.Context, proof scanbase.PassRootProof) error {
+				path := f.pathA
+				if proof.RootID == "root-b" {
+					path = f.pathB
+				}
+				repaired = append(repaired, scanbase.OwedPassProof{
+					PassID:        proof.PassID,
+					CanonicalPath: path,
+					Audience:      proof.Audience,
+				})
+				return nil
+			}
+			f.svc.Tick(t.Context())
+			f.svc.ProofPersistHook = nil
+
+			for _, item := range before {
+				if !slices.Contains(repaired, item) {
+					t.Fatalf("owed proof %+v was not repaired by scheduler round (repaired=%+v)", item, repaired)
+				}
+			}
+			after := assertAgreement("after round")
+			if len(after) != 0 {
+				t.Fatalf("expected zero owed proofs after storing round, got %+v", after)
+			}
+
+			scansAfter, err := f.store.FullPasses.PassScans(t.Context(), pass.ID)
+			testutil.FailErr(t, "PassScans after round", err)
+			gotIDs := make([]string, 0, len(scansAfter))
+			for _, sc := range scansAfter {
+				gotIDs = append(gotIDs, sc.ID)
+			}
+			slices.Sort(gotIDs)
+			if !slices.Equal(gotIDs, scanIDs) {
+				t.Fatalf("scans changed during proof repair: got %v, want %v", gotIDs, scanIDs)
+			}
+		})
+	}
+}
+
+func TestOwedPassProofsQueryPlanAndScale1000Passes(t *testing.T) {
+	database := testdbfixture.Open(t, "owed-proofs-1000.db")
+	store := scanbase.NewSQLStore(database)
+	testdbseed.InsertSession(t, database, "sess-scale", testdbseed.DefaultProjectID)
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	tx, err := database.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin seed tx", err)
+	const rootsJSON = `[{"root_id":"root-a","incarnation":"v1","project_id":"proj-scale","canonical_path":"/repo/a"},{"root_id":"root-b","incarnation":"v1","project_id":"proj-scale","canonical_path":"/repo/b"}]`
+	for i := 1; i <= 1000; i++ {
+		passID := fmt.Sprintf("pass-%04d", i)
+		_, err = tx.ExecContext(t.Context(), `
+			INSERT INTO security_full_passes (id, canonical_path, scanners_json, trigger, requested_at, started_at, required_roots_json, start_order)
+			VALUES (?, '/repo/a', '["lycaon-sast"]', 'manual', ?, ?, ?, ?)
+		`, passID, now, now, rootsJSON, i)
+		testutil.FailErr(t, "insert pass", err)
+		_, err = tx.ExecContext(t.Context(), `
+			INSERT INTO security_assessments (id, canonical_path, source_snapshot_id, required_scanners_json, is_complete, target_kind, trigger, created_at)
+			VALUES (?, '/repo/a', 'snap-1', '["lycaon-sast"]', 1, 'full', 'manual', ?)
+		`, passID, now)
+		testutil.FailErr(t, "insert assessment", err)
+		_, err = tx.ExecContext(t.Context(), `
+			INSERT INTO full_pass_session_bindings (pass_id, session_id, created_at) VALUES (?, 'sess-scale', ?)
+		`, passID, now)
+		testutil.FailErr(t, "bind session", err)
+		for _, r := range []struct{ id, path string }{{"root-a", "/repo/a"}, {"root-b", "/repo/b"}} {
+			scanID := fmt.Sprintf("scan-%04d-%s", i, r.id)
+			_, err = tx.ExecContext(t.Context(), `
+				INSERT INTO code_scans (id, canonical_path, categories_json, scanner_id, status, created_at, completed_at, source_snapshot_id, reuse_key)
+				VALUES (?, ?, '["sast"]', 'lycaon-sast', 'complete', ?, ?, 'snap-1', ?)
+			`, scanID, r.path, now, now, scanID)
+			testutil.FailErr(t, "insert scan", err)
+			_, err = tx.ExecContext(t.Context(), `
+				INSERT INTO assessment_scan_bindings (assessment_id, scan_id, created_at) VALUES (?, ?, ?)
+			`, passID, scanID, now)
+			testutil.FailErr(t, "bind scan", err)
+			if i == 1000 && r.id == "root-b" {
+				continue
+			}
+			for _, aud := range []string{scanbase.PassCompletionAudience, scanbase.SessionProofAudience("sess-scale")} {
+				_, err = tx.ExecContext(t.Context(), `
+					INSERT INTO scan_pass_root_proofs (pass_id, root_id, incarnation, operation, result_digest, inventory_revision, audience, complete, withheld, proof_digest, recorded_at)
+					VALUES (?, ?, 'v1', 'scan_totals_for_pass', 'rd', 'rev', ?, 1, 0, 'pd', ?)
+				`, passID, r.id, aud, now)
+				testutil.FailErr(t, "insert proof", err)
+			}
+		}
+	}
+	testutil.FailErr(t, "commit seed tx", tx.Commit())
+
+	const iterations = 20
+	start := time.Now()
+	var got []scanbase.OwedPassProof
+	for range iterations {
+		got, err = store.FullPasses.OwedPassProofs(t.Context(), "")
+		testutil.FailErr(t, "OwedPassProofs(1000 passes)", err)
+	}
+	elapsed := time.Since(start) / iterations
+	if len(got) != 2 || got[0].PassID != "pass-1000" || got[0].CanonicalPath != "/repo/b" {
+		t.Fatalf("owed proofs = %+v, want 2 owed proofs on pass-1000 /repo/b", got)
+	}
+	t.Logf("1000-pass OwedPassProofs average over %d runs: %v (rows=%d)", iterations, elapsed, len(got))
+
+	// Record EXPLAIN QUERY PLAN for the exact ListOwedPassProofs query.
+	rows, err := database.QueryContext(t.Context(), `EXPLAIN QUERY PLAN
+WITH input AS (
+  SELECT CAST(?1 AS TEXT) AS pass_id,
+         CAST(?2 AS TEXT) AS host_audience,
+         CAST(?3 AS TEXT) AS session_audience_suffix
+),
+candidate_roots AS (
+  SELECT p.id AS pass_id,
+         p.start_order,
+         CAST(json_extract(root.value, '$.root_id') AS TEXT) AS root_id,
+         CAST(json_extract(root.value, '$.canonical_path') AS TEXT) AS canonical_path
+  FROM security_full_passes AS p
+  CROSS JOIN input
+  CROSS JOIN json_each(p.required_roots_json) AS root
+  WHERE p.start_order > 0
+    AND (input.pass_id = '' OR p.id = input.pass_id)
+    AND p.required_roots_json != '[]'
+    AND json_valid(p.required_roots_json)
+    AND json_type(p.required_roots_json) = 'array'
+    AND CAST(COALESCE(json_extract(root.value, '$.root_id'), '') AS TEXT) != ''
+    AND CAST(COALESCE(json_extract(root.value, '$.canonical_path'), '') AS TEXT) != ''
+),
+missing_proofs AS (
+  SELECT cr.pass_id, cr.start_order, cr.root_id, cr.canonical_path, input.host_audience AS audience
+  FROM candidate_roots AS cr
+  CROSS JOIN input
+  WHERE NOT EXISTS (
+    SELECT 1
+    FROM scan_pass_root_proofs AS proof
+    WHERE proof.pass_id = cr.pass_id
+      AND proof.root_id = cr.root_id
+      AND proof.audience = input.host_audience
+  )
+  UNION ALL
+  SELECT cr.pass_id, cr.start_order, cr.root_id, cr.canonical_path,
+         trim(sess.session_id) || input.session_audience_suffix AS audience
+  FROM candidate_roots AS cr
+  CROSS JOIN input
+  JOIN full_pass_session_bindings AS sess ON sess.pass_id = cr.pass_id
+  WHERE trim(sess.session_id) != ''
+    AND NOT EXISTS (
+      SELECT 1
+      FROM scan_pass_root_proofs AS proof
+      WHERE proof.pass_id = cr.pass_id
+        AND proof.root_id = cr.root_id
+        AND proof.audience = trim(sess.session_id) || input.session_audience_suffix
+    )
+)
+SELECT mp.pass_id, mp.canonical_path, mp.audience
+FROM missing_proofs AS mp
+WHERE EXISTS (
+    SELECT 1
+    FROM assessment_scan_bindings AS binding
+    JOIN code_scans AS scan ON scan.id = binding.scan_id
+    WHERE binding.assessment_id = mp.pass_id
+      AND scan.canonical_path = mp.canonical_path
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM assessment_scan_bindings AS binding
+    JOIN code_scans AS scan ON scan.id = binding.scan_id
+    WHERE binding.assessment_id = mp.pass_id
+      AND scan.canonical_path = mp.canonical_path
+      AND scan.status IN ('pending', 'running')
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM scan_series AS series
+    WHERE series.canonical_path = mp.canonical_path
+      AND (series.desired_pass_id = mp.pass_id OR series.dispatch_pass_id = mp.pass_id)
+  )
+ORDER BY mp.start_order, mp.pass_id, mp.canonical_path, mp.audience`, "", scanbase.PassCompletionAudience, strings.TrimPrefix(scanbase.SessionProofAudience("x"), "x"))
+	testutil.FailErr(t, "EXPLAIN QUERY PLAN", err)
+	defer rows.Close()
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		testutil.FailErr(t, "scan plan row", rows.Scan(&id, &parent, &notused, &detail))
+		t.Logf("plan[%d/%d]: %s", id, parent, detail)
+	}
+	testutil.FailErr(t, "plan rows err", rows.Err())
 }
