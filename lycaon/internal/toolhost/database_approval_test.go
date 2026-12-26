@@ -69,3 +69,35 @@ func TestDatabaseApprovalIdentifiesTheExecutedStatement(t *testing.T) {
 		})
 	}
 }
+
+func TestDatabaseApprovalRequiresUTF8Input(t *testing.T) {
+	f, _, frame, _ := recordsFixture(t, []string{"root"})
+	const command = `sqlite3 "$db/root.db"`
+	if got := callComposedProgram(t, f, command+` "CREATE TABLE work(name TEXT); INSERT INTO work VALUES ('�');"`); got.Status != 0 {
+		t.Fatalf("seed row: %+v", got)
+	}
+	entry, err := frame.Lookup("root.db")
+	testutil.FailErr(t, "root database", err)
+	in, err := frame.ReviewOperand(entry, parityBudget{}, false)
+	testutil.FailErr(t, "review database", err)
+	meta, err := shell.Inspect(t.Context(), in)
+	testutil.FailErr(t, "generation", err)
+	run := func(input string, reason shell.ErrorKind) {
+		t.Helper()
+		testutil.FailErr(t, "write input", os.WriteFile(filepath.Join(f.Dir, "input.sql"), []byte(input), 0600))
+		got := callComposedProgram(t, f, command+" < input.sql")
+		if got.Status == 0 || got.Refusal == nil || got.Refusal.Details["database_reason"] != string(reason) {
+			t.Errorf("input %q: want %s, got %+v", input, reason, got)
+		}
+	}
+	for _, bad := range []string{"\xff", "\xfe"} {
+		run("DELETE FROM work WHERE name = '"+bad+"'", shell.Syntax)
+		run(".parameter set :name '"+bad+"'\nDELETE FROM work WHERE name = :name", shell.Syntax)
+	}
+	plans, err := frame.PendingWrites(t.Context(), entry, meta.Generation, parityBudget{})
+	testutil.FailErr(t, "pending writes", err)
+	if len(plans) != 0 {
+		t.Fatalf("invalid inputs left %d decisions", len(plans))
+	}
+	run("DELETE FROM work WHERE name = '�'", shell.ReviewRequired)
+}
