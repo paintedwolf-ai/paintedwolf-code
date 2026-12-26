@@ -47,7 +47,7 @@ func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any,
 		return nil, 0, err
 	}
 	actor := workerrecords.Actor{SessionID: job.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: job.ParentSessionID}
-	w, err := s.Reader.Records.Worker(ctx, actor, round.WorkerID)
+	w, err := s.Reader.Records.WorkerIdentity(ctx, actor, round.WorkerID)
 	if err != nil {
 		return nil, 0, err
 	}

@@ -126,6 +126,11 @@ func (s *Service) reconcileBlueprintLegs(
 	var withdrawn []string
 
 	for _, w := range existing {
+		if w.ClosedAt == "" && w.Damage != nil {
+			return SeedResult{}, w.Damage
+		}
+	}
+	for _, w := range existing {
 		if w.ClosedAt != "" {
 			continue
 		}

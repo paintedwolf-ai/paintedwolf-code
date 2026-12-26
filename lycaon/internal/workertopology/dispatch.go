@@ -38,6 +38,14 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 		return nil, fmt.Errorf("topology batch %q is aborted", batchID)
 	}
 
+	actor := coordinatorActorForSession(batchCopy.SessionID)
+	record, err := r.Records.Worker(ctx, actor, unitCopy.WorkerID)
+	if err != nil {
+		return nil, err
+	}
+	if record.ClosedAt != "" {
+		return nil, workerrecords.ErrWorkerClosed
+	}
 	mode := api.TaskScopeModeRead
 	if strings.TrimSpace(unitCopy.AgentType) == orchestration.ProfileImplementer {
 		mode = api.TaskScopeModeWrite
@@ -51,6 +59,9 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 		workflowWorkID = unitCopy.WorkID
 	}
 	prompt := strings.TrimSpace(unitCopy.Prompt)
+	if prompt == "" {
+		prompt = strings.TrimSpace(record.Charter.Goal)
+	}
 	if prompt == "" {
 		prompt = strings.TrimSpace(unitCopy.WorkID)
 	}
@@ -80,7 +91,6 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 	if err != nil {
 		return nil, err
 	}
-	actor := coordinatorActorForSession(batchCopy.SessionID)
 	roundOp := workerrecords.Op{ID: "topology:" + batchID + ":round:" + unitID}
 	if _, err := r.Records.AdmitRound(ctx, actor, roundOp, unitCopy.WorkerID, workerrecords.RoundSpec{
 		JobID:           jobID,

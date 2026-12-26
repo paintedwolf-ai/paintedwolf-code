@@ -109,7 +109,7 @@ func (r *Runtime) workerBaseRevision(ctx context.Context, task *wire.WorkerTask,
 		return ""
 	}
 	parentID := strings.TrimSpace(task.ParentSessionID)
-	w, err := r.Records.Worker(ctx, workerrecords.Actor{
+	w, err := r.Records.WorkerIdentity(ctx, workerrecords.Actor{
 		SessionID:   parentID,
 		Role:        workerrecords.RoleCoordinator,
 		PrincipalID: parentID,

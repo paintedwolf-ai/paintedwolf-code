@@ -288,6 +288,12 @@ func (s *Store) Worker(ctx context.Context, actor Actor, workerID string) (Worke
 	return workerFromRow(w)
 }
 
+// WorkerIdentity reads metadata for a listing or notice even when the
+// instructions cannot be used. The returned worker carries any damage.
+func (s *Store) WorkerIdentity(ctx context.Context, actor Actor, id string) (Worker, error) {
+	return projectIdentity(s.Worker(ctx, actor, id))
+}
+
 // ResolveHistoryIdentity finds a job, worker record, or child session on the actor's roster.
 func (s *Store) ResolveHistoryIdentity(ctx context.Context, actor Actor, identity string) (Worker, error) {
 	if err := actor.check(); err != nil {
@@ -300,7 +306,7 @@ func (s *Store) ResolveHistoryIdentity(ctx context.Context, actor Actor, identit
 	if err != nil {
 		return Worker{}, err
 	}
-	return projectIdentity(s.Worker(ctx, actor, id))
+	return s.WorkerIdentity(ctx, actor, id)
 }
 
 // Resolve finds a worker by name in the actor's own session.

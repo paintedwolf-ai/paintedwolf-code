@@ -28,6 +28,9 @@ type RoundAdmissionRequest struct {
 // write-path overlap between Blueprint workers.
 func (s *Service) CheckRoundAdmission(ctx context.Context, req RoundAdmissionRequest) error {
 	w := req.Worker
+	if w.Damage != nil {
+		return w.Damage
+	}
 	if w.BlueprintPath != "" {
 		if err := s.checkBlueprintApproval(ctx, req.Actor.SessionID, req.ProjectID, w.BlueprintPath, req.Tool); err != nil {
 			return err
@@ -165,6 +168,9 @@ func (s *Service) checkBlueprintWriteOverlap(
 		// Ordered workers may share paths; only concurrent ones collide.
 		if workerDependsOn(depsByWorker, target.ID, peer.ID) || workerDependsOn(depsByWorker, peer.ID, target.ID) {
 			continue
+		}
+		if peer.Damage != nil {
+			return peer.Damage
 		}
 		if PathsOverlap(paths, peer.Files) {
 			return planReject(tool, "blueprint_write_path_overlap", map[string]any{
@@ -384,6 +390,9 @@ func (s *Service) findPlannedWorker(ctx context.Context, actor workerrecords.Act
 		candidates = inPhase
 	}
 	if len(candidates) == 1 {
+		if candidates[0].Damage != nil {
+			return workerrecords.Worker{}, false, candidates[0].Damage
+		}
 		return candidates[0], true, nil
 	}
 	if len(elsewhere) > 0 {

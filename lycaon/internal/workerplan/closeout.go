@@ -66,8 +66,11 @@ func unsettled(w workerrecords.Worker, gap Gap) CloseoutVerdict {
 func (s *Service) CheckSessionCloseout(ctx context.Context, sessionID, workspacePath string) (CloseoutVerdict, error) {
 	actor := coordinator(sessionID)
 	planned, err := s.plannedWorkers(ctx, actor)
-	if err != nil || len(planned) == 0 {
-		return settled(), err
+	if err != nil {
+		return CloseoutVerdict{}, err
+	}
+	if len(planned) == 0 {
+		return settled(), nil
 	}
 	for _, w := range planned {
 		verdict, err := s.checkWorkerCloseout(ctx, actor, w, workspacePath)
@@ -104,6 +107,9 @@ func (s *Service) plannedWorkers(ctx context.Context, actor workerrecords.Actor)
 	}
 	var planned []workerrecords.Worker
 	for _, w := range workers {
+		if w.ClosedAt == "" && w.Damage != nil {
+			return nil, w.Damage
+		}
 		if w.ClosedAt == "" && (w.BlueprintPath != "" || len(w.Criteria) > 0) {
 			planned = append(planned, w)
 		}
@@ -224,6 +230,9 @@ func (s *Service) SessionWorkIDs(ctx context.Context, sessionID string) ([]strin
 	}
 	var out []string
 	for _, w := range workers {
+		if w.ClosedAt == "" && w.Damage != nil {
+			return nil, w.Damage
+		}
 		if w.ClosedAt != "" || (w.BlueprintPath == "" && len(w.Criteria) == 0 && w.WorkflowWorkID == "") {
 			continue
 		}

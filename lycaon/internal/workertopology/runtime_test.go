@@ -201,3 +201,51 @@ func TestUnitIsNotFinishedByAFailedJobRead(t *testing.T) {
 		t.Fatalf("unit once its job can be read = %q, want running", got.Status)
 	}
 }
+
+func TestDamagedWorkflowUnitLeavesPeerDispatchable(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "damaged.db")
+	const sessionID, runID = "coordinator", "workflow"
+	testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
+	insertWorkflowRun(t, sqlDB, runID, sessionID)
+	records := workerrecords.New(sqlDB)
+	queue := worker.NewSQLServices(sqlDB, 8).Queue
+	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
+	rt := workertopology.New(records, queue)
+	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
+		SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(),
+		WorkflowRunID: runID, Pattern: orchestration.TopologyPipeline,
+	}, []orchestration.TopologyUnit{
+		{ID: "read", WorkID: "scan", AgentType: "path-explorer", Prompt: "Scan paths", Phase: "triage"},
+		{ID: "review", WorkID: "verify", AgentType: "code-reviewer", Prompt: "Review fix", Phase: "triage"},
+	})
+	testutil.FailErr(t, "create workflow units", err)
+	_, err = sqlDB.ExecContext(ctx, "UPDATE workers SET charter_json='[]' WHERE id=?", units[0].WorkerID)
+	testutil.FailErr(t, "damage worker", err)
+	rows, err := records.ByWorkflowRun(ctx, runID)
+	testutil.FailErr(t, "workflow workers", err)
+	if len(rows) != 2 {
+		t.Fatalf("workflow workers=%d", len(rows))
+	}
+	for _, row := range rows {
+		if (row.ID == units[0].WorkerID) != (row.Damage != nil) {
+			t.Fatalf("wrong damage on %+v", row)
+		}
+	}
+	listed, err := rt.ListUnits(ctx, batch.ID)
+	testutil.FailErr(t, "list units", err)
+	if len(listed) != 2 {
+		t.Fatalf("workflow units=%d", len(listed))
+	}
+	if _, err := rt.DispatchUnit(ctx, batch.ID, units[0].ID); !errors.Is(err, db.ErrDamaged) {
+		t.Errorf("dispatch damaged unit: %v", err)
+	}
+	var n int
+	err = sqlDB.QueryRowContext(ctx, "SELECT COUNT(*) FROM worker_jobs WHERE parent_session_id=?", sessionID).Scan(&n)
+	testutil.FailErr(t, "count held jobs", err)
+	if n != 0 {
+		t.Errorf("left %d jobs", n)
+	}
+	_, err = rt.DispatchUnit(ctx, batch.ID, units[1].ID)
+	testutil.FailErr(t, "dispatch peer", err)
+}
