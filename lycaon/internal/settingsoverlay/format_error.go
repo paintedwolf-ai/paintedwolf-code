@@ -18,6 +18,7 @@ type FormatFault string
 
 const (
 	FormatFaultUnreadable        FormatFault = "unreadable"
+	FormatFaultBrokenLink        FormatFault = "broken_link"
 	FormatFaultFileMissing       FormatFault = "file_missing"
 	FormatFaultNotYAML           FormatFault = "not_yaml"
 	FormatFaultSeveralDocuments  FormatFault = "several_documents"
@@ -31,7 +32,7 @@ const (
 // FormatFaults lists every fault a format file can have.
 func FormatFaults() []FormatFault {
 	return []FormatFault{
-		FormatFaultUnreadable, FormatFaultFileMissing, FormatFaultNotYAML, FormatFaultSeveralDocuments, FormatFaultMissing,
+		FormatFaultUnreadable, FormatFaultBrokenLink, FormatFaultFileMissing, FormatFaultNotYAML, FormatFaultSeveralDocuments, FormatFaultMissing,
 		FormatFaultNotWholeNumber, FormatFaultNotPositive, FormatFaultTooOldForArtifact, FormatFaultTooNew,
 	}
 }
@@ -40,6 +41,7 @@ func FormatFaults() []FormatFault {
 // is wrong in it and which formats it may declare.
 type FormatError struct {
 	Path    string
+	Target  string
 	Fault   FormatFault
 	Found   int
 	Minimum int
@@ -64,6 +66,9 @@ func (e *FormatError) kind() error {
 
 func (e *FormatError) Error() string {
 	text := fmt.Sprintf("%v: %s: %s", e.kind(), e.Path, e.Fault)
+	if e.Target != "" {
+		text += " -> " + e.Target
+	}
 	if e.Cause != nil {
 		text += ": " + e.Cause.Error()
 	}
@@ -98,6 +103,9 @@ func (e *FormatError) NoticeContext() map[string]any {
 	}
 	if e.Artifact != "" {
 		out["artifact"] = e.Artifact
+	}
+	if e.Target != "" {
+		out["target"] = e.Target
 	}
 	if e.File != nil {
 		out["open_target"] = e.File

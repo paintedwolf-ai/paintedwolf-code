@@ -197,6 +197,66 @@ func TestCreateCurrentFormatNeverModifiesExistingFile(t *testing.T) {
 	}
 }
 
+func TestBrokenSymlinkFormatFile(t *testing.T) {
+	// 1. Broken symlink is reported as FormatFaultBrokenLink (naming link & target)
+	//    and left untouched by CheckFormat, CreateCurrentFormat, and EnsureCurrentFormat.
+	root := t.TempDir()
+	testutil.FailErr(t, "mkdir overlay", os.MkdirAll(Dir(root), 0o700))
+	linkPath := FormatPath(root)
+	missingTarget := filepath.Join(Dir(root), "missing-target.yaml")
+	testutil.FailErr(t, "create broken symlink", os.Symlink(missingTarget, linkPath))
+
+	assertBroken := func(op string, err error) {
+		t.Helper()
+		var fe *FormatError
+		if !errors.As(err, &fe) || fe.Fault != FormatFaultBrokenLink || fe.Path != linkPath || fe.Target != missingTarget {
+			t.Fatalf("%s = %v, want FormatFaultBrokenLink path=%q target=%q", op, err, linkPath, missingTarget)
+		}
+		info, lstatErr := os.Lstat(linkPath)
+		if lstatErr != nil || info.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("%s replaced broken symlink: lstat=%v mode=%v", op, lstatErr, info)
+		}
+		gotTarget, readlinkErr := os.Readlink(linkPath)
+		if readlinkErr != nil || gotTarget != missingTarget {
+			t.Fatalf("%s changed symlink target to %q (err=%v)", op, gotTarget, readlinkErr)
+		}
+		ctx := fe.NoticeContext()
+		if ctx["fault"] != string(FormatFaultBrokenLink) || ctx["target"] != missingTarget || ctx["path"] != linkPath {
+			t.Fatalf("%s notice context = %+v", op, ctx)
+		}
+	}
+
+	assertBroken("CheckFormat", CheckFormat(root))
+	assertBroken("CreateCurrentFormat", CreateCurrentFormat(root))
+	assertBroken("EnsureCurrentFormat", EnsureCurrentFormat(root))
+
+	// 2. Broken symlink appearing between check and rename in CreateCurrentFormat.
+	raced := t.TempDir()
+	testutil.FailErr(t, "mkdir raced overlay", os.MkdirAll(Dir(raced), 0o700))
+	racedLink := FormatPath(raced)
+	racedTarget := filepath.Join(Dir(raced), "nowhere.yaml")
+	prevHook := testHookBeforeCreateCommit
+	testHookBeforeCreateCommit = func() error {
+		return os.Symlink(racedTarget, racedLink)
+	}
+	t.Cleanup(func() { testHookBeforeCreateCommit = prevHook })
+	var racedErr *FormatError
+	if err := CreateCurrentFormat(raced); !errors.As(err, &racedErr) || racedErr.Fault != FormatFaultBrokenLink || racedErr.Target != racedTarget {
+		t.Fatalf("CreateCurrentFormat raced broken link = %v, want broken_link -> %s", err, racedTarget)
+	}
+	if gotTarget, err := os.Readlink(racedLink); err != nil || gotTarget != racedTarget {
+		t.Fatalf("raced broken link was modified: target=%q err=%v", gotTarget, err)
+	}
+
+	// 3. Good symlink still works normally.
+	good := t.TempDir()
+	testutil.FailErr(t, "mkdir good overlay", os.MkdirAll(Dir(good), 0o700))
+	realTarget := filepath.Join(Dir(good), "real-overlay.yaml")
+	testutil.FailErr(t, "write target", os.WriteFile(realTarget, []byte("overlay_format: 3\n"), 0o600))
+	testutil.FailErr(t, "symlink to real target", os.Symlink(realTarget, FormatPath(good)))
+	testutil.FailErr(t, "CheckFormat good symlink", CheckFormat(good))
+}
+
 func TestFormatPath(t *testing.T) {
 	root := t.TempDir()
 	want := filepath.Join(root, DirName(), FormatFileName)

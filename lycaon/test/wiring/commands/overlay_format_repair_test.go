@@ -53,7 +53,7 @@ func (f formatHost) prompt(t *testing.T) *wire.SessionHostError {
 	stream, stop, err := f.h.Events.Subscribe(t.Context(), events.Subscription{Project: f.session.ProjectID, Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "subscribe", err)
 	defer stop()
-	f.request(t, http.MethodPost, "/v1/sessions/"+f.session.ID+"/prompts", map[string]string{"text": "change it"}, http.StatusAccepted, nil)
+	f.request(t, http.MethodPost, "/v1/sessions/"+f.session.ID+"/prompts", map[string]string{"operation_id": uuid.NewString(), "text": "change it"}, http.StatusAccepted, nil)
 	wiring.WaitForSessionIdleGate(t, f.h, t.Context(), f.session.ID)
 	for {
 		select {
@@ -76,7 +76,7 @@ func (f formatHost) source(rootID string) string {
 func (f formatHost) lists(t *testing.T, rootID string, folder bool) {
 	t.Helper()
 	f.request(t, http.MethodGet, "/v1/projects", nil, http.StatusOK, nil)
-	f.request(t, http.MethodGet, "/v1/sessions?project_id="+f.session.ProjectID, nil, http.StatusOK, nil)
+	f.request(t, http.MethodGet, "/v1/projects/"+f.session.ProjectID+"/sessions", nil, http.StatusOK, nil)
 	f.request(t, http.MethodGet, "/v1/sessions/"+f.session.ID, nil, http.StatusOK, nil)
 	var listing wire.SourceDirListing
 	f.request(t, http.MethodGet, "/v1/projects/"+f.session.ProjectID+"/source/browse?root_id="+rootID+"&dir="+settingsoverlay.DirName(), nil, http.StatusOK, &listing)

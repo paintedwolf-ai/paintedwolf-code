@@ -59,6 +59,18 @@ func readFormatState(root string) (format int, exists bool, err error) {
 func readFormatFile(path string) (data []byte, exists bool, err error) {
 	data, err = os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
+		info, lstatErr := os.Lstat(path)
+		if lstatErr == nil && info.Mode()&os.ModeSymlink != 0 {
+			target, _ := os.Readlink(path)
+			return nil, true, &FormatError{Path: path, Target: target, Fault: FormatFaultBrokenLink, Minimum: 1, Cause: err}
+		}
+		if lstatErr != nil && !errors.Is(lstatErr, os.ErrNotExist) {
+			var located *os.PathError
+			if errors.As(lstatErr, &located) {
+				lstatErr = located.Err
+			}
+			return nil, false, &FormatError{Path: path, Fault: FormatFaultUnreadable, Minimum: 1, Cause: lstatErr}
+		}
 		return nil, false, nil
 	}
 	if err != nil {

@@ -9,11 +9,14 @@ context_schema:
     - maximum
     - artifact
     - reason
+    - target
     - open_target
 title: The project's settings file needs a repair
 message: >-
   {% if fault == "file_missing" -%}
   {{ path }} is missing, and {{ artifact }} needs overlay_format {{ minimum }}.
+  {%- elif fault == "broken_link" -%}
+  {{ path }} is a broken link{% if target %} to {{ target }}{% endif %}.
   {%- elif fault == "not_yaml" -%}
   {{ path }} is not valid YAML: {{ reason }}.
   {%- elif fault == "several_documents" -%}
@@ -54,6 +57,15 @@ scenarios:
       path: /home/alex/shop/.paintedwolf/overlay.yaml
       open_target: { root_id: 00000000-0000-4000-8000-000000000001, path: .paintedwolf/overlay.yaml }
       minimum: 3
+      maximum: 3
+  - id: broken_link
+    vars:
+      fault: broken_link
+      found: 0
+      path: /home/alex/shop/.paintedwolf/overlay.yaml
+      target: /home/alex/shop/.paintedwolf/missing.yaml
+      open_target: { root_id: 00000000-0000-4000-8000-000000000001, path: .paintedwolf/overlay.yaml }
+      minimum: 1
       maximum: 3
   - id: not_yaml
     vars:
