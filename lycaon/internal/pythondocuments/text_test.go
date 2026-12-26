@@ -1070,3 +1070,39 @@ func TestTextLifecycleRuleInvariants(t *testing.T) {
 		})
 	}
 }
+
+func TestSmallOpenFilesDoNotOverallocateBlockBuffers(t *testing.T) {
+	dir := t.TempDir()
+	sizes := []int{0, 1, 16, 4096}
+	var open []*Text
+	defer func() {
+		for _, txt := range open {
+			_ = txt.Close()
+		}
+	}()
+	for i := 0; i < 64; i++ {
+		sz := sizes[i%len(sizes)]
+		rel := fmt.Sprintf("small-%02d.txt", i)
+		body := bytes.Repeat([]byte("a"), sz)
+		testutil.FailErr(t, "write small", os.WriteFile(filepath.Join(dir, rel), body, 0o600))
+		reopen := func() (*os.File, error) {
+			return fseffect.OpenRead(fseffect.Location{Root: dir, Rel: rel})
+		}
+		f, err := reopen()
+		testutil.FailErr(t, "open small", err)
+		txt, _, err := readFileText(t.Context(), f, reopen)
+		testutil.FailErr(t, "read small", err)
+		open = append(open, txt)
+		if cap(txt.block) > sz {
+			t.Fatalf("%s (size=%d): cap(txt.block)=%d exceeds file size", rel, sz, cap(txt.block))
+		}
+	}
+
+	// Unknown-size reader trims kept buffer to exact length.
+	txt, _, err := readFileTextBounded(t.Context(), bytes.NewReader([]byte("hello")), nil, nil, 0, false)
+	testutil.FailErr(t, "read unbounded small", err)
+	defer func() { _ = txt.Close() }()
+	if cap(txt.block) != 5 {
+		t.Fatalf("unbounded small cap(txt.block) = %d, want 5", cap(txt.block))
+	}
+}

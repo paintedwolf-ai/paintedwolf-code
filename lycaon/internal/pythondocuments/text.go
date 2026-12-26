@@ -1,6 +1,7 @@
 package pythondocuments
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -78,6 +79,16 @@ func readFileText(ctx context.Context, f *os.File, reopen func() (*os.File, erro
 	return readFileTextBounded(ctx, f, f, reopen, limit, bounded)
 }
 
+func textBlockCap(remaining int64, bounded bool) int {
+	if !bounded || remaining >= textBlockBytes {
+		return textBlockBytes
+	}
+	if remaining <= 0 {
+		return 0
+	}
+	return int(remaining)
+}
+
 func readFileTextBounded(ctx context.Context, r io.Reader, f *os.File, reopen func() (*os.File, error), limit int64, bounded bool) (*Text, string, error) {
 	closeFile := func() error {
 		if f == nil {
@@ -92,28 +103,23 @@ func readFileTextBounded(ctx context.Context, r io.Reader, f *os.File, reopen fu
 		file:   f,
 		at:     -1,
 	}
-	whole, block := sha256.New(), make([]byte, 0, textBlockBytes)
+	whole := sha256.New()
+	block := make([]byte, textBlockCap(limit, bounded))
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, "", errors.Join(err, closeFile())
 		}
-		want := textBlockBytes
-		if bounded {
-			rem := limit - t.size
-			if rem <= 0 {
-				var extra [1]byte
-				n, err := r.Read(extra[:])
-				if n > 0 {
-					return nil, "", errors.Join(ErrTextChanged, closeFile())
-				}
-				if err != nil && !errors.Is(err, io.EOF) {
-					return nil, "", errors.Join(err, closeFile())
-				}
-				break
+		want := textBlockCap(limit-t.size, bounded)
+		if bounded && want == 0 {
+			var extra [1]byte
+			n, err := r.Read(extra[:])
+			if n > 0 {
+				return nil, "", errors.Join(ErrTextChanged, closeFile())
 			}
-			if rem < int64(want) {
-				want = int(rem)
+			if err != nil && !errors.Is(err, io.EOF) {
+				return nil, "", errors.Join(err, closeFile())
 			}
+			break
 		}
 		n, err := io.ReadFull(r, block[:want])
 		if n > 0 {
@@ -131,6 +137,9 @@ func readFileTextBounded(ctx context.Context, r io.Reader, f *os.File, reopen fu
 		if err != nil {
 			return nil, "", errors.Join(err, closeFile())
 		}
+	}
+	if !bounded && cap(t.block) > len(t.block) {
+		t.block = bytes.Clone(t.block)
 	}
 	return t, hex.EncodeToString(whole.Sum(nil)), nil
 }
@@ -193,7 +202,7 @@ func (t *Text) loadLocked(at int64) error {
 		t.file = f
 	}
 	start := at * textBlockBytes
-	block := make([]byte, min(textBlockBytes, t.size-start))
+	block := make([]byte, textBlockCap(t.size-start, true))
 	if _, err := t.file.ReadAt(block, start); errors.Is(err, io.EOF) || (err == nil && sha256.Sum256(block) != t.blocks[at]) {
 		return ErrTextChanged
 	} else if err != nil {
