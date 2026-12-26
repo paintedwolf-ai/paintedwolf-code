@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -104,23 +105,217 @@ type Store struct {
 	// Messages holds each side's delivery state and the stored history.
 	Messages *Messages
 
-	handle     db.Handle
-	q          *db.Queries
-	now        func() time.Time
-	frameCache *roundFrameCache
+	handle       db.Handle
+	q            *db.Queries
+	now          func() time.Time
+	frameCache   *roundFrameCache
+	snapshotHook func(step string)
 }
 
 // New returns a store over handle.
 func New(handle db.Handle) *Store {
 	q := db.New(handle)
 	now := func() time.Time { return time.Now().UTC() }
-	return &Store{
+	s := &Store{
 		Messages:   &Messages{handle: handle, q: q, now: now},
 		handle:     handle,
 		q:          q,
 		now:        now,
 		frameCache: newRoundFrameCache(MaxCachedRoundFrames),
 	}
+	return s
+}
+
+func beginReadTx(ctx context.Context, handle db.Handle) (*sql.Tx, error) {
+	if rh, ok := handle.(db.ReadHandle); ok {
+		return rh.BeginReadTx(ctx)
+	}
+	return handle.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+}
+
+// MessageCounts holds a worker's unread count for the caller's side,
+// waiting-reply count, and message history revision read together at one point
+// in time.
+type MessageCounts struct {
+	UnreadCoordinatorCount int
+	UnreadWorkerCount      int
+	RepliesWaiting         int
+	MessageHistoryRevision int64
+}
+
+// HistoryReadSpec configures one transactional read of a worker's stored facts.
+// Zero RoundLimit reads all rounds oldest-first; positive RoundLimit reads up
+// to RoundLimit rounds before BeforeRound (oldest-first) and sets BeforeRound
+// when older rounds remain. Zero MessageLimit reads all messages newest-first;
+// positive MessageLimit reads a bounded page before BeforeSeq within
+// MaxMessageBytes and sets BeforeSeq when older messages remain.
+type HistoryReadSpec struct {
+	BeforeRound          int64
+	RoundLimit           int
+	BeforeSeq            int64
+	MessageLimit         int
+	MaxMessageBytes      int
+	SkipMessages         bool
+	IncludeMessageStates bool
+	IncludeStateSummary  bool
+	IncludeDispositions  bool
+}
+
+// WorkerSnapshot holds a consistent point-in-time view of one worker's stored
+// ledger facts read inside a single transaction.
+type WorkerSnapshot struct {
+	Worker        Worker
+	Rounds        []Round
+	BeforeRound   int64
+	Messages      []Message
+	BeforeSeq     int64
+	MessageStates map[int64]MessageState
+	StateSummary  StateSummary
+	Dispositions  []Disposition
+}
+
+// MessageCounts reads a worker's unread count, waiting-reply count, and
+// message history revision inside a single read transaction without loading
+// rounds, message bodies, or per-message states.
+func (s *Store) MessageCounts(ctx context.Context, actor Actor, workerID string) (MessageCounts, error) {
+	if err := actor.check(); err != nil {
+		return MessageCounts{}, err
+	}
+	tx, err := beginReadTx(ctx, s.handle)
+	if err != nil {
+		return MessageCounts{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.q.WithTx(tx)
+	w, sd, err := loadWorker(ctx, q, actor, workerID)
+	if err != nil {
+		return MessageCounts{}, err
+	}
+	return messageCountsWithQueries(ctx, q, actor, w, sd, s.snapshotHook)
+}
+
+func messageCountsWithQueries(ctx context.Context, q *db.Queries, actor Actor, w db.Workers, sd side, hook func(string)) (MessageCounts, error) {
+	var counts MessageCounts
+	if sd == sideCoordinator {
+		n, err := q.CountUnreadCoordinatorWorkerMessages(ctx, db.CountUnreadCoordinatorWorkerMessagesParams{
+			WorkerID: w.ID, ReaderSessionID: actor.SessionID,
+		})
+		if err != nil {
+			return MessageCounts{}, err
+		}
+		counts.UnreadCoordinatorCount = int(n)
+		if hook != nil {
+			hook("after_unread")
+		}
+		rw, err := q.CountWaitingCoordinatorReplyRequests(ctx, w.ID)
+		if err != nil {
+			return MessageCounts{}, err
+		}
+		counts.RepliesWaiting = int(rw)
+	} else {
+		n, err := q.CountUnreadWorkerMessages(ctx, db.CountUnreadWorkerMessagesParams{
+			WorkerID: w.ID, ReaderSessionID: actor.SessionID,
+		})
+		if err != nil {
+			return MessageCounts{}, err
+		}
+		counts.UnreadWorkerCount = int(n)
+	}
+	historyRev, err := q.GetWorkerMessageHistoryRevision(ctx, w.ID)
+	if err != nil {
+		return MessageCounts{}, err
+	}
+	counts.MessageHistoryRevision = historyRev
+	return counts, nil
+}
+
+// WorkerSnapshot reads rounds, all message history pages (with reply metadata),
+// and per-message read/opening states for workerID inside a single read
+// transaction so rounds, messages, reply state, and read state always agree.
+func (s *Store) WorkerSnapshot(ctx context.Context, actor Actor, workerID string) (WorkerSnapshot, error) {
+	return s.ReadWorkerHistory(ctx, actor, workerID, HistoryReadSpec{IncludeMessageStates: true})
+}
+
+// ReadWorkerHistory reads a worker's stored ledger facts (worker row, optional
+// state summary, rounds, optional dispositions, messages with reply metadata,
+// and optional per-message read/opening states) inside one read transaction
+// using the caller's limits and cursors.
+func (s *Store) ReadWorkerHistory(ctx context.Context, actor Actor, workerID string, spec HistoryReadSpec) (WorkerSnapshot, error) {
+	if err := actor.check(); err != nil {
+		return WorkerSnapshot{}, err
+	}
+	tx, err := beginReadTx(ctx, s.handle)
+	if err != nil {
+		return WorkerSnapshot{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.q.WithTx(tx)
+	w, _, err := loadWorker(ctx, q, actor, workerID)
+	if err != nil {
+		return WorkerSnapshot{}, err
+	}
+	snap := WorkerSnapshot{Worker: workerFromRow(w)}
+	if spec.IncludeStateSummary {
+		snap.StateSummary, err = readStateSummaryWithQueries(ctx, q, w)
+		if err != nil {
+			return WorkerSnapshot{}, err
+		}
+	}
+	if spec.RoundLimit > 0 {
+		rounds, err := roundsBeforeWithQueries(ctx, q, w, spec.BeforeRound, spec.RoundLimit+1)
+		if err != nil {
+			return WorkerSnapshot{}, err
+		}
+		if len(rounds) > spec.RoundLimit {
+			rounds = rounds[:spec.RoundLimit]
+			snap.BeforeRound = rounds[len(rounds)-1].Ordinal
+		}
+		slices.Reverse(rounds)
+		snap.Rounds = rounds
+	} else {
+		snap.Rounds, err = roundsWithQueries(ctx, q, w.ID)
+		if err != nil {
+			return WorkerSnapshot{}, err
+		}
+	}
+	if s.snapshotHook != nil {
+		s.snapshotHook("after_rounds")
+	}
+	if spec.IncludeDispositions {
+		snap.Dispositions, err = dispositionsWithQueries(ctx, q, w.ID)
+		if err != nil {
+			return WorkerSnapshot{}, err
+		}
+	}
+	if !spec.SkipMessages {
+		if spec.MessageLimit > 0 {
+			snap.Messages, snap.BeforeSeq, err = s.Messages.historyBoundedWithQueries(ctx, q, w, spec.BeforeSeq, spec.MessageLimit, spec.MaxMessageBytes)
+			if err != nil {
+				return WorkerSnapshot{}, err
+			}
+		} else {
+			for before := w.NextMessageSeq; ; before = snap.Messages[len(snap.Messages)-1].Seq {
+				page, err := s.Messages.historyPageWithQueries(ctx, q, w.ID, before, MaxPageMessages)
+				if err != nil {
+					return WorkerSnapshot{}, err
+				}
+				snap.Messages = append(snap.Messages, page...)
+				if len(page) < MaxPageMessages {
+					break
+				}
+			}
+		}
+		if s.snapshotHook != nil {
+			s.snapshotHook("after_messages")
+		}
+	}
+	if spec.IncludeMessageStates {
+		snap.MessageStates, err = messageStatesWithQueries(ctx, q, w)
+		if err != nil {
+			return WorkerSnapshot{}, err
+		}
+	}
+	return snap, nil
 }
 
 func (s *Store) stamp() string { return timelayout.Format(s.now()) }

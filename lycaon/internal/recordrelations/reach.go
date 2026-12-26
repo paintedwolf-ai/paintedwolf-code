@@ -430,8 +430,8 @@ func (top Topology) ownsSessionWorkerPair(sid, wid string) bool {
 	if sid == "" || wid == "" {
 		return false
 	}
-	if top.IsWorker {
-		return top.SessionID != "" && sid == top.SessionID && top.WorkerID != "" && wid == top.WorkerID
+	if top.IsWorker && top.SessionID != "" && sid == top.SessionID && top.WorkerID != "" && wid == top.WorkerID {
+		return true
 	}
 	if top.ChildWorkerSessions == nil {
 		return false
@@ -450,9 +450,6 @@ func (top Topology) ownsSession(sid string) bool {
 	if top.SessionID == "" || sid == "" {
 		return false
 	}
-	if top.IsWorker {
-		return sid == top.SessionID
-	}
 	if sid == top.SessionID {
 		return true
 	}
@@ -468,8 +465,8 @@ func (top Topology) ownsWorker(wid string) bool {
 	if wid == "" {
 		return false
 	}
-	if top.IsWorker {
-		return top.WorkerID != "" && wid == top.WorkerID
+	if top.IsWorker && top.WorkerID != "" && wid == top.WorkerID {
+		return true
 	}
 	if top.ChildWorkerSessions == nil {
 		return false

@@ -46,8 +46,11 @@ func TestEachRoundKeepsTheBriefItWasAdmittedWith(t *testing.T) {
 	want := map[string]string{"job-1": "Charter A", "job-2": "Charter B", "job-3": "Charter C", "job-4": "Charter C"}
 	rounds, err := f.store.Rounds(t.Context(), f.coord, w.WorkerID)
 	testutil.FailErr(t, "rounds", err)
-	page, err := f.store.RoundsBefore(t.Context(), f.coord, w.WorkerID, 0, workerrecords.MaxPageRounds)
+	hist, err := f.store.ReadWorkerHistory(t.Context(), f.coord, w.WorkerID, workerrecords.HistoryReadSpec{
+		RoundLimit: workerrecords.MaxPageRounds, SkipMessages: true,
+	})
 	testutil.FailErr(t, "rounds page", err)
+	page := hist.Rounds
 	if len(rounds) != len(want) || len(page) != len(want) {
 		t.Fatalf("rounds = %d, page = %d, want %d", len(rounds), len(page), len(want))
 	}

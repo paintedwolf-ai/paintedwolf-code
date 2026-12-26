@@ -449,40 +449,38 @@ func (s *Service) ReadHistoryPage(ctx context.Context, actor workerrecords.Actor
 	if q.Limit <= 0 || q.Limit >= workerrecords.MaxPageMessages {
 		q.Limit = workerrecords.MaxPageMessages - 1
 	}
-	snap, err := s.Reader.ReadBounded(ctx, actor, w, 0)
+	hist, err := s.Reader.Records.ReadWorkerHistory(ctx, actor, w.ID, workerrecords.HistoryReadSpec{
+		BeforeRound:         q.BeforeRound,
+		RoundLimit:          MaxHistoryRounds,
+		BeforeSeq:           q.BeforeSeq,
+		MessageLimit:        q.Limit,
+		MaxMessageBytes:     q.MaxBytes,
+		IncludeStateSummary: true,
+		IncludeDispositions: true,
+	})
 	if err != nil {
 		return HistoryPage{}, err
 	}
-	rounds, err := s.Reader.Records.RoundsBefore(ctx, actor, w.ID, q.BeforeRound, MaxHistoryRounds+1)
+	snap, err := s.Reader.snapshotFromSummary(ctx, actor, hist.StateSummary, nil)
 	if err != nil {
 		return HistoryPage{}, err
 	}
-	var beforeRound int64
-	if len(rounds) > MaxHistoryRounds {
-		rounds = rounds[:MaxHistoryRounds]
-		beforeRound = rounds[len(rounds)-1].Ordinal
-	}
-	slices.Reverse(rounds)
-	resultOps, err := s.historyResultOps(ctx, actor, snap, rounds)
-	if err != nil {
-		return HistoryPage{}, err
-	}
-	msgs, nextBefore, err := s.Reader.Records.Messages.HistoryBounded(ctx, actor, w.ID, q.BeforeSeq, q.Limit, q.MaxBytes)
+	resultOps, err := s.historyResultOps(ctx, snap, hist.Rounds, hist.Dispositions)
 	if err != nil {
 		return HistoryPage{}, err
 	}
 	return HistoryPage{
 		Worker:      snap.Worker,
 		State:       snap.View,
-		Rounds:      rounds,
+		Rounds:      hist.Rounds,
 		ResultOps:   resultOps,
-		Messages:    msgs,
-		Before:      nextBefore,
-		BeforeRound: beforeRound,
+		Messages:    hist.Messages,
+		Before:      hist.BeforeSeq,
+		BeforeRound: hist.BeforeRound,
 	}, nil
 }
 
-func (s *Service) historyResultOps(ctx context.Context, actor workerrecords.Actor, snap Snapshot, rounds []workerrecords.Round) (map[string][]workerstate.Operation, error) {
+func (s *Service) historyResultOps(ctx context.Context, snap Snapshot, rounds []workerrecords.Round, dispositions []workerrecords.Disposition) (map[string][]workerstate.Operation, error) {
 	hasResult := false
 	for _, r := range rounds {
 		if r.ResultID != "" {
@@ -492,10 +490,6 @@ func (s *Service) historyResultOps(ctx context.Context, actor workerrecords.Acto
 	}
 	if !hasResult {
 		return nil, nil
-	}
-	dispositions, err := s.Reader.Records.Dispositions(ctx, actor, snap.Worker.ID)
-	if err != nil {
-		return nil, err
 	}
 	evalSnap := snap
 	evalSnap.Rounds = rounds

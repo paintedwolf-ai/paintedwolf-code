@@ -151,6 +151,7 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 
 	deps := coordinationrecords.Deps{
 		SessionID:         tctx.Identity.SessionID,
+		ParentSessionID:   strings.TrimSpace(tctx.Identity.ParentSessionID),
 		RootSessionID:     rootSession,
 		ProjectID:         tctx.Identity.ProjectID,
 		ChatSessionID:     tctx.ChatSessionID(),
@@ -174,7 +175,7 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 			deps.Secrets = service
 		}
 	}
-	if roster := r.newWorkerRosterSource(tctx.Identity.ProjectID, rootSession); roster != nil {
+	if roster := r.newWorkerRosterSource(tctx.Identity.ProjectID); roster != nil {
 		deps.Workers = roster
 	}
 	if overlays := r.newOverlaySource(tctx, top); overlays != nil {

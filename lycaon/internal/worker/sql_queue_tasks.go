@@ -47,6 +47,14 @@ func (r *TaskReads) ListBySession(ctx context.Context, projectID, sessionID stri
 	return tasks, err
 }
 
+// ListByWorker returns tasks for a project scoped to one worker's rounds under
+// parentSessionID.
+func (r *TaskReads) ListByWorker(ctx context.Context, projectID, parentSessionID, workerID string) ([]api.WorkerTask, error) {
+	tasks, err := r.store.ListByWorker(ctx, projectID, parentSessionID, workerID)
+	r.branches.decorateWorkspacePreparations(tasks)
+	return tasks, err
+}
+
 // ListByWorkflowRunID returns tasks bound to a workflow run.
 func (r *TaskReads) ListByWorkflowRunID(ctx context.Context, runID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
 	return r.store.ListByWorkflowRunID(ctx, runID, status...)

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
@@ -21,17 +23,27 @@ import (
 
 type appWorkerRosterSource struct {
 	projectID    string
-	rootSession  string
 	namedWorkers func(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
+	boardWorker  func(ctx context.Context, sessionID, workerID string) (api.BoardWorker, bool, error)
+	workerRecord func(ctx context.Context, sessionID, workerID string) (workerroster.WorkerRecord, bool, error)
+	allWorkers   func(ctx context.Context, sessionID string) ([]workerroster.WorkerRecord, error)
 	tasks        *worker.TaskReads
 	records      *workerrecords.Store
 	reservations func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 }
 
-func (r recordReaders) newWorkerRosterSource(projectID, rootSession string) coordinationrecords.WorkerRosterSource {
+func (r recordReaders) newWorkerRosterSource(projectID string) coordinationrecords.WorkerRosterSource {
 	var named func(context.Context, string) ([]api.BoardWorker, error)
-	if r.boards != nil && r.boards.Snapshot != nil {
-		named = r.boards.Snapshot.NamedWorkers
+	var boardWorker func(context.Context, string, string) (api.BoardWorker, bool, error)
+	var workerRecord func(context.Context, string, string) (workerroster.WorkerRecord, bool, error)
+	var allWorkers func(context.Context, string) ([]workerroster.WorkerRecord, error)
+	if r.boards != nil {
+		if r.boards.Snapshot != nil {
+			named = r.boards.Snapshot.NamedWorkers
+		}
+		boardWorker = r.boards.BoardWorker
+		workerRecord = r.boards.WorkerRecord
+		allWorkers = r.boards.AllWorkerRecords
 	}
 	var tasks *worker.TaskReads
 	var records *workerrecords.Store
@@ -43,13 +55,15 @@ func (r recordReaders) newWorkerRosterSource(projectID, rootSession string) coor
 	if r.sessions != nil && r.sessions.Manager != nil && r.sessions.Manager.Workers != nil && r.sessions.Manager.Workers.Workspaces != nil {
 		reservations = r.sessions.Manager.Workers.Workspaces.Reservations
 	}
-	if named == nil && tasks == nil && records == nil && reservations == nil {
+	if named == nil && boardWorker == nil && workerRecord == nil && allWorkers == nil && tasks == nil && records == nil && reservations == nil {
 		return nil
 	}
 	return appWorkerRosterSource{
 		projectID:    projectID,
-		rootSession:  strings.TrimSpace(rootSession),
 		namedWorkers: named,
+		boardWorker:  boardWorker,
+		workerRecord: workerRecord,
+		allWorkers:   allWorkers,
 		tasks:        tasks,
 		records:      records,
 		reservations: reservations,
@@ -63,11 +77,66 @@ func (s appWorkerRosterSource) BoardWorkers(ctx context.Context, sessionID strin
 	return s.namedWorkers(ctx, sessionID)
 }
 
+func (s appWorkerRosterSource) BoardWorker(ctx context.Context, sessionID, workerID string) (api.BoardWorker, bool, error) {
+	if s.boardWorker == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(workerID) == "" {
+		return api.BoardWorker{}, false, nil
+	}
+	return s.boardWorker(ctx, sessionID, workerID)
+}
+
+func (s appWorkerRosterSource) WorkerStates(ctx context.Context, sessionID string) ([]coordinationrecords.WorkerStateRecord, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil, nil
+	}
+	if s.allWorkers == nil {
+		return nil, errors.New("worker state source unavailable")
+	}
+	rows, err := s.allWorkers(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]coordinationrecords.WorkerStateRecord, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, coordinationrecords.WorkerStateRecord{
+			Worker: r.Worker,
+			Board:  r.Board,
+		})
+	}
+	return out, nil
+}
+
+func (s appWorkerRosterSource) WorkerState(ctx context.Context, sessionID, workerID string) (coordinationrecords.WorkerStateRecord, bool, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	workerID = strings.TrimSpace(workerID)
+	if sessionID == "" || workerID == "" {
+		return coordinationrecords.WorkerStateRecord{}, false, nil
+	}
+	if s.workerRecord == nil {
+		return coordinationrecords.WorkerStateRecord{}, false, errors.New("worker state source unavailable")
+	}
+	rec, ok, err := s.workerRecord(ctx, sessionID, workerID)
+	if err != nil || !ok {
+		return coordinationrecords.WorkerStateRecord{}, false, err
+	}
+	return coordinationrecords.WorkerStateRecord{
+		Worker: rec.Worker,
+		Board:  rec.Board,
+	}, true, nil
+}
+
 func (s appWorkerRosterSource) WorkerTasks(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
 	if s.tasks == nil || strings.TrimSpace(sessionID) == "" {
 		return nil, nil
 	}
 	return s.tasks.ListBySession(ctx, s.projectID, sessionID)
+}
+
+func (s appWorkerRosterSource) WorkerTasksForWorker(ctx context.Context, parentSessionID, workerID string) ([]api.WorkerTask, error) {
+	if s.tasks == nil || strings.TrimSpace(parentSessionID) == "" || strings.TrimSpace(workerID) == "" {
+		return nil, nil
+	}
+	return s.tasks.ListByWorker(ctx, s.projectID, parentSessionID, workerID)
 }
 
 func (s appWorkerRosterSource) WorkerRecords(ctx context.Context, sessionID string) ([]workerrecords.Worker, error) {
@@ -82,34 +151,38 @@ func (s appWorkerRosterSource) WorkerRecords(ctx context.Context, sessionID stri
 	})
 }
 
-func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error) {
-	if s.records == nil || strings.TrimSpace(workerID) == "" || s.rootSession == "" {
-		return nil, nil, nil
+func (s appWorkerRosterSource) WorkerRecord(ctx context.Context, sessionID, workerID string) (workerrecords.Worker, bool, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	workerID = strings.TrimSpace(workerID)
+	if s.records == nil || sessionID == "" || workerID == "" {
+		return workerrecords.Worker{}, false, nil
 	}
-	actor := workerrecords.Actor{SessionID: s.rootSession, Role: workerrecords.RoleCoordinator, PrincipalID: s.rootSession}
-	rounds, err := s.records.Rounds(ctx, actor, workerID)
+	w, err := s.records.Worker(ctx, workerrecords.Actor{
+		SessionID:   sessionID,
+		Role:        workerrecords.RoleCoordinator,
+		PrincipalID: sessionID,
+	}, workerID)
+	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
+		return workerrecords.Worker{}, false, nil
+	}
 	if err != nil {
-		return nil, nil, err
+		return workerrecords.Worker{}, false, err
 	}
-	var msgs []workerrecords.Message
-	for before := int64(0); ; before = msgs[len(msgs)-1].Seq {
-		page, err := s.records.Messages.History(ctx, actor, workerID, before, workerrecords.MaxPageMessages)
-		if err != nil {
-			return nil, nil, err
-		}
-		msgs = append(msgs, page...)
-		if len(page) < workerrecords.MaxPageMessages {
-			return rounds, msgs, nil
-		}
-	}
+	return w, true, nil
 }
 
-func (s appWorkerRosterSource) MessageStates(ctx context.Context, workerID string) (map[int64]workerrecords.MessageState, error) {
-	if s.records == nil || strings.TrimSpace(workerID) == "" || s.rootSession == "" {
-		return nil, nil
+func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, actor workerrecords.Actor, workerID string) (workerrecords.WorkerSnapshot, error) {
+	if s.records == nil || strings.TrimSpace(workerID) == "" || strings.TrimSpace(actor.SessionID) == "" {
+		return workerrecords.WorkerSnapshot{}, nil
 	}
-	actor := workerrecords.Actor{SessionID: s.rootSession, Role: workerrecords.RoleCoordinator, PrincipalID: s.rootSession}
-	return s.records.Messages.MessageStates(ctx, actor, workerID)
+	return s.records.WorkerSnapshot(ctx, actor, workerID)
+}
+
+func (s appWorkerRosterSource) WorkerMessageCounts(ctx context.Context, actor workerrecords.Actor, workerID string) (workerrecords.MessageCounts, error) {
+	if s.records == nil || strings.TrimSpace(workerID) == "" || strings.TrimSpace(actor.SessionID) == "" {
+		return workerrecords.MessageCounts{}, nil
+	}
+	return s.records.MessageCounts(ctx, actor, workerID)
 }
 
 func (s appWorkerRosterSource) Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error) {
@@ -124,14 +197,15 @@ type checkpointManifestLoader interface {
 }
 
 type appOverlaySource struct {
-	projectID      string
-	isWorker       bool
-	workerID       string
-	childSessionID string
-	mergePlan      func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan
-	tasks          *worker.TaskReads
-	records        *workerrecords.Store
-	checkpoints    checkpointManifestLoader
+	projectID          string
+	isWorker           bool
+	workerID           string
+	childSessionID     string
+	mergePlan          func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error)
+	mergePlanForWorker func(ctx context.Context, sessionID, workerID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error)
+	tasks              *worker.TaskReads
+	records            *workerrecords.Store
+	checkpoints        checkpointManifestLoader
 }
 
 func (r recordReaders) newOverlaySource(tctx tools.ToolContext, top recordrelations.Topology) coordinationrecords.OverlaySource {
@@ -146,14 +220,15 @@ func (r recordReaders) newOverlaySource(tctx tools.ToolContext, top recordrelati
 		checkpoints = r.workers.Recovery.CheckpointStore()
 	}
 	return appOverlaySource{
-		projectID:      tctx.Identity.ProjectID,
-		isWorker:       top.IsWorker,
-		workerID:       top.WorkerID,
-		childSessionID: top.SessionID,
-		mergePlan:      r.sessions.Manager.Promotion.MergePlan(),
-		tasks:          r.workers.Tasks,
-		records:        r.workers.Records,
-		checkpoints:    checkpoints,
+		projectID:          tctx.Identity.ProjectID,
+		isWorker:           top.IsWorker,
+		workerID:           top.WorkerID,
+		childSessionID:     top.SessionID,
+		mergePlan:          r.sessions.Manager.Promotion.MergePlan(),
+		mergePlanForWorker: r.sessions.Manager.Promotion.MergePlanForWorker(),
+		tasks:              r.workers.Tasks,
+		records:            r.workers.Records,
+		checkpoints:        checkpoints,
 	}
 }
 
@@ -166,17 +241,62 @@ func (r recordReaders) newOverlaySource(tctx tools.ToolContext, top recordrelati
 // or manifest returns a typed OverlayDataUnavailableError.
 func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([]coordinationrecords.OverlayPathEntry, error) {
 	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" || s.mergePlan == nil || s.tasks == nil || s.records == nil {
+	if sessionID == "" || s.tasks == nil || s.records == nil {
 		return nil, nil
 	}
 	if s.isWorker && s.workerID == "" {
 		return nil, nil
 	}
-	tasks, err := s.tasks.ListBySession(ctx, s.projectID, sessionID)
+	scopeToSelf := s.isWorker && sessionID != strings.TrimSpace(s.childSessionID)
+	var (
+		tasks []api.WorkerTask
+		err   error
+	)
+	if scopeToSelf {
+		tasks, err = s.tasks.ListByWorker(ctx, s.projectID, sessionID, s.workerID)
+	} else {
+		tasks, err = s.tasks.ListBySession(ctx, s.projectID, sessionID)
+	}
 	if err != nil {
 		return nil, err
 	}
-	plan := s.mergePlan(ctx, sessionID, tasks)
+	if len(tasks) == 0 {
+		return nil, nil
+	}
+	var plan *api.OverlayMergePlan
+	if scopeToSelf {
+		if s.mergePlanForWorker == nil {
+			return nil, &coordinationrecords.OverlayDataUnavailableError{
+				OverlayID: s.workerID,
+				Stage:     "merge_plan",
+				Cause:     errors.New("worker merge plan source unavailable"),
+			}
+		}
+		plan, err = s.mergePlanForWorker(ctx, sessionID, s.workerID, tasks)
+		if err != nil {
+			return nil, &coordinationrecords.OverlayDataUnavailableError{
+				OverlayID: s.workerID,
+				Stage:     "merge_plan",
+				Cause:     err,
+			}
+		}
+	} else {
+		if s.mergePlan == nil {
+			return nil, &coordinationrecords.OverlayDataUnavailableError{
+				OverlayID: sessionID,
+				Stage:     "merge_plan",
+				Cause:     errors.New("session merge plan source unavailable"),
+			}
+		}
+		plan, err = s.mergePlan(ctx, sessionID, tasks)
+		if err != nil {
+			return nil, &coordinationrecords.OverlayDataUnavailableError{
+				OverlayID: sessionID,
+				Stage:     "merge_plan",
+				Cause:     err,
+			}
+		}
+	}
 	if plan == nil || len(plan.Entries) == 0 {
 		return nil, nil
 	}
@@ -187,7 +307,7 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 	}
 
 	var authorizedHandles map[string]bool
-	if s.isWorker {
+	if scopeToSelf {
 		workerActor := actor
 		if s.childSessionID != "" {
 			workerActor = workerrecords.Actor{
@@ -235,11 +355,11 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 		}
 		// Prove worker ownership from positive task/round bindings before calling
 		// Result so denied peers neither leak nor affect completeness.
-		if s.isWorker && !authorizedHandles[overlayID] {
+		if scopeToSelf && !authorizedHandles[overlayID] {
 			continue
 		}
 		resRef, err := s.records.Result(ctx, actor, overlayID)
-		if err != nil || strings.TrimSpace(resRef.WorkerID) == "" || strings.TrimSpace(resRef.JobID) == "" || (s.isWorker && resRef.WorkerID != s.workerID) {
+		if err != nil || strings.TrimSpace(resRef.WorkerID) == "" || strings.TrimSpace(resRef.JobID) == "" || (scopeToSelf && resRef.WorkerID != s.workerID) {
 			return nil, &coordinationrecords.OverlayDataUnavailableError{
 				OverlayID: overlayID,
 				Stage:     "result",

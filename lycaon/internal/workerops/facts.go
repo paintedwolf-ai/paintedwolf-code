@@ -164,10 +164,26 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 // rounds (zero loads only the latest round when present), keeping query work
 // independent of total round history.
 func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker, recentLimit int) (Snapshot, error) {
+	if recentLimit > 0 {
+		hist, err := r.Records.ReadWorkerHistory(ctx, actor, w.ID, workerrecords.HistoryReadSpec{
+			RoundLimit:          recentLimit,
+			SkipMessages:        true,
+			IncludeStateSummary: true,
+		})
+		if err != nil {
+			return Snapshot{}, err
+		}
+		return r.snapshotFromSummary(ctx, actor, hist.StateSummary, hist.Rounds)
+	}
 	summary, err := r.Records.ReadStateSummary(ctx, actor, w.ID)
 	if err != nil {
 		return Snapshot{}, err
 	}
+	return r.snapshotFromSummary(ctx, actor, summary, nil)
+}
+
+func (r Reader) snapshotFromSummary(ctx context.Context, actor workerrecords.Actor, summary workerrecords.StateSummary, recentRounds []workerrecords.Round) (Snapshot, error) {
+	w := summary.Worker
 	snap := Snapshot{
 		Worker:               w,
 		Dispositions:         map[string]workerrecords.Disposition{},
@@ -182,13 +198,8 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 			snap.Dispositions[summary.LatestChangedSettled.ResultID] = summary.LatestChangedDisp
 		}
 	}
-	if recentLimit > 0 && summary.HasRounds {
-		recent, rErr := r.Records.RoundsBefore(ctx, actor, w.ID, 0, recentLimit)
-		if rErr != nil {
-			return Snapshot{}, rErr
-		}
-		slices.Reverse(recent)
-		snap.Rounds = recent
+	if len(recentRounds) > 0 {
+		snap.Rounds = recentRounds
 	} else if summary.LatestRound != nil {
 		snap.Rounds = []workerrecords.Round{*summary.LatestRound}
 	}
@@ -215,6 +226,7 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 	if !f.Closed && w.ChildSessionID == "" && summary.HasSettledRound {
 		f.SessionUnusable = true
 	}
+	var err error
 	if summary.LatestRound != nil {
 		f.Latest, err = r.round(ctx, w, *summary.LatestRound, snap.Dispositions)
 		if err != nil {

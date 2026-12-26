@@ -1592,10 +1592,12 @@ func TestSetResultsAheadWithoutSideEffects(t *testing.T) {
 	if !ok || stillRunning.Status != api.WorkerStatusRunning {
 		t.Fatalf("running round must not be interrupted, status = %+v", stillRunning)
 	}
-	msgs, _, err := f.records.Messages.HistoryBounded(t.Context(), f.coord, f.worker.WorkerID, 0, 16, 4096)
+	hist, err := f.records.ReadWorkerHistory(t.Context(), f.coord, f.worker.WorkerID, workerrecords.HistoryReadSpec{
+		RoundLimit: 1, MessageLimit: 16, MaxMessageBytes: 4096,
+	})
 	testutil.FailErr(t, "history", err)
-	if len(msgs) != 0 {
-		t.Fatalf("SetResultsAhead must send no message, got %d", len(msgs))
+	if len(hist.Messages) != 0 {
+		t.Fatalf("SetResultsAhead must send no message, got %d", len(hist.Messages))
 	}
 	frame, ok, err := f.records.RoundFrame(t.Context(), f.child)
 	testutil.FailErr(t, "round frame", err)

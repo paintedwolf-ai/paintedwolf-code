@@ -239,3 +239,71 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 		t.Fatalf("ask calls after unreviewed follow-up = %v, want still 1", seenKinds)
 	}
 }
+
+func TestCoordinatingWorkerReachFilterRows(t *testing.T) {
+	workersMeta, _ := recordrelations.Lookup(string(recordrelations.Workers))
+	makeWorkerRow := func(wid string) []any {
+		row := make([]any, len(workersMeta.Columns))
+		row[slices.Index(workersMeta.Columns, "worker_id")] = wid
+		return row
+	}
+	workerRows := [][]any{
+		makeWorkerRow("w-a"),
+		makeWorkerRow("w-b"),
+		makeWorkerRow("w-v1"),
+		makeWorkerRow("w-v2"),
+	}
+
+	obsMeta, _ := recordrelations.Lookup(string(recordrelations.Observations))
+	makeObs := func(h, sid, wid string) []any {
+		row := make([]any, len(obsMeta.Columns))
+		row[slices.Index(obsMeta.Columns, "handle_id")] = h
+		row[slices.Index(obsMeta.Columns, "session_id")] = sid
+		row[slices.Index(obsMeta.Columns, "worker_id")] = wid
+		return row
+	}
+	obsRows := [][]any{
+		makeObs("h-root", "sess-root", ""),
+		makeObs("h-a-sess", "sess-a", ""),
+		makeObs("h-a", "sess-a", "w-a"),
+		makeObs("h-v1-sess", "sess-v1", ""),
+		makeObs("h-v1", "sess-v1", "w-v1"),
+		makeObs("h-b", "sess-b", "w-b"),
+		makeObs("h-v2", "sess-v2", "w-v2"),
+	}
+
+	middle := recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		Topology: recordrelations.Topology{
+			SessionID:           "sess-a",
+			IsWorker:            true,
+			WorkerID:            "w-a",
+			ChildWorkerSessions: map[string]string{"w-v1": "sess-v1"},
+		},
+	}
+	gotWorkers := middle.FilterRows(recordrelations.Workers, workerRows, "")
+	if len(gotWorkers) != 2 || gotWorkers[0][0] != "w-a" || gotWorkers[1][0] != "w-v1" {
+		t.Fatalf("middle worker rows = %v, want [w-a w-v1]", gotWorkers)
+	}
+	gotObs := middle.FilterRows(recordrelations.Observations, obsRows, "")
+	if len(gotObs) != 4 || gotObs[0][0] != "h-a-sess" || gotObs[1][0] != "h-a" || gotObs[2][0] != "h-v1-sess" || gotObs[3][0] != "h-v1" {
+		t.Fatalf("middle observation rows = %v, want [h-a-sess h-a h-v1-sess h-v1]", gotObs)
+	}
+
+	leaf := recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		Topology: recordrelations.Topology{
+			SessionID: "sess-v1",
+			IsWorker:  true,
+			WorkerID:  "w-v1",
+		},
+	}
+	gotLeafWorkers := leaf.FilterRows(recordrelations.Workers, workerRows, "")
+	if len(gotLeafWorkers) != 1 || gotLeafWorkers[0][0] != "w-v1" {
+		t.Fatalf("leaf worker rows = %v, want [w-v1]", gotLeafWorkers)
+	}
+	gotLeafObs := leaf.FilterRows(recordrelations.Observations, obsRows, "")
+	if len(gotLeafObs) != 2 || gotLeafObs[0][0] != "h-v1-sess" || gotLeafObs[1][0] != "h-v1" {
+		t.Fatalf("leaf observation rows = %v, want [h-v1-sess h-v1]", gotLeafObs)
+	}
+}

@@ -245,6 +245,12 @@ func TestPushedEqualityNeverWidensWorkerReach(t *testing.T) {
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("pushed equality widened worker reach: got %d rows err=%v", len(rows), err)
 	}
+	if _, _, err := readers.WorkerReports(t.Context(), recordrelations.Request{}); err != nil {
+		t.Fatalf("worker WorkerReports: %v", err)
+	}
+	if _, _, err := readers.WorkerPaths(t.Context(), recordrelations.Request{}); err != nil {
+		t.Fatalf("worker WorkerPaths: %v", err)
+	}
 
 	// Missing WorkerID on worker must fail closed across all own-only worker relations,
 	// while retaining intentional shared grants (path_reservations).

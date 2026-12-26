@@ -55,7 +55,36 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 		// Fail closed: missing worker identity never broadens overlay reach.
 		return nil, nil
 	}
-	entries, err := d.Overlays.OverlayPaths(ctx, d.effectiveRootSession())
+	type scopedOverlay struct {
+		entry          OverlayPathEntry
+		onlySelfWorker bool
+	}
+	items, err := readVisibleSelfAndChildren(
+		d,
+		func(parentSess, _ string) ([]scopedOverlay, error) {
+			entries, err := d.Overlays.OverlayPaths(ctx, parentSess)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]scopedOverlay, 0, len(entries))
+			for _, e := range entries {
+				out = append(out, scopedOverlay{entry: e, onlySelfWorker: true})
+			}
+			return out, nil
+		},
+		func(sessionID string) ([]scopedOverlay, error) {
+			entries, err := d.Overlays.OverlayPaths(ctx, sessionID)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]scopedOverlay, 0, len(entries))
+			for _, e := range entries {
+				out = append(out, scopedOverlay{entry: e})
+			}
+			return out, nil
+		},
+		nil,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +95,8 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 	seen := map[key]bool{}
 	var out []recordrelations.OverlayPathsRow
 
-	for _, e := range entries {
+	for _, item := range items {
+		e := item.entry
 		overlayID := strings.TrimSpace(e.OverlayID)
 		workerID := strings.TrimSpace(e.WorkerID)
 		rootID := strings.TrimSpace(e.RootID)
@@ -83,7 +113,7 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 		if filterRoot != "" && rootID != filterRoot {
 			continue
 		}
-		if d.IsWorker && workerID != d.WorkerID {
+		if item.onlySelfWorker && workerID != d.WorkerID {
 			continue
 		}
 		if d.VisibleRoots != nil && rootID != "" && !d.VisibleRoots[rootID] {

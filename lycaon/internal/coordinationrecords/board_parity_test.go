@@ -26,17 +26,79 @@ type stubWorkerSource struct {
 func (s *stubWorkerSource) BoardWorkers(_ context.Context, _ string) ([]api.BoardWorker, error) {
 	return s.workers, nil
 }
+func (s *stubWorkerSource) BoardWorker(_ context.Context, _ string, workerID string) (api.BoardWorker, bool, error) {
+	for _, bw := range s.workers {
+		if bw.WorkerID == workerID {
+			return bw, true, nil
+		}
+	}
+	return api.BoardWorker{}, false, nil
+}
+func (s *stubWorkerSource) WorkerStates(_ context.Context, _ string) ([]WorkerStateRecord, error) {
+	byID := map[string]api.BoardWorker{}
+	for _, bw := range s.workers {
+		byID[bw.WorkerID] = bw
+	}
+	out := make([]WorkerStateRecord, 0, len(s.records))
+	for _, rec := range s.records {
+		out = append(out, WorkerStateRecord{Worker: rec, Board: byID[rec.ID]})
+	}
+	return out, nil
+}
+func (s *stubWorkerSource) WorkerState(ctx context.Context, sessionID, workerID string) (WorkerStateRecord, bool, error) {
+	all, err := s.WorkerStates(ctx, sessionID)
+	if err != nil {
+		return WorkerStateRecord{}, false, err
+	}
+	for _, rec := range all {
+		if rec.Worker.ID == workerID {
+			return rec, true, nil
+		}
+	}
+	return WorkerStateRecord{}, false, nil
+}
 func (s *stubWorkerSource) WorkerTasks(_ context.Context, _ string) ([]api.WorkerTask, error) {
 	return s.tasks, nil
+}
+func (s *stubWorkerSource) WorkerTasksForWorker(_ context.Context, _ string, workerID string) ([]api.WorkerTask, error) {
+	var out []api.WorkerTask
+	for _, task := range s.tasks {
+		if task.WorkerRecordID == workerID {
+			out = append(out, task)
+		}
+	}
+	return out, nil
 }
 func (s *stubWorkerSource) WorkerRecords(_ context.Context, _ string) ([]workerrecords.Worker, error) {
 	return s.records, nil
 }
-func (s *stubWorkerSource) WorkerRounds(_ context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error) {
-	return s.rounds[workerID], s.messages[workerID], nil
+func (s *stubWorkerSource) WorkerRecord(_ context.Context, _ string, workerID string) (workerrecords.Worker, bool, error) {
+	for _, rec := range s.records {
+		if rec.ID == workerID {
+			return rec, true, nil
+		}
+	}
+	return workerrecords.Worker{}, false, nil
 }
-func (s *stubWorkerSource) MessageStates(_ context.Context, workerID string) (map[int64]workerrecords.MessageState, error) {
-	return s.states[workerID], nil
+func (s *stubWorkerSource) WorkerRounds(_ context.Context, _ workerrecords.Actor, workerID string) (workerrecords.WorkerSnapshot, error) {
+	return workerrecords.WorkerSnapshot{
+		Rounds:        s.rounds[workerID],
+		Messages:      s.messages[workerID],
+		MessageStates: s.states[workerID],
+	}, nil
+}
+func (s *stubWorkerSource) WorkerMessageCounts(_ context.Context, actor workerrecords.Actor, workerID string) (workerrecords.MessageCounts, error) {
+	var counts workerrecords.MessageCounts
+	for _, m := range s.messages[workerID] {
+		if unreadBy(actor, m, s.states[workerID][m.Seq]) {
+			if actor.Role == workerrecords.RoleWorker {
+				counts.UnreadWorkerCount++
+			} else {
+				counts.UnreadCoordinatorCount++
+			}
+		}
+	}
+	return counts, nil
 }
 func (s *stubWorkerSource) Reservations(_ context.Context, _ string) ([]api.BoardReservationEntry, error) {
 	return s.reservations, nil

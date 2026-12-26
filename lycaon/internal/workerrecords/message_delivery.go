@@ -17,9 +17,10 @@ import (
 // reply requests still open, and the stored history. Sending stays with Store,
 // because a message takes its round and sequence from the worker's state.
 type Messages struct {
-	handle db.Handle
-	q      *db.Queries
-	now    func() time.Time
+	handle       db.Handle
+	q            *db.Queries
+	now          func() time.Time
+	snapshotHook func(step string)
 }
 
 func (m *Messages) stamp() string { return timelayout.Format(m.now()) }
@@ -205,6 +206,13 @@ type MessageOutcomes struct {
 	Screened  []MessageRef
 }
 
+// ActorOutcomes pairs one recipient actor with the message outcomes recorded
+// for that side of a response.
+type ActorOutcomes struct {
+	Actor    Actor
+	Outcomes MessageOutcomes
+}
+
 var messageReadWrites = workcount.For("worker_message_reads")
 
 // RecordOutcomes writes one answered request's reads and blocks in one
@@ -215,7 +223,24 @@ func (m *Messages) RecordOutcomes(ctx context.Context, actor Actor, outcomes Mes
 	if err := actor.check(); err != nil {
 		return 0, err
 	}
-	if len(outcomes.Presented)+len(outcomes.Queried)+len(outcomes.Screened) == 0 {
+	return m.RecordActorOutcomes(ctx, []ActorOutcomes{{Actor: actor, Outcomes: outcomes}}, ref)
+}
+
+// RecordActorOutcomes writes every side of one answered request in a single
+// transaction so a failure on one side never leaves another side marked read.
+// Every message must exist and be addressed to its batch actor's side.
+func (m *Messages) RecordActorOutcomes(ctx context.Context, batches []ActorOutcomes, ref string) (int, error) {
+	nonEmpty := 0
+	for _, b := range batches {
+		if len(b.Outcomes.Presented)+len(b.Outcomes.Queried)+len(b.Outcomes.Screened) == 0 {
+			continue
+		}
+		if err := b.Actor.check(); err != nil {
+			return 0, err
+		}
+		nonEmpty++
+	}
+	if nonEmpty == 0 {
 		return 0, nil
 	}
 	tx, err := m.handle.BeginTx(ctx, nil)
@@ -223,30 +248,38 @@ func (m *Messages) RecordOutcomes(ctx context.Context, actor Actor, outcomes Mes
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	w := outcomeWriter{q: m.q.WithTx(tx), actor: actor, now: m.stamp(), ref: strings.TrimSpace(ref), workers: map[string]outcomeWorker{}}
+	q := m.q.WithTx(tx)
+	now := m.stamp()
+	trimmedRef := strings.TrimSpace(ref)
 	written := map[ReadSource]int64{}
-	settled := map[MessageRef]bool{}
 	total := 0
-	for _, reads := range []struct {
-		source ReadSource
-		refs   []MessageRef
-	}{{ReadSourcePresented, outcomes.Presented}, {ReadSourceQuery, outcomes.Queried}} {
-		for _, item := range reads.refs {
-			n, err := w.read(ctx, item, reads.source)
-			if err != nil {
-				return 0, err
-			}
-			settled[item] = true
-			written[reads.source] += n
-			total += int(n)
-		}
-	}
-	for _, item := range outcomes.Screened {
-		if settled[item] {
+	for _, b := range batches {
+		if len(b.Outcomes.Presented)+len(b.Outcomes.Queried)+len(b.Outcomes.Screened) == 0 {
 			continue
 		}
-		if err := w.block(ctx, item); err != nil {
-			return 0, err
+		w := outcomeWriter{q: q, actor: b.Actor, now: now, ref: trimmedRef, workers: map[string]outcomeWorker{}}
+		settled := map[MessageRef]bool{}
+		for _, reads := range []struct {
+			source ReadSource
+			refs   []MessageRef
+		}{{ReadSourcePresented, b.Outcomes.Presented}, {ReadSourceQuery, b.Outcomes.Queried}} {
+			for _, item := range reads.refs {
+				n, err := w.read(ctx, item, reads.source)
+				if err != nil {
+					return 0, err
+				}
+				settled[item] = true
+				written[reads.source] += n
+				total += int(n)
+			}
+		}
+		for _, item := range b.Outcomes.Screened {
+			if settled[item] {
+				continue
+			}
+			if err := w.block(ctx, item); err != nil {
+				return 0, err
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -354,17 +387,27 @@ func (m *Messages) History(ctx context.Context, actor Actor, workerID string, be
 	if err := actor.check(); err != nil {
 		return nil, err
 	}
-	w, _, err := loadWorker(ctx, m.q, actor, workerID)
+	if limit <= 0 || limit > MaxPageMessages {
+		limit = MaxPageMessages
+	}
+	tx, err := beginReadTx(ctx, m.handle)
 	if err != nil {
 		return nil, err
 	}
-	if limit <= 0 || limit > MaxPageMessages {
-		limit = MaxPageMessages
+	defer func() { _ = tx.Rollback() }()
+	q := m.q.WithTx(tx)
+	w, _, err := loadWorker(ctx, q, actor, workerID)
+	if err != nil {
+		return nil, err
 	}
 	if beforeSeq <= 0 {
 		beforeSeq = w.NextMessageSeq
 	}
-	rows, err := m.q.ListWorkerMessagesBefore(ctx, db.ListWorkerMessagesBeforeParams{WorkerID: w.ID, BeforeSeq: beforeSeq, PageLimit: int64(limit)})
+	return m.historyPageWithQueries(ctx, q, w.ID, beforeSeq, limit)
+}
+
+func (m *Messages) historyPageWithQueries(ctx context.Context, q *db.Queries, workerID string, beforeSeq int64, limit int) ([]Message, error) {
+	rows, err := q.ListWorkerMessagesBefore(ctx, db.ListWorkerMessagesBeforeParams{WorkerID: workerID, BeforeSeq: beforeSeq, PageLimit: int64(limit)})
 	if err != nil {
 		return nil, err
 	}
@@ -372,23 +415,16 @@ func (m *Messages) History(ctx context.Context, actor Actor, workerID string, be
 	for _, row := range rows {
 		out = append(out, messageFromRow(row))
 	}
-	if err := attachReplyMetadata(ctx, m.q, w.ID, out); err != nil {
+	if m.snapshotHook != nil {
+		m.snapshotHook("before_reply_metadata")
+	}
+	if err := attachReplyMetadata(ctx, q, workerID, out); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// HistoryBounded reads up to limit messages before beforeSeq within maxBytes,
-// newest first, returning nextBefore > 0 when older messages remain. Reading
-// history never changes delivery cursors.
-func (m *Messages) HistoryBounded(ctx context.Context, actor Actor, workerID string, beforeSeq int64, limit, maxBytes int) ([]Message, int64, error) {
-	if err := actor.check(); err != nil {
-		return nil, 0, err
-	}
-	w, _, err := loadWorker(ctx, m.q, actor, workerID)
-	if err != nil {
-		return nil, 0, err
-	}
+func (m *Messages) historyBoundedWithQueries(ctx context.Context, q *db.Queries, w db.Workers, beforeSeq int64, limit, maxBytes int) ([]Message, int64, error) {
 	if limit <= 0 || limit >= MaxPageMessages {
 		limit = MaxPageMessages - 1
 	}
@@ -398,23 +434,14 @@ func (m *Messages) HistoryBounded(ctx context.Context, actor Actor, workerID str
 	if beforeSeq <= 0 {
 		beforeSeq = w.NextMessageSeq
 	}
-	rows, err := m.q.ListWorkerMessagesBefore(ctx, db.ListWorkerMessagesBeforeParams{
-		WorkerID: w.ID, BeforeSeq: beforeSeq, PageLimit: int64(limit + 1),
-	})
+	candidates, err := m.historyPageWithQueries(ctx, q, w.ID, beforeSeq, limit+1)
 	if err != nil {
 		return nil, 0, err
 	}
-	if len(rows) == 0 {
+	if len(candidates) == 0 {
 		return nil, 0, nil
 	}
-	candidates := make([]Message, 0, len(rows))
-	for _, row := range rows {
-		candidates = append(candidates, messageFromRow(row))
-	}
-	if err := attachReplyMetadata(ctx, m.q, w.ID, candidates); err != nil {
-		return nil, 0, err
-	}
-	out := make([]Message, 0, min(len(rows), limit))
+	out := make([]Message, 0, min(len(candidates), limit))
 	usedBytes := 0
 	for i, msg := range candidates {
 		if i >= limit {
@@ -431,7 +458,7 @@ func (m *Messages) HistoryBounded(ctx context.Context, actor Actor, workerID str
 		usedBytes += msgBytes
 	}
 	var nextBefore int64
-	if len(rows) > len(out) && len(out) > 0 {
+	if len(candidates) > len(out) && len(out) > 0 {
 		nextBefore = out[len(out)-1].Seq
 	}
 	return out, nextBefore, nil
@@ -492,12 +519,16 @@ func (m *Messages) Reads(ctx context.Context, actor Actor, workerID, readerSessi
 	if err != nil {
 		return nil, err
 	}
+	return readsWithQueries(ctx, m.q, w.ID, readerSessionID)
+}
+
+func readsWithQueries(ctx context.Context, q *db.Queries, workerID, readerSessionID string) (map[int64]MessageRead, error) {
 	readerSessionID = strings.TrimSpace(readerSessionID)
 	if readerSessionID == "" {
 		return map[int64]MessageRead{}, nil
 	}
-	rows, err := m.q.ListWorkerMessageReadsByReader(ctx, db.ListWorkerMessageReadsByReaderParams{
-		WorkerID: w.ID, ReaderSessionID: readerSessionID,
+	rows, err := q.ListWorkerMessageReadsByReader(ctx, db.ListWorkerMessageReadsByReaderParams{
+		WorkerID: workerID, ReaderSessionID: readerSessionID,
 	})
 	if err != nil {
 		return nil, err
@@ -526,12 +557,16 @@ func (m *Messages) Blocks(ctx context.Context, actor Actor, workerID, readerSess
 	if err != nil {
 		return nil, err
 	}
+	return blocksWithQueries(ctx, m.q, w.ID, readerSessionID)
+}
+
+func blocksWithQueries(ctx context.Context, q *db.Queries, workerID, readerSessionID string) (map[int64]MessageBlock, error) {
 	readerSessionID = strings.TrimSpace(readerSessionID)
 	if readerSessionID == "" {
 		return map[int64]MessageBlock{}, nil
 	}
-	rows, err := m.q.ListWorkerMessageBlocksByReader(ctx, db.ListWorkerMessageBlocksByReaderParams{
-		WorkerID: w.ID, ReaderSessionID: readerSessionID,
+	rows, err := q.ListWorkerMessageBlocksByReader(ctx, db.ListWorkerMessageBlocksByReaderParams{
+		WorkerID: workerID, ReaderSessionID: readerSessionID,
 	})
 	if err != nil {
 		return nil, err
@@ -559,7 +594,11 @@ func (m *Messages) LatestRoundOpenings(ctx context.Context, actor Actor, workerI
 	if err != nil {
 		return nil, err
 	}
-	rows, err := m.q.ListWorkerLatestRoundOpenings(ctx, w.ID)
+	return latestRoundOpeningsWithQueries(ctx, m.q, w.ID)
+}
+
+func latestRoundOpeningsWithQueries(ctx context.Context, q *db.Queries, workerID string) (map[int64]int64, error) {
+	rows, err := q.ListWorkerLatestRoundOpenings(ctx, workerID)
 	if err != nil {
 		return nil, err
 	}
