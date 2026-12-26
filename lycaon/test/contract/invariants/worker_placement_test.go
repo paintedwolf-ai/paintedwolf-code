@@ -37,8 +37,8 @@ func valid() { unrelated{}.dropFolder() }
 	const workspace = `package workspace
 import files "os"
 import "github.com/lycaon/lycaon/internal/filelock"
-func CopyTreeExact() { _, _ = files.OpenRoot("copy"); _ = files.RemoveAll("copy") }
-func removeJobSandboxTreeAndMeta(r *files.Root) { _ = r.RemoveAll("job") }
+func CopyTreeExact() { _, _ = files.OpenRoot("copy") }
+func removeBranchMetadata(r *files.Root) { _ = r.RemoveAll("job") }
 var _ = filelock.Unlock
 `
 	evaluate := func(t *testing.T, ownerExtra, leaseExtra string) invariants.Result {

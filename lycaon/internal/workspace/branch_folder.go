@@ -120,8 +120,23 @@ func checkHeldLock(project *os.Root, file *os.File) error {
 }
 
 func removeHeldLocks(project *os.Root, jobID string) {
-	_ = project.Remove(jobID + branchUseLockSuffix)
-	_ = project.Remove(jobID + provisionLockSuffix)
+	_ = removeBranchLock(project, jobID+branchUseLockSuffix)
+	_ = removeBranchLock(project, jobID+provisionLockSuffix)
+}
+
+func removeBranchLock(project *os.Root, name string) error {
+	for _, suffix := range []string{branchUseLockSuffix, provisionLockSuffix} {
+		if job, ok := strings.CutSuffix(name, suffix); ok && validBranchName(job) {
+			if err := checkProject(project); err != nil {
+				return err
+			}
+			if err := project.Remove(name); !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			return nil
+		}
+	}
+	return os.ErrInvalid
 }
 
 func openBranchMeta(stateRoot, root string) (*os.Root, error) {

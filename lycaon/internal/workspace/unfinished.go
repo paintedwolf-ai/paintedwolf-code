@@ -79,11 +79,11 @@ func (m *Manager) rollbackPreparation(ctx context.Context, decision workerplacem
 		if err := checkProject(mirror); err != nil {
 			return err
 		}
-		if err := mirror.Remove(enginepaths.WorkerRecord.Name()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		root := filepath.Join(logical.project.Name(), jobID)
+		if result, err := removeBranchMetadata(ctx, root, mirrorMetadata, nil); err != nil {
 			return err
-		}
-		if err := logical.project.Remove(jobID + enginepaths.JobMetaDirSuffix); err != nil {
-			return err
+		} else if result != metadataGone {
+			return ErrBranchRetained
 		}
 	}
 	if physical != nil && physical != logical {

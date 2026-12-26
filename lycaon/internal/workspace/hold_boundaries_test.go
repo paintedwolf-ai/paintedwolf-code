@@ -25,7 +25,7 @@ func TestRemoveBranchLocksBoundary(t *testing.T) {
 		testutil.FailErr(t, "write "+filepath.Base(p), os.WriteFile(p, []byte("x"), 0o644))
 	}
 
-	removeBranchLocks(branchRoot)
+	removeBranchLocks(dir, branchRoot)
 
 	if _, err := os.Stat(useLock); !os.IsNotExist(err) {
 		t.Fatalf("use lock not removed: %v", err)

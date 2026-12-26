@@ -90,7 +90,7 @@ func EvictJobTree() {}
 type branchStorage struct{}
 func (branchStorage) evictCheckpointStorage() { evictTree(); recovery.Coordinator{}.EvictDisposableWorkingMaterial() }
 func RebuildWorkerWorkspaceFromCheckpoint(c recovery.Coordinator) { c.RecoverWorkerView() }`,
-		"lycaon/internal/workspace/reconcile_roots.go": "package workspace\nfunc removeUnownedBranch() { sweepFolder() }",
+		"lycaon/internal/workspace/reconcile_roots.go": "package workspace\nimport \"os\"\nfunc removeUnownedBranch() { sweepFolder() }\nfunc reconcileDetachedBranchBucket(r *os.Root) { _ = r.Remove(\"bucket\") }",
 		"lycaon/internal/worker/sql_workspace.go": `package worker
 import "github.com/lycaon/lycaon/internal/db"
 func (SQLStore) SetWorkerWorkspace(q *db.Queries) { q.BindWorkerRoundStart(); q.SetWorkerJobWorkspace() }
@@ -109,39 +109,45 @@ func (s SQLStore) releaseVerifiedBranch(q *db.Queries) { workerrecords.ReleaseBr
 		"folder_state": `type JobMeta struct{ SnapshotComplete, Settled bool; ParentCheckpointIDs []string }
 type folderRelease struct{ Evicted bool }
 func (m JobMeta) folderState() bool { return m.SnapshotComplete || m.Settled }`,
-		"job_meta": "func hasLayeredV2Fields(m JobMeta) bool { return len(m.ParentCheckpointIDs) > 0 }",
+		"job_meta": "func setSnapshotComplete(m *JobMeta) { m.SnapshotComplete = true }\nfunc hasLayeredV2Fields(m JobMeta) bool { return len(m.ParentCheckpointIDs) > 0 }",
 		"stacked_parent": `import "github.com/lycaon/lycaon/internal/layeredfs/recovery"
 func (m JobMeta) checkedParents() { _ = m.ParentCheckpointIDs }
 func (m JobMeta) surveyParents() { _ = m.ParentCheckpointIDs }
 func PublishSealedOverlayCheckpoint() { recovery.Coordinator{}.OpenCheckpointChainLayers() }`,
 		"metadata_release": `import "os"
 func removeBranchMetadata() { var r *os.Root; _ = r.RemoveAll("backing"); _ = r.Remove("state") }`,
-		"branch_release": `import (
+		"branch_release": `func (JobMeta) permitsCopyRemoval() {}
+func removeReleasedTree() { JobMeta{}.permitsCopyRemoval(); removeVerifiedTree(); removeEmptySkeleton() }`,
+		"branch_folder": `import "os"
+func removeHeldLocks() { removeBranchLock() }
+func removeBranchLock() { var r *os.Root; _ = r.Remove("lock") }`,
+		"unfinished": "func rollbackPreparation() { removeBranchMetadata() }",
+		"branch_removal": `import (
+	"os"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 )
-func (JobMeta) permitsCopyRemoval() {}
-func removeVerifiedTree() { fseffect.RenameGuarded(); finishTreeRemoval() }
-func finishTreeRemoval() { recovery.WorkingProof{}.MoveToRemoving(); _ = adapter.RemoveAllForceWritable("tree") }
-func removeReleasedTree() { JobMeta{}.permitsCopyRemoval(); removeVerifiedTree(); finishTreeRemoval() }`,
+func removeVerifiedTree() { removeEmptySkeleton(); stageWorkerRemoval(); finishTreeRemoval() }
+func removeEmptySkeleton() { var r *os.Root; _ = r.Remove("empty") }
+func stageWorkerRemoval() { fseffect.RenameGuarded(); recovery.WorkingProof{}.MoveToRemoving(); new(folderRelease).Evicted = true }
+func finishTreeRemoval() { var r *os.Root; _ = r.Remove("stats"); _ = adapter.RemoveAllForceWritable("tree") }`,
 		"branch_storage": `import "github.com/lycaon/lycaon/internal/layeredfs/recovery"
 func (m Manager) PrepareFolderRelease() { m.settleBranchRuntime() }
 func (branchStorage) checkStorage() { recovery.Coordinator{}.ProveWorkerRelease() }
 func releaseFolder() { removeReleasedTree(); Manager{}.releaseBranchRetention(); removeBranchMetadata() }`,
-		"evict": `import "os"
-func evictTree() { removeEvictedTree() }
-func (m Manager) rebuildWorkerWorkspace(next *JobMeta) { next.ParentCheckpointIDs = nil; branchStorage{}.evictCheckpointStorage(); removeEvictedTree() }
-func removeEvictedTree() { finishTreeRemoval(); removeVerifiedTree(); _ = os.RemoveAll("base"); new(folderRelease).Evicted = true }
+		"evict": `func evictTree() { removeVerifiedTree() }
+func (m Manager) rebuildWorkerWorkspace(next *JobMeta) { next.ParentCheckpointIDs = nil; branchStorage{}.evictCheckpointStorage(); removeVerifiedTree() }
 func discardFailedCopy() { removeReleasedTree() }`,
 		"reconcile": `func reconcileStaleSandboxCandidate() { sweepFolder() }
 func sweepFolder() { releaseFolder() }`,
-		"branch_create": "func createBranchSkeleton() { removeReleasedTree(); removeBranchMetadata() }",
+		"branch_create": "func removeCreated() { removeBranchLock() }\nfunc createBranchSkeleton() { removeEmptySkeleton(); removeReleasedTree(); removeBranchMetadata() }",
 		"overlay_copy": `import "github.com/lycaon/lycaon/internal/layeredfs/recovery"
 type Manager struct{}
 func markSnapshotCompleteWithClaim(m *JobMeta) { m.ParentCheckpointIDs = nil }
 func (m Manager) releaseBranchRetention() { recovery.Coordinator{}.ReleaseWorkerResult() }
-func (m Manager) DestroyWorkerWorkspace() { releaseFolder() }
+func (m Manager) DestroyWorkerWorkspace() { m.releaseWorkerFiles() }
+func (m Manager) releaseWorkerFiles() { releaseFolder() }
 func (m Manager) releaseBranchRuntime() {}`,
 		"reconcile_views": `func (m Manager) SettleBranchRuntime() { m.settleBranchRuntime() }
 func (m Manager) settleBranchRuntime() { m.releaseBranchRuntime() }`,
@@ -173,7 +179,7 @@ func bypass(o other, q *db.Queries) {
 	files["lycaon/internal/workspace/remove.go"] = `package workspace
 import "os"
 func remove(m Manager) {
-	removeEvictedTree()
+	stageWorkerRemoval()
 	removeReleasedTree()
 	removeVerifiedTree()
 	drop := os.RemoveAll
@@ -183,6 +189,8 @@ func remove(m Manager) {
 	settle()
 	_ = (*os.Root).Remove
 	_ = (*os.Root).RemoveAll
+	removeEmptySkeleton()
+	removeBranchLock()
 }
 `
 	files["lycaon/"+caller] += `func release(s SQLStore) { _ = s.releaseVerifiedBranch }
@@ -224,7 +232,7 @@ func lose(m Manager) {
 func parents(m JobMeta) []string { return m.ParentCheckpointIDs }
 `
 	result = invariants.Evaluate(invariantstest.Fixture(t, files), rule)
-	invariantstest.Expect(t, result, invariantstest.Violates, 32)
+	invariantstest.Expect(t, result, invariantstest.Violates, 34)
 	invariantstest.ExpectSite(t, result.Violations, replay, 12, replay+":read:OpenCheckpointChainLayers")
 	invariantstest.ExpectSite(t, result.Violations, state, 15, state+":parents:ParentCheckpointIDs")
 	invariantstest.ExpectSite(t, result.Violations, caller, 25, caller+":bypassBinding:BindWorkerRoundStart")
@@ -254,7 +262,9 @@ func parents(m JobMeta) []string { return m.ParentCheckpointIDs }
 	invariantstest.ExpectSite(t, result.Violations, remove, 10, remove+":remove:settleBranchRuntime")
 	invariantstest.ExpectSite(t, result.Violations, remove, 12, remove+":remove:Remove")
 	invariantstest.ExpectSite(t, result.Violations, remove, 13, remove+":remove:RemoveAll")
-	for i, method := range []string{"removeEvictedTree", "removeReleasedTree", "removeVerifiedTree", "RemoveAll"} {
+	invariantstest.ExpectSite(t, result.Violations, remove, 14, remove+":remove:removeEmptySkeleton")
+	invariantstest.ExpectSite(t, result.Violations, remove, 15, remove+":remove:removeBranchLock")
+	for i, method := range []string{"stageWorkerRemoval", "removeReleasedTree", "removeVerifiedTree", "RemoveAll"} {
 		invariantstest.ExpectSite(t, result.Violations, "internal/workspace/remove.go", 4+i, "internal/workspace/remove.go:remove:"+method)
 	}
 }
