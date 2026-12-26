@@ -178,12 +178,22 @@ func (f *namedWait) arm() {
 	testutil.FailErr(f.t, "arm named lease", err)
 }
 
-func (f *namedWait) checkActive(want bool) {
+func (f *namedWait) checkActive() {
 	f.t.Helper()
 	_, active, err := f.leases.ForSession(f.t.Context(), "parent")
 	testutil.FailErr(f.t, "look up lease", err)
-	if active != want {
-		f.t.Fatalf("lease active=%t want %t", active, want)
+	if !active {
+		f.t.Fatal("named lease ended before a matching event")
+	}
+}
+
+func (f *namedWait) checkOutcome(want awaitstore.Outcome) {
+	f.t.Helper()
+	lease, found, err := f.leases.LatestResumeCandidate(f.t.Context(), "parent")
+	testutil.FailErr(f.t, "read wait outcome", err)
+	winner := lease.Winner
+	if !found || winner.Outcome != want || winner.Kind != "next_worker_done" || len(winner.Handles) != 1 || winner.Handles[0] != "reader" {
+		f.t.Fatalf("named lease winner=%+v, expected %s for reader", winner, want)
 	}
 }
 
@@ -200,7 +210,7 @@ func TestNamedWaitReceivesRunningWorkerNotices(t *testing.T) {
 			}
 			_, err := f.call("wait", "reader")
 			testutil.FailErr(t, "wait for reader", err)
-			f.checkActive(true)
+			f.checkActive()
 			nudge := func(job string) {
 				switch kind {
 				case "round":
@@ -212,18 +222,32 @@ func TestNamedWaitReceivesRunningWorkerNotices(t *testing.T) {
 				}
 			}
 			nudge(peer)
-			f.checkActive(true)
+			f.checkActive()
 			f.nameUnavailable.Store(true)
 			nudge(id)
 			if !f.db.Fired() {
 				t.Fatal("notice bypassed the worker name lookup")
 			}
-			f.checkActive(true)
+			f.checkActive()
 			f.nameUnavailable.Store(false)
 			f.loop.Subscriptions.AskAgain(t.Context())
-			f.checkActive(false)
+			want := awaitstore.OutcomeNotice
+			if kind == "message" {
+				want = awaitstore.OutcomeMessage
+			}
+			f.checkOutcome(want)
 		})
 	}
+}
+
+// The durable lease can be visible before the coordinator enters sleep.
+func TestNamedWaitReceivesBlockedPrerequisiteBeforeSleep(t *testing.T) {
+	testutil.FailErr(t, "install wake policies", anchorcatalog.InstallBundled())
+	f := newNamedWait(t)
+	job := f.job(f.add("reader"), "child-reader", "job-reader", "parent")
+	f.arm()
+	f.loop.Nudges.NudgeWorkerPrerequisiteBlocked(t.Context(), "parent", job, anchor.Envelope{})
+	f.checkOutcome(awaitstore.OutcomeNotice)
 }
 
 func TestNamedWaitRequiresCurrentRoundDuringRepair(t *testing.T) {
@@ -247,11 +271,11 @@ func TestNamedWaitRequiresCurrentRoundDuringRepair(t *testing.T) {
 		t.Fatalf("repair read guard=%v error=%v", ok, err)
 	}
 	f.loop.Cycles.OnWorkerCycleTerminal(t.Context(), "parent", old)
-	f.checkActive(true)
+	f.checkActive()
 	f.repair = ""
 	f.loop.Subscriptions.AskAgain(t.Context())
-	f.checkActive(true)
+	f.checkActive()
 	settle(current)
 	f.loop.Cycles.OnWorkerCycleTerminal(t.Context(), "parent", current)
-	f.checkActive(false)
+	f.checkOutcome(awaitstore.OutcomeSatisfied)
 }
