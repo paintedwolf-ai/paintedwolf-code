@@ -909,12 +909,18 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 			testutil.FailErr(t, "prepare planned start", err)
 			pending.Release()
 			testutil.FailErr(t, "recover planned start", f.store().Recover(t.Context(), "coord"))
-			stored, ok, err := NewSQLServices(f.db, 1).Queue.reads.ReadTask(t.Context(), latestJob(t, f.db))
+			queue := NewSQLServices(f.db, 1).Queue
+			SetSettlementContinuation(queue, workerrecords.New(f.db), func(_ context.Context, req SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
+				if !slices.Equal(req.WritePaths, []string{"plan.go"}) {
+					t.Errorf("settlement admission saw paths %v", req.WritePaths)
+				}
+				return "", nil
+			})
+			stored, ok, err := queue.reads.ReadTask(t.Context(), latestJob(t, f.db))
 			testutil.FailErr(t, "read recovered job", err)
 			if !ok || !slices.Equal(stored.Files, tc.want) || !slices.Equal(stored.EffectiveScope().Paths, []string{"plan.go"}) {
 				t.Fatalf("recovered job %+v, want files %v and planned paths", stored, tc.want)
 			}
-			queue := NewSQLServices(f.db, 1).Queue
 			claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: stored.ProjectID, ClaimedBy: "test", ExecutionTarget: stored.ExecutionTarget})
 			testutil.FailErr(t, "claim recovered job", err)
 			res := api.WorkerResult{
