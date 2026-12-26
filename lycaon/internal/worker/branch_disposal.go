@@ -104,11 +104,16 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 		if err != nil {
 			return false, err
 		}
-		_, reviewer := round.Subject()
-		if row.MergeStatus.String == "" && !reviewer {
-			return false, workspace.ErrBranchRetained
-		}
-		if holders > 1 || found && !reviewer {
+		if row.MergeStatus.String == "" {
+			// A review reads its sealed subject. It has no write survey.
+			var scope api.TaskScope
+			if err := db.UnmarshalJSON(row.ScopeJson, &scope); err != nil {
+				return false, err
+			}
+			if _, review := round.Subject(); !review || scope.Mode != api.TaskScopeModeRead {
+				return false, workspace.ErrBranchRetained
+			}
+		} else if holders > 1 || found {
 			ok, err := cleanRound(row)
 			if err != nil || !ok {
 				return false, errors.Join(workspace.ErrBranchRetained, err)
@@ -160,7 +165,8 @@ func (s *SQLStore) releaseVerifiedBranch(ctx context.Context, row db.WorkerJobs,
 			if err != nil {
 				return err
 			}
-			if current.Status != row.Status || current.MergeStatus != row.MergeStatus || current.ResultJson != row.ResultJson ||
+			if current.Status != row.Status || current.MergeStatus != row.MergeStatus ||
+				current.ResultJson != row.ResultJson || current.ScopeJson != row.ScopeJson ||
 				current.WorkspaceRelpath != row.WorkspaceRelpath || current.WorkspaceBaselineID != row.WorkspaceBaselineID ||
 				current.WorkspaceOverlayID != row.WorkspaceOverlayID {
 				return fmt.Errorf("worker %s changed during branch release", id)
