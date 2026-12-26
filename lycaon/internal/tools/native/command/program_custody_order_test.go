@@ -49,10 +49,10 @@ func allInterleavings(nA, nB int) [][]custodyStepOwner {
 }
 
 type interleavingScenario struct {
-	name          string
-	initialF      string // "" if local, URL if outside
-	aFetchURL     string // "" if A overwrites F locally, URL if A fetches F from outside
-	bCopiesToG    bool   // true: B copies F->G; false: B overwrites F locally
+	name       string
+	initialF   string // "" if local, URL if outside
+	aFetchURL  string // "" if A overwrites F locally, URL if A fetches F from outside
+	bCopiesToG bool   // true: B copies F->G; false: B overwrites F locally
 }
 
 func seedInterleavingProgram(t *testing.T, database *db.Store, st *sessionstore.Repositories, sessionID, receiptID, programID string) {

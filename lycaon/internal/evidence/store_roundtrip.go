@@ -2,12 +2,12 @@ package evidence
 
 // RecordAux carries unexported index fields for durable store round-trip.
 type RecordAux struct {
-	PathsTouched     []string
-	URLsTouched      []string
-	URLTitles        map[string]string
-	URLsShown        []string
-	GrepLines        map[string]map[int]string
-	PathTiers        map[string]string
+	PathsTouched      []string
+	URLsTouched       []string
+	URLTitles         map[string]string
+	URLsShown         []string
+	GrepLines         map[string]map[int]string
+	PathTiers         map[string]string
 	UntrustedContent  bool
 	ExternalCustody   bool
 	CustodyTree       bool

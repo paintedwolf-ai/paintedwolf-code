@@ -27,33 +27,33 @@ type storedLineRangesPayload struct {
 	GrepLines      map[string]map[int]string `json:"grep_lines,omitempty"`
 	PathTiers      map[string]string         `json:"path_tiers,omitempty"`
 	// PathRoots maps path keys to attached root IDs; empty values are unrooted.
-	PathRoots        map[string]string `json:"path_roots,omitempty"`
-	Surface          string            `json:"surface,omitempty"`
-	ArtifactID       string            `json:"artifact_id,omitempty"`
-	FrameIndex       int               `json:"frame_index,omitempty"`
-	UntrustedContent  bool `json:"untrusted_content,omitempty"`
-	ExternalCustody   bool `json:"external_custody,omitempty"`
-	CustodyTree       bool `json:"custody_tree,omitempty"`
-	CustodySeq        int  `json:"custody_seq,omitempty"`
-	CustodyCoversUpTo *int `json:"custody_covers_up_to,omitempty"`
+	PathRoots         map[string]string `json:"path_roots,omitempty"`
+	Surface           string            `json:"surface,omitempty"`
+	ArtifactID        string            `json:"artifact_id,omitempty"`
+	FrameIndex        int               `json:"frame_index,omitempty"`
+	UntrustedContent  bool              `json:"untrusted_content,omitempty"`
+	ExternalCustody   bool              `json:"external_custody,omitempty"`
+	CustodyTree       bool              `json:"custody_tree,omitempty"`
+	CustodySeq        int               `json:"custody_seq,omitempty"`
+	CustodyCoversUpTo *int              `json:"custody_covers_up_to,omitempty"`
 }
 
 func evidenceLineRanges(rec evidence.Record) storedLineRangesPayload {
 	aux := evidence.CloneRecordForStore(rec)
 	return storedLineRangesPayload{
-		Version:          1,
-		SourceDelivery:   rec.SourceDelivery,
-		Ranges:           rec.LineRanges,
-		PathsTouched:     aux.PathsTouched,
-		URLsTouched:      aux.URLsTouched,
-		URLTitles:        aux.URLTitles,
-		URLsShown:        aux.URLsShown,
-		GrepLines:        aux.GrepLines,
-		PathTiers:        aux.PathTiers,
-		PathRoots:        aux.PathRoots,
-		Surface:          rec.Surface,
-		ArtifactID:       rec.ArtifactID,
-		FrameIndex:       rec.FrameIndex,
+		Version:           1,
+		SourceDelivery:    rec.SourceDelivery,
+		Ranges:            rec.LineRanges,
+		PathsTouched:      aux.PathsTouched,
+		URLsTouched:       aux.URLsTouched,
+		URLTitles:         aux.URLTitles,
+		URLsShown:         aux.URLsShown,
+		GrepLines:         aux.GrepLines,
+		PathTiers:         aux.PathTiers,
+		PathRoots:         aux.PathRoots,
+		Surface:           rec.Surface,
+		ArtifactID:        rec.ArtifactID,
+		FrameIndex:        rec.FrameIndex,
 		UntrustedContent:  aux.UntrustedContent,
 		ExternalCustody:   aux.ExternalCustody,
 		CustodyTree:       aux.CustodyTree,
@@ -93,13 +93,13 @@ func unmarshalEvidenceLineRanges(raw string, rec *evidence.Record) error {
 	rec.LineRanges = payload.Ranges
 	rec.SourceDelivery = payload.SourceDelivery
 	evidence.ApplyRecordAux(rec, evidence.RecordAux{
-		PathsTouched:     payload.PathsTouched,
-		URLsTouched:      payload.URLsTouched,
-		URLTitles:        payload.URLTitles,
-		URLsShown:        payload.URLsShown,
-		GrepLines:        payload.GrepLines,
-		PathTiers:        payload.PathTiers,
-		PathRoots:        payload.PathRoots,
+		PathsTouched:      payload.PathsTouched,
+		URLsTouched:       payload.URLsTouched,
+		URLTitles:         payload.URLTitles,
+		URLsShown:         payload.URLsShown,
+		GrepLines:         payload.GrepLines,
+		PathTiers:         payload.PathTiers,
+		PathRoots:         payload.PathRoots,
 		UntrustedContent:  payload.UntrustedContent,
 		ExternalCustody:   payload.ExternalCustody,
 		CustodyTree:       payload.CustodyTree,
