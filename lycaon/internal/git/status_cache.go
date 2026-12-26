@@ -35,9 +35,9 @@ type statusCacheEntry struct {
 
 // CachedStatus is one GetOrLoad result.
 type CachedStatus struct {
-	Status       *GitStatus
-	CacheHit     bool
-	Revision     uint64
+	Status   *GitStatus
+	CacheHit bool
+	Revision uint64
 	// ChangeSignal is who reported the change behind the last Invalidate for
 	// this dir, or empty on first load and when the report did not say.
 	ChangeSignal []repochange.Source
@@ -49,8 +49,8 @@ type StatusCache struct {
 	ttl    time.Duration
 	now    func() time.Time
 
-	mu       sync.Mutex
-	entries  map[string]*statusCacheEntry
+	mu      sync.Mutex
+	entries map[string]*statusCacheEntry
 	// lastSignal records the sources of the most recent Invalidate for dir.
 	// A TTL miss without Invalidate is recorded as SourceTTL on the miss path.
 	lastSignal map[string][]repochange.Source

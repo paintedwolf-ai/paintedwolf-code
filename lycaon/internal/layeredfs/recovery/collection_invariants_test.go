@@ -699,11 +699,11 @@ func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
 		testutil.FailErr(t, "mkdir empty trunk", os.MkdirAll(emptyTrunk, 0o755))
 		gittest.Init(t, emptyTrunk)
 		view, err := fx.mountedAdp.Prepare(ctx, adapter.PrepareRequest{
-			ViewID:     "view-empty-git",
-			WorkerID: "w-empty",
+			ViewID:         "view-empty-git",
+			WorkerID:       "w-empty",
 			GitInterceptor: fx.gitMgr,
-			BackingDir: filepath.Join(fx.baseDir, "backing-view-empty-git"),
-			RuntimeDir: filepath.Join(fx.baseDir, "runtime"),
+			BackingDir:     filepath.Join(fx.baseDir, "backing-view-empty-git"),
+			RuntimeDir:     filepath.Join(fx.baseDir, "runtime"),
 			Grants: []adapter.RootGrant{
 				{RootID: "primary", Label: "primary", SourcePath: emptyTrunk, IsPrimary: true},
 			},
