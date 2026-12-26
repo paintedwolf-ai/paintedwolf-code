@@ -3,6 +3,7 @@ package editordoc
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -252,5 +253,49 @@ func TestRetargetRecoveryPreservesRecordedNames(t *testing.T) {
 		if got.Path != want {
 			t.Fatalf("recovered path %q, want %q", got.Path, want)
 		}
+	}
+}
+
+func TestRenameKeepsDestinationDraft(t *testing.T) {
+	for _, timing := range []string{"missing", "after"} {
+		t.Run(timing, func(t *testing.T) {
+			ctx := t.Context()
+			f := newExternalFixture(t, map[string]string{"src": "before\n"})
+			f.open(t, "src")
+			edit := func() string {
+				doc := f.open(t, "dest")
+				_, err := f.service.ReplaceSnapshot(ctx, doc.ID, f.project.ID, SnapshotReplacement{
+					DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: doc.Revision},
+					Content:         "unique unsaved draft\n",
+					EOL:             "lf",
+				})
+				testutil.FailErr(t, "edit destination", err)
+				return doc.ID
+			}
+			var dest string
+			if timing == "missing" {
+				f.write(t, "dest", "old contents\n")
+				dest = edit()
+				testutil.FailErr(t, "remove old destination externally", os.Remove(filepath.Join(f.root, "dest")))
+			}
+			mutations := projectsource.NewSourceMutationService(f.store.db, nil)
+			_, err := mutations.Rename(ctx, uuid.NewString(), f.project, projectsource.SourceRenameRequest{
+				RootID: f.rootID, From: "src", To: "dest",
+				Prepare: func(ctx context.Context, plan projectsource.SourceRenamePlan) error {
+					_, err := f.service.PrepareRetarget(ctx, f.project, plan)
+					return err
+				},
+			})
+			testutil.FailErr(t, "rename", err)
+			if timing == "after" {
+				dest = edit()
+			}
+			testutil.FailErr(t, "recover rename", f.service.Recover(ctx))
+			got, err := f.store.Get(ctx, dest)
+			testutil.FailErr(t, "read destination after rename", err)
+			if got.Draft != "unique unsaved draft\n" {
+				t.Fatalf("lost draft: %q", got.Draft)
+			}
+		})
 	}
 }
