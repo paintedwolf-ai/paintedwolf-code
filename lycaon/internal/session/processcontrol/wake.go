@@ -292,6 +292,8 @@ func (m *Service) NudgeUnshownProcessRefusal(ctx context.Context, sessionID stri
 			switch state {
 			case api.WakeStateRoutedToWait, api.WakeStateQueued, api.WakeStateDeferred, api.WakeStateDelivered, api.WakeStateConsumed:
 				return
+			case api.WakeStateReceived, api.WakeStateHeld, api.WakeStateSkipped, api.WakeStateDenied, api.WakeStateDropped, api.WakeStateSuperseded:
+				continue
 			}
 		}
 	}

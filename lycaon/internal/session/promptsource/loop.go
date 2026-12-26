@@ -179,9 +179,9 @@ func (m *Loop) Build() loopwake.LoopDeps {
 			OnReadRecoveryExhausted: m.onReadRecoveryExhausted,
 		},
 		LoopProcessDeps: loopwake.LoopProcessDeps{
-			ProcessRunning: m.Processes.HandlesRunning,
-			ProcessState:   m.Processes.HandleState,
-			ProcessSubject: m.Processes.HandleSubject,
+			ProcessRunning:       m.Processes.HandlesRunning,
+			ProcessState:         m.Processes.HandleState,
+			ProcessSubject:       m.Processes.HandleSubject,
 			ProcessReport:        m.Processes.Report,
 			ObserveProcess:       m.Processes.Observe,
 			CheckProcessRefusals: m.Processes.NudgeUnshownProcessRefusal,
