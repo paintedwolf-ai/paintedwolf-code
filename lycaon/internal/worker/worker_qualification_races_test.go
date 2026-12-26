@@ -784,6 +784,7 @@ func assertCollaborationSchemasExcludeInternalTokens(t *testing.T) {
 func TestPreviewOverlayAdmitsPendingNoCheckpointAndRunningSuccessor(t *testing.T) {
 	t.Run("settled_pending_without_checkpoint", func(t *testing.T) {
 		e := newRaceQualificationEnv(t)
+		e.queue.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{e.workspaces.inner})
 		e.insertChildSession(t, "child-mat", "implementer")
 		_, eff, err := e.invoke(t, "task", "start-mat", map[string]any{
 			"name": "mat", "agent_type": "implementer", "scope": map[string]any{"mode": "write"},
@@ -791,8 +792,7 @@ func TestPreviewOverlayAdmitsPendingNoCheckpointAndRunningSuccessor(t *testing.T
 		})
 		testutil.FailErr(t, "start mat", err)
 		job1 := e.claimAndBranch(t, eff.Dispatch.WorkerID, "child-mat")
-		laneDir := lanePrimaryDir(t, job1.WorkspaceRoot)
-		testutil.FailErr(t, "edit main.go", os.WriteFile(filepath.Join(laneDir, "main.go"), []byte("package main\n// mat\n"), 0o600))
+		testutil.FailErr(t, "edit main.go", os.WriteFile(filepath.Join(job1.WorkspaceRoot, "main.go"), []byte("package main\n// mat\n"), 0o600))
 		won, err := e.queue.Complete(t.Context(), job1, api.WorkerResult{
 			Status:           "complete",
 			Summary:          "wrote mat",
@@ -801,9 +801,11 @@ func TestPreviewOverlayAdmitsPendingNoCheckpointAndRunningSuccessor(t *testing.T
 		if err != nil || !won {
 			t.Fatalf("complete mat: won=%v err=%v", won, err)
 		}
-		// Simulate a settled round with pending landing and no checkpoint recorded on worker_rounds.
-		_, err = e.sqlDB.ExecContext(t.Context(), `UPDATE worker_rounds SET checkpoint_id = '' WHERE job_id = ?`, job1.ID)
-		testutil.FailErr(t, "clear checkpoint_id", err)
+		round1, ok, err := e.records.RoundByJob(t.Context(), job1.ID)
+		testutil.FailErr(t, "RoundByJob", err)
+		if !ok || round1.CheckpointID != "" {
+			t.Fatalf("materialized round = %+v (ok=%v), want empty checkpoint_id", round1, ok)
+		}
 		names, ok, err := e.records.NamesByJob(t.Context(), job1.ID)
 		testutil.FailErr(t, "NamesByJob", err)
 		if !ok || names.Handle == "" {
@@ -832,6 +834,7 @@ func TestPreviewOverlayAdmitsPendingNoCheckpointAndRunningSuccessor(t *testing.T
 		if err != nil || !won {
 			t.Fatalf("complete r1: won=%v err=%v", won, err)
 		}
+		testutil.FailErr(t, "deliver r1", e.queue.MarkOutcomeDelivered(t.Context(), job1.ID))
 		names1, ok, err := e.records.NamesByJob(t.Context(), job1.ID)
 		testutil.FailErr(t, "NamesByJob r1", err)
 		if !ok || names1.Handle == "" {

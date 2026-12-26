@@ -1033,8 +1033,10 @@ func TestMergePlanMatchesLandingAcrossMultiRoundAndStalePrerequisites(t *testing
 		if !slices.Equal(entryA.ChangedPaths, []string{"x.go", "y.go"}) {
 			t.Fatalf("plan paths for worker A round 2 = %v, want [x.go y.go]", entryA.ChangedPaths)
 		}
-		if len(plan.SharedPaths) != 1 || plan.SharedPaths[0].Path != "x.go" || !slices.Equal(plan.SharedPaths[0].OverlayIDs, []string{resA2, resB1}) {
-			t.Fatalf("shared_paths = %+v, want x.go shared by [%s %s]", plan.SharedPaths, resA2, resB1)
+		wantShared := []string{resA2, resB1}
+		slices.Sort(wantShared)
+		if len(plan.SharedPaths) != 1 || plan.SharedPaths[0].Path != "x.go" || !slices.Equal(plan.SharedPaths[0].OverlayIDs, wantShared) {
+			t.Fatalf("shared_paths = %+v, want x.go shared by %v", plan.SharedPaths, wantShared)
 		}
 
 		// Verify landing A round 2 actually writes both x.go and y.go.

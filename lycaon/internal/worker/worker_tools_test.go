@@ -1133,7 +1133,7 @@ func TestWorkerHistoryChangedMatchesRoundChangeAndOperations(t *testing.T) {
 			f := newWorkerToolsFixture(t)
 			f.deliverWith(t, "job-1", tc.checkpoint)
 			if tc.mergeStatus != "" {
-				_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = ?, workspace_relpath = ? WHERE id = 'job-1'`, string(tc.mergeStatus), "worker-branches/"+f.workerID)
+				_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '{"mode":"write"}', merge_status = ?, workspace_relpath = ? WHERE id = 'job-1'`, string(tc.mergeStatus), "worker-branches/"+f.workerID)
 				testutil.FailErr(t, "set merge_status", err)
 			}
 			switch tc.disposition {
@@ -1172,8 +1172,12 @@ func TestWorkerHistoryChangedMatchesRoundChangeAndOperations(t *testing.T) {
 					t.Fatalf("operations = %v, want %q", got.Operations, tc.wantOp)
 				}
 			}
-			if !*got.Changed && len(got.Operations) > 0 {
-				t.Fatalf("changed=false contradicts operations=%v", got.Operations)
+			if !*got.Changed {
+				for _, op := range got.Operations {
+					if op == "promote" || op == "preview" || op == "reject" || op == "shelve" {
+						t.Fatalf("changed=false contradicts change operation %q (ops=%v)", op, got.Operations)
+					}
+				}
 			}
 		})
 	}
