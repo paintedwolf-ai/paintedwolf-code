@@ -56,6 +56,21 @@ func removeIfEmpty(path string) (gone bool, err error) {
 	if err != nil || !info.IsDir() {
 		return false, err
 	}
+	empty, err := clearFinderMetadata(path, info)
+	if err != nil || !empty {
+		return false, err
+	}
+	if err := syscall.Rmdir(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if empty, readErr := dirIsEmpty(path); readErr == nil && !empty {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+// Windows needs both directory handles closed before removing the folder.
+func clearFinderMetadata(path string, info os.FileInfo) (bool, error) {
 	root, err := os.OpenRoot(path)
 	if err != nil {
 		return false, err
@@ -78,12 +93,6 @@ func removeIfEmpty(path string) (gone bool, err error) {
 		return false, err
 	}
 	if err := root.Remove(finderFile); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return false, err
-	}
-	if err := syscall.Rmdir(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		if empty, readErr := dirIsEmpty(path); readErr == nil && !empty {
-			return false, nil
-		}
 		return false, err
 	}
 	return true, nil
