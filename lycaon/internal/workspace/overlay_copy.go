@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
@@ -45,8 +46,12 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 	if err := RefuseMountedBranch(root); err != nil {
 		return &SettlementError{Err: err}
 	}
+	proof, err := m.proveBranchStorage(ctx, jobID, root)
+	if err != nil {
+		return err
+	}
 	if binding.ReleaseReference != nil {
-		last, err := binding.ReleaseReference()
+		last, err := binding.ReleaseReference(proof)
 		if err != nil || !last {
 			return err
 		}
@@ -55,7 +60,7 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 		return err
 	}
 	metadata, err := removeBranchMetadata(ctx, root, disposeMetadata, func() error {
-		return m.releaseBranchRetention(ctx, jobID)
+		return m.releaseBranchRetention(ctx, proof)
 	})
 	if err != nil || metadata != metadataGone {
 		return err
@@ -88,7 +93,7 @@ func (m *Manager) releaseBranchRuntime(ctx context.Context, binding *Binding, ro
 
 // releaseBranchRetention drops what recovery retained for a worker whose branch is going away, for a
 // result promoted or discarded. Collection removes only what nothing else still references.
-func (m *Manager) releaseBranchRetention(ctx context.Context, jobID string) error {
+func (m *Manager) releaseBranchRetention(ctx context.Context, proof *recovery.WorkingProof) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -99,7 +104,7 @@ func (m *Manager) releaseBranchRetention(ctx context.Context, jobID string) erro
 	if err != nil {
 		return err
 	}
-	return services.recovery.ReleaseWorkerResult(jobID)
+	return services.recovery.ReleaseWorkerResult(proof)
 }
 
 // settleMountedBranch releases the branch's mounted view when it has one. On failure the caller must

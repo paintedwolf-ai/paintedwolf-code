@@ -249,9 +249,13 @@ func (r WorkerRuntimeReport) refuse(err error) WorkerRuntimeReport {
 // ReleaseWorkerResult drops the retention of a worker whose result has been promoted or
 // discarded, after its runtime settled. Collection then removes only what no other worker,
 // stacked child or unresolved custody still references.
-func (c *Coordinator) ReleaseWorkerResult(workerID string) error {
+func (c *Coordinator) ReleaseWorkerResult(proof *WorkingProof) error {
+	if proof == nil || proof.owner != c {
+		return ErrUnresolvedSettlement
+	}
+	workerID := proof.worker
 	j, err := c.LoadWorkerJournal(workerID)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) && proof.view == "" {
 		return c.releaseStackedClaims(workerID)
 	}
 	if err != nil {
@@ -263,6 +267,9 @@ func (c *Coordinator) ReleaseWorkerResult(workerID string) error {
 	}
 	if len(idents) > 0 {
 		return fmt.Errorf("%w: worker %s still has %d recorded views", ErrUnresolvedSettlement, workerID, len(idents))
+	}
+	if err := proof.validate(j); err != nil {
+		return err
 	}
 	claims, err := c.ListClaims()
 	if err != nil {

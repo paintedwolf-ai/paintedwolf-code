@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -21,7 +22,7 @@ func disposedResult(status api.WorkerMergeStatus) bool {
 
 // A disposition covers the recorded work only. Surviving files may
 // include a later edit that was never published.
-func verifyDisposedTree(ctx context.Context, task *api.WorkerTask) error {
+func verifyDisposedTree(ctx context.Context, task *api.WorkerTask, proof *recovery.WorkingProof) error {
 	meta, err := workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot))
 	if err != nil {
 		return err
@@ -30,7 +31,7 @@ func verifyDisposedTree(ctx context.Context, task *api.WorkerTask) error {
 	if task.MergeStatus == api.WorkerMergeStatusMerged {
 		use = workspace.ReleaseLandedBranch
 	}
-	evidence := workspace.BranchEvidence{Baseline: task.WorkspaceBaselinePath, Overlay: task.WorkspaceOverlayPath}
+	evidence := workspace.BranchEvidence{Storage: proof, Baseline: task.WorkspaceBaselinePath, Overlay: task.WorkspaceOverlayPath}
 	if meta.LastPublishedCheckpointID != "" && evidence.Overlay == "" {
 		_, manifest, present, err := session.OpenTaskCheckpointStore(ctx, task, meta.LastPublishedCheckpointID)
 		if err != nil {
@@ -83,11 +84,11 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 		if holders == 0 {
 			return fmt.Errorf("worker folder %s has no owner", root)
 		}
-		release := func() (bool, error) {
-			return s.releaseVerifiedBranch(ctx, task, row, ref, empty, holders == 1)
+		release := func(proof *recovery.WorkingProof) (bool, error) {
+			return s.releaseVerifiedBranch(ctx, task, row, ref, empty, holders == 1, proof)
 		}
 		if holders > 1 {
-			_, err := release()
+			_, err := release(nil)
 			return err
 		}
 		if manager == nil {
@@ -100,16 +101,16 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 	return removed, err
 }
 
-func (s *SQLStore) releaseVerifiedBranch(ctx context.Context, task *api.WorkerTask, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow, empty, sole bool) (bool, error) {
+func (s *SQLStore) releaseVerifiedBranch(ctx context.Context, task *api.WorkerTask, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow, empty, sole bool, proof *recovery.WorkingProof) (bool, error) {
 	id := task.ID
 	if empty {
 		if projectDisconnected(task.WorkspaceRoot) {
 			return false, workspace.ErrBranchRetained
 		}
-		if _, err := workspace.InspectBranch(ctx, task.WorkspaceRoot, workspace.ReleaseEmptyBranch, workspace.BranchEvidence{Baseline: task.WorkspaceBaselinePath}); err != nil {
+		if _, err := workspace.InspectBranch(ctx, task.WorkspaceRoot, workspace.ReleaseEmptyBranch, workspace.BranchEvidence{Storage: proof, Baseline: task.WorkspaceBaselinePath}); err != nil {
 			return false, err
 		}
-	} else if err := verifyDisposedTree(ctx, task); err != nil {
+	} else if err := verifyDisposedTree(ctx, task, proof); err != nil {
 		return false, err
 	}
 	var last bool

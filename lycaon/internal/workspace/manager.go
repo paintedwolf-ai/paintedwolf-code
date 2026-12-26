@@ -144,7 +144,7 @@ type Binding struct {
 	Preparation Preparation
 	// ReleaseReference commits a bound job's release after its runtime
 	// has settled. Only the last owner can remove the folder.
-	ReleaseReference func() (bool, error)
+	ReleaseReference func(*recovery.WorkingProof) (bool, error)
 }
 
 // Preparation records where a worker's branch was placed and what building its view did. It is

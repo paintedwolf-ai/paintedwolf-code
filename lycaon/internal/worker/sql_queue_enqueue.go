@@ -239,9 +239,6 @@ func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.Wo
 
 // FinishCanceled records cancellation after execution exits and its runtime settled.
 func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
-	if err := q.Branches.settleCanceledRuntime(ctx, jobID); err != nil {
-		return err
-	}
 	if result == nil {
 		q.mu.Lock()
 		deps := q.cancelReports
@@ -278,7 +275,18 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *a
 	if task.Status.IsTerminal() {
 		return nil
 	}
-	kept := q.Branches.keepChanges(ctx, task)
+	var kept keptChanges
+	save := func() error {
+		kept = q.Branches.keepChanges(ctx, task)
+		return q.Branches.settleCanceledRuntime(ctx, jobID)
+	}
+	if task.WorkspaceRoot != "" {
+		if err := workspace.WithExclusiveBranch(task.WorkspaceRoot, save); err != nil {
+			return err
+		}
+	} else if err := save(); err != nil {
+		return err
+	}
 	stopped := result
 	if _, missing := errors.AsType[*workspace.MissingRepositoryError](kept.unsaved); missing && q.failureCatalog != nil {
 		notice := q.failureCatalog.RenderExecuteFailure(kept.unsaved)
