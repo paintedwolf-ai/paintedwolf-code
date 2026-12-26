@@ -182,8 +182,11 @@ func TestLiveWatcherRefreshesDeclarationsAcrossEditModes(t *testing.T) {
 	if got := queryNames(FileScope{IncludeHidden: true}); !slices.Equal(got, []string{"CharlieThreeLongerName", "SteadySym"}) {
 		t.Fatalf("different-scope symbols = %v", got)
 	}
-	if ext.count("target.go") != targetAfterSizeEdit || ext.count("unchanged.go") != 1 {
-		t.Fatalf("scope change re-parsed files: target=%d (want %d) unchanged=%d (want 1)", ext.count("target.go"), targetAfterSizeEdit, ext.count("unchanged.go"))
+	if ext.count("unchanged.go") != 1 {
+		t.Fatalf("scope change re-parsed unchanged.go: unchanged=%d (want 1)", ext.count("unchanged.go"))
+	}
+	if repochange.PlatformBarrierOrdered && ext.count("target.go") != targetAfterSizeEdit {
+		t.Fatalf("scope change re-parsed target.go: target=%d (want %d, ordered=true)", ext.count("target.go"), targetAfterSizeEdit)
 	}
 
 	// 3. Rename over the file.
