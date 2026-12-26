@@ -123,7 +123,9 @@ func TestPlacementResumesEveryFolderWrite(t *testing.T) {
 			testutil.FailErr(t, "resume", err)
 			savePlacementEdit(t, *decision.Folder, "j")
 			checkPlacementEdit(t, state, "j")
-			testutil.FailErr(t, "finish edit", os.Remove(filepath.Join(decision.Base, "k", "j", "edit")))
+			job := filepath.Join(decision.Base, "k", "j")
+			testutil.FailErr(t, "finish edit", os.Remove(filepath.Join(job, "edit")))
+			testutil.FailErr(t, "remove finished workspace", os.Remove(job))
 			testutil.FailErr(t, "release", ForgetBranch(t.Context(), state, "k", "j"))
 			if _, err := os.Lstat(path); !os.IsNotExist(err) {
 				t.Fatalf("folder remained after last release: %v", err)
@@ -193,5 +195,26 @@ func TestPlacementSizeUsesTheOpenedDisk(t *testing.T) {
 		if err != nil || size != want {
 			t.Fatalf("size of %s: %d, want %d err=%v", row.JobID, size, want, err)
 		}
+	}
+}
+
+func TestPlacementLeavesAnUnclaimedJobDirectory(t *testing.T) {
+	state := t.TempDir()
+	folder := placedFolder(t, state, "finished")
+	path := filepath.Join(folder.BranchesRoot(), "k", "unclaimed")
+	testutil.FailErr(t, "create unclaimed job directory", os.MkdirAll(path, 0o700))
+	before, err := os.Lstat(path)
+	testutil.FailErr(t, "identify unclaimed directory", err)
+	if err := ForgetBranch(t.Context(), state, "k", "finished"); err == nil {
+		t.Fatal("unexpected job directory was not reported")
+	}
+	current, err := os.Lstat(path)
+	if err != nil || !os.SameFile(before, current) {
+		t.Fatalf("lost unclaimed directory: %v", err)
+	}
+	registry, err := Load(state)
+	testutil.FailErr(t, "reload placements", err)
+	if len(registry.Branches) != 0 || len(registry.Folders) != 1 || registry.Folders[0].ID != folder.ID || !Reachable(registry.Folders[0]) {
+		t.Fatalf("lost folder identity or retained a finished job: %+v", registry)
 	}
 }
