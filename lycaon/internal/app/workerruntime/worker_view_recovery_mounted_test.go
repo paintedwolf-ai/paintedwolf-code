@@ -200,10 +200,12 @@ func TestRealMountKilledEngineRecoversThroughStartup(t *testing.T) {
 
 func checkSweepBesideDeadMount(t *testing.T, engine *Runtime, project string, workers []helperWorker, healthy, foreign string) {
 	t.Helper()
-	trees, err := workspace.MeasureJobTrees(t.Context(), engine.BranchRoot)
+	listed, err := workspace.ListJobTrees(t.Context(), engine.BranchRoot)
 	testutil.FailErr(t, "inventory after restart", err)
 	var found, retained bool
-	for _, tree := range trees {
+	for _, item := range listed {
+		tree, err := workspace.MeasureJobTree(t.Context(), engine.BranchRoot, item)
+		testutil.FailErr(t, "measure after restart", err)
 		if tree.Root == healthy {
 			found = tree.Presence == workspace.TreePresent
 		}
@@ -214,7 +216,7 @@ func checkSweepBesideDeadMount(t *testing.T, engine *Runtime, project string, wo
 		}
 	}
 	if !found || !retained {
-		t.Fatalf("worker inventory beside the dead mount: %+v", trees)
+		t.Fatalf("worker inventory beside the dead mount: %+v", listed)
 	}
 	checked := false
 	settle := func(ctx context.Context, binding *workspace.Binding) (workspace.FolderRelease, error) {

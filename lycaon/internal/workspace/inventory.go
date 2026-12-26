@@ -13,53 +13,9 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
-	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 )
-
-// BuildLocalDataInventory aggregates workspace job trees and coordinator recovery records into the
-// three local-data buckets: BucketRetainedWorkerResults, BucketInterruptedWorkingData, and
-// BucketDisposableRuntimeCache.
-func BuildLocalDataInventory(
-	ctx context.Context,
-	branchRoot string,
-	coord *recovery.Coordinator,
-) (recovery.LocalDataInventory, error) {
-	inv := recovery.LocalDataInventory{
-		FormatVersion: recovery.FormatVersion,
-		UpdatedAt:     time.Now().UTC(),
-	}
-	if coord != nil {
-		loaded, err := coord.LoadInventory()
-		if err != nil {
-			return recovery.LocalDataInventory{}, err
-		}
-		inv.Entries = append(inv.Entries, loaded.Entries...)
-	}
-	trees, err := MeasureJobTrees(ctx, branchRoot)
-	if err != nil {
-		return recovery.LocalDataInventory{}, err
-	}
-	for _, t := range trees {
-		if t.Presence != TreePresent {
-			continue
-		}
-		var bytes int64
-		if t.Measured {
-			bytes = t.AllocatedBytes
-		}
-		inv.Entries = append(inv.Entries, recovery.InventoryEntry{
-			ID:        "branch-" + t.ProjectKey + "-" + t.JobID,
-			Bucket:    classifyBranchTree(coord, t.JobID),
-			WorkerID:  t.JobID,
-			Path:      t.Root,
-			Bytes:     bytes,
-			UpdatedAt: t.LastUsed,
-		})
-	}
-	return inv, nil
-}
 
 // TreePresence distinguishes a missing disk from a mount that does not
 // answer stat. Its journal and layout can still be read in the latter case.
@@ -95,19 +51,6 @@ type MeasuredJobTree struct {
 	// Measured reports whether AllocatedBytes and LastUsed were completely
 	// observed for a present tree (and its pristine sibling, when present).
 	Measured bool
-}
-
-// classifyBranchTree separates a tree a retained checkpoint can rebuild from one that may hold
-// the only copy of its work, including when its recovery record cannot be read.
-func classifyBranchTree(coord *recovery.Coordinator, jobID string) recovery.InventoryBucket {
-	if coord == nil {
-		return recovery.BucketInterruptedWorkingData
-	}
-	journal, err := coord.LoadWorkerJournal(jobID)
-	if err == nil && journal.LastPublishedCheckpointID != "" && journal.ActivePhase == "" {
-		return recovery.BucketDisposableRuntimeCache
-	}
-	return recovery.BucketInterruptedWorkingData
 }
 
 // ListJobTrees lists every branch under branchRoot and the registered
@@ -155,69 +98,9 @@ func ListJobTrees(ctx context.Context, branchRoot string) ([]JobTree, error) {
 	return out, nil
 }
 
-// MeasureJobTrees lists every branch under branchRoot and the registered
-// placement folders and measures each present branch's allocated size and
-// last-used timestamp. A folder that cannot be measured completely stays in
-// the result with Measured == false so other folders are still handled.
-func MeasureJobTrees(ctx context.Context, branchRoot string) ([]MeasuredJobTree, error) {
-	branchRoot = strings.TrimSpace(branchRoot)
-	if branchRoot == "" {
-		return nil, nil
-	}
-	stateRoot := filepath.Dir(branchRoot)
-	volumes, err := workerplacement.OpenVolumes(stateRoot)
-	if err != nil {
-		return nil, err
-	}
-	defer volumes.Close()
-	byBranch := map[string]MeasuredJobTree{}
-	for _, branch := range volumes.PlacedBranches() {
-		if !branch.Available && validBranchName(branch.JobID) {
-			mergeMeasuredJobTree(byBranch, MeasuredJobTree{
-				JobTree: JobTree{ProjectKey: branch.ProjectKey, JobID: branch.JobID, Root: branch.Root, Presence: VolumeUnavailable},
-			}, false)
-		}
-	}
-	err = visitBranchBases(volumes, branchRoot, func(base branchBase) error {
-		trees, err := measureJobTreesUnder(ctx, base)
-		if err != nil {
-			return err
-		}
-		for _, tree := range trees {
-			mergeMeasuredJobTree(byBranch, tree, base.id == "")
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	out := make([]MeasuredJobTree, 0, len(byBranch))
-	for _, tree := range byBranch {
-		out = append(out, tree)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].ProjectKey != out[j].ProjectKey {
-			return out[i].ProjectKey < out[j].ProjectKey
-		}
-		return out[i].JobID < out[j].JobID
-	})
-	return out, nil
-}
-
 // mergeJobTree keeps one row per job. A state-folder tree wins, as it does when
 // resolving; otherwise the placed record replaces its state-folder layout record.
 func mergeJobTree(byBranch map[string]JobTree, tree JobTree, inState bool) {
-	key := workerplacement.BranchKey(tree.ProjectKey, tree.JobID)
-	if existing, ok := byBranch[key]; ok && existing.Presence == TreePresent && !inState {
-		return
-	}
-	if _, ok := byBranch[key]; ok && inState && tree.Presence != TreePresent {
-		return
-	}
-	byBranch[key] = tree
-}
-
-func mergeMeasuredJobTree(byBranch map[string]MeasuredJobTree, tree MeasuredJobTree, inState bool) {
 	key := workerplacement.BranchKey(tree.ProjectKey, tree.JobID)
 	if existing, ok := byBranch[key]; ok && existing.Presence == TreePresent && !inState {
 		return
@@ -304,56 +187,38 @@ func listHeldProjectJobTrees(ctx context.Context, project *os.Root, base branchB
 	return out, nil
 }
 
-func measureJobTreesUnder(ctx context.Context, base branchBase) ([]MeasuredJobTree, error) {
-	projects, err := fs.ReadDir(base.root.FS(), ".")
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+// MeasureJobTree measures one listed worker branch's allocated size and
+// last-used timestamp by opening its project folder. If the volume is gone by
+// then, Presence becomes VolumeUnavailable. Any error reading inside the
+// branch leaves Measured false so callers keep the folder and handle others.
+func MeasureJobTree(ctx context.Context, branchRoot string, tree JobTree) (MeasuredJobTree, error) {
+	if err := ctx.Err(); err != nil {
+		return MeasuredJobTree{}, err
 	}
+	out := MeasuredJobTree{JobTree: tree}
+	if tree.Presence != TreePresent {
+		out.Measured = true
+		return out, nil
+	}
+	stateRoot := filepath.Dir(strings.TrimSpace(branchRoot))
+	project, err := openBranchProject(stateRoot, tree.Root, false)
 	if err != nil {
-		return nil, err
-	}
-	var out []MeasuredJobTree
-	for _, project := range projects {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+		if errors.Is(err, ErrBranchVolumeUnavailable) {
+			out.Presence = VolumeUnavailable
+			return out, nil
 		}
-		if !project.IsDir() || !validProjectKey(project.Name()) {
-			continue
+		if errors.Is(err, os.ErrNotExist) {
+			out.Presence = TreeAbsent
+			out.Measured = true
+			return out, nil
 		}
-		trees, err := measureProjectJobTrees(ctx, base, project.Name())
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, trees...)
-	}
-	return out, nil
-}
-
-func measureProjectJobTrees(ctx context.Context, base branchBase, projectKey string) ([]MeasuredJobTree, error) {
-	project, err := workerplacement.OpenDirectory(base.root, projectKey)
-	if err != nil {
-		return nil, err
+		return out, nil
 	}
 	defer func() { _ = project.Close() }()
-	listed, err := listHeldProjectJobTrees(ctx, project, base, projectKey)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]MeasuredJobTree, 0, len(listed))
-	for _, tree := range listed {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		measured, err := measureJobTree(ctx, project, tree)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, measured)
-	}
-	return out, nil
+	return measureJobTree(ctx, project, tree, nil)
 }
 
-func measureJobTree(ctx context.Context, project *os.Root, tree JobTree) (MeasuredJobTree, error) {
+func measureJobTree(ctx context.Context, project *os.Root, tree JobTree, beforeEntry func(dirName, relPath string)) (MeasuredJobTree, error) {
 	out := MeasuredJobTree{JobTree: tree}
 	// A mount's bytes are not the tree's, and a dead one fails every stat beneath it.
 	if tree.Presence != TreePresent {
@@ -378,7 +243,7 @@ func measureJobTree(ctx context.Context, project *os.Root, tree JobTree) (Measur
 		return out, nil
 	}
 	if err := refuseMountedProject(project, tree.JobID); err != nil {
-		if errors.Is(err, ErrBranchMounted) {
+		if errors.Is(err, ErrBranchMounted) && !errors.Is(err, errBranchDirUnreadable) {
 			out.Measured = true
 			return out, nil
 		}
@@ -397,7 +262,7 @@ func measureJobTree(ctx context.Context, project *os.Root, tree JobTree) (Measur
 		}
 		out.LastUsed = info.ModTime()
 	}
-	workerSize, err := measureDirAllocatedBytes(ctx, project, tree.JobID)
+	workerSize, err := measureDirAllocatedBytes(ctx, project, tree.JobID, beforeEntry)
 	if err != nil {
 		return MeasuredJobTree{}, err
 	}
@@ -409,7 +274,7 @@ func measureJobTree(ctx context.Context, project *os.Root, tree JobTree) (Measur
 	}
 	var pristineBytes int64
 	if meta != nil {
-		pristineSize, err := measureDirAllocatedBytes(ctx, meta, filepath.Base(enginepaths.PristineTreeForBranchRoot(tree.Root)))
+		pristineSize, err := measureDirAllocatedBytes(ctx, meta, filepath.Base(enginepaths.PristineTreeForBranchRoot(tree.Root)), beforeEntry)
 		if err != nil {
 			return MeasuredJobTree{}, err
 		}
@@ -431,15 +296,11 @@ type dirMeasurement struct {
 	complete bool
 }
 
-// beforeMeasureEntry is a test hook invoked inside measureDirAllocatedBytes
-// right before reading an entry's metadata.
-var beforeMeasureEntry func(dirName, relPath string)
-
 // measureDirAllocatedBytes returns the allocated size of name under parent.
 // Only opening name itself returning os.ErrNotExist answers absent (0, complete).
 // Every error inside the walk reports complete == false for this folder. A
 // canceled context returns ctx.Err() directly.
-func measureDirAllocatedBytes(ctx context.Context, parent *os.Root, name string) (dirMeasurement, error) {
+func measureDirAllocatedBytes(ctx context.Context, parent *os.Root, name string, beforeEntry func(dirName, relPath string)) (dirMeasurement, error) {
 	if err := ctx.Err(); err != nil {
 		return dirMeasurement{}, err
 	}
@@ -456,13 +317,13 @@ func measureDirAllocatedBytes(ctx context.Context, parent *os.Root, name string)
 		if err := ctx.Err(); err != nil {
 			return sandbox.SurveyStop, err
 		}
-		if hook := beforeMeasureEntry; hook != nil {
-			hook(name, entry.Rel)
+		if beforeEntry != nil {
+			beforeEntry(name, entry.Rel)
 		}
 		if entry.IsDir {
 			return sandbox.SurveyContinue, nil
 		}
-		info, err := entry.DirEntry.Info()
+		info, err := root.Lstat(entry.Rel)
 		if err != nil {
 			return sandbox.SurveyStop, err
 		}

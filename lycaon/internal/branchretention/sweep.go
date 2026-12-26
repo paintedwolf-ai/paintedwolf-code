@@ -52,9 +52,20 @@ func Sweep(ctx context.Context, deps Deps, cfg Config) (Report, error) {
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
-	trees, err := workspace.MeasureJobTrees(ctx, deps.BranchRoot)
+	listed, err := workspace.ListJobTrees(ctx, deps.BranchRoot)
 	if err != nil {
 		return Report{}, fmt.Errorf("branch retention: inventory: %w", err)
+	}
+	trees := make([]workspace.MeasuredJobTree, 0, len(listed))
+	for _, item := range listed {
+		if item.Presence != workspace.TreePresent {
+			continue
+		}
+		measured, err := workspace.MeasureJobTree(ctx, deps.BranchRoot, item)
+		if err != nil {
+			return Report{}, fmt.Errorf("branch retention: measure %s: %w", item.Root, err)
+		}
+		trees = append(trees, measured)
 	}
 	jobs, err := deps.Jobs(ctx)
 	if err != nil {
@@ -62,14 +73,12 @@ func Sweep(ctx context.Context, deps Deps, cfg Config) (Report, error) {
 	}
 	report := Report{}
 	var candidates []workspace.MeasuredJobTree
-	unmeasured := false
 	for _, tree := range trees {
 		if tree.Presence != workspace.TreePresent {
 			continue
 		}
 		report.Trees++
 		if !tree.Measured {
-			unmeasured = true
 			report.Skipped++
 			continue
 		}
@@ -92,7 +101,7 @@ func Sweep(ctx context.Context, deps Deps, cfg Config) (Report, error) {
 			return report, err
 		}
 		idle := !tree.LastUsed.After(cutoff)
-		overBudget := total > cfg.BudgetBytes || unmeasured
+		overBudget := total > cfg.BudgetBytes
 		if !idle && !overBudget {
 			break
 		}
@@ -151,12 +160,23 @@ func ReclaimSealed(ctx context.Context, deps Deps) (Report, error) {
 // Inventory reports the branch trees on disk, their allocated size, and how many
 // recorded branches are on a volume that is absent right now or could not be measured.
 func Inventory(ctx context.Context, branchRoot string) (localdata.WorkerBranches, error) {
-	trees, err := workspace.MeasureJobTrees(ctx, branchRoot)
+	listed, err := workspace.ListJobTrees(ctx, branchRoot)
 	if err != nil {
 		return localdata.WorkerBranches{}, err
 	}
 	var out localdata.WorkerBranches
-	for _, tree := range trees {
+	for _, item := range listed {
+		if item.Presence == workspace.VolumeUnavailable || item.Presence == workspace.TreeUnanswered {
+			out.Unavailable++
+			continue
+		}
+		if item.Presence != workspace.TreePresent {
+			continue
+		}
+		tree, err := workspace.MeasureJobTree(ctx, branchRoot, item)
+		if err != nil {
+			return localdata.WorkerBranches{}, err
+		}
 		if tree.Presence == workspace.VolumeUnavailable || tree.Presence == workspace.TreeUnanswered {
 			out.Unavailable++
 			continue
