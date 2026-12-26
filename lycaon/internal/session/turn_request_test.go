@@ -163,12 +163,12 @@ func TestTurnOptimizationRunsWithoutWorkflowOptIn(t *testing.T) {
 		next := &decidetest.Fake{}
 		loading.SetDecider(next)
 		input := promptinput.Input{Text: "inspect the logs"}
-		if got := loading.Begin(t.Context(), sess, input, nil, nil, "implement_investigate", "coordinator", "u1"); got != nil || len(next.Decisions) != 0 || fresh.TurnMessageID(sess.ID) != "u1" {
-			t.Fatal("durable replay reranked or lost its opening")
+		if got, err := loading.Begin(t.Context(), sess, input, nil, nil, "implement_investigate", "coordinator", "u1"); err != nil || got != nil || len(next.Decisions) != 0 || fresh.TurnMessageID(sess.ID) != "u1" {
+			t.Fatalf("durable replay reranked, lost its opening, or errored: got=%v err=%v", got, err)
 		}
 		testutil.FailErr(t, "persist next instruction", st.Transcript.AppendMessages(t.Context(), sess.ID, api.Message{ID: "u2", Role: api.MessageRoleUser, Content: input.Text}))
-		if got := loading.Begin(t.Context(), sess, input, nil, nil, "implement_investigate", "coordinator", "u2"); got == nil || len(next.Decisions) == 0 || fresh.TurnMessageID(sess.ID) != "u2" {
-			t.Fatal("same text under a new opening lost its decision")
+		if got, err := loading.Begin(t.Context(), sess, input, nil, nil, "implement_investigate", "coordinator", "u2"); err != nil || got == nil || len(next.Decisions) == 0 || fresh.TurnMessageID(sess.ID) != "u2" {
+			t.Fatalf("same text under a new opening lost its decision or errored: got=%v err=%v", got, err)
 		}
 	}
 }
