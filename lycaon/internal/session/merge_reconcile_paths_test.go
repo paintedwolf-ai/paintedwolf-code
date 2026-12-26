@@ -107,6 +107,7 @@ func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
 		{name: "other session", session: "other", code: policycode.OverlayBaseMissing, reason: "wrong_parent_session"},
 		{name: "read", mode: api.TaskScopeModeRead, code: policycode.OverlayBaseMissing, reason: "base_is_read_scope"},
 		{name: "running", code: policycode.OverlayBaseNotPending, reason: "base_still_running"},
+		{name: "unknown state", status: "unknown", code: policycode.OverlayBaseNotPending},
 		{name: "merged", status: api.WorkerMergeStatusMerged, code: policycode.OverlayBaseNotPending, reason: "already_promoted"},
 		{name: "rejected", status: api.WorkerMergeStatusRejected, code: policycode.OverlayBaseNotPending, reason: "base_closed"},
 		{name: "orphaned", status: api.WorkerMergeStatusOrphaned, code: policycode.OverlayBaseNotPending, reason: "base_closed"},
