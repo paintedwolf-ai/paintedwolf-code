@@ -135,6 +135,7 @@ describe("createQueueController with real store and queue actions", () => {
       let hostArranging = false;
       const calls: QueueMutateRequest[] = [];
       let rejectMutation!: (err: Error) => void;
+      let deferFirstMutation = true;
       const onSend = vi.fn();
 
       const client = {
@@ -154,7 +155,8 @@ describe("createQueueController with real store and queue actions", () => {
             hostRevision += 1;
             return { queue_items: initialItems, hold: hostArranging, sending: false, revision: hostRevision };
           }
-          if (body.op === "update" || body.op === "remove" || body.op === "reorder") {
+          if ((body.op === "update" || body.op === "remove" || body.op === "reorder") && deferFirstMutation) {
+            deferFirstMutation = false;
             return await new Promise<QueueDraft>((_resolve, reject) => {
               rejectMutation = reject;
             });
@@ -210,10 +212,11 @@ describe("createQueueController with real store and queue actions", () => {
       expect(queue.arranging()).toBe(false);
       expect(onSend).not.toHaveBeenCalled();
 
-      // After refresh to revision 7, a new explicit Send click succeeds with revision 7.
+      // After refresh to revision 7, a new explicit Send click flushes any
+      // unsaved edit first (advancing revision to 8) and then sends.
       expect(appStore.state.queueDraft?.revision).toBe(7);
       expect(await queue.send()).toBe(true);
-      expect(calls.at(-1)).toEqual({ op: "send", expected_revision: 7 });
+      expect(calls.at(-1)).toEqual({ op: "send", expected_revision: kind === "edit" ? 8 : 7 });
       expect(onSend).toHaveBeenCalledTimes(1);
 
       dispose();
