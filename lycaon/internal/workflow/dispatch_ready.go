@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -27,14 +28,25 @@ func (c RegistryWorkflowReadyChecker) ImplementWorkflowReady(ctx context.Context
 	}
 	var sess *api.Session
 	if c.Sessions != nil && sessionID != "" {
-		sess, _ = c.Sessions.Get(ctx, sessionID)
+		var err error
+		sess, err = c.Sessions.Get(ctx, sessionID)
+		if err != nil {
+			return false, fmt.Errorf("read chat %s for its plan: %w", sessionID, err)
+		}
 	}
 	var run *api.WorkflowRun
 	var vars map[string]any
 	if c.Runs != nil && sessionID != "" {
-		if active, err := c.Runs.ActiveBySession(ctx, sessionID); err == nil && active != nil {
-			run = active
-			vars, _ = c.Runs.GetScaffoldVars(ctx, active.ID)
+		var err error
+		run, err = c.Runs.ActiveBySession(ctx, sessionID)
+		if err != nil {
+			return false, err
+		}
+		if run != nil {
+			vars, err = c.Runs.GetScaffoldVars(ctx, run.ID)
+			if err != nil {
+				return false, err
+			}
 		}
 	}
 	if sess != nil && sess.Posture != api.SessionPostureSpec && (run == nil || run.BlueprintPath != blueprintPath) {

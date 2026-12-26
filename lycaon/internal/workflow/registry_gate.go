@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/boolexpr"
@@ -72,7 +73,10 @@ func (e RegistryGateEvaluator) evaluateGateList(ctx context.Context, def workflo
 	if reg == nil {
 		return false, workflowgates.GateCheckResult{Reason: reason, FailedGate: reason, FailedLeaves: gates}, nil
 	}
-	ec := e.buildEvalContext(ctx, def, run, vars)
+	ec, err := e.buildEvalContext(ctx, def, run, vars)
+	if err != nil {
+		return false, workflowgates.GateCheckResult{}, err
+	}
 	failed, err := collectFailedLeaves(reg, ec, gates)
 	if err != nil {
 		return false, workflowgates.GateCheckResult{}, err
@@ -99,7 +103,10 @@ func (e RegistryGateEvaluator) ExpressionMet(ctx context.Context, expr string, d
 	if reg == nil {
 		return false, workflowgates.GateCheckResult{Reason: expr, FailedGate: expr, FailedLeaves: []string{expr}}, nil
 	}
-	ec := e.buildEvalContext(ctx, def, run, vars)
+	ec, err := e.buildEvalContext(ctx, def, run, vars)
+	if err != nil {
+		return false, workflowgates.GateCheckResult{}, err
+	}
 
 	// A bare gate leaf parses to a one-node tree, so there is no second path.
 	node, err := reg.ParseExpression(expr)
@@ -127,16 +134,20 @@ func (e RegistryGateEvaluator) ExpressionMet(ctx context.Context, expr string, d
 	}, nil
 }
 
-func (e RegistryGateEvaluator) buildEvalContext(ctx context.Context, def workflowdef.PhaseDef, run *api.WorkflowRun, vars map[string]any) conditions.EvalContext {
+func (e RegistryGateEvaluator) buildEvalContext(ctx context.Context, def workflowdef.PhaseDef, run *api.WorkflowRun, vars map[string]any) (conditions.EvalContext, error) {
 	var sess *api.Session
 	if e.Sessions != nil && run != nil && run.SessionID != "" {
-		sess, _ = e.Sessions.Get(ctx, run.SessionID)
+		var err error
+		sess, err = e.Sessions.Get(ctx, run.SessionID)
+		if err != nil {
+			return conditions.EvalContext{}, fmt.Errorf("read chat %s for its phase gates: %w", run.SessionID, err)
+		}
 	}
 	ec := conditions.EvalContextFromRun(ctx, sess, run, vars)
 	ec.PhaseDeclaresHumanApproval = def.HumanApproval != nil
 	ec.BindTopologyStage = def.BindTopologyStage
 	ec.BindParallelGroup = append([]string(nil), def.BindParallelGroup...)
-	return ec
+	return ec, nil
 }
 
 func collectFailedLeaves(reg *conditions.ConditionRegistry, ec conditions.EvalContext, leaves []string) ([]string, error) {

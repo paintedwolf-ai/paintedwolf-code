@@ -90,7 +90,10 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 	}
 
 	prevPhase := run.CurrentPhase
-	projectDir := m.Resolver.ProjectDirForRun(ctx, run)
+	projectDir, err := m.Resolver.ProjectDirForRun(ctx, run)
+	if err != nil {
+		return nil, err
+	}
 
 	// Target proofs start empty.
 	vars = clearChoiceEntryProofs(vars, target)
@@ -166,11 +169,9 @@ func (m *Service) ChoiceTransitionArmed(ctx context.Context, run *api.WorkflowRu
 	if when == "" {
 		return true, nil
 	}
-	projectDir := ""
-	if m.Sessions != nil {
-		if sess, err := m.Sessions.Get(ctx, run.SessionID); err == nil && sess != nil {
-			projectDir = strings.TrimSpace(sess.WorkspacePath)
-		}
+	projectDir, err := runstate.ChatWorkspace(ctx, m.Sessions, run.SessionID)
+	if err != nil {
+		return false, err
 	}
 	ec := conditions.EvalContext{
 		Ctx:                        ctx,

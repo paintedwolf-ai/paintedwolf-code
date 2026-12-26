@@ -35,7 +35,9 @@ func finishPostureJourney(t *testing.T, mgr *RunManager, run *api.WorkflowRun, m
 	case "advance", "final advance":
 		vars, readErr := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 		testutil.FailErr(t, "read gate state", readErr)
-		testutil.FailErr(t, "satisfy gate", mgr.Store.State.UpdateVars(ctx, run, mgr.Resolver.ProjectDirForRun(ctx, run), runstate.SatisfyGateInVars(vars, "ready")))
+		projectDir, dirErr := mgr.Resolver.ProjectDirForRun(ctx, run)
+		testutil.FailErr(t, "resolve project folder", dirErr)
+		testutil.FailErr(t, "satisfy gate", mgr.Store.State.UpdateVars(ctx, run, projectDir, runstate.SatisfyGateInVars(vars, "ready")))
 		_, err = mgr.Phases.Advance(ctx, run.ID)
 	case "failed":
 		_, err = mgr.Controls.Fail(ctx, run.ID, api.WorkflowFailure{Code: "TOPOLOGY_STAGE_FAILED", Message: "Fixture failed."})

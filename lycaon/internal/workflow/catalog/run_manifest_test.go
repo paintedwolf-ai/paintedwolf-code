@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -24,32 +25,69 @@ func TestProjectDirectoryUsesSessionBeforeFallback(t *testing.T) {
 		}),
 		ProjectDirFallback: func(context.Context, string) (string, error) { fallbackCalls++; return "/fallback", nil },
 	}
-	if got := resolver.ProjectDirForRun(t.Context(), &api.WorkflowRun{SessionID: " session-1 "}); got != "/workspace/project" {
-		t.Fatalf("directory = %q", got)
+	if got, err := resolver.ProjectDirForRun(t.Context(), &api.WorkflowRun{SessionID: " session-1 "}); err != nil || got != "/workspace/project" {
+		t.Fatalf("directory = %q, err = %v", got, err)
 	}
 	if fallbackCalls != 0 {
 		t.Fatalf("fallback calls = %d", fallbackCalls)
 	}
 }
 
-func TestProjectDirectoryFallbackHandlesUnavailableSession(t *testing.T) {
-	for _, lookup := range []sessionLookup{
-		func(context.Context, string) (*api.Session, error) { return nil, errors.New("session unavailable") },
-		func(context.Context, string) (*api.Session, error) { return &api.Session{}, nil },
-	} {
-		resolver := Resolver{Sessions: lookup, ProjectDirFallback: func(_ context.Context, id string) (string, error) {
+func TestChatWithoutWorkspaceUsesTheFallbackFolder(t *testing.T) {
+	resolver := Resolver{
+		Sessions: sessionLookup(func(context.Context, string) (*api.Session, error) { return &api.Session{}, nil }),
+		ProjectDirFallback: func(_ context.Context, id string) (string, error) {
 			if id != "session-1" {
 				t.Fatalf("fallback session = %q", id)
 			}
 			return " /fallback ", nil
-		}}
-		if got := resolver.ProjectDir(t.Context(), " session-1 "); got != "/fallback" {
-			t.Fatalf("directory = %q", got)
-		}
-		resolver.ProjectDirFallback = func(context.Context, string) (string, error) { return "/unusable", errors.New("failed") }
-		if got := resolver.ProjectDir(t.Context(), "session-1"); got != "" {
-			t.Fatalf("failed fallback directory = %q", got)
-		}
+		},
+	}
+	if got, err := resolver.ProjectDir(t.Context(), " session-1 "); err != nil || got != "/fallback" {
+		t.Fatalf("directory = %q, err = %v", got, err)
+	}
+}
+
+type noStoredManifest struct{ RunReader }
+
+func (noStoredManifest) RunManifest(context.Context, string) (string, error) { return "", nil }
+
+func TestFailedProjectReadIsNotAMissingProjectOrWorkflow(t *testing.T) {
+	failed := errors.New("read failed")
+	chat := func(session *api.Session, err error) sessionLookup {
+		return func(context.Context, string) (*api.Session, error) { return session, err }
+	}
+	for name, resolver := range map[string]Resolver{
+		"chat":     {Sessions: chat(nil, failed), ProjectDirFallback: func(context.Context, string) (string, error) { return "/fallback", nil }},
+		"fallback": {Sessions: chat(&api.Session{}, nil), ProjectDirFallback: func(context.Context, string) (string, error) { return "/unusable", failed }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got, err := resolver.ProjectDir(t.Context(), "session-1"); !errors.Is(err, failed) || got != "" {
+				t.Fatalf("directory = %q, err = %v", got, err)
+			}
+			resolver.Runs = noStoredManifest{}
+			_, err := resolver.ForRun(t.Context(), &api.WorkflowRun{ID: "run", SessionID: "session-1", WorkflowID: "project-flow", WorkflowVersion: "1.0.0"})
+			if !errors.Is(err, failed) {
+				t.Fatalf("workflow of the run: %v", err)
+			}
+		})
+	}
+}
+
+type failingDrafts struct {
+	workflowdrafts.Store
+	err error
+}
+
+func (s failingDrafts) ListBySession(context.Context, string) ([]workflowdrafts.Record, error) {
+	return nil, s.err
+}
+
+func TestFailedDraftReadIsNotAnUnscopedWorkflow(t *testing.T) {
+	failed := errors.New("read failed")
+	resolver := Resolver{SessionStore: failingDrafts{err: failed}}
+	if scoped, err := resolver.SessionScoped(t.Context(), "", "session-1", "plan", "1.0.0"); !errors.Is(err, failed) || scoped {
+		t.Fatalf("scoped = %v, err = %v", scoped, err)
 	}
 }
 
@@ -58,11 +96,11 @@ func TestEmptyRunHasNoSessionLookup(t *testing.T) {
 		t.Fatal("unexpected session lookup")
 		return nil, nil
 	})}
-	if got := resolver.ProjectDirForRun(t.Context(), nil); got != "" {
-		t.Fatalf("nil run directory = %q", got)
+	if got, err := resolver.ProjectDirForRun(t.Context(), nil); err != nil || got != "" {
+		t.Fatalf("nil run directory = %q, err = %v", got, err)
 	}
-	if got := resolver.ProjectDir(t.Context(), " "); got != "" {
-		t.Fatalf("empty session directory = %q", got)
+	if got, err := resolver.ProjectDir(t.Context(), " "); err != nil || got != "" {
+		t.Fatalf("empty session directory = %q, err = %v", got, err)
 	}
 	if _, err := resolver.ForRun(t.Context(), nil); err == nil {
 		t.Fatal("nil run must reject manifest resolution")
@@ -90,7 +128,7 @@ func TestRunManifestUsesOverlayWithoutMutatingRegistry(t *testing.T) {
 	if len(overlay.All()) != 1 {
 		t.Fatal("merge mutated overlay registry")
 	}
-	if resolver.SessionScoped(t.Context(), "", "session-1", "plan", "1.0.0") {
-		t.Fatal("host overlay must not become session scope")
+	if scoped, err := resolver.SessionScoped(t.Context(), "", "session-1", "plan", "1.0.0"); err != nil || scoped {
+		t.Fatalf("host overlay must not become session scope: err = %v", err)
 	}
 }

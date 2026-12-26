@@ -126,7 +126,10 @@ func (m *Verdicts) RecordReviewLoopVerdict(
 		return out, prepareErr
 	}
 	op = *stored
-	projectDir := m.Resolver.ProjectDirForRun(ctx, active)
+	projectDir, err := m.Resolver.ProjectDirForRun(ctx, active)
+	if err != nil {
+		return out, err
+	}
 	if err := m.Records.CommitVerdictOperation(ctx, op, active, projectDir, committedVars, out); err != nil {
 		if rejection := toolrejection.AsToolReject(err); rejection != nil && rejection.Code == policycode.SubmitVerdictReviewContextChanged {
 			if resolveErr := m.Records.ResolveVerdictOperationDiverged(ctx, operationID, rejection.Code.String()); resolveErr != nil {

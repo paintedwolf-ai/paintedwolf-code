@@ -116,7 +116,10 @@ func (m *Variables) stampLocked(ctx context.Context, runID, projectDir string, m
 		}
 		dir := projectDir
 		if strings.TrimSpace(dir) == "" {
-			dir = m.projectDirForSession(ctx, run.SessionID)
+			dir, err = ChatWorkspace(ctx, m.sessions, run.SessionID)
+			if err != nil {
+				return nil, err
+			}
 		}
 		err = m.writes.UpdateVars(ctx, run, dir, next)
 		if err == nil {
@@ -128,18 +131,6 @@ func (m *Variables) stampLocked(ctx context.Context, runID, projectDir string, m
 		lastConflict = err
 	}
 	return nil, lastConflict
-}
-
-// projectDirForSession resolves the workspace path stamped beside the vars row.
-func (m *Variables) projectDirForSession(ctx context.Context, sessionID string) string {
-	if m == nil || m.sessions == nil {
-		return ""
-	}
-	sess, err := m.sessions.Get(ctx, strings.TrimSpace(sessionID))
-	if err != nil || sess == nil {
-		return ""
-	}
-	return sess.WorkspacePath
 }
 
 // Set replaces the vars blob wholesale under the lock, for callers that
