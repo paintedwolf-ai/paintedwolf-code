@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -19,7 +20,7 @@ func TestSandboxReconciliationPreservesDetachedDurableWorker(t *testing.T) {
 	database := testdbfixture.Open(t, "reconcile.db")
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	runtime := New(database, nil, worker.WorkersConfig{})
-	runtime.BranchRoot = t.TempDir()
+	runtime.BranchRoot = enginepaths.WorkerBranchesRootUnder(testbaseline.DataDir(t, database))
 	detached, current := t.TempDir(), t.TempDir()
 	id, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "enqueue retained worker", err)
@@ -59,8 +60,8 @@ func TestSandboxReconciliationPreservesDetachedDurableWorker(t *testing.T) {
 			t.Fatalf("detached orphan remains at %s: %v", dir, err)
 		}
 	}
-	if task, ok := runtime.Tasks.Lookup(t.Context(), id); !ok || task.ID != id {
-		t.Fatal("sandbox cleanup discarded durable worker identity")
+	if task, ok, err := runtime.Tasks.ReadTask(t.Context(), id); err != nil || !ok || task.ID != id || task.WorkspaceRoot != retained {
+		t.Fatalf("worker after cleanup: %+v err=%v", task, err)
 	}
 	removed, err = runtime.ReconcileWorkerSandboxes(t.Context(), []string{current})
 	testutil.FailErr(t, "repeat reconciliation", err)
@@ -86,7 +87,7 @@ func TestProjectOpenKeepsOnlyReferencedWorkerFolders(t *testing.T) {
 	ctx := t.Context()
 	database := testdbfixture.Open(t, "reopen.db")
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
-	root := enginepaths.WorkerBranchesRootUnder(t.TempDir())
+	root := enginepaths.WorkerBranchesRootUnder(testbaseline.DataDir(t, database))
 	project := t.TempDir()
 	for _, status := range []api.WorkerStatus{api.WorkerStatusFailed, api.WorkerStatusCanceled, api.WorkerStatusComplete} {
 		for _, keep := range []bool{false, true} {
