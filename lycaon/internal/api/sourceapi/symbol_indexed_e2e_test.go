@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // TestSourceAPIColdToWarmDeclarationTransitionWithoutPrewarming exercises a real
@@ -310,4 +311,98 @@ func TestSourceAPISymbolSearchIndexedMatchesLiveAbbreviationsRankingAndCase(t *t
 			}
 		})
 	}
+}
+
+func TestSymbolSearchBrokenFileWarmsOnceAndRescansAfterChange(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", cfgDir)
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("HOME", cfgDir)
+
+	root := fspath.CanonicalPath(t.TempDir())
+	testutil.FailErr(t, "write good.go", os.WriteFile(filepath.Join(root, "good.go"),
+		[]byte("package p\n\nfunc BrokenFolderTarget() {}\n"), 0o600))
+	brokenPath := filepath.Join(root, "broken.go")
+	testutil.FailErr(t, "write broken.go", os.WriteFile(brokenPath,
+		[]byte("package p\n\nfunc (\n"), 0o600))
+
+	repochangetest.ControlStream(t, root, repochange.SettleQuiet)
+	repochangetest.Watch(t, root)
+	testutil.WaitFor(t, "watcher coverage complete", func() bool {
+		cov := repochange.Coverage(root)
+		return cov.Watching && cov.Complete && !cov.Faulted
+	})
+
+	reg := projecttest.NewRegistry(t)
+	p, err := projecttest.CreateWithRoot(t.Context(), reg, root)
+	testutil.FailErr(t, "create project", err)
+	catRoot := sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}
+	testutil.FailErr(t, "await index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, catRoot))
+
+	walks := workcount.For("catalog_declaration_tree_walks")
+	catalogDiscs := workcount.For("catalog_declaration_catalog_discoveries")
+	examined := workcount.For("catalog_declaration_rows_examined")
+	scanCount := func() int64 {
+		return walks.Count(catRoot.ID) + catalogDiscs.Count(catRoot.ID)
+	}
+	baseScans := scanCount()
+	baseExamined := examined.Count(catRoot.ID)
+
+	exec := NewSymbolExecutor(reg)
+	leg := search.PlanLeg{
+		Symbol: &search.SymbolPlanLeg{
+			Name:   "BrokenFolderTarget",
+			Query:  search.TextExpr{Text: "BrokenFolderTarget"},
+			Cap:    20,
+			Budget: search.BudgetComplete,
+			Roots:  []search.CodeRoot{{ProjectID: p.ID, RootID: catRoot.ID, Path: catRoot.Path}},
+		},
+	}
+
+	// Search 1 triggers a single background scan; no rows are read for that background scan.
+	rep1, err := exec.Run(t.Context(), leg)
+	testutil.FailErr(t, "first search", err)
+	if len(rep1.Hits) != 1 {
+		t.Fatalf("first search hits = %d, want 1", len(rep1.Hits))
+	}
+	warmCheck := sourcecatalog.DeclarationQuery{
+		ProjectID: p.ID,
+		Root:      catRoot,
+		Scope:     sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
+		Name:      "__no_such_symbol__",
+		Extractor: projectsource.DefaultDeclarationExtractor(),
+		WarmOnly:  true,
+	}
+	testutil.WaitFor(t, "first background scan settles on parse error", func() bool {
+		res, qErr := sourcecatalog.Process().Trees.EnumerateDeclarations(t.Context(), warmCheck)
+		return qErr == nil && res.Incomplete && !res.ScanCouldHelp() && scanCount()-baseScans == 1
+	})
+	if gotExamined := examined.Count(catRoot.ID) - baseExamined; gotExamined != 0 {
+		t.Fatalf("background scan examined %d rows before warm queries, want 0", gotExamined)
+	}
+
+	// Search 2 sees the lasting parse error and must NOT launch another background scan.
+	rep2, err := exec.Run(t.Context(), leg)
+	testutil.FailErr(t, "second search", err)
+	if len(rep2.Hits) != 1 {
+		t.Fatalf("second search hits = %d, want 1", len(rep2.Hits))
+	}
+	if gotScans := scanCount() - baseScans; gotScans != 1 {
+		t.Fatalf("second search on unchanged broken file ran %d scans, want 1", gotScans)
+	}
+
+	// Changing the broken file invalidates coverage, so search 3 triggers one more scan.
+	testutil.FailErr(t, "fix broken.go", os.WriteFile(brokenPath,
+		[]byte("package p\n\nfunc BrokenFolderTargetFixed() {}\n"), 0o600))
+	sourcecatalog.Process().InvalidateRoot(catRoot.Path, "broken.go")
+
+	_, err = exec.Run(t.Context(), leg)
+	testutil.FailErr(t, "third search after file change", err)
+	testutil.WaitFor(t, "third search triggers one more scan and warms", func() bool {
+		if scanCount()-baseScans != 2 {
+			return false
+		}
+		rep, rErr := exec.Run(t.Context(), leg)
+		return rErr == nil && len(rep.Hits) == 2 && rep.Symbol.FilesOutlined == 0
+	})
 }
