@@ -180,23 +180,28 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 			}
 			// Only the last round notifies the chat about a held advance.
 			if heldAdvance != nil || heldFromPhase != "" {
-				if s.Sessions != nil && s.Sessions.Coordinator != nil && s.Sessions.Coordinator.Runtime != nil {
-					loop := s.Sessions.Coordinator.Runtime.CoordinatorLoop()
-					loop.Waits.BreakSleep(runCtx, curSessionID, "topology_advance_failed", false)
-					if heldAdvance != nil {
-						_ = loop.Nudges.Nudge(runCtx, curSessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{
-							AdvanceHeld: heldAdvance,
-							Vars: map[string]any{
-								"advance_held":       true,
-								"advance_held_phase": heldFromPhase,
-							},
-						})
-					}
-				}
+				s.notifyHeldTopologyAdvance(runCtx, curSessionID, heldAdvance, heldFromPhase)
 			}
 			return
 		}
 	})
+}
+
+func (s *Topology) notifyHeldTopologyAdvance(ctx context.Context, sessionID string, heldAdvance *anchor.PhaseEntryPrompt, heldFromPhase string) {
+	if s.Sessions == nil || s.Sessions.Coordinator == nil || s.Sessions.Coordinator.Runtime == nil {
+		return
+	}
+	loop := s.Sessions.Coordinator.Runtime.CoordinatorLoop()
+	loop.Waits.BreakSleep(ctx, sessionID, "topology_advance_failed", false)
+	if heldAdvance != nil {
+		_ = loop.Nudges.Nudge(ctx, sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{
+			AdvanceHeld: heldAdvance,
+			Vars: map[string]any{
+				"advance_held":       true,
+				"advance_held_phase": heldFromPhase,
+			},
+		})
+	}
 }
 
 func (s *Topology) breakTopologySleep(ctx context.Context, sessionID, reason string) {

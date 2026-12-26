@@ -974,54 +974,58 @@ func TestSupersededPhaseWorkerKeepsChangesDecidable(t *testing.T) {
 				}
 
 				handle := overlaySingleResultID(t, h.sqlDB, jobID)
-
 				if tc.shelveAfter {
 					_, err = h.runTool(t, "shelve_overlay", "call-shelve-after", map[string]any{"overlay_id": handle, "reason": "set aside after rework"})
 					testutil.FailErr(t, "shelve_overlay after phase re-entry", err)
 				}
-
-				// Coordinator roster surfaces the superseded worker's decidable changes (open or shelved).
-				rosterSrc := workerroster.Source{Reader: h.ops.Reader}
-				roster, err := rosterSrc.Build(ctx, h.parent)
-				testutil.FailErr(t, "build roster", err)
-				foundOnRoster := false
-				for _, row := range roster.Rows {
-					if row.Name == "builder" && row.State == workerstate.Closed && row.Result != nil && row.Result.Handle == handle {
-						foundOnRoster = true
-					}
-				}
-				if !foundOnRoster {
-					t.Fatalf("superseded worker with undecided changes missing from roster: %+v", roster.Rows)
-				}
-				latest, err := rosterSrc.LatestResults(ctx, h.parent)
-				testutil.FailErr(t, "LatestResults", err)
-				if latest[jobID].Handle != handle {
-					t.Fatalf("LatestResults[%s] = %+v, want handle %q", jobID, latest[jobID], handle)
-				}
-
-				// Coordinator previews, then lands or rejects through the real tools.
-				_, err = h.runTool(t, "preview_overlay", "call-preview", map[string]any{"overlay_id": handle})
-				testutil.FailErr(t, "preview_overlay on superseded worker", err)
-
-				switch action {
-				case "promote":
-					_, err = h.runTool(t, "promote_overlay", "call-promote", map[string]any{"overlay_id": handle})
-					testutil.FailErr(t, "promote_overlay on superseded worker", err)
-					raw, err := os.ReadFile(filepath.Join(h.primary, "main.go"))
-					testutil.FailErr(t, "read landed main.go", err)
-					if string(raw) != editedMain {
-						t.Fatalf("primary main.go = %q, want %q", string(raw), editedMain)
-					}
-				case "reject":
-					_, err = h.runTool(t, "reject_overlay", "call-reject", map[string]any{"overlay_id": handle, "reason": "superseded by rework"})
-					testutil.FailErr(t, "reject_overlay on superseded worker", err)
-					raw, err := os.ReadFile(filepath.Join(h.primary, "main.go"))
-					testutil.FailErr(t, "read untouched main.go", err)
-					if string(raw) != origMain {
-						t.Fatalf("primary main.go = %q, want %q", string(raw), origMain)
-					}
-				}
+				verifySupersededRosterAndDecision(t, h, jobID, handle, action, origMain, editedMain)
 			})
+		}
+	}
+}
+
+func verifySupersededRosterAndDecision(t *testing.T, h *overlayDispositionHarness, jobID, handle, action, origMain, editedMain string) {
+	t.Helper()
+	ctx := t.Context()
+	// Coordinator roster surfaces the superseded worker's decidable changes (open or shelved).
+	rosterSrc := workerroster.Source{Reader: h.ops.Reader}
+	roster, err := rosterSrc.Build(ctx, h.parent)
+	testutil.FailErr(t, "build roster", err)
+	foundOnRoster := false
+	for _, row := range roster.Rows {
+		if row.Name == "builder" && row.State == workerstate.Closed && row.Result != nil && row.Result.Handle == handle {
+			foundOnRoster = true
+		}
+	}
+	if !foundOnRoster {
+		t.Fatalf("superseded worker with undecided changes missing from roster: %+v", roster.Rows)
+	}
+	latest, err := rosterSrc.LatestResults(ctx, h.parent)
+	testutil.FailErr(t, "LatestResults", err)
+	if latest[jobID].Handle != handle {
+		t.Fatalf("LatestResults[%s] = %+v, want handle %q", jobID, latest[jobID], handle)
+	}
+
+	// Coordinator previews, then lands or rejects through the real tools.
+	_, err = h.runTool(t, "preview_overlay", "call-preview", map[string]any{"overlay_id": handle})
+	testutil.FailErr(t, "preview_overlay on superseded worker", err)
+
+	switch action {
+	case "promote":
+		_, err = h.runTool(t, "promote_overlay", "call-promote", map[string]any{"overlay_id": handle})
+		testutil.FailErr(t, "promote_overlay on superseded worker", err)
+		raw, err := os.ReadFile(filepath.Join(h.primary, "main.go"))
+		testutil.FailErr(t, "read landed main.go", err)
+		if string(raw) != editedMain {
+			t.Fatalf("primary main.go = %q, want %q", string(raw), editedMain)
+		}
+	case "reject":
+		_, err = h.runTool(t, "reject_overlay", "call-reject", map[string]any{"overlay_id": handle, "reason": "superseded by rework"})
+		testutil.FailErr(t, "reject_overlay on superseded worker", err)
+		raw, err := os.ReadFile(filepath.Join(h.primary, "main.go"))
+		testutil.FailErr(t, "read untouched main.go", err)
+		if string(raw) != origMain {
+			t.Fatalf("primary main.go = %q, want %q", string(raw), origMain)
 		}
 	}
 }
