@@ -79,7 +79,8 @@ func TestRoundChangeParityAcrossAllReaders(t *testing.T) {
 			})
 			testutil.FailErr(t, "CreateWorker", err)
 
-			queue := worker.NewSQLQueue(sqlDB)
+			services := worker.NewSQLServices(sqlDB, 2)
+			queue := services.Queue
 			mode := api.TaskScopeModeRead
 			if tc.writeScope {
 				mode = api.TaskScopeModeWrite
@@ -90,16 +91,16 @@ func TestRoundChangeParityAcrossAllReaders(t *testing.T) {
 				Scope: &api.TaskScope{Mode: mode}, ExecutionTarget: api.ExecutionTargetLocal,
 			})
 			testutil.FailErr(t, "Enqueue job-1", err)
-			_, err = records.StartRound(ctx, coord, workerrecords.Op{ID: "start-1"}, created.WorkerID, workerrecords.RoundStart{
+			_, err = records.AdmitRound(ctx, coord, workerrecords.Op{ID: "start-1"}, created.WorkerID, workerrecords.RoundSpec{
 				JobID: "job-1", ExecutionTarget: "local", Instruction: "do work",
 			})
-			testutil.FailErr(t, "StartRound job-1", err)
+			testutil.FailErr(t, "AdmitRound job-1", err)
 			_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', merge_status = ?, workspace_relpath = 'lane/1' WHERE id = 'job-1'`, string(tc.mergeStatus))
 			testutil.FailErr(t, "set job-1 state", err)
 			_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, result_json, created_at) VALUES ('res-1', 'job-1', 'complete', '{"status":"complete","summary":"done"}', ?)`, recordsSeedTime)
 			testutil.FailErr(t, "insert res-1", err)
-			_, err = records.SettleRound(ctx, coord, workerrecords.Op{ID: "settle-1"}, "job-1", workerrecords.RoundSettlement{CheckpointID: tc.checkpoint})
-			testutil.FailErr(t, "SettleRound job-1", err)
+			_, err = sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = ? WHERE job_id = 'job-1'`, recordsSeedTime, tc.checkpoint)
+			testutil.FailErr(t, "settle job-1", err)
 			if tc.changeState != "" {
 				_, err = records.SetChange(ctx, coord, workerrecords.Op{ID: "disp-1"}, "res-1", workerrecords.Change{State: tc.changeState})
 				testutil.FailErr(t, "SetChange res-1", err)
@@ -112,10 +113,10 @@ func TestRoundChangeParityAcrossAllReaders(t *testing.T) {
 				Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, ExecutionTarget: api.ExecutionTargetLocal,
 			})
 			testutil.FailErr(t, "Enqueue job-2", err)
-			_, err = records.StartRound(ctx, coord, workerrecords.Op{ID: "start-2"}, created.WorkerID, workerrecords.RoundStart{
+			_, err = records.AdmitRound(ctx, coord, workerrecords.Op{ID: "start-2"}, created.WorkerID, workerrecords.RoundSpec{
 				JobID: "job-2", ExecutionTarget: "local", Instruction: "next work",
 			})
-			testutil.FailErr(t, "StartRound job-2", err)
+			testutil.FailErr(t, "AdmitRound job-2", err)
 
 			// 1. workerops.Reader.Read and ReadBounded must agree on Snapshot.RoundChange.
 			reader := workerops.NewReader(records, queue, nil, nil)
@@ -154,10 +155,11 @@ func TestRoundChangeParityAcrossAllReaders(t *testing.T) {
 			workerSrc := appWorkerRosterSource{
 				projectID:   testdbseed.DefaultProjectID,
 				rootSession: "sess-coord",
-				tasks:       worker.NewTaskReads(queue),
+				tasks:       services.Tasks,
 				records:     records,
 			}
-			readers := coordinationrecords.NewReaders(coordinationrecords.Deps{
+			readers := &recordrelations.Readers{}
+			coordinationrecords.Bind(readers, coordinationrecords.Deps{
 				RootSessionID: "sess-coord",
 				Workers:       workerSrc,
 			})
@@ -190,21 +192,22 @@ func TestRoundChangeParityAcrossAllReaders(t *testing.T) {
 			Name: "builder", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: "sess-child",
 		})
 		testutil.FailErr(t, "CreateWorker", err)
-		queue := worker.NewSQLQueue(sqlDB)
+		services := worker.NewSQLServices(sqlDB, 2)
+		queue := services.Queue
 		_, err = queue.Enqueue(ctx, api.WorkerTask{
 			ID: "job-1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "sess-coord", ChildSessionID: "sess-child",
 			WorkspacePath: "/tmp/proj", AgentType: "implementer", Prompt: "work", Brief: "work",
 			Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, ExecutionTarget: api.ExecutionTargetLocal,
 		})
 		testutil.FailErr(t, "Enqueue", err)
-		_, err = records.StartRound(ctx, coord, workerrecords.Op{ID: "start-1"}, created.WorkerID, workerrecords.RoundStart{
+		_, err = records.AdmitRound(ctx, coord, workerrecords.Op{ID: "start-1"}, created.WorkerID, workerrecords.RoundSpec{
 			JobID: "job-1", ExecutionTarget: "local", Instruction: "do work",
 		})
-		testutil.FailErr(t, "StartRound", err)
+		testutil.FailErr(t, "AdmitRound", err)
 		_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, result_json, created_at) VALUES ('res-1', 'job-1', 'complete', '{"status":"complete","summary":"done"}', ?)`, recordsSeedTime)
 		testutil.FailErr(t, "insert res-1", err)
-		_, err = records.SettleRound(ctx, coord, workerrecords.Op{ID: "settle-1"}, "job-1", workerrecords.RoundSettlement{CheckpointID: "cp-1"})
-		testutil.FailErr(t, "SettleRound", err)
+		_, err = sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = 'cp-1' WHERE job_id = 'job-1'`, recordsSeedTime)
+		testutil.FailErr(t, "settle job-1", err)
 		_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET merge_status = 'unheard-of' WHERE id = 'job-1'`)
 		testutil.FailErr(t, "damage job-1", err)
 
@@ -224,7 +227,7 @@ func TestRoundChangeParityAcrossAllReaders(t *testing.T) {
 		workerSrc := appWorkerRosterSource{
 			projectID:   testdbseed.DefaultProjectID,
 			rootSession: "sess-coord",
-			tasks:       worker.NewTaskReads(queue),
+			tasks:       services.Tasks,
 			records:     records,
 		}
 		if _, _, _, err := workerSrc.WorkerRounds(ctx, created.WorkerID); err == nil {
