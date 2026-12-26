@@ -87,36 +87,7 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	}
 	root := filepath.Join(filepath.Dir(previous), "new-lane")
 	prepared := record("prepare", root, 20)
-	current := func() workerworkspace.Descriptor {
-		t.Helper()
-		list, err := svc.Descriptors(t.Context(), owner, project.ID, sess.ID)
-		testutil.FailErr(t, "list worker folders", err)
-		if len(list) != 1 || list[0].WorkspaceKey != first.WorkspaceKey {
-			t.Fatalf("worker folders = %+v", list)
-		}
-		return list[0]
-	}
-	checkJob := func(jobID, wantRoot string) {
-		t.Helper()
-		desc, lookupErr := svc.DescriptorForJob(t.Context(), owner, project.ID, sess.ID, jobID)
-		resolved, job, openErr := svc.ResolveForJob(t.Context(), owner, project.ID, sess.ID, jobID)
-		defer resolved.Release()
-		if wantRoot == "" {
-			for _, err := range []error{lookupErr, openErr} {
-				var fault *workerworkspace.Fault
-				if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
-					t.Errorf("superseded job %s found descriptor %+v or lease %+v, error %v", jobID, desc, resolved, err)
-				}
-			}
-			return
-		}
-		testutil.FailErr(t, "look up current round", lookupErr)
-		testutil.FailErr(t, "open current round", openErr)
-		if desc.BranchRoot != wantRoot || resolved.Lease.Root != wantRoot || job.ID != jobID || resolved.Incarnation != desc.Incarnation {
-			t.Fatalf("job %s: got %+v, %+v, %s", jobID, desc, resolved, job.ID)
-		}
-	}
-	desc := current()
+	desc := listedWorkspace(t, svc, sess, first.WorkspaceKey)
 	if desc.BindingJobID != "" || desc.State != workerworkspace.StateRecovering || desc.Incarnation != "" || desc.BranchRoot != root {
 		t.Errorf("missing lane = %+v", desc)
 	}
@@ -128,11 +99,11 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	}
 	testutil.FailErr(t, "restore lane", os.Mkdir(root, 0o700))
 	writeBranchMeta(t, root, project, true)
-	desc = current()
+	desc = listedWorkspace(t, svc, sess, first.WorkspaceKey)
 	if desc.Preparation != prepared || desc.BindingJobID != "" || desc.State != workerworkspace.StateReady || desc.BranchRoot != root || desc.Incarnation == "" {
 		t.Fatalf("restored lane = %+v", desc)
 	}
-	checkJob(id, "")
+	checkJobWorkspace(t, svc, sess, id, "")
 	live, err := svc.Resolve(t.Context(), owner, project.ID, sess.ID, first.WorkspaceKey, desc.Incarnation, workerworkspace.IntentLive)
 	testutil.FailErr(t, "open unbound folder", err)
 	live.Release()
@@ -140,7 +111,7 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 		t.Fatalf("live binding = %+v", live)
 	}
 	testutil.FailErr(t, "lose uncheckpointed tree", os.Remove(root))
-	gone := current()
+	gone := listedWorkspace(t, svc, sess, first.WorkspaceKey)
 	if gone.State != workerworkspace.StateGone {
 		t.Fatalf("uncheckpointed lane = %+v", gone)
 	}
@@ -179,7 +150,7 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	_, err = workspace.PublishBranchCheckpoint(t.Context(), b.Root)
 	testutil.FailErr(t, "publish checkpoint", err)
 	testutil.FailErr(t, "evict", mgr.EvictWorkerBranch(t.Context(), b.Root))
-	cleared := current()
+	cleared := listedWorkspace(t, svc, sess, first.WorkspaceKey)
 	if cleared.Preparation != refreshed || cleared.State != workerworkspace.StateCleared || cleared.BindingJobID != "" || cleared.WorkspaceKey != first.WorkspaceKey {
 		t.Fatalf("cleared lane = %+v", cleared)
 	}
@@ -219,7 +190,40 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	}
 	second := nextJob(id, "second")
 	third := nextJob(second, "third")
-	checkJob(id, "")
-	checkJob(second, b.Root)
-	checkJob(third, b.Root)
+	checkJobWorkspace(t, svc, sess, id, "")
+	checkJobWorkspace(t, svc, sess, second, b.Root)
+	checkJobWorkspace(t, svc, sess, third, b.Root)
+}
+
+func listedWorkspace(t *testing.T, svc *workerworkspace.Service, sess *api.Session, key string) workerworkspace.Descriptor {
+	t.Helper()
+	owner := people.Person{ID: sess.OwnerPersonID}
+	list, err := svc.Descriptors(t.Context(), owner, sess.ProjectID, sess.ID)
+	testutil.FailErr(t, "list worker folders", err)
+	if len(list) != 1 || list[0].WorkspaceKey != key {
+		t.Fatalf("worker folders = %+v", list)
+	}
+	return list[0]
+}
+
+func checkJobWorkspace(t *testing.T, svc *workerworkspace.Service, sess *api.Session, jobID, wantRoot string) {
+	t.Helper()
+	owner := people.Person{ID: sess.OwnerPersonID}
+	desc, lookupErr := svc.DescriptorForJob(t.Context(), owner, sess.ProjectID, sess.ID, jobID)
+	resolved, job, openErr := svc.ResolveForJob(t.Context(), owner, sess.ProjectID, sess.ID, jobID)
+	defer resolved.Release()
+	if wantRoot == "" {
+		for _, err := range []error{lookupErr, openErr} {
+			var fault *workerworkspace.Fault
+			if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
+				t.Errorf("superseded job %s found descriptor %+v or lease %+v, error %v", jobID, desc, resolved, err)
+			}
+		}
+		return
+	}
+	testutil.FailErr(t, "look up current round", lookupErr)
+	testutil.FailErr(t, "open current round", openErr)
+	if desc.BranchRoot != wantRoot || resolved.Lease.Root != wantRoot || job.ID != jobID || resolved.Incarnation != desc.Incarnation {
+		t.Fatalf("job %s: got %+v, %+v, %s", jobID, desc, resolved, job.ID)
+	}
 }
