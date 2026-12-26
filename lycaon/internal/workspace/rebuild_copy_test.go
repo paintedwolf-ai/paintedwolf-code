@@ -72,6 +72,21 @@ func TestRecoveredCopyCanMoveToAMount(t *testing.T) {
 				testutil.FailErr(t, "publish child", err)
 			}
 			preparePreviouslyEvictedCopy(t, mgr, b.Root)
+			if parent != "" {
+				coord, _, err := mgr.recoveryCoordinatorForJob(b.ID)
+				testutil.FailErr(t, "open recovery", err)
+				stop := errors.New("interrupted restore")
+				_, err = mgr.rebuildWorkerWorkspace(ctx, b.Root, adapter.PreparationMaterialized, coord, func(context.Context, SandboxLayout, string) error {
+					return stop
+				}, markSnapshotComplete)
+				if !errors.Is(err, stop) {
+					t.Fatalf("interrupt reconstruction: %v", err)
+				}
+				meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(b.Root))
+				if err != nil || meta.SnapshotComplete || len(meta.ParentCheckpointIDs) != 1 || meta.ParentCheckpointIDs[0] != parent {
+					t.Fatalf("interrupted child lost preparation: %+v %v", meta, err)
+				}
+			}
 			reopened, mounts := overBudgetManager(t, branches)
 			built, err := reopened.RebuildRecoveredBranch(ctx, b.Root)
 			testutil.FailErr(t, "reconstruct", err)
@@ -114,7 +129,7 @@ func TestFailedRestoreReleasesOnlyItsOwnCopy(t *testing.T) {
 				}
 				_, err := os.ReadFile(filepath.Join(target, "absent"))
 				return err
-			})
+			}, markSnapshotComplete)
 			if !errors.Is(err, want) {
 				t.Fatalf("restore error=%v want %v", err, want)
 			}

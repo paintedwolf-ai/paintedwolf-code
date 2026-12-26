@@ -29,8 +29,7 @@ const (
 	ReleaseLandedBranch
 )
 
-// Review uses the round’s own record. Disposal may also compare files
-// with a later checkpoint from the same physical folder.
+// Review uses the round’s own record. A later publication prevents copy removal.
 type BranchEvidence struct {
 	Baseline, Overlay string
 	Checkpoint        *checkpoint.Manifest

@@ -145,7 +145,7 @@ func (m *Manager) createPlacedSkeleton(ctx context.Context, logicalRoot, branchR
 			return nil, errors.Join(err, forgetPlacedBranch(ctx, m.stateRoot, branchRoot))
 		}
 	}
-	binding, err := m.createBranchSkeleton(ctx, branchRoot, layout, jobID)
+	binding, err := m.createBranchSkeleton(ctx, branchRoot, jobMetaFromLayout(layout), jobID)
 	if err != nil {
 		return nil, errors.Join(err, forgetPlacedBranch(ctx, m.stateRoot, branchRoot))
 	}

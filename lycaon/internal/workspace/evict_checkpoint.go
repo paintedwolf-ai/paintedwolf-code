@@ -81,7 +81,7 @@ func (s branchStorage) evictCheckpointStorage(ctx context.Context, clear func(Br
 
 // RebuildWorkerWorkspaceFromCheckpoint recreates an evicted branch tree at branchRoot and
 // reconstructs its state from the worker's last validated published checkpoint.
-func (m *Manager) RebuildWorkerWorkspaceFromCheckpoint(ctx context.Context, branchRoot string, coord *recovery.Coordinator, req recovery.RecoverRequest) (*recovery.RecoveryResult, SandboxLayout, error) {
+func (m *Manager) RebuildWorkerWorkspaceFromCheckpoint(ctx context.Context, branchRoot string, coord *recovery.Coordinator, choice WorkspaceStrategySelection, req recovery.RecoverRequest) (*recovery.RecoveryResult, SandboxLayout, error) {
 	if coord == nil {
 		return nil, SandboxLayout{}, fmt.Errorf("rebuild checkpoint branch: coordinator is required")
 	}
@@ -89,6 +89,7 @@ func (m *Manager) RebuildWorkerWorkspaceFromCheckpoint(ctx context.Context, bran
 		return nil, SandboxLayout{}, err
 	}
 	var recRes *recovery.RecoveryResult
+	req.Adapter = choice.Adapter
 	if req.Adapter == nil {
 		return nil, SandboxLayout{}, fmt.Errorf("rebuild checkpoint branch: adapter is required")
 	}
@@ -98,6 +99,15 @@ func (m *Manager) RebuildWorkerWorkspaceFromCheckpoint(ctx context.Context, bran
 		}
 		recRes, rErr = coord.RecoverWorkerView(rCtx, req)
 		return rErr
+	}, func(_ string) error {
+		m.recordBranchViews(branchRoot, choice, recRes.PreparedView)
+		// A resumed mount keeps its own record and did not replay a checkpoint.
+		if recRes.RestoredCheckpointID != "" {
+			if err := recordBranchCheckpoint(branchRoot, coord.CheckpointStore(), recRes.RestoredCheckpointID); err != nil {
+				return err
+			}
+		}
+		return markSnapshotCompleteWithClaim(branchRoot, choice, recRes.PreparedView, "", recRes.ParentCheckpointIDs, nil)
 	})
 	return recRes, layout, err
 }

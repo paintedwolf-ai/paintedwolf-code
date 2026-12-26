@@ -127,10 +127,10 @@ func removeEvictedTree(proof verifiedTree, storage *recovery.WorkingProof) error
 
 // RebuildWorkerWorkspace materializes a saved overlay without a serving adapter.
 func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string, restore func(ctx context.Context, layout SandboxLayout, branchRoot string) error) (SandboxLayout, error) {
-	return m.rebuildWorkerWorkspace(ctx, branchRoot, adapter.PreparationMaterialized, nil, restore)
+	return m.rebuildWorkerWorkspace(ctx, branchRoot, adapter.PreparationMaterialized, nil, restore, markSnapshotComplete)
 }
 
-func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string, kind adapter.PreparationKind, coord *recovery.Coordinator, restore func(context.Context, SandboxLayout, string) error) (SandboxLayout, error) {
+func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string, kind adapter.PreparationKind, coord *recovery.Coordinator, restore func(context.Context, SandboxLayout, string) error, finish func(string) error) (SandboxLayout, error) {
 	branchRoot, err := cleanBranchRoot(branchRoot)
 	if err != nil {
 		return SandboxLayout{}, err
@@ -188,7 +188,11 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 		}
 		binding = &Binding{ID: jobIDForBranch(branchRoot), Root: branchRoot}
 	} else {
-		binding, err = m.createBranchSkeleton(ctx, branchRoot, layout, jobIDForBranch(branchRoot))
+		// A failed reconstruction must leave the same parent chain for
+		// the next preparation, even if it selects another adapter.
+		next := jobMetaFromLayout(layout)
+		next.ParentCheckpointIDs = meta.ParentCheckpointIDs
+		binding, err = m.createBranchSkeleton(ctx, branchRoot, next, jobIDForBranch(branchRoot))
 		if err != nil {
 			return SandboxLayout{}, err
 		}
@@ -199,7 +203,7 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 		}
 		return SandboxLayout{}, errors.Join(err, binding.discardFailedCopy(context.WithoutCancel(ctx)))
 	}
-	if err := markSnapshotComplete(enginepaths.MetaDirForBranchRoot(binding.Root)); err != nil {
+	if err := finish(enginepaths.MetaDirForBranchRoot(binding.Root)); err != nil {
 		return SandboxLayout{}, err
 	}
 	m.advanceIncarnation(binding.Root)
