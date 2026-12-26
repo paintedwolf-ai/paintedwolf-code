@@ -86,9 +86,6 @@ func childHadImplementerArtifact(ctx context.Context, projectDir, baseRevision s
 		return artifactPresent
 	}
 	if changes != nil {
-		if changes.Err != nil {
-			return artifactUndetermined
-		}
 		if len(changes.Paths) > 0 {
 			return artifactPresent
 		}
