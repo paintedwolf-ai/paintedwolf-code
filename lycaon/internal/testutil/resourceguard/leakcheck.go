@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"testing"
-	"time"
 
 	"go.uber.org/goleak"
 )
@@ -30,17 +29,12 @@ func leakIgnores() []goleak.Option {
 
 // VerifyNoLeaks runs teardown before checking package goroutines.
 func VerifyNoLeaks(m *testing.M, beforeVerify func(), opts ...goleak.Option) {
-	goleak.VerifyTestMain(leakCheckedMain{m: m, beforeVerify: beforeVerify, settle: handleSettle}, append(leakIgnores(), opts...)...)
+	goleak.VerifyTestMain(leakCheckedMain{m: m, beforeVerify: beforeVerify}, append(leakIgnores(), opts...)...)
 }
 
-// handleSettle bounds how long released handles may take to be returned after
-// the last test; a handle still held then is a leak.
-const handleSettle = 10 * time.Second
-
 type leakCheckedMain struct {
-	m            interface{ Run() int }
+	m            *testing.M
 	beforeVerify func()
-	settle       time.Duration
 }
 
 func (l leakCheckedMain) Run() int {
@@ -50,7 +44,7 @@ func (l leakCheckedMain) Run() int {
 		l.beforeVerify()
 	}
 	if code == 0 {
-		if err := handles.CheckSettled(l.settle); err != nil {
+		if err := handles.Check(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
