@@ -337,7 +337,7 @@ components:
       type: object
       x-go-generate: true
       additionalProperties: false
-      description: Pending workers whose changes could not be compared with this result.
+      description: Pending results whose changes or handles could not be determined.
       properties:
         workers:
           type: array
@@ -350,22 +350,7 @@ components:
         unnamed_count:
           type: integer
           minimum: 0
-          description: Results with no recorded worker name.
-    WorkerPromoteOrderKind:
-      type: string
-      description: |
-        How a clean overlay path relates to pending sibling overlays on shared
-        files. independent — 3-way clean; sibling order does not change outcome.
-        sequential — shares paths with siblings; promote one at a time and re-preview.
-        clean_if_first — clean now but conflicts if listed siblings land first.
-        clean_after — not clean now; becomes clean after listed siblings promote.
-        unknown — changes from one or more pending workers could not be compared.
-      enum:
-      - independent
-      - sequential
-      - clean_if_first
-      - clean_after
-      - unknown
+          description: Results without an available name or handle.
     WorkerPromoteConflictTier:
       type: string
       description: |
@@ -395,36 +380,14 @@ components:
         hunk_count:
           type: integer
           minimum: 0
-        promote_order:
-          $ref: worker.yaml#/components/schemas/WorkerPromoteOrderKind
-        promote_after:
-          description: Handles of results that must land before this path is clean.
+        overlap_overlay_ids:
+          x-go-name: "OverlapOverlayIDs"
+          description: Handles of pending results that also change this path or a containing or contained entry.
           type: array
           items:
             type: string
-        blocked_by:
-          description: Handles of results this path must land before.
-          type: array
-          items:
-            type: string
-        promote_order_note:
-          type: string
         conflict_tier:
           $ref: worker.yaml#/components/schemas/WorkerPromoteConflictTier
-    WorkerPromoteJobPathStatus:
-      x-go-generate: true
-      type: object
-      required:
-      - worker_id
-      additionalProperties: false
-      properties:
-        worker_id:
-          type: string
-          format: uuid
-        paths:
-          type: array
-          items:
-            $ref: worker.yaml#/components/schemas/WorkerPromotePathStatus
     TaskScopeMode:
       $ref: task-scope-mode.generated.yaml#/components/schemas/TaskScopeMode
     TaskScope:
@@ -1012,7 +975,7 @@ components:
           type: array
           items:
             $ref: worker.yaml#/components/schemas/WorkerMergeHunk
-        overlap_worker_ids:
+        overlap_overlay_ids:
           type: array
           items:
             type: string
@@ -1109,18 +1072,6 @@ components:
           $ref: worker.yaml#/components/schemas/WorkerUnknownOverlap
           x-go-pointer: true
         overlap_overlay_ids:
-          type: array
-          items:
-            type: string
-        promote_order:
-          $ref: worker.yaml#/components/schemas/WorkerPromoteOrderKind
-        promote_after:
-          description: Handles of results that must land before these changes are clean.
-          type: array
-          items:
-            type: string
-        blocked_by:
-          description: Handles of results these changes must land before.
           type: array
           items:
             type: string

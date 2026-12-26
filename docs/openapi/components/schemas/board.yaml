@@ -164,10 +164,6 @@ components:
         workers_omitted:
           type: integer
           minimum: 0
-        promote_paths:
-          type: array
-          items:
-            $ref: worker.yaml#/components/schemas/WorkerPromoteJobPathStatus
         overlay_merge_plan:
           x-go-pointer: true
           $ref: board.yaml#/components/schemas/OverlayMergePlan
@@ -530,33 +526,6 @@ components:
           type: array
           items:
             type: string
-        clean_paths:
-          type: array
-          items:
-            type: string
-        conflict_paths:
-          type: array
-          items:
-            type: string
-        unknown_overlap:
-          $ref: worker.yaml#/components/schemas/WorkerUnknownOverlap
-          x-go-pointer: true
-        promote_order:
-          $ref: worker.yaml#/components/schemas/WorkerPromoteOrderKind
-        promote_after:
-          description: Handles of results that must land before this one is clean.
-          type: array
-          items:
-            type: string
-            format: uuid
-        blocked_by:
-          description: Handles of results this one must land before.
-          type: array
-          items:
-            type: string
-            format: uuid
-        preview_stale:
-          type: boolean
     OverlayMergePlan:
       x-go-generate: true
       type: object
@@ -567,11 +536,6 @@ components:
         pending_count:
           type: integer
           minimum: 0
-        promote_sequence:
-          description: Result handles in landing order.
-          type: array
-          items:
-            type: string
         shared_paths:
           type: array
           items:
