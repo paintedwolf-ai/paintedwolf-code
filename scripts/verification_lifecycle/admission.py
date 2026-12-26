@@ -62,11 +62,6 @@ def io_context(*, io_state=None, pressure=None, dedicated=None, platform_name=No
             return evaluate_stored_io_state(
                 state, now=at, platform_name=platform_name, dedicated=False,
             )
-        if isinstance(pressure.get("io_samples"), list):
-            at = time.time() if now is None else float(now)
-            return evaluate_io_pressure(
-                pressure["io_samples"], now=at, platform_name=platform_name, dedicated=False,
-            )
         if "io_some_avg60" in pressure:
             at = time.time() if now is None else float(now)
             return evaluate_io_pressure(

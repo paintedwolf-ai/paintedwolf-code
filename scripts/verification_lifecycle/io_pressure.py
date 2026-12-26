@@ -3,7 +3,7 @@
 Sources of truth:
 - Live IO pressure: `/proc/pressure/io` `some avg60` via `read_io_some_avg60()`.
 - Persisted IO pressure state (written under the queue lock, no daemon, no sample list):
-  `queue.history / "io-pressure.json"` (`pressured`, `expanded`, `healthy_since`, `last_at`, `last_avg60`)
+  `queue.root / "io-pressure.json"` (`pressured`, `expanded`, `healthy_since`, `last_at`, `last_avg60`)
   via `advance_io_state()` / `record_io_sample()` / `read_io_state()`.
 - Active batch ceiling (8 ordinarily; `min(16, ceil(slots/3))` on Linux >24 shared slots with a
   fresh 60s healthy `<5%` window and `<=15s` sample gaps): `compute_batch_limit()`.
