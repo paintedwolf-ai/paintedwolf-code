@@ -218,11 +218,11 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 	return out
 }
 
-func (t *RevisionPinTable) pinnedBase(target pythonruntime.CanonicalTarget) DocumentRevision {
+func (t *RevisionPinTable) pinnedBase(target pythonruntime.CanonicalTarget) (DocumentRevision, bool) {
 	if pin, ok := t.Get(target); ok {
-		return pin.BaseRevision
+		return pin.BaseRevision, true
 	}
-	return absentDocumentRevision(target)
+	return DocumentRevision{}, false
 }
 
 func (a *OverlayAdapter) recordPublication(parentOpID string, m survivingMutation, baseRev DocumentRevision, committed *DocumentRevision, bytesWritten int64, conflict *pythonruntime.RevisionConflict, partialFailure bool) {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -720,4 +721,197 @@ func TestReadFileTextStopsOnContextCancelAndBoundsGrowth(t *testing.T) {
 			t.Fatalf("expected file closed on ErrTextChanged, got %v", err)
 		}
 	})
+
+	t.Run("regular file shrinking at block boundary returns ErrTextChanged", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "shrink-boundary.bin")
+		testutil.FailErr(t, "write 1 block", os.WriteFile(path, bytes.Repeat([]byte("a"), textBlockBytes), 0o600))
+		f, err := os.Open(path)
+		testutil.FailErr(t, "open", err)
+
+		text, _, readErr := readFileTextBounded(t.Context(), f, f, 2*textBlockBytes, true)
+		if !errors.Is(readErr, ErrTextChanged) {
+			t.Fatalf("readFileTextBounded err = %v, want ErrTextChanged", readErr)
+		}
+		if text != nil {
+			t.Fatalf("expected nil Text on boundary shrink, got %+v", text)
+		}
+	})
+
+	t.Run("regular file shrinking mid-block returns ErrTextChanged", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "shrink-mid.bin")
+		testutil.FailErr(t, "write 1.5 blocks", os.WriteFile(path, bytes.Repeat([]byte("b"), textBlockBytes+textBlockBytes/2), 0o600))
+		f, err := os.Open(path)
+		testutil.FailErr(t, "open", err)
+
+		text, _, readErr := readFileTextBounded(t.Context(), f, f, 2*textBlockBytes, true)
+		if !errors.Is(readErr, ErrTextChanged) {
+			t.Fatalf("readFileTextBounded err = %v, want ErrTextChanged", readErr)
+		}
+		if text != nil {
+			t.Fatalf("expected nil Text on mid-block shrink, got %+v", text)
+		}
+	})
+}
+
+func TestRenameAndUtimensHoldNoDescriptorsOrBlocksWithoutOpenHandle(t *testing.T) {
+	dir := t.TempDir()
+	body := bytes.Repeat([]byte("z"), textBlockBytes+64)
+	const count = 1000
+	for i := range count {
+		name := filepath.Join(dir, fmt.Sprintf("f-%04d.bin", i))
+		testutil.FailErr(t, "seed file", os.WriteFile(name, body, 0o600))
+	}
+
+	store := NewHostDocumentStore([]HostRootConfig{{ID: "r", Dir: dir}}, nil, nil)
+	overlay := NewOverlayAdapter(OverlayConfig{
+		ExecutionID: "exec-1000-rename-utimens",
+		Store:       store,
+		Roots:       []RootSpec{{ID: "r", Label: "r", GuestPath: "/work", Default: true}},
+	})
+	defer overlay.Close()
+	ctx := t.Context()
+
+	assertNoneHeld := func(label string) {
+		t.Helper()
+		overlay.mu.Lock()
+		defer overlay.mu.Unlock()
+		if len(overlay.texts) != 0 {
+			t.Fatalf("%s: len(overlay.texts) = %d, want 0", label, len(overlay.texts))
+		}
+		for k, n := range overlay.overlay {
+			if n.text != nil && (n.text.hasFile() || n.text.hasCachedBlock()) {
+				t.Fatalf("%s: node %s still holds file=%v block=%v", label, k.RelPath, n.text.hasFile(), n.text.hasCachedBlock())
+			}
+		}
+	}
+
+	// Rename 1,000 multi-block files: no descriptors or cached blocks held.
+	for i := range count {
+		src := fmt.Sprintf("/work/f-%04d.bin", i)
+		dst := fmt.Sprintf("/work/m-%04d.bin", i)
+		if errno := overlay.Rename(ctx, src, dst); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename %s->%s: %v", src, dst, errno)
+		}
+	}
+	assertNoneHeld("after 1000 renames")
+
+	// Set times on 1,000 multi-block files: no descriptors or blocks held.
+	ts := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC).UnixNano()
+	for i := range count {
+		name := fmt.Sprintf("/work/m-%04d.bin", i)
+		if errno := overlay.Utimens(ctx, name, ts, ts, true); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("utimens %s: %v", name, errno)
+		}
+	}
+	assertNoneHeld("after 1000 utimens")
+
+	// Reading one of the renamed files returns its exact content and releases on close.
+	f, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: "/work/m-0000.bin", Flags: pythonruntime.OpenRead})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("open renamed m-0000.bin: %v", errno)
+	}
+	got := readAllGuest(t, f)
+	if !bytes.Equal(got, body) {
+		t.Fatalf("read renamed m-0000.bin len=%d, want %d", len(got), len(body))
+	}
+	_ = f.Close()
+	assertNoneHeld("after reading and closing m-0000.bin")
+
+	// External modification of a renamed file's backing disk file causes an error on read.
+	changed := bytes.Repeat([]byte("X"), textBlockBytes+64)
+	testutil.FailErr(t, "external overwrite f-0001.bin", os.WriteFile(filepath.Join(dir, "f-0001.bin"), changed, 0o600))
+	f2, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: "/work/m-0001.bin", Flags: pythonruntime.OpenRead})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("open renamed m-0001.bin: %v", errno)
+	}
+	buf := make([]byte, 128)
+	if _, rerrno := f2.Read(buf); rerrno == pythonruntime.ErrnoSuccess {
+		t.Fatal("expected error reading externally modified renamed file, got success")
+	}
+	_ = f2.Close()
+	assertNoneHeld("after failed read of m-0001.bin")
+
+	// File opened with r+, renamed while open, then closed: nothing held afterward.
+	rwPath := filepath.Join(dir, "rw.bin")
+	testutil.FailErr(t, "seed rw.bin", os.WriteFile(rwPath, body, 0o600))
+	fRW, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: "/work/rw.bin", Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("open r+ rw.bin: %v", errno)
+	}
+	if errno := overlay.Rename(ctx, "/work/rw.bin", "/work/rw-moved.bin"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("rename open rw.bin: %v", errno)
+	}
+	_ = fRW.Close()
+	assertNoneHeld("after r+ open, rename, close")
+}
+
+type unreadableReadStore struct {
+	DocumentStore
+	failRead map[string]pythonruntime.Errno
+}
+
+func (s *unreadableReadStore) ReadDocument(ctx context.Context, target pythonruntime.CanonicalTarget) (DocumentSnapshot, pythonruntime.Errno) {
+	if errno, ok := s.failRead[target.RelPath]; ok {
+		return DocumentSnapshot{Target: target}, errno
+	}
+	return s.DocumentStore.ReadDocument(ctx, target)
+}
+
+func TestUnreadableContentRefusesDeleteRenameAndReplaceWithoutMutation(t *testing.T) {
+	dir := t.TempDir()
+	testutil.FailErr(t, "seed bad.txt", os.WriteFile(filepath.Join(dir, "bad.txt"), []byte("secret\n"), 0o600))
+	testutil.FailErr(t, "seed good.txt", os.WriteFile(filepath.Join(dir, "good.txt"), []byte("good\n"), 0o600))
+
+	baseStore := NewHostDocumentStore([]HostRootConfig{{ID: "r", Dir: dir}}, nil, nil)
+	store := &unreadableReadStore{
+		DocumentStore: baseStore,
+		failRead:      map[string]pythonruntime.Errno{"bad.txt": pythonruntime.ErrnoEIO},
+	}
+	overlay := NewOverlayAdapter(OverlayConfig{
+		ExecutionID: "exec-unreadable",
+		Store:       store,
+		Roots:       []RootSpec{{ID: "r", Label: "r", GuestPath: "/work", Default: true}},
+	})
+	defer overlay.Close()
+	ctx := t.Context()
+
+	// Unlink unreadable file -> EIO, no tombstone, state unchanged.
+	if errno := overlay.Unlink(ctx, "/work/bad.txt"); errno != pythonruntime.ErrnoEIO {
+		t.Fatalf("Unlink(bad.txt) = %v, want EIO", errno)
+	}
+	if len(overlay.SnapshotMutations()) != 0 {
+		t.Fatalf("expected 0 mutations after failed Unlink, got %+v", overlay.SnapshotMutations())
+	}
+
+	// Rename unreadable source -> EIO, state unchanged.
+	if errno := overlay.Rename(ctx, "/work/bad.txt", "/work/out.txt"); errno != pythonruntime.ErrnoEIO {
+		t.Fatalf("Rename(bad.txt->out.txt) = %v, want EIO", errno)
+	}
+	if len(overlay.SnapshotMutations()) != 0 {
+		t.Fatalf("expected 0 mutations after failed Rename source, got %+v", overlay.SnapshotMutations())
+	}
+
+	// Rename readable source onto unreadable existing target -> EIO, state unchanged.
+	if errno := overlay.Rename(ctx, "/work/good.txt", "/work/bad.txt"); errno != pythonruntime.ErrnoEIO {
+		t.Fatalf("Rename(good.txt->bad.txt) = %v, want EIO", errno)
+	}
+	if len(overlay.SnapshotMutations()) != 0 {
+		t.Fatalf("expected 0 mutations after failed Rename target, got %+v", overlay.SnapshotMutations())
+	}
+
+	// Replace unreadable file via Open(O_WRONLY|O_CREAT|O_TRUNC) -> EIO, state unchanged.
+	if _, errno := overlay.Open(ctx, pythonruntime.OpenRequest{
+		Path:  "/work/bad.txt",
+		Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
+	}); errno != pythonruntime.ErrnoEIO {
+		t.Fatalf("Open replace bad.txt = %v, want EIO", errno)
+	}
+	if len(overlay.SnapshotMutations()) != 0 {
+		t.Fatalf("expected 0 mutations after failed Replace, got %+v", overlay.SnapshotMutations())
+	}
+
+	// pinnedBase must distinguish missing pin from absent file.
+	if rev, ok := overlay.Pins().pinnedBase(pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r", RelPath: "never-pinned.txt"}); ok || rev.Absent {
+		t.Fatalf("pinnedBase(never-pinned) = (%+v, %v), want (zero, false)", rev, ok)
+	}
 }

@@ -278,12 +278,13 @@ func (a *OverlayAdapter) SnapshotMutations() []StagedFileMutation {
 	}
 	out := make([]StagedFileMutation, 0, len(mutations))
 	for _, m := range mutations {
+		baseRev, _ := a.pins.pinnedBase(m.target)
 		item := StagedFileMutation{
 			Operation:         m.op,
 			Target:            m.target,
 			TargetKey:         canonicalKeyString(a.pins.keyOf(m.target)),
 			ParentKey:         canonicalKeyString(a.pins.keyOf(parentTarget(m.target))),
-			BaseRevision:      a.pins.pinnedBase(m.target),
+			BaseRevision:      baseRev,
 			Data:              append([]byte(nil), m.data...),
 			HasModifiedBytes:  m.hasModifiedBytes,
 			Mode:              m.mode,
@@ -296,11 +297,12 @@ func (a *OverlayAdapter) SnapshotMutations() []StagedFileMutation {
 		}
 		if m.source != nil {
 			src := *m.source
-			srcBase := a.pins.pinnedBase(src)
 			item.Source = &src
 			item.SourceKey = canonicalKeyString(a.pins.keyOf(src))
 			item.SourceParentKey = canonicalKeyString(a.pins.keyOf(parentTarget(src)))
-			item.SourceBaseRevision = &srcBase
+			if srcBase, ok := a.pins.pinnedBase(src); ok {
+				item.SourceBaseRevision = &srcBase
+			}
 		}
 		out = append(out, item)
 	}
@@ -322,13 +324,24 @@ func (a *OverlayAdapter) Preflight(ctx context.Context) error {
 			if err := checkTargetRevision(ctx, a.store, m.Target, m.BaseRevision, held); err != nil {
 				return err
 			}
+		} else if !changed[key] {
+			return &RevisionConflictError{Conflict: pythonruntime.RevisionConflict{
+				Target:           m.Target,
+				ExpectedRevision: "unpinned",
+				ActualRevision:   "unpinned",
+			}}
 		}
 		changed[key] = true
-		if m.Source != nil && m.SourceBaseRevision != nil {
-			if _, pinned := a.pins.Get(*m.Source); pinned {
-				if err := checkTargetRevision(ctx, a.store, *m.Source, *m.SourceBaseRevision, false); err != nil {
-					return err
-				}
+		if m.Source != nil {
+			if _, pinned := a.pins.Get(*m.Source); !pinned || m.SourceBaseRevision == nil {
+				return &RevisionConflictError{Conflict: pythonruntime.RevisionConflict{
+					Target:           *m.Source,
+					ExpectedRevision: "unpinned",
+					ActualRevision:   "unpinned",
+				}}
+			}
+			if err := checkTargetRevision(ctx, a.store, *m.Source, *m.SourceBaseRevision, false); err != nil {
+				return err
 			}
 		}
 	}
@@ -339,10 +352,11 @@ func (a *OverlayAdapter) Preflight(ctx context.Context) error {
 // adapter's document evidence log so receipts reflect the conflict.
 func (a *OverlayAdapter) RecordPreflightConflict(conflict pythonruntime.RevisionConflict) {
 	c := conflict
+	baseRev, _ := a.pins.pinnedBase(conflict.Target)
 	a.recordPublication("", survivingMutation{
 		op:     "write",
 		target: conflict.Target,
-	}, a.pins.pinnedBase(conflict.Target), nil, 0, &c, false)
+	}, baseRev, nil, 0, &c, false)
 }
 
 // PublishStagedMutation makes one change through store, unless its destination

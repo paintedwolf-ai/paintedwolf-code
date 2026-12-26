@@ -185,6 +185,9 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(parentOpID string, ov *ov
 		ov.mutationSeq = a.allocSeqLocked()
 		a.recordOverlayEventLocked(parentOpID, "truncate", ov.target, nil, 0, req.OriginFrame)
 	}
+	if ov.openHandles == 0 && ov.text != nil && ov.text.isFileBacked() {
+		a.keepTextLocked(ov.text.Retain())
+	}
 	ov.openHandles++
 	return &overlayFile{adapter: a, node: ov, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
 }
@@ -233,15 +236,12 @@ func (a *OverlayAdapter) markKeyUnlinkedLocked(k CanonicalKey) {
 		a.releaseTextLocked(oldText)
 	}
 	if existing, ok := a.overlay[k]; ok && existing.kind != nodeTombstone {
-		var oldText *Text
 		existing.mu.Lock()
 		existing.unlinked = true
 		if existing.openHandles <= 0 {
-			oldText = existing.text
 			existing.text = nil
 		}
 		existing.mu.Unlock()
-		a.releaseTextLocked(oldText)
 	}
 }
 
@@ -517,7 +517,9 @@ func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.File
 	if target.Namespace == pythonruntime.NamespaceScratch {
 		a.scratch[k] = node
 	} else {
-		a.pinHostRevisionLocked(ctx, target)
+		if errno := a.pinHostRevisionLocked(ctx, target); errno != pythonruntime.ErrnoSuccess {
+			return errno
+		}
 		delete(a.dirModTime, k)
 		a.overlay[k] = node
 		touchOverlayParentDir(ctx, a, target, node.modTime)
@@ -554,12 +556,17 @@ func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonrunti
 		return pythonruntime.ErrnoSuccess
 	}
 	parentOpID := pythonruntime.ParentOperationID(ctx)
-	a.markKeyUnlinkedLocked(k)
-	if a.existedInHostLocked(ctx, target) {
-		a.pinHostRevisionLocked(ctx, target)
+	existed := a.existedInHostLocked(ctx, target)
+	if existed {
+		if errno := a.pinHostRevisionLocked(ctx, target); errno != pythonruntime.ErrnoSuccess {
+			return errno
+		}
 		if errno := a.dropTextLocked(ctx, target); errno != pythonruntime.ErrnoSuccess {
 			return errno
 		}
+	}
+	a.markKeyUnlinkedLocked(k)
+	if existed {
 		a.overlay[k] = &overlayNode{
 			kind:        nodeTombstone,
 			target:      target,
@@ -609,9 +616,14 @@ func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntim
 		return pythonruntime.ErrnoSuccess
 	}
 	parentOpID := pythonruntime.ParentOperationID(ctx)
+	existed := a.existedInHostLocked(ctx, target)
+	if existed {
+		if errno := a.pinHostRevisionLocked(ctx, target); errno != pythonruntime.ErrnoSuccess {
+			return errno
+		}
+	}
 	a.markKeyUnlinkedLocked(k)
-	if a.existedInHostLocked(ctx, target) {
-		a.pinHostRevisionLocked(ctx, target)
+	if existed {
 		a.overlay[k] = &overlayNode{
 			kind:        nodeTombstone,
 			target:      target,
@@ -715,7 +727,8 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 				kind = nodeSymlink
 			}
 			orig := snap.Target
-			oldNode = newNodeFromSnapshot(snap, kind, a.now().UTC(), snap.Inode, a.keepTextLocked(snap.Text))
+			_ = snap.Text.Release()
+			oldNode = newNodeFromSnapshot(snap, kind, a.now().UTC(), snap.Inode, snap.Text)
 			hydrateOverlayDirModTime(a.dirModTime, oldKey, oldNode)
 			oldNode.originTarget = &orig
 			oldNode.parentOpID = parentOpID
@@ -725,7 +738,9 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 		return pythonruntime.ErrnoSuccess
 	}
 
-	a.pinHostRevisionLocked(ctx, newTarget)
+	if errno := a.pinHostRevisionLocked(ctx, newTarget); errno != pythonruntime.ErrnoSuccess {
+		return errno
+	}
 	if errno := a.dropTextLocked(ctx, newTarget); errno != pythonruntime.ErrnoSuccess {
 		return errno
 	}

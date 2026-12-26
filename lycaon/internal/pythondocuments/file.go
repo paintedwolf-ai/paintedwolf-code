@@ -346,26 +346,28 @@ func (f *overlayFile) Close() pythonruntime.Errno {
 		f.node.openHandles--
 		if f.node.openHandles <= 0 {
 			k := f.adapter.canonicalKey(target)
-			release := false
+			dropText := false
 			if ro, ok := f.adapter.readObjects[k]; ok && ro == f.node {
 				delete(f.adapter.readObjects, k)
-				release = true
+				dropText = true
 			} else if ov, ok := f.adapter.overlay[k]; ok && ov == f.node {
 				ov.mu.Lock()
 				unchanged := !ov.createdInOverlay && !ov.contentModified && !ov.metadataModified && ov.originTarget == nil
 				ov.mu.Unlock()
 				if unchanged {
 					delete(f.adapter.overlay, k)
-					release = true
+					dropText = true
 				}
 			} else if f.node.unlinked {
-				release = true
+				dropText = true
 			}
-			if release {
-				f.node.mu.Lock()
-				oldText := f.node.text
+			f.node.mu.Lock()
+			oldText := f.node.text
+			if dropText {
 				f.node.text = nil
-				f.node.mu.Unlock()
+			}
+			f.node.mu.Unlock()
+			if dropText || oldText.isFileBacked() {
 				f.adapter.releaseTextLocked(oldText)
 			}
 		}

@@ -198,9 +198,10 @@ func (a *OverlayAdapter) Pins() *RevisionPinTable {
 	return a.pins
 }
 
-// keepTextLocked makes Close responsible for a file-backed text that a node uses.
+// keepTextLocked makes Close responsible for a file-backed text while a handle
+// is open on it.
 func (a *OverlayAdapter) keepTextLocked(text *Text) *Text {
-	if text != nil && text.hasFile() {
+	if text != nil && text.isFileBacked() {
 		a.texts[text] = struct{}{}
 	}
 	return text
@@ -324,10 +325,15 @@ func (a *OverlayAdapter) pinHostStateLocked(ctx context.Context, target pythonru
 }
 
 // pinHostRevisionLocked records the host revision for target on a blind write
-// and releases any open backing file on the snapshot.
-func (a *OverlayAdapter) pinHostRevisionLocked(ctx context.Context, target pythonruntime.CanonicalTarget) {
-	snap, _ := a.pinHostStateLocked(ctx, target, PinOriginBlindWrite)
+// and releases any open backing file on the snapshot. Absent targets are
+// permitted; unreadable targets return their error.
+func (a *OverlayAdapter) pinHostRevisionLocked(ctx context.Context, target pythonruntime.CanonicalTarget) pythonruntime.Errno {
+	snap, errno := a.pinHostStateLocked(ctx, target, PinOriginBlindWrite)
 	_ = snap.Text.Close()
+	if errno == pythonruntime.ErrnoENOENT {
+		return pythonruntime.ErrnoSuccess
+	}
+	return errno
 }
 
 // lookedLocked records what the program learned by looking for a file it has not

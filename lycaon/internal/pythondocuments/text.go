@@ -19,15 +19,17 @@ var ErrTextChanged = errors.New("file changed while it was read")
 
 // Text is the content of a document as it was when it was read. A file longer
 // than one block stays on disk, and each block is compared with what was read
-// before it is given out.
+// before it is given out. When no handle is open on it, it holds neither a file
+// descriptor nor a cached block, and reopens on disk on demand.
 type Text struct {
 	size   int64
+	path   string
 	blocks [][sha256.Size]byte // nil when block is the whole text
 
 	mu    sync.Mutex
 	refs  int
 	file  *os.File
-	at    int64 // which block is loaded
+	at    int64 // which block is loaded (-1 when none)
 	block []byte
 }
 
@@ -56,7 +58,10 @@ func readFileTextBounded(ctx context.Context, r io.Reader, f *os.File, limit int
 		}
 		return f.Close()
 	}
-	t := &Text{refs: 1, file: f}
+	t := &Text{refs: 1, file: f, at: -1}
+	if f != nil {
+		t.path = f.Name()
+	}
 	whole, block := sha256.New(), make([]byte, 0, textBlockBytes)
 	for {
 		if err := ctx.Err(); err != nil {
@@ -88,6 +93,9 @@ func readFileTextBounded(ctx context.Context, r io.Reader, f *os.File, limit int
 			t.size += int64(n)
 		}
 		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			if bounded && t.size < limit {
+				return nil, "", errors.Join(ErrTextChanged, closeFile())
+			}
 			break
 		}
 		if err != nil {
@@ -95,7 +103,7 @@ func readFileTextBounded(ctx context.Context, r io.Reader, f *os.File, limit int
 		}
 	}
 	if len(t.blocks) <= 1 {
-		t.block, t.blocks, t.file = bytes.Clone(t.block), nil, nil
+		t.block, t.blocks, t.file, t.path, t.at = bytes.Clone(t.block), nil, nil, "", 0
 		if err := closeFile(); err != nil {
 			return nil, "", err
 		}
@@ -130,11 +138,21 @@ func (t *Text) ReadAt(p []byte, off int64) (int, error) {
 }
 
 func (t *Text) load(at int64) error {
-	if at == t.at {
+	if at == t.at && t.block != nil {
 		return nil
 	}
 	if t.file == nil {
-		return os.ErrClosed
+		if t.path == "" {
+			return os.ErrClosed
+		}
+		f, err := os.Open(t.path)
+		if errors.Is(err, os.ErrNotExist) {
+			return ErrTextChanged
+		}
+		if err != nil {
+			return err
+		}
+		t.file = f
 	}
 	start := at * textBlockBytes
 	block := make([]byte, min(textBlockBytes, t.size-start))
@@ -152,6 +170,8 @@ func (t *Text) Bytes() ([]byte, error) {
 	if t == nil {
 		return nil, nil
 	}
+	t.Retain()
+	defer func() { _ = t.Release() }()
 	data := make([]byte, t.size)
 	if _, err := t.ReadAt(data, 0); err != nil {
 		return nil, err
@@ -166,13 +186,12 @@ func (t *Text) Retain() *Text {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.refs > 0 {
-		t.refs++
-	}
+	t.refs++
 	return t
 }
 
-// Release drops one active user and closes the file when the last user leaves.
+// Release drops one active user and closes the file and drops any cached block
+// when the last user leaves.
 func (t *Text) Release() error {
 	if t == nil {
 		return nil
@@ -182,7 +201,12 @@ func (t *Text) Release() error {
 	if t.refs > 0 {
 		t.refs--
 	}
-	if t.refs > 0 || t.file == nil {
+	if t.refs > 0 || t.blocks == nil {
+		return nil
+	}
+	t.block = nil
+	t.at = -1
+	if t.file == nil {
 		return nil
 	}
 	err := t.file.Close()
@@ -209,7 +233,23 @@ func (t *Text) hasFile() bool {
 	return t.file != nil
 }
 
-// Close gives up the file unconditionally.
+func (t *Text) isFileBacked() bool {
+	if t == nil {
+		return false
+	}
+	return t.blocks != nil
+}
+
+func (t *Text) hasCachedBlock() bool {
+	if t == nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.blocks != nil && t.block != nil
+}
+
+// Close gives up the file and cached block unconditionally.
 func (t *Text) Close() error {
 	if t == nil {
 		return nil
@@ -217,6 +257,10 @@ func (t *Text) Close() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.refs = 0
+	if t.blocks != nil {
+		t.block = nil
+		t.at = -1
+	}
 	if t.file == nil {
 		return nil
 	}
