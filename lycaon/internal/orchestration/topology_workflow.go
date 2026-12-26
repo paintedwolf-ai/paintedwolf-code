@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"errors"
 	"strings"
 )
 
@@ -10,6 +11,49 @@ const (
 	TopologyBindStageFanOut = "fan_out"
 	TopologyBindStagePack   = "pack"
 )
+
+// advancePhaseError marks an error from the host's post-recording advance
+// attempt so OrchestratorImpl.Run leaves the workflow run running (with its
+// stage outputs recorded) instead of marking the run permanently failed.
+type advancePhaseError struct {
+	fromPhase string
+	err       error
+}
+
+func (e *advancePhaseError) Error() string { return e.err.Error() }
+func (e *advancePhaseError) Unwrap() error { return e.err }
+
+// IsAdvancePhaseError reports whether err came from the host's post-recording
+// advance attempt (leaving the run running with its stage outputs recorded).
+func IsAdvancePhaseError(err error) bool {
+	_, ok := AdvancePhaseErrorFrom(err)
+	return ok
+}
+
+// AdvancePhaseErrorFrom reports whether err came from the host's post-recording
+// advance attempt and returns the phase it tried to leave.
+func AdvancePhaseErrorFrom(err error) (string, bool) {
+	var advanceErr *advancePhaseError
+	if !errors.As(err, &advanceErr) {
+		return "", false
+	}
+	return strings.TrimSpace(advanceErr.fromPhase), true
+}
+
+func (o *OrchestratorImpl) advanceAfterTopologyRecord(ctx context.Context, runID string, state *runState, stage string) error {
+	fromPhase := strings.TrimSpace(o.workflowPhase(ctx, runID))
+	if fromPhase == "" && state != nil && stage != "" {
+		if phases := state.stagePhases[stage]; len(phases) == 1 {
+			for phase := range phases {
+				fromPhase = strings.TrimSpace(phase)
+			}
+		}
+	}
+	if _, err := o.workflows.Topology.TryAutoAdvance(ctx, runID); err != nil {
+		return &advancePhaseError{fromPhase: fromPhase, err: err}
+	}
+	return nil
+}
 
 func applyWorkflowContextToState(state *runState, wf *workflowRunContext) {
 	if state == nil || wf == nil {
@@ -40,5 +84,8 @@ func (o *OrchestratorImpl) markTopologyPatternComplete(
 	if runID == "" {
 		return nil
 	}
-	return o.workflows.Topology.MarkTopologyStageComplete(ctx, runID, stage, output, designForkCriterion)
+	if err := o.workflows.Topology.RecordTopologyStages(ctx, runID, map[string]string{stage: output}, designForkCriterion); err != nil {
+		return err
+	}
+	return o.advanceAfterTopologyRecord(ctx, runID, state, stage)
 }

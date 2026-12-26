@@ -2,12 +2,19 @@ package loopwake_test
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -327,5 +334,161 @@ func TestHostWakeWithoutRequestIsNeverActionable(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestBuildHostWakeActionableAdvanceHeldPhase(t *testing.T) {
+	in := loopwake.HostWakeActionableInput{
+		SessionID: "sess",
+		Wake:      anchor.PhaseAdvanced,
+		Env: anchor.Envelope{
+			AdvanceHeld: &anchor.PhaseEntryPrompt{RunID: "run-1", PhaseID: "hunt", Revision: 3},
+			Vars:        map[string]any{"advance_held": true, "advance_held_phase": "hunt"},
+		},
+	}
+	for _, tc := range []struct {
+		name   string
+		run    *api.WorkflowRun
+		runErr error
+		want   api.WakeReason
+	}{
+		{
+			name: "running in held phase and revision is actionable",
+			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 3},
+			want: "",
+		},
+		{
+			name: "different run in same phase is non-actionable",
+			run:  &api.WorkflowRun{ID: "run-2", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 3},
+			want: api.WakeReasonNonActionable,
+		},
+		{
+			name: "same run second visit of same phase is non-actionable",
+			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 5},
+			want: api.WakeReasonNonActionable,
+		},
+		{
+			name: "already advanced to another phase is non-actionable",
+			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "triage", Revision: 4},
+			want: api.WakeReasonNonActionable,
+		},
+		{
+			name: "failed run is non-actionable",
+			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusFailed, CurrentPhase: "hunt", Revision: 3},
+			want: api.WakeReasonNonActionable,
+		},
+		{
+			name: "paused run is non-actionable",
+			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusPaused, CurrentPhase: "hunt", Revision: 3},
+			want: api.WakeReasonNonActionable,
+		},
+		{
+			name: "absent active run is non-actionable",
+			run:  nil,
+			want: api.WakeReasonNonActionable,
+		},
+		{
+			name:   "active run lookup error returns lookup failed",
+			runErr: errors.New("db unavailable"),
+			want:   api.WakeReasonLookupFailed,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fn := loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
+				ActiveRun: func(context.Context, string) (*api.WorkflowRun, error) { return tc.run, tc.runErr },
+			})
+			if got := fn(t.Context(), in); got != tc.want {
+				t.Fatalf("HostWakeActionable(%s) = %q, want %q", tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
+type stubActiveRunSource struct {
+	active func(context.Context, string) (*api.WorkflowRun, error)
+}
+
+func (s stubActiveRunSource) ActiveBySession(ctx context.Context, sessionID string) (*api.WorkflowRun, error) {
+	return s.active(ctx, sessionID)
+}
+
+func (stubActiveRunSource) GetScaffoldVars(context.Context, string) (map[string]any, error) {
+	return nil, nil
+}
+
+type noOpApproval struct{}
+
+func (noOpApproval) HumanApprovalAwaiting(context.Context, string) (bool, error) { return false, nil }
+
+type noOpObligation struct{}
+
+func (noOpObligation) HostObligationHeld(context.Context, string) (bool, error) { return false, nil }
+func (noOpObligation) HostObligationHoldKinds(context.Context, string) []string { return nil }
+
+func TestPhaseAdvancedWakeRetriesOnLookupFailureAndDeliversTurn(t *testing.T) {
+	loop := loopwake.NewLoopEngine()
+	var (
+		mu          sync.Mutex
+		lookupCalls int
+		gotPhase    string
+		turnDone    = make(chan struct{})
+	)
+	activeRun := func(_ context.Context, _ string) (*api.WorkflowRun, error) {
+		mu.Lock()
+		lookupCalls++
+		call := lookupCalls
+		mu.Unlock()
+		// Fail once during admission lookup and once during actionability lookup.
+		if call == 1 || call == 3 {
+			return nil, errors.New("transient workflow store read failure")
+		}
+		return &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 3}, nil
+	}
+	loop.SetDeps(loopwake.LoopDeps{
+		GetSession: func(_ context.Context, id string) (*api.Session, error) {
+			return &api.Session{ID: id}, nil
+		},
+		Limits: func(context.Context, *api.Session) settings.SessionLimits {
+			return settings.DefaultSessionLimits()
+		},
+		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
+		ParentWorkerReading: func(_ context.Context, s *api.Session) (workeroutcomes.ParentReading, error) {
+			return workeroutcomes.ParentReading{CoordinatorSessionID: s.ID, Known: true}, nil
+		},
+		WorkflowSource: &loopwake.WorkflowDomains{
+			Runs:        stubActiveRunSource{active: activeRun},
+			Approvals:   noOpApproval{},
+			Obligations: noOpObligation{},
+		},
+		HostWakeActionable: loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
+			ActiveRun: activeRun,
+		}),
+		RunPrompt: func(_ context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+			mu.Lock()
+			gotPhase, _ = in.Env.Vars["advance_held_phase"].(string)
+			mu.Unlock()
+			close(turnDone)
+			return &promptresult.Result{}, nil
+		},
+	})
+
+	_ = loop.Nudges.Nudge(t.Context(), "sess-1", anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{
+		AdvanceHeld: &anchor.PhaseEntryPrompt{RunID: "run-1", PhaseID: "hunt", Revision: 3},
+		Vars:        map[string]any{"advance_held": true, "advance_held_phase": "hunt"},
+	})
+
+	select {
+	case <-turnDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for retried advance_held_phase coordinator turn after transient lookup failure")
+	}
+	mu.Lock()
+	calls, phase := lookupCalls, gotPhase
+	mu.Unlock()
+	if calls < 2 {
+		t.Fatalf("ActiveRun calls = %d, want >= 2 (retry after initial lookup failure)", calls)
+	}
+	if phase != "hunt" {
+		t.Fatalf("delivered advance_held_phase = %q, want hunt", phase)
 	}
 }

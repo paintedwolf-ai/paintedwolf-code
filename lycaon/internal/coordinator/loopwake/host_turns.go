@@ -106,7 +106,7 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 			l.Waits.parkForActiveHold(ctx, sessionID)
 			return true
 		}
-		if pending.settlementContinuation && reason == api.WakeReasonLookupFailed {
+		if reason == api.WakeReasonLookupFailed && (pending.settlementContinuation || admErr != nil) {
 			if admErr == nil {
 				admErr = fmt.Errorf("continuation admission lookup failed")
 			}
@@ -126,7 +126,7 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 		}
 	}
 	if reason, skip := l.Policy.hostWakeSkipReason(ctx, pending.actionableInput(sessionID)); skip {
-		if reason == api.WakeReasonLookupFailed && (wake == anchor.WorkerTaskFinished || wake == anchor.LegFinished || strings.TrimSpace(pending.completingJobID) != "") {
+		if reason == api.WakeReasonLookupFailed {
 			retryErr = fmt.Errorf("host wake actionability lookup failed")
 			return false
 		}

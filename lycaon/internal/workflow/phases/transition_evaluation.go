@@ -72,18 +72,39 @@ type TransitionEvaluation struct {
 
 // Met reports whether the transition may be taken.
 func (e TransitionEvaluation) Met() bool {
-	_, refused := e.refusal()
+	_, refused := e.Refusal()
 	return !refused && len(e.Checks) > 0
 }
 
-// refusal is the first check that stops the transition, in evaluation order.
-func (e TransitionEvaluation) refusal() (TransitionCheck, bool) {
-	for _, check := range e.Checks {
-		if check.State != CheckMet {
-			return check, true
+// Refusal is the first check that stops the transition, in evaluation order.
+// Within a contiguous group of phase-gate or entry checks, a failed read
+// takes precedence over an unmet gate regardless of order while each single
+// check keeps its own result in Checks.
+func (e TransitionEvaluation) Refusal() (TransitionCheck, bool) {
+	for i, check := range e.Checks {
+		if check.State == CheckMet {
+			continue
 		}
+		if check.Kind.IsPhaseGate() || check.Kind == CheckEntry {
+			for _, later := range e.Checks[i+1:] {
+				if !sameGateGroup(check.Kind, later.Kind) {
+					break
+				}
+				if later.Reason == ReasonEvaluationFailed {
+					return later, true
+				}
+			}
+		}
+		return check, true
 	}
 	return TransitionCheck{}, false
+}
+
+func sameGateGroup(a, b CheckKind) bool {
+	if a.IsPhaseGate() && b.IsPhaseGate() {
+		return true
+	}
+	return a == CheckEntry && b == CheckEntry
 }
 
 func metCheck(kind CheckKind, subject string) TransitionCheck {
@@ -130,11 +151,12 @@ func (m *Service) EvaluateTransition(ctx context.Context, run *api.WorkflowRun, 
 		checks = append(checks, inputCheck(run, vars, request))
 		if way.edge != nil {
 			checks = append(checks, m.choiceChecks(ctx, run, manifest, *way.edge, vars)...)
+			checks = append(checks, m.entryChecks(ctx, run, manifest, way.target, vars, true)...)
 		} else {
 			gates, rejection := m.phaseGateChecks(ctx, run, manifest, vars)
 			evaluation.gate = rejection
 			checks = append(checks, gates...)
-			checks = append(checks, m.entryChecks(ctx, run, manifest, way.target, vars)...)
+			checks = append(checks, m.entryChecks(ctx, run, manifest, way.target, vars, false)...)
 		}
 	}
 	evaluation.Checks = checks

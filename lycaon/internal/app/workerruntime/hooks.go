@@ -209,6 +209,9 @@ func (r *Runtime) OnWorkflowRunResumed(ctx context.Context, run *wire.WorkflowRu
 		recordInactiveRun(ctx, run.SessionID, err)
 		return
 	}
+	if r.deps.StartOrchestratedTopology != nil {
+		r.deps.StartOrchestratedTopology(ctx, run.SessionID, active)
+	}
 	if r.parkWorkflowObligation(ctx, run.SessionID, false) {
 		return
 	}

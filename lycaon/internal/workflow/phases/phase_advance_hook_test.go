@@ -2,6 +2,8 @@ package phases_test
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -12,6 +14,7 @@ import (
 	workflow "github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
+	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/internal/workflow/workflowtest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -78,5 +81,177 @@ func TestTryAutoAdvanceInvokesPhaseAdvancedHook(t *testing.T) {
 	testutil.FailErr(t, "mgr.Get failed", err)
 	if updated.CurrentPhase != "done" {
 		t.Fatalf("phase = %q", updated.CurrentPhase)
+	}
+}
+
+type failOnceChildStarts struct {
+	runstate.StartsRepository
+	remaining atomic.Int32
+	err       error
+}
+
+func (f *failOnceChildStarts) StartChild(ctx context.Context, parent, child *api.WorkflowRun, mutation runstate.ChildStartMutation) error {
+	if f.remaining.Add(-1) >= 0 {
+		return f.err
+	}
+	return f.StartsRepository.StartChild(ctx, parent, child, mutation)
+}
+
+func newChildInvokeManifestFixture(t *testing.T, dbName string) (*workflow.RunManager, *runstate.Repository, *api.Session, *failOnceChildStarts) {
+	t.Helper()
+	sqlDB := testdbfixture.Open(t, dbName)
+	sessStore := store.NewSQL(sqlDB)
+	childManifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:       "sub-work",
+		Version:  "1.0.0",
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "work", CompleteWhen: vocabulary.CompleteWhenGatesSatisfied, Gates: []string{"plan_stub_valid"}, Next: "done"},
+			{ID: "done", Terminal: true},
+		},
+	})
+	parentManifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:       "parent-flow",
+		Version:  "1.0.0",
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:           "plan",
+				CompleteWhen: vocabulary.CompleteWhenGatesSatisfied,
+				Gates:        []string{"plan_stub_valid"},
+				Next:         "delegate",
+				Transitions:  []workflowdef.PhaseTransitionDef{{ID: "go-delegate", To: "delegate", Actors: []string{string(workflowdef.TransitionActorHuman)}}},
+			},
+			{
+				ID:             "delegate",
+				CompleteWhen:   vocabulary.CompleteWhenGatesSatisfied,
+				Gates:          []string{"child_run_complete"},
+				InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{WorkflowID: "sub-work", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone},
+				InvokeTrigger:  workflowdef.InvokeTriggerPhaseEnter,
+				Next:           "done",
+			},
+			{ID: "done", Terminal: true},
+		},
+	})
+	manifestReg := workflowdef.NewRegistry(map[string]workflowdef.Manifest{
+		workflowdef.ManifestKey(childManifest.ID, childManifest.Version):   childManifest,
+		workflowdef.ManifestKey(parentManifest.ID, parentManifest.Version): parentManifest,
+	})
+	wfStore := workflowpersistence.New(sqlDB)
+	mgr := workflow.NewManager(wfStore, sessStore, manifestReg, nil)
+	dir := t.TempDir()
+	workflowtest.WireBlueprintDeps(mgr, dir)
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, dir)
+	sess, err := sessStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	failStarts := &failOnceChildStarts{StartsRepository: mgr.Children.Starts, err: errors.New("transient start child failure")}
+	mgr.Children.Starts = failStarts
+	return mgr, wfStore, sess, failStarts
+}
+
+func TestFireTransitionPublishesPhaseAdvancedWhenEntryStepsFail(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		failHook  bool
+		failChild bool
+	}{
+		{name: "phase_enter_hook_fails", failHook: true},
+		{name: "invoke_child_fails", failChild: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			mgr, _, sess, failStarts := newChildInvokeManifestFixture(t, "fire-"+tc.name+".db")
+			run, err := mgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{WorkflowID: "parent-flow", WorkflowVersion: "1.0.0"})
+			testutil.FailErr(t, "StartHuman", err)
+
+			var published int
+			mgr.Publication.OnPhaseAutoAdvanced = func(_ context.Context, _, _, prev, next string) {
+				if prev == "plan" && next == "delegate" {
+					published++
+				}
+			}
+			if tc.failHook {
+				// Prevent child start from pausing parent so OnPhaseAutoAdvanced runs on the running parent.
+				failStarts.remaining.Store(1)
+				mgr.Phases.PhaseEnterHook = func(context.Context, *workflowphases.RunContext, workflowdef.PhaseDef) error {
+					return errors.New("transient entry hook failure")
+				}
+			}
+			if tc.failChild {
+				failStarts.remaining.Store(1)
+			}
+
+			_, err = mgr.Phases.FireTransition(ctx, run.ID, "go-delegate", workflowdef.TransitionActorHuman)
+			if err == nil {
+				t.Fatal("expected FireTransition to return entry error")
+			}
+			if published != 1 {
+				t.Fatalf("OnPhaseAutoAdvanced count = %d, want 1", published)
+			}
+		})
+	}
+}
+
+func TestFailedInvokeChildPublishesAndRecoversOnRetryAndRestart(t *testing.T) {
+	ctx := t.Context()
+	mgr, wfStore, sess, failStarts := newChildInvokeManifestFixture(t, "invoke-retry.db")
+	run, err := mgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{WorkflowID: "parent-flow", WorkflowVersion: "1.0.0"})
+	testutil.FailErr(t, "StartHuman", err)
+
+	var published int
+	mgr.Publication.OnPhaseAutoAdvanced = func(_ context.Context, _, _, prev, next string) {
+		if prev == "plan" && next == "delegate" {
+			published++
+		}
+	}
+	failStarts.remaining.Store(1)
+
+	vars, err := wfStore.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "GetScaffoldVars", err)
+	vars = runstate.SetGateSatisfied(vars, "plan_stub_valid", true)
+	testutil.FailErr(t, "UpdateVars", wfStore.State.UpdateVars(ctx, run, sess.WorkspacePath, vars))
+
+	if _, err := mgr.Phases.TryAutoAdvance(ctx, run.ID); err == nil {
+		t.Fatal("expected first TryAutoAdvance to return InvokeChild error")
+	}
+	if published != 1 {
+		t.Fatalf("OnPhaseAutoAdvanced count = %d, want 1", published)
+	}
+	afterFail, err := mgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "Get run after failed invoke", err)
+	if afterFail.CurrentPhase != "delegate" || afterFail.Status != api.WorkflowRunStatusRunning {
+		t.Fatalf("run after failed invoke = (%q, %q), want (delegate, running)", afterFail.CurrentPhase, afterFail.Status)
+	}
+
+	// Next TryAutoAdvance retries InvokeOnPhaseEnter and starts the child workflow.
+	retried, err := mgr.Phases.TryAutoAdvance(ctx, run.ID)
+	testutil.FailErr(t, "retry TryAutoAdvance", err)
+	if retried.Status != api.WorkflowRunStatusPausedOnChild {
+		t.Fatalf("retried parent status = %q, want paused_on_child", retried.Status)
+	}
+	child, err := mgr.Store.Runs.LatestChildByParentRunID(ctx, run.ID)
+	testutil.FailErr(t, "LatestChildByParentRunID", err)
+	if child == nil || child.WorkflowID != "sub-work" || child.Status != api.WorkflowRunStatusRunning {
+		t.Fatalf("child = %+v, want running sub-work", child)
+	}
+
+	// Boot recovery also starts a pending phase_enter child for a running parent.
+	mgr2, wfStore2, sess2, failStarts2 := newChildInvokeManifestFixture(t, "invoke-boot-recover.db")
+	run2, err := mgr2.Starts.StartHuman(ctx, sess2.ID, api.StartWorkflowRunRequest{WorkflowID: "parent-flow", WorkflowVersion: "1.0.0"})
+	testutil.FailErr(t, "StartHuman run2", err)
+	failStarts2.remaining.Store(1)
+	vars2, err := wfStore2.Runs.GetScaffoldVars(ctx, run2.ID)
+	testutil.FailErr(t, "GetScaffoldVars run2", err)
+	vars2 = runstate.SetGateSatisfied(vars2, "plan_stub_valid", true)
+	testutil.FailErr(t, "UpdateVars run2", wfStore2.State.UpdateVars(ctx, run2, sess2.WorkspacePath, vars2))
+	if _, err := mgr2.Phases.TryAutoAdvance(ctx, run2.ID); err == nil {
+		t.Fatal("expected run2 TryAutoAdvance to return InvokeChild error")
+	}
+	testutil.FailErr(t, "RecoverTerminalChildren", mgr2.Children.RecoverTerminalChildren(ctx))
+	recovered, err := mgr2.Store.Runs.Get(ctx, run2.ID)
+	testutil.FailErr(t, "Get recovered run2", err)
+	if recovered.Status != api.WorkflowRunStatusPausedOnChild {
+		t.Fatalf("recovered run2 status = %q, want paused_on_child", recovered.Status)
 	}
 }

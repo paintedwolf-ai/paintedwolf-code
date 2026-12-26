@@ -170,7 +170,7 @@ func (o *OrchestratorImpl) Run(ctx context.Context, req RunRequest) (*RunResult,
 	case TopologyPipeline:
 		result, err = o.runPipeline(ctx, resolved, wfRun)
 	case TopologySupervisor:
-		result, err = o.runSupervisor(ctx, resolved)
+		result, err = o.runSupervisor(ctx, resolved, wfRun)
 	case TopologyFanOut:
 		result, err = o.runFanOut(ctx, resolved, wfRun)
 	case TopologyPack:
@@ -188,9 +188,27 @@ func (o *OrchestratorImpl) Run(ctx context.Context, req RunRequest) (*RunResult,
 	return result, nil
 }
 
+func isNotRunnableError(err error) bool {
+	var coded interface{ NoticeCode() api.NoticeCode }
+	return errors.As(err, &coded) && coded.NoticeCode() == api.NoticeCodeWorkflowNotRunnable
+}
+
 func (o *OrchestratorImpl) settleRunFailure(ctx context.Context, wf *workflowRunContext, phase string, runErr error) error {
 	if runErr == nil || wf == nil || o.workflows == nil || errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
 		return runErr
+	}
+	if IsAdvancePhaseError(runErr) {
+		return runErr
+	}
+	if isNotRunnableError(runErr) {
+		return runErr
+	}
+	if o.workflows.Policy != nil {
+		if policyErr := o.workflows.Policy.AssertRunnable(ctx, wf.runID); policyErr != nil {
+			if isNotRunnableError(policyErr) {
+				return policyErr
+			}
+		}
 	}
 	if _, err := o.workflows.Controls.Fail(ctx, wf.runID, workflowFailureFor(runErr, phase)); err != nil {
 		return errors.Join(runErr, fmt.Errorf("settle workflow failure: %w", err))
@@ -400,13 +418,22 @@ func (o *OrchestratorImpl) runPipeline(ctx context.Context, req RunRequest, wf *
 		if err != nil {
 			return nil, err
 		}
+		waveOutputs := make(map[string]string, len(results))
 		for _, result := range results {
 			state.outputs[result.stage] = result.output
 			state.completed[result.stage] = true
-			if o.workflows != nil && state.workflowRunID != "" {
-				if err := o.workflows.Topology.MarkTopologyStageComplete(ctx, state.workflowRunID, result.stage, result.output, ""); err != nil {
-					return nil, err
-				}
+			waveOutputs[result.stage] = result.output
+		}
+		if o.workflows != nil && state.workflowRunID != "" && len(waveOutputs) > 0 {
+			if err := o.workflows.Topology.RecordTopologyStages(ctx, state.workflowRunID, waveOutputs, ""); err != nil {
+				return nil, err
+			}
+			stageName := ""
+			if len(results) > 0 {
+				stageName = results[0].stage
+			}
+			if err := o.advanceAfterTopologyRecord(ctx, state.workflowRunID, state, stageName); err != nil {
+				return nil, err
 			}
 		}
 		o.refreshRunPhase(ctx, state)
@@ -451,15 +478,27 @@ func (o *OrchestratorImpl) markCompletedPipelineStages(ctx context.Context, stag
 	if o.workflows == nil || state.workflowRunID == "" {
 		return nil
 	}
+	completed := make(map[string]string, len(stages))
 	for _, stage := range stages {
 		if !state.completed[stage.Name] {
 			continue
 		}
-		if err := o.workflows.Topology.MarkTopologyStageComplete(ctx, state.workflowRunID, stage.Name, state.outputs[stage.Name], ""); err != nil {
-			return err
+		completed[stage.Name] = state.outputs[stage.Name]
+	}
+	if len(completed) == 0 {
+		return nil
+	}
+	if err := o.workflows.Topology.RecordTopologyStages(ctx, state.workflowRunID, completed, ""); err != nil {
+		return err
+	}
+	stageName := ""
+	for _, stage := range stages {
+		if state.completed[stage.Name] {
+			stageName = stage.Name
+			break
 		}
 	}
-	return nil
+	return o.advanceAfterTopologyRecord(ctx, state.workflowRunID, state, stageName)
 }
 
 func pipelineProjectDir(req RunRequest) (string, error) {
