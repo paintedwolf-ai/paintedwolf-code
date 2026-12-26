@@ -341,14 +341,17 @@ func mapVertexExpressResponse(resp *vertexExpressResponse) *modelcall.Completion
 		return nil
 	}
 	var parts []vertexExpressPart
+	var finishReason string
 	if len(resp.Candidates) > 0 {
+		finishReason = strings.TrimSpace(resp.Candidates[0].FinishReason)
 		parts = resp.Candidates[0].Content.Parts
 	}
 	content, reasoning, toolCalls := vertexExpressPartsToCompletion(parts)
 	return &modelcall.Completion{
-		Content:   content,
-		Reasoning: reasoning,
-		ToolCalls: toolCalls,
-		Usage:     tokenUsageFromVertexExpress(resp.UsageMetadata),
+		Content:      content,
+		Reasoning:    reasoning,
+		ToolCalls:    toolCalls,
+		Usage:        tokenUsageFromVertexExpress(resp.UsageMetadata),
+		FinishReason: finishReason,
 	}
 }

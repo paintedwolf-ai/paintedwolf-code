@@ -376,12 +376,13 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 	p.observePromptTokens(payload.Model, promptEst, decoded.PromptEvalCount)
 	providerwire.NoteOllamaPromptEvalDuration(providerwire.PromptCacheScope(p.id, payload.Model, req.Debug), decoded.PromptEvalDuration)
 	out := &modelcall.Completion{
-		Content:   decoded.Message.Content,
-		Reasoning: decoded.Message.Thinking,
-		ToolCalls: ollamaToolCallsToAPI(decoded.Message.ToolCalls),
-		Usage:     modelcall.TokenUsage{PromptTokens: decoded.PromptEvalCount, CompletionTokens: decoded.EvalCount},
+		Content:      decoded.Message.Content,
+		Reasoning:    decoded.Message.Thinking,
+		ToolCalls:    ollamaToolCallsToAPI(decoded.Message.ToolCalls),
+		Usage:        decoded.usage(),
+		FinishReason: decoded.DoneReason,
 	}
-	if decoded.DoneReason == "length" {
+	if failure.IsOutputLimitFinishReason(decoded.DoneReason) {
 		return out, p.outputTruncatedError(payload, decoded.DoneReason, out.Usage, out.ToolCalls)
 	}
 	if out.Content == "" && len(out.ToolCalls) == 0 {

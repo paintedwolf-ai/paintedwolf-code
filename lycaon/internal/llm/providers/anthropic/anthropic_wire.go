@@ -432,6 +432,7 @@ func mapAnthropicResponse(resp *Response) (*modelcall.Completion, error) {
 		ReasoningDetails: reasoningDetails,
 		ToolCalls:        toolCalls,
 		Usage:            NormalizeUsage(resp.Usage),
+		FinishReason:     strings.TrimSpace(resp.StopReason),
 	}, nil
 }
 

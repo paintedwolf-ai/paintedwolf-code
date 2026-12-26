@@ -120,10 +120,11 @@ type ProviderEmptyCompletionError struct {
 	RecoveryAttempted bool
 }
 
-// IsOutputLimitFinishReason recognizes terminal output-limit tokens across supported protocols.
+// IsOutputLimitFinishReason recognizes answers cut off at a token limit, their
+// own or the context window's, across supported protocols.
 func IsOutputLimitFinishReason(reason string) bool {
 	switch strings.TrimSpace(reason) {
-	case "length", "max_tokens", "MAX_TOKENS":
+	case "length", "max_tokens", "MAX_TOKENS", "model_context_window_exceeded":
 		return true
 	default:
 		return false
