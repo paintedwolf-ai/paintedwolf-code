@@ -181,6 +181,14 @@ func TestHistoryCutStateTransitionCoversAllPaths(t *testing.T) {
 		t.Fatalf("retained mutation = %+v, %+v", f, rs)
 	}
 
+	// Previously preserved row (ord <= CoveredThroughOrd) folding back under the
+	// existing summary without a generation change emits ReceiptSummaryPublished.
+	preservedIntent := gen1.Clone()
+	preservedIntent.RetainedDigests[3] = digestForTest("intent-3")
+	if f, rs := gen1.Transition(preservedIntent, true); f.Change != HistoryCutChangeViewChanged || !hasKind(rs, ReceiptSummaryPublished) {
+		t.Fatalf("folded intent = %+v, %+v", f, rs)
+	}
+
 	// MergeOmissionIntervals merges overlapping/adjacent and drops invalid ranges.
 	merged := MergeOmissionIntervals([]HistoryOmissionInterval{
 		{From: 5, Through: 7},

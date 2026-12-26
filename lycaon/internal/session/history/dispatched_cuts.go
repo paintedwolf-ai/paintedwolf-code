@@ -91,7 +91,7 @@ func buildHistoryCutState(
 		source = fitted
 	}
 	for _, row := range source {
-		if row.Ord <= state.CoveredThroughOrd || !fittedOrds[row.Ord] {
+		if row.Ord <= 0 || !fittedOrds[row.Ord] {
 			continue
 		}
 		dig, err := CanonicalRowDigest(row)

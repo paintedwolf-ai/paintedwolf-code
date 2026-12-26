@@ -191,6 +191,7 @@ func diffHistoryCutState(
 		}
 	}
 
+	var summaryCoveredFrom, summaryCoveredThrough int64
 	switch {
 	case cur.Key.Generation != prev.Key.Generation:
 		if cur.CoveredThroughOrd > 0 {
@@ -199,6 +200,7 @@ func diffHistoryCutState(
 			if prev.CoveredThroughOrd > 0 && prev.CoveredThroughOrd < cur.CoveredThroughOrd {
 				from = prev.CoveredThroughOrd + 1
 			}
+			summaryCoveredFrom, summaryCoveredThrough = from, cur.CoveredThroughOrd
 			receipts = append(receipts, PromptChangeReceipt{
 				Kind:       ReceiptSummaryPublished,
 				Tier:       PromptSourceTierHistory,
@@ -282,7 +284,14 @@ func diffHistoryCutState(
 	}
 
 	if change != HistoryCutChangeConfigChanged {
-		changedOrds, reappearedOrds := diffRetainedRows(prev, cur)
+		changedOrds, reappearedOrds, newlyCoveredOrds := diffRetainedRows(prev, cur, summaryCoveredFrom, summaryCoveredThrough)
+		if len(newlyCoveredOrds) > 0 {
+			note(HistoryCutChangeViewChanged, "")
+			for _, r := range buildDisjointReceipts(newlyCoveredOrds, ReceiptSummaryPublished, HistoryCutChangeViewChanged) {
+				r.Revision = rev
+				receipts = append(receipts, r)
+			}
+		}
 		if len(reappearedOrds) > 0 {
 			note(HistoryCutChangeRebuilt, "")
 			for _, r := range buildDisjointReceipts(reappearedOrds, ReceiptStateRebuilt, HistoryCutChangeRebuilt) {
@@ -597,23 +606,28 @@ func ordInNoticeStates(ord int64, notices []HistoryCoverageNoticeState) bool {
 }
 
 // diffRetainedRows separates retained-suffix mutations/unexplained removals or
-// insertions from rows that reappear because an earlier cut or summary moved back.
-func diffRetainedRows(prev, cur HistoryCutState) (changed []int64, reappeared []int64) {
+// insertions, rows that reappear because an earlier cut or summary moved back,
+// and previously preserved rows (such as a prior user intent) that folded back
+// under an existing compaction summary outside the summary-published range.
+func diffRetainedRows(prev, cur HistoryCutState, summaryCoveredFrom, summaryCoveredThrough int64) (changed []int64, reappeared []int64, newlyCovered []int64) {
 	accountedCut := func(ord int64) bool {
-		return ord <= cur.CoveredThroughOrd ||
-			(cur.TailOrd > 0 && ord < cur.TailOrd) ||
+		return (cur.TailOrd > 0 && ord < cur.TailOrd) ||
 			(cur.WorkingSetOrd > 0 && ord < cur.WorkingSetOrd) ||
 			(cur.FitOrd > 0 && ord < cur.FitOrd) ||
 			ordInOmissionIntervals(ord, cur.Omissions)
 	}
 	for ord, prevDig := range prev.RetainedDigests {
-		if ord <= cur.CoveredThroughOrd {
-			continue
-		}
 		if curDig, ok := cur.RetainedDigests[ord]; ok {
 			if curDig != prevDig {
 				changed = append(changed, ord)
 			}
+			continue
+		}
+		if ord <= cur.CoveredThroughOrd {
+			if summaryCoveredFrom > 0 && ord >= summaryCoveredFrom && ord <= summaryCoveredThrough {
+				continue
+			}
+			newlyCovered = append(newlyCovered, ord)
 			continue
 		}
 		if !accountedCut(ord) {
@@ -640,5 +654,5 @@ func diffRetainedRows(prev, cur HistoryCutState) (changed []int64, reappeared []
 			changed = append(changed, ord)
 		}
 	}
-	return changed, reappeared
+	return changed, reappeared, newlyCovered
 }
