@@ -28,6 +28,8 @@ func CoverageUsable(status api.ScanCoverageStatus) bool {
 	switch status {
 	case api.ScanCoverageComplete, api.ScanCoverageBounded, api.ScanCoveragePartial:
 		return true
+	case api.ScanCoverageUnavailable:
+		return false
 	default:
 		return false
 	}
