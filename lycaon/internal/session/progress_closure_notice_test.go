@@ -157,7 +157,10 @@ func TestFinishNoticeMatchesFollowingRefusal(t *testing.T) {
 			testutil.FailErr(t, "settle model output", err)
 
 			// Now check the next gated tool start via BeforeTool.
-			_, _, beforeErr := mgr.Coordinator.Guards.BeforeTool(ctx, sess, msgs, "task", nil)
+			_, _, beforeErr := mgr.Coordinator.Guards.BeforeTool(ctx, sess, msgs, "write", map[string]any{
+				"path":    "notes.txt",
+				"content": "updated",
+			})
 			if tc.openStep {
 				refusal, isRefusal := guidance.RefusalFromError(beforeErr)
 				if !isRefusal || refusal.Code() != policycode.ProgressReconciliationRequired {
