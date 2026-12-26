@@ -158,11 +158,17 @@ type WorkerRosterSource interface {
 	// WorkerStates returns every worker in sessionID (open and closed) paired
 	// with its board row derived from workerstate at the same snapshot.
 	WorkerStates(ctx context.Context, sessionID string) ([]WorkerStateRecord, error)
+	// WorkerState returns one worker's record in sessionID (open or closed)
+	// paired with its board row without reading sibling workers.
+	WorkerState(ctx context.Context, sessionID, workerID string) (WorkerStateRecord, bool, error)
 	WorkerTasks(ctx context.Context, sessionID string) ([]api.WorkerTask, error)
 	// WorkerTasksForWorker returns jobs belonging to one worker under
 	// parentSessionID without reading sibling workers' jobs.
 	WorkerTasksForWorker(ctx context.Context, parentSessionID, workerID string) ([]api.WorkerTask, error)
 	WorkerRecords(ctx context.Context, sessionID string) ([]workerrecords.Worker, error)
+	// WorkerRecord returns one worker's ledger row in sessionID without
+	// reading sibling workers.
+	WorkerRecord(ctx context.Context, sessionID, workerID string) (workerrecords.Worker, bool, error)
 	// WorkerRounds returns one worker's rounds, messages, and per-message read
 	// states captured at a single point in time.
 	WorkerRounds(ctx context.Context, actor workerrecords.Actor, workerID string) (workerrecords.WorkerSnapshot, error)

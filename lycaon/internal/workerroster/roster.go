@@ -159,29 +159,48 @@ func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker,
 	return out, nil
 }
 
-// BoardWorker returns one open worker's board row in sessionID without reading
-// sibling workers.
-func (s Source) BoardWorker(ctx context.Context, sessionID, workerID string) (api.BoardWorker, bool, error) {
-	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
-	w, err := s.Reader.Records.Worker(ctx, actor, workerID)
-	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
-		return api.BoardWorker{}, false, nil
-	}
-	if err != nil {
-		return api.BoardWorker{}, false, err
-	}
+func (s Source) recordForWorker(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker) (WorkerRecord, error) {
 	snap, err := s.Reader.ReadBounded(ctx, actor, w, MaxRoundPathScan)
 	if err != nil {
-		return api.BoardWorker{}, false, err
-	}
-	if snap.View.State == workerstate.Closed {
-		return api.BoardWorker{}, false, nil
+		return WorkerRecord{}, err
 	}
 	row, err := s.row(ctx, actor, snap)
 	if err != nil {
+		return WorkerRecord{}, err
+	}
+	return WorkerRecord{
+		Worker: snap.Worker,
+		Board:  boardWorkerFromRow(row),
+	}, nil
+}
+
+// Record returns one worker's record in sessionID (open or closed) paired with
+// its board row derived from workerstate at the same snapshot, without reading
+// sibling workers.
+func (s Source) Record(ctx context.Context, sessionID, workerID string) (WorkerRecord, bool, error) {
+	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
+	w, err := s.Reader.Records.Worker(ctx, actor, workerID)
+	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
+		return WorkerRecord{}, false, nil
+	}
+	if err != nil {
+		return WorkerRecord{}, false, err
+	}
+	rec, err := s.recordForWorker(ctx, actor, w)
+	if err != nil {
+		return WorkerRecord{}, false, err
+	}
+	return rec, true, nil
+}
+
+// BoardWorker returns one open worker's board row in sessionID without reading
+// sibling workers.
+func (s Source) BoardWorker(ctx context.Context, sessionID, workerID string) (api.BoardWorker, bool, error) {
+	rec, ok, err := s.Record(ctx, sessionID, workerID)
+	if err != nil || !ok || rec.Board.State == api.WorkerStateClosed {
 		return api.BoardWorker{}, false, err
 	}
-	return boardWorkerFromRow(row), true, nil
+	return rec.Board, true, nil
 }
 
 // AllRecords returns every worker in the session (open and closed) paired with
@@ -194,18 +213,36 @@ func (s Source) AllRecords(ctx context.Context, sessionID string) ([]WorkerRecor
 	}
 	out := make([]WorkerRecord, 0, len(workers))
 	for _, w := range workers {
-		snap, err := s.Reader.ReadBounded(ctx, actor, w, MaxRoundPathScan)
+		rec, err := s.recordForWorker(ctx, actor, w)
 		if err != nil {
 			return nil, err
 		}
-		row, err := s.row(ctx, actor, snap)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, WorkerRecord{
-			Worker: snap.Worker,
-			Board:  boardWorkerFromRow(row),
-		})
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+// LatestResultForWorker maps the job of one open worker's latest result to its
+// name and handle without reading sibling workers.
+func (s Source) LatestResultForWorker(ctx context.Context, sessionID, workerID string) (map[string]overlayplan.LatestResult, error) {
+	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
+	w, err := s.Reader.Records.Worker(ctx, actor, workerID)
+	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
+		return map[string]overlayplan.LatestResult{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	snap, err := s.Reader.ReadBounded(ctx, actor, w, 0)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]overlayplan.LatestResult{}
+	if snap.View.State == workerstate.Closed {
+		return out, nil
+	}
+	if round, ok := snap.LatestResult(); ok {
+		out[round.JobID] = overlayplan.LatestResult{Worker: w.Name, Handle: round.ResultID}
 	}
 	return out, nil
 }

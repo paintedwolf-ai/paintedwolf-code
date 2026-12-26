@@ -25,6 +25,9 @@ func (s reservationScopeStub) BoardWorker(context.Context, string, string) (api.
 func (s reservationScopeStub) WorkerStates(context.Context, string) ([]coordinationrecords.WorkerStateRecord, error) {
 	return nil, nil
 }
+func (s reservationScopeStub) WorkerState(context.Context, string, string) (coordinationrecords.WorkerStateRecord, bool, error) {
+	return coordinationrecords.WorkerStateRecord{}, false, nil
+}
 func (s reservationScopeStub) WorkerTasks(context.Context, string) ([]api.WorkerTask, error) {
 	return nil, nil
 }
@@ -33,6 +36,9 @@ func (s reservationScopeStub) WorkerTasksForWorker(context.Context, string, stri
 }
 func (s reservationScopeStub) WorkerRecords(context.Context, string) ([]workerrecords.Worker, error) {
 	return nil, nil
+}
+func (s reservationScopeStub) WorkerRecord(context.Context, string, string) (workerrecords.Worker, bool, error) {
+	return workerrecords.Worker{}, false, nil
 }
 func (s reservationScopeStub) WorkerRounds(context.Context, workerrecords.Actor, string) (workerrecords.WorkerSnapshot, error) {
 	return workerrecords.WorkerSnapshot{}, nil

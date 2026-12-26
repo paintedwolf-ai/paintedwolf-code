@@ -45,6 +45,18 @@ func (s *stubWorkerSource) WorkerStates(_ context.Context, _ string) ([]WorkerSt
 	}
 	return out, nil
 }
+func (s *stubWorkerSource) WorkerState(ctx context.Context, sessionID, workerID string) (WorkerStateRecord, bool, error) {
+	all, err := s.WorkerStates(ctx, sessionID)
+	if err != nil {
+		return WorkerStateRecord{}, false, err
+	}
+	for _, rec := range all {
+		if rec.Worker.ID == workerID {
+			return rec, true, nil
+		}
+	}
+	return WorkerStateRecord{}, false, nil
+}
 func (s *stubWorkerSource) WorkerTasks(_ context.Context, _ string) ([]api.WorkerTask, error) {
 	return s.tasks, nil
 }
@@ -59,6 +71,14 @@ func (s *stubWorkerSource) WorkerTasksForWorker(_ context.Context, _ string, wor
 }
 func (s *stubWorkerSource) WorkerRecords(_ context.Context, _ string) ([]workerrecords.Worker, error) {
 	return s.records, nil
+}
+func (s *stubWorkerSource) WorkerRecord(_ context.Context, _ string, workerID string) (workerrecords.Worker, bool, error) {
+	for _, rec := range s.records {
+		if rec.ID == workerID {
+			return rec, true, nil
+		}
+	}
+	return workerrecords.Worker{}, false, nil
 }
 func (s *stubWorkerSource) WorkerRounds(_ context.Context, _ workerrecords.Actor, workerID string) (workerrecords.WorkerSnapshot, error) {
 	return workerrecords.WorkerSnapshot{

@@ -583,6 +583,14 @@ func TestBoardWorkerReadsOnlyTargetWorker(t *testing.T) {
 	if _, ok, err := f.source.BoardWorker(ctx, "coord", wClosed); err != nil || ok {
 		t.Fatalf("BoardWorker closed = (%v, %v), want (false, nil)", ok, err)
 	}
+	recClosed, ok, err := f.source.Record(ctx, "coord", wClosed)
+	testutil.FailErr(t, "Record closed", err)
+	if !ok || recClosed.Worker.ID != wClosed || recClosed.Board.State != api.WorkerStateClosed {
+		t.Fatalf("Record closed = (%+v, %v), want closed beta", recClosed, ok)
+	}
+	if _, ok, err := f.source.Record(ctx, "coord", "missing-worker"); err != nil || ok {
+		t.Fatalf("Record missing = (%v, %v), want (false, nil)", ok, err)
+	}
 	if _, ok, err := f.source.BoardWorker(ctx, "coord", "missing-worker"); err != nil || ok {
 		t.Fatalf("BoardWorker missing = (%v, %v), want (false, nil)", ok, err)
 	}

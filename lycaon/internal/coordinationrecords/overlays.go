@@ -55,30 +55,38 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 		// Fail closed: missing worker identity never broadens overlay reach.
 		return nil, nil
 	}
-	type overlayBatch struct {
-		entries        []OverlayPathEntry
+	type scopedOverlay struct {
+		entry          OverlayPathEntry
 		onlySelfWorker bool
 	}
-	var batches []overlayBatch
-	if d.IsWorker {
-		selfEntries, err := d.Overlays.OverlayPaths(ctx, d.selfParentSession())
-		if err != nil {
-			return nil, err
-		}
-		batches = append(batches, overlayBatch{entries: selfEntries, onlySelfWorker: true})
-		if readerSess := d.readerSession(); readerSess != "" && readerSess != d.selfParentSession() {
-			ownEntries, err := d.Overlays.OverlayPaths(ctx, readerSess)
+	items, err := readVisibleSelfAndChildren(
+		d,
+		func(parentSess, _ string) ([]scopedOverlay, error) {
+			entries, err := d.Overlays.OverlayPaths(ctx, parentSess)
 			if err != nil {
 				return nil, err
 			}
-			batches = append(batches, overlayBatch{entries: ownEntries})
-		}
-	} else {
-		entries, err := d.Overlays.OverlayPaths(ctx, d.readerSession())
-		if err != nil {
-			return nil, err
-		}
-		batches = append(batches, overlayBatch{entries: entries})
+			out := make([]scopedOverlay, 0, len(entries))
+			for _, e := range entries {
+				out = append(out, scopedOverlay{entry: e, onlySelfWorker: true})
+			}
+			return out, nil
+		},
+		func(sessionID string) ([]scopedOverlay, error) {
+			entries, err := d.Overlays.OverlayPaths(ctx, sessionID)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]scopedOverlay, 0, len(entries))
+			for _, e := range entries {
+				out = append(out, scopedOverlay{entry: e})
+			}
+			return out, nil
+		},
+		nil,
+	)
+	if err != nil {
+		return nil, err
 	}
 	filterOverlay, _ := req.Equal["overlay_id"].(string)
 	filterWorker, _ := req.Equal["worker_id"].(string)
@@ -87,27 +95,27 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 	seen := map[key]bool{}
 	var out []recordrelations.OverlayPathsRow
 
-	for _, batch := range batches {
-		for _, e := range batch.entries {
-			overlayID := strings.TrimSpace(e.OverlayID)
-			workerID := strings.TrimSpace(e.WorkerID)
-			rootID := strings.TrimSpace(e.RootID)
-			p := cleanOverlayPath(e.Path)
-			if overlayID == "" || workerID == "" || p == "" {
-				continue
-			}
-			if filterOverlay != "" && overlayID != filterOverlay {
-				continue
-			}
-			if filterWorker != "" && workerID != filterWorker {
-				continue
-			}
-			if filterRoot != "" && rootID != filterRoot {
-				continue
-			}
-			if batch.onlySelfWorker && workerID != d.WorkerID {
-				continue
-			}
+	for _, item := range items {
+		e := item.entry
+		overlayID := strings.TrimSpace(e.OverlayID)
+		workerID := strings.TrimSpace(e.WorkerID)
+		rootID := strings.TrimSpace(e.RootID)
+		p := cleanOverlayPath(e.Path)
+		if overlayID == "" || workerID == "" || p == "" {
+			continue
+		}
+		if filterOverlay != "" && overlayID != filterOverlay {
+			continue
+		}
+		if filterWorker != "" && workerID != filterWorker {
+			continue
+		}
+		if filterRoot != "" && rootID != filterRoot {
+			continue
+		}
+		if item.onlySelfWorker && workerID != d.WorkerID {
+			continue
+		}
 			if d.VisibleRoots != nil && rootID != "" && !d.VisibleRoots[rootID] {
 				continue
 			}

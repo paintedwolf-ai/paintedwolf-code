@@ -11,8 +11,15 @@ import (
 // LatestResults maps the job of each worker's latest result to its names.
 type LatestResults func(ctx context.Context, sessionID string) (map[string]overlayplan.LatestResult, error)
 
+// LatestResultForWorker maps the job of one worker's latest result to its names
+// without reading sibling workers.
+type LatestResultForWorker func(ctx context.Context, sessionID, workerID string) (map[string]overlayplan.LatestResult, error)
+
 // SetLatestResults names the results the merge plan covers.
 func (m *Service) SetLatestResults(fn LatestResults) { m.latestResults = fn }
+
+// SetLatestResultForWorker names the single-worker result lookup used for scoped worker reads.
+func (m *Service) SetLatestResultForWorker(fn LatestResultForWorker) { m.latestResultForWorker = fn }
 
 // MergePlan plans the landing of each worker's latest pending result.
 func (m *Service) MergePlan() func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan {
@@ -25,23 +32,43 @@ func (m *Service) MergePlan() func(ctx context.Context, sessionID string, tasks 
 			slog.WarnContext(ctx, "name results for the merge plan", "session_id", sessionID, "error", err)
 			return nil
 		}
-		plan := overlayplan.Build(sessionID, tasks, func(sid, jobID string) (overlayplan.PreviewSnapshot, bool) {
-			order, after, blocked, clean, conflict, ok := m.OverlayPreviewSnapshot(sid, jobID)
-			if !ok {
-				return overlayplan.PreviewSnapshot{}, false
-			}
-			return overlayplan.PreviewSnapshot{
-				PromoteOrder:  order,
-				PromoteAfter:  after,
-				BlockedBy:     blocked,
-				CleanPaths:    clean,
-				ConflictPaths: conflict,
-			}, true
-		}, latest)
-		if plan.PendingCount == 0 {
+		return m.buildMergePlan(sessionID, tasks, latest)
+	}
+}
+
+// MergePlanForWorker plans the landing of one worker's latest pending result
+// without reading sibling workers.
+func (m *Service) MergePlanForWorker() func(ctx context.Context, sessionID, workerID string, tasks []api.WorkerTask) *api.OverlayMergePlan {
+	return func(ctx context.Context, sessionID, workerID string, tasks []api.WorkerTask) *api.OverlayMergePlan {
+		if m.latestResultForWorker == nil {
+			return m.MergePlan()(ctx, sessionID, tasks)
+		}
+		latest, err := m.latestResultForWorker(ctx, sessionID, workerID)
+		if err != nil {
+			slog.WarnContext(ctx, "name worker result for the merge plan", "session_id", sessionID, "worker_id", workerID, "error", err)
 			return nil
 		}
-		cp := plan
-		return &cp
+		return m.buildMergePlan(sessionID, tasks, latest)
 	}
+}
+
+func (m *Service) buildMergePlan(sessionID string, tasks []api.WorkerTask, latest map[string]overlayplan.LatestResult) *api.OverlayMergePlan {
+	plan := overlayplan.Build(sessionID, tasks, func(sid, jobID string) (overlayplan.PreviewSnapshot, bool) {
+		order, after, blocked, clean, conflict, ok := m.OverlayPreviewSnapshot(sid, jobID)
+		if !ok {
+			return overlayplan.PreviewSnapshot{}, false
+		}
+		return overlayplan.PreviewSnapshot{
+			PromoteOrder:  order,
+			PromoteAfter:  after,
+			BlockedBy:     blocked,
+			CleanPaths:    clean,
+			ConflictPaths: conflict,
+		}, true
+	}, latest)
+	if plan.PendingCount == 0 {
+		return nil
+	}
+	cp := plan
+	return &cp
 }

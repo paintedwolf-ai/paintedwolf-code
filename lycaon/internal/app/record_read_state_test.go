@@ -151,6 +151,23 @@ func (w *readStateWorld) roster() appWorkerRosterSource {
 	return appWorkerRosterSource{
 		records:      w.store,
 		namedWorkers: named,
+		workerRecord: func(ctx context.Context, sessionID, workerID string) (workerroster.WorkerRecord, bool, error) {
+			coord := coordinating(sessionID)
+			rec, err := w.store.Worker(ctx, coord, workerID)
+			if err != nil {
+				return workerroster.WorkerRecord{}, false, err
+			}
+			boards, err := named(ctx, sessionID)
+			if err != nil {
+				return workerroster.WorkerRecord{}, false, err
+			}
+			for _, bw := range boards {
+				if bw.WorkerID == rec.ID {
+					return workerroster.WorkerRecord{Worker: rec, Board: bw}, true, nil
+				}
+			}
+			return workerroster.WorkerRecord{Worker: rec}, true, nil
+		},
 		allWorkers: func(ctx context.Context, sessionID string) ([]workerroster.WorkerRecord, error) {
 			coord := coordinating(sessionID)
 			recs, err := w.store.Workers(ctx, coord)

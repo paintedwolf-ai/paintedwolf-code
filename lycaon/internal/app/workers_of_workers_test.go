@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workermessaging"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -286,6 +288,23 @@ func assertNestedCoordinationRecords(t *testing.T, tree *nestedWorkerTree) {
 			}
 			return out, nil
 		},
+		workerRecord: func(_ context.Context, sessionID, workerID string) (workerroster.WorkerRecord, bool, error) {
+			for _, n := range nodes {
+				if n.parentID != sessionID || n.workerID != workerID {
+					continue
+				}
+				return workerroster.WorkerRecord{
+					Worker: workerrecords.Worker{
+						ID: n.workerID, SessionID: n.parentID, Name: n.name, ChildSessionID: n.sessionID,
+					},
+					Board: api.BoardWorker{
+						WorkerID: n.workerID, Name: n.name, ChildSessionID: n.sessionID,
+						State: api.WorkerStateWorking, LatestJobID: n.jobID,
+					},
+				}, true, nil
+			}
+			return workerroster.WorkerRecord{}, false, nil
+		},
 	}
 	mergePlanFor := func(_ context.Context, sessionID string, _ []api.WorkerTask) *api.OverlayMergePlan {
 		var entries []api.OverlayMergePlanEntry
@@ -497,6 +516,135 @@ func TestDamagedNeighborJobDoesNotBreakWorkerReportsOrPaths(t *testing.T) {
 	}
 	if _, _, err := readers.WorkerPaths(ctx, recordrelations.Request{}); err == nil {
 		t.Fatal("w1 worker_paths with damaged child succeeded, want error")
+	}
+}
+
+// TestWorkerReadableRecordsRelationsIsolateDamagedSiblingAndFailOnDamagedChild
+// walks every records relation from the schema that a worker may read:
+//   - an unreadable sibling (corrupted job row in parent session) must leave
+//     every relation's rows identical to the healthy baseline;
+//   - an unreadable direct child must fail every relation that reads that
+//     child's job (worker_reports, worker_paths, overlay_paths); records.workers
+//     currently treats unreadable jobs as absent via workerops.Reader.job.
+func TestWorkerReadableRecordsRelationsIsolateDamagedSiblingAndFailOnDamagedChild(t *testing.T) {
+	ctx := t.Context()
+	tree := buildNestedWorkerTree(t)
+	sqlDB, recStore, byName := tree.sqlDB, tree.recStore, tree.byName
+	services := worker.NewSQLServices(sqlDB, 2)
+	realRoster := workerroster.Source{
+		Reader: workerops.Reader{
+			Records: recStore,
+			Jobs:    services.Tasks,
+		},
+	}
+	roster := appWorkerRosterSource{
+		projectID:    testdbseed.DefaultProjectID,
+		tasks:        services.Tasks,
+		records:      recStore,
+		namedWorkers: realRoster.Board,
+		boardWorker:  realRoster.BoardWorker,
+		workerRecord: realRoster.Record,
+		allWorkers:   realRoster.AllRecords,
+	}
+	mergePlanFor := func(_ context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan {
+		var entries []api.OverlayMergePlanEntry
+		for _, task := range tasks {
+			for _, n := range tree.nodes {
+				if n.parentID == sessionID && n.jobID == task.ID {
+					entries = append(entries, api.OverlayMergePlanEntry{
+						OverlayID:    "res-" + n.name,
+						Worker:       n.name,
+						ChangedPaths: []string{n.path},
+					})
+				}
+			}
+		}
+		if len(entries) == 0 {
+			return nil
+		}
+		return &api.OverlayMergePlan{PendingCount: len(entries), Entries: entries}
+	}
+	overlaySrc := appOverlaySource{
+		projectID:      testdbseed.DefaultProjectID,
+		isWorker:       true,
+		workerID:       byName["w1"].workerID,
+		childSessionID: "sess-w1",
+		mergePlan:      mergePlanFor,
+		tasks:          services.Tasks,
+		records:        recStore,
+		checkpoints:    tree.manifests,
+	}
+	readers := &recordrelations.Readers{}
+	coordinationrecords.Bind(readers, coordinationrecords.Deps{
+		SessionID:       "sess-w1",
+		ParentSessionID: "sess-root",
+		RootSessionID:   "sess-root",
+		IsWorker:        true,
+		WorkerID:        byName["w1"].workerID,
+		VisibleRoots:    map[string]bool{"root-vis": true},
+		Workers:         roster,
+		Overlays:        overlaySrc,
+	})
+
+	var workerReadable []recordrelations.Relation
+	baseline := map[recordrelations.Name][][]any{}
+	for _, rel := range recordrelations.All() {
+		if rel.Database != "records" {
+			continue
+		}
+		rows, _, err := readers.Read(ctx, rel.Name, recordrelations.Request{})
+		if err != nil {
+			continue // Unbound session-owned relations outside coordinationrecords.
+		}
+		workerReadable = append(workerReadable, rel)
+		baseline[rel.Name] = rows
+	}
+	for _, must := range []recordrelations.Name{
+		recordrelations.Workers,
+		recordrelations.WorkerRounds,
+		recordrelations.WorkerMessages,
+		recordrelations.WorkerReports,
+		recordrelations.WorkerPaths,
+		recordrelations.OverlayPaths,
+	} {
+		if _, ok := baseline[must]; !ok {
+			t.Fatalf("schema relation %s missing from worker-readable baseline", must)
+		}
+	}
+
+	// (a) Corrupt sibling w2's job row; every worker-readable relation must
+	// return the exact same rows as without the damaged sibling.
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET started_at = 'not-a-timestamp' WHERE id = ?`, byName["w2"].jobID); err != nil {
+		t.Fatalf("corrupt sibling w2 job: %v", err)
+	}
+	for _, rel := range workerReadable {
+		got, _, err := readers.Read(ctx, rel.Name, recordrelations.Request{})
+		if err != nil {
+			t.Fatalf("relation %s failed with damaged sibling w2: %v", rel.Name, err)
+		}
+		if !reflect.DeepEqual(got, baseline[rel.Name]) {
+			t.Fatalf("relation %s rows changed with damaged sibling w2:\ngot:  %#v\nwant: %#v", rel.Name, got, baseline[rel.Name])
+		}
+	}
+
+	// (b) Corrupt direct child v1's job row; every relation that reads v1's
+	// job must return an error. (records.workers reads jobs via workerops.Reader.job
+	// which currently treats unreadable jobs as absent.)
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET started_at = 'not-a-timestamp' WHERE id = ?`, byName["v1"].jobID); err != nil {
+		t.Fatalf("corrupt child v1 job: %v", err)
+	}
+	jobReadingRels := map[recordrelations.Name]bool{
+		recordrelations.WorkerReports: true,
+		recordrelations.WorkerPaths:   true,
+		recordrelations.OverlayPaths:  true,
+	}
+	for _, rel := range workerReadable {
+		if !jobReadingRels[rel.Name] {
+			continue
+		}
+		if _, _, err := readers.Read(ctx, rel.Name, recordrelations.Request{}); err == nil {
+			t.Fatalf("relation %s succeeded with damaged direct child v1, want error", rel.Name)
+		}
 	}
 }
 

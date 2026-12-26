@@ -53,6 +53,14 @@ func (s *realRosterSource) WorkerStates(ctx context.Context, sessionID string) (
 	return out, nil
 }
 
+func (s *realRosterSource) WorkerState(ctx context.Context, sessionID, workerID string) (coordinationrecords.WorkerStateRecord, bool, error) {
+	rec, ok, err := s.roster.Record(ctx, sessionID, workerID)
+	if err != nil || !ok {
+		return coordinationrecords.WorkerStateRecord{}, false, err
+	}
+	return coordinationrecords.WorkerStateRecord{Worker: rec.Worker, Board: rec.Board}, true, nil
+}
+
 func (s *realRosterSource) WorkerTasks(context.Context, string) ([]api.WorkerTask, error) {
 	return nil, nil
 }
@@ -67,6 +75,21 @@ func (s *realRosterSource) WorkerRecords(ctx context.Context, sessionID string) 
 		Role:        workerrecords.RoleCoordinator,
 		PrincipalID: sessionID,
 	})
+}
+
+func (s *realRosterSource) WorkerRecord(ctx context.Context, sessionID, workerID string) (workerrecords.Worker, bool, error) {
+	w, err := s.records.Worker(ctx, workerrecords.Actor{
+		SessionID:   sessionID,
+		Role:        workerrecords.RoleCoordinator,
+		PrincipalID: sessionID,
+	}, workerID)
+	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
+		return workerrecords.Worker{}, false, nil
+	}
+	if err != nil {
+		return workerrecords.Worker{}, false, err
+	}
+	return w, true, nil
 }
 
 func (s *realRosterSource) WorkerRounds(ctx context.Context, actor workerrecords.Actor, workerID string) (workerrecords.WorkerSnapshot, error) {
