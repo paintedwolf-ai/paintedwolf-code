@@ -1794,15 +1794,11 @@ func TestPathRefusalReviewDistinguishesGrantDuringRunFromAlreadyOpen(t *testing.
 		}
 
 		// Another call got target granted for the chat and already finished before this run ended.
-		_, err := auth.ApplyGrant(hitl.CapabilityGrant{
-			Scope:             hitl.GrantScopeChat,
-			SessionID:         "sess-1",
-			ProjectID:         "proj-1",
-			GrantedByPersonID: testutil.HostOwner().ID,
-			Predicate: hitl.GrantPredicate{
-				Path: &pathgrant.Path{Path: target, Access: pathgrant.AccessWrite, Tree: false},
-			},
-		})
+		grant := autoPathChatGrant(hitl.ProposedAction{
+			Scope: hitl.ActionScope{SessionID: "sess-1", RootSessionID: "sess-1", ProjectID: "proj-1", ProjectDir: projectDir},
+		}, target, pathgrant.AccessWrite, false)
+		grant.GrantedByPersonID = testutil.HostOwner().ID
+		_, err := auth.ApplyGrant(grant)
 		testutil.FailErr(t, "apply chat grant during run", err)
 
 		in := awaitedWriteReview(projectDir, target, "long-call")
@@ -1822,15 +1818,11 @@ func TestPathRefusalReviewDistinguishesGrantDuringRunFromAlreadyOpen(t *testing.
 		target := filepath.Join(outsideDir, "out.bin")
 
 		// Target was already granted before the run started and included in the run's confinement.
-		_, err := auth.ApplyGrant(hitl.CapabilityGrant{
-			Scope:             hitl.GrantScopeChat,
-			SessionID:         "sess-1",
-			ProjectID:         "proj-1",
-			GrantedByPersonID: testutil.HostOwner().ID,
-			Predicate: hitl.GrantPredicate{
-				Path: &pathgrant.Path{Path: target, Access: pathgrant.AccessWrite, Tree: false},
-			},
-		})
+		grant := autoPathChatGrant(hitl.ProposedAction{
+			Scope: hitl.ActionScope{SessionID: "sess-1", RootSessionID: "sess-1", ProjectID: "proj-1", ProjectDir: projectDir},
+		}, target, pathgrant.AccessWrite, false)
+		grant.GrantedByPersonID = testutil.HostOwner().ID
+		_, err := auth.ApplyGrant(grant)
 		testutil.FailErr(t, "apply chat grant before run", err)
 
 		runBoundary := confine.BoundaryOf(&confine.Confinement{
