@@ -343,6 +343,10 @@ components:
           type: array
           items:
             type: string
+        workers_omitted:
+          type: integer
+          minimum: 0
+          description: Worker names in the full result that were left out of this summary.
         unnamed_count:
           type: integer
           minimum: 0
