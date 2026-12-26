@@ -224,21 +224,12 @@ func killOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) Na
 			return nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "kill", "reason": "requires a session job"})
 		}
 		if _, _, err := jobSignal(signal); err != nil {
-			if reject, amended := toolrejection.Amend(err); reject != nil {
-				reject.Data["command"] = spec.Name
-				return nil, amended
-			}
-			return nil, err
+			return nil, amendCommand(err, spec.Name)
 		}
 		return func(ctx context.Context, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			for _, handle := range targets {
 				if err := jobs.Signal(ctx, handle, signal); err != nil {
-					if orig := toolrejection.AsToolReject(err); orig != nil && orig.Data != nil {
-						if reject, amended := toolrejection.Amend(err); reject != nil {
-							reject.Data["command"] = "kill"
-							err = amended
-						}
-					}
+					err = amendCommand(err, "kill")
 					return ownerFailure(err), err
 				}
 			}
@@ -259,6 +250,14 @@ func readFailure(err error) toolcontract.ProducerResult {
 	return result
 }
 
+func amendCommand(err error, name string) error {
+	if reject, amended := toolrejection.Amend(err); reject != nil {
+		reject.Data["command"] = name
+		return amended
+	}
+	return err
+}
+
 // argvRejection projects a binder refusal with its exact word span. A typed
 // host refusal an owner raised while binding (a path outside every folder, a
 // folder no longer attached) keeps its own code and facts.
@@ -266,10 +265,7 @@ func argvRejection(spec toolcontract.CommandSpecification, cause error) error {
 	cause = tools.CommandResourceRejection(cause)
 	if owner := toolrejection.AsToolReject(cause); owner != nil && programResourceRefusal(owner) {
 		if _, ok := owner.Data["command"]; !ok {
-			if amendedOwner, amended := toolrejection.Amend(cause); amendedOwner != nil {
-				amendedOwner.Data["command"] = spec.Name
-				cause = amended
-			}
+			cause = amendCommand(cause, spec.Name)
 		}
 		return cause
 	}
