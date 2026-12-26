@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -92,5 +93,40 @@ func TestRunManifestUsesOverlayWithoutMutatingRegistry(t *testing.T) {
 	}
 	if resolver.SessionScoped(t.Context(), "", "session-1", "plan", "1.0.0") {
 		t.Fatal("host overlay must not become session scope")
+	}
+}
+
+type storedRun struct {
+	manifest string
+	err      error
+}
+
+func (r storedRun) RunManifest(context.Context, string) (string, error) { return r.manifest, r.err }
+func (r storedRun) Get(context.Context, string) (*api.WorkflowRun, error) {
+	return nil, errors.New("unexpected run lookup")
+}
+
+// A stored workflow that cannot be used makes the run unavailable; one that
+// could not be read says nothing about it.
+func TestStoredWorkflowIsUnavailableOnlyWhenItWasRead(t *testing.T) {
+	other, err := workflowdef.EncodeRunManifest(workflowdef.Manifest{ID: "other", Version: "1.0.0"})
+	if err != nil {
+		t.Fatalf("encode manifest: %v", err)
+	}
+	unread := errors.New("store cannot be read")
+	run := &api.WorkflowRun{ID: "run-1", SessionID: "session-1", WorkflowID: "plan", WorkflowVersion: "1.0.0"}
+	for name, tc := range map[string]struct {
+		stored      storedRun
+		unavailable bool
+	}{
+		"undecodable":      {storedRun{manifest: "{"}, true},
+		"another workflow": {storedRun{manifest: other}, true},
+		"unread":           {storedRun{err: unread}, false},
+	} {
+		_, err := Resolver{Runs: tc.stored}.ForRun(t.Context(), run)
+		var unavailable *runstate.WorkflowVersionUnavailableError
+		if errors.As(err, &unavailable) != tc.unavailable || errors.Is(err, unread) == tc.unavailable {
+			t.Errorf("%s stored workflow = %v", name, err)
+		}
 	}
 }

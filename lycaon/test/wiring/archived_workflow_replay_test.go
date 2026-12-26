@@ -116,7 +116,7 @@ func TestArchivedWorkflowReplay_100(t *testing.T) {
 	if manifest.Version != fixture.WorkflowVersion {
 		t.Fatalf("expected manifest version %s, got %s", fixture.WorkflowVersion, manifest.Version)
 	}
-	if active, ok := h.Workflows.Manager.Policy.ActiveManifest(ctx, sess.ID); !ok || !manifest.Retired || active.Archive != "security-survey/"+fixture.WorkflowVersion {
+	if active, err := h.Workflows.Manager.Policy.ActiveManifest(ctx, sess.ID); err != nil || !manifest.Retired || active.Archive != "security-survey/"+fixture.WorkflowVersion {
 		t.Fatalf("expected the run to resolve its sealed archive, got retired=%v active=%+v", manifest.Retired, active)
 	}
 

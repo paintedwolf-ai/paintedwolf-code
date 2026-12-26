@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/runeclamp"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -178,6 +179,10 @@ func ContextFromPromptError(err error) map[string]any {
 			out["version"] = version
 		}
 		return out
+	}
+	var missing *workflowdef.PhaseMissingError
+	if errors.As(err, &missing) {
+		return map[string]any{"workflow_id": missing.WorkflowID, "version": missing.Version, "phase": missing.Phase}
 	}
 	var fault hostFaultNotice
 	if errors.As(err, &fault) && fault != nil {

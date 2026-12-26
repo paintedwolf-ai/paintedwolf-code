@@ -93,7 +93,8 @@ func TestPlanImplementPhaseInvokesImplementChild(t *testing.T) {
 	if resolved.RunID != active.ID || resolved.OpeningMessageID != parentStart || resolved.Text != "test request" {
 		t.Fatalf("child resolved request = %+v, want run %q opened at %q", resolved, active.ID, parentStart)
 	}
-	snapshot := mgr.Snapshots.Project(ctx, active, childManifest, childVars)
+	snapshot, err := mgr.Snapshots.Project(ctx, active, childManifest, childVars)
+	testutil.FailErr(t, "project child", err)
 	if snapshot.BlueprintBody == "" || snapshot.Blueprint == nil || snapshot.Blueprint.Path != parent.BlueprintPath {
 		t.Fatalf("child runtime Blueprint = %+v body=%q", snapshot.Blueprint, snapshot.BlueprintBody)
 	}
@@ -124,7 +125,8 @@ func TestPlanImplementPhaseInvokesImplementChild(t *testing.T) {
 	changed := bound.Content + "\nApproval-invalidating edit.\n"
 	_, err = blueprintMgr.Update(ctx, active.ProjectID, active.BlueprintPath, &changed, nil)
 	testutil.FailErr(t, "mutate inherited Blueprint", err)
-	snapshot = mgr.Snapshots.Project(ctx, active, childManifest, childVars)
+	snapshot, err = mgr.Snapshots.Project(ctx, active, childManifest, childVars)
+	testutil.FailErr(t, "project child of a changed Blueprint", err)
 	if snapshot.BlueprintApproval == nil || snapshot.BlueprintApproval.Status != "invalid" {
 		t.Fatalf("mutated inherited Blueprint approval = %+v want invalid", snapshot.BlueprintApproval)
 	}

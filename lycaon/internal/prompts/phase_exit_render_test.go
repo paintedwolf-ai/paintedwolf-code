@@ -91,6 +91,14 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 			want: []string{"`obligation_settled:scan`"},
 		},
 		{
+			name: "proof with unread gates",
+			exit: map[string]any{
+				"kind": "proof", "unread_gates": []string{"worker_cycle_ready"},
+				"advances_on_gates": true,
+			},
+			want: []string{"`worker_cycle_ready`"},
+		},
+		{
 			name: "proof with complete_when",
 			exit: map[string]any{"kind": "proof", "complete_when": "child_run_complete"},
 			want: []string{"child_run_complete"},

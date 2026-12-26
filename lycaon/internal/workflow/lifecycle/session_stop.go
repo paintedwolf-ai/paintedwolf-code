@@ -60,7 +60,10 @@ func (m *Commands) stopSessionRunsLocked(ctx context.Context, sessionID, reason 
 		if runstate.IsAmbientRun(active) {
 			return false, nil
 		}
-		root := m.RootRun(ctx, active)
+		root, err := m.RootRun(ctx, active)
+		if err != nil {
+			return false, err
+		}
 		if runstate.IsAmbientRun(root) {
 			canceled, err := m.CancelRun(ctx, active.ID, active.Revision, reason, true)
 			if err != nil {
@@ -72,7 +75,10 @@ func (m *Commands) stopSessionRunsLocked(ctx context.Context, sessionID, reason 
 			continue
 		}
 
-		posture := m.BaselinePosture(ctx, root, api.SessionPostureSpec)
+		posture, err := m.BaselinePosture(ctx, root, api.SessionPostureSpec)
+		if err != nil {
+			return false, err
+		}
 		teardowns, err := m.Cleanup.ForSession(ctx, sessionID, reason)
 		if err != nil {
 			return false, err

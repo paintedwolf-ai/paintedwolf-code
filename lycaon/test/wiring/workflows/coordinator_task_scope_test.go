@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
+	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
@@ -37,10 +38,10 @@ func TestCoordinatorTaskScopeDispatchReadFanOutParallelWriteAllowed(t *testing.T
 
 	q := h.Workers.Queue
 	capDeps := workeradmission.WorkerCycleGuardDeps{
-		Workers:         q,
-		MaxWorkers:      func(context.Context, string) int { return 3 },
-		MaxReadWorkers:  func(context.Context, string) int { return 3 },
-		MaxWriteWorkers: func(context.Context, string) int { return 1 },
+		Workers: q,
+		Limits: func(context.Context, string) (workflowfacts.ParallelTaskLimits, error) {
+			return workflowfacts.ParallelTaskLimits{Total: 3, Read: 3, Write: 1}, nil
+		},
 	}
 	readScopes := []api.TaskScope{
 		{Mode: api.TaskScopeModeRead, Paths: []string{"internal/scout-a/**"}},

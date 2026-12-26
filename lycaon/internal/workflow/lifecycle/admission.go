@@ -223,7 +223,14 @@ func (m *Admission) initializeWorkflowStart(
 			"session_id", sess.ID, "workflow_id", run.WorkflowID,
 			"blueprint_path", blueprintPath, "blueprint_title", req.BlueprintTitle)
 	}
-	baselinePosture := m.Controls.BaselinePosture(ctx, m.Controls.RootRun(ctx, active), sess.Posture)
+	root, err := m.Controls.RootRun(ctx, active)
+	if err != nil {
+		return nil, err
+	}
+	baselinePosture, err := m.Controls.BaselinePosture(ctx, root, sess.Posture)
+	if err != nil {
+		return nil, err
+	}
 	vars := runstate.InitializeRequestVars(nil, manifest.Request, req.Request, activationOnly)
 	if state, ok := runstate.RequestStateFromVars(vars); ok && state.Text != "" {
 		storedText := m.Requests.ScreenRequest(ctx, sess.ID, state.Text)
@@ -250,17 +257,19 @@ func (m *Admission) initializeWorkflowStart(
 		vars = runstate.SetHostVar(vars, "workflow_compose_summary_id", workflowdef.ManifestKey(workflowID, version))
 	}
 	terminalSink := false
-	if def, ok := manifest.PhaseByID(run.CurrentPhase); ok {
-		if !runstate.RequestPending(vars) {
-			vars, err = m.Approvals.AutoApproveOnPhase(ctx, run, manifest, def, vars)
-			if err != nil {
-				return nil, err
-			}
-			now := time.Now().UTC()
-			terminalSink = runstate.CompleteTerminalPhaseEntry(run, def, now)
-			if terminalSink {
-				run.UpdatedAt = now
-			}
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return nil, err
+	}
+	if !runstate.RequestPending(vars) {
+		vars, err = m.Approvals.AutoApproveOnPhase(ctx, run, manifest, def, vars)
+		if err != nil {
+			return nil, err
+		}
+		now := time.Now().UTC()
+		terminalSink = runstate.CompleteTerminalPhaseEntry(run, def, now)
+		if terminalSink {
+			run.UpdatedAt = now
 		}
 	}
 	messages, startMessage := runstate.StartBoundaryMessages(run, slashText, req.OperationID)
@@ -299,7 +308,11 @@ func (m *Admission) reviewedReplacementTarget(ctx context.Context, sessionID str
 	}
 	runID := strings.TrimSpace(req.ReplaceRunID)
 	if runID == "" || req.ExpectedRevision < 1 {
-		if runstate.IsAmbientRun(m.Controls.RootRun(ctx, active)) {
+		root, err := m.Controls.RootRun(ctx, active)
+		if err != nil {
+			return nil, err
+		}
+		if runstate.IsAmbientRun(root) {
 			return active, nil
 		}
 		return nil, runstate.ErrWorkflowReplacementTargetRequired

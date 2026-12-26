@@ -55,9 +55,9 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 	if err != nil {
 		return nil, err
 	}
-	cur, ok := manifest.PhaseByID(run.CurrentPhase)
-	if !ok {
-		return nil, fmt.Errorf("%w: current phase %q", runstate.ErrTransitionUnknown, run.CurrentPhase)
+	cur, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return nil, err
 	}
 	edge, ok := cur.TransitionByID(transitionID)
 	if !ok {

@@ -76,8 +76,8 @@ type completionCueToolPolicy struct {
 	tools []tools.ToolMeta
 }
 
-func (p completionCueToolPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return p.tools
+func (p completionCueToolPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return p.tools, nil
 }
 
 func (completionCueToolPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {

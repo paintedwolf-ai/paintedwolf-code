@@ -17,7 +17,7 @@ func (o *OrchestratorImpl) restoreWorkflowBatch(ctx context.Context, runID strin
 	if runID == "" {
 		return nil, nil
 	}
-	id, found, err := o.workers.BatchByWorkflowRun(ctx, runID)
+	id, found, err := o.batchByWorkflowRun(ctx, runID)
 	if err != nil || !found {
 		return nil, err
 	}
@@ -25,7 +25,7 @@ func (o *OrchestratorImpl) restoreWorkflowBatch(ctx context.Context, runID strin
 }
 
 func (o *OrchestratorImpl) restoreBatch(ctx context.Context, id string, keys []string, state *runState) (*restoredBatch, error) {
-	units, err := o.workers.ListUnits(ctx, id)
+	units, err := o.listUnits(ctx, state.workflowRunID, id)
 	if err != nil {
 		return nil, err
 	}

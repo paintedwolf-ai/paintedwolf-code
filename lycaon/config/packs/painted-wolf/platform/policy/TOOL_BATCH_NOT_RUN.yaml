@@ -2,7 +2,8 @@ id: TOOL_BATCH_NOT_RUN
 emit: banner
 severity: warning
 what: The `{{ tool }}` call did not run.
-cause: An earlier call ended the cycle or the host paused execution.
+cause: >-
+  {% if workflow_unread %}The host could not read the session's workflow state, so it held the call.{% else %}An earlier call ended the cycle or the host paused execution.{% endif %}
 why: The host records unattempted calls separately from calls that ran or failed validation.
 fix: Review the preceding results and the current worker or approval state before continuing.
 instead: When execution resumes, retry only work that remains necessary; keep accepted work and pending decisions intact.
@@ -12,3 +13,7 @@ scenarios:
   - id: default
     vars:
       tool: complete_leg
+  - id: workflow_unread
+    vars:
+      tool: edit
+      workflow_unread: true

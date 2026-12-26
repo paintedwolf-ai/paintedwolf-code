@@ -1,9 +1,6 @@
 package orchestration
 
-import (
-	"context"
-	"strings"
-)
+import "strings"
 
 // Topology bind stage names for fan_out and pack workflow phases (bind_topology_stage).
 const (
@@ -26,19 +23,4 @@ func workflowFieldsFromState(wf *workflowRunContext) (workflowID, workflowVersio
 		return "", "", ""
 	}
 	return strings.TrimSpace(wf.id), strings.TrimSpace(wf.version), strings.TrimSpace(wf.runID)
-}
-
-func (o *OrchestratorImpl) markTopologyPatternComplete(
-	ctx context.Context,
-	state *runState,
-	stage, output, designForkCriterion string,
-) error {
-	if o == nil || o.workflows == nil || state == nil {
-		return nil
-	}
-	runID := strings.TrimSpace(state.workflowRunID)
-	if runID == "" {
-		return nil
-	}
-	return o.workflows.Topology.MarkTopologyStageComplete(ctx, runID, stage, output, designForkCriterion)
 }

@@ -168,7 +168,8 @@ func TestCoverageInjectionOnlyRunsAtReviewBoundary(t *testing.T) {
 		{ID: "synthesis"},
 	}}
 	for _, phase := range []string{"execute", "synthesis"} {
-		snap := mgr.Snapshots.Project(t.Context(), &api.WorkflowRun{ID: "run", CurrentPhase: phase}, manifest, nil)
+		snap, err := mgr.Snapshots.Project(t.Context(), &api.WorkflowRun{ID: "run", CurrentPhase: phase}, manifest, nil)
+		testutil.FailErr(t, "project "+phase, err)
 		if snap.CoverageReview != "" {
 			t.Fatalf("%s received review-only coverage facts", phase)
 		}

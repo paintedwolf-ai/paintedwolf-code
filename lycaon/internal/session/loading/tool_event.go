@@ -139,7 +139,12 @@ func (m *Service) toolDescription(ctx context.Context, sess *api.Session, profil
 	if guard.IsCoordinatorProfile(profileID) && surfaceID != "" {
 		listCtx = toolpolicy.WithCoordinatorSurface(ctx, surfaceID)
 	}
-	for _, meta := range policy.ListForPrompt(listCtx, sess, profileID) {
+	metas, err := policy.ListForPrompt(listCtx, sess, profileID)
+	if err != nil {
+		turnLoadLog.Warn("tool description unreadable", "session_id", sess.ID, "tool", tool, "error", err)
+		return ""
+	}
+	for _, meta := range metas {
 		if meta.Name == tool {
 			return meta.Description
 		}
