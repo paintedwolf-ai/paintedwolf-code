@@ -29,7 +29,7 @@ pub(crate) fn hash(path: &Path) -> Result<String, UpdateError> {
 }
 
 /// A digest over every path, mode, link target, and file body beneath `root`.
-#[cfg(unix)]
+#[cfg(any(target_os = "macos", all(test, unix)))]
 pub(crate) fn bundle_hash(root: &Path) -> Result<String, UpdateError> {
     use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
     fn bytes(digest: &mut Sha256, bytes: &[u8]) {
@@ -83,10 +83,6 @@ pub(crate) fn bundle_hash(root: &Path) -> Result<String, UpdateError> {
     visit(root, root, &mut digest)
         .map_err(|error| UpdateError::new(Failure::VerificationFailed, error))?;
     Ok(hex::encode(digest.finalize()))
-}
-#[cfg(not(unix))]
-pub(crate) fn bundle_hash(_root: &Path) -> Result<String, UpdateError> {
-    Err(Failure::UnsupportedInstallation.into())
 }
 
 #[cfg(all(test, unix))]

@@ -55,15 +55,6 @@ pub(super) enum UnavailableReason {
 }
 
 impl UnavailableReason {
-    pub(super) const ALL: [Self; 6] = [
-        Self::SystemBus,
-        Self::AuthorityUnavailable,
-        Self::AuthorityUntrusted,
-        Self::ActionMissing,
-        Self::FreshAuthenticationRequired,
-        Self::AgentMissing,
-    ];
-
     fn suggested_action(&self) -> &'static str {
         match self {
             Self::SystemBus => "Restore access to the system D-Bus service, then try again.",
@@ -394,7 +385,14 @@ mod tests {
 
     #[test]
     fn unavailable_repair_follows_the_structured_cause_not_the_error_message() {
-        let reasons = UnavailableReason::ALL;
+        let reasons = [
+            UnavailableReason::SystemBus,
+            UnavailableReason::AuthorityUnavailable,
+            UnavailableReason::AuthorityUntrusted,
+            UnavailableReason::ActionMissing,
+            UnavailableReason::FreshAuthenticationRequired,
+            UnavailableReason::AgentMissing,
+        ];
         let repairs: std::collections::HashSet<_> = reasons.iter().map(UnavailableReason::suggested_action).collect();
         assert_eq!(repairs.len(), reasons.len(), "each cause has its own repair");
         for reason in reasons {

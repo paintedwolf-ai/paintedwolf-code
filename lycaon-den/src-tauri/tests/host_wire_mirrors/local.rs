@@ -307,17 +307,17 @@ pub(super) const LOCAL_TYPES: &[Entry] = &[
         binding: Binding::NotHostWire { reason: PACKAGE_LAYOUT },
     },
     Entry {
-        file: "src/protected_launch/generation.rs",
+        file: "src/protected_launch/generation/frame.rs",
         rust_type: "Entry",
         binding: Binding::NotHostWire { reason: PACKAGE_LAYOUT },
     },
     Entry {
-        file: "src/protected_launch/generation.rs",
+        file: "src/protected_launch/generation/frame.rs",
         rust_type: "Policy",
         binding: Binding::NotHostWire { reason: PACKAGE_LAYOUT },
     },
     Entry {
-        file: "src/protected_launch/generation.rs",
+        file: "src/protected_launch/generation/frame.rs",
         rust_type: "Image",
         binding: Binding::NotHostWire { reason: PACKAGE_LAYOUT },
     },

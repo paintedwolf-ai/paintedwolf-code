@@ -36,6 +36,7 @@ pub fn mark_painted(label: &str) -> bool {
 }
 
 /// Reports whether the document has painted.
+#[cfg(any(target_os = "macos", test))]
 fn has_painted(label: &str) -> bool {
     match PAINTED.lock() {
         Ok(guard) => guard.contains(label),

@@ -69,9 +69,6 @@ pub(super) enum TokenPrintError {
     FcntlGetFlagsFailed(String),
     #[cfg(unix)]
     FcntlSetFlagsFailed(String),
-    #[cfg(unix)]
-    #[allow(dead_code)]
-    SetupFailed(String),
     ReadStdoutFailed(String),
     WaitFailed(String),
     TimedOut,
@@ -95,8 +92,6 @@ impl std::fmt::Display for TokenPrintError {
                 f,
                 "fcntl F_SETFL O_NONBLOCK on daemon token print stdout failed: {msg}"
             ),
-            #[cfg(unix)]
-            Self::SetupFailed(msg) => f.write_str(msg),
             Self::ReadStdoutFailed(msg) => write!(f, "read daemon token print stdout: {msg}"),
             Self::WaitFailed(msg) => write!(f, "wait daemon token print: {msg}"),
             Self::TimedOut => f.write_str("daemon token print timed out"),
@@ -175,7 +170,7 @@ pub(super) fn run_token_print_command(
     }
 }
 
-#[cfg_attr(unix, allow(dead_code))]
+#[cfg(any(not(unix), test))]
 pub(super) fn run_token_print_command_bounded_fallback(
     mut command: Command,
     timeout: Duration,

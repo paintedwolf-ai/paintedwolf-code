@@ -16,6 +16,7 @@ pub(crate) fn generation() -> Result<Option<Generation>, GenerationError> {
 
 /// Descriptor numbers the protected entry leaves open for the desktop.
 pub(crate) const BROKER_FD: i32 = 6;
+#[cfg(target_os = "linux")]
 const LIFETIME_FD: i32 = 7;
 
 /// The engine reads the broker from this descriptor number.
@@ -26,6 +27,7 @@ static BROKER: OnceLock<Option<i32>> = OnceLock::new();
 /// Whether descriptor facts name the bootstrap's broker: a sequenced-packet
 /// socket whose pair was created by uid 0, which nothing inside the protected
 /// namespace can be.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn is_launch_broker(socket_type: i32, peer_uid: u32) -> bool {
     socket_type == libc::SOCK_SEQPACKET && peer_uid == 0
 }

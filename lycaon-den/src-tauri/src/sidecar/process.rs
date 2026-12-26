@@ -2,7 +2,7 @@ use super::layout::{bundled_engine_layout, resolve_lycaon_binary};
 use super::logging::{
     drain_engine_stderr, engine_log_path, write_engine_log_header,
 };
-use super::startup::STARTUP_PROTOCOL_VERSION;
+use super::startup::{shell_contract, STARTUP_PROTOCOL_VERSION};
 use super::ChildState;
 use std::io::Write;
 use std::path::Path;
@@ -17,8 +17,9 @@ const CONTROL_STDIN_ENV: &str = "LYCAON_CONTROL_STDIN";
 const API_TOKEN_STDIN_ENV: &str = "LYCAON_API_TOKEN_STDIN";
 pub(super) const API_TOKEN_MAX_BYTES: usize = 512;
 const CONTROL_SHUTDOWN_FRAME: &[u8] = b"shutdown\n";
-/// Exceeds the engine's ordered shutdown budget.
-pub(super) const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long past the engine's ordered shutdown budget the shell waits: a kill
+/// inside the budget loses the clean-shutdown marker.
+const GRACEFUL_STOP_MARGIN: Duration = Duration::from_secs(11);
 pub(super) const GRACEFUL_STOP_POLL: Duration = Duration::from_millis(50);
 
 pub(super) struct SpawnedSidecar {
@@ -44,13 +45,17 @@ pub(super) fn child_alive(child: Option<&mut Child>) -> bool {
 /// Slow shutdowns remain visible after the window closes.
 const GRACEFUL_STOP_NOTE_AFTER: Duration = Duration::from_secs(2);
 
+fn graceful_stop_timeout() -> Duration {
+    Duration::from_secs(shell_contract().shutdown_budget_seconds) + GRACEFUL_STOP_MARGIN
+}
+
 /// Stops the engine gracefully, then kills it after the timeout.
 pub(super) fn kill_child(child: &mut Option<Child>) {
     let Some(mut proc) = child.take() else {
         return;
     };
     let started = Instant::now();
-    if request_graceful_stop(&mut proc) && wait_for_exit(&mut proc, GRACEFUL_STOP_TIMEOUT) {
+    if request_graceful_stop(&mut proc) && wait_for_exit(&mut proc, graceful_stop_timeout()) {
         note_slow_graceful_stop(started.elapsed(), false);
         return;
     }

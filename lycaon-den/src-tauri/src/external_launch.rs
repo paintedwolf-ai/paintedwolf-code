@@ -11,11 +11,14 @@ use std::process::{Command, ExitStatus, Stdio};
 pub(crate) struct External {
     program: OsString,
     args: Vec<OsString>,
+    #[cfg(target_os = "linux")]
     clear_env: bool,
+    #[cfg(target_os = "linux")]
     env: Vec<(OsString, OsString)>,
 }
 
 /// What a finished program left: its status and, when captured, its output.
+#[cfg(target_os = "linux")]
 pub(crate) struct Finished {
     pub status: ExitStatus,
     pub stdout: Vec<u8>,
@@ -23,7 +26,14 @@ pub(crate) struct Finished {
 
 impl External {
     pub(crate) fn new(program: impl Into<OsString>) -> Self {
-        Self { program: program.into(), args: Vec::new(), clear_env: false, env: Vec::new() }
+        Self {
+            program: program.into(),
+            args: Vec::new(),
+            #[cfg(target_os = "linux")]
+            clear_env: false,
+            #[cfg(target_os = "linux")]
+            env: Vec::new(),
+        }
     }
 
     pub(crate) fn args<I, S>(mut self, args: I) -> Self
@@ -36,11 +46,13 @@ impl External {
     }
 
     /// Start from an empty environment instead of the desktop's.
+    #[cfg(target_os = "linux")]
     pub(crate) fn clear_env(mut self) -> Self {
         self.clear_env = true;
         self
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn env(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
         self.env.push((key.into(), value.into()));
         self
@@ -80,38 +92,40 @@ impl External {
 
     /// Run to completion with no captured output.
     pub(crate) fn status(self) -> io::Result<ExitStatus> {
-        self.run(false).map(|finished| finished.status)
+        #[cfg(target_os = "linux")]
+        if let Some(broker) = crate::protected_launch::broker() {
+            return brokered::run(broker, &self.environment(), &self.argv(), false)
+                .map(|finished| finished.status);
+        }
+        self.command().status()
     }
 
     /// Run to completion and capture standard output.
+    #[cfg(target_os = "linux")]
     pub(crate) fn output(self) -> io::Result<Finished> {
-        self.run(true)
-    }
-
-    fn run(self, capture: bool) -> io::Result<Finished> {
-        #[cfg(target_os = "linux")]
         if let Some(broker) = crate::protected_launch::broker() {
-            return brokered::run(broker, &self.environment(), &self.argv(), capture);
+            return brokered::run(broker, &self.environment(), &self.argv(), true);
         }
-        self.run_here(capture)
+        let output = self.command().stderr(Stdio::inherit()).output()?;
+        Ok(Finished { status: output.status, stdout: output.stdout })
     }
 
-    fn run_here(self, capture: bool) -> io::Result<Finished> {
+    /// The program as this process starts it, without the desktop's protected credentials.
+    fn command(&self) -> Command {
         let mut command = Command::new(&self.program);
         command.args(&self.args).stdin(Stdio::null());
-        if self.clear_env {
-            command.env_clear();
+        #[cfg(target_os = "linux")]
+        {
+            if self.clear_env {
+                command.env_clear();
+            }
+            command.envs(self.env.iter().map(|(key, value)| (key, value)));
         }
-        command.envs(self.env.iter().map(|(key, value)| (key, value)));
         crate::child_credentials::prepare(&mut command);
-        if capture {
-            let output = command.stderr(Stdio::inherit()).output()?;
-            Ok(Finished { status: output.status, stdout: output.stdout })
-        } else {
-            Ok(Finished { status: command.status()?, stdout: Vec::new() })
-        }
+        command
     }
 
+    #[cfg(target_os = "linux")]
     fn argv(&self) -> Vec<String> {
         std::iter::once(&self.program)
             .chain(&self.args)
@@ -121,11 +135,13 @@ impl External {
 
     /// The program's environment: the desktop's, less what only protected processes
     /// may hold, unless cleared, then the explicit entries.
+    #[cfg(target_os = "linux")]
     fn environment(&self) -> Vec<String> {
         self.environment_from(std::env::vars_os())
     }
 
     /// `environment` over a given desktop environment.
+    #[cfg(target_os = "linux")]
     fn environment_from(&self, desktop: impl Iterator<Item = (OsString, OsString)>) -> Vec<String> {
         let mut entries: Vec<(String, String)> = if self.clear_env {
             Vec::new()
@@ -145,6 +161,7 @@ impl External {
 }
 
 /// Variables that describe the protected launch or its loader and never leave it.
+#[cfg(target_os = "linux")]
 fn protected_only(key: &str) -> bool {
     key.starts_with("LYCAON_") || key.starts_with("LD_")
 }

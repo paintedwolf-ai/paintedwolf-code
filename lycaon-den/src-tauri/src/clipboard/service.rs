@@ -20,6 +20,7 @@ pub enum ClipboardError {
     /// The service has shut down with the application.
     Stopped,
     /// No native display connection serves the clipboard.
+    #[cfg(any(target_os = "linux", test))]
     DisplayUnavailable,
     /// The display did not answer within the operation bound.
     Timeout,
@@ -34,6 +35,7 @@ impl fmt::Display for ClipboardError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Stopped => f.write_str("Clipboard service has stopped"),
+            #[cfg(any(target_os = "linux", test))]
             Self::DisplayUnavailable => f.write_str("Clipboard display is unavailable"),
             Self::Timeout => f.write_str("Clipboard did not respond in time"),
             #[cfg(target_os = "linux")]
@@ -83,10 +85,12 @@ pub struct ClipboardFacts {
 
 /// Runs toolkit work on the thread that owns the display connection.
 pub(crate) trait MainThread: Sync {
+    #[cfg(target_os = "linux")]
     fn dispatch(&self, task: Box<dyn FnOnce() + Send + 'static>) -> Result<(), ClipboardError>;
 }
 
 impl MainThread for tauri::AppHandle {
+    #[cfg(target_os = "linux")]
     fn dispatch(&self, task: Box<dyn FnOnce() + Send + 'static>) -> Result<(), ClipboardError> {
         self.run_on_main_thread(task)
             .map_err(|_| ClipboardError::Stopped)
@@ -190,6 +194,7 @@ mod tests {
     struct Inline;
 
     impl MainThread for Inline {
+        #[cfg(target_os = "linux")]
         fn dispatch(
             &self,
             task: Box<dyn FnOnce() + Send + 'static>,

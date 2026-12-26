@@ -24,6 +24,7 @@ pub(crate) const ACTIVATED_EVENT: &str = "notifications://activated";
 #[derive(Debug, Clone, Copy, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum PresentationOwner {
+    #[cfg(any(target_os = "linux", test))]
     Native,
     Renderer,
 }

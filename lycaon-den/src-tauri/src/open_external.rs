@@ -2,7 +2,7 @@
 //! Editor commands come from the shared detection catalog.
 
 use crate::files::reveal_in_file_manager::path_under_roots;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[cfg(target_os = "linux")]
 mod linux_editor;
@@ -184,7 +184,7 @@ fn spawn_preset_editor_entry(
     line: &str,
 ) -> Result<(), String> {
     #[cfg(not(target_os = "linux"))]
-    let folder = Path::new(path).is_dir();
+    let folder = std::path::Path::new(path).is_dir();
     #[cfg(not(target_os = "linux"))]
     let cli_args = substitute_tokens(
         if folder { entry.folder_cli_args } else { entry.cli_args },
@@ -356,6 +356,7 @@ fn spawn_custom_browser(template: &str, url: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn filenames_with_placeholders_remain_literal() {

@@ -11,12 +11,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DecorationControl {
+    #[cfg(any(target_os = "linux", test))]
     Appmenu,
     Minimize,
     Maximize,
     Close,
 }
 
+#[cfg(any(target_os = "linux", test))]
 impl DecorationControl {
     fn parse(token: &str) -> Option<Self> {
         match token.trim() {
@@ -33,6 +35,7 @@ impl DecorationControl {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DecorationLayoutSource {
+    #[cfg(any(target_os = "linux", test))]
     Portal,
     Default,
 }
@@ -49,6 +52,7 @@ pub enum TitlebarAction {
     None,
 }
 
+#[cfg(any(target_os = "linux", test))]
 impl TitlebarAction {
     pub fn parse(raw: &str) -> Self {
         match raw.trim() {
@@ -110,6 +114,7 @@ impl DecorationLayout {
 /// Tokens the shell does not draw (`icon`, `spacer`) are dropped; a repeated
 /// control keeps its first position. A value naming no control at all is not
 /// a layout, so the default stands.
+#[cfg(any(target_os = "linux", test))]
 pub fn parse_button_layout(raw: &str) -> Option<DecorationLayout> {
     let (left, right) = match raw.split_once(':') {
         Some((left, right)) => (left, right),
@@ -142,6 +147,7 @@ pub fn parse_button_layout(raw: &str) -> Option<DecorationLayout> {
 }
 
 /// Event carrying the desktop's layout after `button-layout` changes.
+#[cfg(target_os = "linux")]
 pub const LAYOUT_CHANGED_EVENT: &str = "linux-decoration-layout-changed";
 
 /// The desktop's layout as the Settings portal last reported it, else the default.
@@ -151,6 +157,7 @@ pub fn linux_decoration_layout() -> DecorationLayout {
 }
 
 /// A layout from a raw `button-layout`; a value naming no control falls back to the default.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn layout_from_raw(raw: &str) -> DecorationLayout {
     parse_button_layout(raw).unwrap_or_else(DecorationLayout::default_layout)
 }

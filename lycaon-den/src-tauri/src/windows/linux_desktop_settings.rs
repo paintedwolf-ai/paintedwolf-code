@@ -23,15 +23,6 @@ pub const GNOME_A11Y_NS: &str = "org.gnome.desktop.a11y.interface";
 pub const KDE_GENERAL_NS: &str = "org.kde.kdeglobals.General";
 pub const WM_PREFERENCES_NS: &str = "org.gnome.desktop.wm.preferences";
 
-/// Namespaces read at startup and followed through `SettingChanged`.
-pub const NAMESPACES: [&str; 5] = [
-    APPEARANCE_NS,
-    GNOME_INTERFACE_NS,
-    GNOME_A11Y_NS,
-    KDE_GENERAL_NS,
-    WM_PREFERENCES_NS,
-];
-
 /// Text-size category while the desktop exposes a text scaling factor.
 pub const TEXT_SCALING_CATEGORY: &str = "linux-text-scaling-factor";
 
@@ -48,7 +39,6 @@ pub enum SettingValue {
     F64(f64),
     Str(String),
     Rgb(f64, f64, f64),
-    Unsupported,
 }
 
 /// Namespace → key → value, as `ReadAll` returns it.
@@ -224,15 +214,6 @@ impl DesktopSettingsState {
     /// Replaces every namespace from a full read.
     pub fn replace_snapshot(&mut self, snapshot: SettingsSnapshot) -> Vec<Emission> {
         self.snapshot = snapshot;
-        self.refresh()
-    }
-
-    /// Applies one `SettingChanged` signal.
-    pub fn apply_change(&mut self, namespace: &str, key: &str, value: SettingValue) -> Vec<Emission> {
-        self.snapshot
-            .entry(namespace.to_string())
-            .or_default()
-            .insert(key.to_string(), value);
         self.refresh()
     }
 

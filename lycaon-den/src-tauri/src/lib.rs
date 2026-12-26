@@ -1,3 +1,6 @@
+// No check compiles the Windows shell, so its warnings stay visible without failing a build.
+#![cfg_attr(windows, warn(warnings))]
+
 mod app_state;
 pub mod files;
 mod child_credentials;

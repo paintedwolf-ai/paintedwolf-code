@@ -59,12 +59,6 @@ impl<E> AttemptError<E> {
     pub(crate) fn permanent(error: E) -> Self {
         Self::Permanent(error)
     }
-
-    pub(crate) fn into_inner(self) -> E {
-        match self {
-            Self::Transient { error, .. } | Self::Permanent(error) => error,
-        }
-    }
 }
 
 pub(crate) fn is_transient_status(status: StatusCode) -> bool {

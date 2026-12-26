@@ -6,10 +6,10 @@ use std::sync::{LazyLock, Mutex};
 
 use serde::{Deserialize, Serialize};
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 #[cfg(target_os = "macos")]
-use tauri::{Position, TitleBarStyle};
+use tauri::{LogicalPosition, Position, TitleBarStyle};
 
 pub(crate) mod drag;
 #[cfg(target_os = "linux")]

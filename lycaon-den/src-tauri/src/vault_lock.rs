@@ -34,6 +34,7 @@ pub enum LockReason {
     Sleep,
     /// The display server reported the person's input idle for the unlock
     /// idle period, on a desktop whose screen lock cannot be observed.
+    #[cfg(any(target_os = "linux", test))]
     Away,
     AppQuit,
 }
@@ -43,6 +44,7 @@ impl LockReason {
         match self {
             LockReason::ScreenLocked => "screen_locked",
             LockReason::Sleep => "sleep",
+            #[cfg(any(target_os = "linux", test))]
             LockReason::Away => "away",
             LockReason::AppQuit => "app_quit",
         }

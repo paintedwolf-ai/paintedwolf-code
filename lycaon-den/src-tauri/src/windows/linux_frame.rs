@@ -11,9 +11,11 @@ use tauri::window::Color;
 use tauri::WebviewWindow;
 
 /// Event sent to a window when it starts or stops floating.
+#[cfg(target_os = "linux")]
 pub const FRAME_CHANGED_EVENT: &str = "linux-window-frame-changed";
 
 /// Corner radius the frame and the page share; `--den-window-radius` mirrors it.
+#[cfg(any(target_os = "linux", test))]
 pub const CORNER_RADIUS_PX: u32 = 12;
 
 /// How the window sits on the desktop.

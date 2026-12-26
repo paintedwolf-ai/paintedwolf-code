@@ -47,6 +47,7 @@ pub(crate) fn application_directories(
     out
 }
 
+#[cfg(target_os = "linux")]
 pub(crate) fn system_application_directories() -> Vec<PathBuf> {
     application_directories(
         std::env::var("XDG_DATA_HOME").ok().as_deref(),

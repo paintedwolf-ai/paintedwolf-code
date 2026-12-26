@@ -1,6 +1,6 @@
 use super::*;
 
-/// Replays a portal snapshot and `SettingChanged` signals into the state.
+/// Replays portal snapshots into the state, as the observer's frames do.
 struct FixtureBus {
     snapshot: SettingsSnapshot,
     state: DesktopSettingsState,
@@ -27,7 +27,11 @@ impl FixtureBus {
     }
 
     fn setting_changed(&mut self, namespace: &str, key: &str, value: SettingValue) -> Vec<Emission> {
-        self.state.apply_change(namespace, key, value)
+        self.snapshot
+            .entry(namespace.to_string())
+            .or_default()
+            .insert(key.to_string(), value);
+        self.connect()
     }
 }
 

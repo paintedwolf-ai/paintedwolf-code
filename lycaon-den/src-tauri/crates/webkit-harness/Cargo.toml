@@ -6,6 +6,9 @@ edition = "2021"
 license = "Apache-2.0"
 publish = false
 
+[lints]
+workspace = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 wheel-glide = { path = "../wheel-glide" }
 composite-layers = { path = "../composite-layers" }

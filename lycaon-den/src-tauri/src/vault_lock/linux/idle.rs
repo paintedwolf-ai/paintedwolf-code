@@ -66,7 +66,6 @@ pub(crate) enum IdleSource {
 pub(crate) enum IdleUnavailable {
     NoDisplaySession,
     WaylandUnreachable,
-    NoIdleNotifier,
     MutterNotCompositor,
     X11Unreachable,
     X11NoScreenSaver,

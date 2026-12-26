@@ -201,7 +201,6 @@ mod tests {
     #[test]
     fn neither_lock_observation_nor_an_idle_observer_is_unavailable() {
         for error in [
-            IdleUnavailable::NoIdleNotifier,
             IdleUnavailable::MutterNotCompositor,
             IdleUnavailable::X11NoScreenSaver,
             IdleUnavailable::Lost,
