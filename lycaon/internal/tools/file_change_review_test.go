@@ -84,7 +84,7 @@ func TestReviewFileChangesEnforcesReviewerAndUnavailablePolicies(t *testing.T) {
 		root := t.TempDir()
 		policyPath := filepath.Join(root, "AGENTS.md")
 		tc := ToolContext{}
-		tc.Scope.WorkspaceDir = root
+		tc.Source.WorkerBranchRoot = root
 		err := tc.ReviewFileChanges(t.Context(), FileChange{Path: policyPath})
 		reject := toolrejection.AsToolReject(err)
 		if reject == nil || reject.Code != policycode.FileChangeApprovalUnavailable {
@@ -95,7 +95,7 @@ func TestReviewFileChangesEnforcesReviewerAndUnavailablePolicies(t *testing.T) {
 	t.Run("allows_index_staging_and_ordinary_write_without_reviewer", func(t *testing.T) {
 		root := t.TempDir()
 		tc := ToolContext{}
-		tc.Scope.WorkspaceDir = root
+		tc.Source.WorkerBranchRoot = root
 		err := tc.ReviewFileChanges(t.Context(),
 			FileChange{Path: filepath.Join(root, "AGENTS.md"), Preview: api.ApprovalFileChange{Target: FileChangeTargetIndex}},
 			FileChange{Path: filepath.Join(root, "plain.txt")},

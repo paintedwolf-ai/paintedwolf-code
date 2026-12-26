@@ -313,10 +313,17 @@ func removeAgentPathObserved(ctx context.Context, tctx tools.ToolContext, target
 }
 
 func removeAgentPathWithExpected(ctx context.Context, tctx tools.ToolContext, target mutationTarget, memory *toolcontract.ProgramMemory, expected *toolcontract.ExecutionRevision, onRemoved func(agentFileEvidence)) error {
+	display := ""
+	if expected != nil {
+		display = expected.Path
+	}
+	if display == "" {
+		display = filepath.ToSlash(target.Location.Rel)
+	}
 	before, err := captureRemovedEntry(ctx, target.Location, memory, true)
 	if err != nil {
 		if expected != nil && os.IsNotExist(err) {
-			return &ExecutionRevisionConflict{Path: target.DisplayPath, Pinned: *expected, Cause: err}
+			return &ExecutionRevisionConflict{Path: display, Pinned: *expected, Cause: err}
 		}
 		return err
 	}
@@ -327,7 +334,7 @@ func removeAgentPathWithExpected(ctx context.Context, tctx tools.ToolContext, ta
 	if expected != nil {
 		if before.isDir || before.isLink || before.sha256 != expected.ContentSHA256 || before.size != expected.ContentBytes {
 			return &ExecutionRevisionConflict{
-				Path:   target.DisplayPath,
+				Path:   display,
 				Pinned: *expected,
 				Current: toolcontract.ExecutionRevision{
 					Role:           expected.Role,
