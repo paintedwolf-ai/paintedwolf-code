@@ -95,6 +95,8 @@ type Match struct {
 	External      bool
 	Local         bool
 	Unrecoverable bool
+	// ProjectFault says why the pack runs here although nobody turned it on.
+	ProjectFault string
 }
 
 // SecretSource records the observed provenance of matched bytes.

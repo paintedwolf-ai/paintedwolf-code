@@ -5,6 +5,8 @@ package commands
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
@@ -54,6 +56,38 @@ func TestNonHTTPContractHTTPSocksStillReachPreDialMatch(t *testing.T) {
 	detection := cards[0].ToolApproval.Plan.Presentation.Detection
 	if detection == nil || detection.PackID != "wiring-fixture" || detection.RuleID != sigmaWiringEgressRuleID {
 		t.Fatalf("card does not cite the egress rule: %+v", cards[0].ToolApproval.Plan.Presentation)
+	}
+}
+
+// A pack that is off on the device and on in one project raises its card in that
+// project and in no other. While the project's file cannot be read, the pack runs
+// and the card names the file.
+func TestProjectDetectionPackRaisesItsCard(t *testing.T) {
+	host := newProgramHost(t)
+	for body, enabled := range map[string]bool{
+		"packs:\n  - id: wiring-fixture\n    enabled: true\n": true, "packs: [oh no\n": true, "": false,
+	} {
+		s := host.program(t, "curl -s --max-time 5 http://"+sigmaWiringEgressHost+"/", "")
+		if body != "" {
+			overlay := detectionpack.ProjectPacksPath(s.dir)
+			testutil.FailErr(t, "turn the pack on in the project", os.WriteFile(overlay, []byte(body), 0o600))
+		}
+		testutil.FailErr(t, "turn the pack off on the device", detectionpack.WriteDisabledIDs(filepath.Dir(s.h.DatabasePath()), []string{"wiring-fixture"}))
+		sigmaWiringInstallDetections(t, s)
+		cited, namesFile := false, false
+		for _, card := range runCommandWithApprovals(t, s, "decline") {
+			detection := card.ToolApproval.Plan.Presentation.Detection
+			cited = cited || detection != nil && detection.RuleID == sigmaWiringEgressRuleID
+			namesFile = namesFile || slices.ContainsFunc(card.ToolApproval.Plan.Presentation.Cited, func(fact wire.PresentedFact) bool {
+				return strings.Contains(fact.Value, detectionpack.ProjectPacksRelPath())
+			})
+		}
+		if cited != enabled {
+			t.Errorf("%q: the card cites the pack = %v, want %v", body, cited, enabled)
+		}
+		if broken := strings.Contains(body, "oh no"); namesFile != broken {
+			t.Errorf("%q: the card names the file = %v, want %v", body, namesFile, broken)
+		}
 	}
 }
 

@@ -54,8 +54,8 @@ func (c *FixedScanCoordinator) SnapshotStore() *sourcesnapshot.Store { return ni
 func NewDetectionsTestServer(t *testing.T) (*hostapi.Server, string) {
 	t.Helper()
 	cfgDir := t.TempDir()
-	var last *detectionpack.Matcher
-	rewire := func(m *detectionpack.Matcher) { last = m }
+	var last *detectionpack.Catalog
+	rewire := func(m *detectionpack.Catalog) { last = m }
 	srv, _, _ := NewSettingsTestServer(t, func(d *hostapi.Dependencies) {
 		d.Storage.DataDir = cfgDir
 		d.Scans.PublishDetections = rewire

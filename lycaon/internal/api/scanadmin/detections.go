@@ -22,12 +22,12 @@ import (
 type detectionPacksCtl struct {
 	mu        sync.Mutex
 	configDir string
-	publish   func(*detectionpack.Matcher)
+	publish   func(*detectionpack.Catalog)
 	// sessions supplies extension-contributed packs, read per operation.
 	sessions *session.Host
 }
 
-// ReloadDetectionPacks rebuilds the process matcher from the current catalog.
+// ReloadDetectionPacks publishes the current catalog.
 func (s *Handler) ReloadDetectionPacks(ctx context.Context) {
 	ctl := s.detectionPacks
 	ctl.mu.Lock()
@@ -234,7 +234,7 @@ func (c *detectionPacksCtl) reloadLocked(ctx context.Context) (*detectionpack.Ca
 	if err != nil {
 		return nil, err
 	}
-	c.publish(detectionpack.NewMatcher(cat))
+	c.publish(cat)
 	return cat, nil
 }
 

@@ -75,6 +75,7 @@
   "components/settings/security/ApprovalsPanel.tsx": 2,
   "components/settings/security/DetectionsPanel.tsx": 4,
   "components/settings/security/HostResourcesSettingsPanel.tsx": 1,
+  "components/settings/security/ProjectDetectionsRejected.tsx": 2,
   "components/settings/security/RecentAsksStrip.tsx": 1,
   "components/settings/security/SavedApprovalsPanel.tsx": 5,
   "components/settings/security/ScannersSettingsPanel.tsx": 1,

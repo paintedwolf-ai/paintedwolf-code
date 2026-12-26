@@ -1,9 +1,14 @@
 package detectionpack
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -48,16 +53,24 @@ func loadProjectPackRows(projectDir string) ([]projectPackRow, []RejectedRow) {
 		if os.IsNotExist(err) {
 			return nil, nil
 		}
+		// A path error would carry the absolute path to the person's screen.
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			err = pathErr.Err
+		}
 		return nil, []RejectedRow{{
 			Code:   api.DetectionPackRejectProjectUnreadable,
 			Detail: fmt.Sprintf("could not read %s: %v", ProjectPacksRelPath(), err),
 		}}
 	}
-	// Rows decode loosely so an unknown key refuses that row rather than the file.
+	// Rows decode loosely, so an unknown key in one refuses that row. An unknown
+	// key beside packs leaves open what the file asks for and refuses the file.
 	var raw struct {
 		Packs []map[string]any `yaml:"packs"`
 	}
-	if err := yaml.Unmarshal(data, &raw); err != nil {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&raw); err != nil && !errors.Is(err, io.EOF) {
 		return nil, []RejectedRow{{
 			Code:   api.DetectionPackRejectProjectUnreadable,
 			Detail: fmt.Sprintf("could not parse %s: %v", ProjectPacksRelPath(), err),
@@ -117,6 +130,68 @@ func loadProjectPackRows(projectDir string) ([]projectPackRow, []RejectedRow) {
 		}
 	}
 	return rows, rejected
+}
+
+// ProjectFault says that a project's own choice of packs is unknown, and which
+// packs run there only because of that.
+type ProjectFault struct {
+	Detail string
+	packs  map[string]bool
+}
+
+// Of returns the fault when it is the only reason a pack runs, "" otherwise.
+func (f *ProjectFault) Of(packID string) string {
+	if f == nil || !f.packs[packID] {
+		return ""
+	}
+	return f.Detail
+}
+
+// ForProject returns the catalog as it holds for the project at projectDir: the
+// device's packs, with those on that the project asks for. An empty directory
+// is the device's own catalog.
+func (c *Catalog) ForProject(projectDir string) *Catalog {
+	if strings.TrimSpace(projectDir) == "" {
+		return c
+	}
+	rows, rejected := loadProjectPackRows(projectDir)
+	packs := slices.Clone(c.Packs)
+	rejected = append(rejected, applyProjectEnableOverlay(packs, rows)...)
+	project := &Catalog{Packs: packs, Warnings: c.Warnings, Rejected: rejected}
+	for _, row := range rejected {
+		if row.Code == api.DetectionPackRejectProjectUnreadable {
+			return project.WithUnknownChoice(row.Detail)
+		}
+		if row.ID == "" {
+			return project.WithUnknownChoice(fmt.Sprintf("could not tell which pack an entry of %s names: %s", ProjectPacksRelPath(), row.Detail))
+		}
+	}
+	return project
+}
+
+// WithUnknownChoice returns the catalog of a project whose choice of packs is
+// unknown. The choice can only add packs of this device, so all of them run.
+func (c *Catalog) WithUnknownChoice(detail string) *Catalog {
+	packs := slices.Clone(c.Packs)
+	fault := &ProjectFault{Detail: detail, packs: map[string]bool{}}
+	for i := range packs {
+		if !packs[i].Enabled {
+			packs[i].Enabled = true
+			fault.packs[packs[i].ID] = true
+		}
+	}
+	return &Catalog{Packs: packs, Warnings: c.Warnings, Rejected: c.Rejected, Fault: fault}
+}
+
+// EnabledIDs returns the ids of the packs that are on, in catalog order.
+func (c *Catalog) EnabledIDs() []string {
+	var ids []string
+	for _, pack := range c.Packs {
+		if pack.Enabled {
+			ids = append(ids, pack.ID)
+		}
+	}
+	return ids
 }
 
 // applyProjectEnableOverlay turns on the packs the project names. An id the

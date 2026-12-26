@@ -96,44 +96,6 @@ describe("DetectionsPanel", () => {
     ).toBe(DETECTIONS_COPY.egressBadge);
   });
 
-  it("explains project overlay rows the merge refused", async () => {
-    const client = stubClient({
-      listDetectionPacks: vi.fn().mockResolvedValue({
-        packs: DETECTION_PACKS,
-        rejected: [
-          { id: "typo-cli", code: "project_unknown_id", detail: "not installed" },
-          { code: "invalid_entry", detail: "row is missing id" },
-        ],
-      }),
-    });
-
-    render(() => <DetectionsPanel client={client} />);
-
-    await waitFor(() => screen.getByTestId("detection-rejected"));
-
-    const unknown = screen.getByTestId("detection-rejected-row-0");
-    expect(unknown.getAttribute("data-code")).toBe("project_unknown_id");
-    expect(unknown.textContent).toContain("typo-cli");
-    expect(unknown.textContent).toContain(
-      DETECTIONS_COPY.rejectedReason("project_unknown_id"),
-    );
-    expect(unknown.textContent).toContain("not installed");
-
-    // A row that never named a pack still has to be nameable in the list.
-    const noID = screen.getByTestId("detection-rejected-row-1");
-    expect(noID.textContent).toContain(DETECTIONS_COPY.rejectedRowLabel(""));
-  });
-
-  it("shows no rejected block when every overlay row applied", async () => {
-    const client = stubClient({
-      listDetectionPacks: vi.fn().mockResolvedValue({ packs: DETECTION_PACKS, rejected: [] }),
-    });
-
-    render(() => <DetectionsPanel client={client} />);
-    await waitFor(() => screen.getByTestId("detection-pack-aws-cli"));
-    expect(screen.queryByTestId("detection-rejected")).toBeNull();
-  });
-
   it("toggles a pack and reflects the response", async () => {
     const updateDetectionPack = vi.fn().mockResolvedValue(
       pack({ id: "aws-cli", label: "AWS CLI", enabled: false }),

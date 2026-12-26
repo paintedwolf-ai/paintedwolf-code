@@ -31,6 +31,8 @@ type DetectionMatch struct {
 	Local         bool
 	Unrecoverable bool
 	Tagged        bool
+	// ProjectFault says why the pack runs here although nobody turned it on.
+	ProjectFault  string
 	CorrelationID string // informational related-alert grouping; never authorization identity
 }
 

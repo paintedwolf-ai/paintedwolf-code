@@ -101,7 +101,7 @@ type Deps struct {
 	Blueprints        *blueprint.Manager
 	ScanCoordinator   scan.ScanCoordinator
 	ScanCadence       *scancadence.Service
-	PublishDetections func(*detectionpack.Matcher)
+	PublishDetections func(*detectionpack.Catalog)
 	DataDir           string
 	ModuleRoot        string
 	MCP               *mcp.Runtime
@@ -510,7 +510,7 @@ func fillScans(t *testing.T, d *Deps) {
 		d.ScanCadence = &scancadence.Service{}
 	}
 	if d.PublishDetections == nil {
-		d.PublishDetections = func(*detectionpack.Matcher) {}
+		d.PublishDetections = func(*detectionpack.Catalog) {}
 	}
 	if d.DataDir == "" {
 		d.DataDir = t.TempDir()

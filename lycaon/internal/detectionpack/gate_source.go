@@ -16,6 +16,12 @@ import (
 type GateSource struct {
 	m         *Matcher
 	semantics *ActionSemanticsCatalog
+	fault     *ProjectFault
+}
+
+// WithFault returns the source with matches that name a project's fault.
+func (s *GateSource) WithFault(fault *ProjectFault) *GateSource {
+	return &GateSource{m: s.m, semantics: s.semantics, fault: fault}
 }
 
 // NewGateSource wraps m. A nil matcher yields a source that never matches.
@@ -49,6 +55,7 @@ func (s *GateSource) MatchAction(action hitl.ProposedAction, posture gate.Postur
 		Local:         hit.Local,
 		Unrecoverable: hit.Unrecoverable,
 		Tagged:        hit.Tagged,
+		ProjectFault:  s.fault.Of(hit.PackID),
 		CorrelationID: correlationID(SourceToolExec, hit, action.Scope.ChatSession(), action.Scope.ProjectDir, action.Invocation.Tool),
 	}, true
 }
@@ -148,7 +155,15 @@ func (s *GateSource) Escalates(match hitl.DetectionMatch, posture gate.Posture) 
 }
 
 // EgressSource adapts a Matcher to confine.EgressDetectionSource via citation fields.
-type EgressSource struct{ m *Matcher }
+type EgressSource struct {
+	m     *Matcher
+	fault *ProjectFault
+}
+
+// WithFault returns the source with matches that name a project's fault.
+func (s *EgressSource) WithFault(fault *ProjectFault) *EgressSource {
+	return &EgressSource{m: s.m, fault: fault}
+}
 
 // NewEgressSource wraps m for CONNECT-hold matching.
 func NewEgressSource(m *Matcher) *EgressSource {
@@ -179,6 +194,7 @@ func (s *EgressSource) Match(observation EgressObservation, image, rawCommand st
 		Local:         hit.Local,
 		Unrecoverable: hit.Unrecoverable,
 		Tagged:        hit.Tagged,
+		ProjectFault:  s.fault.Of(hit.PackID),
 		CorrelationID: correlationID(SourceEgressObserved, hit, ev.SessionID, ev.DestinationHostname),
 	}, true
 }

@@ -145,11 +145,12 @@ func (e *Network) evaluateEgress(ctx context.Context, cmd confine.EgressCommand,
 			Local:         detection.Local,
 			Unrecoverable: detection.Unrecoverable,
 			Tagged:        detection.Tagged,
+			ProjectFault:  detection.ProjectFault,
 			CorrelationID: detection.CorrelationID,
 		}
 		// Authority-misuse rules apply to both local and external effects.
 		facts.Detection = &gate.Match{
-			PackID: det.PackID, RuleID: det.RuleID, RuleTitle: det.RuleTitle, Level: det.Level,
+			PackID: det.PackID, RuleID: det.RuleID, RuleTitle: det.RuleTitle, Level: det.Level, ProjectFault: det.ProjectFault,
 			External: det.External || !det.Tagged, Local: det.Local,
 			Unrecoverable: det.Unrecoverable || !det.Tagged,
 		}
