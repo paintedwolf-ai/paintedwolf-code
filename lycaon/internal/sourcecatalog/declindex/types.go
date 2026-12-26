@@ -303,15 +303,15 @@ type fileRecord struct {
 
 // fileUpdate describes one scanned file ready for pre-publish recheck and commit.
 type fileUpdate struct {
-	path          string
-	revisionKey   string
-	contentSHA256 string
-	settled       bool
+	path             string
+	revisionKey      string
+	contentSHA256    string
+	settled          bool
 	state            DeclarationState
 	errorMsg         string
 	incompleteReason string
 	writeGen         uint64
-	rows          []DeclarationRow
+	rows             []DeclarationRow
 	// openedInfo and readBytes are held for pre-publish identity/revision recheck.
 	openedInfo os.FileInfo
 	readBytes  int64
