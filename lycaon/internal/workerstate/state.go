@@ -123,7 +123,12 @@ func Derive(f Facts) View {
 		if f.SessionUnusable {
 			reason = ReasonSessionUnusable
 		}
-		return View{State: Closed, Reason: reason, Ops: []Operation{OpHistory}}
+		var ops []Operation
+		if f.Latest == nil || f.Latest.Settled {
+			ops = append(ops, changeOps(f)...)
+		}
+		ops = append(ops, OpHistory)
+		return View{State: Closed, Reason: reason, Ops: ops}
 	case f.Recovery:
 		return View{State: Recovering, Reason: ReasonRecovery, Ops: []Operation{OpRecover, OpHistory}}
 	case f.Planned:

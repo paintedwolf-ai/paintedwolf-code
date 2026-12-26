@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"strings"
 	"sync"
@@ -11,7 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/coordinator"
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -22,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workertopology"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -651,7 +656,58 @@ controls:
 	}
 }
 
-func TestStartRequestedWhileMarkHeldRestartsEvenIfFirstReadFails(t *testing.T) {
+type failingSessionStore struct {
+	requestscope.Sessions
+	err error
+}
+
+func (s failingSessionStore) Get(context.Context, string) (*wire.Session, error) {
+	return nil, s.err
+}
+
+type failingRunsRepo struct {
+	runstate.RunsRepository
+	err error
+}
+
+func (r failingRunsRepo) Get(context.Context, string) (*wire.WorkflowRun, error) {
+	return nil, r.err
+}
+
+func (r failingRunsRepo) GetScaffoldVars(context.Context, string) (map[string]any, error) {
+	return nil, r.err
+}
+
+type recordingLogHandler struct {
+	mu      sync.Mutex
+	records []slog.Record
+}
+
+func (h *recordingLogHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *recordingLogHandler) Handle(_ context.Context, r slog.Record) error {
+	h.mu.Lock()
+	h.records = append(h.records, r.Clone())
+	h.mu.Unlock()
+	return nil
+}
+
+func (h *recordingLogHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *recordingLogHandler) WithGroup(string) slog.Handler      { return h }
+
+func (h *recordingLogHandler) countMessage(level slog.Level, msg string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, r := range h.records {
+		if r.Level == level && r.Message == msg {
+			n++
+		}
+	}
+	return n
+}
+
+func TestStartRequestedWhileMarkHeldRestartsEvenIfFrontDoorReadsFail(t *testing.T) {
 	f := newTopologyAdvanceFixture(t, "")
 	ctx := t.Context()
 	wfMgr := f.handler.RunControl.Workflows
@@ -685,8 +741,13 @@ func TestStartRequestedWhileMarkHeldRestartsEvenIfFirstReadFails(t *testing.T) {
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, f.sess.ID, run)
 	<-firstEntered
 
-	// Request a second start while the mark is held; no Runs.Get happens on release.
+	// Request a second start while the mark is held, then break BOTH front-door reads
+	// (TopologyRequestReady and SessionStore.Get) so only an in-place loop can run it.
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, f.sess.ID, run)
+	origRequests := f.handler.Topology.Requests
+	origSessions := f.handler.Topology.SessionStore
+	f.handler.Topology.Requests = &workflowinputs.Requests{Runs: failingRunsRepo{err: errors.New("topology request read failed")}}
+	f.handler.Topology.SessionStore = failingSessionStore{Sessions: origSessions, err: errors.New("session read failed")}
 	close(releaseFirst)
 
 	select {
@@ -694,28 +755,101 @@ func TestStartRequestedWhileMarkHeldRestartsEvenIfFirstReadFails(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for mark-remembered restart")
 	}
-	time.Sleep(150 * time.Millisecond)
+	testutil.FailErr(t, "wait for runner loop exit", f.server.WaitForBackground(ctx))
 	if got := calls.Load(); got != 2 {
 		t.Fatalf("orchestrator calls = %d, want 2 (1 initial + 1 remembered start, none afterwards)", got)
 	}
 
-	// When no start is requested while the mark is held, releasing it starts nothing.
+	// Restore front-door readers: when no start is requested while the mark is held,
+	// releasing it starts nothing.
+	f.handler.Topology.Requests = origRequests
+	f.handler.Topology.SessionStore = origSessions
 	calls.Store(0)
-	singleDone := make(chan struct{})
 	f.handler.Topology.Orchestrator = runFuncOrchestrator{
 		Orchestrator: f.handler.Topology.Orchestrator,
 		run: func(_ context.Context, _ orchestration.RunRequest) (*orchestration.RunResult, error) {
-			if calls.Add(1) == 1 {
-				close(singleDone)
-			}
+			calls.Add(1)
 			return &orchestration.RunResult{}, nil
 		},
 	}
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, f.sess.ID, run)
-	<-singleDone
-	time.Sleep(150 * time.Millisecond)
+	testutil.FailErr(t, "wait for single runner exit", f.server.WaitForBackground(ctx))
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("orchestrator calls without concurrent start = %d, want 1", got)
+	}
+}
+
+func TestBugbashTriageFailureWakesChatAndLogsError(t *testing.T) {
+	f := newTopologyAdvanceFixture(t, "")
+	ctx := t.Context()
+	wfMgr := f.handler.RunControl.Workflows
+
+	var logCapture recordingLogHandler
+	origLogger := slog.Default()
+	slog.SetDefault(slog.New(&logCapture))
+	t.Cleanup(func() { slog.SetDefault(origLogger) })
+
+	var wakeCount atomic.Int32
+	loopDeps := loopwake.LoopDeps{
+		RunWake: func(context.Context, string) {
+			wakeCount.Add(1)
+		},
+	}
+	f.handler.Topology.Sessions.Coordinator.Runtime = coordinator.NewRuntime(coordinator.RuntimeDeps{
+		LoopWakeDeps: func() loopwake.LoopDeps { return loopDeps },
+	})
+	loop := f.handler.Topology.Sessions.Coordinator.Runtime.CoordinatorLoop()
+	loop.Waits.ParkForHostObligation(ctx, f.sess.ID)
+
+	// Wire the real phase-entry hook so entering triage from hunt remembers a start
+	// on the active topology mark.
+	wfMgr.Phases.PhaseEnterHook = func(enterCtx context.Context, rc *workflowphases.RunContext, _ workflowdef.PhaseDef) error {
+		if rc != nil && rc.Run != nil {
+			f.handler.Topology.StartOrchestratedTopologyForRun(enterCtx, rc.Run.SessionID, rc.Run)
+		}
+		return nil
+	}
+
+	run, err := wfMgr.Starts.StartHuman(ctx, f.sess.ID, wire.StartWorkflowRunRequest{
+		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "triage fails",
+	})
+	testutil.FailErr(t, "StartHuman bugbash", err)
+
+	// Simulate hunt advancing into triage (firing PhaseEnterHook and setting restart=true)
+	// followed by triage failing the run and returning the failure from Orchestrator.Run.
+	triageErr := errors.New("triage worker failed")
+	var calls atomic.Int32
+	f.handler.Topology.Orchestrator = runFuncOrchestrator{
+		Orchestrator: f.handler.Topology.Orchestrator,
+		run: func(runCtx context.Context, _ orchestration.RunRequest) (*orchestration.RunResult, error) {
+			calls.Add(1)
+			// Advance hunt -> triage through the real phase machinery so PhaseEnterHook fires.
+			if _, advErr := wfMgr.Phases.FireTransition(runCtx, run.ID, "triage", "hunt complete"); advErr != nil {
+				return nil, advErr
+			}
+			if _, failErr := wfMgr.Controls.Fail(runCtx, run.ID, "triage_failed", triageErr.Error()); failErr != nil {
+				return nil, failErr
+			}
+			return nil, triageErr
+		},
+	}
+
+	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, f.sess.ID, run)
+	testutil.FailErr(t, "wait for failed bugbash runner", f.server.WaitForBackground(ctx))
+
+	cur, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "get failed run", err)
+	if cur.Status != wire.WorkflowRunStatusFailed {
+		t.Fatalf("run status = %q, want failed", cur.Status)
+	}
+	if _, armed := loop.Waits.ActiveSleepRecord(f.sess.ID); armed {
+		t.Fatal("coordinator remained parked after triage failure")
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("orchestrator calls = %d, want 1 (must not swallow failure into remembered restart)", got)
+	}
+	if got := logCapture.countMessage(slog.LevelError, "topology settlement failed"); got != 1 {
+		t.Fatalf("error log count for 'topology settlement failed' = %d, want 1", got)
 	}
 }
 

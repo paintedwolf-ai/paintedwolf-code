@@ -153,7 +153,7 @@ func (s Source) LatestResults(ctx context.Context, sessionID string) (map[string
 		if err != nil {
 			return nil, err
 		}
-		if snap.View.State == workerstate.Closed {
+		if snap.View.State == workerstate.Closed && !snap.Facts.OpenChanges {
 			continue
 		}
 		if round, ok := snap.LatestResult(); ok {
@@ -175,7 +175,7 @@ func (s Source) rows(ctx context.Context, sessionID string) ([]Row, error) {
 		if err != nil {
 			return nil, err
 		}
-		if snap.View.State == workerstate.Closed {
+		if snap.View.State == workerstate.Closed && !snap.Facts.OpenChanges {
 			continue
 		}
 		row, err := s.row(ctx, actor, snap)

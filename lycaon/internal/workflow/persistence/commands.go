@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -154,6 +155,7 @@ func (s *Commands) CommitCommand(ctx context.Context, run *api.WorkflowRun, muta
 		now := timelayout.Format(time.Now().UTC())
 		err = queries.SupersedePhaseWorkers(ctx, db.SupersedePhaseWorkersParams{
 			ClosedAt:      db.NullString(now),
+			ClosedReason:  workerrecords.CloseSuperseded,
 			WorkflowRunID: db.NullString(run.ID),
 			WorkflowPhase: phase,
 		})

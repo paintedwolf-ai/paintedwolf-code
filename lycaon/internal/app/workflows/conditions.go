@@ -103,11 +103,14 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 		},
 		ChildRunStatus: func(ctx context.Context, childRunID string) (string, error) {
 			child, err := r.Store.Runs.Get(ctx, childRunID)
-			if errors.Is(err, runstate.ErrNotFound) || child == nil {
+			if errors.Is(err, runstate.ErrNotFound) {
 				return "", nil
 			}
 			if err != nil {
 				return "", err
+			}
+			if child == nil {
+				return "", nil
 			}
 			return string(child.Status), nil
 		},

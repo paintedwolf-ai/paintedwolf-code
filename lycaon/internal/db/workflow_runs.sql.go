@@ -1496,9 +1496,9 @@ func (q *Queries) SetWorkflowRunVarsProjection(ctx context.Context, arg SetWorkf
 
 const supersedePhaseWorkers = `-- name: SupersedePhaseWorkers :exec
 UPDATE workers
-SET closed_at = ?1, closed_reason = 'superseded', updated_at = ?1
-WHERE workers.workflow_run_id = ?2
-  AND workers.workflow_phase = ?3
+SET closed_at = ?1, closed_reason = ?2, updated_at = ?1
+WHERE workers.workflow_run_id = ?3
+  AND workers.workflow_phase = ?4
   AND workers.workflow_work_id != ''
   AND workers.closed_at IS NULL
   AND EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = workers.id)
@@ -1506,12 +1506,13 @@ WHERE workers.workflow_run_id = ?2
 
 type SupersedePhaseWorkersParams struct {
 	ClosedAt      sql.NullString `json:"closed_at"`
+	ClosedReason  string         `json:"closed_reason"`
 	WorkflowRunID sql.NullString `json:"workflow_run_id"`
 	WorkflowPhase string         `json:"workflow_phase"`
 }
 
 func (q *Queries) SupersedePhaseWorkers(ctx context.Context, arg SupersedePhaseWorkersParams) error {
-	_, err := q.db.ExecContext(ctx, supersedePhaseWorkers, arg.ClosedAt, arg.WorkflowRunID, arg.WorkflowPhase)
+	_, err := q.db.ExecContext(ctx, supersedePhaseWorkers, arg.ClosedAt, arg.ClosedReason, arg.WorkflowRunID, arg.WorkflowPhase)
 	return err
 }
 
