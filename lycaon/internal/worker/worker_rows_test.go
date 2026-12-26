@@ -884,3 +884,39 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 		}
 	})
 }
+
+// A bad stop cannot ask for approval or become an unreasoned stop after
+// recovery. Stored requests preserve the SQL storage class.
+func TestWorkerRowBinaryStopAtApprovalAndRecovery(t *testing.T) {
+	f := newRowsFixture(t)
+	ctx := t.Context()
+	r := recordrelations.WriteRequest{
+		Relation: recordrelations.Workers, Service: workersService, Settles: recordrelations.SettleCommit,
+		Op: recordrelations.RequestUpdate, Operation: "workers.stop", Position: 1,
+		Columns: []string{"stop", "stop_reason"}, Before: map[string]any{"worker_id": f.workerID, "name": "surveyor"},
+		Values: map[string]any{"stop": "requested", "stop_reason": []byte("abc")},
+	}
+	refused := func(err error) {
+		t.Helper()
+		var rejection *recordrelations.RequestRefusedError
+		if !errors.As(err, &rejection) || rejection.Code != policycode.ToolArgsInvalid || rejection.Data["field"] != "stop_reason" || rejection.Position != 1 {
+			t.Fatalf("invalid stop reason: %v", err)
+		}
+	}
+	f.asked = func() { t.Fatal("asked to approve a malformed stop") }
+	call := f.store().Begin("coord", "stop", "coordinator")
+	_, err := call.Propose(ctx, "stop", []recordrelations.WriteRequest{r}, f.admission("stop"))
+	refused(err)
+	_, _, err = f.rows.Act(r)
+	refused(err)
+
+	encoded, err := recordrelations.EncodeRequests([]recordrelations.WriteRequest{r})
+	testutil.FailErr(t, "store", err)
+	stored, err := recordrelations.DecodeRequests(encoded)
+	testutil.FailErr(t, "restore", err)
+	tx, err := f.db.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin", err)
+	defer func() { testutil.FailErr(t, "roll back", tx.Rollback()) }()
+	_, err = f.rows.Apply(ctx, tx, recordcommits.Commit{SessionID: "coord", OperationID: "stop"}, stored)
+	refused(err)
+}

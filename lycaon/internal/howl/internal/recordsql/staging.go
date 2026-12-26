@@ -313,7 +313,8 @@ func (t *table) checkRequired(rel recordrelations.Relation, op recordrelations.W
 	return nil
 }
 
-// checkCopy applies the saved-copy rule to the columns a statement names.
+// The shell checks named protected columns. Here we check the values of
+// named columns on insert and changed columns on update.
 func (t *table) checkCopy(cols []string, values map[string]any) error {
 	if t.m.staging.copyCheck == nil || len(cols) == 0 {
 		return nil

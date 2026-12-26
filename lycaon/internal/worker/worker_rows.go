@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -77,11 +78,16 @@ type WorkerRowPreparer struct {
 	Tool tools.ToolContext
 }
 
-// Prepare completes each inserted worker. An update needs nothing worked out.
+// Prepare completes each start and checks stop reasons before approval.
 func (p WorkerRowPreparer) Prepare(ctx context.Context, c recordcommits.Commit, requests []recordrelations.WriteRequest) ([]json.RawMessage, error) {
 	out := make([]json.RawMessage, len(requests))
 	var earlier []api.WorkerTask
 	for i, r := range requests {
+		if r.Operation == stopWorkerRow {
+			if _, err := workerRowText(r, "stop_reason"); err != nil {
+				return nil, rowRefusal(r, err)
+			}
+		}
 		if r.Operation != insertWorkerRow {
 			continue
 		}
@@ -122,23 +128,47 @@ func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, 
 	return p.Rows.starts.Prepare(ctx, req)
 }
 
+// workerRowText preserves NULL as absence. A blob must never become an
+// omitted argument or a different value after approval.
+func workerRowText(r recordrelations.WriteRequest, column string) (string, error) {
+	value := r.Values[column]
+	if value == nil {
+		return "", nil
+	}
+	text, ok := value.(string)
+	if !ok || !utf8.ValidString(text) {
+		return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": column, "reason": "expected_text"}}
+	}
+	return text, nil
+}
+
 // startArgs turns a row into the arguments of the task tool. A column left out
 // or NULL is an argument left out.
 func startArgs(r recordrelations.WriteRequest) (map[string]any, error) {
 	row := r.Values
 	args := map[string]any{}
-	for _, column := range []string{"name", "agent_type", "shared_context", "workflow_work_id", "review_of", "results_ahead"} {
-		if v := row[column]; v != nil {
-			args[column] = v
+	for _, column := range []string{"name", "agent_type", "shared_context", "workflow_work_id", "review_of"} {
+		if row[column] != nil {
+			text, err := workerRowText(r, column)
+			if err != nil {
+				return nil, err
+			}
+			args[column] = text
 		}
+	}
+	if v := row["results_ahead"]; v != nil {
+		args["results_ahead"] = v
 	}
 	for _, column := range []string{"brief", "scope", "files", "after_workers"} {
 		if row[column] == nil {
 			continue
 		}
-		text, ok := row[column].(string)
+		text, err := workerRowText(r, column)
+		if err != nil {
+			return nil, err
+		}
 		var value any
-		if !ok || json.Unmarshal([]byte(text), &value) != nil {
+		if json.Unmarshal([]byte(text), &value) != nil {
 			return nil, &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": column, "reason": "expected_json"}}
 		}
 		args[column] = value
@@ -194,8 +224,12 @@ func (w *WorkerRows) Act(r recordrelations.WriteRequest) (string, map[string]any
 		}
 		return toolcontract.ToolTask, args, nil
 	case stopWorkerRow:
+		reason, err := workerRowText(r, "stop_reason")
+		if err != nil {
+			return "", nil, rowRefusal(r, err)
+		}
 		args := map[string]any{"worker": r.Before["name"]}
-		if reason := r.Values["stop_reason"]; reason != nil && reason != "" {
+		if reason != "" {
 			args["reason"] = reason
 		}
 		return toolcontract.ToolWorkerCancel, args, nil
@@ -304,7 +338,10 @@ func (w *WorkerRows) update(ctx context.Context, tx *sql.Tx, c recordcommits.Com
 		out.Changed = true
 		return out, nil
 	}
-	reason, _ := r.Values["stop_reason"].(string)
+	reason, err := workerRowText(r, "stop_reason")
+	if err != nil {
+		return out, err
+	}
 	stop, err := w.stops.Workers.StopTx(ctx, tx, rowActor(c), op, id, workerrecords.StopReason{Text: reason, Copied: r.Copied})
 	if err != nil {
 		name, _ := r.Before["name"].(string)
