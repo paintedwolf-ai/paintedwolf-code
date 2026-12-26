@@ -118,7 +118,7 @@ const (
 // names without trimming spaces) and classifies it into outside versions/,
 // reserved inside versions/, or a valid version address.
 func ClassifyVersionPath(outputRel string) (VersionRef, string, VersionPathKind) {
-	clean := path.Clean(strings.TrimPrefix(outputRel, "/"))
+	clean := path.Clean(strings.TrimLeft(outputRel, "/"))
 	if clean == "versions" {
 		return VersionRef{}, clean, VersionPathReserved
 	}
