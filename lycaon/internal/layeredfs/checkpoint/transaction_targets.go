@@ -14,7 +14,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/lycaon/lycaon/internal/fssync"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
@@ -82,31 +82,7 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 
 func (txn *Transaction) captureRegularBody(file *os.File, held fs.FileInfo) (string, error) {
 	h := sha256.New()
-	var dst io.Writer = h
-	var tmp *os.File
-	var tmpPath string
-	committed := false
-	if txn.keepOriginals {
-		if err := os.MkdirAll(txn.originalsDir(), 0o750); err != nil {
-			return "", err
-		}
-		var err error
-		tmp, err = os.CreateTemp(txn.originalsDir(), ".orig-*")
-		if err != nil {
-			return "", err
-		}
-		tmpPath = tmp.Name()
-		defer func() {
-			if tmp != nil {
-				_ = tmp.Close()
-			}
-			if !committed && tmpPath != "" {
-				_ = os.Remove(tmpPath)
-			}
-		}()
-		dst = io.MultiWriter(h, tmp)
-	}
-	n, err := io.Copy(dst, file)
+	n, err := io.Copy(h, file)
 	if err != nil {
 		return "", err
 	}
@@ -121,24 +97,26 @@ func (txn *Transaction) captureRegularBody(file *os.File, held fs.FileInfo) (str
 		return "", ErrStalePreviewTargetChanged
 	}
 	sha := hex.EncodeToString(h.Sum(nil))
-	if tmp != nil {
-		if err := tmp.Chmod(0o600); err != nil {
-			return "", err
-		}
-		if err := fssync.File(tmp); err != nil {
-			return "", err
-		}
-		if err := tmp.Close(); err != nil {
-			tmp = nil
-			return "", err
-		}
-		tmp = nil
-		if err := os.Rename(tmpPath, filepath.Join(txn.originalsDir(), sha)); err != nil {
-			return "", err
-		}
-		committed = true
-		if err := syncDir(txn.originalsDir()); err != nil {
-			return "", err
+	if txn.keepOriginals {
+		if _, statErr := os.Stat(filepath.Join(txn.originalsDir(), sha)); statErr != nil {
+			if _, err := file.Seek(0, io.SeekStart); err != nil {
+				return "", err
+			}
+			if _, err := fseffect.Replace(fseffect.ReplaceRequest{
+				Location: fseffect.Location{Root: txn.dir, Rel: filepath.Join("originals", sha)},
+				Source:   file,
+				Mode:     0o600,
+				DirMode:  0o750,
+			}); err != nil {
+				return "", err
+			}
+			afterCopy, err := file.Stat()
+			if err != nil {
+				return "", err
+			}
+			if !os.SameFile(held, afterCopy) || afterCopy.Mode().Perm() != held.Mode().Perm() || afterCopy.Size() != held.Size() || !afterCopy.ModTime().Equal(held.ModTime()) {
+				return "", ErrStalePreviewTargetChanged
+			}
 		}
 	}
 	return sha, nil

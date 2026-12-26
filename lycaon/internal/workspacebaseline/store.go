@@ -2,10 +2,13 @@ package workspacebaseline
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -428,7 +431,15 @@ func (s *Store) captureFile(ctx context.Context, pins *baselinePins, file Captur
 		f.LinkTarget = target
 		return f, nil
 	}
-	if !file.Info.Mode().IsRegular() || (!unbounded && file.Info.Size() > MaxContentBytes) {
+	if !file.Info.Mode().IsRegular() {
+		return f, nil
+	}
+	if !unbounded && file.Info.Size() > MaxContentBytes {
+		sha, err := streamBaselineFileSHA256(file.Abs, f.Size, f.MtimeNano)
+		if err != nil {
+			return File{}, err
+		}
+		f.SHA256 = sha
 		return f, nil
 	}
 	captured, err := s.blobs.PutFile(ctx, file.Abs)
@@ -449,6 +460,27 @@ func (s *Store) captureFile(ctx context.Context, pins *baselinePins, file Captur
 		return f, pins.flush(ctx)
 	}
 	return f, nil
+}
+
+func streamBaselineFileSHA256(abs string, wantSize, wantMtime int64) (string, error) {
+	fh, err := os.Open(abs)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = fh.Close() }()
+	h := sha256.New()
+	n, err := io.Copy(h, fh)
+	if err != nil {
+		return "", err
+	}
+	after, err := fh.Stat()
+	if err != nil {
+		return "", err
+	}
+	if n != wantSize || after.Size() != wantSize || after.ModTime().UnixNano() != wantMtime {
+		return "", sourceblob.ErrFileChanged
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 type baselinePins struct {
