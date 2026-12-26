@@ -556,10 +556,10 @@ func TestExtractArchiveLarge25000FilesAppendOnlyPortionsAndRecovery(t *testing.T
 		originB   = "https://origin-b.example/large-archive"
 	)
 	for _, tc := range []struct {
-		name      string
-		archive   string
-		write     func(t *testing.T, p string, count int)
-		stopLast  bool
+		name     string
+		archive  string
+		write    func(t *testing.T, p string, count int)
+		stopLast bool
 	}{
 		{"tar_25000_full", "large.tar", writeLargeTestTar, false},
 		{"zip_25000_full", "large.zip", writeLargeTestZip, false},
