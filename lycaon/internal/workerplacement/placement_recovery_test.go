@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestPlacementIdentifiesReturnedVolumeByMarker(t *testing.T) {
@@ -29,7 +30,7 @@ func TestPlacementIdentifiesReturnedVolumeByMarker(t *testing.T) {
 			next, err := atVolumeRoot(t.Context(), req, req.StateBranches, Volume{Root: first.VolumeRoot})
 			testutil.FailErr(t, "start second worker", err)
 			if replacement == "empty" {
-				if next.Folder != nil || next.Reason != ReasonFolderUnrecognized || next.Base != req.StateBranches {
+				if next.Folder != nil || next.Reason != api.WorkspacePlacementFolderUnrecognized || next.Base != req.StateBranches {
 					t.Fatalf("adopted a different disk's empty folder: %+v", next)
 				}
 				testutil.FailErr(t, "remove foreign empty folder", os.Remove(first.Path))
@@ -264,13 +265,13 @@ func TestPlacementRefusesUnrecordedPrivateDirectory(t *testing.T) {
 		req.Probe = func(context.Context, string) (bool, error) { return true, nil }
 		decision, err := atVolumeRoot(t.Context(), req, req.StateBranches, volume)
 		testutil.FailErr(t, "choose another location", err)
-		if decision.Base != req.StateBranches || decision.Clonable || decision.Reason != ReasonFolderUnrecognized {
+		if decision.Base != req.StateBranches || decision.Clonable || decision.Reason != api.WorkspacePlacementFolderUnrecognized {
 			t.Errorf("private directory staged=%t: %+v", staged, decision)
 		}
 		if _, err := reserve(t.Context(), testRequest(state, "next"), path, KindOutsideRoots); !errors.Is(err, ErrFolderUnrecognized) || unwritable(err) {
 			t.Errorf("outside-root refusal staged=%t: %v", staged, err)
 		}
-		if _, err := reserveOutsideRoots(t.Context(), req, ReasonVolumeCannotClone, []string{path}); !errors.Is(err, ErrFolderUnrecognized) || !errors.Is(err, ErrNoLocationOutsideRoots) {
+		if _, err := reserveOutsideRoots(t.Context(), req, api.WorkspaceVolumeCannotClone, []string{path}); !errors.Is(err, ErrFolderUnrecognized) || !errors.Is(err, ErrNoLocationOutsideRoots) {
 			t.Errorf("lost refusal after exhausting candidates: %v", err)
 		}
 		if current, err := os.Lstat(path); err != nil || !os.SameFile(before, current) {
@@ -288,8 +289,8 @@ func TestPlacementRefusesUnrecordedPrivateDirectory(t *testing.T) {
 			t.Errorf("adopted a foreign directory: %+v err=%v", registry, err)
 		}
 		other := filepath.Join(t.TempDir(), filepath.Base(path))
-		fallback, err := reserveOutsideRoots(t.Context(), req, ReasonVolumeCannotClone, []string{path, other})
-		if err != nil || fallback.Folder == nil || fallback.Folder.Path != other || fallback.Reason != ReasonVolumeCannotClone {
+		fallback, err := reserveOutsideRoots(t.Context(), req, api.WorkspaceVolumeCannotClone, []string{path, other})
+		if err != nil || fallback.Folder == nil || fallback.Folder.Path != other || fallback.Reason != api.WorkspaceVolumeCannotClone {
 			t.Fatalf("did not use the next safe candidate: %+v err=%v", fallback, err)
 		}
 	}

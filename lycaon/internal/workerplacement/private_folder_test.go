@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestReserveRefusesAFolderThatIsNotPrivateAndWritesNothing(t *testing.T) {
@@ -104,7 +105,7 @@ func TestDecideTakesTheNotClonablePathForAFolderThatIsNotPrivate(t *testing.T) {
 		Probe: func(context.Context, string) (bool, error) { return true, nil },
 	}, filepath.Join(state, "worker-branches"), Volume{ID: volume.ID, Root: plantedRoot(t, state)})
 	testutil.FailErr(t, "decide", err)
-	if decision.Clonable || decision.Reason != ReasonFolderNotPrivate || decision.Folder != nil {
+	if decision.Clonable || decision.Reason != api.WorkspacePlacementFolderNotPrivate || decision.Folder != nil {
 		t.Fatalf("decision = %+v", decision)
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testvolume"
 	"github.com/lycaon/lycaon/internal/workerplacement"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type placementFixture struct {
@@ -177,7 +178,7 @@ func TestRootAttachedAtVolumeRootCopiesToStateFolderAndNeverOntoTheVolume(t *tes
 	second, err := fixture.mgr.CreateWorkerWorkspace(t.Context(), volume.Root, "job-2")
 	testutil.FailErr(t, "second", err)
 
-	if first.Preparation.Clonable || first.Preparation.NotClonableReason != workerplacement.ReasonVolumeRootInRoot {
+	if first.Preparation.Clonable || first.Preparation.NotClonableReason != api.WorkspaceVolumeRootInsideAttached {
 		t.Fatalf("preparation = %+v", first.Preparation)
 	}
 	assertOutside(t, first.Root, volume.Root)
@@ -263,7 +264,7 @@ func TestRootsSpanningVolumesAreNotClonable(t *testing.T) {
 	}
 	binding, _, err := fixture.mgr.CreateWorkerWorkspaceFromSources(t.Context(), roots, roots, "primary", "job")
 	testutil.FailErr(t, "create", err)
-	if binding.Preparation.Clonable || binding.Preparation.NotClonableReason != workerplacement.ReasonRootsSpanVolumes {
+	if binding.Preparation.Clonable || binding.Preparation.NotClonableReason != api.WorkspaceRootsSpanVolumes {
 		t.Fatalf("preparation = %+v", binding.Preparation)
 	}
 	if binding.Preparation.PlacementFolder != "" {
@@ -284,7 +285,7 @@ func TestUnwritableVolumeRootIsNotClonableAndWritesNothing(t *testing.T) {
 
 	binding, err := fixture.mgr.CreateWorkerWorkspace(t.Context(), project, "job")
 	testutil.FailErr(t, "create", err)
-	if binding.Preparation.Clonable || binding.Preparation.NotClonableReason != workerplacement.ReasonVolumeRootReadOnly {
+	if binding.Preparation.Clonable || binding.Preparation.NotClonableReason != api.WorkspaceVolumeRootUnwritable {
 		t.Fatalf("preparation = %+v", binding.Preparation)
 	}
 	after := volumeListing(t, volume.Root)

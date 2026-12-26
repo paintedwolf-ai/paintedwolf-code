@@ -11,22 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
-)
-
-// NotClonableReason is the typed fact behind a not-clonable decision.
-type NotClonableReason string
-
-const (
-	ReasonRootsSpanVolumes    NotClonableReason = "roots_span_volumes"
-	ReasonVolumeCannotClone   NotClonableReason = "volume_cannot_clone"
-	ReasonVolumeRootInRoot    NotClonableReason = "volume_root_inside_attached_root"
-	ReasonVolumeRootReadOnly  NotClonableReason = "volume_root_unwritable"
-	ReasonVolumeNotIdentified NotClonableReason = "volume_not_identified"
-	// ReasonFolderNotPrivate is a directory at the folder's predictable name that
-	// is a link, not this user's, or open to others.
-	ReasonFolderNotPrivate       NotClonableReason = "placement_folder_not_private"
-	ReasonFolderUnrecognized     NotClonableReason = "placement_folder_unrecognized"
-	ReasonVolumeIgnoresOwnership NotClonableReason = "volume_ignores_ownership"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ErrFolderNotPrivate refuses a placement folder another user could read or replace.
@@ -66,7 +51,7 @@ type Decision struct {
 	Base           string
 	Folder         *Folder
 	Clonable       bool
-	Reason         NotClonableReason
+	Reason         api.WorkspaceNotClonableReason
 	reservedBranch string
 }
 
@@ -140,7 +125,7 @@ func Decide(ctx context.Context, req Request) (Decision, error) {
 		if supported {
 			return Decision{Base: stateBase, Clonable: true}, nil
 		}
-		return notClonable(ctx, req, stateBase, ReasonVolumeCannotClone)
+		return notClonable(ctx, req, stateBase, api.WorkspaceVolumeCannotClone)
 	}
 	return atVolumeRoot(ctx, req, stateBase, volume)
 }
@@ -148,20 +133,20 @@ func Decide(ctx context.Context, req Request) (Decision, error) {
 func atVolumeRoot(ctx context.Context, req Request, stateBase string, volume Volume) (Decision, error) {
 	path := filepath.Join(volume.Root, enginepaths.WorkerPlacementDirName(os.Getuid(), req.StateRoot))
 	if insideAny(path, req.AttachedRoots) {
-		return notClonable(ctx, req, stateBase, ReasonVolumeRootInRoot)
+		return notClonable(ctx, req, stateBase, api.WorkspaceVolumeRootInsideAttached)
 	}
 	decision, err := reserve(ctx, req, path, KindVolumeRoot)
 	switch {
 	case errors.Is(err, errReservation):
 		return Decision{}, err
 	case errors.Is(err, ErrVolumeIgnoresOwnership):
-		return notClonable(ctx, req, stateBase, ReasonVolumeIgnoresOwnership)
+		return notClonable(ctx, req, stateBase, api.WorkspaceVolumeIgnoresOwnership)
 	case errors.Is(err, ErrFolderUnrecognized):
-		return notClonable(ctx, req, stateBase, ReasonFolderUnrecognized)
+		return notClonable(ctx, req, stateBase, api.WorkspacePlacementFolderUnrecognized)
 	case errors.Is(err, ErrFolderNotPrivate):
-		return notClonable(ctx, req, stateBase, ReasonFolderNotPrivate)
+		return notClonable(ctx, req, stateBase, api.WorkspacePlacementFolderNotPrivate)
 	case err != nil && unwritable(err):
-		return notClonable(ctx, req, stateBase, ReasonVolumeRootReadOnly)
+		return notClonable(ctx, req, stateBase, api.WorkspaceVolumeRootUnwritable)
 	case err != nil:
 		return Decision{}, err
 	}
@@ -175,13 +160,13 @@ func qualify(ctx context.Context, req Request, decision Decision) (Decision, err
 	}
 	if !supported {
 		if decision.reservedBranch == "" {
-			decision.Reason = ReasonVolumeCannotClone
+			decision.Reason = api.WorkspaceVolumeCannotClone
 			return decision, nil
 		}
 		if err := decision.Rollback(ctx, req.StateRoot); err != nil {
 			return Decision{}, err
 		}
-		return notClonable(ctx, req, req.StateBranches, ReasonVolumeCannotClone)
+		return notClonable(ctx, req, req.StateBranches, api.WorkspaceVolumeCannotClone)
 	}
 	decision.Clonable = true
 	return decision, nil
@@ -195,7 +180,7 @@ func unwritable(err error) bool {
 // so the state folder is used unless a root holds it, then /var/tmp. A cleaner may
 // remove a long-paused unsealed tree there. Sibling folders of a project are never
 // candidates, because they can land in a synced tree.
-func notClonable(ctx context.Context, req Request, stateBase string, reason NotClonableReason) (Decision, error) {
+func notClonable(ctx context.Context, req Request, stateBase string, reason api.WorkspaceNotClonableReason) (Decision, error) {
 	if !insideAny(stateBase, req.AttachedRoots) {
 		return Decision{Base: stateBase, Reason: reason}, nil
 	}
@@ -211,7 +196,7 @@ func notClonable(ctx context.Context, req Request, stateBase string, reason NotC
 	return reserveOutsideRoots(ctx, req, reason, candidates)
 }
 
-func reserveOutsideRoots(ctx context.Context, req Request, reason NotClonableReason, candidates []string) (Decision, error) {
+func reserveOutsideRoots(ctx context.Context, req Request, reason api.WorkspaceNotClonableReason, candidates []string) (Decision, error) {
 	var unrecognized error
 	for _, path := range candidates {
 		decision, err := reserve(ctx, req, path, KindOutsideRoots)
@@ -244,23 +229,23 @@ func isSiblingOfRoot(path string, roots []string) bool {
 	return false
 }
 
-func sourcesVolume(sources []string) (Volume, NotClonableReason) {
+func sourcesVolume(sources []string) (Volume, api.WorkspaceNotClonableReason) {
 	var first Volume
 	for i, source := range sources {
 		volume, err := volumeOf(existingAncestor(source))
 		if err != nil {
-			return Volume{}, ReasonVolumeNotIdentified
+			return Volume{}, api.WorkspaceVolumeNotIdentified
 		}
 		if i == 0 {
 			first = volume
 			continue
 		}
 		if volume.ID != first.ID {
-			return Volume{}, ReasonRootsSpanVolumes
+			return Volume{}, api.WorkspaceRootsSpanVolumes
 		}
 	}
 	if len(sources) == 0 {
-		return Volume{}, ReasonVolumeNotIdentified
+		return Volume{}, api.WorkspaceVolumeNotIdentified
 	}
 	return first, ""
 }

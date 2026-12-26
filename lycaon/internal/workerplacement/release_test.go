@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestFailedProbePreservesAnotherWorkersBranch(t *testing.T) {
@@ -55,7 +56,7 @@ func checkSharedBranch(t *testing.T, canceled, written bool) {
 		if !errors.Is(err, context.Canceled) || branch == "" {
 			t.Fatalf("expected cancellation after sharing the folder: err=%v branch=%q", err, branch)
 		}
-	} else if err != nil || branch == "" || placement.Base != base || placement.Reason != ReasonVolumeCannotClone {
+	} else if err != nil || branch == "" || placement.Base != base || placement.Reason != api.WorkspaceVolumeCannotClone {
 		t.Fatalf("first worker did not fall back after sharing the folder: %+v", placement)
 	}
 	path, placed, err := PhysicalBranchRoot(state, "k", "worker")
@@ -288,7 +289,7 @@ func TestPlacementKeepsOneAddressWhenSourcesChange(t *testing.T) {
 	req.Probe = func(context.Context, string) (bool, error) { return false, nil }
 	decision, err := Decide(t.Context(), req)
 	testutil.FailErr(t, "resume with changed sources", err)
-	if decision.Base != folder.BranchesRoot() || decision.Clonable || decision.Reason != ReasonVolumeCannotClone {
+	if decision.Base != folder.BranchesRoot() || decision.Clonable || decision.Reason != api.WorkspaceVolumeCannotClone {
 		t.Fatalf("unexpected address or clone support: %+v", decision)
 	}
 	req.AttachedRoots = []string{folder.VolumeRoot}

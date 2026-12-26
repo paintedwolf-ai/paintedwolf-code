@@ -247,7 +247,7 @@ func (b *BranchService) withWorkspacePreparation(ctx context.Context, task *api.
 			TotalBytes:        progress.TotalBytes,
 			TotalEntries:      progress.TotalEntries,
 			UnreadableEntries: progress.UnreadableEntries,
-			NotClonableReason: api.WorkspaceNotClonableReason(progress.NotClonableReason),
+			NotClonableReason: progress.NotClonableReason,
 		}
 		now := time.Now()
 		emit := progress.Stage != lastStage || now.Sub(lastEmit) >= workspacePreparationEmitInterval

@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/workerplacement"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 var sharedBranchViews sync.Map // map[string]branchViewState
@@ -55,7 +56,7 @@ type PreparationProgress struct {
 	TotalBytes        int64
 	TotalEntries      int64
 	UnreadableEntries int64
-	NotClonableReason workerplacement.NotClonableReason
+	NotClonableReason api.WorkspaceNotClonableReason
 }
 
 type (
@@ -144,7 +145,7 @@ type Binding struct {
 // empty for a binding that reused an already complete branch.
 type Preparation struct {
 	Clonable          bool
-	NotClonableReason workerplacement.NotClonableReason
+	NotClonableReason api.WorkspaceNotClonableReason
 	PlacementFolder   string
 	Materialized      adapter.MaterializeStats
 }

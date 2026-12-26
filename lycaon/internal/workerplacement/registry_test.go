@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestUnknownRegistryFormatIsRefusedUnchanged(t *testing.T) {
@@ -160,7 +161,7 @@ func TestAFolderWithAnUnreadableMarkerIsNotTakenOver(t *testing.T) {
 	}
 	req := testRequest(state, "job")
 	decision, err := atVolumeRoot(t.Context(), req, req.StateBranches, Volume{Root: filepath.Dir(path)})
-	if err != nil || decision.Reason != ReasonFolderUnrecognized || decision.Base != req.StateBranches {
+	if err != nil || decision.Reason != api.WorkspacePlacementFolderUnrecognized || decision.Base != req.StateBranches {
 		t.Fatalf("wrong fallback for unreadable marker: %+v err=%v", decision, err)
 	}
 	raw, err := os.ReadFile(marker)
