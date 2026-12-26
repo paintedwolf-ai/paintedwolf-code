@@ -14,7 +14,23 @@ import (
 
 // The preparation record names repositories the host installed. A directory
 // called .git elsewhere is ordinary worker content.
-func repositoryEvidence(ctx context.Context, root string, roots []projectroot.RootRef, manifest *checkpoint.Manifest, verify bool) (map[string]string, error) {
+func repositoryEvidence(ctx context.Context, root string, roots []projectroot.RootRef, manifest *checkpoint.Manifest, verify bool) (result map[string]string, failure error) {
+	defer func() {
+		stage := "digest"
+		if verify {
+			stage = "verify"
+		}
+		outcome := "no-present-repository"
+		switch {
+		case errors.Is(failure, ErrBranchRetained):
+			outcome = "different"
+		case failure != nil:
+			outcome = "error"
+		case len(result) > 0:
+			outcome = "verified"
+		}
+		sampleRetention(root, stage, manifest != nil, outcome)
+	}()
 	record, err := readMaterializedGitRecord(root)
 	if err != nil {
 		return nil, err
@@ -56,13 +72,43 @@ func repositoryEvidence(ctx context.Context, root string, roots []projectroot.Ro
 	return states, nil
 }
 
-func accountRepository(ctx context.Context, root string, source projectroot.RootRef, rel string, state privategit.RepositoryState, m *checkpoint.Manifest) error {
+func accountRepository(ctx context.Context, root string, source projectroot.RootRef, rel string, state privategit.RepositoryState, m *checkpoint.Manifest) (failure error) {
+	reason := "no-checkpoint"
+	if m != nil {
+		reason = "nested"
+	}
+	defer func() {
+		outcome := "project"
+		switch {
+		case errors.Is(failure, ErrBranchRetained):
+			outcome = "different"
+		case failure != nil:
+			outcome = "error"
+		case reason == "rebuilt":
+			outcome = "checkpoint"
+		}
+		sampleRetention(root, "repo", m != nil, reason+"/"+outcome)
+	}()
 	if m != nil && rel == "." {
 		saved := m.PrivateGit.Roots[source.ID]
 		if source.IsPrimary {
 			saved = checkpoint.RootGitRefs{HeadRef: m.PrivateGit.HeadRef, Refs: m.PrivateGit.Refs}
 		}
 		ok, err := state.RebuildsFrom(ctx, saved.HeadRef, saved.Refs, BranchGitObjectStores(root))
+		switch {
+		case err != nil:
+			reason = "rebuild-error"
+		case ok:
+			reason = "rebuilt"
+		case state.Detached != "":
+			reason = "detached"
+		case state.Stash != "":
+			reason = "stash"
+		case saved.HeadRef == "" || saved.HeadRef != state.Head:
+			reason = "head"
+		default:
+			reason = "refs-or-index"
+		}
 		if err != nil || ok {
 			return err
 		}

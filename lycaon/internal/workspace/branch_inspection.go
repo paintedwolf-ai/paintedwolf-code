@@ -41,7 +41,16 @@ type BranchChanges struct {
 
 // InspectBranch compares the current tree with its own base. A published
 // result answers review, but cannot by itself prove the tree disposable.
-func InspectBranch(ctx context.Context, root string, use BranchUse, evidence BranchEvidence) (BranchChanges, error) {
+func InspectBranch(ctx context.Context, root string, use BranchUse, evidence BranchEvidence) (changes BranchChanges, failure error) {
+	if use == ReleaseEmptyBranch || use == ReleaseSavedBranch || use == ReleaseLandedBranch {
+		defer func() {
+			outcome := "allowed"
+			if failure != nil {
+				outcome = "refused"
+			}
+			sampleRetention(root, fmt.Sprintf("inspection-%d", use), evidence.Checkpoint != nil, outcome)
+		}()
+	}()
 	if err := ctx.Err(); err != nil {
 		return BranchChanges{}, err
 	}
