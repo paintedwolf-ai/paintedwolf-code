@@ -989,13 +989,13 @@ func TestPreviewOverlapAfterProjectEdit(t *testing.T) {
 
 func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 	ctx := t.Context()
-	for _, variant := range []string{"shelve", "round", "unchanged", "close", "reject", "land", "applying", "rebasing", "missing job", "three workers"} {
+	for _, variant := range []string{"shelve", "round", "carried", "shelved latest only", "unchanged", "close", "reject", "land", "applying", "rebasing", "missing job", "three workers"} {
 		t.Run(variant, func(t *testing.T) {
 			files := func(body string) map[string][]byte { return map[string][]byte{"file.txt": []byte(body + "\n")} }
 			h := overlayNewDispositionHarness(t, files("base"))
 			q := h.svcs.Queue
 			h.merge.Sessions = q
-			paths := []string{"file.txt"}
+			paths := []string{"file.txt", "note.txt"}
 			_, _, a := h.createWorkerAndRound(t, "author", "implementer", "write", "a", paths, files("a"))
 			editor, _, b := h.createWorkerAndRound(t, "editor", "implementer", "write", "b", paths, files("b"))
 			roster := workerroster.Source{Reader: h.ops.Reader}
@@ -1008,6 +1008,20 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 				result, err := h.merge.PreviewForSession(ctx, h.parent, job, "summary", nil)
 				testutil.FailErr(t, "preview", err)
 				shared := len(want) > 0
+				if shared && len(plan.SharedPaths) == 1 {
+					names := slices.Clone(plan.SharedPaths[0].OverlayIDs)
+					if plan.SharedPaths[0].Path != "file.txt" || len(names) != plan.PendingCount || !slices.Contains(names, a) {
+						t.Fatalf("wrong shared row: %+v", plan)
+					}
+					for _, handle := range want {
+						if !slices.Contains(names, handle) {
+							t.Fatalf("preview peer %s missing on board %+v", handle, plan)
+						}
+					}
+					if len(result.PathStatus) != 1 || result.PathStatus[0].Path != "file.txt" || !slices.Equal(result.PathStatus[0].OverlapOverlayIDs, want) {
+						t.Fatalf("preview paths: %+v", result.PathStatus)
+					}
+				}
 				if plan.PendingCount != 1+len(want) || shared != (len(plan.SharedPaths) == 1) || result.UnknownOverlap != nil || !slices.Equal(result.OverlapOverlayIDs, want) {
 
 					t.Errorf("job %q plan %+v overlaps %v unknown %+v want %v", job, plan, result.OverlapOverlayIDs, result.UnknownOverlap, want)
@@ -1080,6 +1094,15 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 			if !ok {
 				t.Fatal("missing prior")
 			}
+			nextFiles := files("b2")
+			if variant == "carried" {
+				// A separate checkpoint reports just the new round's edits.
+				prior.WorkspaceRoot = filepath.Join(h.dataDir, "worker-branches", claimed.ID)
+				overlayCopyDirFiles(t, h.primary, prior.WorkspaceRoot)
+				prior.WorkspaceBaselinePath = testbaseline.Durable(t, "root", h.sqlDB, claimed.ID, h.primary)
+				testbaseline.RecordBranch(t, "root", h.primary, prior.WorkspaceRoot)
+				nextFiles = map[string][]byte{"note.txt": []byte("note")}
+			}
 			bound, err := q.store.SetWorkerWorkspace(ctx, claimed.ID, prior.WorkspaceRoot, prior.WorkspaceBaselinePath)
 			testutil.FailErr(t, "continue lane", err)
 			if !bound {
@@ -1087,7 +1110,7 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 			}
 			claimed.WorkspaceRoot = prior.WorkspaceRoot
 			claimed.WorkspaceBaselinePath = prior.WorkspaceBaselinePath
-			overlayWriteFiles(t, claimed.WorkspaceRoot, files("b2"))
+			overlayWriteFiles(t, claimed.WorkspaceRoot, nextFiles)
 			report := BuildChangeReport(ctx, *claimed, h.merge.Reports)
 			comp, err := q.store.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: "complete", Summary: "revised", ChangeReport: &report}, claimed.ClaimToken, api.WorkerMergeStatusPending, false, "", "chk-b2", "")
 			testutil.FailErr(t, "complete", err)
@@ -1096,13 +1119,22 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 			}
 			b2 := overlaySingleResultID(t, h.sqlDB, claimed.ID)
 			check("a", b2)
+			if variant == "carried" {
+				return
+			}
 			check(claimed.ID, a)
 			check("b", a)
 			_, err = h.runTool(t, "preview_overlay", "older", map[string]any{"overlay_id": b})
 			testutil.FailErr(t, "preview older result", err)
+			if variant == "shelved latest only" {
+				_, err = h.records.SetChange(ctx, h.coord, workerrecords.Op{ID: "shelve-only"}, b2, workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: "later"})
+				testutil.FailErr(t, "record latest disposition", err)
+				check("a", b)
+				return
+			}
 			_, err = h.runTool(t, ShelveOverlayTool, "shelve-new", map[string]any{"overlay_id": b2, "reason": "later"})
 			testutil.FailErr(t, "shelve latest", err)
-			check("a", b)
+			check("a")
 		})
 	}
 }
