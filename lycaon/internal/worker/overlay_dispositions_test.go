@@ -858,6 +858,7 @@ func TestSupersededPhaseWorkerKeepsChangesDecidable(t *testing.T) {
 				h := overlayNewDispositionHarness(t, map[string][]byte{
 					"main.go": []byte(origMain),
 				})
+				h.svcs.Queue.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
 				testdbseed.InsertWorkflowRun(t, h.sqlDB, "run-rework", h.parent, testdbseed.DefaultProjectID)
 
 				jobID := "job-" + mode + "-" + action

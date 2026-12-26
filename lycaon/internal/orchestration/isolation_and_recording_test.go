@@ -158,6 +158,7 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 							if string(got) != "v1\n" {
 								t.Errorf("read-only isolated worker saw %q after project edit, want v1", string(got))
 							}
+							testutil.FailErr(t, "restore project state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v1\n"), 0o644))
 						}
 						if _, err := f.queue.Complete(dCtx, branched, api.WorkerResult{
 							Status:  "complete",
