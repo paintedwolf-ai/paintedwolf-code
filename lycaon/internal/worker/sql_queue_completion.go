@@ -198,19 +198,6 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 	return len(jobIDs), nil
 }
 
-// hasLayeredOverlayDivergence answers from a branch's view when it has one: whether the worker changed
-// anything, and whether the view could answer.
-func hasLayeredOverlayDivergence(ctx context.Context, task *api.WorkerTask) (bool, bool) {
-	if task == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
-		return false, false
-	}
-	paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, task.WorkspaceRoot)
-	if !handled {
-		return false, false
-	}
-	return err != nil || len(paths) > 0, true
-}
-
 func (q *SQLQueue) evaluateRoundCriteria(
 	ctx context.Context,
 	task *api.WorkerTask,
@@ -230,7 +217,9 @@ func (q *SQLQueue) evaluateRoundCriteria(
 	roots := q.Branches.rootRefs(ctx, task)
 	var diverged []string
 	if strings.TrimSpace(task.WorkspaceRoot) != "" {
-		if paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, task.WorkspaceRoot); handled && err == nil {
+		if paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, task.WorkspaceRoot); err != nil {
+			return ""
+		} else if handled {
 			diverged = paths
 		} else {
 			diverged = session.OverlayWorkspaceDivergencePaths(task, roots) //nolint:contextcheck // Divergence summary inspects baseline snapshots synchronously.

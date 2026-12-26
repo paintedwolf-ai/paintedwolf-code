@@ -46,7 +46,12 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) k
 		return keptChanges{}
 	}
 	if task.EffectiveScope().IsWrite() && strings.TrimSpace(task.WorkspaceOverlayPath) == "" {
-		if status, _ := b.resolveWriteCompletionTarget(ctx, task, api.WorkerResult{}); status == api.WorkerMergeStatusPending {
+		status, _, err := b.resolveWriteCompletionTarget(ctx, task, api.WorkerResult{})
+		if err != nil {
+			workerWorkspaceLog.Warn("keeping unverified branch", "job_id", task.ID, "error", err)
+			return keptChanges{unsaved: err}
+		}
+		if status == api.WorkerMergeStatusPending {
 			id, err := publishRound(ctx, task)
 			if err == nil && id == "" {
 				err = fmt.Errorf("worker %s has changes without a checkpoint publisher", task.ID)

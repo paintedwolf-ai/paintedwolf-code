@@ -155,7 +155,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 
 func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 	for _, end := range []api.WorkerStatus{api.WorkerStatusFailed, api.WorkerStatusCanceled, api.WorkerStatusComplete} {
-		for _, fault := range []string{"none", "save", "round", "both"} {
+		for _, fault := range []string{"none", "save", "round", "both", "missing"} {
 			t.Run(string(end)+"/"+fault, func(t *testing.T) {
 				ctx := t.Context()
 				selector := platform.NewSelector(platform.Config{})
@@ -164,15 +164,23 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 				}
 				selector.Confinement = nil
 				f := newLayeredWorkerFixture(t, selector)
-				f.manager.WithRecovery(openFixtureRecovery(t, f.branches))
+				recovery := openFixtureRecovery(t, f.branches)
+				f.manager.WithRecovery(recovery)
 				task := f.claim(t)
 				q := f.queue
 				saveFails := fault == "save" || fault == "both"
 				path := filepath.Join(task.WorkspaceRoot, "main.go")
 				want := "package main\n"
-				if saveFails {
+				if saveFails || fault == "missing" {
 					want = "package changed\n"
 					testutil.FailErr(t, "edit worker file", os.WriteFile(path, []byte(want), 0o644))
+				}
+				if saveFails {
+					store := recovery.CheckpointStore().RootDir()
+					testutil.FailErr(t, "move checkpoint store", os.Rename(store, store+".offline"))
+					testutil.FailErr(t, "block checkpoint storage", os.WriteFile(store, nil, 0o600))
+				}
+				if fault == "missing" {
 					testutil.FailErr(t, "remove private repository", os.RemoveAll(filepath.Join(task.WorkspaceRoot, ".git")))
 				}
 				if fault == "round" || fault == "both" {
@@ -190,13 +198,20 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 				case api.WorkerStatusCanceled:
 					testutil.FailErr(t, "cancel worker", q.Cancel(ctx, task.ID, nil))
 				case api.WorkerStatusComplete:
-					if saveFails {
+					if fault == "missing" {
 						testdbseed.InsertSession(t, f.db, "child", testdbseed.DefaultProjectID)
 						testutil.FailErr(t, "bind child", q.SetChildSessionID(ctx, task.ID, "child"))
 						acceptReport(t, q, task.ID, "child")
 					}
 					won, err := q.Complete(ctx, task, api.WorkerResult{Status: "complete"})
 					if saveFails {
+						if won || err == nil {
+							t.Fatalf("published without a store: won=%v err=%v", won, err)
+						}
+						won, err = q.Fail(ctx, task, err)
+						status = api.WorkerStatusFailed
+					}
+					if fault == "missing" {
 						if _, missing := errors.AsType[*workspace.MissingRepositoryError](err); won || !missing {
 							t.Fatalf("completed with missing repository: won=%v err=%v", won, err)
 						}

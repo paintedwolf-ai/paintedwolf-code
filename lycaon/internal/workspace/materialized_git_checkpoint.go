@@ -96,7 +96,7 @@ func checkMaterializedRepositories(root string, view *branchLayeredView) error {
 		for _, r := range meta.Roots {
 			if r.ID == id {
 				if !r.IsPrimary {
-					runtimeID += "-" + id
+					runtimeID = privategit.SecondaryViewID(view.viewID, id)
 				}
 				return check(runtimeID, root, rel, ".")
 			}
