@@ -538,7 +538,8 @@ func TestResolvePrerequisiteByStoredDisposition(t *testing.T) {
 	f.settle(t, wLanded, "job-landed", "cp-landed", []string{"landed.go"})
 	f.jobs["job-landed"].Status = api.WorkerStatusComplete
 	_, err := f.records.SetChange(t.Context(), f.coord, workerrecords.Op{ID: "land-1"}, "result-job-landed", workerrecords.Change{
-		State: workerrecords.ChangeLanded,
+		State:          workerrecords.ChangeLanded,
+		LandedChangeID: "landed-1",
 	})
 	testutil.FailErr(t, "mark landed", err)
 

@@ -47,6 +47,7 @@ func insertApplyingWorker(t *testing.T, store *SQLStore, jobID, projectDir strin
 	testutil.FailErr(t, "InsertTask", store.InsertTask(t.Context(), api.WorkerTask{
 		ID: jobID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: projectDir,
 		DelegationID: "dep-1", WorkflowRunID: "run-1", AgentType: "implementer",
+		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
 		Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal, Status: api.WorkerStatusComplete,
 	}))
 	bound, err := store.SetWorkerWorkspace(t.Context(), jobID, filepath.Join(testbaseline.DataDir(t, store.db), "worker-branches", jobID), testbaseline.Durable(t, "root", store.db, jobID, t.TempDir()))

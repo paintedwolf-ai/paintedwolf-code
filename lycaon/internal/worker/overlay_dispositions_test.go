@@ -976,6 +976,15 @@ func (f *multiRoundPlanFixture) runRound(
 	if !hasCP || manifest.CheckpointID == "" {
 		t.Fatalf("expected checkpoint for %s", jobID)
 	}
+	resStatus := "complete"
+	if stop {
+		resStatus = "canceled"
+	}
+	_, err = f.db.ExecContext(ctx,
+		`INSERT OR IGNORE INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, ?, ?)`,
+		"res-"+jobID, jobID, resStatus, timelayout.Format(time.Now().UTC()),
+	)
+	testutil.FailErr(t, "insert result "+jobID, err)
 	round, ok, err := f.records.RoundByJob(ctx, jobID)
 	testutil.FailErr(t, "round "+jobID, err)
 	if !ok || round.ResultID == "" {
@@ -1247,9 +1256,9 @@ func TestUndecidedWorkerOverlaysViewMatchesHasUndecidedOverlayAcrossEveryStatus(
 			_, err := store.ExecContext(ctx, `
 				INSERT INTO worker_jobs (
 					id, project_id, parent_session_id, agent_type, status,
-					scope_json, workspace_path, workspace_root_id, workspace_relpath,
+					scope_json, workspace_path, workspace_relpath,
 					merge_status, prompt, brief, created_at
-				) VALUES (?, ?, 'parent-matrix', 'implementer', ?, ?, '/repo', 'root-1', ?, ?, 'p', 'b', ?)`,
+				) VALUES (?, ?, 'parent-matrix', 'implementer', ?, ?, '/repo', ?, ?, 'p', 'b', ?)`,
 				id, testdbseed.DefaultProjectID, string(status), v.scopeJSON, v.relpath, v.mergeStatus, now,
 			)
 			testutil.FailErr(t, "seed "+id, err)
@@ -1301,9 +1310,9 @@ func TestHeldWaitingWorkerWithSamePathExcludedFromUndecidedOverlays(t *testing.T
 		_, err := store.ExecContext(ctx, `
 			INSERT INTO worker_jobs (
 				id, project_id, parent_session_id, agent_type, status,
-				scope_json, workspace_path, workspace_root_id, workspace_relpath,
+				scope_json, workspace_path, workspace_relpath,
 				merge_status, prompt, brief, created_at
-			) VALUES (?, ?, 'parent-shared', 'implementer', ?, ?, '/repo', 'root-1', ?, 'pending', 'p', 'b', ?)`,
+			) VALUES (?, ?, 'parent-shared', 'implementer', ?, ?, '/repo', ?, 'pending', 'p', 'b', ?)`,
 			row.id, testdbseed.DefaultProjectID, string(row.status), scopeJSON, row.rel, now,
 		)
 		testutil.FailErr(t, "seed "+row.id, err)
