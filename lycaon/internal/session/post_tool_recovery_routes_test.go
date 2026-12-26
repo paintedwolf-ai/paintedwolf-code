@@ -548,9 +548,9 @@ func TestSnapshotPendingRendersAllFileStates(t *testing.T) {
 		state string
 		want  []string
 	}{
-		{"missing", []string{"no image exists at /scratch/snapshot.png", "`APP_SNAPSHOT`"}},
-		{"empty", []string{"file at /scratch/snapshot.png is still empty", "`APP_SNAPSHOT`"}},
-		{"present", []string{"a file exists at /scratch/snapshot.png", "open the file"}},
+		{"missing", []string{"no image exists at /scratch/snapshot.png", "`APP_SNAPSHOT`", "will not attach the image automatically later", "capture again with enough time"}},
+		{"empty", []string{"file at /scratch/snapshot.png is still empty", "`APP_SNAPSHOT`", "inspect /scratch/snapshot.png", "capture again with enough time"}},
+		{"present", []string{"a file exists at /scratch/snapshot.png", "inspect /scratch/snapshot.png"}},
 		{"unreadable", []string{"/scratch/snapshot.png could not be read", "Check the path permissions or status"}},
 	} {
 		t.Run(tc.state, func(t *testing.T) {
@@ -564,6 +564,9 @@ func TestSnapshotPendingRendersAllFileStates(t *testing.T) {
 				&api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, raised)
 			if !facts.HasCode(policycode.SnapshotPending) {
 				t.Fatalf("missing SNAPSHOT_PENDING for state %q: %s", tc.state, out)
+			}
+			if strings.Contains(out, "the host attaches it after the command exits") {
+				t.Errorf("state %q still promises automatic attachment: %s", tc.state, out)
 			}
 			for _, want := range tc.want {
 				if !strings.Contains(out, want) {

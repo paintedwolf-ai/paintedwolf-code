@@ -1505,3 +1505,57 @@ func TestPathRefusalReviewReportsPendingOnlyWhenCardIsReadAsPending(t *testing.T
 		}
 	})
 }
+
+func TestDetachedCardSharesAnswerWithPreRunAndFinishedWaiters(t *testing.T) {
+	broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+	target := filepath.Join(outsideDir, "out.bin")
+
+	// Call 1 (detached): opens the shareable card without waiting.
+	detached := awaitedWriteReview(projectDir, target, "call-detached")
+	detached.Await = false
+	broker.ReviewPathRefusals(t.Context(), detached)
+	if cp.count() != 1 {
+		t.Fatalf("detached call opened %d cards, want 1", cp.count())
+	}
+
+	// Call 2 (pre-run ask): waits on cp-1 while holding an active ask for the key.
+	preRunDone := make(chan command.SandboxWriteRootResult, 1)
+	go func() {
+		res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+			SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-prerun",
+			ProjectDir: projectDir, ToolName: "command", Command: "build",
+			ProposedWriteRoot: target,
+		})
+		if err != nil {
+			t.Errorf("Authorize error: %v", err)
+		}
+		preRunDone <- res
+	}()
+	testutil.WaitFor(t, "pre-run ask joins cp-1", func() bool { return cp.pollCount("cp-1") >= 1 })
+
+	// Call 3 (finished foreground command): finishes while Call 2 is waiting and joins cp-1.
+	finishedDone := make(chan []confine.AccessReview, 1)
+	polled := cp.pollCount("cp-1")
+	go func() {
+		finishedDone <- broker.ReviewPathRefusals(t.Context(), awaitedWriteReview(projectDir, target, "call-finished"))
+	}()
+	testutil.WaitFor(t, "finished call joins cp-1 alongside pre-run ask", func() bool { return cp.pollCount("cp-1") > polled+1 })
+	if cp.count() != 1 {
+		t.Fatalf("three calls for the same path opened %d cards, want 1", cp.count())
+	}
+
+	cp.resolve("cp-1", &hitl.CheckpointResponse{
+		Status: hitl.DecisionStatusApproved,
+		Result: &hitl.DecisionResult{Approved: true},
+	})
+	if res := <-preRunDone; !res.Authorized || res.Denied {
+		t.Fatalf("pre-run ask result = %+v, want Authorized=true", res)
+	}
+	wantReviews := []confine.AccessReview{{Access: confine.AccessWrite, Path: target, Answer: confine.AccessApproved}}
+	if got := <-finishedDone; !slices.Equal(got, wantReviews) {
+		t.Fatalf("finished call answers = %+v, want %+v", got, wantReviews)
+	}
+	if cp.count() != 1 {
+		t.Fatalf("total cards = %d, want 1", cp.count())
+	}
+}

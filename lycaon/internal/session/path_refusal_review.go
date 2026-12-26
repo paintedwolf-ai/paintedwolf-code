@@ -158,9 +158,6 @@ func (b *WriteRootCheckpointBroker) publishPathReview(ctx context.Context, revie
 		singleReview = &reviews[0]
 		unlock := singleReview.gate.LockPublish(singleReview.invokingSessionID, singleReview.key)
 		defer unlock()
-		if b.hasActiveAsk(singleReview.invokingSessionID, singleReview.key) {
-			return "", nil
-		}
 		begin, existing := beginSandboxAsk(ctx, singleReview.gate, b.Checkpoints, singleReview.invokingSessionID, singleReview.key, "")
 		switch begin {
 		case approvalstate.SandboxAskNoChat:
@@ -168,6 +165,9 @@ func (b *WriteRootCheckpointBroker) publishPathReview(ctx context.Context, revie
 		case approvalstate.SandboxAskJoin:
 			return existing, nil
 		case approvalstate.SandboxAskMint, approvalstate.SandboxAskSkipToolCall:
+		}
+		if b.hasActiveAsk(singleReview.invokingSessionID, singleReview.key) {
+			return "", nil
 		}
 	}
 	resp, err := b.Checkpoints.RequestCheckpoint(ctx, req)
