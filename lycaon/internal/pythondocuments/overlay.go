@@ -241,7 +241,7 @@ func (a *OverlayAdapter) pinHostStateLocked(ctx context.Context, target pythonru
 	if target.Namespace != pythonruntime.NamespaceWorkspace {
 		return DocumentSnapshot{Target: target}, pythonruntime.ErrnoENOENT
 	}
-	hostTarget, hasHost := a.hostSlotOriginLocked(target)
+	hostTarget, hasHost := a.hostOriginForTargetLocked(target)
 	if !hasHost {
 		rev := absentDocumentRevision(target)
 		a.pins.PinEarliest(target, rev, origin)
