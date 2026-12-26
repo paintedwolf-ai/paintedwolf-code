@@ -41,12 +41,13 @@ func TestNetworkReadsMarkOnlyWrittenStreams(t *testing.T) {
 		t.Fatal("a stage that wrote nothing marked the output")
 	}
 
-	saved := run.normalizeProvenancePath("", filepath.Join(root, "out.txt"))
+	saved := run.normalizeProvenancePath(filepath.Join(root, "out.txt"))
 	redirected := run.beginOpTracker()
 	redirected.addNetworkRead(urls)
-	run.finishOpTracker(t.Context(), redirected, outputStreamClass{redirectPath: saved, redirectOperator: ">"}, true, outputStreamClass{}, false)
-	if got := run.provenance.custodyFiles[saved]; !slices.Equal(got, urls) {
-		t.Fatalf("redirected output custody = %v", got)
+	redirect := &trackedStagedOutput{run: run, path: saved}
+	run.finishOpTracker(t.Context(), redirected, outputStreamClass{redirect: redirect}, true, outputStreamClass{}, false)
+	if !slices.Equal(redirect.urls, urls) {
+		t.Fatalf("redirected output custody = %v", redirect.urls)
 	}
 
 	direct := run.beginOpTracker()

@@ -208,11 +208,12 @@ func (inv *invocation) run() error {
 			inv.provenance.WroteStdout = true
 		}
 	} else if headerFile != nil {
-		if err := inv.dests.Publish(inv.ctx, *headerFile, []byte(headers)); err != nil {
-			return err
-		}
-		if ex.External {
+		written, err := inv.dests.Publish(inv.ctx, *headerFile, []byte(headers))
+		if ex.External && written {
 			inv.recordWrittenFile(headerPath)
+		}
+		if err != nil {
+			return err
 		}
 	}
 	failed := inv.opts.fail != failNever && resp.Status >= 400
@@ -236,11 +237,12 @@ func (inv *invocation) run() error {
 	sum := sha256.Sum256(received)
 	inv.transfer.EmittedBytes, inv.transfer.EmittedSHA256 = int64(len(received)), hex.EncodeToString(sum[:])
 	if output != nil {
-		if err := inv.dests.Publish(inv.ctx, *output, body.Bytes()); err != nil {
-			return err
-		}
-		if ex.External {
+		written, err := inv.dests.Publish(inv.ctx, *output, body.Bytes())
+		if ex.External && written {
 			inv.recordWrittenFile(outputPath)
+		}
+		if err != nil {
+			return err
 		}
 	} else {
 		if _, err := inv.stdout.Write(body.Bytes()); err != nil {
@@ -254,11 +256,12 @@ func (inv *invocation) run() error {
 		}
 	}
 	if jarFile != nil {
-		if err := inv.dests.Publish(inv.ctx, *jarFile, jar.netscape()); err != nil {
-			return err
-		}
-		if ex.External {
+		written, err := inv.dests.Publish(inv.ctx, *jarFile, jar.netscape())
+		if ex.External && written {
 			inv.recordWrittenFile(jarPath)
+		}
+		if err != nil {
+			return err
 		}
 	}
 	if failed {

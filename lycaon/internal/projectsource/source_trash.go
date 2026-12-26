@@ -327,7 +327,10 @@ func (s *SourceEffects) applyNativeTrash(ctx context.Context, row *sourceMutatio
 	plan.NativeTrash.Receipt = receipt
 	// Persist the recovery location even if the native service lost its final acknowledgement.
 	if err := s.Journal.update(ctx, row); err != nil {
-		return err
+		if moveErr == nil {
+			return fseffect.WithOutcome(fseffect.Made, err)
+		}
+		return fseffect.WithOutcome(fseffect.PerhapsMade, errors.Join(err, moveErr))
 	}
 	if plan.Disposal == sourceDisposalDiscard {
 		current, currentErr := fspath.EntryIdentity(plan.AbsPath)
@@ -346,7 +349,7 @@ func (s *SourceEffects) applyNativeTrash(ctx context.Context, row *sourceMutatio
 			}
 			return &sourceeffect.RecoveryUnavailableError{Cause: moveErr}
 		}
-		return errors.Join(ErrSourceMutationDiverged, moveErr, currentErr, publishedErr)
+		return fseffect.WithOutcome(fseffect.PerhapsMade, errors.Join(ErrSourceMutationDiverged, moveErr, currentErr, publishedErr))
 	}
 	current, statErr := fspath.EntryIdentity(plan.AbsPath)
 	if os.IsNotExist(statErr) || (statErr == nil && !fspath.SameEntryAcrossRestart(identity, current)) {

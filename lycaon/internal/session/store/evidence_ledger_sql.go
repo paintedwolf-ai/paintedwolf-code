@@ -33,6 +33,7 @@ type storedLineRangesPayload struct {
 	FrameIndex       int               `json:"frame_index,omitempty"`
 	UntrustedContent bool              `json:"untrusted_content,omitempty"`
 	ExternalCustody  bool              `json:"external_custody,omitempty"`
+	CustodyTree      bool              `json:"custody_tree,omitempty"`
 	CustodySeq       int               `json:"custody_seq,omitempty"`
 }
 
@@ -54,6 +55,7 @@ func evidenceLineRanges(rec evidence.Record) storedLineRangesPayload {
 		FrameIndex:       rec.FrameIndex,
 		UntrustedContent: aux.UntrustedContent,
 		ExternalCustody:  aux.ExternalCustody,
+		CustodyTree:      aux.CustodyTree,
 		CustodySeq:       aux.CustodySeq,
 	}
 }
@@ -98,6 +100,7 @@ func unmarshalEvidenceLineRanges(raw string, rec *evidence.Record) error {
 		PathRoots:        payload.PathRoots,
 		UntrustedContent: payload.UntrustedContent,
 		ExternalCustody:  payload.ExternalCustody,
+		CustodyTree:      payload.CustodyTree,
 		CustodySeq:       payload.CustodySeq,
 	})
 	rec.Surface = payload.Surface

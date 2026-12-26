@@ -1,0 +1,385 @@
+//go:build darwin || linux
+
+package toolhost
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/programtest"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourceeffect"
+	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+)
+
+const (
+	pageURL  = "https://pages.example.test/spec"
+	otherURL = "https://other.example.test/notes"
+	repoURL  = "https://code.example.test/repo.git"
+)
+
+// originFixture has two project files from outside, page.txt and other.txt,
+// and local.txt, beside the folders sub and shelf. sub/page.txt is local too.
+// The folder repo came from outside as a whole.
+func originFixture(t *testing.T) *programtest.Fixture {
+	t.Helper()
+	gittestsetup.Enable()
+	f := newComposedProgramFixture(t)
+	attachDurableRoot(t, f)
+	fillOriginFixture(t, f)
+	return f
+}
+
+func fillOriginFixture(t *testing.T, f *programtest.Fixture) {
+	t.Helper()
+	for _, dir := range []string{"sub", "shelf", "repo"} {
+		testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(f.Dir, dir), 0o700))
+	}
+	for _, name := range []string{"page.txt", "other.txt", "local.txt", "sub/page.txt", "repo/code.txt"} {
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(f.Dir, name), []byte("words of "+name+"\n"), 0o600))
+	}
+	recordOrigin(t, f, "page.txt", pageURL, false)
+	recordOrigin(t, f, "other.txt", otherURL, false)
+	recordOrigin(t, f, "repo", repoURL, true)
+}
+
+// startOriginRepository makes the project a repository that holds its local files.
+func startOriginRepository(t *testing.T, f *programtest.Fixture) {
+	t.Helper()
+	gittest.Init(t, f.Dir)
+	gittest.Run(t, f.Dir, "config", "user.name", "Test")
+	gittest.Run(t, f.Dir, "config", "user.email", "test@example.com")
+	gittest.Run(t, f.Dir, "add", "local.txt", "sub/page.txt")
+	gittest.Run(t, f.Dir, "commit", "-q", "-m", "start")
+}
+
+// recordOrigin leaves what an earlier download, or for a folder a clone, recorded.
+func recordOrigin(t *testing.T, f *programtest.Fixture, path, url string, folder bool) {
+	t.Helper()
+	_, err := sessionstore.NewSQL(f.Database).Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{
+		SessionID: f.Session, ChatSessionID: f.Session, ProjectDir: f.Dir,
+	}, evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{Path: path, Folder: folder, URLs: []string{url}}}})
+	testutil.FailErr(t, "record the origin of "+path, err)
+}
+
+// A file's origin follows the file however the command names its place and
+// whichever tool moves it, as far as an operation comes. A file that appears in
+// a folder from outside has the folder's origin, and one that appears where such
+// a folder was has none. Each line of a source is a command of its own.
+func TestCopiedMovedAndRemovedFilesHaveTheRightOrigin(t *testing.T) {
+	type origins map[string]string
+	const local = ""
+	for source, want := range map[string]struct {
+		status  int
+		origins origins
+	}{
+		`cp page.txt shelf; cd shelf; cp page.txt copy.txt`:  {0, origins{"shelf/copy.txt": pageURL, "copy.txt": local}},
+		`cd sub; mv page.txt other.txt`:                      {0, origins{"page.txt": pageURL, "sub/other.txt": local, "other.txt": otherURL}},
+		`cd sub; rm page.txt`:                                {0, origins{"page.txt": pageURL}},
+		`ln -s page.txt link; cp link copy.txt`:              {0, origins{"copy.txt": pageURL}},
+		`git init -q; git add .; git mv page.txt moved.txt`:  {0, origins{"page.txt": local, "moved.txt": pageURL}},
+		`cp -n local.txt page.txt`:                           {0, origins{"page.txt": pageURL}},
+		`rm -r repo`:                                         {0, origins{"repo": local, "repo/code.txt": local, "repo/new.txt": local}},
+		`rm repo/code.txt`:                                   {0, origins{"repo/code.txt": local, "repo/new.txt": repoURL}},
+		`mv repo moved`:                                      {0, origins{"repo/new.txt": local, "moved/code.txt": repoURL}},
+		"rm -r repo\nmkdir repo; cp page.txt local.txt repo": {0, origins{"repo/page.txt": pageURL, "repo/local.txt": local, "repo/new.txt": local}},
+		"mv repo shelf\nmv shelf rack":                       {0, origins{"repo/code.txt": local, "shelf/repo/code.txt": local, "rack/repo/code.txt": repoURL, "rack/new.txt": local}},
+		"cp -r sub repo\nmv repo rack":                       {0, origins{"rack/code.txt": repoURL, "rack/sub/page.txt": local, "rack/sub/new.txt": local}},
+		`cp page.txt missing.txt shelf`:                      {1, origins{"shelf/page.txt": pageURL, "shelf/missing.txt": local}},
+		`mv missing.txt page.txt shelf`:                      {1, origins{"page.txt": local, "shelf/page.txt": pageURL, "shelf/missing.txt": local}},
+		`mv page.txt sub/page.txt/inside`:                    {1, origins{"page.txt": pageURL, "sub/page.txt": local}},
+	} {
+		t.Run(source, func(t *testing.T) {
+			f := originFixture(t)
+			for line := range strings.SplitSeq(source, "\n") {
+				raw, err := f.Call(t, t.Context(), line)
+				testutil.FailErr(t, "run "+line, err)
+				if out := decodeProgramOutcome(t, raw); (out.Status != 0) != (want.status != 0) {
+					t.Fatalf("%s: status %d, stderr %q", line, out.Status, out.Stderr)
+				}
+			}
+			assertFileOrigins(t, f, want.origins)
+		})
+	}
+}
+
+// Between folders of different file systems a move is a copy and a removal.
+// When the removal fails, both files hold what came from outside.
+func TestAMoveThatOnlyCopiedLeavesBothOrigins(t *testing.T) {
+	f := originFixture(t)
+	locked := filepath.Join(f.Dir, "locked")
+	raw, err := f.Call(t, t.Context(), `mkdir locked; mv page.txt locked`)
+	testutil.FailErr(t, "fill the folder", err)
+	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+		t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
+	}
+	testutil.FailErr(t, "lock the folder", os.Chmod(locked, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	_, _ = f.Call(t, t.Context(), `mv locked/page.txt "$scratch/moved.txt"`)
+	for _, path := range []string{filepath.Join(locked, "page.txt"), filepath.Join(f.ScratchDir, "moved.txt")} {
+		_, err := os.Stat(path)
+		testutil.FailErr(t, "find "+path, err)
+	}
+	assertFileOrigins(t, f, map[string]string{"locked/page.txt": pageURL, "@scratch/moved.txt": pageURL})
+}
+
+// What a copy brought before it stopped has its origin, and what it did not
+// touch keeps one.
+func TestACopyThatStopsLeavesTheRightOrigins(t *testing.T) {
+	f := originFixture(t)
+	runOriginCommand(t, f, `mkdir repo/keep; cp page.txt repo/keep; cp local.txt repo`, false)
+	testutil.FailErr(t, "write an unreadable file", os.WriteFile(filepath.Join(f.Dir, "repo", "closed.txt"), nil, 0))
+	runOriginCommand(t, f, `cp -r repo twin`, true)
+	want := map[string]string{"repo/code.txt": repoURL, "repo/local.txt": "", "repo/keep/page.txt": pageURL}
+	for path, origin := range maps.Clone(want) {
+		copied := "twin" + strings.TrimPrefix(path, "repo")
+		if _, err := os.Stat(filepath.Join(f.Dir, copied)); err == nil {
+			want[copied] = origin
+		}
+	}
+	assertFileOrigins(t, f, want)
+}
+
+// A move reads nothing of what a folder holds, so neither its size nor a part
+// that cannot be read stops it.
+func TestAMovedFolderKeepsOriginsWithoutBeingRead(t *testing.T) {
+	f := originFixture(t)
+	raw, err := f.Call(t, t.Context(), `mkdir repo/keep; cp page.txt local.txt repo/keep`)
+	testutil.FailErr(t, "fill the folder", err)
+	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+		t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
+	}
+	testutil.FailErr(t, "close the folder", os.Chmod(filepath.Join(f.Dir, "repo", "keep"), 0))
+	t.Cleanup(func() {
+		for _, dir := range []string{"repo", "moved"} {
+			_ = os.Chmod(filepath.Join(f.Dir, dir, "keep"), 0o700)
+		}
+	})
+	raw, err = f.Call(t, t.Context(), `mv repo moved`)
+	testutil.FailErr(t, "move the folder", err)
+	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+		t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
+	}
+	assertFileOrigins(t, f, map[string]string{
+		"repo/code.txt": "", "repo/keep/page.txt": "",
+		"moved/code.txt": repoURL, "moved/keep/page.txt": pageURL, "moved/keep/local.txt": "", "moved/keep/new.txt": repoURL,
+	})
+}
+
+// The project itself can be the folder that a clone filled.
+func TestAProjectFilledFromOutsideGivesItsFilesTheirOrigin(t *testing.T) {
+	f := originFixture(t)
+	recordOrigin(t, f, ".", repoURL, true)
+	runOriginCommand(t, f, `cp sub/page.txt "$scratch"; echo own > sub/own.txt; echo own > "$scratch/own.txt"`, false)
+	assertFileOrigins(t, f, map[string]string{
+		"local.txt": repoURL, "sub/page.txt": repoURL, "@scratch/page.txt": repoURL, "sub/own.txt": "", "@scratch/own.txt": "",
+	})
+}
+
+// The object store has the origins of every file whose content was put in it,
+// and what Git takes from it has these. That holds for each work tree of the
+// repository, and in a later command.
+func TestContentKeepsItsOriginThroughTheObjectStore(t *testing.T) {
+	const local = ""
+	for source, want := range map[string]map[string]string{
+		`git add page.txt; echo edited > page.txt; git restore page.txt`:                       {"page.txt": pageURL},
+		"git add page.txt\necho edited > page.txt\ngit restore page.txt":                       {"page.txt": pageURL},
+		"git add other.txt; echo edited >> local.txt\ngit restore local.txt":                   {"local.txt": otherURL},
+		"cat page.txt >> local.txt\ngit restore local.txt":                                     {"local.txt": local},
+		"cat page.txt >> local.txt; git commit -qa -m page\ngit show HEAD:local.txt > new.txt": {"new.txt": pageURL},
+		"cat page.txt >> local.txt; git stash -q\ngit stash pop -q":                            {"local.txt": pageURL},
+		"cat page.txt >> local.txt; git commit -qa -m page; git worktree add \"$scratch/new\"\necho edited > \"$scratch/new/local.txt\"; git -C \"$scratch/new\" restore local.txt": {"@scratch/new/local.txt": pageURL, "@scratch/new/sub/page.txt": pageURL},
+		"cat page.txt >> local.txt; git commit -qa -m page; git checkout -q --detach HEAD^":                                                                                         {"local.txt": pageURL},
+		`git worktree add "$scratch/new"`: {"@scratch/new/local.txt": local},
+	} {
+		t.Run(source, func(t *testing.T) {
+			f := originFixture(t)
+			startOriginRepository(t, f)
+			for line := range strings.SplitSeq(source, "\n") {
+				raw, err := f.Call(t, t.Context(), line)
+				testutil.FailErr(t, "run "+line, err)
+				if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+					t.Fatalf("%s: status %d, stderr %q", line, out.Status, out.Stderr)
+				}
+			}
+			assertFileOrigins(t, f, want)
+		})
+	}
+}
+
+// A file that Git filled before it failed has the store's origin too.
+func TestAFileRestoredBeforeAFailureHasTheOriginOfTheStore(t *testing.T) {
+	f := originFixture(t)
+	raw, err := f.Call(t, t.Context(), `cp local.txt shelf; git init -q; git add local.txt shelf/local.txt`)
+	testutil.FailErr(t, "fill the store", err)
+	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+		t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
+	}
+	recordOrigin(t, f, ".git", repoURL, true)
+	for _, path := range []string{"local.txt", "shelf/local.txt"} {
+		testutil.FailErr(t, "edit "+path, os.WriteFile(filepath.Join(f.Dir, path), []byte("edited\n"), 0o600))
+	}
+	locked := filepath.Join(f.Dir, "shelf")
+	testutil.FailErr(t, "lock the folder", os.Chmod(locked, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	raw, err = f.Call(t, t.Context(), `git restore local.txt shelf/local.txt`)
+	if err == nil && decodeProgramOutcome(t, raw).Status == 0 {
+		t.Fatal("the operation did not fail")
+	}
+	content, err := os.ReadFile(filepath.Join(f.Dir, "local.txt"))
+	testutil.FailErr(t, "read the restored file", err)
+	if string(content) == "edited\n" {
+		t.Fatal("no file was restored before the failure")
+	}
+	assertFileOrigins(t, f, map[string]string{"local.txt": repoURL, "shelf/local.txt": ""})
+}
+
+// unsettledEffects fails after each file change is made.
+type unsettledEffects struct{ sourceeffect.Journal }
+
+type unsettledEffect struct{ sourceeffect.Pending }
+
+func (j unsettledEffects) PrepareEffect(ctx context.Context, plan sourceeffect.Plan) (sourceeffect.Pending, error) {
+	pending, err := j.Journal.PrepareEffect(ctx, plan)
+	return unsettledEffect{pending}, err
+}
+
+func (p unsettledEffect) Finish(ctx context.Context, err error) error {
+	return errors.Join(p.Pending.Finish(ctx, err), errors.New("the change was not recorded"))
+}
+
+// An operation that fails after its file is in place has given it an origin.
+func TestAFileThatIsThereHasItsOriginWhenTheOperationFails(t *testing.T) {
+	for source, want := range map[string]map[string]string{
+		`cp page.txt new.txt`:       {"page.txt": pageURL, "new.txt": pageURL},
+		`mv page.txt new.txt`:       {"page.txt": "", "new.txt": pageURL},
+		`cat page.txt > new.txt`:    {"new.txt": pageURL},
+		`cat local.txt > page.txt`:  {"page.txt": ""},
+		`cat page.txt >> local.txt`: {"local.txt": pageURL},
+	} {
+		t.Run(source, func(t *testing.T) {
+			f, journal, _, _ := composedMutationEntry(t)
+			for _, name := range []string{"page.txt", "local.txt"} {
+				testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(f.Dir, name), []byte("words of "+name+"\n"), 0o600))
+			}
+			recordOrigin(t, f, "page.txt", pageURL, false)
+			configure := f.Configure
+			f.Configure = func(tc *tools.ToolContext) {
+				configure(tc)
+				tc.Source.SourceMutations = unsettledEffects{journal}
+			}
+			raw, err := f.Call(t, t.Context(), source)
+			if err == nil && settledProgramOutcome(t, f, raw).Status == 0 {
+				t.Fatal("the operation did not fail")
+			}
+			assertFileOrigins(t, f, want)
+		})
+	}
+}
+
+// refusedEffects refuses each file change, while somebody else removes a file.
+type refusedEffects struct {
+	sourceeffect.Journal
+	removed string
+}
+
+func (j refusedEffects) PrepareEffect(context.Context, sourceeffect.Plan) (sourceeffect.Pending, error) {
+	return nil, errors.Join(errors.New("not approved"), os.Remove(j.removed))
+}
+
+// A move that is refused has moved nothing, also when its source is gone.
+func TestARefusedMoveChangesNoOrigin(t *testing.T) {
+	f, journal, _, _ := composedMutationEntry(t)
+	fillOriginFixture(t, f)
+	source := filepath.Join(f.Dir, "page.txt")
+	configure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		configure(tc)
+		tc.Source.SourceMutations = refusedEffects{journal, source}
+	}
+	raw, err := f.Call(t, t.Context(), `mv page.txt new.txt`)
+	if err == nil && settledProgramOutcome(t, f, raw).Status == 0 {
+		t.Fatal("the move was not refused")
+	}
+	if _, err := os.Stat(source); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the source is still there: %v", err)
+	}
+	assertFileOrigins(t, f, map[string]string{"page.txt": pageURL, "new.txt": ""})
+}
+
+type stoppedPublication struct{ command.ProgramProvenance }
+
+func (stoppedPublication) CommitProgramPublication(context.Context, string, string) error {
+	return errors.New("the host stopped")
+}
+
+// A command whose origins were staged when the host stopped has recorded them
+// after the restart, for whole folders too.
+func TestOriginsStagedBeforeARestartAreRecorded(t *testing.T) {
+	f := originFixture(t)
+	f.Runtime.Provenance = stoppedPublication{f.Runtime.Provenance}
+	if _, err := f.Call(t, t.Context(), `mv repo moved; cp page.txt local.txt moved; mkdir repo; cp other.txt repo`); err == nil {
+		t.Fatal("the host did not stop")
+	}
+	assertFileOrigins(t, f, map[string]string{"repo/code.txt": repoURL, "moved/code.txt": ""})
+	f.Runtime.Provenance = sessionstore.NewSQL(f.Database).Evidence
+	testutil.FailErr(t, "recover publications", f.Runtime.RecoverProgramPublications(t.Context(), func(context.Context, string) (string, error) { return f.OutputDir, nil }))
+	want := map[string]string{"repo/new.txt": "", "repo/other.txt": otherURL, "moved/code.txt": repoURL, "moved/page.txt": pageURL, "moved/local.txt": ""}
+	assertFileOrigins(t, f, want)
+	raw, err := f.Call(t, t.Context(), `cat moved/code.txt > copy.txt`)
+	testutil.FailErr(t, "read a moved file", err)
+	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+		t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
+	}
+	assertFileOrigins(t, f, map[string]string{"copy.txt": repoURL})
+}
+
+func assertFileOrigins(t *testing.T, f *programtest.Fixture, want map[string]string) {
+	t.Helper()
+	custody, err := sessionstore.NewSQL(f.Database).Evidence.ExternalCustody(t.Context(), f.Session, f.Dir)
+	testutil.FailErr(t, "read the origins", err)
+	for path, origin := range want {
+		if urls := slices.Sorted(slices.Values(custody.Of(path))); strings.Join(urls, " ") != origin {
+			t.Errorf("origin of %s = %v, want %q", path, urls, origin)
+		}
+	}
+}
+
+type unreadableOrigins struct{ command.ProgramProvenance }
+
+var errOriginsUnreadable = errors.New("origins cannot be read")
+
+func (unreadableOrigins) ExternalCustody(context.Context, string, string) (evidence.RecordedOrigins, error) {
+	return nil, errOriginsUnreadable
+}
+
+// Without the origin of the source, no file appears that would lack it, and the
+// agent reads why.
+func TestAFileOfUnreadableOriginStaysWhereItIs(t *testing.T) {
+	for _, source := range []string{`cp page.txt copy.txt`, `mv page.txt copy.txt`, `git restore local.txt`} {
+		f := originFixture(t)
+		startOriginRepository(t, f)
+		f.Runtime.Provenance = unreadableOrigins{f.Runtime.Provenance}
+		before := originFiles(t, f)
+		raw, err := f.Call(t, t.Context(), source)
+		testutil.FailErr(t, "run "+source, err)
+		if refusal := decodeProgramOutcome(t, raw).Refusal; refusal == nil || refusal.Code != policycode.FileOriginUnreadable.String() {
+			t.Errorf("%s was not refused for its unreadable origin: %+v", source, refusal)
+		}
+		if after := originFiles(t, f); !slices.Equal(after, before) {
+			t.Errorf("%s changed the files from %v to %v", source, before, after)
+		}
+	}
+}

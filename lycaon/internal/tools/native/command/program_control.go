@@ -123,12 +123,10 @@ func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.
 		if err := d.checkPreparedPolicy(ctx, tc, spec, request.EffectMode, request, d.paths.Cwd(), prepared.Review); err != nil {
 			return ownerFailure(err), err
 		}
-		return d.run.invokeWithFileCustody(ctx, spec.Name, prepared.Review.PathTargets, func() (toolcontract.ProducerResult, error) {
-			if !prefixCommands[spec.Name] {
-				noteJobNative(ctx, request.Argv.Values())
-			}
-			return prepared.Invoke(ctx, tc, streams)
-		})
+		if !prefixCommands[spec.Name] {
+			noteJobNative(ctx, request.Argv.Values())
+		}
+		return prepared.Invoke(ctx, tc, streams)
 	})
 }
 
@@ -201,7 +199,8 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 	tracker := d.run.beginOpTracker()
 	ctx = withOpTracker(ctx, tracker)
 	ctx = evidence.WithExchangeProvenanceObserver(ctx, tracker.addExchange)
-	ctx = evidence.WithContentFlowObserver(ctx, func(flow evidence.ContentFlow) { d.run.observeContentFlow(ctx, tracker, flow) })
+	ctx = evidence.WithContentReadObserver(ctx, func(path string) { tracker.addReadPath(d.run.normalizeProvenancePath(path)) })
+	ctx = evidence.WithFileChangeObserver(ctx, d.run.fileChangeObserver(ctx))
 	if request.StreamPreparation != nil {
 		var err error
 		streams, err = request.StreamPreparation.PrepareStreams(ctx)

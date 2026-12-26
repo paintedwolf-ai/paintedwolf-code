@@ -2,128 +2,323 @@ package command
 
 import (
 	"context"
+	"log/slog"
+	"maps"
+	"path"
+	"path/filepath"
 	"slices"
+	"sync"
 
-	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func (r *programRun) lookupCustodyURLs(ctx context.Context, normPaths []string) ([]string, error) {
+	if len(normPaths) == 0 {
+		return nil, nil
+	}
+	stored, err := r.storedCustody(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var urls []string
-	var storeQueryPaths []string
-	r.provenance.mu.Lock()
 	for _, p := range normPaths {
-		if p == "" {
-			continue
-		}
-		if inProg, ok := r.provenance.custodyFiles[p]; ok && len(inProg) > 0 {
-			urls = appendUniqueProvenanceStrings(urls, inProg...)
-		} else if !r.provenance.clearedFiles[p] {
-			urls = appendUniqueProvenanceStrings(urls, r.treeCustodyLocked(p)...)
-		}
-		if r.provenance.clearedFiles == nil || !r.provenance.clearedFiles[p] {
-			storeQueryPaths = appendUniqueProvenanceStrings(storeQueryPaths, p)
-		}
-	}
-	r.provenance.mu.Unlock()
-
-	store := r.custody
-	if store == nil || len(storeQueryPaths) == 0 {
-		return urls, nil
-	}
-	projDir := r.projectDir()
-	sessionIDs := []string{r.tc.Identity.SessionID}
-	if chatID := r.tc.ChatSessionID(); chatID != "" && chatID != r.tc.Identity.SessionID {
-		sessionIDs = append(sessionIDs, chatID)
-	}
-	for _, sid := range sessionIDs {
-		if sid == "" {
-			continue
-		}
-		found, err := store.ExternalCustodyURLsForPaths(ctx, sid, projDir, storeQueryPaths)
-		if err != nil {
-			return nil, err
-		}
-		urls = appendUniqueProvenanceStrings(urls, found...)
+		urls = appendUniqueProvenanceStrings(urls, r.provenance.origins.of(p, stored)...)
 	}
 	return urls, nil
 }
 
-type nativeFileCustody struct {
-	custody      string
-	sources      []string
-	destinations []string
-	urls         []string
+// storedCustody reads what the session and its chat had recorded about files.
+func (r *programRun) storedCustody(ctx context.Context) (evidence.RecordedOrigins, error) {
+	return r.storedCustodyFrom(ctx, r.custody)
 }
 
-func (r *programRun) prepareNativeFileCustody(ctx context.Context, name string, targets []commandprogram.PathTarget) (nativeFileCustody, error) {
-	if r == nil || len(targets) == 0 {
-		return nativeFileCustody{}, nil
-	}
-	spec, _ := r.catalogCommand(name)
-	plan := nativeFileCustody{custody: spec.Custody}
-	switch spec.Custody {
-	case toolcontract.FileCustodyRemove:
-		for _, target := range targets {
-			plan.sources = append(plan.sources, r.normalizeProvenancePath("", target.Path))
+func (r *programRun) storedCustodyFrom(ctx context.Context, store programCustodyReader) (evidence.RecordedOrigins, error) {
+	var stored sessionOrigins
+	for _, id := range slices.Compact([]string{r.tc.Identity.SessionID, r.tc.ChatSessionID()}) {
+		if id == "" || store == nil {
+			continue
 		}
-	case toolcontract.FileCustodyCopy, toolcontract.FileCustodyMove:
-		for _, target := range targets {
-			path := r.normalizeProvenancePath("", target.Path)
-			if path == "" {
+		origins, err := store.ExternalCustody(ctx, id, r.projectDir())
+		if err != nil {
+			return nil, err
+		}
+		stored = append(stored, origins)
+	}
+	return stored, nil
+}
+
+// sessionOrigins joins the records of a session and its chat.
+type sessionOrigins []evidence.RecordedOrigins
+
+func (s sessionOrigins) Of(path string) []string {
+	var urls []string
+	for _, origins := range s {
+		urls = appendUniqueProvenanceStrings(urls, origins.Of(path)...)
+	}
+	return urls
+}
+
+func (s sessionOrigins) Within(folder string) []evidence.FileOrigin {
+	var within []evidence.FileOrigin
+	for _, origins := range s {
+		within = append(within, origins.Within(folder)...)
+	}
+	return within
+}
+
+// fileChangeObserver follows the origin of files through the operations of one
+// command. The stored record is read once.
+func (r *programRun) fileChangeObserver(ctx context.Context) func() (func(...evidence.FileChange), error) {
+	return sync.OnceValues(func() (func(...evidence.FileChange), error) {
+		stored, err := r.storedCustody(ctx)
+		if err != nil {
+			return nil, unreadableOrigins(ctx, err)
+		}
+		return func(changes ...evidence.FileChange) {
+			for _, change := range changes {
+				r.recordFileChange(change, stored)
+			}
+		}, nil
+	})
+}
+
+// unreadableOrigins refuses an operation before its first effect.
+func unreadableOrigins(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	slog.ErrorContext(ctx, "the origins of files cannot be read", "error", err)
+	return &toolrejection.ToolReject{Code: policycode.FileOriginUnreadable, BeforeEffect: true}
+}
+
+func (r *programRun) recordFileChange(change evidence.FileChange, stored evidence.RecordedOrigins) {
+	origins := &r.provenance.origins
+	path := r.normalizeProvenancePath(change.Path)
+	switch change.Kind {
+	case evidence.FileWritten:
+		if urls := r.originsOfContent(change.From, stored); !slices.Equal(origins.of(path, stored), urls) {
+			origins.replace(path, urls, change.Folder)
+		}
+	case evidence.FileJoined:
+		urls := r.originsOfContent(change.From, stored)
+		for _, from := range change.From {
+			for _, inside := range origins.within(r.normalizeProvenancePath(from), stored) {
+				urls = appendUniqueProvenanceStrings(urls, inside.URLs...)
+			}
+		}
+		origins.add(path, urls, change.Folder)
+	case evidence.FileMoved:
+		if len(change.From) > 0 {
+			origins.move(r.normalizeProvenancePath(change.From[0]), path, change.Folder, stored)
+		}
+	case evidence.FileRemoved:
+		origins.replace(path, nil, change.Folder)
+	}
+}
+
+func (r *programRun) originsOfContent(paths []string, stored evidence.RecordedOrigins) []string {
+	var urls []string
+	for _, path := range paths {
+		urls = appendUniqueProvenanceStrings(urls, r.provenance.origins.of(r.normalizeProvenancePath(path), stored)...)
+		if content, err := filepath.EvalSymlinks(path); err == nil && content != path {
+			urls = appendUniqueProvenanceStrings(urls, r.provenance.origins.of(r.normalizeProvenancePath(content), stored)...)
+		}
+	}
+	return urls
+}
+
+// fileOrigins is what one program changed about where files came from.
+type fileOrigins struct {
+	mu      sync.Mutex
+	entries originEntries
+}
+
+// originEntry holds for one file, or for a folder and everything in it that
+// has no nearer entry.
+type originEntry struct {
+	urls   []string // empty when the content did not come from outside
+	folder bool
+	joined bool // the content joined what was there, so the stored origin holds too
+}
+
+type originEntries map[string]originEntry
+
+func (e originEntries) nearest(file string) (originEntry, bool) {
+	if entry, ok := e[file]; ok {
+		return entry, true
+	}
+	return e.folderAbove(file)
+}
+
+func (e originEntries) folderAbove(file string) (originEntry, bool) {
+	for dir := evidence.FolderOfKey(file); dir != ""; dir = evidence.FolderOfKey(dir) {
+		if entry := e[dir]; entry.folder {
+			return entry, true
+		}
+	}
+	return originEntry{}, false
+}
+
+// of is the origin of a file after what the program did to it.
+func (o *fileOrigins) of(file string, stored evidence.RecordedOrigins) []string {
+	if file == "" {
+		return nil
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.entries.of(file, stored)
+}
+
+func (e originEntries) of(file string, stored evidence.RecordedOrigins) []string {
+	entry, changed := e.nearest(file)
+	if changed && !entry.joined {
+		return slices.Clone(entry.urls)
+	}
+	return appendUniqueProvenanceStrings(stored.Of(file), entry.urls...)
+}
+
+// within lists what is recorded by itself inside a folder, each folder before
+// what it holds. Paths are those inside the folder.
+func (o *fileOrigins) within(folder string, stored evidence.RecordedOrigins) []evidence.FileOrigin {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.entries.within(folder, stored)
+}
+
+func (e originEntries) within(folder string, stored evidence.RecordedOrigins) []evidence.FileOrigin {
+	inside := map[string]bool{}
+	for _, origin := range stored.Within(folder) {
+		inside[origin.Path] = inside[origin.Path] || origin.Folder
+	}
+	for file, entry := range e {
+		if name, ok := evidence.KeyInFolder(folder, file); ok {
+			inside[name] = entry.folder
+		}
+	}
+	origins := make([]evidence.FileOrigin, 0, len(inside))
+	for _, name := range slices.Sorted(maps.Keys(inside)) {
+		origins = append(origins, evidence.FileOrigin{Path: name, Folder: inside[name], URLs: e.of(path.Join(folder, name), stored)})
+	}
+	return origins
+}
+
+// add records outside content that a file or folder received.
+func (o *fileOrigins) add(file string, urls []string, folder bool) {
+	if file == "" || len(urls) == 0 {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	entry, known := o.entries[file]
+	if !known {
+		above, changed := o.entries.folderAbove(file)
+		entry = originEntry{urls: above.urls, folder: folder, joined: !changed || above.joined}
+	}
+	entry.urls = appendUniqueProvenanceStrings(slices.Clone(entry.urls), urls...)
+	o.setLocked(file, entry)
+}
+
+// replace gives a file or folder the origin of its new content alone. Without
+// addresses it has none.
+func (o *fileOrigins) replace(file string, urls []string, folder bool) {
+	if file == "" {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.replaceLocked(file, urls, folder)
+}
+
+func (o *fileOrigins) replaceLocked(file string, urls []string, folder bool) {
+	if folder {
+		maps.DeleteFunc(o.entries, func(other string, _ originEntry) bool {
+			_, inside := evidence.KeyInFolder(file, other)
+			return inside
+		})
+	}
+	o.setLocked(file, originEntry{urls: slices.Clone(urls), folder: folder})
+}
+
+// move takes the origin of a file or folder, and of everything in it, to
+// another place, and leaves none behind.
+func (o *fileOrigins) move(from, to string, folder bool, stored evidence.RecordedOrigins) {
+	if from == "" || to == "" || from == to {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	urls := o.entries.of(from, stored)
+	var inside []evidence.FileOrigin
+	if folder {
+		inside = o.entries.within(from, stored)
+	}
+	o.replaceLocked(from, nil, folder)
+	o.replaceLocked(to, urls, folder)
+	for _, origin := range inside {
+		if file := path.Join(to, origin.Path); !slices.Equal(o.entries.of(file, stored), origin.URLs) {
+			o.replaceLocked(file, origin.URLs, origin.Folder)
+		}
+	}
+}
+
+func (o *fileOrigins) setLocked(file string, entry originEntry) {
+	if o.entries == nil {
+		o.entries = originEntries{}
+	}
+	o.entries[file] = entry
+}
+
+// changes lists the origins to record. One without an address is listed only
+// when a reader would otherwise find the origin of earlier content or of a
+// folder above.
+func (o *fileOrigins) changes(readStored func() (evidence.RecordedOrigins, error)) ([]evidence.FileOrigin, error) {
+	o.mu.Lock()
+	entries := maps.Clone(o.entries)
+	o.mu.Unlock()
+	origins := make([]evidence.FileOrigin, 0, len(entries))
+	if len(entries) == 0 {
+		return origins, nil
+	}
+	stored, err := readStored()
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range slices.Sorted(maps.Keys(entries)) {
+		entry := entries[file]
+		urls := entries.of(file, stored)
+		if len(urls) == 0 && !entries.hidesOrigin(file, stored) {
+			continue
+		}
+		origins = append(origins, evidence.FileOrigin{Path: file, Folder: entry.folder, URLs: append([]string{}, urls...)})
+		if !entry.folder || !entry.joined {
+			continue
+		}
+		// The new record of the folder would hide what was stored about its files.
+		for _, inside := range stored.Within(file) {
+			name := path.Join(file, inside.Path)
+			if _, own := entries[name]; own {
 				continue
 			}
-			if target.Write {
-				plan.destinations = appendUniqueProvenanceStrings(plan.destinations, path)
-			} else {
-				plan.sources = appendUniqueProvenanceStrings(plan.sources, path)
+			if nearest, _ := entries.nearest(name); nearest.joined {
+				origins = append(origins, evidence.FileOrigin{Path: name, Folder: inside.Folder, URLs: append([]string{}, entries.of(name, stored)...)})
 			}
 		}
-		if len(plan.destinations) == 0 && len(targets) >= 2 {
-			if last := r.normalizeProvenancePath("", targets[len(targets)-1].Path); last != "" {
-				plan.destinations = []string{last}
-				plan.sources = nil
-				for _, target := range targets[:len(targets)-1] {
-					plan.sources = appendUniqueProvenanceStrings(plan.sources, r.normalizeProvenancePath("", target.Path))
-				}
-			}
-		}
-		urls, err := r.lookupCustodyURLs(ctx, plan.sources)
-		if err != nil {
-			return nativeFileCustody{}, err
-		}
-		plan.urls = urls
 	}
-	return plan, nil
+	return origins, nil
 }
 
-func (p nativeFileCustody) apply(run *programRun) {
-	if p.custody == toolcontract.FileCustodyRemove || p.custody == toolcontract.FileCustodyMove {
-		for _, source := range p.sources {
-			if !slices.Contains(p.destinations, source) {
-				run.clearCustodyFile(source)
-			}
-		}
+// hidesOrigin reports whether a reader would find an origin at a path, or in
+// the folder there, without the path's own entry.
+func (e originEntries) hidesOrigin(file string, stored evidence.RecordedOrigins) bool {
+	above, changed := e.folderAbove(file)
+	if len(above.urls) > 0 {
+		return true
 	}
-	for _, destination := range p.destinations {
-		if len(p.urls) > 0 {
-			run.addCustodyFile(destination, p.urls)
-		} else {
-			run.clearCustodyFile(destination)
-		}
+	if changed && !above.joined {
+		return false
 	}
-}
-
-func (r *programRun) invokeWithFileCustody(ctx context.Context, action string, targets []commandprogram.PathTarget, invoke func() (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
-	plan, err := r.prepareNativeFileCustody(ctx, action, targets)
-	if err != nil {
-		result := ownerFailure(err)
-		result.EffectCertainty = toolcontract.EffectNone
-		return result, err
-	}
-	result, err := invoke()
-	if err == nil && result.Status == 0 {
-		plan.apply(r)
-	}
-	return result, err
+	return len(stored.Of(file)) > 0 || e[file].folder &&
+		slices.ContainsFunc(stored.Within(file), func(origin evidence.FileOrigin) bool { return len(origin.URLs) > 0 })
 }
