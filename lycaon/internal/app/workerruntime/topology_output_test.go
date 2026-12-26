@@ -1,7 +1,6 @@
 package workerruntime
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -133,14 +132,12 @@ func TestOptionsJudgeKeepsStageResultDespiteUnrelatedFinishedWorker(t *testing.T
 
 			reg, err := workflowdef.RegistryFromDirs("")
 			testutil.FailErr(t, "load shipped workflows", err)
-			optionsManifest, ok := reg.Get("options", "1.0.1")
-			if !ok {
-				t.Fatal("shipped options 1.0.1 manifest not found")
-			}
+			optionsManifest, err := reg.Get("options", "1.0.1")
+			testutil.FailErr(t, "shipped options 1.0.1 manifest", err)
 
 			makeMgr := func() (*workflow.RunManager, *runstate.Repository, *store.Repositories) {
 				sessStore := store.NewSQL(sqlDB)
-				wfStore := workflowpersistence.NewSQLRunRepository(sqlDB)
+				wfStore := workflowpersistence.New(sqlDB)
 				mgr := workflow.NewManager(wfStore, sessStore, reg, nil)
 				condReg, regErr := conditions.NewDefaultRegistry(conditionstest.Dependencies())
 				testutil.FailErr(t, "conditions.NewDefaultRegistry", regErr)
@@ -153,12 +150,12 @@ func TestOptionsJudgeKeepsStageResultDespiteUnrelatedFinishedWorker(t *testing.T
 			testutil.FailErr(t, "create session", err)
 
 			// Seed a user message and an unrelated finished worker summary in the transcript.
-			testutil.FailErr(t, "append user message", sessStore.Transcript.AppendMessage(ctx, sess.ID, api.Message{
-				ID: "msg-user-1", Role: api.RoleUser, Content: "compare architecture options",
+			testutil.FailErr(t, "append user message", sessStore.Transcript.AppendMessages(ctx, sess.ID, api.Message{
+				ID: "msg-user-1", Role: api.MessageRoleUser, Content: "compare architecture options",
 			}))
-			testutil.FailErr(t, "append unrelated worker summary", sessStore.Transcript.AppendMessage(ctx, sess.ID, api.Message{
+			testutil.FailErr(t, "append unrelated worker summary", sessStore.Transcript.AppendMessages(ctx, sess.ID, api.Message{
 				ID:   "msg-unrelated-worker",
-				Role: api.RoleSystem,
+				Role: api.MessageRoleSystem,
 				WorkerSummary: &api.WorkerSummary{
 					JobID:     "job-unrelated",
 					AgentType: "repo-researcher",

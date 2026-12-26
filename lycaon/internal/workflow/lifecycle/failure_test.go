@@ -99,6 +99,7 @@ func TestRecoverTerminalChildrenReleasesPausedParent(t *testing.T) {
 				Status: api.WorkflowRunStatusRunning, CurrentPhase: "research", ParentRunID: &parent.ID,
 			}
 			testutil.FailErr(t, "create child", mgr.Store.State.CreateState(t.Context(), child, projectDir, nil))
+			testutil.FailErr(t, "bind child_run.id on parent", mgr.Store.State.UpdateVars(t.Context(), parent, projectDir, workflow.SetChildRunIDVar(nil, child.ID)))
 
 			now := time.Now().UTC()
 			child.Status = status

@@ -379,7 +379,7 @@ func TestUpgrade102BackfillsPausedChildIDAndPreventsDuplicateChildAfterHoldResum
 			INSERT INTO workflow_runs (
 				id, session_id, project_id, workflow_id, workflow_version, attach_policy, status,
 				parent_run_id, revision, current_phase, project_dir, vars_json, created_at, updated_at
-			) VALUES (?, ?, ?, ?, '1.0.0', 'exclusive', ?, ?, 1, ?, '', ?, ?, ?)`,
+			) VALUES (?, ?, ?, ?, '1.0.0', '', ?, ?, 1, ?, '', ?, ?, ?)`,
 			id, sessionID, projectID, func() string {
 				if parentID != "" {
 					return "child-x"
