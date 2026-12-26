@@ -233,13 +233,13 @@ func (d *StagedDelivery) DeliverCommitted() {
 }
 
 func (c Change) validate() error {
-	if strings.TrimSpace(c.RootID) == "" || strings.TrimSpace(c.Path) == "" {
+	if strings.TrimSpace(c.RootID) == "" || c.Path == "" {
 		return fmt.Errorf("sourcefeed: root_id and path are required")
 	}
 	switch c.Op {
 	case api.SourceChangeOpWrite, api.SourceChangeOpCreate, api.SourceChangeOpDelete:
 	case api.SourceChangeOpRename:
-		if strings.TrimSpace(c.FromPath) == "" {
+		if c.FromPath == "" {
 			return fmt.Errorf("sourcefeed: from_path is required for rename")
 		}
 	default:
@@ -267,9 +267,9 @@ func (c Change) event() api.SourceChange {
 	}
 	return api.SourceChange{
 		RootID:      strings.TrimSpace(c.RootID),
-		Path:        filepath.ToSlash(strings.TrimSpace(c.Path)),
+		Path:        filepath.ToSlash(c.Path),
 		FromRootID:  strings.TrimSpace(c.FromRootID),
-		FromPath:    filepath.ToSlash(strings.TrimSpace(c.FromPath)),
+		FromPath:    filepath.ToSlash(c.FromPath),
 		Op:          c.Op,
 		Origin:      c.Origin,
 		IsDir:       isDir,

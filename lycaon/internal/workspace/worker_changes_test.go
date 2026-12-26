@@ -26,7 +26,7 @@ func TestComputeWorkerTreeChangesUnsupportedAndHelpers(t *testing.T) {
 	// cleanWorkerRel edge cases.
 	for in, want := range map[string]string{
 		"":              "",
-		"   ":           "",
+		"   ":           "   ",
 		".":             "",
 		"/":             "",
 		"..":            "",
@@ -157,8 +157,11 @@ func TestComputeWorkerTreeChangesLayeredConsumerBranch(t *testing.T) {
 	t.Cleanup(func() { sharedBranchViews.Delete(cleanRoot) })
 
 	// Perform layered mutations: added, modified, deleted (base), ephemeral create+delete, renamed, and directory.
-	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: rootID, Rel: "added.txt"}, []byte("added\n"), 0o644)
-	testutil.FailErr(t, "write added", err)
+	added := []string{"added.txt", " ", "z", " z", "z "}
+	for _, name := range added {
+		_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: rootID, Rel: name}, []byte(name+"\n"), 0o644)
+		testutil.FailErr(t, "write added", err)
+	}
 	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: rootID, Rel: "edit.txt"}, []byte("after\n"), 0o644)
 	testutil.FailErr(t, "write edit", err)
 	testutil.FailErr(t, "unlink gone", core.Unlink(layeredfs.QualifiedPath{RootID: rootID, Rel: "gone.txt"}, false))
@@ -184,10 +187,15 @@ func TestComputeWorkerTreeChangesLayeredConsumerBranch(t *testing.T) {
 	}
 	byPath := make(map[string]WorkerFileChange, len(set.Files))
 	for _, f := range set.Files {
+		if _, ok := byPath[f.Path]; ok {
+			t.Fatalf("repeated change for %q", f.Path)
+		}
 		byPath[f.Path] = f
 	}
-	if got := byPath["added.txt"]; got.Kind != WorkerChangeAdded {
-		t.Fatalf("added.txt = %+v, want added", got)
+	for _, name := range added {
+		if got := byPath[name]; got.Kind != WorkerChangeAdded || got.RootID != rootID {
+			t.Fatalf("%q = %+v, want added in %s", name, got, rootID)
+		}
 	}
 	if got := byPath["edit.txt"]; got.Kind != WorkerChangeChanged {
 		t.Fatalf("edit.txt = %+v, want changed", got)
