@@ -1112,9 +1112,6 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 			t.Fatalf("job[%d] %s terminal notices=%d, want 1", i, id, harness.terminals[id])
 		}
 	}
-	if len(harness.armed) != fanoutWidth {
-		t.Fatalf("armed progress closures = %d, want %d", len(harness.armed), fanoutWidth)
-	}
 
 	// Explicit context.Canceled failure projects failure + proof without waking the coordinator.
 	cancelJobID := roundsEnqueueTask(t, q, api.WorkerTask{Brief: "explicit cancel no wake"})

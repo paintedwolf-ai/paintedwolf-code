@@ -49,8 +49,8 @@ func TestCurrentProgressSnapshotUsesRootStoreIndependentlyOfHistory(t *testing.T
 	_, err := sqlDB.ExecContext(t.Context(), `
 INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
 VALUES ('worker-one', ?, 'root', 'researcher', 'complete', 'inspect', 'inspect', '2026-01-01T00:00:00Z');
-INSERT INTO workers (id, project_id, session_id, name, agent_type, scope_mode, created_at, updated_at)
-VALUES ('w-1', ?, 'root', 'scout', 'researcher', 'read', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+INSERT INTO workers (id, project_id, session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at)
+VALUES ('w-1', ?, 'root', 'scout', 'researcher', 'read', 'op-w-1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
 INSERT INTO worker_rounds (worker_id, ordinal, job_id, brief, operation_id, created_at, settled_at)
 VALUES ('w-1', 1, 'worker-one', 'inspect', 'op-1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z');
 INSERT INTO worker_results (id, worker_job_id, status, result_json, created_at)

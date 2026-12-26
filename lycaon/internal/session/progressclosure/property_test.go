@@ -175,7 +175,7 @@ func runProgressClosureProperty(t *testing.T, pipeline *oar.GuardPipeline, seed 
 		handle := fmt.Sprintf("%s#%d", name, round.Ordinal)
 		resultJSON := fmt.Sprintf(`{"status":%q,"summary":"finished %s"}`, status, name)
 		if damaged {
-			resultJSON = "{corrupt json"
+			resultJSON = `{"status":123}`
 		}
 		_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, worker_attempt_id, status, result_json, created_at)
 		VALUES (?, ?, ?, ?, ?, ?)`, handle, jobID, attemptID, resRowStatus, resultJSON, now)

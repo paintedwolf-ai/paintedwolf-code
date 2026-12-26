@@ -77,43 +77,6 @@ func (s *proofCountSessions) EnvelopeForTerminal(context.Context, string, string
 	return anchor.Envelope{}
 }
 
-func (s *proofCountSessions) Arm(_ context.Context, _ string, jobID string) {
-	s.armedJobs = append(s.armedJobs, jobID)
-}
-
-// Only work that completed latches the parent checklist; a partial, failed,
-// or cancelled leg has closed nothing and its resume must not be blocked.
-func TestOnlyCompletedWorkArmsTheProgressLatch(t *testing.T) {
-	for _, tc := range []struct {
-		status string
-		armed  bool
-	}{
-		{"complete", true},
-		{"open", true},
-		{"partial", false},
-		{"needs_decision", false},
-		{"cancelled", false},
-	} {
-		t.Run(tc.status, func(t *testing.T) {
-			sessions := &proofCountSessions{shouldNudge: true}
-			bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions}
-			if err := bridge.OnWorkerComplete(t.Context(), "job-1", api.WorkerResult{Status: tc.status}); err != nil {
-				t.Fatalf("OnWorkerComplete: %v", err)
-			}
-			if armed := len(sessions.armedJobs) == 1 && sessions.armedJobs[0] == "job-1"; armed != tc.armed {
-				t.Fatalf("%s armed jobs = %v want armed=%v", tc.status, sessions.armedJobs, tc.armed)
-			}
-		})
-	}
-	sessions := &proofCountSessions{shouldNudge: true}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions}
-	if err := bridge.OnWorkerFailed(t.Context(), "job-1", errors.New("provider failed")); err != nil {
-		t.Fatalf("OnWorkerFailed: %v", err)
-	}
-	if len(sessions.armedJobs) != 0 {
-		t.Fatalf("failed worker armed %v", sessions.armedJobs)
-	}
-}
 
 func TestOnWorkerCompleteRecordsTerminalProofOnce(t *testing.T) {
 	sessions := &proofCountSessions{shouldNudge: true}

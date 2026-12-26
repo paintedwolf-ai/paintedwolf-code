@@ -36,7 +36,7 @@ func TestChecklistReconcileNudgeFiresOnOpenSteps(t *testing.T) {
 		progress.RowSpec{Label: "wire the handler"},
 		progress.RowSpec{Label: "add tests"},
 	)
-	mgr := newClosureGuardManager(t, store)
+	mgr, _ := newClosureGuardManager(t, store)
 
 	mgr.Stops.QueueChecklistReconcileNudge(t.Context(), "root-1")
 
@@ -55,7 +55,7 @@ func TestChecklistReconcileNudgeSilentWhenAllTerminal(t *testing.T) {
 		progress.UpdateRowSpec{ID: seeded.Rows[0].ID, State: progresstest.State("done")},
 		progress.UpdateRowSpec{ID: seeded.Rows[1].ID, State: progresstest.State("na")},
 	)
-	mgr := newClosureGuardManager(t, store)
+	mgr, _ := newClosureGuardManager(t, store)
 
 	mgr.Stops.QueueChecklistReconcileNudge(t.Context(), "root-1")
 
@@ -66,7 +66,7 @@ func TestChecklistReconcileNudgeSilentWhenAllTerminal(t *testing.T) {
 
 func TestChecklistReconcileNudgeSilentWhenProgressMissing(t *testing.T) {
 	store := progresstest.New(t, "root-1")
-	mgr := newClosureGuardManager(t, store)
+	mgr, _ := newClosureGuardManager(t, store)
 
 	mgr.Stops.QueueChecklistReconcileNudge(t.Context(), "root-1")
 
@@ -84,7 +84,7 @@ func TestChecklistReconcileNudgeIgnoresOptionalOnlyRemainder(t *testing.T) {
 	progresstest.UpdateRows(t, store, "root-1",
 		progress.UpdateRowSpec{ID: seeded.Rows[0].ID, State: progresstest.State("done")},
 	)
-	mgr := newClosureGuardManager(t, store)
+	mgr, _ := newClosureGuardManager(t, store)
 
 	mgr.Stops.QueueChecklistReconcileNudge(t.Context(), "root-1")
 

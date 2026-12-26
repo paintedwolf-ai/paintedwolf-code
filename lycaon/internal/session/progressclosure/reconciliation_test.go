@@ -322,7 +322,7 @@ func TestDamagedResultJSONIsOwedAndClearedByAccounting(t *testing.T) {
 	f := newAckFixture(t)
 	f.seedRows(t, progress.RowSpec{Label: "Deliver"})
 	_, healthyHandle := f.seedWorkerResult(t, "session", "healthy", "child-1", "job-healthy")
-	_, damagedHandle := f.seedWorkerResultWithJSON(t, "session", "damaged", "child-2", "job-damaged", `{not valid json`, true)
+	_, damagedHandle := f.seedWorkerResultWithJSON(t, "session", "damaged", "child-2", "job-damaged", `{"status":123}`, true)
 
 	rec, err := f.closure.Reconciliation(t.Context(), "session")
 	testutil.FailErr(t, "damaged row must not fail reconciliation", err)
