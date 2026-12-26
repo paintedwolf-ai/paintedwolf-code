@@ -19,8 +19,8 @@ type Props = {
   onEndArrange: () => void;
   onSetPaused: (paused: boolean) => void;
   onFireNow: (itemId: string) => void;
-  onRemove: (itemId: string) => void;
-  onUpdate: (itemId: string, text: string) => void;
+  onRemove: (itemId: string) => Promise<boolean> | void;
+  onUpdate: (itemId: string, text: string) => Promise<boolean> | void;
   onReorder: (orderedIds: string[]) => void;
   onLink: (itemIds: string[]) => void;
   onUnlink: (itemIds: string[]) => void;
@@ -79,10 +79,14 @@ export function QueuePopover(props: Props) {
     return "idle";
   };
 
+  let savingEditId: string | null = null;
+  let editGeneration = 0;
+
   const closeEdit = () => {
     if (editingId() == null) return;
     const id = editingId();
     const restore = document.activeElement === editEl;
+    editGeneration += 1;
     setEditingId(null);
     props.onEndArrange();
     if (restore) restoreRow(id);
@@ -92,6 +96,7 @@ export function QueuePopover(props: Props) {
     if (props.sending) return;
     if (editingId() === item.id) return;
     closeEdit();
+    editGeneration += 1;
     setEditingId(item.id);
     props.onBeginArrange();
     queueMicrotask(() => {
@@ -101,12 +106,33 @@ export function QueuePopover(props: Props) {
   };
 
   const saveEdit = (item: QueueItem) => {
-    if (editingId() !== item.id) return;
+    if (editingId() !== item.id || savingEditId === item.id) return;
     const value = editEl?.value.trim() ?? "";
+    const gen = editGeneration;
+    const finish = (res: Promise<boolean> | void) => {
+      if (res && typeof res.then === "function") {
+        savingEditId = item.id;
+        void res
+          .then((ok) => {
+            const currentValue = editEl?.value.trim() ?? "";
+            if (ok && editingId() === item.id && editGeneration === gen && currentValue === value) {
+              closeEdit();
+            }
+          })
+          .finally(() => {
+            if (savingEditId === item.id) savingEditId = null;
+          });
+        return;
+      }
+      closeEdit();
+    };
     if (!value) {
-      props.onRemove(item.id);
-    } else if (value !== item.text) {
-      props.onUpdate(item.id, value);
+      finish(props.onRemove(item.id));
+      return;
+    }
+    if (value !== item.text) {
+      finish(props.onUpdate(item.id, value));
+      return;
     }
     closeEdit();
   };

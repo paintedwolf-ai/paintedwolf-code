@@ -6459,6 +6459,11 @@ CREATE TABLE IF NOT EXISTS command_completions (
     PRIMARY KEY (session_id, handle)
 ) STRICT, WITHOUT ROWID;
 
+-- A session's next-turn queue that starts nothing until the person lets it go.
+CREATE TABLE IF NOT EXISTS queue_holds (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS coordinator_completion_cues (
     session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
     intent_id TEXT NOT NULL DEFAULT '',

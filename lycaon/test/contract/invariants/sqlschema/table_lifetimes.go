@@ -156,6 +156,7 @@ var tableLifetimes = map[string]tableLifetime{
 	"pending_compaction_spill_refs":   cascadeOwnedBy("sessions"),
 	"content_blob_objects":            cascadeOwnedBy("projects"),
 	"coordinator_completion_cues":     cascadeOwnedBy("sessions"),
+	"queue_holds":                     cascadeOwnedBy("sessions"),
 	"credential_authored_values":      cascadeOwnedBy("projects"),
 	"draft_versions":                  cascadeOwnedBy("sessions"),
 	"editor_document_changes":         cascadeOwnedBy("editor_documents"),
