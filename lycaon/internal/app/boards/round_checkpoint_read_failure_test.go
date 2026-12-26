@@ -132,6 +132,25 @@ func TestRoundCheckpointReadFailureRefusesLanding(t *testing.T) {
 		t.Errorf("settled round without a checkpoint opened %q", manifest.CheckpointID)
 	}
 
+	// The migration records the number of owners before any of their
+	// references can be released. Only a sole owner can use the folder ID.
+	for _, owners := range []int{1, 2} {
+		_, err := database.ExecContext(ctx, `UPDATE worker_rounds SET checkpoint_id = NULL,
+			legacy_folder_owners = ? WHERE job_id = ?`, owners, job2)
+		testutil.FailErr(t, "load migrated round", err)
+		migrated := *round1Task
+		migrated.ID = job2
+		_, manifest, found, readErr := session.OpenTaskCheckpointStore(ctx, &migrated, "")
+		releaseErr := workerrecords.CheckBranchRelease(ctx, queries, job2)
+		if owners == 1 {
+			if readErr != nil || !found || manifest.CheckpointID != "chk-round-2" || releaseErr != nil {
+				t.Fatalf("sole owner: checkpoint=%q found=%v read=%v release=%v", manifest.CheckpointID, found, readErr, releaseErr)
+			}
+		} else if readErr == nil || manifest.CheckpointID != "" || releaseErr == nil {
+			t.Fatalf("shared folder: checkpoint=%q read=%v release=%v", manifest.CheckpointID, readErr, releaseErr)
+		}
+	}
+
 	// Make reading worker_rounds fail; round 1 must refuse rather than fall back to chk-round-2.
 	testutil.FailErr(t, "close db to fail round reads", database.Close())
 	if _, manifest, _, err := session.OpenTaskCheckpointStore(t.Context(), round1Task, ""); err == nil || !strings.Contains(err.Error(), job1) {
