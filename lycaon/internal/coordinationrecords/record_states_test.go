@@ -34,6 +34,10 @@ func (r workerRoster) WorkerRecords(context.Context, string) ([]workerrecords.Wo
 	return nil, nil
 }
 
+func (r workerRoster) WorkerReadPaths(context.Context, string) ([]string, bool, error) {
+	return nil, true, nil
+}
+
 func (r workerRoster) Reservations(context.Context, string) ([]api.BoardReservationEntry, error) {
 	return r.reservations, nil
 }
@@ -216,6 +220,10 @@ func (e emptySources) WorkerRecords(context.Context, string) ([]workerrecords.Wo
 
 func (e emptySources) WorkerRounds(context.Context, string) ([]workerrecords.Round, []workerrecords.Message, error) {
 	return nil, nil, e.err
+}
+
+func (e emptySources) WorkerReadPaths(context.Context, string) ([]string, bool, error) {
+	return nil, true, e.err
 }
 
 func (e emptySources) Reservations(context.Context, string) ([]api.BoardReservationEntry, error) {

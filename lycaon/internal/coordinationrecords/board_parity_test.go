@@ -19,6 +19,8 @@ type stubWorkerSource struct {
 	records      []workerrecords.Worker
 	rounds       map[string][]workerrecords.Round
 	messages     map[string][]workerrecords.Message
+	readPaths    map[string][]string
+	readMissing  map[string]bool
 	reservations []api.BoardReservationEntry
 }
 
@@ -33,6 +35,12 @@ func (s *stubWorkerSource) WorkerRecords(_ context.Context, _ string) ([]workerr
 }
 func (s *stubWorkerSource) WorkerRounds(_ context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error) {
 	return s.rounds[workerID], s.messages[workerID], nil
+}
+func (s *stubWorkerSource) WorkerReadPaths(_ context.Context, jobID string) ([]string, bool, error) {
+	if s.readMissing[jobID] {
+		return nil, false, nil
+	}
+	return s.readPaths[jobID], true, nil
 }
 func (s *stubWorkerSource) Reservations(_ context.Context, _ string) ([]api.BoardReservationEntry, error) {
 	return s.reservations, nil
@@ -345,5 +353,64 @@ func TestEachWorkerOnceSQLKeysetAndAttentionOrder(t *testing.T) {
 	}
 	if duplicates == 0 && len(offsetSeen) == 45 {
 		t.Fatal("control failed: SQL OFFSET paging over mutable attention order should duplicate or skip a moved worker")
+	}
+}
+
+func TestWorkerPathsReadsByRoundReportsGapsAndPreservesTrailingSpace(t *testing.T) {
+	ctx := t.Context()
+	// 12 paths exceeds the board roster display limit (MaxPaths = 5).
+	manyRound1 := make([]string, 0, 12)
+	for i := 0; i < 12; i++ {
+		manyRound1 = append(manyRound1, fmt.Sprintf("src/r1_%02d.go", i))
+	}
+	round2Paths := []string{"src/r2_only.go", "src/trailing "}
+
+	src := &stubWorkerSource{
+		// BoardWorkers intentionally carries only a truncated display list on the latest job
+		// to prove worker_paths does not read from BoardWorkers.
+		workers: []api.BoardWorker{
+			{WorkerID: "w-1", Name: "scout", LatestJobID: "job-r2", ReadPaths: []string{"src/truncated_display_only.go"}},
+		},
+		tasks: []api.WorkerTask{
+			{ID: "job-r1", WorkerRecordID: "w-1", WorkspaceRootID: "root-a"},
+			{ID: "job-r2", WorkerRecordID: "w-1", WorkspaceRootID: "root-a"},
+			{ID: "job-r3-missing", WorkerRecordID: "w-1", WorkspaceRootID: "root-a"},
+		},
+		readPaths: map[string][]string{
+			"job-r1": manyRound1,
+			"job-r2": round2Paths,
+		},
+		readMissing: map[string]bool{
+			"job-r3-missing": true,
+		},
+	}
+
+	readers := &recordrelations.Readers{}
+	Bind(readers, Deps{
+		RootSessionID: "sess-1",
+		Workers:       src,
+	})
+	rows, gaps, err := readers.WorkerPaths(ctx, recordrelations.Request{})
+	if err != nil {
+		t.Fatalf("WorkerPaths: %v", err)
+	}
+
+	byTask := map[string][]string{}
+	for _, r := range rows {
+		if r.Kind == "read" {
+			byTask[r.TaskId] = append(byTask[r.TaskId], r.Path)
+		}
+	}
+	if len(byTask["job-r1"]) != 12 {
+		t.Fatalf("job-r1 read paths = %d (%v), want all 12 paths", len(byTask["job-r1"]), byTask["job-r1"])
+	}
+	if len(byTask["job-r2"]) != 2 || byTask["job-r2"][0] != "src/r2_only.go" || byTask["job-r2"][1] != "src/trailing " {
+		t.Fatalf("job-r2 read paths = %q, want [\"src/r2_only.go\" \"src/trailing \"]", byTask["job-r2"])
+	}
+	if len(byTask["job-r3-missing"]) != 0 {
+		t.Fatalf("job-r3-missing read paths = %v, want empty", byTask["job-r3-missing"])
+	}
+	if len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonNotRetained || gaps[0].Subject != "job-r3-missing" {
+		t.Fatalf("gaps = %+v, want 1 not_retained gap for job-r3-missing", gaps)
 	}
 }

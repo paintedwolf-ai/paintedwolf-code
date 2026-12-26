@@ -42,24 +42,31 @@ func (l *TouchLedger) RecordTouch(jobID, relPath string) {
 	l.byJob[jobID][relPath] = struct{}{}
 }
 
-// Paths returns sorted touched paths for jobID.
-func (l *TouchLedger) Paths(jobID string) []string {
+// Lookup returns sorted touched paths for jobID and whether jobID has a live
+// record in the ledger.
+func (l *TouchLedger) Lookup(jobID string) ([]string, bool) {
 	if l == nil {
-		return nil
+		return nil, false
 	}
 	jobID = strings.TrimSpace(jobID)
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	paths := l.byJob[jobID]
-	if len(paths) == 0 {
-		return nil
+	paths, ok := l.byJob[jobID]
+	if !ok {
+		return nil, false
 	}
 	out := make([]string, 0, len(paths))
 	for p := range paths {
 		out = append(out, p)
 	}
 	sort.Strings(out)
-	return out
+	return out, true
+}
+
+// Paths returns sorted touched paths for jobID.
+func (l *TouchLedger) Paths(jobID string) []string {
+	paths, _ := l.Lookup(jobID)
+	return paths
 }
 
 // ClearJob removes all touches for a promoted or canceled worker job.
