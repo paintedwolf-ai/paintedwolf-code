@@ -65,7 +65,7 @@ func VerifyDisposal(ctx context.Context, roots []projectroot.RootRef, branch str
 		}
 		if err := record.EachIdentity(ctx, roots, func(e Entry) error {
 			name := FileName{RootID: e.RootID, Rel: e.ScopeRel}
-			if e.Deleted {
+			if e.File.Deleted {
 				delete(files, name)
 			} else if _, ok := files[name]; !ok {
 				files[name] = ProvenFile{}
