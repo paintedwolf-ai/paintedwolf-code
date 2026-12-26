@@ -190,7 +190,7 @@ func TestRecordDeliveryCreditAndCitationGrounding(t *testing.T) {
 		},
 		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ScanFindingsRow{
-				{ScanId: "scan-1", Fingerprint: "fp-1", Scanner: "gosec", Kind: "static", RuleId: "G101", Severity: "high", State: "open", Summary: "hardcoded check"},
+				{ScanId: "scan-1", Fingerprint: "fp-1", Scanner: "gosec", Kind: "sast", RuleId: "G101", Severity: "high", State: "open", Summary: "hardcoded check"},
 			}, nil, nil
 		},
 	}
