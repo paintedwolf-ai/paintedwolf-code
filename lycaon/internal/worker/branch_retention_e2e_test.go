@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"database/sql"
+	"errors"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
@@ -19,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -645,5 +647,107 @@ func TestBranchEvictionRequiresRecoveryCapability(t *testing.T) {
 	testutil.FailErr(t, "read retained branch", err)
 	if string(contents) != "retain" {
 		t.Fatalf("branch contents = %q", contents)
+	}
+}
+
+func TestMergePlanPreservesSharedFileAcrossClearAndRebuild(t *testing.T) {
+	ctx := t.Context()
+	project := t.TempDir()
+	testutil.FailErr(t, "seed shared.go", os.WriteFile(filepath.Join(project, "shared.go"), []byte("package p\nconst S = 0\n"), 0o600))
+	testutil.FailErr(t, "seed a.go", os.WriteFile(filepath.Join(project, "a.go"), []byte("package p\nconst A = 0\n"), 0o600))
+	testutil.FailErr(t, "seed b.go", os.WriteFile(filepath.Join(project, "b.go"), []byte("package p\nconst B = 0\n"), 0o600))
+
+	sqlDB := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertSessionWithRoot(t, sqlDB, "parent-clear", testdbseed.DefaultProjectID, project)
+	dataDir := testbaseline.DataDir(t, sqlDB)
+	qServices := NewSQLServices(sqlDB, 8)
+	q := qServices.Queue
+	mgr := workspace.NewManager(filepath.Join(dataDir, "worker-branches"))
+	q.Branches.SetWorkerWorkspace(mgr)
+	merge := &MergeService{Queue: q.reads, Branches: q.Branches, Store: qServices.Promotions, DataDir: dataDir, Workspace: mgr}
+
+	runWorker := func(file, content, shared string) (*api.WorkerTask, string) {
+		t.Helper()
+		id, err := q.Enqueue(ctx, api.WorkerTask{
+			ParentSessionID: "parent-clear", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: project,
+			Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
+			AgentType: "implementer", Prompt: "edit", Brief: "edit",
+		})
+		testutil.FailErr(t, "enqueue", err)
+		claimed, err := q.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+		testutil.FailErr(t, "claim", err)
+		claimed, err = q.Branches.ClaimWorkerBranch(ctx, claimed.ID)
+		testutil.FailErr(t, "claim branch", err)
+		testutil.FailErr(t, "write "+file, os.WriteFile(filepath.Join(claimed.WorkspaceRoot, file), []byte(content), 0o600))
+		testutil.FailErr(t, "write shared.go", os.WriteFile(filepath.Join(claimed.WorkspaceRoot, "shared.go"), []byte(shared), 0o600))
+		won, err := q.Complete(ctx, claimed, api.WorkerResult{Status: "complete", Summary: "done"})
+		if err != nil || !won {
+			t.Fatalf("complete %s: won=%v err=%v", id, won, err)
+		}
+		task, ok := q.reads.Get(id)
+		if !ok || task.WorkspaceOverlayPath == "" {
+			t.Fatalf("completed task %s = %+v, want sealed WorkspaceOverlayPath", id, task)
+		}
+		return task, claimed.WorkspaceRoot
+	}
+
+	taskA, rootA := runWorker("a.go", "package p\nconst A = 1\n", "package p\nconst S = 1\n")
+	taskB, _ := runWorker("b.go", "package p\nconst B = 2\n", "package p\nconst S = 2\n")
+
+	buildPlan := func(stage string) api.OverlayMergePlan {
+		t.Helper()
+		plan, err := overlayplan.Build("parent-clear", []api.WorkerTask{*taskA, *taskB}, overlayplan.Inputs{
+			ResultFiles: func(task api.WorkerTask) (overlayplan.ResultFiles, error) {
+				return merge.ResultFiles(ctx, &task)
+			},
+		})
+		testutil.FailErr(t, "build plan "+stage, err)
+		return plan
+	}
+	assertPlan := func(stage string, plan api.OverlayMergePlan) {
+		t.Helper()
+		pathsByID := map[string][]string{}
+		for _, e := range plan.Entries {
+			pathsByID[e.OverlayID] = e.ChangedPaths
+		}
+		if !slices.Equal(pathsByID[taskA.ID], []string{"a.go", "shared.go"}) {
+			t.Fatalf("%s: taskA paths = %v, want [a.go shared.go]", stage, pathsByID[taskA.ID])
+		}
+		if !slices.Equal(pathsByID[taskB.ID], []string{"b.go", "shared.go"}) {
+			t.Fatalf("%s: taskB paths = %v, want [b.go shared.go]", stage, pathsByID[taskB.ID])
+		}
+		if len(plan.SharedPaths) != 1 || plan.SharedPaths[0].Path != "shared.go" || len(plan.SharedPaths[0].OverlayIDs) != 2 {
+			t.Fatalf("%s: shared_paths = %+v, want shared.go across both overlays", stage, plan.SharedPaths)
+		}
+	}
+
+	assertPlan("before_clear", buildPlan("before_clear"))
+
+	testutil.FailErr(t, "evict taskA", workspace.EvictJobTree(ctx, rootA, nil))
+	if present, err := workspace.BranchTreePresent(rootA); err != nil || present {
+		t.Fatalf("after eviction: present=%v err=%v", present, err)
+	}
+	assertPlan("after_clear", buildPlan("after_clear"))
+	if present, err := workspace.BranchTreePresent(rootA); err != nil || present {
+		t.Fatalf("planning must not rebuild cleared folder: present=%v err=%v", present, err)
+	}
+
+	_, lease, _, err := q.Branches.EnsureWorkerBranch(ctx, taskA.ID)
+	testutil.FailErr(t, "rebuild taskA", err)
+	defer lease.Release()
+	if present, err := workspace.BranchTreePresent(rootA); err != nil || !present {
+		t.Fatalf("after rebuild: present=%v err=%v", present, err)
+	}
+	assertPlan("after_rebuild", buildPlan("after_rebuild"))
+
+	// Missing folder with no sealed overlay and no checkpoint returns ErrOverlayWorkspaceUnavailable,
+	// distinct from an empty change list.
+	missingTask := &api.WorkerTask{
+		ID: "missing-job", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: project,
+		WorkspaceRoot: filepath.Join(dataDir, "worker-branches", "missing-job"),
+		Scope:         &api.TaskScope{Mode: api.TaskScopeModeWrite},
+	}
+	if _, err := session.InspectOverlayChanges(ctx, missingTask, nil, ""); !errors.Is(err, session.ErrOverlayWorkspaceUnavailable) {
+		t.Fatalf("InspectOverlayChanges(missing) err = %v, want ErrOverlayWorkspaceUnavailable", err)
 	}
 }

@@ -149,10 +149,7 @@ func (s *MergeService) jobPromotePaths(ctx context.Context, task *api.WorkerTask
 	if err != nil {
 		return nil, err
 	}
-	if composed.hasCheckpoint {
-		return composed.paths, nil
-	}
-	return normalizeMergePaths(ctx, nil, *task, roots, checkpointID), nil
+	return composed.paths, nil
 }
 
 func unionPromotePaths(groups ...[]string) []string {
