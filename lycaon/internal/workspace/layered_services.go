@@ -293,23 +293,22 @@ func publishLayeredCheckpoint(ctx context.Context, branchRoot string, view *bran
 	if _, err := view.services.coordinator.RecordCheckpointPublished(view.viewID, result.Manifest.CheckpointID); err != nil {
 		return "", err
 	}
-	if err := recordBranchCheckpoint(branchRoot, coordinator.CheckpointStore(), result.Manifest.CheckpointID); err != nil {
+	if err := recordBranchCheckpoint(branchRoot, coordinator.CheckpointStore(), result.Manifest.CheckpointID, nil); err != nil {
 		return "", err
 	}
 	return result.Manifest.CheckpointID, nil
 }
 
-func recordBranchCheckpoint(branchRoot string, store *checkpoint.Store, checkpointID string) error {
+func recordBranchCheckpoint(branchRoot string, store *checkpoint.Store, checkpointID string, finish func(*JobMeta)) error {
 	lifecycle := bloblifecycle.ForDevice(branchLifecycleDataDir(branchRoot))
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
-	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
-	meta, err := LoadJobMeta(metaDir)
-	if err != nil {
-		return err
-	}
-	meta.LastPublishedCheckpointID, meta.CheckpointStoreDir = checkpointID, store.RootDir()
-	return WriteJobMeta(metaDir, meta)
+	return updateJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot), func(meta *JobMeta) {
+		meta.LastCurrentCheckpointID, meta.CheckpointStoreDir = checkpointID, store.RootDir()
+		if finish != nil {
+			finish(meta)
+		}
+	})
 }
 
 func publishWithPrivateGit(ctx context.Context, view *branchLayeredView, checkpointID string) (checkpoint.PublishResult, error) {

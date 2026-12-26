@@ -218,8 +218,8 @@ func TestFaultInjectionAllSevenPhasesAndQuarantine(t *testing.T) {
 	}
 	defer func() { _, _ = fx.mountedAdp.Release(ctx, recRes.ViewID) }()
 
-	if recRes.RestoredCheckpointID != "cp-A" || recRes.QuarantinedWork == nil {
-		t.Fatalf("expected cp-A and quarantined work, got cp=%q quarantined=%+v", recRes.RestoredCheckpointID, recRes.QuarantinedWork)
+	if recRes.CurrentCheckpointID != "cp-A" || recRes.QuarantinedWork == nil {
+		t.Fatalf("expected cp-A and quarantined work, got cp=%q quarantined=%+v", recRes.CurrentCheckpointID, recRes.QuarantinedWork)
 	}
 	if len(recRes.QuarantinedWork.AffectedPaths) == 0 {
 		t.Fatalf("expected affected paths in quarantined record, got %+v", recRes.QuarantinedWork)
@@ -379,7 +379,7 @@ func TestSameBootEngineExitResumesUnsealedWork(t *testing.T) {
 	})
 	testutil.FailErr(t, "recover", err)
 	defer func() { _, _ = fx.mountedAdp.Release(ctx, rec.ViewID) }()
-	if rec.ResumedWorkingState == nil || rec.QuarantinedWork != nil || rec.ViewID != viewA.ViewID || rec.PreparedView.BackingDir != viewA.BackingDir {
+	if rec.CurrentCheckpointID != "cp-A" || rec.ResumedWorkingState == nil || rec.QuarantinedWork != nil || rec.ViewID != viewA.ViewID || rec.PreparedView.BackingDir != viewA.BackingDir {
 		t.Fatalf("recovery did not resume: %+v", rec)
 	}
 	core := rec.PreparedView.Core

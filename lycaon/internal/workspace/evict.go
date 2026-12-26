@@ -127,7 +127,9 @@ func removeEvictedTree(proof verifiedTree, storage *recovery.WorkingProof) error
 
 // RebuildWorkerWorkspace materializes a saved overlay without a serving adapter.
 func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string, restore func(ctx context.Context, layout SandboxLayout, branchRoot string) error) (SandboxLayout, error) {
-	return m.rebuildWorkerWorkspace(ctx, branchRoot, adapter.PreparationMaterialized, nil, restore, markSnapshotComplete)
+	return m.rebuildWorkerWorkspace(ctx, branchRoot, adapter.PreparationMaterialized, nil, restore, func(branchRoot string) error {
+		return updateJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot), (*JobMeta).finishSnapshot)
+	})
 }
 
 func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string, kind adapter.PreparationKind, coord *recovery.Coordinator, restore func(context.Context, SandboxLayout, string) error, finish func(string) error) (SandboxLayout, error) {
@@ -156,8 +158,10 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if err != nil {
 		return SandboxLayout{}, err
 	}
+	var parents recovery.StackedParents
 	if coord != nil {
-		if _, err := meta.checkedParents(ctx, branchRoot, coord); err != nil {
+		parents, err = meta.checkedParents(ctx, branchRoot, coord)
+		if err != nil {
 			return SandboxLayout{}, err
 		}
 	}
@@ -191,7 +195,7 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 		// A failed reconstruction must leave the same parent chain for
 		// the next preparation, even if it selects another adapter.
 		next := jobMetaFromLayout(layout)
-		next.ParentCheckpointIDs = meta.ParentCheckpointIDs
+		next.ParentCheckpointIDs = parents.CheckpointIDs
 		binding, err = m.createBranchSkeleton(ctx, branchRoot, next, jobIDForBranch(branchRoot))
 		if err != nil {
 			return SandboxLayout{}, err
@@ -203,8 +207,15 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 		}
 		return SandboxLayout{}, errors.Join(err, binding.discardFailedCopy(context.WithoutCancel(ctx)))
 	}
-	if err := finish(enginepaths.MetaDirForBranchRoot(binding.Root)); err != nil {
-		return SandboxLayout{}, err
+	if err := finish(binding.Root); err != nil {
+		if kind != adapter.PreparationMaterialized || binding.preparing == "" {
+			return SandboxLayout{}, err
+		}
+		cleanup := context.WithoutCancel(ctx)
+		if _, releaseErr := m.releaseBranchViews(cleanup, binding.Root); releaseErr != nil {
+			return SandboxLayout{}, errors.Join(err, releaseErr)
+		}
+		return SandboxLayout{}, errors.Join(err, binding.discardFailedCopy(cleanup))
 	}
 	m.advanceIncarnation(binding.Root)
 	TouchBranchUse(binding.Root)

@@ -272,7 +272,9 @@ func snapshotSourceRoots(ctx context.Context, m *Manager, checkpoints *recovery.
 			UnreadableEntries: view.Materialize.UnreadableEntries, NotClonableReason: decision.Reason,
 		})
 		m.recordBranchViews(binding.Root, choice, view)
-		err = markSnapshotCompleteWithClaim(binding.Root, choice, view, cv.Metadata.JournalPath, cv.Metadata.Checkpoints.ParentCheckpointIDs, hints)
+		err = updateJobMeta(enginepaths.MetaDirForBranchRoot(binding.Root), func(meta *JobMeta) {
+			meta.markSnapshotCompleteWithClaim(choice, view, cv.Metadata.JournalPath, cv.Metadata.Checkpoints.ParentCheckpointIDs, hints)
+		})
 		if err == nil {
 			m.advanceIncarnation(binding.Root)
 		}
