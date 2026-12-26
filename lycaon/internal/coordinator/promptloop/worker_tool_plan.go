@@ -145,6 +145,14 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 	if surfaceID != "" {
 		listCtx = toolpolicy.WithCoordinatorSurface(ctx, surfaceID)
 	}
+	if sess.IsWorkerChild() && l.Deps.HostFacts != nil {
+		host, err := l.Deps.HostFacts(ctx, sess)
+		if err != nil {
+			return out, fmt.Errorf("worker host facts: %w", err)
+		}
+		out.workerHost = &host
+		listCtx = toolpolicy.WithPythonSource(listCtx, host.PythonSession.Source)
+	}
 	all := l.resolveMCPMetas(ctx, sess, l.Deps.Policy.ListForPrompt(listCtx, sess, profileID))
 	// Presentation filters cannot revoke a standing grant.
 	if l.Deps.ReconcileStandingTools != nil {

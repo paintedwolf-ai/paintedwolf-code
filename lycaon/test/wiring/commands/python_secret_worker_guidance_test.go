@@ -71,7 +71,8 @@ func TestPythonSecretWorkerUsesExistingReferenceWithoutManagementTools(t *testin
 
 			jobCtx := workercontext.WithJob(t.Context(), id)
 			workspaces := h.Sessions.Manager.Workers.Workspaces
-			preclaim := workspaces.PythonSource(jobCtx, &wire.Session{ParentSessionID: parent.ID})
+			_, preclaim, err := workspaces.PromptSource(jobCtx, &wire.Session{ParentSessionID: parent.ID})
+			testutil.FailErr(t, "observe worker before claim", err)
 			if !preclaim.Worker || preclaim.OnBranch || preclaim.ReadOnly == writable {
 				t.Fatalf("source before branch claim = %+v", preclaim)
 			}

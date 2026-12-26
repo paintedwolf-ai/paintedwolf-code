@@ -72,7 +72,11 @@ func (c *CompositeWorkerContext) BuildWorkerPromptContext(ctx context.Context, c
 			matcher = c.MatcherFor(sess)
 		}
 	}
-	out.LegTools = resolveLegTools(ctx, lister, agents, sess, agentType)
+	var err error
+	out.LegTools, err = resolveLegTools(ctx, lister, agents, sess, agentType)
+	if err != nil {
+		return inject.WorkerLegContext{}, err
+	}
 
 	var legFiles []string
 	runID := ""
@@ -142,7 +146,6 @@ func (c *CompositeWorkerContext) BuildWorkerPromptContext(ctx context.Context, c
 	if c != nil {
 		scans = c.Scans
 	}
-	var err error
 	out, err = attachWorkerScanDigest(ctx, out, sess.WorkspacePath, runID, scans)
 	if err != nil {
 		return out, err

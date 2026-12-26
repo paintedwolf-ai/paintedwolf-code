@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -199,11 +200,21 @@ func TestWorkerPromptUsesOneJobObservation(t *testing.T) {
 	if _, err := m.Coordinator.Context.NextRequestReader(ctx, child, nil); !errors.Is(err, workerworkspace.ErrTaskUnread) || !errors.Is(err, fault) || jobs.reads != 1 {
 		t.Errorf("request observations=%d err=%v", jobs.reads, err)
 	}
+	jobs.reads = 0
+	if _, err := m.Coordinator.Loading.Begin(ctx, child, promptinput.Input{WorkerJobID: id}, nil, nil, "", "implement", ""); !errors.Is(err, workerworkspace.ErrTaskUnread) || !errors.Is(err, fault) || jobs.reads != 1 {
+		t.Errorf("loading observations=%d err=%v", jobs.reads, err)
+	}
 	jobs.err, jobs.reads = nil, 0
 	jobs.task = &api.WorkerTask{ID: id, WorkspaceRoot: dir, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
 	obs, err := m.ReaderFacts.Observe(ctx, child)
 	testutil.FailErr(t, "observe repaired task", err)
 	if jobs.reads != 1 || obs.BranchRoot != dir || !obs.OnWorkerBranch || !obs.PythonSource.OnBranch || obs.PythonSource.ReadOnly {
 		t.Fatalf("repaired observations=%d branch=%q source=%+v", jobs.reads, obs.BranchRoot, obs.PythonSource)
+	}
+	jobs.reads = 0
+	reader, err := m.Coordinator.Context.NextRequestReader(ctx, child, nil)
+	testutil.FailErr(t, "project repaired request", err)
+	if !reader.Valid() || jobs.reads != 1 {
+		t.Fatalf("repaired request observations=%d valid=%t", jobs.reads, reader.Valid())
 	}
 }
