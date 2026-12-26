@@ -489,10 +489,7 @@ func TestValidatedHistorySummaryPublicationReceiptNeverWaivesRetainedEdit(t *tes
 		}
 		obs2 := ledger.Observe(scope, tampered, policy, modelcall.TokenUsage{Present: true, PromptTokens: 600, CacheReadInputTokens: 100, CacheCreationInputTokens: 500}, t0.Add(10*time.Second), t0.Add(11*time.Second), false)
 		if err := providerwire.ValidateBreakLedger(obs2); err == nil {
-			t.Fatalf("summary publication receipt [1..2] must NOT authorize unrelated retained edit at ordinal 5 (change=%q, rebuilt=%v, receipts=%+v, changes=%+v)",
-				obs2.CutoffChange, req2.Provenance.History.AnchorsRebuilt,
-				req2.Provenance.History.TransitionReceipts(req1.Provenance.History, req1.Provenance.History.Present),
-				obs2.SemanticChanges)
+			t.Fatal("summary publication receipt [1..2] must NOT authorize unrelated retained edit at ordinal 5")
 		}
 	})
 }

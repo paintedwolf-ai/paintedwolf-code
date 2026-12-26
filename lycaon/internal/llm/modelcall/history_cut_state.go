@@ -333,14 +333,10 @@ func appendCutoffAdvanceReceipts(
 		from := max(int64(1), prev.FitOrd)
 		through := cur.FitOrd - 1
 		if through >= from {
-			receipts = append(receipts, PromptChangeReceipt{
-				Kind:       ReceiptFitCutoffAdvanced,
-				Tier:       PromptSourceTierHistory,
-				OrdFrom:    from,
-				OrdThrough: through,
-				Reason:     HistoryCutChangeFitAdvanced,
-				Revision:   rev,
-			})
+			receipts = appendRangeReceiptsExcluding(
+				receipts, from, through, cur.RetainedDigests,
+				ReceiptFitCutoffAdvanced, HistoryCutChangeFitAdvanced, rev,
+			)
 		}
 		note(HistoryCutChangeFitAdvanced, HistoryCutLimitTokens)
 	}
@@ -348,14 +344,10 @@ func appendCutoffAdvanceReceipts(
 		from := max(int64(1), prev.WorkingSetOrd)
 		through := cur.WorkingSetOrd - 1
 		if through >= from {
-			receipts = append(receipts, PromptChangeReceipt{
-				Kind:       ReceiptWorkingSetAdvanced,
-				Tier:       PromptSourceTierHistory,
-				OrdFrom:    from,
-				OrdThrough: through,
-				Reason:     HistoryCutChangeWorkAdvanced,
-				Revision:   rev,
-			})
+			receipts = appendRangeReceiptsExcluding(
+				receipts, from, through, cur.RetainedDigests,
+				ReceiptWorkingSetAdvanced, HistoryCutChangeWorkAdvanced, rev,
+			)
 		}
 		note(HistoryCutChangeWorkAdvanced, cur.WorkingSetLimitingDimension)
 	}
