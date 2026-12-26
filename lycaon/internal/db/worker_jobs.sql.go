@@ -835,7 +835,11 @@ func (q *Queries) InsertWorkerResult(ctx context.Context, arg InsertWorkerResult
 const lastWorkerJobKeptInWorkspace = `-- name: LastWorkerJobKeptInWorkspace :one
 SELECT job.id FROM worker_jobs AS job
 WHERE job.workspace_relpath = CAST(?1 AS TEXT)
-  AND job.merge_status = 'aborted' AND job.status IN ('failed', 'canceled')
+  AND job.merge_status = 'aborted' AND job.status IN (
+        -- codegen:WorkerStatus.unsuccessful:start
+        'failed', 'canceled'
+        -- codegen:WorkerStatus.unsuccessful:end
+  )
   AND NOT EXISTS (
     SELECT 1 FROM worker_jobs AS live
     WHERE live.workspace_relpath = job.workspace_relpath AND live.status NOT IN (
@@ -2372,7 +2376,11 @@ func (q *Queries) ReleaseAdmittedWorkerJob(ctx context.Context, id string) (int6
 
 const releaseCarriedWorkerJobWorkspaces = `-- name: ReleaseCarriedWorkerJobWorkspaces :exec
 UPDATE worker_jobs SET workspace_relpath = NULL
-WHERE worker_jobs.id != ?1 AND worker_jobs.merge_status = 'aborted' AND worker_jobs.status IN ('failed', 'canceled')
+WHERE worker_jobs.id != ?1 AND worker_jobs.merge_status = 'aborted' AND worker_jobs.status IN (
+        -- codegen:WorkerStatus.unsuccessful:start
+        'failed', 'canceled'
+        -- codegen:WorkerStatus.unsuccessful:end
+  )
   AND worker_jobs.workspace_relpath = (SELECT carrier.workspace_relpath FROM worker_jobs AS carrier WHERE carrier.id = ?1)
 `
 
@@ -2691,7 +2699,11 @@ UPDATE worker_jobs
 SET merge_status = CASE WHEN CAST(?1 AS TEXT) != '' THEN 'pending' ELSE merge_status END,
     workspace_relpath = CASE WHEN CAST(?1 AS TEXT) != '' THEN workspace_relpath ELSE NULL END
 WHERE id = ?2 AND workspace_relpath IS NOT NULL
-  AND merge_status = 'aborted' AND status IN ('failed', 'canceled')
+  AND merge_status = 'aborted' AND status IN (
+        -- codegen:WorkerStatus.unsuccessful:start
+        'failed', 'canceled'
+        -- codegen:WorkerStatus.unsuccessful:end
+  )
   AND NOT EXISTS (
     SELECT 1 FROM worker_jobs AS live
     WHERE live.workspace_relpath = worker_jobs.workspace_relpath AND live.status NOT IN (
