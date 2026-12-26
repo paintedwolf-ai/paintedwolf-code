@@ -4,9 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -45,15 +45,13 @@ type PriorHistorySnapshot struct {
 }
 
 // HistoryContinuityDecision reports the validated continuity outcome and the
-// exact affected ordinal range / typed receipts when canonical reprojection is
-// required.
+// exact affected ordinal range when canonical reprojection is required.
 type HistoryContinuityDecision struct {
 	State              HistoryContinuityState
 	ReprojectCanonical bool
 	AffectedOrdFrom    int64
 	AffectedOrdThrough int64
 	AppendedRows       []api.Message
-	Receipts           []modelcall.PromptChangeReceipt
 }
 
 // CanonicalRowDigest hashes all authoritative model-visible and rendering-relevant
@@ -248,18 +246,12 @@ func validateContinuitySnapshotCore(
 	if err != nil {
 		return HistoryContinuityDecision{}, err
 	}
-	evictedReceipts := buildDisjointReceiptsWithKind(evictedOrds, modelcall.ReceiptTailCutoffAdvanced, cutoffTailAdvanced)
 	if len(changedOrds) > 0 {
-		disjoint := buildDisjointOrdinalReceipts(changedOrds, "retained_suffix_mutated")
-		receipts := make([]modelcall.PromptChangeReceipt, 0, len(evictedReceipts)+len(disjoint))
-		receipts = append(receipts, evictedReceipts...)
-		receipts = append(receipts, disjoint...)
 		return HistoryContinuityDecision{
 			State:              HistoryContinuityRetainedSourceChanged,
 			ReprojectCanonical: true,
-			AffectedOrdFrom:    disjoint[0].OrdFrom,
-			AffectedOrdThrough: disjoint[len(disjoint)-1].OrdThrough,
-			Receipts:           receipts,
+			AffectedOrdFrom:    slices.Min(changedOrds),
+			AffectedOrdThrough: slices.Max(changedOrds),
 		}, nil
 	}
 	watermark := max(prior.LastRetainedOrd, prior.CoveredThroughOrd)
@@ -274,10 +266,9 @@ func validateContinuitySnapshotCore(
 		ReprojectCanonical: false,
 		AppendedRows:       appended,
 	}
-	if len(evictedReceipts) > 0 {
-		dec.AffectedOrdFrom = evictedReceipts[0].OrdFrom
-		dec.AffectedOrdThrough = evictedReceipts[len(evictedReceipts)-1].OrdThrough
-		dec.Receipts = evictedReceipts
+	if len(evictedOrds) > 0 {
+		dec.AffectedOrdFrom = slices.Min(evictedOrds)
+		dec.AffectedOrdThrough = slices.Max(evictedOrds)
 	}
 	return dec, nil
 }
@@ -289,7 +280,7 @@ func checkCoveredContinuity(prior *PriorHistorySnapshot, snap store.HistorySnaps
 		}
 		if snap.View.Generation != prior.Generation {
 			coveredEnd := max(prior.CoveredThroughOrd, snap.View.CoveredThroughOrd)
-			return generationChangedDecision(snap.View.Generation, coveredEnd), true
+			return generationChangedDecision(coveredEnd), true
 		}
 		if snap.View.CoveredThroughOrd != prior.CoveredThroughOrd ||
 			snap.View.CoveredThroughID != prior.CoveredThroughID ||
@@ -300,19 +291,12 @@ func checkCoveredContinuity(prior *PriorHistorySnapshot, snap store.HistorySnaps
 				ReprojectCanonical: true,
 				AffectedOrdFrom:    1,
 				AffectedOrdThrough: coveredEnd,
-				Receipts: []modelcall.PromptChangeReceipt{{
-					Kind:       modelcall.ReceiptLineageChanged,
-					Tier:       modelcall.PromptSourceTierHistory,
-					OrdFrom:    1,
-					OrdThrough: coveredEnd,
-					Reason:     "covered_watermark_changed",
-				}},
 			}, true
 		}
 		return HistoryContinuityDecision{}, false
 	}
 	if snap.View != nil && snap.ViewCurrent && snap.View.Generation != prior.Generation {
-		return generationChangedDecision(snap.View.Generation, snap.View.CoveredThroughOrd), true
+		return generationChangedDecision(snap.View.CoveredThroughOrd), true
 	}
 	return HistoryContinuityDecision{}, false
 }
@@ -328,44 +312,23 @@ func coveredInvalidationDecision(prior *PriorHistorySnapshot, canonical []api.Me
 		}
 	}
 	state := HistoryContinuityCoveredSourceChanged
-	reason := "covered_source_changed"
 	if !boundaryFound {
 		state = HistoryContinuityLostBoundary
-		reason = "lost_covered_boundary"
 	}
 	return HistoryContinuityDecision{
 		State:              state,
 		ReprojectCanonical: true,
 		AffectedOrdFrom:    1,
 		AffectedOrdThrough: prior.CoveredThroughOrd,
-		Receipts: []modelcall.PromptChangeReceipt{{
-			Kind:       modelcall.ReceiptLineageChanged,
-			Tier:       modelcall.PromptSourceTierHistory,
-			OrdFrom:    1,
-			OrdThrough: prior.CoveredThroughOrd,
-			Reason:     reason,
-		}},
 	}
 }
 
-func generationChangedDecision(gen int, coveredEnd int64) HistoryContinuityDecision {
-	var receipts []modelcall.PromptChangeReceipt
-	if coveredEnd > 0 {
-		receipts = []modelcall.PromptChangeReceipt{{
-			Kind:       modelcall.ReceiptSummaryPublished,
-			Tier:       modelcall.PromptSourceTierHistory,
-			OrdFrom:    1,
-			OrdThrough: coveredEnd,
-			Revision:   fmt.Sprintf("gen:%d", gen),
-			Reason:     "generation_changed",
-		}}
-	}
+func generationChangedDecision(coveredEnd int64) HistoryContinuityDecision {
 	return HistoryContinuityDecision{
 		State:              HistoryContinuityGenerationChanged,
 		ReprojectCanonical: true,
 		AffectedOrdFrom:    1,
 		AffectedOrdThrough: coveredEnd,
-		Receipts:           receipts,
 	}
 }
 
@@ -376,29 +339,15 @@ func renderingAuthorityChangedDecision(prior *PriorHistorySnapshot) HistoryConti
 		ReprojectCanonical: true,
 		AffectedOrdFrom:    1,
 		AffectedOrdThrough: through,
-		Receipts: []modelcall.PromptChangeReceipt{{
-			Kind:       modelcall.ReceiptRecoveryChanged,
-			Tier:       modelcall.PromptSourceTierHistory,
-			OrdFrom:    1,
-			OrdThrough: through,
-			Reason:     "rendering_authority_changed",
-		}},
 	}
 }
 
-func unprovableDecision(from, through int64, reason string) HistoryContinuityDecision {
+func unprovableDecision(from, through int64, _ string) HistoryContinuityDecision {
 	return HistoryContinuityDecision{
 		State:              HistoryContinuityUnprovable,
 		ReprojectCanonical: true,
 		AffectedOrdFrom:    from,
 		AffectedOrdThrough: through,
-		Receipts: []modelcall.PromptChangeReceipt{{
-			Kind:       modelcall.ReceiptStateRebuilt,
-			Tier:       modelcall.PromptSourceTierHistory,
-			OrdFrom:    from,
-			OrdThrough: through,
-			Reason:     reason,
-		}},
 	}
 }
 
@@ -457,13 +406,6 @@ func checkBoundarySurvival(prior *PriorHistorySnapshot, byOrd map[int64]api.Mess
 				ReprojectCanonical: true,
 				AffectedOrdFrom:    prior.CoveredThroughOrd,
 				AffectedOrdThrough: prior.CoveredThroughOrd,
-				Receipts: []modelcall.PromptChangeReceipt{{
-					Kind:       modelcall.ReceiptLineageChanged,
-					Tier:       modelcall.PromptSourceTierHistory,
-					OrdFrom:    prior.CoveredThroughOrd,
-					OrdThrough: prior.CoveredThroughOrd,
-					Reason:     "lost_covered_boundary",
-				}},
 			}, true
 		}
 		return HistoryContinuityDecision{}, false
@@ -481,13 +423,6 @@ func checkBoundarySurvival(prior *PriorHistorySnapshot, byOrd map[int64]api.Mess
 				ReprojectCanonical: true,
 				AffectedOrdFrom:    prior.BoundaryOrd,
 				AffectedOrdThrough: prior.BoundaryOrd,
-				Receipts: []modelcall.PromptChangeReceipt{{
-					Kind:       modelcall.ReceiptLineageChanged,
-					Tier:       modelcall.PromptSourceTierHistory,
-					OrdFrom:    prior.BoundaryOrd,
-					OrdThrough: prior.BoundaryOrd,
-					Reason:     "lost_boundary_row",
-				}},
 			}, true
 		}
 	}

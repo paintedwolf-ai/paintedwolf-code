@@ -96,25 +96,33 @@ func (m *Service) applyView(ctx context.Context, sess *api.Session, history []ap
 	return m.applyViewWithSnapshot(ctx, sess, history, view, true, preview)
 }
 
+type appliedViewResult struct {
+	messages []api.Message
+	view     *store.CompactionView
+	tail     cutoffMark
+	tailDim  string
+	work     cutoffMark
+	workDim  string
+}
+
 func (m *Service) applyViewWithSnapshot(ctx context.Context, sess *api.Session, history []api.Message, view *store.CompactionView, viewCurrent, preview bool) []api.Message {
 	if !viewCurrent {
 		return history
 	}
-	out, _, _, _ := m.applyViewForRequest(ctx, sess, history, view, preview)
-	return out
+	return m.applyViewForRequest(ctx, sess, history, view, preview).messages
 }
 
-func (m *Service) applyViewForRequest(ctx context.Context, sess *api.Session, history []api.Message, view *store.CompactionView, preview bool) ([]api.Message, *store.CompactionView, cutoffMark, string) {
+func (m *Service) applyViewForRequest(ctx context.Context, sess *api.Session, history []api.Message, view *store.CompactionView, preview bool) appliedViewResult {
 	if m == nil || sess == nil || view == nil || view.Generation < sess.CompactionGeneration {
-		return history, nil, cutoffMark{}, ""
+		return appliedViewResult{messages: history}
 	}
 	origGen := sess.CompactionGeneration
 	if !preview {
 		sess.CompactionGeneration = view.Generation
 	}
 	cfg := m.compactionConfig(ctx, sess)
-	if restored, ok := m.applyRestoredReceiverView(ctx, sess, view, history, cfg, preview); ok {
-		return restored, view, cutoffMark{}, ""
+	if restored, tailMark, tailDim, ok := m.applyRestoredReceiverView(ctx, sess, view, history, cfg, preview); ok {
+		return appliedViewResult{messages: restored, view: view, tail: tailMark, tailDim: tailDim}
 	}
 	recall := effectiveRecallAvailable(ctx, m.recallAvailable, sess)
 	continuationText := ""
@@ -127,7 +135,7 @@ func (m *Service) applyViewForRequest(ctx context.Context, sess *api.Session, hi
 			if !preview {
 				sess.CompactionGeneration = origGen
 			}
-			return history, nil, cutoffMark{}, ""
+			return appliedViewResult{messages: history}
 		}
 		continuationText = text
 	}
@@ -146,9 +154,9 @@ func (m *Service) applyViewForRequest(ctx context.Context, sess *api.Session, hi
 		if !preview {
 			sess.CompactionGeneration = origGen
 		}
-		return history, nil, cutoffMark{}, ""
+		return appliedViewResult{messages: history}
 	}
-	return out, view, workMark, workDim
+	return appliedViewResult{messages: out, view: view, work: workMark, workDim: workDim}
 }
 
 // spliceView composes the persisted view with canonical rows beyond its

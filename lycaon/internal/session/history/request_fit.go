@@ -91,18 +91,21 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 	projection := projectRequest(req.Messages, history)
 	canonicalSource := projection.history
 	rawView := m.requestView(ctx, sess)
-	applied, view, workMark, workDim := m.applyViewForRequest(ctx, sess, projection.history, rawView, preview)
-	projected := api.DropDerivedMidTurnNotes(messageview.PreserveRequestIntent(applied, projection.history))
+	appliedView := m.applyViewForRequest(ctx, sess, projection.history, rawView, preview)
+	view := appliedView.view
+	projected := api.DropDerivedMidTurnNotes(messageview.PreserveRequestIntent(appliedView.messages, projection.history))
 	key := m.cutoffKey(ctx, sess, cfg, view)
 	build := requestBuild{
 		view:            view,
 		key:             key,
 		authority:       m.renderingAuthorityKey(ctx, sess, cfg),
-		work:            workMark,
-		workDim:         workDim,
+		tail:            appliedView.tail,
+		tailDim:         appliedView.tailDim,
+		work:            appliedView.work,
+		workDim:         appliedView.workDim,
 		canonicalSource: canonicalSource,
 	}
-	if m != nil && sess != nil {
+	if build.tail.ord == 0 && m != nil && sess != nil {
 		build.tail, build.tailDim = m.cutoffs.peekTailMark(key, sess.ID, canonicalSource)
 	}
 	note := func(rows []api.Message) {

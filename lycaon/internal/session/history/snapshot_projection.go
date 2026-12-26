@@ -134,7 +134,7 @@ func (m *Service) projectFromConsistentSnapshot(ctx context.Context, sess *api.S
 	if eval.hadPrior && !eval.regressed && eval.decision.ReprojectCanonical {
 		switch eval.decision.State {
 		case HistoryContinuityLostBoundary, HistoryContinuityCoveredSourceChanged, HistoryContinuityUnprovable:
-			m.cutoffs.sessions.Delete(sess.ID)
+			m.cutoffs.clearAnchors(sess.ID)
 		case HistoryContinuityPureAppend,
 			HistoryContinuityRetainedSourceChanged,
 			HistoryContinuityGenerationChanged,
@@ -218,7 +218,7 @@ func projectViewTail(ctx context.Context, cutoffs *cutoffTracker, key cutoffKey,
 	if _, ok := api.LastUserIntentMessage(tail); !ok && snap.CurrentIntentRow != nil && api.IsUserIntentMessage(*snap.CurrentIntentRow) {
 		tail = messageview.PreserveRequestIntent(tail, []api.Message{*snap.CurrentIntentRow})
 	}
-	workStart, workAdvanced := cutoffs.holdWorkingSetWithAdvance(key, sess.ID, tail, activeTurnAllocation(cfg))
+	workStart, _, _, workAdvanced := cutoffs.holdWorkingSetMark(key, sess.ID, tail, activeTurnAllocation(cfg))
 	splice := planViewSplice(tail, view, workStart)
 	viewBounds := indexDraftExchanges(view.Messages)
 	byID := make(map[string]api.Message, len(canonical))

@@ -475,15 +475,15 @@ func TestCutoffStateInvalidatesAndRebuildsAC_KV_08(t *testing.T) {
 		svc.cutoffs.update(sess.ID, key, rows, func(st *cutoffState) { st.fit = markRow(rows[0]) })
 		_, _ = svc.cutoffs.recordDispatched(sess.ID, requestBuild{key: key, fit: markRow(rows[0]), canonicalSource: rows}, rows, rows)
 		replaced := []api.Message{{ID: "other", Ord: 40, Role: api.MessageRoleAssistant}, {ID: "next", Ord: 41, Role: api.MessageRoleAssistant}}
-		if held, _ := svc.cutoffs.heldFit(key, sess.ID, replaced); held != 0 {
-			t.Fatalf("held %d across a replaced row", held)
+		if held, _ := svc.cutoffs.heldFitMark(key, sess.ID, replaced); held.ord != 0 {
+			t.Fatalf("held %d across a replaced row", held.ord)
 		}
 		if facts, _ := svc.cutoffs.recordDispatched(sess.ID, requestBuild{key: key, canonicalSource: replaced}, replaced, replaced); facts.Change != cutoffLineageChanged {
 			t.Fatalf("change = %q", facts.Change)
 		}
 		svc.cutoffs.update(sess.ID, key, rows, func(st *cutoffState) { st.fit = markRow(rows[0]) })
-		if held, _ := svc.cutoffs.heldFit(key, sess.ID, []api.Message{{ID: "early", Ord: 39, Role: api.MessageRoleAssistant}}); held != 0 {
-			t.Fatalf("held %d past a rewound tail", held)
+		if held, _ := svc.cutoffs.heldFitMark(key, sess.ID, []api.Message{{ID: "early", Ord: 39, Role: api.MessageRoleAssistant}}); held.ord != 0 {
+			t.Fatalf("held %d past a rewound tail", held.ord)
 		}
 	})
 	t.Run("window change and published view reset the key", func(t *testing.T) {
@@ -494,8 +494,8 @@ func TestCutoffStateInvalidatesAndRebuildsAC_KV_08(t *testing.T) {
 		_, _ = svc.cutoffs.recordDispatched(sess.ID, requestBuild{key: key, fit: markRow(rows[0]), canonicalSource: rows}, rows, rows)
 		wider := key
 		wider.window *= 2
-		if held, _ := svc.cutoffs.heldFit(wider, sess.ID, rows); held != 0 {
-			t.Fatalf("held %d across a window change", held)
+		if held, _ := svc.cutoffs.heldFitMark(wider, sess.ID, rows); held.ord != 0 {
+			t.Fatalf("held %d across a window change", held.ord)
 		}
 		if facts, _ := svc.cutoffs.recordDispatched(sess.ID, requestBuild{key: wider, canonicalSource: rows}, rows, rows); facts.Change != cutoffConfigChanged {
 			t.Fatalf("change = %q", facts.Change)

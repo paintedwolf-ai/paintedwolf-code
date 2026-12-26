@@ -251,12 +251,23 @@ func (t *cutoffTracker) forget(sessionID string) {
 	t.dispatched.Delete(sessionID)
 }
 
+func (t *cutoffTracker) clearAnchors(sessionID string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.sessions.Delete(sessionID)
+}
+
 func (t *cutoffTracker) update(sessionID string, key cutoffKey, rows []api.Message, apply func(*cutoffState)) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	st, found := t.sessions.Load(sessionID)
-	switch {
-	case !found || st.key != key || !st.lineageHolds(rows):
+	// Never regress a newer generation's held anchors when an older in-flight request runs.
+	if found && st.key.generation > key.generation {
+		local := cutoffState{key: key}
+		apply(&local)
+		return
+	}
+	if !found || st.key != key || !st.lineageHolds(rows) {
 		st = cutoffState{key: key}
 	}
 	apply(&st)
@@ -312,17 +323,8 @@ func (t *cutoffTracker) holdTail(key cutoffKey, sessionID string, rows []api.Mes
 	return out, cut, advanced
 }
 
-// holdWorkingSet returns the first ordinal of the canonical recent suffix.
-func (t *cutoffTracker) holdWorkingSet(key cutoffKey, sessionID string, rows []api.Message, alloc workingSetAllocation) int64 {
-	start, _ := t.holdWorkingSetWithAdvance(key, sessionID, rows, alloc)
-	return start
-}
-
-func (t *cutoffTracker) holdWorkingSetWithAdvance(key cutoffKey, sessionID string, rows []api.Message, alloc workingSetAllocation) (int64, bool) {
-	start, _, _, advanced := t.holdWorkingSetMark(key, sessionID, rows, alloc)
-	return start, advanced
-}
-
+// holdWorkingSetMark returns the first ordinal, cutoff mark, limiting dimension,
+// and advance flag of the canonical recent suffix.
 func (t *cutoffTracker) holdWorkingSetMark(key cutoffKey, sessionID string, rows []api.Message, alloc workingSetAllocation) (int64, cutoffMark, string, bool) {
 	idx := api.UserIntentBoundary(rows) - 1
 	if idx < 0 || rows[idx].Ord <= 0 {
@@ -409,12 +411,7 @@ func lastProjectedBody(rows, fitted []api.Message) int64 {
 	return last
 }
 
-// peekWorkingSet computes the working-set boundary without mutating tracker state.
-func (t *cutoffTracker) peekWorkingSet(key cutoffKey, sessionID string, rows []api.Message, alloc workingSetAllocation) int64 {
-	start, _, _ := t.peekWorkingSetMark(key, sessionID, rows, alloc)
-	return start
-}
-
+// peekWorkingSetMark computes the working-set boundary without mutating tracker state.
 func (t *cutoffTracker) peekWorkingSetMark(key cutoffKey, sessionID string, rows []api.Message, alloc workingSetAllocation) (int64, cutoffMark, string) {
 	idx := api.UserIntentBoundary(rows) - 1
 	if idx < 0 || rows[idx].Ord <= 0 {
@@ -446,13 +443,8 @@ func (t *cutoffTracker) peekWorkingSetMark(key cutoffKey, sessionID string, rows
 	return start, mark, dim
 }
 
-// heldFit returns the held fit and body-projection ordinals. It creates no
-// record, so a request that never fitted leaves no state behind.
-func (t *cutoffTracker) heldFit(key cutoffKey, sessionID string, rows []api.Message) (held, bodies int64) {
-	mark, bodies := t.heldFitMark(key, sessionID, rows)
-	return mark.ord, bodies
-}
-
+// heldFitMark returns the held fit mark and body-projection ordinal. It creates
+// no record, so a request that never fitted leaves no state behind.
 func (t *cutoffTracker) heldFitMark(key cutoffKey, sessionID string, rows []api.Message) (cutoffMark, int64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -471,12 +463,8 @@ func (t *cutoffTracker) heldFitMark(key cutoffKey, sessionID string, rows []api.
 	return st.fit, st.bodies
 }
 
-// peekHeldFit reads the held fit and body-projection ordinals without mutating tracker state.
-func (t *cutoffTracker) peekHeldFit(key cutoffKey, sessionID string, rows []api.Message) (held, bodies int64) {
-	mark, bodies := t.peekHeldFitMark(key, sessionID, rows)
-	return mark.ord, bodies
-}
-
+// peekHeldFitMark reads the held fit mark and body-projection ordinal without
+// mutating tracker state.
 func (t *cutoffTracker) peekHeldFitMark(key cutoffKey, sessionID string, rows []api.Message) (cutoffMark, int64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -487,12 +475,8 @@ func (t *cutoffTracker) peekHeldFitMark(key cutoffKey, sessionID string, rows []
 	return st.fit, st.bodies
 }
 
-// peekTail reads the held tail ordinal without mutating tracker state.
-func (t *cutoffTracker) peekTail(key cutoffKey, sessionID string, rows []api.Message) int64 {
-	mark, _ := t.peekTailMark(key, sessionID, rows)
-	return mark.ord
-}
-
+// peekTailMark reads the held tail mark and limiting dimension without mutating
+// tracker state.
 func (t *cutoffTracker) peekTailMark(key cutoffKey, sessionID string, rows []api.Message) (cutoffMark, string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

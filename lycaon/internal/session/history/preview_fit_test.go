@@ -76,8 +76,8 @@ func TestPreviewFitRequestLeavesCutoffsAndSessionUntouched(t *testing.T) {
 		t.Fatalf("PreviewFitRequest(tight) = %v, want nil", err)
 	}
 	key := svc.cutoffKey(t.Context(), sess, svc.compactionConfig(t.Context(), sess), svc.requestView(t.Context(), sess))
-	if held, bodies := svc.cutoffs.peekHeldFit(key, sess.ID, rows); held != 0 || bodies != 0 {
-		t.Fatalf("PreviewFitRequest recorded fit cut: held=%d bodies=%d, want 0/0", held, bodies)
+	if held, bodies := svc.cutoffs.peekHeldFitMark(key, sess.ID, rows); held.ord != 0 || bodies != 0 {
+		t.Fatalf("PreviewFitRequest recorded fit cut: held=%d bodies=%d, want 0/0", held.ord, bodies)
 	}
 	if _, recorded := svc.cutoffs.dispatched.Load(sess.ID); recorded {
 		t.Fatal("PreviewFitRequest recorded dispatched cutoff state")
@@ -88,13 +88,13 @@ func TestPreviewFitRequestLeavesCutoffsAndSessionUntouched(t *testing.T) {
 	if err := svc.PreviewFitRequest(t.Context(), sess, rows, req, impossibleBudgets); !errors.As(err, &tooSmall) {
 		t.Fatalf("PreviewFitRequest(impossible) = %v, want ProviderContextTooSmallError", err)
 	}
-	if held, bodies := svc.cutoffs.peekHeldFit(key, sess.ID, rows); held != 0 || bodies != 0 {
-		t.Fatalf("failed PreviewFitRequest recorded fit cut: held=%d bodies=%d, want 0/0", held, bodies)
+	if held, bodies := svc.cutoffs.peekHeldFitMark(key, sess.ID, rows); held.ord != 0 || bodies != 0 {
+		t.Fatalf("failed PreviewFitRequest recorded fit cut: held=%d bodies=%d, want 0/0", held.ord, bodies)
 	}
 
 	fitted, err := svc.FitRequest(t.Context(), sess, rows, req, tightBudgets, nil)
 	testutil.FailErr(t, "FitRequest(tight)", err)
-	if held, _ := svc.cutoffs.peekHeldFit(key, sess.ID, rows); held == 0 {
+	if held, _ := svc.cutoffs.peekHeldFitMark(key, sess.ID, rows); held.ord == 0 {
 		t.Fatal("FitRequest did not record expected fit cut for tight window")
 	}
 	if reflect.DeepEqual(fitted.Debug.HistoryCut, modelcall.HistoryCutFacts{}) {

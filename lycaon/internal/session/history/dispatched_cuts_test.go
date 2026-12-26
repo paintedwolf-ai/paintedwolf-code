@@ -379,4 +379,31 @@ func TestDispatchedCutsDetectsInvalidationWatermarkAuthorityAndRetainedMutations
 	if !sawWatermark || !sawRetained {
 		t.Fatalf("expected watermark and retained receipts, got %+v", receipts)
 	}
+
+	// 4. Older generation update must not regress newer generation anchors, and
+	// clearAnchors must clear sessions while preserving dispatched history.
+	gen2 := cutoffKey{generation: 2, provider: "mock", model: "mock", window: 131072}
+	tracker.update("s", gen2, []api.Message{r3, r4}, func(st *cutoffState) {
+		st.tail = markRow(r4)
+		st.work = markRow(r4)
+	})
+	gen1 := cutoffKey{generation: 1, provider: "mock", model: "mock", window: 131072}
+	var staleLocalOrd int64
+	tracker.update("s", gen1, []api.Message{r3, r4}, func(st *cutoffState) {
+		st.tail = markRow(r3)
+		staleLocalOrd = st.tail.ord
+	})
+	if staleLocalOrd != 3 {
+		t.Fatalf("older update should still compute local state, got tail ord %d", staleLocalOrd)
+	}
+	if heldTail, _ := tracker.peekTailMark(gen2, "s", []api.Message{r3, r4}); heldTail.ord != 4 {
+		t.Fatalf("older generation update regressed gen2 tail anchor: got %d, want 4", heldTail.ord)
+	}
+	tracker.clearAnchors("s")
+	if tracker.hasSession("s") {
+		t.Fatal("clearAnchors did not remove held anchors")
+	}
+	if _, ok := tracker.dispatched.Load("s"); !ok {
+		t.Fatal("clearAnchors should preserve dispatched cut state")
+	}
 }

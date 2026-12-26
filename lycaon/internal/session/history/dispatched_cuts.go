@@ -3,6 +3,7 @@ package history
 import (
 	"crypto/sha256"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -335,16 +336,56 @@ func appendCutoffAdvanceReceipts(
 		from := max(int64(1), prev.tail.ord)
 		through := cur.tail.ord - 1
 		if through >= from {
+			receipts = appendRangeReceiptsExcluding(
+				receipts, from, through, cur.retainedDigests,
+				modelcall.ReceiptTailCutoffAdvanced, cutoffTailAdvanced, rev,
+			)
+		}
+		note(cutoffTailAdvanced, cur.tailDim)
+	}
+	return receipts
+}
+
+// appendRangeReceiptsExcluding appends disjoint receipts covering [from..through]
+// while skipping any ordinal still retained in the current request (such as a
+// preserved user intent row inside an evicted tail range).
+func appendRangeReceiptsExcluding(
+	receipts []modelcall.PromptChangeReceipt,
+	from, through int64,
+	retained map[int64][sha256.Size]byte,
+	kind modelcall.PromptChangeReceiptKind,
+	reason, rev string,
+) []modelcall.PromptChangeReceipt {
+	var excluded []int64
+	for ord := range retained {
+		if ord >= from && ord <= through {
+			excluded = append(excluded, ord)
+		}
+	}
+	slices.Sort(excluded)
+	curStart := from
+	for _, ord := range excluded {
+		if ord > curStart {
 			receipts = append(receipts, modelcall.PromptChangeReceipt{
-				Kind:       modelcall.ReceiptTailCutoffAdvanced,
+				Kind:       kind,
 				Tier:       modelcall.PromptSourceTierHistory,
-				OrdFrom:    from,
-				OrdThrough: through,
-				Reason:     cutoffTailAdvanced,
+				OrdFrom:    curStart,
+				OrdThrough: ord - 1,
+				Reason:     reason,
 				Revision:   rev,
 			})
 		}
-		note(cutoffTailAdvanced, cur.tailDim)
+		curStart = ord + 1
+	}
+	if curStart <= through {
+		receipts = append(receipts, modelcall.PromptChangeReceipt{
+			Kind:       kind,
+			Tier:       modelcall.PromptSourceTierHistory,
+			OrdFrom:    curStart,
+			OrdThrough: through,
+			Reason:     reason,
+			Revision:   rev,
+		})
 	}
 	return receipts
 }
