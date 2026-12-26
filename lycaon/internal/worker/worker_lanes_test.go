@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -89,6 +90,10 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 	enqueue("job-2")
 	_, err = records.StartRound(t.Context(), coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "finish the fix"})
 	testutil.FailErr(t, "start round 2", err)
+	unbound, found, err := records.RoundByJob(t.Context(), "job-2")
+	if err != nil || !found {
+		t.Fatalf("read unbound round: %v, %v", found, err)
+	}
 	second := claim("job-2")
 	if second.WorkspaceRoot != first.WorkspaceRoot {
 		t.Fatalf("round 2 moved the lane: %s -> %s", first.WorkspaceRoot, second.WorkspaceRoot)
@@ -109,16 +114,34 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 	}
 	check(first, "notes.txt")
 	check(second)
+	session.SetRoundCheckpoints(func(context.Context, string) (workerrecords.Round, bool, error) {
+		return unbound, true, nil
+	})
+	if _, err := session.InspectOverlayChanges(t.Context(), second, nil, ""); err == nil {
+		t.Fatal("unknown round start reported an unchanged folder")
+	}
+	session.SetRoundCheckpoints(records.RoundByJob)
+	if _, err := sqlDB.ExecContext(t.Context(), "UPDATE worker_rounds SET start_checkpoint_id = NULL WHERE job_id = ?", second.ID); err == nil {
+		t.Fatal("lost the start of a running round")
+	}
 	testutil.FailErr(t, "edit in second round", os.WriteFile(filepath.Join(second.WorkspaceRoot, "main.go"), []byte("package edited\n"), 0o644))
 	check(second, "main.go")
 	_, err = workspace.PublishBranchCheckpoint(t.Context(), second.WorkspaceRoot)
 	testutil.FailErr(t, "publish before settlement", err)
+	recovery, err := manager.CheckpointCoordinator()
+	testutil.FailErr(t, "read coordinator", err)
+	_, err = recovery.CollectGarbage(t.Context())
+	testutil.FailErr(t, "collect while running", err)
+	session.SetRoundCheckpoints(workerrecords.New(sqlDB).RoundByJob)
 	check(second, "main.go")
 	testutil.FailErr(t, "edit after publication", os.WriteFile(filepath.Join(second.WorkspaceRoot, "extra.txt"), []byte("extra\n"), 0o644))
 	check(second, "extra.txt", "main.go")
 	won, err = q.Complete(t.Context(), second, api.WorkerResult{Status: "complete"})
 	if err != nil || !won {
 		t.Fatalf("settle round 2: won=%v err=%v", won, err)
+	}
+	if _, err := sqlDB.ExecContext(t.Context(), "UPDATE worker_rounds SET start_checkpoint_id = '' WHERE job_id = ?", second.ID); err == nil {
+		t.Fatal("replaced the start of a settled round")
 	}
 	check(second, "extra.txt", "main.go", "notes.txt")
 	check(first, "notes.txt")
