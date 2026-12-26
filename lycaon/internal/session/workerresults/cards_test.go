@@ -139,7 +139,7 @@ func TestCardsProjectReplayIdentityInvariantAcrossQueueAvailability(t *testing.T
 			ID:               "job-restart",
 			ChildSessionID:   "child-restart",
 			AgentType:        "implementer",
-			SourceToolCallID: "call-restart",
+			SourceCall: api.WorkerSourceCall{ID: "call-restart"},
 			WorkerName:       "fixer",
 			ResultHandle:     "r-restart-1",
 			Round:            2,
@@ -322,7 +322,7 @@ func TestInstructedRoundCompletesOntoItsInstruction(t *testing.T) {
 	}
 	testutil.FailErr(t, "append", messages.Transcript.AppendMessages(t.Context(), parent.ID, append(
 		instruct("queued", nil), instruct("started", &api.WorkerDispatch{WorkerID: "round-2", ChildSessionID: "child", AgentType: "implementer"})...)...))
-	queue := fakeTaskLookup{"round-2": {ID: "round-2", ChildSessionID: "child", AgentType: "implementer", SourceToolCallID: "started"}}
+	queue := fakeTaskLookup{"round-2": {ID: "round-2", ChildSessionID: "child", AgentType: "implementer", SourceCall: api.WorkerSourceCall{ID: "started"}}}
 	cards := NewCards(messages.Transcript, memoryTranscript{messages}, queue, nil)
 	envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{JobID: "round-2", ChildSessionID: "child", AgentType: "implementer", State: "complete", Summary: "Added Count"})
 	summary := &api.WorkerSummaryMeta{WorkerID: "round-2", ChildSessionID: "child", AgentType: "implementer", Status: api.WorkerSummaryStatusComplete, Envelope: envelope}
@@ -464,7 +464,7 @@ func TestProjectAppendsMissingToolRowForOwningAssistantCall(t *testing.T) {
 			ChildSessionID:   "child-orphan",
 			AgentType:        "implementer",
 			Brief:            "Repair projection",
-			SourceToolCallID: "call-orphan",
+			SourceCall: api.WorkerSourceCall{ID: "call-orphan"},
 			WorkerName:       "fixer",
 		},
 	}
@@ -533,7 +533,7 @@ func TestProjectMissingToolRowIsIdempotentAcrossRepeatedProjection(t *testing.T)
 			ChildSessionID:   "child-repeat",
 			AgentType:        "implementer",
 			Brief:            "Retry safely",
-			SourceToolCallID: "call-repeat",
+			SourceCall: api.WorkerSourceCall{ID: "call-repeat"},
 			WorkerName:       "fixer",
 		},
 	}
@@ -589,7 +589,7 @@ func TestProjectMissingToolRowPreservesOwningCallIdentityAndArgs(t *testing.T) {
 			ChildSessionID:   "child-instruct",
 			AgentType:        "implementer",
 			Brief:            "Fallback brief that should not overwrite owning args",
-			SourceToolCallID: "call-instruct-2",
+			SourceCall: api.WorkerSourceCall{ID: "call-instruct-2"},
 			WorkerName:       "fixer",
 		},
 	}
