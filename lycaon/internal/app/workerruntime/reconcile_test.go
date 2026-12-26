@@ -102,10 +102,14 @@ func TestProjectOpenKeepsOnlyReferencedWorkerFolders(t *testing.T) {
 			testutil.FailErr(t, "enqueue job", err)
 			dir := enginepaths.JobBranchDir(root, project, id)
 			testutil.FailErr(t, "create branch", os.MkdirAll(dir, 0o755))
-			if !keep {
-				testbaseline.InterruptedPreparation(t, project, dir)
+			// Both copies can be reconstructed. Only the recorded owner differs.
+			testutil.FailErr(t, "record copy", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(dir), workspace.JobMeta{
+				Roots:            []workspace.JobMetaRoot{{ID: "root", Label: "root", Path: project, IsPrimary: true}},
+				SnapshotComplete: true,
+			}))
+			for _, path := range []string{project, dir} {
+				testutil.FailErr(t, "record evidence", os.WriteFile(filepath.Join(path, "edit"), []byte(id), 0o600))
 			}
-			testutil.FailErr(t, "record evidence", os.WriteFile(filepath.Join(dir, "edit"), []byte(id), 0o600))
 			rel, err := filepath.Rel(filepath.Dir(root), dir)
 			testutil.FailErr(t, "relative branch", err)
 			_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET status = ?, merge_status = 'aborted', workspace_relpath = CASE WHEN ? THEN ? END WHERE id = ?`, status, keep, rel, id)
