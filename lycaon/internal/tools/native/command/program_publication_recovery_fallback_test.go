@@ -53,8 +53,8 @@ func writeZipArchive(t *testing.T, archivePath string, files map[string]string) 
 
 func readFileOrigins(t *testing.T, ctx context.Context, st *store.Repositories, sessionID, projectDir, relPath string) []string {
 	t.Helper()
-	origins, err := st.Evidence.ListFileOrigins(ctx, sessionID, projectDir)
-	testutil.FailErr(t, "list file origins", err)
+	origins, err := st.Evidence.ExternalCustody(ctx, sessionID, projectDir)
+	testutil.FailErr(t, "read external custody", err)
 	return origins.Of(relPath)
 }
 
