@@ -166,8 +166,9 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 	jobA := f.worker("worker-a").Rounds[0].JobID
 
 	// Worker B performs:
-	// 1. Mixed insert (src/b.go free, src/a.go held by A) -> exit 0, b.go reserved, output names src/a.go as held by another.
-	// 2. All-free insert (src/c.go) -> exit 0, c.go reserved, output says nothing extra.
+	// 1. Mixed insert (src/b.go free, src/a.go held by A): exit 0, b.go reserved,
+	//    stdout names src/a.go as held by another worker.
+	// 2. All-free insert (src/c.go): exit 0, c.go reserved, stdout is empty.
 	// 3. Board read before A takes src/d.go.
 	mixedCall := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('src/b.go'), ('src/a.go')"`)
 	freeCall := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('src/c.go')"`)
@@ -228,6 +229,18 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 	f.run("instruct_worker", map[string]any{"worker": "worker-a", "instructions": "Reserve src/d.go"})
 	f.drain()
 
+	heldBeforeStale, err := f.h.Boards.Calls.ListActiveReservations(f.ctx, f.sess.ID)
+	testutil.FailErr(t, "list active reservations before stale insert", err)
+	var heldD string
+	for _, r := range heldBeforeStale {
+		if r.Path == "src/d.go" {
+			heldD = r.Agent
+		}
+	}
+	if heldD == "" {
+		t.Fatalf("expected worker-a to hold src/d.go before worker-b round 2, got %+v (worker-a rounds=%+v)", heldBeforeStale, f.worker("worker-a").Rounds)
+	}
+
 	// Worker B tries to reserve src/d.go in its next round and hears it is held by another worker.
 	staleInsertCall := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('src/d.go')"`)
 	f.scripts.Push("implementer",
@@ -242,7 +255,8 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 		t.Fatalf("stale-board insert status = %d, want 0 (out=%+v)", staleOut.Status, staleOut)
 	}
 	if !strings.Contains(staleOut.Stdout, "src/d.go") || !strings.Contains(staleOut.Stdout, "held by another worker") {
-		t.Fatalf("stale-board insert stdout = %q, want src/d.go named as held by another worker", staleOut.Stdout)
+		heldAfterStale, _ := f.h.Boards.Calls.ListActiveReservations(f.ctx, f.sess.ID)
+		t.Fatalf("stale-board insert stdout = %q, want src/d.go named as held by another worker (heldBefore=%+v heldAfter=%+v roundsB=%+v)", staleOut.Stdout, heldBeforeStale, heldAfterStale, f.worker("worker-b").Rounds)
 	}
 }
 
