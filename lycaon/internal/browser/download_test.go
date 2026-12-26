@@ -406,6 +406,16 @@ func TestTakenDownloadsStoreInHostDirAndNameDropped(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(staging, "g1")); !os.IsNotExist(err) {
 		t.Fatalf("staged file g1 still present: %v", err)
 	}
+	// A non-reject capture error drops finished downloads and names them in the error.
+	var out CaptureResult
+	baseErr := errors.New("capture timed out")
+	gotErr := settleCaptureDownloads(t.Context(), &out, taken, baseErr)
+	if !errors.Is(gotErr, baseErr) || !strings.Contains(gotErr.Error(), "report.pdf") || !strings.Contains(gotErr.Error(), "data.csv") {
+		t.Fatalf("settleCaptureDownloads err = %v, want baseErr naming report.pdf and data.csv", gotErr)
+	}
+	if len(out.Downloads) != 0 || len(entries(t, dir)) != 0 {
+		t.Fatalf("non-reject error saved downloads: out=%+v dir=%v", out.Downloads, entries(t, dir))
+	}
 	taken.close()
 	if _, err := os.Stat(holdDir); !os.IsNotExist(err) {
 		t.Fatalf("holdDir survived close(): %v", err)

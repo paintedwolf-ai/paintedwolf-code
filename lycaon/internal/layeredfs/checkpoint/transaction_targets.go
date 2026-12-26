@@ -107,6 +107,12 @@ func (txn *Transaction) captureRegularBody(file *os.File, held fs.FileInfo) (str
 				Source:   file,
 				Mode:     0o600,
 				DirMode:  0o750,
+				BeforeCommit: func(_ fseffect.Target, copied fseffect.Result) error {
+					if copied.SHA256 != sha {
+						return ErrStalePreviewTargetChanged
+					}
+					return nil
+				},
 			}); err != nil {
 				return "", err
 			}

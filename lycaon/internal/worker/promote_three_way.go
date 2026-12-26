@@ -116,6 +116,7 @@ func assessPromoteLargePath(
 	if err != nil {
 		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: "unreadable workspace baseline"}}
 	}
+	baseExisted = baseExisted && !baseFile.Deleted
 	primaryMatchesBase := primary.exists == baseExisted && (!primary.exists || (baseFile.SHA256 != "" && primary.sha256 == baseFile.SHA256))
 	if !branchPresent {
 		if primaryMatchesBase {
@@ -129,7 +130,7 @@ func assessPromoteLargePath(
 			conflict: PromoteConflict{
 				Path:    rel,
 				Reason:  api.WorkerPromoteReasonBranchMissing,
-				Summary: []string{"too large to show — choose keep_ours, keep_theirs, or drop"},
+				Summary: []string{"too large to show — choose keep_ours or drop"},
 			},
 		}
 	}
