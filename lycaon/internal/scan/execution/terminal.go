@@ -80,6 +80,10 @@ func (r *Runner) failTerminal(ctx context.Context, job *api.CodeScan, cause erro
 		return
 	}
 	if ctx.Err() != nil {
+		if r.Settings != nil && !r.Settings.Effective().Enabled {
+			r.cancel(ctx, job, scannersDisabledReason)
+			return
+		}
 		r.cancelWithCode(ctx, job, scanbase.FailureInterrupted, "scan interrupted")
 		return
 	}
@@ -102,6 +106,10 @@ func (r *Runner) fail(ctx context.Context, job *api.CodeScan, cause error) {
 
 func (r *Runner) failWithCode(ctx context.Context, job *api.CodeScan, code string, cause error) {
 	if ctx.Err() != nil {
+		if r.Settings != nil && !r.Settings.Effective().Enabled {
+			r.cancel(ctx, job, scannersDisabledReason)
+			return
+		}
 		r.cancelWithCode(ctx, job, scanbase.FailureInterrupted, "scan interrupted")
 		return
 	}

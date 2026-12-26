@@ -197,7 +197,7 @@ func TestPreBaselineTerminalStatusesWithAndWithoutWaitingFullPass(t *testing.T) 
 			t.Run(mode+"/"+tc.name, func(t *testing.T) {
 				ctx := t.Context()
 				clock := newTestClock()
-				cadence, store, registry, dir, canonical := setupBrokenScannerWriteBeforeBaseline(t, clock)
+				cadence, store, registry, _, canonical := setupBrokenScannerWriteBeforeBaseline(t, clock)
 
 				registry.Contracts["lycaon-sast"] = healthyBundledContract("lycaon-sast")
 				cadence.Tick(ctx)
