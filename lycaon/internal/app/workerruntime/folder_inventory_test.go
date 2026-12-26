@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -273,5 +274,67 @@ func TestRestartRechecksFilesAfterRelease(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestRecordedConnectionGuardsEveryFolderRelease(t *testing.T) {
+	for _, route := range []string{"restart", "merged", "rejected", "cancel", "stopped start"} {
+		t.Run(route, func(t *testing.T) {
+			ctx := t.Context()
+			f := newEngineFixture(t)
+			task := f.claimMountedWorker()
+			root := task.WorkspaceRoot
+			roots, err := workspace.LoadBranchRoots(root)
+			testutil.FailErr(t, "read branch", err)
+			engine := f.boot()
+			var release func() error
+			switch route {
+			case "restart":
+				mergeWorker(t, f, task)
+				release = func() error {
+					removed, err := engine.ReconcileWorkerSandboxes(ctx, []string{f.project})
+					if err != nil && removed != 0 {
+						t.Fatalf("removed %d before settlement: %v", removed, err)
+					}
+					return err
+				}
+			case "merged", "rejected":
+				_, err := f.database.ExecContext(ctx, "UPDATE worker_jobs SET status = 'complete', merge_status = ? WHERE id = ?", route, task.ID)
+				testutil.FailErr(t, "record disposition", err)
+				release = func() error { return engine.Promotions.ReleaseDisposedBranch(ctx, task.ID, engine.Workspace) }
+			case "cancel":
+				release = func() error { return engine.Queue.Cancel(ctx, task.ID, nil) }
+			case "stopped start":
+				_, err := f.database.ExecContext(ctx, "UPDATE worker_jobs SET workspace_relpath = NULL, workspace_baseline_id = NULL WHERE id = ?", task.ID)
+				testutil.FailErr(t, "leave unbound start", err)
+				release = func() error {
+					return engine.Workspace.DiscardUnboundBranch(ctx, roots, fixtureRootID, task.ID, func(context.Context) error { return nil })
+				}
+			}
+			f.script.set(adapter.ConnectionServerAlive)
+			var unresolved *recovery.UnresolvedSettlementError
+			if err := release(); !errors.As(err, &unresolved) {
+				t.Fatalf("unsettled release: %v", err)
+			}
+			got, found, err := engine.Tasks.ReadTask(ctx, task.ID)
+			if err != nil || !found || (route == "stopped start" && got.WorkspaceRoot != "") || (route != "stopped start" && got.WorkspaceRoot != root) {
+				t.Fatalf("worker custody: %+v, %v", got, err)
+			}
+			_, err = os.Stat(root)
+			testutil.FailErr(t, "worker folder", err)
+			_, err = workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+			testutil.FailErr(t, "worker metadata", err)
+			_, err = engine.Recovery.LoadWorkerJournal(task.ID)
+			testutil.FailErr(t, "worker journal", err)
+			f.script.set(adapter.ConnectionDetached)
+			testutil.FailErr(t, "settle detached worker", release())
+			if route == "cancel" {
+				if got, ok := engine.Tasks.Get(task.ID); !ok || got.Status != api.WorkerStatusCanceled {
+					t.Fatalf("after settlement: %+v", got)
+				}
+			} else if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("folder after release: %v", err)
+			}
+		})
 	}
 }
