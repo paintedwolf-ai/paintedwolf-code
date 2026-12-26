@@ -51,7 +51,7 @@ func TestListByWorkerIgnoresDamagedNeighborAndFailsOnDamagedSelf(t *testing.T) {
 	})
 	testutil.FailErr(t, "admit round 2", err)
 
-	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET result_json = '[]' WHERE id = ?`, job2); err != nil {
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET started_at = 'not-a-timestamp' WHERE id = ?`, job2); err != nil {
 		t.Fatalf("corrupt neighbor job: %v", err)
 	}
 

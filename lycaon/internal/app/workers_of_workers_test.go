@@ -413,8 +413,8 @@ func TestDamagedNeighborJobDoesNotBreakWorkerReportsOrPaths(t *testing.T) {
 	sqlDB, recStore, byName := tree.sqlDB, tree.recStore, tree.byName
 	services := worker.NewSQLServices(sqlDB, 2)
 
-	// Corrupt neighbor w2's job JSON in sess-root (valid JSON, wrong type for WorkerResult).
-	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET result_json = '[]' WHERE id = ?`, byName["w2"].jobID); err != nil {
+	// Corrupt neighbor w2's job row in sess-root so FromRow fails to decode it.
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET started_at = 'not-a-timestamp' WHERE id = ?`, byName["w2"].jobID); err != nil {
 		t.Fatalf("corrupt neighbor job: %v", err)
 	}
 
@@ -488,8 +488,8 @@ func TestDamagedNeighborJobDoesNotBreakWorkerReportsOrPaths(t *testing.T) {
 		t.Fatalf("w1 read paths = %v, want w1 and v1 board read paths", gotReadPaths)
 	}
 
-	// Corrupt direct child v1's job JSON; reads within reach must fail.
-	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET result_json = '[]' WHERE id = ?`, byName["v1"].jobID); err != nil {
+	// Corrupt direct child v1's job row; reads within reach must fail.
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET started_at = 'not-a-timestamp' WHERE id = ?`, byName["v1"].jobID); err != nil {
 		t.Fatalf("corrupt child job: %v", err)
 	}
 	if _, _, err := readers.WorkerReports(ctx, recordrelations.Request{}); err == nil {
