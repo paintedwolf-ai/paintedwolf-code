@@ -27,6 +27,7 @@ func (c *Coordinator) CollectGarbage(ctx context.Context) (*GarbageCollectionRep
 func collectGarbage(ctx context.Context, c *Coordinator) (*GarbageCollectionReport, error) {
 	report := &GarbageCollectionReport{}
 	refs, err := collectReferences(c)
+	checkpointsKnown := false
 	if err == nil {
 		cpErr := collectCheckpoints(c, refs.checkpoints, report)
 		remaining, listErr := c.cfg.CheckpointStore.CheckpointIDs()
@@ -37,6 +38,9 @@ func collectGarbage(ctx context.Context, c *Coordinator) (*GarbageCollectionRepo
 		report.RetainedCheckpoints = slices.Sorted(maps.Keys(refs.checkpoints))
 		report.RetainedBlobs = slices.Sorted(maps.Keys(refs.blobs))
 		err = errors.Join(cpErr, listErr, expandErr)
+		if listErr == nil {
+			checkpointsKnown = true
+		}
 		if listErr == nil && expandErr == nil {
 			err = errors.Join(
 				err,
@@ -46,7 +50,10 @@ func collectGarbage(ctx context.Context, c *Coordinator) (*GarbageCollectionRepo
 			)
 		}
 	}
-	if c.cfg.GitStore != nil {
+	if c.cfg.GitStore != nil && checkpointsKnown {
+		if leaseErr := reconcileOrphanedCheckpointLeases(c); leaseErr != nil {
+			err = errors.Join(err, leaseErr)
+		}
 		collected, gitErr := c.cfg.GitStore.CollectGarbage(ctx)
 		report.CollectedGitObjects = collected
 		err = errors.Join(err, gitErr)

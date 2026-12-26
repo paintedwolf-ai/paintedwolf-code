@@ -350,11 +350,6 @@ func (s *RetainedObjectStore) ReleaseLease(leaseID string) error {
 	return releaseLeaseLocked(s, leaseID)
 }
 
-// ReleaseCheckpointLease releases every checkpoint retention lease held by checkpointID.
-func (s *RetainedObjectStore) ReleaseCheckpointLease(checkpointID string) error {
-	return releaseLeasesByHolder(s, LeaseCheckpoint, checkpointID)
-}
-
 // ReleaseStackedChildLease releases every stacked-child retention lease held by childViewID over parentCheckpointID.
 func (s *RetainedObjectStore) ReleaseStackedChildLease(childViewID, parentCheckpointID string) error {
 	childViewID = strings.TrimSpace(childViewID)
