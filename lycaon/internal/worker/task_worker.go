@@ -20,23 +20,18 @@ func parseTaskFilesArg(args map[string]any) ([]string, error) {
 	if !given {
 		return nil, nil
 	}
-	var files []string
-	switch values := raw.(type) {
-	case []any:
-		files = make([]string, len(values))
-		for i, value := range values {
-			files[i], _ = value.(string)
+	files, err := workerrecords.TextList(raw)
+	if err != nil {
+		var invalid *workerrecords.TextListError
+		if !errors.As(err, &invalid) {
+			return nil, err
 		}
-	case []string:
-		files = append([]string{}, values...)
-	default:
-		return nil, invalidTaskCharter("files", "expected_array")
+		if invalid.Index >= 0 {
+			return nil, invalidTaskCharter(fmt.Sprintf("files[%d]", invalid.Index), "expected_nonempty_text")
+		}
 	}
-	for i, path := range files {
-		files[i] = strings.TrimSpace(path)
-		if files[i] == "" {
-			return nil, invalidTaskCharter(fmt.Sprintf("files[%d]", i), "expected_nonempty_text")
-		}
+	if files == nil {
+		return nil, invalidTaskCharter("files", "expected_array")
 	}
 	return files, nil
 }

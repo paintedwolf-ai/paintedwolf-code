@@ -863,6 +863,8 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 		{"omitted", nil, "", []string{"plan.go"}},
 		{"empty", []any{}, "", []string{}},
 		{"supplied", []any{" other.go "}, "", []string{"other.go"}},
+		{"null", nil, "files", nil},
+		{"typed null", []any(nil), "files", nil},
 		{"object", map[string]any{}, "files", nil},
 		{"mixed", []any{"other.go", 42}, "files[1]", nil},
 		{"blank", []any{"  "}, "files[0]", nil},
@@ -872,7 +874,7 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 			f := newRowsFixture(t)
 			planWorker(t, f)
 			args := map[string]any{"workflow_work_id": "leg-1"}
-			if tc.files != nil {
+			if tc.files != nil || tc.field != "" {
 				args["files"] = tc.files
 			}
 			check := func(path string, start PreparedStart, err error) {
