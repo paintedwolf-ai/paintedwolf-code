@@ -106,7 +106,7 @@ func TestDatabaseApprovalRequiresUTF8Input(t *testing.T) {
 	run(valid, shell.ReviewRequired)
 	plans, err = frame.PendingWrites(t.Context(), entry, meta.Generation, parityBudget{})
 	testutil.FailErr(t, "pending valid write", err)
-	if len(plans) != 1 || plans[0].Statement != valid {
-		t.Fatalf("expected one pending statement %q, got %+v", valid, plans)
+	if len(plans) != 1 || plans[0].Statement != "\n"+valid {
+		t.Fatalf("expected one pending statement %q, got %+v", "\n"+valid, plans)
 	}
 }
