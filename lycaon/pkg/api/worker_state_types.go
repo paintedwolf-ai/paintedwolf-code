@@ -21,16 +21,17 @@ const (
 type WorkerStateReason string
 
 const (
-	WorkerStateReasonQueued            WorkerStateReason = "queued"
-	WorkerStateReasonParked            WorkerStateReason = "parked"
-	WorkerStateReasonApprovalWait      WorkerStateReason = "approval_wait"
-	WorkerStateReasonPrerequisite      WorkerStateReason = "prerequisite"
-	WorkerStateReasonResultUnaccounted WorkerStateReason = "result_unaccounted"
-	WorkerStateReasonChangesUnresolved WorkerStateReason = "changes_unresolved"
-	WorkerStateReasonNoReport          WorkerStateReason = "no_report"
-	WorkerStateReasonRecoveryRequired  WorkerStateReason = "recovery_required"
-	WorkerStateReasonWithdrawn         WorkerStateReason = "withdrawn"
-	WorkerStateReasonSessionUnusable   WorkerStateReason = "session_unusable"
+	WorkerStateReasonQueued                 WorkerStateReason = "queued"
+	WorkerStateReasonParked                 WorkerStateReason = "parked"
+	WorkerStateReasonApprovalWait           WorkerStateReason = "approval_wait"
+	WorkerStateReasonPrerequisite           WorkerStateReason = "prerequisite"
+	WorkerStateReasonResultUnaccounted      WorkerStateReason = "result_unaccounted"
+	WorkerStateReasonChangesUnresolved      WorkerStateReason = "changes_unresolved"
+	WorkerStateReasonNoReport               WorkerStateReason = "no_report"
+	WorkerStateReasonRecoveryRequired       WorkerStateReason = "recovery_required"
+	WorkerStateReasonInstructionsUnreadable WorkerStateReason = "instructions_unreadable"
+	WorkerStateReasonWithdrawn              WorkerStateReason = "withdrawn"
+	WorkerStateReasonSessionUnusable        WorkerStateReason = "session_unusable"
 )
 
 // WorkerResultDisposition is what became of a worker's latest result.

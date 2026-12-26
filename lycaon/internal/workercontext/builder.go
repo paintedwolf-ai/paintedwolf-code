@@ -185,9 +185,8 @@ func (c *CompositeWorkerContext) instructions(ctx context.Context, sess *api.Ses
 		if out.PhaseID == "" {
 			out.PhaseID = task.WorkflowPhase
 		}
-		if len(files) == 0 {
-			files = task.Files
-		}
+		// Admission applied the plan default. An empty job list is final.
+		files = task.Files
 		out.RequiresIsolation = out.RequiresIsolation || task.EffectiveScope().IsWrite()
 		if c.ReviewSubject != nil {
 			worker, handle, reviewer, err := c.ReviewSubject(ctx, task.ID)

@@ -116,7 +116,7 @@ func (v View) Admits(op Operation) bool { return slices.Contains(v.Ops, op) }
 // else, and a live round outranks what earlier results left behind.
 func Derive(f Facts) View {
 	switch {
-	case f.Closed || f.SessionUnusable:
+	case f.Closed || f.SessionUnusable && !f.InstructionsUnreadable:
 		reason := ReasonWithdrawn
 		if f.SessionUnusable {
 			reason = ReasonSessionUnusable

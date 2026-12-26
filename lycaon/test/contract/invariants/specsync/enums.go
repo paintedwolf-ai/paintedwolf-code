@@ -35,6 +35,7 @@ var enumRules = []invariants.Invariant{
 	{Name: "grouped-vocabularies-match-generated-go-and-den", Anchors: []invariants.Anchor{invariants.Dir("docs/openapi/vocab"), invariants.File(denVocabGroupsPath), apiPkg}, Check: groupedVocabulariesMatchGenerated},
 	{Name: "redaction-sources-match-the-wire", Anchors: []invariants.Anchor{invariants.Decl(redactionSourceIn, "RedactionSource"), invariants.Decl("pkg/api", "RedactionSource")}, Check: redactionSourcesMatchTheWire},
 	{Name: "secret-screen-surfaces-match-the-wire", Anchors: []invariants.Anchor{openAPI, invariants.Decl(redactionSourceIn, "ScreenSurface"), invariants.Decl("pkg/api", "ApprovalSecretSurface")}, Check: secretScreenSurfacesMatchTheWire},
+	{Name: "worker-state-reasons-match-the-wire", Anchors: []invariants.Anchor{invariants.Decl("internal/workerstate", "Reason"), invariants.Decl("pkg/api", "WorkerStateReason")}, Check: workerStateReasonsMatchTheWire},
 	{Name: "retry-reasons-match-the-wire", Anchors: []invariants.Anchor{invariants.Decl(retryReasonsIn, "RetryReason"), invariants.Decl("pkg/api", "LLMRetryReason")}, Check: retryReasonsMatchTheWire},
 	{Name: "scanner-slots-match-go", Anchors: []invariants.Anchor{invariants.File(scannerSlotsPath), invariants.Decl("internal/scan/catalog", "SlotCategories")}, Check: scannerSlotsMatchGo},
 	{Name: "wait-triggers-agree", Anchors: []invariants.Anchor{invariants.File(waitToolSchema), invariants.File(waitCatalog), invariants.Decl("internal/coordinator/loopwake", "WaitTrigger")}, Check: waitTriggersAgree},
@@ -342,4 +343,16 @@ func stringList(raw any) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// The board and history both cast the host reason directly. An empty reason
+// omits the field and is not a member of the wire enum.
+func workerStateReasonsMatchTheWire(r *invariants.Run) {
+	host := stringConsts(r, "internal/workerstate", "Reason")
+	if host["ReasonNone"] != "" {
+		r.Report("ReasonNone must omit the field")
+	}
+	delete(host, "ReasonNone")
+	wire := stringConsts(r, "pkg/api", "WorkerStateReason")
+	r.Diff("workerstate.Reason vs api.WorkerStateReason", slices.Collect(maps.Values(host)), slices.Collect(maps.Values(wire)))
 }

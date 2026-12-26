@@ -73,3 +73,23 @@ func TestFailedLoadFailsEveryReader(t *testing.T) {
 		invariantstest.Expect(t, invariants.Evaluate(corpus, invariantstest.Rule(t, specsync.Family, name)), invariantstest.Fails, 0)
 	}
 }
+
+func TestWorkerStateReasonsMatchBothWays(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, specsync.Family, "worker-state-reasons-match-the-wire")
+	files := map[string]string{
+		"lycaon/internal/workerstate/state.go": `package workerstate
+type Reason string
+const ReasonNone Reason = ""
+const Waiting Reason = "waiting"
+`,
+		"lycaon/pkg/api/state.go": `package api
+type WorkerStateReason string
+const Waiting WorkerStateReason = "waiting"
+`,
+	}
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), invariantstest.Passes, 0)
+	files["lycaon/internal/workerstate/state.go"] += `const Lost Reason = "lost"`
+	files["lycaon/pkg/api/state.go"] += `const Closed WorkerStateReason = "closed"`
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), invariantstest.Violates, 2)
+}

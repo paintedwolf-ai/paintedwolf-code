@@ -31,6 +31,17 @@ function boardWorker(overrides: Partial<BoardWorker> = {}): BoardWorker {
 }
 
 describe("worker-state-presentation", () => {
+  it("keeps unreadable instructions distinct from parked work and workspace recovery", () => {
+    const current = worker({ status: "waiting", parked_reason: "old wait" });
+    const damaged = boardWorker({ state: "recovering", reason: "instructions_unreadable" });
+    expect(workerStateBadgeLabel(current, damaged)).toBe("Instructions unreadable");
+    expect(workerFactActivityLine(current, damaged)).toBe(
+      "The saved instructions are damaged. Open the worker’s history to review earlier rounds.",
+    );
+    const unknown = boardWorker({ state: "recovering", reason: "future_reason" as BoardWorker["reason"] });
+    expect(workerFactActivityLine(current, unknown)).toBeNull();
+  });
+
   it("uses typed wait facts for badges and only then displays the parked reason", () => {
     const running = worker({ status: "running" });
     const stale = worker({ ...running, parked_reason: "old wait" });
