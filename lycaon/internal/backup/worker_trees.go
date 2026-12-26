@@ -117,10 +117,10 @@ func readBranchPublishedCheckpointIDInFiles(ctx context.Context, branchRel strin
 		return "", err
 	}
 	var meta workerCheckpointMeta
-	if err := json.Unmarshal(raw, &meta); err != nil {
-		return "", nil
+	if err := json.Unmarshal(raw, &meta); err == nil {
+		return strings.TrimSpace(meta.LastPublishedCheckpointID), nil
 	}
-	return strings.TrimSpace(meta.LastPublishedCheckpointID), nil
+	return "", nil
 }
 
 func branchTreeRoot(rel string) string {
