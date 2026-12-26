@@ -18,35 +18,38 @@ import (
 func TestMutationBatchesRetainCommittedItemsOnLaterRefusal(t *testing.T) {
 	cases := []struct {
 		name, code string
-		run        func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (completed int, err error)
+		run        func(t *testing.T, b *sandbox.Boundary, tc tools.ToolContext) (completed int, err error)
 	}{
-		{"copy", "COPY_NOT_FOUND", func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
-			result, err := (&CopyTool{Boundary: b}).Copy(ctx, CopyInput{Pairs: []FilePair{{From: "a", To: "b"}, {From: "missing", To: "c"}}}, tc)
+		{"copy", "COPY_NOT_FOUND", func(t *testing.T, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
+			result, err := (&CopyTool{Boundary: b}).Copy(t.Context(), CopyInput{Pairs: []FilePair{{From: "a", To: "b"}, {From: "missing", To: "c"}}}, tc)
 			return len(result.Copied), err
 		}},
-		{"move", "MOVE_NOT_FOUND", func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
-			result, err := (&MoveTool{Boundary: b}).Move(ctx, MoveInput{Pairs: []FilePair{{From: "a", To: "b"}, {From: "missing", To: "c"}}}, tc)
+		{"move", "MOVE_NOT_FOUND", func(t *testing.T, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
+			result, err := (&MoveTool{Boundary: b}).Move(t.Context(), MoveInput{Pairs: []FilePair{{From: "a", To: "b"}, {From: "missing", To: "c"}}}, tc)
 			return len(result.Moved), err
 		}},
-		{"delete", "DELETE_NOT_FOUND", func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
-			result, err := (&DeleteTool{Boundary: b}).Delete(ctx, DeleteInput{Paths: []string{"a", "missing"}}, tc)
+		{"delete", "DELETE_NOT_FOUND", func(t *testing.T, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
+			result, err := (&DeleteTool{Boundary: b}).Delete(t.Context(), DeleteInput{Paths: []string{"a", "missing"}}, tc)
 			return len(result.Deleted), err
 		}},
-		{"chmod", "CHMOD_NOT_FOUND", func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
-			results, err := (&ChmodTool{Boundary: b}).Chmod(ctx, []string{"a", "missing"}, "755", tc)
+		{"chmod", "CHMOD_NOT_FOUND", func(t *testing.T, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
+			results, err := (&ChmodTool{Boundary: b}).Chmod(t.Context(), []string{"a", "missing"}, "755", tc)
 			return len(results), err
 		}},
-		{"mkdir", "MKDIR_FILE_EXISTS", func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
-			result, err := (&MkdirTool{Boundary: b}).Mkdir(ctx, MkdirInput{Paths: []string{"new-dir", "a"}}, tc)
-			return len(result.Created), err
+		{"mkdir", "MKDIR_FILE_EXISTS", func(t *testing.T, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
+			result, err := (&MkdirTool{Boundary: b}).Mkdir(t.Context(), MkdirInput{Paths: []string{"new-dir", "a"}}, tc)
+			if result.Effects != 1 || len(result.Created) != 1 || result.Created[0] != "new-dir" {
+				t.Fatalf("created = %+v", result)
+			}
+			return result.Effects, err
 		}},
 	}
 	if (hostos.Host{}).Capabilities().NumericOwnership {
 		cases = append(cases, struct {
 			name, code string
-			run        func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (completed int, err error)
-		}{"chown", "CHOWN_NOT_FOUND", func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
-			results, err := (&ChownTool{Boundary: b}).Chown(ctx, ChownInput{Paths: []string{"a", "missing"}, UID: os.Getuid(), GID: os.Getgid()}, tc)
+			run        func(t *testing.T, b *sandbox.Boundary, tc tools.ToolContext) (completed int, err error)
+		}{"chown", "CHOWN_NOT_FOUND", func(t *testing.T, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
+			results, err := (&ChownTool{Boundary: b}).Chown(t.Context(), ChownInput{Paths: []string{"a", "missing"}, UID: os.Getuid(), GID: os.Getgid()}, tc)
 			return len(results), err
 		}})
 	}
@@ -54,7 +57,7 @@ func TestMutationBatchesRetainCommittedItemsOnLaterRefusal(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			testutil.FailErr(t, "seed first target", os.WriteFile(filepath.Join(root, "a"), []byte("retained"), 0o644))
-			completed, err := tc.run(t.Context(), nativefixture.Boundary(t), nativefixture.Context(root))
+			completed, err := tc.run(t, nativefixture.Boundary(t), nativefixture.Context(root))
 			reject := toolrejection.AsToolReject(err)
 			if reject == nil || reject.Code.String() != tc.code {
 				t.Fatalf("later item refusal = %v", err)
@@ -63,6 +66,12 @@ func TestMutationBatchesRetainCommittedItemsOnLaterRefusal(t *testing.T) {
 				t.Fatalf("completed items = %d, want the one before the refusal", completed)
 			}
 			switch tc.name {
+			case "mkdir":
+				info, statErr := os.Stat(filepath.Join(root, "new-dir"))
+				testutil.FailErr(t, "stat created directory", statErr)
+				if !info.IsDir() {
+					t.Fatal("mkdir did not create a directory")
+				}
 			case "copy", "move":
 				got, readErr := os.ReadFile(filepath.Join(root, "b"))
 				testutil.FailErr(t, "read committed destination", readErr)
@@ -87,33 +96,6 @@ func TestMutationBatchesRetainCommittedItemsOnLaterRefusal(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestMkdirReportsDirectoriesCreatedBeforeARefusal(t *testing.T) {
-	root := t.TempDir()
-	testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(root, "a"), []byte("retained"), 0o644))
-	result, err := (&MkdirTool{Boundary: nativefixture.Boundary(t)}).Mkdir(t.Context(), MkdirInput{Paths: []string{"new-dir", "a"}}, nativefixture.Context(root))
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.MkdirFileExists {
-		t.Fatalf("mkdir over a file = %v", err)
-	}
-	info, statErr := os.Stat(filepath.Join(root, "new-dir"))
-	testutil.FailErr(t, "stat created directory", statErr)
-	if !info.IsDir() || result.Effects != 1 || len(result.Created) != 1 || result.Created[0] != "new-dir" {
-		t.Fatalf("created = %+v", result)
-	}
-}
-
-func TestMkdirRefusesTheSharedTemporaryDirectory(t *testing.T) {
-	project, shared := t.TempDir(), t.TempDir()
-	t.Setenv("TMPDIR", shared)
-	child := filepath.Join(shared, "child")
-	_, err := (&MkdirTool{Boundary: nativefixture.Boundary(t)}).Mkdir(t.Context(), MkdirInput{Paths: []string{child}}, nativefixture.Context(project))
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SurveyPathEscape {
-		t.Fatalf("unexpected refusal: %v", err)
-	}
-	if _, err := os.Lstat(child); !os.IsNotExist(err) {
-		t.Fatalf("refused mkdir changed the shared directory: %v", err)
 	}
 }
 

@@ -109,7 +109,7 @@ func TestRenamingAFolderKeepsTheRepositoryInIt(t *testing.T) {
 				if rel, err := filepath.Rel(tc.from, tc.repo); err == nil && rel != "." {
 					movedRepo = tc.to + "/" + filepath.ToSlash(rel)
 				}
-				_, err = core.Truncate(at(movedRepo+"/.git/ro-trunc"), 0)
+				_, err = core.SetAttr(at(movedRepo+"/.git/ro-trunc"), layeredfs.SetAttrRequest{Size: new(int64(0))})
 				testutil.FailErr(t, "truncate taken-over read-only file", err)
 				_, err = core.WriteFile(at(movedRepo+"/.git/ro-write"), []byte("rewritten\n"), 0o644)
 				testutil.FailErr(t, "write taken-over read-only file", err)
