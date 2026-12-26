@@ -44,12 +44,12 @@ const (
 )
 
 type endStateEntry struct {
-	key        CanonicalKey
-	seq        uint64
-	kind       nodeKind
-	target     pythonruntime.CanonicalTarget
-	origin     *pythonruntime.CanonicalTarget // raw overlay origin, resolved once by resolveMovedOrigins
-	originKey  CanonicalKey
+	key       CanonicalKey
+	seq       uint64
+	kind      nodeKind
+	target    pythonruntime.CanonicalTarget
+	origin    *pythonruntime.CanonicalTarget // raw overlay origin, resolved once by resolveMovedOrigins
+	originKey CanonicalKey
 	// Resolved once by resolveMovedOrigins; read by planning, ordering, and step builders.
 	sourceKind             entrySourceKind
 	sourcePath             pythonruntime.CanonicalTarget
