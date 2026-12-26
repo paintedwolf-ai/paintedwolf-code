@@ -2,6 +2,7 @@ package worker_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -119,6 +120,11 @@ type captureQueue struct {
 func (c *captureQueue) Enqueue(ctx context.Context, task api.WorkerTask) (string, error) {
 	*c.out = task
 	return c.WorkerQueue.Enqueue(ctx, task)
+}
+
+func (c *captureQueue) EnqueueWithRound(ctx context.Context, task api.WorkerTask, admit func(ctx context.Context, tx *sql.Tx, jobID, target string) error) (string, error) {
+	*c.out = task
+	return c.WorkerQueue.EnqueueWithRound(ctx, task, admit)
 }
 
 func TestTaskToolDraftScratchSpawnsImplementerWithWorkspacePath(t *testing.T) {

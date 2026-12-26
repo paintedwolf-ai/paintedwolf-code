@@ -78,6 +78,7 @@ var queueStatusTransitions = map[string]queueStatusTransition{
 var queueMethodsWithoutStatusWrites = map[string]string{
 	"WithTaskAdmission":     "admission gate around a caller's transition",
 	"Enqueue":               "creates a new job",
+	"EnqueueWithRound":      "creates a new job and admits its round in one transaction",
 	"PrepareEnqueue":        "fills fields before a job exists",
 	"PublishEnqueued":       "publishes an event for an existing row",
 	"SetChildSessionID":     "binds the child session only",

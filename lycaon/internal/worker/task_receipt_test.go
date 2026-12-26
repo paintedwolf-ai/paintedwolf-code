@@ -2,6 +2,7 @@ package worker_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -242,6 +243,11 @@ func (q closeWhenQueued) Enqueue(ctx context.Context, task api.WorkerTask) (stri
 	return id, err
 }
 
+func (q closeWhenQueued) EnqueueWithRound(ctx context.Context, task api.WorkerTask, admit func(ctx context.Context, tx *sql.Tx, jobID, target string) error) (string, error) {
+	q.queued("")
+	return q.WorkerQueue.EnqueueWithRound(ctx, task, admit)
+}
+
 // A worker closed while its first job is being queued leaves no job behind and
 // reports no outcome beyond the task call's own refusal.
 func TestTaskRefusedItsFirstRoundEndsTheQueuedJob(t *testing.T) {
@@ -249,10 +255,8 @@ func TestTaskRefusedItsFirstRoundEndsTheQueuedJob(t *testing.T) {
 	sqlDB := taskStore(t, dir, "parent-1")
 	records := workerrecords.New(sqlDB)
 	actor := workerrecords.Actor{SessionID: "parent-1", Role: workerrecords.RoleCoordinator, PrincipalID: "parent-1"}
-	var queued string
 	reg := taskTool(t, sqlDB, func(q worker.WorkerQueue) worker.WorkerQueue {
-		return closeWhenQueued{q, func(jobID string) {
-			queued = jobID
+		return closeWhenQueued{q, func(string) {
 			w, err := records.Resolve(t.Context(), actor, "surveyor")
 			testutil.FailErr(t, "resolve worker", err)
 			_, err = records.Close(t.Context(), actor, workerrecords.Op{ID: "close"}, w.ID, "no longer needed")
@@ -267,11 +271,12 @@ func TestTaskRefusedItsFirstRoundEndsTheQueuedJob(t *testing.T) {
 	if !errors.Is(err, workerrecords.ErrWorkerClosed) {
 		t.Fatalf("task err = %v, want the closed worker's refusal", err)
 	}
-	tasks := worker.NewSQLServices(sqlDB, 4).Tasks
-	job, ok := tasks.Get(queued)
-	if !ok || job.Status != api.WorkerStatusCanceled {
-		t.Fatalf("queued job = %+v, want it ended", job)
+	var jobCount int
+	testutil.FailErr(t, "count worker_jobs", sqlDB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM worker_jobs`).Scan(&jobCount))
+	if jobCount != 0 {
+		t.Fatalf("worker_jobs count = %d, want 0 (transaction rolled back)", jobCount)
 	}
+	tasks := worker.NewSQLServices(sqlDB, 4).Tasks
 	pending, err := tasks.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "pending outcomes", err)
 	if len(pending) != 0 {

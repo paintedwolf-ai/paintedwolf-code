@@ -1031,8 +1031,8 @@ func TestStoppingDamagedWriteJobPreservesLaneFolderAndNextRoundContinues(t *test
 				f.queue.Branches.SetWorkerWorkspaceManager(&diskFullWorkspaceManager{Manager: f.manager})
 			}
 
-			// Corrupt the job's scope_json so reading it as an ordinary WorkerTask fails.
-			_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '{corrupt' WHERE id = ?`, r1.ID)
+			// Corrupt the job's scope_json with valid JSON of invalid shape so reading it as an ordinary WorkerTask fails.
+			_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '{"mode":123}' WHERE id = ?`, r1.ID)
 			testutil.FailErr(t, "corrupt scope_json", err)
 
 			testutil.FailErr(t, "cancel damaged job", f.queue.Cancel(t.Context(), r1.ID, nil))
