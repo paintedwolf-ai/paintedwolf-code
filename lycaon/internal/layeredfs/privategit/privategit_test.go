@@ -86,10 +86,11 @@ func TestGitOperationsInAMountedViewLeaveTheProjectUnchanged(t *testing.T) {
 	_, err = exec.Run(t.Context(), ".", "stash", "pop")
 	testutil.FailErr(t, "git stash pop", err)
 
-	// 4. revert HEAD (reverts the worker commit and updates staged.txt in Core).
+	// 4. revert HEAD (reverts the worker commit and updates staged.txt).
 	_, err = exec.Run(t.Context(), ".", "revert", "--no-edit", "HEAD")
 	testutil.FailErr(t, "git revert HEAD", err)
-	revertedBytes, err := core.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "staged.txt"})
+	folder := copiedWorktree(mgr, viewID)
+	revertedBytes, err := os.ReadFile(filepath.Join(folder, "staged.txt"))
 	testutil.FailErr(t, "read staged.txt after revert", err)
 	if string(revertedBytes) != "staged-base\n" {
 		t.Fatalf("expected reverted staged.txt content, got %q", string(revertedBytes))
@@ -98,8 +99,7 @@ func TestGitOperationsInAMountedViewLeaveTheProjectUnchanged(t *testing.T) {
 	// 5. switch & checkout across branches.
 	_, err = exec.Run(t.Context(), ".", "switch", "-c", "worker-feature")
 	testutil.FailErr(t, "git switch -c worker-feature", err)
-	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "feature.txt"}, []byte("feature-work\n"), 0o644)
-	testutil.FailErr(t, "write feature.txt", err)
+	testutil.FailErr(t, "write feature.txt", os.WriteFile(filepath.Join(folder, "feature.txt"), []byte("feature-work\n"), 0o644))
 	_, err = exec.Run(t.Context(), ".", "add", "feature.txt")
 	testutil.FailErr(t, "git add feature.txt", err)
 	_, err = exec.Run(t.Context(), ".", "commit", "-m", "add feature.txt")
@@ -259,7 +259,7 @@ func TestSnapshotMetadataDigestsConcurrentAbsentAndPresentFiles(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 10; j++ {
-				digests, hasLock, sErr := snapshotMetadataDigests(layout)
+				digests, hasLock, sErr := snapshotMetadataDigests(layout, MountedWorktree)
 				if sErr != nil || hasLock {
 					t.Errorf("snapshotMetadataDigests failed (hasLock=%v): %v", hasLock, sErr)
 					return
@@ -289,7 +289,7 @@ func TestUnifiedCaptureProductionPathMutationLockAndCleanup(t *testing.T) {
 	testutil.FailErr(t, "mkdir stage1", os.MkdirAll(stage1, 0o755))
 	origConfig, err := os.ReadFile(filepath.Join(repoDir, ".git", "config"))
 	testutil.FailErr(t, "read config", err)
-	coherent, err := tryCaptureSourceMetadataOnce(layout, stage1, 0, func(wt string, _ int) {
+	coherent, err := tryCaptureSourceMetadataOnce(layout, stage1, MountedWorktree, 0, func(wt string, _ int) {
 		_ = os.WriteFile(filepath.Join(wt, ".git", "config"), append(origConfig, []byte("\n# mutated\n")...), 0o644)
 	})
 	testutil.FailErr(t, "restore config", os.WriteFile(filepath.Join(repoDir, ".git", "config"), origConfig, 0o644))
@@ -304,7 +304,7 @@ func TestUnifiedCaptureProductionPathMutationLockAndCleanup(t *testing.T) {
 	stage2 := filepath.Join(t.TempDir(), "stage-lock")
 	testutil.FailErr(t, "mkdir stage2", os.MkdirAll(stage2, 0o755))
 	lockFile := filepath.Join(repoDir, ".git", "refs", "heads", "main.lock")
-	coherent, err = tryCaptureSourceMetadataOnce(layout, stage2, 0, func(_ string, _ int) {
+	coherent, err = tryCaptureSourceMetadataOnce(layout, stage2, MountedWorktree, 0, func(_ string, _ int) {
 		_ = os.WriteFile(lockFile, []byte("lock"), 0o644)
 	})
 	_ = os.Remove(lockFile)
