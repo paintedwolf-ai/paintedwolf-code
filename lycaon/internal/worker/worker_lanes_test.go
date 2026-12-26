@@ -220,7 +220,7 @@ func TestPreviewAndPromoteLeaveLaterChangesAlone(t *testing.T) {
 }
 
 func TestEachLaneRoundPublishesItsOwnResult(t *testing.T) {
-	for _, mode := range []string{"copy", "mount", "settled", "review", "sequences", "git-review", "git-edit", "clean", "inherited", "failed-first", "failed-last", "unreadable", "missing", "null", "duplicate", "offline"} {
+	for _, mode := range []string{"copy", "mount", "settled", "review", "sequences", "copy-stack", "mount-stack", "git-review", "git-edit", "clean", "inherited", "failed-first", "failed-last", "unreadable", "missing", "null", "duplicate", "offline"} {
 		t.Run(mode, func(t *testing.T) {
 			checkLaneResult(t, mode)
 		})
@@ -255,13 +255,15 @@ func checkLaneResult(t *testing.T, mode string) {
 	q.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
 	branches := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches")
 	selector := platform.NewSelector(platform.Config{})
-	if mode == "git-review" || mode == "git-edit" {
+	if mode == "git-review" || mode == "git-edit" || mode == "mount-stack" {
 		t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(branches))
 		selector = workspace.HostSelector()
 		selector.BudgetFor = adaptertest.ZeroBudget
 		skipWithoutMount(t, selector)
-		gittest.InitCommit(t, dir, "initial")
-	} else if mode != "copy" && mode != "review" && mode != "sequences" {
+		if mode != "mount-stack" {
+			gittest.InitCommit(t, dir, "initial")
+		}
+	} else if mode != "copy" && mode != "review" && mode != "sequences" && mode != "copy-stack" {
 		selector = fixtureMountedSelector()
 	}
 	manager := workspace.NewManager(branches, selector, workspace.Filesystem{})
@@ -292,6 +294,8 @@ func checkLaneResult(t *testing.T, mode string) {
 		testutil.FailErr(t, "admit r1", err)
 	})
 	switch mode {
+	case "copy-stack", "mount-stack":
+		f.reviewStack(t, r1, mode == "mount-stack")
 	case "sequences":
 		f.reviewSequences(t, r1)
 	case "review", "git-review", "git-edit":
@@ -304,14 +308,14 @@ func checkLaneResult(t *testing.T, mode string) {
 }
 
 func (f laneRounds) claim(t *testing.T, id string, admit func()) *api.WorkerTask {
-	return f.claimAs(t, id, "child", "implementer", api.TaskScopeModeWrite, admit)
+	return f.claimAs(t, id, "child", "implementer", api.TaskScope{Mode: api.TaskScopeModeWrite}, admit)
 }
 
-func (f laneRounds) claimAs(t *testing.T, id, child, agent string, scope api.TaskScopeMode, admit func()) *api.WorkerTask {
+func (f laneRounds) claimAs(t *testing.T, id, child, agent string, scope api.TaskScope, admit func()) *api.WorkerTask {
 	t.Helper()
 	q := f.services.Queue
 	_, err := q.Enqueue(t.Context(), api.WorkerTask{ID: id, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: child,
-		WorkspacePath: f.dir, WorkspaceRootID: "root-id", Scope: &api.TaskScope{Mode: scope},
+		WorkspacePath: f.dir, WorkspaceRootID: "root-id", Scope: &scope,
 		AgentType: agent, Prompt: "round " + id, Brief: "round " + id,
 	})
 	testutil.FailErr(t, "enqueue "+id, err)
