@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -125,9 +124,8 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 	if err != nil {
 		return err
 	}
-	if meta.PreparationKind == adapter.PreparationMounted {
-		// Only the runtime settler can release a mount and its backing.
-		return nil
+	if err := RefuseMountedBranch(root); err != nil {
+		return err
 	}
 	layout, err := layoutFromJobMeta(meta)
 	if err != nil {

@@ -52,7 +52,13 @@ func VerifyDisposal(ctx context.Context, roots []projectroot.RootRef, branch str
 	}
 	defer func() { _ = held.Close() }()
 	buffer := make([]byte, 128<<10)
-	return Branch(roots, branch)(ctx, func(file CaptureFile) error {
+	return EntireBranch(roots, branch)(ctx, func(file CaptureFile) error {
+		if fseffect.FinderMetadata(file.Info.Name(), file.Info.Mode().IsRegular()) {
+			return nil
+		}
+		if file.RootID == "" {
+			return fmt.Errorf("unmapped worker file %q", file.Path)
+		}
 		rel, err := filepath.Rel(branch, file.Abs)
 		if err != nil {
 			return err
