@@ -37,7 +37,9 @@ func TestRenameContinuesInALaterCall(t *testing.T) {
 							id, _ := r.query(t, first, "SELECT id FROM definitions WHERE name='Callee'")
 							request := fmt.Sprintf("INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT snapshot_id,'%s','Next' FROM snapshot", id)
 							if via == "plan" {
-								r.query(t, first, fmt.Sprintf("INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT snapshot_id,'%s','Next',1 FROM snapshot", id))
+								if out, ok := r.query(t, first, fmt.Sprintf("INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT snapshot_id,'%s','Next',1 FROM snapshot", id)); !ok {
+									t.Fatalf("preview request failed (id=%q): %s", id, out)
+								}
 								plan, _ := r.query(t, first, "SELECT plan_id||' '||digest FROM catalog.edit_plans WHERE state='ready'")
 								planID, digest, ok := strings.Cut(plan, " ")
 								if !ok {

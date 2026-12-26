@@ -21,8 +21,8 @@ func requestInvocation(h *testHost, q *queue, operation string, args ...string) 
 func requestHost(t *testing.T) *testHost {
 	h := graphHost(t)
 	h.facts["files"] = [][]any{{"a.py", "python", "sha256:a"}}
-	h.facts["definitions"] = [][]any{{"x", "fn", "work", "python", "a.py", int64(1), int64(0)}}
-	h.facts["calls"] = append(h.facts["calls"], []any{"x", "work", "a.py", int64(3), int64(0), "a", "b", "w", int64(1), "discarded", "python"})
+	h.facts["definitions"] = [][]any{{"x", "x", "x", "function", "a.py", int64(1), int64(1), "python"}}
+	h.facts["calls"] = append(h.facts["calls"], []any{"x", "work", "a.py", int64(3), int64(0), "a", "x", "b", int64(1), "discarded", "python"})
 	return h
 }
 
