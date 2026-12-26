@@ -2,6 +2,7 @@ package hitl
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/workcount"
@@ -75,9 +76,12 @@ func WaitForCheckpoint(ctx context.Context, poller checkpointPoller, checkpointI
 			tick.Wake()
 			resp, err := poller.PollCheckpoint(ctx, checkpointID)
 			if err != nil {
-				return nil, err
+				if errors.Is(err, ErrCheckpointNotFound) {
+					return nil, err
+				}
+				continue
 			}
-			if resp.Status != DecisionStatusPending {
+			if resp != nil && resp.Status != DecisionStatusPending {
 				return resp, nil
 			}
 		}

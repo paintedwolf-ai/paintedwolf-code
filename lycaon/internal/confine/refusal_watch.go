@@ -568,12 +568,18 @@ func parseHarmlessRefusals(raw []byte) (harmlessRefusals, error) {
 
 func harmlessTarget(target string) (*regexp.Regexp, error) {
 	rest, anywhere := strings.CutPrefix(target, "**/")
-	if rest == "" || !anywhere && !strings.HasPrefix(rest, "/") || strings.Contains(rest, "**") {
-		return nil, fmt.Errorf("harmless refusals: target %q is neither a full path nor a name in any folder", target)
+	if anywhere || strings.HasPrefix(target, "/") {
+		if rest == "" || strings.Contains(rest, "**") {
+			return nil, fmt.Errorf("harmless refusals: target %q is neither a full path nor a name in any folder", target)
+		}
+		quoted := strings.NewReplacer(`\*`, `[^/]+`, `<number>`, `[0-9]+`).Replace(regexp.QuoteMeta(rest))
+		if anywhere {
+			quoted = `(?:.*/)?` + quoted
+		}
+		return regexp.Compile(`(?s)\A` + quoted + `\z`)
 	}
-	quoted := strings.NewReplacer(`\*`, `[^/]+`, `<number>`, `[0-9]+`).Replace(regexp.QuoteMeta(rest))
-	if anywhere {
-		quoted = `(?:.*/)?` + quoted
+	if strings.TrimSpace(target) == "" || strings.ContainsAny(target, "/*") {
+		return nil, fmt.Errorf("harmless refusals: target %q is neither a full path, a name in any folder, nor an exact service name", target)
 	}
-	return regexp.Compile(`(?s)\A` + quoted + `\z`)
+	return regexp.Compile(`(?s)\A` + regexp.QuoteMeta(target) + `\z`)
 }

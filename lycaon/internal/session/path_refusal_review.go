@@ -2,27 +2,30 @@ package session
 
 import (
 	"context"
-	"path/filepath"
+	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
-// ReviewPathRefusals collects only refusals correlated to the failed action.
-// A decision records future authority without continuing the finished command.
-func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in command.PathRefusalReview) {
+// ReviewPathRefusals asks once about the refused paths of a failed action and,
+// when the caller awaits it, returns the answers. A decision records future
+// authority without continuing the finished command.
+func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in command.PathRefusalReview) []confine.AccessReview {
 	obs := in.Observation
 	if b == nil || b.Checkpoints == nil || in.ToolCallID == "" || ctx.Err() != nil ||
 		!obs.Applied || obs.Running || len(obs.FailedStages) == 0 ||
 		(obs.TerminationReason != "" && obs.TerminationReason != string(bgprocess.TerminationExited)) {
-		return
+		return nil
 	}
 	var reviews preparedPathReviews
+	var asked, answered []confine.AccessReview
 	var claims []string
 	published := false
 	defer func() {
@@ -38,7 +41,7 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 	}
 	seen := make(map[reviewKey]bool)
 	for _, refusal := range obs.Refusals.With(confine.RecoverWriteRoot, confine.RecoverReadPath) {
-		path := reviewedRefusalPath(refusal)
+		path := refusal.ReviewPath()
 		if path == "" {
 			continue
 		}
@@ -48,18 +51,21 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 		}
 		seen[key] = true
 		before := len(reviews)
+		review := confine.AccessReview{Access: refusal.ReviewAccess(), Path: path}
+		var denial isolation.PathDenialCause
 		switch refusal.Recovery {
 		case confine.RecoverReadPath:
 			subject, subErr := pathgrant.BoundaryRefusalSubject(path, pathgrant.AccessRead, false)
 			if subErr != nil {
 				continue
 			}
-			_, _ = b.authorizeReadPath(ctx, command.SandboxReadPathAsk{
+			result, _ := b.authorizeReadPath(ctx, command.SandboxReadPathAsk{
 				AfterRefusal: true, SessionID: in.SessionID, ParentSessionID: in.ParentSessionID, ProjectID: in.ProjectID,
 				ToolCallID: in.ToolCallID, ProjectDir: in.ProjectDir, ToolName: in.ToolName, Command: in.Command,
 				SessionScratchRoot: in.SessionScratchRoot, SessionOutputRoot: in.SessionOutputRoot,
 				ProposedReadPath: subject.Path, Subject: &subject, ReadDenyPaths: in.ReadDenyPaths,
 			}, reviews.prepare)
+			denial = result.DenialCause
 		case confine.RecoverWriteRoot:
 			subject, subErr := pathgrant.BoundaryRefusalSubject(path, pathgrant.AccessWrite, refusal.ReviewsDirectoryCreation())
 			if subErr != nil {
@@ -70,10 +76,15 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 			ask.ProposedWriteRoot = subject.Path
 			ask.Subject = &subject
 			ask.CreateDirectory = refusal.ReviewsDirectoryCreation()
-			_, _ = b.authorizeWriteRoot(ctx, ask, reviews.prepare)
+			result, _ := b.authorizeWriteRoot(ctx, ask, reviews.prepare)
+			denial = result.DenialCause
 		case confine.RecoverCredentialStore, confine.RecoverSocketPath, confine.RecoverLocalListen,
 			confine.RecoverProcessControl, confine.RecoverOutboundPort, confine.RecoverHostExecution, confine.RecoverNone:
 			continue
+		}
+		if denial == isolation.PathDenialPriorUserDeclined {
+			review.Answer = confine.AccessDeclined
+			answered = append(answered, review)
 		}
 		if len(reviews) == before {
 			continue
@@ -84,9 +95,10 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 			continue
 		}
 		claims = append(claims, claim)
+		asked = append(asked, review)
 	}
 	if len(reviews) == 0 || ctx.Err() != nil {
-		return
+		return answered
 	}
 	approvals := reviews.approvals()
 	req := approvals[0].Request
@@ -98,61 +110,84 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 	action.Presentation.Command = sandboxAskCommandSummary(in.Command)
 	plan, decision, err := hitl.ComposeCapabilityApprovals(action, approvals)
 	if err != nil {
-		return
+		return answered
 	}
-	req.Title = "Review file access for a later command"
+	req.Title = "Review blocked file access"
 	action = hitl.ComposedApprovalAction(action, approvals)
 	req.ProposedAction, req.ApprovalPlan, req.Decision = &action, plan, decision
 	req.ApprovalMatches = plan.Presentation.ApprovalRules
 	req.ReviewKeys = hitl.PreparedReviewKeys(approvals)
 
+	checkpointID, err := b.publishPathReview(ctx, reviews, req)
+	published = err == nil
+	if checkpointID == "" || !in.Await || b.ApprovalsDisabled != nil && b.ApprovalsDisabled(in.ProjectDir) {
+		return answered
+	}
+	answer, err := settleSandboxAsk(ctx, b.Checkpoints, checkpointID)
+	if err != nil {
+		if errors.Is(err, hitl.ErrCheckpointNotFound) {
+			return answered
+		}
+		return append(answered, pendingReviews(asked)...)
+	}
+	return append(answered, answerReviews(asked, answer)...)
+}
+
+// publishPathReview opens the card, or joins the one already open for the same
+// path. The id is empty when another call holds the ask.
+func (b *WriteRootCheckpointBroker) publishPathReview(ctx context.Context, reviews preparedPathReviews, req hitl.CheckpointRequest) (checkpointID string, err error) {
 	// Single-path post-refusal reviews without single-use ("Allow once") scope
 	// share the exact scope, lifetime, and grant authority of a pre-execution ask
 	// for the same normalized key (directory-creation reviews use a distinct
 	// "create-directory:" key and stay separate). Serialize publication per key
 	// so overlapping asks publish at most one card.
 	var singleReview *preparedPathReview
-	if len(reviews) == 1 && reviews[0].gate != nil && reviews[0].key != "" && !planOffersSingleUse(plan) {
+	if len(reviews) == 1 && reviews[0].gate != nil && reviews[0].key != "" && !planOffersSingleUse(req.ApprovalPlan) {
 		singleReview = &reviews[0]
 		unlock := singleReview.gate.LockPublish(singleReview.invokingSessionID, singleReview.key)
 		defer unlock()
 		if b.hasActiveAsk(singleReview.invokingSessionID, singleReview.key) {
-			published = true
-			return
+			return "", nil
 		}
-		begin, existing := singleReview.gate.Begin(singleReview.invokingSessionID, singleReview.key, "")
+		begin, existing := beginSandboxAsk(ctx, singleReview.gate, b.Checkpoints, singleReview.invokingSessionID, singleReview.key, "")
 		switch begin {
 		case approvalstate.SandboxAskNoChat:
-			return
+			return "", approvalstate.ErrNoChatSession
 		case approvalstate.SandboxAskJoin:
-			if !checkpointTerminal(ctx, b.Checkpoints, existing) {
-				published = true
-				return
-			}
-			singleReview.gate.FinishCheckpoint(singleReview.invokingSessionID, singleReview.key, existing)
+			return existing, nil
 		case approvalstate.SandboxAskMint, approvalstate.SandboxAskSkipToolCall:
 		}
 	}
 	resp, err := b.Checkpoints.RequestCheckpoint(ctx, req)
-	published = err == nil
-	if published && singleReview != nil && resp != nil && resp.CheckpointID != "" {
+	if err != nil || resp == nil || resp.CheckpointID == "" {
+		return "", err
+	}
+	if singleReview != nil {
 		singleReview.gate.RegisterPending(singleReview.invokingSessionID, singleReview.key, resp.CheckpointID)
 	}
+	return resp.CheckpointID, nil
 }
 
-func reviewedRefusalPath(refusal confine.SandboxRefusal) string {
-	if !filepath.IsAbs(refusal.Target) || strings.HasSuffix(refusal.Target, " (deleted)") {
-		return ""
+// pendingReviews marks the paths of an open card whose wait ended before an answer.
+func pendingReviews(asked []confine.AccessReview) []confine.AccessReview {
+	for i := range asked {
+		asked[i].Answer = confine.AccessPending
 	}
-	switch refusal.Layer {
-	case confine.FloorReadConfigured, confine.FloorReadKeyMaterial, confine.FloorProtected:
-		return refusal.Target
-	case confine.FloorOutsideWriteRoots, confine.FloorBaseline:
-		if refusal.ReviewsDirectoryCreation() {
-			return refusal.Target
+	return asked
+}
+
+// answerReviews applies one card's answer to the paths it asked about. A card
+// that ended without a person's decision answers none of them.
+func answerReviews(asked []confine.AccessReview, answer sandboxAskResolution) []confine.AccessReview {
+	for i := range asked {
+		switch {
+		case answer.Authorized:
+			asked[i].Answer = confine.AccessApproved
+		case answer.HumanDeclined:
+			asked[i].Answer, asked[i].Guidance = confine.AccessDeclined, answer.UserGuidance
+		default:
+			return nil
 		}
-		return refusal.Layer.Recovery().GrantPath(refusal.Target)
-	default:
-		return ""
 	}
+	return asked
 }

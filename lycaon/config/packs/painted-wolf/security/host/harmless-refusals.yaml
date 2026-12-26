@@ -14,6 +14,24 @@ refusals:
       - /private/var/run/mDNSResponder
       - /run/nscd/socket
       - /var/run/nscd/socket
+  - reason: macOS processes write opportunistic log messages to syslog and continue without it.
+    operation: network-outbound
+    targets:
+      - /var/run/syslog
+      - /private/var/run/syslog
+  - reason: AppKit processes register accessibility, drag, and text-service endpoints on startup and still open and render without them.
+    operation: mach-register
+    targets:
+      - com.apple.axserver
+      - com.apple.axserver (per-pid)
+      - com.apple.coredrag
+      - com.apple.coredrag (per-pid)
+      - com.apple.tsm.portname
+      - com.apple.tsm.portname (per-pid)
+  - reason: AppKit processes read input-source preferences on startup and still open and render without them.
+    operation: user-preference-read
+    targets:
+      - com.apple.hitoolbox
   - reason: Git asks its file watcher for changes and reads the files itself without an answer.
     operation: network-outbound
     targets:

@@ -1,0 +1,35 @@
+spec_version: "1.0"
+id: SANDBOX_ACCESS_PENDING
+kind: policy
+on: tool.post_invoke
+selector:
+  x-paintedwolf-tools:
+    - {class: program_execution}
+requires_facts: [paintedwolf.approved_read_paths, paintedwolf.approved_write_paths, paintedwolf.declined_read_paths, paintedwolf.declined_write_paths, paintedwolf.pending_read_paths, paintedwolf.pending_write_paths]
+when: >-
+  (size(paintedwolf.pending_write_paths) > 0 || size(paintedwolf.pending_read_paths) > 0) && size(paintedwolf.approved_write_paths) == 0 && size(paintedwolf.approved_read_paths) == 0 && size(paintedwolf.declined_write_paths) == 0 && size(paintedwolf.declined_read_paths) == 0
+effect: warn
+x-paintedwolf-category: user-decision
+x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-families: [isolation]
+message: file access for this call is still awaiting approval
+what: '{% if paintedwolf.pending_write_paths %}Writes to {{ paintedwolf.pending_write_paths }} are awaiting approval.{% endif %}{% if paintedwolf.pending_read_paths %} Reads of {{ paintedwolf.pending_read_paths }} are awaiting approval.{% endif %}'
+cause: 'These paths were refused while `{{ tool }}` ran. An approval request is still open with no answer yet.'
+why: ''
+fix: Wait for the person’s answer on the open approval request before trying these paths again, or continue with work that does not need them.
+instead: ''
+x-paintedwolf-scenarios:
+  - id: pending_write
+    vars:
+      tool: command
+      pending_write_paths: [/private/tmp/app-build]
+    expect_contains:
+      - Writes to /private/tmp/app-build are awaiting approval.
+      - An approval request is still open with no answer yet.
+  - id: pending_read
+    vars:
+      tool: verify
+      pending_read_paths: [/opt/config/app.key]
+    expect_contains:
+      - Reads of /opt/config/app.key are awaiting approval.
+      - An approval request is still open with no answer yet.
