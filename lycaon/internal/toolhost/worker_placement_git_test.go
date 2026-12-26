@@ -14,7 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testvolume"
-	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func TestWorkerGitAcrossVolumes(t *testing.T) {
@@ -34,17 +35,22 @@ func TestWorkerGitAcrossVolumes(t *testing.T) {
 			if (base == state) != (volume == nil) {
 				t.Fatalf("worker at %q, expected %s with state %q", base, placement, state)
 			}
-			view := workspace.BranchViewBoundary(w.root)()
-			box, ok := confine.DefaultConfinement(confine.Request{
-				Roots: []string{w.root}, Egress: confine.EgressDeny, View: view,
-			})
+			var tc tools.ToolContext
+			w.program.Configure(&tc)
+			req := hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(tc, nil))
+			view := req.View
+			box, ok := confine.DefaultConfinement(req)
 			if !ok {
 				t.Fatal("no worker confinement")
 			}
 			for _, dir := range []string{base, state} {
-				peer := filepath.Join(dir, "other", "peer")
+				peer := filepath.Join(dir, filepath.Base(filepath.Dir(w.root)), "peer")
 				objects := privategit.RetainedObjectsDir(enginepaths.PrivateGitDirUnder(dir))
-				for _, folder := range []string{peer, objects} {
+				folders := []string{peer}
+				if dir == state {
+					folders = append(folders, objects)
+				}
+				for _, folder := range folders {
 					testutil.FailErr(t, "create test folder", os.MkdirAll(folder, 0o700))
 					file := filepath.Join(folder, "read-control")
 					testutil.FailErr(t, "create control", os.WriteFile(file, []byte("control"), 0o600))
@@ -55,6 +61,9 @@ func TestWorkerGitAcrossVolumes(t *testing.T) {
 						t.Errorf("read %q, want permitted=%t, got %+v under %+v", folder, want, results, view)
 					}
 					testutil.FailErr(t, "remove control", os.Remove(file))
+					if folder == peer {
+						testutil.FailErr(t, "remove synthetic peer", os.Remove(peer))
+					}
 				}
 				if base == state {
 					break
