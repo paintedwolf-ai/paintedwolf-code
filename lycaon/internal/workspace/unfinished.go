@@ -1,0 +1,134 @@
+package workspace
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/workerplacement"
+)
+
+func validBranchName(id string) bool {
+	return id != "." && filepath.IsLocal(id) && filepath.Base(id) == id && !enginepaths.IsJobMetaDirName(id)
+}
+
+func requireAbsentTree(project *os.Root, name string) error {
+	for _, entry := range []string{name, name + enginepaths.JobMetaDirSuffix} {
+		if _, err := adapter.BoundedLstatIn(project, entry); err == nil {
+			return ErrBranchInUse
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// An interrupted reservation can resume only before its first file.
+// A complete matching branch can be shared, but is never prepared over.
+func (m *Manager) occupiedBranch(logical *os.Root, jobID string, want SandboxLayout) (*Binding, error) {
+	key := filepath.Base(logical.Name())
+	path, placed, err := workerplacement.PhysicalBranchRoot(m.stateRoot, key, jobID)
+	if err != nil {
+		return nil, err
+	}
+	project := logical
+	if placed {
+		project, err = openBranchProject(m.stateRoot, path, false)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, requireAbsentTree(logical, jobID)
+		}
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = project.Close() }()
+	} else {
+		path = filepath.Join(logical.Name(), jobID)
+	}
+	if err := requireAbsentTree(project, jobID); !errors.Is(err, ErrBranchInUse) {
+		if err == nil && placed {
+			err = requireAbsentTree(logical, jobID)
+		}
+		return nil, err
+	}
+	meta, err := readProjectMeta(project, jobID)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrBranchInUse
+	}
+	if err != nil {
+		return nil, err
+	}
+	got, err := layoutFromJobMeta(meta)
+	if err != nil {
+		return nil, err
+	}
+	if !meta.SnapshotComplete || !completeBranchMatchesLayout(got, want) {
+		return nil, ErrBranchInUse
+	}
+	binding := &Binding{ID: jobID, Root: path}
+	selection, view, live := m.lookupBranchViews(path)
+	if meta.PreparationKind == adapter.PreparationMounted {
+		if !live || view == nil || view.ViewID != meta.ViewID {
+			return nil, ErrBranchInUse
+		}
+		supervisor, ok := selection.Adapter.(adapter.MountSupervisor)
+		if !ok || !supervisor.IsViewActive(view.ViewID) {
+			return nil, ErrBranchInUse
+		}
+	}
+	if found, err := sandboxDirectory(project, jobID); err != nil {
+		return nil, err
+	} else if !found {
+		return nil, ErrBranchInUse
+	}
+	if err := checkProject(project); err != nil {
+		return nil, err
+	}
+	if err := validateBranchDirectories(path, got); err != nil {
+		return nil, err
+	}
+	if live {
+		binding.Selection, binding.View, binding.Adapter = selection, view, selection.Adapter
+	}
+	return binding, nil
+}
+
+// rollbackPreparation runs under the logical provision lock. A failed
+// settlement or leftover files keep the registration for recovery.
+func (m *Manager) rollbackPreparation(ctx context.Context, decision workerplacement.Decision, logical, physical *provisionLock, mirror *os.Root, binding *Binding, jobID string) error {
+	if physical != nil {
+		if err := checkProject(physical.project); err != nil {
+			return err
+		}
+		if binding != nil {
+			if err := m.removeWorkerFiles(physical.project, binding); err != nil {
+				return err
+			}
+		}
+		if err := requireAbsentTree(physical.project, jobID); err != nil {
+			return err
+		}
+	}
+	if mirror != nil {
+		if err := checkProject(mirror); err != nil {
+			return err
+		}
+		if err := mirror.Remove(jobMetaFileName); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err := logical.project.Remove(jobID + enginepaths.JobMetaDirSuffix); err != nil {
+			return err
+		}
+	}
+	if physical != nil && physical != logical {
+		if err := physical.removeCreated(); err != nil {
+			return err
+		}
+	}
+	if err := logical.removeCreated(); err != nil {
+		return err
+	}
+	return decision.Rollback(ctx, m.stateRoot)
+}

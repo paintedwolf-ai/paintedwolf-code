@@ -89,14 +89,12 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 		return SandboxLayout{}, err
 	}
 	defer releasePrep()
-	project, release, err := acquireWorkspaceProvisionLock(ctx, m.stateRoot, branchRoot)
+	lock, err := acquireWorkspaceProvisionLock(ctx, m.stateRoot, branchRoot)
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	defer release()
-	if layout, err := LoadBranchLayout(branchRoot); err == nil {
-		return layout, nil
-	}
+	defer lock.close()
+	project := lock.project
 	meta, err := readProjectMeta(project, filepath.Base(branchRoot))
 	if err != nil {
 		return SandboxLayout{}, fmt.Errorf("rebuild worker branch: %w", err)
@@ -105,7 +103,21 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	binding, err := m.createBranchSkeleton(ctx, project, branchRoot, layout, jobIDForBranch(branchRoot))
+	jobID := jobIDForBranch(branchRoot)
+	if meta.SnapshotComplete {
+		if found, err := sandboxDirectory(project, jobID); err != nil {
+			return SandboxLayout{}, err
+		} else if found {
+			return layout, validateBranchDirectories(branchRoot, layout)
+		}
+	}
+	if err := m.refuseLiveBranchView(branchRoot, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine.
+		return SandboxLayout{}, err
+	}
+	if err := removeJobSandboxTreeAndMeta(project, jobID); err != nil {
+		return SandboxLayout{}, err
+	}
+	binding, err := m.createBranchSkeleton(ctx, project, branchRoot, layout, jobID)
 	if err != nil {
 		return SandboxLayout{}, err
 	}

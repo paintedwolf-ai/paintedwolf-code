@@ -132,36 +132,6 @@ func placementRoots(roots, sources []projectroot.RootRef) []string {
 	return out
 }
 
-// completeBranch returns a complete branch already prepared for this job.
-func (m *Manager) completeBranch(logicalRoot string, layout SandboxLayout) (string, error) {
-	projectKey, jobID := branchIdentity(logicalRoot)
-	physical, placed, err := workerplacement.PhysicalBranchRoot(m.stateRoot, projectKey, jobID)
-	if err != nil {
-		return "", err
-	}
-	if !placed {
-		physical = logicalRoot
-	}
-	if err := BranchVolumeAvailable(m.stateRoot, physical); err != nil {
-		return "", err
-	}
-	if completeBranchMatchesLayout(physical, layout) {
-		return physical, nil
-	}
-	return "", nil
-}
-
-// Keep a layout under the logical address so a backup can rebuild
-// the branch on a device without the placement registry.
-func (m *Manager) createPlacedSkeleton(ctx context.Context, project *os.Root, logicalRoot, branchRoot string, layout SandboxLayout, jobID string) (*Binding, error) {
-	if logicalRoot != branchRoot {
-		if err := WriteJobMeta(enginepaths.MetaDirForBranchRoot(logicalRoot), jobMetaFromLayout(layout)); err != nil {
-			return nil, err
-		}
-	}
-	return m.createBranchSkeleton(ctx, project, branchRoot, layout, jobID)
-}
-
 func branchIdentity(branchRoot string) (projectKey, jobID string) {
 	branchRoot = filepath.Clean(branchRoot)
 	return filepath.Base(filepath.Dir(branchRoot)), filepath.Base(branchRoot)

@@ -114,25 +114,54 @@ func tryWorkspaceProvisionLock(project *os.Root, jobID string) (func(), error) {
 	}, nil
 }
 
-func acquireWorkspaceProvisionLock(ctx context.Context, stateRoot, branchRoot string) (*os.Root, func(), error) {
+type provisionLock struct {
+	project *os.Root
+	unlock  func()
+	created string
+}
+
+func (lock *provisionLock) close() {
+	lock.unlock()
+	_ = lock.project.Close()
+}
+
+func (lock *provisionLock) removeCreated() error {
+	if lock.created == "" {
+		return nil
+	}
+	if err := lock.project.Remove(lock.created); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func acquireWorkspaceProvisionLock(ctx context.Context, stateRoot, branchRoot string) (*provisionLock, error) {
 	project, err := openBranchProject(stateRoot, branchRoot, true)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	file, err := openBranchLock(project, filepath.Base(branchRoot)+provisionLockSuffix)
+	if err := checkProject(project); err != nil {
+		_ = project.Close()
+		return nil, err
+	}
+	lock := &provisionLock{project: project}
+	name := filepath.Base(branchRoot) + provisionLockSuffix
+	file, err := project.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		file, err = openBranchLock(project, name)
+	} else if err == nil {
+		lock.created = name
+	}
 	if err != nil {
 		_ = project.Close()
-		return nil, nil, err
+		return nil, err
 	}
-	release, err := waitForProvisionLock(ctx, file)
+	lock.unlock, err = waitForProvisionLock(ctx, file)
 	if err != nil {
 		_ = project.Close()
-		return nil, nil, err
+		return nil, err
 	}
-	return project, func() {
-		release()
-		_ = project.Close()
-	}, nil
+	return lock, nil
 }
 
 func waitForProvisionLock(ctx context.Context, file *os.File) (func(), error) {
@@ -331,19 +360,14 @@ func (m *Manager) createBranchSkeleton(
 	}
 	name := filepath.Base(branchRoot)
 	metaName := name + enginepaths.JobMetaDirSuffix
-	if err := project.RemoveAll(metaName); err != nil {
-		return nil, classifyProvisionError(err)
-	}
-	if err := project.RemoveAll(name); err != nil {
+	if err := project.Mkdir(name, 0o750); err != nil {
 		return nil, classifyProvisionError(err)
 	}
 	if err := createBranchDirectories(project, name, layout.Roots); err != nil {
-		_ = project.RemoveAll(name)
-		return nil, classifyProvisionError(err)
+		return nil, errors.Join(classifyProvisionError(err), project.RemoveAll(name))
 	}
 	if err := project.Mkdir(metaName, 0o700); err != nil {
-		_ = project.RemoveAll(name)
-		return nil, classifyProvisionError(err)
+		return nil, errors.Join(classifyProvisionError(err), project.RemoveAll(name))
 	}
 	meta, err := workerplacement.OpenDirectory(project, metaName)
 	if err == nil {
@@ -351,9 +375,7 @@ func (m *Manager) createBranchSkeleton(
 		_ = meta.Close()
 	}
 	if err != nil {
-		_ = project.RemoveAll(name)
-		_ = project.RemoveAll(metaName)
-		return nil, err
+		return nil, errors.Join(err, project.RemoveAll(name), project.RemoveAll(metaName))
 	}
 	reportPreparation(ctx, PreparationProgress{Stage: "branch_created"})
 	return &Binding{ID: jobID, Root: branchRoot}, nil

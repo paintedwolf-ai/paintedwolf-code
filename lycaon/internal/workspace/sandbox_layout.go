@@ -133,6 +133,9 @@ func createWorkerWorkspaceFromSources(
 	if jobID == "" {
 		jobID = uuid.NewString()
 	}
+	if !validBranchName(jobID) {
+		return nil, SandboxLayout{}, ErrBranchInUse
+	}
 	layout := SandboxLayout{Roots: append([]projectroot.RootRef(nil), roots...)}
 	sources := SandboxLayout{Roots: append([]projectroot.RootRef(nil), sourceRoots...)}
 	for i := range layout.Roots {
@@ -175,52 +178,79 @@ func createWorkerWorkspaceFromSources(
 	}
 	defer releasePrep()
 	logicalRoot := m.jobRoot(keyPath, jobID)
-	project, release, err := acquireWorkspaceProvisionLock(ctx, m.stateRoot, logicalRoot)
+	logical, err := acquireWorkspaceProvisionLock(ctx, m.stateRoot, logicalRoot)
 	if err != nil {
 		return nil, SandboxLayout{}, err
 	}
-	defer release()
-	if existing, err := m.completeBranch(logicalRoot, layout); err != nil {
+	defer logical.close()
+	if existing, err := m.occupiedBranch(logical.project, jobID, layout); err != nil {
 		return nil, SandboxLayout{}, err
-	} else if existing != "" {
-		b := &Binding{ID: jobID, Root: existing}
-		if sel, view, ok := m.lookupBranchViews(existing); ok {
-			b.Selection, b.View, b.Adapter = sel, view, sel.Adapter
-		}
-		return b, layout, nil
+	} else if existing != nil {
+		return existing, layout, nil
 	}
 	decision, err := m.decidePlacement(ctx, logicalRoot, layout.Roots, sources.Roots)
 	if err != nil {
-		return nil, SandboxLayout{}, classifyProvisionError(err)
+		return nil, SandboxLayout{}, errors.Join(classifyProvisionError(err), logical.removeCreated())
 	}
 	branchRoot := enginepaths.JobBranchDir(decision.Base, keyPath, jobID)
-	if err := workerplacement.AssertOutsideRoots(branchRoot, placementRoots(layout.Roots, sources.Roots)); err != nil {
-		return nil, SandboxLayout{}, errors.Join(err, decision.Rollback(ctx, m.stateRoot))
-	}
-	if branchRoot != logicalRoot {
-		var releasePlaced func()
-		project, releasePlaced, err = acquireWorkspaceProvisionLock(ctx, m.stateRoot, branchRoot)
-		if err != nil {
-			return nil, SandboxLayout{}, errors.Join(err, decision.Rollback(ctx, m.stateRoot))
-		}
-		defer releasePlaced()
-	}
-	binding, err := m.createPlacedSkeleton(ctx, project, logicalRoot, branchRoot, layout, jobID)
+	binding, err := m.prepareReserved(ctx, logical, branchRoot, layout, sources, parentCheckpointID, decision)
 	if err != nil {
-		if branchRoot != logicalRoot {
-			if changed := checkProject(project); changed != nil {
-				return nil, SandboxLayout{}, errors.Join(err, changed)
-			}
-			removeHeldLocks(project, jobID)
-			return nil, SandboxLayout{}, errors.Join(err, forgetPlacedBranch(context.WithoutCancel(ctx), m.stateRoot, branchRoot))
-		}
 		return nil, SandboxLayout{}, err
 	}
-	binding.Preparation = placementPreparation(decision)
-	if err := snapshotSourceRoots(ctx, m, project, binding, sources.Roots, parentCheckpointID, decision); err != nil {
-		return nil, SandboxLayout{}, errors.Join(err, m.DestroyWorkerWorkspace(context.WithoutCancel(ctx), binding))
-	}
 	return binding, layout, nil
+}
+
+func (m *Manager) prepareReserved(ctx context.Context, logical *provisionLock, root string, layout, sources SandboxLayout, parentID string, decision workerplacement.Decision) (_ *Binding, err error) {
+	jobID := filepath.Base(root)
+	var physical *provisionLock
+	var mirror *os.Root
+	var binding *Binding
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, m.rollbackPreparation(context.WithoutCancel(ctx), decision, logical, physical, mirror, binding, jobID))
+		}
+		if mirror != nil {
+			_ = mirror.Close()
+		}
+		if physical != nil && physical != logical {
+			physical.close()
+		}
+	}()
+	if err := workerplacement.AssertOutsideRoots(root, placementRoots(layout.Roots, sources.Roots)); err != nil {
+		return nil, err
+	}
+	if decision.Folder == nil {
+		physical = logical
+	} else {
+		physical, err = acquireWorkspaceProvisionLock(ctx, m.stateRoot, root)
+		if err != nil {
+			return nil, err
+		}
+		if err := requireAbsentTree(physical.project, jobID); err != nil {
+			return nil, err
+		}
+		// Keep a layout at the logical address for backup on another device.
+		name := jobID + enginepaths.JobMetaDirSuffix
+		if err := logical.project.Mkdir(name, 0o700); err != nil {
+			return nil, err
+		}
+		mirror, err = workerplacement.OpenDirectory(logical.project, name)
+		if err != nil {
+			return nil, err
+		}
+		if err := writeHeldMeta(mirror, jobMetaFromLayout(layout)); err != nil {
+			return nil, err
+		}
+	}
+	binding, err = m.createBranchSkeleton(ctx, physical.project, root, layout, jobID)
+	if err != nil {
+		return nil, err
+	}
+	binding.Preparation = placementPreparation(decision)
+	if err := snapshotSourceRoots(ctx, m, physical.project, binding, sources.Roots, parentID, decision); err != nil {
+		return nil, err
+	}
+	return binding, nil
 }
 
 func branchKeyPath(layout SandboxLayout, activeRootID string) (string, error) {
@@ -238,9 +268,8 @@ func branchKeyPath(layout SandboxLayout, activeRootID string) (string, error) {
 	return active.Path, nil
 }
 
-func completeBranchMatchesLayout(branchRoot string, want SandboxLayout) bool {
-	got, err := LoadBranchLayout(branchRoot)
-	if err != nil || len(got.Roots) != len(want.Roots) {
+func completeBranchMatchesLayout(got, want SandboxLayout) bool {
+	if len(got.Roots) != len(want.Roots) {
 		return false
 	}
 	for i := range want.Roots {

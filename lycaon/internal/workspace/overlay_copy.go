@@ -38,6 +38,15 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 		return err
 	}
 	defer func() { _ = project.Close() }()
+	if err := m.removeWorkerFiles(project, binding); err != nil { //nolint:contextcheck // Runtime release owns its cleanup.
+		return err
+	}
+	removeHeldLocks(project, jobIDForBranch(root))
+	return forgetPlacedBranch(ctx, m.stateRoot, root)
+}
+
+func (m *Manager) removeWorkerFiles(project *os.Root, binding *Binding) error {
+	root := strings.TrimSpace(binding.Root)
 	jobID := jobIDForBranch(root)
 	if err := m.releaseBranchRuntime(binding, root, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 		return err
@@ -52,9 +61,8 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 	if err := removeJobSandboxTreeAndMeta(project, jobID); err != nil {
 		return err
 	}
-	removeHeldLocks(project, jobID)
 	m.advanceIncarnation(root)
-	return forgetPlacedBranch(ctx, m.stateRoot, root)
+	return nil
 }
 
 func (m *Manager) releaseBranchRuntime(binding *Binding, root, jobID string) error {
