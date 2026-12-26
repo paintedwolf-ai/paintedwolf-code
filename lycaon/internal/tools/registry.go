@@ -641,9 +641,9 @@ type Invocation struct {
 	MessageID       string
 	ToolCallID      string
 	ToolName        string
-	ArgsDigest     string
-	ContractDigest string
-	Contract       toolcontract.Contract
+	ArgsDigest      string
+	ContractDigest  string
+	Contract        toolcontract.Contract
 	// beforeOwnerStart records that execution is about to enter the tool handler.
 	// Populated only by RecordedInvocation; a non-nil error prevents the handler from running.
 	beforeOwnerStart func(context.Context) error
