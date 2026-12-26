@@ -44,7 +44,7 @@ func folderAnchors(stateRoot string) ([]folderAnchor, error) {
 
 func (idx *connectionInventory) existed(root string) bool {
 	// A caller before startup has no inventory of previous workers.
-	return idx.prior == nil || idx.prior[jobIDForBranch(root)]
+	return root == "" || idx.prior == nil || idx.prior[jobIDForBranch(root)]
 }
 
 func (idx *connectionInventory) address(path string) (string, bool) {

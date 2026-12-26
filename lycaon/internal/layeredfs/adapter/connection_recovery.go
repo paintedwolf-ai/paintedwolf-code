@@ -184,10 +184,6 @@ func LoadRecordedConnections(runtimeViewDir string) ([]RecordedConnection, error
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
-		if !entry.Type().IsRegular() {
-			failures = append(failures, fmt.Errorf("%w: %s", ErrInvalidConnectionRecord, path))
-			continue
-		}
 		rec, err := loadRecordedConnection(path)
 		if err != nil {
 			failures = append(failures, err)
@@ -217,6 +213,13 @@ func RecheckConnection(runtimeViewDir string, rec RecordedConnection) error {
 }
 
 func loadRecordedConnection(path string) (RecordedConnection, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return RecordedConnection{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return RecordedConnection{}, fmt.Errorf("%w: %s", ErrInvalidConnectionRecord, path)
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return RecordedConnection{}, err
