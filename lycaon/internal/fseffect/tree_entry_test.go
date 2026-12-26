@@ -17,7 +17,7 @@ func TestTreeEntryPreservesPathBytes(t *testing.T) {
 		{Rel: "link", Kind: "symlink", Target: string(raw[:])},
 	} {
 		data, err := json.Marshal(entry)
-		testutil.FailErr(t, "encode tree entry", err)
+		testutil.FailErr(t, "marshal tree entry", err)
 		var got TreeEntry
 		if err := json.Unmarshal(data, &got); err != nil || got != entry {
 			t.Fatalf("entry after restart = %+v, %v, want %+v", got, err, entry)

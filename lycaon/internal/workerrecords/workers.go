@@ -99,50 +99,53 @@ func (s *Store) CreateWorker(ctx context.Context, actor Actor, op Op, spec Worke
 		return WorkerReceipt{}, err
 	}
 	return run(ctx, s, actor, op, "create_worker", spec, func(q *db.Queries, _ *sql.Tx) (WorkerReceipt, error) {
-		session, err := q.GetWorkerSessionBinding(ctx, actor.SessionID)
-		if db.IsNoRows(err) {
-			return WorkerReceipt{}, ErrInvalidActor
-		}
-		if err != nil {
-			return WorkerReceipt{}, err
-		}
-		if err := checkCreateBindings(ctx, q, actor.SessionID, spec); err != nil {
-			return WorkerReceipt{}, err
-		}
-		name := spec.Name
-		if name == "" {
-			if name, err = derivedName(ctx, q, actor.SessionID, spec.AgentType); err != nil {
-				return WorkerReceipt{}, err
-			}
-		} else if _, err := q.GetWorkerByName(ctx, db.GetWorkerByNameParams{SessionID: actor.SessionID, Name: name}); err == nil {
-			return WorkerReceipt{}, ErrNameTaken
-		} else if !db.IsNoRows(err) {
-			return WorkerReceipt{}, err
-		}
-		id := uuid.Must(uuid.NewV7()).String()
-		now := s.stamp()
-		var runID sql.NullString
-		if spec.WorkflowRunID != "" {
-			runID = nullString(spec.WorkflowRunID)
-		}
-		charter, err := encodeCharter(spec.Charter)
-		if err != nil {
-			return WorkerReceipt{}, err
-		}
-		if err := q.InsertWorker(ctx, db.InsertWorkerParams{
-			ID: id, ProjectID: session.ProjectID, SessionID: actor.SessionID, Name: name,
-			AgentType: spec.AgentType, ScopeMode: spec.ScopeMode, CharterJson: charter,
-			ChildSessionID: nullString(spec.ChildSessionID), DelegationID: nullString(spec.DelegationID),
-			LegID: nullString(spec.LegID), WorkflowRunID: runID, WorkflowPhase: spec.WorkflowPhase,
-			WorkflowWorkID: spec.WorkflowWorkID, BlueprintPath: spec.BlueprintPath,
-			BlueprintRevision: spec.BlueprintRevision, BaseSha: spec.BaseSHA,
-			FilesJson: encodeStringSlice(spec.Files), CriteriaJson: encodeStringSlice(spec.Criteria),
-			OperationID: op.ID, CreatedAt: now, UpdatedAt: now,
-		}); err != nil {
-			return WorkerReceipt{}, err
-		}
-		return WorkerReceipt{WorkerID: id, Name: name}, nil
+		return createWorkerRow(ctx, q, s.stamp(), actor, op, spec)
 	})
+}
+
+func createWorkerRow(ctx context.Context, q *db.Queries, now string, actor Actor, op Op, spec WorkerSpec) (WorkerReceipt, error) {
+	session, err := q.GetWorkerSessionBinding(ctx, actor.SessionID)
+	if db.IsNoRows(err) {
+		return WorkerReceipt{}, ErrInvalidActor
+	}
+	if err != nil {
+		return WorkerReceipt{}, err
+	}
+	if err := checkCreateBindings(ctx, q, actor.SessionID, spec); err != nil {
+		return WorkerReceipt{}, err
+	}
+	name := spec.Name
+	if name == "" {
+		if name, err = derivedName(ctx, q, actor.SessionID, spec.AgentType); err != nil {
+			return WorkerReceipt{}, err
+		}
+	} else if _, err := q.GetWorkerByName(ctx, db.GetWorkerByNameParams{SessionID: actor.SessionID, Name: name}); err == nil {
+		return WorkerReceipt{}, ErrNameTaken
+	} else if !db.IsNoRows(err) {
+		return WorkerReceipt{}, err
+	}
+	id := uuid.Must(uuid.NewV7()).String()
+	var runID sql.NullString
+	if spec.WorkflowRunID != "" {
+		runID = nullString(spec.WorkflowRunID)
+	}
+	charter, err := encodeCharter(spec.Charter)
+	if err != nil {
+		return WorkerReceipt{}, err
+	}
+	if err := q.InsertWorker(ctx, db.InsertWorkerParams{
+		ID: id, ProjectID: session.ProjectID, SessionID: actor.SessionID, Name: name,
+		AgentType: spec.AgentType, ScopeMode: spec.ScopeMode, CharterJson: charter,
+		ChildSessionID: nullString(spec.ChildSessionID), DelegationID: nullString(spec.DelegationID),
+		LegID: nullString(spec.LegID), WorkflowRunID: runID, WorkflowPhase: spec.WorkflowPhase,
+		WorkflowWorkID: spec.WorkflowWorkID, BlueprintPath: spec.BlueprintPath,
+		BlueprintRevision: spec.BlueprintRevision, BaseSha: spec.BaseSHA,
+		FilesJson: encodeStringSlice(spec.Files), CriteriaJson: encodeStringSlice(spec.Criteria),
+		OperationID: op.ID, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		return WorkerReceipt{}, err
+	}
+	return WorkerReceipt{WorkerID: id, Name: name}, nil
 }
 
 func normalizeSpec(spec WorkerSpec) WorkerSpec {
