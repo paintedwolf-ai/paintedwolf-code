@@ -213,7 +213,7 @@ func (q *Queries) CountSessionWorkersByAgent(ctx context.Context, arg CountSessi
 	return count, err
 }
 
-const countUnreadCoordinatorWorkerMessages = `-- name: CountUnreadCoordinatorWorkerMessages :one
+const countUnreadWorkerMessagesByRole = `-- name: CountUnreadWorkerMessagesByRole :one
 SELECT COUNT(*)
 FROM worker_messages m
 LEFT JOIN worker_message_reads r
@@ -221,43 +221,19 @@ LEFT JOIN worker_message_reads r
 LEFT JOIN worker_message_blocks b
   ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?1
 WHERE m.worker_id = ?2
-  AND m.recipient_role = 'coordinator'
+  AND m.recipient_role = ?3
   AND r.seq IS NULL
   AND b.seq IS NULL
 `
 
-type CountUnreadCoordinatorWorkerMessagesParams struct {
+type CountUnreadWorkerMessagesByRoleParams struct {
 	ReaderSessionID string `json:"reader_session_id"`
 	WorkerID        string `json:"worker_id"`
+	RecipientRole   string `json:"recipient_role"`
 }
 
-func (q *Queries) CountUnreadCoordinatorWorkerMessages(ctx context.Context, arg CountUnreadCoordinatorWorkerMessagesParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countUnreadCoordinatorWorkerMessages, arg.ReaderSessionID, arg.WorkerID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
-const countUnreadWorkerMessages = `-- name: CountUnreadWorkerMessages :one
-SELECT COUNT(*)
-FROM worker_messages m
-LEFT JOIN worker_message_reads r
-  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?1
-LEFT JOIN worker_message_blocks b
-  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?1
-WHERE m.worker_id = ?2
-  AND m.recipient_role = 'worker'
-  AND r.seq IS NULL
-  AND b.seq IS NULL
-`
-
-type CountUnreadWorkerMessagesParams struct {
-	ReaderSessionID string `json:"reader_session_id"`
-	WorkerID        string `json:"worker_id"`
-}
-
-func (q *Queries) CountUnreadWorkerMessages(ctx context.Context, arg CountUnreadWorkerMessagesParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countUnreadWorkerMessages, arg.ReaderSessionID, arg.WorkerID)
+func (q *Queries) CountUnreadWorkerMessagesByRole(ctx context.Context, arg CountUnreadWorkerMessagesByRoleParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countUnreadWorkerMessagesByRole, arg.ReaderSessionID, arg.WorkerID, arg.RecipientRole)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
