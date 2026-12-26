@@ -126,6 +126,19 @@ func (c *Coordinator) ProveWorkerRelease(ctx context.Context, workerID string, r
 	return proof, nil
 }
 
+// PreparedManifests returns the retained layers that supplied the
+// folder's initial files, in the same precedence order as preparation.
+func (p *WorkingProof) PreparedManifests(ctx context.Context, ids []string) ([]checkpoint.Manifest, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if p == nil || p.owner == nil {
+		return nil, ErrUnresolvedSettlement
+	}
+	_, manifests, err := p.owner.OpenCheckpointChainLayers(ctx, ids)
+	return manifests, err
+}
+
 // CoversMount ties the observation to the branch being surrendered.
 func (p *WorkingProof) CoversMount(view, checkpointID string) bool {
 	return p != nil && p.dir != nil && p.view == view && p.checkpoint == checkpointID
