@@ -21,7 +21,7 @@ func toolEvidenceEligible(run toolInvocation, tool string, args map[string]any) 
 	if run.succeeded() {
 		return true
 	}
-	if run.receipt == nil || !run.receipt.Invoked ||
+	if run.receipt == nil || !run.receipt.WasInvoked() ||
 		run.receipt.Status != api.InvocationStatusError || run.contract.Evidence() != toolcontract.EvidenceAttempt {
 		return false
 	}

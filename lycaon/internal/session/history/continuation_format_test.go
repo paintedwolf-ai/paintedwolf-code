@@ -52,7 +52,7 @@ func TestPreviousContinuationFormatRejectedAndRebuiltOnce(t *testing.T) {
 					Tool:           "command",
 					Outcome:        api.ToolResultOutcomeCompleted,
 					Content:        fmt.Sprintf("Output %d: %s", i, strings.Repeat("verified ", 80)),
-					Invocation:     &api.InvocationReceipt{ID: rcptID, ToolCallID: callID, Invoked: true, Status: "completed", SourceVerdict: "passed"},
+					Invocation:     &api.InvocationReceipt{ID: rcptID, ToolCallID: callID, Invoked: api.InvocationInvokedPtr(true), Status: "completed", SourceVerdict: "passed"},
 					CommandProgram: &api.CommandProgramReceipt{ID: fmt.Sprintf("prog-%d", i), ParentReceiptID: rcptID, State: "completed", StatusCode: &exitCode},
 				},
 			},

@@ -59,13 +59,15 @@ func TestReceiptOperationsReadOutcomeFromStatusAndVerdict(t *testing.T) {
 		effects EffectState
 		failure string
 	}{
-		{"completed", api.InvocationReceipt{Status: api.InvocationStatusCompleted, Invoked: true, SettledAt: settledAt()}, Settled, OutcomeSuccess, EffectsKnown, ""},
-		{"failed verdict", api.InvocationReceipt{Status: api.InvocationStatusCompleted, Invoked: true, SourceVerdict: "failed", SettledAt: settledAt()}, Settled, OutcomeFailure, EffectsKnown, "source_verdict_failed"},
-		{"passed verdict", api.InvocationReceipt{Status: api.InvocationStatusCompleted, Invoked: true, SourceVerdict: "passed", SettledAt: settledAt()}, Settled, OutcomeSuccess, EffectsKnown, ""},
-		{"rejected before invocation", api.InvocationReceipt{Status: api.InvocationStatusRejected, Failure: &api.InvocationFailure{Code: "SCOPE_DENIED"}, SettledAt: settledAt()}, Settled, OutcomeFailure, EffectsNone, "SCOPE_DENIED"},
-		{"error after invocation", api.InvocationReceipt{Status: api.InvocationStatusError, Invoked: true, SettledAt: settledAt()}, Settled, OutcomeFailure, EffectsKnown, ""},
-		{"interrupted", api.InvocationReceipt{Status: api.InvocationStatusInterrupted, Invoked: true, SettledAt: settledAt()}, Settled, OutcomeUnknown, EffectsUnknown, ""},
-		{"running", api.InvocationReceipt{Status: api.InvocationStatusRunning, Invoked: true}, Unsettled, OutcomeUnknown, EffectsUnknown, ""},
+		{"completed", api.InvocationReceipt{Status: api.InvocationStatusCompleted, Invoked: api.InvocationInvokedPtr(true), SettledAt: settledAt()}, Settled, OutcomeSuccess, EffectsKnown, ""},
+		{"failed verdict", api.InvocationReceipt{Status: api.InvocationStatusCompleted, Invoked: api.InvocationInvokedPtr(true), SourceVerdict: "failed", SettledAt: settledAt()}, Settled, OutcomeFailure, EffectsKnown, "source_verdict_failed"},
+		{"passed verdict", api.InvocationReceipt{Status: api.InvocationStatusCompleted, Invoked: api.InvocationInvokedPtr(true), SourceVerdict: "passed", SettledAt: settledAt()}, Settled, OutcomeSuccess, EffectsKnown, ""},
+		{"rejected before invocation", api.InvocationReceipt{Status: api.InvocationStatusRejected, Invoked: api.InvocationInvokedPtr(false), Failure: &api.InvocationFailure{Code: "SCOPE_DENIED"}, SettledAt: settledAt()}, Settled, OutcomeFailure, EffectsNone, "SCOPE_DENIED"},
+		{"error after invocation", api.InvocationReceipt{Status: api.InvocationStatusError, Invoked: api.InvocationInvokedPtr(true), SettledAt: settledAt()}, Settled, OutcomeFailure, EffectsKnown, ""},
+		{"interrupted before start", api.InvocationReceipt{Status: api.InvocationStatusInterrupted, Invoked: api.InvocationInvokedPtr(false), SettledAt: settledAt()}, Settled, OutcomeUnknown, EffectsNone, ""},
+		{"interrupted after start", api.InvocationReceipt{Status: api.InvocationStatusInterrupted, OwnerStarted: true, Invoked: nil, SettledAt: settledAt()}, Settled, OutcomeUnknown, EffectsUnknown, ""},
+		{"interrupted", api.InvocationReceipt{Status: api.InvocationStatusInterrupted, Invoked: api.InvocationInvokedPtr(true), SettledAt: settledAt()}, Settled, OutcomeUnknown, EffectsUnknown, ""},
+		{"running", api.InvocationReceipt{Status: api.InvocationStatusRunning, Invoked: api.InvocationInvokedPtr(true)}, Unsettled, OutcomeUnknown, EffectsUnknown, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -99,7 +101,7 @@ func programPages(program api.CommandProgramReceipt, executions ...api.CommandEx
 func programOperations(t *testing.T, program api.CommandProgramReceipt, executions ...api.CommandExecutionReceipt) []Operation {
 	t.Helper()
 	reads := fakeProgramReads{programs: map[string]string{"r1": "p1"}, pages: map[string][]api.CommandProgramReceiptPage{"p1": programPages(program, executions...)}}
-	receipt := api.InvocationReceipt{ID: "r1", Tool: "command", ToolCallID: "c1", Status: api.InvocationStatusCompleted, Invoked: true, SettledAt: settledAt()}
+	receipt := api.InvocationReceipt{ID: "r1", Tool: "command", ToolCallID: "c1", Status: api.InvocationStatusCompleted, Invoked: api.InvocationInvokedPtr(true), SettledAt: settledAt()}
 	ops, err := programSource{reads}.Operations(t.Context(), receipt, "s1", "m1")
 	testutil.FailErr(t, "read program operations", err)
 	return ops
@@ -159,8 +161,8 @@ func TestOperationsJoinCallsToTheirMessagesAndUseTheProgramWhenOneExists(t *test
 		ID:       "s1",
 		Messages: []api.Message{{ID: "m1", ToolCalls: []api.ToolCall{{ID: "c1"}, {ID: "c2"}}}},
 		Invocations: []api.InvocationReceipt{
-			{ID: "r1", Tool: "command", ToolCallID: "c1", Status: api.InvocationStatusCompleted, Invoked: true, SettledAt: settledAt()},
-			{ID: "r2", Tool: "read", ToolCallID: "c2", Status: api.InvocationStatusCompleted, Invoked: true, SettledAt: settledAt()},
+			{ID: "r1", Tool: "command", ToolCallID: "c1", Status: api.InvocationStatusCompleted, Invoked: api.InvocationInvokedPtr(true), SettledAt: settledAt()},
+			{ID: "r2", Tool: "read", ToolCallID: "c2", Status: api.InvocationStatusCompleted, Invoked: api.InvocationInvokedPtr(true), SettledAt: settledAt()},
 		},
 	}}}
 	program := api.CommandProgramReceipt{State: "completed", StatusCode: code(0), SettledAt: settledAt()}
