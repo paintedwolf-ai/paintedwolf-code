@@ -4,22 +4,6 @@ import (
 	"strings"
 )
 
-func MarkTopologyStage(vars map[string]any, stage, output string) map[string]any {
-	vars = CloneVars(vars)
-	stages, _ := vars["topology_stages"].(map[string]any)
-	if stages == nil {
-		stages = map[string]any{}
-		vars["topology_stages"] = stages
-	}
-	entry := map[string]any{"complete": true}
-	output = strings.TrimSpace(output)
-	if output != "" {
-		entry["output"] = output
-	}
-	stages[stage] = entry
-	return vars
-}
-
 // TopologyStageOutput returns the recorded output of a completed topology stage.
 func TopologyStageOutput(vars map[string]any, stage string) string {
 	stage = strings.TrimSpace(stage)

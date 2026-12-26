@@ -121,7 +121,6 @@ func TestUtilityLaneRule(t *testing.T) {
 		review: `package review
 type ReviewEvidence struct{}
 var curator struct{ Curate func() }
-func StampFanoutExecuteOutput() {}
 func (ReviewEvidence) StampEvidence() {}
 func compileReviewLoopDigest() {}
 `,

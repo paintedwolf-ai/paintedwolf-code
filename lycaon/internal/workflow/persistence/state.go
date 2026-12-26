@@ -271,7 +271,7 @@ func (s *State) UpdateTopologyVars(
 		if closed {
 			continue
 		}
-		vars = runstate.MarkTopologyStage(vars, stage, outputs[stage])
+		vars = markTopologyStage(vars, stage, outputs[stage])
 		marked++
 	}
 	if len(outputs) > 0 && marked == 0 {
@@ -317,4 +317,20 @@ func (s *State) UpdateTopologyVars(
 	*run = next
 	s.transactions.outbox.Notify()
 	return nil
+}
+
+func markTopologyStage(vars map[string]any, stage, output string) map[string]any {
+	vars = runstate.CloneVars(vars)
+	stages, _ := vars["topology_stages"].(map[string]any)
+	if stages == nil {
+		stages = map[string]any{}
+		vars["topology_stages"] = stages
+	}
+	entry := map[string]any{"complete": true}
+	output = strings.TrimSpace(output)
+	if output != "" {
+		entry["output"] = output
+	}
+	stages[stage] = entry
+	return vars
 }

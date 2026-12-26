@@ -313,7 +313,6 @@ func satisfyWorkerCycleAndAdvance(t *testing.T, h *Harness, ctx context.Context,
 	testutil.FailErr(t, "GetScaffoldVars execute", err)
 	vars = workflow.SetWorkerCycleEvalVars(vars, "job-stub", "complete")
 	vars["fanout_settled"] = true
-	vars = runstate.MarkTopologyStage(vars, orchestration.TopologyBindStageFanOut, "wiring stub fanout evidence")
 	if err := h.Workflows.Manager.Store.State.UpdateVars(ctx, run, dir, vars); err != nil {
 		testutil.FailErr(t, "UpdateVars execute", err)
 	}
