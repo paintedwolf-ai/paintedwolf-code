@@ -91,8 +91,9 @@ func TestTaskStartBrokenOffAtEveryStepLeavesNameUsableAndKeepsPlannedWorker(t *t
 	assertPlannedStillThere("crash_before_round")
 
 	// Step 3: break off after worker + held job + round are committed, before
-	// ReleaseAdmitted flips the job from held to pending. Restart releases it.
-	execSQL(`CREATE TEMP TRIGGER crash_before_release BEFORE UPDATE OF status ON worker_jobs WHEN NEW.status = 'pending' BEGIN SELECT RAISE(ABORT, 'crash before release'); END;`)
+	// ReleaseAdmitted flips the job from held to pending (blocking in-process
+	// cancel too to simulate process death). Restart releases it to pending.
+	execSQL(`CREATE TEMP TRIGGER crash_before_release BEFORE UPDATE OF status ON worker_jobs WHEN NEW.status IN ('pending', 'canceled') BEGIN SELECT RAISE(ABORT, 'process died before release'); END;`)
 	if _, err := callTask("call-before-release-1", "gamma"); err == nil {
 		t.Fatal("task call succeeded despite crash_before_release trigger")
 	}
