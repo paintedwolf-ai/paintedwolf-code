@@ -1,14 +1,19 @@
 package promptsource
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/loading"
+	"github.com/lycaon/lycaon/internal/session/profiles"
+	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/trainingcapture"
@@ -65,4 +70,40 @@ func coordinatorRequestReader(t *testing.T, offered []string, schemas map[string
 	})
 	testutil.FailErr(t, "request reader", err)
 	return reader
+}
+
+type stubPromptSurfaceProjects struct {
+	proj *project.Project
+	err  error
+}
+
+func (s stubPromptSurfaceProjects) Get(context.Context, string) (*project.Project, error) {
+	return s.proj, s.err
+}
+
+func TestAssemblyPromptSurfacePropagatesMachineCompileError(t *testing.T) {
+	var nilAsm *Assembly
+	if surf, err := nilAsm.PromptSurface(t.Context(), nil); err != nil || surf.Fingerprint != "" {
+		t.Fatalf("nil assembly = (%+v, %v), want zero", surf, err)
+	}
+
+	readErr := errors.New("project read failed")
+	projects := &stubPromptSurfaceProjects{err: readErr}
+	scopeSvc := sessionscope.New(nil)
+	scopeSvc.SetProjects(projects)
+	profSvc := profiles.New(nil, nil, scopeSvc)
+	asm := &Assembly{Profiles: profSvc}
+	sess := &api.Session{ID: "coord-1", ProjectID: "proj-1", WorkspacePath: t.TempDir()}
+
+	if _, err := asm.PromptSurface(t.Context(), sess); !errors.Is(err, readErr) {
+		t.Fatalf("PromptSurface err = %v, want %v", err, readErr)
+	}
+
+	projects.err = nil
+	projects.proj = &project.Project{ID: "proj-1", Path: sess.WorkspacePath}
+	surf, err := asm.PromptSurface(t.Context(), sess)
+	testutil.FailErr(t, "PromptSurface after recovery", err)
+	if surf.Fingerprint == "" {
+		t.Fatal("expected compiled surface fingerprint after recovery")
+	}
 }
