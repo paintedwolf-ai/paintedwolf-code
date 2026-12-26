@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"os"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -12,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
-	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,20 +18,19 @@ func disposedResult(status api.WorkerMergeStatus) bool {
 	return status == api.WorkerMergeStatusMerged || status == api.WorkerMergeStatusRejected || status == api.WorkerMergeStatusOrphaned
 }
 
-// A disposition covers the recorded work only. In particular an aborted
-// round may still hold bytes that could not be read at settlement.
+// A disposition covers the recorded work only. Surviving files may
+// include a later edit that was never published.
 func verifyDisposedTree(ctx context.Context, task *api.WorkerTask) error {
 	meta, err := workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot))
 	if err != nil {
 		return err
 	}
-	if meta.PreparationKind == adapter.PreparationMounted {
-		// The mount contains no working copy. The runtime settler must
-		// still salvage its backing and prove the mount is gone.
-		return nil
+	use := workspace.ReleaseSavedBranch
+	if task.MergeStatus == api.WorkerMergeStatusMerged {
+		use = workspace.ReleaseLandedBranch
 	}
-	var proven map[workspacebaseline.ProvenFile]bool
-	if meta.LastPublishedCheckpointID != "" && task.WorkspaceOverlayPath == "" {
+	evidence := workspace.BranchEvidence{Baseline: task.WorkspaceBaselinePath, Overlay: task.WorkspaceOverlayPath}
+	if meta.PreparationKind != adapter.PreparationMounted && meta.LastPublishedCheckpointID != "" && evidence.Overlay == "" {
 		_, manifest, present, err := session.OpenTaskCheckpointStore(ctx, task, meta.LastPublishedCheckpointID)
 		if err != nil {
 			return err
@@ -41,45 +38,10 @@ func verifyDisposedTree(ctx context.Context, task *api.WorkerTask) error {
 		if !present {
 			return fmt.Errorf("missing checkpoint for worker %s", task.ID)
 		}
-		proven = make(map[workspacebaseline.ProvenFile]bool, len(manifest.Entries))
-		for _, entry := range manifest.Entries {
-			if entry.Deleted {
-				continue
-			}
-			body := entry.Final.SHA256
-			if entry.Final.Mode&os.ModeSymlink != 0 {
-				body = entry.Final.LinkTarget
-			}
-			proven[workspacebaseline.ProvenFile{
-				RootID: entry.Path.RootID, Rel: entry.Path.Rel, Mode: entry.Final.Mode, Body: body,
-			}] = true
-		}
+		evidence.Checkpoint = &manifest
 	}
-	roots, err := workspace.LoadBranchRoots(task.WorkspaceRoot)
-	if err != nil {
-		return err
-	}
-	return workspacebaseline.VerifyDisposal(ctx, roots, task.WorkspaceRoot, workspacebaseline.DisposalProof{
-		Baseline: task.WorkspaceBaselinePath, Overlay: task.WorkspaceOverlayPath,
-		Landed: task.MergeStatus == api.WorkerMergeStatusMerged, Checkpoint: proven,
-	})
-}
-
-func verifyEmptyBranch(ctx context.Context, task *api.WorkerTask) error {
-	changes := inspectRound(ctx, task)
-	if changes.Err != nil {
-		return changes.Err
-	}
-	if len(changes.Paths) != 0 {
-		return workspace.ErrBranchRetained
-	}
-	roots, err := workspace.LoadBranchRoots(task.WorkspaceRoot)
-	if err != nil {
-		return err
-	}
-	return workspacebaseline.VerifyDisposal(ctx, roots, task.WorkspaceRoot, workspacebaseline.DisposalProof{
-		Baseline: task.WorkspaceBaselinePath,
-	})
+	_, err = workspace.InspectBranch(ctx, task.WorkspaceRoot, use, evidence)
+	return err
 }
 
 // ReleaseDisposedBranch keeps the tree locked through verification, the last
@@ -104,7 +66,7 @@ func (s *SQLStore) releaseBranch(ctx context.Context, id string, empty bool, rem
 	}
 	return workspace.WithExclusiveBranch(task.WorkspaceRoot, func() error {
 		if empty {
-			if err := verifyEmptyBranch(ctx, task); err != nil {
+			if _, err := workspace.InspectBranch(ctx, task.WorkspaceRoot, workspace.ReleaseEmptyBranch, workspace.BranchEvidence{Baseline: task.WorkspaceBaselinePath}); err != nil {
 				return err
 			}
 		} else if err := verifyDisposedTree(ctx, task); err != nil {

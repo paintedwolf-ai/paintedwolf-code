@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 	_ "modernc.org/sqlite"
@@ -204,7 +205,10 @@ func TestCheckpointManifestChangedEntriesPreservesKindsAndFilter(t *testing.T) {
 		t.Fatalf("checkpointManifestChangedEntries =\n%+v\nwant:\n%+v", gotEntries, wantEntries)
 	}
 
-	gotPaths := checkpointManifestChangedPaths(manifest, nil)
+	roots := []projectroot.RootRef{{ID: "primary", Label: "main", Path: t.TempDir(), IsPrimary: true}}
+	changes, err := workspace.InspectBranch(t.Context(), "", workspace.ReviewBranch, workspace.BranchEvidence{Checkpoint: &manifest, Roots: roots})
+	testutil.FailErr(t, "inspect checkpoint", err)
+	gotPaths := FilterOverlayPromoteCandidatePathsForRoots(changes.Roots, changes.Paths)
 	if len(gotPaths) != len(gotEntries) {
 		t.Fatalf("path count %d != entry count %d", len(gotPaths), len(gotEntries))
 	}

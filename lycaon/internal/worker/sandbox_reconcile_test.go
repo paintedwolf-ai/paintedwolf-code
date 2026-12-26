@@ -81,9 +81,9 @@ func TestSettlementWithoutDisposalEvidence(t *testing.T) {
 				}
 				testutil.FailErr(t, "release runtime", f.manager.SettleBranchRuntime(ctx, task.ID, root))
 				f.reconcileAttachedProject(t)
-				paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, got.WorkspaceRoot)
-				if !handled || err != nil || len(paths) != 0 {
-					t.Fatalf("reopen: paths=%v handled=%v err=%v", paths, handled, err)
+				changes, err := workspace.InspectBranch(ctx, got.WorkspaceRoot, workspace.ReviewBranch, workspace.BranchEvidence{})
+				if err != nil || len(changes.Paths) != 0 {
+					t.Fatalf("reopen: paths=%v err=%v", changes.Paths, err)
 				}
 			})
 		}

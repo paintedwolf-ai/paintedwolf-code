@@ -149,7 +149,7 @@ func TestReadOnlySurveyNeedsTheRecordedBase(t *testing.T) {
 				meta.ParentCheckpointIDs = []string{"absent"}
 				testutil.FailErr(t, "record unavailable parent", WriteJobMeta(dir, meta))
 			}
-			if paths, handled, err := OverlayWorkspaceDivergencePaths(ctx, root); !handled || err == nil {
+			if paths, handled, err := viewChanges(ctx, root); !handled || err == nil {
 				t.Fatalf("survey without a base returned paths %v, handled %v, err %v", paths, handled, err)
 			}
 		})

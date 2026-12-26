@@ -24,15 +24,8 @@ func inspectRound(ctx context.Context, task *api.WorkerTask) RoundChanges {
 	if root == "" || !task.EffectiveScope().IsWrite() {
 		return RoundChanges{}
 	}
-	layout, err := workspace.LoadBranchLayout(root)
-	if err != nil {
-		return RoundChanges{Err: err}
-	}
-	paths, handled, err := workspace.InspectSettlingBranch(ctx, root)
-	if err == nil && !handled {
-		paths, err = session.InspectBaselineChanges(ctx, task, layout.Roots)
-	}
-	return RoundChanges{Paths: paths, Err: err}
+	changes, err := workspace.InspectBranch(ctx, root, workspace.SettleBranch, workspace.BranchEvidence{Baseline: task.WorkspaceBaselinePath})
+	return RoundChanges{Paths: changes.Paths, Err: err}
 }
 
 type branchCompletion struct {
