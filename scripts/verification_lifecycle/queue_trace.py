@@ -12,13 +12,13 @@ from verification_lifecycle.grants import minimum
 from verification_lifecycle.io_pressure import read_io_some_avg60
 from verification_lifecycle.thinmint import scheduler_revision
 from verification_plan import stage_key
-from verification_resources import capacity
+from verification_resources import capacity, dedicated_host
 
 
 FIELDS = ("ticket", "name", "kind", "batch", "members", "phase", "state", "order", "queued_at",
           "started_at", "estimate", "locks", "shared_locks", "workers", "floor", "admitted_workers",
           "requested_max", "effective_min", "memory_mib", "memory_source", "memory_floor_mib",
-          "admitted_memory_mib", "cold_build", "build_completed", "scheduler_revision", "lock_source",
+          "admitted_memory_mib", "cold_build", "scheduler_revision", "lock_source",
           "blocked_on", "stage_id")
 
 
@@ -128,6 +128,8 @@ def record(seconds):
         "version": 1,
         "capacity": cap,
         "batch_limit": batch_limit(),
+        "platform": sys.platform,
+        "dedicated": dedicated_host(),
         "scheduler_revision": scheduler_revision(),
     }
     if mem["total_mib"] is not None:

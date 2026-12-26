@@ -281,9 +281,7 @@ def cache_present_for(entry, *, environment=None):
 
 def is_cold_build(entry, *, warm_builds=None, cache_present=None, platform_name=None):
     """Return True when a build stage is cold (cache absent or build key unobserved locally)."""
-    if not isinstance(entry, dict) or entry.get("build_completed") is True:
-        return False
-    if not is_build_operation(entry):
+    if not isinstance(entry, dict) or not is_build_operation(entry):
         return False
     if isinstance(entry.get("cold_build"), bool):
         return entry["cold_build"]

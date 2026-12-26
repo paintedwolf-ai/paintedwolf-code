@@ -135,11 +135,15 @@ def replay(trace, *, parsed_trace=None, operations_fn=None):
         inspect.signature(admission.decide_operation).parameters
         if admission is not None else ()
     )
+    replay_dedicated = bool(header.get("dedicated", False))
     mem_kw = {}
     if "memory" in adm_params:
         mem_kw["memory"] = replay_memory
-    if header.get("memory_total_mib") is not None and "dedicated" in adm_params:
-        mem_kw["dedicated"] = False
+    if "dedicated" in adm_params:
+        if "dedicated" in header:
+            mem_kw["dedicated"] = replay_dedicated
+        elif header.get("memory_total_mib") is not None:
+            mem_kw["dedicated"] = False
     supports_pressure = "pressure" in adm_params
     supports_io = "io_state" in adm_params
     supports_entries = "entries" in adm_params
@@ -147,7 +151,6 @@ def replay(trace, *, parsed_trace=None, operations_fn=None):
         isinstance(val, dict) and "io_some_avg60" in val for _, val in pressure_samples
     )
     replay_platform = header.get("platform") or ("linux" if has_io_pressure else sys.platform)
-    replay_dedicated = bool(header.get("dedicated", False))
     leases, jobs = prepare(events, operations_fn=operations_fn)
     grouped = {}
     for job in jobs:

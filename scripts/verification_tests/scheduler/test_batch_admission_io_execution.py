@@ -344,104 +344,133 @@ class BatchAdmissionIoTests(unittest.TestCase):
         )
         self.assertEqual(admitted_warm["admission_state"], "admissible")
 
-        # Once the running cold build finishes its build phase (build_completed=True), waiting cold work starts.
-        running_post_build = [{**running_cold[0], "build_completed": True}]
+        # Once the running cold build finishes and leaves the running set, waiting cold work starts.
         unblocked = decide_operation(
-            second_cold, running_post_build, capacity_limit=12, memory=mem_64,
+            second_cold, [], capacity_limit=12, memory=mem_64,
             io_state=pressured, dedicated=False, platform_name="linux", now=10.0,
         )
         self.assertEqual(unblocked["admission_state"], "admissible")
 
     def test_queue_replay_48_slot_expansion_and_sustained_pressure(self):
-        # Build a trace with 8 active batches (running from t=0..100) and a 9th request arriving at t=60.
-        def _write_trace(name, io_avg60_values):
-            path = self.root / f"{name}.jsonl"
-            lines = [json.dumps({
-                "version": 1, "capacity": 48, "batch_limit": 8,
-                "memory_total_mib": 128 * MIB_PER_GIB, "platform": "linux",
-            })]
-            initial_changes = {}
+        import io
+        import os
+        from verification_lifecycle import queue_trace
+
+        # Record a real trace through queue_trace.record() on a 48-slot Linux host.
+        def _record_trace(name, io_avg60_values, *, dedicated=False):
+            qdir = self.root / f"rec-{name}"
+            qdir.mkdir()
             for i in range(1, 9):
-                initial_changes[f"{i:020d}-req.lease"] = {
+                (qdir / f"{i:020d}-req.lease").write_text(json.dumps({
                     "ticket": f"{i:020d}-req", "kind": "request", "state": "sharing",
                     "name": f"check-{i}", "queued_at": 0.0, "workers": 1,
-                    "stages": [f"check-{i}"],
                     "admissions": [{"name": f"check-{i}", "locks": [f"l{i}"], "shared_locks": [], "workers": 1}],
-                }
-                initial_changes[f"{i:020d}-batch.lease"] = {
+                    "plan": {"names": [f"check-{i}"], "stages": [{"name": f"check-{i}", "kind": "task"}]},
+                }), encoding="utf-8")
+                (qdir / f"{i:020d}-batch.lease").write_text(json.dumps({
                     "ticket": f"{i:020d}-batch", "kind": "batch", "state": "running", "phase": "execution",
                     "name": "verification batch", "members": [f"{i:020d}-req"], "queued_at": 0.0,
                     "started_at": 0.0, "workers": 1,
-                }
-                initial_changes[f"{i:020d}-stage.resource"] = {
+                }), encoding="utf-8")
+                (qdir / f"{i:020d}-stage.resource").write_text(json.dumps({
                     "ticket": f"{i:020d}-stage", "batch": f"{i:020d}-batch", "name": f"check-{i}",
                     "state": "running", "workers": 1, "locks": [f"l{i}"], "shared_locks": [],
                     "order": i, "started_at": 0.0, "memory_mib": 2048, "memory_source": "worker_default",
-                }
-            lines.append(json.dumps({
-                "at": 0.0, "monotonic_delta": 0.0, "changes": initial_changes,
-                "pressure": {"available_memory_mib": 110 * MIB_PER_GIB, "io_some_avg60": io_avg60_values[0]},
-            }))
-            for at, avg60 in zip((15.0, 30.0, 45.0, 60.0), io_avg60_values[1:]):
-                changes = {}
+                }), encoding="utf-8")
+
+            step_times = [0.0, 15.0, 30.0, 45.0, 60.0, 61.0, 80.0, 100.0]
+            step_io = [*io_avg60_values, io_avg60_values[-1], io_avg60_values[-1], io_avg60_values[-1]]
+            idx = {"n": 0}
+
+            def _apply_step(step):
+                at = step_times[step]
                 if at == 60.0:
-                    changes["00000000000000000009-req.lease"] = {
+                    (qdir / "00000000000000000009-req.lease").write_text(json.dumps({
                         "ticket": "00000000000000000009-req", "kind": "request", "state": "queued",
                         "name": "comments:check", "queued_at": 60.0, "workers": 1,
-                        "stages": ["comments:check"],
                         "admissions": [{"name": "comments:check", "locks": ["docs"], "shared_locks": ["docs"], "workers": 1}],
-                    }
-                    changes["00000000000000000009-batch.lease"] = {
+                        "plan": {"names": ["comments:check"], "stages": [{"name": "comments:check", "kind": "task"}]},
+                    }), encoding="utf-8")
+                    (qdir / "00000000000000000009-batch.lease").write_text(json.dumps({
                         "ticket": "00000000000000000009-batch", "kind": "batch", "state": "running", "phase": "capture",
                         "name": "verification batch", "members": ["00000000000000000009-req"],
                         "queued_at": 60.0, "started_at": 60.0, "workers": 1,
-                    }
-                lines.append(json.dumps({
-                    "at": at, "monotonic_delta": at, "changes": changes,
-                    "pressure": {"available_memory_mib": 110 * MIB_PER_GIB, "io_some_avg60": avg60},
-                }))
-            lines.append(json.dumps({
-                "at": 61.0, "monotonic_delta": 61.0,
-                "changes": {
-                    "00000000000000000009-batch.lease": {
+                    }), encoding="utf-8")
+                elif at == 61.0:
+                    (qdir / "00000000000000000009-batch.lease").write_text(json.dumps({
                         "ticket": "00000000000000000009-batch", "kind": "batch", "state": "running", "phase": "execution",
                         "name": "verification batch", "members": ["00000000000000000009-req"],
                         "queued_at": 60.0, "started_at": 60.0, "workers": 1,
-                    },
-                    "s9-stage.resource": {
+                    }), encoding="utf-8")
+                    (qdir / "s9-stage.resource").write_text(json.dumps({
                         "ticket": "s9-stage", "batch": "00000000000000000009-batch",
                         "name": "comments:check", "state": "running", "workers": 1,
                         "locks": ["docs"], "shared_locks": ["docs"], "order": int(61.0 * 1e9), "started_at": 61.0,
                         "memory_mib": 2048, "memory_source": "worker_default",
-                    },
-                },
-            }))
-            # Batch 1 finishes at t=80; batch 9 finishes at t=100.
-            lines.append(json.dumps({
-                "at": 80.0, "monotonic_delta": 80.0,
-                "changes": {
-                    "00000000000000000001-stage.resource": None,
-                    "00000000000000000001-batch.lease": None,
-                },
-            }))
-            lines.append(json.dumps({
-                "at": 100.0, "monotonic_delta": 100.0,
-                "changes": {"s9-stage.resource": None, "00000000000000000009-batch.lease": None},
-            }))
-            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-            return path
+                    }), encoding="utf-8")
+                elif at == 80.0:
+                    (qdir / "00000000000000000001-stage.resource").unlink()
+                    (qdir / "00000000000000000001-batch.lease").unlink()
+                elif at == 100.0:
+                    (qdir / "s9-stage.resource").unlink()
+                    (qdir / "00000000000000000009-batch.lease").unlink()
 
-        healthy_trace = _write_trace("g-healthy", [1.0, 1.0, 1.0, 1.0, 1.0])
-        healthy_rows = replay(healthy_trace.read_text(encoding="utf-8").splitlines())
+            mono_calls = {"n": 0}
+
+            def _fake_monotonic():
+                c = mono_calls["n"]
+                mono_calls["n"] += 1
+                if c == 0:
+                    return 0.0
+                return step_times[min(c - 1, len(step_times) - 1)]
+
+            def _fake_time():
+                return step_times[min(idx["n"], len(step_times) - 1)]
+
+            def _fake_io():
+                return step_io[min(idx["n"], len(step_io) - 1)]
+
+            def _fake_sleep(_dt):
+                idx["n"] += 1
+                if idx["n"] < len(step_times):
+                    _apply_step(idx["n"])
+
+            buf = io.StringIO()
+            with patch.dict(os.environ, {"PW_TEST_EXECUTION_ROOT": str(qdir)}), \
+                    patch.object(queue_trace, "capacity", return_value=48), \
+                    patch.object(queue_trace, "dedicated_host", return_value=dedicated), \
+                    patch.object(queue_trace, "host_memory_mib",
+                                 return_value={"total_mib": 128 * MIB_PER_GIB, "available_mib": 110 * MIB_PER_GIB}), \
+                    patch.object(queue_trace, "read_io_some_avg60", side_effect=_fake_io), \
+                    patch.object(queue_trace.sys, "platform", "linux"), \
+                    patch.object(queue_trace.time, "monotonic", side_effect=_fake_monotonic), \
+                    patch.object(queue_trace.time, "time", side_effect=_fake_time), \
+                    patch.object(queue_trace.time, "sleep", side_effect=_fake_sleep), \
+                    patch("sys.stdout", buf):
+                queue_trace.record(100.0)
+            lines = buf.getvalue().splitlines()
+            header = json.loads(lines[0])
+            self.assertEqual(header["platform"], "linux")
+            self.assertEqual(header["dedicated"], dedicated)
+            return lines
+
+        healthy_lines = _record_trace("g-healthy", [1.0, 1.0, 1.0, 1.0, 1.0], dedicated=False)
+        healthy_rows = replay(healthy_lines)
         # With healthy IO on 48 slots (ceiling 16), batch 9 starts immediately at t=60 (stage at t=61, wait=1s).
         self.assertAlmostEqual(healthy_rows["00000000000000000009-req"]["wait"], 1.0, places=3)
         self.assertIsNone(healthy_rows["00000000000000000009-req"]["first_blocker"])
 
-        pressured_trace = _write_trace("g-pressured", [12.0, 12.0, 12.0, 12.0, 12.0])
-        pressured_rows = replay(pressured_trace.read_text(encoding="utf-8").splitlines())
+        pressured_lines = _record_trace("g-pressured", [12.0, 12.0, 12.0, 12.0, 12.0], dedicated=False)
+        pressured_rows = replay(pressured_lines)
         # Under sustained >=10% IO pressure, ceiling stays 8; batch 9 waits until batch 1 ends at t=80 (+1s capture = 21s).
         self.assertGreaterEqual(pressured_rows["00000000000000000009-req"]["wait"], 20.0)
         self.assertEqual(pressured_rows["00000000000000000009-req"]["first_blocker"]["kind"], "batch_limit")
+
+        dedicated_lines = _record_trace("g-dedicated", [1.0, 1.0, 1.0, 1.0, 1.0], dedicated=True)
+        dedicated_rows = replay(dedicated_lines)
+        # On a dedicated host, ceiling stays 8 even with healthy IO samples.
+        self.assertGreaterEqual(dedicated_rows["00000000000000000009-req"]["wait"], 20.0)
+        self.assertEqual(dedicated_rows["00000000000000000009-req"]["first_blocker"]["kind"], "batch_limit")
 
 
 if __name__ == "__main__":
