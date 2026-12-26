@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -146,7 +145,7 @@ func openSourceRead(p ProjectSource, path, rootID string) (sourceReadTarget, *os
 			return openOutsideSourceRead(path, rootID, sourceReadBinding(p))
 		}
 	}
-	return openInternalSourceRead(p, strings.TrimSpace(path), rootID)
+	return openInternalSourceRead(p, path, rootID)
 }
 
 func openOutsideSourceRead(path, rootID string, binding projectroot.OutsideBinding) (sourceReadTarget, *os.File, error) {

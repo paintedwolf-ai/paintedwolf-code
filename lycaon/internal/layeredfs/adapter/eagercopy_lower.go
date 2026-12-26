@@ -94,7 +94,7 @@ func newPristineLowerProvider(rootID, pristineDir string, all []statRecord) *pri
 }
 
 func cleanLowerRel(rel string) string {
-	clean := strings.TrimPrefix(path.Clean(strings.ReplaceAll(rel, "\\", "/")), "/")
+	clean := strings.TrimPrefix(path.Clean(filepath.ToSlash(rel)), "/")
 	if clean == "." {
 		return ""
 	}
