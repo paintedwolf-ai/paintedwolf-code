@@ -26,14 +26,28 @@ func TestSessionRecordsRowFollowsReach(t *testing.T) {
 	testutil.FailErr(t, "load shipped profiles", err)
 	root := projectroot.RootRef{ID: "src", Label: "src", Variable: "src", Path: "/src", IsPrimary: true}
 	listed, absent := 0, 0
+	allDenied := map[recordrelations.Kind]bool{}
+	for _, k := range recordrelations.Kinds() {
+		allDenied[k] = true
+	}
+	type denyCase struct {
+		label  string
+		denied map[recordrelations.Kind]bool
+	}
+	denyCases := []denyCase{{label: "none"}}
+	for _, k := range recordrelations.Kinds() {
+		denyCases = append(denyCases, denyCase{label: string(k), denied: map[recordrelations.Kind]bool{k: true}})
+	}
+	denyCases = append(denyCases, denyCase{label: "all", denied: allDenied})
 	for _, profile := range profiles {
-		for _, denied := range append([]recordrelations.Kind{""}, recordrelations.Kinds()...) {
+		for _, dc := range denyCases {
+			denied := dc.label
 			for _, openable := range []bool{false, true} {
 				reader, err := prompts.NewReader(prompts.HostFacts{
 					Profiles:          profiles,
 					RootCount:         1,
 					FolderDatabase:    openable,
-					DeniedRecordKinds: map[recordrelations.Kind]bool{denied: denied != ""},
+					DeniedRecordKinds: dc.denied,
 					RecordsDatabase:   records,
 				}, prompts.TurnProjection{ProfileID: profile.ID, Declared: true})
 				testutil.FailErr(t, "build "+profile.ID, err)

@@ -176,7 +176,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 			auth := freezeCoord(t, denied)
 			for relation, tool := range answers {
 				reads := auth.Reach.RecordRelation(string(relation), "", nil)
-				if told := auth.Reader.CanReadRecordRelation(relation); told != reads {
+				if told := auth.Reader.CanQueryTable(string(relation)); told != reads {
 					t.Errorf("%s: the prompt takes %s as readable = %t, a call reads it = %t", denied.ID, relation, told, reads)
 				}
 				if names(without, relation) && !reads {
