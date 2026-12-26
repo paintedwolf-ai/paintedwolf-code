@@ -92,3 +92,56 @@ func checkGitResults(t *testing.T, f *workerFlow, child string, expected map[str
 		})
 	}
 }
+
+func TestWorkerGitPreservesEditsAndResult(t *testing.T) {
+	const (
+		original = "package a\n"
+		first    = original + "var First = 1\n"
+		second   = original + "var Second = 2\n"
+	)
+	command := func(id, cmd string) api.ToolCall {
+		return api.ToolCall{ID: id, Name: "command", Args: map[string]any{"command": cmd}}
+	}
+	restore := command("restore", "git restore -- a.go")
+	status := command("status", "git status --short")
+	for _, tc := range []struct {
+		name  string
+		start api.ToolCall
+		next  []api.ToolCall
+		want  string
+	}{
+		{"edited again", writes("a.go", first), []api.ToolCall{writes("a.go", second), status}, second},
+		{"edited after restore", writes("a.go", first), []api.ToolCall{restore, writes("a.go", second), status}, second},
+		{"recreated", command("remove", "rm a.go"), []api.ToolCall{writes("a.go", second), status}, second},
+		{"same bytes after restore", writes("a.go", first), []api.ToolCall{restore, writes("a.go", first)}, first},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newWorkerFlow(t, "worker-git-edit")
+			admissiontest.Enable(t)
+			t.Setenv("LYCAON_SANDBOX", "on")
+			f.seed("a.go", original)
+			gittest.InitCommit(t, f.dir, "initial")
+			f.scripts.Push("implementer", tc.start, delivers("complete", "First change."))
+			f.start("builder", "implementer", "Change a.go.", "a.go")
+			f.drain()
+			round := f.result("builder", 1)
+			if round.CheckpointID == "" {
+				t.Fatal("first change was not captured")
+			}
+			f.scripts.Push("implementer", append(tc.next, command("contents", "cat a.go"), delivers("complete", "Revised a.go."))...)
+			f.run("instruct_worker", map[string]any{"worker": "builder", "instructions": "Revise a.go."})
+			f.drain()
+			result := f.result("builder", 2)
+			f.wantPrimary("a.go", original)
+			expected := map[string]string{"contents": tc.want}
+			for _, call := range tc.next {
+				if call.ID == "restore" || call.ID == "status" {
+					expected[call.ID] = ""
+				}
+			}
+			checkGitResults(t, f, f.worker("builder").Worker.ChildSessionID, expected)
+			f.run("promote_overlay", map[string]any{"overlay_id": result.ResultID})
+			f.wantPrimary("a.go", tc.want)
+		})
+	}
+}
