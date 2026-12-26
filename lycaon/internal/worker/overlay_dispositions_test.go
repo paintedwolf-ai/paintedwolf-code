@@ -904,3 +904,65 @@ func TestPreviewOverlapsNameOnlyPendingResultsOnTheSamePath(t *testing.T) {
 		}
 	}
 }
+
+func TestPreviewOverlapAfterProjectEdit(t *testing.T) {
+	ctx := t.Context()
+	f := overlayNewSQLFixture(t, map[string][]byte{"conflict": []byte("base\n"), "clean": []byte("base\n")})
+	names := overlayJobNamesMap{"chosen": {Handle: "r-chosen"}, "a": {Handle: "r-a"}, "b": {Handle: "r-b"}}
+	latest := map[string]overlayplan.LatestResult{}
+	var tasks []api.WorkerTask
+	for _, id := range []string{"chosen", "a", "b"} {
+		edits := map[string][]byte{}
+		if id != "b" {
+			edits["conflict"] = []byte(id + "\n")
+		}
+		if id != "a" {
+			edits["clean"] = []byte(id + "\n")
+		}
+		f.seedPendingWorker(t, id, []string{"."}, edits, nil)
+		task, ok := f.svcs.Queue.Get(id)
+		if !ok || task.Result == nil {
+			t.Fatalf("missing result for %s", id)
+		}
+		report := BuildChangeReport(ctx, *task, f.merge.Reports)
+		task.Result.ChangeReport = &report
+		tasks = append(tasks, *task)
+		latest[id] = overlayplan.LatestResult{Worker: id, Handle: names[id].Handle}
+	}
+	f.merge.Names = names
+	f.merge.Sessions = overlayPendingSessionLister{queue: f.svcs.Queue, ids: []string{"chosen", "a", "b"}}
+	before := overlayplan.Build(f.parent, tasks, latest)
+	if len(before.SharedPaths) != 2 {
+		t.Fatalf("recorded shares %+v", before)
+	}
+	first, err := f.merge.PreviewForSession(ctx, f.parent, "chosen", "summary", nil)
+	testutil.FailErr(t, "initial preview", err)
+	if len(first.Conflicts) != 0 {
+		t.Fatalf("initial conflicts %+v", first.Conflicts)
+	}
+	overlayWriteFiles(t, f.primary, map[string][]byte{"conflict": []byte("newer\n")})
+	second, err := f.merge.PreviewForSession(ctx, f.parent, "chosen", "summary", nil)
+	testutil.FailErr(t, "fresh preview", err)
+	if len(second.Conflicts) != 1 || !slices.Equal(second.Conflicts[0].OverlapOverlayIDs, []string{"r-a"}) {
+		t.Fatalf("fresh conflicts %+v", second.Conflicts)
+	}
+	if after := overlayplan.Build(f.parent, tasks, latest); !reflect.DeepEqual(before, after) {
+		t.Fatalf("recorded rows changed after preview %+v", after)
+	}
+	for _, known := range []bool{true, false} {
+		if !known {
+			delete(names, "a")
+		}
+		refused, err := f.merge.PromoteOverlay(ctx, f.parent, "chosen", api.PromoteOverlayInput{})
+		rejection := overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
+		ids, _ := rejection.Data["overlap_overlay_ids"].([]string)
+		if known && !slices.Equal(ids, []string{"r-a"}) || !known && len(ids) != 0 {
+			t.Errorf("conflict names include unrelated clean paths: %v", ids)
+		}
+		projected, err := ProjectOverlayToolResult(refused)
+		testutil.FailErr(t, "project refusal", err)
+		if projected.OverlapGuidance == "" || !known && (projected.UnknownOverlap == nil || projected.UnknownOverlap.UnnamedCount != 1) {
+			t.Errorf("missing conflict guidance or names %+v", projected)
+		}
+	}
+}
