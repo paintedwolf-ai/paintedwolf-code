@@ -317,11 +317,6 @@ func SocketOnceGrantDelta(chatSessionID string, identity EffectPermitIdentity, a
 			ActionDigest: strings.TrimSpace(actionDigest),
 		},
 	}
-	if len(targets) == 1 {
-		grant.ApprovedPath = targets[0].ApprovedPath
-		grant.ResolvedPath = targets[0].ResolvedPath
-		grant.Binding = targets[0].Binding
-	}
 	return ApprovalAuthorityDelta{Kind: AuthorityGrant, Grant: &grant}
 }
 

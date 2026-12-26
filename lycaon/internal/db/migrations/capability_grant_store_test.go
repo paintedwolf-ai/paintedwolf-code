@@ -217,7 +217,8 @@ func TestCapabilityGrantStoreRewritesStoredPermitsAndNativeAuthority(t *testing.
 	cpPayload := `{"approval_plan":{"options":[` +
 		`{"id":"opt_sock","authority":[{"kind":"socket_permit","chat_session_id":"chat-1","session_id":"sess-1","tool_call_id":"call-1","execution_id":"exec-1","action_digest":"act-1","sockets":[{"approved_path":"/run/a.sock","resolved_path":"/run/a.sock","binding":{"enforcement":"kernel_pathname"}}]}]},` +
 		`{"id":"opt_dip","authority":[{"kind":"direct_ip_permit","session_id":"sess-1","tool_call_id":"call-2","action_digest":"act-2","direct_ip_lease":{"ActionDigest":"act-2","RequestDigest":"req-2","ConfinementDigest":"conf-2"}}]},` +
-		`{"id":"opt_cp","authority":[{"kind":"control_plane_permit","session_id":"sess-1","tool_call_id":"call-3","execution_id":"exec-3","action_digest":"act-3","control_plane_access":{"project_id":"proj-1","native_read":true,"binding":{"path":"/state/a","resolved_path":"/state/a","access":"read","subject":"state_tree","parent_identity":"p1","entry_identity":"e1"}}}]}` +
+		`{"id":"opt_cp","authority":[{"kind":"control_plane_permit","session_id":"sess-1","tool_call_id":"call-3","execution_id":"exec-3","action_digest":"act-3","control_plane_access":{"project_id":"proj-1","native_read":true,"binding":{"path":"/state/a","resolved_path":"/state/a","access":"read","subject":"state_tree","parent_identity":"p1","entry_identity":"e1"}}}]},` +
+		`{"id":"opt_project","authority":[{"kind":"generic_grant","grant":{"id":"grant_project","scope":"project","predicate":{"category":"socket_path","pattern":"/run/link.sock"},"approved_path":"/run/link.sock","resolved_path":"/run/a.sock","socket_binding":{"enforcement":"kernel_pathname"}}}]}` +
 		`]}}`
 	nativeBody := `["native_approval_authority",1,["array",[["object",[[["utf8","authority"],["array",[["object",[[["utf8","action_digest"],["utf8","act-1"]],[["utf8","kind"],["utf8","socket_permit"]],[["utf8","session_id"],["utf8","sess-1"]],[["utf8","sockets"],["array",[["object",[[["utf8","approved_path"],["utf8","/run/a.sock"]],[["utf8","resolved_path"],["utf8","/run/a.sock"]]]]]]],[["utf8","tool_call_id"],["utf8","call-1"]]]]]]],[["utf8","id"],["utf8","opt_sock"]]]]]]]`
 	origSum := sha256.Sum256([]byte(nativeBody))
@@ -243,8 +244,14 @@ func TestCapabilityGrantStoreRewritesStoredPermitsAndNativeAuthority(t *testing.
 		} `json:"approval_plan"`
 	}
 	testutil.FailErr(t, "decode migrated checkpoint", json.Unmarshal([]byte(gotPayload), &parsed))
-	if len(parsed.Plan.Options) != 3 {
-		t.Fatalf("options = %d, want 3", len(parsed.Plan.Options))
+	if len(parsed.Plan.Options) != 4 {
+		t.Fatalf("options = %d, want 4", len(parsed.Plan.Options))
+	}
+	// A project socket grant that kept its socket beside the predicate names it in the predicate.
+	projectG := parsed.Plan.Options[3].Authority[0].Grant
+	wantTarget := hitl.ApprovalSocketTarget{ApprovedPath: "/run/link.sock", ResolvedPath: "/run/a.sock", Binding: socketref.Binding{Enforcement: socketref.KernelPathname}}
+	if targets := projectG.SocketTargets(); len(targets) != 1 || targets[0] != wantTarget {
+		t.Fatalf("migrated project socket grant names %+v, want %+v", targets, wantTarget)
 	}
 	// Check socket once grant
 	sockG := parsed.Plan.Options[0].Authority[0].Grant

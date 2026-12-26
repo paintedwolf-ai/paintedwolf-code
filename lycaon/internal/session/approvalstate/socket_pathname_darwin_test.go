@@ -27,9 +27,6 @@ func TestKernelPathnameIntentCannotBecomeProcessBoundAuthority(t *testing.T) {
 			Scope:         hitl.ApprovalGrantScopeChat,
 			ChatSessionID: "root",
 			Predicate:     hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: path, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{target}}},
-			ApprovedPath:  path,
-			ResolvedPath:  resolved,
-			Binding:       binding,
 			Unavailable:   true,
 		}
 		if !store.RestoreUnavailableSocketGrant(saved) {
@@ -39,7 +36,7 @@ func TestKernelPathnameIntentCannotBecomeProcessBoundAuthority(t *testing.T) {
 			t.Fatal("saved pathname intent acquired retained authority")
 		}
 		rows := store.ListGrants("root")
-		if len(rows) != 1 || !rows[0].Unavailable || rows[0].Binding.Mode() != socketref.KernelPathname {
+		if len(rows) != 1 || !rows[0].Unavailable || rows[0].Predicate.Socket == nil || len(rows[0].Predicate.Socket.Targets) != 1 || rows[0].Predicate.Socket.Targets[0].Binding.Mode() != socketref.KernelPathname {
 			t.Fatalf("saved interpretation changed: %+v", rows)
 		}
 		testutil.FailErr(t, "rename original service", os.Rename(path, path+"-old"))
@@ -58,9 +55,6 @@ func TestKernelPathnameIntentCannotBecomeProcessBoundAuthority(t *testing.T) {
 			Scope:            hitl.ApprovalGrantScopeChat,
 			ChatSessionID:    "root",
 			Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: grant.ApprovedPath, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{freshTarget}}},
-			ApprovedPath:     grant.ApprovedPath,
-			ResolvedPath:     grant.ResolvedPath,
-			Binding:          grant.Binding,
 			OwnerOperationID: "checkpoint",
 		}); err != nil || !created {
 			t.Fatalf("fresh retained approval was refused: created=%v err=%v", created, err)

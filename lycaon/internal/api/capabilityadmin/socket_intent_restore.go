@@ -59,11 +59,6 @@ func (s *Installation) RestoreUnavailableSocketIntent(ctx context.Context, saved
 		Pattern:  subj.Pattern(),
 		Socket:   subj,
 	}
-	if len(targets) == 1 {
-		grant.ApprovedPath = targets[0].ApprovedPath
-		grant.ResolvedPath = targets[0].ResolvedPath
-		grant.Binding = targets[0].Binding
-	}
 	unavailable := false
 	for _, t := range targets {
 		if t.Binding.Mode() != socketref.KernelPathname || socketref.Platform().Command != socketref.KernelPathname {

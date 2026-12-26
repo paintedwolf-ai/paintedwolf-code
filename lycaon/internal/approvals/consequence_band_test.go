@@ -58,6 +58,8 @@ func TestConsequenceBandPathsWriteRootAncestor(t *testing.T) {
 		{filepath.Join(home, ".docker"), true},
 		{filepath.Join(home, ".docker", "cli-plugins"), true},
 		{filepath.Join(home, ".dockerignore"), false},
+		{string(filepath.Separator), true},
+		{"/..", true},
 	}
 	for _, tc := range cases {
 		got := dests.Intersects(tc.root)
@@ -292,6 +294,24 @@ func TestConsequenceBandPathsBothDirections(t *testing.T) {
 		if got := dests.Intersects(root); got != want {
 			t.Errorf("Intersects(%q) = %v want %v", root, got, want)
 		}
+	}
+}
+
+// A write root that cannot be resolved is not known to be ordinary.
+func TestConsequenceBandPathsUnresolvableRootIsHighRisk(t *testing.T) {
+	loop := filepath.Join(t.TempDir(), "loop")
+	testutil.FailErr(t, "link to itself", os.Symlink(loop, loop))
+	t.Setenv("HOME", "")
+	stageConsequenceBandPaths(t, "consequence_band_paths:\n  test:\n    - /only/listed\n")
+	dests, err := approvals.LoadConsequenceBandPaths()
+	testutil.FailErr(t, "LoadConsequenceBandPaths", err)
+	for _, root := range []string{"~", "~/anything", loop} {
+		if !dests.Intersects(root) {
+			t.Errorf("Intersects(%q) = false", root)
+		}
+	}
+	if dests.Intersects("") {
+		t.Error("no write root counted as high risk")
 	}
 }
 

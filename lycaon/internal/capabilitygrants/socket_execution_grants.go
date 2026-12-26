@@ -76,11 +76,6 @@ func socketChatGrantAuthority(
 		Pattern:  subj.Pattern(),
 		Socket:   subj,
 	}
-	if len(targets) == 1 {
-		g.ApprovedPath = targets[0].ApprovedPath
-		g.ResolvedPath = targets[0].ResolvedPath
-		g.Binding = targets[0].Binding
-	}
 	if g.Source == "" {
 		g.Source = "checkpoint"
 	}
@@ -145,22 +140,20 @@ func socketProjectAuthorities(
 			Binding:      socket.Binding,
 		}}}
 		grant := hitl.ApprovalGrant{
-			ID:           "grant_" + hex.EncodeToString(sum[:8]),
-			Scope:        hitl.ApprovalGrantScopeProject,
-			Predicate:    hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: socket.ApprovedPath, Socket: subj},
-			ProjectID:    action.Scope.ProjectID,
-			ProjectDir:   action.Scope.ProjectDir,
-			Title:        offer.Title,
-			Coverage:     "connect to `" + socket.ApprovedPath + "`",
-			GrantedAt:    offer.Grant.GrantedAt,
-			ExpiresAt:    offer.Grant.ExpiresAt,
-			TTLSeconds:   offer.TTLSeconds,
-			ExpiresWhen:  offer.ExpiresWhen,
-			ReaskWhen:    offer.ReaskWhen,
-			Witness:      offer.Grant.Witness,
-			ApprovedPath: socket.ApprovedPath,
-			ResolvedPath: socket.ResolvedPath, Binding: socket.Binding,
-			Source: "checkpoint",
+			ID:          "grant_" + hex.EncodeToString(sum[:8]),
+			Scope:       hitl.ApprovalGrantScopeProject,
+			Predicate:   hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: socket.ApprovedPath, Socket: subj},
+			ProjectID:   action.Scope.ProjectID,
+			ProjectDir:  action.Scope.ProjectDir,
+			Title:       offer.Title,
+			Coverage:    "connect to `" + socket.ApprovedPath + "`",
+			GrantedAt:   offer.Grant.GrantedAt,
+			ExpiresAt:   offer.Grant.ExpiresAt,
+			TTLSeconds:  offer.TTLSeconds,
+			ExpiresWhen: offer.ExpiresWhen,
+			ReaskWhen:   offer.ReaskWhen,
+			Witness:     offer.Grant.Witness,
+			Source:      "checkpoint",
 		}
 		authority = append(authority, hitl.ApprovalAuthorityDelta{
 			Kind: hitl.AuthorityGrant, Grant: &grant, TTLSeconds: offer.TTLSeconds,

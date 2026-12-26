@@ -54,9 +54,6 @@ func TestExceptionalCapabilitiesReleasePermitsAtRunEndAndGrantsAtChatDisposal(t 
 		Scope:            hitl.ApprovalGrantScopeChat,
 		ChatSessionID:    "chat",
 		Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: socket.ApprovedPath, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{sockTarget}}},
-		ApprovedPath:     socket.ApprovedPath,
-		ResolvedPath:     socket.ResolvedPath,
-		Binding:          socket.Binding,
 		OwnerOperationID: "checkpoint",
 	}); err != nil || !created {
 		t.Fatalf("socket grant was not installed: created=%v err=%v", created, err)
@@ -174,9 +171,6 @@ func TestExceptionalSocketRuntimeClosesOnPartialWiringFailure(t *testing.T) {
 		Scope:            hitl.ApprovalGrantScopeChat,
 		ChatSessionID:    "chat",
 		Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: grant.ApprovedPath, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{target}}},
-		ApprovedPath:     grant.ApprovedPath,
-		ResolvedPath:     grant.ResolvedPath,
-		Binding:          grant.Binding,
 		OwnerOperationID: "checkpoint",
 	}); created {
 		t.Fatal("failed wiring left socket authority open")
