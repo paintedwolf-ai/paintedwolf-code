@@ -524,12 +524,7 @@ func TestPathReservationLeadingSpaceRoundTripThroughRecordsDB(t *testing.T) {
 	insertA := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES (' foo.go')"`)
 	readA := commandCall(uuid.NewString(), `sqlite3 -json "$db/records.db" "SELECT path FROM path_reservations ORDER BY path"`)
 	f.scripts.Push("implementer", insertA, readA, delivers("complete", "Worker A reserved and read"))
-	f.run("task", map[string]any{
-		"name":         "worker-a",
-		"agent_type":   "implementer",
-		"instructions": "Reserve ' foo.go' and read path_reservations",
-		"files":        []string{" foo.go"},
-	})
+	f.start("worker-a", "implementer", "Reserve ' foo.go' and read path_reservations")
 	f.drain()
 
 	taskA := latestTask("worker-a")
@@ -548,12 +543,7 @@ func TestPathReservationLeadingSpaceRoundTripThroughRecordsDB(t *testing.T) {
 	// While Worker A holds ' foo.go', neighbor 'foo.go' stays free for Worker B.
 	reserveNeighborB := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('foo.go')"`)
 	f.scripts.Push("implementer", reserveNeighborB, delivers("complete", "Worker B reserved foo.go"))
-	f.run("task", map[string]any{
-		"name":         "worker-b",
-		"agent_type":   "implementer",
-		"instructions": "Reserve neighbor foo.go",
-		"files":        []string{"foo.go"},
-	})
+	f.start("worker-b", "implementer", "Reserve neighbor foo.go")
 	f.drain()
 
 	taskB := latestTask("worker-b")
