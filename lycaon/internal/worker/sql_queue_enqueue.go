@@ -277,8 +277,10 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *a
 	}
 	var kept keptChanges
 	save := func() error {
-		kept = q.Branches.keepChanges(ctx, task)
-		return q.Branches.settleCanceledRuntime(ctx, jobID)
+		kept.held = task.WorkspaceRoot != ""
+		return q.Branches.settleCanceledRuntime(ctx, jobID, func() {
+			kept = q.Branches.keepChanges(ctx, task)
+		})
 	}
 	if task.WorkspaceRoot != "" {
 		if err := workspace.WithExclusiveBranch(task.WorkspaceRoot, save); err != nil {

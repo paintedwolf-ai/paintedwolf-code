@@ -228,15 +228,27 @@ func markBranchNeedsRebuild(root string) error {
 
 // SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view
 // this process serves releases through its adapter; anything else settles by recorded identity.
-func (m *Manager) SettleBranchRuntime(ctx context.Context, jobID, root string) error {
-	return m.settleBranchRuntime(ctx, jobID, root, nil)
+func (m *Manager) SettleBranchRuntime(ctx context.Context, root string, publish func()) error {
+	return m.settleBranchRuntime(ctx, root, nil, publish)
 }
 
-func (m *Manager) settleBranchRuntime(ctx context.Context, jobID, root string, removal *Binding) error {
+func (m *Manager) settleBranchRuntime(ctx context.Context, root string, removal *Binding, publish func()) error {
+	jobID := jobIDForBranch(root)
 	if err := m.checkFolder(ctx, root); err != nil {
 		return err
 	}
-	if isMaterializedBranch(root) {
+	// A previous process's view cannot be published through this manager.
+	// After the disk reserve was used only mandatory retention may write.
+	materialized := isMaterializedBranch(root)
+	if publish != nil && (m.recovery == nil || m.recovery.HasSpaceReserve()) {
+		m.viewsMu.Lock()
+		_, live := m.views[filepath.Clean(root)]
+		m.viewsMu.Unlock()
+		if live || materialized {
+			publish()
+		}
+	}
+	if materialized {
 		return m.settleMaterializedRuntime(ctx, root)
 	}
 	coord := m.recovery

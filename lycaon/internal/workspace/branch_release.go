@@ -54,6 +54,7 @@ func removeVerifiedTree(tree verifiedTree, storage *recovery.WorkingProof) error
 		return err
 	}
 	target := filepath.Join(filepath.Base(meta), enginepaths.WorkerRemoving.Name(), "tree")
+	defer fseffect.ReleaseCachedParents(filepath.Dir(tree.root))
 	if err := fseffect.RenameGuarded(filepath.Dir(tree.root), filepath.Base(tree.root), target, tree.identity); err != nil {
 		return err
 	}

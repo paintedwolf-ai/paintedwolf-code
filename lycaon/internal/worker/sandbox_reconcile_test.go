@@ -38,7 +38,7 @@ func TestSettlementWithoutDisposalEvidence(t *testing.T) {
 				case "metadata":
 					testutil.FailErr(t, "damage branch record", os.WriteFile(filepath.Join(dir, "state.json"), []byte("{"), 0o600))
 				case "parent":
-					testutil.FailErr(t, "release live parent layers", f.manager.SettleBranchRuntime(ctx, task.ID, root))
+					testutil.FailErr(t, "release live parent layers", f.manager.SettleBranchRuntime(ctx, root, nil))
 					orphan := meta
 					orphan.ParentCheckpointIDs = []string{"absent"}
 					testutil.FailErr(t, "record disconnected parent", workspace.WriteJobMeta(dir, orphan))
@@ -82,7 +82,7 @@ func TestSettlementWithoutDisposalEvidence(t *testing.T) {
 				} else {
 					testutil.FailErr(t, "restore branch record", workspace.WriteJobMeta(dir, meta))
 				}
-				testutil.FailErr(t, "release runtime", f.manager.SettleBranchRuntime(ctx, task.ID, root))
+				testutil.FailErr(t, "release runtime", f.manager.SettleBranchRuntime(ctx, root, nil))
 				f.reconcileAttachedProject(t)
 				changes, err := workspace.InspectBranch(ctx, got.WorkspaceRoot, workspace.ReviewBranch, workspace.BranchEvidence{})
 				if err != nil || len(changes.Paths) != 0 {
