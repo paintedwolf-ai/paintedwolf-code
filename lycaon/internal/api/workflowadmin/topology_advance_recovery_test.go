@@ -69,11 +69,11 @@ type failOnceAdvanceTopology struct {
 	recordCalls     int
 }
 
-func (f *failOnceAdvanceTopology) RecordTopologyStages(ctx context.Context, runID string, outputs map[string]string, designForkCriterion string) error {
+func (f *failOnceAdvanceTopology) RecordTopologyStages(ctx context.Context, runID string, outputs map[string]string, workerIDs map[string][]string, designForkCriterion string) error {
 	f.mu.Lock()
 	f.recordCalls++
 	f.mu.Unlock()
-	return f.inner.RecordTopologyStages(ctx, runID, outputs, designForkCriterion)
+	return f.inner.RecordTopologyStages(ctx, runID, outputs, workerIDs, designForkCriterion)
 }
 
 func (f *failOnceAdvanceTopology) TryAutoAdvance(ctx context.Context, runID string) (*wire.WorkflowRun, error) {
@@ -82,7 +82,8 @@ func (f *failOnceAdvanceTopology) TryAutoAdvance(ctx context.Context, runID stri
 	f.failNextAdvance = nil
 	f.mu.Unlock()
 	if err != nil {
-		return nil, err
+		run, _ := f.inner.Runs.Get(ctx, runID)
+		return run, err
 	}
 	return f.inner.TryAutoAdvance(ctx, runID)
 }
@@ -578,18 +579,19 @@ func TestOldTopologyGoroutineExitDoesNotClearNewPipelineMark(t *testing.T) {
 	current, err := wfMgr.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "reload triage run", err)
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, current)
+	// While the second pipeline still holds its mark, no third goroutine may start concurrently.
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	gotWhileHeld := triageCalls
+	mu.Unlock()
+	if gotWhileHeld != 1 {
+		t.Fatalf("concurrent triage pipeline invocations while mark held = %d, want 1 (first goroutine defer must not clear second mark)", gotWhileHeld)
+	}
 	close(releaseSecond)
 	select {
 	case <-secondDone:
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for second pipeline to complete")
-	}
-
-	mu.Lock()
-	gotTriageCalls := triageCalls
-	mu.Unlock()
-	if gotTriageCalls != 1 {
-		t.Fatalf("triage pipeline invocations = %d, want 1 (first goroutine defer must not clear second mark)", gotTriageCalls)
 	}
 }
 
@@ -850,5 +852,169 @@ func TestAdvanceHeldRestartAfterRetriesExhaustedContinuesRun(t *testing.T) {
 	})
 	if got := rec.dispatched(); len(got) != 4 {
 		t.Fatalf("dispatched stages after restart = %d (%v), want 4 (hunt not repeated, triage once)", len(got), got)
+	}
+}
+
+func TestHeldWakeSuppressedWhenRunAdvancesAndReturnsBeforeDelivery(t *testing.T) {
+	ctx := t.Context()
+	f := newTopologyAdvanceFixture(t, "synthetic-advance-failure")
+	wfMgr := f.handler.RunControl.Workflows
+	sess := f.sess
+
+	var (
+		mu       sync.Mutex
+		prompted bool
+	)
+	gate := make(chan struct{})
+	wakeReached := make(chan struct{})
+	var closeReached sync.Once
+	delivered := make(chan struct{})
+	var closeDelivered sync.Once
+
+	actionable := loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
+		GetMessages: f.sessions.Transcript.GetMessages,
+		ActiveRun:   wfMgr.Store.Runs.ActiveBySession,
+	})
+	loopDeps := loopwake.LoopDeps{
+		GetSession: f.sessions.Sessions.Get,
+		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
+			return s != nil && !s.IsWorkerChild()
+		},
+		ParentWorkerReading: func(_ context.Context, s *wire.Session) (workeroutcomes.ParentReading, error) {
+			return workeroutcomes.ParentReading{CoordinatorSessionID: s.ID, Known: true}, nil
+		},
+		WorkflowSource: &loopwake.WorkflowDomains{
+			Runs:        wfMgr.Store.Runs,
+			Approvals:   noHumanApproval{},
+			Obligations: wfMgr.Obligations,
+		},
+		HostWakeActionable: func(checkCtx context.Context, in loopwake.HostWakeActionableInput) wire.WakeReason {
+			closeReached.Do(func() { close(wakeReached) })
+			<-gate
+			reason := actionable(checkCtx, in)
+			closeDelivered.Do(func() { close(delivered) })
+			return reason
+		},
+		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+			mu.Lock()
+			prompted = true
+			mu.Unlock()
+			return &promptresult.Result{}, nil
+		},
+	}
+	f.handler.Topology.Sessions.Coordinator.Runtime = coordinator.NewRuntime(coordinator.RuntimeDeps{
+		LoopWakeDeps: func() loopwake.LoopDeps { return loopDeps },
+	})
+
+	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
+		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check bugs",
+	})
+	testutil.FailErr(t, "StartHuman bugbash", err)
+
+	// Start topology; hunt finishes and advance is held at revision R1, enqueuing a held wake.
+	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
+	select {
+	case <-wakeReached:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for held wake to reach actionability check")
+	}
+
+	// Before the held wake is checked, advance the run out of hunt and re-enter
+	// hunt via a higher revision (simulating returning to the same phase).
+	_, err = wfMgr.Phases.Advance(ctx, run.ID)
+	testutil.FailErr(t, "advance out of hunt", err)
+	advancedRun, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "get advanced run", err)
+	if advancedRun.Revision <= run.Revision {
+		t.Fatalf("expected revision to advance beyond %d, got %d", run.Revision, advancedRun.Revision)
+	}
+
+	close(gate)
+	select {
+	case <-delivered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for delayed held wake evaluation")
+	}
+
+	mu.Lock()
+	gotPrompted := prompted
+	mu.Unlock()
+	if gotPrompted {
+		t.Fatal("expected delayed held wake from earlier visit to be suppressed")
+	}
+}
+
+type reenterBeforeMarkReleaseOrchestrator struct {
+	orchestration.Orchestrator
+	onFirstReturn func(context.Context)
+	runs          int
+	mu            sync.Mutex
+	secondDone    chan struct{}
+}
+
+func (o *reenterBeforeMarkReleaseOrchestrator) Run(ctx context.Context, req orchestration.RunRequest) (*orchestration.RunResult, error) {
+	o.mu.Lock()
+	o.runs++
+	n := o.runs
+	o.mu.Unlock()
+	if n == 2 {
+		close(o.secondDone)
+		return &orchestration.RunResult{}, nil
+	}
+	if n == 1 && o.onFirstReturn != nil {
+		o.onFirstReturn(ctx)
+	}
+	return &orchestration.RunResult{}, nil
+}
+
+func TestStartOrchestratedTopologyRestartsWhenPhaseReenteredBeforeMarkRelease(t *testing.T) {
+	ctx := t.Context()
+	f := newTopologyAdvanceFixture(t, "")
+	wfMgr := f.handler.RunControl.Workflows
+	sess := f.sess
+
+	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
+		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "reenter before mark release",
+	})
+	testutil.FailErr(t, "StartHuman bugbash", err)
+
+	secondDone := make(chan struct{})
+	wrapper := &reenterBeforeMarkReleaseOrchestrator{
+		Orchestrator: f.handler.Topology.Orchestrator,
+		secondDone:   secondDone,
+	}
+	wrapper.onFirstReturn = func(rCtx context.Context) {
+		// Advance into triage (bumping revision with an unrecorded bound stage)
+		// and attempt StartOrchestratedTopologyForRun while the first run still
+		// holds its active mark: that call returns silently, and the first run
+		// must re-read after releaseMark and restart.
+		sqlDB := f.sessions.DB()
+		stageWorkers := make(map[string][]string, 3)
+		for _, stage := range []string{"hunt_races", "hunt_correctness", "hunt_edges"} {
+			wid := "w-" + run.ID + "-" + stage
+			_, insErr := sqlDB.ExecContext(rCtx, `INSERT OR IGNORE INTO workers (id, project_id, session_id, name, agent_type, scope_mode, workflow_run_id, operation_id, created_at, updated_at) SELECT ?, project_id, session_id, ?, 'implementer', 'read', id, ?, created_at, updated_at FROM workflow_runs WHERE id = ?`, wid, wid, "op-"+wid, run.ID)
+			testutil.FailErr(t, "seed worker "+stage, insErr)
+			stageWorkers[stage] = []string{wid}
+		}
+		testutil.FailErr(t, "record hunt stages", wfMgr.Phases.RecordTopologyStages(rCtx, run.ID, map[string]string{
+			"hunt_races":       "ok",
+			"hunt_correctness": "ok",
+			"hunt_edges":       "ok",
+		}, stageWorkers, ""))
+		_, advErr := wfMgr.Phases.TryAutoAdvance(rCtx, run.ID)
+		testutil.FailErr(t, "advance hunt to triage", advErr)
+		cur, getErr := wfMgr.Store.Runs.Get(rCtx, run.ID)
+		testutil.FailErr(t, "get run in triage", getErr)
+		f.handler.Topology.StartOrchestratedTopologyForRun(rCtx, sess.ID, cur)
+	}
+	f.handler.Topology.Orchestrator = wrapper
+
+	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
+
+	select {
+	case <-secondDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for StartOrchestratedTopologyForRun to restart after mark release")
 	}
 }

@@ -245,7 +245,7 @@ func TestPhaseHandoffCarriesDurableEvidenceAndResetsPreviousRunProgress(t *testi
 	testutil.FailErr(t, "clear previous run before handoff run", err)
 	now := time.Now().UTC()
 	run := &api.WorkflowRun{ID: "handoff", SessionID: "chat", ProjectID: testdbseed.DefaultProjectID, WorkflowID: "security-survey", WorkflowVersion: "1.0.0", Status: api.WorkflowRunStatusRunning, CurrentPhase: "claims", CreatedAt: now, UpdatedAt: now}
-	vars := map[string]any{"evidence_digest": "retained-evidence-identity", "topology_outputs": map[string]any{"fan_out": "retained-topology-output"}, "options": map[string]any{"criterion": "explicit-selection-criterion"}, "review_verdict": map[string]any{"claim": "approved"}}
+	vars := map[string]any{"evidence_digest": "retained-evidence-identity", "topology_stages": map[string]any{"fan_out": map[string]any{"complete": true, "output": "retained-topology-output"}}, "options": map[string]any{"criterion": "explicit-selection-criterion"}, "review_verdict": map[string]any{"claim": "approved"}}
 	testutil.FailErr(t, "create handoff state", wfStore.State.CreateState(ctx, run, root, vars))
 	host := session.NewHost(sessionsStore, session.Models{Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
 	kicks := &kick.KickEngine{}

@@ -34,7 +34,7 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 	}
 	r.mu.Unlock()
 	if !ok || !foundUnit {
-		return nil, fmt.Errorf("topology unit %q not found in batch %q", unitID, batchID)
+		return nil, fmt.Errorf("topology unit %q not found in batch %q: %w", unitID, batchID, orchestration.ErrTopologyUnitNotFound)
 	}
 
 	jobID, err := r.Queue.Enqueue(ctx, buildDispatchTask(batchCopy, unitCopy))
@@ -50,6 +50,9 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 			ExecutionTarget: string(api.ExecutionTargetLocal),
 		})
 		admitted = err == nil
+		if errors.Is(err, workerrecords.ErrWorkerClosed) {
+			return fmt.Errorf("topology unit %q closed in batch %q: %w: %w", unitID, batchID, orchestration.ErrTopologyUnitNotFound, err)
+		}
 		return err
 	}); err != nil {
 		if admitted && errors.Is(err, workerops.ErrHeldJobLeft) {
@@ -98,8 +101,9 @@ func buildDispatchTask(batchCopy orchestration.TopologyBatch, unitCopy orchestra
 		brief = prompt
 	}
 	return api.WorkerTask{
-		ParentSessionID: batchCopy.SessionID,
-		ProjectID:       batchCopy.ProjectID,
+		ParentSessionID:   batchCopy.SessionID,
+		ProjectID:         batchCopy.ProjectID,
+		IsolatedWorkspace: batchCopy.WorkspaceMode == orchestration.WorkspaceIsolated,
 		AgentType:       unitCopy.AgentType,
 		Brief:           brief,
 		Prompt:          prompt,
@@ -107,7 +111,6 @@ func buildDispatchTask(batchCopy orchestration.TopologyBatch, unitCopy orchestra
 		Scope:           &api.TaskScope{Mode: mode, Paths: []string{"**/*"}},
 		WorkspacePath:   batchCopy.WorkspacePath,
 		WorkspaceRoot:   unitCopy.WorkspaceRoot,
-		WorkspaceRootID: unitCopy.WorkspaceID,
 		WorkflowRunID:   batchCopy.WorkflowRunID,
 		WorkflowPhase:   workflowPhase,
 		WorkflowWorkID:  workflowWorkID,
@@ -171,6 +174,9 @@ func (r *Runtime) projectWorkerUnit(
 		if ok {
 			wsID = task.WorkspaceRootID
 			wsRoot = task.WorkspaceRoot
+			if wsRoot == "" {
+				wsRoot = task.WorkspacePath
+			}
 			switch task.Status {
 			case api.WorkerStatusPending, api.WorkerStatusHeld:
 				return api.LegStatusDispatched, "", jobID, wsID, wsRoot, nil

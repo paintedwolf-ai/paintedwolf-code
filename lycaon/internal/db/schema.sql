@@ -2361,7 +2361,9 @@ CREATE TABLE IF NOT EXISTS worker_jobs (
     hold_reason TEXT NOT NULL DEFAULT '' CHECK (hold_reason IN ('',
         -- values:internal/workerstate.HoldReason
         'round', 'pause', 'decision'
-    )) CHECK ((hold_reason != '') = (status = 'held'))
+    )) CHECK ((hold_reason != '') = (status = 'held')),
+    -- Whether a read-only job requires its own isolated workspace view at claim.
+    isolated_workspace INTEGER NOT NULL DEFAULT 0 CHECK (isolated_workspace IN (0, 1))
 ) STRICT;
 
 CREATE INDEX idx_worker_jobs_cancellation ON worker_jobs(status, lease_expires_at)

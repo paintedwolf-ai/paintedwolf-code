@@ -16,9 +16,10 @@ type CommandMutation struct {
 }
 
 type WorkerMutation struct {
-	HoldPending   bool
-	CancelRunning bool
-	CancelAll     bool
+	HoldPending    bool
+	CancelRunning  bool
+	CancelAll      bool
+	SupersedePhase string
 }
 
 type CommandRejection struct {
@@ -46,6 +47,7 @@ type ChildStartMutation struct {
 	ManifestYAML string
 	ProjectDir   string
 	Vars         map[string]any
+	ParentVars   map[string]any
 	Messages     []api.Message
 	Posture      api.SessionPosture
 }

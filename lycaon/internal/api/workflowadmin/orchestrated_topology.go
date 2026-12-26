@@ -2,6 +2,7 @@ package workflowadmin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -40,78 +41,160 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 	if err != nil || sess == nil {
 		return
 	}
-	token := s.activeTopologySeq.Add(1)
-	if _, active := s.activeTopologyRuns.LoadOrStore(run.ID, token); active {
+	s.activeMu.Lock()
+	if s.activeRuns == nil {
+		s.activeRuns = make(map[string]*activeTopologyRun)
+	}
+	if existing := s.activeRuns[run.ID]; existing != nil {
+		existing.restart = true
+		existing.sessionID = sessionID
+		existing.run = *run
+		existing.projectID = sess.ProjectID
+		existing.projectDir = sess.WorkspacePath
+		s.activeMu.Unlock()
 		return
 	}
-	releaseMark := func() {
-		s.activeTopologyRuns.CompareAndDelete(run.ID, token)
+	entry := &activeTopologyRun{
+		sessionID:  sessionID,
+		run:        *run,
+		projectID:  sess.ProjectID,
+		projectDir: sess.WorkspacePath,
+	}
+	s.activeRuns[run.ID] = entry
+	s.activeMu.Unlock()
+
+	released := false
+	releaseMarkNow := func() {
+		s.activeMu.Lock()
+		defer s.activeMu.Unlock()
+		if released {
+			return
+		}
+		released = true
+		if s.activeRuns[run.ID] == entry {
+			delete(s.activeRuns, run.ID)
+		}
+	}
+	takeRestartOrRelease := func() (bool, string, wire.WorkflowRun, string, string) {
+		s.activeMu.Lock()
+		defer s.activeMu.Unlock()
+		if released {
+			return false, "", wire.WorkflowRun{}, "", ""
+		}
+		if entry.restart {
+			entry.restart = false
+			return true, entry.sessionID, entry.run, entry.projectID, entry.projectDir
+		}
+		released = true
+		if s.activeRuns[run.ID] == entry {
+			delete(s.activeRuns, run.ID)
+		}
+		return false, "", wire.WorkflowRun{}, "", ""
 	}
 	ctx, release := actionoutcome.Producer(ctx)
 	s.background.Go(ctx, func(runCtx context.Context) {
 		defer release()
-		defer releaseMark()
-		_, runErr := s.Orchestrator.Run(runCtx, orchestration.RunRequest{
-			SessionID:       sessionID,
-			WorkflowID:      run.WorkflowID,
-			WorkflowVersion: run.WorkflowVersion,
-			Input: map[string]any{
-				"project_id":       sess.ProjectID,
-				"project_dir":      sess.WorkspacePath,
-				"workflow_run_id":  run.ID,
-				"workflow_id":      run.WorkflowID,
-				"workflow_version": run.WorkflowVersion,
-				"blueprint_path":   run.BlueprintPath,
-			},
-		})
-		// Release only this goroutine's mark before waking or restarting so a
-		// later pipeline's mark can never be removed by our deferred cleanup.
-		releaseMark()
-		if runErr != nil && runCtx.Err() == nil {
-			if _, notRunnable := runstate.IsNotRunnable(runErr); notRunnable {
-				if current, getErr := s.Runs.Runs.Get(runCtx, run.ID); getErr == nil && current != nil && current.Status == wire.WorkflowRunStatusRunning {
-					s.StartOrchestratedTopologyForRun(runCtx, sessionID, current)
-				}
+		defer releaseMarkNow()
+		curSessionID := sessionID
+		curRun := *run
+		curProjectID := sess.ProjectID
+		curProjectDir := sess.WorkspacePath
+		for {
+			_, runErr := s.Orchestrator.Run(runCtx, orchestration.RunRequest{
+				SessionID:       curSessionID,
+				WorkflowID:      curRun.WorkflowID,
+				WorkflowVersion: curRun.WorkflowVersion,
+				Input: map[string]any{
+					"project_id":       curProjectID,
+					"project_dir":      curProjectDir,
+					"workflow_run_id":  curRun.ID,
+					"workflow_id":      curRun.WorkflowID,
+					"workflow_version": curRun.WorkflowVersion,
+					"blueprint_path":   curRun.BlueprintPath,
+				},
+			})
+			if runCtx.Err() != nil {
+				releaseMarkNow()
 				return
 			}
-			slog.ErrorContext(runCtx, "topology settlement failed", "workflow_run_id", run.ID, "err", runErr)
-			if fromPhase, isAdvanceErr := orchestration.AdvancePhaseErrorFrom(runErr); isAdvanceErr {
-				var heldRevision int64
-				current, getErr := s.Runs.Runs.Get(runCtx, run.ID)
-				if getErr == nil && current != nil {
-					if current.Status != wire.WorkflowRunStatusRunning {
-						s.breakTopologySleep(runCtx, sessionID, "topology_settlement_failed")
+			// Handle this round's outcome first, as if nothing had been remembered.
+			var heldAdvance *anchor.PhaseEntryPrompt
+			var heldFromPhase string
+			if runErr != nil && !errors.Is(runErr, orchestration.ErrTopologyUnitNotFound) {
+				if _, notRunnable := runstate.IsNotRunnable(runErr); !notRunnable {
+					slog.ErrorContext(runCtx, "topology settlement failed", "workflow_run_id", curRun.ID, "err", runErr)
+					if fromPhase, heldRevision, isAdvanceErr := orchestration.AdvancePhaseErrorDetails(runErr); isAdvanceErr {
+						current, getErr := s.Runs.Runs.Get(runCtx, curRun.ID)
+						if getErr == nil && current != nil {
+							if current.Status != wire.WorkflowRunStatusRunning {
+								releaseMarkNow()
+								s.breakTopologySleep(runCtx, curSessionID, "topology_settlement_failed")
+								return
+							}
+							if curPhase := strings.TrimSpace(current.CurrentPhase); curPhase != "" && fromPhase != "" && curPhase != fromPhase {
+								// The advance committed before a post-commit hook failed; continue if the new phase is bound.
+								if manifest.BoundPhases[curPhase] {
+									s.activeMu.Lock()
+									if !entry.restart {
+										entry.restart = true
+										entry.sessionID = curSessionID
+										entry.run = *current
+										entry.projectID = curProjectID
+										entry.projectDir = curProjectDir
+									}
+									s.activeMu.Unlock()
+								}
+							} else {
+								heldFromPhase = fromPhase
+								if strings.TrimSpace(curRun.ID) != "" && fromPhase != "" && heldRevision > 0 {
+									heldAdvance = &anchor.PhaseEntryPrompt{
+										RunID:    curRun.ID,
+										PhaseID:  fromPhase,
+										Revision: heldRevision,
+									}
+								}
+							}
+						} else {
+							heldFromPhase = fromPhase
+							if strings.TrimSpace(curRun.ID) != "" && fromPhase != "" && heldRevision > 0 {
+								heldAdvance = &anchor.PhaseEntryPrompt{
+									RunID:    curRun.ID,
+									PhaseID:  fromPhase,
+									Revision: heldRevision,
+								}
+							}
+						}
+					} else {
+						// Failed for good: log, release mark, wake chat, done.
+						releaseMarkNow()
+						s.breakTopologySleep(runCtx, curSessionID, "topology_settlement_failed")
 						return
 					}
-					if curPhase := strings.TrimSpace(current.CurrentPhase); curPhase != "" && fromPhase != "" && curPhase != fromPhase {
-						// The advance committed before a post-commit hook failed; start the phase the run now stands in.
-						s.StartOrchestratedTopologyForRun(runCtx, sessionID, current)
-						return
-					}
-					if fromPhase == "" {
-						fromPhase = strings.TrimSpace(current.CurrentPhase)
-					}
-					heldRevision = current.Revision
 				}
+			}
+			// Take a remembered start under the same lock, or release the mark if none is remembered.
+			shouldRestart, nextSessionID, nextRun, nextProjectID, nextProjectDir := takeRestartOrRelease()
+			if shouldRestart {
+				curSessionID, curRun, curProjectID, curProjectDir = nextSessionID, nextRun, nextProjectID, nextProjectDir
+				continue
+			}
+			// Only the last round notifies the chat about a held advance.
+			if heldAdvance != nil || heldFromPhase != "" {
 				if s.Sessions != nil && s.Sessions.Coordinator != nil && s.Sessions.Coordinator.Runtime != nil {
 					loop := s.Sessions.Coordinator.Runtime.CoordinatorLoop()
-					loop.Waits.BreakSleep(runCtx, sessionID, "topology_advance_failed", false)
-					vars := map[string]any{"advance_held": true}
-					if fromPhase != "" {
-						vars["advance_held_phase"] = fromPhase
+					loop.Waits.BreakSleep(runCtx, curSessionID, "topology_advance_failed", false)
+					if heldAdvance != nil {
+						_ = loop.Nudges.Nudge(runCtx, curSessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{
+							AdvanceHeld: heldAdvance,
+							Vars: map[string]any{
+								"advance_held":       true,
+								"advance_held_phase": heldFromPhase,
+							},
+						})
 					}
-					_ = loop.Nudges.Nudge(runCtx, sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{
-						AdvanceHeld: &anchor.PhaseEntryPrompt{
-							RunID:    run.ID,
-							PhaseID:  fromPhase,
-							Revision: heldRevision,
-						},
-						Vars: vars,
-					})
 				}
-				return
 			}
-			s.breakTopologySleep(runCtx, sessionID, "topology_settlement_failed")
+			return
 		}
 	})
 }

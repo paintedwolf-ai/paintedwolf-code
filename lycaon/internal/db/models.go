@@ -2771,6 +2771,7 @@ type WorkerJobs struct {
 	MergeHeartbeatAt    sql.NullString `json:"merge_heartbeat_at"`
 	MergeLeaseExpiresAt sql.NullString `json:"merge_lease_expires_at"`
 	HoldReason          string         `json:"hold_reason"`
+	IsolatedWorkspace   int64          `json:"isolated_workspace"`
 }
 
 type WorkerMessageDeliveries struct {

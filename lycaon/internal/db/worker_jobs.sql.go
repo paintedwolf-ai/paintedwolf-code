@@ -363,7 +363,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs
 WHERE child_session_id = ?
 ORDER BY created_at DESC, id DESC
@@ -422,6 +422,7 @@ func (q *Queries) GetLatestWorkerJobByChildSession(ctx context.Context, childSes
 		&i.MergeHeartbeatAt,
 		&i.MergeLeaseExpiresAt,
 		&i.HoldReason,
+		&i.IsolatedWorkspace,
 	)
 	return i, err
 }
@@ -469,7 +470,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs
 WHERE id = ?
 `
@@ -526,6 +527,7 @@ func (q *Queries) GetWorkerJob(ctx context.Context, id string) (WorkerJobs, erro
 		&i.MergeHeartbeatAt,
 		&i.MergeLeaseExpiresAt,
 		&i.HoldReason,
+		&i.IsolatedWorkspace,
 	)
 	return i, err
 }
@@ -536,7 +538,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs
 WHERE parent_session_id = ? AND source_tool_call_id = ?
 LIMIT 1
@@ -599,6 +601,7 @@ func (q *Queries) GetWorkerJobBySourceToolCall(ctx context.Context, arg GetWorke
 		&i.MergeHeartbeatAt,
 		&i.MergeLeaseExpiresAt,
 		&i.HoldReason,
+		&i.IsolatedWorkspace,
 	)
 	return i, err
 }
@@ -709,47 +712,48 @@ INSERT INTO worker_jobs (
     execution_target, runner_id, claimed_by, claim_token, attempt,
     agent_type, status, spawn_reason,
     prompt, brief, files_json, scope_json, result_json, error, failure_json, created_at, started_at, completed_at,
-    overlay_id, tool_loops_used, tool_calls_used, hold_reason
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    overlay_id, tool_loops_used, tool_calls_used, hold_reason, isolated_workspace
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorkerJobParams struct {
-	ID               string         `json:"id"`
-	ProjectID        string         `json:"project_id"`
-	WorkspaceRootID  sql.NullString `json:"workspace_root_id"`
-	WorkspacePath    string         `json:"workspace_path"`
-	WorkspaceKey     string         `json:"workspace_key"`
-	DelegationID     sql.NullString `json:"delegation_id"`
-	LegID            sql.NullString `json:"leg_id"`
-	ParentSessionID  sql.NullString `json:"parent_session_id"`
-	SourceToolCallID string         `json:"source_tool_call_id"`
-	SourceArgsDigest string         `json:"source_args_digest"`
-	ChildSessionID   sql.NullString `json:"child_session_id"`
-	WorkflowRunID    sql.NullString `json:"workflow_run_id"`
-	WorkflowPhase    string         `json:"workflow_phase"`
-	WorkflowWorkID   string         `json:"workflow_work_id"`
-	ExecutionTarget  string         `json:"execution_target"`
-	RunnerID         sql.NullString `json:"runner_id"`
-	ClaimedBy        sql.NullString `json:"claimed_by"`
-	ClaimToken       sql.NullString `json:"claim_token"`
-	Attempt          int64          `json:"attempt"`
-	AgentType        string         `json:"agent_type"`
-	Status           string         `json:"status"`
-	SpawnReason      sql.NullString `json:"spawn_reason"`
-	Prompt           string         `json:"prompt"`
-	Brief            string         `json:"brief"`
-	FilesJson        sql.NullString `json:"files_json"`
-	ScopeJson        sql.NullString `json:"scope_json"`
-	ResultJson       sql.NullString `json:"result_json"`
-	Error            sql.NullString `json:"error"`
-	FailureJson      sql.NullString `json:"failure_json"`
-	CreatedAt        string         `json:"created_at"`
-	StartedAt        sql.NullString `json:"started_at"`
-	CompletedAt      sql.NullString `json:"completed_at"`
-	OverlayID        sql.NullString `json:"overlay_id"`
-	ToolLoopsUsed    sql.NullInt64  `json:"tool_loops_used"`
-	ToolCallsUsed    sql.NullInt64  `json:"tool_calls_used"`
-	HoldReason       string         `json:"hold_reason"`
+	ID                string         `json:"id"`
+	ProjectID         string         `json:"project_id"`
+	WorkspaceRootID   sql.NullString `json:"workspace_root_id"`
+	WorkspacePath     string         `json:"workspace_path"`
+	WorkspaceKey      string         `json:"workspace_key"`
+	DelegationID      sql.NullString `json:"delegation_id"`
+	LegID             sql.NullString `json:"leg_id"`
+	ParentSessionID   sql.NullString `json:"parent_session_id"`
+	SourceToolCallID  string         `json:"source_tool_call_id"`
+	SourceArgsDigest  string         `json:"source_args_digest"`
+	ChildSessionID    sql.NullString `json:"child_session_id"`
+	WorkflowRunID     sql.NullString `json:"workflow_run_id"`
+	WorkflowPhase     string         `json:"workflow_phase"`
+	WorkflowWorkID    string         `json:"workflow_work_id"`
+	ExecutionTarget   string         `json:"execution_target"`
+	RunnerID          sql.NullString `json:"runner_id"`
+	ClaimedBy         sql.NullString `json:"claimed_by"`
+	ClaimToken        sql.NullString `json:"claim_token"`
+	Attempt           int64          `json:"attempt"`
+	AgentType         string         `json:"agent_type"`
+	Status            string         `json:"status"`
+	SpawnReason       sql.NullString `json:"spawn_reason"`
+	Prompt            string         `json:"prompt"`
+	Brief             string         `json:"brief"`
+	FilesJson         sql.NullString `json:"files_json"`
+	ScopeJson         sql.NullString `json:"scope_json"`
+	ResultJson        sql.NullString `json:"result_json"`
+	Error             sql.NullString `json:"error"`
+	FailureJson       sql.NullString `json:"failure_json"`
+	CreatedAt         string         `json:"created_at"`
+	StartedAt         sql.NullString `json:"started_at"`
+	CompletedAt       sql.NullString `json:"completed_at"`
+	OverlayID         sql.NullString `json:"overlay_id"`
+	ToolLoopsUsed     sql.NullInt64  `json:"tool_loops_used"`
+	ToolCallsUsed     sql.NullInt64  `json:"tool_calls_used"`
+	HoldReason        string         `json:"hold_reason"`
+	IsolatedWorkspace int64          `json:"isolated_workspace"`
 }
 
 // Worker job queue.
@@ -795,6 +799,7 @@ func (q *Queries) InsertWorkerJob(ctx context.Context, arg InsertWorkerJobParams
 		arg.ToolLoopsUsed,
 		arg.ToolCallsUsed,
 		arg.HoldReason,
+		arg.IsolatedWorkspace,
 	)
 	return err
 }
@@ -1390,7 +1395,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs, filter
 WHERE project_id = ?1
   AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
@@ -1460,6 +1465,7 @@ func (q *Queries) ListProjectWorkerJobs(ctx context.Context, arg ListProjectWork
 			&i.MergeHeartbeatAt,
 			&i.MergeLeaseExpiresAt,
 			&i.HoldReason,
+			&i.IsolatedWorkspace,
 		); err != nil {
 			return nil, err
 		}
@@ -1533,7 +1539,7 @@ SELECT w.id, w.project_id, w.workspace_root_id, w.workspace_path, w.workspace_ke
        w.agent_type, w.status, w.spawn_reason, w.prompt, w.brief, w.files_json, w.scope_json, w.result_json,
        w.error, w.failure_json, w.created_at, w.started_at, w.completed_at, w.workspace_baseline_id, w.workspace_overlay_id, w.workspace_relpath, w.merge_status,
        w.overlay_id, w.max_tool_loops, w.budget_request_json, w.tool_loops_used, w.tool_calls_used,
-       w.cancel_requested_at, w.merge_claim_token, w.merge_heartbeat_at, w.merge_lease_expires_at, w.hold_reason
+       w.cancel_requested_at, w.merge_claim_token, w.merge_heartbeat_at, w.merge_lease_expires_at, w.hold_reason, w.isolated_workspace
 FROM worker_jobs w
 WHERE w.project_id = ?1
   AND w.parent_session_id IN (SELECT id FROM family)
@@ -1621,6 +1627,7 @@ func (q *Queries) ListSessionFamilyWorkerPage(ctx context.Context, arg ListSessi
 			&i.MergeHeartbeatAt,
 			&i.MergeLeaseExpiresAt,
 			&i.HoldReason,
+			&i.IsolatedWorkspace,
 		); err != nil {
 			return nil, err
 		}
@@ -1642,7 +1649,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs, filter
 WHERE parent_session_id = ?1
   AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
@@ -1712,6 +1719,7 @@ func (q *Queries) ListSessionWorkerJobs(ctx context.Context, arg ListSessionWork
 			&i.MergeHeartbeatAt,
 			&i.MergeLeaseExpiresAt,
 			&i.HoldReason,
+			&i.IsolatedWorkspace,
 		); err != nil {
 			return nil, err
 		}
@@ -1727,7 +1735,7 @@ func (q *Queries) ListSessionWorkerJobs(ctx context.Context, arg ListSessionWork
 }
 
 const listSessionWorkerPage = `-- name: ListSessionWorkerPage :many
-SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id, execution_target, runner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at, agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json, error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status, overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used, cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason FROM worker_jobs
+SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id, execution_target, runner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at, agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json, error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status, overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used, cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace FROM worker_jobs
 WHERE project_id = ?1
   AND parent_session_id = ?2
   AND (CAST(?3 AS TEXT) = '' OR status = ?3)
@@ -1814,6 +1822,7 @@ func (q *Queries) ListSessionWorkerPage(ctx context.Context, arg ListSessionWork
 			&i.MergeHeartbeatAt,
 			&i.MergeLeaseExpiresAt,
 			&i.HoldReason,
+			&i.IsolatedWorkspace,
 		); err != nil {
 			return nil, err
 		}
@@ -1907,7 +1916,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs, filter
 WHERE 1 = 1
   AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
@@ -1973,6 +1982,7 @@ func (q *Queries) ListWorkerJobs(ctx context.Context, statusesJson string) ([]Wo
 			&i.MergeHeartbeatAt,
 			&i.MergeLeaseExpiresAt,
 			&i.HoldReason,
+			&i.IsolatedWorkspace,
 		); err != nil {
 			return nil, err
 		}
@@ -2040,7 +2050,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs, filter
 WHERE workflow_run_id = ?1
   AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
@@ -2110,6 +2120,7 @@ func (q *Queries) ListWorkflowWorkerJobs(ctx context.Context, arg ListWorkflowWo
 			&i.MergeHeartbeatAt,
 			&i.MergeLeaseExpiresAt,
 			&i.HoldReason,
+			&i.IsolatedWorkspace,
 		); err != nil {
 			return nil, err
 		}
@@ -2131,7 +2142,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs, filter
 WHERE workspace_key = ?1
   AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
@@ -2201,6 +2212,7 @@ func (q *Queries) ListWorkspaceWorkerJobs(ctx context.Context, arg ListWorkspace
 			&i.MergeHeartbeatAt,
 			&i.MergeLeaseExpiresAt,
 			&i.HoldReason,
+			&i.IsolatedWorkspace,
 		); err != nil {
 			return nil, err
 		}

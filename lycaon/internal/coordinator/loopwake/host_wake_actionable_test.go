@@ -402,6 +402,25 @@ func TestBuildHostWakeActionableAdvanceHeldPhase(t *testing.T) {
 			}
 		})
 	}
+	for _, incomplete := range []*anchor.PhaseEntryPrompt{
+		{RunID: "run-1", PhaseID: "", Revision: 3},
+		{RunID: "run-1", PhaseID: "hunt", Revision: 0},
+		{RunID: "", PhaseID: "hunt", Revision: 3},
+	} {
+		fn := loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
+			ActiveRun: func(context.Context, string) (*api.WorkflowRun, error) {
+				return &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 3}, nil
+			},
+		})
+		badIn := loopwake.HostWakeActionableInput{
+			SessionID: "sess",
+			Wake:      anchor.PhaseAdvanced,
+			Env:       anchor.Envelope{AdvanceHeld: incomplete, Vars: map[string]any{"advance_held": true}},
+		}
+		if got := fn(t.Context(), badIn); got != api.WakeReasonNonActionable {
+			t.Fatalf("incomplete AdvanceHeld %+v actionable = %q, want non-actionable", incomplete, got)
+		}
+	}
 }
 
 type stubActiveRunSource struct {

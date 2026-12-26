@@ -37,6 +37,17 @@ func ClearWorkerCycleEvalVars(vars map[string]any) map[string]any {
 	return vars
 }
 
+// SetChildRunIDVar records the child workflow run ID started for the current phase entry.
+func SetChildRunIDVar(vars map[string]any, childRunID string) map[string]any {
+	return conditions.SetDotPath(runstate.CloneVars(vars), "child_run.id", strings.TrimSpace(childRunID))
+}
+
+// ChildRunIDFromVars returns the stored child workflow run ID for the current phase entry.
+func ChildRunIDFromVars(vars map[string]any) string {
+	id, _ := runstate.DotPathString(vars, "child_run.id")
+	return strings.TrimSpace(id)
+}
+
 // SetChildRunStatusVar stamps child status for subroutine gates.
 func SetChildRunStatusVar(vars map[string]any, status string) map[string]any {
 	return conditions.SetDotPath(runstate.CloneVars(vars), "child_run.status", strings.TrimSpace(status))

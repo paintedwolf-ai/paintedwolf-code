@@ -34,8 +34,11 @@ func TestAdvanceBlockedUntilTopologyStageMarked(t *testing.T) {
 		t.Fatalf("advance before stage complete status = %d body = %s", w.Code, w.Body.String())
 	}
 
-	if err := workflowMgr.Phases.MarkTopologyStageComplete(t.Context(), run.ID, "implement", "", ""); err != nil {
-		testutil.FailErr(t, "workflowMgr.Phases.MarkTopologyStageComplete failed", err)
+	wid := "w-" + run.ID + "-implement"
+	_, err := h.DB.ExecContext(t.Context(), `INSERT OR IGNORE INTO workers (id, project_id, session_id, name, agent_type, scope_mode, workflow_run_id, operation_id, created_at, updated_at) SELECT ?, project_id, session_id, ?, 'implementer', 'read', id, ?, created_at, updated_at FROM workflow_runs WHERE id = ?`, wid, wid, "op-"+wid, run.ID)
+	testutil.FailErr(t, "seed implement worker", err)
+	if err := workflowMgr.Phases.RecordTopologyStages(t.Context(), run.ID, map[string]string{"implement": ""}, map[string][]string{"implement": {wid}}, ""); err != nil {
+		testutil.FailErr(t, "workflowMgr.Phases.RecordTopologyStages failed", err)
 	}
 	req = AuthedRequest(t, http.MethodPost, "/v1/workflow-runs/"+run.ID+"/advance", workflowCommandBody(t, srv, run.ID, nil))
 	w = httptest.NewRecorder()
