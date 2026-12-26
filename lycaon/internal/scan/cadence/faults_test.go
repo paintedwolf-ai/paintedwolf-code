@@ -246,13 +246,14 @@ func TestCadenceTransientFailureAppliesBoundedExponentialBackoffAndResetsOnSucce
 		}
 	}
 
-	// Next tick succeeds for all 3 scanners and resets ConsecutiveFailures to 0.
+	// Next tick enqueues all 3 scanners; completing them resets ConsecutiveFailures to 0.
 	cadence.Tick(ctx)
 	scans, err := store.Reads.ListByCanonicalPath(ctx, canonical)
 	testutil.FailErr(t, "ListByCanonicalPath after recovery", err)
 	if len(scans) != 3 {
 		t.Fatalf("scans after transient recovery = %d, want 3", len(scans))
 	}
+	completeCadenceScans(t, cadence, store)
 	series, err := store.Series.ListSeriesForPath(ctx, canonical)
 	testutil.FailErr(t, "ListSeriesForPath after recovery", err)
 	for _, row := range series {

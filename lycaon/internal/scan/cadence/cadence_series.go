@@ -266,14 +266,13 @@ func (p seriesPlanner) retireLocked(ctx context.Context, row scanbase.SeriesRow)
 	return p.c.series.DeleteSeries(ctx, row.CanonicalPath, row.ScannerID)
 }
 
-// requestFullLocked makes the series owe passID its full scan and folds in pending paths.
+// requestFullLocked makes the series owe passID its full scan while keeping owed paths until covered.
 func (p seriesPlanner) requestFullLocked(ctx context.Context, row *scanbase.SeriesRow, passID string, trigger api.ScanTrigger) error {
 	if row == nil {
 		return nil
 	}
 	row.ClearUnavailable()
 	row.DesiredPassID = passID
-	row.DesiredPaths = nil
 	row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, trigger)
 	p.arm(row, nowUTC(p.c), 0)
 	return p.storeLocked(ctx, row)
@@ -295,9 +294,7 @@ func (p seriesPlanner) planWholeTree(row *scanbase.SeriesRow, now time.Time, del
 	if row == nil {
 		return
 	}
-	if row.DesiredPassID == "" {
-		row.DesiredPaths = []string{wholeTreeOwedPath}
-	}
+	row.DesiredPaths = []string{wholeTreeOwedPath}
 	p.planRefresh(row, now, delay)
 }
 
@@ -310,8 +307,8 @@ func (p seriesPlanner) planPaths(row *scanbase.SeriesRow, paths []string, now ti
 		p.planWholeTree(row, now, delay)
 		return
 	}
+	row.DesiredPaths = unionOwedPaths(row.DesiredPaths, paths)
 	if row.DesiredPassID == "" {
-		row.DesiredPaths = unionOwedPaths(row.DesiredPaths, paths)
 		row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, api.ScanTriggerWriteBurst)
 	}
 	p.arm(row, now, delay)

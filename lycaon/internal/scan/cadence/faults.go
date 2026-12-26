@@ -34,6 +34,16 @@ func dispatchBackoff(cfg scancfg.CadenceConfig, consecutiveFailures int) time.Du
 	return delay
 }
 
+func armBackoff(row *scanbase.SeriesRow, cfg scancfg.CadenceConfig, now time.Time) {
+	row.ConsecutiveFailures++
+	delay := dispatchBackoff(cfg, row.ConsecutiveFailures)
+	if row.DirtySinceAt.IsZero() {
+		row.DirtySinceAt = now
+	}
+	row.DueAt = now.Add(delay)
+	row.MaxDueAt = maxTime(row.DirtySinceAt.Add(cfg.MaxDefer()), row.DueAt)
+}
+
 func maxTime(a, b time.Time) time.Time {
 	if b.After(a) {
 		return b

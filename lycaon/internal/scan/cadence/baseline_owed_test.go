@@ -222,8 +222,8 @@ func TestPreBaselineTerminalStatusesWithAndWithoutWaitingFullPass(t *testing.T) 
 				row, err := store.Series.GetSeries(ctx, canonical, "lycaon-sast")
 				testutil.FailErr(t, "GetSeries after terminal", err)
 				if withFullPass {
-					if tc.status != api.CodeScanStatusComplete && len(row.DesiredPaths) != 0 {
-						t.Fatalf("with full pass waiting, DesiredPaths = %v, want empty", row.DesiredPaths)
+					if tc.status != api.CodeScanStatusComplete && !slices.Equal(row.DesiredPaths, []string{"edited.go", "stale.go"}) {
+						t.Fatalf("with full pass waiting, DesiredPaths = %v, want [edited.go stale.go]", row.DesiredPaths)
 					}
 					if row.ConsecutiveFailures != 0 {
 						t.Fatalf("with full pass waiting, ConsecutiveFailures = %d, want 0", row.ConsecutiveFailures)
@@ -373,5 +373,144 @@ func TestBaselineLookupErrorDuringSettlementDefersToReconcileActive(t *testing.T
 				t.Fatalf("person-stopped scan restarted after deferred settlement: count=%d, want 1", len(sastScans))
 			}
 		})
+	}
+}
+
+func TestManualFullScanFailurePreservesPreBaselineOwedPaths(t *testing.T) {
+	cases := []struct {
+		name           string
+		passStatus     api.CodeScanStatus
+		displaceActive bool
+		restartAfter   bool
+	}{
+		{name: "failed", passStatus: api.CodeScanStatusFailed},
+		{name: "timed_out", passStatus: api.CodeScanStatusTimedOut},
+		{name: "displaced_first_scan", passStatus: api.CodeScanStatusFailed, displaceActive: true},
+		{name: "restart_in_between", passStatus: api.CodeScanStatusFailed, restartAfter: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			clock := newTestClock()
+			cadence, store, registry, dir, canonical := setupBrokenScannerWriteBeforeBaseline(t, clock)
+			registry.Contracts["lycaon-sast"] = healthyBundledContract("lycaon-sast")
+
+			if tc.displaceActive {
+				// Start the first path scan, then displace it with a manual full pass.
+				cadence.Tick(ctx)
+				if got := scansForScanner(t, store, canonical, "lycaon-sast"); len(got) != 1 {
+					t.Fatalf("initial path scans = %d, want 1", len(got))
+				}
+				_, err := cadence.RequestFull(ctx, dir, nil, api.ScanTriggerManual, scanbase.FullScanContext{})
+				testutil.FailErr(t, "RequestFull displacing active", err)
+				for _, ended := range endOpenScans(t, store, api.CodeScanStatusCanceled) {
+					cadence.OnTerminal(ctx, ended)
+				}
+			} else {
+				_, err := cadence.RequestFull(ctx, dir, nil, api.ScanTriggerManual, scanbase.FullScanContext{})
+				testutil.FailErr(t, "RequestFull", err)
+			}
+
+			// Dispatch the manual full pass.
+			cadence.Tick(ctx)
+			scans := scansForScanner(t, store, canonical, "lycaon-sast")
+			wantBefore := 1
+			if tc.displaceActive {
+				wantBefore = 2
+			}
+			if len(scans) != wantBefore {
+				t.Fatalf("scans after manual pass dispatch = %d, want %d", len(scans), wantBefore)
+			}
+			if scans[len(scans)-1].TargetKind != api.ScanTargetFull {
+				t.Fatalf("manual pass target kind = %s, want full", scans[len(scans)-1].TargetKind)
+			}
+
+			if tc.restartAfter {
+				// Simulate a host restart while the manual full pass is active.
+				cadence = New(store, cadence.Coordinator, registry, cadence.Settings, cadence.Gates, cadence.Triggers)
+				cadence.Now = clock.Now
+			}
+
+			// Fail or time out the manual full pass.
+			for _, ended := range endOpenScans(t, store, tc.passStatus) {
+				cadence.OnTerminal(ctx, ended)
+			}
+
+			if tc.restartAfter {
+				// Simulate another restart after settlement before the retry tick.
+				cadence = New(store, cadence.Coordinator, registry, cadence.Settings, cadence.Gates, cadence.Triggers)
+				cadence.Now = clock.Now
+			}
+
+			// Advance past backoff and tick with no further writes: edited.go must be scanned.
+			clock.Advance(time.Minute)
+			cadence.Tick(ctx)
+			scans = scansForScanner(t, store, canonical, "lycaon-sast")
+			if len(scans) != wantBefore+1 {
+				t.Fatalf("scans after retry tick = %d, want %d", len(scans), wantBefore+1)
+			}
+			retry := scans[len(scans)-1]
+			if !slices.Equal(retry.TargetPaths, []string{"edited.go"}) {
+				t.Fatalf("retry scan target paths = %v, want [edited.go]", retry.TargetPaths)
+			}
+		})
+	}
+}
+
+func TestFailedRunRetriesGrowBackoffToLimitAndResetOnSuccess(t *testing.T) {
+	ctx := t.Context()
+	clock := newTestClock()
+	cadence, store, registry, _, canonical := setupBrokenScannerWriteBeforeBaseline(t, clock)
+	registry.Contracts["lycaon-sast"] = healthyBundledContract("lycaon-sast")
+
+	wantDelays := []time.Duration{
+		4 * time.Second,
+		8 * time.Second,
+		16 * time.Second,
+		32 * time.Second,
+		64 * time.Second,
+		120 * time.Second,
+		120 * time.Second,
+	}
+
+	for i, wantDelay := range wantDelays {
+		attempt := i + 1
+		cadence.Tick(ctx)
+		if got := len(scansForScanner(t, store, canonical, "lycaon-sast")); got != attempt {
+			t.Fatalf("attempt %d: enqueued scans = %d, want %d", attempt, got, attempt)
+		}
+		failAt := clock.Now()
+		for _, ended := range endOpenScans(t, store, api.CodeScanStatusFailed) {
+			cadence.OnTerminal(ctx, ended)
+		}
+		row, err := store.Series.GetSeries(ctx, canonical, "lycaon-sast")
+		testutil.FailErr(t, "GetSeries after failed run", err)
+		if row.ConsecutiveFailures != attempt {
+			t.Fatalf("attempt %d: ConsecutiveFailures = %d, want %d", attempt, row.ConsecutiveFailures, attempt)
+		}
+		if gotDelay := row.DueAt.Sub(failAt); gotDelay != wantDelay {
+			t.Fatalf("attempt %d: retry delay = %v, want %v", attempt, gotDelay, wantDelay)
+		}
+		// Advancing less than the backoff interval must not start the next attempt.
+		if wantDelay > 4*time.Second {
+			clock.Advance(4 * time.Second)
+			cadence.Tick(ctx)
+			if got := len(scansForScanner(t, store, canonical, "lycaon-sast")); got != attempt {
+				t.Fatalf("attempt %d: retried early after 4s (scans=%d)", attempt, got)
+			}
+			clock.Advance(wantDelay - 4*time.Second)
+		} else {
+			clock.Advance(wantDelay)
+		}
+	}
+
+	// Next attempt succeeds and resets ConsecutiveFailures back to 0.
+	cadence.Tick(ctx)
+	completeCadenceScans(t, cadence, store)
+	row, err := store.Series.GetSeries(ctx, canonical, "lycaon-sast")
+	testutil.FailErr(t, "GetSeries after success", err)
+	if row.ConsecutiveFailures != 0 {
+		t.Fatalf("ConsecutiveFailures after success = %d, want 0", row.ConsecutiveFailures)
 	}
 }

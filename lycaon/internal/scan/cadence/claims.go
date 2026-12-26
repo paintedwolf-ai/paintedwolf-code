@@ -168,7 +168,7 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 		row.DispatchToken = uuid.NewString()
 		row.ClaimHeartbeatAt = now
 		row.DispatchPassID = row.DesiredPassID
-		row.DispatchPaths = append([]string(nil), row.DesiredPaths...)
+		row.DispatchPaths = unionOwedPaths(row.DispatchPaths, row.DesiredPaths)
 		row.DispatchTrigger = row.DesiredTrigger
 		row.DesiredPassID = ""
 		row.DesiredPaths = nil
@@ -216,12 +216,16 @@ func (b claimBook) heartbeatClaims(ctx context.Context, claimed []scanbase.Serie
 	}
 }
 
-func releaseClaim(row *scanbase.SeriesRow) {
+func releaseClaimKeepingPaths(row *scanbase.SeriesRow) {
 	row.DispatchToken = ""
 	row.ClaimHeartbeatAt = time.Time{}
 	row.DispatchPassID = ""
-	row.DispatchPaths = nil
 	row.DispatchTrigger = ""
+}
+
+func releaseClaim(row *scanbase.SeriesRow) {
+	releaseClaimKeepingPaths(row)
+	row.DispatchPaths = nil
 }
 
 // holdDispatchedDesire restores released claim work unless superseded by a newer pass.
@@ -229,9 +233,7 @@ func holdDispatchedDesire(row *scanbase.SeriesRow) {
 	if row.DesiredPassID == "" {
 		row.DesiredPassID = row.DispatchPassID
 	}
-	if row.DesiredPassID == "" {
-		row.DesiredPaths = unionOwedPaths(row.DesiredPaths, row.DispatchPaths)
-	}
+	row.DesiredPaths = unionOwedPaths(row.DesiredPaths, row.DispatchPaths)
 	row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, row.DispatchTrigger)
 }
 
@@ -261,8 +263,7 @@ func (b claimBook) finishDispatch(ctx context.Context, claimed scanbase.SeriesRo
 		return fmt.Errorf("scanner %s dispatch token changed", claimed.ScannerID)
 	}
 	now := nowUTC(b.c)
-	releaseClaim(row)
-	row.ConsecutiveFailures = 0
+	releaseClaimKeepingPaths(row)
 	row.ClearUnavailable()
 	row.LastStartedAt = now
 	row.ActiveScanID = record.ID
@@ -331,13 +332,7 @@ func (b claimBook) requeueDispatch(ctx context.Context, claimed scanbase.SeriesR
 	cfg := cadenceCfg(b.c)
 	holdDispatchedDesire(row)
 	releaseClaim(row)
-	row.ConsecutiveFailures++
-	delay := dispatchBackoff(cfg, row.ConsecutiveFailures)
-	if row.DirtySinceAt.IsZero() {
-		row.DirtySinceAt = now
-	}
-	row.DueAt = now.Add(delay)
-	row.MaxDueAt = maxTime(row.DirtySinceAt.Add(cfg.MaxDefer()), row.DueAt)
+	armBackoff(row, cfg, now)
 	if err := seriesPlanner(b).storeLocked(ctx, row); err != nil {
 		slog.WarnContext(ctx, "requeue scan series dispatch", "scanner_id", row.ScannerID, "error", err)
 	}
@@ -351,6 +346,7 @@ func (b claimBook) leavePass(ctx context.Context, claimed scanbase.SeriesRow) {
 	if err != nil || row == nil || row.DispatchToken != claimed.DispatchToken {
 		return
 	}
+	row.DesiredPaths = unionOwedPaths(row.DesiredPaths, row.DispatchPaths)
 	releaseClaim(row)
 	planner := seriesPlanner(b)
 	planner.rearmHeldDesireLocked(row)

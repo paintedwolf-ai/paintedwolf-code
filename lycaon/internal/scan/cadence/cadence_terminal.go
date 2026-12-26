@@ -41,6 +41,7 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 	case api.CodeScanStatusComplete:
 		row.ConsecutiveFailures = 0
 		row.ClearUnavailable()
+		row.DispatchPaths = nil
 		// The next delta starts at this generation regardless of scan coverage.
 		row.LastCoveredSnapshotID = scan.SourceSnapshotID
 		row.LastCoveredExecutionFingerprint = scan.ExecutionFingerprint
@@ -57,8 +58,9 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 	case api.CodeScanStatusCanceled:
 		switch {
 		case row.DesiredPassID != "":
-			// Stopped in favour of a waiting full pass: the pass owes it.
-			row.DesiredPaths = nil
+			// Stopped in favour of a waiting full pass: carry owed paths onto the pass.
+			row.DesiredPaths = unionOwedPaths(row.DesiredPaths, owedPathsForTerminal(row, scan))
+			row.DispatchPaths = nil
 		case scan.FailureCode == scanbase.FailureInterrupted:
 			// Interrupted by host shutdown: keep owed work for the next start.
 			if err := p.requeueOwedBaselineLocked(ctx, row, scan); err != nil {
@@ -78,19 +80,23 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 				}
 			case baselineThere:
 			}
+			row.DispatchPaths = nil
 		}
 	case api.CodeScanStatusSuperseded:
 		if row.DesiredPassID != "" {
-			row.DesiredPaths = nil
+			row.DesiredPaths = unionOwedPaths(row.DesiredPaths, owedPathsForTerminal(row, scan))
 		}
+		row.DispatchPaths = nil
 	case api.CodeScanStatusPending, api.CodeScanStatusRunning:
 	}
 	return p.storeLocked(ctx, row)
 }
 
 func (p seriesPlanner) requeueOwedBaselineLocked(ctx context.Context, row *scanbase.SeriesRow, scan api.CodeScan) error {
+	owed := owedPathsForTerminal(row, scan)
 	if row.DesiredPassID != "" {
-		row.DesiredPaths = nil
+		row.DesiredPaths = unionOwedPaths(row.DesiredPaths, owed)
+		row.DispatchPaths = nil
 		return nil
 	}
 	_, state, err := lookupBaselineSnapshot(ctx, p.c.Coordinator.SnapshotStore(), row.LastCoveredSnapshotID)
@@ -98,10 +104,11 @@ func (p seriesPlanner) requeueOwedBaselineLocked(ctx context.Context, row *scanb
 	case baselineUnknown:
 		return err
 	case baselineThere:
+		row.DispatchPaths = nil
 		return nil
 	case baselineGone:
 	}
-	owed := owedPathsFromScan(scan)
+	row.DispatchPaths = nil
 	if len(owed) == 0 {
 		return nil
 	}
@@ -111,23 +118,16 @@ func (p seriesPlanner) requeueOwedBaselineLocked(ctx context.Context, row *scanb
 		trigger = api.ScanTriggerAuthorityRefresh
 	}
 	row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, trigger)
-	row.ConsecutiveFailures++
-	p.arm(row, nowUTC(p.c), dispatchBackoff(cadenceCfg(p.c), row.ConsecutiveFailures))
+	armBackoff(row, cadenceCfg(p.c), nowUTC(p.c))
 	return nil
 }
 
-func owedPathsFromScan(scan api.CodeScan) []string {
-	switch scan.TargetKind {
-	case api.ScanTargetFull:
-		if scanbase.ProactiveTrigger(scan.Trigger) {
-			return []string{wholeTreeOwedPath}
-		}
-		return nil
-	case api.ScanTargetPaths:
-		return unionSorted(scan.TargetPaths, scan.DeletedPaths)
-	default:
-		return nil
+func owedPathsForTerminal(row *scanbase.SeriesRow, scan api.CodeScan) []string {
+	owed := row.DispatchPaths
+	if scan.TargetKind == api.ScanTargetPaths {
+		owed = unionOwedPaths(owed, unionSorted(scan.TargetPaths, scan.DeletedPaths))
 	}
+	return owed
 }
 
 func (p seriesPlanner) scanGenerationBehind(ctx context.Context, scan api.CodeScan) bool {
