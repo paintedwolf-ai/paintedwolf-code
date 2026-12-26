@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/internal/workerops"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -279,23 +278,8 @@ func TestLostLaneRoundSurvivesCanceledRoundsLandingChainedLossesAndReboot(t *tes
 
 	t.Run("replacement_after_landing_tells_nothing", func(t *testing.T) {
 		w := newLaneWorker(t)
-		r1 := w.startRound("job-1")
-		lane := *r1
-		lane.ID = filepath.Base(r1.WorkspaceRoot)
-		w.recordConnection(r1.WorkspaceRoot)
-		view := w.liveView(r1.WorkspaceRoot)
-		mutate(t, view, "landed-change\n")
-		w.publish(&lane, view, "cp-landed")
-		_, err := w.engine.Queue.Complete(t.Context(), r1, api.WorkerResult{Status: "complete", Summary: "done"})
-		testutil.FailErr(t, "complete r1", err)
-		// Mark round 1 landed so round 2 replaces the lane via ActionRefresh (not a lost lane).
-		round1, ok, err := w.records.RoundByJob(t.Context(), "job-1")
-		testutil.FailErr(t, "round 1", err)
-		if !ok || round1.ResultID == "" {
-			t.Fatalf("round 1 = %+v (ok=%v)", round1, ok)
-		}
-		_, err = w.records.SetChange(t.Context(), w.coord, workerrecords.Op{ID: "land-1"}, round1.ResultID, workerrecords.Change{State: workerrecords.ChangeLanded})
-		testutil.FailErr(t, "land round 1", err)
+		w.sealedResult("job-1", "cp-landed", "landed-change\n")
+		w.land("job-1")
 		w.startRound("job-2")
 		if told := w.missingWork(); told != nil {
 			t.Fatalf("after landing replacement: %+v, want nil", told)
