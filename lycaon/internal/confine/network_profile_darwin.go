@@ -1,17 +1,16 @@
+//go:build darwin
+
 package confine
 
 import (
 	"fmt"
 	"net"
-	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/socketref"
 )
 
 func writeNetworkRules(b *strings.Builder, paths *sbplPathRuleWriter, c Confinement) error {
@@ -129,12 +128,6 @@ func writeDirectIPRules(b *strings.Builder, permits []DirectIPPermit) {
 	}
 }
 
-// systemResolverSocketPaths includes both canonical resolver aliases.
-var systemResolverSocketPaths = []string{
-	"/var/run/mDNSResponder",
-	"/private/var/run/mDNSResponder",
-}
-
 // writeSystemResolverRule enables names only for direct-IP egress.
 func writeSystemResolverRule(b *strings.Builder, paths *sbplPathRuleWriter) {
 	b.WriteString("; system resolver: names for direct IP, which already reaches any resolver\n")
@@ -170,43 +163,19 @@ func writeSocketGrantRules(b *strings.Builder, paths *sbplPathRuleWriter, c Conf
 	}
 }
 
-// reviewedSocketDirectories selects directory grants that can carry named
-// listeners without including a protected area.
-func reviewedSocketDirectories(c Confinement) []string {
-	if len(c.GrantedWriteRoots) == 0 {
-		return nil
-	}
-	protected := resolveEach(slices.Concat(
-		SecretReadDenyRoots(), keyMaterialTreeRoots(), CredentialStorePaths(),
-		c.ReadRoots, c.ReadDenyPaths, c.View.DeniedPaths, c.HostServicePaths, []string{"/dev"},
-	))
-	plane := CurrentControlPlane()
-	scratch := fspath.CanonicalPath(c.Workspaces.SessionScratch)
-	sharedTemp := HostTemporaryLocations()
-	var reserved *regexp.Regexp
-	if pattern := socketref.ControlPlanePathPattern(); pattern != "" {
-		reserved = regexp.MustCompile(pattern)
-	}
-	var out []string
-	for _, root := range resolveEach(c.GrantedWriteRoots) {
-		if root == scratch || !filepath.IsAbs(root) || filepath.Dir(root) == root || plane.Meets(root) || slices.Contains(out, root) {
-			continue
-		}
-		if reserved != nil && reserved.MatchString(root) {
-			continue
-		}
-		if containsSharedTempRoot(root, sharedTemp) || slices.ContainsFunc(protected, func(path string) bool {
-			return PathAtOrUnder(path, root) || PathAtOrUnder(root, path)
-		}) {
-			continue
-		}
-		if info, err := os.Stat(root); err == nil && info.IsDir() {
-			out = append(out, root)
-		}
-	}
-	return out
+// withoutViewListeners keeps a narrowed loopback grant from ever naming a view's listener.
+func withoutViewListeners(ports []uint16, view ViewBoundary) []uint16 {
+	return slices.DeleteFunc(slices.Clone(ports), func(port uint16) bool {
+		return slices.Contains(view.DeniedLoopbackPorts, port)
+	})
 }
 
-func containsSharedTempRoot(root string, locations []string) bool {
-	return slices.ContainsFunc(locations, func(location string) bool { return PathAtOrUnder(location, root) })
+// writeViewListenerDenials follows every network allow, since the last matching rule decides. Under a
+// loopback grant of every port (or direct IP) this does not hold: on macOS a port-level deny let
+// about half of connections through. Only the default deny refuses them reliably, and there the
+// server's per-view capability is what keeps a connected process out.
+func writeViewListenerDenials(b *strings.Builder, view ViewBoundary, deny string) {
+	for _, port := range view.DeniedLoopbackPorts {
+		b.WriteString("(deny network-outbound (remote ip " + sbplString("localhost:"+strconv.Itoa(int(port))) + ")" + deny + ")\n")
+	}
 }

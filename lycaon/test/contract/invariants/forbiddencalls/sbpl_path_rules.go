@@ -14,7 +14,7 @@ var sbplPathRules = []invariants.Invariant{{
 	// no path bytes reach SBPL's string parser or ${...} expander.
 	Name: "sbpl-path-rules-use-single-encoder",
 	Anchors: []invariants.Anchor{
-		invariants.GoPath("internal/confine/sbpl_paths.go"),
+		invariants.GoPath("internal/confine/sbpl_paths_darwin.go"),
 		invariants.Decl("internal/confine", "sbplPathRuleWriter"),
 	},
 	Check: checkSBPLPathRules,
@@ -32,7 +32,7 @@ var forbiddenSBPLPathForms = []string{
 func checkSBPLPathRules(r *invariants.Run) {
 	for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg") {
 		inConfine := invariants.Under(f, "internal/confine")
-		isEncoder := f.Rel == "internal/confine/sbpl_paths.go"
+		isEncoder := f.Rel == "internal/confine/sbpl_paths_darwin.go"
 		isSeatbelt := f.Rel == "internal/confine/seatbelt_darwin.go"
 
 		ast.Inspect(f.Syntax(), func(n ast.Node) bool {
@@ -51,7 +51,7 @@ func checkSBPLPathRules(r *invariants.Run) {
 				if inConfine && !isEncoder {
 					for _, form := range forbiddenSBPLPathForms {
 						if strings.Contains(val, form) {
-							r.ReportAt(node.Pos(), "direct SBPL path filter %q outside internal/confine/sbpl_paths.go; encode paths through sbplPathRuleWriter", form)
+							r.ReportAt(node.Pos(), "direct SBPL path filter %q outside internal/confine/sbpl_paths_darwin.go; encode paths through sbplPathRuleWriter", form)
 							break
 						}
 					}
