@@ -245,6 +245,7 @@ type historyReclaimEntry struct {
 	projectID    string
 	state        string
 	availability string
+	updatedAt    string
 	undoPlan     sourceMutationPlan
 	redoPlan     sourceMutationPlan
 }
@@ -314,7 +315,7 @@ func reclaimDiscardedMutationSlots(ctx context.Context, database db.Handle, reco
 }
 
 func loadHistoryReclaimEntries(ctx context.Context, history *SourceHistory) ([]*historyReclaimEntry, error) {
-	rows, err := history.db.QueryContext(ctx, `SELECT seq, id, project_id, state, availability, undo_plan_json, redo_plan_json FROM source_history_entries ORDER BY seq ASC`)
+	rows, err := history.db.QueryContext(ctx, `SELECT seq, id, project_id, state, availability, updated_at, undo_plan_json, redo_plan_json FROM source_history_entries ORDER BY seq ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -323,7 +324,7 @@ func loadHistoryReclaimEntries(ctx context.Context, history *SourceHistory) ([]*
 	for rows.Next() {
 		var e historyReclaimEntry
 		var undoJSON, redoJSON string
-		if err := rows.Scan(&e.seq, &e.id, &e.projectID, &e.state, &e.availability, &undoJSON, &redoJSON); err != nil {
+		if err := rows.Scan(&e.seq, &e.id, &e.projectID, &e.state, &e.availability, &e.updatedAt, &undoJSON, &redoJSON); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(undoJSON), &e.undoPlan); err != nil {

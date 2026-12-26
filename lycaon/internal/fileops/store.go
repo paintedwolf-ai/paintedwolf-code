@@ -18,6 +18,9 @@ import (
 
 var ErrConflict = errors.New("file operation identity conflict")
 var ErrNotFound = errors.New("file operation not found")
+
+// ErrChanged reports a request that is no longer as it was read.
+var ErrChanged = errors.New("file operation changed since it was read")
 var ErrNotCancelable = errors.New("file operation has entered its commit phase")
 
 // FirstAnswerKind records which transport response kind was first written for
@@ -131,7 +134,8 @@ func (s *Store) Insert(ctx context.Context, r Request) error {
 	return err
 }
 
-func (s *Store) Update(ctx context.Context, r Request) error {
+// Update changes a request that is still as was says, and else reports ErrChanged.
+func (s *Store) Update(ctx context.Context, was, r Request) error {
 	if s.db == nil {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -139,13 +143,23 @@ func (s *Store) Update(ctx context.Context, r Request) error {
 		if !exists {
 			return ErrNotFound
 		}
+		if existing.State != was.State || !existing.UpdatedAt.Equal(was.UpdatedAt) {
+			return ErrChanged
+		}
 		// first_answer_kind is write-once and never overwritten by state updates.
 		r.FirstAnswerKind = existing.FirstAnswerKind
 		s.memory[r.ID] = r
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE source_file_requests SET state=?,phase=?,entries_processed=?,bytes_processed=?,cancelable=?,response_status=?,response_body=?,updated_at=?,completed_at=? WHERE id=?`, r.State, r.Phase, r.EntriesProcessed, r.BytesProcessed, r.Cancelable, r.ResponseStatus, r.ResponseBody, r.UpdatedAt.Format(time.RFC3339Nano), completedAtValue(r), r.ID)
-	return err
+	result, err := s.db.ExecContext(ctx, `UPDATE source_file_requests SET state=?,phase=?,entries_processed=?,bytes_processed=?,cancelable=?,response_status=?,response_body=?,updated_at=?,completed_at=? WHERE id=? AND state=? AND updated_at=?`, r.State, r.Phase, r.EntriesProcessed, r.BytesProcessed, r.Cancelable, r.ResponseStatus, r.ResponseBody, r.UpdatedAt.Format(time.RFC3339Nano), completedAtValue(r), r.ID,
+		was.State, was.UpdatedAt.Format(time.RFC3339Nano))
+	if err != nil {
+		return err
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed == 1 {
+		return err
+	}
+	return ErrChanged
 }
 
 // RecordFirstAnswer persists kind on request id if no first answer has been
@@ -291,6 +305,7 @@ func (s *Store) recoverRequest(ctx context.Context, r Request, reconcile func(co
 	if !applied && r.Terminal() {
 		return nil
 	}
+	was := r
 	r.State, r.Phase, r.Cancelable = api.SourceOperationStateInterrupted, api.SourceOperationPhaseInterrupted, false
 	if applied {
 		r.State, r.Phase = api.SourceOperationStateCompleted, api.SourceOperationPhaseCompleted
@@ -302,7 +317,11 @@ func (s *Store) recoverRequest(ctx context.Context, r Request, reconcile func(co
 		r.CompletedAt = &stopped
 	}
 	r.UpdatedAt = time.Now().UTC()
-	return s.Update(ctx, r)
+	if err := s.Update(ctx, was, r); !errors.Is(err, ErrChanged) {
+		return err
+	}
+	// Whoever changed it since then settles it.
+	return nil
 }
 
 //go:embed recovery_page.sql

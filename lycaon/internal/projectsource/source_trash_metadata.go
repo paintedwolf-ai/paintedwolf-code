@@ -7,14 +7,16 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 )
 
-// A reclaim flag becomes durable only when mutation and history agree.
+// persistHistoryTrashState records what became of a retained copy, in the history
+// and in its mutation together. An entry that changed since it was read reports
+// ErrSourceHistoryChanged: the pass that judged it must not remove anything.
 func persistHistoryTrashState(ctx context.Context, database db.Handle, entry *historyReclaimEntry) error {
 	dbCtx := context.WithoutCancel(ctx)
-	undoJSON, err := json.Marshal(entry.undoPlan)
+	undoTrash, err := json.Marshal(entry.undoPlan.NativeTrash)
 	if err != nil {
 		return err
 	}
-	redoJSON, err := json.Marshal(entry.redoPlan)
+	redoTrash, err := json.Marshal(entry.redoPlan.NativeTrash)
 	if err != nil {
 		return err
 	}
@@ -23,17 +25,19 @@ func persistHistoryTrashState(ctx context.Context, database db.Handle, entry *hi
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(dbCtx, `UPDATE source_history_entries SET undo_plan_json=?, redo_plan_json=? WHERE id=?`, string(undoJSON), string(redoJSON), entry.id); err != nil {
+	result, err := tx.ExecContext(dbCtx, `UPDATE source_history_entries SET undo_plan_json=json_set(undo_plan_json,'$.native_trash',json(?)),
+ redo_plan_json=CASE WHEN json_type(redo_plan_json,'$.native_trash')='object' THEN json_set(redo_plan_json,'$.native_trash',json(?)) ELSE redo_plan_json END
+ WHERE id=? AND state=? AND updated_at=?`, string(undoTrash), string(redoTrash), entry.id, entry.state, entry.updatedAt)
+	if err != nil {
 		return err
 	}
-	if entry.undoPlan.NativeTrash != nil {
-		trashJSON, err := json.Marshal(entry.undoPlan.NativeTrash)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(dbCtx, `UPDATE source_mutations SET plan_json=json_set(plan_json,'$.native_trash',json(?)) WHERE id=? AND json_type(plan_json,'$.native_trash')='object'`, string(trashJSON), entry.id); err != nil {
-			return err
-		}
+	if changed, err := result.RowsAffected(); err != nil {
+		return err
+	} else if changed != 1 {
+		return ErrSourceHistoryChanged
+	}
+	if _, err := tx.ExecContext(dbCtx, `UPDATE source_mutations SET plan_json=json_set(plan_json,'$.native_trash',json(?)) WHERE id=? AND json_type(plan_json,'$.native_trash')='object'`, string(undoTrash), entry.id); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
