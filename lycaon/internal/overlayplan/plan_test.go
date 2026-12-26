@@ -397,22 +397,50 @@ func TestBuildResolvesPrerequisitesByStoredDisposition(t *testing.T) {
 		return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
 	}
 
-	t.Run("landed_prerequisite_drops_out", func(t *testing.T) {
-		plan := mustBuildPlan(t, "s", tasks[:1], overlayplan.Inputs{
-			Preview: preview,
-			Latest:  map[string]overlayplan.LatestResult{"job-a": latest["job-a"]},
-			Prerequisite: func(jobID string) (overlayplan.PrerequisiteResolution, error) {
-				if jobID == "job-b1" {
-					return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteLanded}, nil
-				}
-				return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteUnknown}, nil
+	t.Run("landed_sibling_marks_preview_stale_for_blocked_by_promote_after_and_sequential", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			snap overlayplan.PreviewSnapshot
+		}{
+			{
+				name: "blocked_by",
+				snap: overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanIfFirst, BlockedBy: []string{"job-b1"}},
 			},
-		})
-		if plan.Entries[0].PreviewStale || len(plan.Entries[0].PromoteAfter) != 0 {
-			t.Fatalf("entry = %+v, want fresh with empty promote_after", plan.Entries[0])
-		}
-		if !slices.Equal(plan.PromoteSequence, []string{"r-a"}) {
-			t.Fatalf("promote_sequence = %v, want [r-a]", plan.PromoteSequence)
+			{
+				name: "promote_after",
+				snap: overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{"job-b1"}},
+			},
+			{
+				name: "sequential",
+				snap: overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderSequential, PromoteAfter: []string{"job-b1"}},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				plan := mustBuildPlan(t, "s", tasks[:1], overlayplan.Inputs{
+					Preview: func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
+						if jobID == "job-a" {
+							return tc.snap, true
+						}
+						return overlayplan.PreviewSnapshot{}, false
+					},
+					Latest: map[string]overlayplan.LatestResult{"job-a": latest["job-a"]},
+					Prerequisite: func(jobID string) (overlayplan.PrerequisiteResolution, error) {
+						if jobID == "job-b1" {
+							return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteLanded}, nil
+						}
+						return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteUnknown}, nil
+					},
+				})
+				if !plan.Entries[0].PreviewStale {
+					t.Fatalf("%s: entry = %+v, want PreviewStale=true after sibling landed", tc.name, plan.Entries[0])
+				}
+				if len(plan.Entries[0].PromoteAfter) != 0 || len(plan.Entries[0].BlockedBy) != 0 {
+					t.Fatalf("%s: landed sibling should not remain in promote_after/blocked_by: %+v", tc.name, plan.Entries[0])
+				}
+				if len(plan.PromoteSequence) != 0 {
+					t.Fatalf("%s: promote_sequence = %v, want empty until re-previewed", tc.name, plan.PromoteSequence)
+				}
+			})
 		}
 	})
 

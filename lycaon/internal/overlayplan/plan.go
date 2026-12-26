@@ -213,7 +213,10 @@ func resolvePrerequisiteIDs(jobIDs []string, selfHandle string, in Inputs) ([]st
 			}
 			switch res.State {
 			case PrerequisiteLanded:
-				continue
+				// Any sibling that has already landed changed workspace paths this
+				// preview depended on (whether blocked_by, sequential, or clean_after),
+				// so the preview is out of date until re-previewed against the new trunk.
+				stale = true
 			case PrerequisiteOpen:
 				if h := strings.TrimSpace(res.Handle); h != "" {
 					if h != selfHandle {

@@ -1140,4 +1140,74 @@ func TestMergePlanMatchesLandingAcrossMultiRoundAndStalePrerequisites(t *testing
 			}
 		})
 	}
+
+	t.Run("landed_sibling_invalidates_stale_preview_compared_with_fresh_preview", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			snap overlayplan.PreviewSnapshot
+		}{
+			{name: "blocked_by", snap: overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanIfFirst, BlockedBy: []string{"job-b1"}}},
+			{name: "promote_after", snap: overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{"job-b1"}}},
+			{name: "sequential", snap: overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderSequential, PromoteAfter: []string{"job-b1"}}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := t.Context()
+				f := newMultiRoundPlanFixture(t, map[string][]byte{
+					"shared.go": []byte("package p\nconst Shared = \"base\"\n"),
+				})
+				wA := f.createWorker(t, "worker-a")
+				wB := f.createWorker(t, "worker-b")
+				tA, resA := f.runRound(t, wA, "child-worker-a", "job-a1", map[string][]byte{
+					"shared.go": []byte("package p\nconst Shared = \"from-a\"\n"),
+				}, []string{"shared.go"}, false)
+				_, resB := f.runRound(t, wB, "child-worker-b", "job-b1", map[string][]byte{
+					"shared.go": []byte("package p\nconst Shared = \"from-b\"\n"),
+				}, []string{"shared.go"}, false)
+
+				// Land B and mark its disposition landed.
+				outB, err := f.merge.PromoteOverlay(ctx, "coord", "job-b1", api.PromoteOverlayInput{})
+				testutil.FailErr(t, "promote B", err)
+				if outB.Status != api.WorkerMergeStatusMerged {
+					t.Fatalf("promote B status = %q, want merged", outB.Status)
+				}
+				_, err = f.records.SetChange(ctx, f.coord, workerrecords.Op{ID: "land-b1"}, resB, workerrecords.Change{
+					State: workerrecords.ChangeLanded,
+				})
+				testutil.FailErr(t, "mark B landed", err)
+
+				// Plan with A's pre-landing preview must mark A stale and withhold recommendation.
+				latest, err := f.roster.LatestResults(ctx, "coord")
+				testutil.FailErr(t, "LatestResults", err)
+				plan, err := overlayplan.Build("coord", []api.WorkerTask{*tA}, overlayplan.Inputs{
+					Preview: func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
+						if jobID == "job-a1" {
+							return tc.snap, true
+						}
+						return overlayplan.PreviewSnapshot{}, false
+					},
+					Latest: latest,
+					ResultFiles: func(task api.WorkerTask) (overlayplan.ResultFiles, error) {
+						return f.merge.ResultFiles(ctx, &task)
+					},
+					Prerequisite: func(jobID string) (overlayplan.PrerequisiteResolution, error) {
+						return f.roster.ResolvePrerequisite(ctx, "coord", jobID, latest)
+					},
+				})
+				testutil.FailErr(t, "overlayplan.Build", err)
+				if len(plan.Entries) != 1 || plan.Entries[0].OverlayID != resA || !plan.Entries[0].PreviewStale {
+					t.Fatalf("%s: plan entry = %+v, want PreviewStale=true", tc.name, plan.Entries)
+				}
+				if len(plan.PromoteSequence) != 0 {
+					t.Fatalf("%s: promote_sequence = %v, want empty until re-previewed", tc.name, plan.PromoteSequence)
+				}
+
+				// Compare with what a fresh preview of A actually says after B landed: conflict on shared.go.
+				fresh, err := f.merge.PreviewForSession(ctx, "coord", "job-a1", "summary", nil)
+				testutil.FailErr(t, "fresh preview A", err)
+				if len(fresh.ConflictPaths) == 0 || !slices.Contains(fresh.ConflictPaths, "shared.go") {
+					t.Fatalf("%s: fresh preview conflicts = %v, want shared.go conflict after B landed", tc.name, fresh.ConflictPaths)
+				}
+			})
+		}
+	})
 }
