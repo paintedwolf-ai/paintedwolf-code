@@ -82,8 +82,14 @@ func scanBatches(
 		}
 
 		// Pre-publish identity, revision, and authority recheck for each completed file.
+		// Only background warming holds a per-volume metadata lease; foreground
+		// pipelined batches preserve completed work on caller cancellation.
+		var recheckNext func(context.Context, string) error
+		if backgroundWarm {
+			recheckNext = m.nextMetadataEntry
+		}
 		verified, chunkPubErrs, chunkPubReasons, recheckErr := recheckChunk(
-			ctx, osRoot, opener, updates, boundary, scope, admits, admitsDir, m.pathAllowed, m.stampOf, m.nextMetadataEntry, recheckWorkers,
+			ctx, osRoot, opener, updates, boundary, scope, admits, admitsDir, m.pathAllowed, m.stampOf, recheckNext, recheckWorkers,
 		)
 		if recheckErr != nil {
 			return recheckErr
@@ -318,8 +324,6 @@ func recheckChunk(
 				if err := nextEntry(ctx, filepath.Join(osRoot.Name(), filepath.FromSlash(updates[idx].path))); err != nil {
 					return nil, nil, nil, err
 				}
-			} else if err := ctx.Err(); err != nil {
-				return nil, nil, nil, err
 			}
 			recheckReasons[idx], recheckErrs[idx] = recheckFileBeforePublish(osRoot, opener, updates[idx], stampOf)
 		}
@@ -332,9 +336,6 @@ func recheckChunk(
 			go func() {
 				defer wg.Done()
 				for {
-					if ctx.Err() != nil {
-						return
-					}
 					pos := int(nextIdx.Add(1) - 1)
 					if pos >= len(fsIndexes) {
 						return
@@ -345,9 +346,6 @@ func recheckChunk(
 			}()
 		}
 		wg.Wait()
-		if err := ctx.Err(); err != nil {
-			return nil, nil, nil, err
-		}
 	}
 
 	verified := make([]fileUpdate, 0, len(updates))
