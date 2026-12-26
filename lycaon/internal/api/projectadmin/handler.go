@@ -131,11 +131,11 @@ type Roots struct {
 }
 
 type Sandboxes struct {
-	Board            *board.SnapshotBuilder
-	Sessions         *session.Host
-	WorkerBranchRoot string
-	Records          *workerrecords.Store
-	SettleWorker     workspace.SandboxSettler
+	Board                   *board.SnapshotBuilder
+	Sessions                *session.Host
+	WorkerBranchRoot        string
+	Records                 *workerrecords.Store
+	SettleWorker            workspace.SandboxSettler
 	background              *taskgroup.Group
 	sandboxReconcileLast    map[string]time.Time
 	sandboxReconcileMu      sync.Mutex

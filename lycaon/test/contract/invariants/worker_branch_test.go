@@ -25,7 +25,7 @@ func run(s *workerrecords.Store, q *db.Queries) {
 }
 `
 	files := map[string]string{
-		"lycaon/" + caller:             allowed,
+		"lycaon/" + caller: allowed,
 		"lycaon/internal/db/query.go": `package db
 type Queries struct{}
 func (*Queries) ListReferencedWorkerBranches() {}
@@ -42,7 +42,7 @@ func ReleaseBranchReference(q *db.Queries) {
 	q.ReleaseWorkerPreparationFolder()
 }
 `,
-		"lycaon/internal/workspacebaseline/proof.go":     "package workspacebaseline\nfunc VerifyDisposal() {}",
+		"lycaon/internal/workspacebaseline/proof.go": "package workspacebaseline\nfunc VerifyDisposal() {}",
 		"lycaon/internal/workspace/branch_inspection.go": `package workspace
 import "github.com/lycaon/lycaon/internal/workspacebaseline"
 func removeEvictedTree() {}
@@ -57,7 +57,7 @@ func accountBranchFiles() { workspacebaseline.VerifyDisposal() }
 		"lycaon/internal/workspace/evict_checkpoint.go": "package workspace\nfunc EvictVerifiedCheckpointBranch() { evictTree() }",
 		"lycaon/internal/workspace/reconcile.go":        "package workspace\nfunc reconcileStaleSandboxCandidate() { removeJobSandboxTreeAndMeta() }",
 		"lycaon/internal/workspace/reconcile_roots.go":  "package workspace\nfunc removeUnownedBranch() { removeJobSandboxTreeAndMeta() }",
-		"lycaon/internal/worker/branch_disposal.go":     `package worker
+		"lycaon/internal/worker/branch_disposal.go": `package worker
 import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workerrecords"

@@ -82,11 +82,11 @@ func walkRoot(ctx context.Context, root string, entire bool, visit func(CaptureF
 }
 
 type branchWalker struct {
-	ctx     context.Context
-	root    *os.Root
-	abs     string
-	entire  bool
-	visit   func(CaptureFile) error
+	ctx    context.Context
+	root   *os.Root
+	abs    string
+	entire bool
+	visit  func(CaptureFile) error
 }
 
 func (w branchWalker) directory(rel string) error {

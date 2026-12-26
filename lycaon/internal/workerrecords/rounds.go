@@ -32,7 +32,7 @@ type Round struct {
 	CreatedAt           string `json:"created_at"`
 	SettledAt           string `json:"settled_at,omitempty"`
 	// CheckpointID is what the round published; a result handle resolves to it.
-	CheckpointID string `json:"checkpoint_id,omitempty"`
+	CheckpointID       string `json:"checkpoint_id,omitempty"`
 	legacyFolderOwners sql.NullInt64
 	// ResultID is the round's immutable result once its job settled.
 	ResultID string `json:"result_id,omitempty"`

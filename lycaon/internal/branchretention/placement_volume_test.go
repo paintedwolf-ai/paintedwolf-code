@@ -45,7 +45,7 @@ func TestRetentionAndInventoryFindABranchOnAnotherVolume(t *testing.T) {
 		Evict: func(ctx context.Context, root string) error {
 			return workspace.EvictJobTree(ctx, root, nil)
 		},
-		Now:   time.Now,
+		Now: time.Now,
 	}
 	report, err := ReclaimSealed(t.Context(), deps)
 	testutil.FailErr(t, "sweep while ejected", err)
