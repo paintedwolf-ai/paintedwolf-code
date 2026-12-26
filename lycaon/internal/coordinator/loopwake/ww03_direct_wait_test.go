@@ -578,6 +578,9 @@ func TestWW03C04WorkersWorkflow(t *testing.T) {
 	newEngine := func() (*LoopEngine, *map[string][]anchor.ID) {
 		loop := NewLoopEngine()
 		deps := loopDepsForTest()
+		deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+			return runningStandalone("worker-1"), nil
+		}
 		deps.GetSession = func(_ context.Context, sessionID string) (*api.Session, error) {
 			return &api.Session{ID: sessionID, Status: api.SessionStatusIdle}, nil
 		}

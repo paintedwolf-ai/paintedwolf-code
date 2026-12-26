@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -36,6 +37,29 @@ type workerWait struct {
 
 func workerSubscription(triggers []WaitTrigger, handles []string) workerWait {
 	return workerWait{next: waitSubscribesNextWorkerDone(triggers), all: waitSubscribesAllWorkersIdle(triggers), handles: handles}
+}
+
+// A held notice can outlive its round. Match it against the job in the
+// reading whose generation guards the wait's settlement.
+func (w workerWait) notice(in waitMatchInput) (awaitstore.Condition, bool) {
+	if !in.hasGeneration || in.nameUnread || !in.WholeSet.UnsettledJob(in.Worker, in.Subject) {
+		return awaitstore.Condition{}, false
+	}
+	handle := in.workerHandle(in.Subject)
+	var trigger WaitTrigger
+	switch {
+	case w.next && handleMatches(w.handles, handle):
+		trigger = WaitTriggerNextWorkerDone
+	case w.all:
+		trigger = WaitTriggerAllWorkersIdle
+	default:
+		return awaitstore.Condition{}, false
+	}
+	outcome := awaitstore.OutcomeNotice
+	if in.Wake == anchor.WorkerMessageReceived {
+		outcome = awaitstore.OutcomeMessage
+	}
+	return awaitstore.Condition{Kind: string(trigger), Handles: []string{handle}, Outcome: outcome}, true
 }
 
 // condition judges the same interruption rules at admission, on a live

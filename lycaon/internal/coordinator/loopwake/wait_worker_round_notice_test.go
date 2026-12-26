@@ -2,11 +2,28 @@ package loopwake
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/pkg/api"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
+
+func runningStandalone(job string) workeroutcomes.ParentReading {
+	return workeroutcomes.ParentReading{Known: true, Workers: []workeroutcomes.WorkerReading{{
+		Key: workeroutcomes.WorkerRoundKey{WorkerID: job, JobID: job},
+		State: workerstate.Working, JobStatus: api.WorkerStatusRunning,
+	}}}
+}
+
+func runningNotice(wake anchor.ID, job string, handles ...string) waitMatchInput {
+	return waitMatchInput{
+		Wake: wake, Subject: job, WorkerHandles: handles,
+		WholeSet: runningStandalone(job).WholeSetWait(""), hasGeneration: true,
+	}
+}
 
 // A round notice is about a worker, so every wait on workers wakes for it and
 // no other wait does.
@@ -22,7 +39,7 @@ func TestWorkerRoundNoticeWakesEveryWorkerWait(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			in := waitMatchInput{Wake: anchor.WorkerRoundNotice, Subject: "job-1"}
+			in := runningNotice(anchor.WorkerRoundNotice, "job-1")
 			if !waitEventMatches(tc.triggers, in) {
 				t.Fatalf("round notice must wake a %s wait", tc.name)
 			}
@@ -38,7 +55,7 @@ func TestWorkerRoundNoticeWakesEveryWorkerWait(t *testing.T) {
 		{WaitTriggerTimer, WaitTriggerProcessDone},
 		{WaitTriggerTimer, WaitTriggerScanDone},
 	} {
-		if waitEventMatches(triggers, waitMatchInput{Wake: anchor.WorkerRoundNotice}) {
+		if waitEventMatches(triggers, runningNotice(anchor.WorkerRoundNotice, "job-1")) {
 			t.Fatalf("round notice must not wake a wait on %v", triggers)
 		}
 	}
@@ -47,14 +64,14 @@ func TestWorkerRoundNoticeWakesEveryWorkerWait(t *testing.T) {
 // A wait on named workers wakes only for notices about them.
 func TestWorkerRoundNoticeRespectsWaitedHandles(t *testing.T) {
 	named := []WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}
-	if waitEventMatches(named, waitMatchInput{Wake: anchor.WorkerRoundNotice, Subject: "job-2", WorkerHandles: []string{"job-1"}}) {
+	if waitEventMatches(named, runningNotice(anchor.WorkerRoundNotice, "job-2", "job-1")) {
 		t.Fatal("notice about another worker woke a wait on job-1")
 	}
-	if !waitEventMatches(named, waitMatchInput{Wake: anchor.WorkerRoundNotice, Subject: "job-1", WorkerHandles: []string{"job-1"}}) {
+	if !waitEventMatches(named, runningNotice(anchor.WorkerRoundNotice, "job-1", "job-1")) {
 		t.Fatal("notice about the waited worker did not wake its wait")
 	}
 	both := []WaitTrigger{WaitTriggerNextWorkerDone, WaitTriggerAllWorkersIdle}
-	cond, ok := waitConditionForWake(both, waitMatchInput{Wake: anchor.WorkerRoundNotice, Subject: "job-2", WorkerHandles: []string{"job-1"}})
+	cond, ok := waitConditionForWake(both, runningNotice(anchor.WorkerRoundNotice, "job-2", "job-1"))
 	if !ok || cond.Kind != string(WaitTriggerAllWorkersIdle) {
 		t.Fatalf("condition = %+v ok=%v want the all-workers wait", cond, ok)
 	}
@@ -63,6 +80,9 @@ func TestWorkerRoundNoticeRespectsWaitedHandles(t *testing.T) {
 func TestNudgeWorkerRoundNoticeBreaksWorkerSleepOnly(t *testing.T) {
 	loop := NewLoopEngine()
 	deps := loopDepsForTest()
+	deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+		return runningStandalone("job-1"), nil
+	}
 	deps.GetSession = func(_ context.Context, sessionID string) (*api.Session, error) {
 		return &api.Session{ID: sessionID, Status: api.SessionStatusIdle}, nil
 	}

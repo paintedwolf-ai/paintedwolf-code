@@ -249,28 +249,11 @@ func refusalEndsWait(set map[WaitTrigger]struct{}, in waitMatchInput) bool {
 	return slices.Contains(in.RefusalHandles, strings.TrimSpace(in.Subject))
 }
 
-// runningWorkerCondition matches a notice before the worker settles.
-func runningWorkerCondition(set map[WaitTrigger]struct{}, handles []string, handle string) (WaitTrigger, bool) {
-	if _, ok := set[WaitTriggerNextWorkerDone]; ok && handleMatches(handles, handle) {
-		return WaitTriggerNextWorkerDone, true
-	}
-	if _, ok := set[WaitTriggerAllWorkersIdle]; ok {
-		return WaitTriggerAllWorkersIdle, true
-	}
-	return "", false
-}
-
 func waitConditionForWake(triggers []WaitTrigger, in waitMatchInput) (awaitstore.Condition, bool) {
-	set := waitTriggerSet(triggers)
 	if anchor.AboutRunningWorker(in.Wake) {
-		outcome := awaitstore.OutcomeNotice
-		if in.Wake == anchor.WorkerMessageReceived {
-			outcome = awaitstore.OutcomeMessage
-		}
-		handle := in.workerHandle(in.Subject)
-		trigger, ok := runningWorkerCondition(set, in.WorkerHandles, handle)
-		return awaitstore.Condition{Kind: string(trigger), Handles: []string{handle}, Outcome: outcome}, ok
+		return workerSubscription(triggers, in.WorkerHandles).notice(in)
 	}
+	set := waitTriggerSet(triggers)
 	switch in.Wake {
 	case anchor.ScanFinished:
 		_, ok := set[WaitTriggerScanDone]

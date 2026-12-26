@@ -267,6 +267,18 @@ func TestNamedWaitRejectsEarlierNotices(t *testing.T) {
 	}
 }
 
+func TestNamedWaitRejectsNoticeAfterSettlement(t *testing.T) {
+	testutil.FailErr(t, "install wake policies", anchorcatalog.InstallBundled())
+	f := newNamedWait(t)
+	job := f.job(f.add("reader"), "child-reader", "job-reader", "parent")
+	f.arm()
+	f.settle(job)
+	f.nudge("message", job)
+	f.checkActive()
+	f.loop.Cycles.OnWorkerCycleTerminal(t.Context(), "parent", job)
+	f.checkOutcome(awaitstore.OutcomeSatisfied)
+}
+
 func TestNamedWaitRechecksNoticeAtCommit(t *testing.T) {
 	testutil.FailErr(t, "install wake policies", anchorcatalog.InstallBundled())
 	f := newNamedWait(t)

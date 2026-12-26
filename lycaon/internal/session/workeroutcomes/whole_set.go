@@ -136,6 +136,26 @@ func (p WholeSetProjection) SelectInterruptions(handles []string) WholeSetProjec
 	return p
 }
 
+// A worker keeps its name between rounds. Only its latest job can speak for it.
+func (p WholeSetProjection) currentJob(name, job string) *WorkerReading {
+	if !p.Known || job == "" {
+		return nil
+	}
+	for i := range p.workers {
+		w := &p.workers[i]
+		if w.Key.WorkerName == name && w.Key.JobID == job {
+			return w
+		}
+	}
+	return nil
+}
+
+// UnsettledJob checks a notice against the worker or standalone job in this reading.
+func (p WholeSetProjection) UnsettledJob(name, job string) bool {
+	w := p.currentJob(name, job)
+	return w != nil && w.JobStatus.IsUnsettled()
+}
+
 // NamedCompletion selects a terminal round by name. A live event may
 // publish a result whose delivery is still pending, but a notice for an
 // earlier round must not settle the successor's wait.
@@ -148,12 +168,8 @@ func (p WholeSetProjection) NamedCompletion(names []string, eventName, eventJob 
 		if eventName == "" && slices.Contains(names, eventJob) {
 			return eventJob
 		}
-		if slices.Contains(names, eventName) {
-			for _, w := range p.workers {
-				if w.Key.WorkerName == eventName && w.Key.JobID == eventJob {
-					return eventName
-				}
-			}
+		if slices.Contains(names, eventName) && p.currentJob(eventName, eventJob) != nil {
+			return eventName
 		}
 		return ""
 	}
