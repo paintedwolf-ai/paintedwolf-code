@@ -160,6 +160,7 @@ func TestEnterAskClosesWaitableEndWhenLastCallerLeavesOrSessionForgotten(t *test
 		}, "3000"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			gate, forget := tc.make()
 			if done := gate.ActiveAskDone("sess-1", tc.rawKey); done != nil {
 				t.Fatalf("ActiveAskDone before EnterAsk = %v, want nil", done)

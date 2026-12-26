@@ -1595,76 +1595,156 @@ func TestDetachedCardSharesAnswerWithPreRunAndFinishedWaiters(t *testing.T) {
 	}
 }
 
-func TestAwaitedPathRefusalReviewWaitsForActiveSingleUseAsk(t *testing.T) {
-	newBrokerWithAuthority := func(t *testing.T) (*WriteRootCheckpointBroker, *controllablePendingCheckpoints, *settings.RuleApprovalGate, string, string) {
-		t.Helper()
-		store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
-		testutil.FailErr(t, "create approval store", err)
-		authority := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
-		t.Cleanup(authority.Close)
-		rt := approvalstate.NewSandboxPathGrantRuntime()
-		rt.SetPathGrantsSource(authority.PathGrants, pathgrant.AccessWrite)
-		cp := newControllablePendingCheckpoints()
-		projectDir, err := filepath.EvalSymlinks(t.TempDir())
-		testutil.FailErr(t, "resolve project dir", err)
-		outsideDir, err := filepath.EvalSymlinks(t.TempDir())
-		testutil.FailErr(t, "resolve outside dir", err)
-		broker := &WriteRootCheckpointBroker{Checkpoints: cp, Runtime: rt, Authority: authority}
-		return broker, cp, authority, projectDir, outsideDir
+func newOverlapBrokerWithAuthority(t *testing.T) (*WriteRootCheckpointBroker, *controllablePendingCheckpoints, *settings.RuleApprovalGate, string, string) {
+	t.Helper()
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "create approval store", err)
+	authority := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	t.Cleanup(authority.Close)
+	rt := approvalstate.NewSandboxPathGrantRuntime()
+	rt.SetPathGrantsSource(authority.PathGrants, pathgrant.AccessWrite)
+	cp := newControllablePendingCheckpoints()
+	projectDir, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve project dir", err)
+	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve outside dir", err)
+	broker := &WriteRootCheckpointBroker{Checkpoints: cp, Runtime: rt, Authority: authority}
+	return broker, cp, authority, projectDir, outsideDir
+}
+
+func applyChatGrantFromRequest(t *testing.T, auth *settings.RuleApprovalGate, req hitl.CheckpointRequest) string {
+	t.Helper()
+	opt, ok := req.ApprovalPlan.Option(req.ApprovalPlan.RecommendedOptionID)
+	if !ok {
+		t.Fatalf("missing recommended option on cp-1")
+	}
+	for _, delta := range opt.Authority {
+		if delta.Kind == hitl.AuthorityGrant && delta.Grant != nil {
+			grant := *delta.Grant
+			grant.GrantedByPersonID = testutil.HostOwner().ID
+			_, err := auth.ApplyGrant(grant)
+			testutil.FailErr(t, "apply chat grant", err)
+		}
+	}
+	return opt.ID
+}
+
+type singleUseOverlapCase struct {
+	name           string
+	resolveCall1   func(t *testing.T, cp *controllablePendingCheckpoints, auth *settings.RuleApprovalGate, req hitl.CheckpointRequest, cancel1 context.CancelFunc)
+	wantSecondCard bool
+	wantAnswer     confine.AccessReviewAnswer
+	wantChatGrant  bool
+}
+
+func runSingleUseOverlapCase(t *testing.T, tc singleUseOverlapCase) {
+	t.Helper()
+	broker, cp, auth, projectDir, outsideDir := newOverlapBrokerWithAuthority(t)
+	target := filepath.Join(outsideDir, "out.bin")
+
+	ctx1, cancel1 := context.WithCancel(t.Context())
+	defer cancel1()
+	call1Done := make(chan command.SandboxWriteRootResult, 1)
+	go func() {
+		res, _ := broker.Authorize(ctx1, command.SandboxWriteRootAsk{
+			SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
+			ProjectDir: projectDir, ToolName: "command", Command: "build",
+			ProposedWriteRoot: target,
+		})
+		call1Done <- res
+	}()
+	testutil.WaitFor(t, "call-1 opens cp-1 with single-use option", func() bool { return cp.pollCount("cp-1") >= 1 })
+
+	detached := awaitedWriteReview(projectDir, target, "call-detached")
+	detached.Await = false
+	if got := broker.ReviewPathRefusals(t.Context(), detached); len(got) != 0 {
+		t.Fatalf("detached call returned %+v, want none", got)
+	}
+	if cp.count() != 1 {
+		t.Fatalf("detached call opened %d cards, want 1", cp.count())
 	}
 
-	type outcomeCase struct {
-		name           string
-		resolveCall1   func(t *testing.T, cp *controllablePendingCheckpoints, auth *settings.RuleApprovalGate, req hitl.CheckpointRequest, cancel1 context.CancelFunc)
-		wantSecondCard bool
-		wantAnswers    func(target string) []confine.AccessReview
-		wantChatGrant  bool
+	call2Done := make(chan []confine.AccessReview, 1)
+	go func() {
+		call2Done <- broker.ReviewPathRefusals(t.Context(), awaitedWriteReview(projectDir, target, "call-2"))
+	}()
+	testutil.WaitFor(t, "call-1 still owns the sole card", func() bool { return cp.pollCount("cp-1") >= 2 })
+	select {
+	case got := <-call2Done:
+		t.Fatalf("awaited call-2 returned early while call-1 was still asking: %+v", got)
+	default:
 	}
-	cases := []outcomeCase{
+	if cp.count() != 1 {
+		t.Fatalf("call-2 opened a second card before call-1 ended: %d", cp.count())
+	}
+
+	cp.mu.Lock()
+	req1 := cp.requests[0]
+	cp.mu.Unlock()
+	tc.resolveCall1(t, cp, auth, req1, cancel1)
+	<-call1Done
+
+	if tc.wantSecondCard {
+		testutil.WaitFor(t, "call-2 opens its own cp-2", func() bool { return cp.count() >= 2 && cp.pollCount("cp-2") >= 1 })
+		if grants := auth.PathGrants("sess-1", "proj-1"); len(grants) != 0 {
+			t.Fatalf("unauthorized chat grant installed before cp-2 was answered: %+v", grants)
+		}
+		if tc.wantAnswer == confine.AccessApproved {
+			cp.resolve("cp-2", &hitl.CheckpointResponse{
+				Status: hitl.DecisionStatusApproved,
+				Result: &hitl.DecisionResult{Approved: true},
+			})
+		} else {
+			cp.resolve("cp-2", &hitl.CheckpointResponse{
+				Status:     hitl.DecisionStatusRejected,
+				ResolvedBy: authzledger.ResolvedByHuman,
+				Result:     &hitl.DecisionResult{Approved: false},
+			})
+		}
+	}
+
+	want := []confine.AccessReview{{Access: confine.AccessWrite, Path: target, Answer: tc.wantAnswer}}
+	if got := <-call2Done; !slices.Equal(got, want) {
+		t.Fatalf("call-2 answers = %+v, want %+v", got, want)
+	}
+	wantCards := 1
+	if tc.wantSecondCard {
+		wantCards = 2
+	}
+	if cp.count() != wantCards {
+		t.Fatalf("total cards = %d, want %d", cp.count(), wantCards)
+	}
+	if hasGrant := len(auth.PathGrants("sess-1", "proj-1")) > 0; hasGrant != tc.wantChatGrant {
+		t.Fatalf("chat write grant installed = %v, want %v", hasGrant, tc.wantChatGrant)
+	}
+}
+
+func TestAwaitedPathRefusalReviewWaitsForActiveSingleUseAsk(t *testing.T) {
+	cases := []singleUseOverlapCase{
 		{
 			name: "allow_once",
-			resolveCall1: func(t *testing.T, cp *controllablePendingCheckpoints, _ *settings.RuleApprovalGate, _ hitl.CheckpointRequest, _ context.CancelFunc) {
-				// Allow once authorizes only Call 1 without installing a chat grant.
+			resolveCall1: func(_ *testing.T, cp *controllablePendingCheckpoints, _ *settings.RuleApprovalGate, _ hitl.CheckpointRequest, _ context.CancelFunc) {
 				cp.resolve("cp-1", &hitl.CheckpointResponse{
 					Status: hitl.DecisionStatusApproved,
 					Result: &hitl.DecisionResult{Approved: true, OptionID: "path_access_once"},
 				})
 			},
-			wantSecondCard: true,
-			wantAnswers: func(target string) []confine.AccessReview {
-				return []confine.AccessReview{{Access: confine.AccessWrite, Path: target, Answer: confine.AccessApproved}}
-			},
-			wantChatGrant: false,
+			wantSecondCard: true, wantAnswer: confine.AccessApproved, wantChatGrant: false,
 		},
 		{
 			name: "allow_for_chat",
 			resolveCall1: func(t *testing.T, cp *controllablePendingCheckpoints, auth *settings.RuleApprovalGate, req hitl.CheckpointRequest, _ context.CancelFunc) {
-				opt, ok := req.ApprovalPlan.Option(req.ApprovalPlan.RecommendedOptionID)
-				if !ok {
-					t.Fatalf("missing recommended option on cp-1")
-				}
-				for _, delta := range opt.Authority {
-					if delta.Kind == hitl.AuthorityGrant && delta.Grant != nil {
-						grant := *delta.Grant
-						grant.GrantedByPersonID = testutil.HostOwner().ID
-						_, err := auth.ApplyGrant(grant)
-						testutil.FailErr(t, "apply chat grant", err)
-					}
-				}
+				optID := applyChatGrantFromRequest(t, auth, req)
 				cp.resolve("cp-1", &hitl.CheckpointResponse{
 					Status: hitl.DecisionStatusApproved,
-					Result: &hitl.DecisionResult{Approved: true, OptionID: opt.ID},
+					Result: &hitl.DecisionResult{Approved: true, OptionID: optID},
 				})
 			},
-			wantSecondCard: false,
-			wantAnswers: func(target string) []confine.AccessReview {
-				return []confine.AccessReview{{Access: confine.AccessWrite, Path: target, Answer: confine.AccessApproved}}
-			},
-			wantChatGrant: true,
+			wantSecondCard: false, wantAnswer: confine.AccessApproved, wantChatGrant: true,
 		},
 		{
 			name: "declined",
-			resolveCall1: func(t *testing.T, cp *controllablePendingCheckpoints, _ *settings.RuleApprovalGate, req hitl.CheckpointRequest, _ context.CancelFunc) {
+			resolveCall1: func(_ *testing.T, cp *controllablePendingCheckpoints, _ *settings.RuleApprovalGate, req hitl.CheckpointRequest, _ context.CancelFunc) {
 				cp.mu.Lock()
 				for _, k := range req.ReviewKeys {
 					cp.suppressed[k] = true
@@ -1676,121 +1756,24 @@ func TestAwaitedPathRefusalReviewWaitsForActiveSingleUseAsk(t *testing.T) {
 					Result:     &hitl.DecisionResult{Approved: false},
 				})
 			},
-			wantSecondCard: false,
-			wantAnswers: func(target string) []confine.AccessReview {
-				return []confine.AccessReview{{Access: confine.AccessWrite, Path: target, Answer: confine.AccessDeclined}}
-			},
-			wantChatGrant: false,
+			wantSecondCard: false, wantAnswer: confine.AccessDeclined, wantChatGrant: false,
 		},
 		{
 			name: "expired",
-			resolveCall1: func(t *testing.T, cp *controllablePendingCheckpoints, _ *settings.RuleApprovalGate, _ hitl.CheckpointRequest, _ context.CancelFunc) {
+			resolveCall1: func(_ *testing.T, cp *controllablePendingCheckpoints, _ *settings.RuleApprovalGate, _ hitl.CheckpointRequest, _ context.CancelFunc) {
 				cp.resolve("cp-1", &hitl.CheckpointResponse{Status: hitl.DecisionStatusExpired})
 			},
-			wantSecondCard: true,
-			wantAnswers: func(target string) []confine.AccessReview {
-				return []confine.AccessReview{{Access: confine.AccessWrite, Path: target, Answer: confine.AccessDeclined}}
-			},
-			wantChatGrant: false,
+			wantSecondCard: true, wantAnswer: confine.AccessDeclined, wantChatGrant: false,
 		},
 		{
 			name: "call_1_canceled",
-			resolveCall1: func(t *testing.T, _ *controllablePendingCheckpoints, _ *settings.RuleApprovalGate, _ hitl.CheckpointRequest, cancel1 context.CancelFunc) {
+			resolveCall1: func(_ *testing.T, _ *controllablePendingCheckpoints, _ *settings.RuleApprovalGate, _ hitl.CheckpointRequest, cancel1 context.CancelFunc) {
 				cancel1()
 			},
-			wantSecondCard: true,
-			wantAnswers: func(target string) []confine.AccessReview {
-				return []confine.AccessReview{{Access: confine.AccessWrite, Path: target, Answer: confine.AccessApproved}}
-			},
-			wantChatGrant: false,
+			wantSecondCard: true, wantAnswer: confine.AccessApproved, wantChatGrant: false,
 		},
 	}
-
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			broker, cp, auth, projectDir, outsideDir := newBrokerWithAuthority(t)
-			target := filepath.Join(outsideDir, "out.bin")
-
-			ctx1, cancel1 := context.WithCancel(t.Context())
-			defer cancel1()
-			call1Done := make(chan command.SandboxWriteRootResult, 1)
-			go func() {
-				res, _ := broker.Authorize(ctx1, command.SandboxWriteRootAsk{
-					SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
-					ProjectDir: projectDir, ToolName: "command", Command: "build",
-					ProposedWriteRoot: target,
-				})
-				call1Done <- res
-			}()
-			testutil.WaitFor(t, "call-1 opens cp-1 with single-use option", func() bool { return cp.pollCount("cp-1") >= 1 })
-
-			// A detached review returns at once without opening a second card.
-			detached := awaitedWriteReview(projectDir, target, "call-detached")
-			detached.Await = false
-			if got := broker.ReviewPathRefusals(t.Context(), detached); len(got) != 0 {
-				t.Fatalf("detached call returned %+v, want none", got)
-			}
-			if cp.count() != 1 {
-				t.Fatalf("detached call opened %d cards, want 1", cp.count())
-			}
-
-			// Call 2 awaits the active ask without holding the lock and without opening cp-2 yet.
-			call2Done := make(chan []confine.AccessReview, 1)
-			go func() {
-				call2Done <- broker.ReviewPathRefusals(t.Context(), awaitedWriteReview(projectDir, target, "call-2"))
-			}()
-			testutil.WaitFor(t, "call-1 still owns the sole card", func() bool { return cp.pollCount("cp-1") >= 2 })
-			select {
-			case got := <-call2Done:
-				t.Fatalf("awaited call-2 returned early while call-1 was still asking: %+v", got)
-			default:
-			}
-			if cp.count() != 1 {
-				t.Fatalf("call-2 opened a second card before call-1 ended: %d", cp.count())
-			}
-
-			cp.mu.Lock()
-			req1 := cp.requests[0]
-			cp.mu.Unlock()
-			tc.resolveCall1(t, cp, auth, req1, cancel1)
-			<-call1Done
-
-			if tc.wantSecondCard {
-				testutil.WaitFor(t, "call-2 opens its own cp-2", func() bool { return cp.count() >= 2 && cp.pollCount("cp-2") >= 1 })
-				if grants := auth.PathGrants("sess-1", "proj-1"); len(grants) != 0 {
-					t.Fatalf("unauthorized chat grant installed before cp-2 was answered: %+v", grants)
-				}
-				want := tc.wantAnswers(target)
-				if want[0].Answer == confine.AccessApproved {
-					cp.resolve("cp-2", &hitl.CheckpointResponse{
-						Status: hitl.DecisionStatusApproved,
-						Result: &hitl.DecisionResult{Approved: true},
-					})
-				} else {
-					cp.resolve("cp-2", &hitl.CheckpointResponse{
-						Status:     hitl.DecisionStatusRejected,
-						ResolvedBy: authzledger.ResolvedByHuman,
-						Result:     &hitl.DecisionResult{Approved: false},
-					})
-				}
-			}
-
-			got := <-call2Done
-			want := tc.wantAnswers(target)
-			if !slices.Equal(got, want) {
-				t.Fatalf("call-2 answers = %+v, want %+v", got, want)
-			}
-			wantCards := 1
-			if tc.wantSecondCard {
-				wantCards = 2
-			}
-			if cp.count() != wantCards {
-				t.Fatalf("total cards = %d, want %d", cp.count(), wantCards)
-			}
-			hasGrant := len(auth.PathGrants("sess-1", "proj-1")) > 0
-			if hasGrant != tc.wantChatGrant {
-				t.Fatalf("chat write grant installed = %v, want %v", hasGrant, tc.wantChatGrant)
-			}
-		})
+		t.Run(tc.name, func(t *testing.T) { runSingleUseOverlapCase(t, tc) })
 	}
 }
