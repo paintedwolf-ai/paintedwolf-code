@@ -116,7 +116,10 @@ func reconcileStaleSandboxCandidate(
 		}
 		info, err := adapter.BoundedLstatIn(dir.project, dir.jobID)
 		if err == nil {
-			return !dir.metadataOnly && info.IsDir(), nil
+			if !info.IsDir() {
+				return false, fmt.Errorf("expected worker directory: %s", dir.root)
+			}
+			return !dir.metadataOnly, nil
 		}
 		if !errors.Is(err, os.ErrNotExist) {
 			return false, err

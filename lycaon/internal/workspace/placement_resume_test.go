@@ -115,6 +115,14 @@ func TestPlacementOtherDiskAtSameMountPoint(t *testing.T) {
 	if err != nil || string(data) != "first" {
 		t.Fatalf("first worker edit: %q err=%v", data, err)
 	}
+	if err := f.mgr.DestroyWorkerWorkspace(t.Context(), old); !errors.Is(err, ErrBranchRetained) || errors.Is(err, errPublishedCopy) {
+		t.Fatalf("release with unpublished edit: %v", err)
+	}
+	edit := filepath.Join(old.Root, "edit")
+	if kept, err := os.ReadFile(edit); err != nil || string(kept) != "first" {
+		t.Fatalf("unpublished edit after release: %q err=%v", kept, err)
+	}
+	testutil.FailErr(t, "undo worker edit", os.Remove(edit))
 	testutil.FailErr(t, "finish first worker", f.mgr.DestroyWorkerWorkspace(t.Context(), old))
 }
 

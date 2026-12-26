@@ -72,6 +72,14 @@ func TestPlacementRefusesToReplaceAnOccupiedBranch(t *testing.T) {
 	if err != nil || string(data) != "worker edit" {
 		t.Fatalf("original worker after refused claim: data=%q err=%v", data, err)
 	}
+	if err := f.mgr.DestroyWorkerWorkspace(t.Context(), binding); !errors.Is(err, ErrBranchRetained) || errors.Is(err, errPublishedCopy) {
+		t.Fatalf("release with unpublished edit: %v", err)
+	}
+	edit := filepath.Join(binding.Root, "file")
+	if kept, err := os.ReadFile(edit); err != nil || string(kept) != "worker edit" {
+		t.Fatalf("unpublished edit after release: %q err=%v", kept, err)
+	}
+	testutil.FailErr(t, "undo worker edit", os.WriteFile(edit, []byte("source"), 0o644))
 	testutil.FailErr(t, "finish worker", f.mgr.DestroyWorkerWorkspace(t.Context(), binding))
 }
 

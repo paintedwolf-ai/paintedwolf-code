@@ -33,6 +33,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -83,6 +84,10 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 	services.Queue.Branches.SetWorkerWorkspaceManager(manager)
 
 	records := workerrecords.New(database)
+	services.Queue.Branches.SetWorkerLanes(&WorkerLanes{
+		Lanes: workerlane.New(manager, records), Records: records,
+		State: workerlane.NewM14State(services.Tasks), Checkpoints: recCoord,
+	})
 	decisions := sessiondecisions.NewSQL(database)
 	ops := &workerops.Service{
 		Reader:     workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},
