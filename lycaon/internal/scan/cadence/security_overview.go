@@ -84,7 +84,7 @@ func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, l
 		out.Scanners = append(out.Scanners, state)
 		executions[meta.ID] = execution
 	}
-	out.Coverage = overviewCoverage(out.LastFull, out.Scanners, executions)
+	out.Coverage = overviewCoverage(canonical, out.LastFull, out.Scanners, executions)
 	sort.Slice(out.Scanners, func(i, j int) bool { return out.Scanners[i].ID < out.Scanners[j].ID })
 	if store := c.Coordinator.SnapshotStore(); store != nil && baselineID != "" {
 		if snapshot, err := store.Get(ctx, baselineID); err == nil {
@@ -142,7 +142,7 @@ func currentFullPasses(passes []scanbase.FullPass) (running, last *scanbase.Full
 }
 
 // Coverage follows the current scanner selection and execution identities.
-func overviewCoverage(last *api.SecurityFullPass, scanners []api.SecurityScannerState, executions map[string]string) api.ScanCoverageStatus {
+func overviewCoverage(canonical string, last *api.SecurityFullPass, scanners []api.SecurityScannerState, executions map[string]string) api.ScanCoverageStatus {
 	if last == nil {
 		return api.ScanCoveragePartial
 	}
@@ -155,6 +155,9 @@ func overviewCoverage(last *api.SecurityFullPass, scanners []api.SecurityScanner
 		available++
 		for _, member := range last.Members {
 			if member.ScannerID != scanner.ID || member.Scan == nil || member.Scan.Status != api.CodeScanStatusComplete {
+				continue
+			}
+			if canonical != "" && member.Scan.CanonicalPath != "" && member.Scan.CanonicalPath != canonical {
 				continue
 			}
 			current := executions[scanner.ID]
