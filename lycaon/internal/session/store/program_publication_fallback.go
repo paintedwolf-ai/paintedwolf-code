@@ -166,6 +166,15 @@ func mergeAnnouncedUnpackFiles(prev, next []evidence.AnnouncedUnpackFile) []evid
 	return merged
 }
 
+func appendUniqueURL(dst []string, u string) []string {
+	for _, existing := range dst {
+		if existing == u {
+			return dst
+		}
+	}
+	return append(dst, u)
+}
+
 // resolveAnnouncedUnpackOrigins filters announced unpack files against current
 // disk state so only files actually created or replaced receive origins.
 func resolveAnnouncedUnpackOrigins(announced []evidence.AnnouncedUnpackFile) []evidence.FileOrigin {
