@@ -160,7 +160,8 @@ func ExecuteFailureCode(err error) string {
 	if errors.Is(err, workspace.ErrWorkspaceStorageExhausted) {
 		return "worker_workspace_disk_full"
 	}
-	if _, missing := errors.AsType[*workspace.MissingRepositoryError](err); missing || errors.Is(err, ErrWorkerBranchClaimFailed) || errors.Is(err, workerworkspace.ErrTaskUnavailable) {
+	var unreadable *workspace.BranchUnreadableError
+	if _, missing := errors.AsType[*workspace.MissingRepositoryError](err); missing || errors.As(err, &unreadable) || errors.Is(err, ErrWorkerBranchClaimFailed) || errors.Is(err, workerworkspace.ErrTaskUnavailable) {
 		return "worker_workspace_unavailable"
 	}
 	if errors.Is(err, promptloop.ErrOwnerUnsettled) {
@@ -251,7 +252,8 @@ func executionErrorRetryable(err error) bool {
 	if errors.As(err, &thinking) {
 		return false
 	}
-	if errors.As(err, &permanent) || errors.Is(err, context.Canceled) || errors.Is(err, lifecycle.ErrStopping) || errors.Is(err, ErrClaimLost) {
+	var unreadable *workspace.BranchUnreadableError
+	if errors.As(err, &permanent) || errors.As(err, &unreadable) || errors.Is(err, context.Canceled) || errors.Is(err, lifecycle.ErrStopping) || errors.Is(err, ErrClaimLost) {
 		return false
 	}
 	if empty, ok := failure.AsProviderEmptyCompletion(err); ok && !empty.Retryable {

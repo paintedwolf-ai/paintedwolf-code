@@ -31,7 +31,7 @@ func resolveValidatedObjectDirs(commonDir, gitDir string, allowed []string) ([]s
 	if err != nil || linfo.Mode()&fs.ModeSymlink != 0 {
 		return nil, unauthorizedGitError("invalid alternates file")
 	}
-	raw, err := os.ReadFile(altPath)
+	raw, err := gitrepo.File(altPath).Read(gitrepo.MaxConfigBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +50,7 @@ func resolveValidatedObjectDirs(commonDir, gitDir string, allowed []string) ([]s
 		}
 		cleanTarget := canonicalGitPath(target)
 		if !isPathUnderAllowed(cleanTarget, allowed) {
-			return nil, unauthorizedGitError("alternate object directory outside granted roots")
+			return nil, unauthorizedGit(&privategit.BorrowedObjectsError{Folder: cleanTarget})
 		}
 		dirs = append(dirs, cleanTarget)
 	}
@@ -112,14 +112,18 @@ func populateSanitizedPrivateGitMetadata(gitDir, commonDir, stageDir string) (st
 		}
 	}
 	headRef := "ref: refs/heads/main\n"
-	if rawHead, err := os.ReadFile(filepath.Join(gitDir, "HEAD")); err == nil {
+	rawHead, err := gitrepo.File(filepath.Join(gitDir, "HEAD")).Read(gitrepo.MaxRefBytes)
+	switch {
+	case err == nil:
 		headRef = strings.TrimSpace(string(rawHead)) + "\n"
+	case !errors.Is(err, fs.ErrNotExist):
+		return "", err
 	}
 	if err := os.WriteFile(filepath.Join(stageDir, "HEAD"), []byte(headRef), 0o600); err != nil {
 		return "", err
 	}
 	_ = streamCopyIfPresent(filepath.Join(gitDir, "index"), filepath.Join(stageDir, "index"))
-	shared, err := privategit.SharedIndexNames(gitDir)
+	shared, err := privategit.SharedIndexNames(os.DirFS(gitDir))
 	if err != nil {
 		return "", err
 	}
@@ -131,7 +135,10 @@ func populateSanitizedPrivateGitMetadata(gitDir, commonDir, stageDir string) (st
 	_ = streamCopyIfPresent(filepath.Join(commonDir, "packed-refs"), filepath.Join(stageDir, "packed-refs"))
 	_ = streamCopyIfPresent(filepath.Join(commonDir, "info", "exclude"), filepath.Join(stageDir, "info", "exclude"))
 
-	cfgRaw, _ := os.ReadFile(filepath.Join(commonDir, "config"))
+	cfgRaw, err := gitrepo.File(filepath.Join(commonDir, "config")).Read(gitrepo.MaxConfigBytes)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
 	sanitized, err := privategit.SanitizeGitConfig(cfgRaw)
 	if err != nil {
 		return "", err
@@ -147,7 +154,7 @@ func populateSanitizedPrivateGitMetadata(gitDir, commonDir, stageDir string) (st
 }
 
 func streamCopyIfPresent(src, dst string) error {
-	in, err := os.Open(src)
+	in, err := gitrepo.File(src).Open()
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
@@ -253,4 +260,8 @@ func unauthorizedGitError(diag string) error {
 		Diagnostic: diag,
 		Cause:      privategit.ErrUnauthorizedGitTarget,
 	}
+}
+
+func unauthorizedGit(cause error) error {
+	return &AdapterError{AdapterID: AdapterEagerCopy, Op: "seed_git", ReasonCode: ReasonUnauthorizedRoot, Diagnostic: cause.Error(), Cause: cause}
 }

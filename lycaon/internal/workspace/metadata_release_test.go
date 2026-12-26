@@ -22,7 +22,7 @@ func TestWorkerMetadataSurvivesEveryInterruptedRemoval(t *testing.T) {
 	testutil.FailErr(t, "prepare worker", err)
 	testutil.FailErr(t, "source snapshot", workspacebaseline.SaveBranchSourceSnapshot(b.Root, &workspacebaseline.SourceSnapshot{}))
 	TouchBranchUse(b.Root)
-	_, err = PublishBranchCheckpoint(ctx, b.Root)
+	_, err = PublishBranchCheckpoint(ctx, manager.stateRoot, b.Root)
 	testutil.FailErr(t, "publish worker", err)
 	dir := enginepaths.MetaDirForBranchRoot(b.Root)
 	// Model a stop between creating a staging file and replacing its target.
@@ -82,7 +82,7 @@ func TestDeferredDisposalReleasesItsJournalWithTheMetadata(t *testing.T) {
 	m := newMaterializedManager(t, branches, HostSelector(), nil)
 	b, err := m.CreateWorkerWorkspace(ctx, source, "prior")
 	testutil.FailErr(t, "prepare prior worker", err)
-	id, err := PublishBranchCheckpoint(ctx, b.Root)
+	id, err := PublishBranchCheckpoint(ctx, m.stateRoot, b.Root)
 	testutil.FailErr(t, "publish prior worker", err)
 	dir := enginepaths.MetaDirForBranchRoot(b.Root)
 	saved := filepath.Join(dir, "saved")

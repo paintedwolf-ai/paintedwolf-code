@@ -264,8 +264,9 @@ def expected_end(entry, now):
     return end if end > now else None
 
 
-def shadow_start(waiter, running, now):
+def shadow_start(waiter, running, now, *, capacity_limit=None):
     """The earliest time the running work lets `waiter` start, or None when that cannot be predicted."""
+    limit = capacity() if capacity_limit is None else capacity_limit
     start = now
     for entry in running:
         if resource_conflict(waiter, entry):
@@ -273,7 +274,7 @@ def shadow_start(waiter, running, now):
             if end is None:
                 return None
             start = max(start, end)
-    free = capacity() - sum(entry["workers"] for entry in running)
+    free = limit - sum(entry["workers"] for entry in running)
     if free >= minimum(waiter):
         return start
     for entry in sorted(running, key=lambda item: expected_end(item, now) or float("inf")):
@@ -321,23 +322,26 @@ def _entry_lock_source(entry):
     return lock_source(entry.get("name", ""), entry)
 
 
-def explain_block(candidate, records, now=None):
+def explain_block(candidate, records, now=None, *, capacity_limit=None):
     """Structured admission check shared by execution and status. Returns None when admissible."""
     now = time.time() if now is None else now
-    candidate = allocated(candidate, records, capacity())
+    limit = capacity() if capacity_limit is None else capacity_limit
+    candidate = allocated(candidate, records, limit)
     running = [entry for entry in records if entry["state"] == "running"]
     used = sum(entry["workers"] for entry in running)
-    free = max(0, capacity() - used)
+    free = max(0, limit - used)
     for entry in running:
         if resource_conflict(candidate, entry):
             return {
+                "kind": "lock",
                 "reason": f"resource held by {entry['name']} ({entry['ticket']})",
                 "blocking_ticket": entry["ticket"],
                 "relevant_lock": _conflict_lock(candidate, entry),
                 "lock_source": _entry_lock_source(entry),
             }
-    if used + candidate["workers"] > capacity():
+    if used + candidate["workers"] > limit:
         return {
+            "kind": "capacity",
             "reason": "worker capacity",
             "required_workers": candidate["workers"],
             "free_workers": free,
@@ -348,11 +352,12 @@ def explain_block(candidate, records, now=None):
             continue
         # Running work the waiter conflicts with must finish before it starts, freeing those workers.
         beside = sum(other["workers"] for other in running if not resource_conflict(entry, other))
-        if not (resource_conflict(candidate, entry) or beside + entry["workers"] + candidate["workers"] > capacity()):
+        if not (resource_conflict(candidate, entry) or beside + entry["workers"] + candidate["workers"] > limit):
             continue
-        start = shadow_start(entry, running, now)
+        start = shadow_start(entry, running, now, capacity_limit=limit)
         if estimate is None or start is None or now + estimate > start:
             detail = {
+                "kind": "earlier_operation",
                 "reason": f"earlier operation: {entry['name']} ({entry['ticket']})",
                 "blocking_ticket": entry["ticket"],
                 "earlier_operation": {"ticket": entry["ticket"], "name": entry["name"]},
@@ -369,10 +374,10 @@ def explain_block(candidate, records, now=None):
     return None
 
 
-def blocked_reason(candidate, records, now=None):
+def blocked_reason(candidate, records, now=None, *, capacity_limit=None):
     """Admission is FIFO per conflict. Later work passes an earlier waiter it would delay only when its
     estimated completion falls before that waiter could start anyway."""
-    detail = explain_block(candidate, records, now)
+    detail = explain_block(candidate, records, now, capacity_limit=capacity_limit)
     return detail["reason"] if detail is not None else None
 
 
@@ -392,6 +397,7 @@ class Reservation:
                       "state": "queued", "pid": os.getpid(), "owner_identity": owner_identity(os.getpid())}
         if flexible and "floor" in spec:
             self.entry["floor"] = spec["floor"]
+        self.entry["effective_min"] = minimum(self.entry)
         if metadata:
             for key in ("label", "scheduler_revision", "lock_source"):
                 if metadata.get(key) is not None:
@@ -429,17 +435,22 @@ class Reservation:
                 return {"at": time.time(), "workers": remaining}
 
     def try_acquire(self):
-        """One admission attempt; the reservation stays queued when blocked."""
+        """One admission attempt through the unified decision path; stays queued when blocked."""
+        from verification_lifecycle.admission import decide_operation
         with self.queue.locked():
             records = entries(self.queue, self.lock_file)
-            candidate = allocated(self.entry, records, capacity())
-            reason = blocked_reason(candidate, records)
-            self.entry["blocked_on"] = reason
-            if reason is None:
-                self.entry.update(candidate, state="running", started_at=time.time(), blocked_on=None,
-                                  admitted_workers=candidate["workers"])
+            decision = decide_operation(self.entry, records)
+            blocker = decision["first_blocker"]
+            self.entry["blocked_on"] = blocker["reason"] if blocker is not None else None
+            if decision["admission_state"] == "admissible":
+                workers = decision["planned_grant"]
+                update = {"workers": workers}
+                if workers != self.entry["workers"]:
+                    update["estimate"] = None
+                self.entry.update(update, state="running", started_at=time.time(), blocked_on=None,
+                                  admitted_workers=workers)
             self.write()
-            return reason is None
+            return decision["admission_state"] == "admissible"
 
     def acquire(self, interested):
         """Interest is rechecked once admitted: the release that admitted this work may have answered the

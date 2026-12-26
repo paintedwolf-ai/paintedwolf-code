@@ -126,6 +126,9 @@ func (a *EagerCopyAdapter) Prepare(ctx context.Context, req PrepareRequest) (*Pr
 	if err != nil {
 		return nil, err
 	}
+	if err := req.checkWorkerFolder(); err != nil {
+		return nil, err
+	}
 	runtimeViewDir, backingDir, err := initViewDirs(req.ViewID, req.RuntimeDir, req.BackingDir)
 	if err != nil {
 		return nil, &AdapterError{AdapterID: AdapterEagerCopy, Op: "prepare", ReasonCode: ReasonMountDenied, Diagnostic: err.Error(), Cause: err}

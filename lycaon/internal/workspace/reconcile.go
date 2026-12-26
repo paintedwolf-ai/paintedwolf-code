@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 // SandboxSettler proves nothing recorded can still reach a worker's data. An error
@@ -30,6 +32,7 @@ func ReconcileStaleSandboxes(
 ) (removed int, err error) {
 	stateRoot := filepath.Dir(strings.TrimSpace(branchRoot))
 	listing, err := listAllSandboxEntries(stateRoot, branchRoot, primaryDir)
+	defer listing.close()
 	if err != nil {
 		return 0, err
 	}
@@ -37,9 +40,9 @@ func ReconcileStaleSandboxes(
 	if err != nil {
 		return 0, err
 	}
-	sort.Slice(listing, func(i, j int) bool {
-		modI, errI := sandboxDirModTime(listing[i].root)
-		modJ, errJ := sandboxDirModTime(listing[j].root)
+	sort.Slice(listing.jobs, func(i, j int) bool {
+		modI, errI := sandboxDirModTime(listing.jobs[i])
+		modJ, errJ := sandboxDirModTime(listing.jobs[j])
 		if errI != nil {
 			return false
 		}
@@ -49,7 +52,7 @@ func ReconcileStaleSandboxes(
 		return modI.Before(modJ)
 	})
 	var blocked []error
-	for _, dir := range listing {
+	for _, dir := range listing.jobs {
 		if err := ctx.Err(); err != nil {
 			return removed, errors.Join(append(blocked, err)...)
 		}
@@ -83,14 +86,14 @@ func reconcileStaleSandboxCandidate(
 		return false, nil, err
 	}
 	defer releaseLifecycle()
-	releaseUse, err := tryExclusiveBranchUse(dir.root)
+	releaseUse, err := tryExclusiveBranchUse(dir.project, dir.root)
 	if errors.Is(err, ErrBranchInUse) {
 		return false, nil, nil
 	}
 	if err != nil {
 		return false, nil, err
 	}
-	releaseProvision, err := tryWorkspaceProvisionLock(dir.root)
+	releaseProvision, err := tryWorkspaceProvisionLock(dir.project, dir.jobID)
 	if errors.Is(err, ErrBranchInUse) {
 		releaseUse()
 		return false, nil, nil
@@ -111,7 +114,7 @@ func reconcileStaleSandboxCandidate(
 		if _, keep := latest[dir.jobID]; keep && !placedTreeSuperseded(stateRoot, dir.root) {
 			return false, nil
 		}
-		info, err := adapter.BoundedLstat(dir.root)
+		info, err := adapter.BoundedLstatIn(dir.project, dir.jobID)
 		if err == nil {
 			return !dir.metadataOnly && info.IsDir(), nil
 		}
@@ -121,7 +124,7 @@ func reconcileStaleSandboxCandidate(
 		if enginepaths.WorkerPlacementFolderOf(dir.root) == "" && branchIsPlaced(stateRoot, dir.root) {
 			return false, nil
 		}
-		_, err = os.Lstat(enginepaths.MetaDirForBranchRoot(dir.root))
+		_, err = dir.project.Lstat(dir.jobID + enginepaths.JobMetaDirSuffix)
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}
@@ -131,7 +134,7 @@ func reconcileStaleSandboxCandidate(
 		releaseFileLocks()
 		return false, nil, err
 	}
-	metadata, err := sweepFolder(ctx, dir.root, settle, eligible)
+	metadata, err := sweepFolder(ctx, stateRoot, dir.project, dir.root, settle, eligible)
 	releaseFileLocks()
 	if err != nil {
 		return false, err, nil
@@ -139,7 +142,7 @@ func reconcileStaleSandboxCandidate(
 	if metadata != metadataGone {
 		return metadata == metadataKept, nil, nil
 	}
-	removeBranchLocks(dir.root)
+	removeHeldLocks(dir.project, dir.jobID)
 	if err := forgetPlacedBranch(ctx, stateRoot, dir.root); err != nil {
 		return false, nil, err
 	}
@@ -151,8 +154,8 @@ func reconcileStaleSandboxCandidate(
 	return true, nil, nil
 }
 
-func sweepFolder(ctx context.Context, root string, settle SandboxSettler, eligible func() (bool, error)) (metadataResult, error) {
-	result, err := releaseFolder(ctx, settle, &Binding{
+func sweepFolder(ctx context.Context, stateRoot string, project *os.Root, root string, settle SandboxSettler, eligible func() (bool, error)) (metadataResult, error) {
+	result, err := releaseFolder(ctx, stateRoot, project, settle, &Binding{
 		Root: root,
 		ID:   jobIDForBranch(root),
 		ReleaseReference: func(*recovery.WorkingProof) (bool, error) {
@@ -174,6 +177,22 @@ var ErrBranchMounted = errors.New("worker branch tree is mounted")
 // directory beneath it. It reads kernel facts, so it holds even when records are missing:
 // recursive removal through a live mount would delete the worker's result.
 func RefuseMountedBranch(root string) error {
+	project, err := os.OpenRoot(fspath.DirectoryRootPath(filepath.Dir(root)))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = project.Close() }()
+	return refuseMountedProject(project, filepath.Base(root))
+}
+
+func refuseMountedProject(project *os.Root, jobID string) error {
+	if err := checkProject(project); err != nil {
+		return err
+	}
+	root := filepath.Join(project.Name(), jobID)
 	mounted, err := adapter.MountBoundaryPresent(root)
 	if err != nil {
 		return err
@@ -181,18 +200,20 @@ func RefuseMountedBranch(root string) error {
 	if mounted {
 		return fmt.Errorf("%w: %s", ErrBranchMounted, root)
 	}
-	entries, err := os.ReadDir(root)
+	job, err := workerplacement.OpenDirectory(project, jobID)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("%w: %s: %w", ErrBranchMounted, root, err)
 	}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		child := filepath.Join(root, entry.Name())
+	defer func() { _ = job.Close() }()
+	names, err := workerplacement.DirectoryNames(job)
+	if err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrBranchMounted, root, err)
+	}
+	for _, name := range names {
+		child := filepath.Join(root, name)
 		mounted, err := adapter.MountBoundaryPresent(child)
 		if err != nil {
 			return err
@@ -201,45 +222,52 @@ func RefuseMountedBranch(root string) error {
 			return fmt.Errorf("%w: %s", ErrBranchMounted, child)
 		}
 	}
-	return nil
+	return checkProject(project)
 }
 
 type sandboxDir struct {
+	project      *os.Root
 	jobID        string
 	root         string
 	metadataOnly bool
 }
 
-// The tree and its adjacent record describe one candidate, including
-// when a previous cleanup removed the tree but stopped before the record.
-func listSandboxEntries(branchRoot, primaryDir string) ([]sandboxDir, error) {
-	parent := enginepaths.ProjectBranchDir(branchRoot, primaryDir)
-	entries, err := os.ReadDir(parent)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+type sandboxListing struct {
+	projects []*os.Root
+	jobs     []sandboxDir
+}
+
+func (listing sandboxListing) close() {
+	for _, project := range listing.projects {
+		_ = project.Close()
 	}
+}
+
+func listSandboxEntries(project *os.Root) (sandboxListing, error) {
+	parent := filepath.Clean(project.Name())
+	entries, err := projectDirectories(project)
 	if err != nil {
-		return nil, err
+		if os.IsNotExist(err) {
+			return sandboxListing{}, nil
+		}
+		return sandboxListing{}, err
 	}
 	trees := make(map[string]bool)
 	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		job, meta := strings.CutSuffix(entry.Name(), enginepaths.JobMetaDirSuffix)
+		job, meta := strings.CutSuffix(entry.name, enginepaths.JobMetaDirSuffix)
 		if job != "" {
 			trees[job] = trees[job] || !meta
 		}
 	}
 	dirs := make([]sandboxDir, 0, len(trees))
 	for job, present := range trees {
-		dirs = append(dirs, sandboxDir{jobID: job, root: filepath.Join(parent, job), metadataOnly: !present})
+		dirs = append(dirs, sandboxDir{project: project, jobID: job, root: filepath.Join(parent, job), metadataOnly: !present})
 	}
-	return dirs, nil
+	return sandboxListing{jobs: dirs}, nil
 }
 
-func sandboxDirModTime(root string) (time.Time, error) {
-	info, err := adapter.BoundedLstat(root)
+func sandboxDirModTime(dir sandboxDir) (time.Time, error) {
+	info, err := adapter.BoundedLstatIn(dir.project, dir.jobID)
 	if err != nil {
 		return time.Time{}, err
 	}

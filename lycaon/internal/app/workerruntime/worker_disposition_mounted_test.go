@@ -54,7 +54,7 @@ func checkMountedPublication(t *testing.T, host realEngineHost, end, edit string
 	testutil.FailErr(t, "edit", os.WriteFile(file, []byte("published\n"), 0o644))
 	gittest.CommitAll(t, root, "published")
 	if end == "stop" {
-		_, err := workspace.PublishBranchCheckpoint(ctx, root)
+		_, err := workspace.PublishBranchCheckpoint(ctx, f.stateRoot, root)
 		testutil.FailErr(t, "seal before stopping", err)
 	} else {
 		won, err := f.engine.Queue.Complete(ctx, task, api.WorkerResult{Status: "complete"})

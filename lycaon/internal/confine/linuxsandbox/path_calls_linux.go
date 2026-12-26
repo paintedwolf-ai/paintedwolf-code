@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -163,6 +164,12 @@ func (s *supervisor) readPathCall(target *targetProcess, n seccompNotif, a pathA
 	caller := target.caller
 	call.Path = selfRelative(call.Path, caller.nsPid, caller.nsTid)
 	call.NewPath = selfRelative(call.NewPath, caller.nsPid, caller.nsTid)
+	if a.op == callOpen && filepath.Clean(call.Path) == "/dev/tty" {
+		var errno unix.Errno
+		if call.Path, errno = controllingTerminal(target.pid); errno != 0 {
+			return call, nil, errno
+		}
+	}
 	call.Umask = caller.umask
 	// Each name resolves from the directory the caller named, its working
 	// directory when it named none; the kernel ignores it for an absolute path.

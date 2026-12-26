@@ -35,7 +35,8 @@ func CheckpointStoreDirForTask(task *api.WorkerTask) string {
 // An unsettled round compares its live files to the inherited publication.
 // A settled round always reads its own result, even after the lane advances.
 type taskPublication struct {
-	dir, id, start string
+	meta      workspace.JobMeta
+	id, start string
 }
 
 func taskBranchCheckpoint(ctx context.Context, task *api.WorkerTask) (taskPublication, error) {
@@ -58,7 +59,8 @@ func taskBranchCheckpoint(ctx context.Context, task *api.WorkerTask) (taskPublic
 			return taskPublication{start: start}, err
 		}
 	}
-	dir, id, err := workspace.ReadBranchCheckpoint(task.WorkspaceRoot)
+	meta, err := workspace.ReadBranchMeta(task.WorkspaceStateRoot, task.WorkspaceRoot)
+	id := meta.LastPublishedCheckpointID
 	if err != nil {
 		return taskPublication{}, err
 	}
@@ -70,7 +72,7 @@ func taskBranchCheckpoint(ctx context.Context, task *api.WorkerTask) (taskPublic
 			id, err = round.PublishedCheckpoint(id)
 		}
 	}
-	return taskPublication{dir: dir, id: id}, err
+	return taskPublication{meta: meta, id: id}, err
 }
 
 var (
@@ -104,14 +106,13 @@ func openTaskPublication(ctx context.Context, task *api.WorkerTask, checkpointID
 			return nil, checkpoint.Manifest{}, selected.start, false, nil
 		}
 		checkpointID = selected.id
-	} else if selected.dir == "" {
+	} else if selected.id == "" {
 		return nil, checkpoint.Manifest{}, "", false, checkpoint.ErrStalePreviewCheckpointChanged
 	}
-	store, err := checkpoint.NewStore(selected.dir)
-	if err != nil {
-		return nil, checkpoint.Manifest{}, "", true, err
+	store, manifest, err := selected.meta.OpenPublication(task.WorkspaceStateRoot, checkpointID)
+	if checkpointID == selected.id {
+		err = observeResult(task, err)
 	}
-	manifest, err := store.LoadManifest(checkpointID)
 	if err != nil {
 		return nil, checkpoint.Manifest{}, "", true, err
 	}
@@ -142,7 +143,7 @@ func inspectWorkerResult(ctx context.Context, task *api.WorkerTask, roots []proj
 	if task == nil || task.WorkspaceRoot == "" {
 		return workspace.BranchChanges{}, nil, errors.New("worker overlay unavailable")
 	}
-	evidence := workspace.BranchEvidence{Baseline: task.WorkspaceBaselinePath, Roots: roots}
+	evidence := workspace.BranchEvidence{StateRoot: task.WorkspaceStateRoot, Baseline: task.WorkspaceBaselinePath, Roots: roots}
 	_, manifest, start, published, err := openTaskPublication(ctx, task, checkpointID)
 	evidence.StartCheckpointID = start
 	if err != nil {
@@ -164,11 +165,11 @@ func inspectWorkerResult(ctx context.Context, task *api.WorkerTask, roots []proj
 // OverlayTree compares a running worker's branch with its base for its own tools, over the paths
 // promotion would consider. A layered branch answers from its view; a branch of an earlier format
 // answers from the baseline sealed when its leg began.
-type OverlayTree struct{}
+type OverlayTree struct{ StateRoot string }
 
 // TreeChanges returns the promotion candidates and how each changed.
-func (OverlayTree) TreeChanges(ctx context.Context, tree tools.SourceTree) ([]workspacebaseline.Change, error) {
-	if changes, ok, err := workspace.BranchTreeChanges(ctx, tree.BranchRoot, tree.Roots); ok {
+func (o OverlayTree) TreeChanges(ctx context.Context, tree tools.SourceTree) ([]workspacebaseline.Change, error) {
+	if changes, ok, err := workspace.BranchTreeChanges(ctx, o.StateRoot, tree.BranchRoot, tree.Roots); ok {
 		if err != nil {
 			return nil, err
 		}
@@ -197,11 +198,11 @@ func admittedChanges(roots []projectroot.RootRef, changes []workspacebaseline.Ch
 }
 
 // TreePathChange compares one path. A path promotion omits reads as unchanged.
-func (OverlayTree) TreePathChange(ctx context.Context, tree tools.SourceTree, path string) (workspacebaseline.PathComparison, error) {
+func (o OverlayTree) TreePathChange(ctx context.Context, tree tools.SourceTree, path string) (workspacebaseline.PathComparison, error) {
 	if !overlayTreeAdmits(tree.Roots, path) {
 		return workspacebaseline.PathComparison{}, nil
 	}
-	if comparison, ok, err := workspace.BranchPathChange(ctx, tree.BranchRoot, tree.Roots, path); ok {
+	if comparison, ok, err := workspace.BranchPathChange(ctx, o.StateRoot, tree.BranchRoot, tree.Roots, path); ok {
 		return comparison, err
 	}
 	baseline, err := workspacebaseline.Open(ctx, tree.BaselinePath, workspacebaseline.ContentStore(tree.BaselinePath))
@@ -213,8 +214,8 @@ func (OverlayTree) TreePathChange(ctx context.Context, tree tools.SourceTree, pa
 }
 
 // TreeMovesUnchanged compares content hashes; a baseline stays open for all of them.
-func (OverlayTree) TreeMovesUnchanged(ctx context.Context, tree tools.SourceTree, moves []workspacebaseline.PathMove) (map[workspacebaseline.PathMove]bool, error) {
-	if unchanged, ok, err := workspace.BranchMovesUnchanged(ctx, tree.BranchRoot, tree.Roots, moves); ok {
+func (o OverlayTree) TreeMovesUnchanged(ctx context.Context, tree tools.SourceTree, moves []workspacebaseline.PathMove) (map[workspacebaseline.PathMove]bool, error) {
+	if unchanged, ok, err := workspace.BranchMovesUnchanged(ctx, o.StateRoot, tree.BranchRoot, tree.Roots, moves); ok {
 		return unchanged, err
 	}
 	baseline, err := workspacebaseline.Open(ctx, tree.BaselinePath, workspacebaseline.ContentStore(tree.BaselinePath))

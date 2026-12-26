@@ -103,7 +103,7 @@ func (m *Manager) checkFolder(ctx context.Context, root string) error {
 		return err
 	}
 	if pending {
-		report := c.recoverFolder(ctx, coord, found)
+		report := c.recoverFolder(ctx, m.stateRoot, coord, found)
 		if !report.Deletable() {
 			return &recovery.RuntimeBlockedError{Report: report}
 		}

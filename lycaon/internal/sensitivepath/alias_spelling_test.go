@@ -80,24 +80,29 @@ func TestCatalogPathsAreComparedCanonically(t *testing.T) {
 
 // TestHardlinkAliasCarriesNoClassification verifies hardlinks lack path identity.
 func TestHardlinkAliasCarriesNoClassification(t *testing.T) {
-	home, err := os.UserHomeDir()
-	testutil.FailErr(t, "home dir", err)
-	src := filepath.Join(home, "Documents", ".sensitivepath-hardlink-probe")
-	if err := os.WriteFile(src, []byte("probe\n"), 0o600); err != nil {
-		t.Skipf("cannot write under ~/Documents: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Remove(src) })
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	docs := filepath.Join(home, "Documents")
+	testutil.FailErr(t, "mkdir Documents", os.MkdirAll(docs, 0o700))
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	f, err := os.CreateTemp(docs, "sensitivepath-hardlink-probe-*")
+	testutil.FailErr(t, "create probe file", err)
+	src := f.Name()
+	_, writeErr := f.WriteString("probe\n")
+	closeErr := f.Close()
+	testutil.FailErr(t, "write probe file", writeErr)
+	testutil.FailErr(t, "close probe file", closeErr)
 
 	cat, err := sensitivepath.Load(sensitivepath.Bundled())
 	testutil.FailErr(t, "load bundled catalog", err)
-	if _, ok := cat.ClassifyResolved(src, sensitivepath.ModeRead); !ok {
-		t.Skip("~/Documents is not catalogued on this host")
+	if got, ok := cat.ClassifyResolved(src, sensitivepath.ModeRead); !ok || got.ID != "user-documents" {
+		t.Fatalf("ClassifyResolved(%q, read) = %+v/%v, want user-documents", src, got, ok)
 	}
 
-	hard := filepath.Join(t.TempDir(), "hard-probe")
-	if err := os.Link(src, hard); err != nil {
-		t.Skipf("cannot hardlink: %v", err)
-	}
+	hard := filepath.Join(root, "hard-probe")
+	testutil.FailErr(t, "hardlink probe", os.Link(src, hard))
 	if _, ok := cat.ClassifyResolved(hard, sensitivepath.ModeRead); ok {
 		t.Fatal("a hardlink now classifies — update this test and the catalog header, " +
 			"which both record that path-based classification cannot see one")

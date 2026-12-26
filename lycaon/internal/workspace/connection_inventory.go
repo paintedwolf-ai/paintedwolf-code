@@ -248,7 +248,7 @@ func (m *Manager) discoverRecordedViews(ctx context.Context, coord *recovery.Coo
 	}
 	for _, tree := range trees {
 		idx.prior[tree.JobID] = true
-		view, ok, err := recordedViewForBranch(coord, tree.JobID, tree.Root, idx.load)
+		view, ok, err := recordedViewForBranch(coord, m.stateRoot, tree.JobID, tree.Root, idx.load)
 		if errors.Is(err, errMissingIdentity) && !tree.Unavailable {
 			view, ok, err = idx.journalView(coord, tree)
 			if !ok && err == nil {

@@ -41,6 +41,10 @@ func readHandleAdmitted(c *Core, hid HandleID, p []byte, offset int64) (int, err
 	c.mu.Unlock()
 	defer func() { _ = releaseHandleRef(c, h) }()
 
+	var opened *openedObject
+	if layer == LayerTrunk && c.cfg.ObservationSink != nil {
+		opened = statOpenedObject(roReader)
+	}
 	var n int
 	if file != nil {
 		n, err = file.ReadAt(p, offset)
@@ -53,14 +57,16 @@ func readHandleAdmitted(c *Core, hid HandleID, p []byte, offset int64) (int, err
 		err = nil
 	}
 	if n > 0 {
-		emitObservation(c, ObservationEvent{
+		ev := ObservationEvent{
 			Path:       qpath,
 			Layer:      layer,
 			NodeID:     nodeID,
 			Generation: gen,
 			Kind:       ObserveRead,
 			Size:       int64(n),
-		})
+		}
+		opened.describe(&ev)
+		emitObservation(c, ev)
 	}
 	return n, err
 }
@@ -115,20 +121,25 @@ func writeHandleAdmitted(c *Core, hid HandleID, data []byte, offset int64) (int,
 	n, wErr := writeBackingAt(c, qpath, file, data, writeOffset)
 	if n > 0 {
 		c.mu.Lock()
-		if writeOffset+int64(n) > node.size {
-			node.size = writeOffset + int64(n)
-		}
-		now := time.Now()
-		node.mtime = now
-		node.ctime = now
-		node.flags.contentChanged = true
-		if node.flags.backingPath != "" {
-			markDirtyBackingFileLocked(c, node.flags.backingPath)
-		}
+		contentWrittenLocked(c, node, max(node.size, writeOffset+int64(n)))
 		recordJournalLocked(c, JournalOpWrite, h.qpath, nil, node, int64(n))
 		c.mu.Unlock()
 	}
 	return n, wErr
+}
+
+// contentWrittenLocked records new content. Setuid and setgid were granted to the content before it.
+func contentWrittenLocked(c *Core, node *privateNode, size int64) {
+	now := time.Now()
+	node.size, node.mtime, node.ctime = size, now, now
+	if stripped := node.mode &^ (os.ModeSetuid | os.ModeSetgid); stripped != node.mode {
+		node.mode = stripped
+		c.state.noteNode(node.id)
+	}
+	node.flags.contentChanged = true
+	if node.flags.backingPath != "" {
+		markDirtyBackingFileLocked(c, node.flags.backingPath)
+	}
 }
 
 func writeBackingAt(c *Core, qpath QualifiedPath, file *os.File, data []byte, offset int64) (int, error) {
@@ -247,9 +258,10 @@ func releaseHandleRef(c *Core, h *openHandle) error {
 	var unlinkOrphan string
 	var workDirFD = -1
 	if node != nil && node.flags.unlinked && !hasOpenHandlesForNodeLocked(c, node.id) {
-		unlinkOrphan = node.flags.backingName
-		if c.backing.workDirFile != nil {
-			workDirFD = int(c.backing.workDirFile.Fd())
+		if _, unrecorded := c.state.pendingNodes[node.id]; unrecorded {
+			c.state.orphanBacking(node)
+		} else if c.backing.workDirFile != nil {
+			unlinkOrphan, workDirFD = node.flags.backingName, int(c.backing.workDirFile.Fd())
 		}
 		reclaimNodeLocked(c, node)
 	}
@@ -263,6 +275,9 @@ func releaseHandleRef(c *Core, h *openHandle) error {
 		closeErr = h.roReader.Close()
 	}
 	if unlinkOrphan != "" && workDirFD >= 0 && node != nil {
+		// The record that drops its last name may still be on its way into the log.
+		c.wal.mu.Lock()
+		c.wal.mu.Unlock() //nolint:staticcheck,gocritic // Waiting is the purpose.
 		node.flags.ioMu.Lock()
 		uErr := unlinkBackingFile(workDirFD, unlinkOrphan)
 		node.flags.ioMu.Unlock()

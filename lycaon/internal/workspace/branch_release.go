@@ -5,12 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
-	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
@@ -40,56 +36,6 @@ func (tree verifiedTree) validate() error {
 	return RefuseMountedBranch(tree.root)
 }
 
-func removeVerifiedTree(tree verifiedTree, storage *recovery.WorkingProof) error {
-	if err := tree.validate(); err != nil {
-		return err
-	}
-	meta := enginepaths.MetaDirForBranchRoot(tree.root)
-	if _, err := os.Lstat(meta); errors.Is(err, os.ErrNotExist) {
-		// An unrecorded empty folder needs only a nonrecursive removal.
-		if storage != nil && storage.BackingDir() != "" {
-			return ErrBranchRetained
-		}
-		return os.Remove(tree.root)
-	} else if err != nil {
-		return err
-	}
-	target := filepath.Join(filepath.Base(meta), enginepaths.WorkerRemoving.Name(), "tree")
-	defer fseffect.ReleaseCachedParents(filepath.Dir(tree.root))
-	if err := fseffect.RenameGuarded(filepath.Dir(tree.root), filepath.Base(tree.root), target, tree.identity); err != nil {
-		return err
-	}
-	return finishTreeRemoval(tree.root, storage)
-}
-
-func finishTreeRemoval(root string, storage *recovery.WorkingProof) error {
-	if storage != nil {
-		if err := storage.MoveToRemoving(); err != nil {
-			return err
-		}
-	}
-	path := filepath.Join(enginepaths.MetaDirForBranchRoot(root), enginepaths.WorkerRemoving.Name())
-	dir, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil || !dir.IsDir() {
-		return errors.Join(ErrBranchRetained, err)
-	}
-	tree := filepath.Join(path, "tree")
-	info, err := os.Lstat(tree)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil || !info.IsDir() {
-		return errors.Join(ErrBranchRetained, err)
-	}
-	if err := RefuseMountedBranch(tree); err != nil {
-		return err
-	}
-	return adapter.RemoveAllForceWritable(tree)
-}
-
 var errPublishedCopy = fmt.Errorf("%w: published working copy", ErrBranchRetained)
 
 // A publication describes captured changes, never the entire physical copy.
@@ -101,11 +47,11 @@ func (meta JobMeta) permitsCopyRemoval(evidence BranchEvidence) bool {
 
 // The caller owns the folder exclusively and has settled any view.
 // Only an unfinished preparation has never been exposed to a worker.
-func removeReleasedTree(ctx context.Context, root string, owner *Manager, storage *recovery.WorkingProof) error {
+func removeReleasedTree(ctx context.Context, stateRoot string, project *os.Root, root string, owner *Manager, storage *recovery.WorkingProof) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	meta, readErr := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+	meta, readErr := readProjectMeta(project, BranchName(root))
 	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 		return fmt.Errorf("%w: worker folder %s: %w", ErrBranchRetained, root, readErr)
 	}
@@ -122,11 +68,14 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager, storag
 		}
 	}
 	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
-		return finishTreeRemoval(root, storage)
+		if readErr != nil {
+			return nil
+		}
+		return removeVerifiedTree(stateRoot, project, verifiedTree{root: root}, storage, false)
 	} else if err != nil {
 		return err
 	}
-	evidence := BranchEvidence{Storage: storage}
+	evidence := BranchEvidence{StateRoot: stateRoot, Storage: storage}
 	if !meta.permitsCopyRemoval(evidence) {
 		return errPublishedCopy
 	}
@@ -144,10 +93,10 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager, storag
 			return fmt.Errorf("%w: worker folder %s appeared after eviction", ErrBranchRetained, root)
 		}
 		if state == folderSettled && fspath.SameEntryAcrossRestart(meta.Preparing, identity) {
-			return removeVerifiedTree(tree, storage)
+			return removeVerifiedTree(stateRoot, project, tree, storage, false)
 		}
 	}
-	repos, err := repositoryEvidence(ctx, root, nil, nil, false)
+	repos, err := repositoryEvidence(ctx, stateRoot, root, nil, nil, false)
 	if err != nil {
 		return err
 	}
@@ -162,7 +111,7 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager, storag
 		if err := tree.validate(); err != nil {
 			return err
 		}
-		return os.Remove(root)
+		return removeVerifiedTree(stateRoot, project, tree, storage, false)
 	}
 	if readErr != nil {
 		return fmt.Errorf("%w: worker folder %s: %w", ErrBranchRetained, root, readErr)
@@ -171,7 +120,7 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager, storag
 		if !fspath.SameEntryAcrossRestart(p.Identity, identity) || p.Digest != digest {
 			return ErrBranchRetained
 		}
-		return removeVerifiedTree(tree, storage)
+		return removeVerifiedTree(stateRoot, project, tree, storage, false)
 	}
 	if owner != nil && meta.LastPublishedCheckpointID != "" {
 		coord, journal, err := owner.recoveryCoordinatorForJob(jobIDForBranch(root)) //nolint:contextcheck // The coordinator is shared across jobs.
@@ -191,5 +140,5 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager, storag
 	if err != nil {
 		return fmt.Errorf("%w: worker folder %s: %w", ErrBranchRetained, root, err)
 	}
-	return removeVerifiedTree(checked.verified, storage)
+	return removeVerifiedTree(stateRoot, project, checked.verified, storage, false)
 }

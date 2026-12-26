@@ -288,7 +288,7 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *a
 		return err
 	}
 	if task.WorkspaceRoot != "" {
-		if err := workspace.WithExclusiveBranch(task.WorkspaceRoot, save); err != nil {
+		if err := workspace.WithExclusiveBranch(task.WorkspaceStateRoot, task.WorkspaceRoot, save); err != nil {
 			return err
 		}
 	} else if err := save(); err != nil {

@@ -27,8 +27,8 @@ var errMissingIdentity = errors.New("worker view identity is unavailable")
 
 // The adapter records the serving directory before a worker can use the
 // view. Its project may differ from the active root of an older branch.
-func recordedViewForBranch(coord *recovery.Coordinator, jobID, root string, load func(string) ([]adapter.RecordedConnection, error)) (recovery.RecordedView, bool, error) {
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+func recordedViewForBranch(coord *recovery.Coordinator, stateRoot, jobID, root string, load func(string) ([]adapter.RecordedConnection, error)) (recovery.RecordedView, bool, error) {
+	meta, err := ReadBranchMeta(stateRoot, root)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return recovery.RecordedView{}, false, err
 	}
@@ -160,7 +160,7 @@ func (m *Manager) recoverWorkerViews(ctx context.Context) (reports []recovery.Wo
 		}
 		var report recovery.WorkerRuntimeReport
 		if found, ok := byWorker[workerID]; ok {
-			report = m.connections.recoverFolder(ctx, coord, found)
+			report = m.connections.recoverFolder(ctx, m.stateRoot, coord, found)
 		} else {
 			report = coord.RecoverWorkerRuntime(ctx, workerID)
 		}
@@ -170,7 +170,7 @@ func (m *Manager) recoverWorkerViews(ctx context.Context) (reports []recovery.Wo
 	return reports, m.offerMaterializedBranchesForRecovery(ctx)
 }
 
-func (c *startupConnections) recoverFolder(ctx context.Context, coord *recovery.Coordinator, found discoveredView) recovery.WorkerRuntimeReport {
+func (c *startupConnections) recoverFolder(ctx context.Context, stateRoot string, coord *recovery.Coordinator, found discoveredView) recovery.WorkerRuntimeReport {
 	v := found.view
 	if v.ViewID != "" {
 		if err := coord.AdoptRecordedView(v); err != nil {
@@ -186,7 +186,7 @@ func (c *startupConnections) recoverFolder(ctx context.Context, coord *recovery.
 		for _, rec := range v.Connections {
 			set.confirm(rec)
 		}
-		if err := markBranchNeedsRebuild(found.root); err != nil {
+		if err := markBranchNeedsRebuild(stateRoot, found.root); err != nil {
 			report.Disposition, report.Reason, report.Err = recovery.RuntimeUnresolved, recovery.ReasonSalvageFailed, err
 		} else {
 			delete(c.pending, filepath.Clean(found.root))
@@ -206,9 +206,13 @@ func logWorkerRecovery(ctx context.Context, report recovery.WorkerRuntimeReport)
 }
 
 // Settlement ends custody of a mount or an interrupted preparation.
-func markBranchNeedsRebuild(root string) error {
-	metaDir := enginepaths.MetaDirForBranchRoot(root)
-	meta, err := LoadJobMeta(metaDir)
+func markBranchNeedsRebuild(stateRoot, root string) error {
+	dir, err := openBranchMeta(stateRoot, root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	meta, err := loadHeldMeta(dir)
 	if err != nil {
 		return err
 	}
@@ -223,7 +227,7 @@ func markBranchNeedsRebuild(root string) error {
 		return ErrBranchRetained
 	}
 	meta.markSettled()
-	return WriteJobMeta(metaDir, meta)
+	return writeHeldMeta(dir, meta)
 }
 
 // SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view
@@ -259,7 +263,7 @@ func (m *Manager) settleBranchRuntime(ctx context.Context, root string, removal 
 		}
 		coord = services.recovery
 	}
-	view, recorded, err := recordedViewForBranch(coord, jobID, root, adapter.LoadRecordedConnections)
+	view, recorded, err := recordedViewForBranch(coord, m.stateRoot, jobID, root, adapter.LoadRecordedConnections)
 	if errors.Is(err, errMissingIdentity) && removal != nil && removal.preparing != "" {
 		// The creating call still holds the provision lock. Its claim
 		// coordinator owns any failed adapter cleanup.
@@ -289,7 +293,7 @@ func (m *Manager) settleBranchRuntime(ctx context.Context, root string, removal 
 		return &recovery.RuntimeBlockedError{Report: report}
 	}
 	if recorded || removal != nil && removal.preparing != "" {
-		return markBranchNeedsRebuild(root)
+		return markBranchNeedsRebuild(m.stateRoot, root)
 	}
 	return nil
 }
@@ -340,7 +344,12 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool
 	if journal.LastPublishedCheckpointID == "" {
 		return false, nil
 	}
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+	project, err := openBranchProject(m.stateRoot, root, false)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = project.Close() }()
+	meta, err := readProjectMeta(project, filepath.Base(root))
 	if err != nil {
 		return false, err
 	}

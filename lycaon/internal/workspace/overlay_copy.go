@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -36,14 +37,26 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 		return nil
 	}
 	root := binding.Root
-	metadata, err := releaseFolder(ctx, m.PrepareFolderRelease, binding)
+	project, err := openBranchProject(m.stateRoot, root, false)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = project.Close() }()
+	metadata, err := m.releaseWorkerFiles(ctx, project, binding)
 	if err != nil || metadata != metadataGone {
 		return err
 	}
-	releaseBranchClaimState(root)
-	removeBranchLocks(root)
-	m.advanceIncarnation(root)
+	removeHeldLocks(project, BranchName(root))
 	return forgetPlacedBranch(ctx, m.stateRoot, root)
+}
+
+func (m *Manager) releaseWorkerFiles(ctx context.Context, project *os.Root, binding *Binding) (metadataResult, error) {
+	result, err := releaseFolder(ctx, m.stateRoot, project, m.PrepareFolderRelease, binding)
+	if err == nil && result == metadataGone {
+		releaseBranchClaimState(binding.Root)
+		m.advanceIncarnation(binding.Root)
+	}
+	return result, err
 }
 
 func (m *Manager) releaseBranchRuntime(ctx context.Context, binding *Binding, root, jobID string) error {
@@ -135,7 +148,7 @@ func snapshotFromJobMeta(branchRoot string, meta JobMeta) claim.WorkspaceStateSn
 		})
 	}
 	return claim.WorkspaceStateSnapshot{
-		Identity:       claim.ClaimIdentity{WorkerID: jobIDForBranch(branchRoot), ViewID: meta.ViewID, SourceGeneration: uint64(max(meta.SourceGeneration, 0))},
+		Identity:       claim.ClaimIdentity{WorkerID: BranchName(branchRoot), ViewID: meta.ViewID, SourceGeneration: uint64(max(meta.SourceGeneration, 0))},
 		Readiness:      claim.StateReady,
 		Adapter:        claim.AdapterMetadataFacts{AdapterID: meta.AdapterID, PreparationKind: meta.PreparationKind, SourceVisibility: meta.VisibilityMode, CopiedEntries: meta.CopiedEntries, CopiedBytes: meta.CopiedBytes, PendingGitInit: meta.PendingGitInit},
 		SelectedRoots:  roots,

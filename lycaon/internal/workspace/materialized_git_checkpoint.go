@@ -53,11 +53,8 @@ func checkMaterializedRepositories(root string, view *branchLayeredView) error {
 		return err
 	}
 	check := func(id, path, rel, repo string) error {
-		_, gitDir, _, err := resolveConfinedRepoGitDir(root, path, rel, repo)
+		gitDir, err := recordedGitDir(root, path, rel, repo)
 		if err != nil {
-			return err
-		}
-		if err := checkMaterializedGitDir(root, gitDir); err != nil {
 			return err
 		}
 		if metrics, ok := view.services.privateGit.RepoMetrics(id, repo); !ok || metrics.State != privategit.StateReady {

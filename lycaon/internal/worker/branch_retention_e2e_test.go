@@ -542,7 +542,7 @@ func TestUnfinishedMaterializedWorkerGitAndEditsSurviveRelocatedArchiveWithTrunk
 	if !ok {
 		t.Fatal("restored unfinished worker missing")
 	}
-	publishedID, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
+	publishedID, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceStateRoot, task.WorkspaceRoot)
 	testutil.FailErr(t, "publish checkpoint after relocated restore", err)
 	if publishedID == "" {
 		t.Fatal("expected materialized branch to publish checkpoint")
@@ -718,7 +718,7 @@ func TestReleaseNeedsEverySavedGitBranch(t *testing.T) {
 			})
 			oid := git("rev-parse", object)
 			var moved []string
-			for _, store := range workspace.BranchGitObjectStores(root) {
+			for _, store := range workspace.BranchGitObjectStores(job.WorkspaceStateRoot, root) {
 				path := filepath.Join(store, oid[:2], oid[2:])
 				if err := os.Rename(path, path+".lost"); !os.IsNotExist(err) {
 					testutil.FailErr(t, "damage retained history", err)

@@ -7,35 +7,34 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
 )
 
-// maxReadRules bounds the read rules one launch adds for read-denied paths
-// that do not exist yet.
-const maxReadRules = 4096
-
-// readRules grants reading and executing everywhere except where a
-// read-denied path would appear. An existing denied path is covered by its
-// placeholder mount, but a mount needs an existing mountpoint, so one that
-// does not exist yet is held by Landlock instead: each directory on the way to
-// it may only be listed, and every entry beside that way stays readable. A
-// denied path another process creates later is then visible by name but
-// unreadable, and so is anything else created after launch in those
-// directories. A denied path inside a write root keeps that root's grant; the
-// creation floors still refuse the sandbox making it.
+// readRules grants reading and executing everywhere except at a read-denied
+// path. A rule belongs to the object it was made for, so each directory on the
+// way to a denied path may only be listed, and every entry beside that way is
+// granted by itself. Whatever another program puts at a denied path while the
+// command runs has no rule and stays unreadable, whether the path existed at
+// launch or not. So does anything else created in those directories. Where the
+// path existed, its placeholder is granted, so it reads as empty. A denied path
+// inside a write root keeps that root's grant.
 func readRules(fs Filesystem) ([]landlockRule, error) {
 	var excluded []string
 	for _, hidden := range fs.Hidden {
-		hidden = filepath.Clean(hidden)
-		if _, err := os.Lstat(hidden); !errors.Is(err, os.ErrNotExist) || underAny(hidden, fs.WriteRoots) {
-			continue
+		if hidden = filepath.Clean(hidden); !underAny(hidden, fs.WriteRoots) {
+			excluded = append(excluded, hidden)
 		}
-		excluded = append(excluded, hidden)
 	}
-	return readRulesExcluding(excluded)
+	rules, err := readRulesExcluding(excluded)
+	if err != nil {
+		return nil, err
+	}
+	for _, hidden := range excluded {
+		rules = append(rules, landlockRule{path: hidden, access: landlockReadExecute, mountedOnly: true})
+	}
+	return rules, nil
 }
 
 // readRulesExcluding grants read and execute beside exact paths without
@@ -69,6 +68,10 @@ func readRulesExcluding(excluded []string) ([]landlockRule, error) {
 		}
 		rules = append(rules, landlockRule{path: dir, access: unix.LANDLOCK_ACCESS_FS_READ_DIR})
 		entries, err := os.ReadDir(dir)
+		if errors.Is(err, os.ErrPermission) {
+			// Entries that cannot be listed cannot be granted one by one.
+			continue
+		}
 		if err != nil {
 			return nil, &Unsupported{Code: UnsupportedFilesystemRule, Detail: "list " + dir + " for a read-denied path: " + err.Error()}
 		}
@@ -78,9 +81,6 @@ func readRulesExcluding(excluded []string) ([]landlockRule, error) {
 				continue
 			}
 			rules = append(rules, landlockRule{path: joinName(dir, entry.Name()), access: landlockReadExecute})
-		}
-		if len(rules) > maxReadRules {
-			return nil, &Unsupported{Code: UnsupportedFilesystemRule, Detail: "read-denied paths need more than " + strconv.Itoa(maxReadRules) + " read rules"}
 		}
 	}
 	return rules, nil

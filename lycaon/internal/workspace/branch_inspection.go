@@ -31,6 +31,7 @@ const (
 
 // Review uses the round’s own record. A later publication prevents copy removal.
 type BranchEvidence struct {
+	StateRoot         string
 	Baseline, Overlay string
 	Checkpoint        *checkpoint.Manifest
 	StartCheckpointID string
@@ -155,14 +156,14 @@ func branchChanges(roots []projectroot.RootRef, paths []layeredfs.QualifiedPath)
 
 func viewChanges(ctx context.Context, root string, use BranchUse, evidence BranchEvidence) ([]layeredfs.QualifiedPath, bool, error) {
 	if start := evidence.StartCheckpointID; start != "" {
-		paths, err := changesSincePublication(ctx, root, start)
+		paths, err := changesSincePublication(ctx, evidence.StateRoot, root, start)
 		return paths, true, err
 	}
 	if eng, ok := consumer.LookupBranchEngine(root); ok && eng != nil {
 		paths, err := eng.DivergencePaths(ctx)
 		return paths, true, err
 	}
-	return materializedDivergencePaths(ctx, root, use, evidence.Storage)
+	return materializedDivergencePaths(ctx, evidence.StateRoot, root, use, evidence.Storage)
 }
 
 func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidence BranchEvidence) (BranchChanges, error) {
@@ -219,7 +220,7 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 	if repository == nil && len(parents) > 0 {
 		repository = &parents[0]
 	}
-	proof.Repositories, err = repositoryEvidence(ctx, root, layout.Roots, repository, true)
+	proof.Repositories, err = repositoryEvidence(ctx, evidence.StateRoot, root, layout.Roots, repository, true)
 	if err != nil {
 		return BranchChanges{}, err
 	}

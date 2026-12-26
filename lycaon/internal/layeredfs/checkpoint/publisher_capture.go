@@ -97,6 +97,15 @@ func (p *Publisher) captureAndStageManifest(
 		},
 		CreatedAt: now,
 	}
+	if req.ContentDigest != "" {
+		digest, err := manifest.ContentDigest()
+		if err != nil {
+			return Manifest{}, nil, err
+		}
+		if digest != req.ContentDigest {
+			return Manifest{}, nil, fmt.Errorf("%w: %s", ErrContentChanged, req.CheckpointID)
+		}
+	}
 
 	err = p.cfg.Store.stageManifest(manifest, func() error {
 		return inject(FaultBeforeManifestSync)

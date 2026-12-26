@@ -269,7 +269,7 @@ func TestPreparedInputsSurviveBrokerAndSupervisorPrefixes(t *testing.T) {
 	testutil.FailErr(t, "create broker pair", err)
 	broker := os.NewFile(uintptr(pair[0]), "broker")
 	defer func() { _ = broker.Close(); _ = unix.Close(pair[1]) }()
-	cmd, release, err := prepareNativeCommand(t.Context(), "/bin/true", nil, ExecOpts{Launch: HostLaunch("broker binding fixture")}, nil, false)
+	cmd, release, err := prepareNativeCommand(t.Context(), "/bin/true", nil, ExecOpts{Launch: HostLaunch("broker binding fixture")}, nil, "")
 	testutil.FailErr(t, "prepare bound input", err)
 	defer release()
 	prefix := slices.Clone(cmd.ExtraFiles)

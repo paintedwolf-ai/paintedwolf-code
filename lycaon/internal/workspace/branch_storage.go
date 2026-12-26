@@ -88,7 +88,7 @@ func verifyMountStorage(root string, meta JobMeta, proof *recovery.WorkingProof)
 }
 
 func verifyMountTargets(root string, meta JobMeta) error {
-	if err := RefuseMountedBranch(root); err != nil {
+	if err := refuseMountedProject(project, BranchName(root)); err != nil {
 		return err
 	}
 	layout, err := layoutFromJobMeta(meta)
@@ -140,7 +140,7 @@ func (m *Manager) PrepareFolderRelease(ctx context.Context, binding *Binding) (F
 	if err := m.settleBranchRuntime(ctx, root, binding, nil); err != nil {
 		return FolderRelease{}, &SettlementError{Err: err}
 	}
-	if err := RefuseMountedBranch(root); err != nil {
+	if err := refuseMountedProject(project, BranchName(root)); err != nil {
 		return FolderRelease{}, &SettlementError{Err: err}
 	}
 	if m.branchRoot == "" {
@@ -158,12 +158,12 @@ func (m *Manager) PrepareFolderRelease(ctx context.Context, binding *Binding) (F
 }
 
 // The caller holds exclusive use through the last reference check and removal.
-func releaseFolder(ctx context.Context, settle SandboxSettler, binding *Binding) (metadataResult, error) {
+func releaseFolder(ctx context.Context, stateRoot string, project *os.Root, settle SandboxSettler, binding *Binding) (metadataResult, error) {
 	root := binding.Root
 	if root == "" || root != strings.TrimSpace(root) {
 		return metadataKept, ErrBranchRetained
 	}
-	if err := branchVolumeAvailable(root); err != nil {
+	if err := checkProject(project); err != nil {
 		return metadataKept, err
 	}
 	var release FolderRelease
@@ -174,7 +174,7 @@ func releaseFolder(ctx context.Context, settle SandboxSettler, binding *Binding)
 			return metadataKept, err
 		}
 	}
-	if err := RefuseMountedBranch(root); err != nil {
+	if err := refuseMountedProject(project, BranchName(root)); err != nil {
 		return metadataKept, &SettlementError{Err: err}
 	}
 	if binding.ReleaseReference != nil {
@@ -183,7 +183,7 @@ func releaseFolder(ctx context.Context, settle SandboxSettler, binding *Binding)
 			return metadataUnchanged, err
 		}
 	}
-	if err := removeReleasedTree(ctx, root, release.manager, release.proof); err != nil {
+	if err := removeReleasedTree(ctx, stateRoot, project, root, release.manager, release.proof); err != nil {
 		return metadataKept, err
 	}
 	return removeBranchMetadata(ctx, root, disposeMetadata, func() error {

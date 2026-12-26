@@ -258,16 +258,13 @@ def _run_with_retries(
             remaining = deadline - monotonic()
             if remaining <= 0:
                 raise
+            raw_delay = min(max_delay, base_delay * (2 ** (attempt - 1)))
+            delay = max(0.0, float(jitter(raw_delay))) if jitter is not None else raw_delay * (0.5 + 0.5 * random.random())
             retry_after = _retry_after_seconds(error.headers, now=now) if isinstance(error, urllib.error.HTTPError) else None
-            if retry_after is not None:
-                if retry_after > remaining:
-                    raise
+            if retry_after is not None and retry_after > delay:
                 delay = retry_after
-            else:
-                raw_delay = min(max_delay, base_delay * (2 ** (attempt - 1)))
-                delay = max(0.0, float(jitter(raw_delay))) if jitter is not None else raw_delay * (0.5 + 0.5 * random.random())
-                if delay >= remaining:
-                    raise
+            if delay >= remaining:
+                raise
             if delay > 0:
                 sleep(delay)
 

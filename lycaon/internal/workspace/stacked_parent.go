@@ -164,23 +164,16 @@ func (meta JobMeta) checkedParents(ctx context.Context, root string, owner prepa
 	return owner.WorkerParents(ctx, jobIDForBranch(root), meta.ParentCheckpointIDs)
 }
 
-func (meta JobMeta) surveyParents(ctx context.Context, root string, storage *recovery.WorkingProof) (recovery.StackedParents, error) {
+func (meta JobMeta) surveyParents(ctx context.Context, stateRoot, root string, storage *recovery.WorkingProof) (recovery.StackedParents, error) {
 	if storage != nil {
 		return meta.checkedParents(ctx, root, storage)
 	}
 	if len(meta.ParentCheckpointIDs) == 0 {
 		return recovery.StackedParents{}, nil
 	}
-	dir, err := branchCheckpointStoreDir(root, meta, meta.ParentCheckpointIDs[0])
+	store, _, err := meta.OpenPublication(stateRoot, meta.ParentCheckpointIDs[0])
 	if err != nil {
-		return recovery.StackedParents{}, err
-	}
-	if dir == "" {
-		return recovery.StackedParents{}, recovery.ErrIncompleteCheckpoint
-	}
-	store, err := checkpoint.NewStore(dir)
-	if err != nil {
-		return recovery.StackedParents{}, err
+		return recovery.StackedParents{}, fmt.Errorf("%w: %w", recovery.ErrIncompleteCheckpoint, err)
 	}
 	return recovery.ReadWorkerParents(ctx, store, jobIDForBranch(root), meta.ParentCheckpointIDs)
 }

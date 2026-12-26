@@ -32,10 +32,10 @@ type stubWorkerResolver struct {
 	}
 }
 
-func (r *stubWorkerResolver) ResolveLive(ctx context.Context, workspaceKey, expectedIncarnation string) (*MountedWorkerWorkspace, error) {
+func (r *stubWorkerResolver) ResolveLive(_ context.Context, _ pagedview.Scope, _ string, ws WorkerWorkspace) (*MountedWorkerWorkspace, error) {
 	r.resolveCalls.Add(1)
 	r.mu.Lock()
-	entry, ok := r.byKey[workspaceKey]
+	entry, ok := r.byKey[ws.WorkspaceKey]
 	r.mu.Unlock()
 	if !ok {
 		return nil, ErrUnknownRoot
@@ -102,7 +102,7 @@ func TestWorkerWorkspaces100CollapsedTakeZeroLeasesAndExpandReleasesCleanly(t *t
 		})
 	}
 
-	changed, err := view.ReplaceWorkerWorkspaces(t.Context(), workspaces)
+	changed, err := view.ReplaceWorkerWorkspaces(t.Context(), "chat", workspaces)
 	testutil.FailErr(t, "install 100 collapsed workspaces", err)
 	if !changed {
 		t.Fatal("expected worker workspaces to change")
@@ -199,7 +199,7 @@ func TestWorkerWorkspacesMarksAncestorsAndLocate(t *testing.T) {
 	}}
 	view.SetWorkerWorkspaceResolver(resolver)
 
-	_, err = view.ReplaceWorkerWorkspaces(t.Context(), []WorkerWorkspace{
+	_, err = view.ReplaceWorkerWorkspaces(t.Context(), "chat", []WorkerWorkspace{
 		{WorkspaceKey: keyA, Label: "worker-alpha", State: workerworkspace.StateReady, Incarnation: "inc_a_1",
 			Roots: []workerworkspace.Root{{CapturedRootID: rootA, Label: "repo", IsPrimary: true}}},
 		{WorkspaceKey: keyB, Label: "worker-beta-config", State: workerworkspace.StateReady, Incarnation: "inc_b_1",
@@ -317,7 +317,7 @@ func assertWorkerLocateAndIncarnationRefresh(
 	entryA.incarnation = "inc_a_2"
 	resolver.byKey[keyA] = entryA
 	resolver.mu.Unlock()
-	_, err = view.ReplaceWorkerWorkspaces(t.Context(), []WorkerWorkspace{
+	_, err = view.ReplaceWorkerWorkspaces(t.Context(), "chat", []WorkerWorkspace{
 		{WorkspaceKey: keyA, Label: "worker-alpha", State: workerworkspace.StateReady, Incarnation: "inc_a_2",
 			Roots: []workerworkspace.Root{{CapturedRootID: rootA, Label: "repo", IsPrimary: true}}},
 	})
@@ -379,9 +379,9 @@ func TestWorkerWorkspacesConcurrentViewsAndExpiredPresentationReleaseLeases(t *t
 	}}
 	view1.SetWorkerWorkspaceResolver(resolver)
 	view2.SetWorkerWorkspaceResolver(resolver)
-	_, err := view1.ReplaceWorkerWorkspaces(t.Context(), wsList)
+	_, err := view1.ReplaceWorkerWorkspaces(t.Context(), "chat", wsList)
 	testutil.FailErr(t, "install view1 workers", err)
-	_, err = view2.ReplaceWorkerWorkspaces(t.Context(), wsList)
+	_, err = view2.ReplaceWorkerWorkspaces(t.Context(), "chat", wsList)
 	testutil.FailErr(t, "install view2 workers", err)
 
 	addr := Address{WorkspaceKey: key, Root: key, Path: "."}
@@ -512,7 +512,7 @@ func TestSectionCoordinatesForZeroOneAndTwoExtraSections(t *testing.T) {
 	// 1 extra section (workers only): [project, workers]
 	_, err = view.ReplaceOnDemandRoots(t.Context(), nil)
 	testutil.FailErr(t, "clear outside", err)
-	_, err = view.ReplaceWorkerWorkspaces(t.Context(), []WorkerWorkspace{ws})
+	_, err = view.ReplaceWorkerWorkspaces(t.Context(), "chat", []WorkerWorkspace{ws})
 	testutil.FailErr(t, "add worker", err)
 	f1w, err := frameForTest(t, view, t.Context(), FrameRequest{Limit: 50})
 	testutil.FailErr(t, "1 extra workers", err)

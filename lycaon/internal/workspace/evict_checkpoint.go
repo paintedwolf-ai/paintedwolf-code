@@ -4,28 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
-	"github.com/lycaon/lycaon/internal/projectroot"
 )
-
-func branchLifecycleDataDir(branchRoot string) string {
-	clean := filepath.Clean(branchRoot)
-	for cur := clean; ; {
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return clean
-		}
-		if filepath.Base(cur) == enginepaths.WorkerBranchesDirName {
-			return parent
-		}
-		cur = parent
-	}
-}
 
 // ErrBranchRetained reports a branch that holds the only copy of a result or has unsettled
 // runtime. Retention steps aside; it is not a sweep failure.
@@ -40,7 +23,7 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string, save
 	jobID := jobIDForBranch(branchRoot)
 	coord, _, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, errNoWorkerJournal) {
-		evictErr := EvictJobTree(ctx, branchRoot, saved)
+		evictErr := EvictJobTree(ctx, m.stateRoot, branchRoot, saved)
 		if evictErr != nil {
 			return fmt.Errorf("%w: %w", ErrBranchRetained, evictErr)
 		}
@@ -50,7 +33,7 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string, save
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
-	if err := evictTree(ctx, branchRoot, func(clear func(BranchEvidence) error) error {
+	if err := evictTree(ctx, m.stateRoot, branchRoot, func(clear func(BranchEvidence) error) error {
 		if err := storageForBranch(m.branchRoot, branchRoot, coord).evictCheckpointStorage(ctx, clear); err != nil {
 			return err
 		}
@@ -101,40 +84,33 @@ func (m *Manager) RebuildWorkerWorkspaceFromCheckpoint(ctx context.Context, bran
 		return rErr
 	}, func(branchRoot string) error {
 		m.recordBranchViews(branchRoot, choice, recRes.PreparedView)
-		return recordBranchCheckpoint(branchRoot, coord.CheckpointStore(), recRes.CurrentCheckpointID, func(meta *JobMeta) {
+		manifest, err := coord.CheckpointStore().LoadManifest(recRes.CurrentCheckpointID)
+		if err != nil {
+			return err
+		}
+		dir, err := openBranchMeta(m.stateRoot, branchRoot)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = dir.Close() }()
+		return recordBranchCheckpoint(dir, m.stateRoot, coord.CheckpointStore(), manifest, func(meta *JobMeta) {
 			meta.markSnapshotCompleteWithClaim(choice, recRes.PreparedView, "", recRes.ParentCheckpointIDs, nil)
 		})
 	})
 	return recRes, layout, err
 }
 
-// fillRecoveryTargets maps each root to its place in the branch, as the original claim did.
+// fillRecoveryTargets places each root in the branch, as the original claim did.
 func fillRecoveryTargets(req *adapter.PrepareRequest, layout SandboxLayout, root string) error {
-	if req.TargetRootDirs == nil {
-		req.TargetRootDirs = make(map[string]string, len(layout.Roots))
+	grants := grantsForSources(layout.Roots)
+	targets, err := branchTargetDirs(root, grants)
+	if err != nil {
+		return err
 	}
-	for _, r := range layout.Roots {
-		if req.TargetRootDirs[r.ID] != "" {
-			continue
-		}
-		if len(layout.Roots) == 1 {
-			req.TargetRootDirs[r.ID] = root
-			continue
-		}
-		dir, err := projectroot.BranchDirForID(r.ID)
-		if err != nil {
-			return err
-		}
-		req.TargetRootDirs[r.ID] = filepath.Join(root, dir)
-	}
+	maps.Copy(targets, req.TargetRootDirs)
+	req.BranchDir, req.TargetRootDirs = root, targets
 	if len(req.Grants) == 0 {
-		for _, r := range layout.Roots {
-			label := r.Label
-			if label == "" {
-				label = r.ID
-			}
-			req.Grants = append(req.Grants, adapter.RootGrant{RootID: r.ID, Label: label, SourcePath: r.Path, IsPrimary: r.IsPrimary})
-		}
+		req.Grants = grants
 	}
 	return nil
 }

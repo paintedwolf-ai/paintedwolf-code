@@ -4,21 +4,41 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fseffect"
 )
+
+// Rollback gives up only the branch this preparation added.
+func (d Decision) Rollback(ctx context.Context, stateRoot string) error {
+	if d.reservedBranch == "" {
+		return nil
+	}
+	return forget(context.WithoutCancel(ctx), stateRoot, d.reservedBranch, d.Folder.ID)
+}
 
 // ForgetBranch releases the worker's share of its volume folder.
 func ForgetBranch(ctx context.Context, stateRoot, projectKey, jobID string) error {
-	key := BranchKey(projectKey, jobID)
+	return forget(ctx, stateRoot, BranchKey(projectKey, jobID), "")
+}
+
+func (r Registry) inUse(id string) bool {
+	for _, owner := range r.Branches {
+		if owner == id {
+			return true
+		}
+	}
+	return false
+}
+
+func forget(ctx context.Context, stateRoot, key, expected string) error {
 	return mutate(ctx, stateRoot, func(r *Registry) error {
 		id, ok := r.Branches[key]
-		if !ok {
+		if !ok || expected != "" && expected != id {
 			return nil
 		}
 		folder, found := r.folder(id)
@@ -41,15 +61,6 @@ func ForgetBranch(ctx context.Context, stateRoot, projectKey, jobID string) erro
 	})
 }
 
-func (r Registry) inUse(id string) bool {
-	for _, owner := range r.Branches {
-		if owner == id {
-			return true
-		}
-	}
-	return false
-}
-
 func (r *Registry) dropFolder(stateRoot, id string) error {
 	r.Folders = slices.DeleteFunc(r.Folders, func(f Folder) bool { return f.ID == id })
 	for key, owner := range r.Branches {
@@ -63,59 +74,129 @@ func (r *Registry) dropFolder(stateRoot, id string) error {
 // A lost branch row cannot authorize deletion of the tree it used to name.
 // Remove directories individually, so a new file also stops cleanup.
 func removeUnusedFolder(folder Folder) error {
-	if !enginepaths.IsWorkerPlacementDirName(filepath.Base(folder.Path)) || !Reachable(folder) {
+	if !enginepaths.IsWorkerPlacementDirName(filepath.Base(folder.Path)) {
 		return fmt.Errorf("refusing to remove unavailable placement folder %s", folder.Path)
 	}
-	root, err := os.OpenRoot(folder.Path)
+	root, err := OpenFolder(folder)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	var dirs, files []string
-	err = fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			if path != "." {
-				dirs = append(dirs, path)
-			}
-			return nil
-		}
-		if path == markerFileName {
-			return nil
-		}
-		if want, known := exclusionFiles()[path]; known && entry.Type().IsRegular() {
-			info, err := entry.Info()
-			if err != nil || info.Size() != int64(len(want)) {
-				return fmt.Errorf("unexpected file in placement folder: %s", path)
-			}
-			body, err := root.ReadFile(path)
-			if err == nil && string(body) == want {
-				files = append(files, path)
-				return nil
-			}
-		}
-		return fmt.Errorf("unexpected file in placement folder: %s", filepath.Join(folder.Path, path))
-	})
+	names, err := DirectoryNames(root)
 	if err != nil {
 		return err
 	}
-	slices.Reverse(dirs)
-	for _, path := range append(dirs, files...) {
-		if err := root.Remove(path); err != nil {
+	var files []string
+	hasBranches := false
+	for _, name := range names {
+		switch name {
+		case markerFileName:
+			continue
+		case enginepaths.WorkerBranchesDirName:
+			hasBranches = true
+		default:
+			if err := verifyExclusion(root, name); err != nil {
+				return err
+			}
+			files = append(files, name)
+		}
+	}
+	if hasBranches {
+		branches, err := OpenDirectory(root, enginepaths.WorkerBranchesDirName)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = branches.Close() }()
+		projects, err := DirectoryNames(branches)
+		if err != nil {
+			return err
+		}
+		for _, name := range projects {
+			project, err := OpenDirectory(branches, name)
+			if err != nil {
+				return err
+			}
+			entries, err := DirectoryNames(project)
+			_ = project.Close()
+			if err != nil {
+				return err
+			}
+			if len(entries) != 0 {
+				return fmt.Errorf("unexpected contents in placement project: %s", name)
+			}
+		}
+		for _, name := range projects {
+			if err := branches.Remove(name); err != nil {
+				return err
+			}
+		}
+		if err := root.Remove(enginepaths.WorkerBranchesDirName); err != nil {
+			return err
+		}
+	}
+	for _, name := range files {
+		if err := root.Remove(name); err != nil {
 			return err
 		}
 	}
 	if err := root.Remove(markerFileName); err != nil {
 		return err
 	}
-	return removeEmptyFolder(folder.Path)
+	return removeEmptyFolder(root)
 }
 
-func removeEmptyFolder(path string) error {
-	if err := verifyPrivateFolder(path); err != nil {
+func verifyExclusion(root *os.Root, name string) error {
+	info, err := root.Lstat(name)
+	if err != nil {
 		return err
+	}
+	if info.Mode().IsRegular() {
+		target := fseffect.StagingTarget(name)
+		if _, exclusion := exclusionFiles()[target]; exclusion || target == markerFileName {
+			return nil
+		}
+		if want, known := exclusionFiles()[name]; known && info.Size() == int64(len(want)) {
+			body, err := ReadPrivateFile(root, name)
+			if err == nil && string(body) == want {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("unexpected file in placement folder: %s", filepath.Join(root.Name(), name))
+}
+
+// A stop between mkdir and the first marker rename can leave only the
+// marker's staging file. Inspect everything before removing anything.
+func removeFirstWrite(path string) error {
+	root, err := openPrivateFolder(path, os.Geteuid())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	entries, err := DirectoryNames(root)
+	if err != nil {
+		return err
+	}
+	for _, name := range entries {
+		info, err := root.Lstat(name)
+		if err != nil || !info.Mode().IsRegular() || fseffect.StagingTarget(name) != markerFileName {
+			return fmt.Errorf("%w: unexpected contents in %s", ErrFolderUnrecognized, path)
+		}
+	}
+	for _, name := range entries {
+		if err := root.Remove(name); err != nil {
+			return err
+		}
+	}
+	return removeEmptyFolder(root)
+}
+
+func removeEmptyFolder(root *os.Root) error {
+	path := filepath.Clean(root.Name())
+	held, err := root.Stat(".")
+	current, statErr := os.Lstat(path)
+	if err != nil || statErr != nil || !current.IsDir() || !os.SameFile(held, current) {
+		return ErrFolderNotPrivate
 	}
 	if err := syscall.Rmdir(path); err != nil {
 		return fmt.Errorf("remove empty placement directory %s: %w", path, err)
@@ -139,11 +220,18 @@ func Purge(ctx context.Context, stateRoot string) (PurgeReport, error) {
 			if err := ctx.Err(); err != nil {
 				return errors.Join(append(errs, err)...)
 			}
-			if !enginepaths.IsWorkerPlacementDirName(filepath.Base(folder.Path)) || !Reachable(folder) {
+			if !enginepaths.IsWorkerPlacementDirName(filepath.Base(folder.Path)) {
 				report.Unavailable = append(report.Unavailable, folder.Path)
 				continue
 			}
-			if err := os.RemoveAll(folder.Path); err != nil {
+			root, err := OpenFolder(folder)
+			if err != nil {
+				report.Unavailable = append(report.Unavailable, folder.Path)
+				continue
+			}
+			err = purgeContents(root)
+			_ = root.Close()
+			if err != nil {
 				errs = append(errs, err)
 				continue
 			}
@@ -155,4 +243,22 @@ func Purge(ctx context.Context, stateRoot string) (PurgeReport, error) {
 		return errors.Join(errs...)
 	})
 	return report, err
+}
+
+func purgeContents(root *os.Root) error {
+	entries, err := DirectoryNames(root)
+	if err != nil {
+		return err
+	}
+	for _, name := range entries {
+		if name != markerFileName {
+			if err := root.RemoveAll(name); err != nil {
+				return err
+			}
+		}
+	}
+	if err := root.Remove(markerFileName); err != nil {
+		return err
+	}
+	return removeEmptyFolder(root)
 }

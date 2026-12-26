@@ -5,12 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
-	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 // SavedBranch identifies the durable records available for rebuilding an earlier branch.
@@ -22,8 +23,8 @@ type SavedBranch struct {
 // tree can be rebuilt from the job's baseline and overlay records. It refuses
 // while any reader holds the branch. The meta is marked incomplete before the
 // first byte is removed, so an interrupted eviction reads as an evicted tree.
-func EvictJobTree(ctx context.Context, branchRoot string, saved *SavedBranch) error {
-	return evictTree(ctx, branchRoot, func(check func(BranchEvidence) error) error {
+func EvictJobTree(ctx context.Context, stateRoot, branchRoot string, saved *SavedBranch) error {
+	return evictTree(ctx, stateRoot, branchRoot, func(check func(BranchEvidence) error) error {
 		var evidence BranchEvidence
 		if saved != nil {
 			evidence.Baseline, evidence.Overlay = saved.Baseline, saved.Overlay
@@ -32,33 +33,35 @@ func EvictJobTree(ctx context.Context, branchRoot string, saved *SavedBranch) er
 	})
 }
 
-func evictTree(ctx context.Context, branchRoot string, prepare func(func(BranchEvidence) error) error) error {
+func evictTree(ctx context.Context, stateRoot, branchRoot string, prepare func(func(BranchEvidence) error) error) error {
 	branchRoot, err := cleanBranchRoot(branchRoot)
 	if err != nil {
 		return err
 	}
-	lifecycle := bloblifecycle.ForDevice(branchLifecycleDataDir(branchRoot))
-	lifecycle.Lock()
-	defer lifecycle.Unlock()
-	return WithExclusiveBranch(branchRoot, func() error {
-		release, err := acquireWorkspaceProvisionLock(ctx, branchRoot)
+	return withExclusiveProject(stateRoot, branchRoot, func(project *os.Root) error {
+		file, err := openBranchLock(project, BranchName(branchRoot)+provisionLockSuffix)
+		if err != nil {
+			return err
+		}
+		release, err := waitForProvisionLock(ctx, project, file)
 		if err != nil {
 			return err
 		}
 		defer release()
 		return prepare(func(evidence BranchEvidence) error {
 			if _, err := os.Lstat(branchRoot); errors.Is(err, os.ErrNotExist) {
-				meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
+				meta, err := readProjectMeta(project, BranchName(branchRoot))
 				if err != nil {
 					return err
 				}
 				if meta.Release == nil {
 					return ErrBranchRetained
 				}
-				return removeEvictedTree(verifiedTree{root: branchRoot, identity: meta.Release.Identity}, evidence.Storage)
+				return removeVerifiedTree(stateRoot, project, verifiedTree{root: branchRoot, identity: meta.Release.Identity}, evidence.Storage, true)
 			} else if err != nil {
 				return err
 			}
+			evidence.StateRoot = stateRoot
 			changes, err := InspectBranch(ctx, branchRoot, ReleaseSavedBranch, evidence)
 			if err != nil {
 				return err
@@ -66,69 +69,39 @@ func evictTree(ctx context.Context, branchRoot string, prepare func(func(BranchE
 			if changes.verified.root == "" {
 				return ErrBranchRetained
 			}
-			return removeEvictedTree(changes.verified, evidence.Storage)
+			return removeVerifiedTree(stateRoot, project, changes.verified, evidence.Storage, true)
 		})
 	})
 }
 
 // WithExclusiveBranch keeps new readers out from the proof through removal.
-func WithExclusiveBranch(branchRoot string, fn func() error) error {
-	releaseUse, err := tryExclusiveBranchUse(branchRoot)
+func WithExclusiveBranch(stateRoot, branchRoot string, fn func() error) error {
+	return withExclusiveProject(stateRoot, branchRoot, func(*os.Root) error { return fn() })
+}
+
+func withExclusiveProject(stateRoot, branchRoot string, fn func(*os.Root) error) error {
+	project, err := openBranchProject(stateRoot, branchRoot, false)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = project.Close() }()
+	releaseUse, err := tryExclusiveBranchUse(project, branchRoot)
 	if err != nil {
 		return err
 	}
 	defer releaseUse()
-	return fn()
-}
-
-// removeEvictedTree requires the caller's exclusive use lease.
-func removeEvictedTree(proof verifiedTree, storage *recovery.WorkingProof) error {
-	branchRoot := proof.root
-	if branchRoot == "" {
-		return ErrBranchRetained
-	}
-	if err := RefuseMountedBranch(branchRoot); err != nil {
-		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
-	}
-	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
-	meta, err := LoadJobMeta(metaDir)
-	if err != nil {
-		return fmt.Errorf("evict worker branch: %w", err)
-	}
-	if meta.Release == nil || meta.Release.Identity != proof.identity {
-		return ErrBranchRetained
-	}
-	if meta.folderState().finished() {
-		meta.markSettled()
-		if err := WriteJobMeta(metaDir, meta); err != nil {
-			return err
-		}
-	}
-	if _, err := os.Lstat(branchRoot); errors.Is(err, os.ErrNotExist) {
-		if err := finishTreeRemoval(branchRoot, storage); err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
-	} else if err := removeVerifiedTree(proof, storage); err != nil {
-		return fmt.Errorf("evict worker branch: %w", err)
-	}
-	// A rebuild materializes a fresh base, so the old one only holds space. Its bytes that mattered
-	// are in the checkpoint: a capture stores the base of every file that changed.
-	if err := os.RemoveAll(enginepaths.PristineTreeForBranchRoot(branchRoot)); err != nil {
-		return fmt.Errorf("evict worker branch: %w", err)
-	}
-	if err := os.Remove(enginepaths.StatManifestForBranchRoot(branchRoot)); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("evict worker branch: %w", err)
-	}
-	meta.Release.Evicted = true
-	return WriteJobMeta(metaDir, meta)
+	return fn(project)
 }
 
 // RebuildWorkerWorkspace materializes a saved overlay without a serving adapter.
 func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string, restore func(ctx context.Context, layout SandboxLayout, branchRoot string) error) (SandboxLayout, error) {
 	return m.rebuildWorkerWorkspace(ctx, branchRoot, adapter.PreparationMaterialized, nil, restore, func(branchRoot string) error {
-		return updateJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot), (*JobMeta).finishSnapshot)
+		project, err := openBranchProject(m.stateRoot, branchRoot, false)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = project.Close() }()
+		return updateProjectMeta(project, BranchName(branchRoot), (*JobMeta).finishSnapshot)
 	})
 }
 
@@ -137,20 +110,21 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	releasePrep, err := AcquireBranchPreparation(ctx, jobIDForBranch(branchRoot))
+	if err := BranchVolumeAvailable(m.stateRoot, branchRoot); err != nil {
+		return SandboxLayout{}, err
+	}
+	releasePrep, err := AcquireBranchPreparation(ctx, BranchName(branchRoot))
 	if err != nil {
 		return SandboxLayout{}, err
 	}
 	defer releasePrep()
-	release, err := acquireWorkspaceProvisionLock(ctx, branchRoot)
+	lock, err := acquireWorkspaceProvisionLock(ctx, m.stateRoot, branchRoot)
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	defer release()
-	if layout, err := LoadBranchLayout(branchRoot); err == nil {
-		return layout, nil
-	}
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
+	defer lock.close()
+	project := lock.project
+	meta, err := readProjectMeta(project, filepath.Base(branchRoot))
 	if err != nil {
 		return SandboxLayout{}, fmt.Errorf("rebuild worker branch: %w", err)
 	}
@@ -168,11 +142,11 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if meta.Release != nil && coord != nil {
 		if _, err := os.Lstat(branchRoot); errors.Is(err, os.ErrNotExist) {
 			if err := storageForBranch(m.branchRoot, branchRoot, coord).evictCheckpointStorage(ctx, func(evidence BranchEvidence) error {
-				return removeEvictedTree(verifiedTree{root: branchRoot, identity: meta.Release.Identity}, evidence.Storage)
+				return removeVerifiedTree(m.stateRoot, project, verifiedTree{root: branchRoot, identity: meta.Release.Identity}, evidence.Storage, true)
 			}); err != nil {
 				return SandboxLayout{}, err
 			}
-			meta, err = LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
+			meta, err = readProjectMeta(project, BranchName(branchRoot))
 			if err != nil {
 				return SandboxLayout{}, err
 			}
@@ -196,7 +170,7 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 		// the next preparation, even if it selects another adapter.
 		next := jobMetaFromLayout(layout)
 		next.ParentCheckpointIDs = parents.CheckpointIDs
-		binding, err = m.createBranchSkeleton(ctx, branchRoot, next, jobIDForBranch(branchRoot))
+		binding, err = m.createBranchSkeleton(ctx, project, branchRoot, next, jobIDForBranch(branchRoot))
 		if err != nil {
 			return SandboxLayout{}, err
 		}
@@ -205,7 +179,7 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 		if kind != adapter.PreparationMaterialized || binding.preparing == "" {
 			return SandboxLayout{}, err
 		}
-		return SandboxLayout{}, errors.Join(err, binding.discardFailedCopy(context.WithoutCancel(ctx)))
+		return SandboxLayout{}, errors.Join(err, binding.discardFailedCopy(context.WithoutCancel(ctx), m.stateRoot, project))
 	}
 	if err := finish(binding.Root); err != nil {
 		if kind != adapter.PreparationMaterialized || binding.preparing == "" {
@@ -215,16 +189,16 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 		if _, releaseErr := m.releaseBranchViews(cleanup, binding.Root); releaseErr != nil {
 			return SandboxLayout{}, errors.Join(err, releaseErr)
 		}
-		return SandboxLayout{}, errors.Join(err, binding.discardFailedCopy(cleanup))
+		return SandboxLayout{}, errors.Join(err, binding.discardFailedCopy(cleanup, m.stateRoot, project))
 	}
 	m.advanceIncarnation(binding.Root)
-	TouchBranchUse(binding.Root)
+	TouchBranchUse(m.stateRoot, binding.Root)
 	return layout, nil
 }
 
 // The provision lock is still held. A failed copy never served a view.
 // The adapter may already have removed the target, but never its record.
-func (b *Binding) discardFailedCopy(ctx context.Context) error {
+func (b *Binding) discardFailedCopy(ctx context.Context, stateRoot string, project *os.Root) error {
 	dir := enginepaths.MetaDirForBranchRoot(b.Root)
 	meta, err := LoadJobMeta(dir)
 	if err != nil {
@@ -244,5 +218,5 @@ func (b *Binding) discardFailedCopy(ctx context.Context) error {
 	if err := WriteJobMeta(dir, meta); err != nil {
 		return err
 	}
-	return removeReleasedTree(ctx, b.Root, nil, nil)
+	return removeReleasedTree(ctx, stateRoot, project, b.Root, nil, nil)
 }

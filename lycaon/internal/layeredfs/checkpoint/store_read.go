@@ -14,12 +14,17 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
-// LoadStoredManifest checks a publication without initializing a missing store.
-func LoadStoredManifest(dir, id string) (Manifest, error) {
+// OpenStoredManifest checks a publication without initializing a missing store.
+func OpenStoredManifest(dir, id string) (*Store, Manifest, error) {
 	if dir == "" {
-		return Manifest{}, ErrCheckpointNotFound
+		return nil, Manifest{}, ErrCheckpointNotFound
 	}
-	return storeAt(dir).LoadManifest(id)
+	store := storeAt(dir)
+	manifest, err := store.LoadManifest(id)
+	if err != nil {
+		return nil, Manifest{}, err
+	}
+	return store, manifest, nil
 }
 
 // LoadManifest reads, parses, and validates a published checkpoint manifest and its blobs.

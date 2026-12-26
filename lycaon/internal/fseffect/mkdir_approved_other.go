@@ -4,7 +4,7 @@ package fseffect
 
 import "os"
 
-func MkdirApproved(Location, string) (string, func(), error) {
+func MkdirApproved(Location, string, os.FileMode) (string, func(), error) {
 	return "", nil, ErrUnsupported
 }
 

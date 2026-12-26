@@ -86,7 +86,7 @@ func checkEvictionRestart(t *testing.T, kind, stop, action string) {
 		testutil.FailErr(t, "write", os.WriteFile(filepath.Join(task.WorkspaceRoot, "app.txt"), []byte(content), 0o644))
 	}
 	root := task.WorkspaceRoot
-	cp, err := workspace.PublishBranchCheckpoint(ctx, root)
+	cp, err := workspace.PublishBranchCheckpoint(ctx, f.stateRoot, root)
 	testutil.FailErr(t, "publish", err)
 	if kind == "copy" {
 		testbaseline.StageCopyEviction(t, f.engine.Workspace, root)

@@ -61,8 +61,8 @@ func TestBisectReadAndClearBoundaries(t *testing.T) {
 	testutil.FailErr(t, "write bad ref", os.WriteFile(filepath.Join(gitDir, "refs/bisect/bad"), []byte(badOID+"\n"), 0o644))
 	testutil.FailErr(t, "write good ref", os.WriteFile(filepath.Join(gitDir, "refs/bisect/good-"+goodOID), []byte(goodOID+"\n"), 0o644))
 	state := BisectState{New: "bad", Old: "good"}
-	if !readBisectRefsFast(repoDir, &state) {
-		t.Fatal("readBisectRefsFast returned false for valid refs")
+	if ok, err := readBisectRefsFast(repoDir, &state); err != nil || !ok {
+		t.Fatalf("readBisectRefsFast returned (%v, %v) for valid refs", ok, err)
 	}
 	if state.Bad != badOID || len(state.Good) != 1 || state.Good[0] != goodOID {
 		t.Fatalf("unexpected fast bisect state: %+v", state)
@@ -70,15 +70,15 @@ func TestBisectReadAndClearBoundaries(t *testing.T) {
 
 	// Negative: invalid OID forces fallback.
 	testutil.FailErr(t, "write invalid oid ref", os.WriteFile(filepath.Join(gitDir, "refs/bisect/bad"), []byte("not-a-sha\n"), 0o644))
-	if readBisectRefsFast(repoDir, &BisectState{New: "bad", Old: "good"}) {
-		t.Fatal("readBisectRefsFast accepted invalid OID")
+	if ok, err := readBisectRefsFast(repoDir, &BisectState{New: "bad", Old: "good"}); err != nil || ok {
+		t.Fatalf("readBisectRefsFast accepted invalid OID: (%v, %v)", ok, err)
 	}
 	testutil.FailErr(t, "restore valid bad ref", os.WriteFile(filepath.Join(gitDir, "refs/bisect/bad"), []byte(badOID+"\n"), 0o644))
 
 	// Negative: packed-refs containing refs/bisect/ forces fallback.
 	testutil.FailErr(t, "write packed-refs", os.WriteFile(filepath.Join(gitDir, "packed-refs"), []byte(badOID+" refs/bisect/bad\n"), 0o644))
-	if readBisectRefsFast(repoDir, &BisectState{New: "bad", Old: "good"}) {
-		t.Fatal("readBisectRefsFast did not bail out when packed-refs has refs/bisect/")
+	if ok, err := readBisectRefsFast(repoDir, &BisectState{New: "bad", Old: "good"}); err != nil || ok {
+		t.Fatalf("readBisectRefsFast did not bail out when packed-refs has refs/bisect/: (%v, %v)", ok, err)
 	}
 	testutil.FailErr(t, "remove packed-refs", os.Remove(filepath.Join(gitDir, "packed-refs")))
 

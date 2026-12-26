@@ -230,7 +230,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 			return
 		}
 	}
-	state, reason, _ := l.Admission.decision(ctx, sessionID, dispatchWake)
+	state, reason, admErr := l.Admission.decision(ctx, sessionID, dispatchWake)
 	busy := state == api.WakeStateDeferred
 	if !perJobWake {
 		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, ""); readErr != nil {
@@ -251,7 +251,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	// Prompt execution defers actionability until the wake drains.
 	if !busy && !blocked {
 		if reason, skip := l.Policy.hostWakeSkipReason(ctx, skipIn); skip {
-			if reason == api.WakeReasonLookupFailed && (wake == anchor.WorkerTaskFinished || wake == anchor.LegFinished || strings.TrimSpace(completingJobID) != "") {
+			if reason == api.WakeReasonLookupFailed {
 				l.deferForReadRetry(ctx, sessionID, pending, fmt.Errorf("host wake actionability lookup failed"))
 				return
 			}
@@ -294,6 +294,10 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 		if state == api.WakeStateHeld && isOwedParentWorkerWake(wake, completingJobID) {
 			l.holdWakeUntilRelease(ctx, sessionID, pending, reason)
 			l.Waits.parkForActiveHold(ctx, sessionID)
+			return
+		}
+		if reason == api.WakeReasonLookupFailed && admErr != nil {
+			l.deferForReadRetry(ctx, sessionID, pending, admErr)
 			return
 		}
 		pending.ticket.Record(state, reason, "", "")
