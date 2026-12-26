@@ -285,7 +285,7 @@ func interruptChildRebuild(t *testing.T, m *Manager, b *Binding, layout SandboxL
 	}
 	if point == "directory" || point == "foreign file" {
 		if stop == "error" {
-			err := removeEmptySkeleton(m.stateRoot, lock.project, verifiedTree{root: b.Root, identity: id}, nil)
+			err := removeEmptySkeleton(m.stateRoot, lock.project, verifiedTree{root: b.Root, identity: id}, nil, nil)
 			if (err == nil) != (point == "directory") {
 				t.Fatalf("empty rollback: %v", err)
 			}
@@ -333,4 +333,41 @@ func TestRejectedFirstRecordAllowsSameWorkerToStart(t *testing.T) {
 		t.Fatalf("worker restarted at %s, want complete tree at %s", b.Root, root)
 	}
 	testutil.FailErr(t, "finish retried worker", m.DestroyWorkerWorkspace(ctx, b))
+}
+
+func TestFirstWriteCannotWithdrawAnotherMetadataDirectory(t *testing.T) {
+	for _, replaced := range []bool{false, true} {
+		state := t.TempDir()
+		root := filepath.Join(state, "new")
+		meta := enginepaths.MetaDirForBranchRoot(root)
+		testutil.FailErr(t, "new tree", os.Mkdir(root, 0o750))
+		testutil.FailErr(t, "new record folder", os.Mkdir(meta, 0o700))
+		project, err := os.OpenRoot(state)
+		testutil.FailErr(t, "open project", err)
+		dir, err := project.OpenRoot(filepath.Base(meta))
+		testutil.FailErr(t, "hold record folder", err)
+		id, err := fspath.EntryIdentity(root)
+		testutil.FailErr(t, "identify tree", err)
+		if replaced {
+			testutil.FailErr(t, "move record folder", os.Rename(meta, meta+".old"))
+			testutil.FailErr(t, "replace record folder", os.Mkdir(meta, 0o700))
+		} else {
+			testutil.FailErr(t, "concurrent record", os.WriteFile(jobMetaPath(meta), []byte("keep"), 0o600))
+		}
+		before, err := os.Lstat(meta)
+		testutil.FailErr(t, "record identity", err)
+		err = removeEmptySkeleton(state, project, verifiedTree{root: root, identity: id}, nil, dir)
+		_ = dir.Close()
+		_ = project.Close()
+		after, statErr := os.Lstat(meta)
+		if err == nil || statErr != nil || !os.SameFile(before, after) {
+			t.Fatalf("replaced=%v rollback=%v stat=%v", replaced, err, statErr)
+		}
+		if !replaced {
+			data, readErr := os.ReadFile(jobMetaPath(meta))
+			if readErr != nil || string(data) != "keep" {
+				t.Fatalf("concurrent record=%q err=%v", data, readErr)
+			}
+		}
+	}
 }

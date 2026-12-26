@@ -37,7 +37,7 @@ func removeVerifiedTree(stateRoot string, project *os.Root, tree verifiedTree, s
 	}
 	meta, err := workerplacement.OpenDirectory(project, jobID+enginepaths.JobMetaDirSuffix)
 	if errors.Is(err, os.ErrNotExist) && !evict {
-		return removeEmptySkeleton(stateRoot, project, tree, storage)
+		return removeEmptySkeleton(stateRoot, project, tree, storage, nil)
 	}
 	if err != nil {
 		return err
@@ -51,7 +51,7 @@ func removeVerifiedTree(stateRoot string, project *os.Root, tree verifiedTree, s
 
 // Before the first layout write there is no record to own a staged
 // removal. Only an empty directory can be taken back in this state.
-func removeEmptySkeleton(stateRoot string, project *os.Root, tree verifiedTree, storage *recovery.WorkingProof) error {
+func removeEmptySkeleton(stateRoot string, project *os.Root, tree verifiedTree, storage *recovery.WorkingProof, firstRecord *os.Root) error {
 	if storage != nil && storage.BackingDir() != "" {
 		return ErrBranchRetained
 	}
@@ -69,7 +69,18 @@ func removeEmptySkeleton(stateRoot string, project *os.Root, tree verifiedTree, 
 	if err := checkProject(project); err != nil {
 		return err
 	}
-	return project.Remove(BranchName(tree.root))
+	name := BranchName(tree.root)
+	if err := project.Remove(name); err != nil || firstRecord == nil {
+		return err
+	}
+	// A failed first write may only withdraw its own empty directory.
+	metaName := name + enginepaths.JobMetaDirSuffix
+	held, err := firstRecord.Stat(".")
+	current, statErr := project.Lstat(metaName)
+	if err != nil || statErr != nil || !os.SameFile(held, current) {
+		return errors.Join(ErrBranchRetained, err, statErr)
+	}
+	return project.Remove(metaName)
 }
 
 func stageWorkerRemoval(stateRoot string, project, dir *os.Root, tree verifiedTree, storage *recovery.WorkingProof, evict bool) error {

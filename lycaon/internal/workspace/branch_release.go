@@ -87,7 +87,7 @@ func removeReleasedTree(ctx context.Context, stateRoot string, project *os.Root,
 	if readErr == nil && meta.folderState() == folderCleared {
 		// Rebuilding creates the directory before recording its identity.
 		// Only a non-recursive removal can take back this interruption.
-		if err := removeEmptySkeleton(stateRoot, project, tree, storage); err != nil {
+		if err := removeEmptySkeleton(stateRoot, project, tree, storage, nil); err != nil {
 			return errors.Join(ErrBranchRetained, err)
 		}
 		return nil
@@ -110,7 +110,7 @@ func removeReleasedTree(ctx context.Context, stateRoot string, project *os.Root,
 		return err
 	}
 	if empty && readErr != nil {
-		return removeEmptySkeleton(stateRoot, project, tree, storage)
+		return removeEmptySkeleton(stateRoot, project, tree, storage, nil)
 	}
 	if readErr != nil {
 		return fmt.Errorf("%w: worker folder %s: %w", ErrBranchRetained, root, readErr)

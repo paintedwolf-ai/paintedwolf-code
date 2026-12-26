@@ -404,19 +404,21 @@ func (m *Manager) createBranchSkeleton(
 	tree := verifiedTree{root: branchRoot, identity: identity}
 	if purpose == newWorker {
 		if err := project.Mkdir(metaName, 0o700); err != nil {
-			return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil))
+			return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil, nil))
 		}
 	}
 	meta.Preparing = identity
 	dir, err := workerplacement.OpenDirectory(project, metaName)
-	if err == nil {
-		err = writeHeldMeta(dir, meta)
-		_ = dir.Close()
-	}
 	if err != nil {
-		// The write may have refused a different directory. Never reopen
-		// the name to delete a record we could not establish as ours.
-		return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil))
+		return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil, nil))
+	}
+	defer func() { _ = dir.Close() }()
+	if err := writeHeldMeta(dir, meta); err != nil {
+		var firstRecord *os.Root
+		if purpose == newWorker {
+			firstRecord = dir
+		}
+		return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil, firstRecord))
 	}
 	// Create children only after the record identifies this preparation.
 	binding := &Binding{ID: jobID, StateRoot: m.stateRoot, Root: branchRoot, preparing: identity}
