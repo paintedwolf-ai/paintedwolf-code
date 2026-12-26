@@ -39,15 +39,30 @@ runs:
         path: |
           ${{ steps.paths.outputs.bin }}/task
           ${{ steps.paths.outputs.bin }}/sqlc
-        key: analyzers-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.base }}
+        key: analyzers-${{ runner.os }}-${{ runner.arch }}-base-${{ steps.paths.outputs.base }}
         lookup-only: ${{ inputs.lookup-only == 'true' || inputs.save == 'true' }}
-    - if: inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.base.outputs.cache-hit != 'true' && (inputs.tools == 'base' || inputs.tools == 'all')
+    - name: Report missing base analysis tools cache
+      if: inputs.lookup-only != 'true' && inputs.save != 'true' && steps.base.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        CACHE_KEY: analyzers-${{ runner.os }}-${{ runner.arch }}-base-${{ steps.paths.outputs.base }}
+      run: |
+        echo "::warning::Required input cache missing: analyzers-base (expected key ${CACHE_KEY}). No cached base analysis tools were available on main (absent or evicted); building from pins." >&2
+    - id: save-base
+      if: inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.base.outputs.cache-hit != 'true' && (inputs.tools == 'base' || inputs.tools == 'all')
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ${{ steps.paths.outputs.bin }}/task
           ${{ steps.paths.outputs.bin }}/sqlc
-        key: analyzers-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.base }}
+        key: analyzers-${{ runner.os }}-${{ runner.arch }}-base-${{ steps.paths.outputs.base }}
+    - name: Prune superseded base analysis tools caches
+      if: steps.save-base.outcome == 'success'
+      uses: ./.github/actions/cache-prune
+      with:
+        family: analyzers-${{ runner.os }}-${{ runner.arch }}-base-
+        keep: '1'
+
     - id: lint
       if: inputs.tools == 'lint' || inputs.tools == 'all'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -56,27 +71,56 @@ runs:
           ${{ steps.paths.outputs.bin }}/golangci-lint
           ${{ steps.paths.outputs.bin }}/deadcode
           ${{ steps.paths.outputs.bin }}/actionlint
-        key: analyzers-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.lint }}
+        key: analyzers-${{ runner.os }}-${{ runner.arch }}-lint-${{ steps.paths.outputs.lint }}
         lookup-only: ${{ inputs.lookup-only == 'true' || inputs.save == 'true' }}
-    - if: inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.lint.outputs.cache-hit != 'true' && (inputs.tools == 'lint' || inputs.tools == 'all')
+    - name: Report missing lint analysis tools cache
+      if: inputs.lookup-only != 'true' && inputs.save != 'true' && (inputs.tools == 'lint' || inputs.tools == 'all') && steps.lint.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        CACHE_KEY: analyzers-${{ runner.os }}-${{ runner.arch }}-lint-${{ steps.paths.outputs.lint }}
+      run: |
+        echo "::warning::Required input cache missing: analyzers-lint (expected key ${CACHE_KEY}). No cached lint tools were available on main (absent or evicted); building from pins." >&2
+    - id: save-lint
+      if: inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.lint.outputs.cache-hit != 'true' && (inputs.tools == 'lint' || inputs.tools == 'all')
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ${{ steps.paths.outputs.bin }}/golangci-lint
           ${{ steps.paths.outputs.bin }}/deadcode
           ${{ steps.paths.outputs.bin }}/actionlint
-        key: analyzers-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.lint }}
+        key: analyzers-${{ runner.os }}-${{ runner.arch }}-lint-${{ steps.paths.outputs.lint }}
+    - name: Prune superseded lint analysis tools caches
+      if: steps.save-lint.outcome == 'success'
+      uses: ./.github/actions/cache-prune
+      with:
+        family: analyzers-${{ runner.os }}-${{ runner.arch }}-lint-
+        keep: '1'
+
     - id: vulnerabilities
       if: inputs.tools == 'vulnerabilities' || inputs.tools == 'all'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ${{ steps.paths.outputs.bin }}/govulncheck
-        key: analyzers-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.vulnerabilities }}
+        key: analyzers-${{ runner.os }}-${{ runner.arch }}-vulnerabilities-${{ steps.paths.outputs.vulnerabilities }}
         lookup-only: ${{ inputs.lookup-only == 'true' || inputs.save == 'true' }}
-    - if: inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.vulnerabilities.outputs.cache-hit != 'true' && (inputs.tools == 'vulnerabilities' || inputs.tools == 'all')
+    - name: Report missing vulnerability analysis tools cache
+      if: inputs.lookup-only != 'true' && inputs.save != 'true' && (inputs.tools == 'vulnerabilities' || inputs.tools == 'all') && steps.vulnerabilities.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        CACHE_KEY: analyzers-${{ runner.os }}-${{ runner.arch }}-vulnerabilities-${{ steps.paths.outputs.vulnerabilities }}
+      run: |
+        echo "::warning::Required input cache missing: analyzers-vulnerabilities (expected key ${CACHE_KEY}). No cached vulnerability scanner was available on main (absent or evicted); building from pins." >&2
+    - id: save-vulnerabilities
+      if: inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.vulnerabilities.outputs.cache-hit != 'true' && (inputs.tools == 'vulnerabilities' || inputs.tools == 'all')
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ${{ steps.paths.outputs.bin }}/govulncheck
-        key: analyzers-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.vulnerabilities }}
+        key: analyzers-${{ runner.os }}-${{ runner.arch }}-vulnerabilities-${{ steps.paths.outputs.vulnerabilities }}
+    - name: Prune superseded vulnerability analysis tools caches
+      if: steps.save-vulnerabilities.outcome == 'success'
+      uses: ./.github/actions/cache-prune
+      with:
+        family: analyzers-${{ runner.os }}-${{ runner.arch }}-vulnerabilities-
+        keep: '1'

@@ -31,8 +31,8 @@ func TestSourceIndexCoverageBecomesOneProjectEvent(t *testing.T) {
 		t.Fatalf("delivered %d events, want 1", len(stream))
 	}
 	env := <-stream
-	if env.Topic != api.EventTopicSourceIndex || env.Scope.Kind != api.EventScopeProject || env.Scope.ProjectID != project {
-		t.Fatalf("envelope = %s scoped %+v", env.Topic, env.Scope)
+	if env.Topic != api.EventTopicSourceIndex || env.Scope.Kind != api.EventScopeProject || env.Scope.ProjectID != project || env.EntityRevision != 7 {
+		t.Fatalf("envelope = %s scoped %+v revision %d", env.Topic, env.Scope, env.EntityRevision)
 	}
 	var payload api.SourceIndexCoverageEvent
 	testutil.FailErr(t, "decode payload", json.Unmarshal(env.Data, &payload))

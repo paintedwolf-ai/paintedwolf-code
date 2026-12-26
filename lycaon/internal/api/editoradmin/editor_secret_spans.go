@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/api/secretview"
 	"github.com/lycaon/lycaon/internal/editordoc"
-	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/people/personactions"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/secretcap"
@@ -115,18 +114,7 @@ func (s *Handler) finishEditorScreen(ctx context.Context, spans *secretspan.Scre
 	if !s.editorScreens.complete(d.ID, digest, screen) {
 		return
 	}
-	current, err := s.EditorDocuments.CurrentSnapshot(ctx, d.ProjectID, d.ID)
-	if err != nil {
-		return
-	}
-	sum := sha256.Sum256([]byte(current.Draft))
-	_, evidence, err := secretview.ProjectContext(s.ManagedSecrets, ctx, current.ProjectID)
-	if err != nil || hex.EncodeToString(sum[:])+evidence+spans.ClassificationRevision(ctx) != digest || s.Events == nil {
-		return
-	}
-	_ = s.Events.Publish(ctx, wire.EventTopicEditorDocument,
-		events.PublishKey{Project: current.ProjectID, Facet: current.ID},
-		s.EditorDocumentEventDTO(ctx, current, false))
+	s.PublishEditorDocument(ctx, d.ProjectID, d.ID, false)
 }
 
 // editorSecretTarget resolves a range against its selected revision.
@@ -240,21 +228,17 @@ func (s *Handler) HandleMarkEditorSecret(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	personactions.Note(r.Context(), "secret_reference", put.Metadata.Reference)
-	s.republishEditorDocument(r.Context(), d)
+	s.invalidateEditorScreen(r.Context(), d.ProjectID, d.ID)
 	httpio.WriteJSON(w, http.StatusOK, secretview.Metadata(put.Metadata))
 }
 
-// republishEditorDocument invalidates cached spans before publishing.
-func (s *Handler) republishEditorDocument(ctx context.Context, d *editordoc.Document) {
-	if s == nil || d == nil {
+// invalidateEditorScreen drops cached spans and notifies the document publisher.
+func (s *Handler) invalidateEditorScreen(ctx context.Context, projectID, documentID string) {
+	if s == nil || strings.TrimSpace(documentID) == "" {
 		return
 	}
-	s.editorScreens.invalidate(d.ID)
-	if s.Events == nil {
-		return
-	}
-	_ = s.Events.Publish(ctx, wire.EventTopicEditorDocument,
-		events.PublishKey{Project: d.ProjectID, Facet: d.ID}, s.EditorDocumentEventDTO(ctx, d, false))
+	s.editorScreens.invalidate(documentID)
+	s.PublishEditorDocument(ctx, projectID, documentID, false)
 }
 
 // documents returns only the identities of screens already requested by a viewer.
@@ -277,10 +261,7 @@ func (s *Handler) RefreshProjectSecretScreens(ctx context.Context, projectID str
 	}
 	s.background.Go(ctx, func(ctx context.Context) {
 		for id, project := range documents {
-			document, err := s.EditorDocuments.CurrentSnapshot(ctx, project, id)
-			if err == nil {
-				s.republishEditorDocument(ctx, document)
-			}
+			s.invalidateEditorScreen(ctx, project, id)
 		}
 	})
 }

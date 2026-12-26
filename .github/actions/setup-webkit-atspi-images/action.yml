@@ -33,6 +33,14 @@ runs:
         restore-keys: ${{ inputs.lookup-only != 'true' && inputs.save != 'true' && steps.identity.outputs.prefix || '' }}
         lookup-only: ${{ inputs.lookup-only == 'true' || inputs.save == 'true' }}
 
+    - name: Report missing WebKitGTK image cache
+      if: inputs.lookup-only != 'true' && inputs.save != 'true' && steps.cache.outputs.cache-matched-key == ''
+      shell: bash
+      env:
+        CACHE_KEY: ${{ steps.identity.outputs.prefix }}${{ hashFiles('scripts/harness/webkit-atspi/*.Containerfile') }}
+      run: |
+        echo "::warning::Required input cache missing: webkit-atspi-images (expected key ${CACHE_KEY}). No cached image archive was available on main (absent or evicted); building from container definitions." >&2
+
     - name: Load restored images
       if: inputs.lookup-only != 'true' && inputs.save != 'true' && steps.cache.outputs.cache-matched-key != ''
       shell: bash
@@ -60,8 +68,17 @@ runs:
         podman save --quiet --multi-image-archive --output "${ARCHIVE}" "${images[@]}"
 
     - name: Cache built images
+      id: save
       if: inputs.lookup-only != 'true' && inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.identity.outputs.archive }}
         key: ${{ steps.identity.outputs.prefix }}${{ hashFiles('scripts/harness/webkit-atspi/*.Containerfile') }}
+
+    # Required inputs save first and prune after so a failed save never leaves the input absent.
+    - name: Prune superseded WebKitGTK image caches
+      if: steps.save.outcome == 'success'
+      uses: ./.github/actions/cache-prune
+      with:
+        family: webkit-atspi-images-${{ runner.os }}-${{ runner.arch }}-
+        keep: '1'
