@@ -95,11 +95,11 @@ func TestBeforeWorkerWriteReportsAutomaticOverlapOncePerPairAndFile(t *testing.T
 	// 1. Both orders (A then B; B then A), same chat and second chat on same project,
 	//    plus 10 repeated writes producing only 1 notice.
 	for _, tc := range []struct {
-		name           string
-		firstSess      string
-		firstJob       string
-		secondSess     string
-		secondJob      string
+		name       string
+		firstSess  string
+		firstJob   string
+		secondSess string
+		secondJob  string
 	}{
 		{"same_chat_A_then_B", "chat-1", "job-a", "chat-1", "job-b"},
 		{"same_chat_B_then_A", "chat-1", "job-b", "chat-1", "job-a"},
