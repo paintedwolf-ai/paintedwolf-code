@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,10 +13,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/documentcore"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
+	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -24,9 +27,11 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/gitcmd"
@@ -189,8 +194,8 @@ func (a realEditorAdapterRefusal) VisitUnsavedDocuments(ctx context.Context, pro
 		})
 	})
 }
-func (a realEditorAdapterRefusal) RetainRevision(ctx context.Context, projectID, documentID string, rev int64) error {
-	return a.service.RetainRevision(ctx, projectID, documentID, rev)
+func (a realEditorAdapterRefusal) RetainRevision(context.Context, string, string, int64) error {
+	return nil
 }
 func (a realEditorAdapterRefusal) SaveForAgentOperation(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string, recursive bool, call tools.EditorAgentCall) error {
 	return a.service.SaveForAgentOperation(ctx, projectID, branch, rootID, path, recursive, editordoc.AgentCall{
@@ -212,7 +217,9 @@ func (a realEditorAdapterRefusal) VisitAgentPublications(context.Context, string
 
 type noopPinRecorderRefusal struct{}
 
-func (noopPinRecorderRefusal) Record(toolcontract.ExecutionRevision) error { return nil }
+func (noopPinRecorderRefusal) AppendRevisionPin(context.Context, string, toolcontract.ExecutionRevision) error {
+	return nil
+}
 
 func runGitRefusal(t *testing.T, dir string, args ...string) string {
 	t.Helper()
@@ -247,7 +254,7 @@ func newNoChangeFixture(t *testing.T) *noChangeFixture {
 	database := testdbfixture.Open(t, "refusal-state.db")
 
 	rootRef := projectroot.RootRef{ID: "r1", Label: "workspace", Path: dir}
-	proj := &project.Project{ID: "proj-Refusal", Roots: []projectroot.RootRef{rootRef}}
+	proj := &project.Project{ID: "proj-refusal", Roots: []project.Root{{ID: "r1", Label: "workspace", Path: dir}}}
 	ledger := sourceledger.New(database, t.TempDir(), sourceledger.Timing{})
 	store := editordoctest.NewStore(database)
 	svc := editordoc.New(store, ledger, ledger.History, fixedRootsRefusal{p: proj}, documentcore.New)
@@ -259,7 +266,7 @@ func newNoChangeFixture(t *testing.T) *noChangeFixture {
 		"read": true, "write": true, "delete": true, "chmod": true, "stat": true, "list_dir": true,
 		"git_checkout": true, "git_reset": true, "git_rm": true, "git_mv": true, "git_restore": true,
 	}
-	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "fixture", Tools: allowed, CommandEffects: classes}})
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: toolprofiles.DefaultToolProfileID, Tools: allowed, CommandEffects: classes}})
 	writeTool := &native.WriteTool{Boundary: boundary}
 	mutations, err := mutation.NewOwners(native.ExecutionRevisions{Boundary: boundary}, noopPinRecorderRefusal{}, mutation.Operations{
 		Write: writeTool, Delete: &native.DeleteTool{Boundary: boundary},
@@ -271,13 +278,12 @@ func newNoChangeFixture(t *testing.T) *noChangeFixture {
 	testutil.FailErr(t, "mutation owners", err)
 	gitOwners, err := gitcmd.NewOwners(git.NewManager())
 	testutil.FailErr(t, "git owners", err)
-	gitOwners.Launch = gitcmd.UnconfinedLaunch
+	gitOwners.Launch = func(context.Context, tools.ToolContext, string, string, []confine.HostService) (lycexec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
+		return lycexec.HostLaunch("git"), func(context.Context, tools.AgentLaunchOutcome) {}, nil
+	}
 
 	tc := tools.ToolContext{
-		Identity: tools.InvocationIdentity{ProjectID: proj.ID, SessionID: "sess-Refusal", UserTurn: 1, ToolCallID: "call-Refusal"},
-		Execution: tools.InvocationExecution{
-			ProfileID: "fixture",
-		},
+		Identity: tools.InvocationIdentity{ProjectID: proj.ID, SessionID: "sess-refusal", UserTurn: 1, ToolCallID: "call-refusal"},
 		Source: tools.InvocationSource{
 			SourceWorkspaceKind: api.SourceWorkspaceKindProject,
 			ActiveRootID:        rootRef.ID,
@@ -292,7 +298,7 @@ func newNoChangeFixture(t *testing.T) *noChangeFixture {
 	}
 }
 
-func (f *noChangeFixture) openUnsaved(rel, draftText string) *editordoc.DocumentState {
+func (f *noChangeFixture) openUnsaved(rel, draftText string) *editordoc.Document {
 	f.t.Helper()
 	ctx := f.t.Context()
 	doc, err := f.svc.Open(ctx, f.project, rel, "r1", "", "window-1", nil)
@@ -311,35 +317,48 @@ func (f *noChangeFixture) openUnsaved(rel, draftText string) *editordoc.Document
 	return updated
 }
 
+func (f *noChangeFixture) opRequest(opID string, argv ...string) commandprogram.OperationRequest {
+	inv := toolcontract.OperationInvocation{
+		Kind:          toolcontract.ProgramChildInvocation,
+		Identity:      toolcontract.ExecutionIdentity{ProgramID: "program", NodeID: "n1", ExecutionID: uuid.NewString()},
+		ActorID:       "actor",
+		SessionID:     f.tc.Identity.SessionID,
+		Scope:         toolcontract.OperationScope{Kind: toolcontract.ProjectOperationScope, ProjectID: f.project.ID, RootID: "r1"},
+		SourceUnitID:  "program",
+		Span:          toolcontract.SourceSpan{Line: 1, Column: 1},
+		CatalogDigest: toolcontract.LanguageCatalogDigest(),
+	}
+	fields := make(commandprogram.Fields, len(argv))
+	for i, word := range argv {
+		fields[i] = commandprogram.Field{Value: word, Span: inv.Span}
+	}
+	statement := commandsurface.Statement{SyntaxLocation: commandsurface.SyntaxLocation{ID: commandsurface.NodeID(inv.Identity.NodeID), Span: inv.Span}}
+	return commandprogram.OperationRequest{Invocation: inv, OperationID: opID, Statement: statement, Argv: fields}
+}
+
 func (f *noChangeFixture) runMutationCmd(argv ...string) error {
 	f.t.Helper()
-	frame, err := projectpaths.NewProgramPaths(f.tc, f.dir, f.boundary)
+	frame, err := projectpaths.NewProgramPaths(f.t.Context(), f.boundary, f.tc, "")
 	testutil.FailErr(f.t, "program paths", err)
-	prepared, err := f.mutations.Prepare(mutation.Program{Paths: frame}, commandprogram.OperationRequest{
-		Name: argv[0],
-		Argv: argv,
-	})
+	prepared, err := f.mutations.Prepare(mutation.Program{Paths: frame}, f.opRequest(argv[0], argv...))
 	if err != nil {
 		return err
 	}
 	var stdout, stderr bytes.Buffer
-	_, err = prepared.InvokeOwner(f.t.Context(), f.tc, commandprogram.IO{Stdout: &stdout, Stderr: &stderr})
+	_, err = prepared.InvokeOwner(f.t.Context(), f.tc, commandprogram.Streams{Input: io.NopCloser(strings.NewReader("")), Output: &stdout, Error: &stderr})
 	return err
 }
 
 func (f *noChangeFixture) runGitCmd(argv ...string) error {
 	f.t.Helper()
-	frame, err := projectpaths.NewProgramPaths(f.tc, f.dir, f.boundary)
+	frame, err := projectpaths.NewProgramPaths(f.t.Context(), f.boundary, f.tc, "")
 	testutil.FailErr(f.t, "program paths", err)
-	prepared, err := f.gitOwners.PrepareGit(frame, f.mutations, nil, commandprogram.OperationRequest{
-		Name: "git",
-		Argv: argv,
-	})
+	prepared, err := f.gitOwners.PrepareGit(frame, f.mutations, nil, f.opRequest("git", argv...))
 	if err != nil {
 		return err
 	}
 	var stdout, stderr bytes.Buffer
-	res, err := prepared.InvokeOwner(f.t.Context(), f.tc, commandprogram.IO{Stdout: &stdout, Stderr: &stderr})
+	res, err := prepared.InvokeOwner(f.t.Context(), f.tc, commandprogram.Streams{Input: io.NopCloser(strings.NewReader("")), Output: &stdout, Error: &stderr})
 	if err != nil {
 		return err
 	}
@@ -353,11 +372,11 @@ func TestNoChangesNothingAcrossAllProducers(t *testing.T) {
 	producers := []struct {
 		name      string
 		extraPath string
-		run       func(f *noChangeFixture, openDoc *editordoc.DocumentState) error
+		run       func(f *noChangeFixture, openDoc *editordoc.Document) error
 	}{
 		{
 			name: "python_write",
-			run: func(f *noChangeFixture, openDoc *editordoc.DocumentState) error {
+			run: func(f *noChangeFixture, openDoc *editordoc.Document) error {
 				roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: f.dir}}
 				bridge := toolhost.NewEditorDocumentsBridge(f.tc)
 				door := native.NewPythonMutationDoor(f.tc, roots)
@@ -378,7 +397,7 @@ func TestNoChangesNothingAcrossAllProducers(t *testing.T) {
 		},
 		{
 			name: "python_move",
-			run: func(f *noChangeFixture, openDoc *editordoc.DocumentState) error {
+			run: func(f *noChangeFixture, openDoc *editordoc.Document) error {
 				roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: f.dir}}
 				bridge := toolhost.NewEditorDocumentsBridge(f.tc)
 				door := native.NewPythonMutationDoor(f.tc, roots)
@@ -402,27 +421,27 @@ func TestNoChangesNothingAcrossAllProducers(t *testing.T) {
 		},
 		{
 			name: "native_rm",
-			run: func(f *noChangeFixture, _ *editordoc.DocumentState) error {
+			run: func(f *noChangeFixture, _ *editordoc.Document) error {
 				return f.runMutationCmd("rm", "protected.txt")
 			},
 		},
 		{
 			name:      "native_mv",
 			extraPath: "moved.txt",
-			run: func(f *noChangeFixture, _ *editordoc.DocumentState) error {
+			run: func(f *noChangeFixture, _ *editordoc.Document) error {
 				return f.runMutationCmd("mv", "protected.txt", "moved.txt")
 			},
 		},
 		{
 			name:      "native_gzip",
 			extraPath: "protected.txt.gz",
-			run: func(f *noChangeFixture, _ *editordoc.DocumentState) error {
+			run: func(f *noChangeFixture, _ *editordoc.Document) error {
 				return f.runMutationCmd("gzip", "protected.txt")
 			},
 		},
 		{
 			name: "document_edit",
-			run: func(f *noChangeFixture, _ *editordoc.DocumentState) error {
+			run: func(f *noChangeFixture, _ *editordoc.Document) error {
 				_, err := f.writeTool.Apply(f.t.Context(), native.WriteInput{
 					Path:    "protected.txt",
 					Content: "edited-by-write-tool\n",
@@ -432,7 +451,7 @@ func TestNoChangesNothingAcrossAllProducers(t *testing.T) {
 		},
 		{
 			name: "document_edit_pinned",
-			run: func(f *noChangeFixture, _ *editordoc.DocumentState) error {
+			run: func(f *noChangeFixture, _ *editordoc.Document) error {
 				revs := native.ExecutionRevisions{Boundary: f.boundary}
 				dstPin, err := revs.Capture(f.t.Context(), f.tc, "protected.txt", toolcontract.DestinationRevision)
 				testutil.FailErr(f.t, "capture pinned dest", err)
@@ -447,19 +466,19 @@ func TestNoChangesNothingAcrossAllProducers(t *testing.T) {
 		},
 		{
 			name: "git_checkout_paths",
-			run: func(f *noChangeFixture, _ *editordoc.DocumentState) error {
+			run: func(f *noChangeFixture, _ *editordoc.Document) error {
 				return f.runGitCmd("git", "checkout", "HEAD~1", "--", "protected.txt")
 			},
 		},
 		{
 			name: "git_reset_hard",
-			run: func(f *noChangeFixture, _ *editordoc.DocumentState) error {
+			run: func(f *noChangeFixture, _ *editordoc.Document) error {
 				return f.runGitCmd("git", "reset", "--hard", "HEAD~1")
 			},
 		},
 		{
 			name: "git_rm",
-			run: func(f *noChangeFixture, _ *editordoc.DocumentState) error {
+			run: func(f *noChangeFixture, _ *editordoc.Document) error {
 				return f.runGitCmd("git", "rm", "-f", "--", "protected.txt")
 			},
 		},
@@ -491,7 +510,7 @@ func TestNoChangesNothingAcrossAllProducers(t *testing.T) {
 					const diskBefore = "commit-v2\n"
 					const draftBefore = "commit-v2\nunsaved-person-draft\n"
 
-					var openDoc *editordoc.DocumentState
+					var openDoc *editordoc.Document
 					var revBefore int64
 					if openUnsaved {
 						openDoc = f.openUnsaved("protected.txt", draftBefore)
