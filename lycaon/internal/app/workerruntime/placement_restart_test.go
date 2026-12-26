@@ -50,7 +50,23 @@ func TestOfflineWorkerStartup(t *testing.T) {
 	if ran {
 		return
 	}
-	f := restartFixture(t, volume.Dir(t, "project"))
+	otherDisk, ran := testvolume.New(t, testvolume.Movable)
+	if ran {
+		return
+	}
+	for _, changed := range []bool{false, true} {
+		name := "same"
+		if changed {
+			name = "changed"
+		}
+		t.Run(name, func(t *testing.T) {
+			checkOfflineWorker(t, volume, otherDisk, name, changed)
+		})
+	}
+}
+
+func checkOfflineWorker(t *testing.T, volume, otherDisk *testvolume.Volume, name string, changed bool) {
+	f := restartFixture(t, volume.Dir(t, name))
 	task := f.claimDefaultWorker()
 	if enginepaths.WorkerPlacementFolderOf(task.WorkspaceRoot) == "" {
 		t.Fatal("worker was not placed on the second volume")
@@ -84,6 +100,16 @@ func TestOfflineWorkerStartup(t *testing.T) {
 		Roots: metadata.Roots, SnapshotComplete: true,
 	}))
 	workertest.BindBranch(t, f.database, peer.ID, local)
+	second := f.claimJob()
+	project := otherDisk.Dir(t, name)
+	testutil.FailErr(t, "seed peer", os.WriteFile(filepath.Join(project, "other.txt"), []byte("other"), 0o644))
+	otherBranch, err := f.engine.Workspace.CreateWorkerWorkspace(t.Context(), project, second.ID)
+	testutil.FailErr(t, "prepare second peer", err)
+	if enginepaths.WorkerPlacementFolderOf(otherBranch.Root) == "" {
+		t.Fatal("second peer was not placed on its own disk")
+	}
+	workertest.BindBranch(t, f.database, second.ID, otherBranch.Root)
+	t.Cleanup(func() { fseffect.ReleaseCachedParents(otherDisk.Root) })
 	fseffect.ReleaseCachedParents(volume.Root)
 	volume.Eject(t)
 	next := f.boot()
@@ -91,10 +117,15 @@ func TestOfflineWorkerStartup(t *testing.T) {
 	volume.Remount(t)
 	row, err := db.New(f.database).GetWorkerJob(t.Context(), task.ID)
 	testutil.FailErr(t, "worker after restart", err)
-	other, err := db.New(f.database).GetWorkerJob(t.Context(), peer.ID)
-	testutil.FailErr(t, "local peer after restart", err)
-	if other.CancelRequestedAt.Valid || other.Status != string(peer.Status) {
-		t.Errorf("peer status=%s cancellation=%v", other.Status, other.CancelRequestedAt.Valid)
+	for _, active := range []*api.WorkerTask{peer, second} {
+		other, err := db.New(f.database).GetWorkerJob(t.Context(), active.ID)
+		testutil.FailErr(t, "peer after restart", err)
+		if other.CancelRequestedAt.Valid || other.Status != string(active.Status) {
+			t.Errorf("peer status=%s cancellation=%v", other.Status, other.CancelRequestedAt.Valid)
+		}
+		_, lease, _, err := next.Queue.Branches.EnsureWorkerBranch(t.Context(), active.ID)
+		testutil.FailErr(t, "lease peer", err)
+		lease.Release()
 	}
 	if row.CancelRequestedAt.Valid || row.Status != string(task.Status) || len(f.script.calls()) != 0 {
 		t.Errorf("offline worker status=%s cancellation=%v settlements=%v", row.Status, row.CancelRequestedAt.Valid, f.script.calls())
@@ -113,7 +144,18 @@ func TestOfflineWorkerStartup(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, journal) || !reflect.DeepEqual(before, after) {
 		t.Fatalf("offline custody changed: journal=%+v err=%v connections=%+v", got, err, after)
 	}
+	if changed {
+		replacement := before[0]
+		replacement.Server.Started++
+		testutil.FailErr(t, "replace registration", adapter.WriteRecordedConnection(dir, replacement))
+	}
 	_, lease, _, err := next.Queue.Branches.EnsureWorkerBranch(t.Context(), task.ID)
+	if changed {
+		if lease != nil || !errors.Is(err, workspace.ErrBranchRetained) || len(f.script.calls()) != 0 {
+			t.Fatalf("changed registration: lease=%v err=%v settled=%v", lease, err, f.script.calls())
+		}
+		return
+	}
 	if lease != nil {
 		lease.Release()
 	}
