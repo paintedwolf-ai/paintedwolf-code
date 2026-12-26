@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -1221,6 +1222,15 @@ func TestVerificationOwnerWakeAndExternalLauncherFailure(t *testing.T) {
 		var leaseCount int
 		_ = h.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM wait_leases WHERE session_id = ? AND status = 'armed'`, sess.ID).Scan(&leaseCount)
 		refusalWaitParked = leaseCount == 1 && h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Waits.IsSleeping(sess.ID)
+		h.Sessions.Manager.Processes.Background.AttachProgramStage(t.Context(), sess.ID, ownedHandle, bgprocess.ProgramStage{
+			Boundary: confine.Boundary{Applied: true},
+			Lease: staticStageRefusalLease{refusals: confine.SandboxRefusals{
+				Witness: confine.WitnessKernel,
+				Refusals: []confine.SandboxRefusal{{
+					Operation: "network-bind", Target: "/tmp/owner-wake.sock", Count: 1, Recovery: confine.RecoverHostExecution,
+				}},
+			}},
+		})
 		h.Sessions.Manager.Processes.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{
 			SessionID:  sess.ID,
 			Handle:     ownedHandle,
@@ -1311,3 +1321,10 @@ func TestVerificationOwnerWakeAndExternalLauncherFailure(t *testing.T) {
 	t.Logf("structured observations verified: handle=%q offeredWaitCond=%v refusalWaitParked=%v refusalWake=%v running->exited(9)=%v launcherStatus0=%v terminalRenderFail=%v",
 		ownedHandle, offeredWaitCond, refusalWaitParked, sawRefusalWake && sawRefusalHandle && sawWaitRefusalResult, sawRunningBeforeExit && sawExitedCode9, sawLauncherStatusZero, sawTerminalRenderFail)
 }
+
+type staticStageRefusalLease struct {
+	refusals confine.SandboxRefusals
+}
+
+func (l staticStageRefusalLease) Refusals() confine.SandboxRefusals { return l.refusals }
+func (staticStageRefusalLease) OnRefusal(func())                    {}
