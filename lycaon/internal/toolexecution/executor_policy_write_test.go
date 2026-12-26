@@ -298,7 +298,7 @@ func TestWorkflowReviewCoversAbsentRestoreAndBinaryWrites(t *testing.T) {
 						ActiveRootID: "root",
 						History:      tools.SourceHistory{Files: ledger},
 					},
-					Identity: tools.InvocationIdentity{ProjectID: "proj", SessionID: "chat", ToolCallID: "restore", Agent: "implement"},
+					Identity: tools.InvocationIdentity{SessionID: "chat", ToolCallID: "restore", Agent: "implement"},
 				})
 				if tc.wantCode != (policycode.Code{}) {
 					if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != tc.wantCode {
@@ -348,7 +348,7 @@ func TestWorkflowReviewCoversAbsentRestoreAndBinaryWrites(t *testing.T) {
 				}
 				tctx := tools.ToolContext{
 					Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"},
-					Identity: tools.InvocationIdentity{ProjectID: "proj", SessionID: "chat", ToolCallID: "write-bin", Agent: "implement"},
+					Identity: tools.InvocationIdentity{SessionID: "chat", ToolCallID: "write-bin", Agent: "implement"},
 				}
 				pin, err := (native.ExecutionRevisions{Boundary: boundary}).CaptureDestination(t.Context(), tctx, "src/blob.bin")
 				testutil.FailErr(t, "capture destination", err)
