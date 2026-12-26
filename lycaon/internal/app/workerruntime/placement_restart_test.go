@@ -205,6 +205,40 @@ func TestPlacedWorkerPreparationRestart(t *testing.T) {
 	restartAtEachWrite(t, volume)
 }
 
+func TestClearedFolderReturnsAfterOfflineStartup(t *testing.T) {
+	volume, ran := testvolume.New(t, testvolume.Movable)
+	if ran {
+		return
+	}
+	ctx := t.Context()
+	f := restartFixture(t, volume.Dir(t, "cleared"))
+	b, err := f.engine.Workspace.CreateWorkerWorkspace(ctx, f.project, "cleared")
+	testutil.FailErr(t, "prepare", err)
+	if enginepaths.WorkerPlacementFolderOf(b.Root) == "" {
+		t.Fatal("worker not on removable volume")
+	}
+	testutil.FailErr(t, "evict", workspace.EvictJobTree(ctx, f.stateRoot, b.Root, nil))
+	before, err := workspace.ReadBranchMeta(f.stateRoot, b.Root)
+	testutil.FailErr(t, "read eviction", err)
+	if before.Release == nil || !before.Release.Evicted {
+		t.Fatal("missing eviction proof")
+	}
+	fseffect.ReleaseCachedParents(volume.Root)
+	volume.Eject(t)
+	next := f.boot()
+	testutil.FailErr(t, "offline startup", next.RecoverWorkerViews(ctx))
+	volume.Remount(t)
+	testutil.FailErr(t, "return evicted worker", next.Workspace.CheckFolder(ctx, b.Root))
+	after, err := workspace.ReadBranchMeta(f.stateRoot, b.Root)
+	testutil.FailErr(t, "read returned eviction", err)
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("changed eviction proof: before=%+v after=%+v", before.Release, after.Release)
+	}
+	if _, err := os.Lstat(b.Root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("evicted folder appeared: %v", err)
+	}
+}
+
 func TestWorkerPreparationReturnsAfterOfflineStartup(t *testing.T) {
 	volume, ran := testvolume.New(t, testvolume.Movable)
 	if ran {
