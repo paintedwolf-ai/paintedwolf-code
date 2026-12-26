@@ -24,3 +24,18 @@ func TestTreeEntryPreservesPathBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestDamagedTreeEntryKeepsLastKnownPath(t *testing.T) {
+	before := TreeEntry{Rel: "draft", Kind: "dir"}
+	for _, raw := range []string{
+		`{"rel":"!","kind":"file"}`,
+		`{"rel":null,"kind":"file"}`,
+		`{"rel":"YQ==","kind":"symlink"}`,
+		`{"rel":"YQ==","kind":"symlink","target":"!"}`,
+	} {
+		got := before
+		if err := json.Unmarshal([]byte(raw), &got); err == nil || got != before {
+			t.Fatalf("damaged record %s gave %+v, %v", raw, got, err)
+		}
+	}
+}
