@@ -36,7 +36,7 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	overlayPath, checkpointID := prepared.overlayPath, prepared.checkpointID
 	jobID := claimed.ID
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, prepared.changes, result.Status != string(api.WorkerSummaryStatusNeedsDecision), result.Summary, result.ChangeReport)
-	completion, err := q.store.CompleteJob(ctx, jobID, result, claimed.ClaimToken, mergeStatus, teardown, overlayPath, checkpointID, criteriaJSON)
+	completion, err := q.store.CompleteJob(ctx, jobID, result, claimed.ClaimToken, mergeStatus, overlayPath, checkpointID, criteriaJSON)
 	if err != nil || !completion.Committed || completion.Suspended {
 		q.Branches.discardOverlay(ctx, overlayPath)
 	}

@@ -98,15 +98,6 @@ type keptChanges struct {
 
 func (k keptChanges) any() bool { return k.checkpointID != "" || k.unsaved != nil || k.held }
 
-func (k keptChanges) keepWorkspace() int64 {
-	if k.any() {
-		return 1
-	}
-	return 0
-}
-
-// Decide before settlement, while both the job reference and the folder
-// are still intact. The same decision governs the row and the files.
 func (b *BranchService) keepWorkspace(ctx context.Context, task *api.WorkerTask) bool {
 	b.mu.Lock()
 	lanes := b.lanes

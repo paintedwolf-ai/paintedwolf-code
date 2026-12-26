@@ -307,10 +307,14 @@ func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.Wo
 	if ws == nil {
 		return
 	}
-	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
-		workerWorkspaceLog.Warn("failed to clear workspace checkpoint mark before destroy", "job_id", task.ID, "error", err)
-	}
-	if err := ws.DestroyWorkerWorkspace(context.WithoutCancel(ctx), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}); err != nil {
+	cleanup := context.WithoutCancel(ctx)
+	err := b.store.releaseBranch(cleanup, task.ID, true, func(root string) error {
+		if err := session.ClearWorkspaceCheckpointMarkForRoot(root); err != nil {
+			return err
+		}
+		return ws.DestroyWorkerWorkspace(cleanup, &workspace.Binding{ID: task.ID, Root: root})
+	})
+	if err != nil {
 		workerWorkspaceLog.Warn("worker workspace left in custody", "job_id", task.ID, "error", err)
 	}
 }
