@@ -302,7 +302,7 @@ func TestNormalizeRelativePathIdempotentAndPreservesSpaces(t *testing.T) {
 	}
 	shownName := rows[0].RowID
 
-	relRows, err := b.commit(t, "job-a", releaseRow(shownName))
+	relRows, err := b.commit(t, "job-a", releaseRow(shownName, "job-a"))
 	testutil.FailErr(t, "release by shown name", err)
 	if len(relRows) != 1 || !relRows[0].Changed {
 		t.Fatalf("release rows = %+v, want Changed=true", relRows)

@@ -3,14 +3,18 @@ package toolexecution
 import (
 	"context"
 	"database/sql"
+	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
+	"github.com/lycaon/lycaon/internal/testutil/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testutil/testdbseed"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -105,22 +109,28 @@ func TestRecordsCollectOutcomeNoticesAttachesFacts(t *testing.T) {
 }
 
 func TestRecordsCollectOutcomeNoticesUnknownOnCorruptOutcomeAndFailingQuery(t *testing.T) {
-	// 1. Mixed insert whose stored commit_outcome is unreadable: surfaces
-	//    RecordOutcomeNoticesUnknown once, naming path_reservations.
-	t.Run("unreadable_outcome", func(t *testing.T) {
-		bench := recordcommitstest.New(t, "s")
-		bench.Open()
+	openStore := func(t *testing.T) (*db.Store, *recordcommits.Store, string) {
+		t.Helper()
+		rawDB := testdbfixture.OpenPath(t, filepath.Join(t.TempDir(), "outcome.db"))
+		testdbseed.InsertSession(t, rawDB, "s", testdbseed.DefaultProjectID)
+		store := recordcommits.New(rawDB, db.New(rawDB), recordcommits.Options{})
 		rel, ok := recordrelations.Lookup(string(recordrelations.PathReservations))
 		if !ok {
 			t.Fatal("path_reservations relation not found")
 		}
 		for _, op := range rel.Write.Operations {
-			if !bench.Store.Serves(op.Service) {
-				testutil.FailErr(t, "bind "+op.Service, bench.Store.Bind(op.Service, stubReservationOutcomeService{}))
+			if !store.Serves(op.Service) {
+				testutil.FailErr(t, "bind "+op.Service, store.Bind(op.Service, stubReservationOutcomeService{}))
 			}
 		}
-		service := rel.Write.Operations[0].Service
-		call := bench.Store.Begin("s", "call-corrupt", "worker")
+		return rawDB, store, rel.Write.Operations[0].Service
+	}
+
+	// 1. Mixed insert whose stored commit_outcome is unreadable: surfaces
+	//    RecordOutcomeNoticesUnknown once, naming path_reservations.
+	t.Run("unreadable_outcome", func(t *testing.T) {
+		rawDB, store, service := openStore(t)
+		call := store.Begin("s", "call-corrupt", "worker")
 		reqs := []recordrelations.WriteRequest{
 			{Relation: recordrelations.PathReservations, Service: service, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/a.go"}},
 			{Relation: recordrelations.PathReservations, Service: service, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/b.go"}},
@@ -133,11 +143,11 @@ func TestRecordsCollectOutcomeNoticesUnknownOnCorruptOutcomeAndFailingQuery(t *t
 		testutil.FailErr(t, "end", err)
 
 		// Corrupt the stored commit_outcome JSON so readRecord marks it unreadable.
-		_, err = bench.DB.ExecContext(t.Context(), `UPDATE record_commits SET commit_outcome = '{not-json' WHERE tool_call_id = ?`, "call-corrupt")
+		_, err = rawDB.ExecContext(t.Context(), `UPDATE record_commits SET commit_outcome = '{not-json' WHERE tool_call_id = ?`, "call-corrupt")
 		testutil.FailErr(t, "corrupt commit_outcome", err)
 
 		var records Records
-		records.SetWrites(RecordWrites{Store: bench.Store})
+		records.SetWrites(RecordWrites{Store: store})
 		out := &tools.ToolInvocationOut{}
 		records.collectOutcomeNotices(t.Context(), tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: "s", ToolCallID: "call-corrupt"},
@@ -159,19 +169,8 @@ func TestRecordsCollectOutcomeNoticesUnknownOnCorruptOutcomeAndFailingQuery(t *t
 	//    - writing call surfaces RecordOutcomeNoticesUnknown once;
 	//    - non-writing call says nothing.
 	t.Run("failing_query_writing_vs_non_writing", func(t *testing.T) {
-		bench := recordcommitstest.New(t, "s")
-		bench.Open()
-		rel, ok := recordrelations.Lookup(string(recordrelations.PathReservations))
-		if !ok {
-			t.Fatal("path_reservations relation not found")
-		}
-		for _, op := range rel.Write.Operations {
-			if !bench.Store.Serves(op.Service) {
-				testutil.FailErr(t, "bind "+op.Service, bench.Store.Bind(op.Service, stubReservationOutcomeService{}))
-			}
-		}
-		service := rel.Write.Operations[0].Service
-		call := bench.Store.Begin("s", "call-write-fail-query", "worker")
+		rawDB, store, service := openStore(t)
+		call := store.Begin("s", "call-write-fail-query", "worker")
 		reqs := []recordrelations.WriteRequest{
 			{Relation: recordrelations.PathReservations, Service: service, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/a.go"}},
 		}
@@ -183,10 +182,10 @@ func TestRecordsCollectOutcomeNoticesUnknownOnCorruptOutcomeAndFailingQuery(t *t
 		testutil.FailErr(t, "end", err)
 
 		// Close DB so ListRecordCommitsForCall fails.
-		testutil.FailErr(t, "close db", bench.DB.Close())
+		testutil.FailErr(t, "close db", rawDB.Close())
 
 		var records Records
-		records.SetWrites(RecordWrites{Store: bench.Store})
+		records.SetWrites(RecordWrites{Store: store})
 
 		// Non-writing call: says nothing even though DB is closed.
 		nonWriteOut := &tools.ToolInvocationOut{}
