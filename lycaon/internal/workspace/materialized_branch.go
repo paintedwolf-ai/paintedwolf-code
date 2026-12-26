@@ -575,18 +575,7 @@ func materializedDivergencePaths(ctx context.Context, branchRoot string, use Bra
 	if err != nil {
 		return nil, true, err
 	}
-	out := make([]string, 0, len(changed))
-	for _, qp := range changed {
-		if consumer.IsInternalStoragePath(qp.Rel) {
-			continue
-		}
-		p := qp.Rel
-		if len(view.Roots) > 1 {
-			p = qp.RootID + "/" + qp.Rel
-		}
-		out = append(out, p)
-	}
-	return out, true, nil
+	return consumer.RelativeChangePaths(changed, len(view.Roots)), true, nil
 }
 
 func materializedChangedWorkingFiles(ctx context.Context, branchRoot string) ([]recovery.ChangedWorkingFile, error) {

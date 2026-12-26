@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -83,16 +82,5 @@ func changesSincePublication(ctx context.Context, root, id string) (paths []stri
 	if err != nil {
 		return nil, err
 	}
-	for _, path := range delta {
-		if consumer.IsInternalStoragePath(path.Rel) {
-			continue
-		}
-		p := path.Rel
-		if len(view.Roots) > 1 {
-			p = path.RootID + "/" + p
-		}
-		paths = append(paths, p)
-	}
-	slices.Sort(paths)
-	return paths, nil
+	return consumer.RelativeChangePaths(delta, len(view.Roots)), nil
 }
