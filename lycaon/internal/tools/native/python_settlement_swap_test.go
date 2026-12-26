@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -2407,6 +2408,25 @@ func overlayReadAll(t *testing.T, ctx context.Context, overlay *pythondocuments.
 		out = append(out, buf[:n]...)
 	}
 	return out
+}
+
+func overlayWriteAll(t *testing.T, ctx context.Context, overlay *pythondocuments.OverlayAdapter, rel string, data []byte) {
+	t.Helper()
+	f, errno := overlay.Open(ctx, pythonruntime.OpenRequest{
+		Path:  rel,
+		Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
+		Mode:  0o644,
+	})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("overlay open write %s: %v", rel, errno)
+	}
+	if _, werrno := f.Write(data); werrno != pythonruntime.ErrnoSuccess {
+		_ = f.Close()
+		t.Fatalf("overlay write %s: %v", rel, werrno)
+	}
+	if cerrno := f.Close(); cerrno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("overlay close %s: %v", rel, cerrno)
+	}
 }
 
 func mustReadFile(t *testing.T, path string) string {
