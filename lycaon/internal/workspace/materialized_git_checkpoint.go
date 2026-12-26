@@ -108,7 +108,7 @@ func checkMaterializedRepositories(root string, view *branchLayeredView) error {
 			return err
 		}
 	}
-	if m.PrivateGit.HeadRef != "" || len(m.PrivateGit.Refs) != 0 || len(m.PrivateGit.RetainedObjects) != 0 {
+	if m.PrivateGit.HeadRef != "" || len(m.PrivateGit.Refs) != 0 {
 		for _, r := range m.SelectedRoots {
 			if r.IsPrimary || len(m.SelectedRoots) == 1 {
 				return checkRoot(r.ID)
