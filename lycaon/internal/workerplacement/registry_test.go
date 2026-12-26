@@ -193,3 +193,22 @@ func TestNoLocationOutsideRootsIsTyped(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestPlacementCannotOverruleAnUnreadableRestoredTree(t *testing.T) {
+	state := t.TempDir()
+	folder := placedFolder(t, state)
+	testutil.FailErr(t, "record location", RecordBranch(t.Context(), state, folder.ID, "key", "job"))
+	base := enginepaths.WorkerBranchesRootUnder(state)
+	testutil.FailErr(t, "create base", os.MkdirAll(base, 0o700))
+	key := filepath.Join(base, "key")
+	testutil.FailErr(t, "block lookup", os.WriteFile(key, []byte("busy"), 0o600))
+	if root, placed, err := PhysicalBranchRoot(state, "key", "job"); err == nil || root != "" || placed {
+		t.Fatalf("unreadable state resolved to %q, placed=%v, err=%v", root, placed, err)
+	}
+	testutil.FailErr(t, "clear obstruction", os.Remove(key))
+	restored := filepath.Join(key, "job")
+	testutil.FailErr(t, "restore", os.MkdirAll(restored, 0o700))
+	if root, placed, err := PhysicalBranchRoot(state, "key", "job"); err != nil || root != restored || placed {
+		t.Fatalf("restored tree resolved to %q, placed=%v, err=%v", root, placed, err)
+	}
+}

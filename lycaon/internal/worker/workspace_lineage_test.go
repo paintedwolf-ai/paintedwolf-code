@@ -1,6 +1,8 @@
 package worker
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -236,4 +238,25 @@ func TestUnboundJobStartsFromCurrentSource(t *testing.T) {
 	again, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), id)
 	testutil.FailErr(t, "repeat claim", err)
 	assertFileHolds(t, filepath.Join(again.WorkspaceRoot, "main.go"), "package edited\n")
+}
+
+type unavailableClaimProject struct{}
+
+func (unavailableClaimProject) Get(context.Context, string) (*project.Project, error) {
+	return nil, os.ErrPermission
+}
+
+func TestClaimWaitsForTheProjectsRoots(t *testing.T) {
+	f := newLayeredWorkerFixture(t, nil)
+	id, err := f.enqueueStacked(t, "")
+	testutil.FailErr(t, "claim job", err)
+	f.queue.Branches.SetProjectStore(unavailableClaimProject{})
+	if _, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), id); !errors.Is(err, ErrWorkerBranchClaimFailed) {
+		t.Fatalf("claim without project roots: %v", err)
+	}
+	f.queue.Branches.SetProjectStore(project.NewSQLRegistry(f.db))
+	testutil.FailErr(t, "change source", os.WriteFile(filepath.Join(f.source, "main.go"), []byte("package recovered\n"), 0o644))
+	task, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), id)
+	testutil.FailErr(t, "claim with readable project", err)
+	assertFileHolds(t, filepath.Join(task.WorkspaceRoot, "main.go"), "package recovered\n")
 }
