@@ -106,8 +106,6 @@ func TestPauseWhilePipelineWaitsForPhasePreservesPauseAndResumes(t *testing.T) {
 		waitOnce      sync.Once
 		firstExitOnce sync.Once
 	)
-	origAdvance := wfMgr.Phases.PhaseEnterHook
-	_ = origAdvance
 	inner := f.handler.Topology.Orchestrator
 	f.handler.Topology.Orchestrator = runFuncOrchestrator{
 		Orchestrator: inner,
@@ -118,18 +116,12 @@ func TestPauseWhilePipelineWaitsForPhasePreservesPauseAndResumes(t *testing.T) {
 		},
 	}
 
-	// Delay advancing from hunt by returning an error on TryAutoAdvance? No: hold by pausing while
-	// waitForWorkflowStagePhase polls when hunt has not yet advanced to triage.
-	// Start the run directly on hunt, let hunt settle, and pause before triage runs while
-	// waitForWorkflowStagePhase is waiting for phase "triage".
 	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check bugs",
 	})
 	testutil.FailErr(t, "StartHuman bugbash", err)
 
-	// Mark hunt complete in vars but keep CurrentPhase at "hunt" by temporarily clearing next?
-	// Even cleaner: intercept DispatchUnit for the 3rd hunt stage so we pause while hunt is still active
-	// and before triage's waitForWorkflowStagePhase can see triage.
+	// Pause as the final hunt leg settles so triage hits waitForWorkflowStagePhase while paused.
 	origDispatch := rec.dispatchAndSettle
 	var mu sync.Mutex
 	huntCount := 0
