@@ -306,19 +306,14 @@ func (s *fileStage) Publish(ctx context.Context) (commandprogram.OutputPublished
 	published, err := s.admission.Publish(ctx, func(ctx context.Context, tc tools.ToolContext) (commandprogram.OutputPublished, error) {
 		appendBytes := s.target.append && s.target.pin.Mode != toolcontract.AbsentRevision
 		result, err := s.owners.applyWrite(ctx, tc, native.WriteInput{Path: s.target.abs, Exact: true, Source: reader, SourceBytes: s.size, Append: appendBytes, Memory: s.owners.Revisions.Memory, Admission: native.WriteExecutionPinned, Destination: s.target.pin})
-		if err != nil {
-			return commandprogram.OutputPublished{}, err
-		}
 		published := commandprogram.OutputPublished{PublishedRevision: result.PublishedSHA256}
 		if result.AcceptedRevision > 0 {
 			published.AcceptedRevision = strconv.FormatInt(result.AcceptedRevision, 10)
 		}
-		return published, nil
+		published.Appended = appendBytes && (err == nil || published != commandprogram.OutputPublished{})
+		return published, err
 	})
-	if err != nil {
-		return commandprogram.OutputPublished{}, redirectError(s.operator, s.field, err)
-	}
-	return published, nil
+	return published, redirectError(s.operator, s.field, err)
 }
 
 func (s *fileStage) Abandon(ctx context.Context) error {

@@ -304,7 +304,7 @@ func (s *SourceMutationService) prepareExecution(ctx context.Context, operationI
 }
 
 func (s *SourceMutationService) resume(ctx context.Context, row *sourceMutationRow) (json.RawMessage, error) {
-	appliedNow := false
+	appliedNow := row.Status == SourceMutationPrepared
 	if row.Status == SourceMutationPrepared {
 		if err := s.Effects.prepareSourceContents(ctx, row); err != nil {
 			err = s.finishSourcePreparationFailure(ctx, row, err)
@@ -342,7 +342,14 @@ func (s *SourceMutationService) resume(ctx context.Context, row *sourceMutationR
 			_ = s.Journal.update(context.WithoutCancel(ctx), row)
 			return nil, err
 		}
-		appliedNow = true
+	}
+	response, err := s.completeApplied(ctx, row, appliedNow)
+	return response, fseffect.WithOutcome(fseffect.Made, err)
+}
+
+// completeApplied verifies and records a change that has been made.
+func (s *SourceMutationService) completeApplied(ctx context.Context, row *sourceMutationRow, appliedNow bool) (json.RawMessage, error) {
+	if appliedNow {
 		row.Status, row.Error = SourceMutationFileApplied, ""
 		if err := s.Journal.update(ctx, row); err != nil {
 			return nil, err

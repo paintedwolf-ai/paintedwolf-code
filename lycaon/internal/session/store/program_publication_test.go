@@ -28,7 +28,11 @@ func TestProgramPublicationRecovery(t *testing.T) {
 	target := evidence.ProgramProvenanceTarget{SessionID: child.ID, ChatSessionID: chat.ID, ProjectDir: child.WorkspacePath}
 	const url = "https://example.invalid/custody"
 	prov := evidence.ProgramHTTPProvenance{ProgramID: programID, ObservedURLs: []string{url},
-		UntrustedContent: true, CustodyPaths: []string{"report.txt"}}
+		UntrustedContent: true, Origins: []evidence.FileOrigin{
+			{Path: "repo", Folder: true, URLs: []string{url}},
+			{Path: "repo/own.txt", URLs: []string{}},
+			{Path: "report.txt", URLs: []string{url}},
+		}}
 
 	if err := st.Evidence.BeginProgramPublication(ctx, chat.ID, programID); err == nil {
 		t.Fatal("another session began the child program publication")
@@ -43,7 +47,7 @@ func TestProgramPublicationRecovery(t *testing.T) {
 	testutil.FailErr(t, "stage intent", st.Evidence.StageProgramPublication(ctx, target, prov))
 	testutil.FailErr(t, "stage identical intent", st.Evidence.StageProgramPublication(ctx, target, prov))
 	changed := prov
-	changed.CustodyPaths = []string{"different.txt"}
+	changed.Origins = prov.Origins[:1]
 	if err := st.Evidence.StageProgramPublication(ctx, target, changed); err == nil {
 		t.Fatal("staging replaced existing intent")
 	}
@@ -82,16 +86,19 @@ func TestProgramPublicationRecovery(t *testing.T) {
 	testutil.FailErr(t, "repeat publication begin", st.Evidence.BeginProgramPublication(ctx, child.ID, programID))
 	testutil.FailErr(t, "repeat publication stage", st.Evidence.StageProgramPublication(ctx, target, prov))
 	testutil.FailErr(t, "repeat publication commit", st.Evidence.CommitProgramPublication(ctx, child.ID, programID))
-	for _, sessionID := range []string{chat.ID, child.ID} {
+	// One record for each kind of origin; only the child also read the content.
+	for sessionID, records := range map[string]int{chat.ID: 3, child.ID: 4} {
 		ledger, err := st.Evidence.LoadLedger(ctx, sessionID)
 		testutil.FailErr(t, "read settled ledger", err)
-		if len(ledger.Handles) != 1 {
-			t.Fatalf("settlement should create one record in %s, got %d", sessionID, len(ledger.Handles))
+		if len(ledger.Handles) != records {
+			t.Fatalf("settlement created %d records in %s, want %d", len(ledger.Handles), sessionID, records)
 		}
-		urls, err := st.Evidence.ExternalCustodyURLsForPaths(ctx, sessionID, target.ProjectDir, []string{"report.txt"})
-		testutil.FailErr(t, "read committed custody", err)
-		if !slices.Equal(urls, []string{url}) {
-			t.Fatalf("custody for %s = %v", sessionID, urls)
+		for path, want := range map[string][]string{"report.txt": {url}, "repo/src/main.go": {url}, "repo/own.txt": nil, "other.txt": nil} {
+			urls, err := externalCustody(ctx, st, sessionID, target.ProjectDir, path)
+			testutil.FailErr(t, "read committed custody", err)
+			if !slices.Equal(urls, want) {
+				t.Errorf("custody of %s for %s = %v, want %v", path, sessionID, urls, want)
+			}
 		}
 	}
 	if !st.Evidence.SessionUntrustedContent(child.ID) || st.Evidence.SessionUntrustedContent(chat.ID) {
@@ -112,7 +119,7 @@ func TestProgramPublicationRecoveryPagesAndIntentLimits(t *testing.T) {
 		seedPublicationProgram(t, st, sess.ID, programID)
 		testutil.FailErr(t, "begin publication", st.Evidence.BeginProgramPublication(ctx, sess.ID, programID))
 		if programID != "c-preparing" {
-			testutil.FailErr(t, "stage intent with no provenance", st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{ProgramID: programID}))
+			testutil.FailErr(t, "stage intent with no provenance", st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{ProgramID: programID, Origins: []evidence.FileOrigin{}}))
 		}
 	}
 	testutil.FailErr(t, "commit intent with no provenance", st.Evidence.CommitProgramPublication(ctx, sess.ID, "a-committed"))
@@ -129,7 +136,7 @@ func TestProgramPublicationRecoveryPagesAndIntentLimits(t *testing.T) {
 		t.Fatal("invalid recovery page was accepted")
 	}
 	for _, value := range []string{strings.Repeat("x", maxProgramPublicationIntentBytes), strings.Repeat("\"", maxProgramPublicationIntentBytes/2), "\xff"} {
-		prov := evidence.ProgramHTTPProvenance{ProgramID: "c-preparing", CustodyPaths: []string{value}}
+		prov := evidence.ProgramHTTPProvenance{ProgramID: "c-preparing", Origins: []evidence.FileOrigin{{Path: value, URLs: []string{}}}}
 		if err := st.Evidence.StageProgramPublication(ctx, target, prov); err == nil {
 			t.Fatal("oversized or non-UTF-8 publication intent was accepted")
 		}
@@ -153,29 +160,69 @@ func TestDelayedProgramPublicationPreservesCustodyOrder(t *testing.T) {
 		seedPublicationProgram(t, st, child.ID, input.id)
 		testutil.FailErr(t, "begin publication", st.Evidence.BeginProgramPublication(ctx, child.ID, input.id))
 		testutil.FailErr(t, "stage custody paths", st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{
-			ProgramID: input.id, ObservedURLs: []string{input.url}, CustodyPaths: []string{"shared.txt", "replaced.txt"},
+			ProgramID: input.id, Origins: []evidence.FileOrigin{
+				{Path: "replaced.txt", URLs: []string{input.url}},
+				{Path: "shared.txt", URLs: []string{input.url}},
+			},
 		}))
 	}
 	_, _, err = st.Evidence.CommitEvidenceToolResult(ctx, child.ID, target.ProjectDir, "write",
 		map[string]any{"path": "replaced.txt"}, "wrote replaced.txt")
 	testutil.FailErr(t, "record child replacement ahead of delayed publications", err)
 	_, err = st.Evidence.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: chat.ID, ProjectDir: target.ProjectDir},
-		evidence.ProgramHTTPProvenance{ClearedPaths: []string{"replaced.txt"}})
+		evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{Path: "replaced.txt"}}})
 	testutil.FailErr(t, "record chat replacement ahead of delayed publications", err)
 
 	testutil.FailErr(t, "commit newer staged publication first", st.Evidence.CommitProgramPublication(ctx, child.ID, "a-newer"))
 	testutil.FailErr(t, "commit older staged publication last", st.Evidence.CommitProgramPublication(ctx, child.ID, "z-older"))
 	for _, sessionID := range []string{chat.ID, child.ID} {
-		urls, err := st.Evidence.ExternalCustodyURLsForPaths(ctx, sessionID, target.ProjectDir, []string{"shared.txt"})
+		urls, err := externalCustody(ctx, st, sessionID, target.ProjectDir, "shared.txt")
 		testutil.FailErr(t, "read final staged custody", err)
 		if !slices.Equal(urls, []string{"https://example.invalid/newer"}) {
 			t.Fatalf("staged custody order for %s = %v", sessionID, urls)
 		}
-		urls, err = st.Evidence.ExternalCustodyURLsForPaths(ctx, sessionID, target.ProjectDir, []string{"replaced.txt"})
+		urls, err = externalCustody(ctx, st, sessionID, target.ProjectDir, "replaced.txt")
 		testutil.FailErr(t, "read final replacement custody", err)
 		if len(urls) != 0 {
 			t.Fatalf("delayed publication replaced later local custody for %s: %v", sessionID, urls)
 		}
+	}
+}
+
+// "No outside origin" is always stated. A staged publication that leaves an
+// origin out, or carries one in a form this version does not know, stays pending.
+func TestStagedPublicationWithoutStatedOriginsIsRefused(t *testing.T) {
+	ctx := t.Context()
+	st := newSQLTestStore(t)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	const programID = "program"
+	seedPublicationProgram(t, st, sess.ID, programID)
+	testutil.FailErr(t, "begin publication", st.Evidence.BeginProgramPublication(ctx, sess.ID, programID))
+	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+	for _, unstated := range [][]evidence.FileOrigin{nil, {{Path: "page.txt"}}, {{URLs: []string{}}}} {
+		if err := st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{ProgramID: programID, Origins: unstated}); err == nil {
+			t.Fatalf("staged unstated origins %#v", unstated)
+		}
+	}
+	testutil.FailErr(t, "stage publication", st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{
+		ProgramID: programID, Origins: []evidence.FileOrigin{{Path: "page.txt", URLs: []string{"https://example.invalid/"}}},
+	}))
+	for _, origins := range []string{
+		`"CustodyPaths":["page.txt"]`,
+		`"Origins":[],"CustodyPaths":["page.txt"]`,
+		`"Origins":null`,
+		`"Origins":[{"Path":"page.txt","Folder":false}]`,
+		`"Origins":[{"Path":"page.txt","Folder":false,"URLs":null}]`,
+	} {
+		intent := `{"target":{"SessionID":"` + sess.ID + `"},"provenance":{"ProgramID":"` + programID + `",` + origins + `}}`
+		_, err := st.DB().ExecContext(ctx, `UPDATE invocation_program_publications SET intent_json = ?, intent_digest = ? WHERE program_id = ?`,
+			intent, programPublicationIntentDigest(intent), programID)
+		testutil.FailErr(t, "replace the staged intent", err)
+		if err := st.Evidence.CommitProgramPublication(ctx, sess.ID, programID); err == nil {
+			t.Fatalf("committed an intent with %s", origins)
+		}
+		assertRecoverablePublications(t, st, "", evidence.ProgramPublicationKey{SessionID: sess.ID, ProgramID: programID})
 	}
 }
 

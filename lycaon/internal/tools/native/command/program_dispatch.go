@@ -373,7 +373,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 				return d.runProducer(ctx, request, streams, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					observe := func(stage tools.ToolContext, stamped confine.StampedRefusal, hosts []confine.EgressHost, directIPApplied bool) {
 						d.recordExternalStage(stage, stamped, hosts, directIPApplied)
-						opTrackerFromContext(ctx).addNetworkRead(reachedNetworkURLs(hosts))
+						opTrackerFromContext(ctx).addOrigins(reachedNetworkURLs(hosts))
 					}
 					return ExternalStages{ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.baseEnv, ObserveStage: observe, DeclareLaunch: d.declareLaunch, window: d.run.window}.Launch(ctx, execution, streams)
 				})
@@ -588,10 +588,8 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 				}
 				return d.runProducer(ctx, request, streams, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					streams.Error = markingWriter{w: nonNilWriter(streams.Error), tracker: tracker}
-					return d.run.invokeWithFileCustody(ctx, spec.Name, actual.Review.PathTargets, func() (toolcontract.ProducerResult, error) {
-						noteJobNative(ctx, request.Argv.Values())
-						return actual.Invoke(ctx, tc, streams)
-					})
+					noteJobNative(ctx, request.Argv.Values())
+					return actual.Invoke(ctx, tc, streams)
 				})
 			}}, nil
 		},

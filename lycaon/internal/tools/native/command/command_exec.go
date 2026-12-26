@@ -537,12 +537,15 @@ func sessionAreaDisplay(tctx tools.ToolContext, dir string) string {
 	if canonical == "" {
 		return ""
 	}
-	areas := projectroot.SessionAreas{
+	display, _ := canonicalSessionAreas(tctx).DisplayAbs(canonical, "$")
+	return display
+}
+
+func canonicalSessionAreas(tctx tools.ToolContext) projectroot.SessionAreas {
+	return projectroot.SessionAreas{
 		Scratch: canonicalSessionDir(tctx.Host.SessionScratchDir),
 		Output:  canonicalSessionDir(tctx.Host.SessionOutputDir),
 	}
-	display, _ := areas.DisplayAbs(canonical, "$")
-	return display
 }
 
 func canonicalSessionDir(dir string) string {

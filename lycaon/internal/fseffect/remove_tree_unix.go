@@ -26,9 +26,9 @@ func RemoveTreeGuarded(loc Location, expected string) error {
 		return ErrPostcondition
 	}
 	if err := removeTreeAt(parent.fd, parent.name); err != nil {
-		return err
+		return WithOutcome(PerhapsMade, err)
 	}
-	return fsyncFD(parent.fd)
+	return WithOutcome(Made, fsyncFD(parent.fd))
 }
 
 func removeTreeAt(parent int, name string) error {

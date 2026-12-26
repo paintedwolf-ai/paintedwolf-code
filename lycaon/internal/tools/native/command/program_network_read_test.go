@@ -6,7 +6,9 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -35,24 +37,54 @@ func TestNetworkReadsMarkOnlyWrittenStreams(t *testing.T) {
 	urls := []string{"https://pypi.example.test:443"}
 
 	quiet := run.beginOpTracker()
-	quiet.addNetworkRead(urls)
+	quiet.addOrigins(urls)
 	run.finishOpTracker(t.Context(), quiet, outputStreamClass{topLevel: true}, false, outputStreamClass{topLevel: true}, false)
 	if run.provenance.directExternalOutput {
 		t.Fatal("a stage that wrote nothing marked the output")
 	}
 
-	saved := run.normalizeProvenancePath("", filepath.Join(root, "out.txt"))
+	saved := run.normalizeProvenancePath(filepath.Join(root, "out.txt"))
 	redirected := run.beginOpTracker()
-	redirected.addNetworkRead(urls)
-	run.finishOpTracker(t.Context(), redirected, outputStreamClass{redirectPath: saved, redirectOperator: ">"}, true, outputStreamClass{}, false)
-	if got := run.provenance.custodyFiles[saved]; !slices.Equal(got, urls) {
-		t.Fatalf("redirected output custody = %v", got)
+	redirected.addOrigins(urls)
+	redirect := &trackedStagedOutput{run: run, path: saved}
+	run.finishOpTracker(t.Context(), redirected, outputStreamClass{redirect: redirect}, true, outputStreamClass{}, false)
+	if !slices.Equal(redirect.urls, urls) {
+		t.Fatalf("redirected output custody = %v", redirect.urls)
 	}
 
 	direct := run.beginOpTracker()
-	direct.addNetworkRead(urls)
+	direct.addOrigins(urls)
 	run.finishOpTracker(t.Context(), direct, outputStreamClass{topLevel: true}, true, outputStreamClass{}, false)
 	if !run.provenance.directExternalOutput || !slices.Equal(run.provenance.externalURLs, urls) {
 		t.Fatalf("written output not marked: %+v", run.provenance.externalURLs)
+	}
+}
+
+// A program that fetched something itself may have put it in every file and
+// stream it wrote. A local service is no outside source.
+func TestAProgramsOwnDownloadsMarkEverythingItWrote(t *testing.T) {
+	root := t.TempDir()
+	const address = "https://data.example.test/table.csv"
+	for _, external := range []bool{true, false} {
+		run := &programRun{tc: tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}}}}
+		tracker := run.beginOpTracker()
+		ctx := run.observeSources(t.Context(), tracker)
+		exchange := evidence.ExchangeProvenance{External: external, AnyOutput: true}
+		var want []string
+		if external {
+			want = []string{address}
+			exchange.ObservedURLs = want
+		}
+		evidence.ReportExchangeProvenance(ctx, exchange)
+		record, err := evidence.BeginFileChanges(ctx)
+		testutil.FailErr(t, "follow the changes", err)
+		record(evidence.FileChange{Kind: evidence.FileWritten, Path: filepath.Join(root, "table.csv"), Program: true})
+		run.finishOpTracker(ctx, tracker, outputStreamClass{topLevel: true}, true, outputStreamClass{}, false)
+		if got := run.provenance.origins.of("table.csv", sessionOrigins{}); !slices.Equal(got, want) {
+			t.Errorf("external %v: origin of the file = %v, want %v", external, got, want)
+		}
+		if got := run.provenance.externalURLs; !slices.Equal(got, want) {
+			t.Errorf("external %v: origin of the output = %v, want %v", external, got, want)
+		}
 	}
 }

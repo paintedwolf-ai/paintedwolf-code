@@ -77,6 +77,10 @@ func (noopProgramProvenance) BeginProgramPublication(context.Context, string, st
 	return nil
 }
 
+func (noopProgramProvenance) CommitProgramHTTPProvenance(context.Context, evidence.ProgramProvenanceTarget, evidence.ProgramHTTPProvenance) (string, error) {
+	return "", nil
+}
+
 func (noopProgramProvenance) StageProgramPublication(context.Context, evidence.ProgramProvenanceTarget, evidence.ProgramHTTPProvenance) error {
 	return nil
 }
@@ -93,8 +97,8 @@ func (noopProgramProvenance) ListRecoverableProgramPublications(context.Context,
 	return nil, nil
 }
 
-func (noopProgramProvenance) ExternalCustodyURLsForPaths(context.Context, string, string, []string) ([]string, error) {
-	return nil, nil
+func (noopProgramProvenance) ExternalCustody(context.Context, string, string) (evidence.RecordedOrigins, error) {
+	return sessionOrigins{}, nil
 }
 
 func TestBeginProgramRedactedSourceClearsSourceExact(t *testing.T) {
