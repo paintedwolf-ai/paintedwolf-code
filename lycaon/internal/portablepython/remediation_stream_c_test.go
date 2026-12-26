@@ -75,6 +75,46 @@ func (s *stubLiveEditorDocuments) FreezeAgentReads(_, _ string) map[string]docum
 	return nil
 }
 
+func (s *stubLiveEditorDocuments) VisitUnsavedDocuments(
+	_ context.Context,
+	_ string,
+	_ sourcebranch.ID,
+	rootID, relPath string,
+	recursive bool,
+	visit func(tools.EditorDocumentState) error,
+) error {
+	for _, doc := range s.docs {
+		if !doc.Dirty {
+			continue
+		}
+		if rootID != "" && doc.RootID != rootID {
+			continue
+		}
+		if relPath != "" {
+			if recursive {
+				if doc.Path != relPath && !strings.HasPrefix(doc.Path, relPath+"/") {
+					continue
+				}
+			} else if doc.Path != relPath {
+				continue
+			}
+		}
+		if err := visit(tools.EditorDocumentState{
+			ID:         doc.ID,
+			RootID:     doc.RootID,
+			Path:       doc.Path,
+			Revision:   doc.Revision,
+			BaseSHA256: doc.BaseSHA256,
+			Absent:     doc.Absent,
+			Dirty:      doc.Dirty,
+			DraftBytes: int64(len(doc.Text)),
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func TestStreamCRemediationCommandEffectsFailClosedProtectedPathsEditorAndEvidence(t *testing.T) {
 	svc := newRealPortablePythonService(t)
 	stockCatalog := extpackstest.StockCatalog(t)

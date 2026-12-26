@@ -162,6 +162,52 @@ func (e *acceptanceEditorStub) OpenDocument(_ context.Context, _ string, _ sourc
 	return tools.EditorDocumentText{}, false, nil
 }
 
+func (e *acceptanceEditorStub) VisitUnsavedDocuments(
+	_ context.Context,
+	_ string,
+	_ sourcebranch.ID,
+	rootID, relPath string,
+	recursive bool,
+	visit func(tools.EditorDocumentState) error,
+) error {
+	e.mu.Lock()
+	snapshot := make([]tools.EditorDocumentText, 0, len(e.docs))
+	for _, d := range e.docs {
+		snapshot = append(snapshot, d)
+	}
+	e.mu.Unlock()
+	for _, doc := range snapshot {
+		if !doc.Dirty {
+			continue
+		}
+		if rootID != "" && doc.RootID != rootID {
+			continue
+		}
+		if relPath != "" {
+			if recursive {
+				if doc.Path != relPath && !strings.HasPrefix(doc.Path, relPath+"/") {
+					continue
+				}
+			} else if doc.Path != relPath {
+				continue
+			}
+		}
+		if err := visit(tools.EditorDocumentState{
+			ID:         doc.ID,
+			RootID:     doc.RootID,
+			Path:       doc.Path,
+			Revision:   doc.Revision,
+			BaseSHA256: doc.BaseSHA256,
+			Absent:     doc.Absent,
+			Dirty:      doc.Dirty,
+			DraftBytes: int64(len(doc.Text)),
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (e *acceptanceEditorStub) PreviewAgentEdits(_ context.Context, _ string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
