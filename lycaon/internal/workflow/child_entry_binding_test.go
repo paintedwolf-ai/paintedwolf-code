@@ -69,7 +69,7 @@ type failNthStartChild struct {
 
 func (f *failNthStartChild) StartChild(ctx context.Context, parent, child *api.WorkflowRun, mutation runstate.ChildStartMutation) error {
 	f.calls++
-	if f.calls == f.failOn {
+	if f.failOn > 0 && f.calls >= f.failOn {
 		return f.err
 	}
 	return f.StartsRepository.StartChild(ctx, parent, child, mutation)
