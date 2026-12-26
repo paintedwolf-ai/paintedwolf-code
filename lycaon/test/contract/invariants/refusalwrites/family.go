@@ -52,7 +52,11 @@ func checkFile(r *invariants.Run, pkg *invariants.TypedPackage, file *ast.File, 
 		case *ast.FuncLit:
 			params = mergeRejectParams(params, collectRejectParams(pkg, nil, node.Type.Params, reject))
 		case *ast.AssignStmt:
-			checkAssign(r, pkg, node, fn, params)
+			for _, lhs := range node.Lhs {
+				checkWriteTarget(r, pkg, lhs, fn, params)
+			}
+		case *ast.IncDecStmt:
+			checkWriteTarget(r, pkg, node.X, fn, params)
 		case *ast.CallExpr:
 			checkCall(r, pkg, node, fn, reject, params)
 		case *ast.TypeAssertExpr:
@@ -141,18 +145,22 @@ func isParamData(pkg *invariants.TypedPackage, expr ast.Expr, params map[*types.
 	return ok && sel.Sel.Name == "Data" && paramVar(pkg, sel.X, params) != nil
 }
 
-func checkAssign(r *invariants.Run, pkg *invariants.TypedPackage, stmt *ast.AssignStmt, fn string, params map[*types.Var]bool) {
+func checkWriteTarget(r *invariants.Run, pkg *invariants.TypedPackage, target ast.Expr, fn string, params map[*types.Var]bool) {
 	if len(params) == 0 {
 		return
 	}
-	for _, lhs := range stmt.Lhs {
-		if sel, ok := lhs.(*ast.SelectorExpr); ok && paramVar(pkg, sel.X, params) != nil {
-			r.ReportAt(lhs.Pos(), fn, "%s assigns directly to a *toolrejection.ToolReject parameter field; copy to a new variable with Clone()", fn)
-			continue
+	switch lhs := target.(type) {
+	case *ast.StarExpr:
+		if paramVar(pkg, lhs.X, params) != nil {
+			r.ReportAt(lhs.Pos(), fn, "%s overwrites a *toolrejection.ToolReject parameter value; copy to a new variable with Clone()", fn)
 		}
-		if idx, ok := lhs.(*ast.IndexExpr); ok && isParamData(pkg, idx.X, params) {
+	case *ast.SelectorExpr:
+		if paramVar(pkg, lhs.X, params) != nil {
+			r.ReportAt(lhs.Pos(), fn, "%s assigns directly to a *toolrejection.ToolReject parameter field; copy to a new variable with Clone()", fn)
+		}
+	case *ast.IndexExpr:
+		if isParamData(pkg, lhs.X, params) {
 			r.ReportAt(lhs.Pos(), fn, "%s writes directly into a *toolrejection.ToolReject parameter Data map; copy to a new variable with Clone()", fn)
-			continue
 		}
 	}
 }
@@ -164,12 +172,21 @@ func checkCall(r *invariants.Run, pkg *invariants.TypedPackage, call *ast.CallEx
 	}
 	if builtin, ok := pkg.Info.Uses[id].(*types.Builtin); ok && (builtin.Name() == "delete" || builtin.Name() == "clear") {
 		if len(call.Args) >= 1 && isParamData(pkg, call.Args[0], params) {
-			r.ReportAt(call.Pos(), fn, "%s mutates a *toolrejection.ToolReject parameter Data map with %s; clone it first", fn, builtin.Name())
+			r.ReportAt(call.Pos(), fn, "%s mutates a *toolrejection.ToolReject parameter Data map with %s; copy to a new variable with Clone()", fn, builtin.Name())
 		}
 		return
 	}
 	obj, ok := pkg.Info.Uses[id].(*types.Func)
-	if !ok || obj.Pkg() == nil || obj.Pkg().Path() != "errors" {
+	if !ok || obj.Pkg() == nil {
+		return
+	}
+	if obj.Pkg().Path() == "maps" && obj.Name() == "Copy" {
+		if len(call.Args) >= 1 && isParamData(pkg, call.Args[0], params) {
+			r.ReportAt(call.Pos(), fn, "%s mutates a *toolrejection.ToolReject parameter Data map with maps.Copy; copy to a new variable with Clone()", fn)
+		}
+		return
+	}
+	if obj.Pkg().Path() != "errors" {
 		return
 	}
 	switch obj.Name() {

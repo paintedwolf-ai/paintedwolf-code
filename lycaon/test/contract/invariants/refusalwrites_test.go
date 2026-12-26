@@ -13,7 +13,8 @@ const refusalFixture = `package toolrejection
 import "errors"
 
 type ToolReject struct {
-	Data map[string]any
+	Count int
+	Data  map[string]any
 }
 
 func (e *ToolReject) Error() string { return "rejected" }
@@ -43,11 +44,15 @@ func TestRefusalsExtractedOnlyThroughAsToolReject(t *testing.T) {
 
 import (
 	"errors"
+	"maps"
 
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-var _ = errors.As
+var (
+	_ = errors.As
+	_ = maps.Copy[map[string]any, map[string]any]
+)
 
 type myRejectPtr *toolrejection.ToolReject
 type aliasRejectPtr = *toolrejection.ToolReject
@@ -133,6 +138,18 @@ type rejectValueConstraint interface {
 			source: `func f(r *toolrejection.ToolReject) { func() { r.Data["k"] = 1 }() }`,
 			sites:  1,
 		},
+		"dereference assignment on *ToolReject parameter violates": {
+			source: `func f(r *toolrejection.ToolReject) { *r = toolrejection.ToolReject{} }`,
+			sites:  1,
+		},
+		"increment on *ToolReject parameter field violates": {
+			source: `func f(r *toolrejection.ToolReject) { r.Count++ }`,
+			sites:  1,
+		},
+		"maps.Copy into *ToolReject parameter Data violates": {
+			source: `func f(r *toolrejection.ToolReject) { maps.Copy(r.Data, map[string]any{"k": 1}) }`,
+			sites:  1,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -148,7 +165,7 @@ type rejectValueConstraint interface {
 			result := invariants.Evaluate(corpus, rule)
 			invariantstest.Expect(t, result, outcome, tc.sites)
 			if outcome == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, ownerFile, 20, funcKey)
+				invariantstest.ExpectSite(t, result.Violations, ownerFile, 24, funcKey)
 			}
 		})
 	}
