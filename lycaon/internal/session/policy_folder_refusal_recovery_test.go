@@ -172,8 +172,11 @@ func TestConfinedPolicyFolderMoveRefusalApprovalAndRetry(t *testing.T) {
 		if runErr == nil {
 			t.Fatalf("replacing vacated %s succeeded unexpectedly: %s", pwDir, out)
 		}
-		if _, err := os.Lstat(pwDir); !os.IsNotExist(err) {
-			t.Fatalf("vacated %s was recreated despite hold: %v", pwDir, err)
+		if _, err := os.Lstat(filepath.Join(pwDir, "approvals.yaml")); !os.IsNotExist(err) {
+			t.Fatalf("staged approvals.yaml landed at vacated %s despite hold: %v", pwDir, err)
+		}
+		if _, err := os.Lstat(filepath.Join(stagedDir, "approvals.yaml")); err != nil {
+			t.Fatalf("staged approvals.yaml missing after refused move: %v", err)
 		}
 	})
 
