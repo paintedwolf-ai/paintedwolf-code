@@ -80,7 +80,6 @@ type ProgramOutcome struct {
 	// settled after the command's own process exited.
 	SettledProcesses int `json:"settled_processes,omitempty"`
 	toolcontract.LaunchDrafts
-	hasAdmittedActivity bool
 }
 
 // ProgramRefusal is a typed host refusal at the program's stop point with its

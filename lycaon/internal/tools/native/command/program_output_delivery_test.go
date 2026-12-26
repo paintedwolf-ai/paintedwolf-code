@@ -1034,7 +1034,7 @@ func TestDeliveredProgramReceiptFitsTheOutputBudget(t *testing.T) {
 			_, err = stderr.Write([]byte(tc.stderr))
 			testutil.FailErr(t, "write stderr", err)
 
-			out, err := f.rt.outcome(ctx, f.run, f.outputs, toolcontract.ProducerResult{}, stdout, stderr, f.scope, facts)
+			out, _, err := f.rt.outcome(ctx, f.run, f.outputs, toolcontract.ProducerResult{}, stdout, stderr, f.scope, facts)
 			testutil.FailErr(t, "outcome", err)
 
 			budget := CommandOutputBudget(f.run.tc.Host.ModelContextWindow)
