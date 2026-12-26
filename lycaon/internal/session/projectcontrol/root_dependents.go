@@ -308,7 +308,7 @@ func (m *Service) rootDependentsFor(ctx context.Context, projectID string, detac
 				Status:    task.Status,
 			})
 		}
-		allTasks, err := lister.List(ctx, projectID, api.WorkerStatusTerminalValues()...)
+		allTasks, err := lister.List(ctx, projectID)
 		if err != nil {
 			return RootDependents{}, err
 		}

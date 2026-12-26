@@ -47,8 +47,7 @@ const beginWorkerJobMergeApply = `-- name: BeginWorkerJobMergeApply :execrows
 UPDATE worker_jobs SET merge_status = 'applying',
     merge_claim_token = ?1, merge_heartbeat_at = ?2,
     merge_lease_expires_at = ?3
-WHERE id = ?4 AND merge_status = 'pending'
-  AND workspace_relpath IS NOT NULL AND TRIM(workspace_relpath) != ''
+WHERE worker_jobs.id = ?4 AND EXISTS (SELECT 1 FROM undecided_worker_overlays u WHERE u.id = worker_jobs.id)
 `
 
 type BeginWorkerJobMergeApplyParams struct {

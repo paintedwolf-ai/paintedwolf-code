@@ -28,7 +28,8 @@ const (
 	// non-landed state not carried by any open result; the preview is stale.
 	PrerequisiteUnknown PrerequisiteState = iota
 	// PrerequisiteLanded means the prerequisite's changes already landed; the
-	// ordering dependency is satisfied and drops out of the plan.
+	// preview was built before that landing and is stale until re-previewed
+	// against the updated trunk.
 	PrerequisiteLanded
 	// PrerequisiteOpen means the prerequisite is still open (either directly
 	// or carried by a newer open result of the same worker); Handle names the

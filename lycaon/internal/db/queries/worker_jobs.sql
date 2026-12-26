@@ -470,8 +470,7 @@ WHERE id = ? AND merge_status IN (
 UPDATE worker_jobs SET merge_status = 'applying',
     merge_claim_token = sqlc.arg(claim_token), merge_heartbeat_at = sqlc.arg(heartbeat_at),
     merge_lease_expires_at = sqlc.arg(lease_expires_at)
-WHERE id = sqlc.arg(id) AND merge_status = 'pending'
-  AND workspace_relpath IS NOT NULL AND TRIM(workspace_relpath) != '';
+WHERE worker_jobs.id = sqlc.arg(id) AND EXISTS (SELECT 1 FROM undecided_worker_overlays u WHERE u.id = worker_jobs.id);
 
 -- name: RenewWorkerJobMergeClaim :execrows
 UPDATE worker_jobs

@@ -447,10 +447,11 @@ func ValidateWorkerMergeStatus(status WorkerMergeStatus) error {
 	return fmt.Errorf("unknown worker merge status %q", status)
 }
 
-// HasUndecidedOverlay reports whether a write worker has pending changes on
-// record, however its round ended.
+// HasUndecidedOverlay reports whether an ended write worker has pending
+// changes on record, however its round ended.
 func (t WorkerTask) HasUndecidedOverlay() bool {
-	return t.EffectiveScope().IsWrite() &&
+	return t.Status.IsTerminal() &&
+		t.EffectiveScope().IsWrite() &&
 		strings.TrimSpace(t.WorkspaceRoot) != "" &&
 		t.MergeStatus == WorkerMergeStatusPending
 }

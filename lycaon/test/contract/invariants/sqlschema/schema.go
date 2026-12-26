@@ -31,6 +31,7 @@ var schemaRules = []invariants.Invariant{
 	{Name: "every-table-declares-its-lifetime", Claim: "Each table declares its lifetime and a cascading reference to its owner when required.", Anchors: []invariants.Anchor{schema}, Check: everyTableDeclaresItsLifetime},
 	{Name: "enum-columns-match-go", Claim: "Each schema value list marked with a Go vocabulary admits exactly the constants that type declares.", Anchors: []invariants.Anchor{schema}, Check: enumColumnsMatchGo},
 	{Name: "vocabulary-lists-have-declared-sources", Claim: "A literal value list in SQL is rendered from its declared vocabulary, so a new value reaches every constraint and query.", Anchors: []invariants.Anchor{schema}, Check: vocabularyListsHaveDeclaredSources},
+	{Name: "undecided-overlays-use-the-view", Claim: "SQL queries ask undecided_worker_overlays rather than filtering worker_jobs by merge_status = 'pending' directly.", Anchors: []invariants.Anchor{schema}, Check: undecidedOverlaysUseTheView},
 }
 
 // SQLite reports object names without source positions. Anchor a finding
@@ -203,4 +204,21 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	slices.Sort(keys)
 	return keys
+}
+
+var pendingMergeStatusPredicate = regexp.MustCompile(`(?i)\b(?:WHERE|AND|OR)\s+(?:[a-z_][a-z0-9_]*\.)?merge_status\s*=\s*'pending'`)
+
+// Queries that ask whether a worker job has an undecided overlay must read
+// undecided_worker_overlays so ended, write-scope, folder, and pending checks
+// stay in one place.
+func undecidedOverlaysUseTheView(r *invariants.Run) {
+	for _, f := range r.Tree("lycaon/internal", ".sql") {
+		if f.Rel == "db/schema.sql" || f.Rel == "db/migrations/undecided_worker_overlays.sql" {
+			continue
+		}
+		for _, match := range pendingMergeStatusPredicate.FindAllStringIndex(f.Text(), -1) {
+			file := "lycaon/internal/" + f.Rel
+			r.ReportInput(invariants.TextSite(file, f.Text(), match[0], file), "filters worker_jobs by merge_status = 'pending' outside undecided_worker_overlays")
+		}
+	}
 }

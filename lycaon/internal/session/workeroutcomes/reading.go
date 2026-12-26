@@ -181,7 +181,7 @@ func readParentOnce(
 				}
 			}
 
-			tasks, err := req.Ledger.ListBySession(ctx, projectID, parentID, api.WorkerStatusTerminalValues()...)
+			tasks, err := req.Ledger.ListBySession(ctx, projectID, parentID)
 			if err != nil {
 				return unknownReadFailed(projectID, parentID, "list worker overlays", err)
 			}

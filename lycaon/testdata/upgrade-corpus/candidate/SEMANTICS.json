@@ -1,60 +1,60 @@
 {
   "artifact": {
-    "id": "47107265-9c61-46e4-896b-613eadd5505a",
+    "id": "883a1bf6-82c4-41d3-81c6-0075a4aa5c21",
     "mime": "image/png",
     "sha256": "cd08723e6cfd3f359d7994f4e64d439e7f75ec22080e760be1bb993b40fbe900"
   },
   "grant": {
     "category": "host",
     "expires_at": "2099-01-01T00:00:00Z",
-    "granted_at": "2026-12-25T17:13:00.701866Z",
+    "granted_at": "2026-12-26T04:15:55.569998748Z",
     "id": "grant_vZryNRplPGGrAtV-Z93HbKuK3SxTPEYb3EnTg_rEkU0",
     "pattern": "*.example.com",
     "scope": "device"
   },
   "messages": [
     {
-      "content": "[read#1 README.md:1]\n[command#1]\n{\"program_id\":\"4de98557-6d76-4098-a084-cb561e6a1cba\",\"detail_ref\":\"output:program-source:4de98557-6d76-4098-a084-cb561e6a1cba\",\"state\":\"completed\",\"status\":0,\"stdout\":\"# corpus seed\\n\",\"stderr\":\"\",\"stdout_ref\":\"output:program:4de98557-6d76-4098-a084-cb561e6a1cba:stdout\",\"outputs\":[{\"stream\":\"stdout\",\"ref\":\"output:program:4de98557-6d76-4098-a084-cb561e6a1cba:stdout\",\"output_path\":\"$output/4de98557-6d76-4098-a084-cb561e6a1cba.stdout\",\"total_bytes\":14,\"total_lines\":1,\"complete\":true,\"truncated\":false,\"head_end_byte\":0,\"head_end_line\":0,\"tail_start_byte\":0,\"tail_start_line\":0,\"omitted_bytes\":0,\"omitted_lines\":0,\"inline_budget_bytes\":32768}],\"executed_children\":1,\"completed_effects\":0,\"uncertain_effects\":0,\"replay_available\":false}",
-      "id": "6d9fb8ae-2d03-4407-9882-6ca6182dda73",
+      "content": "[read#1 README.md:1]\n[command#1]\n{\"program_id\":\"301d3416-9553-4024-bae7-70e659338676\",\"detail_ref\":\"output:program-source:301d3416-9553-4024-bae7-70e659338676\",\"state\":\"completed\",\"status\":0,\"stdout\":\"# corpus seed\\n\",\"stderr\":\"\",\"stdout_ref\":\"output:program:301d3416-9553-4024-bae7-70e659338676:stdout\",\"outputs\":[{\"stream\":\"stdout\",\"ref\":\"output:program:301d3416-9553-4024-bae7-70e659338676:stdout\",\"output_path\":\"$output/301d3416-9553-4024-bae7-70e659338676.stdout\",\"total_bytes\":14,\"total_lines\":1,\"complete\":true,\"truncated\":false,\"head_end_byte\":0,\"head_end_line\":0,\"tail_start_byte\":0,\"tail_start_line\":0,\"omitted_bytes\":0,\"omitted_lines\":0,\"inline_budget_bytes\":32768}],\"executed_children\":1,\"completed_effects\":0,\"uncertain_effects\":0,\"replay_available\":false}",
+      "id": "7b573036-767c-4530-9b53-95929b01e659",
       "role": "tool"
     },
     {
       "content": "",
-      "id": "9677d49c-7fc2-48f0-9a86-876f2277d2b2",
-      "role": "assistant"
-    },
-    {
-      "content": "corpus seed",
-      "id": "96d49689-a2ff-4209-8cec-7824ae868eec",
-      "role": "user"
-    },
-    {
-      "content": ">>> Tool feedback\nThe report has no citations although recorded tool observations are available.\n\n\nCause: The report cited none of the tool evidence observed this turn.\n\nWhy: Observed sample: README.md\nFix: The host preserves the report and attaches a bounded sample of observed paths, handles, or URLs when available, without requesting another model turn.\nNext: The preserved report remains untraced and marked host_assembled. Attached observations do not establish that they support its claims.\nCode: INVEST_CITATIONS_REQUIRED",
-      "id": "975fd29b-ac91-44e4-99b9-3fcd88d7a294",
-      "role": "user"
-    },
-    {
-      "content": "",
-      "id": "e842f7ad-6124-5105-910b-daffed6394bf",
+      "id": "9a4b4667-748f-5336-8539-b7db8424da38",
       "role": "system"
     },
     {
       "content": "Corpus seed turn complete.",
-      "id": "efdca893-b7b4-487e-8dfd-e626b4f998f3",
+      "id": "9ccd0d60-f72f-4f80-b15d-11015c9a170f",
+      "role": "assistant"
+    },
+    {
+      "content": ">>> Tool feedback\nThe report has no citations although recorded tool observations are available.\n\n\nCause: The report cited none of the tool evidence observed this turn.\n\nWhy: Observed sample: README.md\nFix: The host preserves the report and attaches a bounded sample of observed paths, handles, or URLs when available, without requesting another model turn.\nNext: The preserved report remains untraced and marked host_assembled. Attached observations do not establish that they support its claims.\nCode: INVEST_CITATIONS_REQUIRED",
+      "id": "ba3986e7-490e-46b2-9d89-440f3729daed",
+      "role": "user"
+    },
+    {
+      "content": "corpus seed",
+      "id": "d79406af-bd94-434e-8fb5-8ddba21304e7",
+      "role": "user"
+    },
+    {
+      "content": "",
+      "id": "db9a35c6-5f50-47d5-a78f-5b9f431d6438",
       "role": "assistant"
     }
   ],
-  "project_id": "69b7ef52-ef92-4314-ab13-1d68586cd3a4",
+  "project_id": "b8d392ff-1cc8-4d9e-bf6a-b0fb031d0544",
   "trust_read": {
     "review": {
       "changes": [
         {
           "after": "# Retained configuration change.\nformat: 1\ndisabled: []\n",
           "before": "format: 1\ndisabled: []\n",
-          "id": "4df9890b-5b28-5af5-bee8-b07b5c9541c6",
+          "id": "78046871-7cb7-5a53-9a3b-6f6412d5110b",
           "kind": "modified",
           "path": ".paintedwolf/extensions.yaml",
-          "root_id": "e53b9cfb-882c-47e1-8d52-4cbc65084635",
+          "root_id": "91737ba0-d59b-46c1-a1a6-7f06e747c86f",
           "root_label": "seed-project",
           "surface_ids": [
             "extension_config",
@@ -62,8 +62,8 @@
           ]
         }
       ],
-      "id": "3ce5ab8f-7676-59ba-93d1-10978a92f560",
-      "project_id": "69b7ef52-ef92-4314-ab13-1d68586cd3a4"
+      "id": "5222ba21-eb20-5c17-9004-e731fb92968e",
+      "project_id": "b8d392ff-1cc8-4d9e-bf6a-b0fb031d0544"
     },
     "surfaces": {
       "agents_md": true,

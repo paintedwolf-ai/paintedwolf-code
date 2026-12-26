@@ -1963,10 +1963,9 @@ SELECT prior.job_id
 FROM worker_rounds r
 JOIN worker_rounds prior ON prior.worker_id = r.worker_id AND prior.ordinal < r.ordinal
 JOIN worker_results res ON res.worker_job_id = prior.job_id
-JOIN worker_jobs j ON j.id = prior.job_id
+JOIN undecided_worker_overlays u ON u.id = prior.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.job_id = ?
-  AND j.merge_status = 'pending'
   AND COALESCE(d.change_state, '') IN (
       -- codegen:ChangeState.unsettled:start
       '', 'shelved'
@@ -2083,10 +2082,9 @@ SELECT later.job_id
 FROM worker_rounds r
 JOIN worker_rounds later ON later.worker_id = r.worker_id AND later.ordinal > r.ordinal
 JOIN worker_results res ON res.worker_job_id = later.job_id
-JOIN worker_jobs j ON j.id = later.job_id
+JOIN undecided_worker_overlays u ON u.id = later.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.job_id = ?
-  AND j.merge_status = 'pending'
   AND COALESCE(d.change_state, '') IN (
       -- codegen:ChangeState.unsettled:start
       '', 'shelved'

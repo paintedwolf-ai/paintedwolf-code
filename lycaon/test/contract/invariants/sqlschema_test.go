@@ -134,3 +134,41 @@ func TestSQLSchemaVocabularyListsOnlyStripValuesMarkInSchema(t *testing.T) {
 		})
 	}
 }
+
+func TestUndecidedOverlaysUseTheView(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, sqlschema.Family, "undecided-overlays-use-the-view")
+	baseSchema := "CREATE VIEW IF NOT EXISTS undecided_worker_overlays AS SELECT id FROM worker_jobs WHERE merge_status = 'pending';\n"
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  invariantstest.Outcome
+	}{
+		"view query and update assignment pass": {
+			files: map[string]string{
+				"lycaon/internal/db/schema.sql":             baseSchema,
+				"lycaon/internal/db/queries/worker_jobs.sql": "SELECT id FROM undecided_worker_overlays;\nUPDATE worker_jobs SET merge_status = 'pending' WHERE id = ?;\n",
+			},
+			want: invariantstest.Passes,
+		},
+		"direct WHERE merge_status = pending fails": {
+			files: map[string]string{
+				"lycaon/internal/db/schema.sql":             baseSchema,
+				"lycaon/internal/db/queries/worker_jobs.sql": "SELECT id FROM worker_jobs WHERE merge_status = 'pending';\n",
+			},
+			want: invariantstest.Violates,
+		},
+		"aliased AND j.merge_status = pending fails": {
+			files: map[string]string{
+				"lycaon/internal/db/schema.sql":         baseSchema,
+				"lycaon/internal/db/queries/workers.sql": "SELECT j.id FROM worker_jobs j WHERE j.project_id = ? AND j.merge_status = 'pending';\n",
+			},
+			want: invariantstest.Violates,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule)
+			invariantstest.Expect(t, result, tc.want, 1)
+		})
+	}
+}
