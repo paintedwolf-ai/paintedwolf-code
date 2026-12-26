@@ -76,6 +76,9 @@ func SetRoundCheckpoints(fn func(context.Context, string) (workerrecords.Round, 
 func OpenTaskCheckpointStore(ctx context.Context, task *api.WorkerTask, checkpointID string) (*checkpoint.Store, checkpoint.Manifest, bool, error) {
 	dir := CheckpointStoreDirForTask(task)
 	if dir == "" {
+		if checkpointID != "" {
+			return nil, checkpoint.Manifest{}, false, checkpoint.ErrStalePreviewCheckpointChanged
+		}
 		return nil, checkpoint.Manifest{}, false, nil
 	}
 	store, err := checkpoint.NewStore(dir)

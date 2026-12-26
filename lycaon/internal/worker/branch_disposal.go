@@ -59,11 +59,10 @@ func verifyDisposedTree(ctx context.Context, task *api.WorkerTask) error {
 	if err != nil {
 		return err
 	}
-	rejected := ""
-	if task.MergeStatus != api.WorkerMergeStatusMerged {
-		rejected = task.WorkspaceOverlayPath
-	}
-	return workspacebaseline.VerifyDisposal(ctx, roots, task.WorkspaceRoot, task.WorkspaceBaselinePath, rejected, proven)
+	return workspacebaseline.VerifyDisposal(ctx, roots, task.WorkspaceRoot, workspacebaseline.DisposalProof{
+		Baseline: task.WorkspaceBaselinePath, Overlay: task.WorkspaceOverlayPath,
+		Landed: task.MergeStatus == api.WorkerMergeStatusMerged, Checkpoint: proven,
+	})
 }
 
 // ReleaseDisposedBranch keeps the tree locked through verification, the last

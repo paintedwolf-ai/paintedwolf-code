@@ -41,18 +41,40 @@ type Round struct {
 	Brief string `json:"brief,omitempty"`
 }
 
+// CheckBranchRelease blocks removal while a round is unsettled or the
+// migration could not attribute a shared folder to its single owner.
+func CheckBranchRelease(ctx context.Context, q *db.Queries, jobID string) error {
+	row, err := q.GetWorkerRoundByJob(ctx, jobID)
+	if db.IsNoRows(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return roundFromRow(row).checkFolderOwnership()
+}
+
+func (r Round) checkFolderOwnership() error {
+	if r.SettledAt == "" {
+		return fmt.Errorf("worker round %s has not settled", r.JobID)
+	}
+	if r.legacyFolderOwners.Valid && r.legacyFolderOwners.Int64 != 1 {
+		return fmt.Errorf("worker round %s has no exclusive claim to the earlier folder checkpoint", r.JobID)
+	}
+	return nil
+}
+
 // PublishedCheckpoint selects the round's own result. A migrated round
 // can use the folder record only if no other job shared it at upgrade.
 func (r Round) PublishedCheckpoint(folderID string) (string, error) {
+	if err := r.checkFolderOwnership(); err != nil {
+		return "", err
+	}
 	switch {
-	case r.SettledAt == "":
-		return "", fmt.Errorf("worker round %s has not settled", r.JobID)
 	case r.CheckpointID != "":
 		return r.CheckpointID, nil
-	case r.legacyFolderOwners.Valid && r.legacyFolderOwners.Int64 == 1:
-		return folderID, nil
 	case r.legacyFolderOwners.Valid:
-		return "", fmt.Errorf("worker round %s has no exclusive claim to the earlier folder checkpoint", r.JobID)
+		return folderID, nil
 	default:
 		return "", fmt.Errorf("worker round %s settled without a checkpoint", r.JobID)
 	}

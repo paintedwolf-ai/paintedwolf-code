@@ -41,11 +41,12 @@ func TestCompletedOverlaySurvivesTreeEviction(t *testing.T) {
 		if relocate {
 			name = "relocated archive"
 		}
-		t.Run(name, func(t *testing.T) { testCompletedOverlaySurvivesTreeEviction(t, relocate) })
+		t.Run(name, func(t *testing.T) { testCompletedOverlaySurvivesTreeEviction(t, relocate, false) })
 	}
+	t.Run("new executable", func(t *testing.T) { testCompletedOverlaySurvivesTreeEviction(t, false, true) })
 }
 
-func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
+func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate, executable bool) {
 	ctx := context.Background()
 	project := t.TempDir()
 	testutil.FailErr(t, "seed main", os.WriteFile(filepath.Join(project, "main.go"), []byte("package main\n"), 0o644))
@@ -77,7 +78,11 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	testutil.FailErr(t, "claim branch", err)
 	root := claimed.WorkspaceRoot
 	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(root, "main.go"), []byte("package worker\n"), 0o644))
-	testutil.FailErr(t, "add", os.WriteFile(filepath.Join(root, "added.go"), []byte("package added\n"), 0o644))
+	mode := os.FileMode(0o644)
+	if executable {
+		mode = 0o755
+	}
+	testutil.FailErr(t, "add", os.WriteFile(filepath.Join(root, "added.go"), []byte("package added\n"), mode))
 	testutil.FailErr(t, "delete", os.Remove(filepath.Join(root, "gone.txt")))
 
 	committed, err := q.Complete(ctx, claimed, api.WorkerResult{Status: "complete", Summary: "done"})
@@ -155,13 +160,18 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	if string(merged) != "package worker\n" {
 		t.Fatalf("merged main.go = %q", merged)
 	}
-	if _, err := os.Stat(filepath.Join(project, "added.go")); err != nil {
-		t.Fatalf("added file not promoted: %v", err)
-	}
 	if _, err := os.Stat(filepath.Join(project, "gone.txt")); !os.IsNotExist(err) {
 		t.Fatalf("deleted file not promoted: %v", err)
 	}
-	if workspace.BranchTreePresent(root) {
+	landed, err := os.Stat(filepath.Join(project, "added.go"))
+	testutil.FailErr(t, "landed file", err)
+	if executable && landed.Mode()&0o111 == 0 {
+		retained, err := os.Stat(filepath.Join(root, "added.go"))
+		testutil.FailErr(t, "unlanded execute mode must stay available", err)
+		if retained.Mode()&0o111 == 0 {
+			t.Fatalf("worker executable lost its mode: %v", retained.Mode())
+		}
+	} else if workspace.BranchTreePresent(root) {
 		t.Fatal("merged overlay must release its tree")
 	}
 }

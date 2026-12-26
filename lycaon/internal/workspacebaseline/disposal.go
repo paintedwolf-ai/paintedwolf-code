@@ -18,23 +18,29 @@ type ProvenFile struct {
 	Body        string
 }
 
+// DisposalProof names sealed evidence. A landed overlay may have been
+// applied only in part, so the project must account for those files.
+type DisposalProof struct {
+	Baseline, Overlay string
+	Landed            bool
+	Checkpoint        map[ProvenFile]bool
+}
+
 // VerifyDisposal checks surviving files before giving up a baseline-backed
 // folder. A sealed result proves only the bytes it actually recorded.
-// A landing may have applied just part of it, so the overlay alone cannot
-// stand in for the project in that case.
-func VerifyDisposal(ctx context.Context, roots []projectroot.RootRef, branch, baselinePath, discardedOverlay string, proven map[ProvenFile]bool) error {
+func VerifyDisposal(ctx context.Context, roots []projectroot.RootRef, branch string, proof DisposalProof) error {
 	var baseline *Reader
 	var err error
-	if baselinePath != "" {
-		baseline, err = Open(ctx, baselinePath, ContentStore(baselinePath))
+	if proof.Baseline != "" {
+		baseline, err = Open(ctx, proof.Baseline, ContentStore(proof.Baseline))
 		if err != nil {
 			return err
 		}
 		defer func() { _ = baseline.Close() }()
 	}
 	var overlay *Reader
-	if discardedOverlay != "" {
-		overlay, err = Open(ctx, discardedOverlay, ContentStore(discardedOverlay))
+	if proof.Overlay != "" {
+		overlay, err = Open(ctx, proof.Overlay, ContentStore(proof.Overlay))
 		if err != nil {
 			return err
 		}
@@ -51,13 +57,14 @@ func VerifyDisposal(ctx context.Context, roots []projectroot.RootRef, branch, ba
 		if err != nil {
 			return err
 		}
-		body, err := disposalIdentity(ctx, held, rel, file.Info, true, buffer)
+		body, err := disposalIdentity(ctx, held, rel, file.Info, true, false, buffer)
 		if err != nil {
 			return err
 		}
-		if proven[ProvenFile{RootID: file.RootID, Rel: file.ScopeRel, Mode: file.Info.Mode(), Body: body}] {
+		if proof.Checkpoint[ProvenFile{RootID: file.RootID, Rel: file.ScopeRel, Mode: file.Info.Mode(), Body: body}] {
 			return nil
 		}
+		newFile, sealed := false, false
 		for _, record := range []*Reader{baseline, overlay} {
 			if record == nil {
 				continue
@@ -66,9 +73,15 @@ func VerifyDisposal(ctx context.Context, roots []projectroot.RootRef, branch, ba
 			if err != nil {
 				return err
 			}
+			if record == baseline {
+				newFile = !ok
+			}
 			if ok && !entry.Deleted && entry.Mode == uint32(file.Info.Mode()) &&
 				(entry.SHA256 == body && file.Info.Mode().IsRegular() || entry.LinkTarget == body && file.Info.Mode()&os.ModeSymlink != 0) {
-				return nil
+				if record == baseline || !proof.Landed {
+					return nil
+				}
+				sealed = true
 			}
 		}
 		project, err := projectroot.ActiveRoot(roots, file.RootID)
@@ -80,7 +93,9 @@ func VerifyDisposal(ctx context.Context, roots []projectroot.RootRef, branch, ba
 			return err
 		}
 		defer func() { _ = source.Close() }()
-		current, err := disposalIdentity(ctx, source, file.ScopeRel, file.Info, false, buffer)
+		// Released byte landings created new regular files with mode 0600.
+		legacy := newFile && sealed && file.Info.Mode()&^os.FileMode(0o666) == 0
+		current, err := disposalIdentity(ctx, source, file.ScopeRel, file.Info, false, legacy, buffer)
 		if err != nil {
 			return err
 		}
@@ -91,12 +106,19 @@ func VerifyDisposal(ctx context.Context, roots []projectroot.RootRef, branch, ba
 	})
 }
 
-func disposalIdentity(ctx context.Context, root *fseffect.ReadRoot, rel string, expected os.FileInfo, sameEntry bool, buffer []byte) (string, error) {
+func disposalIdentity(ctx context.Context, root *fseffect.ReadRoot, rel string, expected os.FileInfo, sameEntry, legacy bool, buffer []byte) (string, error) {
 	if expected.Mode()&os.ModeSymlink != 0 {
 		return root.Readlink(rel, nil)
 	}
 	if !expected.Mode().IsRegular() {
 		return "", fmt.Errorf("unsupported worker file %q", rel)
+	}
+	entry, err := root.Stat(rel, false, nil)
+	if err != nil {
+		return "", err
+	}
+	if !entry.Mode.IsRegular() {
+		return "", sourceblob.ErrFileChanged
 	}
 	file, _, err := root.OpenCanonicalFile(rel)
 	if err != nil {
@@ -107,7 +129,8 @@ func disposalIdentity(ctx context.Context, root *fseffect.ReadRoot, rel string, 
 	if err != nil {
 		return "", err
 	}
-	if expected.Mode() != before.Mode() || sameEntry && !os.SameFile(expected, before) {
+	modeMatches := expected.Mode() == before.Mode() || legacy && before.Mode() == 0o600
+	if !modeMatches || sameEntry && !os.SameFile(expected, before) {
 		return "", fmt.Errorf("%w at %q (mode %v vs %v, same entry required %t)", sourceblob.ErrFileChanged, rel, expected.Mode(), before.Mode(), sameEntry)
 	}
 	digest, err := digestFile(ctx, file, buffer)
