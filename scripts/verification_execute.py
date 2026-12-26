@@ -819,7 +819,7 @@ class Executor:
         if not ready:
             return []
         waiting = any(job["reservation"].entry["state"] == "queued" for job in pending.values())
-        base_ctx = memory_context(dedicated=dedicated_host())
+        base_ctx = memory_context()
         with self.queue.locked():
             records = entries(self.queue, self.queue.lock_file)
         chosen, taken = [], set()
