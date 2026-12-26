@@ -11,11 +11,19 @@ from verification_health import owner_identity
 from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle.grants import allocated, minimum, useful_width
 from verification_lifecycle.terminal import UNSETTLED, retained
-from verification_history import estimate, package_durations, read_history
+from verification_history import estimate, package_durations, read_history, read_memory_peaks
 from verification_plan import stage_key
 
 if os.name != "nt":
     import fcntl
+
+
+class UnschedulableError(RuntimeError):
+    """Raised when no eligible width for an operation can fit on this host even alone."""
+
+    def __init__(self, blocker):
+        super().__init__(blocker.get("reason") or "operation cannot fit on this host")
+        self.blocker = dict(blocker)
 
 
 def dedicated_host():
@@ -114,8 +122,16 @@ EXCLUSIVE = allocation(["*"], "all")
 
 def allocated_resources(entry, *, workers=None):
     """Project the grant without scheduling hints or custody metadata."""
-    return allocation(entry["locks"], entry["workers"] if workers is None else workers,
-                      entry.get("shared_locks", ()))
+    actual_workers = entry["workers"] if workers is None else workers
+    projected = allocation(entry["locks"], actual_workers, entry.get("shared_locks", ()))
+    if entry.get("memory_floor_mib") is not None:
+        projected["memory_floor_mib"] = entry["memory_floor_mib"]
+    if workers is None or workers == entry.get("workers"):
+        if entry.get("memory_mib") is not None:
+            projected["memory_mib"] = entry["memory_mib"]
+        if entry.get("memory_source") is not None:
+            projected["memory_source"] = entry["memory_source"]
+    return projected
 
 
 def inherited_resources(entry):
@@ -129,9 +145,11 @@ def inherited_resources(entry):
 
 def admission_identity(entry):
     """Only the resource requirements identify interchangeable admissions."""
-    identity = allocated_resources(entry)
+    identity = allocation(entry["locks"], entry["workers"], entry.get("shared_locks", ()))
     if "floor" in entry:
         identity["floor"] = entry["floor"]
+    if entry.get("memory_floor_mib") is not None:
+        identity["memory_floor_mib"] = entry["memory_floor_mib"]
     return identity
 
 
@@ -264,7 +282,8 @@ def expected_end(entry, now):
     return end if end > now else None
 
 
-def shadow_start(waiter, running, now, *, capacity_limit=None):
+def shadow_start(waiter, running, now, *, capacity_limit=None,
+                 memory_budget_mib=None, memory_charge_fn=None):
     """The earliest time the running work lets `waiter` start, or None when that cannot be predicted."""
     limit = capacity() if capacity_limit is None else capacity_limit
     start = now
@@ -275,14 +294,19 @@ def shadow_start(waiter, running, now, *, capacity_limit=None):
                 return None
             start = max(start, end)
     free = limit - sum(entry["workers"] for entry in running)
-    if free >= minimum(waiter):
+    check_mem = memory_budget_mib is not None and memory_charge_fn is not None
+    waiter_mem = memory_charge_fn(waiter, minimum(waiter)) if check_mem else 0
+    free_mem = (memory_budget_mib - sum(memory_charge_fn(entry, None) for entry in running)) if check_mem else 0
+    if free >= minimum(waiter) and (not check_mem or free_mem >= waiter_mem):
         return start
     for entry in sorted(running, key=lambda item: expected_end(item, now) or float("inf")):
         end = expected_end(entry, now)
         if end is None:
             return None
         free += entry["workers"]
-        if free >= minimum(waiter):
+        if check_mem:
+            free_mem += memory_charge_fn(entry, None)
+        if free >= minimum(waiter) and (not check_mem or free_mem >= waiter_mem):
             return max(start, end)
     return None
 
@@ -385,6 +409,7 @@ class Reservation:
     def __init__(self, queue, lock_file, batch, name, spec, requested, order=None, *,
                  flexible=False, metadata=None):
         """`order` is the arrival of the request this work serves; it defaults to now."""
+        from verification_lifecycle.memory import operation_floor_mib, operation_memory_charge
         self.queue = queue
         self.lock_file = lock_file
         created = time.time_ns()
@@ -398,12 +423,22 @@ class Reservation:
         if flexible and "floor" in spec:
             self.entry["floor"] = spec["floor"]
         self.entry["effective_min"] = minimum(self.entry)
+        floor_mib, _ = operation_floor_mib(self.entry)
+        if floor_mib:
+            self.entry["memory_floor_mib"] = floor_mib
+        charge_mib, charge_source = operation_memory_charge(
+            self.entry, profile_demand, memory_history=read_memory_peaks(queue),
+        )
+        self.entry["memory_mib"] = charge_mib
+        self.entry["memory_source"] = charge_source
         if metadata:
             for key in ("label", "scheduler_revision", "lock_source"):
                 if metadata.get(key) is not None:
                     self.entry[key] = metadata[key]
         self.path = queue.root / (self.entry["ticket"] + ".resource")
         self.file = None
+        self.peak_rss_mib = None
+        self.unschedulable_reason = None
 
     def write(self):
         body = json.dumps(self.entry)
@@ -428,9 +463,16 @@ class Reservation:
         """Lower only this running stage's worker count. Its locks and lease stay in force."""
         if not 0 < remaining < self.entry["workers"]:
             return
+        from verification_lifecycle.memory import operation_memory_charge
         with self.queue.locked():
             if self.entry["state"] == "running" and "terminal_settlement" not in self.entry:
                 self.entry["workers"] = remaining
+                charge_mib, charge_source = operation_memory_charge(
+                    {**self.entry, "state": "queued"}, remaining,
+                    memory_history=read_memory_peaks(self.queue),
+                )
+                self.entry["memory_mib"] = charge_mib
+                self.entry["memory_source"] = charge_source
                 self.write()
                 return {"at": time.time(), "workers": remaining}
 
@@ -439,14 +481,23 @@ class Reservation:
         from verification_lifecycle.admission import decide_operation
         with self.queue.locked():
             records = entries(self.queue, self.lock_file)
-            decision = decide_operation(self.entry, records)
+            decision = decide_operation(self.entry, records, memory_history=read_memory_peaks(self.queue))
             blocker = decision["first_blocker"]
             self.entry["blocked_on"] = blocker["reason"] if blocker is not None else None
+            if decision["admission_state"] == "unschedulable":
+                self.entry["unschedulable"] = blocker
+                self.write()
+                raise UnschedulableError(blocker)
             if decision["admission_state"] == "admissible":
                 workers = decision["planned_grant"]
                 update = {"workers": workers}
                 if workers != self.entry["workers"]:
                     update["estimate"] = None
+                if decision.get("planned_memory_mib") is not None:
+                    update["memory_mib"] = decision["planned_memory_mib"]
+                    update["admitted_memory_mib"] = decision["planned_memory_mib"]
+                if decision.get("memory_source") is not None:
+                    update["memory_source"] = decision["memory_source"]
                 self.entry.update(update, state="running", started_at=time.time(), blocked_on=None,
                                   admitted_workers=workers)
             self.write()

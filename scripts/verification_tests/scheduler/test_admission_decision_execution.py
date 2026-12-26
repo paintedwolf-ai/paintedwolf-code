@@ -106,8 +106,11 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
 
     def test_capacity_lock_batch_limit_and_capture_blockers_match_across_status_execution_and_replay(self):
         # 1. Capacity blocker: 12 workers full (3 + 6 + 3), queued go request (floor 2, max 6).
+        plenty_mem = {"total_mib": 65536, "available_mib": 60000, "reserve_mib": 9831,
+                      "budget_mib": 55705, "critical_pressure": False}
         with tempfile.TemporaryDirectory(prefix="admission-cap-") as tmp, \
-                patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared"}):
+                patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared"}), \
+                patch("verification_lifecycle.admission.host_memory_mib", return_value=plenty_mem):
             q = execution.Queue(Path(tmp) / "queue", Path(tmp) / "history")
             b1_dir = Path(tmp) / "b1"
             b1_dir.mkdir()
@@ -411,7 +414,7 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
         header, _, _, _, pressure = read_trace_full(lines)
         self.assertEqual(header["batch_limit"], 8)
         self.assertEqual(pressure, [(1.0, {"available_memory_mib": 16384})])
-        with patch("verification_resources.capacity"), patch("verification_batch.blocked_reason"):
+        with patch("verification_resources.capacity"):
             projected = replay(lines)
         self.assertEqual(sorted(projected.keys()), ["a", "b"])
         for ticket in ("a", "b"):
@@ -522,7 +525,7 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
 
     def test_single_source_of_truth_admission_invariant(self):
         """Structural invariant: only admission.py (and named legacy replay helpers) call low-level admission checks."""
-        guarded = {"explain_block", "blocked_reason", "allocated"}
+        guarded = {"explain_block", "blocked_reason", "allocated", "check_memory_fit", "choose_grant"}
         # Primitives in verification_resources.py and the one legacy-checkout replay exception.
         allowed_scopes = {
             "verification_resources.py": {"explain_block", "blocked_reason"},

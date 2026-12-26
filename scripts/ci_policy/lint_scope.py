@@ -6,6 +6,11 @@ import subprocess
 import sys
 
 from verification_lifecycle.go_flags import cgo_analysis_environment
+from verification_lifecycle.memory import (
+    LINT_FULL_INITIAL_MIB,
+    LINT_FULL_WORKER_STEP_MIB,
+    MEMORY_PER_WORKER_MIB,
+)
 from verification_plan import go_selection, validate_selection
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -13,10 +18,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def analysis_width(workers):
     """Bound the analyzer pool independently of the Go package loader."""
-    # Full analysis peaked at 10,963 MiB with one worker and 11,672 with two.
-    # Round both the initial cost and each additional worker up.
-    spare_mib = workers * 2048 - 11 * 1024
-    return min(workers, 1 + max(0, spare_mib) // 768)
+    spare_mib = workers * MEMORY_PER_WORKER_MIB - LINT_FULL_INITIAL_MIB
+    return min(workers, 1 + max(0, spare_mib) // LINT_FULL_WORKER_STEP_MIB)
 
 
 def commands(mode, binary, arguments):

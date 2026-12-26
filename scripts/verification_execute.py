@@ -9,19 +9,23 @@ import re
 import signal
 import statistics
 import subprocess
+import sys
 import time
 import threading
 
 from ci_policy.timings import measured_packages, valid_seconds
 
 from verification_batch import active_members, child_options, stop_child, write_lease
-from verification_history import estimate, package_durations, read_history, record_duration, record_package_durations
+from verification_history import (estimate, package_durations, read_history, read_memory_peaks,
+                                  record_duration, record_memory_peak, record_package_durations)
 from verification_plan import catalog, digest_command, expand, flag_tags, resolve_request, stage_key, unscoped
-from verification_resources import (Reservation, allocated_resources, bounded_environment, capacity,
+from verification_resources import (Reservation, UnschedulableError, allocated_resources, bounded_environment, capacity,
                                     demand, entries, go_stage_environment, order_of, profile, bounded_profile, stage_profile)
 from verification_health import identity
 from verification_lifecycle.admission import decide_operation
 from verification_lifecycle.grants import limited_git
+from verification_lifecycle.memory import process_tree_rss_mib
+from verification_lifecycle.tier_exclusion import excluded_tier_tests, exclusion_notice, tier_tags
 from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle import go_scratch, wait_advisory
 from verification_lifecycle.package_workers import PackageTail, allocate
@@ -138,60 +142,6 @@ def list_arguments(stage):
             flags.append("-race")
     flags.extend(flag for flag in stage["flags"] if flag.partition("=")[0] in {"-tags", "-race"})
     return ["go", "list", "-json", *flags, *stage["packages"]]
-
-
-def tier_tags(data):
-    """Tags some declared Go target enables; each gates a test tier."""
-    tiers = {}
-    for name, recipe in data["go"].items():
-        for tag in flag_tags(recipe["options"], recipe.get("flags", [])):
-            tiers.setdefault(tag, []).append(name)
-    return tiers
-
-
-BUILD_CONSTRAINT = re.compile(r"^//go:build\s+(.+)$")
-IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
-
-
-def constraint_tags(path):
-    """Identifiers in a file's //go:build line, read from the header before the package clause."""
-    try:
-        with open(path, encoding="utf-8", errors="replace") as stream:
-            for line in stream:
-                match = BUILD_CONSTRAINT.match(line.strip())
-                if match:
-                    return set(IDENTIFIER.findall(match.group(1)))
-                if line.startswith("package "):
-                    break
-    except OSError:
-        pass
-    return set()
-
-
-def excluded_tier_tests(records, tiers, enabled):
-    """Per package, the test files a tier tag keeps out of a stage that does not enable it."""
-    out = {}
-    for record in records:
-        files, tags = [], set()
-        for name in record.get("IgnoredGoFiles") or []:
-            if not name.endswith("_test.go"):
-                continue
-            missing = (constraint_tags(Path(record.get("Dir", "")) / name) & set(tiers)) - enabled
-            if missing:
-                files.append(name)
-                tags |= missing
-        if files:
-            out[record["ImportPath"]] = {"tags": sorted(tags), "files": sorted(files)}
-    return out
-
-
-def exclusion_notice(name, excluded, tiers):
-    """One line naming the tier tests a stage left out and the targets that run them."""
-    files = sum(len(entry["files"]) for entry in excluded.values())
-    tags = sorted({tag for entry in excluded.values() for tag in entry["tags"]})
-    targets = sorted({target for tag in tags for target in tiers.get(tag, [])})
-    return (f"test execution: {name}: {files} test files in {len(excluded)} packages need build tags "
-            f"{', '.join(tags)} and did not run; {', '.join(targets)} run them")
 
 
 def task_command(stage):
@@ -344,6 +294,7 @@ class Executor:
         self.progress = {}
         self.catalog = catalog()
         self.history = read_history(queue)
+        self.memory_peaks = read_memory_peaks(queue)
         self.measured = measured_durations()
         self.cache_maintenance = Maintenance(queue, dict(os.environ))
 
@@ -370,11 +321,18 @@ class Executor:
                     bounded_profile(profile({"kind": "go"}, self.catalog), os.environ, command),
                     self.plan["batch"]["workers"], self.arrival(consumers), flexible=True))
             interested = lambda: self.interested(consumers)
-            if not reservation.acquire(interested):
-                log.touch()
+            try:
+                if not reservation.acquire(interested):
+                    log.touch()
+                    if errors:
+                        errors.touch()
+                    return 130
+            except UnschedulableError as error:
+                reservation.unschedulable_reason = f"Unschedulable on this host: {error}"
+                log.write_text(reservation.unschedulable_reason + "\n", encoding="utf-8")
                 if errors:
                     errors.touch()
-                return 130
+                return -2
             workers = reservation.entry["workers"]
             if go_stage is not None:
                 packages, durations, race, flags = go_stage
@@ -415,14 +373,23 @@ class Executor:
                         reservation.write()
                         self.operation_pid(log.stem, child.pid)
                 if not cancelled:
+                    peak_rss = None
+                    last_rss_at = 0.0
                     while child.poll() is None:
                         if not interested():
                             stop_child(child)
                             cancelled = True
                             break
+                        now_mono = time.monotonic()
+                        if now_mono - last_rss_at >= 1.0:
+                            sample = process_tree_rss_mib(child.pid)
+                            if sample is not None:
+                                peak_rss = sample if peak_rss is None else max(peak_rss, sample)
+                            last_rss_at = now_mono
                         time.sleep(0.1)
                     code = child.wait()
                     terminal = True
+                    reservation.peak_rss_mib = peak_rss
             finally:
                 if child is not None:
                     stop_child(child)
@@ -740,6 +707,10 @@ class Executor:
         if "started_at" in job["reservation"].entry:
             result["started_at"] = job["reservation"].entry["started_at"]
             result["workers"] = job["reservation"].entry["admitted_workers"]
+            if "admitted_memory_mib" in job["reservation"].entry:
+                result["memory_mib"] = job["reservation"].entry["admitted_memory_mib"]
+            if "memory_source" in job["reservation"].entry:
+                result["memory_source"] = job["reservation"].entry["memory_source"]
             if "started_monotonic" in job["reservation"].entry:
                 result["started_monotonic"] = job["reservation"].entry["started_monotonic"]
         for request, index, _, _ in job["needs"]:
@@ -769,11 +740,31 @@ class Executor:
         if code == 0 and "started_at" in result and unscoped(first):
             elapsed = (result["finished_at"] - result["started_at"]) + (prior["elapsed"] if prior is not None else 0.0)
             record_duration(self.queue, result["names"], elapsed)
+            peak_rss = getattr(job["reservation"], "peak_rss_mib", None)
+            if type(peak_rss) in (int, float):
+                record_memory_peak(
+                    self.queue, ", ".join(result["names"]), sys.platform,
+                    result["workers"], peak_rss,
+                )
         if code == 130 and all(c in self.finished for c in consumers):
             self.stages.append(result)
             write_json(self.directory / "stages.json", self.stages)
             return
         cache = self.cache.setdefault(key, {})
+        unschedulable_reason = getattr(job["reservation"], "unschedulable_reason", None)
+        if isinstance(unschedulable_reason, str) and unschedulable_reason:
+            if first["kind"] == "task":
+                cache["task"] = {"status": "unverified", "exit_code": 2, "stage_id": stage_id,
+                                 "log": str(log), "reason": unschedulable_reason}
+            else:
+                for package in packages:
+                    cache[package] = {"status": "unverified", "exit_code": 2, "stage_id": stage_id,
+                                      "log": str(log), "reason": unschedulable_reason}
+            self.history = read_history(self.queue)
+            self.memory_peaks = read_memory_peaks(self.queue)
+            self.stages.append(result)
+            write_json(self.directory / "stages.json", self.stages)
+            return
         if first["kind"] == "task":
             status = "passed" if code == 0 else ("unverified" if code < 0 or code in {130, 143} else "failed")
             cache["task"] = {"status": status, "exit_code": 2 if status == "unverified" else code,
@@ -815,6 +806,7 @@ class Executor:
                 result["measured_packages"] = job["measured_packages"]
             result["child_scan_seconds"] = round(sum(scans), 3)
         self.history = read_history(self.queue)
+        self.memory_peaks = read_memory_peaks(self.queue)
         self.stages.append(result)
         write_json(self.directory / "stages.json", self.stages)
 
@@ -878,6 +870,7 @@ class Executor:
         with self.queue.locked():
             records = entries(self.queue, self.queue.lock_file)
         chosen, taken = [], set()
+        cap = capacity()
         for item in ready:
             key = stage_key(item[1])
             if key in taken:
@@ -887,23 +880,25 @@ class Executor:
                 break
             peers = shared_peers([item, *(other for other in ready if other is not item)])
             packages = sorted({p for _, _, ps, _ in peers for p in ps})
-            raw_candidate = self.candidate(item[0], item[1], packages)
-            decision = decide_operation(raw_candidate, records)
+            candidate = self.candidate(item[0], item[1], packages)
+            decision = decide_operation(candidate, records, capacity_limit=cap,
+                                        memory_history=self.memory_peaks)
             admissible = decision["admission_state"] == "admissible"
-            if waiting and not admissible:
+            unschedulable = decision["admission_state"] == "unschedulable"
+            if waiting and not admissible and not unschedulable:
                 continue
             chosen.append(peers)
             taken.add(key)
-            if exclusive or len(pending) + len(chosen) >= capacity():
+            if exclusive or len(pending) + len(chosen) >= cap:
                 break
             if admissible:
-                granted = decision["planned_grant"]
-                candidate = (raw_candidate if granted == raw_candidate["workers"]
-                             else {**raw_candidate, "workers": granted, "estimate": None})
-                # Later candidates in this pass see the capacity and locks this stage will hold.
-                records = [*records, {**candidate, "ticket": f"~{key}", "state": "running",
+                # Later candidates in this pass see the capacity, memory, and locks this stage will hold.
+                records = [*records, {**candidate, "workers": decision["planned_grant"],
+                                      "memory_mib": decision["planned_memory_mib"],
+                                      "memory_source": decision["memory_source"],
+                                      "ticket": f"~{key}", "state": "running",
                                       "started_at": time.time()}]
-            else:
+            elif not unschedulable:
                 waiting = True
         return chosen
 
