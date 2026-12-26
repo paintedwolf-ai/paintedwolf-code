@@ -43,7 +43,10 @@ func readBoundedRegularFromRoot(root *os.Root, rel string, maxBytes int64) ([]by
 	}
 	defer func() { _ = f.Close() }()
 	raw, err := readOpenedBytes(f, info, rel, maxBytes)
-	return raw, info, err
+	if err != nil {
+		return nil, nil, err
+	}
+	return raw, info, nil
 }
 
 func readOpenedBytes(f *os.File, info fs.FileInfo, rel string, maxBytes int64) ([]byte, error) {

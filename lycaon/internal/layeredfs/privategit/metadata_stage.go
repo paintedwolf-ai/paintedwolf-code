@@ -3,7 +3,6 @@ package privategit
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,7 +10,6 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
-	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 type capturedMetadata struct {
@@ -23,24 +21,21 @@ type capturedMetadata struct {
 // For an ordinary checkout gitRoot and commonRoot are the same handle.
 func StageCopiedMetadata(ctx context.Context, gitRoot, commonRoot, stageRoot *os.Root) (string, error) {
 	hooks, _ := ctx.Value(indexCaptureKey{}).(indexCaptureHooks)
-	capture, locked, err := stageMetadata(gitRoot, commonRoot, stageRoot, CopiedWorktree, hooks)
+	capture, _, err := stageMetadata(gitRoot, commonRoot, stageRoot, CopiedWorktree, hooks)
 	if err != nil {
 		return "", err
-	}
-	if locked {
-		return "", fmt.Errorf("%w: source Git metadata is locked", layeredfs.ErrGitPending)
 	}
 	return capture.head, nil
 }
 
 func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, kind WorktreeKind, hooks indexCaptureHooks) (capturedMetadata, bool, error) {
-	gitNames, hasLock, err := readDirEntryNamesFromRoot(gitRoot)
+	gitNames, hasLock, err := readDirEntryNamesFromRoot(gitRoot, kind)
 	if err != nil || hasLock {
 		return capturedMetadata{}, hasLock, err
 	}
 	commonNames := gitNames
 	if commonRoot != gitRoot {
-		commonNames, hasLock, err = readDirEntryNamesFromRoot(commonRoot)
+		commonNames, hasLock, err = readDirEntryNamesFromRoot(commonRoot, kind)
 		if err != nil || hasLock {
 			return capturedMetadata{}, hasLock, err
 		}
@@ -141,6 +136,9 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, kind WorktreeKind, h
 					return stageRoot.MkdirAll(rel, 0o755)
 				}
 				if strings.HasSuffix(d.Name(), ".lock") {
+					if kind == CopiedWorktree {
+						return nil
+					}
 					mu.Lock()
 					hasLock = true
 					mu.Unlock()

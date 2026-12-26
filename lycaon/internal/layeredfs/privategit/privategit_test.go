@@ -298,7 +298,7 @@ func TestSnapshotMetadataDigestsConcurrentAbsentAndPresentFiles(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 10; j++ {
-				digests, hasLock, sErr := snapshotMetadataDigests(layout)
+				digests, hasLock, sErr := snapshotMetadataDigests(layout, MountedWorktree)
 				if sErr != nil || hasLock {
 					t.Errorf("snapshotMetadataDigests failed (hasLock=%v): %v", hasLock, sErr)
 					return

@@ -1,13 +1,11 @@
 package privategit
 
 import (
-	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 // SharedIndexNames lists a split index's shared index files, which Git keeps beside the index as
@@ -70,7 +68,7 @@ func stageCapturedIndex(source, stage *os.Root, hooks indexCaptureHooks) (string
 
 func readIndexFile(source *os.Root, name string, afterOpen func() error) ([]byte, fs.FileInfo, error) {
 	if !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
-		return nil, nil, ErrUnauthorizedGitTarget
+		return nil, nil, metadataReadError(name, ErrUnauthorizedGitTarget)
 	}
 	f, opened, err := openRegularFromRoot(source, name)
 	if err != nil {
@@ -86,13 +84,12 @@ func readIndexFile(source *os.Root, name string, afterOpen func() error) ([]byte
 	if err != nil {
 		return nil, nil, metadataReadError(name, err)
 	}
-	current, err := source.Lstat(name)
-	if err != nil {
-		return nil, nil, err
+	// A writer can publish a newer index at the name while this one is open.
+	if int64(len(raw)) < opened.Size() {
+		return nil, nil, metadataReadError(name, io.ErrUnexpectedEOF)
 	}
-	if !os.SameFile(opened, current) || !opened.ModTime().Equal(current.ModTime()) ||
-		opened.Size() != current.Size() || int64(len(raw)) != current.Size() {
-		return nil, nil, fmt.Errorf("%w: source Git index %s changed during capture", layeredfs.ErrGitPending, name)
+	if int64(len(raw)) > opened.Size() {
+		return nil, nil, metadataReadError(name, fs.ErrInvalid)
 	}
 	return raw, opened, nil
 }

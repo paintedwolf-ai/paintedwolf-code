@@ -25,7 +25,7 @@ func TestSplitIndexPublishedAfterTheMetadataSurvey(t *testing.T) {
 	from, to := open(source), open(copyDir)
 	state := func(dir string) string { return gittest.Run(t, dir, "ls-files", "--stage") }
 	before := state(source)
-	names, locked, err := readDirEntryNamesFromRoot(from)
+	names, locked, err := readDirEntryNamesFromRoot(from, CopiedWorktree)
 	testutil.FailErr(t, "inspect source", err)
 	if locked || !names["index"] {
 		t.Fatal("expected an unlocked index")

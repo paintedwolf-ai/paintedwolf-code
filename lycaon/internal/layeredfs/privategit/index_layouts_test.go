@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
@@ -77,13 +76,7 @@ func TestCopyIndexRequiresCompleteRegularFiles(t *testing.T) {
 		}
 	}
 	noIndex()
-	lock := filepath.Join(source, "index.lock")
-	testutil.FailErr(t, "begin index write", os.WriteFile(lock, []byte("pending"), 0o600))
-	if err := copyIndex(); !errors.Is(err, layeredfs.ErrGitPending) {
-		t.Fatalf("locked index: %v", err)
-	}
-	noIndex()
-	testutil.FailErr(t, "install index", os.Rename(lock, filepath.Join(source, "index")))
+	testutil.FailErr(t, "install index", os.WriteFile(filepath.Join(source, "index"), []byte("index"), 0o600))
 	shared := filepath.Join(source, "sharedindex.bad")
 	testutil.FailErr(t, "make unreadable shared index", os.Mkdir(shared, 0o700))
 	if err := copyIndex(); !errors.Is(err, ErrUnauthorizedGitTarget) {

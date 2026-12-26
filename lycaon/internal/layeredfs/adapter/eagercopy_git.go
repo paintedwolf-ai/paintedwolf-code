@@ -14,6 +14,20 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
 
+func gitSeedError(rel string, err error) error {
+	var classified *AdapterError
+	var overrun *BudgetOverrunError
+	var capacity *WorkspaceCapacityError
+	if errors.As(err, &classified) || errors.As(err, &overrun) || errors.As(err, &capacity) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return &AdapterError{
+		AdapterID: AdapterEagerCopy, Op: "seed_git", ReasonCode: ReasonGitSeedFailed,
+		Diagnostic: rel + ": " + err.Error(), Cause: err,
+	}
+}
+
 var sharedRootGitStores sync.Map // map[string]*privategit.RetainedObjectStore
 
 type gitStoreRegistry struct {

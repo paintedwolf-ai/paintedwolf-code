@@ -98,7 +98,7 @@ func TestCopyClaimIdentifiesUnreadableIndex(t *testing.T) {
 	if !errors.As(err, &path) || filepath.Base(path.Path) != "index" {
 		t.Fatalf("expected the index error, got %v", err)
 	}
-	if state.Notice.ReasonCode != "git_seed_failed" || state.Notice.Diagnostic != err.Error() {
+	if state.Notice.ReasonCode != adapter.ReasonGitSeedFailed || state.Notice.Diagnostic != err.Error() {
 		t.Fatalf("wrong claim notice for unreadable index: %+v", state.Notice)
 	}
 }
@@ -154,7 +154,7 @@ func TestCopyClaimRejectsShortIndexRead(t *testing.T) {
 		return os.Truncate(filepath.Join(source, ".git", "index"), 1)
 	}, nil)
 	_, state, err := claimCopy(t, ctx, source)
-	if !errors.Is(err, io.ErrUnexpectedEOF) || state.Notice.ReasonCode != "git_seed_failed" {
+	if !errors.Is(err, io.ErrUnexpectedEOF) || state.Notice.ReasonCode != adapter.ReasonGitSeedFailed {
 		t.Fatalf("short read returned %v, notice %+v", err, state.Notice)
 	}
 }

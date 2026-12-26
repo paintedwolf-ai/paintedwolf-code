@@ -30,7 +30,7 @@ func tryCaptureSourceMetadataOnce(layout sourceRepoLayout, stageGitDir string, k
 	if hook != nil {
 		hook(layout.worktreeDir, attempt)
 	}
-	after, hasLockAfter, err := snapshotMetadataDigests(layout)
+	after, hasLockAfter, err := snapshotMetadataDigests(layout, kind)
 	if err != nil || hasLockAfter || len(before) != len(after) {
 		_ = os.RemoveAll(stageGitDir)
 		return false, err
@@ -63,7 +63,7 @@ func openLayoutRoots(layout sourceRepoLayout) (gitRoot, commonRoot *os.Root, clo
 	}, nil
 }
 
-func readDirEntryNamesFromRoot(root *os.Root) (map[string]bool, bool, error) {
+func readDirEntryNamesFromRoot(root *os.Root, kind WorktreeKind) (map[string]bool, bool, error) {
 	dir, err := root.Open(".")
 	if err != nil {
 		return nil, false, err
@@ -77,6 +77,9 @@ func readDirEntryNamesFromRoot(root *os.Root) (map[string]bool, bool, error) {
 	for _, e := range entries {
 		name := e.Name()
 		names[name] = true
+		if kind == CopiedWorktree {
+			continue
+		}
 		switch name {
 		case "HEAD.lock", "index.lock", "config.lock", "packed-refs.lock":
 			return nil, true, nil
@@ -121,20 +124,20 @@ func walkRootTree(root *os.Root, relDir string, fn func(rel string, d fs.DirEntr
 	return nil
 }
 
-func snapshotMetadataDigests(layout sourceRepoLayout) (map[string]string, bool, error) {
+func snapshotMetadataDigests(layout sourceRepoLayout, kind WorktreeKind) (map[string]string, bool, error) {
 	gitRoot, commonRoot, closeRoots, err := openLayoutRoots(layout)
 	if err != nil {
 		return nil, false, err
 	}
 	defer closeRoots()
 
-	gitNames, hasLock, err := readDirEntryNamesFromRoot(gitRoot)
+	gitNames, hasLock, err := readDirEntryNamesFromRoot(gitRoot, kind)
 	if err != nil || hasLock {
 		return nil, hasLock, err
 	}
 	commonNames := gitNames
 	if layout.commonDir != layout.gitDir {
-		commonNames, hasLock, err = readDirEntryNamesFromRoot(commonRoot)
+		commonNames, hasLock, err = readDirEntryNamesFromRoot(commonRoot, kind)
 		if err != nil || hasLock {
 			return nil, hasLock, err
 		}
@@ -203,6 +206,9 @@ func snapshotMetadataDigests(layout sourceRepoLayout) (map[string]string, bool, 
 					return nil
 				}
 				if strings.HasSuffix(d.Name(), ".lock") {
+					if kind == CopiedWorktree {
+						return nil
+					}
 					mu.Lock()
 					hasLock = true
 					mu.Unlock()
