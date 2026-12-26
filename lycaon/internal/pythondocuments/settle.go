@@ -3,12 +3,21 @@ package pythondocuments
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
+
+type liveStagingState struct {
+	step         plannedStep
+	baseRev      DocumentRevision
+	committed    DocumentRevision
+	bytesWritten int64
+	parentOpID   string
+}
 
 type survivingMutation struct {
 	key              CanonicalKey
@@ -76,6 +85,7 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 	directories := trackDirectoryTimes(a.store, a.pins, mutations)
 	committedRevs := make([]DocumentRevision, len(plan))
 	settleParentOpID := pythonruntime.ParentOperationID(ctx)
+	var activeStaging *liveStagingState
 
 	for i := range plan {
 		step := plan[i]
@@ -93,75 +103,51 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 		}
 
 		parents := directories.pendingParents(ctx, m)
-		res, baseRev, err := a.publishPlannedStep(ctx, m, targetBase, sourceBase)
+		res, baseRev, err := a.publishPlannedStep(ctx, step, targetBase, sourceBase)
 		parentOpID := settleParentOpID
 		if parentOpID == "" {
 			parentOpID = m.parentOpID
 		}
 		if err != nil {
-			// If a two-step operation (such as a modified-bytes move) committed
-			// the destination before failing on source cleanup, record the
-			// committed destination change so reported effects match disk state.
-			if res.CommittedRevision.HasIdentity() {
-				committed := res.CommittedRevision
-				partialOp := m.op
-				if partialOp == pythonruntime.WorkspaceMove {
-					if baseRev.Absent {
-						partialOp = pythonruntime.WorkspaceCreate
-					} else {
-						partialOp = pythonruntime.WorkspaceWrite
-					}
-				}
-				report.Published = append(report.Published, pythonruntime.PublishedChange{
-					Target:            m.target,
-					Operation:         partialOp,
-					BaseRevision:      baseRev.Identity(),
-					CommittedRevision: committed.Identity(),
-					BytesWritten:      res.BytesWritten,
-				})
-				a.recordPublication(parentOpID, survivingMutation{
-					key:              m.key,
-					seq:              m.seq,
-					op:               partialOp,
-					target:           m.target,
-					data:             m.data,
-					hasModifiedBytes: m.hasModifiedBytes,
-					mode:             m.mode,
-					parentOpID:       m.parentOpID,
-					writeOriginFrame: m.writeOriginFrame,
-					flushCloseFrame:  m.flushCloseFrame,
-				}, baseRev, &committed, res.BytesWritten, nil, true)
-				_ = a.pins.AdvanceAfterCommit(m.target, committed)
-			}
-			var conflictErr *RevisionConflictError
-			conflict := res.Conflict
-			if conflict == nil && errors.As(err, &conflictErr) {
-				c := conflictErr.Conflict
-				conflict = &c
-			}
-			if conflict != nil {
-				report.Conflicts = append(report.Conflicts, *conflict)
-			}
-			report.CleanCompletion = false
-			report.PartialFailure = err
-			report.PartialFailureError = err.Error()
-			a.recordPublication(parentOpID, m, baseRev, nil, 0, conflict, len(report.Published) > 0)
+			err = recordSettleStepFailure(a, report, activeStaging, m, res, baseRev, parentOpID, err)
 			return report, err
 		}
 
 		directories.childCommitted(ctx, parents)
 		committed := res.CommittedRevision
 		committedRevs[i] = committed
-		change := pythonruntime.PublishedChange{
-			Target:            m.target,
-			Operation:         m.op,
-			PreviousTarget:    m.source,
-			BaseRevision:      baseRev.Identity(),
-			CommittedRevision: committed.Identity(),
-			BytesWritten:      res.BytesWritten,
+		if step.internalStaging {
+			if step.stagingFor != nil {
+				activeStaging = &liveStagingState{
+					step:         step,
+					baseRev:      baseRev,
+					committed:    committed,
+					bytesWritten: res.BytesWritten,
+					parentOpID:   parentOpID,
+				}
+			} else if activeStaging != nil && activeStaging.step.key == step.key {
+				activeStaging = nil
+			}
+		} else {
+			if activeStaging != nil && m.source != nil && a.canonicalKey(*m.source) == activeStaging.step.key {
+				activeStaging = nil
+			}
+			reportedMut := m
+			if step.logicalSource != nil {
+				srcCopy := *step.logicalSource
+				reportedMut.source = &srcCopy
+			}
+			change := pythonruntime.PublishedChange{
+				Target:            reportedMut.target,
+				Operation:         reportedMut.op,
+				PreviousTarget:    reportedMut.source,
+				BaseRevision:      baseRev.Identity(),
+				CommittedRevision: committed.Identity(),
+				BytesWritten:      res.BytesWritten,
+			}
+			report.Published = append(report.Published, change)
+			a.recordPublication(parentOpID, reportedMut, baseRev, &committed, res.BytesWritten, nil, false)
 		}
-		report.Published = append(report.Published, change)
-		a.recordPublication(parentOpID, m, baseRev, &committed, res.BytesWritten, nil, false)
 
 		if err := a.pins.AdvanceAfterCommit(m.target, committed); err != nil {
 			report.CleanCompletion = false
@@ -234,22 +220,25 @@ func (t *RevisionPinTable) pinnedBase(target pythonruntime.CanonicalTarget) Docu
 	return absentDocumentRevision(target)
 }
 
-func (a *OverlayAdapter) publishPlannedStep(ctx context.Context, m survivingMutation, baseRev, srcBase DocumentRevision) (PublishResult, DocumentRevision, error) {
+func (a *OverlayAdapter) publishPlannedStep(ctx context.Context, step plannedStep, baseRev, srcBase DocumentRevision) (PublishResult, DocumentRevision, error) {
+	m := step.survivingMutation
 	switch m.op {
 	case pythonruntime.WorkspaceCreate, pythonruntime.WorkspaceWrite:
 		res, err := a.store.PublishWrite(ctx, PublishWriteRequest{
-			Target:       m.target,
-			BaseRevision: baseRev,
-			Bytes:        m.data,
-			Mode:         m.mode,
-			Create:       m.op == pythonruntime.WorkspaceCreate,
+			Target:          m.target,
+			BaseRevision:    baseRev,
+			Bytes:           m.data,
+			Mode:            m.mode,
+			Create:          m.op == pythonruntime.WorkspaceCreate,
+			InternalStaging: step.internalStaging,
 		})
 		return res, baseRev, err
 	case pythonruntime.WorkspaceDelete:
 		res, err := a.store.PublishDelete(ctx, PublishDeleteRequest{
-			Target:       m.target,
-			BaseRevision: baseRev,
-			IsDir:        m.isDir,
+			Target:          m.target,
+			BaseRevision:    baseRev,
+			IsDir:           m.isDir,
+			InternalStaging: step.internalStaging,
 		})
 		return res, baseRev, err
 	case "set_times":
@@ -270,6 +259,8 @@ func (a *OverlayAdapter) publishPlannedStep(ctx context.Context, m survivingMuta
 			HasModifiedBytes:   m.hasModifiedBytes,
 			Bytes:              m.data,
 			Mode:               m.mode,
+			InternalStaging:    step.internalStaging,
+			LogicalSource:      step.logicalSource,
 		})
 		return res, baseRev, err
 	case pythonruntime.WorkspaceMkdir:
@@ -318,4 +309,77 @@ func (a *OverlayAdapter) recordPublication(parentOpID string, m survivingMutatio
 		FlushCloseFrame:   m.flushCloseFrame,
 		RecordedAt:        a.now().UTC(),
 	})
+}
+
+func recordSettleStepFailure(
+	a *OverlayAdapter,
+	report *pythonruntime.SettlementReport,
+	activeStaging *liveStagingState,
+	m survivingMutation,
+	res PublishResult,
+	baseRev DocumentRevision,
+	parentOpID string,
+	err error,
+) error {
+	if activeStaging != nil {
+		stMut := activeStaging.step.survivingMutation
+		report.Published = append(report.Published, pythonruntime.PublishedChange{
+			Target:            stMut.target,
+			Operation:         stMut.op,
+			PreviousTarget:    stMut.source,
+			BaseRevision:      activeStaging.baseRev.Identity(),
+			CommittedRevision: activeStaging.committed.Identity(),
+			BytesWritten:      activeStaging.bytesWritten,
+		})
+		a.recordPublication(activeStaging.parentOpID, stMut, activeStaging.baseRev, &activeStaging.committed, activeStaging.bytesWritten, nil, true)
+		err = fmt.Errorf("%w (staging path %s holds content for %s)", err, stMut.target.RelPath, activeStaging.step.stagingFor.RelPath)
+	}
+	// If a two-step operation (such as a modified-bytes move) committed
+	// the destination before failing on source cleanup, record the
+	// committed destination change so reported effects match disk state.
+	if res.CommittedRevision.HasIdentity() {
+		committed := res.CommittedRevision
+		partialOp := m.op
+		if partialOp == pythonruntime.WorkspaceMove {
+			if baseRev.Absent {
+				partialOp = pythonruntime.WorkspaceCreate
+			} else {
+				partialOp = pythonruntime.WorkspaceWrite
+			}
+		}
+		report.Published = append(report.Published, pythonruntime.PublishedChange{
+			Target:            m.target,
+			Operation:         partialOp,
+			BaseRevision:      baseRev.Identity(),
+			CommittedRevision: committed.Identity(),
+			BytesWritten:      res.BytesWritten,
+		})
+		a.recordPublication(parentOpID, survivingMutation{
+			key:              m.key,
+			seq:              m.seq,
+			op:               partialOp,
+			target:           m.target,
+			data:             m.data,
+			hasModifiedBytes: m.hasModifiedBytes,
+			mode:             m.mode,
+			parentOpID:       m.parentOpID,
+			writeOriginFrame: m.writeOriginFrame,
+			flushCloseFrame:  m.flushCloseFrame,
+		}, baseRev, &committed, res.BytesWritten, nil, true)
+		_ = a.pins.AdvanceAfterCommit(m.target, committed)
+	}
+	var conflictErr *RevisionConflictError
+	conflict := res.Conflict
+	if conflict == nil && errors.As(err, &conflictErr) {
+		c := conflictErr.Conflict
+		conflict = &c
+	}
+	if conflict != nil {
+		report.Conflicts = append(report.Conflicts, *conflict)
+	}
+	report.CleanCompletion = false
+	report.PartialFailure = err
+	report.PartialFailureError = err.Error()
+	a.recordPublication(parentOpID, m, baseRev, nil, 0, conflict, len(report.Published) > 0)
+	return err
 }

@@ -157,19 +157,21 @@ type DocumentSnapshot struct {
 // PublishWriteRequest publishes a created or updated file through the host
 // write door against its canonical earliest-base revision.
 type PublishWriteRequest struct {
-	Target       pythonruntime.CanonicalTarget
-	BaseRevision DocumentRevision
-	Bytes        []byte
-	Mode         fs.FileMode
-	Create       bool
+	Target          pythonruntime.CanonicalTarget
+	BaseRevision    DocumentRevision
+	Bytes           []byte
+	Mode            fs.FileMode
+	Create          bool
+	InternalStaging bool
 }
 
 // PublishDeleteRequest removes an existing file or directory through the host
 // write door against its canonical earliest-base revision.
 type PublishDeleteRequest struct {
-	Target       pythonruntime.CanonicalTarget
-	BaseRevision DocumentRevision
-	IsDir        bool
+	Target          pythonruntime.CanonicalTarget
+	BaseRevision    DocumentRevision
+	IsDir           bool
+	InternalStaging bool
 }
 
 // PublishMoveRequest moves an existing workspace entry to a destination path,
@@ -182,6 +184,8 @@ type PublishMoveRequest struct {
 	HasModifiedBytes   bool
 	Bytes              []byte
 	Mode               fs.FileMode
+	InternalStaging    bool
+	LogicalSource      *pythonruntime.CanonicalTarget
 }
 
 // PublishMkdirRequest creates a directory through the host write door.

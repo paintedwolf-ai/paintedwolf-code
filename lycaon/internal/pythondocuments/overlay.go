@@ -241,26 +241,34 @@ func (a *OverlayAdapter) pinHostStateLocked(ctx context.Context, target pythonru
 	if target.Namespace != pythonruntime.NamespaceWorkspace {
 		return DocumentSnapshot{Target: target}, pythonruntime.ErrnoENOENT
 	}
-	if a.store == nil {
+	hostTarget, hasHost := a.hostOriginForTargetLocked(target)
+	if !hasHost {
 		rev := absentDocumentRevision(target)
 		a.pins.PinEarliest(target, rev, origin)
 		return DocumentSnapshot{Target: target, Revision: rev}, pythonruntime.ErrnoENOENT
 	}
-	snap, errno := a.store.ReadDocument(ctx, target)
+	if a.store == nil {
+		rev := absentDocumentRevision(hostTarget)
+		a.pins.PinEarliest(hostTarget, rev, origin)
+		return DocumentSnapshot{Target: target, Revision: rev}, pythonruntime.ErrnoENOENT
+	}
+	snap, errno := a.store.ReadDocument(ctx, hostTarget)
 	if errno == pythonruntime.ErrnoENOENT {
 		rev := snap.Revision
 		rev.Absent = true
 		if rev.RootID == "" {
-			rev.RootID = target.RootID
+			rev.RootID = hostTarget.RootID
 		}
 		if rev.Branch == "" {
-			rev.Branch = target.Branch
+			rev.Branch = hostTarget.Branch
 		}
-		a.pins.PinEarliest(target, rev, origin)
+		a.pins.PinEarliest(hostTarget, rev, origin)
+		snap.Target = target
 		return DocumentSnapshot{Target: target, Revision: rev}, pythonruntime.ErrnoENOENT
 	}
 	if errno == pythonruntime.ErrnoSuccess {
 		a.pins.PinEarliest(snap.Target, snap.Revision, origin)
+		snap.Target = target
 	}
 	return snap, errno
 }
@@ -269,12 +277,16 @@ func (a *OverlayAdapter) existedInHostLocked(ctx context.Context, target pythonr
 	if target.Namespace != pythonruntime.NamespaceWorkspace {
 		return false
 	}
-	if pin, ok := a.pins.Get(target); ok {
+	hostTarget, hasHost := a.hostOriginForTargetLocked(target)
+	if !hasHost {
+		return false
+	}
+	if pin, ok := a.pins.Get(hostTarget); ok {
 		return !pin.BaseRevision.Absent
 	}
 	if a.store == nil {
 		return false
 	}
-	_, errno := a.store.StatDocument(ctx, target)
+	_, errno := a.store.StatDocument(ctx, hostTarget)
 	return errno == pythonruntime.ErrnoSuccess
 }

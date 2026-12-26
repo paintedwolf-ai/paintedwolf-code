@@ -1,0 +1,215 @@
+package native
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+func (d *PythonMutationDoor) applyStagingFile(root pythondocuments.HostRootConfig, req pythondocuments.PublishWriteRequest) (pythondocuments.PublishResult, error) {
+	target := d.mutationTargetFor(root, req.Target.RelPath)
+	mode := os.FileMode(0o644)
+	if m := newFileMode(req.Mode); m != nil {
+		mode = *m
+	}
+	var conflict *pythonruntime.RevisionConflict
+	replacement, staged, err := fseffect.StageReplace(fseffect.ReplaceRequest{
+		Location:     target.Location,
+		Source:       bytes.NewReader(req.Bytes),
+		Mode:         mode,
+		PreserveMode: !req.Create,
+		BeforeCommit: func(current fseffect.Target, _ fseffect.Result) error {
+			if c := checkHeldTargetRevision(current, req.Target, req.BaseRevision); c != nil {
+				conflict = c
+				return &pythondocuments.RevisionConflictError{Conflict: *c}
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return pythondocuments.PublishResult{Conflict: conflict}, err
+	}
+	defer func() { _ = replacement.Close() }()
+	if _, err := replacement.Commit(); err != nil {
+		return pythondocuments.PublishResult{Conflict: conflict}, err
+	}
+	backingID, modNano, hasMod := observeBackingMeta(target.Abs)
+	return pythondocuments.PublishResult{
+		CommittedRevision: pythondocuments.DocumentRevision{
+			RootID:           req.Target.RootID,
+			Branch:           req.Target.Branch,
+			DocumentRevision: "disk:" + staged.SHA256,
+			DiskSHA256:       staged.SHA256,
+			BackingIdentity:  backingID,
+			ModTimeUnixNano:  modNano,
+			HasModTime:       hasMod,
+		},
+		BytesWritten: staged.Bytes,
+	}, nil
+}
+
+func (d *PythonMutationDoor) removeStagingPath(root pythondocuments.HostRootConfig, req pythondocuments.PublishDeleteRequest) (pythondocuments.PublishResult, error) {
+	if c := checkLocationRevision(root.Dir, req.Target, req.BaseRevision); c != nil {
+		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
+	}
+	target := d.mutationTargetFor(root, req.Target.RelPath)
+	identity, err := fspath.EntryIdentity(target.Abs)
+	if err != nil {
+		return pythondocuments.PublishResult{}, err
+	}
+	if err := fseffect.RemoveGuarded(target.Location, identity); err != nil {
+		return pythondocuments.PublishResult{}, err
+	}
+	return pythondocuments.PublishResult{
+		CommittedRevision: pythondocuments.DocumentRevision{
+			RootID: req.Target.RootID,
+			Branch: req.Target.Branch,
+			Absent: true,
+		},
+	}, nil
+}
+
+func (d *PythonMutationDoor) renameStagingPath(root pythondocuments.HostRootConfig, req pythondocuments.PublishMoveRequest) (pythondocuments.PublishResult, error) {
+	from := d.mutationTargetFor(root, req.Source.RelPath)
+	to := d.mutationTargetFor(root, req.Target.RelPath)
+	identity, err := fspath.EntryIdentity(from.Abs)
+	if err != nil {
+		return pythondocuments.PublishResult{}, err
+	}
+	if err := fseffect.RelocateGuarded(from.Location, to.Location, identity); err != nil {
+		return pythondocuments.PublishResult{}, err
+	}
+	return movedPublishResult(req.Target, to)
+}
+
+func renameAgentEntryWithLogicalSource(ctx context.Context, tctx tools.ToolContext, from, to, logicalFrom mutationTarget) error {
+	identity, err := fspath.EntryIdentity(from.Abs)
+	if err != nil {
+		return err
+	}
+	after, err := captureAgentFileAt(from.Location, ctx, nil, true)
+	if err != nil {
+		return err
+	}
+	if after.release != nil {
+		defer after.release()
+	}
+	before, err := captureRemovedEntry(ctx, to.Location, nil, true)
+	if err != nil {
+		return err
+	}
+	if before.release != nil {
+		defer before.release()
+	}
+	mutation := agentMutation{
+		Op:           api.SourceChangeOpRename,
+		AbsPath:      to.Abs,
+		FromAbsPath:  logicalFrom.Abs,
+		Before:       before.content,
+		BeforeSHA256: before.sha256,
+		BeforeSize:   before.size,
+		After:        after.content,
+		AfterSHA256:  after.sha256,
+		AfterSize:    after.size,
+		IsDir:        after.isDir,
+	}
+	reportMutationIntent(tctx, mutation, to.Location, logicalFrom.Location, api.AgentIntentOperationMove)
+	if err := reviewAgentMutation(ctx, tctx, mutation, to.Location, logicalFrom.Location, false); err != nil {
+		return err
+	}
+	journal, err := prepareAgentMutation(ctx, tctx, mutation, to.Location, logicalFrom.Location, false)
+	if err != nil {
+		return err
+	}
+	return applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() error {
+		return fseffect.RelocateGuarded(from.Location, to.Location, identity)
+	})
+}
+
+func checkSymlinkLocationRevision(
+	abs string,
+	target pythonruntime.CanonicalTarget,
+	base pythondocuments.DocumentRevision,
+) *pythonruntime.RevisionConflict {
+	linkTarget, err := os.Readlink(abs)
+	if err != nil {
+		return &pythonruntime.RevisionConflict{
+			Target:           target,
+			ExpectedRevision: base.Identity(),
+			ActualRevision:   fmt.Sprintf("readlink-error:%v", err),
+		}
+	}
+	actualSHA := pythondocuments.SHA256Hex([]byte(linkTarget))
+	if actualSHA != base.DiskSHA256 {
+		return &pythonruntime.RevisionConflict{
+			Target:           target,
+			ExpectedRevision: base.Identity(),
+			ActualRevision:   "rev=symlink:" + actualSHA + "|sha256=" + actualSHA,
+		}
+	}
+	return nil
+}
+
+func movedPublishResult(target pythonruntime.CanonicalTarget, to mutationTarget) (pythondocuments.PublishResult, error) {
+	if info, statErr := os.Lstat(to.Abs); statErr == nil {
+		backingID, modNano, hasMod := observeBackingMeta(to.Abs)
+		if info.IsDir() {
+			return pythondocuments.PublishResult{
+				CommittedRevision: pythondocuments.DocumentRevision{
+					RootID:           target.RootID,
+					Branch:           target.Branch,
+					DocumentRevision: "dir:moved",
+					BackingIdentity:  backingID,
+					ModTimeUnixNano:  modNano,
+					HasModTime:       hasMod,
+				},
+			}, nil
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			linkTarget, err := os.Readlink(to.Abs)
+			if err != nil {
+				return pythondocuments.PublishResult{}, err
+			}
+			sha := pythondocuments.SHA256Hex([]byte(linkTarget))
+			return pythondocuments.PublishResult{
+				CommittedRevision: pythondocuments.DocumentRevision{
+					RootID:           target.RootID,
+					Branch:           target.Branch,
+					DocumentRevision: "symlink:" + sha,
+					DiskSHA256:       sha,
+					BackingIdentity:  backingID,
+					ModTimeUnixNano:  modNano,
+					HasModTime:       hasMod,
+				},
+			}, nil
+		}
+	}
+	f, err := fseffect.OpenRead(to.Location)
+	if err != nil {
+		return pythondocuments.PublishResult{}, err
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return pythondocuments.PublishResult{}, err
+	}
+	sha := pythondocuments.SHA256Hex(data)
+	return pythondocuments.PublishResult{
+		CommittedRevision: pythondocuments.DocumentRevision{
+			RootID:           target.RootID,
+			Branch:           target.Branch,
+			DocumentRevision: "disk:" + sha,
+			DiskSHA256:       sha,
+		},
+		BytesWritten: int64(len(data)),
+	}, nil
+}

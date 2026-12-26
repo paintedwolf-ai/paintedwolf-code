@@ -74,6 +74,9 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
+	if req.InternalStaging {
+		return d.applyStagingFile(root, req)
+	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
 	var conflict *pythonruntime.RevisionConflict
 	stage, _, err := stageAgentStream(ctx, d.tctx, agentStreamRequest{
@@ -124,6 +127,9 @@ func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments
 	root, err := d.rootFor(req.Target)
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
+	}
+	if req.InternalStaging {
+		return d.removeStagingPath(root, req)
 	}
 	if c := checkLocationRevision(root.Dir, req.Target, req.BaseRevision); c != nil {
 		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
@@ -220,8 +226,9 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 			return writeRes, err
 		}
 		rmRes, rmErr := d.RemovePath(ctx, pythondocuments.PublishDeleteRequest{
-			Target:       req.Source,
-			BaseRevision: req.SourceBaseRevision,
+			Target:          req.Source,
+			BaseRevision:    req.SourceBaseRevision,
+			InternalStaging: req.LogicalSource != nil,
 		})
 		if rmErr != nil {
 			// Preserve the already-committed destination write so Settle reports
@@ -235,43 +242,20 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		return writeRes, nil
 	}
 
+	if req.InternalStaging {
+		return d.renameStagingPath(root, req)
+	}
 	from := d.mutationTargetFor(root, req.Source.RelPath)
 	to := d.mutationTargetFor(root, req.Target.RelPath)
-	if err := renameAgentEntry(ctx, d.tctx, from, to, 0, nil, nil); err != nil {
+	if req.LogicalSource != nil {
+		logicalFrom := d.mutationTargetFor(root, req.LogicalSource.RelPath)
+		if err := renameAgentEntryWithLogicalSource(ctx, d.tctx, from, to, logicalFrom); err != nil {
+			return pythondocuments.PublishResult{}, err
+		}
+	} else if err := renameAgentEntry(ctx, d.tctx, from, to, 0, nil, nil); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
-	if info, statErr := os.Lstat(to.Abs); statErr == nil && info.IsDir() {
-		backingID, modNano, hasMod := observeBackingMeta(to.Abs)
-		return pythondocuments.PublishResult{
-			CommittedRevision: pythondocuments.DocumentRevision{
-				RootID:           req.Target.RootID,
-				Branch:           req.Target.Branch,
-				DocumentRevision: "dir:moved",
-				BackingIdentity:  backingID,
-				ModTimeUnixNano:  modNano,
-				HasModTime:       hasMod,
-			},
-		}, nil
-	}
-	f, err := fseffect.OpenRead(to.Location)
-	if err != nil {
-		return pythondocuments.PublishResult{}, err
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return pythondocuments.PublishResult{}, err
-	}
-	sha := pythondocuments.SHA256Hex(data)
-	return pythondocuments.PublishResult{
-		CommittedRevision: pythondocuments.DocumentRevision{
-			RootID:           req.Target.RootID,
-			Branch:           req.Target.Branch,
-			DocumentRevision: "disk:" + sha,
-			DiskSHA256:       sha,
-		},
-		BytesWritten: int64(len(data)),
-	}, nil
+	return movedPublishResult(req.Target, to)
 }
 
 // MkdirPath creates a directory through mkdirAgentPath.
@@ -393,6 +377,9 @@ func checkLocationRevision(
 	if info.IsDir() || base.DiskSHA256 == "" {
 		return nil
 	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return checkSymlinkLocationRevision(abs, target, base)
+	}
 	f, err := fseffect.OpenRead(fseffect.Location{Root: rootDir, Rel: rel})
 	if err != nil {
 		return &pythonruntime.RevisionConflict{
@@ -429,6 +416,9 @@ func (d *PythonMutationDoor) SetTimesPath(ctx context.Context, req pythondocumen
 	root, err := d.rootFor(req.Target)
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
+	}
+	if req.InternalStaging {
+		return d.applyStagingFile(root, req)
 	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
 	var conflict *pythonruntime.RevisionConflict

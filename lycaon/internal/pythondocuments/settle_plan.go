@@ -15,23 +15,34 @@ type plannedStep struct {
 	targetBaseFromStep int // >= 0: use committed revision of that earlier plan step
 	sourceBaseFromStep int // >= 0: use committed revision of that earlier plan step
 	internalStaging    bool
+	stagingFor         *pythonruntime.CanonicalTarget // non-nil on staging create/move: whose content is held
+	logicalSource      *pythonruntime.CanonicalTarget // non-nil when Source is staging: logical PreviousTarget
 }
 
 type endStateEntry struct {
-	key              CanonicalKey
-	seq              uint64
-	kind             nodeKind
-	target           pythonruntime.CanonicalTarget
-	origin           *pythonruntime.CanonicalTarget
-	originKey        CanonicalKey
-	hasOrigin        bool
-	data             []byte
-	modified         bool
-	created          bool
-	mode             fs.FileMode
-	parentOpID       string
-	writeOriginFrame *pythonruntime.DeclaredFrame
-	flushCloseFrame  *pythonruntime.DeclaredFrame
+	key                CanonicalKey
+	seq                uint64
+	kind               nodeKind
+	target             pythonruntime.CanonicalTarget
+	origin             *pythonruntime.CanonicalTarget
+	originKey          CanonicalKey
+	hasOrigin          bool
+	effectiveOrigin    *pythonruntime.CanonicalTarget
+	effectiveOriginKey CanonicalKey
+	hasEffectiveOrigin bool
+	dependsOnDirTarget *CanonicalKey
+	carriedInPlace     bool
+	data               []byte
+	modified           bool
+	created            bool
+	mode               fs.FileMode
+	parentOpID         string
+	writeOriginFrame   *pythonruntime.DeclaredFrame
+	flushCloseFrame    *pythonruntime.DeclaredFrame
+}
+
+func movesOnDisk(kind nodeKind) bool {
+	return kind == nodeDir || kind == nodeSymlink
 }
 
 type overlayEndState struct {
@@ -129,11 +140,23 @@ func (a *OverlayAdapter) captureOverlayEndState() overlayEndState {
 		n.mu.Unlock()
 
 		if kind == nodeTombstone {
+			var origCopy *pythonruntime.CanonicalTarget
+			var origKey CanonicalKey
+			hasOrig := false
+			if origin != nil {
+				c := *origin
+				origCopy = &c
+				origKey = a.canonicalKey(c)
+				hasOrig = true
+			}
 			st.deletes[k] = &endStateEntry{
 				key:              k,
 				seq:              seq,
 				kind:             kind,
 				target:           target,
+				origin:           origCopy,
+				originKey:        origKey,
+				hasOrigin:        hasOrig,
 				mode:             mode,
 				parentOpID:       parentOpID,
 				writeOriginFrame: wFrame,
@@ -203,17 +226,25 @@ func buildSettlementPlan(
 	origPin := func(target pythonruntime.CanonicalTarget) DocumentRevision {
 		return pins.pinnedBase(target)
 	}
+	resolveMovedOrigins(&st, keyFn)
+	if len(st.entries) == 0 && len(st.deletes) == 0 && len(st.fileTimes) == 0 && len(st.dirTimes) == 0 {
+		return nil, nil
+	}
+
 	sortedKeys := sortedEntryKeys(st.entries)
 	inCycle, cycles := findOriginCycles(st.entries, sortedKeys)
 
-	vacatedByDirMove := make(map[CanonicalKey]bool)
+	vacatedByDiskMove := make(map[CanonicalKey]bool)
 	for k, e := range st.entries {
-		if !inCycle[k] && e.kind == nodeDir && e.hasOrigin {
-			vacatedByDirMove[e.originKey] = true
+		if !inCycle[k] && movesOnDisk(e.kind) && e.hasEffectiveOrigin {
+			vacatedByDiskMove[e.effectiveOriginKey] = true
 		}
 	}
 
-	ordered := orderCondensedNodes(st, sortedKeys, inCycle, cycles)
+	ordered, err := orderCondensedNodes(st, sortedKeys, inCycle, cycles)
+	if err != nil {
+		return nil, err
+	}
 
 	var steps []plannedStep
 	stepIndexByTarget := make(map[CanonicalKey]int)
@@ -240,6 +271,10 @@ func buildSettlementPlan(
 			}
 		case gn.isDelete:
 			d := gn.deleteItem
+			delBase := origPin(d.target)
+			if d.hasOrigin {
+				delBase = origPin(*d.origin)
+			}
 			steps = append(steps, plannedStep{
 				survivingMutation: survivingMutation{
 					key:              d.key,
@@ -251,12 +286,12 @@ func buildSettlementPlan(
 					writeOriginFrame: d.writeOriginFrame,
 					flushCloseFrame:  d.flushCloseFrame,
 				},
-				targetBase:         origPin(d.target),
+				targetBase:         delBase,
 				targetBaseFromStep: -1,
 				sourceBaseFromStep: -1,
 			})
 		default:
-			step := buildNonCycleStep(gn.entry, st.filled, vacatedByDirMove, origPin)
+			step := buildNonCycleStep(gn.entry, st, vacatedByDiskMove, keyFn, origPin)
 			stepIndexByTarget[gn.entry.key] = len(steps)
 			steps = append(steps, step)
 		}
@@ -269,18 +304,16 @@ func buildSettlementPlan(
 
 func buildNonCycleStep(
 	e *endStateEntry,
-	filled map[CanonicalKey]bool,
-	vacatedByDirMove map[CanonicalKey]bool,
+	st overlayEndState,
+	vacatedByDiskMove map[CanonicalKey]bool,
+	keyFn func(pythonruntime.CanonicalTarget) CanonicalKey,
 	origPin func(pythonruntime.CanonicalTarget) DocumentRevision,
 ) plannedStep {
-	targetBase := origPin(e.target)
-	if vacatedByDirMove[e.key] {
-		targetBase = absentDocumentRevision(e.target)
-	}
+	targetBase := targetBaseForEntry(st, e, vacatedByDiskMove, keyFn, origPin)
 
 	if e.kind == nodeDir {
-		if e.hasOrigin {
-			src := *e.origin
+		if e.hasEffectiveOrigin {
+			src := *e.effectiveOrigin
 			return plannedStep{
 				survivingMutation: survivingMutation{
 					key:              e.key,
@@ -295,7 +328,7 @@ func buildNonCycleStep(
 					flushCloseFrame:  e.flushCloseFrame,
 				},
 				targetBase:         targetBase,
-				sourceBase:         origPin(src),
+				sourceBase:         origPin(*e.origin),
 				targetBaseFromStep: -1,
 				sourceBaseFromStep: -1,
 			}
@@ -318,10 +351,32 @@ func buildNonCycleStep(
 		}
 	}
 
-	// A name that the program fills again is never the source of a removal or disk move.
-	if e.hasOrigin && !filled[e.originKey] {
-		src := *e.origin
-		srcBase := origPin(src)
+	if e.kind == nodeSymlink && e.hasEffectiveOrigin {
+		src := *e.effectiveOrigin
+		return plannedStep{
+			survivingMutation: survivingMutation{
+				key:              e.key,
+				seq:              e.seq,
+				op:               pythonruntime.WorkspaceMove,
+				target:           e.target,
+				source:           &src,
+				mode:             e.mode,
+				parentOpID:       e.parentOpID,
+				writeOriginFrame: e.writeOriginFrame,
+				flushCloseFrame:  e.flushCloseFrame,
+			},
+			targetBase:         targetBase,
+			sourceBase:         origPin(*e.origin),
+			targetBaseFromStep: -1,
+			sourceBaseFromStep: -1,
+		}
+	}
+
+	// A regular file whose old name is filled again is never the source of a
+	// removal or disk move.
+	if e.hasEffectiveOrigin && !st.filled[e.effectiveOriginKey] {
+		src := *e.effectiveOrigin
+		srcBase := origPin(*e.origin)
 		return plannedStep{
 			survivingMutation: survivingMutation{
 				key:              e.key,

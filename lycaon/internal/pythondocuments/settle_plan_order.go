@@ -1,7 +1,9 @@
 package pythondocuments
 
 import (
+	"fmt"
 	"io/fs"
+	"path"
 	"sort"
 	"strings"
 
@@ -9,17 +11,18 @@ import (
 )
 
 type planGraphNode struct {
-	id         int
-	seq        uint64
-	relPath    string
-	targetKey  CanonicalKey
-	originKey  CanonicalKey
-	hasOrigin  bool
-	isDelete   bool
-	isDir      bool
-	entry      *endStateEntry
-	deleteItem *endStateEntry
-	cycle      []*endStateEntry
+	id                 int
+	seq                uint64
+	relPath            string
+	targetKey          CanonicalKey
+	originKey          CanonicalKey
+	hasOrigin          bool
+	dependsOnDirTarget *CanonicalKey
+	isDelete           bool
+	isDir              bool
+	entry              *endStateEntry
+	deleteItem         *endStateEntry
+	cycle              []*endStateEntry
 }
 
 func (n *planGraphNode) targets() []CanonicalKey {
@@ -37,14 +40,30 @@ func (n *planGraphNode) origins() []CanonicalKey {
 	if len(n.cycle) > 0 {
 		out := make([]CanonicalKey, 0, len(n.cycle))
 		for _, e := range n.cycle {
-			if e.hasOrigin {
-				out = append(out, e.originKey)
+			if e.hasEffectiveOrigin {
+				out = append(out, e.effectiveOriginKey)
 			}
 		}
 		return out
 	}
 	if n.hasOrigin {
 		return []CanonicalKey{n.originKey}
+	}
+	return nil
+}
+
+func (n *planGraphNode) dirDeps() []CanonicalKey {
+	if len(n.cycle) > 0 {
+		var out []CanonicalKey
+		for _, e := range n.cycle {
+			if e.dependsOnDirTarget != nil {
+				out = append(out, *e.dependsOnDirTarget)
+			}
+		}
+		return out
+	}
+	if n.dependsOnDirTarget != nil {
+		return []CanonicalKey{*n.dependsOnDirTarget}
 	}
 	return nil
 }
@@ -65,22 +84,6 @@ func (n *planGraphNode) dirTargets() []CanonicalKey {
 	return nil
 }
 
-func (n *planGraphNode) dirOrigins() []CanonicalKey {
-	if len(n.cycle) > 0 {
-		var out []CanonicalKey
-		for _, e := range n.cycle {
-			if e.kind == nodeDir && e.hasOrigin {
-				out = append(out, e.originKey)
-			}
-		}
-		return out
-	}
-	if !n.isDelete && n.isDir && n.hasOrigin {
-		return []CanonicalKey{n.originKey}
-	}
-	return nil
-}
-
 func sortedEntryKeys(entries map[CanonicalKey]*endStateEntry) []CanonicalKey {
 	keys := make([]CanonicalKey, 0, len(entries))
 	for k := range entries {
@@ -93,6 +96,137 @@ func sortedEntryKeys(entries map[CanonicalKey]*endStateEntry) []CanonicalKey {
 		return keys[i].RelPath < keys[j].RelPath
 	})
 	return keys
+}
+
+func resolveMovedOrigins(st *overlayEndState, keyFn func(pythonruntime.CanonicalTarget) CanonicalKey) {
+	movedDirByOrig := make(map[CanonicalKey]*endStateEntry)
+	for _, e := range st.entries {
+		if e.kind == nodeDir && e.hasOrigin {
+			movedDirByOrig[e.originKey] = e
+		}
+	}
+	for k, e := range st.entries {
+		if !e.hasOrigin {
+			continue
+		}
+		if ancDir, suffix, ok := deepestMovedDirAncestor(e.originKey, movedDirByOrig); ok {
+			eff := ancDir.target
+			eff.RelPath = joinRelPath(cleanRelPath(eff.RelPath), suffix)
+			eff.DocumentID = ""
+			eff.EntryID = ""
+			effKey := keyFn(eff)
+			dep := ancDir.key
+			e.dependsOnDirTarget = &dep
+			if effKey == e.key {
+				if !e.modified && !e.created {
+					delete(st.entries, k)
+					continue
+				}
+				e.carriedInPlace = true
+				e.hasEffectiveOrigin = false
+				continue
+			}
+			e.effectiveOrigin = &eff
+			e.effectiveOriginKey = effKey
+			e.hasEffectiveOrigin = true
+			continue
+		}
+		e.effectiveOrigin = e.origin
+		e.effectiveOriginKey = e.originKey
+		e.hasEffectiveOrigin = true
+	}
+	for _, d := range st.deletes {
+		if !d.hasOrigin {
+			continue
+		}
+		if ancDir, _, ok := deepestMovedDirAncestor(d.originKey, movedDirByOrig); ok {
+			if isStrictDescendantKey(ancDir.key, d.key) {
+				dep := ancDir.key
+				d.dependsOnDirTarget = &dep
+			}
+		}
+	}
+}
+
+func deepestMovedDirAncestor(k CanonicalKey, movedDirByOrig map[CanonicalKey]*endStateEntry) (*endStateEntry, string, bool) {
+	rel := cleanRelPath(k.RelPath)
+	if rel == "" {
+		return nil, "", false
+	}
+	cur := rel
+	for {
+		parent := path.Dir(cur)
+		if parent == "." || parent == "" || parent == cur {
+			return nil, "", false
+		}
+		ancKey := CanonicalKey{
+			Namespace: k.Namespace,
+			RootID:    k.RootID,
+			Branch:    k.Branch,
+			RelPath:   parent,
+		}
+		if dirEntry, ok := movedDirByOrig[ancKey]; ok {
+			return dirEntry, strings.TrimPrefix(rel, parent+"/"), true
+		}
+		cur = parent
+	}
+}
+
+func targetBaseForEntry(
+	st overlayEndState,
+	e *endStateEntry,
+	vacatedByDiskMove map[CanonicalKey]bool,
+	keyFn func(pythonruntime.CanonicalTarget) CanonicalKey,
+	origPin func(pythonruntime.CanonicalTarget) DocumentRevision,
+) DocumentRevision {
+	if vacatedByDiskMove[e.key] {
+		return absentDocumentRevision(e.target)
+	}
+	if e.carriedInPlace && e.hasOrigin {
+		return origPin(*e.origin)
+	}
+	hostTarget, ok := hostOriginFromEndStateAncestors(st, e.target, keyFn)
+	if !ok {
+		return absentDocumentRevision(e.target)
+	}
+	return origPin(hostTarget)
+}
+
+func hostOriginFromEndStateAncestors(
+	st overlayEndState,
+	target pythonruntime.CanonicalTarget,
+	keyFn func(pythonruntime.CanonicalTarget) CanonicalKey,
+) (pythonruntime.CanonicalTarget, bool) {
+	rel := cleanRelPath(target.RelPath)
+	if rel == "" {
+		return target, true
+	}
+	cur := rel
+	for {
+		parent := path.Dir(cur)
+		if parent == "." || parent == "" || parent == cur {
+			return target, true
+		}
+		anc := target
+		anc.RelPath = parent
+		ancKey := keyFn(anc)
+		if entry, ok := st.entries[ancKey]; ok {
+			if entry.kind == nodeDir {
+				if entry.created {
+					return pythonruntime.CanonicalTarget{}, false
+				}
+				if entry.hasOrigin {
+					mapped := *entry.origin
+					mapped.RelPath = joinRelPath(cleanRelPath(mapped.RelPath), strings.TrimPrefix(rel, parent+"/"))
+					return mapped, true
+				}
+			}
+		}
+		if _, isDel := st.deletes[ancKey]; isDel {
+			return pythonruntime.CanonicalTarget{}, false
+		}
+		cur = parent
+	}
 }
 
 func findOriginCycles(entries map[CanonicalKey]*endStateEntry, sortedKeys []CanonicalKey) (map[CanonicalKey]bool, [][]*endStateEntry) {
@@ -121,13 +255,13 @@ func findOriginCycles(entries map[CanonicalKey]*endStateEntry, sortedKeys []Cano
 			indexInStack[cur] = len(stack)
 			stack = append(stack, cur)
 			e := entries[cur]
-			if !e.hasOrigin {
+			if !e.hasEffectiveOrigin {
 				break
 			}
-			if _, ok := entries[e.originKey]; !ok {
+			if _, ok := entries[e.effectiveOriginKey]; !ok {
 				break
 			}
-			cur = e.originKey
+			cur = e.effectiveOriginKey
 		}
 		for _, sk := range stack {
 			visited[sk] = 2
@@ -141,28 +275,33 @@ func orderCondensedNodes(
 	sortedKeys []CanonicalKey,
 	inCycle map[CanonicalKey]bool,
 	cycles [][]*endStateEntry,
-) []*planGraphNode {
+) ([]*planGraphNode, error) {
 	var nodes []*planGraphNode
 	nodeByTarget := make(map[CanonicalKey]*planGraphNode)
 	subsumedDeletes := make(map[CanonicalKey]bool)
+	subsumedDeleteOrigins := make(map[CanonicalKey]bool)
 
 	for _, k := range sortedKeys {
 		if inCycle[k] {
 			continue
 		}
 		e := st.entries[k]
-		if e.hasOrigin && !st.filled[e.originKey] {
-			subsumedDeletes[e.originKey] = true
+		if e.hasEffectiveOrigin && (!st.filled[e.effectiveOriginKey] || movesOnDisk(e.kind)) {
+			subsumedDeletes[e.effectiveOriginKey] = true
+			if e.hasOrigin {
+				subsumedDeleteOrigins[e.originKey] = true
+			}
 		}
 		gn := &planGraphNode{
-			id:        len(nodes),
-			seq:       e.seq,
-			relPath:   k.RelPath,
-			targetKey: k,
-			originKey: e.originKey,
-			hasOrigin: e.hasOrigin,
-			isDir:     e.kind == nodeDir,
-			entry:     e,
+			id:                 len(nodes),
+			seq:                e.seq,
+			relPath:            k.RelPath,
+			targetKey:          k,
+			originKey:          e.effectiveOriginKey,
+			hasOrigin:          e.hasEffectiveOrigin,
+			dependsOnDirTarget: e.dependsOnDirTarget,
+			isDir:              e.kind == nodeDir,
+			entry:              e,
 		}
 		nodes = append(nodes, gn)
 		nodeByTarget[k] = gn
@@ -190,10 +329,11 @@ func orderCondensedNodes(
 	}
 
 	delKeys := make([]CanonicalKey, 0, len(st.deletes))
-	for k := range st.deletes {
-		if !subsumedDeletes[k] {
-			delKeys = append(delKeys, k)
+	for k, d := range st.deletes {
+		if subsumedDeletes[k] || (d.hasOrigin && subsumedDeleteOrigins[d.originKey]) {
+			continue
 		}
+		delKeys = append(delKeys, k)
 	}
 	sort.Slice(delKeys, func(i, j int) bool {
 		if st.deletes[delKeys[i]].seq != st.deletes[delKeys[j]].seq {
@@ -204,13 +344,14 @@ func orderCondensedNodes(
 	for _, k := range delKeys {
 		d := st.deletes[k]
 		gn := &planGraphNode{
-			id:         len(nodes),
-			seq:        d.seq,
-			relPath:    k.RelPath,
-			targetKey:  k,
-			isDelete:   true,
-			isDir:      d.mode&fs.ModeDir != 0,
-			deleteItem: d,
+			id:                 len(nodes),
+			seq:                d.seq,
+			relPath:            k.RelPath,
+			targetKey:          k,
+			dependsOnDirTarget: d.dependsOnDirTarget,
+			isDelete:           true,
+			isDir:              d.mode&fs.ModeDir != 0,
+			deleteItem:         d,
 		}
 		nodes = append(nodes, gn)
 		nodeByTarget[k] = gn
@@ -243,34 +384,30 @@ func buildCondensedEdges(nodes []*planGraphNode, nodeByTarget map[CanonicalKey]*
 				addEdge(u.id, v.id)
 			}
 		}
+		for _, dep := range u.dirDeps() {
+			if dirNode, ok := nodeByTarget[dep]; ok {
+				addEdge(dirNode.id, u.id)
+			}
+		}
 		for _, dTarget := range u.dirTargets() {
 			for _, v := range nodes {
-				if u.id == v.id || v.isDelete {
+				if u.id == v.id {
+					continue
+				}
+				if v.isDelete {
+					if isStrictDescendantKey(dTarget, v.targetKey) {
+						if v.dependsOnDirTarget != nil && *v.dependsOnDirTarget == dTarget {
+							addEdge(u.id, v.id)
+						} else {
+							addEdge(v.id, u.id)
+						}
+					}
 					continue
 				}
 				for _, vt := range v.targets() {
 					if isStrictDescendantKey(dTarget, vt) {
 						addEdge(u.id, v.id)
 						break
-					}
-				}
-			}
-		}
-		for _, dOrig := range u.dirOrigins() {
-			for _, v := range nodes {
-				if u.id == v.id {
-					continue
-				}
-				if v.isDelete && isStrictDescendantKey(dOrig, v.targetKey) {
-					addEdge(v.id, u.id)
-					continue
-				}
-				if !v.isDelete {
-					for _, vo := range v.origins() {
-						if isStrictDescendantKey(dOrig, vo) {
-							addEdge(v.id, u.id)
-							break
-						}
 					}
 				}
 			}
@@ -298,7 +435,7 @@ func buildCondensedEdges(nodes []*planGraphNode, nodeByTarget map[CanonicalKey]*
 	return adj, inDeg
 }
 
-func kahnTopoSort(nodes []*planGraphNode, adj [][]int, inDeg []int) []*planGraphNode {
+func kahnTopoSort(nodes []*planGraphNode, adj [][]int, inDeg []int) ([]*planGraphNode, error) {
 	ready := make([]*planGraphNode, 0, len(nodes))
 	for _, n := range nodes {
 		if inDeg[n.id] == 0 {
@@ -329,17 +466,9 @@ func kahnTopoSort(nodes []*planGraphNode, adj [][]int, inDeg []int) []*planGraph
 		sortReady()
 	}
 	if len(ordered) < len(nodes) {
-		seen := make(map[int]bool, len(ordered))
-		for _, n := range ordered {
-			seen[n.id] = true
-		}
-		for _, n := range nodes {
-			if !seen[n.id] {
-				ordered = append(ordered, n)
-			}
-		}
+		return nil, fmt.Errorf("settlement plan has cyclic dependency among %d remaining operations", len(nodes)-len(ordered))
 	}
-	return ordered
+	return ordered, nil
 }
 
 func appendTimeSteps(

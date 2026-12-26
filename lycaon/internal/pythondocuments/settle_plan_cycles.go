@@ -20,10 +20,10 @@ func buildCycleSteps(
 	origPin func(pythonruntime.CanonicalTarget) DocumentRevision,
 	usedStaging map[CanonicalKey]bool,
 ) ([]plannedStep, error) {
-	hasDir := false
+	usesDiskMove := false
 	for _, e := range cyc {
-		if e.kind == nodeDir {
-			hasDir = true
+		if movesOnDisk(e.kind) {
+			usesDiskMove = true
 			break
 		}
 	}
@@ -32,20 +32,23 @@ func buildCycleSteps(
 		return nil, err
 	}
 	stagingKey := keyFn(stagingTarget)
-	if !hasDir {
-		return buildFileCycleSteps(cyc, stagingTarget, stagingKey, origPin), nil
+	if !usesDiskMove {
+		return buildFileCycleSteps(cyc, st, stagingTarget, stagingKey, keyFn, origPin), nil
 	}
 	return buildDirCycleSteps(cyc, stagingTarget, stagingKey, origPin), nil
 }
 
 func buildFileCycleSteps(
 	cyc []*endStateEntry,
+	st overlayEndState,
 	stagingTarget pythonruntime.CanonicalTarget,
 	stagingKey CanonicalKey,
+	keyFn func(pythonruntime.CanonicalTarget) CanonicalKey,
 	origPin func(pythonruntime.CanonicalTarget) DocumentRevision,
 ) []plannedStep {
 	m := len(cyc)
 	last := cyc[m-1]
+	heldFor := last.target
 	out := make([]plannedStep, 0, m+2)
 	out = append(out, plannedStep{
 		survivingMutation: survivingMutation{
@@ -64,9 +67,10 @@ func buildFileCycleSteps(
 		targetBaseFromStep: -1,
 		sourceBaseFromStep: -1,
 		internalStaging:    true,
+		stagingFor:         &heldFor,
 	})
 	for _, e := range cyc {
-		tb := origPin(e.target)
+		tb := targetBaseForEntry(st, e, nil, keyFn, origPin)
 		op := pythonruntime.WorkspaceWrite
 		if tb.Absent {
 			op = pythonruntime.WorkspaceCreate
@@ -115,6 +119,7 @@ func buildDirCycleSteps(
 	out := make([]plannedStep, 0, m+1)
 	src0 := cyc[0].target
 	origAt0 := cyc[m-1] // cyc[m-1] originated from cyc[0].target
+	heldFor := origAt0.target
 	out = append(out, plannedStep{
 		survivingMutation: survivingMutation{
 			key:        stagingKey,
@@ -127,15 +132,16 @@ func buildDirCycleSteps(
 			parentOpID: origAt0.parentOpID,
 		},
 		targetBase:         absentDocumentRevision(stagingTarget),
-		sourceBase:         origPin(src0),
+		sourceBase:         origPin(*origAt0.origin),
 		targetBaseFromStep: -1,
 		sourceBaseFromStep: -1,
 		internalStaging:    true,
+		stagingFor:         &heldFor,
 	})
 	for i := 0; i < m-1; i++ {
 		e := cyc[i]
-		src := *e.origin
-		srcBase := origPin(src)
+		src := *e.effectiveOrigin
+		srcBase := origPin(*e.origin)
 		out = append(out, plannedStep{
 			survivingMutation: survivingMutation{
 				key:              e.key,
@@ -144,7 +150,7 @@ func buildDirCycleSteps(
 				target:           e.target,
 				source:           &src,
 				data:             e.data,
-				hasModifiedBytes: e.kind != nodeDir && (e.modified || srcBase.UnsavedDraft),
+				hasModifiedBytes: !movesOnDisk(e.kind) && (e.modified || srcBase.UnsavedDraft),
 				mode:             e.mode,
 				isDir:            e.kind == nodeDir,
 				parentOpID:       e.parentOpID,
@@ -159,6 +165,7 @@ func buildDirCycleSteps(
 	}
 	last := cyc[m-1]
 	stagingSrc := stagingTarget
+	logicalSrc := src0
 	out = append(out, plannedStep{
 		survivingMutation: survivingMutation{
 			key:              last.key,
@@ -167,7 +174,7 @@ func buildDirCycleSteps(
 			target:           last.target,
 			source:           &stagingSrc,
 			data:             last.data,
-			hasModifiedBytes: last.kind != nodeDir && (last.modified || origPin(cyc[0].target).UnsavedDraft),
+			hasModifiedBytes: !movesOnDisk(last.kind) && (last.modified || origPin(*last.origin).UnsavedDraft),
 			mode:             last.mode,
 			isDir:            last.kind == nodeDir,
 			parentOpID:       last.parentOpID,
@@ -178,6 +185,7 @@ func buildDirCycleSteps(
 		sourceBase:         absentDocumentRevision(stagingTarget),
 		targetBaseFromStep: -1,
 		sourceBaseFromStep: 0,
+		logicalSource:      &logicalSrc,
 	})
 	return out
 }
