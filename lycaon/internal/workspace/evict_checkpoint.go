@@ -18,7 +18,7 @@ var ErrBranchRetained = errors.New("worker branch is retained")
 // EvictWorkerBranch is the retention path. A worker with a recovery journal evicts only from a
 // complete verified checkpoint. Without a journal, check the saved result and project files.
 func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string, saved *SavedBranch) error {
-	if err := m.checkFolder(ctx, branchRoot); err != nil {
+	if err := m.CheckFolder(ctx, branchRoot); err != nil {
 		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
 	jobID := BranchName(branchRoot)

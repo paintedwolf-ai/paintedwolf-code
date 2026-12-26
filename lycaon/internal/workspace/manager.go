@@ -170,6 +170,7 @@ type Binding struct {
 	preparing string
 
 	ID          string
+	StateRoot   string
 	Root        string
 	Selection   WorkspaceStrategySelection
 	View        *adapter.PreparedView

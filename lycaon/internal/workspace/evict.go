@@ -157,7 +157,7 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if disconnectedMount(meta) {
 		// The previous view can resume only while its working log and files
 		// are intact. Reuse its empty mount targets without replacing metadata.
-		if err := m.checkFolder(ctx, branchRoot); err != nil {
+		if err := m.CheckFolder(ctx, branchRoot); err != nil {
 			return SandboxLayout{}, err
 		}
 		if err := verifyMountTargets(branchRoot, meta); err != nil {

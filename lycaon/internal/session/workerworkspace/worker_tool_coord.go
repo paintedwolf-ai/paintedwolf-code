@@ -109,7 +109,7 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	tctx.Source.WorkerCoord = m
 	// A write worker's branch is its own; a reviewer's view is read-only.
 	if root := strings.TrimSpace(task.WorkspaceRoot); root != "" {
-		tctx, err = m.bindTaskFolder(tctx, task, root, sess.ID)
+		tctx, err = m.bindTaskFolder(ctx, tctx, task, root, sess.ID)
 		if err != nil {
 			return tctx, err
 		}
@@ -239,6 +239,9 @@ func (m *Service) EnsureBranch(ctx context.Context, tctx tools.ToolContext) (too
 		return tctx, nil
 	}
 	if strings.TrimSpace(tctx.Source.WorkerBranchRoot) != "" {
+		if err := m.checkBranch(ctx, tctx.Source.WorkerBranchRoot); err != nil {
+			return tctx, err
+		}
 		if len(tctx.Source.WorkerSourceRoots) == 0 {
 			layout, err := workspace.LoadBranchLayout(tctx.Source.WorkerBranchRoot)
 			if err != nil {
@@ -277,7 +280,7 @@ func (m *Service) EnsureBranch(ctx context.Context, tctx tools.ToolContext) (too
 		return tctx, nil
 	}
 	tctx.Source.ReadOnly = tctx.Source.ReadOnly || !task.EffectiveScope().IsWrite()
-	tctx, err = m.bindTaskFolder(tctx, task, root, "")
+	tctx, err = m.bindTaskFolder(ctx, tctx, task, root, "")
 	if err != nil {
 		return tctx, err
 	}
@@ -285,7 +288,18 @@ func (m *Service) EnsureBranch(ctx context.Context, tctx tools.ToolContext) (too
 	return tctx, nil
 }
 
-func (m *Service) bindTaskFolder(tctx tools.ToolContext, task *api.WorkerTask, root, sessionID string) (tools.ToolContext, error) {
+func (m *Service) checkBranch(ctx context.Context, root string) error {
+	if m.branches == nil {
+		return fmt.Errorf("worker branch service unavailable")
+	}
+	return m.branches.CheckFolder(ctx, root)
+}
+
+func (m *Service) bindTaskFolder(ctx context.Context, tctx tools.ToolContext, task *api.WorkerTask, root, sessionID string) (tools.ToolContext, error) {
+	if err := m.checkBranch(ctx, root); err != nil {
+		tctx.Source.BranchWorkspace = nil
+		return tctx, err
+	}
 	layout, err := workspace.LoadBranchLayout(root)
 	if err != nil {
 		tctx.Source.BranchWorkspace = nil

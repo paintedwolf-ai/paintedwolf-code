@@ -67,7 +67,7 @@ func (p Preparation) Publish(ctx context.Context, ws BranchCreator,
 		if cause == nil {
 			return nil
 		}
-		_, proofErr := workspace.InspectBranch(context.WithoutCancel(ctx), binding.Root, workspace.ReleaseSavedBranch, workspace.BranchEvidence{})
+		_, proofErr := workspace.InspectBranch(context.WithoutCancel(ctx), binding.Root, workspace.ReleaseSavedBranch, workspace.BranchEvidence{StateRoot: binding.StateRoot})
 		return errors.Join(cause, proofErr)
 	}
 	if err := workspacebaseline.SaveBranchSourceSnapshot(binding.Root, snap); err != nil {
