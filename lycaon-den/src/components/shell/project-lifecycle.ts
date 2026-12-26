@@ -186,10 +186,11 @@ export function createProjectLifecycle(options: {
     if (!current?.promotion || !client) return;
     try {
       await client.cancelProjectPromotion(current.id);
-      await options.projects.refreshProject(current.id);
     } catch (err) {
       options.report(current.id, err);
+      return;
     }
+    await options.projects.refreshProject(current.id).catch(() => undefined);
   };
 
   let projectRootMutation = Promise.resolve();
@@ -296,7 +297,7 @@ export function createProjectLifecycle(options: {
       );
     }
     dropFilesBuffersForRoot(projectId, rootId);
-    await options.projects.refreshProject(projectId);
+    await options.projects.refreshProject(projectId).catch(() => undefined);
   }
 
   return {

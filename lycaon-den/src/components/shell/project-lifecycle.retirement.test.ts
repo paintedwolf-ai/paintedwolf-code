@@ -240,4 +240,55 @@ describe("workspace root detach running commands", () => {
       expect(projects.byId("p1")?.promotion).toBeNull();
     },
   );
+
+  it("does not report cancel or detach as failed when the follow-up refreshProject fails", async () => {
+    vi.clearAllMocks();
+    const base = wireProject("/site", "p1");
+    const waiting = {
+      ...base,
+      promotion: {
+        destination_path: "/target",
+        init_git: false,
+        phase: "queued" as const,
+        waiting_for: "chat" as const,
+        updated_at: "2026-12-26T00:00:00Z",
+      },
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if ((url.endsWith("/v1/projects/p1/promotion") || url.endsWith("/v1/projects/p1/roots/r1")) && init?.method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith("/v1/projects/p1")) {
+        return new Response("unavailable", { status: 503 });
+      }
+      throw new Error(`unexpected fetch ${init?.method ?? "GET"} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    onTestFinished(() => {
+      seams.client = null;
+      vi.unstubAllGlobals();
+    });
+
+    const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "token" });
+    seams.client = client;
+    const projects = createProjectsStore(() => client, {
+      onProjectEvent: () => () => undefined,
+    });
+    projects.load([waiting]);
+
+    const lifecycle = createRoot((dispose) => {
+      onTestFinished(dispose);
+      return createProjectLifecycle({
+        projects,
+        activeProjectId: () => "p1",
+        activeProject: () => projects.byId("p1"),
+        report: seams.report,
+      });
+    });
+
+    await lifecycle.cancelActiveProjectPromotion();
+    await expect(lifecycle.detachProjectRoot("p1", "r1")).resolves.toBeUndefined();
+    expect(seams.report).not.toHaveBeenCalled();
+  });
 });
