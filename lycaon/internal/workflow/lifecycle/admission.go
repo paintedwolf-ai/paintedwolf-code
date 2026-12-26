@@ -242,25 +242,24 @@ func (m *Admission) initializeWorkflowStart(
 	}
 	vars = runstate.StampDepthParamSkips(vars, manifest)
 	vars = runstate.RecordWorkflowArtifactParams(vars, manifest)
-	if manifest.Controls.ContentReview != nil {
-		vars = runstate.ApplyPhaseContentReviewVars(vars, workflowdef.PhaseDef{ContentReview: manifest.Controls.ContentReview})
-	}
 	vars = runstate.SaveBaselinePosture(vars, baselinePosture)
 	if m.Resolver.SessionScoped(ctx, sess.WorkspacePath, sess.ID, workflowID, version) {
 		vars = runstate.SetHostVar(vars, "workflow_compose_summary_id", workflowdef.ManifestKey(workflowID, version))
 	}
 	terminalSink := false
-	if def, ok := manifest.PhaseByID(run.CurrentPhase); ok {
-		if !runstate.RequestPending(vars) {
-			vars, err = m.Approvals.AutoApproveOnPhase(ctx, run, manifest, def, vars)
-			if err != nil {
-				return nil, err
-			}
-			now := time.Now().UTC()
-			terminalSink = runstate.CompleteTerminalPhaseEntry(run, def, now)
-			if terminalSink {
-				run.UpdatedAt = now
-			}
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return nil, err
+	}
+	if !runstate.RequestPending(vars) {
+		vars, err = m.Approvals.AutoApproveOnPhase(ctx, run, manifest, def, vars)
+		if err != nil {
+			return nil, err
+		}
+		now := time.Now().UTC()
+		terminalSink = runstate.CompleteTerminalPhaseEntry(run, def, now)
+		if terminalSink {
+			run.UpdatedAt = now
 		}
 	}
 	messages, startMessage := runstate.StartBoundaryMessages(run, slashText, req.OperationID)

@@ -134,7 +134,7 @@ func TestProjectReviewFailsClosedWhileItsFileIsUnreadable(t *testing.T) {
 	body := "review_paths:\n  - path: secrets/**\n    reson: typo\n"
 	path := writeProjectFile(t, projectDir, settingsoverlay.BasenameReview, body)
 	cfg := store.Get(llm.SettingsScopeProject, projectDir)
-	if !cfg.MatchesReviewPath("write", "src/any/file.go") {
+	if !cfg.MatchesReviewPath("write", projectDir, "src/any/file.go") {
 		t.Fatalf("an edit did not ask for review while review.yaml was unreadable: %+v", cfg.ReviewPaths)
 	}
 	requireRefused(t, store, projectDir, settingsoverlay.BasenameReview, path, body, func() error {
@@ -145,7 +145,7 @@ func TestProjectReviewFailsClosedWhileItsFileIsUnreadable(t *testing.T) {
 	}
 	healthy := t.TempDir()
 	writeProjectFile(t, healthy, settingsoverlay.BasenameReview, "review_paths:\n  - path: secrets/**\n")
-	if got := store.Get(llm.SettingsScopeProject, healthy); got.MatchesReviewPath("write", "src/any/file.go") || !got.MatchesReviewPath("write", "secrets/key.pem") {
+	if got := store.Get(llm.SettingsScopeProject, healthy); got.MatchesReviewPath("write", healthy, "src/any/file.go") || !got.MatchesReviewPath("write", healthy, "secrets/key.pem") {
 		t.Fatalf("a readable review.yaml did not apply as written: %+v", got.ReviewPaths)
 	}
 }

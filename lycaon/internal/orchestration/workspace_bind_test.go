@@ -42,8 +42,8 @@ type failingUpdateWorkers struct {
 	*orchestration.MemoryTopologyWorkers
 }
 
-func (s *failingUpdateWorkers) UpdateUnit(context.Context, string, orchestration.TopologyUnit) error {
-	return errors.New("update unit forced failure")
+func (s *failingUpdateWorkers) UpdateUnit(context.Context, string, string, orchestration.TopologyUnit) error {
+	return orchestration.ErrTopologyChangeRefused
 }
 
 func TestBindLegWorkspacesSharedSkips(t *testing.T) {

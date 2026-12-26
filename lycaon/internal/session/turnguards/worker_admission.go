@@ -19,29 +19,17 @@ func (m *Service) WorkerAdmission() workeradmission.WorkerCycleGuardDeps {
 	}
 	return workeradmission.WorkerCycleGuardDeps{
 		Workers: m.workerQueue,
-		MaxWorkers: func(ctx context.Context, sessionID string) int {
+		Limits: func(ctx context.Context, sessionID string) (workflowfacts.ParallelTaskLimits, error) {
 			if m.workflows == nil {
-				return 0
+				return workflowfacts.ParallelTaskLimits{}, nil
 			}
-			return m.workflows.Ambient.ParallelTaskMaxWorkers(ctx, sessionID)
+			return m.workflows.Ambient.ParallelTaskLimits(ctx, sessionID)
 		},
-		MaxReadWorkers: func(ctx context.Context, sessionID string) int {
+		PendingObligations: func(ctx context.Context, sessionID string) (workflowfacts.PendingObligations, error) {
 			if m.workflows == nil {
-				return 0
+				return workflowfacts.PendingObligations{}, nil
 			}
-			return m.workflows.Ambient.ParallelTaskMaxReadWorkers(ctx, sessionID)
-		},
-		MaxWriteWorkers: func(ctx context.Context, sessionID string) int {
-			if m.workflows == nil {
-				return 0
-			}
-			return m.workflows.Ambient.ParallelTaskMaxWriteWorkers(ctx, sessionID)
-		},
-		PhaseGuardState: func(ctx context.Context, sessionID string) workflowfacts.WorkflowPhaseGuardState {
-			if m.workflows == nil {
-				return workflowfacts.WorkflowPhaseGuardState{}
-			}
-			return m.workflows.Policy.ActivePhaseGuardState(ctx, sessionID)
+			return m.workflows.Policy.PendingObligations(ctx, sessionID)
 		},
 		RepoKnownEmpty: func(ctx context.Context, workspacePath string) bool {
 			return repoinfo.MeasuredEmpty(ctx, m.repoProvider, workspacePath)

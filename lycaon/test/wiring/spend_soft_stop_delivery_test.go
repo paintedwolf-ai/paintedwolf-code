@@ -71,8 +71,8 @@ type spendSoftStopToolPolicy struct {
 	metas []tools.ToolMeta
 }
 
-func (p spendSoftStopToolPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return slices.Clone(p.metas)
+func (p spendSoftStopToolPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return slices.Clone(p.metas), nil
 }
 
 func (spendSoftStopToolPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {

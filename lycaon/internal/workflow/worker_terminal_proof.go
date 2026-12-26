@@ -25,8 +25,11 @@ func (m *Fanout) RecordBoardOrientReady(ctx context.Context, sessionID, injectKe
 		if err != nil {
 			return nil, false, err
 		}
-		def, ok := manifest.PhaseByID(run.CurrentPhase)
-		if !ok || !workflowdef.PhaseHasGate(def, "recon_or_board_ready") {
+		def, err := manifest.CurrentPhase(run)
+		if err != nil {
+			return nil, false, err
+		}
+		if !workflowdef.PhaseHasGate(def, "recon_or_board_ready") {
 			return nil, false, nil
 		}
 		stamped = true
@@ -84,14 +87,15 @@ func (m *Fanout) recordWorkerTerminalProof(ctx context.Context, active *api.Work
 		if err != nil {
 			return nil, false, err
 		}
-		def, ok := manifest.PhaseByID(run.CurrentPhase)
-		if !ok {
-			return nil, false, nil
+		def, err := manifest.CurrentPhase(run)
+		if err != nil {
+			return nil, false, err
 		}
 		if run.ID != active.ID || run.CurrentPhase != active.CurrentPhase || run.Status != api.WorkflowRunStatusRunning {
 			return nil, false, nil
 		}
-		if workflowdef.PhaseHasGate(def, "worker_cycle_ready") {
+		baseDef, _ := manifest.PhaseByID(run.CurrentPhase)
+		if workflowdef.PhaseHasGate(def, "worker_cycle_ready") || workflowdef.PhaseHasGate(baseDef, "worker_cycle_ready") {
 			vars, err = m.stampFanoutCoverage(ctx, run, vars)
 			if err != nil {
 				return nil, false, err

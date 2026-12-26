@@ -197,8 +197,11 @@ func (m *InventoryAccounting) candidateInventory(ctx context.Context, run *api.W
 	if repair == nil || repair.CandidateMessageID == "" || m.TranscriptStore == nil {
 		return empty, "absent", nil
 	}
-	phase, ok := manifest.PhaseByID(run.CurrentPhase)
-	if !ok || phase.ReviewLoop == nil {
+	phase, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return empty, "", err
+	}
+	if phase.ReviewLoop == nil {
 		return empty, "absent", nil
 	}
 	messages, err := m.TranscriptStore.GetMessages(ctx, run.SessionID)

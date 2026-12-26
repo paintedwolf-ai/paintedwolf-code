@@ -28,7 +28,7 @@ func (o *OrchestratorImpl) ensureWorkspaceManager() error {
 func (o *OrchestratorImpl) bindUnitWorkspacesIfIsolated(
 	ctx context.Context,
 	spec TopologySpec,
-	projectDir, batchID string,
+	workflowRunID, projectDir, batchID string,
 	unitIDs []string,
 ) ([]*workspace.Binding, error) {
 	if !TopologyRequiresIsolation(spec) {
@@ -39,7 +39,7 @@ func (o *OrchestratorImpl) bindUnitWorkspacesIfIsolated(
 	}
 	bindings := make([]*workspace.Binding, 0, len(unitIDs))
 	for _, unitID := range unitIDs {
-		unit, err := o.workers.GetUnit(ctx, batchID, unitID)
+		unit, err := o.readUnit(ctx, workflowRunID, batchID, unitID)
 		if err != nil {
 			o.destroyBindings(ctx, bindings)
 			return nil, err
@@ -54,7 +54,7 @@ func (o *OrchestratorImpl) bindUnitWorkspacesIfIsolated(
 		}
 		unit.WorkspaceRoot = binding.Root
 		unit.WorkspaceID = binding.ID
-		if err := o.workers.UpdateUnit(ctx, batchID, *unit); err != nil {
+		if err := o.updateUnit(ctx, workflowRunID, batchID, *unit); err != nil {
 			o.destroyBindings(ctx, append(bindings, binding))
 			return nil, err
 		}

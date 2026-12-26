@@ -53,7 +53,7 @@ func (m *Service) synthesisEvidenceDigest(ctx context.Context, sessionID, surfac
 	var workflowPhase string
 	if m.workflows != nil {
 		scaffold, _ = m.workflows.Policy.ScaffoldVarsForSession(ctx, sessionID)
-		workflowPhase = m.workflows.Policy.CurrentPhase(ctx, sessionID)
+		workflowPhase, _ = m.workflows.Policy.CurrentPhase(ctx, sessionID)
 	}
 	msgs, err := m.transcriptStore.GetMessages(ctx, sessionID)
 	if err != nil || len(msgs) == 0 {

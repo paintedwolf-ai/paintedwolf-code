@@ -59,7 +59,9 @@ func TestReviewRepairBlocksOnceAndResumeRetainsWork(t *testing.T) {
 	if repair == nil || len(repair.Responses) != 3 || repair.State != "blocked" {
 		t.Fatalf("repair: %+v", repair)
 	}
-	if mgr.Policy.ActiveReviewVerdictPending(t.Context(), run.SessionID) {
+	pending, err := mgr.Policy.ActiveReviewVerdictPending(t.Context(), run.SessionID)
+	testutil.FailErr(t, "read review verdict", err)
+	if pending {
 		t.Fatal("blocked review still demands a verdict")
 	}
 	if workflowgates.SatisfiedInVars(vars, "evidence_passed:rl_key") {

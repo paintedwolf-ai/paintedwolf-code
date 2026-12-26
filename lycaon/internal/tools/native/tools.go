@@ -26,9 +26,25 @@ type WriteTool struct {
 	ContentApply ContentApplyGate
 }
 
-// ContentApplyGate holds a proposed write for review when policy requires it and returns the content to write.
+// ContentReview holds a single required review prepared before the kind of
+// file change is chosen. A nil ContentReview means no review is needed.
+type ContentReview interface {
+	ApproveText(ctx context.Context, before *string, after string, tctx tools.ToolContext) (string, error)
+	ApproveRemoval(ctx context.Context, before *string, tctx tools.ToolContext) error
+	ApproveBinary(ctx context.Context, beforeSummary *string, afterSummary string, tctx tools.ToolContext) error
+}
+
+// ContentApplyGate decides once whether a proposed file change requires review
+// and returns a ContentReview handle to prompt before the file changes.
 type ContentApplyGate interface {
-	GateApply(ctx context.Context, tool, path string, before *string, after string, tctx tools.ToolContext) (string, error)
+	PrepareReview(ctx context.Context, tool string, resolved projectpaths.Resolved, tctx tools.ToolContext) (ContentReview, error)
+}
+
+func prepareContentReview(ctx context.Context, gate ContentApplyGate, tool string, resolved projectpaths.Resolved, tctx tools.ToolContext) (ContentReview, error) {
+	if gate == nil {
+		return nil, nil
+	}
+	return gate.PrepareReview(ctx, tool, resolved, tctx)
 }
 
 func (t *WriteTool) Name() string { return "write" }

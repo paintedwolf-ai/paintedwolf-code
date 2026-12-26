@@ -1,12 +1,9 @@
 package toolexecution_test
 
 import (
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
+	"bytes"
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolexecution"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,16 +12,23 @@ import (
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/internal/workflow"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -111,6 +115,7 @@ type contentReviewHITL struct {
 	asyncHITL
 	requests []hitl.CheckpointRequest
 	final    string
+	reject   bool
 }
 
 func (m *contentReviewHITL) RequestCheckpoint(_ context.Context, request hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
@@ -119,8 +124,16 @@ func (m *contentReviewHITL) RequestCheckpoint(_ context.Context, request hitl.Ch
 }
 
 func (m *contentReviewHITL) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
+	if m.reject {
+		return &hitl.CheckpointResponse{CheckpointID: id, Status: hitl.DecisionStatusRejected,
+			ContentResult: &hitl.ContentApplyResolve{Decision: api.ContentApplyReject}}, nil
+	}
+	decision := api.ContentApplyApprovePartial
+	if m.final == "" {
+		decision = api.ContentApplyApprove
+	}
 	return &hitl.CheckpointResponse{CheckpointID: id, Status: hitl.DecisionStatusApproved,
-		ContentResult: &hitl.ContentApplyResolve{Decision: api.ContentApplyApprovePartial, FinalAfter: m.final}}, nil
+		ContentResult: &hitl.ContentApplyResolve{Decision: decision, FinalAfter: m.final}}, nil
 }
 
 func TestInstructionContentReviewAuthorizesOnlyComposedBytes(t *testing.T) {
@@ -157,33 +170,32 @@ func TestInstructionContentReviewAuthorizesOnlyComposedBytes(t *testing.T) {
 	}
 }
 
-type phaseVars struct {
-	vars map[string]any
-	err  error
+type workflowReview struct {
+	review *workflowdef.PhaseContentReview
+	err    error
 }
 
-func (p phaseVars) ScaffoldVarsForSession(context.Context, string) (map[string]any, error) {
-	return p.vars, p.err
+func (w workflowReview) ContentReview(context.Context, string) (string, *workflowdef.PhaseContentReview, error) {
+	return "Release", w.review, w.err
 }
 
-// A change lands without review only when the phase's policy was read and does
-// not cover it.
-func TestPhaseReviewPolicyDecidesOnlyWhenRead(t *testing.T) {
-	policy := func(value any) phaseVars { return phaseVars{vars: map[string]any{"content_review": value}} }
-	list := func(names ...any) []any { return names }
+// A change lands without a question only when the workflow's review was read
+// and does not cover it.
+func TestWorkflowReviewPolicyDecidesOnlyWhenRead(t *testing.T) {
+	policy := func(review workflowdef.PhaseContentReview) workflowReview { return workflowReview{review: &review} }
 	for name, tc := range map[string]struct {
-		phase            phaseVars
-		reviewed, landed bool
+		workflow workflowReview
+		asks     bool
+		named    string
+		refused  bool
 	}{
-		"no active policy":      {phase: phaseVars{}, landed: true},
-		"policy elsewhere":      {phase: policy(map[string]any{"paths": list("docs/**")}), landed: true},
-		"policy for other tool": {phase: policy(map[string]any{"tools": list("restore_version")}), landed: true},
-		"policy covers path":    {phase: policy(map[string]any{"paths": list("src/**")}), reviewed: true, landed: true},
-		"policy covers all":     {phase: policy(map[string]any{"tools": nil, "paths": nil}), reviewed: true, landed: true},
-		"store read fails":      {phase: phaseVars{err: errors.New("store unavailable")}},
-		"policy malformed":      {phase: policy("src/**")},
-		"paths malformed":       {phase: policy(map[string]any{"paths": list("docs/**", 7)})},
-		"tools malformed":       {phase: policy(map[string]any{"tools": "write"})},
+		"no policy":             {},
+		"policy of none":        {workflow: policy(workflowdef.PhaseContentReview{None: true})},
+		"policy elsewhere":      {workflow: policy(workflowdef.PhaseContentReview{Paths: []string{"docs/**"}})},
+		"policy for other tool": {workflow: policy(workflowdef.PhaseContentReview{Tools: []string{"restore_version"}})},
+		"policy covers path":    {workflow: policy(workflowdef.PhaseContentReview{Paths: []string{"src/**"}}), asks: true, named: "Release"},
+		"policy covers all":     {workflow: policy(workflowdef.PhaseContentReview{}), asks: true, named: "Release"},
+		"policy unreadable":     {workflow: workflowReview{err: errors.New("store unavailable")}, refused: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -192,28 +204,188 @@ func TestPhaseReviewPolicyDecidesOnlyWhenRead(t *testing.T) {
 			testutil.FailErr(t, "seed source", os.WriteFile(target, []byte("before\n"), 0o644))
 			review, err := settings.NewReviewStoreAt(filepath.Join(t.TempDir(), "review.yaml"))
 			testutil.FailErr(t, "create review policy", err)
-			manager := &contentReviewHITL{final: "after\n"}
+			manager := &contentReviewHITL{final: "reviewed\n"}
 			writer := &native.WriteTool{
 				Boundary:     sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t)),
-				ContentApply: &toolhost.ContentApplyService{Mgr: manager, Review: review, PhaseSrc: &workflow.PhaseContentReviewSource{Runs: tc.phase}},
+				ContentApply: &toolhost.ContentApplyService{Mgr: manager, Review: review, Workflow: tc.workflow},
 			}
-			_, err = writer.Run(t.Context(), map[string]any{"path": "src/main.txt", "content": "after\n"}, tools.ToolContext{
+			_, err = writer.Run(t.Context(), map[string]any{"path": "src/main.txt", "content": "proposed\n"}, tools.ToolContext{
 				Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"},
 				Identity: tools.InvocationIdentity{SessionID: "chat", ToolCallID: "write", Agent: "implement"},
 			})
-			if (err == nil) != tc.landed {
-				t.Fatalf("write error = %v, want landed %v", err, tc.landed)
+			want := "proposed\n"
+			if tc.asks {
+				want = "reviewed\n"
+			}
+			if tc.refused {
+				want = "before\n"
+				if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.WorkflowReviewUnread {
+					t.Fatalf("write while the review is unread = %v", err)
+				}
+			} else {
+				testutil.FailErr(t, "write", err)
 			}
 			current, err := os.ReadFile(target)
 			testutil.FailErr(t, "read source", err)
-			if landed := string(current) == "after\n"; landed != tc.landed {
-				t.Fatalf("file holds %q, want landed %v", current, tc.landed)
+			if string(current) != want {
+				t.Fatalf("file holds %q, want %q", current, want)
 			}
-			if reviewed := len(manager.requests) == 1; reviewed != tc.reviewed {
-				t.Fatalf("review requests = %+v, want reviewed %v", manager.requests, tc.reviewed)
+			if asked := len(manager.requests) == 1; asked != tc.asks {
+				t.Fatalf("review requests = %+v, want asked %v", manager.requests, tc.asks)
+			}
+			if tc.asks && manager.requests[0].ContentApply.Workflow != tc.named {
+				t.Fatalf("review names %q as the workflow that asks, want %q", manager.requests[0].ContentApply.Workflow, tc.named)
 			}
 		})
 	}
+}
+
+type absentRestoreLedger struct {
+	tools.SourceFileHistory
+	head   sourceledger.BranchHead
+	absent sourceledger.RestorableVersion
+}
+
+func (l absentRestoreLedger) ResolveHead(context.Context, string, sourcebranch.ID, string, string) (sourceledger.BranchHead, error) {
+	return l.head, nil
+}
+
+func (l absentRestoreLedger) ResolveDeletedPath(context.Context, string, sourcebranch.ID, string, string) (sourceledger.DeletedPath, error) {
+	return sourceledger.DeletedPath{}, sourceledger.ErrHistoryNotFound
+}
+
+func (l absentRestoreLedger) ReadRestorableVersion(context.Context, string, string) (sourceledger.RestorableVersion, error) {
+	return l.absent, nil
+}
+
+// A workflow requiring review holds absent restores and binary writes before
+// the file changes, just as it holds text edits.
+func TestWorkflowReviewCoversAbsentRestoreAndBinaryWrites(t *testing.T) {
+	reviewAll := workflowReview{review: &workflowdef.PhaseContentReview{}}
+	reviewUnread := workflowReview{err: errors.New("store unavailable")}
+
+	t.Run("restore_version to absent", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			workflow   workflowReview
+			reject     bool
+			wantCode   policycode.Code
+			wantExists bool
+			wantAsks   int
+		}{
+			"declined keeps file": {workflow: reviewAll, reject: true, wantCode: policycode.ContentApplyRejected, wantExists: true, wantAsks: 1},
+			"approved removes":    {workflow: reviewAll, wantExists: false, wantAsks: 1},
+			"unread refuses":      {workflow: reviewUnread, wantCode: policycode.WorkflowReviewUnread, wantExists: true, wantAsks: 0},
+		} {
+			t.Run(name, func(t *testing.T) {
+				root := t.TempDir()
+				target := filepath.Join(root, "src", "main.txt")
+				testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(target), 0o755))
+				testutil.FailErr(t, "seed file", os.WriteFile(target, []byte("before\n"), 0o644))
+				review, err := settings.NewReviewStoreAt(filepath.Join(t.TempDir(), "review.yaml"))
+				testutil.FailErr(t, "create review store", err)
+				manager := &contentReviewHITL{reject: tc.reject}
+				restorer := &native.RestoreVersionTool{
+					Boundary:     sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t)),
+					ContentApply: &toolhost.ContentApplyService{Mgr: manager, Review: review, Workflow: tc.workflow},
+				}
+				ledger := absentRestoreLedger{
+					head:   sourceledger.BranchHead{FileID: "f1", VersionID: "v2", RootID: "root", Path: "src/main.txt", State: api.SourceVersionStateContent},
+					absent: sourceledger.RestorableVersion{ID: "v1", FileID: "f1", RootID: "root", Path: "src/main.txt", State: api.SourceVersionStateAbsent},
+				}
+				_, err = restorer.Run(t.Context(), map[string]any{"path": "src/main.txt", "version_id": "v1"}, tools.ToolContext{
+					Source: tools.InvocationSource{
+						Roots:        []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}},
+						ActiveRootID: "root",
+						History:      tools.SourceHistory{Files: ledger},
+					},
+					Identity: tools.InvocationIdentity{SessionID: "chat", ToolCallID: "restore", Agent: "implement"},
+				})
+				if tc.wantCode != (policycode.Code{}) {
+					if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != tc.wantCode {
+						t.Fatalf("restore error = %v, want %v", err, tc.wantCode)
+					}
+				} else {
+					testutil.FailErr(t, "restore", err)
+				}
+				_, statErr := os.Stat(target)
+				if exists := statErr == nil; exists != tc.wantExists {
+					t.Fatalf("file exists = %v (err=%v), want %v", exists, statErr, tc.wantExists)
+				}
+				if len(manager.requests) != tc.wantAsks {
+					t.Fatalf("review requests = %d, want %d", len(manager.requests), tc.wantAsks)
+				}
+				if tc.wantAsks > 0 && manager.requests[0].ContentApply.Workflow != "Release" {
+					t.Fatalf("workflow = %q, want Release", manager.requests[0].ContentApply.Workflow)
+				}
+			})
+		}
+	})
+
+	t.Run("binary pinned write", func(t *testing.T) {
+		payload := []byte{0x00, 0x01, 0xff, 0xfe}
+		for name, tc := range map[string]struct {
+			workflow  workflowReview
+			reject    bool
+			wantCode  policycode.Code
+			wantBytes []byte
+			wantAsks  int
+		}{
+			"declined keeps file": {workflow: reviewAll, reject: true, wantCode: policycode.ContentApplyRejected, wantBytes: nil, wantAsks: 1},
+			"approved writes":     {workflow: reviewAll, wantBytes: payload, wantAsks: 1},
+			"unread refuses":      {workflow: reviewUnread, wantCode: policycode.WorkflowReviewUnread, wantBytes: nil, wantAsks: 0},
+		} {
+			t.Run(name, func(t *testing.T) {
+				root := t.TempDir()
+				target := filepath.Join(root, "src", "blob.bin")
+				testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(target), 0o755))
+				review, err := settings.NewReviewStoreAt(filepath.Join(t.TempDir(), "review.yaml"))
+				testutil.FailErr(t, "create review store", err)
+				manager := &contentReviewHITL{reject: tc.reject}
+				boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
+				writer := &native.WriteTool{
+					Boundary:     boundary,
+					ContentApply: &toolhost.ContentApplyService{Mgr: manager, Review: review, Workflow: tc.workflow},
+				}
+				tctx := tools.ToolContext{
+					Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"},
+					Identity: tools.InvocationIdentity{SessionID: "chat", ToolCallID: "write-bin", Agent: "implement"},
+				}
+				pin, err := (native.ExecutionRevisions{Boundary: boundary}).CaptureDestination(t.Context(), tctx, "src/blob.bin")
+				testutil.FailErr(t, "capture destination", err)
+				_, err = writer.Apply(t.Context(), native.WriteInput{
+					Path:        "src/blob.bin",
+					Admission:   native.WriteExecutionPinned,
+					Destination: pin,
+					Exact:       true,
+					Bytes:       payload,
+				}, tctx)
+				if tc.wantCode != (policycode.Code{}) {
+					if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != tc.wantCode {
+						t.Fatalf("binary write error = %v, want %v", err, tc.wantCode)
+					}
+				} else {
+					testutil.FailErr(t, "binary write", err)
+				}
+				got, readErr := os.ReadFile(target)
+				if tc.wantBytes == nil {
+					if !os.IsNotExist(readErr) {
+						t.Fatalf("file should not exist, got %x (err=%v)", got, readErr)
+					}
+				} else {
+					testutil.FailErr(t, "read binary", readErr)
+					if !bytes.Equal(got, tc.wantBytes) {
+						t.Fatalf("file bytes = %x, want %x", got, tc.wantBytes)
+					}
+				}
+				if len(manager.requests) != tc.wantAsks {
+					t.Fatalf("review requests = %d, want %d", len(manager.requests), tc.wantAsks)
+				}
+				if tc.wantAsks > 0 && manager.requests[0].ContentApply.Workflow != "Release" {
+					t.Fatalf("workflow = %q, want Release", manager.requests[0].ContentApply.Workflow)
+				}
+			})
+		}
+	})
 }
 
 func reviewWriteFixture(ctx context.Context, args map[string]any, tc tools.ToolContext) error {

@@ -16,6 +16,8 @@ type ContentApplyPayload struct {
 	Path       string
 	Before     *string
 	After      string
+	// Workflow names the workflow whose review asks, if one does.
+	Workflow string
 }
 
 // ContentApplyResolve captures human resolution for content_apply.

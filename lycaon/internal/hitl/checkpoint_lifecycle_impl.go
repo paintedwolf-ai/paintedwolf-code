@@ -234,6 +234,9 @@ func (m *Checkpoints) RequestCheckpoint(ctx context.Context, req CheckpointReque
 			row.Title = fmt.Sprintf("Review edit: %s", plan.Path)
 		}
 		row.Payload["content_apply_plan"] = stored
+		if req.ContentApply.Workflow != "" {
+			row.Payload[contentApplyWorkflowKey] = req.ContentApply.Workflow
+		}
 	default:
 		return nil, fmt.Errorf("unsupported checkpoint kind %q", req.Kind)
 	}

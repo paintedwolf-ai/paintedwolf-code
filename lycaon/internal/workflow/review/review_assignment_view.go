@@ -88,8 +88,11 @@ func (m *Assignments) View(ctx context.Context, args map[string]any, tctx tools.
 		if err != nil {
 			return "", err
 		}
-		phase, ok := manifest.PhaseByID(run.CurrentPhase)
-		if !ok || phase.ReviewLoop == nil {
+		phase, err := manifest.CurrentPhase(run)
+		if err != nil {
+			return "", err
+		}
+		if phase.ReviewLoop == nil {
 			return "", rejectReviewView("phase_not_review", "view")
 		}
 		vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)

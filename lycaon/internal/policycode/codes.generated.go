@@ -672,6 +672,7 @@ var (
 	WorkflowReportPhaseRequiredBeforeCloseout   = Code{"WORKFLOW_REPORT_PHASE_REQUIRED_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	WorkflowReviewCapReached                    = Code{"WORKFLOW_REVIEW_CAP_REACHED", api.ToolResultUiVisibilityNormal}
 	WorkflowReviewRoundContinues                = Code{"WORKFLOW_REVIEW_ROUND_CONTINUES", api.ToolResultUiVisibilityBenign}
+	WorkflowReviewUnread                        = Code{"WORKFLOW_REVIEW_UNREAD", api.ToolResultUiVisibilityNormal}
 	WorkflowSessionComposeRequired              = Code{"WORKFLOW_SESSION_COMPOSE_REQUIRED", api.ToolResultUiVisibilityNormal}
 	WorkflowStartRequiresHumanApproval          = Code{"WORKFLOW_START_REQUIRES_HUMAN_APPROVAL", api.ToolResultUiVisibilityBenign}
 	WorkflowTransitionActorDenied               = Code{"WORKFLOW_TRANSITION_ACTOR_DENIED", api.ToolResultUiVisibilityBenign}
