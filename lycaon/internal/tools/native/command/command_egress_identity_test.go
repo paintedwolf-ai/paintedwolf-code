@@ -13,9 +13,9 @@ func TestVerificationCheckLeavesEgressIdentityUnchanged(t *testing.T) {
 		Identity: tools.InvocationIdentity{SessionID: "session",
 			ToolCallID: "call"},
 	}
-	plain := commandEgressIdentity(tctx, "command", "bun llmchat.ts")
+	plain := commandEgressIdentity(tctx, "command", "bun llmchat.ts", "")
 	tctx.Execution.VerificationCheck = true
-	check := commandEgressIdentity(tctx, "command", "bun llmchat.ts")
+	check := commandEgressIdentity(tctx, "command", "bun llmchat.ts", "")
 	if !reflect.DeepEqual(plain, check) {
 		t.Fatalf("verification egress identity = %+v, want %+v", check, plain)
 	}

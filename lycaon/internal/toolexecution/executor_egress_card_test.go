@@ -108,7 +108,7 @@ func TestRepeatedHostsKeepBalancedTaskScope(t *testing.T) {
 	exec, mgr := gatherExecutor(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	cmd := confine.EgressCommand{SessionID: "chat-2", RootSessionID: "chat-2", ToolCallID: "tc-poe", CommandLine: "poe test-integration", ProjectID: "proj", ProjectDir: "/tmp/proj"}
+	cmd := confine.EgressCommand{SessionID: "chat-2", RootSessionID: "chat-2", ToolCallID: "tc-poe", CommandLine: "poe test-integration", WorkingDir: "/tmp/proj", ProjectID: "proj", ProjectDir: "/tmp/proj"}
 
 	if !exec.ResolveEgressForTest(ctx, cmd, "api.github.com") {
 		t.Fatal("first host denied")

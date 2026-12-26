@@ -264,8 +264,10 @@ func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bo
 		return rule.Pattern == CommandTextFromActionArgs(action.Invocation.Args)
 	}
 	if grant.Predicate.Category == hitl.ApprovalGrantCategoryEgressCommand {
-		// The command's mediated network: any host, this exact command text.
+		// The command's mediated network: any host, this exact
+		// command text in the folder it was approved in.
 		return action.Invocation.Tool == hitl.NetworkEgressTool && strings.TrimSpace(action.Presentation.Command) != "" &&
+			grant.Predicate.WorkingDir != "" && grant.Predicate.WorkingDir == strings.TrimSpace(action.Invocation.WorkingDir) &&
 			strings.TrimSpace(action.Presentation.Command) == strings.TrimSpace(rule.Pattern)
 	}
 	if grant.Predicate.Category == hitl.ApprovalGrantCategoryPackageCoordinate {

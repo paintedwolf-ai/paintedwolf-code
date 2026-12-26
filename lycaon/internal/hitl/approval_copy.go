@@ -60,7 +60,7 @@ const (
 	ReaskWhenDifferentPath          = "a different path, direction, or project"
 	ReaskWhenOutsideFolder          = "a path outside this folder, a write, or a different project"
 	ReaskWhenDifferentSiteOrPort    = "a different site, port, project, or confinement"
-	ReaskWhenDifferentCommand       = "a different command, chat, or confinement"
+	ReaskWhenDifferentCommand       = "a different command, folder, chat, or confinement"
 	ReaskWhenDifferentProvider      = "a different provider or destination"
 	// Secret-card send coverage.
 	CoverageEveryCredentialReplaced = "this request with every detected credential replaced"
@@ -92,10 +92,10 @@ func CoverageReadsOfTree(path string) string {
 // CoverageWritesTo is exact-path write coverage.
 func CoverageWritesTo(path string) string { return "writes to `" + path + "`" }
 
-// CoverageCommandNetwork is the mediated-network coverage of one command for
-// the chat: every host it reaches is still observed and recorded.
-func CoverageCommandNetwork(command string) string {
-	return "every host `" + command + "` reaches through network mediation, for this chat"
+// CoverageCommandNetwork is the mediated-network coverage of one command in
+// one folder for the chat: every host it reaches is still observed and recorded.
+func CoverageCommandNetwork(command, dir string) string {
+	return "every host `" + command + "` reaches from `" + dir + "` through network mediation, for this chat"
 }
 
 // CoverageTrustProvider is the device-wide provider trust coverage.

@@ -45,6 +45,19 @@ func (tc ToolContext) SourceLocation(path string) (projectroot.RootRef, string, 
 	return root, projectroot.ScopeRel(root, abs), true
 }
 
+// CommandFolder names the folder a command starts in. A folder in a worker's
+// copy is named as the project folder it mirrors, so a chat and its workers
+// name one folder one way.
+func (tc ToolContext) CommandFolder(dir string) string {
+	if strings.TrimSpace(dir) == "" {
+		return ""
+	}
+	if root, rel, ok := tc.SourceLocation(dir); ok && root.Path != "" {
+		return filepath.Join(root.Path, filepath.FromSlash(rel))
+	}
+	return filepath.Clean(dir)
+}
+
 // RecordedLocation maps a touched path to where source history records it: an
 // attached root, or the outside namespace for any other host path.
 func (tc ToolContext) RecordedLocation(path string) (projectroot.RootRef, string, bool) {

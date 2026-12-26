@@ -26,7 +26,7 @@ func (b failingPruneBackend) PruneWorktrees(context.Context, string) error {
 	return b.err
 }
 
-func failingLaunch(_ context.Context, _ tools.ToolContext, _, _ string, _ []confine.HostService) (lycexec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
+func failingLaunch(_ context.Context, _ tools.ToolContext, _, _, _ string, _ []confine.HostService) (lycexec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
 	return lycexec.LaunchPlan{}, nil, errors.New("launch binding unavailable")
 }
 

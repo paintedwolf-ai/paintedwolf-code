@@ -75,9 +75,10 @@ func (e *Network) evaluateEgress(ctx context.Context, cmd confine.EgressCommand,
 	subject := egressAskFor(cmd, ep, detection)
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
-			Tool:     hitl.NetworkEgressTool,
-			Args:     subject.Args,
-			ActionID: cmd.EffectActionID(),
+			Tool:       hitl.NetworkEgressTool,
+			Args:       subject.Args,
+			ActionID:   cmd.EffectActionID(),
+			WorkingDir: cmd.WorkingDir,
 		},
 		Presentation: hitl.ActionPresentation{
 			PresentationTool: strings.TrimSpace(cmd.ToolName),
@@ -426,7 +427,9 @@ func preRunEgressCommand(tool string, args map[string]any, tc tools.ToolContext)
 	if tool == "http_request" {
 		return tools.HTTPRequestEgressAttribution(tc)
 	}
-	return tools.CommandEgressIdentity(tc, tool, commandsurface.PrimaryCommandLine(args, nil))
+	cwd, _ := args["cwd"].(string)
+	dir, _ := startFolder(cwd, tc)
+	return tools.CommandEgressIdentity(tc, tool, commandsurface.PrimaryCommandLine(args, nil), dir)
 }
 
 func httpEndpointForURL(target *url.URL, method string) (egressproxy.Endpoint, bool) {

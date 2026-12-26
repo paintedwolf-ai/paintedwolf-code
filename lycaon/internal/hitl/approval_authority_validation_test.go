@@ -87,3 +87,44 @@ func TestValidateTypedGrantPredicateControlPlaneActionSet(t *testing.T) {
 		t.Fatal("write plan accepted read predicate, want mismatch error")
 	}
 }
+
+func TestAuthorityGrantValidatesEgressCommandWorkingDir(t *testing.T) {
+	cases := []struct {
+		name  string
+		grant *ApprovalGrant
+		ok    bool
+	}{
+		{
+			name: "egress_command with working_dir is valid",
+			grant: &ApprovalGrant{
+				ID: "g", Scope: ApprovalGrantScopeChat, ChatSessionID: "chat-1",
+				Predicate: ApprovalGrantPredicate{Category: ApprovalGrantCategoryEgressCommand, Pattern: "make deploy", WorkingDir: "/repo/app"},
+			},
+			ok: true,
+		},
+		{
+			name: "egress_command without working_dir is refused",
+			grant: &ApprovalGrant{
+				ID: "g", Scope: ApprovalGrantScopeChat, ChatSessionID: "chat-1",
+				Predicate: ApprovalGrantPredicate{Category: ApprovalGrantCategoryEgressCommand, Pattern: "make deploy"},
+			},
+			ok: false,
+		},
+		{
+			name: "non-egress_command with working_dir is refused",
+			grant: &ApprovalGrant{
+				ID: "g", Scope: ApprovalGrantScopeChat, ChatSessionID: "chat-1",
+				Predicate: ApprovalGrantPredicate{Category: ApprovalGrantCategoryHost, Pattern: "example.com", WorkingDir: "/repo/app"},
+			},
+			ok: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			delta := ApprovalAuthorityDelta{Kind: AuthorityGrant, Grant: tc.grant}
+			if err := delta.validate(); (err == nil) != tc.ok {
+				t.Fatalf("validate() = %v, want ok=%v", err, tc.ok)
+			}
+		})
+	}
+}

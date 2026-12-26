@@ -346,8 +346,8 @@ esac
 	config := filepath.Join(t.TempDir(), "gitconfig")
 	testutil.FailErr(t, "write user SSH config", os.WriteFile(config, []byte("[core]\n\tsshCommand = /bin/false\n"), 0o600))
 	t.Setenv("GIT_CONFIG_GLOBAL", config)
-	h.owners.Launch = func(ctx context.Context, tc tools.ToolContext, subject, line string, services []confine.HostService) (lycexec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
-		plan, release, err := UnconfinedLaunch(ctx, tc, subject, line, services)
+	h.owners.Launch = func(ctx context.Context, tc tools.ToolContext, subject, line, dir string, services []confine.HostService) (lycexec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
+		plan, release, err := UnconfinedLaunch(ctx, tc, subject, line, dir, services)
 		return plan.WithReducedEnvironment().WithExtraEnv("PATH=" + bareParent + string(os.PathListSeparator) + os.Getenv("PATH")), release, err
 	}
 	// Without a socket capability the user's SSH agent never reaches agent

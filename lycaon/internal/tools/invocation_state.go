@@ -55,8 +55,8 @@ func HTTPRequestEgressAttribution(tctx ToolContext) confine.EgressCommand {
 
 // CommandEgressIdentity builds the confine.EgressCommand shared by pre-run
 // egress review and in-run command launches so both evaluate identical
-// attribution and detection facts.
-func CommandEgressIdentity(tctx ToolContext, toolName, commandLine string) confine.EgressCommand {
+// attribution and detection facts. dir is the folder the command starts in.
+func CommandEgressIdentity(tctx ToolContext, toolName, commandLine, dir string) confine.EgressCommand {
 	identity := confine.EgressCommand{
 		OwnedLoopbackPorts: append([]uint16(nil), tctx.Local.OwnedLoopbackPorts...),
 		SessionID:          tctx.Identity.SessionID,
@@ -67,6 +67,7 @@ func CommandEgressIdentity(tctx ToolContext, toolName, commandLine string) confi
 		ActionID:           tctx.EffectActionID(),
 		ToolName:           toolName,
 		CommandLine:        commandLine,
+		WorkingDir:         tctx.CommandFolder(dir),
 	}
 	if tctx.Files.PackageExecution != nil {
 		identity.DeclaredHosts = append([]string(nil), tctx.Files.PackageExecution.AllowedHosts...)

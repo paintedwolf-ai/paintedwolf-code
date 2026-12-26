@@ -213,7 +213,7 @@ func TestALaunchRefusalSettlesTheNetworkCommandAsFailed(t *testing.T) {
 	origin := h.bareRemote(t, "origin.git")
 	h.git("remote", "add", "origin", origin)
 	h.approveLocalPaths(false, origin)
-	h.owners.Launch = func(context.Context, tools.ToolContext, string, string, []confine.HostService) (exec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
+	h.owners.Launch = func(context.Context, tools.ToolContext, string, string, string, []confine.HostService) (exec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
 		return exec.LaunchPlan{}, nil, errors.New("launch refused")
 	}
 	run := h.exec("git", "ls-remote", "origin")

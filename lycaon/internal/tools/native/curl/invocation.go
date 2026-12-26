@@ -77,6 +77,14 @@ func newInvocation(ctx context.Context, p Prepared, tc tools.ToolContext, stream
 	return inv
 }
 
+// workingDir is the folder curl runs in.
+func (inv *invocation) workingDir() string {
+	if inv.program.Paths == nil {
+		return ""
+	}
+	return inv.tc.CommandFolder(inv.program.Paths.Cwd().Abs)
+}
+
 // capture pins an optional destination operand before the request is sent;
 // "-" for -D means stdout.
 func (inv *invocation) capture(operand string) (*mutation.Destination, string, error) {
@@ -163,6 +171,7 @@ func (inv *invocation) run() error {
 		SessionID: inv.tc.Identity.SessionID, RootSessionID: inv.tc.ChatSessionID(), ProjectID: inv.tc.Identity.ProjectID,
 		ProjectDir: inv.tc.ActiveRootPath(), ToolCallID: inv.tc.Identity.ToolCallID, ActionID: inv.tc.EffectActionID(),
 		Image: "curl", ToolName: "command", CommandLine: strings.Join(inv.request.Argv.Values(), " "),
+		WorkingDir: inv.workingDir(),
 	})
 	defer confine.ForgetEgressAction(inv.tc.Identity.SessionID, inv.tc.EffectActionID())
 	// A host refusal is read from this attribution when the outcome settles.

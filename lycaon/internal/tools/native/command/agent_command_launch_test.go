@@ -42,7 +42,7 @@ func launchCacheFixture(t *testing.T) string {
 func TestAgentCommandLaunchCarriesTheToolchainEnvironment(t *testing.T) {
 	cacheBase := launchCacheFixture(t)
 	confinement := &confine.Confinement{Roots: []string{t.TempDir()}}
-	launch := agentCommandLaunch(tools.ToolContext{}, "test-command", confinement, nil, "synthetic command")
+	launch := agentCommandLaunch(tools.ToolContext{}, "test-command", confinement, nil, "synthetic command", "")
 
 	if launch.Environment != lycexec.EnvironmentReduced {
 		t.Fatalf("expected EnvironmentReduced, got %q", launch.Environment)
@@ -86,7 +86,7 @@ func TestAgentCommandLaunchKeepsAConfiguredCacheOnlyUnderAWriteRoot(t *testing.T
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(variable.Name, tc.value)
-			launch := agentCommandLaunch(tools.ToolContext{}, "test-command", &confine.Confinement{Roots: []string{t.TempDir()}}, nil, "synthetic command")
+			launch := agentCommandLaunch(tools.ToolContext{}, "test-command", &confine.Confinement{Roots: []string{t.TempDir()}}, nil, "synthetic command", "")
 			if !slices.Contains(launch.ExtraEnv, tc.want) {
 				t.Fatalf("launch environment lacks %s: %v", tc.want, launch.ExtraEnv)
 			}
@@ -100,7 +100,7 @@ func TestAgentCommandLaunchRecordsItsProcessInTheWorkersView(t *testing.T) {
 		recorded = append(recorded, pid)
 		return nil
 	}}}
-	launch := agentCommandLaunch(tctx, "test-command", nil, nil, "synthetic command")
+	launch := agentCommandLaunch(tctx, "test-command", nil, nil, "synthetic command", "")
 	if launch.RecordStart == nil {
 		t.Fatal("agent launch does not record its process")
 	}
@@ -116,7 +116,7 @@ func TestBindAgentLaunchSettlesOutcomeFacts(t *testing.T) {
 		Identity: tools.InvocationIdentity{SessionID: "sess-bind", ProjectID: "proj-bind"},
 		Effects:  tools.InvocationEffects{Out: out},
 	}
-	_, release, err := BindAgentLaunch(t.Context(), tctx, "git", "git ls-remote origin", nil)
+	_, release, err := BindAgentLaunch(t.Context(), tctx, "git", "git ls-remote origin", "", nil)
 	if err != nil || release == nil {
 		t.Fatalf("BindAgentLaunch err=%v releaseNil=%t", err, release == nil)
 	}

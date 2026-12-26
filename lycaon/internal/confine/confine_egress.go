@@ -37,6 +37,9 @@ type EgressCommand struct {
 	ToolName    string
 	Image       string // semantic tool image when there is no command line
 	CommandLine string // exact command attributed to this execution
+	// WorkingDir is the folder the command starts in, spelled as the project's
+	// own folder when it runs in a worker's copy. Empty when no command runs.
+	WorkingDir string
 	// DeclaredHosts is the host-derived destination set for this action.
 	DeclaredHosts []string
 	// Origin is how a retrieval tool came by the requested address. It holds

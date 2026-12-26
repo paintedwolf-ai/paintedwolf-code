@@ -574,6 +574,7 @@ func attributeRemotes(ctx context.Context, p Prepared, tc tools.ToolContext, dir
 		Image:       "git",
 		ToolName:    "git",
 		CommandLine: p.commandLine(),
+		WorkingDir:  tc.CommandFolder(p.commandDir()),
 		ActionID:    actionID,
 	})
 	return ctx, func() { confine.ForgetEgressAction(sessionID, actionID) }
