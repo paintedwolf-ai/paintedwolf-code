@@ -1539,7 +1539,6 @@ const listPendingWorkerOverlayIDsByParent = `-- name: ListPendingWorkerOverlayID
 SELECT id FROM undecided_worker_overlays
 WHERE project_id = ?1
   AND parent_session_id = ?2
-  AND workspace_relpath != ''
 ORDER BY created_at, id
 `
 

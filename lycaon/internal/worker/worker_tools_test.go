@@ -1108,3 +1108,73 @@ func TestWorkerHistoryIsAccountedByRecordRelations(t *testing.T) {
 		recordrelations.WorkerRounds,
 	)
 }
+
+func TestWorkerHistoryChangedMatchesRoundChangeAndOperations(t *testing.T) {
+	cases := []struct {
+		name        string
+		checkpoint  string
+		mergeStatus api.WorkerMergeStatus
+		disposition string
+		wantChanged bool
+		wantOp      string
+	}{
+		{name: "no_checkpoint_no_pending", wantChanged: false},
+		{name: "no_checkpoint_open", mergeStatus: api.WorkerMergeStatusPending, wantChanged: true, wantOp: "promote"},
+		{name: "no_checkpoint_applying", mergeStatus: api.WorkerMergeStatusApplying, wantChanged: true},
+		{name: "checkpoint_open", checkpoint: "cp-1", mergeStatus: api.WorkerMergeStatusPending, wantChanged: true, wantOp: "promote"},
+		{name: "checkpoint_applying", checkpoint: "cp-1", mergeStatus: api.WorkerMergeStatusApplying, wantChanged: true},
+		{name: "checkpoint_landed", checkpoint: "cp-1", mergeStatus: api.WorkerMergeStatusMerged, disposition: workerrecords.ChangeLanded, wantChanged: true},
+		{name: "checkpoint_rejected", checkpoint: "cp-1", mergeStatus: api.WorkerMergeStatusRejected, disposition: workerrecords.ChangeRejected, wantChanged: true},
+		{name: "checkpoint_shelved", checkpoint: "cp-1", mergeStatus: api.WorkerMergeStatusPending, disposition: workerrecords.ChangeShelved, wantChanged: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newWorkerToolsFixture(t)
+			f.deliverWith(t, "job-1", tc.checkpoint)
+			if tc.mergeStatus != "" {
+				_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = ?, workspace_relpath = ? WHERE id = 'job-1'`, string(tc.mergeStatus), "worker-branches/"+f.workerID)
+				testutil.FailErr(t, "set merge_status", err)
+			}
+			switch tc.disposition {
+			case workerrecords.ChangeLanded:
+				_, err := f.db.ExecContext(t.Context(), `INSERT INTO landed_changes (id, worker_job_id, canonical_path, created_at) VALUES ('lc-1', 'job-1', '/repo', ?)`, timelayout.Format(time.Now().UTC()))
+				testutil.FailErr(t, "seed landed_changes", err)
+				_, err = f.records.SetChange(t.Context(), f.coord, workerrecords.Op{ID: "land-1"}, "result-job-1", workerrecords.Change{State: workerrecords.ChangeLanded, LandedChangeID: "lc-1"})
+				testutil.FailErr(t, "set landed", err)
+			case workerrecords.ChangeRejected:
+				_, err := f.records.SetChange(t.Context(), f.coord, workerrecords.Op{ID: "rej-1"}, "result-job-1", workerrecords.Change{State: workerrecords.ChangeRejected})
+				testutil.FailErr(t, "set rejected", err)
+			case workerrecords.ChangeShelved:
+				_, err := f.records.SetChange(t.Context(), f.coord, workerrecords.Op{ID: "sh-1"}, "result-job-1", workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: "later"})
+				testutil.FailErr(t, "set shelved", err)
+			}
+
+			raw, err := f.run(t, WorkerHistoryTool, "hist-"+tc.name, map[string]any{"worker": "surveyor"})
+			testutil.FailErr(t, "worker_history", err)
+			var out workerHistoryResult
+			testutil.FailErr(t, "decode history", json.Unmarshal([]byte(raw), &out))
+			if len(out.Rounds) != 1 || out.Rounds[0].Changed == nil {
+				t.Fatalf("rounds = %+v, want 1 round with Changed", out.Rounds)
+			}
+			got := out.Rounds[0]
+			if *got.Changed != tc.wantChanged {
+				t.Fatalf("changed = %v, want %v (ops=%v)", *got.Changed, tc.wantChanged, got.Operations)
+			}
+			if tc.wantOp != "" {
+				found := false
+				for _, op := range got.Operations {
+					if op == tc.wantOp {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("operations = %v, want %q", got.Operations, tc.wantOp)
+				}
+			}
+			if !*got.Changed && len(got.Operations) > 0 {
+				t.Fatalf("changed=false contradicts operations=%v", got.Operations)
+			}
+		})
+	}
+}

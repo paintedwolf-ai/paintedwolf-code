@@ -1,5 +1,5 @@
 tags: [workers]
-description: Read one worker's story, newest first, a page at a time - its rounds and result handles and the messages between you. Reading accounts for and resolves nothing.
+description: Read one worker's story a page at a time - its rounds, result handles, and the messages between you. Without cursor arguments this returns the newest page, with rounds in oldest-to-newest order; pass before_round or before from the previous page to read earlier rounds or messages. Reading accounts for and resolves nothing.
 path_arguments: []
 schema:
   type: object

@@ -142,6 +142,7 @@ func TestUndecidedOverlaysUseTheView(t *testing.T) {
 	for name, tc := range map[string]struct {
 		files map[string]string
 		want  invariantstest.Outcome
+		site  invariants.Finding
 	}{
 		"view query and update assignment pass": {
 			files: map[string]string{
@@ -156,6 +157,7 @@ func TestUndecidedOverlaysUseTheView(t *testing.T) {
 				"lycaon/internal/db/queries/worker_jobs.sql": "SELECT id FROM worker_jobs WHERE merge_status = 'pending';\n",
 			},
 			want: invariantstest.Violates,
+			site: invariants.Finding{File: "lycaon/internal/db/queries/worker_jobs.sql", Line: 1, Key: "lycaon/internal/db/queries/worker_jobs.sql"},
 		},
 		"aliased AND j.merge_status = pending fails": {
 			files: map[string]string{
@@ -163,12 +165,16 @@ func TestUndecidedOverlaysUseTheView(t *testing.T) {
 				"lycaon/internal/db/queries/workers.sql": "SELECT j.id FROM worker_jobs j WHERE j.project_id = ? AND j.merge_status = 'pending';\n",
 			},
 			want: invariantstest.Violates,
+			site: invariants.Finding{File: "lycaon/internal/db/queries/workers.sql", Line: 1, Key: "lycaon/internal/db/queries/workers.sql"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule)
 			invariantstest.Expect(t, result, tc.want, 1)
+			if tc.want == invariantstest.Violates {
+				invariantstest.ExpectSite(t, result.Violations, tc.site.File, tc.site.Line, tc.site.Key)
+			}
 		})
 	}
 }

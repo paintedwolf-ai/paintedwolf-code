@@ -50,7 +50,7 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 	defer func() {
 		out.primary = promotePrimarySnapshot{content: primaryBytes, exists: primaryExists, mode: primaryMode}
 	}()
-	branchAvailable, err := session.OverlayWorkspaceAvailable(task)
+	branchAvailable, err := session.OverlayFolderExists(task)
 	if err != nil {
 		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: "unreadable merge inputs"}}
 	}

@@ -559,7 +559,6 @@ ORDER BY completed_at, created_at, id;
 SELECT id FROM undecided_worker_overlays
 WHERE project_id = sqlc.arg(project_id)
   AND parent_session_id = sqlc.arg(parent_session_id)
-  AND workspace_relpath != ''
 ORDER BY created_at, id;
 
 -- name: HasWorkerOutcomeDelivery :one

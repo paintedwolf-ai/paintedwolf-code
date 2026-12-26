@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -728,14 +729,36 @@ func TestMergePlanPreservesSharedFileAcrossClearAndRebuild(t *testing.T) {
 	}
 
 	assertPlan("before_clear", buildPlan("before_clear"))
+	previewBefore, err := merge.PreviewForSession(ctx, "parent-clear", taskB.ID, "summary", nil)
+	testutil.FailErr(t, "preview taskB before clear", err)
+	entriesBefore, err := session.InspectOverlayChangedEntries(ctx, taskA, nil, "")
+	testutil.FailErr(t, "entries taskA before clear", err)
 
 	testutil.FailErr(t, "evict taskA", workspace.EvictJobTree(ctx, rootA, nil))
 	if present, err := workspace.BranchTreePresent(rootA); err != nil || present {
 		t.Fatalf("after eviction: present=%v err=%v", present, err)
 	}
+	if exists, err := session.OverlayFolderExists(taskA); err != nil || exists {
+		t.Fatalf("OverlayFolderExists(cleared) = %v, %v; want false, nil", exists, err)
+	}
+	if readable, err := session.OverlayChangesReadable(taskA); err != nil || !readable {
+		t.Fatalf("OverlayChangesReadable(cleared) = %v, %v; want true, nil", readable, err)
+	}
 	assertPlan("after_clear", buildPlan("after_clear"))
+	previewAfter, err := merge.PreviewForSession(ctx, "parent-clear", taskB.ID, "summary", nil)
+	testutil.FailErr(t, "preview taskB after clear", err)
+	if !reflect.DeepEqual(previewAfter.CleanPaths, previewBefore.CleanPaths) ||
+		!reflect.DeepEqual(previewAfter.Conflicts, previewBefore.Conflicts) ||
+		!reflect.DeepEqual(previewAfter.DeletedPaths, previewBefore.DeletedPaths) {
+		t.Fatalf("taskB preview changed after sibling clear:\nbefore=%+v\nafter =%+v", previewBefore, previewAfter)
+	}
+	entriesAfter, err := session.InspectOverlayChangedEntries(ctx, taskA, nil, "")
+	testutil.FailErr(t, "entries taskA after clear", err)
+	if !reflect.DeepEqual(entriesAfter, entriesBefore) {
+		t.Fatalf("taskA entries changed after clear: got=%+v want=%+v", entriesAfter, entriesBefore)
+	}
 	if present, err := workspace.BranchTreePresent(rootA); err != nil || present {
-		t.Fatalf("planning must not rebuild cleared folder: present=%v err=%v", present, err)
+		t.Fatalf("planning/entries must not rebuild cleared folder: present=%v err=%v", present, err)
 	}
 
 	_, lease, _, err := q.Branches.EnsureWorkerBranch(ctx, taskA.ID)

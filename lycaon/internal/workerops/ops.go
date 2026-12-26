@@ -429,11 +429,12 @@ type HistoryQuery struct {
 
 // HistoryPage is one page of a worker's story, newest first.
 type HistoryPage struct {
-	Worker    workerrecords.Worker
-	State     workerstate.View
-	Rounds    []workerrecords.Round
-	ResultOps map[string][]workerstate.Operation
-	Messages  []workerrecords.Message
+	Worker        workerrecords.Worker
+	State         workerstate.View
+	Rounds        []workerrecords.Round
+	ResultOps     map[string][]workerstate.Operation
+	ResultChanges map[string]workerstate.RoundChange
+	Messages      []workerrecords.Message
 	// Before continues to older messages; zero when none are left.
 	Before int64
 	// BeforeRound continues to older rounds; zero when none are left.
@@ -469,7 +470,7 @@ func (s *Service) ReadHistoryPage(ctx context.Context, actor workerrecords.Actor
 		beforeRound = rounds[len(rounds)-1].Ordinal
 	}
 	slices.Reverse(rounds)
-	resultOps, err := s.historyResultOps(ctx, actor, snap, rounds)
+	resultOps, resultChanges, err := s.historyResultStates(ctx, actor, snap, rounds)
 	if err != nil {
 		return HistoryPage{}, err
 	}
@@ -478,17 +479,18 @@ func (s *Service) ReadHistoryPage(ctx context.Context, actor workerrecords.Actor
 		return HistoryPage{}, err
 	}
 	return HistoryPage{
-		Worker:      snap.Worker,
-		State:       snap.View,
-		Rounds:      rounds,
-		ResultOps:   resultOps,
-		Messages:    msgs,
-		Before:      nextBefore,
-		BeforeRound: beforeRound,
+		Worker:        snap.Worker,
+		State:         snap.View,
+		Rounds:        rounds,
+		ResultOps:     resultOps,
+		ResultChanges: resultChanges,
+		Messages:      msgs,
+		Before:        nextBefore,
+		BeforeRound:   beforeRound,
 	}, nil
 }
 
-func (s *Service) historyResultOps(ctx context.Context, actor workerrecords.Actor, snap Snapshot, rounds []workerrecords.Round) (map[string][]workerstate.Operation, error) {
+func (s *Service) historyResultStates(ctx context.Context, actor workerrecords.Actor, snap Snapshot, rounds []workerrecords.Round) (map[string][]workerstate.Operation, map[string]workerstate.RoundChange, error) {
 	hasResult := false
 	for _, r := range rounds {
 		if r.ResultID != "" {
@@ -497,11 +499,11 @@ func (s *Service) historyResultOps(ctx context.Context, actor workerrecords.Acto
 		}
 	}
 	if !hasResult {
-		return nil, nil
+		return nil, nil, nil
 	}
 	dispositions, err := s.Reader.Records.Dispositions(ctx, actor, snap.Worker.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	evalSnap := snap
 	evalSnap.Rounds = rounds
@@ -509,18 +511,20 @@ func (s *Service) historyResultOps(ctx context.Context, actor workerrecords.Acto
 	for _, d := range dispositions {
 		evalSnap.Dispositions[d.ResultID] = d
 	}
-	out := make(map[string][]workerstate.Operation, len(rounds))
+	opsOut := make(map[string][]workerstate.Operation, len(rounds))
+	changesOut := make(map[string]workerstate.RoundChange, len(rounds))
 	for _, r := range rounds {
 		if r.ResultID == "" {
 			continue
 		}
-		ops, err := s.Reader.ResultOps(ctx, evalSnap, r.ResultID)
+		rf, err := s.Reader.ResultFacts(ctx, evalSnap, r.ResultID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		out[r.ResultID] = ops
+		opsOut[r.ResultID] = workerstate.DeriveResult(evalSnap.Facts, rf)
+		changesOut[r.ResultID] = rf.Change
 	}
-	return out, nil
+	return opsOut, changesOut, nil
 }
 
 // Result resolves a result handle for an operation on its changes while

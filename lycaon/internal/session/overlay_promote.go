@@ -120,9 +120,9 @@ func InspectOverlayChanges(ctx context.Context, task *api.WorkerTask, roots []pr
 	if overlay := strings.TrimSpace(task.WorkspaceOverlayPath); overlay != "" {
 		return inspectSealedOverlayChanges(ctx, overlay, roots)
 	}
-	if available, err := OverlayWorkspaceAvailable(task); err != nil {
+	if readable, err := OverlayChangesReadable(task); err != nil {
 		return nil, err
-	} else if !available {
+	} else if !readable {
 		return nil, ErrOverlayWorkspaceUnavailable
 	}
 	if _, manifest, hasCheckpoint, err := OpenTaskCheckpointStore(task, checkpointID); err != nil {
@@ -265,10 +265,30 @@ func overlayTreeAdmits(roots []projectroot.RootRef, path string) bool {
 	return len(FilterOverlayPromoteCandidatePathsForRoots(roots, []string{path})) == 1
 }
 
-// OverlayWorkspaceAvailable reports whether the task's overlay root is a real directory, has a
-// published checkpoint store, or has a sealed overlay manifest. An error means that the root could
-// not be read.
-func OverlayWorkspaceAvailable(task *api.WorkerTask) (bool, error) {
+// OverlayFolderExists reports whether the task's live overlay root exists on disk as a real
+// directory (never a symlink, checkpoint, or sealed record). An error means the path could not be
+// inspected.
+func OverlayFolderExists(task *api.WorkerTask) (bool, error) {
+	if task == nil {
+		return false, nil
+	}
+	root := strings.TrimSpace(task.WorkspaceRoot)
+	if root == "" {
+		return false, nil
+	}
+	st, err := os.Lstat(root)
+	if err == nil {
+		return st.IsDir(), nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return false, err
+}
+
+// OverlayChangesReadable reports whether the task's changes can be read from a sealed overlay
+// record, a live overlay directory, or a published checkpoint store.
+func OverlayChangesReadable(task *api.WorkerTask) (bool, error) {
 	if task == nil {
 		return false, nil
 	}
@@ -281,16 +301,14 @@ func OverlayWorkspaceAvailable(task *api.WorkerTask) (bool, error) {
 			return false, err
 		}
 	}
-	if root := strings.TrimSpace(task.WorkspaceRoot); root != "" {
-		st, err := os.Lstat(root)
-		if err == nil {
-			return st.IsDir(), nil
-		}
-		if !errors.Is(err, os.ErrNotExist) && CheckpointStoreDirForTask(task) == "" {
-			return false, err
-		}
+	exists, err := OverlayFolderExists(task)
+	if exists {
+		return true, nil
 	}
-	return CheckpointStoreDirForTask(task) != "", nil
+	if CheckpointStoreDirForTask(task) != "" {
+		return true, nil
+	}
+	return false, err
 }
 
 // OverlayAwaitingPromote keeps changed or unreadable write overlays open.
@@ -321,7 +339,7 @@ func OverlayWorkspaceDivergencePaths(ctx context.Context, task *api.WorkerTask, 
 	if overlay == "" {
 		return nil, nil
 	}
-	if available, err := OverlayWorkspaceAvailable(task); err != nil || !available {
+	if exists, err := OverlayFolderExists(task); err != nil || !exists {
 		return nil, err
 	}
 	if paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, overlay); handled {
@@ -391,10 +409,16 @@ func InspectOverlayChangedEntries(ctx context.Context, task *api.WorkerTask, roo
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if available, err := OverlayWorkspaceAvailable(task); err != nil {
+	if task == nil {
+		return nil, ErrOverlayWorkspaceUnavailable
+	}
+	if overlay := strings.TrimSpace(task.WorkspaceOverlayPath); overlay != "" {
+		return inspectSealedOverlayChangedEntries(ctx, overlay, roots)
+	}
+	if readable, err := OverlayChangesReadable(task); err != nil {
 		return nil, err
-	} else if !available {
-		return nil, errors.New("worker overlay unavailable")
+	} else if !readable {
+		return nil, ErrOverlayWorkspaceUnavailable
 	}
 	if _, manifest, hasCheckpoint, err := OpenTaskCheckpointStore(task, checkpointID); err != nil {
 		return nil, err
@@ -402,6 +426,18 @@ func InspectOverlayChangedEntries(ctx context.Context, task *api.WorkerTask, roo
 		return CheckpointManifestChangedEntries(manifest, roots), nil
 	}
 	return LiveOverlayChangedEntries(ctx, task, roots)
+}
+
+func inspectSealedOverlayChangedEntries(ctx context.Context, overlayPath string, roots []projectroot.RootRef) ([]workercompletion.ChangedEntry, error) {
+	paths, err := inspectSealedOverlayChanges(ctx, overlayPath, roots)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]workercompletion.ChangedEntry, 0, len(paths))
+	for _, p := range paths {
+		entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
+	}
+	return entries, nil
 }
 
 // LiveOverlayChangedEntries returns the changes a worker's workspace holds now, published or not.

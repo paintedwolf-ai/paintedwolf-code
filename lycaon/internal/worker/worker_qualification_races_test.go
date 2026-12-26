@@ -780,3 +780,69 @@ func assertCollaborationSchemasExcludeInternalTokens(t *testing.T) {
 		}
 	}
 }
+
+func TestPreviewOverlayAdmitsPendingNoCheckpointAndRunningSuccessor(t *testing.T) {
+	t.Run("settled_pending_without_checkpoint", func(t *testing.T) {
+		e := newRaceQualificationEnv(t)
+		e.insertChildSession(t, "child-mat", "implementer")
+		_, eff, err := e.invoke(t, "task", "start-mat", map[string]any{
+			"name": "mat", "agent_type": "implementer", "scope": map[string]any{"mode": "write"},
+			"brief": map[string]any{"goal": "Edit main.go", "done_when": []any{"main.go updated"}},
+		})
+		testutil.FailErr(t, "start mat", err)
+		job1 := e.claimAndBranch(t, eff.Dispatch.WorkerID, "child-mat")
+		laneDir := lanePrimaryDir(t, job1.WorkspaceRoot)
+		testutil.FailErr(t, "edit main.go", os.WriteFile(filepath.Join(laneDir, "main.go"), []byte("package main\n// mat\n"), 0o600))
+		won, err := e.queue.Complete(t.Context(), job1, api.WorkerResult{
+			Status:           "complete",
+			Summary:          "wrote mat",
+			CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
+		})
+		if err != nil || !won {
+			t.Fatalf("complete mat: won=%v err=%v", won, err)
+		}
+		// Simulate a settled round with pending landing and no checkpoint recorded on worker_rounds.
+		_, err = e.db.ExecContext(t.Context(), `UPDATE worker_rounds SET checkpoint_id = '' WHERE job_id = ?`, job1.ID)
+		testutil.FailErr(t, "clear checkpoint_id", err)
+		names, ok, err := e.records.NamesByJob(t.Context(), job1.ID)
+		testutil.FailErr(t, "NamesByJob", err)
+		if !ok || names.Handle == "" {
+			t.Fatalf("NamesByJob = %+v (ok=%v)", names, ok)
+		}
+		_, _, err = e.invoke(t, "preview_overlay", "preview-no-cp", map[string]any{"overlay_id": names.Handle})
+		testutil.FailErr(t, "preview_overlay without checkpoint", err)
+	})
+
+	t.Run("settled_with_checkpoint_while_later_round_running", func(t *testing.T) {
+		e := newRaceQualificationEnv(t)
+		e.insertChildSession(t, "child-run", "implementer")
+		_, eff1, err := e.invoke(t, "task", "start-run", map[string]any{
+			"name": "runner", "agent_type": "implementer", "scope": map[string]any{"mode": "write"},
+			"brief": map[string]any{"goal": "Edit main.go", "done_when": []any{"main.go updated"}},
+		})
+		testutil.FailErr(t, "start runner", err)
+		job1 := e.claimAndBranch(t, eff1.Dispatch.WorkerID, "child-run")
+		laneDir := lanePrimaryDir(t, job1.WorkspaceRoot)
+		testutil.FailErr(t, "edit v1", os.WriteFile(filepath.Join(laneDir, "main.go"), []byte("package main\n// v1\n"), 0o600))
+		won, err := e.queue.Complete(t.Context(), job1, api.WorkerResult{
+			Status:           "complete",
+			Summary:          "wrote v1",
+			CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
+		})
+		if err != nil || !won {
+			t.Fatalf("complete r1: won=%v err=%v", won, err)
+		}
+		names1, ok, err := e.records.NamesByJob(t.Context(), job1.ID)
+		testutil.FailErr(t, "NamesByJob r1", err)
+		if !ok || names1.Handle == "" {
+			t.Fatalf("NamesByJob r1 = %+v (ok=%v)", names1, ok)
+		}
+		_, eff2, err := e.invoke(t, InstructWorkerTool, "instruct-r2", map[string]any{
+			"worker": "runner", "instructions": "continue working",
+		})
+		testutil.FailErr(t, "instruct r2", err)
+		_ = e.claimAndBranch(t, eff2.Dispatch.WorkerID, "child-run")
+		_, _, err = e.invoke(t, "preview_overlay", "preview-while-running", map[string]any{"overlay_id": names1.Handle})
+		testutil.FailErr(t, "preview_overlay on r1 while r2 is actively running", err)
+	})
+}
