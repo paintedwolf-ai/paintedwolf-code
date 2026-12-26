@@ -18,6 +18,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// PauseReasonRecoveryHeld is stored on pause_reason when startup recovery
+// pauses a single run so other runs and app startup continue.
+const PauseReasonRecoveryHeld = "recovery_held"
+
 // ErrSubworkflowDepthExceeded is returned when a child run attempts to invoke another workflow.
 var ErrSubworkflowDepthExceeded = errors.New("subworkflow depth exceeded (max 1)")
 
@@ -427,7 +431,7 @@ func (m *Children) holdUnrecoverableRun(ctx context.Context, run *api.WorkflowRu
 		return
 	}
 	now := time.Now().UTC()
-	reason := strings.TrimSpace(cause.Error())
+	reason := PauseReasonRecoveryHeld
 	current.Status = api.WorkflowRunStatusPaused
 	current.PauseReason = reason
 	current.PausedAt = &now

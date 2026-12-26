@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -41,11 +42,7 @@ func TestStampFanoutExecuteOutputMergesTopology(t *testing.T) {
 	if _, ok := vars["evidence_digest"]; ok {
 		t.Fatalf("stamp must not curate: evidence_digest = %v", vars["evidence_digest"])
 	}
-	out, ok := vars["topology_outputs"].(map[string]any)
-	if !ok {
-		t.Fatalf("topology_outputs missing: %#v", vars)
-	}
-	fanOut, _ := out["fan_out"].(string)
+	fanOut := runstate.TopologyStageOutput(vars, "fan_out")
 	if !strings.Contains(fanOut, "scout") || !strings.Contains(fanOut, block) {
 		t.Fatalf("fan_out = %q", fanOut)
 	}

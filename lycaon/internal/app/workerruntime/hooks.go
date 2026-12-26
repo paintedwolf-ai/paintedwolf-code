@@ -358,13 +358,12 @@ func recordInactiveRun(ctx context.Context, sessionID string, err error) {
 // enteredTopologyOutput is the output of the topology stage bound by the phase
 // that leads into entered, as the manifest declares it.
 func enteredTopologyOutput(manifest workflowdef.Manifest, entered string, vars map[string]any) string {
-	outputs, _ := vars["topology_outputs"].(map[string]any)
 	for _, def := range manifest.PhaseDefs {
 		if def.Next != entered || def.BindTopologyStage == "" {
 			continue
 		}
-		if text, _ := outputs[def.BindTopologyStage].(string); strings.TrimSpace(text) != "" {
-			return strings.TrimSpace(text)
+		if text := runstate.TopologyStageOutput(vars, def.BindTopologyStage); text != "" {
+			return text
 		}
 	}
 	return ""

@@ -41,17 +41,38 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 	if err != nil || sess == nil {
 		return
 	}
-	token := s.activeTopologySeq.Add(1)
-	if _, active := s.activeTopologyRuns.LoadOrStore(run.ID, token); active {
+	s.activeMu.Lock()
+	if s.activeRuns == nil {
+		s.activeRuns = make(map[string]*activeTopologyRun)
+	}
+	if existing := s.activeRuns[run.ID]; existing != nil {
+		existing.restart = true
+		existing.sessionID = sessionID
+		existing.run = *run
+		s.activeMu.Unlock()
 		return
 	}
-	releaseMark := func() {
-		s.activeTopologyRuns.CompareAndDelete(run.ID, token)
+	entry := &activeTopologyRun{sessionID: sessionID, run: *run}
+	s.activeRuns[run.ID] = entry
+	s.activeMu.Unlock()
+
+	released := false
+	releaseMark := func() (bool, string, wire.WorkflowRun) {
+		s.activeMu.Lock()
+		defer s.activeMu.Unlock()
+		if released {
+			return false, "", wire.WorkflowRun{}
+		}
+		released = true
+		if s.activeRuns[run.ID] == entry {
+			delete(s.activeRuns, run.ID)
+		}
+		return entry.restart, entry.sessionID, entry.run
 	}
 	ctx, release := actionoutcome.Producer(ctx)
 	s.background.Go(ctx, func(runCtx context.Context) {
 		defer release()
-		defer releaseMark()
+		defer func() { _, _, _ = releaseMark() }()
 		_, runErr := s.Orchestrator.Run(runCtx, orchestration.RunRequest{
 			SessionID:       sessionID,
 			WorkflowID:      run.WorkflowID,
@@ -67,20 +88,16 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 		})
 		// Release only this goroutine's mark before waking or restarting so a
 		// later pipeline's mark can never be removed by our deferred cleanup.
-		releaseMark()
+		shouldRestart, nextSessionID, nextRun := releaseMark()
+		if shouldRestart && runCtx.Err() == nil {
+			s.StartOrchestratedTopologyForRun(runCtx, nextSessionID, &nextRun)
+			return
+		}
 		if (runErr == nil || errors.Is(runErr, orchestration.ErrTopologyUnitNotFound)) && runCtx.Err() == nil {
-			if current, getErr := s.Runs.Runs.Get(runCtx, run.ID); getErr == nil && current != nil &&
-				current.Status == wire.WorkflowRunStatusRunning && current.Revision != run.Revision &&
-				s.phaseHasUnrecordedTopologyStage(runCtx, manifest, current) {
-				s.StartOrchestratedTopologyForRun(runCtx, sessionID, current)
-			}
 			return
 		}
 		if runErr != nil && runCtx.Err() == nil {
 			if _, notRunnable := runstate.IsNotRunnable(runErr); notRunnable {
-				if current, getErr := s.Runs.Runs.Get(runCtx, run.ID); getErr == nil && current != nil && current.Status == wire.WorkflowRunStatusRunning {
-					s.StartOrchestratedTopologyForRun(runCtx, sessionID, current)
-				}
 				return
 			}
 			slog.ErrorContext(runCtx, "topology settlement failed", "workflow_run_id", run.ID, "err", runErr)
@@ -119,26 +136,6 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 			s.breakTopologySleep(runCtx, sessionID, "topology_settlement_failed")
 		}
 	})
-}
-
-func (s *Topology) phaseHasUnrecordedTopologyStage(ctx context.Context, manifest orchestration.WorkflowManifestRef, run *wire.WorkflowRun) bool {
-	if s == nil || s.Runs == nil || run == nil {
-		return false
-	}
-	phase := strings.TrimSpace(run.CurrentPhase)
-	if !manifest.BoundPhases[phase] {
-		return false
-	}
-	vars, err := s.Runs.Runs.GetScaffoldVars(ctx, run.ID)
-	if err != nil {
-		return false
-	}
-	for stage, phases := range manifest.StagePhases {
-		if phases[phase] && !runstate.TopologyStageComplete(vars, stage) {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Topology) breakTopologySleep(ctx context.Context, sessionID, reason string) {

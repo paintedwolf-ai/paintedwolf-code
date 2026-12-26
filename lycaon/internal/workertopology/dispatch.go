@@ -54,6 +54,9 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string, bind
 			ExecutionTarget: string(api.ExecutionTargetLocal),
 		})
 		admitted = err == nil
+		if errors.Is(err, workerrecords.ErrWorkerClosed) {
+			return fmt.Errorf("topology unit %q closed in batch %q: %w", unitID, batchID, orchestration.ErrTopologyUnitNotFound)
+		}
 		return err
 	}); err != nil {
 		if admitted && errors.Is(err, workerops.ErrHeldJobLeft) {
