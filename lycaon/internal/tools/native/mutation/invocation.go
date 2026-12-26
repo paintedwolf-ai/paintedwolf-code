@@ -130,7 +130,7 @@ func (inv *invocation) bindStructured(operand string) (projectpaths.BoundPath, e
 
 // bindPath resolves one operand without saving open editor drafts to disk,
 // so operations that review before writing/removing can ask first.
-func (inv *invocation) bindPath(operand string, write bool) (projectpaths.BoundPath, error) {
+func bindPath(inv *invocation, operand string, write bool) (projectpaths.BoundPath, error) {
 	bound, err := inv.paths.Bind(inv.ctx, operand, write)
 	if err != nil {
 		return projectpaths.BoundPath{}, err
@@ -273,8 +273,8 @@ func (inv *invocation) destinationDisplay(dest, to string) string {
 	return destinationDisplay(dest, bound.Resolved.Abs, to)
 }
 
-func (inv *invocation) destinationPath(dest string, source string, many bool) (string, error) {
-	bound, err := inv.bindPath(dest, true)
+func destinationPath(inv *invocation, dest string, source string, many bool) (string, error) {
+	bound, err := bindPath(inv, dest, true)
 	if err != nil {
 		return "", err
 	}

@@ -280,17 +280,17 @@ func (inv *invocation) captureGzipInput(operand string, maximum int64, limit str
 	return data, captured.ModTime, captured.Revision, bound.Resolved.Abs, nil
 }
 
-func (inv *invocation) resolveLinkEntryAbs(operand string) (string, string, string, error) {
+func resolveLinkEntryAbs(inv *invocation, operand string) (string, string, string, error) {
 	parent := filepath.Dir(operand)
 	base := filepath.Base(operand)
 	if base == "" || base == "." || base == ".." || base == string(filepath.Separator) {
-		bound, err := inv.bindPath(operand, true)
+		bound, err := bindPath(inv, operand, true)
 		if err != nil {
 			return "", "", "", err
 		}
 		return bound.Resolved.Abs, bound.Resolved.Root.ID, filepath.ToSlash(bound.Resolved.ScopeRel), nil
 	}
-	parentBound, err := inv.bindPath(parent, true)
+	parentBound, err := bindPath(inv, parent, true)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -303,7 +303,7 @@ func (inv *invocation) resolveLinkEntryAbs(operand string) (string, string, stri
 }
 
 func (inv *invocation) inspectReplaceLink(operand string) (toolcontract.ExecutionRevision, bool, error) {
-	entryAbs, rootID, scopeRel, err := inv.resolveLinkEntryAbs(operand)
+	entryAbs, rootID, scopeRel, err := resolveLinkEntryAbs(inv, operand)
 	if err != nil {
 		return toolcontract.ExecutionRevision{}, false, err
 	}
@@ -507,13 +507,13 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 func (inv *invocation) removeReplaced(operand string, expected *toolcontract.ExecutionRevision, expectedLink bool) (int, string, error) {
 	var targetAbs string
 	if expectedLink {
-		abs, _, _, err := inv.resolveLinkEntryAbs(operand)
+		abs, _, _, err := resolveLinkEntryAbs(inv, operand)
 		if err != nil {
 			return 0, "", err
 		}
 		targetAbs = abs
 	} else {
-		bound, err := inv.bindPath(operand, true)
+		bound, err := bindPath(inv, operand, true)
 		if err != nil {
 			return 0, "", err
 		}
