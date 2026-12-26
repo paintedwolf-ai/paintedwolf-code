@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -159,6 +160,9 @@ func projectDirectories(project *os.Root) ([]projectDirectory, error) {
 	}
 	var dirs []projectDirectory
 	for _, name := range names {
+		if !validBranchName(strings.TrimSuffix(name, enginepaths.JobMetaDirSuffix)) {
+			continue
+		}
 		info, err := adapter.BoundedLstatIn(project, name)
 		switch {
 		case errors.Is(err, os.ErrNotExist):

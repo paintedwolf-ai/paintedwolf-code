@@ -103,7 +103,7 @@ func ListJobTrees(ctx context.Context, branchRoot string) ([]JobTree, error) {
 	defer volumes.Close()
 	byBranch := map[string]JobTree{}
 	for _, branch := range volumes.PlacedBranches() {
-		if !branch.Available {
+		if !branch.Available && validBranchName(branch.JobID) {
 			mergeJobTree(byBranch, JobTree{ProjectKey: branch.ProjectKey, JobID: branch.JobID, Root: branch.Root, Unavailable: true}, false)
 		}
 	}

@@ -114,7 +114,7 @@ func detachedBranchCandidates(ctx context.Context, base branchBase, live map[str
 					break
 				}
 			}
-			if jobID != "" && base.owns(entry.Name(), jobID) {
+			if validBranchName(jobID) && base.owns(entry.Name(), jobID) {
 				bucket.jobs[jobID] = struct{}{}
 			}
 		}

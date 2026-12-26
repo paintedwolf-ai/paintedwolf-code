@@ -77,7 +77,7 @@ func discoverOrphanConnections(branchRoot string, seen map[string]struct{}) ([]d
 			return nil, nil, err
 		}
 		for _, entry := range entries {
-			if !entry.IsDir() {
+			if !entry.IsDir() || !validBranchName(entry.Name()) {
 				continue
 			}
 			if _, known := seen[entry.Name()]; known {

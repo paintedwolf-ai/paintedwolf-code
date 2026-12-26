@@ -5,14 +5,18 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
+// A disk entry must already be an exact job ID. Trimming it here or
+// accepting another reserved suffix could settle a different worker.
 func validBranchName(id string) bool {
-	return id != "." && filepath.IsLocal(id) && filepath.Base(id) == id && !enginepaths.IsJobMetaDirName(id)
+	return id != "." && filepath.IsLocal(id) && filepath.Base(id) == id && id == strings.TrimSpace(id) &&
+		!enginepaths.IsJobMetaDirName(id) && !strings.HasSuffix(id, branchUseLockSuffix) && !strings.HasSuffix(id, provisionLockSuffix)
 }
 
 func requireAbsentTree(project *os.Root, name string) error {
