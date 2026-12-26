@@ -2159,8 +2159,10 @@ func TestDecisionBetweenPrepareAndPublishControlPlane(t *testing.T) {
 		}
 
 		t.Run("control_plane/"+label, func(t *testing.T) {
-			broker, cp, _, projectDir, outsideDir := newOverlapBrokerWithAuthority(t)
-			target := filepath.Join(outsideDir, "config.yaml")
+			broker, cp, _, projectDir, _ := newOverlapBrokerWithAuthority(t)
+			stateDir := t.TempDir()
+			t.Setenv("LYCAON_CONFIG_DIR", stateDir)
+			target := filepath.Join(stateDir, "config.yaml")
 			testutil.FailErr(t, "write control-plane fixture", os.WriteFile(target, []byte("k: v\n"), 0o600))
 			binding, err := confine.CaptureControlPlaneAccess(target, confine.AccessRead, confine.ControlPlaneAccessScope{})
 			testutil.FailErr(t, "CaptureControlPlaneAccess", err)
@@ -2352,8 +2354,10 @@ func TestTypedAskKeysMissingFolderSymlinkAndControlPlane(t *testing.T) {
 	})
 
 	t.Run("control_plane_concurrent_calls_do_not_share_card", func(t *testing.T) {
-		broker, cp, _, projectDir, outsideDir := newOverlapBrokerWithAuthority(t)
-		target := filepath.Join(outsideDir, "host-config.yaml")
+		broker, cp, _, projectDir, _ := newOverlapBrokerWithAuthority(t)
+		stateDir := t.TempDir()
+		t.Setenv("LYCAON_CONFIG_DIR", stateDir)
+		target := filepath.Join(stateDir, "host-config.yaml")
 		testutil.FailErr(t, "write control-plane fixture", os.WriteFile(target, []byte("k: v\n"), 0o600))
 		binding, err := confine.CaptureControlPlaneAccess(target, confine.AccessRead, confine.ControlPlaneAccessScope{})
 		testutil.FailErr(t, "CaptureControlPlaneAccess", err)
