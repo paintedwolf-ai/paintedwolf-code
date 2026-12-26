@@ -776,7 +776,11 @@ func (s *ApprovalStore) ProjectOverlay(projectDir string) ProjectApprovals {
 func (s *ApprovalStore) PutProject(projectDir string, cfg ApprovalConfig) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := refuseNewRetiredRules(approvalRuleTools(cfg.Rules), approvalRuleTools(s.ProjectOverlay(projectDir).Config.Rules)); err != nil {
+	overlay := s.ProjectOverlay(projectDir)
+	if len(overlay.Rejected) > 0 {
+		return ErrProjectApprovalsNeedRepair
+	}
+	if err := refuseNewRetiredRules(approvalRuleTools(cfg.Rules), approvalRuleTools(overlay.Config.Rules)); err != nil {
 		return err
 	}
 	return s.putProjectLocked(projectDir, cfg)

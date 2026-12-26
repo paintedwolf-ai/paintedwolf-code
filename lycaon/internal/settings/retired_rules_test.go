@@ -7,9 +7,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -298,5 +300,132 @@ func TestStoredRetiredRuleCountsOnceAndMatchesScope(t *testing.T) {
 		{Category: settings.ApprovalCategoryTool, Pattern: "delete", Effect: settings.ApprovalEffectDeny},
 	}}); !errors.As(err, &refusal) || refusal.Tool != "delete" {
 		t.Fatalf("duplicate approval rule = %v, want RetiredRuleError(delete)", err)
+	}
+}
+
+// A damaged project overlay file reports "needs repair" before retired-tool
+// comparison and leaves the bytes on disk untouched.
+func TestDamagedProjectOverlayReportsNeedsRepairBeforeRetiredComparison(t *testing.T) {
+	projectDir := t.TempDir()
+	testutil.FailErr(t, "mkdir project overlay", os.MkdirAll(settingsoverlay.Dir(projectDir), 0o700))
+
+	damagedApprovals := []byte("rules:\n  - category: tool\n    pattern: delete\n    effect: deny\nunknown_field: [broken\n")
+	approvalsPath := settingsoverlay.ProjectOverlayPath(projectDir, settingsoverlay.BasenameApprovals)
+	testutil.FailErr(t, "write damaged approvals", os.WriteFile(approvalsPath, damagedApprovals, 0o600))
+	approvals, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "open approval store", err)
+	err = approvals.PutProject(projectDir, settings.ApprovalConfig{
+		Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "delete", Effect: settings.ApprovalEffectDeny}},
+	})
+	if !errors.Is(err, settings.ErrProjectApprovalsNeedRepair) {
+		t.Fatalf("PutProject damaged approvals = %v, want ErrProjectApprovalsNeedRepair", err)
+	}
+	gotApprovals, err := os.ReadFile(approvalsPath)
+	testutil.FailErr(t, "read damaged approvals", err)
+	if string(gotApprovals) != string(damagedApprovals) {
+		t.Fatalf("damaged approvals modified: got %q, want %q", gotApprovals, damagedApprovals)
+	}
+
+	damagedReview := []byte("review_paths:\n  - path: 'docs/**'\n    tool: edit\nunknown_field: [broken\n")
+	reviewPath := settingsoverlay.ProjectOverlayPath(projectDir, settingsoverlay.BasenameReview)
+	testutil.FailErr(t, "write damaged review", os.WriteFile(reviewPath, damagedReview, 0o600))
+	reviews, err := settings.NewReviewStoreAt(filepath.Join(t.TempDir(), "review.yaml"))
+	testutil.FailErr(t, "open review store", err)
+	err = reviews.PutProject(projectDir, settings.ReviewConfig{
+		ReviewPaths: []settings.ContentReviewRule{{Path: "docs/**", Tool: "edit"}},
+	})
+	if !errors.Is(err, settings.ErrProjectSettingsNeedRepair) {
+		t.Fatalf("PutProject damaged review = %v, want ErrProjectSettingsNeedRepair", err)
+	}
+	gotReview, err := os.ReadFile(reviewPath)
+	testutil.FailErr(t, "read damaged review", err)
+	if string(gotReview) != string(damagedReview) {
+		t.Fatalf("damaged review modified: got %q, want %q", gotReview, damagedReview)
+	}
+}
+
+// Concurrent saves serialize compare-and-write in both stores so a writer
+// cannot keep a retired rule after a racing writer removed it.
+func TestConcurrentSavesSerializeRetiredRuleComparison(t *testing.T) {
+	for i := 0; i < 20; i++ {
+		approvals := approvalStoreWithRule(t, "delete", "deny")
+		var wg sync.WaitGroup
+		var removeErr, keepErr error
+		start := make(chan struct{})
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			removeErr = approvals.PutGlobal(settings.ApprovalConfig{})
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			keepErr = approvals.PutGlobal(settings.ApprovalConfig{
+				Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "delete", Effect: settings.ApprovalEffectDeny}},
+			})
+		}()
+		close(start)
+		wg.Wait()
+		testutil.FailErr(t, "remove approval rule", removeErr)
+		stored := approvals.OverlayRules()
+		if keepErr == nil {
+			// Either keep ran before remove (stored empty) or keep ran against
+			// stored rule (never after remove).
+			if len(stored) != 0 {
+				t.Fatalf("iter %d: both succeeded yet stored approval rules = %+v, want empty", i, stored)
+			}
+		} else {
+			var refusal *settings.RetiredRuleError
+			if !errors.As(keepErr, &refusal) || refusal.Tool != "delete" {
+				t.Fatalf("iter %d: keep approval err = %v, want RetiredRuleError(delete)", i, keepErr)
+			}
+			if len(stored) != 0 {
+				t.Fatalf("iter %d: refused keep left stored approval rules = %+v", i, stored)
+			}
+		}
+	}
+
+	for i := 0; i < 20; i++ {
+		reviewPath := filepath.Join(t.TempDir(), "review.yaml")
+		testutil.FailErr(t, "seed review.yaml", os.WriteFile(reviewPath, []byte("review_paths:\n  - path: 'docs/**'\n    tool: edit\n"), 0o600))
+		reviews, err := settings.NewReviewStoreAt(reviewPath)
+		testutil.FailErr(t, "open review store", err)
+		var wg sync.WaitGroup
+		var removeErr, keepErr error
+		start := make(chan struct{})
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			removeErr = reviews.PutGlobal(settings.ReviewConfig{})
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			keepErr = reviews.PutGlobal(settings.ReviewConfig{
+				ReviewPaths: []settings.ContentReviewRule{{Path: "docs/**", Tool: "edit"}},
+			})
+		}()
+		close(start)
+		wg.Wait()
+		testutil.FailErr(t, "remove review rule", removeErr)
+		stored := reviews.Get(llm.SettingsScopeGlobal, "").ReviewPaths
+		hasEdit := slices.ContainsFunc(stored, func(r settings.ContentReviewRule) bool {
+			return r.Tool == "edit" && r.Path == "docs/**"
+		})
+		if keepErr == nil {
+			if hasEdit {
+				t.Fatalf("iter %d: both succeeded yet stored review rules still contain edit: %+v", i, stored)
+			}
+		} else {
+			var refusal *settings.RetiredRuleError
+			if !errors.As(keepErr, &refusal) || refusal.Tool != "edit" {
+				t.Fatalf("iter %d: keep review err = %v, want RetiredRuleError(edit)", i, keepErr)
+			}
+			if hasEdit {
+				t.Fatalf("iter %d: refused keep left edit in stored review rules: %+v", i, stored)
+			}
+		}
 	}
 }
