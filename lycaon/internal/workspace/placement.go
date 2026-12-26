@@ -153,13 +153,13 @@ func (m *Manager) completeBranch(logicalRoot string, layout SandboxLayout) (stri
 
 // Keep a layout under the logical address so a backup can rebuild
 // the branch on a device without the placement registry.
-func (m *Manager) createPlacedSkeleton(ctx context.Context, logicalRoot, branchRoot string, layout SandboxLayout, jobID string) (*Binding, error) {
+func (m *Manager) createPlacedSkeleton(ctx context.Context, project *os.Root, logicalRoot, branchRoot string, layout SandboxLayout, jobID string) (*Binding, error) {
 	if logicalRoot != branchRoot {
 		if err := WriteJobMeta(enginepaths.MetaDirForBranchRoot(logicalRoot), jobMetaFromLayout(layout)); err != nil {
 			return nil, err
 		}
 	}
-	return m.createBranchSkeleton(ctx, branchRoot, layout, jobID)
+	return m.createBranchSkeleton(ctx, project, branchRoot, layout, jobID)
 }
 
 func branchIdentity(branchRoot string) (projectKey, jobID string) {

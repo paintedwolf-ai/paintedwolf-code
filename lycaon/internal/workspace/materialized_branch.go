@@ -219,11 +219,6 @@ func (m *Manager) settleMaterializedRuntime(ctx context.Context, branchRoot stri
 	return nil
 }
 
-func isMaterializedBranch(branchRoot string) bool {
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
-	return err == nil && meta.PreparationKind == adapter.PreparationMaterialized
-}
-
 // settleEvictedMaterializedView drops the live view of a tree retention just reclaimed.
 func (m *Manager) settleEvictedMaterializedView(ctx context.Context, branchRoot string) error {
 	clean := filepath.Clean(branchRoot)
@@ -239,7 +234,12 @@ func (m *Manager) settleEvictedMaterializedView(ctx context.Context, branchRoot 
 	}
 	m.forgetBranchViews(clean)
 	releaseBranchClaimState(clean)
-	return os.RemoveAll(filepath.Join(enginepaths.MetaDirForBranchRoot(clean), "backing"))
+	dir, err := openBranchMeta(m.stateRoot, clean)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	return dir.RemoveAll("backing")
 }
 
 const materializedGitFormat = 1
@@ -349,7 +349,7 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 		clean := filepath.Clean(tree.Root)
 		branchClaimsMu.Lock()
 		if _, known := branchClaimStates[clean]; !known {
-			meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
+			meta, err := readBranchMeta(m.stateRoot, clean)
 			if err != nil {
 				branchClaimsMu.Unlock()
 				slog.WarnContext(ctx, "materialized branch metadata unreadable", "job_id", tree.JobID, "err", err)
@@ -376,8 +376,12 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 // checkpoint exists in a restored or relocated store, it keeps that checkpoint; otherwise it
 // republishes from the materialized tree without wiping the prior metadata before publication succeeds.
 func (m *Manager) republishLostCheckpoint(ctx context.Context, branchRoot string) error {
-	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
-	meta, err := LoadJobMeta(metaDir)
+	dir, err := openBranchMeta(m.stateRoot, branchRoot)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	meta, err := loadHeldMeta(dir)
 	if err != nil || meta.LastPublishedCheckpointID == "" {
 		return err
 	}
@@ -391,7 +395,7 @@ func (m *Manager) republishLostCheckpoint(ctx context.Context, branchRoot string
 		}
 		if storeDir != meta.CheckpointStoreDir {
 			meta.CheckpointStoreDir = storeDir
-			if err := WriteJobMeta(metaDir, meta); err != nil {
+			if err := writeHeldMeta(dir, meta); err != nil {
 				return err
 			}
 		}
@@ -413,8 +417,13 @@ func (m *Manager) reopenMaterializedBranch(ctx context.Context, branchRoot, jobI
 	if err != nil {
 		return nil, err
 	}
-	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
-	meta, err := LoadJobMeta(metaDir)
+	dir, err := openBranchMeta(m.stateRoot, branchRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	metaDir := dir.Name()
+	meta, err := loadHeldMeta(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -425,7 +434,7 @@ func (m *Manager) reopenMaterializedBranch(ctx context.Context, branchRoot, jobI
 	eager := adapter.NewEagerCopyAdapter()
 	// The tree holds the result; the old backing only held what the last capture derived from it.
 	backing := filepath.Join(metaDir, "backing")
-	if err := os.RemoveAll(backing); err != nil {
+	if err := dir.RemoveAll("backing"); err != nil {
 		return nil, err
 	}
 	layout, err := layoutFromJobMeta(meta)

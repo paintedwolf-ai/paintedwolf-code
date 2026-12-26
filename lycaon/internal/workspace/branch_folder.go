@@ -99,3 +99,30 @@ func removeHeldLocks(project *os.Root, jobID string) {
 	_ = project.Remove(jobID + branchUseLockSuffix)
 	_ = project.Remove(jobID + provisionLockSuffix)
 }
+
+func openBranchMeta(stateRoot, root string) (*os.Root, error) {
+	project, err := openBranchProject(stateRoot, root, false)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = project.Close() }()
+	return workerplacement.OpenDirectory(project, filepath.Base(root)+enginepaths.JobMetaDirSuffix)
+}
+
+func readBranchMeta(stateRoot, root string) (JobMeta, error) {
+	dir, err := openBranchMeta(stateRoot, root)
+	if err != nil {
+		return JobMeta{}, err
+	}
+	defer func() { _ = dir.Close() }()
+	return loadHeldMeta(dir)
+}
+
+func readProjectMeta(project *os.Root, jobID string) (JobMeta, error) {
+	dir, err := workerplacement.OpenDirectory(project, jobID+enginepaths.JobMetaDirSuffix)
+	if err != nil {
+		return JobMeta{}, err
+	}
+	defer func() { _ = dir.Close() }()
+	return loadHeldMeta(dir)
+}

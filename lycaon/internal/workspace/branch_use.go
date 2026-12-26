@@ -11,8 +11,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/filelock"
-	"github.com/lycaon/lycaon/internal/workerplacement"
 	"github.com/lycaon/lycaon/internal/workcount"
+	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 // branchLastUsedFile lives in the .meta sibling so the stamp outlives the tree.
@@ -28,63 +28,6 @@ func TouchBranchUse(stateRoot, branchRoot string) {
 	branchRoot = strings.TrimSpace(branchRoot)
 	if branchRoot == "" {
 		return
-	}
-	if BranchVolumeAvailable(stateRoot, branchRoot) != nil {
-		return
-	}
-	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
-	if err := os.MkdirAll(metaDir, 0o700); err != nil {
-		return
-	}
-	path := filepath.Join(metaDir, branchLastUsedFile)
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		_, _ = fseffect.Replace(fseffect.ReplaceRequest{
-			Location: fseffect.PathLocation(path), Source: strings.NewReader(""), Mode: 0o600, DirMode: 0o700,
-		})
-	}
-	now := time.Now()
-	_ = os.Chtimes(path, now, now)
-}
-
-// BranchLastUsed reads the use stamp or the unstamped tree's modification time.
-func BranchLastUsed(branchRoot string) time.Time {
-	branchRoot = strings.TrimSpace(branchRoot)
-	if branchRoot == "" {
-		return time.Time{}
-	}
-	if info, err := os.Stat(filepath.Join(enginepaths.MetaDirForBranchRoot(branchRoot), branchLastUsedFile)); err == nil {
-		return info.ModTime()
-	}
-	if info, err := adapter.BoundedLstat(branchRoot); err == nil {
-		return info.ModTime()
-	}
-	return time.Time{}
-}
-
-// branchUseLocks are the in-process half of the use lease, keyed by tree root.
-var branchUseLocks = struct {
-	mu     sync.Mutex
-	byRoot map[string]*sync.RWMutex
-}{byRoot: map[string]*sync.RWMutex{}}
-
-func branchUseLock(branchRoot string) *sync.RWMutex {
-	branchUseLocks.mu.Lock()
-	defer branchUseLocks.mu.Unlock()
-	lock, ok := branchUseLocks.byRoot[branchRoot]
-	if !ok {
-		lock = &sync.RWMutex{}
-		branchUseLocks.byRoot[branchRoot] = lock
-	}
-	return lock
-}
-
-// AcquireBranchUse takes a shared lease on the branch tree. Eviction cannot
-// proceed while any lease is held, so readers hold one for as long as they
-// read. The wait is bounded only by ctx.
-func AcquireBranchUse(ctx context.Context, stateRoot, branchRoot string) (release func(), err error) {
-	branchRoot, err = cleanBranchRoot(branchRoot)
-	if err != nil {
-		return nil, err
 	}
 	project, err := openBranchProject(stateRoot, branchRoot, true)
 	if err != nil {

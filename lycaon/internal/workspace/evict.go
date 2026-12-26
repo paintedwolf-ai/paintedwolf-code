@@ -56,7 +56,7 @@ func removeEvictedTree(ctx context.Context, project *os.Root, branchRoot string)
 		return err
 	}
 	defer func() { _ = meta.Close() }()
-	if err := markHeldIncomplete(meta); err != nil {
+	if err := setSnapshotComplete(meta, false); err != nil {
 		return fmt.Errorf("evict worker branch: %w", err)
 	}
 	if err := project.RemoveAll(jobID); err != nil {
@@ -89,7 +89,7 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 		return SandboxLayout{}, err
 	}
 	defer releasePrep()
-	release, err := acquireWorkspaceProvisionLock(ctx, branchRoot)
+	project, release, err := acquireWorkspaceProvisionLock(ctx, m.stateRoot, branchRoot)
 	if err != nil {
 		return SandboxLayout{}, err
 	}
@@ -97,7 +97,7 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if layout, err := LoadBranchLayout(branchRoot); err == nil {
 		return layout, nil
 	}
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
+	meta, err := readProjectMeta(project, filepath.Base(branchRoot))
 	if err != nil {
 		return SandboxLayout{}, fmt.Errorf("rebuild worker branch: %w", err)
 	}
@@ -105,15 +105,20 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	binding, err := m.createBranchSkeleton(ctx, branchRoot, layout, jobIDForBranch(branchRoot))
+	binding, err := m.createBranchSkeleton(ctx, project, branchRoot, layout, jobIDForBranch(branchRoot))
 	if err != nil {
 		return SandboxLayout{}, err
 	}
 	if err := restore(ctx, layout, binding.Root); err != nil {
-		_ = os.RemoveAll(binding.Root)
+		_ = project.RemoveAll(binding.ID)
 		return SandboxLayout{}, err
 	}
-	if err := markSnapshotComplete(enginepaths.MetaDirForBranchRoot(binding.Root)); err != nil {
+	dir, err := workerplacement.OpenDirectory(project, binding.ID+enginepaths.JobMetaDirSuffix)
+	if err != nil {
+		return SandboxLayout{}, err
+	}
+	defer func() { _ = dir.Close() }()
+	if err := setSnapshotComplete(dir, true); err != nil {
 		return SandboxLayout{}, err
 	}
 	m.advanceIncarnation(binding.Root)

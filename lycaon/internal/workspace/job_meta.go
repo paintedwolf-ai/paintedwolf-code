@@ -144,11 +144,16 @@ func loadHeldMeta(dir *os.Root) (JobMeta, error) {
 	return decodeJobMeta(raw)
 }
 
-func markHeldIncomplete(dir *os.Root) error {
+func setSnapshotComplete(dir *os.Root, complete bool) error {
 	meta, err := loadHeldMeta(dir)
-	if err != nil || !meta.SnapshotComplete {
+	if err != nil || meta.SnapshotComplete == complete {
 		return err
 	}
+	meta.SnapshotComplete = complete
+	return writeHeldMeta(dir, meta)
+}
+
+func writeHeldMeta(dir *os.Root, meta JobMeta) error {
 	parent, err := dir.Open(".")
 	if err != nil {
 		return err
@@ -158,7 +163,6 @@ func markHeldIncomplete(dir *os.Root) error {
 	if err != nil {
 		return err
 	}
-	meta.SnapshotComplete = false
 	return writeJobMeta(dir.Name(), meta, identity)
 }
 
@@ -216,15 +220,6 @@ func normalizeLoadedJobMeta(meta *JobMeta) error {
 		}
 	}
 	return nil
-}
-
-func markSnapshotComplete(metaDir string) error {
-	meta, err := LoadJobMeta(metaDir)
-	if err != nil {
-		return err
-	}
-	meta.SnapshotComplete = true
-	return WriteJobMeta(metaDir, meta)
 }
 
 func jobMetaFromLayout(layout SandboxLayout) JobMeta {

@@ -34,7 +34,8 @@ func discoverRecordedViews(ctx context.Context, branchRoot string) ([]discovered
 	var refused []recovery.WorkerRuntimeReport
 	seen := make(map[string]struct{})
 	for _, tree := range trees {
-		view, ok, err := recordedViewForBranch(branchRoot, tree.JobID, tree.Root)
+		meta, err := readBranchMeta(filepath.Dir(branchRoot), tree.Root)
+		view, ok, err := recordedViewForBranch(branchRoot, tree.JobID, tree.Root, meta, err)
 		if err != nil {
 			refused = append(refused, recovery.WorkerRuntimeReport{
 				WorkerID: tree.JobID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
@@ -113,8 +114,7 @@ func connectionMountPaths(connections []adapter.RecordedConnection) []string {
 
 // recordedViewForBranch reports a branch's mounted view from its job metadata. Materialized
 // trees need no settlement: nothing but their own tree holds their state.
-func recordedViewForBranch(branchRoot, jobID, root string) (recovery.RecordedView, bool, error) {
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+func recordedViewForBranch(branchRoot, jobID, root string, meta JobMeta, err error) (recovery.RecordedView, bool, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return recovery.RecordedView{}, false, nil
 	}
@@ -212,7 +212,7 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 		report := coord.RecoverWorkerRuntime(ctx, workerID)
 		if report.Deletable() && report.HadRuntime {
 			if root, ok := roots[workerID]; ok {
-				if err := markBranchNeedsRebuild(root); err != nil {
+				if err := markBranchNeedsRebuild(m.stateRoot, root); err != nil {
 					report.Disposition, report.Reason, report.Err = recovery.RuntimeUnresolved, recovery.ReasonSalvageFailed, err
 				}
 			}
@@ -234,17 +234,13 @@ func logWorkerRecovery(ctx context.Context, report recovery.WorkerRuntimeReport)
 }
 
 // markBranchNeedsRebuild records that a mounted tree's content left with its mount.
-func markBranchNeedsRebuild(root string) error {
-	metaDir := enginepaths.MetaDirForBranchRoot(root)
-	meta, err := LoadJobMeta(metaDir)
+func markBranchNeedsRebuild(stateRoot, root string) error {
+	dir, err := openBranchMeta(stateRoot, root)
 	if err != nil {
 		return err
 	}
-	if !meta.SnapshotComplete {
-		return nil
-	}
-	meta.SnapshotComplete = false
-	return WriteJobMeta(metaDir, meta)
+	defer func() { _ = dir.Close() }()
+	return setSnapshotComplete(dir, false)
 }
 
 // SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view
@@ -253,10 +249,11 @@ func (m *Manager) SettleBranchRuntime(ctx context.Context, jobID, root string) e
 	if m.recovery == nil {
 		return nil
 	}
-	if isMaterializedBranch(root) {
+	meta, err := readBranchMeta(m.stateRoot, root)
+	if err == nil && meta.PreparationKind == adapter.PreparationMaterialized {
 		return m.settleMaterializedRuntime(ctx, root)
 	}
-	view, recorded, err := recordedViewForBranch(m.branchRoot, jobID, root)
+	view, recorded, err := recordedViewForBranch(m.branchRoot, jobID, root, meta, err)
 	if err != nil {
 		return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
 			WorkerID: jobID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
@@ -324,7 +321,12 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 	if journal.LastPublishedCheckpointID == "" {
 		return false, nil
 	}
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+	project, err := openBranchProject(m.stateRoot, root, false)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = project.Close() }()
+	meta, err := readProjectMeta(project, filepath.Base(root))
 	if err != nil {
 		return false, err
 	}
@@ -367,7 +369,7 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 			return true, nil
 		}
 		m.recordBranchViews(root, choice, result.PreparedView)
-		if err := markSnapshotCompleteWithClaim(root, choice, result.PreparedView, nil, nil); err != nil {
+		if err := markSnapshotCompleteWithClaim(project, root, choice, result.PreparedView, nil, nil); err != nil {
 			return false, err
 		}
 		if journal.LastPublishedCheckpointID != "" {

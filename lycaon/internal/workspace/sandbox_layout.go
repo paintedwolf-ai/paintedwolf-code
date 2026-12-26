@@ -175,7 +175,7 @@ func createWorkerWorkspaceFromSources(
 	}
 	defer releasePrep()
 	logicalRoot := m.jobRoot(keyPath, jobID)
-	release, err := acquireWorkspaceProvisionLock(ctx, logicalRoot)
+	project, release, err := acquireWorkspaceProvisionLock(ctx, m.stateRoot, logicalRoot)
 	if err != nil {
 		return nil, SandboxLayout{}, err
 	}
@@ -198,22 +198,26 @@ func createWorkerWorkspaceFromSources(
 		return nil, SandboxLayout{}, errors.Join(err, decision.Rollback(ctx, m.stateRoot))
 	}
 	if branchRoot != logicalRoot {
-		releasePlaced, err := acquireWorkspaceProvisionLock(ctx, branchRoot)
+		var releasePlaced func()
+		project, releasePlaced, err = acquireWorkspaceProvisionLock(ctx, m.stateRoot, branchRoot)
 		if err != nil {
 			return nil, SandboxLayout{}, errors.Join(err, decision.Rollback(ctx, m.stateRoot))
 		}
 		defer releasePlaced()
 	}
-	binding, err := m.createPlacedSkeleton(ctx, logicalRoot, branchRoot, layout, jobID)
+	binding, err := m.createPlacedSkeleton(ctx, project, logicalRoot, branchRoot, layout, jobID)
 	if err != nil {
 		if branchRoot != logicalRoot {
-			removeBranchLocks(branchRoot)
+			if changed := checkProject(project); changed != nil {
+				return nil, SandboxLayout{}, errors.Join(err, changed)
+			}
+			removeHeldLocks(project, jobID)
 			return nil, SandboxLayout{}, errors.Join(err, forgetPlacedBranch(context.WithoutCancel(ctx), m.stateRoot, branchRoot))
 		}
 		return nil, SandboxLayout{}, err
 	}
 	binding.Preparation = placementPreparation(decision)
-	if err := snapshotSourceRoots(ctx, m, binding, sources.Roots, parentCheckpointID, decision); err != nil {
+	if err := snapshotSourceRoots(ctx, m, project, binding, sources.Roots, parentCheckpointID, decision); err != nil {
 		return nil, SandboxLayout{}, errors.Join(err, m.DestroyWorkerWorkspace(context.WithoutCancel(ctx), binding))
 	}
 	return binding, layout, nil
@@ -251,7 +255,7 @@ func completeBranchMatchesLayout(branchRoot string, want SandboxLayout) bool {
 
 // snapshotSourceRoots gives a worker its one provider. A copy that passes its budget has cleaned up
 // after itself, so the rule runs again knowing that and moves on to the mount.
-func snapshotSourceRoots(ctx context.Context, m *Manager, binding *Binding, sources []projectroot.RootRef, parentCheckpointID string, decision workerplacement.Decision) error {
+func snapshotSourceRoots(ctx context.Context, m *Manager, project *os.Root, binding *Binding, sources []projectroot.RootRef, parentCheckpointID string, decision workerplacement.Decision) error {
 	services, err := m.layered() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if err != nil {
 		return err
@@ -278,6 +282,9 @@ func snapshotSourceRoots(ctx context.Context, m *Manager, binding *Binding, sour
 		var view *adapter.PreparedView
 		var cv *claim.ClaimedView
 		prepare := func(ctx context.Context, parents recovery.StackedParents) (*adapter.PreparedView, error) {
+			if err := checkProject(project); err != nil {
+				return nil, err
+			}
 			var prepErr error
 			if choice.Facts.PreparationKind == adapter.PreparationMounted {
 				view, cv, prepErr = prepareMountedWorkspaceView(ctx, m, binding, sources, choice, parents)
@@ -298,7 +305,7 @@ func snapshotSourceRoots(ctx context.Context, m *Manager, binding *Binding, sour
 			})
 		}
 		if errors.As(err, &overrun) && choice.CopyBudget != nil {
-			if err := restoreBranchDirectories(binding, sources); err != nil {
+			if err := createBranchDirectories(project, binding.ID, sources); err != nil {
 				return classifyProvisionError(err)
 			}
 			continue
@@ -313,7 +320,7 @@ func snapshotSourceRoots(ctx context.Context, m *Manager, binding *Binding, sour
 			UnreadableEntries: view.Materialize.UnreadableEntries, NotClonableReason: decision.Reason,
 		})
 		m.recordBranchViews(binding.Root, choice, view)
-		err = markSnapshotCompleteWithClaim(binding.Root, choice, view, cv, hints)
+		err = markSnapshotCompleteWithClaim(project, binding.Root, choice, view, cv, hints)
 		if err == nil {
 			m.advanceIncarnation(binding.Root)
 		}
@@ -322,9 +329,16 @@ func snapshotSourceRoots(ctx context.Context, m *Manager, binding *Binding, sour
 	}
 }
 
-// restoreBranchDirectories puts back the empty directories a cleaned-up copy took with it.
-func restoreBranchDirectories(binding *Binding, sources []projectroot.RootRef) error {
-	if err := os.MkdirAll(binding.Root, 0o750); err != nil {
+func createBranchDirectories(project *os.Root, name string, sources []projectroot.RootRef) error {
+	if err := project.Mkdir(name, 0o750); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	tree, err := workerplacement.OpenDirectory(project, name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tree.Close() }()
+	if err := checkProject(project); err != nil {
 		return err
 	}
 	if len(sources) == 1 {
@@ -335,7 +349,7 @@ func restoreBranchDirectories(binding *Binding, sources []projectroot.RootRef) e
 		if err != nil {
 			return err
 		}
-		if err := os.MkdirAll(filepath.Join(binding.Root, dir), 0o750); err != nil {
+		if err := tree.MkdirAll(dir, 0o750); err != nil {
 			return err
 		}
 	}
