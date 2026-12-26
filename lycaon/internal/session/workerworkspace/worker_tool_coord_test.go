@@ -75,8 +75,6 @@ func TestBeforeWorkerWriteReportsAutomaticOverlapOncePerPairAndFile(t *testing.T
 		projB := filepath.Join(t.TempDir(), "proj-b")
 		testdbseed.InsertSessionWithRoot(t, rawDB, "chat-1", testdbseed.DefaultProjectID, projA)
 		testdbseed.InsertSession(t, rawDB, "chat-2", testdbseed.DefaultProjectID)
-		_, err := rawDB.ExecContext(t.Context(), `UPDATE sessions SET workspace_path = ? WHERE id = ?`, projA, "chat-2")
-		testutil.FailErr(t, "set chat-2 workspace_path", err)
 		testdbseed.InsertSessionWithRoot(t, rawDB, "other-proj-chat", "proj-b", projB)
 		calls := call.NewSQLManager(rawDB, staticSessionProjectDirs{
 			"chat-1":          projA,
