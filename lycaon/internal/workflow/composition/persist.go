@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/conditions"
@@ -156,28 +157,31 @@ func (p *Persister) Persist(ctx context.Context, req PersistRequest) (*PersistRe
 	if triggerOverride != "" {
 		effective.Trigger = triggerOverride
 	}
-	if trigger := strings.TrimSpace(effective.Trigger); trigger != "" {
-		if collision := p.checkTriggerCollision(projectDir, workflowdef.ManifestKey(workflowID, version), trigger); collision != nil {
-			return nil, collision
-		}
-	}
 	yamlOut, err := projectManifestYAML(rec.AuthoredYAML, triggerOverride, effective)
 	if err != nil {
 		return nil, err
 	}
 	path := ProjectWorkflowOverlayPath(featureDir)
-	issues, err := workflowcatalog.ValidatePublication(projectDir, path, []byte(yamlOut))
-	if err != nil {
-		return nil, err
-	}
-	if len(issues) > 0 {
-		return nil, &ComposeValidationFailed{Errors: issues}
+	validatePublication := func() error {
+		if trigger := strings.TrimSpace(effective.Trigger); trigger != "" {
+			if collision := p.checkTriggerCollision(projectDir, workflowdef.ManifestKey(workflowID, version), trigger); collision != nil {
+				return collision
+			}
+		}
+		issues, vErr := workflowcatalog.ValidatePublication(projectDir, path, []byte(yamlOut))
+		if vErr != nil {
+			return vErr
+		}
+		if len(issues) > 0 {
+			return &ComposeValidationFailed{Errors: issues}
+		}
+		return nil
 	}
 	target := fseffect.Location{
 		Root: filepath.Join(projectDir, settingsoverlay.DirName(), "workflows", featureDir),
 		Rel:  config.WorkflowManifestName,
 	}
-	if err := publishManifest(ctx, target, PersistFile{Rel: path, After: []byte(yamlOut)}, req.Review); err != nil {
+	if err := publishManifest(ctx, projectDir, target, PersistFile{Rel: path, After: []byte(yamlOut)}, req.Review, validatePublication); err != nil {
 		return nil, err
 	}
 	if err := p.SessionStore.DeletePublished(ctx, *rec); err != nil {
@@ -193,13 +197,72 @@ func (p *Persister) Persist(ctx context.Context, req PersistRequest) (*PersistRe
 
 var errManifestMoved = errors.New("the project workflow changed during its review")
 
+type projectPublishLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+var (
+	projectPublishLocksMu sync.Mutex
+	projectPublishLocks   = map[string]*projectPublishLock{}
+)
+
+// lockProjectPublish serializes workflow publication commits within one project
+// so concurrent publications cannot both pass trigger or catalog checks.
+func lockProjectPublish(projectDir string) func() {
+	key := filepath.Clean(projectDir)
+	if abs, err := filepath.Abs(key); err == nil {
+		key = abs
+	}
+	projectPublishLocksMu.Lock()
+	entry := projectPublishLocks[key]
+	if entry == nil {
+		entry = &projectPublishLock{}
+		projectPublishLocks[key] = entry
+	}
+	entry.refs++
+	projectPublishLocksMu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		projectPublishLocksMu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(projectPublishLocks, key)
+		}
+		projectPublishLocksMu.Unlock()
+	}
+}
+
 // publishManifest replaces target with file.After once review admits it over the
-// current file. A file that moves while a person decides is reviewed again.
-func publishManifest(ctx context.Context, target fseffect.Location, file PersistFile, review func(context.Context, PersistFile) error) error {
+// current file. Trigger and project-catalog checks run before each review and
+// again under the project's publication lock right before replacement. A file
+// that moves while a person decides is reviewed again.
+func publishManifest(
+	ctx context.Context,
+	projectDir string,
+	target fseffect.Location,
+	file PersistFile,
+	review func(context.Context, PersistFile) error,
+	validate func() error,
+) error {
 	if review == nil {
-		return replaceManifest(target, file.After, nil)
+		unlock := lockProjectPublish(projectDir)
+		defer unlock()
+		return replaceManifest(target, file.After, func(fseffect.Target, fseffect.Result) error {
+			if validate != nil {
+				return validate()
+			}
+			return nil
+		})
 	}
 	for {
+		if validate != nil {
+			if err := validate(); err != nil {
+				return err
+			}
+		}
 		var err error
 		if file.Before, file.Exists, err = readManifest(target); err != nil {
 			return err
@@ -207,13 +270,21 @@ func publishManifest(ctx context.Context, target fseffect.Location, file Persist
 		if err := review(ctx, file); err != nil {
 			return err
 		}
+		unlock := lockProjectPublish(projectDir)
 		err = replaceManifest(target, file.After, func(fseffect.Target, fseffect.Result) error {
 			current, exists, err := readManifest(target)
 			if err == nil && (exists != file.Exists || !bytes.Equal(current, file.Before)) {
 				return errManifestMoved
 			}
-			return err
+			if err != nil {
+				return err
+			}
+			if validate != nil {
+				return validate()
+			}
+			return nil
 		})
+		unlock()
 		if !errors.Is(err, errManifestMoved) {
 			return err
 		}
