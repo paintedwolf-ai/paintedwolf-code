@@ -215,13 +215,16 @@ def read_stored_io_state(queue):
     return read_stored_io_state_path(io_pressure_path(queue))
 
 
-def record_io_sample(queue, *, now=None, avg60=None, platform_name=None, dedicated=False):
+_UNSET = object()
+
+
+def record_io_sample(queue, *, now=None, avg60=_UNSET, platform_name=None, dedicated=False):
     """Advance and persist the stored IO pressure state under the caller's queue lock (no daemon)."""
     at = time.time() if now is None else float(now)
     platform = sys.platform if platform_name is None else platform_name
     if dedicated or platform != "linux":
         return evaluate_stored_io_state(initial_io_state(), now=at, platform_name=platform, dedicated=dedicated)
-    value = read_io_some_avg60() if avg60 is None else avg60
+    value = read_io_some_avg60() if avg60 is _UNSET else avg60
     updated = advance_io_state(read_stored_io_state(queue), at, value)
     write_json(io_pressure_path(queue), updated)
     return evaluate_stored_io_state(updated, now=at, platform_name=platform, dedicated=dedicated)
