@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -126,7 +127,7 @@ func restartAtEachWrite(t *testing.T, volume *testvolume.Volume) {
 				root := seedPreparation(t, f, id, step, volume != nil)
 				f.boot()
 				recovered, err := claim(false)
-				if step == "checkpoint" {
+				if owner == "job" && step == "checkpoint" {
 					if !errors.Is(err, workspace.ErrBranchRetained) {
 						t.Fatalf("checkpoint accepted: %v", err)
 					}
@@ -134,7 +135,22 @@ func restartAtEachWrite(t *testing.T, volume *testvolume.Volume) {
 					return
 				}
 				testutil.FailErr(t, "reclaim without sweep", err)
-				if recovered != root {
+				if owner == "lane" {
+					if recovered == root || (enginepaths.WorkerPlacementFolderOf(recovered) != "") != (volume != nil) {
+						t.Fatalf("expected a fresh lane on the project disk, got %s after %s", recovered, root)
+					}
+					if step == "snapshot" || step == "complete" || step == "checkpoint" {
+						assertBranchBytes(t, root, "interrupted")
+					}
+					if step == "checkpoint" {
+						meta, err := workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+						testutil.FailErr(t, "read retained checkpoint", err)
+						if meta.LastPublishedCheckpointID != "retained" {
+							t.Fatalf("lost checkpoint: %+v", meta)
+						}
+					}
+					root = recovered
+				} else if recovered != root {
 					t.Fatalf("recovered %s, want %s", recovered, root)
 				}
 				assertBranchBytes(t, root, "trunk\n")
@@ -176,7 +192,7 @@ func restartClaim(t *testing.T, f *engineFixture, owner string) (string, func(bo
 		Name: "worker", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
 	})
 	testutil.FailErr(t, "create worker", err)
-	return w.WorkerID + ".1", func(bound bool) (string, error) {
+	return uuid.NewString(), func(bound bool) (string, error) {
 		s := workerlane.New(f.engine.Workspace, f.engine.Records)
 		b, err := s.Admit(t.Context(), workerlane.Request{
 			Actor: actor, Op: workerrecords.Op{ID: "prepare"}, WorkerID: w.WorkerID,
