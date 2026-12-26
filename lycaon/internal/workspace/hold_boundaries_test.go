@@ -169,7 +169,24 @@ func TestPlacedMirrorReleasePreservesUnverifiedLogicalData(t *testing.T) {
 			case "attached", "detached", "other project", "other view", "completed", "completed attached":
 				testutil.FailErr(t, "write unrelated contents", os.WriteFile(filepath.Join(metaDir, "saved"), []byte("work"), 0o600))
 			}
+			logical := enginepaths.JobBranchDir(branches, project, job)
+			locks := map[string]os.FileInfo{}
+			for _, name := range []string{logical + provisionLockSuffix, logical + branchUseLockSuffix} {
+				testutil.FailErr(t, "create logical lock", os.WriteFile(name, nil, 0o600))
+				locks[name], err = os.Lstat(name)
+				testutil.FailErr(t, "identify logical lock", err)
+			}
 			testutil.FailErr(t, "forget physical branch", forgetPlacedBranch(ctx, state, physical))
+			for name, before := range locks {
+				after, err := os.Lstat(name)
+				if variant == "mirror" {
+					if !os.IsNotExist(err) {
+						t.Errorf("cleared mirror left lock %s: %v", name, err)
+					}
+				} else if err != nil || !os.SameFile(before, after) {
+					t.Errorf("retained mirror lost lock %s: %v", name, err)
+				}
+			}
 			if _, still, err := workerplacement.PhysicalBranchRoot(state, key, job); err != nil || still {
 				t.Fatalf("placement remained=%v error=%v", still, err)
 			}
