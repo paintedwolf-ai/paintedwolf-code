@@ -206,7 +206,6 @@ func settleMaterializedBranchView(ctx context.Context, view *branchLayeredView) 
 	return view.services.recovery.ForgetReleasedView(view.workerID, view.viewID)
 }
 
-// A rebuilt copy has a recorded connection even though it has no mount.
 func (m *Manager) settleMaterializedRuntime(ctx context.Context, branchRoot string) error {
 	clean := filepath.Clean(branchRoot)
 	branchClaimsMu.RLock()

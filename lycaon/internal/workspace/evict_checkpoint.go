@@ -52,22 +52,19 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string, save
 		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
 	if err := evictTree(ctx, branchRoot, func(clear func(BranchEvidence) error) error {
-		// Recovery registers a connection even for a copy. Settle it
-		// under exclusive use before asking for disconnected storage.
 		materialized := isMaterializedBranch(branchRoot)
-		if materialized {
-			if err := m.settleMaterializedRuntime(ctx, branchRoot); err != nil {
-				return err
-			}
-		}
 		if err := storageForBranch(m.branchRoot, branchRoot, coord).evictCheckpointStorage(ctx, clear); err != nil {
 			return err
 		}
-		releaseBranchClaimState(branchRoot)
-		if materialized {
-			return os.RemoveAll(filepath.Join(enginepaths.MetaDirForBranchRoot(branchRoot), enginepaths.WorkerBacking.Name()))
+		if !materialized {
+			releaseBranchClaimState(branchRoot)
+			return nil
 		}
-		return nil
+		// A refused eviction must leave the copy able to publish.
+		if err := m.settleMaterializedRuntime(ctx, branchRoot); err != nil {
+			return err
+		}
+		return os.RemoveAll(filepath.Join(enginepaths.MetaDirForBranchRoot(branchRoot), enginepaths.WorkerBacking.Name()))
 	}); err != nil {
 		if errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
 			return fmt.Errorf("%w: %w", ErrBranchRetained, err)
