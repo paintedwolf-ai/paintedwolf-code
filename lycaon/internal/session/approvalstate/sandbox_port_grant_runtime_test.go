@@ -61,7 +61,7 @@ func TestPortGrantRuntimeViewSemantics(t *testing.T) {
 func TestPortGrantRuntimeGuards(t *testing.T) {
 	t.Parallel()
 	rt := NewSandboxPortGrantRuntime()
-	key := mustAskKey(t, PortAskKey(PortGrantKey([]uint16{8000})))
+	key := mustAskKey(t, PortAskKey, PortGrantKey([]uint16{8000}))
 
 	action, _ := rt.Begin("chat", key, "call1")
 	if action != SandboxAskMint {

@@ -9,10 +9,11 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 )
 
-func mustAskKey(t *testing.T, key AskKey, err error) AskKey {
+func mustAskKey(t *testing.T, fn func(string) (AskKey, error), raw string) AskKey {
 	t.Helper()
+	key, err := fn(raw)
 	if err != nil {
-		t.Fatalf("construct ask key: %v", err)
+		t.Fatalf("construct ask key %q: %v", raw, err)
 	}
 	return key
 }
@@ -20,8 +21,8 @@ func mustAskKey(t *testing.T, key AskKey, err error) AskKey {
 // Matching calls join an open card; settled cards release the reservation.
 func TestAskGuardCoalescesAcrossBothRuntimes(t *testing.T) {
 	t.Parallel()
-	writeKey := mustAskKey(t, WritePathAskKey("/tmp/root"))
-	portKey := mustAskKey(t, PortAskKey("3000"))
+	writeKey := mustAskKey(t, WritePathAskKey, "/tmp/root")
+	portKey := mustAskKey(t, PortAskKey, "3000")
 	for _, tc := range []struct {
 		name string
 		gate func() AskGate
@@ -60,8 +61,8 @@ func TestAskGuardKeepsCapabilitiesApart(t *testing.T) {
 	// One guard per capability: denying a write root leaves a listener ask open.
 	paths := NewSandboxPathGrantRuntime()
 	listens := NewSandboxPortGrantRuntime()
-	writeKey := mustAskKey(t, WritePathAskKey("/tmp/root"))
-	portKey := mustAskKey(t, PortAskKey("any"))
+	writeKey := mustAskKey(t, WritePathAskKey, "/tmp/root")
+	portKey := mustAskKey(t, PortAskKey, "any")
 
 	paths.Begin("root", writeKey, "call-1")
 	paths.Finish("root", writeKey)
@@ -97,8 +98,8 @@ func TestAskKeyRejectsInvalidAndSeparatesKinds(t *testing.T) {
 		t.Fatalf("Begin invalid key = %v, want SandboxAskInvalidKey", begin)
 	}
 
-	writeKey := mustAskKey(t, WritePathAskKey("/tmp/dir-test"))
-	createKey := mustAskKey(t, CreateDirectoryAskKey("/tmp/dir-test"))
+	writeKey := mustAskKey(t, WritePathAskKey, "/tmp/dir-test")
+	createKey := mustAskKey(t, CreateDirectoryAskKey, "/tmp/dir-test")
 	rt.RegisterPending("root", createKey, "cp-create")
 	if begin, existing := rt.Begin("root", createKey, "call-c"); begin != SandboxAskJoin || existing != "cp-create" {
 		t.Fatalf("create-dir join = %v/%q, want join cp-create", begin, existing)
@@ -107,7 +108,7 @@ func TestAskKeyRejectsInvalidAndSeparatesKinds(t *testing.T) {
 		t.Fatalf("plain write beside pending create-dir = %v, want mint", begin)
 	}
 
-	cpKey := mustAskKey(t, ControlPlaneAskKey("digest-1"))
+	cpKey := mustAskKey(t, ControlPlaneAskKey, "digest-1")
 	if cpKey.SharesCard() {
 		t.Fatal("control-plane key reported SharesCard() = true, want false")
 	}
@@ -150,7 +151,7 @@ func TestPathRuntimeReadsWriteAndReadGrantsFromGateSource(t *testing.T) {
 func TestReleaseRunClearsPendingReviews(t *testing.T) {
 	t.Parallel()
 	runtime := NewSandboxPathGrantRuntime()
-	key := mustAskKey(t, WritePathAskKey("/tmp/denied"))
+	key := mustAskKey(t, WritePathAskKey, "/tmp/denied")
 	runtime.Begin("root", key, "call-1")
 	runtime.Finish("root", key)
 
@@ -165,7 +166,7 @@ func TestReleaseRunClearsPendingReviews(t *testing.T) {
 // share a grant through a common bucket.
 func TestSessionlessAsksNeverShareAGrant(t *testing.T) {
 	t.Parallel()
-	writeKey := mustAskKey(t, WritePathAskKey("/tmp/root"))
+	writeKey := mustAskKey(t, WritePathAskKey, "/tmp/root")
 	for _, blank := range []string{"", " ", "\t"} {
 		paths := NewSandboxPathGrantRuntime()
 		ports := NewSandboxPortGrantRuntime()
@@ -207,7 +208,7 @@ func TestSessionlessAsksNeverShareAGrant(t *testing.T) {
 func TestEnterAskClosesWaitableEndWhenLastCallerLeavesOrSessionForgotten(t *testing.T) {
 	t.Parallel()
 	rt := NewSandboxPathGrantRuntime()
-	key := mustAskKey(t, WritePathAskKey("/tmp/overlap-root"))
+	key := mustAskKey(t, WritePathAskKey, "/tmp/overlap-root")
 	if done := rt.ActiveAskDone("sess-1", key); done != nil {
 		t.Fatalf("ActiveAskDone before EnterAsk = %v, want nil", done)
 	}

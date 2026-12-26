@@ -2152,7 +2152,7 @@ func TestDecisionBetweenPrepareAndPublishPortsAndControlPlane(t *testing.T) {
 			target := filepath.Join(outsideDir, "config.yaml")
 			binding := confine.ControlPlaneAccessBinding{
 				Path: target, ResolvedPath: target, Access: confine.AccessRead,
-				Subject: confine.ControlPlaneStateTree, EntryIdentity: "inode:1",
+				Subject: confine.ControlPlaneStateTree, ParentIdentity: "parent-1", EntryIdentity: "inode:1",
 			}
 			in := controlPlaneReviewInput{
 				identity:   confine.ControlPlaneInvocation{ProjectID: "proj-1", SessionID: "sess-1", ToolCallID: "call-cp", ExecutionID: "exec-cp"},
@@ -2336,7 +2336,7 @@ func TestTypedAskKeysMissingFolderSymlinkAndControlPlane(t *testing.T) {
 		target := filepath.Join(outsideDir, "host-config.yaml")
 		binding := confine.ControlPlaneAccessBinding{
 			Path: target, ResolvedPath: target, Access: confine.AccessRead,
-			Subject: confine.ControlPlaneStateTree, EntryIdentity: "inode:2",
+			Subject: confine.ControlPlaneStateTree, ParentIdentity: "parent-1", EntryIdentity: "inode:2",
 		}
 		mkInput := func(callID string) controlPlaneReviewInput {
 			return controlPlaneReviewInput{
