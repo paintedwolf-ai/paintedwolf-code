@@ -23,25 +23,43 @@ import (
 // materialized view's stat capture against its pristine tree. Each answer reports false when the
 // branch has no view, and the caller falls back to the branch's baseline.
 
-// branchView is the view behind a branch, with its core.
-func branchView(ctx context.Context, stateRoot, branchRoot string) (*adapter.PreparedView, bool, error) {
+// Only the read that reopened a disconnected copy owns its view.
+type branchRead struct {
+	*adapter.PreparedView
+	temporary bool
+}
+
+func (r *branchRead) close(ctx context.Context, result *error) {
+	if !r.temporary {
+		parkIdleView(r.PreparedView)
+		return
+	}
+	if _, err := adapter.NewEagerCopyAdapter().Release(context.WithoutCancel(ctx), r.ViewID); err != nil {
+		*result = errors.Join(*result, err)
+	}
+}
+
+func branchView(ctx context.Context, stateRoot, branchRoot string) (*branchRead, bool, error) {
 	if view, _, _, ok := LookupBranchPreparedView(branchRoot); ok && view != nil && view.Core != nil {
-		return view, true, nil
+		return &branchRead{PreparedView: view}, true, nil
 	}
 	view, ok, err := materializedViewOf(ctx, stateRoot, branchRoot, nil)
-	if err != nil || !ok || view == nil || view.Core == nil {
-		return nil, false, err
+	if err != nil || !ok {
+		return nil, ok, err
+	}
+	if view == nil || view.Core == nil {
+		return nil, true, fmt.Errorf("no readable view for %s", branchRoot)
 	}
 	return view, true, nil
 }
 
 // BranchTreeChanges lists the files a layered branch changed against its base, with how each changed.
-func BranchTreeChanges(ctx context.Context, stateRoot, branchRoot string, roots []projectroot.RootRef) ([]workspacebaseline.Change, bool, error) {
+func BranchTreeChanges(ctx context.Context, stateRoot, branchRoot string, roots []projectroot.RootRef) (_ []workspacebaseline.Change, _ bool, err error) {
 	view, ok, err := branchView(ctx, stateRoot, branchRoot)
 	if !ok || err != nil {
 		return nil, ok, err
 	}
-	defer parkIdleView(view)
+	defer view.close(ctx, &err)
 	var changes []workspacebaseline.Change
 	add := func(qp layeredfs.QualifiedPath, kind workspacebaseline.ChangeKind) {
 		if consumer.IsInternalStoragePath(qp.Rel) {
@@ -141,12 +159,12 @@ func viewChangeKind(core *layeredfs.Core, qp layeredfs.QualifiedPath, abs string
 }
 
 // BranchPathChange compares one path of a layered branch with its base, reading only that path.
-func BranchPathChange(ctx context.Context, stateRoot, branchRoot string, roots []projectroot.RootRef, path string) (workspacebaseline.PathComparison, bool, error) {
+func BranchPathChange(ctx context.Context, stateRoot, branchRoot string, roots []projectroot.RootRef, path string) (_ workspacebaseline.PathComparison, _ bool, err error) {
 	view, ok, err := branchView(ctx, stateRoot, branchRoot)
 	if !ok || err != nil {
 		return workspacebaseline.PathComparison{}, ok, err
 	}
-	defer parkIdleView(view)
+	defer view.close(ctx, &err)
 	loc, err := workspacebaseline.LocateInBranch(roots, branchRoot, path)
 	if err != nil {
 		return workspacebaseline.PathComparison{}, true, err
@@ -177,12 +195,12 @@ func BranchPathChange(ctx context.Context, stateRoot, branchRoot string, roots [
 }
 
 // BranchMovesUnchanged names the moves whose live file holds the bytes the base held at the source.
-func BranchMovesUnchanged(ctx context.Context, stateRoot, branchRoot string, roots []projectroot.RootRef, moves []workspacebaseline.PathMove) (map[workspacebaseline.PathMove]bool, bool, error) {
+func BranchMovesUnchanged(ctx context.Context, stateRoot, branchRoot string, roots []projectroot.RootRef, moves []workspacebaseline.PathMove) (_ map[workspacebaseline.PathMove]bool, _ bool, err error) {
 	view, ok, err := branchView(ctx, stateRoot, branchRoot)
 	if !ok || err != nil {
 		return nil, ok, err
 	}
-	defer parkIdleView(view)
+	defer view.close(ctx, &err)
 	unchanged := make(map[workspacebaseline.PathMove]bool, len(moves))
 	for _, move := range moves {
 		from, err := workspacebaseline.LocateInBranch(roots, branchRoot, move.From)

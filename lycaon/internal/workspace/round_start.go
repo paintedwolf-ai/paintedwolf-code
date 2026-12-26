@@ -48,6 +48,7 @@ func changesSincePublication(ctx context.Context, stateRoot, root, id string) (p
 	if !ok {
 		return nil, fmt.Errorf("worker view unavailable for %s", root)
 	}
+	defer view.close(ctx, &err)
 	if view.Facts.PreparationKind == adapter.PreparationMaterialized {
 		branchClaimsMu.RLock()
 		layered := branchClaimStates[filepath.Clean(root)].layered

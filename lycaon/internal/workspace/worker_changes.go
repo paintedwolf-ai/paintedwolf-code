@@ -58,7 +58,7 @@ var (
 // EagerCopyAdapter.ChangedPaths filtered to non-directory entries (mapped to
 // changed, with absent base entries counted as deleted). Directories are never
 // marked as changed entries. Unmapped paths are counted in UnmappedChanges.
-func ComputeWorkerTreeChanges(ctx context.Context, stateRoot, branchRoot string, roots []projectroot.RootRef) (WorkerTreeChangeSet, error) {
+func ComputeWorkerTreeChanges(ctx context.Context, stateRoot, branchRoot string, roots []projectroot.RootRef) (_ WorkerTreeChangeSet, err error) {
 	view, ok, err := branchView(ctx, stateRoot, branchRoot)
 	if err != nil {
 		return WorkerTreeChangeSet{}, err
@@ -66,7 +66,7 @@ func ComputeWorkerTreeChanges(ctx context.Context, stateRoot, branchRoot string,
 	if !ok || view == nil || view.Core == nil {
 		return WorkerTreeChangeSet{}, ErrWorkerTreeChangesUnsupported
 	}
-	defer parkIdleView(view)
+	defer view.close(ctx, &err)
 
 	rootsByID := make(map[string]projectroot.RootRef, len(roots))
 	for _, r := range roots {

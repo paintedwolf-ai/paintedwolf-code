@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -497,13 +498,13 @@ func (m *Manager) adoptRecoveredMaterializedView(ctx context.Context, branchRoot
 
 // materializedViewOf finds a branch's materialized view: the live one, one an earlier process left
 // that recovery offered, or, for a read alone, one reopened just to list changes.
-func materializedViewOf(ctx context.Context, stateRoot, branchRoot string, storage *recovery.WorkingProof) (*adapter.PreparedView, bool, error) {
+func materializedViewOf(ctx context.Context, stateRoot, branchRoot string, storage *recovery.WorkingProof) (*branchRead, bool, error) {
 	clean := filepath.Clean(branchRoot)
 	branchClaimsMu.RLock()
 	rec, ok := branchClaimStates[clean]
 	branchClaimsMu.RUnlock()
 	if ok && rec.claimed != nil && rec.claimed.Prepared != nil {
-		return rec.claimed.Prepared, rec.claimed.Prepared.Facts.PreparationKind == adapter.PreparationMaterialized, nil
+		return &branchRead{PreparedView: rec.claimed.Prepared}, rec.claimed.Prepared.Facts.PreparationKind == adapter.PreparationMaterialized, nil
 	}
 	if ok && rec.reopen != nil {
 		if _, err := rec.reopen(ctx); err != nil {
@@ -518,35 +519,44 @@ func materializedViewOf(ctx context.Context, stateRoot, branchRoot string, stora
 		return nil, true, err
 	}
 	view, err := reopenForRead(ctx, stateRoot, clean, manifest, storage)
-	return view, true, branchUnreadable(ctx, stateRoot, clean, err)
+	if err != nil {
+		return nil, true, branchUnreadable(ctx, stateRoot, clean, err)
+	}
+	return &branchRead{PreparedView: view, temporary: true}, true, nil
 }
 
 func reopenForRead(ctx context.Context, stateRoot, branchRoot, manifest string, storage *recovery.WorkingProof) (*adapter.PreparedView, error) {
-	metaDir, viewID := enginepaths.MetaDirForBranchRoot(branchRoot), filepath.Base(branchRoot)+"-read"
 	meta, err := ReadBranchMeta(stateRoot, branchRoot)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil {
+		return nil, err
+	}
+	layout, err := layoutFromJobMeta(meta)
+	if err != nil {
+		return nil, err
+	}
+	targets, err := branchTargetDirs(branchRoot, grantsForSources(layout.Roots))
+	if err != nil {
 		return nil, err
 	}
 	parents, err := meta.surveyParents(ctx, stateRoot, branchRoot, storage)
 	if err != nil {
 		return nil, err
 	}
-	eager := adapter.NewEagerCopyAdapter()
-	if view, ok := eager.LoadedView(viewID); ok {
-		return view, nil
-	}
-	cache := filepath.Join(metaDir, enginepaths.WorkerReadCache.Name())
-	return eager.Reopen(ctx, adapter.ReopenRequest{
-		ViewID: viewID, RuntimeDir: cache, BackingDir: filepath.Join(cache, enginepaths.WorkerBacking.Name()),
-		StatManifestPath: manifest, ParentLayers: parents.Layers,
+	// A restore can move both the copy and its base. Neither the old
+	// manifest paths nor another worker's open view identify this read.
+	cache := filepath.Join(enginepaths.MetaDirForBranchRoot(branchRoot), enginepaths.WorkerReadCache.Name())
+	return adapter.NewEagerCopyAdapter().Reopen(ctx, adapter.ReopenRequest{
+		ViewID: uuid.NewString(), RuntimeDir: cache, WorkspaceDirs: targets,
+		PristineDir: enginepaths.PristineTreeForBranchRoot(branchRoot), StatManifestPath: manifest, ParentLayers: parents.Layers,
 	})
 }
 
-func materializedDivergencePaths(ctx context.Context, stateRoot, branchRoot string, use BranchUse, storage *recovery.WorkingProof) ([]layeredfs.QualifiedPath, bool, error) {
+func materializedDivergencePaths(ctx context.Context, stateRoot, branchRoot string, use BranchUse, storage *recovery.WorkingProof) (_ []layeredfs.QualifiedPath, _ bool, err error) {
 	view, ok, err := materializedViewOf(ctx, stateRoot, branchRoot, storage)
 	if !ok || err != nil {
 		return nil, ok, err
 	}
+	defer view.close(ctx, &err)
 	// After settlement the adapter no longer owns Git. Disposal verifies
 	// the repositories on disk in the same walk as the other files.
 	if use != ReleaseEmptyBranch {
@@ -564,7 +574,7 @@ func materializedDivergencePaths(ctx context.Context, stateRoot, branchRoot stri
 	return changed, true, nil
 }
 
-func materializedChangedWorkingFiles(ctx context.Context, stateRoot, branchRoot string) ([]recovery.ChangedWorkingFile, error) {
+func materializedChangedWorkingFiles(ctx context.Context, stateRoot, branchRoot string) (_ []recovery.ChangedWorkingFile, err error) {
 	view, ok, err := materializedViewOf(ctx, stateRoot, branchRoot, nil)
 	if err != nil {
 		return nil, err
@@ -572,6 +582,7 @@ func materializedChangedWorkingFiles(ctx context.Context, stateRoot, branchRoot 
 	if !ok {
 		return nil, fmt.Errorf("branch %s has no materialized view", branchRoot)
 	}
+	defer view.close(ctx, &err)
 	reader := adapter.NewEagerCopyAdapter()
 	changed, _, err := reader.ChangedPaths(ctx, view.ViewID)
 	if err != nil {

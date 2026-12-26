@@ -308,15 +308,6 @@ func (a *EagerCopyAdapter) reopenCopy(req ReopenRequest, header statManifestHead
 	return &eagerViewState{view: view, capture: capture, denySourcePaths: deny}, nil
 }
 
-// LoadedView returns a view this process already holds.
-func (a *EagerCopyAdapter) LoadedView(viewID string) (*PreparedView, bool) {
-	st, ok := lookupEagerViewState(viewID)
-	if !ok {
-		return nil, false
-	}
-	return st.view, true
-}
-
 // ChangedPaths lists what differs from the exact base now, reading only files whose stat differs.
 func (a *EagerCopyAdapter) ChangedPaths(ctx context.Context, viewID string) ([]layeredfs.QualifiedPath, CaptureStats, error) {
 	st, ok := lookupEagerViewState(viewID)
