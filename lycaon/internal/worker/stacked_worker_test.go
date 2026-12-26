@@ -118,6 +118,25 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 	if !pinned {
 		t.Fatalf("child holds no retention on its parent: %+v", claims)
 	}
+	unchanged := child
+	poller := NewLocalWorkerPoller(fixture.queue, fixture.queue.reads, completeExecutor{}, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller.execute(t.Context(), unchanged)
+	got, ok, err := fixture.queue.reads.ReadTask(t.Context(), unchanged.ID)
+	if err != nil || !ok || got.Status != api.WorkerStatusComplete || got.WorkspaceRoot != "" {
+		t.Fatalf("unchanged child: found=%v err=%v job=%+v", ok, err, got)
+	}
+	if _, err := os.Lstat(unchanged.WorkspaceRoot); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("unchanged child folder remained: %v", err)
+	}
+	claims, err = coordinator.ListClaims()
+	testutil.FailErr(t, "released claims", err)
+	for _, claim := range claims {
+		if claim.Kind == recovery.ClaimStackedChild && claim.WorkerID == unchanged.ID {
+			t.Fatalf("unchanged child kept its parent claim: %+v", claim)
+		}
+	}
+
+	child = fixture.claimChild(t, parent.ID)
 	childCompleted := fixture.completeWithChange(t, child, func() {
 		testutil.FailErr(t, "edit child", os.WriteFile(filepath.Join(child.WorkspaceRoot, "main.go"), []byte("package child\n"), 0o644))
 	})
