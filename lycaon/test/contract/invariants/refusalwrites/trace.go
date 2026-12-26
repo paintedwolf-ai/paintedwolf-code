@@ -38,11 +38,15 @@ const (
 type origin struct {
 	kind   kind
 	aspect aspect
+	owner  *ssa.Function
 	index  int
 	why    string
 	// shallow reports that the outer container was copied here (such as with
 	// maps.Clone or slices.Clone) while nested values may still be shared.
 	shallow bool
+	// nested reports that this origin was reached by stepping into an element
+	// of a container.
+	nested bool
 }
 
 func (o origin) isViolation() bool {
@@ -266,12 +270,17 @@ func (t *tracer) initial(v ssa.Value, a aspect, at ssa.Instruction, seen map[vis
 	case *ssa.Const, *ssa.Function, *ssa.MakeClosure, *ssa.Builtin:
 		return origins{}
 	case *ssa.Parameter:
-		return one(origin{kind: param, aspect: a, index: slices.Index(v.Parent().Params, v)})
+		return one(origin{kind: param, aspect: a, owner: v.Parent(), index: slices.Index(v.Parent().Params, v)})
 	case *ssa.Alloc:
 		return t.allocated(v, a, seen)
 	case *ssa.FieldAddr:
 		return t.embedded(v, a)
-	case *ssa.MakeMap, *ssa.MakeSlice:
+	case *ssa.MakeMap:
+		if a == container {
+			return t.madeMap(v, seen)
+		}
+		return one(origin{kind: made})
+	case *ssa.MakeSlice:
 		return one(origin{kind: made})
 	case *ssa.Phi:
 		out := origins{}
@@ -339,6 +348,21 @@ func (t *tracer) extracted(v *ssa.Extract, a aspect, at ssa.Instruction, seen ma
 	return t.unknown(fmt.Sprintf("read through %T", v.Tuple), a)
 }
 
+// stepInto maps a container's origin to the origin of a value taken out of it.
+// A shallow copy still shares its nested values; stepping into a parameter
+// marks the origin as nested so callers distinguish nested from outer writes.
+func stepInto(o origin) origin {
+	switch {
+	case o.kind == made && o.shallow:
+		return origin{kind: held, why: "whose nested values were not copied with Clone"}
+	case o.kind == param:
+		o.shallow = false
+		o.nested = true
+		return o
+	}
+	return o
+}
+
 // found asks for a value taken out of a map or a list. What lies inside the
 // facts of a refusal is its own only after a full copy.
 func (t *tracer) found(outer ssa.Value, a aspect, at ssa.Instruction, seen map[visit]bool) origins {
@@ -347,10 +371,7 @@ func (t *tracer) found(outer ssa.Value, a aspect, at ssa.Instruction, seen map[v
 	}
 	out := origins{}
 	for o := range t.trace(outer, container, at, seen) {
-		if o.kind == made && o.shallow {
-			o = origin{kind: held, why: "whose nested values were not copied with Clone"}
-		}
-		out[o] = true
+		out[stepInto(o)] = true
 	}
 	return out
 }
@@ -364,6 +385,96 @@ func (t *tracer) traceField(ownerX ssa.Value, name string, at ssa.Instruction, s
 	return out
 }
 
+// shallowOrigin marks an origin as a new outer container whose nested values
+// may still be shared with o (as produced by maps.Clone, slices.Clone, or
+// append).
+func shallowOrigin(o origin) origin {
+	switch {
+	case o.kind == param && o.aspect == container:
+		o.shallow = true
+		return o
+	case o.isViolation() || (o.kind == made && o.shallow):
+		return origin{kind: made, shallow: true}
+	default:
+		return origin{kind: made}
+	}
+}
+
+// appendArgs describes the two sides of a builtin append call: dst is the
+// slice argument, src holds the appended elements, and writesDst reports
+// whether append can write into dst's backing array.
+func appendArgs(common *ssa.CallCommon) (dst, src ssa.Value, writesDst, ok bool) {
+	builtin, isBuiltin := common.Value.(*ssa.Builtin)
+	if !isBuiltin || builtin.Name() != "append" || len(common.Args) == 0 {
+		return nil, nil, false, false
+	}
+	dst = common.Args[0]
+	if len(common.Args) > 1 {
+		src = common.Args[1]
+	}
+	return dst, src, appendWritesDst(dst), true
+}
+
+// appendWritesDst reports whether append(dst, ...) can write into dst's
+// backing array. A nil slice or a three-index slice whose high and max indices
+// match (such as list[:0:0] or list[:n:n]) has zero spare capacity, so any
+// appended element allocates a new backing array.
+func appendWritesDst(dst ssa.Value) bool {
+	if c, ok := dst.(*ssa.Const); ok && c.IsNil() {
+		return false
+	}
+	sl, ok := dst.(*ssa.Slice)
+	if !ok || sl.Max == nil || sl.High == nil {
+		return true
+	}
+	if sl.High == sl.Max {
+		return false
+	}
+	hi, okH := sl.High.(*ssa.Const)
+	ma, okM := sl.Max.(*ssa.Const)
+	if okH && okM && hi.Value != nil && ma.Value != nil && hi.Int64() == ma.Int64() {
+		return false
+	}
+	return true
+}
+
+func isEmptySlice(v ssa.Value) bool {
+	if c, ok := v.(*ssa.Const); ok && c.IsNil() {
+		return true
+	}
+	sl, ok := v.(*ssa.Slice)
+	if !ok || sl.High == nil {
+		return false
+	}
+	hi, ok := sl.High.(*ssa.Const)
+	return ok && hi.Value != nil && hi.Int64() == 0
+}
+
+func (t *tracer) madeMap(v *ssa.MakeMap, seen map[visit]bool) origins {
+	out := one(origin{kind: made})
+	for _, ref := range *v.Referrers() {
+		upd, ok := ref.(*ssa.MapUpdate)
+		if !ok || upd.Map != v {
+			continue
+		}
+		for o := range t.trace(upd.Value, container, upd, seen) {
+			out[shallowOrigin(o)] = true
+		}
+	}
+	return out
+}
+
+func (t *tracer) shallowCopyOrigins(src ssa.Value, at ssa.Instruction, seen map[visit]bool) origins {
+	out := origins{}
+	for o := range t.trace(src, container, at, seen) {
+		out[shallowOrigin(o)] = true
+	}
+	if len(out) == 0 {
+		return one(origin{kind: made})
+	}
+	return out
+}
+
 func (t *tracer) allocated(v *ssa.Alloc, a aspect, seen map[visit]bool) origins {
 	switch {
 	case a == container && t.isMemberStruct(v.Type()):
@@ -372,6 +483,26 @@ func (t *tracer) allocated(v *ssa.Alloc, a aspect, seen map[visit]bool) origins 
 		}
 		return one(origin{kind: made})
 	case a == container:
+		out := origins{}
+		for _, ref := range *v.Referrers() {
+			switch addr := ref.(type) {
+			case *ssa.IndexAddr:
+				for _, store := range storesTo(addr) {
+					for o := range t.trace(store.Val, container, store, seen) {
+						out[shallowOrigin(o)] = true
+					}
+				}
+			case *ssa.FieldAddr:
+				for _, store := range storesTo(addr) {
+					for o := range t.trace(store.Val, container, store, seen) {
+						out[shallowOrigin(o)] = true
+					}
+				}
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
 		return one(origin{kind: made})
 	case t.holdsRefusal(v) && a == facts:
 		return origins{}
@@ -576,10 +707,24 @@ func calleeName(call *ssa.CallCommon) string {
 // result follows one result of a call into the function it calls.
 func (t *tracer) result(call *ssa.Call, index int, a aspect, seen map[visit]bool) origins {
 	common := call.Common()
-	if builtin, ok := common.Value.(*ssa.Builtin); ok {
-		if builtin.Name() == "append" {
-			return t.trace(common.Args[0], a, call, seen)
+	if dst, src, writesDst, ok := appendArgs(common); ok {
+		var out origins
+		switch {
+		case writesDst:
+			out = t.trace(dst, a, call, seen)
+		case a == container && !isEmptySlice(dst):
+			out = t.shallowCopyOrigins(dst, call, seen)
+		case a == container:
+			out = one(origin{kind: made})
+		default:
+			out = origins{}
 		}
+		if a == container && src != nil {
+			out.add(t.shallowCopyOrigins(src, call, seen))
+		}
+		return out
+	}
+	if _, ok := common.Value.(*ssa.Builtin); ok {
 		return origins{}
 	}
 	fn := common.StaticCallee()
@@ -593,8 +738,16 @@ func (t *tracer) result(call *ssa.Call, index int, a aspect, seen map[visit]bool
 	}
 	out := origins{}
 	for o := range t.summary(question{fn, index, a}) {
-		if o.kind == param {
-			out.add(t.trace(common.Args[o.index], o.aspect, call, seen))
+		if o.kind == param && o.owner == fn && o.index >= 0 && o.index < len(common.Args) {
+			for sub := range t.trace(common.Args[o.index], o.aspect, call, seen) {
+				if o.nested {
+					sub = stepInto(sub)
+				}
+				if o.shallow {
+					sub = shallowOrigin(sub)
+				}
+				out[sub] = true
+			}
 			continue
 		}
 		out[o] = true
@@ -613,12 +766,7 @@ func (t *tracer) standard(call *ssa.Call, a aspect, seen map[visit]bool) origins
 	common := call.Common()
 	if a == container {
 		if (isStandard(common, "maps", "Clone") || isStandard(common, "slices", "Clone")) && len(common.Args) > 0 {
-			for o := range t.trace(common.Args[0], container, call, seen) {
-				if o.isViolation() || (o.kind == made && o.shallow) {
-					return one(origin{kind: made, shallow: true})
-				}
-			}
-			return one(origin{kind: made})
+			return t.shallowCopyOrigins(common.Args[0], call, seen)
 		}
 		return one(origin{kind: foreign})
 	}

@@ -197,16 +197,14 @@ func redirectError(operator string, target commandprogram.Field, err error) erro
 		cmd = "redirect " + operator
 	}
 	err = wrapPathError(cmd, err)
-	if reject := toolrejection.AsToolReject(err); reject != nil {
-		if reject.Data == nil {
-			reject.Data = map[string]any{}
-		}
+	if reject, amended := toolrejection.Amend(err); reject != nil {
 		reject.Data["command"] = cmd
 		reject.Data["word"] = target.Value
 		reject.Data["source_start_byte"] = target.Span.StartByte
 		reject.Data["source_end_byte"] = target.Span.EndByte
 		reject.Data["source_line"] = target.Span.Line
 		reject.Data["source_column"] = target.Span.Column
+		err = amended
 	}
 	return err
 }

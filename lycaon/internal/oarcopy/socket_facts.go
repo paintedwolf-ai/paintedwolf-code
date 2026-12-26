@@ -9,17 +9,10 @@ import (
 )
 
 func publishSocketReferences(facts, data map[string]any) {
-	paths, _ := data["refused_socket_paths"].([]string)
-	if values, ok := data["refused_socket_paths"].([]any); ok {
-		for _, value := range values {
-			if path, ok := value.(string); ok {
-				paths = append(paths, path)
-			}
-		}
-	}
+	paths := stringList(data["refused_socket_paths"])
 	if code, _ := data["rejection_code"].(string); code == policycode.SandboxSocketPermitRequired.String() {
 		if path, ok := data["path"].(string); ok {
-			paths = append(append([]string(nil), paths...), path)
+			paths = append(paths, path)
 		}
 	}
 	PublishSocketReferences(facts, paths)

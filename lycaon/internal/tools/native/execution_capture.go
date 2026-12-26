@@ -191,8 +191,11 @@ func (e ExecutionRevisions) readBufferedBytes(ctx context.Context, reader io.Rea
 func (e ExecutionRevisions) readWholeInput(ctx context.Context, reader io.Reader, maximum int64, displayPath string) ([]byte, func(), error) {
 	buffer, err := e.readBufferedBytes(ctx, reader, maximum)
 	if err != nil {
-		if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == policycode.CommandLimitExceeded {
-			reject.Data["path"] = displayPath
+		if orig := toolrejection.AsToolReject(err); orig != nil && orig.Code == policycode.CommandLimitExceeded {
+			if reject, amended := toolrejection.Amend(err); reject != nil {
+				reject.Data["path"] = displayPath
+				err = amended
+			}
 		}
 		return nil, nil, err
 	}
