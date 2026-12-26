@@ -132,6 +132,10 @@ func reportPreparation(ctx context.Context, progress PreparationProgress) {
 // Binding is one isolated worker sandbox: a view of the project tree living
 // outside the repo. There is no git interaction and no linked worktree.
 type Binding struct {
+	// Only the creating call can unwind an incomplete claim under its
+	// original provision lock. Reopened bindings need recorded evidence.
+	preparing bool
+
 	ID          string
 	Root        string
 	Selection   WorkspaceStrategySelection

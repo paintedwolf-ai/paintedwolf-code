@@ -22,6 +22,8 @@ type discoveredView struct {
 	root string
 }
 
+var errMissingIdentity = errors.New("worker view identity is unavailable")
+
 // discoverRecordedViews reads durable job metadata and adapter connection records. Every
 // result names one recorded identity; nothing is inferred from mount paths or the kernel.
 func discoverRecordedViews(ctx context.Context, branchRoot string, coord *recovery.Coordinator) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {
@@ -32,8 +34,13 @@ func discoverRecordedViews(ctx context.Context, branchRoot string, coord *recove
 	var views []discoveredView
 	var refused []recovery.WorkerRuntimeReport
 	seen := make(map[string]struct{})
+	missing := make(map[string]JobTree)
 	for _, tree := range trees {
 		view, ok, err := recordedViewForBranch(coord, tree.JobID, tree.Root)
+		if errors.Is(err, errMissingIdentity) {
+			missing[tree.JobID] = tree
+			continue
+		}
 		if err != nil {
 			refused = append(refused, recovery.WorkerRuntimeReport{
 				WorkerID: tree.JobID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
@@ -50,7 +57,50 @@ func discoverRecordedViews(ctx context.Context, branchRoot string, coord *recove
 	if err != nil {
 		return nil, nil, err
 	}
-	return append(views, orphans...), append(refused, orphanRefused...), nil
+	// Only the initial claim uses the job ID as its view ID. A rebuild
+	// without its saved identity cannot be assigned by directory name.
+	for _, orphan := range orphans {
+		view := orphan.view
+		tree, ok := missing[view.ViewID]
+		if ok && servesInitialBranch(tree, view) {
+			orphan.root = tree.Root
+			views = append(views, orphan)
+			delete(missing, tree.JobID)
+			continue
+		}
+		orphanRefused = append(orphanRefused, missingViewReport(view.ViewID))
+	}
+	for id := range missing {
+		refused = append(refused, missingViewReport(id))
+	}
+	return views, append(refused, orphanRefused...), nil
+}
+
+func missingViewReport(id string) recovery.WorkerRuntimeReport {
+	return recovery.WorkerRuntimeReport{
+		WorkerID: id, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: errMissingIdentity,
+	}
+}
+
+func servesInitialBranch(tree JobTree, view recovery.RecordedView) bool {
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(tree.Root))
+	if err != nil || meta.ViewID != "" && meta.ViewID != tree.JobID || meta.AdapterID != "" && meta.AdapterID != view.AdapterID {
+		return false
+	}
+	layout, err := layoutFromJobMeta(meta)
+	if err != nil {
+		return false
+	}
+	dirs, err := branchTargetDirs(tree.Root, grantsForSources(layout.Roots))
+	if err != nil {
+		return false
+	}
+	for _, connection := range view.Connections {
+		if connection.ViewID != tree.JobID || connection.AdapterID != view.AdapterID || dirs[connection.RootID] != connection.MountPath {
+			return false
+		}
+	}
+	return true
 }
 
 // discoverOrphanConnections finds mounts recorded before their job metadata completed. The view
@@ -126,8 +176,8 @@ func recordedViewForBranch(coord *recovery.Coordinator, jobID, root string) (rec
 		return recovery.RecordedView{}, false, err
 	}
 	if !found {
-		if meta.SnapshotComplete && meta.PreparationKind == adapter.PreparationMounted {
-			return recovery.RecordedView{}, false, fmt.Errorf("%w: missing identity of mounted view %s", recovery.ErrCorruptRecoveryMetadata, viewID)
+		if meta.Preparing != "" || meta.SnapshotComplete && meta.PreparationKind == adapter.PreparationMounted {
+			return recovery.RecordedView{}, false, errMissingIdentity
 		}
 		return recovery.RecordedView{}, false, nil
 	}
@@ -253,10 +303,12 @@ func markBranchNeedsRebuild(root string) error {
 	if err != nil {
 		return err
 	}
-	if !meta.SnapshotComplete {
+	if !meta.SnapshotComplete && meta.Preparing == "" {
 		return nil
 	}
-	meta.SnapshotComplete = false
+	// Once the server is gone the ordinary inventory must still account
+	// for anything left under the mount point.
+	meta.SnapshotComplete, meta.Preparing = false, ""
 	return WriteJobMeta(metaDir, meta)
 }
 
@@ -279,6 +331,11 @@ func (m *Manager) settleBranchRuntime(ctx context.Context, jobID, root string, r
 		coord = services.recovery
 	}
 	view, recorded, err := recordedViewForBranch(coord, jobID, root)
+	if errors.Is(err, errMissingIdentity) && removal != nil && removal.preparing {
+		// The creating call still holds the provision lock. Its claim
+		// coordinator owns any failed adapter cleanup.
+		err = nil
+	}
 	if err != nil {
 		return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
 			WorkerID: jobID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
@@ -301,6 +358,9 @@ func (m *Manager) settleBranchRuntime(ctx context.Context, jobID, root string, r
 	report := coord.RecoverWorkerRuntime(ctx, jobID)
 	if !report.Deletable() {
 		return &recovery.RuntimeBlockedError{Report: report}
+	}
+	if recorded {
+		return markBranchNeedsRebuild(root)
 	}
 	return nil
 }
