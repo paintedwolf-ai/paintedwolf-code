@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -180,7 +179,7 @@ func removeFirstWrite(path string) error {
 	for _, name := range entries {
 		info, err := root.Lstat(name)
 		if err != nil || !info.Mode().IsRegular() || fseffect.StagingTarget(name) != markerFileName {
-			return fmt.Errorf("unrecognized contents in %s: %w", path, fs.ErrPermission)
+			return fmt.Errorf("%w: unexpected contents in %s", ErrFolderUnrecognized, path)
 		}
 	}
 	for _, name := range entries {

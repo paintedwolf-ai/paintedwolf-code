@@ -3279,6 +3279,7 @@ export const WORKSPACE_NOT_CLONABLE_REASON = {
   VOLUME_ROOT_UNWRITABLE: "volume_root_unwritable",
   VOLUME_NOT_IDENTIFIED: "volume_not_identified",
   PLACEMENT_FOLDER_NOT_PRIVATE: "placement_folder_not_private",
+  PLACEMENT_FOLDER_UNRECOGNIZED: "placement_folder_unrecognized",
   VOLUME_IGNORES_OWNERSHIP: "volume_ignores_ownership",
 } as const satisfies Record<string, WorkspaceNotClonableReason>;
 

@@ -29,7 +29,7 @@ func checkPlacementOwnership(r *invariants.Run) {
 		{invariants.Identity{Pkg: pkg, Name: "mutate"}, []string{"reserve", "forget", "Purge"}},
 		{invariants.Identity{Pkg: pkg, Name: "save"}, []string{"reserve", "forget", "Registry.dropFolder"}},
 		{invariants.Identity{Pkg: pkg, Name: "forget"}, []string{"Decision.Rollback", "ForgetBranch"}},
-		{invariants.Identity{Pkg: pkg, Recv: "Registry", Name: "dropFolder"}, []string{"forget", "Purge"}},
+		{invariants.Identity{Pkg: pkg, Recv: "Registry", Name: "dropFolder"}, []string{"reserve", "forget", "Purge"}},
 		{invariants.Identity{Pkg: pkg, Name: "removeUnusedFolder"}, []string{"forget"}},
 		{invariants.Identity{Pkg: "os", Name: "RemoveAll"}, nil},
 		{invariants.Identity{Pkg: "os", Name: "Remove"}, []string{"save"}},

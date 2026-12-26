@@ -25,11 +25,15 @@ const (
 	// ReasonFolderNotPrivate is a directory at the folder's predictable name that
 	// is a link, not this user's, or open to others.
 	ReasonFolderNotPrivate       NotClonableReason = "placement_folder_not_private"
+	ReasonFolderUnrecognized     NotClonableReason = "placement_folder_unrecognized"
 	ReasonVolumeIgnoresOwnership NotClonableReason = "volume_ignores_ownership"
 )
 
 // ErrFolderNotPrivate refuses a placement folder another user could read or replace.
 var ErrFolderNotPrivate = errors.New("worker placement folder is not private to this user")
+
+// ErrFolderUnrecognized leaves a folder without proof of ownership untouched.
+var ErrFolderUnrecognized = errors.New("unrecognized worker placement folder")
 
 // ErrVolumeIgnoresOwnership refuses a volume that cannot keep a folder private.
 var ErrVolumeIgnoresOwnership = errors.New("volume ignores file ownership")
@@ -152,6 +156,8 @@ func atVolumeRoot(ctx context.Context, req Request, stateBase string, volume Vol
 		return Decision{}, err
 	case errors.Is(err, ErrVolumeIgnoresOwnership):
 		return notClonable(ctx, req, stateBase, ReasonVolumeIgnoresOwnership)
+	case errors.Is(err, ErrFolderUnrecognized):
+		return notClonable(ctx, req, stateBase, ReasonFolderUnrecognized)
 	case errors.Is(err, ErrFolderNotPrivate):
 		return notClonable(ctx, req, stateBase, ReasonFolderNotPrivate)
 	case err != nil && unwritable(err):
@@ -194,15 +200,28 @@ func notClonable(ctx context.Context, req Request, stateBase string, reason NotC
 		return Decision{Base: stateBase, Reason: reason}, nil
 	}
 	name := enginepaths.WorkerPlacementDirName(os.Getuid(), req.StateRoot)
+	var candidates []string
 	for _, parent := range fallbackParents() {
 		path := filepath.Join(parent, name)
 		if insideAny(path, req.AttachedRoots) || isSiblingOfRoot(path, req.AttachedRoots) || filesystemIsVolatile(parent) {
 			continue
 		}
+		candidates = append(candidates, path)
+	}
+	return reserveOutsideRoots(ctx, req, reason, candidates)
+}
+
+func reserveOutsideRoots(ctx context.Context, req Request, reason NotClonableReason, candidates []string) (Decision, error) {
+	var unrecognized error
+	for _, path := range candidates {
 		decision, err := reserve(ctx, req, path, KindOutsideRoots)
 		if err != nil {
 			if errors.Is(err, errReservation) {
 				return Decision{}, err
+			}
+			if errors.Is(err, ErrFolderUnrecognized) {
+				unrecognized = err
+				continue
 			}
 			if unwritable(err) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrFolderNotPrivate) || errors.Is(err, ErrVolumeIgnoresOwnership) {
 				continue
@@ -212,7 +231,7 @@ func notClonable(ctx context.Context, req Request, stateBase string, reason NotC
 		decision.Reason = reason
 		return decision, nil
 	}
-	return Decision{}, fmt.Errorf("%w: %v", ErrNoLocationOutsideRoots, req.AttachedRoots)
+	return Decision{}, errors.Join(fmt.Errorf("%w: %v", ErrNoLocationOutsideRoots, req.AttachedRoots), unrecognized)
 }
 
 func isSiblingOfRoot(path string, roots []string) bool {

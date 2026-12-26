@@ -102,7 +102,7 @@ func reserve(ctx context.Context, req Request, path string, kind Kind) (Decision
 	}
 	var decision Decision
 	err := mutate(ctx, req.StateRoot, func(registry *Registry) error {
-		folder, initialize, err := registry.resolveFolder(req.StateRoot, path, kind)
+		folder, setup, err := registry.resolveFolder(req.StateRoot, path, kind)
 		if err != nil {
 			return err
 		}
@@ -111,8 +111,28 @@ func reserve(ctx context.Context, req Request, path string, kind Kind) (Decision
 		if present && prior != folder.ID {
 			return fmt.Errorf("branch %s already belongs to another folder", key)
 		}
-		if initialize {
-			if err := folder.initialize(ctx, req.StateRoot); err != nil {
+		if setup != folderReady {
+			// Only an idle record that predates this attempt may recover a
+			// partial first write. Never adopt a directory that won a race.
+			if setup == folderNew {
+				if err := save(req.StateRoot, *registry); err != nil {
+					return errors.Join(errReservation, err)
+				}
+			}
+			err := os.Mkdir(path, 0o700)
+			repair := setup == folderInterrupted && errors.Is(err, fs.ErrExist)
+			if err != nil && !repair {
+				if setup == folderNew {
+					if cleanup := registry.dropFolder(req.StateRoot, folder.ID); cleanup != nil {
+						return errors.Join(errReservation, err, cleanup)
+					}
+					if errors.Is(err, fs.ErrExist) {
+						return errors.Join(errReservation, ErrFolderUnrecognized, err)
+					}
+				}
+				return err
+			}
+			if err := folder.initialize(ctx, req.StateRoot, repair); err != nil {
 				return err
 			}
 		}
@@ -147,41 +167,56 @@ func reserve(ctx context.Context, req Request, path string, kind Kind) (Decision
 	return decision, nil
 }
 
+type folderSetup uint8
+
+const (
+	folderReady folderSetup = iota
+	folderNew
+	folderInterrupted
+)
+
 // A mount point can serve several disks in turn. A marker identifies the
 // disk's folder. Without it, only an idle registration can be reused.
-func (r *Registry) resolveFolder(stateRoot, path string, kind Kind) (Folder, bool, error) {
+func (r *Registry) resolveFolder(stateRoot, path string, kind Kind) (Folder, folderSetup, error) {
 	m, err := readMarker(path)
 	missing := errors.Is(err, fs.ErrNotExist)
 	switch {
 	case missing:
 		for _, old := range r.Folders {
 			if old.Path == path && !r.inUse(old.ID) {
-				return old, true, nil
+				return old, folderInterrupted, nil
 			}
 		}
-		m.ID = uuid.NewString()
+		if _, err := os.Lstat(path); err == nil {
+			return Folder{}, folderReady, fmt.Errorf("%w: no marker in %s", ErrFolderUnrecognized, path)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return Folder{}, folderReady, err
+		}
+		folder := Folder{ID: uuid.NewString(), Path: path, VolumeRoot: filepath.Dir(path), Kind: kind}
+		r.Folders = append(r.Folders, folder)
+		return folder, folderNew, nil
 	case errors.Is(err, ErrFolderNotPrivate):
-		return Folder{}, false, err
+		return Folder{}, folderReady, err
 	case err != nil:
-		return Folder{}, false, fmt.Errorf("placement marker is unreadable: %w: %w", fs.ErrPermission, err)
+		return Folder{}, folderReady, fmt.Errorf("%w: unreadable marker in %s: %w", ErrFolderUnrecognized, path, err)
 	case m.StateKey != enginepaths.ProjectKey(stateRoot) || m.ID == "":
-		return Folder{}, false, fmt.Errorf("placement folder belongs to another installation: %w", fs.ErrPermission)
+		return Folder{}, folderReady, fmt.Errorf("%w: another installation in %s", ErrFolderUnrecognized, path)
 	}
 	folder := Folder{ID: m.ID, Path: path, VolumeRoot: filepath.Dir(path), Kind: kind}
 	for i, old := range r.Folders {
 		if old.ID == m.ID {
 			r.Folders[i] = folder
-			return folder, false, nil
+			return folder, folderReady, nil
 		}
 	}
 	r.Folders = append(r.Folders, folder)
-	return folder, missing, nil
+	return folder, folderReady, nil
 }
 
-func (f Folder) initialize(ctx context.Context, stateRoot string) error {
-	if err := os.Mkdir(f.Path, 0o700); err != nil {
-		if !errors.Is(err, fs.ErrExist) || filepath.Base(f.Path) != enginepaths.WorkerPlacementDirName(os.Getuid(), stateRoot) {
-			return err
+func (f Folder) initialize(ctx context.Context, stateRoot string, repair bool) error {
+	if repair {
+		if filepath.Base(f.Path) != enginepaths.WorkerPlacementDirName(os.Getuid(), stateRoot) {
+			return ErrFolderUnrecognized
 		}
 		if err := removeFirstWrite(f.Path); err != nil {
 			return err

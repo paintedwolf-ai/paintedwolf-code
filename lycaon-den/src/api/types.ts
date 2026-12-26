@@ -13662,7 +13662,7 @@ export interface components {
         /** @enum {string} */
         WorkspaceProvisionStrategy: "direct_cow" | "direct_copy";
         /** @enum {string} */
-        WorkspaceNotClonableReason: "roots_span_volumes" | "volume_cannot_clone" | "volume_root_inside_attached_root" | "volume_root_unwritable" | "volume_not_identified" | "placement_folder_not_private" | "volume_ignores_ownership";
+        WorkspaceNotClonableReason: "roots_span_volumes" | "volume_cannot_clone" | "volume_root_inside_attached_root" | "volume_root_unwritable" | "volume_not_identified" | "placement_folder_not_private" | "placement_folder_unrecognized" | "volume_ignores_ownership";
         WorkspacePreparation: {
             strategy?: components["schemas"]["WorkspaceProvisionStrategy"];
             /** @enum {string} */

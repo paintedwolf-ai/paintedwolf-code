@@ -155,8 +155,13 @@ func TestAFolderWithAnUnreadableMarkerIsNotTakenOver(t *testing.T) {
 	testutil.FailErr(t, "mkdir", os.Mkdir(path, 0o700))
 	marker := filepath.Join(path, markerFileName)
 	testutil.FailErr(t, "write marker", os.WriteFile(marker, []byte(`{"format_version":99}`), 0o600))
-	if _, err := reserve(t.Context(), testRequest(state, "job"), path, KindVolumeRoot); !unwritable(err) {
+	if _, err := reserve(t.Context(), testRequest(state, "job"), path, KindVolumeRoot); !errors.Is(err, ErrFolderUnrecognized) || !errors.Is(err, ErrUnknownRegistryFormat) || unwritable(err) {
 		t.Fatalf("reserve err = %v", err)
+	}
+	req := testRequest(state, "job")
+	decision, err := atVolumeRoot(t.Context(), req, req.StateBranches, Volume{Root: filepath.Dir(path)})
+	if err != nil || decision.Reason != ReasonFolderUnrecognized || decision.Base != req.StateBranches {
+		t.Fatalf("wrong fallback for unreadable marker: %+v err=%v", decision, err)
 	}
 	raw, err := os.ReadFile(marker)
 	testutil.FailErr(t, "read marker", err)

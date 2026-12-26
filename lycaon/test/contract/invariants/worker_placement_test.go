@@ -16,7 +16,7 @@ import "syscall"
 type Registry struct{}
 func mutate() {}
 func save() { _ = files.Remove("registry") }
-func reserve() { mutate(); save() }
+func reserve() { mutate(); save(); Registry{}.dropFolder() }
 func (Registry) dropFolder() { save() }
 func ForgetBranch() { forget() }
 func forget() { mutate(); removeUnusedFolder(); Registry{}.dropFolder() }

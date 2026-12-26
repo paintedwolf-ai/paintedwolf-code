@@ -2,6 +2,7 @@ package workerplacement
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -27,6 +28,14 @@ func TestPlacementIdentifiesReturnedVolumeByMarker(t *testing.T) {
 			req.Probe = func(context.Context, string) (bool, error) { return true, nil }
 			next, err := atVolumeRoot(t.Context(), req, req.StateBranches, Volume{Root: first.VolumeRoot})
 			testutil.FailErr(t, "start second worker", err)
+			if replacement == "empty" {
+				if next.Folder != nil || next.Reason != ReasonFolderUnrecognized || next.Base != req.StateBranches {
+					t.Fatalf("adopted a different disk's empty folder: %+v", next)
+				}
+				testutil.FailErr(t, "remove foreign empty folder", os.Remove(first.Path))
+				next, err = atVolumeRoot(t.Context(), req, req.StateBranches, Volume{Root: first.VolumeRoot})
+				testutil.FailErr(t, "start after foreign folder leaves", err)
+			}
 			if next.Folder == nil || next.Folder.ID == first.ID || next.Folder.Path != first.Path ||
 				replacement == "marked" && next.Folder.ID != "second-marker" {
 				t.Fatalf("second worker lost its location: %+v", next)
@@ -87,7 +96,7 @@ func checkMountedWorker(t *testing.T, state, job string, folder Folder) {
 }
 
 func TestPlacementResumesEveryFolderWrite(t *testing.T) {
-	steps := []string{"mkdir", "marker stage", "marker", "exclusions", "reservation", "branch base"}
+	steps := []string{"record", "mkdir", "failed marker", "marker stage", "marker", "exclusions", "reservation", "branch base"}
 	for name := range exclusionFiles() {
 		steps = append(steps, name)
 	}
@@ -96,16 +105,27 @@ func TestPlacementResumesEveryFolderWrite(t *testing.T) {
 			state := t.TempDir()
 			path := filepath.Join(t.TempDir(), enginepaths.WorkerPlacementDirName(os.Getuid(), state))
 			folder := Folder{ID: "existing", Path: path, VolumeRoot: filepath.Dir(path), Kind: KindVolumeRoot}
-			testutil.FailErr(t, "create folder", os.Mkdir(path, 0o700))
-			if step != "mkdir" && step != "marker stage" {
+			registry := Registry{FormatVersion: registryFormat, Folders: []Folder{folder}}
+			testutil.FailErr(t, "record folder", save(state, registry))
+			if step != "record" {
+				testutil.FailErr(t, "create folder", os.Mkdir(path, 0o700))
+			}
+			if step != "record" && step != "mkdir" && step != "marker stage" && step != "failed marker" {
 				testutil.FailErr(t, "write marker", writeMarker(openTestFolder(t, path), folder.ID, state))
 			}
 			switch step {
-			case "mkdir", "marker":
+			case "record", "mkdir", "marker":
+			case "failed marker":
+				root := openTestFolder(t, path)
+				testutil.FailErr(t, "disconnect before writing marker", os.Rename(path, path+".away"))
+				if err := writeMarker(root, folder.ID, state); err == nil {
+					t.Fatal("marker published after losing its directory")
+				}
+				testutil.FailErr(t, "return after failed marker", os.Rename(path+".away", path))
 			case "reservation", "branch base", "exclusions":
 				testutil.FailErr(t, "write exclusions", writeExclusions(openTestFolder(t, path)))
 				if step != "exclusions" {
-					registry := Registry{FormatVersion: registryFormat, Folders: []Folder{folder}, Branches: map[string]string{BranchKey("k", "j"): folder.ID}}
+					registry.Branches = map[string]string{BranchKey("k", "j"): folder.ID}
 					testutil.FailErr(t, "save registry", save(state, registry))
 				}
 				if step == "branch base" {
@@ -119,8 +139,15 @@ func TestPlacementResumesEveryFolderWrite(t *testing.T) {
 				tmp := filepath.Join(path, "."+target+".0123456789abcdef01234567.tmp")
 				testutil.FailErr(t, "interrupt write", os.WriteFile(tmp, []byte("partial"), 0o600))
 			}
-			decision, err := reserve(t.Context(), testRequest(state, "j"), path, KindVolumeRoot)
+			req := testRequest(state, "j")
+			req.Probe = func(_ context.Context, base string) (bool, error) {
+				return base == folder.BranchesRoot(), nil
+			}
+			decision, err := atVolumeRoot(t.Context(), req, req.StateBranches, Volume{Root: folder.VolumeRoot})
 			testutil.FailErr(t, "resume", err)
+			if !decision.Clonable || decision.Folder == nil || decision.Folder.ID != folder.ID {
+				t.Fatalf("did not resume the same placement: %+v", decision)
+			}
 			savePlacementEdit(t, *decision.Folder, "j")
 			checkPlacementEdit(t, state, "j")
 			job := filepath.Join(decision.Base, "k", "j")
@@ -140,6 +167,8 @@ func TestPlacementStagingRecoveryLeavesOtherEntriesAlone(t *testing.T) {
 			state := t.TempDir()
 			path := filepath.Join(t.TempDir(), enginepaths.WorkerPlacementDirName(os.Getuid(), state))
 			testutil.FailErr(t, "create folder", os.Mkdir(path, 0o700))
+			folder := Folder{ID: "pending", Path: path, VolumeRoot: filepath.Dir(path), Kind: KindVolumeRoot}
+			testutil.FailErr(t, "record pending folder", save(state, Registry{FormatVersion: registryFormat, Folders: []Folder{folder}}))
 			staged := "." + markerFileName + ".0123456789abcdef01234567.tmp"
 			for _, name := range []string{staged, other} {
 				testutil.FailErr(t, "seed entry", os.WriteFile(filepath.Join(path, name), []byte(name), 0o600))
@@ -235,11 +264,14 @@ func TestPlacementRefusesUnrecordedPrivateDirectory(t *testing.T) {
 		req.Probe = func(context.Context, string) (bool, error) { return true, nil }
 		decision, err := atVolumeRoot(t.Context(), req, req.StateBranches, volume)
 		testutil.FailErr(t, "choose another location", err)
-		if decision.Base != req.StateBranches || decision.Clonable || decision.Reason == ReasonVolumeRootReadOnly || decision.Reason == "" {
+		if decision.Base != req.StateBranches || decision.Clonable || decision.Reason != ReasonFolderUnrecognized {
 			t.Errorf("private directory staged=%t: %+v", staged, decision)
 		}
-		if _, err := reserve(t.Context(), testRequest(state, "next"), path, KindOutsideRoots); err == nil || unwritable(err) {
+		if _, err := reserve(t.Context(), testRequest(state, "next"), path, KindOutsideRoots); !errors.Is(err, ErrFolderUnrecognized) || unwritable(err) {
 			t.Errorf("outside-root refusal staged=%t: %v", staged, err)
+		}
+		if _, err := reserveOutsideRoots(t.Context(), req, ReasonVolumeCannotClone, []string{path}); !errors.Is(err, ErrFolderUnrecognized) || !errors.Is(err, ErrNoLocationOutsideRoots) {
+			t.Errorf("lost refusal after exhausting candidates: %v", err)
 		}
 		if current, err := os.Lstat(path); err != nil || !os.SameFile(before, current) {
 			t.Errorf("replaced private directory: %v", err)
@@ -254,6 +286,11 @@ func TestPlacementRefusesUnrecordedPrivateDirectory(t *testing.T) {
 		}
 		if registry, err := Load(state); err != nil || len(registry.Folders) != 0 || len(registry.Branches) != 0 {
 			t.Errorf("adopted a foreign directory: %+v err=%v", registry, err)
+		}
+		other := filepath.Join(t.TempDir(), filepath.Base(path))
+		fallback, err := reserveOutsideRoots(t.Context(), req, ReasonVolumeCannotClone, []string{path, other})
+		if err != nil || fallback.Folder == nil || fallback.Folder.Path != other || fallback.Reason != ReasonVolumeCannotClone {
+			t.Fatalf("did not use the next safe candidate: %+v err=%v", fallback, err)
 		}
 	}
 }
