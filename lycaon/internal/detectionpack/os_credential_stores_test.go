@@ -41,9 +41,7 @@ func TestReadableStoreMustBeAnOSCredentialStore(t *testing.T) {
 	}
 }
 
-func TestFloorWriteRulesIgnoreReadsMatchWritesAndPreserveLegacyTargetFileOverlays(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+func TestFloorPathsAndLegacyTargetFileOverlay(t *testing.T) {
 	credPaths, err := BundledCredentialStorePaths()
 	testutil.FailErr(t, "BundledCredentialStorePaths", err)
 	keyPaths, err := BundledKeyMaterialPaths()
@@ -99,8 +97,14 @@ tags: [lycaon.effect.local]
 	if !slices.Contains(matcher.CredentialStorePaths(), "~/.custom-cli/token") {
 		t.Fatalf("CredentialStorePaths did not include legacy TargetFile overlay: %v", matcher.CredentialStorePaths())
 	}
+}
 
-	source := NewGateSource(matcher)
+func TestFloorWriteRulesIgnoreReadsMatchWrites(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cat, err := LoadCatalog(shippedInput(t))
+	testutil.FailErr(t, "LoadCatalog", err)
+	source := NewGateSource(NewMatcher(cat))
 	awsConfig := filepath.Join(home, ".aws", "config")
 	awsCreds := filepath.Join(home, ".aws", "credentials")
 	awsTemp := filepath.Join(home, ".aws", ".tmp-credentials88123")
