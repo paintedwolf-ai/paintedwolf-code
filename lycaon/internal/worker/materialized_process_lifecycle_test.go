@@ -214,20 +214,6 @@ func runWorkerLifecyclePhase(t *testing.T, root, phase string, mounted, sourceCo
 	assertFileHolds(t, filepath.Join(source, "main.go"), "package worker\n")
 	trace("post-promote-source-verified")
 	lease.Release()
-	if mounted {
-		j, err := coordinator.LoadWorkerJournal(task.ID)
-		testutil.FailErr(t, "inspect worker journal", err)
-		t.Logf("storage %s view %s", j.BackingDir, j.ViewID)
-		for _, dir := range []string{"working", "journal"} {
-			names, err := os.ReadDir(filepath.Join(j.BackingDir, dir))
-			testutil.FailErr(t, "read storage", err)
-			for _, name := range names {
-				p, err := os.ReadFile(filepath.Join(j.BackingDir, dir, name.Name()))
-				testutil.FailErr(t, "open working record", err)
-				t.Logf("entry %s %d %.1024q", name.Name(), len(p), p)
-			}
-		}
-	}
 	trace("cleanup-destroy-start")
 	testutil.FailErr(t, "cleanup worker", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
 	trace("cleanup-destroy-returned")
