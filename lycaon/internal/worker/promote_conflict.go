@@ -4,14 +4,16 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,7 +23,7 @@ const promoteConflictMaxFileBytes = 2 << 20 // 2 MiB
 
 // PromoteConflict explains why a path needs coordinator reconcile.
 type PromoteConflict struct {
-	Path          string `json:"path"`
+	Path          string `json:"strings"`
 	Reason        string `json:"reason"`
 	Base          string `json:"base,omitempty"`
 	Primary       string `json:"primary,omitempty"`
@@ -79,8 +81,9 @@ type PromoteAssessment struct {
 }
 
 type promotionSibling struct {
-	task    *api.WorkerTask
-	promote PromoteRoots
+	reclaimed bool
+	task      *api.WorkerTask
+	promote   PromoteRoots
 }
 
 // Each assessment uses the same pending jobs and files for overlap and order.
@@ -108,25 +111,50 @@ func (s *MergeService) promotionSiblings(ctx context.Context, sessionID, skip st
 		if err != nil {
 			return promotionSiblings{}, fmt.Errorf("read pending worker %s roots: %w", task.ID, err)
 		}
-		inspection, err := session.InspectOverlayChanges(ctx, task, roots, "")
-		if err != nil {
+		sibling := promotionSibling{task: task, promote: PromoteRootsForTask(task, roots)}
+		if err := sibling.indexChanges(ctx, out); err != nil {
 			return promotionSiblings{}, fmt.Errorf("inspect pending worker %s: %w", task.ID, err)
 		}
-		promote := PromoteRootsForTask(task, roots)
-		out.byID[task.ID] = promotionSibling{task: task, promote: promote}
-		for _, rel := range inspection.Paths {
-			identity, err := promote.locateIdentity(task, rel)
-			if err != nil {
-				return promotionSiblings{}, err
-			}
-			q := layeredfs.QualifiedPath{RootID: identity.RootID, Rel: identity.ScopeRel}
-			out.exact[q] = append(out.exact[q], task.ID)
-			for q.Rel = path.Dir(q.Rel); q.Rel != "."; q.Rel = path.Dir(q.Rel) {
-				out.descendants[q] = append(out.descendants[q], task.ID)
-			}
-		}
+		out.byID[task.ID] = sibling
 	}
 	return out, nil
+}
+
+func (s *promotionSibling) indexChanges(ctx context.Context, index promotionSiblings) error {
+	task, roots := s.task, s.promote.Roots
+	add := func(q layeredfs.QualifiedPath) {
+		index.exact[q] = append(index.exact[q], task.ID)
+		for q.Rel = slashParent(q.Rel); q.Rel != ""; q.Rel = slashParent(q.Rel) {
+			index.descendants[q] = append(index.descendants[q], task.ID)
+		}
+	}
+	// Retention and archived installations can keep just the sealed change set.
+	// A sibling read must not rebuild or overwrite another worker's folder.
+	if task.Status == api.WorkerStatusComplete && task.MergeStatus == api.WorkerMergeStatusPending && strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
+		if _, err := os.Lstat(task.WorkspaceRoot); os.IsNotExist(err) {
+			s.reclaimed = true
+			return workspacebaseline.EachOverlayChange(ctx, task.WorkspaceBaselinePath, task.WorkspaceOverlayPath, roots, func(ch workspacebaseline.OverlayChange) error {
+				if !promotionstate.OmitOverlayPromotePath(ch.Rel) {
+					add(layeredfs.QualifiedPath{RootID: ch.RootID, Rel: ch.Rel})
+				}
+				return nil
+			})
+		} else if err != nil {
+			return err
+		}
+	}
+	inspection, err := session.InspectOverlayChanges(ctx, task, roots, "")
+	if err != nil {
+		return err
+	}
+	for _, rel := range inspection.Paths {
+		identity, err := s.promote.locateIdentity(task, rel)
+		if err != nil {
+			return err
+		}
+		add(layeredfs.QualifiedPath{RootID: identity.RootID, Rel: identity.ScopeRel})
+	}
+	return nil
 }
 
 // A directory removal or replacement also overlaps a file below it.
@@ -135,7 +163,7 @@ func (s promotionSiblings) overlap(identity promoteIdentity) (ids []string, nest
 	q := layeredfs.QualifiedPath{RootID: identity.RootID, Rel: identity.ScopeRel}
 	ids = idset.UnionSorted(s.exact[q], s.descendants[q])
 	nested = len(s.descendants[q]) > 0
-	for q.Rel = path.Dir(q.Rel); q.Rel != "."; q.Rel = path.Dir(q.Rel) {
+	for q.Rel = slashParent(q.Rel); q.Rel != ""; q.Rel = slashParent(q.Rel) {
 		if parents := s.exact[q]; len(parents) > 0 {
 			nested = true
 			ids = idset.UnionSorted(ids, parents)

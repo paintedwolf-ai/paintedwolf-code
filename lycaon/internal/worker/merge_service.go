@@ -173,12 +173,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 		AgentType: task.AgentType,
 	}
 	opts := promoteOutputOpts{Detail: detail}
-	checkpointID, err := promotionCheckpointID(task, nil)
-	if err != nil {
-		return api.WorkerMergeResult{}, err
-	}
-
-	inspection, err := session.InspectOverlayChanges(ctx, task, roots, checkpointID)
+	inspection, err := session.InspectOverlayChanges(ctx, task, roots, "")
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
@@ -191,7 +186,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	out.SuggestedPaths = taskSuggestedPaths(task)
 	out.FilterFolder = detectPreviewFilterFolder(paths, mergePaths)
 	attachOverlayChangedEntries(&out, inspection.Entries, mergePaths)
-	assessment, err := s.assessMerge(ctx, sessionID, task, roots, mergePaths, checkpointID, nil)
+	assessment, err := s.assessMerge(ctx, sessionID, task, roots, mergePaths, inspection.CheckpointID, nil)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}

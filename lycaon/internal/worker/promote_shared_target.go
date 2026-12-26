@@ -63,7 +63,7 @@ func sharedConflictPaths(conflicts []PromoteConflict) []string {
 // plan the landing follows.
 func (s *MergeService) conflictsAfterResolutions(ctx context.Context, work promoteWork, plans promotePlans) ([]PromoteConflict, error) {
 	promote := PromoteRootsForTask(work.task, work.roots)
-	if work.checkpointID == "" {
+	if work.inspection.CheckpointID == "" {
 		return sharedTargetConflicts(promote, work.task, plans.all)
 	}
 	if len(plans.choices) == 0 {
@@ -82,7 +82,7 @@ func (s *MergeService) conflictsAfterResolutions(ctx context.Context, work promo
 }
 
 func (s *MergeService) previewWithChoices(ctx context.Context, work promoteWork, choices map[string]checkpoint.ConflictResolution) (*checkpoint.Store, *checkpoint.PromotionPreview, error) {
-	store, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(work.task, work.roots, work.checkpointID)
+	store, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(work.task, work.roots, work.inspection.CheckpointID)
 	if err != nil || !ok {
 		return nil, nil, err
 	}
@@ -108,7 +108,7 @@ func addDroppedChoices(choices map[string]checkpoint.ConflictResolution, resolut
 // and states them as drops. It also returns all choices as a checkpoint takes them; expanded holds
 // the resolutions with each dropped folder spelled out.
 func (s *MergeService) keptWithResolutions(ctx context.Context, work promoteWork, resolutions, expanded []api.WorkerPromoteResolution, allowed map[string]struct{}) (map[string]checkpoint.ConflictResolution, []api.WorkerPromoteResolution, error) {
-	if work.checkpointID == "" || len(resolutions) == 0 {
+	if work.inspection.CheckpointID == "" || len(resolutions) == 0 {
 		return nil, nil, nil
 	}
 	choices := map[string]checkpoint.ConflictResolution{}

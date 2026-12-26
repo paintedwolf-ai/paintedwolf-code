@@ -102,8 +102,9 @@ func OpenTaskCheckpointStore(task *api.WorkerTask, checkpointID string) (*checkp
 // OverlayInspection ties promotion candidates to their source evidence.
 // Checkpoint kinds without a source representation still participate in promotion.
 type OverlayInspection struct {
-	Paths   []string
-	Entries []workercompletion.ChangedEntry
+	CheckpointID string
+	Paths        []string
+	Entries      []workercompletion.ChangedEntry
 }
 
 // InspectOverlayChanges lists the worker's changes from one checkpoint or branch survey.
@@ -356,7 +357,7 @@ func QualifyCheckpointPath(qpath layeredfs.QualifiedPath, roots []projectroot.Ro
 }
 
 func inspectCheckpoint(manifest checkpoint.Manifest, roots []projectroot.RootRef) OverlayInspection {
-	var out OverlayInspection
+	out := OverlayInspection{CheckpointID: manifest.CheckpointID}
 	for _, e := range manifest.Entries {
 		rel := QualifyCheckpointPath(e.Path, roots)
 		if rel == "" {

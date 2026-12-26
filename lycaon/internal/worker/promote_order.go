@@ -22,6 +22,9 @@ type PromotePathOrder struct {
 }
 
 func (s promotionSibling) verdict(ctx context.Context, identity promoteIdentity) (promotePathVerdict, bool) {
+	if s.reclaimed {
+		return promotePathVerdict{}, false
+	}
 	task := s.task
 	rel := projectroot.BaselineDisplayPath(s.promote.Roots, identity.RootID, identity.ScopeRel)
 	baseline, err := workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))

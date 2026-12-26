@@ -194,7 +194,7 @@ func slashParent(p string) string {
 
 func promoteDirectoryEntries(work promoteWork, allowed map[string]struct{}) (map[string]promoteDirEntryKind, error) {
 	out := map[string]promoteDirEntryKind{}
-	if work.checkpointID != "" {
+	if work.inspection.CheckpointID != "" {
 		for _, e := range work.inspection.Entries {
 			if _, ok := allowed[e.Path]; ok && !e.Deleted && e.Kind == workercompletion.ChangedEntryKindDirectory {
 				out[e.Path] = promoteDirPresent

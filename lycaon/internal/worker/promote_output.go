@@ -318,7 +318,7 @@ func (s *MergeService) assessChildRebase(ctx context.Context, sessionID string, 
 	if err != nil {
 		return PromoteAssessment{}, err
 	}
-	return s.assessMerge(ctx, sessionID, &child, roots, inspection.Paths, "", nil)
+	return s.assessMerge(ctx, sessionID, &child, roots, inspection.Paths, inspection.CheckpointID, nil)
 }
 
 func (s *MergeService) childOverlaysOf(ctx context.Context, sessionID, parentOverlayID string) ([]api.WorkerTask, error) {
