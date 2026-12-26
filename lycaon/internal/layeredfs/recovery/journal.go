@@ -2,6 +2,7 @@ package recovery
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,15 +58,7 @@ func NewCoordinator(cfg CoordinatorConfig) (*Coordinator, error) {
 	if cfg.CurrentBootID == "" {
 		cfg.CurrentBootID = "boot-default"
 	}
-	c := &Coordinator{
-		cfg:            cfg,
-		journalsDir:    filepath.Join(cfg.RootDir, "journals"),
-		mountsDir:      filepath.Join(cfg.RootDir, "mounts"),
-		interruptedDir: filepath.Join(cfg.RootDir, "interrupted"),
-		retentionDir:   filepath.Join(cfg.RootDir, "retention"),
-		landingsDir:    filepath.Join(cfg.RootDir, "landings"),
-		inventoryPath:  filepath.Join(cfg.RootDir, "inventory.json"),
-	}
+	c := coordinatorPaths(cfg)
 	for _, d := range []string{c.cfg.RootDir, c.journalsDir, c.mountsDir, c.interruptedDir, c.retentionDir, c.landingsDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, fmt.Errorf("recovery: mkdir %s: %w", d, err)
@@ -78,6 +71,25 @@ func NewCoordinator(cfg CoordinatorConfig) (*Coordinator, error) {
 		}
 	}
 	return c, nil
+}
+
+func coordinatorPaths(cfg CoordinatorConfig) *Coordinator {
+	return &Coordinator{
+		cfg:            cfg,
+		journalsDir:    filepath.Join(cfg.RootDir, "journals"),
+		mountsDir:      filepath.Join(cfg.RootDir, "mounts"),
+		interruptedDir: filepath.Join(cfg.RootDir, "interrupted"),
+		retentionDir:   filepath.Join(cfg.RootDir, "retention"),
+		landingsDir:    filepath.Join(cfg.RootDir, "landings"),
+		inventoryPath:  filepath.Join(cfg.RootDir, "inventory.json"),
+	}
+}
+
+// ReadWorkerParents checks an existing preparation for a read-only survey
+// without starting recovery or reconciling the store's leases.
+func ReadWorkerParents(ctx context.Context, store *checkpoint.Store, worker string, ids []string) (StackedParents, error) {
+	c := coordinatorPaths(CoordinatorConfig{RootDir: filepath.Dir(store.RootDir()), CheckpointStore: store})
+	return c.WorkerParents(ctx, worker, ids)
 }
 
 // CheckpointStore returns the store this coordinator validates, retains and collects.

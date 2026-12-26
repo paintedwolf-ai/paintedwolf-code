@@ -220,7 +220,7 @@ func rollBackClaim(ctx context.Context, services *layeredServices, workerID, vie
 
 // adoptRecoveredMountedView gives a view recovery rebuilt the records a claim gives a new one: an
 // Engine for its consumers, a publisher for completion, and settlement through the coordinator.
-func (m *Manager) adoptRecoveredMountedView(ctx context.Context, branchRoot, jobID, projectID string, adp adapter.Adapter, view *adapter.PreparedView) error {
+func (m *Manager) adoptRecoveredMountedView(ctx context.Context, branchRoot, jobID, projectID string, parents []string, adp adapter.Adapter, view *adapter.PreparedView) error {
 	services, err := m.layered() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if err != nil {
 		return err
@@ -232,7 +232,7 @@ func (m *Manager) adoptRecoveredMountedView(ctx context.Context, branchRoot, job
 	cv, err := services.coordinator.AdoptPreparedView(ctx, claim.ClaimRequest{
 		Identity:            claim.ClaimIdentity{WorkerID: jobID, ProjectID: projectID, ViewID: view.ViewID, SourceGeneration: 1},
 		Hooks:               claim.ClaimHooks{Retention: services.retention, PrivateGit: services.privateGit},
-		ParentCheckpointIDs: recoveredParentCheckpointIDs(services, branchRoot, jobID),
+		ParentCheckpointIDs: parents,
 	}, adp, view)
 	if err != nil {
 		return err

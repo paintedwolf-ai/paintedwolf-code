@@ -156,6 +156,11 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if err != nil {
 		return SandboxLayout{}, err
 	}
+	if coord != nil {
+		if _, err := coord.WorkerParents(ctx, jobIDForBranch(branchRoot), meta.ParentCheckpointIDs); err != nil {
+			return SandboxLayout{}, err
+		}
+	}
 	if meta.Release != nil && coord != nil {
 		if _, err := os.Lstat(branchRoot); errors.Is(err, os.ErrNotExist) {
 			if err := storageForBranch(m.branchRoot, branchRoot, coord).evictCheckpointStorage(ctx, func(evidence BranchEvidence) error {

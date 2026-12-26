@@ -391,10 +391,10 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool
 			}
 		}
 		if choice.Facts.PreparationKind == adapter.PreparationMounted {
-			if err := m.adoptRecoveredMountedView(ctx, root, jobID, journal.ProjectID, choice.Adapter, result.PreparedView); err != nil {
+			if err := m.adoptRecoveredMountedView(ctx, root, jobID, journal.ProjectID, result.ParentCheckpointIDs, choice.Adapter, result.PreparedView); err != nil {
 				return false, err
 			}
-		} else if err := m.adoptRecoveredMaterializedView(ctx, root, jobID, journal.ProjectID, choice.Adapter, result.PreparedView); err != nil {
+		} else if err := m.adoptRecoveredMaterializedView(ctx, root, jobID, journal.ProjectID, result.ParentCheckpointIDs, choice.Adapter, result.PreparedView); err != nil {
 			return false, err
 		}
 		parkIdleView(result.PreparedView)

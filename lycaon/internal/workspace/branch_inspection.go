@@ -129,7 +129,7 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 		if len(changes.Paths) != 0 {
 			return BranchChanges{}, ErrBranchRetained
 		}
-		return accountBranchFiles(ctx, root, use, BranchEvidence{Baseline: evidence.Baseline})
+		return accountBranchFiles(ctx, root, use, BranchEvidence{Baseline: evidence.Baseline, Storage: evidence.Storage})
 	}
 	return changes, nil
 }

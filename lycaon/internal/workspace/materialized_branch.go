@@ -434,26 +434,28 @@ func (m *Manager) reopenMaterializedBranch(ctx context.Context, branchRoot, jobI
 	if err != nil {
 		return nil, err
 	}
-	parentLayers, parentIDs, err := openBranchParentLayers(ctx, services, branchRoot, meta, jobID)
+	parents, err := services.recovery.WorkerParents(ctx, jobID, meta.ParentCheckpointIDs)
 	if err != nil {
 		return nil, err
 	}
 	view, err := eager.Reopen(ctx, adapter.ReopenRequest{
 		ViewID: viewID, RuntimeDir: workerRuntimeDir(m.branchRoot, branchRoot),
 		BackingDir: backing, StatManifestPath: enginepaths.StatManifestForBranchRoot(branchRoot),
-		WorkspaceDirs: targets, PristineDir: enginepaths.PristineTreeForBranchRoot(branchRoot), ParentLayers: parentLayers,
+		WorkspaceDirs: targets, PristineDir: enginepaths.PristineTreeForBranchRoot(branchRoot), ParentLayers: parents.Layers,
 	})
 	if err != nil {
 		return nil, err
 	}
 	projectID := filepath.Base(filepath.Dir(branchRoot))
-	if journal, err := services.recovery.LoadWorkerJournal(jobID); err == nil && journal.ProjectID != "" {
+	if journal, err := services.recovery.LoadWorkerJournal(jobID); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	} else if err == nil && journal.ProjectID != "" {
 		projectID = journal.ProjectID
 	}
 	cv, err := services.coordinator.AdoptPreparedView(ctx, claim.ClaimRequest{
 		Identity:     claim.ClaimIdentity{WorkerID: jobID, ProjectID: projectID, ViewID: viewID, SourceGeneration: 1},
 		Hooks:        claim.ClaimHooks{Retention: services.retention, PrivateGit: services.privateGit},
-		ParentLayers: parentLayers, ParentCheckpointIDs: parentIDs,
+		ParentLayers: parents.Layers, ParentCheckpointIDs: parents.CheckpointIDs,
 	}, eager, view)
 	if err != nil {
 		return nil, err
@@ -484,7 +486,7 @@ func parkIdleView(view *adapter.PreparedView) {
 
 // adoptRecoveredMaterializedView gives a view recovery rebuilt on the materialized adapter what a
 // claim gives a new one.
-func (m *Manager) adoptRecoveredMaterializedView(ctx context.Context, branchRoot, jobID, projectID string, adp adapter.Adapter, view *adapter.PreparedView) error {
+func (m *Manager) adoptRecoveredMaterializedView(ctx context.Context, branchRoot, jobID, projectID string, parents []string, adp adapter.Adapter, view *adapter.PreparedView) error {
 	services, err := m.layered() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if err != nil {
 		return err
@@ -492,7 +494,7 @@ func (m *Manager) adoptRecoveredMaterializedView(ctx context.Context, branchRoot
 	cv, err := services.coordinator.AdoptPreparedView(ctx, claim.ClaimRequest{
 		Identity:            claim.ClaimIdentity{WorkerID: jobID, ProjectID: projectID, ViewID: view.ViewID, SourceGeneration: 1},
 		Hooks:               claim.ClaimHooks{Retention: services.retention, PrivateGit: services.privateGit},
-		ParentCheckpointIDs: recoveredParentCheckpointIDs(services, branchRoot, jobID),
+		ParentCheckpointIDs: parents,
 	}, adp, view)
 	if err != nil {
 		return err
@@ -540,7 +542,7 @@ func reopenForRead(ctx context.Context, branchRoot, manifest string) (*adapter.P
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	parentLayers, _, err := openBranchParentLayers(ctx, nil, branchRoot, meta, "")
+	parents, err := surveyParents(ctx, branchRoot, meta)
 	if err != nil {
 		return nil, err
 	}
@@ -551,7 +553,7 @@ func reopenForRead(ctx context.Context, branchRoot, manifest string) (*adapter.P
 	cache := filepath.Join(metaDir, enginepaths.WorkerReadCache.Name())
 	return eager.Reopen(ctx, adapter.ReopenRequest{
 		ViewID: viewID, RuntimeDir: cache, BackingDir: filepath.Join(cache, enginepaths.WorkerBacking.Name()),
-		StatManifestPath: manifest, ParentLayers: parentLayers,
+		StatManifestPath: manifest, ParentLayers: parents.Layers,
 	})
 }
 
