@@ -5,12 +5,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workspace"
+
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -21,14 +21,12 @@ func TestPromotionOrderReadsQualifiedSecondaryRoot(t *testing.T) {
 	testutil.FailErr(t, "write current primary", os.WriteFile(filepath.Join(secondary, "shared.txt"), []byte("current\n"), 0600))
 	makeTask := func(id, before, after string, roots []projectroot.RootRef) api.WorkerTask {
 		branch := t.TempDir()
-		var meta []workspace.JobMetaRoot
+		testbaseline.RecordBranchRoots(t, roots, branch)
 		for _, root := range roots {
 			dir, err := projectroot.BranchDirForID(root.ID)
 			testutil.FailErr(t, "resolve branch root", err)
 			testutil.FailErr(t, "create branch root", os.MkdirAll(filepath.Join(branch, dir), 0700))
-			meta = append(meta, workspace.JobMetaRoot{ID: root.ID, Label: root.Label, Path: root.Path, IsPrimary: root.IsPrimary})
 		}
-		testutil.FailErr(t, "record branch topology", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), workspace.JobMeta{Roots: meta, SnapshotComplete: true}))
 		dir, err := projectroot.BranchDirForID("secondary")
 		testutil.FailErr(t, "resolve edited root", err)
 		file := filepath.Join(branch, dir, "shared.txt")

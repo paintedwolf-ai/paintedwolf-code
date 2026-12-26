@@ -8,11 +8,11 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/workspace"
+
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -75,12 +75,7 @@ func (p pendingInspection) ListPendingOverlayPromote(context.Context, string) ([
 func pendingInspector(t *testing.T, roots []projectroot.RootRef, branch string) func() promotionSiblings {
 	t.Helper()
 	data := t.TempDir()
-	var meta workspace.JobMeta
-	for _, root := range roots {
-		meta.Roots = append(meta.Roots, workspace.JobMetaRoot{ID: root.ID, Path: root.Path, Label: root.Label, IsPrimary: root.IsPrimary})
-	}
-	meta.SnapshotComplete = true
-	testutil.FailErr(t, "record topology", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), meta))
+	testbaseline.RecordBranchRoots(t, roots, branch)
 	store := workspacebaseline.New(nil, sourceblob.New(filepath.Join(data, "source-content")), filepath.Join(data, "manifests"))
 	manifest, err := store.Capture(t.Context(), "pending", workspacebaseline.Branch(roots, branch))
 	testutil.FailErr(t, "capture sibling", err)

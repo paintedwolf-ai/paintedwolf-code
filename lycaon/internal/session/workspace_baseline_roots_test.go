@@ -14,15 +14,15 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/workspace"
+
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 	_ "modernc.org/sqlite"
@@ -83,17 +83,14 @@ func TestInspectOverlayChangesReadsLegacyManifests(t *testing.T) {
 		{ID: "p", Label: "app", Path: primary, IsPrimary: true},
 		{ID: "s", Label: "shared", Path: secondary},
 	}
+	testbaseline.RecordBranchRoots(t, roots, branch)
 	branchDirs := map[string]string{}
-	var meta workspace.JobMeta
-	meta.SnapshotComplete = true
 	for _, root := range roots {
-		meta.Roots = append(meta.Roots, workspace.JobMetaRoot{ID: root.ID, Label: root.Label, Path: root.Path, IsPrimary: root.IsPrimary})
 		dir, err := projectroot.BranchDirForID(root.ID)
 		testutil.FailErr(t, "branch dir", err)
 		branchDirs[root.ID] = dir
 		testutil.FailErr(t, "mkdir branch root", os.MkdirAll(filepath.Join(branch, dir), 0o750))
 	}
-	testutil.FailErr(t, "record workspace", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), meta))
 	testutil.FailErr(t, "seed primary", os.WriteFile(filepath.Join(branch, branchDirs["p"], "keep.txt"), []byte("keep\n"), 0o600))
 	testutil.FailErr(t, "seed secondary", os.WriteFile(filepath.Join(branch, branchDirs["s"], "same.txt"), []byte("same\n"), 0o600))
 

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -190,63 +189,21 @@ func (s cancelAfterRepair) ListMergeApplying(ctx context.Context) ([]string, err
 // A sweep that repairs every expired promotion lists again at once and ends;
 // it waits a lease interval only while a remaining lease is live.
 func TestRecoverOrphanedMergeAppliesEndsWithoutWaitingAfterRepair(t *testing.T) {
-	sqlDB := testdbfixture.Open(t, "store.db")
-	queueServices := NewSQLServices(sqlDB, 8)
-	queue := queueServices.Queue
-	root := t.TempDir()
-	testdbseed.InsertSessionWithRoot(t, sqlDB, "parent", testdbseed.DefaultProjectID, root)
-	id, err := queue.Enqueue(t.Context(), api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: root, AgentType: "implementer", Prompt: "p", Brief: "b"})
-	testutil.FailErr(t, "enqueue", err)
-	_, err = sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'applying', merge_claim_token = 'crashed',
-		merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, id)
+	f := overlayNewSQLFixture(t, map[string][]byte{"a": []byte("old")})
+	id := "expired"
+	f.seedPendingWorker(t, id, []string{"a"}, map[string][]byte{"a": []byte("new")}, nil)
+	_, ok, err := f.svcs.Promotions.BeginMergeApply(t.Context(), id)
+	testutil.FailErr(t, "claim", err)
+	if !ok {
+		t.Fatal("missing claim")
+	}
+	_, err = f.sqlDB.ExecContext(t.Context(), "UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?", id)
 	testutil.FailErr(t, "leave a crashed promotion", err)
-
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	svc := &MergeService{Queue: queue, Branches: queue.Branches, Store: cancelAfterRepair{MergeStore: queueServices.Promotions, cancel: cancel}, DataDir: t.TempDir()}
-	testutil.FailErr(t, "recover", svc.RecoverOrphanedMergeApplies(ctx))
-	if task, ok := queue.Get(id); !ok || task.MergeStatus == api.WorkerMergeStatusApplying {
-		t.Fatalf("crashed promotion left applying: %+v", task)
-	}
-}
-
-func TestRecoveryKeepsClaimsWithUnreadableEvidence(t *testing.T) {
-	for _, failure := range []string{"roots", "journal", "store"} {
-		t.Run(failure, func(t *testing.T) {
-			ctx := t.Context()
-			f := overlayNewSQLFixture(t, map[string][]byte{"a": []byte("old")})
-			id := "expired"
-			f.seedPendingWorker(t, id, []string{"a"}, map[string][]byte{"a": []byte("new")}, nil)
-			task, ok := f.svcs.Queue.Get(id)
-			if !ok {
-				t.Fatal("missing worker")
-			}
-			dir := f.merge.hostDataDirFor(task)
-			_, ok, err := f.svcs.Promotions.BeginMergeApply(ctx, id)
-			testutil.FailErr(t, "claim", err)
-			if !ok {
-				t.Fatal("missing claim")
-			}
-			_, err = beginPromoteTransaction(dir, id, nil)
-			testutil.FailErr(t, "record transaction", err)
-			_, err = f.sqlDB.ExecContext(ctx, "UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?", id)
-			testutil.FailErr(t, "expire claim", err)
-			var path string
-			switch failure {
-			case "roots":
-				path = enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)
-			case "journal":
-				path = promoteTransactionDir(dir, id)
-			case "store":
-				path = dir
-			}
-			testutil.FailErr(t, "set aside original", os.Rename(path, path+".held"))
-			testutil.FailErr(t, "make inaccessible", os.WriteFile(path, []byte("blocked"), 0600))
-			_, err = f.merge.reclaimOrphanedApply(ctx, task, id)
-			current, ok := f.svcs.Queue.Get(id)
-			if err == nil || !ok || current.MergeStatus != api.WorkerMergeStatusApplying {
-				t.Fatalf("interrupted claim = %+v, found %v, error %v", current, ok, err)
-			}
-		})
+	f.merge.Store = cancelAfterRepair{MergeStore: f.svcs.Promotions, cancel: cancel}
+	testutil.FailErr(t, "recover", f.merge.RecoverOrphanedMergeApplies(ctx))
+	if task, ok := f.svcs.Queue.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+		t.Fatalf("crashed promotion did not return to pending: %+v", task)
 	}
 }

@@ -68,5 +68,14 @@ func DataDir(t testing.TB, database db.DBTX) string {
 // RecordBranch writes the topology that inspection reloads after capture.
 func RecordBranch(t testing.TB, rootID, project, branch string) {
 	t.Helper()
-	testutil.FailErr(t, "record branch topology", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), workspace.JobMeta{SnapshotComplete: true, Roots: []workspace.JobMetaRoot{{ID: rootID, Label: "root", Path: project, IsPrimary: true}}}))
+	RecordBranchRoots(t, []projectroot.RootRef{{ID: rootID, Label: "root", Path: project, IsPrimary: true}}, branch)
+}
+
+func RecordBranchRoots(t testing.TB, roots []projectroot.RootRef, branch string) {
+	t.Helper()
+	meta := workspace.JobMeta{SnapshotComplete: true}
+	for _, root := range roots {
+		meta.Roots = append(meta.Roots, workspace.JobMetaRoot{ID: root.ID, Label: root.Label, Path: root.Path, IsPrimary: root.IsPrimary})
+	}
+	testutil.FailErr(t, "record branch topology", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), meta))
 }

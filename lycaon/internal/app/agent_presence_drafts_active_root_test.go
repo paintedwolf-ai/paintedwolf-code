@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -39,6 +40,7 @@ func TestPresenceDraftsResolveBaselineSpellingsAgainstTheSessionFolder(t *testin
 	testutil.FailErr(t, "load project", err)
 	roots := project.RootRefsFrom(p)
 
+	testbaseline.RecordBranchRoots(t, roots, branch)
 	branchDirs := map[string]string{}
 	for _, root := range roots {
 		dir, err := projectroot.BranchDirForID(root.ID)
