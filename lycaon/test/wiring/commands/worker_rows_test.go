@@ -225,6 +225,7 @@ func (p *programHost) startsWorkerLeg(t *testing.T, program string, rules string
 	testutil.FailErr(t, "insert worker_jobs row", err)
 	s := *parent
 	s.session = child.ID
+	s.jobID = jobID
 	return &s
 }
 

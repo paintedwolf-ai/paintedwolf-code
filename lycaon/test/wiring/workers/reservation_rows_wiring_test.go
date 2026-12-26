@@ -213,8 +213,12 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 	}
 
 	// Worker A takes src/d.go after Worker B's last look at the board.
-	_, err = f.h.Boards.Calls.Reserve(f.ctx, f.sess.ID, []string{"src/d.go"}, taskA.ID)
-	testutil.FailErr(t, "worker A reserves src/d.go after B's board read", err)
+	f.scripts.Push("implementer",
+		commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('src/d.go')"`),
+		delivers("complete", "Reserved src/d.go"),
+	)
+	f.run("instruct_worker", map[string]any{"worker": "worker-a", "instructions": "Reserve src/d.go"})
+	f.drain()
 
 	// Worker B tries to reserve src/d.go in its next round and hears it is held by another worker.
 	staleInsertCall := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('src/d.go')"`)
@@ -258,13 +262,17 @@ func TestPathReservationCommandReportsNormalizedPathForRelease(t *testing.T) {
 		return command.ProgramOutcome{}
 	}
 
-	// Command 1: Worker A reserves with ./, a//b, and a/../b spellings.
+	// Two separate commands in Worker A's round:
+	// 1. Reserve with ./, a//b, and a/../b spellings.
+	// 2. Release with the normalized stored names returned in Command 1's answer.
 	insertCall := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('./src/a.go'), ('src//b.go'), ('src/sub/../c.go')"`)
+	deleteCall := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "DELETE FROM path_reservations WHERE path IN ('src/a.go', 'src/b.go', 'src/c.go')"`)
 	f.scripts.Push("implementer",
 		insertCall,
-		delivers("complete", "Reserved normalized paths"),
+		deleteCall,
+		delivers("complete", "Reserved and released normalized paths"),
 	)
-	f.start("worker-a", "implementer", "Reserve with non-canonical spellings")
+	f.start("worker-a", "implementer", "Reserve with non-canonical spellings then release")
 	f.drain()
 
 	jobA := f.worker("worker-a").Rounds[0].JobID
@@ -278,7 +286,7 @@ func TestPathReservationCommandReportsNormalizedPathForRelease(t *testing.T) {
 		t.Fatalf("normalized insert status = %d, want 0 (out=%+v)", insertOut.Status, insertOut)
 	}
 
-	// Parse each stored path from the insert command's stdout answer.
+	// Verify Command 1's stdout answer names each stored normalized path.
 	var stored []string
 	for _, line := range strings.Split(strings.TrimSpace(insertOut.Stdout), "\n") {
 		line = strings.TrimSpace(line)
@@ -296,19 +304,6 @@ func TestPathReservationCommandReportsNormalizedPathForRelease(t *testing.T) {
 	if len(stored) != len(wantStored) || stored[0] != wantStored[0] || stored[1] != wantStored[1] || stored[2] != wantStored[2] {
 		t.Fatalf("stored paths parsed from insert stdout = %v, want %v (stdout=%q)", stored, wantStored, insertOut.Stdout)
 	}
-
-	// Command 2 (separate command): Worker A releases using the stored names from the answer.
-	quoted := make([]string, len(stored))
-	for i, p := range stored {
-		quoted[i] = "'" + p + "'"
-	}
-	deleteCall := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "DELETE FROM path_reservations WHERE path IN (`+strings.Join(quoted, ", ")+`)"`)
-	f.scripts.Push("implementer",
-		deleteCall,
-		delivers("complete", "Released stored paths"),
-	)
-	f.run("instruct_worker", map[string]any{"worker": "worker-a", "instructions": "Release stored paths"})
-	f.drain()
 
 	deleteOut := commandResult(taskA.ChildSessionID, deleteCall.ID)
 	if deleteOut.Status != 0 {
