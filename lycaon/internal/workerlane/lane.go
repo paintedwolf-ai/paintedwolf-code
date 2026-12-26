@@ -4,10 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
-	"strings"
 	"sync"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -16,8 +15,7 @@ import (
 
 // Workspaces prepares and evicts workspace branches for a lane.
 type Workspaces interface {
-	CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID string) (*workspace.Binding, workspace.SandboxLayout, error)
-	CreateStackedWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID, parentCheckpointID string) (*workspace.Binding, workspace.SandboxLayout, error)
+	BranchCreator
 	EvictWorkerBranch(ctx context.Context, branchRoot string) error
 }
 
@@ -189,56 +187,40 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 		return previous, nil
 	}
 	generation := previous.Generation + 1
-	viewID := laneViewID(req.WorkerID, generation)
-	releasePrep, err := workspace.AcquireBranchPreparation(ctx, viewID)
-	if err != nil {
-		return Binding{}, fmt.Errorf("prepare lane generation %d: %w", generation, err)
+	// A generation advances at commit. A failed attempt must never name
+	// the next one's files, even when its view remains in custody.
+	prep := Preparation{
+		ViewID: uuid.NewString(), ProjectID: req.ProjectID, Roots: req.Roots,
+		ActiveRootID: req.ActiveRootID, Checkpoint: sel.FromCheckpoint, Snapshot: s.snapshotter,
 	}
-	defer releasePrep()
-	var snap *workspacebaseline.SourceSnapshot
-	if sel.FromCheckpoint == "" && s.snapshotter != nil && strings.TrimSpace(req.ProjectID) != "" {
-		snap, err = s.snapshotter(ctx, req.ProjectID)
-		if err != nil {
-			return Binding{}, fmt.Errorf("prepare lane generation %d snapshot: %w", generation, err)
+	discard := func(ctx context.Context, binding *workspace.Binding) error {
+		return s.workspaces.EvictWorkerBranch(ctx, binding.Root)
+	}
+	var root string
+	err = prep.Publish(ctx, s.workspaces, discard, func(binding *workspace.Binding, _ workspace.SandboxLayout, _ *workspacebaseline.SourceSnapshot) error {
+		root = binding.Root
+		if s.afterBranchCreated != nil {
+			s.afterBranchCreated(prep.ViewID, root)
 		}
-	}
-	var binding *workspace.Binding
-	if sel.FromCheckpoint != "" {
-		binding, _, err = s.workspaces.CreateStackedWorkerBranch(ctx, req.Roots, req.ActiveRootID, viewID, sel.FromCheckpoint)
-	} else {
-		binding, _, err = s.workspaces.CreateWorkerBranch(ctx, req.Roots, req.ActiveRootID, viewID)
-	}
+		if closed, err := s.isClosed(ctx, req.Actor, req.WorkerID); err != nil {
+			return errors.Join(err, discard(context.WithoutCancel(ctx), binding))
+		} else if closed {
+			return errors.Join(ErrClosed, discard(context.WithoutCancel(ctx), binding))
+		}
+		_, err := s.records.RecordPreparation(ctx, req.Actor, req.Op, req.WorkerID, workerrecords.Preparation{
+			SourceResultID: source, PreparationRef: root, BindingGeneration: generation,
+		})
+		return err
+	})
 	if err != nil {
 		return Binding{}, fmt.Errorf("prepare lane generation %d: %w", generation, err)
 	}
-	if binding == nil || strings.TrimSpace(binding.Root) == "" {
-		return Binding{}, fmt.Errorf("prepare lane generation %d: no branch root", generation)
-	}
-	if err := workspacebaseline.SaveBranchSourceSnapshot(binding.Root, snap); err != nil {
-		_ = s.workspaces.EvictWorkerBranch(context.WithoutCancel(ctx), binding.Root)
-		return Binding{}, fmt.Errorf("prepare lane generation %d persist snapshot: %w", generation, err)
-	}
-	if s.afterBranchCreated != nil {
-		s.afterBranchCreated(viewID, binding.Root)
-	}
-	if closed, err := s.isClosed(ctx, req.Actor, req.WorkerID); err != nil {
-		_ = s.workspaces.EvictWorkerBranch(context.WithoutCancel(ctx), binding.Root)
-		return Binding{}, err
-	} else if closed {
-		_ = s.workspaces.EvictWorkerBranch(context.WithoutCancel(ctx), binding.Root)
-		return Binding{}, ErrClosed
-	}
-	if _, err := s.records.RecordPreparation(ctx, req.Actor, req.Op, req.WorkerID, workerrecords.Preparation{
-		SourceResultID: source, PreparationRef: binding.Root, BindingGeneration: generation,
-	}); err != nil {
-		return Binding{}, err
-	}
-	if hadLane && previous.Root != "" && previous.Root != binding.Root {
+	if hadLane && previous.Root != "" && previous.Root != root {
 		// Retention refuses a branch that holds the only copy of a result
 		// or unsettled work; the lane has already moved on either way.
 		_ = s.workspaces.EvictWorkerBranch(context.WithoutCancel(ctx), previous.Root)
 	}
-	return Binding{Root: binding.Root, Generation: generation, Action: sel.Action}, nil
+	return Binding{Root: root, Generation: generation, Action: sel.Action}, nil
 }
 
 // current reads the worker's recorded lane binding.
@@ -248,8 +230,4 @@ func (s *Service) current(ctx context.Context, actor workerrecords.Actor, worker
 		return Binding{}, false, err
 	}
 	return Binding{Root: prep.PreparationRef, Generation: prep.BindingGeneration}, true, nil
-}
-
-func laneViewID(workerID string, generation int64) string {
-	return strings.TrimSpace(workerID) + "." + strconv.FormatInt(generation, 10)
 }

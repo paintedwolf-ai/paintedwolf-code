@@ -248,16 +248,6 @@ func (m *Manager) recordBranchViews(branchRoot string, sel WorkspaceStrategySele
 	sharedBranchViews.Store(clean, st)
 }
 
-func (m *Manager) lookupBranchViews(branchRoot string) (WorkspaceStrategySelection, *adapter.PreparedView, bool) {
-	m.viewsMu.Lock()
-	defer m.viewsMu.Unlock()
-	st, ok := m.views[filepath.Clean(branchRoot)]
-	if !ok || len(st.views) == 0 {
-		return WorkspaceStrategySelection{}, nil, false
-	}
-	return st.selection, st.views[0], true
-}
-
 // forgetBranchViews drops the record of views a claim settlement already released.
 func (m *Manager) forgetBranchViews(branchRoot string) {
 	key := filepath.Clean(branchRoot)
