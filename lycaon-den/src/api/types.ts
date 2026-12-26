@@ -11291,9 +11291,8 @@ export interface components {
             /** @description Lifecycle of this write overlay; every transition is an explicit event */
             merge_status?: components["schemas"]["WorkerMergeStatus"];
             /**
-             * @description Stable identifier for this write overlay; other dispatches may stack
-             *     on it by setting scope.base_overlay_id to this value. Empty for read
-             *     scopes.
+             * @description Job ID of this write overlay. Empty for read scopes. To stack a
+             *     task on this round, use its result_handle as scope.base_overlay_id.
              */
             overlay_id?: string;
             /** @description Completed tool rounds this worker run; omitted when zero and the job never started */
@@ -13696,20 +13695,20 @@ export interface components {
         /**
          * @description Job metadata describing one worker dispatch. Paths are optional focus
          *     guidance and never an access, mutation, or promotion boundary.
-         *     BaseOverlayID, when set, declares this dispatch as a stacked overlay
-         *     based on another pending write overlay rather than primary. Stacked
-         *     overlays rebase when their parent is promoted, and are orphaned when
-         *     their parent is rejected.
+         *     A stacked overlay starts from another worker's pending changes.
+         *     It rebases when its parent lands and becomes orphaned when its
+         *     parent is rejected.
          */
         TaskScope: {
             mode?: components["schemas"]["TaskScopeMode"];
             /** @description Optional repo-relative focus globs */
             paths?: string[];
             /**
-             * @description Optional. Names the parent write overlay this dispatch stacks on.
-             *     Empty means "based on primary." Must be a non-terminal overlay
-             *     (pending, applying, rebasing) on the same parent session, else
-             *     spawn rejects with OVERLAY_BASE_MISSING or OVERLAY_BASE_NOT_PENDING.
+             * @description On a stored task, the job ID of the parent write overlay.
+             *     An empty value selects the primary workspace. To stack a new task,
+             *     pass the parent round's result_handle in the task tool's scope.
+             *     The result must belong to this session and its merge must still
+             *     be in flight.
              */
             base_overlay_id?: string;
         };
