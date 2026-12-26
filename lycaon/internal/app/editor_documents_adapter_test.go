@@ -157,8 +157,8 @@ func TestDocumentEditErrorPreservesCurrentRevisionAndDiskState(t *testing.T) {
 	if !errors.As(err, &moved) {
 		t.Fatalf("reviewed revision mismatch = %v, want *tools.EditorDocumentMoved", err)
 	}
-	if moved.DocumentID != opened.ID || moved.Expected != opened.Revision || moved.Current != typed.Revision || moved.DiskSHA256 != "" || moved.Absent {
-		t.Fatalf("moved = %+v, want doc=%s expected=%d current=%d with unread disk state omitted", moved, opened.ID, opened.Revision, typed.Revision)
+	if moved.DocumentID != opened.ID || moved.Expected != opened.Revision || moved.Current != typed.Revision {
+		t.Fatalf("moved = %+v, want doc=%s expected=%d current=%d", moved, opened.ID, opened.Revision, typed.Revision)
 	}
 	current, ok, err := adapter.OpenDocument(ctx, p.ID, p.SourceBranch, rootID, "a.txt")
 	testutil.FailErr(t, "reopen", err)

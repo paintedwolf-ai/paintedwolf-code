@@ -203,17 +203,12 @@ func conflictActualRevision(fallbackDocID string, err error) string {
 	if errors.As(err, &moved) {
 		rev := pythondocuments.DocumentRevision{
 			DocumentID: moved.DocumentID,
-			DiskSHA256: moved.DiskSHA256,
-			Absent:     moved.Absent,
 		}
 		if rev.DocumentID == "" {
 			rev.DocumentID = fallbackDocID
 		}
 		if moved.Current > 0 {
 			rev.DocumentRevision = strconv.FormatInt(moved.Current, 10)
-		}
-		if rev.Absent {
-			rev.DiskSHA256 = ""
 		}
 		if id := rev.Identity(); id != "" {
 			return id

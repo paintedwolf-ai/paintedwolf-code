@@ -31,13 +31,11 @@ var (
 )
 
 // RevisionConflict reports a refused revision check together with the current
-// revision and disk base observed at refusal time.
+// revision observed at refusal time.
 type RevisionConflict struct {
 	DocumentID string
 	Expected   int64
 	Current    int64
-	DiskSHA256 string
-	Absent     bool
 }
 
 func (e *RevisionConflict) Error() string {

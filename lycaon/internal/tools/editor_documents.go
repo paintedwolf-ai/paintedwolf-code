@@ -16,14 +16,12 @@ import (
 // read basis; incompatible edits require another agent read.
 var ErrEditorDocumentMoved = errors.New("editor document changed since it was read")
 
-// EditorDocumentMoved carries the current revision and disk state observed by
-// a refused revision comparison so callers report the actual current revision.
+// EditorDocumentMoved carries the current revision observed by a refused
+// revision comparison so callers report the actual current revision.
 type EditorDocumentMoved struct {
 	DocumentID string
 	Expected   int64
 	Current    int64
-	DiskSHA256 string
-	Absent     bool
 }
 
 func (e *EditorDocumentMoved) Error() string {

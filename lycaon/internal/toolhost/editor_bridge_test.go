@@ -441,8 +441,6 @@ func TestEditorBridgeConflictReportsNewRevisionDuringReview(t *testing.T) {
 				DocumentID: cur.ID,
 				Expected:   edit.ReviewedRevision,
 				Current:    cur.Revision,
-				DiskSHA256: cur.BaseSHA256,
-				Absent:     cur.Absent,
 			}
 		}
 		return tools.EditorDocumentApplied{}, nil
@@ -480,7 +478,6 @@ func TestEditorBridgeConflictReportsNewRevisionDuringReview(t *testing.T) {
 	wantActual := (pythondocuments.DocumentRevision{
 		DocumentID:       "doc-1",
 		DocumentRevision: "6",
-		DiskSHA256:       baseSHA,
 	}).Identity()
 	if conflictErr.Conflict.ExpectedRevision != wantExpected || conflictErr.Conflict.ActualRevision != wantActual {
 		t.Fatalf("conflict = expected %q actual %q, want expected %q actual %q",
@@ -577,7 +574,7 @@ func TestPublishDraftReceiptMatchesCaptureAcrossUnsavedNewFileAndCRLF(t *testing
 				cur := docs.docs[key]
 				if edit.ExpectedRevision != cur.Revision {
 					return tools.EditorDocumentApplied{}, &tools.EditorDocumentMoved{
-						DocumentID: cur.ID, Expected: edit.ExpectedRevision, Current: cur.Revision, DiskSHA256: cur.BaseSHA256, Absent: cur.Absent,
+						DocumentID: cur.ID, Expected: edit.ExpectedRevision, Current: cur.Revision,
 					}
 				}
 				if edit.Pin != nil {

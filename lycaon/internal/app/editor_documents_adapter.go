@@ -116,8 +116,6 @@ func documentEditError(err error) error {
 			DocumentID: moved.DocumentID,
 			Expected:   moved.Expected,
 			Current:    moved.Current,
-			DiskSHA256: moved.DiskSHA256,
-			Absent:     moved.Absent,
 		}
 	case errors.Is(err, editordoc.ErrRevisionConflict):
 		return tools.ErrEditorDocumentMoved
