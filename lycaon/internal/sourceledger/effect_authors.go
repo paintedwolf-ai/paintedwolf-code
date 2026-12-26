@@ -2,7 +2,6 @@ package sourceledger
 
 import (
 	"context"
-	"database/sql"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -16,19 +15,7 @@ type Contributor struct {
 	Turn                                                         int
 }
 
-func (s *Walk) hydrateEffectAuthors(ctx context.Context, projectID string, effects []Effect) error {
-	return hydrateEffectAuthorsWithQueries(ctx, s.queries, projectID, effects)
-}
-
-func (s *Walk) hydrateEffectAuthorsTx(ctx context.Context, tx *sql.Tx, projectID string, effects []Effect) error {
-	q := s.queries
-	if tx != nil {
-		q = q.WithTx(tx)
-	}
-	return hydrateEffectAuthorsWithQueries(ctx, q, projectID, effects)
-}
-
-func hydrateEffectAuthorsWithQueries(ctx context.Context, q *db.Queries, projectID string, effects []Effect) error {
+func hydrateEffectAuthors(ctx context.Context, q *db.Queries, projectID string, effects []Effect) error {
 	if len(effects) == 0 {
 		return nil
 	}
@@ -83,7 +70,7 @@ func (s *Walk) hydrateVersionAuthors(ctx context.Context, projectID string, vers
 	for i := range versions {
 		effects[i].ID = versions[i].EffectID
 	}
-	if err := s.hydrateEffectAuthors(ctx, projectID, effects); err != nil {
+	if err := hydrateEffectAuthors(ctx, s.queries, projectID, effects); err != nil {
 		return err
 	}
 	for i := range versions {

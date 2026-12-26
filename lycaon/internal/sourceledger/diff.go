@@ -307,7 +307,7 @@ type Comparisons struct {
 	queries   *db.Queries
 	recordMu  *sync.Mutex
 	sqlDB     db.Handle
-	tx        *sql.Tx
+	rowReader db.DBTX
 	history   comparisonsHistoryPort
 	retention comparisonsRetentionPort
 	walk      comparisonsWalkPort
@@ -318,8 +318,14 @@ func (s *Comparisons) withTx(tx *sql.Tx) historyComparisonsPort {
 		return s
 	}
 	cp := *s
-	cp.tx = tx
 	cp.queries = s.queries.WithTx(tx)
+	cp.rowReader = tx
+	cp.sqlDB = nil
+	cp.history = nil
+	cp.walk = nil
+	if s.retention != nil {
+		cp.retention = s.retention.withTx(tx)
+	}
 	return &cp
 }
 
@@ -329,6 +335,7 @@ type comparisonsWalkPort interface {
 
 type comparisonsRetentionPort interface {
 	readVerifiedBlob(ctx context.Context, sha256 string) ([]byte, bool, error)
+	withTx(tx *sql.Tx) comparisonsRetentionPort
 }
 
 type comparisonsHistoryPort interface {

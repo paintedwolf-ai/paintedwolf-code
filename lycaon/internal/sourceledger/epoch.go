@@ -147,7 +147,7 @@ func (s *History) QueryRootEffects(ctx context.Context, q RootEffectsQuery) (Roo
 		return RootEffectsSnapshot{}, err
 	}
 	if len(snap.Effects) > 0 {
-		if err := s.walk.hydrateEffectAuthorsTx(ctx, tx, q.ProjectID, snap.Effects); err != nil {
+		if err := hydrateEffectAuthors(ctx, s.queries.WithTx(tx), q.ProjectID, snap.Effects); err != nil {
 			return RootEffectsSnapshot{}, err
 		}
 	}
