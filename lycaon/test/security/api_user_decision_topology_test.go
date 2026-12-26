@@ -34,8 +34,8 @@ func TestAdvanceBlockedUntilTopologyStageMarked(t *testing.T) {
 		t.Fatalf("advance before stage complete status = %d body = %s", w.Code, w.Body.String())
 	}
 
-	if err := workflowMgr.Phases.MarkTopologyStageComplete(t.Context(), run.ID, "implement", "", ""); err != nil {
-		testutil.FailErr(t, "workflowMgr.Phases.MarkTopologyStageComplete failed", err)
+	if err := workflowMgr.Phases.RecordTopologyStages(t.Context(), run.ID, map[string]string{"implement": ""}, nil, ""); err != nil {
+		testutil.FailErr(t, "workflowMgr.Phases.RecordTopologyStages failed", err)
 	}
 	req = AuthedRequest(t, http.MethodPost, "/v1/workflow-runs/"+run.ID+"/advance", workflowCommandBody(t, srv, run.ID, nil))
 	w = httptest.NewRecorder()
