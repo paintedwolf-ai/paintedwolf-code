@@ -8106,6 +8106,8 @@ export interface components {
             completed_at?: string;
             coverage_status?: components["schemas"]["ScanCoverageStatus"];
             trigger?: components["schemas"]["ScanTrigger"];
+            /** @description Set when this folder's scanner selection could not be read at pass admission, so the pass ran with the scanners selected before. */
+            selection_unread_reason?: string;
             members: components["schemas"]["SecurityFullPassMember"][];
         };
         SecurityScannerState: {

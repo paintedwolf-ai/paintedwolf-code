@@ -9294,11 +9294,13 @@ type SecurityFullPass struct {
 	AssessmentID string    `json:"assessment_id"`
 	RequestedAt  time.Time `json:"requested_at"`
 	// When the members were dispatched together; absent while any member waits.
-	StartedAt      *time.Time               `json:"started_at,omitempty"`
-	CompletedAt    *time.Time               `json:"completed_at,omitempty"`
-	CoverageStatus ScanCoverageStatus       `json:"coverage_status,omitempty"`
-	Trigger        ScanTrigger              `json:"trigger,omitempty"`
-	Members        []SecurityFullPassMember `json:"members"`
+	StartedAt      *time.Time         `json:"started_at,omitempty"`
+	CompletedAt    *time.Time         `json:"completed_at,omitempty"`
+	CoverageStatus ScanCoverageStatus `json:"coverage_status,omitempty"`
+	Trigger        ScanTrigger        `json:"trigger,omitempty"`
+	// Set when this folder's scanner selection could not be read at pass admission, so the pass ran with the scanners selected before.
+	SelectionUnread string                   `json:"selection_unread_reason,omitempty"`
+	Members         []SecurityFullPassMember `json:"members"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
