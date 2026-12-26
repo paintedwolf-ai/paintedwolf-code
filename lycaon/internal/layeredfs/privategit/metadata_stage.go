@@ -122,65 +122,13 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, kind WorktreeKind, h
 	}()
 	go func() {
 		defer wg.Done()
-		// Read loose refs before packed-refs so any ref packed and unlinked
-		// during the loose walk is still captured from packed-refs below.
-		if commonNames["refs"] {
-			walkErr := walkRootTree(commonRoot, "refs", func(rel string, d fs.DirEntry) error {
-				if d.IsDir() {
-					if err := stageRoot.MkdirAll(rel, 0o755); err != nil {
-						return err
-					}
-					if hooks.refDirOpening != nil {
-						return hooks.refDirOpening(rel)
-					}
-					return nil
-				}
-				if strings.HasSuffix(d.Name(), ".lock") {
-					if kind == CopiedWorktree {
-						return nil
-					}
-					mu.Lock()
-					hasLock = true
-					mu.Unlock()
-					return fs.SkipAll
-				}
-				if hooks.refOpening != nil {
-					if hErr := hooks.refOpening(); hErr != nil {
-						return hErr
-					}
-				}
-				raw, _, readErr := readBoundedRegularFromRoot(commonRoot, rel, gitrepo.MaxRefBytes)
-				if readErr != nil {
-					if errors.Is(readErr, fs.ErrNotExist) {
-						return nil
-					}
-					return metadataReadError(rel, readErr)
-				}
-				setDigest(filepath.ToSlash(rel), sha256HexBytes(raw))
-				return stageRoot.WriteFile(rel, raw, 0o644)
-			})
-			if walkErr != nil && !errors.Is(walkErr, fs.SkipAll) {
-				setErr(walkErr)
-				return
-			}
+		locked, rErr := stageRefsAndPackedRefs(commonRoot, stageRoot, commonNames["refs"], kind, hooks, setDigest)
+		if locked {
+			mu.Lock()
+			hasLock = true
+			mu.Unlock()
 		}
-		if hooks.refsRead != nil {
-			if hErr := hooks.refsRead(); hErr != nil {
-				setErr(hErr)
-				return
-			}
-		}
-		prBytes, _, pErr := readBoundedRegularFromRoot(commonRoot, "packed-refs", maxGitMetadataBytes)
-		if pErr != nil {
-			if errors.Is(pErr, fs.ErrNotExist) {
-				setDigest("packed-refs", "absent")
-				return
-			}
-			setErr(metadataReadError("packed-refs", pErr))
-			return
-		}
-		setDigest("packed-refs", sha256HexBytes(prBytes))
-		setErr(stageRoot.WriteFile("packed-refs", prBytes, 0o644))
+		setErr(rErr)
 	}()
 	if commonNames["logs"] || (commonRoot != gitRoot && gitNames["logs"]) {
 		wg.Add(1)
@@ -209,6 +157,70 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, kind WorktreeKind, h
 		return capturedMetadata{}, false, firstErr
 	}
 	return capturedMetadata{head: head, digests: digests}, hasLock, nil
+}
+
+func stageRefsAndPackedRefs(
+	commonRoot, stageRoot *os.Root,
+	hasRefs bool,
+	kind WorktreeKind,
+	hooks indexCaptureHooks,
+	setDigest func(k, v string),
+) (bool, error) {
+	// Read loose refs before packed-refs so any ref packed and unlinked
+	// during the loose walk is still captured from packed-refs below.
+	hasLock := false
+	if hasRefs {
+		walkErr := walkRootTree(commonRoot, "refs", func(rel string, d fs.DirEntry) error {
+			if d.IsDir() {
+				if err := stageRoot.MkdirAll(rel, 0o755); err != nil {
+					return err
+				}
+				if hooks.refDirOpening != nil {
+					return hooks.refDirOpening(rel)
+				}
+				return nil
+			}
+			if strings.HasSuffix(d.Name(), ".lock") {
+				if kind == CopiedWorktree {
+					return nil
+				}
+				hasLock = true
+				return fs.SkipAll
+			}
+			if hooks.refOpening != nil {
+				if hErr := hooks.refOpening(); hErr != nil {
+					return hErr
+				}
+			}
+			raw, _, readErr := readBoundedRegularFromRoot(commonRoot, rel, gitrepo.MaxRefBytes)
+			if readErr != nil {
+				if errors.Is(readErr, fs.ErrNotExist) {
+					return nil
+				}
+				return metadataReadError(rel, readErr)
+			}
+			setDigest(filepath.ToSlash(rel), sha256HexBytes(raw))
+			return stageRoot.WriteFile(rel, raw, 0o644)
+		})
+		if walkErr != nil && !errors.Is(walkErr, fs.SkipAll) {
+			return hasLock, walkErr
+		}
+	}
+	if hooks.refsRead != nil {
+		if hErr := hooks.refsRead(); hErr != nil {
+			return hasLock, hErr
+		}
+	}
+	prBytes, _, pErr := readBoundedRegularFromRoot(commonRoot, "packed-refs", maxGitMetadataBytes)
+	if pErr != nil {
+		if errors.Is(pErr, fs.ErrNotExist) {
+			setDigest("packed-refs", "absent")
+			return hasLock, nil
+		}
+		return hasLock, metadataReadError("packed-refs", pErr)
+	}
+	setDigest("packed-refs", sha256HexBytes(prBytes))
+	return hasLock, stageRoot.WriteFile("packed-refs", prBytes, 0o644)
 }
 
 func metadataReadError(name string, err error) error {
