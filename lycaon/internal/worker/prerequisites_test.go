@@ -317,6 +317,15 @@ func TestStoredPrerequisiteProof(t *testing.T) {
 		result string
 		ready  bool
 	}{
+		{"duplicate mode", `{"mode":"write","mode":"read"}`, `{"status":"complete"}`, false},
+		{"aliased mode", `{"mode":"write","MODE":"read"}`, `{"status":"complete"}`, false},
+		{"noncanonical mode", `{"Mode":"read"}`, `{"status":"complete"}`, false},
+		{"escaped duplicate mode", `{"m\u006fde":"read","mode":"write"}`, `{"status":"complete"}`, false},
+		{"duplicate status", `{"mode":"read"}`, `{"status":"failed","status":"complete"}`, false},
+		{"aliased status", `{"mode":"read"}`, `{"status":"failed","Status":"complete"}`, false},
+		{"noncanonical status", `{"mode":"read"}`, `{"STATUS":"complete"}`, false},
+		{"escaped duplicate status", `{"mode":"read"}`, `{"status":"complete","\u0073tatus":"failed"}`, false},
+		{"escaped names", `{"m\u006fde":"read"}`, `{"\u0073tatus":"complete"}`, true},
 		{"null mode", `{"mode":null}`, `{"status":"complete"}`, false},
 		{"blank mode", `{"mode":""}`, `{"status":"complete"}`, false},
 		{"null result", `{"mode":"read"}`, "null", false},
@@ -359,6 +368,9 @@ func TestStoredPrerequisiteProof(t *testing.T) {
 				t.Errorf("branch claim = %v", err)
 			}
 			if !tc.ready {
+				if _, err := q.ClaimNext(ctx, ClaimRequest{}); !errors.Is(err, ErrNoPendingJobs) {
+					t.Fatalf("claim before repair = %v", err)
+				}
 				job.ID, job.ParentSessionID, job.AfterWorkers = "other-job", "other", nil
 				testutil.FailErr(t, "insert unrelated job", q.store.InsertTask(ctx, job))
 				if got := claimCancellationWorker(t, q); got.ID != job.ID {
@@ -369,7 +381,12 @@ func TestStoredPrerequisiteProof(t *testing.T) {
 				if _, err := q.ClaimNext(ctx, ClaimRequest{}); !errors.Is(err, ErrNoPendingJobs) {
 					t.Fatalf("claim before landing = %v", err)
 				}
+				if _, err := q.Branches.ClaimWorkerBranch(ctx, "consumer"); !errors.Is(err, ErrWorkerPrerequisitesPending) {
+					t.Fatalf("branch claim before landing = %v", err)
+				}
 				testutil.FailErr(t, "land producer", q.store.SetMergeStatus(ctx, producer, api.WorkerMergeStatusMerged))
+				_, err = q.Branches.ClaimWorkerBranch(ctx, "consumer")
+				testutil.FailErr(t, "branch claim after landing", err)
 			}
 			if got := claimCancellationWorker(t, q); got.ID != "consumer" {
 				t.Fatalf("claimed %s", got.ID)
