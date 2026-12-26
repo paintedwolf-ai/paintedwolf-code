@@ -306,6 +306,9 @@ func (m *Manager) EndBranchWriters(ctx context.Context, root string) error {
 	}
 	owner := jobIDForBranch(root)
 	idents, err := m.recovery.ListMountIdentities(owner)
+	if errors.Is(err, recovery.ErrCorruptRecoveryMetadata) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

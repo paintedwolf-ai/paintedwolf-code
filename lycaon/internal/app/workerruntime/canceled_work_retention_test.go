@@ -328,7 +328,7 @@ func TestAStopWithoutARecoveryCoordinatorLosesNothing(t *testing.T) {
 	}
 }
 
-// Linking needs no file data, so a volume with no room for the bytes cannot stop a removal.
+// A volume with no room for the kept copy leaves the workspace where it is until the next removal has room.
 func TestRemovalNeverCopiesWhenLinkingWorks(t *testing.T) {
 	f := newEngineFixture(t)
 	copies := 0
@@ -346,7 +346,12 @@ func TestRemovalNeverCopiesWhenLinkingWorks(t *testing.T) {
 	writeTreeFile(t, task.WorkspaceRoot, "later.txt", "second file\n")
 	testutil.FailErr(t, "chmod", os.Chmod(filepath.Join(task.WorkspaceRoot, "app.txt"), 0o751))
 
-	testutil.FailErr(t, "remove the workspace", f.giveUpWorkspace(task))
+	if err := f.giveUpWorkspace(task); !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("giveUpWorkspace on full volume = %v, want ENOSPC", err)
+	}
+	if _, err := os.Lstat(task.WorkspaceRoot); err != nil {
+		t.Fatalf("tree disappeared when copy failed with ENOSPC: %v", err)
+	}
 
 	f.faults = nil
 	f.boot()

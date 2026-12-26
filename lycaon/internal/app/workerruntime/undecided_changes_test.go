@@ -294,6 +294,7 @@ func TestChangesThatNoCheckpointCouldTakeStayInTheirWorkspace(t *testing.T) {
 					restart(w)
 				} else {
 					w.startRound("job-3")
+					testutil.FailErr(t, "stop job-3 before landing earlier round", w.engine.Queue.Cancel(t.Context(), "job-3", nil))
 				}
 				if kept, _ := w.engine.Queue.Get(round.ID); kept.MergeStatus != api.WorkerMergeStatusPending || kept.KeptWorkspace != "" {
 					t.Fatalf("the changes do not wait for a decision: %+v", kept)

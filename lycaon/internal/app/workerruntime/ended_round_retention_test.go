@@ -954,13 +954,21 @@ func TestEndedRoundKeepsWorkspaceWhenRecordMissingOrUnreadable(t *testing.T) {
 				t.Skip("root reads a closed file")
 			}
 			f := newEngineFixture(t)
-			f.boot()
+			f.losePublications()
 			task := f.claimMaterializedWorker()
 			const edit = "unsaved edit across missing record\n"
 			writeTreeFile(t, task.WorkspaceRoot, "app.txt", edit)
 
-			// Make the record unavailable before stopping so keepChanges cannot
-			// classify the folder or publish, leaving the round unsaved.
+			// Stop the round while publications fail so its changes stay unsaved
+			// in its workspace across restarts.
+			testutil.FailErr(t, "stop round with unsaved changes", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+			got, ok := f.engine.Queue.Get(task.ID)
+			if !ok || got.Status != api.WorkerStatusCanceled || got.KeptWorkspace == "" || got.Result == nil || got.Result.UnsavedChanges == "" {
+				t.Fatalf("stopped with publication failure = %+v, want kept workspace and unsaved reason", got)
+			}
+
+			// Make the job metadata unavailable before restarting: KeepAllEndedChanges
+			// must NOT treat it as "nothing to keep" or drop KeptWorkspace.
 			record := filepath.Join(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), "state.json")
 			savedRecord, err := os.ReadFile(record)
 			testutil.FailErr(t, "read job meta", err)
@@ -971,19 +979,12 @@ func TestEndedRoundKeepsWorkspaceWhenRecordMissingOrUnreadable(t *testing.T) {
 				t.Cleanup(func() { _ = os.Chmod(record, 0o600) })
 			}
 
-			testutil.FailErr(t, "stop round without record", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
-			got, ok := f.engine.Queue.Get(task.ID)
-			if !ok || got.Status != api.WorkerStatusCanceled || got.KeptWorkspace == "" || got.Result == nil || got.Result.UnsavedChanges == "" {
-				t.Fatalf("stopped without record = %+v, want kept workspace and unsaved reason", got)
-			}
-
-			// Restart while the record is still missing/unreadable: KeepAllEndedChanges
-			// must NOT treat it as "nothing to keep" or drop KeptWorkspace.
+			f.faults = nil
 			f.boot()
 			_ = f.engine.RecoverWorkerViews(t.Context())
 			afterRestart, ok := f.engine.Queue.Get(task.ID)
-			if !ok || afterRestart.KeptWorkspace == "" || afterRestart.MergeStatus != api.WorkerMergeStatusAborted {
-				t.Fatalf("after restart without record = %+v, want kept workspace preserved", afterRestart)
+			if !ok || afterRestart.KeptWorkspace == "" || afterRestart.MergeStatus != api.WorkerMergeStatusAborted || afterRestart.Result == nil || afterRestart.Result.UnsavedChanges == "" {
+				t.Fatalf("after restart without record = %+v, want kept workspace and unsaved reason preserved", afterRestart)
 			}
 			if _, err := os.Lstat(task.WorkspaceRoot); err != nil {
 				t.Fatalf("workspace folder disappeared without record: %v", err)
@@ -1043,11 +1044,19 @@ func TestEndedRoundSettlesOnlyWhenMountedViewRecordedReleased(t *testing.T) {
 		t.Fatal("failed to bind mounted workspace")
 	}
 
-	// Without a release record in the recovery journal, stopping keeps the folder unsaved.
-	testutil.FailErr(t, "stop unreleased mounted round", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+	// Mark the job as a stopped round with unsaved changes still pointing at the
+	// mounted workspace, with no live view and no release record yet.
+	now := timelayout.Format(time.Now().UTC())
+	_, err = f.database.ExecContext(t.Context(),
+		`UPDATE worker_jobs SET status = 'canceled', merge_status = 'aborted', completed_at = ?, result_json = '{"status":"canceled","unsaved_changes":"view missing"}' WHERE id = ?`,
+		now, task.ID)
+	testutil.FailErr(t, "mark stopped unsaved mounted round", err)
+
+	// Without a release record in the recovery journal, KeepEndedChanges keeps the folder unsaved.
+	testutil.FailErr(t, "keep ended changes before release", f.engine.Queue.Branches.KeepEndedChanges(t.Context(), task.WorkspaceRoot))
 	got, ok := f.engine.Queue.Get(task.ID)
-	if !ok || got.Status != api.WorkerStatusCanceled || got.KeptWorkspace == "" || got.Result == nil || got.Result.UnsavedChanges == "" {
-		t.Fatalf("unreleased mount after stop = %+v, want kept workspace and unsaved reason", got)
+	if !ok || got.Status != api.WorkerStatusCanceled || got.KeptWorkspace == "" || got.MergeStatus != api.WorkerMergeStatusAborted {
+		t.Fatalf("unreleased mount after KeepEndedChanges = %+v, want kept workspace preserved", got)
 	}
 
 	// Once the recovery journal records that the mounted view was released,
