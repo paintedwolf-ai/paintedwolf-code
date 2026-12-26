@@ -174,7 +174,7 @@ func prepareRecoveredView(
 			return nil, bErr
 		}
 	} else if c.cfg.GitManager != nil && view.Facts.PreparationKind == adapter.PreparationMaterialized {
-		if bErr := bindMaterializedViewToGitManager(ctx, c.cfg.GitManager, workerID, view); bErr != nil {
+		if bErr := BindMaterializedViewToGitManager(ctx, c.cfg.GitManager, workerID, view); bErr != nil {
 			_, _ = adp.Release(ctx, view.ViewID)
 			return nil, bErr
 		}
@@ -193,7 +193,7 @@ func prepareRecoveredView(
 	return view, nil
 }
 
-func bindMaterializedViewToGitManager(ctx context.Context, mgr *privategit.Manager, workerID string, view *adapter.PreparedView) error {
+func BindMaterializedViewToGitManager(ctx context.Context, mgr *privategit.Manager, workerID string, view *adapter.PreparedView) error {
 	for _, r := range view.Roots {
 		vid, wid, coreVID := view.ViewID, workerID, ""
 		if r.RootID != view.PrimaryRootID {

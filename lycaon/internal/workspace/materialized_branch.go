@@ -136,7 +136,10 @@ func (m *Manager) prepareMaterializedWorkspaceView(ctx context.Context, binding 
 			return nil, nil, errors.Join(err, rollBackClaim(ctx, services, binding.ID, binding.ID))
 		}
 	}
-	if err := adoptMaterializedRepos(ctx, services, binding.ID, binding.Root, sources, targetDirs, cv.Prepared); err != nil {
+	if err := recovery.BindMaterializedViewToGitManager(ctx, services.privateGit, binding.ID, cv.Prepared); err != nil {
+		return nil, nil, errors.Join(err, rollBackClaim(ctx, services, binding.ID, binding.ID))
+	}
+	if err := recordMaterializedRepos(services.privateGit, binding.Root, cv.Prepared); err != nil {
 		return nil, nil, errors.Join(err, rollBackClaim(ctx, services, binding.ID, binding.ID))
 	}
 	layered, err := bindMaterializedPublisher(cv, projectID, services)
@@ -265,52 +268,36 @@ func materializedGitRecordPath(branchRoot string) string {
 	return filepath.Join(enginepaths.MetaDirForBranchRoot(branchRoot), "materialized-git.json")
 }
 
-// adoptMaterializedRepos hands the repositories preparation built to the private Git manager, one Git
-// view per root. Only the primary root's carries the worker's identity, which is what Git admission
-// looks a view up by. What each repository started from is recorded, because a later process that
-// re-derives this worker's changes needs it to tell which refs the worker moved.
-func adoptMaterializedRepos(
-	ctx context.Context,
-	services *layeredServices,
-	workerID, branchRoot string,
-	sources []projectroot.RootRef,
-	targetDirs map[string]string,
-	view *adapter.PreparedView,
-) error {
+// Both a new view and a rebuilt one must be identifiable after restart.
+// Use what the manager installed, including the recovered view's new ID.
+func recordMaterializedRepos(manager *privategit.Manager, branchRoot string, view *adapter.PreparedView) error {
 	record := materializedGitRecord{Format: materializedGitFormat}
-	for _, grant := range grantsForSources(sources) {
-		worktreeDir := targetDirs[grant.RootID]
-		worktreeRel, err := filepath.Rel(branchRoot, worktreeDir)
+	for _, root := range view.Roots {
+		id := view.ViewID
+		if root.RootID != view.PrimaryRootID {
+			id = privategit.SecondaryViewID(id, root.RootID)
+		}
+		binding, err := manager.MaterializedBinding(id)
 		if err != nil {
 			return err
 		}
-		gitView := materializedGitView{
-			ViewID: workerID, WorkerID: workerID, RootID: grant.RootID,
-			TrunkDir: grant.SourcePath, WorktreeDir: worktreeDir, WorktreeRel: worktreeRel,
-		}
-		if len(sources) > 1 {
-			if grant.IsPrimary {
-				gitView.BranchDir = branchRoot
-			} else {
-				secondary := privategit.SecondaryViewID(workerID, grant.RootID)
-				gitView.ViewID, gitView.WorkerID, gitView.CoreViewID = secondary, secondary, workerID
-			}
-		}
-		repos := make([]privategit.SeededRepo, 0, len(view.SeededGitRepos))
-		for key, seeded := range view.SeededGitRepos {
-			rootID, repoRel, _ := strings.Cut(key, ":")
-			if rootID != grant.RootID {
-				continue
-			}
-			repos = append(repos, privategit.SeededRepo{
-				RepoRel: repoRel, PrivateGitDir: seeded.PrivateMetaDir,
-				Metrics: privategit.InitMetrics{ObjectsReused: seeded.ObjectsReused, BytesImported: seeded.BytesImported, BytesReused: seeded.BytesReused},
-			})
-		}
-		if err := adoptGitView(ctx, services, gitView, view.Core, repos, nil); err != nil {
+		rel, err := filepath.Rel(branchRoot, binding.WorktreeDir)
+		if err != nil {
 			return err
 		}
-		gitView.Repos = services.privateGit.MaterializedReposOf(gitView.ViewID)
+		if binding.RootID != root.RootID || !isLocalOrDotRel(rel) {
+			return fmt.Errorf("invalid repository binding for root %s", root.RootID)
+		}
+		gitView := materializedGitView{
+			ViewID: binding.ViewID, WorkerID: binding.WorkerID, CoreViewID: binding.CoreViewID, RootID: binding.RootID,
+			TrunkDir: binding.TrunkDir, WorktreeDir: binding.WorktreeDir, WorktreeRel: rel, Repos: binding.Installed,
+		}
+		if len(view.Roots) > 1 && id == view.ViewID {
+			gitView.BranchDir = branchRoot
+			if err := manager.BindViewBranch(id, branchRoot); err != nil {
+				return err
+			}
+		}
 		record.Views = append(record.Views, gitView)
 	}
 	raw, err := json.Marshal(record)
@@ -324,10 +311,10 @@ func adoptMaterializedRepos(
 	return err
 }
 
-func adoptGitView(ctx context.Context, services *layeredServices, gitView materializedGitView, core *layeredfs.Core, repos []privategit.SeededRepo, installed []privategit.MaterializedRepoAt) error {
+func adoptGitView(ctx context.Context, services *layeredServices, gitView materializedGitView, core *layeredfs.Core) error {
 	err := services.privateGit.AdoptMaterializedView(ctx, privategit.MaterializedViewBinding{
 		ViewID: gitView.ViewID, WorkerID: gitView.WorkerID, RootID: gitView.RootID, CoreViewID: gitView.CoreViewID,
-		TrunkDir: gitView.TrunkDir, WorktreeDir: gitView.WorktreeDir, Core: core, Repos: repos, Installed: installed,
+		TrunkDir: gitView.TrunkDir, WorktreeDir: gitView.WorktreeDir, Core: core, Installed: gitView.Repos,
 	})
 	if err != nil || gitView.BranchDir == "" {
 		return err
@@ -505,6 +492,9 @@ func (m *Manager) adoptRecoveredMaterializedView(ctx context.Context, branchRoot
 	}, adp, view)
 	if err != nil {
 		return err
+	}
+	if err := recordMaterializedRepos(services.privateGit, branchRoot, view); err != nil {
+		return errors.Join(err, rollBackClaim(ctx, services, jobID, view.ViewID))
 	}
 	layered, err := bindMaterializedPublisher(cv, projectID, services)
 	if err != nil {

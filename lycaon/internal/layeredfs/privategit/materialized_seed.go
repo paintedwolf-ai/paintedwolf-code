@@ -337,12 +337,12 @@ func (m *Manager) AdoptMaterializedView(ctx context.Context, b MaterializedViewB
 	return nil
 }
 
-// MaterializedReposOf reports the repositories of a materialized view in a form a later process can
-// adopt again without losing what they started from.
-func (m *Manager) MaterializedReposOf(viewID string) []MaterializedRepoAt {
+// MaterializedBinding returns the installed identities and starting refs
+// a later process needs to adopt the same worktree.
+func (m *Manager) MaterializedBinding(viewID string) (MaterializedViewBinding, error) {
 	view, err := getManagedView(m, viewID)
 	if err != nil {
-		return nil
+		return MaterializedViewBinding{}, err
 	}
 	view.mu.Lock()
 	defer view.mu.Unlock()
@@ -353,7 +353,10 @@ func (m *Manager) MaterializedReposOf(viewID string) []MaterializedRepoAt {
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].RepoRel < out[j].RepoRel })
-	return out
+	return MaterializedViewBinding{
+		ViewID: view.viewID, WorkerID: view.workerID, RootID: view.rootID, CoreViewID: view.coreViewID,
+		TrunkDir: view.trunkDir, WorktreeDir: view.worktreeDir, Installed: out,
+	}, nil
 }
 
 // InitializeMaterializedSeed discovers repositories during materialized fallback seed

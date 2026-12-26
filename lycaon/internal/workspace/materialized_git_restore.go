@@ -58,7 +58,7 @@ func readoptMaterializedRepos(ctx context.Context, services *layeredServices, br
 		if err := refreshMaterializedRepoAlternates(ctx, services, branchRoot, &gitView); err != nil {
 			return err
 		}
-		if err := adoptGitView(ctx, services, gitView, core, nil, gitView.Repos); err != nil {
+		if err := adoptGitView(ctx, services, gitView, core); err != nil {
 			return fmt.Errorf("%w: %w", recovery.ErrIncompleteCheckpoint, err)
 		}
 	}
