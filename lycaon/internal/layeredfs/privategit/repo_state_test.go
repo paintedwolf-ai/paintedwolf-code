@@ -882,26 +882,42 @@ func TestConsolidateCheckpointLeasesMergesAllReposAndSurvivesStop(t *testing.T) 
 	t.Parallel()
 	ctx := t.Context()
 
-	seedLegacyMultiRepoStore := func(t *testing.T) (string, string, string, string) {
+	seedLegacyMultiRepoStore := func(t *testing.T) (string, string, string, string, string, string) {
 		t.Helper()
-		storeRoot := filepath.Join(t.TempDir(), "retained-store")
-		_, err := NewRetainedObjectStoreContext(ctx, storeRoot)
+		tmp := t.TempDir()
+		storeRoot := filepath.Join(tmp, "retained-store")
+		initStore, err := NewRetainedObjectStoreContext(ctx, storeRoot)
 		testutil.FailErr(t, "init store", err)
 
-		oidRepo1 := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-		oidRepo2 := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		buildPackedRepo := func(name, content string) (string, string) {
+			dir := filepath.Join(tmp, name)
+			testutil.FailErr(t, "mkdir "+name, os.MkdirAll(dir, 0o755))
+			gittest.Init(t, dir)
+			gittest.Run(t, dir, "checkout", "-b", "main")
+			testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(dir, name+".txt"), []byte(content), 0o644))
+			gittest.CommitAll(t, dir, "commit "+name)
+			oid := strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "HEAD"))
+			gittest.Run(t, dir, "repack", "-a", "-d")
+			objDir := filepath.Join(dir, ".git", "objects")
+			_, impErr := initStore.ImportObjectsFromDir(ctx, objDir)
+			testutil.FailErr(t, "import "+name, impErr)
+			entries, rErr := os.ReadDir(filepath.Join(objDir, "pack"))
+			testutil.FailErr(t, "readdir pack "+name, rErr)
+			for _, e := range entries {
+				if strings.HasSuffix(e.Name(), ".pack") {
+					return oid, strings.TrimSuffix(e.Name(), ".pack")
+				}
+			}
+			t.Fatalf("no .pack found for %s", name)
+			return "", ""
+		}
+
+		oidRepo1, pack1 := buildPackedRepo("repo1", "repo1-payload\n")
+		oidRepo2, pack2 := buildPackedRepo("repo2", "repo2-payload\n")
 		oidUnref := "cccccccccccccccccccccccccccccccccccccccc"
-		for _, oid := range []string{oidRepo1, oidRepo2, oidUnref} {
-			objPath := filepath.Join(storeRoot, "objects", oid[:2], oid[2:])
-			testutil.FailErr(t, "mkdir object dir", os.MkdirAll(filepath.Dir(objPath), 0o755))
-			testutil.FailErr(t, "write loose object", os.WriteFile(objPath, []byte("obj-"+oid), 0o644))
-		}
-		packsDir := filepath.Join(storeRoot, "objects", "pack")
-		testutil.FailErr(t, "mkdir packs", os.MkdirAll(packsDir, 0o755))
-		for _, packBase := range []string{"pack-repo1", "pack-repo2"} {
-			testutil.FailErr(t, "write pack", os.WriteFile(filepath.Join(packsDir, packBase+".pack"), []byte("PACK"), 0o644))
-			testutil.FailErr(t, "write idx", os.WriteFile(filepath.Join(packsDir, packBase+".idx"), []byte("IDX"), 0o644))
-		}
+		objPath := filepath.Join(storeRoot, "objects", oidUnref[:2], oidUnref[2:])
+		testutil.FailErr(t, "mkdir unref dir", os.MkdirAll(filepath.Dir(objPath), 0o755))
+		testutil.FailErr(t, "write unref object", os.WriteFile(objPath, []byte("obj-"+oidUnref), 0o644))
 
 		// Write 3 separate leases for the same checkpoint ID as main did for a 2-repo checkpoint:
 		// lease 1 holds repo 1, lease 2 holds repo 2, lease 3 holds both OIDs.
@@ -909,15 +925,15 @@ func TestConsolidateCheckpointLeasesMergesAllReposAndSurvivesStop(t *testing.T) 
 		writeLease := func(id, body string) {
 			testutil.FailErr(t, "write "+id, os.WriteFile(filepath.Join(leasesDir, id+".json"), []byte(body), 0o600))
 		}
-		writeLease("lease-checkpoint-000001", fmt.Sprintf(`{"format_version":1,"id":"lease-checkpoint-000001","kind":"checkpoint","holder":"cp-multi","oids":[%q],"packs":["pack-repo1"]}`, oidRepo1))
-		writeLease("lease-checkpoint-000002", fmt.Sprintf(`{"format_version":1,"id":"lease-checkpoint-000002","kind":"checkpoint","holder":"cp-multi","oids":[%q],"packs":["pack-repo2"]}`, oidRepo2))
+		writeLease("lease-checkpoint-000001", fmt.Sprintf(`{"format_version":1,"id":"lease-checkpoint-000001","kind":"checkpoint","holder":"cp-multi","oids":[%q],"packs":[%q]}`, oidRepo1, pack1))
+		writeLease("lease-checkpoint-000002", fmt.Sprintf(`{"format_version":1,"id":"lease-checkpoint-000002","kind":"checkpoint","holder":"cp-multi","oids":[%q],"packs":[%q]}`, oidRepo2, pack2))
 		writeLease("lease-checkpoint-000003", fmt.Sprintf(`{"format_version":1,"id":"lease-checkpoint-000003","kind":"checkpoint","holder":"cp-multi","oids":[%q,%q]}`, oidRepo1, oidRepo2))
-		return storeRoot, oidRepo1, oidRepo2, oidUnref
+		return storeRoot, oidRepo1, oidRepo2, pack1, pack2, oidUnref
 	}
 
 	t.Run("merges_objects_and_packs_of_all_leases_before_gc", func(t *testing.T) {
 		t.Parallel()
-		storeRoot, oidRepo1, oidRepo2, oidUnref := seedLegacyMultiRepoStore(t)
+		storeRoot, oidRepo1, oidRepo2, pack1, pack2, oidUnref := seedLegacyMultiRepoStore(t)
 
 		store, err := NewRetainedObjectStoreContext(ctx, storeRoot)
 		testutil.FailErr(t, "open store", err)
@@ -932,8 +948,8 @@ func TestConsolidateCheckpointLeasesMergesAllReposAndSurvivesStop(t *testing.T) 
 		if !store.HasObject(oidRepo1) || !store.HasObject(oidRepo2) {
 			t.Fatalf("expected both repo objects retained: repo1=%v repo2=%v", store.HasObject(oidRepo1), store.HasObject(oidRepo2))
 		}
-		if !store.HasObject("pack:pack-repo1") || !store.HasObject("pack:pack-repo2") {
-			t.Fatalf("expected both repo packs retained: pack1=%v pack2=%v", store.HasObject("pack:pack-repo1"), store.HasObject("pack:pack-repo2"))
+		if !store.HasObject("pack:"+pack1) || !store.HasObject("pack:"+pack2) {
+			t.Fatalf("expected both repo packs retained: pack1=%v pack2=%v", store.HasObject("pack:"+pack1), store.HasObject("pack:"+pack2))
 		}
 		if store.HasObject(oidUnref) {
 			t.Fatalf("expected unreferenced object %s to be collected", oidUnref)
@@ -942,7 +958,7 @@ func TestConsolidateCheckpointLeasesMergesAllReposAndSurvivesStop(t *testing.T) 
 
 	t.Run("stop_between_persisting_merged_lease_and_releasing_extras_finishes_on_reopen", func(t *testing.T) {
 		t.Parallel()
-		storeRoot, oidRepo1, oidRepo2, _ := seedLegacyMultiRepoStore(t)
+		storeRoot, oidRepo1, oidRepo2, pack1, pack2, _ := seedLegacyMultiRepoStore(t)
 
 		store1, err := NewRetainedObjectStoreContext(ctx, storeRoot)
 		testutil.FailErr(t, "open store1", err)
@@ -969,7 +985,7 @@ func TestConsolidateCheckpointLeasesMergesAllReposAndSurvivesStop(t *testing.T) 
 		}
 		_, err = store2.CollectGarbage(ctx)
 		testutil.FailErr(t, "CollectGarbage after reopen", err)
-		if !store2.HasObject(oidRepo1) || !store2.HasObject(oidRepo2) || !store2.HasObject("pack:pack-repo1") || !store2.HasObject("pack:pack-repo2") {
+		if !store2.HasObject(oidRepo1) || !store2.HasObject(oidRepo2) || !store2.HasObject("pack:"+pack1) || !store2.HasObject("pack:"+pack2) {
 			t.Fatalf("expected all merged repo objects and packs retained after reopen")
 		}
 	})
