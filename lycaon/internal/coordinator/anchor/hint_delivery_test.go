@@ -33,6 +33,7 @@ func TestStockLifecycleHintMappingsAndDelivery(t *testing.T) {
 	kicks := &kick.KickEngine{}
 	// Deliberately omit a template engine: stock hint delivery must not need Pongo.
 	bus := anchor.NewBus(kicks)
+	bus.SetSessions(testutil.ChatSession)
 	bus.SetRegistry(reg)
 
 	cases := []struct {

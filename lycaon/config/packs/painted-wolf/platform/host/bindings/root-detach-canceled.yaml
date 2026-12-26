@@ -1,7 +1,5 @@
 # Inform Binding. Anchor catalog is lifecycle SSOT.
 'on': project.root.detach_canceled
-selector:
-  surface: coordinator
 effect: inform
 render: coordinator-root-detach-canceled
 tier: builtin

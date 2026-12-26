@@ -238,6 +238,7 @@ func readOnlyProfilesNeverNameMutations(r *invariants.Run) {
 			}
 			reader, err := prompts.NewReader(prompts.HostFacts{
 				Profiles:  []sandbox.ToolProfile{profile},
+				WorkerLeg: true,
 				RootCount: 1,
 				WebSearch: true,
 			}, prompts.TurnProjection{

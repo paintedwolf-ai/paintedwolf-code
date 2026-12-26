@@ -8017,8 +8017,10 @@ type PutProjectSourceRequest struct {
 // QueueDraft Editable projection of eligible text-only turns waiting to run.
 type QueueDraft struct {
 	QueueItems []QueueItem `json:"queue_items"`
-	// When true, round-end draining is suppressed while the user edits the queue (drag, link, reorder).
+	// When true, round-end draining is suppressed (either because the user paused the queue or because an in-memory arrange hold is active).
 	Hold bool `json:"hold"`
+	// True while an in-memory arranging hold is active on the host. Cleared when the host restarts, when arranging ends, or when the user resumes the queue.
+	Arranging bool `json:"arranging,omitempty"`
 	// True while the head item or linked head group is reserved for delivery into the active turn at its next safe boundary. Reserved items cannot be edited until they land, or until the reservation is released with cancel_send. A running loop only reaches that boundary between provider calls and tool batches, so a reservation can wait — indefinitely, while a tool approval is parked — and cancel_send is the way back.
 	Sending  bool   `json:"sending"`
 	Revision uint64 `json:"revision"`
@@ -8060,6 +8062,8 @@ type QueueMutateRequest struct {
 	ExpectedRevision uint64   `json:"expected_revision"`
 	ItemIDs          []string `json:"item_ids,omitempty"`
 	Hold             *bool    `json:"hold,omitempty"`
+	// When true on op "hold", holds the queue in memory only while the user arranges waiting prompts; it ends when the host exits and leaves any stored pause unchanged.
+	Transient bool `json:"transient,omitempty"`
 	// Replacement message body for op "update" (targets item_ids[0]).
 	Text *string `json:"text,omitempty"`
 }

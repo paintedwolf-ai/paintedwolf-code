@@ -84,7 +84,7 @@ func (l *WaitSubscriptions) park(ctx context.Context, tctx tools.ToolContext, re
 	l.Waits.MarkWaitCalled(sessionID)
 	if cr := l.cacheRefreshManager(); cr != nil {
 		agentID := parkAgentID(tctx)
-		if lease.ID != "" {
+		if lease.ID != "" && l.Waits.IsSleeping(sessionID) {
 			cr.TransferToPark(cacherefresh.Lease{
 				SessionID: sessionID,
 				AgentID:   agentID,

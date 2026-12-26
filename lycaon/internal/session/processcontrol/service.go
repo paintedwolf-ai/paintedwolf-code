@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/db"
@@ -33,11 +34,9 @@ type SubjectDropper interface {
 }
 type Waits interface {
 	SessionSleepingOnProcess(sessionID, handle string) bool
-	// SessionSleepingOnRefusal also covers a process the session watches.
-	SessionSleepingOnRefusal(sessionID, handle string) bool
 }
 type Nudges interface {
-	NudgeProcessRefused(context.Context, string, string, anchor.Envelope)
+	NudgeProcessRefused(context.Context, string, string, anchor.Envelope) *actionoutcome.Ticket
 	NudgeProcessFinished(context.Context, string, string, anchor.Envelope)
 }
 type Service struct {

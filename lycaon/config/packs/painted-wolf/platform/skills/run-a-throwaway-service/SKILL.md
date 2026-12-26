@@ -17,7 +17,7 @@ Use this workflow to give a task a real service it can safely break. The contain
 
 3. Wait for readiness before touching it:{% if profile_has_wait %} `wait` with `port_ready` on the published loopback port, or `http_ready` on an HTTP health path, settles when the service answers and needs no retry loop{% if profile_has_watch %} (or register a `watch` with `port_ready`/`http_ready` while preparing fixtures, then pass its `watch_match` condition to `wait`){% endif %}.{% endif %}{% if profile_has_command %} A service-specific probe (`pg_isready`, `redis-cli ping`) runs once under `command` after that.{% endif %} Starting work before ready produces phantom failures.
 4. Seed the minimum schema or fixture data the task needs, and point the code under test at the loopback address through its normal configuration route.
-5. This is the safe substrate for destructive rehearsal — run the migration, load test, or failure drill against the throwaway first, capture the result as evidence, and hand the decision about any real environment back to the user.
+5. This is the safe substrate for destructive rehearsal — run the migration, load test, or failure drill against the throwaway first, capture the result as evidence, and hand the decision about any real environment back to the user{% if worker_leg %} through your coordinator{% endif %}.
 6. Tear the container down when done — including on failure paths — with a forced remove of the named container. Use only anonymous volumes; never mount or reuse the user's existing data volumes.
 
 ## Boundaries

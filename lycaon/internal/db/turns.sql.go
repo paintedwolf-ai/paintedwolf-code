@@ -564,7 +564,7 @@ func (q *Queries) ListPendingModelOutputs(ctx context.Context) ([]ModelOutputs, 
 }
 
 const listPendingPromptOpenings = `-- name: ListPendingPromptOpenings :many
-SELECT receipt.id, receipt.status,
+SELECT receipt.id, receipt.project_id, receipt.status, receipt.input_json,
        CAST(COALESCE(member.turn_id, message.id, '') AS TEXT) AS opening,
        CAST(COALESCE(turns.status, '') AS TEXT) AS turn_status
 FROM prompt_submissions receipt
@@ -581,7 +581,9 @@ ORDER BY member.position, receipt.admission_seq
 
 type ListPendingPromptOpeningsRow struct {
 	ID         string `json:"id"`
+	ProjectID  string `json:"project_id"`
 	Status     string `json:"status"`
+	InputJson  string `json:"input_json"`
 	Opening    string `json:"opening"`
 	TurnStatus string `json:"turn_status"`
 }
@@ -600,7 +602,9 @@ func (q *Queries) ListPendingPromptOpenings(ctx context.Context, sessionID strin
 		var i ListPendingPromptOpeningsRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.ProjectID,
 			&i.Status,
+			&i.InputJson,
 			&i.Opening,
 			&i.TurnStatus,
 		); err != nil {

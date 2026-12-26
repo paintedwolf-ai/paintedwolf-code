@@ -66,6 +66,9 @@ func bindCoordinatorRuntime(m *Host, store *sessionstore.Repositories) {
 	if store != nil && store.CompletionCues != nil {
 		runtime.CompletionCues().SetStore(store.CompletionCues)
 	}
+	if store != nil && store.Sessions != nil {
+		runtime.Anchors().SetSessions(store.Sessions.Get)
+	}
 	if m.Verification != nil {
 		cues := runtime.CompletionCues()
 		m.Verification.SetSourceRunObserver(func(_ context.Context, sess *api.Session, producer string, run tools.SourceRunCapture) {

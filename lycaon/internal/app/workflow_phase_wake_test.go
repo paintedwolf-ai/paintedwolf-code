@@ -298,6 +298,7 @@ func TestFeedbackAndReviewCallbacksRetainGuidanceUntilCoordinatorWake(t *testing
 	host.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: manager.Store.Runs, Approvals: manager.Policy, Obligations: manager.Obligations})
 	kicks := &kick.KickEngine{}
 	bus := anchor.NewBus(kicks)
+	bus.SetSessions(sessionStore.Sessions.Get)
 	registry, err := anchor.LoadRegistryFromConfigRoot()
 	testutil.FailErr(t, "load feedback guidance", err)
 	bus.SetRegistry(registry)

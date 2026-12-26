@@ -54,6 +54,7 @@ func TestBR07Rows29To43StaleCompletionReplay(t *testing.T) {
 
 	kicks := &kick.KickEngine{}
 	bus := anchor.NewBus(kicks)
+	bus.SetSessions(testutil.ChatSession)
 	reg, err := anchor.LoadRegistryFromConfigRoot()
 	testutil.FailErr(t, "LoadRegistryFromConfigRoot", err)
 	anchor.SetDefaultRegistry(reg)
@@ -192,6 +193,7 @@ func TestBR07Decision003OwedCompletionWithNoParkedWaitStagesKick(t *testing.T) {
 
 	kicks := &kick.KickEngine{}
 	bus := anchor.NewBus(kicks)
+	bus.SetSessions(testutil.ChatSession)
 	reg, err := anchor.LoadRegistryFromConfigRoot()
 	testutil.FailErr(t, "LoadRegistryFromConfigRoot", err)
 	anchor.SetDefaultRegistry(reg)
@@ -254,6 +256,7 @@ func TestBR07Decision003SettledBetweenValidWakeAndKickStaging(t *testing.T) {
 
 	kicks := &kick.KickEngine{}
 	bus := anchor.NewBus(kicks)
+	bus.SetSessions(testutil.ChatSession)
 	reg, err := anchor.LoadRegistryFromConfigRoot()
 	testutil.FailErr(t, "LoadRegistryFromConfigRoot", err)
 	anchor.SetDefaultRegistry(reg)
@@ -351,6 +354,7 @@ func newBR07PropertyHarness(t *testing.T, reg *anchor.Registry, cov *br07Propert
 	}
 	kicks := &kick.KickEngine{}
 	bus := anchor.NewBus(kicks)
+	bus.SetSessions(testutil.ChatSession)
 	bus.SetRegistry(reg)
 	h := &br07PropertyHarness{
 		f:      newQueuedWaitFixture(t),

@@ -142,8 +142,10 @@ type processConfinementState struct {
 	program            programStages
 	settledObservation *confine.Observation
 	programReceipt     *ProgramReceipt
-	// refusalsShown counts the refusals a result has already shown.
-	refusalsShown int
+	// refusals tracks the highest refusal count delivered to the model.
+	refusals refusalWatermark
+	// refusalCtx retains the detached process context for post-ack remainder notices.
+	refusalCtx context.Context
 	// refusalNotice gathers a burst of refusals before one notice.
 	refusalNotice   *time.Timer
 	livenessUnknown bool

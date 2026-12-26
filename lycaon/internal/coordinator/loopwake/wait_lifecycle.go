@@ -14,7 +14,8 @@ import (
 )
 
 type WaitsDeps struct {
-	PublishWaitLease func(ctx context.Context, sessionID string, lease WaitLease)
+	PublishWaitLease     func(ctx context.Context, sessionID string, lease WaitLease)
+	CheckProcessRefusals func(ctx context.Context, sessionID string, handles []string, anyProcess bool)
 }
 type Waits struct {
 	depsMu        sync.RWMutex

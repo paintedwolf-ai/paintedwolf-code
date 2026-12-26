@@ -3,7 +3,7 @@ id: SANDBOX_LOOPBACK_CONNECT_DENIED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.python_http_request, paintedwolf.rejection_code, paintedwolf.user_guidance]
+requires_facts: [paintedwolf.python_http_request, paintedwolf.rejection_code, paintedwolf.user_guidance, paintedwolf.worker_leg]
 when: paintedwolf.rejection_code == "SANDBOX_LOOPBACK_CONNECT_DENIED"
 effect: block
 x-paintedwolf-category: user-decision
@@ -15,7 +15,7 @@ what: >-
 cause: The person declined this connection to the local service.
 why: Retrying loopback_connect loops on the same refusal.
 fix: >-
-  {% if paintedwolf.python_http_request %}Respect the declined connection. Report the blocked requests call and follow fresh user direction before seeking access again.{% else %}{% if paintedwolf.user_guidance %}User direction: {{ paintedwolf.user_guidance }}. Follow that direction before requesting approval for a corrected action.{% else %}Continue without that local service and report unmet verification. Wait for new user direction before requesting approval again.{% endif %}{% endif %}
+  {% if paintedwolf.python_http_request %}Respect the declined connection. Report the blocked requests call and follow fresh user direction{% if paintedwolf.worker_leg %} through your coordinator{% endif %} before seeking access again.{% else %}{% if paintedwolf.user_guidance %}User direction: {{ paintedwolf.user_guidance }}. Follow that direction before requesting approval for a corrected action.{% else %}Continue without that local service and report unmet verification. {% if paintedwolf.worker_leg %}Ask your coordinator for{% else %}Wait for{% endif %} new user direction before requesting approval again.{% endif %}{% endif %}
 instead: Respect this rejection; fresh user direction permits a new approval request
 x-paintedwolf-scenarios:
   - id: default
@@ -48,3 +48,6 @@ x-paintedwolf-scenarios:
       python_http_request: false
       secret_variable: API_KEY
       secret_variables: [DB_PASS]
+  - id: worker_leg
+    vars:
+      worker_leg: true
