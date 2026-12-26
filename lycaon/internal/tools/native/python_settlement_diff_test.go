@@ -150,11 +150,11 @@ func runDiffOpOnOverlay(t *testing.T, ctx context.Context, overlay *pythondocume
 			t.Fatalf("overlay open read %s: %v", op.a, errno)
 		}
 		buf := make([]byte, 4096)
-		n, rerrno := f.Read(ctx, buf)
+		n, rerrno := f.Read(buf)
 		if rerrno != pythonruntime.ErrnoSuccess {
 			t.Fatalf("overlay read %s: %v", op.a, rerrno)
 		}
-		_ = f.Close(ctx)
+		_ = f.Close()
 		return string(buf[:n])
 	default:
 		t.Fatalf("unknown op kind %q", op.kind)
