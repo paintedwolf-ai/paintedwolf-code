@@ -19,9 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
-// treeTouchInterval bounds how often an open stamps last use on the file.
-const treeTouchInterval = declindex.DefaultTouchInterval
-
 // Structural scratch is unlinked as it is created, so one still visible this
 // long after its last write was left behind by an interrupted engine.
 const structuralScratchGrace = time.Minute
@@ -459,7 +456,7 @@ func removeTreeStore(file string) error {
 // Rate-limited timestamps keep actively read generations eligible for
 // retention. The returned stamp runs after the store is unlocked.
 func (s *storeCore) touchLocked(now time.Time) func() {
-	if now.Sub(s.touched) < treeTouchInterval {
+	if now.Sub(s.touched) < declindex.DefaultTouchInterval {
 		return func() {}
 	}
 	s.touched = now
