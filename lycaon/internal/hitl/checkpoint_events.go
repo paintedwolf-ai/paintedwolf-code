@@ -110,7 +110,6 @@ func approvalRecordInput(row StoredCheckpoint, status DecisionStatus) authzledge
 		ProjectDir:       action.Scope.ProjectDir,
 		ResolvedBy:       resolutionBy(row.Resolution),
 		ResolverPersonID: resolutionPersonID(row.Resolution),
-		ResolverPolicy:   resolutionPolicy(row.Resolution),
 		GrantScope:       authzledger.GrantScopeOnce,
 	}
 	if raw, ok := row.Payload["approval_plan"].(map[string]any); ok {

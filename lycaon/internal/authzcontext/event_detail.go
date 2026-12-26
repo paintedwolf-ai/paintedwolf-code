@@ -36,14 +36,6 @@ type EventDetail struct {
 	Reasons        []string               `json:"reasons,omitempty"`
 	ExternalAccess *api.ExternalAccess    `json:"external_access,omitempty"`
 	ApprovalRules  []ApprovalRuleCitation `json:"approval_rules,omitempty"`
-	ResolverPolicy *ResolverPolicy        `json:"resolver_policy,omitempty"`
-}
-
-// ResolverPolicy names the standing policy rule that settled a policy-resolved decision.
-type ResolverPolicy struct {
-	PackID string `json:"pack_id"`
-	UnitID string `json:"unit_id"`
-	RuleID string `json:"rule_id"`
 }
 
 type ApprovalRuleCitation struct {
@@ -84,7 +76,6 @@ type DetailInput struct {
 	ExternalAccess      *api.ExternalAccess
 	ExternalAccessInput *ExternalAccessInput
 	ApprovalRules       []authzledger.ApprovalRuleCitation
-	ResolverPolicy      *authzledger.PolicyIdentity
 }
 
 // BuildEventDetail assembles a redacted detail payload from machine state only.
@@ -115,11 +106,6 @@ func BuildEventDetail(in DetailInput) EventDetail {
 			Category: rule.Category, Pattern: rule.Pattern, Effect: rule.Effect,
 			UnitID: rule.UnitID, PackID: rule.PackID, Scope: rule.Scope,
 		})
-	}
-	if policy := in.ResolverPolicy; policy != nil {
-		d.ResolverPolicy = &ResolverPolicy{
-			PackID: strings.TrimSpace(policy.PackID), UnitID: strings.TrimSpace(policy.UnitID), RuleID: strings.TrimSpace(policy.RuleID),
-		}
 	}
 	if scope := strings.TrimSpace(string(in.GrantScope)); scope != "" {
 		d.GrantScope = scope

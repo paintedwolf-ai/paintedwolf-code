@@ -85,8 +85,7 @@ func TestApprovalGrantsMapsStructuredSubjectsAndSocketUnavailable(t *testing.T) 
 		},
 		{
 			ID: "grant-sock", Scope: hitl.ApprovalGrantScopeProject,
-			Predicate:    hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: missingSock},
-			ApprovedPath: missingSock, ResolvedPath: missingSock,
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: missingSock, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{{ApprovedPath: missingSock, ResolvedPath: missingSock}}}},
 			GrantedAt: now,
 		},
 	})

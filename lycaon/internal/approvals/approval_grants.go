@@ -346,49 +346,61 @@ func secretGrantPattern(count int) string {
 }
 
 func annotateSocketGrant(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
-	approved := strings.TrimSpace(grant.ApprovedPath)
-	resolved := strings.TrimSpace(grant.ResolvedPath)
-	if approved == "" {
-		approved = strings.TrimSpace(grant.Predicate.Pattern)
-	}
-	if resolved == "" {
-		resolved = approved
-	}
 	row.EffectiveAuthority = wire.SocketCapabilityAuthorityOutsideSandboxDaemon
 	row.AuthorityWarning = wire.SocketGrantAuthorityWarning
 	row.RevokeAppliesTo = wire.SocketGrantRevokeAppliesTo
 	if row.Source == "" {
 		row.Source = grant.Source
 	}
-	if approved == "" {
+	sockets := grant.SocketTargets()
+	targets := make([]wire.ApprovalTarget, 0, len(sockets))
+	unavailable := 0
+	for _, socket := range sockets {
+		target, state := socketRowTarget(socket)
+		switch state {
+		case socketTargetUnavailable:
+			unavailable++
+		case socketTargetRepointed:
+			row.Repointed = true
+		}
+		targets = append(targets, target)
+	}
+	// The approval still covers the sockets that remain.
+	if unavailable == len(sockets) {
 		row.Unavailable = true
-	} else {
-		g := confine.SocketGrant{ApprovedPath: approved, ResolvedPath: resolved, Binding: grant.Binding}
-		if err := confine.RevalidateSocketGrant(g); err != nil {
-			now, rerr := confine.ResolveSocketRequest(approved)
-			if rerr != nil {
-				row.Unavailable = true
-			} else if now.ResolvedPath != resolved {
-				row.Repointed = true
-				resolved = now.ResolvedPath
-			} else {
-				row.Unavailable = true
-			}
+	}
+	row.Subject = wire.ApprovalSubject{
+		Kind:    wire.ApprovalSubjectKindSocketSet,
+		Title:   fallbackLabel(hitl.SocketSubject{Targets: sockets}.Pattern(), grant.Title),
+		Targets: targets,
+	}
+}
+
+// socketTargetState is what became of an approved socket since; empty when it
+// is still the one approved.
+type socketTargetState string
+
+const (
+	socketTargetUnavailable socketTargetState = "unavailable"
+	socketTargetRepointed   socketTargetState = "repointed"
+)
+
+func socketRowTarget(socket hitl.ApprovalSocketTarget) (wire.ApprovalTarget, socketTargetState) {
+	var state socketTargetState
+	resolved := socket.ResolvedPath
+	if confine.RevalidateSocketGrant(confine.SocketGrant{ApprovedPath: socket.ApprovedPath, ResolvedPath: resolved, Binding: socket.Binding}) != nil {
+		now, err := confine.ResolveSocketRequest(socket.ApprovedPath)
+		if err == nil && now.ResolvedPath != resolved {
+			state, resolved = socketTargetRepointed, now.ResolvedPath
+		} else {
+			state = socketTargetUnavailable
 		}
 	}
-	label := fallbackLabel(approved, grant.Title)
-	row.Subject = wire.ApprovalSubject{
-		Kind:  wire.ApprovalSubjectKindSocketSet,
-		Title: label,
-		Targets: []wire.ApprovalTarget{{
-			Kind:  wire.ApprovalTargetKindSocket,
-			Label: label,
-			Details: map[string]any{
-				"approved_path": approved,
-				"resolved_path": resolved,
-			},
-		}},
+	details := map[string]any{"approved_path": socket.ApprovedPath, "resolved_path": resolved}
+	if state != "" {
+		details[string(state)] = true
 	}
+	return wire.ApprovalTarget{Kind: wire.ApprovalTargetKindSocket, Label: socket.ApprovedPath, Details: details}, state
 }
 
 func fallbackLabel(primary, secondary string) string {

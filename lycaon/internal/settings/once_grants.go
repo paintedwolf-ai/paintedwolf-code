@@ -83,9 +83,6 @@ func (s *sessionGrants) putOnce(grant hitl.ApprovalGrant) (bool, error) {
 				return false, err
 			}
 			slotGrant := copySecretGrant(copied)
-			slotGrant.ApprovedPath = sg.ApprovedPath
-			slotGrant.ResolvedPath = sg.ResolvedPath
-			slotGrant.Binding = sg.Binding
 			slotGrant.Predicate.Socket = &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{{
 				ApprovedPath: sg.ApprovedPath, ResolvedPath: sg.ResolvedPath, Binding: sg.Binding,
 			}}}

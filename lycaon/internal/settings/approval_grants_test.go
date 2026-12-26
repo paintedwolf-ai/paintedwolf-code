@@ -32,7 +32,7 @@ func durableGrant(category settings.ApprovalCategory, pattern string, scope hitl
 
 func TestApprovalGrantOwnerOperationIDLoads(t *testing.T) {
 	global, _, _ := testSettingsPaths(t)
-	raw := []byte("grants:\n  - id: grant-device\n    category: host\n    pattern: example.test\n    title: Allow host\n    scope: device\n    owner_operation_id: checkpoint-1\n")
+	raw := []byte("grants:\n  - id: grant-device\n    category: host\n    pattern: example.test\n    title: Allow host\n    scope: device\n    granted_by_person_id: person-1\n    owner_operation_id: checkpoint-1\n")
 	testutil.FailErr(t, "write approvals", os.WriteFile(global, raw, 0o600))
 
 	store, err := settings.NewApprovalStoreAt(global)
@@ -70,7 +70,7 @@ func TestUpsertGlobalGrantPreservesGrantedAt(t *testing.T) {
 func TestExpiredGlobalGrantsArePrunedFromTheFile(t *testing.T) {
 	global, _, _ := testSettingsPaths(t)
 	expired := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)
-	raw := []byte("grants:\n  - id: grant-stale\n    category: host\n    pattern: stale.test\n    title: Allow host\n    scope: device\n    expires_at: " + expired + "\n")
+	raw := []byte("grants:\n  - id: grant-stale\n    category: host\n    pattern: stale.test\n    title: Allow host\n    scope: device\n    granted_by_person_id: person-1\n    expires_at: " + expired + "\n")
 	testutil.FailErr(t, "write approvals", os.WriteFile(global, raw, 0o600))
 
 	store, err := settings.NewApprovalStoreAt(global)

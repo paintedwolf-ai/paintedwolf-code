@@ -76,7 +76,6 @@ func (o ApprovalOption) grantedBy(resolution Resolution) ApprovalOption {
 		if delta.Grant != nil {
 			grant := *delta.Grant
 			grant.GrantedByPersonID = resolution.PersonID
-			grant.GrantedByPolicy = resolution.Policy
 			delta.Grant = &grant
 		}
 		authority[i] = delta

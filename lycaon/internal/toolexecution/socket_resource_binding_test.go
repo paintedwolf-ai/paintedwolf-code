@@ -103,9 +103,6 @@ func assertHostResourceSocketBinding(t *testing.T, operation string) {
 		Scope:            hitl.ApprovalGrantScopeChat,
 		ChatSessionID:    tc.ChatSessionID(),
 		Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: grant.ApprovedPath, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{target}}},
-		ApprovedPath:     grant.ApprovedPath,
-		ResolvedPath:     grant.ResolvedPath,
-		Binding:          grant.Binding,
 		OwnerOperationID: "human-review",
 	}); err != nil || !created {
 		t.Fatalf("install explicitly reviewed live chat binding: created=%v err=%v", created, err)

@@ -172,7 +172,6 @@ func TestSavedApprovalsI8AcrossKindsAndScopes(t *testing.T) {
 			ID: "grant_sock_chat", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: chatID,
 			Title: hitl.TitleAllowForThisChat, Coverage: "connect to `" + sockTarget.ApprovedPath + "`", GrantedAt: now,
 			ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "socket changes",
-			ApprovedPath: sockTarget.ApprovedPath, ResolvedPath: sockTarget.ResolvedPath, Binding: sockTarget.Binding,
 			Predicate: hitl.ApprovalGrantPredicate{
 				Category: hitl.ApprovalGrantCategorySocketPath, Pattern: sockTarget.ApprovedPath,
 				Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{{

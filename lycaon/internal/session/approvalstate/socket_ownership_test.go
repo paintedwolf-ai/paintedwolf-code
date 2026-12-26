@@ -120,9 +120,6 @@ func TestSocketChatExpiryAndReplacementPreserveIntent(t *testing.T) {
 			Scope:            hitl.ApprovalGrantScopeChat,
 			ChatSessionID:    "root",
 			Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: g.ApprovedPath, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{target}}},
-			ApprovedPath:     g.ApprovedPath,
-			ResolvedPath:     g.ResolvedPath,
-			Binding:          g.Binding,
 			ExpiresAt:        expiresAt,
 			OwnerOperationID: checkpoint,
 		})

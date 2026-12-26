@@ -112,7 +112,7 @@ Before publishing a card the host prepares every enabled choice within a fixed b
 
 ## Who acted
 
-Every record of a person's act names that person from a structured fact. Decisions read the authenticated caller and are refused without one. Agent work carries no caller, so an agent's effect is never recorded as the sender's. Every grant names exactly one approver, a person or a named policy rule, so a later silent reuse is attributable. Every state-changing API operation declares whether it records a person action.
+Every record of a person's act names that person from a structured fact. Decisions read the authenticated caller and are refused without one. Agent work carries no caller, so an agent's effect is never recorded as the sender's. Every grant names exactly one approver, a person, so a later silent reuse is attributable. Every state-changing API operation declares whether it records a person action.
 
 ## Authorization ledger
 

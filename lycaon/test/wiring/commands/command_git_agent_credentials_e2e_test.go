@@ -221,9 +221,6 @@ func TestAgentGitReachesTheGrantedSSHAgentFromInsideItsConfinement(t *testing.T)
 		Scope:            hitl.ApprovalGrantScopeChat,
 		ChatSessionID:    granted.session,
 		Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: grant.ApprovedPath, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{target}}},
-		ApprovedPath:     grant.ApprovedPath,
-		ResolvedPath:     grant.ResolvedPath,
-		Binding:          grant.Binding,
 		OwnerOperationID: "test-agent",
 	}); err != nil || !created {
 		t.Fatalf("socket grant failed: created=%v err=%v", created, err)

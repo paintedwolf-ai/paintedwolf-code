@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -446,13 +445,6 @@ func resolutionPersonID(r *Resolution) string {
 		return ""
 	}
 	return r.PersonID
-}
-
-func resolutionPolicy(r *Resolution) *authzledger.PolicyIdentity {
-	if r == nil {
-		return nil
-	}
-	return r.Policy
 }
 
 // MaxConsequence merges two band/code pairs for coalesced cards. Band never lowers;

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -31,7 +30,7 @@ func authorityKnownType(t reflect.Type) bool {
 		reflect.TypeFor[ApprovalSocketTarget](), reflect.TypeFor[ApprovedWriteRootCreation](), reflect.TypeFor[DirectIPLease](),
 		reflect.TypeFor[ApprovalControlPlaneAccess](), reflect.TypeFor[confine.ControlPlaneAccessBinding](),
 		reflect.TypeFor[confine.ControlPlaneSubject](), reflect.TypeFor[confine.FilesystemAccess](), reflect.TypeFor[pathgrant.Path](), reflect.TypeFor[pathgrant.Access](), reflect.TypeFor[AskQuietDelta](), reflect.TypeFor[TrustDestinationDelta](),
-		reflect.TypeFor[authzledger.PolicyIdentity](), reflect.TypeFor[secretmatch.Recipient](), reflect.TypeFor[secretmatch.ScreenSurface](), reflect.TypeFor[secretmatch.DestinationKind](), reflect.TypeFor[api.ElevatedAccessEffect]():
+		reflect.TypeFor[secretmatch.Recipient](), reflect.TypeFor[secretmatch.ScreenSurface](), reflect.TypeFor[secretmatch.DestinationKind](), reflect.TypeFor[api.ElevatedAccessEffect]():
 		return true
 	default:
 		return false
