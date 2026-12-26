@@ -103,7 +103,7 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 // the workspace alone has the changes, or a damaged job does not make sure which workspace it names, so
 // that was not looked at.
 func (s *SQLStore) keepsWorkspace(ctx context.Context, tx *sql.Tx, job db.WorkerJobs, kept keptChanges) (int64, error) {
-	if kept.unsaved != nil {
+	if kept.any() && kept.checkpointID == "" {
 		return 1, nil
 	}
 	task, err := jobstate.Readable(s.jobs.FromRow(ctx, tx, job))

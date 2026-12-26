@@ -905,6 +905,7 @@ func TestARecordedStopFinishesWithADamagedLease(t *testing.T) {
 		t.Fatalf("the worker is %+v", got)
 	}
 }
+
 // TestStoppedRoundAfterRepublishedCheckpointCapturesNewEdit verifies that a
 // checkpoint republished at startup (with an empty or prior round owner) is not
 // reused as the result of a running round that edits the folder and is stopped.
