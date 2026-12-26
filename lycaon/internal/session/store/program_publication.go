@@ -72,9 +72,10 @@ type programPublicationHeader struct {
 }
 
 type compactFileOrigin struct {
-	Path   string `json:"p"`
-	URLSet *int   `json:"u"`
-	Folder bool   `json:"f,omitempty"`
+	Path                string         `json:"p"`
+	URLSet              *int           `json:"u"`
+	Folder              bool           `json:"f,omitempty"`
+	ObservedCustodySeqs map[string]int `json:"s,omitempty"`
 }
 
 func decodeProgramPublicationIntent(headerJSON string, pageRows []db.ListProgramPublicationPagesRow, wantDigest string) (programPublicationIntent, error) {
@@ -121,9 +122,10 @@ func decodeProgramPublicationIntent(headerJSON string, pageRows []db.ListProgram
 				return programPublicationIntent{}, fmt.Errorf("program publication has null url set %d", uIdx)
 			}
 			origins = append(origins, evidence.FileOrigin{
-				Path:   entry.Path,
-				URLs:   urls,
-				Folder: entry.Folder,
+				Path:                entry.Path,
+				URLs:                urls,
+				Folder:              entry.Folder,
+				ObservedCustodySeqs: entry.ObservedCustodySeqs,
 			})
 		}
 	}
@@ -199,9 +201,10 @@ func (i programPublicationIntent) encode() (string, []string, string, error) {
 		}
 		u := uIdx
 		entryBytes, err := json.Marshal(compactFileOrigin{
-			Path:   origin.Path,
-			URLSet: &u,
-			Folder: origin.Folder,
+			Path:                origin.Path,
+			URLSet:              &u,
+			Folder:              origin.Folder,
+			ObservedCustodySeqs: origin.ObservedCustodySeqs,
 		})
 		if err != nil {
 			return "", nil, "", err
