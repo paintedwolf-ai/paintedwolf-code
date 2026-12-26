@@ -127,7 +127,7 @@ func (l *WorkerLanes) LaneRoot(ctx context.Context, task *api.WorkerTask) (strin
 // RecordRoundEntered records the workspace preparation generation task's round
 // actually began in, once the workspace tree is ready.
 func (l *WorkerLanes) RecordRoundEntered(ctx context.Context, task *api.WorkerTask) error {
-	if task == nil || l == nil || l.Records == nil {
+	if task == nil || !task.EffectiveScope().IsWrite() || l == nil || l.Records == nil {
 		return nil
 	}
 	round, ok, err := l.Records.RoundByJob(ctx, task.ID)

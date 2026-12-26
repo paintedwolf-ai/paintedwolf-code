@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	anchortestsetup "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	guidancetestsetup "github.com/lycaon/lycaon/internal/testsetup/guidance"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -25,6 +26,7 @@ import (
 
 func testPromptRenderer(t *testing.T) *prompts.InjectRenderer {
 	t.Helper()
+	anchortestsetup.Install()
 	guidancetestsetup.Install()
 	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	testutil.FailErr(t, "module root", err)
@@ -93,7 +95,7 @@ func TestLostFolderNoticeFollowsFirstRoundToBeginAndSurvivesRefresh(t *testing.T
 			lanes := &worker.WorkerLanes{
 				Lanes: workerlane.New(w.engine.Workspace, w.records), Records: w.records, State: workerlane.NewM14State(w.engine.Queue),
 			}
-			roots := []projectroot.RootRef{{ID: fixtureRootID, Path: w.project, IsPrimary: true}}
+			roots := []projectroot.RootRef{{ID: fixtureRootID, Label: "primary", Path: w.project, IsPrimary: true}}
 			preparedRoot, _, err := lanes.Prepare(t.Context(), task2, roots)
 			testutil.FailErr(t, "prepare folder for job-2", err)
 			testutil.FailErr(t, "cancel job-2 before begin", w.engine.Queue.Cancel(t.Context(), "job-2", nil))
@@ -192,8 +194,8 @@ func TestLostFolderCopyMatchesFolderContentsBeforeAndAfterCheckpoint(t *testing.
 		w.useRecords(w.records)
 
 		r3 := w.startRound("job-3")
-		if got := w.readBranch(r3.WorkspaceRoot, "app.txt"); got != "saved-v1\n" {
-			t.Fatalf("folder contents = %q, want saved checkpoint %q", got, "saved-v1\n")
+		if got := w.readBranch(r3.WorkspaceRoot, "app.txt"); got != "cp-saved\n" {
+			t.Fatalf("folder contents = %q, want saved checkpoint %q", got, "cp-saved\n")
 		}
 		frame, workerText, boardText := w.roundFrameAndBoard(t)
 		if frame.Workspace != workerrecords.WorkspaceRestored {
@@ -274,6 +276,7 @@ func TestDamagedJournalRecoveryAndTransientErrors(t *testing.T) {
 				}
 				laneID := filepath.Base(firstRoot)
 				journalPath := filepath.Join(w.engine.Recovery.RootDir(), "journals", laneID+".json")
+				testutil.FailErr(t, "settle live view", w.engine.Workspace.SettleBranchRuntime(t.Context(), laneID, firstRoot))
 				testutil.FailErr(t, "corrupt journal", os.WriteFile(journalPath, []byte("{corrupt"), 0o600))
 				testutil.FailErr(t, "remove branch tree", os.RemoveAll(firstRoot))
 
@@ -285,7 +288,7 @@ func TestDamagedJournalRecoveryAndTransientErrors(t *testing.T) {
 				lanes := &worker.WorkerLanes{
 					Lanes: workerlane.New(w.engine.Workspace, w.records), Records: w.records, State: workerlane.NewM14State(w.engine.Queue),
 				}
-				roots := []projectroot.RootRef{{ID: fixtureRootID, Path: w.project, IsPrimary: true}}
+				roots := []projectroot.RootRef{{ID: fixtureRootID, Label: "primary", Path: w.project, IsPrimary: true}}
 				if refreshed, err := lanes.Refresh(t.Context(), task1, roots); err != nil || refreshed {
 					t.Fatalf("RefreshIdle with corrupt journal + absent tree = (%v, %v), want (false, nil)", refreshed, err)
 				}
@@ -306,7 +309,7 @@ func TestDamagedJournalRecoveryAndTransientErrors(t *testing.T) {
 				wantContent := "trunk\n"
 				wantStartedFrom := workerrecords.StartedFromProject
 				if withCheckpoint {
-					wantContent = "saved-v1\n"
+					wantContent = "cp-1\n"
 					wantStartedFrom = "saved"
 				}
 				if got := w.readBranch(r2.WorkspaceRoot, "app.txt"); got != wantContent {
@@ -331,6 +334,7 @@ func TestDamagedJournalRecoveryAndTransientErrors(t *testing.T) {
 					firstRoot = r1.WorkspaceRoot
 					w.settleWithoutResult("job-1", "failed")
 				}
+				testutil.FailErr(t, "settle live view", w.engine.Workspace.SettleBranchRuntime(t.Context(), filepath.Base(firstRoot), firstRoot))
 				testutil.FailErr(t, "remove branch tree", os.RemoveAll(firstRoot))
 
 				branchRoot := w.engine.Workspace.BranchBase()
@@ -342,7 +346,7 @@ func TestDamagedJournalRecoveryAndTransientErrors(t *testing.T) {
 				lanes := &worker.WorkerLanes{
 					Lanes: workerlane.New(w.engine.Workspace, w.records), Records: w.records, State: workerlane.NewM14State(w.engine.Queue),
 				}
-				roots := []projectroot.RootRef{{ID: fixtureRootID, Path: w.project, IsPrimary: true}}
+				roots := []projectroot.RootRef{{ID: fixtureRootID, Label: "primary", Path: w.project, IsPrimary: true}}
 				if _, err := lanes.Refresh(t.Context(), task1, roots); err == nil {
 					t.Fatal("RefreshIdle succeeded while branches volume was missing")
 				}
@@ -376,9 +380,10 @@ func TestDamagedJournalRecoveryAndTransientErrors(t *testing.T) {
 					firstRoot = r1.WorkspaceRoot
 					w.settleWithoutResult("job-1", "failed")
 				}
+				laneID := filepath.Base(firstRoot)
+				testutil.FailErr(t, "settle live view", w.engine.Workspace.SettleBranchRuntime(t.Context(), laneID, firstRoot))
 				testutil.FailErr(t, "remove branch tree", os.RemoveAll(firstRoot))
 
-				laneID := filepath.Base(firstRoot)
 				journalPath := filepath.Join(w.engine.Recovery.RootDir(), "journals", laneID+".json")
 				testutil.FailErr(t, "chmod journal 0000", os.Chmod(journalPath, 0o000))
 				t.Cleanup(func() { _ = os.Chmod(journalPath, 0o600) })
@@ -387,7 +392,7 @@ func TestDamagedJournalRecoveryAndTransientErrors(t *testing.T) {
 				lanes := &worker.WorkerLanes{
 					Lanes: workerlane.New(w.engine.Workspace, w.records), Records: w.records, State: workerlane.NewM14State(w.engine.Queue),
 				}
-				roots := []projectroot.RootRef{{ID: fixtureRootID, Path: w.project, IsPrimary: true}}
+				roots := []projectroot.RootRef{{ID: fixtureRootID, Label: "primary", Path: w.project, IsPrimary: true}}
 				if _, err := lanes.Refresh(t.Context(), task1, roots); err == nil {
 					t.Fatal("RefreshIdle succeeded while journal was unreadable")
 				}
