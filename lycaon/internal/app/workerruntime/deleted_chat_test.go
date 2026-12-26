@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/branchretention"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/chats"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -17,8 +18,8 @@ import (
 )
 
 func TestPublishedCopyAfterChatDeletion(t *testing.T) {
-	for _, project := range []string{"attached", "detached"} {
-		t.Run(project, func(t *testing.T) {
+	for _, attachment := range []string{"attached", "detached"} {
+		t.Run(attachment, func(t *testing.T) {
 			f := newEngineFixture(t)
 			ctx := t.Context()
 			testdbseed.InsertSession(t, f.database, "parent", testdbseed.DefaultProjectID)
@@ -53,10 +54,13 @@ func TestPublishedCopyAfterChatDeletion(t *testing.T) {
 				BranchRoot: engine.BranchRoot, Evict: branches.EvictBranch,
 				Jobs: func(ctx context.Context) (map[string]branchretention.JobState, error) {
 					rows, err := branches.ListBranchJobs(ctx)
-					if len(rows) != 0 {
-						t.Fatalf("deleted chat still owns jobs: %+v", rows)
+					if err != nil {
+						return nil, err
 					}
-					return nil, err
+					if len(rows) != 1 || rows[0].ID != task.ID || !rows[0].Sealed {
+						t.Fatalf("worker after chat deletion: %+v", rows)
+					}
+					return map[string]branchretention.JobState{task.ID: {Sealed: rows[0].Sealed}}, nil
 				},
 			}
 			before, err := branchretention.Inventory(ctx, deps.BranchRoot)
@@ -65,17 +69,26 @@ func TestPublishedCopyAfterChatDeletion(t *testing.T) {
 				t.Fatalf("missing copy in worker storage: %+v", before)
 			}
 			report, err := branchretention.ReclaimSealed(ctx, deps)
-			if err != nil || report.ReclaimedBytes != 0 || report.AllocatedBytes != before.Bytes {
+			if err != nil || report.Skipped != 1 || report.ReclaimedBytes != 0 || report.AllocatedBytes != before.Bytes {
 				t.Fatalf("clear worker branches: %+v, %v", report, err)
 			}
+			testutil.FailErr(t, "delete project", project.NewSQLRegistry(f.database).Delete(ctx, testdbseed.DefaultProjectID))
+			rows, err := branches.ListBranchJobs(ctx)
+			if err != nil || len(rows) != 0 {
+				t.Fatalf("worker after project deletion: %+v, %v", rows, err)
+			}
 			var roots []string
-			if project == "attached" {
+			if attachment == "attached" {
 				roots = []string{f.project}
 			}
 			other, err := engine.Workspace.CreateWorkerWorkspace(ctx, t.TempDir(), "unpublished")
 			testutil.FailErr(t, "prepare unused copy", err)
-			_, err = engine.ReconcileWorkerSandboxes(ctx, roots)
-			testutil.FailErr(t, "reconcile after deletion", err)
+			for _, want := range []int{1, 0} {
+				removed, err := engine.ReconcileWorkerSandboxes(ctx, roots)
+				if err != nil || removed != want {
+					t.Fatalf("removed %d, want %d after project deletion: %v", removed, want, err)
+				}
+			}
 			if _, err := os.Stat(other.Root); !os.IsNotExist(err) {
 				t.Fatalf("unpublished copy survived cleanup: %v", err)
 			}
