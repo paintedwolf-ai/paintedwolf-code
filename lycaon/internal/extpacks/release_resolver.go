@@ -647,8 +647,8 @@ func releaseRefs(ctx context.Context, source string) ([]string, error) {
 		}
 		name := strings.TrimPrefix(fields[1], "refs/tags/")
 		versionText := strings.TrimPrefix(name, "v")
-		version, err := parseCanonicalVersion(versionText)
-		if err != nil {
+		version, parseErr := parseCanonicalVersion(versionText)
+		if parseErr != nil {
 			return nil
 		}
 		releases = append(releases, releaseRef{name: name, version: version})

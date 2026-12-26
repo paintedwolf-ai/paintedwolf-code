@@ -52,7 +52,7 @@ func ok() {
 			t.Parallel()
 			bad := map[string]string{
 				"lycaon/internal/gitexec/run.go": base["lycaon/internal/gitexec/run.go"],
-				"lycaon/internal/sample/bad.go": "package sample\nimport \"github.com/lycaon/lycaon/internal/gitexec\"\nfunc bad() {\n\t" + tc.body + "\n}\n",
+				"lycaon/internal/sample/bad.go":  "package sample\nimport \"github.com/lycaon/lycaon/internal/gitexec\"\nfunc bad() {\n\t" + tc.body + "\n}\n",
 			}
 			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, bad), check), invariantstest.Violates, 1)
 		})
