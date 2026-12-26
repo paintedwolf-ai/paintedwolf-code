@@ -699,6 +699,10 @@ func TestMergePlanPreservesSharedFileAcrossClearAndRebuild(t *testing.T) {
 	buildPlan := func(stage string) api.OverlayMergePlan {
 		t.Helper()
 		plan, err := overlayplan.Build("parent-clear", []api.WorkerTask{*taskA, *taskB}, overlayplan.Inputs{
+			Latest: map[string]overlayplan.LatestResult{
+				taskA.ID: {WorkerID: "w-a", Worker: "worker-a", Handle: taskA.ID, Ordinal: 1, CanPromote: true},
+				taskB.ID: {WorkerID: "w-b", Worker: "worker-b", Handle: taskB.ID, Ordinal: 1, CanPromote: true},
+			},
 			ResultFiles: func(task api.WorkerTask) (overlayplan.ResultFiles, error) {
 				return merge.ResultFiles(ctx, &task)
 			},
