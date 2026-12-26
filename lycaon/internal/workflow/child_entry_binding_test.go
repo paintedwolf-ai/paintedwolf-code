@@ -39,10 +39,7 @@ func newChildBindingFixture(t *testing.T, manifests ...workflowdef.Manifest) *ch
 	}
 	wfStore := testRunStore(t, sqlDB)
 	mgr := NewManager(wfStore, sessStore, workflowdef.NewRegistry(regMap), nil)
-	base := defaultTestRegistryDeps(mgr, nil, conditionstest.Dependencies())
-	condReg, err := conditions.NewDefaultRegistry(base)
-	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
-	mgr.SetConditionRegistry(condReg)
+	setTestRegistry(t, mgr, nil, conditionstest.Dependencies())
 
 	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
@@ -101,7 +98,7 @@ func TestPhaseBCoordinatorChildDoesNotInheritPhaseACompleteOnPauseResume(t *test
 				InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{
 					WorkflowID: "child-x", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
 				},
-				InvokeTrigger: workflowdef.InvokeTriggerCoordinator,
+				InvokeTrigger: workflowdef.InvokeTriggerCoordinatorTool,
 				Gates:         []string{"child_run_complete"},
 				Next:          "done",
 			},
@@ -226,7 +223,7 @@ func TestReenteredPhaseWithFailingSecondChildStartKeepsGateClosed(t *testing.T) 
 			{
 				ID:            "review",
 				ActivityLabel: "Review",
-				Transitions: []workflowdef.TransitionDef{{
+				Transitions: []workflowdef.PhaseTransitionDef{{
 					ID: "rework", Label: "Rework", To: "execute", Actors: []string{workflowdef.TransitionActorHuman},
 				}},
 				Next: "done",
@@ -282,7 +279,7 @@ func TestFailedChildInPhaseADoesNotFailPhaseB(t *testing.T) {
 				},
 				InvokeTrigger: workflowdef.InvokeTriggerPhaseEnter,
 				Gates:         []string{"child_run_complete"},
-				Transitions: []workflowdef.TransitionDef{{
+				Transitions: []workflowdef.PhaseTransitionDef{{
 					ID: "skip_to_b", Label: "Skip", To: "phase_b", Actors: []string{workflowdef.TransitionActorHuman},
 				}},
 				Next: "phase_b",
@@ -293,7 +290,7 @@ func TestFailedChildInPhaseADoesNotFailPhaseB(t *testing.T) {
 				InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{
 					WorkflowID: "child-x", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
 				},
-				InvokeTrigger: workflowdef.InvokeTriggerCoordinator,
+				InvokeTrigger: workflowdef.InvokeTriggerCoordinatorTool,
 				Gates:         []string{"child_run_complete"},
 				Next:          "done",
 			},
