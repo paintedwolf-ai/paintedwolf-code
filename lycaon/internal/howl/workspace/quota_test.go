@@ -89,6 +89,10 @@ func TestRetiredBytesAndJournalChurn(t *testing.T) {
 		}
 	}
 	for i := range 64 {
+		if i == 1 {
+			// A retired root stays charged until a new inventory replaces the first.
+			testutil.FailErr(t, "move retired root", os.Rename(filepath.Join(dir, "retired-0.sqlite"), filepath.Join(dir, "retired-0.away")))
+		}
 		n := int64(4096 * (1 + i%2))
 		release, err := d.acquire(t.Context(), "current")
 		testutil.FailErr(t, "acquire", err)
@@ -102,8 +106,8 @@ func TestRetiredBytesAndJournalChurn(t *testing.T) {
 			testutil.FailErr(t, "publish", err)
 		}
 		release()
-		if d.usage.total != 128*4096+n || d.usage.reserved != 0 || d.usage.audits != 1 {
-			t.Fatalf("size=%d reservations=%d audits=%d", d.usage.total, d.usage.reserved, d.usage.audits)
+		if d.usage.total != 128*4096+n || d.usage.reserved != 0 {
+			t.Fatalf("size=%d reservations=%d", d.usage.total, d.usage.reserved)
 		}
 	}
 	var active []func()
@@ -192,29 +196,35 @@ func TestAcquireReaderUnknownInventoryOnNonRegularOrLstatError(t *testing.T) {
 	})
 
 	t.Run("lstat error", func(t *testing.T) {
-		if os.Geteuid() == 0 {
-			t.Skip("root ignores directory permissions")
-		}
-		dir := t.TempDir()
+		parent := t.TempDir()
+		dir := filepath.Join(parent, "roots")
+		testutil.FailErr(t, "create roots", os.Mkdir(dir, 0o700))
 		d := NewDirectory(dir, nil)
 		path := filepath.Join(dir, "root.sqlite")
 		testutil.FailErr(t, "write root", os.WriteFile(path, make([]byte, 8192), 0o600))
 		release, err := d.acquireReader(t.Context(), "root")
-		testutil.FailErr(t, "acquireReader", err)
-		testutil.FailErr(t, "restrict dir", os.Chmod(dir, 0o000))
-		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+		testutil.FailErr(t, "acquire reader", err)
+		// A non-directory parent makes Lstat fail even for a privileged process.
+		testutil.FailErr(t, "move directory", os.Rename(dir, dir+".away"))
+		testutil.FailErr(t, "block directory", os.WriteFile(dir, nil, 0o600))
 		release()
-		testutil.FailErr(t, "restore dir", os.Chmod(dir, 0o700))
-		if d.usage.files != nil {
-			t.Fatalf("inventory remained known (%v) after Lstat error", d.usage.files)
+		testutil.FailErr(t, "remove obstruction", os.Remove(dir))
+		testutil.FailErr(t, "restore directory", os.Rename(dir+".away", dir))
+		testutil.FailErr(t, "resize root", os.Truncate(path, 16384))
+		for i := range 4 {
+			peer := filepath.Join(dir, fmt.Sprintf("peer-%d.sqlite", i))
+			testutil.FailErr(t, "create peer", os.WriteFile(peer, nil, 0o600))
+			testutil.FailErr(t, "fill quota", os.Truncate(peer, (SessionBytes-16384)/4))
 		}
-		// Next acquire re-audits and restores the real file size.
-		auditsBefore := d.usage.audits
 		done, err := d.acquire(t.Context(), "other")
-		testutil.FailErr(t, "re-audit acquire", err)
-		done()
-		if d.usage.audits <= auditsBefore || d.usage.total != 8192 {
-			t.Fatalf("audits=%d (was %d), total=%d, want 8192", d.usage.audits, auditsBefore, d.usage.total)
+		testutil.FailErr(t, "acquire after recovery", err)
+		defer done()
+		err = d.publish(t.Context(), "other", 1, func() error {
+			t.Fatal("published over quota after a failed size read")
+			return nil
+		})
+		if !errors.Is(err, shell.ErrQuota) {
+			t.Fatalf("publication after recovery = %v, want quota refusal", err)
 		}
 	})
 }

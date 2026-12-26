@@ -21,7 +21,6 @@ type diskUsage struct {
 	files           map[string]int64
 	writers         map[string]bool
 	total, reserved int64
-	audits          int
 }
 
 func (d *Directory) audit(ctx context.Context) error {
@@ -60,7 +59,6 @@ func (d *Directory) audit(ctx context.Context) error {
 		}
 	}
 	d.usage.files, d.usage.total = files, total
-	d.usage.audits++
 	return nil
 }
 
