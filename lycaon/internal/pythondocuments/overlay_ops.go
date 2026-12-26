@@ -712,8 +712,10 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 	if inOverlay && oldNode.kind == nodeTombstone {
 		return pythonruntime.ErrnoENOENT
 	}
+	var snap DocumentSnapshot
 	if !inOverlay {
-		snap, snapErrno := a.pinHostStateLocked(ctx, oldTarget, PinOriginBlindWrite)
+		var snapErrno pythonruntime.Errno
+		snap, snapErrno = a.pinHostStateLocked(ctx, oldTarget, PinOriginBlindWrite)
 		if snapErrno != pythonruntime.ErrnoSuccess {
 			return snapErrno
 		}
@@ -721,6 +723,25 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 			_ = snap.Text.Close()
 			return pythonruntime.ErrnoSuccess
 		}
+	}
+	if oldKey == newKey {
+		return pythonruntime.ErrnoSuccess
+	}
+
+	if errno := a.pinHostRevisionLocked(ctx, newTarget); errno != pythonruntime.ErrnoSuccess {
+		if !inOverlay {
+			_ = snap.Text.Close()
+		}
+		return errno
+	}
+	if errno := a.dropTextLocked(ctx, newTarget); errno != pythonruntime.ErrnoSuccess {
+		if !inOverlay {
+			_ = snap.Text.Close()
+		}
+		return errno
+	}
+
+	if !inOverlay {
 		if ro, hasRO := a.readObjects[oldKey]; hasRO && !ro.unlinked {
 			delete(a.readObjects, oldKey)
 			_ = snap.Text.Close()
@@ -744,16 +765,6 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 			oldNode.originTarget = &orig
 			oldNode.parentOpID = parentOpID
 		}
-	}
-	if oldKey == newKey {
-		return pythonruntime.ErrnoSuccess
-	}
-
-	if errno := a.pinHostRevisionLocked(ctx, newTarget); errno != pythonruntime.ErrnoSuccess {
-		return errno
-	}
-	if errno := a.dropTextLocked(ctx, newTarget); errno != pythonruntime.ErrnoSuccess {
-		return errno
 	}
 	a.markKeyUnlinkedLocked(newKey)
 	if !oldNode.createdInOverlay && oldNode.originTarget == nil {

@@ -1149,3 +1149,63 @@ func TestSmallOpenFilesDoNotOverallocateBlockBuffers(t *testing.T) {
 		t.Fatalf("unbounded small cap(txt.block) = %d, want <= 16 (trimmed from 1 MiB)", cap(txt.block))
 	}
 }
+
+func TestRenameOpenReadOnlyOntoUnreadableTargetPreservesReadObject(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	testutil.FailErr(t, "write src", os.WriteFile(filepath.Join(dir, "src.txt"), []byte("src-content"), 0o600))
+	testutil.FailErr(t, "write dst", os.WriteFile(filepath.Join(dir, "dst.txt"), []byte("dst-content"), 0o600))
+
+	base := NewHostDocumentStore([]HostRootConfig{{ID: "r", Dir: dir}}, nil, nil)
+	store := &unreadableTargetStore{DocumentStore: base, failRel: "dst.txt", failErrno: pythonruntime.ErrnoEIO}
+	overlay := NewOverlayAdapter(OverlayConfig{
+		ExecutionID: "exec-d6-ro-rename",
+		Store:       store,
+		Roots:       []RootSpec{{ID: "r", GuestPath: "/workspace", PhysicalDir: dir, Default: true}},
+	})
+	defer overlay.Close()
+
+	reader, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: "src.txt", Flags: pythonruntime.OpenRead})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("open src.txt read-only: %v", errno)
+	}
+	defer func() { _ = reader.Close() }()
+
+	srcKey := overlay.canonicalKey(pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r", RelPath: "src.txt"})
+	roBefore, ok := overlay.readObjects[srcKey]
+	if !ok || roBefore == nil {
+		t.Fatalf("expected readObjects[%v] to be populated", srcKey)
+	}
+	if roBefore.originTarget != nil {
+		t.Fatalf("expected nil originTarget before rename, got %+v", roBefore.originTarget)
+	}
+
+	if renameErrno := overlay.Rename(ctx, "src.txt", "dst.txt"); renameErrno != pythonruntime.ErrnoEIO {
+		t.Fatalf("Rename(src.txt, unreadable dst.txt) = %v, want EIO", renameErrno)
+	}
+	if roAfter, stillPresent := overlay.readObjects[srcKey]; !stillPresent || roAfter != roBefore {
+		t.Fatalf("readObjects[%v] was mutated on failed rename: present=%v same=%v", srcKey, stillPresent, roAfter == roBefore)
+	}
+	roBefore.mu.Lock()
+	origAfter := roBefore.originTarget
+	roBefore.mu.Unlock()
+	if origAfter != nil {
+		t.Fatalf("readObject originTarget was mutated on failed rename: %+v", origAfter)
+	}
+	if len(overlay.overlay) != 0 {
+		t.Fatalf("overlay mutated on failed rename: %d entries", len(overlay.overlay))
+	}
+}
+
+type unreadableTargetStore struct {
+	DocumentStore
+	failRel   string
+	failErrno pythonruntime.Errno
+}
+
+func (u *unreadableTargetStore) ReadDocument(ctx context.Context, target pythonruntime.CanonicalTarget) (DocumentSnapshot, pythonruntime.Errno) {
+	if cleanRelPath(target.RelPath) == u.failRel {
+		return DocumentSnapshot{Target: target}, u.failErrno
+	}
+	return u.DocumentStore.ReadDocument(ctx, target)
+}
