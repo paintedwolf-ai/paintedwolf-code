@@ -162,7 +162,10 @@ func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.Un
 	rec := item.Receipt
 	var toolResult *api.ToolResult
 	if rec.Status == api.InvocationStatusInterrupted {
-		content := "The host stopped while this tool was in flight."
+		content := "The host stopped while this tool was in flight; it may have run."
+		if rec.NotInvoked() {
+			content = "The host stopped before this tool started; it did not run."
+		}
 		toolResult = guidance.ComposeToolResult(content, guidance.ToolResultFacts{
 			Outcome: api.ToolResultOutcomeError,
 			Codes:   []policycode.Code{policycode.ToolOwnerInterrupted},

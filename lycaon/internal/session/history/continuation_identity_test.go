@@ -73,7 +73,7 @@ func TestContinuationSurvivesBackgroundPassesAndEnrichesOnce(t *testing.T) {
 					Tool:           "command",
 					Outcome:        api.ToolResultOutcomeCompleted,
 					Content:        fmt.Sprintf("Output %d: %s", i, strings.Repeat("test passed ", 70)),
-					Invocation:     &api.InvocationReceipt{ID: fmt.Sprintf("rcpt-%d", i), ToolCallID: callID, Invoked: true, Status: "completed", SourceVerdict: "passed"},
+					Invocation:     &api.InvocationReceipt{ID: fmt.Sprintf("rcpt-%d", i), ToolCallID: callID, Invoked: api.InvocationInvokedPtr(true), Status: "completed", SourceVerdict: "passed"},
 					CommandProgram: &api.CommandProgramReceipt{ID: fmt.Sprintf("prog-%d", i), ParentReceiptID: fmt.Sprintf("rcpt-%d", i), State: "completed", StatusCode: &exitCode},
 				},
 			},

@@ -296,10 +296,6 @@ func renderStructuralInjectVariants(
 		{"agents-md", map[string]any{"mode": "none"}},
 		{"blueprint", map[string]any{"blueprint_path": "plan.md", "frontmatter": []map[string]any{{"key": "goal", "value": "ship"}}, "body": "## Goal\nShip."}},
 		{"blueprint", map[string]any{"body": "Plain blueprint."}},
-		{"execution-state", executionStateRich("instructions")},
-		{"execution-state", executionStateRich("observations")},
-		{"execution-state", map[string]any{"view": "instructions", "executions": []map[string]any{{"tool": "verify", "call_id": "c-3", "status": "failed"}}}},
-		{"execution-state", map[string]any{"view": "observations", "executions": []map[string]any{{"tool": "verify", "call_id": "c-3", "status": "failed"}}}},
 		{"scan-guidance-ephemeral", map[string]any{"summaries": []map[string]any{{"rule": "R1", "fix": "Validate input.", "count": 2}, {"rule": "R2", "count": 1}}}},
 		{"synthesis-evidence", map[string]any{"execution_observations": "1 test run passed."}},
 		{"synthesis-evidence", map[string]any{}},
@@ -319,6 +315,16 @@ func renderStructuralInjectVariants(
 		if strings.TrimSpace(out) != "" {
 			viols := checkClaimsOnce(s, fmt.Sprintf("structural-inject/%s[%d]", tc.ref, i), out, zeroAuth, "", "", toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
 			sum.Violations = append(sum.Violations, viols...)
+		}
+	}
+	for i, tc := range executionStateVariants() {
+		msg := inject.RenderExecutionStateMessage(ctx, injRenderer, "sess-exec", tc.window, tc.declared)
+		sum.InjectAndGuidanceCount += len(msg.ContentParts)
+		for pIdx, part := range msg.ContentParts {
+			if strings.TrimSpace(part.Content) != "" {
+				viols := checkClaimsOnce(s, fmt.Sprintf("structural-inject/execution-state[%d][%d]", i, pIdx), part.Content, zeroAuth, "", "", toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
+				sum.Violations = append(sum.Violations, viols...)
+			}
 		}
 	}
 	for i, view := range viewContextVariants() {
@@ -366,22 +372,81 @@ func viewContextVariants() []api.ViewContext {
 	}
 }
 
-// executionStateRich is execution-state data in the row shape
-// inject.RenderExecutionStateMessage projects, for one of the two views it
-// renders: a fully populated row and a sparse row in each list.
-func executionStateRich(view string) map[string]any {
-	return map[string]any{
-		"view": view, "declared_command": "./task test:digest",
-		"operations": []map[string]any{
-			{"tool": "edit", "call_id": "c-1", "path": "a.go", "command": "edit", "invoked": true, "code": "PATH_DENIED", "checklist_after": true, "tool_request_after": true},
-			{"tool": "write", "call_id": "c-2", "code": "PATH_DENIED"},
-		},
-		"operations_omitted": 1,
-		"executions": []map[string]any{
-			{"tool": "command", "call_id": "c-4", "status": "completed", "invoked": true, "code": "PASS", "command": "./task test:short", "cwd": "@primary", "resolvable": "task", "source_verdict": "clean", "source_revision": "abc", "source_root_digest": "def"},
-			{"tool": "verify", "call_id": "c-5", "status": "failed"},
-		},
-		"executions_omitted": 1,
+type executionStateCase struct {
+	window   []api.Message
+	declared string
+}
+
+// executionStateVariants feeds real tool-result messages through
+// inject.RenderExecutionStateMessage so the template's row shape comes from
+// the product's own projection and covers invoked=true, false, and unknown.
+func executionStateVariants() []executionStateCase {
+	msg := func(tool, callID, batch string, args map[string]any, receipt *api.InvocationReceipt, fb ...api.ToolFeedback) api.Message {
+		receipt.ID, receipt.Tool, receipt.ToolCallID = "inv-"+callID, tool, callID
+		if receipt.ArgsDigest == "" {
+			receipt.ArgsDigest = "digest-" + callID
+		}
+		return api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
+			Tool: tool, ToolCallID: callID, AssistantMessageID: batch,
+			ToolArgs: args, Invocation: receipt, Feedback: fb,
+		}}
+	}
+	richWindow := []api.Message{
+		{ID: "u-1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Fix the build."},
+		// Four rejected operations so operations_omitted > 0 and the three
+		// kept rows exercise invoked=true, invoked=unknown, and invoked=false.
+		msg("write", "c-0", "b-1", map[string]any{"path": "old.go"}, &api.InvocationReceipt{
+			Status: api.InvocationStatusRejected, Invoked: api.InvocationInvokedPtr(false),
+			Failure: &api.InvocationFailure{Code: "PATH_DENIED"},
+		}),
+		msg("edit", "c-1", "b-1", map[string]any{"path": "a.go", "command": "edit"}, &api.InvocationReceipt{
+			Status: api.InvocationStatusRejected, Invoked: api.InvocationInvokedPtr(true),
+			Failure: &api.InvocationFailure{Code: "PROGRESS_MISSING"},
+		}),
+		msg("write", "c-2", "b-1", map[string]any{"path": "b.go"}, &api.InvocationReceipt{
+			Status: api.InvocationStatusRejected, OwnerStarted: true, Invoked: nil,
+			Failure: &api.InvocationFailure{Code: "TOOL_NOT_OFFERED"},
+		}),
+		msg("write", "c-3", "b-1", nil, &api.InvocationReceipt{
+			Status: api.InvocationStatusRejected, Invoked: api.InvocationInvokedPtr(false),
+			Failure: &api.InvocationFailure{Code: "PATH_DENIED"},
+		}),
+		// Completed prerequisite calls set checklist_after and tool_request_after.
+		msg("update_progress", "c-prog", "b-2", nil, &api.InvocationReceipt{
+			Status: api.InvocationStatusCompleted, Invoked: api.InvocationInvokedPtr(true),
+		}),
+		msg("request_tools", "c-req", "b-2", nil, &api.InvocationReceipt{
+			Status: api.InvocationStatusCompleted, Invoked: api.InvocationInvokedPtr(true),
+		}),
+		// Four execution receipts so executions_omitted > 0 and both rich and
+		// sparse rows (including interrupted unknown) render.
+		msg("command", "c-e0", "b-2", map[string]any{"command": "echo 0"}, &api.InvocationReceipt{
+			Status: api.InvocationStatusError, Invoked: api.InvocationInvokedPtr(true),
+			Failure: &api.InvocationFailure{Code: "TOOL_OWNER_FAILED"},
+		}),
+		msg("command", "c-e1", "b-2", map[string]any{"command": "./task test:short", "cwd": "@primary"}, &api.InvocationReceipt{
+			Status: api.InvocationStatusError, Invoked: api.InvocationInvokedPtr(true),
+			Failure:        &api.InvocationFailure{Code: "COMMAND_NOT_FOUND"},
+			SourceVerdict:  api.SourceVerdictFailed,
+			SourceRevision: "abc", SourceRootDigest: "def",
+		}, api.ToolFeedback{Code: "COMMAND_NOT_FOUND", Details: map[string]any{"resolvable": "task"}}),
+		msg("verify", "c-e2", "b-2", nil, &api.InvocationReceipt{
+			Status: api.InvocationStatusInterrupted, OwnerStarted: true, Invoked: nil,
+		}),
+		msg("command", "c-e3", "b-2", map[string]any{"command": "make test"}, &api.InvocationReceipt{
+			Status: api.InvocationStatusInterrupted, Invoked: api.InvocationInvokedPtr(false),
+			Failure: &api.InvocationFailure{Code: "TOOL_OWNER_INTERRUPTED", Retryable: true},
+		}),
+	}
+	executionsOnly := []api.Message{
+		{ID: "u-2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Verify."},
+		msg("verify", "c-only", "b-1", nil, &api.InvocationReceipt{
+			Status: api.InvocationStatusError, Invoked: api.InvocationInvokedPtr(true),
+		}),
+	}
+	return []executionStateCase{
+		{window: richWindow, declared: "./task test:digest"},
+		{window: executionsOnly, declared: ""},
 	}
 }
 

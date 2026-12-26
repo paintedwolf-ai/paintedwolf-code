@@ -453,8 +453,61 @@ func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 				checkProviderCompletionCut(t, recovered, 1, false)
 			case "content_blob_objects:insert model_outputs:insert #2":
 				checkProviderCompletionCut(t, recovered, 1, true)
+			case "invocation_receipts:update #1":
+				checkToolStartCut(t, recovered, false)
+			case "invocation_program_nodes:insert invocation_program_outputs:insert invocation_program_sources:insert invocation_programs:insert invocation_programs:update invocation_receipts:update #1":
+				checkToolStartCut(t, recovered, true)
+			case "invocation_receipts:update #2":
+				checkToolStartCut(t, recovered, true)
 			}
 		})
+	}
+}
+
+// checkToolStartCut verifies that a kill before the start commit leaves a
+// receipt known not to have started (owner_started=0, invoked=0, retryable=1),
+// while a kill after it leaves one known to have started with unknown outcome
+// (owner_started=1, invoked=NULL).
+func checkToolStartCut(t *testing.T, run crashRun, ownerStarted bool) {
+	t.Helper()
+	wantStarted := float64(0)
+	if ownerStarted {
+		wantStarted = 1
+	}
+	crashedRows := rowsOf(t, run.crashed, "invocation_receipts")
+	if len(crashedRows) != 1 {
+		t.Fatalf("invocation receipts at the cut = %d, want 1", len(crashedRows))
+	}
+	if crashedRows[0]["status"] != "running" {
+		t.Errorf("crashed receipt status = %v, want running", crashedRows[0]["status"])
+	}
+	if crashedRows[0]["owner_started"] != wantStarted {
+		t.Errorf("crashed receipt owner_started = %v, want %v", crashedRows[0]["owner_started"], wantStarted)
+	}
+	for _, dump := range []storeDump{run.boot1, run.boot2} {
+		rows := rowsOf(t, dump, "invocation_receipts")
+		if len(rows) != 1 {
+			t.Fatalf("recovered invocation receipts = %d, want 1", len(rows))
+		}
+		row := rows[0]
+		if row["status"] != "interrupted" || row["failure_code"] != "TOOL_OWNER_INTERRUPTED" {
+			t.Errorf("recovered receipt = status %v failure_code %v, want interrupted TOOL_OWNER_INTERRUPTED", row["status"], row["failure_code"])
+		}
+		if row["owner_started"] != wantStarted {
+			t.Errorf("recovered receipt owner_started = %v, want %v", row["owner_started"], wantStarted)
+		}
+		if ownerStarted {
+			if row["invoked"] != nil {
+				t.Errorf("started interrupted receipt invoked = %v, want NULL", row["invoked"])
+			}
+		} else {
+			if row["invoked"] != float64(0) {
+				t.Errorf("unstarted interrupted receipt invoked = %v, want 0", row["invoked"])
+			}
+			if row["failure_retryable"] != float64(1) {
+				t.Errorf("unstarted interrupted receipt failure_retryable = %v, want 1", row["failure_retryable"])
+			}
+		}
 	}
 }
 
