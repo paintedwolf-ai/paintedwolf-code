@@ -58,9 +58,9 @@ func (s *SQLStore) releaseBranch(ctx context.Context, id string, empty bool, man
 	return s.releaseFolder(ctx, manager, row, db.ListReferencedWorkerBranchesRow{Folder: row.WorkspaceRelpath.String})
 }
 
-// An aborted round may have failed to save. Only a completed round
-// with a readable, empty change report can surrender its shared claim.
-func cleanRound(row db.WorkerJobs) (bool, error) {
+// A successful read-only review has no write survey. For a writer,
+// even an aborted round may have failed to save.
+func cleanRound(row db.WorkerJobs, review bool) (bool, error) {
 	if api.WorkerStatus(row.Status) != api.WorkerStatusComplete {
 		return false, nil
 	}
@@ -78,7 +78,10 @@ func cleanRound(row db.WorkerJobs) (bool, error) {
 		return false, err
 	}
 	r := result.ChangeReport
-	return r != nil && !r.WorkspaceDirty && len(r.ChangedPaths) == 0 &&
+	if r == nil {
+		return review, nil
+	}
+	return !r.WorkspaceDirty && len(r.ChangedPaths) == 0 &&
 		len(r.DiffStat) == 0 && (r.Changed == nil || r.Changed.Empty()), nil
 }
 
@@ -116,8 +119,9 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 				return false, workspace.ErrBranchRetained
 			}
 			reviewCheckpoint = subject.CheckpointID
-		} else if holders > 1 || found {
-			ok, err := cleanRound(row)
+		}
+		if holders > 1 || found {
+			ok, err := cleanRound(row, reviewCheckpoint != "")
 			if err != nil || !ok {
 				return false, errors.Join(workspace.ErrBranchRetained, err)
 			}

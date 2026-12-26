@@ -258,6 +258,7 @@ func checkLaneResult(t *testing.T, mode string) {
 	branches := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches")
 	selector := platform.NewSelector(platform.Config{})
 	if mode == "git-review" || mode == "git-edit" {
+		t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(branches))
 		selector = workspace.HostSelector()
 		selector.BudgetFor = adaptertest.ZeroBudget
 		skipWithoutMount(t, selector)
