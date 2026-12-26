@@ -33,7 +33,7 @@ func fileIs(root pythondocuments.HostRootConfig, target pythonruntime.CanonicalT
 		return false
 	}
 	defer func() { _ = file.Close() }()
-	found, _, err := streamFileSHA256(context.Background(), file)
+	found, err := streamFileSHA256(context.Background(), file)
 	return err == nil && found == sha256
 }
 

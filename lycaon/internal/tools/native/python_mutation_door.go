@@ -342,7 +342,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		// rather than returning an error without a committed revision.
 		sha := req.SourceBaseRevision.DiskSHA256
 		if f, err := fseffect.OpenRead(to.Location); err == nil {
-			if streamed, _, hashErr := streamFileSHA256(ctx, f); hashErr == nil {
+			if streamed, hashErr := streamFileSHA256(ctx, f); hashErr == nil {
 				sha = streamed
 			}
 			_ = f.Close()
@@ -385,24 +385,22 @@ func (d *PythonMutationDoor) MkdirPath(ctx context.Context, req pythondocuments.
 
 const digestBlockBytes = 64 << 10
 
-func streamFileSHA256(ctx context.Context, r io.Reader) (string, int64, error) {
+func streamFileSHA256(ctx context.Context, r io.Reader) (string, error) {
 	h := sha256.New()
 	buf := make([]byte, digestBlockBytes)
-	var total int64
 	for {
 		if err := ctx.Err(); err != nil {
-			return "", total, err
+			return "", err
 		}
 		n, err := r.Read(buf)
 		if n > 0 {
 			_, _ = h.Write(buf[:n])
-			total += int64(n)
 		}
 		if err == io.EOF {
-			return hex.EncodeToString(h.Sum(nil)), total, nil
+			return hex.EncodeToString(h.Sum(nil)), nil
 		}
 		if err != nil {
-			return "", total, err
+			return "", err
 		}
 	}
 }
@@ -451,7 +449,7 @@ func checkEntryRevision(
 		}
 	}
 	defer func() { _ = f.Close() }()
-	actualSHA, _, err := streamFileSHA256(ctx, f)
+	actualSHA, err := streamFileSHA256(ctx, f)
 	if err != nil {
 		return &pythonruntime.RevisionConflict{
 			Target:           target,

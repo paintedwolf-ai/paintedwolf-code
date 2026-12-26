@@ -663,12 +663,9 @@ func TestPythonMutationDoorStreamedMoveLargeFileAndPostRenameReadFailure(t *test
 
 		rf, err := os.Open(srcPath)
 		testutil.FailErr(t, "open huge.bin", err)
-		wantSHA, gotSize, err := streamFileSHA256(t.Context(), rf)
+		wantSHA, err := streamFileSHA256(t.Context(), rf)
 		_ = rf.Close()
 		testutil.FailErr(t, "stream digest", err)
-		if gotSize != size {
-			t.Fatalf("streamed size = %d, want %d", gotSize, size)
-		}
 
 		tctx := provenanceCtx(dir, &fakeSourceLedger{})
 		door := NewPythonMutationDoor(tctx, []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}})
