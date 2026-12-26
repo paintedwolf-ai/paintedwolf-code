@@ -329,7 +329,7 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 	if err != nil {
 		return fmt.Errorf("verify staged workspace: %w", err)
 	}
-	if err := prepared.matches(manifest, state, true); err != nil {
+	if err := prepared.matches(manifest, state, true, promotion.InitGit); err != nil {
 		return err
 	}
 	digest := prepared.digest

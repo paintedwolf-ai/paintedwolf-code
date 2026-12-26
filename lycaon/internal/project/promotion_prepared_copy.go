@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -287,14 +288,19 @@ func (e *PromotionEngine) stageGitInit(ctx context.Context, promotion *Promotion
 	return nil
 }
 
-func isStageTempEntry(rel, tempName string) bool {
+func isStageTempEntry(entry fseffect.TreeEntry, plannedDirs map[string]bool, tempName string, initGit bool) bool {
 	if tempName == "" {
 		return false
 	}
-	for part := range strings.SplitSeq(rel, "/") {
-		if part == tempName {
-			return true
-		}
+	if entry.Kind == "file" && path.Base(entry.Rel) == tempName {
+		parent := path.Dir(entry.Rel)
+		return parent == "." || plannedDirs[parent]
 	}
-	return false
+	if !initGit {
+		return false
+	}
+	if entry.Rel == tempName || entry.Rel == tempName+"/.git" {
+		return entry.Kind == "dir"
+	}
+	return strings.HasPrefix(entry.Rel, tempName+"/.git/")
 }
