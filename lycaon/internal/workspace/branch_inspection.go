@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -214,10 +215,21 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 	if evidence.ReviewCheckpoint != "" && (len(parents) == 0 || parents[0].CheckpointID != evidence.ReviewCheckpoint) {
 		return BranchChanges{}, ErrBranchRetained
 	}
-	proof.Checkpoint = checkpointFiles(evidence.Checkpoint, parents)
+	// A walk of surviving files cannot detect a deletion or a type
+	// change that removed the last file. Compare the copy both ways.
+	if meta.PreparationKind == adapter.PreparationMaterialized && use != ReleaseEmptyBranch {
+		if err := verifyCopyChanges(ctx, root, evidence); err != nil {
+			return BranchChanges{}, err
+		}
+	}
+	var immediate *checkpoint.Manifest
+	if len(parents) > 0 {
+		immediate = &parents[0]
+	}
+	proof.Checkpoint = checkpointFiles(evidence.Checkpoint, immediate)
 	repository := evidence.Checkpoint
-	if repository == nil && len(parents) > 0 {
-		repository = &parents[0]
+	if repository == nil {
+		repository = immediate
 	}
 	proof.Repositories, err = repositoryEvidence(ctx, root, layout.Roots, repository, true)
 	if err != nil {
@@ -239,8 +251,24 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 	return BranchChanges{verified: tree, Roots: layout.Roots}, nil
 }
 
-// A nearer change, including a deletion, hides the older version.
-func checkpointFiles(current *checkpoint.Manifest, parents []checkpoint.Manifest) map[workspacebaseline.ProvenFile]bool {
+func verifyCopyChanges(ctx context.Context, root string, evidence BranchEvidence) error {
+	view, ok, err := materializedViewOf(ctx, root, evidence.Storage)
+	if err != nil || !ok {
+		return errors.Join(ErrBranchRetained, err)
+	}
+	var saved checkpoint.Manifest
+	if evidence.Checkpoint != nil {
+		saved = *evidence.Checkpoint
+	}
+	paths, err := comparePublication(ctx, view, saved)
+	if err != nil || len(paths) != 0 {
+		return errors.Join(ErrBranchRetained, err)
+	}
+	return nil
+}
+
+// Earlier layers can be hidden by changes to a containing directory.
+func checkpointFiles(current, immediate *checkpoint.Manifest) map[workspacebaseline.ProvenFile]bool {
 	files := make(map[workspacebaseline.ProvenFile]bool)
 	seen := make(map[layeredfs.QualifiedPath]bool)
 	add := func(m *checkpoint.Manifest) {
@@ -264,8 +292,8 @@ func checkpointFiles(current *checkpoint.Manifest, parents []checkpoint.Manifest
 	if current != nil {
 		add(current)
 	}
-	for i := range parents {
-		add(&parents[i])
+	if immediate != nil {
+		add(immediate)
 	}
 	return files
 }

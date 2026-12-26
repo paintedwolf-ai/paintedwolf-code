@@ -150,9 +150,6 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager, storag
 		}
 		return os.Remove(root)
 	}
-	if empty {
-		return removeVerifiedTree(tree, storage)
-	}
 	if readErr != nil {
 		return fmt.Errorf("%w: worker folder %s: %w", ErrBranchRetained, root, readErr)
 	}
