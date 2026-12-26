@@ -229,7 +229,7 @@ func TestStrictWalkRootTreeRefusesDisappearedSubfolder(t *testing.T) {
 
 func TestCaptureWhenListedMetadataDisappears(t *testing.T) {
 	for _, requirement := range []metadataRequirement{allowIncomplete, requireComplete} {
-		for _, name := range []string{"refs/heads/main", "refs/heads", "packed-refs", "index"} {
+		for _, name := range []string{"refs/heads/main", "refs/heads", "packed-refs", "index", "logs"} {
 			mode := "copy"
 			if requirement == requireComplete {
 				mode = "proof"
@@ -252,10 +252,23 @@ func TestCaptureWhenListedMetadataDisappears(t *testing.T) {
 				case "packed-refs":
 					testutil.FailErr(t, "publish packed refs", source.WriteFile(name, []byte("# pack-refs\n"), 0o600))
 					hooks.refsRead = remove
+				case "logs":
+					listed, _, err := readDirEntryNamesFromRoot(source, requirement)
+					testutil.FailErr(t, "list logs", err)
+					if !listed[name] {
+						t.Fatal("no log directory")
+					}
+					testutil.FailErr(t, "remove logs", remove())
+					err = copyMetadataTreeFromRoot(source, name, target, requirement)
+					assertVanishedMetadata(t, requirement, err)
+					return
 				case "index":
 					testutil.FailErr(t, "publish index", source.WriteFile(name, []byte("index"), 0o600))
 					listed, _, err := readDirEntryNamesFromRoot(source, requirement)
 					testutil.FailErr(t, "list", err)
+					if !listed[name] {
+						t.Fatal("no index")
+					}
 					testutil.FailErr(t, "remove", remove())
 					_, err = stageCapturedIndex(source, target, listed[name], requirement, hooks)
 					assertVanishedMetadata(t, requirement, err)
