@@ -2,7 +2,17 @@ package privategit
 
 import "context"
 
+type indexCaptureHookContext struct {
+	context.Context
+	hooks indexCaptureHooks
+}
+
+func (c indexCaptureHookContext) indexCaptureHooks() indexCaptureHooks { return c.hooks }
+
 // WithIndexCaptureHooks installs changes on one copy claim only.
 func WithIndexCaptureHooks(ctx context.Context, opening, opened, read func() error) context.Context {
-	return context.WithValue(ctx, indexCaptureKey{}, indexCaptureHooks{opening: opening, opened: opened, read: read})
+	return indexCaptureHookContext{
+		Context: ctx,
+		hooks:   indexCaptureHooks{opening: opening, opened: opened, read: read},
+	}
 }

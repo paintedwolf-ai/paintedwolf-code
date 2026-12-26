@@ -17,10 +17,17 @@ type capturedMetadata struct {
 	digests map[string]string
 }
 
+type indexCaptureObserver interface {
+	indexCaptureHooks() indexCaptureHooks
+}
+
 // StageCopiedMetadata reads only from the roots surveyed for this copy.
 // For an ordinary checkout gitRoot and commonRoot are the same handle.
 func StageCopiedMetadata(ctx context.Context, gitRoot, commonRoot, stageRoot *os.Root) (string, error) {
-	hooks, _ := ctx.Value(indexCaptureKey{}).(indexCaptureHooks)
+	var hooks indexCaptureHooks
+	if obs, ok := ctx.(indexCaptureObserver); ok {
+		hooks = obs.indexCaptureHooks()
+	}
 	capture, _, err := stageMetadata(gitRoot, commonRoot, stageRoot, CopiedWorktree, hooks)
 	if err != nil {
 		return "", err

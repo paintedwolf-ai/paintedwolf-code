@@ -28,8 +28,6 @@ func SharedIndexNames(gitDir fs.FS) ([]string, error) {
 	return names, nil
 }
 
-type indexCaptureKey struct{}
-
 type indexCaptureHooks struct {
 	opening, opened, read func() error
 }
