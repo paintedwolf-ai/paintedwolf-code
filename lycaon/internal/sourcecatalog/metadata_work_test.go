@@ -172,7 +172,7 @@ func TestDeclIndexRecheckAcquiresEachFilesVolumeSlot(t *testing.T) {
 	testutil.FailErr(t, "write sub/z.go", os.WriteFile(filepath.Join(subDir, "z.go"), []byte("DECL function Zeta\n"), 0o600))
 
 	broker := backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
-		backgroundwork.ResourceMetadata: {Total: 2, PerLane: 1, PerVolume: 1},
+		backgroundwork.ResourceMetadata: {Total: 1, PerVolume: true},
 	})
 	volumes := fspath.NewVolumes([]string{"/", subDir}, rootDir)
 	free := func(vol string) bool {

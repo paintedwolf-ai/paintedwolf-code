@@ -850,7 +850,8 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 	if reason, valErr := validateRecheckedMetadata(staleRel, openedStale, int64(len(origContent)), openedStale, diffSizeFInfo, mgr.stampOf); reason != ReasonConcurrentModification || valErr == nil {
 		t.Fatalf("differing reopened size = (%q, %v), want (concurrent_modification, non-nil)", reason, valErr)
 	}
-	verified, pubErrs, pubReasons := recheckChunk(osRoot, opener, []fileUpdate{staleUpdate, validUpdate}, nil, Scope{}, nil, nil, mgr.pathAllowed, mgr.stampOf, 1)
+	verified, pubErrs, pubReasons, recheckErr := recheckChunk(t.Context(), osRoot, opener, []fileUpdate{staleUpdate, validUpdate}, nil, Scope{}, nil, nil, mgr.pathAllowed, mgr.stampOf, nil, 1)
+	testutil.FailErr(t, "recheckChunk size edit", recheckErr)
 	if len(verified) != 1 || verified[0].path != validRel || len(pubErrs) != 1 || pubErrs[0].Path != staleRel || len(pubReasons) != 1 || pubReasons[0] != ReasonConcurrentModification {
 		t.Fatalf("same-inode size edit recheck: verified=%+v errs=%+v reasons=%+v", verified, pubErrs, pubReasons)
 	}
@@ -879,7 +880,8 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 	if reason, valErr := validateRecheckedMetadata(staleRel, openedStale, int64(len(origContent)), openedStale, diffStampFInfo, mgr.stampOf); reason != ReasonConcurrentModification || valErr == nil {
 		t.Fatalf("differing reopened stamp = (%q, %v), want (concurrent_modification, non-nil)", reason, valErr)
 	}
-	verified2, pubErrs2, pubReasons2 := recheckChunk(osRoot, opener, []fileUpdate{staleUpdate, validUpdate}, nil, Scope{}, nil, nil, mgr.pathAllowed, mgr.stampOf, 1)
+	verified2, pubErrs2, pubReasons2, recheckErr2 := recheckChunk(t.Context(), osRoot, opener, []fileUpdate{staleUpdate, validUpdate}, nil, Scope{}, nil, nil, mgr.pathAllowed, mgr.stampOf, nil, 1)
+	testutil.FailErr(t, "recheckChunk stamp edit", recheckErr2)
 	if len(verified2) != 1 || verified2[0].path != validRel || len(pubErrs2) != 1 || pubErrs2[0].Path != staleRel || len(pubReasons2) != 1 || pubReasons2[0] != ReasonConcurrentModification {
 		t.Fatalf("same-inode stamp edit recheck: verified=%+v errs=%+v reasons=%+v", verified2, pubErrs2, pubReasons2)
 	}
