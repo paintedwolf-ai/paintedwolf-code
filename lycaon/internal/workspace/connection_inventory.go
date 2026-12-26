@@ -31,7 +31,7 @@ type connectionSet struct {
 type connectionState struct {
 	owner    string
 	settled  bool
-	settling bool
+	settling chan struct{}
 	waiting  map[string]bool
 }
 
@@ -94,7 +94,7 @@ type startupConnections struct {
 	mu      sync.Mutex
 	index   *connectionInventory
 	failed  bool
-	loading bool
+	loading *startupCheck
 	pending map[string]discoveredView
 	checks  map[string]*folderCheck
 }
@@ -172,23 +172,36 @@ func (c *startupConnections) settle(ctx context.Context, coord *recovery.Coordin
 			if root != "" && set.err != nil && adapter.RecheckConnection(dir, rec) != nil {
 				continue
 			}
-			c.mu.Lock()
-			state := set.states[rec]
-			if state.settled || state.settling || len(state.waiting) != 0 || state.owner != "" {
-				c.mu.Unlock()
-				continue
-			}
-			state.settling = true
-			set.states[rec] = state
-			c.mu.Unlock()
-			err := coord.SettleUnassignedConnection(ctx, rec)
-			c.mu.Lock()
-			state.settling, state.settled = false, err == nil
-			set.states[rec] = state
-			c.mu.Unlock()
+			c.settleRecord(ctx, coord, set, rec)
 		}
 	}
 	return nil
+}
+
+func (c *startupConnections) settleRecord(ctx context.Context, coord *recovery.Coordinator, set connectionSet, rec adapter.RecordedConnection) {
+	c.mu.Lock()
+	state := set.states[rec]
+	if state.settled || len(state.waiting) != 0 || state.owner != "" {
+		c.mu.Unlock()
+		return
+	}
+	if done := state.settling; done != nil {
+		c.mu.Unlock()
+		<-done
+		return
+	}
+	state.settling = make(chan struct{})
+	set.states[rec] = state
+	c.mu.Unlock()
+
+	defer func() {
+		c.mu.Lock()
+		close(state.settling)
+		state.settling = nil
+		set.states[rec] = state
+		c.mu.Unlock()
+	}()
+	state.settled = coord.SettleUnassignedConnection(ctx, rec) == nil
 }
 
 func matchesView(targets map[string]string, rec adapter.RecordedConnection, view string, id adapter.AdapterID) bool {

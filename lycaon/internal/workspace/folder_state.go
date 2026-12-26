@@ -92,27 +92,32 @@ type folderCheck struct {
 	err  error
 }
 
+func (call *folderCheck) wait(ctx context.Context) error {
+	select {
+	case <-call.done:
+		return call.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// A caller can leave without canceling recovery for the next user.
 func (c *startupConnections) check(ctx context.Context, m *Manager, root string) error {
 	c.mu.Lock()
-	if c.failed && !c.loading {
+	for c.failed || c.loading != nil {
 		c.mu.Unlock()
 		if _, err := c.start(ctx, m, true); err != nil {
-			return errors.Join(ErrBranchRetained, err)
+			return err
 		}
 		c.mu.Lock()
 	}
-	if c.loading {
+	if err := ctx.Err(); err != nil {
 		c.mu.Unlock()
-		return ErrBranchRetained
+		return err
 	}
 	if call := c.checks[root]; call != nil {
 		c.mu.Unlock()
-		select {
-		case <-call.done:
-			return call.err
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+		return call.wait(ctx)
 	}
 	if c.checks == nil {
 		c.checks = make(map[string]*folderCheck)
@@ -121,12 +126,16 @@ func (c *startupConnections) check(ctx context.Context, m *Manager, root string)
 	c.checks[root] = call
 	c.mu.Unlock()
 
-	call.err = c.checkOne(ctx, m, root)
-	c.mu.Lock()
-	delete(c.checks, root)
-	close(call.done)
-	c.mu.Unlock()
-	return call.err
+	go func() {
+		defer func() {
+			c.mu.Lock()
+			delete(c.checks, root)
+			close(call.done)
+			c.mu.Unlock()
+		}()
+		call.err = c.checkOne(context.WithoutCancel(ctx), m, root)
+	}()
+	return call.wait(ctx)
 }
 
 func (c *startupConnections) checkOne(ctx context.Context, m *Manager, root string) error {
