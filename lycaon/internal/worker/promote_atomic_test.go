@@ -182,11 +182,7 @@ func (f *promotionFolders) DestroyWorkerWorkspace(_ context.Context, b *workspac
 }
 
 func TestIncompletePromotionKeepsTheWorkerFolder(t *testing.T) {
-	for _, hide := range []bool{false, true} {
-		name := "readable"
-		if hide {
-			name = "unreadable"
-		}
+	for _, name := range []string{"readable", "unreadable", "replaced"} {
 		t.Run(name, func(t *testing.T) {
 			primary := t.TempDir()
 			branch := filepath.Join(t.TempDir(), "branch")
@@ -210,10 +206,13 @@ func TestIncompletePromotionKeepsTheWorkerFolder(t *testing.T) {
 			queue := &mergeQueueStub{task: task}
 			folders := &promotionFolders{}
 			store := &promotionClaimStore{mergeStoreStub: &mergeStoreStub{}, onClaim: func() {
-				// A second edit appears after the plan is fixed. Only the final listing
-				// needs the recorded roots again; the plan already holds its own copy.
+				if name == "replaced" {
+					testbaseline.RecordBranch(t, "root", t.TempDir(), branch)
+					return
+				}
+				// A second edit appears after the plan is fixed.
 				testutil.FailErr(t, "second edit", os.WriteFile(other, []byte("outstanding\n"), 0o644))
-				if hide {
+				if name == "unreadable" {
 					meta := enginepaths.MetaDirForBranchRoot(branch)
 					testutil.FailErr(t, "hide branch topology", os.Rename(meta, meta+".hidden"))
 				}
@@ -226,7 +225,10 @@ func TestIncompletePromotionKeepsTheWorkerFolder(t *testing.T) {
 			for _, p := range paths {
 				assertFileContent(t, filepath.Join(primary, p), "base\n")
 			}
-			assertFileContent(t, other, "outstanding\n")
+			assertFileContent(t, filepath.Join(branch, paths[0]), "changed\n")
+			if name != "replaced" {
+				assertFileContent(t, other, "outstanding\n")
+			}
 		})
 	}
 }
