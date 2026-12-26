@@ -385,7 +385,7 @@ func TestRootReleaseDuringBuildStopsWaitersAndIsolatesReattach(t *testing.T) {
 				}
 
 				// Release the root while the build is held.
-				catalog.Trees.ReleaseTreeRoot(linkPath)
+				testutil.FailErr(t, "release root", catalog.Trees.ReleaseTreeRoot(t.Context(), linkPath))
 
 				if reattach {
 					// Repoint link to dirB and start a new build while the old build
@@ -474,7 +474,7 @@ func TestDeclIndexPhysicalDirInvalidatesAcrossSuspendAndFreshCatalog(t *testing.
 		var cat2 *Catalog
 		switch mode {
 		case "suspend_repoint_resume":
-			cat1.Trees.SuspendProject("p1")
+			cat1.Trees.SuspendProjectStores("p1")
 			testutil.FailErr(t, "remove link", os.Remove(linkPath))
 			testutil.FailErr(t, "repoint link to dirB", os.Symlink(dirB, linkPath))
 			cat2 = cat1
