@@ -37,7 +37,7 @@ func TestPrivateRepositoryIsSeededFromOrdinaryFilesOnly(t *testing.T) {
 	defer func() { _ = linked.Close() }()
 	source := seedGitSource{git: git, common: git}
 	seeded := func() string {
-		head, err := source.populate(t.TempDir())
+		head, err := source.populate(t.Context(), t.TempDir())
 		if err != nil {
 			return ""
 		}

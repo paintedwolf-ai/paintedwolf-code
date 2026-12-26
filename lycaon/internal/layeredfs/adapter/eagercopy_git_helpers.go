@@ -140,13 +140,13 @@ func (s *seedGitSource) survey(ctx context.Context, maxEntries, maxBytes int64) 
 	return entries, totalBytes, nil
 }
 
-func (s *seedGitSource) populate(stageDir string) (string, error) {
+func (s *seedGitSource) populate(ctx context.Context, stageDir string) (string, error) {
 	stage, err := os.OpenRoot(stageDir)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = stage.Close() }()
-	return privategit.StageCopiedMetadata(s.git, s.common, stage)
+	return privategit.StageCopiedMetadata(ctx, s.git, s.common, stage)
 }
 
 func isPathUnderAllowed(target string, allowed []string) bool {

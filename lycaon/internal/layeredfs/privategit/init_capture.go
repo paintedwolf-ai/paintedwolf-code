@@ -253,7 +253,7 @@ func copyAndDigestCapturedMetadataToStage(layout sourceRepoLayout, stageGitDir s
 	}
 	defer func() { _ = stageRoot.Close() }()
 
-	capture, locked, err := stageMetadata(gitRoot, commonRoot, stageRoot, kind)
+	capture, locked, err := stageMetadata(gitRoot, commonRoot, stageRoot, kind, indexCaptureHooks{})
 	return capture.digests, locked, err
 }
 

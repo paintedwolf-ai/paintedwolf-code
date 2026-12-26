@@ -26,7 +26,13 @@ func SharedIndexNames(gitDir fs.FS) ([]string, error) {
 	return names, nil
 }
 
-func stageCapturedIndex(source, stage *os.Root) (string, error) {
+type indexCaptureKey struct{}
+
+type indexCaptureHooks struct {
+	opened, read func() error
+}
+
+func stageCapturedIndex(source, stage *os.Root, hooks indexCaptureHooks) (string, error) {
 	if _, err := source.Lstat("index"); os.IsNotExist(err) {
 		return "absent", nil
 	} else if err != nil {
@@ -34,16 +40,21 @@ func stageCapturedIndex(source, stage *os.Root) (string, error) {
 	}
 	// Git publishes shared files before the index naming them. Take the index
 	// first, then discover its siblings, and install it only once they are staged.
-	index, info, err := readIndexFile(source, "index")
+	index, info, err := readIndexFile(source, "index", hooks.opened)
 	if err != nil {
 		return "", err
+	}
+	if hooks.read != nil {
+		if err := hooks.read(); err != nil {
+			return "", err
+		}
 	}
 	sharedNames, err := SharedIndexNames(source.FS())
 	if err != nil {
 		return "", err
 	}
 	for _, name := range sharedNames {
-		raw, shared, err := readIndexFile(source, name)
+		raw, shared, err := readIndexFile(source, name, nil)
 		if err != nil {
 			return "", err
 		}
@@ -57,11 +68,21 @@ func stageCapturedIndex(source, stage *os.Root) (string, error) {
 	return sha256HexBytes(index), nil
 }
 
-func readIndexFile(source *os.Root, name string) ([]byte, fs.FileInfo, error) {
+func readIndexFile(source *os.Root, name string, afterOpen func() error) ([]byte, fs.FileInfo, error) {
 	if !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
 		return nil, nil, ErrUnauthorizedGitTarget
 	}
-	raw, opened, err := readBoundedRegularFromRoot(source, name, maxGitIndexBytes)
+	f, opened, err := openRegularFromRoot(source, name)
+	if err != nil {
+		return nil, nil, metadataReadError(name, err)
+	}
+	defer func() { _ = f.Close() }()
+	if afterOpen != nil {
+		if err := afterOpen(); err != nil {
+			return nil, nil, err
+		}
+	}
+	raw, err := readOpenedBytes(f, opened, name, maxGitIndexBytes)
 	if err != nil {
 		return nil, nil, metadataReadError(name, err)
 	}

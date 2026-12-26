@@ -142,7 +142,7 @@ func TestCopiedSplitIndexKeepsTheStagedBlob(t *testing.T) {
 	gitDir := filepath.Join(trunk, ".git")
 	stage := filepath.Join(t.TempDir(), ".git")
 	testutil.FailErr(t, "create stage", os.Mkdir(stage, 0o700))
-	_, err := surveyedGitSource(t, gitDir).populate(stage)
+	_, err := surveyedGitSource(t, gitDir).populate(t.Context(), stage)
 	testutil.FailErr(t, "copy split index", err)
 	if got, want := gittest.Run(t, filepath.Dir(stage), "ls-files", "--stage"), gittest.Run(t, trunk, "ls-files", "--stage"); got != want {
 		t.Fatalf("staged entries in copy = %q, source = %q", got, want)

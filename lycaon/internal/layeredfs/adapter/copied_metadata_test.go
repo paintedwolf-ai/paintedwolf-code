@@ -27,7 +27,7 @@ func TestCopiedMetadataReportsEveryFailedRead(t *testing.T) {
 
 	held := surveyedGitSource(t, source)
 	stage := t.TempDir()
-	_, err := held.populate(stage)
+	_, err := held.populate(t.Context(), stage)
 	testutil.FailErr(t, "seed private repository", err)
 	// Deny each real input that supplied a file in the successful copy.
 	err = filepath.WalkDir(stage, func(path string, entry fs.DirEntry, err error) error {
@@ -69,7 +69,7 @@ func checkDeniedMetadata(t *testing.T, held *seedGitSource, source, rel string) 
 	} else if !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("deny read of %s: %v", rel, err)
 	}
-	_, err = held.populate(t.TempDir())
+	_, err = held.populate(t.Context(), t.TempDir())
 	var failed *fs.PathError
 	if !errors.As(err, &failed) || (failed.Path != rel && failed.Path != input) {
 		t.Fatalf("copy without %q returned %v", rel, err)
@@ -100,7 +100,7 @@ func TestCopyUsesTheSurveyedFolderAndAllowsExpiredLogs(t *testing.T) {
 	testutil.FailErr(t, "create replacement", os.Mkdir(source, 0o700))
 	testutil.FailErr(t, "change HEAD", os.WriteFile(filepath.Join(source, "HEAD"), []byte("ref: refs/heads/new\n"), 0o600))
 	stage := t.TempDir()
-	head, err := held.populate(stage)
+	head, err := held.populate(t.Context(), stage)
 	testutil.FailErr(t, "copy from held root", err)
 	if head != original {
 		t.Fatalf("copied replacement HEAD %q", head)
@@ -160,7 +160,7 @@ func TestCopyResolvesOnlyExistingGrantsThroughAliases(t *testing.T) {
 			defer source.close()
 			_, _, err = source.survey(t.Context(), 0, 0)
 			testutil.FailErr(t, "survey through an alias", err)
-			head, err := source.populate(t.TempDir())
+			head, err := source.populate(t.Context(), t.TempDir())
 			testutil.FailErr(t, "copy through an alias", err)
 			if head != "ref: "+strings.TrimSpace(gittest.Run(t, folder, "symbolic-ref", "HEAD")) {
 				t.Fatalf("wrong copied head %q", head)

@@ -65,7 +65,7 @@ func TestCopyIndexRequiresCompleteRegularFiles(t *testing.T) {
 	}
 	from, to := open(source), open(stage)
 	copyIndex := func() error {
-		_, err := StageCopiedMetadata(from, from, to)
+		_, err := StageCopiedMetadata(t.Context(), from, from, to)
 		return err
 	}
 	testutil.FailErr(t, "copy unborn index", copyIndex())

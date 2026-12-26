@@ -1,6 +1,7 @@
 package privategit
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -20,8 +21,9 @@ type capturedMetadata struct {
 
 // StageCopiedMetadata reads only from the roots surveyed for this copy.
 // For an ordinary checkout gitRoot and commonRoot are the same handle.
-func StageCopiedMetadata(gitRoot, commonRoot, stageRoot *os.Root) (string, error) {
-	capture, locked, err := stageMetadata(gitRoot, commonRoot, stageRoot, CopiedWorktree)
+func StageCopiedMetadata(ctx context.Context, gitRoot, commonRoot, stageRoot *os.Root) (string, error) {
+	hooks, _ := ctx.Value(indexCaptureKey{}).(indexCaptureHooks)
+	capture, locked, err := stageMetadata(gitRoot, commonRoot, stageRoot, CopiedWorktree, hooks)
 	if err != nil {
 		return "", err
 	}
@@ -31,7 +33,7 @@ func StageCopiedMetadata(gitRoot, commonRoot, stageRoot *os.Root) (string, error
 	return capture.head, nil
 }
 
-func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, kind WorktreeKind) (capturedMetadata, bool, error) {
+func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, kind WorktreeKind, hooks indexCaptureHooks) (capturedMetadata, bool, error) {
 	gitNames, hasLock, err := readDirEntryNamesFromRoot(gitRoot)
 	if err != nil || hasLock {
 		return capturedMetadata{}, hasLock, err
@@ -88,7 +90,7 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, kind WorktreeKind) (
 	}()
 	go func() {
 		defer wg.Done()
-		digest, iErr := stageCapturedIndex(gitRoot, stageRoot)
+		digest, iErr := stageCapturedIndex(gitRoot, stageRoot, hooks)
 		if iErr != nil {
 			setErr(iErr)
 			return

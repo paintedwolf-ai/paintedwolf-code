@@ -167,7 +167,7 @@ func defaultSeedGitInitializer(ctx context.Context, spec SeedGitRepoSpec) (SeedG
 	}
 	cleanupStage := func() { _ = os.RemoveAll(stageDir) }
 
-	headRef, err := source.populate(stageDir)
+	headRef, err := source.populate(ctx, stageDir)
 	if err != nil {
 		cleanupStage()
 		return SeedGitInitResult{}, err
