@@ -17,11 +17,12 @@ import (
 func TestWorkerStopWhileAnInstructionIsWaiting(t *testing.T) {
 	p := newProgramHost(t)
 	for _, tc := range []struct {
-		name, effect, assignment, refusal string
+		name, effect, assignment, refusal, wantReason string
 	}{
-		{"denied repeat", "deny", "stop = 'requested', stop_reason = 'second'", policycode.ApprovalRuleDenied.String()},
-		{"reason without stop", "allow", "stop_reason = 'second'", policycode.CommandPlanInvalid.String()},
-		{"allowed repeat", "allow", "stop = 'requested', stop_reason = 'second'", ""},
+		{"denied repeat", "deny", "stop = 'requested', stop_reason = 'second'", policycode.ApprovalRuleDenied.String(), "first"},
+		{"reason without stop", "allow", "stop_reason = 'second'", policycode.CommandPlanInvalid.String(), "first"},
+		{"allowed repeat", "allow", "stop_reason = 'second', stop = 'requested'", "", "second"},
+		{"same values", "allow", "stop = 'requested', stop_reason = 'first'", "", "first"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -57,15 +58,15 @@ func TestWorkerStopWhileAnInstructionIsWaiting(t *testing.T) {
 			result := s.toolTextOf(t, "repeat")
 			got, err := records.Worker(ctx, coord, w.ID)
 			testutil.FailErr(t, "read stop after update", err)
-			seq, reason := sent.Seq, "second"
+			seq := sent.Seq
 			if tc.refusal != "" {
-				seq, reason = first.StopRequestedSeq, "first"
+				seq = first.StopRequestedSeq
 				if !strings.Contains(result, tc.refusal) {
 					t.Errorf("missing refusal %s: %s", tc.refusal, result)
 				}
 			}
-			if got.StopRequestedSeq != seq || got.StopReason != reason {
-				t.Errorf("stop = %d %q, want %d %q: %s", got.StopRequestedSeq, got.StopReason, seq, reason, result)
+			if got.StopRequestedSeq != seq || got.StopReason != tc.wantReason {
+				t.Errorf("stop = %d %q, want %d %q: %s", got.StopRequestedSeq, got.StopReason, seq, tc.wantReason, result)
 			}
 			_, err = q.RequestCancellation(ctx, job.ID)
 			testutil.FailErr(t, "fence first job", err)

@@ -259,6 +259,9 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 	if err != nil {
 		return nil, err
 	}
+	if ref := a.checkRequestUpdates(p); ref != nil {
+		return nil, ref
+	}
 	if err := a.readUnqualified(ctx, c, p, unqualified); err != nil {
 		return nil, err
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -87,30 +89,51 @@ func (a Policy) checkProtectedDDL(v Action, db, x, y string) *Refusal {
 // checkRequestDML checks a statement's shape against the relation's write
 // declaration. Each row is authorized again with its values when it is staged.
 func (a Policy) checkRequestDML(p *Plan, v Action, rel recordrelations.Relation, db, table, col string) *Refusal {
-	var form recordrelations.WriteFormKind
 	var cols []string
 	switch v.Code {
 	case sqlite.AuthDelete:
-		form = recordrelations.WriteFormDelete
+		p.RequestForm = recordrelations.WriteFormDelete
 	case sqlite.AuthUpdate:
-		form, cols = recordrelations.WriteFormUpdate, []string{col}
+		// SQLite reports one column at a time. Refuse a host column
+		// immediately, but judge the form only after the last callback.
+		p.RequestForm = recordrelations.WriteFormUpdate
+		if !rel.Write.IsHostColumn(col) {
+			return nil
+		}
+		cols = []string{col}
 	default:
-		form = recordrelations.WriteFormInsert
+		p.RequestForm = recordrelations.WriteFormInsert
 		if insertUsesSelect(p.Tokens) {
-			form = recordrelations.WriteFormInsertSelect
+			p.RequestForm = recordrelations.WriteFormInsertSelect
 		}
 		cols = a.insertColumns(p.Tokens, db, table)
 	}
-	err := rel.Write.CheckStatement(recordrelations.Name(table), form, cols, hasConflictClause(p.Tokens))
+	return p.checkRequestShape(v.Code, rel, cols)
+}
+
+func (a Policy) checkRequestUpdates(p *Plan) *Refusal {
+	if p.RequestForm != recordrelations.WriteFormUpdate {
+		return nil
+	}
+	for obj, columns := range p.RequestWriteCols {
+		rel := a.WritableRecords[obj.Name]
+		if ref := p.checkRequestShape(sqlite.AuthUpdate, rel, slices.Sorted(maps.Keys(columns))); ref != nil {
+			return ref
+		}
+	}
+	return nil
+}
+
+func (p *Plan) checkRequestShape(code sqlite.AuthorizerActionCode, rel recordrelations.Relation, cols []string) *Refusal {
+	err := rel.Write.CheckStatement(rel.Name, p.RequestForm, cols, hasConflictClause(p.Tokens))
 	var hostOwned *recordrelations.HostOwnedError
 	var invalid *recordrelations.RequestInvalidError
 	switch {
 	case errors.As(err, &hostOwned):
-		return &Refusal{Code: v.Code, HostOwned: hostOwned}
+		return &Refusal{Code: code, HostOwned: hostOwned}
 	case errors.As(err, &invalid):
-		return &Refusal{Code: v.Code, RequestInvalid: invalid}
+		return &Refusal{Code: code, RequestInvalid: invalid}
 	}
-	p.RequestForm = form
 	return nil
 }
 
@@ -129,7 +152,7 @@ func (a Policy) insertColumns(tokens []string, db, table string) []string {
 	return cols
 }
 
-// recordRequestWrite records a validated writable record-relation mutation on p.
+// recordRequestWrite collects a writable record-relation mutation on p.
 func (a Policy) recordRequestWrite(p *Plan, v Action) bool {
 	db, x, y := Fold(v.Database), Fold(v.X), Fold(v.Y)
 	if _, ok := a.writable(db, x); !ok {
