@@ -205,6 +205,42 @@ func TestPlacedWorkerPreparationRestart(t *testing.T) {
 	restartAtEachWrite(t, volume)
 }
 
+func TestWorkerPreparationReturnsAfterOfflineStartup(t *testing.T) {
+	volume, ran := testvolume.New(t, testvolume.Movable)
+	if ran {
+		return
+	}
+	for _, step := range []string{"reservation", "mirror-dir", "mirror", "tree", "meta-dir", "layout", "snapshot", "complete", "changed"} {
+		t.Run(step, func(t *testing.T) {
+			f := restartFixture(t, volume.Dir(t, step))
+			id, claim := restartClaim(t, f, "job")
+			root := seedPreparation(t, f, id, step, true)
+			fseffect.ReleaseCachedParents(volume.Root)
+			volume.Eject(t)
+			next := f.boot()
+			testutil.FailErr(t, "offline discovery", next.RecoverWorkerViews(t.Context()))
+			volume.Remount(t)
+			recovered, err := claim(false)
+			if step == "changed" {
+				if !errors.Is(err, workspace.ErrBranchRetained) {
+					t.Fatalf("changed copy: %v", err)
+				}
+				assertBranchBytes(t, root, "interrupted")
+				return
+			}
+			testutil.FailErr(t, "claim returned preparation", err)
+			if recovered != root {
+				t.Fatalf("got %s, want %s", recovered, root)
+			}
+			if step == "complete" {
+				assertBranchBytes(t, root, "edited")
+			} else {
+				assertBranchBytes(t, root, "trunk\n")
+			}
+		})
+	}
+}
+
 func restartAtEachWrite(t *testing.T, volume *testvolume.Volume) {
 	steps := []string{"reservation", "tree", "meta-dir", "layout", "snapshot", "complete", "changed", "checkpoint"}
 	if volume != nil {
