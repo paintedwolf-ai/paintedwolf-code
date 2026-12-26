@@ -287,7 +287,7 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 }
 
 func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot) (api.WorkerRosterWorkspaceState, error) {
-	if snap.Facts.Recovery || snap.View.State == workerstate.Recovering {
+	if snap.Facts.Recovery {
 		return api.WorkerRosterWorkspaceStateRecovering, nil
 	}
 	if snap.Worker.ScopeMode != workerrecords.ScopeWrite {

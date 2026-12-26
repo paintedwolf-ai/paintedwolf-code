@@ -82,9 +82,6 @@ export function workerStateBadgeLabel(
   pendingApproval?: PendingWorkerApproval,
 ): string | undefined {
   if (unknownWorkerReason(boardWorker)) return undefined;
-  if (boardWorker?.reason === WORKER_STATE_REASON.INSTRUCTIONS_UNREADABLE) {
-    return "Instructions unreadable";
-  }
   if (pendingApproval || boardWorker?.reason === WORKER_STATE_REASON.APPROVAL_WAIT) {
     return "Waiting for approval";
   }
@@ -165,14 +162,18 @@ export function workerFactActivityLine(
 ): string | null {
   if (unknownWorkerReason(boardWorker)) return null;
   if (boardWorker?.reason === WORKER_STATE_REASON.INSTRUCTIONS_UNREADABLE) {
-    return "The saved instructions are damaged. Open the worker’s history to review earlier rounds.";
+    return (boardWorker.round ?? worker?.round ?? 0) > 1
+      ? "The saved instructions are damaged. Open the worker’s history to review earlier rounds."
+      : "The saved instructions are damaged.";
   }
   if (pendingApproval) {
     return `Waiting for approval · ${pendingApproval.commandSummary}`;
   }
   const state = derivedWorkerState(worker, boardWorker);
   if (state === WORKER_STATE.RECOVERING) {
-    return boardWorker?.state_label?.trim() || "Recovering interrupted workspace settlement";
+    return boardWorker?.reason === WORKER_STATE_REASON.RECOVERY_REQUIRED
+      ? boardWorker.state_label?.trim() || "Recovering interrupted workspace settlement"
+      : null;
   }
   if (state === WORKER_STATE.ASKING) {
     const question = clipOneLine(boardWorker?.question);

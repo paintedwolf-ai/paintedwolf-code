@@ -79,6 +79,7 @@ export function WorkersTab(props: Props) {
     if (
       (bw && BOARD_STATE_SHOWS_DETAIL[bw.state]) ||
       bw?.reason === WORKER_STATE_REASON.PARKED ||
+      bw?.reason === WORKER_STATE_REASON.INSTRUCTIONS_UNREADABLE ||
       Boolean(live.parked_reason)
     ) {
       return workerFactActivityLine(live, bw) ?? workerStateBadgeLabel(live, bw);

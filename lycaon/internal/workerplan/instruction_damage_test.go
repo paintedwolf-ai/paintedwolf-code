@@ -6,7 +6,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
+	"github.com/lycaon/lycaon/internal/workerstate"
 )
 
 func TestDamagedPlanDoesNotLoseCriteriaOrAdmitItsWorker(t *testing.T) {
@@ -35,7 +38,8 @@ func TestDamagedPlanDoesNotLoseCriteriaOrAdmitItsWorker(t *testing.T) {
 	if _, _, _, err := env.prepare(t, "w1"); !errors.Is(err, db.ErrDamaged) {
 		t.Errorf("prepare damaged worker: %v", err)
 	}
-	if _, _, found, err := env.prepare(t, "w2"); err != nil || !found {
+	peer, _, found, err := env.prepare(t, "w2")
+	if err != nil || !found {
 		t.Errorf("prepare peer: found=%v err=%v", found, err)
 	}
 	if _, err := env.plan(t, "reconcile", gatesPlan); !errors.Is(err, db.ErrDamaged) {
@@ -47,8 +51,34 @@ func TestDamagedPlanDoesNotLoseCriteriaOrAdmitItsWorker(t *testing.T) {
 	if _, err := env.svc.SessionWorkIDs(ctx, env.coord.SessionID); !errors.Is(err, db.ErrDamaged) {
 		t.Errorf("work scope: %v", err)
 	}
-	_, err = env.records.Close(ctx, env.coord, workerrecords.Op{ID: "withdraw"}, w.ID, workerrecords.CloseWithdrawn)
+	env.startRound(t, peer.ID, "peer")
+	svc := workerops.Service{Reader: workerops.Reader{Records: env.records}}
+	roster, err := (workerroster.Source{Reader: svc.Reader}).Build(ctx, env.coord.SessionID)
+	testutil.FailErr(t, "list planned legs", err)
+	visible := false
+	for i, row := range roster.Rows {
+		if row.WorkerID == w.ID {
+			visible = row.State == workerstate.Recovering && row.Reason == workerstate.ReasonUnreadable && row.LatestJobID == "" && roster.Vars()[i]["reason"] == "instructions unreadable"
+		}
+	}
+	if !visible {
+		t.Fatalf("damaged leg missing: %+v", roster.Vars())
+	}
+	stopped, err := svc.Stop(ctx, env.coord, workerrecords.Op{ID: "withdraw"}, w.Name, "", nil)
 	testutil.FailErr(t, "withdraw", err)
+	if !stopped.Withdrawn || stopped.JobID != "" {
+		t.Fatalf("withdraw=%+v", stopped)
+	}
+	env.settleRound(t, "peer")
 	_, err = env.svc.SessionWorkIDs(ctx, env.coord.SessionID)
 	testutil.FailErr(t, "work scope after withdrawal", err)
+	_, err = env.plan(t, "replace", gatesPlan)
+	testutil.FailErr(t, "plan again", err)
+	next, _, found, err := env.prepare(t, "w1")
+	testutil.FailErr(t, "prepare replacement", err)
+	if !found || next.ID == w.ID || next.Damage != nil || len(next.Files) != 1 || next.Files[0] != "pkg/a.go" {
+		t.Fatalf("replacement=%+v", next)
+	}
+	env.startRound(t, next.ID, "replacement")
+	env.settleRound(t, "replacement")
 }

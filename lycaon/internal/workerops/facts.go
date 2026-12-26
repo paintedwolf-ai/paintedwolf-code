@@ -145,7 +145,7 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 			return Snapshot{}, err
 		}
 	}
-	if r.Readiness != nil && !f.Closed && !f.InstructionsUnreadable {
+	if r.Readiness != nil && !f.Closed {
 		if f.Recovery, err = r.Readiness(ctx, actor, w.ID); err != nil {
 			return Snapshot{}, err
 		}
@@ -220,7 +220,7 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 			return Snapshot{}, err
 		}
 	}
-	if r.Readiness != nil && !f.Closed && !f.InstructionsUnreadable {
+	if r.Readiness != nil && !f.Closed {
 		if f.Recovery, err = r.Readiness(ctx, actor, w.ID); err != nil {
 			return Snapshot{}, err
 		}

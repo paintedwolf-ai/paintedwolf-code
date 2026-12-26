@@ -34,8 +34,12 @@ describe("worker-state-presentation", () => {
   it("keeps unreadable instructions distinct from parked work and workspace recovery", () => {
     const current = worker({ status: "waiting", parked_reason: "old wait" });
     const damaged = boardWorker({ state: "recovering", reason: "instructions_unreadable" });
-    expect(workerStateBadgeLabel(current, damaged)).toBe("Instructions unreadable");
-    expect(workerFactActivityLine(current, damaged)).toBe(
+    for (const state of ["recovering", "working", "asking"] as const) {
+      expect(workerFactActivityLine(current, { ...damaged, state, round: 1 })).toBe(
+        "The saved instructions are damaged.",
+      );
+    }
+    expect(workerFactActivityLine(current, { ...damaged, round: 2 })).toBe(
       "The saved instructions are damaged. Open the worker’s history to review earlier rounds.",
     );
     const unknown = boardWorker({ state: "recovering", reason: "future_reason" as BoardWorker["reason"] });
@@ -160,7 +164,8 @@ describe("worker-state-presentation", () => {
         commandSummary: "rm -rf build",
       }),
     ).toBe("Waiting for approval · rm -rf build");
-    expect(workerFactActivityLine(undefined, boardWorker({ state: "recovering" }))).toBe(
+    expect(workerFactActivityLine(undefined, boardWorker({ state: "recovering" }))).toBeNull();
+    expect(workerFactActivityLine(undefined, boardWorker({ state: "recovering", reason: "recovery_required" }))).toBe(
       "Recovering interrupted workspace settlement",
     );
     expect(
