@@ -8,16 +8,22 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/outputspace"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func writeTarArchive(t *testing.T, archivePath string, files map[string]string) {
@@ -73,6 +79,39 @@ func readFileOrigins(t *testing.T, ctx context.Context, st *store.Repositories, 
 	return origins.Of(relPath)
 }
 
+func newUnpackFixture(t *testing.T, archiveRel, format string) *programtest.Fixture {
+	t.Helper()
+	return programtest.New(t, programtest.Options{
+		Tools: []string{"extract_archive"},
+		Owners: func(ports programtest.OwnerPorts) func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+			extractTool := &native.ExtractArchiveTool{Boundary: ports.Boundary}
+			op := command.NativeOperation{
+				Tool: "extract_archive",
+				Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, _ commandprogram.OperationRequest) (command.NativePrepared, error) {
+					return command.NativePrepared{
+						Mode: "extract",
+						Invoke: func(ctx context.Context, tc tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+							_, err := extractTool.Extract(ctx, native.ExtractInput{
+								Archive:   filepath.Join(ports.Dir, archiveRel),
+								Dest:      filepath.Join(ports.Dir, "out"),
+								Format:    format,
+								Overwrite: true,
+							}, tc)
+							if err != nil {
+								return toolcontract.ProducerResult{Status: 1, EffectCertainty: toolcontract.EffectUnknown}, err
+							}
+							return toolcontract.ProducerResult{Status: 0, EffectCertainty: toolcontract.EffectCompleted}, nil
+						},
+					}, nil
+				},
+			}
+			return func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+				return command.ProgramOwners{Natives: map[string]command.NativeOperation{"tar": op, "unzip": op}}, nil
+			}
+		},
+	})
+}
+
 func TestArchiveUnpackFallbackRealStartupOrderAndErrorPath(t *testing.T) {
 	ctx := t.Context()
 	const (
@@ -81,8 +120,9 @@ func TestArchiveUnpackFallbackRealStartupOrderAndErrorPath(t *testing.T) {
 	)
 
 	for _, format := range []string{"tar", "zip"} {
-		t.Run(format+"_startup_recovery_and_per_file_origins", func(t *testing.T) {
-			f := programtest.New(t, programtest.Options{})
+		t.Run(format+"_error_in_outcome_without_restart_and_per_file_origins", func(t *testing.T) {
+			archiveRel := "pkg." + format
+			f := newUnpackFixture(t, archiveRel, format)
 			st := store.NewSQL(f.Database)
 
 			outDir := filepath.Join(f.Dir, "out")
@@ -90,7 +130,6 @@ func TestArchiveUnpackFallbackRealStartupOrderAndErrorPath(t *testing.T) {
 			testutil.FailErr(t, "write notes", os.WriteFile(filepath.Join(outDir, "notes.txt"), []byte("from-A\n"), 0o644))
 			testutil.FailErr(t, "write plan", os.WriteFile(filepath.Join(outDir, "plan.txt"), []byte("own-plan\n"), 0o644))
 
-			archiveRel := "pkg." + format
 			archiveAbs := filepath.Join(f.Dir, archiveRel)
 			if format == "tar" {
 				writeTarArchive(t, archiveAbs, map[string]string{"page.txt": "from-B\n"})
@@ -114,31 +153,22 @@ func TestArchiveUnpackFallbackRealStartupOrderAndErrorPath(t *testing.T) {
 			testutil.FailErr(t, "commit seed origins", st.Evidence.CommitProgramPublication(ctx, f.Session, "seed-prog"))
 			testutil.FailErr(t, "materialize seed origins", st.Evidence.MarkProgramPublicationMaterialized(ctx, f.Session, "seed-prog"))
 
-			// Block staging so the unpack command stops before StageProgramPublication (simulating crash/stop before staging).
+			// Block staging so the unpack command fails in outcome before StageProgramPublication (no restart).
 			_, err := f.Database.ExecContext(ctx, `CREATE TRIGGER reject_stage_unpack BEFORE UPDATE ON invocation_program_publications
 				WHEN NEW.state = 'staged'
 				BEGIN SELECT RAISE(ABORT, 'stop before staging'); END`)
 			testutil.FailErr(t, "install stage stop trigger", err)
 
-			// Run tar / unzip through the real command runtime.
 			cmd := fmt.Sprintf("tar -xf %s -C out", archiveRel)
 			if format == "zip" {
 				cmd = fmt.Sprintf("unzip -o %s -d out", archiveRel)
 			}
-			if _, callErr := f.Call(t, ctx, cmd); callErr == nil {
-				t.Fatalf("expected staging trigger failure for %s", cmd)
+			_, callErr := f.Call(t, ctx, cmd)
+			if callErr == nil || !strings.Contains(callErr.Error(), "stop before staging") {
+				t.Fatalf("expected staging failure for %s, got %v", cmd, callErr)
 			}
-			_, err = f.Database.ExecContext(ctx, `DROP TRIGGER reject_stage_unpack`)
-			testutil.FailErr(t, "drop stage stop trigger", err)
 
-			// Verify real startup order: InterruptRunning followed by RecoverProgramPublications.
-			_, err = f.Recorder.InterruptRunning(ctx)
-			testutil.FailErr(t, "startup InterruptRunning", err)
-			restarted := &command.ProgramRuntime{Recorder: f.Recorder, Provenance: f.Runtime.Provenance, Blobs: f.Runtime.Blobs}
-			testutil.FailErr(t, "startup RecoverProgramPublications", restarted.RecoverProgramPublications(ctx, func(context.Context, string) (string, error) {
-				return f.OutputDir, nil
-			}))
-
+			// Without any restart, the error path settled the fallback per-file origins.
 			if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "out/page.txt"); !slices.Equal(got, []string{originB}) {
 				t.Fatalf("out/page.txt origins = %v, want [%s]", got, originB)
 			}
@@ -151,14 +181,16 @@ func TestArchiveUnpackFallbackRealStartupOrderAndErrorPath(t *testing.T) {
 		})
 	}
 
-	t.Run("mid_unpack_stop_leaves_untouched_announced_file_with_prior_origin", func(t *testing.T) {
+	t.Run("real_startup_order_and_mid_unpack_stop_leaves_untouched_file_with_prior_origin", func(t *testing.T) {
 		f := programtest.New(t, programtest.Options{})
 		st := store.NewSQL(f.Database)
 		outDir := filepath.Join(f.Dir, "out")
 		testutil.FailErr(t, "mkdir out", os.MkdirAll(outDir, 0o755))
 		notesAbs := filepath.Join(outDir, "notes.txt")
+		planAbs := filepath.Join(outDir, "plan.txt")
 		pageAbs := filepath.Join(outDir, "page.txt")
 		testutil.FailErr(t, "write notes", os.WriteFile(notesAbs, []byte("from-A\n"), 0o644))
+		testutil.FailErr(t, "write plan", os.WriteFile(planAbs, []byte("own-plan\n"), 0o644))
 		notesInfo, err := os.Lstat(notesAbs)
 		testutil.FailErr(t, "lstat notes", err)
 
@@ -174,7 +206,8 @@ func TestArchiveUnpackFallbackRealStartupOrderAndErrorPath(t *testing.T) {
 		testutil.FailErr(t, "commit seed notes", st.Evidence.CommitProgramPublication(ctx, f.Session, "seed-mid"))
 		testutil.FailErr(t, "materialize seed notes", st.Evidence.MarkProgramPublicationMaterialized(ctx, f.Session, "seed-mid"))
 
-		// Seed a preparing program with an announced batch containing BOTH notes.txt (pre-existing) and page.txt (new).
+		// Seed a running program whose unpack announced both page.txt (new) and notes.txt (pre-existing),
+		// wrote page.txt, and then stopped before staging (crash / restart path).
 		_, err = f.Database.ExecContext(ctx, `INSERT INTO invocation_receipts (id, project_id, session_id, tool_call_id, tool_name, contract_digest, args_digest, owner, lifecycle, reversibility, evidence_policy, recovery_policy, status, started_at)
 			VALUES ('rec-mid', (SELECT project_id FROM sessions WHERE id=?), ?, 'call-mid', 'command', 'c', 'a', 'o', 'effect_attempt', 'irreversible', 'result', 'abandon', 'running', '2026-01-01T00:00:00Z')`, f.Session, f.Session)
 		testutil.FailErr(t, "seed receipt", err)
@@ -192,8 +225,6 @@ func TestArchiveUnpackFallbackRealStartupOrderAndErrorPath(t *testing.T) {
 				{Path: "out/notes.txt", AbsPath: notesAbs, URLs: []string{originB}, PreExists: true, PreSize: notesInfo.Size(), PreModTimeUnixNano: notesInfo.ModTime().UnixNano()},
 			},
 		}))
-
-		// Simulate stopping after writing page.txt, before touching notes.txt.
 		testutil.FailErr(t, "write page.txt", os.WriteFile(pageAbs, []byte("from-B\n"), 0o644))
 
 		// Real startup order: InterruptRunning -> RecoverProgramPublications.
@@ -210,12 +241,16 @@ func TestArchiveUnpackFallbackRealStartupOrderAndErrorPath(t *testing.T) {
 		if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "out/notes.txt"); !slices.Equal(got, []string{originA}) {
 			t.Fatalf("untouched out/notes.txt origins = %v, want [%s]", got, originA)
 		}
+		if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "out/plan.txt"); len(got) != 0 {
+			t.Fatalf("out/plan.txt origins = %v, want empty", got)
+		}
 	})
 }
 
 func TestRecordBindingFailureInterruptsAndReclaimsSource(t *testing.T) {
 	ctx := t.Context()
 	f := programtest.New(t, programtest.Options{})
+	f.Runtime.ProgressStore = f.ProgressStore()
 
 	// Seed a valid verification objective so BindAdmission produces a non-nil binding.
 	mutation, err := progress.PrepareMutation(map[string]any{
@@ -238,12 +273,13 @@ func TestRecordBindingFailureInterruptsAndReclaimsSource(t *testing.T) {
 		BEGIN SELECT RAISE(ABORT, 'binding failed'); END`)
 	testutil.FailErr(t, "install binding failure trigger", err)
 
-	if res, err := f.CallArgs(t, ctx, map[string]any{
+	res, callErr := f.CallArgs(t, ctx, map[string]any{
 		"command":      "echo hi",
 		"objective_id": objID,
 		"verification": true,
-	}); err == nil || res != "" {
-		t.Fatalf("expected binding failure, got res=%q err=%v", res, err)
+	})
+	if callErr == nil || !strings.Contains(callErr.Error(), "binding failed") || res != "" {
+		t.Fatalf("expected binding failure, got res=%q err=%v", res, callErr)
 	}
 
 	var programID, progState, settledAt, pubState string
