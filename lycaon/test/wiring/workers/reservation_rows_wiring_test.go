@@ -6,10 +6,12 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
 // TestImplementerReservesAndReleasesPathsAsRows proves an implementer worker
@@ -110,5 +112,125 @@ func TestImplementerReservesAndReleasesPathsAsRows(t *testing.T) {
 	testutil.FailErr(t, "list active reservations after release_all", err)
 	if len(heldFinal) != 0 {
 		t.Fatalf("expected all reservations released, got %+v", heldFinal)
+	}
+}
+
+// TestPathReservationCommandReportsBlockedOutcomes proves through the real
+// sqlite3 command that mixed inserts report blocked paths while reserving free
+// ones with exit status 0, all-free inserts add no notice, and a path taken by
+// another worker after the caller's last board read is still reported blocked.
+func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
+	f := newWorkerFlow(t, "path-reservations-blocked-outcomes")
+	f.seed("src/a.go", "package src\n")
+	f.seed("src/b.go", "package src\n")
+	f.seed("src/c.go", "package src\n")
+	f.seed("src/d.go", "package src\n")
+
+	commandResult := func(sessionID, callID string) command.ProgramOutcome {
+		t.Helper()
+		messages, err := f.h.Store.Transcript.GetMessages(f.ctx, sessionID)
+		testutil.FailErr(t, "load worker transcript", err)
+		for _, msg := range messages {
+			if msg.ToolResult != nil && msg.ToolResult.ToolCallID == callID {
+				return f.h.SettledCommandOutcome(t, sessionID, msg.ToolResult.Content)
+			}
+		}
+		t.Fatalf("missing tool result for call %s in session %s", callID, sessionID)
+		return command.ProgramOutcome{}
+	}
+
+	// Worker A reserves src/a.go.
+	f.scripts.Push("implementer",
+		commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('src/a.go')"`),
+		delivers("complete", "Reserved src/a.go"),
+	)
+	f.start("worker-a", "implementer", "Reserve src/a.go")
+	f.drain()
+
+	jobA := f.worker("worker-a").Rounds[0].JobID
+	taskA, found, err := f.h.Workers.Tasks.ReadTask(f.ctx, jobA)
+	testutil.FailErr(t, "read task A", err)
+	if !found {
+		t.Fatal("task A not found")
+	}
+
+	// Worker B performs:
+	// 1. Mixed insert (src/b.go free, src/a.go held by A) -> exit 0, b.go reserved, output names src/a.go as held by another.
+	// 2. All-free insert (src/c.go) -> exit 0, c.go reserved, output says nothing extra.
+	// 3. Board read before A takes src/d.go.
+	mixedCall := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('src/b.go'), ('src/a.go')"`)
+	freeCall := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('src/c.go')"`)
+	readBoardCall := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "SELECT path FROM path_reservations ORDER BY path"`)
+	f.scripts.Push("implementer",
+		mixedCall,
+		freeCall,
+		readBoardCall,
+		delivers("complete", "Round 1 done"),
+	)
+	f.start("worker-b", "implementer", "Reserve paths")
+	f.drain()
+
+	jobB := f.worker("worker-b").Rounds[0].JobID
+	taskB, found, err := f.h.Workers.Tasks.ReadTask(f.ctx, jobB)
+	testutil.FailErr(t, "read task B", err)
+	if !found {
+		t.Fatal("task B not found")
+	}
+
+	mixedOut := commandResult(taskB.ChildSessionID, mixedCall.ID)
+	if mixedOut.Status != 0 {
+		t.Fatalf("mixed insert status = %d, want 0 (out=%+v)", mixedOut.Status, mixedOut)
+	}
+	if !strings.Contains(mixedOut.Output, "src/a.go") || !strings.Contains(mixedOut.Output, "held by another worker") {
+		t.Fatalf("mixed insert output = %q, want src/a.go named as held by another worker", mixedOut.Output)
+	}
+	if strings.Contains(mixedOut.Output, "src/b.go") {
+		t.Fatalf("mixed insert output = %q, must not report free path src/b.go as blocked", mixedOut.Output)
+	}
+
+	freeOut := commandResult(taskB.ChildSessionID, freeCall.ID)
+	if freeOut.Status != 0 {
+		t.Fatalf("all-free insert status = %d, want 0 (out=%+v)", freeOut.Status, freeOut)
+	}
+	if strings.TrimSpace(freeOut.Output) != "" {
+		t.Fatalf("all-free insert output = %q, want empty", freeOut.Output)
+	}
+
+	// Verify partial success: b.go and c.go are reserved by B, a.go stays held by A.
+	held, err := f.h.Boards.Calls.ListActiveReservations(f.ctx, f.sess.ID)
+	testutil.FailErr(t, "list active reservations after mixed insert", err)
+	wantHeld := map[string]string{"src/a.go": jobA, "src/b.go": jobB, "src/c.go": jobB}
+	if len(held) != len(wantHeld) {
+		t.Fatalf("active reservations = %+v, want %v", held, wantHeld)
+	}
+	for _, r := range held {
+		if wantHeld[r.Path] != r.Agent {
+			t.Fatalf("reservation %q held by %q, want %q", r.Path, r.Agent, wantHeld[r.Path])
+		}
+	}
+
+	// Worker A takes src/d.go after Worker B's last look at the board.
+	_, err = f.h.Boards.Calls.Reserve(f.ctx, call.Holder{
+		SessionID:  f.sess.ID,
+		ProjectDir: f.dir,
+		Agent:      taskA.ID,
+	}, []string{"src/d.go"})
+	testutil.FailErr(t, "worker A reserves src/d.go after B's board read", err)
+
+	// Worker B tries to reserve src/d.go in its next round and hears it is held by another worker.
+	staleInsertCall := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('src/d.go')"`)
+	f.scripts.Push("implementer",
+		staleInsertCall,
+		delivers("complete", "Round 2 done"),
+	)
+	f.run("instruct_worker", map[string]any{"worker": "worker-b", "instructions": "Reserve src/d.go"})
+	f.drain()
+
+	staleOut := commandResult(taskB.ChildSessionID, staleInsertCall.ID)
+	if staleOut.Status != 0 {
+		t.Fatalf("stale-board insert status = %d, want 0 (out=%+v)", staleOut.Status, staleOut)
+	}
+	if !strings.Contains(staleOut.Output, "src/d.go") || !strings.Contains(staleOut.Output, "held by another worker") {
+		t.Fatalf("stale-board insert output = %q, want src/d.go named as held by another worker", staleOut.Output)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -259,6 +260,9 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					outcome.StopCode = cause.Code
 					return outcome, cause
 				}
+				if err = writeRecordOutcomeNotices(streams.Output, result.Records); err != nil {
+					return outcome, err
+				}
 				if result.Partial() {
 					meaning, renderErr := incompleteMeaning(ctx, result)
 					if renderErr != nil {
@@ -271,6 +275,40 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				return outcome, err
 			}}, nil
 	}}
+}
+
+// writeRecordOutcomeNotices reports committed row outcomes whose relation
+// declares a caller-facing notice (for example, a row applied without doing
+// what was asked).
+func writeRecordOutcomeNotices(w io.Writer, records []recordcommits.Record) error {
+	for _, rec := range records {
+		for _, part := range []*recordcommits.Outcome{rec.CommitOutcome, rec.EndOutcome} {
+			if part == nil || part.Status != recordcommits.StatusApplied {
+				continue
+			}
+			for _, row := range part.Rows {
+				if row.Outcome == "" {
+					continue
+				}
+				rel, ok := recordrelations.Lookup(row.Relation)
+				if !ok || rel.Write == nil {
+					continue
+				}
+				notice := rel.Write.OutcomeNotice(row.Outcome)
+				if notice == "" {
+					continue
+				}
+				if row.RowID != "" {
+					if _, err := fmt.Fprintf(w, "%s %s: %s\n", row.Relation, row.RowID, notice); err != nil {
+						return err
+					}
+				} else if _, err := fmt.Fprintf(w, "%s: %s\n", row.Relation, notice); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // incompleteMeaning renders the pack's explanation of the typed status 3

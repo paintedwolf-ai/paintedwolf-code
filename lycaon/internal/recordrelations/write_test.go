@@ -430,3 +430,46 @@ func TestJobColumnValidationAndOwnership(t *testing.T) {
 		t.Fatalf("other job row delete = %+v, want ReasonNotOwnWorker", otherDecision)
 	}
 }
+
+func TestWriteSpecOutcomeNotices(t *testing.T) {
+	t.Parallel()
+
+	rel, ok := Lookup(PathReservations)
+	if !ok || rel.Write == nil {
+		t.Fatal("path_reservations write spec missing")
+	}
+	if got := rel.Write.OutcomeNotice("blocked"); got == "" {
+		t.Fatal("path_reservations blocked outcome notice must be non-empty")
+	}
+	if got := rel.Write.OutcomeNotice("reserved"); got != "" {
+		t.Fatalf("path_reservations reserved outcome notice = %q, want empty", got)
+	}
+	var nilSpec *WriteSpec
+	if got := nilSpec.OutcomeNotice("blocked"); got != "" {
+		t.Fatalf("nil WriteSpec OutcomeNotice = %q, want empty", got)
+	}
+
+	valid := &WriteSpec{
+		Columns:        map[string]WriteColumnSpec{"path": {Authority: ColumnAgent}},
+		OutcomeNotices: map[string]string{"blocked": "held by another worker"},
+		Operations: []WriteOperation{{
+			ID:      "t.insert",
+			Owner:   []WriteOwnerRule{{Role: OwnerWorkerLeg}},
+			Forms:   []WriteFormSpec{{Kind: WriteFormInsert}},
+			Settles: SettleCommit,
+			Service: "github.com/lycaon/lycaon/internal/call.(*ReservationRows).Apply",
+			Effect:  EffectHostState,
+		}},
+	}
+	if err := validateWrite(valid); err != nil {
+		t.Fatalf("valid OutcomeNotices rejected: %v", err)
+	}
+	valid.OutcomeNotices = map[string]string{"": "held"}
+	if err := validateWrite(valid); err == nil {
+		t.Fatal("expected blank outcome name to fail validation")
+	}
+	valid.OutcomeNotices = map[string]string{"blocked": "   "}
+	if err := validateWrite(valid); err == nil {
+		t.Fatal("expected blank outcome notice message to fail validation")
+	}
+}

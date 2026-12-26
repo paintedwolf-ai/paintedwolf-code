@@ -331,6 +331,19 @@ func writeSpec(w *recordrelations.WriteSpec) string {
 			op.ID, strings.Join(owners, ", "), strings.Join(forms, ", "), disc, op.Settles, op.Service, op.Effect, op.Ask,
 			strs(op.StableKey), op.IDColumn, defaults, op.PermanentRows, op.ImmutableRows, op.ReadBackStagedOnly, op.OpensNewRound, strs(op.ReleasedTools))
 	}
-	return fmt.Sprintf("&WriteSpec{Columns: map[string]WriteColumnSpec{%s}, OwnRows: %t, JobColumn: %q, Operations: []WriteOperation{%s}}",
-		strings.Join(cols, ", "), w.OwnRows, w.JobColumn, strings.Join(ops, ", "))
+	notices := "nil"
+	if len(w.OutcomeNotices) > 0 {
+		noticeKeys := make([]string, 0, len(w.OutcomeNotices))
+		for k := range w.OutcomeNotices {
+			noticeKeys = append(noticeKeys, k)
+		}
+		sort.Strings(noticeKeys)
+		noticeParts := make([]string, len(noticeKeys))
+		for i, k := range noticeKeys {
+			noticeParts[i] = fmt.Sprintf("%q: %q", k, w.OutcomeNotices[k])
+		}
+		notices = "map[string]string{" + strings.Join(noticeParts, ", ") + "}"
+	}
+	return fmt.Sprintf("&WriteSpec{Columns: map[string]WriteColumnSpec{%s}, OwnRows: %t, JobColumn: %q, OutcomeNotices: %s, Operations: []WriteOperation{%s}}",
+		strings.Join(cols, ", "), w.OwnRows, w.JobColumn, notices, strings.Join(ops, ", "))
 }

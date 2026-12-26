@@ -261,8 +261,20 @@ type WriteSpec struct {
 	// JobColumn names the host column that holds the job a row belongs to, on a
 	// relation whose reader also shows the rows of other workers. A worker
 	// changes the rows of its running job and no others.
-	JobColumn  string           `yaml:"job_column,omitempty"`
-	Operations []WriteOperation `yaml:"operations"`
+	JobColumn string `yaml:"job_column,omitempty"`
+	// OutcomeNotices maps committed RowResult.Outcome values that did not carry
+	// out what the caller asked for to the notice written to the command output.
+	OutcomeNotices map[string]string `yaml:"outcome_notices,omitempty"`
+	Operations     []WriteOperation  `yaml:"operations"`
+}
+
+// OutcomeNotice returns the caller-facing notice for a committed row outcome,
+// or empty when that outcome needs no extra note.
+func (w *WriteSpec) OutcomeNotice(outcome string) string {
+	if w == nil || outcome == "" {
+		return ""
+	}
+	return w.OutcomeNotices[outcome]
 }
 
 // IsRowidAlias reports whether col is one of SQLite's built-in rowid aliases.
@@ -501,6 +513,14 @@ func (w *WriteSpec) validate() error {
 	}
 	if err := w.validateJobColumn(); err != nil {
 		return err
+	}
+	for outcome, notice := range w.OutcomeNotices {
+		if strings.TrimSpace(outcome) == "" {
+			return errors.New("outcome notice requires a non-empty outcome name")
+		}
+		if strings.TrimSpace(notice) == "" {
+			return fmt.Errorf("outcome notice %q requires a non-empty message", outcome)
+		}
 	}
 	seenID := map[string]bool{}
 	for i := range w.Operations {

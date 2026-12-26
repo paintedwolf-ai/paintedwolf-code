@@ -777,6 +777,7 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 		indexKnob("review", []string{"review_handle"}, []string{"none", "result"}),
 		indexKnob("isolation", []string{"requires_isolation"}, []string{"isolated", "shared"}),
 		{Name: "view", Facts: []string{"view_kind"}, Values: []any{"materialized", "mounted"}},
+		indexKnob("reserved", []string{"reserved_paths"}, []string{"none", "held"}),
 		indexKnob("partial", []string{"partial_collections", "item.list"}, []string{"none", "cut"}),
 	}
 	return []guidanceCase{{
@@ -790,6 +791,9 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 			}
 			if knobValue[int](knobs, set, "review") == 1 {
 				lc.ReviewHandle = "rev-1"
+			}
+			if knobValue[int](knobs, set, "reserved") == 1 {
+				lc.ReservedPaths = []inject.ReservedPath{{Path: "pkg/a.go", Worker: "w-1", LegLabel: "leg-a"}}
 			}
 			if knobValue[int](knobs, set, "partial") == 1 {
 				over := pongoplain.MaxCollectionItems + 1

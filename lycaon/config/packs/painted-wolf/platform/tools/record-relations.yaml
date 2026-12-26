@@ -390,6 +390,8 @@ relations:
     reader: none
     write:
       job_column: task_id
+      outcome_notices:
+        blocked: "held by another worker; not reserved"
       columns:
         path: agent
         task_id: host
