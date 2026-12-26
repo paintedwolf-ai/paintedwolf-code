@@ -314,36 +314,6 @@ func TestApplyPendingRefusesAMarkerNamingAControlPlaneFile(t *testing.T) {
 	}
 }
 
-func TestApplyPendingRefusesProgressOutsidePendingOperations(t *testing.T) {
-	t.Parallel()
-	cfg := t.TempDir()
-	staging, recovery := makeRestoreTransactionDirs(t, cfg, "6f1eb4aa-9125-4bc9-87bf-f4658c7abfa4")
-	body := []byte("max_iterations: 5\n")
-	testutil.FailErr(t, "write staged", os.WriteFile(filepath.Join(staging, "limits.yaml"), body, 0o600))
-
-	marker := PendingMarker{
-		LiveStoreFilename: storeRelPath,
-		Operation:         PendingOperationRestore,
-		StagingDir:        staging,
-		RecoveryDir:       recovery,
-		Files: []PendingFile{{
-			RelPath: "limits.yaml", Kind: fileKindRegular, Mode: uint32(fileMode),
-			SHA256: sha256Hex(body), Size: int64(len(body)),
-		}},
-		Applied: []string{"approvals.yaml"},
-	}
-	raw, err := json.MarshalIndent(marker, "", "  ")
-	testutil.FailErr(t, "marshal marker", err)
-	testutil.FailErr(t, "write marker", os.WriteFile(PendingMarkerPath(cfg), raw, 0o600))
-
-	if err := ApplyPending(t.Context(), cfg); err == nil {
-		t.Fatal("ApplyPending accepted progress outside the pending operations")
-	}
-	if _, err := os.Stat(filepath.Join(cfg, "limits.yaml")); err == nil {
-		t.Fatal("ApplyPending mutated live state before validating progress")
-	}
-}
-
 func TestApplyPendingRequiresAnOperation(t *testing.T) {
 	t.Parallel()
 	cfg := t.TempDir()

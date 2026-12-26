@@ -84,7 +84,6 @@ type PendingMarker struct {
 	DeleteRelPaths      []string         `json:"delete_rel_paths,omitempty"`
 	ReplaceRelDirs      []string         `json:"replace_rel_dirs,omitempty"`
 	RetainedBranchTrees []string         `json:"retained_branch_trees,omitempty"`
-	Applied             []string         `json:"applied,omitempty"`
 	// FailedAt permits a subsequent restore to replace this failed transaction.
 	FailedAt      string `json:"failed_at,omitempty"`
 	FailureDetail string `json:"failure_detail,omitempty"`
