@@ -964,13 +964,9 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 }
 
 func (s *Store) touchIfDue() {
-	interval := DefaultTouchInterval
-	if s.manager != nil && s.manager.host.TouchInterval > 0 {
-		interval = s.manager.host.TouchInterval
-	}
 	now := time.Now()
 	s.mu.Lock()
-	if !s.touched.IsZero() && now.Sub(s.touched) < interval {
+	if !s.touched.IsZero() && now.Sub(s.touched) < DefaultTouchInterval {
 		s.mu.Unlock()
 		return
 	}
