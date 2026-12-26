@@ -299,9 +299,9 @@ func TestPlacementPreservesNoncanonicalSiblings(t *testing.T) {
 	keep := func(context.Context) (map[string]struct{}, error) {
 		return map[string]struct{}{binding.ID: {}}, nil
 	}
-	settle := func(_ context.Context, id, root string) error {
-		t.Errorf("attempted settlement for %q at %q", id, root)
-		return nil
+	settle := func(_ context.Context, b *Binding) (FolderRelease, error) {
+		t.Errorf("attempted settlement for %q at %q", b.ID, b.Root)
+		return FolderRelease{}, nil
 	}
 	var siblings []string
 	for _, path := range []string{binding.Root, logical} {
