@@ -14,6 +14,14 @@ var workerPaths = []invariants.Invariant{{
 		invariants.Decl("internal/sandbox", "SurveyEntry.Rel"),
 		invariants.Decl("internal/sourcecatalog", "Entry.Path"),
 		invariants.Decl("internal/sourcecatalog", "Entry.Parent"),
+		invariants.Decl("internal/sourcefeed", "Change.Path"),
+		invariants.Decl("internal/sourcefeed", "Change.FromPath"),
+		invariants.Decl("internal/sourceledger", "RecordLocation.Path"),
+		invariants.Decl("internal/sourceledger", "RecordLocation.FromPath"),
+		invariants.Decl("internal/sourceledger", "TrackInput.Path"),
+		invariants.Decl("internal/sourceledger", "HeldEdit.Path"),
+		invariants.Decl("internal/editordoc", "PathRef.Path"),
+		invariants.Decl("internal/editordoc", "PromotedDocumentSync.Path"),
 	},
 	Check: func(r *invariants.Run) {
 		fields := make(map[types.Object]bool)
@@ -36,6 +44,12 @@ var workerPaths = []invariants.Invariant{{
 		record("internal/layeredfs", "QualifiedPath", "Rel")
 		record("internal/sandbox", "SurveyEntry", "Rel")
 		record("internal/sourcecatalog", "Entry", "Path", "Parent")
+		record("internal/sourcefeed", "Change", "Path", "FromPath")
+		record("internal/sourceledger", "RecordLocation", "Path", "FromPath")
+		record("internal/sourceledger", "TrackInput", "Path")
+		record("internal/sourceledger", "HeldEdit", "Path")
+		record("internal/editordoc", "PathRef", "Path")
+		record("internal/editordoc", "PromotedDocumentSync", "Path")
 		var trims []invariants.Identity
 		for _, name := range []string{"TrimSpace", "Trim", "TrimLeft", "TrimRight", "TrimFunc", "TrimLeftFunc", "TrimRightFunc"} {
 			trims = append(trims, invariants.Identity{Pkg: "strings", Name: name})

@@ -68,7 +68,7 @@ func (r externalReconciler) observeExternalDocument(ctx context.Context, p *proj
 	if len(selection) > 0 {
 		selected := false
 		for _, ref := range selection {
-			path := strings.TrimSpace(ref.Path)
+			path := ref.Path
 			if strings.TrimSpace(ref.RootID) == d.RootID && (path == "." || path == d.Path || strings.HasPrefix(d.Path, path+"/")) {
 				selected = true
 				break
