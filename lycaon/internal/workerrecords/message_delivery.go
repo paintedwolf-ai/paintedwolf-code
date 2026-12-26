@@ -431,12 +431,6 @@ func (m *Messages) HistoryBounded(ctx context.Context, actor Actor, workerID str
 	if err := actor.check(); err != nil {
 		return nil, 0, err
 	}
-	if limit <= 0 || limit >= MaxPageMessages {
-		limit = MaxPageMessages - 1
-	}
-	if maxBytes <= 0 {
-		maxBytes = MaxHistoryPageBytes
-	}
 	tx, err := beginReadTx(ctx, m.handle)
 	if err != nil {
 		return nil, 0, err
@@ -446,6 +440,16 @@ func (m *Messages) HistoryBounded(ctx context.Context, actor Actor, workerID str
 	w, _, err := loadWorker(ctx, q, actor, workerID)
 	if err != nil {
 		return nil, 0, err
+	}
+	return m.historyBoundedWithQueries(ctx, q, w, beforeSeq, limit, maxBytes)
+}
+
+func (m *Messages) historyBoundedWithQueries(ctx context.Context, q *db.Queries, w db.Workers, beforeSeq int64, limit, maxBytes int) ([]Message, int64, error) {
+	if limit <= 0 || limit >= MaxPageMessages {
+		limit = MaxPageMessages - 1
+	}
+	if maxBytes <= 0 {
+		maxBytes = MaxHistoryPageBytes
 	}
 	if beforeSeq <= 0 {
 		beforeSeq = w.NextMessageSeq

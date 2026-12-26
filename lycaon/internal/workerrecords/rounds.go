@@ -471,6 +471,10 @@ func (s *Store) RoundsBefore(ctx context.Context, actor Actor, workerID string, 
 	if err != nil {
 		return nil, err
 	}
+	return roundsBeforeWithQueries(ctx, s.q, w, beforeOrdinal, limit)
+}
+
+func roundsBeforeWithQueries(ctx context.Context, q *db.Queries, w db.Workers, beforeOrdinal int64, limit int) ([]Round, error) {
 	if limit <= 0 {
 		limit = MaxPageRounds
 	} else if limit > maxRoundQueryLimit {
@@ -479,7 +483,7 @@ func (s *Store) RoundsBefore(ctx context.Context, actor Actor, workerID string, 
 	if beforeOrdinal <= 0 {
 		beforeOrdinal = w.NextRoundOrdinal
 	}
-	rows, err := s.q.ListWorkerRoundsBefore(ctx, db.ListWorkerRoundsBeforeParams{
+	rows, err := q.ListWorkerRoundsBefore(ctx, db.ListWorkerRoundsBeforeParams{
 		WorkerID: w.ID, BeforeOrdinal: beforeOrdinal, PageLimit: int64(limit),
 	})
 	if err != nil {
@@ -572,6 +576,10 @@ func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID stri
 	if err != nil {
 		return StateSummary{}, err
 	}
+	return readStateSummaryWithQueries(ctx, q, w)
+}
+
+func readStateSummaryWithQueries(ctx context.Context, q *db.Queries, w db.Workers) (StateSummary, error) {
 	raw, err := q.GetWorkerStateSummary(ctx, w.ID)
 	if err != nil {
 		return StateSummary{}, err
