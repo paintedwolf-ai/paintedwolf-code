@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -35,24 +36,51 @@ func (e *ViewRecoveryError) Unwrap() error { return e.Cause }
 
 // SettleWorkerViewsAtStartup settles every recorded view, then resumes or fails each active
 // worker that lost one. Runs before the poller can claim, so no live worker is in scope.
-func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, branches WorkerBranches, views WorkerViewRecovery) error {
+func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, branches *BranchService, views WorkerViewRecovery) error {
 	if views == nil {
 		return nil
 	}
-	reports, err := views.RecoverWorkerViews(ctx)
-	errs := []error{err}
+	reports, recoveryErr := views.RecoverWorkerViews(ctx)
+	if len(reports) == 0 {
+		return recoveryErr
+	}
+	errs := []error{recoveryErr}
+	owners, err := branches.recordedBranchJobs(ctx)
+	if err != nil {
+		return errors.Join(recoveryErr, fmt.Errorf("read worker folder bindings: %w", err))
+	}
 	for _, report := range reports {
-		// Only a job without a round has a folder of its own name. A round's folder is
-		// held itself, whichever job would run in it.
-		task, ok := queue.Get(string(report.Branch))
-		if !ok || task == nil || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
+		jobs := owners[report.Branch]
+		if len(jobs) == 0 {
+			workerWorkspaceLog.Warn("recovered folder has no recorded job", "branch", report.Branch,
+				"reason", report.Reason, "error", report.Err)
 			continue
 		}
-		if err := settleRecoveredTask(ctx, queue, branches, task, report); err != nil {
-			errs = append(errs, fmt.Errorf("recover worker %s view: %w", report.Branch, err))
+		for _, job := range jobs {
+			if api.WorkerStatus(job.Status).IsTerminal() {
+				continue
+			}
+			if err := settleBoundJob(ctx, queue, branches, job.ID, report); err != nil {
+				errs = append(errs, fmt.Errorf("recover job %s in folder %s: %w", job.ID, report.Branch, err))
+			}
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func settleBoundJob(ctx context.Context, queue WorkerQueue, branches WorkerBranches, jobID string, report recovery.WorkerRuntimeReport) error {
+	if report.Deletable() && !report.HadRuntime {
+		return nil
+	}
+	task, ok, err := queue.ReadTask(ctx, jobID)
+	if err != nil {
+		workerWorkspaceLog.Warn("cannot read job for recovered folder", "job_id", jobID, "error", err)
+		return fenceUnresolvedTask(ctx, queue, jobID)
+	}
+	if !ok || task == nil || task.Status.IsTerminal() || enginepaths.BranchNameOf(task.WorkspaceRoot) != report.Branch {
+		return nil
+	}
+	return settleRecoveredTask(ctx, queue, branches, task, report)
 }
 
 func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches WorkerBranches, task *api.WorkerTask, report recovery.WorkerRuntimeReport) error {
@@ -61,9 +89,6 @@ func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches Worker
 			return nil // the queue gives the job out once the folder is free
 		}
 		return fenceUnresolvedTask(ctx, queue, task.ID)
-	}
-	if !report.HadRuntime {
-		return nil
 	}
 	if report.Reason != recovery.ReasonRecovered {
 		return failRecoveredTask(ctx, queue, task, &ViewRecoveryError{WorkerID: task.ID, Reason: report.Reason, Cause: report.Err})
