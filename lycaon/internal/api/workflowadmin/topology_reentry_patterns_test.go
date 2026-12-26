@@ -84,6 +84,7 @@ task: "supervisor work"
 supervisor:
   profile_ids:
     - implementer
+    - repo-researcher
   strategy: parallel
 `,
 		workersPerVisit: 2,
@@ -215,48 +216,66 @@ controls:
 				testutil.FailErr(t, "StartHuman", err)
 
 				var (
-					reenterOnce sync.Once
-					visit       atomic.Int32
-					mu          sync.Mutex
-					dispatched  = map[int][]string{}
+					reenterOnce   sync.Once
+					reentered     atomic.Bool
+					mu            sync.Mutex
+					dispatchCount = map[string]int{}
 				)
-				visit.Store(1)
 
-				triggerReentry := func(rCtx context.Context) {
+				triggerReentry := func() {
 					reenterOnce.Do(func() {
-						_, err := wfMgr.Phases.FireTransition(rCtx, run.ID, "leave", workflowdef.TransitionActorHuman)
+						_, err := wfMgr.Phases.FireTransition(ctx, run.ID, "leave", workflowdef.TransitionActorHuman)
 						testutil.FailErr(t, "fire leave", err)
-						visit.Store(2)
-						_, err = wfMgr.Phases.FireTransition(rCtx, run.ID, "rework", workflowdef.TransitionActorHuman)
+						_, err = wfMgr.Phases.FireTransition(ctx, run.ID, "rework", workflowdef.TransitionActorHuman)
 						testutil.FailErr(t, "fire rework", err)
+						reentered.Store(true)
 					})
 				}
 
 				workersHook := &hookTopologyWorkers{
 					TopologyWorkers: topoRuntime,
 					onDispatch: func(dCtx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error) {
-						v := int(visit.Load())
 						mu.Lock()
-						dispatched[v] = append(dispatched[v], unitID)
+						dispatchCount[unitID]++
 						mu.Unlock()
-						if timing == "while_running" && v == 1 {
-							triggerReentry(dCtx)
+						visitTag := "visit-1"
+						if reentered.Load() {
+							visitTag = "visit-2"
 						}
-						u, err := workertopologytest.DispatchAndSettle(dCtx, topoRuntime, queue, tasks, batchID, unitID, wire.WorkerResult{
-							Status:  "complete",
-							Summary: fmt.Sprintf("visit-%d:%s", v, unitID),
+						// Dispatch first so the worker has an admitted round and is actually running.
+						unit, err := topoRuntime.DispatchUnit(dCtx, batchID, unitID, binding)
+						if err != nil {
+							return nil, err
+						}
+						if timing == "while_running" && visitTag == "visit-1" {
+							triggerReentry()
+						}
+						task, ok := tasks.Get(unit.JobID)
+						if !ok || task == nil {
+							return nil, fmt.Errorf("dispatched job %q missing", unit.JobID)
+						}
+						claimed, err := queue.ClaimNext(ctx, worker.ClaimRequest{
+							ProjectID:       task.ProjectID,
+							ClaimedBy:       "topology-fixture",
+							ExecutionTarget: wire.ExecutionTargetLocal,
 						})
 						if err != nil {
 							return nil, err
 						}
-						return u, nil
+						if claimed != nil {
+							_, _ = queue.Complete(ctx, claimed, wire.WorkerResult{
+								Status:  "complete",
+								Summary: fmt.Sprintf("%s:%s", visitTag, claimed.ID),
+							})
+						}
+						return topoRuntime.GetUnit(dCtx, batchID, unitID)
 					},
 				}
 
 				topoHook := &hookRecordTopology{inner: wfMgr.Phases}
 				if timing == "before_recording" {
-					topoHook.beforeRecord = func(rCtx context.Context, _ string) {
-						triggerReentry(rCtx)
+					topoHook.beforeRecord = func(_ context.Context, _ string) {
+						triggerReentry()
 					}
 				}
 
@@ -285,7 +304,7 @@ controls:
 					if cur.Status == wire.WorkflowRunStatusFailed {
 						t.Fatalf("run failed on %s/%s reentry", tc.name, timing)
 					}
-					return cur.Status == wire.WorkflowRunStatusRunning && cur.CurrentPhase == "review" && visit.Load() == 2
+					return cur.Status == wire.WorkflowRunStatusRunning && cur.CurrentPhase == "review" && reentered.Load()
 				})
 
 				vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
@@ -294,11 +313,21 @@ controls:
 				if !strings.Contains(out, "visit-2:") {
 					t.Fatalf("final stage output = %q, want visit-2 result", out)
 				}
+				allWorkers, err := records.ByWorkflowRun(ctx, run.ID)
+				testutil.FailErr(t, "list workers after reentry", err)
+				openWorkers := 0
 				mu.Lock()
-				visit2Dispatches := len(dispatched[2])
+				for _, w := range allWorkers {
+					if w.ClosedReason == "" {
+						openWorkers++
+						if dispatchCount[w.ID] != 1 {
+							t.Fatalf("visit-2 worker %s dispatched %d times, want 1", w.ID, dispatchCount[w.ID])
+						}
+					}
+				}
 				mu.Unlock()
-				if visit2Dispatches != tc.workersPerVisit {
-					t.Fatalf("visit-2 dispatches = %d, want %d (each new worker runs once)", visit2Dispatches, tc.workersPerVisit)
+				if openWorkers != tc.workersPerVisit {
+					t.Fatalf("visit-2 open workers = %d, want %d", openWorkers, tc.workersPerVisit)
 				}
 			})
 		}
