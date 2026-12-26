@@ -415,8 +415,9 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 			if err != nil {
 				return false, err
 			}
-			defer func() { _ = dir.Close() }()
-			if err := recordBranchCheckpoint(dir, root, coord.CheckpointStore(), manifest); err != nil {
+			err = recordBranchCheckpoint(dir, root, coord.CheckpointStore(), manifest)
+			_ = dir.Close()
+			if err != nil {
 				return false, err
 			}
 		}
