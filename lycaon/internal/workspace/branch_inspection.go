@@ -80,24 +80,9 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 		}
 		roots = layout.Roots
 	}
-	var paths []string
-	var layered bool
-	var err error
-	if use == ReleaseEmptyBranch {
-		// Settlement already closed the view. Check for deletions against
-		// the original base without reopening a repository for publication.
-		meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
-		if err != nil {
-			return BranchChanges{}, err
-		}
-		if _, _, err := openBranchParentLayers(ctx, nil, root, meta, ""); err != nil {
-			return BranchChanges{}, err
-		}
-	} else {
-		paths, layered, err = viewChanges(ctx, root)
-		if err != nil {
-			return BranchChanges{}, err
-		}
+	paths, layered, err := viewChanges(ctx, root, use)
+	if err != nil {
+		return BranchChanges{}, err
 	}
 	if !layered {
 		baseline, err := workspacebaseline.Open(ctx, evidence.Baseline, workspacebaseline.ContentStore(evidence.Baseline))
@@ -109,7 +94,7 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 		if err != nil {
 			return BranchChanges{}, err
 		}
-	} else if use != ReviewBranch {
+	} else if use == SettleBranch {
 		// A view reopened only for browsing cannot publish private repositories.
 		branchClaimsMu.RLock()
 		view := branchClaimStates[filepath.Clean(root)].layered
@@ -127,12 +112,12 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 	return BranchChanges{Paths: paths, Roots: roots}, nil
 }
 
-func viewChanges(ctx context.Context, root string) ([]string, bool, error) {
+func viewChanges(ctx context.Context, root string, use BranchUse) ([]string, bool, error) {
 	if eng, ok := consumer.LookupBranchEngine(root); ok && eng != nil {
 		paths, err := eng.DivergenceRelativePaths(ctx, "")
 		return paths, true, err
 	}
-	return materializedDivergencePaths(ctx, root)
+	return materializedDivergencePaths(ctx, root, use)
 }
 
 func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidence BranchEvidence) (BranchChanges, error) {

@@ -547,16 +547,20 @@ func reopenForRead(ctx context.Context, branchRoot, manifest string) (*adapter.P
 	return eager.Reopen(ctx, adapter.ReopenRequest{ViewID: viewID, RuntimeDir: filepath.Join(metaDir, "read"), BackingDir: filepath.Join(metaDir, "read", "backing"), StatManifestPath: manifest, ParentLayers: parentLayers})
 }
 
-func materializedDivergencePaths(ctx context.Context, branchRoot string) ([]string, bool, error) {
+func materializedDivergencePaths(ctx context.Context, branchRoot string, use BranchUse) ([]string, bool, error) {
 	view, ok, err := materializedViewOf(ctx, branchRoot)
 	if !ok || err != nil {
 		return nil, ok, err
 	}
-	branchClaimsMu.RLock()
-	layered := branchClaimStates[filepath.Clean(branchRoot)].layered
-	branchClaimsMu.RUnlock()
-	if err := checkMaterializedRepositories(branchRoot, layered); err != nil {
-		return nil, true, err
+	// After settlement the adapter no longer owns Git. Disposal verifies
+	// the repositories on disk in the same walk as the other files.
+	if use != ReleaseEmptyBranch {
+		branchClaimsMu.RLock()
+		layered := branchClaimStates[filepath.Clean(branchRoot)].layered
+		branchClaimsMu.RUnlock()
+		if err := checkMaterializedRepositories(branchRoot, layered); err != nil {
+			return nil, true, err
+		}
 	}
 	changed, _, err := adapter.NewEagerCopyAdapter().ChangedPaths(ctx, view.ViewID)
 	if err != nil {
