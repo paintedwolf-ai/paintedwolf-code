@@ -34,7 +34,7 @@ type indexCaptureHooks struct {
 	refDirOpening         func(rel string) error
 }
 
-func stageCapturedIndex(source, stage *os.Root, kind WorktreeKind, hooks indexCaptureHooks) (string, error) {
+func stageCapturedIndex(source, stage *os.Root, requirement metadataRequirement, hooks indexCaptureHooks) (string, error) {
 	if _, err := source.Lstat("index"); os.IsNotExist(err) {
 		return "absent", nil
 	} else if err != nil {
@@ -42,7 +42,7 @@ func stageCapturedIndex(source, stage *os.Root, kind WorktreeKind, hooks indexCa
 	}
 	// Git publishes shared files before the index naming them. Take the index
 	// first, then discover its siblings, and install it only once they are staged.
-	index, info, err := readIndexFile(source, "index", kind, hooks)
+	index, info, err := readIndexFile(source, "index", requirement, hooks)
 	if err != nil {
 		return "", err
 	}
@@ -56,10 +56,10 @@ func stageCapturedIndex(source, stage *os.Root, kind WorktreeKind, hooks indexCa
 		return "", err
 	}
 	for _, name := range sharedNames {
-		if kind == CopiedWorktree && strings.HasSuffix(name, ".lock") {
+		if requirement == allowIncomplete && strings.HasSuffix(name, ".lock") {
 			continue
 		}
-		raw, shared, err := readIndexFile(source, name, kind, indexCaptureHooks{})
+		raw, shared, err := readIndexFile(source, name, requirement, indexCaptureHooks{})
 		if err != nil {
 			return "", err
 		}
@@ -73,8 +73,8 @@ func stageCapturedIndex(source, stage *os.Root, kind WorktreeKind, hooks indexCa
 	return sha256HexBytes(index), nil
 }
 
-func openIndexFile(source *os.Root, name string, kind WorktreeKind) (*os.File, fs.FileInfo, error) {
-	if kind == MountedWorktree {
+func openIndexFile(source *os.Root, name string, requirement metadataRequirement) (*os.File, fs.FileInfo, error) {
+	if requirement != allowIncomplete {
 		if !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
 			return nil, nil, ErrUnauthorizedGitTarget
 		}
@@ -95,13 +95,13 @@ func openIndexFile(source *os.Root, name string, kind WorktreeKind) (*os.File, f
 	return f, info, nil
 }
 
-func readIndexFile(source *os.Root, name string, kind WorktreeKind, hooks indexCaptureHooks) ([]byte, fs.FileInfo, error) {
+func readIndexFile(source *os.Root, name string, requirement metadataRequirement, hooks indexCaptureHooks) ([]byte, fs.FileInfo, error) {
 	if hooks.opening != nil {
 		if err := hooks.opening(); err != nil {
 			return nil, nil, err
 		}
 	}
-	f, opened, err := openIndexFile(source, name, kind)
+	f, opened, err := openIndexFile(source, name, requirement)
 	if err != nil {
 		return nil, nil, metadataReadError(name, err)
 	}

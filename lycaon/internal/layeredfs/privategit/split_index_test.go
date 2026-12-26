@@ -25,7 +25,7 @@ func TestSplitIndexPublishedAfterTheMetadataSurvey(t *testing.T) {
 	from, to := open(source), open(copyDir)
 	state := func(dir string) string { return gittest.Run(t, dir, "ls-files", "--stage") }
 	before := state(source)
-	names, locked, err := readDirEntryNamesFromRoot(from, CopiedWorktree)
+	names, locked, err := readDirEntryNamesFromRoot(from, allowIncomplete)
 	testutil.FailErr(t, "inspect source", err)
 	if locked || !names["index"] {
 		t.Fatal("expected an unlocked index")
@@ -37,7 +37,7 @@ func TestSplitIndexPublishedAfterTheMetadataSurvey(t *testing.T) {
 	if before == after || gittest.Run(t, source, "rev-parse", "--shared-index-path") == "" {
 		t.Fatal("expected a new staged version in a split index")
 	}
-	_, err = stageCapturedIndex(from, to, CopiedWorktree, indexCaptureHooks{})
+	_, err = stageCapturedIndex(from, to, allowIncomplete, indexCaptureHooks{})
 	testutil.FailErr(t, "capture index", err)
 	if got := state(copyDir); got != before && got != after {
 		t.Fatalf("copied staged state %q, expected %q or %q", got, before, after)

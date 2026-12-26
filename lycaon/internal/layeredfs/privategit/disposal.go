@@ -44,7 +44,7 @@ func ReadRepositoryState(ctx context.Context, dir, common string, requireObjects
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 	layout := sourceRepoLayout{gitDir: dir, commonDir: common, worktreeDir: filepath.Dir(dir)}
-	ok, err := tryCaptureSourceMetadataOnce(layout, tmp, CopiedWorktree, 0, nil)
+	ok, err := tryCaptureSourceMetadataOnce(layout, tmp, CopiedWorktree, requireComplete, 0, nil)
 	if err != nil {
 		return RepositoryState{}, err
 	}
@@ -69,7 +69,7 @@ func ReadRepositoryState(ctx context.Context, dir, common string, requireObjects
 	}
 	// The capture reader resolves only direct refs. Do not silently lose
 	// a symbolic alias or accept a partial packed listing on disposal.
-	if err := checkCapturedRefs(tmp, refs); err != nil {
+	if err := checkCapturedRefs(repo.root, refs); err != nil {
 		return RepositoryState{}, err
 	}
 	state := RepositoryState{Head: head.symbolic, Refs: refs}
@@ -94,8 +94,8 @@ func ReadRepositoryState(ctx context.Context, dir, common string, requireObjects
 	return state, err
 }
 
-func checkCapturedRefs(tmp string, refs map[string]string) error {
-	raw, err := os.ReadFile(filepath.Join(tmp, "packed-refs"))
+func checkCapturedRefs(root *os.Root, refs map[string]string) error {
+	raw, _, err := readBoundedRegularFromRoot(root, "packed-refs", maxGitMetadataBytes)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -111,15 +111,11 @@ func checkCapturedRefs(tmp string, refs map[string]string) error {
 			return ErrCorruptObjectStore
 		}
 	}
-	return filepath.WalkDir(filepath.Join(tmp, "refs"), func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
+	return walkRootTree(root, "refs", func(rel string, d os.DirEntry) error {
+		if d.IsDir() {
+			return nil
 		}
-		rel, err := filepath.Rel(tmp, path)
-		if err != nil {
-			return err
-		}
-		raw, err := os.ReadFile(path)
+		raw, _, err := readBoundedRegularFromRoot(root, rel, gitrepo.MaxRefBytes)
 		if err != nil {
 			return err
 		}
