@@ -322,12 +322,14 @@ func checkLaneResult(t *testing.T, mode string) {
 		parent := filepath.Dir(root)
 		if mode == "offline" {
 			testutil.FailErr(t, "take folder away", os.Rename(parent, parent+".away"))
+			testutil.FailErr(t, "block access to absent disk", os.WriteFile(parent, nil, 0o600))
 		}
 		n, err := q.Branches.ReleaseDisposedBranches(ctx)
 		if mode == "offline" {
 			if n != 0 {
 				t.Fatal("released an absent folder")
 			}
+			testutil.FailErr(t, "restore access", os.Remove(parent))
 			testutil.FailErr(t, "return folder", os.Rename(parent+".away", parent))
 		} else {
 			testutil.FailErr(t, "release owners", err)

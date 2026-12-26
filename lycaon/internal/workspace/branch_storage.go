@@ -42,7 +42,7 @@ func (s branchStorage) checkStorage(ctx context.Context) (*recovery.WorkingProof
 	var roots []layeredfs.RootSpec
 	if disconnectedMount(meta) {
 		for _, source := range meta.Roots {
-			roots = append(roots, layeredfs.RootSpec{ID: source.ID, TrunkPath: source.Path, IsPrimary: source.IsPrimary})
+			roots = append(roots, layeredfs.RootSpec{ID: source.ID, Label: source.Label, TrunkPath: source.Path, IsPrimary: source.IsPrimary})
 		}
 	}
 	proof, err := s.coord.ProveWorkerRelease(ctx, jobIDForBranch(root), roots)

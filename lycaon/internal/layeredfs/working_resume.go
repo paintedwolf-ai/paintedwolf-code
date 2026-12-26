@@ -25,13 +25,6 @@ type ResumeReport struct {
 	TruncatedBytes int64
 }
 
-// WorkingStateRecorded reports whether a view's working storage at backingDir keeps a working log,
-// which Resume needs.
-func WorkingStateRecorded(backingDir string) bool {
-	info, err := os.Lstat(filepath.Join(backingDir, "journal", workingLogName))
-	return err == nil && info.Mode().IsRegular()
-}
-
 // Resume reopens the view whose working storage is at cfg.BackingDir, as of the last complete
 // record its log holds. It is for an engine that exited: the bytes and names it restores are what
 // the kernel held, which a power loss does not keep.

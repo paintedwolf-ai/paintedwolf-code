@@ -54,7 +54,7 @@ func (c *Coordinator) accountMountedGit(ctx context.Context, viewID string, m ch
 		if err != nil {
 			return nil, err
 		}
-		source := projectroot.RootRef{ID: spec.ID, Path: spec.TrunkPath, IsPrimary: spec.IsPrimary}
+		source := projectroot.RootRef{ID: spec.ID, Label: spec.Label, Path: spec.TrunkPath, IsPrimary: spec.IsPrimary}
 		for rel, state := range states {
 			if err := CheckRepository(ctx, source, rel, state, &m, stores); err != nil {
 				return nil, err
