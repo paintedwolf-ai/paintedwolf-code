@@ -64,11 +64,14 @@ func discoverRecordedViews(ctx context.Context, branchRoot string, coord *recove
 		tree, ok := missing[view.ViewID]
 		if ok && servesInitialBranch(tree, view) {
 			orphan.root = tree.Root
+			orphan.view.WorkerID, orphan.view.TaskID = tree.JobID, tree.JobID
 			views = append(views, orphan)
 			delete(missing, tree.JobID)
 			continue
 		}
-		orphanRefused = append(orphanRefused, missingViewReport(view.ViewID))
+		orphanRefused = append(orphanRefused, recovery.WorkerRuntimeReport{
+			ViewID: view.ViewID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: errMissingIdentity,
+		})
 	}
 	for id := range missing {
 		refused = append(refused, missingViewReport(id))
@@ -103,8 +106,7 @@ func servesInitialBranch(tree JobTree, view recovery.RecordedView) bool {
 	return true
 }
 
-// discoverOrphanConnections finds mounts recorded before their job metadata completed. The view
-// id doubles as the worker id, as the claim path assigns it.
+// A directory identifies a view. Only a matching claim can name its worker.
 func discoverOrphanConnections(branchRoot string, seen map[string]struct{}) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {
 	runtimeBase := filepath.Join(branchRoot, adapterRuntimeDirName)
 	projects, err := os.ReadDir(runtimeBase)
@@ -135,7 +137,7 @@ func discoverOrphanConnections(branchRoot string, seen map[string]struct{}) ([]d
 			connections, err := adapter.LoadRecordedConnections(runtimeViewDir)
 			if err != nil {
 				refused = append(refused, recovery.WorkerRuntimeReport{
-					WorkerID: entry.Name(), Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
+					ViewID: entry.Name(), Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
 				})
 				continue
 			}
@@ -143,7 +145,7 @@ func discoverOrphanConnections(branchRoot string, seen map[string]struct{}) ([]d
 				continue
 			}
 			views = append(views, discoveredView{view: recovery.RecordedView{
-				WorkerID: entry.Name(), ViewID: entry.Name(), TaskID: entry.Name(), ProjectID: project.Name(),
+				ViewID: entry.Name(), ProjectID: project.Name(),
 				AdapterID: connections[0].AdapterID, Mounted: true, RuntimeViewDir: runtimeViewDir,
 				MountPaths: connectionMountPaths(connections), Connections: connections,
 			}})
