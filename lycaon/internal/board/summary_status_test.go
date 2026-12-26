@@ -2,6 +2,7 @@ package board
 
 import (
 	"fmt"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/pkg/api"
 	"reflect"
 	"slices"
@@ -158,7 +159,7 @@ func TestBoardOverlayCountsSurviveProjection(t *testing.T) {
 			expected[status] += i + 1
 		}
 	}
-	plan := &api.OverlayMergePlan{PendingCount: 2}
+	plan := &overlayplan.Plan{OverlayMergePlan: api.OverlayMergePlan{PendingCount: 2}}
 	expected[api.WorkerMergeStatusPending] = 2
 	if got := packboard.CountOverlayMerges(tasks, plan); !reflect.DeepEqual(got, expected) {
 		t.Fatalf("overlay counts %v, want %v", got, expected)

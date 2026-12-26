@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/project"
@@ -82,7 +83,7 @@ type SnapshotBuilder struct {
 	CostTrackingEnabled func() bool
 	// Worktree is nil when worktree bindings are unavailable.
 	Worktree         func(ctx context.Context, sessionID string) *api.BoardGitWorktree
-	OverlayMergePlan func(context.Context, string, []api.WorkerTask) (api.OverlayMergePlan, error)
+	OverlayMergePlan func(context.Context, string, []api.WorkerTask) (overlayplan.Plan, error)
 	// NamedWorkers lists the session's open workers; nil leaves them out.
 	NamedWorkers func(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
 
@@ -147,7 +148,7 @@ func (b *SnapshotBuilder) Build(ctx context.Context, projectID, workspacePath, s
 		plan, err := b.OverlayMergePlan(ctx, sessionID, tasks)
 		if err != nil {
 			slog.WarnContext(ctx, "read pending worker changes", "session_id", sessionID, "error", err)
-			plan = api.OverlayMergePlan{Unreadable: worker.DefaultWorkersConfig().UnreadableChanges}
+			plan = overlayplan.Plan{OverlayMergePlan: api.OverlayMergePlan{Unreadable: worker.DefaultWorkersConfig().UnreadableChanges}}
 		}
 		if plan.PendingCount > 0 || plan.Unreadable != "" {
 			workersSlice["overlay_merge_plan"] = &plan

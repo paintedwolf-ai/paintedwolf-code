@@ -1120,6 +1120,17 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 			b2 := overlaySingleResultID(t, h.sqlDB, claimed.ID)
 			check("a", b2)
 			if variant == "carried" {
+				tasks, err := q.ListBySession(ctx, "", h.parent)
+				testutil.FailErr(t, "read jobs", err)
+				plan, err := roster.MergePlan(ctx, h.parent, tasks)
+				testutil.FailErr(t, "plan for carried result", err)
+				for _, entry := range plan.Entries {
+					if entry.OverlayID == b2 {
+						h.checkCarriedPaths(t, entry)
+						return
+					}
+				}
+				t.Fatal("missing latest result")
 				return
 			}
 			check(claimed.ID, a)
@@ -1136,5 +1147,37 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 			testutil.FailErr(t, "shelve latest", err)
 			check("a")
 		})
+	}
+}
+
+// The short entry has no single-round summary. Its worker name leads
+// to the round handles and each handle leads to the files it changed.
+func (h *overlayDispositionHarness) checkCarriedPaths(t *testing.T, entry api.OverlayMergePlanEntry) {
+	t.Helper()
+	raw, err := h.runTool(t, WorkerHistoryTool, "history", map[string]any{"worker": entry.Worker})
+	testutil.FailErr(t, "history", err)
+	var history struct {
+		Rounds []struct {
+			Handle string `json:"overlay_id"`
+		} `json:"rounds"`
+	}
+	testutil.FailErr(t, "decode history", json.Unmarshal([]byte(raw), &history))
+	if len(history.Rounds) != 2 || history.Rounds[0].Handle != entry.OverlayID {
+		t.Fatalf("wrong worker history: %+v", history)
+	}
+	var paths []string
+	for _, round := range history.Rounds {
+		raw, err = h.runTool(t, "preview_overlay", "preview-"+round.Handle, map[string]any{"overlay_id": round.Handle})
+		testutil.FailErr(t, "preview history result", err)
+		var preview OverlayToolResult
+		testutil.FailErr(t, "decode preview", json.Unmarshal([]byte(raw), &preview))
+		if preview.ResultHandle != round.Handle || preview.Changed == nil || preview.Changed.Omitted != 0 {
+			t.Fatalf("wrong preview %+v", preview)
+		}
+		paths = append(paths, preview.Changed.Sample...)
+	}
+	slices.Sort(paths)
+	if !slices.Equal(paths, entry.ChangedPaths) {
+		t.Fatalf("worker history exposed %v but selection carried %v", paths, entry.ChangedPaths)
 	}
 }

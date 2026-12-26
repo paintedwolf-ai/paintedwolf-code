@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -228,8 +229,8 @@ func TestPackBoardToolCarriesChangedSummaryNotChangedPaths(t *testing.T) {
 					ChangedPaths: allPaths[:6], ChangedOmitted: len(allPaths) - 6,
 				}}, nil
 			},
-			OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) (api.OverlayMergePlan, error) {
-				return api.OverlayMergePlan{
+			OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) (overlayplan.Plan, error) {
+				return overlayplan.Plan{SingleRoundJob: map[string]string{"r-builder": "job-3574"}, OverlayMergePlan: api.OverlayMergePlan{
 					PendingCount: 1,
 					Entries: []api.OverlayMergePlanEntry{{
 						OverlayID:    "r-builder",
@@ -237,7 +238,7 @@ func TestPackBoardToolCarriesChangedSummaryNotChangedPaths(t *testing.T) {
 						AgentType:    "implementer",
 						ChangedPaths: allPaths,
 					}},
-				}, nil
+				}}, nil
 			},
 		},
 		ChangedSummary: func(jobID string) (*api.ChangedPathSummary, bool) {
@@ -311,8 +312,8 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 					LatestJobID: "job-newer", ResultHandle: "r-newer", ResultDisposition: api.WorkerResultOpen,
 				}}, nil
 			},
-			OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) (api.OverlayMergePlan, error) {
-				return api.OverlayMergePlan{
+			OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) (overlayplan.Plan, error) {
+				return overlayplan.Plan{SingleRoundJob: map[string]string{"r-old": "job-old"}, OverlayMergePlan: api.OverlayMergePlan{
 					PendingCount: 1,
 					SharedPaths:  sharedRows,
 					Entries: []api.OverlayMergePlanEntry{{
@@ -321,14 +322,14 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 						AgentType:    "implementer",
 						ChangedPaths: longPaths,
 					}},
-				}, nil
+				}}, nil
 			},
 		},
 		ChangedSummary: func(jobID string) (*api.ChangedPathSummary, bool) {
 			if jobID == "job-newer" {
 				return newerSummary.Clone(), true
 			}
-			if jobID == "r-old" {
+			if jobID == "job-old" {
 				entries := make([]workercompletion.ChangedEntry, 0, len(longPaths))
 				for _, p := range longPaths {
 					entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
@@ -529,8 +530,8 @@ func TestPackBoardToolForensicBoundsLargeChangeReportAndNestedPaths(t *testing.T
 
 func TestPackBoardUnreadableResultsHaveNoCount(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	builder := &SnapshotBuilder{Repo: repotest.NewProvider(t), OverlayMergePlan: func(context.Context, string, []api.WorkerTask) (api.OverlayMergePlan, error) {
-		return api.OverlayMergePlan{PendingCount: 2}, fmt.Errorf("partial read")
+	builder := &SnapshotBuilder{Repo: repotest.NewProvider(t), OverlayMergePlan: func(context.Context, string, []api.WorkerTask) (overlayplan.Plan, error) {
+		return overlayplan.Plan{OverlayMergePlan: api.OverlayMergePlan{PendingCount: 2}}, fmt.Errorf("partial read")
 	}}
 	testutil.FailErr(t, "register board", RegisterBoardTools(reg, ToolDeps{Builder: builder}))
 	dir := t.TempDir()

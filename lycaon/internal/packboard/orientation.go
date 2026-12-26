@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -99,7 +100,7 @@ func TruncateLinesBottomUp(lines []string, max int, truncated *[]string) ([]stri
 
 // FormatOverlayMergePlanLine summarizes the shared paths of pending results
 // by worker for board orientation.
-func FormatOverlayMergePlanLine(plan *api.OverlayMergePlan) string {
+func FormatOverlayMergePlanLine(plan *overlayplan.Plan) string {
 	if plan != nil && plan.Unreadable != "" {
 		return plan.Unreadable
 	}
@@ -171,7 +172,7 @@ func FormatWorkLine(tasks []api.WorkerTask, now time.Time) string {
 }
 
 // CountOverlayMerges counts open results once per worker, alongside historical outcomes.
-func CountOverlayMerges(tasks []api.WorkerTask, plan *api.OverlayMergePlan) map[api.WorkerMergeStatus]int {
+func CountOverlayMerges(tasks []api.WorkerTask, plan *overlayplan.Plan) map[api.WorkerMergeStatus]int {
 	counts := make(map[api.WorkerMergeStatus]int)
 	for _, task := range tasks {
 		if status := task.MergeStatus; status != "" && !status.IsInFlight() {
@@ -185,7 +186,7 @@ func CountOverlayMerges(tasks []api.WorkerTask, plan *api.OverlayMergePlan) map[
 }
 
 // FormatBranchMergeLine counts write results by merge status for board orientation.
-func FormatBranchMergeLine(tasks []api.WorkerTask, plan *api.OverlayMergePlan) string {
+func FormatBranchMergeLine(tasks []api.WorkerTask, plan *overlayplan.Plan) string {
 	counts := CountOverlayMerges(tasks, plan)
 	var parts []string
 	for _, status := range api.WorkerMergeStatusByBoardOrder() {

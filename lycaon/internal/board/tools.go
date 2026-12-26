@@ -86,7 +86,7 @@ func RegisterBoardTools(reg *tools.DefaultRegistry, deps ToolDeps) error {
 			view.Workers = filtered
 		}
 		pageBoardWorkers(&view, offset)
-		toolView := buildBoardToolView(view, deps.ChangedSummary)
+		toolView := buildBoardToolView(view, packboard.OverlayMergePlanFromSnapshot(*snap), deps.ChangedSummary)
 		raw, err := json.Marshal(toolView)
 		if err != nil {
 			return "", err

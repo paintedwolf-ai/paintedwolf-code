@@ -16,14 +16,25 @@ type LatestResult struct {
 	Jobs           []api.WorkerTask
 }
 
+// Plan keeps job identity private. A summary belongs to one round and
+// cannot describe a result carrying several rounds.
+type Plan struct {
+	api.OverlayMergePlan
+	SingleRoundJob map[string]string `json:"-"`
+}
+
 // Build lists the recorded paths of every round that lands with a result.
-func Build(pending []LatestResult) api.OverlayMergePlan {
+func Build(pending []LatestResult) Plan {
 	if len(pending) == 0 {
-		return api.OverlayMergePlan{}
+		return Plan{}
 	}
 	pathToHandles := map[string][]string{}
 	entries := make([]api.OverlayMergePlanEntry, 0, len(pending))
+	jobs := make(map[string]string)
 	for _, named := range pending {
+		if len(named.Jobs) == 1 {
+			jobs[named.Handle] = named.Jobs[0].ID
+		}
 		var paths []string
 		for _, job := range named.Jobs {
 			paths = append(paths, planPaths(job)...)
@@ -53,11 +64,11 @@ func Build(pending []LatestResult) api.OverlayMergePlan {
 	}
 	sort.Slice(shared, func(i, j int) bool { return shared[i].Path < shared[j].Path })
 
-	return api.OverlayMergePlan{
+	return Plan{SingleRoundJob: jobs, OverlayMergePlan: api.OverlayMergePlan{
 		PendingCount: len(pending),
 		SharedPaths:  shared,
 		Entries:      entries,
-	}
+	}}
 }
 
 func planPaths(task api.WorkerTask) []string {

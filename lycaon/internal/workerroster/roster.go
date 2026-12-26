@@ -140,10 +140,10 @@ func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker,
 }
 
 // MergePlan groups recorded paths under the results that carry them.
-func (s Source) MergePlan(ctx context.Context, sessionID string, tasks []api.WorkerTask) (api.OverlayMergePlan, error) {
+func (s Source) MergePlan(ctx context.Context, sessionID string, tasks []api.WorkerTask) (overlayplan.Plan, error) {
 	results, err := s.LatestResults(ctx, sessionID, tasks, "")
 	if err != nil {
-		return api.OverlayMergePlan{}, err
+		return overlayplan.Plan{}, err
 	}
 	return overlayplan.Build(results), nil
 }

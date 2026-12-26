@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -204,7 +205,7 @@ func TestRenderBoardOrientationInject_PartialWithinBudget(t *testing.T) {
 		Git:  &api.BoardGitSlice{Available: false},
 		Workers: &api.BoardWorkersSlice{
 			"tasks":              []api.WorkerTask{partial},
-			"overlay_merge_plan": &api.OverlayMergePlan{PendingCount: 1},
+			"overlay_merge_plan": &overlayplan.Plan{OverlayMergePlan: api.OverlayMergePlan{PendingCount: 1}},
 		},
 	}
 	for _, scope := range []packboard.InjectScope{packboard.InjectScopeFull, packboard.InjectScopePulse} {

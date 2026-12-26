@@ -1,6 +1,7 @@
 package packboard
 
 import (
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -24,11 +25,11 @@ func NamedWorkersFromSnapshot(snap api.BoardSnapshot) []api.BoardWorker {
 }
 
 // OverlayMergePlanFromSnapshot returns session overlay merge planning from a board snapshot.
-func OverlayMergePlanFromSnapshot(snap api.BoardSnapshot) *api.OverlayMergePlan {
+func OverlayMergePlanFromSnapshot(snap api.BoardSnapshot) *overlayplan.Plan {
 	if snap.Workers == nil {
 		return nil
 	}
-	raw, _ := (*snap.Workers)["overlay_merge_plan"].(*api.OverlayMergePlan)
+	raw, _ := (*snap.Workers)["overlay_merge_plan"].(*overlayplan.Plan)
 	return raw
 }
 

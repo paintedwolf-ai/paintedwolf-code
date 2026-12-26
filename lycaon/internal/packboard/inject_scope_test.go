@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -87,8 +88,8 @@ func TestInjectedBoardRetainsPendingWorkerIntegration(t *testing.T) {
 	now := time.Date(2026, 10, 13, 12, 0, 0, 0, time.UTC)
 	snapshot := api.BoardSnapshot{Workers: &api.BoardWorkersSlice{
 		"tasks": []api.WorkerTask{{ID: "abcd-worker", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending}},
-		"overlay_merge_plan": &api.OverlayMergePlan{PendingCount: 1,
-			Entries: []api.OverlayMergePlanEntry{{OverlayID: "r-fixer", Worker: "fixer"}}},
+		"overlay_merge_plan": &overlayplan.Plan{OverlayMergePlan: api.OverlayMergePlan{PendingCount: 1,
+			Entries: []api.OverlayMergePlanEntry{{OverlayID: "r-fixer", Worker: "fixer"}}}},
 	}}
 	for _, scope := range []packboard.InjectScope{packboard.InjectScopeFull, packboard.InjectScopePulse} {
 		lines, truncated := packboard.FormatInjectBodyScoped(snapshot, scope, false, now, api.MaxBoardInjectChars)

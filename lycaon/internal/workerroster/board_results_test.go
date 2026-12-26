@@ -65,6 +65,9 @@ func TestBoardSummaryCoversOnlyTheSelectedChanges(t *testing.T) {
 		raw, err := reg.Run(ctx, "pack_board", nil, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID}, Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}}, ActiveRootID: "r1"}})
 		testutil.FailErr(t, "pack board", err)
 		var view struct {
+			Workers []struct {
+				Changed *api.ChangedPathSummary `json:"changed"`
+			} `json:"workers"`
 			Plan struct {
 				Entries []struct {
 					Handle  string                  `json:"overlay_id"`
@@ -76,14 +79,21 @@ func TestBoardSummaryCoversOnlyTheSelectedChanges(t *testing.T) {
 		if len(view.Plan.Entries) != 1 || view.Plan.Entries[0].Handle != want {
 			t.Fatalf("entries %+v", view.Plan)
 		}
+		if len(view.Workers) != 1 || view.Workers[0].Changed == nil || view.Workers[0].Changed.Files != 1 || view.Workers[0].Changed.Directories != 0 {
+			t.Fatalf("latest worker job lost its own summary: %+v", view.Workers)
+		}
 		return view.Plan.Entries[0].Changed
 	}
-	if got := read("result-second", 2); got != nil && (got.Directories != 1 || got.Files != 1) {
-		t.Errorf("carried directory missing: %+v", got)
+	if got := read("result-second", 2); got != nil {
+		t.Errorf("single-round summary for carried changes: %+v", got)
 	}
 	_, err = f.records.SetChange(ctx, f.coord, workerrecords.Op{ID: "shelve-second"}, "result-second", workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: "later"})
 	testutil.FailErr(t, "shelve", err)
 	if got := read("result-first", 1); got == nil || got.Directories != 1 || got.Files != 0 {
 		t.Errorf("first job has a stored directory summary, got %+v", got)
+	}
+	digests.Forget("first")
+	if got := read("result-first", 1); got != nil {
+		t.Errorf("summary invented after cache eviction: %+v", got)
 	}
 }
