@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
 var (
@@ -54,14 +56,31 @@ func removeIfEmpty(path string) (gone bool, err error) {
 	if err != nil || !info.IsDir() {
 		return false, err
 	}
-	empty, err := dirIsEmpty(path)
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = root.Close() }()
+	folder, err := root.Open(".")
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = folder.Close() }()
+	opened, err := folder.Stat()
+	if err != nil {
+		return false, err
+	}
+	if !os.SameFile(info, opened) {
+		return false, fseffect.ErrPostcondition
+	}
+	empty, err := folderIsEmpty(folder)
 	if err != nil || !empty {
 		return false, err
 	}
-	if err := os.Remove(filepath.Join(path, finderFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := root.Remove(finderFile); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := syscall.Rmdir(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		if empty, readErr := dirIsEmpty(path); readErr == nil && !empty {
 			return false, nil
 		}
@@ -75,7 +94,16 @@ const finderFile = ".DS_Store"
 
 // dirIsEmpty reports whether a folder holds nothing but Finder's own file.
 func dirIsEmpty(dir string) (bool, error) {
-	entries, err := os.ReadDir(dir)
+	folder, err := os.Open(dir)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = folder.Close() }()
+	return folderIsEmpty(folder)
+}
+
+func folderIsEmpty(folder *os.File) (bool, error) {
+	entries, err := folder.ReadDir(-1)
 	if err != nil {
 		return false, err
 	}

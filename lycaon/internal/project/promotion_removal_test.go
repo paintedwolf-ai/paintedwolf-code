@@ -308,3 +308,22 @@ func leaveOnlyFinderMetadata(t *testing.T, path string) {
 	}
 	testutil.FailErr(t, "write Finder metadata", os.WriteFile(filepath.Join(path, ".DS_Store"), []byte("view"), 0o600))
 }
+
+func TestSaveCompletesWhenCleanupCannotRenameExclusively(t *testing.T) {
+	f, reg := newPromotionCrashFixture(t)
+	engine := NewPromotionEngine(reg, nil)
+	engine.stageHooks = &stageTestHooks{removeTree: func(string) error { return fseffect.ErrUnsupported }}
+	p, err := engine.Run(t.Context(), f.projectID)
+	testutil.FailErr(t, "save with restricted cleanup", err)
+	moved := promotedDraftRemovalPath(f.source)
+	if p.IsDraft || p.Promotion != nil || !SamePath(p.LeftoverDraft, moved) || !SamePath(f.leftover(t), moved) {
+		t.Fatalf("save did not finish with its retained draft at %q", moved)
+	}
+	for _, path := range []string{moved, f.destination} {
+		got, err := workspace.TreeSHA256(t.Context(), path)
+		testutil.FailErr(t, "read saved content", err)
+		if got != f.digest {
+			t.Fatalf("digest of %s = %q, want %q", path, got, f.digest)
+		}
+	}
+}

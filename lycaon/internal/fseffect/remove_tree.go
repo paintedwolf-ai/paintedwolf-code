@@ -27,6 +27,20 @@ type TreeRemoval struct {
 	// Entries, when supplied, permits only the listed descendants and content.
 	Entries map[string]TreeEntry
 	Nonce   string
+	// BeforeFirstUnlink runs after the first entry is verified, while it can
+	// still be restored. A failure stops removal with the tree intact.
+	BeforeFirstUnlink func() error
+}
+
+func (r *TreeRemoval) beforeUnlink() error {
+	if r.BeforeFirstUnlink == nil {
+		return nil
+	}
+	if err := r.BeforeFirstUnlink(); err != nil {
+		return err
+	}
+	r.BeforeFirstUnlink = nil
+	return nil
 }
 
 // RemoveTreeGuarded deletes a tree that is still expected and stops at the
@@ -62,6 +76,10 @@ func (entry TreeEntry) verifyFile(target Target) error {
 	f, err := target.Open()
 	if err != nil {
 		return err
+	}
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return errors.Join(ErrPostcondition, err, f.Close())
 	}
 	h := sha256.New()
 	n, readErr := io.Copy(h, f)

@@ -32,7 +32,7 @@ func (r TreeRemoval) Remove(loc Location, expected string) error {
 	return fsyncFD(parent.fd)
 }
 
-func (r TreeRemoval) removeAt(parent int, name, rel, expected string) (result error) {
+func (r *TreeRemoval) removeAt(parent int, name, rel, expected string) (result error) {
 	var stat unix.Stat_t
 	if err := unix.Fstatat(parent, name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return err
@@ -104,6 +104,9 @@ func (r TreeRemoval) removeAt(parent int, name, rel, expected string) (result er
 	if err := fsyncFD(fd); err != nil {
 		return err
 	}
+	if err := r.beforeUnlink(); err != nil {
+		return err
+	}
 	if err := unix.Fstatat(parent, name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return err
 	}
@@ -117,7 +120,7 @@ func (r TreeRemoval) removeAt(parent int, name, rel, expected string) (result er
 	return err
 }
 
-func (r TreeRemoval) removePlannedLeaf(fd int, name, rel string, mode uint32) error {
+func (r *TreeRemoval) removePlannedLeaf(fd int, name, rel string, mode uint32) error {
 	entry := r.Entries[rel]
 	parent := &openedParent{fd: fd, name: name}
 	if !(entry.Kind == "file" && mode == unix.S_IFREG || entry.Kind == "symlink" && mode == unix.S_IFLNK) {
@@ -132,13 +135,26 @@ func (r TreeRemoval) removePlannedLeaf(fd int, name, rel string, mode uint32) er
 			return ErrPostcondition
 		}
 		if mode == unix.S_IFREG {
-			return entry.verifyFile(targetAt{parent: staged})
+			if err := entry.verifyFile(targetAt{parent: staged}); err != nil {
+				return err
+			}
+		} else {
+			target, err := readLinkAt(staged.fd, staged.name)
+			if err != nil {
+				return err
+			}
+			if target != entry.Target {
+				return ErrPostcondition
+			}
 		}
-		target, err := readLinkAt(staged.fd, staged.name)
-		if err != nil {
+		if err := r.beforeUnlink(); err != nil {
 			return err
 		}
-		if target != entry.Target {
+		var current unix.Stat_t
+		if err := unix.Fstatat(staged.fd, staged.name, &current, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			return err
+		}
+		if current.Dev != st.Dev || current.Ino != st.Ino || current.Ctim != st.Ctim || current.Mtim != st.Mtim || current.Size != st.Size {
 			return ErrPostcondition
 		}
 		return nil
