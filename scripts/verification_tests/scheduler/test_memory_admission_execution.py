@@ -658,7 +658,7 @@ class MemoryAdmissionTests(unittest.TestCase):
                 queue=q, directory=batch_dir, continuations={}, stages=[], cache={},
                 finished=set(), interested=lambda c: True, history={}, memory_peaks={},
             )
-            stage_spec = {"kind": "task", "name": "coverage:changes", "options": [], "flags": [], "exclude": ""}
+            stage_spec = {"kind": "task", "name": "coverage:changes", "arguments": ["coverage:changes"]}
             job1 = {
                 "first": stage_spec, "key": "task:coverage:changes", "packages": [],
                 "result": {"stage_id": "stage-001", "names": ["coverage:changes"], "workers": 4,

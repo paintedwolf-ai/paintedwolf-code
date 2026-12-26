@@ -184,13 +184,13 @@ class QueueReplayTests(unittest.TestCase):
         self.assertEqual(snap["operations"]["op-inv"]["admission_state"], "paused")
 
     def test_later_stage_waits_count_once_per_interval_for_owning_request(self):
-        busy = dict(stage("r", "ba", "work", 4), state="running", started_at=1, order=1)
+        busy = dict(stage("r", "ba", "work", 4), shared_locks=["go"], state="running", started_at=1, order=1)
         req_b = request("b", "s1, s2", 1)
         req_b["stages"] = ["s1", "s2"]
         batch_b = {"kind": "batch", "ticket": "bb", "state": "running", "phase": "execution",
                    "name": "verification batch", "members": ["b"], "queued_at": 1, "started_at": 1, "workers": 1}
-        s1 = dict(stage("s1", "bb", "s1", 2), order=2)
-        s2 = dict(stage("s2", "bb", "s2", 2), order=3)
+        s1 = dict(stage("s1", "bb", "s1", 2), shared_locks=["go"], order=2)
+        s2 = dict(stage("s2", "bb", "s2", 2), shared_locks=["go"], order=3)
         lines = trace(
             (2, {"r.resource": busy, "b.lease": req_b, "bb.lease": batch_b,
                  "s1.resource": s1, "s2.resource": s2}),
