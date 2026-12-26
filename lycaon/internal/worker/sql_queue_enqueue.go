@@ -30,6 +30,51 @@ func (q *SQLQueue) EnqueueWithProjectID(ctx context.Context, projectID string, t
 	return jobID, err
 }
 
+// EnqueueWithTx runs queue admission and preparation, then lets write insert
+// the task row inside the caller's SQL transaction alongside worker and round
+// records. Board notifications and worker wakeups run after write commits.
+func (q *SQLQueue) EnqueueWithTx(
+	ctx context.Context,
+	projectID string,
+	task api.WorkerTask,
+	write func(ctx context.Context, prepared api.WorkerTask, insert func(ctx context.Context, tx *sql.Tx) error) (string, error),
+) (string, error) {
+	var jobID string
+	err := q.WithTaskAdmission(ctx, task, func() error {
+		if current, ok := q.idempotentTask(ctx, task); ok {
+			err := compareTaskReceipt(current, task)
+			if err == nil && current.Status == api.WorkerStatusPending {
+				q.NotifyRunnable()
+			}
+			jobID = current.ID
+			return err
+		}
+		if err := q.PrepareEnqueue(ctx, projectID, &task); err != nil {
+			return err
+		}
+		id, err := write(ctx, task, func(ctx context.Context, tx *sql.Tx) error {
+			return insertTask(ctx, q.store.queries.WithTx(tx), task)
+		})
+		if err != nil {
+			if current, ok := q.idempotentTask(ctx, task); ok {
+				receiptErr := compareTaskReceipt(current, task)
+				if receiptErr == nil && current.Status == api.WorkerStatusPending {
+					q.NotifyRunnable()
+				}
+				jobID = current.ID
+				return receiptErr
+			}
+			return err
+		}
+		task.ID = id
+		jobID = id
+		q.changes.board(ctx, task, task.ProjectID)
+		q.NotifyRunnable()
+		return nil
+	})
+	return jobID, err
+}
+
 func (q *SQLQueue) enqueueAdmitted(ctx context.Context, projectID string, task api.WorkerTask) (string, error) {
 	if current, ok := q.idempotentTask(ctx, task); ok {
 		err := compareTaskReceipt(current, task)

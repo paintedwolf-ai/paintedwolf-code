@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -141,12 +142,7 @@ func taskWorkerOp(tctx tools.ToolContext, part string) workerrecords.Op {
 	return workerrecords.Op{ID: "task:" + strings.TrimSpace(tctx.Identity.SessionID) + ":" + strings.TrimSpace(tctx.Identity.ToolCallID) + ":" + part}
 }
 
-// createTaskWorker records the worker a task starts. Without a name the host
-// derives one from the agent.
-func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, name string, charter api.WorkerTaskCharter) (workerrecords.WorkerReceipt, error) {
-	if strings.TrimSpace(tctx.Identity.ToolCallID) == "" {
-		return workerrecords.WorkerReceipt{}, fmt.Errorf("task requires a tool call identity")
-	}
+func buildTaskWorkerSpec(ctx context.Context, deps TaskToolDeps, task api.WorkerTask, name string, charter api.WorkerTaskCharter) workerrecords.WorkerSpec {
 	mode := workerrecords.ScopeRead
 	if task.EffectiveScope().IsWrite() {
 		mode = workerrecords.ScopeWrite
@@ -159,11 +155,122 @@ func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 			}
 		}
 	}
-	receipt, err := deps.WorkerRecords.CreateWorker(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "worker"), workerrecords.WorkerSpec{
+	return workerrecords.WorkerSpec{
 		Name: name, AgentType: task.AgentType, ScopeMode: mode, Charter: charter,
 		BaseSHA:       baseSHA,
 		WorkflowRunID: task.WorkflowRunID, WorkflowPhase: task.WorkflowPhase, WorkflowWorkID: task.WorkflowWorkID,
+	}
+}
+
+func buildTaskRoundSpec(task api.WorkerTask, subject *workerrecords.ReviewSubject) (workerrecords.RoundSpec, error) {
+	target := string(task.ExecutionTarget)
+	if target == "" {
+		target = string(api.ExecutionTargetLocal)
+	}
+	spec := workerrecords.RoundSpec{JobID: task.ID, ExecutionTarget: target}
+	if subject != nil {
+		var err error
+		if spec.ReviewSubject, err = json.Marshal(subject); err != nil {
+			return workerrecords.RoundSpec{}, err
+		}
+	}
+	return spec, nil
+}
+
+// startAtomicTask creates any new worker, its held job, and its first round in
+// one SQLite transaction, then records any review start and releases the job.
+func startAtomicTask(
+	ctx context.Context,
+	sqlQueue *SQLQueue,
+	deps TaskToolDeps,
+	tctx tools.ToolContext,
+	task api.WorkerTask,
+	name string,
+	charter api.WorkerTaskCharter,
+	planned *workerrecords.Worker,
+	subject *workerrecords.ReviewSubject,
+) (api.WorkerTask, workerrecords.WorkerReceipt, error) {
+	actor := coordinatorActor(tctx)
+	var existingWorkerID string
+	var workerSpec workerrecords.WorkerSpec
+	if planned != nil {
+		if !reflect.DeepEqual(charter, planned.Charter) {
+			if _, err := deps.WorkerRecords.SetCharter(ctx, actor, taskWorkerOp(tctx, "brief"), planned.ID, charter); err != nil {
+				return task, workerrecords.WorkerReceipt{}, runstate.RefuseToolCall("task", err)
+			}
+		}
+		existingWorkerID = planned.ID
+	} else {
+		if strings.TrimSpace(tctx.Identity.ToolCallID) == "" {
+			return task, workerrecords.WorkerReceipt{}, runstate.RefuseToolCall("task", fmt.Errorf("task requires a tool call identity"))
+		}
+		if task.WorkflowRunID != "" && task.WorkflowWorkID != "" {
+			if err := deps.Plan.SupersedeSettledWorkflowWorker(ctx, actor, taskWorkerOp(tctx, "supersede"), task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID); err != nil {
+				return task, workerrecords.WorkerReceipt{}, runstate.RefuseToolCall("task", err)
+			}
+		}
+		workerSpec = buildTaskWorkerSpec(ctx, deps, task, name, charter)
+	}
+
+	var created workerrecords.WorkerReceipt
+	enqueuedID, err := sqlQueue.EnqueueWithTx(ctx, "", task, func(ctx context.Context, prepared api.WorkerTask, insertJob func(ctx context.Context, tx *sql.Tx) error) (string, error) {
+		roundSpec, err := buildTaskRoundSpec(prepared, subject)
+		if err != nil {
+			return "", err
+		}
+		receipt, _, err := deps.WorkerRecords.StartWorkerRound(
+			ctx,
+			actor,
+			taskWorkerOp(tctx, "worker"),
+			taskWorkerOp(tctx, "round"),
+			existingWorkerID,
+			workerSpec,
+			roundSpec,
+			insertJob,
+		)
+		if err != nil {
+			return "", err
+		}
+		created = receipt
+		return prepared.ID, nil
 	})
+	if err != nil {
+		if errors.Is(err, workerrecords.ErrNameTaken) {
+			return task, created, &toolrejection.ToolReject{Code: policycode.TaskWorkerNameTaken, Data: map[string]any{"tool": "task", "worker": name}}
+		}
+		var active *ReviewAssignmentActiveError
+		if errors.As(err, &active) {
+			return task, created, &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "task", "field": "workflow_work_id", "reason": "review_assignment_already_active", "action": "wait_for_work", "job_ids": []string{active.JobID}, "workflow_work_id": task.WorkflowWorkID}}
+		}
+		return task, created, runstate.RefuseToolCall("task", err)
+	}
+	task.ID = enqueuedID
+	if created.Name == "" {
+		if round, admitted, rErr := deps.WorkerRecords.RoundByJob(ctx, task.ID); rErr == nil && admitted {
+			if w, wErr := deps.WorkerRecords.Worker(ctx, actor, round.WorkerID); wErr == nil {
+				created = workerrecords.WorkerReceipt{WorkerID: w.ID, Name: w.Name}
+			}
+		}
+	}
+	err = workerops.StartHeldJob(ctx, deps.Queue, task.ID, func() error {
+		if subject == nil {
+			return nil
+		}
+		return deps.Reviews.ReviewStarted(ctx, actor, taskWorkerOp(tctx, "review"), *subject)
+	})
+	if err != nil {
+		return task, created, runstate.RefuseToolCall("task", err)
+	}
+	return task, created, nil
+}
+
+// createTaskWorker records the worker a task starts. Without a name the host
+// derives one from the agent.
+func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, name string, charter api.WorkerTaskCharter) (workerrecords.WorkerReceipt, error) {
+	if strings.TrimSpace(tctx.Identity.ToolCallID) == "" {
+		return workerrecords.WorkerReceipt{}, fmt.Errorf("task requires a tool call identity")
+	}
+	receipt, err := deps.WorkerRecords.CreateWorker(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "worker"), buildTaskWorkerSpec(ctx, deps, task, name, charter))
 	if errors.Is(err, workerrecords.ErrNameTaken) {
 		return receipt, &toolrejection.ToolReject{Code: policycode.TaskWorkerNameTaken, Data: map[string]any{"tool": "task", "worker": name}}
 	}

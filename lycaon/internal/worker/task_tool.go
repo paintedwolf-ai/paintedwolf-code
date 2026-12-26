@@ -182,6 +182,13 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		}
 
 		task.SourceArgsDigest = sourceDigest
+		if sqlQueue, ok := deps.Queue.(*SQLQueue); ok {
+			startedTask, created, err := startAtomicTask(ctx, sqlQueue, deps, tctx, task, name, brief, plannedWorker, subject)
+			if err != nil {
+				return "", err
+			}
+			return taskEnqueueOutput(tctx, projScope, startedTask, created.Name)
+		}
 		created, discardOnFail, err := ensureTaskWorker(ctx, deps, tctx, task, name, brief, plannedWorker)
 		if err != nil {
 			return "", runstate.RefuseToolCall("task", err)
