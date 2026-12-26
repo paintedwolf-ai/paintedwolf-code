@@ -319,3 +319,38 @@ func TestLocalJobExecutionStateIsPrivate(t *testing.T) {
 		t.Errorf("local execution changes the public job: %s, %s", before, after)
 	}
 }
+
+func TestWorkerReservationsKeepLiteralNames(t *testing.T) {
+	for _, op := range []string{"python-write", "redirect", "write"} {
+		for _, file := range []struct{ name, path string }{
+			{"one-space", " "}, {"leading", " z"}, {"trailing", "z "}, {"plain", "z"},
+		} {
+			t.Run(op+"/"+file.name, func(t *testing.T) {
+				calls := workerReservationStore(t)
+				w := setupWorkerEffect(t, calls, "job", false)
+				w.service.SetTasks(effectJobs{job: &api.WorkerTask{ID: "job", Status: api.WorkerStatusRunning, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}})
+				sibling := filepath.Join(w.dir, "z")
+				if file.path != "z" {
+					testutil.FailErr(t, "seed sibling", os.WriteFile(sibling, []byte("original"), 0o644))
+				}
+				err := w.apply(t.Context(), op, file.path)
+				body, readErr := os.ReadFile(filepath.Join(w.dir, file.path))
+				if file.path != "z" {
+					if b, e := os.ReadFile(sibling); e != nil || string(b) != "original" {
+						t.Errorf("sibling z = %q, %v", b, e)
+					}
+				}
+				touches := w.service.Touches.Paths("job")
+				active, lookupErr := calls.ListActiveReservations(t.Context(), "parent")
+				testutil.FailErr(t, "read active reservations", lookupErr)
+				var paths []string
+				for _, a := range active {
+					paths = append(paths, a.Path)
+				}
+				if err != nil || readErr != nil || string(body) != "data" || len(touches) != 1 || touches[0] != file.path || len(paths) != 1 || paths[0] != file.path {
+					t.Errorf("%s %q write=%v body=%q read=%v touches=%q reserved=%q active=%q", op, file.path, err, body, readErr, touches, calls.reserved, paths)
+				}
+			})
+		}
+	}
+}
