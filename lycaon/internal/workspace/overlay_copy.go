@@ -55,7 +55,7 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 		return err
 	}
 	metadata, err := removeBranchMetadata(ctx, root, disposeMetadata, func() error {
-		return m.releaseBranchRetention(jobID) //nolint:contextcheck // Private Git opens once for the engine.
+		return m.releaseBranchRetention(ctx, jobID)
 	})
 	if err != nil || metadata != metadataGone {
 		return err
@@ -88,11 +88,14 @@ func (m *Manager) releaseBranchRuntime(ctx context.Context, binding *Binding, ro
 
 // releaseBranchRetention drops what recovery retained for a worker whose branch is going away, for a
 // result promoted or discarded. Collection removes only what nothing else still references.
-func (m *Manager) releaseBranchRetention(jobID string) error {
+func (m *Manager) releaseBranchRetention(ctx context.Context, jobID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if strings.TrimSpace(m.branchRoot) == "" {
 		return nil
 	}
-	services, err := m.layered()
+	services, err := m.layered() //nolint:contextcheck // Private Git opens once for the engine.
 	if err != nil {
 		return err
 	}
