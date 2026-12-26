@@ -42,7 +42,7 @@ func TestInspectDisconnectedWorkingState(t *testing.T) {
 				case "torn":
 					file, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0)
 					testutil.FailErr(t, "open log", err)
-					_, err = file.Write([]byte("bad"))
+					_, err = file.WriteString("bad")
 					testutil.FailErr(t, "tear log", err)
 					testutil.FailErr(t, "close log", file.Close())
 				case "extra":
