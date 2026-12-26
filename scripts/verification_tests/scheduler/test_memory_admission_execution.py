@@ -29,7 +29,7 @@ from verification_lifecycle.memory import (
     operation_memory_charge,
     system_reserve_mib,
 )
-from verification_lifecycle.queue_replay import replay, replay_snapshot
+from verification_lifecycle.queue_replay import replay
 
 SCRIPTS = Path(__file__).resolve().parents[2]
 _SPEC = importlib.util.spec_from_file_location("test_execution_memory", SCRIPTS / "test-execution.py")
@@ -392,21 +392,21 @@ class MemoryAdmissionTests(unittest.TestCase):
         # Replay enforces recorded shared-host memory even when running under PW_TEST_HOST=dedicated.
         with patch.dict(os.environ, {"PW_TEST_HOST": "dedicated"}), patch("verification_resources.capacity"):
             projected = replay(lines)
-            snap_res = replay_snapshot([], [
+            op_c = {"ticket": "c", "batch": "bc", "name": "test:digest", "state": "queued",
+                    "workers": 3, "locks": ["go"], "shared_locks": ["go"], "order": 3}
+            dec_c = decide_operation(op_c, [
                 {"ticket": "a", "batch": "ba", "name": "arch-lint:changes", "state": "running",
                  "workers": 3, "locks": ["go"], "shared_locks": ["go"], "order": 1, "memory_mib": 12288},
                 {"ticket": "b", "batch": "bb", "name": "lint:full", "state": "running",
                  "workers": 6, "locks": ["lint"], "shared_locks": [], "order": 2, "memory_mib": 12288},
-                {"ticket": "c", "batch": "bc", "name": "test:digest", "state": "queued",
-                 "workers": 3, "locks": ["go"], "shared_locks": ["go"], "order": 3},
-            ], capacity_limit=12, memory=_mem(30, 28, rss={"a": 4096, "b": 4096}), now=10.0)
+                op_c,
+            ], capacity_limit=12, memory=_mem(30, 28, rss={"a": 4096, "b": 4096}), dedicated=False, now=10.0)
         self.assertEqual(projected["c-inv"]["wait"], 4.0)
         self.assertEqual(projected["c-inv"]["first_blocker"]["kind"], "memory")
         self.assertEqual(projected["c-inv"]["first_blocker"]["memory_reason"], "budget")
         self.assertEqual(projected["c-inv"]["phases"]["resource_wait"], 4.0)
-        self.assertEqual(snap_res["operations"]["c"]["admission_state"], "blocked")
-        self.assertEqual(snap_res["operations"]["c"]["first_blocker"]["kind"], "memory")
-        self.assertNotIn("_mem_ctx", snap_res["host"])
+        self.assertEqual(dec_c["admission_state"], "blocked")
+        self.assertEqual(dec_c["first_blocker"]["kind"], "memory")
         self.assertNotIn("_mem_ctx", host_snapshot([], [], capacity_limit=12, memory=_mem(30, 28), now=10.0))
 
     def test_lint_scope_analysis_width_reads_memory_constants_from_single_source(self):
@@ -631,17 +631,52 @@ class MemoryAdmissionTests(unittest.TestCase):
             self.assertEqual(info["total_mib"], 16 * MIB_PER_GIB)
             self.assertEqual(info["available_mib"], 14 * MIB_PER_GIB)
 
-        # When leaf /runner/job has a tighter 12 GiB limit (8 GiB raw - 6 GiB inactive_file = 2 GiB), leaf wins.
+        # When leaf /runner/job has a tighter 12 GiB limit (2 GiB used -> 10 GiB free) while parent /runner
+        # is nearly full (15 of 16 GiB used -> 1 GiB free), total is 12 GiB and free is 1 GiB so a 2 GiB job waits.
+        (runner_dir / "memory.max").write_text(str(16 * gib), encoding="utf-8")
+        (runner_dir / "memory.current").write_text(str(15 * gib), encoding="utf-8")
+        (runner_dir / "memory.stat").write_text("inactive_file 0\n", encoding="utf-8")
         (job_dir / "memory.max").write_text(str(12 * gib), encoding="utf-8")
-        (job_dir / "memory.current").write_text(str(8 * gib), encoding="utf-8")
-        (job_dir / "memory.stat").write_text(f"inactive_file {6 * gib}\n", encoding="utf-8")
+        (job_dir / "memory.current").write_text(str(2 * gib), encoding="utf-8")
+        (job_dir / "memory.stat").write_text("inactive_file 0\n", encoding="utf-8")
+        cand_2g = {"ticket": "q2g", "name": "test:digest", "state": "queued", "workers": 1,
+                   "locks": ["go"], "shared_locks": ["go"], "order": 1}
         with patch.object(memory_mod, "_MEMINFO_PATH", meminfo), \
                 patch.object(memory_mod, "_PROC_SELF_CGROUP", proc_cg), \
                 patch.object(memory_mod, "_CGROUP_V2_ROOT", v2_root), \
                 patch.object(memory_mod, "_CGROUP_V1_ROOT", missing):
             info = memory_mod.host_memory_mib()
             self.assertEqual(info["total_mib"], 12 * MIB_PER_GIB)
-            self.assertEqual(info["available_mib"], 10 * MIB_PER_GIB)
+            self.assertEqual(info["available_mib"], 1 * MIB_PER_GIB)
+            dec = decide_operation(cand_2g, [], capacity_limit=8, memory={**info, "operation_rss_mib": {}},
+                                   dedicated=False)
+            self.assertEqual(dec["admission_state"], "blocked")
+            self.assertEqual(dec["first_blocker"]["memory_reason"], "available_memory")
+
+        # Same parent-tighter-free rule on cgroup v1 (parent 15/16 GiB, own 2/12 GiB).
+        v1_root = self.root / "hier-v1"
+        v1_runner = v1_root / "runner"
+        v1_job = v1_runner / "job"
+        v1_job.mkdir(parents=True)
+        (v1_runner / "memory.limit_in_bytes").write_text(str(16 * gib), encoding="utf-8")
+        (v1_runner / "memory.usage_in_bytes").write_text(str(15 * gib), encoding="utf-8")
+        (v1_runner / "memory.stat").write_text("total_inactive_file 0\n", encoding="utf-8")
+        (v1_job / "memory.limit_in_bytes").write_text(str(12 * gib), encoding="utf-8")
+        (v1_job / "memory.usage_in_bytes").write_text(str(2 * gib), encoding="utf-8")
+        (v1_job / "memory.stat").write_text("total_inactive_file 0\n", encoding="utf-8")
+        proc_cg_v1 = self.root / "proc-self-cgroup-v1"
+        proc_cg_v1.write_text("1:memory:/runner/job\n", encoding="utf-8")
+        with patch.object(memory_mod, "_MEMINFO_PATH", meminfo), \
+                patch.object(memory_mod, "_PROC_SELF_CGROUP", proc_cg_v1), \
+                patch.object(memory_mod, "_CGROUP_V2_ROOT", missing), \
+                patch.object(memory_mod, "_CGROUP_V1_ROOT", v1_root):
+            info_v1 = memory_mod.host_memory_mib()
+            self.assertEqual(info_v1["total_mib"], 12 * MIB_PER_GIB)
+            self.assertEqual(info_v1["available_mib"], 1 * MIB_PER_GIB)
+            dec_v1 = decide_operation(cand_2g, [], capacity_limit=8, memory={**info_v1, "operation_rss_mib": {}},
+                                      dedicated=False)
+            self.assertEqual(dec_v1["admission_state"], "blocked")
+            self.assertEqual(dec_v1["first_blocker"]["memory_reason"], "available_memory")
 
     def test_continuation_stage_stores_max_peak_across_parts_or_none_when_part_missing(self):
         import types

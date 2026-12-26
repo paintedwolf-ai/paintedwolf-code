@@ -164,8 +164,8 @@ class QueueReplayTests(unittest.TestCase):
             with self.subTest(lines=lines), self.assertRaises(ValueError):
                 read_trace(lines)
 
-    def test_replay_snapshot_pause_uses_owning_lease_kind(self):
-        from verification_lifecycle.queue_replay import replay_snapshot
+    def test_decide_operation_pause_uses_owning_lease_kind(self):
+        from verification_lifecycle.admission import decide_operation
 
         entries = [
             {"kind": "batch", "ticket": "b1", "name": "verification batch", "state": "running",
@@ -173,15 +173,17 @@ class QueueReplayTests(unittest.TestCase):
             {"kind": "invocation", "ticket": "inv1", "name": "test:digest", "state": "queued",
              "workers": 1, "queued_at": 2.0},
         ]
-        operations = [
-            {"ticket": "op-batch", "batch": "b1", "name": "test:digest", "state": "queued",
-             "workers": 1, "locks": ["go"], "shared_locks": ["go"], "order": 1},
-            {"ticket": "op-inv", "batch": "inv1", "name": "test:digest", "state": "queued",
-             "workers": 1, "locks": ["go"], "shared_locks": ["go"], "order": 2},
-        ]
-        snap = replay_snapshot(entries, operations, capacity_limit=4, paused=True, dedicated=True, now=5.0)
-        self.assertEqual(snap["operations"]["op-batch"]["admission_state"], "admissible")
-        self.assertEqual(snap["operations"]["op-inv"]["admission_state"], "paused")
+        op_batch = {"ticket": "op-batch", "batch": "b1", "name": "test:digest", "state": "queued",
+                    "workers": 1, "locks": ["go"], "shared_locks": ["go"], "order": 1}
+        op_inv = {"ticket": "op-inv", "batch": "inv1", "name": "test:digest", "state": "queued",
+                  "workers": 1, "locks": ["go"], "shared_locks": ["go"], "order": 2}
+        ops = [op_batch, op_inv]
+        dec_batch = decide_operation(op_batch, ops, capacity_limit=4, paused=True, entries=entries,
+                                     dedicated=True, now=5.0)
+        dec_inv = decide_operation(op_inv, ops, capacity_limit=4, paused=True, entries=entries,
+                                   dedicated=True, now=5.0)
+        self.assertEqual(dec_batch["admission_state"], "admissible")
+        self.assertEqual(dec_inv["admission_state"], "paused")
 
     def test_later_stage_waits_count_once_per_interval_for_owning_request(self):
         busy = dict(stage("r", "ba", "work", 4), shared_locks=["go"], state="running", started_at=1, order=1)

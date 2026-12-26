@@ -123,36 +123,41 @@ def _cgroup_hierarchy_dirs(root, rel_path):
     return dirs
 
 
-def _tightest_cgroup_limit(dirs, limit_name, current_name, stat_keys):
-    """Walk `dirs` and return (tightest_limit_bytes, effective_current_bytes) for that group."""
-    best = None
+def _cgroup_hierarchy_bounds(dirs, limit_name, current_name, stat_keys):
+    """Walk `dirs` and return (min_limit_bytes, min_free_bytes) across groups with finite limits.
+    A group whose usage cannot be read still constrains total_limit and contributes nothing to free."""
+    min_limit = None
+    min_free = None
     for directory in dirs:
         limit = _read_cgroup_int(directory / limit_name)
         if limit is None:
             continue
+        if min_limit is None or limit < min_limit:
+            min_limit = limit
         current = _read_cgroup_int(directory / current_name)
         if current is not None:
             reclaimable = _read_cgroup_stat_int(directory / "memory.stat", stat_keys)
             if reclaimable is not None:
                 current = max(0, current - reclaimable)
-        if best is None or limit < best[0] or (
-            limit == best[0] and current is not None and (best[1] is None or current > best[1])
-        ):
-            best = (limit, current)
-    return best if best is not None else (None, None)
+            free = max(0, limit - current)
+            if min_free is None or free < min_free:
+                min_free = free
+    if min_limit is not None and min_free is not None:
+        min_free = min(min_free, min_limit)
+    return min_limit, min_free
 
 
 def _cgroup_memory_limits():
-    """Return (limit_bytes, effective_current_bytes) for the tightest finite Linux cgroup limit
-    along the process's cgroup hierarchy, subtracting each group's reclaimable file cache."""
+    """Return (min_limit_bytes, min_free_bytes) along the process's Linux cgroup hierarchy,
+    subtracting each group's reclaimable file cache."""
     v2_rel, v1_rel = _self_cgroup_paths()
-    v2_limit, v2_current = _tightest_cgroup_limit(
+    v2_limit, v2_free = _cgroup_hierarchy_bounds(
         _cgroup_hierarchy_dirs(_CGROUP_V2_ROOT, v2_rel),
         "memory.max", "memory.current", ("inactive_file",),
     )
     if v2_limit is not None:
-        return v2_limit, v2_current
-    return _tightest_cgroup_limit(
+        return v2_limit, v2_free
+    return _cgroup_hierarchy_bounds(
         _cgroup_hierarchy_dirs(_CGROUP_V1_ROOT, v1_rel),
         "memory.limit_in_bytes", "memory.usage_in_bytes", ("total_inactive_file", "inactive_file"),
     )
@@ -207,12 +212,11 @@ def host_memory_mib():
             total_bytes = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
         except (AttributeError, ValueError, OSError):
             total_bytes = None
-    cgroup_limit, cgroup_current = _cgroup_memory_limits()
+    cgroup_limit, cgroup_free = _cgroup_memory_limits()
     if cgroup_limit is not None:
         total_bytes = cgroup_limit if total_bytes is None else min(total_bytes, cgroup_limit)
-        if cgroup_current is not None:
-            cgroup_avail = max(0, cgroup_limit - cgroup_current)
-            available_bytes = cgroup_avail if available_bytes is None else min(available_bytes, cgroup_avail)
+        if cgroup_free is not None:
+            available_bytes = cgroup_free if available_bytes is None else min(available_bytes, cgroup_free)
         elif available_bytes is not None:
             available_bytes = min(available_bytes, total_bytes)
     total_mib = total_bytes // BYTES_PER_MIB if total_bytes is not None else None
