@@ -33,6 +33,9 @@ type RecordRequestHost struct {
 	// Admission decides one commit. A transaction that also changes a root keeps
 	// its writer lease while a person answers. A typed refusal refuses the commit.
 	Admission func() recordcommits.Admission
+	// OnOutcomeNotices receives declared outcome notices collected at the end
+	// of a writing tool call, together with records settled at invocation end.
+	OnOutcomeNotices func(recordcommits.CallOutcomeNoticesResult)
 }
 
 // AdmitsWrites reports whether the session's mode and the kind of call allow
@@ -83,7 +86,9 @@ func (h *RecordRequestHost) Begin(toolCallID string) *RecordRequests {
 	if h == nil || h.Store == nil {
 		return nil
 	}
-	return &RecordRequests{host: h, call: h.Store.Begin(h.SessionID, toolCallID, h.Principal)}
+	call := h.Store.Begin(h.SessionID, toolCallID, h.Principal)
+	call.OnEnd(h.OnOutcomeNotices)
+	return &RecordRequests{host: h, call: call}
 }
 
 // RecordRequests is one tool call's use of the writable record relations.

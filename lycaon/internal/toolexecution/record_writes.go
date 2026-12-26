@@ -52,24 +52,17 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 			c := &recordCommit{r: r, tc: tc}
 			return recordcommits.Admission{Admit: c.admit, Approve: c.approve}
 		},
+		OnOutcomeNotices: func(res recordcommits.CallOutcomeNoticesResult) {
+			attachOutcomeNotices(tc, res)
+		},
 	}
 	return host
 }
 
-// collectOutcomeNotices gathers declared relation outcome notices across all
-// record commits settled for this tool call (sqlite3, Python, or End) and
-// records them on the tool result's structured facts.
-func (r *Records) collectOutcomeNotices(ctx context.Context, tc tools.ToolContext) {
-	if r == nil || r.writes.Store == nil || tc.Effects.Out == nil {
-		return
-	}
-	sessionID := strings.TrimSpace(tc.Identity.SessionID)
-	toolCallID := strings.TrimSpace(tc.Identity.ToolCallID)
-	if sessionID == "" || toolCallID == "" {
-		return
-	}
-	res := r.writes.Store.CallOutcomeNotices(context.WithoutCancel(ctx), sessionID, toolCallID)
-	if res.State == recordcommits.OutcomeNoticesNone {
+// attachOutcomeNotices records declared relation outcome notices collected at
+// the end of a writing call onto the tool result's structured facts.
+func attachOutcomeNotices(tc tools.ToolContext, res recordcommits.CallOutcomeNoticesResult) {
+	if tc.Effects.Out == nil || res.State == recordcommits.OutcomeNoticesNone {
 		return
 	}
 	var facts []guidance.RecordOutcomeNotice

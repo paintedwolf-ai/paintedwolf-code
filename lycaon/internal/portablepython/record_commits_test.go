@@ -209,6 +209,7 @@ func TestPythonWorkspaceDeviceCollectsOutcomeNotices(t *testing.T) {
 		}
 	}
 
+	var gotRes recordcommits.CallOutcomeNoticesResult
 	p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
 	s := newWorkspaceSession(context.Background(), Databases{
 		Namespace: "db", Order: []string{workspace.RecordsName},
@@ -219,6 +220,7 @@ func TestPythonWorkspaceDeviceCollectsOutcomeNotices(t *testing.T) {
 			Store: r.bench.Store, SessionID: "s", Principal: "worker",
 			Context: recordrelations.WriteContextForegroundPython, Mode: recordrelations.WriteModeNormal,
 			Relations: []recordrelations.Relation{rel}, IDMinter: r.bench.Mint,
+			OnOutcomeNotices: func(res recordcommits.CallOutcomeNoticesResult) { gotRes = res },
 		},
 	}, pythonruntime.NewStopLatch(nil), p)
 	if s == nil {
@@ -243,12 +245,11 @@ func TestPythonWorkspaceDeviceCollectsOutcomeNotices(t *testing.T) {
 	testutil.FailErr(t, "close conn", err)
 	testutil.FailErr(t, "close device", dev.close(context.Background()))
 
-	res := r.bench.Store.CallOutcomeNotices(context.Background(), "s", "call-py-reserve")
-	if res.State != recordcommits.OutcomeNoticesPresent {
-		t.Fatalf("CallOutcomeNotices state = %v, want OutcomeNoticesPresent", res.State)
+	if gotRes.State != recordcommits.OutcomeNoticesPresent {
+		t.Fatalf("CallOutcomeNotices state = %v, want OutcomeNoticesPresent", gotRes.State)
 	}
-	facts := make([]guidance.RecordOutcomeNotice, len(res.Notices))
-	for i, n := range res.Notices {
+	facts := make([]guidance.RecordOutcomeNotice, len(gotRes.Notices))
+	for i, n := range gotRes.Notices {
 		facts[i] = guidance.RecordOutcomeNotice{Relation: string(n.Relation), RowID: n.RowID, Outcome: n.Outcome}
 	}
 	got := guidance.RenderRecordOutcomeNotices(facts)

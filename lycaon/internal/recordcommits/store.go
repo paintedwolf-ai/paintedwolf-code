@@ -166,9 +166,8 @@ type Store struct {
 	// that has ended, because one host at a time has the main database.
 	holder string
 
-	mu         sync.Mutex
-	live       map[callKey]*liveCall
-	wroteCalls map[callKey]struct{}
+	mu   sync.Mutex
+	live map[callKey]*liveCall
 	// moved is closed and replaced after every write that may end a hold. A write
 	// whose answer was lost counts, because it may have taken effect.
 	moved chan struct{}
@@ -200,7 +199,7 @@ func New(handle db.Handle, queries *db.Queries, opts Options) *Store {
 	}
 	return &Store{
 		db: handle, queries: queries, services: services, roots: opts.Roots, after: after,
-		holder: uuid.NewString(), live: map[callKey]*liveCall{}, wroteCalls: map[callKey]struct{}{}, moved: make(chan struct{}),
+		holder: uuid.NewString(), live: map[callKey]*liveCall{}, moved: make(chan struct{}),
 	}
 }
 
@@ -240,13 +239,11 @@ func (s *Store) Act(r recordrelations.WriteRequest) (tool string, args map[strin
 func (s *Store) leaveToCall(session, call string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := callKey{session, call}
-	running := s.live[key]
+	running := s.live[callKey{session, call}]
 	if running == nil {
 		return false
 	}
 	running.wrote = true
-	s.wroteCalls[key] = struct{}{}
 	return true
 }
 

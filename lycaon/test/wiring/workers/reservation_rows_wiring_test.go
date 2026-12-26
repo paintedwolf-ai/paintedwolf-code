@@ -2,6 +2,7 @@ package workers
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -484,5 +485,97 @@ func TestPathReservationNoticesAcrossSQLiteJSONPipeAndPython(t *testing.T) {
 			strings.Count(pyRaw, "path_reservations src/g.go: stored under normalized path") != 1 {
 			t.Fatalf("python result missing expected notices once:\n%s", pyRaw)
 		}
+	}
+}
+
+// TestPathReservationLeadingSpaceRoundTripThroughRecordsDB proves that paths
+// with leading spaces survive storage, fresh reads through records.db, and
+// release by the exact read-back spelling without colliding with the trimmed
+// neighbor.
+func TestPathReservationLeadingSpaceRoundTripThroughRecordsDB(t *testing.T) {
+	f := newWorkerFlow(t, "path-reservations-leading-space")
+	f.seed(" foo.go", "package main\n")
+	f.seed("foo.go", "package main\n")
+
+	toolContent := func(sessionID, callID string) string {
+		t.Helper()
+		messages, err := f.h.Store.Transcript.GetMessages(f.ctx, sessionID)
+		testutil.FailErr(t, "load worker transcript", err)
+		for _, msg := range messages {
+			if msg.ToolResult != nil && msg.ToolResult.ToolCallID == callID {
+				return msg.ToolResult.Content
+			}
+		}
+		t.Fatalf("missing tool result for call %s in session %s", callID, sessionID)
+		return ""
+	}
+
+	// Worker A inserts ' foo.go' and reads it back fresh through records.db.
+	insertA := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES (' foo.go')"`)
+	readA := commandCall(uuid.NewString(), `sqlite3 -json "$db/records.db" "SELECT path FROM path_reservations ORDER BY path"`)
+	f.scripts.Push("implementer", insertA, readA, delivers("complete", "Worker A reserved and read"))
+	f.run("task", map[string]any{
+		"name":         "worker-a",
+		"agent_type":   "implementer",
+		"instructions": "Reserve ' foo.go' and read path_reservations",
+		"files":        []string{" foo.go"},
+	})
+	f.drain()
+
+	taskA := f.latestTask("worker-a")
+	readOut := f.h.SettledCommandOutcome(t, taskA.ChildSessionID, toolContent(taskA.ChildSessionID, readA.ID))
+	if readOut.Status != 0 {
+		t.Fatalf("readA status = %d, want 0 (%+v)", readOut.Status, readOut)
+	}
+	var readRows []struct {
+		Path string `json:"path"`
+	}
+	testutil.FailErr(t, "decode readA json", json.Unmarshal([]byte(readOut.Stdout), &readRows))
+	if len(readRows) != 1 || readRows[0].Path != " foo.go" {
+		t.Fatalf("records.db read back %+v, want single row with path %q", readRows, " foo.go")
+	}
+
+	// While Worker A holds ' foo.go', neighbor 'foo.go' stays free for Worker B.
+	reserveNeighborB := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('foo.go')"`)
+	f.scripts.Push("implementer", reserveNeighborB, delivers("complete", "Worker B reserved foo.go"))
+	f.run("task", map[string]any{
+		"name":         "worker-b",
+		"agent_type":   "implementer",
+		"instructions": "Reserve neighbor foo.go",
+		"files":        []string{"foo.go"},
+	})
+	f.drain()
+
+	taskB := f.latestTask("worker-b")
+	neighborRaw := toolContent(taskB.ChildSessionID, reserveNeighborB.ID)
+	if strings.Contains(neighborRaw, "held by another worker") {
+		t.Fatalf("neighbor foo.go was wrongly blocked by ' foo.go': %s", neighborRaw)
+	}
+
+	// Worker A deletes using the exact spelling read back from records.db.
+	deleteA := commandCall(uuid.NewString(), fmt.Sprintf(`sqlite3 "$db/records.db" "DELETE FROM path_reservations WHERE path = '%s'"`, readRows[0].Path))
+	f.scripts.Push("implementer", deleteA, delivers("complete", "Worker A released"))
+	f.run("instruct_worker", map[string]any{"worker": "worker-a", "instructions": "Release ' foo.go'"})
+	f.drain()
+
+	// Worker B can now reserve ' foo.go' cleanly.
+	reserveSpaceB := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES (' foo.go')"`)
+	f.scripts.Push("implementer", reserveSpaceB, delivers("complete", "Worker B got ' foo.go'"))
+	f.run("instruct_worker", map[string]any{"worker": "worker-b", "instructions": "Reserve ' foo.go'"})
+	f.drain()
+
+	spaceRaw := toolContent(taskB.ChildSessionID, reserveSpaceB.ID)
+	if strings.Contains(spaceRaw, "held by another worker") {
+		t.Fatalf("worker-b could not reserve ' foo.go' after release: %s", spaceRaw)
+	}
+	held, err := f.h.Boards.Calls.ListActiveReservations(f.ctx, f.sess.ID)
+	testutil.FailErr(t, "list active reservations", err)
+	gotPaths := map[string]string{}
+	for _, r := range held {
+		gotPaths[r.Path] = r.Agent
+	}
+	latestB := f.latestTask("worker-b")
+	if gotPaths[" foo.go"] != latestB.ID || gotPaths["foo.go"] != taskB.ID {
+		t.Fatalf("active reservations = %+v, want ' foo.go'=%s and 'foo.go'=%s", gotPaths, latestB.ID, taskB.ID)
 	}
 }

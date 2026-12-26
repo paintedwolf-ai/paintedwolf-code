@@ -1,10 +1,8 @@
 package recordcommits
 
 import (
-	"context"
 	"slices"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
@@ -31,11 +29,43 @@ const (
 )
 
 // CallOutcomeNoticesResult is the three-state result of reading outcome notices
-// for a tool call.
+// for a tool call at the end of the call.
 type CallOutcomeNoticesResult struct {
 	State            OutcomeNoticesState
 	Notices          []OutcomeNotice
 	UnknownRelations []recordrelations.Name
+}
+
+// OnEnd registers a callback that receives the call's declared outcome notices
+// (including records settled at invocation end) when the last user ends a
+// writing call.
+func (c *Call) OnEnd(fn func(CallOutcomeNoticesResult)) {
+	if c == nil || fn == nil {
+		return
+	}
+	c.mu.Lock()
+	c.onEnd = fn
+	c.mu.Unlock()
+}
+
+func (c *Call) notifyEnd(res CallOutcomeNoticesResult) {
+	c.mu.Lock()
+	fn := c.onEnd
+	c.mu.Unlock()
+	if fn != nil {
+		fn(res)
+	}
+}
+
+// LiveCalls reports how many tool calls currently hold an active entry in the
+// store. It drops to zero as soon as every call has ended.
+func (s *Store) LiveCalls() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.live)
 }
 
 // OutcomeNotices extracts declared outcome notices from committed records,
@@ -66,34 +96,11 @@ func OutcomeNotices(records []Record) []OutcomeNotice {
 	return out
 }
 
-// CallOutcomeNotices collects all declared outcome notices across every
-// committed or settled record written during one tool call (whether settled
-// at commit time or at invocation end). Calls that wrote no records return
-// OutcomeNoticesNone without querying the database.
-func (s *Store) CallOutcomeNotices(ctx context.Context, sessionID, toolCallID string) CallOutcomeNoticesResult {
-	if s == nil || sessionID == "" || toolCallID == "" {
-		return CallOutcomeNoticesResult{State: OutcomeNoticesNone}
-	}
-	s.mu.Lock()
-	key := callKey{sessionID, toolCallID}
-	_, wrote := s.wroteCalls[key]
-	delete(s.wroteCalls, key)
-	s.mu.Unlock()
-	if !wrote {
-		return CallOutcomeNoticesResult{State: OutcomeNoticesNone}
-	}
-	rows, err := s.queries.ListRecordCommitsForCall(ctx, db.ListRecordCommitsForCallParams{
-		SessionID:  sessionID,
-		ToolCallID: toolCallID,
-	})
-	if err != nil {
-		return CallOutcomeNoticesResult{State: OutcomeNoticesUnknown}
-	}
+func collectOutcomeNotices(records []Record) CallOutcomeNoticesResult {
 	var notices []OutcomeNotice
 	var unknownRelations []recordrelations.Name
 	unknown := false
-	for _, row := range rows {
-		r := readRecord(row)
+	for _, r := range records {
 		if r.unreadable {
 			unknown = true
 			for _, req := range append(slices.Clone(r.CommitRequests), r.EndRequests...) {
