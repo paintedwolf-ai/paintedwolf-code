@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -266,4 +267,77 @@ func TestTombstonesWhenFileReplacedOrUnreadable(t *testing.T) {
 			t.Fatalf("unreadable inspection tombstoned untouched files: scanned=%d reused=%d", recovered.FilesScanned, recovered.FilesReused)
 		}
 	})
+}
+
+func TestExactNamesWithBackslashAndTrailingSpace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("backslash and trailing spaces are not ordinary filenames on Windows")
+	}
+	ctx := t.Context()
+	rootDir, dbDir := fspath.CanonicalPath(t.TempDir()), t.TempDir()
+	bsName := `a\b.go`
+	spName := "trail.go "
+
+	testutil.FailErr(t, "write backslash file", os.WriteFile(filepath.Join(rootDir, bsName), []byte("DECL function BackslashOld\n"), 0o600))
+	testutil.FailErr(t, "write trailing-space file", os.WriteFile(filepath.Join(rootDir, spName), []byte("DECL function TrailingOld\n"), 0o600))
+
+	mgr := NewManager(Host{
+		DirPath: func() (string, error) { return dbDir, nil },
+		StampOf: func(os.FileInfo) FileStamp { return FileStamp{Modified: 1, Changed: 1, Device: 1, Inode: 1} },
+	})
+	t.Cleanup(func() { testutil.FailErr(t, "drain manager", mgr.Drain(context.Background())) })
+
+	proof := WatchProof{BootID: "boot-1", Epoch: 1, Opened: 1, Valid: true}
+	q := Query{
+		ProjectID:  "p-exact",
+		RootID:     "r-exact",
+		RootPath:   rootDir,
+		Scope:      Scope{HumanAudience: true, IncludeHidden: true},
+		WatchState: func(context.Context) WatchProof { return proof },
+		Extractor:  &testVersionedExtractor{version: "exact-v1"},
+	}
+
+	initial, err := mgr.Enumerate(ctx, "k", q)
+	testutil.FailErr(t, "initial enumerate", err)
+	if initial.Incomplete || len(initial.Rows) != 2 {
+		t.Fatalf("initial = incomplete:%v rows:%+v, want 2 complete rows", initial.Incomplete, initial.Rows)
+	}
+
+	// Replace both files while keeping the fake stamp identical so only exact
+	// per-path dirty invalidation forces re-reading them.
+	testutil.FailErr(t, "rewrite backslash file", os.WriteFile(filepath.Join(rootDir, bsName), []byte("DECL function BackslashNew\n"), 0o600))
+	testutil.FailErr(t, "rewrite trailing-space file", os.WriteFile(filepath.Join(rootDir, spName), []byte("DECL function TrailingNew\n"), 0o600))
+	mgr.Invalidate(func(string) ([]string, bool) { return []string{bsName, spName}, true })
+
+	updated, err := mgr.Enumerate(ctx, "k", q)
+	testutil.FailErr(t, "enumerate after change", err)
+	if updated.Incomplete || len(updated.Rows) != 2 {
+		t.Fatalf("updated = incomplete:%v rows:%+v, want 2 complete rows", updated.Incomplete, updated.Rows)
+	}
+	gotByPath := make(map[string]string, len(updated.Rows))
+	for _, row := range updated.Rows {
+		gotByPath[row.Path] = row.Name
+	}
+	if gotByPath[bsName] != "BackslashNew" || gotByPath[spName] != "TrailingNew" {
+		t.Fatalf("rows by path = %v, want %q:BackslashNew and %q:TrailingNew", gotByPath, bsName, spName)
+	}
+
+	// Single-file SubtreePrefix and Drafts overlay must also preserve exact names.
+	for _, tc := range []struct {
+		rel      string
+		wantName string
+		draft    string
+	}{
+		{rel: bsName, wantName: "BackslashDraft", draft: "DECL function BackslashDraft\n"},
+		{rel: spName, wantName: "TrailingDraft", draft: "DECL function TrailingDraft\n"},
+	} {
+		subQ := q
+		subQ.SubtreePrefix = tc.rel
+		subQ.Drafts = DeclarationDraftOverlay{tc.rel: []byte(tc.draft)}
+		res, err := mgr.Enumerate(ctx, "k", subQ)
+		testutil.FailErr(t, "enumerate subtree+draft "+tc.rel, err)
+		if res.Incomplete || len(res.Rows) != 1 || res.Rows[0].Path != tc.rel || res.Rows[0].Name != tc.wantName || !res.Rows[0].FromDraft {
+			t.Fatalf("subtree+draft(%q) = incomplete:%v rows:%+v, want [%q:%s draft=true]", tc.rel, res.Incomplete, res.Rows, tc.rel, tc.wantName)
+		}
+	}
 }

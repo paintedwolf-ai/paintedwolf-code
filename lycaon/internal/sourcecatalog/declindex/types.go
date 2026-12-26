@@ -341,17 +341,8 @@ func PathInSubtree(rel, subtree string) bool {
 	return rel == subtree || strings.HasPrefix(rel, subtree+"/")
 }
 
-func normalizeRelPath(raw string) string {
-	cleaned := path.Clean(strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/")))
-	cleaned = strings.TrimPrefix(cleaned, "./")
-	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
-		return ""
-	}
-	return cleaned
-}
-
 func normalizeDir(dir string) string {
-	dir = strings.TrimSpace(filepath.ToSlash(dir))
+	dir = filepath.ToSlash(dir)
 	if dir == "" {
 		return "."
 	}
@@ -366,9 +357,8 @@ func normalizeDraftOverlay(drafts DeclarationDraftOverlay) map[string][]byte {
 		return nil
 	}
 	out := make(map[string][]byte, len(drafts))
-	for raw, data := range drafts {
-		rel := normalizeRelPath(raw)
-		if rel == "" {
+	for rel, data := range drafts {
+		if rel == "." || !fs.ValidPath(rel) {
 			continue
 		}
 		out[rel] = data
