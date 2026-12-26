@@ -15,8 +15,11 @@ import (
 )
 
 func TestReopenedCheckpointKeepsEveryIntactRepository(t *testing.T) {
-	for _, missing := range []string{"", "p", "s"} {
-		t.Run("missing-"+missing, func(t *testing.T) {
+	for _, tc := range []struct{ plain, missing string }{
+		{}, {missing: "p"}, {missing: "s"}, {plain: "p"}, {plain: "s"},
+	} {
+		t.Run("plain-"+tc.plain+"/missing-"+tc.missing, func(t *testing.T) {
+			missing := tc.missing
 			ctx := t.Context()
 			branches := t.TempDir()
 			open := func() *Manager {
@@ -26,7 +29,9 @@ func TestReopenedCheckpointKeepsEveryIntactRepository(t *testing.T) {
 			var roots []projectroot.RootRef
 			for _, id := range []string{"p", "s"} {
 				dir := materializedSource(t)
-				gittest.InitCommit(t, dir, "base "+id)
+				if id != tc.plain {
+					gittest.InitCommit(t, dir, "base "+id)
+				}
 				roots = append(roots, projectroot.RootRef{ID: id, Label: id, Path: dir, IsPrimary: id == "p"})
 			}
 			binding, _, err := first.CreateWorkerBranch(ctx, roots, "p", "job-reopen")
@@ -39,6 +44,9 @@ func TestReopenedCheckpointKeepsEveryIntactRepository(t *testing.T) {
 				testutil.FailErr(t, "resolve branch folder", err)
 				dir := filepath.Join(root, name)
 				folders[r.ID] = dir
+				if r.ID == tc.plain {
+					continue
+				}
 				gittest.Run(t, dir, "checkout", "-b", "work")
 				gittest.Run(t, dir, "commit", "--allow-empty", "-m", "worker "+r.ID)
 				tips[r.ID] = strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "HEAD"))
@@ -59,6 +67,9 @@ func TestReopenedCheckpointKeepsEveryIntactRepository(t *testing.T) {
 			}
 			check := func(m checkpoint.Manifest) {
 				t.Helper()
+				if tc.plain != "" && (m.PrivateGit.HeadRef != "" && tc.plain == "p" || m.PrivateGit.Roots[tc.plain].HeadRef != "") {
+					t.Fatalf("plain folder %s acquired a Git HEAD", tc.plain)
+				}
 				for id, refs := range map[string]map[string]string{"p": m.PrivateGit.Refs, "s": m.PrivateGit.Roots["s"].Refs} {
 					if refs["refs/heads/work"] != tips[id] {
 						t.Errorf("checkpoint %s lost root %s tip %s, got %v", m.CheckpointID, id, tips[id], refs)
@@ -83,6 +94,9 @@ func TestReopenedCheckpointKeepsEveryIntactRepository(t *testing.T) {
 			}
 			if missing != "" {
 				refused()
+			} else {
+				prior = publish()
+				check(prior)
 			}
 			for range 2 {
 				releaseBranchClaimState(root)
