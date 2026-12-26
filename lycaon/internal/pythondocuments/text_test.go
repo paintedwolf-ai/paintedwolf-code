@@ -1120,6 +1120,23 @@ func TestTextLifecycleRuleInvariants(t *testing.T) {
 	}
 }
 
+func readFileText(ctx context.Context, f *os.File, reopen func() (*os.File, error)) (*Text, string, error) {
+	t, sha, _, err := readFileTextWithInfo(ctx, f, reopen)
+	return t, sha, err
+}
+
+func readFileTextBounded(ctx context.Context, r io.Reader, f *os.File, reopen func() (*os.File, error), limit int64, bounded bool) (*Text, string, error) {
+	var beforeInfo os.FileInfo
+	if f != nil {
+		var err error
+		beforeInfo, err = f.Stat()
+		if err != nil {
+			return nil, "", errors.Join(err, f.Close())
+		}
+	}
+	return readFileTextBoundedWithInfo(ctx, r, f, reopen, limit, bounded, beforeInfo)
+}
+
 type midFirstReadMutatingReader struct {
 	r       io.Reader
 	trigger int64

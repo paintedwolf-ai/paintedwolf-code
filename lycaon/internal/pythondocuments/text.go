@@ -77,16 +77,12 @@ func captureFileHandleStamp(info os.FileInfo) fileHandleStamp {
 	}
 }
 
-// readFileText reads f once and returns its text and SHA-256. It takes f over
-// and uses reopen (with the same fseffect rules) if the text is later reopened
-// after being released. It checks ctx before each block, bounds regular files
-// to their initial size, and verifies that the handle's identity, size, mtime,
-// and ctime did not change between before the first block and after the last.
-func readFileText(ctx context.Context, f *os.File, reopen func() (*os.File, error)) (*Text, string, error) {
-	t, sha, _, err := readFileTextWithInfo(ctx, f, reopen)
-	return t, sha, err
-}
-
+// readFileTextWithInfo reads f once and returns its text, SHA-256, and handle
+// stat. It takes f over and uses reopen (with the same fseffect rules) if the
+// text is later reopened after being released. It checks ctx before each block,
+// bounds regular files to their initial size, and verifies that the handle's
+// identity, size, mtime, and ctime did not change between before the first
+// block and after the last.
 func readFileTextWithInfo(ctx context.Context, f *os.File, reopen func() (*os.File, error)) (*Text, string, os.FileInfo, error) {
 	beforeInfo, err := f.Stat()
 	if err != nil {
@@ -115,18 +111,6 @@ func textBlockCap(remaining int64, bounded bool) int {
 		return 0
 	}
 	return int(remaining)
-}
-
-func readFileTextBounded(ctx context.Context, r io.Reader, f *os.File, reopen func() (*os.File, error), limit int64, bounded bool) (*Text, string, error) {
-	var beforeInfo os.FileInfo
-	if f != nil {
-		var err error
-		beforeInfo, err = f.Stat()
-		if err != nil {
-			return nil, "", errors.Join(err, f.Close())
-		}
-	}
-	return readFileTextBoundedWithInfo(ctx, r, f, reopen, limit, bounded, beforeInfo)
 }
 
 func readFileTextBoundedWithInfo(ctx context.Context, r io.Reader, f *os.File, reopen func() (*os.File, error), limit int64, bounded bool, beforeInfo os.FileInfo) (*Text, string, error) {
