@@ -453,12 +453,12 @@ func TestNoChangesNothingAcrossAllProducers(t *testing.T) {
 			name: "document_edit_pinned",
 			run: func(f *noChangeFixture, _ *editordoc.Document) error {
 				revs := native.ExecutionRevisions{Boundary: f.boundary}
-				dstPin, err := revs.Capture(f.t.Context(), f.tc, "protected.txt", toolcontract.DestinationRevision)
+				dstPin, err := revs.CaptureDestination(f.t.Context(), f.tc, "protected.txt")
 				testutil.FailErr(f.t, "capture pinned dest", err)
 				_, err = f.writeTool.Apply(f.t.Context(), native.WriteInput{
 					Path:        "protected.txt",
 					Content:     "edited-by-pinned-write\n",
-					Admission:   native.WriteAdmissionExecutionPinned,
+					Admission:   native.WriteExecutionPinned,
 					Destination: dstPin,
 				}, f.tc)
 				return err
