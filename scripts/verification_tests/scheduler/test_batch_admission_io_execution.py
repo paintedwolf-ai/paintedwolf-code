@@ -370,7 +370,8 @@ class BatchAdmissionIoTests(unittest.TestCase):
                 }
                 initial_changes[f"{i:020d}-batch.lease"] = {
                     "ticket": f"{i:020d}-batch", "kind": "batch", "state": "running", "phase": "execution",
-                    "name": "verification batch", "members": [f"{i:020d}-req"], "queued_at": 0.0, "workers": 1,
+                    "name": "verification batch", "members": [f"{i:020d}-req"], "queued_at": 0.0,
+                    "started_at": 0.0, "workers": 1,
                 }
                 initial_changes[f"{i:020d}-stage.resource"] = {
                     "ticket": f"{i:020d}-stage", "batch": f"{i:020d}-batch", "name": f"check-{i}",
@@ -381,7 +382,7 @@ class BatchAdmissionIoTests(unittest.TestCase):
                 "at": 0.0, "monotonic_delta": 0.0, "changes": initial_changes,
                 "pressure": {"available_memory_mib": 110 * MIB_PER_GIB, "io_some_avg60": io_avg60_values[0]},
             }))
-            for idx, (at, avg60) in enumerate(zip((15.0, 30.0, 45.0, 60.0), io_avg60_values[1:]), start=1):
+            for at, avg60 in zip((15.0, 30.0, 45.0, 60.0), io_avg60_values[1:]):
                 changes = {}
                 if at == 60.0:
                     changes["00000000000000000009-req.lease"] = {
@@ -392,18 +393,13 @@ class BatchAdmissionIoTests(unittest.TestCase):
                     }
                     changes["00000000000000000009-batch.lease"] = {
                         "ticket": "00000000000000000009-batch", "kind": "batch", "state": "running", "phase": "capture",
-                        "name": "verification batch", "members": ["00000000000000000009-req"], "queued_at": 60.0, "workers": 1,
+                        "name": "verification batch", "members": ["00000000000000000009-req"],
+                        "queued_at": 60.0, "started_at": 60.0, "workers": 1,
                     }
                     changes["00000000000000000009-cap.resource"] = {
                         "ticket": "00000000000000000009-cap", "batch": "00000000000000000009-batch",
                         "name": "Source capture", "state": "running", "workers": 1,
                         "locks": ["snapshot"], "shared_locks": [], "order": int(60.0 * 1e9), "started_at": 60.0,
-                        "memory_mib": 2048, "memory_source": "worker_default",
-                    }
-                    changes["00000000000000000009-stage.resource"] = {
-                        "ticket": "00000000000000000009-stage", "batch": "00000000000000000009-batch",
-                        "name": "comments:check", "state": "running", "workers": 1,
-                        "locks": ["docs"], "shared_locks": ["docs"], "order": int(61.0 * 1e9), "started_at": 61.0,
                         "memory_mib": 2048, "memory_source": "worker_default",
                     }
                 lines.append(json.dumps({
@@ -412,7 +408,15 @@ class BatchAdmissionIoTests(unittest.TestCase):
                 }))
             lines.append(json.dumps({
                 "at": 61.0, "monotonic_delta": 61.0,
-                "changes": {"00000000000000000009-cap.resource": None},
+                "changes": {
+                    "00000000000000000009-cap.resource": None,
+                    "00000000000000000009-stage.resource": {
+                        "ticket": "00000000000000000009-stage", "batch": "00000000000000000009-batch",
+                        "name": "comments:check", "state": "running", "workers": 1,
+                        "locks": ["docs"], "shared_locks": ["docs"], "order": int(61.0 * 1e9), "started_at": 61.0,
+                        "memory_mib": 2048, "memory_source": "worker_default",
+                    },
+                },
             }))
             # Batch 1 finishes at t=80; batch 9 finishes at t=90.
             lines.append(json.dumps({
