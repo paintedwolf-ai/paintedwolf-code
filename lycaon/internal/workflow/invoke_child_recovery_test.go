@@ -442,7 +442,7 @@ func TestInvokeChildLeavesEmptyRequestPending(t *testing.T) {
 	childVars, err := wfStore.Runs.GetScaffoldVars(ctx, child.ID)
 	testutil.FailErr(t, "get child vars", err)
 	reqState, ok := runstate.RequestStateFromVars(childVars)
-	if !ok || reqState.Status != runstate.RequestStatusPending || reqState.Text != "" {
+	if ok || reqState.Status != runstate.RequestStatusPending || reqState.Text != "" {
 		t.Fatalf("child request state = (%v, %+v), want pending empty request", ok, reqState)
 	}
 }

@@ -119,8 +119,8 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 	})
 }
 
-func (s *Topology) phaseHasUnrecordedTopologyStage(ctx context.Context, manifest *orchestration.WorkflowManifest, run *wire.WorkflowRun) bool {
-	if s == nil || s.Runs == nil || manifest == nil || run == nil {
+func (s *Topology) phaseHasUnrecordedTopologyStage(ctx context.Context, manifest orchestration.WorkflowManifestRef, run *wire.WorkflowRun) bool {
+	if s == nil || s.Runs == nil || run == nil {
 		return false
 	}
 	phase := strings.TrimSpace(run.CurrentPhase)

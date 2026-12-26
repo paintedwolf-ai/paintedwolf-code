@@ -415,6 +415,9 @@ func TestPipelineRecordsStageFinishedBetweenReadingsAndIsIdempotent(t *testing.T
 			})
 			testutil.FailErr(t, "settle prep", err)
 			if settleStage == "build" {
+				testutil.FailErr(t, "record prep", f.wfMgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{"prep": "prep settled"}, map[string]string{"prep": units[0].ID}, ""))
+				_, advErr := f.wfMgr.Phases.TryAutoAdvance(ctx, run.ID)
+				testutil.FailErr(t, "advance to build", advErr)
 				_, err = workertopologytest.DispatchAndSettle(ctx, rt, f.queue, f.tasks, batch.ID, units[1].ID, api.WorkerResult{
 					Status: "complete", Summary: "build settled",
 				})

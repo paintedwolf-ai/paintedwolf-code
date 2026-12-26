@@ -679,6 +679,10 @@ func (o *OrchestratorImpl) executePipelineStage(
 	for {
 		unit, err := o.workers.GetUnit(ctx, batchID, unitID)
 		if err != nil {
+			if errors.Is(err, ErrTopologyUnitNotFound) {
+				// Worker was superseded by a phase re-entry; let runPipeline re-read records.
+				return pipelineStageResult{}, nil
+			}
 			return pipelineStageResult{}, err
 		}
 		switch unit.Status {
