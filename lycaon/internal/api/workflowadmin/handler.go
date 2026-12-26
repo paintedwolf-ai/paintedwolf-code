@@ -2,7 +2,6 @@ package workflowadmin
 
 import (
 	"sync"
-	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
@@ -104,15 +103,21 @@ type RunControl struct {
 	responses      *httpio.Responder
 }
 
+type activeTopologyRun struct {
+	restart   bool
+	sessionID string
+	run       wire.WorkflowRun
+}
+
 type Topology struct {
-	Requests           *workflowinputs.Requests
-	Orchestrator       orchestration.Orchestrator
-	Runs               *runstate.Repository
-	Sessions           *session.Host
-	SessionStore       requestscope.Sessions
-	activeTopologyRuns sync.Map // workflow run id → uint64 token while topology settlement is executing
-	activeTopologySeq  atomic.Uint64
-	background         *taskgroup.Group
+	Requests     *workflowinputs.Requests
+	Orchestrator orchestration.Orchestrator
+	Runs         *runstate.Repository
+	Sessions     *session.Host
+	SessionStore requestscope.Sessions
+	activeMu     sync.Mutex
+	activeRuns   map[string]*activeTopologyRun
+	background   *taskgroup.Group
 }
 
 func New(responses *httpio.Responder, background *taskgroup.Group, deps Deps) Handler {

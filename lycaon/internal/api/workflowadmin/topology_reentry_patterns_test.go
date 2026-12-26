@@ -2,6 +2,7 @@ package workflowadmin_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -189,6 +190,17 @@ phases:
 				queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: wfMgr.Policy, Tasks: wfMgr.Fanout})
 				topoRuntime := workertopology.New(records, queue, tasks)
 
+				wfMgr.Phases.PhaseEnterHook = func(enterCtx context.Context, rc *workflowphases.RunContext, def workflowdef.PhaseDef) error {
+					if rc == nil || rc.IsRunStart() || !def.TopologyBound() {
+						return nil
+					}
+					if cur, getErr := wfMgr.Store.Runs.Get(enterCtx, rc.RunID); getErr == nil && cur != nil {
+						cur.CurrentPhase = rc.Phase
+						f.handler.Topology.StartOrchestratedTopologyForRun(enterCtx, rc.SessionID, cur)
+					}
+					return nil
+				}
+
 				run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
 					WorkflowID: wfID, WorkflowVersion: "1.0.0", Request: "test reentry",
 				})
@@ -270,7 +282,7 @@ phases:
 
 				vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 				testutil.FailErr(t, "get final vars", err)
-				out, _ := runstate.DotPathString(vars, "topology_outputs."+tc.stage)
+				out := runstate.TopologyStageOutput(vars, tc.stage)
 				if !strings.Contains(out, "visit-2:") {
 					t.Fatalf("final stage output = %q, want visit-2 result", out)
 				}
@@ -437,5 +449,251 @@ pack:
 	time.Sleep(200 * time.Millisecond)
 	if got := runCalls.Load(); got > 2 {
 		t.Fatalf("orchestrator Run called %d times for undelivered bound stage, want <= 2", got)
+	}
+}
+
+func TestRestoredBatchGetsRequestFieldsOnNewRuntimeForAllFourPatterns(t *testing.T) {
+	for _, tc := range allFourReentryPatterns {
+		for _, dropOne := range []bool{false, true} {
+			mode := "all_present"
+			if dropOne {
+				mode = "one_missing"
+			}
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				wfID := "restore-" + tc.name
+				topoID := "reentry-" + tc.name
+				if tc.name == "fan_out" {
+					topoID = "reentry-fanout"
+				}
+				wfYAML := fmt.Sprintf(`id: %s
+version: 1.0.0
+title: Restore %s
+topology_id: %s
+phases:
+  - id: work
+    bind_topology_stage: %s
+    complete_when: topology_stage_complete
+    advance_when_gate_met: auto
+    next: done
+  - id: done
+    terminal: true
+`, wfID, tc.name, topoID, tc.stage)
+
+				cat := customPatternCatalog(t, wfID, topoID, wfYAML, tc.topologyYAML)
+				prevActive := extpacks.Active()
+				extpacks.SetActive(cat)
+				t.Cleanup(func() { extpacks.SetActive(prevActive) })
+
+				manifest, err := workflowdef.ParseManifestYAML([]byte(wfYAML))
+				testutil.FailErr(t, "parse workflow manifest", err)
+
+				f := newRoutesFixture(t, nil)
+				ctx := t.Context()
+				wfMgr := f.handler.RunControl.Workflows
+				wfMgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{
+					wfID + "@1.0.0": workflowdef.FinalizeManifest(manifest),
+				})
+				condReg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+				testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
+				wfMgr.SetConditionRegistry(condReg)
+
+				sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureOrchestrate)
+				testutil.FailErr(t, "CreateForProject", err)
+
+				sqlDB := f.sessions.DB()
+				records := workerrecords.New(sqlDB)
+				services := worker.NewSQLServices(sqlDB, 10)
+				queue, tasks := services.Queue, services.Tasks
+				queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: wfMgr.Policy, Tasks: wfMgr.Fanout})
+
+				run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
+					WorkflowID: wfID, WorkflowVersion: "1.0.0", Request: "restore after restart",
+				})
+				testutil.FailErr(t, "StartHuman", err)
+
+				// First runtime creates workers and stops before dispatching (simulating restart).
+				firstRT := workertopology.New(records, queue, tasks)
+				stopBeforeDispatch := &hookTopologyWorkers{
+					TopologyWorkers: firstRT,
+					onDispatch: func(_ context.Context, _, _ string, _ *workspace.Binding) (*orchestration.TopologyUnit, error) {
+						return nil, context.Canceled
+					},
+				}
+				agentReg := orchestration.NewMemoryAgentRegistry()
+				testutil.FailErr(t, "load agent registry", orchestration.LoadRequiredAgentRegistry(ctx, agentReg))
+				orch1 := orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
+					Workers: stopBeforeDispatch,
+					Agents:  agentReg,
+					Workflows: &orchestration.WorkflowRunLifecycle{
+						Runs: wfMgr.Store.Runs, Starts: wfMgr.Starts, Controls: wfMgr.Controls, Policy: wfMgr.Policy, Topology: wfMgr.Phases,
+					},
+					Catalog: func() (*extpacks.EffectiveCatalog, error) { return cat, nil },
+				})
+				req := orchestration.RunRequest{
+					SessionID: sess.ID, WorkflowID: wfID, WorkflowVersion: "1.0.0",
+					Input: map[string]any{
+						"project_id": sess.ProjectID, "project_dir": sess.WorkspacePath,
+						"workflow_run_id": run.ID, "workflow_id": run.WorkflowID, "workflow_version": run.WorkflowVersion,
+					},
+				}
+				_, _ = orch1.Run(ctx, req)
+
+				if dropOne {
+					stored, listErr := records.ByWorkflowRun(ctx, run.ID)
+					testutil.FailErr(t, "list stored workers", listErr)
+					if len(stored) == 0 {
+						t.Fatal("expected at least one worker created before restart")
+					}
+					_, delErr := sqlDB.ExecContext(ctx, `DELETE FROM workers WHERE id = ?`, stored[len(stored)-1].ID)
+					testutil.FailErr(t, "delete one worker to simulate partial creation", delErr)
+				}
+
+				// New runtime after restart with empty in-memory batches map and real queue.
+				freshRT := workertopology.New(records, queue, tasks)
+				var checkedPaths []string
+				var mu sync.Mutex
+				freshWorkers := &hookTopologyWorkers{
+					TopologyWorkers: freshRT,
+					onDispatch: func(dCtx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error) {
+						u, dErr := workertopologytest.DispatchAndSettle(dCtx, freshRT, queue, tasks, batchID, unitID, wire.WorkerResult{
+							Status: "complete", Summary: "restored-ok",
+						})
+						if dErr != nil {
+							return nil, dErr
+						}
+						job, ok := tasks.Get(u.JobID)
+						if !ok || job == nil {
+							return nil, fmt.Errorf("dispatched job %q missing", u.JobID)
+						}
+						mu.Lock()
+						checkedPaths = append(checkedPaths, job.WorkspacePath)
+						mu.Unlock()
+						return u, nil
+					},
+				}
+				orch2 := orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
+					Workers: freshWorkers,
+					Agents:  agentReg,
+					Workflows: &orchestration.WorkflowRunLifecycle{
+						Runs: wfMgr.Store.Runs, Starts: wfMgr.Starts, Controls: wfMgr.Controls, Policy: wfMgr.Policy, Topology: wfMgr.Phases,
+					},
+					Catalog: func() (*extpacks.EffectiveCatalog, error) { return cat, nil },
+				})
+				_, err = orch2.Run(ctx, req)
+				testutil.FailErr(t, "run on fresh runtime after restart", err)
+
+				if len(checkedPaths) == 0 {
+					t.Fatal("expected at least one dispatched write-scope worker on fresh runtime")
+				}
+				for _, p := range checkedPaths {
+					if p != sess.WorkspacePath {
+						t.Fatalf("dispatched job WorkspacePath = %q, want %q", p, sess.WorkspacePath)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestStartRequestedWhileMarkHeldRestartsEvenIfFirstReadFails(t *testing.T) {
+	f := newTopologyAdvanceFixture(t, "")
+	ctx := t.Context()
+	wfMgr := f.handler.RunControl.Workflows
+
+	run, err := wfMgr.Starts.StartHuman(ctx, f.sess.ID, wire.StartWorkflowRunRequest{
+		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "mark restart test",
+	})
+	testutil.FailErr(t, "StartHuman bugbash", err)
+
+	var calls atomic.Int32
+	secondStarted := make(chan struct{})
+	firstEntered := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	f.handler.Topology.Orchestrator = runFuncOrchestrator{
+		Orchestrator: f.handler.Topology.Orchestrator,
+		run: func(_ context.Context, _ orchestration.RunRequest) (*orchestration.RunResult, error) {
+			n := calls.Add(1)
+			if n == 1 {
+				close(firstEntered)
+				<-releaseFirst
+				return &orchestration.RunResult{}, nil
+			}
+			if n == 2 {
+				close(secondStarted)
+			}
+			return &orchestration.RunResult{}, nil
+		},
+	}
+
+	// Start 1 acquires the active mark.
+	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, f.sess.ID, run)
+	<-firstEntered
+
+	// Request a second start while the mark is held; no Runs.Get happens on release.
+	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, f.sess.ID, run)
+	close(releaseFirst)
+
+	select {
+	case <-secondStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for mark-remembered restart")
+	}
+	time.Sleep(150 * time.Millisecond)
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("orchestrator calls = %d, want 2 (1 initial + 1 remembered start, none afterwards)", got)
+	}
+
+	// When no start is requested while the mark is held, releasing it starts nothing.
+	calls.Store(0)
+	singleDone := make(chan struct{})
+	f.handler.Topology.Orchestrator = runFuncOrchestrator{
+		Orchestrator: f.handler.Topology.Orchestrator,
+		run: func(_ context.Context, _ orchestration.RunRequest) (*orchestration.RunResult, error) {
+			if calls.Add(1) == 1 {
+				close(singleDone)
+			}
+			return &orchestration.RunResult{}, nil
+		},
+	}
+	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, f.sess.ID, run)
+	<-singleDone
+	time.Sleep(150 * time.Millisecond)
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("orchestrator calls without concurrent start = %d, want 1", got)
+	}
+}
+
+func TestUpdateUnitOnClosedWorkerReturnsErrTopologyUnitNotFound(t *testing.T) {
+	f := newTopologyAdvanceFixture(t, "")
+	ctx := t.Context()
+	wfMgr := f.handler.RunControl.Workflows
+	sqlDB := f.sessions.DB()
+	records := workerrecords.New(sqlDB)
+	services := worker.NewSQLServices(sqlDB, 4)
+	rt := workertopology.New(records, services.Queue, services.Tasks)
+
+	run, err := wfMgr.Starts.StartHuman(ctx, f.sess.ID, wire.StartWorkflowRunRequest{
+		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "update closed worker",
+	})
+	testutil.FailErr(t, "StartHuman bugbash", err)
+
+	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
+		SessionID: f.sess.ID, ProjectID: f.project.ID, WorkflowRunID: run.ID,
+	}, []orchestration.TopologyUnit{{
+		WorkID: "triage", AgentType: "implementer", Prompt: "initial prompt", Phase: "triage",
+	}})
+	testutil.FailErr(t, "CreateBatch", err)
+
+	// Read the unit, then close its worker before UpdateUnit updates its prompt.
+	unit, err := rt.GetUnit(ctx, batch.ID, units[0].ID)
+	testutil.FailErr(t, "GetUnit", err)
+	actor := workerrecords.Actor{SessionID: f.sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: "test"}
+	_, err = records.Close(ctx, actor, workerrecords.Op{ID: "close-before-update"}, unit.WorkerID, workerrecords.CloseSuperseded)
+	testutil.FailErr(t, "close worker before UpdateUnit", err)
+
+	unit.Prompt = "updated prompt from InputFrom"
+	err = rt.UpdateUnit(ctx, batch.ID, *unit)
+	if !errors.Is(err, orchestration.ErrTopologyUnitNotFound) {
+		t.Fatalf("UpdateUnit on closed worker err = %v, want errors.Is(ErrTopologyUnitNotFound)", err)
 	}
 }

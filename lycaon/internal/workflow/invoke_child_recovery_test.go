@@ -125,8 +125,8 @@ func TestServeRecoveryHoldsEditedPlanRunWhileHealthyRunContinuesAndReapproves(t 
 	if got1.Status != api.WorkflowRunStatusPaused {
 		t.Fatalf("run1 status = %q, want paused", got1.Status)
 	}
-	if !strings.Contains(got1.PauseReason, runstate.ErrInheritedBlueprintNotApproved.Error()) {
-		t.Fatalf("run1 pause_reason = %q, want %q", got1.PauseReason, runstate.ErrInheritedBlueprintNotApproved.Error())
+	if got1.PauseReason != PauseReasonRecoveryHeld {
+		t.Fatalf("run1 pause_reason = %q, want %q", got1.PauseReason, PauseReasonRecoveryHeld)
 	}
 
 	// After a new approval of the edited blueprint, run1 stays paused until
@@ -259,8 +259,8 @@ func TestServeRecoveryHoldsBrokenEndedChildParentWhileHealthyParentResumes(t *te
 	// Broken parent1 was held with its error reason instead of blocking startup.
 	got1, err := wfStore.Runs.Get(ctx, parent1.ID)
 	testutil.FailErr(t, "get parent1 after recovery", err)
-	if got1.Status != api.WorkflowRunStatusPaused || strings.TrimSpace(got1.PauseReason) == "" {
-		t.Fatalf("parent1 after recovery = status:%q reason:%q, want paused with non-empty reason", got1.Status, got1.PauseReason)
+	if got1.Status != api.WorkflowRunStatusPaused || got1.PauseReason != PauseReasonRecoveryHeld {
+		t.Fatalf("parent1 after recovery = status:%q reason:%q, want paused with %q", got1.Status, got1.PauseReason, PauseReasonRecoveryHeld)
 	}
 }
 
@@ -368,8 +368,8 @@ func TestRecoveryHoldPreservesSavedVarsWhenVarsReadFails(t *testing.T) {
 
 	got, err := wfStore.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "get held run", err)
-	if got.Status != api.WorkflowRunStatusPaused || !strings.Contains(got.PauseReason, readErr.Error()) {
-		t.Fatalf("held run = (%q, %q), want paused with %q", got.Status, got.PauseReason, readErr.Error())
+	if got.Status != api.WorkflowRunStatusPaused || got.PauseReason != PauseReasonRecoveryHeld {
+		t.Fatalf("held run = (%q, %q), want paused with %q", got.Status, got.PauseReason, PauseReasonRecoveryHeld)
 	}
 
 	var varsAfter string

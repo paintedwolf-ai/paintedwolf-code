@@ -4,6 +4,7 @@ package workertopology
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -103,6 +104,24 @@ func (r *Runtime) CreateBatch(
 	stored := batch
 	if existing, ok := r.batches[stored.ID]; ok && strings.TrimSpace(stored.WorkflowRunID) != "" {
 		r.units[stored.ID] = append(r.units[stored.ID], createdUnits...)
+		if stored.WorkspacePath != "" {
+			existing.WorkspacePath = stored.WorkspacePath
+		}
+		if stored.WorkspaceMode != "" {
+			existing.WorkspaceMode = stored.WorkspaceMode
+		}
+		if stored.Task != "" {
+			existing.Task = stored.Task
+		}
+		if stored.Pattern != "" {
+			existing.Pattern = stored.Pattern
+		}
+		if stored.WorkflowID != "" {
+			existing.WorkflowID = stored.WorkflowID
+		}
+		if stored.WorkflowVersion != "" {
+			existing.WorkflowVersion = stored.WorkflowVersion
+		}
 		existing.Status = computeBatchStatus(r.units[stored.ID], existing.Status)
 		stored = *existing
 	} else {
@@ -160,26 +179,6 @@ func (r *Runtime) BatchByWorkflowRun(ctx context.Context, workflowRunID string) 
 		WorkflowRunID: workflowRunID,
 		BlueprintPath: bound[0].BlueprintPath,
 		Status:        computeBatchStatus(units, orchestration.TopologyBatchActive),
-	}
-	if existing, ok := r.batches[batchID]; ok {
-		if existing.WorkspacePath != "" {
-			batch.WorkspacePath = existing.WorkspacePath
-		}
-		if existing.WorkspaceMode != "" {
-			batch.WorkspaceMode = existing.WorkspaceMode
-		}
-		if existing.Task != "" {
-			batch.Task = existing.Task
-		}
-		if existing.Pattern != "" {
-			batch.Pattern = existing.Pattern
-		}
-		if existing.WorkflowID != "" {
-			batch.WorkflowID = existing.WorkflowID
-		}
-		if existing.WorkflowVersion != "" {
-			batch.WorkflowVersion = existing.WorkflowVersion
-		}
 	}
 	r.batches[batchID] = &batch
 	r.units[batchID] = units
@@ -355,12 +354,15 @@ func (r *Runtime) UpdateUnit(ctx context.Context, batchID string, unit orchestra
 	}
 	r.mu.Unlock()
 	if !ok || idx < 0 {
-		return fmt.Errorf("topology unit %q not found in batch %q", unit.ID, batchID)
+		return fmt.Errorf("topology unit %q not found in batch %q: %w", unit.ID, batchID, orchestration.ErrTopologyUnitNotFound)
 	}
 	if strings.TrimSpace(unit.Prompt) != "" && unit.Prompt != prevPrompt && unit.WorkerID != "" {
 		actor := coordinatorActorForSession(sessionID)
 		op := workerrecords.Op{ID: "topology:" + batchID + ":brief:" + unit.ID + ":" + uuid.NewString()}
 		if _, err := r.Records.SetCharter(ctx, actor, op, unit.WorkerID, api.WorkerTaskCharter{Goal: unit.Prompt}); err != nil {
+			if errors.Is(err, workerrecords.ErrWorkerClosed) {
+				return fmt.Errorf("topology unit %q closed in batch %q: %w", unit.ID, batchID, orchestration.ErrTopologyUnitNotFound)
+			}
 			return err
 		}
 	}

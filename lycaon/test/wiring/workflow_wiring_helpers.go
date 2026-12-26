@@ -159,10 +159,9 @@ func scaffoldTopologyOutput(t *testing.T, mgr *workflow.RunManager, runID, stage
 	t.Helper()
 	vars, err := mgr.Store.Runs.GetScaffoldVars(context.Background(), runID)
 	testutil.FailErr(t, "GetScaffoldVars", err)
-	outputs, _ := vars["topology_outputs"].(map[string]any)
-	text, _ := outputs[stage].(string)
-	if strings.TrimSpace(text) == "" {
-		t.Fatalf("topology_outputs.%s missing", stage)
+	text := runstate.TopologyStageOutput(vars, stage)
+	if text == "" {
+		t.Fatalf("topology_stages.%s.output missing", stage)
 	}
 	return text
 }
@@ -315,12 +314,7 @@ func satisfyWorkerCycleAndAdvance(t *testing.T, h *Harness, ctx context.Context,
 	testutil.FailErr(t, "GetScaffoldVars execute", err)
 	vars = workflow.SetWorkerCycleEvalVars(vars, "job-stub", "complete")
 	vars["fanout_settled"] = true
-	vars["topology_outputs"] = map[string]any{
-		orchestration.TopologyBindStageFanOut: "wiring stub fanout evidence",
-	}
-	vars["topology_stages"] = map[string]any{
-		orchestration.TopologyBindStageFanOut: map[string]any{"complete": true},
-	}
+	vars = runstate.MarkTopologyStage(vars, orchestration.TopologyBindStageFanOut, "wiring stub fanout evidence")
 	if err := h.Workflows.Manager.Store.State.UpdateVars(ctx, run, dir, vars); err != nil {
 		testutil.FailErr(t, "UpdateVars execute", err)
 	}

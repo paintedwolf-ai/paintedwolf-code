@@ -38,19 +38,22 @@ func (o *OrchestratorImpl) ensureWorkflowBatch(
 		if err != nil {
 			return "", nil, err
 		}
+		var missingUnits []TopologyUnit
 		if len(restored.Missing) > 0 {
 			if strings.TrimSpace(batch.ProjectID) == "" {
 				return "", nil, fmt.Errorf("project_id required in RunRequest.Input")
 			}
-			missingUnits := make([]TopologyUnit, len(restored.Missing))
+			missingUnits = make([]TopologyUnit, len(restored.Missing))
 			for i, key := range restored.Missing {
 				missingUnits[i] = buildUnit(key)
 			}
-			batch.ID = batchID
-			_, createdUnits, err := o.workers.CreateBatch(ctx, batch, missingUnits)
-			if err != nil {
-				return "", nil, err
-			}
+		}
+		batch.ID = batchID
+		_, createdUnits, err := o.workers.CreateBatch(ctx, batch, missingUnits)
+		if err != nil {
+			return "", nil, err
+		}
+		if len(restored.Missing) > 0 {
 			for i, key := range restored.Missing {
 				state.stageUnits[key] = createdUnits[i].ID
 			}
