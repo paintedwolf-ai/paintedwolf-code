@@ -263,7 +263,8 @@ func TestProgressCanonicalTrajectoryTokenReduction(t *testing.T) {
 		}
 		snap, err := store.Snapshot(ctx, "root-1")
 		contractcheck.FailErr(t, "snapshot turn", err)
-		snap.Reconciliation = reconciler.Reconciliation("root-1")
+		snap.Reconciliation, err = reconciler.Reconciliation(ctx, "root-1")
+		contractcheck.FailErr(t, "reconcile turn", err)
 		snapJSON, err := json.Marshal(progress.ForRequest("root-1", snap))
 		contractcheck.FailErr(t, "marshal snapshot", err)
 		dmlSnapshotBytes += len(snapJSON)
