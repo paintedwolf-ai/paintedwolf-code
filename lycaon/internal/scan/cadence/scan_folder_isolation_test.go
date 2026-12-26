@@ -169,6 +169,11 @@ func TestUnnamedBaselineBeyondLimitEqualTimestampsAndVisibilityError(t *testing.
 				INSERT INTO assessment_scan_bindings (assessment_id, scan_id, created_at) VALUES (?, ?, ?)
 			`, passID, scanID, ts)
 			testutil.FailErr(t, "bind foreign scan", err)
+			_, err = tx.ExecContext(t.Context(), `
+				INSERT INTO scan_run_facts (scan_id, assessment_id, target_kind, execution_manifest_json, execution_fingerprint, fingerprint_scheme, coverage_status, finding_set_id)
+				VALUES (?, ?, 'full', '{}', 'exec-f', 'security-finding-v1', 'complete', '')
+			`, scanID, passID)
+			testutil.FailErr(t, "insert foreign scan facts", err)
 		}
 		testutil.FailErr(t, "commit foreign scans", tx.Commit())
 
