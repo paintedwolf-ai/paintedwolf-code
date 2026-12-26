@@ -6,6 +6,7 @@ package workerroster
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -156,6 +157,31 @@ func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker,
 		out = append(out, boardWorkerFromRow(row))
 	}
 	return out, nil
+}
+
+// BoardWorker returns one open worker's board row in sessionID without reading
+// sibling workers.
+func (s Source) BoardWorker(ctx context.Context, sessionID, workerID string) (api.BoardWorker, bool, error) {
+	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
+	w, err := s.Reader.Records.Worker(ctx, actor, workerID)
+	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
+		return api.BoardWorker{}, false, nil
+	}
+	if err != nil {
+		return api.BoardWorker{}, false, err
+	}
+	snap, err := s.Reader.ReadBounded(ctx, actor, w, MaxRoundPathScan)
+	if err != nil {
+		return api.BoardWorker{}, false, err
+	}
+	if snap.View.State == workerstate.Closed {
+		return api.BoardWorker{}, false, nil
+	}
+	row, err := s.row(ctx, actor, snap)
+	if err != nil {
+		return api.BoardWorker{}, false, err
+	}
+	return boardWorkerFromRow(row), true, nil
 }
 
 // AllRecords returns every worker in the session (open and closed) paired with

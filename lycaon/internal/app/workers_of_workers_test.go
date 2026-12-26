@@ -407,6 +407,99 @@ func assertNestedCoordinationRecords(t *testing.T, tree *nestedWorkerTree) {
 	checkRecords("v2", "sess-v2", "sess-w2", byName["v2"].workerID, true, []string{"v2"})
 }
 
+func TestDamagedNeighborJobDoesNotBreakWorkerReportsOrPaths(t *testing.T) {
+	tree := setupNestedWorkerTree(t)
+	ctx := t.Context()
+	sqlDB, recStore, byName := tree.sqlDB, tree.recStore, tree.byName
+	services := worker.NewSQLServices(sqlDB, 2)
+
+	// Corrupt neighbor w2's job JSON in sess-root.
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET result_json = '{not-json' WHERE id = ?`, byName["w2"].jobID); err != nil {
+		t.Fatalf("corrupt neighbor job: %v", err)
+	}
+
+	boardCalls := map[string]int{}
+	roster := appWorkerRosterSource{
+		projectID: testdbseed.DefaultProjectID,
+		tasks:     services.Tasks,
+		records:   recStore,
+		namedWorkers: func(_ context.Context, sessionID string) ([]api.BoardWorker, error) {
+			boardCalls[sessionID]++
+			if sessionID == "sess-root" {
+				t.Fatalf("unexpected BoardWorkers scan of parent session %s", sessionID)
+			}
+			var out []api.BoardWorker
+			for _, n := range tree.nodes {
+				if n.parentID != sessionID {
+					continue
+				}
+				out = append(out, api.BoardWorker{
+					WorkerID: n.workerID, Name: n.name, ChildSessionID: n.sessionID,
+					State: api.WorkerStateWorking, LatestJobID: n.jobID,
+					ReadPaths: []string{"read/" + n.name + ".go"},
+				})
+			}
+			return out, nil
+		},
+		boardWorker: func(_ context.Context, sessionID, workerID string) (api.BoardWorker, bool, error) {
+			for _, n := range tree.nodes {
+				if n.parentID == sessionID && n.workerID == workerID {
+					return api.BoardWorker{
+						WorkerID: n.workerID, Name: n.name, ChildSessionID: n.sessionID,
+						State: api.WorkerStateWorking, LatestJobID: n.jobID,
+						ReadPaths: []string{"read/" + n.name + ".go"},
+					}, true, nil
+				}
+			}
+			return api.BoardWorker{}, false, nil
+		},
+	}
+
+	readers := &recordrelations.Readers{}
+	coordinationrecords.Bind(readers, coordinationrecords.Deps{
+		SessionID:       "sess-w1",
+		ParentSessionID: "sess-root",
+		RootSessionID:   "sess-root",
+		IsWorker:        true,
+		WorkerID:        byName["w1"].workerID,
+		VisibleRoots:    map[string]bool{"root-vis": true},
+		Workers:         roster,
+	})
+
+	reports, _, err := readers.WorkerReports(ctx, recordrelations.Request{})
+	testutil.FailErr(t, "w1 worker_reports with damaged neighbor", err)
+	gotReports := map[string]bool{}
+	for _, row := range reports {
+		gotReports[row.TaskId] = true
+	}
+	if !gotReports[byName["w1"].jobID] || !gotReports[byName["v1"].jobID] || len(gotReports) != 2 {
+		t.Fatalf("w1 worker_reports = %v, want only w1 and v1", gotReports)
+	}
+
+	paths, _, err := readers.WorkerPaths(ctx, recordrelations.Request{})
+	testutil.FailErr(t, "w1 worker_paths with damaged neighbor", err)
+	gotReadPaths := map[string]bool{}
+	for _, row := range paths {
+		if row.Kind == "read" {
+			gotReadPaths[row.TaskId+":"+row.Path] = true
+		}
+	}
+	if !gotReadPaths[byName["w1"].jobID+":read/w1.go"] || !gotReadPaths[byName["v1"].jobID+":read/v1.go"] {
+		t.Fatalf("w1 read paths = %v, want w1 and v1 board read paths", gotReadPaths)
+	}
+
+	// Corrupt direct child v1's job JSON; reads within reach must fail.
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET result_json = '{not-json' WHERE id = ?`, byName["v1"].jobID); err != nil {
+		t.Fatalf("corrupt child job: %v", err)
+	}
+	if _, _, err := readers.WorkerReports(ctx, recordrelations.Request{}); err == nil {
+		t.Fatal("w1 worker_reports with damaged child succeeded, want error")
+	}
+	if _, _, err := readers.WorkerPaths(ctx, recordrelations.Request{}); err == nil {
+		t.Fatal("w1 worker_paths with damaged child succeeded, want error")
+	}
+}
+
 type stubWaitJobs struct{}
 
 func (stubWaitJobs) Lookup(context.Context, string) (*api.WorkerTask, bool) { return nil, false }

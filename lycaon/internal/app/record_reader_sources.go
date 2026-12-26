@@ -24,6 +24,7 @@ import (
 type appWorkerRosterSource struct {
 	projectID    string
 	namedWorkers func(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
+	boardWorker  func(ctx context.Context, sessionID, workerID string) (api.BoardWorker, bool, error)
 	allWorkers   func(ctx context.Context, sessionID string) ([]workerroster.WorkerRecord, error)
 	tasks        *worker.TaskReads
 	records      *workerrecords.Store
@@ -32,11 +33,13 @@ type appWorkerRosterSource struct {
 
 func (r recordReaders) newWorkerRosterSource(projectID string) coordinationrecords.WorkerRosterSource {
 	var named func(context.Context, string) ([]api.BoardWorker, error)
+	var boardWorker func(context.Context, string, string) (api.BoardWorker, bool, error)
 	var allWorkers func(context.Context, string) ([]workerroster.WorkerRecord, error)
 	if r.boards != nil {
 		if r.boards.Snapshot != nil {
 			named = r.boards.Snapshot.NamedWorkers
 		}
+		boardWorker = r.boards.BoardWorker
 		allWorkers = r.boards.AllWorkerRecords
 	}
 	var tasks *worker.TaskReads
@@ -49,12 +52,13 @@ func (r recordReaders) newWorkerRosterSource(projectID string) coordinationrecor
 	if r.sessions != nil && r.sessions.Manager != nil && r.sessions.Manager.Workers != nil && r.sessions.Manager.Workers.Workspaces != nil {
 		reservations = r.sessions.Manager.Workers.Workspaces.Reservations
 	}
-	if named == nil && allWorkers == nil && tasks == nil && records == nil && reservations == nil {
+	if named == nil && boardWorker == nil && allWorkers == nil && tasks == nil && records == nil && reservations == nil {
 		return nil
 	}
 	return appWorkerRosterSource{
 		projectID:    projectID,
 		namedWorkers: named,
+		boardWorker:  boardWorker,
 		allWorkers:   allWorkers,
 		tasks:        tasks,
 		records:      records,
@@ -67,6 +71,13 @@ func (s appWorkerRosterSource) BoardWorkers(ctx context.Context, sessionID strin
 		return nil, nil
 	}
 	return s.namedWorkers(ctx, sessionID)
+}
+
+func (s appWorkerRosterSource) BoardWorker(ctx context.Context, sessionID, workerID string) (api.BoardWorker, bool, error) {
+	if s.boardWorker == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(workerID) == "" {
+		return api.BoardWorker{}, false, nil
+	}
+	return s.boardWorker(ctx, sessionID, workerID)
 }
 
 func (s appWorkerRosterSource) WorkerStates(ctx context.Context, sessionID string) ([]coordinationrecords.WorkerStateRecord, error) {
@@ -96,6 +107,13 @@ func (s appWorkerRosterSource) WorkerTasks(ctx context.Context, sessionID string
 		return nil, nil
 	}
 	return s.tasks.ListBySession(ctx, s.projectID, sessionID)
+}
+
+func (s appWorkerRosterSource) WorkerTasksForWorker(ctx context.Context, parentSessionID, workerID string) ([]api.WorkerTask, error) {
+	if s.tasks == nil || strings.TrimSpace(parentSessionID) == "" || strings.TrimSpace(workerID) == "" {
+		return nil, nil
+	}
+	return s.tasks.ListByWorker(ctx, s.projectID, parentSessionID, workerID)
 }
 
 func (s appWorkerRosterSource) WorkerRecords(ctx context.Context, sessionID string) ([]workerrecords.Worker, error) {

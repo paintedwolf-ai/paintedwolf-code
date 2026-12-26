@@ -152,10 +152,16 @@ type WorkerStateRecord struct {
 // WorkerRosterSource supplies the session's workers, rounds, jobs, and reservations.
 type WorkerRosterSource interface {
 	BoardWorkers(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
+	// BoardWorker returns one open worker's board row in sessionID without
+	// reading sibling workers.
+	BoardWorker(ctx context.Context, sessionID, workerID string) (api.BoardWorker, bool, error)
 	// WorkerStates returns every worker in sessionID (open and closed) paired
 	// with its board row derived from workerstate at the same snapshot.
 	WorkerStates(ctx context.Context, sessionID string) ([]WorkerStateRecord, error)
 	WorkerTasks(ctx context.Context, sessionID string) ([]api.WorkerTask, error)
+	// WorkerTasksForWorker returns jobs belonging to one worker under
+	// parentSessionID without reading sibling workers' jobs.
+	WorkerTasksForWorker(ctx context.Context, parentSessionID, workerID string) ([]api.WorkerTask, error)
 	WorkerRecords(ctx context.Context, sessionID string) ([]workerrecords.Worker, error)
 	// WorkerRounds returns one worker's rounds, messages, and per-message read
 	// states captured at a single point in time.

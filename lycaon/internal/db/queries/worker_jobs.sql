@@ -351,6 +351,19 @@ WHERE parent_session_id = sqlc.arg(parent_session_id)
   AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
 ORDER BY created_at, id;
 
+-- name: ListWorkerJobsByWorker :many
+SELECT j.id, j.project_id, j.workspace_root_id, j.workspace_path, j.workspace_key, j.delegation_id, j.leg_id, j.parent_session_id, j.source_tool_call_id, j.source_args_digest, j.child_session_id, j.workflow_run_id, j.workflow_phase, j.workflow_work_id,
+       j.execution_target, j.runner_id, j.claimed_by, j.claim_token, j.attempt, j.heartbeat_at, j.lease_expires_at,
+       j.agent_type, j.status, j.spawn_reason, j.prompt, j.brief, j.files_json, j.scope_json, j.result_json,
+       j.error, j.failure_json, j.created_at, j.started_at, j.completed_at, j.workspace_baseline_id, j.workspace_overlay_id, j.workspace_relpath, j.merge_status,
+       j.overlay_id, j.max_tool_loops, j.budget_request_json, j.tool_loops_used, j.tool_calls_used,
+       j.cancel_requested_at, j.merge_claim_token, j.merge_heartbeat_at, j.merge_lease_expires_at
+FROM worker_jobs j
+JOIN worker_rounds r ON r.job_id = j.id
+WHERE r.worker_id = sqlc.arg(worker_id)
+  AND j.parent_session_id = sqlc.arg(parent_session_id)
+ORDER BY j.created_at, j.id;
+
 -- name: ListWorkerJobIDsInSessionFamily :many
 WITH RECURSIVE family(id) AS (
     SELECT sessions.id FROM sessions WHERE sessions.id = sqlc.arg(root_session_id)

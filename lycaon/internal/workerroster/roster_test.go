@@ -562,3 +562,27 @@ func TestBoardReadsConstantRowsWithLongHistory(t *testing.T) {
 		t.Fatalf("board read %d SQL rows for a 200-message history, want <= 25 (narrow count query, not full history)", got)
 	}
 }
+
+func TestBoardWorkerReadsOnlyTargetWorker(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	w1 := f.create(t, "alpha", "child-alpha")
+	f.admit(t, w1, "job-alpha-1", api.WorkerStatusRunning)
+	f.touches["job-alpha-1"] = []string{"pkg/a.go"}
+
+	wClosed := f.create(t, "beta", "child-beta")
+	testutil.FailErr(t, "close beta", f.records.Close(ctx, f.coord, workerrecords.Op{ID: "close-beta"}, wClosed, "done"))
+
+	bw, ok, err := f.source.BoardWorker(ctx, "coord", w1)
+	testutil.FailErr(t, "BoardWorker open", err)
+	if !ok || bw.WorkerID != w1 || bw.LatestJobID != "job-alpha-1" || !slices.Equal(bw.ReadPaths, []string{"pkg/a.go"}) {
+		t.Fatalf("BoardWorker open = (%+v, %v), want alpha with pkg/a.go", bw, ok)
+	}
+
+	if _, ok, err := f.source.BoardWorker(ctx, "coord", wClosed); err != nil || ok {
+		t.Fatalf("BoardWorker closed = (%v, %v), want (false, nil)", ok, err)
+	}
+	if _, ok, err := f.source.BoardWorker(ctx, "coord", "missing-worker"); err != nil || ok {
+		t.Fatalf("BoardWorker missing = (%v, %v), want (false, nil)", ok, err)
+	}
+}

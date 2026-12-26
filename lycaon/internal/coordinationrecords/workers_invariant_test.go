@@ -37,6 +37,10 @@ func (s *realRosterSource) BoardWorkers(ctx context.Context, sessionID string) (
 	return s.roster.Board(ctx, sessionID)
 }
 
+func (s *realRosterSource) BoardWorker(ctx context.Context, sessionID, workerID string) (api.BoardWorker, bool, error) {
+	return s.roster.BoardWorker(ctx, sessionID, workerID)
+}
+
 func (s *realRosterSource) WorkerStates(ctx context.Context, sessionID string) ([]coordinationrecords.WorkerStateRecord, error) {
 	rows, err := s.roster.AllRecords(ctx, sessionID)
 	if err != nil {
@@ -50,6 +54,10 @@ func (s *realRosterSource) WorkerStates(ctx context.Context, sessionID string) (
 }
 
 func (s *realRosterSource) WorkerTasks(context.Context, string) ([]api.WorkerTask, error) {
+	return nil, nil
+}
+
+func (s *realRosterSource) WorkerTasksForWorker(context.Context, string, string) ([]api.WorkerTask, error) {
 	return nil, nil
 }
 

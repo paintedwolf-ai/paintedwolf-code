@@ -2023,6 +2023,96 @@ func (q *Queries) ListWorkerJobs(ctx context.Context, statusesJson string) ([]Wo
 	return items, nil
 }
 
+const listWorkerJobsByWorker = `-- name: ListWorkerJobsByWorker :many
+SELECT j.id, j.project_id, j.workspace_root_id, j.workspace_path, j.workspace_key, j.delegation_id, j.leg_id, j.parent_session_id, j.source_tool_call_id, j.source_args_digest, j.child_session_id, j.workflow_run_id, j.workflow_phase, j.workflow_work_id,
+       j.execution_target, j.runner_id, j.claimed_by, j.claim_token, j.attempt, j.heartbeat_at, j.lease_expires_at,
+       j.agent_type, j.status, j.spawn_reason, j.prompt, j.brief, j.files_json, j.scope_json, j.result_json,
+       j.error, j.failure_json, j.created_at, j.started_at, j.completed_at, j.workspace_baseline_id, j.workspace_overlay_id, j.workspace_relpath, j.merge_status,
+       j.overlay_id, j.max_tool_loops, j.budget_request_json, j.tool_loops_used, j.tool_calls_used,
+       j.cancel_requested_at, j.merge_claim_token, j.merge_heartbeat_at, j.merge_lease_expires_at
+FROM worker_jobs j
+JOIN worker_rounds r ON r.job_id = j.id
+WHERE r.worker_id = ?1
+  AND j.parent_session_id = ?2
+ORDER BY j.created_at, j.id
+`
+
+type ListWorkerJobsByWorkerParams struct {
+	WorkerID        string         `json:"worker_id"`
+	ParentSessionID sql.NullString `json:"parent_session_id"`
+}
+
+func (q *Queries) ListWorkerJobsByWorker(ctx context.Context, arg ListWorkerJobsByWorkerParams) ([]WorkerJobs, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerJobsByWorker, arg.WorkerID, arg.ParentSessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WorkerJobs
+	for rows.Next() {
+		var i WorkerJobs
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.WorkspaceRootID,
+			&i.WorkspacePath,
+			&i.WorkspaceKey,
+			&i.DelegationID,
+			&i.LegID,
+			&i.ParentSessionID,
+			&i.SourceToolCallID,
+			&i.SourceArgsDigest,
+			&i.ChildSessionID,
+			&i.WorkflowRunID,
+			&i.WorkflowPhase,
+			&i.WorkflowWorkID,
+			&i.ExecutionTarget,
+			&i.RunnerID,
+			&i.ClaimedBy,
+			&i.ClaimToken,
+			&i.Attempt,
+			&i.HeartbeatAt,
+			&i.LeaseExpiresAt,
+			&i.AgentType,
+			&i.Status,
+			&i.SpawnReason,
+			&i.Prompt,
+			&i.Brief,
+			&i.FilesJson,
+			&i.ScopeJson,
+			&i.ResultJson,
+			&i.Error,
+			&i.FailureJson,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.WorkspaceBaselineID,
+			&i.WorkspaceOverlayID,
+			&i.WorkspaceRelpath,
+			&i.MergeStatus,
+			&i.OverlayID,
+			&i.MaxToolLoops,
+			&i.BudgetRequestJson,
+			&i.ToolLoopsUsed,
+			&i.ToolCallsUsed,
+			&i.CancelRequestedAt,
+			&i.MergeClaimToken,
+			&i.MergeHeartbeatAt,
+			&i.MergeLeaseExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkerJobsForBranchRetention = `-- name: ListWorkerJobsForBranchRetention :many
 SELECT id, project_id, status, merge_status, workspace_overlay_id, workspace_relpath
 FROM worker_jobs

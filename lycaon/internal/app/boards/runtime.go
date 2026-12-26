@@ -27,6 +27,7 @@ type ResourceTracker interface {
 type Runtime struct {
 	Snapshot         *board.SnapshotBuilder
 	AllWorkerRecords func(ctx context.Context, sessionID string) ([]workerroster.WorkerRecord, error)
+	BoardWorker      func(ctx context.Context, sessionID, workerID string) (api.BoardWorker, bool, error)
 	Findings         *findings.SQLStore
 	WorkerRecords    *workerrecords.Store
 	WorkerMessages   *workermessaging.Delivery

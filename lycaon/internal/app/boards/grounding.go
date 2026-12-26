@@ -281,6 +281,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		r.Snapshot.NamedWorkers = roster.Board
 	}
 	r.AllWorkerRecords = roster.AllRecords
+	r.BoardWorker = roster.BoardWorker
 	r.deps.Sessions.Manager.SetWorkerResultNotices(roster.ResultNotice)
 	r.deps.Sessions.Manager.SetWorkerResultFacts(roster.ResultFacts)
 	records := r.WorkerRecords

@@ -338,12 +338,12 @@ func (d Deps) visibleWorkerTasks(ctx context.Context) ([]api.WorkerTask, error) 
 	seen := map[string]bool{}
 	var out []api.WorkerTask
 	if d.IsWorker {
-		parentTasks, err := d.Workers.WorkerTasks(ctx, d.selfParentSession())
+		parentTasks, err := d.Workers.WorkerTasksForWorker(ctx, d.selfParentSession(), workerID)
 		if err != nil {
 			return nil, err
 		}
 		for _, task := range parentTasks {
-			if strings.TrimSpace(task.WorkerRecordID) != workerID || seen[task.ID] {
+			if seen[task.ID] {
 				continue
 			}
 			seen[task.ID] = true
@@ -468,8 +468,12 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 		return nil, err
 	}
 	if d.IsWorker && d.selfParentSession() != d.readerSession() {
-		if err := addBoardReadPaths(d.selfParentSession()); err != nil {
+		bw, ok, err := d.Workers.BoardWorker(ctx, d.selfParentSession(), workerID)
+		if err != nil {
 			return nil, err
+		}
+		if ok && bw.LatestJobID != "" && len(bw.ReadPaths) > 0 {
+			readPathsByJob[bw.LatestJobID] = bw.ReadPaths
 		}
 	}
 	filterTaskID, _ := req.Equal["task_id"].(string)

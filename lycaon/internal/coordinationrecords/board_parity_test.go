@@ -26,6 +26,14 @@ type stubWorkerSource struct {
 func (s *stubWorkerSource) BoardWorkers(_ context.Context, _ string) ([]api.BoardWorker, error) {
 	return s.workers, nil
 }
+func (s *stubWorkerSource) BoardWorker(_ context.Context, _ string, workerID string) (api.BoardWorker, bool, error) {
+	for _, bw := range s.workers {
+		if bw.WorkerID == workerID {
+			return bw, true, nil
+		}
+	}
+	return api.BoardWorker{}, false, nil
+}
 func (s *stubWorkerSource) WorkerStates(_ context.Context, _ string) ([]WorkerStateRecord, error) {
 	byID := map[string]api.BoardWorker{}
 	for _, bw := range s.workers {
@@ -39,6 +47,15 @@ func (s *stubWorkerSource) WorkerStates(_ context.Context, _ string) ([]WorkerSt
 }
 func (s *stubWorkerSource) WorkerTasks(_ context.Context, _ string) ([]api.WorkerTask, error) {
 	return s.tasks, nil
+}
+func (s *stubWorkerSource) WorkerTasksForWorker(_ context.Context, _ string, workerID string) ([]api.WorkerTask, error) {
+	var out []api.WorkerTask
+	for _, task := range s.tasks {
+		if task.WorkerRecordID == workerID {
+			out = append(out, task)
+		}
+	}
+	return out, nil
 }
 func (s *stubWorkerSource) WorkerRecords(_ context.Context, _ string) ([]workerrecords.Worker, error) {
 	return s.records, nil
