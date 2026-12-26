@@ -260,7 +260,7 @@ func TestPackBoardToolCarriesChangedSummaryNotChangedPaths(t *testing.T) {
 				}}, nil
 			},
 		},
-		OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) *api.OverlayMergePlan {
+		OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) (*api.OverlayMergePlan, error) {
 			return &api.OverlayMergePlan{
 				PendingCount:    1,
 				PromoteSequence: []string{"r-builder"},
@@ -270,7 +270,7 @@ func TestPackBoardToolCarriesChangedSummaryNotChangedPaths(t *testing.T) {
 					AgentType:    "implementer",
 					ChangedPaths: allPaths,
 				}},
-			}
+			}, nil
 		},
 		ChangedSummary: func(jobID string) (*api.ChangedPathSummary, bool) {
 			if jobID == "job-3574" {
@@ -350,7 +350,7 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 				Paths:    []api.WorkerPromotePathStatus{{Path: longPaths[0], Status: api.WorkerPromotePathOutcomeClean}},
 			}}
 		},
-		OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) *api.OverlayMergePlan {
+		OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) (*api.OverlayMergePlan, error) {
 			return &api.OverlayMergePlan{
 				PendingCount:    1,
 				PromoteSequence: []string{"r-old"},
@@ -363,7 +363,7 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 					CleanPaths:    longPaths,
 					ConflictPaths: longPaths,
 				}},
-			}
+			}, nil
 		},
 		ChangedSummary: func(jobID string) (*api.ChangedPathSummary, bool) {
 			if jobID == "job-newer" {
@@ -576,5 +576,27 @@ func TestPackBoardToolForensicBoundsLargeChangeReportAndNestedPaths(t *testing.T
 	}
 	if len(ft.Files)+ft.FilesOmitted != 60 || len(ft.Scope.Paths)+ft.Scope.PathsOmitted != 63 {
 		t.Fatalf("forensic files/scope.paths not bounded: files=%d+%d scope=%d+%d", len(ft.Files), ft.FilesOmitted, len(ft.Scope.Paths), ft.Scope.PathsOmitted)
+	}
+}
+
+func TestPackBoardToolPropagatesMergePlanError(t *testing.T) {
+	reg := tools.NewDefaultRegistry()
+	wantErr := errors.New("roster read failed")
+	testutil.FailErr(t, "register board tools", RegisterBoardTools(reg, ToolDeps{
+		Builder: &SnapshotBuilder{
+			Tasks: workertest.NewTasks(t, 10, testdbseed.DefaultProjectID),
+			Repo:  repotest.NewProvider(t),
+		},
+		OverlayMergePlan: func(context.Context, string, []api.WorkerTask) (*api.OverlayMergePlan, error) {
+			return nil, wantErr
+		},
+	}))
+	dir := t.TempDir()
+	_, err := reg.Run(t.Context(), "pack_board", map[string]any{"detail_level": "full"}, tools.ToolContext{
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}}, ActiveRootID: "r1"},
+		Identity: tools.InvocationIdentity{SessionID: "sess-board"},
+	})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("pack_board err = %v, want %v", err, wantErr)
 	}
 }
