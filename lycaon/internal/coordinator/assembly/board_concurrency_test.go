@@ -87,7 +87,7 @@ func TestBoardEngineOmitsBoardOnMergePlanError(t *testing.T) {
 	if body, ok := engine.PrependBoardIfChanged(ctx, sess, reader, run); ok || body != "" {
 		t.Fatalf("PrependBoardIfChanged = (%q, %v), want empty/false on merge plan error", body, ok)
 	}
-	if body, ok := engine.WorkerBoard(ctx, sess, reader, run); ok || body != "" {
+	if body, ok := engine.WorkerBoard(ctx, sess, reader); ok || body != "" {
 		t.Fatalf("WorkerBoard = (%q, %v), want empty/false on merge plan error", body, ok)
 	}
 	if engine.BoardWillForceInject(ctx, sess, run) {
