@@ -58,7 +58,7 @@ func TestCompactionTextsNameCallableWayBackForAllShippedProfiles(t *testing.T) {
 	}
 
 	checked := 0
-	for _, profile := range profiles.All() {
+	for _, profile := range profiles {
 		checked++
 		t.Run(profile.ID, func(t *testing.T) {
 			t.Parallel()

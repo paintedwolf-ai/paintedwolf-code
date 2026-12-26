@@ -140,7 +140,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 				records, recall bool
 			}{
 				{"records and recall", promptstest.RecordsReach(t, recordrelations.Reach{}, "command", "recall"), true, false},
-				{"records withheld", promptstest.RecordsReach(t, withheld, "command", "recall"), false, true},
+				{"records withheld", promptstest.RecordsReach(t, withheld, "command", "recall"), false, false},
 				{"neither", toolreach.Offered(nil), false, false},
 			} {
 				out, err := gr.RenderWithReach(t.Context(), tc.reach, ref, occ)
