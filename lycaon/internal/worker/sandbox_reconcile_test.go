@@ -102,14 +102,14 @@ func (f *layeredWorkerFixture) reconcileAttachedProject(t *testing.T) {
 }
 
 func TestRejectClearedWorker(t *testing.T) {
-	for _, scenario := range []string{"local", "offline", "replacement"} {
+	for _, scenario := range []string{"local", "offline", "offline after rejection", "replacement"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
 			selector := platform.NewSelector(platform.Config{})
 			selector.Confinement = nil
 			var f *layeredWorkerFixture
 			var volume *testvolume.Volume
-			if scenario == "offline" {
+			if scenario == "offline" || scenario == "offline after rejection" {
 				var ran bool
 				volume, ran = testvolume.New(t, testvolume.Movable)
 				if ran {
@@ -140,6 +140,9 @@ func TestRejectClearedWorker(t *testing.T) {
 				if enginepaths.WorkerPlacementFolderOf(root) == "" {
 					t.Fatal("worker not placed with project")
 				}
+				if scenario == "offline after rejection" {
+					testutil.FailErr(t, "persist rejection", f.promotions.SetMergeStatus(ctx, task.ID, api.WorkerMergeStatusRejected))
+				}
 				volume.Eject(t)
 			}
 			if scenario == "replacement" {
@@ -147,7 +150,7 @@ func TestRejectClearedWorker(t *testing.T) {
 				testutil.FailErr(t, "add new work", os.WriteFile(filepath.Join(root, "new"), []byte("unique"), 0o600))
 			}
 			svc := &MergeService{Queue: f.queue.reads, Branches: f.queue.Branches, Store: f.promotions, Workspace: f.manager, DataDir: t.TempDir()}
-			if volume != nil {
+			if scenario == "offline" {
 				if _, err := svc.PreviewForSession(ctx, task.ParentSessionID, task.ID, "", nil); err == nil {
 					t.Fatal("preview used an offline volume")
 				}
@@ -155,8 +158,14 @@ func TestRejectClearedWorker(t *testing.T) {
 					t.Fatalf("preview wrote to the unmounted location: %v", err)
 				}
 			}
-			_, err = svc.RejectOverlay(ctx, task.ParentSessionID, task.ID, "discard")
-			testutil.FailErr(t, "reject", err)
+			if scenario == "offline" {
+				if _, err := svc.RejectOverlay(ctx, task.ParentSessionID, task.ID, "discard"); !errors.Is(err, workspace.ErrBranchVolumeUnavailable) {
+					t.Fatalf("offline rejection: %v", err)
+				}
+				if got, ok := f.queue.reads.Get(task.ID); !ok || got.MergeStatus != api.WorkerMergeStatusPending {
+					t.Fatalf("offline result changed: %+v", got)
+				}
+			}
 			restart := func(wantOwner bool) {
 				t.Helper()
 				b := NewSQLServices(f.db, 1).Queue.Branches
@@ -175,6 +184,10 @@ func TestRejectClearedWorker(t *testing.T) {
 				if _, err := workspace.LoadJobMeta(dir); err != nil {
 					t.Fatalf("lost metadata while offline: %v", err)
 				}
+			}
+			if scenario != "offline after rejection" {
+				_, err = svc.RejectOverlay(ctx, task.ParentSessionID, task.ID, "discard")
+				testutil.FailErr(t, "reject", err)
 			}
 			restart(scenario == "replacement")
 			after, err := coord.LoadWorkerJournal(task.ID)
