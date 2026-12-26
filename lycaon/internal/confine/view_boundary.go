@@ -180,4 +180,3 @@ func normalizePolicyFiles(files []string) []string {
 	slices.Sort(out)
 	return slices.Compact(out)
 }
-
