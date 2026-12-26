@@ -367,6 +367,8 @@ func workerToolReject(tool, worker, agent string, err error, handle ...string) e
 	case errors.As(err, &mismatch):
 		reason := ""
 		switch {
+		case mismatch.Err != nil && mismatch.BaseResultID != "":
+			reason = fmt.Sprintf("base result %q workspace folders are unknown or unreadable (%v)", mismatch.BaseResultID, mismatch.Err)
 		case mismatch.Err != nil:
 			reason = fmt.Sprintf("lane workspace metadata could not be read (%v); start a new worker to continue", mismatch.Err)
 		case mismatch.BaseResultID != "" && mismatch.RequestedPath != "":

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -317,6 +318,11 @@ func resolveTaskAddresses(ctx context.Context, deps TaskToolDeps, tctx tools.Too
 		}
 		if err != nil {
 			return nil, err
+		}
+		if len(tctx.Source.Roots) > 0 {
+			if err := workerlane.New(nil, deps.WorkerRecords).CheckResultWorkspace(ctx, ref.JobID, ref.ResultID, tctx.Source.Roots); err != nil {
+				return nil, workerToolReject("task", "", "", err, handle)
+			}
 		}
 		scope.BaseOverlayID = ref.JobID
 	}

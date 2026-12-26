@@ -45,6 +45,9 @@ type WorkspaceMismatchError struct {
 
 func (e *WorkspaceMismatchError) Error() string {
 	if e.Err != nil {
+		if e.BaseResultID != "" {
+			return fmt.Sprintf("result %q workspace folders unknown or unreadable: %v", e.BaseResultID, e.Err)
+		}
 		return fmt.Sprintf("lane %q workspace metadata unreadable: %v", e.LanePath, e.Err)
 	}
 	if e.BaseResultID != "" {
@@ -120,16 +123,24 @@ func (s *Service) Admit(ctx context.Context, req Request) (Binding, error) {
 	case ActionSource:
 		return Binding{Action: sel.Action}, nil
 	case ActionSubject:
-		// The subject is sealed: a reviewer's view, once prepared for the same
-		// workspace folders, is kept.
+		// A review runs in the folders of its subject; an existing view in
+		// those same folders is kept across rounds.
+		targetRoots := req.Roots
+		if len(req.Roots) > 0 && sel.FromCheckpoint != "" {
+			subjectRoots, _, err := s.resolveSubjectCheckpointRoots(ctx, sel.FromCheckpoint)
+			if err != nil {
+				return Binding{}, err
+			}
+			targetRoots = subjectRoots
+		}
 		current, ok, err := s.current(ctx, req.Actor, req.WorkerID)
 		if err != nil {
 			return Binding{}, err
 		}
 		if ok {
-			matched, _, err := LaneMatchesRoots(current.Root, req.Roots)
+			matched, _, err := LaneMatchesRoots(current.Root, targetRoots)
 			if err != nil {
-				return Binding{}, workspaceMismatchForReadErr(current.Root, req.Roots, err)
+				return Binding{}, workspaceMismatchForReadErr(current.Root, targetRoots, err)
 			}
 			if matched {
 				current.Action = ActionSubject
@@ -160,24 +171,7 @@ func (s *Service) Admit(ctx context.Context, req Request) (Binding, error) {
 		}
 		current.Action = ActionKeep
 		return current, nil
-	case ActionReset:
-		if req.Facts.HoldsOpenWork() {
-			current, ok, err := s.current(ctx, req.Actor, req.WorkerID)
-			if err != nil {
-				return Binding{}, err
-			}
-			if ok {
-				matched, laneRoots, err := LaneMatchesRoots(current.Root, req.Roots)
-				if err != nil {
-					return Binding{}, workspaceMismatchForReadErr(current.Root, req.Roots, err)
-				}
-				if !matched {
-					return Binding{}, workspaceMismatchForFacts(laneRoots, req.Roots, req.Facts)
-				}
-			}
-		}
-		return s.switchLane(ctx, req, sel)
-	case ActionPrepare, ActionRefresh:
+	case ActionPrepare, ActionRefresh, ActionReset:
 		return s.switchLane(ctx, req, sel)
 	}
 	return s.switchLane(ctx, req, sel)
@@ -240,6 +234,20 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 		previous.Action = sel.Action
 		return previous, nil
 	}
+	targetRoots := req.Roots
+	targetActiveRootID := req.ActiveRootID
+	if sel.FromCheckpoint != "" && len(req.Roots) > 0 {
+		if sel.Action == ActionSubject {
+			subjectRoots, _, err := s.resolveSubjectCheckpointRoots(ctx, sel.FromCheckpoint)
+			if err != nil {
+				return Binding{}, err
+			}
+			targetRoots = subjectRoots
+			targetActiveRootID = primaryRootID(subjectRoots)
+		} else if err := s.verifyCheckpointMatchesRoots(ctx, sel.FromCheckpoint, req.Facts.BaseResultID, req.Roots); err != nil {
+			return Binding{}, err
+		}
+	}
 	generation := previous.Generation + 1
 	viewID := laneViewID(req.WorkerID, generation)
 	releasePrep, err := workspace.AcquireBranchPreparation(ctx, viewID)
@@ -249,9 +257,9 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	defer releasePrep()
 	var binding *workspace.Binding
 	if sel.FromCheckpoint != "" {
-		binding, _, err = s.workspaces.CreateStackedWorkerBranch(ctx, req.Roots, req.ActiveRootID, viewID, sel.FromCheckpoint)
+		binding, _, err = s.workspaces.CreateStackedWorkerBranch(ctx, targetRoots, targetActiveRootID, viewID, sel.FromCheckpoint)
 	} else {
-		binding, _, err = s.workspaces.CreateWorkerBranch(ctx, req.Roots, req.ActiveRootID, viewID)
+		binding, _, err = s.workspaces.CreateWorkerBranch(ctx, targetRoots, targetActiveRootID, viewID)
 	}
 	if err != nil {
 		return Binding{}, fmt.Errorf("prepare lane generation %d: %w", generation, err)
@@ -328,4 +336,85 @@ func (s *Service) CheckNextRoundWorkspace(
 		return nil
 	}
 	return workspaceMismatchForFacts(laneRoots, requested, facts)
+}
+
+// CheckResultWorkspace verifies that the job producing a base result belongs
+// to the same workspace folders as requested. Unknown or unreadable folder
+// metadata is refused rather than treated as a match.
+func (s *Service) CheckResultWorkspace(
+	ctx context.Context,
+	jobID, resultID string,
+	requested []projectroot.RootRef,
+) error {
+	if len(requested) == 0 || strings.TrimSpace(jobID) == "" {
+		return nil
+	}
+	src, ok, err := s.records.JobFolderSource(ctx, jobID)
+	if err != nil {
+		return err
+	}
+	resID := strings.TrimSpace(resultID)
+	if resID == "" {
+		resID = strings.TrimSpace(src.ResultID)
+	}
+	if !ok {
+		return workspaceMismatchForCheckpointErr(resID, requested, fmt.Errorf("job %q not found", jobID))
+	}
+	cpRoots, rErr := resolveFolderSource(src)
+	if rErr != nil {
+		return workspaceMismatchForCheckpointErr(resID, requested, rErr)
+	}
+	matched, _, _ := SameRootSet(cpRoots, requested)
+	if !matched {
+		return workspaceMismatchForCheckpoint(resID, cpRoots, requested)
+	}
+	return nil
+}
+
+func (s *Service) verifyCheckpointMatchesRoots(
+	ctx context.Context,
+	checkpointID, fallbackResultID string,
+	requested []projectroot.RootRef,
+) error {
+	src, ok, err := s.records.CheckpointFolderSource(ctx, checkpointID)
+	if err != nil {
+		return err
+	}
+	resID := strings.TrimSpace(src.ResultID)
+	if resID == "" {
+		resID = strings.TrimSpace(fallbackResultID)
+	}
+	if !ok {
+		return workspaceMismatchForCheckpointErr(resID, requested, fmt.Errorf("checkpoint %q folders are unknown", checkpointID))
+	}
+	cpRoots, rErr := resolveFolderSource(src)
+	if rErr != nil {
+		return workspaceMismatchForCheckpointErr(resID, requested, rErr)
+	}
+	matched, _, _ := SameRootSet(cpRoots, requested)
+	if !matched {
+		return workspaceMismatchForCheckpoint(resID, cpRoots, requested)
+	}
+	return nil
+}
+
+func (s *Service) resolveSubjectCheckpointRoots(
+	ctx context.Context,
+	checkpointID string,
+) ([]projectroot.RootRef, string, error) {
+	src, ok, err := s.records.CheckpointFolderSource(ctx, checkpointID)
+	if err != nil {
+		return nil, "", err
+	}
+	if !ok {
+		return nil, "", fmt.Errorf("review subject checkpoint %q workspace folders are unknown", checkpointID)
+	}
+	cpRoots, rErr := resolveFolderSource(src)
+	if rErr != nil {
+		return nil, src.ResultID, fmt.Errorf("review subject %q workspace folders unavailable: %w", src.ResultID, rErr)
+	}
+	if err := verifyRootsExist(cpRoots); err != nil {
+		return nil, src.ResultID, fmt.Errorf("review subject %q workspace folders gone: %w", src.ResultID, err)
+	}
+	return cpRoots, src.ResultID, nil
 }

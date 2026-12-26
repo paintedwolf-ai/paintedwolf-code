@@ -73,9 +73,14 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 		}
 	}
 	if last < 0 {
-		if !f.HasLane && f.HasUnlandedBase() {
-			if err := s.loadBaseCheckpoint(ctx, checkpoints, actor, &f); err != nil {
-				return Facts{}, err
+		if !f.HasLane {
+			if f.BaseState == BaseStateUnknown {
+				return Facts{}, fmt.Errorf("%w: %s", ErrStackedBaseUnavailable, f.BaseUnknownReason)
+			}
+			if f.HasUnlandedBase() {
+				if err := s.loadBaseCheckpoint(ctx, checkpoints, actor, &f); err != nil {
+					return Facts{}, err
+				}
 			}
 		}
 		return f, nil
@@ -97,9 +102,14 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 			// The reset already happened; the lane is ready as it is.
 			f.ResetDone = true
 		}
-		if (!f.HasLane || !f.ResetDone) && f.HasUnlandedBase() {
-			if err := s.loadBaseCheckpoint(ctx, checkpoints, actor, &f); err != nil {
-				return Facts{}, err
+		if !f.HasLane || !f.ResetDone {
+			if f.BaseState == BaseStateUnknown {
+				return Facts{}, fmt.Errorf("%w: %s", ErrStackedBaseUnavailable, f.BaseUnknownReason)
+			}
+			if f.HasUnlandedBase() {
+				if err := s.loadBaseCheckpoint(ctx, checkpoints, actor, &f); err != nil {
+					return Facts{}, err
+				}
 			}
 		}
 		f.PriorCheckpoint, err = checkpointBefore(rounds[:last], changes, f.BaseCheckpoint)
@@ -109,9 +119,14 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 	default:
 		return Facts{}, fmt.Errorf("unknown change disposition %q", f.LastChange)
 	}
-	if !f.HasLane && f.BaseCheckpoint == "" && f.HasUnlandedBase() {
-		if err := s.loadBaseCheckpoint(ctx, checkpoints, actor, &f); err != nil {
-			return Facts{}, err
+	if !f.HasLane && f.BaseCheckpoint == "" {
+		if f.BaseState == BaseStateUnknown {
+			return Facts{}, fmt.Errorf("%w: %s", ErrStackedBaseUnavailable, f.BaseUnknownReason)
+		}
+		if f.HasUnlandedBase() {
+			if err := s.loadBaseCheckpoint(ctx, checkpoints, actor, &f); err != nil {
+				return Facts{}, err
+			}
 		}
 	}
 	return f, nil
@@ -153,8 +168,9 @@ func (s *Service) changeStates(ctx context.Context, actor workerrecords.Actor, w
 	return out, nil
 }
 
-// loadBaseState reads the worker's recorded base result and its current change
-// state without requiring the base worker to still be open.
+// loadBaseState reads the worker's recorded base result and classifies it once
+// into unchanged, open, shelved, landed, rejected, or unknown without requiring
+// the base worker to still be open.
 func (s *Service) loadBaseState(ctx context.Context, actor workerrecords.Actor, workerID string, f *Facts) error {
 	deps, err := s.records.Dependencies(ctx, actor, workerID)
 	if err != nil {
@@ -173,32 +189,55 @@ func (s *Service) loadBaseState(ctx context.Context, actor workerrecords.Actor, 
 	f.BaseResultID = baseResultID
 	ref, err := s.records.ResultAnyState(ctx, actor, baseResultID)
 	if err != nil {
-		return err
+		f.BaseState = BaseStateUnknown
+		f.BaseUnknownReason = err.Error()
+		return nil
 	}
 	baseChanges, err := s.changeStates(ctx, actor, ref.WorkerID)
 	if err != nil {
 		return err
 	}
 	f.BaseChange = ChangeState(baseChanges[baseResultID])
+	switch f.BaseChange {
+	case ChangeLanded:
+		f.BaseState = BaseStateLanded
+	case ChangeRejected:
+		f.BaseState = BaseStateRejected
+	case ChangeShelved:
+		f.BaseState = BaseStateShelved
+	case ChangeNone:
+		if strings.TrimSpace(ref.CheckpointID) != "" {
+			f.BaseState = BaseStateOpen
+			return nil
+		}
+		unchanged, uErr := s.records.ResultUnchanged(ctx, ref.JobID)
+		if uErr != nil {
+			f.BaseState = BaseStateUnknown
+			f.BaseUnknownReason = uErr.Error()
+			return nil
+		}
+		if unchanged {
+			f.BaseState = BaseStateUnchanged
+			return nil
+		}
+		f.BaseState = BaseStateUnknown
+		f.BaseUnknownReason = fmt.Sprintf("base result %s has changes without a checkpoint", baseResultID)
+	default:
+		f.BaseState = BaseStateUnknown
+		f.BaseUnknownReason = fmt.Sprintf("unknown base disposition %q", f.BaseChange)
+	}
 	return nil
 }
 
-// loadBaseCheckpoint resolves and verifies the unsettled base's checkpoint
-// when a new or reset lane needs it. An empty checkpoint is only valid when
-// the base result explicitly confirms no file changes.
+// loadBaseCheckpoint fetches and verifies the checkpoint of an open or shelved
+// base result. Callers only invoke it when HasUnlandedBase() is true.
 func (s *Service) loadBaseCheckpoint(ctx context.Context, checkpoints Checkpoints, actor workerrecords.Actor, f *Facts) error {
 	h, err := s.handleAnyState(ctx, checkpoints, actor, f.BaseResultID)
 	if err != nil {
 		return err
 	}
 	if h.CheckpointID == "" {
-		unchanged, err := s.records.ResultUnchanged(ctx, h.JobID)
-		if err != nil {
-			return err
-		}
-		if !unchanged {
-			return fmt.Errorf("%w: base result %s has changes without a checkpoint", ErrStackedBaseUnavailable, f.BaseResultID)
-		}
+		return fmt.Errorf("%w: base result %s has no checkpoint", ErrStackedBaseUnavailable, f.BaseResultID)
 	}
 	f.BaseCheckpoint = h.CheckpointID
 	return nil

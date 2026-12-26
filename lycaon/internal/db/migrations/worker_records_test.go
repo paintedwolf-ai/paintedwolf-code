@@ -45,7 +45,20 @@ func TestWorkerRecordsMigratesDelegationsAndLegDependencies(t *testing.T) {
 		CREATE TABLE worker_results (
 			id TEXT PRIMARY KEY,
 			worker_job_id TEXT NOT NULL,
+			status TEXT NOT NULL DEFAULT 'complete',
+			result_json TEXT NOT NULL DEFAULT '',
+			error TEXT NOT NULL DEFAULT '',
 			created_at TEXT NOT NULL
+		);
+		CREATE TABLE worker_decisions (
+			child_session_id TEXT PRIMARY KEY,
+			job_id TEXT NOT NULL,
+			decision_json TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL
+		);
+		CREATE TABLE worker_outcome_deliveries (
+			worker_job_id TEXT PRIMARY KEY,
+			delivered_at TEXT NOT NULL
 		);
 		CREATE TABLE landed_changes (
 			id TEXT PRIMARY KEY,

@@ -35,6 +35,20 @@ const (
 	HoldUnresolvedHolders HoldReason = "resources_unresolved"
 )
 
+// BaseState classifies a stacked worker's recorded base result once at fact
+// gathering: unchanged, open, shelved, landed, rejected, or unknown.
+type BaseState string
+
+const (
+	BaseStateNone      BaseState = ""
+	BaseStateUnchanged BaseState = "unchanged"
+	BaseStateOpen      BaseState = "open"
+	BaseStateShelved   BaseState = "shelved"
+	BaseStateLanded    BaseState = "landed"
+	BaseStateRejected  BaseState = "rejected"
+	BaseStateUnknown   BaseState = "unknown"
+)
+
 // Facts describe a worker at admission.
 type Facts struct {
 	// Write reports the round's scope.
@@ -47,12 +61,14 @@ type Facts struct {
 	// LaneBaseResultID names the base result baked into the current lane
 	// preparation, or empty when the lane was prepared from trunk.
 	LaneBaseResultID string
-	// BaseResultID and BaseChange describe the earlier result a stacked worker
-	// builds on, read from worker_dependencies. BaseCheckpoint is populated
-	// while that base is still unsettled.
-	BaseResultID   string
-	BaseChange     ChangeState
-	BaseCheckpoint string
+	// BaseResultID, BaseState, and BaseChange describe the earlier result a
+	// stacked worker builds on, read from worker_dependencies. BaseCheckpoint
+	// is populated while that base is open or shelved.
+	BaseResultID      string
+	BaseState         BaseState
+	BaseUnknownReason string
+	BaseChange        ChangeState
+	BaseCheckpoint    string
 	// LastChange is the fate of the latest settled result that has changes;
 	// LastResultID names that result, which a refresh or reset follows.
 	LastChange   ChangeState
@@ -135,15 +151,21 @@ func Select(f Facts) Selection {
 }
 
 // HasUnlandedBase reports whether the worker builds on a base result whose
-// changes have not landed and have not been rejected.
+// changes are open or shelved.
 func (f Facts) HasUnlandedBase() bool {
-	return f.BaseResultID != "" && f.BaseChange.IsUnsettled()
+	if f.BaseResultID == "" {
+		return false
+	}
+	if f.BaseState != BaseStateNone {
+		return f.BaseState == BaseStateOpen || f.BaseState == BaseStateShelved
+	}
+	return f.BaseChange.IsUnsettled()
 }
 
 // HoldsOpenWork reports whether the lane still holds unsettled changes that
 // belong to its existing folders and must be settled before switching folders.
 func (f Facts) HoldsOpenWork() bool {
-	if f.PromotionUnsettled || f.RecoveryRequired || f.HoldersUnresolved || f.HasUnlandedBase() {
+	if f.PromotionUnsettled || f.RecoveryRequired || f.HoldersUnresolved || f.HasUnlandedBase() || f.BaseState == BaseStateUnknown {
 		return true
 	}
 	switch f.LastChange {

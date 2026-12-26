@@ -334,7 +334,13 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 			})
 		}
 	}
-	if baseRef := strings.TrimSpace(task.EffectiveScope().BaseOverlayID); baseRef != "" && s.Lanes != nil && s.Lanes.Records != nil {
+	if baseRef := strings.TrimSpace(task.EffectiveScope().BaseOverlayID); baseRef != "" {
+		if s.Lanes == nil || s.Lanes.Records == nil {
+			return promoteWork{}, fmt.Errorf(
+				"%w: result %s depends on base %s, but worker records are unavailable",
+				ErrStackedBaseUnavailable, overlayID, baseRef,
+			)
+		}
 		baseRes, err := s.Lanes.Records.BaseResultByJob(ctx, task.ID)
 		if err != nil {
 			return promoteWork{}, err

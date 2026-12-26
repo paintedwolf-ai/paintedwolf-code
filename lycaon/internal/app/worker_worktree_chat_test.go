@@ -237,6 +237,7 @@ func TestWorktreeChatWorker_RealPath(t *testing.T) {
 	t.Run("stacked_round2_after_zero_edit_tracks_base_on_land_and_clears_on_fresh_lane", testWorktreeChatStackedRound2TracksBaseOnLandAndClearsOnFreshLane)
 	t.Run("damaged_workspace_roots_refused_at_claim_and_landing", testWorktreeChatDamagedWorkspaceRootsRefusedAtClaimAndLanding)
 	t.Run("stacked_zero_edit_after_base_rejected_recreates_lane_and_drops_dependency", testWorktreeChatStackedZeroEditAfterBaseRejectedRecreatesLane)
+	t.Run("checkpoint_belongs_to_its_folders_build_review_and_legacy_fallback", testWorktreeChatCheckpointBelongsToItsFolders)
 }
 
 func requireWorktreeRejectCode(t *testing.T, err error, want policycode.Code) *toolrejection.ToolReject {
@@ -1497,5 +1498,136 @@ func testWorktreeChatStackedZeroEditAfterBaseRejectedRecreatesLane(t *testing.T)
 	}
 	if baseRes, err := f.app.Workers.Records.BaseResultByJob(t.Context(), c2.ID); err != nil || baseRes != "" {
 		t.Fatalf("BaseResultByJob(c2) = (%q, %v), want empty after base dependency dropped", baseRes, err)
+	}
+}
+
+func testWorktreeChatCheckpointBelongsToItsFolders(t *testing.T) {
+	f := newWorktreeChatWorkerFixture(t, false)
+	baseHandle := f.spawnBaseResult(t, "cp-folders")
+	gm := git.NewManager()
+	baseBranch, err := gm.Branch(t.Context(), f.repoDir)
+	testutil.FailErr(t, "base branch", err)
+
+	// Move chat to checkout B (same root ID).
+	wtB := f.switchChatToWorktreeB(t, "cp404")
+
+	// 1. Building on checkout A's result while chat is in B is refused at dispatch.
+	_, _, buildErr := f.runTool(t, "task", "call-404-build-b", map[string]any{
+		"agent_type": "implementer",
+		"name":       "child-in-b",
+		"scope":      map[string]any{"mode": "write", "base_overlay_id": baseHandle},
+		"brief":      worktreeBrief("attempt stacked build in B"),
+	})
+	rej := requireWorktreeRejectCode(t, buildErr, policycode.WorkerLaneWorkspaceMismatch)
+	if gotPath, _ := rej.Data["path"].(string); gotPath != f.wtPath {
+		t.Errorf("reject path = %q, want checkout A %q", gotPath, f.wtPath)
+	}
+	reason, _ := rej.Data["reason"].(string)
+	if !strings.Contains(reason, baseHandle) || !strings.Contains(reason, wtB) {
+		t.Errorf("reject reason = %q, want base handle %q and checkout B %q", reason, baseHandle, wtB)
+	}
+	if fileExists(filepath.Join(wtB, "base-only.txt")) {
+		t.Fatalf("checkout B was modified by refused stacked dispatch")
+	}
+
+	// 2. Reviewing checkout A's result while chat is in B runs in A's folders and sees A.
+	_, effRev, err := f.runTool(t, "task", "call-404-review-b", map[string]any{
+		"agent_type": "reviewer",
+		"name":       "review-of-a",
+		"review_of":  baseHandle,
+		"scope":      map[string]any{"mode": "read"},
+		"brief":      worktreeBrief("review result from A"),
+	})
+	testutil.FailErr(t, "dispatch review while in B", err)
+	cRev := f.claimNextAndBranch(t, effRev.Dispatch.WorkerID)
+	if !fileExists(filepath.Join(cRev.WorkspaceRoot, "base-only.txt")) {
+		t.Errorf("reviewer did not see base-only.txt from A (root=%s)", cRev.WorkspaceRoot)
+	}
+	if fileExists(filepath.Join(cRev.WorkspaceRoot, "wt-b-only.txt")) {
+		t.Errorf("reviewer saw wt-b-only.txt from B instead of subject folder A (root=%s)", cRev.WorkspaceRoot)
+	}
+
+	// 3. Switching chat back to checkout A lets building on baseHandle succeed and land into A.
+	testutil.FailErr(t, "restore binding to A", f.app.Sessions.Store.Sessions.PutWorktreeBinding(t.Context(), store.WorktreeBinding{
+		SessionID:    f.sess.ID,
+		ProjectID:    f.proj.ID,
+		RepoID:       "r-test",
+		Toplevel:     f.repoDir,
+		WorktreePath: f.wtPath,
+		Branch:       "session/test-" + f.sess.ID,
+		BaseBranch:   baseBranch,
+	}))
+	_, effChild, err := f.runTool(t, "task", "call-404-build-a", map[string]any{
+		"agent_type": "implementer",
+		"name":       "child-back-in-a",
+		"scope":      map[string]any{"mode": "write", "base_overlay_id": baseHandle},
+		"brief":      worktreeBrief("build on base back in A"),
+	})
+	testutil.FailErr(t, "dispatch stacked child back in A", err)
+	cChild := f.claimNextAndBranch(t, effChild.Dispatch.WorkerID)
+	if !fileExists(filepath.Join(cChild.WorkspaceRoot, "base-only.txt")) {
+		t.Errorf("child back in A missing base-only.txt")
+	}
+	testutil.FailErr(t, "write child-in-a.txt", os.WriteFile(filepath.Join(cChild.WorkspaceRoot, "child-in-a.txt"), []byte("ok\n"), 0o644))
+	childHandle := f.completeAndHandle(t, cChild)
+	if _, _, promErr := f.runTool(t, "promote_overlay", "call-404-prom-base", map[string]any{"overlay_id": baseHandle}); promErr != nil {
+		t.Fatalf("promote base in A failed: %v", promErr)
+	}
+	if _, _, promErr := f.runTool(t, "promote_overlay", "call-404-prom-child", map[string]any{"overlay_id": childHandle}); promErr != nil {
+		t.Fatalf("promote child in A failed: %v", promErr)
+	}
+	if !fileExists(filepath.Join(f.wtPath, "child-in-a.txt")) || fileExists(filepath.Join(wtB, "child-in-a.txt")) {
+		t.Fatalf("child-in-a.txt landed in wrong checkout (A=%v B=%v)", fileExists(filepath.Join(f.wtPath, "child-in-a.txt")), fileExists(filepath.Join(wtB, "child-in-a.txt")))
+	}
+
+	// 4. Old job without workspace_roots_json: readable disk branch answers it; missing disk branch is refused as unknown.
+	legacyHandle := f.spawnBaseResult(t, "cp-legacy")
+	var legacyJobID string
+	testutil.FailErr(t, "lookup legacy job", f.app.DB.QueryRowContext(t.Context(), `SELECT worker_job_id FROM worker_results WHERE id = ?`, legacyHandle).Scan(&legacyJobID))
+	_, err = f.app.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_roots_json = '' WHERE id = ?`, legacyJobID)
+	testutil.FailErr(t, "clear legacy workspace_roots_json", err)
+
+	// Switch to B: readable disk branch still identifies A and refuses build in B.
+	_ = f.switchChatToWorktreeB(t, "cp404-leg")
+	_, _, legErrB := f.runTool(t, "task", "call-404-leg-b", map[string]any{
+		"agent_type": "implementer",
+		"name":       "leg-child-b",
+		"scope":      map[string]any{"mode": "write", "base_overlay_id": legacyHandle},
+		"brief":      worktreeBrief("legacy base in B"),
+	})
+	requireWorktreeRejectCode(t, legErrB, policycode.WorkerLaneWorkspaceMismatch)
+
+	// Switch back to A: readable disk branch matches A.
+	testutil.FailErr(t, "restore binding to A for legacy", f.app.Sessions.Store.Sessions.PutWorktreeBinding(t.Context(), store.WorktreeBinding{
+		SessionID:    f.sess.ID,
+		ProjectID:    f.proj.ID,
+		RepoID:       "r-test",
+		Toplevel:     f.repoDir,
+		WorktreePath: f.wtPath,
+		Branch:       "session/test-" + f.sess.ID,
+		BaseBranch:   baseBranch,
+	}))
+	_, _, legErrA := f.runTool(t, "task", "call-404-leg-a", map[string]any{
+		"agent_type": "implementer",
+		"name":       "leg-child-a",
+		"scope":      map[string]any{"mode": "write", "base_overlay_id": legacyHandle},
+		"brief":      worktreeBrief("legacy base in A"),
+	})
+	testutil.FailErr(t, "legacy base with readable disk branch in A", legErrA)
+
+	// Now remove both workspace_relpath and preparation_ref so disk branch cannot be read -> unknown -> refused even in A.
+	_, err = f.app.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_relpath = NULL WHERE id = ?`, legacyJobID)
+	testutil.FailErr(t, "clear legacy workspace_relpath", err)
+	_, err = f.app.DB.ExecContext(t.Context(), `DELETE FROM worker_workspace_preparations WHERE worker_id = (SELECT worker_id FROM worker_rounds WHERE job_id = ?)`, legacyJobID)
+	testutil.FailErr(t, "clear legacy preparations", err)
+	_, _, legUnknownErr := f.runTool(t, "task", "call-404-leg-unknown", map[string]any{
+		"agent_type": "implementer",
+		"name":       "leg-child-unknown",
+		"scope":      map[string]any{"mode": "write", "base_overlay_id": legacyHandle},
+		"brief":      worktreeBrief("legacy base with unknown folders"),
+	})
+	rejUnknown := requireWorktreeRejectCode(t, legUnknownErr, policycode.WorkerLaneWorkspaceMismatch)
+	if r, _ := rejUnknown.Data["reason"].(string); !strings.Contains(r, "unknown") {
+		t.Errorf("unknown-folder reject reason = %q, want unknown explanation", r)
 	}
 }

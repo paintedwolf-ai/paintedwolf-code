@@ -318,18 +318,25 @@ const OpenLiveOverlayPredicateSQL = `json_valid(c.scope_json)
 
 // failUnresolvableStackedJobs fails active/waiting jobs whose scope_json cannot
 // be parsed or whose base_overlay_id has no settled same-session result in
-// worker_results. Running before migrateSessionWorkers lets the normal legacy
-// round settlement settle those rounds in one place.
+// worker_results. For each failed job (tracked by ID), it inserts a failed
+// worker_results row and removes any open worker_decisions question and prior
+// worker_outcome_deliveries receipt so the coordinator hears of the failure.
+// Running before migrateSessionWorkers lets the normal legacy round settlement
+// settle those rounds in one place.
 func failUnresolvableStackedJobs(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `UPDATE worker_jobs
-		SET status = 'failed',
-			error = CASE
+	type failedJob struct {
+		id        string
+		reason    string
+		createdAt string
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id,
+			CASE
 				WHEN scope_json IS NOT NULL AND scope_json != '' AND NOT json_valid(scope_json)
 					THEN 'scope unreadable during upgrade'
 				ELSE 'stacked base unavailable during upgrade'
 			END,
-			completed_at = COALESCE(completed_at, created_at),
-			claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
+			created_at
+		FROM worker_jobs
 		WHERE status IN ('pending', 'held', 'running', 'waiting')
 		  AND (
 			(scope_json IS NOT NULL AND scope_json != '' AND NOT json_valid(scope_json))
@@ -345,8 +352,48 @@ func failUnresolvableStackedJobs(ctx context.Context, tx *sql.Tx) error {
 					  AND bj.parent_session_id = worker_jobs.parent_session_id
 				)
 			)
-		  )`)
-	return err
+		  )
+		ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	var failed []failedJob
+	for rows.Next() {
+		var j failedJob
+		if err := rows.Scan(&j.id, &j.reason, &j.createdAt); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		failed = append(failed, j)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, j := range failed {
+		if _, err := tx.ExecContext(ctx, `UPDATE worker_jobs
+			SET status = 'failed',
+				error = ?,
+				completed_at = COALESCE(completed_at, created_at),
+				claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
+			WHERE id = ?`, j.reason, j.id); err != nil {
+			return err
+		}
+		resID := uuid.NewSHA1(workerRecordsNamespace, []byte("migration:failed-result:"+j.id)).String()
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO worker_results (id, worker_job_id, status, result_json, error, created_at)
+			VALUES (?, ?, 'failed', '', ?, ?)`, resID, j.id, j.reason, j.createdAt); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM worker_decisions WHERE job_id = ?`, j.id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM worker_outcome_deliveries WHERE worker_job_id = ?`, j.id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // migrateWorkerDependencies carries prerequisites of jobs still held on them
