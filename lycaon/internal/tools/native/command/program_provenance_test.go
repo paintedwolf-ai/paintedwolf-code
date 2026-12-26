@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -174,16 +176,13 @@ func TestObserveProvenanceFileReadTrackers(t *testing.T) {
 		t.Fatalf("ctx tracker origins = %v, want [https://ext.example/a]", got)
 	}
 
-	active := run.beginOpTracker()
+	other := run.beginOpTracker()
 	run.observeProvenanceFileRead(ctx, "b.txt")
-	if got := active.contentOrigins(); !slices.Equal(got, []string{"https://ext.example/b"}) {
-		t.Fatalf("active tracker origins = %v, want [https://ext.example/b]", got)
+	if got := other.contentOrigins(); len(got) != 0 {
+		t.Fatalf("unrelated tracker inherited origins = %v, want empty", got)
 	}
 	if !slices.Contains(ctxTracker.contentOrigins(), "https://ext.example/b") {
 		t.Fatalf("ctx tracker missing b origin: %v", ctxTracker.contentOrigins())
-	}
-	if len(run.provenance.activeTrackers) != 1 {
-		t.Fatalf("activeTrackers = %d, want 1", len(run.provenance.activeTrackers))
 	}
 }
 
@@ -202,10 +201,68 @@ func TestNoteInputRedirectReadRoutesCustody(t *testing.T) {
 		t.Fatalf("tracker origins = %v, want [https://ext.example/a]", got)
 	}
 
-	active := run.beginOpTracker()
+	other := run.beginOpTracker()
 	run.noteInputRedirectRead(nil, "b.txt")
-	if got := active.contentOrigins(); !slices.Equal(got, []string{"https://ext.example/b"}) {
-		t.Fatalf("active tracker origins = %v, want [https://ext.example/b]", got)
+	if got := other.contentOrigins(); len(got) != 0 {
+		t.Fatalf("unrelated tracker inherited origins = %v, want empty", got)
+	}
+}
+
+func TestOverlappingPipelineStagesKeepSeparateOriginsInBothStartOrders(t *testing.T) {
+	runOrder := func(t *testing.T, firstStageStartsFirst bool) map[string][]string {
+		t.Helper()
+		run := &programRun{}
+		run.provenance.origins.replace("download.txt", []string{"https://ext.example/download"}, false)
+		run.provenance.origins.replace("local.txt", nil, false)
+
+		var stageA, stageB *opProvenanceTracker
+		var ctxA, ctxB context.Context
+		if firstStageStartsFirst {
+			stageA = run.beginOpTracker()
+			ctxA = run.observeSources(t.Context(), stageA)
+			stageB = run.beginOpTracker()
+			ctxB = run.observeSources(t.Context(), stageB)
+		} else {
+			stageB = run.beginOpTracker()
+			ctxB = run.observeSources(t.Context(), stageB)
+			stageA = run.beginOpTracker()
+			ctxA = run.observeSources(t.Context(), stageA)
+		}
+
+		// Stage A reads download.txt via input redirect and writes errA.txt;
+		// Stage B reads local.txt via input redirect and writes errB.txt.
+		// No pipe connects A to B.
+		inA := &trackedInputReader{ReadCloser: io.NopCloser(strings.NewReader("dl")), run: run, path: "download.txt"}
+		inB := &trackedInputReader{ReadCloser: io.NopCloser(strings.NewReader("loc")), run: run, path: "local.txt"}
+		var outA, errA, outB, errB bytes.Buffer
+		streamsA, finishA := run.wrapProducerStreams(ctxA, stageA, outputStreamClass{}, outputStreamClass{filePath: "errA.txt"}, commandprogram.Streams{Input: inA, Output: &outA, Error: &errA})
+		streamsB, finishB := run.wrapProducerStreams(ctxB, stageB, outputStreamClass{}, outputStreamClass{filePath: "errB.txt"}, commandprogram.Streams{Input: inB, Output: &outB, Error: &errB})
+
+		buf := make([]byte, 8)
+		_, _ = streamsA.Input.Read(buf)
+		_, _ = streamsB.Input.Read(buf)
+		_, _ = streamsA.Error.Write([]byte("err-a"))
+		_, _ = streamsB.Error.Write([]byte("err-b"))
+		finishA()
+		finishB()
+
+		got := map[string][]string{}
+		for _, o := range run.provenance.origins.snapshot() {
+			got[o.Path] = o.URLs
+		}
+		return got
+	}
+
+	orderAB := runOrder(t, true)
+	orderBA := runOrder(t, false)
+	if !slices.Equal(orderAB["errA.txt"], []string{"https://ext.example/download"}) {
+		t.Fatalf("orderAB errA.txt = %v, want [https://ext.example/download]", orderAB["errA.txt"])
+	}
+	if len(orderAB["errB.txt"]) != 0 {
+		t.Fatalf("orderAB errB.txt = %v, want empty", orderAB["errB.txt"])
+	}
+	if !slices.Equal(orderBA["errA.txt"], orderAB["errA.txt"]) || !slices.Equal(orderBA["errB.txt"], orderAB["errB.txt"]) {
+		t.Fatalf("start order changed recorded origins: AB=%+v BA=%+v", orderAB, orderBA)
 	}
 }
 
@@ -223,9 +280,6 @@ func TestWrapProducerStreamsCountsAndFinishes(t *testing.T) {
 		t.Fatalf("wrapped error write: %v", err)
 	}
 	finish()
-	if len(run.provenance.activeTrackers) != 0 {
-		t.Fatalf("activeTrackers after finish = %d, want 0", len(run.provenance.activeTrackers))
-	}
 }
 
 // A producer's stream records source mappings only where its sink keeps them,
@@ -280,9 +334,6 @@ func TestFinishOpTrackerRouting(t *testing.T) {
 	run.recordReadPath(context.Background(), tracker, "alpha.txt")
 	run.finishOpTracker(context.Background(), tracker, outputStreamClass{topLevel: true}, true, outputStreamClass{}, false)
 
-	if len(run.provenance.activeTrackers) != 0 {
-		t.Fatalf("activeTrackers after finish = %d, want 0", len(run.provenance.activeTrackers))
-	}
 	if !run.provenance.directExternalOutput {
 		t.Fatal("external stdout exchange must mark direct external output")
 	}

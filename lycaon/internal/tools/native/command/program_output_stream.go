@@ -37,11 +37,7 @@ type programStream struct {
 }
 
 func newProgramStream(ctx context.Context, limit int64, admission tooloutput.SpillAdmission, memory *toolcontract.ProgramMemory) *programStream {
-	var room *tooloutput.Room
-	if admission != nil {
-		room = tooloutput.NewSpillRoom(ctx, admission)
-	}
-	return &programStream{ctx: ctx, limit: limit, room: room, mappings: newSourceMappingBuffer(ctx, memory)}
+	return &programStream{ctx: ctx, limit: limit, room: tooloutput.NewSpillRoom(ctx, admission), mappings: newSourceMappingBuffer(ctx, memory)}
 }
 
 func (r *ProgramRuntime) newProgramStreams(ctx context.Context, run *programRun) (*programStream, *programStream) {
@@ -96,15 +92,13 @@ func (s *programStream) writeLocatedWithOrigin(p []byte, hostOrigin bool) (int, 
 		limit := &commandprogram.StreamLimitError{Limit: "spill_bytes", Maximum: s.limit, Observed: s.size + int64(len(p))}
 		return 0, s.size, errors.Join(limit, &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": "spill_bytes", "resource_unit": "bytes", "maximum": limit.Maximum, "observed": limit.Observed}})
 	}
-	if s.room != nil {
-		if err := s.room.Grow(s.size + int64(len(p))); err != nil {
-			s.truncated = true
-			var limit *toolcontract.ProgramMemoryLimitError
-			if errors.As(err, &limit) {
-				err = errors.Join(err, &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": limit.LimitID, "resource_unit": "bytes", "maximum": limit.Maximum, "observed": limit.Observed}})
-			}
-			return 0, s.size, err
+	if err := s.room.Grow(s.size + int64(len(p))); err != nil {
+		s.truncated = true
+		var limit *toolcontract.ProgramMemoryLimitError
+		if errors.As(err, &limit) {
+			err = errors.Join(err, &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": limit.LimitID, "resource_unit": "bytes", "maximum": limit.Maximum, "observed": limit.Observed}})
 		}
+		return 0, s.size, err
 	}
 	if s.spool == nil {
 		spool, err := scratch.NewByteSpool()
@@ -157,9 +151,7 @@ func (s *programStream) Close() error {
 		err = s.spool.Close()
 		s.spool = nil
 	}
-	if s.room != nil {
-		s.room.Close()
-	}
+	s.room.Close()
 	s.mappings.Close()
 	return err
 }
