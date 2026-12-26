@@ -84,7 +84,7 @@ func TestGzipAndGunzipDuplicateOperands(t *testing.T) {
 				},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
-					h := newHarness(t)
+					h := newHarness(t, nil)
 					testutil.FailErr(t, "seed "+tc.src, os.WriteFile(h.path(tc.src), tc.seedSrc(t), 0o644))
 					h.tc.Files.FileChangeAsks = func(context.Context, tools.FileChange) (bool, error) {
 						return askMode.asks, nil
@@ -188,7 +188,7 @@ func TestGzipAndGunzipSourceChangedBetweenAskAndAnswer(t *testing.T) {
 				},
 			} {
 				t.Run(mutate.name, func(t *testing.T) {
-					h := newHarness(t)
+					h := newHarness(t, nil)
 					origBytes := op.initial(t)
 					nextBytes := op.modified(t)
 					testutil.FailErr(t, "seed "+op.src, os.WriteFile(h.path(op.src), origBytes, 0o644))
