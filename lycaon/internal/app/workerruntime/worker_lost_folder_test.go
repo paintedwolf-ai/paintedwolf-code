@@ -244,13 +244,13 @@ func TestMissingWorkReadsLostFolderEvenWhenLostJobRowIsDamaged(t *testing.T) {
 }
 
 // TestDamagedJournalRecoveryAndTransientErrors verifies:
-// 1. Tree provably absent + journal undecodable -> treated as lost (not locked out); RefreshIdle
-//    does not error; next round gets a new folder from last checkpoint or project, keeps the
-//    damaged folder + journal on disk, and reports Unread=true.
-// 2. Volume missing (branches root missing) -> RefreshIdle and ClaimWorkerBranch error, then work
-//    once the volume returns.
-// 3. Journal unreadable (permission denied) -> RefreshIdle and ClaimWorkerBranch error, then work
-//    once permissions are restored.
+//   - Tree provably absent + journal undecodable -> treated as lost (not locked out); RefreshIdle
+//     does not error; next round gets a new folder from last checkpoint or project, keeps the
+//     damaged folder + journal on disk, and reports Unread=true.
+//   - Volume missing (branches root missing) -> RefreshIdle and ClaimWorkerBranch error, then work
+//     once the volume returns.
+//   - Journal unreadable (permission denied) -> RefreshIdle and ClaimWorkerBranch error, then work
+//     once permissions are restored.
 func TestDamagedJournalRecoveryAndTransientErrors(t *testing.T) {
 	for _, withCheckpoint := range []bool{false, true} {
 		name := "without_earlier_checkpoint"
