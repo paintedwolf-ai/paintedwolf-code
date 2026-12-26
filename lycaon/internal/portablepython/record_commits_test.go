@@ -3,7 +3,6 @@ package portablepython
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"io"
 	"path/filepath"
@@ -154,9 +153,7 @@ func (fakeReservationService) Validate(context.Context, *sql.Tx, recordcommits.C
 func (fakeReservationService) Apply(_ context.Context, _ *sql.Tx, _ recordcommits.Commit, reqs []recordrelations.WriteRequest) ([]recordcommits.RowResult, error) {
 	out := make([]recordcommits.RowResult, len(reqs))
 	for i, req := range reqs {
-		var body map[string]any
-		_ = json.Unmarshal(req.Payload, &body)
-		path, _ := body["path"].(string)
+		path, _ := req.Values["path"].(string)
 		switch path {
 		case "src/a.go":
 			out[i] = recordcommits.RowResult{Relation: recordrelations.PathReservations, RowID: path, Changed: false, Outcome: "blocked"}
@@ -178,7 +175,11 @@ func TestPythonWorkspaceDeviceCollectsOutcomeNotices(t *testing.T) {
 	if !ok {
 		t.Fatal("path_reservations relation not found")
 	}
-	r.bench.Store.Register(rel.Write.Service, fakeReservationService{})
+	for _, op := range rel.Write.Operations {
+		if !r.bench.Store.Serves(op.Service) {
+			testutil.FailErr(t, "bind "+op.Service, r.bench.Store.Bind(op.Service, fakeReservationService{}))
+		}
+	}
 
 	p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
 	s := newWorkspaceSession(context.Background(), Databases{
