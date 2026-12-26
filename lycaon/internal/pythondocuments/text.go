@@ -176,6 +176,26 @@ func (t *Text) ReadAt(p []byte, off int64) (int, error) {
 	return read, nil
 }
 
+func (t *Text) openLocked() error {
+	if t.reopen == nil {
+		return os.ErrClosed
+	}
+	f, err := t.reopen()
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, fseffect.ErrSymlink) {
+			return ErrTextChanged
+		}
+		return err
+	}
+	info, statErr := f.Stat()
+	if statErr != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return ErrTextChanged
+	}
+	t.file = f
+	return nil
+}
+
 func (t *Text) loadLocked(at int64) error {
 	if t.state == textClosed {
 		return os.ErrClosed
@@ -184,22 +204,12 @@ func (t *Text) loadLocked(at int64) error {
 		return nil
 	}
 	if t.file == nil {
-		if t.reopen == nil {
+		if t.state != textReleased {
 			return os.ErrClosed
 		}
-		f, err := t.reopen()
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) || errors.Is(err, fseffect.ErrSymlink) {
-				return ErrTextChanged
-			}
+		if err := t.openLocked(); err != nil {
 			return err
 		}
-		info, statErr := f.Stat()
-		if statErr != nil || !info.Mode().IsRegular() {
-			_ = f.Close()
-			return ErrTextChanged
-		}
-		t.file = f
 	}
 	start := at * textBlockBytes
 	block := make([]byte, textBlockCap(t.size-start, true))
@@ -239,8 +249,9 @@ func (t *Text) Bytes() ([]byte, error) {
 	return data, nil
 }
 
-// Retain records another active user of the text. Returns os.ErrClosed if the
-// text has been permanently closed.
+// Retain records another active user of the text. Transitioning from
+// released to in-use reopens the backing file before updating the reference
+// count, returning any reopen error or os.ErrClosed if permanently closed.
 func (t *Text) Retain() error {
 	if t == nil {
 		return nil
@@ -249,6 +260,11 @@ func (t *Text) Retain() error {
 	defer t.mu.Unlock()
 	if t.state == textClosed {
 		return os.ErrClosed
+	}
+	if t.state == textReleased && t.reopen != nil && t.file == nil {
+		if err := t.openLocked(); err != nil {
+			return err
+		}
 	}
 	t.refs++
 	t.state = textInUse

@@ -186,9 +186,10 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(parentOpID string, ov *ov
 		a.recordOverlayEventLocked(parentOpID, "truncate", ov.target, nil, 0, req.OriginFrame)
 	}
 	if ov.openHandles == 0 && ov.text != nil {
-		if err := ov.text.Retain(); err == nil {
-			a.keepTextLocked(ov.text)
+		if err := ov.text.Retain(); err != nil {
+			return nil, mapOSErrno(err)
 		}
+		a.keepTextLocked(ov.text)
 	}
 	ov.openHandles++
 	return &overlayFile{adapter: a, node: ov, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
@@ -286,9 +287,12 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 	if !isWrite {
 		if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {
 			if existing, ok := a.readObjects[k]; ok && !existing.unlinked && existing.revision.Matches(snap.Revision) {
+				if err := existing.text.Retain(); err != nil {
+					_ = snap.Text.Close()
+					return nil, mapOSErrno(err)
+				}
 				existing.openHandles++
 				_ = snap.Text.Close()
-				_ = existing.text.Retain()
 				return &overlayFile{adapter: a, node: existing, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, readText: existing.text}, pythonruntime.ErrnoSuccess
 			}
 			if prev, ok := a.readObjects[k]; ok {
@@ -296,10 +300,13 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 				prev.unlinked = true
 				prev.mu.Unlock()
 			}
+			if err := snap.Text.Retain(); err != nil {
+				_ = snap.Text.Close()
+				return nil, mapOSErrno(err)
+			}
 			roNode := newNodeFromSnapshot(snap, nodeFile, a.now().UTC(), snap.Inode, a.keepTextLocked(snap.Text))
 			roNode.openHandles = 1
 			a.readObjects[k] = roNode
-			_ = roNode.text.Retain()
 			return &overlayFile{adapter: a, node: roNode, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, readText: roNode.text}, pythonruntime.ErrnoSuccess
 		}
 		roNode := newNodeFromSnapshot(snap, nodeFile, a.now().UTC(), snap.Inode, nil)

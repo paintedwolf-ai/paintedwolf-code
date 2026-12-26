@@ -1032,16 +1032,44 @@ func TestTextLifecycleRuleInvariants(t *testing.T) {
 			}
 			checkInvariants("all-released")
 
-			// External replacement cases while released (reopen must use fseffect rules).
-			for _, kind := range []string{"shorter", "symlink", "pipe"} {
+			// Open (Retain) then externally replace or delete BEFORE first ReadAt:
+			// because Retain already opened the backing FD, reading still returns
+			// the bytes of the first reading.
+			if size > 0 {
+				for _, kind := range []string{"replace", "delete"} {
+					testutil.FailErr(t, "restore before "+kind, os.WriteFile(abs, first, 0o600))
+					testutil.FailErr(t, "retain before "+kind, txt.Retain())
+					activeRefs++
+					testutil.FailErr(t, "remove for "+kind, os.Remove(abs))
+					if kind == "replace" {
+						testutil.FailErr(t, "write replacement", os.WriteFile(abs, []byte("other"), 0o600))
+					}
+					buf := make([]byte, min(64, size))
+					n, rerr := txt.ReadAt(buf, 0)
+					if rerr != nil && !errors.Is(rerr, io.EOF) {
+						t.Fatalf("ReadAt after open+%s = %v, want first bytes", kind, rerr)
+					}
+					if !bytes.Equal(buf[:n], first[:n]) {
+						t.Fatalf("ReadAt after open+%s returned wrong bytes", kind)
+					}
+					testutil.FailErr(t, "release after open+"+kind, txt.Release())
+					activeRefs--
+					checkInvariants("after-open-" + kind)
+				}
+			}
+
+			// External replacement cases while released (Retain opens via fseffect rules).
+			for _, kind := range []string{"delete", "shorter", "symlink", "pipe"} {
 				if size == 0 {
 					continue
 				}
 				if kind == "pipe" && runtime.GOOS == "windows" {
 					continue
 				}
-				testutil.FailErr(t, "remove before "+kind, os.Remove(abs))
+				_ = os.Remove(abs)
 				switch kind {
+				case "delete":
+					// Leave abs absent.
 				case "shorter":
 					testutil.FailErr(t, "write shorter", os.WriteFile(abs, make([]byte, max(0, size-1)), 0o600))
 				case "symlink":
@@ -1050,7 +1078,16 @@ func TestTextLifecycleRuleInvariants(t *testing.T) {
 					testutil.FailErr(t, "mkfifo", syscall.Mkfifo(abs, 0o600))
 				}
 				mutated = true
-				testutil.FailErr(t, "retain after "+kind, txt.Retain())
+				retErr := txt.Retain()
+				if kind == "delete" || kind == "symlink" || kind == "pipe" {
+					if !errors.Is(retErr, ErrTextChanged) {
+						t.Fatalf("Retain after external %s = %v, want ErrTextChanged", kind, retErr)
+					}
+					// Failed Retain must leave refcount and released state unchanged.
+					checkInvariants("after-failed-retain-" + kind)
+					continue
+				}
+				testutil.FailErr(t, "retain after "+kind, retErr)
 				activeRefs++
 				buf := make([]byte, 1)
 				if _, rerr := txt.ReadAt(buf, 0); !errors.Is(rerr, ErrTextChanged) {
