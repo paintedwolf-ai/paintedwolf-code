@@ -32,8 +32,9 @@ type BranchEvidence struct {
 }
 
 type BranchChanges struct {
-	Paths []string
-	Roots []projectroot.RootRef
+	Paths    []string
+	Roots    []projectroot.RootRef
+	verified verifiedTree
 }
 
 // InspectBranch compares the current tree with its own base. A published
@@ -44,7 +45,10 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 	}
 	switch use {
 	case ReleaseSavedBranch, ReleaseLandedBranch:
-		return BranchChanges{}, accountBranchFiles(ctx, root, use, evidence)
+		if err := accountBranchFiles(ctx, root, use, evidence); err != nil {
+			return BranchChanges{}, err
+		}
+		return BranchChanges{verified: verifiedTree{root: root}}, nil
 	case ReviewBranch:
 		if evidence.Checkpoint != nil {
 			roots := evidence.Roots

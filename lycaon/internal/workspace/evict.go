@@ -19,6 +19,18 @@ type SavedBranch struct {
 // while any reader holds the branch. The meta is marked incomplete before the
 // first byte is removed, so an interrupted eviction reads as an evicted tree.
 func EvictJobTree(ctx context.Context, branchRoot string, saved *SavedBranch) error {
+	return evictTree(ctx, branchRoot, func(check func(BranchEvidence) error) error {
+		var evidence BranchEvidence
+		if saved != nil {
+			evidence.Baseline, evidence.Overlay = saved.Baseline, saved.Overlay
+		}
+		return check(evidence)
+	})
+}
+
+type verifiedTree struct{ root string }
+
+func evictTree(ctx context.Context, branchRoot string, prepare func(func(BranchEvidence) error) error) error {
 	branchRoot, err := cleanBranchRoot(branchRoot)
 	if err != nil {
 		return err
@@ -27,14 +39,21 @@ func EvictJobTree(ctx context.Context, branchRoot string, saved *SavedBranch) er
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
 	return WithExclusiveBranch(branchRoot, func() error {
-		var evidence BranchEvidence
-		if saved != nil {
-			evidence.Baseline, evidence.Overlay = saved.Baseline, saved.Overlay
-		}
-		if _, err := InspectBranch(ctx, branchRoot, ReleaseSavedBranch, evidence); err != nil {
+		release, err := acquireWorkspaceProvisionLock(ctx, branchRoot)
+		if err != nil {
 			return err
 		}
-		return removeEvictedTree(ctx, branchRoot)
+		defer release()
+		var proof verifiedTree
+		err = prepare(func(evidence BranchEvidence) error {
+			changes, err := InspectBranch(ctx, branchRoot, ReleaseSavedBranch, evidence)
+			proof = changes.verified
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		return removeEvictedTree(proof)
 	})
 }
 
@@ -49,12 +68,11 @@ func WithExclusiveBranch(branchRoot string, fn func() error) error {
 }
 
 // removeEvictedTree requires the caller's exclusive use lease.
-func removeEvictedTree(ctx context.Context, branchRoot string) error {
-	releaseProvision, err := acquireWorkspaceProvisionLock(ctx, branchRoot)
-	if err != nil {
-		return err
+func removeEvictedTree(proof verifiedTree) error {
+	branchRoot := proof.root
+	if branchRoot == "" {
+		return ErrBranchRetained
 	}
-	defer releaseProvision()
 	if err := RefuseMountedBranch(branchRoot); err != nil {
 		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
