@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/filelock"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 )
@@ -43,24 +44,38 @@ func TouchBranchUse(stateRoot, branchRoot string) {
 		return
 	}
 	defer func() { _ = meta.Close() }()
-	stamp, err := meta.OpenFile(branchLastUsedFile, os.O_WRONLY|os.O_CREATE, 0o600)
-	if err != nil {
+	stamp, err := meta.OpenFile(branchLastUsedFile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		_ = stamp.Close()
+	} else if !errors.Is(err, os.ErrExist) {
+		return
+	} else if info, err := meta.Lstat(branchLastUsedFile); err != nil || !info.Mode().IsRegular() {
 		return
 	}
-	_ = stamp.Close()
 	now := time.Now()
 	_ = meta.Chtimes(branchLastUsedFile, now, now)
 }
 
-// BranchLastUsed reads the use stamp or the unstamped tree's modification time.
-func BranchLastUsed(project *os.Root, jobID string) time.Time {
-	if info, err := project.Lstat(filepath.Join(jobID+enginepaths.JobMetaDirSuffix, branchLastUsedFile)); err == nil {
-		return info.ModTime()
+// BranchLastUsed falls back to the tree only if its use stamp is absent.
+func BranchLastUsed(project *os.Root, jobID string) (time.Time, error) {
+	info, err := adapter.BoundedLstatIn(project, filepath.Join(jobID+enginepaths.JobMetaDirSuffix, branchLastUsedFile))
+	if err == nil {
+		if !info.Mode().IsRegular() {
+			return time.Time{}, os.ErrInvalid
+		}
+		return info.ModTime(), nil
 	}
-	if info, err := project.Lstat(jobID); err == nil {
-		return info.ModTime()
+	if !errors.Is(err, os.ErrNotExist) {
+		return time.Time{}, err
 	}
-	return time.Time{}
+	info, err = adapter.BoundedLstatIn(project, jobID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !info.IsDir() {
+		return time.Time{}, os.ErrInvalid
+	}
+	return info.ModTime(), nil
 }
 
 // branchUseLocks are the in-process half of the use lease, keyed by tree root.

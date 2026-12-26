@@ -192,7 +192,8 @@ func TestLiveReadsDoNotRenewRetentionAfter50Reads(t *testing.T) {
 	heldProject, err := os.OpenRoot(filepath.Dir(branch))
 	testutil.FailErr(t, "open branch project", err)
 	defer func() { _ = heldProject.Close() }()
-	before := workspace.BranchLastUsed(heldProject, filepath.Base(branch))
+	before, err := workspace.BranchLastUsed(heldProject, filepath.Base(branch))
+	testutil.FailErr(t, "read use stamp before access", err)
 
 	reg := branchgen.New()
 	svc := workerworkspace.New(workerworkspace.Dependencies{
@@ -207,7 +208,8 @@ func TestLiveReadsDoNotRenewRetentionAfter50Reads(t *testing.T) {
 		}
 		resolved.Release()
 	}
-	after := workspace.BranchLastUsed(heldProject, filepath.Base(branch))
+	after, err := workspace.BranchLastUsed(heldProject, filepath.Base(branch))
+	testutil.FailErr(t, "read use stamp after access", err)
 	if !after.Equal(before) {
 		t.Fatalf("retention last-use changed after 50 live reads: before=%v after=%v", before, after)
 	}

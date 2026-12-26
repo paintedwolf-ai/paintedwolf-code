@@ -148,9 +148,22 @@ func SurveyWalk(ctx context.Context, root string, opts SurveyOptions, visit func
 	return err
 }
 
+// SurveyWalkIn inventories a held tree, including hidden files and
+// excluding the engine overlay and VCS metadata. Open files by Rel.
+func SurveyWalkIn(ctx context.Context, root *os.Root, visit func(SurveyEntry) (SurveyAction, error)) error {
+	opts := SurveyOptions{IncludeHidden: true}
+	w := &surveyWalker{ctx: ctx, root: root, opts: opts, visit: visit, budget: NewWalkBudget(opts.Budgets)}
+	err := w.walkDir(".", root.Name(), 0)
+	if errors.Is(err, errSurveyStop) {
+		return nil
+	}
+	return err
+}
+
 var errSurveyBudgetSpent = errors.New("sandbox: survey walk budget spent")
 
 type surveyWalker struct {
+	root   *os.Root
 	ctx    context.Context
 	opts   SurveyOptions
 	visit  func(SurveyEntry) (SurveyAction, error)
@@ -177,7 +190,7 @@ func (w *surveyWalker) walkDir(rel, abs string, depth int) error {
 	if err := w.ctx.Err(); err != nil {
 		return err
 	}
-	entries, overflow, err := w.list(abs)
+	entries, overflow, err := w.list(rel, abs)
 	if err != nil {
 		if failure := w.readFailure(rel, err); failure != nil {
 			return failure
@@ -231,7 +244,7 @@ func (w *surveyWalker) visitEntries(rel, abs string, depth, dirDepth int, entrie
 				continue
 			}
 		} else {
-			if surveySkipsFile(name, childAbs, d, w.opts) {
+			if w.skipFile(name, childRel, childAbs, d) {
 				continue
 			}
 			if !w.opts.IncludeHidden && IsHiddenName(name) {
@@ -321,10 +334,23 @@ func (w *surveyWalker) cut(rel string, cutDepth, dirDepth int, reason BoundaryRe
 	return subtreeCut{depth: cutDepth}
 }
 
+func (w *surveyWalker) skipFile(name, rel, abs string, entry fs.DirEntry) bool {
+	if w.root != nil {
+		return IsVCSDirBaseName(name) && gitrepo.IsGitlinkFileIn(w.root, rel)
+	}
+	return surveySkipsFile(name, abs, entry, w.opts)
+}
+
 // list reads one directory in name order, stopping past the listing limit.
 // overflow reports that the directory exceeded DirectoryEntries.
-func (w *surveyWalker) list(abs string) ([]fs.DirEntry, bool, error) {
-	f, err := os.Open(abs)
+func (w *surveyWalker) list(rel, abs string) ([]fs.DirEntry, bool, error) {
+	var f *os.File
+	var err error
+	if w.root != nil {
+		f, err = w.root.Open(rel)
+	} else {
+		f, err = os.Open(abs)
+	}
 	if err != nil {
 		return nil, false, err
 	}

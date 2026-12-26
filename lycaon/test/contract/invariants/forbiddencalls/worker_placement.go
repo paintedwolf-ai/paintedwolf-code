@@ -18,12 +18,14 @@ var workerPlacement = []invariants.Invariant{{
 	Check: checkPlacementOwnership,
 }}
 
+type placementCall struct {
+	target invariants.Identity
+	owners []string
+}
+
 func checkPlacementOwnership(r *invariants.Run) {
 	const pkg = "github.com/lycaon/lycaon/" + placementDir
-	for _, rule := range []struct {
-		target invariants.Identity
-		owners []string
-	}{
+	checkPlacementCalls(r, placementDir, []placementCall{
 		{invariants.Identity{Pkg: pkg, Name: "mutate"}, []string{"reserve", "forget", "Purge"}},
 		{invariants.Identity{Pkg: pkg, Name: "save"}, []string{"reserve", "forget", "Registry.dropFolder"}},
 		{invariants.Identity{Pkg: pkg, Name: "forget"}, []string{"Decision.Rollback", "ForgetBranch"}},
@@ -40,9 +42,24 @@ func checkPlacementOwnership(r *invariants.Run) {
 		{invariants.Identity{Pkg: pkg, Name: "markerIn"}, []string{"OpenFolder", "readMarker", "Folder.initialize"}},
 		{invariants.Identity{Pkg: pkg, Name: "purgeContents"}, []string{"Purge"}},
 		{invariants.Identity{Pkg: "syscall", Name: "Rmdir"}, []string{"removeEmptyFolder"}},
-	} {
+	})
+	checkPlacementCalls(r, "internal/workspace", []placementCall{
+		{invariants.Identity{Pkg: "os", Name: "RemoveAll"}, []string{"forgetPlacedBranch", "CopyTreeExact"}},
+		{invariants.Identity{Pkg: "os", Name: "OpenRoot"}, []string{
+			"visitBranchBases", "openBranchProject", "RefuseMountedBranch", "CopyTreeExact", "TreeSHA256", "OverlaySurveyReadDir",
+		}},
+		{invariants.Identity{Pkg: "os", Recv: "Root", Name: "RemoveAll"}, []string{
+			"Manager.createBranchSkeleton", "Manager.RebuildWorkerWorkspace", "Manager.settleEvictedMaterializedView",
+			"Manager.reopenMaterializedBranch", "removeEvictedTree", "reconcileOrphanMetaCandidate", "removeJobSandboxTreeAndMeta",
+		}},
+		{invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/filelock", Name: "Open"}, nil},
+	})
+}
+
+func checkPlacementCalls(r *invariants.Run, dir string, rules []placementCall) {
+	for _, rule := range rules {
 		var seen int
-		for _, f := range r.GoFiles(invariants.Production, placementDir) {
+		for _, f := range r.GoFiles(invariants.Production, dir) {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				fn := f.EnclosingFunc(ref.Pos)
 				if fn == nil || !slices.Contains(rule.owners, invariants.FuncName(fn)) {

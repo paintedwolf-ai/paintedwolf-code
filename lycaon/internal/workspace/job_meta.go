@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -154,6 +155,10 @@ func setSnapshotComplete(dir *os.Root, complete bool) error {
 }
 
 func writeHeldMeta(dir *os.Root, meta JobMeta) error {
+	// Windows has no external placements and no parent identity fence.
+	if runtime.GOOS == "windows" && enginepaths.WorkerPlacementFolderOf(dir.Name()) == "" {
+		return WriteJobMeta(dir.Name(), meta)
+	}
 	parent, err := dir.Open(".")
 	if err != nil {
 		return err

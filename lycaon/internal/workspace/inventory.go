@@ -211,13 +211,10 @@ func listProjectJobTrees(ctx context.Context, base branchBase, projectKey string
 		if owner := base.owners[workerplacement.BranchKey(projectKey, t.JobID)]; owner != "" && owner != base.id {
 			continue
 		}
-		t.LastUsed = BranchLastUsed(project, t.JobID)
-		meta, _ := workerplacement.OpenDirectory(project, t.JobID+enginepaths.JobMetaDirSuffix)
-		err := inspectJobTree(ctx, project, meta, t)
-		if meta != nil {
-			_ = meta.Close()
-		}
-		if err != nil {
+		err := inspectJobTree(ctx, project, t)
+		if errors.Is(err, ErrBranchVolumeUnavailable) || checkProject(project) != nil {
+			*t = JobTree{ProjectKey: projectKey, JobID: t.JobID, Root: t.Root, Unavailable: true}
+		} else if err != nil {
 			return nil, err
 		}
 		out = append(out, *t)
@@ -225,8 +222,13 @@ func listProjectJobTrees(ctx context.Context, base branchBase, projectKey string
 	return out, nil
 }
 
-func inspectJobTree(ctx context.Context, project, meta *os.Root, tree *JobTree) error {
+func inspectJobTree(ctx context.Context, project *os.Root, tree *JobTree) error {
+	meta, err := workerplacement.OpenDirectory(project, tree.JobID+enginepaths.JobMetaDirSuffix)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	if meta != nil {
+		defer func() { _ = meta.Close() }()
 		if m, err := loadHeldMeta(meta); err == nil {
 			if layout, err := layoutFromJobMeta(m); err == nil {
 				tree.Roots = layout.Roots
@@ -234,8 +236,18 @@ func inspectJobTree(ctx context.Context, project, meta *os.Root, tree *JobTree) 
 		}
 	}
 	// A mount's bytes are not the tree's, and a dead one fails every stat beneath it.
-	if !tree.Present || refuseMountedProject(project, tree.JobID) != nil {
+	if !tree.Present {
 		return nil
+	}
+	if err := refuseMountedProject(project, tree.JobID); err != nil {
+		if errors.Is(err, ErrBranchMounted) {
+			return nil
+		}
+		return err
+	}
+	tree.LastUsed, err = BranchLastUsed(project, tree.JobID)
+	if err != nil {
+		return err
 	}
 	size, err := treeAllocatedBytes(ctx, project, tree.JobID)
 	if err != nil {
@@ -259,22 +271,13 @@ func treeAllocatedBytes(ctx context.Context, parent *os.Root, name string) (int6
 	}
 	defer func() { _ = root.Close() }()
 	var total int64
-	err = fs.WalkDir(root.FS(), ".", func(rel string, entry fs.DirEntry, err error) error {
+	err = sandbox.SurveyWalkIn(ctx, root, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
+		if entry.IsDir {
+			return sandbox.SurveyContinue, nil
+		}
+		info, err := root.Lstat(entry.Rel)
 		if err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			if sandbox.ShouldSkipDir(rel, entry.Name()) {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		info, err := root.Lstat(rel)
-		if err != nil {
-			return err
+			return sandbox.SurveyContinue, err
 		}
 		allocation := fspath.EntryAllocation(info)
 		bytes := info.Size()
@@ -282,7 +285,7 @@ func treeAllocatedBytes(ctx context.Context, parent *os.Root, name string) (int6
 			bytes = allocation.Bytes
 		}
 		total += max(bytes, 0)
-		return nil
+		return sandbox.SurveyContinue, nil
 	})
 	return total, err
 }

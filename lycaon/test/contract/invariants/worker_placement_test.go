@@ -34,6 +34,22 @@ type unrelated struct{}
 func (unrelated) dropFolder() {}
 func valid() { unrelated{}.dropFolder() }
 `
+	const workspace = `package workspace
+import files "os"
+import "github.com/lycaon/lycaon/internal/filelock"
+func CopyTreeExact() { _, _ = files.OpenRoot("copy"); _ = files.RemoveAll("copy") }
+func removeJobSandboxTreeAndMeta(r *files.Root) { _ = r.RemoveAll("job") }
+var _ = filelock.Unlock
+`
+	evaluate := func(t *testing.T, ownerExtra, leaseExtra string) invariants.Result {
+		t.Helper()
+		files := map[string]string{
+			"lycaon/internal/workerplacement/folder.go": source + ownerExtra,
+			"lycaon/internal/workspace/lease.go":        workspace + leaseExtra,
+			"lycaon/internal/filelock/lock.go":          "package filelock\nfunc Open() {}\nfunc Unlock() {}",
+		}
+		return invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+	}
 	for _, tc := range []struct {
 		name, extra string
 		want        invariantstest.Outcome
@@ -56,12 +72,18 @@ func valid() { unrelated{}.dropFolder() }
 		{"directory removal", "var erase = syscall.Rmdir", invariantstest.Violates, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			files := map[string]string{"lycaon/internal/workerplacement/folder.go": source + tc.extra}
-			result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+			result := evaluate(t, tc.extra, "")
 			invariantstest.Expect(t, result, tc.want, tc.count)
 			if tc.want == invariantstest.Violates {
 				invariantstest.ExpectSite(t, result.Violations, "internal/workerplacement/folder.go", 24, "")
 			}
+		})
+	}
+	for _, call := range []string{"files.RemoveAll", "files.OpenRoot", "(*files.Root).RemoveAll", "filelock.Open"} {
+		t.Run(call, func(t *testing.T) {
+			result := evaluate(t, "", "var bypass = "+call)
+			invariantstest.Expect(t, result, invariantstest.Violates, 1)
+			invariantstest.ExpectSite(t, result.Violations, "internal/workspace/lease.go", 7, "")
 		})
 	}
 }

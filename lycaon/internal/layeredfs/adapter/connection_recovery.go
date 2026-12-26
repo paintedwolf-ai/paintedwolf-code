@@ -120,6 +120,11 @@ func BoundedLstat(path string) (fs.FileInfo, error) {
 	return boundedStat(path, statBound, os.Lstat)
 }
 
+// BoundedLstatIn applies the same dead-mount bound to a held directory.
+func BoundedLstatIn(root *os.Root, name string) (fs.FileInfo, error) {
+	return boundedStat(name, statBound, root.Lstat)
+}
+
 func boundedStat(path string, bound time.Duration, stat func(string) (fs.FileInfo, error)) (fs.FileInfo, error) {
 	type answer struct {
 		info fs.FileInfo

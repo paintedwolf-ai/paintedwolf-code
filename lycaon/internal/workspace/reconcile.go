@@ -88,8 +88,8 @@ func reconcileStaleSandboxCandidate(
 		return false, nil, err
 	}
 	defer releaseLifecycle()
-	if _, err := dir.project.Lstat(dir.jobID); errors.Is(err, os.ErrNotExist) {
-		return false, nil, nil
+	if found, err := sandboxDirectory(dir.project, dir.jobID); err != nil || !found {
+		return false, nil, err
 	}
 	releaseUse, err := tryExclusiveBranchUse(dir.project, dir.root)
 	if errors.Is(err, ErrBranchInUse) {
@@ -306,6 +306,28 @@ func removeUnretainedOrphanMeta(
 	return removed, nil
 }
 
+func sandboxDirectory(project *os.Root, name string) (bool, error) {
+	info, err := adapter.BoundedLstatIn(project, name)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() {
+		return false, fmt.Errorf("expected worker directory: %s", name)
+	}
+	return true, nil
+}
+
+func orphanMeta(meta sandboxDir) (bool, error) {
+	if found, err := sandboxDirectory(meta.project, filepath.Base(meta.root)); err != nil || !found {
+		return false, err
+	}
+	found, err := sandboxDirectory(meta.project, meta.jobID)
+	return !found && err == nil, err
+}
+
 func reconcileOrphanMetaCandidate(
 	ctx context.Context,
 	stateRoot, primaryDir string,
@@ -317,13 +339,10 @@ func reconcileOrphanMetaCandidate(
 		return false, err
 	}
 	defer releaseLifecycle()
-	if _, err := meta.project.Lstat(filepath.Base(meta.root)); errors.Is(err, os.ErrNotExist) {
-		return false, nil
+	if orphan, err := orphanMeta(meta); err != nil || !orphan {
+		return false, err
 	}
 	jobRoot := filepath.Join(filepath.Dir(meta.root), meta.jobID)
-	if info, err := meta.project.Lstat(meta.jobID); err == nil && info.IsDir() {
-		return false, nil
-	}
 	if enginepaths.WorkerPlacementFolderOf(jobRoot) == "" && branchIsPlaced(stateRoot, jobRoot) {
 		return false, nil
 	}
@@ -349,9 +368,9 @@ func reconcileOrphanMetaCandidate(
 		releaseProvision()
 		return false, nil
 	}
-	if info, err := meta.project.Lstat(meta.jobID); err == nil && info.IsDir() {
+	if orphan, err := orphanMeta(meta); err != nil || !orphan {
 		releaseProvision()
-		return false, nil
+		return false, err
 	}
 	if err := checkProject(meta.project); err != nil {
 		releaseProvision()
@@ -388,7 +407,7 @@ func removeJobSandboxTreeAndMeta(project *os.Root, jobID string) error {
 }
 
 func sandboxDirModTime(dir sandboxDir) (time.Time, error) {
-	info, err := dir.project.Lstat(dir.jobID)
+	info, err := adapter.BoundedLstatIn(dir.project, dir.jobID)
 	if err != nil {
 		return time.Time{}, err
 	}
