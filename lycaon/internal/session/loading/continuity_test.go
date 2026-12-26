@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"slices"
 	"testing"
 
@@ -249,15 +248,10 @@ func (*rootCountCapturingPolicy) EvaluateInvoke(context.Context, *api.Session, s
 }
 
 func TestToolEventUsesAttachedRootCountForRestrictedFolder(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		t.Skip("user home unavailable")
-	}
-	restrictedPath := home
 	ws := sessionscope.New(nil)
 	ws.SetProjects(staticProjectReader{proj: &project.Project{
 		ID:    "proj-restricted",
-		Roots: []project.Root{{ID: "r1", Label: "home", Path: restrictedPath, IsPrimary: true}},
+		Roots: []project.Root{{ID: "r1", Label: "root", Path: "/", IsPrimary: true}},
 	}})
 	sess := &api.Session{ID: "s-restricted", ProjectID: "proj-restricted"}
 
