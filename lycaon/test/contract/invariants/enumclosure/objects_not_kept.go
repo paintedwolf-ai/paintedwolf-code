@@ -38,20 +38,21 @@ func everyCauseOfObjectsNotKeptIsTold(r *invariants.Run) {
 	facts := switchFactsBySelector(r, r.Declaration(gitCommandDir, "Prepared.keepFacts").Node)
 	r.Expect(len(facts), "keepFacts entries")
 	for _, vocabulary := range []string{"KeepCause", "EntryKind"} {
-		for _, name := range sortedKeys(typedConsts(r, privateGitDir, vocabulary)) {
+		declared := typedConsts(r, privateGitDir, vocabulary)
+		for _, name := range sortedKeys(declared) {
 			fact := facts[name]
 			if fact == "" {
-				r.Report("privategit.%s has no fact in Prepared.keepFacts", name)
+				r.ReportAt(declared[name].Pos(), name, "privategit.%s has no fact in Prepared.keepFacts", name)
 				continue
 			}
 			if !slices.Contains(policy.RequiresFacts, "paintedwolf."+fact) {
-				r.Report("%s does not use %s, the fact of privategit.%s", objectsNotKeptCode, fact, name)
+				r.ReportAt(declared[name].Pos(), name, "%s does not use %s, the fact of privategit.%s", objectsNotKeptCode, fact, name)
 			}
 			if !strings.Contains(policy.Cause, "{% if paintedwolf."+fact+" %}") {
-				r.Report("%s has no words for %s, the fact of privategit.%s", objectsNotKeptCode, fact, name)
+				r.ReportAt(declared[name].Pos(), name, "%s has no words for %s, the fact of privategit.%s", objectsNotKeptCode, fact, name)
 			}
 			if !slices.ContainsFunc(policy.Scenarios, func(s guidance.ScenarioEntry) bool { return s.Vars[fact] == true }) {
-				r.Report("%s has no scenario for %s, the fact of privategit.%s", objectsNotKeptCode, fact, name)
+				r.ReportAt(declared[name].Pos(), name, "%s has no scenario for %s, the fact of privategit.%s", objectsNotKeptCode, fact, name)
 			}
 		}
 	}
