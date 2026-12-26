@@ -379,15 +379,15 @@ func (ev *sqlEvidence) CommitProgramPublication(ctx context.Context, sessionID, 
 		return nil
 	}
 	if programPublicationState(row.State) == programPublicationPreparing {
-		fb, fbErr := rq.GetProgramPublicationFallback(ctx, db.GetProgramPublicationFallbackParams{SessionID: sessionID, ProgramID: programID})
+		rows, fbErr := rq.ListProgramPublicationFallbacks(ctx, db.ListProgramPublicationFallbacksParams{SessionID: sessionID, ProgramID: programID})
 		_ = rtx.Rollback()
-		if errors.Is(fbErr, sql.ErrNoRows) {
-			return fmt.Errorf("program publication has no staged intent")
-		}
 		if fbErr != nil {
 			return fbErr
 		}
-		return ev.commitPreparingFallback(ctx, sessionID, programID, fb)
+		if len(rows) == 0 {
+			return fmt.Errorf("program publication has no staged intent")
+		}
+		return ev.commitPreparingFallback(ctx, sessionID, programID, rows)
 	}
 	if programPublicationState(row.State) != programPublicationStaged {
 		_ = rtx.Rollback()
