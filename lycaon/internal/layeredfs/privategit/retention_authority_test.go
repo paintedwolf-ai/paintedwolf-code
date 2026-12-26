@@ -1,6 +1,7 @@
 package privategit
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -58,4 +59,27 @@ func TestAgentRetentionKeepsPackedHistoryAndIndexWithoutRunningRepositoryProgram
 	if !mgr.Store().HasObject(head) || !mgr.Store().HasObject(index) {
 		t.Fatal("the view lost its packed commit or staged blob")
 	}
+}
+
+func TestCanceledWorkerCaptureLeavesNoLeaseAndTheNextCallCanOpenTheView(t *testing.T) {
+	t.Parallel()
+	f := buildRichRepoFixture(t)
+	ctx, cancel := context.WithCancel(gitexec.AgentEntry(t.Context()))
+	defer cancel()
+	mgr, err := NewManager(ManagerConfig{
+		BackingDir:         t.TempDir(),
+		CaptureAttemptHook: func(string, int) { cancel() },
+	})
+	testutil.FailErr(t, "manager", err)
+	newMountedViewWithManager(t, mgr, "canceled", f.trunkDir)
+	_, _, _, err = PrepareViewGitOperation(ctx, f.trunkDir, "worker-canceled")
+	if !errors.Is(err, context.Canceled) || mgr.Store().ActiveLeases() != 0 {
+		t.Fatalf("interrupted capture: %v, leases %d", err, mgr.Store().ActiveLeases())
+	}
+	dir, finish, managed, err := PrepareViewGitOperation(gitexec.AgentEntry(t.Context()), f.trunkDir, "worker-canceled")
+	testutil.FailErr(t, "reopen after cancellation", err)
+	if !managed || dir == f.trunkDir {
+		t.Fatal("no private view after cancellation")
+	}
+	testutil.FailErr(t, "retain after cancellation", finish())
 }
