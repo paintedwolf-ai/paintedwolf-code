@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/wheel-glide", "crates/webkit-harness", "crates/desktop-settings-observer", "crates/composite-layers", "crates/host-conditions"]
+members = ["crates/wheel-glide", "crates/webkit-harness", "crates/desktop-settings-observer", "crates/composite-layers", "crates/host-conditions", "crates/installed-manifest"]
 exclude = ["vendor/glib-0.18.5"]
 resolver = "2"
 
@@ -135,11 +135,13 @@ uuid = { version = "1", features = ["v4"] }
 wheel-glide = { path = "crates/wheel-glide" }
 composite-layers = { path = "crates/composite-layers" }
 host-conditions = { path = "crates/host-conditions" }
+installed-manifest = { path = "crates/installed-manifest" }
 
 # Clipboard, desktop portals, the file manager bus interface and window identity
 # use the GTK display connection the shell already runs on.
 # Tests that wait on tokio timers run on a paused clock.
 [dev-dependencies]
+installed-manifest = { path = "crates/installed-manifest", features = ["fixtures"] }
 tokio = { version = "1", features = ["test-util"] }
 # Tests sign update pointers and artifacts with a disposable key.
 minisign = "0.10"

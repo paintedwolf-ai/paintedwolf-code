@@ -625,7 +625,7 @@ fn a_replacement_that_cannot_start_stops_with_its_reason() {
                 description: "was killed by signal 9 (SIGKILL)".into(),
             },
             failure: Some("another engine is already serving this store".into()),
-            restart_required: false,
+            installation: None,
         }
     );
 }
@@ -685,14 +685,14 @@ fn the_engine_log_records_unexpected_exits_and_nothing_else() {
         })
     );
     assert!(supervisor::log_line(&restarting).expect("a restart is logged").ends_with('\n'));
-    let gave_up = supervisor::EngineState::Stopped { exit: exit.clone(), failure: None, restart_required: false };
+    let gave_up = supervisor::EngineState::Stopped { exit: exit.clone(), failure: None, installation: None };
     assert_eq!(
         supervisor::log_event(&gave_up),
         Some(supervisor::LogEvent::StoppedAfterRepeatedExits {
             description: &exit.description,
         })
     );
-    let refused = supervisor::EngineState::Stopped { exit: exit.clone(), failure: Some("store locked".into()), restart_required: false };
+    let refused = supervisor::EngineState::Stopped { exit: exit.clone(), failure: Some("store locked".into()), installation: None };
     assert_eq!(
         supervisor::log_event(&refused),
         Some(supervisor::LogEvent::StoppedReplacementFailed {
@@ -708,13 +708,21 @@ fn the_engine_log_records_unexpected_exits_and_nothing_else() {
 
 #[cfg(unix)]
 #[test]
-fn a_package_replacement_stops_automatic_recovery_with_restart_required() {
-    let state = std::sync::Arc::new(SidecarState::new());
-    supervised(&state, |_| Err(SidecarStartError::DesktopRestartRequired("package changed".into())));
-    launch_fixture(&state, "exec sleep 1000000").expect("engine");
-    kill_engine(&state);
-    wait_until(|| matches!(state.engine_state(), supervisor::EngineState::Stopped { restart_required: true, .. }));
-    assert!(state.cached_info().is_none());
+fn an_unusable_installation_stops_automatic_recovery_with_its_own_way_out() {
+    use supervisor::{EngineState, InstallationStop};
+    type Refuse = fn() -> SidecarStartError;
+    let cases: [(Refuse, InstallationStop); 2] = [
+        (|| SidecarStartError::DesktopRestartRequired("replaced".into()), InstallationStop::DesktopRestartRequired),
+        (|| SidecarStartError::DesktopReinstallRequired("unverifiable".into()), InstallationStop::DesktopReinstallRequired),
+    ];
+    for (refuse, expected) in cases {
+        let state = std::sync::Arc::new(SidecarState::new());
+        supervised(&state, move |_| Err(refuse()));
+        launch_fixture(&state, "exec sleep 1000000").expect("engine");
+        kill_engine(&state);
+        wait_until(|| matches!(state.engine_state(), EngineState::Stopped { installation: Some(stop), .. } if stop == expected));
+        assert!(state.cached_info().is_none());
+    }
 }
 #[test]
 fn custody_failures_keep_distinct_startup_tags() {

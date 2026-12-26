@@ -9,4 +9,4 @@ suggested_action: Wait for any package operation to finish, then try again.
 start_failure:
   recovery: reconnect
   resettable: false
-  show_diagnostic: true
+  show_diagnostic: false

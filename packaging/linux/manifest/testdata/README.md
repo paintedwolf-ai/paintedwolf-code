@@ -9,8 +9,9 @@ The protected launch catalog is also retained under `payload/` so native reader
 fixtures materialize the exact sealed bytes. The 64-byte ELF fixtures carry only
 the native ELF identification fields the readers inspect; they are never executed.
 
-Go `pkgmanifest`, the Tauri shell's `sidecar::manifest`, the desktop-settings
-observer and the Nix AppArmor generator consume the same architecture manifest.
+Go `pkgmanifest`, the Rust crate `installed-manifest` (which the Tauri shell and the
+desktop-settings observer use) and the Nix AppArmor generator consume the same
+architecture manifest.
 Tests call the real admission and executable verification entry points and reject
 unknown versions, missing payload seals and changed executable bytes. Physical
 reader fixtures relocate only the install root and its executable path prefix;

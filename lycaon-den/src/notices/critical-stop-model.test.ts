@@ -364,11 +364,14 @@ describe("store incompatible critical stop", () => {
   );
 });
 
-it("keeps a native restart requirement when automatic engine recovery stops", () => {
-  const stop = resolveCriticalStop({
-    sidecarStatus: "disconnected",
-    engine: { state: "stopped", exit: { code: 1, description: "exited" }, restart_required: true },
-  });
-  expect(stop?.code).toBe("desktop_restart_required");
-  expect(stop?.recovery).toBe("quit_desktop");
-});
+it.each(["desktop_restart_required", "desktop_reinstall_required"] as const)(
+  "keeps %s when automatic engine recovery stops",
+  (installation) => {
+    const stop = resolveCriticalStop({
+      sidecarStatus: "disconnected",
+      engine: { state: "stopped", exit: { code: 1, description: "exited" }, installation },
+    });
+    expect(stop?.code).toBe(installation);
+    expect(stop?.recovery).toBe("quit_desktop");
+  },
+);

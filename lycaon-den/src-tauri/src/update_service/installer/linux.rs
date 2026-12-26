@@ -12,7 +12,7 @@ fn refusal() -> UpdateError {
     match crate::linux_install::installed() {
         crate::linux_install::Ownership::Package(_) => Failure::PackageManaged.into(),
         crate::linux_install::Ownership::Unknown(_) => Failure::PackageOwnershipUnknown.into(),
-        crate::linux_install::Ownership::Unpackaged => Failure::UnsupportedInstallation.into(),
+        crate::linux_install::Ownership::Unpackaged => Failure::UnpackagedInstallation.into(),
     }
 }
 pub fn supported() -> bool {
@@ -41,7 +41,7 @@ mod tests {
         let code = bundle().unwrap_err().code;
         assert!(matches!(
             code,
-            Failure::PackageManaged | Failure::PackageOwnershipUnknown | Failure::UnsupportedInstallation
+            Failure::PackageManaged | Failure::PackageOwnershipUnknown | Failure::UnpackagedInstallation
         ));
         assert_eq!(
             verify_bundle(Path::new("/opt/painted-wolf-code/bin/painted-wolf-code"))

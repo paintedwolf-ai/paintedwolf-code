@@ -8,10 +8,11 @@ in rust.buildRustPackage {
   version = lib.strings.trim (builtins.readFile (source + "/VERSION"));
   src = lib.fileset.toSource {
     root = sourcePath;
-    # The observer's tests open the shared native manifest corpus.
+    # The manifest reader compiles in its limits, and its tests open the shared corpus.
     fileset = lib.fileset.unions [
       (sourcePath + "/lycaon-den/src-tauri")
       (sourcePath + "/packaging/linux/manifest/testdata")
+      (sourcePath + "/packaging/linux/manifest/limits.json")
     ];
   };
   cargoLock.lockFileContents = builtins.readFile (source + "/lycaon-den/src-tauri/Cargo.lock");

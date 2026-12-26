@@ -19,7 +19,7 @@ fn fixture(output: &Path, desktop: &[u8], helper: &[u8]) -> PathBuf {
     .unwrap();
     let shell_path = root.join("bin/painted-wolf-code");
     let pw_path = root.join("bin/pw");
-    let manifest_json = crate::sidecar::manifest::fixture_json(
+    let manifest_json = installed_manifest::fixtures::manifest_json(
         &root,
         "x86_64",
         &[(&shell_path, desktop), (&pw_path, helper)],
@@ -60,6 +60,16 @@ fn generation_requires_sealed_format_2_and_refuses_other_versions() {
     v2_no_payload.as_object_mut().unwrap().remove("payload");
     std::fs::write(&manifest_path, serde_json::to_vec(&v2_no_payload).unwrap()).unwrap();
     assert!(capture(&desktop, File::open(&desktop).unwrap()).is_err());
+}
+
+#[test]
+fn every_manifest_size_the_package_may_have_is_admitted() {
+    let temporary = crate::test_support::TempDir::new("nix-manifest-limit");
+    let desktop = fixture(&temporary, b"desktop", b"\x7fELFhelper");
+    let root = desktop.parent().unwrap().parent().unwrap();
+    installed_manifest::fixtures::assert_reader_shares_the_limit(&root.join("manifest.json"), || {
+        capture(&desktop, File::open(&desktop).unwrap()).is_ok()
+    });
 }
 
 #[test]

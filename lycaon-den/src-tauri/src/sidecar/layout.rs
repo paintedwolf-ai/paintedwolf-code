@@ -92,12 +92,14 @@ fn select_layout(
 
 fn unprotected_engine_layout(app: &tauri::AppHandle) -> Option<BundledEngineLayout> {
     if let Ok(Some(generation)) = crate::linux_generation::running() {
-        generation.engine_root().ok().and_then(|engine_root| {
-            generation.helper("pw").ok().map(|_| BundledEngineLayout {
+        // Whoever runs the engine verifies it then, with capture_helper.
+        generation
+            .engine_root()
+            .ok()
+            .map(|engine_root| BundledEngineLayout {
                 binary: generation.root.join("bin/pw"),
                 engine_root,
             })
-        })
     } else {
         std::env::current_exe()
             .ok()

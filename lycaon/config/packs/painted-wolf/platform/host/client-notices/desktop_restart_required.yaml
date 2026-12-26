@@ -8,4 +8,4 @@ suggested_action: Quit the app from its menu, then open the installed desktop la
 start_failure:
   recovery: quit_desktop
   resettable: false
-  show_diagnostic: true
+  show_diagnostic: false

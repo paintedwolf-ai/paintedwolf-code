@@ -101,6 +101,7 @@ async fn prepare(
                     Failure::PackageManaged.into()
                 }
                 super::InstallSource::PackageOwnershipUnknown => Failure::PackageOwnershipUnknown.into(),
+                super::InstallSource::Unpackaged => Failure::UnpackagedInstallation.into(),
                 _ => Failure::UnsupportedInstallation.into(),
             });
         }
