@@ -262,7 +262,7 @@ func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Sessi
 		}
 		if msg.Ord > 0 && msg.Ord < tail[0].Ord && msg.ContextPinned {
 			if canonical, ok := byID[msg.ID]; ok {
-				msg = rehydrateViewMessage(msg, canonical)
+				msg = api.RehydrateTranscriptProjectionFields(msg, canonical)
 			}
 			if msg.CompactedChunk != nil {
 				shortenedOrds = append(shortenedOrds, msg.Ord)

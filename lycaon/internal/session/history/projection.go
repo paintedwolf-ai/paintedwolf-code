@@ -186,7 +186,11 @@ func spliceView(ctx context.Context, history []api.Message, view *store.Compacti
 			continue
 		}
 		if canonical, ok := byID[msg.ID]; ok {
-			msg = rehydrateViewMessage(msg, canonical)
+			// Canonical rows restore fields excluded from prompt projections.
+			msg = api.RehydrateTranscriptProjectionFields(msg, canonical)
+			if msg.CompactedChunk == nil && canonical.ToolResult != nil && canonical.Content == "" && msg.Content == canonical.ToolResult.Content {
+				msg.Content = ""
+			}
 		}
 		if msg.Ord > 0 && msg.CompactedChunk != nil {
 			shortenedOrds = append(shortenedOrds, msg.Ord)
@@ -280,28 +284,6 @@ func spliceView(ctx context.Context, history []api.Message, view *store.Compacti
 		shortenedOrds = slices.Compact(shortenedOrds)
 	}
 	return api.FilterPromptHistory(combined), shortenedOrds, nil
-}
-
-// rehydrateViewMessage reconciles a persisted compaction-view row with its
-// live canonical counterpart. Uncompacted rows keep canonical content and any
-// already-applied transcript projection state (such as ModelProjected) so
-// moving a row across the working-set splice boundary never alters its wire
-// digest; compacted chunks restore canonical metadata via rehydration.
-func rehydrateViewMessage(viewMsg, canonical api.Message) api.Message {
-	if viewMsg.CompactedChunk == nil && !messageview.IsCompactionSummary(viewMsg.ContentParts) {
-		msg := canonical
-		if viewMsg.ContextPinned {
-			msg.ContextPinned = true
-		}
-		if viewMsg.CompactionCheckpoint {
-			msg.CompactionCheckpoint = true
-		}
-		if viewMsg.PromptCacheBreakpoint != "" && msg.PromptCacheBreakpoint == "" {
-			msg.PromptCacheBreakpoint = viewMsg.PromptCacheBreakpoint
-		}
-		return msg
-	}
-	return api.RehydrateTranscriptProjectionFields(viewMsg, canonical)
 }
 
 // withCurrentRequest restores the active human opener when it predates the tail.
