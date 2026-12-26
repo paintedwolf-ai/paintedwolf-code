@@ -98,8 +98,7 @@ func (g *RuleApprovalGate) readHoldsKey(policy actionPolicy, opened []pathgrant.
 			special = append(special, place)
 		}
 	}
-	// Plain facts always encode.
-	raw, _ := json.Marshal(struct {
+	raw, err := json.Marshal(struct {
 		Posture         string
 		PromptsDisabled bool
 		Special         []pathgrant.Path
@@ -108,6 +107,9 @@ func (g *RuleApprovalGate) readHoldsKey(policy actionPolicy, opened []pathgrant.
 		PromptsDisabled: policy.promptsDisabled,
 		Special:         special,
 	})
+	if err != nil {
+		return ""
+	}
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
