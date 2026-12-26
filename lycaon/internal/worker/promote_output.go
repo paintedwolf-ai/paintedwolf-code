@@ -3,12 +3,15 @@ package worker
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -137,6 +140,46 @@ func allOverlapJobIDs(assessment PromoteAssessment) []string {
 	return idset.UnionSorted(unionOverlapJobIDs(assessment.Conflicts), assessment.OverlapJobIDs)
 }
 
+// A rejection can also retire later rounds sharing one address. Hold
+// each address once through the commit and release before teardown.
+func (s *MergeService) commitRejection(ctx context.Context, updates []MergeStatusUpdate) error {
+	byRoot := make(map[string][]*api.WorkerTask)
+	var roots []string
+	for _, update := range updates {
+		task, ok := s.Queue.Get(update.JobID)
+		if !ok || task == nil {
+			return fmt.Errorf("cannot read worker %s before rejection", update.JobID)
+		}
+		if task.WorkspaceRoot == "" || task.WorkspaceOverlayPath != "" {
+			continue
+		}
+		root := filepath.Clean(task.WorkspaceRoot)
+		if _, seen := byRoot[root]; !seen {
+			roots = append(roots, root)
+		}
+		byRoot[root] = append(byRoot[root], task)
+	}
+	sort.Strings(roots)
+	for _, root := range roots {
+		release, err := workspace.HoldBranchAddress(ctx, root)
+		if err != nil {
+			return err
+		}
+		defer release()
+		for _, task := range byRoot[root] {
+			if _, _, _, err := session.OpenTaskCheckpointStore(ctx, task, ""); err != nil {
+				return err
+			}
+		}
+	}
+	commitCtx, cancel := promoteCleanupContext(ctx)
+	defer cancel()
+	if err := s.Store.SetMergeStatuses(commitCtx, updates); err != nil {
+		return fmt.Errorf("persist rejected overlay tree: %w", err)
+	}
+	return nil
+}
+
 // RejectOverlay closes an overlay and orphans its stacked children.
 func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, reason string) (api.OverlayRejectOutcome, error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
@@ -204,11 +247,8 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 		out.Orphaned = append(out.Orphaned, child.ID)
 	}
 	if s.Store != nil {
-		commitCtx, cancel := promoteCleanupContext(ctx)
-		err := s.Store.SetMergeStatuses(commitCtx, updates)
-		cancel()
-		if err != nil {
-			return api.OverlayRejectOutcome{}, fmt.Errorf("persist rejected overlay tree: %w", err)
+		if err := s.commitRejection(ctx, updates); err != nil {
+			return api.OverlayRejectOutcome{}, err
 		}
 	}
 	for _, update := range updates {
