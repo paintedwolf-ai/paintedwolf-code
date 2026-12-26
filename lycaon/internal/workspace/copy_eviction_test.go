@@ -15,7 +15,7 @@ import (
 )
 
 func TestEvictionAccountsForThePreparedCopy(t *testing.T) {
-	for _, change := range []string{"added directory", "removed directory", "attribute", "hard link", "foreign preparation"} {
+	for _, change := range []string{"added directory", "removed directory", "attribute", "hard link", "foreign preparation", "distinct names", "unregistered Git directory"} {
 		t.Run(change, func(t *testing.T) {
 			ctx, source := t.Context(), materializedSource(t)
 			mgr := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
@@ -32,6 +32,9 @@ func TestEvictionAccountsForThePreparedCopy(t *testing.T) {
 			root := current.Root
 			file := filepath.Join(root, "main.go")
 			testutil.FailErr(t, "edit", os.WriteFile(file, []byte("package saved\n"), 0o644))
+			if change == "distinct names" {
+				testutil.FailErr(t, "add published name", os.WriteFile(filepath.Join(root, "z"), []byte("saved"), 0o644))
+			}
 			_, err = PublishBranchCheckpoint(ctx, root)
 			testutil.FailErr(t, "publish", err)
 			switch change {
@@ -43,6 +46,10 @@ func TestEvictionAccountsForThePreparedCopy(t *testing.T) {
 				testutil.FailErr(t, "set attribute", unix.Lsetxattr(file, "user.worker", []byte("late"), 0))
 			case "hard link":
 				testutil.FailErr(t, "create link", os.Link(file, filepath.Join(root, "alias")))
+			case "distinct names":
+				testutil.FailErr(t, "add distinct name", os.WriteFile(filepath.Join(root, " z"), []byte("unpublished"), 0o644))
+			case "unregistered Git directory":
+				testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(root, ".git"), 0o755))
 			case "foreign preparation":
 				testutil.FailErr(t, "remove file", os.Remove(filepath.Join(root, "additional")))
 				testutil.FailErr(t, "replace preparation", os.WriteFile(enginepaths.StatManifestForBranchRoot(root), other, 0o600))
@@ -71,6 +78,15 @@ func TestEvictionAccountsForThePreparedCopy(t *testing.T) {
 				original, err := os.Stat(file)
 				if err != nil || !os.SameFile(original, alias) {
 					t.Fatalf("lost hard link: %v", err)
+				}
+			case "distinct names":
+				raw, err := os.ReadFile(filepath.Join(root, " z"))
+				if err != nil || string(raw) != "unpublished" {
+					t.Fatalf("distinct name: %q, %v", raw, err)
+				}
+			case "unregistered Git directory":
+				if info, err := os.Stat(filepath.Join(root, ".git")); err != nil || !info.IsDir() {
+					t.Fatalf("Git folder: %v, %v", info, err)
 				}
 			default:
 				name := "empty"
