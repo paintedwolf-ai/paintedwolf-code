@@ -49,6 +49,7 @@ func newDraftFixture(t *testing.T, primary, branch map[string][]byte) draftFixtu
 		writeFixtureFile(t, f.primary, path, string(content))
 		writeFixtureFile(t, f.branch, path, string(content))
 	}
+	testbaseline.RecordBranch(t, f.rootID, f.primary, f.branch)
 	baseline := testbaseline.Capture(t, f.rootID, f.primary)
 	for path, content := range branch {
 		if content == nil {

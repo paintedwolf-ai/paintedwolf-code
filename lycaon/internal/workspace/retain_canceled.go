@@ -37,7 +37,7 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
 		return unresolvedRetention(jobID, viewID, root, err)
-	case meta.PreparationKind == adapter.PreparationMounted:
+	case meta.folderState() == folderMounted || meta.folderState() == folderSettled && meta.PreparationKind == adapter.PreparationMounted:
 		return nil
 	default:
 		if strings.TrimSpace(meta.ViewID) != "" {
@@ -64,7 +64,7 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 	if err != nil {
 		return unresolvedRetention(jobID, viewID, root, err)
 	}
-	if m.recovery.HasSpaceReserve() && meta.PreparationKind == adapter.PreparationMaterialized && adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root)) {
+	if m.recovery.HasSpaceReserve() && meta.folderState() == folderMaterialized && adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root)) {
 		m.offerMaterializedBranch(filepath.Clean(root), jobID, meta)
 	}
 	return nil

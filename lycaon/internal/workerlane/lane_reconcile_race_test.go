@@ -103,7 +103,7 @@ func newRealReconcileFixture(t *testing.T) *realReconcileFixture {
 	staleMeta := enginepaths.MetaDirForBranchRoot(staleRoot)
 	testutil.FailErr(t, "mkdir stale tree", os.MkdirAll(staleRoot, 0o755))
 	testutil.FailErr(t, "write stale file", os.WriteFile(filepath.Join(staleRoot, "old.txt"), []byte("stale"), 0o644))
-	testbaseline.InterruptedPreparation(t, primaryDir, staleRoot)
+	testbaseline.SettledPreparation(t, primaryDir, staleRoot)
 
 	return &realReconcileFixture{
 		sandboxRoot: sandboxRoot,

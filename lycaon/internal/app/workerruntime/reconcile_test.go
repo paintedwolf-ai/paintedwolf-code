@@ -40,7 +40,7 @@ func TestSandboxReconciliationPreservesDetachedDurableWorker(t *testing.T) {
 		testutil.FailErr(t, "write sandbox evidence", os.WriteFile(filepath.Join(dir, "evidence.txt"), []byte("worker evidence"), 0600))
 	}
 
-	testbaseline.InterruptedPreparation(t, detached, orphan)
+	testbaseline.SettledPreparation(t, detached, orphan)
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := runtime.ReconcileWorkerSandboxes(canceled, []string{detached}); !errors.Is(err, context.Canceled) {

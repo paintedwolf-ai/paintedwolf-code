@@ -23,7 +23,7 @@ func seedSandbox(t *testing.T, sandboxRoot, primary, jobID string) string {
 	if err := os.WriteFile(filepath.Join(dir, "touch.txt"), []byte("x"), 0o644); err != nil {
 		testutil.FailErr(t, "write sandbox file", err)
 	}
-	testbaseline.InterruptedPreparation(t, primary, dir)
+	testbaseline.SettledPreparation(t, primary, dir)
 	return dir
 }
 

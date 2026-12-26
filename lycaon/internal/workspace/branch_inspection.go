@@ -135,10 +135,11 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 	if err := BranchVolumeAvailable(root); err != nil {
 		return BranchChanges{}, err
 	}
-	if p := meta.Release; p != nil && p.Evicted {
-		// Only a finished eviction proves absence. A new tree at the
-		// same address has no part in the old release.
-		if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) && !meta.SnapshotComplete && p.Identity != "" && p.Digest != "" {
+	switch meta.folderState() {
+	case folderUnknown, folderUnfinished:
+		return BranchChanges{}, ErrBranchRetained
+	case folderCleared:
+		if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
 			return BranchChanges{Roots: layout.Roots}, nil
 		} else if err != nil {
 			return BranchChanges{}, err
@@ -179,6 +180,7 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 	if err := tree.validate(); err != nil {
 		return BranchChanges{}, err
 	}
+	meta.Preparing = ""
 	meta.Release = &folderRelease{Identity: identity, Digest: digest}
 	if err := WriteJobMeta(enginepaths.MetaDirForBranchRoot(root), meta); err != nil {
 		return BranchChanges{}, err

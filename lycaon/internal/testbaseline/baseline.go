@@ -72,12 +72,12 @@ func RecordBranch(t testing.TB, rootID, project, branch string) {
 	testutil.FailErr(t, "record branch topology", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), workspace.JobMeta{SnapshotComplete: true, Roots: []workspace.JobMetaRoot{{ID: rootID, Label: "root", Path: project, IsPrimary: true}}}))
 }
 
-// InterruptedPreparation records the directory created before a copy starts.
-func InterruptedPreparation(t testing.TB, project, branch string) {
+// SettledPreparation represents an interrupted start after runtime recovery.
+func SettledPreparation(t testing.TB, project, branch string) {
 	t.Helper()
 	id, err := fspath.EntryIdentity(branch)
 	testutil.FailErr(t, "preparation directory", err)
 	testutil.FailErr(t, "record preparation", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), workspace.JobMeta{
-		Preparing: id, Roots: []workspace.JobMetaRoot{{ID: "root", Label: "root", Path: project, IsPrimary: true}},
+		Preparing: id, Settled: true, Roots: []workspace.JobMetaRoot{{ID: "root", Label: "root", Path: project, IsPrimary: true}},
 	}))
 }
