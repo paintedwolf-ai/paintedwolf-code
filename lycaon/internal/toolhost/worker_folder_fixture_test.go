@@ -38,10 +38,10 @@ type workerFolder struct {
 // newWorkerFolder prepares a worker on one source folder, or on several with the first as primary.
 func newWorkerFolder(t *testing.T, mounted bool, sourceIDs ...string) *workerFolder {
 	t.Helper()
-	return workerFolderOn(t, mounted, nil, sourceIDs...)
+	return workerFolderOn(t, mounted, nil, workspace.Filesystem{}, sourceIDs...)
 }
 
-func workerFolderOn(t *testing.T, mounted bool, volume *testvolume.Volume, sourceIDs ...string) *workerFolder {
+func workerFolderOn(t *testing.T, mounted bool, volume *testvolume.Volume, fs workspace.Filesystem, sourceIDs ...string) *workerFolder {
 	t.Helper()
 	admissiontest.Enable(t)
 	testutil.RequireConfinement(t, confine.Available())
@@ -57,11 +57,9 @@ func workerFolderOn(t *testing.T, mounted bool, volume *testvolume.Volume, sourc
 		source, err := filepath.EvalSymlinks(dir)
 		testutil.FailErr(t, "resolve source", err)
 		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(source, "main.go"), []byte("package main\n"), 0o644))
-		if volume == nil {
-			gittest.InitCommit(t, source, "initial")
-			gittest.Run(t, source, "config", "user.name", "Person")
-			gittest.Run(t, source, "config", "user.email", "person@example.com")
-		}
+		gittest.InitCommit(t, source, "initial")
+		gittest.Run(t, source, "config", "user.name", "Person")
+		gittest.Run(t, source, "config", "user.email", "person@example.com")
 		sources = append(sources, projectroot.RootRef{ID: id, Label: id, Path: source, IsPrimary: i == 0})
 	}
 
@@ -88,10 +86,6 @@ func workerFolderOn(t *testing.T, mounted bool, volume *testvolume.Volume, sourc
 		ProcessCtrl: recovery.RecordedProcessController{},
 	})
 	testutil.FailErr(t, "open recovery", err)
-	fs := workspace.Filesystem{}
-	if volume != nil {
-		fs.CloneFile = testvolume.CopyAsClone
-	}
 	manager := workspace.NewManager(branches, selector, fs).WithRecovery(coordinator).WithPrivateGit(privateGit)
 	// A worker keeps one folder over its rounds, and each round runs under a job of its own.
 	const folder, job = "worker.1", "job-of-a-round"
