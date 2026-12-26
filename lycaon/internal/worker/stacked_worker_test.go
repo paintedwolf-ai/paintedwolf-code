@@ -96,6 +96,12 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 	testutil.FailErr(t, "edit parent after seal", os.WriteFile(filepath.Join(parent.WorkspaceRoot, "main.go"), []byte("package later\n"), 0o644))
 
 	child := fixture.claimChild(t, parent.ID)
+	start, err := workspace.RoundStart(t.Context(), child.WorkspaceRoot)
+	testutil.FailErr(t, "bind child", err)
+	changes, err := workspace.InspectBranch(t.Context(), child.WorkspaceRoot, workspace.SettleBranch, workspace.BranchEvidence{StartCheckpointID: start})
+	if err != nil || len(changes.Paths) != 0 {
+		t.Fatalf("counted the parent as child work: %v, %v", changes.Paths, err)
+	}
 	assertFileHolds(t, filepath.Join(child.WorkspaceRoot, "main.go"), "package parent\n")
 	if _, err := os.Lstat(filepath.Join(child.WorkspaceRoot, "gone.go")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("parent's deletion did not reach the child: %v", err)

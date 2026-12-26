@@ -258,6 +258,8 @@ func TestEachLaneRoundPublishesItsOwnResult(t *testing.T) {
 		return branch
 	}
 
+	session.SetRoundCheckpoints(records.RoundByJob)
+	t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
 	r1 := enqueueAndClaim("job-r1", func() {
 		_, err := records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "admit-r1"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-r1", ExecutionTarget: "local"})
 		testutil.FailErr(t, "admit r1", err)
@@ -275,6 +277,7 @@ func TestEachLaneRoundPublishesItsOwnResult(t *testing.T) {
 		Queue: q.reads, Branches: q.Branches, Store: services.Promotions,
 		DataDir: testbaseline.DataDir(t, sqlDB), Workspace: manager,
 	}
+	testutil.FailErr(t, "surviving edit", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "before.txt"), []byte("before binding\n"), 0o644))
 	r2 := enqueueAndClaim("job-r2", func() {
 		_, err := records.StartRound(t.Context(), coord, workerrecords.Op{ID: "start-r2"}, w.WorkerID, workerrecords.RoundStart{
 			JobID: "job-r2", ExecutionTarget: "local", Instruction: "round 2",
@@ -283,6 +286,16 @@ func TestEachLaneRoundPublishesItsOwnResult(t *testing.T) {
 	})
 	if r2.WorkspaceRoot != r1.WorkspaceRoot {
 		t.Fatalf("round 2 moved lane: %s -> %s", r1.WorkspaceRoot, r2.WorkspaceRoot)
+	}
+	if paths, err := session.InspectOverlayChanges(t.Context(), r2, nil, ""); err != nil || len(paths) != 0 {
+		t.Fatalf("reused folder assigned earlier changes to the new round: %v, %v", paths, err)
+	}
+	start, found, err := records.RoundByJob(t.Context(), r2.ID)
+	if err != nil || !found {
+		t.Fatalf("round 2 binding: %v, %v", found, err)
+	}
+	if id, err := start.LiveStart(); err != nil || id == cp1 || id == "" {
+		t.Fatalf("surviving edit was not sealed at binding: %q, %v", id, err)
 	}
 	testutil.FailErr(t, "write r2", os.WriteFile(filepath.Join(r2.WorkspaceRoot, "r2.txt"), []byte("round-2\n"), 0o644))
 	won, err = q.Complete(t.Context(), r2, api.WorkerResult{Status: "complete"})
@@ -299,6 +312,25 @@ func TestEachLaneRoundPublishesItsOwnResult(t *testing.T) {
 	testutil.FailErr(t, "preview r2", err)
 	if prev.Status != api.WorkerMergeStatusPending {
 		t.Fatalf("preview r2 status = %s, want pending", prev.Status)
+	}
+	_, err = svc.RejectOverlay(t.Context(), "coord", r1.ID, "start afresh")
+	testutil.FailErr(t, "reject both rounds", err)
+	r3 := enqueueAndClaim("job-r3", func() {
+		_, err := records.StartRound(t.Context(), coord, workerrecords.Op{ID: "start-r3"}, w.WorkerID, workerrecords.RoundStart{
+			JobID: "job-r3", ExecutionTarget: "local", Instruction: "round 3",
+		})
+		testutil.FailErr(t, "start r3", err)
+	})
+	if paths, err := session.InspectOverlayChanges(t.Context(), r3, nil, ""); err != nil || len(paths) != 0 {
+		t.Fatalf("start after rejection: %v, %v", paths, err)
+	}
+	testutil.FailErr(t, "write r3", os.WriteFile(filepath.Join(r3.WorkspaceRoot, "r3.txt"), []byte("round-3\n"), 0o644))
+	_, err = workspace.PublishBranchCheckpoint(t.Context(), r3.WorkspaceRoot)
+	testutil.FailErr(t, "seal before stop", err)
+	testutil.FailErr(t, "cancel r3", q.Cancel(t.Context(), r3.ID, nil))
+	got, found, err := q.reads.ReadTask(t.Context(), r3.ID)
+	if err != nil || !found || got.Status != api.WorkerStatusCanceled || got.MergeStatus != api.WorkerMergeStatusPending {
+		t.Fatalf("stop after publication: %+v, %v", got, err)
 	}
 }
 
