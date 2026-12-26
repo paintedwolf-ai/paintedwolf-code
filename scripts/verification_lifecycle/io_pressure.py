@@ -29,7 +29,7 @@ IO_HEALTHY_WINDOW_SECONDS = 60.0
 IO_MAX_SAMPLE_GAP_SECONDS = 15.0
 WARM_BUILD_MAX_KEYS = 256
 
-BUILD_LOCKS = frozenset({"go", "lint", "cargo", "den", "frontend"})
+VALID_BUILD_CACHES = frozenset({"go", "rust"})
 
 _IO_PSI_PATH = Path("/proc/pressure/io")
 
@@ -98,8 +98,6 @@ def advance_io_state(stored, at, avg60):
     if type(at) not in (int, float) or not math.isfinite(at):
         return state
     sample_at = float(at)
-    if state["last_at"] is not None and sample_at < state["last_at"]:
-        return state
     if avg60 is not None and (type(avg60) not in (int, float) or not math.isfinite(avg60) or avg60 < 0.0):
         avg60 = None
     sample_avg60 = None if avg60 is None else float(avg60)
@@ -109,7 +107,7 @@ def advance_io_state(stored, at, avg60):
     healthy_since = state["healthy_since"]
     last_at = state["last_at"]
 
-    if last_at is not None and (sample_at - last_at) > IO_MAX_SAMPLE_GAP_SECONDS:
+    if last_at is not None and (sample_at < last_at or (sample_at - last_at) > IO_MAX_SAMPLE_GAP_SECONDS):
         healthy_since = None
         expanded = False
     if sample_avg60 is None:
@@ -164,7 +162,8 @@ def evaluate_stored_io_state(stored, *, now, platform_name=None, dedicated=False
             "healthy_seconds": 0.0,
             "reason": "missing_telemetry",
         }
-    fresh = last_avg60 is not None and (now - last_at) <= IO_MAX_SAMPLE_GAP_SECONDS
+    age = now - last_at
+    fresh = last_avg60 is not None and 0.0 <= age <= IO_MAX_SAMPLE_GAP_SECONDS
     pressured = state["pressured"]
     expanded = state["expanded"] if fresh else False
     healthy_since = state["healthy_since"] if fresh else None
@@ -257,12 +256,10 @@ def is_capture_operation(entry):
 
 
 def is_build_operation(entry):
+    """Return True when the plan declares a build cache for this operation."""
     if not isinstance(entry, dict):
         return False
-    if entry.get("build_key"):
-        return True
-    locks = entry.get("locks") or ()
-    return any(lock in BUILD_LOCKS for lock in locks)
+    return entry.get("build_cache") in VALID_BUILD_CACHES
 
 
 def build_key_for(entry, *, platform_name=None):
@@ -312,22 +309,20 @@ def _non_empty_dir(path):
 
 
 def cache_present_for(entry, *, environment=None):
-    """Return True when the required local cache directory for a build operation exists and is non-empty."""
+    """Return True when the declared local build cache directory exists and is non-empty."""
     if not isinstance(entry, dict):
         return False
     if isinstance(entry.get("cache_present"), bool):
         return entry["cache_present"]
+    cache_kind = entry.get("build_cache")
+    if cache_kind not in VALID_BUILD_CACHES:
+        return True
     env = os.environ if environment is None else environment
-    locks = set(entry.get("locks") or ())
-    if locks & {"go", "lint"}:
+    if cache_kind == "go":
         go_cache = env.get("GOCACHE") or str(Path.home() / ".cache" / "go-build")
         return _non_empty_dir(go_cache)
-    if locks & {"cargo", "den", "frontend"}:
-        cargo_dir = env.get("CARGO_TARGET_DIR")
-        if cargo_dir:
-            return _non_empty_dir(cargo_dir)
-        return False
-    return True
+    cargo_dir = env.get("CARGO_TARGET_DIR")
+    return _non_empty_dir(cargo_dir) if cargo_dir else False
 
 
 def is_cold_build(entry, *, warm_builds=None, cache_present=None, platform_name=None):

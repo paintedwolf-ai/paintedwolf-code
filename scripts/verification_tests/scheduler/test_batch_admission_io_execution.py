@@ -290,7 +290,7 @@ class BatchAdmissionIoTests(unittest.TestCase):
 
         # Cold build classification: missing cache or unobserved build key -> cold; warm key + cache -> warm.
         go_op = {"ticket": "q-go", "name": "test:digest", "state": "queued", "workers": 2,
-                 "locks": ["go"], "shared_locks": ["go"], "order": 2}
+                 "locks": ["go"], "shared_locks": ["go"], "build_cache": "go", "order": 2}
         self.assertTrue(io_pressure.is_cold_build(go_op, warm_builds=set(), cache_present=True))
         key = io_pressure.build_key_for(go_op)
         io_pressure.record_warm_build(self.queue, key)
@@ -302,11 +302,12 @@ class BatchAdmissionIoTests(unittest.TestCase):
         # Running cold build blocks a second cold build and a new capture under IO pressure.
         running_cold = [{
             "ticket": "r-cold", "name": "test:digest", "state": "running", "workers": 2,
-            "locks": ["go"], "shared_locks": ["go"], "memory_mib": 4096, "cold_build": True, "order": 1,
+            "locks": ["go"], "shared_locks": ["go"], "build_cache": "go",
+            "memory_mib": 4096, "cold_build": True, "order": 1,
         }]
         second_cold = {
             "ticket": "q-cold2", "name": "lint:full", "state": "queued", "workers": 2,
-            "locks": ["lint"], "shared_locks": [], "cold_build": True, "order": 2,
+            "locks": ["lint"], "shared_locks": [], "build_cache": "go", "cold_build": True, "order": 2,
         }
         blocked_cold = decide_operation(
             second_cold, running_cold, capacity_limit=12, memory=mem_64,
@@ -336,7 +337,7 @@ class BatchAdmissionIoTests(unittest.TestCase):
 
         warm_stage = {
             "ticket": "q-warm", "name": "test:digest", "state": "queued", "workers": 2,
-            "locks": ["go"], "shared_locks": ["go"], "cold_build": False, "order": 4,
+            "locks": ["go"], "shared_locks": ["go"], "build_cache": "go", "cold_build": False, "order": 4,
         }
         admitted_warm = decide_operation(
             warm_stage, running_cold, capacity_limit=12, memory=mem_64,
@@ -607,6 +608,88 @@ class BatchAdmissionIoTests(unittest.TestCase):
             if seq_idx == 0:
                 self.assertTrue(step_state["io_pressured"])
                 self.assertFalse(step_state["expansion_allowed"])
+
+    def test_real_plan_build_cache_throttles_build_cross_and_rust_but_not_gocache_trim(self):
+        from verification_plan import catalog, expand
+        from verification_resources import allocated_resources, demand, stage_profile
+
+        data = catalog()
+        mem_64 = _mem(64, 60)
+        pressured = io_pressure.evaluate_io_pressure(
+            [{"at": 10.0, "avg60": 14.0}], now=10.0, platform_name="linux",
+        )
+        # Running cold build derived from the real plan ("build").
+        build_stage = expand(["build"])[0]
+        build_spec = stage_profile(self.queue, build_stage, data, 12, {})
+        running_build = {
+            **allocated_resources(build_spec, workers=demand(build_spec, 12)),
+            "ticket": "r-build", "name": "build", "state": "running", "order": 1,
+            "memory_mib": 4096, "cold_build": True,
+        }
+        self.assertEqual(running_build["build_cache"], "go")
+
+        # Real-plan build:cross (empty locks, build_cache="go") and den:test:rust (rust lock, build_cache="rust")
+        # must both be throttled as cold builds under IO pressure.
+        for name, expected_cache in (("build:cross", "go"), ("den:test:rust", "rust")):
+            with self.subTest(stage=name):
+                stage = expand([name])[0]
+                spec = stage_profile(self.queue, stage, data, 12, {})
+                cand = {
+                    **allocated_resources(spec, workers=demand(spec, 12)),
+                    "ticket": f"q-{name}", "name": name, "state": "queued", "order": 2,
+                }
+                self.assertEqual(cand["build_cache"], expected_cache)
+                self.assertTrue(io_pressure.is_build_operation(cand))
+                dec = decide_operation(
+                    cand, [running_build], capacity_limit=12, memory=mem_64,
+                    io_state=pressured, warm_builds=set(), dedicated=False, platform_name="linux", now=10.0,
+                )
+                self.assertEqual(dec["admission_state"], "blocked")
+                self.assertEqual(dec["first_blocker"]["kind"], "io_pressure")
+
+        # Real-plan gocache:trim holds the lint lock but declares no build_cache, so it is NOT a build.
+        trim_stage = expand(["gocache:trim"])[0]
+        trim_spec = stage_profile(self.queue, trim_stage, data, 12, {})
+        trim_cand = {
+            **allocated_resources(trim_spec, workers=demand(trim_spec, 12)),
+            "ticket": "q-trim", "name": "gocache:trim", "state": "queued", "order": 3,
+        }
+        self.assertNotIn("build_cache", trim_cand)
+        self.assertFalse(io_pressure.is_build_operation(trim_cand))
+        trim_dec = decide_operation(
+            trim_cand, [running_build], capacity_limit=12, memory=mem_64,
+            io_state=pressured, warm_builds=set(), dedicated=False, platform_name="linux", now=10.0,
+        )
+        self.assertEqual(trim_dec["admission_state"], "admissible")
+
+    def test_backward_clock_jump_breaks_healthy_window_and_treats_negative_age_as_not_fresh(self):
+        # Establish an expanded healthy state at t=100.0.
+        state = io_pressure.initial_io_state()
+        for at in (40.0, 55.0, 70.0, 85.0, 100.0):
+            state = io_pressure.advance_io_state(state, at, 1.5)
+        self.assertTrue(state["expanded"])
+        self.assertFalse(state["pressured"])
+
+        # Reading alone at an earlier clock time (negative age) is NOT fresh and disables expansion.
+        neg_view = io_pressure.evaluate_stored_io_state(
+            state, now=80.0, platform_name="linux", dedicated=False,
+        )
+        self.assertFalse(neg_view["fresh"])
+        self.assertFalse(neg_view["expansion_allowed"])
+        self.assertEqual(neg_view["reason"], "stale_telemetry")
+
+        # Advancing with a backward clock jump (t=50.0 < last_at=100.0) breaks the healthy window
+        # and accepts the new sample (high pressure 12.0% is NOT ignored!).
+        jumped = io_pressure.advance_io_state(state, 50.0, 12.0)
+        self.assertFalse(jumped["expanded"])
+        self.assertTrue(jumped["pressured"])
+        self.assertEqual(jumped["last_at"], 50.0)
+        jumped_view = io_pressure.evaluate_stored_io_state(
+            jumped, now=50.0, platform_name="linux", dedicated=False,
+        )
+        self.assertTrue(jumped_view["fresh"])
+        self.assertTrue(jumped_view["io_pressured"])
+        self.assertFalse(jumped_view["expansion_allowed"])
 
 
 if __name__ == "__main__":

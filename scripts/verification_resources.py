@@ -133,6 +133,8 @@ def allocated_resources(entry, *, workers=None):
     projected = allocation(entry["locks"], actual_workers, entry.get("shared_locks", ()))
     if entry.get("memory_floor_mib") is not None:
         projected["memory_floor_mib"] = entry["memory_floor_mib"]
+    if entry.get("build_cache") is not None:
+        projected["build_cache"] = entry["build_cache"]
     if workers is None or workers == entry.get("workers"):
         if entry.get("memory_mib") is not None:
             projected["memory_mib"] = entry["memory_mib"]

@@ -185,6 +185,8 @@ def normalize_admission(spec, *, memory_history=None):
         normalized["floor"] = spec["floor"]
     if "memory_floor_mib" in spec:
         normalized["memory_floor_mib"] = spec["memory_floor_mib"]
+    if "build_cache" in spec:
+        normalized["build_cache"] = spec["build_cache"]
     if "estimate" in spec:
         normalized["estimate"] = spec["estimate"]
     return normalized

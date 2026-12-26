@@ -22,7 +22,7 @@ from verification_resources import capacity, dedicated_host
 FIELDS = ("ticket", "name", "kind", "batch", "members", "phase", "state", "order", "queued_at",
           "started_at", "estimate", "locks", "shared_locks", "workers", "floor", "admitted_workers",
           "requested_max", "effective_min", "memory_mib", "memory_source", "memory_floor_mib",
-          "admitted_memory_mib", "cold_build", "scheduler_revision", "lock_source",
+          "admitted_memory_mib", "build_cache", "cold_build", "scheduler_revision", "lock_source",
           "blocked_on", "stage_id")
 
 
@@ -178,7 +178,7 @@ def validate(row, *, admission=False):
                   "memory_mib", "memory_floor_mib", "admitted_memory_mib"):
         if field in row and row[field] is not None and (type(row[field]) is not int or row[field] <= 0):
             raise ValueError(f"invalid {field}")
-    for field in ("scheduler_revision", "lock_source", "blocked_on", "stage_id", "memory_source"):
+    for field in ("scheduler_revision", "lock_source", "blocked_on", "stage_id", "memory_source", "build_cache"):
         if field in row and row[field] is not None and not isinstance(row[field], str):
             raise ValueError(f"invalid {field}")
     for key in ("locks", "shared_locks", "members", "stages", "admissions"):
