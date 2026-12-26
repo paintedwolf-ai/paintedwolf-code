@@ -90,11 +90,83 @@ func TestRunRejectsUnreleasedManagedReservation(t *testing.T) {
 	if got := DescriptorCount(t); got != beforeNative {
 		t.Fatalf("fixture opened a physical descriptor: before %d, after %d", beforeNative, got)
 	}
-	if err := beforeManaged.Check(); err == nil || !strings.Contains(err.Error(), "descriptor lease imbalance") {
+	if err := beforeManaged.Wait(0); err == nil || !strings.Contains(err.Error(), "descriptor lease imbalance in transient") || !strings.Contains(err.Error(), "waited 0s") {
 		t.Fatalf("error for the unreleased managed reservation = %v", err)
 	}
 	lease.Release()
-	if err := beforeManaged.Check(); err != nil {
+	if err := beforeManaged.Wait(0); err != nil {
 		t.Fatalf("managed reservation remained after release: %v", err)
+	}
+}
+
+func TestRunAcceptsClosingManagedReservation(t *testing.T) {
+	zero := 0
+	suite := suiteFunc(func() int {
+		lease, ok := descriptors.Process().TryAcquire(descriptors.Outbound, 4)
+		if !ok {
+			t.Fatal("could not reserve outbound lease for closing fixture")
+		}
+		go func() {
+			time.Sleep(25 * time.Millisecond)
+			lease.Release()
+		}()
+		return 0
+	})
+	if got := Run(suite, Budget{Goroutines: 16, NativeHandles: &zero, Settle: time.Second}); got != 0 {
+		t.Fatalf("suite with a closing managed reservation exit = %d, want 0", got)
+	}
+}
+
+func TestLeakCheckedMainAcceptsClosingLease(t *testing.T) {
+	main := leakCheckedMain{
+		m: suiteFunc(func() int {
+			lease, ok := descriptors.Process().TryAcquire(descriptors.Outbound, 4)
+			if !ok {
+				t.Fatal("could not reserve outbound lease for closing fixture")
+			}
+			go func() {
+				time.Sleep(25 * time.Millisecond)
+				lease.Release()
+			}()
+			return 0
+		}),
+	}
+	if got := main.Run(); got != 0 {
+		t.Fatalf("leakCheckedMain with a closing outbound lease exit = %d, want 0", got)
+	}
+}
+
+func TestLeakCheckedMainRejectsUnreleasedLeaseWithClassAndWait(t *testing.T) {
+	before := CaptureHandles()
+	var lease *descriptors.Lease
+	t.Cleanup(func() { lease.Release() })
+	main := leakCheckedMain{
+		m: suiteFunc(func() int {
+			var ok bool
+			lease, ok = descriptors.Process().TryAcquire(descriptors.Outbound, 4)
+			if !ok {
+				t.Fatal("could not reserve outbound lease for leak fixture")
+			}
+			return 0
+		}),
+		handleSettle: 25 * time.Millisecond,
+	}
+	if got := main.Run(); got != 1 {
+		t.Fatalf("leakCheckedMain with an unreleased outbound lease exit = %d, want 1", got)
+	}
+	err := before.Wait(25 * time.Millisecond)
+	if err == nil {
+		t.Fatal("Wait succeeded while outbound lease was still held")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "descriptor lease imbalance in outbound") || !strings.Contains(msg, "waited ") {
+		t.Fatalf("error = %q, want class name 'outbound' and wait duration", msg)
+	}
+	if strings.Contains(msg, "waited 0s") {
+		t.Fatalf("error = %q, want non-zero wait duration", msg)
+	}
+	lease.Release()
+	if err := before.Wait(0); err != nil {
+		t.Fatalf("Wait after release failed: %v", err)
 	}
 }

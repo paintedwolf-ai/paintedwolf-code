@@ -252,6 +252,49 @@ func (c *Controller) waitLocked(ctx context.Context) {
 	}
 }
 
+func (c *Controller) waitReleaseLocked(ctx context.Context) {
+	if c.changed == nil {
+		c.changed = make(chan struct{})
+	}
+	changed := c.changed
+	c.blocked++
+	c.mu.Unlock()
+	select {
+	case <-ctx.Done():
+	case <-changed:
+	}
+	c.mu.Lock()
+	c.blocked--
+	if c.blocked == 0 {
+		c.changed = nil
+	}
+}
+
+// WaitUntilReturned blocks until every descriptor class is at or below baseline
+// or ctx expires. It wakes on each lease release without polling.
+func (c *Controller) WaitUntilReturned(ctx context.Context, baseline Snapshot) (Snapshot, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for {
+		if returnedToBaseline(c.state.ByClass, baseline.ByClass) {
+			return c.state, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return c.state, err
+		}
+		c.waitReleaseLocked(ctx)
+	}
+}
+
+func returnedToBaseline(current, baseline [classCount]int) bool {
+	for class, before := range baseline {
+		if current[class] > before {
+			return false
+		}
+	}
+	return true
+}
+
 func (c *Controller) TryAcquire(class Class, slots int) (*Lease, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

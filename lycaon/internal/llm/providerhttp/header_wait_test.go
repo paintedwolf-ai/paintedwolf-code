@@ -643,3 +643,57 @@ func TestRoundTripWaitHooksLateWroteRequest(t *testing.T) {
 		t.Fatalf("cleared=%d wrote=%d, want 1/0 (late write must not restore awaiting_response)", clearedCount.Load(), wroteCount.Load())
 	}
 }
+
+type delayedCloseConn struct {
+	net.Conn
+	delay time.Duration
+	once  sync.Once
+}
+
+func (c *delayedCloseConn) Close() error {
+	c.once.Do(func() {
+		time.Sleep(c.delay)
+	})
+	return c.Conn.Close()
+}
+
+func TestDelayedConnCloseAfterUnreadBodyCloseDrainsLease(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "4096")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("partial"))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		<-release
+	}))
+	defer func() {
+		close(release)
+		srv.Close()
+	}()
+
+	client := NewStreamingClient(time.Minute)
+	defer Retire(client)
+	tr := client.Transport.(*Transport)
+	origDial := tr.Transport.DialContext
+	tr.Transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := origDial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return &delayedCloseConn{Conn: conn, delay: 150 * time.Millisecond}, nil
+	}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL, strings.NewReader("hi"))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("Do failed: %v", err)
+	}
+	// Closing an unread response body returns immediately while persistConn.readLoop
+	// closes the underlying connection asynchronously.
+	_ = resp.Body.Close()
+}
