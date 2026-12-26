@@ -17,7 +17,7 @@ what: >-
 cause: >-
   These host records may not be copied into persistent tables, saved investigations, or shared findings.
 why: >-
-  Nothing was saved and all uncommitted changes in this invocation were discarded.{% if paintedwolf.database_commits %} Confirmed database commits before the refusal: {{ paintedwolf.database_commits }}.{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Earlier completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
+  This statement and all uncommitted changes in this invocation were discarded.{% if paintedwolf.database_commits %} {{ paintedwolf.database_commits }} confirmed database commit(s) before the refusal remain.{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Earlier completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
 fix: >-
   Use TEMP tables or views for working state inside this invocation, which does not persist.{% if paintedwolf.database_commits %} Keep the confirmed commits and do not replay them.{% endif %} {% if paintedwolf.database_resume %}{{ paintedwolf.database_resume }} {% endif %}{{ paintedwolf.next_steps }}
 instead: ''
@@ -58,3 +58,14 @@ x-paintedwolf-scenarios:
       tool: command
       records_read: ['observations']
       records_save_target: archive
+  - id: uncertain-effects-after-commits
+    vars:
+      tool: command
+      database_line: 4
+      database_text: '`INSERT INTO notes SELECT * FROM messages`'
+      database_commits: 2
+      records_read: ['messages']
+      records_save_target: notes
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 1
