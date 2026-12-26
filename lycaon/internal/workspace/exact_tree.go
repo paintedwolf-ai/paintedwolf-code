@@ -22,16 +22,6 @@ import (
 // captured before copying began.
 var ErrCopySourceChanged = errors.New("draft workspace changed while it was staged")
 
-// TreeEntry is one planned entry in a tree snapshot, in deterministic copy order.
-type TreeEntry struct {
-	Rel    string      `json:"rel"`
-	Kind   string      `json:"kind"`
-	Mode   os.FileMode `json:"mode,omitempty"`
-	SHA256 string      `json:"sha256,omitempty"`
-	Size   int64       `json:"size,omitempty"`
-	Target string      `json:"target,omitempty"`
-}
-
 // CopyTreeRecorder receives callbacks as CopyTreeExact writes entries into
 // destination. When TempName is non-empty, each regular file is written under
 // TempName in its parent directory and atomically renamed to its planned name
@@ -48,7 +38,7 @@ type CopyTreeRecorder struct {
 // PlanTreeExact walks source once in sorted order and captures every entry's
 // kind, permissions, symlink target, or file size and SHA-256, along with the
 // root directory permissions and the TreeSHA256 digest of source.
-func PlanTreeExact(ctx context.Context, source string) ([]TreeEntry, os.FileMode, string, error) {
+func PlanTreeExact(ctx context.Context, source string) ([]fseffect.TreeEntry, os.FileMode, string, error) {
 	sourceRoot, err := os.OpenRoot(source)
 	if err != nil {
 		return nil, 0, "", err
@@ -59,7 +49,7 @@ func PlanTreeExact(ctx context.Context, source string) ([]TreeEntry, os.FileMode
 		return nil, 0, "", err
 	}
 	digest := NewTreeDigest(rootInfo)
-	var entries []TreeEntry
+	var entries []fseffect.TreeEntry
 	err = sandbox.SurveyWalk(ctx, source, sandbox.SurveyOptions{
 		IncludeHidden: true, IncludeEngineOverlay: true, IncludeVCSMetadata: true,
 	}, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
@@ -80,33 +70,33 @@ func PlanTreeExact(ctx context.Context, source string) ([]TreeEntry, os.FileMode
 	return entries, rootInfo.Mode().Perm(), digest.Sum(), nil
 }
 
-func snapshotTreeEntry(root *os.Root, slashRel string, info os.FileInfo, digest *TreeDigest) (TreeEntry, error) {
+func snapshotTreeEntry(root *os.Root, slashRel string, info os.FileInfo, digest *TreeDigest) (fseffect.TreeEntry, error) {
 	rel := filepath.FromSlash(slashRel)
 	perm := info.Mode().Perm()
 	switch {
 	case info.IsDir():
 		digest.AddDir(slashRel, info)
-		return TreeEntry{Rel: slashRel, Kind: "dir", Mode: perm}, nil
+		return fseffect.TreeEntry{Rel: slashRel, Kind: "dir", Mode: perm}, nil
 	case info.Mode()&os.ModeSymlink != 0:
 		target, err := root.Readlink(rel)
 		if err != nil {
-			return TreeEntry{}, err
+			return fseffect.TreeEntry{}, err
 		}
 		digest.AddSymlink(slashRel, info, target)
-		return TreeEntry{Rel: slashRel, Kind: "symlink", Target: target}, nil
+		return fseffect.TreeEntry{Rel: slashRel, Kind: "symlink", Target: target}, nil
 	case info.Mode().IsRegular():
 		f, err := root.Open(rel)
 		if err != nil {
-			return TreeEntry{}, err
+			return fseffect.TreeEntry{}, err
 		}
 		defer func() { _ = f.Close() }()
 		sum, size, err := digest.AddFile(slashRel, info, f)
 		if err != nil {
-			return TreeEntry{}, err
+			return fseffect.TreeEntry{}, err
 		}
-		return TreeEntry{Rel: slashRel, Kind: "file", Mode: perm, SHA256: sum, Size: size}, nil
+		return fseffect.TreeEntry{Rel: slashRel, Kind: "file", Mode: perm, SHA256: sum, Size: size}, nil
 	default:
-		return TreeEntry{}, fmt.Errorf("unsupported file type: %s", rel)
+		return fseffect.TreeEntry{}, fmt.Errorf("unsupported file type: %s", rel)
 	}
 }
 
@@ -118,7 +108,7 @@ func snapshotTreeEntry(root *os.Root, slashRel string, info os.FileInfo, digest 
 func CopyTreeExact(
 	ctx context.Context,
 	source, destination string,
-	plan []TreeEntry,
+	plan []fseffect.TreeEntry,
 	rootMode os.FileMode,
 	rec *CopyTreeRecorder,
 ) error {
@@ -159,7 +149,7 @@ func CopyTreeExact(
 func copyPlannedTreeExact(
 	ctx context.Context,
 	source, destination *os.Root,
-	plan []TreeEntry,
+	plan []fseffect.TreeEntry,
 	rootMode os.FileMode,
 	rec *CopyTreeRecorder,
 ) error {
@@ -230,9 +220,6 @@ func copyPlannedTreeExact(
 	}
 	// Apply directory modes after their children are written.
 	for i := len(directories) - 1; i >= 0; i-- {
-		if directories[i].mode == 0 {
-			continue
-		}
 		if err := destination.Chmod(directories[i].path, directories[i].mode); err != nil {
 			return err
 		}
@@ -244,7 +231,7 @@ func copyPlannedRegularFile(
 	ctx context.Context,
 	source, destination *os.Root,
 	rel string,
-	entry TreeEntry,
+	entry fseffect.TreeEntry,
 	rec *CopyTreeRecorder,
 ) error {
 	info, err := source.Lstat(rel)

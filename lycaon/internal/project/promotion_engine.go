@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -275,9 +274,6 @@ func (e *PromotionEngine) Cancel(ctx context.Context, projectID string) (*Projec
 	case PromotionQueued:
 		err = e.restoreDestinationAfterInterruptedStage(promotion)
 		if err == nil {
-			err = verifySourceFolderForPreparedCopy(promotion)
-		}
-		if err == nil {
 			err = e.removePreparedCopy(ctx, promotion)
 		}
 	case PromotionStaged, PromotionInstalled:
@@ -316,7 +312,7 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 	if err != nil {
 		return err
 	}
-	if err := workspace.CopyTreeExact(ctx, promotion.SourcePath, promotion.StagePath, manifest.Entries, rootMode, recorder); err != nil {
+	if err := workspace.CopyTreeExact(ctx, promotion.SourcePath, promotion.StagePath, manifest.Entries, manifest.RootMode, recorder); err != nil {
 		return fmt.Errorf("stage draft workspace: %w", err)
 	}
 	if promotion.InitGit {
@@ -324,10 +320,14 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 			return err
 		}
 	}
-	digest, err := verifyRecordedPreparedCopy(ctx, promotion, state, true)
+	prepared, err := inspectPromotionTree(ctx, promotion.StagePath)
 	if err != nil {
 		return fmt.Errorf("verify staged workspace: %w", err)
 	}
+	if err := prepared.matches(manifest, state, true); err != nil {
+		return err
+	}
+	digest := prepared.digest
 	sourceDigest, err := workspace.TreeSHA256(ctx, promotion.SourcePath)
 	if err != nil {
 		return fmt.Errorf("hash draft workspace: %w", err)
@@ -529,13 +529,26 @@ func requireInstalledFolder(promotion *Promotion) error {
 	return nil
 }
 
-func removeUnchangedDraft(ctx context.Context, promotion *Promotion, path string) (gone bool, err error) {
-	identity, err := unchangedDraft(ctx, promotion, path)
-	if err != nil || identity == "" {
-		return false, err
-	}
+func removeUnchangedDraft(ctx context.Context, promotion *Promotion, path string) (bool, error) {
 	dataDir := filepath.Dir(filepath.Dir(promotion.SourcePath))
-	if err := bloblifecycle.RemoveTree(dataDir, path); err != nil {
+	lock := bloblifecycle.ForDevice(dataDir)
+	lock.Lock()
+	defer lock.Unlock()
+
+	tree, err := inspectPromotionTree(ctx, path)
+	if errors.Is(err, errPreparedCopyChanged) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
+	}
+	if tree.digest != promotion.SourceSHA256 {
+		return false, nil
+	}
+	if err := tree.remove(); err != nil {
+		if errors.Is(err, fseffect.ErrPostcondition) {
+			return false, nil
+		}
 		return false, fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
 	}
 	return true, nil
@@ -708,32 +721,6 @@ func requireEmptyChosenFolder(path string) error {
 	}
 	if len(entries) > 0 {
 		return fmt.Errorf("chosen folder %s is not empty; its contents were preserved", path)
-	}
-	return nil
-}
-
-func verifySourceFolderForPreparedCopy(promotion *Promotion) error {
-	stageExists, err := promotionPathExists(promotion.StagePath)
-	if err != nil {
-		return err
-	}
-	if !stageExists {
-		return nil
-	}
-	f, err := os.Open(promotion.SourcePath)
-	if err != nil {
-		return fmt.Errorf("draft workspace %s is not readable: %w", promotion.SourcePath, err)
-	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return fmt.Errorf("inspect draft workspace %s: %w", promotion.SourcePath, err)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("draft workspace %s is not a directory", promotion.SourcePath)
-	}
-	if _, err := f.ReadDir(1); err != nil && !errors.Is(err, io.EOF) {
-		return fmt.Errorf("read draft workspace %s: %w", promotion.SourcePath, err)
 	}
 	return nil
 }
