@@ -179,10 +179,31 @@ func (s *ReviewStore) MergedFrom(scope llm.SettingsScope, projectDir string) []s
 	return layers
 }
 
+func (s *ReviewStore) layerReviewPaths(scope llm.SettingsScope, projectDir string) []ContentReviewRule {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if scope == llm.SettingsScopeGlobal {
+		if s.global == nil {
+			return nil
+		}
+		return append([]ContentReviewRule(nil), s.global.ReviewPaths...)
+	}
+	if projectDir == "" {
+		return nil
+	}
+	if cached, ok := s.projectCache[projectDir]; ok {
+		return append([]ContentReviewRule(nil), cached.ReviewPaths...)
+	}
+	if proj, ok, _ := readProjectFile(projectDir, settingsoverlay.BasenameReview, loadReviewFile); ok {
+		return proj.ReviewPaths
+	}
+	return nil
+}
+
 // PutGlobal persists global user review overlay.
 func (s *ReviewStore) PutGlobal(cfg ReviewConfig) error {
 	cfg = normalizeReviewConfig(cfg)
-	if err := refuseNewRetiredRules(reviewRuleTools(cfg.ReviewPaths), reviewRuleTools(s.Get(llm.SettingsScopeGlobal, "").ReviewPaths)); err != nil {
+	if err := refuseNewRetiredRules(reviewRuleTools(cfg.ReviewPaths), reviewRuleTools(s.layerReviewPaths(llm.SettingsScopeGlobal, ""))); err != nil {
 		return err
 	}
 	data, err := yaml.Marshal(cfg)
@@ -205,7 +226,7 @@ func (s *ReviewStore) PutProject(projectDir string, cfg ReviewConfig) error {
 		return ErrProjectSettingsNeedRepair
 	}
 	cfg = normalizeReviewConfig(cfg)
-	if err := refuseNewRetiredRules(reviewRuleTools(cfg.ReviewPaths), reviewRuleTools(s.Get(llm.SettingsScopeProject, projectDir).ReviewPaths)); err != nil {
+	if err := refuseNewRetiredRules(reviewRuleTools(cfg.ReviewPaths), reviewRuleTools(s.layerReviewPaths(llm.SettingsScopeProject, projectDir))); err != nil {
 		return err
 	}
 	path := projectReviewPath(projectDir)

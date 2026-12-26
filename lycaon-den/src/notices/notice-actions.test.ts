@@ -58,6 +58,17 @@ describe("noticeAction", () => {
     expect(noticeAction(notice("open_file"))).toBeNull();
   });
 
+  it("creates overlay.yaml for the target the host names, and offers nothing without one", () => {
+    const target = { project_id: "p1", root_id: "r1", path: ".paintedwolf/overlay.yaml", entry_kind: "file" as const };
+    const createOverlayFormat = vi.fn();
+    setShellNoticeActionSinks({ createOverlayFormat });
+    const act = noticeAction({ ...notice("create_overlay_format"), openTarget: target });
+    expect(act?.label).toBe("Create overlay.yaml");
+    act?.run();
+    expect(createOverlayFormat).toHaveBeenCalledExactlyOnceWith(target);
+    expect(noticeAction(notice("create_overlay_format"))).toBeNull();
+  });
+
   it("resolves prompt recovery actions with proper labels and variants", () => {
     const h = promptHandlers();
     registerSessionPromptActions("s1", h);

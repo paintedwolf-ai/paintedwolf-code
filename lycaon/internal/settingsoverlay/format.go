@@ -32,19 +32,28 @@ func FormatPath(root string) string {
 
 // ReadFormat returns the format for root.
 func ReadFormat(root string) (int, error) {
+	format, _, err := readFormatState(root)
+	return format, err
+}
+
+func readFormatState(root string) (format int, exists bool, err error) {
 	root = strings.TrimSpace(root)
 	if root == "" {
-		return MaxFormat, nil
+		return MaxFormat, true, nil
 	}
 	path := FormatPath(root)
 	data, exists, err := readFormatFile(path)
 	if err != nil {
-		return 0, err
+		return 0, false, attachMinimum(root, err)
 	}
 	if !exists {
-		return 1, nil
+		return 1, false, nil
 	}
-	return parseFormat(path, data)
+	format, err = parseFormat(path, data)
+	if err != nil {
+		return 0, true, attachMinimum(root, err)
+	}
+	return format, true, nil
 }
 
 func readFormatFile(path string) (data []byte, exists bool, err error) {
@@ -105,26 +114,66 @@ func parseFormat(path string, data []byte) (int, error) {
 // CheckFormat validates one overlay format.
 func CheckFormat(root string) error {
 	root = strings.TrimSpace(root)
-	format, err := ReadFormat(root)
+	format, exists, err := readFormatState(root)
 	if err != nil {
 		return err
 	}
 	if format > MaxFormat {
-		return &FormatError{Path: FormatPath(root), Fault: FormatFaultTooNew, Found: format, Minimum: 1}
+		return attachMinimum(root, &FormatError{Path: FormatPath(root), Fault: FormatFaultTooNew, Found: format})
 	}
 	if root == "" {
 		return nil
 	}
-	for _, name := range slices.Sorted(maps.Keys(formatMinimums)) {
-		if _, err := os.Lstat(filepath.Join(Dir(root), name)); err == nil {
-			if minimum := formatMinimums[name]; format < minimum {
-				return &FormatError{Path: FormatPath(root), Fault: FormatFaultTooOldForArtifact, Found: format, Minimum: minimum, Artifact: Rel(name)}
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("inspect overlay artifact %s: %w", name, err)
-		}
+	minimum, artifact, err := requiredFormat(root)
+	if err != nil {
+		return err
+	}
+	if !exists && minimum > 1 {
+		return &FormatError{Path: FormatPath(root), Fault: FormatFaultFileMissing, Minimum: minimum, Artifact: artifact}
+	}
+	if exists && format < minimum {
+		return &FormatError{Path: FormatPath(root), Fault: FormatFaultTooOldForArtifact, Found: format, Minimum: minimum, Artifact: artifact}
 	}
 	return nil
+}
+
+// requiredFormat inspects the project's overlay files from formatMinimums.
+// It returns the highest minimum required by any present artifact (at least 1)
+// and the artifact that requires it.
+func requiredFormat(root string) (minimum int, artifact string, err error) {
+	minimum = 1
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return minimum, "", nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(formatMinimums)) {
+		if _, statErr := os.Lstat(filepath.Join(Dir(root), name)); statErr == nil {
+			if req := formatMinimums[name]; req > minimum {
+				minimum = req
+				artifact = Rel(name)
+			}
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return 0, "", fmt.Errorf("inspect overlay artifact %s: %w", name, statErr)
+		}
+	}
+	return minimum, artifact, nil
+}
+
+// attachMinimum populates FormatError.Minimum from the project's files.
+// When the project's files cannot be inspected, Minimum is cleared to 0 so no
+// minimum is claimed.
+func attachMinimum(root string, err error) error {
+	var formatErr *FormatError
+	if !errors.As(err, &formatErr) {
+		return err
+	}
+	minimum, _, minErr := requiredFormat(root)
+	if minErr != nil {
+		formatErr.Minimum = 0
+		return err
+	}
+	formatErr.Minimum = minimum
+	return err
 }
 
 // formatMinimums are the overlay files that require at least an overlay

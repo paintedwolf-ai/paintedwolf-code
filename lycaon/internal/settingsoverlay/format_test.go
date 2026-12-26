@@ -72,10 +72,81 @@ func TestCheckFormatStatesEveryFault(t *testing.T) {
 	if err := EnsureCurrentFormat(unreadable); !errors.Is(err, ErrFormatUnreadable) {
 		t.Errorf("raising the format = %v, want the unreadable file refused", err)
 	}
+	missingFile := t.TempDir()
+	testutil.FailErr(t, "mkdir overlay", os.MkdirAll(Dir(missingFile), 0o700))
+	testutil.FailErr(t, "write ignores", os.WriteFile(filepath.Join(Dir(missingFile), BasenameIgnores), []byte("version: 1\n"), 0o600))
+	check(missingFile, fact{FormatFaultFileMissing, 0, formatMinimums[BasenameIgnores], ErrFormatInvalid})
 	for _, fault := range FormatFaults() {
 		if !seen[fault] {
 			t.Errorf("no file produces fault %s", fault)
 		}
+	}
+}
+
+// The minimum format comes from the project's files for every fault; when the
+// project's overlay directory cannot be inspected, no minimum is claimed.
+func TestCheckFormatMatrixMinimumFromProjectFiles(t *testing.T) {
+	for _, withIgnores := range []bool{false, true} {
+		wantMin := 1
+		if withIgnores {
+			wantMin = formatMinimums[BasenameIgnores]
+		}
+		for _, tc := range []struct {
+			name    string
+			present bool
+			body    string
+			fault   FormatFault
+		}{
+			{"missing", false, "", FormatFaultFileMissing},
+			{"empty", true, "", FormatFaultMissing},
+			{"malformed", true, "overlay_format: [\n", FormatFaultNotYAML},
+			{"too_low", true, "overlay_format: 1\n", FormatFaultTooOldForArtifact},
+			{"right", true, fmt.Sprintf("overlay_format: %d\n", MaxFormat), ""},
+		} {
+			root := t.TempDir()
+			if withIgnores {
+				testutil.FailErr(t, "mkdir overlay", os.MkdirAll(Dir(root), 0o700))
+				testutil.FailErr(t, "write ignores", os.WriteFile(filepath.Join(Dir(root), BasenameIgnores), []byte("version: 1\n"), 0o600))
+			}
+			if tc.present {
+				writeFormat(t, root, tc.body)
+			}
+			err := CheckFormat(root)
+			wantOK := tc.fault == "" || (!withIgnores && (tc.fault == FormatFaultFileMissing || tc.fault == FormatFaultTooOldForArtifact))
+			if wantOK {
+				if err != nil {
+					t.Errorf("%s (ignores=%v): unexpected err %v", tc.name, withIgnores, err)
+				}
+				continue
+			}
+			var got *FormatError
+			if !errors.As(err, &got) {
+				t.Fatalf("%s (ignores=%v): err = %v, want *FormatError", tc.name, withIgnores, err)
+			}
+			if got.Fault != tc.fault || got.Minimum != wantMin {
+				t.Errorf("%s (ignores=%v): got fault=%s min=%d, want fault=%s min=%d", tc.name, withIgnores, got.Fault, got.Minimum, tc.fault, wantMin)
+			}
+			// Carrying out the suggested step makes CheckFormat pass.
+			if tc.fault == FormatFaultFileMissing {
+				testutil.FailErr(t, "create missing overlay.yaml", EnsureCurrentFormat(root))
+			} else {
+				writeFormat(t, root, fmt.Sprintf("overlay_format: %d\n", got.Minimum))
+			}
+			if err := CheckFormat(root); err != nil {
+				t.Errorf("%s (ignores=%v): CheckFormat after repair = %v", tc.name, withIgnores, err)
+			}
+		}
+	}
+
+	// Uninspectable overlay directory: claim no minimum (Minimum == 0).
+	blocked := t.TempDir()
+	testutil.FailErr(t, "put regular file at .paintedwolf", os.WriteFile(Dir(blocked), []byte("not a dir"), 0o600))
+	var got *FormatError
+	if err := CheckFormat(blocked); !errors.As(err, &got) || got.Minimum != 0 {
+		t.Fatalf("uninspectable overlay dir: err = %v (got %+v), want *FormatError with Minimum=0", err, got)
+	}
+	if _, hasMin := got.NoticeContext()["minimum"]; hasMin {
+		t.Fatalf("NoticeContext claimed minimum when files could not be inspected: %+v", got.NoticeContext())
 	}
 }
 

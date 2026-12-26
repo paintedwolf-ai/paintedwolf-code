@@ -293,6 +293,7 @@ func (s *Server) registerProjectRoutes(r chi.Router) {
 	s.registerV1Operation(r, operationAttachProjectRoot, s.Admin.Project.Roots.HandleAttachProjectRoot)
 	s.registerV1Operation(r, operationDetachProjectRoot, s.Admin.Project.Roots.HandleDetachProjectRoot)
 	s.registerV1Operation(r, operationUpdateProjectRoot, s.Admin.Project.Roots.HandleUpdateProjectRoot)
+	s.registerV1Operation(r, operationCreateProjectRootOverlayFormat, s.Admin.Project.Roots.HandleCreateProjectRootOverlayFormat)
 	s.registerV1Operation(r, operationGetProjectSource, s.Sources.Workspace.HandleGetProjectSource)
 	s.registerV1Operation(r, operationGetSourceWorkspace, s.Sources.Workspace.HandleGetSourceWorkspace)
 	s.registerV1Operation(r, operationOpenOutsideFile, s.Sources.Workspace.HandleOpenOutsideFile)

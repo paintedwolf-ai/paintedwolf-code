@@ -60,11 +60,13 @@ func ProposedText(path string, before *string, after string) FileChange {
 }
 
 // RuleNames are the tool names a review rule may use for this change by tool:
-// its own and, for a change of an existing file, the retired editing tools.
+// its own and the retired tools whose work the change does.
 func (c FileChange) RuleNames(tool string) []string {
 	names := []string{tool}
-	if c.EditsExisting() {
-		names = append(names, toolcontract.RetiredEditors()...)
+	for _, former := range toolcontract.FormerTools(tool, c.EditsExisting()) {
+		if former != tool {
+			names = append(names, former)
+		}
 	}
 	return names
 }

@@ -341,6 +341,60 @@ detection:
 	}
 }
 
+// An installed detection rule for any retired command operation matches its
+// successor command stage (including in a multi-stage command) and does not
+// match neighbouring commands.
+func TestInstalledRuleForEveryRetiredCommandMatchesBoundStage(t *testing.T) {
+	t.Parallel()
+	ops, err := toolcontract.CommandOperations()
+	if err != nil {
+		t.Fatalf("CommandOperations: %v", err)
+	}
+	for _, name := range ops {
+		if _, retired := toolcontract.Retired(name); !retired {
+			continue
+		}
+		forms, ok := toolcontract.RetiredCommandForms(name)
+		if !ok || len(forms) == 0 {
+			continue
+		}
+		neighbour := "cp"
+		if name == "copy" {
+			neighbour = "rm"
+		}
+		source := NewGateSource(NewMatcher(&Catalog{Packs: []Pack{{
+			ID: "installed", Enabled: true, Source: SourceDevice, Rules: []Rule{mustRule(t, `title: Retired
+id: eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee
+description: d
+logsource: {product: lycaon, service: tool_exec}
+level: high
+detection:
+  sel: {Tool: `+name+`}
+  condition: sel`)},
+		}}}))
+		for _, form := range forms {
+			argv := strings.Fields(form)
+			multi := hitl.ProposedAction{Invocation: hitl.ActionInvocation{
+				Tool: "command",
+				BoundStages: []toolcontract.ExecutionStage{
+					{ExecutionID: "s1", Argv: []string{"echo", "hi"}, CommandLine: "echo hi"},
+					{ExecutionID: "s2", Argv: argv, CommandLine: form},
+				},
+			}}
+			if _, matched := source.MatchAction(multi, gate.PostureBalanced); !matched {
+				t.Errorf("%s (%s): multi-stage command did not match detection rule", name, form)
+			}
+		}
+		other := hitl.ProposedAction{Invocation: hitl.ActionInvocation{
+			Tool:        "command",
+			BoundStages: []toolcontract.ExecutionStage{{ExecutionID: "s3", Argv: []string{neighbour, "a"}, CommandLine: neighbour + " a"}},
+		}}
+		if _, matched := source.MatchAction(other, gate.PostureBalanced); matched {
+			t.Errorf("%s: detection rule matched neighbouring command %s", name, neighbour)
+		}
+	}
+}
+
 func TestMatcherPanicRecovered(t *testing.T) {
 	t.Parallel()
 	r := mustRule(t, `title: Panic

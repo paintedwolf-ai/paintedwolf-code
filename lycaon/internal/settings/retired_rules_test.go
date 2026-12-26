@@ -5,19 +5,26 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func approvalStoreWithRule(t *testing.T, tool, effect string) *settings.ApprovalStore {
 	t.Helper()
+	return approvalStoreWithYAML(t, "rules:\n  - category: tool\n    pattern: "+tool+"\n    effect: "+effect+"\n")
+}
+
+func approvalStoreWithYAML(t *testing.T, body string) *settings.ApprovalStore {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "approvals.yaml")
-	body := "rules:\n  - category: tool\n    pattern: " + tool + "\n    effect: " + effect + "\n"
 	testutil.FailErr(t, "store released rule", os.WriteFile(path, []byte(body), 0o600))
 	store, err := settings.NewApprovalStoreAt(path)
 	testutil.FailErr(t, "open approval store", err)
@@ -57,13 +64,30 @@ func TestStoredDenyForADelegationToolHoldsTask(t *testing.T) {
 
 // A new rule cannot name a retired tool. One that is stored can be saved again.
 func TestNewRuleForARetiredToolIsRefused(t *testing.T) {
-	for _, name := range toolcontract.RetiredNames() {
+	ops, err := toolcontract.CommandOperations()
+	testutil.FailErr(t, "command operations", err)
+	all := slices.Concat(toolcontract.RetiredNames(), ops)
+	slices.Sort(all)
+	all = slices.Compact(all)
+	for _, name := range all {
+		if name == settings.ToolClassWrite {
+			continue
+		}
+		if _, retired := toolcontract.Retired(name); !retired {
+			continue
+		}
 		rules := []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: name, Effect: settings.ApprovalEffectDeny}}
 		empty, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 		testutil.FailErr(t, "open approval store", err)
 		var refusal *settings.RetiredRuleError
 		if err := empty.PutGlobal(settings.ApprovalConfig{Rules: rules}); !errors.As(err, &refusal) || refusal.Tool != name {
 			t.Errorf("new approval rule for %s: %v", name, err)
+		}
+		if toolcontract.IsCommandOperation(name) {
+			forms, _ := toolcontract.RetiredCommandForms(name)
+			if !slices.Equal(refusal.Use, forms) {
+				t.Errorf("new approval rule for %s suggested %v, want %v", name, refusal.Use, forms)
+			}
 		}
 		testutil.FailErr(t, "save a stored rule for "+name, approvalStoreWithRule(t, name, "deny").PutGlobal(settings.ApprovalConfig{Rules: rules}))
 
@@ -79,4 +103,152 @@ func TestNewRuleForARetiredToolIsRefused(t *testing.T) {
 		testutil.FailErr(t, "open stored review rules", err)
 		testutil.FailErr(t, "save a stored review rule for "+name, store.PutGlobal(reviews))
 	}
+}
+
+// Every retired tool with a successor command in the catalog is enforced by
+// stored approval rules across prompts on/off, never grants via allow, does not
+// hold neighbouring commands, and asks each stage in a multi-stage command.
+func TestStoredRuleForEveryRetiredCommandHoldsSuccessor(t *testing.T) {
+	ops, err := toolcontract.CommandOperations()
+	testutil.FailErr(t, "command operations", err)
+	for _, name := range ops {
+		if _, retired := toolcontract.Retired(name); !retired {
+			continue
+		}
+		forms, ok := toolcontract.RetiredCommandForms(name)
+		if !ok || len(forms) == 0 {
+			continue
+		}
+		neighbour := "cp"
+		if name == "copy" {
+			neighbour = "rm"
+		}
+		for _, effect := range []string{"deny", "ask", "allow"} {
+			for _, neverAsk := range []bool{false, true} {
+				body := "rules:\n  - category: tool\n    pattern: " + name + "\n    effect: " + effect + "\n"
+				if neverAsk {
+					body = "never_ask: true\n" + body
+				}
+				gate := settings.NewRuleApprovalGate(approvalStoreWithYAML(t, body), settingstest.EmptySources())
+				for _, form := range forms {
+					argv := strings.Fields(form)
+					single := hitl.ProposedAction{Invocation: hitl.ActionInvocation{
+						Tool:        "command",
+						BoundStages: []toolcontract.ExecutionStage{{Argv: argv}},
+					}}
+					res, err := gate.Evaluate(context.Background(), single)
+					testutil.FailErr(t, "evaluate "+name+"/"+form, err)
+					wantDeny := effect == "deny"
+					wantAsk := effect == "ask" && !neverAsk
+					if res.Denied != wantDeny {
+						t.Errorf("%s (%s) effect=%s neverAsk=%v: denied=%v want %v", name, form, effect, neverAsk, res.Denied, wantDeny)
+					}
+					if (len(res.MatchedRules) > 0) != (wantDeny || wantAsk) {
+						t.Errorf("%s (%s) effect=%s neverAsk=%v: matched=%+v wantMatch=%v", name, form, effect, neverAsk, res.MatchedRules, wantDeny || wantAsk)
+					}
+
+					// Multi-stage command asks each stage for itself.
+					multi := hitl.ProposedAction{Invocation: hitl.ActionInvocation{
+						Tool: "command",
+						BoundStages: []toolcontract.ExecutionStage{
+							{Argv: []string{"echo", "hi"}},
+							{Argv: argv},
+						},
+					}}
+					multiRes, err := gate.Evaluate(context.Background(), multi)
+					testutil.FailErr(t, "evaluate multi "+name+"/"+form, err)
+					if multiRes.Denied != wantDeny || (len(multiRes.MatchedRules) > 0) != (wantDeny || wantAsk) {
+						t.Errorf("multi %s (%s) effect=%s neverAsk=%v: %+v", name, form, effect, neverAsk, multiRes)
+					}
+				}
+
+				// Neighbouring command is not held.
+				other := hitl.ProposedAction{Invocation: hitl.ActionInvocation{
+					Tool:        "command",
+					BoundStages: []toolcontract.ExecutionStage{{Argv: []string{neighbour, "a"}}},
+				}}
+				otherRes, err := gate.Evaluate(context.Background(), other)
+				testutil.FailErr(t, "evaluate neighbour "+neighbour, err)
+				if otherRes.Denied || len(otherRes.MatchedRules) > 0 {
+					t.Errorf("%s rule matched neighbouring command %s: %+v", name, neighbour, otherRes)
+				}
+			}
+		}
+	}
+}
+
+// Saving project rules compares only against what is already stored in the
+// project layer, never letting a device-layer rule smuggle a new project rule.
+func TestPutProjectRetiredRuleComparesProjectLayerOnly(t *testing.T) {
+	const retired = "delete"
+	for _, deviceHas := range []bool{false, true} {
+		for _, projectHas := range []bool{false, true} {
+			t.Run(
+				"device="+boolLabel(deviceHas)+"_project="+boolLabel(projectHas),
+				func(t *testing.T) {
+					deviceDir, projectDir := t.TempDir(), t.TempDir()
+					if deviceHas {
+						testutil.FailErr(t, "seed device approvals", os.WriteFile(
+							filepath.Join(deviceDir, "approvals.yaml"),
+							[]byte("rules:\n  - category: tool\n    pattern: "+retired+"\n    effect: deny\n"),
+							0o600,
+						))
+						testutil.FailErr(t, "seed device review", os.WriteFile(
+							filepath.Join(deviceDir, "review.yaml"),
+							[]byte("review_paths:\n  - path: '**'\n    tool: "+retired+"\n"),
+							0o600,
+						))
+					}
+					if projectHas {
+						testutil.FailErr(t, "mkdir project overlay", os.MkdirAll(settingsoverlay.Dir(projectDir), 0o700))
+						testutil.FailErr(t, "seed project approvals", os.WriteFile(
+							settingsoverlay.ProjectOverlayPath(projectDir, settingsoverlay.BasenameApprovals),
+							[]byte("rules:\n  - category: tool\n    pattern: "+retired+"\n    effect: deny\n"),
+							0o600,
+						))
+						testutil.FailErr(t, "seed project review", os.WriteFile(
+							settingsoverlay.ProjectOverlayPath(projectDir, settingsoverlay.BasenameReview),
+							[]byte("review_paths:\n  - path: '**'\n    tool: "+retired+"\n"),
+							0o600,
+						))
+					}
+
+					approvals, err := settings.NewApprovalStoreAt(filepath.Join(deviceDir, "approvals.yaml"))
+					testutil.FailErr(t, "open approval store", err)
+					aErr := approvals.PutProject(projectDir, settings.ApprovalConfig{
+						Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: retired, Effect: settings.ApprovalEffectDeny}},
+					})
+					if projectHas {
+						testutil.FailErr(t, "keep stored project approval rule", aErr)
+					} else {
+						var refusal *settings.RetiredRuleError
+						if !errors.As(aErr, &refusal) || refusal.Tool != retired {
+							t.Fatalf("PutProject approvals err = %v, want RetiredRuleError(%s)", aErr, retired)
+						}
+					}
+
+					reviews, err := settings.NewReviewStoreAt(filepath.Join(deviceDir, "review.yaml"))
+					testutil.FailErr(t, "open review store", err)
+					rErr := reviews.PutProject(projectDir, settings.ReviewConfig{
+						ReviewPaths: []settings.ContentReviewRule{{Path: "**", Tool: retired}},
+					})
+					if projectHas {
+						testutil.FailErr(t, "keep stored project review rule", rErr)
+					} else {
+						var refusal *settings.RetiredRuleError
+						if !errors.As(rErr, &refusal) || refusal.Tool != retired {
+							t.Fatalf("PutProject review err = %v, want RetiredRuleError(%s)", rErr, retired)
+						}
+					}
+				},
+			)
+		}
+	}
+}
+
+func boolLabel(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
 }

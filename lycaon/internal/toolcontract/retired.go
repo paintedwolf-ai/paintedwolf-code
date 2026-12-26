@@ -2,6 +2,8 @@ package toolcontract
 
 import (
 	"fmt"
+	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -50,7 +52,96 @@ func RetiredEditor(name string) bool {
 // RetiredEditors lists the retired tools that changed the content of existing
 // files, sorted.
 func RetiredEditors() []string {
-	return slices.DeleteFunc(slices.Clone(RetiredNames()), func(name string) bool { return !RetiredEditor(name) })
+	return FormerTools("", true)
+}
+
+// FormerTools returns the sorted retired tool names whose work an action
+// running command performs: retired tools linked to command in the catalog (or
+// command itself if retired), non-command retired tools sharing a tool class
+// with command, and retired editing tools when editsExisting is true.
+func FormerTools(command string, editsExisting bool) []string {
+	found := map[string]bool{}
+	collectFormerTools(found, command, editsExisting)
+	if len(found) == 0 {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(found))
+}
+
+// FormerToolsForStage returns the sorted retired tool names whose work a bound
+// execution stage performs, resolving its decoded argv command form and
+// operation identity.
+func FormerToolsForStage(stage ExecutionStage, editsExisting bool) []string {
+	found := map[string]bool{}
+	if cmd := stageCommandFromArgv(stage.Argv); cmd != "" {
+		collectFormerTools(found, cmd, editsExisting)
+	}
+	if op := strings.TrimSpace(stage.OperationID); op != "" {
+		collectFormerTools(found, op, editsExisting)
+	}
+	if editsExisting && len(found) == 0 {
+		collectFormerTools(found, "", true)
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(found))
+}
+
+func collectFormerTools(found map[string]bool, command string, editsExisting bool) {
+	if cmd := strings.TrimSpace(command); cmd != "" {
+		if ids, err := CommandPolicyIdentities(cmd); err == nil {
+			for candidate := range ids.All {
+				if _, retired := Retired(candidate); retired {
+					found[candidate] = true
+				}
+			}
+		} else if _, retired := Retired(cmd); retired {
+			found[cmd] = true
+		}
+		if classes := ClassesOf(cmd); classes != 0 {
+			for _, name := range retiredNames() {
+				if !RetiredEditor(name) && classes&ClassesOf(name) != 0 {
+					found[name] = true
+				}
+			}
+		}
+	}
+	if editsExisting {
+		for name := range compiledRetirements {
+			if RetiredEditor(name) {
+				found[name] = true
+			}
+		}
+	}
+}
+
+func stageCommandFromArgv(argv []string) string {
+	if len(argv) == 0 {
+		return ""
+	}
+	head := strings.TrimSpace(argv[0])
+	if head == "" {
+		return ""
+	}
+	head = filepath.Base(head)
+	index, err := policyIdentitiesByCommand()
+	if err != nil {
+		return head
+	}
+	maxTokens := min(3, len(argv))
+	for n := maxTokens; n >= 1; n-- {
+		parts := make([]string, n)
+		parts[0] = head
+		for i := 1; i < n; i++ {
+			parts[i] = strings.TrimSpace(argv[i])
+		}
+		candidate := strings.Join(parts, " ")
+		if len(index[candidate]) > 0 {
+			return candidate
+		}
+	}
+	return head
 }
 
 func retiredWithoutRow(name string) bool {

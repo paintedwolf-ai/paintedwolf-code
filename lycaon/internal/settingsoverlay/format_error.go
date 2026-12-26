@@ -18,6 +18,7 @@ type FormatFault string
 
 const (
 	FormatFaultUnreadable        FormatFault = "unreadable"
+	FormatFaultFileMissing       FormatFault = "file_missing"
 	FormatFaultNotYAML           FormatFault = "not_yaml"
 	FormatFaultSeveralDocuments  FormatFault = "several_documents"
 	FormatFaultMissing           FormatFault = "missing"
@@ -30,7 +31,7 @@ const (
 // FormatFaults lists every fault a format file can have.
 func FormatFaults() []FormatFault {
 	return []FormatFault{
-		FormatFaultUnreadable, FormatFaultNotYAML, FormatFaultSeveralDocuments, FormatFaultMissing,
+		FormatFaultUnreadable, FormatFaultFileMissing, FormatFaultNotYAML, FormatFaultSeveralDocuments, FormatFaultMissing,
 		FormatFaultNotWholeNumber, FormatFaultNotPositive, FormatFaultTooOldForArtifact, FormatFaultTooNew,
 	}
 }
@@ -90,7 +91,10 @@ func (e *FormatError) NoticeCode() wire.NoticeCode {
 // NoticeContext states the facts the notice for this error is written from.
 func (e *FormatError) NoticeContext() map[string]any {
 	out := map[string]any{
-		"path": e.Path, "fault": string(e.Fault), "found": e.Found, "minimum": e.Minimum, "maximum": MaxFormat,
+		"path": e.Path, "fault": string(e.Fault), "found": e.Found, "maximum": MaxFormat,
+	}
+	if e.Minimum > 0 {
+		out["minimum"] = e.Minimum
 	}
 	if e.Artifact != "" {
 		out["artifact"] = e.Artifact

@@ -40,8 +40,18 @@ func (b *Boundary) CommandOperationAllowed(ctx context.Context, profileID, ident
 	if !ok {
 		return false, fmt.Errorf("unknown tool profile %q", profileID)
 	}
-	if profile.ToolDenied(identity) {
+	if profile.ToolDenied(identity) || (command != "" && profile.ToolDenied(command)) {
 		return false, nil
+	}
+	for _, former := range toolcontract.FormerTools(command, false) {
+		if profile.ToolDenied(former) {
+			return false, nil
+		}
+	}
+	for _, former := range toolcontract.FormerTools(identity, false) {
+		if profile.ToolDenied(former) {
+			return false, nil
+		}
 	}
 	if len(profile.Tools) > 0 && toolcontract.CommandFormTool(identity) && !profile.ToolAllowed(identity) {
 		return false, nil

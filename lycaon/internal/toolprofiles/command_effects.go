@@ -52,12 +52,18 @@ func (p *ProfilePolicyEngine) CommandOperationAllowed(ctx context.Context, profi
 		return false, nil
 	}
 	if command != "" {
-		if ids, err := toolcontract.CommandPolicyIdentities(command); err == nil {
-			for candidate := range ids.All {
-				if denied, _ := p.runtimeDenied(candidate); denied {
-					return false, nil
-				}
+		if denied, _ := p.runtimeDenied(command); denied {
+			return false, nil
+		}
+		for _, former := range toolcontract.FormerTools(command, false) {
+			if denied, _ := p.runtimeDenied(former); denied {
+				return false, nil
 			}
+		}
+	}
+	for _, former := range toolcontract.FormerTools(identity, false) {
+		if denied, _ := p.runtimeDenied(former); denied {
+			return false, nil
 		}
 	}
 	boundary, ok := p.boundary.(interface {

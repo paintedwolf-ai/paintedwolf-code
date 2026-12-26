@@ -160,3 +160,38 @@ func TestThePersonRepairsTheOverlayFormat(t *testing.T) {
 		})
 	}
 }
+
+// When .paintedwolf/ignores.yaml is present without overlay.yaml, the notice
+// says the file is missing and offers create_overlay_format; running that
+// action creates overlay.yaml through EnsureCurrentFormat and the next turn runs.
+func TestThePersonCreatesMissingOverlayFormat(t *testing.T) {
+	hostDir, dir := t.TempDir(), t.TempDir()
+	wiring.CleanupBundledRuntime(t, filepath.Join(hostDir, "config"))
+	wiring.WriteTestProjectApprovalsAllowWrite(t, dir)
+	testutil.FailErr(t, "write ignores.yaml", os.WriteFile(filepath.Join(settingsoverlay.Dir(dir), settingsoverlay.BasenameIgnores), []byte("version: 1\n"), 0o644))
+	_ = os.Remove(settingsoverlay.FormatPath(dir))
+
+	h := wiring.BuildForTestAt(t, hostDir, wiring.WithLLMClient(&wiring.CitableScriptLLM{
+		Steps: []wiring.CitableStep{{Command: "printf 'after\\n' > notes.txt"}},
+	}))
+	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
+	testutil.FailErr(t, "create session", err)
+	wiring.AttachDefaultAmbient(t, h, t.Context(), sess.ID)
+	h.SeedProgress(t, t.Context(), sess.ID)
+
+	f := formatHost{h, sess}
+	shown := f.prompt(t)
+	if shown == nil || shown.Code != wire.NoticeCodeOverlayFormatInvalid || !strings.Contains(shown.Message, "missing") {
+		t.Fatalf("missing overlay.yaml showed %+v, want overlay_format_invalid naming missing file", shown)
+	}
+	if shown.OpenTarget == nil || !slices.Equal(shown.Actions, []wire.NoticeAction{wire.NoticeActionCreateOverlayFormat}) {
+		t.Fatalf("missing overlay.yaml actions=%v target=%+v, want [create_overlay_format] with target", shown.Actions, shown.OpenTarget)
+	}
+	assertContent(t, dir, "notes.txt", "")
+
+	f.request(t, http.MethodPost, "/v1/projects/"+sess.ProjectID+"/roots/"+shown.OpenTarget.RootID+"/overlay-format", nil, http.StatusNoContent, nil)
+	if shown := f.prompt(t); shown != nil {
+		t.Fatalf("the turn after creating overlay.yaml failed: %+v", shown)
+	}
+	assertContent(t, dir, "notes.txt", "after\n")
+}

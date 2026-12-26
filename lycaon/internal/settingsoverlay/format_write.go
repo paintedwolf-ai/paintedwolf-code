@@ -21,16 +21,16 @@ func EnsureCurrentFormat(root string) error {
 	path := FormatPath(root)
 	before, existed, err := readFormatFile(path)
 	if err != nil {
-		return err
+		return attachMinimum(root, err)
 	}
 	doc := yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
 	if existed {
 		format, err := parseFormat(path, before)
 		if err != nil {
-			return err
+			return attachMinimum(root, err)
 		}
 		if format > MaxFormat {
-			return &FormatError{Path: path, Fault: FormatFaultTooNew, Found: format, Minimum: 1}
+			return attachMinimum(root, &FormatError{Path: path, Fault: FormatFaultTooNew, Found: format})
 		}
 		if format == MaxFormat {
 			return nil

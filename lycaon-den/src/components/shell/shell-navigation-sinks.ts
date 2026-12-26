@@ -5,7 +5,7 @@ import { composerComposeBlockReason } from "../../chat/composer/composer-rules.t
 import { setStatusChipNavigationSink } from "../../chat/status/status-navigation-sink.ts";
 import { setShellNoticeActionSinks } from "../../notices/notice-actions.ts";
 import { projectScope } from "../../notices/notice-scope.ts";
-import { noticeReporterFor } from "../../platform/connection/app-connection.ts";
+import { getLycaonClient, noticeReporterFor } from "../../platform/connection/app-connection.ts";
 import { closeDiffViewer } from "../../platform/navigation/in-app-diff.ts";
 import { type ProjectContextSection } from "../../settings/settings-nav-model.ts";
 import { catalogWorkflowRun } from "../../workflow/workflow-run-stack.ts";
@@ -62,6 +62,14 @@ export function installShellNavigationSinks({ shell, projects, appStore, openSta
       openFile: (target) =>
         void openNavigationTarget(target, { focus: true })
           .catch((err) => noticeReporterFor(projectScope(target.project_id)).reportError(err)),
+      createOverlayFormat: (target) => {
+        if (!target.project_id || !target.root_id) return;
+        void getLycaonClient()
+          ?.createProjectRootOverlayFormat(target.project_id, target.root_id, {
+            ...(target.worktree_id ? { worktreeId: target.worktree_id } : {}),
+          })
+          .catch((err) => noticeReporterFor(projectScope(target.project_id)).reportError(err));
+      },
     });
     setStatusChipNavigationSink((target) => {
       if (target.kind === "project-context") {

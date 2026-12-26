@@ -29,9 +29,10 @@ func (catalog *Catalog) HostError(code wire.NoticeCode, ctx map[string]any) wire
 	return host
 }
 
-// OpenTarget is the file a rendered open_file action opens.
+// OpenTarget is the file a rendered open_file or create_overlay_format action targets.
 func OpenTarget(copy NoticeCopy, ctx map[string]any) *wire.NavigationTarget {
-	if !slices.Contains(copy.Actions, string(wire.NoticeActionOpenFile)) {
+	if !slices.Contains(copy.Actions, string(wire.NoticeActionOpenFile)) &&
+		!slices.Contains(copy.Actions, string(wire.NoticeActionCreateOverlayFormat)) {
 		return nil
 	}
 	target, _ := ctx[ContextOpenTarget].(*wire.NavigationTarget)

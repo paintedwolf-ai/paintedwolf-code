@@ -17,6 +17,7 @@ type NoticeActionButton = {
 export type ShellNoticeActionSinks = {
   openAIProviders?: () => void;
   openFile?: (target: NavigationTarget) => void;
+  createOverlayFormat?: (target: NavigationTarget) => void;
 };
 
 /** Prompt recovery handlers registered by one mounted chat. */
@@ -70,6 +71,7 @@ function promptActionsFor(scope: NoticeScope | undefined): SessionPromptActions 
 const NOTICE_ACTIONS = {
   open_ai_providers: true,
   open_file: true,
+  create_overlay_format: true,
   retry_contribution_frame: true,
   prompt_retry: true,
   prompt_keep_going: true,
@@ -97,6 +99,12 @@ function actionFor(
       const target = notice.openTarget;
       if (!open || !target) return null;
       return { id: kind, label: "Open file", variant: "primary", run: () => open(target) };
+    }
+    case NOTICE_ACTION.CREATE_OVERLAY_FORMAT: {
+      const create = shellSinks?.createOverlayFormat;
+      const target = notice.openTarget;
+      if (!create || !target) return null;
+      return { id: kind, label: "Create overlay.yaml", variant: "primary", run: () => create(target) };
     }
     case NOTICE_ACTION.RETRY_CONTRIBUTION_FRAME:
       return {

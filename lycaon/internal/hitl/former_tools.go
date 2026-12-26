@@ -1,6 +1,7 @@
 package hitl
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -12,12 +13,24 @@ func (in ActionInvocation) Edits() bool {
 }
 
 // FormerTools lists the retired tools whose work the action does, so that a
-// rule written for one still finds it.
+// rule written for one still finds it. Multi-stage commands ask each stage for
+// itself.
 func (in ActionInvocation) FormerTools() []string {
-	return slices.DeleteFunc(toolcontract.RetiredNames(), func(name string) bool {
-		if toolcontract.RetiredEditor(name) {
-			return !in.Edits()
+	edits := in.Edits()
+	if len(in.BoundStages) == 0 {
+		return toolcontract.FormerTools(in.Tool, edits)
+	}
+	found := map[string]bool{}
+	for _, stage := range in.BoundStages {
+		for _, name := range toolcontract.FormerToolsForStage(stage, edits) {
+			found[name] = true
 		}
-		return toolcontract.ClassesOf(in.Tool)&toolcontract.ClassesOf(name) == 0
-	})
+	}
+	for _, name := range toolcontract.FormerTools(in.Tool, edits) {
+		found[name] = true
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(found))
 }

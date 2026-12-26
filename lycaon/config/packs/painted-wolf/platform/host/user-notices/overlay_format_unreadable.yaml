@@ -18,8 +18,12 @@ message: >-
   The project's .paintedwolf/overlay.yaml could not be read.
   {%- endif %}
 suggested_action: >-
-  {% if path -%}
+  {% if path and minimum and minimum == maximum -%}
+  Make {{ path }} a file you can read that sets overlay_format to {{ maximum }}, then try again.
+  {%- elif path and minimum -%}
   Make {{ path }} a file you can read that sets overlay_format to a whole number from {{ minimum }} to {{ maximum }}, then try again.
+  {%- elif path -%}
+  Make {{ path }} a file you can read that sets overlay_format to a whole number up to {{ maximum }}, then try again.
   {%- else -%}
   Make the file readable, then try again.
   {%- endif %}

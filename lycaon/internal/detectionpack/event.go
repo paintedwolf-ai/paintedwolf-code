@@ -106,6 +106,7 @@ type ActionObservation struct {
 	BoundStages                                        []toolcontract.ExecutionStage
 	Tool, CommandLine, ProjectDir, SessionID, ActionID string
 	FormerTools                                        []string
+	EditsExisting                                      bool
 	Image, Argv, APIActions                            []string
 	ActionEffects, TargetScopes                        []string
 	PrincipalScopes, CredentialPersistence             []string

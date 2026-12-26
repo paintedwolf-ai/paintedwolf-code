@@ -12,7 +12,9 @@ context_schema:
     - open_target
 title: The project's settings file needs a repair
 message: >-
-  {% if fault == "not_yaml" -%}
+  {% if fault == "file_missing" -%}
+  {{ path }} is missing, and {{ artifact }} needs overlay_format {{ minimum }}.
+  {%- elif fault == "not_yaml" -%}
   {{ path }} is not valid YAML: {{ reason }}.
   {%- elif fault == "several_documents" -%}
   {{ path }} holds more than one YAML document.
@@ -28,18 +30,31 @@ message: >-
   The project's overlay_format is missing or not valid.
   {%- endif %}
 suggested_action: >-
-  {% if path and minimum == maximum -%}
+  {% if fault == "file_missing" and path -%}
+  Create {{ path }} with overlay_format {{ maximum }}, then try again.
+  {%- elif path and minimum and minimum == maximum -%}
   Set overlay_format to {{ maximum }} in {{ path }}, then try again.
-  {%- elif path -%}
+  {%- elif path and minimum -%}
   Set overlay_format to a whole number from {{ minimum }} to {{ maximum }} in {{ path }}, then try again.
+  {%- elif path -%}
+  Set overlay_format to a whole number up to {{ maximum }} in {{ path }}, then try again.
   {%- else -%}
   Correct overlay_format in the project's .paintedwolf/overlay.yaml, then try again.
   {%- endif %}
 actions:
-  - "{% if open_target %}open_file{% endif %}"
+  - "{% if open_target and fault == \"file_missing\" %}create_overlay_format{% elif open_target %}open_file{% endif %}"
 scenarios:
   - id: default
     vars: {}
+  - id: file_missing
+    vars:
+      fault: file_missing
+      found: 0
+      artifact: .paintedwolf/ignores.yaml
+      path: /home/alex/shop/.paintedwolf/overlay.yaml
+      open_target: { root_id: 00000000-0000-4000-8000-000000000001, path: .paintedwolf/overlay.yaml }
+      minimum: 3
+      maximum: 3
   - id: not_yaml
     vars:
       fault: not_yaml

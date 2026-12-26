@@ -125,3 +125,32 @@ func TestReleasedPackProfileDenyHoldsEdits(t *testing.T) {
 	assertContent(t, dir, "created.txt", "new\n")
 	assertContent(t, dir, "kept.txt", "old\n")
 }
+
+// A 1.0.x-style approvals store with never_ask and a deny rule for delete holds
+// rm in a real session even with prompts off, while a neighbouring command runs.
+func TestStored10xApprovalDenyForDeleteHoldsRmWithPromptsOff(t *testing.T) {
+	dir := t.TempDir()
+	testutil.FailErr(t, "seed kept.txt", os.WriteFile(filepath.Join(dir, "kept.txt"), []byte("keep\n"), 0o600))
+	overlayDir := filepath.Join(dir, ".paintedwolf")
+	testutil.FailErr(t, "mkdir overlay", os.MkdirAll(overlayDir, 0o700))
+	testutil.FailErr(t, "write 1.0.x approvals", os.WriteFile(
+		filepath.Join(overlayDir, "approvals.yaml"),
+		[]byte("never_ask: true\nrules:\n  - category: tool\n    pattern: delete\n    effect: deny\n  - category: tool\n    pattern: copy\n    effect: allow\n"),
+		0o600,
+	))
+	script := &wiring.CitableScriptLLM{Steps: []wiring.CitableStep{
+		{Command: "rm kept.txt"},
+		{Command: "cp kept.txt copied.txt"},
+	}}
+	h := wiring.BuildForTest(t, wiring.WithLLMClient(script))
+	h.Start(t)
+	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
+	testutil.FailErr(t, "create session", err)
+	wiring.AttachDefaultAmbient(t, h, t.Context(), sess.ID)
+	h.SeedProgress(t, t.Context(), sess.ID)
+	_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "clean up and copy")
+	testutil.FailErr(t, "prompt", err)
+	wiring.WaitForSessionIdleGate(t, h, t.Context(), sess.ID)
+	assertContent(t, dir, "kept.txt", "keep\n")
+	assertContent(t, dir, "copied.txt", "keep\n")
+}

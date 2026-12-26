@@ -24,13 +24,21 @@ func TestFormatFaultsTellThePersonWhatToRepair(t *testing.T) {
 		format := &settingsoverlay.FormatError{Path: path, Fault: fault, Minimum: 1}
 		for _, target := range []*wire.NavigationTarget{nil, file} {
 			format.File = target
+			if fault == settingsoverlay.FormatFaultFileMissing {
+				format.Minimum = settingsoverlay.MaxFormat
+				format.Artifact = ".paintedwolf/ignores.yaml"
+			}
 			host := catalog.HostError(format.NoticeCode(), ContextFromPromptError(format))
 			text := host.Message + host.SuggestedAction
 			if !strings.Contains(host.Message, path) || !strings.Contains(host.SuggestedAction, path) || !strings.Contains(text, strconv.Itoa(settingsoverlay.MaxFormat)) {
 				t.Errorf("%s does not name the file and what it may declare: %+v", fault, host)
 			}
-			if host.OpenTarget != target || (len(host.Actions) == 1 && host.Actions[0] == wire.NoticeActionOpenFile) != (target != nil) {
-				t.Errorf("%s with file %+v: actions %v open %+v", fault, target, host.Actions, host.OpenTarget)
+			wantAction := wire.NoticeActionOpenFile
+			if fault == settingsoverlay.FormatFaultFileMissing {
+				wantAction = wire.NoticeActionCreateOverlayFormat
+			}
+			if host.OpenTarget != target || (len(host.Actions) == 1 && host.Actions[0] == wantAction) != (target != nil) {
+				t.Errorf("%s with file %+v: actions %v (want %s) open %+v", fault, target, host.Actions, wantAction, host.OpenTarget)
 			}
 			if other, taken := shown[host.Message]; taken && other != fault {
 				t.Errorf("%s and %s read the same: %s", fault, other, host.Message)

@@ -35,14 +35,26 @@ func (e *RetiredRuleError) Error() string {
 // tool and is not in stored already. A stored rule keeps protecting, so saving
 // it again beside other changes is allowed.
 func refuseNewRetiredRules(next, stored []string) error {
-	for i, name := range next {
-		if slices.Contains(stored, name) || !slices.Contains(toolcontract.RetiredNames(), name) {
+	for i, raw := range next {
+		name := strings.TrimSpace(raw)
+		if name == "" || name == ToolClassWrite || slices.Contains(stored, name) {
+			continue
+		}
+		if _, live := toolcontract.Lookup(name); live {
+			continue
+		}
+		retirement, retired := toolcontract.Retired(name)
+		if !retired {
 			continue
 		}
 		refusal := &RetiredRuleError{Index: i, Tool: name}
-		if toolcontract.RetiredEditor(name) {
+		switch {
+		case toolcontract.RetiredEditor(name):
 			refusal.Use = []string{ToolClassWrite}
-		} else if retirement, _ := toolcontract.Retired(name); !slices.Contains(retirement.Successors, toolcontract.ToolCommand) {
+		case toolcontract.IsCommandOperation(name):
+			forms, _ := toolcontract.RetiredCommandForms(name)
+			refusal.Use = forms
+		case !slices.Contains(retirement.Successors, toolcontract.ToolCommand):
 			refusal.Use = slices.Clone(retirement.Successors)
 		}
 		return refusal
@@ -54,7 +66,7 @@ func approvalRuleTools(rules []ApprovalRule) []string {
 	names := make([]string, len(rules))
 	for i, rule := range rules {
 		if rule.Category == ApprovalCategoryTool {
-			names[i] = rule.Pattern
+			names[i] = strings.TrimSpace(rule.Pattern)
 		}
 	}
 	return names
@@ -63,7 +75,7 @@ func approvalRuleTools(rules []ApprovalRule) []string {
 func reviewRuleTools(rules []ContentReviewRule) []string {
 	names := make([]string, len(rules))
 	for i, rule := range rules {
-		names[i] = rule.Tool
+		names[i] = strings.TrimSpace(rule.Tool)
 	}
 	return names
 }

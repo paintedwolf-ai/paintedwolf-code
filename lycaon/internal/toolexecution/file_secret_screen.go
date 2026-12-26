@@ -118,7 +118,7 @@ func checkManagedWriteLegacyDenials(
 			},
 		}
 	}
-	for _, tool := range append([]string{"write"}, toolcontract.RetiredEditors()...) {
+	for _, tool := range append([]string{"write"}, toolcontract.FormerTools("", true)...) {
 		denied, known, err := meta.explicitToolDenied(ctx, profileID, tool)
 		switch {
 		case err != nil:

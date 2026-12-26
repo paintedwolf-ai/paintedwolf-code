@@ -19,20 +19,20 @@ func (p *programPolicyObservation) evaluateRetiredTools(ctx context.Context, bp 
 	if p == nil || p.operation == nil {
 		return nil
 	}
-	identities, err := toolcontract.CommandPolicyIdentities(p.operation.Command())
-	if err != nil {
-		return err
-	}
-	own := p.operation.Definition().ReadOnlyFacts().Identity
-	names := map[string]bool{own: true}
-	for name := range identities.All {
+	names := map[string]bool{}
+	for _, name := range toolcontract.FormerTools(p.operation.Command(), false) {
 		names[name] = true
+	}
+	if own := p.operation.Definition().ReadOnlyFacts().Identity; own != "" {
+		for _, name := range toolcontract.FormerTools(own, false) {
+			names[name] = true
+		}
+	}
+	if len(names) == 0 {
+		return nil
 	}
 	calls := retiredCalls(args)
 	for _, name := range slices.Sorted(maps.Keys(names)) {
-		if _, retired := toolcontract.Retired(name); !retired {
-			continue
-		}
 		for _, call := range calls {
 			if err := bp.EvaluateRetiredTool(ctx, name, profile, call, p.operation, p.frame.retainProgramFacts); err != nil {
 				return err
@@ -70,7 +70,7 @@ func (e *Executor) reviewRetiredEdits(profileID string, observation *programPoli
 			if !change.EditsExisting() {
 				continue
 			}
-			for _, name := range toolcontract.RetiredEditors() {
+			for _, name := range toolcontract.FormerTools("", true) {
 				if err := e.checkRetiredEdit(ctx, profileID, name, change.Preview.Path, observation); err != nil {
 					return err
 				}

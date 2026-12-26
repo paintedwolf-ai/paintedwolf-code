@@ -12,14 +12,22 @@ context_schema:
     - open_target
 title: The project's settings need a newer version
 message: >-
-  {% if path -%}
+  {% if path and minimum and minimum == maximum -%}
+  {{ path }} sets overlay_format to {{ found }}. This project needs {{ maximum }}.
+  {%- elif path and minimum -%}
   {{ path }} sets overlay_format to {{ found }}. This version reads {{ minimum }} to {{ maximum }}.
+  {%- elif path -%}
+  {{ path }} sets overlay_format to {{ found }}. This version reads up to {{ maximum }}.
   {%- else -%}
   The project's overlay_format is higher than this version reads.
   {%- endif %}
 suggested_action: >-
-  {% if path -%}
+  {% if path and minimum and minimum == maximum -%}
+  Update Painted Wolf Code. If the number in {{ path }} is a mistake, set it to {{ maximum }}.
+  {%- elif path and minimum -%}
   Update Painted Wolf Code. If the number in {{ path }} is a mistake, set it to a whole number from {{ minimum }} to {{ maximum }}.
+  {%- elif path -%}
+  Update Painted Wolf Code. If the number in {{ path }} is a mistake, set it to a whole number up to {{ maximum }}.
   {%- else -%}
   Update Painted Wolf Code, then try again.
   {%- endif %}
