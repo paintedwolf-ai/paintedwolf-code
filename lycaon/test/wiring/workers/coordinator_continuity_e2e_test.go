@@ -17,6 +17,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/progress"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -335,6 +336,47 @@ func TestCoordinatorContinuityThroughWorkerRoundsPublishesOnce(t *testing.T) {
 	}
 }
 
+// A new coordinator request means every call of its previous batch has returned.
+// A refused start can never satisfy a later wait for that worker.
+func requireWorkerStarts(t *testing.T, ctx context.Context, h *wiring.Harness, sess *api.Session, round int, names ...string) {
+	t.Helper()
+	tasks, err := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID)
+	testutil.FailErr(t, "read worker admissions", err)
+	for _, name := range names {
+		if slices.ContainsFunc(tasks, func(task api.WorkerTask) bool {
+			return task.Round == round && task.WorkerName == name
+		}) {
+			continue
+		}
+		messages, err := h.Store.Transcript.GetMessages(ctx, sess.ID)
+		testutil.FailErr(t, "read worker start results", err)
+		for _, m := range messages {
+			if r := m.ToolResult; r != nil && (r.Tool == "task" || r.Tool == "instruct_worker") && r.Outcome != api.ToolResultOutcomeCompleted {
+				t.Logf("%s call %s ended as %s with codes %v", r.Tool, r.ToolCallID, r.Outcome, r.Codes)
+			}
+		}
+		t.Fatalf("worker %s did not start round %d", name, round)
+	}
+}
+
+type holdLastStart struct {
+	invocation.Recorder
+	arrived chan struct{}
+	allow   chan struct{}
+}
+
+func (gate *holdLastStart) Begin(ctx context.Context, start invocation.Start) (*api.InvocationReceipt, error) {
+	if start.ToolName == "task" && start.Args["name"] == "w6" {
+		close(gate.arrived)
+		select {
+		case <-gate.allow:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return gate.Recorder.Begin(ctx, start)
+}
+
 func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 	t.Helper()
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
@@ -344,6 +386,7 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 	var mu sync.Mutex
 	parkedOnce := map[string]bool{}
 	readOnce := map[string]bool{}
+	gate := &holdLastStart{arrived: make(chan struct{}), allow: make(chan struct{})}
 	firstLeaseArmed := make(chan struct{})
 	var closeFirstLeaseOnce sync.Once
 	defer closeFirstLeaseOnce.Do(func() { close(firstLeaseArmed) })
@@ -357,7 +400,14 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 			wName := strings.TrimSpace(task.WorkerName)
 			// Hold only the final designated runnable worker (w6) until the parent's first
 			// all_workers_idle lease is armed, cancellation-aware so teardown never hangs.
-			if task.Round == 1 && wName == "w6" {
+			if task.Round == 1 && wName == "w1" {
+				select {
+				case <-gate.arrived:
+				case <-ctx.Done():
+					return modelcall.Completion{Content: "Canceled."}
+				}
+			}
+			if task.Round == 1 && wName != "w7" && wName != "w1" {
 				select {
 				case <-firstLeaseArmed:
 				case <-ctx.Done():
@@ -415,12 +465,30 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureOrchestrate}, dir)
 	testutil.FailErr(t, "create session", err)
 	h.SeedProgress(t, ctx, sess.ID)
+	gate.Recorder = h.Sessions.Manager.Coordinator.Tools.Invocations
+	h.Sessions.Manager.Coordinator.Tools.Invocations = gate
 	client.coordFn = buildWorkerRoundCoordinatorStep(t, &h, sess.ProjectID, sess.ID, idleLeaseSettledEarly, &counters, &stage)
 	awaitStore := &await.Store{DB: h.DB}
 	h.Start(t)
 
 	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Audit all five rows before reporting.")
 	testutil.FailErr(t, "initial prompt", err)
+
+	testutil.WaitFor(t, "first worker result before final start", func() bool {
+		base, armed := h.Sessions.Manager.Coordinator.ProgressClosure.Baseline(sess.ID)
+		if !armed {
+			return stage.Load() >= 3
+		}
+		first, ok := h.Workers.Tasks.Get(base.JobIDs[0])
+		if !ok || first.WorkerName != "w1" {
+			t.Fatalf("unexpected first worker: %+v", first)
+		}
+		t.Logf("first worker %s completed before w6 admission", first.WorkerName)
+		return true
+	})
+	close(gate.allow)
+	testutil.WaitFor(t, "first worker batch returned", func() bool { return stage.Load() >= 3 })
+	requireWorkerStarts(t, ctx, h, sess, 1, "w1", "w2", "w3", "w4", "w5", "w6", "w7")
 
 	// Wait until parent's first all_workers_idle lease is armed and w7 is parked,
 	// BEFORE releasing the last runnable round-1 publication (w6).
@@ -489,6 +557,9 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 	} else {
 		releaseRunningRead("w7.gate")
 	}
+
+	testutil.WaitFor(t, "follow-up batch returned", func() bool { return stage.Load() >= 7 })
+	requireWorkerStarts(t, ctx, h, sess, 2, "w2", "w3", "w4", "w5", "w6")
 
 	// Synchronize fresh second parent all_workers_idle lease independently of child parking.
 	var secondLease await.Lease
