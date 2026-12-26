@@ -63,8 +63,18 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 		}
 		branchPresent = err == nil && branchSnap.exists
 	}
+	if primarySnap.exists == branchPresent && (!primarySnap.exists || primarySnap.sha256 == branchSnap.sha256) {
+		return promotePathVerdict{noop: true}
+	}
+	baseFile, baseExisted, err := baseline.Lookup(ctx, rel)
+	if err != nil {
+		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: "unreadable workspace baseline"}}
+	}
+	baseExisted = baseExisted && !baseFile.Deleted
+	primaryMatchesBase := primarySnap.exists == baseExisted && (!primarySnap.exists || (baseFile.SHA256 != "" && primarySnap.sha256 == baseFile.SHA256))
+	branchMatchesBase := branchPresent == baseExisted && (!branchPresent || (baseFile.SHA256 != "" && branchSnap.sha256 == baseFile.SHA256))
 	if (primarySnap.exists && primarySnap.content == nil) || (branchPresent && branchSnap.content == nil) {
-		return assessPromoteLargePath(ctx, rel, primarySnap, branchSnap, branchAbs, branchPresent, branchAvailable, baseline)
+		return assessPromoteLargePath(rel, branchSnap, branchAbs, branchPresent, branchAvailable, baseExisted, primaryMatchesBase, branchMatchesBase)
 	}
 	primaryBytes := primarySnap.content
 	branchBytes := branchSnap.content
@@ -89,6 +99,34 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 			}
 		}
 	}
+	if baseExisted && baseFile.Opaque {
+		if !branchPresent {
+			if primaryMatchesBase {
+				if branchAvailable {
+					return promotePathVerdict{isDelete: true}
+				}
+				return promotePathVerdict{noop: true}
+			}
+			return promotePathVerdict{
+				isConflict: true,
+				conflict: PromoteConflict{
+					Path:    rel,
+					Reason:  api.WorkerPromoteReasonBranchMissing,
+					Primary: primaryText.content,
+				},
+			}
+		}
+		return promotePathVerdict{
+			isConflict: true,
+			conflict: PromoteConflict{
+				Path:    rel,
+				Reason:  api.WorkerPromoteReasonThreeWayUnresolved,
+				Primary: primaryText.content,
+				Branch:  branchText.content,
+				Summary: []string{"original file was too large to merge — choose keep_ours, keep_theirs, keep_both, or drop"},
+			},
+		}
+	}
 	verdict := assessPromotePathWithContent(ctx,
 		primaryText.content, branchText.content, rel, baseline,
 		branchPresent, branchAvailable,
@@ -105,19 +143,11 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 }
 
 func assessPromoteLargePath(
-	ctx context.Context,
 	rel string,
-	primary, branch promotePrimarySnapshot,
+	branch promotePrimarySnapshot,
 	branchAbs string,
-	branchPresent, branchAvailable bool,
-	baseline *workspacebaseline.Reader,
+	branchPresent, branchAvailable, baseExisted, primaryMatchesBase, branchMatchesBase bool,
 ) promotePathVerdict {
-	baseFile, baseExisted, err := baseline.Lookup(ctx, rel)
-	if err != nil {
-		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: "unreadable workspace baseline"}}
-	}
-	baseExisted = baseExisted && !baseFile.Deleted
-	primaryMatchesBase := primary.exists == baseExisted && (!primary.exists || (baseFile.SHA256 != "" && primary.sha256 == baseFile.SHA256))
 	if !branchPresent {
 		if primaryMatchesBase {
 			if branchAvailable && baseExisted {
@@ -134,7 +164,7 @@ func assessPromoteLargePath(
 			},
 		}
 	}
-	if primary.exists && primary.sha256 == branch.sha256 {
+	if branchMatchesBase {
 		return promotePathVerdict{noop: true}
 	}
 	if primaryMatchesBase {
