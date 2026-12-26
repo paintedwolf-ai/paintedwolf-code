@@ -452,6 +452,21 @@ func TestGzipAndGunzipSymlinks(t *testing.T) {
 						args = append(args, op.linkName, op.otherName)
 						r := h.run("", args...)
 
+						// A symlink inside the project pointing outside the project is refused at the
+						// read boundary even under -f (never silently crossing root scope).
+						if force && kind == "outside_project" {
+							if r.err == nil || r.result.Status == 0 {
+								t.Fatalf("%v succeeded unexpectedly for %s", args, sub)
+							}
+							if !h.absent(op.linkOut) {
+								t.Fatalf("%v published %q for %s", args, op.linkOut, sub)
+							}
+							if _, lerr := os.Lstat(h.path(op.linkName)); lerr != nil {
+								t.Fatalf("%v removed symlink %q on refusal: %v", args, op.linkName, lerr)
+							}
+							return
+						}
+
 						// The second ordinary operand must always be processed.
 						if !h.absent(op.otherName) {
 							t.Fatalf("%v did not remove second operand %q (err=%v stderr=%q)", args, op.otherName, r.err, r.stderr)

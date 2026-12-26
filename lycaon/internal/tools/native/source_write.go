@@ -500,10 +500,10 @@ func mkdirAgentPath(ctx context.Context, tctx tools.ToolContext, target mutation
 }
 
 func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, displacedBytes int64, memory *toolcontract.ProgramMemory, reviewDisplacedPolicy func() ([]sourceeffect.ReviewedFile, error)) error {
-	return renameAgentEntryWithDrafts(ctx, tctx, from, to, displacedBytes, memory, reviewDisplacedPolicy, ExecutionRevisions{}, projectpaths.Resolved{}, projectpaths.Resolved{})
+	return renameAgentEntryWithDrafts(ctx, tctx, from, to, displacedBytes, memory, reviewDisplacedPolicy, ExecutionRevisions{}, projectpaths.Resolved{}, projectpaths.Resolved{}, false)
 }
 
-func renameAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, displacedBytes int64, memory *toolcontract.ProgramMemory, reviewDisplacedPolicy func() ([]sourceeffect.ReviewedFile, error), revisions ExecutionRevisions, srcResolved, dstResolved projectpaths.Resolved) error {
+func renameAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, displacedBytes int64, memory *toolcontract.ProgramMemory, reviewDisplacedPolicy func() ([]sourceeffect.ReviewedFile, error), revisions ExecutionRevisions, srcResolved, dstResolved projectpaths.Resolved, saveAfterReview bool) error {
 	var (
 		identity     string
 		after        agentFileEvidence
@@ -597,7 +597,7 @@ func renameAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, fro
 		}
 		after = savedAfter
 		mutation.After, mutation.AfterSHA256, mutation.AfterSize, mutation.AfterFromDraft = savedAfter.content, savedAfter.sha256, savedAfter.size, false
-	} else if srcResolved.Abs != "" {
+	} else if saveAfterReview && srcResolved.Abs != "" {
 		if err := SaveResolvedDrafts(ctx, tctx, srcResolved, after.isDir); err != nil {
 			return err
 		}
@@ -619,7 +619,7 @@ func renameAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, fro
 		before = savedBefore
 		beforeSize = before.size
 		mutation.Before, mutation.BeforeSHA256, mutation.BeforeSize, mutation.BeforeFromDraft = before.content, before.sha256, beforeSize, false
-	} else if dstResolved.Abs != "" {
+	} else if saveAfterReview && dstResolved.Abs != "" {
 		if err := SaveResolvedDrafts(ctx, tctx, dstResolved, before.isDir); err != nil {
 			return err
 		}

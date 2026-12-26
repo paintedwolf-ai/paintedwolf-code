@@ -37,10 +37,11 @@ type moveResponse struct {
 // sources, renamed whole within one root onto an absent destination; the
 // rename is journaled like a file rename, so Files history can undo it.
 type MoveInput struct {
-	Memory      *toolcontract.ProgramMemory `json:"-"`
-	Pairs       []FilePair
-	NoClobber   bool
-	Directories bool
+	Memory                *toolcontract.ProgramMemory `json:"-"`
+	Pairs                 []FilePair
+	NoClobber             bool
+	Directories           bool
+	SaveDraftsAfterReview bool
 }
 
 // MoveResult lists completed and skipped pairs in order.
@@ -171,7 +172,7 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 			}
 		}
 		revisions := ExecutionRevisions{Boundary: t.Boundary, Memory: in.Memory}
-		if err := renameAgentEntryWithDrafts(ctx, tctx, resolvedMutationTarget(srcResolved), resolvedMutationTarget(dstResolved), displacedBytes, in.Memory, reviewDisplacedPolicy, revisions, srcResolved, dstResolved); err != nil {
+		if err := renameAgentEntryWithDrafts(ctx, tctx, resolvedMutationTarget(srcResolved), resolvedMutationTarget(dstResolved), displacedBytes, in.Memory, reviewDisplacedPolicy, revisions, srcResolved, dstResolved, in.SaveDraftsAfterReview); err != nil {
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
 		result.Moved = append(result.Moved, FilePair{From: fromSlash, To: toSlash})
