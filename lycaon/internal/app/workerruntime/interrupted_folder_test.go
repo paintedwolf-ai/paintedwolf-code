@@ -334,3 +334,63 @@ func TestStartupRetainsEveryUnsettledIdentityUntilRelease(t *testing.T) {
 		})
 	}
 }
+
+func TestDiscoveryRetainsReadablePeersOfAnUnreadableConnection(t *testing.T) {
+	for _, hide := range []bool{true, false} {
+		t.Run(map[bool]string{true: "offline", false: "repair"}[hide], func(t *testing.T) {
+			ctx := t.Context()
+			f := newEngineFixture(t)
+			root := interruptedCopy(t, f, "lost")
+			backing := filepath.Join(enginepaths.MetaDirForBranchRoot(root), "backing")
+			testutil.FailErr(t, "seed backing", os.MkdirAll(backing, 0o700))
+			file := filepath.Join(backing, "kept")
+			testutil.FailErr(t, "write edit", os.WriteFile(file, []byte("saved"), 0o600))
+			dir := filepath.Join(f.engine.BranchRoot, ".adapter", "project", "earlier")
+			rec := adapter.RecordedConnection{
+				AdapterID: adapter.AdapterFUSELinux, ViewID: "earlier", RootID: fixtureRootID, MountPath: filepath.Dir(root),
+				FSName: "earlier", DevMajorMinor: "0:999", Server: adapter.ProcessIdentity{PID: 1 << 30, Started: 1},
+			}
+			testutil.FailErr(t, "record live peer", adapter.WriteRecordedConnection(dir, rec))
+			files, err := os.ReadDir(filepath.Join(dir, "connections"))
+			testutil.FailErr(t, "list connections", err)
+			peer := filepath.Join(dir, "connections", files[0].Name())
+			rec.RootID, rec.MountPath = "second", root+"-other"
+			testutil.FailErr(t, "record sibling", adapter.WriteRecordedConnection(dir, rec))
+			files, err = os.ReadDir(filepath.Dir(peer))
+			testutil.FailErr(t, "list both records", err)
+			bad := filepath.Join(filepath.Dir(peer), files[0].Name())
+			if bad == peer {
+				bad = filepath.Join(filepath.Dir(peer), files[1].Name())
+			}
+			raw, err := os.ReadFile(bad)
+			testutil.FailErr(t, "save sibling", err)
+			testutil.FailErr(t, "damage sibling", os.WriteFile(bad, []byte("{"), 0o600))
+			f.script.set(adapter.ConnectionServerAlive)
+			testutil.FailErr(t, "discover interrupted copy", f.engine.RecoverWorkerViews(ctx))
+			destroy := func() error {
+				return f.engine.Workspace.DestroyWorkerWorkspace(ctx, &workspace.Binding{ID: "lost", Root: root})
+			}
+			check := func() {
+				t.Helper()
+				err := destroy()
+				got, readErr := os.ReadFile(file)
+				if err == nil || readErr != nil || string(got) != "saved" {
+					t.Fatalf("release=%v backing=%q err=%v", err, got, readErr)
+				}
+			}
+			check()
+			if hide {
+				testutil.FailErr(t, "take records offline", os.Rename(dir, dir+".held"))
+				check()
+				testutil.FailErr(t, "restore records", os.Rename(dir+".held", dir))
+			}
+			testutil.FailErr(t, "repair sibling", os.WriteFile(bad, raw, 0o600))
+			check()
+			f.script.set(adapter.ConnectionDetached)
+			testutil.FailErr(t, "release after both records readable and peer detached", destroy())
+			if _, err := os.Stat(file); !os.IsNotExist(err) {
+				t.Fatalf("backing after release: %v", err)
+			}
+		})
+	}
+}
