@@ -73,9 +73,9 @@ func TestRecordsEndDeliversOutcomeNoticesAndLeavesNoStoreState(t *testing.T) {
 		call := store.Begin("s", "call-outcome-1", "worker")
 		call.OnEnd(host.OnOutcomeNotices)
 		reqs := []recordrelations.WriteRequest{
-			{Relation: recordrelations.PathReservations, Service: service, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/a.go"}},
-			{Relation: recordrelations.PathReservations, Service: service, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/b.go"}},
-			{Relation: recordrelations.PathReservations, Service: service, Operation: "path_reservations.reserve", Settles: recordrelations.SettleInvocationEnd, Values: map[string]any{"path": "./src/c.go"}},
+			{Relation: recordrelations.PathReservations, Service: service, Op: recordrelations.RequestInsert, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/a.go"}},
+			{Relation: recordrelations.PathReservations, Service: service, Op: recordrelations.RequestInsert, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/b.go"}},
+			{Relation: recordrelations.PathReservations, Service: service, Op: recordrelations.RequestInsert, Operation: "path_reservations.reserve", Settles: recordrelations.SettleInvocationEnd, Values: map[string]any{"path": "./src/c.go"}},
 		}
 		prop, err := call.Propose(t.Context(), "op-1", reqs, recordcommits.Admission{})
 		testutil.FailErr(t, "propose", err)
@@ -112,7 +112,7 @@ func TestRecordsEndDeliversOutcomeNoticesAndLeavesNoStoreState(t *testing.T) {
 		call := store.Begin("s", "call-no-out", "worker")
 		call.OnEnd(host.OnOutcomeNotices)
 		reqs := []recordrelations.WriteRequest{
-			{Relation: recordrelations.PathReservations, Service: service, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/a.go"}},
+			{Relation: recordrelations.PathReservations, Service: service, Op: recordrelations.RequestInsert, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/a.go"}},
 		}
 		prop, err := call.Propose(t.Context(), "op-no-out", reqs, recordcommits.Admission{})
 		testutil.FailErr(t, "propose", err)
@@ -144,16 +144,17 @@ func TestRecordsCollectOutcomeNoticesUnknownOnCorruptOutcomeAndFailingQuery(t *t
 		call := store.Begin("s", "call-corrupt", "worker")
 		call.OnEnd(host.OnOutcomeNotices)
 		reqs := []recordrelations.WriteRequest{
-			{Relation: recordrelations.PathReservations, Service: service, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/a.go"}},
-			{Relation: recordrelations.PathReservations, Service: service, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/b.go"}},
+			{Relation: recordrelations.PathReservations, Service: service, Op: recordrelations.RequestInsert, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/a.go"}},
+			{Relation: recordrelations.PathReservations, Service: service, Op: recordrelations.RequestInsert, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/b.go"}},
 		}
 		prop, err := call.Propose(t.Context(), "op-corrupt", reqs, recordcommits.Admission{})
 		testutil.FailErr(t, "propose", err)
 		_, err = call.Commit(t.Context(), prop)
 		testutil.FailErr(t, "commit", err)
 
-		// Corrupt the stored commit_outcome JSON before End reads the call's records.
-		_, err = rawDB.ExecContext(t.Context(), `UPDATE record_commits SET commit_outcome = '{not-json' WHERE tool_call_id = ?`, "call-corrupt")
+		// Corrupt the stored commit_outcome JSON shape (valid JSON for SQLite's
+		// CHECK constraint, undecodable into recordcommits.Outcome) before End.
+		_, err = rawDB.ExecContext(t.Context(), `UPDATE record_commits SET commit_outcome = '{"rows":"not-an-array"}' WHERE tool_call_id = ?`, "call-corrupt")
 		testutil.FailErr(t, "corrupt commit_outcome", err)
 
 		_, err = call.End(t.Context())
@@ -187,7 +188,7 @@ func TestRecordsCollectOutcomeNoticesUnknownOnCorruptOutcomeAndFailingQuery(t *t
 		writeCall := store.Begin("s", "call-write-fail-query", "worker")
 		writeCall.OnEnd(records.requests(writeTC).OnOutcomeNotices)
 		reqs := []recordrelations.WriteRequest{
-			{Relation: recordrelations.PathReservations, Service: service, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/a.go"}},
+			{Relation: recordrelations.PathReservations, Service: service, Op: recordrelations.RequestInsert, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/a.go"}},
 		}
 		prop, err := writeCall.Propose(t.Context(), "op-fail-query", reqs, recordcommits.Admission{})
 		testutil.FailErr(t, "propose", err)
