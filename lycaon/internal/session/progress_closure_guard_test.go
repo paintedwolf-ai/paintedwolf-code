@@ -42,21 +42,33 @@ func seedPresentedWorkerResult(t *testing.T, repos *sessionstore.Repositories, r
 	if exists == 0 {
 		testdbseed.InsertSession(t, db, rootID, testdbseed.DefaultProjectID)
 	}
-	_, err := db.ExecContext(ctx, `
-INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
-VALUES (?, ?, ?, 'implementer', 'complete', 'do work', 'do work', '2026-01-01T00:00:00Z');
-INSERT OR IGNORE INTO workers (id, project_id, session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at)
-VALUES (?, ?, ?, ?, 'implementer', 'write', ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
-INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, brief, operation_id, created_at, settled_at)
-VALUES (?, COALESCE((SELECT MAX(ordinal)+1 FROM worker_rounds WHERE worker_id = ?), 1), ?, 'local', 'do work', ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z');
+	childID := "child-" + jobID
+	_, err := db.ExecContext(ctx, `INSERT INTO sessions (
+		id, project_id, owner_person_id, posture, status, parent_session_id, created_at, activity_at, updated_at, root_session_id
+	) VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', ?)`,
+		childID, testdbseed.DefaultProjectID, rootID, rootID)
+	testutil.FailErr(t, "insert child session", err)
+	records := workerrecords.New(db)
+	actor := workerrecords.Actor{SessionID: rootID, Role: workerrecords.RoleCoordinator, PrincipalID: rootID}
+	w, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "create-" + jobID}, workerrecords.WorkerSpec{
+		Name: workerName, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: childID,
+	})
+	testutil.FailErr(t, "create worker", err)
+	_, err = db.ExecContext(ctx, `
+INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+VALUES (?, ?, ?, ?, 'implementer', 'complete', 'do work', 'do work', '2026-01-01T00:00:00Z');`,
+		jobID, testdbseed.DefaultProjectID, rootID, childID)
+	testutil.FailErr(t, "insert worker job", err)
+	_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "admit-" + jobID}, w.WorkerID, workerrecords.RoundSpec{
+		JobID: jobID, ExecutionTarget: "local", Brief: "do work",
+	})
+	testutil.FailErr(t, "admit round", err)
+	_, err = db.ExecContext(ctx, `
 INSERT INTO worker_results (id, worker_job_id, status, result_json, created_at)
 VALUES (?, ?, 'complete', '{"status":"complete","summary":"finished"}', '2026-01-01T00:00:01Z');
+UPDATE worker_rounds SET settled_at = '2026-01-01T00:00:01Z' WHERE job_id = ?;
 INSERT INTO worker_result_presentations (result_id, notice_id) VALUES (?, ?);
-`, jobID, testdbseed.DefaultProjectID, rootID,
-		"w-"+workerName, testdbseed.DefaultProjectID, rootID, workerName, "op-w-"+workerName,
-		"w-"+workerName, "w-"+workerName, jobID, "op-"+jobID,
-		handle, jobID,
-		handle, "notice-"+jobID)
+`, handle, jobID, jobID, handle, "notice-"+jobID)
 	testutil.FailErr(t, "seed presented worker result", err)
 }
 
