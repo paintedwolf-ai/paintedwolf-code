@@ -128,12 +128,26 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 	}
 }
 
-func latestRoundJob(ctx context.Context, deps WorkerToolDeps, tctx tools.ToolContext, w workerrecords.Worker) (*api.WorkerTask, bool, error) {
-	rounds, err := deps.Ops.Reader.Records.RoundsBefore(ctx, coordinatorActor(tctx), w.ID, 0, 1)
-	if err != nil || len(rounds) == 0 {
-		return nil, false, err
+// latestRoundJob returns nil without error only before the first round.
+func latestRoundJob(ctx context.Context, records *workerrecords.Store, actor workerrecords.Actor, w workerrecords.Worker, readTask func(context.Context, string) (*api.WorkerTask, bool, error)) (*api.WorkerTask, error) {
+	rounds, err := records.RoundsBefore(ctx, actor, w.ID, 0, 1)
+	if err != nil {
+		return nil, err
 	}
-	return deps.Queue.ReadTask(ctx, rounds[0].JobID)
+	if len(rounds) == 0 && w.NextRoundOrdinal == 1 {
+		return nil, nil
+	}
+	if len(rounds) == 0 || rounds[0].Ordinal != w.NextRoundOrdinal-1 {
+		return nil, fmt.Errorf("worker %s has no matching last round", w.ID)
+	}
+	task, found, err := readTask(ctx, rounds[0].JobID)
+	if err != nil {
+		return nil, err
+	}
+	if !found || task == nil {
+		return nil, fmt.Errorf("worker %s has no job for its last round", w.ID)
+	}
+	return task, nil
 }
 
 // roundEnqueuer enqueues a new round's job on the worker's own child session
@@ -163,11 +177,11 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		scope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
 		// The paths a worker was scoped to carry over while its mode holds.
 		taskScope := &api.TaskScope{Mode: api.TaskScopeMode(mode)}
-		prior, ok, err := latestRoundJob(ctx, deps, tctx, w)
+		prior, err := latestRoundJob(ctx, deps.Ops.Reader.Records, coordinatorActor(tctx), w, deps.Queue.ReadTask)
 		if err != nil {
 			return "", "", fmt.Errorf("read the paths of the worker's last round: %w", err)
 		}
-		if ok && prior.EffectiveScope().Mode == taskScope.Mode {
+		if prior != nil && prior.EffectiveScope().Mode == taskScope.Mode {
 			taskScope.Paths = append([]string(nil), prior.EffectiveScope().Paths...)
 		} else if len(w.Files) > 0 && taskScope.Mode == api.TaskScopeMode(w.ScopeMode) {
 			taskScope.Paths = append([]string(nil), w.Files...)

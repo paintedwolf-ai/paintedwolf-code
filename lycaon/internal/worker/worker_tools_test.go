@@ -1001,3 +1001,32 @@ func TestInstructWorkerHandlerEnforcesObservedRosterAndPreservesReplay(t *testin
 		}
 	})
 }
+
+func TestLatestRoundJobRequiresTheRecordedJob(t *testing.T) {
+	f := newWorkerToolsFixture(t)
+	ctx := t.Context()
+	readErr := errors.New("unreadable job")
+	var fail error
+	var called string
+	read := func(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+		called = id
+		return nil, false, fail
+	}
+	latest := func() (*api.WorkerTask, error) {
+		t.Helper()
+		w, err := f.records.Worker(ctx, f.coord, f.workerID)
+		testutil.FailErr(t, "read worker", err)
+		return latestRoundJob(ctx, f.records, f.coord, w, read)
+	}
+	if job, err := latest(); job != nil || err != nil || called != "" {
+		t.Fatalf("before the first round: job %+v, error %v, read %q", job, err, called)
+	}
+	f.deliver(t, "job-1")
+	if job, err := latest(); job != nil || err == nil || called != "job-1" {
+		t.Fatalf("missing job: job %+v, error %v, read %q", job, err, called)
+	}
+	fail = readErr
+	if job, err := latest(); job != nil || !errors.Is(err, readErr) {
+		t.Fatalf("failed read: job %+v, error %v", job, err)
+	}
+}
