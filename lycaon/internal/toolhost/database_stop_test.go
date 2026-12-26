@@ -1,6 +1,7 @@
 package toolhost
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -68,13 +69,16 @@ func TestDatabaseStopRecordsCopyRefused(t *testing.T) {
 }
 
 func TestDatabaseGuestRefusalUsesPolicyCauseSentence(t *testing.T) {
-	code, text := databaseGuestRefusal(shell.ErrReadOnly)
+	code, text := databaseGuestRefusal(context.Canceled)
 	if code != "COMMAND_DATABASE_STOPPED" {
 		t.Fatalf("code = %q, want COMMAND_DATABASE_STOPPED", code)
 	}
-	want := guidance.ReasonCause(code, map[string]any{"database_reason": string(shell.ReadOnly)})
+	want := guidance.ReasonCause(code, map[string]any{"database_reason": string(shell.Interrupted)})
 	if want == "" || text != want {
 		t.Fatalf("text = %q, want policy cause %q", text, want)
+	}
+	if readOnly := guidance.ReasonCause(code, map[string]any{"database_reason": string(shell.ReadOnly)}); readOnly == "" || strings.Contains(readOnly, "COMMAND_DATABASE_STOPPED") {
+		t.Fatalf("read_only policy cause = %q, want sentence", readOnly)
 	}
 }
 
