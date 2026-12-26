@@ -444,20 +444,19 @@ func TestLostChildSessionMakesTheWorkerUnusable(t *testing.T) {
 // the waiting worker cancels that round first, so the worker can close.
 func TestWaitingOnAPrerequisiteAndWithdrawal(t *testing.T) {
 	f := newFixture(t)
-	f.job(t, "producer-job", api.WorkerStatusRunning, "")
 	f.job(t, "job-1", api.WorkerStatusPending, "")
 	f.jobs["job-1"].AfterWorkers = []string{"producer-job"}
+	f.jobs["job-1"].Dependencies = []api.WorkerDependency{{WorkerID: "producer-job", State: api.WorkerDependencyStateWaiting}}
 	_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit", err)
 	if v := f.state(t); v.State != workerstate.Waiting {
 		t.Fatalf("before the producer delivers: %+v", v)
 	}
-	f.jobs["producer-job"].Status = api.WorkerStatusComplete
-	f.jobs["producer-job"].Result = &api.WorkerResult{Status: "complete"}
+	f.jobs["job-1"].Dependencies[0].State = api.WorkerDependencyStateReady
 	if v := f.state(t); v.State != workerstate.Working || v.Reason != workerstate.ReasonQueued {
 		t.Fatalf("once the producer delivered: %+v", v)
 	}
-	f.jobs["producer-job"].Status = api.WorkerStatusRunning
+	f.jobs["job-1"].Dependencies[0].State = api.WorkerDependencyStateUnreadable
 	var cancelled []string
 	stop, err := f.svc.Stop(t.Context(), f.coord, op("withdraw"), "surveyor", "", func(_ context.Context, jobID string) error {
 		cancelled = append(cancelled, jobID)
@@ -493,27 +492,33 @@ func (j unreadJob) ReadTask(ctx context.Context, id string) (*api.WorkerTask, bo
 	return j.jobs.ReadTask(ctx, id)
 }
 
-// A worker has no state while its round's job or that job's producer cannot be
-// read, so nothing calls it waiting on a prerequisite that has been met.
-func TestAnUnreadJobGivesItsWorkerNoState(t *testing.T) {
+// Reading the dependent captures its prerequisites. Another lookup could
+// observe a different producer round.
+func TestRoundUsesOnlyTheDependentObservation(t *testing.T) {
 	f := newFixture(t)
-	f.job(t, "producer-job", api.WorkerStatusComplete, "complete")
 	f.job(t, "job-1", api.WorkerStatusPending, "")
-	f.jobs["producer-job"].Result.Status = "complete"
 	f.jobs["job-1"].AfterWorkers = []string{"producer-job"}
+	f.jobs["job-1"].Dependencies = []api.WorkerDependency{{WorkerID: "producer-job", State: api.WorkerDependencyStateReady}}
 	_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit", err)
 	w, err := f.records.Worker(t.Context(), f.coord, f.workerID)
 	testutil.FailErr(t, "worker", err)
-	for _, unread := range []string{"producer-job", "job-1"} {
-		reader := f.svc.Reader
-		reader.Jobs = unreadJob{jobs: f.jobs, id: unread}
-		if snap, err := reader.Read(t.Context(), f.coord, w); err == nil {
-			t.Fatalf("with %s unread the worker is %+v", unread, snap.View)
-		}
+	reader := f.svc.Reader
+	reader.Jobs = unreadJob{jobs: f.jobs, id: "job-1"}
+	if snap, err := reader.Read(t.Context(), f.coord, w); err == nil {
+		t.Fatalf("with dependent unread the worker is %+v", snap.View)
 	}
-	if v := f.state(t); v.State != workerstate.Working || v.Reason != workerstate.ReasonQueued {
-		t.Fatalf("with both jobs readable: %+v", v)
+	reader.Jobs = unreadJob{jobs: f.jobs, id: "producer-job"}
+	snap, err := reader.Read(t.Context(), f.coord, w)
+	testutil.FailErr(t, "read observed dependency", err)
+	if v := snap.View; v.State != workerstate.Working || v.Reason != workerstate.ReasonQueued {
+		t.Fatalf("with an observed ready producer: %+v", v)
+	}
+	f.jobs["job-1"].Dependencies[0].State = api.WorkerDependencyStateUnreadable
+	snap, err = reader.Read(t.Context(), f.coord, w)
+	testutil.FailErr(t, "read damaged dependency", err)
+	if v := snap.View; v.State != workerstate.Waiting || v.Reason != workerstate.ReasonPrerequisite {
+		t.Fatalf("with a damaged producer: %+v", v)
 	}
 }
 
