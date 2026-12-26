@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 808 |
+| OAR host facts | 809 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 96 |
 | Reader fact families | 6 |
@@ -578,6 +578,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.read_range_call` | `string` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | `READ_ARGS_CONFLICT (copy)` |
 | `paintedwolf.read_symbol_call` | `string` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | `READ_ARGS_CONFLICT (copy)` |
 | `paintedwolf.read_window_calls` | `list<string>` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | `READ_ARGS_CONFLICT (copy)` |
+| `paintedwolf.read_worker_with_base` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `TOOL_ARGS_INVALID (copy)` |
 | `paintedwolf.recall_allowed_fields` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `RECALL_QUERY_INVALID (copy)` |
 | `paintedwolf.recall_history_body_missing` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `RECALL_HISTORY_INVALID (copy)` |
 | `paintedwolf.recall_history_bounds_invalid` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `RECALL_HISTORY_INVALID (copy)` |

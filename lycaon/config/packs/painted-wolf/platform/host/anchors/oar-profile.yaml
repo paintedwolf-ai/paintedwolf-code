@@ -686,6 +686,10 @@ host_facts:
  - name: paintedwolf.syntax_override_reason
    type: string
    diagnostic: true
+ - name: paintedwolf.read_worker_with_base
+   type: bool
+   observation: A task requested a write base for a read worker.
+   diagnostic: true
  - name: paintedwolf.rejection_reason
    type: string
    diagnostic: true
