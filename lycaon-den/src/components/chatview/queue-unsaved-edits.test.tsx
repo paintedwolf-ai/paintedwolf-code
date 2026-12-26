@@ -844,6 +844,7 @@ describe("QueuePopover unsaved edits outlive the editor and card", () => {
       op: "hold",
       hold: true,
       transient: true,
+      expected_revision: 1,
     });
     expect(host.isHeld()).toBe(true);
     flush(() => appStore.actions.setQueueDraft("chat-idle", appStore.state.sessionViewEpoch, heldByOther));
