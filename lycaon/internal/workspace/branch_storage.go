@@ -180,7 +180,7 @@ func releaseFolder(ctx context.Context, settle SandboxSettler, binding *Binding)
 	if binding.ReleaseReference != nil {
 		last, err := binding.ReleaseReference(release.proof)
 		if err != nil || !last {
-			return metadataAlreadyReported, err
+			return metadataUnchanged, err
 		}
 	}
 	if err := removeReleasedTree(ctx, root, release.manager, release.proof); err != nil {
