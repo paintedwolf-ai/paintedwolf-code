@@ -79,11 +79,8 @@ func markUnavailableDispatch(ctx context.Context, c *Service, claimed scanbase.S
 	if row == nil || row.DispatchToken != claimed.DispatchToken {
 		return
 	}
-	if claimed.DispatchPassID == "" {
-		holdDispatchedDesire(row)
-	}
+	abandonClaimLocked(row, claimed.DispatchPassID == "")
 	row.DesiredPassID = ""
-	releaseClaim(row)
 	row.DirtySinceAt = time.Time{}
 	row.DueAt = time.Time{}
 	row.MaxDueAt = time.Time{}

@@ -514,3 +514,91 @@ func TestFailedRunRetriesGrowBackoffToLimitAndResetOnSuccess(t *testing.T) {
 		t.Fatalf("ConsecutiveFailures after success = %d, want 0", row.ConsecutiveFailures)
 	}
 }
+
+func TestFullPassUnavailableDispatchKeepsOwedPathsUntilRepaired(t *testing.T) {
+	ctx := t.Context()
+	clock := newTestClock()
+	cadence, store, registry, dir, canonical := setupBrokenScannerWriteBeforeBaseline(t, clock)
+
+	// Request a manual full pass while lycaon-sast is still broken; dispatching
+	// the full pass hits markUnavailableDispatch and must keep edited.go owed.
+	_, err := cadence.RequestFull(ctx, dir, nil, api.ScanTriggerManual, scanbase.FullScanContext{})
+	testutil.FailErr(t, "RequestFull with broken scanner", err)
+	cadence.Tick(ctx)
+	completeCadenceScans(t, cadence, store)
+
+	row, err := store.Series.GetSeries(ctx, canonical, "lycaon-sast")
+	testutil.FailErr(t, "GetSeries after unavailable full pass", err)
+	if !row.Unavailable() {
+		t.Fatalf("expected lycaon-sast unavailable after broken full pass, got %+v", row)
+	}
+	if !slices.Equal(row.DesiredPaths, []string{"edited.go"}) {
+		t.Fatalf("DesiredPaths after unavailable full pass = %v, want [edited.go]", row.DesiredPaths)
+	}
+
+	// Once repaired, ticking with no further writes must scan edited.go.
+	registry.Contracts["lycaon-sast"] = healthyBundledContract("lycaon-sast")
+	clock.Advance(time.Minute)
+	cadence.Tick(ctx)
+
+	sastScans := scansForScanner(t, store, canonical, "lycaon-sast")
+	if len(sastScans) != 1 || !slices.Equal(sastScans[0].TargetPaths, []string{"edited.go"}) {
+		t.Fatalf("scans after repair = %+v, want 1 scan for [edited.go]", sastScans)
+	}
+}
+
+func TestUnreadableSelectionPreservesSeriesAndScanHistory(t *testing.T) {
+	ctx := t.Context()
+	clock := newTestClock()
+	cadence, store := newTestCadence(t, clock)
+	dir := t.TempDir()
+	seedNonEmptyProject(t, dir)
+	canonical, err := scanbase.CanonicalPath(dir)
+	testutil.FailErr(t, "CanonicalPath", err)
+
+	testutil.FailErr(t, "BaselineRoot", cadence.BaselineRoot(ctx, dir))
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n// v2\n"), 0o644))
+	testutil.FailErr(t, "NoteWrites", noteCadenceWrites(ctx, cadence, dir, []string{"main.go"}))
+	clock.Advance(5 * time.Second)
+	cadence.Tick(ctx)
+	completeCadenceScans(t, cadence, store)
+
+	beforeSeries, err := store.Series.ListSeriesForPath(ctx, canonical)
+	testutil.FailErr(t, "ListSeriesForPath before unread", err)
+	beforeScans, err := store.Reads.ListByCanonicalPath(ctx, canonical)
+	testutil.FailErr(t, "ListByCanonicalPath before unread", err)
+	if len(beforeSeries) == 0 || len(beforeScans) == 0 {
+		t.Fatalf("expected baseline series (%d) and scans (%d)", len(beforeSeries), len(beforeScans))
+	}
+
+	// Simulate an unreadable half-edited scanners.yaml via an UnreadSelection registry.
+	baseReg := cadence.Registry
+	cadence.Registry = &unreadSelectionRegistry{
+		CodeScannerRegistry: baseReg,
+		unread:              fmt.Errorf("could not read scanners.yaml: yaml: line 2: did not find expected node content"),
+	}
+	cadence.Tick(ctx)
+	testutil.FailErr(t, "NoteWrites while unread", noteCadenceWrites(ctx, cadence, dir, []string{"main.go"}))
+	clock.Advance(time.Minute)
+	cadence.Tick(ctx)
+
+	afterSeries, err := store.Series.ListSeriesForPath(ctx, canonical)
+	testutil.FailErr(t, "ListSeriesForPath after unread", err)
+	afterScans, err := store.Reads.ListByCanonicalPath(ctx, canonical)
+	testutil.FailErr(t, "ListByCanonicalPath after unread", err)
+	if len(afterSeries) != len(beforeSeries) {
+		t.Fatalf("series count after unreadable selection = %d, want %d (must remove nothing)", len(afterSeries), len(beforeSeries))
+	}
+	if len(afterScans) != len(beforeScans) {
+		t.Fatalf("scan history count after unreadable selection = %d, want %d (must remove nothing)", len(afterScans), len(beforeScans))
+	}
+}
+
+type unreadSelectionRegistry struct {
+	scanbase.CodeScannerRegistry
+	unread error
+}
+
+func (r *unreadSelectionRegistry) SelectForProject(_ context.Context, _ string, _ ...api.ScanCategory) scanbase.Selection {
+	return scanbase.UnreadSelection(nil, r.unread)
+}

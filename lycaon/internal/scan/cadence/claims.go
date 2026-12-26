@@ -237,10 +237,21 @@ func holdDispatchedDesire(row *scanbase.SeriesRow) {
 	row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, row.DispatchTrigger)
 }
 
+// abandonClaimLocked gives up a dispatch claim and hands any owed paths back
+// to the row. When keepDesire is true, the claim's pass and trigger are also
+// restored.
+func abandonClaimLocked(row *scanbase.SeriesRow, keepDesire bool) {
+	if keepDesire {
+		holdDispatchedDesire(row)
+	} else {
+		row.DesiredPaths = unionOwedPaths(row.DesiredPaths, row.DispatchPaths)
+	}
+	releaseClaim(row)
+}
+
 // restoreFrozenDispatch returns an expired claim to pending work, due immediately.
 func restoreFrozenDispatch(row *scanbase.SeriesRow, now time.Time) {
-	holdDispatchedDesire(row)
-	releaseClaim(row)
+	abandonClaimLocked(row, true)
 	if row.DirtySinceAt.IsZero() {
 		row.DirtySinceAt = now
 	}
@@ -330,8 +341,7 @@ func (b claimBook) requeueDispatch(ctx context.Context, claimed scanbase.SeriesR
 	}
 	now := nowUTC(b.c)
 	cfg := cadenceCfg(b.c)
-	holdDispatchedDesire(row)
-	releaseClaim(row)
+	abandonClaimLocked(row, true)
 	armBackoff(row, cfg, now)
 	if err := seriesPlanner(b).storeLocked(ctx, row); err != nil {
 		slog.WarnContext(ctx, "requeue scan series dispatch", "scanner_id", row.ScannerID, "error", err)
@@ -346,8 +356,7 @@ func (b claimBook) leavePass(ctx context.Context, claimed scanbase.SeriesRow) {
 	if err != nil || row == nil || row.DispatchToken != claimed.DispatchToken {
 		return
 	}
-	row.DesiredPaths = unionOwedPaths(row.DesiredPaths, row.DispatchPaths)
-	releaseClaim(row)
+	abandonClaimLocked(row, false)
 	planner := seriesPlanner(b)
 	planner.rearmHeldDesireLocked(row)
 	if err := planner.storeLocked(ctx, row); err != nil {
