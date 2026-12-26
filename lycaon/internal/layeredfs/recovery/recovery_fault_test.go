@@ -427,20 +427,29 @@ func TestPreserveInterruptedWorkingStorageRestoresClosedFolders(t *testing.T) {
 	}
 
 	failCopy := true
-	fx.coord.SetFaultHook(func(_ recovery.TransitionPhase, at string) error {
-		if failCopy && (at == "link_changed_file" || at == "copy_changed_file") {
-			return errors.New("injected salvage write failure")
-		}
-		return nil
+	coord, err := recovery.NewCoordinator(recovery.CoordinatorConfig{
+		RootDir:         filepath.Join(fx.baseDir, "recovery"),
+		CheckpointStore: fx.cpStore,
+		GitStore:        fx.gitMgr.Store(),
+		GitManager:      fx.gitMgr,
+		CurrentBootID:   "boot-closed-folders",
+		MountReconciler: recovery.ConnectionReconciler{},
+		FaultInjector: func(_ recovery.TransitionPhase, at string) error {
+			if failCopy && (at == "link_changed_file" || at == "copy_changed_file") {
+				return errors.New("injected salvage write failure")
+			}
+			return nil
+		},
 	})
+	testutil.FailErr(t, "new coordinator with fault injector", err)
 
-	if _, err := fx.coord.PreserveInterruptedWorkingStorage("w-closed", "v-closed", "", backingDir, recovery.PhaseActiveMutation, "edit", nil, true, "test"); err == nil {
+	if _, err := coord.PreserveInterruptedWorkingStorage("w-closed", "v-closed", "", backingDir, recovery.PhaseActiveMutation, "edit", nil, true, "test"); err == nil {
 		t.Fatal("expected salvage failure under injected fault")
 	}
 	checkModes("after failed salvage")
 
 	failCopy = false
-	rec, err := fx.coord.PreserveInterruptedWorkingStorage("w-closed", "v-closed", "", backingDir, recovery.PhaseActiveMutation, "edit", nil, true, "test")
+	rec, err := coord.PreserveInterruptedWorkingStorage("w-closed", "v-closed", "", backingDir, recovery.PhaseActiveMutation, "edit", nil, true, "test")
 	testutil.FailErr(t, "salvage after fault clears", err)
 	checkModes("after successful salvage")
 

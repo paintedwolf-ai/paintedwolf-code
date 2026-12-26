@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/branchretention"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -1030,14 +1029,14 @@ func TestEndedRoundSettlesOnlyWhenMountedViewRecordedReleased(t *testing.T) {
 	metaDir := enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)
 	testutil.FailErr(t, "write mounted meta", workspace.WriteJobMeta(metaDir, workspace.JobMeta{
 		FormatVersion: workspace.JobMetaFormatV2, SnapshotComplete: true,
-		Roots: []workspace.JobMetaRoot{{ID: fixtureRootID, Label: fixtureRootID, Path: f.project, IsPrimary: true}},
+		ViewID: "view-1",
+		Roots:  []workspace.JobMetaRoot{{ID: fixtureRootID, Label: fixtureRootID, Path: f.project, IsPrimary: true}},
 		JobMetaPreparation: workspace.JobMetaPreparation{
 			PreparationKind: adapter.PreparationMounted,
 			VisibilityMode:  adapter.VisibilityLive,
-			ViewID:          "view-1",
 		},
 	}))
-	bound, err := f.engine.Queue.SetWorkerWorkspace(t.Context(), task.ID, task.WorkspaceRoot, "")
+	bound, err := worker.NewSQLStore(f.database).SetWorkerWorkspace(t.Context(), task.ID, task.WorkspaceRoot, "")
 	testutil.FailErr(t, "bind mounted workspace", err)
 	if !bound {
 		t.Fatal("failed to bind mounted workspace")

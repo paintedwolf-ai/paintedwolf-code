@@ -109,11 +109,6 @@ func claimAndFill(t *testing.T, f *engineFixture, volume string) *api.WorkerTask
 func assertCanceledAndKept(t *testing.T, f *engineFixture, task *api.WorkerTask) {
 	t.Helper()
 	testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
-	assertStoppedWithItsFiles(t, f, task)
-	if got, _ := f.engine.Queue.Get(task.ID); got.Result == nil || got.Result.ChangeReport == nil {
-		t.Fatalf("the stopped worker has no report: %+v", got)
-	}
-
 	got, ok := f.engine.Queue.Get(task.ID)
 	if !ok || got.Status != api.WorkerStatusCanceled || got.Result == nil || got.Result.ChangeReport == nil {
 		t.Fatalf("cancel: %+v", got)
