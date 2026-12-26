@@ -3,6 +3,7 @@ package loading
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 
@@ -180,7 +181,17 @@ func TestBeginUndecidedTurnPreservesRequestedAcrossFloor(t *testing.T) {
 	if !svc.Ledger.Active(sess.ID)["instruct_worker"] || !svc.Ledger.Active(sess.ID)["web_search"] {
 		t.Fatalf("investigate undecided lost requested tools: %v", svc.Ledger.Active(sess.ID))
 	}
+}
 
-	// Ensure Request/Begin helper compiles cleanly with promptinput.
-	_ = promptinput.Input{}
+func TestCanceledOpeningLeavesCurrentTurnActive(t *testing.T) {
+	t.Parallel()
+	svc := &Service{Ledger: turnload.NewLedger()}
+	sess := &api.Session{ID: "session"}
+	svc.Ledger.BeginTurn(sess.ID, turnload.TurnOpening{OpeningMessageID: "u1"}, turnload.Decision{})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	got, err := svc.Begin(ctx, sess, promptinput.Input{}, nil, nil, "implement_investigate", "coordinator", "u2")
+	if !errors.Is(err, context.Canceled) || got != nil || svc.Ledger.TurnMessageID(sess.ID) != "u1" {
+		t.Fatalf("canceled opening returned decision %v and error %v with current turn %q", got, err, svc.Ledger.TurnMessageID(sess.ID))
+	}
 }
