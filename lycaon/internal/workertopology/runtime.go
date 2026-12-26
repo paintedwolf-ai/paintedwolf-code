@@ -361,7 +361,7 @@ func (r *Runtime) UpdateUnit(ctx context.Context, batchID string, unit orchestra
 		op := workerrecords.Op{ID: "topology:" + batchID + ":brief:" + unit.ID + ":" + uuid.NewString()}
 		if _, err := r.Records.SetCharter(ctx, actor, op, unit.WorkerID, api.WorkerTaskCharter{Goal: unit.Prompt}); err != nil {
 			if errors.Is(err, workerrecords.ErrWorkerClosed) {
-				return fmt.Errorf("topology unit %q closed in batch %q: %w", unit.ID, batchID, orchestration.ErrTopologyUnitNotFound)
+				return fmt.Errorf("topology unit %q closed in batch %q: %w: %w", unit.ID, batchID, orchestration.ErrTopologyUnitNotFound, err)
 			}
 			return err
 		}
