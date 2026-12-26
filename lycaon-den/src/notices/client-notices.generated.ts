@@ -257,12 +257,12 @@ export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>
   },
   store_incompatible_integrity: {
     title: "Your data needs attention",
-    message: "Your conversation history did not pass its integrity check. A recovery snapshot from {time} is available. We will verify it before restoring your data.",
+    message: "Your conversation history is missing or did not pass its integrity check. A recovery snapshot from {time} is available. We will verify it before restoring your data.",
     scope: "app",
   },
   store_incompatible_integrity_no_snapshot: {
     title: "Your data needs attention",
-    message: "Your conversation history did not pass its integrity check, and no recovery snapshot is available. Restore a backup to continue.",
+    message: "Your conversation history is missing or did not pass its integrity check, and no recovery snapshot is available. Restore a backup to continue.",
     scope: "app",
   },
   store_incompatible_restart: {

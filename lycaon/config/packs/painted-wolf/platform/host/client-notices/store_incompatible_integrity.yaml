@@ -1,5 +1,6 @@
 scope: app
 title: Your data needs attention
 message: >-
-  Your conversation history did not pass its integrity check. A recovery snapshot
-  from {time} is available. We will verify it before restoring your data.
+  Your conversation history is missing or did not pass its integrity check. A
+  recovery snapshot from {time} is available. We will verify it before restoring
+  your data.

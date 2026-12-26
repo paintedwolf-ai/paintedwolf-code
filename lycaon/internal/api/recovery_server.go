@@ -91,7 +91,7 @@ func (s *Server) bindRecoveryCaller(next http.Handler) http.Handler {
 func buildRecoveryState(ctx context.Context, dbPath string, incompatible *db.StoreIncompatibleError) *recoveryState {
 	st := &recoveryState{
 		Reason: db.RecoveryReasonIntegrityFailed,
-		Detail: "Your conversation history did not pass its integrity check.",
+		Detail: "Your conversation history is missing or did not pass its integrity check.",
 	}
 	if incompatible != nil {
 		st.Reason = incompatible.Reason

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/project"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -80,7 +81,8 @@ func (m ManagedFiles) Prepare(ctx context.Context, projectID, operationID string
 	return errors.Join(parent.Sync(), parent.Close())
 }
 
-// Remove returns retained when the source no longer identifies the original project tree.
+// Remove deletes a deleted project's managed tree and draft workspace. It returns
+// retained when the source no longer identifies the original project tree.
 func (m ManagedFiles) Remove(ctx context.Context, projectID, operationID string, projectDeleted bool) (wire.ManagedFilesState, error) {
 	original, staged, err := m.paths(projectID, operationID)
 	if err != nil {
@@ -103,9 +105,24 @@ func (m ManagedFiles) Remove(ctx context.Context, projectID, operationID string,
 	if err != nil {
 		return wire.ManagedFilesStatePending, err
 	}
+	draft, err := filepath.Rel(base, enginepaths.DraftWorkspaceUnder(base, projectID))
+	if err != nil {
+		return wire.ManagedFilesStatePending, err
+	}
 	lock := bloblifecycle.ForDevice(base)
 	lock.Lock()
 	defer lock.Unlock()
+	state, err := removeManagedTree(root, original, staged, operationID, projectDeleted)
+	if err != nil || !projectDeleted {
+		return state, err
+	}
+	if err := root.RemoveAll(draft); err != nil {
+		return wire.ManagedFilesStatePending, err
+	}
+	return state, nil
+}
+
+func removeManagedTree(root *os.Root, original, staged, operationID string, projectDeleted bool) (wire.ManagedFilesState, error) {
 	if _, err := root.Lstat(staged); errors.Is(err, os.ErrNotExist) {
 		if !projectDeleted {
 			return wire.ManagedFilesStateRetained, nil

@@ -2,6 +2,8 @@ package projectremoval
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/google/uuid"
@@ -63,4 +65,34 @@ func TestRecoverKeepsReceiptPendingWhenProjectReadFails(t *testing.T) {
 	}
 	reg.getError = nil
 	testutil.FailErr(t, "retry recovery", o.Recover(t.Context()))
+}
+
+// The recorded removal is the only proof that a project's files may go.
+func TestRecoverRemovesOnlyTheFilesOfTheRecordedProject(t *testing.T) {
+	o, reg, id := fixture(t)
+	root := t.TempDir()
+	managed := ManagedFiles{DataDir: root}
+	o.Managed = managed
+	other := uuid.NewString()
+	work := func(dir, project string) string { return filepath.Join(root, dir, project, "work") }
+	for _, dir := range []string{"projects", "drafts"} {
+		for _, project := range []string{id, other} {
+			testutil.FailErr(t, "create tree", os.MkdirAll(filepath.Dir(work(dir, project)), 0o700))
+			testutil.FailErr(t, "write work", os.WriteFile(work(dir, project), nil, 0o600))
+		}
+	}
+	result := wire.ProjectRemovalResult{OperationID: uuid.NewString(), ProjectID: id, ProjectState: "unknown", ManagedFilesState: wire.ManagedFilesStatePending}
+	testutil.FailErr(t, "begin removal", o.Store.begin(t.Context(), record{ProjectID: id, Request: "{}", Result: result}))
+	testutil.FailErr(t, "prepare removal", managed.Prepare(t.Context(), id, result.OperationID))
+	delete(reg.rows, id)
+
+	testutil.FailErr(t, "recover interrupted removal", o.Recover(t.Context()))
+	for _, dir := range []string{"projects", "drafts"} {
+		if _, err := os.Stat(filepath.Dir(work(dir, id))); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s of the removed project = %v", dir, err)
+		}
+		if _, err := os.Stat(work(dir, other)); err != nil {
+			t.Errorf("%s of an unlisted project: %v", dir, err)
+		}
+	}
 }
