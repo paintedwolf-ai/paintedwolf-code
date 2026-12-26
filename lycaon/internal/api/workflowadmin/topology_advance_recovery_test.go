@@ -82,7 +82,8 @@ func (f *failOnceAdvanceTopology) TryAutoAdvance(ctx context.Context, runID stri
 	f.failNextAdvance = nil
 	f.mu.Unlock()
 	if err != nil {
-		return nil, err
+		run, _ := f.inner.Runs.Get(ctx, runID)
+		return run, err
 	}
 	return f.inner.TryAutoAdvance(ctx, runID)
 }
