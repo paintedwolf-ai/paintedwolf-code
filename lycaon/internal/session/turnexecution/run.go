@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
-	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	sessionexecution "github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
@@ -261,10 +260,7 @@ func (m *Service) refuseTurn(ctx context.Context, id string, sess *api.Session, 
 		ids := refusedSubmissionIDs(in)
 		var settle func(*sql.Tx) error
 		if m.submissions != nil && len(ids) > 0 {
-			failure := store.PromptSubmissionFailure{Message: refusal.Error()}
-			if code, ok := noticeerr.CodeOf(refusal); ok {
-				failure.Code = string(code)
-			}
+			failure := store.PromptSubmissionFailureFromError(refusal)
 			settle = func(tx *sql.Tx) error {
 				return m.submissions.FailRefusedPromptsTx(ctx, tx, ids, failure)
 			}

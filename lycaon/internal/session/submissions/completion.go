@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
@@ -24,13 +23,7 @@ func (m *Service) finishSubmission(ctx context.Context, row *store.PromptSubmiss
 	var failure store.PromptSubmissionFailure
 	if runErr != nil {
 		status = store.PromptSubmissionFailed
-		failure.Message = runErr.Error()
-		// Preserve the structured code before serializing the error.
-		if descriptors.Classify(runErr) != descriptors.NoLimit {
-			failure.Code = string(api.NoticeCodePromptFileLimit)
-		} else if code, ok := noticeerr.CodeOf(runErr); ok {
-			failure.Code = string(code)
-		}
+		failure = store.PromptSubmissionFailureFromError(runErr)
 		if lifecycle.CancellationSource(runErr) != "" {
 			status = store.PromptSubmissionInterrupted
 		}
