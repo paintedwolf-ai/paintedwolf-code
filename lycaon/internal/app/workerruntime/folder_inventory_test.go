@@ -351,3 +351,61 @@ func TestRecordedConnectionGuardsEveryFolderRelease(t *testing.T) {
 		})
 	}
 }
+
+func TestReleaseFollowsServingViewWithAnotherActiveRoot(t *testing.T) {
+	for _, source := range []string{"adapter", "saved", "unrecorded"} {
+		t.Run(source, func(t *testing.T) {
+			ctx := t.Context()
+			f := newEngineFixture(t)
+			f.bindWorkspace(mountedSelector())
+			roots := []projectroot.RootRef{
+				{ID: fixtureRootID, Label: "main", Path: f.project, IsPrimary: true},
+				{ID: "other", Label: "other", Path: t.TempDir()},
+			}
+			b, _, err := f.engine.Workspace.CreateWorkerBranch(ctx, roots, "other", "two-roots")
+			testutil.FailErr(t, "create worker", err)
+			id, ok, err := f.engine.Recovery.LoadMountIdentity(b.ID, b.View.ViewID)
+			if err != nil || !ok || !id.Mounted || id.RuntimeViewDir != b.View.RuntimeViewDir {
+				t.Fatalf("mounted identity: %+v %v", id, err)
+			}
+			for _, root := range b.View.Roots {
+				rec := adapter.RecordedConnection{
+					AdapterID: id.AdapterID, ViewID: id.ViewID, RootID: root.RootID, MountPath: root.WorkspacePath,
+					FSName: "worker-" + root.RootID, DevMajorMinor: "0:999", Server: adapter.ProcessIdentity{PID: 1 << 30, Started: 1},
+				}
+				if source == "adapter" {
+					testutil.FailErr(t, "record adapter connection", adapter.WriteRecordedConnection(id.RuntimeViewDir, rec))
+				} else {
+					id.Connections = append(id.Connections, rec)
+				}
+			}
+			if source == "saved" {
+				testutil.FailErr(t, "preserve serving identity", f.engine.Recovery.RecordMountIdentity(id))
+			} else if source == "unrecorded" {
+				testutil.FailErr(t, "remove identity", f.engine.Recovery.RemoveMountIdentity(b.ID, id.ViewID))
+			}
+			engine := f.boot()
+			f.script.set(adapter.ConnectionServerAlive)
+			release := func() error {
+				return engine.Workspace.DestroyWorkerWorkspace(ctx, &workspace.Binding{ID: b.ID, Root: b.Root})
+			}
+			if err := release(); err == nil {
+				t.Fatal("removed worker before settlement")
+			}
+			_, err = os.Stat(b.Root)
+			testutil.FailErr(t, "retained folder", err)
+			_, err = workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(b.Root))
+			testutil.FailErr(t, "retained metadata", err)
+			if source == "unrecorded" {
+				testutil.FailErr(t, "repair identity", engine.Recovery.RecordMountIdentity(id))
+			} else if len(f.script.calls()) != len(roots) {
+				t.Fatalf("settled views %v", f.script.calls())
+			}
+			f.script.set(adapter.ConnectionDetached)
+			testutil.FailErr(t, "release after detach", release())
+			if _, err := os.Stat(b.Root); !os.IsNotExist(err) {
+				t.Fatalf("folder after release: %v", err)
+			}
+		})
+	}
+}
