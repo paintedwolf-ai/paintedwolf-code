@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // OpenFolder binds a registered folder to its marker on the current disk.
@@ -25,7 +26,7 @@ func OpenFolder(folder Folder) (*os.Root, error) {
 }
 
 func openPrivateFolder(path string, uid int) (*os.Root, error) {
-	root, err := os.OpenRoot(path)
+	root, err := os.OpenRoot(fspath.DirectoryRootPath(path))
 	if err != nil {
 		if _, statErr := os.Lstat(path); errors.Is(statErr, os.ErrNotExist) {
 			return nil, statErr
@@ -47,7 +48,7 @@ func OpenDirectory(parent *os.Root, name string) (*os.Root, error) {
 	if !filepath.IsLocal(name) || name == "." || filepath.Base(name) != name {
 		return nil, os.ErrInvalid
 	}
-	child, err := parent.OpenRoot(name)
+	child, err := parent.OpenRoot(fspath.DirectoryRootPath(name))
 	if err != nil {
 		return nil, err
 	}

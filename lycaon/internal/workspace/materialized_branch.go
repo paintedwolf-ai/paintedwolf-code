@@ -422,7 +422,7 @@ func (m *Manager) reopenMaterializedBranch(ctx context.Context, branchRoot, jobI
 		return nil, err
 	}
 	defer func() { _ = dir.Close() }()
-	metaDir := dir.Name()
+	metaDir := filepath.Clean(dir.Name())
 	meta, err := loadHeldMeta(dir)
 	if err != nil {
 		return nil, err

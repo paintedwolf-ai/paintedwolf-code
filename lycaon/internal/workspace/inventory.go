@@ -177,7 +177,7 @@ func listProjectJobTrees(ctx context.Context, base branchBase, projectKey string
 		return nil, err
 	}
 	defer func() { _ = project.Close() }()
-	parent := project.Name()
+	parent := filepath.Clean(project.Name())
 	entries, err := fs.ReadDir(project.FS(), ".")
 	if err != nil {
 		return nil, err

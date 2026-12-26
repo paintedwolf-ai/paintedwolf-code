@@ -158,7 +158,7 @@ func removeFirstWrite(path string) error {
 }
 
 func removeEmptyFolder(root *os.Root) error {
-	path := root.Name()
+	path := filepath.Clean(root.Name())
 	held, err := root.Stat(".")
 	current, statErr := os.Lstat(path)
 	if err != nil || statErr != nil || !current.IsDir() || !os.SameFile(held, current) {

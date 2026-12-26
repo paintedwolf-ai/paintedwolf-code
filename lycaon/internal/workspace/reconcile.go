@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 )
 
@@ -162,7 +163,7 @@ var ErrBranchMounted = errors.New("worker branch tree is mounted")
 // directory beneath it. It reads kernel facts, so it holds even when records are missing:
 // recursive removal through a live mount would delete the worker's result.
 func RefuseMountedBranch(root string) error {
-	project, err := os.OpenRoot(filepath.Dir(root))
+	project, err := os.OpenRoot(fspath.DirectoryRootPath(filepath.Dir(root)))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -227,7 +228,7 @@ func (listing sandboxListing) close() {
 }
 
 func listSandboxEntries(project *os.Root) (sandboxListing, error) {
-	parent := project.Name()
+	parent := filepath.Clean(project.Name())
 	entries, err := fs.ReadDir(project.FS(), ".")
 	if err != nil {
 		if os.IsNotExist(err) {

@@ -29,7 +29,7 @@ func requireAbsentTree(project *os.Root, name string) error {
 // An interrupted reservation can resume only before its first file.
 // A complete matching branch can be shared, but is never prepared over.
 func (m *Manager) occupiedBranch(logical *os.Root, jobID string, want SandboxLayout) (*Binding, error) {
-	key := filepath.Base(logical.Name())
+	key := filepath.Base(filepath.Clean(logical.Name()))
 	path, placed, err := workerplacement.PhysicalBranchRoot(m.stateRoot, key, jobID)
 	if err != nil {
 		return nil, err
@@ -98,6 +98,9 @@ func (m *Manager) occupiedBranch(logical *os.Root, jobID string, want SandboxLay
 // rollbackPreparation runs under the logical provision lock. A failed
 // settlement or leftover files keep the registration for recovery.
 func (m *Manager) rollbackPreparation(ctx context.Context, decision workerplacement.Decision, logical, physical *provisionLock, mirror *os.Root, binding *Binding, jobID string) error {
+	if err := checkHeldLock(logical.project, logical.file); err != nil {
+		return err
+	}
 	if physical != nil {
 		if err := checkProject(physical.project); err != nil {
 			return err
@@ -127,8 +130,7 @@ func (m *Manager) rollbackPreparation(ctx context.Context, decision workerplacem
 			return err
 		}
 	}
-	if err := logical.removeCreated(); err != nil {
-		return err
-	}
-	return decision.Rollback(ctx, m.stateRoot)
+	// A new lock at this name would let a retry borrow our registration.
+	err := decision.Rollback(ctx, m.stateRoot)
+	return errors.Join(err, logical.removeCreated())
 }

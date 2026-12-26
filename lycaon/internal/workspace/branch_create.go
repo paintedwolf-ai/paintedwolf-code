@@ -121,7 +121,8 @@ func tryWorkspaceProvisionLock(project *os.Root, jobID string) (func(), error) {
 type provisionLock struct {
 	project *os.Root
 	unlock  func()
-	created *os.File
+	file    *os.File
+	created bool
 }
 
 func (lock *provisionLock) close() {
@@ -130,13 +131,13 @@ func (lock *provisionLock) close() {
 }
 
 func (lock *provisionLock) removeCreated() error {
-	if lock.created == nil {
+	if !lock.created {
 		return nil
 	}
-	if err := checkHeldLock(lock.project, lock.created); err != nil {
+	if err := checkHeldLock(lock.project, lock.file); err != nil {
 		return err
 	}
-	if err := lock.project.Remove(filepath.Base(lock.created.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := lock.project.Remove(filepath.Base(lock.file.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil
@@ -157,12 +158,13 @@ func acquireWorkspaceProvisionLock(ctx context.Context, stateRoot, branchRoot st
 	if errors.Is(err, os.ErrExist) {
 		file, err = openBranchLock(project, name)
 	} else if err == nil {
-		lock.created = file
+		lock.created = true
 	}
 	if err != nil {
 		_ = project.Close()
 		return nil, err
 	}
+	lock.file = file
 	lock.unlock, err = waitForProvisionLock(ctx, project, file)
 	if err != nil {
 		_ = project.Close()

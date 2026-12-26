@@ -7,12 +7,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/projectroot"
 )
@@ -152,23 +150,6 @@ func setSnapshotComplete(dir *os.Root, complete bool) error {
 	}
 	meta.SnapshotComplete = complete
 	return writeHeldMeta(dir, meta)
-}
-
-func writeHeldMeta(dir *os.Root, meta JobMeta) error {
-	// Windows has no external placements and no parent identity fence.
-	if runtime.GOOS == "windows" && enginepaths.WorkerPlacementFolderOf(dir.Name()) == "" {
-		return WriteJobMeta(dir.Name(), meta)
-	}
-	parent, err := dir.Open(".")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = parent.Close() }()
-	identity, err := fspath.FileIdentity(parent)
-	if err != nil {
-		return err
-	}
-	return writeJobMeta(dir.Name(), meta, identity)
 }
 
 func decodeJobMeta(raw []byte) (JobMeta, error) {

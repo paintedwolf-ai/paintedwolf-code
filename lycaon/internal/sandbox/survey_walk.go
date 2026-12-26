@@ -153,7 +153,7 @@ func SurveyWalk(ctx context.Context, root string, opts SurveyOptions, visit func
 func SurveyWalkIn(ctx context.Context, root *os.Root, visit func(SurveyEntry) (SurveyAction, error)) error {
 	opts := SurveyOptions{IncludeHidden: true}
 	w := &surveyWalker{ctx: ctx, root: root, opts: opts, visit: visit, budget: NewWalkBudget(opts.Budgets)}
-	err := w.walkDir(".", root.Name(), 0)
+	err := w.walkDir(".", filepath.Clean(root.Name()), 0)
 	if errors.Is(err, errSurveyStop) {
 		return nil
 	}

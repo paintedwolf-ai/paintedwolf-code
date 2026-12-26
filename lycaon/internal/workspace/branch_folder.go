@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
@@ -23,7 +24,7 @@ func (base branchBase) owns(projectKey, jobID string) bool {
 
 func visitBranchBases(volumes *workerplacement.Volumes, branchRoot string, visit func(branchBase) error) error {
 	var errs []error
-	state, err := os.OpenRoot(branchRoot)
+	state, err := os.OpenRoot(fspath.DirectoryRootPath(branchRoot))
 	if err == nil {
 		errs = append(errs, visit(branchBase{root: state}))
 		_ = state.Close()
@@ -46,7 +47,7 @@ func openBranchProject(stateRoot, root string, create bool) (*os.Root, error) {
 				return nil, err
 			}
 		}
-		return os.OpenRoot(parent)
+		return os.OpenRoot(fspath.DirectoryRootPath(parent))
 	}
 	folder, found, err := workerplacement.BranchFolder(stateRoot, root)
 	if err != nil {
@@ -78,7 +79,7 @@ func openBranchProject(stateRoot, root string, create bool) (*os.Root, error) {
 // stopped identifying the held directory, keep the worker and its record.
 func checkProject(project *os.Root) error {
 	held, err := project.Stat(".")
-	current, statErr := os.Lstat(project.Name())
+	current, statErr := os.Lstat(filepath.Clean(project.Name()))
 	if err != nil || statErr != nil || !current.IsDir() || !os.SameFile(held, current) {
 		return fmt.Errorf("%w: %s", ErrBranchVolumeUnavailable, project.Name())
 	}

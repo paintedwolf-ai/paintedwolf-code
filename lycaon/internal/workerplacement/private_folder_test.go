@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -141,5 +142,22 @@ func TestPlacementSaveFailureCannotSelectAnotherAddress(t *testing.T) {
 	testutil.FailErr(t, "reserve after restoring access", err)
 	if next.Folder == nil || !Reachable(*next.Folder) {
 		t.Fatalf("retry failed to recover marker: %+v", next)
+	}
+}
+
+func TestPlacementDirectoryRefusesFIFO(t *testing.T) {
+	base := t.TempDir()
+	path := filepath.Join(base, "slot")
+	testutil.FailErr(t, "create FIFO", syscall.Mkfifo(path, 0o600))
+	// Let a regressed reader finish opening so the typed error proves
+	// that the kernel rejected this component as a directory.
+	peer, err := os.OpenFile(path, os.O_RDWR, 0)
+	testutil.FailErr(t, "open FIFO peer", err)
+	defer func() { _ = peer.Close() }()
+	if root, err := openPrivateFolder(path, os.Geteuid()); root != nil || !errors.Is(err, syscall.ENOTDIR) {
+		t.Fatalf("private FIFO: root=%v err=%v", root, err)
+	}
+	if child, err := OpenDirectory(openTestFolder(t, base), "slot"); child != nil || !errors.Is(err, syscall.ENOTDIR) {
+		t.Fatalf("child FIFO: root=%v err=%v", child, err)
 	}
 }

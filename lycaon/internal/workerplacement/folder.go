@@ -69,7 +69,7 @@ func writeFolderFile(root *os.Root, name string, raw []byte) error {
 		return err
 	}
 	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location:               fseffect.Location{Root: root.Name(), Rel: name},
+		Location:               fseffect.Location{Root: filepath.Clean(root.Name()), Rel: name},
 		ExpectedParentIdentity: identity,
 		Source:                 bytes.NewReader(raw),
 		Mode:                   0o600,

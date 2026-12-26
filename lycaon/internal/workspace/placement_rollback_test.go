@@ -138,7 +138,7 @@ func TestPlacementRollbackBeforeSnapshot(t *testing.T) {
 	}
 	project := volume.Dir(t, "source")
 	writeTree(t, project, map[string]string{"file": "base"})
-	for _, point := range []string{"outside", "lock", "mirror", "layout"} {
+	for _, point := range []string{"outside", "lock", "mirror", "layout", "retired"} {
 		for _, resume := range []bool{false, true} {
 			checkPlacementFailure(t, project, point, resume)
 		}
@@ -170,6 +170,23 @@ func checkPlacementFailure(t *testing.T, project, point string, resume bool) {
 	sources := layout
 	var obstacle string
 	switch point {
+	case "retired":
+		testutil.FailErr(t, "unlink logical lock", os.Remove(logical+provisionLockSuffix))
+		retry, err := acquireWorkspaceProvisionLock(t.Context(), f.state, logical)
+		testutil.FailErr(t, "replace logical lock", err)
+		defer retry.close()
+		if held := decide(); held.Folder.ID != decision.Folder.ID {
+			t.Fatalf("retry lost original placement: %+v", held)
+		}
+		if err := f.mgr.rollbackPreparation(t.Context(), decision, lock, nil, nil, nil, job); !errors.Is(err, ErrBranchInUse) {
+			t.Fatalf("rollback with retired lock: %v", err)
+		}
+		owner, placed, err := workerplacement.BranchFolder(f.state, root)
+		if err != nil || !placed || owner.ID != decision.Folder.ID {
+			t.Fatalf("retry registration removed: %+v err=%v", owner, err)
+		}
+		testutil.FailErr(t, "verify replacement lock", checkHeldLock(retry.project, retry.file))
+		return
 	case "outside":
 		sources = SandboxLayout{Roots: []projectroot.RootRef{{Path: decision.Folder.Path}}}
 	case "lock":
