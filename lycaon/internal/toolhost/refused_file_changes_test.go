@@ -12,8 +12,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/db/testdbfixture"
 	"github.com/lycaon/lycaon/internal/documentcore"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/git"
@@ -244,7 +244,7 @@ func newNoChangeFixture(t *testing.T) *noChangeFixture {
 	runGitRefusal(t, dir, "add", "protected.txt")
 	runGitRefusal(t, dir, "commit", "-q", "-m", "v2")
 
-	database := testdbfixture.Open(t)
+	database := testdbfixture.Open(t, "refusal-state.db")
 
 	rootRef := projectroot.RootRef{ID: "r1", Label: "workspace", Path: dir}
 	proj := &project.Project{ID: "proj-Refusal", Roots: []projectroot.RootRef{rootRef}}

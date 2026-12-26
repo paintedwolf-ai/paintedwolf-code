@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"go/types"
 	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -83,7 +84,7 @@ func isToolContextReviewFileChanges(fn *types.Func) bool {
 func loadCoveredReviewCallers(r *invariants.Run) map[string]bool {
 	out := map[string]bool{}
 	for _, f := range r.GoFiles(invariants.Tests, "internal/toolhost") {
-		if f.Path != reviewCoverageTestFile {
+		if !strings.HasSuffix(f.Path, reviewCoverageTestFile) {
 			continue
 		}
 		for _, decl := range f.Syntax().Decls {
