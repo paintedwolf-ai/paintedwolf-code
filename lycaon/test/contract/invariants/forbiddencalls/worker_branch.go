@@ -9,15 +9,22 @@ import (
 
 var workerBranchOwnership = []invariants.Invariant{{
 	Name:  "worker-folder-ownership",
-	Claim: "Both worker folder sweeps read the same durable references. Only their owner releases them, and only branch inspection proves disposal.",
+	Claim: "Both worker folder sweeps read the same durable references. Only their owner releases them, and only branch inspection proves disposal. Only rebuilding a view writes its checkpoint entries.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/workspace", "ReconcileStaleSandboxes"),
 		invariants.Func("internal/workspace", "ReconcileSandboxRoots"),
 		invariants.Func("internal/workerrecords", "Store.ReferencedBranchNames"),
 		invariants.Func("internal/workerrecords", "ReleaseBranchReference"),
 		invariants.Func("internal/workspace", "InspectBranch"),
+		invariants.Func("internal/layeredfs/recovery", "Coordinator.ApplyCheckpointToView"),
 	},
 	Exempt: []invariants.Exemption{
+		{Key: "internal/workspace/evict_checkpoint.go:RebuildWorkerWorkspaceFromCheckpoint:RecoverWorkerView", Reason: "rebuilds the leased branch"},
+		{Key: "internal/layeredfs/recovery/recover.go:RecoverWorkerView:recoverWorkerView", Reason: "runs the journal and ownership checks"},
+		{Key: "internal/layeredfs/recovery/recover.go:recoverWorkerView:reconstructViewFromManifest", Reason: "uses the verified checkpoint"},
+		{Key: "internal/layeredfs/recovery/recover_helpers.go:reconstructViewFromManifest:ApplyCheckpointToView", Reason: "fills the newly prepared view"},
+		{Key: "internal/layeredfs/recovery/reconstruct.go:ApplyCheckpointToView:applyCheckpointToView", Reason: "reconstructs the checkpoint"},
+		{Key: "internal/layeredfs/recovery/reconstruct.go:applyCheckpointToView:applySingleEntryToView", Reason: "writes entries in reconstruction order"},
 		{Key: "internal/workspace/branch_release.go:removeReleasedTree:removeVerifiedTree", Reason: "matches the release proof or verifies the remaining files"},
 		{Key: "internal/workspace/evict.go:removeEvictedTree:removeVerifiedTree", Reason: "uses the inspection held across checkpoint eviction"},
 		{Key: "internal/workspace/branch_create.go:createBranchSkeleton:removeReleasedTree", Reason: "checks a previous folder before replacing it"},
@@ -50,7 +57,14 @@ func checkBranchOwnership(r *invariants.Run) {
 	const workspace = internalPath + "workspace"
 	const records = internalPath + "workerrecords"
 	const db = internalPath + "db"
+	const recovery = internalPath + "layeredfs/recovery"
 	guarded := []invariants.Identity{
+		{Pkg: recovery, Recv: "Coordinator", Name: "RecoverWorkerView"},
+		{Pkg: recovery, Name: "recoverWorkerView"},
+		{Pkg: recovery, Name: "reconstructViewFromManifest"},
+		{Pkg: recovery, Recv: "Coordinator", Name: "ApplyCheckpointToView"},
+		{Pkg: recovery, Name: "applyCheckpointToView"},
+		{Pkg: recovery, Name: "applySingleEntryToView"},
 		{Pkg: db, Recv: "Queries", Name: "ListReferencedWorkerBranches"},
 		{Pkg: db, Recv: "Queries", Name: "ClearWorkerJobWorkspaceRoot"},
 		{Pkg: db, Recv: "Queries", Name: "ReleaseWorkerPreparationFolder"},

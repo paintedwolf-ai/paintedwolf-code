@@ -25,6 +25,16 @@ func run(s *workerrecords.Store, q *db.Queries) {
 }
 `
 	files := map[string]string{
+		"lycaon/internal/layeredfs/recovery/recover.go": `package recovery
+type Coordinator struct{}
+func (c Coordinator) RecoverWorkerView() { recoverWorkerView(c) }
+func recoverWorkerView(c Coordinator) { reconstructViewFromManifest(c) }`,
+		"lycaon/internal/layeredfs/recovery/recover_helpers.go": `package recovery
+func reconstructViewFromManifest(c Coordinator) { c.ApplyCheckpointToView() }`,
+		"lycaon/internal/layeredfs/recovery/reconstruct.go": `package recovery
+func (Coordinator) ApplyCheckpointToView() { applyCheckpointToView() }
+func applyCheckpointToView() { applySingleEntryToView() }
+func applySingleEntryToView() {}`,
 		"lycaon/" + caller: allowed,
 		"lycaon/internal/db/query.go": `package db
 type Queries struct{}
@@ -51,8 +61,11 @@ func InspectBranch() { viewChanges(); accountBranchFiles() }
 func viewChanges() {}
 func accountBranchFiles() { workspacebaseline.VerifyDisposal() }
 `,
-		"lycaon/internal/workspace/evict_checkpoint.go": "package workspace\nfunc EvictVerifiedCheckpointBranch() { evictTree() }",
-		"lycaon/internal/workspace/reconcile_roots.go":  "package workspace\nfunc removeUnownedBranch() { removeJobSandboxTreeAndMeta() }",
+		"lycaon/internal/workspace/evict_checkpoint.go": `package workspace
+import "github.com/lycaon/lycaon/internal/layeredfs/recovery"
+func EvictVerifiedCheckpointBranch() { evictTree() }
+func RebuildWorkerWorkspaceFromCheckpoint(c recovery.Coordinator) { c.RecoverWorkerView() }`,
+		"lycaon/internal/workspace/reconcile_roots.go": "package workspace\nfunc removeUnownedBranch() { removeJobSandboxTreeAndMeta() }",
 		"lycaon/internal/worker/branch_disposal.go": `package worker
 import (
 	"github.com/lycaon/lycaon/internal/db"
@@ -110,8 +123,20 @@ func remove() {
 	_ = drop("unchecked")
 }
 `
+	const replay = "internal/layeredfs/recovery/read.go"
+	files["lycaon/"+replay] = `package recovery
+func read(c Coordinator) {
+	rebuild := c.RecoverWorkerView
+	rebuild()
+	c.ApplyCheckpointToView()
+	applySingleEntryToView()
+}
+`
 	result = invariants.Evaluate(invariantstest.Fixture(t, files), rule)
-	invariantstest.Expect(t, result, invariantstest.Violates, 8)
+	invariantstest.Expect(t, result, invariantstest.Violates, 11)
+	invariantstest.ExpectSite(t, result.Violations, replay, 3, replay+":read:RecoverWorkerView")
+	invariantstest.ExpectSite(t, result.Violations, replay, 5, replay+":read:ApplyCheckpointToView")
+	invariantstest.ExpectSite(t, result.Violations, replay, 6, replay+":read:applySingleEntryToView")
 	invariantstest.ExpectSite(t, result.Violations, caller, 16, caller+":bypass")
 	invariantstest.ExpectSite(t, result.Violations, caller, 17, caller+":bypass")
 	invariantstest.ExpectSite(t, result.Violations, caller, 19, caller+":bypass:ClearWorkerJobWorkspaceRoot")
