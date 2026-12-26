@@ -5,13 +5,10 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
-	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,19 +36,6 @@ func TestWorkerReadsPrivateGitAcrossRounds(t *testing.T) {
 	second := f.result("builder", 2)
 	if first.JobID == second.JobID || f.lane("builder").PreparationRef != lane.PreparationRef {
 		t.Fatal("expected different jobs in one worker folder")
-	}
-	meta, err := workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(lane.PreparationRef))
-	testutil.FailErr(t, "read folder identity", err)
-	for name, id := range map[string]string{"first job": first.JobID, "second job": second.JobID, "view": meta.ViewID} {
-		t.Run(name, func(t *testing.T) {
-			_, finish, managed, err := privategit.PrepareViewGitOperation(f.ctx, lane.PreparationRef, id)
-			if finish != nil {
-				testutil.FailErr(t, "finish", finish())
-			}
-			if err != nil || !managed {
-				t.Fatalf("private Git managed=%v err=%v", managed, err)
-			}
-		})
 	}
 	f.wantPrimary("a.go", original)
 	child := f.worker("builder").Worker.ChildSessionID
@@ -100,7 +84,7 @@ func checkGitResults(t *testing.T, f *workerFlow, child string, expected map[str
 				}
 				out := f.h.SettledCommandOutcome(t, child, r.Content)
 				if out.State != "completed" || out.Status != 0 || !strings.Contains(out.Stdout, want) {
-					t.Fatalf("worker Git result = %+v; transcript %s", out, r.Content)
+					t.Fatalf("worker Git result = %+v", out)
 				}
 				return
 			}

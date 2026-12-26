@@ -512,6 +512,7 @@ func TestWriteLegWorkerGitFormsRequireTheirManagedView(t *testing.T) {
 	testutil.FailErr(t, "new private Git manager", err)
 	h.owners.PrivateGit = mgr
 	h.tc.Identity.WorkerJobID = "worker-1"
+	h.tc.Source.WorkerBranchID = "worker-1"
 	h.tc.Source.WorkerBranchRoot = h.root
 	h.tc.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
 

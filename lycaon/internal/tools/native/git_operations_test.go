@@ -147,6 +147,7 @@ func verifyWorkerWriteLegGitTools(t *testing.T, adapter string) {
 	mgr, workerID, wtDir, writeViewFile := setupAdapterWorkerView(t, trunkDir, adapter)
 	tc := nativefixture.Context(wtDir)
 	tc.Identity.WorkerJobID = workerID
+	tc.Source.WorkerBranchID = workerID
 	tc.Source.WorkerBranchRoot = wtDir
 	tc.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
 	boundary := nativefixture.Boundary(t)

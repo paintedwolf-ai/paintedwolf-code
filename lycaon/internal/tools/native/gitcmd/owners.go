@@ -293,7 +293,7 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, filesystem *mutation.
 // InvokeOwner runs the bound command once and settles Git's status.
 func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (result toolcontract.ProducerResult, err error) {
 	if p.command == nil {
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, errors.New("git command is not prepared")
+		return settle(0, errors.New("git command is not prepared"), "")
 	}
 	if streams.Input != nil {
 		defer func() { _ = streams.Input.Close() }()
@@ -302,9 +302,13 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	if err != nil {
 		return settle(0, err, p.command.spec.Name)
 	}
-	defer func() { _ = finish() }()
+	defer func() {
+		if syncErr := finish(); syncErr != nil {
+			result, err = settleMutationError(errors.Join(syncErr, err), toolcontract.EffectUnknown)
+		}
+	}()
 	if p.owners.Launch == nil {
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, gitexec.ErrLaunchAuthorityRequired
+		return settle(0, gitexec.ErrLaunchAuthorityRequired, p.command.spec.Name)
 	}
 	// Network forms bind their launch once their remotes are admitted, and
 	// target forms once the path they create is bound, so the confinement
@@ -352,7 +356,7 @@ func (p Prepared) enterWorkerView(ctx context.Context, tc tools.ToolContext) (fu
 	if tc.Identity.WorkerJobID == "" || strings.TrimSpace(tc.Source.WorkerBranchRoot) == "" {
 		return noop, nil
 	}
-	_, finish, managed, err := privategit.PrepareManagerViewOperation(ctx, p.owners.PrivateGit, tools.HostWriteRoot(tc), tc.Identity.WorkerJobID)
+	_, finish, managed, err := tools.PrepareGitView(ctx, tc, p.owners.PrivateGit)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, privategit.ErrNoSourceRepository) {
 		// The view's sources hold no repository, which Git itself reports to the form.
 		return noop, nil
@@ -375,14 +379,13 @@ func (p Prepared) enterWorkerView(ctx context.Context, tc tools.ToolContext) (fu
 // as an answer, which still publishes.
 func settle(status int, err error, name string) (toolcontract.ProducerResult, error) {
 	if err != nil {
-		result := toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
-		if reject := toolrejection.AsToolReject(err); reject != nil {
-			result.Terminal, result.StopCode = toolcontract.ProducerRefused, reject.Code
-		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			result.Status, result.Terminal, result.StopCode = 130, toolcontract.ProducerInterrupted, policycode.Code{}
+			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, err
 		}
-		return result, err
+		if toolrejection.AsToolReject(err) == nil && toolrejection.HostRefusal(err) == nil {
+			err = errors.Join(&toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "git_command_failed"}}, err)
+		}
+		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	result := toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}
 	result.PublicationEligible = status == 0
