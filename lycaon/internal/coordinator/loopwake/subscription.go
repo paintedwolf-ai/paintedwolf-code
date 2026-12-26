@@ -249,7 +249,7 @@ func refusalEndsWait(set map[WaitTrigger]struct{}, in waitMatchInput) bool {
 	return slices.Contains(in.RefusalHandles, strings.TrimSpace(in.Subject))
 }
 
-// runningWorkerCondition finds the subscription an unsettled worker resumes, either a wait on that worker or on all workers.
+// runningWorkerCondition matches a notice before the worker settles.
 func runningWorkerCondition(set map[WaitTrigger]struct{}, handles []string, handle string) (WaitTrigger, bool) {
 	if _, ok := set[WaitTriggerNextWorkerDone]; ok && handleMatches(handles, handle) {
 		return WaitTriggerNextWorkerDone, true
