@@ -22,7 +22,13 @@ import (
 
 func TestRecordedLaneAfterRestart(t *testing.T) {
 	f := newFixture(t)
-	f.round(t, "first", "complete", "")
+	f.round(t, "survey", "complete", "")
+	_, err := f.instruct(t, "implement", workerops.Instruction{
+		Worker: "surveyor", Instructions: "implement", AgentType: "implementer",
+	}, f.enqueue("first"))
+	testutil.FailErr(t, "start write round", err)
+	f.settle(t, "first", "complete", "cp-first")
+	enqueued := len(f.enqueued)
 	root := filepath.Join(t.TempDir(), "branch")
 	testutil.FailErr(t, "create branch", os.Mkdir(root, 0o700))
 	metaDir := enginepaths.MetaDirForBranchRoot(root)
@@ -31,7 +37,7 @@ func TestRecordedLaneAfterRestart(t *testing.T) {
 		SnapshotComplete: true,
 	}
 	testutil.FailErr(t, "write branch record", workspace.WriteJobMeta(metaDir, meta))
-	_, err := f.records.RecordPreparation(t.Context(), f.coord, op("prepared"), f.workerID, workerrecords.Preparation{
+	_, err = f.records.RecordPreparation(t.Context(), f.coord, op("prepared"), f.workerID, workerrecords.Preparation{
 		BindingGeneration: 1, PreparationRef: root,
 	})
 	testutil.FailErr(t, "record preparation", err)
@@ -59,7 +65,7 @@ func TestRecordedLaneAfterRestart(t *testing.T) {
 	_, err = f.instruct(t, "next", workerops.Instruction{Worker: "surveyor", Instructions: "continue"}, f.enqueue("next"))
 	var refusal *toolrejection.ToolReject
 	err = worker.ToolRejectFromError("instruct_worker", "surveyor", "", err)
-	if !errors.As(err, &refusal) || refusal.Code != policycode.InstructWorkerRecovering || len(f.enqueued) != 0 {
+	if !errors.As(err, &refusal) || refusal.Code != policycode.InstructWorkerRecovering || len(f.enqueued) != enqueued {
 		t.Fatalf("instruction after damage = %v, queued %v", err, f.enqueued)
 	}
 	if refusal.Data["worker_workspace_availability"] != "unreadable" {
@@ -76,13 +82,13 @@ func TestRecordedLaneAfterRestart(t *testing.T) {
 	f.jobs["first"].MergeStatus = api.WorkerMergeStatusRebasing
 	_, err = f.instruct(t, "during-landing", workerops.Instruction{Worker: "surveyor", Instructions: "continue"}, f.enqueue("next"))
 	err = worker.ToolRejectFromError("instruct_worker", "surveyor", "", err)
-	if !errors.As(err, &refusal) || refusal.Code != policycode.InstructWorkerRecovering || refusal.Data["worker_workspace_availability"] != "recovering" || len(f.enqueued) != 0 {
+	if !errors.As(err, &refusal) || refusal.Code != policycode.InstructWorkerRecovering || refusal.Data["worker_workspace_availability"] != "recovering" || len(f.enqueued) != enqueued {
 		t.Fatalf("instruction during landing = %v, queued %v", err, f.enqueued)
 	}
 	f.jobs["first"].MergeStatus = api.WorkerMergeStatusMerged
 	_, err = f.instruct(t, "after-recovery", workerops.Instruction{Worker: "surveyor", Instructions: "continue"}, f.enqueue("next"))
 	testutil.FailErr(t, "instruct after recovery", err)
-	if len(f.enqueued) != 1 {
+	if len(f.enqueued) != enqueued+1 {
 		t.Fatalf("jobs after recovery = %v", f.enqueued)
 	}
 }

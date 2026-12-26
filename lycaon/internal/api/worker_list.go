@@ -296,7 +296,11 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 	parentSessionID := actor.SessionID
 	sourceCallID := ""
 	if s.tasks != nil {
-		if task, ok := s.tasks.Get(r.JobID); ok && task != nil {
+		task, ok, err := s.tasks.ReadTask(ctx, r.JobID)
+		if err != nil {
+			return wire.WorkerHistoryRound{}, err
+		}
+		if ok && task != nil {
 			out.Status = task.Status
 			out.Result = task.Result
 			out.Failure = task.Failure
