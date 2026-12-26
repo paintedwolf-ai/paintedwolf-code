@@ -220,43 +220,7 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 			testutil.FailErr(t, "reconcile in post-job pre-claim gap", err)
 
 			// Settle the already-admitted pending jobs through the real claim path on restart.
-			// First, simulate an orphan folder on disk for each pending job (ended after folder,
-			// before binding) so DiscardUnboundBranch cleans it up at ClaimWorkerBranch.
-			pendingJobs, err := f.tasks.ListBySession(ctx, f.sess.ProjectID, f.sess.ID)
-			testutil.FailErr(t, "list pending jobs", err)
-			for _, pj := range pendingJobs {
-				if pj.Status != api.WorkerStatusPending {
-					continue
-				}
-				if _, err := wsMgr.CreateWorkerWorkspace(ctx, f.dir, pj.ID); err != nil {
-					t.Fatalf("seed orphan folder for %s: %v", pj.ID, err)
-				}
-				claimed, err := f.queue.ClaimNext(ctx, worker.ClaimRequest{
-					ProjectID:       f.sess.ProjectID,
-					ClaimedBy:       "restart-worker",
-					ExecutionTarget: api.ExecutionTargetLocal,
-				})
-				testutil.FailErr(t, "ClaimNext pending job", err)
-				branched, err := sqlQueue.Branches.ClaimWorkerBranch(ctx, claimed.ID)
-				testutil.FailErr(t, "ClaimWorkerBranch pending job", err)
-				branched.ClaimToken = claimed.ClaimToken
-				if branched.WorkspaceRoot == "" || branched.WorkspaceRoot == f.dir {
-					t.Fatalf("pending job %s got WorkspaceRoot=%q, want isolated copy", branched.ID, branched.WorkspaceRoot)
-				}
-				if tc.profile == orchestration.ProfilePathExplorer {
-					testutil.FailErr(t, "mutate project state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v2\n"), 0o644))
-					got, readErr := os.ReadFile(filepath.Join(branched.WorkspaceRoot, "state.txt"))
-					testutil.FailErr(t, "read isolated state.txt", readErr)
-					if string(got) != "v1\n" {
-						t.Fatalf("read-only isolated worker saw %q after project edit, want v1", string(got))
-					}
-					// Restore v1 for any remaining worker not yet claimed.
-					testutil.FailErr(t, "restore project state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v1\n"), 0o644))
-				}
-				claimedRoots[pj.ID] = branched.WorkspaceRoot
-				_, err = f.queue.Complete(ctx, branched, api.WorkerResult{Status: "complete", Summary: "settled:" + pj.ID})
-				testutil.FailErr(t, "Complete pending job", err)
-			}
+			settlePendingIsolatedJobs(t, ctx, f, sqlQueue, wsMgr, tc.profile, claimedRoots)
 
 			// Final restart finishes the phase (dispatching any unit that wasn't admitted yet, once each).
 			_, err = makeOrch("run").Run(ctx, req)
@@ -274,6 +238,54 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 				}
 			}
 		})
+	}
+}
+
+func settlePendingIsolatedJobs(
+	t *testing.T,
+	ctx context.Context,
+	f *reworkFixture,
+	sqlQueue *worker.SQLQueue,
+	wsMgr *workspace.Manager,
+	profile string,
+	claimedRoots map[string]string,
+) {
+	t.Helper()
+	// Simulate an orphan folder on disk for each pending job (ended after folder,
+	// before binding) so DiscardUnboundBranch cleans it up at ClaimWorkerBranch.
+	pendingJobs, err := f.tasks.ListBySession(ctx, f.sess.ProjectID, f.sess.ID)
+	testutil.FailErr(t, "list pending jobs", err)
+	for _, pj := range pendingJobs {
+		if pj.Status != api.WorkerStatusPending {
+			continue
+		}
+		if _, err := wsMgr.CreateWorkerWorkspace(ctx, f.dir, pj.ID); err != nil {
+			t.Fatalf("seed orphan folder for %s: %v", pj.ID, err)
+		}
+		claimed, err := f.queue.ClaimNext(ctx, worker.ClaimRequest{
+			ProjectID:       f.sess.ProjectID,
+			ClaimedBy:       "restart-worker",
+			ExecutionTarget: api.ExecutionTargetLocal,
+		})
+		testutil.FailErr(t, "ClaimNext pending job", err)
+		branched, err := sqlQueue.Branches.ClaimWorkerBranch(ctx, claimed.ID)
+		testutil.FailErr(t, "ClaimWorkerBranch pending job", err)
+		branched.ClaimToken = claimed.ClaimToken
+		if branched.WorkspaceRoot == "" || branched.WorkspaceRoot == f.dir {
+			t.Fatalf("pending job %s got WorkspaceRoot=%q, want isolated copy", branched.ID, branched.WorkspaceRoot)
+		}
+		if profile == orchestration.ProfilePathExplorer {
+			testutil.FailErr(t, "mutate project state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v2\n"), 0o644))
+			got, readErr := os.ReadFile(filepath.Join(branched.WorkspaceRoot, "state.txt"))
+			testutil.FailErr(t, "read isolated state.txt", readErr)
+			if string(got) != "v1\n" {
+				t.Fatalf("read-only isolated worker saw %q after project edit, want v1", string(got))
+			}
+			testutil.FailErr(t, "restore project state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v1\n"), 0o644))
+		}
+		claimedRoots[pj.ID] = branched.WorkspaceRoot
+		_, err = f.queue.Complete(ctx, branched, api.WorkerResult{Status: "complete", Summary: "settled:" + pj.ID})
+		testutil.FailErr(t, "Complete pending job", err)
 	}
 }
 
