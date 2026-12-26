@@ -25,9 +25,9 @@ func run(s *workerrecords.Store, q *db.Queries) {
 }
 `
 	files := map[string]string{
-		"lycaon/internal/fseffect/move.go": "package fseffect\nfunc RenameGuarded() {}",
+		"lycaon/internal/fseffect/move.go":                       "package fseffect\nfunc RenameGuarded() {}",
 		"lycaon/internal/layeredfs/recovery/runtime_recovery.go": "package recovery\nfunc (Coordinator) ReleaseWorkerResult() { WorkingProof{}.retireBacking() }",
-		"lycaon/internal/layeredfs/recovery/retention_gc.go": "package recovery\nfunc (Coordinator) EvictDisposableWorkingMaterial() { WorkingProof{}.retireBacking() }",
+		"lycaon/internal/layeredfs/recovery/retention_gc.go":     "package recovery\nfunc (Coordinator) EvictDisposableWorkingMaterial() { WorkingProof{}.retireBacking() }",
 		"lycaon/internal/layeredfs/recovery/retire_storage.go": `package recovery
 import "github.com/lycaon/lycaon/internal/fseffect"
 func (WorkingProof) MoveToRemoving() { fseffect.RenameGuarded() }
