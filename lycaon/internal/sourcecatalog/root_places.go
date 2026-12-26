@@ -183,21 +183,30 @@ func (p *rootPlaces) runCheck(
 		)
 		p.mu.Lock()
 		stillActive = p.gen == gen && p.checking[cleaned] == check
-		if stillActive {
-			if ok {
-				physKey := PhysicalDir(cleanAbs(string(phys)))
-				if physKey != "" {
-					if p.byRoot == nil {
-						p.byRoot = make(map[string]PhysicalDir)
-					}
-					oldPhys = p.byRoot[cleaned]
-					if oldPhys != physKey {
-						p.byRoot[cleaned] = physKey
-						moved = oldPhys != ""
-						newPhys = physKey
-					}
+		if stillActive && ok {
+			physKey := PhysicalDir(cleanAbs(string(phys)))
+			if physKey != "" {
+				if p.byRoot == nil {
+					p.byRoot = make(map[string]PhysicalDir)
+				}
+				oldPhys = p.byRoot[cleaned]
+				if oldPhys != physKey {
+					p.byRoot[cleaned] = physKey
+					moved = oldPhys != ""
+					newPhys = physKey
 				}
 			}
+		}
+		p.mu.Unlock()
+
+		// Run onMoved outside p.mu while check stays in p.checking[cleaned], so
+		// callers arriving before invalidation finishes wait on the follower.
+		if stillActive && moved && onMoved != nil {
+			onMoved(cleaned, oldPhys, newPhys)
+		}
+
+		p.mu.Lock()
+		if p.gen == gen && p.checking[cleaned] == check {
 			next = check.next
 			check.next = nil
 			if next != nil {
@@ -205,12 +214,11 @@ func (p *rootPlaces) runCheck(
 			} else {
 				delete(p.checking, cleaned)
 			}
+		} else {
+			stillActive = false
 		}
 		p.mu.Unlock()
 
-		if stillActive && moved && onMoved != nil {
-			onMoved(cleaned, oldPhys, newPhys)
-		}
 		check.ok = stillActive && ok
 		close(check.done)
 		if !stillActive {

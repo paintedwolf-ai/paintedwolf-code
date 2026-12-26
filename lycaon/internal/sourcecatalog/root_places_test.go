@@ -972,3 +972,88 @@ func TestObserveWithinNonSymlinkFolderUnsettledOnFailedPlaceCheck(t *testing.T) 
 		t.Fatalf("recovered settled=%v entries=%+v, want settled with alpha.txt", settled, list.Entries)
 	}
 }
+
+// A second ObserveWithin arriving while the first reader's place check is still
+// running onMoved must wait for the follower check rather than seeing the new
+// physical directory before invalidation completes and serving the old folder's
+// files as settled (even when both folders have equal epochs).
+func TestObserveWithinWaitsForOnMovedBeforeSettling(t *testing.T) {
+	catalog := New()
+	catalog.Trees.treeDir = t.TempDir()
+	t.Cleanup(catalog.follow())
+
+	base := t.TempDir()
+	dirA := filepath.Join(base, "dirA")
+	dirB := filepath.Join(base, "dirB")
+	testutil.FailErr(t, "mkdir dirA", os.MkdirAll(dirA, 0o755))
+	testutil.FailErr(t, "mkdir dirB", os.MkdirAll(dirB, 0o755))
+	writeIndexFile(t, dirA, "from_a.txt", "a")
+	writeIndexFile(t, dirB, "from_b.txt", "b")
+
+	linkPath := filepath.Join(base, "link")
+	testutil.FailErr(t, "symlink dirA", os.Symlink(dirA, linkPath))
+	linkRoot := Root{ID: "link", Path: linkPath}
+
+	list, settled, err := catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, 5*time.Second)
+	testutil.FailErr(t, "initial ObserveWithin on dirA", err)
+	if !settled || len(list.Entries) != 1 || list.Entries[0].Path != "from_a.txt" {
+		t.Fatalf("initial settled=%v entries=%+v, want settled from_a.txt", settled, list.Entries)
+	}
+
+	inOnMoved := make(chan struct{})
+	releaseOnMoved := make(chan struct{})
+	var enteredOnce, releaseOnce sync.Once
+	unlockOnMoved := func() { releaseOnce.Do(func() { close(releaseOnMoved) }) }
+	t.Cleanup(unlockOnMoved)
+
+	catalog.Trees.onPlaceMoved = func(rootPath string, oldPhys, newPhys PhysicalDir) {
+		enteredOnce.Do(func() { close(inOnMoved) })
+		<-releaseOnMoved
+		catalog.Trees.onTreePlaceMoved(rootPath, oldPhys, newPhys)
+	}
+
+	// Repoint link -> dirB; dirA and dirB both have equal initial epochs.
+	testutil.FailErr(t, "remove old link", os.Remove(linkPath))
+	testutil.FailErr(t, "repoint link to dirB", os.Symlink(dirB, linkPath))
+
+	type observeRes struct {
+		list    Snapshot
+		settled bool
+		err     error
+	}
+	firstDone := make(chan observeRes, 1)
+	go func() {
+		l, s, e := catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, 5*time.Second)
+		firstDone <- observeRes{list: l, settled: s, err: e}
+	}()
+
+	select {
+	case <-inOnMoved:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first reader never entered onPlaceMoved")
+	}
+
+	// While reader 1 is held inside onPlaceMoved, reader 2 must NOT return
+	// dirA's files as settled.
+	list2, settled2, err2 := catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, 150*time.Millisecond)
+	testutil.FailErr(t, "second ObserveWithin during onPlaceMoved", err2)
+	if settled2 && len(list2.Entries) == 1 && list2.Entries[0].Path == "from_a.txt" {
+		t.Fatalf("second reader returned old folder's files as settled while onMoved was still running: %+v", list2.Entries)
+	}
+	if settled2 {
+		t.Fatalf("second reader reported settled=true before onMoved finished: %+v", list2.Entries)
+	}
+
+	unlockOnMoved()
+	res1 := <-firstDone
+	testutil.FailErr(t, "first ObserveWithin after onMoved", res1.err)
+	if !res1.settled || len(res1.list.Entries) != 1 || res1.list.Entries[0].Path != "from_b.txt" {
+		t.Fatalf("first reader settled=%v entries=%+v, want settled from_b.txt", res1.settled, res1.list.Entries)
+	}
+
+	list3, settled3, err3 := catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, 5*time.Second)
+	testutil.FailErr(t, "third ObserveWithin after onMoved", err3)
+	if !settled3 || len(list3.Entries) != 1 || list3.Entries[0].Path != "from_b.txt" {
+		t.Fatalf("third reader settled=%v entries=%+v, want settled from_b.txt", settled3, list3.Entries)
+	}
+}
