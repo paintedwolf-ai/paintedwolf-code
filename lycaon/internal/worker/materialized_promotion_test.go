@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourceworkspace"
@@ -737,7 +738,10 @@ func openPromotedSiblings(t *testing.T, database db.Handle, svc *MergeService, r
 	t.Helper()
 	ledger := svc.SourceLedger.(*sourceledger.Store)
 	store := editordoctest.NewStore(database)
+	mutations := projectsource.NewSourceMutationService(database, ledger)
+	t.Cleanup(func() { testutil.FailErr(t, "close source mutations", mutations.Close()) })
 	docs := editordoc.New(store, ledger, ledger.History, svc.Projects, documentcore.New)
+	docs.SetSourcePaths(mutations.Paths)
 	t.Cleanup(func() { testutil.FailErr(t, "close editor", docs.Close(context.Background())) })
 	svc.Documents = docs
 	project, err := svc.Projects.Get(t.Context(), testdbseed.DefaultProjectID)
