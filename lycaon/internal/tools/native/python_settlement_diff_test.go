@@ -104,7 +104,7 @@ func runDiffOpOnRealDir(t *testing.T, dir string, op diffOp) string {
 	case "append":
 		f, err := os.OpenFile(absA, os.O_WRONLY|os.O_APPEND, 0o644)
 		testutil.FailErr(t, "real open append", err)
-		_, err = f.Write([]byte(op.body))
+		_, err = f.WriteString(op.body)
 		testutil.FailErr(t, "real write append", err)
 		testutil.FailErr(t, "real close append", f.Close())
 	case "unlink", "rmdir":
@@ -162,12 +162,14 @@ func runDiffOpOnOverlay(t *testing.T, ctx context.Context, overlay *pythondocume
 	return ""
 }
 
-func TestPythonMutationDoorDifferentialFilesFoldersAndSymlinks(t *testing.T) {
-	programs := []struct {
-		name string
-		seed map[string]diffSeedEntry
-		ops  []diffOp
-	}{
+type diffProgram struct {
+	name string
+	seed map[string]diffSeedEntry
+	ops  []diffOp
+}
+
+func differentialSettlementPrograms() []diffProgram {
+	return []diffProgram{
 		{
 			name: "write inside folder then swap folders",
 			seed: map[string]diffSeedEntry{
@@ -277,6 +279,10 @@ func TestPythonMutationDoorDifferentialFilesFoldersAndSymlinks(t *testing.T) {
 			},
 		},
 	}
+}
+
+func TestPythonMutationDoorDifferentialFilesFoldersAndSymlinks(t *testing.T) {
+	programs := differentialSettlementPrograms()
 
 	for _, prog := range programs {
 		t.Run(prog.name, func(t *testing.T) {
