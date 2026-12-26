@@ -41,7 +41,7 @@ func TestEveryProviderKindRendersTheSameBoard(t *testing.T) {
 		engine.SetInjectRenderer(renderer)
 		engine.SetIncludeScanLegend(func() bool { return legend })
 		engine.now = func() time.Time { return time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC) }
-		block, ok := engine.PrependBoardIfChanged(t.Context(), sess, reader, api.CoordinatorRunContext{})
+		block, ok, _ := engine.PrependBoardIfChanged(t.Context(), sess, reader, api.CoordinatorRunContext{})
 		if !ok {
 			t.Fatalf("board for %+v did not render", sess)
 		}

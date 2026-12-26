@@ -123,7 +123,7 @@ func TestBoardInjectReachesCoordinatorAndWorkerTurnsWiring(t *testing.T) {
 
 	coordReader, err := prompts.DeclaredReader(nil, prompts.CoordinatorProfileID)
 	testutil.FailErr(t, "DeclaredReader coordinator", err)
-	block, ok := engine.PrependBoardIfChanged(ctx, f.parent, coordReader, wire.CoordinatorRunContext{RunID: "run-1"})
+	block, ok, _ := engine.PrependBoardIfChanged(ctx, f.parent, coordReader, wire.CoordinatorRunContext{RunID: "run-1"})
 	if !ok {
 		t.Fatal("coordinator turn received no board inject")
 	}
@@ -137,7 +137,7 @@ func TestBoardInjectReachesCoordinatorAndWorkerTurnsWiring(t *testing.T) {
 	testutil.FailErr(t, "claim worker branch", err)
 	workerReader, err := prompts.DeclaredReader(nil, "implement")
 	testutil.FailErr(t, "DeclaredReader worker", err)
-	workerBlock, ok := engine.WorkerBoard(workercontext.WithJob(ctx, f.jobB), f.childB, workerReader)
+	workerBlock, ok, _ := engine.WorkerBoard(workercontext.WithJob(ctx, f.jobB), f.childB, workerReader)
 	if !ok {
 		t.Fatal("worker request received no board inject")
 	}

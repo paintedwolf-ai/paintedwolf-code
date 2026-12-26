@@ -124,33 +124,33 @@ type i7BoardHook struct {
 	staticEmitted bool
 }
 
-func (b *i7BoardHook) PrependBoardIfChanged(_ context.Context, _ *api.Session, _ prompts.Reader, run api.CoordinatorRunContext) (string, bool) {
+func (b *i7BoardHook) PrependBoardIfChanged(_ context.Context, _ *api.Session, _ prompts.Reader, run api.CoordinatorRunContext) (string, bool, error) {
 	if b.staticBlock != "" {
 		if b.staticEmitted {
-			return "", false
+			return "", false, nil
 		}
 		b.staticEmitted = true
 		b.lastBlock = b.staticBlock
-		return b.staticBlock, true
+		return b.staticBlock, true, nil
 	}
 	if b.targetWrites == 0 || b.orient.writes >= b.targetWrites {
-		return "", false
+		return "", false, nil
 	}
 	phase := run.CurrentPhase
 	if phase == "" {
 		phase = fmt.Sprintf("pass-%d", b.renders)
 	}
 	if b.orientedPhase == phase && b.renders > 0 {
-		return "", false
+		return "", false, nil
 	}
 	b.orientedPhase = phase
 	b.renders++
 	b.lastBlock = fmt.Sprintf("board-%s-%d", phase, b.renders)
-	return b.lastBlock, true
+	return b.lastBlock, true, nil
 }
 
-func (b *i7BoardHook) WorkerBoard(context.Context, *api.Session, prompts.Reader) (string, bool) {
-	return "", false
+func (b *i7BoardHook) WorkerBoard(context.Context, *api.Session, prompts.Reader) (string, bool, error) {
+	return "", false, nil
 }
 
 func (b *i7BoardHook) BoardInjectHash(string) string {

@@ -50,8 +50,8 @@ type ScanGuidanceHook interface {
 }
 
 type BoardPrependHook interface {
-	PrependBoardIfChanged(ctx context.Context, sess *api.Session, reader prompts.Reader, run api.CoordinatorRunContext) (block string, ok bool)
-	WorkerBoard(ctx context.Context, sess *api.Session, reader prompts.Reader) (block string, ok bool)
+	PrependBoardIfChanged(ctx context.Context, sess *api.Session, reader prompts.Reader, run api.CoordinatorRunContext) (block string, ok bool, err error)
+	WorkerBoard(ctx context.Context, sess *api.Session, reader prompts.Reader) (block string, ok bool, err error)
 	BoardInjectHash(sessionID string) string
 	InvalidateOrientation(sessionID string)
 }
@@ -350,7 +350,10 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 		messages = deps.EnrichHistory(sess.ID, messages)
 	}
 	if coordinator && !sess.IsWorkerChild() {
-		messages = contextAssembler.interleaveSourceBriefs(ctx, sess, frame, history, turn, messages)
+		messages, err = contextAssembler.interleaveSourceBriefs(ctx, sess, frame, history, turn, messages)
+		if err != nil {
+			return nil, err
+		}
 		messages = contextAssembler.interleaveViewContexts(ctx, sess, frame, history, turn, messages)
 	}
 	messages = contextAssembler.interleaveSkillGuidance(ctx, sess, frame.Machine.ProfileID, frame, history, turn, messages)

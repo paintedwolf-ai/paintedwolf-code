@@ -56,11 +56,11 @@ func (s *advancingTurnFrameSource) BuildCoordinatorTurnFrame(_ context.Context, 
 
 type advancingBoard struct{}
 
-func (advancingBoard) PrependBoardIfChanged(_ context.Context, _ *api.Session, _ prompts.Reader, run api.CoordinatorRunContext) (string, bool) {
-	return "board phase=" + run.CurrentPhase, true
+func (advancingBoard) PrependBoardIfChanged(_ context.Context, _ *api.Session, _ prompts.Reader, run api.CoordinatorRunContext) (string, bool, error) {
+	return "board phase=" + run.CurrentPhase, true, nil
 }
-func (advancingBoard) WorkerBoard(context.Context, *api.Session, prompts.Reader) (string, bool) {
-	return "", false
+func (advancingBoard) WorkerBoard(context.Context, *api.Session, prompts.Reader) (string, bool, error) {
+	return "", false, nil
 }
 func (advancingBoard) BoardInjectHash(string) string { return "board-v1" }
 func (advancingBoard) InvalidateOrientation(string)  {}

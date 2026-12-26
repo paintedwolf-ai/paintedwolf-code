@@ -19,16 +19,16 @@ type orientOnceBoard struct {
 	renders  int
 }
 
-func (b *orientOnceBoard) PrependBoardIfChanged(context.Context, *api.Session, prompts.Reader, api.CoordinatorRunContext) (string, bool) {
+func (b *orientOnceBoard) PrependBoardIfChanged(context.Context, *api.Session, prompts.Reader, api.CoordinatorRunContext) (string, bool, error) {
 	if b.oriented {
-		return "", false
+		return "", false, nil
 	}
 	b.oriented = true
 	b.renders++
-	return fmt.Sprintf("board render %d", b.renders), true
+	return fmt.Sprintf("board render %d", b.renders), true, nil
 }
-func (b *orientOnceBoard) WorkerBoard(context.Context, *api.Session, prompts.Reader) (string, bool) {
-	return "", false
+func (b *orientOnceBoard) WorkerBoard(context.Context, *api.Session, prompts.Reader) (string, bool, error) {
+	return "", false, nil
 }
 func (b *orientOnceBoard) BoardInjectHash(string) string { return "board-hash" }
 func (b *orientOnceBoard) InvalidateOrientation(string)  { b.oriented = false }

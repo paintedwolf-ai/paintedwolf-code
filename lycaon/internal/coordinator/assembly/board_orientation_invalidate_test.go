@@ -48,16 +48,16 @@ func TestBoardEngineInvalidateOrientationForcesReinject(t *testing.T) {
 	ctx := context.Background()
 	reader := invalidateTestCoordReader(t)
 	sess := &api.Session{ID: "s1", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), AgentType: "coordinator"}
-	block, ok := engine.PrependBoardIfChanged(ctx, sess, reader, api.CoordinatorRunContext{CurrentPhase: "plan"})
+	block, ok, _ := engine.PrependBoardIfChanged(ctx, sess, reader, api.CoordinatorRunContext{CurrentPhase: "plan"})
 	if !ok || !strings.Contains(block, "Repo: stub") {
 		t.Fatalf("first inject missing: ok=%v block=%q", ok, block)
 	}
-	block2, ok2 := engine.PrependBoardIfChanged(ctx, sess, reader, api.CoordinatorRunContext{CurrentPhase: "plan"})
+	block2, ok2, _ := engine.PrependBoardIfChanged(ctx, sess, reader, api.CoordinatorRunContext{CurrentPhase: "plan"})
 	if ok2 {
 		t.Fatalf("expected no second inject, got %q", block2)
 	}
 	engine.InvalidateOrientation(sess.ID)
-	block3, ok3 := engine.PrependBoardIfChanged(ctx, sess, reader, api.CoordinatorRunContext{CurrentPhase: "plan"})
+	block3, ok3, _ := engine.PrependBoardIfChanged(ctx, sess, reader, api.CoordinatorRunContext{CurrentPhase: "plan"})
 	if !ok3 || !strings.Contains(block3, "Repo: stub") {
 		t.Fatalf("expected reinject after invalidate: ok=%v block=%q", ok3, block3)
 	}
@@ -74,7 +74,7 @@ func TestBoardEngineReinjectsForEachWorkflowRun(t *testing.T) {
 		if !engine.BoardWillForceInject(ctx, sess, run) {
 			t.Fatalf("run %q did not predict orientation injection", runID)
 		}
-		block, ok := engine.PrependBoardIfChanged(ctx, sess, reader, run)
+		block, ok, _ := engine.PrependBoardIfChanged(ctx, sess, reader, run)
 		if !ok || !strings.Contains(block, "Repo: stub") {
 			t.Fatalf("run %q missing orientation: ok=%v block=%q", runID, ok, block)
 		}
@@ -86,7 +86,7 @@ func TestBoardEngineReinjectsForEachWorkflowRun(t *testing.T) {
 		if engine.BoardWillForceInject(ctx, sess, run) {
 			t.Fatalf("stable run %q predicted redundant injection", runID)
 		}
-		if block, ok := engine.PrependBoardIfChanged(ctx, sess, reader, run); ok {
+		if block, ok, _ := engine.PrependBoardIfChanged(ctx, sess, reader, run); ok  {
 			t.Fatalf("stable run %q repeated orientation: %q", runID, block)
 		}
 	}
