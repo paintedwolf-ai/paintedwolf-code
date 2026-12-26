@@ -34,6 +34,11 @@ var Family = invariants.Family{Name: "closure", Invariants: []invariants.Invaria
 		{Key: "Version", Reason: "the schema version LoadCaps checks"},
 	}, Check: summarizeCapsAreRead},
 	{Name: "event-topics-have-publish-sites", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "EventTopic")}, Check: eventTopicsHavePublishSites},
+	{Name: "revisioned-event-topics-never-regress", Anchors: []invariants.Anchor{
+		invariants.Decl("pkg/api", "EventTopic"),
+		invariants.File("docs/openapi/vocab/EventTopic.yaml"),
+		invariants.Decl("internal/events", "PublishKey"),
+	}, Check: revisionedEventTopicsNeverRegress},
 	{Name: "scanner-assets-live-where-the-host-reads-them", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/runtime/scanners")}, Check: scannerAssetsLiveWhereTheHostReadsThem},
 	{Name: "launch-workflows-are-in-the-product-catalog", Anchors: []invariants.Anchor{invariants.Decl("internal/workflow/catalog", "Resolver.ListResolved")}, Check: launchWorkflowsAreInTheProductCatalog},
 	{Name: "ambient-attach-is-a-bijection", Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "ValidateAmbientAttachBijection")}, Check: ambientAttachIsABijection},

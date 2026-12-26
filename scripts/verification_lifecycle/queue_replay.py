@@ -419,17 +419,33 @@ def compare(path, checkouts):
         yield {"ticket": ticket, **row, "after": after[ticket]["wait"]}
 
 
+def _module_inside(module, root):
+    paths = []
+    mod_file = getattr(module, "__file__", None)
+    if mod_file:
+        paths.append(mod_file)
+    mod_path = getattr(module, "__path__", None)
+    if mod_path:
+        paths.extend(mod_path)
+    for raw in paths:
+        try:
+            Path(raw).resolve().relative_to(root)
+            return True
+        except (OSError, ValueError, TypeError):
+            continue
+    return False
+
+
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--project":
-        replaying_scripts = str(Path(__file__).resolve().parents[1])
-        sys.path.insert(0, replaying_scripts)
+        replaying_scripts = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(replaying_scripts))
         from verification_lifecycle.queue_trace import operations as replaying_operations, read_trace_full
         parsed_trace = read_trace_full(sys.stdin)
-        for mod_name in list(sys.modules):
-            if mod_name in ("verification_batch", "verification_resources") or mod_name.startswith("verification_lifecycle"):
-                if mod_name != __name__:
-                    sys.modules.pop(mod_name, None)
-        sys.path[:0] = [sys.argv[2]]
+        for mod_name, module in list(sys.modules.items()):
+            if mod_name != __name__ and _module_inside(module, replaying_scripts):
+                sys.modules.pop(mod_name, None)
+        sys.path[0] = sys.argv[2]
         print(json.dumps(replay(None, parsed_trace=parsed_trace, operations_fn=replaying_operations)))
         return
     parser = argparse.ArgumentParser(description=__doc__)

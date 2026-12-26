@@ -415,7 +415,7 @@ class Reservation:
     def __init__(self, queue, lock_file, batch, name, spec, requested, order=None, *,
                  flexible=False, metadata=None):
         """`order` is the arrival of the request this work serves; it defaults to now."""
-        from verification_lifecycle.memory import operation_floor_mib, operation_memory_charge
+        from verification_lifecycle.memory import host_memory_mib, operation_floor_mib, operation_memory_charge
         self.queue = queue
         self.lock_file = lock_file
         created = time.time_ns()
@@ -433,6 +433,7 @@ class Reservation:
             self.entry["memory_floor_mib"] = floor_mib
         charge_mib, charge_source = operation_memory_charge(
             self.entry, profile_demand, memory_history=read_memory_peaks(queue),
+            total_mib=host_memory_mib().get("total_mib"),
         )
         self.entry["memory_mib"] = charge_mib
         self.entry["memory_source"] = charge_source
@@ -473,13 +474,14 @@ class Reservation:
         """Lower only this running stage's worker count. Its locks and lease stay in force."""
         if not 0 < remaining < self.entry["workers"]:
             return
-        from verification_lifecycle.memory import operation_memory_charge
+        from verification_lifecycle.memory import host_memory_mib, operation_memory_charge
         with self.queue.locked():
             if self.entry["state"] == "running" and "terminal_settlement" not in self.entry:
                 self.entry["workers"] = remaining
                 charge_mib, charge_source = operation_memory_charge(
                     {**self.entry, "state": "queued"}, remaining,
                     memory_history=read_memory_peaks(self.queue),
+                    total_mib=host_memory_mib().get("total_mib"),
                 )
                 self.entry["memory_mib"] = charge_mib
                 self.entry["memory_source"] = charge_source

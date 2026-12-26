@@ -67,15 +67,15 @@ class MemoryAdmissionTests(unittest.TestCase):
         self.assertEqual(system_reserve_mib(8 * MIB_PER_GIB), 2048)
         self.assertEqual(memory_budget_mib(8 * MIB_PER_GIB), 6144)
         # Seed floors match unified memory constants.
-        self.assertEqual(SEED_MEMORY_FLOORS_MIB["arch-lint:changes"], 12 * MIB_PER_GIB)
-        self.assertEqual(SEED_MEMORY_FLOORS_MIB["arch-lint:report"], 12 * MIB_PER_GIB)
+        self.assertEqual(SEED_MEMORY_FLOORS_MIB["arch-lint:changes"], 7 * MIB_PER_GIB)
+        self.assertEqual(SEED_MEMORY_FLOORS_MIB["arch-lint:report"], 7 * MIB_PER_GIB)
         self.assertEqual(SEED_MEMORY_FLOORS_MIB["lint:full"], LINT_FULL_INITIAL_MIB)
         self.assertEqual(SEED_MEMORY_FLOORS_MIB["lint:full"], 11 * MIB_PER_GIB)
         self.assertEqual(MEMORY_PER_WORKER_MIB, 2 * MIB_PER_GIB)
 
         # Charge is max(2 GiB * workers, floor) and records source.
         charge, src = operation_memory_charge({"name": "arch-lint:changes", "workers": 3}, 3)
-        self.assertEqual((charge, src), (12 * MIB_PER_GIB, "seed_floor"))
+        self.assertEqual((charge, src), (7 * MIB_PER_GIB, "seed_floor"))
         charge, src = operation_memory_charge({"name": "lint:full", "workers": 6}, 6)
         self.assertEqual((charge, src), (12 * MIB_PER_GIB, "worker_default"))
         charge, src = operation_memory_charge({"name": "lint:full", "workers": 2}, 2)
@@ -84,11 +84,11 @@ class MemoryAdmissionTests(unittest.TestCase):
         self.assertEqual((charge, src), (6 * MIB_PER_GIB, "worker_default"))
 
     def test_30gib_host_blocks_third_stage_in_both_request_orders_and_resumes_on_release(self):
-        # 30 GiB host (budget 25.5 GiB): arch-lint (12 GiB), lint:full (12 GiB at 6w), fixed stage (6 GiB at 3w).
-        # Order A: arch-lint + lint:full running (24 GiB), then fixed 6 GiB stage waits until one finishes.
-        mem_30 = _mem(30, 28, rss={})
+        # 26 GiB host (budget 22.1 GiB): arch-lint (7 GiB), lint:full (12 GiB at 6w), fixed stage (6 GiB at 3w).
+        # Order A: arch-lint + lint:full running (19 GiB), then fixed 6 GiB stage waits until one finishes.
+        mem_26 = _mem(26, 24, rss={})
         with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared"}), \
-                patch("verification_lifecycle.admission.host_memory_mib", return_value=mem_30):
+                patch("verification_lifecycle.admission.host_memory_mib", return_value=mem_26):
             with resources.Reservation(self.queue, execution.lock_file, "b1", "arch-lint:changes",
                                        {"locks": ["go"], "shared_locks": ["go"], "workers": 3}, 12, order=1) as arch, \
                     resources.Reservation(self.queue, execution.lock_file, "b2", "lint:full",
@@ -96,13 +96,13 @@ class MemoryAdmissionTests(unittest.TestCase):
                     resources.Reservation(self.queue, execution.lock_file, "b3", "test:digest",
                                           {"locks": ["go"], "shared_locks": ["go"], "workers": 3}, 12, order=3) as fixed:
                 self.assertTrue(arch.try_acquire())
-                self.assertEqual(arch.entry["memory_mib"], 12 * MIB_PER_GIB)
+                self.assertEqual(arch.entry["memory_mib"], 7 * MIB_PER_GIB)
                 self.assertEqual(arch.entry["memory_source"], "seed_floor")
-                mem_30["operation_rss_mib"] = {arch.entry["ticket"]: 4096}
+                mem_26["operation_rss_mib"] = {arch.entry["ticket"]: 4096}
                 self.assertTrue(full.try_acquire())
                 self.assertEqual(full.entry["memory_mib"], 12 * MIB_PER_GIB)
                 # Lint memory is included when admitting a different kind of work (go stage).
-                mem_30["operation_rss_mib"][full.entry["ticket"]] = 4096
+                mem_26["operation_rss_mib"][full.entry["ticket"]] = 4096
                 self.assertFalse(fixed.try_acquire())
                 status = batch.status_details(self.queue)
                 fixed_op = next(op for op in status["operations"] if op["ticket"] == fixed.entry["ticket"])
@@ -111,14 +111,14 @@ class MemoryAdmissionTests(unittest.TestCase):
                 self.assertEqual(fixed_op["first_blocker"]["memory_reason"], "budget")
                 # Release lint:full -> fixed stage now fits and starts.
                 full.__exit__(None, None, None)
-                mem_30["operation_rss_mib"].pop(full.entry["ticket"], None)
+                mem_26["operation_rss_mib"].pop(full.entry["ticket"], None)
                 self.assertTrue(fixed.try_acquire())
                 self.assertEqual(fixed.entry["memory_mib"], 6 * MIB_PER_GIB)
 
-        # Order B: fixed 6 GiB + arch-lint 12 GiB running (18 GiB), then lint:full (12 GiB) waits until release.
-        mem_30_b = _mem(30, 28, rss={})
+        # Order B: fixed 6 GiB + arch-lint 7 GiB running (13 GiB), then lint:full (12 GiB) waits until release.
+        mem_26_b = _mem(26, 24, rss={})
         with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared"}), \
-                patch("verification_lifecycle.admission.host_memory_mib", return_value=mem_30_b):
+                patch("verification_lifecycle.admission.host_memory_mib", return_value=mem_26_b):
             with resources.Reservation(self.queue, execution.lock_file, "b1", "test:digest",
                                        {"locks": ["go"], "shared_locks": ["go"], "workers": 3}, 12, order=1) as fixed, \
                     resources.Reservation(self.queue, execution.lock_file, "b2", "arch-lint:changes",
@@ -126,13 +126,13 @@ class MemoryAdmissionTests(unittest.TestCase):
                     resources.Reservation(self.queue, execution.lock_file, "b3", "lint:full",
                                           {"locks": ["lint"], "shared_locks": [], "workers": 6}, 12, order=3) as full:
                 self.assertTrue(fixed.try_acquire())
-                mem_30_b["operation_rss_mib"] = {fixed.entry["ticket"]: 2048}
+                mem_26_b["operation_rss_mib"] = {fixed.entry["ticket"]: 2048}
                 self.assertTrue(arch.try_acquire())
-                mem_30_b["operation_rss_mib"][arch.entry["ticket"]] = 4096
+                mem_26_b["operation_rss_mib"][arch.entry["ticket"]] = 4096
                 self.assertFalse(full.try_acquire())
                 # Release arch-lint -> lint:full now starts cleanly.
                 arch.__exit__(None, None, None)
-                mem_30_b["operation_rss_mib"].pop(arch.entry["ticket"], None)
+                mem_26_b["operation_rss_mib"].pop(arch.entry["ticket"], None)
                 self.assertTrue(full.try_acquire())
 
     def test_flexible_stage_chooses_largest_width_fitting_memory_and_prevents_starvation(self):
@@ -221,44 +221,49 @@ class MemoryAdmissionTests(unittest.TestCase):
         self.assertEqual(missing["admission_state"], "admissible")
 
     def test_observed_peak_history_requires_five_clean_samples_and_uses_p95_times_125(self):
+        total_32 = 32 * MIB_PER_GIB
         # Partial/invalid observations are ignored.
         for bad in (None, 0, -100, float("nan"), float("inf")):
-            history.record_memory_peak(self.queue, "lint:full", "linux", 4, bad)
+            history.record_memory_peak(self.queue, "lint:full", "linux", 4, bad, total_mib=total_32)
         self.assertEqual(history.read_memory_peaks(self.queue), {})
 
         # 4 samples are not enough to override seed floor.
         for val in (10000, 11000, 12000, 13000):
-            history.record_memory_peak(self.queue, "lint:full", "linux", 4, val)
+            history.record_memory_peak(self.queue, "lint:full", "linux", 4, val, total_mib=total_32)
         peaks = history.read_memory_peaks(self.queue)
         charge, src = operation_memory_charge({"name": "lint:full", "workers": 4}, 4,
-                                              memory_history=peaks, platform_name="linux")
+                                              memory_history=peaks, platform_name="linux", total_mib=total_32)
         self.assertEqual((charge, src), (LINT_FULL_INITIAL_MIB, "seed_floor"))
 
         # 5th sample activates ceil(1.25 * nearest-rank p95) = ceil(1.25 * 14000) = 17500.
-        history.record_memory_peak(self.queue, "lint:full", "linux", 4, 14000)
+        history.record_memory_peak(self.queue, "lint:full", "linux", 4, 14000, total_mib=total_32)
         peaks = history.read_memory_peaks(self.queue)
         charge, src = operation_memory_charge({"name": "lint:full", "workers": 4}, 4,
-                                              memory_history=peaks, platform_name="linux")
+                                              memory_history=peaks, platform_name="linux", total_mib=total_32)
         self.assertEqual((charge, src), (17500, "observed_peak"))
+
+        # Reading history without total_mib never probes host_memory_mib().
+        with patch("verification_lifecycle.memory.host_memory_mib", side_effect=AssertionError("must not probe")):
+            self.assertEqual(history.memory_peak_samples(peaks, "lint:full", "linux", 4), [])
 
         # Different width or platform does not reuse width-4 linux peaks.
         charge_w2, src_w2 = operation_memory_charge({"name": "lint:full", "workers": 2}, 2,
-                                                    memory_history=peaks, platform_name="linux")
+                                                    memory_history=peaks, platform_name="linux", total_mib=total_32)
         self.assertEqual((charge_w2, src_w2), (LINT_FULL_INITIAL_MIB, "seed_floor"))
         charge_mac, src_mac = operation_memory_charge({"name": "lint:full", "workers": 4}, 4,
-                                                      memory_history=peaks, platform_name="darwin")
+                                                      memory_history=peaks, platform_name="darwin", total_mib=total_32)
         self.assertEqual((charge_mac, src_mac), (LINT_FULL_INITIAL_MIB, "seed_floor"))
 
         # Seed floor remains lower bound even when observed peaks are smaller.
         for _ in range(6):
-            history.record_memory_peak(self.queue, "arch-lint:changes", "linux", 3, 2000)
+            history.record_memory_peak(self.queue, "arch-lint:changes", "linux", 3, 2000, total_mib=total_32)
         peaks = history.read_memory_peaks(self.queue)
         charge_arch, src_arch = operation_memory_charge({"name": "arch-lint:changes", "workers": 3}, 3,
-                                                        memory_history=peaks, platform_name="linux")
-        self.assertEqual((charge_arch, src_arch), (12 * MIB_PER_GIB, "seed_floor"))
+                                                        memory_history=peaks, platform_name="linux", total_mib=total_32)
+        self.assertEqual((charge_arch, src_arch), (7 * MIB_PER_GIB, "seed_floor"))
 
     def test_tiny_host_rejects_unschedulable_before_enqueue_and_terminates_existing_requests(self):
-        # 8 GiB tiny host: budget = 6 GiB. arch-lint (12 GiB) cannot fit even alone.
+        # 8 GiB tiny host: budget = 6 GiB. arch-lint (7 GiB) cannot fit even alone.
         mem_8 = _mem(8, 7, rss={})
         with patch.dict(os.environ, {"PW_TEST_CAPACITY": "4", "PW_TEST_HOST": "shared"}), \
                 patch("verification_lifecycle.admission.host_memory_mib", return_value=mem_8):
@@ -278,7 +283,7 @@ class MemoryAdmissionTests(unittest.TestCase):
                     res.acquire(lambda: True)
                 self.assertEqual(ctx.exception.blocker["kind"], "unschedulable")
                 self.assertTrue(ctx.exception.blocker["permanent"])
-                self.assertEqual(ctx.exception.blocker["required_memory_mib"], 12 * MIB_PER_GIB)
+                self.assertEqual(ctx.exception.blocker["required_memory_mib"], 7 * MIB_PER_GIB)
 
             # 3. Existing standalone Lease.acquire terminates with UnschedulableError.
             with execution.Lease(self.queue, "lint:full", 4, {"kind": "invocation"}) as lease, \
@@ -305,7 +310,7 @@ class MemoryAdmissionTests(unittest.TestCase):
                 with patch.dict(os.environ, PW_TEST_RESOURCE_FD=str(parent_res.file.fileno())):
                     inherited = self.queue.inherited_admission(parent)
                 self.assertEqual(inherited["workers"], 3)
-                self.assertEqual(inherited["memory_mib"], 12 * MIB_PER_GIB)
+                self.assertEqual(inherited["memory_mib"], 7 * MIB_PER_GIB)
                 self.assertEqual(inherited["memory_source"], "seed_floor")
 
             # 2. Legacy running reservation (missing memory_mib & scheduler_revision) is charged conservatively,
@@ -314,9 +319,9 @@ class MemoryAdmissionTests(unittest.TestCase):
                          "locks": ["lint"], "shared_locks": [], "order": 1}
             cand = {"ticket": "new-1", "name": "arch-lint:changes", "state": "queued", "workers": 3,
                     "locks": ["go"], "shared_locks": ["go"], "order": 2}
-            # legacy lint:full (11 GiB seed) + arch-lint (12 GiB) = 23 GiB > 20.4 GiB budget on 24 GiB host.
+            # legacy lint:full (11 GiB seed) + arch-lint (7 GiB) = 18 GiB > 17 GiB budget on 20 GiB host.
             dec_legacy = decide_operation(cand, [legacy_ok, cand], capacity_limit=12,
-                                          memory=_mem(24, 22, rss={"leg-1": 2048}), dedicated=False)
+                                          memory=_mem(20, 18, rss={"leg-1": 2048}), dedicated=False)
             self.assertEqual(dec_legacy["admission_state"], "blocked")
             self.assertEqual(dec_legacy["first_blocker"]["memory_reason"], "budget")
 

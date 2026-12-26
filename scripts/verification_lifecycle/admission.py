@@ -143,14 +143,16 @@ def memory_context(memory=None, *, pressure=None, dedicated=None, operations=Non
     }
 
 
-def effective_operation_resources(operation, *, memory_history=None):
+def effective_operation_resources(operation, *, memory_history=None, total_mib=None):
     """Return effective floor, requested maximum, active grant, and memory charge for one operation."""
     requested_max = operation.get("requested_max", operation.get("workers"))
     workers = operation.get("workers")
     charge_mib = None
     charge_source = operation.get("memory_source")
     if type(workers) is int and workers >= 1:
-        charge_mib, charge_source = operation_memory_charge(operation, memory_history=memory_history)
+        charge_mib, charge_source = operation_memory_charge(
+            operation, memory_history=memory_history, total_mib=total_mib,
+        )
     return {
         "requested_max": requested_max,
         "effective_min": minimum(operation) if workers is not None else None,
@@ -160,11 +162,13 @@ def effective_operation_resources(operation, *, memory_history=None):
     }
 
 
-def normalize_admission(spec, *, memory_history=None):
+def normalize_admission(spec, *, memory_history=None, total_mib=None):
     """Return a normalized admission view with explicit floor, requested maximum, and memory charge."""
     workers = spec["workers"]
     requested_max = spec.get("requested_max", workers)
-    charge_mib, charge_source = operation_memory_charge(spec, workers, memory_history=memory_history)
+    charge_mib, charge_source = operation_memory_charge(
+        spec, workers, memory_history=memory_history, total_mib=total_mib,
+    )
     normalized = {
         "locks": list(spec.get("locks", ())),
         "shared_locks": list(spec.get("shared_locks", ())),
@@ -292,8 +296,9 @@ def check_memory_fit(cand_charge_mib, cand_source, running, mem_ctx, *, memory_h
                 "required_memory_mib": cand_charge_mib,
                 "memory_source": cand_source,
             }
+    total_mib = mem_ctx.get("total_mib")
     running_charges = [
-        (op, operation_memory_charge(op, memory_history=memory_history)[0])
+        (op, operation_memory_charge(op, memory_history=memory_history, total_mib=total_mib)[0])
         for op in running
     ]
     charged_mib = sum(charge for _, charge in running_charges)
@@ -640,7 +645,7 @@ def host_snapshot(entries, operations, *, paused=False, capacity_limit=None, bat
         memory=memory, pressure=pressure, dedicated=dedicated, operations=operations,
     )
     charged_mib = sum(
-        operation_memory_charge(op, memory_history=memory_history)[0]
+        operation_memory_charge(op, memory_history=memory_history, total_mib=ctx.get("total_mib"))[0]
         for op in running_ops if not is_unclassifiable_legacy(op)
     )
     free_memory_mib = max(0, ctx["budget_mib"] - charged_mib) if ctx["budget_mib"] is not None else None
@@ -704,7 +709,9 @@ def decide_operation(candidate, operations, *, capacity_limit=None, paused=None,
                                      dedicated=dedicated, mem_ctx=ctx, io_state=io_state,
                                      platform_name=platform_name, now=now, monotonic=0.0)
     resolved_io = io_state if isinstance(io_state, dict) else snap.get("io_pressure")
-    op_resources = effective_operation_resources(candidate, memory_history=memory_history)
+    op_resources = effective_operation_resources(
+        candidate, memory_history=memory_history, total_mib=ctx.get("total_mib"),
+    )
     base = _decision_base(snap, **op_resources)
     if candidate.get("state") == "running":
         return {"admission_state": "running", "planned_grant": candidate.get("workers"),
@@ -728,8 +735,8 @@ def decide_operation(candidate, operations, *, capacity_limit=None, paused=None,
             **{**base, "memory_mib": chosen["memory_mib"], "memory_source": chosen["memory_source"]}}
 
 
-def _request_bounds(entry, *, memory_history=None):
-    normalized = [normalize_admission(spec, memory_history=memory_history)
+def _request_bounds(entry, *, memory_history=None, total_mib=None):
+    normalized = [normalize_admission(spec, memory_history=memory_history, total_mib=total_mib)
                   for spec in request_admissions_list(entry)]
     if not normalized:
         workers = entry.get("workers")
@@ -755,7 +762,9 @@ def decide_request(entry, entries, operations, *, paused=False, capacity_limit=N
                                      mem_ctx=ctx, io_state=io_state, platform_name=platform_name,
                                      now=now, monotonic=0.0)
     resolved_io = io_state if isinstance(io_state, dict) else snap.get("io_pressure")
-    effective_min, requested_max, normalized = _request_bounds(entry, memory_history=memory_history)
+    effective_min, requested_max, normalized = _request_bounds(
+        entry, memory_history=memory_history, total_mib=ctx.get("total_mib"),
+    )
     active = [e for e in entries if e.get("state") == "running" and e.get("kind") == "batch"]
     active_by_ticket = {e["ticket"]: e for e in active}
     assigned_map = {member: e["ticket"] for e in active for member in e.get("members", [])}

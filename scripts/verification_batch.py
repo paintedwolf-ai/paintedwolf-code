@@ -38,7 +38,7 @@ from verification_lifecycle.io_pressure import (
     read_warm_builds,
     record_io_sample,
 )
-from verification_lifecycle.memory import operation_floor_mib, operation_memory_charge
+from verification_lifecycle.memory import host_memory_mib, operation_floor_mib, operation_memory_charge
 from verification_lifecycle.grants import minimum
 from verification_health import annotate, identity, owner_identity, report
 from artifact_paths import artifact_root, run_root
@@ -214,7 +214,9 @@ def status_details(queue):
                                        entries=status["runs"], memory_history=memory_history,
                                        mem_ctx=mem_ctx, io_state=io_state, warm_builds=warm_builds,
                                        snapshot=snapshot)
-        operation.update(effective_operation_resources(operation, memory_history=memory_history))
+        operation.update(effective_operation_resources(
+            operation, memory_history=memory_history, total_mib=mem_ctx.get("total_mib"),
+        ))
         operation["scope"] = _operation_scope(operation, run_kinds)
         operation["admission_state"] = op_decision["admission_state"]
         operation["first_blocker"] = op_decision["first_blocker"]
@@ -377,6 +379,7 @@ def request_admissions(queue, plan, requested, environment=None):
     history = read_history(queue)
     memory_history = read_memory_peaks(queue)
     warm_builds = read_warm_builds(queue)
+    total_mib = host_memory_mib().get("total_mib")
     found = {}
     for stage in plan["stages"]:
         spec = stage_profile(queue, stage, data, requested, environment or {})
@@ -390,7 +393,7 @@ def request_admissions(queue, plan, requested, environment=None):
         if floor_mib:
             admission["memory_floor_mib"] = floor_mib
         charge_mib, charge_source = operation_memory_charge(
-            admission, workers, memory_history=memory_history,
+            admission, workers, memory_history=memory_history, total_mib=total_mib,
         )
         admission["memory_mib"] = charge_mib
         admission["memory_source"] = charge_source
