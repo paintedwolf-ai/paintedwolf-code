@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -328,11 +329,11 @@ func TestDispatchedCutsDetectsInvalidationWatermarkAuthorityAndRetainedMutations
 		t.Fatalf("req2 missing summary removal receipt for history:summary:sum-inv: %+v", req2.Provenance.Receipts)
 	}
 
-	// 2. Rendering authority change (recall flipped) emits ReceiptRecoveryChanged.
-	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+	// 2. Rendering authority change (recall flipped via offered tools) emits ReceiptRecoveryChanged.
 	req3, err := svc.FitRequest(ctx, sess, hist2, modelcall.CompletionRequest{
 		Model:      sess.Model,
 		Messages:   hist2,
+		Tools:      []tools.ToolMeta{{Name: "recall"}},
 		Provenance: &modelcall.PromptProvenance{AgentID: "coordinator"},
 	}, &dispatchedHookBudgets{window: 131072}, nil)
 	testutil.FailErr(t, "fit 3", err)
