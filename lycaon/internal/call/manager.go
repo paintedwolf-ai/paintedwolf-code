@@ -5,9 +5,11 @@ import "context"
 
 // ReservationResult is the outcome of file reservation.
 type ReservationResult struct {
-	Reserved []string
-	Added    []string
-	Blocked  []string
+	Reserved   []string
+	Added      []string
+	Blocked    []string
+	BlockedBy  map[string]string
+	ProjectDir string
 }
 
 // ActiveReservation is one held path on the parent session handoff plane.

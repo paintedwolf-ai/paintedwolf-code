@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/call"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
@@ -224,17 +227,54 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 			}
 		}
 	}
-	if m.Touches != nil {
-		m.Touches.RecordTouch(tctx.Identity.WorkerJobID, relPath)
-	}
-	m.RecordUpperWrite(tctx.Identity.WorkerJobID, "", "", tctx.Source.WorkerBranchRoot, tctx.Source.Roots, relPath)
+	jobID := strings.TrimSpace(tctx.Identity.WorkerJobID)
+	m.RecordUpperWrite(jobID, "", "", tctx.Source.WorkerBranchRoot, tctx.Source.Roots, relPath)
 	sessionID := strings.TrimSpace(tctx.Identity.HandoffSessionID)
 	agent := strings.TrimSpace(tctx.Identity.HandoffAgentID)
-	if sessionID == "" || agent == "" || m.calls == nil {
-		return nil
+	var res *call.ReservationResult
+	if sessionID != "" && agent != "" && m.calls != nil {
+		var err error
+		res, err = m.calls.Reserve(ctx, sessionID, []string{relPath}, agent)
+		if err != nil {
+			return err
+		}
 	}
-	_, err := m.calls.Reserve(ctx, sessionID, []string{relPath}, agent)
-	return err
+	projectKey := ""
+	if res != nil && strings.TrimSpace(res.ProjectDir) != "" {
+		projectKey = strings.TrimSpace(res.ProjectDir)
+	} else if pid := strings.TrimSpace(tctx.Identity.ProjectID); pid != "" {
+		projectKey = pid
+	} else if root := strings.TrimSpace(tctx.ActiveRootPath()); root != "" {
+		projectKey = root
+	}
+	var others []string
+	if m.Touches != nil {
+		others = m.Touches.OtherJobs(projectKey, relPath, jobID)
+		m.Touches.RecordProjectTouch(projectKey, jobID, relPath)
+	}
+	if res != nil {
+		if holder := strings.TrimSpace(res.BlockedBy[relPath]); holder != "" && holder != jobID && !slices.Contains(others, holder) {
+			others = append(others, holder)
+		} else if len(others) == 0 && slices.Contains(res.Blocked, relPath) {
+			others = append(others, "other")
+		}
+	}
+	notify := false
+	for _, other := range others {
+		if m.Touches == nil || m.Touches.MarkOverlapNotified(jobID, other, relPath) {
+			notify = true
+		}
+	}
+	if notify && tctx.Effects.Out != nil {
+		tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+			out.Facts = out.Facts.WithRecordOutcomeNotices(guidance.RecordOutcomeNotice{
+				Relation: string(recordrelations.PathReservations),
+				RowID:    relPath,
+				Outcome:  "blocked",
+			})
+		})
+	}
+	return nil
 }
 
 // AfterWorkerWrite refreshes the board so pulse lines show live touches.
