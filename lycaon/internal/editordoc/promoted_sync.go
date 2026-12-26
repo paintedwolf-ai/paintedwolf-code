@@ -88,7 +88,7 @@ func (f filesystemSynchronizer) holdPromotedDocuments(ctx context.Context, p *pr
 	defer s.ops.RUnlock()
 	seen := make(map[PathRef]struct{}, len(refs))
 	for _, ref := range refs {
-		ref = PathRef{RootID: strings.TrimSpace(ref.RootID), Path: strings.TrimSpace(ref.Path)}
+		ref = PathRef{RootID: strings.TrimSpace(ref.RootID), Path: ref.Path}
 		if _, dup := seen[ref]; dup || ref.RootID == "" || ref.Path == "" {
 			continue
 		}
@@ -131,7 +131,7 @@ func (h *promotedDocumentHold) Stage(ctx context.Context, syncs []PromotedDocume
 	targets := make([]target, 0, len(syncs))
 	ids := make([]string, 0, len(syncs))
 	for _, req := range syncs {
-		id, ok := byRef[PathRef{RootID: strings.TrimSpace(req.RootID), Path: strings.TrimSpace(req.Path)}]
+		id, ok := byRef[PathRef{RootID: strings.TrimSpace(req.RootID), Path: req.Path}]
 		if !ok || req.Deleted {
 			continue
 		}
@@ -233,7 +233,7 @@ func (f filesystemSynchronizer) stagePromotedDocument(ctx context.Context, p *pr
 		return nil, PromotedDocumentResult{}, err
 	}
 	ref := PathRef{RootID: d.RootID, Path: d.Path}
-	if ref.RootID != strings.TrimSpace(req.RootID) || ref.Path != strings.TrimSpace(req.Path) {
+	if ref.RootID != strings.TrimSpace(req.RootID) || ref.Path != req.Path {
 		return nil, PromotedDocumentResult{}, nil
 	}
 	read, err := readDocumentSource(p, d)

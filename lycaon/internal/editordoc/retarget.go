@@ -30,8 +30,8 @@ func (l *LifecycleService) PrepareRetarget(ctx context.Context, p *project.Proje
 	now := time.Now().UTC()
 	intent := &retargetRecord{
 		ID: uuid.NewString(), SourceOperationID: plan.OperationID, ProjectID: p.ID, BranchID: p.BranchForRoot(plan.RootID), RootID: plan.RootID,
-		FromPath: filepath.ToSlash(strings.TrimSpace(plan.From)),
-		ToPath:   filepath.ToSlash(strings.TrimSpace(plan.To)),
+		FromPath: filepath.ToSlash(plan.From),
+		ToPath:   filepath.ToSlash(plan.To),
 	}
 	if rootPath(p, plan.RootID) == "" {
 		return "", ErrRootDetached

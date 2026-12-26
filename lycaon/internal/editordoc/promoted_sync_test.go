@@ -344,3 +344,30 @@ func TestEditorSavesOnlyTheSelectedName(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerLandingAfterRename(t *testing.T) {
+	ctx := t.Context()
+	f := newExternalFixture(t, map[string]string{"before.txt": "selected\n", "z": "other\n"})
+	doc := f.open(t, "before.txt")
+	op := uuid.NewString()
+	id, err := f.service.PrepareRetarget(ctx, f.project, projectsource.SourceRenamePlan{OperationID: op, RootID: f.rootID, From: "before.txt", To: " z"})
+	testutil.FailErr(t, "prepare rename", err)
+	mutations := projectsource.NewSourceMutationService(f.store.db, nil)
+	_, err = mutations.Rename(ctx, op, f.project, projectsource.SourceRenameRequest{RootID: f.rootID, From: "before.txt", To: " z"})
+	testutil.FailErr(t, "rename", err)
+	testutil.FailErr(t, "reconcile", f.service.ReconcileRetarget(ctx, id))
+	got, err := f.store.Get(ctx, doc.ID)
+	testutil.FailErr(t, "read renamed document", err)
+	if got.Path != " z" || got.Draft != doc.Draft {
+		t.Fatalf("renamed path %q bytes %q", got.Path, got.Draft)
+	}
+	hold := holdPromoted(t, f, " z")
+	defer hold.Release(ctx, false)
+	f.write(t, " z", "landed\n")
+	results := promote(t, f, hold, promotedSync(f, " z", 2))
+	got, err = f.store.Get(ctx, doc.ID)
+	testutil.FailErr(t, "read promoted document", err)
+	if got.Path != " z" || got.Draft != "landed\n" {
+		t.Fatalf("promoted path %q bytes %q, results %+v", got.Path, got.Draft, results)
+	}
+}
