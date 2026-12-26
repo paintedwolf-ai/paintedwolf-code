@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
+	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -69,6 +70,7 @@ func DeclaredReader(catalog *extpacks.EffectiveCatalog, scopeID string) (Reader,
 		RootCount:      1,
 		HasGit:         true,
 		WebSearch:      true,
+		WorkerLeg:      profileID != CoordinatorProfileID && profileID != editorturn.ToolProfileID,
 		SpawnAllowlist: spawnAllowlist,
 	}, TurnProjection{ProfileID: profileID, SurfaceID: surfaceID, Declared: true})
 }

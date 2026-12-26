@@ -2143,6 +2143,7 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.worker_leg
    type: bool
+   observation: True in a worker's session, which reaches the user only through its coordinator; false in the session the user addresses.
  - name: paintedwolf.workflow_id
    type: string
    diagnostic: true

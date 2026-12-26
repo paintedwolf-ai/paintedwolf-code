@@ -3,7 +3,7 @@ id: SANDBOX_CONTROL_PLANE_DENIED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.path, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.path, paintedwolf.rejection_code, paintedwolf.worker_leg]
 when: paintedwolf.rejection_code == "SANDBOX_CONTROL_PLANE_DENIED"
 effect: block
 x-paintedwolf-category: control-plane
@@ -13,8 +13,8 @@ message: this operation cannot reach the protected path
 what: 'This operation would reach the app''s own state through {{ paintedwolf.path }}.'
 cause: This operation lacks a one-use approval for the exact protected file.
 why: The app uses those files to decide what tools may do.
-fix: For an eligible file, declare the exact read_path or write_root in a command capability request. Use Files or Settings for other protected operations.
-instead: Ask the person to export the needed content or change the app settings.
+fix: For an eligible file, declare the exact read_path or write_root in a command capability request. The person can do other protected operations in Files or Settings.
+instead: Ask the person{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to export the needed content or change the app settings.
 x-paintedwolf-scenarios:
   - id: read_path
     vars:
@@ -31,3 +31,9 @@ x-paintedwolf-scenarios:
       mode: write
       path: ${config_dir}/packs/stock/skills/verify-a-change/SKILL.md
       tool: write
+  - id: worker_leg
+    vars:
+      capability: read_path
+      path: ${config_dir}/approvals.yaml
+      tool: command
+      worker_leg: true

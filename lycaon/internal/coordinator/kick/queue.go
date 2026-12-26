@@ -313,16 +313,18 @@ func (q *sessionKickQueue) dropStaged(item *kickQueueItem) {
 
 func (q *sessionKickQueue) ack(lease uint64) string {
 	q.mu.Lock()
-	defer q.mu.Unlock()
+	var observation DeliveryObservation
+	var subject string
 	if q.staged != nil && q.staged.lease == lease {
-		subject := q.staged.subject
-		if observation := q.staged.meta.observation; observation != nil {
-			observation.Observe()
-		}
+		subject = q.staged.subject
+		observation = q.staged.meta.observation
 		q.staged = nil
-		return subject
 	}
-	return ""
+	q.mu.Unlock()
+	if observation != nil {
+		observation.Observe()
+	}
+	return subject
 }
 
 // latest returns the kick held under latestKey, staged or queued.

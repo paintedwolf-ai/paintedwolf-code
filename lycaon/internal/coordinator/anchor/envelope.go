@@ -1,6 +1,7 @@
 package anchor
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -26,14 +27,14 @@ type Envelope struct {
 	EvidenceDigest          string
 	CommandCompletionDigest string
 	CommandExitObservation  kick.DeliveryObservation
-	// CommandRefusalDigest reports what the kernel refused a running job.
-	CommandRefusalDigest string
-	TopologyOutput       string
-	PromotedPaths        []string
-	ScanID               string
-	ScanStatus           string
-	ScanCategories       string
-	ScanFindingsCount    int
+	// CommandRefusal renders what the kernel refused a command job at delivery time.
+	CommandRefusal    func(context.Context) string
+	TopologyOutput    string
+	PromotedPaths     []string
+	ScanID            string
+	ScanStatus        string
+	ScanCategories    string
+	ScanFindingsCount int
 	// WorkerRoundNotice carries a round notice's measurements.
 	WorkerRoundNotice *kick.WorkerRoundNoticeFacts
 	BatchSeq          int
@@ -71,8 +72,8 @@ func (e Envelope) KickOptions() []kick.KickOption {
 	if e.CommandExitObservation != nil {
 		opts = append(opts, kick.WithDeliveryObservation(e.CommandExitObservation))
 	}
-	if d := strings.TrimSpace(e.CommandRefusalDigest); d != "" {
-		opts = append(opts, kick.WithCommandRefusal(d))
+	if e.CommandRefusal != nil {
+		opts = append(opts, kick.WithCommandRefusal(e.CommandRefusal))
 	}
 	if d := strings.TrimSpace(e.TopologyOutput); d != "" {
 		opts = append(opts, kick.WithTopologyOutput(d))

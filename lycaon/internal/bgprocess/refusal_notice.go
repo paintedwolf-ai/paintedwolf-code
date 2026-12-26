@@ -2,6 +2,7 @@ package bgprocess
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -11,7 +12,20 @@ import (
 // refusalNoticeSettle gathers one burst of refusals into one notice.
 const refusalNoticeSettle = 250 * time.Millisecond
 
-// RefusalNotice reports unshown kernel refusals while the job continues running.
+// refusalWatermark records the highest refusal count delivered to the model.
+// Only advance writes it so no other path can drift from delivered text.
+type refusalWatermark struct{ shown int }
+
+func (w *refusalWatermark) advance(shown int) {
+	if shown > w.shown {
+		w.shown = shown
+	}
+}
+
+func (w refusalWatermark) count() int { return w.shown }
+
+// RefusalNotice identifies a visible running job with unshown kernel refusals.
+// State and refusal details are read live at delivery time.
 type RefusalNotice struct {
 	Handle     string
 	SessionID  string
@@ -21,10 +35,6 @@ type RefusalNotice struct {
 	Mode       JobMode
 	StartedAt  time.Time
 	Stages     []hostcmd.StageResult
-	// Observation carries every refusal so far.
-	Observation confine.Observation
-	// Unshown counts the refusals no earlier result showed.
-	Unshown int
 }
 
 // RefusalPublisher receives refusal notices for visible running jobs.
@@ -41,6 +51,9 @@ func (r *Output) watchRefusals(ctx context.Context, proc *Process) {
 func (r *Output) refusalObserved(ctx context.Context, proc *Process) {
 	r.jobs.mu.Lock()
 	defer r.jobs.mu.Unlock()
+	if ctx != nil {
+		proc.refusalCtx = ctx
+	}
 	if r.refused == nil || proc.refusalNotice != nil || !proc.running {
 		return
 	}
@@ -50,15 +63,15 @@ func (r *Output) refusalObserved(ctx context.Context, proc *Process) {
 func (r *Output) publishRefusals(ctx context.Context, proc *Process) {
 	r.jobs.mu.Lock()
 	proc.refusalNotice = nil
-	refusals := proc.confinementLocked().Refusals()
 	r.jobs.mu.Unlock()
-	r.publishRefusalSnapshot(ctx, proc, refusals)
+	r.offerRefusals(ctx, proc)
 }
 
-func (r *Output) publishRefusalSnapshot(ctx context.Context, proc *Process, refusals confine.SandboxRefusals) {
+func (r *Output) offerRefusals(ctx context.Context, proc *Process) {
 	r.jobs.mu.Lock()
 	// Silent foreground jobs report refusals in their tool result.
-	if r.refused == nil || proc.silent || proc.discarded || !proc.running || len(refusals.Refusals) <= proc.refusalsShown {
+	if r.refused == nil || proc.silent || proc.discarded || !proc.running ||
+		len(proc.confinementLocked().Refusals().Refusals) <= proc.refusals.count() {
 		r.jobs.mu.Unlock()
 		return
 	}
@@ -66,32 +79,46 @@ func (r *Output) publishRefusalSnapshot(ctx context.Context, proc *Process, refu
 		Handle: proc.Handle, SessionID: proc.SessionID, ProjectID: proc.ProjectID,
 		OriginTool: proc.originTool, ToolCallID: proc.toolCallID, Mode: proc.mode,
 		StartedAt: proc.startedAt, Stages: append([]hostcmd.StageResult(nil), proc.Stages...),
-		Unshown: len(refusals.Refusals) - proc.refusalsShown,
 	}
-	proc.refusalsShown = len(refusals.Refusals)
-	confinement, publish := proc.confinementLocked(), r.refused
+	publish := r.refused
 	r.jobs.mu.Unlock()
-	notice.Observation = confine.StampRefusal(notice.OriginTool, notice.SessionID, confinement.Boundary, confine.RefusalContext{
-		MediatedNetwork:        confinement.Network(),
-		RemotePackageExecution: confinement.Report.RemotePackageExecution,
-		Running:                true,
-		Refusals:               refusals,
-	}).Observation
 	publish(ctx, notice)
 }
 
-// NoteRefusalsShown advances the notice watermark after a tool result.
+// NoteRefusalsShown advances the delivery watermark after a tool result.
 func (r *Output) NoteRefusalsShown(sessionID, handle string, shown int) {
 	proc, err := r.jobs.lookup(sessionID, handle)
 	if err != nil || proc == nil {
 		return
 	}
 	r.jobs.mu.Lock()
-	proc.refusalsShown = max(proc.refusalsShown, shown)
+	proc.refusals.advance(shown)
 	r.jobs.mu.Unlock()
 }
 
-// UnshownRefusals counts the job's refusals no result or notice has shown.
+// ConfirmRefusalsDelivered records that a refusal report containing shown
+// refusals reached the model. If the running job already accumulated more
+// refusals than that report held, it immediately offers a notice for the rest.
+func (r *Output) ConfirmRefusalsDelivered(sessionID, handle string, shown int) {
+	proc, err := r.jobs.lookup(sessionID, handle)
+	if err != nil || proc == nil {
+		return
+	}
+	r.jobs.mu.Lock()
+	proc.refusals.advance(shown)
+	hasMore := r.refused != nil && proc.running && !proc.silent && !proc.discarded &&
+		len(proc.confinementLocked().Refusals().Refusals) > proc.refusals.count()
+	ctx := proc.refusalCtx
+	r.jobs.mu.Unlock()
+	if hasMore {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		r.offerRefusals(ctx, proc)
+	}
+}
+
+// UnshownRefusals counts the job's refusals no delivered result or notice has shown.
 func (r *Output) UnshownRefusals(sessionID, handle string) int {
 	proc, err := r.jobs.lookup(sessionID, handle)
 	if err != nil || proc == nil {
@@ -99,5 +126,36 @@ func (r *Output) UnshownRefusals(sessionID, handle string) int {
 	}
 	r.jobs.mu.Lock()
 	defer r.jobs.mu.Unlock()
-	return max(0, len(proc.confinementLocked().Refusals().Refusals)-proc.refusalsShown)
+	return max(0, len(proc.confinementLocked().Refusals().Refusals)-proc.refusals.count())
+}
+
+func stampRefusalObservation(originTool, sessionID string, running bool, confinement JobConfinement, refusals confine.SandboxRefusals) confine.Observation {
+	return confine.StampRefusal(originTool, sessionID, confinement.Boundary, confine.RefusalContext{
+		MediatedNetwork:        confinement.Network(),
+		RemotePackageExecution: confinement.Report.RemotePackageExecution,
+		Running:                running,
+		Refusals:               refusals,
+	}).Observation
+}
+
+// RefusalObservation returns the job's current confinement refusals, total
+// refusal count, and unshown refusal count for live delivery-time rendering.
+func (r *Registry) RefusalObservation(sessionID, handle string) (obs confine.Observation, total, unshown int, ok bool) {
+	if r == nil {
+		return confine.Observation{}, 0, 0, false
+	}
+	r.jobs.mu.Lock()
+	proc := r.jobs.sessions[strings.TrimSpace(sessionID)][strings.TrimSpace(handle)]
+	if proc == nil {
+		r.jobs.mu.Unlock()
+		return confine.Observation{}, 0, 0, false
+	}
+	originTool, procSessionID, running := proc.originTool, proc.SessionID, proc.running
+	confinement := proc.confinementLocked()
+	refusals := confinement.Refusals()
+	shown := proc.refusals.count()
+	r.jobs.mu.Unlock()
+	total = len(refusals.Refusals)
+	unshown = max(0, total-shown)
+	return stampRefusalObservation(originTool, procSessionID, running, confinement, refusals), total, unshown, true
 }

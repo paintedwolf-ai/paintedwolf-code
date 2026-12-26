@@ -66,7 +66,9 @@ func newRenderContextErrorHarness(t *testing.T, sessions Sessions, transcripts T
 		frame:           frame,
 		requestReader:   reader,
 	}
-	svc.Bind(kicks, anchor.NewBus(kicks))
+	bus := anchor.NewBus(kicks)
+	bus.SetSessions(testutil.ChatSession)
+	svc.Bind(kicks, bus)
 	testutil.FailErr(t, "install anchor registry", svc.InstallAnchorRegistry())
 	svc.Emit(t.Context(), "sess-1", anchor.ProcessFinished, anchor.Envelope{
 		Subject: "job-1", CommandCompletionDigest: "handle=job-1",

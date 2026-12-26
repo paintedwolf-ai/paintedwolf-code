@@ -102,6 +102,18 @@ func (h *History[T]) Await(ctx context.Context, id string) (T, error) {
 	}
 }
 
+// Current returns the record's latest published value.
+func (h *History[T]) Current(id string) (T, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e := h.records[id]
+	if e == nil {
+		var zero T
+		return zero, false
+	}
+	return e.value, true
+}
+
 func (h *History[T]) Snapshot() []T {
 	h.mu.Lock()
 	defer h.mu.Unlock()
