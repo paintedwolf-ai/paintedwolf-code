@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -33,20 +32,14 @@ func TestHardenedEngineEditsADocument(t *testing.T) {
 	engine := hardenedCopy(t, sharedServeBin, filepath.Join(install, "pw"))
 	hardenedCopy(t, core, filepath.Join(install, "pw-document-core"))
 
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	testutil.FailErr(t, "reserve port", err)
-	addr := ln.Addr().String()
-	testutil.FailErr(t, "release port", ln.Close())
-
 	const token = "lycaon-hardened-smoke-token"
 	proc := exec.CommandContext(t.Context(), engine, "serve", "--db", filepath.Join(t.TempDir(), "smoke.db"))
 	proc.Dir = smokeModuleRoot
 	// The engine finds its core beside itself, as an installed app does.
 	proc.Env = append(withoutEnv(os.Environ(), "LYCAON_DOCUMENT_CORE_BINARY"),
-		"LYCAON_ADDR="+addr, "LYCAON_API_TOKEN="+token, "LYCAON_LLM_MOCK=1")
-	child := startSmokeProcess(t, proc)
-	baseURL := "http://" + addr
-	child.waitForHealth(t, baseURL)
+		"LYCAON_API_TOKEN="+token, "LYCAON_LLM_MOCK=1")
+	child := startSmokeEngine(t, proc)
+	baseURL := child.waitForReady(t)
 
 	projectDir := t.TempDir()
 	testutil.FailErr(t, "write project file", os.WriteFile(filepath.Join(projectDir, "notes.txt"), []byte("before\n"), 0o600))
