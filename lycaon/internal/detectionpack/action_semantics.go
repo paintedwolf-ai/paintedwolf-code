@@ -46,9 +46,21 @@ type actionSemanticsDocument struct {
 // explicitEndpoints are the command options, tool argument paths and
 // environment variables whose value names the endpoint an action reaches.
 type explicitEndpoints struct {
-	Options       []string `yaml:"options"`
-	ArgumentPaths []string `yaml:"argument_paths"`
-	Environment   []string `yaml:"environment"`
+	Options       []string              `yaml:"options"`
+	ArgumentPaths []string              `yaml:"argument_paths"`
+	Environment   []environmentEndpoint `yaml:"environment"`
+}
+
+// environmentEndpoint is a variable that names the endpoint of the programs
+// that read it.
+type environmentEndpoint struct {
+	Programs []string `yaml:"programs"`
+	Variable string   `yaml:"variable"`
+	// PerService marks a variable whose name with _<SERVICE> appended replaces it
+	// for that service.
+	PerService bool `yaml:"per_service"`
+	// DisabledBy names a variable that makes the programs ignore this one.
+	DisabledBy string `yaml:"disabled_by"`
 }
 
 type actionMappingYAML struct {
@@ -141,6 +153,11 @@ func parseActionSemantics(data []byte, source string) ([]actionMapping, explicit
 	declared := len(endpoints.Options)+len(endpoints.ArgumentPaths)+len(endpoints.Environment) > 0
 	if declared != (source == "bundled") {
 		return nil, explicitEndpoints{}, fmt.Errorf("%s action semantics: explicit_endpoints are declared by the bundled file only, and it must declare them", source)
+	}
+	for i, endpoint := range endpoints.Environment {
+		if endpoint.Variable == "" || len(endpoint.Programs) == 0 {
+			return nil, explicitEndpoints{}, fmt.Errorf("%s explicit_endpoints.environment[%d] needs a variable and the programs that read it", source, i)
+		}
 	}
 	seen := map[string]struct{}{}
 	out := make([]actionMapping, 0, len(document.Mappings))

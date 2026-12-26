@@ -3,8 +3,8 @@
 # add provider-specific identities in detection-action-semantics.yaml.
 version: 1
 # Where an action declares the endpoint it reaches: command options, tool
-# argument paths and environment variables. Effect reach classifies the first
-# declared value; an action declaring none keeps its unproven reach.
+# argument paths and environment variables, each with the programs that read it.
+# An action declaring none keeps its unproven reach.
 explicit_endpoints:
   options: ["--endpoint-url", "--endpoint", "--base-url"]
   argument_paths:
@@ -18,11 +18,14 @@ explicit_endpoints:
     - client.endpoint
     - client.base_url
   environment:
-    - AWS_ENDPOINT_URL
-    - AWS_ENDPOINT_URL_S3
-    - AWS_ENDPOINT_URL_IAM
-    - LOCALSTACK_HOSTNAME
-    - LOCALSTACK_HOST
+    - programs: [aws, awslocal]
+      variable: AWS_ENDPOINT_URL
+      per_service: true
+      disabled_by: AWS_IGNORE_CONFIGURED_ENDPOINT_URLS
+    - programs: [awslocal]
+      variable: LOCALSTACK_HOST
+    - programs: [awslocal]
+      variable: LOCALSTACK_HOSTNAME
 mappings:
   - id: structured-financial-charge
     description: Recognizes structured operations that create or capture a charge.

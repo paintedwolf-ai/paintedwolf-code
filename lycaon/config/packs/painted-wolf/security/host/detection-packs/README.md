@@ -133,8 +133,15 @@ Local host-integrity and credential-store rules may intentionally omit that filt
 
 - `awslocal`, or `--endpoint-url` / `--endpoint` / `--base-url` to loopback
 - structured `endpoint_url` / `endpoint` / `base_url` arguments to loopback
-- `AWS_ENDPOINT_URL*` / `LOCALSTACK_HOST*` in the action env pointing at loopback
-- Cargo / npm / PyPI publish or yank/unpublish to a loopback or in-root `file:` registry
+- `aws` and `awslocal` commands whose environment points the called service at
+  loopback: `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_<SERVICE>`, and
+  `LOCALSTACK_HOST*` for `awslocal`. An endpoint for one service says nothing
+  about another, and nothing about other programs
+- Cargo / PyPI publish or yank to a loopback or in-root `file:` registry
+- npm-family publish or unpublish when every registry the client may choose is
+  loopback or in-root: the `--registry` option, `publishConfig` in the package's
+  `package.json`, its scope's registry, and for `npm` the environment and the
+  project `.npmrc`. A scoped package with no visible scope registry is unproven
 - npm/pip/uv registry redirect flags (`--registry`, `--index-url`, `config set registry`, …) to loopback
 - `GOPROXY=…` to loopback
 - every path operand of `rm`, `rmdir`, `unlink`, `shred`, `truncate`, `find`,

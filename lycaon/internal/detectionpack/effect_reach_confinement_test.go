@@ -43,8 +43,8 @@ func TestResolveEffectReachConfinesCargoAndNpmConfigReads(t *testing.T) {
 	if got := ResolveEffectReach("command", map[string]any{
 		"command": "npm publish",
 		"cwd":     outsideDir,
-	}, projectDir, []string{projectDir}); got != EffectReachRemote {
-		t.Fatalf("npm outside cwd reach = %q, want %q", got, EffectReachRemote)
+	}, projectDir, []string{projectDir}); got != EffectReachUnproven {
+		t.Fatalf("npm outside cwd reach = %q, want %q", got, EffectReachUnproven)
 	}
 
 	// Symlink inside project pointing to outside .npmrc must not be followed.
