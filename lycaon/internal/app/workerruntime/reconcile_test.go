@@ -2,6 +2,7 @@ package workerruntime
 
 import (
 	"context"
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -116,6 +119,100 @@ func TestProjectOpenKeepsOnlyReferencedWorkerFolders(t *testing.T) {
 				if keep && (err != nil || string(raw) != id) || !keep && !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("%s keep=%v start=%d bytes=%q err=%v", status, keep, start, raw, err)
 				}
+			}
+		}
+	}
+}
+
+func TestRestartAccountsForEveryFileOfAnEndedJob(t *testing.T) {
+	for _, status := range []api.WorkerMergeStatus{api.WorkerMergeStatusMerged, api.WorkerMergeStatusRejected, api.WorkerMergeStatusOrphaned} {
+		t.Run(string(status), func(t *testing.T) {
+			ctx := t.Context()
+			database := testdbfixture.Open(t, "release.db")
+			testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
+			data := testbaseline.DataDir(t, database)
+			root, project := enginepaths.WorkerBranchesRootUnder(data), t.TempDir()
+			original := bytes.Repeat([]byte("a"), 3<<20)
+			testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(project, "photo"), original, 0o600))
+			for _, modified := range []bool{false, true} {
+				q := New(database, nil, worker.WorkersConfig{}).Queue
+				id, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+					ParentSessionID: "parent", AgentType: "implementer", Prompt: "Edit", Brief: "Edit", ExecutionTarget: api.ExecutionTargetLocal,
+					WorkspacePath: project, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+				})
+				testutil.FailErr(t, "enqueue", err)
+				dir := enginepaths.JobBranchDir(root, project, id)
+				testutil.FailErr(t, "make folder", os.MkdirAll(dir, 0o755))
+				testbaseline.RecordBranch(t, "root", project, dir)
+				path := filepath.Join(dir, "photo")
+				testutil.FailErr(t, "copy photo", os.WriteFile(path, original, 0o600))
+				baseline := testbaseline.Durable(t, "root", database, id, dir)
+				baseID, err := workspacebaseline.ID(baseline)
+				testutil.FailErr(t, "baseline ID", err)
+				if modified {
+					stat, err := os.Stat(path)
+					testutil.FailErr(t, "stat", err)
+					testutil.FailErr(t, "unlanded edit", os.WriteFile(path, bytes.Repeat([]byte("b"), len(original)), 0o600))
+					testutil.FailErr(t, "restore time", os.Chtimes(path, stat.ModTime(), stat.ModTime()))
+				}
+				rel, err := filepath.Rel(data, dir)
+				testutil.FailErr(t, "stored path", err)
+				_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', merge_status = ?, workspace_relpath = ?, workspace_baseline_id = ? WHERE id = ?`, status, rel, baseID, id)
+				testutil.FailErr(t, "store ended job", err)
+				for start := range 2 {
+					engine := New(database, nil, worker.WorkersConfig{})
+					engine.BranchRoot = root
+					_, err = engine.ReconcileWorkerSandboxes(ctx, []string{project})
+					testutil.FailErr(t, "restart", err)
+					got, err := os.ReadFile(path)
+					if modified && (err != nil || !bytes.Equal(got, bytes.Repeat([]byte("b"), len(original)))) ||
+						!modified && !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("start %d modified=%v retained bytes=%d err=%v", start, modified, len(got), err)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestRestartReleasesOnlyProvenRetiredPreparations(t *testing.T) {
+	ctx := t.Context()
+	database := testdbfixture.Open(t, "refresh.db")
+	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
+	root := enginepaths.WorkerBranchesRootUnder(testbaseline.DataDir(t, database))
+	project := t.TempDir()
+	const body = "original"
+	testutil.FailErr(t, "project file", os.WriteFile(filepath.Join(project, "file"), []byte(body), 0o600))
+	records := workerrecords.New(database)
+	actor := workerrecords.Actor{SessionID: "parent", Role: workerrecords.RoleCoordinator, PrincipalID: "parent"}
+	w, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
+		Name: "editor", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
+	})
+	testutil.FailErr(t, "create worker", err)
+	for index, id := range []string{"unchanged", "edited", "current"} {
+		dir := enginepaths.JobBranchDir(root, project, id)
+		testutil.FailErr(t, "create lane", os.MkdirAll(dir, 0o755))
+		testbaseline.RecordBranch(t, "root", project, dir)
+		data := body
+		if id == "edited" {
+			data = "unsealed"
+		}
+		testutil.FailErr(t, "lane content", os.WriteFile(filepath.Join(dir, "file"), []byte(data), 0o600))
+		_, err := records.RecordPreparation(ctx, actor, workerrecords.Op{ID: id}, w.WorkerID, workerrecords.Preparation{
+			PreparationRef: dir, BindingGeneration: int64(index + 1),
+		})
+		testutil.FailErr(t, "publish lane", err)
+	}
+	// No cleanup between publishing the successor and starting a fresh runtime.
+	for start := range 2 {
+		engine := New(database, nil, worker.WorkersConfig{})
+		engine.BranchRoot = root
+		_, err = engine.ReconcileWorkerSandboxes(ctx, []string{project})
+		testutil.FailErr(t, "restart", err)
+		for id, want := range map[string]string{"unchanged": "", "edited": "unsealed", "current": body} {
+			got, err := os.ReadFile(filepath.Join(enginepaths.JobBranchDir(root, project, id), "file"))
+			if want == "" && !errors.Is(err, os.ErrNotExist) || want != "" && (err != nil || string(got) != want) {
+				t.Fatalf("start %d lane %s got %q err=%v", start, id, got, err)
 			}
 		}
 	}
