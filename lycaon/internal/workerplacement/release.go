@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 )
@@ -120,7 +121,17 @@ func removeUnusedFolder(folder Folder) error {
 	if err := root.Remove(markerFileName); err != nil {
 		return err
 	}
-	return os.Remove(folder.Path)
+	return removeEmptyFolder(folder.Path)
+}
+
+func removeEmptyFolder(path string) error {
+	if err := verifyPrivateFolder(path); err != nil {
+		return err
+	}
+	if err := syscall.Rmdir(path); err != nil {
+		return fmt.Errorf("remove empty placement directory %s: %w", path, err)
+	}
+	return nil
 }
 // PurgeReport says what a purge removed and what it could not reach.
 type PurgeReport struct {

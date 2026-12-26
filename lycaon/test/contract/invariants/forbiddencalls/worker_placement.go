@@ -30,7 +30,11 @@ func checkPlacementOwnership(r *invariants.Run) {
 		{invariants.Identity{Pkg: pkg, Recv: "Registry", Name: "dropFolder"}, []string{"forget", "Purge"}},
 		{invariants.Identity{Pkg: pkg, Name: "removeUnusedFolder"}, []string{"forget"}},
 		{invariants.Identity{Pkg: "os", Name: "RemoveAll"}, []string{"Purge"}},
-		{invariants.Identity{Pkg: "os", Name: "Remove"}, []string{"removeUnusedFolder", "save"}},
+		{invariants.Identity{Pkg: "os", Name: "Remove"}, []string{"save"}},
+		{invariants.Identity{Pkg: "os", Recv: "Root", Name: "Remove"}, []string{"removeUnusedFolder"}},
+		{invariants.Identity{Pkg: "os", Recv: "Root", Name: "RemoveAll"}, nil},
+		{invariants.Identity{Pkg: pkg, Name: "removeEmptyFolder"}, []string{"removeUnusedFolder", "Registry.resolveFolder"}},
+		{invariants.Identity{Pkg: "syscall", Name: "Rmdir"}, []string{"removeEmptyFolder"}},
 	} {
 		var seen int
 		for _, f := range r.GoFiles(invariants.Production, placementDir) {
@@ -43,6 +47,8 @@ func checkPlacementOwnership(r *invariants.Run) {
 				seen++
 			}, rule.target)
 		}
-		r.Expect(seen, "worker placement ownership of "+rule.target.Name)
+		if len(rule.owners) != 0 {
+			r.Expect(seen, "worker placement ownership of "+rule.target.Name)
+		}
 	}
 }

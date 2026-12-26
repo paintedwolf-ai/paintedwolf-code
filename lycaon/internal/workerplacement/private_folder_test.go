@@ -117,3 +117,29 @@ func plantedRoot(t *testing.T, state string) string {
 	testutil.FailErr(t, "open", os.Chmod(planted, 0o777))
 	return root
 }
+
+func TestPlacementSaveFailureCannotSelectAnotherAddress(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permission checks")
+	}
+	state := t.TempDir()
+	req := testRequest(state, "worker")
+	req.Probe = func(context.Context, string) (bool, error) {
+		t.Fatal("probe before a successful reservation")
+		return false, nil
+	}
+	testutil.FailErr(t, "prepare lock directory", os.MkdirAll(filepath.Dir(lockPath(state)), 0o700))
+	testutil.FailErr(t, "deny registry replacement", os.Chmod(state, 0o500))
+	volume := Volume{Root: t.TempDir()}
+	decision, err := atVolumeRoot(t.Context(), req, req.StateBranches, volume)
+	testutil.FailErr(t, "restore state access", os.Chmod(state, 0o700))
+	if !errors.Is(err, errReservation) || !errors.Is(err, os.ErrPermission) || decision.Base != "" {
+		t.Fatalf("failed registry save yielded decision=%+v err=%v", decision, err)
+	}
+	req.Probe = func(context.Context, string) (bool, error) { return true, nil }
+	next, err := atVolumeRoot(t.Context(), req, req.StateBranches, volume)
+	testutil.FailErr(t, "reserve after restoring access", err)
+	if next.Folder == nil || !Reachable(*next.Folder) {
+		t.Fatalf("retry failed to recover marker: %+v", next)
+	}
+}

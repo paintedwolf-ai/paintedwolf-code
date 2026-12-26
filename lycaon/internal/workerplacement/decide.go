@@ -148,6 +148,8 @@ func atVolumeRoot(ctx context.Context, req Request, stateBase string, volume Vol
 	}
 	decision, err := reserve(ctx, req, path, KindVolumeRoot)
 	switch {
+	case errors.Is(err, errReservation):
+		return Decision{}, err
 	case errors.Is(err, ErrVolumeIgnoresOwnership):
 		return notClonable(ctx, req, stateBase, ReasonVolumeIgnoresOwnership)
 	case errors.Is(err, ErrFolderNotPrivate):
@@ -199,6 +201,9 @@ func notClonable(ctx context.Context, req Request, stateBase string, reason NotC
 		}
 		decision, err := reserve(ctx, req, path, KindOutsideRoots)
 		if err != nil {
+			if errors.Is(err, errReservation) {
+				return Decision{}, err
+			}
 			if unwritable(err) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrFolderNotPrivate) || errors.Is(err, ErrVolumeIgnoresOwnership) {
 				continue
 			}

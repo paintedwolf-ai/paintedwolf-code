@@ -65,6 +65,10 @@ func FolderPresent(path string) bool {
 	return err == nil
 }
 
+// A failed save can follow the registry rename. A fallback could then
+// prepare the same job at a second address.
+var errReservation = errors.New("could not commit worker placement")
+
 // reserve binds a branch before its probe can share the folder. The
 // registry lock also excludes a last user's cleanup while we read the marker.
 func reserve(ctx context.Context, req Request, path string, kind Kind) (Decision, error) {
@@ -92,13 +96,16 @@ func reserve(ctx context.Context, req Request, path string, kind Kind) (Decision
 		}
 		registry.Branches[key] = folder.ID
 		if err := save(req.StateRoot, *registry); err != nil {
-			return err
+			return errors.Join(errReservation, err)
 		}
 		decision = Decision{Base: folder.BranchesRoot(), Folder: &folder}
 		if !present {
 			decision.reservedBranch = key
 		}
-		return os.MkdirAll(decision.Base, 0o700)
+		if err := os.MkdirAll(decision.Base, 0o700); err != nil {
+			return errors.Join(errReservation, err)
+		}
+		return nil
 	})
 	if err != nil {
 		return Decision{}, errors.Join(err, decision.Rollback(ctx, req.StateRoot))
@@ -113,6 +120,20 @@ func (r *Registry) resolveFolder(stateRoot, path string, kind Kind) (Folder, boo
 	missing := errors.Is(err, fs.ErrNotExist)
 	switch {
 	case missing:
+		for _, old := range r.Folders {
+			if old.Path != path {
+				continue
+			}
+			if r.inUse(old.ID) {
+				return Folder{}, false, fmt.Errorf("registered placement folder unavailable: %s", path)
+			}
+			// The last release may have removed the marker but stopped
+			// before removing the now empty, still registered directory.
+			if err := removeEmptyFolder(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return Folder{}, false, err
+			}
+			return old, true, nil
+		}
 		if _, readErr := os.Lstat(path); !errors.Is(readErr, fs.ErrNotExist) {
 			return Folder{}, false, fmt.Errorf("placement folder has no marker: %w", fs.ErrPermission)
 		}
@@ -125,12 +146,6 @@ func (r *Registry) resolveFolder(stateRoot, path string, kind Kind) (Folder, boo
 	}
 	folder := Folder{ID: m.ID, Path: path, VolumeRoot: filepath.Dir(path), Kind: kind}
 	for i, old := range r.Folders {
-		if old.Path == path && missing {
-			if r.inUse(old.ID) {
-				return Folder{}, false, fmt.Errorf("registered placement folder unavailable: %s", path)
-			}
-			return old, true, nil
-		}
 		if old.Path == path && old.ID != m.ID {
 			return Folder{}, false, fmt.Errorf("placement identity changed at %s", path)
 		}
