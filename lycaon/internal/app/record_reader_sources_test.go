@@ -34,9 +34,9 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -674,13 +674,14 @@ func TestOverlayPathsPropagatesPromotionMergePlanReadError(t *testing.T) {
 		sqlDB := testdbfixture.Open(t, "overlay-empty.db")
 		testdbseed.InsertSession(t, sqlDB, "sess-empty", testdbseed.DefaultProjectID)
 		recStore := workerrecords.New(sqlDB)
-		roster := workerroster.Source{Reader: workerstate.Reader{Records: recStore}}
+		tasks := worker.NewSQLServices(sqlDB, 2).Tasks
+		roster := workerroster.Source{Reader: workerops.NewReader(recStore, tasks, nil, nil)}
 		promo := promotionstate.New()
 		promo.SetLatestResults(roster.LatestResults)
 
 		source := appOverlaySource{
 			projectID: testdbseed.DefaultProjectID,
-			tasks:     worker.NewTaskReads(sqlDB),
+			tasks:     tasks,
 			records:   recStore,
 			mergePlan: promo.MergePlan(),
 		}
@@ -701,7 +702,7 @@ func TestOverlayPathsPropagatesPromotionMergePlanReadError(t *testing.T) {
 
 	t.Run("roster_read_failure_returns_error_not_empty", func(t *testing.T) {
 		f := newOverlayFixture(t)
-		roster := workerroster.Source{Reader: workerstate.Reader{Records: f.records}}
+		roster := workerroster.Source{Reader: workerops.NewReader(f.records, f.tasks, nil, nil)}
 		promo := promotionstate.New()
 		promo.SetLatestResults(roster.LatestResults)
 
