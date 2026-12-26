@@ -338,17 +338,7 @@ func TestSweepResumesWithdrawalAfterTheLastRecord(t *testing.T) {
 				root := logical
 				placed := !strings.HasPrefix(point, "local")
 				if placed {
-					folder := workerplacement.Folder{ID: "volume", Path: filepath.Join(t.TempDir(), enginepaths.WorkerPlacementDirName(os.Getuid(), state))}
-					testutil.FailErr(t, "create placement", os.Mkdir(folder.Path, 0o700))
-					testutil.FailErr(t, "mark placement", os.WriteFile(filepath.Join(folder.Path, "placement.json"), []byte(`{"format_version":1,"id":"volume"}`), 0o600))
-					registry, err := workerplacement.Load(state)
-					testutil.FailErr(t, "read registry", err)
-					registry.Folders = []workerplacement.Folder{folder}
-					registry.Branches[workerplacement.BranchKey(key, job)] = folder.ID
-					raw, err := json.Marshal(registry)
-					testutil.FailErr(t, "encode placement", err)
-					testutil.FailErr(t, "register", os.WriteFile(filepath.Join(state, enginepaths.WorkerPlacementsFileName), raw, 0o600))
-					root = filepath.Join(folder.BranchesRoot(), key, job)
+					root = registerTestPlacement(t, state, key, job)
 					layout := SandboxLayout{Roots: []projectroot.RootRef{{ID: "primary", Label: "repo", Path: project, IsPrimary: true}}}
 					testutil.FailErr(t, "keep logical record", WriteJobMeta(enginepaths.MetaDirForBranchRoot(logical), jobMetaFromLayout(layout)))
 				}
@@ -429,5 +419,56 @@ func TestSweepResumesWithdrawalAfterTheLastRecord(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func registerTestPlacement(t *testing.T, state, key, job string) string {
+	t.Helper()
+	folder := workerplacement.Folder{ID: "volume", Path: filepath.Join(t.TempDir(), enginepaths.WorkerPlacementDirName(os.Getuid(), state))}
+	testutil.FailErr(t, "create placement", os.Mkdir(folder.Path, 0o700))
+	testutil.FailErr(t, "mark placement", os.WriteFile(filepath.Join(folder.Path, "placement.json"), []byte(`{"format_version":1,"id":"volume"}`), 0o600))
+	registry, err := workerplacement.Load(state)
+	testutil.FailErr(t, "read registry", err)
+	registry.Folders = []workerplacement.Folder{folder}
+	registry.Branches[workerplacement.BranchKey(key, job)] = folder.ID
+	raw, err := json.Marshal(registry)
+	testutil.FailErr(t, "encode placement", err)
+	testutil.FailErr(t, "register", os.WriteFile(filepath.Join(state, enginepaths.WorkerPlacementsFileName), raw, 0o600))
+	return filepath.Join(folder.BranchesRoot(), key, job)
+}
+
+func TestRetainedChildKeepsItsParentsAfterRestore(t *testing.T) {
+	ctx, state, project := t.Context(), t.TempDir(), materializedSource(t)
+	branches := enginepaths.WorkerBranchesRootUnder(state)
+	m := newMaterializedManager(t, branches, HostSelector(), nil)
+	roots := []projectroot.RootRef{{ID: "a", Path: project, Label: "primary", IsPrimary: true}}
+	base, _, err := m.CreateWorkerBranch(ctx, roots, "a", "base")
+	testutil.FailErr(t, "create parent", err)
+	parent, err := PublishBranchCheckpoint(ctx, state, base.Root)
+	testutil.FailErr(t, "publish parent", err)
+	child, _, err := m.CreateStackedWorkerBranch(ctx, roots, "a", "child", parent)
+	testutil.FailErr(t, "create child", err)
+	services, err := m.layered()
+	testutil.FailErr(t, "open recovery", err)
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(child.Root))
+	testutil.FailErr(t, "read child", err)
+	if len(meta.ParentCheckpointIDs) == 0 || meta.ParentCheckpointIDs[0] != parent {
+		t.Fatal("missing parent in child record")
+	}
+	check := func() {
+		t.Helper()
+		_, err := services.recovery.WorkerParents(ctx, "child", meta.ParentCheckpointIDs)
+		testutil.FailErr(t, "open child parents", err)
+	}
+	check()
+	root := registerTestPlacement(t, state, enginepaths.ProjectKey(project), "child")
+	testutil.FailErr(t, "empty placement project", os.MkdirAll(filepath.Dir(root), 0o700))
+	removed, err := ReconcileStaleSandboxes(ctx, branches, project, m.PrepareFolderRelease, func(context.Context) (map[string]struct{}, error) {
+		return map[string]struct{}{"base": {}, "child": {}}, nil
+	})
+	testutil.FailErr(t, "reconcile", err)
+	check()
+	if removed != 0 {
+		t.Fatalf("swept %d retained workers", removed)
 	}
 }
