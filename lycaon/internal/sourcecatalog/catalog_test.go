@@ -440,7 +440,7 @@ func TestStoppedRefreshLeavesTheRecordStaleNotFailed(t *testing.T) {
 
 	// A cold record whose only build was stopped carries no answer about the tree.
 	catalog.claim(t.Context(), key, "p1", roots)
-	catalog.publish(key, Snapshot{Roots: roots}, context.Canceled)
+	catalog.publish(key, roots[0], Snapshot{Roots: roots}, placeStamp{}, context.Canceled)
 
 	catalog.mu.Lock()
 	rec := catalog.records[key]

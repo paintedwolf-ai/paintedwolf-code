@@ -1132,14 +1132,6 @@ func TestNotePhysicalPlaceMovePreventsOldGenerationFromSettling(t *testing.T) {
 	}
 }
 
-type stubDeclExtractor struct{}
-
-func (stubDeclExtractor) ParserVersion() string { return "v1" }
-
-func (stubDeclExtractor) Extract(_ context.Context, path string, _ []byte) ([]declindex.DeclarationEntry, bool, error) {
-	return []declindex.DeclarationEntry{{Name: filepath.Base(path), Kind: "function", Line: 1}}, true, nil
-}
-
 // StoreFor must remain local-only: when resolveRoot blocks on an unresponsive
 // drive, both Enumerate(WarmOnly) and Warm return immediately (cold and with an
 // existing DB on disk), and never report covered before the place is known.
@@ -1151,8 +1143,9 @@ func TestDeclindexWarmOnlyAndWarmNeverBlockOnResolveRoot(t *testing.T) {
 	dir := t.TempDir()
 	writeIndexFile(t, dir, "a.go", "package a\nfunc Alpha() {}\n")
 	root := Root{ID: "r1", Path: dir}
-	declMgr := catalog.Trees.declarations()
-	declMgr.SetExtractor(stubDeclExtractor{})
+	declMgr := catalog.Trees.declManager()
+	extractor := &stubDeclExtractor{version: "v1"}
+	declMgr.SetExtractor(extractor)
 
 	blockResolve := make(chan struct{})
 	var blockActive atomic.Bool
@@ -1192,7 +1185,7 @@ func TestDeclindexWarmOnlyAndWarmNeverBlockOnResolveRoot(t *testing.T) {
 		RootID:    root.ID,
 		RootPath:  root.Path,
 		WarmOnly:  true,
-		Extractor: stubDeclExtractor{},
+		Extractor: extractor,
 	}
 
 	// 1. Cold: WarmOnly and Warm return immediately while resolveRoot is blocked.
@@ -1204,7 +1197,7 @@ func TestDeclindexWarmOnlyAndWarmNeverBlockOnResolveRoot(t *testing.T) {
 		}
 	})
 	assertReturnsQuickly("cold Warm", func() {
-		declMgr.Warm(t.Context(), "p1:r1", "p1", root.ID, root.Path, stubDeclExtractor{}, func(context.Context) {})
+		declMgr.Warm(t.Context(), "p1:r1", "p1", root.ID, root.Path, extractor, func(context.Context) {})
 	})
 
 	// 2. Warm DB on disk: populate with resolveRoot unblocked, then forget place
@@ -1242,7 +1235,7 @@ func TestDeclindexWarmOnlyAndWarmNeverBlockOnResolveRoot(t *testing.T) {
 		}
 	})
 	assertReturnsQuickly("warm-DB Warm with unknown place", func() {
-		declMgr.Warm(t.Context(), "p1:r1", "p1", root.ID, root.Path, stubDeclExtractor{}, func(context.Context) {})
+		declMgr.Warm(t.Context(), "p1:r1", "p1", root.ID, root.Path, extractor, func(context.Context) {})
 	})
 }
 
@@ -1259,7 +1252,7 @@ func TestRootPlacesEvictedWithSubfoldersAndForgetCancelsInFlightCheck(t *testing
 		sub := filepath.Join(base, "sub-"+string(rune('a'+i)))
 		testutil.FailErr(t, "mkdir subfolder", os.MkdirAll(sub, 0o755))
 		writeIndexFile(t, sub, "f.txt", "x")
-		_, err := catalog.Snapshot(t.Context(), "p1", []Root{{ID: "sub", Path: sub, BasePath: base}})
+		_, err := catalog.Snapshot(t.Context(), "p1", []Root{{ID: "sub", Path: sub, Within: base}})
 		testutil.FailErr(t, "snapshot subfolder", err)
 	}
 
