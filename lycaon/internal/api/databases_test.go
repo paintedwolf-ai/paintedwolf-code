@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -57,7 +59,7 @@ func TestDatabaseWriteReviewRoute(t *testing.T) {
 			t.Fatalf("plans = %+v, want one pending write", plans)
 		}
 		p := plans[0]
-		if p.Operation != "SQL" || p.State != "approval" || len(p.Impacts) != 1 || p.Impacts[0].Table != "tasks" || p.Impacts[0].ExistingRows != 1 {
+		if p.Operation != string(workspace.OperationSQL) || p.State != string(workspace.ReviewAwaitingApproval) || len(p.Impacts) != 1 || p.Impacts[0].Table != "tasks" || p.Impacts[0].ExistingRows != 1 {
 			t.Fatalf("pending plan = %+v", p)
 		}
 		return p
@@ -82,7 +84,20 @@ func TestDatabaseWriteReviewRoute(t *testing.T) {
 			t.Errorf("review %s from %s = %d, want %d", c.body, c.sid, status, c.status)
 		}
 	}
-	if status, out := review(e.sessionID, decide(declined, "decline")); status != http.StatusOK || out.Plan.State != "Declined" || out.Plan.ProposalID != declined.ProposalID {
+	offered := 0
+	for _, action := range workspace.AllReviewActionValues() {
+		if slices.Contains(declined.AllowedActions, string(action)) {
+			offered++
+			continue
+		}
+		if status, _ := review(e.sessionID, decide(declined, string(action))); status == http.StatusOK {
+			t.Errorf("accepted %s, offered %v", action, declined.AllowedActions)
+		}
+	}
+	if offered != 2 {
+		t.Fatalf("a waiting write offers %v", declined.AllowedActions)
+	}
+	if status, out := review(e.sessionID, decide(declined, "decline")); status != http.StatusOK || out.Plan.State != string(workspace.ReviewDeclined) || out.Plan.ProposalID != declined.ProposalID {
 		t.Fatalf("decline = %d %+v", status, out.Plan)
 	}
 	if plans := list().Plans; len(plans) != 0 {
@@ -92,7 +107,7 @@ func TestDatabaseWriteReviewRoute(t *testing.T) {
 		t.Fatalf("authorized a declined proposal: %d", status)
 	}
 	authorized := pending()
-	if status, out := review(e.sessionID, decide(authorized, "authorize")); status != http.StatusOK || out.Plan.State != "Authorized one matching retry" || len(out.Plan.Impacts) != 1 {
+	if status, out := review(e.sessionID, decide(authorized, "authorize")); status != http.StatusOK || out.Plan.State != string(workspace.ReviewAuthorized) || len(out.Plan.Impacts) != 1 {
 		t.Fatalf("authorize = %d %+v", status, out.Plan)
 	}
 	if _, err := exec(e.sessionID, "DELETE FROM tasks", true); err != nil {

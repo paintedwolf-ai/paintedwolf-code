@@ -8,7 +8,7 @@ import (
 	"regexp"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 )
 
 // Ledger uses a dedicated private SQLite handle owned and cleared by the
@@ -17,15 +17,20 @@ type Ledger struct{ db *sql.DB }
 
 func OpenLedger(ctx context.Context, db *sql.DB) (*Ledger, error) {
 	if db == nil {
-		return nil, ErrUnavailable
+		return nil, unreadable("missing ledger")
 	}
-	err := sqlconn.Change(ctx, db, `
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `
  CREATE TABLE IF NOT EXISTS activations (owner TEXT PRIMARY KEY,ready INTEGER NOT NULL CHECK(ready IN (0,1)));
  CREATE TABLE IF NOT EXISTS reviews (
-    owner TEXT NOT NULL, authority TEXT NOT NULL, plan TEXT PRIMARY KEY, target TEXT NOT NULL,
+    owner TEXT NOT NULL, plan TEXT PRIMARY KEY, target TEXT NOT NULL,
     state TEXT NOT NULL, payload BLOB NOT NULL, hunks INTEGER NOT NULL
  );
- CREATE INDEX IF NOT EXISTS reviews_owner ON reviews(owner,authority,state);
+ CREATE INDEX IF NOT EXISTS reviews_owner ON reviews(owner,state);
  CREATE TABLE IF NOT EXISTS namespaces (scope TEXT PRIMARY KEY,name TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS generations (
    scope TEXT PRIMARY KEY, epoch INTEGER NOT NULL
@@ -37,8 +42,10 @@ func OpenLedger(ctx context.Context, db *sql.DB) (*Ledger, error) {
  CREATE TABLE IF NOT EXISTS incarnations (
    scope TEXT NOT NULL, owner TEXT NOT NULL, retired INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(scope,owner)
- );`)
-	if err != nil {
+ );`); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return &Ledger{db: db}, nil
@@ -72,14 +79,14 @@ func namespace(ctx context.Context, tx *sql.Tx, scope string, inv Inventory) (st
 		return "", err
 	}
 	if !validNamespace.MatchString(name) || inv.occupied(name) || inv.Namespace != "" && name != inv.Namespace {
-		return "", ErrUnavailable
+		return "", corrupt("conflicting database namespace")
 	}
 	return name, nil
 }
 
 func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 	if inv.Generation < 0 {
-		return nil, ErrUnavailable
+		return nil, unreadable("invalid registry generation")
 	}
 	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -101,7 +108,7 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 			continue
 		}
 		if change.Generation > inv.Generation || change.ID == "" {
-			return nil, ErrUnavailable
+			return nil, corrupt("invalid name history")
 		}
 		key := opaque(scope, change.ID)
 		if _, err := reserve(ctx, tx, scope, key, change.Label); err != nil {
@@ -118,8 +125,10 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 	if err != nil {
 		return nil, err
 	}
-	if n, err := updated.RowsAffected(); err != nil || n != 1 {
-		return nil, ErrStale
+	if n, err := updated.RowsAffected(); err != nil {
+		return nil, err
+	} else if n != 1 {
+		return nil, corrupt("ledger is newer than the registry")
 	}
 	ns, err := namespace(ctx, tx, scope, inv)
 	if err != nil {
@@ -134,7 +143,7 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 	for _, r := range inv.Roots {
 		key := opaque(scope, r.ID)
 		if r.ID == "" || r.Authority == "" || seen[key] {
-			return nil, ErrUnavailable
+			return nil, unreadable("invalid root in inventory")
 		}
 		seen[key] = true
 		if active[key] {
@@ -142,7 +151,7 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 		} else {
 			// A duplicate retired ID is an invariant violation. Never resurrect it.
 			if _, err := tx.ExecContext(ctx, "INSERT INTO incarnations(scope,owner) VALUES(?,?)", scope, key); err != nil {
-				return nil, ErrUnavailable
+				return nil, err
 			}
 		}
 		name, err := reserve(ctx, tx, scope, key, r.Label)
@@ -177,7 +186,7 @@ func reserveRecords(ctx context.Context, tx *sql.Tx, scope string) (string, erro
 		return "", err
 	}
 	if owner != key {
-		return "", ErrUnavailable
+		return "", corrupt("records name belongs to another database")
 	}
 	return key, nil
 }
@@ -233,7 +242,7 @@ func reserve(ctx context.Context, tx *sql.Tx, scope, key, label string) (string,
 			return candidate, nil
 		}
 	}
-	return "", ErrUnavailable
+	return "", shell.ErrQuota
 }
 
 var validNamespace = regexp.MustCompile("^(?:" + enginepaths.DatabaseVariablePattern + ")$")
@@ -245,7 +254,7 @@ func ReadNamespace(ctx context.Context, db *sql.DB, project, session string) (st
 		return "", err
 	}
 	if !validNamespace.MatchString(name) {
-		return "", ErrUnavailable
+		return "", corrupt("invalid stored namespace")
 	}
 	return name, nil
 }

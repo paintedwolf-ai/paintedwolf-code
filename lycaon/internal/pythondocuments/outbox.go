@@ -246,8 +246,12 @@ type StagedFileMutation struct {
 	OperationID        string                         `json:"operation_id,omitempty"`
 	Operation          string                         `json:"operation"`
 	Target             pythonruntime.CanonicalTarget  `json:"target"`
+	TargetKey          string                         `json:"target_key,omitempty"`
+	ParentKey          string                         `json:"parent_key,omitempty"`
 	BaseRevision       DocumentRevision               `json:"base_revision"`
 	Source             *pythonruntime.CanonicalTarget `json:"source,omitempty"`
+	SourceKey          string                         `json:"source_key,omitempty"`
+	SourceParentKey    string                         `json:"source_parent_key,omitempty"`
 	SourceBaseRevision *DocumentRevision              `json:"source_base_revision,omitempty"`
 	Data               []byte                         `json:"data,omitempty"`
 	HasModifiedBytes   bool                           `json:"has_modified_bytes,omitempty"`
@@ -277,6 +281,8 @@ func (a *OverlayAdapter) SnapshotMutations() []StagedFileMutation {
 		item := StagedFileMutation{
 			Operation:         m.op,
 			Target:            m.target,
+			TargetKey:         canonicalKeyString(a.pins.keyOf(m.target)),
+			ParentKey:         canonicalKeyString(a.pins.keyOf(parentTarget(m.target))),
 			BaseRevision:      a.pins.pinnedBase(m.target),
 			Data:              append([]byte(nil), m.data...),
 			HasModifiedBytes:  m.hasModifiedBytes,
@@ -292,6 +298,8 @@ func (a *OverlayAdapter) SnapshotMutations() []StagedFileMutation {
 			src := *m.source
 			srcBase := a.pins.pinnedBase(src)
 			item.Source = &src
+			item.SourceKey = canonicalKeyString(a.pins.keyOf(src))
+			item.SourceParentKey = canonicalKeyString(a.pins.keyOf(parentTarget(src)))
 			item.SourceBaseRevision = &srcBase
 		}
 		out = append(out, item)

@@ -42,19 +42,20 @@ func Receipt(ctx context.Context, in Invocation) (out []Commit, err error) {
 	if len(in.Args) != 1 || in.OperationID == "" || in.Binding == "" {
 		return nil, fail(Admission, "missing receipt identity")
 	}
+	defer report(ctx, &err)
 	s, err := openWorkspace(ctx, in, in.Args[0], true)
 	if err != nil {
-		return nil, &diagnostic{err}
+		return nil, err
 	}
 	defer func() {
 		if e := s.close(ctx); e != nil {
-			err = &diagnostic{errors.Join(err, e)}
+			err = errors.Join(err, e)
 		}
 	}()
 	if err := s.checkDelivery(ctx); err != nil {
 		var replay *AlreadyCommittedError
 		if !errors.As(err, &replay) {
-			return nil, &diagnostic{err}
+			return nil, err
 		}
 	}
 	return s.result.Commits, nil

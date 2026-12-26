@@ -1,0 +1,1 @@
+{{ damaged_requests }} saved edit request{% if damaged_requests != 1 %}s{% endif %} in this database could not be read and {% if damaged_requests != 1 %}were{% else %}was{% endif %} removed. No proposal came of {% if damaged_requests != 1 %}them{% else %}it{% endif %}. If the change is still wanted, request it again.

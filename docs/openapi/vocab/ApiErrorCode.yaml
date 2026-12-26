@@ -4,6 +4,9 @@ go_const_prefix: ApiErrorCode
 http_status: true
 groups:
   attachment_refusal: The host refused a composer attachment before submission.
+  database_commit_unsettled: The host may have saved a database change despite the failed response.
+  database_failure: Why the host could not complete a chat database request.
+  database_receipt_refusal: The host refused a receipt check for a reason that settles the operation.
   document_command_unsettled: The document command stays queued until replay confirms its outcome.
   document_too_large: The document or request payload exceeded the editor size limit.
   document_update_refusal: A document update refusal that no retry of the same update can overcome.
@@ -371,7 +374,7 @@ values:
     comment: >-
       checkout HEAD or working-tree state changed since preview; refresh before retrying
   - id: internal_error
-    groups: [document_command_unsettled, project_removal_unconfirmed]
+    groups: [database_commit_unsettled, document_command_unsettled, project_removal_unconfirmed]
     status: 500
     comment: >-
       unhandled server error fallthrough
@@ -390,6 +393,7 @@ values:
       blueprint bytes changed before approval committed
     groups: [stale_review]
   - id: idempotency_conflict
+    groups: [database_receipt_refusal]
     status: 409
     comment: >-
       operation id was reused with different input (every operation_id-bearing endpoint)
@@ -487,7 +491,7 @@ values:
     comment: >-
       request body failed validation; details.field names the field when one is at fault
       and details.reason carries the host's explanation
-    groups: [document_update_refusal, mode_upgrade_refusal]
+    groups: [database_receipt_refusal, document_update_refusal, mode_upgrade_refusal]
   - id: provider_catalog_unavailable
     status: 503
     recovery: provider_setup
@@ -1664,6 +1668,41 @@ values:
     status: 422
     comment: >-
       standing watch condition, gate, or field failed domain validation
+  - id: database_access_changed
+    groups: [database_failure]
+    status: 409
+    comment: >-
+      The chat's database assignment or permission changed during the request; read it again.
+  - id: database_busy
+    groups: [database_failure]
+    status: 409
+    comment: >-
+      Another operation is using the chat database; nothing was changed.
+  - id: database_limit_reached
+    groups: [database_failure]
+    status: 422
+    comment: >-
+      The chat database operation reached a resource limit; nothing was changed.
+  - id: database_damaged
+    groups: [database_failure]
+    status: 409
+    comment: >-
+      The saved chat database contradicts its own records.
+  - id: database_commit_unconfirmed
+    groups: [database_commit_unsettled, database_failure]
+    status: 409
+    comment: >-
+      The commit's outcome is unknown. Check the same operation_id for its receipt.
+  - id: database_source_refused
+    groups: [database_failure]
+    status: 409
+    comment: >-
+      A source file in the proposal cannot be changed or checked as it is; details.reason is the DatabaseReviewReason. The proposal stays open.
+  - id: database_unreadable
+    groups: [database_failure]
+    status: 503
+    comment: >-
+      The host could not read the chat database; nothing was changed.
   - id: watch_capacity_reached
     status: 409
     comment: >-

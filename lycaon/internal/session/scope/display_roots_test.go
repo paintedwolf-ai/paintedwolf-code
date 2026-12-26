@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -58,7 +59,8 @@ func TestDisplayRootsFollowTheSessionsWorkingRoots(t *testing.T) {
 	}
 	svc := New(fakeScopeStore{sessions: sessions, bindings: bindings})
 	svc.SetProjects(projects)
-	projectRoots := svc.ProjectRoots(t.Context(), "p1")
+	projectRoots, err := svc.ProjectRoots(t.Context(), "p1")
+	testutil.FailErr(t, "project roots", err)
 	if len(projectRoots) != 2 {
 		t.Fatalf("fixture roots not admitted: %+v", projectRoots)
 	}
@@ -89,5 +91,55 @@ func TestDisplayRootsFollowTheSessionsWorkingRoots(t *testing.T) {
 		if roots, active := svc.DisplayRoots(t.Context(), session); roots != nil || active != "" {
 			t.Errorf("%s displays against %+v active %q, want none", name, roots, active)
 		}
+	}
+}
+
+type failingProjects struct{ err error }
+
+func (f failingProjects) Get(context.Context, string) (*project.Project, error) {
+	return nil, f.err
+}
+
+func TestProjectReadErrorPropagatesAcrossScopeCallers(t *testing.T) {
+	readErr := errors.New("project store read failed")
+	sess := &api.Session{
+		ID:              "s1",
+		ProjectID:       "p1",
+		WorkspaceRootID: "r1",
+		WorkspacePath:   "/recorded/workspace",
+	}
+	svc := New(fakeScopeStore{sessions: map[string]*api.Session{"s1": sess}})
+	svc.SetProjects(failingProjects{err: readErr})
+	trust, err := settings.NewTrustSurfacesStoreAt(filepath.Join(t.TempDir(), "trust.json"))
+	testutil.FailErr(t, "trust store", err)
+	svc.SetTrust(trust)
+
+	if _, err := svc.ProjectRoots(t.Context(), "p1"); !errors.Is(err, readErr) {
+		t.Fatalf("ProjectRoots err = %v, want %v", err, readErr)
+	}
+	if _, err := svc.Roots(t.Context(), sess); !errors.Is(err, readErr) {
+		t.Fatalf("Roots err = %v, want %v", err, readErr)
+	}
+	if _, err := svc.RootCount(t.Context(), sess); !errors.Is(err, readErr) {
+		t.Fatalf("RootCount err = %v, want %v", err, readErr)
+	}
+	if p, ok := svc.Project(t.Context(), sess); p != nil || ok {
+		t.Fatalf("Project = (%v, %t), want (nil, false) when project unreadable", p, ok)
+	}
+	if svc.BelongsToProject(t.Context(), sess) {
+		t.Fatal("BelongsToProject = true, want false when project unreadable")
+	}
+	if got := svc.OverlayRoots(t.Context(), sess); got != nil {
+		t.Fatalf("OverlayRoots = %v, want nil when project unreadable", got)
+	}
+	if got := svc.PromptRoots(t.Context(), sess); got != nil {
+		t.Fatalf("PromptRoots = %v, want nil when project unreadable", got)
+	}
+	if rows, count, activePath, omitted := svc.PromptRootRows(t.Context(), sess); rows != nil || count != 0 || activePath != "" || omitted != 0 {
+		t.Fatalf("PromptRootRows = (%v, %d, %q, %d), want empty when project unreadable", rows, count, activePath, omitted)
+	}
+	roots, active := svc.DisplayRoots(t.Context(), "s1")
+	if active != "r1" || len(roots) != 1 || roots[0].Path != "/recorded/workspace" || roots[0].ID != "r1" {
+		t.Fatalf("DisplayRoots = (%+v, %q), want recorded fallback path", roots, active)
 	}
 }

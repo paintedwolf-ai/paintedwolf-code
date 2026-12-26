@@ -80,7 +80,7 @@ func (q *selection) renameLabel(b binding, name string) bool {
 		if other.doc != d && b.kind != "local" && b.kind != "type" {
 			continue
 		}
-		if strings.EqualFold(other.name, name) || strings.EqualFold(other.name, b.name) {
+		if d.provider.sameName(other.name, name) || d.provider.sameName(other.name, b.name) {
 			return false
 		}
 	}

@@ -105,11 +105,11 @@ func TestCompetingClaims(t *testing.T) {
 	if err := winner.script(ctx, strings.NewReader("COMMIT")); err != nil || a.String() != "99|a\n" || len(winner.result.Commits) != 1 {
 		t.Fatalf("settlement %q %v", a.String(), err)
 	}
-	if receipt := winner.result.Commits[0]; !receipt.AffectedKnown || receipt.Affected != 1 || receipt.Generation != 2 {
+	if receipt := winner.result.Commits[0]; receipt.Affected != 1 || receipt.Generation != 2 {
 		t.Fatal(receipt)
 	}
 	retry := invoke(t, h, "b-retry", 0, "0\na\n", mainPath, claim("b")+" SELECT changes(); SELECT owner FROM tasks;")
-	if len(retry.Commits) != 1 || !retry.Commits[0].AffectedKnown || retry.Commits[0].Affected != 0 || retry.Commits[0].Generation != 3 {
+	if len(retry.Commits) != 1 || retry.Commits[0].Affected != 0 || retry.Commits[0].Generation != 3 {
 		t.Fatal(retry)
 	}
 }

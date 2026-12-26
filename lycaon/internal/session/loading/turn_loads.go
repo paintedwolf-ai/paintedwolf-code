@@ -212,7 +212,10 @@ func (m *Service) Begin(
 		return nil
 	}
 	sessionID := sess.ID
-	rootCount := m.Workspace.RootCount(ctx, sess)
+	rootCount, rootErr := m.Workspace.RootCount(ctx, sess)
+	if rootErr != nil {
+		turnLoadLog.Warn("project roots unreadable for turn loading", "session_id", sessionID, "error", rootErr)
+	}
 	surf, cards := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
 	var availability turnload.RankingFailure
 	if !m.Decider().Available() {

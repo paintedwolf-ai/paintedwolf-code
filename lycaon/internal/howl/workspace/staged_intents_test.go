@@ -30,6 +30,7 @@ type intentTestSource struct {
 	defs    map[string]intentDef
 	calls   map[string]intentCall
 	onDisk  bool
+	loadErr error
 }
 
 type intentDef struct {
@@ -80,6 +81,9 @@ func (s *intentTestSource) digest(rel string) string {
 }
 
 func (s *intentTestSource) Load(_ context.Context, tables []string) (relation.Snapshot, error) {
+	if s.loadErr != nil {
+		return relation.Snapshot{}, s.loadErr
+	}
 	out := relation.Snapshot{ID: s.snapID, Tables: map[string][][]any{}}
 	for _, p := range slices.Sorted(maps.Keys(s.files)) {
 		for _, rel := range []string{"files", "definitions", "calls"} {
@@ -116,18 +120,18 @@ func (s *intentTestSource) EditCapabilities(context.Context) ([][]any, error) {
 }
 
 func (s *intentTestSource) Preview(_ context.Context, in relation.Intent) (relation.Preview, error) {
-	if in.SnapshotID != s.snapID {
-		var moved []string
-		for _, p := range slices.Sorted(maps.Keys(in.SourceDigests)) {
-			if want := in.SourceDigests[p]; want == "" || s.digest(p) != want {
-				moved = append(moved, p)
-			}
+	var moved []string
+	for _, p := range slices.Sorted(maps.Keys(in.SourceDigests)) {
+		if want := in.SourceDigests[p]; want == "" || s.digest(p) != want {
+			moved = append(moved, p)
 		}
-		return relation.Preview{Reason: "stale_snapshot", MovedSources: moved}, nil
+	}
+	if len(moved) > 0 {
+		return relation.Preview{Reason: relation.ReasonStaleSnapshot, MovedSources: moved}, nil
 	}
 	var hunks []relation.Hunk
-	if in.Rename != nil {
-		d, ok := s.defs[in.Rename.DefinitionID]
+	for _, rn := range in.Rename {
+		d, ok := s.defs[rn.DefinitionID]
 		if !ok {
 			return relation.Preview{Reason: "no_target_matched"}, nil
 		}
@@ -137,36 +141,35 @@ func (s *intentTestSource) Preview(_ context.Context, in relation.Intent) (relat
 		}
 		dig := s.digest(d.path)
 		if d.end > len(raw) || string(raw[d.start:d.end]) != d.name {
-			return relation.Preview{Reason: "stale_source:" + d.path}, nil
+			return relation.Preview{Reason: relation.ReviewReason("stale_source:" + d.path)}, nil
 		}
 		hunks = append(hunks, relation.Hunk{
-			Path: d.path, EvidenceID: d.id, Original: d.name, Replacement: in.Rename.NewName, Digest: dig, Start: d.start, End: d.end,
+			Path: d.path, EvidenceID: d.id, Original: d.name, Replacement: rn.NewName, Digest: dig, Start: d.start, End: d.end,
 		})
 		for _, c := range s.calls {
 			if c.calleeID == d.id && c.path == d.path && c.end <= len(raw) && string(raw[c.start:c.end]) == d.name {
 				hunks = append(hunks, relation.Hunk{
-					Path: c.path, EvidenceID: c.siteID, Original: d.name, Replacement: in.Rename.NewName, Digest: dig, Start: c.start, End: c.end,
+					Path: c.path, EvidenceID: c.siteID, Original: d.name, Replacement: rn.NewName, Digest: dig, Start: c.start, End: c.end,
 				})
 			}
 		}
-	} else if len(in.Retarget) > 0 {
-		for _, rt := range in.Retarget {
-			c, ok := s.calls[rt.SiteID]
-			rep, ok2 := s.defs[rt.ReplacementID]
-			if !ok || !ok2 || c.calleeID != rt.ExpectedCalleeID {
-				return relation.Preview{Reason: "no_target_matched"}, nil
-			}
-			raw, err := os.ReadFile(filepath.Join(s.rootDir, c.path))
-			if err != nil {
-				return relation.Preview{Reason: "missing_file"}, nil
-			}
-			if c.end > len(raw) || string(raw[c.start:c.end]) != c.callee {
-				return relation.Preview{Reason: "stale_source:" + c.path}, nil
-			}
-			hunks = append(hunks, relation.Hunk{
-				Path: c.path, EvidenceID: c.siteID, Original: c.callee, Replacement: rep.name, Digest: s.digest(c.path), Start: c.start, End: c.end,
-			})
+	}
+	for _, rt := range in.Retarget {
+		c, ok := s.calls[rt.SiteID]
+		rep, ok2 := s.defs[rt.ReplacementID]
+		if !ok || !ok2 || c.calleeID != rt.ExpectedCalleeID {
+			return relation.Preview{Reason: "no_target_matched"}, nil
 		}
+		raw, err := os.ReadFile(filepath.Join(s.rootDir, c.path))
+		if err != nil {
+			return relation.Preview{Reason: "missing_file"}, nil
+		}
+		if c.end > len(raw) || string(raw[c.start:c.end]) != c.callee {
+			return relation.Preview{Reason: relation.ReviewReason("stale_source:" + c.path)}, nil
+		}
+		hunks = append(hunks, relation.Hunk{
+			Path: c.path, EvidenceID: c.siteID, Original: c.callee, Replacement: rep.name, Digest: s.digest(c.path), Start: c.start, End: c.end,
+		})
 	}
 	slices.SortFunc(hunks, func(a, b relation.Hunk) int {
 		if a.Path != b.Path {
@@ -178,36 +181,44 @@ func (s *intentTestSource) Preview(_ context.Context, in relation.Intent) (relat
 	return relation.Preview{Digest: hex.EncodeToString(sum[:]), Hunks: hunks}, nil
 }
 
-func (s *intentTestSource) applyHunks(_ context.Context, _ relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) (int, bool, error) {
+func (s *intentTestSource) applyHunks(_ context.Context, _ relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) ([]FileResult, error) {
 	if err := prepared(bases); err != nil {
-		return 0, false, err
+		return nil, err
 	}
 	byFile := map[string][]relation.Hunk{}
 	for _, h := range p.Hunks {
 		byFile[h.Path] = append(byFile[h.Path], h)
 	}
-	committed := 0
-	for _, rel := range slices.Sorted(maps.Keys(byFile)) {
+	files := slices.Sorted(maps.Keys(byFile))
+	results := make([]FileResult, len(files))
+	for i, rel := range files {
 		full := filepath.Join(s.rootDir, rel)
 		raw, err := os.ReadFile(full)
 		if err != nil {
-			return committed, false, err
+			results[i] = FileNotSaved
+			return results, err
 		}
 		hs := byFile[rel]
-		for i := len(hs) - 1; i >= 0; i-- {
-			h := hs[i]
+		for j := len(hs) - 1; j >= 0; j-- {
+			h := hs[j]
 			if string(raw[h.Start:h.End]) != h.Original {
-				return committed, false, ErrStale
+				results[i] = FileNotSaved
+				return results, ErrSourceChanged
 			}
 			raw = append(append(append([]byte(nil), raw[:h.Start]...), []byte(h.Replacement)...), raw[h.End:]...)
 		}
 		if err := os.WriteFile(full, raw, 0o600); err != nil {
-			return committed, false, err
+			results[i] = FileUnknown
+			return results, err
 		}
 		s.files[rel] = string(raw)
-		committed++
+		results[i] = FileSaved
 	}
-	return committed, false, nil
+	return results, nil
+}
+
+func enqueueOne(ctx context.Context, r *Reviews, in relation.Intent) error {
+	return r.Enqueue(ctx, []relation.Intent{in})[in.PlanID]
 }
 
 type stagedIntentHarness struct {
@@ -303,15 +314,15 @@ func newStagedIntentHarness(t *testing.T, publishHook func(Publish) Publish) *st
 		}
 		return p, bases, nil
 	}
-	h.pub = func(ctx context.Context, in relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) (int, bool, error) {
+	h.pub = func(ctx context.Context, in relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) ([]FileResult, error) {
 		h.applies++
-		n, unc, err := src.applyHunks(ctx, in, p, bases, prepared)
-		if err == nil && n == len(bases) {
+		results, err := src.applyHunks(ctx, in, p, bases, prepared)
+		if err == nil && len(results) == len(bases) {
 			for _, b := range bases {
 				h.observed[b] = true
 			}
 		}
-		return n, unc, err
+		return results, err
 	}
 	if publishHook != nil {
 		h.pub = publishHook(h.pub)
@@ -480,7 +491,7 @@ func TestStagedIntentsCommitBoundaryAndRollback(t *testing.T) {
 }
 
 func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
-	// 1. Multi-row INSERT produces two distinct PlanIDs and applies both.
+	// 1. A multi-row INSERT is one plan with two targets, applied once.
 	h := newStagedIntentHarness(t, nil)
 	st, r := h.openStaged(t, "multi-row")
 	mustRun(t, r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,d.name || '2' FROM definitions d CROSS JOIN snapshot s ORDER BY d.id")
@@ -488,8 +499,8 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	testutil.FailErr(t, "close stage", st.Close())
 	plans, err := h.reviews.List(t.Context())
 	testutil.FailErr(t, "list multi-row plans", err)
-	if len(plans) != 2 || plans[0].Intent.PlanID == plans[1].Intent.PlanID || h.applies != 2 {
-		t.Fatalf("multi-row identity failed: plans=%d applies=%d", len(plans), h.applies)
+	if len(plans) != 1 || plans[0].State != "applied" || !slices.Equal(plans[0].Intent.Targets(), []string{"def-alpha", "def-beta"}) || h.applies != 1 {
+		t.Fatalf("one statement became %+v with %d applications", plans, h.applies)
 	}
 
 	// 2. Durable restart before plan creation (pending intent persisted, no apply yet).
@@ -499,12 +510,12 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 		Origin: relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
 		RootID: h1.entry.Key, OperationID: "crash-before-plan", SnapshotID: h1.src.snapID,
 		SourceDigests: map[string]string{"main.go": h1.src.digest("main.go")},
-		Rename:        &relation.Rename{DefinitionID: "def-alpha", NewName: "AfterCrash"},
+		Rename:        []relation.Rename{{DefinitionID: "def-alpha", NewName: "AfterCrash"}},
 	}
 	id, _, err := in.Outbox()
 	testutil.FailErr(t, "outbox", err)
 	in.PlanID = id
-	testutil.FailErr(t, "persist pending before crash", h1.reviews.insertPending(t.Context(), in))
+	testutil.FailErr(t, "persist pending before crash", h1.reviews.queue(t.Context(), []relation.Intent{in}, map[string]ReviewState{}))
 	h1.reopen(t, true) // full durable restart on fresh Directory/Reviews
 	_, _, err = h1.runShell(t, "reopen-discover-pending", "SELECT 1")
 	testutil.FailErr(t, "production reopen discovers pending", err)
@@ -513,7 +524,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	}
 	// Identical replay after another restart is a no-op with original disposition.
 	h1.reopen(t, true)
-	testutil.FailErr(t, "identical replay after restart", h1.reviews.Enqueue(t.Context(), in))
+	testutil.FailErr(t, "identical replay after restart", enqueueOne(t.Context(), h1.reviews, in))
 	if h1.applies != 1 {
 		t.Fatalf("identical replay applied %d times, want 1", h1.applies)
 	}
@@ -522,12 +533,12 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	// including an abandoned Python stage: production reopen discovers & reconciles
 	// without caller resubmission or live stage.
 	h2 := newStagedIntentHarness(t, func(base Publish) Publish {
-		return func(ctx context.Context, intent relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) (int, bool, error) {
-			n, unc, err := base(ctx, intent, p, bases, prepared)
-			if err == nil && n == len(bases) {
+		return func(ctx context.Context, intent relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) ([]FileResult, error) {
+			results, err := base(ctx, intent, p, bases, prepared)
+			if err == nil && len(results) == len(bases) {
 				panic("simulated crash after effect before ack")
 			}
-			return n, unc, err
+			return results, err
 		}
 	})
 	st2, r2 := h2.openStaged(t, "crash-after-effect")
@@ -550,7 +561,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	if h2.applies != 1 {
 		t.Fatalf("effect should have landed once before crash, got %d", h2.applies)
 	}
-	h2.pub = func(ctx context.Context, intent relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) (int, bool, error) {
+	h2.pub = func(ctx context.Context, intent relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) ([]FileResult, error) {
 		h2.applies++
 		return h2.src.applyHunks(ctx, intent, p, bases, prepared)
 	}
@@ -585,7 +596,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	testutil.FailErr(t, "list p2", err)
 	p2 := p2List[0]
 	// Applying superseded p1 must be refused.
-	if _, err := run(r3, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','%s')", p1.Intent.PlanID, p1.Digest)); err == nil || shell.Kind(err) != shell.Admission {
+	if _, err := run(r3, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','%s')", p1.Intent.PlanID, p1.Digest)); err == nil || shell.Kind(err) != shell.EditRequestRefused {
 		t.Fatalf("superseded apply_requests err = %v, want admission refusal", err)
 	}
 	closeReader(t, r3)
@@ -610,7 +621,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	a2ID, _, err := applyA2.Outbox()
 	testutil.FailErr(t, "a2 outbox", err)
 	applyA2.PlanID = a2ID
-	if err := h3.reviews.Enqueue(t.Context(), applyA2); err == nil || shell.Kind(err) != shell.Admission {
+	if err := enqueueOne(t.Context(), h3.reviews, applyA2); err == nil || shell.Kind(err) != shell.EditRequestRefused {
 		t.Fatalf("contender A2 while A1 claimed must be refused: %v", err)
 	}
 	// Restart and let production reopen discover & resume demonstrably unstarted A1/p2 with ZERO caller resubmission!
@@ -622,7 +633,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	}
 	// Identical replay of A1 after restart succeeds without re-applying.
 	h3.reopen(t, true)
-	testutil.FailErr(t, "replay A1", h3.reviews.Enqueue(t.Context(), applyA1))
+	testutil.FailErr(t, "replay A1", enqueueOne(t.Context(), h3.reviews, applyA1))
 	if h3.applies != 1 {
 		t.Fatalf("apply_requests replay applied %d times, want 1", h3.applies)
 	}
@@ -632,7 +643,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	a3ID, _, err := applyA3.Outbox()
 	testutil.FailErr(t, "a3 outbox", err)
 	applyA3.PlanID = a3ID
-	if err := h3.reviews.Enqueue(t.Context(), applyA3); err == nil || shell.Kind(err) != shell.Admission {
+	if err := enqueueOne(t.Context(), h3.reviews, applyA3); err == nil || shell.Kind(err) != shell.EditRequestRefused {
 		t.Fatalf("independent apply against settled plan err = %v, want admission refusal", err)
 	}
 }
@@ -649,8 +660,8 @@ func TestStagedIntentsMovedSourceYieldsStalePlan(t *testing.T) {
 	h.src.snapID = "snap-v2"
 	err := r.Commit()
 	var outcome *shell.IntentOutcomeError
-	if !errors.As(err, &outcome) || shell.Kind(err) != shell.Admission {
-		t.Fatalf("moved source commit err = %v (kind=%s), want IntentOutcomeError admission refusal", err, shell.Kind(err))
+	if !errors.As(err, &outcome) || shell.Kind(err) != shell.EditRequestRefused {
+		t.Fatalf("moved source commit err = %v (kind=%s), want a refused edit request", err, shell.Kind(err))
 	}
 	if !slices.Equal(outcome.MovedSources, []string{"main.go"}) {
 		t.Fatalf("outcome.MovedSources = %v, want [main.go]", outcome.MovedSources)
@@ -690,7 +701,7 @@ func TestStagedIntentsMovedSourceYieldsStalePlan(t *testing.T) {
 	applyID, _, err := applyIn.Outbox()
 	testutil.FailErr(t, "apply outbox", err)
 	applyIn.PlanID = applyID
-	applyErr := h2.reviews.Enqueue(t.Context(), applyIn)
+	applyErr := enqueueOne(t.Context(), h2.reviews, applyIn)
 	var applyOut *shell.IntentOutcomeError
 	if !errors.As(applyErr, &applyOut) || applyOut.State != "failed" || !slices.Equal(applyOut.MovedSources, []string{"main.go"}) {
 		t.Fatalf("apply after move err = %v, want failed with MovedSources=[main.go]", applyErr)
@@ -703,7 +714,7 @@ func TestStagedIntentsMovedSourceYieldsStalePlan(t *testing.T) {
 	}
 	// Identical replay of applyIn after restart preserves MovedSources=[main.go].
 	h2.reopen(t, true)
-	replayErr := h2.reviews.Enqueue(t.Context(), applyIn)
+	replayErr := enqueueOne(t.Context(), h2.reviews, applyIn)
 	var replayOut *shell.IntentOutcomeError
 	if !errors.As(replayErr, &replayOut) || replayOut.State != "failed" || !slices.Equal(replayOut.MovedSources, []string{"main.go"}) {
 		t.Fatalf("replayed apply err = %v, want failed with MovedSources=[main.go]", replayErr)
@@ -719,8 +730,8 @@ func TestStagedIntentsTriggerAndUnmatchedRefusal(t *testing.T) {
 		t.Fatal("a trigger made a request")
 	}
 	mustRun(t, r, "DROP TRIGGER tr")
-	if _, err := run(r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'None' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Missing'"); err == nil || shell.Kind(err) != shell.Admission {
-		t.Fatalf("unmatched request err = %v, want admission refusal", err)
+	if _, err := run(r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'None' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Missing'"); err == nil || shell.Kind(err) != shell.EditRequestRefused {
+		t.Fatalf("unmatched request err = %v, want a refused request", err)
 	}
 	closeReader(t, r)
 	testutil.FailErr(t, "close stage", st.Close())
@@ -739,12 +750,12 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 	direct := relation.Intent{
 		Origin: relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
 		RootID: hNoPub.entry.Key, OperationID: "direct-no-pub", SnapshotID: hNoPub.src.snapID,
-		Rename: &relation.Rename{DefinitionID: "def-alpha", NewName: "NoPub"},
+		Rename: []relation.Rename{{DefinitionID: "def-alpha", NewName: "NoPub"}},
 	}
 	directID, _, err := direct.Outbox()
 	testutil.FailErr(t, "direct outbox", err)
 	direct.PlanID = directID
-	if err := hNoPub.reviews.Enqueue(t.Context(), direct); err == nil || shell.Kind(err) != shell.Admission {
+	if err := enqueueOne(t.Context(), hNoPub.reviews, direct); err == nil || shell.Kind(err) != shell.EditRequestRefused {
 		t.Fatalf("Reviews.Enqueue must refuse default request with nil publisher: %v", err)
 	}
 
@@ -755,7 +766,7 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 	mustRun(t, r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Drifted' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
 	drifted := "package app\nfunc Alpha() {}\nfunc Run() { Alpha() }\n// drifted\n"
 	h.src.setFile(t, "main.go", drifted)
-	if err := r.Commit(); err == nil || shell.Kind(err) != shell.Admission {
+	if err := r.Commit(); err == nil || shell.Kind(err) != shell.EditRequestRefused {
 		t.Fatalf("digest drift commit err = %v, want admission refusal", err)
 	}
 	closeReader(t, r)
@@ -765,19 +776,19 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 	if len(plans) != 1 || plans[0].State != "refused" || !slices.Equal(plans[0].MovedSources, []string{"main.go"}) {
 		t.Fatalf("drifted plan = %+v, want refused MovedSources=[main.go]", plans)
 	}
-	if err := h.reviews.Enqueue(t.Context(), plans[0].Intent); err == nil || shell.Kind(err) != shell.Admission {
+	if err := enqueueOne(t.Context(), h.reviews, plans[0].Intent); err == nil || shell.Kind(err) != shell.EditRequestRefused {
 		t.Fatalf("replayed refused intent err = %v, want admission refusal", err)
 	}
 
 	// 3. Partial and failed publication outcomes surface typed IntentOutcomeError at commit().
 	for _, mode := range []string{"partial", "failed"} {
 		hp := newStagedIntentHarness(t, func(Publish) Publish {
-			return func(_ context.Context, _ relation.Intent, _ relation.Preview, bases []string, prepared func([]string) error) (int, bool, error) {
+			return func(_ context.Context, _ relation.Intent, _ relation.Preview, bases []string, prepared func([]string) error) ([]FileResult, error) {
 				_ = prepared(bases)
 				if mode == "partial" {
-					return 0, true, errors.New("partial write")
+					return slices.Repeat([]FileResult{FileUnknown}, len(bases)), errors.New("partial write")
 				}
-				return 0, false, errors.New("publish failed")
+				return nil, ErrSourceChanged
 			}
 		})
 		stp, rp := hp.openStaged(t, "outcome-"+mode)
@@ -785,12 +796,14 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 		mustRun(t, rp, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Out' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
 		err := rp.Commit()
 		var out *shell.IntentOutcomeError
-		wantKind := shell.Admission
+		wantKind := shell.EditRequestRefused
+		wantState := mode
 		if mode == "partial" {
 			wantKind = shell.Uncertain
+			wantState = string(ReviewUnconfirmed)
 		}
-		if !errors.As(err, &out) || out.State != mode || shell.Kind(err) != wantKind {
-			t.Fatalf("%s commit err = %v (kind=%s), want state=%s kind=%s", mode, err, shell.Kind(err), mode, wantKind)
+		if !errors.As(err, &out) || out.State != wantState || shell.Kind(err) != wantKind {
+			t.Fatalf("%s commit err = %v (kind=%s), want state=%s kind=%s", mode, err, shell.Kind(err), wantState, wantKind)
 		}
 		closeReader(t, rp)
 		testutil.FailErr(t, "close stage", stp.Close())
@@ -805,8 +818,8 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 	if len(plans2) != 1 || plans2[0].State != "ready" {
 		t.Fatalf("preview plans = %+v", plans2)
 	}
-	if _, err := run(r2, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','wrong-digest')", plans2[0].Intent.PlanID)); err == nil || shell.Kind(err) != shell.Admission {
-		t.Fatalf("wrong digest apply_requests err = %v, want admission refusal", err)
+	if _, err := run(r2, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','wrong-digest')", plans2[0].Intent.PlanID)); err == nil || shell.Kind(err) != shell.EditRequestRefused {
+		t.Fatalf("wrong digest apply_requests err = %v, want a refused edit request", err)
 	}
 	h2.reviews.publish = nil
 	if _, err := run(r2, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','%s')", plans2[0].Intent.PlanID, plans2[0].Digest)); err == nil || shell.Kind(err) != shell.Admission {
@@ -844,7 +857,8 @@ func TestStagedIntentsApplyReconcileAndReceiptSync(t *testing.T) {
 	}
 	// Simulate crash after publication wrote JournalIDs on P, before terminal save.
 	claim.target.JournalIDs = []string{"j-apply-reconcile"}
-	testutil.FailErr(t, "save applying with journal", h.reviews.save(t.Context(), claim.target, "applying"))
+	_, err = h.reviews.save(t.Context(), claim.target, ReviewApplying)
+	testutil.FailErr(t, "save applying with journal", err)
 	h.observed["j-apply-reconcile"] = true
 	h.reopen(t, true)
 	testutil.FailErr(t, "RecoverPending applyReconcile", h.reviews.RecoverPending(t.Context()))
@@ -862,7 +876,8 @@ func TestStagedIntentsApplyReconcileAndReceiptSync(t *testing.T) {
 	// 2. Failed receipt save: P reached terminal applied while winning A stayed applying.
 	// RecoverPending syncs A to applied without replaying publish.
 	gotA.State = "applying"
-	testutil.FailErr(t, "revert A to applying", h.reviews.save(t.Context(), gotA, "applied"))
+	_, err = h.reviews.save(t.Context(), gotA, ReviewApplied)
+	testutil.FailErr(t, "revert A to applying", err)
 	h.reopen(t, true)
 	testutil.FailErr(t, "RecoverPending terminal sync", h.reviews.RecoverPending(t.Context()))
 	gotA, err = h.reviews.get(t.Context(), applyIn.PlanID)
@@ -881,7 +896,8 @@ func TestStagedIntentsApplyReconcileAndReceiptSync(t *testing.T) {
 	plans2, err := h2.reviews.List(t.Context())
 	testutil.FailErr(t, "list plans2", err)
 	plans2[0].State = "applying"
-	testutil.FailErr(t, "mark applying", h2.reviews.save(t.Context(), plans2[0], "ready"))
+	_, err = h2.reviews.save(t.Context(), plans2[0], ReviewReady)
+	testutil.FailErr(t, "mark applying", err)
 	h2.reopen(t, true)
 	testutil.FailErr(t, "RecoverPending standalone applying", h2.reviews.RecoverPending(t.Context()))
 	if h2.applies != 1 {
@@ -901,7 +917,7 @@ func TestStagedIntentsApplyReconcileAndReceiptSync(t *testing.T) {
 	badID, _, err := badApply.Outbox()
 	testutil.FailErr(t, "bad outbox", err)
 	badApply.PlanID = badID
-	if err := h2.reviews.Enqueue(t.Context(), badApply); err == nil {
+	if err := enqueueOne(t.Context(), h2.reviews, badApply); err == nil {
 		t.Fatal("empty Apply must be refused")
 	}
 }
@@ -1013,7 +1029,7 @@ func TestStagedIntentsDurableApplyOutcomesOverlapAndFailedSave(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	h := newStagedIntentHarness(t, func(base Publish) Publish {
-		return func(ctx context.Context, in relation.Intent, p relation.Preview, bases []string, record func([]string) error) (int, bool, error) {
+		return func(ctx context.Context, in relation.Intent, p relation.Preview, bases []string, record func([]string) error) ([]FileResult, error) {
 			close(started)
 			<-release
 			return base(ctx, in, p, bases, record)
@@ -1035,12 +1051,12 @@ func TestStagedIntentsDurableApplyOutcomesOverlapAndFailedSave(t *testing.T) {
 	applyIn.PlanID = applyID
 
 	winnerDone := make(chan error, 1)
-	go func() { winnerDone <- h.reviews.Enqueue(t.Context(), applyIn) }()
+	go func() { winnerDone <- enqueueOne(t.Context(), h.reviews, applyIn) }()
 	<-started
 
 	// Concurrent replay of the SAME winning request A1 must get transient ErrBusy
 	// and MUST NOT overwrite A1 with failed.
-	overlapErr := h.reviews.Enqueue(t.Context(), applyIn)
+	overlapErr := enqueueOne(t.Context(), h.reviews, applyIn)
 	if !errors.Is(overlapErr, ErrBusy) || shell.IsDurableOutcome(overlapErr) {
 		t.Fatalf("same-request overlap err = %v, want non-durable ErrBusy", overlapErr)
 	}
@@ -1059,7 +1075,7 @@ func TestStagedIntentsDurableApplyOutcomesOverlapAndFailedSave(t *testing.T) {
 		t.Fatalf("post-overlap state = P:%s A:%s applies=%d", gotP.State, gotA.State, h.applies)
 	}
 	h.reopen(t, true)
-	testutil.FailErr(t, "reopen replay A1", h.reviews.Enqueue(t.Context(), applyIn))
+	testutil.FailErr(t, "reopen replay A1", enqueueOne(t.Context(), h.reviews, applyIn))
 	if h.applies != 1 {
 		t.Fatalf("reopen replay duplicated effect: applies=%d", h.applies)
 	}
@@ -1131,12 +1147,12 @@ func TestStagedIntentsDurableApplyOutcomesOverlapAndFailedSave(t *testing.T) {
 			}
 			gotTarget, err := h2.reviews.get(t.Context(), ps[0].Intent.PlanID)
 			testutil.FailErr(t, "get target", err)
-			if gotTarget.State != tc.wantState || gotTarget.ClaimedBy == "" {
+			if string(gotTarget.State) != tc.wantState || gotTarget.ClaimedBy == "" {
 				t.Fatalf("target final state = %+v, want state=%s with ClaimedBy", gotTarget, tc.wantState)
 			}
 			gotApply, err := h2.reviews.get(t.Context(), gotTarget.ClaimedBy)
 			testutil.FailErr(t, "get apply receipt", err)
-			if gotApply.State != tc.wantState {
+			if string(gotApply.State) != tc.wantState {
 				t.Fatalf("apply receipt final state = %s, want %s", gotApply.State, tc.wantState)
 			}
 		})
@@ -1151,4 +1167,567 @@ func countOutboxRows(t *testing.T, dbPath string) int {
 	var n int
 	testutil.FailErr(t, "count howl_outbox", db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM howl_outbox").Scan(&n))
 	return n
+}
+
+func TestStagedIntentsOneGoodOneStaleIDAndMissingDigest(t *testing.T) {
+	h := newStagedIntentHarness(t, nil)
+	st, r := h.openStaged(t, "one-good-one-stale")
+
+	// 1. One good ID + one stale ID names only the stale ID, not "no_target_matched".
+	_, err := run(r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('snap-v1','def-alpha','Alpha2'),('snap-v1','def-stale','Stale2')")
+	var out *shell.IntentOutcomeError
+	if !errors.As(err, &out) || shell.Kind(err) != shell.EditRequestRefused || out.Reason != "unmatched_targets" || !slices.Equal(out.UnmatchedTargets, []string{"def-stale"}) {
+		t.Fatalf("one good + one stale err = %v (out=%+v), want unmatched_targets [def-stale]", err, out)
+	}
+
+	// 2. Zero matching IDs yields no_target_matched and names the unmatched IDs.
+	_, err = run(r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('snap-v1','def-stale','Stale2')")
+	out = nil
+	if !errors.As(err, &out) || shell.Kind(err) != shell.EditRequestRefused || out.Reason != "no_target_matched" || !slices.Equal(out.UnmatchedTargets, []string{"def-stale"}) {
+		t.Fatalf("all stale err = %v (out=%+v), want no_target_matched [def-stale]", err, out)
+	}
+
+	// 2b. Preview with one good + one stale ID names the stale ID just like a direct edit.
+	_, err = run(r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) VALUES('snap-v1','def-alpha','Alpha2',1),('snap-v1','def-stale','Stale2',1)")
+	out = nil
+	if !errors.As(err, &out) || shell.Kind(err) != shell.EditRequestRefused || out.Reason != "unmatched_targets" || !slices.Equal(out.UnmatchedTargets, []string{"def-stale"}) {
+		t.Fatalf("preview one good + one stale err = %v (out=%+v), want unmatched_targets [def-stale]", err, out)
+	}
+
+	// 2c. Preview with an unreadable source returns the read error rather than masking it.
+	h.src.loadErr = shell.Classify(shell.Unreadable, errors.New("temporary source read failure"))
+	_, err = run(r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) VALUES('snap-v1','def-alpha','Alpha2',1)")
+	if err == nil || shell.Kind(err) != shell.Unreadable {
+		t.Fatalf("preview unreadable source err = %v (kind=%s), want Unreadable", err, shell.Kind(err))
+	}
+	h.src.loadErr = nil
+
+	// 3. Matched ID whose file has no digest is incomplete_inventory, not a missing ID.
+	testutil.FailErr(t, "remove beta.go", os.Remove(filepath.Join(h.src.rootDir, "beta.go")))
+	_, err = run(r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('snap-v1','def-beta','Beta2')")
+	out = nil
+	if !errors.As(err, &out) || shell.Kind(err) != shell.EditRequestRefused || out.Reason != "incomplete_inventory" || len(out.UnmatchedTargets) != 0 {
+		t.Fatalf("missing digest err = %v (out=%+v), want incomplete_inventory", err, out)
+	}
+
+	closeReader(t, r)
+	testutil.FailErr(t, "close stage", st.Close())
+}
+
+func TestStagedIntentsPartialTwoFileWrite(t *testing.T) {
+	failSecond := true
+	var h *stagedIntentHarness
+	h = newStagedIntentHarness(t, func(base Publish) Publish {
+		return func(ctx context.Context, in relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) ([]FileResult, error) {
+			if !failSecond {
+				return base(ctx, in, p, bases, prepared)
+			}
+			failSecond = false
+			if err := prepared(bases); err != nil {
+				return nil, err
+			}
+			// Simulate file 1 saved and file 2 changing between check and write.
+			byFile := map[string][]relation.Hunk{}
+			for _, hk := range p.Hunks {
+				byFile[hk.Path] = append(byFile[hk.Path], hk)
+			}
+			paths := slices.Sorted(maps.Keys(byFile))
+			if len(paths) != 2 {
+				return nil, fmt.Errorf("expected 2 files, got %v", paths)
+			}
+			first := paths[0]
+			raw, err := os.ReadFile(filepath.Join(h.src.rootDir, first))
+			if err != nil {
+				return nil, err
+			}
+			hunks := byFile[first]
+			slices.SortFunc(hunks, func(a, b relation.Hunk) int { return b.Start - a.Start })
+			for _, hk := range hunks {
+				raw = append(raw[:hk.Start], append([]byte(hk.Replacement), raw[hk.End:]...)...)
+			}
+			if err := os.WriteFile(filepath.Join(h.src.rootDir, first), raw, 0o600); err != nil {
+				return nil, err
+			}
+			return []FileResult{FileSaved, FileNotSaved}, ErrSourceChanged
+		}
+	})
+	origBeta, err := os.ReadFile(filepath.Join(h.src.rootDir, "beta.go"))
+	testutil.FailErr(t, "read orig beta.go", err)
+	origMain, err := os.ReadFile(filepath.Join(h.src.rootDir, "main.go"))
+	testutil.FailErr(t, "read orig main.go", err)
+
+	st, r := h.openStaged(t, "partial-two-file")
+	mustRun(t, r, "BEGIN")
+	mustRun(t, r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('snap-v1','def-alpha','Alpha2'),('snap-v1','def-beta','Beta2')")
+	err = r.Commit()
+	var out *shell.IntentOutcomeError
+	if !errors.As(err, &out) || shell.Kind(err) != shell.EditRequestRefused || out.State != "partial" || out.Cause() != shell.EditPartial {
+		t.Fatalf("partial write err = %v (kind=%s, out=%+v), want partial EditRequestRefused", err, shell.Kind(err), out)
+	}
+	if !slices.Equal(out.SavedFiles, []string{"beta.go"}) || !slices.Equal(out.UnsavedFiles, []string{"main.go"}) {
+		t.Fatalf("saved=%v unsaved=%v, want [beta.go] / [main.go]", out.SavedFiles, out.UnsavedFiles)
+	}
+	closeReader(t, r)
+	testutil.FailErr(t, "close stage", st.Close())
+
+	// File 1 changed; file 2 did not.
+	afterBeta, err := os.ReadFile(filepath.Join(h.src.rootDir, "beta.go"))
+	testutil.FailErr(t, "read beta.go", err)
+	afterMain, err := os.ReadFile(filepath.Join(h.src.rootDir, "main.go"))
+	testutil.FailErr(t, "read main.go", err)
+	if !strings.Contains(string(afterBeta), "Beta2") || string(afterMain) != string(origMain) {
+		t.Fatalf("unexpected disk state: beta=%q main=%q", afterBeta, afterMain)
+	}
+
+	// Undo file 1, then issue a new request for the remaining file (main.go).
+	testutil.FailErr(t, "undo beta.go", os.WriteFile(filepath.Join(h.src.rootDir, "beta.go"), origBeta, 0o600))
+	st2, r2 := h.openStaged(t, "follow-up-main")
+	mustRun(t, r2, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('snap-v1','def-alpha','Alpha2')")
+	closeReader(t, r2)
+	testutil.FailErr(t, "close stage 2", st2.Close())
+	finalMain, err := os.ReadFile(filepath.Join(h.src.rootDir, "main.go"))
+	testutil.FailErr(t, "read final main.go", err)
+	if !strings.Contains(string(finalMain), "Alpha2") {
+		t.Fatalf("follow-up rename did not apply to main.go: %q", finalMain)
+	}
+}
+
+func TestStagedIntentsPartialTwoFileWriteViaApplyRequests(t *testing.T) {
+	var h *stagedIntentHarness
+	h = newStagedIntentHarness(t, func(Publish) Publish {
+		return func(_ context.Context, _ relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) ([]FileResult, error) {
+			if err := prepared(bases); err != nil {
+				return nil, err
+			}
+			byFile := map[string][]relation.Hunk{}
+			for _, hk := range p.Hunks {
+				byFile[hk.Path] = append(byFile[hk.Path], hk)
+			}
+			paths := slices.Sorted(maps.Keys(byFile))
+			first := paths[0]
+			raw, err := os.ReadFile(filepath.Join(h.src.rootDir, first))
+			if err != nil {
+				return nil, err
+			}
+			hunks := byFile[first]
+			slices.SortFunc(hunks, func(a, b relation.Hunk) int { return b.Start - a.Start })
+			for _, hk := range hunks {
+				raw = append(raw[:hk.Start], append([]byte(hk.Replacement), raw[hk.End:]...)...)
+			}
+			if err := os.WriteFile(filepath.Join(h.src.rootDir, first), raw, 0o600); err != nil {
+				return nil, err
+			}
+			return []FileResult{FileSaved, FileNotSaved}, ErrSourceChanged
+		}
+	})
+
+	// 1. Preview a 2-file rename plan.
+	st, r := h.openStaged(t, "preview-two-file")
+	mustRun(t, r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) VALUES('snap-v1','def-alpha','Alpha2',1),('snap-v1','def-beta','Beta2',1)")
+	closeReader(t, r)
+	testutil.FailErr(t, "close preview stage", st.Close())
+	plans, err := h.reviews.List(t.Context())
+	testutil.FailErr(t, "list preview", err)
+	if len(plans) != 1 || plans[0].State != ReviewReady {
+		t.Fatalf("expected 1 ready plan, got %+v", plans)
+	}
+
+	// 2. Apply via apply_requests in a later call: partial write reports SavedFiles/UnsavedFiles.
+	applyIn := relation.Intent{
+		Origin:      relation.Origin{SessionID: "s1", Agent: "agent", Turn: 2},
+		RootID:      h.entry.Key,
+		OperationID: "apply-partial",
+		Apply:       &relation.Apply{PlanID: plans[0].Intent.PlanID, Digest: plans[0].Digest},
+	}
+	applyID, _, err := applyIn.Outbox()
+	testutil.FailErr(t, "apply outbox", err)
+	applyIn.PlanID = applyID
+
+	firstErr := enqueueOne(t.Context(), h.reviews, applyIn)
+	var out *shell.IntentOutcomeError
+	if !errors.As(firstErr, &out) || shell.Kind(firstErr) != shell.EditRequestRefused || out.State != "partial" {
+		t.Fatalf("first apply err = %v (kind=%s, out=%+v), want partial EditRequestRefused", firstErr, shell.Kind(firstErr), out)
+	}
+	if !slices.Equal(out.SavedFiles, []string{"beta.go"}) || !slices.Equal(out.UnsavedFiles, []string{"main.go"}) {
+		t.Fatalf("first apply saved=%v unsaved=%v, want [beta.go]/[main.go]", out.SavedFiles, out.UnsavedFiles)
+	}
+
+	// 3. Replaying the same apply_requests after a full restart preserves SavedFiles/UnsavedFiles.
+	h.reopen(t, true)
+	replayErr := enqueueOne(t.Context(), h.reviews, applyIn)
+	out = nil
+	if !errors.As(replayErr, &out) || shell.Kind(replayErr) != shell.EditRequestRefused || out.State != "partial" {
+		t.Fatalf("replayed apply err = %v (kind=%s, out=%+v), want partial EditRequestRefused", replayErr, shell.Kind(replayErr), out)
+	}
+	if !slices.Equal(out.SavedFiles, []string{"beta.go"}) || !slices.Equal(out.UnsavedFiles, []string{"main.go"}) {
+		t.Fatalf("replayed apply saved=%v unsaved=%v, want [beta.go]/[main.go]", out.SavedFiles, out.UnsavedFiles)
+	}
+}
+
+func TestOverlappingPlansNewerAlwaysWinsAndApplyingReturnToReady(t *testing.T) {
+	ctx := t.Context()
+	makeIntent := func(t *testing.T, key, op string, renames []relation.Rename) relation.Intent {
+		t.Helper()
+		in := relation.Intent{
+			Origin:      relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
+			RootID:      key,
+			OperationID: op,
+			SnapshotID:  "snap-v1",
+			PreviewOnly: true,
+			Rename:      renames,
+		}
+		id, _, err := in.Outbox()
+		testutil.FailErr(t, "outbox "+op, err)
+		in.PlanID = id
+		return in
+	}
+
+	// 1. Older plan for [B, A] waits on failed read, newer plan for [A] becomes ready,
+	// then older plan finishes read -> older is canceled, newer stays ready.
+	t.Run("older_pending_loses_to_newer_ready", func(t *testing.T) {
+		h := newStagedIntentHarness(t, nil)
+		failFirst := true
+		origPropose := h.reviews.propose
+		h.reviews.propose = func(ctx context.Context, in relation.Intent) (relation.Preview, []string, error) {
+			if failFirst && len(in.Rename) == 2 {
+				failFirst = false
+				return relation.Preview{}, nil, ErrBusy
+			}
+			return origPropose(ctx, in)
+		}
+		older := makeIntent(t, h.entry.Key, "older-ba", []relation.Rename{{DefinitionID: "def-beta", NewName: "B2"}, {DefinitionID: "def-alpha", NewName: "A2"}})
+		newer := makeIntent(t, h.entry.Key, "newer-a", []relation.Rename{{DefinitionID: "def-alpha", NewName: "A3"}})
+		if err := enqueueOne(ctx, h.reviews, older); !errors.Is(err, ErrBusy) {
+			t.Fatalf("expected older plan to stay pending on ErrBusy, got %v", err)
+		}
+		testutil.FailErr(t, "enqueue newer", enqueueOne(ctx, h.reviews, newer))
+		testutil.FailErr(t, "retry older", enqueueOne(ctx, h.reviews, older))
+		gotOlder, err := h.reviews.get(ctx, older.PlanID)
+		testutil.FailErr(t, "get older", err)
+		gotNewer, err := h.reviews.get(ctx, newer.PlanID)
+		testutil.FailErr(t, "get newer", err)
+		if gotOlder.State != ReviewCanceled || gotNewer.State != ReviewReady {
+			t.Fatalf("older=%s newer=%s, want canceled / ready", gotOlder.State, gotNewer.State)
+		}
+	})
+
+	// 2. Older plan for [A, B] is ready, newer plan for [B] becomes ready -> older is canceled.
+	t.Run("newer_ready_cancels_older_overlapping", func(t *testing.T) {
+		h := newStagedIntentHarness(t, nil)
+		older := makeIntent(t, h.entry.Key, "older-ab", []relation.Rename{{DefinitionID: "def-alpha", NewName: "A2"}, {DefinitionID: "def-beta", NewName: "B2"}})
+		newer := makeIntent(t, h.entry.Key, "newer-b", []relation.Rename{{DefinitionID: "def-beta", NewName: "B3"}})
+		testutil.FailErr(t, "enqueue older", enqueueOne(ctx, h.reviews, older))
+		testutil.FailErr(t, "enqueue newer", enqueueOne(ctx, h.reviews, newer))
+		gotOlder, err := h.reviews.get(ctx, older.PlanID)
+		testutil.FailErr(t, "get older", err)
+		gotNewer, err := h.reviews.get(ctx, newer.PlanID)
+		testutil.FailErr(t, "get newer", err)
+		if gotOlder.State != ReviewCanceled || gotNewer.State != ReviewReady {
+			t.Fatalf("older=%s newer=%s, want canceled / ready", gotOlder.State, gotNewer.State)
+		}
+	})
+
+	// 3. Returning from applying -> ready cancels older overlapping ready plan, and is
+	// canceled when a newer overlapping ready plan exists.
+	t.Run("applying_return_to_ready_respects_order", func(t *testing.T) {
+		h := newStagedIntentHarness(t, nil)
+		p1 := makeIntent(t, h.entry.Key, "p1-ab", []relation.Rename{{DefinitionID: "def-alpha", NewName: "A2"}, {DefinitionID: "def-beta", NewName: "B2"}})
+		p2 := makeIntent(t, h.entry.Key, "p2-b", []relation.Rename{{DefinitionID: "def-beta", NewName: "B3"}})
+		testutil.FailErr(t, "enqueue p1", enqueueOne(ctx, h.reviews, p1))
+		item1, err := h.reviews.get(ctx, p1.PlanID)
+		testutil.FailErr(t, "get p1", err)
+		item1.State = ReviewApplying
+		item1, err = h.reviews.save(ctx, item1, ReviewReady)
+		testutil.FailErr(t, "p1 applying", err)
+		testutil.FailErr(t, "enqueue p2", enqueueOne(ctx, h.reviews, p2))
+		// p1 returns from applying -> ready while newer p2 is ready: p1 must become canceled.
+		item1.State = ReviewReady
+		item1, err = h.reviews.save(ctx, item1, ReviewApplying)
+		testutil.FailErr(t, "p1 return to ready", err)
+		gotP2, err := h.reviews.get(ctx, p2.PlanID)
+		testutil.FailErr(t, "get p2", err)
+		if item1.State != ReviewCanceled || gotP2.State != ReviewReady {
+			t.Fatalf("p1=%s p2=%s, want canceled / ready", item1.State, gotP2.State)
+		}
+	})
+}
+
+func TestClaimApplyTargetPlanReadFailureReturnsErrorThenNamesFiles(t *testing.T) {
+	ctx := t.Context()
+	h := newStagedIntentHarness(t, nil)
+
+	// Seed a target plan P that reached ReviewPartial with one saved file and one unsaved file,
+	// and a terminal apply_requests receipt A pointing to P without Results/Preview on the receipt.
+	targetIn := relation.Intent{
+		Origin:      relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
+		RootID:      h.entry.Key,
+		SnapshotID:  "snap-1",
+		OperationID: "op-target",
+		PreviewOnly: true,
+		Rename:      []relation.Rename{{DefinitionID: "def-alpha", NewName: "Alpha2"}},
+	}
+	targetID, _, err := targetIn.Outbox()
+	testutil.FailErr(t, "target outbox", err)
+	targetIn.PlanID = targetID
+
+	applyIn := relation.Intent{
+		Origin:      relation.Origin{SessionID: "s1", Agent: "agent", Turn: 2},
+		RootID:      h.entry.Key,
+		OperationID: "op-apply",
+		Apply:       &relation.Apply{PlanID: targetID, Digest: "digest-1"},
+	}
+	applyID, _, err := applyIn.Outbox()
+	testutil.FailErr(t, "apply outbox", err)
+	applyIn.PlanID = applyID
+
+	targetReview := Review{
+		Intent:    targetIn,
+		State:     ReviewPartial,
+		ClaimedBy: applyID,
+		Preview: relation.Preview{
+			Hunks: []relation.Hunk{
+				{Path: "saved.go", Start: 0, End: 1, Original: "a", Replacement: "b"},
+				{Path: "unsaved.go", Start: 0, End: 1, Original: "c", Replacement: "d"},
+			},
+		},
+		Bases:   []string{"base-saved", "base-unsaved"},
+		Results: []FileResult{FileSaved, FileNotSaved},
+	}
+	wire, err := targetReview.proposalWire()
+	testutil.FailErr(t, "target proposal wire", err)
+	targetReview.Digest = h.reviews.digest(wire)
+	applyIn.Apply.Digest = targetReview.Digest
+
+	receiptReview := Review{
+		Intent: applyIn,
+		State:  ReviewPartial,
+	}
+	var savedPayload []byte
+	testutil.FailErr(t, "seed partial target and terminal receipt", h.reviews.access(ctx, true, func(tx *sql.Tx) error {
+		if err := h.reviews.upsertReceiptInTx(ctx, tx, targetReview); err != nil {
+			return err
+		}
+		if err := h.reviews.upsertReceiptInTx(ctx, tx, receiptReview); err != nil {
+			return err
+		}
+		return tx.QueryRowContext(ctx, "SELECT payload FROM reviews WHERE plan=? AND owner=?", targetID, h.entry.Key).Scan(&savedPayload)
+	}))
+
+	// Corrupt target plan payload so reading P inside claimApply fails once.
+	testutil.FailErr(t, "corrupt target payload", h.reviews.access(ctx, true, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE reviews SET payload=? WHERE plan=? AND owner=?", []byte("{not-json"), targetID, h.entry.Key)
+		return err
+	}))
+
+	err = h.reviews.enqueueApply(ctx, applyIn)
+	if err == nil {
+		t.Fatal("expected enqueueApply to return target plan read error")
+	}
+	var outcomeErr *shell.IntentOutcomeError
+	if errors.As(err, &outcomeErr) {
+		t.Fatalf("expected raw read error instead of uncertain IntentOutcomeError: %+v", outcomeErr)
+	}
+
+	// Restore target payload; next call returns the outcome naming both saved and unsaved files.
+	testutil.FailErr(t, "restore target payload", h.reviews.access(ctx, true, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE reviews SET payload=? WHERE plan=? AND owner=?", savedPayload, targetID, h.entry.Key)
+		return err
+	}))
+
+	err = h.reviews.enqueueApply(ctx, applyIn)
+	if !errors.As(err, &outcomeErr) {
+		t.Fatalf("expected IntentOutcomeError after restore, got %v", err)
+	}
+	if !slices.Equal(outcomeErr.SavedFiles, []string{"saved.go"}) || !slices.Equal(outcomeErr.UnsavedFiles, []string{"unsaved.go"}) {
+		t.Fatalf("saved=%v unsaved=%v, want [saved.go] / [unsaved.go]", outcomeErr.SavedFiles, outcomeErr.UnsavedFiles)
+	}
+}
+
+func TestApplyReceiptOverlapPreFirstFileFailurePreservesListAndReportsCanceled(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name   string
+		pubErr error
+	}{
+		{name: "busy", pubErr: ErrBusy},
+		{name: "plain_error", pubErr: errors.New("disk full")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var h *stagedIntentHarness
+			var p2 relation.Intent
+			h = newStagedIntentHarness(t, func(Publish) Publish {
+				return func(ctx context.Context, _ relation.Intent, _ relation.Preview, _ []string, _ func([]string) error) ([]FileResult, error) {
+					// A newer overlapping plan becomes ready before publication fails prior to saving any file.
+					testutil.FailErr(t, "enqueue newer overlapping p2", enqueueOne(ctx, h.reviews, p2))
+					return nil, tc.pubErr
+				}
+			})
+			p1 := makeIntent(t, h.entry.Key, "p1-overlap-"+tc.name, []relation.Rename{{DefinitionID: "def-alpha", NewName: "Alpha2"}})
+			p2 = makeIntent(t, h.entry.Key, "p2-overlap-"+tc.name, []relation.Rename{{DefinitionID: "def-alpha", NewName: "Alpha3"}})
+			testutil.FailErr(t, "enqueue p1", enqueueOne(ctx, h.reviews, p1))
+			gotP1, err := h.reviews.get(ctx, p1.PlanID)
+			testutil.FailErr(t, "get p1", err)
+
+			applyIn := relation.Intent{
+				Origin:      relation.Origin{SessionID: "s1", Agent: "agent", Turn: 2},
+				RootID:      h.entry.Key,
+				OperationID: "op-apply-" + tc.name,
+				Apply:       &relation.Apply{PlanID: p1.PlanID, Digest: gotP1.Digest},
+			}
+			applyID, _, err := applyIn.Outbox()
+			testutil.FailErr(t, "apply outbox", err)
+			applyIn.PlanID = applyID
+
+			err = h.reviews.enqueueApply(ctx, applyIn)
+			var out *shell.IntentOutcomeError
+			if !errors.As(err, &out) {
+				t.Fatalf("enqueueApply err = %v, want *shell.IntentOutcomeError", err)
+			}
+			if out.State != string(ReviewCanceled) || out.Reason != "" || len(out.SavedFiles) != 0 || out.Cause() != shell.EditPlanClosed || !out.Durable {
+				t.Fatalf("outcome = %+v (cause=%s), want canceled / empty reason / no saved files / EditPlanClosed / durable", out, out.Cause())
+			}
+
+			// Close and reopen the ledger; List and Catalog must remain readable and exclude receipts.
+			h.reopen(t, true)
+			listed, err := h.reviews.List(ctx)
+			testutil.FailErr(t, "list after reopen", err)
+			if len(listed) != 2 {
+				t.Fatalf("listed count = %d, want 2 (p1 canceled, p2 ready)", len(listed))
+			}
+			byID := map[string]Review{}
+			for _, item := range listed {
+				if item.Intent.Apply != nil {
+					t.Fatalf("List returned apply receipt %s", item.Intent.PlanID)
+				}
+				byID[item.Intent.PlanID] = item
+			}
+			if byID[p1.PlanID].State != ReviewCanceled || byID[p1.PlanID].Reason != "" {
+				t.Fatalf("p1 after reopen = (%s, %q), want (canceled, \"\")", byID[p1.PlanID].State, byID[p1.PlanID].Reason)
+			}
+			if byID[p2.PlanID].State != ReviewReady || byID[p2.PlanID].Reason != "" {
+				t.Fatalf("p2 after reopen = (%s, %q), want (ready, \"\")", byID[p2.PlanID].State, byID[p2.PlanID].Reason)
+			}
+			if _, err := h.reviews.Catalog(ctx, h.entry.Key); err != nil {
+				t.Fatalf("Catalog after reopen failed: %v", err)
+			}
+
+			// Resend the same apply receipt once more after reopen.
+			replayErr := h.reviews.enqueueApply(ctx, applyIn)
+			var replayOut *shell.IntentOutcomeError
+			if !errors.As(replayErr, &replayOut) {
+				t.Fatalf("replay enqueueApply err = %v, want *shell.IntentOutcomeError", replayErr)
+			}
+			if replayOut.State != string(ReviewCanceled) || replayOut.Reason != "" || len(replayOut.SavedFiles) != 0 || replayOut.Cause() != shell.EditPlanClosed || !replayOut.Durable {
+				t.Fatalf("replay outcome = %+v (cause=%s), want canceled / empty reason / no saved files / EditPlanClosed / durable", replayOut, replayOut.Cause())
+			}
+
+			// A damaged plan row must still fail List.
+			testutil.FailErr(t, "corrupt plan p2", h.reviews.access(ctx, true, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, "UPDATE reviews SET payload=? WHERE plan=? AND owner=?", []byte("{corrupt"), p2.PlanID, h.entry.Key)
+				return err
+			}))
+			if _, err := h.reviews.List(ctx); err == nil {
+				t.Fatal("expected List to fail on damaged plan row")
+			}
+		})
+	}
+}
+
+func TestSyncApplyReceiptAndWriteValidationAllStatesTable(t *testing.T) {
+	ctx := t.Context()
+	h := newStagedIntentHarness(t, nil)
+
+	// Invalid (state, reason) pairs must be refused by save, update, and upsertReceiptInTx before writing.
+	badPlan := makeIntent(t, h.entry.Key, "bad-pair", []relation.Rename{{DefinitionID: "def-alpha", NewName: "AlphaBad"}})
+	testutil.FailErr(t, "enqueue bad-pair", enqueueOne(ctx, h.reviews, badPlan))
+	gotBad, err := h.reviews.get(ctx, badPlan.PlanID)
+	testutil.FailErr(t, "get bad-pair", err)
+	gotBad.State = ReviewCanceled
+	gotBad.Reason = "apply_failed"
+	if _, err := h.reviews.save(ctx, gotBad, ReviewReady); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("save(canceled, apply_failed) = %v, want ErrUnavailable", err)
+	}
+	if err := h.reviews.access(ctx, true, func(tx *sql.Tx) error {
+		return h.reviews.update(ctx, tx, gotBad, ReviewReady)
+	}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("update(canceled, apply_failed) = %v, want ErrUnavailable", err)
+	}
+	badApply := relation.Intent{
+		Origin:      relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
+		RootID:      h.entry.Key,
+		OperationID: "op-bad-receipt",
+		Apply:       &relation.Apply{PlanID: badPlan.PlanID, Digest: gotBad.Digest},
+	}
+	badApplyID, _, err := badApply.Outbox()
+	testutil.FailErr(t, "badApply outbox", err)
+	badApply.PlanID = badApplyID
+	if err := h.reviews.access(ctx, true, func(tx *sql.Tx) error {
+		return h.reviews.upsertReceiptInTx(ctx, tx, Review{Intent: badApply, State: ReviewCanceled, Reason: "apply_failed"})
+	}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("upsertReceiptInTx(canceled, apply_failed) = %v, want ErrUnavailable", err)
+	}
+
+	// Table over all states x (nil error vs actual error): anything written by syncApplyReceipt must decode cleanly.
+	errs := []struct {
+		name string
+		err  error
+	}{
+		{name: "nil", err: nil},
+		{name: "busy", err: ErrBusy},
+		{name: "plain", err: errors.New("boom")},
+	}
+	validReason := map[ReviewState]relation.ReviewReason{
+		ReviewRefused:     relation.ReasonSourceChanged,
+		ReviewFailed:      relation.ReasonSourceChanged,
+		ReviewUnconfirmed: relation.ReasonInspectSourceLedger,
+	}
+	for i, state := range AllReviewStateValues() {
+		for j, ec := range errs {
+			for k, baseReason := range []relation.ReviewReason{"", validReason[state]} {
+				if k == 1 && baseReason == "" {
+					continue
+				}
+				name := fmt.Sprintf("%s/%s/reason=%q", state, ec.name, baseReason)
+				t.Run(name, func(t *testing.T) {
+					applyIn := relation.Intent{
+						Origin:      relation.Origin{SessionID: "s1", Agent: "agent", Turn: i*10 + j*2 + k + 10},
+						RootID:      h.entry.Key,
+						OperationID: fmt.Sprintf("op-tbl-%d-%d-%d", i, j, k),
+						Apply:       &relation.Apply{PlanID: fmt.Sprintf("target-%d-%d-%d", i, j, k), Digest: "d"},
+					}
+					id, _, err := applyIn.Outbox()
+					testutil.FailErr(t, "outbox", err)
+					applyIn.PlanID = id
+
+					targetOutcome := Review{State: state, Reason: baseReason}
+					syncErr := h.reviews.syncApplyReceipt(ctx, applyIn, targetOutcome, ec.err)
+
+					var stored Review
+					var found bool
+					testutil.FailErr(t, "read stored receipt", h.reviews.access(ctx, false, func(tx *sql.Tx) error {
+						var readErr error
+						stored, found, readErr = h.reviews.getInTx(ctx, tx, id)
+						return readErr
+					}))
+					if !isTerminalReviewState(state) {
+						if found {
+							t.Fatalf("non-terminal state %s must not write a receipt", state)
+						}
+						return
+					}
+					expectedReason := deriveReasonForState(state, baseReason, ec.err)
+					if state.ofSource(expectedReason) {
+						if !found {
+							t.Fatalf("expected receipt to be written for valid (%s, %q); syncErr=%v", state, expectedReason, syncErr)
+						}
+						if stored.State != state || stored.Reason != expectedReason {
+							t.Fatalf("stored = (%s, %q), want (%s, %q)", stored.State, stored.Reason, state, expectedReason)
+						}
+					} else if found {
+						t.Fatalf("invalid (%s, %q) must not be written", state, expectedReason)
+					}
+				})
+			}
+		}
+	}
 }

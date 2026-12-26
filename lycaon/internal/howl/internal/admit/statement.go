@@ -51,6 +51,16 @@ func (p *Plan) Persistent() bool {
 	return false
 }
 
+// Calls reports whether the statement calls the named function.
+func (p *Plan) Calls(name string) bool {
+	for a := range p.actions {
+		if a.Code == sqlite.AuthFunction && schema.Fold(a.Y) == name {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *Plan) Check(code sqlite.AuthorizerActionCode, x, y, db, origin string) sqlite.AuthorizerReturnCode {
 	if p.actions[Action{code, x, y, db, origin}] {
 		return sqlite.AuthorizerOK

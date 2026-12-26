@@ -122,16 +122,16 @@ func TestWorkspaceSQLiteHelpRevocation(t *testing.T) {
 			rendered := false
 			refused := errors.New("private refusal")
 			request := req
-			request.Databases.Open = func(context.Context, string) (portablepython.Databases, error) {
+			request.Databases.Open = func(context.Context, string) portablepython.Databases {
 				if boundary == "frame" {
-					return portablepython.Databases{}, refused
+					return portablepython.Databases{Fault: refused}
 				}
 				return portablepython.Databases{Namespace: "db", Order: []string{"name.db"}, Validate: func(_ context.Context, _ ...string) error {
 					if boundary == "before" || rendered {
 						return refused
 					}
 					return nil
-				}}, nil
+				}}
 			}
 			request.Databases.Help = func(context.Context, string, string, bool) (string, error) {
 				rendered = true

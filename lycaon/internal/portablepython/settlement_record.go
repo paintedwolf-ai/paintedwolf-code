@@ -19,7 +19,7 @@ const (
 	FileChangeRefusedReason = "file_change_refused"
 	// DatabaseReplacedReason names a database that was removed or replaced
 	// before a decided change could be saved in it.
-	DatabaseReplacedReason = "root_replaced"
+	DatabaseReplacedReason = shell.ConflictRootReplaced
 )
 
 // SettlementCall is the tool call that a settlement belongs to. Changes that

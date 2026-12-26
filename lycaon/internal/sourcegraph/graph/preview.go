@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -71,7 +72,9 @@ func selectNodes(a *analysis) *selection {
 
 func (b binding) location() location { return location{b.doc.unit.file.Path, b.index} }
 
-func refusal(reason string) (relation.Preview, error) { return relation.Preview{Reason: reason}, nil }
+func refusal(reason relation.ReviewReason, targets ...string) (relation.Preview, error) {
+	return relation.Preview{Reason: reason, RefusedTargets: targets}, nil
+}
 
 // Preview reads a pinned source and verifies a private overlay. No step opens
 // an editor or publishes a file. The review owner must obtain its own bases.
@@ -82,26 +85,25 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	if err != nil {
 		return relation.Preview{}, err
 	}
-	if in.SnapshotID != s.id.SnapshotID || in.RootID != s.id.RootID {
-		var moved []string
-		if len(in.SourceDigests) > 0 && s.list(ctx) == nil {
-			moved = movedSourcePaths(in.SourceDigests, s.inventory)
-		}
-		return relation.Preview{Reason: "stale_snapshot", MovedSources: moved}, nil
-	}
-	if in.PlanID == "" || in.OperationID == "" || (in.Rename != nil) == (len(in.Retarget) > 0) || len(in.Retarget) > 4096 {
-		return refusal("invalid_selection")
+	// The reading that a request was written against is over. Its sources say
+	// whether it still means the same.
+	if in.RootID != s.id.RootID || in.PlanID == "" || in.OperationID == "" || (len(in.Rename) > 0) == (len(in.Retarget) > 0) || len(in.Rename)+len(in.Retarget) > 4096 {
+		return relation.Preview{}, errors.New("invalid edit intent")
 	}
 	if err := s.list(ctx); err != nil {
 		return relation.Preview{}, err
 	}
-	if len(in.SourceDigests) > 0 {
-		if moved := movedSourcePaths(in.SourceDigests, s.inventory); len(moved) > 0 {
-			return relation.Preview{Reason: "stale_source", MovedSources: moved}, nil
+	if len(in.SourceDigests) == 0 {
+		if s.partial {
+			return refusal(relation.ReasonIncompleteInventory)
 		}
+		return refusal(relation.ReasonStaleSnapshot)
+	}
+	if moved := movedSourcePaths(in.SourceDigests, s.inventory); len(moved) > 0 {
+		return relation.Preview{Reason: relation.ReasonStaleSnapshot, MovedSources: moved}, nil
 	}
 	if s.partial {
-		return refusal("incomplete_inventory")
+		return refusal(relation.ReasonIncompleteInventory)
 	}
 	before := NewSourceWithBudget(s.cache, overlay{View: s.view, files: s.inventory}, s.parser, s.transient)
 	defer func() { _ = before.Close() }()
@@ -119,37 +121,48 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 		return relation.Preview{}, err
 	}
 	q := selectNodes(before.live)
-	var scoped location
+	// Where the project cannot be followed as a whole, each target must be
+	// provably private to its own class.
+	scoped := map[location]string{}
 	if !before.live.editable() {
-		if in.Rename == nil {
-			return refusal("incomplete_source")
+		if len(in.Rename) == 0 {
+			return refusal(relation.ReasonIncompleteSource)
 		}
-		target := q.defs[in.Rename.DefinitionID]
-		if !q.privateTarget(before.live, target) {
-			return refusal("incomplete_source")
-		}
-		scoped = target.location()
-	}
-	if in.Rename != nil {
-		if !q.rename(before.live, *in.Rename) {
-			return refusal("unsafe_rename")
-		}
-	} else {
-		for _, request := range in.Retarget {
-			if !q.retarget(request) {
-				return refusal("unsafe_retarget")
+		var open []string
+		for _, request := range in.Rename {
+			target := q.defs[request.DefinitionID]
+			if !q.privateTarget(before.live, target) {
+				open = append(open, request.DefinitionID)
+				continue
 			}
+			scoped[target.location()] = request.NewName
+		}
+		if len(open) > 0 {
+			return refusal(relation.ReasonIncompleteSource, open...)
 		}
 	}
-	if len(q.hunks) == 0 || len(q.hunks) > 4096 {
-		return refusal("invalid_edits")
+	// One target that cannot be changed refuses all of them, and every such
+	// target is named.
+	if unsafe := q.renameAll(before.live, in.Rename); len(unsafe) > 0 {
+		return refusal(relation.ReasonUnsafeRename, unsafe...)
+	}
+	var unsafe []string
+	for _, request := range in.Retarget {
+		if !q.retarget(request) {
+			unsafe = append(unsafe, request.SiteID)
+		}
+	}
+	if len(unsafe) > 0 {
+		return refusal(relation.ReasonUnsafeRetarget, unsafe...)
 	}
 	slices.SortFunc(q.hunks, func(a, b relation.Hunk) int {
 		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Start, b.Start))
 	})
 	staged := overlay{View: s.view, files: slices.Clone(before.inventory), content: map[string]string{}}
-	if !staged.apply(before.live, q.hunks) {
-		return refusal("overlapping_or_stale")
+	if err := staged.apply(before.live, q.hunks); errors.Is(err, errResultTooLarge) {
+		return refusal(relation.ReasonResultTooLarge)
+	} else if err != nil {
+		return relation.Preview{}, err
 	}
 	after := NewSourceWithBudget(s.cache, staged, s.parser, s.transient)
 	defer func() { _ = after.Close() }()
@@ -159,22 +172,30 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	if err := after.charge(ctx, after.live.editBytes()); err != nil {
 		return relation.Preview{}, err
 	}
+	for _, gap := range after.live.omissions {
+		if gap.reason == "resource_limit" {
+			return refusal(relation.ReasonResultTooLarge)
+		}
+	}
+	if len(after.live.omissions) > 0 {
+		return refusal(relation.ReasonIncompleteRecheck)
+	}
 	checked := selectNodes(after.live)
 	if !q.preserved(checked) {
-		return refusal("binding_changed")
+		return refusal(relation.ReasonBindingChanged)
 	}
-	if scoped.path != "" {
-		d := checked.docs[scoped.path]
-		target := d.definitions[scoped.index]
-		if target.name != in.Rename.NewName || !checked.privateTarget(after.live, target) {
-			return refusal("incomplete_recheck")
+	for at, name := range scoped {
+		target := checked.docs[at.path].definitions[at.index]
+		if target.name != name || !checked.privateTarget(after.live, target) {
+			return refusal(relation.ReasonIncompleteRecheck)
 		}
-	} else if !after.live.editable() {
-		return refusal("incomplete_recheck")
+	}
+	if len(scoped) == 0 && !after.live.editable() {
+		return refusal(relation.ReasonIncompleteRecheck)
 	}
 	digest := sha256.New()
 	enc := json.NewEncoder(digest)
-	for _, value := range []any{s.id, s.bindingVersion(), in, q.hunks} {
+	for _, value := range []any{s.rowRoot(), s.bindingVersion(), in, q.hunks} {
 		if err := enc.Encode(value); err != nil {
 			return relation.Preview{}, err
 		}
@@ -224,9 +245,14 @@ func (o overlay) Read(ctx context.Context, f File) ([]byte, error) {
 	return o.View.Read(ctx, f)
 }
 
-func (o overlay) apply(a *analysis, edits []relation.Hunk) bool {
+var (
+	errResultTooLarge = errors.New("edited file exceeds the analysis limit")
+	errEditMismatch   = errors.New("edits do not match the analyzed source")
+)
+
+func (o overlay) apply(a *analysis, edits []relation.Hunk) error {
 	if len(a.docs) != len(o.files) {
-		return false
+		return errEditMismatch
 	}
 	for k, d := range a.docs {
 		if len(edits) == 0 {
@@ -240,7 +266,7 @@ func (o overlay) apply(a *analysis, edits []relation.Hunk) bool {
 		for len(edits) > 0 && edits[0].Path == d.unit.file.Path {
 			h := edits[0]
 			if h.Start < pos || h.End > len(d.unit.text) || h.Start >= h.End || d.unit.text[h.Start:h.End] != h.Original {
-				return false
+				return errEditMismatch
 			}
 			b.WriteString(d.unit.text[pos:h.Start])
 			b.WriteString(h.Replacement)
@@ -249,7 +275,7 @@ func (o overlay) apply(a *analysis, edits []relation.Hunk) bool {
 		}
 		b.WriteString(d.unit.text[pos:])
 		if b.Len() > MaxFileBytes {
-			return false
+			return errResultTooLarge
 		}
 		text := b.String()
 		hash := sha256.Sum256([]byte(text))
@@ -257,7 +283,10 @@ func (o overlay) apply(a *analysis, edits []relation.Hunk) bool {
 		o.files[k].Digest = hex.EncodeToString(hash[:])
 		o.files[k].Size = int64(len(text))
 	}
-	return len(edits) == 0
+	if len(edits) != 0 {
+		return errEditMismatch
+	}
+	return nil
 }
 
 func (q *selection) preserved(after *selection) bool {

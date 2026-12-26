@@ -21,6 +21,8 @@ type settlementWork struct {
 	place func(ctx context.Context, image shell.PreparedImage) error
 	// documents makes the file changes. Without it, files wait.
 	documents pythondocuments.DocumentStore
+	// rootState classifies each step's folder when resuming after a stop.
+	rootState func(rootID string) SettlementRootState
 	// overlay is nil once the program that staged the changes is gone.
 	overlay *pythondocuments.OverlayAdapter
 }
@@ -88,6 +90,16 @@ func (w settlementWork) makeChanges(ctx context.Context, execution string, steps
 		if steps[i].finished {
 			continue
 		}
+		switch w.stepRootState(steps[i].change) {
+		case SettlementRootGone:
+			if err := w.giveUpStep(ctx, execution, i, steps); err != nil {
+				return first, err
+			}
+			continue
+		case SettlementRootUnavailable:
+			continue
+		case SettlementRootReady:
+		}
 		failed, unsaved := w.makeChange(ctx, execution, i, steps, expected)
 		if first == nil {
 			first = failed
@@ -97,6 +109,32 @@ func (w settlementWork) makeChanges(ctx context.Context, execution string, steps
 		}
 	}
 	return first, nil
+}
+
+func (w settlementWork) stepRootState(change pythondocuments.StagedFileMutation) SettlementRootState {
+	if w.rootState == nil {
+		return SettlementRootReady
+	}
+	state := SettlementRootReady
+	check := func(rootID string) {
+		if rootID == "" {
+			return
+		}
+		switch w.rootState(rootID) {
+		case SettlementRootGone:
+			state = SettlementRootGone
+		case SettlementRootUnavailable:
+			if state != SettlementRootGone {
+				state = SettlementRootUnavailable
+			}
+		case SettlementRootReady:
+		}
+	}
+	check(change.Target.RootID)
+	if change.Source != nil {
+		check(change.Source.RootID)
+	}
+	return state
 }
 
 func (w settlementWork) makeChange(ctx context.Context, execution string, position int, steps []settlementStep, expected *pythondocuments.ExpectedRevisions) (failed, unsaved error) {
@@ -138,19 +176,23 @@ func (w settlementWork) giveUp(ctx context.Context, execution string, steps []se
 		if steps[i].finished {
 			continue
 		}
-		next := steps[i]
-		next.failure, next.finished = &stepFailure{Reason: pythonruntime.FileChangeFailed}, true
-		for _, operation := range next.operations {
-			if operation.Status == pythondocuments.OperationPending {
-				next.failure = &stepFailure{Reason: pythonruntime.FileChangeUnresolved}
-			}
-		}
-		ledger := &stepLedger{store: w.store, executionID: execution, position: i, step: &steps[i]}
-		if err := ledger.save(ctx, next); err != nil {
+		if err := w.giveUpStep(ctx, execution, i, steps); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (w settlementWork) giveUpStep(ctx context.Context, execution string, position int, steps []settlementStep) error {
+	next := steps[position]
+	next.failure, next.finished = &stepFailure{Reason: pythonruntime.FileChangeFailed}, true
+	for _, operation := range next.operations {
+		if operation.Status == pythondocuments.OperationPending {
+			next.failure = &stepFailure{Reason: pythonruntime.FileChangeUnresolved}
+		}
+	}
+	ledger := &stepLedger{store: w.store, executionID: execution, position: position, step: &steps[position]}
+	return ledger.save(ctx, next)
 }
 
 func describeFailure(err error) *stepFailure {

@@ -13,12 +13,15 @@ type peerRegistry interface {
 
 // Assignment binds both opaque actor views, one attachment and the exact
 // ledger generations displayed at review. Guard is the host task owner's
-// noninteractive assignment check held through the destination commit.
+// noninteractive assignment check held through the destination commit. Admit
+// runs each check and the commit while the chat admits new work: a stop in
+// progress refuses them. The copy between them does not hold up a stop, and
+// ends when its caller leaves.
 type Assignment struct {
 	ID, Table, As, From, To                    string
 	Project, SourceSession, DestinationSession string
 	Input, Output                              int64
-	Guard                                      func(context.Context, func() error) error
+	Guard, Admit                               func(context.Context, func() error) error
 }
 type handoffGuard struct {
 	peer       *Frame
@@ -44,10 +47,12 @@ func (b *broker) Guard(ctx context.Context, keys []string, publish func() error)
 			return ErrUnavailable
 		}
 	}
-	return pair.registry.WithPeer(ctx, pair.peer.area.registry, func(dst, src Inventory) error {
-		return b.frame.guard(ctx, dst, keys, func() error {
-			return pair.peer.guard(ctx, src, source, func() error {
-				return pair.assignment.Guard(ctx, publish)
+	return pair.assignment.Admit(ctx, func() error {
+		return pair.registry.WithPeer(ctx, pair.peer.area.registry, func(dst, src Inventory) error {
+			return b.frame.guard(ctx, dst, keys, func() error {
+				return pair.peer.guard(ctx, src, source, func() error {
+					return pair.assignment.Guard(ctx, publish)
+				})
 			})
 		})
 	})
@@ -59,7 +64,7 @@ func Handoff(ctx context.Context, from, to shell.Invocation, a Assignment) (shel
 	denied := shell.Result{Status: 1}
 	src, ok := from.Broker.(*broker)
 	dst, valid := to.Broker.(*broker)
-	if !ok || !valid || src == nil || dst == nil || src.paired != nil || dst.paired != nil || a.Guard == nil || a.ID == "" || a.From == "" || a.To == "" || a.Input < 0 || a.Output < 0 {
+	if !ok || !valid || src == nil || dst == nil || src.paired != nil || dst.paired != nil || a.Guard == nil || a.Admit == nil || a.ID == "" || a.From == "" || a.To == "" || a.Input < 0 || a.Output < 0 {
 		return denied, ErrUnavailable
 	}
 	x, y := src.frame.area.scope, dst.frame.area.scope

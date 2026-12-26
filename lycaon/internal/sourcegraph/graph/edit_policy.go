@@ -34,6 +34,14 @@ func (d descriptor) edit(op string) (editKind, string, string) {
 	return unavailable, "unsupported", "no reversible provider for this construct"
 }
 
+// sameName reports whether a and b collide under this provider's identifier rules.
+func (d descriptor) sameName(a, b string) bool {
+	if d.direct() || d.labelEdits() {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
 func (d *document) preserveName(original, next string) bool {
 	if !identifier(next) || original == next || d.provider.direct() && (has("if then elif else end while for foreach return throw break continue class function fun def object sub try catch finally operator static private public protected switch case package use import from require using namespace module export library void this self super new const let val var true false nil null async await yield int string bool float double char long", strings.ToLower(next)) || strings.HasPrefix(original, "_") != strings.HasPrefix(next, "_")) {
 		return false

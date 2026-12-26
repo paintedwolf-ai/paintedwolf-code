@@ -214,14 +214,9 @@ func redirectError(operator string, target commandprogram.Field, err error) erro
 func wrapPathError(command string, err error) error {
 	var pathErr *projectpaths.PathError
 	if errors.As(err, &pathErr) && toolrejection.AsToolReject(err) == nil {
-		reason := pathErr.Error()
-		if pathErr.Cause != nil {
-			reason = pathErr.Cause.Error()
-		}
-		return errors.Join(err, &toolrejection.ToolReject{Code: pathErr.Code, Data: map[string]any{
-			"command": command, "word": pathErr.Operand, "path": pathErr.Operand, "reason": reason,
-			"limit_id": pathErr.LimitID, "maximum": pathErr.Maximum, "observed": pathErr.Observed, "resource_unit": pathErr.ResourceUnit,
-		}})
+		facts := pathErr.Facts()
+		facts["command"], facts["word"] = command, pathErr.Operand
+		return errors.Join(err, &toolrejection.ToolReject{Code: pathErr.Code, Data: facts})
 	}
 	return err
 }

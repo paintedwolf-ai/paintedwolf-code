@@ -18,7 +18,7 @@ import (
 func landedRevision(root pythondocuments.HostRootConfig, target pythonruntime.CanonicalTarget, sha256 string) pythondocuments.DocumentRevision {
 	backingID, modNano, hasMod := observeBackingMeta(diskPath(root, target))
 	return pythondocuments.DocumentRevision{
-		RootID: target.RootID, Branch: target.Branch, DiskSHA256: sha256,
+		RootID: target.RootID, DocumentID: target.DocumentID, Branch: target.Branch, DiskSHA256: sha256,
 		BackingIdentity: backingID, ModTimeUnixNano: modNano, HasModTime: hasMod,
 	}
 }
@@ -59,7 +59,7 @@ func (d *PythonMutationDoor) WriteLanded(req pythondocuments.PublishWriteRequest
 
 func removalLanded(root pythondocuments.HostRootConfig, target pythonruntime.CanonicalTarget) (pythondocuments.PublishResult, bool) {
 	return pythondocuments.PublishResult{
-		CommittedRevision: pythondocuments.DocumentRevision{RootID: target.RootID, Branch: target.Branch, Absent: true},
+		CommittedRevision: pythondocuments.DocumentRevision{RootID: target.RootID, DocumentID: target.DocumentID, Branch: target.Branch, Absent: true},
 	}, entryAbsent(root, target)
 }
 

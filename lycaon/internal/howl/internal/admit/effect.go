@@ -8,8 +8,7 @@ import (
 // Effect uses only SQLite's prepared actions for write classification. Tokens
 // refine the scope of a proven single target. Unknown forms (including CTEs
 // and cascades) never inherit a predicate from a different statement or table.
-// The strings are a closed vocabulary, safe to present without SQL or values.
-func (p *Plan) Effect(o Object, tableDDL []string) (string, bool) {
+func (p *Plan) Effect(o Object, tableDDL []string) schema.WriteEffect {
 	seen := map[sqlite.AuthorizerActionCode]bool{}
 	// A trigger on this table can change rows the statement's own filter
 	// leaves out.
@@ -29,48 +28,46 @@ func (p *Plan) Effect(o Object, tableDDL []string) (string, bool) {
 	}
 	switch {
 	case seen[sqlite.AuthDropTable]:
-		return "drop table", true
+		return schema.EffectDropTable
 	case seen[sqlite.AuthDropView]:
-		return "drop view", false
+		return schema.EffectDropView
 	case seen[sqlite.AuthDropIndex]:
-		return "drop index", false
-	case seen[sqlite.AuthDropTrigger]:
-		return "drop trigger", false
-	case seen[sqlite.AuthCreateTrigger]:
-		return "create trigger", false
+		return schema.EffectDropIndex
+	case seen[sqlite.AuthDropTrigger], seen[sqlite.AuthCreateTrigger]:
+		return schema.EffectSchemaChange
 	case seen[sqlite.AuthAlterTable]:
 		if keyword(p.Tokens, "drop") {
-			return "drop column", true
+			return schema.EffectDropColumn
 		}
-		return "alter table", false
+		return schema.EffectAlterTable
 	case seen[sqlite.AuthCreateTable]:
-		return "create table", false
+		return schema.EffectCreateTable
 	case seen[sqlite.AuthCreateView]:
-		return "create view", false
+		return schema.EffectCreateView
 	case seen[sqlite.AuthCreateIndex]:
-		return "create index", false
+		return schema.EffectCreateIndex
 	case seen[sqlite.AuthInsert] && seen[sqlite.AuthUpdate]:
-		return "insert or update (up to all rows)", true
+		return schema.EffectInsertOrUpdate
 	case seen[sqlite.AuthInsert] && (keyword(p.Tokens, "replace") || keyword(tableDDL, "replace")):
-		return "replace", true
+		return schema.EffectReplace
 	case seen[sqlite.AuthDelete] && seen[sqlite.AuthUpdate]:
-		return "delete or update (up to all rows)", true
+		return schema.EffectDeleteOrUpdate
 	case triggered && seen[sqlite.AuthDelete]:
-		return "delete (up to all rows)", true
+		return schema.EffectDelete
 	case triggered:
-		return "update (up to all rows)", true
+		return schema.EffectUpdate
 	case seen[sqlite.AuthDelete]:
-		return p.scope(o, "delete"), true
+		return p.scope(o, "delete", schema.EffectDelete, schema.EffectDeleteFiltered, schema.EffectDeleteAll)
 	case seen[sqlite.AuthUpdate]:
 		if keyword(p.Tokens, "replace") || keyword(tableDDL, "replace") {
-			return "update or replace (up to all rows)", true
+			return schema.EffectUpdateOrReplace
 		}
-		return p.scope(o, "update"), true
+		return p.scope(o, "update", schema.EffectUpdate, schema.EffectUpdateFiltered, schema.EffectUpdateAll)
 	case seen[sqlite.AuthInsert]:
-		return "insert", false
+		return schema.EffectInsert
 	}
 	// Includes the parent table of an index and host-owned create-only imports.
-	return "schema change", false
+	return schema.EffectSchemaChange
 }
 
 func keyword(tokens []string, word string) bool {
@@ -82,8 +79,7 @@ func keyword(tokens []string, word string) bool {
 	return false
 }
 
-func (p *Plan) scope(o Object, verb string) string {
-	unknown := verb + " (up to all rows)"
+func (p *Plan) scope(o Object, verb string, unknown, filtered, all schema.WriteEffect) schema.WriteEffect {
 	t := p.Tokens
 	if len(t) < 3 || schema.Fold(t[0]) != verb {
 		return unknown
@@ -117,9 +113,9 @@ func (p *Plan) scope(o Object, verb string) string {
 			}
 		case "where":
 			if depth == 0 {
-				return verb + " (filtered)"
+				return filtered
 			}
 		}
 	}
-	return verb + " (all rows)"
+	return all
 }

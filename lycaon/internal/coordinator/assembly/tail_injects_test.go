@@ -422,7 +422,7 @@ func projectCommandJobsTarget(
 	pDeps := promptloop.ContextDeps{
 		Policy: toolpolicy.NewEngine(toolpolicy.EngineDeps{
 			ToolLister:       fixtureToolLister{sess: sess, list: promptLister},
-			ProjectRootCount: func(context.Context, *api.Session) int { return rootCount },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return rootCount, nil },
 		}),
 		ImplementSessionState: implState,
 		ProjectRootCount:      func(context.Context, *api.Session) int { return rootCount },

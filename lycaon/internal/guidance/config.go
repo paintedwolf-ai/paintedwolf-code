@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/pkg/api"
 
@@ -120,6 +121,8 @@ type HintEntryExtensions struct {
 	// ReviewIdentity names the detail fields that identify one diagnostic of
 	// this code when a review repair is compared with the previous attempt.
 	ReviewIdentity []string `yaml:"x-paintedwolf-review-identity,omitempty"`
+	// Reasons holds the words for each value of the reason this code carries.
+	Reasons *oarcopy.ReasonTable `yaml:"x-paintedwolf-reasons,omitempty"`
 }
 
 // flatUnitMetadata is the host metadata of a copy-only unit, which is not an

@@ -214,12 +214,16 @@ func (b *editorDocumentsBridge) PublishDraft(
 		}
 	}
 
+	diskSHA := ""
+	if res.Saved {
+		diskSHA = res.Document.BaseSHA256
+	}
 	revision := pythondocuments.DocumentRevision{
 		RootID:       rootID,
 		Branch:       branch,
 		DocumentID:   res.Document.ID,
 		Version:      committedRev,
-		DiskSHA256:   pythondocuments.SHA256Hex(data),
+		DiskSHA256:   diskSHA,
 		UnsavedDraft: !res.Saved,
 	}
 	if unpublished != nil {

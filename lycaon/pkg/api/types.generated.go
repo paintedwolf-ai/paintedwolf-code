@@ -3732,6 +3732,36 @@ func (v DatabaseArchiveResult) MarshalJSON() ([]byte, error) {
 	return literaljson.Marshal(value)
 }
 
+// DatabaseCoverage What the list left out. No gaps means every database the caller may see was read in full.
+type DatabaseCoverage struct {
+	Gaps []DatabaseGap `json:"gaps"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DatabaseCoverage) MarshalJSON() ([]byte, error) {
+	type wire DatabaseCoverage
+	value := wire(v)
+	if value.Gaps == nil {
+		value.Gaps = []DatabaseGap{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// DatabaseFileOutcome
+type DatabaseFileOutcome struct {
+	Path   string `json:"path"`
+	Result string `json:"result"`
+}
+
+// DatabaseGap A database this caller may see that the list could not read in full. Databases the caller may not see are never reported.
+type DatabaseGap struct {
+	RootID string            `json:"root_id"`
+	Label  string            `json:"label"`
+	Name   string            `json:"name"`
+	Scope  DatabaseGapScope  `json:"scope"`
+	Reason DatabaseGapReason `json:"reason"`
+}
+
 // DatabaseImpact
 type DatabaseImpact struct {
 	Table         string `json:"table"`
@@ -3742,12 +3772,16 @@ type DatabaseImpact struct {
 
 // DatabasePlan
 type DatabasePlan struct {
-	ProposalID     string                `json:"proposal_id"`
-	Digest         string                `json:"digest"`
-	Operation      string                `json:"operation"`
-	State          string                `json:"state"`
-	Files          int                   `json:"files"`
-	Reason         string                `json:"reason"`
+	ProposalID string `json:"proposal_id"`
+	Digest     string `json:"digest"`
+	Operation  string `json:"operation"`
+	State      string `json:"state"`
+	Files      int    `json:"files"`
+	Reason     string `json:"reason,omitempty"`
+	// What became of each file, when some were not saved or it is not known whether they were.
+	Outcomes []DatabaseFileOutcome `json:"outcomes,omitempty"`
+	// What this caller can do with the proposal now. The review route refuses anything else.
+	AllowedActions []string              `json:"allowed_actions"`
 	Generation     int64                 `json:"generation"`
 	ParameterCount int                   `json:"parameter_count"`
 	Impacts        []DatabaseImpact      `json:"impacts"`
@@ -3758,6 +3792,9 @@ type DatabasePlan struct {
 func (v DatabasePlan) MarshalJSON() ([]byte, error) {
 	type wire DatabasePlan
 	value := wire(v)
+	if value.AllowedActions == nil {
+		value.AllowedActions = []string{}
+	}
 	if value.Impacts == nil {
 		value.Impacts = []DatabaseImpact{}
 	}
@@ -6004,6 +6041,27 @@ type IndexWarmingMeta struct {
 	SkipReason string               `json:"skip_reason,omitempty"`
 }
 
+// InvestigationCoverage The workers whose tables this page could not offer.
+type InvestigationCoverage struct {
+	Gaps []InvestigationGap `json:"gaps"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v InvestigationCoverage) MarshalJSON() ([]byte, error) {
+	type wire InvestigationCoverage
+	value := wire(v)
+	if value.Gaps == nil {
+		value.Gaps = []InvestigationGap{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// InvestigationGap A worker of this chat whose tables could not be read, reported on the page that reaches it.
+type InvestigationGap struct {
+	Worker string            `json:"worker"`
+	Reason DatabaseGapReason `json:"reason"`
+}
+
 // InvestigationOffer
 type InvestigationOffer struct {
 	Owner  string `json:"owner"`
@@ -6020,8 +6078,9 @@ type InvestigationOffer struct {
 
 // InvestigationOptions
 type InvestigationOptions struct {
-	NextCursor string               `json:"next_cursor,omitempty"`
-	Offers     []InvestigationOffer `json:"offers"`
+	Coverage   InvestigationCoverage `json:"coverage"`
+	NextCursor string                `json:"next_cursor,omitempty"`
+	Offers     []InvestigationOffer  `json:"offers"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -9756,7 +9815,8 @@ func (v SessionDatabase) MarshalJSON() ([]byte, error) {
 
 // SessionDatabases
 type SessionDatabases struct {
-	Entries []SessionDatabase `json:"entries"`
+	Coverage DatabaseCoverage  `json:"coverage"`
+	Entries  []SessionDatabase `json:"entries"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.

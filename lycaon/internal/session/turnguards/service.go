@@ -46,7 +46,7 @@ type Surface interface{ PromptTurnSurfaceID(string) string }
 type Workspace interface {
 	ActivePath(context.Context, *api.Session) (string, error)
 	SettingsPath(context.Context, *api.Session) string
-	RootCount(context.Context, *api.Session) int
+	RootCount(context.Context, *api.Session) (int, error)
 	SettingsRoots(context.Context, *api.Session) []string
 }
 type WorkflowDomains struct {

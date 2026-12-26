@@ -23,7 +23,7 @@ import (
 )
 
 // refusalKind names a refusal by its kind, in place of the host's code.
-func refusalKind(err error) string { return string(shell.Kind(err)) }
+func refusalKind(err error) (string, string) { k := string(shell.Kind(err)); return k, k }
 
 type stagedRegistry struct {
 	sync.Mutex
@@ -131,8 +131,8 @@ func (s stagedDatabase) run(t *testing.T, code string) *portablepython.ToolRespo
 		RawArgs: map[string]any{"code": "import os, sqlite3\nPATHS = [os.environ['db'] + '/' + name for name in " + string(names) + "]\nPATH = PATHS[0]\n" + code}, ReadOnly: true,
 		CallID: "staged", Actor: "coordinator", View: "primary", Surface: "agent",
 		Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir()}},
-		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
-			return s.databases, nil
+		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) portablepython.Databases {
+			return s.databases
 		}},
 	})
 	testutil.FailErr(t, "execute", err)
@@ -263,7 +263,7 @@ try:
     b2.commit()
     raise AssertionError("commit succeeded under main read lock")
 except sqlite3.DatabaseError as exc:
-    assert "stale" in str(exc), str(exc)
+    assert "busy" in str(exc), str(exc)
 rest = cur_m.fetchall()
 assert [r[0] for r in rest] == [2, 10], rest
 cur_m.close()

@@ -116,9 +116,7 @@ var failureForms = map[string]string{
 
 // usage refuses a form the catalog admits syntactically but whose value is invalid.
 func (inv *invocation) usage(word, reason string) error {
-	return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{
-		"command": inv.name(), "word": word, "expected": reason, "reason": reason, "expected_form": inv.spec.Argv,
-	}}
+	return projectpaths.RefuseOperand(inv.name(), inv.spec.Argv, word, reason)
 }
 
 // pinOpened records the published revision of a file a domain owner opens.

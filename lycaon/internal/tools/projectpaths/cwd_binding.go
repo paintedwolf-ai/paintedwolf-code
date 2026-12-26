@@ -23,7 +23,7 @@ func (p *ProgramPaths) directoryBinding(ctx context.Context, bound BoundPath) (B
 		return BoundPath{}, nil, err
 	}
 	if !info.IsDir() {
-		return BoundPath{}, nil, &PathError{Code: policycode.CommandOperandInvalid, Operand: bound.Resolved.DisplayPath, Cause: errNotDirectory}
+		return BoundPath{}, nil, notDirectory(bound)
 	}
 	authority, err := authorityAddress(bound.Resolved.Root.Path, file.Name())
 	if err != nil {
@@ -38,14 +38,26 @@ func (p *ProgramPaths) directoryBinding(ctx context.Context, bound BoundPath) (B
 	return bound, info, nil
 }
 
+// CheckLaunchFolder refuses to start a program in the database folder, which
+// has no place on disk.
+func (p *ProgramPaths) CheckLaunchFolder() error {
+	if dir := DatabaseDir(p.context); dir != "" && p.cwd.Resolved.Abs == dir {
+		return databaseRefusal(p, dir, DatabaseLaunch)
+	}
+	return nil
+}
+
 // OpenCwd returns a held directory only after checking the invocation's captured
 // cwd identity. Launch adapters retain this handle while freezing launch inputs.
 func (p *ProgramPaths) OpenCwd(ctx context.Context) (*os.File, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if p.cwd.Resolved.Abs == "" || p.cwd.Resolved.Abs == DatabaseDir(p.context) {
-		return nil, invalidOperand("", "invocation cwd is not bound")
+	if p.cwd.Resolved.Abs == "" {
+		return nil, errors.New("invocation directory is not bound")
+	}
+	if err := p.CheckLaunchFolder(); err != nil {
+		return nil, err
 	}
 	file, err := p.bindAuthority(ctx, p.cwd, false).OpenLaunchMetadata(true)
 	if err != nil {
@@ -53,7 +65,7 @@ func (p *ProgramPaths) OpenCwd(ctx context.Context) (*os.File, error) {
 	}
 	info, err := file.Stat()
 	if err == nil && !os.SameFile(info, p.cwdInfo) {
-		err = invalidOperand(p.cwd.Resolved.DisplayPath, "invocation directory identity changed")
+		err = invalidOperand(p.cwd.Resolved.DisplayPath, OperandFolderChanged)
 	}
 	if err != nil {
 		_ = file.Close()

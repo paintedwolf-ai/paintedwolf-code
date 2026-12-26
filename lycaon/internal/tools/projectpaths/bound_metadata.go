@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
@@ -36,7 +35,7 @@ func (p BoundPath) OpenDir() (*BoundDir, error) {
 // OpenDirWithRoot borrows shared when supplied; Close releases only owned roots.
 func (p BoundPath) OpenDirWithRoot(shared *fseffect.ReadRoot) (*BoundDir, error) {
 	if p.Null {
-		return nil, &PathError{Code: policycode.CommandOperandInvalid, Cause: errors.New("null input is an empty stream, not a file")}
+		return nil, invalidOperand(p.Resolved.DisplayPath, OperandNullDevice)
 	}
 	root := shared
 	ownsRoot := false
@@ -124,7 +123,7 @@ func (d *BoundDir) Child(name string) (BoundPath, error) {
 		return BoundPath{}, os.ErrClosed
 	}
 	if name == "" || name == "." || name == ".." || filepath.Base(name) != name || strings.ContainsRune(name, 0) {
-		return BoundPath{}, invalidOperand(name, "expected an immediate directory entry")
+		return BoundPath{}, &fs.PathError{Op: "openat", Path: name, Err: fs.ErrInvalid}
 	}
 	child := d.dir.Child(name)
 	if !d.VisibleChild(name) {
@@ -181,7 +180,7 @@ func (d *BoundDir) BindChild(name string) (BoundPath, error) {
 		return BoundPath{}, os.ErrClosed
 	}
 	if name == "" || name == "." || name == ".." || filepath.Base(name) != name || strings.ContainsRune(name, 0) {
-		return BoundPath{}, invalidOperand(name, "expected an immediate directory entry")
+		return BoundPath{}, &fs.PathError{Op: "openat", Path: name, Err: fs.ErrInvalid}
 	}
 	child := d.dir.Child(name)
 	if !d.VisibleChild(name) {
@@ -289,7 +288,7 @@ func (p BoundPath) Readlink() (string, error) {
 // openEntryRoot distinguishes namespace metadata from the null byte stream.
 func (p BoundPath) openEntryRoot() (*fseffect.ReadRoot, error) {
 	if p.Null {
-		return nil, invalidOperand(p.Resolved.DisplayPath, "null device is not a directory entry")
+		return nil, invalidOperand(p.Resolved.DisplayPath, OperandNullDevice)
 	}
 	return p.openRoot()
 }

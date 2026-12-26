@@ -134,14 +134,34 @@ func TestListForPromptUsesBoundCoordinatorRootSnapshot(t *testing.T) {
 	invoker := &filterRecordingInvoker{}
 	eng := NewEngine(EngineDeps{
 		ToolLister: invoker,
-		ProjectRootCount: func(context.Context, *api.Session) int {
-			return 1
+		ProjectRootCount: func(context.Context, *api.Session) (int, error) {
+			return 1, nil
 		},
 	})
 	ctx := WithCoordinatorTurnFrame(context.Background(), &inject.CoordinatorTurnFrame{ProjectRootCount: 2})
 	_ = eng.ListForPrompt(ctx, &api.Session{ID: "s1"}, "coordinator")
 	if invoker.filter.ProjectRootCount != 2 {
 		t.Fatalf("project root count = %d want snapshot value 2", invoker.filter.ProjectRootCount)
+	}
+}
+
+func TestProjectRootCountErrorPropagatesAndDoesNotSetRootless(t *testing.T) {
+	readErr := errors.New("project store read failed")
+	invoker := &filterRecordingInvoker{}
+	deps := EngineDeps{
+		ToolLister: invoker,
+		ProjectRootCount: func(context.Context, *api.Session) (int, error) {
+			return 0, readErr
+		},
+	}
+	sess := &api.Session{ID: "s1", ProjectID: "p1"}
+	if _, err := capturePolicyFacts(t.Context(), deps, sess); !errors.Is(err, readErr) {
+		t.Fatalf("capturePolicyFacts err = %v, want %v", err, readErr)
+	}
+	eng := NewEngine(deps)
+	_ = eng.ListForPrompt(t.Context(), sess, "coordinator")
+	if invoker.filter.Rootless {
+		t.Fatalf("ListForPrompt must not set Rootless=true when ProjectRootCount errors: %+v", invoker.filter)
 	}
 }
 

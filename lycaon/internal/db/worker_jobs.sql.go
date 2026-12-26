@@ -448,7 +448,8 @@ type GetWorkerAttemptResultIDParams struct {
 }
 
 // The assignment and its attempt own settlement. Round cards are optional
-// projections and may not exist when delivery is lost.
+// projections and may not exist when delivery is lost. A later round neither
+// changes nor contains this one; only a rejection withdraws it.
 func (q *Queries) GetWorkerAttemptResultID(ctx context.Context, arg GetWorkerAttemptResultIDParams) (string, error) {
 	row := q.db.QueryRowContext(ctx, getWorkerAttemptResultID,
 		arg.WorkerJobID,

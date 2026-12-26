@@ -3,7 +3,11 @@ package shell
 import (
 	"context"
 	"os"
+	"slices"
+	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestInspectAuthority(t *testing.T) {
@@ -76,4 +80,44 @@ func TestPublicationRollbackOnQuota(t *testing.T) {
 	if len(r.Commits) != 1 || r.Commits[0].Generation != 2 {
 		t.Fatalf("recovered receipt %+v", r)
 	}
+}
+
+// Whatever a statement was allowed to make can be inspected. A name over the
+// limit is refused before it exists, and one that exists anyway is listed and
+// can be dropped.
+func TestEveryAllowedNameIsListed(t *testing.T) {
+	longest, over := strings.Repeat("n", maxObjectName), strings.Repeat("o", maxObjectName+1)
+	h := graphHost(t)
+	invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE "+longest+"(n); CREATE TABLE short(n)")
+	for _, text := range []string{
+		"CREATE TABLE " + over + "(n)",
+		"CREATE TABLE " + over + " AS SELECT 1",
+		"CREATE VIEW " + over + " AS SELECT 1 AS n",
+		"CREATE INDEX " + over + " ON short(n)",
+		"ALTER TABLE short RENAME TO " + over,
+	} {
+		in := transferOwner(h, "refused", mainPath)
+		in.Args = append(in.Args, text)
+		if r, err := Run(t.Context(), in); Kind(err) != BudgetExceeded || len(r.Commits) != 0 {
+			t.Fatalf("%.30s: %v", text, err)
+		}
+	}
+	names := func() []string {
+		t.Helper()
+		_, names, err := Tables(t.Context(), Invocation{Args: []string{mainPath}, Broker: h, Budget: h})
+		testutil.FailErr(t, "inspect", err)
+		return names
+	}
+	if got := names(); !slices.Equal(got, []string{longest, "short"}) {
+		t.Fatalf("%d names", len(got))
+	}
+	s, err := openWorkspace(t.Context(), Invocation{Broker: h, Budget: h}, mainPath, false)
+	testutil.FailErr(t, "open", err)
+	_, err = s.store.c.ExecContext(t.Context(), "ALTER TABLE short RENAME TO "+over+"; UPDATE main.howl_objects SET name='"+over+"' WHERE name='short'")
+	testutil.FailErr(t, "earlier name", err)
+	testutil.FailErr(t, "close", s.close(t.Context()))
+	if got := names(); !slices.Contains(got, over) {
+		t.Fatalf("%d names", len(got))
+	}
+	invoke(t, h, "drop", 0, "", mainPath, "DROP TABLE "+over)
 }

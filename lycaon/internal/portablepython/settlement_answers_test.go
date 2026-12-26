@@ -153,22 +153,24 @@ func TestSimultaneousCallsRunOnce(t *testing.T) {
 	}
 }
 
-// A program does not run when its access to databases cannot be read.
+// A program that tries to open a database when its access cannot be read is
+// refused on that request and saves nothing.
 func TestAProgramNeedsItsDatabaseAccess(t *testing.T) {
 	svc := newRealPortablePythonService(t)
-	for name, open := range map[string]func(context.Context, string) (portablepython.Databases, error){
-		"not read": func(context.Context, string) (portablepython.Databases, error) {
-			return portablepython.Databases{}, errors.New("not read")
+	for name, open := range map[string]func(context.Context, string) portablepython.Databases{
+		"not read": func(context.Context, string) portablepython.Databases {
+			return portablepython.Databases{Namespace: "db", Fault: errors.New("not read"), Refusal: refusalKind}
 		},
-		"not usable": func(context.Context, string) (portablepython.Databases, error) {
-			return portablepython.Databases{Namespace: "db", Order: []string{"broken.db"}, Roots: map[string]string{"broken.db": "/nonexistent/broken.db"}}, nil
+		"not usable": func(context.Context, string) portablepython.Databases {
+			return portablepython.Databases{Namespace: "db", Order: []string{"broken.db"}, Roots: map[string]string{"broken.db": "/nonexistent/broken.db"}, Refusal: refusalKind}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			engine := newChangedChat(t, svc, change{files: "open('new.txt', 'w').write('ran')"}).start(t, &interruption{})
+			engine := newChangedChat(t, svc, change{files: "import sqlite3\nsqlite3.connect('@db/broken.db').execute('SELECT 1')\nopen('new.txt', 'w').write('ran')"}).start(t, &interruption{})
 			engine.request.Databases.Open = open
-			if resp, err := engine.runChange(t); err == nil {
-				t.Errorf("the program ran: %+v", resp)
+			resp, err := engine.runChange(t)
+			if err == nil && resp.CleanCompletion {
+				t.Errorf("the program succeeded without database access: %+v", resp)
 			}
 			engine.requireWhole(t, false)
 		})

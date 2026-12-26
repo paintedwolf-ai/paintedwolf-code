@@ -113,6 +113,10 @@ func newNativeEngineRuntime(ctx context.Context, cfg RuntimeConfig, verified *ve
 		}
 	}
 
+	words, err := sqliteWords()
+	if err != nil {
+		return nil, err
+	}
 	lib, err := pythonnative.Open(libPath)
 	if err != nil {
 		return nil, &NativeEngineVerificationError{
@@ -193,7 +197,7 @@ func newNativeEngineRuntime(ctx context.Context, cfg RuntimeConfig, verified *ve
 		scratchRoot:         cfg.ScratchRoot,
 		workspaceMount:      wsMount,
 		useTrustedBootstrap: cfg.UseTrustedBootstrap,
-		sqliteModule:        assembleSQLite(verified, bundled.Image),
+		sqliteModule:        assembleSQLite(verified, bundled.Image, words),
 		audit:               audit,
 		clock:               clk,
 		entropy:             ent,
@@ -510,19 +514,19 @@ func (r *NativeEngineRuntime) nativeInvocationArgs(inv Invocation, tempGuestPath
 		return BuildArgv(inv)
 	}
 	return BuildBootstrapArgv(BootstrapConfig{
-		Mode:              inv.Mode,
-		Code:              inv.Code,
-		Script:            inv.Script,
-		Module:            inv.Module,
-		CLI:               inv.CLI,
-		ConsoleEntry:      inv.ConsoleEntry,
-		CWD:               resolveBootstrapCWD(r.workspaceMount, tempGuestPath, inv.CWD),
-		Args:              inv.Args,
-		PackagesMount:     DefaultGuestPackagesMount,
-		ScratchMount:      tempGuestPath,
-		ActivatePath:      GuestActivatePath,
-		HTTPBridgePath:    inv.HTTPBridgePath,
-		DatabaseNamespace: inv.DatabaseNamespace,
+		Mode:           inv.Mode,
+		Code:           inv.Code,
+		Script:         inv.Script,
+		Module:         inv.Module,
+		CLI:            inv.CLI,
+		ConsoleEntry:   inv.ConsoleEntry,
+		CWD:            resolveBootstrapCWD(r.workspaceMount, tempGuestPath, inv.CWD),
+		Args:           inv.Args,
+		PackagesMount:  DefaultGuestPackagesMount,
+		ScratchMount:   tempGuestPath,
+		ActivatePath:   GuestActivatePath,
+		HTTPBridgePath: inv.HTTPBridgePath,
+		DatabaseNames:  inv.DatabaseNames,
 	})
 }
 

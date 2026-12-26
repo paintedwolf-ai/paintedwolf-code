@@ -34,7 +34,7 @@ func TestWorkflowReadOnlyFileRefusesNativePublication(t *testing.T) {
 				`"state": "rejected"`,
 				`"stop_code": "COMMAND_OPERAND_INVALID"`,
 				`"code": "COMMAND_OPERAND_INVALID"`,
-				`destination is read-only`,
+				`"operand_reason": "read_only_file"`,
 			} {
 				if !strings.Contains(raw, want) {
 					t.Fatalf("read-only publication result missing %q: %s", want, raw)

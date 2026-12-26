@@ -1060,6 +1060,28 @@ const (
 	// ApiErrorCodeWatchConditionInvalid standing watch condition, gate, or field
 	// failed domain validation
 	ApiErrorCodeWatchConditionInvalid ApiErrorCode = "watch_condition_invalid"
+	// ApiErrorCodeDatabaseAccessChanged The chat's database assignment or
+	// permission changed during the request; read it again.
+	ApiErrorCodeDatabaseAccessChanged ApiErrorCode = "database_access_changed"
+	// ApiErrorCodeDatabaseBusy Another operation is using the chat database;
+	// nothing was changed.
+	ApiErrorCodeDatabaseBusy ApiErrorCode = "database_busy"
+	// ApiErrorCodeDatabaseLimitReached The chat database operation reached a
+	// resource limit; nothing was changed.
+	ApiErrorCodeDatabaseLimitReached ApiErrorCode = "database_limit_reached"
+	// ApiErrorCodeDatabaseDamaged The saved chat database contradicts its own
+	// records.
+	ApiErrorCodeDatabaseDamaged ApiErrorCode = "database_damaged"
+	// ApiErrorCodeDatabaseCommitUnconfirmed The commit's outcome is unknown. Check
+	// the same operation_id for its receipt.
+	ApiErrorCodeDatabaseCommitUnconfirmed ApiErrorCode = "database_commit_unconfirmed"
+	// ApiErrorCodeDatabaseSourceRefused A source file in the proposal cannot be
+	// changed or checked as it is; details.reason is the DatabaseReviewReason. The
+	// proposal stays open.
+	ApiErrorCodeDatabaseSourceRefused ApiErrorCode = "database_source_refused"
+	// ApiErrorCodeDatabaseUnreadable The host could not read the chat database;
+	// nothing was changed.
+	ApiErrorCodeDatabaseUnreadable ApiErrorCode = "database_unreadable"
 	// ApiErrorCodeWatchCapacityReached the shared watch sampler cannot reserve all
 	// requested probes
 	ApiErrorCodeWatchCapacityReached ApiErrorCode = "watch_capacity_reached"
@@ -1446,6 +1468,13 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeWatchNotPersonOwned,
 	ApiErrorCodeWatchKeepUnavailable,
 	ApiErrorCodeWatchConditionInvalid,
+	ApiErrorCodeDatabaseAccessChanged,
+	ApiErrorCodeDatabaseBusy,
+	ApiErrorCodeDatabaseLimitReached,
+	ApiErrorCodeDatabaseDamaged,
+	ApiErrorCodeDatabaseCommitUnconfirmed,
+	ApiErrorCodeDatabaseSourceRefused,
+	ApiErrorCodeDatabaseUnreadable,
 	ApiErrorCodeWatchCapacityReached,
 }
 
@@ -1467,6 +1496,53 @@ func (v ApiErrorCode) IsAttachmentRefusal() bool {
 // ApiErrorCodeAttachmentRefusalValues returns the attachment_refusal group in vocab order.
 func ApiErrorCodeAttachmentRefusalValues() []ApiErrorCode {
 	return []ApiErrorCode{ApiErrorCodeUnsupportedAttachment, ApiErrorCodeAttachmentTooLarge, ApiErrorCodeAttachmentUndecodable, ApiErrorCodeAttachmentNotFound, ApiErrorCodeAttachmentUnavailable}
+}
+
+// IsDatabaseCommitUnsettled reports whether the value is in the
+// database_commit_unsettled group: The host may have saved a database change
+// despite the failed response.
+func (v ApiErrorCode) IsDatabaseCommitUnsettled() bool {
+	switch v {
+	case ApiErrorCodeInternalError, ApiErrorCodeDatabaseCommitUnconfirmed:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeDatabaseCommitUnsettledValues returns the database_commit_unsettled group in vocab order.
+func ApiErrorCodeDatabaseCommitUnsettledValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeInternalError, ApiErrorCodeDatabaseCommitUnconfirmed}
+}
+
+// IsDatabaseFailure reports whether the value is in the database_failure
+// group: Why the host could not complete a chat database request.
+func (v ApiErrorCode) IsDatabaseFailure() bool {
+	switch v {
+	case ApiErrorCodeDatabaseAccessChanged, ApiErrorCodeDatabaseBusy, ApiErrorCodeDatabaseLimitReached, ApiErrorCodeDatabaseDamaged, ApiErrorCodeDatabaseCommitUnconfirmed, ApiErrorCodeDatabaseSourceRefused, ApiErrorCodeDatabaseUnreadable:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeDatabaseFailureValues returns the database_failure group in vocab order.
+func ApiErrorCodeDatabaseFailureValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeDatabaseAccessChanged, ApiErrorCodeDatabaseBusy, ApiErrorCodeDatabaseLimitReached, ApiErrorCodeDatabaseDamaged, ApiErrorCodeDatabaseCommitUnconfirmed, ApiErrorCodeDatabaseSourceRefused, ApiErrorCodeDatabaseUnreadable}
+}
+
+// IsDatabaseReceiptRefusal reports whether the value is in the
+// database_receipt_refusal group: The host refused a receipt check for a
+// reason that settles the operation.
+func (v ApiErrorCode) IsDatabaseReceiptRefusal() bool {
+	switch v {
+	case ApiErrorCodeIdempotencyConflict, ApiErrorCodeInvalidRequest:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeDatabaseReceiptRefusalValues returns the database_receipt_refusal group in vocab order.
+func ApiErrorCodeDatabaseReceiptRefusalValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeIdempotencyConflict, ApiErrorCodeInvalidRequest}
 }
 
 // IsDocumentCommandUnsettled reports whether the value is in the
@@ -2189,6 +2265,11 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeWatchNameTaken,
 		ApiErrorCodeWatchNotPersonOwned,
 		ApiErrorCodeWatchKeepUnavailable,
+		ApiErrorCodeDatabaseAccessChanged,
+		ApiErrorCodeDatabaseBusy,
+		ApiErrorCodeDatabaseDamaged,
+		ApiErrorCodeDatabaseCommitUnconfirmed,
+		ApiErrorCodeDatabaseSourceRefused,
 		ApiErrorCodeWatchCapacityReached:
 		return 409
 	case ApiErrorCodeArtifactUnavailable,
@@ -2235,7 +2316,8 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeModelRefused,
 		ApiErrorCodeWorkflowValidationFailed,
 		ApiErrorCodeWatchSpendUnenforceable,
-		ApiErrorCodeWatchConditionInvalid:
+		ApiErrorCodeWatchConditionInvalid,
+		ApiErrorCodeDatabaseLimitReached:
 		return 422
 	case ApiErrorCodeBriefingBusy,
 		ApiErrorCodeRateLimited,
@@ -2300,7 +2382,8 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeSessionModeUnavailable,
 		ApiErrorCodePresenceUnavailable,
 		ApiErrorCodeAuthUnavailable,
-		ApiErrorCodeConfinementUnavailable:
+		ApiErrorCodeConfinementUnavailable,
+		ApiErrorCodeDatabaseUnreadable:
 		return 503
 	case ApiErrorCodeProviderSilent,
 		ApiErrorCodeWorkerModelTimeout:

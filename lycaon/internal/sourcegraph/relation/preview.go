@@ -24,7 +24,7 @@ type Intent struct {
 	PreviewOnly                             bool              `json:",omitempty"`
 	SourceGeneration                        int64             `json:",omitempty"`
 	SourceDigests                           map[string]string `json:",omitempty"`
-	Rename                                  *Rename           `json:",omitempty"`
+	Rename                                  []Rename          `json:",omitempty"`
 	Retarget                                []Retarget        `json:",omitempty"`
 	Apply                                   *Apply            `json:",omitempty"`
 }
@@ -41,15 +41,15 @@ func (in Intent) Outbox() (string, []byte, error) {
 	return hex.EncodeToString(id[:]), payload, nil
 }
 
-// Targets names what the request acts on: the definition a rename selects, or
+// Targets names what the request acts on: each definition a rename changes, or
 // each call site a retarget changes. One plan covers all of them.
 func (in Intent) Targets() []string {
-	if in.Rename != nil {
-		return []string{in.Rename.DefinitionID}
+	targets := make([]string, 0, len(in.Rename)+len(in.Retarget))
+	for _, def := range in.Rename {
+		targets = append(targets, def.DefinitionID)
 	}
-	targets := make([]string, len(in.Retarget))
-	for i, site := range in.Retarget {
-		targets[i] = site.SiteID
+	for _, site := range in.Retarget {
+		targets = append(targets, site.SiteID)
 	}
 	return targets
 }
@@ -70,14 +70,18 @@ type Planner interface {
 	Preview(context.Context, Intent) (Preview, error)
 }
 
-// A refusal has a Reason and no hunks. Digest binds the proposed edits and
+// A refusal has a Reason and no hunks. RefusedTargets names the targets it is
+// about, and is empty where it concerns the whole request. Digest binds the proposed edits and
 // intent. Each hunk has the SHA-256 of the original source file and a half-open
 // byte interval. Review must separately acquire actual editor bases.
 type Preview struct {
-	Digest, Reason string
+	Digest         string
+	Reason         ReviewReason
 	Hunks          []Hunk
 	MovedSources   []string `json:",omitempty"`
+	RefusedTargets []string `json:",omitempty"`
 }
+
 type Hunk struct {
 	Path, EvidenceID, Replacement, Original, Digest string
 	Start, End                                      int

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -93,11 +94,11 @@ func bindsNextSteps(r *Rule) bool {
 // validateNextSteps rejects a catalog entry that could not render, and any rule
 // that lets the fact reach a decision ([OAR-DOC-20] holds for the same reason).
 func (l *Loader) validateNextSteps(r *Rule) error {
-	if err := rejectDecisionNextSteps(r.ID, "when", r.When); err != nil {
+	if err := rejectCopyOnlyFacts(r.ID, "when", r.When); err != nil {
 		return err
 	}
 	for _, expr := range r.Flow {
-		if err := rejectDecisionNextSteps(r.ID, "flow", expr); err != nil {
+		if err := rejectCopyOnlyFacts(r.ID, "flow", expr); err != nil {
 			return err
 		}
 	}
@@ -114,7 +115,10 @@ func (l *Loader) validateNextSteps(r *Rule) error {
 	return nil
 }
 
-func rejectDecisionNextSteps(ruleID, field, expr string) error {
+// copyOnlyFacts are resolved for copy after a rule has decided.
+var copyOnlyFacts = []string{NextStepsFact, oarcopy.ReasonCauseFact, oarcopy.ReasonFixFact}
+
+func rejectCopyOnlyFacts(ruleID, field, expr string) error {
 	if strings.TrimSpace(expr) == "" {
 		return nil
 	}
@@ -122,9 +126,13 @@ func rejectDecisionNextSteps(ruleID, field, expr string) error {
 	if err != nil {
 		return err
 	}
+	passages, err := oarcopy.LoadPassages()
+	if err != nil {
+		return err
+	}
 	for _, name := range refs {
-		if name == NextStepsFact {
-			return fmt.Errorf("rule %s: %s reads %s, which only copy may bind", ruleID, field, NextStepsFact)
+		if _, passage := passages[name]; passage || slices.Contains(copyOnlyFacts, name) {
+			return fmt.Errorf("rule %s: %s reads %s, which only copy may bind", ruleID, field, name)
 		}
 	}
 	return nil
@@ -156,7 +164,7 @@ func (l *Loader) validateNextStep(step NextStep, known map[string]bool, selector
 	if len(step.Probe) > 0 && (len(step.Program) == 0 || step.Probe[0] != step.Program[0]) {
 		return fmt.Errorf("%s: probe must check the step's own program", where)
 	}
-	if err := rejectDecisionNextSteps(where, "when", step.When); err != nil {
+	if err := rejectCopyOnlyFacts(where, "when", step.When); err != nil {
 		return err
 	}
 	if err := l.checkWhen(step.When); err != nil {

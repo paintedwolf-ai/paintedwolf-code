@@ -3,6 +3,7 @@ package sourceparse
 import (
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,7 +38,7 @@ func TestVerifiedRenameRanges(t *testing.T) {
 			if id == "" {
 				t.Fatalf("missing target: %v", r.Tables["definitions"])
 			}
-			in := relation.Intent{PlanID: "plan", OperationID: "op", RootID: "fixture", SnapshotID: "view", Rename: &relation.Rename{DefinitionID: id, NewName: tc.next}}
+			in := relation.Intent{PlanID: "plan", OperationID: "op", RootID: "fixture", SnapshotID: "view", SourceDigests: tc.files.digests(t), Rename: []relation.Rename{{DefinitionID: id, NewName: tc.next}}}
 			proposal, err := s.Preview(ctx, in)
 			testutil.FailErr(t, "rename preview", err)
 			if len(proposal.Digest) != 64 || len(proposal.Hunks) != 2 || proposal.Reason != "" {
@@ -64,7 +65,7 @@ func TestVerifiedRenameRanges(t *testing.T) {
 			if !reflect.DeepEqual(proposal, again) || !maps.Equal(tc.files, original) || int(parses.Load()) != 2*len(tc.files) {
 				t.Fatalf("preview not repeatable or escaped overlay: %+v (%d parses)", again, parses.Load())
 			}
-			in.SnapshotID = "stale"
+			in.SourceDigests = nil
 			refused, err := s.Preview(ctx, in)
 			testutil.FailErr(t, "stale preview", err)
 			if refused.Reason == "" || len(refused.Hunks) > 0 {
@@ -94,7 +95,7 @@ func TestRetargetRequiresExactOwnerAndArguments(t *testing.T) {
 		duplicate, allowed bool
 	}{{"old", "fresh", false, true}, {"old", "mismatch", false, false}, {"fresh", "old", false, false}, {"old", "fresh", true, false}} {
 		change := relation.Retarget{SiteID: id, ExpectedCalleeID: byName[tc.from], ReplacementID: byName[tc.to]}
-		req := relation.Intent{PlanID: "plan", OperationID: "op", RootID: "fixture", SnapshotID: "view", Retarget: []relation.Retarget{change}}
+		req := relation.Intent{PlanID: "plan", OperationID: "op", RootID: "fixture", SnapshotID: "view", SourceDigests: w.digests(t), Retarget: []relation.Retarget{change}}
 		if tc.duplicate {
 			req.Retarget = append(req.Retarget, change)
 		}
@@ -110,5 +111,55 @@ func TestRetargetRequiresExactOwnerAndArguments(t *testing.T) {
 	}
 	if w["app.py"] != text {
 		t.Fatal("preview changed source")
+	}
+}
+
+// Renames of one request change their files together, or none of them.
+func TestRenamesOfOneRequestStandOrFallTogether(t *testing.T) {
+	w := workspace{
+		"a.go": "package a\n\nfunc one() int { return two() }\nfunc two() int { return 1 }\nfunc three() int { return 3 }\n\nvar held = three\n",
+		"b.go": "package a\n\nfunc four() int { return one() + two() }\n",
+	}
+	s := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), w, New(), nil)
+	defer s.Close()
+	r, err := s.Load(t.Context(), []string{"definitions"})
+	testutil.FailErr(t, "definitions", err)
+	ids := map[string]string{}
+	for _, row := range r.Tables["definitions"] {
+		ids[row[1].(string)] = row[0].(string)
+	}
+	for _, tc := range []struct {
+		name    string
+		renames [][2]string
+		refused []string
+		hunks   int
+	}{
+		{"same files", [][2]string{{"one", "uno"}, {"two", "dos"}}, nil, 5},
+		{"one unsafe", [][2]string{{"one", "uno"}, {"three", "tres"}}, []string{"three"}, 0},
+		{"one new name", [][2]string{{"one", "uno"}, {"two", "uno"}}, []string{"two"}, 0},
+		{"swapped", [][2]string{{"one", "two"}, {"two", "one"}}, []string{"one", "two"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := relation.Intent{PlanID: "plan", OperationID: "op", RootID: "fixture", SnapshotID: "view", SourceDigests: w.digests(t)}
+			next := map[string]string{}
+			for _, change := range tc.renames {
+				in.Rename = append(in.Rename, relation.Rename{DefinitionID: ids[change[0]], NewName: change[1]})
+				next[change[0]] = change[1]
+			}
+			var refused []string
+			for _, name := range tc.refused {
+				refused = append(refused, ids[name])
+			}
+			plan, err := s.Preview(t.Context(), in)
+			testutil.FailErr(t, "preview", err)
+			if len(plan.Hunks) != tc.hunks || (plan.Reason == "") != (tc.refused == nil) || !slices.Equal(plan.RefusedTargets, refused) {
+				t.Fatalf("plan %+v, want %d edits and refused %v", plan, tc.hunks, refused)
+			}
+			for _, h := range plan.Hunks {
+				if h.Replacement != next[h.Original] {
+					t.Errorf("%s becomes %s, want %s", h.Original, h.Replacement, next[h.Original])
+				}
+			}
+		})
 	}
 }

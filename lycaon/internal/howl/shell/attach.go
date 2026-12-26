@@ -49,7 +49,7 @@ func (s *session) admitAttach(tokens []string) (attachRequest, error) {
 			return attachRequest{}, fail(Syntax, "unexpected detach parameters")
 		}
 		if len(tokens) != 1 || s.store.leases[alias] == nil {
-			return attachRequest{}, fail(Missing, "unknown peer")
+			return attachRequest{}, fail(UnknownObject, "unknown peer")
 		}
 		return attachRequest{add: false, alias: alias}, nil
 	}
@@ -58,17 +58,21 @@ func (s *session) admitAttach(tokens []string) (attachRequest, error) {
 	}
 	value := tokens[0]
 	var operand string
+	quoted := len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\''
+	literal := func() string { return strings.ReplaceAll(value[1:len(value)-1], "''", "'") }
 	if s.reader != nil {
-		// A guest can only provide a bound operand. Its broker resolves it
-		// against the original invocation frame, never a host path.
+		// A guest's broker resolves every operand, literal or bound, against
+		// the original invocation frame and never as a host path.
 		switch {
+		case quoted && len(s.params.Positional)+len(s.params.Named) == 0:
+			operand = literal()
 		case value == "?" && len(s.params.Positional) == 1 && len(s.params.Named) == 0:
 			operand, _ = s.params.Positional[0].(string)
 		case len(value) > 1 && strings.ContainsAny(value[:1], ":@$") && len(s.params.Named) == 1 && len(s.params.Positional) == 0:
 			operand, _ = s.params.Named[value[1:]].(string)
 		}
-	} else if len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\'' {
-		operand = strings.ReplaceAll(value[1:len(value)-1], "''", "'")
+	} else if quoted {
+		operand = literal()
 	} else if strings.ContainsAny(value[:1], ":@$") {
 		operand, _ = s.bindings[value].(string)
 	}
@@ -95,6 +99,9 @@ func (s *session) executeAttach(ctx context.Context, req attachRequest) (err err
 		return l.Close()
 	}
 	l, err := s.store.in.Broker.Open(ctx, req.operand, true)
+	if errors.Is(err, ErrUnmanagedOperand) {
+		return fail(AttachRefused, "expected managed attachment path")
+	}
 	if err != nil {
 		return err
 	}
@@ -159,7 +166,7 @@ func (s *session) executeAttach(ctx context.Context, req attachRequest) (err err
 	}
 	s.records.BindReach(alias, l.Reach)
 	if err := sqlconn.Change(ctx, s.store.c, "ATTACH DATABASE ? AS \""+alias+"\"", uri); err != nil {
-		return fail(Admission, "cannot open authorized peer")
+		return err
 	}
 	attached = true
 	if l.New {

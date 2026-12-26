@@ -115,7 +115,7 @@ func (s *Source) checkpoint(ctx context.Context, i int) error {
 // Syntax is acquired before any analysis is charged, so parse scratch never
 // competes with the analysis of earlier files. Omissions keep file order.
 func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error {
-	root := fingerprint(s.id.RootID, s.id.Visibility, s.id.SnapshotID, s.version)
+	root := s.rowRoot()
 	reader := s.declarationReader()
 	type input struct {
 		entry  *entry
@@ -203,7 +203,7 @@ func (s *Source) extend(ctx context.Context, a, prior *analysis) error {
 		if err := s.charge(ctx, a.request.estimate(d.unit)); err != nil {
 			return err
 		}
-		if err := a.index(ctx, fingerprint(s.id.RootID, s.id.Visibility, s.id.SnapshotID, s.version), d.unit); err != nil {
+		if err := a.index(ctx, s.rowRoot(), d.unit); err != nil {
 			return err
 		}
 	}
