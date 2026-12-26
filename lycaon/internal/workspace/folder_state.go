@@ -59,6 +59,12 @@ func (m JobMeta) folderState() folderState {
 	return folderUnknown
 }
 
+// RequiresCopyBase distinguishes a selected copy from a legacy workspace
+// whose comparison base is stored separately.
+func (m JobMeta) RequiresCopyBase() bool {
+	return m.folderState() == folderMaterialized && m.SelectionReason != ""
+}
+
 func (s folderState) finished() bool {
 	return s == folderMaterialized || s == folderMounted
 }

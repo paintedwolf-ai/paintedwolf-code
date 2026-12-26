@@ -42,7 +42,7 @@ func materializedBranchLostItsView(branchRoot string) bool {
 		return true
 	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
-	return err == nil && meta.folderState() == folderMaterialized && meta.SelectionReason != ""
+	return err == nil && meta.RequiresCopyBase()
 }
 
 func branchTargetDirs(branchRoot string, grants []adapter.RootGrant) (map[string]string, error) {
@@ -514,6 +514,13 @@ func materializedViewOf(ctx context.Context, stateRoot, branchRoot string, stora
 	}
 	manifest := enginepaths.StatManifestForBranchRoot(clean)
 	if _, err := os.Lstat(manifest); errors.Is(err, os.ErrNotExist) {
+		meta, readErr := ReadBranchMeta(stateRoot, clean)
+		if readErr != nil {
+			return nil, true, branchUnreadable(ctx, stateRoot, clean, readErr)
+		}
+		if meta.RequiresCopyBase() {
+			return nil, true, branchUnreadable(ctx, stateRoot, clean, err)
+		}
 		return nil, false, nil
 	} else if err != nil {
 		return nil, true, err

@@ -16,20 +16,30 @@ const (
 	WorkerRemoving
 )
 
+// WorkerCapture identifies which part of a backup owns a worker record.
+type WorkerCapture uint8
+
+const (
+	WorkerTransient WorkerCapture = iota
+	WorkerPinned
+	WorkerWithTree
+)
+
 var workerMetadata = [...]struct {
-	name string
-	dir  bool
+	name    string
+	dir     bool
+	capture WorkerCapture
 }{
-	WorkerRecord:         {"state.json", false},
-	WorkerBacking:        {"backing", true},
-	WorkerView:           {"view-metadata.json", false},
-	WorkerLastUse:        {"LAST_USED", false},
-	WorkerPristine:       {"pristine", true},
-	WorkerStatManifest:   {"stat-manifest", false},
-	WorkerGit:            {"materialized-git.json", false},
-	WorkerReadCache:      {"read", true},
-	WorkerSourceSnapshot: {"source-snapshot.json", false},
-	WorkerRemoving:       {"removing", true},
+	WorkerRecord:         {"state.json", false, WorkerPinned},
+	WorkerBacking:        {"backing", true, WorkerTransient},
+	WorkerView:           {"view-metadata.json", false, WorkerTransient},
+	WorkerLastUse:        {"LAST_USED", false, WorkerTransient},
+	WorkerPristine:       {"pristine", true, WorkerWithTree},
+	WorkerStatManifest:   {"stat-manifest", false, WorkerWithTree},
+	WorkerGit:            {"materialized-git.json", false, WorkerPinned},
+	WorkerReadCache:      {"read", true, WorkerTransient},
+	WorkerSourceSnapshot: {"source-snapshot.json", false, WorkerTransient},
+	WorkerRemoving:       {"removing", true, WorkerTransient},
 }
 
 func (part WorkerMetadata) Name() string { return workerMetadata[part].name }
@@ -42,4 +52,15 @@ func WorkerMetadataAt(name string, directory bool) (WorkerMetadata, bool) {
 		}
 	}
 	return 0, false
+}
+
+func (part WorkerMetadata) Capture() WorkerCapture { return workerMetadata[part].capture }
+
+// CopyRecords lists the records needed to derive an unpublished copy's changes.
+func CopyRecords(yield func(WorkerMetadata, bool) bool) {
+	for i, part := range workerMetadata {
+		if part.capture != WorkerTransient && !yield(WorkerMetadata(i), part.dir) {
+			return
+		}
+	}
 }

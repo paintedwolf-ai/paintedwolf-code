@@ -240,7 +240,7 @@ func requireRestartReDerives(t *testing.T, rebuilt bool) {
 		if sealed, err := PublishBranchCheckpoint(t.Context(), first.stateRoot, root); err != nil || sealed == "" {
 			t.Fatalf("seal the folder: sealed=%q err=%v", sealed, err)
 		}
-		testutil.FailErr(t, "evict", first.EvictWorkerBranch(t.Context(), root, nil))
+		preparePreviouslyEvictedCopy(t, first, root)
 		if ok, err := first.RebuildRecoveredBranch(t.Context(), root); err != nil || !ok {
 			t.Fatalf("rebuild the folder: rebuilt=%t err=%v", ok, err)
 		}
