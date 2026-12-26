@@ -3,7 +3,7 @@
 Memory sources of truth:
 - Physical RAM and enclosing cgroup limit (never swap): `host_memory_mib()`.
 - System reserve: `max(2 GiB, ceil(15% of total))` via `system_reserve_mib()`.
-- Seed operation memory floors: `SEED_MEMORY_FLOORS_MIB` (`12 GiB` arch-lint, `11 GiB` lint:full).
+- Seed operation memory floors: `SEED_MEMORY_FLOORS_MIB` (`7 GiB` arch-lint, `11 GiB` lint:full).
 - Per-operation charge: `operation_memory_charge()` = `max(2 GiB * workers, floor, observed p95 * 1.25)`.
 - Live attributable resident usage: `attribute_running_rss()` over each operation's process tree.
 """
@@ -22,14 +22,17 @@ MEMORY_PER_WORKER_MIB = 2 * MIB_PER_GIB
 SYSTEM_RESERVE_MIN_MIB = 2 * MIB_PER_GIB
 SYSTEM_RESERVE_RATIO = 0.15
 
+# Architecture lint peaked at 6.57 GiB (6,893,344 KB) after single-pass loading.
+ARCH_LINT_INITIAL_MIB = 7 * MIB_PER_GIB
+
 # Full Go lint peaked at 10,963 MiB with one worker and 11,672 MiB with two;
 # analysis_width() reads these alongside MEMORY_PER_WORKER_MIB from this module.
 LINT_FULL_INITIAL_MIB = 11 * MIB_PER_GIB
 LINT_FULL_WORKER_STEP_MIB = 768
 
 SEED_MEMORY_FLOORS_MIB = {
-    "arch-lint:changes": 12 * MIB_PER_GIB,
-    "arch-lint:report": 12 * MIB_PER_GIB,
+    "arch-lint:changes": ARCH_LINT_INITIAL_MIB,
+    "arch-lint:report": ARCH_LINT_INITIAL_MIB,
     "lint:full": LINT_FULL_INITIAL_MIB,
 }
 

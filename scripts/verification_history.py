@@ -131,7 +131,7 @@ def memory_peak_key(tool, platform_name, width, total_mib):
 def memory_peak_samples(history, tool, platform_name, width, *, total_mib=None):
     if not isinstance(history, dict) or not tool or not platform_name or type(width) is not int or width < 1:
         return []
-    key = memory_peak_key(tool, platform_name, width, _resolve_total_mib(total_mib))
+    key = memory_peak_key(tool, platform_name, width, total_mib)
     if key is None:
         return []
     record = history.get(key)
