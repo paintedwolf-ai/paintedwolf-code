@@ -154,26 +154,12 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		if condition.Outcome == "" {
 			condition.Outcome = awaitstore.OutcomeSatisfied
 		}
-		if strings.TrimSpace(lease.WorkerJobID) != "" {
-			// Only a subscribed event settles a worker-owned wait.
-			if !matched {
+		workerOwned := strings.TrimSpace(lease.WorkerJobID) != ""
+		if !matched {
+			if workerOwned {
 				pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
 				return true, false
 			}
-			answer, held := l.end(ctx, &waitEnding{lease: lease, status: "resolved", winner: condition, settled: func(ctx context.Context, answer waitAnswer) {
-				if answer.won {
-					l.settleRefreshLease(lease)
-					l.Waits.breakSleep(ctx, sessionID, string(wake), true)
-				}
-			}})
-			if !held && !answer.won {
-				pending.recordLeaseRefusal()
-				return true, false
-			}
-			pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
-			return true, false
-		}
-		if !matched {
 			if _, parksProgram := lease.Program(); parksProgram && l.interruptParkedProgram(ctx, sessionID, true) {
 				// The wake proceeds; its turn receives the interrupted program's result.
 				return false, false
@@ -195,10 +181,17 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 			lease: lease, status: "resolved", winner: condition, guard: generationGuard(sessionID, in, condition),
 			settled: func(ctx context.Context, answer waitAnswer) {
 				if !answer.won {
-					l.raiseAgain(ctx, sessionID, pending, answer)
+					if !workerOwned || answer.stale {
+						l.raiseAgain(ctx, sessionID, pending, answer)
+					}
 					return
 				}
 				l.settleRefreshLease(lease)
+				if workerOwned {
+					// The queue delivers the result when the worker resumes.
+					l.Waits.breakSleep(ctx, sessionID, string(wake), true)
+					return
+				}
 				activity := l.Waits.beginWaitDelivery(ctx, sessionID, lease.ToolCallID)
 				winner := l.Deliveries.rememberWaitDelivery(ctx, sessionID, lease.ProjectID, lease.ID, condition, activity, pending)
 				pending.ticket.Routed(lease.ID, &winner.handoff)
@@ -207,6 +200,8 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 			},
 		})
 		switch {
+		case workerOwned && (held || answer.won):
+			pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
 		case held:
 			pending.ticket.Record(api.WakeStateDeferred, api.WakeReasonWorkerCycle, "", "")
 		case answer.stale:

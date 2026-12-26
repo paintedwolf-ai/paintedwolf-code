@@ -92,6 +92,9 @@ func newNamedWaitProfile(t *testing.T, profile *sandbox.ToolProfile) *namedWait 
 			return reading, err
 		},
 		RunWaitResume: func(_ context.Context, _ string, delivery loopwake.WaitDelivery) (*promptresult.Result, error) {
+			if f.caller.WorkerJobID != "" {
+				t.Errorf("worker wait %s resumed the coordinator", delivery.LeaseID)
+			}
 			if delivery.Admitted != nil {
 				_ = delivery.Admitted()
 			}

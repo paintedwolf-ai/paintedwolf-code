@@ -108,6 +108,7 @@ wait_conditions: [next_worker_done]
 			f.checkActive()
 			f.nudge("blocked", "current")
 			f.checkOutcome(awaitstore.OutcomeNotice)
+			f.loop.Turns.WaitForAsyncTurns(t.Context())
 		})
 	}
 }
