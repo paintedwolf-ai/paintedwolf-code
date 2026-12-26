@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/contextio"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -165,7 +166,7 @@ func captureAgentFile(ctx context.Context, f *os.File, memory *toolcontract.Prog
 	h := sha256.New()
 	captured := revisionCapture{ctx: ctx, memory: memory}
 	var output io.Writer = h
-	if retainBody {
+	if retainBody && info.Size() <= sourceblob.MaxRevisionContentBytes {
 		output = io.MultiWriter(h, &captured)
 	}
 	scratch := make([]byte, 32<<10)
