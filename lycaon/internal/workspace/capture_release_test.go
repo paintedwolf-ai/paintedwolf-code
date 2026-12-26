@@ -1,10 +1,12 @@
 //go:build darwin || linux
 
-package workspace
+package workspace_test
 
 import (
 	"errors"
 	"os"
+	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/google/uuid"
@@ -14,6 +16,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testvolume"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/workerplacement"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -28,23 +34,29 @@ func TestCaptureKeepsWorkerFilesWhileRepliesCommit(t *testing.T) {
 				}
 				project = volume.Dir(t, "project")
 			}
-			writeTree(t, project, projectFiles)
-			f := newPlacementFixture(t, Filesystem{CloneFile: testvolume.CopyAsClone})
-			b, err := f.mgr.CreateWorkerWorkspace(t.Context(), project, "job")
+			testutil.FailErr(t, "write project", os.WriteFile(filepath.Join(project, "main.go"), []byte("package main\n"), 0o644))
+			state, err := filepath.EvalSymlinks(t.TempDir())
+			testutil.FailErr(t, "resolve state", err)
+			t.Cleanup(func() {
+				_, err := workerplacement.Purge(context.WithoutCancel(t.Context()), state)
+				testutil.FailErr(t, "purge worker folder", err)
+			})
+			mgr := workspace.NewManager(enginepaths.WorkerBranchesRootUnder(state), platform.NewSelector(platform.Config{}), workspace.Filesystem{CloneFile: testvolume.CopyAsClone})
+			b, err := mgr.CreateWorkerWorkspace(t.Context(), project, "job")
 			testutil.FailErr(t, "create worker", err)
 			if (b.Preparation.PlacementFolder != "") != (location == "placed") {
 				t.Fatalf("unexpected worker placement: %+v", b.Preparation)
 			}
-			save := replyWriter(t, f.state)
-			evict := func() error { return EvictJobTree(t.Context(), b.Root, nil) }
-			if bloblifecycle.ForDevice(branchLifecycleDataDir(b.Root)) == bloblifecycle.ForDevice(f.state) {
+			save := replyWriter(t, state)
+			evict := func() error { return workspace.EvictJobTree(t.Context(), b.Root, nil) }
+			if bloblifecycle.ForDevice(filepath.Dir(filepath.Dir(filepath.Dir(b.Root)))) == bloblifecycle.ForDevice(state) {
 				t.Fatal("old blocking eviction would wait on the held capture")
 			}
 			func() {
-				defer bloblifecycle.AcquirePublication(f.state)()
+				defer bloblifecycle.AcquirePublication(state)()
 				err := evict()
 				save()
-				if _, statErr := os.Lstat(b.Root); !errors.Is(err, ErrBranchRetained) || statErr != nil {
+				if _, statErr := os.Lstat(b.Root); !errors.Is(err, workspace.ErrBranchRetained) || statErr != nil {
 					t.Fatalf("eviction during capture returned %v, worker after eviction: %v", err, statErr)
 				}
 			}()
