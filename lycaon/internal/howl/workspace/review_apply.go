@@ -63,20 +63,30 @@ func fileOutcomeSplit(rec Review) (saved, unsaved []string) {
 	return saved, unsaved
 }
 
+func deriveReasonForState(state ReviewState, reason relation.ReviewReason, err error) relation.ReviewReason {
+	if reason != "" || err == nil {
+		return reason
+	}
+	if state.ofSource("") {
+		return ""
+	}
+	if candidate := applyReceiptReason(structuredFailureReason(err)); state.ofSource(candidate) {
+		return candidate
+	}
+	return ""
+}
+
 func durableOutcomeError(planID string, rec Review, err error) error {
-	state := string(rec.State)
+	state := rec.State
 	if state == "" {
-		state = string(ReviewFailed)
+		state = ReviewFailed
 	}
-	reason := string(rec.Reason)
-	if reason == "" {
-		reason = structuredFailureReason(err)
-	}
+	reason := deriveReasonForState(state, rec.Reason, err)
 	saved, unsaved := fileOutcomeSplit(rec)
 	return &shell.IntentOutcomeError{
 		PlanID:       planID,
-		State:        state,
-		Reason:       reason,
+		State:        string(state),
+		Reason:       string(reason),
 		MovedSources: slices.Clone(rec.MovedSources),
 		SavedFiles:   saved,
 		UnsavedFiles: unsaved,
@@ -119,6 +129,9 @@ func (r *Reviews) getInTx(ctx context.Context, tx *sql.Tx, id string) (Review, b
 }
 
 func (r *Reviews) upsertReceiptInTx(ctx context.Context, tx *sql.Tx, rec Review) error {
+	if !rec.State.ofSource(rec.Reason) {
+		return ErrUnavailable
+	}
 	b, err := json.Marshal(rec)
 	if err != nil {
 		return ErrUnavailable
@@ -282,12 +295,8 @@ func (r *Reviews) syncApplyReceipt(ctx context.Context, in relation.Intent, targ
 		}
 		return ErrUnavailable
 	}
-	state, reason := targetOutcome.State, targetOutcome.Reason
-	if applyErr == nil && state == ReviewApplied {
-		reason = ""
-	} else if reason == "" {
-		reason = relation.ReviewReason(structuredFailureReason(applyErr))
-	}
+	state := targetOutcome.State
+	reason := deriveReasonForState(state, targetOutcome.Reason, applyErr)
 	rec := Review{
 		Intent:       in,
 		State:        state,

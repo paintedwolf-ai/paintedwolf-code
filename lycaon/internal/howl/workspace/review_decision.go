@@ -24,7 +24,7 @@ func (r *Reviews) List(ctx context.Context) ([]Review, error) {
 		if err := r.reserve(ctx, use.bytes); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, "SELECT plan,state,payload FROM reviews WHERE owner=? ORDER BY rowid DESC", r.entry.Key)
+		rows, err := tx.QueryContext(ctx, `SELECT plan,state,payload FROM reviews WHERE owner=? AND target NOT LIKE '["apply:%' ORDER BY rowid DESC`, r.entry.Key)
 		if err != nil {
 			return err
 		}

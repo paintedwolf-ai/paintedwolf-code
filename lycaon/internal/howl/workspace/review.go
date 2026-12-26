@@ -543,6 +543,9 @@ func (r *Reviews) cancelOlderOverlappingReady(ctx context.Context, tx *sql.Tx, p
 // it was given. One that goes back to ready is canceled when it was replaced,
 // and otherwise cancels any older overlapping ready proposals.
 func (r *Reviews) save(ctx context.Context, item Review, from ReviewState) (Review, error) {
+	if !item.State.ofSource(item.Reason) {
+		return Review{}, ErrUnavailable
+	}
 	err := r.access(ctx, true, func(tx *sql.Tx) error {
 		if item.State == ReviewReady && from == ReviewApplying {
 			superseded, err := replaced(ctx, tx, item.Intent.PlanID)
@@ -568,6 +571,9 @@ func (r *Reviews) save(ctx context.Context, item Review, from ReviewState) (Revi
 }
 
 func (r *Reviews) update(ctx context.Context, tx *sql.Tx, item Review, from ReviewState) error {
+	if !item.State.ofSource(item.Reason) {
+		return ErrUnavailable
+	}
 	b, err := json.Marshal(item)
 	if err != nil {
 		return err

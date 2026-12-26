@@ -1482,9 +1482,7 @@ func TestClaimApplyTargetPlanReadFailureReturnsErrorThenNamesFiles(t *testing.T)
 
 	targetReview := Review{
 		Intent:    targetIn,
-		Digest:    "digest-1",
 		State:     ReviewPartial,
-		Reason:    relation.ReasonConflict,
 		ClaimedBy: applyID,
 		Preview: relation.Preview{
 			Hunks: []relation.Hunk{
@@ -1492,15 +1490,17 @@ func TestClaimApplyTargetPlanReadFailureReturnsErrorThenNamesFiles(t *testing.T)
 				{Path: "unsaved.go", Start: 0, End: 1, Original: "c", Replacement: "d"},
 			},
 		},
-		Results: []FileResult{
-			{Path: "saved.go", Outcome: OutcomeApplied},
-			{Path: "unsaved.go", Outcome: OutcomeConflict},
-		},
+		Bases:   []string{"base-saved", "base-unsaved"},
+		Results: []FileResult{FileSaved, FileNotSaved},
 	}
+	wire, err := targetReview.proposalWire()
+	testutil.FailErr(t, "target proposal wire", err)
+	targetReview.Digest = h.reviews.digest(wire)
+	applyIn.Apply.Digest = targetReview.Digest
+
 	receiptReview := Review{
 		Intent: applyIn,
 		State:  ReviewPartial,
-		Reason: relation.ReasonConflict,
 	}
 	var savedPayload []byte
 	testutil.FailErr(t, "seed partial target and terminal receipt", h.reviews.access(ctx, true, func(tx *sql.Tx) error {
@@ -1523,9 +1523,9 @@ func TestClaimApplyTargetPlanReadFailureReturnsErrorThenNamesFiles(t *testing.T)
 	if err == nil {
 		t.Fatal("expected enqueueApply to return target plan read error")
 	}
-	var outcomeErr *ReviewOutcomeError
+	var outcomeErr *shell.IntentOutcomeError
 	if errors.As(err, &outcomeErr) {
-		t.Fatalf("expected raw read error instead of uncertain ReviewOutcomeError: %+v", outcomeErr)
+		t.Fatalf("expected raw read error instead of uncertain IntentOutcomeError: %+v", outcomeErr)
 	}
 
 	// Restore target payload; next call returns the outcome naming both saved and unsaved files.
@@ -1536,10 +1536,198 @@ func TestClaimApplyTargetPlanReadFailureReturnsErrorThenNamesFiles(t *testing.T)
 
 	err = h.reviews.enqueueApply(ctx, applyIn)
 	if !errors.As(err, &outcomeErr) {
-		t.Fatalf("expected ReviewOutcomeError after restore, got %v", err)
+		t.Fatalf("expected IntentOutcomeError after restore, got %v", err)
 	}
-	outcomes := outcomeErr.Outcomes()
-	if len(outcomes) != 2 || outcomes[0].Path != "saved.go" || outcomes[0].Outcome != OutcomeApplied || outcomes[1].Path != "unsaved.go" || outcomes[1].Outcome != OutcomeConflict {
-		t.Fatalf("outcomes = %+v, want saved.go (applied) and unsaved.go (conflict)", outcomes)
+	if !slices.Equal(outcomeErr.SavedFiles, []string{"saved.go"}) || !slices.Equal(outcomeErr.UnsavedFiles, []string{"unsaved.go"}) {
+		t.Fatalf("saved=%v unsaved=%v, want [saved.go] / [unsaved.go]", outcomeErr.SavedFiles, outcomeErr.UnsavedFiles)
+	}
+}
+
+func TestApplyReceiptOverlapPreFirstFileFailurePreservesListAndReportsCanceled(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name   string
+		pubErr error
+	}{
+		{name: "busy", pubErr: ErrBusy},
+		{name: "plain_error", pubErr: errors.New("disk full")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var h *stagedIntentHarness
+			var p2 relation.Intent
+			h = newStagedIntentHarness(t, func(Publish) Publish {
+				return func(ctx context.Context, _ relation.Intent, _ relation.Preview, _ []string, _ func([]string) error) ([]FileResult, error) {
+					// A newer overlapping plan becomes ready before publication fails prior to saving any file.
+					testutil.FailErr(t, "enqueue newer overlapping p2", enqueueOne(ctx, h.reviews, p2))
+					return nil, tc.pubErr
+				}
+			})
+			p1 := makeIntent(t, h.entry.Key, "p1-overlap-"+tc.name, []relation.Rename{{DefinitionID: "def-alpha", NewName: "Alpha2"}})
+			p2 = makeIntent(t, h.entry.Key, "p2-overlap-"+tc.name, []relation.Rename{{DefinitionID: "def-alpha", NewName: "Alpha3"}})
+			testutil.FailErr(t, "enqueue p1", enqueueOne(ctx, h.reviews, p1))
+			gotP1, err := h.reviews.get(ctx, p1.PlanID)
+			testutil.FailErr(t, "get p1", err)
+
+			applyIn := relation.Intent{
+				Origin:      relation.Origin{SessionID: "s1", Agent: "agent", Turn: 2},
+				RootID:      h.entry.Key,
+				OperationID: "op-apply-" + tc.name,
+				Apply:       &relation.Apply{PlanID: p1.PlanID, Digest: gotP1.Digest},
+			}
+			applyID, _, err := applyIn.Outbox()
+			testutil.FailErr(t, "apply outbox", err)
+			applyIn.PlanID = applyID
+
+			err = h.reviews.enqueueApply(ctx, applyIn)
+			var out *shell.IntentOutcomeError
+			if !errors.As(err, &out) {
+				t.Fatalf("enqueueApply err = %v, want *shell.IntentOutcomeError", err)
+			}
+			if out.State != string(ReviewCanceled) || out.Reason != "" || len(out.SavedFiles) != 0 || out.Cause() != shell.EditPlanClosed || !out.Durable {
+				t.Fatalf("outcome = %+v (cause=%s), want canceled / empty reason / no saved files / EditPlanClosed / durable", out, out.Cause())
+			}
+
+			// Close and reopen the ledger; List and Catalog must remain readable and exclude receipts.
+			h.reopen(t, true)
+			listed, err := h.reviews.List(ctx)
+			testutil.FailErr(t, "list after reopen", err)
+			if len(listed) != 2 {
+				t.Fatalf("listed count = %d, want 2 (p1 canceled, p2 ready)", len(listed))
+			}
+			byID := map[string]Review{}
+			for _, item := range listed {
+				if item.Intent.Apply != nil {
+					t.Fatalf("List returned apply receipt %s", item.Intent.PlanID)
+				}
+				byID[item.Intent.PlanID] = item
+			}
+			if byID[p1.PlanID].State != ReviewCanceled || byID[p1.PlanID].Reason != "" {
+				t.Fatalf("p1 after reopen = (%s, %q), want (canceled, \"\")", byID[p1.PlanID].State, byID[p1.PlanID].Reason)
+			}
+			if byID[p2.PlanID].State != ReviewReady || byID[p2.PlanID].Reason != "" {
+				t.Fatalf("p2 after reopen = (%s, %q), want (ready, \"\")", byID[p2.PlanID].State, byID[p2.PlanID].Reason)
+			}
+			if _, err := h.reviews.Catalog(ctx, h.entry.Key); err != nil {
+				t.Fatalf("Catalog after reopen failed: %v", err)
+			}
+
+			// Resend the same apply receipt once more after reopen.
+			replayErr := h.reviews.enqueueApply(ctx, applyIn)
+			var replayOut *shell.IntentOutcomeError
+			if !errors.As(replayErr, &replayOut) {
+				t.Fatalf("replay enqueueApply err = %v, want *shell.IntentOutcomeError", replayErr)
+			}
+			if replayOut.State != string(ReviewCanceled) || replayOut.Reason != "" || len(replayOut.SavedFiles) != 0 || replayOut.Cause() != shell.EditPlanClosed || !replayOut.Durable {
+				t.Fatalf("replay outcome = %+v (cause=%s), want canceled / empty reason / no saved files / EditPlanClosed / durable", replayOut, replayOut.Cause())
+			}
+
+			// A damaged plan row must still fail List.
+			testutil.FailErr(t, "corrupt plan p2", h.reviews.access(ctx, true, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, "UPDATE reviews SET payload=? WHERE plan=? AND owner=?", []byte("{corrupt"), p2.PlanID, h.entry.Key)
+				return err
+			}))
+			if _, err := h.reviews.List(ctx); err == nil {
+				t.Fatal("expected List to fail on damaged plan row")
+			}
+		})
+	}
+}
+
+func TestSyncApplyReceiptAndWriteValidationAllStatesTable(t *testing.T) {
+	ctx := t.Context()
+	h := newStagedIntentHarness(t, nil)
+
+	// Invalid (state, reason) pairs must be refused by save, update, and upsertReceiptInTx before writing.
+	badPlan := makeIntent(t, h.entry.Key, "bad-pair", []relation.Rename{{DefinitionID: "def-alpha", NewName: "AlphaBad"}})
+	testutil.FailErr(t, "enqueue bad-pair", enqueueOne(ctx, h.reviews, badPlan))
+	gotBad, err := h.reviews.get(ctx, badPlan.PlanID)
+	testutil.FailErr(t, "get bad-pair", err)
+	gotBad.State = ReviewCanceled
+	gotBad.Reason = "apply_failed"
+	if _, err := h.reviews.save(ctx, gotBad, ReviewReady); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("save(canceled, apply_failed) = %v, want ErrUnavailable", err)
+	}
+	if err := h.reviews.access(ctx, true, func(tx *sql.Tx) error {
+		return h.reviews.update(ctx, tx, gotBad, ReviewReady)
+	}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("update(canceled, apply_failed) = %v, want ErrUnavailable", err)
+	}
+	badApply := relation.Intent{
+		Origin:      relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
+		RootID:      h.entry.Key,
+		OperationID: "op-bad-receipt",
+		Apply:       &relation.Apply{PlanID: badPlan.PlanID, Digest: gotBad.Digest},
+	}
+	badApplyID, _, err := badApply.Outbox()
+	testutil.FailErr(t, "badApply outbox", err)
+	badApply.PlanID = badApplyID
+	if err := h.reviews.access(ctx, true, func(tx *sql.Tx) error {
+		return h.reviews.upsertReceiptInTx(ctx, tx, Review{Intent: badApply, State: ReviewCanceled, Reason: "apply_failed"})
+	}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("upsertReceiptInTx(canceled, apply_failed) = %v, want ErrUnavailable", err)
+	}
+
+	// Table over all states x (nil error vs actual error): anything written by syncApplyReceipt must decode cleanly.
+	errs := []struct {
+		name string
+		err  error
+	}{
+		{name: "nil", err: nil},
+		{name: "busy", err: ErrBusy},
+		{name: "plain", err: errors.New("boom")},
+	}
+	validReason := map[ReviewState]relation.ReviewReason{
+		ReviewRefused:     relation.ReasonSourceChanged,
+		ReviewFailed:      relation.ReasonSourceChanged,
+		ReviewUnconfirmed: relation.ReasonInspectSourceLedger,
+	}
+	for i, state := range AllReviewStateValues() {
+		for j, ec := range errs {
+			for k, baseReason := range []relation.ReviewReason{"", validReason[state]} {
+				if k == 1 && baseReason == "" {
+					continue
+				}
+				name := fmt.Sprintf("%s/%s/reason=%q", state, ec.name, baseReason)
+				t.Run(name, func(t *testing.T) {
+					applyIn := relation.Intent{
+						Origin:      relation.Origin{SessionID: "s1", Agent: "agent", Turn: i*10 + j*2 + k + 10},
+						RootID:      h.entry.Key,
+						OperationID: fmt.Sprintf("op-tbl-%d-%d-%d", i, j, k),
+						Apply:       &relation.Apply{PlanID: fmt.Sprintf("target-%d-%d-%d", i, j, k), Digest: "d"},
+					}
+					id, _, err := applyIn.Outbox()
+					testutil.FailErr(t, "outbox", err)
+					applyIn.PlanID = id
+
+					targetOutcome := Review{State: state, Reason: baseReason}
+					syncErr := h.reviews.syncApplyReceipt(ctx, applyIn, targetOutcome, ec.err)
+
+					var stored Review
+					var found bool
+					testutil.FailErr(t, "read stored receipt", h.reviews.access(ctx, false, func(tx *sql.Tx) error {
+						var readErr error
+						stored, found, readErr = h.reviews.getInTx(ctx, tx, id)
+						return readErr
+					}))
+					if !isTerminalReviewState(state) {
+						if found {
+							t.Fatalf("non-terminal state %s must not write a receipt", state)
+						}
+						return
+					}
+					expectedReason := deriveReasonForState(state, baseReason, ec.err)
+					if state.ofSource(expectedReason) {
+						if !found {
+							t.Fatalf("expected receipt to be written for valid (%s, %q); syncErr=%v", state, expectedReason, syncErr)
+						}
+						if stored.State != state || stored.Reason != expectedReason {
+							t.Fatalf("stored = (%s, %q), want (%s, %q)", stored.State, stored.Reason, state, expectedReason)
+						}
+					} else if found {
+						t.Fatalf("invalid (%s, %q) must not be written", state, expectedReason)
+					}
+				})
+			}
+		}
 	}
 }

@@ -184,6 +184,9 @@ func (e *IntentOutcomeError) Cause() EditCause {
 	if len(e.MovedSources) > 0 {
 		return EditSourceMoved
 	}
+	if e.State == "canceled" {
+		return EditPlanClosed
+	}
 	switch e.Reason {
 	case "source_changed", "destination_changed", "stale_snapshot":
 		return EditSourceMoved
