@@ -181,4 +181,3 @@ func normalizePolicyFiles(files []string) []string {
 	return slices.Compact(out)
 }
 
-

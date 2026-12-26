@@ -18,7 +18,7 @@ func TestSBPLPathRulesInvariant(t *testing.T) {
 		t.Parallel()
 		files := map[string]string{
 			"lycaon/internal/confine/sbpl_paths_darwin.go": encoder,
-			"lycaon/internal/confine/rules.go":      "package confine\n\nfunc render(w *sbplPathRuleWriter, p string) string { return \"(allow file-write* \" + w.subpath(p) + \")\" }\n",
+			"lycaon/internal/confine/rules.go":             "package confine\n\nfunc render(w *sbplPathRuleWriter, p string) string { return \"(allow file-write* \" + w.subpath(p) + \")\" }\n",
 		}
 		res := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 		invariantstest.Expect(t, res, invariantstest.Passes, 0)
@@ -34,7 +34,7 @@ func TestSBPLPathRulesInvariant(t *testing.T) {
 			name: "direct subpath filter outside sbpl_paths.go",
 			files: map[string]string{
 				"lycaon/internal/confine/sbpl_paths_darwin.go": encoder,
-				"lycaon/internal/confine/leak.go":       "package confine\n\nfunc bad(p string) string { return \"(subpath \\\"\" + p + \"\\\")\" }\n",
+				"lycaon/internal/confine/leak.go":              "package confine\n\nfunc bad(p string) string { return \"(subpath \\\"\" + p + \"\\\")\" }\n",
 			},
 			file: "internal/confine/leak.go",
 			line: 3,
@@ -43,7 +43,7 @@ func TestSBPLPathRulesInvariant(t *testing.T) {
 			name: "direct literal filter outside sbpl_paths.go",
 			files: map[string]string{
 				"lycaon/internal/confine/sbpl_paths_darwin.go": encoder,
-				"lycaon/internal/confine/leak.go":       "package confine\n\nfunc bad(p string) string { return \"(allow file-write-data (literal \" + p + \"))\" }\n",
+				"lycaon/internal/confine/leak.go":              "package confine\n\nfunc bad(p string) string { return \"(allow file-write-data (literal \" + p + \"))\" }\n",
 			},
 			file: "internal/confine/leak.go",
 			line: 3,
@@ -52,7 +52,7 @@ func TestSBPLPathRulesInvariant(t *testing.T) {
 			name: "direct param reference outside sbpl_paths.go",
 			files: map[string]string{
 				"lycaon/internal/confine/sbpl_paths_darwin.go": encoder,
-				"lycaon/internal/confine/leak.go":       "package confine\n\nfunc bad() string { return \"(param \\\"P0\\\")\" }\n",
+				"lycaon/internal/confine/leak.go":              "package confine\n\nfunc bad() string { return \"(param \\\"P0\\\")\" }\n",
 			},
 			file: "internal/confine/leak.go",
 			line: 3,
@@ -60,8 +60,8 @@ func TestSBPLPathRulesInvariant(t *testing.T) {
 		{
 			name: "plain sandbox_init call",
 			files: map[string]string{
-				"lycaon/internal/confine/sbpl_paths_darwin.go":      encoder,
-				"lycaon/internal/confine/seatbelt_darwin.go": "package confine\n\n// extern int sandbox_init(const char *p, int f, char **e);\nfunc bad() {}\n",
+				"lycaon/internal/confine/sbpl_paths_darwin.go": encoder,
+				"lycaon/internal/confine/seatbelt_darwin.go":   "package confine\n\n// extern int sandbox_init(const char *p, int f, char **e);\nfunc bad() {}\n",
 			},
 			file: "internal/confine/seatbelt_darwin.go",
 			line: 3,
@@ -70,7 +70,7 @@ func TestSBPLPathRulesInvariant(t *testing.T) {
 			name: "Seatbelt profile outside internal/confine",
 			files: map[string]string{
 				"lycaon/internal/confine/sbpl_paths_darwin.go": encoder,
-				"lycaon/internal/other/other.go":        "package other\n\nconst p = \"(version 1)\\n(deny default)\\n\"\n",
+				"lycaon/internal/other/other.go":               "package other\n\nconst p = \"(version 1)\\n(deny default)\\n\"\n",
 			},
 			file: "internal/other/other.go",
 			line: 3,
