@@ -2,6 +2,7 @@ package workerrecords
 
 import (
 	"context"
+	"encoding/json"
 	"sort"
 	"strings"
 
@@ -81,4 +82,61 @@ func (s *Store) Dependencies(ctx context.Context, actor Actor, workerID string) 
 		out = append(out, Dependency{ProducerWorkerID: d.ProducerWorkerID.String, BaseResultID: d.BaseResultID.String})
 	}
 	return out, nil
+}
+
+// BaseResultByJob returns the base result handle recorded in worker_dependencies
+// for the worker owning jobID, or "" when the job has no worker or no base dependency.
+func (s *Store) BaseResultByJob(ctx context.Context, jobID string) (string, error) {
+	round, ok, err := s.RoundByJob(ctx, jobID)
+	if err != nil || !ok {
+		return "", err
+	}
+	rows, err := s.q.ListWorkerDependencies(ctx, round.WorkerID)
+	if err != nil {
+		return "", err
+	}
+	for _, d := range rows {
+		if d.BaseResultID.Valid && strings.TrimSpace(d.BaseResultID.String) != "" {
+			return strings.TrimSpace(d.BaseResultID.String), nil
+		}
+	}
+	return "", nil
+}
+
+// ResultUnchanged reports whether jobID's stored job row proves the worker
+// completed with zero file changes (status = 'complete', merge_status = 'aborted',
+// and a present report). Failed or canceled jobs never count as unchanged. If an
+// aborted complete row contradicts itself by carrying a sealed overlay or
+// recorded changed paths, ResultUnchanged returns an error rather than true.
+func (s *Store) ResultUnchanged(ctx context.Context, jobID string) (bool, error) {
+	var status, mergeStatus, overlayID, resultJSON string
+	err := s.handle.QueryRowContext(ctx,
+		`SELECT COALESCE(status, ''), COALESCE(merge_status, ''), COALESCE(workspace_overlay_id, ''), COALESCE(result_json, '') FROM worker_jobs WHERE id = ?`,
+		strings.TrimSpace(jobID),
+	).Scan(&status, &mergeStatus, &overlayID, &resultJSON)
+	if err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(status) != "complete" || strings.TrimSpace(mergeStatus) != "aborted" {
+		return false, nil
+	}
+	raw := strings.TrimSpace(resultJSON)
+	if raw == "" {
+		return false, nil
+	}
+	if strings.TrimSpace(overlayID) != "" {
+		return false, fmt.Errorf("worker %s has aborted complete status with sealed overlay %q", jobID, overlayID)
+	}
+	var parsed struct {
+		ChangeReport *struct {
+			ChangedPaths []string `json:"changed_paths"`
+		} `json:"change_report"`
+	}
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return false, err
+	}
+	if parsed.ChangeReport != nil && len(parsed.ChangeReport.ChangedPaths) > 0 {
+		return false, fmt.Errorf("worker %s has aborted complete status with %d changed paths in report", jobID, len(parsed.ChangeReport.ChangedPaths))
+	}
+	return true, nil
 }

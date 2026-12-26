@@ -38,6 +38,70 @@ var projectRoots = []invariants.Invariant{{
 			})
 		}
 	},
+}, {
+	// Worker code must not read registered project folders or re-run worktree
+	// substitution: chat jobs carry their resolved folders from tool context.
+	Name: "worker-reads-no-registered-project-roots",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/worker", "TaskRootRefs"),
+		invariants.Func("internal/project", "RootRefsFrom"),
+		invariants.Func("internal/project", "ObservationRoots"),
+		invariants.Func("internal/project", "Project.SourceRoots"),
+		invariants.Func("internal/project", "SubstituteWorktreeRoots"),
+	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/worker/workspace_roots.go:TaskRootRefs", Reason: "legacy non-chat jobs without recorded roots fall back to project.RootRefsFrom inside TaskRootRefs"},
+	},
+	Check: func(r *invariants.Run) {
+		forbidden := map[string]bool{
+			"RootRefsFrom":            true,
+			"ObservationRoots":        true,
+			"SourceRoots":             true,
+			"SubstituteWorktreeRoots": true,
+		}
+		for _, f := range r.GoFiles(invariants.Production, "internal/worker") {
+			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || !forbidden[sel.Sel.Name] {
+					return
+				}
+				if sel.Sel.Name == "RootRefsFrom" && r.Exempt(f.Site(call.Pos())) {
+					return
+				}
+				r.ReportAt(call.Pos(), "calls %s inside internal/worker; read the job's recorded roots via TaskRootRefs", sel.Sel.Name)
+			})
+		}
+	},
+}, {
+	// Outside the start-request readers that validate and record the caller's
+	// initial base_overlay_id, nothing in internal/worker or internal/workerlane
+	// reads TaskScope.BaseOverlayID; worker_dependencies is the single source.
+	Name: "lane-base-from-worker-dependencies",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/workerlane", "Service.FactsFor"),
+		invariants.GoPath("internal/worker/worker_lanes.go"),
+		invariants.GoPath("internal/worker/promote_output.go"),
+	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/worker/task_worker.go:resolveTaskBaseResultID", Reason: "Start-request reader translating caller base_overlay_id into worker_dependencies"},
+		{Key: "internal/worker/task_worker.go:bindReviewSubject", Reason: "Start-request validation rejecting base_overlay_id on review workers"},
+		{Key: "internal/worker/task_worker.go:resolveTaskAddresses", Reason: "Start-request address resolution of caller base_overlay_id handle"},
+		{Key: "internal/worker/session_page.go:validatePrerequisites", Reason: "Start-request validation rejecting after_workers alongside base_overlay_id"},
+	},
+	Check: func(r *invariants.Run) {
+		for _, f := range r.GoFiles(invariants.Production, "internal/workerlane", "internal/worker") {
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				sel, ok := n.(*ast.SelectorExpr)
+				if ok && sel.Sel.Name == "BaseOverlayID" {
+					if r.Exempt(f.Site(sel.Pos())) {
+						return true
+					}
+					r.ReportAt(sel.Pos(), "reads BaseOverlayID outside start-request validation; read the recorded base from worker_dependencies")
+				}
+				return true
+			})
+		}
+	},
 }}
 
 // exprString spells an identifier, selector or method-call chain.

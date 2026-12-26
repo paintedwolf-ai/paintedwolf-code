@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -109,12 +110,22 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 		return nil
 	}
 	b.mu.Lock()
-	ws, projects, baselines, lanes := b.workerWorkspace, b.projects, b.baselines, b.lanes
+	ws, projects, sessionRoots, baselines, lanes := b.workerWorkspace, b.projects, b.sessionRoots, b.baselines, b.lanes
 	b.mu.Unlock()
 	if ws == nil || baselines == nil {
 		return ErrWorkerBranchClaimFailed
 	}
 	roots := TaskRootRefs(ctx, task, projects)
+	if len(task.WorkspaceRoots) == 0 && strings.TrimSpace(task.ParentSessionID) != "" && sessionRoots != nil {
+		resolved, err := sessionRoots(ctx, task.ParentSessionID)
+		if err != nil {
+			return fmt.Errorf("%w: resolve chat workspace roots: %w", ErrWorkerBranchClaimFailed, err)
+		}
+		if len(resolved) == 0 {
+			return fmt.Errorf("%w: chat %q has no resolved workspace roots", ErrWorkerBranchClaimFailed, task.ParentSessionID)
+		}
+		roots = resolved
+	}
 	if len(roots) == 0 {
 		return ErrWorkerBranchClaimFailed
 	}
@@ -138,7 +149,21 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 		// A reviewer has no view but its subject's.
 		return fmt.Errorf("%w: review view unavailable", ErrWorkerBranchClaimFailed)
 	}
-	parentCheckpoint, err := stackedParentCheckpoint(ctx, task, roots, b.store.getTask, ws)
+	parentCheckpoint, err := stackedParentCheckpoint(ctx, task, roots, func(c context.Context, t *api.WorkerTask) (string, error) {
+		if lanes == nil || lanes.Records == nil || t == nil {
+			return "", nil
+		}
+		baseRes, err := lanes.Records.BaseResultByJob(c, t.ID)
+		if err != nil || baseRes == "" {
+			return "", err
+		}
+		actor := workerrecords.Actor{SessionID: t.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: t.ParentSessionID}
+		ref, err := lanes.Records.ResultAnyState(c, actor, baseRes)
+		if err != nil {
+			return "", err
+		}
+		return ref.JobID, nil
+	}, b.store.getTask, ws)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
 	}

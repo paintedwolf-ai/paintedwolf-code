@@ -109,6 +109,7 @@ type MergeService struct {
 	Coord         WorkerCoordinationCleanup
 	OnPromoted    func(ctx context.Context, task api.WorkerTask)
 	Projects      ProjectStore
+	SessionRoots  SessionRootsResolver
 	Scans         OverlayScanHook
 	SourceLedger  sourceledger.PromoteRecorder
 	SourceHistory sourceledger.JobHistory

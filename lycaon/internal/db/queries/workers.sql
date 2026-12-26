@@ -265,12 +265,12 @@ WHERE res.id = ?;
 
 -- name: InsertWorkerWorkspacePreparation :exec
 INSERT INTO worker_workspace_preparations (
-    worker_id, generation, source_result_id, preparation_ref,
+    worker_id, generation, source_result_id, base_result_id, preparation_ref,
     binding_generation, operation_id, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?);
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetLatestWorkerWorkspacePreparation :one
-SELECT worker_id, generation, source_result_id, preparation_ref,
+SELECT worker_id, generation, source_result_id, base_result_id, preparation_ref,
        binding_generation, operation_id, created_at
 FROM worker_workspace_preparations WHERE worker_id = ? ORDER BY generation DESC LIMIT 1;
 

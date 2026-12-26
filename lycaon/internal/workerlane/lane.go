@@ -27,7 +27,36 @@ var (
 	ErrNotPrepared = errors.New("worker has no prepared lane")
 	// ErrClosed reports a worker that was closed before its lane switched.
 	ErrClosed = errors.New("worker is closed")
+	// ErrWorkspaceMismatch reports a lane that holds unsettled work for
+	// different folders than the requested round.
+	ErrWorkspaceMismatch = errors.New("lane workspace does not match requested folders")
 )
+
+// WorkspaceMismatchError names the folder an unsettled lane belongs to when
+// admission requests a different workspace, or reports unreadable lane folder
+// metadata.
+type WorkspaceMismatchError struct {
+	LanePath      string
+	LaneLabel     string
+	RequestedPath string
+	BaseResultID  string
+	Err           error
+}
+
+func (e *WorkspaceMismatchError) Error() string {
+	if e.Err != nil {
+		return fmt.Sprintf("lane %q workspace metadata unreadable: %v", e.LanePath, e.Err)
+	}
+	if e.BaseResultID != "" {
+		return fmt.Sprintf("lane belongs to %q (builds on unlanded base result %q), requested workspace is %q", e.LanePath, e.BaseResultID, e.RequestedPath)
+	}
+	if e.RequestedPath != "" {
+		return fmt.Sprintf("lane belongs to %q, requested workspace is %q", e.LanePath, e.RequestedPath)
+	}
+	return fmt.Sprintf("lane belongs to %q", e.LanePath)
+}
+
+func (e *WorkspaceMismatchError) Unwrap() error { return ErrWorkspaceMismatch }
 
 // HoldError names the hold that refused admission.
 type HoldError struct{ Reason HoldReason }
@@ -91,14 +120,21 @@ func (s *Service) Admit(ctx context.Context, req Request) (Binding, error) {
 	case ActionSource:
 		return Binding{Action: sel.Action}, nil
 	case ActionSubject:
-		// The subject is sealed: a reviewer's view, once prepared, is kept.
+		// The subject is sealed: a reviewer's view, once prepared for the same
+		// workspace folders, is kept.
 		current, ok, err := s.current(ctx, req.Actor, req.WorkerID)
 		if err != nil {
 			return Binding{}, err
 		}
 		if ok {
-			current.Action = ActionSubject
-			return current, nil
+			matched, _, err := LaneMatchesRoots(current.Root, req.Roots)
+			if err != nil {
+				return Binding{}, workspaceMismatchForReadErr(current.Root, req.Roots, err)
+			}
+			if matched {
+				current.Action = ActionSubject
+				return current, nil
+			}
 		}
 		// The view follows the subject, never one of the reviewer's results.
 		req.Facts.LastResultID = ""
@@ -111,9 +147,37 @@ func (s *Service) Admit(ctx context.Context, req Request) (Binding, error) {
 		if !ok {
 			return Binding{}, ErrNotPrepared
 		}
+		matched, laneRoots, err := LaneMatchesRoots(current.Root, req.Roots)
+		if err != nil {
+			return Binding{}, workspaceMismatchForReadErr(current.Root, req.Roots, err)
+		}
+		if !matched {
+			if !req.Facts.HoldsOpenWork() {
+				req.Facts.LastResultID = ""
+				return s.switchLane(ctx, req, Selection{Action: ActionRefresh})
+			}
+			return Binding{}, workspaceMismatchForFacts(laneRoots, req.Roots, req.Facts)
+		}
 		current.Action = ActionKeep
 		return current, nil
-	case ActionPrepare, ActionRefresh, ActionReset:
+	case ActionReset:
+		if req.Facts.HoldsOpenWork() {
+			current, ok, err := s.current(ctx, req.Actor, req.WorkerID)
+			if err != nil {
+				return Binding{}, err
+			}
+			if ok {
+				matched, laneRoots, err := LaneMatchesRoots(current.Root, req.Roots)
+				if err != nil {
+					return Binding{}, workspaceMismatchForReadErr(current.Root, req.Roots, err)
+				}
+				if !matched {
+					return Binding{}, workspaceMismatchForFacts(laneRoots, req.Roots, req.Facts)
+				}
+			}
+		}
+		return s.switchLane(ctx, req, sel)
+	case ActionPrepare, ActionRefresh:
 		return s.switchLane(ctx, req, sel)
 	}
 	return s.switchLane(ctx, req, sel)
@@ -168,7 +232,11 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	// A replay after the switch committed returns that switch instead of
 	// preparing an orphan view.
 	source := req.Facts.LastResultID
-	if hadLane && source != "" && latest.SourceResultID == source {
+	prepBaseResultID := ""
+	if sel.FromCheckpoint != "" && req.Facts.HasUnlandedBase() {
+		prepBaseResultID = req.Facts.BaseResultID
+	}
+	if hadLane && source != "" && latest.SourceResultID == source && latest.BaseResultID == prepBaseResultID {
 		previous.Action = sel.Action
 		return previous, nil
 	}
@@ -202,7 +270,7 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 		return Binding{}, ErrClosed
 	}
 	if _, err := s.records.RecordPreparation(ctx, req.Actor, req.Op, req.WorkerID, workerrecords.Preparation{
-		SourceResultID: source, PreparationRef: binding.Root, BindingGeneration: generation,
+		SourceResultID: source, BaseResultID: prepBaseResultID, PreparationRef: binding.Root, BindingGeneration: generation,
 	}); err != nil {
 		return Binding{}, err
 	}
@@ -225,4 +293,39 @@ func (s *Service) current(ctx context.Context, actor workerrecords.Actor, worker
 
 func laneViewID(workerID string, generation int64) string {
 	return strings.TrimSpace(workerID) + "." + strconv.FormatInt(generation, 10)
+}
+
+// CheckNextRoundWorkspace verifies that a worker's existing lane can accept a
+// write round in requested folders without losing open work or silently
+// reusing a damaged lane record.
+func (s *Service) CheckNextRoundWorkspace(
+	ctx context.Context,
+	state LaneState,
+	checkpoints Checkpoints,
+	actor workerrecords.Actor,
+	workerID string,
+	requested []projectroot.RootRef,
+) error {
+	if len(requested) == 0 {
+		return nil
+	}
+	current, ok, err := s.current(ctx, actor, workerID)
+	if err != nil || !ok || strings.TrimSpace(current.Root) == "" {
+		return err
+	}
+	matched, laneRoots, err := LaneMatchesRoots(current.Root, requested)
+	if err != nil {
+		return workspaceMismatchForReadErr(current.Root, requested, err)
+	}
+	if matched {
+		return nil
+	}
+	facts, err := s.FactsFor(ctx, state, checkpoints, actor, workerID, Assignment{Write: true})
+	if err != nil {
+		return err
+	}
+	if !facts.HoldsOpenWork() {
+		return nil
+	}
+	return workspaceMismatchForFacts(laneRoots, requested, facts)
 }

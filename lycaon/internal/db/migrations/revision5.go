@@ -29,7 +29,7 @@ func Revision5() Step {
 		RecoveryFormat(), ProgressVerification(), SecretVariables(), PythonReceipts(), FolderVariables(), SessionDeleteReclamations(),
 		WatchMatchReceipt(), CheckpointFamilyScopes(), PathGrantRecord(), LocalPortGrant(), CapabilityGrantStore(), AuthorityKinds(), WorkerRoundBrief(), SessionEntrySlots(), NoteCarrier(),
 		DeclaredVocabularyLists(), DraftStepVisibility(), WorkerChangeSummary(), ScanFindingLedgerView(), JournalDiscriminators(),
-		VerificationBindings(), MidTurnNoteRepairs(), WorkerParentGenerations(), PendingCompactionEnrichment(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes))
+		VerificationBindings(), MidTurnNoteRepairs(), WorkerParentGenerations(), PendingCompactionEnrichment(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes), WorkerJobRoots())
 }
 
 func composeStep(step Step, parts ...Part) Step {
@@ -104,6 +104,16 @@ func WorkflowManifestStorage() Part {
 	// The added column uses a constant default and leaves existing rows in place.
 	return Part{Source: workflowManifestStorageSQL, Writes: func(context.Context, DBTX, uint64) (uint64, error) { return 0, nil }, Apply: func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, string(workflowManifestStorageSQL))
+		return err
+	}}
+}
+
+//go:embed worker_job_roots.sql
+var workerJobRootsSQL []byte
+
+func WorkerJobRoots() Part {
+	return Part{Source: workerJobRootsSQL, Writes: func(context.Context, DBTX, uint64) (uint64, error) { return 0, nil }, Apply: func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, string(workerJobRootsSQL))
 		return err
 	}}
 }

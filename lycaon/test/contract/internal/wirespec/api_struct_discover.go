@@ -305,6 +305,7 @@ var StructGoInternal = map[string]string{
 	"TranscriptPageQuery":       "query-string carrier; parameters are declared in docs/openapi/components/parameters.yaml",
 	"ModelReasoning":            "Message carries it as json:\"-\"",
 	"WorkerResultRef":           "host settlement binding passed to AppendWorkerNotice",
+	"WorkerJobRoot":             "WorkerTask carries it as json:\"-\"; persisted in worker_jobs.workspace_roots_json",
 	"DetectionPackRejectedRule": "pack loader diagnostic; DetectionPack carries the counts",
 
 	"PromoteOverlayInput":     "promote_overlay tool arguments, not an HTTP body",

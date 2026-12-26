@@ -791,3 +791,88 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerReadsNoRegisteredProjectRootsInvariant(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "worker-reads-no-registered-project-roots")
+	base := map[string]string{
+		"lycaon/internal/project/roots.go": "package project\n" +
+			"type Project struct{}\n" +
+			"func (*Project) SourceRoots() []any { return nil }\n" +
+			"func RootRefsFrom(any) []any { return nil }\n" +
+			"func ObservationRoots(any) []any { return nil }\n" +
+			"func SubstituteWorktreeRoots(any, any) []any { return nil }\n",
+		"lycaon/internal/worker/workspace_roots.go": "package worker\nimport \"github.com/lycaon/lycaon/internal/project\"\nfunc TaskRootRefs() { _ = project.RootRefsFrom(nil) }\n",
+		"lycaon/internal/worker/workspace_claim.go": "package worker\nfunc claim() { TaskRootRefs() }\n",
+	}
+	t.Run("clean", func(t *testing.T) {
+		t.Parallel()
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, base), rule), invariantstest.Passes, 0)
+	})
+	for name, tc := range map[string]struct {
+		files map[string]string
+		file  string
+		line  int
+	}{
+		"direct RootRefsFrom in worker": {
+			files: invariantstest.With(base, map[string]string{
+				"lycaon/internal/worker/workspace_claim.go": "package worker\nimport \"github.com/lycaon/lycaon/internal/project\"\nfunc claim() { _ = project.RootRefsFrom(nil) }\n",
+			}),
+			file: "internal/worker/workspace_claim.go",
+			line: 3,
+		},
+		"second worktree substitution in worker": {
+			files: invariantstest.With(base, map[string]string{
+				"lycaon/internal/worker/workspace_roots.go": "package worker\nimport \"github.com/lycaon/lycaon/internal/project\"\nfunc TaskRootRefs() {\n\t_ = project.RootRefsFrom(nil)\n\t_ = project.SubstituteWorktreeRoots(nil, nil)\n}\n",
+			}),
+			file: "internal/worker/workspace_roots.go",
+			line: 5,
+		},
+		"ObservationRoots in worker": {
+			files: invariantstest.With(base, map[string]string{
+				"lycaon/internal/worker/workspace_claim.go": "package worker\nimport \"github.com/lycaon/lycaon/internal/project\"\nfunc claim() { _ = project.ObservationRoots(nil) }\n",
+			}),
+			file: "internal/worker/workspace_claim.go",
+			line: 3,
+		},
+		"SourceRoots in worker": {
+			files: invariantstest.With(base, map[string]string{
+				"lycaon/internal/worker/workspace_claim.go": "package worker\nimport \"github.com/lycaon/lycaon/internal/project\"\nfunc claim(p *project.Project) { _ = p.SourceRoots() }\n",
+			}),
+			file: "internal/worker/workspace_claim.go",
+			line: 3,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			res := invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule)
+			invariantstest.Expect(t, res, invariantstest.Violates, 1)
+			invariantstest.ExpectSite(t, res.Violations, tc.file, tc.line, "")
+		})
+	}
+}
+
+func TestLaneBaseFromWorkerDependenciesInvariant(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "lane-base-from-worker-dependencies")
+	base := map[string]string{
+		"lycaon/internal/workerlane/facts.go":      "package workerlane\ntype Service struct{}\nfunc (*Service) FactsFor() {}\n",
+		"lycaon/internal/worker/worker_lanes.go":   "package worker\nfunc assign() {}\n",
+		"lycaon/internal/worker/promote_output.go": "package worker\nfunc childOverlaysOf() {}\n",
+		"lycaon/internal/worker/task_worker.go":    "package worker\ntype scope struct{ BaseOverlayID string }\nfunc resolveTaskBaseResultID(s scope) string { return s.BaseOverlayID }\nfunc bindReviewSubject(s scope) string { return s.BaseOverlayID }\nfunc resolveTaskAddresses(s scope) string { return s.BaseOverlayID }\n",
+		"lycaon/internal/worker/session_page.go":   "package worker\ntype scope struct{ BaseOverlayID string }\nfunc validatePrerequisites(s scope) string { return s.BaseOverlayID }\n",
+	}
+	t.Run("clean with exempt start reader", func(t *testing.T) {
+		t.Parallel()
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, base), rule), invariantstest.Passes, 0)
+	})
+	t.Run("reads BaseOverlayID in promote_output", func(t *testing.T) {
+		t.Parallel()
+		files := invariantstest.With(base, map[string]string{
+			"lycaon/internal/worker/promote_output.go": "package worker\ntype scope struct{ BaseOverlayID string }\nfunc childOverlaysOf(s scope) string { return s.BaseOverlayID }\n",
+		})
+		res := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+		invariantstest.Expect(t, res, invariantstest.Violates, 1)
+		invariantstest.ExpectSite(t, res.Violations, "internal/worker/promote_output.go", 3, "")
+	})
+}

@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -533,29 +534,20 @@ func (reconstructible) VerifyCheckpointReconstructible(context.Context, string) 
 	return checkpoint.Manifest{}, nil
 }
 
-// A stacked task starts its lane on the base job's settled result; a base
-// with no settled result, or no store to confirm its checkpoint, is refused.
+// A stacked worker records its base in worker_dependencies, and FactsFor reads
+// it for every round.
 func TestStackedLaneStartsOnTheBaseResult(t *testing.T) {
 	f := newWorkerToolsFixture(t)
 	f.deliverWith(t, "job-1", "checkpoint-1")
-	lanes := &WorkerLanes{Records: f.records}
-	stacked := func(base string) *api.WorkerTask {
-		return &api.WorkerTask{ID: "job-2", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, BaseOverlayID: base}}
-	}
-	if a, err := lanes.assignment(t.Context(), stacked(""), workerrecords.Round{}); err != nil || a.BaseResultID != "" || !a.Write {
-		t.Fatalf("unstacked = %+v, %v", a, err)
-	}
-	if _, err := lanes.assignment(t.Context(), stacked("job-1"), workerrecords.Round{}); !errors.Is(err, ErrStackedBaseUnavailable) {
-		t.Fatalf("without a checkpoint store: %v", err)
-	}
-	lanes.Checkpoints = reconstructible{}
-	a, err := lanes.assignment(t.Context(), stacked("job-1"), workerrecords.Round{})
-	testutil.FailErr(t, "stacked", err)
-	if a.BaseResultID != "result-job-1" {
-		t.Fatalf("stacked = %+v", a)
-	}
-	if _, err := lanes.assignment(t.Context(), stacked("job-unknown"), workerrecords.Round{}); !errors.Is(err, ErrStackedBaseUnavailable) {
-		t.Fatalf("unknown base: %v", err)
+	stacked, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-stacked"}, workerrecords.WorkerSpec{
+		Name: "stacked", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, BaseResultID: "result-job-1",
+	})
+	testutil.FailErr(t, "create stacked worker", err)
+	svc := workerlane.New(nil, f.records)
+	facts, err := svc.FactsFor(t.Context(), nil, reconstructible{}, f.coord, stacked.WorkerID, workerlane.Assignment{Write: true})
+	testutil.FailErr(t, "stacked facts", err)
+	if facts.BaseResultID != "result-job-1" || facts.BaseCheckpoint != "checkpoint-1" || !facts.HasUnlandedBase() {
+		t.Fatalf("stacked facts = %+v", facts)
 	}
 }
 

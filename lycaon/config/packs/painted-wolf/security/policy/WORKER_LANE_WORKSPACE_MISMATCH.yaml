@@ -1,0 +1,23 @@
+spec_version: "1.0"
+id: WORKER_LANE_WORKSPACE_MISMATCH
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.path, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.root_label, paintedwolf.worker]
+when: paintedwolf.rejection_code == "WORKER_LANE_WORKSPACE_MISMATCH"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:coordinator
+message: '{% if paintedwolf.worker %}Worker `{{ paintedwolf.worker }}`{% else %}This worker{% endif %} has unsettled work in folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}{% if paintedwolf.rejection_reason %}: {{ paintedwolf.rejection_reason }}{% endif %}'
+what: '{% if paintedwolf.worker %}Worker `{{ paintedwolf.worker }}`{% else %}This worker{% endif %} cannot start another round in this chat''s current workspace because its lane still holds unsettled work for folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.'
+cause: 'The chat switched to a different worktree or workspace folder while the worker still has unlanded or shelved changes in its previous folder.'
+why: 'Reusing the old lane would keep working in the old folder, while discarding it would lose unsettled changes.'
+fix: 'Land or reject the worker''s unsettled result first, switch the chat back to the worker''s folder, or start a new worker in this workspace.'
+instead: 'Branch on Code; settle the existing work or start a new worker for the new folder'
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/worktree-a
+      reason: chat now uses /tmp/worktree-b

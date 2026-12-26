@@ -11,10 +11,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workeridentity"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -155,10 +157,16 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		scope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
 		// The paths a worker was scoped to carry over while its mode holds.
 		taskScope := &api.TaskScope{Mode: api.TaskScopeMode(mode)}
-		if prior, ok := deps.Queue.GetLatestByChildSessionID(ctx, w.ChildSessionID); ok && prior.EffectiveScope().Mode == taskScope.Mode {
+		prior, hasPrior := deps.Queue.GetLatestByChildSessionID(ctx, w.ChildSessionID)
+		if hasPrior && prior.EffectiveScope().Mode == taskScope.Mode {
 			taskScope.Paths = append([]string(nil), prior.EffectiveScope().Paths...)
 		} else if len(w.Files) > 0 && taskScope.Mode == api.TaskScopeMode(w.ScopeMode) {
 			taskScope.Paths = append([]string(nil), w.Files...)
+		}
+		if taskScope.Mode == api.TaskScopeModeWrite {
+			if err := checkLaneWorkspaceForNextRound(ctx, deps, coordinatorActor(tctx), w, tctx.Source.Roots); err != nil {
+				return "", "", err
+			}
 		}
 		if err := deps.Plan.CheckRoundAdmission(ctx, workerplan.RoundAdmissionRequest{
 			Actor:      coordinatorActor(tctx),
@@ -326,12 +334,57 @@ var agentChangeCodes = map[workerstate.AgentChange]policycode.Code{
 	workerstate.AgentChangeOpenChanges: policycode.InstructWorkerAgentChangesOpen,
 }
 
+func checkLaneWorkspaceForNextRound(
+	ctx context.Context,
+	deps WorkerToolDeps,
+	actor workerrecords.Actor,
+	w workerrecords.Worker,
+	roots []projectroot.RootRef,
+) error {
+	if deps.Ops == nil || deps.Ops.Reader.Records == nil || len(roots) == 0 {
+		return nil
+	}
+	var state workerlane.LaneState
+	var checkpoints workerlane.Checkpoints
+	if q, ok := deps.Queue.(*SQLQueue); ok && q != nil && q.Branches != nil {
+		q.Branches.mu.Lock()
+		lanes := q.Branches.lanes
+		q.Branches.mu.Unlock()
+		if lanes != nil {
+			state, checkpoints = lanes.State, lanes.Checkpoints
+		}
+	}
+	return workerlane.New(nil, deps.Ops.Reader.Records).CheckNextRoundWorkspace(ctx, state, checkpoints, actor, w.ID, roots)
+}
+
 // workerToolReject maps operation errors to typed rejections. Unmapped errors
 // pass through unchanged.
 func workerToolReject(tool, worker, agent string, err error, handle ...string) error {
 	var refusal *workerops.Refusal
 	var stale *workerops.StaleRoundError
+	var mismatch *workerlane.WorkspaceMismatchError
 	switch {
+	case errors.As(err, &mismatch):
+		reason := ""
+		switch {
+		case mismatch.Err != nil:
+			reason = fmt.Sprintf("lane workspace metadata could not be read (%v); start a new worker to continue", mismatch.Err)
+		case mismatch.BaseResultID != "" && mismatch.RequestedPath != "":
+			reason = fmt.Sprintf("worker builds on unlanded base result %q while chat now uses %q", mismatch.BaseResultID, mismatch.RequestedPath)
+		case mismatch.BaseResultID != "":
+			reason = fmt.Sprintf("worker builds on unlanded base result %q", mismatch.BaseResultID)
+		case mismatch.RequestedPath != "":
+			reason = fmt.Sprintf("chat now uses %q", mismatch.RequestedPath)
+		}
+		return &toolrejection.ToolReject{
+			Code: policycode.WorkerLaneWorkspaceMismatch, BeforeEffect: true,
+			Data: map[string]any{
+				"worker":     worker,
+				"root_label": mismatch.LaneLabel,
+				"path":       mismatch.LanePath,
+				"reason":     reason,
+			},
+		}
 	case errors.As(err, &stale):
 		return &toolrejection.ToolReject{
 			Code: policycode.InstructWorkerStaleRound, BeforeEffect: true,

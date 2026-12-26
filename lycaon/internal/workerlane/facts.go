@@ -3,6 +3,7 @@ package workerlane
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/workerrecords"
 )
@@ -23,8 +24,6 @@ type Assignment struct {
 	// Reviewer binds the round to the sealed result SubjectResultID names.
 	Reviewer        bool
 	SubjectResultID string
-	// BaseResultID names the earlier result a stacked worker starts on.
-	BaseResultID string
 }
 
 // FactsFor gathers the admission facts for a worker's next round.
@@ -40,12 +39,8 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 		}
 		f.SubjectCheckpoint = h.CheckpointID
 	}
-	if a.BaseResultID != "" {
-		h, err := s.Handle(ctx, checkpoints, actor, a.BaseResultID)
-		if err != nil {
-			return Facts{}, err
-		}
-		f.BaseCheckpoint = h.CheckpointID
+	if err := s.loadBaseState(ctx, actor, workerID, &f); err != nil {
+		return Facts{}, err
 	}
 	prep, hasLane, err := s.records.LatestPreparation(ctx, actor, workerID)
 	if err != nil {
@@ -53,6 +48,9 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 	}
 	f.HasLane = hasLane
 	if hasLane {
+		f.LaneBaseResultID = prep.BaseResultID
+	}
+	if hasLane && state != nil {
 		if f.RecoveryRequired, f.HoldersUnresolved, err = state.Readiness(ctx, prep.PreparationRef); err != nil {
 			return Facts{}, err
 		}
@@ -75,13 +73,20 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 		}
 	}
 	if last < 0 {
+		if !f.HasLane && f.HasUnlandedBase() {
+			if err := s.loadBaseCheckpoint(ctx, checkpoints, actor, &f); err != nil {
+				return Facts{}, err
+			}
+		}
 		return f, nil
 	}
 	lastRound := rounds[last]
 	f.LastResultID = lastRound.ResultID
 	f.LastChange = ChangeState(changes[lastRound.ResultID])
-	if f.PromotionUnsettled, err = state.PromotionUnsettled(ctx, lastRound.JobID); err != nil {
-		return Facts{}, err
+	if state != nil {
+		if f.PromotionUnsettled, err = state.PromotionUnsettled(ctx, lastRound.JobID); err != nil {
+			return Facts{}, err
+		}
 	}
 	switch f.LastChange {
 	case ChangeNone, ChangeShelved:
@@ -90,8 +95,12 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 	case ChangeRejected:
 		if hasLane && prep.SourceResultID == lastRound.ResultID {
 			// The reset already happened; the lane is ready as it is.
-			f.LastChange = ChangeNone
-			break
+			f.ResetDone = true
+		}
+		if (!f.HasLane || !f.ResetDone) && f.HasUnlandedBase() {
+			if err := s.loadBaseCheckpoint(ctx, checkpoints, actor, &f); err != nil {
+				return Facts{}, err
+			}
 		}
 		f.PriorCheckpoint, err = checkpointBefore(rounds[:last], changes, f.BaseCheckpoint)
 		if err != nil {
@@ -99,6 +108,11 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 		}
 	default:
 		return Facts{}, fmt.Errorf("unknown change disposition %q", f.LastChange)
+	}
+	if !f.HasLane && f.BaseCheckpoint == "" && f.HasUnlandedBase() {
+		if err := s.loadBaseCheckpoint(ctx, checkpoints, actor, &f); err != nil {
+			return Facts{}, err
+		}
 	}
 	return f, nil
 }
@@ -137,4 +151,55 @@ func (s *Service) changeStates(ctx context.Context, actor workerrecords.Actor, w
 		out[d.ResultID] = d.ChangeState
 	}
 	return out, nil
+}
+
+// loadBaseState reads the worker's recorded base result and its current change
+// state without requiring the base worker to still be open.
+func (s *Service) loadBaseState(ctx context.Context, actor workerrecords.Actor, workerID string, f *Facts) error {
+	deps, err := s.records.Dependencies(ctx, actor, workerID)
+	if err != nil {
+		return err
+	}
+	baseResultID := ""
+	for _, d := range deps {
+		if id := strings.TrimSpace(d.BaseResultID); id != "" {
+			baseResultID = id
+			break
+		}
+	}
+	if baseResultID == "" {
+		return nil
+	}
+	f.BaseResultID = baseResultID
+	ref, err := s.records.ResultAnyState(ctx, actor, baseResultID)
+	if err != nil {
+		return err
+	}
+	baseChanges, err := s.changeStates(ctx, actor, ref.WorkerID)
+	if err != nil {
+		return err
+	}
+	f.BaseChange = ChangeState(baseChanges[baseResultID])
+	return nil
+}
+
+// loadBaseCheckpoint resolves and verifies the unsettled base's checkpoint
+// when a new or reset lane needs it. An empty checkpoint is only valid when
+// the base result explicitly confirms no file changes.
+func (s *Service) loadBaseCheckpoint(ctx context.Context, checkpoints Checkpoints, actor workerrecords.Actor, f *Facts) error {
+	h, err := s.handleAnyState(ctx, checkpoints, actor, f.BaseResultID)
+	if err != nil {
+		return err
+	}
+	if h.CheckpointID == "" {
+		unchanged, err := s.records.ResultUnchanged(ctx, h.JobID)
+		if err != nil {
+			return err
+		}
+		if !unchanged {
+			return fmt.Errorf("%w: base result %s has changes without a checkpoint", ErrStackedBaseUnavailable, f.BaseResultID)
+		}
+	}
+	f.BaseCheckpoint = h.CheckpointID
+	return nil
 }

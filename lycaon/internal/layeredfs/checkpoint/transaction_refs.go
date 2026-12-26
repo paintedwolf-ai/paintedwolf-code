@@ -26,20 +26,33 @@ func (txn *Transaction) prepareRefs(m Manifest, targetRoots map[string]string, p
 		return nil, err
 	}
 	var undo []refUndo
-	if len(m.PrivateGit.Refs) > 0 && repositoryPresent(targetRoots[primaryID]) {
-		txn.journal.Checkpoint.PrimaryRootID = primaryID
-		refs, err := txn.rootRefUndo(m, primaryID, targetRoots[primaryID], m.PrivateGit.Refs)
+	if len(m.PrivateGit.Refs) > 0 {
+		hasRepo, err := checkGitRepoDir(targetRoots[primaryID])
 		if err != nil {
 			return nil, err
 		}
-		undo = append(undo, refs...)
+		if hasRepo {
+			txn.journal.Checkpoint.PrimaryRootID = primaryID
+			refs, err := txn.rootRefUndo(m, primaryID, targetRoots[primaryID], m.PrivateGit.Refs)
+			if err != nil {
+				return nil, err
+			}
+			undo = append(undo, refs...)
+		}
 	}
 	for _, rootID := range slices.Sorted(maps.Keys(m.PrivateGit.Roots)) {
+		if len(m.PrivateGit.Roots[rootID].Refs) == 0 {
+			continue
+		}
 		dir := strings.TrimSpace(targetRoots[rootID])
 		if dir == "" {
 			return nil, fmt.Errorf("checkpoint: git refs name unknown root %q", rootID)
 		}
-		if !repositoryPresent(dir) {
+		hasRepo, err := checkGitRepoDir(dir)
+		if err != nil {
+			return nil, err
+		}
+		if !hasRepo {
 			continue
 		}
 		refs, err := txn.rootRefUndo(m, rootID, dir, m.PrivateGit.Roots[rootID].Refs)

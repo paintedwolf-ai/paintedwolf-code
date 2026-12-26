@@ -77,6 +77,7 @@ var (
 	ErrRoundUnsettled      = errors.New("worker already has an unsettled round")
 	ErrRoundNotFound       = errors.New("round not found")
 	ErrInvalidRound        = errors.New("round needs a job, an execution target and a valid instruction range")
+	ErrBaseResultMismatch  = errors.New("round base result differs from worker's recorded base")
 	ErrJobBinding          = errors.New("job belongs to another worker")
 	ErrInvalidMessage      = errors.New("message needs a body or an artifact and valid roles")
 	ErrReplyUnknown        = errors.New("reply names no earlier message of this worker")

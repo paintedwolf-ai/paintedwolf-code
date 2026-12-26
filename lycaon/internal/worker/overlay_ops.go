@@ -334,24 +334,44 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 			})
 		}
 	}
+	if baseRef := strings.TrimSpace(task.EffectiveScope().BaseOverlayID); baseRef != "" && s.Lanes != nil && s.Lanes.Records != nil {
+		baseRes, err := s.Lanes.Records.BaseResultByJob(ctx, task.ID)
+		if err != nil {
+			return promoteWork{}, err
+		}
+		if baseRes == "" {
+			baseTask, ok := s.Queue.Get(baseRef)
+			if !ok || baseTask == nil || baseTask.MergeStatus != api.WorkerMergeStatusMerged {
+				return promoteWork{}, fmt.Errorf(
+					"%w: result %s depends on unknown base %s; inspect its changes with preview_overlay, then reject_overlay and start a new worker from current source to apply the needed changes",
+					ErrStackedBaseUnavailable, overlayID, baseRef,
+				)
+			}
+		}
+	}
 	lease, err := s.holdBranch(ctx, overlayID)
 	if err != nil {
 		return promoteWork{}, err
 	}
 	roots := s.taskRootRefs(ctx, task)
 	review := s.reviews.get(overlayID)
-	if err := session.RevalidateTaskCheckpointPreview(ctx, task, roots, review); err != nil {
-		lease.Release()
-		return promoteWork{}, err
-	}
 	checkpointID, err := promotionCheckpointID(task, review)
 	if err != nil {
 		lease.Release()
 		return promoteWork{}, err
 	}
+	paths := s.jobPromotePaths(ctx, task, checkpointID)
+	if err := s.validatePromoteTargets(ctx, overlayID, task, roots, checkpointID, paths); err != nil {
+		lease.Release()
+		return promoteWork{}, err
+	}
+	if err := session.RevalidateTaskCheckpointPreview(ctx, task, roots, review); err != nil {
+		lease.Release()
+		return promoteWork{}, err
+	}
 	return promoteWork{
 		sessionID: sessionID, overlayID: overlayID,
-		task: task, roots: roots, checkpointID: checkpointID, review: review, paths: s.jobPromotePaths(ctx, task, checkpointID), lease: lease,
+		task: task, roots: roots, checkpointID: checkpointID, review: review, paths: paths, lease: lease,
 	}, nil
 }
 

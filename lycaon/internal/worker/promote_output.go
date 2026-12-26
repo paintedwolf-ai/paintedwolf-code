@@ -318,19 +318,26 @@ func (s *MergeService) assessChildRebase(ctx context.Context, sessionID string, 
 }
 
 func (s *MergeService) childOverlaysOf(ctx context.Context, sessionID, parentOverlayID string) ([]api.WorkerTask, error) {
-	if s == nil || s.Sessions == nil {
+	if s == nil || s.Sessions == nil || s.Lanes == nil || s.Lanes.Records == nil {
 		return nil, nil
 	}
 	all, err := s.Sessions.ListLiveOverlaysForSession(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
+	parentOverlayID = strings.TrimSpace(parentOverlayID)
+	names, ok, err := s.Lanes.Records.NamesByJob(ctx, parentOverlayID)
+	if err != nil || !ok || strings.TrimSpace(names.Handle) == "" {
+		return nil, err
+	}
+	parentResultID := strings.TrimSpace(names.Handle)
 	var out []api.WorkerTask
 	for _, t := range all {
-		if t.Scope == nil {
-			continue
+		baseRes, err := s.Lanes.Records.BaseResultByJob(ctx, t.ID)
+		if err != nil {
+			return nil, err
 		}
-		if strings.TrimSpace(t.Scope.BaseOverlayID) == parentOverlayID {
+		if baseRes == parentResultID {
 			out = append(out, t)
 		}
 	}

@@ -269,6 +269,27 @@ func (s *Store) Result(ctx context.Context, actor Actor, resultID string) (Resul
 	return ref, nil
 }
 
+// ResultAnyState resolves a result for its coordinator even after its worker
+// has closed.
+func (s *Store) ResultAnyState(ctx context.Context, actor Actor, resultID string) (ResultRef, error) {
+	if err := actor.check(); err != nil {
+		return ResultRef{}, err
+	}
+	w, owner, err := resultOwner(ctx, s.q, actor, resultID)
+	if err != nil {
+		return ResultRef{}, err
+	}
+	ref := ResultRef{ResultID: strings.TrimSpace(resultID), WorkerID: w.ID, JobID: owner.WorkerJobID}
+	landed, err := s.q.GetLandedChangeIDByWorkerJobID(ctx, owner.WorkerJobID)
+	switch {
+	case err == nil:
+		ref.LandedChangeID = landed
+	case !db.IsNoRows(err):
+		return ResultRef{}, err
+	}
+	return ref, nil
+}
+
 // ResolveResultForAckTx resolves a settled result handle for its coordinator
 // across both open and closed workers within tx.
 func (s *Store) ResolveResultForAckTx(ctx context.Context, tx *sql.Tx, actor Actor, resultID string) (ResultRef, error) {
