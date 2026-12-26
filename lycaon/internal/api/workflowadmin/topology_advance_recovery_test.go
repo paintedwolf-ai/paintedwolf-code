@@ -480,7 +480,10 @@ func TestOldTopologyGoroutineExitDoesNotClearNewPipelineMark(t *testing.T) {
 
 	secondStarted := make(chan struct{})
 	releaseSecond := make(chan struct{})
+	secondDone := make(chan struct{})
 	firstExited := make(chan struct{})
+	firstQuiescent := make(chan struct{})
+	var quiescentOnce sync.Once
 	var (
 		mu          sync.Mutex
 		runCount    int
@@ -503,6 +506,7 @@ func TestOldTopologyGoroutineExitDoesNotClearNewPipelineMark(t *testing.T) {
 			tc := triageCalls
 			mu.Unlock()
 			if tc == 1 {
+				defer close(secondDone)
 				close(secondStarted)
 				<-releaseSecond
 			}
@@ -540,6 +544,9 @@ func TestOldTopologyGoroutineExitDoesNotClearNewPipelineMark(t *testing.T) {
 			}
 			close(firstExited)
 		},
+		OnLoopQuiescent: func(context.Context, string) {
+			quiescentOnce.Do(func() { close(firstQuiescent) })
+		},
 		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			return &promptresult.Result{}, nil
 		},
@@ -560,13 +567,20 @@ func TestOldTopologyGoroutineExitDoesNotClearNewPipelineMark(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for first goroutine wake and second pipeline start")
 	}
-	// Give the first goroutine's deferred cleanup time to return, then try starting triage again.
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-firstQuiescent:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for first goroutine wake to settle")
+	}
 	current, err := wfMgr.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "reload triage run", err)
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, current)
 	close(releaseSecond)
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-secondDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for second pipeline to complete")
+	}
 
 	mu.Lock()
 	gotTriageCalls := triageCalls
