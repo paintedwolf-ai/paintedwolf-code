@@ -24,7 +24,6 @@ import (
 	"github.com/lycaon/lycaon/internal/startupprotocol"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -68,7 +67,7 @@ type ServeApp struct {
 
 	// storeClaim stops the serve loop when the store path is replaced.
 	storeClaim *hostlock.Claim
-	// decider is the local decision engine, closed at shutdown when it owns a process.
+	// decider is the local decision engine.
 	decider decide.Decider
 
 	runners runnerState
@@ -86,17 +85,16 @@ const (
 	resourceReleaseTimeout = 3 * time.Second
 )
 
-// ShutdownBudget is this engine's worst-case ordered shutdown.
-const ShutdownBudget = serveDrainTimeout + resourceReleaseTimeout + db.StoreShutdownFloor
+// ShutdownBudget is this engine's worst-case ordered shutdown: Run and Close each drain, then the
+// resources have their release time and the reserve.
+const ShutdownBudget = 2*serveDrainTimeout + resourceReleaseTimeout + db.StoreShutdownFloor
 
 // Close stops background work and releases managed resources.
 func (a *ServeApp) Close() error {
 	if a == nil {
 		return nil
 	}
-	if a.Sessions != nil && a.Sessions.Manager != nil {
-		a.Sessions.Manager.BeginEngineShutdown()
-	}
+	a.beginShutdown()
 
 	drainCtx, cancelDrain := context.WithTimeout(context.Background(), serveDrainTimeout)
 	a.stopRunnersWithin(drainCtx)
@@ -108,22 +106,24 @@ func (a *ServeApp) Close() error {
 	}
 	cancelDrain()
 
-	// Resource release has its own budget; rejoin API work if the serve drain expired.
-	releaseCtx, cancelRelease := context.WithTimeout(context.Background(), resourceReleaseTimeout)
-	defer cancelRelease()
-	if a.Server != nil {
-		if err := a.Server.WaitForBackground(releaseCtx); err != nil {
-			slog.Warn("background work did not reach a fixed point before resource release", "err", err)
-			return err
-		}
-	}
+	// Resource release has its own budget and joins API work again if the serve drain expired.
 	// Store shutdown retains its reserved cleanup floor.
-	err := a.resources.Close(releaseCtx)
+	err := a.resources.Release(context.Background())
 	a.runners.profileWG.Wait()
 	if err == nil {
 		a.DB = nil
 	}
 	return err
+}
+
+// beginShutdown tells the turns and the decision engine to end. It waits for neither.
+func (a *ServeApp) beginShutdown() {
+	if a.Sessions != nil && a.Sessions.Manager != nil {
+		a.Sessions.Manager.BeginEngineShutdown()
+	}
+	if engine, ok := a.decider.(interface{ Stop() }); ok {
+		engine.Stop()
+	}
 }
 
 // serveHTTP treats the descriptor listener's cancellation as normal shutdown.
@@ -291,12 +291,7 @@ func (a *ServeApp) Run(ctx context.Context) error {
 	}
 
 	// Settle active turns before background cancellation.
-	if a.Sessions != nil && a.Sessions.Manager != nil {
-		a.Sessions.Manager.BeginEngineShutdown()
-	}
-	if closer, ok := a.decider.(io.Closer); ok {
-		_ = closer.Close()
-	}
+	a.beginShutdown()
 
 	a.Server.StopBackground(context.WithoutCancel(ctx))
 

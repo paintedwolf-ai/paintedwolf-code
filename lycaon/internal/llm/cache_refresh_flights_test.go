@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -340,4 +341,51 @@ func testSupersededFlightAndReplacementIsolated(t *testing.T, t0 time.Time) {
 	if _, held := newFlight.Approved(); held {
 		t.Fatal("new flight binding must be released")
 	}
+}
+
+func TestCloseReportsACacheRefreshThatStillRuns(t *testing.T) {
+	clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC))
+	var sends atomic.Int32
+	raw := newContentionStubProvider("anthropic-close", nil, &sends)
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	tracker := &hostRefreshLedgerTracker{}
+	tick := make(chan time.Time, 1)
+	svc := &Service{Capacity: NewCapacityGate(CapacityPolicy{}), Refusals: providerretry.NewModelRefusalGate()}
+	svc.AttachCacheRefresh(context.Background(), CacheRefreshWiringConfig{
+		Clock:           clk,
+		TickCh:          tick,
+		Ledger:          tracker,
+		Tracker:         tracker,
+		SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
+		ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
+		CurrentScope: func(string, string) cacherefresh.ScopeFingerprint {
+			return cacherefresh.ScopeFingerprint{ProviderID: "anthropic-close", Model: "claude-sonnet-4-6"}
+		},
+		RatesFor:       func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
+		ProviderLookup: func(string) (modelcall.Provider, error) { return raw, nil },
+		// The screen ignores its context.
+		Screen: func(context.Context, modelcall.CompletionRequest) error {
+			entered <- struct{}{}
+			<-release
+			return context.Canceled
+		},
+	})
+	fg := svc.WrapForegroundProvider(raw)
+	_, _ = fg.Complete(t.Context(), makeDualTTLRefreshRequest("sess-close", "coord", "claude-sonnet-4-6", "standing", "history"))
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: "sess-close", AgentID: "coord", LeaseID: "L-close",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatal("expected park transfer")
+	}
+	clk.Advance(4*time.Minute + 35*time.Second)
+	tick <- clk.Now()
+	testutil.Receive(t, "the refresh screens its request", entered)
+	over, end := context.WithCancel(t.Context())
+	end()
+	if err := svc.Close(over); !errors.Is(err, context.Canceled) {
+		t.Errorf("close = %v, want its time's end while the refresh runs", err)
+	}
+	close(release)
+	testutil.FailErr(t, "close with time", svc.Close(t.Context()))
 }

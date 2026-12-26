@@ -38,6 +38,7 @@ type Runtime struct {
 	trust                  atomic.Pointer[settings.TrustSurfacesStore]
 	remember               func(secretmatch.RememberFunc)
 	transcript             atomic.Pointer[transcript.Service]
+	sweeps                 transcriptSweeps
 	Matcher                *secretmatch.Matcher
 	Ignores                *projectignore.SecretService
 	Harvest                *secretharvest.Runtime
@@ -72,6 +73,9 @@ func secretScreenProject(ctx context.Context) string {
 }
 
 func (b *Runtime) BindTrust(trust *settings.TrustSurfacesStore) { b.trust.Store(trust) }
+
+// CloseSweeps refuses new transcript sweeps and returns once none runs.
+func (b *Runtime) CloseSweeps(ctx context.Context) { b.sweeps.close(ctx) }
 
 // ReleaseRedactors detaches this runtime’s process screening callbacks.
 func (b *Runtime) ReleaseRedactors() {

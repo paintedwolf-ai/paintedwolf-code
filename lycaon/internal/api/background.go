@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
-	"sync"
+	"log/slog"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // ShuttingDown closes when StopBackground runs. Shutdown waits for active
@@ -34,11 +36,13 @@ func (s *Server) StopBackground(ctx context.Context) {
 }
 
 // WaitForBackground drains every host background participant until a pass
-// admits no new work, or returns ctx's error.
+// admits no new work, or returns ctx's error. Events that cannot be delivered
+// stay stored for the next start and do not keep it from joining the rest.
 func (s *Server) WaitForBackground(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
+	outbox := s.eventOutbox
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -58,44 +62,28 @@ func (s *Server) WaitForBackground(ctx context.Context) error {
 			repoBefore = s.repoProvider.Epoch()
 		}
 		var outboxBefore uint64
-		if s.eventOutbox != nil {
-			outboxBefore = s.eventOutbox.Epoch()
+		if outbox != nil {
+			outboxBefore = outbox.Epoch()
 		}
 		var attentionBefore uint64
 		if s.eventPublisher != nil {
 			attentionBefore = s.eventPublisher.AttentionEpoch()
 		}
 
-		var wg sync.WaitGroup
-		var watchErr error
-		wg.Add(1)
-		go func() { defer wg.Done(); watchErr = s.Sources.Watch.Wait(ctx) }()
+		var waits errgroup.Group
+		waits.Go(func() error { return s.Sources.Watch.Wait(ctx) })
 		if s.fileBriefings != nil {
-			wg.Add(1)
-			go func() { defer wg.Done(); s.fileBriefings.Wait(ctx) }()
+			waits.Go(func() error { return s.fileBriefings.Wait(ctx) })
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			s.background.Wait(ctx)
-		}()
+		waits.Go(func() error { return s.background.Wait(ctx) })
 		if s.sessions != nil {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				s.sessions.Coordinator.WaitForTurns(ctx)
-			}()
+			waits.Go(func() error { s.sessions.Coordinator.WaitForTurns(ctx); return nil })
 			if s.sessions.Runner != nil {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					s.sessions.Runner.Curation.Wait(ctx)
-				}()
+				waits.Go(func() error { return s.sessions.Runner.Curation.Wait(ctx) })
 			}
 		}
-		wg.Wait()
-		if watchErr != nil {
-			return watchErr
+		if err := waits.Wait(); err != nil {
+			return err
 		}
 		if err := ctx.Err(); err != nil {
 			return err
@@ -109,9 +97,13 @@ func (s *Server) WaitForBackground(ctx context.Context) error {
 		}
 		// Drain outbox deliveries (and their DELETE commits + OnDelivered hooks)
 		// before settling attention rebuilds they may have scheduled.
-		if s.eventOutbox != nil {
-			if err := s.eventOutbox.Wait(ctx); err != nil {
-				return err
+		if outbox != nil {
+			if err := outbox.Wait(ctx); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				slog.WarnContext(ctx, "events stay stored for the next start", "error", err)
+				outbox = nil
 			}
 		}
 		// Detached work and outbox OnDelivered hooks may have scheduled an attention rebuild.
@@ -128,7 +120,7 @@ func (s *Server) WaitForBackground(ctx context.Context) error {
 			(s.sessions != nil && s.sessions.Coordinator.TurnBusy()) ||
 			curationBusy ||
 			(s.repoProvider != nil && s.repoProvider.Busy()) ||
-			(s.eventOutbox != nil && s.eventOutbox.Busy()) ||
+			(outbox != nil && outbox.Busy()) ||
 			(s.eventPublisher != nil && s.eventPublisher.AttentionBusy())
 		if busy {
 			continue
@@ -140,7 +132,7 @@ func (s *Server) WaitForBackground(ctx context.Context) error {
 			(s.sessions != nil && s.sessions.Coordinator.TurnEpoch() != coordBefore) ||
 			curationMoved ||
 			(s.repoProvider != nil && s.repoProvider.Epoch() != repoBefore) ||
-			(s.eventOutbox != nil && s.eventOutbox.Epoch() != outboxBefore) ||
+			(outbox != nil && outbox.Epoch() != outboxBefore) ||
 			(s.eventPublisher != nil && s.eventPublisher.AttentionEpoch() != attentionBefore)
 		if !moved {
 			return nil

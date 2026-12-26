@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -124,6 +125,34 @@ func TestOAuthLateExchangeCannotPublishAfterRetirement(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCloseJoinsASignInThatRedeemsItsCode(t *testing.T) {
+	client, store, entered, _ := cancellationFixture(t)
+	completed := make(chan error, 1)
+	listener, redirect, err := client.bindCallback(t.Context(), "remote", "", "first", func(err error) { completed <- err })
+	testutil.FailErr(t, "bind callback", err)
+	t.Cleanup(func() { listener.finish(context.Background()) })
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, redirect+"?code=code&state=first", http.NoBody)
+	testutil.FailErr(t, "build redirect", err)
+	go func() {
+		if response, err := http.DefaultClient.Do(request); err == nil {
+			_ = response.Body.Close()
+		}
+	}()
+	testutil.AwaitClosed(t, "the exchange reaches the token endpoint", entered)
+	testutil.FailErr(t, "close", client.Close(t.Context()))
+	select {
+	case err := <-completed:
+		if err == nil {
+			t.Error("a closed client completed the sign-in")
+		}
+	default:
+		t.Error("the sign-in still ran after the close")
+	}
+	if store.SignedIn("remote") {
+		t.Error("a closed client stored tokens")
 	}
 }
 

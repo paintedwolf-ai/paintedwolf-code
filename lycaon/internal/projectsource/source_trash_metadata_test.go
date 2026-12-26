@@ -1,6 +1,7 @@
 package projectsource
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,12 +17,12 @@ func TestTrashReclamationMetadataRollsBackAndRetries(t *testing.T) {
 		for _, projection := range []string{"mutation", "undo", "redo"} {
 			t.Run(path+"/"+projection, func(t *testing.T) {
 				service, project, root, _ := sourceMutationFixture(t)
-				t.Cleanup(func() { testutil.FailErr(t, "close service", service.Close()) })
+				t.Cleanup(func() { testutil.FailErr(t, "close service", service.Close(context.Background())) })
 				testutil.FailErr(t, "seed removed file", os.WriteFile(filepath.Join(root, "entry"), []byte("retained"), 0o600))
 				id, err := service.RemoveEntry(t.Context(), agentRemoval(t, project, "entry", textfile.SHA256([]byte("retained"))))
 				testutil.FailErr(t, "remove actual source entry", err)
 				testutil.FailErr(t, "finish initial reclamation", service.WaitReclamation(t.Context()))
-				testutil.FailErr(t, "stop asynchronous reclaimer", service.Close())
+				testutil.FailErr(t, "stop asynchronous reclaimer", service.Close(t.Context()))
 				entries, err := loadHistoryReclaimEntries(t.Context(), service.History)
 				testutil.FailErr(t, "load retained recovery metadata", err)
 				if len(entries) != 1 || entries[0].undoPlan.NativeTrash == nil || entries[0].redoPlan.NativeTrash == nil {

@@ -56,11 +56,10 @@ type Client struct {
 	starting    chan struct{}
 	startCancel context.CancelFunc
 	startErr    error
-	// generation advances on Close, so a start that finishes after it stops its
-	// own process instead of installing it.
-	generation int
-	incapable  bool
-	noGPU      bool
+	// stopped refuses every start, and a start in flight ends its own process.
+	stopped   bool
+	incapable bool
+	noGPU     bool
 	// fault is the last handshake failure the hardware does not explain, and
 	// faultHold is when the engine may launch again; faults in a row lengthen
 	// the hold. Both clear once an engine answers.
@@ -189,27 +188,52 @@ func (c *Client) Warm(ctx context.Context) error {
 	return err
 }
 
-// Close stops the engine process.
-func (c *Client) Close() error {
+var errStopped = fmt.Errorf("%w: the engine was stopped", decide.ErrUnavailable)
+
+// Stop tells the engine and a start in flight to end, without waiting for
+// them. The client starts no other.
+func (c *Client) Stop() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stopped = true
+	if c.startCancel != nil {
+		c.startCancel()
+	}
+	if c.proc != nil {
+		c.proc.end()
+	}
+}
+
+// Close stops the engine and joins it. It returns ctx's error while the engine
+// or its start still runs.
+func (c *Client) Close(ctx context.Context) error {
 	if c == nil {
 		return nil
 	}
+	c.Stop()
 	c.mu.Lock()
-	proc, starting, cancel := c.proc, c.starting, c.startCancel
-	c.proc = nil
-	c.started = false
-	c.generation++
+	proc, starting := c.proc, c.starting
 	c.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	if proc != nil {
-		proc.stop()
-	}
 	if starting != nil {
-		<-starting
+		select {
+		case <-starting:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
-	return nil
+	if proc == nil {
+		return nil
+	}
+	select {
+	case <-proc.done:
+		return nil
+	case <-ctx.Done():
+		proc.kill()
+		return ctx.Err()
+	}
 }
 
 func (c *Client) exchange(ctx context.Context, proc *process, req request) (response, error) {
@@ -247,6 +271,10 @@ func (c *Client) ensure(ctx context.Context) (*process, error) {
 		return nil, decide.ErrDisabled
 	}
 	c.mu.Lock()
+	if c.stopped {
+		c.mu.Unlock()
+		return nil, errStopped
+	}
 	if c.started && c.proc != nil {
 		proc := c.proc
 		c.mu.Unlock()
@@ -278,10 +306,10 @@ func (c *Client) ensure(ctx context.Context) (*process, error) {
 		c.starting = make(chan struct{})
 		startCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), startTimeout)
 		c.startCancel = cancel
-		go func(done chan struct{}, generation int) {
+		go func(done chan struct{}) {
 			defer cancel()
-			c.start(startCtx, bin, done, generation)
-		}(c.starting, c.generation)
+			c.start(startCtx, bin, done)
+		}(c.starting)
 	}
 	starting := c.starting
 	c.mu.Unlock()
@@ -303,19 +331,21 @@ func (c *Client) ensure(ctx context.Context) (*process, error) {
 }
 
 // start launches the engine and completes its handshake, then installs it
-// unless the client closed meanwhile.
-func (c *Client) start(ctx context.Context, bin string, done chan struct{}, generation int) {
+// unless the client was stopped meanwhile.
+func (c *Client) start(ctx context.Context, bin string, done chan struct{}) {
 	defer close(done)
 	proc, engine, err := c.handshake(ctx, bin)
 	c.mu.Lock()
+	if c.stopped && proc != nil {
+		c.mu.Unlock()
+		proc.stop()
+		c.mu.Lock()
+	}
 	defer c.mu.Unlock()
 	c.starting = nil
 	c.startCancel = nil
-	if generation != c.generation {
-		if proc != nil {
-			proc.stop()
-		}
-		c.startErr = fmt.Errorf("%w: the client closed during start", decide.ErrUnavailable)
+	if c.stopped {
+		c.startErr = errStopped
 		return
 	}
 	c.startErr = err

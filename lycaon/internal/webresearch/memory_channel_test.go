@@ -20,7 +20,7 @@ func testIndex(t *testing.T) *webindex.Store {
 	t.Helper()
 	store, err := webindex.Open(t.Context(), filepath.Join(t.TempDir(), "web-index.db"))
 	testutil.FailErr(t, "open index", err)
-	t.Cleanup(func() { _ = store.Close() })
+	t.Cleanup(func() { _ = store.Close(context.Background()) })
 	return store
 }
 

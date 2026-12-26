@@ -342,7 +342,7 @@ func (m *Host) WaitForEngineShutdown(ctx context.Context) error {
 	errs = append(errs, m.ContextPreparation.Wait(ctx))
 	errs = append(errs, m.Coordinator.Runtime.WaitSleepTimers(ctx))
 	if m.Runner.Curation != nil {
-		m.Runner.Curation.Wait(ctx)
+		errs = append(errs, m.Runner.Curation.Wait(ctx))
 	}
 	if m.Runner.History != nil && m.Runner.History.Runner != nil {
 		errs = append(errs, m.Runner.History.Runner.WaitContext(ctx))

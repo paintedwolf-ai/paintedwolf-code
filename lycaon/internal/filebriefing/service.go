@@ -209,7 +209,7 @@ func (s *Service) Stop() {
 	s.gate.Unlock()
 }
 
-func (s *Service) Wait(ctx context.Context) { s.jobs.wait(ctx) }
+func (s *Service) Wait(ctx context.Context) error { return s.jobs.wait(ctx) }
 
 // Epoch increases each time a file briefing job is admitted.
 func (s *Service) Epoch() uint64 {
@@ -246,8 +246,9 @@ func (j fileJobs) stop() {
 	j.cancel()
 }
 
-func (j fileJobs) wait(ctx context.Context) {
-	if j.scheduler != nil {
-		j.scheduler.Wait(ctx)
+func (j fileJobs) wait(ctx context.Context) error {
+	if j.scheduler == nil {
+		return nil
 	}
+	return j.scheduler.Wait(ctx)
 }

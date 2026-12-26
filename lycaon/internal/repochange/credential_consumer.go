@@ -116,21 +116,25 @@ func (s *watchStartup) finish() chan struct{} {
 	return ch
 }
 
-func (w *worktreeWatcher) waitOpeningReservation(ctx context.Context) {
+// waitOpeningReservation returns ctx's error while the opening is still being reserved.
+func (w *worktreeWatcher) waitOpeningReservation(ctx context.Context) error {
 	if w == nil {
-		return
+		return nil
 	}
 	w.mu.Lock()
 	ready := w.startup.openingReady
 	closed := w.closed
 	w.mu.Unlock()
 	if closed || ready == nil {
-		return
+		return nil
 	}
 	select {
 	case <-ready:
+		return nil
 	case <-w.done:
+		return nil
 	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -223,7 +227,8 @@ func (r *watcherRegistry) RegisterCredentialRoot(ctx context.Context, root strin
 	if w == nil || w.needsRebind() {
 		r.Ensure(ctx, key)
 	} else {
-		w.waitOpeningReservation(ctx)
+		// The registration below does not depend on the opening.
+		_ = w.waitOpeningReservation(ctx)
 	}
 	r.mu.Lock()
 	w = r.byDir[key]

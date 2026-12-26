@@ -54,7 +54,7 @@ func composedMutationEntry(t *testing.T) (*programtest.Fixture, *projectsource.S
 	testutil.FailErr(t, "attach durable root", err)
 	ledger := sourceledger.New(fixture.Database, t.TempDir(), sourceledger.Timing{})
 	service := projectsource.NewSourceMutationService(fixture.Database, ledger)
-	t.Cleanup(func() { testutil.FailErr(t, "close source mutation service", service.Close()) })
+	t.Cleanup(func() { testutil.FailErr(t, "close source mutation service", service.Close(context.Background())) })
 	scratch, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "canonicalize scratch", err)
 	fixture.Configure = func(tc *tools.ToolContext) {
@@ -233,7 +233,7 @@ BEGIN SELECT RAISE(ABORT,'recording unavailable'); END`)
 	_, err = fixture.Database.ExecContext(t.Context(), `DROP TRIGGER reject_later_copy_effect`)
 	testutil.FailErr(t, "restore ledger", err)
 	restarted := projectsource.NewSourceMutationService(fixture.Database, ledger)
-	t.Cleanup(func() { testutil.FailErr(t, "close restarted source service", restarted.Close()) })
+	t.Cleanup(func() { testutil.FailErr(t, "close restarted source service", restarted.Close(context.Background())) })
 	testutil.FailErr(t, "recover actual applied pages", restarted.Recover(t.Context()))
 	testutil.FailErr(t, "count recovered attribution", fixture.Database.QueryRowContext(t.Context(), `SELECT count(*) FROM source_effects WHERE entry_kind='file' AND path LIKE 'copied/%'`).Scan(&attributed))
 	var originalVersions int

@@ -95,7 +95,7 @@ func batchEngine(t *testing.T, script func(string) string) (*bialy.Client, *infe
 	body := strings.Replace(script(gate), `"engine":{`, `"physical_device":{"kind":"pci","address":"0000:03:00.0"},"engine":{`, 1)
 	testutil.FailErr(t, "install batch fixture", os.WriteFile(cfg.Binary, []byte(body), 0o755))
 	client := bialy.New(cfg)
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	testutil.FailErr(t, "warm decision engine", client.Warm(t.Context()))
 	return client, device, fifo
 }

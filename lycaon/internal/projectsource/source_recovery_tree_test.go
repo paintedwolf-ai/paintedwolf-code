@@ -1,6 +1,7 @@
 package projectsource
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -154,7 +155,7 @@ func TestRetainedTreeQuotaPhysicallyPrunesEvictedEntries(t *testing.T) {
 			if memory {
 				service = NewSourceMutationService(nil, nil)
 			}
-			t.Cleanup(func() { testutil.FailErr(t, "close recovery", service.Close()) })
+			t.Cleanup(func() { testutil.FailErr(t, "close recovery", service.Close(context.Background())) })
 			var ids []string
 			for i := range 3 {
 				name := fmt.Sprintf("tree-%d", i)
@@ -197,7 +198,7 @@ func TestRetainedTreeQuotaPhysicallyPrunesEvictedEntries(t *testing.T) {
 func TestMovedAsideReclamationByHistoryAgeAndAcrossRestart(t *testing.T) {
 	service, project, root, _ := sourceMutationFixture(t)
 	ledger := service.settlement.recorder.(*sourceledger.Store)
-	t.Cleanup(func() { testutil.FailErr(t, "close recovery", service.Close()) })
+	t.Cleanup(func() { testutil.FailErr(t, "close recovery", service.Close(context.Background())) })
 
 	// 1. Remove an entry, then push it out of the 100-operation lifecycle history.
 	testutil.FailErr(t, "seed aged file", os.WriteFile(filepath.Join(root, "aged.txt"), []byte("aged"), 0o600))
@@ -251,9 +252,9 @@ func TestMovedAsideReclamationByHistoryAgeAndAcrossRestart(t *testing.T) {
 	if _, err := os.Stat(restartSlot); err != nil {
 		t.Fatalf("expected restart slot before quota tightening: %v", err)
 	}
-	testutil.FailErr(t, "close initial service before restart", service.Close())
+	testutil.FailErr(t, "close initial service before restart", service.Close(t.Context()))
 	restarted := NewSourceMutationService(service.Journal.db, ledger)
-	t.Cleanup(func() { testutil.FailErr(t, "close restarted service", restarted.Close()) })
+	t.Cleanup(func() { testutil.FailErr(t, "close restarted service", restarted.Close(context.Background())) })
 	restarted.History.SetRecoveryQuotaBytes(1)
 	testutil.FailErr(t, "recover restarted service", restarted.Recover(t.Context()))
 	for label, slot := range map[string]string{"aged-restart": agedRestartSlot, "budget-restart": restartSlot} {
@@ -272,7 +273,7 @@ func TestMovedAsideReclamationByHistoryAgeAndAcrossRestart(t *testing.T) {
 	for _, order := range [][2]string{{"src", "node_modules"}, {"node_modules", "src"}} {
 		t.Run(order[0]+"_then_"+order[1], func(t *testing.T) {
 			svc, proj, dirRoot, _ := sourceMutationFixture(t)
-			t.Cleanup(func() { testutil.FailErr(t, "close dir-order service", svc.Close()) })
+			t.Cleanup(func() { testutil.FailErr(t, "close dir-order service", svc.Close(context.Background())) })
 			for _, name := range order {
 				testutil.FailErr(t, "seed "+name, os.Mkdir(filepath.Join(dirRoot, name), 0o750))
 				testutil.FailErr(t, "seed "+name+" file", os.WriteFile(filepath.Join(dirRoot, name, "index.js"), []byte("same-bytes"), 0o600))

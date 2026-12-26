@@ -64,33 +64,31 @@ func NewSourceMutationService(database db.Handle, ledger *sourceledger.Store) *S
 	return service
 }
 
-// Close waits for any in-flight background recovery reclamation to finish.
-func (s *SourceMutationService) Close() error {
-	return closeRecoveryReclamation(s)
-}
-
-// WaitReclamation waits for pending background recovery reclamation passes to complete.
-func (s *SourceMutationService) WaitReclamation(ctx context.Context) error {
-	return waitRecoveryReclamation(ctx, s)
-}
-
-func closeRecoveryReclamation(s *SourceMutationService) error {
-	if s == nil {
-		return nil
-	}
-	_ = waitRecoveryReclamation(context.Background(), s)
+// Stop cancels the reclamation of recovery content and starts no further pass.
+// The first change after the next start reclaims what is left.
+func (s *SourceMutationService) Stop() {
 	r := s.recovery.reclaim
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.closed = true
 	if r.cancel != nil {
 		r.cancel()
 	}
 	r.cond.Broadcast()
-	for r.running {
-		r.cond.Wait()
-	}
-	r.mu.Unlock()
-	return nil
+}
+
+// Close stops the reclamation and waits until it has ended.
+func (s *SourceMutationService) Close(ctx context.Context) error {
+	s.Stop()
+	r := s.recovery.reclaim
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.waitLocked(ctx, func() bool { return !r.running })
+}
+
+// WaitReclamation waits for pending background recovery reclamation passes to complete.
+func (s *SourceMutationService) WaitReclamation(ctx context.Context) error {
+	return waitRecoveryReclamation(ctx, s)
 }
 
 func waitRecoveryReclamation(ctx context.Context, s *SourceMutationService) error {
@@ -107,29 +105,31 @@ func waitRecoveryReclamation(ctx context.Context, s *SourceMutationService) erro
 		r.reqSeq = 1
 		if !r.running {
 			r.running = true
-			//nolint:gosec // Background reclamation worker outlives the initiating request and drains on service Close.
+			//nolint:gosec // Background reclamation worker outlives the initiating request and ends with the service.
 			go reclaimWorkerLoop(s)
 		}
 		r.cond.Broadcast()
 	}
 	target := r.reqSeq
-	done := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			r.mu.Lock()
-			r.cond.Broadcast()
-			r.mu.Unlock()
-		case <-done:
-		}
-	}()
-	defer close(done)
-	for !r.closed && r.doneSeq < target && ctx.Err() == nil {
-		r.cond.Wait()
-	}
-	err := ctx.Err()
+	err := r.waitLocked(ctx, func() bool { return r.closed || r.doneSeq >= target })
 	r.mu.Unlock()
 	return err
+}
+
+// waitLocked waits until reached reports true or ctx ends. The caller holds mu.
+func (r *recoveryReclaimer) waitLocked(ctx context.Context, reached func() bool) error {
+	defer context.AfterFunc(ctx, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.cond.Broadcast()
+	})()
+	for !reached() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		r.cond.Wait()
+	}
+	return nil
 }
 
 func scheduleReclamation(s *SourceMutationService) {

@@ -2,9 +2,47 @@ package curation
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
+
+type openAdmission struct{}
+
+func (openAdmission) WithSessionTreeAdmission(_ context.Context, _ string, fn func() error) error {
+	return fn()
+}
+
+type noWarming struct{}
+
+func (noWarming) DeclaredURLs(context.Context, string, string, string, string) {}
+
+// stubbornNaming ignores its context.
+type stubbornNaming struct{ entered, release chan struct{} }
+
+func (n stubbornNaming) SessionFromPrompt(context.Context, *wire.Session, string) {
+	n.entered <- struct{}{}
+	<-n.release
+}
+func (stubbornNaming) ProjectFromPrompt(context.Context, *wire.Session, string) {}
+
+func TestStopLeavesTheJoiningToWait(t *testing.T) {
+	naming := stubbornNaming{entered: make(chan struct{}, 1), release: make(chan struct{})}
+	service := New(nil, nil, openAdmission{}, naming, noWarming{})
+	service.Kick(t.Context(), &wire.Session{ID: "root"}, "Name this chat")
+	testutil.Receive(t, "the chat is being named", naming.entered)
+	service.Stop()
+	over, end := context.WithCancel(t.Context())
+	end()
+	if err := service.Wait(over); !errors.Is(err, context.Canceled) {
+		t.Errorf("wait = %v, want its time's end while the naming runs", err)
+	}
+	close(naming.release)
+	testutil.FailErr(t, "wait for the naming", service.Wait(t.Context()))
+}
 
 func TestPromptCurationConcurrentAdmissionAndDrain(t *testing.T) {
 	m := &promptCurations{}
@@ -58,7 +96,9 @@ func TestPromptCurationDrainHonorsShutdownCancellation(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	m.Wait(ctx)
+	if err := m.Wait(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("wait = %v, want its time's end while curation runs", err)
+	}
 	select {
 	case <-work.done:
 		t.Fatal("canceling the drain completed unfinished curation")

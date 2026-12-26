@@ -24,7 +24,10 @@ type replicaRuntime struct {
 	newEngine func(context.Context) (*documentcore.Engine, error)
 	next      uint32
 	entries   map[string]*replicaEntry
+	closed    bool
 }
+
+var errServiceClosed = errors.New("the editor service is closed")
 
 type replicaEntry struct {
 	documentID string
@@ -51,6 +54,9 @@ func randomReplicaID(excluded ...uint32) (uint32, error) {
 // ensureEngine starts the document core, replacing one a trap closed. The
 // caller holds the runtime mutex.
 func (r *replicaRuntime) ensureEngine(ctx context.Context) error {
+	if r.closed {
+		return errServiceClosed
+	}
 	if r.engine != nil && r.engine.Closed() {
 		_ = r.engine.Close(context.WithoutCancel(ctx))
 		r.engine = nil
@@ -212,6 +218,7 @@ func (l *LifecycleService) Close(ctx context.Context) error {
 	s.closePresence()
 	s.replicas.mu.Lock()
 	defer s.replicas.mu.Unlock()
+	s.replicas.closed = true
 	if s.replicas.engine == nil {
 		return nil
 	}

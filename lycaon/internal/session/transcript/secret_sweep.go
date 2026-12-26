@@ -140,6 +140,9 @@ func (m *Service) screenGeneration(ctx context.Context, rootSessionID string, ev
 
 func (m *Service) sweepSessionTreeOnce(ctx context.Context, rootSessionID string, evidenceRevision uint64) {
 	generation, err := m.screenGeneration(ctx, rootSessionID, evidenceRevision)
+	if ctx.Err() != nil {
+		return // The host reports sweeps it cancelled.
+	}
 	if err != nil {
 		secretSweepLog.WarnContext(ctx, "secret sweep could not read the screen generation floor",
 			"root_session_id", observability.ShortSessionID(rootSessionID), "error", err)
@@ -156,6 +159,9 @@ func (m *Service) sweepSessionTreeOnce(ctx context.Context, rootSessionID string
 		n, err := m.sweepSession(ctx, rootSessionID, sessionID, generation)
 		// Count successful rewrites even when a session reports an error.
 		rewritten += n
+		if ctx.Err() != nil {
+			break
+		}
 		if err != nil {
 			secretSweepLog.WarnContext(ctx, "secret sweep left rows unscreened in a session",
 				"session_id", observability.ShortSessionID(sessionID), "error", err)

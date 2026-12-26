@@ -1,6 +1,7 @@
 package projectsource
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -55,7 +56,7 @@ func TestNativeRemovalOrdersAfterAnInFlightUndo(t *testing.T) {
 
 func TestMemoryRecoveryQuotaKeepsOtherProjectsActiveCapture(t *testing.T) {
 	service := NewSourceMutationService(nil, nil)
-	t.Cleanup(func() { testutil.FailErr(t, "close service", service.Close()) })
+	t.Cleanup(func() { testutil.FailErr(t, "close service", service.Close(context.Background())) })
 	type removalRun struct {
 		project          *Project
 		root, body       string

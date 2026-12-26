@@ -1,6 +1,7 @@
 package webindex
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -17,12 +18,16 @@ import (
 func fillOverBudget(t *testing.T, s *Store) int64 {
 	t.Helper()
 	big := strings.Repeat("steam machine coverage text ", 80)
-	s.enqueue(func(db *sql.DB) error { _, err := db.ExecContext(t.Context(), "BEGIN"); return err })
+	s.enqueue(t.Context(), func(_ context.Context, db *sql.DB) error { _, err := db.ExecContext(t.Context(), "BEGIN"); return err })
 	for i := range 200 {
 		s.QueuePage(t.Context(), Page{URL: fmt.Sprintf("https://a.example/p%d", i), Title: big})
 	}
 	committed := make(chan error, 1)
-	s.enqueue(func(db *sql.DB) error { _, err := db.ExecContext(t.Context(), "COMMIT"); committed <- err; return err })
+	s.enqueue(t.Context(), func(_ context.Context, db *sql.DB) error {
+		_, err := db.ExecContext(t.Context(), "COMMIT")
+		committed <- err
+		return err
+	})
 	s.Flush()
 	testutil.FailErr(t, "commit corpus", testutil.Receive(t, "corpus committed", committed))
 	size, err := fileBytes(t.Context(), s.db)

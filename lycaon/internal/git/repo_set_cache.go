@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/workscope"
 )
 
 // RepoSetCache separates project and session root sets before applying generation and TTL.
@@ -27,6 +28,7 @@ type RepoSetCache struct {
 	refreshing map[string]struct{}
 	toplevels  map[rootKey]rootToplevel
 	group      singleflight.Group
+	refreshes  workscope.Group
 }
 
 type repoSetKey struct {
@@ -74,6 +76,15 @@ func NewRepoSetCache(ttl time.Duration, opts ...RepoSetCacheOption) *RepoSetCach
 	return c
 }
 
+// Stop refuses new background discovery and cancels what runs.
+func (c *RepoSetCache) Stop() { c.refreshes.Stop() }
+
+// Close stops background discovery and waits for it to end.
+func (c *RepoSetCache) Close(ctx context.Context) error {
+	c.Stop()
+	return c.refreshes.Wait(ctx)
+}
+
 // PeekOrRevalidate returns cached repository sets and schedules discovery on misses.
 func (c *RepoSetCache) PeekOrRevalidate(
 	ctx context.Context,
@@ -112,12 +123,18 @@ func (c *RepoSetCache) revalidate(
 		c.mu.Unlock()
 		return
 	}
+	work, finish, err := c.refreshes.Begin(context.WithoutCancel(ctx))
+	if err != nil {
+		c.mu.Unlock()
+		return
+	}
 	c.refreshing[flightKey] = struct{}{}
 	c.mu.Unlock()
 
 	rootCopy := append([]projectroot.RootRef(nil), roots...)
-	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	go func() {
+		defer finish()
+		refreshCtx, cancel := context.WithTimeout(work, 30*time.Second)
 		defer cancel()
 		defer observability.GuardPanic("git.repo_set_cache.revalidate")
 		defer func() {

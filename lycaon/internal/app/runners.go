@@ -117,6 +117,7 @@ func (a *ServeApp) startRunners(ctx context.Context) error {
 	runnerCtx, cancel := context.WithCancel(ctx)
 	a.runners.cancel = cancel
 	a.runners.active = true
+	a.resources.Track(runnerWork, 4, a.joinRunners)
 	for i := range a.runners.runners {
 		r := &a.runners.runners[i]
 		if r.mode != runnerStartupOnce {
@@ -237,23 +238,27 @@ func (a *ServeApp) stopRunnersWithin(ctx context.Context) {
 		a.runners.cancel()
 		a.runners.cancel = nil
 	}
+	drainCtx, cancel := context.WithTimeout(ctx, serveRunnerDrainTimeout)
+	defer cancel()
+	if err := a.joinRunners(drainCtx); err != nil {
+		slog.WarnContext(ctx, "background runners did not stop before the shutdown deadline; continuing shutdown", "error", err)
+	}
+	a.runners.active = false
+}
+
+// joinRunners returns ctx's error, with the names, while cancelled runners still run.
+func (a *ServeApp) joinRunners(ctx context.Context) error {
 	drained := make(chan struct{})
 	go func() {
 		a.runners.runnersWG.Wait()
 		close(drained)
 	}()
-	timer := time.NewTimer(serveRunnerDrainTimeout)
-	defer timer.Stop()
 	select {
 	case <-drained:
+		return nil
 	case <-ctx.Done():
-		slog.WarnContext(ctx, "background runners did not stop before the shutdown deadline; continuing shutdown",
-			"runners", a.unfinishedRunners())
-	case <-timer.C:
-		slog.WarnContext(ctx, "background runners did not stop; continuing shutdown",
-			"runners", a.unfinishedRunners(), "timeout", serveRunnerDrainTimeout)
+		return fmt.Errorf("%s: %w", strings.Join(a.unfinishedRunners(), ", "), ctx.Err())
 	}
-	a.runners.active = false
 }
 
 // unfinishedRunners names the runners still executing, for the drain warning.

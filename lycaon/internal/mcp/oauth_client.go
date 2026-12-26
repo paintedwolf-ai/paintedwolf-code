@@ -21,6 +21,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/httpclient"
+	"github.com/lycaon/lycaon/internal/workscope"
 )
 
 // ErrOAuthRegistrationRequired is returned when the authorization server does
@@ -116,6 +117,8 @@ type OAuthClient struct {
 	store   *OAuthTokenStore
 	http    *http.Client
 	pending map[string]pendingOAuth // providerID -> pending
+	// redemptions are the sign-ins that exchange their code.
+	redemptions workscope.Group
 	// redirectOverride pins the redirect URI instead of binding a loopback listener.
 	// Tests set it; the app does not.
 	redirectOverride string
@@ -267,7 +270,12 @@ func (c *OAuthClient) bindCallback(ctx context.Context, providerID, projectID, s
 		if res.State == "" || res.State != state {
 			return fmt.Errorf("oauth state mismatch")
 		}
-		err := c.Complete(context.WithoutCancel(ctx), providerID, projectID, OAuthCompleteRequest{
+		ctx, finish, err := c.redemptions.Begin(context.WithoutCancel(ctx))
+		if err != nil {
+			return err
+		}
+		defer finish()
+		err = c.Complete(ctx, providerID, projectID, OAuthCompleteRequest{
 			Code:  res.Code,
 			State: res.State,
 		})
@@ -390,12 +398,14 @@ func (c *OAuthClient) Revoke(ctx context.Context, providerID string) error {
 	return err
 }
 
-// Close stops every listener still waiting for a browser. Called when the registry
-// shuts down so an abandoned sign-in does not hold a loopback port.
-func (c *OAuthClient) Close(ctx context.Context) {
+// Close stops every listener still waiting for a browser, so an abandoned sign-in
+// holds no loopback port, and joins the sign-ins that redeem their code. It returns
+// ctx's error while one still runs.
+func (c *OAuthClient) Close(ctx context.Context) error {
 	if c == nil {
-		return
+		return nil
 	}
+	c.redemptions.Stop()
 	c.mu.Lock()
 	pendings := make([]pendingOAuth, 0, len(c.pending))
 	for id, p := range c.pending {
@@ -406,6 +416,7 @@ func (c *OAuthClient) Close(ctx context.Context) {
 	for _, p := range pendings {
 		p.listener.finish(ctx)
 	}
+	return c.redemptions.Wait(ctx)
 }
 
 // RefreshAccessToken silently refreshes when possible; a failure means the provider needs re-authorization.

@@ -44,6 +44,7 @@ import (
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/project/worktrees"
 	"github.com/lycaon/lycaon/internal/projectignore"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/scan"
@@ -91,6 +92,7 @@ type Deps struct {
 	SecretIgnores     *projectignore.SecretService
 	SourceLedger      *sourceledger.Store
 	SourceMutations   *projectsource.SourceMutationService
+	Worktrees         *worktrees.Inventory
 	FileOperations    *fileops.Service
 	EditorDocuments   *editordoc.Service
 	FileBriefings     *filebriefing.Service
@@ -460,6 +462,11 @@ func fillSources(t *testing.T, d *Deps) {
 	if d.SourceMutations == nil {
 		d.SourceMutations = projectsource.NewSourceMutationService(d.Database, d.SourceLedger)
 	}
+	if d.Worktrees == nil {
+		inventory := worktrees.New(d.Database, worktrees.Options{Git: git.NewManager()})
+		t.Cleanup(func() { testutil.FailErr(t, "close worktree inventory", inventory.Close(context.Background())) })
+		d.Worktrees = inventory
+	}
 	if d.FileOperations == nil {
 		d.FileOperations = fileops.NewService(fileops.NewStore(d.Database))
 	}
@@ -470,7 +477,7 @@ func fillSources(t *testing.T, d *Deps) {
 	}
 	if d.FileBriefings == nil {
 		briefings := filebriefing.NewService(context.Background(), filebriefing.Dependencies{Store: filebriefing.NewSQL(d.Database)})
-		t.Cleanup(func() { briefings.Stop(); briefings.Wait(context.Background()) })
+		t.Cleanup(func() { briefings.Stop(); _ = briefings.Wait(context.Background()) })
 		d.FileBriefings = briefings
 	}
 }

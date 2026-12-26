@@ -7,7 +7,6 @@ import (
 	_ "modernc.org/sqlite"
 	"os"
 	"path/filepath"
-	"time"
 )
 
 // Open opens (or creates) the index, wiping it on schema version mismatch.
@@ -28,25 +27,10 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, err
 	}
 	_ = os.Chmod(path, fileMode)
-	s := &Store{db: db, readDB: readDB, ops: make(chan queuedWrite, opQueueSize)}
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
-		for op := range s.ops {
-			start := time.Now()
-			// Report the first write failure from the rebuildable queue.
-			if err := op(db); err != nil {
-				s.writesFailed.Add(1)
-				if s.failWarned.CompareAndSwap(false, true) {
-					logger.Warn("web index write failed; search data is degraded until it succeeds again", "error", err)
-				}
-			}
-			s.writesApplied.Add(1)
-			if d := time.Since(start); d > slowThreshold {
-				logger.Debug("slow web index writer op", "duration_ms", d.Milliseconds())
-			}
-		}
-	}()
+	s := &Store{db: db, readDB: readDB, ops: make(chan queuedWrite, opQueueSize), writerEnded: make(chan struct{})}
+	// The index outlives the call that opens it; Close ends its writes.
+	s.writes, s.endWrites = context.WithCancel(context.WithoutCancel(ctx))
+	go s.writeQueued()
 	return s, nil
 }
 

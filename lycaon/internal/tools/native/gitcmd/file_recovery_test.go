@@ -1,6 +1,7 @@
 package gitcmd
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -30,7 +31,7 @@ func TestTrackedRemovalAndMoveSourceRecovery(t *testing.T) {
 			rootID := testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, h.root)
 			ledger := sourceledger.New(database, filepath.Join(t.TempDir(), "content"), sourceledger.Timing{})
 			service := projectsource.NewSourceMutationService(database, ledger)
-			t.Cleanup(func() { testutil.FailErr(t, "close source service", service.Close()) })
+			t.Cleanup(func() { testutil.FailErr(t, "close source service", service.Close(context.Background())) })
 			h.tc.Identity.ProjectID = testdbseed.DefaultProjectID
 			h.tc.Identity.UserTurn = 1
 			h.tc.Source.Roots[0].ID = rootID

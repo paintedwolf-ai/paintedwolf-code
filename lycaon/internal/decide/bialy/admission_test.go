@@ -39,7 +39,7 @@ func TestBialyRejectsMissingPhysicalIdentityForSharedAdmission(t *testing.T) {
 	cfg := fakeConfig(t)
 	cfg.Resources = sharedResources(t)
 	client := bialy.New(cfg)
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	if err := client.Warm(t.Context()); !errors.Is(err, inference.ErrIdentity) {
 		t.Fatalf("missing physical identity: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestBialyCancellationRetainsSharedAdmissionUntilReaped(t *testing.T) {
   case "$line" in`, 1)
 	testutil.FailErr(t, "install blocking engine", os.WriteFile(cfg.Binary, []byte(body), 0o755))
 	client := bialy.New(cfg)
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	testutil.FailErr(t, "warm engine", client.Warm(t.Context()))
 	if got := cfg.Resources.HostMemory.Snapshot().ReservedBytes; got != 384 {
 		t.Fatalf("resident decision allocation = %d, want 384", got)
@@ -78,7 +78,7 @@ func TestBialyCancellationRetainsSharedAdmissionUntilReaped(t *testing.T) {
 	if got := device.Snapshot(); got.Active == nil || got.Active.Owner != "bialy" {
 		t.Fatalf("canceled caller released physical work: %+v", got)
 	}
-	testutil.FailErr(t, "reap canceled engine", client.Close())
+	testutil.FailErr(t, "reap canceled engine", client.Close(t.Context()))
 	if got := device.Snapshot(); got.Active != nil {
 		t.Fatalf("reaped engine retained admission: %+v", got)
 	}
@@ -98,7 +98,7 @@ func TestHoldPriorityKeepsGenerationOffTheDeviceUntilReleased(t *testing.T) {
 	body := strings.Replace(fakeEngine, `"engine":{`, `"physical_device":{"kind":"pci","address":"0000:03:00.0"},"engine":{`, 1)
 	testutil.FailErr(t, "install engine", os.WriteFile(cfg.Binary, []byte(body), 0o755))
 	client := bialy.New(cfg)
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
 
 	release := client.HoldPriority(t.Context())
 	admitted := make(chan *inference.Permit, 1)

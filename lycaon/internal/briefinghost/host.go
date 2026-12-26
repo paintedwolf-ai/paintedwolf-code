@@ -46,8 +46,7 @@ func (h *Host) Recover(ctx context.Context) error {
 
 func (h *Host) Close(ctx context.Context) error {
 	h.Scheduler.Stop()
-	h.Scheduler.Wait(ctx)
-	return nil
+	return h.Scheduler.Wait(ctx)
 }
 
 // Publish sends each registered profile's committed snapshots on the

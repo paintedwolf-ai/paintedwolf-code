@@ -146,10 +146,11 @@ func (m *Service) run(ctx context.Context, sess *wire.Session, userPrompt string
 	m.naming.ProjectFromPrompt(ctx, sess, userPrompt)
 }
 
-func (m *Service) Wait(ctx context.Context) {
-	if m != nil {
-		m.work.Wait(ctx)
+func (m *Service) Wait(ctx context.Context) error {
+	if m == nil {
+		return nil
 	}
+	return m.work.Wait(ctx)
 }
 
 // Epoch increases each time prompt curation work is admitted.
@@ -206,19 +207,15 @@ func (m *promptCurations) Register(sessionID string, cancel context.CancelFunc) 
 	return work
 }
 
+// Stop cancels all work and admits none. Wait joins it.
 func (m *promptCurations) Stop() {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.stopped = true
-	var works []*curationWork
 	for _, sessionWorks := range m.bySession {
 		for work := range sessionWorks {
-			works = append(works, work)
 			work.cancel()
 		}
-	}
-	m.mu.Unlock()
-	for _, work := range works {
-		<-work.done
 	}
 }
 
@@ -252,21 +249,24 @@ func (m *promptCurations) Cancel(sessionID string) {
 	}
 }
 
-// Wait drains in-flight prompt curation.
-func (m *promptCurations) Wait(ctx context.Context) {
+// Wait drains in-flight prompt curation. It returns ctx's error while work still runs.
+func (m *promptCurations) Wait(ctx context.Context) error {
 	if m == nil {
-		return
+		return nil
 	}
 	m.mu.Lock()
 	done := m.idle
 	idle := len(m.bySession) == 0
 	m.mu.Unlock()
-	if !idle {
-		// A new busy interval cannot invalidate an earlier waiter's completion.
-		select {
-		case <-done:
-		case <-ctx.Done():
-		}
+	if idle {
+		return nil
+	}
+	// A new busy interval cannot invalidate an earlier waiter's completion.
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 

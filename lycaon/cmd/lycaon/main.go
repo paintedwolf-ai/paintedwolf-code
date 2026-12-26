@@ -250,7 +250,7 @@ func runServe(signals context.Context, dbPath string) error {
 	if ctx.Err() != nil {
 		// Shutdown was requested during startup, which is not a startup failure.
 		if serveApp != nil {
-			_ = serveApp.Close() //nolint:contextcheck // shutdown runs after the serve context ends
+			closeServe(serveApp) //nolint:contextcheck // shutdown runs after the serve context ends
 		}
 		return nil
 	}
@@ -260,8 +260,14 @@ func runServe(signals context.Context, dbPath string) error {
 		}
 		return err
 	}
-	defer func() { _ = serveApp.Close() }() //nolint:contextcheck // shutdown runs after the serve context ends
+	defer closeServe(serveApp) //nolint:contextcheck // shutdown runs after the serve context ends
 	return serveApp.Run(ctx)
+}
+
+func closeServe(serveApp *app.ServeApp) {
+	if err := serveApp.Close(); err != nil {
+		slog.Error("the engine ended and left parts open", "error", err)
+	}
 }
 
 func readStartupAPIToken(r io.Reader, cfg *configuration.Config) error {

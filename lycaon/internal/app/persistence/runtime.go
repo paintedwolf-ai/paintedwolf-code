@@ -100,7 +100,7 @@ func (b *Runtime) Open(ctx context.Context, dbPath string, startup startupprotoc
 		b.logger.WarnContext(ctx, "web index unavailable", "path", indexPath, "error", ierr)
 	} else {
 		b.WebIndex = idx
-		b.resources.Track("web-index", 100, func(context.Context) error { return idx.Close() })
+		b.resources.Track("web-index", 100, idx.Close)
 		b.logger.InfoContext(ctx, "web index", "path", indexPath)
 	}
 	b.Retention = db.DefaultRetention()

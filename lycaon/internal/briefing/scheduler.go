@@ -318,12 +318,15 @@ func (s *Scheduler) Stop() {
 	s.mu.Unlock()
 }
 
-func (s *Scheduler) Wait(ctx context.Context) {
+// Wait returns ctx's error while a job still runs.
+func (s *Scheduler) Wait(ctx context.Context) error {
 	done := make(chan struct{})
 	go func() { s.workers.Wait(); close(done) }()
 	select {
 	case <-done:
+		return nil
 	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 

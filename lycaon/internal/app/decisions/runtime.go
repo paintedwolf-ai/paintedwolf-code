@@ -35,9 +35,9 @@ func (b *Runtime) Load(override decide.Decider, cfg bialy.Config) error {
 	return nil
 }
 
-// Close reaps the decision process constructed by this runtime.
-func (b *Runtime) Close(context.Context) error {
-	return b.owned.Close()
+// Close ends the decision process of this runtime, one that is just starting included.
+func (b *Runtime) Close(ctx context.Context) error {
+	return b.owned.Close(ctx)
 }
 
 func (b *Runtime) Warmer() (interface{ Warm(context.Context) error }, bool) {

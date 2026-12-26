@@ -1,6 +1,7 @@
 package projectsource
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -19,7 +20,7 @@ import (
 
 func TestMemoryRecoveryQuotaPrunesActualCapturedContent(t *testing.T) {
 	service := NewSourceMutationService(nil, nil)
-	t.Cleanup(func() { testutil.FailErr(t, "close service", service.Close()) })
+	t.Cleanup(func() { testutil.FailErr(t, "close service", service.Close(context.Background())) })
 	root := t.TempDir()
 	project := &Project{ID: "project", Roots: []Root{{ID: "root", ProjectID: "project", Path: root, IsPrimary: true}}}
 	var ids []string
@@ -54,7 +55,7 @@ func TestRecoveryAdmissionRejectsOversizeBeforeEffect(t *testing.T) {
 			if memory {
 				service = NewSourceMutationService(nil, nil)
 			}
-			t.Cleanup(func() { testutil.FailErr(t, "close service", service.Close()) })
+			t.Cleanup(func() { testutil.FailErr(t, "close service", service.Close(context.Background())) })
 			service.History.SetRecoveryQuotaBytes(2)
 			testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(root, "file"), []byte("body"), 0o600))
 			id, err := service.RemoveEntry(t.Context(), agentRemoval(t, project, "file", textfile.SHA256([]byte("body"))))
@@ -70,7 +71,7 @@ func TestRecoveryAdmissionRejectsOversizeBeforeEffect(t *testing.T) {
 
 func TestMemoryRecoveryQuotaConcurrentPublication(t *testing.T) {
 	service := NewSourceMutationService(nil, nil)
-	t.Cleanup(func() { testutil.FailErr(t, "close service", service.Close()) })
+	t.Cleanup(func() { testutil.FailErr(t, "close service", service.Close(context.Background())) })
 	root := t.TempDir()
 	project := &Project{ID: "project", Roots: []Root{{ID: "root", ProjectID: "project", Path: root, IsPrimary: true}}}
 	var wg sync.WaitGroup
@@ -200,9 +201,9 @@ func TestAppliedRecoveryKeepsUndoWhenRestartQuotaIsLower(t *testing.T) {
 	testutil.FailErr(t, "apply without settlement", service.Effects.applyMutation(t.Context(), row))
 	row.Status = SourceMutationFileApplied
 	testutil.FailErr(t, "record interrupted settlement", service.Journal.update(t.Context(), row))
-	testutil.FailErr(t, "close initial service", service.Close())
+	testutil.FailErr(t, "close initial service", service.Close(t.Context()))
 	restarted := NewSourceMutationService(service.Journal.db, ledger)
-	t.Cleanup(func() { testutil.FailErr(t, "close restarted service", restarted.Close()) })
+	t.Cleanup(func() { testutil.FailErr(t, "close restarted service", restarted.Close(context.Background())) })
 	restarted.History.SetRecoveryQuotaBytes(measured.AllocatedBytes)
 	testutil.FailErr(t, "settle accepted recovery", restarted.Recover(t.Context()))
 	state, err := restarted.History.State(t.Context(), project.ID)
