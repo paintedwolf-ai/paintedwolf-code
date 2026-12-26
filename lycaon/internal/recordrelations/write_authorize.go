@@ -219,11 +219,27 @@ func (r Reach) operationRefusal(rel Relation, op WriteOperation) WriteRefusalRea
 	return ""
 }
 
+// roundRuleApplies reports whether a coordination rule in ruled applies to op
+// because op opens a new worker round, even inside an open coordination topology.
+func roundRuleApplies(rel Relation, op WriteOperation, ruled map[Kind]bool) bool {
+	return op.OpensNewRound && rel.Kind == CoordinationKind && ruled[rel.Kind]
+}
+
 // barredRound reports whether a coordination deny rule stops op, which opens a
 // new round. The operation's service refuses it, because it refuses the same
 // act by tool and can name the rule.
 func (r Reach) barredRound(rel Relation, op WriteOperation) bool {
-	return op.OpensNewRound && rel.Kind == CoordinationKind && r.DeniedKinds[rel.Kind]
+	return roundRuleApplies(rel, op, r.DeniedKinds)
+}
+
+// NeedsWriteApproval reports whether an ask rule applies to op on rel.
+// Operations that open a new coordination round still ask inside an open
+// coordination topology; reading and other coordination writes stay free.
+func (r Reach) NeedsWriteApproval(rel Relation, op WriteOperation) bool {
+	if roundRuleApplies(rel, op, r.AskKinds) {
+		return r.approvedAsk == nil || !r.approvedAsk[rel.Kind]
+	}
+	return r.NeedsApproval(rel.Kind)
 }
 
 // MayWrite reports whether a statement of this actor can reach some operation

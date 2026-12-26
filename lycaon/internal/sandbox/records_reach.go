@@ -79,7 +79,7 @@ func ProfileReach(
 	}
 	var askKinds map[recordrelations.Kind]bool
 	for k, isAsked := range asked {
-		if isAsked && !deniedKinds[k] && !kept(k) {
+		if isAsked && !deniedKinds[k] {
 			if askKinds == nil {
 				askKinds = map[recordrelations.Kind]bool{}
 			}

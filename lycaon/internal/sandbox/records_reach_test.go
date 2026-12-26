@@ -148,7 +148,7 @@ func TestBundledProfilesCoordinationRecordsEligibility(t *testing.T) {
 		t.Fatal("coordinator without workers must respect coordination deny rule")
 	}
 
-	activeCoord, ok := b.RecordsReach(context.Background(), "s-coord", "coordinator", denied, asked, recordrelations.Topology{
+	activeCoord, ok := b.RecordsReach(context.Background(), "s-coord", "coordinator", nil, asked, recordrelations.Topology{
 		SessionID:           "s-coord",
 		ChildWorkerSessions: map[string]string{"w-1": "s-w1"},
 	})
@@ -157,6 +157,19 @@ func TestBundledProfilesCoordinationRecordsEligibility(t *testing.T) {
 	}
 	if !activeCoord.AllowedKind(recordrelations.CoordinationKind) || activeCoord.NeedsApproval(recordrelations.CoordinationKind) {
 		t.Fatal("coordinator with workers must keep coordination read without approval")
+	}
+	if !activeCoord.AskKinds[recordrelations.CoordinationKind] {
+		t.Fatal("ProfileReach dropped AskKinds[coordination] inside open coordination topology")
+	}
+	workersRel, ok := recordrelations.Lookup(string(recordrelations.Workers))
+	if !ok || workersRel.Write == nil {
+		t.Fatal("workers relation missing write spec")
+	}
+	for _, op := range workersRel.Write.Operations {
+		got := activeCoord.NeedsWriteApproval(workersRel, op)
+		if got != op.OpensNewRound {
+			t.Errorf("NeedsWriteApproval(workers, %s) = %v, want %v (OpensNewRound)", op.ID, got, op.OpensNewRound)
+		}
 	}
 
 	activeWorker, ok := b.RecordsReach(context.Background(), "s-w1", "web_research", denied, asked, recordrelations.Topology{

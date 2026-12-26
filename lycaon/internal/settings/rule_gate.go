@@ -368,14 +368,26 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 		}
 		return false
 	case ApprovalCategoryRecords:
-		if action.Resources.ApprovalCategory != string(ApprovalCategoryRecords) {
-			return false
+		if action.Resources.ApprovalCategory == string(ApprovalCategoryRecords) {
+			kind, ok := recordrelations.ParseKind(strings.TrimSpace(action.Resources.ApprovalSubject))
+			if !ok {
+				return false
+			}
+			return EvaluateRecordsRules([]ApprovalRule{r}, kind) != ""
 		}
-		kind, ok := recordrelations.ParseKind(strings.TrimSpace(action.Resources.ApprovalSubject))
-		if !ok {
-			return false
+		if r.Effect == ApprovalEffectAsk && opensNewWorkerRoundTool(action.Invocation.Tool) {
+			return EvaluateRecordsRules([]ApprovalRule{r}, recordrelations.CoordinationKind) == ApprovalEffectAsk
 		}
-		return EvaluateRecordsRules([]ApprovalRule{r}, kind) != ""
+		return false
+	default:
+		return false
+	}
+}
+
+func opensNewWorkerRoundTool(tool string) bool {
+	switch strings.TrimSpace(tool) {
+	case "task", "instruct_worker":
+		return true
 	default:
 		return false
 	}

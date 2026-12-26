@@ -74,7 +74,7 @@ A repository `approvals.yaml` may add ask and deny rules, raise the posture, tur
 
 The host reads the file at every decision. A part that tries to grant or loosen (`grants`, an `allow` rule, `never_ask: true`) is refused as `project_fields_forbidden`, and a malformed rule or posture as `invalid_entry`; the rules beside it still apply. Because the file can only tighten, what the host cannot apply fails closed: an unknown posture applies Strict, and an unreadable file (`project_unreadable`) applies Strict with approvals on and none of its rules. The host will not save project approvals over refused parts, so a write never erases what a person wrote.
 
-A `records` approval rule naming `coordination` may be `ask` or `deny`. Denying `coordination` turns worker coordination off for the project, refusing new worker starts and instructions while running rounds finish and results and unread messages are kept. Inside an open coordination topology, actors are not asked when reading `coordination` within their topology.
+A `records` approval rule naming `coordination` may be `ask` or `deny`. Denying `coordination` turns worker coordination off for the project, refusing new worker starts and instructions while running rounds finish and results and unread messages are kept. Asking on `coordination` prompts once per call that opens a new worker round (through SQL, `task`, or `instruct_worker`, covering that call's work and automatic next rounds), while actors inside an open coordination topology are not asked when reading `coordination` within their topology.
 
 ### `limits.yaml` — spend tightening only
 

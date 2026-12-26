@@ -105,6 +105,17 @@ func TestCoordinationRecordsRuleSupportsDenyAndAsk(t *testing.T) {
 	if res == nil || !res.Required() || res.Denied {
 		t.Fatalf("gate.Evaluate(coordination ask) = %+v, want ask required and not denied", res)
 	}
+	for _, tool := range []string{"task", "instruct_worker"} {
+		toolRes, toolErr := gate.Evaluate(t.Context(), hitl.ProposedAction{
+			Invocation: hitl.ActionInvocation{Tool: tool},
+		})
+		if toolErr != nil {
+			t.Fatalf("gate.Evaluate(%s under coordination ask) = %v", tool, toolErr)
+		}
+		if toolRes == nil || !toolRes.Required() || toolRes.Denied {
+			t.Fatalf("gate.Evaluate(%s under coordination ask) = %+v, want ask required and not denied", tool, toolRes)
+		}
+	}
 
 	// Project approvals.yaml admits ask on coordination with no rejections.
 	projDir := t.TempDir()

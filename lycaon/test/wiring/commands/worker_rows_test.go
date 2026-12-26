@@ -267,18 +267,115 @@ func TestStopDuringTheApprovalStartsNoWorker(t *testing.T) {
 	}
 }
 
-// An ask rule on coordination records asks once when a program accesses rows in workers.
-func TestCoordinationAskRuleAsksOnceForWorkerRows(t *testing.T) {
-	p := newProgramHost(t)
-	rules := "  - category: tool\n    pattern: task\n    effect: allow\n  - category: records\n    pattern: coordination\n    effect: ask\n"
-	s := p.startsWorkers(t, insertsWorkers("path-explorer", readScope, "one"), wire.CreateSessionRequest{}, rules)
-	cards := allowEveryCard(t, s)
-	if len(cards) != 1 {
-		t.Fatalf("coordination ask rule raised %d approvals, want 1: %+v", len(cards), cards)
+// An ask rule on coordination records asks once per call that opens a new
+// worker round (through SQL, task, or instruct_worker) whether no worker exists
+// yet, work is open, or prior workers have ended, while reading stays free
+// inside an open coordination topology and automatic next rounds do not re-ask.
+func TestCoordinationAskRuleMatrix(t *testing.T) {
+	const coordAsk = "  - category: tool\n    pattern: task\n    effect: allow\n  - category: tool\n    pattern: instruct_worker\n    effect: allow\n  - category: records\n    pattern: coordination\n    effect: ask\n"
+	taskCall := func(id, name string) llm.MockToolCall {
+		return llm.MockToolCall{
+			ID:   id,
+			Name: "task",
+			Args: map[string]any{
+				"agent_type": "path-explorer",
+				"name":       name,
+				"brief":      map[string]any{"goal": "inspect"},
+				"scope":      map[string]any{"mode": "read"},
+			},
+		}
 	}
-	if got := s.startedWorkers(t); !slices.Equal(got, []string{"one"}) {
-		t.Fatalf("started %v, want [one]: %s", got, s.toolText(t))
+
+	for _, surface := range []string{"sql", "task"} {
+		for _, decline := range []bool{false, true} {
+			name := fmt.Sprintf("start/%s/decline=%t", surface, decline)
+			t.Run(name, func(t *testing.T) {
+				p := newProgramHost(t)
+				callFor := func(id, workerName string) llm.MockToolCall {
+					if surface == "task" {
+						return taskCall(id, workerName)
+					}
+					return llm.MockToolCall{
+						ID:   id,
+						Name: "command",
+						Args: map[string]any{"command": insertsWorkers("path-explorer", readScope, workerName)},
+					}
+				}
+				model := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
+					Pattern:      "run the program",
+					ToolCalls:    []llm.MockToolCall{callFor("call-1", "one")},
+					FollowUpText: "Done.",
+				}}})
+				s := p.withClientAt(t, t.TempDir(), model, wire.CreateSessionRequest{}, coordAsk)
+				cards := answerEveryCard(t, s, decline, func() {})
+				if len(cards) != 1 {
+					t.Fatalf("first start (%s, decline=%t) raised %d cards, want 1", surface, decline, len(cards))
+				}
+				if decline {
+					if got := s.startedWorkers(t); len(got) != 0 {
+						t.Fatalf("declined start launched %v", got)
+					}
+					return
+				}
+				if got := s.startedWorkers(t); !slices.Equal(got, []string{"one"}) {
+					t.Fatalf("started %v, want [one]", got)
+				}
+
+				// Reading coordination while work is open stays free (0 cards).
+				p.models.use(s.session, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
+					Pattern:      "run the program",
+					ToolCalls:    []llm.MockToolCall{{ID: "read-1", Name: "command", Args: map[string]any{"command": `sqlite3 "$db/records.db" "SELECT name FROM workers"`}}},
+					FollowUpText: "Done.",
+				}}}))
+				if readCards := allowEveryCard(t, s); len(readCards) != 0 {
+					t.Fatalf("read with open worker raised %d cards, want 0", len(readCards))
+				}
+
+				// Starting a second worker while work is open still asks 1 card.
+				p.models.use(s.session, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
+					Pattern:      "run the program",
+					ToolCalls:    []llm.MockToolCall{callFor("call-2", "two")},
+					FollowUpText: "Done.",
+				}}}))
+				secondCards := allowEveryCard(t, s)
+				if len(secondCards) != 1 {
+					t.Fatalf("second start (%s) with open worker raised %d cards, want 1", surface, len(secondCards))
+				}
+				if got := s.startedWorkers(t); len(got) != 2 {
+					t.Fatalf("started after second start = %v, want 2 workers", got)
+				}
+
+				// Instructing an existing worker via instruct_worker asks 1 card.
+				p.models.use(s.session, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
+					Pattern: "run the program",
+					ToolCalls: []llm.MockToolCall{{
+						ID:   "instruct-1",
+						Name: "instruct_worker",
+						Args: map[string]any{"worker": "one", "instruction": "follow up"},
+					}},
+					FollowUpText: "Done.",
+				}}}))
+				instructCards := answerEveryCard(t, s, true, func() {})
+				if len(instructCards) != 1 {
+					t.Fatalf("instruct_worker raised %d cards, want 1", len(instructCards))
+				}
+			})
+		}
 	}
+
+	// Reading coordination before any worker exists asks 1 card.
+	t.Run("read/no_worker_yet", func(t *testing.T) {
+		p := newProgramHost(t)
+		model := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
+			Pattern:      "run the program",
+			ToolCalls:    []llm.MockToolCall{{ID: "read-0", Name: "command", Args: map[string]any{"command": `sqlite3 "$db/records.db" "SELECT name FROM workers"`}}},
+			FollowUpText: "Done.",
+		}}})
+		s := p.withClientAt(t, t.TempDir(), model, wire.CreateSessionRequest{}, coordAsk)
+		if cards := allowEveryCard(t, s); len(cards) != 1 {
+			t.Fatalf("read with no worker yet raised %d cards, want 1", len(cards))
+		}
+	})
 }
 
 // toolText is what the program's call returned to the model.
