@@ -249,6 +249,31 @@ func TestPublishedChildSurvivesInterruptedReconstruction(t *testing.T) {
 func interruptChildRebuild(t *testing.T, m *Manager, b *Binding, layout SandboxLayout, parent, point, stop string) {
 	t.Helper()
 	ctx := t.Context()
+	if stop == "error" && (point == "restore" || point == "finish") {
+		coord, _, err := m.recoveryCoordinatorForJob(b.ID)
+		testutil.FailErr(t, "load child journal", err)
+		interrupted := errors.New("interrupted reconstruction")
+		_, err = m.rebuildWorkerWorkspace(ctx, b.Root, adapter.PreparationMaterialized, coord, func(_ context.Context, got SandboxLayout, root string) error {
+			for _, source := range got.Roots {
+				dir, err := projectroot.BranchDirForID(source.ID)
+				testutil.FailErr(t, "restore root", err)
+				testutil.FailErr(t, "restore content", os.WriteFile(filepath.Join(root, dir, "main.go"), []byte("partial"), 0o600))
+				if point == "restore" {
+					return interrupted
+				}
+			}
+			return nil
+		}, func(string) error {
+			if point != "finish" {
+				t.Fatal("finished an incomplete restore")
+			}
+			return interrupted
+		})
+		if !errors.Is(err, interrupted) {
+			t.Fatalf("interrupted %s: %v", point, err)
+		}
+		return
+	}
 	lock, err := acquireWorkspaceProvisionLock(ctx, m.stateRoot, b.Root)
 	testutil.FailErr(t, "provision lock", err)
 	defer lock.close()
@@ -278,7 +303,7 @@ func interruptChildRebuild(t *testing.T, m *Manager, b *Binding, layout SandboxL
 			if point == "first root" {
 				break
 			}
-			if point == "restore" || point == "finish" {
+			if point == "restore" && source.IsPrimary || point == "finish" {
 				testutil.FailErr(t, "partial restore", os.WriteFile(filepath.Join(b.Root, dir, "main.go"), []byte("partial\n"), 0o644))
 			}
 		}
@@ -287,4 +312,25 @@ func interruptChildRebuild(t *testing.T, m *Manager, b *Binding, layout SandboxL
 		binding := &Binding{ID: b.ID, Root: b.Root, preparing: id}
 		testutil.FailErr(t, "discard unpublished reconstruction", binding.discardFailedCopy(ctx, m.stateRoot, lock.project))
 	}
+}
+
+func TestRejectedFirstRecordAllowsSameWorkerToStart(t *testing.T) {
+	ctx, source := t.Context(), materializedSource(t)
+	m := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
+	defer m.CloseRecovery()
+	root := m.jobRoot(source, "new")
+	lock, err := acquireWorkspaceProvisionLock(ctx, m.stateRoot, root)
+	testutil.FailErr(t, "reserve new branch", err)
+	meta := JobMeta{FormatVersion: -1, Roots: []JobMetaRoot{{ID: "a", Path: source, Label: "primary", IsPrimary: true}}}
+	_, err = m.createBranchSkeleton(ctx, lock.project, root, meta, newWorker)
+	lock.close()
+	if err == nil {
+		t.Fatal("accepted invalid first record")
+	}
+	b, err := m.CreateWorkerWorkspace(ctx, source, "new")
+	testutil.FailErr(t, "retry same worker", err)
+	if b.Root != root || !BranchTreePresent(root) {
+		t.Fatalf("worker restarted at %s, want complete tree at %s", b.Root, root)
+	}
+	testutil.FailErr(t, "finish retried worker", m.DestroyWorkerWorkspace(ctx, b))
 }
