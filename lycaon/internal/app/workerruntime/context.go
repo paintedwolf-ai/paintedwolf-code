@@ -169,7 +169,7 @@ func reviewSubjectNames(ctx context.Context, records *workerrecords.Store, jobID
 
 func listLegTools(
 	ctx context.Context,
-	policy *toolpolicy.Engine,
+	policy toolpolicy.Engine,
 	profilesSvc *profiles.Service,
 	hasWatches func(context.Context, string) bool,
 	sess *wire.Session,
