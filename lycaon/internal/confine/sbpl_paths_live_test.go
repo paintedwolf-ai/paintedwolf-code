@@ -86,6 +86,7 @@ func TestSpecialPathNamesEnforcedAndMatchVerdict(t *testing.T) {
 				deniedParent := filepath.Join(root, "locked")
 				testutil.FailErr(t, "mkdir denied parent", os.MkdirAll(deniedParent, 0o755))
 				allowedFile := filepath.Join(deniedParent, tc.name)
+				testutil.FailErr(t, "seed allowed file", os.WriteFile(allowedFile, []byte("before"), 0o644))
 				deniedSibling := filepath.Join(deniedParent, "blocked.txt")
 
 				c := confine.Confinement{
@@ -101,7 +102,14 @@ func TestSpecialPathNamesEnforcedAndMatchVerdict(t *testing.T) {
 				if v := b.Filesystem.Verdict(confine.AccessWrite, deniedSibling); v.Allowed {
 					t.Fatalf("Verdict allowed write to denied sibling beside %q: %+v", tc.name, v)
 				}
-				escapeAssertWriteLands(t, self, c, allowedFile)
+				if code, out := confinedRun(t, self, c, "/bin/sh", "-c", `printf after > "$1"`, "_", allowedFile); code != 0 {
+					t.Fatalf("confined write to allowed literal %q failed: exit=%d out=%s", tc.name, code, out)
+				}
+				got, err := os.ReadFile(allowedFile)
+				testutil.FailErr(t, "read updated literal", err)
+				if string(got) != "after" {
+					t.Fatalf("literal file content = %q, want %q", string(got), "after")
+				}
 				escapeAssertWriteRefused(t, self, c, deniedSibling)
 			})
 		})

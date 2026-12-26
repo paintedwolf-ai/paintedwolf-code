@@ -14,7 +14,7 @@ var sbplPathRules = []invariants.Invariant{{
 	// no path bytes reach SBPL's string parser or ${...} expander.
 	Name: "sbpl-path-rules-use-single-encoder",
 	Anchors: []invariants.Anchor{
-		invariants.File("internal/confine/sbpl_paths.go"),
+		invariants.GoPath("internal/confine/sbpl_paths.go"),
 		invariants.Decl("internal/confine", "sbplPathRuleWriter"),
 	},
 	Check: checkSBPLPathRules,
