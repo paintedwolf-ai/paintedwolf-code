@@ -209,7 +209,7 @@ def catalog():
             raise ValueError(f"resources describe executed stages, not {name}")
         if (set(spec) - {"locks", "workers", "shared_locks", "progress", "browser_artifacts", "continuable", "floor", "ceiling", "build_cache"}
                 or ("build_cache" in spec and not (
-                    spec["build_cache"] in COMPILER_CACHES
+                    (isinstance(spec["build_cache"], str) and spec["build_cache"] in COMPILER_CACHES)
                     or (isinstance(spec["build_cache"], list) and bool(spec["build_cache"])
                         and all(isinstance(c, str) and c in COMPILER_CACHES for c in spec["build_cache"])
                         and len(set(spec["build_cache"])) == len(spec["build_cache"]))
