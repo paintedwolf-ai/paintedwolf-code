@@ -111,7 +111,8 @@ func TestPlacementResumesEveryFolderWrite(t *testing.T) {
 			if step != "record" {
 				testutil.FailErr(t, "create folder", os.Mkdir(path, 0o700))
 			}
-			if step != "record" && step != "mkdir" && step != "marker stage" && step != "failed marker" {
+			marked := step != "record" && step != "mkdir" && step != "marker stage" && step != "failed marker"
+			if marked {
 				testutil.FailErr(t, "write marker", writeMarker(openTestFolder(t, path), folder.ID, state))
 			}
 			switch step {
@@ -146,8 +147,8 @@ func TestPlacementResumesEveryFolderWrite(t *testing.T) {
 			}
 			decision, err := atVolumeRoot(t.Context(), req, req.StateBranches, Volume{Root: folder.VolumeRoot})
 			testutil.FailErr(t, "resume", err)
-			if !decision.Clonable || decision.Folder == nil || decision.Folder.ID != folder.ID {
-				t.Fatalf("did not resume the same placement: %+v", decision)
+			if !decision.Clonable || decision.Folder == nil || !Reachable(*decision.Folder) || (decision.Folder.ID == folder.ID) != marked {
+				t.Fatalf("resumed placement with marker=%v: %+v", marked, decision.Folder)
 			}
 			savePlacementEdit(t, *decision.Folder, "j")
 			checkPlacementEdit(t, state, "j")

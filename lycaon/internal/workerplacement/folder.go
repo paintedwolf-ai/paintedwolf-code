@@ -112,27 +112,20 @@ func reserve(ctx context.Context, req Request, path string, kind Kind) (Decision
 			return fmt.Errorf("branch %s already belongs to another folder", key)
 		}
 		if setup != folderReady {
-			// Only an idle record that predates this attempt may recover a
-			// partial first write. Never adopt a directory that won a race.
-			if setup == folderNew {
-				if err := save(req.StateRoot, *registry); err != nil {
-					return errors.Join(errReservation, err)
-				}
+			if err := save(req.StateRoot, *registry); err != nil {
+				return errors.Join(errReservation, err)
 			}
-			err := os.Mkdir(path, 0o700)
-			repair := setup == folderInterrupted && errors.Is(err, fs.ErrExist)
-			if err != nil && !repair {
-				if setup == folderNew {
-					if cleanup := registry.dropFolder(req.StateRoot, folder.ID); cleanup != nil {
-						return errors.Join(errReservation, err, cleanup)
-					}
-					if errors.Is(err, fs.ErrExist) {
-						return errors.Join(errReservation, ErrFolderUnrecognized, err)
-					}
+			created, err := folder.initialize(ctx, req.StateRoot, setup == folderInterrupted)
+			if err != nil {
+				if created {
+					return err
 				}
-				return err
-			}
-			if err := folder.initialize(ctx, req.StateRoot, repair); err != nil {
+				if cleanup := registry.dropFolder(req.StateRoot, folder.ID); cleanup != nil {
+					return errors.Join(errReservation, err, cleanup)
+				}
+				if errors.Is(err, fs.ErrExist) {
+					return errors.Join(errReservation, ErrFolderUnrecognized, err)
+				}
 				return err
 			}
 		}
@@ -175,26 +168,25 @@ const (
 	folderInterrupted
 )
 
-// A mount point can serve several disks in turn. A marker identifies the
-// disk's folder. Without it, only an idle registration can be reused.
+// An idle record permits cleanup of an interrupted first write. Its
+// marker may still be on another disk, so only a marker supplies an ID.
 func (r *Registry) resolveFolder(stateRoot, path string, kind Kind) (Folder, folderSetup, error) {
 	m, err := readMarker(path)
 	missing := errors.Is(err, fs.ErrNotExist)
 	switch {
 	case missing:
-		for _, old := range r.Folders {
-			if old.Path == path && !r.inUse(old.ID) {
-				return old, folderInterrupted, nil
-			}
-		}
+		setup := folderNew
 		if _, err := os.Lstat(path); err == nil {
-			return Folder{}, folderReady, fmt.Errorf("%w: no marker in %s", ErrFolderUnrecognized, path)
+			if !r.hasIdleFolder(path) {
+				return Folder{}, folderReady, fmt.Errorf("%w: no marker in %s", ErrFolderUnrecognized, path)
+			}
+			setup = folderInterrupted
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return Folder{}, folderReady, err
 		}
 		folder := Folder{ID: uuid.NewString(), Path: path, VolumeRoot: filepath.Dir(path), Kind: kind}
 		r.Folders = append(r.Folders, folder)
-		return folder, folderNew, nil
+		return folder, setup, nil
 	case errors.Is(err, ErrFolderNotPrivate):
 		return Folder{}, folderReady, err
 	case err != nil:
@@ -213,33 +205,44 @@ func (r *Registry) resolveFolder(stateRoot, path string, kind Kind) (Folder, fol
 	return folder, folderReady, nil
 }
 
-func (f Folder) initialize(ctx context.Context, stateRoot string, repair bool) error {
+func (r Registry) hasIdleFolder(path string) bool {
+	for _, old := range r.Folders {
+		if old.Path == path && !r.inUse(old.ID) {
+			return true
+		}
+	}
+	return false
+}
+
+// Once the directory exists, retain its registration even if publishing
+// the marker fails. A fresh attempt must recognize any partial write.
+func (f Folder) initialize(ctx context.Context, stateRoot string, repair bool) (created bool, err error) {
 	if repair {
 		if filepath.Base(f.Path) != enginepaths.WorkerPlacementDirName(os.Getuid(), stateRoot) {
-			return ErrFolderUnrecognized
+			return false, ErrFolderUnrecognized
 		}
 		if err := removeFirstWrite(f.Path); err != nil {
-			return err
+			return false, err
 		}
-		if err := os.Mkdir(f.Path, 0o700); err != nil {
-			return err
-		}
+	}
+	if err := os.Mkdir(f.Path, 0o700); err != nil {
+		return false, err
 	}
 	root, err := openPrivateFolder(f.Path, os.Geteuid())
 	if err != nil {
-		return err
+		return true, err
 	}
 	defer func() { _ = root.Close() }()
 	if err := writeMarker(root, f.ID, stateRoot); err != nil {
-		return err
+		return true, err
 	}
 	if m, err := markerIn(root); err != nil || m.ID != f.ID {
-		return ErrFolderNotPrivate
+		return true, ErrFolderNotPrivate
 	}
 	if err := excludeFromBackupsAndIndexing(root); err != nil {
 		slog.WarnContext(ctx, "exclude worker placement folder from backups and indexing", "path", f.Path, "err", err)
 	}
-	return nil
+	return true, nil
 }
 
 func writeExclusions(folder *os.Root) error {

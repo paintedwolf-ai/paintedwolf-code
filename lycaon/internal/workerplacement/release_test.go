@@ -151,9 +151,7 @@ func TestReservationAfterStopBeforeSavingRemoval(t *testing.T) {
 		testutil.FailErr(t, "reuse address", err)
 		current, err := Load(state)
 		testutil.FailErr(t, "load after restart", err)
-		if len(current.Folders) != 1 || !Reachable(*next.Folder) || current.Branches[BranchKey("k", "next")] != current.Folders[0].ID {
-			t.Fatalf("inconsistent registration after restart: %+v", current)
-		}
+		checkFreshRegistration(t, current, folder, *next.Folder)
 	}
 }
 
@@ -332,7 +330,15 @@ func TestReservationAfterStopWithOnlyEmptyDirectory(t *testing.T) {
 	testutil.FailErr(t, "retry interrupted removal", err)
 	registry, err := Load(state)
 	testutil.FailErr(t, "read resumed registry", err)
-	if !Reachable(folder) || next.Folder.ID != folder.ID || len(registry.Folders) != 1 || registry.Branches[BranchKey("k", "next")] != folder.ID {
+	checkFreshRegistration(t, registry, folder, *next.Folder)
+}
+
+func checkFreshRegistration(t *testing.T, registry Registry, old, next Folder) {
+	t.Helper()
+	if prior, ok := registry.folder(old.ID); !ok || prior != old || Reachable(old) {
+		t.Fatalf("misidentified earlier placement: %+v", registry)
+	}
+	if saved, ok := registry.folder(next.ID); !ok || saved != next || !Reachable(next) || len(registry.Folders) != 2 || registry.Branches[BranchKey("k", "next")] != next.ID {
 		t.Fatalf("lost placement after interrupted deletion: %+v", registry)
 	}
 }

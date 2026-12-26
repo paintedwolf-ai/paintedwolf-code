@@ -107,7 +107,7 @@ func TestTwoDisksNeverShareAMarker(t *testing.T) {
 				}
 				testutil.FailErr(t, "swap disks", os.Rename(path, away))
 				if action == 'd' {
-					if err := ForgetBranch(t.Context(), state, "k", job); err == nil || !errors.Is(err, os.ErrNotExist) {
+					if err := ForgetBranch(t.Context(), state, "k", job); !errors.Is(err, os.ErrNotExist) {
 						t.Fatalf("offline departure: %v", err)
 					}
 				}
