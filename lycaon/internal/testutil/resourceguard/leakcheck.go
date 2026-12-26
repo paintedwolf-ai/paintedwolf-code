@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	"go.uber.org/goleak"
 )
@@ -33,8 +34,9 @@ func VerifyNoLeaks(m *testing.M, beforeVerify func(), opts ...goleak.Option) {
 }
 
 type leakCheckedMain struct {
-	m            *testing.M
+	m            interface{ Run() int }
 	beforeVerify func()
+	handleSettle time.Duration
 }
 
 func (l leakCheckedMain) Run() int {
@@ -44,7 +46,11 @@ func (l leakCheckedMain) Run() int {
 		l.beforeVerify()
 	}
 	if code == 0 {
-		if err := handles.Check(); err != nil {
+		settle := l.handleSettle
+		if settle <= 0 {
+			settle = DefaultHandleSettle
+		}
+		if err := handles.Wait(settle); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
