@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -469,8 +470,8 @@ func TestChangedPathSummaryMatchesAcrossLiveCheckpointAndSealedOverlay(t *testin
 	writeFile("deleted.go", "package main\n// gone\n")
 
 	roots := []projectroot.RootRef{{ID: "primary", Label: "primary", Path: branch, IsPrimary: true}}
-	store := workspacebaseline.NewStore(filepath.Join(tmp, "baselines"))
-	baselinePath, err := store.Capture(ctx, "job-1", roots, branch)
+	store := workspacebaseline.New(nil, sourceblob.New(filepath.Join(tmp, "source-content")), filepath.Join(tmp, "manifests"))
+	baselinePath, err := store.Capture(ctx, "job-1", workspacebaseline.Branch(roots, branch))
 	if err != nil {
 		t.Fatalf("Capture baseline: %v", err)
 	}
@@ -506,7 +507,7 @@ func TestChangedPathSummaryMatchesAcrossLiveCheckpointAndSealedOverlay(t *testin
 		Entries: []checkpoint.ManifestEntry{
 			{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "pkg/added.go"}, Kind: layeredfs.EntryRegular},
 			{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "changed.go"}, Kind: layeredfs.EntryRegular},
-			{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "deleted.go"}, Kind: layeredfs.EntryAbsent, Base: checkpoint.BaseEntry{Kind: layeredfs.EntryRegular}, Deleted: true},
+			{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "deleted.go"}, Kind: layeredfs.EntryAbsent, Base: layeredfs.BaseCapture{Kind: layeredfs.EntryRegular}, Deleted: true},
 		},
 	}
 	cpEntries := session.CheckpointManifestChangedEntries(manifest, roots)
