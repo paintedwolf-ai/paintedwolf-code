@@ -807,6 +807,24 @@ describe("FilesTree Workers section UI", () => {
     expect(workerRestoreState("p1", key)).toEqual({ restoring: false, report: null, error: null });
   });
 
+  it("keeps the restore report when the tree observes the same opening before delivery", async () => {
+    const opening = pendingRestore();
+    recordWorkerWorkspaces("p1", [cleared]);
+    const client = stubClient({ restoreWorkerWorkspace: () => opening.promise });
+    const key = cleared.workspace_key;
+    const result = restoreWorkerWorkspace(client, "p1", "chat-sf", key);
+    const opened = { ...cleared, state: "ready" as const, incarnation: "opened", binding_job_id: "joined" };
+    recordWorkerWorkspaces("p1", [opened]);
+    opening.resolve({
+      descriptor: { ...opened, binding_job_id: undefined, roots: [] },
+      restored: true, incarnation: "opened", unavailable_files: ["missing"], substituted_files: [],
+    });
+    expect((await result).descriptor).toEqual(opened);
+    expect(workerWorkspaceDescriptor("p1", key)).toEqual(opened);
+    recordWorkerWorkspaces("p1", [{ ...opened, incarnation: "next" }]);
+    expect(workerRestoreState("p1", key).report?.unavailableFiles).toEqual(["missing"]);
+  });
+
   it("rejects an answer from a different preparation before the tree refreshes", async () => {
     recordWorkerWorkspaces("p1", [cleared]);
     const client = stubClient({
