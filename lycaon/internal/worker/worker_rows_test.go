@@ -109,7 +109,7 @@ func (f *rowsFixture) propose(t *testing.T, call string, rows ...map[string]any)
 	requests := make([]recordrelations.WriteRequest, len(rows))
 	for i, values := range rows {
 		requests[i] = recordrelations.WriteRequest{
-			Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestInsert, Values: values, Settles: recordrelations.SettleCommit, Copied: f.copied,
+			Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestInsert, Operation: "workers.insert", Values: values, Settles: recordrelations.SettleCommit, Copied: f.copied,
 		}
 	}
 	c := f.store().Begin("coord", call, "coordinator")
@@ -381,10 +381,14 @@ func (f *rowsFixture) stop(t *testing.T, call, name, reason string) error {
 	t.Helper()
 	w, err := f.records.Resolve(t.Context(), f.coord, name)
 	testutil.FailErr(t, "resolve "+name, err)
+	var prior any
+	if w.StopRequestedAt != "" {
+		prior = "requested"
+	}
 	c := f.store().Begin("coord", call, "coordinator")
 	p, err := c.Propose(t.Context(), "op-"+call, []recordrelations.WriteRequest{{
-		Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestUpdate, Settles: recordrelations.SettleCommit,
-		Columns: []string{"stop", "stop_reason"}, Before: map[string]any{"worker_id": w.ID, "name": w.Name, "stop": nil}, Values: map[string]any{"stop": stopRequested, "stop_reason": reason}, Copied: f.copied,
+		Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestUpdate, Operation: "workers.stop", Settles: recordrelations.SettleCommit,
+		Columns: []string{"stop", "stop_reason"}, Before: map[string]any{"worker_id": w.ID, "name": w.Name, "stop": prior}, Values: map[string]any{"stop": "requested", "stop_reason": reason}, Copied: f.copied,
 	}}, f.admission(call))
 	if err != nil {
 		return err
@@ -482,6 +486,32 @@ func TestAWithdrawnWorkerClosesAfterARestart(t *testing.T) {
 	}
 }
 
+// A request with the shape of a stop but no matching operation cannot
+// silently pass approval or reach the worker.
+func TestUnknownWorkerOperationIsRefused(t *testing.T) {
+	f := newRowsFixture(t)
+	request := recordrelations.WriteRequest{
+		Relation: recordrelations.Workers, Service: workersService, Settles: recordrelations.SettleCommit,
+		Op: recordrelations.RequestUpdate, Operation: "workers.unrecognized",
+		Columns: []string{"stop"}, Before: map[string]any{"worker_id": f.workerID}, Values: map[string]any{"stop": "requested"},
+	}
+	refused := func(err error) {
+		t.Helper()
+		var invalid *recordrelations.RequestInvalidError
+		if !errors.As(err, &invalid) || invalid.Reason != string(recordrelations.ReasonUnknownOperation) {
+			t.Fatalf("unknown worker operation: %v", err)
+		}
+	}
+	_, _, err := f.rows.Act(request)
+	refused(err)
+	c := f.store().Begin("coord", "unknown", "coordinator")
+	p, err := c.Propose(t.Context(), "op", []recordrelations.WriteRequest{request}, f.admission("unknown"))
+	if err == nil {
+		_, err = c.Commit(t.Context(), p)
+	}
+	refused(err)
+}
+
 // A changed results_ahead changes that value and nothing else of the worker.
 func TestUpdatedResultsAheadStartsAndStopsNothing(t *testing.T) {
 	f := newRowsFixture(t)
@@ -490,7 +520,7 @@ func TestUpdatedResultsAheadStartsAndStopsNothing(t *testing.T) {
 	jobs := countJobs(t, f.db)
 	c := f.store().Begin("coord", "call", "coordinator")
 	p, err := c.Propose(t.Context(), "op", []recordrelations.WriteRequest{{
-		Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestUpdate, Settles: recordrelations.SettleCommit,
+		Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestUpdate, Operation: "workers.results_ahead", Settles: recordrelations.SettleCommit,
 		Columns: []string{"results_ahead"}, Before: map[string]any{"worker_id": f.workerID, "results_ahead": before.ResultsAhead}, Values: map[string]any{"results_ahead": before.ResultsAhead + 4},
 	}}, f.admission("call"))
 	testutil.FailErr(t, "propose", err)
@@ -802,7 +832,7 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 				rowValues["results_ahead"] = nil
 			}
 			req := recordrelations.WriteRequest{
-				Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestInsert,
+				Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestInsert, Operation: "workers.insert",
 				Position: 1, Columns: tc.columns, Values: rowValues, Settles: recordrelations.SettleCommit,
 			}
 			actTool, actArgs, err := f.rows.Act(req)
@@ -830,7 +860,7 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 		f := newRowsFixture(t)
 		planWorker(t, f)
 		req := recordrelations.WriteRequest{
-			Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestInsert,
+			Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestInsert, Operation: "workers.insert",
 			Position: 1, Columns: []string{"workflow_work_id", "results_ahead"},
 			Values: map[string]any{"workflow_work_id": "leg-1", "name": nil, "results_ahead": int64(5)},
 		}

@@ -127,7 +127,7 @@ func (w *WriteSpec) statementRefusal(form WriteFormKind, cols []string, conflict
 	}
 	permanent, immutable, known := false, false, false
 	for _, op := range w.Operations {
-		if writeFormAdmitted(op.Forms, form, cols) {
+		if op.admitsForm(form, cols) {
 			return "", ""
 		}
 		permanent, immutable = permanent || op.PermanentRows, immutable || op.ImmutableRows
@@ -144,7 +144,7 @@ func (w *WriteSpec) statementRefusal(form WriteFormKind, cols []string, conflict
 }
 
 // ResolveOperation selects the single typed WriteOperation matching form,
-// changed columns, and (when declared) the closed typed discriminator in values.
+// named columns, and (when declared) the closed typed discriminator in values.
 // Unknown or ambiguous input is rejected before staging.
 func (w *WriteSpec) ResolveOperation(
 	form WriteFormKind,
@@ -156,7 +156,7 @@ func (w *WriteSpec) ResolveOperation(
 	}
 	var formMatched []WriteOperation
 	for _, op := range w.Operations {
-		if writeFormAdmitted(op.Forms, form, cols) {
+		if op.admitsForm(form, cols) {
 			formMatched = append(formMatched, op)
 		}
 	}
@@ -236,7 +236,7 @@ func (r Reach) MayState(rel Relation, form WriteFormKind, cols []string, mode Wr
 		return false
 	}
 	return slices.ContainsFunc(rel.Write.Operations, func(op WriteOperation) bool {
-		return writeFormAdmitted(op.Forms, form, cols) && r.opens(rel, op, mode, serves) &&
+		return op.admitsForm(form, cols) && r.opens(rel, op, mode, serves) &&
 			slices.ContainsFunc(op.Owner, func(rule WriteOwnerRule) bool {
 				reason, _ := rel.Write.ownerRefusal(rule, form, cols)
 				return r.Topology.holds(rule) && reason == ""
@@ -422,8 +422,8 @@ func (r Reach) matchWriteOwner(rules []WriteOwnerRule, targetRow map[string]any)
 	return WriteOwnerRule{}, false
 }
 
-func writeFormAdmitted(forms []WriteFormSpec, form WriteFormKind, cols []string) bool {
-	for _, spec := range forms {
+func (op WriteOperation) admitsForm(form WriteFormKind, cols []string) bool {
+	for _, spec := range op.Forms {
 		if spec.Kind != form {
 			continue
 		}
@@ -432,6 +432,11 @@ func writeFormAdmitted(forms []WriteFormSpec, form WriteFormKind, cols []string)
 		}
 		if len(cols) == 0 {
 			return false
+		}
+		// An update must name a discriminator it can set. Only a fixed
+		// discriminator may select an operation from the existing row.
+		if d := op.Discriminator; d != nil && slices.Contains(spec.Columns, d.Column) && !slices.Contains(cols, d.Column) {
+			continue
 		}
 		allAllowed := true
 		for _, col := range cols {

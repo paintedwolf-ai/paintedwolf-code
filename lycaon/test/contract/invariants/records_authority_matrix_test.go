@@ -286,7 +286,8 @@ func independentWriteOracle(
 				break
 			}
 			if len(cols) > 0 {
-				ok := true
+				d := op.Discriminator
+				ok := d == nil || !slices.Contains(f.Columns, d.Column) || slices.Contains(cols, d.Column)
 				for _, c := range cols {
 					if !slices.Contains(f.Columns, c) {
 						ok = false
@@ -503,6 +504,11 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 							for _, form := range op.Forms {
 								if len(form.Columns) > 0 {
 									colSets = append(colSets, form.Columns)
+									if len(form.Columns) > 1 {
+										for _, col := range form.Columns {
+											colSets = append(colSets, []string{col})
+										}
+									}
 								}
 							}
 						}

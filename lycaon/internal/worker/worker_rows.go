@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -67,7 +66,9 @@ const (
 	workerStopping  = "stopping"
 	workerWithdrawn = "withdrawn"
 
-	stopRequested = "requested"
+	insertWorkerRow = "workers.insert"
+	stopWorkerRow   = "workers.stop"
+	setWorkerAhead  = "workers.results_ahead"
 )
 
 // WorkerRowPreparer completes the starts that one tool call's rows ask for.
@@ -81,7 +82,7 @@ func (p WorkerRowPreparer) Prepare(ctx context.Context, c recordcommits.Commit, 
 	out := make([]json.RawMessage, len(requests))
 	var earlier []api.WorkerTask
 	for i, r := range requests {
-		if r.Op != recordrelations.RequestInsert {
+		if r.Operation != insertWorkerRow {
 			continue
 		}
 		start, err := p.prepare(ctx, c, r, earlier)
@@ -185,21 +186,28 @@ func policyRefusal(err error) (policycode.Code, map[string]any) {
 // Act names the task or worker_cancel call that a request stands for. Changing
 // how far a worker runs ahead stands for neither.
 func (w *WorkerRows) Act(r recordrelations.WriteRequest) (string, map[string]any, error) {
-	switch {
-	case r.Op == recordrelations.RequestInsert:
+	switch r.Operation {
+	case insertWorkerRow:
 		args, err := startArgs(r)
 		if err != nil {
 			return "", nil, rowRefusal(r, err)
 		}
 		return toolcontract.ToolTask, args, nil
-	case r.Values["stop"] == stopRequested && r.Before["stop"] != stopRequested:
+	case stopWorkerRow:
 		args := map[string]any{"worker": r.Before["name"]}
 		if reason := r.Values["stop_reason"]; reason != nil && reason != "" {
 			args["reason"] = reason
 		}
 		return toolcontract.ToolWorkerCancel, args, nil
+	case setWorkerAhead:
+		return "", nil, nil
+	default:
+		return "", nil, unknownWorkerOperation(r)
 	}
-	return "", nil, nil
+}
+
+func unknownWorkerOperation(r recordrelations.WriteRequest) error {
+	return &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: string(recordrelations.ReasonUnknownOperation)}
 }
 
 // Enter admits the commit against a stop of the session, and checks what the
@@ -210,7 +218,7 @@ func (w *WorkerRows) Enter(ctx context.Context, c recordcommits.Commit, requests
 		return nil, rowRefusal(requests[0], err)
 	}
 	for _, r := range requests {
-		if r.Op != recordrelations.RequestInsert {
+		if r.Operation != insertWorkerRow {
 			continue
 		}
 		start, err := decodeStart(r)
@@ -229,7 +237,7 @@ func (w *WorkerRows) Enter(ctx context.Context, c recordcommits.Commit, requests
 // decided when the rows are applied.
 func (w *WorkerRows) Validate(_ context.Context, _ *sql.Tx, _ recordcommits.Commit, _ recordcommits.Owed, requests []recordrelations.WriteRequest) error {
 	for _, r := range requests {
-		if r.Op == recordrelations.RequestInsert {
+		if r.Operation == insertWorkerRow {
 			if _, err := decodeStart(r); err != nil {
 				return err
 			}
@@ -243,13 +251,13 @@ func (w *WorkerRows) Apply(ctx context.Context, tx *sql.Tx, c recordcommits.Comm
 	out := make([]recordcommits.RowResult, len(requests))
 	for i, r := range requests {
 		var err error
-		switch r.Op {
-		case recordrelations.RequestInsert:
+		switch r.Operation {
+		case insertWorkerRow:
 			out[i], err = w.start(ctx, tx, r)
-		case recordrelations.RequestUpdate:
+		case setWorkerAhead, stopWorkerRow:
 			out[i], err = w.update(ctx, tx, c, r)
 		default:
-			err = fmt.Errorf("workers rows do not take %s", r.Op)
+			err = unknownWorkerOperation(r)
 		}
 		if err != nil {
 			return nil, rowRefusal(r, err)
@@ -281,7 +289,7 @@ func (w *WorkerRows) update(ctx context.Context, tx *sql.Tx, c recordcommits.Com
 	id, _ := r.Before["worker_id"].(string)
 	op := workerrecords.Op{ID: fmt.Sprintf("workers:%s:%s/%d/%d", c.SessionID, c.OperationID, c.Position, r.Position)}
 	out := recordcommits.RowResult{RowID: id}
-	if !slices.Contains(r.Columns, "stop") {
+	if r.Operation == setWorkerAhead {
 		value := r.Values["results_ahead"]
 		if value == r.Before["results_ahead"] {
 			return out, nil
