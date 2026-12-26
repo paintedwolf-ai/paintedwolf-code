@@ -87,7 +87,7 @@ func (s *Comparisons) contributionLabels(ctx context.Context, contributions []Te
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.sqlDB.QueryContext(ctx, `SELECT id,COALESCE(title,'') FROM sessions WHERE id IN (SELECT value FROM json_each(?))`, raw)
+	rows, err := s.rowReader.QueryContext(ctx, `SELECT id,COALESCE(title,'') FROM sessions WHERE id IN (SELECT value FROM json_each(?))`, raw)
 	if err != nil {
 		return nil, err
 	}
