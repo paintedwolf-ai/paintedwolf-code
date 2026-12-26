@@ -39,10 +39,10 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 		return err
 	}
 	jobID := jobIDForBranch(root)
-	if err := settleBeforeRemoval(ctx, m.SettleBranchRuntime, jobID, root); err != nil {
+	if err := m.SettleBranchRuntime(ctx, jobID, root); err != nil {
 		return &SettlementError{Err: err}
 	}
-	if err := m.releaseBranchRuntime(binding, root, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	if err := m.releaseBranchRuntime(ctx, binding, root, jobID); err != nil {
 		return &SettlementError{Err: err}
 	}
 	if err := RefuseMountedBranch(root); err != nil {
@@ -70,8 +70,8 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 	return forgetPlacedBranch(ctx, m.stateRoot, root)
 }
 
-func (m *Manager) releaseBranchRuntime(binding *Binding, root, jobID string) error {
-	mounted, err := m.settleMountedBranch(root, jobID)
+func (m *Manager) releaseBranchRuntime(ctx context.Context, binding *Binding, root, jobID string) error {
+	mounted, err := m.settleMountedBranch(ctx, root, jobID)
 	if err != nil {
 		return err
 	}
@@ -104,24 +104,24 @@ func (m *Manager) releaseBranchRetention(jobID string) error {
 
 // settleMountedBranch releases the branch's mounted view when it has one. On failure the caller must
 // keep the branch and its metadata: the view is still in custody, and the directory may still be a mount.
-func (m *Manager) settleMountedBranch(branchRoot, jobID string) (bool, error) {
+func (m *Manager) settleMountedBranch(ctx context.Context, branchRoot, jobID string) (bool, error) {
 	branchClaimsMu.RLock()
 	rec, ok := branchClaimStates[filepath.Clean(branchRoot)]
 	branchClaimsMu.RUnlock()
 	if ok && rec.layered != nil {
-		return true, settleBranchLayeredView(context.Background(), branchRoot, rec.layered)
+		return true, settleBranchLayeredView(ctx, branchRoot, rec.layered)
 	}
 	if strings.TrimSpace(m.branchRoot) == "" {
 		return false, nil
 	}
-	services, err := m.layered()
+	services, err := m.layered() //nolint:contextcheck // The private Git store opens once for the engine.
 	if err != nil {
 		return false, err
 	}
 	if !services.coordinator.SettlementUnresolved(jobID) {
 		return false, nil
 	}
-	return true, services.coordinator.ReleaseWorkerView(context.Background(), jobID, services.retention)
+	return true, services.coordinator.ReleaseWorkerView(ctx, jobID, services.retention)
 }
 
 func markSnapshotCompleteWithClaim(branchRoot string, choice WorkspaceStrategySelection, view *adapter.PreparedView, cv *claim.ClaimedView, hints []string) error {

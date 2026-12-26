@@ -260,11 +260,16 @@ func markBranchNeedsRebuild(root string) error {
 // SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view
 // this process serves releases through its adapter; anything else settles by recorded identity.
 func (m *Manager) SettleBranchRuntime(ctx context.Context, jobID, root string) error {
-	if m.recovery == nil {
-		return nil
-	}
 	if isMaterializedBranch(root) {
 		return m.settleMaterializedRuntime(ctx, root)
+	}
+	coord := m.recovery
+	if coord == nil {
+		services, err := m.layered() //nolint:contextcheck // The private Git store opens once for the engine.
+		if err != nil {
+			return err
+		}
+		coord = services.recovery
 	}
 	view, recorded, err := recordedViewForBranch(m.branchRoot, jobID, root)
 	if err != nil {
@@ -273,24 +278,24 @@ func (m *Manager) SettleBranchRuntime(ctx context.Context, jobID, root string) e
 		}}
 	}
 	if recorded {
-		if err := m.recovery.AdoptRecordedView(view); err != nil {
+		if err := coord.AdoptRecordedView(view); err != nil {
 			return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
 				WorkerID: jobID, ViewID: view.ViewID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
 			}}
 		}
 	}
-	if err := m.releaseLiveJournaledViews(ctx, jobID, root); err != nil {
+	if err := m.releaseLiveJournaledViews(ctx, coord, jobID, root); err != nil {
 		return err
 	}
-	report := m.recovery.RecoverWorkerRuntime(ctx, jobID)
+	report := coord.RecoverWorkerRuntime(ctx, jobID)
 	if !report.Deletable() {
 		return &recovery.RuntimeBlockedError{Report: report}
 	}
 	return nil
 }
 
-func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root string) error {
-	if _, err := m.recovery.LoadWorkerJournal(jobID); err != nil {
+func (m *Manager) releaseLiveJournaledViews(ctx context.Context, coord *recovery.Coordinator, jobID, root string) error {
+	if _, err := coord.LoadWorkerJournal(jobID); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
@@ -309,7 +314,7 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root str
 		if view == nil {
 			continue
 		}
-		if _, err := m.recovery.CancelAndRelease(ctx, recovery.CancelReleaseRequest{
+		if _, err := coord.CancelAndRelease(ctx, recovery.CancelReleaseRequest{
 			WorkerID: jobID, ViewID: view.ViewID, View: view, Adapter: state.selection.Adapter,
 		}); err != nil {
 			return err

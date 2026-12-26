@@ -72,7 +72,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 )
 func releaseVerifiedBranch(q *db.Queries) { workerrecords.ReleaseBranchReference(q) }
-func releaseRetiredPreparation(q *db.Queries) { workerrecords.ReleaseBranchReference(q) }
 `,
 	}
 	for name, body := range map[string]string{
