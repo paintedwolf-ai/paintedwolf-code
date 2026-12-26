@@ -61,19 +61,36 @@ type sandboxAskRequest struct {
 	BuildCard func() (sandboxAskCard, error)
 }
 
+// sandboxAskAuthorizationSource distinguishes a card answer from an existing
+// permission found under LockPublish before a card is created.
+type sandboxAskAuthorizationSource uint8
+
+const (
+	sandboxAskAuthNone sandboxAskAuthorizationSource = iota
+	sandboxAskAuthCard
+	sandboxAskAuthExistingGrant
+)
+
 // sandboxAskResolution is the capability-neutral answer to one ask.
 type sandboxAskResolution struct {
 	OptionID string
 	// Answered reports whether the request reached a terminal answer.
-	Answered      bool
-	Raised        bool
-	Authorized    bool
-	Denied        bool
-	HumanDeclined bool
-	DenialCause   isolation.PathDenialCause
+	Answered            bool
+	Raised              bool
+	Authorized          bool
+	AuthorizationSource sandboxAskAuthorizationSource
+	Denied              bool
+	HumanDeclined       bool
+	DenialCause         isolation.PathDenialCause
 	// ResolvedBy names who ended a rejection no person decided.
 	ResolvedBy   string
 	UserGuidance string
+}
+
+// secretApprovedByCard reports whether a card displaying permission was approved.
+// An existing capability grant never approves a secret permission.
+func (r sandboxAskResolution) secretApprovedByCard(permission *hitl.SecretPermission) bool {
+	return r.Authorized && r.AuthorizationSource == sandboxAskAuthCard && permission != nil
 }
 
 // awaitSandboxAsk runs one ask from guard to settled checkpoint.
@@ -220,7 +237,11 @@ func checkSandboxAskSuppressed(ctx context.Context, req sandboxAskRequest, check
 
 func recheckSandboxAskDecided(ctx context.Context, req sandboxAskRequest, checkpoint hitl.CheckpointRequest) (sandboxAskResolution, bool, error) {
 	if req.AlreadyAuthorized != nil && req.AlreadyAuthorized() {
-		return sandboxAskResolution{Answered: true, Authorized: true}, true, nil
+		return sandboxAskResolution{
+			Answered:            true,
+			Authorized:          true,
+			AuthorizationSource: sandboxAskAuthExistingGrant,
+		}, true, nil
 	}
 	return checkSandboxAskSuppressed(ctx, req, checkpoint)
 }
@@ -313,19 +334,22 @@ func sandboxAskAnswer(final *hitl.CheckpointResponse) sandboxAskResolution {
 		guidance = resolvedUserGuidance(final)
 	}
 	option := ""
+	authSource := sandboxAskAuthNone
 	if authorized {
 		option = final.Result.OptionID
+		authSource = sandboxAskAuthCard
 	}
 	return sandboxAskResolution{
-		OptionID:      option,
-		Answered:      true,
-		Raised:        true,
-		Authorized:    authorized,
-		Denied:        rejected,
-		HumanDeclined: humanDeclined,
-		DenialCause:   cause,
-		ResolvedBy:    resolvedBy,
-		UserGuidance:  guidance,
+		OptionID:            option,
+		Answered:            true,
+		Raised:              true,
+		Authorized:          authorized,
+		AuthorizationSource: authSource,
+		Denied:              rejected,
+		HumanDeclined:       humanDeclined,
+		DenialCause:         cause,
+		ResolvedBy:          resolvedBy,
+		UserGuidance:        guidance,
 	}
 }
 

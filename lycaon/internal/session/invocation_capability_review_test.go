@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
@@ -2403,4 +2404,258 @@ func TestTypedAskKeysMissingFolderSymlinkAndControlPlane(t *testing.T) {
 			t.Fatalf("call-2 = %+v, want Denied=true", res2)
 		}
 	})
+}
+
+func testSecretPermissionForSession(sessionID, projectID string) *hitl.SecretPermission {
+	perm := sandboxServicePermission()
+	for i := range perm.Offers {
+		perm.Offers[i].Grant.ChatSessionID = sessionID
+		perm.Offers[i].Grant.ProjectID = projectID
+	}
+	return perm
+}
+
+func TestPortGrantBetweenPrepareAndPublishNeverApprovesSecret(t *testing.T) {
+	perm := testSecretPermissionForSession("sess-1", "proj-1")
+
+	t.Run("local_listen_with_secret", func(t *testing.T) {
+		broker, cp, addGrants := newPortDecisionBroker(t)
+		key, err := approvalstate.PortAskKey(perm.Key(listenAxisKey))
+		testutil.FailErr(t, "PortAskKey listen", err)
+		unlock, err := broker.Listen.LockPublish("sess-1", key)
+		testutil.FailErr(t, "LockPublish listen", err)
+
+		done := make(chan tools.LocalListenResult, 1)
+		go func() {
+			res, askErr := broker.AwaitListen(t.Context(), tools.LocalListenAsk{
+				SecretPermission: perm,
+				SessionID:        "sess-1", ProjectID: "proj-1", ToolCallID: "call-listen-sec",
+				ProjectDir: t.TempDir(), ToolName: "command", Command: "serve", Ports: []uint16{8080},
+			})
+			if askErr != nil {
+				t.Errorf("AwaitListen error: %v", askErr)
+			}
+			done <- res
+		}()
+		testutil.WaitFor(t, "listen prepare completed", func() bool { return cp.suppressedCheckCount() >= 1 })
+		addGrants(hitl.LocalPort{Port: 8080, Listen: true})
+		unlock()
+
+		res := <-done
+		if !res.Authorized || res.SecretApproved || res.Raised || !slices.Equal(res.Ports, []uint16{8080}) || cp.count() != 0 {
+			t.Fatalf("AwaitListen = %+v (cards=%d), want Authorized=true SecretApproved=false Raised=false Ports=[8080] cards=0", res, cp.count())
+		}
+	})
+
+	t.Run("loopback_connect_with_secret", func(t *testing.T) {
+		broker, cp, addGrants := newPortDecisionBroker(t)
+		key, err := approvalstate.PortAskKey(perm.Key(loopbackAxisKey))
+		testutil.FailErr(t, "PortAskKey loopback", err)
+		unlock, err := broker.Loopback.LockPublish("sess-1", key)
+		testutil.FailErr(t, "LockPublish loopback", err)
+
+		done := make(chan tools.LoopbackConnectResult, 1)
+		go func() {
+			res, askErr := broker.AwaitLoopback(t.Context(), tools.LoopbackConnectAsk{
+				SecretPermission: perm,
+				SessionID:        "sess-1", ProjectID: "proj-1", ToolCallID: "call-loopback-sec",
+				ProjectDir: t.TempDir(), ToolName: "command", Command: "curl", Ports: []uint16{8081},
+			})
+			if askErr != nil {
+				t.Errorf("AwaitLoopback error: %v", askErr)
+			}
+			done <- res
+		}()
+		testutil.WaitFor(t, "loopback prepare completed", func() bool { return cp.suppressedCheckCount() >= 1 })
+		addGrants(hitl.LocalPort{Port: 8081, Connect: true})
+		unlock()
+
+		res := <-done
+		if !res.Authorized || res.SecretApproved || res.Raised || !slices.Equal(res.Ports, []uint16{8081}) || cp.count() != 0 {
+			t.Fatalf("AwaitLoopback = %+v (cards=%d), want Authorized=true SecretApproved=false Raised=false Ports=[8081] cards=0", res, cp.count())
+		}
+	})
+
+	t.Run("local_network_with_secret", func(t *testing.T) {
+		broker, cp, addGrants := newPortDecisionBroker(t)
+		key, err := approvalstate.PortAskKey(perm.Key(localNetworkAxisKey))
+		testutil.FailErr(t, "PortAskKey combined", err)
+		unlock, err := broker.Listen.LockPublish("sess-1", key)
+		testutil.FailErr(t, "LockPublish combined", err)
+
+		done := make(chan tools.LocalNetworkResult, 1)
+		go func() {
+			res, askErr := broker.AwaitCombined(t.Context(), tools.LocalNetworkAsk{
+				SecretPermission: perm,
+				SessionID:        "sess-1", ProjectID: "proj-1", ToolCallID: "call-combined-sec",
+				ProjectDir: t.TempDir(), ToolName: "command", Command: "serve-and-check",
+				ListenPorts: []uint16{8082}, ConnectPorts: []uint16{8083},
+			})
+			if askErr != nil {
+				t.Errorf("AwaitCombined error: %v", askErr)
+			}
+			done <- res
+		}()
+		testutil.WaitFor(t, "combined prepare completed", func() bool { return cp.suppressedCheckCount() >= 1 })
+		addGrants(hitl.LocalPort{Port: 8082, Listen: true}, hitl.LocalPort{Port: 8083, Connect: true})
+		unlock()
+
+		res := <-done
+		if !res.Authorized || res.SecretApproved || res.Raised || cp.count() != 0 {
+			t.Fatalf("AwaitCombined = %+v (cards=%d), want Authorized=true SecretApproved=false Raised=false cards=0", res, cp.count())
+		}
+	})
+
+	t.Run("joining_open_card_with_same_secret_approves_both", func(t *testing.T) {
+		broker, cp, _ := newPortDecisionBroker(t)
+		key, err := approvalstate.PortAskKey(perm.Key(listenAxisKey))
+		testutil.FailErr(t, "PortAskKey shared", err)
+		broker.Listen.RegisterPending("sess-1", key, "cp-shared")
+
+		done := make(chan tools.LocalListenResult, 1)
+		go func() {
+			res, askErr := broker.AwaitListen(t.Context(), tools.LocalListenAsk{
+				SecretPermission: perm,
+				SessionID:        "sess-1", ProjectID: "proj-1", ToolCallID: "call-join-sec",
+				ProjectDir: t.TempDir(), ToolName: "command", Command: "serve", Ports: []uint16{8080},
+			})
+			if askErr != nil {
+				t.Errorf("AwaitListen join error: %v", askErr)
+			}
+			done <- res
+		}()
+		testutil.WaitFor(t, "joiner polls open shared card", func() bool { return cp.pollCount("cp-shared") >= 1 })
+		cp.resolve("cp-shared", &hitl.CheckpointResponse{
+			Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true},
+		})
+		res := <-done
+		if !res.Authorized || !res.SecretApproved || cp.count() != 0 {
+			t.Fatalf("joined card = %+v (new cards=%d), want Authorized=true SecretApproved=true new cards=0", res, cp.count())
+		}
+	})
+}
+
+type hookSuppressedCheckpoints struct {
+	*controllablePendingCheckpoints
+	once    sync.Once
+	onCheck func()
+}
+
+func (h *hookSuppressedCheckpoints) ApprovalReviewSuppressed(ctx context.Context, sessionID, key string) (bool, error) {
+	h.once.Do(h.onCheck)
+	return h.controllablePendingCheckpoints.ApprovalReviewSuppressed(ctx, sessionID, key)
+}
+
+func TestRealCallWithPortGrantBetweenPrepareAndPublishStillAsksForSecret(t *testing.T) {
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "create approval store", err)
+	authority := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	t.Cleanup(authority.Close)
+
+	listenRT := approvalstate.NewSandboxPortGrantRuntime()
+	listenRT.SetPortGrantsSource(authority.PortGrants, approvalstate.PortDirectionListen)
+	loopbackRT := approvalstate.NewSandboxPortGrantRuntime()
+	loopbackRT.SetPortGrantsSource(authority.PortGrants, approvalstate.PortDirectionConnect)
+
+	baseCP := newControllablePendingCheckpoints()
+	rootDir := t.TempDir()
+	const sessionID, projectID = "cap-session", "cap-project"
+	hookedCP := &hookSuppressedCheckpoints{
+		controllablePendingCheckpoints: baseCP,
+		onCheck: func() {
+			lp := hitl.LocalPort{Port: 5432, Connect: true}
+			grant := hitl.ApprovalGrant{
+				ID:                "grant-port-5432",
+				Scope:             hitl.ApprovalGrantScopeChat,
+				ChatSessionID:     sessionID,
+				ProjectID:         projectID,
+				ProjectDir:        rootDir,
+				Predicate:         hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: lp.Pattern(), LocalPort: &lp},
+				Title:             hitl.TitleAllowForThisChat,
+				Coverage:          lp.Coverage(),
+				GrantedByPersonID: testutil.HostOwner().ID,
+			}
+			_, grantErr := authority.ApplyGrant(grant)
+			testutil.FailErr(t, "apply port-only grant between prepare and publish", grantErr)
+		},
+	}
+
+	netBroker := &LocalNetworkCheckpointBroker{
+		Checkpoints: hookedCP, Listen: listenRT, Loopback: loopbackRT, Authority: authority,
+		Posture: func(string) gate.Posture { return gate.PostureStrict },
+	}
+	var invocations atomic.Int32
+	registry := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register command", registry.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		invocations.Add(1)
+		return "ok", nil
+	}))
+	executor := toolexecution.NewExecutor(nil, registry, "implement")
+	executor.Approvals.SetCheckpointManager(t.Context(), hookedCP, authority)
+	executor.Boundary.SetSessionListenGrant(func(_ context.Context, session, _ string) (bool, []uint16) {
+		return listenRT.SessionPorts(session)
+	})
+	executor.Boundary.SetSessionLoopbackGrant(func(_ context.Context, session, _ string) (bool, []uint16) {
+		return loopbackRT.SessionPorts(session)
+	})
+	executor.Capabilities.SetLocalNetworkGate(netBroker)
+
+	database := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProject(t, database, projectID)
+	testdbseed.InsertSession(t, database, sessionID, projectID)
+	values := credentialstoretest.Open(t, credentialstore.Slot{
+		Path:      filepath.Join(t.TempDir(), credentialstore.VaultBasename),
+		Namespace: credentialstore.NamespaceManagedSecrets, Context: "port grant secret test",
+	}, func(string) bool { return true })
+	service := secretcap.NewWithStore(database, values, nil)
+	meta, err := service.CreateSettingsSecret(t.Context(), secretcap.CreateSettingsSecretRequest{
+		ProjectID: projectID, PersonID: testdbseed.OwnerID(t, database), OperationID: "fixture-secret",
+		Name: "Service password", Purpose: "local service", Value: "port-grant-secret-value",
+	})
+	testutil.FailErr(t, "create managed secret", err)
+	matcher, err := secretmatch.BuildMatcher()
+	testutil.FailErr(t, "build secret matcher", err)
+	fingerprinter, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("k", 32)))
+	testutil.FailErr(t, "build fingerprinter", err)
+	matcher.SetFingerprinter(fingerprinter)
+	executor.Secrets.SetSecretResolver(service)
+	executor.Secrets.SetSecretMatcher(matcher)
+
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: projectID, ToolCallID: "call-real-secret", Agent: "implement"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: rootDir, IsPrimary: true}}, ActiveRootID: "root"},
+	}
+	args := map[string]any{
+		"command":            "curl --password " + meta.Reference,
+		"capability_request": map[string]any{"loopback_connect": map[string]any{"ports": []any{5432}}},
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, invokeErr := executor.Invoke(t.Context(), "command", args, tc)
+		done <- invokeErr
+	}()
+
+	testutil.WaitFor(t, "secret approval card opens after port-only grant", func() bool { return baseCP.count() >= 1 })
+	if invocations.Load() != 0 {
+		t.Fatalf("command executed %d times before secret card was answered", invocations.Load())
+	}
+	baseCP.mu.Lock()
+	secretReq := baseCP.requests[0]
+	baseCP.mu.Unlock()
+	if !slices.ContainsFunc(secretReq.ApprovalPlan.Subject.Targets, func(target hitl.ApprovalTarget) bool {
+		return target.Kind == api.ApprovalTargetKindSecret
+	}) {
+		t.Fatalf("opened card omitted secret target: %+v", secretReq.ApprovalPlan.Subject.Targets)
+	}
+
+	baseCP.resolve("cp-1", &hitl.CheckpointResponse{
+		Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true},
+	})
+	if invokeErr := <-done; invokeErr != nil {
+		t.Fatalf("Invoke after secret approval failed: %v", invokeErr)
+	}
+	if invocations.Load() != 1 {
+		t.Fatalf("invocations after secret approval = %d, want 1", invocations.Load())
+	}
 }

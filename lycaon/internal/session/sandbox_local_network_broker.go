@@ -169,10 +169,14 @@ func (b *LocalNetworkCheckpointBroker) AwaitListen(ctx context.Context, in tools
 	if err != nil || !resolved.Answered {
 		return tools.LocalListenResult{}, err
 	}
+	if resolved.AuthorizationSource == sandboxAskAuthExistingGrant {
+		_, covered := b.listenAuthorized(rootSessionID, in.ProjectID, ports)
+		return tools.LocalListenResult{Authorized: true, Ports: covered}, nil
+	}
 	return tools.LocalListenResult{
 		Raised: resolved.Raised, Authorized: resolved.Authorized, Denied: resolved.Denied,
 		DenialCause: resolved.DenialCause, ApprovalResolvedBy: resolved.ResolvedBy,
-		SecretApproved: resolved.Authorized && in.SecretPermission != nil,
+		SecretApproved: resolved.secretApprovedByCard(in.SecretPermission),
 		Ports:          ports, UserGuidance: resolved.UserGuidance,
 	}, nil
 }
@@ -246,11 +250,15 @@ func (b *LocalNetworkCheckpointBroker) AwaitLoopback(ctx context.Context, in too
 	if err != nil || !resolved.Answered {
 		return tools.LoopbackConnectResult{}, err
 	}
+	if resolved.AuthorizationSource == sandboxAskAuthExistingGrant {
+		_, covered := b.loopbackAuthorized(rootSessionID, in.ProjectID, ports)
+		return tools.LoopbackConnectResult{Authorized: true, Ports: covered}, nil
+	}
 	return tools.LoopbackConnectResult{
 		InvocationOnly: resolved.OptionID == localPortOnceOption,
 		Raised:         resolved.Raised, Authorized: resolved.Authorized, Denied: resolved.Denied,
 		DenialCause: resolved.DenialCause, ApprovalResolvedBy: resolved.ResolvedBy,
-		SecretApproved: resolved.Authorized && in.SecretPermission != nil,
+		SecretApproved: resolved.secretApprovedByCard(in.SecretPermission),
 		Ports:          ports, UserGuidance: resolved.UserGuidance,
 	}, nil
 }
@@ -338,10 +346,13 @@ func (b *LocalNetworkCheckpointBroker) AwaitCombined(ctx context.Context, in too
 	if err != nil || !resolved.Answered {
 		return tools.LocalNetworkResult{}, err
 	}
+	if resolved.AuthorizationSource == sandboxAskAuthExistingGrant {
+		return tools.LocalNetworkResult{Authorized: true}, nil
+	}
 	return tools.LocalNetworkResult{
 		Raised: resolved.Raised, Authorized: resolved.Authorized, Denied: resolved.Denied,
 		DenialCause: resolved.DenialCause, ApprovalResolvedBy: resolved.ResolvedBy,
-		SecretApproved: resolved.Authorized && in.SecretPermission != nil,
+		SecretApproved: resolved.secretApprovedByCard(in.SecretPermission),
 		UserGuidance:   resolved.UserGuidance,
 	}, nil
 }
