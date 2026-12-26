@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sync"
 
 	"github.com/google/uuid"
@@ -216,9 +217,12 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 		return Binding{}, fmt.Errorf("prepare lane generation %d: %w", generation, err)
 	}
 	if hadLane && previous.Root != "" && previous.Root != root {
-		// Retention refuses a branch that holds the only copy of a result
-		// or unsettled work; the lane has already moved on either way.
-		_ = s.workspaces.EvictWorkerBranch(context.WithoutCancel(ctx), previous.Root)
+		// The old preparation no longer holds this folder, but an earlier
+		// job can still need it even when there is no checkpoint journal.
+		refs, err := s.records.ReferencedBranchNames(ctx)
+		if _, held := refs[filepath.Base(previous.Root)]; err == nil && !held {
+			_ = s.workspaces.EvictWorkerBranch(context.WithoutCancel(ctx), previous.Root)
+		}
 	}
 	return Binding{Root: root, Generation: generation, Action: sel.Action}, nil
 }
