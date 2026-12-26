@@ -22,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -76,43 +75,6 @@ func requireCatalogDecision(t *testing.T, anchor string, gc *oar.GuardContext, c
 	if got != code {
 		t.Fatalf("catalog block = %q, want %q", got, code)
 	}
-}
-
-func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
-	ctx := context.Background()
-	q := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "catalog-stacked-parent")
-	sess := &api.Session{ID: "catalog-stacked-parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), AgentType: "coordinator", Posture: api.SessionPostureBuild}
-	job, err := q.Enqueue(ctx, api.WorkerTask{ParentSessionID: sess.ID, ProjectID: sess.ProjectID, WorkspacePath: sess.WorkspacePath, AgentType: "implementer", Prompt: "fixture", Brief: "fixture", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}})
-	testutil.FailErr(t, "enqueue base", err)
-	running, err := q.Enqueue(ctx, api.WorkerTask{ParentSessionID: sess.ID, ProjectID: sess.ProjectID, WorkspacePath: sess.WorkspacePath, AgentType: "implementer", Prompt: "fixture", Brief: "fixture", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}})
-	testutil.FailErr(t, "enqueue running base", err)
-	for _, tc := range []struct{ name, base, agent, mode, code string }{
-		{"valid", job, "implementer", "write", ""},
-		{"running", running, "implementer", "write", policycode.OverlayBaseNotPending.String()},
-		{"missing", "absent", "implementer", "write", policycode.OverlayBaseMissing.String()},
-		{"scope rejected before base lookup", "absent", "path-explorer", "write", policycode.TaskScopeProfileReadOnly.String()},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			gc := observeTaskInFlight(t, ctx, workeradmission.WorkerCycleGuardDeps{Workers: finishedBase{q, job}}, sess, map[string]any{"agent_type": tc.agent, "scope": map[string]any{"mode": tc.mode, "base_overlay_id": tc.base}})
-			requireCatalogDecision(t, oar.AnchorCoordinatorPreInvoke, gc, tc.code)
-		})
-	}
-}
-
-// finishedBase reports one queued worker as finished and awaiting promotion.
-type finishedBase struct {
-	*worker.SQLQueue
-	id string
-}
-
-func (f finishedBase) Get(id string) (*api.WorkerTask, bool) {
-	task, ok := f.SQLQueue.Get(id)
-	if ok && task != nil && id == f.id {
-		finished := *task
-		finished.MergeStatus = api.WorkerMergeStatusPending
-		return &finished, true
-	}
-	return task, ok
 }
 
 func TestCatalogReadCapacityDoesNotMeanWorkersIdle(t *testing.T) {

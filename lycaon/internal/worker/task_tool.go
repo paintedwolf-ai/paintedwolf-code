@@ -54,9 +54,13 @@ type ReviewBinder interface {
 	ReviewStarted(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, subject workerrecords.ReviewSubject) error
 }
 
-// IdentityResolver supplies the same plan source to task admission and execution.
+// IdentityResolver reads the same sources at admission and again at execution.
 func (d TaskToolDeps) IdentityResolver() workeradmission.TaskIdentityResolver {
-	return workeradmission.TaskIdentityResolver{WorkflowWork: d.resolveWorkflowWork}
+	return workeradmission.TaskIdentityResolver{
+		WorkflowWork: d.resolveWorkflowWork,
+		Result:       d.WorkerRecords.Result,
+		ReadTask:     d.Queue.ReadTask,
+	}
 }
 
 func (d TaskToolDeps) resolveWorkflowWork(ctx context.Context, sessionID, workID string) (spawn.WorkflowWork, bool, error) {
@@ -111,7 +115,10 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		}
 		prompt := spawn.FormatCharter(brief)
 		files := parseTaskFilesArg(args)
-		normalizedScope := identity.Scope
+		normalizedScope, rejection := identity.JobScope(tctx.Identity.SessionID)
+		if rejection != nil {
+			return "", rejection
+		}
 		scopePtr := &normalizedScope
 		name, err := workerNameArg(args)
 		if err != nil {
@@ -126,7 +133,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		if err != nil {
 			return "", err
 		}
-		if after, err = resolveTaskAddresses(ctx, deps, tctx, after, scopePtr); err != nil {
+		if after, err = resolveTaskPrerequisites(ctx, deps, tctx, after); err != nil {
 			return "", err
 		}
 		jobID := uuid.NewString()
