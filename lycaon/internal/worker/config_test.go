@@ -10,6 +10,7 @@ import (
 	"testing/fstest"
 
 	"github.com/lycaon/lycaon/config"
+	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
@@ -168,12 +169,22 @@ func TestWorkerPolicyFeedbackSurvivesQueueReopen(t *testing.T) {
 }
 
 func TestWorkersConfigRequiresWaitDetail(t *testing.T) {
-	for _, input := range []string{"{}", "wait: {instructions_unreadable: '  '}"} {
-		restore := config.UseFS(fstest.MapFS{string(config.Workers): &fstest.MapFile{Data: []byte(input)}})
-		_, err := LoadWorkersConfig()
-		restore()
-		if err == nil {
-			t.Fatal("worker configuration accepted without a wait detail")
-		}
+	data, err := config.Read(config.Workers)
+	testutil.FailErr(t, "read shipped workers", err)
+	var cfg map[string]any
+	testutil.FailErr(t, "decode shipped workers", config.DecodeYAML(data, &cfg))
+	reports := cfg["wait"].(map[string]any)
+	for key, report := range reports {
+		t.Run(key, func(t *testing.T) {
+			reports[key] = "  "
+			defer func() { reports[key] = report }()
+			input, err := yaml.Marshal(cfg)
+			testutil.FailErr(t, "encode incomplete workers", err)
+			restore := config.UseFS(fstest.MapFS{string(config.Workers): &fstest.MapFile{Data: input}})
+			defer restore()
+			if _, err := LoadWorkersConfig(); err == nil {
+				t.Fatalf("accepted blank wait report %q", key)
+			}
+		})
 	}
 }

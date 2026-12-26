@@ -193,7 +193,7 @@ type waitMatchInput struct {
 	// RefusalHandles are commands watched through a watch, whose refusal
 	// alone ends the wait.
 	RefusalHandles []string
-	// WorkerHandles narrows next_worker_done to the named task ids.
+	// WorkerHandles narrows next_worker_done to selected worker names and standalone job IDs.
 	WorkerHandles []string
 	// WholeSet is the authoritative parent-scoped whole-set projection.
 	WholeSet          workeroutcomes.WholeSetProjection
@@ -323,7 +323,6 @@ func normalizeProcessHandles(handles []string) []string {
 	return out
 }
 
-// handleMatches reports whether completed is selected; no handles select all.
 // workerHandle is how a wait names the worker running job: its name, or the
 // job itself for a job that runs no worker round.
 func (in waitMatchInput) workerHandle(job string) string {
@@ -333,6 +332,7 @@ func (in waitMatchInput) workerHandle(job string) string {
 	return strings.TrimSpace(job)
 }
 
+// handleMatches reports whether completed is selected; no handles select all.
 func handleMatches(wanted []string, completed string) bool {
 	if len(wanted) == 0 {
 		return true

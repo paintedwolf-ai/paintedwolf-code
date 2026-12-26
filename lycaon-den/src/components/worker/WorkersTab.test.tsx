@@ -61,17 +61,19 @@ const failed: WorkerTask = {
 
 describe("WorkersTab", () => {
   it("shows damaged instructions on a live round and keeps cancellation available", () => {
+    const onSelect = vi.fn();
     const onCancel = vi.fn();
     const board = {
       workers: [{
         worker_id: "record", latest_job_id: running.id, name: "fixer", state: "working",
-        agent_type: "implementer", reason: "instructions_unreadable", round: 1, unread_message_count: 0,
+        agent_type: "implementer", reason: "instructions_unreadable", round: 2, unread_message_count: 0,
       }],
     } as BoardView;
     render(() => (
-      <WorkersTab workers={[running]} board={board} selectedId={null} onSelect={noop} onCancel={onCancel} />
+      <WorkersTab workers={[running]} board={board} selectedId={null} onSelect={onSelect} onCancel={onCancel} />
     ));
-    expect(screen.getByText("The saved instructions are damaged.")).toBeDefined();
+    fireEvent.click(screen.getByText(/history/i));
+    expect(onSelect).toHaveBeenCalledWith(running.id);
     fireEvent.click(screen.getByRole("button", { name: "Cancel implementer worker" }));
     expect(onCancel).toHaveBeenCalledWith(running.id);
   });

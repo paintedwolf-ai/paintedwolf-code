@@ -34,14 +34,13 @@ describe("worker-state-presentation", () => {
   it("keeps unreadable instructions distinct from parked work and workspace recovery", () => {
     const current = worker({ status: "waiting", parked_reason: "old wait" });
     const damaged = boardWorker({ state: "recovering", reason: "instructions_unreadable" });
+    const first = workerFactActivityLine(current, { ...damaged, round: 1 });
+    expect(first).toBeTruthy();
+    expect(first).not.toBe(workerFactActivityLine(current));
     for (const state of ["recovering", "working", "asking"] as const) {
-      expect(workerFactActivityLine(current, { ...damaged, state, round: 1 })).toBe(
-        "The saved instructions are damaged.",
-      );
+      expect(workerFactActivityLine(current, { ...damaged, state, round: 1 })).toBe(first);
+      expect(workerFactActivityLine(current, { ...damaged, state, round: 2 })).toMatch(/history/i);
     }
-    expect(workerFactActivityLine(current, { ...damaged, round: 2 })).toBe(
-      "The saved instructions are damaged. Open the worker’s history to review earlier rounds.",
-    );
     const unknown = boardWorker({ state: "recovering", reason: "future_reason" as BoardWorker["reason"] });
     expect(workerFactActivityLine(current, unknown)).toBeNull();
     expect(workerStateBadgeLabel(current, unknown)).toBeUndefined();

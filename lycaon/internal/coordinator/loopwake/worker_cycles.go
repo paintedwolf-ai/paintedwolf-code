@@ -111,8 +111,8 @@ func (l *WorkerCycles) WorkerCycleIsIdle(ctx context.Context, sessionID string) 
 }
 
 // workerWakeProjectionAdmissible reports whether a whole-set projection admits
-// ordinary coordinator wakes (either the cycle is satisfied or an actionable
-// decision or prerequisite interrupt is open). Strict idle checks (quiescence
+// ordinary coordinator wakes (the cycle is satisfied, a decision is pending,
+// instructions are damaged or a prerequisite needs action). Strict idle checks (quiescence
 // and timer disarm) continue to use workerCycleIdle (proj.Satisfied only).
 func workerWakeProjectionAdmissible(proj workeroutcomes.WholeSetProjection) bool {
 	return proj.Satisfied || proj.InterruptReason.Interrupts()
