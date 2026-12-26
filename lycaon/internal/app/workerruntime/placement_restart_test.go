@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -111,11 +112,14 @@ func TestPlacedWorkerPreparationRestart(t *testing.T) {
 }
 
 func restartAtEachWrite(t *testing.T, volume *testvolume.Volume) {
-	steps := []string{"reservation", "tree", "meta-dir", "layout", "snapshot", "complete", "checkpoint"}
+	steps := []string{"reservation", "tree", "meta-dir", "layout", "snapshot", "complete", "changed", "checkpoint"}
 	if volume != nil {
 		steps = append(steps, "mirror-dir", "mirror")
 	}
 	for _, owner := range []string{"lane", "job"} {
+		if owner == "job" {
+			steps = append(steps, "replaced")
+		}
 		for _, step := range steps {
 			t.Run(owner+"/"+step, func(t *testing.T) {
 				project := t.TempDir()
@@ -125,13 +129,23 @@ func restartAtEachWrite(t *testing.T, volume *testvolume.Volume) {
 				f := restartFixture(t, project)
 				id, claim := restartClaim(t, f, owner)
 				root := seedPreparation(t, f, id, step, volume != nil)
+				if step == "replaced" {
+					testutil.FailErr(t, "move preparation", os.Rename(root, root+".original"))
+					testutil.FailErr(t, "replace tree", os.Mkdir(root, 0o700))
+					testutil.FailErr(t, "edit replacement", os.WriteFile(filepath.Join(root, "app.txt"), []byte("replacement"), 0o600))
+				}
 				f.boot()
 				recovered, err := claim(false)
-				if owner == "job" && step == "checkpoint" {
+				if owner == "job" && (step == "checkpoint" || step == "changed" || step == "replaced") {
 					if !errors.Is(err, workspace.ErrBranchRetained) {
-						t.Fatalf("checkpoint accepted: %v", err)
+						t.Fatalf("%s accepted: %v", step, err)
 					}
-					assertBranchBytes(t, root, "interrupted")
+					if step == "replaced" {
+						assertBranchBytes(t, root, "replacement")
+						assertBranchBytes(t, root+".original", "interrupted")
+					} else {
+						assertBranchBytes(t, root, "interrupted")
+					}
 					return
 				}
 				testutil.FailErr(t, "reclaim without sweep", err)
@@ -139,7 +153,7 @@ func restartAtEachWrite(t *testing.T, volume *testvolume.Volume) {
 					if recovered == root || (enginepaths.WorkerPlacementFolderOf(recovered) != "") != (volume != nil) {
 						t.Fatalf("expected a fresh lane on the project disk, got %s after %s", recovered, root)
 					}
-					if step == "snapshot" || step == "complete" || step == "checkpoint" {
+					if step == "snapshot" || step == "changed" || step == "checkpoint" {
 						assertBranchBytes(t, root, "interrupted")
 					}
 					if step == "checkpoint" {
@@ -153,7 +167,15 @@ func restartAtEachWrite(t *testing.T, volume *testvolume.Volume) {
 				} else if recovered != root {
 					t.Fatalf("recovered %s, want %s", recovered, root)
 				}
-				assertBranchBytes(t, root, "trunk\n")
+				if step == "complete" {
+					assertBranchBytes(t, root, "edited")
+					assertBranchFile(t, root, "added", "new")
+					if _, err := os.Lstat(filepath.Join(root, "deleted")); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("deleted file came back: %v", err)
+					}
+				} else {
+					assertBranchBytes(t, root, "trunk\n")
+				}
 				testutil.FailErr(t, "edit after binding", os.WriteFile(filepath.Join(root, "app.txt"), []byte("bound"), 0o600))
 				f.boot()
 				again, err := claim(true)
@@ -169,7 +191,12 @@ func restartAtEachWrite(t *testing.T, volume *testvolume.Volume) {
 
 func assertBranchBytes(t *testing.T, root, want string) {
 	t.Helper()
-	got, err := os.ReadFile(filepath.Join(root, "app.txt"))
+	assertBranchFile(t, root, "app.txt", want)
+}
+
+func assertBranchFile(t *testing.T, root, name, want string) {
+	t.Helper()
+	got, err := os.ReadFile(filepath.Join(root, name))
 	if err != nil || string(got) != want {
 		t.Fatalf("branch file %q, want %q: %v", got, want, err)
 	}
@@ -205,6 +232,22 @@ func restartClaim(t *testing.T, f *engineFixture, owner string) (string, func(bo
 
 func seedPreparation(t *testing.T, f *engineFixture, id, step string, placed bool) string {
 	t.Helper()
+	if step == "complete" {
+		deleted := filepath.Join(f.project, "deleted")
+		testutil.FailErr(t, "seed file to delete", os.WriteFile(deleted, []byte("old"), 0o600))
+		roots := []projectroot.RootRef{{ID: fixtureRootID, Label: filepath.Base(f.project), Path: f.project, IsPrimary: true}}
+		binding, _, err := f.engine.Workspace.CreateWorkerBranch(t.Context(), roots, fixtureRootID, id)
+		testutil.FailErr(t, "finish copy before publishing the binding", err)
+		if (enginepaths.WorkerPlacementFolderOf(binding.Root) != "") != placed {
+			t.Fatalf("wrong disk for %s", binding.Root)
+		}
+		assertBranchBytes(t, binding.Root, "trunk\n")
+		assertBranchFile(t, binding.Root, "deleted", "old")
+		testutil.FailErr(t, "edit project", os.WriteFile(filepath.Join(f.project, "app.txt"), []byte("edited"), 0o644))
+		testutil.FailErr(t, "remove project file", os.Remove(deleted))
+		testutil.FailErr(t, "add project file", os.WriteFile(filepath.Join(f.project, "added"), []byte("new"), 0o600))
+		return binding.Root
+	}
 	d, err := workerplacement.Decide(t.Context(), workerplacement.Request{
 		StateRoot: f.stateRoot, StateBranches: f.engine.BranchRoot, ProjectKey: enginepaths.ProjectKey(f.project), JobID: id,
 		AttachedRoots: []string{f.project}, SourceRoots: []string{f.project},
@@ -239,13 +282,16 @@ func seedPreparation(t *testing.T, f *engineFixture, id, step string, placed boo
 	if step == "meta-dir" {
 		return root
 	}
+	meta.Preparing, err = fspath.EntryIdentity(root)
+	testutil.FailErr(t, "identify preparation", err)
 	testutil.FailErr(t, "write layout", workspace.WriteJobMeta(dir, meta))
 	if step == "layout" {
 		return root
 	}
 	testutil.FailErr(t, "partial snapshot", os.WriteFile(filepath.Join(root, "app.txt"), []byte("interrupted"), 0o600))
-	if step == "complete" || step == "checkpoint" {
-		meta.SnapshotComplete = step == "complete"
+	if step == "changed" || step == "checkpoint" {
+		meta.Preparing = ""
+		meta.SnapshotComplete = step == "changed"
 		if step == "checkpoint" {
 			meta.LastPublishedCheckpointID = "retained"
 		}

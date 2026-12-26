@@ -265,8 +265,8 @@ func (m *Manager) settleBranchRuntime(ctx context.Context, root string, removal 
 	}
 	view, recorded, err := recordedViewForBranch(coord, m.stateRoot, jobID, root, adapter.LoadRecordedConnections)
 	if errors.Is(err, errMissingIdentity) && removal != nil && removal.preparing != "" {
-		// The creating call still holds the provision lock. Its claim
-		// coordinator owns any failed adapter cleanup.
+		// The provision lock and the recorded directory identity tie
+		// this unfinished view to the preparation being discarded.
 		err = nil
 	}
 	if err != nil {
