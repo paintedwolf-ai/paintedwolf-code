@@ -89,7 +89,7 @@ func TestCoordinationRecordsRuleSupportsDenyAndAsk(t *testing.T) {
 	if loadErr != nil {
 		t.Fatalf("NewApprovalStoreAt(coordination ask) = %v, want nil", loadErr)
 	}
-	if got := EvaluateRecordsRules(store.Config().Rules, recordrelations.CoordinationKind); got != ApprovalEffectAsk {
+	if got := EvaluateRecordsRules(store.GlobalRules(), recordrelations.CoordinationKind); got != ApprovalEffectAsk {
 		t.Fatalf("loaded device store coordination effect = %q, want ask", got)
 	}
 	gate := NewRuleApprovalGate(store, emptySources())
