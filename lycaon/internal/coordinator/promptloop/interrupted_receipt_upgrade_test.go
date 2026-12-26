@@ -8,17 +8,21 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/store"
+	anchortestsetup "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestUpgradedReleasedChatAgreesOnInterruptedAndNeverStartedReceipts(t *testing.T) {
+	anchortestsetup.Install()
+	t.Cleanup(func() { anchor.SetDefaultRegistry(nil) })
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "upgrade-corpus", "1.0.2", "store.db"))
 	testutil.FailErr(t, "read released 1.0.2 store", err)
 	path := filepath.Join(t.TempDir(), "store.db")
