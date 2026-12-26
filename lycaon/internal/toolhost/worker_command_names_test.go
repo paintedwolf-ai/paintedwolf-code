@@ -9,11 +9,29 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/call"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+type pathEvidence struct {
+	hitl.ApprovalGate
+	reviews, files []string
+}
+
+func (p *pathEvidence) Evaluate(ctx context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult,error) {
+	p.files = append(p.files, fmt.Sprintf("files=%q resolved=%q", action.Invocation.Files, action.Invocation.ResolvedFiles))
+	for i, change := range action.Mutations.FileChanges {
+		p.reviews = append(p.reviews, action.Invocation.Files[i]+"=>"+change.Path)
+	}
+	return p.ApprovalGate.Evaluate(ctx,action)
+}
 
 type activeWorker struct{ task *api.WorkerTask }
 
@@ -40,16 +58,19 @@ func TestWorkerCommandNames(t *testing.T) {
 				t.Cleanup(coordinator.Close)
 				coordinator.SetCalls(calls)
 				coordinator.SetTasks(activeWorker{&api.WorkerTask{ID:"job",Status:api.WorkerStatusRunning,Scope:&api.TaskScope{Mode:api.TaskScopeModeWrite}}})
-				var reviews []string
+				store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(),"approvals.yaml"))
+				testutil.FailErr(t,"approval policy",err)
+				gate := &pathEvidence{ApprovalGate:settings.NewRuleApprovalGate(store,settingstest.EmptySources())}
+				exec := f.Runtime.Executor
+				exec.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Runtime.Boundary),gate))
+				exec.Approvals.SetCheckpointManager(t.Context(),nil,gate)
+				defer func(){testutil.FailErr(t,"release approval resolver",exec.Approvals.ReleaseEgressResolver(t.Context()))}()
 				f.Context = func(_ string, tc *tools.ToolContext) {
 					tc.Source.SourceWorkspaceKind, tc.Identity.WorkerJobID = api.SourceWorkspaceKindWorker, "job"
 					tc.Identity.HandoffSessionID,tc.Identity.HandoffAgentID = f.Session,"job"
 					tc.Source.WorkerBranchRoot, tc.Source.BranchWorkspace = branch, testutil.CompleteBranchWorkspace{}
 					tc.Source.WorkerCoord = coordinator
-					tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
-						for _, c := range changes { reviews = append(reviews, c.Path+"=>"+c.Preview.Path) }
-						return nil
-					}
+
 				}
 				args := map[string]any{"command":tt.command}
 				if cwd!="" {args["cwd"]=cwd}
@@ -76,12 +97,13 @@ func TestWorkerCommandNames(t *testing.T) {
 					if b,e:=os.ReadFile(filepath.Join(d,"z"));e!=nil||string(b)!="original"{t.Errorf("cwd=%q sibling z in %q is %q (%v)",cwd,name,b,e)}
 					if name!=cwd {if b,e:=os.ReadFile(filepath.Join(d,tt.name));e!=nil||string(b)!="other"{t.Errorf("cwd=%q sibling in %q is %q (%v)",cwd,name,b,e)}}
 				}
+				reviews:=gate.reviews
 				ok:=readErr==nil && string(body)==tt.after && result.Status==0
 				if tt.key=="input" { ok=ok&&result.Stdout==tt.before } else {
 					rel:=filepath.Join(cwd,tt.name)
 					ok=ok&&len(touches)==1&&touches[0]==rel&&len(reservations)==1&&reservations[0]==rel&&len(reviews)==1&&strings.HasPrefix(reviews[0],dest+"=>")
 				}
-				if !ok {t.Errorf("cmd=%q cwd=%q status=%d stdout=%q stderr=%q got=%q read=%v touches=%q reservations=%q reviews=%q",tt.command,cwd,result.Status,result.Stdout,result.Stderr,body,readErr,touches,reservations,reviews)}
+				if !ok {t.Errorf("cmd=%q cwd=%q status=%d stdout=%q stderr=%q got=%q read=%v touches=%q reservations=%q reviews=%q action=%q",tt.command,cwd,result.Status,result.Stdout,result.Stderr,body,readErr,touches,reservations,reviews,gate.files)}
 			})
 		}
 	}
