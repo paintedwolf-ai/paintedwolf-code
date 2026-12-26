@@ -2,7 +2,6 @@ package privategit
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -146,9 +145,8 @@ func lookupManagerView(mgr *Manager, rootOrBranchDir, workerID string) (*managed
 	return nil, false, nil
 }
 
-// PrepareViewGitOperation ensures private Git metadata is initialized on first use for an
-// active worker view, synchronizes layeredfs.Core overlay changes into the private worktree
-// stage before a Git operation, and returns a finish callback to sync worktree mutations back.
+// PrepareViewGitOperation opens the worker's private repository. The finish
+// callback retains Git objects. The adapter alone captures working files.
 func PrepareViewGitOperation(
 	ctx context.Context,
 	rootOrBranchDir, workerID string,
@@ -210,15 +208,11 @@ func prepareManagedViewOperation(
 			})
 		}
 	}
-	if err := syncCoreOverlayToWorktree(view); err != nil {
-		return "", noop, true, err
-	}
-	before := captureWorktreeMutationBaseline(view, view.worktreeDir)
 	finish := func() error {
-		overlayErr := syncViewGitOverlay(view)
-		syncErr := syncWorktreeMutationsToCore(view, ".", before)
-		retainErr := retainNewPrivateObjects(ctx, mgr, view, ".")
-		return errors.Join(overlayErr, syncErr, retainErr)
+		if err := syncViewGitOverlay(view); err != nil {
+			return err
+		}
+		return retainNewPrivateObjects(ctx, mgr, view, ".")
 	}
 	return view.worktreeDir, finish, true, nil
 }

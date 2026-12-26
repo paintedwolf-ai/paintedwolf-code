@@ -35,7 +35,7 @@ func (m *Manager) InitRepo(ctx context.Context, viewID, repoRel string) (InitMet
 }
 
 func syncViewGitOverlay(view *managedView) error {
-	if view == nil || view.syncer == nil {
+	if view == nil || view.materialized || view.syncer == nil {
 		return nil
 	}
 	type repoDir struct {

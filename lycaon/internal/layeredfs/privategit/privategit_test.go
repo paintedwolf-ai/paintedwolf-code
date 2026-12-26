@@ -123,10 +123,10 @@ func TestOperationSuiteMountedAndMaterialized(t *testing.T) {
 			_, err = exec.Run(t.Context(), ".", "stash", "pop")
 			testutil.FailErr(t, "git stash pop", err)
 
-			// 4. revert HEAD (reverts the worker commit and updates staged.txt in Core).
+			// 4. revert HEAD (reverts the worker commit and updates staged.txt in the worktree).
 			_, err = exec.Run(t.Context(), ".", "revert", "--no-edit", "HEAD")
 			testutil.FailErr(t, "git revert HEAD", err)
-			revertedBytes, err := core.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "staged.txt"})
+			revertedBytes, err := os.ReadFile(workerFile(t, mgr, viewID, "staged.txt"))
 			testutil.FailErr(t, "read staged.txt after revert", err)
 			if string(revertedBytes) != "staged-base\n" {
 				t.Fatalf("expected reverted staged.txt content, got %q", string(revertedBytes))
@@ -135,7 +135,7 @@ func TestOperationSuiteMountedAndMaterialized(t *testing.T) {
 			// 5. switch & checkout across branches.
 			_, err = exec.Run(t.Context(), ".", "switch", "-c", "worker-feature")
 			testutil.FailErr(t, "git switch -c worker-feature", err)
-			_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "feature.txt"}, []byte("feature-work\n"), 0o644)
+			err = os.WriteFile(workerFile(t, mgr, viewID, "feature.txt"), []byte("feature-work\n"), 0o644)
 			testutil.FailErr(t, "write feature.txt", err)
 			_, err = exec.Run(t.Context(), ".", "add", "feature.txt")
 			testutil.FailErr(t, "git add feature.txt", err)
