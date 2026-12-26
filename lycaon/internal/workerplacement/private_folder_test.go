@@ -137,6 +137,9 @@ func TestPlacementSaveFailureCannotSelectAnotherAddress(t *testing.T) {
 	if !errors.Is(err, errReservation) || !errors.Is(err, os.ErrPermission) || decision.Base != "" {
 		t.Fatalf("failed registry save yielded decision=%+v err=%v", decision, err)
 	}
+	if _, err := os.Lstat(filepath.Join(volume.Root, enginepaths.WorkerPlacementDirName(os.Getuid(), state))); !os.IsNotExist(err) {
+		t.Errorf("created a folder before recording it: %v", err)
+	}
 	req.Probe = func(context.Context, string) (bool, error) { return true, nil }
 	next, err := atVolumeRoot(t.Context(), req, req.StateBranches, volume)
 	testutil.FailErr(t, "reserve after restoring access", err)

@@ -218,3 +218,42 @@ func TestPlacementLeavesAnUnclaimedJobDirectory(t *testing.T) {
 		t.Fatalf("lost folder identity or retained a finished job: %+v", registry)
 	}
 }
+
+func TestPlacementRefusesUnrecordedPrivateDirectory(t *testing.T) {
+	for _, staged := range []bool{false, true} {
+		state := t.TempDir()
+		volume := Volume{Root: t.TempDir()}
+		path := filepath.Join(volume.Root, enginepaths.WorkerPlacementDirName(os.Getuid(), state))
+		testutil.FailErr(t, "plant private directory", os.Mkdir(path, 0o700))
+		tmp := filepath.Join(path, "."+markerFileName+".0123456789abcdef01234567.tmp")
+		if staged {
+			testutil.FailErr(t, "plant staging file", os.WriteFile(tmp, []byte("not ours"), 0o600))
+		}
+		before, err := os.Lstat(path)
+		testutil.FailErr(t, "identify private directory", err)
+		req := testRequest(state, "worker")
+		req.Probe = func(context.Context, string) (bool, error) { return true, nil }
+		decision, err := atVolumeRoot(t.Context(), req, req.StateBranches, volume)
+		testutil.FailErr(t, "choose another location", err)
+		if decision.Base != req.StateBranches || decision.Clonable || decision.Reason == ReasonVolumeRootReadOnly || decision.Reason == "" {
+			t.Errorf("private directory staged=%t: %+v", staged, decision)
+		}
+		if _, err := reserve(t.Context(), testRequest(state, "next"), path, KindOutsideRoots); err == nil || unwritable(err) {
+			t.Errorf("outside-root refusal staged=%t: %v", staged, err)
+		}
+		if current, err := os.Lstat(path); err != nil || !os.SameFile(before, current) {
+			t.Errorf("replaced private directory: %v", err)
+		}
+		if staged {
+			if data, err := os.ReadFile(tmp); err != nil || string(data) != "not ours" {
+				t.Errorf("changed foreign staging file: %q err=%v", data, err)
+			}
+		}
+		if _, err := os.Lstat(filepath.Join(path, markerFileName)); !os.IsNotExist(err) {
+			t.Errorf("unexpected marker: %v", err)
+		}
+		if registry, err := Load(state); err != nil || len(registry.Folders) != 0 || len(registry.Branches) != 0 {
+			t.Errorf("adopted a foreign directory: %+v err=%v", registry, err)
+		}
+	}
+}
