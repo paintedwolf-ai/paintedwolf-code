@@ -2,6 +2,7 @@ package inputs_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
@@ -64,7 +65,7 @@ func registryDepsForTests(mgr *workflow.RunManager, blueprintMgr *blueprint.Mana
 		store := mgr.Store
 		base.ChildRunStatus = func(ctx context.Context, childRunID string) (string, error) {
 			child, err := store.Runs.Get(ctx, childRunID)
-			if err == runstate.ErrNotFound || child == nil || !child.Status.IsTerminal() {
+			if errors.Is(err, runstate.ErrNotFound) || child == nil || !child.Status.IsTerminal() {
 				return "", nil
 			}
 			if err != nil {
