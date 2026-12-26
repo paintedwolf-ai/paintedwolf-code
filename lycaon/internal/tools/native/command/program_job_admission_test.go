@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -124,5 +125,21 @@ func TestKillInvalidSignalNamesCommand(t *testing.T) {
 	}
 	if got := reject.Data["command"]; got != "kill" {
 		t.Fatalf("refusal command = %v, want %q", got, "kill")
+	}
+}
+
+func TestAmendCommandAndArgvRejectionCommandName(t *testing.T) {
+	plain := errors.New("plain error")
+	if got := amendCommand(plain, "kill"); got != plain {
+		t.Fatalf("amendCommand(plain) = %v, want %v", got, plain)
+	}
+	orig := &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded}
+	got := argvRejection(toolcontract.CommandSpecification{Name: "grep"}, orig)
+	reject := toolrejection.AsToolReject(got)
+	if reject == nil || reject.Data["command"] != "grep" {
+		t.Fatalf("argvRejection resource refusal = %+v, want command=grep", reject)
+	}
+	if orig.Data != nil {
+		t.Fatalf("original refusal mutated: %+v", orig.Data)
 	}
 }
