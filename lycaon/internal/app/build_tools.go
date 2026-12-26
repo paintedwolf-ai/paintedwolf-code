@@ -239,7 +239,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}
 	workerOps := &workerops.Service{
 		Reader: b.boards.WorkerReader(), Agents: prompts.AgentMutationCapable,
-		Accounted: b.boards.ReleaseAccounted, Release: b.workerRuntime.Queue.ReleaseAdmitted,
+		Release:    b.workerRuntime.Queue.ReleaseAdmitted,
 		WakeParked: b.wakeParkedWorker,
 	}
 	taskDeps := taskToolDeps(b)
@@ -280,7 +280,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		Coord:      b.sessions.Manager.Workers.Workspaces,
 		OnPromoted: b.workerRuntime.NotifyPromotedTask, Projects: b.storage.Projects, Scans: b.scanning.Triggers,
 		SourceLedger: b.storage.SourceLedger, SourceHistory: b.storage.SourceLedger.Walk,
-		DataDir: b.storage.Directory, Accounted: b.boards.ReleaseAccounted,
+		DataDir: b.storage.Directory,
 		Reports: worker.ChangeReportDeps{
 			SourceRuns: b.sessions.Manager.Verification.WorkerSourceRuns,
 			Messages: func(ctx context.Context, childSessionID string) ([]wire.Message, error) {

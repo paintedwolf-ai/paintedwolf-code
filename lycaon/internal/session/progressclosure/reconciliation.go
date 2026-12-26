@@ -3,50 +3,115 @@ package progressclosure
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Reconciliation exposes the settled worker finishes awaiting acknowledgement.
-func (m *Service) Reconciliation(root string) *progress.Reconciliation {
+const unreadableResultReportSummary = "its report couldn't be read"
+
+// Reconciliation queries stored settled, presented, unaccounted worker results
+// for root. A row whose result_json cannot be decoded stays owed under its
+// handle with an unreadable-report description so accounting for it clears it.
+func (m *Service) Reconciliation(ctx context.Context, root string) (*progress.Reconciliation, error) {
 	if m == nil {
-		return nil
+		return nil, nil
 	}
 	root = strings.TrimSpace(root)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	baseline, armed := m.baselines.Load(root)
-	if !armed {
-		return nil
+	if root == "" {
+		return nil, nil
 	}
-	jobs := slices.Clone(baseline.JobIDs)
+	rows, err := m.accounts.ListPresentedUnaccountedSucceeded(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	var (
+		jobs        []string
+		settled     []string
+		unaccounted []progress.UnaccountedResult
+	)
+	for _, row := range rows {
+		summary, include := decodeRowSummary(row)
+		if !include {
+			continue
+		}
+		jobs = append(jobs, row.JobID)
+		detail := strings.TrimSpace(row.Brief)
+		if summary == unreadableResultReportSummary {
+			detail = unreadableResultReportSummary
+		}
+		if entry := formatSettledEntry(row.WorkerName, row.AgentType, detail); entry != "" {
+			settled = append(settled, entry)
+		}
+		unaccounted = append(unaccounted, progress.UnaccountedResult{
+			Handle:  strings.TrimSpace(row.ResultID),
+			Worker:  strings.TrimSpace(row.WorkerName),
+			Summary: runeclamp.Clamp(summary, 160),
+		})
+	}
+	if len(jobs) == 0 {
+		return nil, nil
+	}
 	slices.Sort(jobs)
-	unaccounted := slices.Clone(baseline.Unaccounted)
-	if unaccounted == nil {
-		unaccounted = []progress.UnaccountedResult{}
-	}
 	return &progress.Reconciliation{
 		Jobs:        jobs,
-		Settled:     baseline.SettledWork(),
+		Settled:     settled,
 		Unaccounted: unaccounted,
-	}
+	}, nil
 }
 
-// UnaccountedResults returns the model-facing result handles awaiting acknowledgement.
-func (m *Service) UnaccountedResults(root string) []progress.UnaccountedResult {
-	rec := m.Reconciliation(root)
-	if rec == nil || len(rec.Unaccounted) == 0 {
-		return []progress.UnaccountedResult{}
+func decodeRowSummary(row workerrecords.PresentedUnaccountedResult) (string, bool) {
+	raw := strings.TrimSpace(row.ResultJSON)
+	if raw == "" {
+		return unreadableResultReportSummary, true
 	}
-	return slices.Clone(rec.Unaccounted)
+	var result api.WorkerResult
+	if err := json.Unmarshal([]byte(raw), &result); err != nil {
+		return unreadableResultReportSummary, true
+	}
+	status, declared := result.DeclaredStatus()
+	if !declared {
+		return unreadableResultReportSummary, true
+	}
+	if !status.IsSucceeded() {
+		return "", false
+	}
+	if s := strings.TrimSpace(result.Summary); s != "" {
+		return s, true
+	}
+	return strings.TrimSpace(row.Brief), true
+}
+
+func formatSettledEntry(name, agent, detail string) string {
+	name, agent, detail = strings.TrimSpace(name), strings.TrimSpace(agent), strings.TrimSpace(detail)
+	entry := agent
+	if name != "" {
+		entry = "`" + name + "`"
+		if agent != "" {
+			entry += " (" + agent + ")"
+		}
+	}
+	if detail != "" {
+		if entry == "" {
+			entry = detail
+		} else {
+			entry += ": " + detail
+		}
+	}
+	return entry
 }
 
 // AcknowledgeTx resolves result handles in coordinator history and records durable
-// accounting inside tx. In-memory latches remain armed until Release runs post-commit.
+// accounting inside tx.
 func (m *Service) AcknowledgeTx(ctx context.Context, tx *sql.Tx, root, principalID string, handles []string) (progress.AckOutcome, error) {
 	if m == nil || len(handles) == 0 {
 		return progress.AckOutcome{}, nil

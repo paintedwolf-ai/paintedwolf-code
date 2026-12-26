@@ -33,9 +33,11 @@ func verifyFanoutPresentations(ctx context.Context, handle db.DBTX, parent strin
  WHERE j.parent_session_id=?1 AND j.status='complete'
  ), facts AS (
  SELECT p.result_id, o.session_id, e.id,
-   (n.result_id=e.id AND m.session_id=?1 AND p.lease_id='') OR
+   (n.result_id=e.id AND m.session_id=?1 AND p.lease_id='' AND p.summary_id='') OR
    (l.session_id=?1 AND l.resume_delivered_at IS NOT NULL AND json_extract(l.winner_json,'$.kind')=?2
-    AND s.turn_id=a.turn_id AND p.notice_id='') AS route_valid
+    AND s.turn_id=a.turn_id AND p.notice_id='' AND p.summary_id='') OR
+   (sm.session_id=?1 AND json_extract(sm.worker_summary_json,'$.result_handle')=e.id
+    AND p.notice_id='' AND p.lease_id='') AS route_valid
  FROM worker_result_presentations p
  LEFT JOIN expected e ON e.id=p.result_id
  JOIN model_outputs o ON o.id=p.output_id
@@ -44,6 +46,7 @@ func verifyFanoutPresentations(ctx context.Context, handle db.DBTX, parent strin
  LEFT JOIN messages m ON m.id=n.message_id
  LEFT JOIN wait_leases l ON l.id=p.lease_id
  LEFT JOIN turn_submissions s ON s.submission_id=l.id
+ LEFT JOIN messages sm ON sm.id=p.summary_id
  WHERE o.session_id=?1 OR e.id IS NOT NULL
  )
  SELECT (SELECT count(*) FROM expected),count(*),
@@ -108,7 +111,7 @@ func checkFanoutPresentations(t *testing.T, ctx context.Context, handle db.Handl
 		_, err := tx.ExecContext(ctx, query, args...)
 		testutil.FailErr(t, "stage presentation control", err)
 	}
-	const recorded = "SELECT result_id, output_id, notice_id, lease_id FROM main.worker_result_presentations"
+	const recorded = "SELECT result_id, output_id, notice_id, lease_id, summary_id FROM main.worker_result_presentations"
 	exec("CREATE TEMP TABLE worker_result_presentations AS " + recorded)
 	exec("CREATE TEMP TABLE model_outputs AS SELECT id, session_id, turn_attempt_id FROM main.model_outputs")
 	var first, second, child string

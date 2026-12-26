@@ -73,10 +73,11 @@ type TurnExecution struct {
 
 // ModelOutput is immutable provider output after settlement.
 type ModelOutput struct {
-	WorkerClaims  await.BatchClaims
-	WorkerNotices []string
-	ResumeLease   string
-	WorkerResults []api.WorkerResultRef
+	WorkerClaims    await.BatchClaims
+	WorkerNotices   []string
+	WorkerSummaries []string
+	ResumeLease     string
+	WorkerResults   []api.WorkerResultRef
 	Scripted      bool
 	ID            string
 	TurnAttemptID string

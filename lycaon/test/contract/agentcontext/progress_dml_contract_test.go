@@ -139,26 +139,19 @@ type stubAckReconciler struct {
 	unaccounted map[string]progress.UnaccountedResult
 }
 
-func (s *stubAckReconciler) Reconciliation(_ string) *progress.Reconciliation {
+func (s *stubAckReconciler) Reconciliation(_ context.Context, _ string) (*progress.Reconciliation, error) {
 	list := s.list()
 	if len(list) == 0 {
-		return nil
+		return nil, nil
 	}
-	return &progress.Reconciliation{Unaccounted: list}
-}
-
-func (s *stubAckReconciler) UnaccountedResults(_ string) []progress.UnaccountedResult {
-	return s.list()
+	return &progress.Reconciliation{Unaccounted: list}, nil
 }
 
 func (s *stubAckReconciler) AcknowledgeTx(_ context.Context, _ *sql.Tx, _, _ string, handles []string) (progress.AckOutcome, error) {
-	return progress.AckOutcome{AccountedJobIDs: handles}, nil
-}
-
-func (s *stubAckReconciler) Release(_ string, jobIDs []string) {
-	for _, h := range jobIDs {
+	for _, h := range handles {
 		delete(s.unaccounted, h)
 	}
+	return progress.AckOutcome{AccountedJobIDs: handles}, nil
 }
 
 func (s *stubAckReconciler) list() []progress.UnaccountedResult {

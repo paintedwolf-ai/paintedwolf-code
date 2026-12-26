@@ -162,7 +162,6 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	}
 	m.WorkerRecords = workerrecords.New(store.DB())
 	m.Coordinator.ProgressClosure = progressclosure.New(m.WorkerRecords)
-	m.Coordinator.ProgressClosure.SetNames(m.WorkerRecords)
 	turnCloseouts := closeouts.New(store.Sessions)
 	turnExecution := execution.NewLifetime(gate)
 	turnStatus := execution.NewStatus(store.Sessions, store.Transcript)
@@ -232,7 +231,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 		return strings.TrimSpace(m.ToolContext.ScratchDir(ctx, sess)) != ""
 	})
 
-	m.RewindRuntime = &rewindruntime.Service{Promotion: m.Promotion, Closeouts: turnCloseouts, ProgressClosure: m.Coordinator.ProgressClosure, History: turnHistory, Queue: queueStore, Drafts: drafts, Submissions: turnSubmissionState}
+	m.RewindRuntime = &rewindruntime.Service{Promotion: m.Promotion, Closeouts: turnCloseouts, History: turnHistory, Queue: queueStore, Drafts: drafts, Submissions: turnSubmissionState}
 	rewinds := checkpointcontrol.NewRewinds(store.Sessions, store.Transcript, store.Rewind, captures, &turnExecution.Prompt, m.Workspace, nil, nil, nil, checkpointcontrol.Runtime{
 		WorkersInFlight: func(ctx context.Context, sess *api.Session) int {
 			return workerState.ForSession(ctx, sess).WorkersInFlight
@@ -240,13 +239,13 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 		ResetWorkers: m.RewindRuntime.ResetWorkers, ResetCoordinator: m.RewindRuntime.ResetCoordinator, ResetTurnLedgers: m.RewindRuntime.ResetTurnLedgers, ResetProgress: m.RewindRuntime.ResetProgress, ResetQueue: m.RewindRuntime.ResetQueue,
 	})
 	interruptions := execution.NewRecovery(store.Sessions, store.Turns, turnTranscript, turnStatus, rewinds, &m.Catalog)
-	m.Resources = resources.New(&resources.Work{Execution: turnExecution, Curation: turnCuration, History: turnHistory.Runner, Research: research}, &resources.TurnState{Capture: &captures.Capture, Streams: turnTranscript.Streams, ProgressClosure: m.Coordinator.ProgressClosure, Closeouts: turnCloseouts, Spend: turnSpend, Promotion: m.Promotion, History: turnHistory, Gate: gate, PolicyIndex: m.Coordinator.PolicyIndex, Protection: protection}, &resources.ToolState{Policy: m.ToolPolicy}, &resources.Authority{}, queueStore)
+	m.Resources = resources.New(&resources.Work{Execution: turnExecution, Curation: turnCuration, History: turnHistory.Runner, Research: research}, &resources.TurnState{Capture: &captures.Capture, Streams: turnTranscript.Streams, Closeouts: turnCloseouts, Spend: turnSpend, Promotion: m.Promotion, History: turnHistory, Gate: gate, PolicyIndex: m.Coordinator.PolicyIndex, Protection: protection}, &resources.ToolState{Policy: m.ToolPolicy}, &resources.Authority{}, queueStore)
 	m.Chats = chats.New(store.Sessions, m.Coordinator.PolicyIndex, &turnExecution.Prompt, queueStore, m.Resources.Registry, chats.Lifecycle{Gate: gate, Captures: captures, Naming: namingService, Research: research, Protection: protection, Recovery: recovery, Rewinds: rewinds, Drafts: drafts})
 	m.Stops = stopping.New(store.Sessions, store.Submissions, turnTranscript, gate, turnExecution, m.Chats, queueStore, drafts, interruptions, turnStatus)
 	workerDigests := workeroutcomes.NewDigests()
 	workerCancellations := workeroutcomes.NewCancellations(workeroutcomes.CancellationPorts{Sessions: store.Sessions, Execution: turnExecution, Stops: m.Stops, Graceful: workerCancel, Cards: workerCards})
 	workerDelivery := workeroutcomes.NewDeliveryPolicy(workeroutcomes.DeliveryPolicyPorts{Sessions: store.Sessions, Profiles: m.Profiles, Facts: m.ToolPolicy, Feedback: m.Coordinator.Feedback})
-	workerResults := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Presentation: store.WorkerPresentation, Sessions: store.Sessions, Limits: m.Limits, Cancellations: workerCancellations, Digests: workerDigests, Closure: m.Coordinator.ProgressClosure})
+	workerResults := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Presentation: store.WorkerPresentation, Sessions: store.Sessions, Limits: m.Limits, Cancellations: workerCancellations, Digests: workerDigests})
 	workerSummaries := workeroutcomes.NewSummaries(workeroutcomes.SummaryPorts{SessionStore: store.Sessions, TranscriptStore: store.Transcript, EvidenceStore: store.Evidence, Limits: m.Limits, Verification: m.Verification, Resources: m.Chats, Delivery: workerDelivery, Cards: workerCards, Digests: workerDigests, InspectChanges: func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]string, error) {
 		return InspectOverlayChanges(ctx, task, roots, "")
 	}, InspectEntries: func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]workercompletion.ChangedEntry, error) {

@@ -1040,7 +1040,6 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 		Loop:    harness,
 		Results: harness,
 		State:   harness,
-		Closure: harness,
 	}
 
 	var ran atomic.Int32

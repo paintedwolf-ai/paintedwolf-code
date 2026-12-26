@@ -96,7 +96,7 @@ func TestOnlyCompletedWorkArmsTheProgressLatch(t *testing.T) {
 	} {
 		t.Run(tc.status, func(t *testing.T) {
 			sessions := &proofCountSessions{shouldNudge: true}
-			bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
+			bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions}
 			if err := bridge.OnWorkerComplete(t.Context(), "job-1", api.WorkerResult{Status: tc.status}); err != nil {
 				t.Fatalf("OnWorkerComplete: %v", err)
 			}
@@ -106,7 +106,7 @@ func TestOnlyCompletedWorkArmsTheProgressLatch(t *testing.T) {
 		})
 	}
 	sessions := &proofCountSessions{shouldNudge: true}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
+	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions}
 	if err := bridge.OnWorkerFailed(t.Context(), "job-1", errors.New("provider failed")); err != nil {
 		t.Fatalf("OnWorkerFailed: %v", err)
 	}
@@ -117,7 +117,7 @@ func TestOnlyCompletedWorkArmsTheProgressLatch(t *testing.T) {
 
 func TestOnWorkerCompleteRecordsTerminalProofOnce(t *testing.T) {
 	sessions := &proofCountSessions{shouldNudge: true}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
+	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions}
 	ctx := context.Background()
 	result := api.WorkerResult{Status: "complete"}
 	if err := bridge.OnWorkerComplete(ctx, "job-1", result); err != nil {
@@ -135,7 +135,7 @@ func TestOnWorkerCompleteDefersWakeWhenProofFails(t *testing.T) {
 	proofErr := errors.New("workflow run revision conflict")
 	sessions := &proofCountSessions{shouldNudge: true, proofErr: proofErr}
 	inner := &outcomeCountRecorder{}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions, Inner: inner}
+	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Inner: inner}
 	err := bridge.OnWorkerComplete(t.Context(), "job-1", api.WorkerResult{Status: "complete"})
 	if err == nil {
 		t.Fatal("terminal proof failure must still surface as an error")
@@ -168,7 +168,7 @@ func TestOnWorkerCompleteStillSettlesInnerRecorderWithoutSessionTask(t *testing.
 
 func TestOnWorkerCompletePartialWakesCoordinator(t *testing.T) {
 	sessions := &proofCountSessions{shouldNudge: true}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
+	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions}
 	ctx := context.Background()
 	result := api.WorkerResult{Status: "partial"}
 	if err := bridge.OnWorkerComplete(ctx, "job-partial", result); err != nil {
@@ -181,7 +181,7 @@ func TestOnWorkerCompletePartialWakesCoordinator(t *testing.T) {
 
 func TestOnWorkerCompleteCanceledSkipsCoordinatorWake(t *testing.T) {
 	sessions := &proofCountSessions{shouldNudge: true}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
+	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions}
 	ctx := context.Background()
 	result := api.WorkerResult{Status: "canceled"}
 	if err := bridge.OnWorkerComplete(ctx, "job-canceled", result); err != nil {
@@ -194,7 +194,7 @@ func TestOnWorkerCompleteCanceledSkipsCoordinatorWake(t *testing.T) {
 
 func TestOnWorkerCompleteSkipsNudgeWhenShouldNudgeFalse(t *testing.T) {
 	sessions := &proofCountSessions{shouldNudge: false}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
+	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions}
 	ctx := context.Background()
 	result := api.WorkerResult{Status: "complete"}
 	if err := bridge.OnWorkerComplete(ctx, "job-1", result); err != nil {
@@ -210,7 +210,7 @@ func TestOnWorkerCompleteSkipsNudgeWhenShouldNudgeFalse(t *testing.T) {
 
 func TestOnWorkerFailedWakesCoordinator(t *testing.T) {
 	sessions := &proofCountSessions{shouldNudge: true}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
+	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions}
 	ctx := context.Background()
 	if err := bridge.OnWorkerFailed(ctx, "job-dead", errors.New("provider openai-1: openai error 400")); err != nil {
 		t.Fatalf("OnWorkerFailed: %v", err)
@@ -222,7 +222,7 @@ func TestOnWorkerFailedWakesCoordinator(t *testing.T) {
 
 func TestOnWorkerFailedCancelSkipsCoordinatorWake(t *testing.T) {
 	sessions := &proofCountSessions{shouldNudge: true}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
+	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions}
 	ctx := context.Background()
 	if err := bridge.OnWorkerFailed(ctx, "job-cancel", context.Canceled); err != nil {
 		t.Fatalf("OnWorkerFailed: %v", err)
@@ -234,7 +234,7 @@ func TestOnWorkerFailedCancelSkipsCoordinatorWake(t *testing.T) {
 
 func TestOnWorkerFailedSkipsNudgeWhenShouldNudgeFalse(t *testing.T) {
 	sessions := &proofCountSessions{shouldNudge: false}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
+	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions}
 	ctx := context.Background()
 	if err := bridge.OnWorkerFailed(ctx, "job-dead", errors.New("host death")); err != nil {
 		t.Fatalf("OnWorkerFailed: %v", err)
@@ -250,7 +250,7 @@ func TestOnWorkerCompleteRecordsProofForDelegationLeg(t *testing.T) {
 		proofCountSessions: sessions,
 		legID:              "leg-1",
 	}
-	bridge := &SessionOutcomeBridge{Workers: leg, Loop: leg, Results: leg, State: leg, Closure: leg}
+	bridge := &SessionOutcomeBridge{Workers: leg, Loop: leg, Results: leg, State: leg}
 	ctx := context.Background()
 	result := api.WorkerResult{Status: "complete"}
 	if err := bridge.OnWorkerComplete(ctx, "job-2", result); err != nil {

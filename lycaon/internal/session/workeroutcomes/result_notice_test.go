@@ -6,19 +6,9 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-type stubClosure struct {
-	baselines map[string]guard.ProgressClosureBaseline
-}
-
-func (s *stubClosure) Baseline(rootID string) (guard.ProgressClosureBaseline, bool) {
-	b, ok := s.baselines[rootID]
-	return b, ok
-}
 
 type stubDecisions struct {
 	byJob map[string]api.WorkerDecisionRequest
@@ -62,12 +52,9 @@ func TestTerminalEnvelopeCarriesIdentityNotFrozenResultNotice(t *testing.T) {
 	}
 }
 
-// ObserveCompletion reads a single coherent live snapshot of result notice,
-// progress closure, and decision state, propagating read errors.
+// ObserveCompletion reads a single coherent live snapshot of result notice
+// and decision state, propagating read errors.
 func TestObserveCompletionSingleCoherentSnapshot(t *testing.T) {
-	closure := &stubClosure{baselines: map[string]guard.ProgressClosureBaseline{
-		"coord": {JobIDs: []string{"job-1"}},
-	}}
 	notice := map[string]any{
 		"worker": "fixer", "result_handle": "result-1",
 		"disposition": "landed", "acknowledged": true,
@@ -80,14 +67,14 @@ func TestObserveCompletionSingleCoherentSnapshot(t *testing.T) {
 		wantOwed  bool
 		wantOK    bool
 	}{
-		"closure armed overrides ack": {ok: true, wantAck: false, wantOwed: true, wantOK: true},
-		"no round":                    {ok: false, wantOwed: true, wantOK: false},
-		"notice load failure":         {noticeErr: errors.New("store closed")},
-		"decision load failure":       {ok: true, decErr: errors.New("decision db busy")},
+		"acknowledged landed result": {ok: true, wantAck: true, wantOwed: false, wantOK: true},
+		"no round":                   {ok: false, wantOwed: true, wantOK: false},
+		"notice load failure":        {noticeErr: errors.New("store closed")},
+		"decision load failure":      {ok: true, decErr: errors.New("decision db busy")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			decisions := &stubDecisions{err: tc.decErr}
-			results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Closure: closure, Decisions: decisions})
+			results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Decisions: decisions})
 			calls := 0
 			results.SetResultNotices(func(_ context.Context, _ string) (map[string]any, int, error) {
 				calls++

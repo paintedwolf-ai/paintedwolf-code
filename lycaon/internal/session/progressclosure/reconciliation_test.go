@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -23,7 +24,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/reporting"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"time"
 )
 
 type ackFixture struct {
@@ -46,8 +46,6 @@ func newAckFixture(t *testing.T) *ackFixture {
 	repos := sessionstore.NewSQL(sqlDB)
 	store := progress.NewSQLStore(sqlDB, repos)
 	closure := progressclosure.New(records)
-	closure.SetProgress(store)
-	closure.SetNames(records)
 
 	return &ackFixture{
 		sqlDB:   sqlDB,
@@ -59,6 +57,11 @@ func newAckFixture(t *testing.T) *ackFixture {
 }
 
 func (f *ackFixture) seedWorkerResult(t *testing.T, rootSession, name, childSession, jobID string) (string, string) {
+	t.Helper()
+	return f.seedWorkerResultWithJSON(t, rootSession, name, childSession, jobID, `{"status":"complete","summary":"finished work"}`, true)
+}
+
+func (f *ackFixture) seedWorkerResultWithJSON(t *testing.T, rootSession, name, childSession, jobID, resultJSON string, present bool) (string, string) {
 	t.Helper()
 	now := timelayout.Format(time.Now().UTC())
 	_, err := f.sqlDB.ExecContext(t.Context(), `INSERT INTO sessions (
@@ -85,14 +88,20 @@ func (f *ackFixture) seedWorkerResult(t *testing.T, rootSession, name, childSess
 	testutil.FailErr(t, "admit round "+jobID, err)
 
 	handle := fmt.Sprintf("%s#%d", name, round.Ordinal)
-	_, err = f.sqlDB.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`,
-		handle, jobID, now)
+	_, err = f.sqlDB.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, result_json, created_at) VALUES (?, ?, 'complete', ?, ?)`,
+		handle, jobID, resultJSON, now)
 	testutil.FailErr(t, "insert result "+handle, err)
 
 	_, err = db.New(f.sqlDB).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
 		SettledAt: db.NullString(now), CheckpointID: "", JobID: jobID,
 	})
 	testutil.FailErr(t, "settle round "+jobID, err)
+
+	if present {
+		_, err = f.sqlDB.ExecContext(t.Context(), `INSERT INTO worker_result_presentations (result_id, notice_id) VALUES (?, ?)`,
+			handle, "notice-"+jobID)
+		testutil.FailErr(t, "present result "+handle, err)
+	}
 	return w.WorkerID, handle
 }
 
@@ -105,10 +114,15 @@ type updateProgressReply struct {
 	Snapshot            progress.RequestSnapshot `json:"snapshot"`
 }
 
-func unaccountedHandles(closure *progressclosure.Service, session string) []string {
-	items := closure.UnaccountedResults(session)
-	out := make([]string, len(items))
-	for i, item := range items {
+func unaccountedHandles(t *testing.T, closure *progressclosure.Service, session string) []string {
+	t.Helper()
+	rec, err := closure.Reconciliation(t.Context(), session)
+	testutil.FailErr(t, "read reconciliation", err)
+	if rec == nil {
+		return nil
+	}
+	out := make([]string, len(rec.Unaccounted))
+	for i, item := range rec.Unaccounted {
 		out[i] = item.Handle
 	}
 	return out
@@ -129,7 +143,6 @@ func TestWorkerAcknowledgementDoesNotRequireClosingUnfinishedRows(t *testing.T) 
 		progress.RowSpec{Label: "Verify"},
 	)
 	_, handle := f.seedWorkerResult(t, "session", "scout", "child-1", "job-1")
-	f.closure.Arm(t.Context(), "session", "job-1")
 
 	handler := reporting.ProgressHandler(f.store, func(_ context.Context, s string) string { return s }, f.closure)
 	out := &tools.ToolInvocationOut{}
@@ -149,8 +162,8 @@ func TestWorkerAcknowledgementDoesNotRequireClosingUnfinishedRows(t *testing.T) 
 	if result.Status != "unchanged" || !slices.Equal(result.AcknowledgedResults, []string{handle}) || len(result.Snapshot.Rows) != 3 {
 		t.Fatalf("acknowledgement result = %+v", result)
 	}
-	if len(unaccountedHandles(f.closure, "session")) != 0 {
-		t.Fatalf("unaccounted handles remained: %v", unaccountedHandles(f.closure, "session"))
+	if len(unaccountedHandles(t, f.closure, "session")) != 0 {
+		t.Fatalf("unaccounted handles remained: %v", unaccountedHandles(t, f.closure, "session"))
 	}
 }
 
@@ -159,7 +172,6 @@ func TestAcknowledgeResultsResolvesOpenClosedAndRejectsForeign(t *testing.T) {
 	f.seedRows(t, progress.RowSpec{Label: "Deliver"})
 	workerID, handle := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
 	_, foreignHandle := f.seedWorkerResult(t, "foreign", "foreigner", "child-foreign", "job-foreign")
-	f.closure.Arm(t.Context(), "session", "job-1")
 
 	handler := reporting.ProgressHandler(f.store, func(_ context.Context, s string) string { return s }, f.closure)
 	_, err := handler(t.Context(), map[string]any{
@@ -190,25 +202,22 @@ func TestAcknowledgeResultsResolvesOpenClosedAndRejectsForeign(t *testing.T) {
 	}
 }
 
-func TestUnsettledJobDoesNotAdvertiseAnAcknowledgementHandle(t *testing.T) {
+func TestUnpresentedJobDoesNotAdvertiseAnAcknowledgementHandle(t *testing.T) {
 	f := newAckFixture(t)
 	progresstest.SeedRows(t, f.store, "session", progress.RowSpec{Label: "Deliver"})
-	f.closure.Arm(t.Context(), "session", "job-without-a-settled-round")
-	if _, armed := f.closure.Baseline("session"); armed {
-		t.Fatal("unsettled job armed the progress gate")
-	}
-	if got := f.closure.UnaccountedResults("session"); len(got) != 0 {
-		t.Fatalf("unsettled job exposed result handles: %+v", got)
+	f.seedWorkerResultWithJSON(t, "session", "scout", "child-1", "job-unpresented", `{"status":"complete","summary":"done"}`, false)
+	rec, err := f.closure.Reconciliation(t.Context(), "session")
+	testutil.FailErr(t, "read reconciliation", err)
+	if rec != nil {
+		t.Fatalf("unpresented job owed reconciliation: %+v", rec)
 	}
 }
 
-func TestPartialAcknowledgementKeepsUnacknowledgedSiblingLatched(t *testing.T) {
+func TestPartialAcknowledgementKeepsUnacknowledgedSiblingOwed(t *testing.T) {
 	f := newAckFixture(t)
 	before := f.seedRows(t, progress.RowSpec{Label: "Deliver"}, progress.RowSpec{Label: "Verify"})
 	_, h1 := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
 	_, h2 := f.seedWorkerResult(t, "session", "verifier", "child-2", "job-2")
-	f.closure.Arm(t.Context(), "session", "job-1")
-	f.closure.Arm(t.Context(), "session", "job-2")
 
 	handler := reporting.ProgressHandler(f.store, func(_ context.Context, s string) string { return s }, f.closure)
 	body, err := handler(t.Context(), map[string]any{
@@ -222,14 +231,22 @@ func TestPartialAcknowledgementKeepsUnacknowledgedSiblingLatched(t *testing.T) {
 	if result.Status != "updated" || !slices.Equal(result.ClosedItemIDs, []string{"p1"}) || !slices.Equal(result.AcknowledgedResults, []string{h1}) {
 		t.Fatalf("result = %+v", result)
 	}
-	if got := unaccountedHandles(f.closure, "session"); !slices.Equal(got, []string{h2}) {
+	if got := unaccountedHandles(t, f.closure, "session"); !slices.Equal(got, []string{h2}) {
 		t.Fatalf("remaining unaccounted handles = %v, want [%s]", got, h2)
 	}
 }
 
 type failingAccounts struct {
-	inner progressclosure.Accounts
-	err   error
+	inner   progressclosure.Accounts
+	ackErr  error
+	listErr error
+}
+
+func (a *failingAccounts) ListPresentedUnaccountedSucceeded(ctx context.Context, sessionID string) ([]workerrecords.PresentedUnaccountedResult, error) {
+	if a.listErr != nil {
+		return nil, a.listErr
+	}
+	return a.inner.ListPresentedUnaccountedSucceeded(ctx, sessionID)
 }
 
 func (a *failingAccounts) ResolveResultForAckTx(ctx context.Context, tx *sql.Tx, actor workerrecords.Actor, resultID string) (workerrecords.ResultRef, error) {
@@ -237,8 +254,8 @@ func (a *failingAccounts) ResolveResultForAckTx(ctx context.Context, tx *sql.Tx,
 }
 
 func (a *failingAccounts) AccountJobsTx(ctx context.Context, tx *sql.Tx, jobIDs []string) error {
-	if a.err != nil {
-		return a.err
+	if a.ackErr != nil {
+		return a.ackErr
 	}
 	return a.inner.AccountJobsTx(ctx, tx, jobIDs)
 }
@@ -247,11 +264,8 @@ func TestSingleTxRollbackAcrossRowsTranscriptAndWorkerDisposition(t *testing.T) 
 	f := newAckFixture(t)
 	before := f.seedRows(t, progress.RowSpec{Label: "Deliver"})
 	workerID, handle := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
-	fault := &failingAccounts{inner: f.records, err: errors.New("injected accounting failure")}
+	fault := &failingAccounts{inner: f.records, ackErr: errors.New("injected accounting failure")}
 	f.closure = progressclosure.New(fault)
-	f.closure.SetProgress(f.store)
-	f.closure.SetNames(f.records)
-	f.closure.Arm(t.Context(), "session", "job-1")
 
 	var beforeTranscript int
 	testutil.FailErr(t, "count transcript before", f.sqlDB.QueryRowContext(t.Context(),
@@ -282,12 +296,12 @@ func TestSingleTxRollbackAcrossRowsTranscriptAndWorkerDisposition(t *testing.T) 
 	if len(disps) != 0 {
 		t.Fatalf("dispositions after rollback = %+v, want empty", disps)
 	}
-	if got := unaccountedHandles(f.closure, "session"); !slices.Equal(got, []string{handle}) {
-		t.Fatalf("latch cleared despite rollback: %v", got)
+	if got := unaccountedHandles(t, f.closure, "session"); !slices.Equal(got, []string{handle}) {
+		t.Fatalf("reconciliation cleared despite rollback: %v", got)
 	}
 
 	// Clearing the fault lets the exact retry commit cleanly without duplicating the added row.
-	fault.err = nil
+	fault.ackErr = nil
 	_, err = handler(t.Context(), map[string]any{
 		"add":                 []any{map[string]any{"label": "Follow-up"}},
 		"acknowledge_results": []any{handle},
@@ -299,27 +313,50 @@ func TestSingleTxRollbackAcrossRowsTranscriptAndWorkerDisposition(t *testing.T) 
 	if len(committed.Rows) != 2 || committed.Rows[1].ID != "p2" {
 		t.Fatalf("rows after retry = %+v, want [p1 p2]", committed.Rows)
 	}
-	if got := unaccountedHandles(f.closure, "session"); len(got) != 0 {
+	if got := unaccountedHandles(t, f.closure, "session"); len(got) != 0 {
 		t.Fatalf("unaccounted handles after retry = %v, want empty", got)
 	}
 }
 
-func TestReleaseDropsAccountedFinishes(t *testing.T) {
+func TestDamagedResultJSONIsOwedAndClearedByAccounting(t *testing.T) {
 	f := newAckFixture(t)
 	f.seedRows(t, progress.RowSpec{Label: "Deliver"})
-	_, h1 := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
-	_, h2 := f.seedWorkerResult(t, "session", "docs", "child-2", "job-2")
-	f.closure.Arm(t.Context(), "session", "job-1")
-	f.closure.Arm(t.Context(), "session", "job-2")
-	if got := unaccountedHandles(f.closure, "session"); !slices.Equal(got, []string{h2, h1}) && !slices.Equal(got, []string{h1, h2}) {
-		t.Fatalf("initial unaccounted = %v", got)
+	_, healthyHandle := f.seedWorkerResult(t, "session", "healthy", "child-1", "job-healthy")
+	_, damagedHandle := f.seedWorkerResultWithJSON(t, "session", "damaged", "child-2", "job-damaged", `{not valid json`, true)
+
+	rec, err := f.closure.Reconciliation(t.Context(), "session")
+	testutil.FailErr(t, "damaged row must not fail reconciliation", err)
+	if rec == nil || len(rec.Unaccounted) != 2 {
+		t.Fatalf("reconciliation = %+v, want both healthy and damaged rows", rec)
 	}
-	f.closure.Release("session", []string{"job-1"})
-	if got := unaccountedHandles(f.closure, "session"); !slices.Equal(got, []string{h2}) {
-		t.Fatalf("after release = %v, want [%s]", got, h2)
+	foundDamaged := false
+	for _, u := range rec.Unaccounted {
+		if u.Handle == damagedHandle {
+			foundDamaged = true
+			if u.Summary != "its report couldn't be read" {
+				t.Fatalf("damaged summary = %q, want %q", u.Summary, "its report couldn't be read")
+			}
+		}
 	}
-	f.closure.Release("session", []string{"job-2"})
-	if got := unaccountedHandles(f.closure, "session"); len(got) != 0 {
-		t.Fatalf("latch kept after last release: %v", got)
+	if !foundDamaged {
+		t.Fatalf("damaged handle %q missing from %+v", damagedHandle, rec.Unaccounted)
+	}
+
+	handler := reporting.ProgressHandler(f.store, func(_ context.Context, s string) string { return s }, f.closure)
+	_, err = handler(t.Context(), map[string]any{
+		"acknowledge_results": []any{damagedHandle},
+	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session"}})
+	testutil.FailErr(t, "acknowledge damaged result", err)
+	if got := unaccountedHandles(t, f.closure, "session"); !slices.Equal(got, []string{healthyHandle}) {
+		t.Fatalf("remaining after acknowledging damaged = %v, want [%s]", got, healthyHandle)
+	}
+}
+
+func TestReadFailureReturnsError(t *testing.T) {
+	f := newAckFixture(t)
+	fault := &failingAccounts{inner: f.records, listErr: errors.New("sqlite unavailable")}
+	svc := progressclosure.New(fault)
+	if _, err := svc.Reconciliation(t.Context(), "session"); err == nil {
+		t.Fatal("expected read failure error, got nil")
 	}
 }

@@ -315,3 +315,39 @@ func (s *Store) AccountJobsTx(ctx context.Context, tx *sql.Tx, jobIDs []string) 
 	}
 	return nil
 }
+
+// PresentedUnaccountedResult is one settled, presented, unaccounted worker
+// result row read from SQLite.
+type PresentedUnaccountedResult struct {
+	JobID      string
+	WorkerName string
+	AgentType  string
+	Brief      string
+	ResultID   string
+	ResultJSON string
+}
+
+// ListPresentedUnaccountedSucceeded returns settled, presented, unaccounted
+// worker results with completed storage status for sessionID.
+func (s *Store) ListPresentedUnaccountedSucceeded(ctx context.Context, sessionID string) ([]PresentedUnaccountedResult, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil, nil
+	}
+	rows, err := s.q.ListPresentedUnaccountedSucceededWorkerResults(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PresentedUnaccountedResult, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, PresentedUnaccountedResult{
+			JobID:      row.JobID,
+			WorkerName: row.WorkerName,
+			AgentType:  row.AgentType,
+			Brief:      row.Brief,
+			ResultID:   row.ResultID,
+			ResultJSON: row.ResultJson,
+		})
+	}
+	return out, nil
+}

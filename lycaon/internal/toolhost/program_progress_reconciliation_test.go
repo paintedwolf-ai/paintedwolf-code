@@ -29,12 +29,19 @@ func (p reconciledProgramProgress) ProgramProgressState(ctx context.Context, id 
 	if err != nil {
 		return progress.PrerequisiteState{}, err
 	}
+	rec, err := p.closure.Reconciliation(ctx, id)
+	if err != nil {
+		return progress.PrerequisiteState{}, err
+	}
+	if snap.OpenStepCount() == 0 {
+		rec = nil
+	}
 	return progress.PrerequisiteState{
 		SessionID:      id,
 		RootSessionID:  id,
 		Missing:        snap.Missing(),
 		OpenSteps:      snap.OpenStepCount(),
-		Reconciliation: p.closure.Reconciliation(id),
+		Reconciliation: rec,
 	}, nil
 }
 
@@ -69,18 +76,17 @@ func TestComposedMutationRequiresAcknowledgementOfKnownWorkerFinishes(t *testing
 	})
 	testutil.FailErr(t, "admit round", err)
 	handle := fmt.Sprintf("fixer#%d", round.Ordinal)
-	_, err = fixture.Database.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, 'worker-one', 'complete', ?)`,
+	_, err = fixture.Database.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, result_json, created_at) VALUES (?, 'worker-one', 'complete', '{"status":"complete","summary":"done"}', ?)`,
 		handle, now)
 	testutil.FailErr(t, "insert result", err)
 	_, err = db.New(fixture.Database).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
 		SettledAt: db.NullString(now), CheckpointID: "", JobID: "worker-one",
 	})
 	testutil.FailErr(t, "settle round", err)
+	_, err = fixture.Database.ExecContext(t.Context(), `INSERT INTO worker_result_presentations (result_id, notice_id) VALUES (?, 'notice-1')`, handle)
+	testutil.FailErr(t, "present result", err)
 
 	closure := progressclosure.New(records)
-	closure.SetProgress(store)
-	closure.SetNames(records)
-	closure.Arm(t.Context(), fixture.Session, "worker-one")
 	fixture.Runtime.Progress = reconciledProgramProgress{store, closure}
 
 	outcome := callComposedProgram(t, fixture, "printf 'payload\\n' > result.txt")

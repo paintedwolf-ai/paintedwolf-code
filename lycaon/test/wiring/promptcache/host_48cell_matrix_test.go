@@ -1224,7 +1224,10 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 					var ackHandles []any
 					var missingWire []string
 					if hCur != nil && sCur != "" {
-						unaccounted := hCur.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sCur)
+						var unaccounted []progress.UnaccountedResult
+						if rec, recErr := hCur.Sessions.Manager.Coordinator.ProgressClosure.Reconciliation(context.Background(), sCur); recErr == nil && rec != nil {
+							unaccounted = rec.Unaccounted
+						}
 						seen := make(map[string]struct{}, len(unaccounted))
 						ackHandles = make([]any, 0, len(unaccounted))
 						for _, u := range unaccounted {
@@ -1388,7 +1391,10 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 			pendingWakes := loop.Nudges.HasPendingLoopWakes(sess.ID)
 			promptActive := loop.Admission.PromptExecutionActive(sess.ID)
 			turnActive := loop.Turns.Active(sess.ID)
-			unacc := len(h.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sess.ID))
+			unacc := 0
+			if rec, recErr := h.Sessions.Manager.Coordinator.ProgressClosure.Reconciliation(context.Background(), sess.ID); recErr == nil && rec != nil {
+				unacc = len(rec.Unaccounted)
+			}
 			sessStatus := "<err>"
 			if gs, gErr := h.Store.Sessions.Get(context.Background(), sess.ID); gErr == nil && gs != nil {
 				sessStatus = string(gs.Status)
@@ -1481,7 +1487,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 			if outstandingLeases != 0 {
 				return false
 			}
-			if len(h.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sess.ID)) != 0 {
+			if rec, recErr := h.Sessions.Manager.Coordinator.ProgressClosure.Reconciliation(ctx, sess.ID); recErr != nil || (rec != nil && len(rec.Unaccounted) != 0) {
 				return false
 			}
 			gotSess, sErr := h.Store.Sessions.Get(ctx, sess.ID)

@@ -24,12 +24,12 @@ import (
 
 type stubTxReconciler struct{}
 
-func (stubTxReconciler) Reconciliation(string) *progress.Reconciliation         { return nil }
-func (stubTxReconciler) UnaccountedResults(string) []progress.UnaccountedResult { return nil }
+func (stubTxReconciler) Reconciliation(context.Context, string) (*progress.Reconciliation, error) {
+	return nil, nil
+}
 func (stubTxReconciler) AcknowledgeTx(_ context.Context, _ *sql.Tx, _, _ string, handles []string) (progress.AckOutcome, error) {
 	return progress.AckOutcome{AccountedJobIDs: handles}, nil
 }
-func (stubTxReconciler) Release(string, []string) {}
 
 func TestCompletionCuePlacedInDynamicSectionBeforeBoard(t *testing.T) {
 	ctx := t.Context()

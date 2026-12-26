@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -32,22 +32,27 @@ func TestLatchExemptsOnlyCallsThatAccountForTheLatchedResult(t *testing.T) {
 		return job, ok, nil
 	})
 	sess := &api.Session{ID: "coord"}
-	baseline := guard.ProgressClosureBaseline{JobIDs: []string{"job-held"}}
+	rec := &progress.Reconciliation{Jobs: []string{"job-held"}}
 	for _, tc := range []struct {
-		tool   string
-		args   map[string]any
-		exempt bool
+		tool    string
+		args    map[string]any
+		exempt  bool
+		wantErr bool
 	}{
-		{"instruct_worker", map[string]any{"worker": "fixer"}, true},
-		{"instruct_worker", map[string]any{"worker": "scout"}, false},
-		{"instruct_worker", map[string]any{"worker": "nobody"}, false},
-		{"instruct_worker", map[string]any{"worker": "broken"}, false},
-		{"task", map[string]any{"review_of": "result-held"}, true},
-		{"task", map[string]any{"review_of": "result-other"}, false},
-		{"task", map[string]any{"worker": "fixer"}, false},
-		{"shelve_overlay", map[string]any{"review_of": "result-held"}, false},
+		{"instruct_worker", map[string]any{"worker": "fixer"}, true, false},
+		{"instruct_worker", map[string]any{"worker": "scout"}, false, false},
+		{"instruct_worker", map[string]any{"worker": "nobody"}, false, false},
+		{"instruct_worker", map[string]any{"worker": "broken"}, false, true},
+		{"task", map[string]any{"review_of": "result-held"}, true, false},
+		{"task", map[string]any{"review_of": "result-other"}, false, false},
+		{"task", map[string]any{"worker": "fixer"}, false, false},
+		{"shelve_overlay", map[string]any{"review_of": "result-held"}, false, false},
 	} {
-		if got := m.accountsLatchedResult(t.Context(), sess, tc.tool, tc.args, baseline); got != tc.exempt {
+		got, err := m.accountsLatchedResult(t.Context(), sess, tc.tool, tc.args, rec)
+		if (err != nil) != tc.wantErr {
+			t.Fatalf("%s %v: err=%v, wantErr=%v", tc.tool, tc.args, err, tc.wantErr)
+		}
+		if got != tc.exempt {
 			t.Fatalf("%s %v: exempt=%v, want %v", tc.tool, tc.args, got, tc.exempt)
 		}
 	}

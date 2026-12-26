@@ -108,9 +108,6 @@ var (
 type Service struct {
 	Reader Reader
 	Agents AgentLane
-	// Accounted hears of results an operation accounted for, by job, so the
-	// checklist latch can release them.
-	Accounted func(sessionID string, jobIDs []string)
 	// Release makes a round's job, enqueued held, claimable once the round
 	// is recorded.
 	Release func(ctx context.Context, jobID string) error
@@ -129,12 +126,6 @@ func (s *Service) lockWorker(workerID string) func() {
 	m := mu.(*sync.Mutex)
 	m.Lock()
 	return m.Unlock
-}
-
-func (s *Service) accounted(sessionID, jobID string) {
-	if s.Accounted != nil && jobID != "" {
-		s.Accounted(sessionID, []string{jobID})
-	}
 }
 
 func (s *Service) resolve(ctx context.Context, actor workerrecords.Actor, name string) (Snapshot, error) {
@@ -243,7 +234,6 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 				return Receipt{}, err
 			}
 			receipt.Accounted = result.ResultID
-			s.accounted(actor.SessionID, result.JobID)
 		}
 	}
 	return receipt, nil
@@ -357,7 +347,6 @@ func (s *Service) shelveOne(ctx context.Context, actor workerrecords.Actor, op w
 			return workerrecords.Disposition{}, err
 		}
 	}
-	s.accounted(actor.SessionID, jobID)
 	return d, nil
 }
 
@@ -574,11 +563,10 @@ func (s *Service) ReviewStarted(ctx context.Context, actor workerrecords.Actor, 
 	if _, err := s.Reader.Records.AccountResult(ctx, actor, op, subject.ResultID); err != nil && !errors.Is(err, workerrecords.ErrAlreadyAccounted) {
 		return err
 	}
-	s.accounted(actor.SessionID, subject.JobID)
 	return nil
 }
 
-// Publish the whole accepted set to the progress latch after all receipts are durable.
+// AccountVerdictJobs records durable accounting for every worker job in an accepted verdict.
 func (s *Service) AccountVerdictJobs(ctx context.Context, sessionID, toolCallID string, jobIDs []string) error {
 	if len(jobIDs) == 0 {
 		return nil
@@ -596,7 +584,6 @@ func (s *Service) AccountVerdictJobs(ctx context.Context, sessionID, toolCallID 
 		Role:        workerrecords.RoleCoordinator,
 		PrincipalID: sessionID,
 	}
-	var accounted []string
 	for _, jobID := range jobIDs {
 		jobID = strings.TrimSpace(jobID)
 		if jobID == "" {
@@ -613,10 +600,6 @@ func (s *Service) AccountVerdictJobs(ctx context.Context, sessionID, toolCallID 
 		if _, err := s.Reader.Records.AccountResult(ctx, actor, op, names.Handle); err != nil && !errors.Is(err, workerrecords.ErrAlreadyAccounted) {
 			return err
 		}
-		accounted = append(accounted, jobID)
-	}
-	if s.Accounted != nil {
-		s.Accounted(sessionID, accounted)
 	}
 	return nil
 }

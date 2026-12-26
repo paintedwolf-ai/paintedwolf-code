@@ -376,27 +376,36 @@ func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.Coo
 		return kick.CoordinatorKickRenderContext{}, false, err
 	}
 	rc.GateObligations = obs
-	rc.ProgressOpenItems, rc.ProgressClosureArmed = m.closureState(ctx, sessionID)
+	open, armed, err := m.closureState(ctx, sessionID)
+	if err != nil {
+		return kick.CoordinatorKickRenderContext{}, false, err
+	}
+	rc.ProgressOpenItems, rc.ProgressClosureArmed = open, armed
 	if m.canResumeWait != nil {
 		rc.CanResumeWait = m.canResumeWait(sessionID)
 	}
 	return rc, true, nil
 }
 
-// A disarmed closure latch needs no progress count.
-func (m *Service) closureState(ctx context.Context, sessionID string) (open int, armed bool) {
-	if m == nil || m.progress == nil {
-		return 0, false
+// closureState reports open checklist items when presented unaccounted worker
+// finishes await reconciliation.
+func (m *Service) closureState(ctx context.Context, sessionID string) (open int, armed bool, err error) {
+	if m == nil || m.progress == nil || m.closure == nil {
+		return 0, false, nil
 	}
 	root := sessiontree.RootID(ctx, m.sessionStore, sessionID)
-	if _, armed = m.closure.Baseline(root); !armed {
-		return 0, false
+	rec, err := m.closure.Reconciliation(ctx, root)
+	if err != nil {
+		return 0, false, err
+	}
+	if rec == nil || len(rec.Jobs) == 0 {
+		return 0, false, nil
 	}
 	snapshot, err := m.progress.Snapshot(ctx, root)
 	if err != nil {
-		return 0, true
+		return 0, false, err
 	}
-	return snapshot.OpenStepCount(), true
+	return snapshot.OpenStepCount(), true, nil
 }
 
 // Only the active phase contributes open workflow obligations.

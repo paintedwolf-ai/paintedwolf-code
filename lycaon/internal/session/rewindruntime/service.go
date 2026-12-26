@@ -35,9 +35,8 @@ type Service struct {
 	Settlement      Settlement
 	Batch           Batch
 	Coordinator     *coordinator.Runtime
-	Closeouts       Closeouts
-	ProgressClosure Forgetter
-	History         History
+	Closeouts   Closeouts
+	History     History
 	Progress        progress.Store
 	Queue           *queue.Store
 	Drafts          Drafts
@@ -69,7 +68,6 @@ func (s *Service) ResetCoordinator(ctx context.Context, id string) {
 func (s *Service) ResetTurnLedgers(sessionID, rootID string) {
 	s.Closeouts.Rewind(sessionID, rootID)
 	for _, id := range []string{sessionID, rootID} {
-		s.ProgressClosure.Forget(id)
 		s.History.ForgetSessionState(id)
 	}
 }

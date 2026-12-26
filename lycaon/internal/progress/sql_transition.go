@@ -41,9 +41,8 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 	}
 
 	var (
-		before, after   Snapshot
-		edited          rowEditOutcome
-		accountedJobIDs []string
+		before, after Snapshot
+		edited        rowEditOutcome
 	)
 	err := s.transcript.AppendMessagesWith(ctx, key, func(tx *sql.Tx) ([]api.Message, error) {
 		q := db.New(tx)
@@ -74,7 +73,6 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 					Data: map[string]any{"unknown_handles": ack.UnknownHandles},
 				}
 			}
-			accountedJobIDs = ack.AccountedJobIDs
 		}
 		edited, txErr = applyRowMutation(before, mutation, opts.Basis)
 		if txErr != nil {
@@ -93,9 +91,17 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 		var rejection *MutationRejection
 		if errors.As(err, &rejection) {
 			if opts.Reconciler != nil {
-				before.Reconciliation = opts.Reconciler.Reconciliation(key)
+				rec, recErr := opts.Reconciler.Reconciliation(ctx, key)
+				if recErr != nil {
+					return result, recErr
+				}
+				before.Reconciliation = rec
 				if rejection.Code.String() == policycode.ProgressResultHandleUnknown.String() {
-					rejection.Data["unaccounted_results"] = opts.Reconciler.UnaccountedResults(key)
+					unaccounted := []UnaccountedResult{}
+					if rec != nil && len(rec.Unaccounted) > 0 {
+						unaccounted = slices.Clone(rec.Unaccounted)
+					}
+					rejection.Data["unaccounted_results"] = unaccounted
 				}
 			}
 			result.Snapshot = before
@@ -110,14 +116,17 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 	}
 
 	if len(mutation.AcknowledgeResults) > 0 {
-		opts.Reconciler.Release(key, accountedJobIDs)
 		result.ReconciliationStatus = ReconciliationAcknowledged
 	}
 	if before.DocumentVersion() != after.DocumentVersion() {
 		NotifyWriteObservers(ctx, WriteEvent{SessionID: key, Before: before, After: after})
 	}
 	if opts.Reconciler != nil {
-		after.Reconciliation = opts.Reconciler.Reconciliation(key)
+		rec, recErr := opts.Reconciler.Reconciliation(ctx, key)
+		if recErr != nil {
+			return result, recErr
+		}
+		after.Reconciliation = rec
 	}
 	result.Snapshot = after
 	result.Updated = !equalRows(before.Rows, after.Rows)

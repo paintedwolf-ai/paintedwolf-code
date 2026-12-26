@@ -18,7 +18,6 @@ type SessionOutcomeBridge struct {
 	Loop                  WorkerLegWakes
 	Results               WorkerResultProjection
 	State                 WorkerCycleWakeState
-	Closure               ProgressClosureArm
 	Inner                 OutcomeProjection
 	OnJobRetired          func(ctx context.Context, childSessionID, jobID string)
 	OnWorkerWatchTerminal func(ctx context.Context, parentSessionID, jobID, status, summary string) bool
@@ -131,9 +130,6 @@ func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task work
 	if parentID == "" || b.Workers == nil {
 		return
 	}
-	if api.WorkerSummaryStatus(status).IsSucceeded() {
-		b.Closure.Arm(ctx, parentID, jobID)
-	}
 	if (strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "") && b.Loop != nil {
 		b.Loop.NudgeLegFinished(ctx, parentID, time.Now().UTC(), task.LegID)
 		return
@@ -166,9 +162,6 @@ type WorkerResultProjection interface {
 	ProjectFailure(context.Context, workeroutcomes.SummaryInput, error) error
 	RecordTerminalProof(context.Context, string, string, string) error
 	EnvelopeForTerminal(context.Context, string, string) anchor.Envelope
-}
-type ProgressClosureArm interface {
-	Arm(context.Context, string, string)
 }
 
 // deliverPendingOutcomes retries unacknowledged side effects independently.

@@ -143,7 +143,7 @@ func TestSessionBridgeReleasesCycleOnlyAfterDeliveryAcknowledgement(t *testing.T
 	for _, status := range api.WorkerStatusTerminalValues() {
 		t.Run(string(status), func(t *testing.T) {
 			sessions := &proofCountSessions{shouldNudge: true}
-			bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions}
+			bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions}
 			var err error
 			switch status {
 			case api.WorkerStatusComplete:
