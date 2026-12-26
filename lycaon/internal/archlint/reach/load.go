@@ -283,14 +283,19 @@ func collectReported(tpkg *types.Package, files []*ast.File, info *types.Info, o
 	}
 	inits := 0
 	for _, file := range files {
-		// A generated file is judged through its generator, which is itself
-		// a command reach checks.
-		if ast.IsGenerated(file) {
-			continue
-		}
+		generated := ast.IsGenerated(file)
 		for _, decl := range file.Decls {
 			fd, ok := decl.(*ast.FuncDecl)
 			if !ok {
+				continue
+			}
+			isInit := fd.Recv == nil && fd.Name.Name == "init"
+			if isInit {
+				inits++
+			}
+			// A generated file is judged through its generator, which is itself
+			// a command reach checks.
+			if generated {
 				continue
 			}
 			fnObj, ok := info.Defs[fd.Name].(*types.Func)
@@ -298,8 +303,7 @@ func collectReported(tpkg *types.Package, files []*ast.File, info *types.Info, o
 				continue
 			}
 			name := prettyFuncName(fnObj)
-			if fd.Recv == nil && fd.Name.Name == "init" {
-				inits++
+			if isInit {
 				name = fmt.Sprintf("init#%d", inits)
 			}
 			out.sources = append(out.sources, sourceFunc{

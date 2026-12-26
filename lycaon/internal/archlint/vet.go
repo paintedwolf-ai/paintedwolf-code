@@ -14,6 +14,11 @@ import (
 // patterns. A finding's key is its analyzer, package and message, which name
 // symbols and never lines.
 func Vet(dir string, patterns []string, analyzers []*analysis.Analyzer) ([]Finding, error) {
+	for _, a := range analyzers {
+		if len(a.FactTypes) > 0 {
+			return nil, fmt.Errorf("analyzer %s declares FactTypes, which Vet does not load for dependencies", a.Name)
+		}
+	}
 	// go list reports symlink-resolved file names, so positions are made
 	// relative to the resolved directory it is run in.
 	root, err := filepath.Abs(dir)
