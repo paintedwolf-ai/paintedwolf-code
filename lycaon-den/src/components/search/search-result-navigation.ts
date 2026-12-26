@@ -120,7 +120,7 @@ export function createSearchResultNavigation(options: Options) {
     if (source && source !== kind) {
       pivots.push({ label: `source:${source}`, field: "source", value: source });
     }
-    const path = hit.path?.trim();
+    const path = hit.path || undefined;
     if (path) {
       const label = hit.line && hit.line > 0 ? `${path}:${hit.line}` : path;
       pivots.push({ label, field: "path", value: path });

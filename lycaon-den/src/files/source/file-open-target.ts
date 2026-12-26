@@ -167,7 +167,7 @@ function gitChangeNavigationTarget(args: {
 }): NavigationTarget | null {
   const projectId = args.projectId.trim();
   const rootId = args.file.root_id?.trim() ?? "";
-  const path = (args.file.root_relative_path || args.file.path).trim();
+  const path = args.file.root_relative_path || args.file.path || "";
   if (!projectId || !rootId || !path) return null;
   return {
     project_id: projectId,
@@ -213,9 +213,9 @@ export function gitDiffSideOpenTarget(args: {
   const projectId = args.projectId.trim();
   if (!projectId) return null;
   const afterRootId = args.item.root_id?.trim() ?? "";
-  const afterPath = (args.item.root_relative_path || args.item.path).trim();
+  const afterPath = args.item.root_relative_path || args.item.path || "";
   const beforeRootId = (args.item.old_root_id?.trim() || afterRootId);
-  const beforePath = (args.item.old_root_relative_path || args.item.old_path || afterPath).trim();
+  const beforePath = args.item.old_root_relative_path || args.item.old_path || afterPath;
   const rootId = args.side === "before" ? beforeRootId : afterRootId;
   const displayPath = args.side === "before" ? beforePath : afterPath;
   if (!rootId || !displayPath) return null;
@@ -379,7 +379,7 @@ export function activityFileOpenTarget(args: {
       : undefined;
     const target = step?.navigationTarget ?? (locations.length === 1 ? locations[0] : undefined);
     const rootId = (step?.snapshot.root_id || target?.root_id || args.rootId || "").trim();
-    const path = (step?.snapshot.path || target?.path || args.path || "").trim();
+    const path = step?.snapshot.path || target?.path || args.path || "";
     if (!path) return null;
 
     if (args.sessionId && firstStep && step) {
@@ -457,11 +457,11 @@ export function activityFileOpenTarget(args: {
     };
   }
   if (locations.length > 1) {
-    const requestedPath = args.path?.trim() ?? "";
+    const requestedPath = args.path ?? "";
     const norm = requestedPath.replace(/\\/g, "/");
     const exact = requestedPath
       ? locations.filter((loc) => {
-          if (loc.path === norm || norm.endsWith(`/${loc.path}`)) return true;
+          if (loc.path === requestedPath || loc.path === norm || norm.endsWith(`/${loc.path}`)) return true;
           const rootLabel = args.rootRefs?.find((r) => r.id === loc.root_id)?.label;
           return Boolean(rootLabel && norm === `@${rootLabel}/${loc.path}`);
         })
@@ -492,7 +492,7 @@ export function activityFileOpenTarget(args: {
     };
   }
 
-  const rawPath = (args.path ?? "").trim();
+  const rawPath = args.path ?? "";
   if (!rawPath) return null;
   return {
     kind: "live",
@@ -513,7 +513,7 @@ export async function resolveLegacyLiveCandidates(args: {
   sessionId?: string;
 }): Promise<NavigationReference> {
   const projectId = args.projectId.trim();
-  const relPath = args.path.trim().replace(/^\/+/, "");
+  const relPath = args.path.replace(/^\/+/, "");
   const isRootFolder = relPath === "" || relPath === ".";
   const slash = relPath.lastIndexOf("/");
   const dir = isRootFolder || slash < 0 ? "." : relPath.slice(0, slash);

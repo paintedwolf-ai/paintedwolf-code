@@ -115,7 +115,7 @@ export function SearchHitDetail(props: Props) {
       "data-session-id": hit.session_id?.trim() || undefined,
       "data-source-ref": hit.source_ref?.trim() || undefined,
       "data-hit-kind": (hit.hit_kind ?? "").trim() || undefined,
-      "data-den-source-path": pathInfo?.path?.trim() || undefined,
+      "data-den-source-path": pathInfo?.path || undefined,
       "data-den-source-line":
         pathInfo?.line != null ? String(pathInfo.line) : undefined,
       "data-root-id": rootId,

@@ -181,6 +181,26 @@ export function resolveProjectFile(
   };
 }
 
+/** Resolves an exact root-relative path under a known root without trimming or `@label` parsing. */
+export function resolveExactRootPath(
+  root: ResolveProjectRoot,
+  relPath: string,
+  platform: TauriPlatform | null = tauriPlatform(),
+): ResolveProjectFileResult {
+  if (!root.id?.trim() || !root.path?.trim()) return { error: "no_roots" };
+  if (!relPath) return { error: "empty_path" };
+  const candidate = isAbsolutePath(relPath, platform)
+    ? normalizePathForJail(relPath, platform)
+    : joinRootRelative(root.path, relPath === "." ? "" : relPath, platform);
+  if (!candidate || !isAbsolutePath(candidate, platform)) {
+    return { error: "invalid_path" };
+  }
+  if (!pathIsUnderProjectRoots(candidate, [root.path], platform)) {
+    return { error: "outside_roots" };
+  }
+  return { absolutePath: candidate, rootId: root.id };
+}
+
 /** Relative paths use forward slashes; the root itself is ".". */
 export function relativeUnderRoot(
   absolutePath: string,
@@ -199,5 +219,6 @@ export function relativeUnderRoot(
   if (equal) return ".";
   const sep = windows ? "\\" : "/";
   const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
-  return abs.slice(prefix.length).replace(/\\/g, "/");
+  const rel = abs.slice(prefix.length);
+  return windows ? rel.replace(/\\/g, "/") : rel;
 }

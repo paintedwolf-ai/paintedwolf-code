@@ -179,7 +179,7 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
     const c = client();
     if (!buf || !c || saving()) return null;
     const targetRootId = destination?.rootId?.trim() || buf.rootId;
-    const targetPath = destination?.path?.trim() || buf.path;
+    const targetPath = destination?.path || buf.path;
     const targetWorktreeId = destination?.worktreeId?.trim() || activeProjectWorktreeIds(projectId())?.[0];
     const text = filesBufferText(buf);
     setSaving(true);

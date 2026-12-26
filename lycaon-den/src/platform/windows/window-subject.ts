@@ -27,7 +27,8 @@ export function windowSubject(): WindowSubject | null {
   const sessionId = queryValue(query, "session_id");
   if (kind === "session" && sessionId) return { kind, projectId, sessionId, viewId };
   const rootId = queryValue(query, "root_id");
-  const path = queryValue(query, "path");
+  const rawPath = query.get("path");
+  const path = rawPath && rawPath.length > 0 ? rawPath : null;
   if (kind === "file" && rootId && path) {
     return {
       kind,

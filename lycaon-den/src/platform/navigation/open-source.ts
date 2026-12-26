@@ -4,6 +4,7 @@ import { outsideHostPath } from "../../files/source/outside-namespace.ts";
 import { resolveCheckoutRootPath } from "../../files/source/files-checkout-scope.ts";
 import { workerWorkspaceUnavailableError } from "../../files/source/worker-workspace-unavailable.ts";
 import {
+  resolveExactRootPath,
   resolveProjectFile,
   relativeUnderRoot,
   type ResolveProjectFileInput,
@@ -150,7 +151,7 @@ export function resolveProjectPath(
     }
   | { status: "noop"; reason: "no_path" | "no_project" | "resolve_failed" } {
   const projectId = args.projectId.trim();
-  const path = (args.path ?? "").trim();
+  const path = args.path ?? "";
   if (!path) return { status: "noop", reason: "no_path" };
   if (!projectId) return { status: "noop", reason: "no_project" };
   const project = (lookup ?? projectLookup)?.(projectId);
@@ -164,13 +165,17 @@ export function resolveProjectPath(
       target: { projectId, path: outsidePath, absolutePath: outsideHostPath(outsidePath), rootId: requestedRootId },
     };
   }
-  // A pinned root wins; bare paths otherwise resolve against the session folder.
-  const resolveProject = requestedRootId
-    ? { roots: project.roots.filter((root) => root.id === requestedRootId) }
-    : { roots: project.roots, activeRootId };
-  const resolved = resolveProjectFile(resolveProject, path);
+  // A pinned root resolves exact root-relative paths; bare paths resolve against the session folder.
+  const pinnedRoot = requestedRootId
+    ? project.roots.find((root) => root.id === requestedRootId)
+    : undefined;
+  const resolved = requestedRootId
+    ? pinnedRoot
+      ? resolveExactRootPath(pinnedRoot, path)
+      : { error: "no_roots" as const }
+    : resolveProjectFile({ roots: project.roots, activeRootId }, path);
   if ("error" in resolved) return { status: "noop", reason: "resolve_failed" };
-  const root = resolveProject.roots.find((root) => root.id === resolved.rootId);
+  const root = pinnedRoot ?? project.roots.find((candidate) => candidate.id === resolved.rootId);
   if (!root) return { status: "noop", reason: "resolve_failed" };
   const relativePath = relativeUnderRoot(resolved.absolutePath, root.path);
   if (relativePath == null) return { status: "noop", reason: "resolve_failed" };
@@ -205,7 +210,7 @@ export function resolveSourceRequest(
   if (resolved.status === "noop") {
     const projectId = args.projectId.trim();
     const rootId = args.rootId?.trim();
-    const path = (args.path ?? "").trim();
+    const path = args.path ?? "";
     if (!workspaceKey || !projectId || !rootId || !path) return resolved;
     target = { projectId, rootId, path, absolutePath: path };
   } else {

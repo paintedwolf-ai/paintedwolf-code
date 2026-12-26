@@ -46,7 +46,7 @@ export function projectLiveRows(
     state: ReviewLiveState,
     ids: { toolCallId?: string; jobId?: string },
   ) => {
-    if (!rootId.trim() || !path.trim()) return;
+    if (!rootId.trim() || !path) return;
     const key = reviewRowKey(rootId, path);
     const held = out.get(key);
     const toolCallIds = [...(held?.toolCallIds ?? []), ...(ids.toolCallId ? [ids.toolCallId] : [])];
@@ -179,7 +179,7 @@ export function syncReviewPresence(
  */
 export function noteReviewLanding(projectId: string, change: SourceChange): void {
   const id = projectId.trim();
-  const path = change.path?.trim();
+  const path = change.path;
   if (!id || !path) return;
   const state = ensure(id);
   const key = reviewRowKey(change.root_id?.trim() ?? "", path);

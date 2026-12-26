@@ -81,6 +81,11 @@ export function fileDisplayName(path: string): string {
   return parts[parts.length - 1] ?? path;
 }
 
+/** Quotes a filename when leading or trailing spaces would otherwise be invisible. */
+export function formatDistinctFileName(name: string): string {
+  return name.length > 0 && name.trim() !== name ? `“${name}”` : name;
+}
+
 /** The tab that takes a closed tab's place: its right neighbour, else its left. */
 export function neighborKeyAfterClose(
   orderedKeys: readonly FileBufferKey[],

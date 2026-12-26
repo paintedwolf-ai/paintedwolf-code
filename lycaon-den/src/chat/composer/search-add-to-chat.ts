@@ -20,7 +20,7 @@ export function chatRefForSearchHit(
   if (!projectId) return null;
 
   const display = searchHitDisplay(hit);
-  const openPath = display.openPath?.path?.trim();
+  const openPath = display.openPath?.path;
   if (openPath && rootRefs.length > 0) {
     const resolved = resolveProjectFile({ roots: rootRefs }, openPath);
     if (!("error" in resolved)) {
