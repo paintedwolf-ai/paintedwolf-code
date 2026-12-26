@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
+import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import {
   cancelQueueSend,
   fireQueueItemNow,
@@ -110,11 +110,13 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     return hold;
   };
 
-  const draftFor = (sid: string): QueueDraft | null =>
-    sid === deps.sessionId() ? deps.appStore.state.queueDraft : null;
+  const draftFor = (sid: string, draftOverride?: QueueDraft | null): QueueDraft | null => {
+    if (draftOverride !== undefined) return draftOverride;
+    return sid === deps.sessionId() ? deps.appStore.state.queueDraft : null;
+  };
 
-  const confirmedGoal = (sid: string, itemId: string, fallback?: string): ItemGoal | undefined => {
-    const draft = draftFor(sid);
+  const confirmedGoal = (sid: string, itemId: string, fallback?: string, draftOverride?: QueueDraft | null): ItemGoal | undefined => {
+    const draft = draftFor(sid, draftOverride);
     if (draft) {
       const found = draft.queue_items.find((it) => it.id === itemId);
       return found ? { kind: "text", text: found.text } : { kind: "removed" };
@@ -161,23 +163,23 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     if (changed) memory.touch();
   };
 
-  const hasPendingItems = (sid: string) => {
+  const hasPendingItems = (sid: string, draftOverride?: QueueDraft | null) => {
     const map = memory.items.get(sid);
     if (!map) return false;
     for (const [itemId, rec] of map.entries()) {
       if (rec.inFlight) return true;
-      if (rec.desired && !goalsEqual(rec.desired, confirmedGoal(sid, itemId))) return true;
+      if (rec.desired && !goalsEqual(rec.desired, confirmedGoal(sid, itemId, undefined, draftOverride))) return true;
     }
     return false;
   };
 
-  const reconcile = (dependsOnChain = true, targetOverride?: string) => {
+  const reconcile = (dependsOnChain = true, targetOverride?: string, draftOverride?: QueueDraft | null) => {
     const targetId = targetOverride || arrangeSessionId || deps.sessionId();
     if (!targetId) return;
-    const draft = draftFor(targetId);
+    const draft = draftFor(targetId, draftOverride);
     pruneMatchedItems(targetId, draft);
     const hold = getHold(targetId);
-    const wantHold = arrangeDepth > 0 || savingCount > 0 || failedHold || hasPendingItems(targetId);
+    const wantHold = arrangeDepth > 0 || savingCount > 0 || failedHold || hasPendingItems(targetId, draft);
     hold.desired = wantHold;
     const hostHeld = draft ? Boolean(draft.arranging) : arrangeSessionId === targetId;
     if (wantHold === (hold.inFlight ?? hostHeld)) return;
@@ -322,10 +324,10 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
   };
 
   createEffect(
-    () => [deps.appStore.state.queueDraft, deps.appStore.state.sidecarStatus] as const,
-    ([, status], prev) => {
+    () => [deps.sessionId(), deps.appStore.state.queueDraft, deps.appStore.state.sidecarStatus] as const,
+    ([sid, draft, status], prev) => {
       if (prev === undefined) return;
-      if (status === "connected" || status === undefined) reconcile(false);
+      if (status === "connected" || status === undefined) untrack(() => reconcile(false, sid, draft));
     },
   );
 

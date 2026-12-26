@@ -674,6 +674,7 @@ describe("QueuePopover unsaved edits outlive the editor and card", () => {
     await flushPromises();
     expect(host.isHeld()).toBe(true);
     expect(host.takeNextTurn()).toBeNull();
+    view.unmount();
 
     // Also verify a transient hold error retries on the next keystroke.
     const host2 = makeStatefulHost(initialItems());
@@ -697,7 +698,6 @@ describe("QueuePopover unsaved edits outlive the editor and card", () => {
     expect(host2.takeNextTurn()).toBeNull();
 
     view2.unmount();
-    view.unmount();
   });
 
   it("keeps edits typed into another row while Send is in flight, both in-chat and after switching chats", async () => {
@@ -807,8 +807,9 @@ describe("QueuePopover unsaved edits outlive the editor and card", () => {
     await flushPromises();
     expect(host.isHeld()).toBe(false);
     activeClient = host.client;
-    inputA.value = "A-unsaved-2";
-    flush(() => fireEvent.input(inputA));
+    const inputA2 = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    inputA2.value = "A-unsaved-2";
+    flush(() => fireEvent.input(inputA2));
     await flushPromises();
     expect(host.isHeld()).toBe(true);
     expect(host.takeNextTurn()).toBeNull();
