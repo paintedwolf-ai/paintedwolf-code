@@ -13,7 +13,7 @@ import (
 
 func runningStandalone(job string) workeroutcomes.ParentReading {
 	return workeroutcomes.ParentReading{Known: true, Workers: []workeroutcomes.WorkerReading{{
-		Key: workeroutcomes.WorkerRoundKey{WorkerID: job, JobID: job},
+		Key:   workeroutcomes.WorkerRoundKey{WorkerID: job, JobID: job},
 		State: workerstate.Working, JobStatus: api.WorkerStatusRunning,
 	}}}
 }

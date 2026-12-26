@@ -202,7 +202,7 @@ func (p sqlParts) extractions(bound map[string][]string, inputs, guards []string
 			active = guards
 		case "then":
 			if p.word(0) == "when" && i == when+3 && p.word(when+1) == "json_valid" && p.word(when+2) == "(" {
-				active = append(guards, p[when+2].body.key())
+				active = append(active, p[when+2].body.key())
 			}
 		case "(":
 			if strings.Trim(p.word(i-1), "\"[]`") == "json_extract" {

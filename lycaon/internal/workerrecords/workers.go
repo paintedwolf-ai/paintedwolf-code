@@ -51,6 +51,17 @@ type Worker struct {
 }
 
 func workerFromRow(w db.Workers) (Worker, error) {
+	return requireInstructions(identityFromRow(w), nil)
+}
+
+func requireInstructions(w Worker, err error) (Worker, error) {
+	if err == nil && w.Damage != nil {
+		err = w.Damage
+	}
+	return w, err
+}
+
+func identityFromRow(w db.Workers) Worker {
 	out := Worker{
 		ID: w.ID, ProjectID: w.ProjectID, SessionID: w.SessionID, Name: w.Name, AgentType: w.AgentType,
 		ScopeMode: w.ScopeMode, ChildSessionID: w.ChildSessionID.String,
@@ -62,22 +73,15 @@ func workerFromRow(w db.Workers) (Worker, error) {
 		CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt,
 	}
 	out.Damage = out.readInstructions(w)
-	if out.Damage != nil {
-		return out, out.Damage
-	}
-	return out, nil
+	return out
 }
 
-func roster(rows []db.Workers) ([]Worker, error) {
+func roster(rows []db.Workers) []Worker {
 	out := make([]Worker, 0, len(rows))
 	for _, row := range rows {
-		w, err := projectIdentity(workerFromRow(row))
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, w)
+		out = append(out, identityFromRow(row))
 	}
-	return out, nil
+	return out
 }
 
 // WorkerSpec describes a new worker. An empty Name derives one from the agent
@@ -278,6 +282,12 @@ func derivedName(ctx context.Context, q *db.Queries, sessionID, agent string) (s
 
 // Worker returns a worker the actor may see.
 func (s *Store) Worker(ctx context.Context, actor Actor, workerID string) (Worker, error) {
+	return requireInstructions(s.WorkerIdentity(ctx, actor, workerID))
+}
+
+// WorkerIdentity reads metadata for a listing or notice even when the
+// instructions cannot be used. The returned worker carries any damage.
+func (s *Store) WorkerIdentity(ctx context.Context, actor Actor, workerID string) (Worker, error) {
 	if err := actor.check(); err != nil {
 		return Worker{}, err
 	}
@@ -285,13 +295,7 @@ func (s *Store) Worker(ctx context.Context, actor Actor, workerID string) (Worke
 	if err != nil {
 		return Worker{}, err
 	}
-	return workerFromRow(w)
-}
-
-// WorkerIdentity reads metadata for a listing or notice even when the
-// instructions cannot be used. The returned worker carries any damage.
-func (s *Store) WorkerIdentity(ctx context.Context, actor Actor, id string) (Worker, error) {
-	return projectIdentity(s.Worker(ctx, actor, id))
+	return identityFromRow(w), nil
 }
 
 // ResolveHistoryIdentity finds a job, worker record, or child session on the actor's roster.
@@ -311,6 +315,11 @@ func (s *Store) ResolveHistoryIdentity(ctx context.Context, actor Actor, identit
 
 // Resolve finds a worker by name in the actor's own session.
 func (s *Store) Resolve(ctx context.Context, actor Actor, name string) (Worker, error) {
+	return requireInstructions(s.ResolveIdentity(ctx, actor, name))
+}
+
+// ResolveIdentity keeps a damaged worker addressable for stop and history.
+func (s *Store) ResolveIdentity(ctx context.Context, actor Actor, name string) (Worker, error) {
 	if err := actor.check(); err != nil {
 		return Worker{}, err
 	}
@@ -321,19 +330,7 @@ func (s *Store) Resolve(ctx context.Context, actor Actor, name string) (Worker, 
 	if err != nil {
 		return Worker{}, err
 	}
-	return workerFromRow(w)
-}
-
-// ResolveIdentity keeps a damaged worker addressable for stop and history.
-func (s *Store) ResolveIdentity(ctx context.Context, actor Actor, name string) (Worker, error) {
-	return projectIdentity(s.Resolve(ctx, actor, name))
-}
-
-func projectIdentity(w Worker, err error) (Worker, error) {
-	if w.Damage != nil && err == w.Damage {
-		return w, nil
-	}
-	return w, err
+	return identityFromRow(w), nil
 }
 
 // Workers lists the actor's session's workers in creation order.
@@ -345,7 +342,7 @@ func (s *Store) Workers(ctx context.Context, actor Actor) ([]Worker, error) {
 	if err != nil {
 		return nil, err
 	}
-	return roster(rows)
+	return roster(rows), nil
 }
 
 // CloseReceipt confirms a closed worker.
@@ -479,7 +476,7 @@ func (s *Store) ByWorkflowRun(ctx context.Context, runID string) ([]Worker, erro
 	if err != nil {
 		return nil, err
 	}
-	return roster(rows)
+	return roster(rows), nil
 }
 
 // ByBlueprint lists all workers in the actor's session bound to blueprintPath.
@@ -497,7 +494,7 @@ func (s *Store) ByBlueprint(ctx context.Context, actor Actor, blueprintPath stri
 	if err != nil {
 		return nil, err
 	}
-	return roster(rows)
+	return roster(rows), nil
 }
 
 // UpdatePlanned reconciles an unstarted planned worker's specification and

@@ -147,19 +147,19 @@ func initialAllWorkersIdleMatch(sessionID string, snap WorkerWatchStateSnapshot,
 		sourceKind := wholeSetInterruptSourceKind(reason)
 		sig := wholeSetInterruptSignature(reason, snap.WholeSetInterruptHandles)
 		return MatchInput{
-				SourceKind:            sourceKind,
-				OccurrenceID:          wholeSetInterruptOccurrenceID(altIdx, 1, sig),
-				Outcome:               awaitstore.Outcome(reason),
-				ParentGenerationGuard: guard,
-				Evidence: map[string]any{
-					"kind":    sourceKind,
-					"outcome": string(reason),
-					"workers": snap.WholeSetInterruptHandles,
-				},
-			}, map[string]string{
-				levelInterruptSigCursorKey(altIdx): sig,
-				levelInterruptEpCursorKey(altIdx):  "1",
-			}, true
+			SourceKind:            sourceKind,
+			OccurrenceID:          wholeSetInterruptOccurrenceID(altIdx, 1, sig),
+			Outcome:               awaitstore.Outcome(reason),
+			ParentGenerationGuard: guard,
+			Evidence: map[string]any{
+				"kind":    sourceKind,
+				"outcome": string(reason),
+				"workers": snap.WholeSetInterruptHandles,
+			},
+		}, map[string]string{
+			levelInterruptSigCursorKey(altIdx): sig,
+			levelInterruptEpCursorKey(altIdx):  "1",
+		}, true
 	}
 	if reason != workeroutcomes.WaitInterruptNone || !snap.HasWorkerCycle || !snap.AllWorkersIdle {
 		return MatchInput{}, nil, false

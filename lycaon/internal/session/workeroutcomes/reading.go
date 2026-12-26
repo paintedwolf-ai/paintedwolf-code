@@ -281,26 +281,21 @@ func readParentOnce(
 
 	// Keep the observed workers available even when they cannot establish idleness.
 	for _, w := range reading.Workers {
-		if w.Prerequisite.Unreadable {
-			reading.Known = false
-			reading.Unknown = &ReadUnknownError{
-				Kind: ReadUnknownReadFailed, ProjectID: projectID, SessionID: parentID,
-				WorkerID: w.Key.WorkerID, Detail: "worker prerequisite is unreadable",
-			}
-			return reading, reading.Unknown
+		var kind ReadUnknownKind
+		var detail string
+		switch {
+		case w.Prerequisite.Unreadable:
+			kind, detail = ReadUnknownReadFailed, "worker prerequisite is unreadable"
+		case w.RecoveryRequired:
+			kind, detail = ReadUnknownRecoveryRequired, "worker requires recovery before state can be treated as satisfied"
+		default:
+			continue
 		}
-		if w.RecoveryRequired {
-			uerr := &ReadUnknownError{
-				Kind:      ReadUnknownRecoveryRequired,
-				ProjectID: projectID,
-				SessionID: parentID,
-				WorkerID:  w.Key.WorkerID,
-				Detail:    "worker requires recovery before state can be treated as satisfied",
-			}
-			reading.Known = false
-			reading.Unknown = uerr
-			return reading, uerr
+		reading.Known = false
+		reading.Unknown = &ReadUnknownError{
+			Kind: kind, ProjectID: projectID, SessionID: parentID, WorkerID: w.Key.WorkerID, Detail: detail,
 		}
+		return reading, reading.Unknown
 	}
 
 	return reading, nil

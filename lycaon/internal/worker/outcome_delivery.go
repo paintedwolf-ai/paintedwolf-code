@@ -210,21 +210,23 @@ func (p *LocalWorkerPoller) deliverPendingOutcomes(ctx context.Context) error {
 // leaveOutDamaged takes the damaged jobs out of what kept outcomes from being
 // read. The rest is asked for again with the next pass.
 func (p *LocalWorkerPoller) leaveOutDamaged(ctx context.Context, err error) error {
-	switch outcome := err.(type) {
-	case interface{ Unwrap() []error }:
-		var unanswered []error
-		for _, cause := range outcome.Unwrap() {
-			unanswered = append(unanswered, p.leaveOutDamaged(ctx, cause))
-		}
-		return errors.Join(unanswered...)
-	case unreadOutcome:
-		if db.IsDamaged(outcome.cause) {
+	// Only split the page and job failures. A single damaged job can itself
+	// contain joined field errors, all belonging to that same job.
+	var joined interface{ Unwrap() []error }
+	if !errors.As(err, &joined) {
+		return err
+	}
+	var unanswered []error
+	for _, cause := range joined.Unwrap() {
+		var outcome unreadOutcome
+		if errors.As(cause, &outcome) && db.IsDamaged(outcome.cause) {
 			p.damaged.LeaveOut(ctx, outcome.jobID, "a worker's result cannot be read and is left out until its job is repaired",
 				"job_id", outcome.jobID, "error", outcome.cause)
-			return nil
+			continue
 		}
+		unanswered = append(unanswered, cause)
 	}
-	return err
+	return errors.Join(unanswered...)
 }
 
 // committedResult is the result a settled job delivers. A stored result
