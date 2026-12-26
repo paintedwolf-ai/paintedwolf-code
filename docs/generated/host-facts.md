@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 808 |
+| OAR host facts | 811 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 96 |
 | Reader fact families | 6 |
@@ -353,6 +353,9 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.inherited_blueprint_status` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN (copy)` |
 | `paintedwolf.inherited_parent_run` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN (copy)` |
 | `paintedwolf.interactive` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `CAPTURE_ACTION_FAILED (copy)` |
+| `paintedwolf.interrupted_after_start` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `TOOL_OWNER_INTERRUPTED (copy)` |
+| `paintedwolf.interrupted_before_start` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `TOOL_OWNER_INTERRUPTED (copy)` |
+| `paintedwolf.interrupted_in_flight` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `TOOL_OWNER_INTERRUPTED (copy)` |
 | `paintedwolf.is_host_cycle_turn` | `bool` | `internal/oar.SessionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `COORDINATOR_CLOSEOUT_NO_ANSWER`, `COORDINATOR_HOST_TURN_REQUIRES_WAIT`, `COORDINATOR_TASK_ENVELOPE_ECHO` |
 | `paintedwolf.job_id` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | 0 shipped consumers; available to extensions |
 | `paintedwolf.jobs_stopped` | `int` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `TOOL_OWNER_INTERRUPTED (copy)` |
