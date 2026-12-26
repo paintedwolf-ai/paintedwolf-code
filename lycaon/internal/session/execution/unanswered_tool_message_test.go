@@ -16,10 +16,10 @@ func TestUnansweredToolMessageRendersThreeInterruptedStates(t *testing.T) {
 	invokedTrue := true
 
 	cases := []struct {
-		name      string
-		invoked   *bool
-		want      string
-		forbid    []string
+		name    string
+		invoked *bool
+		want    string
+		forbid  []string
 	}{
 		{
 			name:    "not_started",
