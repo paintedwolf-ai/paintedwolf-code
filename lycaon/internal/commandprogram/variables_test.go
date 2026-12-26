@@ -161,7 +161,7 @@ func TestIsolatedPrefixRefusesStateExhaustionBeforeDispatch(t *testing.T) {
 			clone, err := parent.Clone(t.Context())
 			testutil.FailErr(t, "clone fits before prefix", err)
 			clone.Close()
-			f := &frame{state: &frameState{vars: parent, latch: &OutcomeLatch{}}, prefix: map[string]string{"B": strings.Repeat("b", 32)}}
+			f := &frame{state: &frameState{vars: parent, latch: &OutcomeLatch{}}, prefix: map[string]assignment{"B": {name: "B", value: strings.Repeat("b", 32)}}}
 			child, closeChild, err := f.isolate(t.Context(), nil)
 			var exhausted *toolcontract.ProgramMemoryLimitError
 			if !errors.As(err, &exhausted) || child != nil || closeChild != nil {

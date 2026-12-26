@@ -69,19 +69,19 @@ func TestRedirectInputBindsOnlyWithAnEffectiveReviewGrant(t *testing.T) {
 	for _, outcome := range []string{"declined", "grant missing", "approved"} {
 		t.Run(outcome, func(t *testing.T) {
 			p := h.publication()
-			p.ReviewRead = func(_ context.Context, tc tools.ToolContext, operator, target string) (tools.ToolContext, error) {
-				if operator != "<" || target != path {
-					t.Fatalf("reviewed operator %q, target %q; want %q", operator, target, path)
+			p.ReviewRead = func(_ context.Context, tc tools.ToolContext, read tools.RedirectRead) (tools.ToolContext, error) {
+				if read.Operator != "<" || read.Path != path {
+					t.Fatalf("reviewed operator %q, target %q; want %q", read.Operator, read.Path, path)
 				}
 				if outcome == "declined" {
 					return tc, declined
 				}
 				if outcome == "approved" {
-					tc.Files.ApprovedFileAccess = []pathgrant.Path{{Path: target, Access: pathgrant.AccessRead}}
+					tc.Files.ApprovedFileAccess = []pathgrant.Path{{Path: read.Path, Access: pathgrant.AccessRead}}
 				}
 				return tc, nil
 			}
-			bound, tc, err := p.bindInput(t.Context(), "<", rawPath)
+			bound, tc, err := p.bindInput(t.Context(), "<", rawPath, "")
 			switch outcome {
 			case "declined":
 				if !errors.Is(err, declined) {
@@ -156,7 +156,7 @@ func TestRedirectPathTooLongRefusesBeforeReview(t *testing.T) {
 		called = true
 		return tc, nil
 	}
-	p.ReviewRead = func(_ context.Context, tc tools.ToolContext, _, _ string) (tools.ToolContext, error) {
+	p.ReviewRead = func(_ context.Context, tc tools.ToolContext, _ tools.RedirectRead) (tools.ToolContext, error) {
 		called = true
 		return tc, nil
 	}
@@ -164,7 +164,7 @@ func TestRedirectPathTooLongRefusesBeforeReview(t *testing.T) {
 	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SandboxPathTooLong {
 		t.Fatalf("bindOutput overlong path = %v, want %s", err, policycode.SandboxPathTooLong)
 	}
-	_, _, err = p.bindInput(t.Context(), "<", longPath)
+	_, _, err = p.bindInput(t.Context(), "<", longPath, "")
 	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SandboxPathTooLong {
 		t.Fatalf("bindInput overlong path = %v, want %s", err, policycode.SandboxPathTooLong)
 	}

@@ -154,7 +154,7 @@ func (b agentBatchPlanner) planAgentBatch(ctx context.Context, inputs []AgentEdi
 			return nil, false, err
 		}
 		if item.input.ReviewedRevision != 0 && item.input.ReviewedRevision != item.document.Revision {
-			return nil, false, ErrRevisionConflict
+			return nil, false, revisionConflict(item.document, item.input.ReviewedRevision)
 		}
 		plan, err := s.planAgentEdit(ctx, item.document, item.input)
 		if err != nil {
@@ -182,8 +182,16 @@ func (b agentBatchPlanner) prepareAgentAcceptance(ctx context.Context, item *age
 	s := b.s
 	d := item.document
 	item.previous = d.Revision
+	encodingChanged := item.input.Encoding != "" && item.input.Encoding != d.Encoding
+	if item.input.Encoding != "" {
+		d.Encoding = item.input.Encoding
+	}
+	if item.input.EOL != "" {
+		d.EOL = item.input.EOL
+		d.MixedEOL = false
+	}
 	d.Draft, d.plannedEdits = item.plan.content, item.plan.edits
-	d.Dirty = d.Draft != d.BaseContent || d.EOL != d.BaseEOL || d.MixedEOL != d.BaseMixedEOL
+	d.Dirty = d.Draft != d.BaseContent || d.EOL != d.BaseEOL || d.MixedEOL != d.BaseMixedEOL || encodingChanged
 	d.Revision++
 	d.UpdatedAt = time.Now().UTC()
 	d.authorship = authorshipContext{sessionID: item.input.SessionID, turn: item.input.Turn, toolCallID: item.input.ToolCallID, toolName: item.input.ToolName}

@@ -2,9 +2,11 @@ package settings
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func TestNativeWriteTargetsRequireMutationAuthority(t *testing.T) {
@@ -17,7 +19,13 @@ func TestNativeWriteTargetsRequireMutationAuthority(t *testing.T) {
 		Execution:  hitl.ActionExecution{Contained: hitl.Contained{FSJailed: true, Roots: []string{project}, WriteRoots: []string{project, shared}}},
 	}
 	g := &RuleApprovalGate{sources: emptySources()}
-	for _, name := range pathMutatingTools {
+	writers := slices.DeleteFunc(slices.Concat(reversibleTools, recoverableTools, irreversibleTools), func(tool string) bool {
+		return !toolcontract.WritesDeclaredPaths(tool)
+	})
+	if len(writers) == 0 {
+		t.Fatal("no tool writes the paths its arguments name")
+	}
+	for _, name := range writers {
 		action.Invocation.Tool = name
 		targets := g.declaredFileTargets(action)
 		if len(targets) != 1 || !targets[0].OutsideRoots || targets[0].WithinConfinement {

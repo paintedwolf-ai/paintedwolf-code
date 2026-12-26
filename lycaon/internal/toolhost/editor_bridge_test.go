@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -22,11 +23,12 @@ import (
 )
 
 type pythonEditorDocsStub struct {
-	mu      sync.Mutex
-	docs    map[string]*tools.EditorDocumentText
-	pubErr  error
-	saved   bool
-	applied int
+	mu        sync.Mutex
+	docs      map[string]*tools.EditorDocumentText
+	pubErr    error
+	saved     bool
+	applied   int
+	applyHook func(tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error)
 }
 
 func newPythonEditorDocsStub() *pythonEditorDocsStub {
@@ -46,6 +48,9 @@ func (s *pythonEditorDocsStub) OpenDocument(_ context.Context, _ string, _ sourc
 func (s *pythonEditorDocsStub) ApplyAgentEdit(_ context.Context, _ string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.applyHook != nil {
+		return s.applyHook(edit)
+	}
 	for _, doc := range s.docs {
 		if doc.ID != edit.DocumentID {
 			continue
@@ -53,13 +58,14 @@ func (s *pythonEditorDocsStub) ApplyAgentEdit(_ context.Context, _ string, edit 
 		if edit.Pin != nil && edit.Pin.Revision != 0 && edit.Pin.Revision != doc.Revision {
 			return tools.EditorDocumentApplied{}, tools.ErrEditorExecutionConflict
 		}
-		if s.pubErr != nil {
-			return tools.EditorDocumentApplied{Document: *doc, PublicationError: s.pubErr}, nil
-		}
 		doc.Revision++
 		doc.Text = edit.Content
-		doc.Dirty = !s.saved
 		s.applied++
+		if s.pubErr != nil {
+			doc.Dirty = true
+			return tools.EditorDocumentApplied{Document: *doc, Saved: false, PublicationError: s.pubErr}, nil
+		}
+		doc.Dirty = !s.saved
 		return tools.EditorDocumentApplied{Document: *doc, Saved: s.saved}, nil
 	}
 	return tools.EditorDocumentApplied{}, tools.ErrEditorDocumentMoved
@@ -78,8 +84,25 @@ func (*pythonEditorDocsStub) AdvanceAgentRead(string, string, *tools.AgentReadBa
 func (*pythonEditorDocsStub) AgentReadBase(context.Context, string, string, string, *tools.AgentReadBases) (tools.EditorDocumentText, error) {
 	return tools.EditorDocumentText{}, tools.ErrEditorReadRequired
 }
-func (*pythonEditorDocsStub) PreviewAgentEdits(context.Context, string, []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
-	return nil, nil
+func (s *pythonEditorDocsStub) PreviewAgentEdits(_ context.Context, _ string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]tools.EditorDocumentPreview, 0, len(edits))
+	for _, edit := range edits {
+		for _, doc := range s.docs {
+			if doc.ID != edit.DocumentID {
+				continue
+			}
+			if edit.Pin != nil && edit.Pin.Revision != 0 && edit.Pin.Revision != doc.Revision {
+				return nil, tools.ErrEditorExecutionConflict
+			}
+			out = append(out, tools.EditorDocumentPreview{Before: *doc, After: edit.Content})
+		}
+	}
+	if len(out) != len(edits) {
+		return nil, tools.ErrEditorDocumentMoved
+	}
+	return out, nil
 }
 func (*pythonEditorDocsStub) ApplyAgentEdits(context.Context, string, []tools.EditorDocumentEdit) ([]tools.EditorDocumentApplied, error) {
 	return nil, nil
@@ -150,7 +173,7 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 		}
 
 		roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
-		bridge := newEditorDocumentsBridge(tc)
+		bridge := NewEditorDocumentsBridge(tc)
 		door := native.NewPythonMutationDoor(tc, roots)
 		store := pythondocuments.NewHostDocumentStore(roots, bridge, door)
 		overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
@@ -219,7 +242,7 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 			},
 			Effects: tools.InvocationEffects{Out: out},
 		}
-		bridge := newEditorDocumentsBridge(tc)
+		bridge := NewEditorDocumentsBridge(tc)
 		_, handled, err := bridge.PublishDraft(ctx, "r1", "", "empty.txt", pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "1"}, []byte("filled\n"))
 		testutil.FailErr(t, "publish empty.txt", err)
 		if !handled {
@@ -292,7 +315,7 @@ func TestEditorBridgeA16ConflictAndPublicationError(t *testing.T) {
 				}
 
 				roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
-				store := pythondocuments.NewHostDocumentStore(roots, newEditorDocumentsBridge(tc), native.NewPythonMutationDoor(tc, roots))
+				store := pythondocuments.NewHostDocumentStore(roots, NewEditorDocumentsBridge(tc), native.NewPythonMutationDoor(tc, roots))
 				overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
 					ExecutionID: "exec-a16",
 					Store:       store,
@@ -307,13 +330,127 @@ func TestEditorBridgeA16ConflictAndPublicationError(t *testing.T) {
 					docs.mu.Unlock()
 				}
 
-				if _, err := overlay.Settle(ctx, true); err == nil {
+				report, err := overlay.Settle(ctx, true)
+				if err == nil {
 					t.Fatal("expected settlement error")
 				}
-				if len(out.FileEdits) != 0 {
-					t.Fatalf("recorded edits on failed editor publish: %+v", out.FileEdits)
+				if tcCase.conflict {
+					if len(out.FileEdits) != 0 {
+						t.Fatalf("recorded edits on conflict: %+v", out.FileEdits)
+					}
+					if len(report.Published) != 0 {
+						t.Fatalf("published changes on conflict: %+v", report.Published)
+					}
+					return
+				}
+				// PublicationError after editor acceptance: both the accepted change
+				// and the missing save are recorded, and the next read sees the new text.
+				if len(out.FileEdits) != 1 {
+					t.Fatalf("recorded edits on accepted-but-unsaved publish = %d, want 1", len(out.FileEdits))
+				}
+				if len(report.Published) != 1 || report.CleanCompletion || report.PartialFailure == nil {
+					t.Fatalf("report = %+v, want 1 accepted Published change + PartialFailure", report)
+				}
+				snap, errno := store.ReadDocument(ctx, pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "draft.txt"})
+				if errno != pythonruntime.ErrnoSuccess || string(snap.Bytes) != "python-edit\n" {
+					t.Fatalf("next read = (%q, %v), want (%q, success)", string(snap.Bytes), errno, "python-edit\n")
+				}
+				// Repeating the step sees the accepted text and revision (and rejects the stale pre-edit revision).
+				if _, _, staleErr := NewEditorDocumentsBridge(tc).PublishDraft(ctx, "r1", "", "draft.txt", pythondocuments.DocumentRevision{RootID: "r1", DocumentID: "doc-1", DocumentRevision: "2"}, []byte("duplicate\n")); !errors.As(staleErr, new(*pythondocuments.RevisionConflictError)) {
+					t.Fatalf("stale repeat against rev 2 = %v, want RevisionConflictError", staleErr)
+				}
+				out2 := &tools.ToolInvocationOut{}
+				tc2 := tc
+				tc2.Effects.Out = out2
+				store2 := pythondocuments.NewHostDocumentStore(roots, NewEditorDocumentsBridge(tc2), native.NewPythonMutationDoor(tc2, roots))
+				repeatOverlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
+					ExecutionID: "exec-a16-repeat",
+					Store:       store2,
+					Roots:       []pythondocuments.RootSpec{{ID: "r1", Label: "workspace", Default: true}},
+				})
+				openAndWriteOverlay(t, ctx, repeatOverlay, "draft.txt", []byte("python-edit-2\n"))
+				repeatReport, repeatErr := repeatOverlay.Settle(ctx, true)
+				if repeatErr == nil || len(repeatReport.Published) != 1 || repeatReport.PartialFailure == nil {
+					t.Fatalf("repeat settle = (%+v, %v), want 1 accepted Published + PartialFailure", repeatReport, repeatErr)
+				}
+				if len(out2.FileEdits) != 1 || out2.FileEdits[0].Before == nil || *out2.FileEdits[0].Before != "python-edit\n" || out2.FileEdits[0].After != "python-edit-2\n" {
+					t.Fatalf("repeat edit diff = %+v, want before=%q after=%q", out2.FileEdits, "python-edit\n", "python-edit-2\n")
 				}
 			})
+		}
+	})
+}
+
+func TestEditorBridgeAcceptedButUnsavedMoveAndTwoFiles(t *testing.T) {
+	ctx := t.Context()
+	t.Run("accepted_but_unsaved_move_keeps_source_and_two_files_reports_second_failure", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "seed src.txt", os.WriteFile(filepath.Join(dir, "src.txt"), []byte("from-src\n"), 0o644))
+		testutil.FailErr(t, "seed dst.txt", os.WriteFile(filepath.Join(dir, "dst.txt"), []byte("old-dst\n"), 0o644))
+		testutil.FailErr(t, "seed first.txt", os.WriteFile(filepath.Join(dir, "first.txt"), []byte("a\n"), 0o644))
+
+		docs := newPythonEditorDocsStub()
+		docs.pubErr = errors.New("permission denied saving to folder")
+		docs.docs["r1/dst.txt"] = &tools.EditorDocumentText{
+			ID: "doc-dst", RootID: "r1", Path: "dst.txt", Revision: 1, Text: "old-dst\n",
+		}
+		out := &tools.ToolInvocationOut{}
+		tc := tools.ToolContext{
+			Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-1", ToolCallID: "call-320"},
+			Source: tools.InvocationSource{
+				SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+				ActiveRootID:        "r1",
+				Roots:               []projectroot.RootRef{{ID: "r1", Label: "workspace", Path: dir}},
+				EditorDocuments:     docs,
+			},
+			Effects: tools.InvocationEffects{Out: out},
+		}
+		roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
+		store := pythondocuments.NewHostDocumentStore(roots, NewEditorDocumentsBridge(tc), native.NewPythonMutationDoor(tc, roots))
+
+		// Move onto open document dst.txt when save fails: dst.txt accepts new text,
+		// receipt names change + missing save, and src.txt is kept on disk!
+		moveOverlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
+			ExecutionID: "exec-320-move",
+			Store:       store,
+			Roots:       []pythondocuments.RootSpec{{ID: "r1", Label: "workspace", Default: true}},
+		})
+		if errno := moveOverlay.Rename(ctx, "src.txt", "dst.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename(src.txt, dst.txt) = %v", errno)
+		}
+		moveReport, moveErr := moveOverlay.Settle(ctx, true)
+		if moveErr == nil {
+			t.Fatal("expected publication error on move settle")
+		}
+		if len(moveReport.Published) != 1 || moveReport.Published[0].Operation != pythonruntime.WorkspaceWrite || moveReport.PartialFailure == nil {
+			t.Fatalf("moveReport = %+v, want 1 partial write + PartialFailure", moveReport)
+		}
+		if _, statErr := os.Stat(filepath.Join(dir, "src.txt")); statErr != nil {
+			t.Fatalf("move deleted source src.txt despite destination save failure: %v", statErr)
+		}
+		dstSnap, errno := store.ReadDocument(ctx, pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "dst.txt"})
+		if errno != pythonruntime.ErrnoSuccess || string(dstSnap.Bytes) != "from-src\n" {
+			t.Fatalf("dst.txt after accepted-but-unsaved move = (%q, %v), want %q", string(dstSnap.Bytes), errno, "from-src\n")
+		}
+
+		// Two files where first succeeds on disk and second (dst.txt) is accepted-but-unsaved.
+		twoOverlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
+			ExecutionID: "exec-320-two",
+			Store:       store,
+			Roots:       []pythondocuments.RootSpec{{ID: "r1", Label: "workspace", Default: true}},
+		})
+		openAndWriteOverlay(t, ctx, twoOverlay, "first.txt", []byte("a-updated\n"))
+		openAndWriteOverlay(t, ctx, twoOverlay, "dst.txt", []byte("second-edit\n"))
+		twoReport, twoErr := twoOverlay.Settle(ctx, true)
+		if twoErr == nil {
+			t.Fatal("expected publication error on second file")
+		}
+		if len(twoReport.Published) != 2 || twoReport.PartialFailure == nil {
+			t.Fatalf("twoReport = %+v, want 2 Published entries (first saved, second accepted-unsaved) + PartialFailure", twoReport)
+		}
+		dstSnap2, errno := store.ReadDocument(ctx, pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "dst.txt"})
+		if errno != pythonruntime.ErrnoSuccess || string(dstSnap2.Bytes) != "second-edit\n" {
+			t.Fatalf("dst.txt after two-file settle = (%q, %v), want %q", string(dstSnap2.Bytes), errno, "second-edit\n")
 		}
 	})
 }
@@ -324,7 +461,7 @@ func (bundledToolPythonRunner) ExecuteCommand(ctx context.Context, req command.P
 	roots := []pythondocuments.HostRootConfig{{ID: req.RootID, Dir: req.RootPath, ReadOnly: req.ReadOnly}}
 	store := pythondocuments.NewHostDocumentStore(
 		roots,
-		newEditorDocumentsBridge(req.ToolCtx),
+		NewEditorDocumentsBridge(req.ToolCtx),
 		native.NewPythonMutationDoor(req.ToolCtx, roots),
 	)
 	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
@@ -363,5 +500,261 @@ func TestCommandBundledToolFileEditCaptureA17(t *testing.T) {
 	edit := out.FileEdits[0]
 	if edit.RootID != "r1" || edit.Path != "notes.txt" || edit.Before == nil || *edit.Before != "before-pytest\n" || edit.After != "edited-by-pytest\n" || edit.Deleted {
 		t.Fatalf("command file edit = %+v", edit)
+	}
+}
+
+// An edit to an open document is reviewed like any other write, and a refused
+// review leaves the document as it was.
+func TestEditorBridgeReviewsAnEditBeforeApplyingIt(t *testing.T) {
+	dir, refusal := t.TempDir(), errors.New("refused")
+	for _, refuse := range []bool{false, true} {
+		docs := newPythonEditorDocsStub()
+		docs.docs["r1/open.txt"] = &tools.EditorDocumentText{ID: "doc", RootID: "r1", Path: "open.txt", Revision: 1, Text: "before\n"}
+		var reviewed []tools.FileChange
+		tc := tools.ToolContext{
+			Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-1", ToolCallID: "call"},
+			Source: tools.InvocationSource{
+				SourceWorkspaceKind: api.SourceWorkspaceKindProject, ActiveRootID: "r1",
+				Roots: []projectroot.RootRef{{ID: "r1", Label: "workspace", Path: dir}}, EditorDocuments: docs,
+			},
+			Files: tools.InvocationFiles{FileChangeReview: func(_ context.Context, changes []tools.FileChange) error {
+				if docs.applied != 0 {
+					t.Error("the edit was applied before its review")
+				}
+				reviewed = append(reviewed, changes...)
+				if refuse {
+					return refusal
+				}
+				return nil
+			}},
+			Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+		}
+		_, _, err := NewEditorDocumentsBridge(tc).PublishDraft(t.Context(), "r1", "", "open.txt", pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "1"}, []byte("after\n"))
+		if errors.Is(err, refusal) != refuse || (docs.applied == 0) != refuse {
+			t.Fatalf("refuse=%t: err=%v applied=%d", refuse, err, docs.applied)
+		}
+		if len(reviewed) != 1 || reviewed[0].Path != filepath.Join(dir, "open.txt") {
+			t.Fatalf("reviewed changes = %+v", reviewed)
+		}
+	}
+}
+
+// If the person changes an open document while reviewing a Python edit, the
+// edit is refused, the person's text stays, and ActualRevision names the new
+// revision in the same spelling as ExpectedRevision (never the pre-review one).
+func TestEditorBridgeConflictReportsNewRevisionDuringReview(t *testing.T) {
+	dir := t.TempDir()
+	baseSHA := pythondocuments.SHA256Hex([]byte("before\n"))
+	docs := newPythonEditorDocsStub()
+	docs.docs["r1/open.txt"] = &tools.EditorDocumentText{
+		ID: "doc-1", RootID: "r1", Path: "open.txt", Revision: 5, Text: "before\n", BaseSHA256: baseSHA,
+	}
+	docs.applyHook = func(edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
+		cur := docs.docs["r1/open.txt"]
+		if edit.ReviewedRevision != 0 && edit.ReviewedRevision != cur.Revision {
+			return tools.EditorDocumentApplied{}, &tools.EditorDocumentMoved{
+				DocumentID: cur.ID,
+				Expected:   edit.ReviewedRevision,
+				Current:    cur.Revision,
+			}
+		}
+		return tools.EditorDocumentApplied{}, nil
+	}
+
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-1", ToolCallID: "call"},
+		Source: tools.InvocationSource{
+			SourceWorkspaceKind: api.SourceWorkspaceKindProject, ActiveRootID: "r1",
+			Roots: []projectroot.RootRef{{ID: "r1", Label: "workspace", Path: dir}}, EditorDocuments: docs,
+		},
+		Files: tools.InvocationFiles{FileChangeReview: func(context.Context, []tools.FileChange) error {
+			// Person edits the open document while reviewing the proposed edit.
+			docs.docs["r1/open.txt"].Revision = 6
+			docs.docs["r1/open.txt"].Text = "person edit during review\n"
+			return nil
+		}},
+		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+	}
+	baseRev := pythondocuments.DocumentRevision{
+		RootID:           "r1",
+		DocumentID:       "doc-1",
+		DocumentRevision: "5",
+		DiskSHA256:       baseSHA,
+	}
+	_, _, err := NewEditorDocumentsBridge(tc).PublishDraft(t.Context(), "r1", "", "open.txt", baseRev, []byte("agent edit\n"))
+	var conflictErr *pythondocuments.RevisionConflictError
+	if !errors.As(err, &conflictErr) {
+		t.Fatalf("PublishDraft = %v, want *pythondocuments.RevisionConflictError", err)
+	}
+	if docs.docs["r1/open.txt"].Text != "person edit during review\n" {
+		t.Fatalf("person text overwritten: %q", docs.docs["r1/open.txt"].Text)
+	}
+	wantExpected := baseRev.Identity()
+	wantActual := (pythondocuments.DocumentRevision{
+		DocumentID:       "doc-1",
+		DocumentRevision: "6",
+	}).Identity()
+	if conflictErr.Conflict.ExpectedRevision != wantExpected || conflictErr.Conflict.ActualRevision != wantActual {
+		t.Fatalf("conflict = expected %q actual %q, want expected %q actual %q",
+			conflictErr.Conflict.ExpectedRevision, conflictErr.Conflict.ActualRevision, wantExpected, wantActual)
+	}
+
+	// EditorFileChanged carries the disk state in the same identity spelling.
+	newDiskSHA := pythondocuments.SHA256Hex([]byte("disk change\n"))
+	if got := conflictActualRevision("doc-1", &tools.EditorFileChanged{
+		DocumentID: "doc-1", CurrentRevision: 6, DiskSHA256: newDiskSHA,
+	}); got != "doc=doc-1|rev=6|sha256="+newDiskSHA {
+		t.Fatalf("fileChanged ActualRevision = %q", got)
+	}
+	if got := conflictActualRevision("doc-1", &tools.EditorFileChanged{
+		DocumentID: "doc-1", CurrentRevision: 6, DiskAbsent: true,
+	}); got != "absent@6" {
+		t.Fatalf("absent fileChanged ActualRevision = %q, want absent@6", got)
+	}
+	// Bare sentinel without observed current state reports "unknown" instead of the stale pre-review revision.
+	if got := conflictActualRevision("doc-1", tools.ErrEditorDocumentMoved); got != "unknown" {
+		t.Fatalf("bare sentinel ActualRevision = %q, want unknown", got)
+	}
+}
+
+func TestPublishDraftReceiptMatchesCaptureAcrossUnsavedNewFileAndCRLF(t *testing.T) {
+	origDiskSHA := pythondocuments.SHA256Hex([]byte("original on disk\n"))
+	cases := []struct {
+		name      string
+		rel       string
+		initial   tools.EditorDocumentText
+		write1    []byte
+		write2    []byte
+		afterEdit func(doc *tools.EditorDocumentText, content string) (saved bool)
+	}{
+		{
+			name: "held_unsaved",
+			rel:  "held.txt",
+			initial: tools.EditorDocumentText{
+				ID: "doc-held", RootID: "r1", Path: "held.txt", Revision: 1, Text: "original on disk\n", BaseSHA256: origDiskSHA,
+			},
+			write1: []byte("first draft\n"),
+			write2: []byte("second draft\n"),
+			afterEdit: func(doc *tools.EditorDocumentText, content string) bool {
+				doc.Revision++
+				doc.Text = content
+				doc.Dirty = true
+				// Disk still holds original bytes; BaseSHA256 does not change.
+				return false
+			},
+		},
+		{
+			name: "new_file_unsaved",
+			rel:  "new.txt",
+			initial: tools.EditorDocumentText{
+				ID: "doc-new", RootID: "r1", Path: "new.txt", Revision: 1, Text: "", Absent: true,
+			},
+			write1: []byte("created first\n"),
+			write2: []byte("created second\n"),
+			afterEdit: func(doc *tools.EditorDocumentText, content string) bool {
+				doc.Revision++
+				doc.Text = content
+				doc.Dirty = true
+				doc.Absent = true
+				return false
+			},
+		},
+		{
+			name: "saved_with_crlf",
+			rel:  "crlf.txt",
+			initial: tools.EditorDocumentText{
+				ID: "doc-crlf", RootID: "r1", Path: "crlf.txt", Revision: 1, Text: "line1\n", BaseSHA256: pythondocuments.SHA256Hex([]byte("line1\r\n")),
+			},
+			write1: []byte("a\nb\n"),
+			write2: []byte("a\nb\nc\n"),
+			afterEdit: func(doc *tools.EditorDocumentText, content string) bool {
+				doc.Revision++
+				doc.Text = content
+				doc.Dirty = false
+				crlf := strings.ReplaceAll(content, "\n", "\r\n")
+				doc.BaseSHA256 = pythondocuments.SHA256Hex([]byte(crlf))
+				return true
+			},
+		},
+	}
+
+	for _, tcCase := range cases {
+		t.Run(tcCase.name, func(t *testing.T) {
+			dir := t.TempDir()
+			docCopy := tcCase.initial
+			key := "r1/" + tcCase.rel
+			docs := newPythonEditorDocsStub()
+			docs.docs[key] = &docCopy
+			docs.applyHook = func(edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
+				cur := docs.docs[key]
+				if edit.ExpectedRevision != cur.Revision {
+					return tools.EditorDocumentApplied{}, &tools.EditorDocumentMoved{
+						DocumentID: cur.ID, Expected: edit.ExpectedRevision, Current: cur.Revision,
+					}
+				}
+				if edit.Pin != nil {
+					wantSHA := cur.BaseSHA256
+					if cur.Absent {
+						wantSHA = ""
+					} else if wantSHA == "" {
+						wantSHA = pythondocuments.SHA256Hex([]byte(cur.Text))
+					}
+					if edit.Pin.BaseSHA256 != wantSHA || edit.Pin.Absent != cur.Absent {
+						return tools.EditorDocumentApplied{}, &tools.EditorFileChanged{
+							DocumentID: cur.ID, CurrentRevision: cur.Revision, DiskSHA256: cur.BaseSHA256, DiskAbsent: cur.Absent,
+						}
+					}
+				}
+				saved := tcCase.afterEdit(cur, edit.Content)
+				return tools.EditorDocumentApplied{Document: *cur, Saved: saved}, nil
+			}
+
+			tc := tools.ToolContext{
+				Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-1", ToolCallID: "call"},
+				Source: tools.InvocationSource{
+					SourceWorkspaceKind: api.SourceWorkspaceKindProject, ActiveRootID: "r1",
+					Roots: []projectroot.RootRef{{ID: "r1", Label: "workspace", Path: dir}}, EditorDocuments: docs,
+				},
+				Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+			}
+			bridge := NewEditorDocumentsBridge(tc)
+
+			cap0, ok, err := bridge.CaptureDraft(t.Context(), "r1", "", tcCase.rel)
+			testutil.FailErr(t, "capture initial", err)
+			if !ok {
+				t.Fatal("CaptureDraft initial = false")
+			}
+			base0 := pythondocuments.RevisionFromEditorDraft("r1", "", cap0)
+
+			rev1, handled, err := bridge.PublishDraft(t.Context(), "r1", "", tcCase.rel, base0, tcCase.write1)
+			testutil.FailErr(t, "first publish", err)
+			if !handled {
+				t.Fatal("first PublishDraft handled = false")
+			}
+			cap1, ok, err := bridge.CaptureDraft(t.Context(), "r1", "", tcCase.rel)
+			testutil.FailErr(t, "capture after first write", err)
+			if !ok {
+				t.Fatal("CaptureDraft after first write = false")
+			}
+			fresh1 := pythondocuments.RevisionFromEditorDraft("r1", "", cap1)
+			if rev1 != fresh1 || !rev1.Matches(fresh1) {
+				t.Fatalf("after first write: receipt %+v != capture %+v (Matches=%v)", rev1, fresh1, rev1.Matches(fresh1))
+			}
+
+			rev2, handled, err := bridge.PublishDraft(t.Context(), "r1", "", tcCase.rel, rev1, tcCase.write2)
+			testutil.FailErr(t, "second publish using first receipt", err)
+			if !handled {
+				t.Fatal("second PublishDraft handled = false")
+			}
+			cap2, ok, err := bridge.CaptureDraft(t.Context(), "r1", "", tcCase.rel)
+			testutil.FailErr(t, "capture after second write", err)
+			if !ok {
+				t.Fatal("CaptureDraft after second write = false")
+			}
+			fresh2 := pythondocuments.RevisionFromEditorDraft("r1", "", cap2)
+			if rev2 != fresh2 || !rev2.Matches(fresh2) {
+				t.Fatalf("after second write: receipt %+v != capture %+v (Matches=%v)", rev2, fresh2, rev2.Matches(fresh2))
+			}
+		})
 	}
 }

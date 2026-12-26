@@ -94,22 +94,29 @@ func ResolveChownIdentities(owner, group string) (int, int, error) {
 func (t *ChownTool) Chown(ctx context.Context, in ChownInput, tctx tools.ToolContext) ([]chownResult, error) {
 	var results []chownResult
 	prof := tctx.ProfileID()
-	for _, relPath := range in.Paths {
-		if err := ctx.Err(); err != nil {
-			return results, err
-		}
+	change := func(tctx tools.ToolContext, relPath string) error {
 		target, uidBefore, gidBefore, err := assertChownTarget(ctx, t.Boundary, tctx, relPath, prof)
 		if err != nil {
-			return results, err
+			return err
 		}
 		gid := in.GID
 		if gid < 0 {
 			gid = gidBefore
 		}
 		if err := chownAgentPath(ctx, tctx, target, in.UID, gid); err != nil {
-			return results, fmt.Errorf("chown %s: %w", relPath, err)
+			return fmt.Errorf("chown %s: %w", relPath, err)
 		}
 		results = append(results, chownResult{Path: filepath.ToSlash(relPath), UIDBefore: uidBefore, GIDBefore: gidBefore, UIDAfter: in.UID, GIDAfter: gid})
+		return nil
+	}
+	tctx = ReviewBatch(ctx, tctx, in.Paths, change)
+	for _, relPath := range in.Paths {
+		if err := ctx.Err(); err != nil {
+			return results, err
+		}
+		if err := change(tctx, relPath); err != nil {
+			return results, err
+		}
 	}
 	return results, nil
 }

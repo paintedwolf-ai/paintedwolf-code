@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -92,6 +93,15 @@ func (inv *invocation) fail(operand, reason string) {
 	inv.status = max(inv.status, 1)
 }
 
+// copied ends a copy that lacks files with the status the utility gives when it
+// cannot read one, so the next step does not take the copy for complete.
+func (inv *invocation) copied(err error, lacksStatus int) error {
+	if files := sandbox.LeftOutFilesFrom(inv.ctx); err == nil && files != nil && files.CopyLacks() {
+		inv.status = max(inv.status, lacksStatus)
+	}
+	return err
+}
+
 func (inv *invocation) usage(word, reason string) error {
 	return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{
 		"command": inv.name(), "word": word, "expected": reason, "reason": reason, "expected_form": inv.spec.Argv}}
@@ -108,6 +118,19 @@ func (inv *invocation) unsupportedForm(word, reason string) error {
 // (`edit`, `replace-lines`, `code-rewrite`) without prematurely autosaving a
 // person's unsaved draft to disk before read-basis and overlap validation.
 func (inv *invocation) bindStructured(operand string) (projectpaths.BoundPath, error) {
+	bound, err := inv.paths.Bind(inv.ctx, operand, true)
+	if err != nil {
+		return projectpaths.BoundPath{}, err
+	}
+	if bound.Null {
+		return projectpaths.BoundPath{}, inv.usage(operand, "a filesystem path, not the null device")
+	}
+	return bound, nil
+}
+
+// bindWritePath resolves one write operand without saving open editor drafts to
+// disk, so operations that review before writing/removing can ask first.
+func bindWritePath(inv *invocation, operand string) (projectpaths.BoundPath, error) {
 	bound, err := inv.paths.Bind(inv.ctx, operand, true)
 	if err != nil {
 		return projectpaths.BoundPath{}, err
@@ -248,6 +271,21 @@ func (inv *invocation) destinationDisplay(dest, to string) string {
 		return to
 	}
 	return destinationDisplay(dest, bound.Resolved.Abs, to)
+}
+
+func destinationPath(inv *invocation, dest string, source string, many bool) (string, error) {
+	bound, err := bindWritePath(inv, dest)
+	if err != nil {
+		return "", err
+	}
+	info, statErr := os.Stat(bound.Resolved.Abs)
+	if statErr == nil && info.IsDir() {
+		return filepath.Join(bound.Resolved.Abs, filepath.Base(source)), nil
+	}
+	if many {
+		return "", inv.usage(dest, "an existing directory for several sources")
+	}
+	return bound.Resolved.Abs, nil
 }
 
 func (inv *invocation) destinationEntry(dest string, source string, many bool) (string, error) {

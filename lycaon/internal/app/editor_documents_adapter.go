@@ -82,7 +82,7 @@ func (a editorDocumentsAdapter) DirtyDocuments(ctx context.Context, projectID st
 func agentEditInput(projectID string, edit tools.EditorDocumentEdit) editordoc.AgentEdit {
 	return editordoc.AgentEdit{
 		ProjectID: projectID, DocumentID: edit.DocumentID, ExpectedRevision: edit.ExpectedRevision, ReviewedRevision: edit.ReviewedRevision,
-		Content: edit.Content, OperationID: edit.OperationID, SessionID: edit.SessionID, Turn: edit.Turn,
+		Content: edit.Content, Encoding: edit.Encoding, EOL: edit.EOL, OperationID: edit.OperationID, SessionID: edit.SessionID, Turn: edit.Turn,
 		ToolCallID: edit.ToolCallID, ToolName: edit.ToolName, Pin: executionPin(edit.Pin),
 	}
 }
@@ -98,11 +98,25 @@ func executionPin(pin *tools.EditorDocumentPin) *editordoc.ExecutionPin {
 // the moved sentinel conversational edits retry on.
 func documentEditError(err error) error {
 	var changed *editordoc.ExecutionConflict
+	var moved *editordoc.RevisionConflict
 	switch {
 	case errors.As(err, &changed):
-		return &tools.EditorFileChanged{RootID: changed.RootID, Path: changed.Path,
-			BaseSHA256: changed.Pinned.DiskSHA256, BaseAbsent: changed.Pinned.Absent,
-			DiskSHA256: changed.Current.DiskSHA256, DiskAbsent: changed.Current.Absent}
+		return &tools.EditorFileChanged{
+			DocumentID:      changed.DocumentID,
+			RootID:          changed.RootID,
+			Path:            changed.Path,
+			BaseSHA256:      changed.Pinned.DiskSHA256,
+			BaseAbsent:      changed.Pinned.Absent,
+			CurrentRevision: changed.Current.Revision,
+			DiskSHA256:      changed.Current.DiskSHA256,
+			DiskAbsent:      changed.Current.Absent,
+		}
+	case errors.As(err, &moved):
+		return &tools.EditorDocumentMoved{
+			DocumentID: moved.DocumentID,
+			Expected:   moved.Expected,
+			Current:    moved.Current,
+		}
 	case errors.Is(err, editordoc.ErrRevisionConflict):
 		return tools.ErrEditorDocumentMoved
 	}
@@ -162,8 +176,7 @@ func (a editorDocumentsAdapter) ApplyAgentEdits(ctx context.Context, projectID s
 func (a editorDocumentsAdapter) PreviewAgentEdits(ctx context.Context, projectID string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
 	inputs := make([]editordoc.AgentEdit, len(edits))
 	for i, edit := range edits {
-		inputs[i] = editordoc.AgentEdit{ProjectID: projectID, DocumentID: edit.DocumentID,
-			ExpectedRevision: edit.ExpectedRevision, Content: edit.Content, OperationID: edit.OperationID, Pin: executionPin(edit.Pin)}
+		inputs[i] = agentEditInput(projectID, edit)
 	}
 	previews, err := a.service.PreviewAgentEdits(ctx, inputs)
 	if err != nil {

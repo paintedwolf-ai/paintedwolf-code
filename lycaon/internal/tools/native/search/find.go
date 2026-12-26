@@ -486,6 +486,9 @@ func (r *findRun) empty(e entry) (bool, error) {
 		if err := r.walker.visit(); err != nil {
 			return false, err
 		}
+		if e.depth > 0 && e.bound.StaysClosed() {
+			return false, nil
+		}
 		names, err := r.walker.directoryNames(e)
 		if err != nil {
 			if reason, ok := ordinary(err); ok {

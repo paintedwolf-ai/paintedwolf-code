@@ -439,8 +439,11 @@ type stubDetSource struct {
 	ok    bool
 }
 
-func (s stubDetSource) MatchAction(hitl.ProposedAction, gate.Posture) (hitl.DetectionMatch, bool) {
-	return s.match, s.ok
+func (s stubDetSource) ActionMatches(hitl.ProposedAction, gate.Posture) []hitl.ActionDetection {
+	if !s.ok {
+		return nil
+	}
+	return []hitl.ActionDetection{{DetectionMatch: s.match}}
 }
 
 func (s stubDetSource) Escalates(match hitl.DetectionMatch, posture gate.Posture) bool {

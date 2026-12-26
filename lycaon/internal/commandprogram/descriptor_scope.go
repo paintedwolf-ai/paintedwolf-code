@@ -146,6 +146,20 @@ func (d descriptorFrame) RequiredEffects() toolcontract.CommandEffects {
 	return effects
 }
 
+// InputFiles names the files that statement's unopened scope will read.
+func (d descriptorFrame) InputFiles(statement commandsurface.NodeID) []string {
+	if d.scope == nil || d.scope.statementID != statement || d.scope.opened.Load() {
+		return nil
+	}
+	var files []string
+	for _, plan := range d.scope.plans {
+		if plan.redirect.Operator == "<" && plan.target.ProcessSubstitution() == nil && !isNullRedirectTarget(plan.target.Value) {
+			files = append(files, plan.target.Value)
+		}
+	}
+	return files
+}
+
 func (d descriptorFrame) endpointEffects() [10]toolcontract.CommandEffects {
 	var effects [10]toolcontract.CommandEffects
 	var selected [10]bool

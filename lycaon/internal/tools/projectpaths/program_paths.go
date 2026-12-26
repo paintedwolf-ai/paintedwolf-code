@@ -49,6 +49,8 @@ type BoundPath struct {
 	admitRead     func(string) error
 	admitEntry    func(string) error
 	admitMutation func(string) (Resolved, error)
+	// leftOut are the files a listing passes over.
+	leftOut sandbox.LeftOutFiles
 	// attached refuses once the bound root is removed or moved.
 	attached func() error
 }
@@ -283,6 +285,7 @@ func (p *ProgramPaths) bindResolved(ctx context.Context, resolved Resolved, addr
 
 func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write bool) BoundPath {
 	resolved := bound.Resolved
+	bound.leftOut = sandbox.LeftOutFilesFrom(ctx)
 	canonicalRoot := fspath.CanonicalPath(resolved.Root.Path)
 	bound.attached = func() error {
 		return markCommandAddressReject(currentRootReject(p.context, resolved.Root, resolved.Abs))

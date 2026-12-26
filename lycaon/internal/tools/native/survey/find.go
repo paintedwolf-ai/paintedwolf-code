@@ -106,7 +106,7 @@ func (t *FindTool) runFindRoot(
 		}
 		return nil
 	}
-	readFilter, err := t.Boundary.CompileReadFilter(ctx, root.Path, tctx.ProfileID())
+	scope, err := t.Boundary.CompileReadScope(ctx, root.Path, tctx.ProfileID())
 	if err != nil {
 		return err
 	}
@@ -121,7 +121,7 @@ func (t *FindTool) runFindRoot(
 		nameFilter: nameFilter, entryType: entryType,
 		resp:    resp,
 		skipped: skipped, matchedTotal: matchedTotal, truncated: truncated, deeperPathsOmitted: deeperPathsOmitted,
-		catalog: t.Catalog, readFilter: readFilter, ignore: ignore, onMatch: onMatch,
+		catalog: t.Catalog, scope: scope, ignore: ignore, onMatch: onMatch,
 	})
 }
 

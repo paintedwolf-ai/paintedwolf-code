@@ -28,7 +28,7 @@ type findWalkParams struct {
 	truncated          *bool
 	deeperPathsOmitted *bool
 	catalog            *sourcecatalog.Catalog
-	readFilter         sandbox.ReadFilter
+	scope              sandbox.CompiledReadScope
 	// ignore prunes project-ignored entries; nil admits them.
 	ignore  sandbox.SurveyScope
 	onMatch func(findResult)
@@ -43,7 +43,7 @@ func (t *FindTool) walkFindTree(p findWalkParams) error {
 		return err
 	}
 	return inventory.walk(p.ctx, func(entry sourcecatalog.Entry) sourcecatalog.WalkStep {
-		if entry.IsDir && p.readFilter != nil && !p.readFilter(entry.Path, true) {
+		if !p.admits(entry.Path, entry.IsDir) {
 			return sourcecatalog.WalkSkip
 		}
 		if !admitsCatalogEntry(p.ignore, catalogRelativePath(entry.Path, inventory.base), entry.IsDir) {
@@ -66,13 +66,7 @@ func (t *FindTool) walkFindTree(p findWalkParams) error {
 }
 
 func (t *FindTool) walkFindTreeSurvey(p findWalkParams) error {
-	// Read globs prune directories, not file names.
-	admit := func(_, abs string, isDir bool) bool {
-		if !isDir {
-			return true
-		}
-		return p.readFilter == nil || p.readFilter(projectroot.ScopeRel(p.root, abs), true)
-	}
+	admit := func(_, abs string, isDir bool) bool { return p.admits(projectroot.ScopeRel(p.root, abs), isDir) }
 	return workerBranchOrSurveyWalk(p.ctx, p.tctx, p.fullRoot, sandbox.SurveyOptions{IncludeHidden: true, Admit: admit, Scope: p.ignore},
 		func(e sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
 			if beyondFindDepth(e.Depth, p.maxDepth) {
@@ -94,6 +88,15 @@ func (t *FindTool) walkFindTreeSurvey(p findWalkParams) error {
 			}
 			return sandbox.SurveyContinue, nil
 		})
+}
+
+// admits prunes directories by the read globs, which do not hide file names, and
+// every entry the call leaves out.
+func (p findWalkParams) admits(rel string, isDir bool) bool {
+	if !isDir && (p.scope.Held == nil || !p.scope.Held(rel)) {
+		return true
+	}
+	return p.scope.Filter == nil || p.scope.Filter(rel, isDir)
 }
 
 // beyondFindDepth reports an entry past the walk's depth limit; zero is unbounded.

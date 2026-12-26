@@ -33,6 +33,9 @@ type ExecutionConflict struct {
 }
 
 func (e *ExecutionConflict) Error() string {
+	if e.Current.DiskSHA256 == "" && !e.Current.Absent {
+		return fmt.Sprintf("%s: document %s pinned at revision %d on %q, now revision %d", ErrExecutionConflict, e.DocumentID, e.Pinned.Revision, e.Pinned.DiskSHA256, e.Current.Revision)
+	}
 	return fmt.Sprintf("%s: document %s pinned at revision %d on %q, now revision %d on %q", ErrExecutionConflict, e.DocumentID, e.Pinned.Revision, e.Pinned.DiskSHA256, e.Current.Revision, e.Current.DiskSHA256)
 }
 
@@ -51,18 +54,24 @@ func (s *Service) admitExecutionPin(ctx context.Context, d *Document, in AgentEd
 	if in.ExpectedRevision != in.Pin.Revision || (in.ReviewedRevision != 0 && in.ReviewedRevision < in.Pin.Revision) {
 		return ErrOperationConflict
 	}
-	current := ExecutionPin{Revision: d.Revision, DiskSHA256: d.BaseSHA256, Absent: d.Absent}
-	if d.Absent {
-		current.DiskSHA256 = ""
+	if d.Revision < in.Pin.Revision || d.Diverged {
+		return &ExecutionConflict{
+			DocumentID: d.ID,
+			RootID:     d.RootID,
+			Path:       d.Path,
+			Pinned:     *in.Pin,
+			Current:    ExecutionPin{Revision: d.Revision},
+		}
 	}
-	if current.Revision < in.Pin.Revision || d.Diverged {
-		return &ExecutionConflict{DocumentID: d.ID, RootID: d.RootID, Path: d.Path, Pinned: *in.Pin, Current: current}
+	expectedDiskSHA := d.BaseSHA256
+	if d.Absent {
+		expectedDiskSHA = ""
 	}
 	p, err := s.projectBranch(ctx, d.ProjectID, d.BranchID)
 	if err != nil {
 		return err
 	}
-	disk := current
+	disk := ExecutionPin{Revision: d.Revision}
 	read, err := readDocumentSource(p, d)
 	switch {
 	case errors.Is(err, projectsource.ErrSourceNotFound):
@@ -72,7 +81,7 @@ func (s *Service) admitExecutionPin(ctx context.Context, d *Document, in AgentEd
 	default:
 		disk.Absent, disk.DiskSHA256 = false, read.SHA256
 	}
-	if disk.Absent != current.Absent || disk.DiskSHA256 != current.DiskSHA256 {
+	if disk.Absent != d.Absent || disk.DiskSHA256 != expectedDiskSHA {
 		return &ExecutionConflict{DocumentID: d.ID, RootID: d.RootID, Path: d.Path, Pinned: *in.Pin, Current: disk}
 	}
 	return nil

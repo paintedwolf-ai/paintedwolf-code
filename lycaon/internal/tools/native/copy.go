@@ -49,6 +49,9 @@ type CopyInput struct {
 	// Preserve copies permission bits and access/modification times.
 	Preserve     bool
 	MaxFileBytes int64
+	// Moves reports that the source is removed after the copy, so nothing found
+	// in it stays behind.
+	Moves bool
 }
 
 // CopyResult lists written files in order, including those already written

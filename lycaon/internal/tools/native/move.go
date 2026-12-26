@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -36,10 +37,11 @@ type moveResponse struct {
 // sources, renamed whole within one root onto an absent destination; the
 // rename is journaled like a file rename, so Files history can undo it.
 type MoveInput struct {
-	Memory      *toolcontract.ProgramMemory `json:"-"`
-	Pairs       []FilePair
-	NoClobber   bool
-	Directories bool
+	Memory                *toolcontract.ProgramMemory `json:"-"`
+	Pairs                 []FilePair
+	NoClobber             bool
+	Directories           bool
+	SaveDraftsAfterReview bool
 }
 
 // MoveResult lists completed and skipped pairs in order.
@@ -118,7 +120,7 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 			// The copy operation stages and reviews the destination before publication.
 			// Remove the source only after that publication succeeds.
 			copyOperation, err := (&CopyTool{Boundary: t.Boundary}).Begin(CopyInput{
-				Pairs: []FilePair{pair}, Recursive: in.Directories, NoClobber: in.NoClobber,
+				Pairs: []FilePair{pair}, Recursive: in.Directories, NoClobber: in.NoClobber, Moves: true,
 			}, in.Memory)
 			if err != nil {
 				return result, err
@@ -169,7 +171,8 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 				}
 			}
 		}
-		if err := renameAgentEntry(ctx, tctx, resolvedMutationTarget(srcResolved), resolvedMutationTarget(dstResolved), displacedBytes, in.Memory, reviewDisplacedPolicy); err != nil {
+		revisions := ExecutionRevisions{Boundary: t.Boundary, Memory: in.Memory}
+		if err := renameAgentEntryWithDrafts(ctx, tctx, resolvedMutationTarget(srcResolved), resolvedMutationTarget(dstResolved), displacedBytes, in.Memory, reviewDisplacedPolicy, revisions, srcResolved, dstResolved, in.SaveDraftsAfterReview); err != nil {
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
 		result.Moved = append(result.Moved, FilePair{From: fromSlash, To: toSlash})
@@ -189,6 +192,15 @@ func (t *MoveTool) moveSource(ctx context.Context, tctx tools.ToolContext, from 
 	info, statErr := os.Lstat(entry.Abs)
 	if statErr == nil && info.IsDir() && directories {
 		return entry, nil
+	}
+	if os.IsNotExist(statErr) {
+		unsaved, unsavedErr := sourceview.HoldsUnsavedText(ctx, tctx, entry)
+		if unsavedErr != nil {
+			return projectpaths.Resolved{}, unsavedErr
+		}
+		if unsaved {
+			return entry, nil
+		}
 	}
 	resolved, err := assertMutationFileSource(ctx, t.Boundary, tctx, from, prof, "move", policycode.MoveNotFound, policycode.MoveIsDirectory, policycode.MoveSymlinkEscape, assertMoveWritePath)
 	if err != nil {

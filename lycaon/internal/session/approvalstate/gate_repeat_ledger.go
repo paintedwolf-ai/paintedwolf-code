@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/identitykey"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 )
@@ -164,7 +165,7 @@ func (l *GateRepeatLedger) NoteSuppressed(chatSessionID, reasonKey, subject stri
 	state.suppressed++
 }
 
-// CountsSinceLaunch returns process-lifetime ask counts keyed by reason key.
+// CountsSinceLaunch returns process-lifetime ask counts of each single reason.
 func (l *GateRepeatLedger) CountsSinceLaunch() map[string]int {
 	if l == nil {
 		return nil
@@ -173,7 +174,9 @@ func (l *GateRepeatLedger) CountsSinceLaunch() map[string]int {
 	defer l.mu.Unlock()
 	out := make(map[string]int, len(l.sinceLaunch))
 	for key, count := range l.sinceLaunch {
-		out[key] = count
+		for _, reason := range (&gate.Decision{ReasonKey: key}).ReasonSegments() {
+			out[reason] += count
+		}
 	}
 	return out
 }

@@ -82,7 +82,7 @@ func (d *ProgramDispatcher) prepareOutput(ctx context.Context, destination comma
 			return
 		}
 		effect := toolexecution.NativeEffect{Operation: bound, Argv: &review, Inspection: d.run.capture,
-			Stage: toolcontract.ExecutionStage{ExecutionID: destination.Invocation.Identity.ExecutionID, OperationID: definition.Operation.Facts().Identity, Argv: []string{destination.Redirect.Operator, path}},
+			Stage: d.stage(commandprogram.OperationRequest{Invocation: destination.Invocation}, definition.Operation.Facts().Identity, []string{destination.Redirect.Operator, path}),
 			PrepareReviewed: func(ctx context.Context, values map[string]any, tc tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
 				reviewed, err := tc.Invocation.NativeInputs.Reviewed()
 				if err != nil {
@@ -109,8 +109,10 @@ func (d *ProgramDispatcher) prepareOutput(ctx context.Context, destination comma
 				}}, nil
 			},
 		}
+		tc := d.run.tc
+		tc.Files.ApprovedFileAccess, tc.Files.OutputApproval = target.Approved, target.Approval
 		marker := &invocation.ProgramAdmissionRecorder{Recorder: d.run.recorder, Inputs: d.run.capture}
-		result, err := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, d.run.tc)
+		result, err := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, tc)
 		d.noteOutputRefusal(bound, err)
 		finalErr = errors.Join(err, d.settleWith(ctx, child, toolcontract.ProgramChildSettlement{Result: result.Producer, OwnerInvoked: result.OwnerInvoked || marker.OwnerStartRecorded, HostStopCode: result.HostStopCode, AcceptedRevision: published.AcceptedRevision, PublishedRevision: published.PublishedRevision, Conflict: revisionConflict(err)}))
 	}

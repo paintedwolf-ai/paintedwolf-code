@@ -503,6 +503,32 @@ var compiledMutatesContent = map[string]struct{}{
 	"write":         {},
 }
 
+// Path mutations include host-produced tools without contract rows.
+var compiledMutatesPath = map[string]struct{}{
+	"capture_page":    {},
+	"chmod":           {},
+	"chown":           {},
+	"code_rewrite":    {},
+	"content_apply":   {},
+	"copy":            {},
+	"delete":          {},
+	"edit":            {},
+	"extract_archive": {},
+	"git_checkout":    {},
+	"git_commit":      {},
+	"git_merge":       {},
+	"git_restore":     {},
+	"git_stash":       {},
+	"http_request":    {},
+	"jq_edit":         {},
+	"mkdir":           {},
+	"move":            {},
+	"render_view":     {},
+	"replace_lines":   {},
+	"restore_version": {},
+	"write":           {},
+}
+
 // Unlisted tools are unclassified; declared "none" tools have no path capability.
 var compiledMultiRoot = map[string]MultiRootCapability{
 	"answer_decision":                MultiRootNone,

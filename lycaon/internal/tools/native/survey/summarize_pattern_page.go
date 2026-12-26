@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -79,6 +78,9 @@ func (g *summaryPatterns) patternScopes(ctx context.Context, roots []string) ([]
 				g.trees.indexWaitUsed = true
 			}
 			reader, status, err := g.patternDirectoryView(ctx, &view, scope, wait)
+			if err == nil && reader != nil {
+				err = noteLeftOut(ctx, reader, view.catalogRoot, view.base)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -276,7 +278,7 @@ func (g *summaryPatterns) patternSource(ctx context.Context, abs string) ([]byte
 
 func (g *summaryPatterns) patternDirectoryView(ctx context.Context, view *patternScope, scope sandbox.CompiledReadScope, wait time.Duration) (*sourcecatalog.SummaryReader, sourcecatalog.TreeStatus, error) {
 	root := view.resolved.Root
-	reader, status, err := g.trees.openSummaryTree(ctx, sourcecatalog.Root{ID: root.ID, Path: root.Path}, sourcecatalog.TreeScope{Key: scope.Key, Filter: scope.Filter, PruneNestedVCS: g.caps.Gather.PruneNestedVCS}, wait)
+	reader, status, err := g.trees.openSummaryTree(ctx, sourcecatalog.Root{ID: root.ID, Path: root.Path}, storedScope(scope, ".", g.caps.Gather.PruneNestedVCS), wait)
 	if err != nil || reader == nil || view.base == "." || !g.caps.Gather.PruneNestedVCS {
 		return reader, status, err
 	}
@@ -288,12 +290,9 @@ func (g *summaryPatterns) patternDirectoryView(ctx context.Context, view *patter
 		return reader, status, nil
 	}
 	base := view.base
-	filter := func(rel string, isDir bool) bool {
-		return scope.Filter == nil || scope.Filter(path.Join(base, rel), isDir)
-	}
 	view.catalogRoot = view.resolved.Abs
 	view.base = "."
-	return g.trees.openSummaryTree(ctx, sourcecatalog.Root{ID: root.ID + ":" + base, Path: view.resolved.Abs, Within: view.resolved.Root.Path}, sourcecatalog.TreeScope{Key: scope.Key, Filter: filter, PruneNestedVCS: true}, 0)
+	return g.trees.openSummaryTree(ctx, sourcecatalog.Root{ID: root.ID + ":" + base, Path: view.resolved.Abs, Within: view.resolved.Root.Path}, storedScope(scope, base, true), 0)
 }
 
 func (g *summaryPatterns) patternInspectionActions(ctx context.Context, req summarize.Request, actions []summarize.NextAction) []summarize.NextAction {

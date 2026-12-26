@@ -257,7 +257,7 @@ func (f *askComposedFixture) rgOperation() command.NativeOperation {
 			return command.NativePrepared{}, err
 		}
 		operands := bound.Operands().Values()
-		return command.NativePrepared{Mode: "search", Review: bound.Review("grep"), Invoke: func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		return command.NativePrepared{Mode: "always", Review: bound.Review("grep"), Invoke: func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			data, err := os.ReadFile(f.resolveOperandPath(paths, operands[1]))
 			if err != nil {
 				return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err

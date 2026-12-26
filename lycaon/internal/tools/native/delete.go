@@ -50,11 +50,14 @@ type deleteResponse struct {
 // as one reviewed, recoverable operation. A tree exceeding the history
 // owner's recovery byte quota requires explicit permanent-removal review. Force skips operands that do not exist.
 type DeleteInput struct {
-	Memory    *toolcontract.ProgramMemory `json:"-"`
-	Paths     []string
-	FilesOnly bool
-	Recursive bool
-	Force     bool
+	Memory                *toolcontract.ProgramMemory     `json:"-"`
+	ExpectedRevision      *toolcontract.ExecutionRevision `json:"-"`
+	ExpectedLink          bool                            `json:"-"`
+	Paths                 []string
+	FilesOnly             bool
+	Recursive             bool
+	Force                 bool
+	SaveDraftsAfterReview bool
 }
 
 // DeleteResult lists removed entries in removal order, including the entries
@@ -103,55 +106,143 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 			return result, err
 		}
 	}
-	prof := tctx.ProfileID()
+	remove := func(tctx tools.ToolContext, path string) error {
+		return t.deletePath(ctx, in, path, tctx, &result)
+	}
+	tctx = ReviewBatch(ctx, tctx, in.Paths, remove)
 	for _, path := range in.Paths {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		relSlash := filepath.ToSlash(path)
-		resolved, err := assertDeleteWritePath(ctx, t.Boundary, tctx, path, prof)
-		if err != nil {
+		if err := remove(tctx, path); err != nil {
 			return result, err
 		}
-		info, err := os.Lstat(resolved.Abs)
-		if err != nil {
-			if os.IsNotExist(err) {
-				if in.Force {
-					continue
-				}
-				return result, &toolrejection.ToolReject{Code: policycode.DeleteNotFound, Data: map[string]any{"path": relSlash}}
-			}
-			return result, fmt.Errorf("delete %s: %w", path, err)
+	}
+	return result, nil
+}
+
+func (t *DeleteTool) prepareDeleteDraft(ctx context.Context, in DeleteInput, relSlash string, resolved projectpaths.Resolved, tctx tools.ToolContext) (*agentFileEvidence, func() (agentFileEvidence, error), func(), error) {
+	revisions := ExecutionRevisions{Boundary: t.Boundary, Memory: in.Memory}
+	unsaved, unsavedErr := sourceview.HoldsUnsavedText(ctx, tctx, resolved)
+	if unsavedErr != nil {
+		return nil, nil, nil, unsavedErr
+	}
+	if in.ExpectedRevision != nil && (in.ExpectedRevision.Mode == toolcontract.AcceptedDocumentRevision || unsaved) {
+		if err := revisions.Verify(ctx, tctx, *in.ExpectedRevision); err != nil {
+			return nil, nil, nil, err
 		}
-		if info.IsDir() {
-			if in.FilesOnly {
-				return result, &toolrejection.ToolReject{Code: policycode.DeleteIsDirectory, Data: map[string]any{"path": relSlash}}
+	}
+	if !unsaved {
+		return nil, nil, nil, nil
+	}
+	draftBytes, draftRev, draftRelease, ok, draftErr := revisions.captureDocument(ctx, tctx, resolved, 0)
+	if draftErr != nil || !ok {
+		return nil, nil, nil, draftErr
+	}
+	draftEvidence := &agentFileEvidence{
+		exists:  true,
+		content: draftBytes,
+		sha256:  draftRev.ContentSHA256,
+		size:    draftRev.ContentBytes,
+	}
+	pin := draftRev
+	if in.ExpectedRevision != nil {
+		pin = *in.ExpectedRevision
+	}
+	beforeRemove := func() (agentFileEvidence, error) {
+		if err := revisions.Verify(ctx, tctx, pin); err != nil {
+			return agentFileEvidence{}, err
+		}
+		if err := SaveResolvedDrafts(ctx, tctx, resolved, false); err != nil {
+			return agentFileEvidence{}, err
+		}
+		saved, err := captureRemovedEntry(ctx, resolved.EffectLocation(), in.Memory, true)
+		if err != nil {
+			return agentFileEvidence{}, err
+		}
+		if saved.isDir || saved.isLink != in.ExpectedLink || saved.sha256 != pin.ContentSHA256 || saved.size != pin.ContentBytes {
+			if saved.release != nil {
+				saved.release()
 			}
-			if !in.Recursive {
-				children, readErr := countMutationChildren(ctx, resolved.EffectLocation(), in.Memory)
-				if readErr != nil {
-					return result, fmt.Errorf("delete %s: %w", relSlash, readErr)
-				}
-				if children > 0 {
-					return result, &toolrejection.ToolReject{Code: policycode.DeleteNotEmpty, Data: map[string]any{"path": relSlash, "entries": children}}
-				}
+			display := resolved.DisplayPath
+			if display == "" {
+				display = relSlash
 			}
-			if in.Recursive {
-				summary, inspectErr := inspectDeleteTree(ctx, t.Boundary, tctx, resolved, prof, in.Memory, nil, true)
-				if inspectErr != nil {
-					return result, inspectErr
-				}
-				displayPath := relSlash
-				if resolved.DisplayPath != "" {
-					displayPath = filepath.ToSlash(resolved.DisplayPath)
-				} else if resolved.ScopeRel != "" {
-					displayPath = filepath.ToSlash(resolved.ScopeRel)
-				}
-				if err := removeAgentTree(ctx, tctx, resolvedMutationTarget(resolved), displayPath, summary.bytes, in.Memory, func() ([]sourceeffect.ReviewedFile, error) {
-					if len(summary.policyTargets) == 0 {
-						return nil, nil
+			return agentFileEvidence{}, &ExecutionRevisionConflict{
+				Path:    display,
+				Pinned:  pin,
+				Current: currentDiskRevision(pin.Role, pin.RootID, pin.Path, saved.sha256, saved.size),
+			}
+		}
+		return saved, nil
+	}
+	return draftEvidence, beforeRemove, draftRelease, nil
+}
+
+func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string, tctx tools.ToolContext, result *DeleteResult) error {
+	prof := tctx.ProfileID()
+	relSlash := filepath.ToSlash(path)
+	resolved, err := assertDeleteWritePath(ctx, t.Boundary, tctx, path, prof)
+	if err != nil {
+		return err
+	}
+	draftEvidence, beforeRemove, releaseDraft, err := t.prepareDeleteDraft(ctx, in, relSlash, resolved, tctx)
+	if err != nil {
+		return err
+	}
+	if releaseDraft != nil {
+		defer releaseDraft()
+	}
+	info, err := os.Lstat(resolved.Abs)
+	if err != nil {
+		if os.IsNotExist(err) {
+			if draftEvidence != nil {
+				info = nil
+			} else {
+				if in.ExpectedRevision != nil {
+					display := resolved.DisplayPath
+					if display == "" {
+						display = relSlash
 					}
-					reviewed := make([]sourceeffect.ReviewedFile, 0, len(summary.policyTargets))
+					return &ExecutionRevisionConflict{Path: display, Pinned: *in.ExpectedRevision, Cause: err}
+				}
+				if in.Force {
+					return nil
+				}
+				return &toolrejection.ToolReject{Code: policycode.DeleteNotFound, Data: map[string]any{"path": relSlash}}
+			}
+		} else {
+			return fmt.Errorf("delete %s: %w", path, err)
+		}
+	}
+	if info != nil && info.IsDir() {
+		if in.FilesOnly {
+			return &toolrejection.ToolReject{Code: policycode.DeleteIsDirectory, Data: map[string]any{"path": relSlash}}
+		}
+		if !in.Recursive {
+			children, readErr := countMutationChildren(ctx, resolved.EffectLocation(), in.Memory)
+			if readErr != nil {
+				return fmt.Errorf("delete %s: %w", relSlash, readErr)
+			}
+			if children > 0 {
+				return &toolrejection.ToolReject{Code: policycode.DeleteNotEmpty, Data: map[string]any{"path": relSlash, "entries": children}}
+			}
+		}
+		if in.Recursive {
+			summary, inspectErr := inspectDeleteTree(ctx, t.Boundary, tctx, resolved, prof, in.Memory, nil, true)
+			if inspectErr != nil {
+				return inspectErr
+			}
+			displayPath := relSlash
+			if resolved.DisplayPath != "" {
+				displayPath = filepath.ToSlash(resolved.DisplayPath)
+			} else if resolved.ScopeRel != "" {
+				displayPath = filepath.ToSlash(resolved.ScopeRel)
+			}
+			if err := removeAgentTree(ctx, tctx, resolvedMutationTarget(resolved), displayPath, summary.bytes, in.Memory, func() ([]sourceeffect.ReviewedFile, error) {
+				var reviewed []sourceeffect.ReviewedFile
+				if len(summary.policyTargets) > 0 {
+					reviewed = make([]sourceeffect.ReviewedFile, 0, len(summary.policyTargets))
 					for _, target := range summary.policyTargets {
 						item, err := reviewAgentTreePolicyRemoval(ctx, tctx, target, in.Memory)
 						if err != nil {
@@ -159,27 +250,51 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 						}
 						reviewed = append(reviewed, item)
 					}
-					return reviewed, nil
-				}); err != nil {
-					return result, fmt.Errorf("delete %s: %w", relSlash, err)
 				}
-				result.Deleted = append(result.Deleted, summary.deleted...)
-				result.Deleted = append(result.Deleted, relSlash)
-				afterSuccessfulMutationResolved(ctx, tctx, resolved)
-				continue
+				if in.SaveDraftsAfterReview {
+					if err := SaveResolvedDrafts(ctx, tctx, resolved, true); err != nil {
+						return nil, err
+					}
+				}
+				return reviewed, nil
+			}); err != nil {
+				return fmt.Errorf("delete %s: %w", relSlash, err)
 			}
+			result.Deleted = append(result.Deleted, summary.deleted...)
+			result.Deleted = append(result.Deleted, relSlash)
+			afterSuccessfulMutationResolved(ctx, tctx, resolved)
+			return nil
 		}
-		removed := removedText(ctx, tctx, resolved, info)
-		if err := removeAgentPath(ctx, tctx, resolvedMutationTarget(resolved), in.Memory); err != nil {
-			return result, fmt.Errorf("delete %s: %w", relSlash, err)
-		}
-		if removed != nil {
-			captureFileEdit(tctx, resolved, textEdit{before: removed, deleted: true})
-		}
-		result.Deleted = append(result.Deleted, relSlash)
-		afterSuccessfulMutationResolved(ctx, tctx, resolved)
 	}
-	return result, nil
+	var removed *string
+	if draftEvidence != nil {
+		s := string(draftEvidence.content)
+		removed = &s
+	} else {
+		removed = removedText(ctx, tctx, resolved, info)
+	}
+	if draftEvidence == nil && in.SaveDraftsAfterReview {
+		descendants := info != nil && info.IsDir()
+		beforeRemove = func() (agentFileEvidence, error) {
+			if err := SaveResolvedDrafts(ctx, tctx, resolved, descendants); err != nil {
+				return agentFileEvidence{}, err
+			}
+			return captureRemovedEntry(ctx, resolved.EffectLocation(), in.Memory, true)
+		}
+	}
+	if err := removeAgentPathDraft(ctx, tctx, resolvedMutationTarget(resolved), in.Memory, in.ExpectedRevision, in.ExpectedLink, draftEvidence, beforeRemove); err != nil {
+		var conflict *ExecutionRevisionConflict
+		if errors.As(err, &conflict) {
+			return conflict
+		}
+		return fmt.Errorf("delete %s: %w", relSlash, err)
+	}
+	if removed != nil {
+		captureFileEdit(tctx, resolved, textEdit{before: removed, deleted: true})
+	}
+	result.Deleted = append(result.Deleted, relSlash)
+	afterSuccessfulMutationResolved(ctx, tctx, resolved)
+	return nil
 }
 
 type deleteTreeSummary struct {
@@ -240,7 +355,7 @@ func inspectDeleteTree(ctx context.Context, b *sandbox.Boundary, tctx tools.Tool
 			return nil
 		}
 	}
-	err = walkMutationTree(ctx, root, selected.EffectLocation().Rel, ".", visit, after, memory)
+	err = walkMutationTree(ctx, root, selected.EffectLocation().Rel, ".", nil, visit, after, memory)
 	return summary, err
 }
 

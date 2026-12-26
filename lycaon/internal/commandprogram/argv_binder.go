@@ -248,6 +248,8 @@ type ArgvReview struct {
 	Options     []ReviewedOption `json:"options"`
 	Operands    []string         `json:"operands"`
 	PathTargets []PathTarget     `json:"path_targets,omitempty"`
+	// Inputs are the files the command's own "<" redirects open for it.
+	Inputs []string `json:"inputs,omitempty"`
 	// ValueSinks maps an option to the named argument that carries its last value,
 	// where the host screens and resolves managed-secret references.
 	ValueSinks map[string]string `json:"-"`
@@ -322,7 +324,7 @@ func (r ArgvReview) Arguments() map[string]any {
 			result[key] = value
 		}
 	}
-	if r.PathTargets != nil {
+	if r.PathTargets != nil || len(r.Inputs) > 0 {
 		// Grouped by direction, each target is one captured value, so a command
 		// at the operand limit stays within the input capture's node bound.
 		reads, writes := []string{}, []string{}
@@ -333,7 +335,7 @@ func (r ArgvReview) Arguments() map[string]any {
 				reads = append(reads, target.Path)
 			}
 		}
-		(toolcontract.CommandPaths{Reads: reads, Writes: writes}).Put(result)
+		(toolcontract.CommandPaths{Reads: reads, Writes: writes, Inputs: r.Inputs}).Put(result)
 	}
 	return result
 }

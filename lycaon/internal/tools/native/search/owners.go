@@ -241,15 +241,9 @@ func searchPathTargets(bound commandprogram.BoundArgv) []commandprogram.PathTarg
 		return targets
 	}
 	operands := bound.Operands().Values()
-	if bound.Command == "rg" {
-		if _, files := bound.Last("--files"); files {
-			for _, path := range operands {
-				add(path, false)
-			}
-			return targets
-		}
-	}
-	explicit := false
+	_, listsFiles := bound.Last("--files")
+	// Every operand is a path where no pattern comes first.
+	explicit := bound.Command == "tree" || bound.Command == "rg" && listsFiles
 	for _, item := range bound.Items {
 		if item.Option != nil && (item.Option.Key == "-e" || item.Option.Key == "-f") {
 			explicit = true

@@ -3,6 +3,8 @@ package detectionpack
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/capabilitygrants"
@@ -27,30 +29,64 @@ func NewGateSource(m *Matcher, semantics ...*ActionSemanticsCatalog) *GateSource
 	return source
 }
 
-// MatchAction returns the highest-severity match for the posture.
+// MatchAction returns the most severe match for the posture.
 func (s *GateSource) MatchAction(action hitl.ProposedAction, posture gate.Posture) (hitl.DetectionMatch, bool) {
+	hits := s.ActionMatches(action, posture)
+	if len(hits) == 0 {
+		return hitl.DetectionMatch{}, false
+	}
+	return hits[0].DetectionMatch, true
+}
+
+// ActionMatches returns every match that asks at the posture, most severe first.
+func (s *GateSource) ActionMatches(action hitl.ProposedAction, posture gate.Posture) []hitl.ActionDetection {
 	if s == nil || s.m == nil {
-		return hitl.DetectionMatch{}, false
+		return nil
 	}
-	eval := EvaluateToolExec(s.m, s.observationFor(action))
-	if !eval.OK {
-		return hitl.DetectionMatch{}, false
+	var matches []hitl.ActionDetection
+	for _, hit := range EvaluateToolExec(s.m, s.observationFor(action)) {
+		if !Escalates(hit.Level, posture) {
+			continue
+		}
+		matches = append(matches, hitl.ActionDetection{Files: s.matchedFiles(action, hit), DetectionMatch: hitl.DetectionMatch{
+			PackID:        hit.PackID,
+			RuleID:        hit.RuleID,
+			RuleTitle:     hit.RuleTitle,
+			Level:         string(hit.Level),
+			External:      hit.External,
+			Local:         hit.Local,
+			Unrecoverable: hit.Unrecoverable,
+			Tagged:        hit.Tagged,
+			CorrelationID: correlationID(SourceToolExec, hit, action.Scope.ChatSession(), action.Scope.ProjectDir, action.Invocation.Tool),
+		}})
 	}
-	hit := eval.Match
-	if !Escalates(hit.Level, posture) {
-		return hitl.DetectionMatch{}, false
+	return matches
+}
+
+// matchedFiles returns the positions of the files a rule matched on: each that
+// matches alone, or all when only their combination does. A rule that matches
+// without any file is not about files.
+func (s *GateSource) matchedFiles(action hitl.ProposedAction, hit Match) []int {
+	files := len(action.Invocation.Files)
+	if files == 0 {
+		return nil
 	}
-	return hitl.DetectionMatch{
-		PackID:        hit.PackID,
-		RuleID:        hit.RuleID,
-		RuleTitle:     hit.RuleTitle,
-		Level:         string(hit.Level),
-		External:      hit.External,
-		Local:         hit.Local,
-		Unrecoverable: hit.Unrecoverable,
-		Tagged:        hit.Tagged,
-		CorrelationID: correlationID(SourceToolExec, hit, action.Scope.ChatSession(), action.Scope.ProjectDir, action.Invocation.Tool),
-	}, true
+	without := action
+	without.Invocation.Files, without.Invocation.ResolvedFiles, without.Invocation.NativePathTargets = nil, nil, nil
+	if s.m.matchesRule(hit, NewEvent(s.observationFor(without))) {
+		return nil
+	}
+	var matched, all []int
+	for i := range files {
+		all = append(all, i)
+		if s.m.matchesRule(hit, NewEvent(s.observationFor(action.OnlyFile(i)))) {
+			matched = append(matched, i)
+		}
+	}
+	if len(matched) == 0 {
+		return all
+	}
+	return matched
 }
 
 // observationFor builds the synthetic event matched by detection rules.
@@ -73,15 +109,14 @@ func (s *GateSource) observationFor(action hitl.ProposedAction) ActionObservatio
 	// Structured argv preserves the executor's process boundaries.
 	plan, _ := commandsurface.PlanGroups(action.Invocation.Args)
 	roots := effectReachRoots(action.Execution.Contained)
-	var processes []commandProcess
-	if len(action.Invocation.BoundStages) == 0 {
-		processes = commandProcesses(rawCommand, plan)
-	}
+	processes := observedProcesses(action.Invocation.BoundStages, rawCommand, plan, commandBaseDir(action.Invocation.Args, action.Scope.ProjectDir))
 	processReach := make([]string, 0, len(processes))
 	for _, process := range processes {
-		processReach = append(processReach, resolveCommandEffectReach(
-			action.Invocation.Tool, process.commandLine, action.Invocation.Args, action.Scope.ProjectDir, roots,
-		))
+		processReach = append(processReach, resolveProcessEffectReach(process, action, roots))
+	}
+	actionReach := EffectReachUnproven
+	if len(action.Invocation.BoundStages) == 0 {
+		actionReach = ResolveEffectReach(action.Invocation.Tool, action.Invocation.Args, action.Scope.ProjectDir, roots)
 	}
 	evObs := ActionObservation{
 		Tool:                 action.Invocation.Tool,
@@ -106,14 +141,46 @@ func (s *GateSource) observationFor(action hitl.ProposedAction) ActionObservatio
 		TargetPresent:         semantics.TargetPresent,
 		// Structured tools expose arguments directly to rules.
 		ToolArgs:           projectToolArgs(action.Invocation.Args),
-		TargetFiles:        action.Invocation.Files,
-		EffectReach:        ResolveEffectReach(action.Invocation.Tool, action.Invocation.Args, action.Scope.ProjectDir, roots),
+		TargetFiles:        namedFiles(action),
+		WrittenFiles:       writtenFiles(action),
+		EffectReach:        actionReach,
 		ProcessEffectReach: processReach,
 	}
-	if len(action.Invocation.BoundStages) > 0 {
-		evObs.EffectReach = "unproven"
-	}
 	return evObs
+}
+
+// writtenFiles are the files the action writes, replaces, removes or changes
+// the mode of, whichever program or tool does it.
+func writtenFiles(action hitl.ProposedAction) []string {
+	var written []string
+	for _, file := range action.ActionFiles() {
+		if file.Change != hitl.FileRead && file.Change != hitl.FileStaging {
+			written = append(written, file.Named, file.Path)
+		}
+	}
+	return written
+}
+
+// namedFiles are the files the action names, whatever it does with them.
+func namedFiles(action hitl.ProposedAction) []string {
+	named := slices.Clone(action.Invocation.Files)
+	for _, file := range action.ActionFiles() {
+		named = append(named, file.Named, file.Path)
+	}
+	return named
+}
+
+// resolveProcessEffectReach judges one process from the directory it runs in.
+func resolveProcessEffectReach(process commandProcess, action hitl.ProposedAction, roots []string) string {
+	args := maps.Clone(action.Invocation.Args)
+	if args == nil {
+		args = map[string]any{}
+	}
+	projectDir := action.Scope.ProjectDir
+	if args["cwd"] = process.directory; process.directory == "" {
+		projectDir = ""
+	}
+	return resolveCommandEffectReach(action.Invocation.Tool, process.commandLine, args, projectDir, roots)
 }
 
 // MintedCredentialRule reports the rule that identified credential issuance.

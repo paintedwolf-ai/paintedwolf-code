@@ -7,6 +7,8 @@ import (
 	"os"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/patchapply"
 )
 
@@ -92,6 +94,7 @@ func runPatch(inv *invocation) error {
 	if len(failures) > 0 {
 		inv.evidence = toolcontract.OperationEvidence{Kind: patchapply.EvidenceKind, EvidenceRef: patchapply.EvidenceRef(failures)}
 	}
+	inv.reviewPatch(sections)
 	for _, section := range sections {
 		if err := inv.publishPatchSection(section); err != nil {
 			return err
@@ -196,6 +199,30 @@ func ignoredHunks(file patchapply.File) patchapply.Text {
 		text.Hunks = append(text.Hunks, patchapply.Hunk{Number: i + 1, Header: frag.Header(), Line: int(frag.OldPosition), Reason: "ignored"})
 	}
 	return text
+}
+
+// reviewPatch asks once for everything the patch changes, before its first file.
+func (inv *invocation) reviewPatch(sections []*patchSection) {
+	if inv.flag("--dry-run") {
+		return
+	}
+	type step struct {
+		target PatchTarget
+		change PatchResult
+	}
+	var steps []step
+	for _, section := range sections {
+		if section.change.Write {
+			steps = append(steps, step{section.target, PatchResult{Write: true, After: section.change.After}})
+		}
+		if section.change.RemoveOld {
+			steps = append(steps, step{section.target, PatchResult{RemoveOld: true}})
+		}
+	}
+	inv.tc = native.ReviewBatch(inv.ctx, inv.tc, steps, func(tc tools.ToolContext, next step) error {
+		_, err := inv.owners.PublishPatchTarget(inv.ctx, tc, next.target, next.change)
+		return err
+	})
 }
 
 // publishPatchSection reports one section in GNU's wording and, outside

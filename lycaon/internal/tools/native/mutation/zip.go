@@ -65,7 +65,7 @@ func runZip(inv *invocation) error {
 		return err
 	}
 	_, err = inv.publishCreated(operands[0], out.Bytes(), false)
-	return err
+	return inv.copied(err, 18)
 }
 
 // unzipSelection admits members that a MEMBER operand matches (all when

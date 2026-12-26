@@ -79,7 +79,7 @@ func (e ExecutionRevisions) CaptureSource(ctx context.Context, tctx tools.ToolCo
 		return ExecutionSource{}, err
 	}
 	maximum := sourceview.AccessCommand.MaxBytes()
-	raw, revision, release, err := e.captureBytes(ctx, tctx, resolved, maximum)
+	raw, _, revision, release, err := e.captureBytes(ctx, tctx, resolved, maximum)
 	if errors.Is(err, fs.ErrNotExist) {
 		return ExecutionSource{}, sourceview.PathNotFound("read", resolved.DisplayPath, resolved.Abs)
 	}
@@ -278,6 +278,40 @@ func textDestinationRevision(resolved projectpaths.Resolved, st sourceview.Text,
 	return revision
 }
 
+// CaptureResolvedLinkRevision reports whether resolved is a symbolic link and,
+// when it is, returns the validated pinned revision of the link entry itself
+// (its target string) using linkRevision without following the symlink target.
+func CaptureResolvedLinkRevision(resolved projectpaths.Resolved) (toolcontract.ExecutionRevision, bool, error) {
+	root, rel := revisionLocation(resolved)
+	base := toolcontract.ExecutionRevision{
+		Role:   toolcontract.SourceRevision,
+		Basis:  toolcontract.CapturedRevision,
+		RootID: root,
+		Path:   rel,
+	}
+	if resolved.Root.Path != "" {
+		return linkRevision(resolved, base)
+	}
+	info, err := os.Lstat(resolved.Abs)
+	if errors.Is(err, os.ErrNotExist) {
+		return toolcontract.ExecutionRevision{}, false, nil
+	}
+	if err != nil {
+		return toolcontract.ExecutionRevision{}, false, err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return toolcontract.ExecutionRevision{}, false, nil
+	}
+	target, err := os.Readlink(resolved.Abs)
+	if err != nil {
+		return toolcontract.ExecutionRevision{}, false, err
+	}
+	digest := textfile.SHA256([]byte(target))
+	base.Mode, base.Representation = toolcontract.PublishedDiskRevision, toolcontract.OriginalEncodedBytes
+	base.DiskSHA256, base.ContentSHA256, base.ContentBytes = digest, digest, int64(len(target))
+	return base, true, base.Validate()
+}
+
 func linkRevision(resolved projectpaths.Resolved, revision toolcontract.ExecutionRevision) (toolcontract.ExecutionRevision, bool, error) {
 	root, err := os.OpenRoot(resolved.Root.Path)
 	if err != nil {
@@ -366,7 +400,7 @@ func (e ExecutionRevisions) captureDestinationBytes(ctx context.Context, tctx to
 	if err != nil || !appendExisting || revision.Mode == toolcontract.AbsentRevision || st.Editor != nil || st.Disk == nil {
 		return st, revision, nil, empty, err
 	}
-	raw, release, err := e.readCapturedBytes(ctx, tctx, resolved, sourceview.AccessCommand.MaxBytes())
+	raw, _, release, err := e.readCapturedBytes(ctx, tctx, resolved, sourceview.AccessCommand.MaxBytes())
 	if err != nil {
 		return st, revision, nil, empty, err
 	}

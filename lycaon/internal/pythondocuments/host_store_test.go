@@ -576,3 +576,30 @@ func TestHostDocumentStoreMapsPathKindErrorsByErrno(t *testing.T) {
 		}
 	}
 }
+
+func TestRevisionFromEditorDraftLeavesDiskSHAEmptyWhenAbsent(t *testing.T) {
+	absent := RevisionFromEditorDraft("workspace", "main", EditorDraft{
+		DocumentID: "ed-new",
+		Revision:   "1",
+		Bytes:      []byte("unsaved new file\n"),
+		Dirty:      true,
+		Absent:     true,
+	})
+	if !absent.Absent {
+		t.Fatal("Absent = false, want true")
+	}
+	if absent.DiskSHA256 != "" {
+		t.Fatalf("DiskSHA256 = %q for absent draft, want empty", absent.DiskSHA256)
+	}
+
+	present := RevisionFromEditorDraft("workspace", "main", EditorDraft{
+		DocumentID: "ed-existing",
+		Revision:   "2",
+		BaseSHA256: "abc123",
+		Bytes:      []byte("edited\n"),
+		Dirty:      true,
+	})
+	if present.DiskSHA256 != "abc123" {
+		t.Fatalf("DiskSHA256 = %q for present draft with base, want %q", present.DiskSHA256, "abc123")
+	}
+}

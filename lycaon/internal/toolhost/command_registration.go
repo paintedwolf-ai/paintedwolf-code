@@ -388,7 +388,7 @@ func buildPortablePythonRequest(
 	if len(roots) > 0 {
 		mutationDoor = native.NewPythonMutationDoor(tc, roots)
 	}
-	editorBridge := newEditorDocumentsBridge(tc)
+	editorBridge := NewEditorDocumentsBridge(tc)
 
 	http.Tool = tc
 	return portablepython.ToolRequest{

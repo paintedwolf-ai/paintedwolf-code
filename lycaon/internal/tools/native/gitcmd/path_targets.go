@@ -48,8 +48,10 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode toolcon
 	}
 	switch argv.Command {
 	case "git add", "git clean", "git restore":
+		// Staging, and restoring only the index, leaves the file as it is.
+		index := argv.Command == "git add" || argv.Command == "git restore" && has(argv, "-S") && !has(argv, "-W")
 		for _, path := range operands {
-			addOperand(path, argv.Command != "git add")
+			addOperand(path, !index)
 		}
 	case "git init":
 		if len(operands) == 1 {
@@ -66,11 +68,7 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode toolcon
 		} else if len(operands) == 1 {
 			addOperand(defaultCloneDirName(operands[0]), true)
 		}
-	case "git reset":
-		for _, path := range parsed.afterDash {
-			addOperand(path, true)
-		}
-	case "git diff", "git status", "git ls-files":
+	case "git reset", "git diff", "git status", "git ls-files":
 		for _, path := range parsed.afterDash {
 			addOperand(path, false)
 		}

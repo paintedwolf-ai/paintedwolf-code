@@ -23,7 +23,7 @@ func TestDispatcherPreflightClassifiesItsChild(t *testing.T) {
 		for _, word := range strings.Fields(source) {
 			argv = append(argv, commandprogram.Field{Value: word})
 		}
-		return d.boundChildEffects(t.Context(), d.run.commands[argv[0].Value], commandprogram.OperationRequest{Argv: argv})
+		return d.boundChildUse(t.Context(), d.run.commands[argv[0].Value], commandprogram.OperationRequest{Argv: argv}).effects
 	}
 	has := func(set toolcontract.CommandEffects, class toolcontract.CommandEffectClass) bool {
 		for _, c := range set.Classes() {
@@ -47,6 +47,9 @@ func TestDispatcherPreflightClassifiesItsChild(t *testing.T) {
 	}
 	if got := effects("find . -exec no-such-command {} ;"); !has(got, toolcontract.CommandMutation) || !has(got, toolcontract.CommandNetworkEgress) {
 		t.Errorf("unclassified child = %v, want every effect", got.Classes())
+	}
+	if got := effects("find . -exec rm {} ; -exec echo {} ;"); !has(got, toolcontract.CommandMutation) {
+		t.Errorf("find -exec rm -exec echo = %v, want the effects of both", got.Classes())
 	}
 	if got := effects("env FOO=1 git -C sub push origin main"); !has(got, toolcontract.CommandNetworkEgress) {
 		t.Errorf("env git -C push = %v, want network egress", got.Classes())
@@ -83,7 +86,7 @@ func TestDispatcherPreflightUsesTheChildsSelectedMode(t *testing.T) {
 		for _, word := range strings.Fields(source) {
 			argv = append(argv, commandprogram.Field{Value: word})
 		}
-		return d.boundChildEffects(t.Context(), d.run.commands[argv[0].Value], commandprogram.OperationRequest{Argv: argv})
+		return d.boundChildUse(t.Context(), d.run.commands[argv[0].Value], commandprogram.OperationRequest{Argv: argv}).effects
 	}
 	mutates := func(set toolcontract.CommandEffects) bool {
 		return slices.Contains(set.Classes(), toolcontract.CommandMutation)

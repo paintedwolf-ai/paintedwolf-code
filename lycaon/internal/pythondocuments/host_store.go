@@ -44,6 +44,12 @@ type EditorBridge interface {
 	PublishDraft(ctx context.Context, rootID, branch, relPath string, baseRev DocumentRevision, data []byte) (DocumentRevision, bool, error)
 }
 
+// CoupledMoveReviewer is optionally implemented by EditorBridge to ask once for
+// both halves of a move onto an open editor document before either half commits.
+type CoupledMoveReviewer interface {
+	ReviewOpenMove(ctx context.Context, srcRootID, srcRel string, srcBytes []byte, dstRootID, dstBranch, dstRel string, dstBaseRev DocumentRevision, payload []byte) (context.Context, error)
+}
+
 // MutationDoor adapts HostDocumentStore publication onto Painted Wolf's single
 // apply-and-record source mutation door (tools/native/source_write.go:
 // applyAgentFile, removeAgentPath, renameAgentEntry, mkdirAgentPath).
@@ -239,22 +245,32 @@ func statBackingMeta(info os.FileInfo) (dev, ino uint64, backingID string, atime
 	return dev, ino, backingID, atime
 }
 
-func snapshotFromEditorDraft(target pythonruntime.CanonicalTarget, draft EditorDraft, linfo os.FileInfo, lstatErr error) DocumentSnapshot {
+// RevisionFromEditorDraft builds the canonical DocumentRevision for an editor
+// draft from the document's own backing state (BaseSHA256, Dirty, Absent),
+// never from bytes supplied by a caller. Both capture and publish receipts use
+// this builder so a fresh capture matches the preceding write receipt.
+func RevisionFromEditorDraft(rootID, branch string, draft EditorDraft) DocumentRevision {
 	diskSHA := draft.BaseSHA256
-	if diskSHA == "" {
+	if draft.Absent {
+		diskSHA = ""
+	} else if diskSHA == "" {
 		diskSHA = SHA256Hex(draft.Bytes)
 	}
-	resolved := target
-	resolved.DocumentID = draft.DocumentID
-	rev := DocumentRevision{
-		RootID:           target.RootID,
-		Branch:           target.Branch,
+	return DocumentRevision{
+		RootID:           rootID,
+		Branch:           branch,
 		DocumentID:       draft.DocumentID,
 		DocumentRevision: draft.Revision,
 		DiskSHA256:       diskSHA,
 		UnsavedDraft:     draft.Dirty,
 		Absent:           draft.Absent,
 	}
+}
+
+func snapshotFromEditorDraft(target pythonruntime.CanonicalTarget, draft EditorDraft, linfo os.FileInfo, lstatErr error) DocumentSnapshot {
+	resolved := target
+	resolved.DocumentID = draft.DocumentID
+	rev := RevisionFromEditorDraft(target.RootID, target.Branch, draft)
 	var mode fs.FileMode = 0o644
 	var dev, ino uint64
 	var atime, mtime time.Time
@@ -391,6 +407,12 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 				c := conflictErr.Conflict
 				return PublishResult{Conflict: &c}, err
 			}
+			if handled && rev.HasIdentity() {
+				return PublishResult{
+					CommittedRevision: rev,
+					BytesWritten:      int64(len(req.Bytes)),
+				}, err
+			}
 			return PublishResult{}, err
 		}
 		if handled {
@@ -452,6 +474,56 @@ func (s *HostDocumentStore) PublishMove(ctx context.Context, req PublishMoveRequ
 	}
 	if s.door == nil {
 		return PublishResult{}, ErrMutationDoorUnavailable
+	}
+	plan, conflict, err := CheckMovePreconditions(ctx, source.Dir, root.Dir, req, s.editor)
+	if err != nil {
+		return PublishResult{Conflict: conflict}, err
+	}
+	if plan.UseEditor {
+		rel := cleanRelPath(req.Target.RelPath)
+		reviewCtx := ctx
+		if reviewer, ok := s.editor.(CoupledMoveReviewer); ok {
+			var reviewErr error
+			reviewCtx, reviewErr = reviewer.ReviewOpenMove(ctx, req.Source.RootID, cleanRelPath(req.Source.RelPath), plan.SourceBytes, req.Target.RootID, req.Target.Branch, rel, req.TargetBaseRevision, plan.Payload)
+			if reviewErr != nil {
+				return PublishResult{}, reviewErr
+			}
+		}
+		if c, srcErr := CheckMoveSourceRevision(source.Dir, req.Source, req.SourceBaseRevision); srcErr != nil {
+			return PublishResult{Conflict: c}, srcErr
+		}
+		rev, handled, err := s.editor.PublishDraft(reviewCtx, req.Target.RootID, req.Target.Branch, rel, req.TargetBaseRevision, plan.Payload)
+		if err != nil {
+			var conflictErr *RevisionConflictError
+			if errors.As(err, &conflictErr) {
+				c := conflictErr.Conflict
+				return PublishResult{Conflict: &c}, err
+			}
+			if handled && rev.HasIdentity() {
+				return PublishResult{
+					CommittedRevision: rev,
+					BytesWritten:      int64(len(plan.Payload)),
+				}, err
+			}
+			return PublishResult{}, err
+		}
+		if handled {
+			rmRes, rmErr := s.door.RemovePath(reviewCtx, PublishDeleteRequest{
+				Target:       req.Source,
+				BaseRevision: req.SourceBaseRevision,
+			})
+			if rmErr != nil {
+				return PublishResult{
+					CommittedRevision: rev,
+					BytesWritten:      int64(len(plan.Payload)),
+					Conflict:          rmRes.Conflict,
+				}, rmErr
+			}
+			return PublishResult{
+				CommittedRevision: rev,
+				BytesWritten:      int64(len(plan.Payload)),
+			}, nil
+		}
 	}
 	return s.door.RenamePath(ctx, req)
 }

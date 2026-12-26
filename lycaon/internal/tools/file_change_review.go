@@ -23,24 +23,90 @@ type FileChange struct {
 	Preview      api.ApprovalFileChange
 	Path         string
 	FromPath     string
+	// Kind says what happens to the files. Empty means the preview's content.
+	Kind hitl.FileChangeKind
+}
+
+// Target states what the change does to one of its paths, exactly enough that
+// another change of the same file is not mistaken for it.
+func (c FileChange) Target(path string) hitl.NativePathTarget {
+	kind := c.Kind
+	switch {
+	case c.Preview.Target == FileChangeTargetIndex:
+		kind = hitl.FileStaging
+	case kind == "":
+		kind = hitl.FileContent
+	}
+	result := c.Preview.Operation + ":" + c.Preview.AfterSHA256 + ":" + c.Preview.PreviewNote
+	if c.FromPath != "" {
+		result += ":" + c.FromPath + ":" + c.Path
+	}
+	return hitl.NativePathTarget{Path: path, Write: true, Change: kind, Result: result, RecoveryLoss: c.RecoveryLoss}
+}
+
+// Matches reports whether c and other describe the exact same file change
+// across paths, kind, operation, before/after hashes, preview note, and
+// recovery-loss status.
+func (c FileChange) Matches(other FileChange) bool {
+	return c.Target(c.Path) == other.Target(other.Path) &&
+		c.Target(c.FromPath) == other.Target(other.FromPath) &&
+		c.Preview.BeforeSHA256 == other.Preview.BeforeSHA256
 }
 
 // FileChangeReviewer runs the ordinary approval gate with prepared file evidence.
 type FileChangeReviewer func(context.Context, []FileChange) error
+
+// FileChangeAsks reports whether a prepared change needs a person's answer. An
+// error means the change is refused without asking.
+type FileChangeAsks func(context.Context, FileChange) (bool, error)
+
+type approvedFileChangesKey struct{}
+
+// WithApprovedFileChanges marks changes already approved in a coupled upfront
+// review so subsequent individual halves on the same context do not re-ask.
+func WithApprovedFileChanges(ctx context.Context, changes ...FileChange) context.Context {
+	if len(changes) == 0 {
+		return ctx
+	}
+	existing, _ := ctx.Value(approvedFileChangesKey{}).([]FileChange)
+	merged := make([]FileChange, 0, len(existing)+len(changes))
+	merged = append(merged, existing...)
+	merged = append(merged, changes...)
+	return context.WithValue(ctx, approvedFileChangesKey{}, merged)
+}
+
+func filterApprovedFileChanges(ctx context.Context, changes []FileChange) []FileChange {
+	approved, _ := ctx.Value(approvedFileChangesKey{}).([]FileChange)
+	if len(approved) == 0 {
+		return changes
+	}
+	var remaining []FileChange
+	for _, change := range changes {
+		matched := false
+		for _, done := range approved {
+			if change.Matches(done) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			remaining = append(remaining, change)
+		}
+	}
+	return remaining
+}
 
 // ReviewFileChanges authorizes prepared changes before they reach their destinations.
 func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChange) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	var targets []agentpolicy.Target
-	for _, change := range changes {
-		for _, path := range []string{change.Path, change.FromPath} {
-			targets = append(targets, agentpolicy.Target{Path: path, Mutation: true})
-		}
-	}
-	if err := tc.CheckPolicyTargets(ctx, targets); err != nil {
+	if err := tc.checkChangeTargets(ctx, changes...); err != nil {
 		return err
+	}
+	changes = filterApprovedFileChanges(ctx, changes)
+	if len(changes) == 0 {
+		return nil
 	}
 	if tc.Files.FileChangeReview != nil {
 		if err := tc.Files.FileChangeReview(ctx, changes); err != nil {
@@ -65,6 +131,16 @@ func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChan
 		}
 	}
 	return nil
+}
+
+func (tc ToolContext) checkChangeTargets(ctx context.Context, changes ...FileChange) error {
+	var targets []agentpolicy.Target
+	for _, change := range changes {
+		for _, path := range []string{change.Path, change.FromPath} {
+			targets = append(targets, agentpolicy.Target{Path: path, Mutation: true})
+		}
+	}
+	return tc.CheckPolicyTargets(ctx, targets)
 }
 
 // AgentPolicyTarget classifies a change against this invocation's project roots.

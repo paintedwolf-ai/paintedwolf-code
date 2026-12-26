@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // nonPathMutatingAck names each gateable tool that writes no path from its arguments,
@@ -55,7 +56,7 @@ func TestEveryMutatingToolIsSinkGuarded(t *testing.T) {
 	}
 
 	for _, tool := range gateable {
-		if settings.IsPathMutatingTool(tool) {
+		if toolcontract.WritesDeclaredPaths(tool) {
 			continue
 		}
 		if _, acked := nonPathMutatingAck[tool]; acked {

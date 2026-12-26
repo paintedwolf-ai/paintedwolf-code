@@ -92,10 +92,10 @@ func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Bounda
 		scopeRoot = branchRoot
 		scopePrefix, _ = filepath.Rel(branchRoot, root)
 	}
-	var readFilter sandbox.ReadFilter
+	var readScope sandbox.CompiledReadScope
 	var filterErr error
 	if boundary != nil {
-		readFilter, filterErr = boundary.CompileReadFilter(authorityCtx, scopeRoot, profile)
+		readScope, filterErr = boundary.CompileReadScope(authorityCtx, scopeRoot, profile)
 	}
 	// Runtime settlement may outlive the guest context. Keep the call's frozen
 	// profile, document policy and turn scope when publishing its staged changes.
@@ -145,7 +145,7 @@ func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Bounda
 			if _, err := projectpaths.ResolveWrite(authorityCtx, boundary, tc, canonical); err != nil {
 				return err
 			}
-		} else if readFilter != nil && !readFilter(scopeRel, directory) {
+		} else if readScope.Profile != nil && !readScope.Profile(scopeRel, directory) {
 			return fs.ErrPermission
 		}
 		return tc.CheckPathPolicy(authorityCtx, canonical, write)

@@ -2,11 +2,11 @@ package commandsurface
 
 import "strings"
 
-// WalkSimpleCommands visits every SimpleCommand anywhere in stmts — including
+// WalkSimpleCommands visits every SimpleCommand and its statement anywhere in stmts — including
 // pipelines, boolean lists, groups, conditionals, loops, case arms, functions,
 // traps, timed pipelines, and nested command/parameter/arithmetic/redirection
 // substitutions.
-func WalkSimpleCommands(stmts []Statement, visit func(SimpleCommand)) {
+func WalkSimpleCommands(stmts []Statement, visit func(Statement, SimpleCommand)) {
 	if visit == nil {
 		return
 	}
@@ -50,7 +50,7 @@ func appendStaticWordPart(b *strings.Builder, node WordNode) bool {
 }
 
 type simpleCommandWalker struct {
-	visit func(SimpleCommand)
+	visit func(Statement, SimpleCommand)
 }
 
 func (w simpleCommandWalker) walkStmts(list []Statement) {
@@ -80,7 +80,7 @@ func (w simpleCommandWalker) walkStmt(stmt Statement) {
 		for _, word := range cmd.Words {
 			w.walkWord(word)
 		}
-		w.visit(cmd)
+		w.visit(stmt, cmd)
 	case EnvironmentDeclaration:
 		for _, a := range cmd.Assignments {
 			w.walkWord(a.Value)

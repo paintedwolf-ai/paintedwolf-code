@@ -113,6 +113,10 @@ func (g *recordingGate) reset() {
 	g.actions = nil
 }
 
+func (*recordingGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (*recordingGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
 	return nil
 }

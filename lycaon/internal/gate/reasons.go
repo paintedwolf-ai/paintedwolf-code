@@ -15,8 +15,14 @@ const (
 	ProcessAccessSignal ProcessAccess = "signal"
 )
 
+// SourceActionFiles marks a cited file that is part of the action, not of the
+// reason. Approvals compare the action's files themselves.
+const SourceActionFiles = "action_files"
+
 // Declared gate fact keys shared by producers and card/review consumers.
 const (
+	FactKeyFilePath         = "file.path"
+	FactKeyFileMode         = "file.mode"
 	FactKeyFileExists       = "file.exists"
 	FactKeyDestinationState = "destination.state"
 	FactKeySessionState     = "session.state"

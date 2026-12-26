@@ -146,7 +146,7 @@ func (d *ProgramDispatcher) Launch(ctx context.Context, request commandprogram.O
 	if err := request.Validate(); err != nil {
 		return refusedResult(policycode.CommandOperandInvalid), err
 	}
-	request, err = d.bindReachedDirectory(request)
+	request, err = bindReachedDirectory(d.paths, d.run.tc, request)
 	if err != nil {
 		return refusedResult(policycode.CommandOperandInvalid), err
 	}
@@ -204,7 +204,7 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 	if err := request.Validate(); err != nil {
 		return refusedResult(policycode.CommandOperandInvalid), err
 	}
-	request, err = d.bindReachedDirectory(request)
+	request, err = bindReachedDirectory(d.paths, d.run.tc, request)
 	if err != nil {
 		return refusedResult(policycode.CommandOperandInvalid), err
 	}
@@ -324,7 +324,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	if err != nil {
 		return refusedResult(policycode.ToolOwnerFailed), err
 	}
-	bound, err := toolcontract.BindOperation(definition, request.Invocation, spec.Name, spec.Effects[0].Mode, d.childEffectSet(ctx, spec, spec.Effects[0].Mode, request))
+	bound, err := d.bindOperation(ctx, definition, spec, spec.Effects[0].Mode, request)
 	if err != nil {
 		return refusedResult(policycode.CommandNativeFormUnsupported), err
 	}
@@ -363,14 +363,14 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		Operation: bound, Streams: streams, Inspection: d.run.capture, CheckOutputs: request.CheckOutputAdmission,
 		// The existing command review, detection and policy read these fields.
 		Arguments: arguments,
-		Stage:     toolcontract.ExecutionStage{ExecutionID: request.Invocation.Identity.ExecutionID, OperationID: definition.ReadOnlyFacts().Identity, Argv: argv, CommandLine: line, PipelineCommandLine: line},
+		Stage:     d.stage(request, definition.ReadOnlyFacts().Identity, argv),
 		PrepareReviewed: func(_ context.Context, resolved map[string]any, _ tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
 			execution, err := externalResolvedRequest(request, resolved)
 			if err != nil {
 				return toolexecution.PreparedNativeEffect{}, err
 			}
 			return toolexecution.PreparedNativeEffect{Operation: bound, InvokeOwner: func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-				return d.runProducer(ctx, request, streams, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+				return d.runProducer(ctx, request, admitted, streams, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					observe := func(stage tools.ToolContext, stamped confine.StampedRefusal, hosts []confine.EgressHost, directIPApplied bool) {
 						d.recordExternalStage(stage, stamped, hosts, directIPApplied)
 						opTrackerFromContext(ctx).addNetworkRead(reachedNetworkURLs(hosts))
@@ -478,13 +478,14 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	} else {
 		return d.invokeHosted(ctx, spec, prepared, request, streams)
 	}
-	bound, err := toolcontract.BindOperation(operationDef, request.Invocation, spec.Name, mode, d.childEffectSet(ctx, spec, mode, request))
+	bound, err := d.bindOperation(ctx, operationDef, spec, mode, request)
 	if err != nil {
 		return refusedResult(policycode.CommandNativeFormUnsupported), err
 	}
 	review := prepared.Review
 	review.OperationID = operationDef.Facts().Identity
 	review.PathTargets = nativeReviewPathTargets(ctx, d.run.tc, spec.Name, d.paths.Cwd().Abs, review.PathTargets)
+	request.ReviewedInputs, review.Inputs = reviewableInputs(ctx, d.paths, operationDef.Facts().Contract, request)
 	tracker := &trackingWriter{w: nonNilWriter(streams.Error)}
 	runStreams := streams
 	runStreams.Error = tracker
@@ -500,7 +501,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	effect := toolexecution.NativeEffect{
 		Operation: bound, Streams: runStreams, Arguments: inputs, Argv: &review, Inspection: d.run.capture,
 		CheckOutputs: request.CheckOutputAdmission,
-		Stage:        toolcontract.ExecutionStage{ExecutionID: request.Invocation.Identity.ExecutionID, OperationID: operationDef.Facts().Identity, Argv: request.Argv.Values()},
+		Stage:        d.stage(request, operationDef.Facts().Identity, request.Argv.Values()),
 		ValidateCandidate: func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool) {
 			return d.validateCandidateAlternative(ctx, request, argv)
 		},
@@ -521,6 +522,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 					return toolexecution.PreparedNativeEffect{}, err
 				}
 				actual.Review.OperationID = operationDef.Facts().Identity
+				actual.Review.Inputs = review.Inputs
 				actual.Review.PathTargets = nativeReviewPathTargets(ctx, admitted, spec.Name, frame.Cwd().Abs, actual.Review.PathTargets)
 			}
 			actualMode := actual.Mode
@@ -551,7 +553,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 					}
 				}
 				newMode := selectEffectMode(spec, actual.Mode)
-				newBound, bindErr := toolcontract.BindOperation(operationDef, request.Invocation, spec.Name, newMode, d.childEffectSet(ctx, spec, newMode, request))
+				newBound, bindErr := d.bindOperation(ctx, operationDef, spec, newMode, request)
 				if bindErr != nil {
 					if actual.Release != nil {
 						actual.Release()
@@ -586,7 +588,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 				if err := d.checkPreparedPolicy(ctx, tc, spec, actualMode, request, frame.Cwd(), actual.Review); err != nil {
 					return ownerFailure(err), err
 				}
-				return d.runProducer(ctx, request, streams, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+				return d.runProducer(ctx, request, tc, streams, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					streams.Error = markingWriter{w: nonNilWriter(streams.Error), tracker: tracker}
 					return d.run.invokeWithFileCustody(ctx, spec.Name, actual.Review.PathTargets, func() (toolcontract.ProducerResult, error) {
 						noteJobNative(ctx, request.Argv.Values())
@@ -685,7 +687,7 @@ func (d *ProgramDispatcher) prepare(ctx context.Context, spec toolcontract.Comma
 	var bound toolcontract.BoundOperation
 	if len(spec.Effects) > 0 {
 		if mode := selectEffectMode(spec, request.EffectMode); mode != "" {
-			bound, err = toolcontract.BindOperation(definition, request.Invocation, spec.Name, mode, d.childEffectSet(ctx, spec, mode, request))
+			bound, err = d.bindOperation(ctx, definition, spec, mode, request)
 		} else {
 			bound, err = toolcontract.BindRefusedStage(definition, request.Invocation, spec.Name)
 		}

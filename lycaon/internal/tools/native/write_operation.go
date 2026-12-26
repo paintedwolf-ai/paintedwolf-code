@@ -100,6 +100,12 @@ func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.Tool
 	if err != nil {
 		return WriteResult{}, err
 	}
+	defer func() {
+		if err == nil && result.Saved {
+			tools.RecordOwnRevision(ctx, resolved.Abs, result.PublishedSHA256)
+			tctx.Files.ProgramReads.Rewritten(resolved.Abs)
+		}
+	}()
 	if input.Admission == WriteExecutionPinned {
 		defer func() {
 			if err == nil && result.Accepted && !result.Saved {

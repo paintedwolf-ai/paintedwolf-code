@@ -224,4 +224,44 @@ var detectionPacks = []invariants.Invariant{{
 			}
 		}
 	},
+}, {
+	// A rule about writing files selects on WrittenFile, never on a list of
+	// tools paired with TargetFile, so future file-writing tools cannot be
+	// missed silently.
+	Name:    "detection-pack-file-write-rules-select-written-file",
+	Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf/security/host/detection-packs")},
+	Check: func(r *invariants.Run) {
+		for _, f := range r.Tree("lycaon/config/packs/painted-wolf/security/host/detection-packs", ".yml", ".yaml") {
+			if !strings.Contains(f.Rel, "/rules/") {
+				continue
+			}
+			var raw map[string]any
+			if err := yaml.Unmarshal(f.Bytes(), &raw); err != nil {
+				r.Report("%s: %v", f.Rel, err)
+				continue
+			}
+			det, _ := raw["detection"].(map[string]any)
+			var hasToolList, hasTargetFile bool
+			for key, value := range det {
+				sel, ok := value.(map[string]any)
+				if key == "condition" || !ok {
+					continue
+				}
+				for field, v := range sel {
+					base := strings.Split(field, "|")[0]
+					if base == "TargetFile" {
+						hasTargetFile = true
+					}
+					if base == "Tool" {
+						if list, ok := v.([]any); ok && len(list) > 1 {
+							hasToolList = true
+						}
+					}
+				}
+			}
+			if hasToolList && hasTargetFile {
+				r.Report("%s pairs a Tool list with TargetFile; select WrittenFile instead", f.Rel)
+			}
+		}
+	},
 }}

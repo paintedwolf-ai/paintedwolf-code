@@ -27,6 +27,10 @@ func TestRealizationSocketTargets(t *testing.T) {
 
 type coveringHostResourceGate struct{}
 
+func (coveringHostResourceGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (coveringHostResourceGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return &hitl.ApprovalResult{}, nil
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -33,9 +34,12 @@ type ExecutionStream struct {
 
 // ExecutionBytes is one pinned literal input: the exact stream bytes a native
 // byte utility consumes and the revision naming them. Binary content is data.
+// ModTime is the open file's modification time for disk inputs, or the capture
+// time (time.Now) for unsaved editor text not yet written to disk.
 type ExecutionBytes struct {
 	Path     string
 	Bytes    []byte
+	ModTime  time.Time
 	Revision toolcontract.ExecutionRevision
 	release  func()
 }
@@ -49,36 +53,36 @@ func (e ExecutionRevisions) CaptureBytes(ctx context.Context, tctx tools.ToolCon
 	if err != nil {
 		return ExecutionBytes{}, err
 	}
-	content, revision, release, err := e.captureBytes(ctx, tctx, resolved, maxBytes)
+	content, modTime, revision, release, err := e.captureBytes(ctx, tctx, resolved, maxBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return ExecutionBytes{}, sourceview.PathNotFound("read", resolved.DisplayPath, resolved.Abs)
 	}
 	if err != nil {
 		return ExecutionBytes{}, err
 	}
-	return ExecutionBytes{Path: resolved.DisplayPath, Bytes: content, Revision: revision, release: release}, nil
+	return ExecutionBytes{Path: resolved.DisplayPath, Bytes: content, ModTime: modTime, Revision: revision, release: release}, nil
 }
 
-func (e ExecutionRevisions) captureBytes(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, maxBytes int64) ([]byte, toolcontract.ExecutionRevision, func(), error) {
+func (e ExecutionRevisions) captureBytes(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, maxBytes int64) ([]byte, time.Time, toolcontract.ExecutionRevision, func(), error) {
 	root, rel := revisionLocation(resolved)
 	revision := toolcontract.ExecutionRevision{Role: toolcontract.SourceRevision, Mode: toolcontract.PublishedDiskRevision, Basis: toolcontract.CapturedRevision, RootID: root, Path: rel, Representation: toolcontract.OriginalEncodedBytes}
 	if err := tools.ObserveCommandFileRead(ctx, resolved.Root.ID, resolved.ScopeRel); err != nil {
-		return nil, revision, nil, err
+		return nil, time.Time{}, revision, nil, err
 	}
 	if content, document, release, ok, err := e.captureDocument(ctx, tctx, resolved, maxBytes); ok || err != nil {
-		return content, document, release, err
+		return content, time.Now(), document, release, err
 	}
-	content, release, err := e.readCapturedBytes(ctx, tctx, resolved, maxBytes)
+	content, modTime, release, err := e.readCapturedBytes(ctx, tctx, resolved, maxBytes)
 	if err != nil {
-		return nil, revision, nil, err
+		return nil, time.Time{}, revision, nil, err
 	}
 	revision.DiskSHA256 = textfile.SHA256(content)
 	revision.ContentSHA256, revision.ContentBytes = revision.DiskSHA256, int64(len(content))
 	if err := revision.Validate(); err != nil {
 		release()
-		return nil, revision, nil, err
+		return nil, time.Time{}, revision, nil, err
 	}
-	return content, revision, release, nil
+	return content, modTime, revision, release, nil
 }
 
 // recaptureBytes reads a literal pin's current state for Verify.
@@ -279,7 +283,7 @@ func (e ExecutionRevisions) captureStream(ctx context.Context, tctx tools.ToolCo
 	if maxBytes <= 0 {
 		maxBytes = sourceview.AccessCommand.MaxBytes()
 	}
-	content, revision, release, err := e.captureBytes(ctx, tctx, resolved, maxBytes)
+	content, _, revision, release, err := e.captureBytes(ctx, tctx, resolved, maxBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return ExecutionStream{}, sourceview.PathNotFound("read", resolved.DisplayPath, resolved.Abs)
 	}

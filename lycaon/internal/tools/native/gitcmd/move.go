@@ -84,7 +84,7 @@ func (r *fileMutation) move() error {
 		if _, err := os.Lstat(entryAbs(r.repo.Root, plan.to)); err == nil {
 			fmt.Fprintf(r.stderr, "warning: overwriting '%s'\n", plan.to)
 		}
-		result, err := r.p.filesystem.Operations.Move.Move(r.ctx, native.MoveInput{Memory: r.p.filesystem.Revisions.Memory, Pairs: []native.FilePair{{From: entryAbs(r.repo.Root, plan.from), To: entryAbs(r.repo.Root, plan.to)}}, Directories: true}, r.reviewContext(plan.expected, func() error {
+		result, err := r.p.filesystem.Operations.Move.Move(r.ctx, native.MoveInput{Memory: r.p.filesystem.Revisions.Memory, Pairs: []native.FilePair{{From: entryAbs(r.repo.Root, plan.from), To: entryAbs(r.repo.Root, plan.to)}}, Directories: true, SaveDraftsAfterReview: true}, r.reviewContext(plan.expected, func() error {
 			if plan.overwrite {
 				return nil
 			}

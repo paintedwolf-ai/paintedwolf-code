@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -32,7 +33,7 @@ func (g *RuleApprovalGate) declaredFileTarget(cfg ApprovalConfig, action hitl.Pr
 	}
 	pool := make([]*gate.FileTarget, 0, len(targets))
 	for _, target := range targets {
-		if !currentActionCoversTarget(action, target) && !grantedPathCoversTarget(g, cfg.Grants, action, target) {
+		if !g.currentActionCoversTarget(action, target) && !grantedPathCoversTarget(g, cfg.Grants, action, target) {
 			pool = append(pool, target)
 		}
 	}
@@ -40,13 +41,17 @@ func (g *RuleApprovalGate) declaredFileTarget(cfg ApprovalConfig, action hitl.Pr
 		pool = targets
 	}
 	worst := worstFileTarget(pool)
-	if len(targets) == 1 {
+	if len(pool) == 1 {
 		return worst
 	}
-	// Copy the target before adding batch display metadata.
-	withCount := *worst
-	withCount.OtherTargetCount = len(targets) - 1
-	return &withCount
+	// Copy the target before adding the rest that needs an answer.
+	batch := *worst
+	for _, target := range pool {
+		if target != worst {
+			batch.Others = append(batch.Others, *target)
+		}
+	}
+	return &batch
 }
 
 // worstFileTarget picks the highest-risk crossing among candidates.
@@ -76,47 +81,36 @@ func fileTargetSeverityRank(t *gate.FileTarget) int {
 	return rank
 }
 
-// declaredFileWrites reports whether the action's files are write targets and
-// whether it declares files at all. A command declares none before it runs,
-// where confinement answers for the process; its prepared stream writes reach
-// review as writes, like a native write's.
-func declaredFileWrites(action hitl.ProposedAction) (write, declared bool) {
-	if IsCommandToolName(action.Invocation.Tool) {
-		return true, len(action.Mutations.FileChanges) > 0
-	}
-	return IsPathMutatingTool(action.Invocation.Tool), true
+// declaresFiles reports whether the action settles its files. A command without
+// bound operands does not before it runs, where confinement answers for the
+// process; its prepared stream writes reach review as file changes.
+func declaresFiles(action hitl.ProposedAction) bool {
+	return action.Invocation.NativePathTargets != nil || !IsCommandToolName(action.Invocation.Tool) ||
+		len(action.Mutations.FileChanges) > 0
+}
+
+// declaredFileWrite reports whether the action writes its i-th file.
+func declaredFileWrite(action hitl.ProposedAction, i int) bool {
+	targets := action.FileTargets()
+	return i >= 0 && i < len(targets) && targets[i].Write
 }
 
 // declaredFileTargets returns every declared path crossing.
 func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*gate.FileTarget {
-	write, declared := declaredFileWrites(action)
-	if action.Invocation.NativePathTargets != nil {
-		declared = true
-	}
-	if !declared {
+	if !declaresFiles(action) {
 		return nil
 	}
 	var targets []*gate.FileTarget
 	roots := workspaceRoots(action)
-	paths := action.Invocation.Files
-	if action.Invocation.NativePathTargets != nil {
-		paths = make([]string, len(action.Invocation.NativePathTargets))
-		for i, target := range action.Invocation.NativePathTargets {
-			paths[i] = target.Path
-		}
-	}
-	for i, raw := range paths {
-		path := strings.TrimSpace(raw)
+	declared := action.FileTargets()
+	for i, operand := range declared {
+		path, pathWrite := strings.TrimSpace(operand.Path), operand.Write
 		// Worker-branch paths are an OAR reject.
 		if path == "" || enginepaths.IsWorkerBranchPath(path) {
 			continue
 		}
 		mode := gate.ModeRead
 		catalogMode := sensitivepath.ModeRead
-		pathWrite := write
-		if action.Invocation.NativePathTargets != nil {
-			pathWrite = action.Invocation.NativePathTargets[i].Write
-		}
 		if pathWrite {
 			mode, catalogMode = gate.ModeWrite, sensitivepath.ModeWrite
 		}
@@ -124,11 +118,21 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 			Path: path, Mode: mode,
 			OutsideRoots: PathEscapesRoots(roots, path),
 		}
+		// A change of a link itself is judged by where the link is.
+		link := changedLink(action, i)
+		if link != "" {
+			target.OutsideRoots = !slices.ContainsFunc(roots, func(root string) bool {
+				return confine.PathAtOrUnder(link, fspath.CanonicalPath(root))
+			})
+		}
 		if target.OutsideRoots {
 			// The card names the resolved spelling and, for reads, whether the
 			// target exists; both come from the host's own resolution and probe.
-			if len(action.Invocation.ResolvedFiles) == len(paths) {
+			if len(action.Invocation.ResolvedFiles) == len(declared) {
 				target.ResolvedPath = strings.TrimSpace(action.Invocation.ResolvedFiles[i])
+			}
+			if link != "" {
+				target.ResolvedPath = link
 			}
 			if mode == gate.ModeRead {
 				probe := target.ResolvedPath
@@ -136,19 +140,27 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 					probe = path
 				}
 				if probe != "" {
-					_, err := os.Lstat(pathgrant.Canonical(probe))
-					exists := err == nil
-					target.Exists = &exists
+					target.Exists = entryExists(pathgrant.Canonical(probe))
 				}
 			}
 		}
 		target.WithinConfinement = pathWithinFileAuthority(action, roots, path, pathWrite)
 		// ClassifyResolved covers sensitive descendants and path aliases.
-		if m, ok := g.sources.Locations.ClassifyResolved(path, catalogMode); ok {
+		classify := g.sources.Locations.ClassifyResolved
+		if bound := action.Invocation.NativePathTargets; i < len(bound) && bound[i].NamesOnly && !isFolder(action.Scope.ProjectDir, path) {
+			classify = g.sources.Locations.MatchName
+		}
+		if link != "" {
+			classify = func(_ string, mode sensitivepath.Mode) (sensitivepath.Match, bool) {
+				return g.sources.Locations.MatchEntry(link, mode)
+			}
+		}
+		if m, ok := classify(path, catalogMode); ok && (filepath.IsAbs(path) || !m.SaysNothingOf(storedPath(action, declared, i))) {
 			target.Sensitive = true
 			target.CatalogID = m.ID
 			target.CatalogTitle = m.Title
 			target.ProtectedSubject = m.Protected
+			target.OnlyHolds = m.Below
 		}
 		// Credential files ask on write inside roots too; overlays cannot remove the class.
 		if mode == gate.ModeWrite && protectedpath.IsCredentialFile(path) {
@@ -156,15 +168,71 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 		}
 		// Protected writes and key material remain reviewable inside roots.
 		subject := confine.ClassifyBlockedWrite(path)
+		if link != "" {
+			subject = confine.ClassifyBlockedEntry(link)
+		}
 		if subject.Kind == confine.WriteSubjectKeyMaterial ||
 			(subject.Kind != confine.WriteSubjectOrdinary && mode == gate.ModeWrite) {
-			target.ProtectedSubject = true
+			target.ProtectedSubject, target.OnlyHolds = true, false
 		}
 		if target.OutsideRoots || target.ProtectedSubject {
 			targets = append(targets, target)
 		}
 	}
 	return targets
+}
+
+// changedLink is the physical path of the link that the i-th change removes,
+// moves or replaces; empty when the change reaches no link or follows one.
+func changedLink(action hitl.ProposedAction, i int) string {
+	targets := action.Invocation.NativePathTargets
+	if i >= len(targets) || !targets[i].Change.ChangesEntry() {
+		return ""
+	}
+	path := strings.TrimSpace(targets[i].Path)
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(action.Scope.ProjectDir, path)
+	}
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return ""
+	}
+	return fspath.EntryPath(path)
+}
+
+// storedPath follows links to the file an action reaches through declared[i].
+func storedPath(action hitl.ProposedAction, declared []hitl.NativePathTarget, i int) string {
+	path := strings.TrimSpace(declared[i].Path)
+	if resolved := action.Invocation.ResolvedFiles; len(resolved) == len(declared) && strings.TrimSpace(resolved[i]) != "" {
+		path = strings.TrimSpace(resolved[i])
+	}
+	if !filepath.IsAbs(path) && !strings.HasPrefix(path, "~") {
+		path = filepath.Join(action.Scope.ProjectDir, path)
+	}
+	return pathgrant.Canonical(path)
+}
+
+// isFolder reports whether path, relative to root when it is not absolute, is a
+// folder or leads to one.
+func isFolder(root, path string) bool {
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(root, path)
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// entryExists is nil when the host could not look.
+func entryExists(path string) *bool {
+	if path == "" {
+		return nil
+	}
+	_, err := os.Lstat(path)
+	if err != nil && !os.IsNotExist(err) {
+		return nil
+	}
+	exists := err == nil
+	return &exists
 }
 
 func pathWithinFileAuthority(action hitl.ProposedAction, roots []string, path string, write bool) bool {

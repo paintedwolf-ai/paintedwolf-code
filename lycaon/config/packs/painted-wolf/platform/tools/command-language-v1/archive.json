@@ -568,7 +568,8 @@
       "statuses": {
         "0": "complete result",
         "1": "ordinary command failure",
-        "2": "usage or utility error"
+        "2": "usage or utility error",
+        "18": "a file was left out of the archive"
       },
       "effects": [
         {

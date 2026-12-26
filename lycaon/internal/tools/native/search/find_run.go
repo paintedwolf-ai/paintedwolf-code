@@ -226,10 +226,16 @@ func (r *findRun) execPrimary(option commandprogram.BoundOption) (*findNode, err
 		batch := &execBatch{words: head, span: words[len(words)-1].Span, budget: budget}
 		r.batches = append(r.batches, batch)
 		return &findNode{op: "primary", test: func(r *findRun, e entry) (bool, error) {
+			if e.leavesOut() {
+				return true, nil
+			}
 			return true, r.batch(batch, e.display)
 		}}, nil
 	}
 	return &findNode{op: "primary", test: func(r *findRun, e entry) (bool, error) {
+		if e.leavesOut() {
+			return false, nil
+		}
 		argv := make(commandprogram.Fields, len(words))
 		for i, word := range words {
 			argv[i] = commandprogram.Field{Value: strings.ReplaceAll(word.Value, "{}", e.display), Span: word.Span}
@@ -301,7 +307,7 @@ func (r *findRun) dispatch(argv commandprogram.Fields) (toolcontract.ProducerRes
 	statement := inv.request.Statement
 	request := commandprogram.OperationRequest{
 		Invocation:  commandprogram.NextExecution(inv.request.Invocation, string(statement.ID), statement.Span),
-		OperationID: operation, Statement: statement, Argv: argv, Environment: inv.request.Environment,
+		OperationID: operation, Statement: statement, Argv: argv, Environment: inv.request.Environment, Pipeline: inv.request.Pipeline,
 	}
 	if native && len(spec.Effects) == 1 {
 		request.EffectMode = spec.Effects[0].Mode

@@ -105,11 +105,21 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 	if repo.Root != gitrepo.CanonicalDir(root) {
 		return result, operationRefusal("repository_root_required")
 	}
+	deferBeforeWorktree := (req.Kind == "checkout" && req.Action == "paths") || (req.Kind == "reset" && req.Mode == "hard")
+	var deferredPrepare func(context.Context) error
+	if deferBeforeWorktree && req.BeforeWorktree != nil {
+		deferredPrepare = req.BeforeWorktree
+		req.BeforeWorktree = nil
+	}
 	prepared, err := prepareLeasedOperation(ctx, repo, req)
 	if err != nil {
 		return result, err
 	}
-	defer prepared.close()
+	defer func() {
+		if prepared != nil {
+			prepared.close()
+		}
+	}()
 	result = prepared.result
 	if result.Status == OperationFailed {
 		return result, nil
@@ -119,7 +129,39 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 			return result, err
 		}
 	}
+	if deferredPrepare != nil {
+		// Revalidate before saving drafts so a stale precondition detected after
+		// review still refuses without saving unsaved editor drafts to disk.
+		if err := prepared.validateOutsideApply(ctx, repo); err != nil {
+			return result, err
+		}
+		if err := deferredPrepare(ctx); err != nil {
+			return result, err
+		}
+		prepared.close()
+		prepared = nil
+		prepared, err = prepareLeasedOperation(ctx, repo, req)
+		if err != nil {
+			return result, err
+		}
+		result = prepared.result
+		if result.Status == OperationFailed {
+			return result, nil
+		}
+	}
 	return prepared.apply(ctx, repo)
+}
+
+func (p *preparedOperation) validateOutsideApply(ctx context.Context, repo gitrepo.Repo) error {
+	release, err := gitlease.Repository(ctx, repo.Root)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := p.validate(ctx, repo); err != nil {
+		return err
+	}
+	return p.validateRefs(ctx, repo.Root)
 }
 
 func prepareLeasedOperation(ctx context.Context, repo gitrepo.Repo, req OperationRequest) (*preparedOperation, error) {

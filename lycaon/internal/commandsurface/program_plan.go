@@ -35,6 +35,8 @@ type Statement struct {
 	Redirects  []ProgramRedirect
 	Negated    bool
 	Background bool
+	// PipelineText is the statement's source text when a pipe connects it.
+	PipelineText string
 }
 
 // CommandNode is the closed command grammar accepted by version 1.
@@ -47,7 +49,9 @@ type CommandNode interface {
 type SimpleCommand struct {
 	SyntaxLocation
 	Assignments []Assignment
-	Words       []DeferredWord
+	// AssignmentText is the source text of Assignments.
+	AssignmentText string
+	Words          []DeferredWord
 }
 
 func (SimpleCommand) commandNode() {}
@@ -55,7 +59,9 @@ func (SimpleCommand) commandNode() {}
 // Assignment changes a variable or scopes its value to a single dispatch.
 type Assignment struct {
 	SyntaxLocation
-	Name   string
+	Name string
+	// Text is the assignment's source text.
+	Text   string
 	Index  ArithmeticNode
 	Append bool
 	Value  DeferredWord

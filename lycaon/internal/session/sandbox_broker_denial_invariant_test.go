@@ -479,6 +479,8 @@ type ruleAuthority struct {
 	calls  int
 }
 
+func (*ruleAuthority) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds { return nil }
+
 func (a *ruleAuthority) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	a.calls++
 	return a.result, a.err
