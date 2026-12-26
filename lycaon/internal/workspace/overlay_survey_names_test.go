@@ -114,3 +114,40 @@ func checkCatalogNames(t *testing.T, index *catalogSourceIndex, want map[string]
 		t.Fatalf("catalog visited %v, want %v", seen, want)
 	}
 }
+
+func TestSurveyVisitsEachPrivateChildOnce(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve survey root", err)
+	roots := []layeredfs.RootSpec{{ID: "r", TrunkPath: root, IsPrimary: true}}
+	core, err := layeredfs.New(layeredfs.Config{ViewID: "subtree", BackingDir: t.TempDir(), Roots: roots})
+	testutil.FailErr(t, "create view", err)
+	t.Cleanup(func() { _ = core.ReleaseView() })
+	index := newCatalogSourceIndex(t.Name(), []adapter.PreparedRoot{{RootID: "r", SourcePath: root}})
+	eng, err := consumer.NewEngine(consumer.EngineConfig{
+		Core: core, Roots: roots, MountedRootPaths: map[string]string{"r": root}, Index: index,
+	})
+	testutil.FailErr(t, "create reader", err)
+	t.Cleanup(func() { consumer.UnregisterEngine(eng) })
+	for _, name := range []string{"d", "d ", " "} {
+		_, err = core.Mkdir(layeredfs.QualifiedPath{RootID: "r", Rel: name}, 0o755)
+		testutil.FailErr(t, "create private directory", err)
+		_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "r", Rel: name + "/" + name}, []byte(name), 0o644)
+		testutil.FailErr(t, "create private child", err)
+		dir := filepath.Join(root, name)
+		var visits int
+		err = OverlaySurveyWalk(t.Context(), dir, sandbox.SurveyOptions{}, func(e sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
+			visits++
+			if visits > 2 {
+				t.Fatalf("repeated subtree under %q", name)
+			}
+			if e.IsDir || e.Rel != name || e.Abs != filepath.Join(dir, name) {
+				t.Errorf("under %q visited %q at %q, directory %v", name, e.Rel, e.Abs, e.IsDir)
+			}
+			return sandbox.SurveyContinue, nil
+		})
+		testutil.FailErr(t, "walk private directory", err)
+		if visits != 1 {
+			t.Errorf("under %q got %d visits, want the only child", name, visits)
+		}
+	}
+}
