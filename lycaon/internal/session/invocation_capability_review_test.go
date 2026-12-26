@@ -1306,21 +1306,32 @@ func TestTransientPollErrorKeepsCardRegisteredAcrossWaiters(t *testing.T) {
 	})
 
 	t.Run("pre_run_ask", func(t *testing.T) {
-		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
-		filePath := filepath.Join(outsideDir, "mod.zip")
+		cp := newControllablePendingCheckpoints()
+		rt := approvalstate.NewSandboxPathGrantRuntime()
 		cp.mu.Lock()
 		cp.pollErrors["cp-1"] = 1
 		cp.mu.Unlock()
 
-		done := make(chan command.SandboxWriteRootResult, 2)
+		mkReq := func(callID string) sandboxAskRequest {
+			return sandboxAskRequest{
+				Gate: rt, Checkpoints: cp, InvokingSessionID: "sess-1",
+				Key: "/tmp/shared-root", ToolCallID: callID, ReservationID: callID,
+				ProjectID: "proj-1", Tool: "write_root", AskFamily: authzledger.AskFamilyWriteRoot,
+				CheckpointLabel: "write-root",
+				BuildCard: func() (sandboxAskCard, error) {
+					return sandboxAskCard{
+						Title: "Shared pre-run ask",
+						Plan:  &hitl.ApprovalPlan{Options: []hitl.ApprovalOption{{ID: "chat", Rung: hitl.ApprovalRungChat}}},
+					}, nil
+				},
+			}
+		}
+
+		done := make(chan sandboxAskResolution, 2)
 		ask := func(callID string) {
-			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
-				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: callID,
-				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
-				ProposedWriteRoot: filePath,
-			})
+			res, err := awaitSandboxAsk(t.Context(), mkReq(callID))
 			if err != nil {
-				t.Errorf("%s Authorize error: %v", callID, err)
+				t.Errorf("%s awaitSandboxAsk error: %v", callID, err)
 			}
 			done <- res
 		}
@@ -1338,7 +1349,7 @@ func TestTransientPollErrorKeepsCardRegisteredAcrossWaiters(t *testing.T) {
 		})
 		for range 2 {
 			if res := <-done; !res.Authorized {
-				t.Fatalf("Authorize = %+v, want Authorized=true", res)
+				t.Fatalf("awaitSandboxAsk = %+v, want Authorized=true", res)
 			}
 		}
 		if cp.count() != 1 {

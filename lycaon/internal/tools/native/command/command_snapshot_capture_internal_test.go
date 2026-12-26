@@ -32,7 +32,8 @@ func TestStateSnapshotPendingClassifiesStatStates(t *testing.T) {
 		{"unreadable_directory", dir, snapshotFileStateUnreadable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tctx := tools.ToolContext{Effects: tools.ToolEffects{Out: &tools.ToolInvocationOut{}}}
+			var tctx tools.ToolContext
+			tctx.Effects.Out = &tools.ToolInvocationOut{}
 			stateSnapshotPending(tctx, "APP_SNAPSHOT", tc.path)
 			details := tctx.Effects.Out.Facts.FeedbackFor(policycode.SnapshotPending).Details
 			if details["snapshot_file_state"] != tc.wantState {
