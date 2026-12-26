@@ -1,6 +1,8 @@
 package smoke_test
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -88,7 +90,7 @@ func startSmokeEngine(t *testing.T, proc *exec.Cmd) *smokeProcess {
 	}
 	go func() {
 		defer close(child.stdoutEOF)
-		port, readErr := startupprotocol.ReadReadyPort(stdout)
+		port, readErr := readStartupReadyPort(stdout)
 		child.ready <- smokeReadyResult{port: port, err: readErr}
 		_, _ = io.Copy(io.Discard, stdout)
 	}()
@@ -125,6 +127,33 @@ func (p *smokeProcess) waitForReady(t *testing.T) string {
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", res.port)
 	p.waitForHealth(t, baseURL)
 	return baseURL
+}
+
+func readStartupReadyPort(r io.Reader) (int, error) {
+	dec := json.NewDecoder(r)
+	for {
+		var record struct {
+			Kind  string `json:"kind"`
+			Phase string `json:"phase"`
+			Port  int    `json:"port"`
+			Code  string `json:"code"`
+		}
+		if err := dec.Decode(&record); err != nil {
+			if errors.Is(err, io.EOF) {
+				return 0, io.ErrUnexpectedEOF
+			}
+			return 0, fmt.Errorf("decode startup protocol: %w", err)
+		}
+		switch record.Kind {
+		case "ready":
+			if record.Port <= 0 || record.Port > 65535 {
+				return 0, fmt.Errorf("startup ready port %d is invalid", record.Port)
+			}
+			return record.Port, nil
+		case "failed":
+			return 0, fmt.Errorf("startup failed at phase %q: %s", record.Phase, record.Code)
+		}
+	}
 }
 
 func (p *smokeProcess) waitForHealth(t *testing.T, baseURL string) {

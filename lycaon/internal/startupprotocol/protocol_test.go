@@ -3,7 +3,6 @@ package startupprotocol
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
 	"strings"
 	"sync"
@@ -142,56 +141,4 @@ func TestReporterRequiresFailureCode(t *testing.T) {
 	if err := reporter.Failed(""); err == nil {
 		t.Fatal("empty startup failure code accepted")
 	}
-}
-
-func TestReadReadyPort(t *testing.T) {
-	t.Run("ready after phase", func(t *testing.T) {
-		var protocol bytes.Buffer
-		reporter, err := newReporter(&protocol, nil, time.Hour)
-		testutil.FailErr(t, "create startup reporter", err)
-		testutil.FailErr(t, "publish binding phase", reporter.Phase(PhaseBinding))
-		testutil.FailErr(t, "publish ready", reporter.Ready(54321))
-		reporter.Close()
-
-		port, err := ReadReadyPort(&protocol)
-		testutil.FailErr(t, "read ready port", err)
-		if port != 54321 {
-			t.Fatalf("port = %d, want 54321", port)
-		}
-	})
-
-	t.Run("failed event", func(t *testing.T) {
-		var protocol bytes.Buffer
-		reporter, err := newReporter(&protocol, nil, time.Hour)
-		testutil.FailErr(t, "create startup reporter", err)
-		testutil.FailErr(t, "publish store phase", reporter.Phase(PhaseStore))
-		testutil.FailErr(t, "publish failed", reporter.Failed("store_locked"))
-		reporter.Close()
-
-		_, err = ReadReadyPort(&protocol)
-		if err == nil || !strings.Contains(err.Error(), "store_locked") {
-			t.Fatalf("err = %v, want store_locked failure", err)
-		}
-	})
-
-	t.Run("eof before ready", func(t *testing.T) {
-		_, err := ReadReadyPort(strings.NewReader(`{"protocol":1,"sequence":1,"pid":1,"kind":"phase","phase":"launch"}` + "\n"))
-		if !errors.Is(err, io.ErrUnexpectedEOF) {
-			t.Fatalf("err = %v, want io.ErrUnexpectedEOF", err)
-		}
-	})
-
-	t.Run("invalid ready port", func(t *testing.T) {
-		_, err := ReadReadyPort(strings.NewReader(`{"protocol":1,"sequence":1,"pid":1,"kind":"ready","phase":"ready","port":0}` + "\n"))
-		if err == nil || !strings.Contains(err.Error(), "invalid") {
-			t.Fatalf("err = %v, want invalid port error", err)
-		}
-	})
-
-	t.Run("malformed json", func(t *testing.T) {
-		_, err := ReadReadyPort(strings.NewReader("not-json\n"))
-		if err == nil || !strings.Contains(err.Error(), "decode startup protocol") {
-			t.Fatalf("err = %v, want decode error", err)
-		}
-	})
 }

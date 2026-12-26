@@ -274,27 +274,3 @@ func (r *Reporter) finishLocked() {
 	r.terminal = true
 	r.doneOnce.Do(func() { close(r.done) })
 }
-
-// ReadReadyPort reads startup protocol events from r until the engine reports
-// its bound port in a ready event or reports a terminal startup failure.
-func ReadReadyPort(r io.Reader) (int, error) {
-	dec := json.NewDecoder(r)
-	for {
-		var record event
-		if err := dec.Decode(&record); err != nil {
-			if errors.Is(err, io.EOF) {
-				return 0, io.ErrUnexpectedEOF
-			}
-			return 0, fmt.Errorf("decode startup protocol: %w", err)
-		}
-		switch record.Kind {
-		case kindReady:
-			if record.Port <= 0 || record.Port > 65535 {
-				return 0, fmt.Errorf("startup ready port %d is invalid", record.Port)
-			}
-			return record.Port, nil
-		case kindFailed:
-			return 0, fmt.Errorf("startup failed at phase %q: %s", record.Phase, record.Code)
-		}
-	}
-}
