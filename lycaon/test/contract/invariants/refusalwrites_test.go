@@ -50,8 +50,6 @@ import (
 var _ = errors.As
 
 type myRejectPtr *toolrejection.ToolReject
-
-func (myRejectPtr) Error() string { return "" }
 type aliasRejectPtr = *toolrejection.ToolReject
 type rejectConstraint interface {
 	*toolrejection.ToolReject
@@ -86,7 +84,7 @@ type rejectValueConstraint interface {
 			sites:  1,
 		},
 		"named pointer type in type assertion violates": {
-			source: `func f(err error) bool { _, ok := err.(myRejectPtr); return ok }`,
+			source: `func f(err any) bool { _, ok := err.(myRejectPtr); return ok }`,
 			sites:  1,
 		},
 		"alias pointer type in errors.As violates": {
@@ -138,7 +136,7 @@ type rejectValueConstraint interface {
 			result := invariants.Evaluate(corpus, rule)
 			invariantstest.Expect(t, result, outcome, tc.sites)
 			if outcome == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, ownerFile, 22, funcKey)
+				invariantstest.ExpectSite(t, result.Violations, ownerFile, 20, funcKey)
 			}
 		})
 	}
