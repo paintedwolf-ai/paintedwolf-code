@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workeridentity"
@@ -153,31 +155,57 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	return &task, nil
 }
 
-// scopeFromRow reports a scope that does not say whether the worker may write as damage.
-func scopeFromRow(raw sql.NullString) (*api.TaskScope, error) {
-	if !raw.Valid || raw.String == "" || raw.String == "null" {
-		return nil, nil
+// storedOutput checks the discriminator before relying on the typed value.
+// A struct decode folds case and takes the last occurrence. A map also
+// loses duplicates, so inspect the original top-level names in order.
+func storedOutput[T api.TaskScope | api.WorkerResult](raw sql.NullString, field string) (*T, bool, error) {
+	var value *T
+	if err := db.UnmarshalJSON(raw, &value); err != nil || value == nil {
+		return nil, false, err
 	}
-	var scope *api.TaskScope
-	if err := db.UnmarshalJSON(raw, &scope); err != nil {
+	f, ok := reflect.TypeFor[T]().FieldByName(field)
+	name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+	if !ok || name == "" || name == "-" {
+		return nil, false, fmt.Errorf("missing JSON name for %T.%s", *value, field)
+	}
+	d := json.NewDecoder(strings.NewReader(raw.String))
+	if _, err := d.Token(); err != nil {
+		return nil, false, err
+	}
+	var present bool
+	var skip json.RawMessage
+	for d.More() {
+		token, err := d.Token()
+		if err != nil {
+			return nil, false, err
+		}
+		key, ok := token.(string)
+		if !ok {
+			return nil, false, errors.New("expected an object key")
+		}
+		if strings.EqualFold(key, name) {
+			if present || key != name {
+				return nil, false, fmt.Errorf("ambiguous or misnamed %s", name)
+			}
+			present = true
+		}
+		if err := d.Decode(&skip); err != nil {
+			return nil, false, err
+		}
+	}
+	return value, present, nil
+}
+
+// Only an omitted mode inherits the default. Null and empty are damage.
+func scopeFromRow(raw sql.NullString) (*api.TaskScope, error) {
+	scope, present, err := storedOutput[api.TaskScope](raw, "Mode")
+	if err != nil {
 		return nil, fmt.Errorf("worker scope: %w", err)
 	}
 	if scope == nil {
 		return nil, nil
 	}
-	if scope.Mode == "" {
-		// JSON null and a missing field both leave a Go string empty.
-		// Only an omitted mode inherits the default.
-		var stored struct {
-			Mode json.RawMessage `json:"mode"`
-		}
-		if err := db.UnmarshalJSON(raw, &stored); err != nil {
-			return nil, fmt.Errorf("worker scope mode: %w", err)
-		}
-		if stored.Mode != nil {
-			return nil, errors.New("worker scope: empty mode")
-		}
-	} else if !slices.Contains(api.AllTaskScopeModeValues(), scope.Mode) {
+	if present && !slices.Contains(api.AllTaskScopeModeValues(), scope.Mode) {
 		return nil, fmt.Errorf("worker scope: unknown mode %q", scope.Mode)
 	}
 	normalized := scope.Normalized()
@@ -192,8 +220,8 @@ func readOutput(task *api.WorkerTask, rawScope, rawResult, rawMerge sql.NullStri
 	} else {
 		task.Scope = scope
 	}
-	var result *api.WorkerResult
-	if err := db.UnmarshalJSON(rawResult, &result); err != nil {
+	result, _, err := storedOutput[api.WorkerResult](rawResult, "Status")
+	if err != nil {
 		damage = append(damage, fmt.Errorf("result: %w", err))
 	} else {
 		task.Result = result
