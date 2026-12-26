@@ -199,6 +199,8 @@ func TestCanceledOpeningLeavesCurrentTurnActive(t *testing.T) {
 
 func TestWorkerOpeningSharesOneWorkspaceObservationWithSkillSelection(t *testing.T) {
 	child := &api.Session{ID: "child", ParentSessionID: "parent", AgentType: "implementer"}
+	profile, err := prompts.ToolProfileForAgent(child.AgentType)
+	testutil.FailErr(t, "resolve worker profile", err)
 	task := &api.WorkerTask{ID: "job", ParentSessionID: child.ParentSessionID, ChildSessionID: child.ID, AgentType: child.AgentType, Brief: "Repair the parser"}
 	svc := &Service{
 		Ledger: turnload.NewLedger(), turnStore: &decisionReceiptStore{}, workerQueue: requestWorker{task},
@@ -210,7 +212,7 @@ func TestWorkerOpeningSharesOneWorkspaceObservationWithSkillSelection(t *testing
 		Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "assignment",
 	}
 	begin := func() (*Decision, error) {
-		return svc.Begin(t.Context(), child, promptinput.Input{WorkerJobID: task.ID}, []api.Message{assignment}, nil, "", "worker", assignment.ID)
+		return svc.Begin(t.Context(), child, promptinput.Input{WorkerJobID: task.ID}, []api.Message{assignment}, nil, "", profile, assignment.ID)
 	}
 	unread := errors.New("worker workspace unavailable")
 	failRead := func(context.Context, *api.Session) (prompts.HostFacts, error) { return prompts.HostFacts{}, unread }
@@ -226,7 +228,7 @@ func TestWorkerOpeningSharesOneWorkspaceObservationWithSkillSelection(t *testing
 		t.Fatalf("opening did not bind to the worker job: %v", decision)
 	}
 	svc.SetHostFacts(failRead)
-	reader, err := svc.decisionReader(t.Context(), child, "worker", decision)
+	reader, err := svc.decisionReader(t.Context(), child, profile, decision)
 	testutil.FailErr(t, "reuse the opening's workspace for skill selection", err)
 	if !reader.Valid() {
 		t.Fatal("skill selection lost the worker profile")
