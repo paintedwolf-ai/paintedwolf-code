@@ -14289,8 +14289,11 @@ export interface components {
             label: string;
             /** Format: uuid */
             worker_record_id?: string;
-            /** Format: uuid */
-            binding_job_id: string;
+            /**
+             * Format: uuid
+             * @description Job bound to this preparation. Absent when no job has used it.
+             */
+            binding_job_id?: string;
             worker_name?: string;
             agent_type?: string;
             brief?: string;

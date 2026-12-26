@@ -36849,7 +36849,6 @@ components:
       additionalProperties: false
       required:
         - workspace_key
-        - binding_job_id
         - label
         - state
         - roots
@@ -36866,6 +36865,7 @@ components:
           type: string
           format: uuid
         binding_job_id:
+          description: Job bound to this preparation. Absent when no job has used it.
           type: string
           format: uuid
         worker_name:
