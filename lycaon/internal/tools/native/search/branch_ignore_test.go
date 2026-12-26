@@ -89,3 +89,38 @@ func TestSearchUsesTheAddressedRootsExcludes(t *testing.T) {
 		})
 	}
 }
+
+func TestSearchReportsAnUnreadableExclude(t *testing.T) {
+	for _, mode := range []string{"project", "worker"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newHarness(t, nil)
+			address := h.root
+			if mode == "worker" {
+				branch, err := filepath.EvalSymlinks(t.TempDir())
+				testutil.FailErr(t, "resolve branch", err)
+				h.tc.Source.WorkerBranchRoot = branch
+				h.tc.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
+				address = branch
+			}
+			initGitCheckout(t, address, map[string]string{"visible.txt": "keep\n"})
+			seed(t, address, map[string]string{".git/info/exclude": "local.txt\n", "local.txt": "excluded\n"})
+			h.cwd = address
+			path := filepath.Join(address, ".git", "info", "exclude")
+			for _, argv := range [][]string{{"rg", "--files"}, {"tree", "-J", "--noreport", "--gitignore"}} {
+				before := h.exec("", argv...)
+				if before.err != nil || before.result.Status != 0 || strings.Contains(before.stdout, "local.txt") || !strings.Contains(before.stdout, "visible.txt") {
+					t.Fatalf("bad control %v: %+v", argv, before)
+				}
+				testutil.FailErr(t, "restrict exclude file", os.Chmod(path, 0))
+				if _, err := os.ReadFile(path); !os.IsPermission(err) {
+					t.Fatalf("wanted permission denied for exclude, got %v", err)
+				}
+				result := h.exec("", argv...)
+				testutil.FailErr(t, "restore exclude file", os.Chmod(path, 0o600))
+				if result.err == nil && result.result.Status == 0 && result.stderr == "" {
+					t.Errorf("%v before %q, unreadable %q, no error", argv, before.stdout, result.stdout)
+				}
+			}
+		})
+	}
+}
