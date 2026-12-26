@@ -11,12 +11,12 @@ import (
 
 // TreeEntry is one planned entry in a tree snapshot, in deterministic copy order.
 type TreeEntry struct {
-	Rel    string      `json:"rel"`
+	Rel    string      `json:"-"`
 	Kind   string      `json:"kind"`
 	Mode   os.FileMode `json:"mode,omitempty"`
 	SHA256 string      `json:"sha256,omitempty"`
 	Size   int64       `json:"size,omitempty"`
-	Target string      `json:"target,omitempty"`
+	Target string      `json:"-"`
 }
 
 // TreeRemoval deletes a tree through held directories without following links.
