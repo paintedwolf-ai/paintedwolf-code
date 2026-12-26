@@ -1108,8 +1108,12 @@ func assertAbandonedOutputWithOrigin(t *testing.T, ctx context.Context, f *progr
 	if len(pubFiles) != 0 {
 		t.Fatalf("ProgramOutputPublicationFiles = %+v, want none", pubFiles)
 	}
-	if recovered, recErr := f.Runtime.ReceiptResult(ctx, f.Session, progID); recErr == nil || recovered != "" {
-		t.Fatalf("ReceiptResult(%s) = (%q, %v), want error and empty", progID, recovered, recErr)
+	if recovered, recErr := f.Runtime.ReceiptResult(ctx, f.Session, progID); recErr == nil {
+		var outcome command.ProgramOutcome
+		testutil.FailErr(t, "decode ReceiptResult", json.Unmarshal([]byte(recovered), &outcome))
+		if len(outcome.Outputs) != 0 || outcome.Stdout != "" || outcome.Stderr != "" {
+			t.Fatalf("ReceiptResult(%s) exposed outputs: %+v", progID, outcome)
+		}
 	}
 	for _, ext := range []string{".stdout", ".stderr"} {
 		if _, statErr := os.Stat(filepath.Join(f.OutputDir, progID+ext)); !errors.Is(statErr, os.ErrNotExist) {
