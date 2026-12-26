@@ -1777,3 +1777,79 @@ func TestAwaitedPathRefusalReviewWaitsForActiveSingleUseAsk(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) { runSingleUseOverlapCase(t, tc) })
 	}
 }
+
+func TestPathRefusalReviewDistinguishesGrantDuringRunFromAlreadyOpen(t *testing.T) {
+	t.Run("granted_during_run_after_asking_call_ended", func(t *testing.T) {
+		broker, cp, auth, projectDir, outsideDir := newOverlapBrokerWithAuthority(t)
+		target := filepath.Join(outsideDir, "out.bin")
+
+		// Run started without a grant for target, so the kernel refusal routes to RecoverWriteRoot.
+		runBoundary := confine.BoundaryOf(&confine.Confinement{
+			Roots:   []string{projectDir},
+			Network: confine.NetworkDeny,
+		})
+		refusal := runBoundary.Filesystem.RouteRefusal("file-write-create", target)
+		if refusal.Recovery != confine.RecoverWriteRoot {
+			t.Fatalf("refusal recovery = %q, want %q", refusal.Recovery, confine.RecoverWriteRoot)
+		}
+
+		// Another call got target granted for the chat and already finished before this run ended.
+		_, err := auth.ApplyGrant(hitl.CapabilityGrant{
+			Scope:             hitl.GrantScopeChat,
+			SessionID:         "sess-1",
+			ProjectID:         "proj-1",
+			GrantedByPersonID: testutil.HostOwner().ID,
+			Predicate: hitl.GrantPredicate{
+				Path: &pathgrant.Path{Path: target, Access: pathgrant.AccessWrite, Tree: false},
+			},
+		})
+		testutil.FailErr(t, "apply chat grant during run", err)
+
+		in := awaitedWriteReview(projectDir, target, "long-call")
+		in.Observation.Refusals = confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{refusal}}
+		got := broker.ReviewPathRefusals(t.Context(), in)
+		want := []confine.AccessReview{{Access: confine.AccessWrite, Path: target, Answer: confine.AccessApproved}}
+		if !slices.Equal(got, want) {
+			t.Fatalf("answers = %+v, want %+v", got, want)
+		}
+		if cp.count() != 0 {
+			t.Fatalf("cards opened = %d, want 0", cp.count())
+		}
+	})
+
+	t.Run("open_before_run_and_refused_anyway", func(t *testing.T) {
+		broker, cp, auth, projectDir, outsideDir := newOverlapBrokerWithAuthority(t)
+		target := filepath.Join(outsideDir, "out.bin")
+
+		// Target was already granted before the run started and included in the run's confinement.
+		_, err := auth.ApplyGrant(hitl.CapabilityGrant{
+			Scope:             hitl.GrantScopeChat,
+			SessionID:         "sess-1",
+			ProjectID:         "proj-1",
+			GrantedByPersonID: testutil.HostOwner().ID,
+			Predicate: hitl.GrantPredicate{
+				Path: &pathgrant.Path{Path: target, Access: pathgrant.AccessWrite, Tree: false},
+			},
+		})
+		testutil.FailErr(t, "apply chat grant before run", err)
+
+		runBoundary := confine.BoundaryOf(&confine.Confinement{
+			Roots:             []string{projectDir},
+			GrantedWriteRoots: []string{outsideDir},
+			Network:           confine.NetworkDeny,
+		})
+		refusal := runBoundary.Filesystem.RouteRefusal("file-write-create", target)
+		if refusal.Recovery != confine.RecoverNone {
+			t.Fatalf("already-open refusal recovery = %q, want %q", refusal.Recovery, confine.RecoverNone)
+		}
+
+		in := awaitedWriteReview(projectDir, target, "long-call-already-open")
+		in.Observation.Refusals = confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{refusal}}
+		if got := broker.ReviewPathRefusals(t.Context(), in); len(got) != 0 {
+			t.Fatalf("already-open path reported %+v, want none (not approved)", got)
+		}
+		if cp.count() != 0 {
+			t.Fatalf("cards opened = %d, want 0", cp.count())
+		}
+	})
+}

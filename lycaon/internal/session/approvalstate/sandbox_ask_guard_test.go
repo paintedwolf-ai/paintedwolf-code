@@ -145,59 +145,42 @@ func TestSessionlessAsksNeverShareAGrant(t *testing.T) {
 
 func TestEnterAskClosesWaitableEndWhenLastCallerLeavesOrSessionForgotten(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name   string
-		make   func() (AskGate, func(string))
-		rawKey string
-	}{
-		{"path runtime", func() (AskGate, func(string)) {
-			rt := NewSandboxPathGrantRuntime()
-			return rt, rt.ForgetSession
-		}, "/tmp/overlap-root"},
-		{"port runtime", func() (AskGate, func(string)) {
-			rt := NewSandboxPortGrantRuntime()
-			return rt, rt.ForgetSession
-		}, "3000"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			gate, forget := tc.make()
-			if done := gate.ActiveAskDone("sess-1", tc.rawKey); done != nil {
-				t.Fatalf("ActiveAskDone before EnterAsk = %v, want nil", done)
-			}
-			leave1 := gate.EnterAsk("sess-1", tc.rawKey)
-			leave2 := gate.EnterAsk("sess-1", tc.rawKey)
-			done := gate.ActiveAskDone("sess-1", tc.rawKey)
-			if done == nil {
-				t.Fatal("ActiveAskDone during active ask = nil")
-			}
-			leave1()
-			select {
-			case <-done:
-				t.Fatal("ActiveAskDone closed while a second caller still held the ask")
-			default:
-			}
-			leave2()
-			select {
-			case <-done:
-			default:
-				t.Fatal("ActiveAskDone did not close after the last caller left")
-			}
-			if after := gate.ActiveAskDone("sess-1", tc.rawKey); after != nil {
-				t.Fatalf("ActiveAskDone after release = %v, want nil", after)
-			}
+	rt := NewSandboxPathGrantRuntime()
+	const rawKey = "/tmp/overlap-root"
+	if done := rt.ActiveAskDone("sess-1", rawKey); done != nil {
+		t.Fatalf("ActiveAskDone before EnterAsk = %v, want nil", done)
+	}
+	leave1 := rt.EnterAsk("sess-1", rawKey)
+	leave2 := rt.EnterAsk("sess-1", rawKey)
+	done := rt.ActiveAskDone("sess-1", rawKey)
+	if done == nil {
+		t.Fatal("ActiveAskDone during active ask = nil")
+	}
+	leave1()
+	select {
+	case <-done:
+		t.Fatal("ActiveAskDone closed while a second caller still held the ask")
+	default:
+	}
+	leave2()
+	select {
+	case <-done:
+	default:
+		t.Fatal("ActiveAskDone did not close after the last caller left")
+	}
+	if after := rt.ActiveAskDone("sess-1", rawKey); after != nil {
+		t.Fatalf("ActiveAskDone after release = %v, want nil", after)
+	}
 
-			_ = gate.EnterAsk("sess-2", tc.rawKey)
-			forgotten := gate.ActiveAskDone("sess-2", tc.rawKey)
-			if forgotten == nil {
-				t.Fatal("ActiveAskDone for sess-2 = nil")
-			}
-			forget("sess-2")
-			select {
-			case <-forgotten:
-			default:
-				t.Fatal("ForgetSession did not close active ask end channel")
-			}
-		})
+	_ = rt.EnterAsk("sess-2", rawKey)
+	forgotten := rt.ActiveAskDone("sess-2", rawKey)
+	if forgotten == nil {
+		t.Fatal("ActiveAskDone for sess-2 = nil")
+	}
+	rt.ForgetSession("sess-2")
+	select {
+	case <-forgotten:
+	default:
+		t.Fatal("ForgetSession did not close active ask end channel")
 	}
 }

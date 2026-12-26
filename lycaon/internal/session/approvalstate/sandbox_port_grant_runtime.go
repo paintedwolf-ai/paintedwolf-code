@@ -76,22 +76,6 @@ func (r *SandboxPortGrantRuntime) LockPublish(rootSessionID, portKey string) fun
 	return r.guard.lockPublish(rootSessionID, portKey)
 }
 
-// EnterAsk records an in-flight ask for (rootSessionID, portKey).
-func (r *SandboxPortGrantRuntime) EnterAsk(rootSessionID, portKey string) func() {
-	if r == nil {
-		return func() {}
-	}
-	return r.guard.enterAsk(rootSessionID, portKey)
-}
-
-// ActiveAskDone returns a waitable end channel for an active ask, or nil.
-func (r *SandboxPortGrantRuntime) ActiveAskDone(rootSessionID, portKey string) <-chan struct{} {
-	if r == nil {
-		return nil
-	}
-	return r.guard.activeAskDone(rootSessionID, portKey)
-}
-
 // RegisterPending publishes the checkpoint for a reserved capability.
 func (r *SandboxPortGrantRuntime) RegisterPending(rootSessionID, portKey, checkpointID string) {
 	if r == nil {

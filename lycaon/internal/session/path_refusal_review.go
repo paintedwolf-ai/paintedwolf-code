@@ -29,9 +29,8 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 		(obs.TerminationReason != "" && obs.TerminationReason != string(bgprocess.TerminationExited)) {
 		return nil
 	}
-	waitedPaths := make(map[pathRefusalReviewKey]bool)
 	for {
-		reviews, asked, askedKeys, answered, claims := b.preparePathRefusals(ctx, in, waitedPaths)
+		reviews, asked, answered, claims := b.preparePathRefusals(ctx, in)
 		releaseClaims := func() {
 			for _, key := range claims {
 				b.pathReviewClaims.Delete(key)
@@ -66,9 +65,6 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 			if !in.Await {
 				return answered
 			}
-			for _, key := range askedKeys {
-				waitedPaths[key] = true
-			}
 			select {
 			case <-ctx.Done():
 				return answered
@@ -96,7 +92,7 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 	}
 }
 
-func (b *WriteRootCheckpointBroker) preparePathRefusals(ctx context.Context, in command.PathRefusalReview, waitedPaths map[pathRefusalReviewKey]bool) (reviews preparedPathReviews, asked []confine.AccessReview, askedKeys []pathRefusalReviewKey, answered []confine.AccessReview, claims []string) {
+func (b *WriteRootCheckpointBroker) preparePathRefusals(ctx context.Context, in command.PathRefusalReview) (reviews preparedPathReviews, asked []confine.AccessReview, answered []confine.AccessReview, claims []string) {
 	seen := make(map[pathRefusalReviewKey]bool)
 	for _, refusal := range in.Observation.Refusals.With(confine.RecoverWriteRoot, confine.RecoverReadPath) {
 		path := refusal.ReviewPath()
@@ -141,8 +137,10 @@ func (b *WriteRootCheckpointBroker) preparePathRefusals(ctx context.Context, in 
 			confine.RecoverProcessControl, confine.RecoverOutboundPort, confine.RecoverHostExecution, confine.RecoverNone:
 			continue
 		}
+		// Only refusals the run's own confinement rules denied carry RecoverWriteRoot
+		// or RecoverReadPath, so being authorized now means access opened during the run.
 		switch {
-		case waitedPaths[key] && authorized:
+		case authorized:
 			review.Answer = confine.AccessApproved
 			answered = append(answered, review)
 		case denial == isolation.PathDenialPriorUserDeclined:
@@ -159,9 +157,8 @@ func (b *WriteRootCheckpointBroker) preparePathRefusals(ctx context.Context, in 
 		}
 		claims = append(claims, claim)
 		asked = append(asked, review)
-		askedKeys = append(askedKeys, key)
 	}
-	return reviews, asked, askedKeys, answered, claims
+	return reviews, asked, answered, claims
 }
 
 // checkpointPending reports whether checkpointID was read and is still pending.
@@ -194,8 +191,10 @@ func (b *WriteRootCheckpointBroker) publishPathReview(ctx context.Context, revie
 			return existing, nil, nil
 		case approvalstate.SandboxAskMint, approvalstate.SandboxAskSkipToolCall:
 		}
-		if done := singleReview.gate.ActiveAskDone(singleReview.invokingSessionID, singleReview.key); done != nil {
-			return "", done, nil
+		if tracker, ok := singleReview.gate.(approvalstate.ActiveAskTracker); ok {
+			if done := tracker.ActiveAskDone(singleReview.invokingSessionID, singleReview.key); done != nil {
+				return "", done, nil
+			}
 		}
 	}
 	resp, err := b.Checkpoints.RequestCheckpoint(ctx, req)

@@ -295,11 +295,15 @@ func (g *sandboxAskGuard) forgetSession(sessionID string) {
 // AskGate is the guard surface a broker drives.
 type AskGate interface {
 	LockPublish(chatSessionID, key string) func()
-	EnterAsk(chatSessionID, key string) func()
-	ActiveAskDone(chatSessionID, key string) <-chan struct{}
 	Begin(chatSessionID, key, toolCallID string) (SandboxAskBegin, string)
 	RegisterPending(chatSessionID, key, checkpointID string)
 	AbortMint(chatSessionID, toolCallID string)
 	Finish(chatSessionID, key string)
 	FinishCheckpoint(chatSessionID, key, checkpointID string)
+}
+
+// ActiveAskTracker records in-flight path asks with a waitable end.
+type ActiveAskTracker interface {
+	EnterAsk(chatSessionID, key string) func()
+	ActiveAskDone(chatSessionID, key string) <-chan struct{}
 }

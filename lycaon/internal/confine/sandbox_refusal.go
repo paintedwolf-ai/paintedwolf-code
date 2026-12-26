@@ -251,6 +251,12 @@ type BoundaryPath struct {
 	Operations []string
 }
 
+// RouteRefusal classifies a kernel refusal against the run's applied filesystem rules.
+// Paths already allowed by the run's rules route to RecoverNone.
+func (r FilesystemRules) RouteRefusal(operation, target string) SandboxRefusal {
+	return routeRefusal(r, operation, target, false)
+}
+
 // routeRefusal derives recovery from applied rules; truncated targets get no path grant.
 func routeRefusal(rules FilesystemRules, operation, target string, truncated bool) SandboxRefusal {
 	r := routeOperation(rules, operation, target)
