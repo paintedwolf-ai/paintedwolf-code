@@ -49,32 +49,32 @@ func (f *layeredWorkerFixture) enqueueStacked(t *testing.T, baseID string) (stri
 		baseHandle := "res-" + baseID
 		if names, ok, _ := records.NamesByJob(ctx, baseID); ok && names.Handle != "" {
 			baseHandle = names.Handle
-		} else {
-			if baseTask, ok := f.queue.Get(baseID); ok && baseTask != nil {
-				bw, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "base-w-" + baseID}, workerrecords.WorkerSpec{
-					Name: "base-" + baseID, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
-				})
-				if err == nil {
-					_, _ = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "base-r-" + baseID}, bw.WorkerID, workerrecords.RoundSpec{
-						JobID: baseID, ExecutionTarget: "local",
-					})
-					_, cpID, _ := workspace.BranchCheckpoint(baseTask.WorkspaceRoot)
-					now := timelayout.Format(time.Now().UTC())
-					_, _ = f.db.ExecContext(ctx, `INSERT OR IGNORE INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, baseHandle, baseID, now)
-					_, _ = db.New(f.db).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
-						SettledAt: db.NullString(now), CheckpointID: cpID, JobID: baseID,
-					})
-				}
-			}
+		} else if baseTask, ok := f.queue.Get(baseID); ok && baseTask != nil {
+			bw, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "base-w-" + baseID}, workerrecords.WorkerSpec{
+				AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
+			})
+			testutil.FailErr(t, "create base worker", err)
+			_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "base-r-" + baseID}, bw.WorkerID, workerrecords.RoundSpec{
+				JobID: baseID, ExecutionTarget: "local",
+			})
+			testutil.FailErr(t, "admit base round", err)
+			_, cpID, _ := workspace.BranchCheckpoint(baseTask.WorkspaceRoot)
+			now := timelayout.Format(time.Now().UTC())
+			_, err = f.db.ExecContext(ctx, `INSERT OR IGNORE INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, baseHandle, baseID, now)
+			testutil.FailErr(t, "insert base result", err)
+			_, err = db.New(f.db).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
+				SettledAt: db.NullString(now), CheckpointID: cpID, JobID: baseID,
+			})
+			testutil.FailErr(t, "settle base round", err)
 		}
 		cw, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "child-w-" + id}, workerrecords.WorkerSpec{
-			Name: "child-" + id, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, BaseResultID: baseHandle,
+			AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, BaseResultID: baseHandle,
 		})
-		if err == nil {
-			_, _ = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "child-r-" + id}, cw.WorkerID, workerrecords.RoundSpec{
-				JobID: id, ExecutionTarget: "local", BaseResultID: baseHandle,
-			})
-		}
+		testutil.FailErr(t, "create child worker", err)
+		_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "child-r-" + id}, cw.WorkerID, workerrecords.RoundSpec{
+			JobID: id, ExecutionTarget: "local", BaseResultID: baseHandle,
+		})
+		testutil.FailErr(t, "admit child round", err)
 	}
 	if _, err := f.queue.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}); err != nil {
 		return id, err
