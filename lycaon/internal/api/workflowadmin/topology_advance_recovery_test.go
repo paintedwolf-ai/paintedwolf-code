@@ -598,3 +598,169 @@ type runFuncOrchestrator struct {
 func (r runFuncOrchestrator) Run(ctx context.Context, req orchestration.RunRequest) (*orchestration.RunResult, error) {
 	return r.run(ctx, req)
 }
+
+type failOnceInvokeSettlement struct {
+	workflowphases.PhaseSettlement
+	mu        sync.Mutex
+	failPhase string
+	failed    bool
+}
+
+func (s *failOnceInvokeSettlement) InvokeOnPhaseEnter(ctx context.Context, run *wire.WorkflowRun, def workflowdef.PhaseDef) error {
+	s.mu.Lock()
+	shouldFail := !s.failed && def.ID == s.failPhase
+	if shouldFail {
+		s.failed = true
+	}
+	s.mu.Unlock()
+	if shouldFail {
+		return errors.New("transient invoke child failure")
+	}
+	return s.PhaseSettlement.InvokeOnPhaseEnter(ctx, run, def)
+}
+
+func runNonPipelineEntryFailureScenario(t *testing.T, failKind string) {
+	t.Helper()
+	f := newTopologyAdvanceFixture(t, "")
+	ctx := t.Context()
+	wfMgr := f.handler.RunControl.Workflows
+	sess := f.sess
+
+	var (
+		mu             sync.Mutex
+		failedOnce     bool
+		promptCount    int
+		turnWake       anchor.ID
+		turnHeldPhase  string
+		informedHeld   bool
+		promptFinished = make(chan struct{})
+		quiescent      = make(chan struct{})
+		promptOnce     sync.Once
+		quiescentOnce  sync.Once
+	)
+
+	wfMgr.Phases.PhaseEnterHook = func(enterCtx context.Context, rc *workflowphases.RunContext, phase workflowdef.PhaseDef) error {
+		if rc == nil {
+			return nil
+		}
+		if phase.ID == "triage" {
+			current, getErr := wfMgr.Store.Runs.Get(enterCtx, rc.RunID)
+			if getErr != nil || current == nil {
+				return getErr
+			}
+			f.handler.Topology.StartOrchestratedTopologyForRun(enterCtx, rc.SessionID, current)
+			return nil
+		}
+		if failKind == "hook" && phase.ID == "expand" {
+			mu.Lock()
+			first := !failedOnce
+			failedOnce = true
+			mu.Unlock()
+			if first {
+				return errors.New("transient entry hook failure")
+			}
+		}
+		return nil
+	}
+	if failKind == "invoke" {
+		wfMgr.Phases.Settlement = &failOnceInvokeSettlement{
+			PhaseSettlement: wfMgr.Phases.Settlement,
+			failPhase:       "expand",
+		}
+	}
+
+	wfMgr.Publication.OnPhaseAutoAdvanced = func(advCtx context.Context, sessionID, _ string, prevPhase, newPhase string) {
+		if prevPhase == newPhase || newPhase != "expand" {
+			return
+		}
+		loop := f.handler.Topology.Sessions.Coordinator.Runtime.CoordinatorLoop()
+		_ = loop.Nudges.Nudge(advCtx, sessionID, anchor.PhaseAdvanced, "", "", anchor.Envelope{})
+	}
+
+	loopDeps := loopwake.LoopDeps{
+		GetSession: f.sessions.Sessions.Get,
+		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
+			return s != nil && !s.IsWorkerChild()
+		},
+		ParentWorkerReading: func(_ context.Context, s *wire.Session) (workeroutcomes.ParentReading, error) {
+			return workeroutcomes.ParentReading{CoordinatorSessionID: s.ID, Known: true}, nil
+		},
+		WorkflowSource: &loopwake.WorkflowDomains{
+			Runs:        wfMgr.Store.Runs,
+			Approvals:   noHumanApproval{},
+			Obligations: wfMgr.Obligations,
+		},
+		HostWakeActionable: loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
+			GetMessages: f.sessions.Transcript.GetMessages,
+			ActiveRun:   wfMgr.Store.Runs.ActiveBySession,
+		}),
+		QueueInform: func(_ context.Context, _ string, _ anchor.ID, env anchor.Envelope) {
+			if held, _ := env.Vars["advance_held_phase"].(string); held != "" {
+				mu.Lock()
+				informedHeld = true
+				mu.Unlock()
+			}
+		},
+		OnLoopQuiescent: func(context.Context, string) {
+			quiescentOnce.Do(func() { close(quiescent) })
+		},
+		RunPrompt: func(_ context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+			phase, _ := in.Env.Vars["advance_held_phase"].(string)
+			mu.Lock()
+			promptCount++
+			turnWake = in.Wake
+			turnHeldPhase = phase
+			mu.Unlock()
+			promptOnce.Do(func() { close(promptFinished) })
+			return &promptresult.Result{}, nil
+		},
+	}
+	f.handler.Topology.Sessions.Coordinator.Runtime = coordinator.NewRuntime(coordinator.RuntimeDeps{
+		LoopWakeDeps: func() loopwake.LoopDeps { return loopDeps },
+	})
+
+	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
+		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check bugs",
+	})
+	testutil.FailErr(t, "StartHuman bugbash", err)
+
+	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
+
+	select {
+	case <-promptFinished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for agent turn on non-pipeline phase after entry failure")
+	}
+	select {
+	case <-quiescent:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for coordinator loop to become quiescent")
+	}
+
+	cur, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "reload run", err)
+	if cur.CurrentPhase != "expand" {
+		t.Fatalf("current phase = %q, want expand", cur.CurrentPhase)
+	}
+	mu.Lock()
+	gotPrompts, gotWake, gotHeld, gotInformedHeld := promptCount, turnWake, turnHeldPhase, informedHeld
+	mu.Unlock()
+	if gotPrompts != 1 {
+		t.Fatalf("agent turn count = %d, want 1", gotPrompts)
+	}
+	if gotWake != anchor.PhaseAdvanced {
+		t.Fatalf("turn wake = %q, want %q", gotWake, anchor.PhaseAdvanced)
+	}
+	if gotHeld != "" || gotInformedHeld {
+		t.Fatalf("unexpected advance_held_phase note: turnHeld=%q informedHeld=%v", gotHeld, gotInformedHeld)
+	}
+}
+
+func TestCommittedAdvanceToNonPipelinePhaseWithFailingEntryHookWakesAgentOnce(t *testing.T) {
+	runNonPipelineEntryFailureScenario(t, "hook")
+}
+
+func TestCommittedAdvanceToNonPipelinePhaseWithFailingInvokeChildWakesAgentOnce(t *testing.T) {
+	runNonPipelineEntryFailureScenario(t, "invoke")
+}

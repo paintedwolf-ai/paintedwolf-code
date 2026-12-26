@@ -101,6 +101,7 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 	if runstate.RunHasBlueprint(run) {
 		_ = m.Plans.SyncTranscriptForRun(ctx, run, false)
 	}
+	var enterErr error
 	if def, ok := manifest.PhaseByID(next); ok && !terminalSink {
 		m.Entries.Trigger(ctx, run, projectDir, def)
 		rc := &RunContext{
@@ -112,15 +113,16 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 			PreviousPhase:   prevPhase,
 		}
 		if m.PhaseEnterHook != nil {
-			if err := m.PhaseEnterHook(ctx, rc, def); err != nil {
-				return nil, err
-			}
+			enterErr = m.PhaseEnterHook(ctx, rc, def)
 		}
-		if err := m.Settlement.InvokeOnPhaseEnter(ctx, run, def); err != nil {
-			return nil, err
+		if invokeErr := m.Settlement.InvokeOnPhaseEnter(ctx, run, def); invokeErr != nil && enterErr == nil {
+			enterErr = invokeErr
 		}
 	}
 	m.Publication.PublishPhaseAdvanced(ctx, run, prevPhase)
+	if enterErr != nil {
+		return nil, enterErr
+	}
 	if terminalSink {
 		if err := m.Settlement.ReconcileTerminalRun(ctx, run); err != nil {
 			return nil, err
