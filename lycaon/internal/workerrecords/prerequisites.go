@@ -2,6 +2,7 @@ package workerrecords
 
 import (
 	"context"
+	"encoding/json"
 	"sort"
 	"strings"
 
@@ -100,4 +101,39 @@ func (s *Store) BaseResultByJob(ctx context.Context, jobID string) (string, erro
 		}
 	}
 	return "", nil
+}
+
+// ResultUnchanged reports whether jobID's stored job row confirms no file
+// changes (no non-aborted merge_status, no sealed overlay, and no changed paths
+// in result_json). An unreadable result_json returns an error rather than true.
+func (s *Store) ResultUnchanged(ctx context.Context, jobID string) (bool, error) {
+	var mergeStatus, overlayID, resultJSON string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(merge_status, ''), COALESCE(workspace_overlay_id, ''), COALESCE(result_json, '') FROM worker_jobs WHERE id = ?`,
+		strings.TrimSpace(jobID),
+	).Scan(&mergeStatus, &overlayID, &resultJSON)
+	if err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(overlayID) != "" {
+		return false, nil
+	}
+	ms := strings.TrimSpace(mergeStatus)
+	if ms != "" && ms != "aborted" {
+		return false, nil
+	}
+	if raw := strings.TrimSpace(resultJSON); raw != "" {
+		var parsed struct {
+			ChangeReport *struct {
+				ChangedPaths []string `json:"changed_paths"`
+			} `json:"change_report"`
+		}
+		if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+			return false, err
+		}
+		if parsed.ChangeReport != nil && len(parsed.ChangeReport.ChangedPaths) > 0 {
+			return false, nil
+		}
+	}
+	return true, nil
 }

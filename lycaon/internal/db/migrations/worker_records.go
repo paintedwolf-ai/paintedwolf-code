@@ -307,6 +307,14 @@ func legacyScopeMode(scopeJSON string) string {
 
 // migrateWorkerDependencies carries prerequisites of jobs still held on them
 // over to their workers. Settled jobs' prerequisites are history.
+// OpenLiveOverlayPredicateSQL is the SQL form of worker.filterLiveOverlays over
+// worker_jobs (aliased as c): write-scoped jobs whose changes are not closed
+// (neither a workspace-less complete job nor a terminal merge_status).
+const OpenLiveOverlayPredicateSQL = `json_valid(c.scope_json)
+	AND json_extract(c.scope_json, '$.mode') = 'write'
+	AND NOT (TRIM(COALESCE(c.workspace_relpath, '')) = '' AND c.status = 'complete')
+	AND COALESCE(c.merge_status, '') IN ('', 'pending', 'applying', 'rebasing')`
+
 func migrateWorkerDependencies(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO worker_dependencies (worker_id, dependency_key, producer_worker_id, operation_id, created_at)
 		SELECT cr.worker_id, pr.worker_id, pr.worker_id, 'migration:prerequisite:' || p.worker_job_id || ':' || p.prerequisite_id, c.created_at
@@ -321,12 +329,9 @@ func migrateWorkerDependencies(ctx context.Context, tx *sql.Tx) error {
 	}
 	if _, err := tx.ExecContext(ctx, `WITH base_jobs AS (
 		SELECT c.id, c.created_at,
-			CASE WHEN json_valid(c.scope_json)
-				THEN COALESCE(json_extract(c.scope_json, '$.base_overlay_id'), '')
-				ELSE ''
-			END AS base_ref
+			COALESCE(json_extract(c.scope_json, '$.base_overlay_id'), '') AS base_ref
 		FROM worker_jobs c
-		WHERE c.status IN ('pending', 'held', 'running', 'waiting')
+		WHERE `+OpenLiveOverlayPredicateSQL+`
 	)
 	INSERT OR IGNORE INTO worker_dependencies (worker_id, dependency_key, base_result_id, operation_id, created_at)
 	SELECT cr.worker_id, 'base', br.id, 'migration:base:' || bj.id, bj.created_at

@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -27,7 +26,7 @@ type WorkerLanes struct {
 
 // ErrStackedBaseUnavailable refuses a stacked worker whose base result
 // cannot be named or reconstructed.
-var ErrStackedBaseUnavailable = errors.New("stacked base result is unavailable")
+var ErrStackedBaseUnavailable = workerlane.ErrStackedBaseUnavailable
 
 func (l *WorkerLanes) round(ctx context.Context, jobID string) (workerrecords.Round, bool, error) {
 	if l == nil || l.Records == nil || l.Lanes == nil {

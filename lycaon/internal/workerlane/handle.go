@@ -21,6 +21,9 @@ var (
 	// ErrHandleStale reports a result whose checkpoint can no longer be
 	// reconstructed, so preview, promotion and rejection cannot name it.
 	ErrHandleStale = errors.New("result no longer names its checkpoint")
+	// ErrStackedBaseUnavailable refuses a stacked worker whose base result
+	// cannot be named or reconstructed.
+	ErrStackedBaseUnavailable = errors.New("stacked base result is unavailable")
 )
 
 // Handle names exactly what a settled round delivered.

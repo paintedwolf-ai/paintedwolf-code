@@ -233,7 +233,7 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	// preparing an orphan view.
 	source := req.Facts.LastResultID
 	prepBaseResultID := ""
-	if sel.FromCheckpoint != "" && sel.FromCheckpoint == req.Facts.BaseCheckpoint && req.Facts.BaseResultID != "" {
+	if sel.FromCheckpoint != "" && req.Facts.HasUnlandedBase() {
 		prepBaseResultID = req.Facts.BaseResultID
 	}
 	if hadLane && source != "" && latest.SourceResultID == source && latest.BaseResultID == prepBaseResultID {

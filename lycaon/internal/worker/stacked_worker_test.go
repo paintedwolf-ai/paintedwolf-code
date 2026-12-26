@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/db/migrations"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -21,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -439,5 +441,66 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 	testutil.FailErr(t, "rollback", txn.Rollback(t.Context()))
 	if refs := gittest.Run(t, roots[1].Path, "for-each-ref", "refs/lycaon"); refs != "" {
 		t.Fatalf("rollback left refs in the secondary root: %q", refs)
+	}
+}
+
+func TestOpenLiveOverlayPredicateMatchesFilterLiveOverlays(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertSession(t, sqlDB, "pred-sess", testdbseed.DefaultProjectID)
+
+	scopes := []struct {
+		name string
+		raw  string
+		mode api.TaskScopeMode
+	}{
+		{name: "write", raw: `{"mode":"write"}`, mode: api.TaskScopeModeWrite},
+		{name: "read", raw: `{"mode":"read"}`, mode: api.TaskScopeModeRead},
+	}
+	statuses := []api.WorkerStatus{
+		api.WorkerStatusPending, api.WorkerStatusHeld, api.WorkerStatusRunning,
+		api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled,
+	}
+	merges := []api.WorkerMergeStatus{
+		"", api.WorkerMergeStatusPending, api.WorkerMergeStatusApplying,
+		api.WorkerMergeStatusRebasing, api.WorkerMergeStatusMerged,
+		api.WorkerMergeStatusRejected, api.WorkerMergeStatusAborted, api.WorkerMergeStatusOrphaned,
+	}
+	relpaths := []string{"", "worker-branches/lane-1"}
+
+	idx := 0
+	for _, sc := range scopes {
+		for _, st := range statuses {
+			for _, ms := range merges {
+				for _, rel := range relpaths {
+					idx++
+					id := "job-" + string(st) + "-" + sc.name + "-" + string(ms) + "-" + string(rune('a'+idx%26))
+					if rel != "" {
+						id += "-ws"
+					}
+					_, err := sqlDB.ExecContext(ctx, `
+						INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, scope_json, workspace_relpath, merge_status, prompt, brief, created_at)
+						VALUES (?, ?, 'pred-sess', 'implementer', ?, ?, ?, ?, 'p', 'b', '2026-01-01T00:00:00Z')`,
+						id, testdbseed.DefaultProjectID, string(st), sc.raw, rel, string(ms),
+					)
+					testutil.FailErr(t, "seed "+id, err)
+
+					var sqlMatch int
+					err = sqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM worker_jobs c WHERE c.id = ? AND `+migrations.OpenLiveOverlayPredicateSQL, id).Scan(&sqlMatch)
+					testutil.FailErr(t, "query "+id, err)
+
+					goMatch := len(filterLiveOverlays([]api.WorkerTask{{
+						ID:            id,
+						Status:        st,
+						Scope:         &api.TaskScope{Mode: sc.mode},
+						WorkspaceRoot: rel,
+						MergeStatus:   ms,
+					}}))
+					if sqlMatch != goMatch {
+						t.Fatalf("%s (scope=%s status=%s merge=%q rel=%q): SQL=%d Go=%d", id, sc.name, st, ms, rel, sqlMatch, goMatch)
+					}
+				}
+			}
+		}
 	}
 }

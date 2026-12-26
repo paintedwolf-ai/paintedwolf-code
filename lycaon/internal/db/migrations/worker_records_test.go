@@ -34,6 +34,7 @@ func TestWorkerRecordsMigratesDelegationsAndLegDependencies(t *testing.T) {
 			delegation_id TEXT,
 			leg_id TEXT,
 			merge_status TEXT NOT NULL DEFAULT '',
+			workspace_relpath TEXT,
 			error TEXT,
 			claim_token TEXT,
 			heartbeat_at TEXT,
@@ -121,6 +122,12 @@ func TestWorkerRecordsMigratesDelegationsAndLegDependencies(t *testing.T) {
 			'', '2026-01-01T00:01:33Z', NULL
 		);
 
+		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, scope_json, brief, status, execution_target, workflow_run_id, workflow_phase, workflow_work_id, delegation_id, leg_id, merge_status, workspace_relpath, created_at, completed_at) VALUES (
+			'job-stacked-complete', 'proj-1', 'sess-1', 'child-6', 'implementer', '{"mode":"write","base_overlay_id":"job-bound"}',
+			'stacked completed pending overlay', 'complete', 'local', NULL, '', '', NULL, NULL,
+			'pending', 'worker-branches/job-stacked-complete', '2026-01-01T00:01:34Z', '2026-01-01T00:01:35Z'
+		);
+
 		INSERT INTO delegation_legs VALUES
 			('leg-a', 'del-legs', 'First title', 'pending', '', '["pkg/a.go"]', '["job:complete"]', '', 'implementer', '', '2026-01-01T00:02:01Z', '', ''),
 			('leg-b', 'del-legs', 'Second title', 'held', '["leg-a"]', 'not-json', '[]', 'Implement second leg', '', '', '2026-01-01T00:02:02Z', '', ''),
@@ -145,17 +152,17 @@ func TestWorkerRecordsMigratesDelegationsAndLegDependencies(t *testing.T) {
 
 	var workerCount, depCount int
 	testutil.FailErr(t, "count migrated workers", database.QueryRow(`SELECT COUNT(*) FROM workers`).Scan(&workerCount))
-	if workerCount != 9 {
-		t.Fatalf("migrated workers = %d, want 9", workerCount)
+	if workerCount != 10 {
+		t.Fatalf("migrated workers = %d, want 10", workerCount)
 	}
 	testutil.FailErr(t, "count migrated dependencies", database.QueryRow(`SELECT COUNT(*) FROM worker_dependencies`).Scan(&depCount))
-	if depCount != 2 {
-		t.Fatalf("migrated dependencies = %d, want 2", depCount)
+	if depCount != 3 {
+		t.Fatalf("migrated dependencies = %d, want 3", depCount)
 	}
-	var baseResultID string
-	testutil.FailErr(t, "read migrated base dependency", database.QueryRow(`SELECT base_result_id FROM worker_dependencies WHERE dependency_key = 'base'`).Scan(&baseResultID))
-	if baseResultID != "res-bound" {
-		t.Fatalf("migrated base_result_id = %q, want res-bound", baseResultID)
+	var baseDeps int
+	testutil.FailErr(t, "count migrated base dependencies", database.QueryRow(`SELECT COUNT(*) FROM worker_dependencies WHERE dependency_key = 'base' AND base_result_id = 'res-bound'`).Scan(&baseDeps))
+	if baseDeps != 2 {
+		t.Fatalf("migrated base dependencies = %d, want 2", baseDeps)
 	}
 
 	assertUpgradeFailedJobs(t, database)

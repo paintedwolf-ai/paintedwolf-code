@@ -184,11 +184,21 @@ func (s *Service) loadBaseState(ctx context.Context, actor workerrecords.Actor, 
 }
 
 // loadBaseCheckpoint resolves and verifies the unsettled base's checkpoint
-// when a new or reset lane needs it.
+// when a new or reset lane needs it. An empty checkpoint is only valid when
+// the base result explicitly confirms no file changes.
 func (s *Service) loadBaseCheckpoint(ctx context.Context, checkpoints Checkpoints, actor workerrecords.Actor, f *Facts) error {
 	h, err := s.handleAnyState(ctx, checkpoints, actor, f.BaseResultID)
 	if err != nil {
 		return err
+	}
+	if h.CheckpointID == "" {
+		unchanged, err := s.records.ResultUnchanged(ctx, h.JobID)
+		if err != nil {
+			return err
+		}
+		if !unchanged {
+			return fmt.Errorf("%w: base result %s has changes without a checkpoint", ErrStackedBaseUnavailable, f.BaseResultID)
+		}
 	}
 	f.BaseCheckpoint = h.CheckpointID
 	return nil
