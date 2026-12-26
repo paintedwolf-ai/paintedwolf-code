@@ -1,6 +1,7 @@
 package overlayplan
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"sort"
@@ -110,12 +111,23 @@ func Build(
 	pathToHandles := map[string][]string{}
 	entries := make([]api.OverlayMergePlanEntry, 0, len(pending))
 	promotableEntries := make([]api.OverlayMergePlanEntry, 0, len(pending))
+	overlapsUnknown := false
 
 	for _, task := range pending {
 		named := in.Latest[task.ID]
 		rf, err := in.ResultFiles(task)
 		if err != nil {
-			return api.OverlayMergePlan{}, err
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return api.OverlayMergePlan{}, err
+			}
+			entries = append(entries, api.OverlayMergePlanEntry{
+				OverlayID:   named.Handle,
+				Worker:      named.Worker,
+				AgentType:   strings.TrimSpace(task.AgentType),
+				FilesUnread: true,
+			})
+			overlapsUnknown = true
+			continue
 		}
 		paths := NormalizePaths(rf.Paths)
 		for _, p := range paths {
@@ -160,6 +172,7 @@ func Build(
 		PendingCount:    len(pending),
 		PromoteSequence: sequence,
 		SharedPaths:     shared,
+		OverlapsUnknown: overlapsUnknown,
 		Entries:         entries,
 	}, nil
 }

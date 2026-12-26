@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -566,18 +567,30 @@ func materializedDivergenceEntries(ctx context.Context, branchRoot string) ([]co
 		}
 		abs := filepath.Join(branchRoot, filepath.FromSlash(p))
 		info, statErr := os.Lstat(abs)
-		deleted := errors.Is(statErr, os.ErrNotExist)
-		kind := layeredfs.EntryRegular
+		if statErr != nil && !pathAbsentOrNotDir(statErr) {
+			return nil, true, fmt.Errorf("stat diverged path %s: %w", p, statErr)
+		}
+		deleted := statErr != nil
+		var kind layeredfs.EntryKind
 		if deleted {
-			if baseInfo, bErr := os.Lstat(filepath.Join(pristineRoot, filepath.FromSlash(p))); bErr == nil {
-				kind = layeredEntryKindFromMode(baseInfo.Mode())
+			baseInfo, bErr := os.Lstat(filepath.Join(pristineRoot, filepath.FromSlash(p)))
+			if bErr != nil && !pathAbsentOrNotDir(bErr) {
+				return nil, true, fmt.Errorf("stat pristine base %s: %w", p, bErr)
 			}
-		} else if statErr == nil {
+			if bErr != nil {
+				continue
+			}
+			kind = layeredEntryKindFromMode(baseInfo.Mode())
+		} else {
 			kind = layeredEntryKindFromMode(info.Mode())
 		}
 		out = append(out, consumer.RelativeDivergenceEntry{Path: p, Kind: kind, Deleted: deleted})
 	}
 	return out, true, nil
+}
+
+func pathAbsentOrNotDir(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 func layeredEntryKindFromMode(mode os.FileMode) layeredfs.EntryKind {

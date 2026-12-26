@@ -6991,7 +6991,9 @@ type OverlayMergePlan struct {
 	// Result handles in landing order.
 	PromoteSequence []string                 `json:"promote_sequence,omitempty"`
 	SharedPaths     []OverlayMergeSharedPath `json:"shared_paths,omitempty"`
-	Entries         []OverlayMergePlanEntry  `json:"entries,omitempty"`
+	// True when one or more entries have unread files, so overlaps with them are unknown.
+	OverlapsUnknown bool                    `json:"overlaps_unknown,omitempty"`
+	Entries         []OverlayMergePlanEntry `json:"entries,omitempty"`
 }
 
 // OverlayMergePlanEntry One worker's latest pending result.
@@ -7010,6 +7012,8 @@ type OverlayMergePlanEntry struct {
 	// Handles of results this one must land before.
 	BlockedBy    []string `json:"blocked_by,omitempty"`
 	PreviewStale bool     `json:"preview_stale,omitempty"`
+	// True when this result's changed files could not be read; overlaps with it are unknown and it is omitted from promote_sequence.
+	FilesUnread bool `json:"files_unread,omitempty"`
 }
 
 // OverlayMergeSharedPath

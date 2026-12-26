@@ -17815,12 +17815,16 @@ export interface components {
             /** @description Handles of results this one must land before. */
             blocked_by?: string[];
             preview_stale?: boolean;
+            /** @description True when this result's changed files could not be read; overlaps with it are unknown and it is omitted from promote_sequence. */
+            files_unread?: boolean;
         };
         OverlayMergePlan: {
             pending_count: number;
             /** @description Result handles in landing order. */
             promote_sequence?: string[];
             shared_paths?: components["schemas"]["OverlayMergeSharedPath"][];
+            /** @description True when one or more entries have unread files, so overlaps with them are unknown. */
+            overlaps_unknown?: boolean;
             entries?: components["schemas"]["OverlayMergePlanEntry"][];
         };
         /** @description Same-token input-price comparison, including cache-write premiums. May be negative; excludes unpriced cache tokens and is not a prediction of future savings. */

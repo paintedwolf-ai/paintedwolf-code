@@ -1,6 +1,7 @@
 package overlayplan_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -475,4 +476,74 @@ func TestBuildResolvesPrerequisitesByStoredDisposition(t *testing.T) {
 			t.Fatalf("promote_sequence = %v, want empty when prerequisite is unknown", plan.PromoteSequence)
 		}
 	})
+}
+
+func TestBuildOverlayMergePlanMarksSingleUnreadableResultWithoutDroppingOthers(t *testing.T) {
+	tasks := []api.WorkerTask{
+		{ID: "job-a", ParentSessionID: "sess-1", AgentType: "implementer", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
+		{ID: "job-b", ParentSessionID: "sess-1", AgentType: "implementer", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
+		{ID: "job-c", ParentSessionID: "sess-1", AgentType: "implementer", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
+	}
+	latest := map[string]overlayplan.LatestResult{
+		"job-a": {Worker: "alpha", Handle: "res-a", Ordinal: 1, CanPromote: true},
+		"job-b": {Worker: "beta", Handle: "res-b", Ordinal: 1, CanPromote: true},
+		"job-c": {Worker: "gamma", Handle: "res-c", Ordinal: 1, CanPromote: true},
+	}
+	preview := func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
+		if jobID == "job-b" {
+			return overlayplan.PreviewSnapshot{
+				PromoteOrder: api.WorkerPromoteOrderSequential,
+				PromoteAfter: []string{"job-a"},
+			}, true
+		}
+		return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderClean}, true
+	}
+
+	plan, err := overlayplan.Build("sess-1", tasks, overlayplan.Inputs{
+		Preview: preview,
+		Latest:  latest,
+		ResultFiles: func(task api.WorkerTask) (overlayplan.ResultFiles, error) {
+			switch task.ID {
+			case "job-a", "job-b":
+				return overlayplan.ResultFiles{Paths: []string{"shared.go"}}, nil
+			default:
+				return overlayplan.ResultFiles{}, errors.New("overlay workspace unavailable")
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("Build with one unreadable result: %v", err)
+	}
+	if !plan.OverlapsUnknown || plan.PendingCount != 3 {
+		t.Fatalf("plan = %+v, want OverlapsUnknown=true PendingCount=3", plan)
+	}
+	if !slices.Equal(plan.PromoteSequence, []string{"res-a", "res-b"}) {
+		t.Fatalf("promote_sequence = %v, want [res-a res-b]", plan.PromoteSequence)
+	}
+	if len(plan.SharedPaths) != 1 || plan.SharedPaths[0].Path != "shared.go" || !slices.Equal(plan.SharedPaths[0].OverlayIDs, []string{"res-a", "res-b"}) {
+		t.Fatalf("shared_paths = %+v, want shared.go for [res-a res-b]", plan.SharedPaths)
+	}
+	var entryC api.OverlayMergePlanEntry
+	for _, e := range plan.Entries {
+		if e.OverlayID == "res-c" {
+			entryC = e
+		}
+	}
+	if entryC.OverlayID != "res-c" || !entryC.FilesUnread || len(entryC.ChangedPaths) != 0 {
+		t.Fatalf("unread entry = %+v, want FilesUnread=true and no ChangedPaths", entryC)
+	}
+
+	// A canceled context still fails the whole plan.
+	if _, err := overlayplan.Build("sess-1", tasks, overlayplan.Inputs{
+		Preview: preview,
+		Latest:  latest,
+		ResultFiles: func(task api.WorkerTask) (overlayplan.ResultFiles, error) {
+			if task.ID == "job-c" {
+				return overlayplan.ResultFiles{}, context.Canceled
+			}
+			return overlayplan.ResultFiles{Paths: []string{"shared.go"}}, nil
+		},
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Build with canceled context err = %v, want context.Canceled", err)
+	}
 }

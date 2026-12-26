@@ -501,3 +501,59 @@ func TestMaterializedBranchRecoveryFailsClosedOnMissingGitObjectsOrSymlinkEscape
 		t.Fatalf("resolveConfinedRepoGitDir on escaping worktree_rel err = %v, want ErrIncompleteCheckpoint", err)
 	}
 }
+
+func TestMaterializedDivergenceEntriesHandlesFolderReplacedByFileDeletesAndStatErrors(t *testing.T) {
+	source := materializedSource(t)
+	testutil.FailErr(t, "mkdir dir", os.MkdirAll(filepath.Join(source, "sub"), 0o755))
+	testutil.FailErr(t, "write nested", os.WriteFile(filepath.Join(source, "sub", "child.txt"), []byte("child\n"), 0o644))
+	testutil.FailErr(t, "mkdir rmdir", os.MkdirAll(filepath.Join(source, "gone-dir"), 0o755))
+	testutil.FailErr(t, "write gone-dir file", os.WriteFile(filepath.Join(source, "gone-dir", "f.txt"), []byte("x\n"), 0o644))
+	testutil.FailErr(t, "symlink", os.Symlink("main.go", filepath.Join(source, "gone-link")))
+
+	mgr := newMaterializedManager(t)
+	roots := []projectroot.RootRef{{ID: "primary", Label: "primary", Path: source, IsPrimary: true}}
+	binding, _, err := mgr.CreateWorkerBranch(t.Context(), roots, "primary", "job-div-kinds")
+	testutil.FailErr(t, "create branch", err)
+	t.Cleanup(func() { _ = mgr.DestroyWorkerWorkspace(t.Context(), binding) })
+
+	// 1. Replace folder "sub" with a regular file (child.txt sees ENOTDIR -> deleted, not stat error).
+	testutil.FailErr(t, "remove sub dir", os.RemoveAll(filepath.Join(binding.Root, "sub")))
+	testutil.FailErr(t, "replace sub with file", os.WriteFile(filepath.Join(binding.Root, "sub"), []byte("now a file\n"), 0o644))
+	// 2. Delete folder "gone-dir" and symlink "gone-link".
+	testutil.FailErr(t, "remove gone-dir", os.RemoveAll(filepath.Join(binding.Root, "gone-dir")))
+	testutil.FailErr(t, "remove gone-link", os.Remove(filepath.Join(binding.Root, "gone-link")))
+
+	entries, handled, err := OverlayWorkspaceDivergenceEntries(t.Context(), binding.Root)
+	testutil.FailErr(t, "OverlayWorkspaceDivergenceEntries", err)
+	if !handled {
+		t.Fatal("expected handled=true")
+	}
+	byPath := map[string]consumer.RelativeDivergenceEntry{}
+	for _, e := range entries {
+		byPath[e.Path] = e
+	}
+	if e, ok := byPath["sub/child.txt"]; !ok || !e.Deleted || e.Kind != layeredfs.EntryRegular {
+		t.Fatalf("sub/child.txt = (%+v, ok=%v), want deleted regular file", e, ok)
+	}
+	if e, ok := byPath["sub"]; !ok || e.Deleted || e.Kind != layeredfs.EntryRegular {
+		t.Fatalf("sub = (%+v, ok=%v), want non-deleted regular file", e, ok)
+	}
+	if e, ok := byPath["gone-dir/f.txt"]; !ok || !e.Deleted || e.Kind != layeredfs.EntryRegular {
+		t.Fatalf("gone-dir/f.txt = (%+v, ok=%v), want deleted regular file", e, ok)
+	}
+	if e, ok := byPath["gone-link"]; !ok || !e.Deleted || e.Kind != layeredfs.EntrySymlink {
+		t.Fatalf("gone-link = (%+v, ok=%v), want deleted symlink", e, ok)
+	}
+
+	// 3. Unreadable parent directory on a changed entry returns an error rather than faking regular file.
+	if os.Geteuid() != 0 {
+		lockedDir := filepath.Join(binding.Root, "locked")
+		testutil.FailErr(t, "mkdir locked", os.MkdirAll(lockedDir, 0o755))
+		testutil.FailErr(t, "write locked file", os.WriteFile(filepath.Join(lockedDir, "secret.txt"), []byte("s\n"), 0o644))
+		testutil.FailErr(t, "chmod locked 0000", os.Chmod(lockedDir, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(lockedDir, 0o755) })
+		if _, _, err := OverlayWorkspaceDivergenceEntries(t.Context(), binding.Root); err == nil {
+			t.Fatal("expected stat error on unreadable changed entry, got nil")
+		}
+	}
+}
