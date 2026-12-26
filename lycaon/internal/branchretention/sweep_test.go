@@ -73,7 +73,7 @@ func TestSweepReclaimsIdleThenBudgetOldestFirst(t *testing.T) {
 		},
 		Evict: func(ctx context.Context, root string) error {
 			evicted = append(evicted, filepath.Base(root))
-			return workspace.EvictJobTree(ctx, root)
+			return workspace.EvictJobTree(ctx, root, nil)
 		},
 		Now: func() time.Time { return now },
 	}

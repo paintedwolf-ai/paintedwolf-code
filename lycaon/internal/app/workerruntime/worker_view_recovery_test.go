@@ -281,7 +281,7 @@ func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 	if _, err := os.Stat(task.WorkspaceRoot); err != nil {
 		t.Fatalf("data deleted during unresolved settlement: %v", err)
 	}
-	if err := engine.Workspace.EvictWorkerBranch(t.Context(), task.WorkspaceRoot); !errors.Is(err, workspace.ErrBranchRetained) {
+	if err := engine.Workspace.EvictWorkerBranch(t.Context(), task.WorkspaceRoot, nil); !errors.Is(err, workspace.ErrBranchRetained) {
 		t.Fatalf("eviction during unresolved settlement: %v", err)
 	}
 
@@ -519,7 +519,7 @@ func TestInvalidMetadataIsRefusedAndRetainedThroughEveryDeletionPath(t *testing.
 	if _, err := os.Stat(task.WorkspaceRoot); err != nil {
 		t.Fatalf("refused worker's sandbox removed: %v", err)
 	}
-	if err := engine.Workspace.EvictWorkerBranch(t.Context(), task.WorkspaceRoot); !errors.Is(err, workspace.ErrBranchRetained) {
+	if err := engine.Workspace.EvictWorkerBranch(t.Context(), task.WorkspaceRoot, nil); !errors.Is(err, workspace.ErrBranchRetained) {
 		t.Fatalf("eviction with unknown journal: %v", err)
 	}
 	if raw, err := os.ReadFile(path); err != nil || string(raw) != string(future) {
@@ -625,7 +625,7 @@ func TestRebuiltMountedViewPublishesAndSettlesLikeAClaimedOne(t *testing.T) {
 		t.Fatalf("view %s was not rebuilt", rebuilt.ViewID)
 	}
 	mutate(t, rebuilt, "after-rebuild\n")
-	handled, err := workspace.PublishBranchCheckpoint(t.Context(), root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), root)
 	testutil.FailErr(t, "publish rebuilt view", err)
 	journal, err := engine.Recovery.LoadWorkerJournal(task.ID)
 	testutil.FailErr(t, "journal", err)

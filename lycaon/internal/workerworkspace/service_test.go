@@ -223,9 +223,9 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	b, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-sf")
 	testutil.FailErr(t, "create branch", err)
 	testutil.FailErr(t, "write worker edit", os.WriteFile(filepath.Join(b.Root, "a.go"), []byte("package worker\n"), 0o600))
-	handled, err := workspace.PublishBranchCheckpoint(t.Context(), b.Root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), b.Root)
 	testutil.FailErr(t, "publish checkpoint", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("expected PublishBranchCheckpoint to handle materialized branch")
 	}
 
@@ -244,7 +244,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	// EnsureWorkerBranch call (synchronized via join hook, no sleeps),
 	// both return restored=true with the same incarnation differing from before eviction.
 	beforeEvictTok := reg.Token(b.Root)
-	testutil.FailErr(t, "evict before concurrent restore", mgr.EvictWorkerBranch(t.Context(), b.Root))
+	testutil.FailErr(t, "evict before concurrent restore", mgr.EvictWorkerBranch(t.Context(), b.Root, nil))
 
 	counter1 := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
 	svc1 := workerworkspace.New(workerworkspace.Dependencies{
@@ -303,9 +303,9 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	bCancel, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-sf-cancel")
 	testutil.FailErr(t, "create cancel branch", err)
 	testutil.FailErr(t, "write cancel edit", os.WriteFile(filepath.Join(bCancel.Root, "a.go"), []byte("package cancel\n"), 0o600))
-	handled, err = workspace.PublishBranchCheckpoint(t.Context(), bCancel.Root)
+	publishedID, err = workspace.PublishBranchCheckpoint(t.Context(), bCancel.Root)
 	testutil.FailErr(t, "publish cancel checkpoint", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("expected PublishBranchCheckpoint to handle cancel branch")
 	}
 	cancelJobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
@@ -317,7 +317,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	testutil.FailErr(t, "enqueue cancel job", err)
 	workertest.BindBranch(t, database, cancelJobID, bCancel.Root)
 	cancelKey := workeridentity.WorkspaceKey(p.ID, "", cancelJobID)
-	testutil.FailErr(t, "evict before cancel test", mgr.EvictWorkerBranch(t.Context(), bCancel.Root))
+	testutil.FailErr(t, "evict before cancel test", mgr.EvictWorkerBranch(t.Context(), bCancel.Root, nil))
 
 	counter2 := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
 	svc2 := workerworkspace.New(workerworkspace.Dependencies{
@@ -370,7 +370,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 		t.Fatalf("cancel+waiter restore called EnsureWorkerBranch %d times, want 1", got)
 	}
 	// Eviction succeeds immediately, proving zero leaked leases.
-	testutil.FailErr(t, "evict after waiter release", workspace.EvictJobTree(t.Context(), bCancel.Root))
+	testutil.FailErr(t, "exclusive use after waiter release", workspace.WithExclusiveBranch(bCancel.Root, func() error { return nil }))
 }
 
 func TestAllIncarnationCommitPoints(t *testing.T) {
@@ -393,9 +393,9 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 
 	// Publish a checkpoint so we can test stacked create, recovered rebuild, and Restore.
 	testutil.FailErr(t, "write worker edit", os.WriteFile(filepath.Join(b.Root, "a.go"), []byte("package worker\n"), 0o600))
-	handled, err := workspace.PublishBranchCheckpoint(t.Context(), b.Root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), b.Root)
 	testutil.FailErr(t, "publish checkpoint", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("expected PublishBranchCheckpoint to handle materialized branch")
 	}
 	_, cpID, hasCP := workspace.BranchCheckpoint(b.Root)
@@ -412,7 +412,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	}
 
 	// 3. Evict advances incarnation.
-	testutil.FailErr(t, "evict", mgr.EvictWorkerBranch(t.Context(), b.Root))
+	testutil.FailErr(t, "evict", mgr.EvictWorkerBranch(t.Context(), b.Root, nil))
 	tokEvict := reg.Token(b.Root)
 	if tokEvict == tokCreate {
 		t.Fatalf("evict did not advance incarnation: %q", tokEvict)
@@ -440,7 +440,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	}
 
 	// 6. Recovered rebuild from checkpoint advances incarnation.
-	testutil.FailErr(t, "evict before recovered rebuild", mgr.EvictWorkerBranch(t.Context(), b.Root))
+	testutil.FailErr(t, "evict before recovered rebuild", mgr.EvictWorkerBranch(t.Context(), b.Root, nil))
 	tokEvict2 := reg.Token(b.Root)
 	if tokEvict2 == tokRebuild {
 		t.Fatalf("second evict did not advance incarnation: %q", tokEvict2)
@@ -471,7 +471,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	testutil.FailErr(t, "enqueue restore job", err)
 	workertest.BindBranch(t, database, jobID, bRestore.Root)
 
-	testutil.FailErr(t, "evict before restore", mgr.EvictWorkerBranch(t.Context(), bRestore.Root))
+	testutil.FailErr(t, "evict before restore", mgr.EvictWorkerBranch(t.Context(), bRestore.Root, nil))
 	tokEvict3 := reg.Token(bRestore.Root)
 	svc := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: q.Branches, Projects: projects, Incarnations: reg,
@@ -838,9 +838,9 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	b, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-close")
 	testutil.FailErr(t, "create branch", err)
 	testutil.FailErr(t, "write edit", os.WriteFile(filepath.Join(b.Root, "a.go"), []byte("package close\n"), 0o600))
-	handled, err := workspace.PublishBranchCheckpoint(t.Context(), b.Root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), b.Root)
 	testutil.FailErr(t, "publish checkpoint", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("expected PublishBranchCheckpoint to handle materialized branch")
 	}
 
@@ -854,7 +854,7 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	workertest.BindBranch(t, database, jobID, b.Root)
 	key := workeridentity.WorkspaceKey(p.ID, "", jobID)
 	owner := people.Person{ID: sess.OwnerPersonID}
-	testutil.FailErr(t, "evict branch", mgr.EvictWorkerBranch(t.Context(), b.Root))
+	testutil.FailErr(t, "evict branch", mgr.EvictWorkerBranch(t.Context(), b.Root, nil))
 
 	// 1. Closing the service while a gated Restore flight is blocked cancels
 	// the flight, returns context.Canceled to all waiters, waits for exit,
@@ -914,7 +914,7 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	if got := counter.calls.Load(); got != 1 {
 		t.Fatalf("EnsureWorkerBranch calls = %d, want 1", got)
 	}
-	testutil.FailErr(t, "evict after Close proves zero leaked leases", workspace.EvictJobTree(t.Context(), b.Root))
+	testutil.FailErr(t, "exclusive use after Close proves zero leaked leases", workspace.WithExclusiveBranch(b.Root, func() error { return nil }))
 }
 
 func TestDescriptorLabelNamesTheWorkspaceForPeople(t *testing.T) {
