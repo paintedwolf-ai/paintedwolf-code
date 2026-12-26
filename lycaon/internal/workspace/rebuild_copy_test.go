@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
@@ -176,5 +177,114 @@ func TestFailedRestoreReleasesOnlyItsOwnCopy(t *testing.T) {
 				t.Fatalf("copy retry=%v err=%v", retried, err)
 			}
 		})
+	}
+}
+
+func TestPublishedChildSurvivesInterruptedReconstruction(t *testing.T) {
+	for _, point := range []string{"directory", "record", "first root", "second root", "restore", "finish", "foreign file"} {
+		for _, stop := range []string{"restart", "error"} {
+			t.Run(point+"/"+stop, func(t *testing.T) {
+				ctx, branches := t.Context(), t.TempDir()
+				open := func() *Manager {
+					return newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
+				}
+				m := open()
+				roots := []projectroot.RootRef{
+					{ID: "a", Path: materializedSource(t), Label: "primary", IsPrimary: true},
+					{ID: "b", Path: materializedSource(t), Label: "second"},
+				}
+				first, err := projectroot.BranchDirForID("a")
+				testutil.FailErr(t, "primary name", err)
+				second, err := projectroot.BranchDirForID("b")
+				testutil.FailErr(t, "secondary name", err)
+				base, _, err := m.CreateWorkerBranch(ctx, roots, "a", "base")
+				testutil.FailErr(t, "create parent", err)
+				testutil.FailErr(t, "edit parent", os.WriteFile(filepath.Join(base.Root, first, "main.go"), []byte("parent\n"), 0o644))
+				parent, err := PublishBranchCheckpoint(ctx, m.stateRoot, base.Root)
+				testutil.FailErr(t, "publish parent", err)
+				child, layout, err := m.CreateStackedWorkerBranch(ctx, roots, "a", "child", parent)
+				testutil.FailErr(t, "create child", err)
+				root := child.Root
+				testutil.FailErr(t, "edit child", os.WriteFile(filepath.Join(root, second, "child.go"), []byte("child\n"), 0o644))
+				cp, err := PublishBranchCheckpoint(ctx, m.stateRoot, root)
+				testutil.FailErr(t, "publish child", err)
+				preparePreviouslyEvictedCopy(t, m, root)
+				testutil.FailErr(t, "finish interrupted eviction", m.EvictWorkerBranch(ctx, root, nil))
+				interruptChildRebuild(t, m, child, layout, parent, point, stop)
+				if stop == "restart" {
+					m.CloseRecovery()
+					m = open()
+					_, err := m.RecoverWorkerViews(ctx)
+					testutil.FailErr(t, "recover worker views", err)
+				}
+				defer m.CloseRecovery()
+				built, err := m.RebuildRecoveredBranch(ctx, root)
+				if point == "foreign file" {
+					got, readErr := os.ReadFile(filepath.Join(root, "foreign"))
+					if built || err == nil || readErr != nil || string(got) != "keep" {
+						t.Fatalf("unexpected replacement built=%v err=%v file=%q read=%v", built, err, got, readErr)
+					}
+					return
+				}
+				if err != nil || !built {
+					t.Fatalf("rebuild=%v err=%v", built, err)
+				}
+				meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+				if err != nil || !reflect.DeepEqual(meta.ParentCheckpointIDs, []string{parent}) || meta.LastPublishedCheckpointID != cp {
+					t.Fatalf("recovered child=%+v err=%v", meta, err)
+				}
+				for name, want := range map[string]string{filepath.Join(first, "main.go"): "parent\n", filepath.Join(second, "child.go"): "child\n"} {
+					got, err := os.ReadFile(filepath.Join(root, name))
+					if err != nil || string(got) != want {
+						t.Fatalf("%s: got %q err=%v", name, got, err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Leave the durable prefix a stopped process would leave, or run the
+// corresponding rollback while the original provision lock is still held.
+func interruptChildRebuild(t *testing.T, m *Manager, b *Binding, layout SandboxLayout, parent, point, stop string) {
+	t.Helper()
+	ctx := t.Context()
+	lock, err := acquireWorkspaceProvisionLock(ctx, m.stateRoot, b.Root)
+	testutil.FailErr(t, "provision lock", err)
+	defer lock.close()
+	testutil.FailErr(t, "start replacement", os.Mkdir(b.Root, 0o750))
+	id, err := fspath.EntryIdentity(b.Root)
+	testutil.FailErr(t, "identify replacement", err)
+	if point == "foreign file" {
+		testutil.FailErr(t, "unowned file", os.WriteFile(filepath.Join(b.Root, "foreign"), []byte("keep"), 0o600))
+	}
+	if point == "directory" || point == "foreign file" {
+		if stop == "error" {
+			err := removeEmptySkeleton(m.stateRoot, lock.project, verifiedTree{root: b.Root, identity: id}, nil)
+			if (err == nil) != (point == "directory") {
+				t.Fatalf("empty rollback: %v", err)
+			}
+		}
+		return
+	}
+	meta := jobMetaFromLayout(layout)
+	meta.ParentCheckpointIDs, meta.Preparing = []string{parent}, id
+	testutil.FailErr(t, "replace record", WriteJobMeta(enginepaths.MetaDirForBranchRoot(b.Root), meta))
+	if point != "record" {
+		for _, source := range layout.Roots {
+			dir, err := projectroot.BranchDirForID(source.ID)
+			testutil.FailErr(t, "root name", err)
+			testutil.FailErr(t, "create root", os.Mkdir(filepath.Join(b.Root, dir), 0o750))
+			if point == "first root" {
+				break
+			}
+			if point == "restore" || point == "finish" {
+				testutil.FailErr(t, "partial restore", os.WriteFile(filepath.Join(b.Root, dir, "main.go"), []byte("partial\n"), 0o644))
+			}
+		}
+	}
+	if stop == "error" {
+		binding := &Binding{ID: b.ID, Root: b.Root, preparing: id}
+		testutil.FailErr(t, "discard unpublished reconstruction", binding.discardFailedCopy(ctx, m.stateRoot, lock.project))
 	}
 }
