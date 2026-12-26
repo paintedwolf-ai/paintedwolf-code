@@ -784,6 +784,7 @@ func assertCollaborationSchemasExcludeInternalTokens(t *testing.T) {
 func TestPreviewOverlayAdmitsPendingNoCheckpointAndRunningSuccessor(t *testing.T) {
 	t.Run("settled_pending_without_checkpoint", func(t *testing.T) {
 		e := newRaceQualificationEnv(t)
+		e.queue.Branches.SetWorkerLanes(nil)
 		e.queue.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{e.workspaces.inner})
 		e.insertChildSession(t, "child-mat", "implementer")
 		_, eff, err := e.invoke(t, "task", "start-mat", map[string]any{
