@@ -3,6 +3,7 @@
 package workspace
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -85,11 +86,26 @@ func TestPlacementOtherDiskAtSameMountPoint(t *testing.T) {
 	if err := f.mgr.DestroyWorkerWorkspace(t.Context(), old); !errors.Is(err, ErrBranchVolumeUnavailable) {
 		t.Fatalf("destroy first worker on second disk: %v", err)
 	}
+	// The second disk may even have a tree and metadata at the old job's address.
+	testutil.FailErr(t, "unrelated tree", os.Mkdir(old.Root, 0o700))
 	trees, err := ListJobTrees(t.Context(), f.mgr.branchRoot)
 	testutil.FailErr(t, "list both disks", err)
 	if len(trees) != 2 || trees[0].Root != old.Root || !trees[0].Unavailable || trees[1].Root != next.Root || !trees[1].Present {
-		t.Fatalf("wrong placement inventory: %+v", trees)
+		t.Errorf("wrong placement inventory: %+v", trees)
 	}
+	testutil.FailErr(t, "remove unrelated tree", os.Remove(old.Root))
+	meta := enginepaths.MetaDirForBranchRoot(old.Root)
+	writeTree(t, meta, map[string]string{"foreign": "kept"})
+	removed, err := ReconcileStaleSandboxes(t.Context(), f.mgr.branchRoot, project, nil, func(context.Context) (map[string]struct{}, error) {
+		return map[string]struct{}{"second": {}}, nil
+	})
+	foreign := filepath.Join(meta, "foreign")
+	body, readErr := os.ReadFile(foreign)
+	if err != nil || removed != 0 || readErr != nil || string(body) != "kept" {
+		t.Fatalf("foreign metadata after sweep: removed=%d err=%v data=%q read=%v", removed, err, body, readErr)
+	}
+	testutil.FailErr(t, "remove foreign file", os.Remove(foreign))
+	testutil.FailErr(t, "remove unrelated metadata", os.Remove(meta))
 	testutil.FailErr(t, "finish second worker", f.mgr.DestroyWorkerWorkspace(t.Context(), next))
 	testutil.FailErr(t, "return first disk", os.Rename(folder+".first", folder))
 	release, err := AcquireBranchUse(t.Context(), f.state, old.Root)
