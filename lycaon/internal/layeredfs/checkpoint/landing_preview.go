@@ -26,6 +26,7 @@ type landingPreview struct {
 	groupPrimary map[string]layeredfs.QualifiedPath
 	evaluated    map[layeredfs.QualifiedPath]evaluatedEntry
 	observed     map[string]TargetObservation
+	fresh        map[layeredfs.QualifiedPath]bool
 	warnings     []string
 	planned      []PlannedChange
 	conflicts    []PromotionConflict
@@ -84,7 +85,12 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 	if err != nil {
 		return err
 	}
-	if !fresh {
+	if fresh {
+		if l.fresh == nil {
+			l.fresh = make(map[layeredfs.QualifiedPath]bool)
+		}
+		l.fresh[entry.Path] = true
+	} else {
 		if cur, err = l.project.observe(origin.Path); err != nil {
 			return err
 		}

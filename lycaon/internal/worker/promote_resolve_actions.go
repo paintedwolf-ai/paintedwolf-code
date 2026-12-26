@@ -61,7 +61,7 @@ func preparePromoteResolution(promote PromoteRoots, work promoteWork, assessment
 	}
 	originalEntry, ok := assessment.primary[path]
 	if !ok {
-		originalEntry = readPromotePrimary(promote, work.task, path)
+		originalEntry = assessment.projectEntry(promote, work.task, identity)
 		assessment.primary[path] = originalEntry
 	}
 	if originalEntry.unread {

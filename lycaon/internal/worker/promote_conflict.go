@@ -61,6 +61,8 @@ type PromoteMergeResult struct {
 }
 
 type promotePrimarySnapshot struct {
+	place   layeredfs.QualifiedPath
+	fresh   bool
 	content []byte
 	exists  bool
 	mode    os.FileMode

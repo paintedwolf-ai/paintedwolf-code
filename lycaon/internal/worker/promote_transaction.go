@@ -122,7 +122,15 @@ func verifyPromoteOriginals(ctx context.Context, promote PromoteRoots, task *api
 		if err := context.Cause(ctx); err != nil {
 			return err
 		}
-		got := readPromotePrimary(promote, task, path)
+		if want.fresh {
+			continue
+		}
+		var got promotePrimarySnapshot
+		if want.place.Rel != "" {
+			got = readProjectEntry(promote, task, want.place)
+		} else {
+			got = readPromotePrimary(promote, task, path)
+		}
 		if want.unread || got.unread || got.exists != want.exists || got.mode != want.mode || !bytes.Equal(got.content, want.content) {
 			return fmt.Errorf("primary changed while promoting %q", path)
 		}

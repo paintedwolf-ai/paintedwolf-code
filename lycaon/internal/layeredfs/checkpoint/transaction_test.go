@@ -548,3 +548,44 @@ func TestTransactionRejectsConcurrentMutationAfterCaptureOnProductionPath(t *tes
 		t.Fatalf("expected external write on b.txt to be preserved, got %q", gotB)
 	}
 }
+
+func TestVerifyLandedEntries(t *testing.T) {
+	for _, scenario := range []string{"regular", "implicit parent", "explicit parent", "hard link", "changed parent"} {
+		t.Run(scenario, func(t *testing.T) {
+			primary := t.TempDir()
+			tx, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "target"})
+			testutil.FailErr(t, "begin", err)
+			path := func(name string) layeredfs.QualifiedPath {
+				return layeredfs.QualifiedPath{RootID: "project", Rel: name}
+			}
+			first := path("parent/a")
+			var changes []PlannedChange
+			if scenario == "explicit parent" {
+				changes = append(changes, PlannedChange{Path: path("parent"), Action: ActionMkdir, Mode: 0750})
+			}
+			changes = append(changes, PlannedChange{Path: first, Action: ActionWriteRegular, MergedBytes: []byte("new"), Mode: 0644})
+			if scenario == "hard link" {
+				changes = append(changes, PlannedChange{Path: path("b"), Action: ActionHardLink, HardLinkSource: &first})
+			}
+			testutil.FailErr(t, "apply", tx.ApplyChanges(t.Context(), map[string]string{"project": primary}, changes))
+			testutil.FailErr(t, "verify", tx.VerifyPostimages(t.Context()))
+			folder := filepath.Join(primary, "parent")
+			switch scenario {
+			case "regular":
+				testutil.FailErr(t, "replace content", os.WriteFile(filepath.Join(folder, "a"), []byte("now"), 0644))
+			case "hard link":
+				link := filepath.Join(primary, "b")
+				testutil.FailErr(t, "unlink", os.Remove(link))
+				testutil.FailErr(t, "write independent copy", os.WriteFile(link, []byte("new"), 0644))
+			case "changed parent":
+				testutil.FailErr(t, "move parent", os.Rename(folder, folder+".saved"))
+				testutil.FailErr(t, "alias parent", os.Symlink("parent.saved", folder))
+			default:
+				testutil.FailErr(t, "change mode", os.Chmod(folder, 0700))
+			}
+			if err := tx.VerifyPostimages(t.Context()); !errors.Is(err, ErrStalePreviewTargetChanged) {
+				t.Fatalf("postimage error %v", err)
+			}
+		})
+	}
+}

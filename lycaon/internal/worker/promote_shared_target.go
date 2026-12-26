@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -105,9 +106,9 @@ func addDroppedChoices(choices map[string]checkpoint.ConflictResolution, resolut
 // keptWithResolutions asks the preview which changes stay out because of what the resolutions keep,
 // and states them as drops. It also returns all choices as a checkpoint takes them; expanded holds
 // the resolutions with each dropped folder spelled out.
-func (s *MergeService) keptWithResolutions(ctx context.Context, work promoteWork, resolutions, expanded []api.WorkerPromoteResolution, allowed map[string]struct{}) (map[string]checkpoint.ConflictResolution, []api.WorkerPromoteResolution, error) {
+func (s *MergeService) keptWithResolutions(ctx context.Context, work promoteWork, resolutions, expanded []api.WorkerPromoteResolution, allowed map[string]struct{}) (map[string]checkpoint.ConflictResolution, []api.WorkerPromoteResolution, *checkpoint.PromotionPreview, error) {
 	if work.inspection.CheckpointID == "" || len(resolutions) == 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	choices := map[string]checkpoint.ConflictResolution{}
 	addDroppedChoices(choices, resolutions)
@@ -128,7 +129,7 @@ func (s *MergeService) keptWithResolutions(ctx context.Context, work promoteWork
 	}
 	_, preview, err := s.previewWithChoices(ctx, work, choices)
 	if err != nil || preview == nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var kept []api.WorkerPromoteResolution
 	for _, change := range preview.Kept {
@@ -138,7 +139,7 @@ func (s *MergeService) keptWithResolutions(ctx context.Context, work promoteWork
 			kept = append(kept, api.WorkerPromoteResolution{Path: path, Action: api.WorkerPromoteResolutionActionDrop})
 		}
 	}
-	return choices, kept, nil
+	return choices, kept, preview, nil
 }
 
 // readPromotePrimary reads the project's side of a path.
@@ -147,12 +148,32 @@ func readPromotePrimary(promote PromoteRoots, task *api.WorkerTask, path string)
 	if err != nil {
 		return promotePrimarySnapshot{unread: true}
 	}
+	return readProjectEntry(promote, task, layeredfs.QualifiedPath{RootID: identity.RootID, Rel: identity.ScopeRel})
+}
+
+func readProjectEntry(promote PromoteRoots, task *api.WorkerTask, place layeredfs.QualifiedPath) promotePrimarySnapshot {
 	dir := task.WorkspacePath
 	if len(promote.Roots) > 1 {
-		dir = identity.Root.Path
+		root, ok := projectroot.RootRefByID(promote.Roots, place.RootID)
+		if !ok {
+			return promotePrimarySnapshot{unread: true}
+		}
+		dir = root.Path
 	}
-	content, version, err := readPromotionEntry(dir, identity.ScopeRel)
-	return promotePrimarySnapshot{content: content, exists: version.exists, mode: version.mode, unread: err != nil}
+	body, version, err := readPromotionEntry(dir, place.Rel)
+	return promotePrimarySnapshot{place: place, content: body, exists: version.exists, mode: version.mode, unread: err != nil}
+}
+
+func (a *PromoteAssessment) projectEntry(promote PromoteRoots, task *api.WorkerTask, id promoteIdentity) promotePrimarySnapshot {
+	place := layeredfs.QualifiedPath{RootID: id.RootID, Rel: id.ScopeRel}
+	if a.checkpointPreview != nil {
+		var prior bool
+		place, prior = a.checkpointPreview.ProjectEntry(place)
+		if !prior {
+			return promotePrimarySnapshot{place: place, fresh: true}
+		}
+	}
+	return readProjectEntry(promote, task, place)
 }
 
 // sharedTargetConflicts asks the promotion transaction which of these changes it would refuse.

@@ -54,6 +54,13 @@ func snapshotPromoteTargets(
 		if !ok || scopeRel == "" || scopeRel == "." {
 			continue
 		}
+		if snapshot.place.RootID != "" {
+			root, ok = projectroot.RootRefByID(roots, snapshot.place.RootID)
+			if !ok {
+				return nil, fmt.Errorf("unknown promotion root for %q", p)
+			}
+			scopeRel = snapshot.place.Rel
+		}
 		abs := filepath.Join(root.Path, filepath.FromSlash(scopeRel))
 		t := promoteTarget{rootID: root.ID, dir: root.Path, relPath: scopeRel, abs: abs}
 		if snapshot.unread {

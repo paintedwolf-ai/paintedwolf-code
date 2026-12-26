@@ -247,6 +247,11 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 	if cause := context.Cause(ctx); cause != nil {
 		return cause
 	}
+	for path, entry := range in.tx.kept {
+		if in.tx.txn.HasPostimage(entry.place) {
+			delete(in.tx.kept, path)
+		}
+	}
 	if err := verifyPromoteOriginals(ctx, PromoteRootsForTask(in.task, in.roots), in.task, in.tx.kept); err != nil {
 		return err
 	}
@@ -335,7 +340,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 			return PromoteAssessment{}, true, err
 		}
 		wanted[layeredfs.QualifiedPath{RootID: id.RootID, Rel: id.ScopeRel}] = rel
-		out.primary[rel] = readPromotePrimary(promote, task, rel)
+		out.primary[rel] = out.projectEntry(promote, task, id)
 	}
 	selected := func(q layeredfs.QualifiedPath) string {
 		if len(wanted) == 0 {

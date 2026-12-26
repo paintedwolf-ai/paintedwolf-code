@@ -102,7 +102,7 @@ func (s *MergeService) preparePromoteOverlayPlans(
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
 	expanded := expandResolutionDropFolders(in.Resolutions, allowed)
-	choices, kept, err := s.keptWithResolutions(ctx, work, in.Resolutions, expanded, allowed)
+	choices, kept, preview, err := s.keptWithResolutions(ctx, work, in.Resolutions, expanded, allowed)
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
@@ -114,6 +114,9 @@ func (s *MergeService) preparePromoteOverlayPlans(
 	assessment, err := s.assessPromoteOverlay(ctx, work, callerResolutions, choices)
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
+	}
+	if assessment.checkpointPreview == nil {
+		assessment.checkpointPreview = preview
 	}
 	autoResolutions := automaticResolutions(assessment.Conflicts)
 	resolutions := unionPromoteResolutions(autoResolutions, callerResolutions)
@@ -434,11 +437,6 @@ func (s *MergeService) applyPromoteEffects(ctx context.Context, tx *promoteTrans
 	if plans.preview != nil {
 		if err := session.RevalidateTaskCheckpointPreview(ctx, work.task, work.roots, plans.preview); err != nil {
 			return errors.Join(err, tx.rollback(context.WithoutCancel(ctx)))
-		}
-		for _, change := range plans.preview.PlannedChanges {
-			if change.Action != checkpoint.ActionNoop {
-				delete(tx.kept, session.QualifyCheckpointPath(change.Path, work.roots))
-			}
 		}
 	}
 	return applyTaskCheckpoint(ctx, s, tx, work.task, work.roots, work.inspection.CheckpointID, plans.choices)

@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -633,4 +634,54 @@ func recordedPromotionRoots(t testing.TB, task *api.WorkerTask) []projectroot.Ro
 	roots, err := workspace.LoadBranchRoots(task.WorkspaceRoot)
 	testutil.FailErr(t, "read recorded project roots", err)
 	return roots
+}
+
+type redirectOnClaim struct {
+	MergeStore
+	redirect func()
+}
+
+func (s redirectOnClaim) BeginMergeApply(ctx context.Context, id string) (string, bool, error) {
+	token, claimed, err := s.MergeStore.BeginMergeApply(ctx, id)
+	if err == nil && claimed {
+		s.redirect()
+	}
+	return token, claimed, err
+}
+
+func TestPromoteRechecksTheSelectedDestination(t *testing.T) {
+	for _, action := range []api.WorkerPromoteResolutionAction{api.WorkerPromoteResolutionActionKeepTheirs, api.WorkerPromoteResolutionActionDrop} {
+		t.Run(string(action), func(t *testing.T) {
+			source := t.TempDir()
+			for _, dir := range []string{"original", "other", "selected"} {
+				testutil.FailErr(t, "make directory", os.Mkdir(filepath.Join(source, dir), 0755))
+				testutil.FailErr(t, "seed entry", os.WriteFile(filepath.Join(source, dir, "file.txt"), []byte("same"), 0644))
+			}
+			svc, id := completedWorkerResult(t, source, func(branch string) {
+				testutil.FailErr(t, "worker edit", os.WriteFile(filepath.Join(branch, "selected/file.txt"), []byte("worker"), 0644))
+				testutil.FailErr(t, "worker adds independent file", os.WriteFile(filepath.Join(branch, "another.txt"), []byte("worker"), 0644))
+			})
+			alias := filepath.Join(source, "selected")
+			testutil.FailErr(t, "move folder", os.Rename(alias, alias+".old"))
+			testutil.FailErr(t, "point to original", os.Symlink("original", alias))
+			claimed := false
+			svc.Store = redirectOnClaim{MergeStore: svc.Store, redirect: func() {
+				claimed = true
+				testutil.FailErr(t, "remove alias", os.Remove(alias))
+				testutil.FailErr(t, "change destination", os.Symlink("other", alias))
+			}}
+			out, err := svc.PromoteOverlay(t.Context(), "parent", id, api.PromoteOverlayInput{Resolutions: []api.WorkerPromoteResolution{{Action: action, Path: "selected/file.txt"}}})
+			if !claimed || !errors.Is(err, checkpoint.ErrStalePreviewTargetChanged) || out.Status == api.WorkerMergeStatusMerged {
+				t.Fatalf("claim %v, status %s, error %v", claimed, out.Status, err)
+			}
+			for _, dir := range []string{"original", "other"} {
+				if body, err := os.ReadFile(filepath.Join(source, dir, "file.txt")); err != nil || string(body) != "same" {
+					t.Fatalf("%s got %q, error %v", dir, body, err)
+				}
+			}
+			if _, err := os.Lstat(filepath.Join(source, "another.txt")); !os.IsNotExist(err) {
+				t.Fatalf("independent entry %v", err)
+			}
+		})
+	}
 }

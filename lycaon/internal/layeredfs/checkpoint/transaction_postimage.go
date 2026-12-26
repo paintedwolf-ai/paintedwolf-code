@@ -171,3 +171,10 @@ func (txn *Transaction) postimage(path layeredfs.QualifiedPath) (targetImage, er
 	}
 	return txn.captureTarget(path)
 }
+
+// HasPostimage reports whether the transaction verifies this place, even
+// when the choice to write it came from another name.
+func (txn *Transaction) HasPostimage(path layeredfs.QualifiedPath) bool {
+	_, known := txn.index[path]
+	return known
+}
