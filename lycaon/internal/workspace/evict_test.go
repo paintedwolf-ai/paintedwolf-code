@@ -71,7 +71,10 @@ func TestEvictJobTreeKeepsRecordAndRebuildRestores(t *testing.T) {
 	if _, err := workspace.LoadBranchLayout(root); err != nil {
 		testutil.FailErr(t, "layout after rebuild", err)
 	}
-	if workspace.BranchLastUsed(root).IsZero() {
+	heldProject, err := os.OpenRoot(filepath.Dir(root))
+	testutil.FailErr(t, "open branch project", err)
+	defer func() { _ = heldProject.Close() }()
+	if workspace.BranchLastUsed(heldProject, filepath.Base(root)).IsZero() {
 		t.Fatal("rebuild must stamp last use")
 	}
 }

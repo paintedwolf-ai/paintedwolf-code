@@ -251,8 +251,11 @@ func checkFolderLifetime(t *testing.T, order string) {
 		}
 		if len(active) != 0 {
 			testutil.FailErr(t, "disconnect shared folder", os.Rename(path, path+".away"))
-			rows, err := PlacedBranches(state)
-			if err != nil || len(rows) != len(active) {
+			volumes, err := OpenVolumes(state)
+			testutil.FailErr(t, "open placements", err)
+			rows := volumes.PlacedBranches()
+			volumes.Close()
+			if len(rows) != len(active) {
 				t.Fatalf("disconnected users after %s: %+v err=%v", job, rows, err)
 			}
 			for _, row := range rows {

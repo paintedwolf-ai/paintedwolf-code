@@ -81,19 +81,24 @@ func EvictVerifiedCheckpointBranch(ctx context.Context, stateRoot, branchRoot st
 	lifecycle := bloblifecycle.ForDevice(branchLifecycleDataDir(branchRoot))
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
-	releaseUse, err := tryExclusiveBranchUse(stateRoot, branchRoot)
+	project, err := openBranchProject(stateRoot, branchRoot, false)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = project.Close() }()
+	releaseUse, err := tryExclusiveBranchUse(project, branchRoot)
 	if err != nil {
 		return nil, err
 	}
 	defer releaseUse()
-	if err := RefuseMountedBranch(branchRoot); err != nil {
+	if err := refuseMountedProject(project, filepath.Base(branchRoot)); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
 	rep, err := coord.EvictDisposableWorkingMaterial(ctx, workerID, viewID, backingDir)
 	if err != nil {
 		return nil, err
 	}
-	return rep, removeEvictedTree(ctx, branchRoot)
+	return rep, removeEvictedTree(ctx, project, branchRoot)
 }
 
 // RebuildWorkerWorkspaceFromCheckpoint recreates an evicted branch tree at branchRoot and

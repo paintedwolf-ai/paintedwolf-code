@@ -1,0 +1,101 @@
+package workspace
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/workerplacement"
+)
+
+// branchBase holds worker-branches on the state disk or on one identified volume.
+type branchBase struct {
+	root   *os.Root
+	id     string
+	owners map[string]string
+}
+
+func (base branchBase) owns(projectKey, jobID string) bool {
+	return base.id == "" || base.owners[workerplacement.BranchKey(projectKey, jobID)] == base.id
+}
+
+func visitBranchBases(volumes *workerplacement.Volumes, branchRoot string, visit func(branchBase) error) error {
+	var errs []error
+	state, err := os.OpenRoot(branchRoot)
+	if err == nil {
+		errs = append(errs, visit(branchBase{root: state}))
+		_ = state.Close()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		errs = append(errs, err)
+	}
+	for id, root := range volumes.Roots {
+		errs = append(errs, visit(branchBase{root: root, id: id, owners: volumes.Branches}))
+	}
+	return errors.Join(errs...)
+}
+
+// openBranchProject holds the directory containing this job, its locks,
+// and its metadata. Only a lease may create the missing parent.
+func openBranchProject(stateRoot, root string, create bool) (*os.Root, error) {
+	parent := filepath.Dir(root)
+	if enginepaths.WorkerPlacementFolderOf(root) == "" {
+		if create {
+			if err := os.MkdirAll(parent, 0o700); err != nil {
+				return nil, err
+			}
+		}
+		return os.OpenRoot(parent)
+	}
+	folder, found, err := workerplacement.BranchFolder(stateRoot, root)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, fmt.Errorf("%w: %s", ErrBranchVolumeUnavailable, root)
+	}
+	volume, err := workerplacement.OpenFolder(folder)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", ErrBranchVolumeUnavailable, root, err)
+	}
+	defer func() { _ = volume.Close() }()
+	base, err := workerplacement.OpenDirectory(volume, enginepaths.WorkerBranchesDirName)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = base.Close() }()
+	key := filepath.Base(parent)
+	if create {
+		if err := base.Mkdir(key, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+	}
+	return workerplacement.OpenDirectory(base, key)
+}
+
+// Kernel mount queries and settlement use absolute names. If that name
+// stopped identifying the held directory, keep the worker and its record.
+func checkProject(project *os.Root) error {
+	held, err := project.Stat(".")
+	current, statErr := os.Lstat(project.Name())
+	if err != nil || statErr != nil || !current.IsDir() || !os.SameFile(held, current) {
+		return fmt.Errorf("%w: %s", ErrBranchVolumeUnavailable, project.Name())
+	}
+	return nil
+}
+
+func openBranchLock(project *os.Root, name string) (*os.File, error) {
+	if err := checkProject(project); err != nil {
+		return nil, err
+	}
+	if info, err := project.Lstat(name); err == nil && !info.Mode().IsRegular() {
+		return nil, os.ErrInvalid
+	}
+	return project.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
+}
+
+func removeHeldLocks(project *os.Root, jobID string) {
+	_ = project.Remove(jobID + branchUseLockSuffix)
+	_ = project.Remove(jobID + provisionLockSuffix)
+}

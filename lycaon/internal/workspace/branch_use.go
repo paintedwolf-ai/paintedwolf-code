@@ -3,16 +3,15 @@ package workspace
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/filelock"
-	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/workerplacement"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
@@ -87,12 +86,73 @@ func AcquireBranchUse(ctx context.Context, stateRoot, branchRoot string) (releas
 	if err != nil {
 		return nil, err
 	}
-	if err := BranchVolumeAvailable(stateRoot, branchRoot); err != nil {
+	project, err := openBranchProject(stateRoot, branchRoot, true)
+	if err != nil {
+		return
+	}
+	defer func() { _ = project.Close() }()
+	name := filepath.Base(branchRoot) + enginepaths.JobMetaDirSuffix
+	if err := project.Mkdir(name, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return
+	}
+	meta, err := workerplacement.OpenDirectory(project, name)
+	if err != nil {
+		return
+	}
+	defer func() { _ = meta.Close() }()
+	stamp, err := meta.OpenFile(branchLastUsedFile, os.O_WRONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		return
+	}
+	_ = stamp.Close()
+	now := time.Now()
+	_ = meta.Chtimes(branchLastUsedFile, now, now)
+}
+
+// BranchLastUsed reads the use stamp or the unstamped tree's modification time.
+func BranchLastUsed(project *os.Root, jobID string) time.Time {
+	if info, err := project.Lstat(filepath.Join(jobID+enginepaths.JobMetaDirSuffix, branchLastUsedFile)); err == nil {
+		return info.ModTime()
+	}
+	if info, err := project.Lstat(jobID); err == nil {
+		return info.ModTime()
+	}
+	return time.Time{}
+}
+
+// branchUseLocks are the in-process half of the use lease, keyed by tree root.
+var branchUseLocks = struct {
+	mu     sync.Mutex
+	byRoot map[string]*sync.RWMutex
+}{byRoot: map[string]*sync.RWMutex{}}
+
+func branchUseLock(branchRoot string) *sync.RWMutex {
+	branchUseLocks.mu.Lock()
+	defer branchUseLocks.mu.Unlock()
+	lock, ok := branchUseLocks.byRoot[branchRoot]
+	if !ok {
+		lock = &sync.RWMutex{}
+		branchUseLocks.byRoot[branchRoot] = lock
+	}
+	return lock
+}
+
+// AcquireBranchUse takes a shared lease on the branch tree. Eviction cannot
+// proceed while any lease is held, so readers hold one for as long as they
+// read. The wait is bounded only by ctx.
+func AcquireBranchUse(ctx context.Context, stateRoot, branchRoot string) (release func(), err error) {
+	branchRoot, err = cleanBranchRoot(branchRoot)
+	if err != nil {
 		return nil, err
 	}
+	project, err := openBranchProject(stateRoot, branchRoot, true)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = project.Close() }()
 	inProcess := branchUseLock(branchRoot)
 	inProcess.RLock()
-	file, err := filelock.Open(branchRoot + branchUseLockSuffix)
+	file, err := openBranchLock(project, filepath.Base(branchRoot)+branchUseLockSuffix)
 	if err != nil {
 		inProcess.RUnlock()
 		return nil, err
@@ -109,6 +169,11 @@ func AcquireBranchUse(ctx context.Context, stateRoot, branchRoot string) (releas
 			return nil, lockErr
 		}
 		if held {
+			if err := checkProject(project); err != nil {
+				_ = file.Close()
+				inProcess.RUnlock()
+				return nil, err
+			}
 			return func() {
 				_ = filelock.Unlock(file)
 				_ = file.Close()
@@ -128,15 +193,12 @@ func AcquireBranchUse(ctx context.Context, stateRoot, branchRoot string) (releas
 
 // tryExclusiveBranchUse takes the lease exclusively without waiting; a held
 // lease means the tree is in use and eviction steps aside.
-func tryExclusiveBranchUse(stateRoot, branchRoot string) (release func(), err error) {
-	if err := BranchVolumeAvailable(stateRoot, branchRoot); err != nil {
-		return nil, err
-	}
+func tryExclusiveBranchUse(project *os.Root, branchRoot string) (release func(), err error) {
 	inProcess := branchUseLock(branchRoot)
 	if !inProcess.TryLock() {
 		return nil, ErrBranchInUse
 	}
-	file, err := filelock.Open(branchRoot + branchUseLockSuffix)
+	file, err := openBranchLock(project, filepath.Base(branchRoot)+branchUseLockSuffix)
 	if err != nil {
 		inProcess.Unlock()
 		return nil, err

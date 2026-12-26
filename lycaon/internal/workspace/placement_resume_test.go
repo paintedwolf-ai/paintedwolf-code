@@ -133,6 +133,10 @@ func TestPlacementSweepLosesItsFolderDuringSettlement(t *testing.T) {
 		if folder == "" {
 			t.Fatal("expected a placed branch")
 		}
+		registered, found, err := workerplacement.BranchFolder(f.state, binding.Root)
+		if err != nil || !found {
+			t.Fatalf("original placement missing: %v", err)
+		}
 		address := folder
 		if replaceProject {
 			address = filepath.Dir(binding.Root)
@@ -159,12 +163,23 @@ func TestPlacementSweepLosesItsFolderDuringSettlement(t *testing.T) {
 		if !swapped || !errors.Is(err, ErrBranchVolumeUnavailable) || removed != 0 || readErr != nil || string(data) != "untouched" {
 			t.Errorf("sweep after swap (project=%t): swapped=%t removed=%d err=%v data=%q read=%v", replaceProject, swapped, removed, err, data, readErr)
 		}
+		kept, found, err := workerplacement.BranchFolder(f.state, binding.Root)
+		if err != nil || !found || kept.ID != registered.ID {
+			t.Fatalf("registration changed during settlement: got %+v err=%v", kept, err)
+		}
 		testutil.FailErr(t, "disconnect replacement", os.RemoveAll(address))
 		if replaceProject {
 			testutil.FailErr(t, "remove sibling", os.RemoveAll(address+".other"))
 		}
 		testutil.FailErr(t, "reconnect", os.Rename(address+".original", address))
-		data, err = os.ReadFile(filepath.Join(binding.Root, "file"))
+		restored, placed, err := workerplacement.PhysicalBranchRoot(f.state, enginepaths.ProjectKey(project), "worker")
+		if err != nil || !placed || restored != binding.Root {
+			t.Fatalf("worker address after reconnect: got %s placed=%t err=%v", restored, placed, err)
+		}
+		release, err := AcquireBranchUse(t.Context(), f.state, restored)
+		testutil.FailErr(t, "lease restored branch", err)
+		data, err = os.ReadFile(filepath.Join(restored, "file"))
+		release()
 		if err != nil || string(data) != "base" {
 			t.Fatalf("original tree changed: data=%q err=%v", data, err)
 		}

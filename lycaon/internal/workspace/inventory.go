@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -94,26 +95,29 @@ func ListJobTrees(ctx context.Context, branchRoot string) ([]JobTree, error) {
 		return nil, nil
 	}
 	stateRoot := filepath.Dir(branchRoot)
-	placed, err := workerplacement.PlacedBranches(stateRoot)
+	volumes, err := workerplacement.OpenVolumes(stateRoot)
 	if err != nil {
 		return nil, err
 	}
-	unavailable := map[string]bool{}
+	defer volumes.Close()
 	byBranch := map[string]JobTree{}
-	for _, branch := range placed {
+	for _, branch := range volumes.PlacedBranches() {
 		if !branch.Available {
-			unavailable[branch.Root] = true
 			mergeJobTree(byBranch, JobTree{ProjectKey: branch.ProjectKey, JobID: branch.JobID, Root: branch.Root, Unavailable: true}, false)
 		}
 	}
-	for _, base := range branchBases(stateRoot, branchRoot) {
-		trees, err := listJobTreesUnder(ctx, base, unavailable)
+	err = visitBranchBases(volumes, branchRoot, func(base branchBase) error {
+		trees, err := listJobTreesUnder(ctx, base)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, tree := range trees {
-			mergeJobTree(byBranch, tree, base == branchRoot)
+			mergeJobTree(byBranch, tree, base.id == "")
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	out := make([]JobTree, 0, len(byBranch))
 	for _, tree := range byBranch {
@@ -141,8 +145,8 @@ func mergeJobTree(byBranch map[string]JobTree, tree JobTree, inState bool) {
 	byBranch[key] = tree
 }
 
-func listJobTreesUnder(ctx context.Context, branchRoot string, unavailable map[string]bool) ([]JobTree, error) {
-	projects, err := os.ReadDir(branchRoot)
+func listJobTreesUnder(ctx context.Context, base branchBase) ([]JobTree, error) {
+	projects, err := fs.ReadDir(base.root.FS(), ".")
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -157,7 +161,7 @@ func listJobTreesUnder(ctx context.Context, branchRoot string, unavailable map[s
 		if !project.IsDir() || !validProjectKey(project.Name()) {
 			continue
 		}
-		trees, err := listProjectJobTrees(ctx, filepath.Join(branchRoot, project.Name()), project.Name(), unavailable)
+		trees, err := listProjectJobTrees(ctx, base, project.Name())
 		if err != nil {
 			return nil, err
 		}
@@ -166,8 +170,14 @@ func listJobTreesUnder(ctx context.Context, branchRoot string, unavailable map[s
 	return out, nil
 }
 
-func listProjectJobTrees(ctx context.Context, parent, projectKey string, unavailable map[string]bool) ([]JobTree, error) {
-	entries, err := os.ReadDir(parent)
+func listProjectJobTrees(ctx context.Context, base branchBase, projectKey string) ([]JobTree, error) {
+	project, err := workerplacement.OpenDirectory(base.root, projectKey)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = project.Close() }()
+	parent := project.Name()
+	entries, err := fs.ReadDir(project.FS(), ".")
 	if err != nil {
 		return nil, err
 	}
@@ -198,61 +208,83 @@ func listProjectJobTrees(ctx context.Context, parent, projectKey string, unavail
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if unavailable[t.Root] {
+		if owner := base.owners[workerplacement.BranchKey(projectKey, t.JobID)]; owner != "" && owner != base.id {
 			continue
 		}
-		t.LastUsed = BranchLastUsed(t.Root)
-		if meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(t.Root)); err == nil {
-			if layout, err := layoutFromJobMeta(meta); err == nil {
-				t.Roots = layout.Roots
-			}
+		t.LastUsed = BranchLastUsed(project, t.JobID)
+		meta, _ := workerplacement.OpenDirectory(project, t.JobID+enginepaths.JobMetaDirSuffix)
+		err := inspectJobTree(ctx, project, meta, t)
+		if meta != nil {
+			_ = meta.Close()
 		}
-		// A mount's bytes are not the tree's, and a dead one fails every stat beneath it.
-		if t.Present && RefuseMountedBranch(t.Root) == nil {
-			bytes, err := treeAllocatedBytes(ctx, t.Root)
-			if err != nil {
-				return nil, err
-			}
-			t.AllocatedBytes = bytes
-			// A byte-copied base holds as much again; a cloned one shows what it does not share.
-			if base := enginepaths.PristineTreeForBranchRoot(t.Root); adapterTreeExists(base) {
-				pristine, err := treeAllocatedBytes(ctx, base)
-				if err != nil {
-					return nil, err
-				}
-				t.AllocatedBytes += pristine
-			}
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, *t)
 	}
 	return out, nil
 }
 
-func treeAllocatedBytes(ctx context.Context, root string) (int64, error) {
-	var total int64
-	err := sandbox.SurveyWalk(ctx, root, sandbox.SurveyOptions{IncludeHidden: true},
-		func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
-			if entry.IsDir {
-				return sandbox.SurveyContinue, nil
+func inspectJobTree(ctx context.Context, project, meta *os.Root, tree *JobTree) error {
+	if meta != nil {
+		if m, err := loadHeldMeta(meta); err == nil {
+			if layout, err := layoutFromJobMeta(m); err == nil {
+				tree.Roots = layout.Roots
 			}
-			info, err := entry.DirEntry.Info()
-			if err != nil {
-				return sandbox.SurveyContinue, err
-			}
-			allocation := fspath.EntryAllocation(info)
-			bytes := info.Size()
-			if allocation.Known {
-				bytes = allocation.Bytes
-			}
-			total += max(bytes, 0)
-			return sandbox.SurveyContinue, nil
-		})
-	return total, err
+		}
+	}
+	// A mount's bytes are not the tree's, and a dead one fails every stat beneath it.
+	if !tree.Present || refuseMountedProject(project, tree.JobID) != nil {
+		return nil
+	}
+	size, err := treeAllocatedBytes(ctx, project, tree.JobID)
+	if err != nil {
+		return err
+	}
+	tree.AllocatedBytes = size
+	if meta != nil {
+		pristine, err := treeAllocatedBytes(ctx, meta, filepath.Base(enginepaths.PristineTreeForBranchRoot(tree.Root)))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		tree.AllocatedBytes += pristine
+	}
+	return nil
 }
 
-func adapterTreeExists(path string) bool {
-	info, err := os.Lstat(path)
-	return err == nil && info.IsDir()
+func treeAllocatedBytes(ctx context.Context, parent *os.Root, name string) (int64, error) {
+	root, err := workerplacement.OpenDirectory(parent, name)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = root.Close() }()
+	var total int64
+	err = fs.WalkDir(root.FS(), ".", func(rel string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if sandbox.ShouldSkipDir(rel, entry.Name()) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		info, err := root.Lstat(rel)
+		if err != nil {
+			return err
+		}
+		allocation := fspath.EntryAllocation(info)
+		bytes := info.Size()
+		if allocation.Known {
+			bytes = allocation.Bytes
+		}
+		total += max(bytes, 0)
+		return nil
+	})
+	return total, err
 }
 
 // validProjectKey recognizes the directories branch storage keeps per project root.

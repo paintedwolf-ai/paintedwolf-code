@@ -81,3 +81,36 @@ func BranchFolder(stateRoot, root string) (Folder, bool, error) {
 	}
 	return folder, folder.Path == path && filepath.Dir(filepath.Dir(root)) == folder.BranchesRoot(), nil
 }
+
+// Volumes holds the placement directories for one inventory or sweep.
+// An absent disk still owns its rows, even when another disk uses its path.
+type Volumes struct {
+	Registry
+	Roots map[string]*os.Root
+}
+
+func OpenVolumes(stateRoot string) (*Volumes, error) {
+	registry, err := Load(stateRoot)
+	if err != nil {
+		return nil, err
+	}
+	v := &Volumes{Registry: registry, Roots: make(map[string]*os.Root)}
+	for _, folder := range registry.Folders {
+		root, err := OpenFolder(folder)
+		if err != nil {
+			continue
+		}
+		base, err := OpenDirectory(root, enginepaths.WorkerBranchesDirName)
+		_ = root.Close()
+		if err == nil {
+			v.Roots[folder.ID] = base
+		}
+	}
+	return v, nil
+}
+
+func (v *Volumes) Close() {
+	for _, base := range v.Roots {
+		_ = base.Close()
+	}
+}

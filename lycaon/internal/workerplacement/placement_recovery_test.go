@@ -70,8 +70,11 @@ func checkMountedWorker(t *testing.T, state, job string, folder Folder) {
 	if err != nil || len(available) != 1 || available[0].ID != folder.ID {
 		t.Fatalf("folders for %s: %+v err=%v", job, available, err)
 	}
-	rows, err := PlacedBranches(state)
-	if err != nil || len(rows) != 2 {
+	volumes, err := OpenVolumes(state)
+	testutil.FailErr(t, "open placements", err)
+	rows := volumes.PlacedBranches()
+	volumes.Close()
+	if len(rows) != 2 {
 		t.Fatalf("branch rows: %+v err=%v", rows, err)
 	}
 	for _, row := range rows {

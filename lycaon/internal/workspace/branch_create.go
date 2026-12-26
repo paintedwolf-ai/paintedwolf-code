@@ -94,8 +94,8 @@ func BranchWorkspaceState(branchRoot string) (claim.WorkspaceStateSnapshot, clai
 
 const provisionLockSuffix = ".provision.lock"
 
-func tryWorkspaceProvisionLock(branchRoot string) (func(), error) {
-	file, err := filelock.Open(branchRoot + provisionLockSuffix)
+func tryWorkspaceProvisionLock(project *os.Root, jobID string) (func(), error) {
+	file, err := openBranchLock(project, jobID+provisionLockSuffix)
 	if err != nil {
 		return nil, err
 	}
@@ -118,6 +118,10 @@ func acquireWorkspaceProvisionLock(ctx context.Context, branchRoot string) (func
 	if err != nil {
 		return nil, err
 	}
+	return waitForProvisionLock(ctx, file)
+}
+
+func waitForProvisionLock(ctx context.Context, file *os.File) (func(), error) {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	tick := workcount.StartPoll(ctx, "workspace.acquireWorkspaceProvisionLock", 10*time.Millisecond)

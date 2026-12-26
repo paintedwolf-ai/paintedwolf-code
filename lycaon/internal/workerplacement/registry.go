@@ -342,29 +342,19 @@ type PlacedBranch struct {
 }
 
 // PlacedBranches lists every recorded branch, reachable or not.
-func PlacedBranches(stateRoot string) ([]PlacedBranch, error) {
-	registry, err := Load(stateRoot)
-	if err != nil {
-		return nil, err
-	}
-	available := make(map[string]bool, len(registry.Folders))
-	out := make([]PlacedBranch, 0, len(registry.Branches))
-	for key, id := range registry.Branches {
-		folder, ok := registry.folder(id)
+func (v *Volumes) PlacedBranches() []PlacedBranch {
+	out := make([]PlacedBranch, 0, len(v.Branches))
+	for key, id := range v.Branches {
+		folder, ok := v.folder(id)
 		projectKey, jobID, split := strings.Cut(key, "/")
 		if !ok || !split {
 			continue
 		}
-		reachable, seen := available[id]
-		if !seen {
-			reachable = Reachable(folder)
-			available[id] = reachable
-		}
 		out = append(out, PlacedBranch{
-			ProjectKey: projectKey, JobID: jobID, Folder: folder, Available: reachable,
+			ProjectKey: projectKey, JobID: jobID, Folder: folder, Available: v.Roots[id] != nil,
 			Root: filepath.Join(folder.BranchesRoot(), projectKey, jobID),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Root < out[j].Root })
-	return out, nil
+	return out
 }

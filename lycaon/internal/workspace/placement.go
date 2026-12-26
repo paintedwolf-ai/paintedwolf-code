@@ -193,36 +193,45 @@ func placedTreeSuperseded(stateRoot, branchRoot string) bool {
 	return err == nil
 }
 
-// branchBases lists the state base and every reachable placement base.
-func branchBases(stateRoot, branchRoot string) []string {
-	bases := []string{branchRoot}
-	folders, err := workerplacement.AvailableFolders(stateRoot)
-	if err != nil {
-		return bases
-	}
-	for _, folder := range folders {
-		bases = append(bases, folder.BranchesRoot())
-	}
-	return bases
-}
-
 func listAllSandboxEntries(stateRoot, branchRoot, primaryDir string) (sandboxListing, error) {
+	volumes, err := workerplacement.OpenVolumes(stateRoot)
+	if err != nil {
+		return sandboxListing{}, err
+	}
+	defer volumes.Close()
 	var out sandboxListing
-	for _, base := range branchBases(stateRoot, branchRoot) {
-		listing, err := listSandboxEntries(base, primaryDir)
-		if err != nil {
-			return sandboxListing{}, err
+	key := enginepaths.ProjectKey(primaryDir)
+	err = visitBranchBases(volumes, branchRoot, func(base branchBase) error {
+		project, err := workerplacement.OpenDirectory(base.root, key)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
 		}
-		out.jobs = append(out.jobs, listing.jobs...)
+		if err != nil {
+			return err
+		}
+		out.projects = append(out.projects, project)
+		listing, err := listSandboxEntries(project)
+		if err != nil {
+			return err
+		}
+		for _, job := range listing.jobs {
+			if base.owns(key, job.jobID) {
+				out.jobs = append(out.jobs, job)
+			}
+		}
 		for _, meta := range listing.metas {
+			if !base.owns(key, meta.jobID) {
+				continue
+			}
 			// A placed branch's layout record goes with the branch, not on its own.
-			if base == branchRoot && branchIsPlaced(stateRoot, strings.TrimSuffix(meta.root, enginepaths.JobMetaDirSuffix)) {
+			if base.id == "" && branchIsPlaced(stateRoot, strings.TrimSuffix(meta.root, enginepaths.JobMetaDirSuffix)) {
 				continue
 			}
 			out.metas = append(out.metas, meta)
 		}
-	}
-	return out, nil
+		return nil
+	})
+	return out, err
 }
 
 func branchIsPlaced(stateRoot, logicalRoot string) bool {

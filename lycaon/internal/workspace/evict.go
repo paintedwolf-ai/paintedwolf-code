@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 // EvictJobTree removes a branch tree while keeping its .meta sibling, so the
@@ -21,44 +23,51 @@ func EvictJobTree(ctx context.Context, stateRoot, branchRoot string) error {
 	lifecycle := bloblifecycle.ForDevice(branchLifecycleDataDir(branchRoot))
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
-	releaseUse, err := tryExclusiveBranchUse(stateRoot, branchRoot)
+	project, err := openBranchProject(stateRoot, branchRoot, false)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = project.Close() }()
+	releaseUse, err := tryExclusiveBranchUse(project, branchRoot)
 	if err != nil {
 		return err
 	}
 	defer releaseUse()
-	return removeEvictedTree(ctx, branchRoot)
+	return removeEvictedTree(ctx, project, branchRoot)
 }
 
 // removeEvictedTree requires the caller's exclusive use lease.
-func removeEvictedTree(ctx context.Context, branchRoot string) error {
-	releaseProvision, err := acquireWorkspaceProvisionLock(ctx, branchRoot)
+func removeEvictedTree(ctx context.Context, project *os.Root, branchRoot string) error {
+	jobID := filepath.Base(branchRoot)
+	file, err := openBranchLock(project, jobID+provisionLockSuffix)
+	if err != nil {
+		return err
+	}
+	releaseProvision, err := waitForProvisionLock(ctx, file)
 	if err != nil {
 		return err
 	}
 	defer releaseProvision()
-	if err := RefuseMountedBranch(branchRoot); err != nil {
+	if err := refuseMountedProject(project, jobID); err != nil {
 		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
-	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
-	meta, err := LoadJobMeta(metaDir)
+	meta, err := workerplacement.OpenDirectory(project, jobID+enginepaths.JobMetaDirSuffix)
 	if err != nil {
+		return err
+	}
+	defer func() { _ = meta.Close() }()
+	if err := markHeldIncomplete(meta); err != nil {
 		return fmt.Errorf("evict worker branch: %w", err)
 	}
-	if meta.SnapshotComplete {
-		meta.SnapshotComplete = false
-		if err := WriteJobMeta(metaDir, meta); err != nil {
-			return err
-		}
-	}
-	if err := os.RemoveAll(branchRoot); err != nil {
+	if err := project.RemoveAll(jobID); err != nil {
 		return fmt.Errorf("evict worker branch: %w", err)
 	}
 	// A rebuild materializes a fresh base, so the old one only holds space. Its bytes that mattered
 	// are in the checkpoint: a capture stores the base of every file that changed.
-	if err := os.RemoveAll(enginepaths.PristineTreeForBranchRoot(branchRoot)); err != nil {
+	if err := meta.RemoveAll(filepath.Base(enginepaths.PristineTreeForBranchRoot(branchRoot))); err != nil {
 		return fmt.Errorf("evict worker branch: %w", err)
 	}
-	if err := os.Remove(enginepaths.StatManifestForBranchRoot(branchRoot)); err != nil && !os.IsNotExist(err) {
+	if err := meta.Remove(filepath.Base(enginepaths.StatManifestForBranchRoot(branchRoot))); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("evict worker branch: %w", err)
 	}
 	return nil

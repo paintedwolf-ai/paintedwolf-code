@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -29,6 +30,7 @@ func ReconcileStaleSandboxes(
 ) (removed int, err error) {
 	stateRoot := filepath.Dir(strings.TrimSpace(branchRoot))
 	listing, err := listAllSandboxEntries(stateRoot, branchRoot, primaryDir)
+	defer listing.close()
 	if err != nil {
 		return 0, err
 	}
@@ -37,8 +39,8 @@ func ReconcileStaleSandboxes(
 		return 0, err
 	}
 	sort.Slice(listing.jobs, func(i, j int) bool {
-		modI, errI := sandboxDirModTime(listing.jobs[i].root)
-		modJ, errJ := sandboxDirModTime(listing.jobs[j].root)
+		modI, errI := sandboxDirModTime(listing.jobs[i])
+		modJ, errJ := sandboxDirModTime(listing.jobs[j])
 		if errI != nil {
 			return false
 		}
@@ -86,17 +88,17 @@ func reconcileStaleSandboxCandidate(
 		return false, nil, err
 	}
 	defer releaseLifecycle()
-	if _, err := adapter.BoundedLstat(dir.root); errors.Is(err, os.ErrNotExist) {
+	if _, err := dir.project.Lstat(dir.jobID); errors.Is(err, os.ErrNotExist) {
 		return false, nil, nil
 	}
-	releaseUse, err := tryExclusiveBranchUse(stateRoot, dir.root)
+	releaseUse, err := tryExclusiveBranchUse(dir.project, dir.root)
 	if errors.Is(err, ErrBranchInUse) {
 		return false, nil, nil
 	}
 	if err != nil {
 		return false, nil, err
 	}
-	releaseProvision, err := tryWorkspaceProvisionLock(dir.root)
+	releaseProvision, err := tryWorkspaceProvisionLock(dir.project, dir.jobID)
 	if errors.Is(err, ErrBranchInUse) {
 		releaseUse()
 		return false, nil, nil
@@ -120,16 +122,16 @@ func reconcileStaleSandboxCandidate(
 		releaseFileLocks()
 		return false, nil, nil
 	}
-	if err := settleBeforeRemoval(ctx, settle, dir.jobID, dir.root); err != nil {
+	if err := settleBeforeRemoval(ctx, settle, dir.project, dir.jobID, dir.root); err != nil {
 		releaseFileLocks()
 		return false, err, nil
 	}
-	if err := removeJobSandboxTreeAndMeta(dir.root); err != nil {
+	if err := removeJobSandboxTreeAndMeta(dir.project, dir.jobID); err != nil {
 		releaseFileLocks()
 		return false, nil, err
 	}
 	releaseFileLocks()
-	removeBranchLocks(dir.root)
+	removeHeldLocks(dir.project, dir.jobID)
 	if err := forgetPlacedBranch(ctx, stateRoot, dir.root); err != nil {
 		return false, nil, err
 	}
@@ -141,13 +143,16 @@ func reconcileStaleSandboxCandidate(
 	return true, nil, nil
 }
 
-func settleBeforeRemoval(ctx context.Context, settle SandboxSettler, jobID, root string) error {
+func settleBeforeRemoval(ctx context.Context, settle SandboxSettler, project *os.Root, jobID, root string) error {
+	if err := checkProject(project); err != nil {
+		return err
+	}
 	if settle != nil {
 		if err := settle(ctx, jobID, root); err != nil {
 			return fmt.Errorf("settle worker %s before removal: %w", jobID, err)
 		}
 	}
-	return RefuseMountedBranch(root)
+	return checkProject(project)
 }
 
 // ErrBranchMounted refuses to delete through a filesystem still mounted in a branch tree.
@@ -157,6 +162,22 @@ var ErrBranchMounted = errors.New("worker branch tree is mounted")
 // directory beneath it. It reads kernel facts, so it holds even when records are missing:
 // recursive removal through a live mount would delete the worker's result.
 func RefuseMountedBranch(root string) error {
+	project, err := os.OpenRoot(filepath.Dir(root))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = project.Close() }()
+	return refuseMountedProject(project, filepath.Base(root))
+}
+
+func refuseMountedProject(project *os.Root, jobID string) error {
+	if err := checkProject(project); err != nil {
+		return err
+	}
+	root := filepath.Join(project.Name(), jobID)
 	mounted, err := adapter.MountBoundaryPresent(root)
 	if err != nil {
 		return err
@@ -164,7 +185,7 @@ func RefuseMountedBranch(root string) error {
 	if mounted {
 		return fmt.Errorf("%w: %s", ErrBranchMounted, root)
 	}
-	entries, err := os.ReadDir(root)
+	entries, err := fs.ReadDir(project.FS(), jobID)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -184,22 +205,30 @@ func RefuseMountedBranch(root string) error {
 			return fmt.Errorf("%w: %s", ErrBranchMounted, child)
 		}
 	}
-	return nil
+	return checkProject(project)
 }
 
 type sandboxDir struct {
-	jobID string
-	root  string
+	project *os.Root
+	jobID   string
+	root    string
 }
 
 type sandboxListing struct {
-	jobs  []sandboxDir
-	metas []sandboxDir
+	projects []*os.Root
+	jobs     []sandboxDir
+	metas    []sandboxDir
 }
 
-func listSandboxEntries(branchRoot, primaryDir string) (sandboxListing, error) {
-	parent := enginepaths.ProjectBranchDir(branchRoot, primaryDir)
-	entries, err := os.ReadDir(parent)
+func (listing sandboxListing) close() {
+	for _, project := range listing.projects {
+		_ = project.Close()
+	}
+}
+
+func listSandboxEntries(project *os.Root) (sandboxListing, error) {
+	parent := project.Name()
+	entries, err := fs.ReadDir(project.FS(), ".")
 	if err != nil {
 		if os.IsNotExist(err) {
 			return sandboxListing{}, nil
@@ -221,14 +250,16 @@ func listSandboxEntries(branchRoot, primaryDir string) (sandboxListing, error) {
 				continue
 			}
 			listing.metas = append(listing.metas, sandboxDir{
-				jobID: jobID,
-				root:  filepath.Join(parent, name),
+				project: project,
+				jobID:   jobID,
+				root:    filepath.Join(parent, name),
 			})
 			continue
 		}
 		listing.jobs = append(listing.jobs, sandboxDir{
-			jobID: name,
-			root:  filepath.Join(parent, name),
+			project: project,
+			jobID:   name,
+			root:    filepath.Join(parent, name),
 		})
 	}
 	if len(listing.metas) == 0 {
@@ -286,11 +317,11 @@ func reconcileOrphanMetaCandidate(
 		return false, err
 	}
 	defer releaseLifecycle()
-	if _, err := os.Lstat(meta.root); errors.Is(err, os.ErrNotExist) {
+	if _, err := meta.project.Lstat(filepath.Base(meta.root)); errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
 	jobRoot := filepath.Join(filepath.Dir(meta.root), meta.jobID)
-	if info, err := os.Stat(jobRoot); err == nil && info.IsDir() {
+	if info, err := meta.project.Lstat(meta.jobID); err == nil && info.IsDir() {
 		return false, nil
 	}
 	if enginepaths.WorkerPlacementFolderOf(jobRoot) == "" && branchIsPlaced(stateRoot, jobRoot) {
@@ -302,7 +333,7 @@ func reconcileOrphanMetaCandidate(
 		}
 		return false, err
 	}
-	releaseProvision, err := tryWorkspaceProvisionLock(jobRoot)
+	releaseProvision, err := tryWorkspaceProvisionLock(meta.project, meta.jobID)
 	if errors.Is(err, ErrBranchInUse) {
 		return false, nil
 	}
@@ -318,16 +349,20 @@ func reconcileOrphanMetaCandidate(
 		releaseProvision()
 		return false, nil
 	}
-	if info, err := os.Stat(jobRoot); err == nil && info.IsDir() {
+	if info, err := meta.project.Lstat(meta.jobID); err == nil && info.IsDir() {
 		releaseProvision()
 		return false, nil
 	}
-	if err := os.RemoveAll(meta.root); err != nil {
+	if err := checkProject(meta.project); err != nil {
+		releaseProvision()
+		return false, err
+	}
+	if err := meta.project.RemoveAll(filepath.Base(meta.root)); err != nil {
 		releaseProvision()
 		return false, fmt.Errorf("remove orphan sandbox meta %s: %w", meta.root, err)
 	}
 	releaseProvision()
-	removeBranchLocks(jobRoot)
+	removeHeldLocks(meta.project, meta.jobID)
 	if err := forgetPlacedBranch(ctx, stateRoot, jobRoot); err != nil {
 		return false, err
 	}
@@ -339,26 +374,21 @@ func reconcileOrphanMetaCandidate(
 	return true, nil
 }
 
-func removeJobSandboxTreeAndMeta(root string) error {
-	root = strings.TrimSpace(root)
-	if root == "" {
-		return fmt.Errorf("sandbox root required")
-	}
-	if err := RefuseMountedBranch(root); err != nil {
+func removeJobSandboxTreeAndMeta(project *os.Root, jobID string) error {
+	if err := refuseMountedProject(project, jobID); err != nil {
 		return err
 	}
-	meta := enginepaths.MetaDirForBranchRoot(root)
-	if err := os.RemoveAll(root); err != nil {
-		return fmt.Errorf("remove stale sandbox %s: %w", root, err)
+	if err := project.RemoveAll(jobID); err != nil {
+		return fmt.Errorf("remove stale sandbox %s: %w", jobID, err)
 	}
-	if err := os.RemoveAll(meta); err != nil {
-		return fmt.Errorf("remove stale sandbox meta %s: %w", meta, err)
+	if err := project.RemoveAll(jobID + enginepaths.JobMetaDirSuffix); err != nil {
+		return fmt.Errorf("remove stale sandbox meta %s: %w", jobID, err)
 	}
 	return nil
 }
 
-func sandboxDirModTime(root string) (time.Time, error) {
-	info, err := adapter.BoundedLstat(root)
+func sandboxDirModTime(dir sandboxDir) (time.Time, error) {
+	info, err := dir.project.Lstat(dir.jobID)
 	if err != nil {
 		return time.Time{}, err
 	}
