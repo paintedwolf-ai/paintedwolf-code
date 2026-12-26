@@ -271,7 +271,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 	if svc != nil {
 		roots = svc.taskRootRefs(ctx, task)
 	}
-	store, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(task, roots, checkpointID)
+	store, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(ctx, task, roots, checkpointID)
 	if err != nil || !ok {
 		return PromoteAssessment{}, ok, err
 	}
@@ -460,7 +460,7 @@ func applyTaskCheckpoint(ctx context.Context, s *MergeService, tx *promoteTransa
 	if s != nil {
 		roots = s.taskRootRefs(ctx, task)
 	}
-	_, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(task, roots, checkpointID)
+	_, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(ctx, task, roots, checkpointID)
 	if err != nil {
 		return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
 	}

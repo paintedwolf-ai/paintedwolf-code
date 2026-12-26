@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -32,10 +33,10 @@ func (r *checkpointReviews) replace(jobID string, preview *checkpoint.PromotionP
 	r.byJob[jobID] = preview
 }
 
-func promotionCheckpointID(task *api.WorkerTask, review *checkpoint.PromotionPreview) (string, error) {
+func promotionCheckpointID(ctx context.Context, task *api.WorkerTask, review *checkpoint.PromotionPreview) (string, error) {
 	if review != nil {
 		return review.CheckpointID, nil
 	}
-	_, manifest, _, err := session.OpenTaskCheckpointStore(task, "")
+	_, manifest, _, err := session.OpenTaskCheckpointStore(ctx, task, "")
 	return manifest.CheckpointID, err
 }

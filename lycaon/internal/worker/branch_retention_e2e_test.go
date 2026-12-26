@@ -406,7 +406,7 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	if !ok || restoredCheckpointID != origCheckpointID {
 		t.Fatalf("restored checkpoint id = %q (ok=%v), want %q", restoredCheckpointID, ok, origCheckpointID)
 	}
-	store, manifest, published, err := session.OpenTaskCheckpointStore(task, "")
+	store, manifest, published, err := session.OpenTaskCheckpointStore(t.Context(), task, "")
 	testutil.FailErr(t, "open task checkpoint", err)
 	if !published || len(manifest.Entries) != 1 || manifest.Entries[0].Path.Rel != "main.go" {
 		t.Fatalf("published=%v manifest=%+v", published, manifest)
@@ -535,7 +535,7 @@ func TestUnfinishedMaterializedWorkerGitAndEditsSurviveRelocatedArchiveWithTrunk
 	if !handled {
 		t.Fatal("expected materialized branch to publish checkpoint")
 	}
-	store, manifest, published, err := session.OpenTaskCheckpointStore(task, "")
+	store, manifest, published, err := session.OpenTaskCheckpointStore(t.Context(), task, "")
 	testutil.FailErr(t, "open published checkpoint", err)
 	if !published || len(manifest.Entries) != 1 || manifest.Entries[0].Path.Rel != "main.go" {
 		t.Fatalf("published=%v manifest=%+v", published, manifest)

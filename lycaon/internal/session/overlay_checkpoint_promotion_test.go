@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -209,7 +210,7 @@ func TestMultiRootCheckpointQualificationAndWorkspaceSync(t *testing.T) {
 	if len(changed) != 1 || changed[0] != "@docs/mod.txt" {
 		t.Fatalf("OverlayWorkspaceChangedPaths = %v, want [@docs/mod.txt]", changed)
 	}
-	testutil.FailErr(t, "SyncTaskCheckpointToWorkspace", session.SyncTaskCheckpointToWorkspace(task, roots))
+	testutil.FailErr(t, "SyncTaskCheckpointToWorkspace", session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots))
 	secBranchDir, err := projectroot.BranchDirForID("root-sec")
 	testutil.FailErr(t, "BranchDirForID", err)
 	syncedPath := filepath.Join(overlay, secBranchDir, "mod.txt")
@@ -244,7 +245,7 @@ func TestSyncTaskCheckpointBindsEntriesToTheBranchLayout(t *testing.T) {
 		publishCheckpointForSync(t, overlay, []layeredfs.RootSpec{{ID: "root-main", TrunkPath: primary, IsPrimary: true}}, func(core *layeredfs.Core) { write(t, core, "root-main") })
 		task := &api.WorkerTask{ID: "job-sync", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: overlay, WorkspaceRootID: "primary", Scope: &scope}
 		roots := []projectroot.RootRef{{ID: "root-main", Label: "root-main", Path: primary, IsPrimary: true}}
-		testutil.FailErr(t, "sync", session.SyncTaskCheckpointToWorkspace(task, roots))
+		testutil.FailErr(t, "sync", session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots))
 		if got, err := os.ReadFile(filepath.Join(overlay, "a.txt")); err != nil || string(got) != "worker\n" {
 			t.Fatalf("flat branch file = %q, %v", got, err)
 		}
@@ -257,7 +258,7 @@ func TestSyncTaskCheckpointBindsEntriesToTheBranchLayout(t *testing.T) {
 		}, func(core *layeredfs.Core) { write(t, core, "root-main") })
 		task := &api.WorkerTask{ID: "job-sync", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: overlay, WorkspaceRootID: "root-main", Scope: &scope}
 		roots := []projectroot.RootRef{{ID: "root-main", Label: "root-main", Path: primary, IsPrimary: true}, {ID: "root-sec", Label: "root-sec", Path: secondary}}
-		testutil.FailErr(t, "sync", session.SyncTaskCheckpointToWorkspace(task, roots))
+		testutil.FailErr(t, "sync", session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots))
 		dir, err := projectroot.BranchDirForID("root-main")
 		testutil.FailErr(t, "branch dir", err)
 		if got, err := os.ReadFile(filepath.Join(overlay, dir, "a.txt")); err != nil || string(got) != "worker\n" {
@@ -279,7 +280,7 @@ func TestSyncTaskCheckpointBindsEntriesToTheBranchLayout(t *testing.T) {
 		})
 		task := &api.WorkerTask{ID: "job-sync", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: overlay, WorkspaceRootID: "primary", Scope: &scope}
 		for range 2 {
-			testutil.FailErr(t, "sync", session.SyncTaskCheckpointToWorkspace(task, nil))
+			testutil.FailErr(t, "sync", session.SyncTaskCheckpointToWorkspace(t.Context(), task, nil))
 			if got, err := os.ReadFile(victim); err != nil || string(got) != "outside\n" {
 				t.Fatalf("sync escaped the branch: %q, %v", got, err)
 			}
@@ -293,7 +294,7 @@ func TestSyncTaskCheckpointBindsEntriesToTheBranchLayout(t *testing.T) {
 		publishCheckpointForSync(t, overlay, []layeredfs.RootSpec{{ID: "root-gone", TrunkPath: secondary}}, func(core *layeredfs.Core) { write(t, core, "root-gone") })
 		task := &api.WorkerTask{ID: "job-sync", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: overlay, WorkspaceRootID: "primary", Scope: &scope}
 		roots := []projectroot.RootRef{{ID: "root-main", Label: "root-main", Path: primary, IsPrimary: true}, {ID: "root-sec", Label: "root-sec", Path: t.TempDir()}}
-		if err := session.SyncTaskCheckpointToWorkspace(task, roots); !errors.Is(err, layeredfs.ErrInvalidRoot) {
+		if err := session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots); !errors.Is(err, layeredfs.ErrInvalidRoot) {
 			t.Fatalf("sync = %v, want ErrInvalidRoot", err)
 		}
 	})
@@ -352,7 +353,7 @@ func TestCheckpointPromotionUsesBoundPreviewAfterNewPublication(t *testing.T) {
 			testutil.FailErr(t, "publish reviewed checkpoint", err)
 			bindCheckpoint("cp-reviewed")
 			task := &api.WorkerTask{ID: "job-bound-preview", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: overlay, WorkspaceRootID: "primary"}
-			_, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(task, nil, "")
+			_, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(t.Context(), task, nil, "")
 			testutil.FailErr(t, "prepare reviewed checkpoint", err)
 			if !ok {
 				t.Fatal("published checkpoint was not selected")
@@ -367,7 +368,7 @@ func TestCheckpointPromotionUsesBoundPreviewAfterNewPublication(t *testing.T) {
 			if missing {
 				testutil.FailErr(t, "remove reviewed manifest", os.Remove(filepath.Join(store.RootDir(), "checkpoints", "cp-reviewed", "manifest.json")))
 			}
-			_, selected, _, ok, err := session.NewTaskCheckpointPromoter(task, nil, preview.CheckpointID)
+			_, selected, _, ok, err := session.NewTaskCheckpointPromoter(t.Context(), task, nil, preview.CheckpointID)
 			if missing {
 				if !ok || !errors.Is(err, checkpoint.ErrCheckpointNotFound) {
 					t.Fatalf("missing reviewed checkpoint fell back: selected=%q ok=%t err=%v", selected.CheckpointID, ok, err)
@@ -479,25 +480,25 @@ func TestEachRoundOpensItsOwnCheckpointInASharedLane(t *testing.T) {
 	}
 	bindCheckpoint("chk-round-2")
 	readErr := errors.New("round checkpoint read failed")
-	session.SetRoundCheckpoints(func(jobID string) (string, bool, error) {
+	session.SetRoundCheckpoints(func(_ context.Context, jobID string) (workerrecords.Round, bool, error) {
 		if jobID == "job-unreadable" {
-			return "", false, readErr
+			return workerrecords.Round{}, false, readErr
 		}
 		cp, ok := map[string]string{"job-1": "chk-round-1", "job-2": "chk-round-2"}[jobID]
-		return cp, ok, nil
+		return workerrecords.Round{JobID: jobID, CheckpointID: cp, SettledAt: "2026-01-01T00:00:00Z"}, ok, nil
 	})
 	t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
 	for job, want := range map[string]string{"job-1": "chk-round-1", "job-2": "chk-round-2", "job-roundless": "chk-round-2"} {
 		task := &api.WorkerTask{ID: job, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: lane, Scope: &scope}
-		_, manifest, ok, err := session.OpenTaskCheckpointStore(task, "")
+		_, manifest, ok, err := session.OpenTaskCheckpointStore(t.Context(), task, "")
 		testutil.FailErr(t, "open "+job, err)
 		if !ok || manifest.CheckpointID != want {
 			t.Fatalf("%s opened %q, want %q", job, manifest.CheckpointID, want)
 		}
 	}
 	unreadable := &api.WorkerTask{ID: "job-unreadable", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: lane, Scope: &scope}
-	if _, manifest, _, err := session.OpenTaskCheckpointStore(unreadable, ""); !errors.Is(err, readErr) {
+	if _, manifest, _, err := session.OpenTaskCheckpointStore(t.Context(), unreadable, ""); !errors.Is(err, readErr) {
 		t.Fatalf("unreadable round opened %q with err=%v, want %v", manifest.CheckpointID, err, readErr)
 	}
 	roots := []projectroot.RootRef{{ID: "primary", Label: "primary", Path: primary, IsPrimary: true}}
@@ -603,7 +604,7 @@ func TestSyncTaskCheckpointSkipsWhenMarkedAndRebuildsAfterClear(t *testing.T) {
 	roots := []projectroot.RootRef{{ID: "primary", Label: "primary", Path: primary, IsPrimary: true}}
 
 	applied := countAppliedEntries(t)
-	testutil.FailErr(t, "first sync", session.SyncTaskCheckpointToWorkspace(task, roots))
+	testutil.FailErr(t, "first sync", session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots))
 	if got := applied.Load(); got != int64(len(manifest.Entries)) {
 		t.Fatalf("first sync applied %d entries, want %d", got, len(manifest.Entries))
 	}
@@ -612,7 +613,7 @@ func TestSyncTaskCheckpointSkipsWhenMarkedAndRebuildsAfterClear(t *testing.T) {
 	}
 
 	applied.Store(0)
-	testutil.FailErr(t, "second sync", session.SyncTaskCheckpointToWorkspace(task, roots))
+	testutil.FailErr(t, "second sync", session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots))
 	if got := applied.Load(); got != 0 {
 		t.Fatalf("marked sync applied %d entries, want 0", got)
 	}
@@ -623,13 +624,13 @@ func TestSyncTaskCheckpointSkipsWhenMarkedAndRebuildsAfterClear(t *testing.T) {
 	}
 
 	applied.Store(0)
-	testutil.FailErr(t, "sync after clear", session.SyncTaskCheckpointToWorkspace(task, roots))
+	testutil.FailErr(t, "sync after clear", session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots))
 	if got := applied.Load(); got != int64(len(manifest.Entries)) {
 		t.Fatalf("sync after clear applied %d entries, want %d", got, len(manifest.Entries))
 	}
 
 	applied.Store(0)
-	testutil.FailErr(t, "sync after remark", session.SyncTaskCheckpointToWorkspace(task, roots))
+	testutil.FailErr(t, "sync after remark", session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots))
 	if got := applied.Load(); got != 0 {
 		t.Fatalf("sync after remark applied %d entries, want 0", got)
 	}
@@ -654,7 +655,7 @@ func TestSyncTaskCheckpointRebuildsWhenWorkspaceRemovedOrRecreatedAtSamePath(t *
 	roots := []projectroot.RootRef{{ID: "primary", Label: "primary", Path: primary, IsPrimary: true}}
 
 	applied := countAppliedEntries(t)
-	testutil.FailErr(t, "initial sync", session.SyncTaskCheckpointToWorkspace(task, roots))
+	testutil.FailErr(t, "initial sync", session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots))
 	if !session.WorkspaceAtCheckpointForTest(task, "chk-recreate") {
 		t.Fatal("expected mark after initial sync")
 	}
@@ -665,7 +666,7 @@ func TestSyncTaskCheckpointRebuildsWhenWorkspaceRemovedOrRecreatedAtSamePath(t *
 		t.Fatal("WorkspaceAtCheckpoint = true after workspace removal")
 	}
 	applied.Store(0)
-	testutil.FailErr(t, "rebuild after removal", session.SyncTaskCheckpointToWorkspace(task, roots))
+	testutil.FailErr(t, "rebuild after removal", session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots))
 	if got := applied.Load(); got != int64(len(manifest.Entries)) {
 		t.Fatalf("rebuild after removal applied %d entries, want %d", got, len(manifest.Entries))
 	}
@@ -677,7 +678,7 @@ func TestSyncTaskCheckpointRebuildsWhenWorkspaceRemovedOrRecreatedAtSamePath(t *
 		t.Fatal("WorkspaceAtCheckpoint = true after workspace directory recreated at same path")
 	}
 	applied.Store(0)
-	testutil.FailErr(t, "rebuild after recreate", session.SyncTaskCheckpointToWorkspace(task, roots))
+	testutil.FailErr(t, "rebuild after recreate", session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots))
 	if got := applied.Load(); got != int64(len(manifest.Entries)) {
 		t.Fatalf("rebuild after recreate applied %d entries, want %d", got, len(manifest.Entries))
 	}
@@ -693,7 +694,7 @@ func TestSyncTaskCheckpointRebuildsWhenWorkspaceRemovedOrRecreatedAtSamePath(t *
 		t.Fatal("WorkspaceAtCheckpoint = true after workspace recreated with decoy content")
 	}
 	applied.Store(0)
-	testutil.FailErr(t, "rebuild after decoy recreate", session.SyncTaskCheckpointToWorkspace(task, roots))
+	testutil.FailErr(t, "rebuild after decoy recreate", session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots))
 	if got := applied.Load(); got != int64(len(manifest.Entries)) {
 		t.Fatalf("rebuild after decoy recreate applied %d entries, want %d", got, len(manifest.Entries))
 	}
@@ -702,7 +703,7 @@ func TestSyncTaskCheckpointRebuildsWhenWorkspaceRemovedOrRecreatedAtSamePath(t *
 	}
 	// Following sync should skip again.
 	applied.Store(0)
-	testutil.FailErr(t, "skip after rebuild", session.SyncTaskCheckpointToWorkspace(task, roots))
+	testutil.FailErr(t, "skip after rebuild", session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots))
 	if got := applied.Load(); got != 0 {
 		t.Fatalf("sync after rebuild applied %d entries, want 0", got)
 	}
@@ -736,7 +737,7 @@ func TestSyncTaskCheckpointInterruptedSwitchABForcesRebuildForA(t *testing.T) {
 
 	// Establish workspace cleanly at checkpoint A and verify it is marked.
 	bind("chk-A")
-	testutil.FailErr(t, "sync A", session.SyncTaskCheckpointToWorkspace(task, roots))
+	testutil.FailErr(t, "sync A", session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots))
 	if !session.WorkspaceAtCheckpointForTest(task, "chk-A") {
 		t.Fatal("expected workspace marked at chk-A")
 	}
@@ -752,7 +753,7 @@ func TestSyncTaskCheckpointInterruptedSwitchABForcesRebuildForA(t *testing.T) {
 		}
 		return errPartial
 	})
-	err := session.SyncTaskCheckpointToWorkspace(task, roots)
+	err := session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots)
 	restoreFail()
 	if !errors.Is(err, errPartial) {
 		t.Fatalf("switch A->B error = %v, want %v", err, errPartial)
@@ -774,7 +775,7 @@ func TestSyncTaskCheckpointInterruptedSwitchABForcesRebuildForA(t *testing.T) {
 	// A later request for A MUST force a full rebuild and restore exact checkpoint A bytes.
 	bind("chk-A")
 	applied := countAppliedEntries(t)
-	testutil.FailErr(t, "rebuild A after failed B", session.SyncTaskCheckpointToWorkspace(task, roots))
+	testutil.FailErr(t, "rebuild A after failed B", session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots))
 	if got := applied.Load(); got != int64(len(manifestA.Entries)) {
 		t.Fatalf("request for A after interrupted A->B applied %d entries, want full rebuild %d", got, len(manifestA.Entries))
 	}
@@ -788,7 +789,7 @@ func TestSyncTaskCheckpointInterruptedSwitchABForcesRebuildForA(t *testing.T) {
 	}
 	// Once rebuilt cleanly, subsequent A sync skips.
 	applied.Store(0)
-	testutil.FailErr(t, "subsequent A sync", session.SyncTaskCheckpointToWorkspace(task, roots))
+	testutil.FailErr(t, "subsequent A sync", session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots))
 	if got := applied.Load(); got != 0 {
 		t.Fatalf("subsequent A sync applied %d entries, want 0", got)
 	}
@@ -829,7 +830,7 @@ func TestSyncTaskCheckpointConcurrentAccessSerializesMarkAndSync(t *testing.T) {
 					}
 				}
 				_ = session.WorkspaceAtCheckpointForTest(task, "chk-conc-A")
-				if err := session.SyncTaskCheckpointToWorkspace(task, roots); err != nil {
+				if err := session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots); err != nil {
 					t.Errorf("concurrent sync: %v", err)
 				}
 			}
@@ -837,7 +838,7 @@ func TestSyncTaskCheckpointConcurrentAccessSerializesMarkAndSync(t *testing.T) {
 	}
 	wg.Wait()
 
-	testutil.FailErr(t, "final sync", session.SyncTaskCheckpointToWorkspace(task, roots))
+	testutil.FailErr(t, "final sync", session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots))
 	if raw, err := os.ReadFile(filepath.Join(overlay, "shared.txt")); err != nil || string(raw) != "conc-A\n" {
 		t.Fatalf("shared.txt after concurrent sync = %q, %v", raw, err)
 	}
@@ -870,7 +871,7 @@ func TestSyncTaskCheckpointRestartInvalidatesSurvivingWorkspaceWithMutatedNonAnc
 	roots := []projectroot.RootRef{{ID: "primary", Label: "primary", Path: primary, IsPrimary: true}}
 
 	applied := countAppliedEntries(t)
-	testutil.FailErr(t, "initial sync", session.SyncTaskCheckpointToWorkspace(task, roots))
+	testutil.FailErr(t, "initial sync", session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots))
 	if !session.WorkspaceAtCheckpointForTest(task, "chk-restart") {
 		t.Fatal("expected workspace marked before restart")
 	}
@@ -886,7 +887,7 @@ func TestSyncTaskCheckpointRestartInvalidatesSurvivingWorkspaceWithMutatedNonAnc
 	}
 
 	applied.Store(0)
-	testutil.FailErr(t, "sync after restart", session.SyncTaskCheckpointToWorkspace(task, roots))
+	testutil.FailErr(t, "sync after restart", session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots))
 	if got := applied.Load(); got != int64(len(manifest.Entries)) {
 		t.Fatalf("sync after restart applied %d entries, want full rebuild %d", got, len(manifest.Entries))
 	}
@@ -895,7 +896,7 @@ func TestSyncTaskCheckpointRestartInvalidatesSurvivingWorkspaceWithMutatedNonAnc
 	}
 
 	applied.Store(0)
-	testutil.FailErr(t, "second sync after restart", session.SyncTaskCheckpointToWorkspace(task, roots))
+	testutil.FailErr(t, "second sync after restart", session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots))
 	if got := applied.Load(); got != 0 {
 		t.Fatalf("second sync after restart applied %d entries, want 0", got)
 	}
@@ -927,7 +928,7 @@ func TestSyncTaskCheckpointRefusesMutationOnNonENOENTInvalidationFailure(t *test
 	roots := []projectroot.RootRef{{ID: "primary", Label: "primary", Path: primary, IsPrimary: true}}
 
 	bind("chk-inval-A")
-	testutil.FailErr(t, "sync A", session.SyncTaskCheckpointToWorkspace(task, roots))
+	testutil.FailErr(t, "sync A", session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots))
 	if !session.WorkspaceAtCheckpointForTest(task, "chk-inval-A") {
 		t.Fatal("expected mark at chk-inval-A")
 	}
@@ -941,7 +942,7 @@ func TestSyncTaskCheckpointRefusesMutationOnNonENOENTInvalidationFailure(t *test
 	// Switching to B must fail before mutating any workspace file.
 	bind("chk-inval-B")
 	applied := countAppliedEntries(t)
-	if err := session.SyncTaskCheckpointToWorkspace(task, roots); err == nil {
+	if err := session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots); err == nil {
 		t.Fatal("expected SyncTaskCheckpointToWorkspace to fail on non-ENOENT mark removal error")
 	}
 	if got := applied.Load(); got != 0 {
@@ -960,7 +961,7 @@ func TestSyncTaskCheckpointRefusesMutationOnNonENOENTInvalidationFailure(t *test
 	// Once permissions are restored, requesting A forces a full rebuild.
 	testutil.FailErr(t, "restore mark dir perms", os.Chmod(markDir, 0o700))
 	applied.Store(0)
-	testutil.FailErr(t, "rebuild A after restore", session.SyncTaskCheckpointToWorkspace(task, roots))
+	testutil.FailErr(t, "rebuild A after restore", session.SyncTaskCheckpointToWorkspace(t.Context(), task, roots))
 	if got := applied.Load(); got != int64(len(manifestA.Entries)) {
 		t.Fatalf("rebuild A applied %d entries, want %d", got, len(manifestA.Entries))
 	}

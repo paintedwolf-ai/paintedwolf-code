@@ -23,35 +23,24 @@ func RevalidateTaskCheckpointPreview(ctx context.Context, task *api.WorkerTask, 
 	if task == nil || bound == nil {
 		return nil
 	}
-	store, _, promoter, ok, err := NewTaskCheckpointPromoter(task, roots, bound.CheckpointID)
+	_, _, promoter, ok, err := NewTaskCheckpointPromoter(ctx, task, roots, bound.CheckpointID)
 	if err != nil || !ok {
 		return err
 	}
 	// A worker has one durable promotion completion. Refresh review before applying
 	// a superseded checkpoint rather than marking newer, unreviewed work merged.
 	// The recovery store is shared, so only the branch's own record can name its newest checkpoint.
-	latest, err := taskLatestCheckpointID(task, store)
+	_, latest, found, err := taskBranchCheckpoint(ctx, task)
 	if err != nil {
 		return err
 	}
-	if latest != bound.CheckpointID {
+	if !found || latest != bound.CheckpointID {
 		return checkpoint.ErrStalePreviewCheckpointChanged
 	}
 	if err := context.Cause(ctx); err != nil {
 		return err
 	}
 	return promoter.RevalidatePreviewTargets(bound)
-}
-
-func taskLatestCheckpointID(task *api.WorkerTask, store *checkpoint.Store) (string, error) {
-	_, published, ok, err := taskBranchCheckpoint(task)
-	if err != nil {
-		return "", err
-	}
-	if ok {
-		return published, nil
-	}
-	return store.LatestCheckpointID()
 }
 
 // taskPrimaryRoot names the root that holds a task's top-level checkpoint Git refs: the project's
@@ -98,8 +87,8 @@ func TargetRootsForTaskCheckpoint(task *api.WorkerTask, roots []projectroot.Root
 }
 
 // NewTaskCheckpointPromoter creates a checkpoint.Promoter bound to task's published checkpoint store and target roots.
-func NewTaskCheckpointPromoter(task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) (*checkpoint.Store, checkpoint.Manifest, *checkpoint.Promoter, bool, error) {
-	store, manifest, ok, err := OpenTaskCheckpointStore(task, checkpointID)
+func NewTaskCheckpointPromoter(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) (*checkpoint.Store, checkpoint.Manifest, *checkpoint.Promoter, bool, error) {
+	store, manifest, ok, err := OpenTaskCheckpointStore(ctx, task, checkpointID)
 	if err != nil || !ok {
 		return nil, checkpoint.Manifest{}, nil, ok, err
 	}
@@ -118,11 +107,11 @@ func NewTaskCheckpointPromoter(task *api.WorkerTask, roots []projectroot.RootRef
 
 // SyncTaskCheckpointToWorkspace rehydrates task.WorkspaceRoot from the published
 // checkpoint manifest, in the layout promotion reads through PromoteRoots.
-func SyncTaskCheckpointToWorkspace(task *api.WorkerTask, roots []projectroot.RootRef) error {
+func SyncTaskCheckpointToWorkspace(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) error {
 	if task == nil {
 		return nil
 	}
-	store, manifest, hasCP, err := OpenTaskCheckpointStore(task, "")
+	store, manifest, hasCP, err := OpenTaskCheckpointStore(ctx, task, "")
 	if err != nil || !hasCP {
 		return err
 	}
@@ -299,7 +288,7 @@ func CheckpointResolutions(task *api.WorkerTask, manifest checkpoint.Manifest, r
 // ApplyTaskCheckpoint joins checkpoint and Git ref effects to the promotion transaction, with the
 // choices made for its paths.
 func ApplyTaskCheckpoint(ctx context.Context, txn *checkpoint.Transaction, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, choices map[string]checkpoint.ConflictResolution) error {
-	store, manifest, promoter, ok, err := NewTaskCheckpointPromoter(task, roots, checkpointID)
+	store, manifest, promoter, ok, err := NewTaskCheckpointPromoter(ctx, task, roots, checkpointID)
 	if err != nil || !ok {
 		return err
 	}

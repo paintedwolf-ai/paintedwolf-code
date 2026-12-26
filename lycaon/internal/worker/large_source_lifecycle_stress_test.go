@@ -77,7 +77,7 @@ func TestStressMountedSparseWorkerLifecycleOverALargeSource(t *testing.T) {
 	started = time.Now()
 	completed := fixture.completeWithChange(t, task, func() {})
 	t.Logf("checkpoint elapsed=%s", time.Since(started))
-	_, manifest, published, err := session.OpenTaskCheckpointStore(completed, "")
+	_, manifest, published, err := session.OpenTaskCheckpointStore(t.Context(), completed, "")
 	testutil.FailErr(t, "scale checkpoint", err)
 	if !published || len(manifest.Entries) != 1 || manifest.Entries[0].Path.Rel != name {
 		t.Fatal("checkpoint scope differs from the single authored file")
@@ -125,7 +125,7 @@ func TestStressMounted3500FileResultPreviewAndPromoteApplyZeroEntries(t *testing
 	completed := fixture.completeWithChange(t, task, func() {})
 	t.Logf("complete_3500_files elapsed=%s", time.Since(completeStart))
 
-	_, manifest, published, err := session.OpenTaskCheckpointStore(completed, "")
+	_, manifest, published, err := session.OpenTaskCheckpointStore(t.Context(), completed, "")
 	testutil.FailErr(t, "open 3500-file checkpoint", err)
 	if !published || len(manifest.Entries) < fileCount {
 		t.Fatalf("checkpoint entries = %d, published = %v, want >= %d", len(manifest.Entries), published, fileCount)

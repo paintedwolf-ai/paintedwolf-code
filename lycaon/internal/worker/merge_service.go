@@ -173,7 +173,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 		AgentType: task.AgentType,
 	}
 	opts := promoteOutputOpts{Detail: detail}
-	checkpointID, err := promotionCheckpointID(task, nil)
+	checkpointID, err := promotionCheckpointID(ctx, task, nil)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}

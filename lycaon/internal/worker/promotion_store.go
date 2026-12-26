@@ -124,7 +124,7 @@ func (p *PromotionStore) ReleaseDisposedBranch(ctx context.Context, jobID string
 	if p == nil || p.store == nil {
 		return fmt.Errorf("promotion store not configured")
 	}
-	if err := p.store.releaseDisposedBranch(ctx, jobID, remove); err != nil {
+	if err := p.store.ReleaseDisposedBranch(ctx, jobID, remove); err != nil {
 		return err
 	}
 	p.changes.byID(ctx, jobID)

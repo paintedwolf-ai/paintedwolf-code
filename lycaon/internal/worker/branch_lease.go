@@ -414,7 +414,7 @@ func (s *MergeService) holdBranch(ctx context.Context, jobID string) (*BranchLea
 	task, exists := s.Queue.Get(jobID)
 	checkpointed := exists && task != nil && session.CheckpointStoreDirForTask(task) != ""
 	if checkpointed {
-		if err := session.SyncTaskCheckpointToWorkspace(task, s.taskRootRefs(ctx, task)); err != nil {
+		if err := session.SyncTaskCheckpointToWorkspace(ctx, task, s.taskRootRefs(ctx, task)); err != nil {
 			return nil, fmt.Errorf("rehydrate checkpoint branch: %w", err)
 		}
 	}

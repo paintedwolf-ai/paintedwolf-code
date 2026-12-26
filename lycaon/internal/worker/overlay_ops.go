@@ -102,7 +102,7 @@ func (s *MergeService) preparePromoteOverlayPlans(
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
 	expanded = append(expanded, kept...)
-	callerResolutions := closeDroppedDirectories(work, in.Resolutions, expanded, allowed)
+	callerResolutions := closeDroppedDirectories(ctx, work, in.Resolutions, expanded, allowed)
 	assessment, err := s.assessPromoteOverlay(ctx, work, callerResolutions, choices)
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
@@ -349,7 +349,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 		lease.Release()
 		return promoteWork{}, err
 	}
-	checkpointID, err := promotionCheckpointID(task, review)
+	checkpointID, err := promotionCheckpointID(ctx, task, review)
 	if err != nil {
 		lease.Release()
 		return promoteWork{}, err
