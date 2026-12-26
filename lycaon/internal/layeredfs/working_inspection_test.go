@@ -110,6 +110,15 @@ func TestDisconnectedUnlinkSurvivesCompaction(t *testing.T) {
 	testutil.FailErr(t, "compact", resumed.wal.writeSnapshot(snap))
 	testutil.FailErr(t, "disconnect", resumed.ReleaseView())
 	assertChanges(want)
+	snapshot := filepath.Join(f.backing, "journal", workingSnapshotName)
+	testutil.FailErr(t, "move snapshot", os.Rename(snapshot, snapshot+".saved"))
+	testutil.FailErr(t, "block snapshot", os.Mkdir(snapshot, 0o700))
+	if changes, paths, err := ReadWorkingChanges(f.backing); err == nil || changes != nil || paths != nil {
+		t.Fatalf("unreadable compacted snapshot: changes=%v paths=%v err=%v", changes, paths, err)
+	}
+	testutil.FailErr(t, "unblock snapshot", os.Remove(snapshot))
+	testutil.FailErr(t, "restore snapshot", os.Rename(snapshot+".saved", snapshot))
+	assertChanges(want)
 	testutil.FailErr(t, "add unknown file", os.WriteFile(filepath.Join(f.backing, "working", "work-99999999"), nil, 0o600))
 	if _, _, err := ReadWorkingChanges(f.backing); !errors.Is(err, ErrWorkingStateUnusable) {
 		t.Fatalf("unknown working file: %v", err)

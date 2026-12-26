@@ -74,6 +74,46 @@ func TestWorkerFolderSettlement(t *testing.T) {
 	}
 }
 
+func TestCancelCapturesModeAfterPublication(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(map[bool]string{true: "restart", false: "direct"}[restart], func(t *testing.T) {
+			ctx := t.Context()
+			f := newEngineFixture(t)
+			task := f.claimDefaultWorker()
+			root := task.WorkspaceRoot
+			path := filepath.Join(root, "app.txt")
+			testutil.FailErr(t, "edit", os.WriteFile(path, []byte("published"), 0o644))
+			first, err := workspace.PublishBranchCheckpoint(ctx, f.stateRoot, root)
+			testutil.FailErr(t, "publish", err)
+			if first == "" {
+				t.Fatal("missing publication")
+			}
+			testutil.FailErr(t, "change mode", os.Chmod(path, 0o751))
+			if restart {
+				testutil.FailErr(t, "settle", f.engine.Workspace.SettleBranchRuntime(ctx, root, nil))
+				testutil.FailErr(t, "restart", f.boot().RecoverWorkerViews(ctx))
+			}
+			testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(ctx, task.ID, nil))
+			got, ok, err := f.engine.Tasks.ReadTask(ctx, task.ID)
+			if err != nil || !ok || got.Status != api.WorkerStatusCanceled || got.WorkspaceRoot != root {
+				t.Fatalf("canceled job: %+v err=%v", got, err)
+			}
+			_, id, err := workspace.ReadBranchCheckpoint(root)
+			if err != nil || id == "" || id == first {
+				t.Fatalf("mode change not published: first=%s final=%s err=%v", first, id, err)
+			}
+			m, err := checkpointStore(f).LoadManifest(id)
+			testutil.FailErr(t, "read canceled changes", err)
+			for _, entry := range m.Entries {
+				if entry.Path == primaryPath && entry.Final.Mode.Perm() == 0o751 {
+					return
+				}
+			}
+			t.Fatalf("missing executable mode: %+v", m.Entries)
+		})
+	}
+}
+
 func TestDispositionCoversOnlyPublishedWork(t *testing.T) {
 	for _, status := range []string{"merged", "rejected"} {
 		for _, restart := range []string{"direct", "restart"} {
