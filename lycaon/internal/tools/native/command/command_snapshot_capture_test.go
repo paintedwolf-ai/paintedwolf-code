@@ -179,3 +179,38 @@ func TestCommandSnapshotCaptureUnderControlPlaneSessionScratch(t *testing.T) {
 		t.Fatal("expected captured visual artifact")
 	}
 }
+
+func TestSnapshotCaptureUsesChosenFolder(t *testing.T) {
+	for _, cwd := range []string{"sub", "sub "} {
+		t.Run("cwd-"+cwd, func(t *testing.T) {
+			cmd, _ := newCommandTool(t)
+			root := t.TempDir()
+			tc := commandToolContext(root, "test", "")
+			tc.Host.SessionScratchDir = t.TempDir()
+			tc.Effects.Out = &tools.ToolInvocationOut{}
+			for _,name := range []string{"sub", "sub "} {
+				testutil.FailErr(t, "make project folder", os.Mkdir(filepath.Join(root,name), 0755))
+				testutil.FailErr(t, "seed marker", os.WriteFile(filepath.Join(root,name,"marker"), []byte("original"), 0644))
+			}
+			script := filepath.Join(root,"capture.sh")
+			png := filepath.Join(root,"capture.png")
+			testutil.FailErr(t, "seed snapshot", os.WriteFile(png, testPNGBytes, 0644))
+			testutil.FailErr(t, "write capture", os.WriteFile(script, []byte("#!/bin/sh\npwd\ncp \""+png+"\" \"$APP_SNAPSHOT\"\n"), 0755))
+			args := map[string]any{"command":"/bin/sh "+script+" > 'marker'", "cwd":cwd, "snapshot_capture":map[string]any{}}
+			var reviews []string
+			tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+				for _, c := range changes { reviews = append(reviews, c.Path+"=>"+c.Preview.Path) }
+				return nil
+			}
+			result, err := cmd.Run(t.Context(),args,tc)
+			for _,name := range []string{"sub", "sub "} {
+				got,readErr := os.ReadFile(filepath.Join(root,name,"marker"))
+				want := "original"
+				if name==cwd { want=filepath.Join(root,cwd)+"\n" }
+				if err!=nil||readErr!=nil||string(got)!=want {
+					t.Errorf("cwd=%q marker in %q body=%q want=%q read=%v run=%v review=%q result=%s",cwd,name,got,want,readErr,err,reviews,result)
+				}
+			}
+		})
+	}
+}
