@@ -1,6 +1,7 @@
 package workerruntime
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -81,9 +83,7 @@ func TestRestartSettlesMountedRoundByItsRecordedFolder(t *testing.T) {
 				if len(idents) != 1 || len(unresolvedClaims(t, engine, branch)) != 1 {
 					t.Fatal("lost custody of a live mount")
 				}
-				if !row.CancelRequestedAt.Valid || row.Status != string(api.WorkerStatusRunning) {
-					t.Fatalf("unresolved round status %s, stop requested %v", row.Status, row.CancelRequestedAt.Valid)
-				}
+				f.checkHeldRound(task, other)
 				return
 			}
 			records, err := engine.Recovery.ListInterruptedRecords(branch)
@@ -95,5 +95,48 @@ func TestRestartSettlesMountedRoundByItsRecordedFolder(t *testing.T) {
 				t.Fatalf("round without a checkpoint still %s", row.Status)
 			}
 		})
+	}
+}
+
+func (f *engineFixture) checkHeldRound(task *api.WorkerTask, other string) {
+	t := f.t
+	t.Helper()
+	ctx := t.Context()
+	q := f.engine.Queue
+	if _, held := workspace.BranchHeld(task.WorkspaceRoot); !held {
+		t.Fatal("unresolved mount is not held")
+	}
+	_, err := f.database.ExecContext(ctx, `UPDATE worker_jobs SET lease_expires_at = '2001-01-01T00:00:00Z' WHERE id = ?`, task.ID)
+	testutil.FailErr(t, "expire old claim", err)
+	_, err = q.RecoverExpiredClaims(ctx)
+	testutil.FailErr(t, "recover expired claim", err)
+	req := worker.ClaimRequest{ProjectID: task.ProjectID, ClaimedBy: "next", ExecutionTarget: api.ExecutionTargetLocal}
+	next, err := q.ClaimNext(ctx, req)
+	testutil.FailErr(t, "claim independent job", err)
+	if next.ID != other {
+		t.Fatalf("claimed %s while mount unresolved", next.ID)
+	}
+	if _, err := q.ClaimNext(ctx, req); !errors.Is(err, worker.ErrNoPendingJobs) {
+		t.Fatalf("claim while mount unresolved: %v", err)
+	}
+	f.script.set(adapter.ConnectionDetached)
+	_, err = workspace.RecoverHeldBranches(ctx)
+	testutil.FailErr(t, "settle detached mount", err)
+	if _, held := workspace.BranchHeld(task.WorkspaceRoot); held {
+		t.Fatal("still held after detaching")
+	}
+	records, err := f.engine.Recovery.ListInterruptedRecords(string(enginepaths.BranchNameOf(task.WorkspaceRoot)))
+	testutil.FailErr(t, "read preserved changes after detaching", err)
+	if len(records) != 1 || !quarantineHolds(t, records[0].QuarantineDir, "only-copy\n") {
+		t.Errorf("missing interrupted work after detaching: %+v", records)
+	}
+	next, err = q.ClaimNext(ctx, req)
+	if errors.Is(err, worker.ErrNoPendingJobs) {
+		return
+	}
+	testutil.FailErr(t, "claim after detaching", err)
+	bound, err := q.Branches.ClaimWorkerBranch(ctx, next.ID)
+	if err == nil && !workspace.BranchTreePresent(bound.WorkspaceRoot) {
+		t.Fatalf("job %s received an absent folder after detaching", next.ID)
 	}
 }
