@@ -36,9 +36,25 @@ func (r *toggleJobReader) ReadTask(_ context.Context, id string) (*api.WorkerTas
 	return t, ok, nil
 }
 
-// One failed read at the opening of a turn, then a good read: both the quiet-worker
-// round notice and the finished-result notice stay queued and are delivered once each.
 func TestFailedReadAtTurnOpeningPreservesRoundAndFinishedNotices(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		order []anchor.ID
+		ended bool
+	}{
+		{"quiet alone", []anchor.ID{anchor.WorkerRoundNotice}, false},
+		{"round ended", []anchor.ID{anchor.WorkerRoundNotice}, true},
+		{"quiet first", []anchor.ID{anchor.WorkerRoundNotice, anchor.WorkerTaskFinished}, false},
+		{"completion first", []anchor.ID{anchor.WorkerTaskFinished, anchor.WorkerRoundNotice}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkNoticesAcrossReadFailure(t, tc.order, tc.ended)
+		})
+	}
+}
+
+func checkNoticesAcrossReadFailure(t *testing.T, order []anchor.ID, ended bool) {
+	t.Helper()
 	const (
 		sessionID = "coord-session"
 		quietJob  = "job-quiet"
@@ -109,25 +125,23 @@ func TestFailedReadAtTurnOpeningPreservesRoundAndFinishedNotices(t *testing.T) {
 	svc.Bind(kicks, anchor.NewBus(kicks))
 	testutil.FailErr(t, "install anchor registry", svc.InstallAnchorRegistry())
 
-	// Queue both the finished-result notice and the quiet-worker round notice.
-	svc.Emit(ctx, sessionID, anchor.WorkerTaskFinished, results.EnvelopeForTerminal(ctx, sessionID, doneJob))
 	quietFacts := kick.WorkerRoundNoticeFacts{
 		JobID:     quietJob,
 		Worker:    "scout",
 		AgentType: "explorer",
 		Kind:      kick.RoundNoticeQuiet,
 	}
-	svc.Emit(ctx, sessionID, anchor.WorkerRoundNotice, anchor.Envelope{
-		Subject:           quietJob,
-		WorkerRoundNotice: &quietFacts,
-	})
-
-	wantIDs := []string{
-		anchor.InformRender(anchor.WorkerTaskFinished),
-		anchor.InformRender(anchor.WorkerRoundNotice),
+	var wantIDs, wantSignals []string
+	for _, notice := range order {
+		if notice == anchor.WorkerRoundNotice {
+			svc.Emit(ctx, sessionID, notice, anchor.Envelope{Subject: quietJob, WorkerRoundNotice: &quietFacts})
+		} else {
+			svc.Emit(ctx, sessionID, notice, results.EnvelopeForTerminal(ctx, sessionID, doneJob))
+		}
+		wantIDs = append(wantIDs, anchor.InformRender(notice))
+		wantSignals = append(wantSignals, notice.String())
 	}
 
-	// Turn 1 opening with a failed read: prune must keep both notices, and staging must not drop them.
 	if got := svc.PendingIDs(ctx, sessionID); !slices.Equal(got, wantIDs) {
 		t.Fatalf("PendingIDs on failed read = %v, want %v", got, wantIDs)
 	}
@@ -138,17 +152,19 @@ func TestFailedReadAtTurnOpeningPreservesRoundAndFinishedNotices(t *testing.T) {
 		t.Fatalf("delivered %d messages during failed read, want 0", len(delivered))
 	}
 
-	// Turn 2 opening with a good read: both notices are still queued and delivered once each.
 	jobs.err = nil
+	if ended {
+		jobs.tasks[quietJob].Status = api.WorkerStatusComplete
+		wantIDs, wantSignals = nil, nil
+	}
 	if got := svc.PendingIDs(ctx, sessionID); !slices.Equal(got, wantIDs) {
 		t.Fatalf("PendingIDs after read recovery = %v, want %v", got, wantIDs)
 	}
 	testutil.FailErr(t, "DeliverPending after recovery", svc.DeliverPending(ctx, sessionID))
-	if len(delivered) != 2 {
-		t.Fatalf("delivered %d messages after recovery, want 2", len(delivered))
+	var gotSignals []string
+	for _, message := range delivered {
+		gotSignals = append(gotSignals, message.HostSignalID)
 	}
-	gotSignals := []string{delivered[0].HostSignalID, delivered[1].HostSignalID}
-	wantSignals := []string{anchor.WorkerTaskFinished.String(), anchor.WorkerRoundNotice.String()}
 	if !slices.Equal(gotSignals, wantSignals) {
 		t.Fatalf("delivered signals = %v, want %v", gotSignals, wantSignals)
 	}
@@ -158,7 +174,7 @@ func TestFailedReadAtTurnOpeningPreservesRoundAndFinishedNotices(t *testing.T) {
 		t.Fatalf("PendingIDs after delivery = %v, want empty", got)
 	}
 	testutil.FailErr(t, "DeliverPending second pass", svc.DeliverPending(ctx, sessionID))
-	if len(delivered) != 2 {
-		t.Fatalf("delivered %d messages after second pass, want 2", len(delivered))
+	if len(delivered) != len(wantSignals) {
+		t.Fatalf("delivered %d messages after second pass, want %d", len(delivered), len(wantSignals))
 	}
 }
