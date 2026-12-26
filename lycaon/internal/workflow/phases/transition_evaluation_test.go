@@ -321,6 +321,10 @@ func faultsOf(t *testing.T, route transitionRoute) []transitionFault {
 		for _, leaf := range expressionLeaves(t, route.edge.When) {
 			add("edge "+leaf, "leaf", withholdLeaf(leaf), workflowphases.ReasonTargetEntryUnmet)
 		}
+		if route.target != "" {
+			add("entry", "entry", withholdLeaf(entryLeaf), workflowphases.ReasonTargetEntryUnmet)
+			add("entry read", "entry", func(c *transitionCase) { c.leaves.failed[entryLeaf] = errInjectedRead }, workflowphases.ReasonEvaluationFailed)
+		}
 		return faults
 	case !route.auto:
 		add("open request", "input", func(c *transitionCase) {

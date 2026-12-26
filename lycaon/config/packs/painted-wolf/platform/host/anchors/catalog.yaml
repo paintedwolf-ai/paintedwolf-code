@@ -78,7 +78,7 @@ anchors:
 
   - id: phase.advanced
     title: Phase advanced
-    description: Host auto-advances workflow phase (fallback when no on_reenter.reenter_leg).
+    description: Host auto-advances workflow phase (fallback when no on_reenter.reenter_leg) or hands off a phase whose host advance failed.
     trigger_class: workflow_event
     surface: phase
     planes: [inform]
@@ -86,6 +86,8 @@ anchors:
     envelope:
       vars:
         gate_obligations: { type: "object[]" }
+        advance_held: { type: bool }
+        advance_held_phase: { type: string }
 
   - id: phase.entered
     title: Phase entered
