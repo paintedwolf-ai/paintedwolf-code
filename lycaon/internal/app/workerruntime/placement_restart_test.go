@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -22,10 +23,12 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testvolume"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func restartFixture(t *testing.T, project string) *engineFixture {
@@ -97,6 +100,39 @@ func TestOfflineWorkerStartup(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, journal) || !reflect.DeepEqual(before, after) {
 		t.Fatalf("offline custody changed: journal=%+v err=%v connections=%+v", got, err, after)
 	}
+}
+
+func TestChangedPreparationReportsTheRetainedFolder(t *testing.T) {
+	ctx := t.Context()
+	f := restartFixture(t, t.TempDir())
+	testdbseed.InsertSessionWithRoot(t, f.database, "parent", testdbseed.DefaultProjectID, f.project)
+	id, err := f.engine.Queue.Enqueue(ctx, api.WorkerTask{
+		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.project, WorkspaceRootID: fixtureRootID,
+		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, AgentType: "implementer", Prompt: "Edit", Brief: "Edit",
+	})
+	testutil.FailErr(t, "enqueue", err)
+	root := seedPreparation(t, f, id, "changed", false)
+	next := f.boot()
+	task, err := next.Queue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim job", err)
+	if task == nil || task.ID != id {
+		t.Fatalf("expected job %s, got %+v", id, task)
+	}
+	_, claimErr := next.Queue.Branches.ClaimWorkerBranch(ctx, id)
+	if !errors.Is(claimErr, workspace.ErrBranchRetained) {
+		t.Fatalf("changed folder accepted: %v", claimErr)
+	}
+	var notified string
+	next.Queue.SetRoundDeliveryHooks(nil, func(_ context.Context, parent string) { notified = parent })
+	won, err := next.Queue.Fail(ctx, task, claimErr)
+	testutil.FailErr(t, "settle refused claim", err)
+	pending, err := next.Tasks.ListPendingOutcomes(ctx)
+	testutil.FailErr(t, "read coordinator outcomes", err)
+	if !won || notified != "parent" || len(pending) != 1 || pending[0].ID != id || pending[0].ParentSessionID != notified ||
+		pending[0].Status != api.WorkerStatusFailed || !strings.Contains(pending[0].Error, root) {
+		t.Fatalf("won=%v notified=%q outcomes=%+v", won, notified, pending)
+	}
+	assertBranchBytes(t, root, "interrupted")
 }
 
 func TestWorkerPreparationRestart(t *testing.T) {
