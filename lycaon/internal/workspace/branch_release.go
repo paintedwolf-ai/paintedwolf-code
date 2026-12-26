@@ -16,6 +16,7 @@ import (
 type folderRelease struct {
 	Identity string `json:"identity"`
 	Digest   string `json:"digest"`
+	Evicted  bool   `json:"evicted,omitempty"`
 }
 
 type verifiedTree struct{ root, identity string }
