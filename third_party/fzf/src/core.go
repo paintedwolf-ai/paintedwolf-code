@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/junegunn/fzf/src/algo"
 	"github.com/junegunn/fzf/src/tui"
 	"github.com/junegunn/fzf/src/util"
 )
@@ -251,8 +252,8 @@ func Run(opts *Options) (int, error) {
 		denyMutex.Lock()
 		denylistCopy := maps.Clone(denylist)
 		denyMutex.Unlock()
-		return BuildPattern(cache, patternCache,
-			opts.Fuzzy, opts.FuzzyAlgo, opts.Extended, opts.Case, opts.Normalize, forward, withPos,
+		return buildPatternWithScheme(cache, patternCache, algo.SchemeByName(opts.Scheme), opts.Criteria,
+			opts.Fuzzy, opts.schemeAlgo(), opts.Extended, opts.Case, opts.Normalize, forward, withPos,
 			opts.Filter == nil, nth, opts.Delimiter, inputRevision, runes, denylistCopy, headerLines)
 	}
 	matcher := NewMatcher(cache, patternBuilder, sort, opts.Tac, eventBox, inputRevision, opts.Threads)

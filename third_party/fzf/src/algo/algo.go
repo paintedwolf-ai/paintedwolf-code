@@ -230,49 +230,59 @@ func SchemeByName(scheme string) *Scheme {
 	}
 }
 
-// Init validates the scheme name without mutating any package-global scoring tables.
+// selected is the scheme of the package-level functions: the choice of a
+// program that runs one search. A host that runs several takes each scheme
+// from SchemeByName.
+var selected = defaultScheme
+
+// Init selects the scheme of the package-level functions.
 func Init(scheme string) bool {
-	switch scheme {
-	case "default", "path", "history":
-		return true
-	default:
+	chosen := SchemeByName(scheme)
+	if chosen == nil || scheme == "" {
 		return false
 	}
+	selected = chosen
+	return true
 }
 
-// FuzzyMatchV2 performs fuzzy-match v2 using the immutable default scheme.
+// Selected returns the scheme of the package-level functions.
+func Selected() *Scheme {
+	return selected
+}
+
+// FuzzyMatchV2 performs fuzzy-match v2 using the selected scheme.
 func FuzzyMatchV2(caseSensitive bool, normalize bool, forward bool, input *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
-	return defaultScheme.FuzzyMatchV2(caseSensitive, normalize, forward, input, pattern, withPos, slab)
+	return selected.FuzzyMatchV2(caseSensitive, normalize, forward, input, pattern, withPos, slab)
 }
 
-// FuzzyMatchV1 performs fuzzy-match v1 using the immutable default scheme.
+// FuzzyMatchV1 performs fuzzy-match v1 using the selected scheme.
 func FuzzyMatchV1(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
-	return defaultScheme.FuzzyMatchV1(caseSensitive, normalize, forward, text, pattern, withPos, slab)
+	return selected.FuzzyMatchV1(caseSensitive, normalize, forward, text, pattern, withPos, slab)
 }
 
-// ExactMatchNaive performs exact-match using the immutable default scheme.
+// ExactMatchNaive performs exact-match using the selected scheme.
 func ExactMatchNaive(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
-	return defaultScheme.ExactMatchNaive(caseSensitive, normalize, forward, text, pattern, withPos, slab)
+	return selected.ExactMatchNaive(caseSensitive, normalize, forward, text, pattern, withPos, slab)
 }
 
-// ExactMatchBoundary performs boundary exact-match using the immutable default scheme.
+// ExactMatchBoundary performs boundary exact-match using the selected scheme.
 func ExactMatchBoundary(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
-	return defaultScheme.ExactMatchBoundary(caseSensitive, normalize, forward, text, pattern, withPos, slab)
+	return selected.ExactMatchBoundary(caseSensitive, normalize, forward, text, pattern, withPos, slab)
 }
 
-// PrefixMatch performs prefix-match using the immutable default scheme.
+// PrefixMatch performs prefix-match using the selected scheme.
 func PrefixMatch(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
-	return defaultScheme.PrefixMatch(caseSensitive, normalize, forward, text, pattern, withPos, slab)
+	return selected.PrefixMatch(caseSensitive, normalize, forward, text, pattern, withPos, slab)
 }
 
-// SuffixMatch performs suffix-match using the immutable default scheme.
+// SuffixMatch performs suffix-match using the selected scheme.
 func SuffixMatch(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
-	return defaultScheme.SuffixMatch(caseSensitive, normalize, forward, text, pattern, withPos, slab)
+	return selected.SuffixMatch(caseSensitive, normalize, forward, text, pattern, withPos, slab)
 }
 
-// EqualMatch performs equal-match using the immutable default scheme.
+// EqualMatch performs equal-match using the selected scheme.
 func EqualMatch(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
-	return defaultScheme.EqualMatch(caseSensitive, normalize, forward, text, pattern, withPos, slab)
+	return selected.EqualMatch(caseSensitive, normalize, forward, text, pattern, withPos, slab)
 }
 
 func posArray(withPos bool, len int) *[]int {

@@ -55,7 +55,7 @@ func TestNullOperandFollowsDeclaredDevice(t *testing.T) {
 		{ownDevice, "null", false},
 	}
 	for _, tc := range cases {
-		if got := projectpaths.NullOperand(tc.operand, tc.names); got != tc.expected {
+		if got := tc.names.Null(tc.operand); got != tc.expected {
 			t.Errorf("%q under %+v = %v", tc.operand, tc.names, got)
 		}
 	}

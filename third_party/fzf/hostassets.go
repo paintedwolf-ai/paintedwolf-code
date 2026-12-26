@@ -29,9 +29,6 @@ var nushellKeyBindings []byte
 //go:embed shell/completion.nu
 var nushellCompletion []byte
 
-//go:embed man/man1/fzf.1
-var manPage []byte
-
 func formatScript(label string, content []byte) string {
 	return "### " + label + " ###\n" + strings.TrimSpace(string(content)) + "\n### end: " + label + " ###\n"
 }
@@ -54,9 +51,4 @@ func FishScript() string {
 // NushellScript returns the exact upstream fzf --nushell shell integration output.
 func NushellScript() string {
 	return formatScript("key-bindings.nu", nushellKeyBindings) + formatScript("completion.nu", nushellCompletion)
-}
-
-// ManPage returns the exact pinned upstream fzf(1) manual source bytes.
-func ManPage() []byte {
-	return manPage
 }

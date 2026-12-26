@@ -12,12 +12,7 @@ import (
 
 // IsNullOperand identifies native device operands only. Substrings in external
 // code, URLs or arbitrary arguments are never passed through this classifier.
-func IsNullOperand(operand string) bool { return NullOperand(operand, fspath.HostOperandNames()) }
-
-// NullOperand reports whether operand names the null device under names.
-func NullOperand(operand string, names fspath.OperandNames) bool {
-	return operand == "/dev/null" || (names.NullDevice != "" && strings.EqualFold(operand, names.NullDevice))
-}
+func IsNullOperand(operand string) bool { return fspath.HostOperandNames().Null(operand) }
 
 // ValidateNativeOperand refuses values the running platform cannot represent.
 func ValidateNativeOperand(operand string) error {
@@ -74,7 +69,7 @@ func validateWindowsOperand(operand string, names fspath.OperandNames) error {
 		if len(stem) == 4 && (strings.HasPrefix(stem, "COM") || strings.HasPrefix(stem, "LPT")) && stem[3] >= '1' && stem[3] <= '9' {
 			reserved = true
 		}
-		if reserved && !NullOperand(operand, names) {
+		if reserved && !names.Null(operand) {
 			return invalidOperand(operand, "reserved Windows device name")
 		}
 		if strings.ContainsAny(part, `<>"|?*`) || (strings.Contains(part, ":") && !(len(part) == 2 && part[1] == ':')) {

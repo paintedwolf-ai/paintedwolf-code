@@ -22,10 +22,7 @@ type terminalCloseResult struct {
 	Running                bool                        `json:"running,omitempty"`
 	Liveness               api.JobLiveness             `json:"liveness,omitempty"`
 	ExitCode               *int                        `json:"exit_code,omitempty"`
-	Closed                 bool                        `json:"closed"`
-	ChildReceipts          []bgprocess.PTYChildReceipt `json:"child_receipts,omitempty"`
-	ChildReceiptsTotal     int                         `json:"child_receipts_total,omitempty"`
-	ChildReceiptsTruncated bool                        `json:"child_receipts_truncated,omitempty"`
+	Closed   bool            `json:"closed"`
 	confine.Report
 }
 
@@ -41,14 +38,12 @@ func CloseHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		}
 		subject, _ := bg.CommandLine(tctx.Identity.SessionID, in.ID)
 		tctx.SetDisplaySubject(subject)
-		childReceipts, childTotal, childTrunc := bg.Terminal.DrainPTYChildReceipts(tctx.Identity.SessionID, in.ID)
 		res, err := bg.Terminal.ClosePTY(tctx.Identity.SessionID, in.ID)
 		if err != nil {
 			return "", mapTerminalLifecycleReject(err, in.ID)
 		}
 		stateClosed(tctx.Effects.Out)
 		payload := terminalClosePayload(tctx, in.ID, res)
-		payload.ChildReceipts, payload.ChildReceiptsTotal, payload.ChildReceiptsTruncated = childReceipts, childTotal, childTrunc
 		out, _ := literaljson.Marshal(payload)
 		return string(out), nil
 	}
