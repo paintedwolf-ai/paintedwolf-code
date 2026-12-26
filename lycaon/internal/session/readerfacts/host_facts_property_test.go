@@ -218,4 +218,21 @@ func TestHostFactsTopologyMatchesRecordAccessBeforeAndAfterFirstWorker(t *testin
 		ChildSessionID:  "sess-w1",
 	}}
 	check("after-first-worker", true)
+
+	// RecordTopology errors propagate from Observe.
+	errLedger := &errWorkerLedger{err: fmt.Errorf("ledger unavailable")}
+	errSvc := toolcontext.NewService(toolcontext.ServiceConfig{Workers: errLedger})
+	errResolver := readerfacts.NewResolver(readerfacts.ResolverConfig{
+		ProfileRegistry: profiles.DefaultRegistry(),
+		ToolContext:     errSvc,
+	})
+	if _, err := errResolver.Observe(ctx, sess); err == nil {
+		t.Fatal("Observe succeeded when RecordTopology returned an error")
+	}
+}
+
+type errWorkerLedger struct{ err error }
+
+func (e *errWorkerLedger) ListByParentSession(context.Context, string) ([]api.WorkerTask, error) {
+	return nil, e.err
 }

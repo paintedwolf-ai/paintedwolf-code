@@ -267,6 +267,20 @@ func TestStopDuringTheApprovalStartsNoWorker(t *testing.T) {
 	}
 }
 
+// An ask rule on coordination records asks once when a program accesses rows in workers.
+func TestCoordinationAskRuleAsksOnceForWorkerRows(t *testing.T) {
+	p := newProgramHost(t)
+	rules := "  - category: tool\n    pattern: task\n    effect: allow\n  - category: records\n    pattern: coordination\n    effect: ask\n"
+	s := p.startsWorkers(t, insertsWorkers("path-explorer", readScope, "one"), wire.CreateSessionRequest{}, rules)
+	cards := allowEveryCard(t, s)
+	if len(cards) != 1 {
+		t.Fatalf("coordination ask rule raised %d approvals, want 1: %+v", len(cards), cards)
+	}
+	if got := s.startedWorkers(t); !slices.Equal(got, []string{"one"}) {
+		t.Fatalf("started %v, want [one]: %s", got, s.toolText(t))
+	}
+}
+
 // toolText is what the program's call returned to the model.
 func (s *commandProgramSession) toolText(t *testing.T) string {
 	t.Helper()

@@ -197,7 +197,7 @@ func (m *Service) RecordTopology(ctx context.Context, sess *api.Session, roots [
 	if sess != nil {
 		tctx.Identity.SessionID = sess.ID
 		tctx.Identity.ParentSessionID = sess.ParentSessionID
-		if m != nil && m.sessionStore != nil && m.transcriptStore != nil {
+		if m != nil && m.sessionStore != nil {
 			tctx.Identity.RootSessionID = sessiontree.RootID(ctx, m.sessionStore, sess.ID)
 		}
 		if tctx.Identity.RootSessionID == "" {

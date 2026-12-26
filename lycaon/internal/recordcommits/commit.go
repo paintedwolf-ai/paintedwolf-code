@@ -112,7 +112,8 @@ func (c *Call) Propose(ctx context.Context, operationID string, requests []recor
 		p.requests[i] = r.Clone()
 		p.requests[i].Position = i + 1
 	}
-	return p, p.prepare(ctx)
+	err = p.prepare(ctx)
+	return p, err
 }
 
 // prepare admits the requests and completes them for the state the host is in.
