@@ -266,7 +266,7 @@ func TestStartupRetainsEveryUnsettledIdentityUntilRelease(t *testing.T) {
 			ctx := t.Context()
 			f := newEngineFixture(t)
 			root := ""
-			dir := ""
+			var dir string
 			job := "interrupted"
 			if variant == "registered replacement" || variant == "journal and foreign" {
 				task := f.claimMountedWorker()
@@ -336,8 +336,8 @@ func TestStartupRetainsEveryUnsettledIdentityUntilRelease(t *testing.T) {
 }
 
 func TestDiscoveryRetainsReadablePeersOfAnUnreadableConnection(t *testing.T) {
-	for _, hide := range []bool{true, false} {
-		t.Run(map[bool]string{true: "offline", false: "repair"}[hide], func(t *testing.T) {
+	for _, variant := range []string{"offline", "repair", "unchanged"} {
+		t.Run(variant, func(t *testing.T) {
 			ctx := t.Context()
 			f := newEngineFixture(t)
 			root := interruptedCopy(t, f, "lost")
@@ -379,18 +379,72 @@ func TestDiscoveryRetainsReadablePeersOfAnUnreadableConnection(t *testing.T) {
 				}
 			}
 			check()
-			if hide {
+			if variant == "offline" {
 				testutil.FailErr(t, "take records offline", os.Rename(dir, dir+".held"))
 				check()
+			}
+			if variant == "repair" {
+				testutil.FailErr(t, "repair sibling", os.WriteFile(bad, raw, 0o600))
+			}
+			f.script.set(adapter.ConnectionDetached)
+			check()
+			b, err := f.engine.Workspace.CreateWorkerWorkspace(ctx, t.TempDir(), "new")
+			testutil.FailErr(t, "create a different worker", err)
+			testutil.FailErr(t, "release new worker", f.engine.Workspace.DestroyWorkerWorkspace(ctx, b))
+			if variant == "offline" {
 				testutil.FailErr(t, "restore records", os.Rename(dir+".held", dir))
 			}
-			testutil.FailErr(t, "repair sibling", os.WriteFile(bad, raw, 0o600))
-			check()
-			f.script.set(adapter.ConnectionDetached)
-			testutil.FailErr(t, "release after both records readable and peer detached", destroy())
+			testutil.FailErr(t, "restore sibling before next boot", os.WriteFile(bad, raw, 0o600))
+			testutil.FailErr(t, "restart with both records", f.boot().RecoverWorkerViews(ctx))
+			testutil.FailErr(t, "release after restart", destroy())
 			if _, err := os.Stat(file); !os.IsNotExist(err) {
 				t.Fatalf("backing after release: %v", err)
 			}
 		})
+	}
+}
+
+func TestWorkerRecoveryAcrossStateRootSpellings(t *testing.T) {
+	for _, variant := range []string{"link first", "link second", "outside"} {
+		for _, status := range []adapter.ConnectionDisposition{adapter.ConnectionServerAlive, adapter.ConnectionDetached} {
+			t.Run(variant+"/"+string(status), func(t *testing.T) {
+				ctx := t.Context()
+				f := newEngineFixture(t)
+				direct := f.dataRoot
+				link := filepath.Join(t.TempDir(), "alias")
+				testutil.FailErr(t, "link engine data", os.Symlink(direct, link))
+				if variant == "link first" {
+					f.dataRoot = link
+					f.boot()
+				}
+				old := interruptedCopy(t, f, "earlier")
+				target := filepath.Dir(old)
+				if variant == "outside" {
+					target = t.TempDir()
+				}
+				dir := filepath.Join(f.engine.BranchRoot, ".adapter", "project", "foreign")
+				testutil.FailErr(t, "record serving connection", adapter.WriteRecordedConnection(dir, adapter.RecordedConnection{
+					AdapterID: adapter.AdapterFUSELinux, ViewID: "foreign", RootID: fixtureRootID, MountPath: target,
+					FSName: "foreign", DevMajorMinor: "0:999", Server: adapter.ProcessIdentity{PID: 1 << 30, Started: 1},
+				}))
+				f.dataRoot = direct
+				if variant == "link second" {
+					f.dataRoot = link
+				}
+				f.script.set(status)
+				testutil.FailErr(t, "discover previous mount", f.boot().RecoverWorkerViews(ctx))
+				root := enginepaths.JobBranchDir(f.engine.BranchRoot, f.project, "earlier")
+				destroy := func() error {
+					return f.engine.Workspace.DestroyWorkerWorkspace(ctx, &workspace.Binding{ID: "earlier", Root: root})
+				}
+				if status == adapter.ConnectionServerAlive {
+					if err := destroy(); err == nil {
+						t.Fatal("removed a worker under an unresolved mount")
+					}
+					f.script.set(adapter.ConnectionDetached)
+				}
+				testutil.FailErr(t, "release settled worker", destroy())
+			})
+		}
 	}
 }
