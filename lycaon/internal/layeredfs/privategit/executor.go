@@ -70,7 +70,7 @@ func executeViewGitCommand(
 		privGitDir = filepath.Join(targetWT, ".git")
 	}
 
-	if err := syncViewGitOverlay(view); err != nil {
+	if err := prepareViewRepositories(e.mgr, view); err != nil {
 		return "", err
 	}
 	if err := syncCoreOverlayToWorktree(view); err != nil {

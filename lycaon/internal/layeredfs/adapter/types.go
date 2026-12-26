@@ -207,6 +207,7 @@ type SeedGitRepoSpec struct {
 
 // SeedGitInitResult reports the private metadata/object retention built for a discovered repo.
 type SeedGitInitResult struct {
+	RetainedStore  *privategit.RetainedObjectStore `json:"-"`
 	PrivateMetaDir string `json:"private_meta_dir"`
 	HeadRef        string `json:"head_ref"`
 	ObjectCount    int64  `json:"object_count"`

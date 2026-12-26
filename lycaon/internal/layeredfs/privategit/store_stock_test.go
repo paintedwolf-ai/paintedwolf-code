@@ -42,7 +42,7 @@ func TestRetainedObjectStoreIncrementalStockRestartDuplicatesGCAndInspect(t *tes
 	testutil.FailErr(t, "NewRetainedObjectStore", err)
 
 	srcObjDir := filepath.Join(srcRepo, ".git", "objects")
-	_, reachable, err := store.ImportRepositoryObjects(ctx, []string{srcObjDir}, []string{looseCommitOID})
+	_, reachable, err := store.ImportRepositoryObjects(ctx, fixtureSources(t, srcObjDir), []string{looseCommitOID})
 	testutil.FailErr(t, "ImportRepositoryObjects", err)
 
 	m1 := store.Metrics()
@@ -70,7 +70,7 @@ func TestRetainedObjectStoreIncrementalStockRestartDuplicatesGCAndInspect(t *tes
 	if dupAdded != packedBlobOID {
 		t.Fatalf("expected duplicate blob OID %s, got %s", packedBlobOID, dupAdded)
 	}
-	_, _, err = store.ImportRepositoryObjects(ctx, []string{filepath.Join(dupRepo, ".git", "objects")}, []string{packedBlobOID})
+	_, _, err = store.ImportRepositoryObjects(ctx, fixtureSources(t, filepath.Join(dupRepo, ".git", "objects")), []string{packedBlobOID})
 	testutil.FailErr(t, "ImportRepositoryObjects duplicate loose blob", err)
 
 	mDup := store.Metrics()
@@ -152,7 +152,7 @@ func TestRetainedObjectStoreInspectStockCancellationAndCorruptionErrors(t *testi
 	storeRoot := filepath.Join(tmp, "store-corrupt")
 	store, err := NewRetainedObjectStore(storeRoot)
 	testutil.FailErr(t, "NewRetainedObjectStore", err)
-	_, _, err = store.ImportRepositoryObjects(ctx, []string{filepath.Join(srcRepo, ".git", "objects")}, []string{headOID})
+	_, _, err = store.ImportRepositoryObjects(ctx, fixtureSources(t, filepath.Join(srcRepo, ".git", "objects")), []string{headOID})
 	testutil.FailErr(t, "ImportRepositoryObjects", err)
 
 	// 1. Canceled context returns Complete=false and context.Canceled for both InspectStock and
@@ -313,9 +313,9 @@ func TestRetainedObjectStoreInterruptedPackRetirementReopenAtEachBoundary(t *tes
 			storeRoot := filepath.Join(tmp, "store-"+boundary)
 			store, err := NewRetainedObjectStore(storeRoot)
 			testutil.FailErr(t, "NewRetainedObjectStore", err)
-			_, _, err = store.ImportRepositoryObjects(ctx, []string{objDirKeep}, []string{oidKeep})
+			_, _, err = store.ImportRepositoryObjects(ctx, fixtureSources(t, objDirKeep), []string{oidKeep})
 			testutil.FailErr(t, "import keep", err)
-			_, _, err = store.ImportRepositoryObjects(ctx, []string{objDirRetire}, []string{oidRetire})
+			_, _, err = store.ImportRepositoryObjects(ctx, fixtureSources(t, objDirRetire), []string{oidRetire})
 			testutil.FailErr(t, "import retire", err)
 
 			packDir := filepath.Join(store.ObjectsDir(), "pack")
@@ -560,7 +560,7 @@ func TestRetainedObjectStoreReimportAfterCancelledGC(t *testing.T) {
 		}
 
 		// Re-import the retired pack on the same open store and lease it.
-		_, _, err = store.ImportRepositoryObjects(ctx, []string{objDirRetire}, []string{oidRetire})
+		_, _, err = store.ImportRepositoryObjects(ctx, fixtureSources(t, objDirRetire), []string{oidRetire})
 		testutil.FailErr(t, "re-import retire pack after cancelled GC", err)
 		_, err = store.RetainForCheckpoint("cp-retire-reimported", []string{oidRetire, "pack:" + baseRetire})
 		testutil.FailErr(t, "lease re-imported pack", err)
@@ -637,9 +637,9 @@ func (f gcFixture) setupTwoPackStore(t *testing.T, name string) (string, *Retain
 	storeRoot := filepath.Join(f.tmp, "store-gc-"+name)
 	store, err := NewRetainedObjectStore(storeRoot)
 	testutil.FailErr(t, "NewRetainedObjectStore", err)
-	_, _, err = store.ImportRepositoryObjects(ctx, []string{f.objDirKeep}, []string{f.oidKeep})
+	_, _, err = store.ImportRepositoryObjects(ctx, fixtureSources(t, f.objDirKeep), []string{f.oidKeep})
 	testutil.FailErr(t, "import keep", err)
-	_, _, err = store.ImportRepositoryObjects(ctx, []string{f.objDirRetire}, []string{f.oidRetire})
+	_, _, err = store.ImportRepositoryObjects(ctx, fixtureSources(t, f.objDirRetire), []string{f.oidRetire})
 	testutil.FailErr(t, "import retire", err)
 	_, err = store.RetainForCheckpoint("cp-keep", []string{f.oidKeep})
 	testutil.FailErr(t, "RetainForCheckpoint keep", err)

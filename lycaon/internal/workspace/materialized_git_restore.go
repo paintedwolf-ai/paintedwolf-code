@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -187,47 +186,16 @@ func refreshMaterializedRepoAlternates(ctx context.Context, services *layeredSer
 	if services == nil || services.privateGit == nil || services.privateGit.Store() == nil {
 		return fmt.Errorf("%w: private Git store is unavailable", recovery.ErrIncompleteCheckpoint)
 	}
-	store := services.privateGit.Store()
 	adapterRetainedObjects := adapter.RetainedGitObjectsDir(branchRuntimeDir(branchRoot))
 
 	for _, at := range gitView.Repos {
-		target, gitDir, altPath, err := resolveConfinedRepoGitDir(branchRoot, gitView.WorktreeDir, gitView.WorktreeRel, at.RepoRel)
+		target, gitDir, _, err := resolveConfinedRepoGitDir(branchRoot, gitView.WorktreeDir, gitView.WorktreeRel, at.RepoRel)
 		if err != nil {
 			return err
 		}
 		if info, statErr := os.Lstat(gitDir); statErr != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("%w: materialized repository .git missing or invalid at %s: %w", recovery.ErrIncompleteCheckpoint, gitDir, statErr)
 		}
-		rawAlt, err := os.ReadFile(altPath)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("%w: read materialized repository alternates %s: %w", recovery.ErrIncompleteCheckpoint, altPath, err)
-		}
-		objectsDir := filepath.Join(gitDir, "objects")
-		srcDirs := []string{
-			store.ObjectsDir(),
-			adapterRetainedObjects,
-			objectsDir,
-		}
-		for _, line := range strings.Split(string(rawAlt), "\n") {
-			dir := strings.TrimSpace(line)
-			if dir == "" {
-				continue
-			}
-			if !filepath.IsAbs(dir) {
-				dir = filepath.Clean(filepath.Join(objectsDir, dir))
-			}
-			if dir != store.ObjectsDir() {
-				srcDirs = append(srcDirs, dir)
-			}
-		}
-		if gitView.TrunkDir != "" {
-			trunk := gitView.TrunkDir
-			if at.RepoRel != "" && at.RepoRel != "." {
-				trunk = filepath.Join(trunk, filepath.FromSlash(at.RepoRel))
-			}
-			srcDirs = append(srcDirs, filepath.Join(trunk, ".git", "objects"))
-		}
-
 		currentTips, err := collectRepoCurrentTips(gitDir)
 		if err != nil {
 			return fmt.Errorf("%w: read materialized repository refs in %s: %w", recovery.ErrIncompleteCheckpoint, gitDir, err)
@@ -248,20 +216,8 @@ func refreshMaterializedRepoAlternates(ctx context.Context, services *layeredSer
 		for _, oid := range currentTips {
 			addTip(oid)
 		}
-		if len(tips) > 0 {
-			if _, _, err := store.ImportRepositoryObjects(ctx, srcDirs, tips); err != nil {
-				return fmt.Errorf("%w: materialized repository objects unavailable for view %s: %w", recovery.ErrIncompleteCheckpoint, gitView.ViewID, err)
-			}
-		}
-		if strings.TrimSpace(string(rawAlt)) != store.ObjectsDir() {
-			if _, err := fseffect.Replace(fseffect.ReplaceRequest{
-				Location: fseffect.PathLocation(altPath),
-				Source:   strings.NewReader(store.ObjectsDir() + "\n"),
-				Mode:     0o644,
-				DirMode:  0o700,
-			}); err != nil {
-				return fmt.Errorf("%w: update alternates %s: %w", recovery.ErrIncompleteCheckpoint, altPath, err)
-			}
+		if err := services.privateGit.RestoreRepositoryObjects(ctx, gitDir, adapterRetainedObjects, gitView.TrunkDir, at.RepoRel, tips); err != nil {
+			return fmt.Errorf("%w: materialized repository objects unavailable for view %s: %w", recovery.ErrIncompleteCheckpoint, gitView.ViewID, err)
 		}
 		for _, tip := range tips {
 			out, code, rErr := gitexec.Run(ctx, target, []string{"rev-list", "--objects", "-n", "1", tip}, gitexec.Opts{Profile: gitexec.ProfileHermetic})

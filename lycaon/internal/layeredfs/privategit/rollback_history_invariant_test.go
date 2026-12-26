@@ -27,7 +27,7 @@ func TestInterruptedImportRollbackPreservesReadableLeasedHistory(t *testing.T) {
 	root := t.TempDir()
 	store, err := NewRetainedObjectStoreContext(t.Context(), root)
 	testutil.FailErr(t, "open retained store", err)
-	_, reachable, err := store.ImportRepositoryObjects(t.Context(), []string{filepath.Join(source, ".git", "objects")}, []string{second})
+	_, reachable, err := store.ImportRepositoryObjects(t.Context(), fixtureSources(t, filepath.Join(source, ".git", "objects")), []string{second})
 	testutil.FailErr(t, "retain history", err)
 	_, err = store.RetainForCheckpoint("leased-history", reachable)
 	testutil.FailErr(t, "lease history", err)
@@ -56,7 +56,7 @@ func TestInterruptedImportRollbackPreservesReadableLeasedHistory(t *testing.T) {
 	fault := withGCTestHooks(t.Context(), gcTestHooks{
 		beforeRollbackMarkerWrite: func(string, string) error { return interrupted },
 	})
-	_, _, err = store.ImportRepositoryObjects(fault, []string{filepath.Join(candidate, ".git", "objects")}, []string{strings.Repeat("f", 40)})
+	_, _, err = store.ImportRepositoryObjects(fault, fixtureSources(t, filepath.Join(candidate, ".git", "objects")), []string{strings.Repeat("f", 40)})
 	if !errors.Is(err, interrupted) {
 		t.Fatalf("rollback interruption not exercised: %v", err)
 	}
@@ -115,9 +115,9 @@ func TestCompactPackOverlappingAndMixedInventoryAccountingAndGC(t *testing.T) {
 	store, err := NewRetainedObjectStoreContext(t.Context(), storeDir)
 	testutil.FailErr(t, "NewRetainedObjectStoreContext", err)
 
-	_, reachA, err := store.ImportRepositoryObjects(t.Context(), []string{filepath.Join(repoA, ".git", "objects")}, []string{c2})
+	_, reachA, err := store.ImportRepositoryObjects(t.Context(), fixtureSources(t, filepath.Join(repoA, ".git", "objects")), []string{c2})
 	testutil.FailErr(t, "import repoA", err)
-	_, reachB, err := store.ImportRepositoryObjects(t.Context(), []string{filepath.Join(repoB, ".git", "objects")}, []string{c4})
+	_, reachB, err := store.ImportRepositoryObjects(t.Context(), fixtureSources(t, filepath.Join(repoB, ".git", "objects")), []string{c4})
 	testutil.FailErr(t, "import repoB", err)
 
 	if len(store.stock.compactPacks) < 2 {
@@ -208,7 +208,7 @@ func TestSourceModificationAfterImportDoesNotMutateRetainedStore(t *testing.T) {
 	store, err := NewRetainedObjectStoreContext(t.Context(), t.TempDir())
 	testutil.FailErr(t, "NewRetainedObjectStoreContext", err)
 
-	_, reachable, err := store.ImportRepositoryObjects(t.Context(), []string{srcObjDir}, []string{c2})
+	_, reachable, err := store.ImportRepositoryObjects(t.Context(), fixtureSources(t, srcObjDir), []string{c2})
 	testutil.FailErr(t, "ImportRepositoryObjects", err)
 	_, err = store.RetainForCheckpoint("cp-immutable", reachable)
 	testutil.FailErr(t, "RetainForCheckpoint", err)
@@ -270,7 +270,7 @@ func TestCompactPackRejectsMissingDescendantObject(t *testing.T) {
 	store, err := NewRetainedObjectStoreContext(t.Context(), t.TempDir())
 	testutil.FailErr(t, "NewRetainedObjectStoreContext", err)
 
-	_, _, err = store.ImportRepositoryObjects(t.Context(), []string{incompleteObjDir}, []string{commitOID})
+	_, _, err = store.ImportRepositoryObjects(t.Context(), fixtureSources(t, incompleteObjDir), []string{commitOID})
 	if !errors.Is(err, ErrCorruptObjectStore) {
 		t.Fatalf("expected ErrCorruptObjectStore when compact pack is missing descendant blob, got %v", err)
 	}

@@ -27,15 +27,15 @@ func (m *Manager) InitRepo(ctx context.Context, viewID, repoRel string) (InitMet
 	if err := ensureViewRepoInitialized(ctx, m, view, repoRel); err != nil {
 		return InitMetrics{}, err
 	}
-	if err := syncViewGitOverlay(view); err != nil {
+	if err := prepareViewRepositories(m, view); err != nil {
 		return InitMetrics{}, err
 	}
 	metrics, _ := m.RepoMetrics(viewID, repoRel)
 	return metrics, nil
 }
 
-func syncViewGitOverlay(view *managedView) error {
-	if view == nil || view.syncer == nil {
+func prepareViewRepositories(m *Manager, view *managedView) error {
+	if view == nil {
 		return nil
 	}
 	type repoDir struct {
@@ -53,7 +53,12 @@ func syncViewGitOverlay(view *managedView) error {
 	view.mu.Unlock()
 	sort.Slice(dirs, func(i, j int) bool { return dirs[i].repoRel < dirs[j].repoRel })
 	for _, d := range dirs {
-		if err := view.syncer.SyncGitOverlayTo(rootID, d.repoRel, d.gitDir); err != nil {
+		if view.syncer != nil {
+			if err := view.syncer.SyncGitOverlayTo(rootID, d.repoRel, d.gitDir); err != nil {
+				return err
+			}
+		}
+		if _, err := m.store.privateSources(d.gitDir, ""); err != nil {
 			return err
 		}
 	}
@@ -221,12 +226,20 @@ func ensureViewRepoInitialized(
 	return nil
 }
 
-func retainAdoptedMaterializedRepo(ctx context.Context, m *Manager, viewID, repoRel, finalGitDir string) (string, map[string]string, error) {
+func retainAdoptedMaterializedRepo(ctx context.Context, m *Manager, viewID, repoRel, finalGitDir string, seed *RetainedObjectStore) (string, map[string]string, error) {
+	var seedDir string
+	if seed != nil {
+		seedDir = seed.ObjectsDir()
+	}
+	sources, err := m.store.privateSources(finalGitDir, seedDir)
+	if err != nil {
+		return "", nil, err
+	}
 	tipOIDs, initialRefs, err := collectCapturedRefAndIndexOIDs(ctx, finalGitDir)
 	if err != nil {
 		return "", nil, err
 	}
-	_, reachable, err := m.store.ImportRepositoryObjects(ctx, objectDirsForPrivateGitDir(finalGitDir, m.store.ObjectsDir()), tipOIDs)
+	_, reachable, err := m.store.ImportRepositoryObjects(ctx, sources, tipOIDs)
 	if err != nil {
 		return "", nil, err
 	}
@@ -270,15 +283,16 @@ func (m *Manager) AdoptMaterializedView(ctx context.Context, b MaterializedViewB
 		if err := os.Rename(seeded.PrivateGitDir, finalGitDir); err != nil {
 			return fmt.Errorf("privategit: install seeded repository %q: %w", repoRel, err)
 		}
+		leaseID, initialRefs, err := retainAdoptedMaterializedRepo(ctx, m, b.ViewID, repoRel, finalGitDir, seeded.RetainedStore)
+		if err != nil {
+			return err
+		}
 		if _, sErr := os.Stat(filepath.Join(finalGitDir, "index")); sErr == nil {
 			out, code, rErr := gitexec.Run(ctx, target, []string{"update-index", "-q", "--refresh"}, gitexec.Opts{Profile: gitexec.ProfileHermetic})
 			if (rErr != nil && code != 1) || code >= 128 || code < 0 {
+				_ = m.store.ReleaseLease(leaseID)
 				return fmt.Errorf("privategit: refresh seeded index (exit %d): %w: %s", code, rErr, strings.TrimSpace(string(out)))
 			}
-		}
-		leaseID, initialRefs, err := retainAdoptedMaterializedRepo(ctx, m, b.ViewID, repoRel, finalGitDir)
-		if err != nil {
-			return err
 		}
 		var initialHead string
 		if out, code, hErr := gitexec.Run(ctx, target, []string{"rev-parse", "--verify", "HEAD"}, gitexec.Opts{Profile: gitexec.ProfileHermetic}); hErr == nil && code == 0 {
@@ -308,7 +322,7 @@ func (m *Manager) AdoptMaterializedView(ctx context.Context, b MaterializedViewB
 			target = filepath.Join(absWorktree, filepath.FromSlash(repoRel))
 		}
 		finalGitDir := filepath.Join(target, ".git")
-		leaseID, _, err := retainAdoptedMaterializedRepo(ctx, m, b.ViewID, repoRel, finalGitDir)
+		leaseID, _, err := retainAdoptedMaterializedRepo(ctx, m, b.ViewID, repoRel, finalGitDir, nil)
 		if err != nil {
 			return err
 		}

@@ -146,7 +146,7 @@ func defaultSeedGitInitializer(ctx context.Context, spec SeedGitRepoSpec) (SeedG
 	if err != nil {
 		return SeedGitInitResult{}, err
 	}
-	entries, bytesCount, err := surveyGitDirsWithinLimits(ctx, gitDir, commonDir, objDirs, spec.MaxEntries, spec.MaxBytes)
+	entries, bytesCount, err := surveyGitDirsWithinLimits(ctx, gitDir, commonDir, objDirs.Paths(), spec.MaxEntries, spec.MaxBytes)
 	if err != nil {
 		return SeedGitInitResult{AddedEntries: entries, AddedBytes: bytesCount}, err
 	}
@@ -200,6 +200,7 @@ func defaultSeedGitInitializer(ctx context.Context, spec SeedGitRepoSpec) (SeedG
 	}
 	return SeedGitInitResult{
 		PrivateMetaDir: spec.PrivateGitDir,
+		RetainedStore:  store,
 		HeadRef:        headRef,
 		ObjectCount:    metrics.ObjectsImported + metrics.ObjectsReused,
 		ObjectsReused:  metrics.ObjectsReused,
@@ -211,7 +212,7 @@ func defaultSeedGitInitializer(ctx context.Context, spec SeedGitRepoSpec) (SeedG
 	}, nil
 }
 
-func resolveAndValidateGitSpec(spec SeedGitRepoSpec) (string, string, []string, error) {
+func resolveAndValidateGitSpec(spec SeedGitRepoSpec) (string, string, privategit.ObjectSources, error) {
 	worktreeDir := filepath.Dir(spec.SourceGitPath)
 	allowed := make([]string, 0, len(spec.AuthorizedGitDirs)+1)
 	for _, a := range spec.AuthorizedGitDirs {
@@ -266,7 +267,10 @@ func resolveAndValidateGitSpec(spec SeedGitRepoSpec) (string, string, []string, 
 	if err != nil {
 		return "", "", nil, err
 	}
-	objDirs, err := resolveValidatedObjectDirs(commonDir, gitDir, allowed)
+	objDirs, err := privategit.DiscoverObjectSources(commonDir, gitDir, allowed, nil)
+	if errors.Is(err, privategit.ErrUnauthorizedGitTarget) {
+		return "", "", nil, unauthorizedGitError("invalid project object directory")
+	}
 	if err != nil {
 		return "", "", nil, err
 	}

@@ -14,49 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
 
-func resolveValidatedObjectDirs(commonDir, gitDir string, allowed []string) ([]string, error) {
-	primaryObj := filepath.Join(commonDir, "objects")
-	dirs := []string{primaryObj}
-	if gitDir != commonDir {
-		wtObj := filepath.Join(gitDir, "objects")
-		if st, err := os.Stat(wtObj); err == nil && st.IsDir() {
-			dirs = append(dirs, wtObj)
-		}
-	}
-	altPath := filepath.Join(primaryObj, "info", "alternates")
-	linfo, err := os.Lstat(altPath)
-	if errors.Is(err, fs.ErrNotExist) {
-		return dirs, nil
-	}
-	if err != nil || linfo.Mode()&fs.ModeSymlink != 0 {
-		return nil, unauthorizedGitError("invalid alternates file")
-	}
-	raw, err := os.ReadFile(altPath)
-	if err != nil {
-		return nil, err
-	}
-	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		target := line
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(primaryObj, target)
-		}
-		st, sErr := os.Lstat(target)
-		if sErr != nil || !st.IsDir() || st.Mode()&fs.ModeSymlink != 0 {
-			return nil, unauthorizedGitError("unresolved alternate object directory")
-		}
-		cleanTarget := canonicalGitPath(target)
-		if !isPathUnderAllowed(cleanTarget, allowed) {
-			return nil, unauthorizedGitError("alternate object directory outside granted roots")
-		}
-		dirs = append(dirs, cleanTarget)
-	}
-	return dirs, nil
-}
-
 func surveyGitDirsWithinLimits(ctx context.Context, gitDir, commonDir string, objDirs []string, maxEntries, maxBytes int64) (int64, int64, error) {
 	var entries, totalBytes int64
 	seen := make(map[string]bool)

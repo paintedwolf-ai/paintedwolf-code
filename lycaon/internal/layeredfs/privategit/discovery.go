@@ -19,8 +19,7 @@ type sourceRepoLayout struct {
 	worktreeDir       string
 	gitDir            string
 	commonDir         string
-	objectDirs        []string
-	authorizedObjects []authorizedObjectDir
+	authorizedObjects ObjectSources
 	isLinkedWT        bool
 	worktreeName      string
 	submoduleRels     []string
@@ -119,14 +118,14 @@ func resolveSourceRepoLayout(
 		return sourceRepoLayout{}, ErrUnauthorizedGitTarget
 	}
 
-	var objDirs []authorizedObjectDir
+	var objDirs ObjectSources
 	var objErr error
 	var subRels []string
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		objDirs, objErr = collectAuthorizedObjectDirs(commonDir, gitDir, allowed, forbiddenDirs)
+		objDirs, objErr = DiscoverObjectSources(commonDir, gitDir, allowed, forbiddenDirs)
 	}()
 	go func() {
 		defer wg.Done()
@@ -136,15 +135,10 @@ func resolveSourceRepoLayout(
 	if objErr != nil {
 		return sourceRepoLayout{}, objErr
 	}
-	objPaths := make([]string, 0, len(objDirs))
-	for _, d := range objDirs {
-		objPaths = append(objPaths, d.path)
-	}
 	return sourceRepoLayout{
 		worktreeDir:       worktreeDir,
 		gitDir:            gitDir,
 		commonDir:         commonDir,
-		objectDirs:        objPaths,
 		authorizedObjects: objDirs,
 		isLinkedWT:        isLinkedWT,
 		worktreeName:      wtName,
@@ -300,7 +294,8 @@ func statVerifiedObjectDir(path string) (fs.FileInfo, bool, error) {
 	return openedInfo, true, nil
 }
 
-func collectAuthorizedObjectDirs(commonDir, gitDir string, allowed, forbidden []string) ([]authorizedObjectDir, error) {
+// DiscoverObjectSources resolves project alternates only inside authorized roots.
+func DiscoverObjectSources(commonDir, gitDir string, allowed, forbidden []string) (ObjectSources, error) {
 	commonRoot, err := os.OpenRoot(commonDir)
 	if err != nil {
 		return nil, err
@@ -313,7 +308,7 @@ func collectAuthorizedObjectDirs(commonDir, gitDir string, allowed, forbidden []
 	}
 
 	primaryObj := filepath.Join(commonDir, "objects")
-	var dirs []authorizedObjectDir
+	var dirs ObjectSources
 	if primaryExists && primaryInfo != nil {
 		dirs = append(dirs, authorizedObjectDir{path: primaryObj, info: primaryInfo})
 	}
@@ -415,4 +410,13 @@ func isUnderAny(target string, roots []string) bool {
 		}
 	}
 	return false
+}
+
+// Compare bytes only. A private alternates file never grants access to a directory.
+func hasStoreBinding(root *os.Root, want string) (bool, error) {
+	raw, _, err := readBoundedRegularFromRoot(root, filepath.Join("objects", "info", "alternates"), maxGitMetadataBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return string(raw) == want, err
 }

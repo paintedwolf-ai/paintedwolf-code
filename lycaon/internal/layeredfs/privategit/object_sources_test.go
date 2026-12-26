@@ -68,3 +68,13 @@ func TestPrivateGitUsesHostObjectSources(t *testing.T) {
 		})
 	}
 }
+
+func fixtureSources(t *testing.T, dir string) ObjectSources {
+	t.Helper()
+	info, exists, err := statVerifiedObjectDir(dir)
+	testutil.FailErr(t, "verify fixture", err)
+	if !exists {
+		t.Fatalf("missing fixture %s", dir)
+	}
+	return ObjectSources{{path: dir, info: info}}
+}

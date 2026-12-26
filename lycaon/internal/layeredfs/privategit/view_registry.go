@@ -200,7 +200,7 @@ func prepareManagedViewOperation(
 	}, true); err != nil {
 		return "", noop, true, err
 	}
-	if err := syncViewGitOverlay(view); err != nil {
+	if err := prepareViewRepositories(mgr, view); err != nil {
 		return "", noop, true, err
 	}
 	if !view.materialized && view.kernelMounted {
@@ -215,7 +215,7 @@ func prepareManagedViewOperation(
 	}
 	before := captureWorktreeMutationBaseline(view, view.worktreeDir)
 	finish := func() error {
-		overlayErr := syncViewGitOverlay(view)
+		overlayErr := prepareViewRepositories(mgr, view)
 		syncErr := syncWorktreeMutationsToCore(view, ".", before)
 		retainErr := retainNewPrivateObjects(ctx, mgr, view, ".")
 		return errors.Join(overlayErr, syncErr, retainErr)

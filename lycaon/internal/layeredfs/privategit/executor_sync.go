@@ -10,9 +10,6 @@ import (
 )
 
 func syncCoreOverlayToWorktree(view *managedView) error {
-	if err := syncViewGitOverlay(view); err != nil {
-		return err
-	}
 	if view == nil || view.core == nil || (!view.materialized && view.kernelMounted) {
 		return nil
 	}

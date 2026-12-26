@@ -82,7 +82,7 @@ func initializePrivateRepo(
 		}
 	}
 
-	importMetrics, reachableOIDs, err := importRepositoryObjectsAuthorized(ctx, mgr.store, layout.authorizedObjects, tipOIDs)
+	importMetrics, reachableOIDs, err := mgr.store.ImportRepositoryObjects(ctx, layout.authorizedObjects, tipOIDs)
 	if err != nil {
 		cleanupStage()
 		return nil, fmt.Errorf("%w: %w", layeredfs.ErrGitPending, err)
@@ -213,6 +213,10 @@ func retainNewPrivateObjects(ctx context.Context, mgr *Manager, view *managedVie
 	if repo == nil || repo.privateGitDir == "" {
 		return nil
 	}
+	objDirs, err := mgr.store.privateSources(repo.privateGitDir, "")
+	if err != nil {
+		return err
+	}
 	tipOIDs, _, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
 	if err != nil {
 		return err
@@ -220,7 +224,6 @@ func retainNewPrivateObjects(ctx context.Context, mgr *Manager, view *managedVie
 	if len(tipOIDs) == 0 {
 		return nil
 	}
-	objDirs := []string{filepath.Join(repo.privateGitDir, "objects"), mgr.store.ObjectsDir()}
 	_, reachable, err := mgr.store.ImportRepositoryObjects(ctx, objDirs, tipOIDs)
 	if err != nil {
 		return err

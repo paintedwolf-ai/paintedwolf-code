@@ -267,7 +267,7 @@ func TestImportRepositoryObjectsPostRenameSyncAndRollbackRemovalFaults(t *testin
 	store, err := NewRetainedObjectStoreContext(ctx, storeRoot)
 	testutil.FailErr(t, "NewRetainedObjectStoreContext", err)
 
-	_, reachableKeep, err := store.ImportRepositoryObjects(ctx, []string{objKeep}, []string{oidKeep})
+	_, reachableKeep, err := store.ImportRepositoryObjects(ctx, fixtureSources(t, objKeep), []string{oidKeep})
 	testutil.FailErr(t, "import keep", err)
 	_, err = store.RetainForCheckpoint("cp-keep", reachableKeep)
 	testutil.FailErr(t, "lease keep", err)
@@ -321,14 +321,14 @@ func (sc importFaultScenario) importFaultRenameSync(t *testing.T) {
 			return nil
 		},
 	})
-	if _, _, err := store.ImportRepositoryObjects(oneShotSyncFailCtx, []string{objLoose}, []string{oidLoose}); !errors.Is(err, errSyncFault) {
+	if _, _, err := store.ImportRepositoryObjects(oneShotSyncFailCtx, fixtureSources(t, objLoose), []string{oidLoose}); !errors.Is(err, errSyncFault) {
 		t.Fatalf("expected errSyncFault on loose import, got %v", err)
 	}
 	if store.HasObject(oidLoose) {
 		t.Fatalf("expected post-rename loose object to be rolled back after syncDir failure")
 	}
 	syncCalls.Store(0)
-	if _, _, err := store.ImportRepositoryObjects(oneShotSyncFailCtx, []string{objPack}, []string{oidPack}); !errors.Is(err, errSyncFault) {
+	if _, _, err := store.ImportRepositoryObjects(oneShotSyncFailCtx, fixtureSources(t, objPack), []string{oidPack}); !errors.Is(err, errSyncFault) {
 		t.Fatalf("expected errSyncFault on pack import, got %v", err)
 	}
 	if store.HasObject(oidPack) {
@@ -364,7 +364,7 @@ func (sc importFaultScenario) importFaultRenameSync(t *testing.T) {
 	if _, err := os.Stat(srcKeepRevPath); os.IsNotExist(err) {
 		testutil.FailErr(t, "write synthetic src .rev for keep", os.WriteFile(srcKeepRevPath, []byte("RIDX\x00\x00\x00\x01"), 0o644))
 	}
-	_, _, revRbErr := store.ImportRepositoryObjects(ctx, []string{objKeep}, []string{oidKeep, missingTip})
+	_, _, revRbErr := store.ImportRepositoryObjects(ctx, fixtureSources(t, objKeep), []string{oidKeep, missingTip})
 	if !errors.Is(revRbErr, ErrCorruptObjectStore) {
 		t.Fatalf("expected ErrCorruptObjectStore when rollback triggers after copying .rev for preexisting base, got %v", revRbErr)
 	}
@@ -409,7 +409,7 @@ func (sc importFaultScenario) candidateOnDisk(t *testing.T, when string, pack, i
 // joined with fault.
 func (sc importFaultScenario) importCandidateFault(t *testing.T, store *RetainedObjectStore, faultCtx context.Context, fault error) {
 	t.Helper()
-	_, _, err := store.ImportRepositoryObjects(faultCtx, []string{sc.objPack}, []string{sc.oidPack, missingTip})
+	_, _, err := store.ImportRepositoryObjects(faultCtx, fixtureSources(t, sc.objPack), []string{sc.oidPack, missingTip})
 	if !errors.Is(err, ErrCorruptObjectStore) || !errors.Is(err, fault) {
 		t.Fatalf("expected joined ErrCorruptObjectStore and %v, got %v", fault, err)
 	}
@@ -471,7 +471,7 @@ func (sc importFaultScenario) rollbackIntentSyncFault(t *testing.T) *RetainedObj
 	if sc.store.HasObject(sc.oidPack) || sc.store.HasObject("pack:"+sc.candidateBase) {
 		t.Fatal("the live store advertises a candidate pack after the intent sync failed")
 	}
-	_, _, err := sc.store.ImportRepositoryObjects(sc.ctx, []string{sc.objLoose}, []string{sc.oidLoose})
+	_, _, err := sc.store.ImportRepositoryObjects(sc.ctx, fixtureSources(t, sc.objLoose), []string{sc.oidLoose})
 	testutil.FailErr(t, "continue importing on the same store", err)
 	sc.candidateOnDisk(t, "continued import", false, false, false)
 	if !sc.store.HasObject(sc.oidKeep) || !sc.store.HasObject(sc.oidLoose) || sc.store.HasObject(sc.oidPack) {
@@ -528,7 +528,7 @@ func (sc importFaultScenario) rollbackThirdBarrierFaultThenRetry(t *testing.T) {
 	fault := errors.New("injected third barrier sync failure")
 	sc.importCandidateFault(t, sc.store, sc.rollbackSyncFault(3, fault), fault)
 	store := sc.reopenKeepsOnlyKept(t, "third barrier failure")
-	_, _, err := store.ImportRepositoryObjects(sc.ctx, []string{sc.objPack}, []string{sc.oidPack})
+	_, _, err := store.ImportRepositoryObjects(sc.ctx, fixtureSources(t, sc.objPack), []string{sc.oidPack})
 	testutil.FailErr(t, "retry after the fault clears", err)
 	if !store.HasObject(sc.oidKeep) || !store.HasObject(sc.oidPack) {
 		t.Fatal("a retry must hold both the kept and the imported objects")
