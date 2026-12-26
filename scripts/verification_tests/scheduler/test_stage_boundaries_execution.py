@@ -31,7 +31,7 @@ class LintFullGrantAndConcurrencyTests(unittest.TestCase):
     def test_lint_full_has_no_floor_and_waits_next_to_running_test_stage(self):
         catalog = plan.catalog()
         lint_spec = catalog["resources"]["lint:full"]
-        self.assertEqual(lint_spec, {"locks": ["lint"], "workers": "shared"})
+        self.assertEqual(lint_spec, {"locks": ["lint"], "workers": "shared", "build_caches": ["go"]})
         self.assertNotIn("floor", lint_spec)
 
         stage = {"kind": "task", "name": "lint:full", "arguments": ["lint:full"]}

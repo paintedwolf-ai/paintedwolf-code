@@ -130,7 +130,7 @@ class PlanningTests(unittest.TestCase):
             self.assertEqual(set(dev["locks"]), set(catalog["resources"]["build:lycaon-dev"]["locks"]))
             self.assertNotIn("*", dev["locks"])
             digest = planning.invocation_profile(["test:digest"], ["./internal/api", "-count=2"])
-            self.assertEqual(digest, {"locks": ["go"], "shared_locks": ["go"], "workers": 3})
+            self.assertEqual(digest, {"locks": ["go"], "shared_locks": ["go"], "workers": 3, "build_caches": ["go"]})
             gate = planning.invocation_profile(["check-fast"])
             self.assertIn("frontend", gate["locks"])
             self.assertIn("lint", gate["locks"])
@@ -433,7 +433,7 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(batch.batch_prefix([subscriber, active, waiting], [exclusive]), [])
         self.assertEqual(batch.batch_prefix([subscriber, active, {**waiting, "queued_at": 15}], [exclusive]),
                          [{**waiting, "queued_at": 15}])
-        self.assertEqual(batch.batch_prefix([active] * batch.MAX_ACTIVE_BATCHES + [waiting], []), [])
+        self.assertEqual(batch.batch_prefix([active] * batch.DEFAULT_MAX_ACTIVE_BATCHES + [waiting], []), [])
 
     def test_admission_passes_independent_work_but_not_an_earlier_conflicting_waiter(self):
         def request(ticket, locks, arrival):

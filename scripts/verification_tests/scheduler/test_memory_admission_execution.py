@@ -855,6 +855,34 @@ class MemoryAdmissionTests(unittest.TestCase):
                         "rss_sampled_at": now - memory_mod.RSS_STALE_SECONDS - 0.1}
             self.assertIsNone(memory_mod.attribute_running_rss([r1, r2, r3_stale], now=now))
 
+    def _publish_stage_with_reservation(self, reservation):
+        import types
+        import verification_execute as vexec
+
+        batch_dir = self.root / "batch-publish-admitted"
+        batch_dir.mkdir(exist_ok=True)
+        log_path = batch_dir / "s1.log"
+        log_path.write_text("", encoding="utf-8")
+        executor = types.SimpleNamespace(
+            queue=reservation.queue, directory=batch_dir, continuations={}, stages=[], cache={},
+            finished=set(), interested=lambda c: True, history={}, memory_peaks={},
+            running={},
+        )
+        stage_spec = {"kind": "task", "name": "test:digest", "arguments": ["test:digest"]}
+        result = {"stage_id": "stage-001", "names": ["test:digest"], "workers": 4,
+                  "consumers": ["r1"], "log": str(log_path)}
+        job = {
+            "first": stage_spec, "key": "task:test:digest", "packages": [],
+            "result": result, "result_path": batch_dir / "s1.json",
+            "events_path": batch_dir / "s1.events",
+            "events": types.SimpleNamespace(failures=lambda: {}), "failures": {},
+            "future": types.SimpleNamespace(result=lambda: 0),
+            "reservation": reservation, "needs": [],
+            "continued_from": None, "continuation_path": None,
+        }
+        vexec.Executor.publish_stage(executor, job)
+        return result
+
     def test_decision_under_queue_lock_starts_zero_subprocesses_and_reads_zero_process_lists(self):
         import contextlib
         import verification_lifecycle.memory as memory_mod
@@ -899,19 +927,34 @@ class MemoryAdmissionTests(unittest.TestCase):
                 counts["host_memory"] += 1
             return dict(mem_32)
 
+        for _ in range(5):
+            history.record_memory_peak(q, "test:digest", sys.platform, 4, 8192, total_mib=32 * MIB_PER_GIB)
         q.locked = _tracked_locked
         with patch.dict(os.environ, {"PW_TEST_CAPACITY": "8", "PW_TEST_HOST": "shared"}), \
                 patch("subprocess.run", side_effect=_counted_run), \
                 patch("subprocess.Popen", side_effect=_counted_popen), \
                 patch.object(memory_mod, "process_table", side_effect=_counted_proc_table), \
+                patch.object(memory_mod, "host_memory_mib", side_effect=_counted_host_mem), \
                 patch("verification_lifecycle.admission.host_memory_mib", side_effect=_counted_host_mem):
             with resources.Reservation(q, execution.lock_file, "b1", "test:digest",
                                        {"locks": ["go"], "shared_locks": ["go"], "workers": 4}, 8, order=1) as r1, \
                     resources.Reservation(q, execution.lock_file, "b2", "test:digest",
                                           {"locks": ["go"], "shared_locks": ["go"], "workers": 4}, 8, order=2) as r2:
                 self.assertTrue(r1.try_acquire())
+                self.assertEqual(r1.entry["admitted_memory_mib"], 10240)
+                self.assertEqual(r1.entry["admitted_memory_source"], "observed_peak")
                 r1.record_rss(1024)
                 self.assertTrue(r2.try_acquire())
+                self.assertIsNotNone(r1.release_excess(2))
+                # Live accounting updates to width 2's default while the admitted pair stays intact.
+                self.assertEqual(r1.entry["memory_mib"], 4096)
+                self.assertEqual(r1.entry["memory_source"], "worker_default")
+                self.assertEqual(r1.entry["admitted_memory_mib"], 10240)
+                self.assertEqual(r1.entry["admitted_memory_source"], "observed_peak")
+                self.assertIsNotNone(r2.release_excess(2, mem_ctx={"total_mib": 32 * MIB_PER_GIB}))
+                published = self._publish_stage_with_reservation(r1)
+                self.assertEqual(published["memory_mib"], 10240)
+                self.assertEqual(published["memory_source"], "observed_peak")
         self.assertEqual(counts, {"subprocess": 0, "process_table": 0, "host_memory": 0})
 
 

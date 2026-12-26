@@ -14,7 +14,7 @@ import verification_advisories as advisories
 from verification_lifecycle.digest import PreviewFilter, deliver, invocation_digest, request_digest
 from verification_history import estimate, read_history, read_memory_peaks
 from verification_plan import compatibility, outcome_exit
-from verification_resources import foreground_git_environment, order_of
+from verification_resources import dedicated_host, foreground_git_environment, order_of
 from verification_lifecycle.admission import (
     DEFAULT_MAX_ACTIVE_BATCHES,
     MAX_REQUESTS,
@@ -31,6 +31,11 @@ from verification_lifecycle.admission import (
     request_admissions_list,
     request_waiting_admissions,
 )
+from verification_lifecycle.io_pressure import (
+    read_io_state,
+    read_warm_builds,
+    record_io_sample,
+)
 from verification_lifecycle.memory import host_memory_mib, operation_floor_mib, operation_memory_charge
 from verification_lifecycle.grants import minimum
 from verification_health import annotate, identity, owner_identity, report
@@ -44,9 +49,6 @@ from verification_lifecycle.provenance import (
     historical_evidence_record,
     request_selection,
 )
-
-
-MAX_ACTIVE_BATCHES = DEFAULT_MAX_ACTIVE_BATCHES
 KEEP_BATCHES = 20
 MAX_RETAINED_BYTES = 512 * 1024 * 1024
 LEASE_FD = 200
@@ -118,21 +120,26 @@ def admission_blocked(entry, records):
     return detail["reason"] if detail is not None else None
 
 
-def batch_prefix(entries, operations, *, memory_history=None, mem_ctx=None):
+def batch_prefix(entries, operations, *, memory_history=None, mem_ctx=None,
+                 io_state=None, warm_builds=None, batch_ceiling=None):
     """Batch membership is fixed before source capture. Invocations are admitted through their own
     reservations, which `operations` already carries."""
-    return plan_batch_prefix(entries, operations, batch_ceiling=MAX_ACTIVE_BATCHES,
-                             memory_history=memory_history, mem_ctx=mem_ctx)
+    return plan_batch_prefix(entries, operations, batch_ceiling=batch_ceiling,
+                             memory_history=memory_history, mem_ctx=mem_ctx,
+                             io_state=io_state, warm_builds=warm_builds)
 
 
-def can_start_batch(entries, operations, ticket, *, paused=False, memory_history=None, mem_ctx=None):
+def can_start_batch(entries, operations, ticket, *, paused=False, memory_history=None,
+                    mem_ctx=None, io_state=None, warm_builds=None):
     """Return the batch prefix to launch when `ticket` is the eligible leader and capture is unblocked."""
     if paused:
         return []
-    members = batch_prefix(entries, operations, memory_history=memory_history, mem_ctx=mem_ctx)
+    members = batch_prefix(entries, operations, memory_history=memory_history, mem_ctx=mem_ctx,
+                           io_state=io_state, warm_builds=warm_builds)
     if not members or members[0]["ticket"] != ticket:
         return []
-    if not can_start_capture(members, operations, memory_history=memory_history, mem_ctx=mem_ctx):
+    if not can_start_capture(members, operations, memory_history=memory_history, mem_ctx=mem_ctx,
+                             io_state=io_state, warm_builds=warm_builds):
         return []
     return members
 
@@ -144,7 +151,8 @@ def _apply_blocker_fields(target, blocker):
                 "required_workers", "free_workers", "earlier_operation",
                 "memory_reason", "required_memory_mib", "memory_source",
                 "charged_memory_mib", "memory_budget_mib", "free_memory_mib",
-                "available_memory_mib", "system_reserve_mib", "permanent"):
+                "available_memory_mib", "system_reserve_mib", "permanent",
+                "io_some_avg60", "disk_heavy_running"):
         if blocker.get(key) is not None:
             target[key] = blocker[key]
 
@@ -163,15 +171,18 @@ def status_details(queue):
     paused = bool(status["paused"])
     cap_workers = (status.get("capacity") or {}).get("workers")
     memory_history = read_memory_peaks(queue)
+    io_state = read_io_state(queue, dedicated=dedicated_host())
+    warm_builds = read_warm_builds(queue)
     mem_ctx = memory_context(operations=status["operations"])
     snapshot = host_snapshot(status["runs"], status["operations"], paused=paused,
                              capacity_limit=cap_workers,
-                             batch_ceiling=MAX_ACTIVE_BATCHES,
                              memory_history=memory_history,
-                             mem_ctx=mem_ctx)
+                             mem_ctx=mem_ctx,
+                             io_state=io_state)
     status["sampled_at"] = snapshot["sampled_at"]
     status["sampled_monotonic"] = snapshot["sampled_monotonic"]
     status["scheduler_revision"] = snapshot["scheduler_revision"]
+    status["io_pressure"] = snapshot["io_pressure"]
     status.setdefault("capacity", {}).update(
         workers=snapshot["workers"],
         reserved=snapshot["reserved_workers"],
@@ -196,7 +207,8 @@ def status_details(queue):
     for operation in status["operations"]:
         op_decision = decide_operation(operation, status["operations"], paused=paused,
                                        entries=status["runs"], memory_history=memory_history,
-                                       mem_ctx=mem_ctx, snapshot=snapshot)
+                                       mem_ctx=mem_ctx, io_state=io_state, warm_builds=warm_builds,
+                                       snapshot=snapshot)
         operation.update(effective_operation_resources(
             operation, memory_history=memory_history, total_mib=mem_ctx.get("total_mib"),
         ))
@@ -269,6 +281,7 @@ def status_details(queue):
         if entry.get("kind") == "request":
             decision = decide_request(entry, status["runs"], status["operations"], paused=paused,
                                       memory_history=memory_history, mem_ctx=mem_ctx,
+                                      io_state=io_state, warm_builds=warm_builds,
                                       snapshot=snapshot, assigned_batch=assigned)
             entry["admission_state"] = decision["admission_state"]
             entry["first_blocker"] = decision["first_blocker"]
@@ -353,7 +366,7 @@ def launch(queue, members, environment, lock_file):
     return child
 
 
-def request_admissions(queue, plan, requested, environment=None):
+def request_admissions(queue, plan, requested, environment=None, *, repo_root=None):
     """One admission per distinct stage declaration, with the shortest estimate among the stages sharing it."""
     from verification_plan import catalog
     from verification_resources import admission_identity, allocated_resources, demand, stage_profile
@@ -361,11 +374,12 @@ def request_admissions(queue, plan, requested, environment=None):
     history = read_history(queue)
     memory_history = read_memory_peaks(queue)
     total_mib = host_memory_mib().get("total_mib")
+    env = environment or {}
     found = {}
     for stage in plan["stages"]:
-        spec = stage_profile(queue, stage, data, requested, environment or {})
+        spec = stage_profile(queue, stage, data, requested, env)
         workers = demand(spec, requested)
-        admission = allocated_resources(spec, workers=workers)
+        admission = allocated_resources(spec, workers=workers, repo_root=repo_root, environment=env)
         admission["name"] = stage["name"]
         admission["estimate"] = estimate(history, stage["name"])
         if "floor" in spec:
@@ -388,7 +402,7 @@ def request_admissions(queue, plan, requested, environment=None):
 
 def subscribe(queue, lease_class, lock_file, root, binary, arguments, plan, environment):
     requested = int(environment["PW_TEST_WORKERS"])
-    admissions = request_admissions(queue, plan, requested, environment)
+    admissions = request_admissions(queue, plan, requested, environment, repo_root=root)
     name = ", ".join(plan["names"])
     for spec in admissions:
         permanent = check_schedulable(spec)
@@ -429,10 +443,12 @@ def subscribe(queue, lease_class, lock_file, root, binary, arguments, plan, envi
                         if unschedulable_reason is None and not paused:
                             from verification_resources import entries as reservations
                             operations = reservations(queue, lock_file)
+                            io_state = record_io_sample(queue, dedicated=dedicated_host())
                             ctx = memory_context_with_rss(base_ctx, operations)
                             members = can_start_batch(entries, operations, lease.entry["ticket"],
                                                       paused=paused, memory_history=read_memory_peaks(queue),
-                                                      mem_ctx=ctx)
+                                                      mem_ctx=ctx, io_state=io_state,
+                                                      warm_builds=read_warm_builds(queue))
                             if members:
                                 supervisor = launch(queue, members, environment, lock_file)
                                 assignment = read_json(assignment_path)

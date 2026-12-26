@@ -8,6 +8,8 @@ import re
 import shlex
 import sys
 
+from artifact_paths import COMPILER_CACHES
+
 
 CATALOG = Path(__file__).with_name("verification-plan.json")
 GO_MODULE = CATALOG.parent.parent / "lycaon"
@@ -132,6 +134,12 @@ def valid_input_declarations(section_name, entries, allow_worktree_fields=False)
                 raise ValueError(f"{section_name} {name} consumer {consumer} needs non-empty bins or packages")
 
 
+RESOURCE_PROFILE_FIELDS = frozenset({
+    "locks", "workers", "shared_locks", "progress",
+    "browser_artifacts", "continuable", "floor", "ceiling", "build_caches",
+})
+
+
 def catalog():
     value = json.loads(CATALOG.read_text())
     if set(value) != {"groups", "go", "tasks", "private", "selection", "passthrough_arguments", "resources",
@@ -205,7 +213,12 @@ def catalog():
         # Catalog stages and invocations outside the catalog declare resources by Task name.
         if name in value["groups"] or name in value["go"]:
             raise ValueError(f"resources describe executed stages, not {name}")
-        if (set(spec) - {"locks", "workers", "shared_locks", "progress", "browser_artifacts", "continuable", "floor", "ceiling"}
+        if (set(spec) - RESOURCE_PROFILE_FIELDS
+                or ("build_caches" in spec and not (
+                    isinstance(spec["build_caches"], list) and bool(spec["build_caches"])
+                    and all(isinstance(c, str) and c in COMPILER_CACHES for c in spec["build_caches"])
+                    and len(set(spec["build_caches"])) == len(spec["build_caches"])
+                ))
                 or ("floor" in spec and (name not in {"go", "arch-lint:changes", "coverage:changes"} or spec.get("workers") != "shared"
                                          or type(spec["floor"]) is not int or spec["floor"] < 1))
                 or ("ceiling" in spec and (spec.get("workers") != "shared"

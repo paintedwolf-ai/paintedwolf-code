@@ -252,12 +252,10 @@ run_commit() {
   esac
   # Cargo judges freshness by file times, so a target another source built later passes for this
   # one. A hosted runner verifies only its job's source; elsewhere each slot keeps its own targets.
-  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/lycaon-den/target}"
-  else
+  if [[ "${GITHUB_ACTIONS:-}" != true ]]; then
     export PW_COMPILER_CACHE_DIR="${PW_COMPILER_CACHE_DIR}/slots/$(basename "$SNAPSHOT_DIR")"
-    export CARGO_TARGET_DIR="${PW_COMPILER_CACHE_DIR}/den"
   fi
+  export CARGO_TARGET_DIR="$(python3 "${ROOT}/scripts/artifact_paths.py" compiler-cache den "${ROOT}")"
   # Keep the supervisor outside the worktree it removes before lease collection.
   local rc=0
   (cd "$SNAPSHOT_DIR" && "$@") || rc=$?

@@ -29,6 +29,7 @@ from verification_lifecycle.package_workers import GO_CONCURRENCY_ENV_VARS
 from verification_lifecycle.terminal import TerminalSettlement, retained
 from artifact_paths import run_root, user_cache_base
 from verification_history import read_memory_peaks, record_duration, record_memory_peak
+from verification_lifecycle.io_pressure import read_warm_builds, record_io_sample, record_warm_builds
 from verification_lifecycle.memory import RSS_SAMPLE_INTERVAL_SECONDS, process_tree_rss_mib
 from verification_resources import (EXCLUSIVE, Reservation, UnschedulableError, admission_identity,
                                     bounded_environment, demand, foreground_git_environment,
@@ -405,12 +406,14 @@ class Lease:
             base_ctx = memory_context()
             with self.queue.locked():
                 paused = (self.queue.root / "paused.json").exists()
-                from verification_resources import entries as reservations
+                from verification_resources import dedicated_host, entries as reservations
                 records = reservations(self.queue, lock_file)
+                io_state = record_io_sample(self.queue, dedicated=dedicated_host())
                 decision = decide_operation(
                     reservation.entry, records,
                     paused=paused, memory_history=read_memory_peaks(self.queue),
                     mem_ctx=memory_context_with_rss(base_ctx, records),
+                    io_state=io_state, warm_builds=read_warm_builds(self.queue),
                 )
                 blocker = decision["first_blocker"]
                 if decision["admission_state"] == "unschedulable":
@@ -430,6 +433,7 @@ class Lease:
                         update["admitted_memory_mib"] = decision["planned_memory_mib"]
                     if decision.get("memory_source") is not None:
                         update["memory_source"] = decision["memory_source"]
+                        update["admitted_memory_source"] = decision["memory_source"]
                     reservation.entry.update(update)
                     reservation.write()
                     self.entry.update(workers=workers, state="running", started_at=started)
@@ -511,7 +515,7 @@ def _assert_within_parent(name, spec, parent_admission):
         )
 
 
-def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinmint_plan=None):
+def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinmint_plan=None, repo_root=None):
     """Run outside a shared batch, holding `spec` for the whole command; nested requests inherit it.
     `record` keeps the duration of a passing run under `name`."""
     from verification_lifecycle.thinmint import admission_ceiling, lock_source, prepare_execution, scheduler_revision
@@ -546,7 +550,8 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinm
         metadata["lock_source"] = source
     with Lease(queue, name, ceiling, metadata) as lease, \
             Reservation(queue, lock_file, lease.entry["ticket"], name, spec, ceiling,
-                        order_of(lease.entry), metadata=metadata) as reservation, \
+                        order_of(lease.entry), metadata=metadata,
+                        repo_root=repo_root or Path.cwd(), environment=os.environ) as reservation, \
             (operation_temp("run") if os.name != "nt" else contextlib.nullcontext((None, None))) as (temp, temp_lease):
         workers = reservation.entry["workers"]
         with queue.locked():
@@ -618,6 +623,8 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinm
                         report(queue, lease.entry["ticket"])
                         last_report = time.monotonic()
                     continue
+                if code == 0:
+                    record_warm_builds(queue, reservation.entry)
                 if code == 0 and record and ran_at_full_width(reservation.entry):
                     record_duration(queue, [name], time.time() - started)
                     if peak_rss is not None:
@@ -779,7 +786,8 @@ def main():
         parser.error("a command is required after --")
     if task_request:
         # A selection measures part of a target, so only a whole-target run joins its history.
-        return reported_run(queue, args.name, command, spec, record="--" not in task_request[2])
+        return reported_run(queue, args.name, command, spec, record="--" not in task_request[2],
+                            repo_root=task_request[0])
     thinmint_plan = None
     if args.action == "run" and args.name == "thinmint":
         from verification_lifecycle.thinmint import validate_command
@@ -787,12 +795,12 @@ def main():
     return run(queue, args.name, command, spec, label=args.label, thinmint_plan=thinmint_plan)
 
 
-def reported_run(queue, name, command, spec, record):
+def reported_run(queue, name, command, spec, record, *, repo_root=None):
     """A requested target outside a shared batch ends with the same block; a nested one execs away in run."""
     from verification_lifecycle.digest import deliver, invocation_digest
     from verification_plan import EXIT_UNVERIFIED, outcome_exit
     try:
-        code = run(queue, name, command, spec, record)
+        code = run(queue, name, command, spec, record, repo_root=repo_root)
     except KeyboardInterrupt:
         deliver(invocation_digest(name, 130, status="unverified", reason="Interrupted before a result"))
         raise

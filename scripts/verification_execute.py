@@ -20,7 +20,7 @@ from verification_history import (estimate, package_durations, read_history, rea
                                   record_duration, record_memory_peak, record_package_durations)
 from verification_plan import catalog, digest_command, expand, flag_tags, resolve_request, stage_key, unscoped
 from verification_resources import (Reservation, UnschedulableError, allocated_resources, bounded_environment, capacity,
-                                    demand, entries, go_stage_environment, order_of, profile, stage_profile)
+                                    dedicated_host, demand, entries, go_stage_environment, order_of, profile, stage_profile)
 from verification_health import identity
 from verification_lifecycle.admission import (
     decide_operation,
@@ -30,6 +30,7 @@ from verification_lifecycle.admission import (
     serial_phase_admission,
 )
 from verification_lifecycle.grants import limited_git
+from verification_lifecycle.io_pressure import read_io_state, read_warm_builds, record_warm_builds
 from verification_lifecycle.memory import RSS_SAMPLE_INTERVAL_SECONDS, process_tree_rss_mib
 from verification_lifecycle.tier_exclusion import excluded_tier_tests, exclusion_notice, tier_tags
 from verification_lifecycle.go_flags import go_flags
@@ -475,7 +476,8 @@ class Executor:
         spec = stage_profile(self.queue, stage, self.catalog, requested, os.environ, packages)
         workers = demand(spec, requested)
         return {"ticket": "~", "name": stage["name"], "state": "queued",
-                **allocated_resources(spec, workers=workers),
+                **allocated_resources(spec, workers=workers, repo_root=self.plan["batch"].get("source"),
+                                      environment=os.environ),
                 "estimate": estimate(self.history, stage["name"]),
                 "floor": spec.get("floor", workers), "order": order_of(request)}
 
@@ -541,7 +543,8 @@ class Executor:
         queued_at = time.time()
         reservation = Reservation(self.queue, self.queue.lock_file, self.plan["batch"]["ticket"],
                                   ", ".join(names), spec, self.plan["batch"]["workers"],
-                                  self.arrival(consumers), flexible=True)
+                                  self.arrival(consumers), flexible=True,
+                                  repo_root=self.plan["batch"].get("source"), environment=env)
         reservation.__enter__()
         if active_reservations is not None:
             active_reservations.add(reservation)
@@ -643,8 +646,10 @@ class Executor:
             result["workers"] = job["reservation"].entry["admitted_workers"]
             if "admitted_memory_mib" in job["reservation"].entry:
                 result["memory_mib"] = job["reservation"].entry["admitted_memory_mib"]
-            if "memory_source" in job["reservation"].entry:
-                result["memory_source"] = job["reservation"].entry["memory_source"]
+            admitted_source = job["reservation"].entry.get("admitted_memory_source",
+                                                           job["reservation"].entry.get("memory_source"))
+            if admitted_source is not None:
+                result["memory_source"] = admitted_source
             if "started_monotonic" in job["reservation"].entry:
                 result["started_monotonic"] = job["reservation"].entry["started_monotonic"]
         for request, index, _, _ in job["needs"]:
@@ -697,6 +702,8 @@ class Executor:
                     self.queue, ", ".join(result["names"]), sys.platform,
                     result["workers"], combined_peak,
                 )
+        if code == 0:
+            record_warm_builds(self.queue, job["reservation"].entry)
         if code == 130 and all(c in self.finished for c in consumers):
             self.stages.append(result)
             write_json(self.directory / "stages.json", self.stages)
@@ -822,6 +829,8 @@ class Executor:
         base_ctx = memory_context()
         with self.queue.locked():
             records = entries(self.queue, self.queue.lock_file)
+            io_state = read_io_state(self.queue, dedicated=dedicated_host())
+            warm_builds = read_warm_builds(self.queue)
         chosen, taken = [], set()
         cap = capacity()
         for item in ready:
@@ -838,6 +847,7 @@ class Executor:
                 candidate, records, capacity_limit=cap,
                 memory_history=self.memory_peaks,
                 mem_ctx=memory_context_with_rss(base_ctx, records),
+                io_state=io_state, warm_builds=warm_builds,
             )
             admissible = decision["admission_state"] == "admissible"
             unschedulable = decision["admission_state"] == "unschedulable"
