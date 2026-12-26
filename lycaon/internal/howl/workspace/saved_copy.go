@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 
@@ -117,6 +116,69 @@ type chatDBEntry struct {
 	free    func()
 }
 
+// listChatDatabases lists non-empty regular SQLite database files in one chat
+// folder, excluding the ledger itself. File names come only from the folder
+// listing, never from ledger contents.
+func listChatDatabases(from string) ([]chatDBEntry, error) {
+	entries, err := os.ReadDir(from)
+	if err != nil {
+		return nil, err
+	}
+	var dbs []chatDBEntry
+	for _, entry := range entries {
+		name := entry.Name()
+		key, image := strings.CutSuffix(name, ".sqlite")
+		if !image || key == "" || name == ledgerName {
+			continue
+		}
+		info, err := entry.Info()
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			continue
+		}
+		dbs = append(dbs, chatDBEntry{
+			name:    name,
+			key:     key,
+			srcPath: filepath.Join(from, name),
+		})
+	}
+	return dbs, nil
+}
+
+// copyListedDatabases copies each listed database that has not yet been copied
+// and is recorded by known (or all of them when known is nil), releasing any
+// pre-acquired file claim as each entry finishes.
+func copyListedDatabases(ctx context.Context, dbs []chatDBEntry, to string, known, copiedKeys map[string]bool) ([]string, error) {
+	var files []string
+	for i := range dbs {
+		db := &dbs[i]
+		if !copiedKeys[db.key] && (known == nil || known[db.key]) {
+			dst := filepath.Join(to, db.name)
+			var err error
+			if db.free != nil {
+				err = copyClaimedFile(ctx, db.srcPath, dst)
+			} else {
+				err = copyFile(ctx, db.srcPath, dst)
+			}
+			if err != nil {
+				return nil, err
+			}
+			files = append(files, dst)
+			copiedKeys[db.key] = true
+		}
+		if db.free != nil {
+			db.free()
+			db.free = nil
+		}
+	}
+	return files, nil
+}
+
 // copyChat keeps the databases the chat's ledger records, or all of them if the
 // ledger is lost, damaged or empty and cannot say. Existing databases are
 // claimed in sorted order before the ledger is claimed and copied, so a
@@ -129,28 +191,9 @@ func copyChat(ctx context.Context, from, to string, onStep func(step string)) ([
 			onStep(step)
 		}
 	}
-	entries, err := os.ReadDir(from)
+	dbs, err := listChatDatabases(from)
 	if err != nil {
 		return nil, err
-	}
-	var dbs []chatDBEntry
-	for _, entry := range entries {
-		key, image := strings.CutSuffix(entry.Name(), ".sqlite")
-		if !image || entry.Name() == ledgerName {
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return nil, err
-		}
-		if !info.Mode().IsRegular() || info.Size() == 0 {
-			continue
-		}
-		dbs = append(dbs, chatDBEntry{
-			name:    entry.Name(),
-			key:     key,
-			srcPath: filepath.Join(from, entry.Name()),
-		})
 	}
 	defer func() {
 		for i := len(dbs) - 1; i >= 0; i-- {
@@ -188,50 +231,26 @@ func copyChat(ctx context.Context, from, to string, onStep func(step string)) ([
 	notify("after_copy_ledger")
 
 	copiedKeys := make(map[string]bool, len(dbs))
-	for i := range dbs {
-		if known == nil || known[dbs[i].key] {
-			dst := filepath.Join(to, dbs[i].name)
-			if err := copyClaimedFile(ctx, dbs[i].srcPath, dst); err != nil {
-				return nil, err
-			}
-			files = append(files, dst)
-			copiedKeys[dbs[i].key] = true
-		}
-		dbs[i].free()
-		dbs[i].free = nil
+	copied, err := copyListedDatabases(ctx, dbs, to, known, copiedKeys)
+	if err != nil {
+		return nil, err
 	}
+	files = append(files, copied...)
 	notify("after_copy_dbs")
 
-	// A database activated between ReadDir and claiming the ledger appears in
-	// known without having been claimed above. The ledger claim is already
-	// released, so copying it now preserves the invariant that every activated
-	// database named by the copied ledger exists in the copy.
+	// A database activated between the first listing and copying the ledger
+	// appears in known without having been claimed above. Re-list the folder
+	// so every copied file name still comes strictly from the folder listing.
 	if known != nil {
-		var extras []string
-		for key := range known {
-			if !copiedKeys[key] {
-				extras = append(extras, key)
-			}
+		later, err := listChatDatabases(from)
+		if err != nil {
+			return nil, err
 		}
-		sort.Strings(extras)
-		for _, key := range extras {
-			src := filepath.Join(from, key+".sqlite")
-			info, err := os.Lstat(src)
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
-			if !info.Mode().IsRegular() || info.Size() == 0 {
-				continue
-			}
-			dst := filepath.Join(to, key+".sqlite")
-			if err := copyFile(ctx, src, dst); err != nil {
-				return nil, err
-			}
-			files = append(files, dst)
+		extras, err := copyListedDatabases(ctx, later, to, known, copiedKeys)
+		if err != nil {
+			return nil, err
 		}
+		files = append(files, extras...)
 	}
 	return files, nil
 }
