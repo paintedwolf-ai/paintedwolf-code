@@ -249,3 +249,6 @@ CREATE INDEX idx_worker_operations_session ON worker_operations(session_id);
 
 CREATE TRIGGER worker_operations_immutable BEFORE UPDATE ON worker_operations
 BEGIN SELECT RAISE(ABORT, 'operation receipts are immutable'); END;
+
+-- Group legacy folder owners during the backfill.
+CREATE INDEX worker_upgrade_folders ON worker_jobs(workspace_relpath);

@@ -19,6 +19,9 @@ import (
 //go:embed worker_records.sql
 var workerRecordsSQL []byte
 
+//go:embed worker_records_finish.sql
+var workerRecordsFinishSQL []byte
+
 //go:embed worker_records.go
 var workerRecordsSource []byte
 
@@ -54,7 +57,7 @@ var delegationRetirement = Retirement{
 // and retires delegations and delegation_legs into workers.
 func WorkerRecords() Part {
 	return Part{
-		Source:   append(append([]byte(nil), workerRecordsSQL...), workerRecordsSource...),
+		Source:   slices.Concat(workerRecordsSQL, workerRecordsSource, workerRecordsFinishSQL),
 		Apply:    migrateWorkerRecords,
 		Validate: validateWorkerRecords,
 		Writes:   workerRecordsWrites,
@@ -85,9 +88,6 @@ func migrateWorkerRecords(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, string(workerRecordsSQL)); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "CREATE INDEX worker_upgrade_folders ON worker_jobs(workspace_relpath)"); err != nil {
-		return err
-	}
 	after := ""
 	for {
 		sessions, err := legacyWorkerSessions(ctx, tx, after)
@@ -104,7 +104,7 @@ func migrateWorkerRecords(ctx context.Context, tx *sql.Tx) error {
 		}
 		after = sessions[len(sessions)-1]
 	}
-	if _, err := tx.ExecContext(ctx, "DROP INDEX worker_upgrade_folders"); err != nil {
+	if _, err := tx.ExecContext(ctx, string(workerRecordsFinishSQL)); err != nil {
 		return err
 	}
 	if err := migrateWorkerDependencies(ctx, tx); err != nil {

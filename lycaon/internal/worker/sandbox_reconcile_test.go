@@ -46,6 +46,8 @@ func TestSettlementWithoutDisposalEvidence(t *testing.T) {
 				}
 
 				switch end {
+				case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld:
+					t.Fatalf("nonterminal outcome %s", end)
 				case api.WorkerStatusFailed:
 					if won, err := q.Fail(ctx, task, errors.New("interrupted")); !won || err != nil {
 						t.Fatalf("fail: won=%v err=%v", won, err)
