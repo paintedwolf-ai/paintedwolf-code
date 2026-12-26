@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -19,6 +20,7 @@ type WorkingProof struct {
 	backing    string
 	owner      *Coordinator
 	removing   bool
+	parents    []string
 }
 
 type storageInspection struct {
@@ -27,7 +29,7 @@ type storageInspection struct {
 	deletionsOnly bool
 }
 
-func (c *Coordinator) inspectWorkingStorage(ctx context.Context, viewID, backing string, manifest checkpoint.Manifest) (storageInspection, error) {
+func (c *Coordinator) inspectWorkingStorage(ctx context.Context, j WorkerLifecycleJournal, viewID, backing string, manifest checkpoint.Manifest) (storageInspection, error) {
 	if backing == "" {
 		// Materialized views have no separate working storage.
 		return storageInspection{proof: &WorkingProof{checkpoint: manifest.CheckpointID}}, nil
@@ -44,6 +46,18 @@ func (c *Coordinator) inspectWorkingStorage(ctx context.Context, viewID, backing
 		return storageInspection{}, err
 	}
 	result := storageInspection{paths: paths}
+	if j.LastPublishedCheckpointID == "" && len(j.ParentCheckpointIDs) > 0 {
+		parents, err := c.WorkerParents(ctx, j.WorkerID, j.ParentCheckpointIDs)
+		if err != nil {
+			return result, err
+		}
+		// Only Git is installed in the child. The files remain in lower layers.
+		roots := manifest.SelectedRoots
+		if len(roots) == 0 {
+			roots = parents.Manifests[0].SelectedRoots
+		}
+		manifest = checkpoint.Manifest{SelectedRoots: roots, PrivateGit: parents.Manifests[0].PrivateGit}
+	}
 	changes, err = c.accountMountedGit(ctx, viewID, manifest, changes)
 	if errors.Is(err, ErrEvictUnsealedWorkRefused) {
 		return result, nil
@@ -104,7 +118,7 @@ func (c *Coordinator) ProveWorkerRelease(ctx context.Context, workerID string, r
 	} else if staged != nil {
 		return &WorkingProof{
 			owner: c, worker: workerID, view: j.ViewID, checkpoint: j.LastPublishedCheckpointID,
-			backing: j.BackingDir, dir: staged, removing: true,
+			backing: j.BackingDir, dir: staged, removing: true, parents: j.ParentCheckpointIDs,
 		}, nil
 	}
 	m, err := c.validatedLastCheckpoint(ctx, j)
@@ -114,7 +128,7 @@ func (c *Coordinator) ProveWorkerRelease(ctx context.Context, workerID string, r
 	if len(roots) != 0 {
 		m.SelectedRoots = roots
 	}
-	inspection, err := c.inspectWorkingStorage(ctx, j.ViewID, j.BackingDir, m)
+	inspection, err := c.inspectWorkingStorage(ctx, j, j.ViewID, j.BackingDir, m)
 	if err != nil {
 		return nil, err
 	}
@@ -122,6 +136,7 @@ func (c *Coordinator) ProveWorkerRelease(ctx context.Context, workerID string, r
 	if proof == nil {
 		return nil, ErrEvictUnsealedWorkRefused
 	}
+	proof.parents = j.ParentCheckpointIDs
 	proof.owner, proof.worker, proof.view, proof.backing = c, workerID, j.ViewID, j.BackingDir
 	return proof, nil
 }
@@ -129,14 +144,17 @@ func (c *Coordinator) ProveWorkerRelease(ctx context.Context, workerID string, r
 // PreparedManifests returns the retained layers that supplied the
 // folder's initial files, in the same precedence order as preparation.
 func (p *WorkingProof) PreparedManifests(ctx context.Context, ids []string) ([]checkpoint.Manifest, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
 	if p == nil || p.owner == nil {
+		if len(ids) == 0 {
+			return nil, nil
+		}
 		return nil, ErrUnresolvedSettlement
 	}
-	_, manifests, err := p.owner.OpenCheckpointChainLayers(ctx, ids)
-	return manifests, err
+	if p.view != "" && !slices.Equal(p.parents, ids) {
+		return nil, ErrUnresolvedSettlement
+	}
+	parents, err := p.owner.WorkerParents(ctx, p.worker, ids)
+	return parents.Manifests, err
 }
 
 // CoversMount ties the observation to the branch being surrendered.
@@ -149,7 +167,7 @@ func (p *WorkingProof) BackingDir() string { return p.backing }
 
 func (p *WorkingProof) validate(j WorkerLifecycleJournal) error {
 	if j.WorkerID != p.worker || j.ViewID != p.view || j.LastPublishedCheckpointID != p.checkpoint ||
-		j.BackingDir != p.backing || j.ActivePhase != "" || j.ActiveUnknownScope {
+		!slices.Equal(j.ParentCheckpointIDs, p.parents) || j.BackingDir != p.backing || j.ActivePhase != "" || j.ActiveUnknownScope {
 		return ErrUnresolvedSettlement
 	}
 	if p.backing != "" {

@@ -191,9 +191,10 @@ func TestHistoricalRoundsDoNotOwnClosedWorkerFolders(t *testing.T) {
 					_, err := fresh.ReconcileWorkerSandboxes(ctx, []string{project})
 					testutil.FailErr(t, "restart", err)
 					_, err = os.Stat(dir)
-					keep := start == 0 || edit != "clean"
-					if keep && err != nil || !keep && !errors.Is(err, os.ErrNotExist) {
-						t.Fatalf("start %d keep=%v: %v", start, keep, err)
+					// Neither an aborted job without a report nor an unverified
+					// review subject proves the folder safe to surrender.
+					if err != nil {
+						t.Fatalf("start %d lost folder without proof: %v", start, err)
 					}
 					if edit == "unpublished" {
 						got, err := os.ReadFile(filepath.Join(dir, "edit"))

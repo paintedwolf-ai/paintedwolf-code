@@ -94,6 +94,13 @@ func (f *workerToolsFixture) deliverWith(t *testing.T, jobID, checkpoint string)
 	}))
 	_, err := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-" + jobID}, f.workerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit", err)
+	if checkpoint != "" {
+		root := filepath.Join(testbaseline.DataDir(t, f.db), "worker-branches", "lane.1")
+		bound, err := f.queue.store.SetWorkerWorkspace(t.Context(), jobID, root, testbaseline.Durable(t, "root", f.db, jobID, t.TempDir()))
+		if err != nil || !bound {
+			t.Fatalf("bind workspace: bound=%v err=%v", bound, err)
+		}
+	}
 	report, _ := json.Marshal(api.WorkerResult{Status: "complete", CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}})
 	now := timelayout.Format(time.Now().UTC())
 	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`, string(report), now, jobID)
@@ -495,11 +502,6 @@ func TestLandingDisposesEarlierRoundsByAncestry(t *testing.T) {
 	testutil.FailErr(t, "shelve second", err)
 	f.deliverWith(t, "job-4", "checkpoint-4")
 
-	root := filepath.Join(testbaseline.DataDir(t, f.db), "worker-branches", "lane.1")
-	bound, err := f.queue.store.SetWorkerWorkspace(t.Context(), "job-4", root, testbaseline.Durable(t, "root", f.db, "job-4", t.TempDir()))
-	if err != nil || !bound {
-		t.Fatalf("bind workspace: bound=%v err=%v", bound, err)
-	}
 	token, ok, err := f.queue.store.BeginMergeApply(t.Context(), "job-4")
 	if err != nil || !ok {
 		t.Fatalf("begin apply: ok=%v err=%v", ok, err)

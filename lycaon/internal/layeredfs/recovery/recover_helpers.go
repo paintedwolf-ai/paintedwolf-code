@@ -68,7 +68,7 @@ func salvageIfInterruptedOrUnsealed(
 	prevViewID, prevBacking string,
 	manifest checkpoint.Manifest,
 ) (*InterruptedWorkingRecord, error) {
-	inspection, inspectionErr := c.inspectWorkingStorage(ctx, prevViewID, prevBacking, manifest)
+	inspection, inspectionErr := c.inspectWorkingStorage(ctx, *j, prevViewID, prevBacking, manifest)
 	hasUnsealed := inspection.proof == nil
 	if j.ActivePhase == "" && !hasUnsealed && !j.ActiveUnknownScope {
 		existing, err := c.ListInterruptedRecords(j.WorkerID)
@@ -144,13 +144,6 @@ func reconstructViewFromManifest(
 	prepReq adapter.PrepareRequest,
 	manifest checkpoint.Manifest,
 ) (*adapter.PreparedView, error) {
-	if len(manifest.ParentCheckpoints) > 0 && len(prepReq.ParentLayers) == 0 {
-		layers, _, err := c.OpenCheckpointChainLayers(ctx, manifest.ParentCheckpoints)
-		if err != nil {
-			return nil, err
-		}
-		prepReq.ParentLayers = layers
-	}
 	return prepareRecoveredView(ctx, c, workerID, newViewID, adp, prepReq, func(view *adapter.PreparedView) error {
 		return c.ApplyCheckpointToView(ctx, view, manifest)
 	})
@@ -277,15 +270,6 @@ func recordPreparedViewIdentity(c *Coordinator, workerID string, adp adapter.Ada
 	})
 }
 
-func containsString(list []string, target string) bool {
-	for _, s := range list {
-		if s == target {
-			return true
-		}
-	}
-	return false
-}
-
 // resumeWorkingView reopens a mounted worker's working storage after its engine exited in this
 // boot, keeping every name and byte the view held. The view keeps its ID, which names its private
 // Git as well. It reports false when the storage cannot be resumed: after a reboot, during another
@@ -307,13 +291,6 @@ func resumeWorkingView(ctx context.Context, c *Coordinator, req RecoverRequest, 
 	}
 	prepReq := req.PrepareReq
 	prepReq.BackingDir, prepReq.ResumeWorkingState = prevBacking, true
-	if len(j.ParentCheckpointIDs) > 0 && len(prepReq.ParentLayers) == 0 {
-		layers, _, err := c.OpenCheckpointChainLayers(ctx, j.ParentCheckpointIDs)
-		if err != nil {
-			return nil, false, err
-		}
-		prepReq.ParentLayers = layers
-	}
 	view, err := prepareRecoveredView(ctx, c, req.WorkerID, prevViewID, req.Adapter, prepReq, nil)
 	if errors.Is(err, layeredfs.ErrWorkingStateUnusable) {
 		return notResumed("working_state_unusable", "error", err)
