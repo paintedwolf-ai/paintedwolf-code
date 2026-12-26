@@ -47,6 +47,10 @@ func (f *layeredWorkerFixture) enqueueStacked(t *testing.T, baseID string) (stri
 		}
 		actor := workerrecords.Actor{SessionID: "stacked-coord", Role: workerrecords.RoleCoordinator, PrincipalID: "stacked-coord"}
 		baseHandle := "res-" + baseID
+		var existingRes string
+		if err := f.db.QueryRowContext(ctx, `SELECT id FROM worker_results WHERE worker_job_id = ?`, baseID).Scan(&existingRes); err == nil && existingRes != "" {
+			baseHandle = existingRes
+		}
 		if names, ok, _ := records.NamesByJob(ctx, baseID); ok && names.Handle != "" {
 			baseHandle = names.Handle
 		} else if baseTask, ok := f.queue.Get(baseID); ok && baseTask != nil {
@@ -60,8 +64,10 @@ func (f *layeredWorkerFixture) enqueueStacked(t *testing.T, baseID string) (stri
 			testutil.FailErr(t, "admit base round", err)
 			_, cpID, _ := workspace.BranchCheckpoint(baseTask.WorkspaceRoot)
 			now := timelayout.Format(time.Now().UTC())
-			_, err = f.db.ExecContext(ctx, `INSERT OR IGNORE INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, baseHandle, baseID, now)
-			testutil.FailErr(t, "insert base result", err)
+			if existingRes == "" {
+				_, err = f.db.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, baseHandle, baseID, now)
+				testutil.FailErr(t, "insert base result", err)
+			}
 			_, err = db.New(f.db).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
 				SettledAt: db.NullString(now), CheckpointID: cpID, JobID: baseID,
 			})
