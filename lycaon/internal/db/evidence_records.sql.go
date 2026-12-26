@@ -10,6 +10,21 @@ import (
 	"database/sql"
 )
 
+const countEvidenceRecords = `-- name: CountEvidenceRecords :one
+SELECT CAST(COUNT(*) AS INTEGER) AS record_count
+FROM evidence_records
+WHERE session_id = ?
+`
+
+// CountEvidenceRecords returns the count of a session's append-only evidence
+// records so callers can detect new writes without reloading the full ledger.
+func (q *Queries) CountEvidenceRecords(ctx context.Context, sessionID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countEvidenceRecords, sessionID)
+	var record_count int64
+	err := row.Scan(&record_count)
+	return record_count, err
+}
+
 const findSourceDeliveryHandle = `-- name: FindSourceDeliveryHandle :one
 SELECT handle
 FROM evidence_records
@@ -205,21 +220,6 @@ func (q *Queries) MarkEvidenceRecordSuperseded(ctx context.Context, arg MarkEvid
 		arg.Handle_2,
 	)
 	return err
-}
-
-const maxEvidenceRowID = `-- name: MaxEvidenceRowID :one
-SELECT CAST(COALESCE(MAX(rowid), 0) AS INTEGER) AS max_rowid
-FROM evidence_records
-WHERE session_id = ?
-`
-
-// MaxEvidenceRowID returns the highest SQLite rowid for a session's evidence
-// records so callers can detect new writes without reloading the full ledger.
-func (q *Queries) MaxEvidenceRowID(ctx context.Context, sessionID string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, maxEvidenceRowID, sessionID)
-	var max_rowid int64
-	err := row.Scan(&max_rowid)
-	return max_rowid, err
 }
 
 const nextEvidenceOrdinalForKind = `-- name: NextEvidenceOrdinalForKind :one
