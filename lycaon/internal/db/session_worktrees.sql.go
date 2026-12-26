@@ -275,6 +275,42 @@ func (q *Queries) InsertSourceWorktree(ctx context.Context, arg InsertSourceWork
 	return err
 }
 
+const listActiveSourceWorktreeFolders = `-- name: ListActiveSourceWorktreeFolders :many
+SELECT project_id, toplevel, worktree_path
+FROM source_worktrees
+WHERE state='active'
+ORDER BY project_id, worktree_path
+`
+
+type ListActiveSourceWorktreeFoldersRow struct {
+	ProjectID    string `json:"project_id"`
+	Toplevel     string `json:"toplevel"`
+	WorktreePath string `json:"worktree_path"`
+}
+
+func (q *Queries) ListActiveSourceWorktreeFolders(ctx context.Context) ([]ListActiveSourceWorktreeFoldersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listActiveSourceWorktreeFolders)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListActiveSourceWorktreeFoldersRow
+	for rows.Next() {
+		var i ListActiveSourceWorktreeFoldersRow
+		if err := rows.Scan(&i.ProjectID, &i.Toplevel, &i.WorktreePath); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listActiveSourceWorktreesByRepo = `-- name: ListActiveSourceWorktreesByRepo :many
 SELECT id, project_id, repo_id, toplevel, worktree_path, branch, base_branch, created_at,
  state, kind, available, managed, common_dir, admin_dir, common_identity, admin_identity,

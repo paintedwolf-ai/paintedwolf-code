@@ -31,6 +31,10 @@ type Service struct {
 	Scopes sourcesnapshot.ScopeProvider
 	// Preempt stops a scan a full pass makes redundant; nil leaves it to finish.
 	Preempt func(ctx context.Context, scanID, reason string)
+	// InUse answers whether somebody works in a folder. An error means that this
+	// is not known: the folder keeps its demand and starts no scan. Nil counts
+	// every folder as used.
+	InUse func(ctx context.Context, canonical string) (bool, error)
 
 	mu    sync.Mutex
 	roots rootTracker

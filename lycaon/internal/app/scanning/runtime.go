@@ -173,6 +173,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		cadence = scancadence.New(store, coord, scannerReg, deps.Settings.SecurityScanners, gatesCfg, triggers)
 		cadence.Ignores.OverlayRootsApply = filterPaths
 		cadence.Preempt = runner.Preempt
+		cadence.InUse = project.FolderInUse(deps.Database, deps.Projects)
 		cadence.Scopes = scopes
 		releaseCadence := cadence.ObserveRepochange()
 		if deps.Resources != nil {

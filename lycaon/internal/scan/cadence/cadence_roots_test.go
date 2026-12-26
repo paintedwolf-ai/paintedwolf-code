@@ -13,15 +13,17 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func inUse(used bool) func(context.Context, string) (bool, error) {
+	return func(context.Context, string) (bool, error) { return used, nil }
+}
+
 func TestCadenceRetirementPreservesAttachedOrUnknownRoots(t *testing.T) {
-	lookupErr := errors.New("registry unavailable")
 	for _, tc := range []struct {
-		name     string
-		attached bool
-		err      error
+		name  string
+		inUse func(context.Context, string) (bool, error)
 	}{
-		{name: "concurrent attachment", attached: true},
-		{name: "registry unavailable", err: lookupErr},
+		{"concurrent attachment", inUse(true)},
+		{"registry unavailable", func(context.Context, string) (bool, error) { return false, errors.New("registry unavailable") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cadence, store := newTestCadence(t, newTestClock())
@@ -30,12 +32,8 @@ func TestCadenceRetirementPreservesAttachedOrUnknownRoots(t *testing.T) {
 			testutil.FailErr(t, "baseline", cadence.BaselineRoot(t.Context(), root))
 			ctx, release, _ := cadence.roots.beginDispatch(t.Context(), &cadence.mu, root, "pending")
 			defer release()
-			err = cadence.RetireRoot(t.Context(), root, func(context.Context, string) (bool, error) {
-				return tc.attached, tc.err
-			})
-			if !errors.Is(err, tc.err) {
-				t.Fatalf("retirement error = %v, want %v", err, tc.err)
-			}
+			cadence.InUse = tc.inUse
+			testutil.FailErr(t, "retire", cadence.RetireRoot(t.Context(), root))
 			rows, err := store.Series.ListSeriesForPath(t.Context(), root)
 			testutil.FailErr(t, "retained series", err)
 			if len(rows) != 3 || ctx.Err() != nil {
@@ -55,7 +53,8 @@ func TestCadenceRetiredRootIgnoresLateWritesAndCanReattach(t *testing.T) {
 	testutil.FailErr(t, "canonical root", err)
 	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644))
 	testutil.FailErr(t, "queue write", noteCadenceWrites(ctx, cadence, dir, []string{"main.go"}))
-	testutil.FailErr(t, "retire", cadence.RetireRoot(ctx, dir, nil))
+	cadence.InUse = inUse(false)
+	testutil.FailErr(t, "retire", cadence.RetireRoot(ctx, dir))
 	for range 3 {
 		testutil.FailErr(t, "late baseline", cadence.BaselineRoot(ctx, dir))
 		testutil.FailErr(t, "late write", noteCadenceWrites(ctx, cadence, dir, []string{"main.go"}))
@@ -68,6 +67,7 @@ func TestCadenceRetiredRootIgnoresLateWritesAndCanReattach(t *testing.T) {
 	if len(rows) != 0 {
 		t.Fatalf("retired root recreated %d series", len(rows))
 	}
+	cadence.InUse = inUse(true)
 	cadence.RootAttached(dir)
 	testutil.FailErr(t, "reattach baseline", cadence.BaselineRoot(ctx, dir))
 	requireSeriesBased(t, cadence, dir)
@@ -95,7 +95,8 @@ func TestCadenceRetirementCancelsOnlyItsDispatches(t *testing.T) {
 	otherCtx, releaseOther, _ := cadence.roots.beginDispatch(t.Context(), &cadence.mu, other, "other")
 	defer releaseOther()
 	testutil.FailErr(t, "remove root directory", os.Remove(root))
-	testutil.FailErr(t, "retire missing root", cadence.RetireRoot(t.Context(), root, nil))
+	cadence.InUse = inUse(false)
+	testutil.FailErr(t, "retire missing root", cadence.RetireRoot(t.Context(), root))
 	if ctx.Err() != context.Canceled || otherCtx.Err() != nil {
 		t.Fatalf("dispatch contexts: retired=%v other=%v", ctx.Err(), otherCtx.Err())
 	}
@@ -119,7 +120,8 @@ func TestCadenceRetirementKeepsScanHistoryWithoutRearming(t *testing.T) {
 	if len(before) == 0 {
 		t.Fatal("no scans were queued")
 	}
-	testutil.FailErr(t, "retire", cadence.RetireRoot(ctx, dir, nil))
+	cadence.InUse = inUse(false)
+	testutil.FailErr(t, "retire", cadence.RetireRoot(ctx, dir))
 	completeCadenceScans(t, cadence, store)
 	clock.Advance(time.Hour)
 	cadence.Tick(ctx)

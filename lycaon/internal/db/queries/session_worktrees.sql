@@ -32,6 +32,12 @@ FROM source_worktrees
 WHERE project_id=? AND repo_id=? AND state='active'
 ORDER BY created_at, id;
 
+-- name: ListActiveSourceWorktreeFolders :many
+SELECT project_id, toplevel, worktree_path
+FROM source_worktrees
+WHERE state='active'
+ORDER BY project_id, worktree_path;
+
 -- name: ListSourceWorktreesByRepo :many
 SELECT id, project_id, repo_id, toplevel, worktree_path, branch, base_branch, created_at,
  state, kind, available, managed, common_dir, admin_dir, common_identity, admin_identity,

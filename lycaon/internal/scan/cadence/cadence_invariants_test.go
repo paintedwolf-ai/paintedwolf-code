@@ -157,7 +157,8 @@ func TestInvariantRetiredRootFencingAndReattachment(t *testing.T) {
 	}
 	defer finish()
 
-	testutil.FailErr(t, "retire root", cadence.RetireRoot(t.Context(), dir, nil))
+	cadence.InUse = inUse(false)
+	testutil.FailErr(t, "retire root", cadence.RetireRoot(t.Context(), dir))
 	if dispatchCtx.Err() == nil {
 		t.Fatal("RetireRoot did not cancel in-flight dispatch context")
 	}

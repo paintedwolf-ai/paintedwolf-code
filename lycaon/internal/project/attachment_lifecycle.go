@@ -2,7 +2,6 @@ package project
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -58,22 +57,9 @@ func attachmentKey(path string) (string, error) {
 	return abs, nil
 }
 
-// ErrFolderUnknown means that a root cannot be resolved and may be any folder.
-var ErrFolderUnknown = errors.New("a project root cannot be resolved")
-
 // ProjectLister reads every registered project.
 type ProjectLister interface {
 	List(ctx context.Context) ([]Project, error)
-}
-
-// RootAttached reports whether some project has the folder at path as a root.
-// An error means that this is unknown, not that the root is detached.
-func RootAttached(ctx context.Context, projects ProjectLister, path string) (bool, error) {
-	list, err := projects.List(ctx)
-	if err != nil {
-		return false, err
-	}
-	return HasFolder(list, path)
 }
 
 // HasPath reports whether one of projects stores path itself as a root.
@@ -89,7 +75,7 @@ func HasPath(projects []Project, path string) bool {
 
 // HasFolder reports whether one of projects has the folder at path as a root,
 // however links spell either. A path that is denied may name any folder, so
-// without a match elsewhere the answer is ErrFolderUnknown.
+// without a match elsewhere the answer is an error.
 func HasFolder(projects []Project, path string) (bool, error) {
 	if HasPath(projects, path) {
 		return true, nil
@@ -114,7 +100,7 @@ func HasFolder(projects []Project, path string) (bool, error) {
 		}
 	}
 	if unknown != "" {
-		return false, fmt.Errorf("%w: %s", ErrFolderUnknown, unknown)
+		return false, fmt.Errorf("project root cannot be resolved: %s", unknown)
 	}
 	return false, nil
 }
