@@ -71,7 +71,7 @@ func checkRecoveredStore(t *testing.T, project string, placed bool, recorded, cu
 	})
 	metaDir := enginepaths.MetaDirForBranchRoot(root)
 	testutil.FailErr(t, "worker edit", os.WriteFile(filepath.Join(root, "main.go"), []byte("package edited\n"), 0o644))
-	id, err := PublishBranchCheckpoint(t.Context(), root)
+	id, err := PublishBranchCheckpoint(t.Context(), state, root)
 	testutil.FailErr(t, "publish", err)
 	meta, err := LoadJobMeta(metaDir)
 	testutil.FailErr(t, "load publication", err)

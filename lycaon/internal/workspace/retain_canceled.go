@@ -79,7 +79,7 @@ func (m *Manager) ReleaseSpaceReserve() bool {
 // still carries the baseline that lists its changes.
 func (m *Manager) changedWorkingFilesOf(ctx context.Context, root, baselinePath string, roots []projectroot.RootRef) ([]recovery.ChangedWorkingFile, error) {
 	if adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root)) {
-		return materializedChangedWorkingFiles(ctx, root)
+		return materializedChangedWorkingFiles(ctx, m.stateRoot, root)
 	}
 	return changedWorkingFiles(ctx, root, baselinePath, roots)
 }

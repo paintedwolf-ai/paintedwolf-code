@@ -24,11 +24,11 @@ import (
 // branch has no view, and the caller falls back to the branch's baseline.
 
 // branchView is the view behind a branch, with its core.
-func branchView(ctx context.Context, branchRoot string) (*adapter.PreparedView, bool, error) {
+func branchView(ctx context.Context, stateRoot, branchRoot string) (*adapter.PreparedView, bool, error) {
 	if view, _, _, ok := LookupBranchPreparedView(branchRoot); ok && view != nil && view.Core != nil {
 		return view, true, nil
 	}
-	view, ok, err := materializedViewOf(ctx, branchRoot, nil)
+	view, ok, err := materializedViewOf(ctx, stateRoot, branchRoot, nil)
 	if err != nil || !ok || view == nil || view.Core == nil {
 		return nil, false, err
 	}
@@ -36,8 +36,8 @@ func branchView(ctx context.Context, branchRoot string) (*adapter.PreparedView, 
 }
 
 // BranchTreeChanges lists the files a layered branch changed against its base, with how each changed.
-func BranchTreeChanges(ctx context.Context, branchRoot string, roots []projectroot.RootRef) ([]workspacebaseline.Change, bool, error) {
-	view, ok, err := branchView(ctx, branchRoot)
+func BranchTreeChanges(ctx context.Context, stateRoot, branchRoot string, roots []projectroot.RootRef) ([]workspacebaseline.Change, bool, error) {
+	view, ok, err := branchView(ctx, stateRoot, branchRoot)
 	if !ok || err != nil {
 		return nil, ok, err
 	}
@@ -141,8 +141,8 @@ func viewChangeKind(core *layeredfs.Core, qp layeredfs.QualifiedPath, abs string
 }
 
 // BranchPathChange compares one path of a layered branch with its base, reading only that path.
-func BranchPathChange(ctx context.Context, branchRoot string, roots []projectroot.RootRef, path string) (workspacebaseline.PathComparison, bool, error) {
-	view, ok, err := branchView(ctx, branchRoot)
+func BranchPathChange(ctx context.Context, stateRoot, branchRoot string, roots []projectroot.RootRef, path string) (workspacebaseline.PathComparison, bool, error) {
+	view, ok, err := branchView(ctx, stateRoot, branchRoot)
 	if !ok || err != nil {
 		return workspacebaseline.PathComparison{}, ok, err
 	}
@@ -177,8 +177,8 @@ func BranchPathChange(ctx context.Context, branchRoot string, roots []projectroo
 }
 
 // BranchMovesUnchanged names the moves whose live file holds the bytes the base held at the source.
-func BranchMovesUnchanged(ctx context.Context, branchRoot string, roots []projectroot.RootRef, moves []workspacebaseline.PathMove) (map[workspacebaseline.PathMove]bool, bool, error) {
-	view, ok, err := branchView(ctx, branchRoot)
+func BranchMovesUnchanged(ctx context.Context, stateRoot, branchRoot string, roots []projectroot.RootRef, moves []workspacebaseline.PathMove) (map[workspacebaseline.PathMove]bool, bool, error) {
+	view, ok, err := branchView(ctx, stateRoot, branchRoot)
 	if !ok || err != nil {
 		return nil, ok, err
 	}

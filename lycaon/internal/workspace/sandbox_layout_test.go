@@ -64,7 +64,7 @@ func TestCreateWorkerBranchMultiRoot(t *testing.T) {
 		if len(changes.Paths) != 1 || changes.Paths[0] != "@b/b.txt" {
 			t.Errorf("secondary change since %q: %v", start, changes.Paths)
 		}
-		start, err = workspace.PublishBranchCheckpoint(t.Context(), binding.Root)
+		start, err = workspace.PublishBranchCheckpoint(t.Context(), base, binding.Root)
 		testutil.FailErr(t, "publish secondary change", err)
 	}
 	testutil.FailErr(t, "remove branch file", os.Remove(filepath.Join(binding.Root, primaryDir, "a.txt")))

@@ -61,6 +61,9 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue *SQLQueue, views Work
 	}
 	var errs []error
 	for _, report := range reports {
+		if report.Reason == recovery.ReasonVolumeUnavailable {
+			continue
+		}
 		id := active[report.WorkerID]
 		if id == "" {
 			continue

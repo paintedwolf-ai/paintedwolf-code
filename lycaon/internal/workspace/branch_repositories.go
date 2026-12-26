@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -15,7 +14,7 @@ import (
 
 // The preparation record names repositories the host installed. A directory
 // called .git elsewhere is ordinary worker content.
-func repositoryEvidence(ctx context.Context, root string, roots []projectroot.RootRef, manifest *checkpoint.Manifest, verify bool) (map[string]string, error) {
+func repositoryEvidence(ctx context.Context, stateRoot, root string, roots []projectroot.RootRef, manifest *checkpoint.Manifest, verify bool) (map[string]string, error) {
 	record, err := readMaterializedGitRecord(root)
 	if err != nil {
 		return nil, err
@@ -23,19 +22,16 @@ func repositoryEvidence(ctx context.Context, root string, roots []projectroot.Ro
 	states := make(map[string]string)
 	for _, view := range record.Views {
 		for _, repo := range view.Repos {
-			_, dir, _, err := resolveConfinedRepoGitDir(root, view.WorktreeDir, view.WorktreeRel, repo.RepoRel)
+			dir, err := recordedGitDir(root, view.WorktreeDir, view.WorktreeRel, repo.RepoRel)
+			var missing *MissingRepositoryError
+			if errors.As(err, &missing) {
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
 			rel, err := filepath.Rel(root, dir)
 			if err != nil {
-				return nil, err
-			}
-			// A restored archive may carry only the old preparation record.
-			// No repository is exempt when its directory is absent.
-			if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-				continue
-			} else if err != nil {
 				return nil, err
 			}
 			state, err := privategit.ReadRepositoryState(ctx, dir, dir, false)
@@ -47,7 +43,7 @@ func repositoryEvidence(ctx context.Context, root string, roots []projectroot.Ro
 				if err != nil {
 					return nil, err
 				}
-				if err := recovery.CheckRepository(ctx, source, repo.RepoRel, state, manifest, BranchGitObjectStores(root)); err != nil {
+				if err := recovery.CheckRepository(ctx, source, repo.RepoRel, state, manifest, BranchGitObjectStores(stateRoot, root)); err != nil {
 					return nil, fmt.Errorf("%w: keep repository %s: %w", ErrBranchRetained, dir, err)
 				}
 			}

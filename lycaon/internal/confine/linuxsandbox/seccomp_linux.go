@@ -184,6 +184,12 @@ func seccompProgram() ([]bpf.RawInstruction, error) {
 			bpf.RetConstant{Val: notify},
 		)
 	}
+	for _, nr := range dirListSyscalls() {
+		insts = append(insts,
+			bpf.JumpIf{Cond: bpf.JumpEqual, Val: nr, SkipFalse: 1},
+			bpf.RetConstant{Val: notify},
+		)
+	}
 	for _, open := range []struct{ nr, flagsArg uint32 }{{unix.SYS_OPENAT, 2}, {legacyOpen, 1}} {
 		if open.nr == 0 {
 			continue

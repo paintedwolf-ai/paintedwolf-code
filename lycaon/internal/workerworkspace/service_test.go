@@ -186,11 +186,12 @@ func TestLiveReadsDoNotRenewRetentionAfter50Reads(t *testing.T) {
 	testutil.FailErr(t, "enqueue", err)
 	workertest.BindBranch(t, database, jobID, branch)
 
-	workspace.TouchBranchUse(branch)
+	workspace.TouchBranchUse("", branch)
 	oldStamp := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
 	lastUsedPath := filepath.Join(enginepaths.MetaDirForBranchRoot(branch), "LAST_USED")
 	testutil.FailErr(t, "backdate LAST_USED", os.Chtimes(lastUsedPath, oldStamp, oldStamp))
-	before := workspace.BranchLastUsed(branch)
+	before, err := os.Stat(lastUsedPath)
+	testutil.FailErr(t, "read use stamp before access", err)
 
 	reg := branchgen.New()
 	svc := workerworkspace.New(workerworkspace.Dependencies{
@@ -205,9 +206,10 @@ func TestLiveReadsDoNotRenewRetentionAfter50Reads(t *testing.T) {
 		}
 		resolved.Release()
 	}
-	after := workspace.BranchLastUsed(branch)
-	if !after.Equal(before) {
-		t.Fatalf("retention last-use changed after 50 live reads: before=%v after=%v", before, after)
+	after, err := os.Stat(lastUsedPath)
+	testutil.FailErr(t, "read use stamp after access", err)
+	if !after.ModTime().Equal(before.ModTime()) {
+		t.Fatalf("retention last-use changed after 50 live reads: before=%v after=%v", before.ModTime(), after.ModTime())
 	}
 }
 
@@ -224,7 +226,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	b, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-sf")
 	testutil.FailErr(t, "create branch", err)
 	testutil.FailErr(t, "write worker edit", os.WriteFile(filepath.Join(b.Root, "a.go"), []byte("package worker\n"), 0o600))
-	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), b.Root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), db.DataDir(database), b.Root)
 	testutil.FailErr(t, "publish checkpoint", err)
 	if publishedID == "" {
 		t.Fatal("expected PublishBranchCheckpoint to handle materialized branch")
@@ -305,7 +307,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	bCancel, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-sf-cancel")
 	testutil.FailErr(t, "create cancel branch", err)
 	testutil.FailErr(t, "write cancel edit", os.WriteFile(filepath.Join(bCancel.Root, "a.go"), []byte("package cancel\n"), 0o600))
-	publishedID, err = workspace.PublishBranchCheckpoint(t.Context(), bCancel.Root)
+	publishedID, err = workspace.PublishBranchCheckpoint(t.Context(), db.DataDir(database), bCancel.Root)
 	testutil.FailErr(t, "publish cancel checkpoint", err)
 	if publishedID == "" {
 		t.Fatal("expected PublishBranchCheckpoint to handle cancel branch")
@@ -373,7 +375,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 		t.Fatalf("cancel+waiter restore called EnsureWorkerBranch %d times, want 1", got)
 	}
 	// Neither caller still holds a lease.
-	testutil.FailErr(t, "exclusive use after waiter release", workspace.WithExclusiveBranch(bCancel.Root, func() error { return nil }))
+	testutil.FailErr(t, "exclusive use after waiter release", workspace.WithExclusiveBranch(db.DataDir(database), bCancel.Root, func() error { return nil }))
 }
 
 func TestAllIncarnationCommitPoints(t *testing.T) {
@@ -396,7 +398,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 
 	// Publish a checkpoint so we can test stacked create, recovered rebuild, and Restore.
 	testutil.FailErr(t, "write worker edit", os.WriteFile(filepath.Join(b.Root, "a.go"), []byte("package worker\n"), 0o600))
-	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), b.Root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), db.DataDir(database), b.Root)
 	testutil.FailErr(t, "publish checkpoint", err)
 	if publishedID == "" {
 		t.Fatal("expected PublishBranchCheckpoint to handle materialized branch")
@@ -467,7 +469,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	bRestore, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-restore")
 	testutil.FailErr(t, "create restore branch", err)
 	testutil.FailErr(t, "write restore edit", os.WriteFile(filepath.Join(bRestore.Root, "a.go"), []byte("package restored\n"), 0o600))
-	_, err = workspace.PublishBranchCheckpoint(t.Context(), bRestore.Root)
+	_, err = workspace.PublishBranchCheckpoint(t.Context(), db.DataDir(database), bRestore.Root)
 	testutil.FailErr(t, "publish restore checkpoint", err)
 
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
@@ -847,7 +849,7 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	b, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-close")
 	testutil.FailErr(t, "create branch", err)
 	testutil.FailErr(t, "write edit", os.WriteFile(filepath.Join(b.Root, "a.go"), []byte("package close\n"), 0o600))
-	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), b.Root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), db.DataDir(database), b.Root)
 	testutil.FailErr(t, "publish checkpoint", err)
 	if publishedID == "" {
 		t.Fatal("expected PublishBranchCheckpoint to handle materialized branch")
@@ -924,7 +926,7 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	if got := counter.calls.Load(); got != 1 {
 		t.Fatalf("EnsureWorkerBranch calls = %d, want 1", got)
 	}
-	testutil.FailErr(t, "exclusive use after Close proves zero leaked leases", workspace.WithExclusiveBranch(b.Root, func() error { return nil }))
+	testutil.FailErr(t, "exclusive use after Close proves zero leaked leases", workspace.WithExclusiveBranch(db.DataDir(database), b.Root, func() error { return nil }))
 }
 
 func TestDescriptorLabelNamesTheWorkspaceForPeople(t *testing.T) {

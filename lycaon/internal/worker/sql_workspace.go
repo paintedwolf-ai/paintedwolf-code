@@ -51,7 +51,11 @@ func (s *SQLStore) SetWorkerWorkspace(ctx context.Context, jobID, root, baseline
 	var start sql.NullString
 	if baselinePath == "" {
 		if _, err := s.queries.GetWorkerRoundByJob(ctx, jobID); err == nil {
-			id, err := workspace.RoundStart(ctx, root)
+			stateRoot, err := s.jobs.DataDir()
+			if err != nil {
+				return false, err
+			}
+			id, err := workspace.RoundStart(ctx, stateRoot, root)
 			if err != nil {
 				return false, err
 			}

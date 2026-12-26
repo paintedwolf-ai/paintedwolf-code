@@ -37,7 +37,7 @@ func TestEvictionAccountsForThePreparedCopy(t *testing.T) {
 			if change == "distinct names" {
 				testutil.FailErr(t, "add published name", os.WriteFile(filepath.Join(root, "z"), []byte("saved"), 0o644))
 			}
-			_, err = PublishBranchCheckpoint(ctx, root)
+			_, err = PublishBranchCheckpoint(ctx, mgr.stateRoot, root)
 			testutil.FailErr(t, "publish", err)
 			switch change {
 			case "added directory":

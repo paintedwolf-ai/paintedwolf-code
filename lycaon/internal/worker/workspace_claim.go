@@ -263,7 +263,7 @@ func (b *BranchService) withWorkspacePreparation(ctx context.Context, task *api.
 			TotalBytes:        progress.TotalBytes,
 			TotalEntries:      progress.TotalEntries,
 			UnreadableEntries: progress.UnreadableEntries,
-			NotClonableReason: api.WorkspaceNotClonableReason(progress.NotClonableReason),
+			NotClonableReason: progress.NotClonableReason,
 		}
 		now := time.Now()
 		emit := progress.Stage != lastStage || now.Sub(lastEmit) >= workspacePreparationEmitInterval
@@ -348,7 +348,11 @@ func (b *BranchService) EnsureWorkerBranch(ctx context.Context, jobID string) (*
 	b.mu.Lock()
 	ws := b.workerWorkspace
 	b.mu.Unlock()
-	lease, report, err := ensureWorkerBranch(ctx, task, ws)
+	stateRoot, err := b.store.jobs.DataDir()
+	if err != nil {
+		return nil, nil, BranchEnsureReport{}, err
+	}
+	lease, report, err := ensureWorkerBranch(ctx, stateRoot, task, ws)
 	if err != nil {
 		return nil, nil, BranchEnsureReport{}, err
 	}

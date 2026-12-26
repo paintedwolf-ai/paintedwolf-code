@@ -33,7 +33,7 @@ func validateSupervisorSpec(spec SupervisorSpec) error {
 	return nil
 }
 
-func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest) (*RunResult, error) {
+func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest, wf *workflowRunContext) (*RunResult, error) {
 	if o.workers == nil || o.agents == nil {
 		return nil, fmt.Errorf("orchestrator supervisor dependencies not configured")
 	}
@@ -99,6 +99,10 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest) (*
 	for _, profileID := range workerProfileIDs {
 		units = append(units, buildSupervisorWorkerUnit(profileID, supervisorUnit.ID, task))
 	}
+	workflowRunID := ""
+	if wf != nil {
+		workflowRunID = wf.runID
+	}
 	created, createdUnits, err := o.workers.CreateBatch(ctx, TopologyBatch{
 		SessionID:     sessionID,
 		ProjectID:     projectID,
@@ -106,6 +110,7 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest) (*
 		Task:          task,
 		Pattern:       TopologySupervisor,
 		Status:        TopologyBatchActive,
+		WorkflowRunID: workflowRunID,
 	}, units)
 	if err != nil {
 		return nil, err
@@ -119,17 +124,23 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest) (*
 		state.stageUnits[profileID] = createdUnits[i+1].ID
 	}
 
+	if err := o.assertWorkflowRunnable(ctx, workflowRunID); err != nil {
+		return nil, err
+	}
 	if _, err := o.workers.DispatchUnit(ctx, batchID, supervisorUnitID); err != nil {
 		return nil, err
 	}
 
 	switch strategy {
 	case TeamStrategyParallel:
-		if err := o.dispatchSupervisorWorkersParallel(ctx, batchID, workerUnitIDs); err != nil {
+		if err := o.dispatchSupervisorWorkersParallel(ctx, batchID, workerUnitIDs, workflowRunID); err != nil {
 			return nil, err
 		}
 	case TeamStrategySequential:
 		for _, unitID := range workerUnitIDs {
+			if err := o.assertWorkflowRunnable(ctx, workflowRunID); err != nil {
+				return nil, err
+			}
 			if _, err := o.workers.DispatchUnit(ctx, batchID, unitID); err != nil {
 				return nil, err
 			}
@@ -204,6 +215,7 @@ func (o *OrchestratorImpl) dispatchSupervisorWorkersParallel(
 	ctx context.Context,
 	batchID string,
 	unitIDs []string,
+	workflowRunID string,
 ) error {
 	var wg sync.WaitGroup
 	errCh := make(chan error, len(unitIDs))
@@ -219,6 +231,10 @@ func (o *OrchestratorImpl) dispatchSupervisorWorkersParallel(
 				observability.LogRecoveredPanic("orchestration.supervisor_unit", r, "unit_id", unitID)
 				errCh <- fmt.Errorf("unit %s panicked: %v", unitID, r)
 			}()
+			if err := o.assertWorkflowRunnable(ctx, workflowRunID); err != nil {
+				errCh <- err
+				return
+			}
 			if _, err := o.workers.DispatchUnit(ctx, batchID, unitID); err != nil {
 				errCh <- err
 			}

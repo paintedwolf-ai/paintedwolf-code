@@ -63,6 +63,9 @@ func ApplyPhaseOnEnter(ctx context.Context, req PhaseEnterRequest) (map[string]a
 		}
 		vars = runstate.StampReviewIfSpawnable(vars, def.ID, roster)
 	}
+	if def.InvokeWorkflow != nil {
+		conditions.DeleteDotPath(vars, "child_run")
+	}
 	vars = stampTerminalOrchestrationComplete(def, vars)
 	return runstate.ApplyPhaseContentReviewVars(vars, def), nil
 }

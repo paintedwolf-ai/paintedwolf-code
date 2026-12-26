@@ -24,7 +24,7 @@ func (b *BranchService) inspectRound(ctx context.Context, task *api.WorkerTask) 
 	if root == "" || !task.EffectiveScope().IsWrite() {
 		return RoundChanges{}
 	}
-	evidence := workspace.BranchEvidence{Baseline: task.WorkspaceBaselinePath}
+	evidence := workspace.BranchEvidence{StateRoot: task.WorkspaceStateRoot, Baseline: task.WorkspaceBaselinePath}
 	round, found, err := workerrecords.New(b.store.db).RoundByJob(ctx, task.ID)
 	if err != nil {
 		return RoundChanges{Err: err}
@@ -75,7 +75,7 @@ func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.Work
 	// Checkpoint-backed views publish directly; baseline-backed branches capture their delta.
 	// A budget-exceeded overlay stays unsealed for review.
 	if strings.TrimSpace(task.WorkspaceOverlayPath) == "" {
-		checkpointID, err = workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
+		checkpointID, err = workspace.PublishBranchCheckpoint(ctx, task.WorkspaceStateRoot, task.WorkspaceRoot)
 		if err != nil {
 			return branchCompletion{}, fmt.Errorf("worker %s: publish checkpoint: %w", task.ID, err)
 		}
@@ -149,7 +149,7 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) k
 			return keptChanges{changes: changes, unsaved: changes.Err}
 		}
 		if len(changes.Paths) != 0 {
-			id, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
+			id, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceStateRoot, task.WorkspaceRoot)
 			if err == nil && id == "" {
 				err = fmt.Errorf("worker %s has changes without a checkpoint publisher", task.ID)
 			}

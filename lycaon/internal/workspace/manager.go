@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/workerplacement"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 var sharedBranchViews sync.Map // map[string]branchViewState
@@ -22,6 +23,38 @@ var sharedBranchViews sync.Map // map[string]branchViewState
 // ErrWorkspaceStorageExhausted identifies a branch write that failed because
 // the central application-data volume cannot accept more data.
 var ErrWorkspaceStorageExhausted = errors.New("worker workspace storage exhausted")
+
+// BranchUnreadableError reports a worker whose files are in its folder, but whose changes cannot be
+// told from them, because what the folder was made from is damaged or gone. Trying again cannot help.
+type BranchUnreadableError struct {
+	Root string
+	Err  error
+}
+
+func (e *BranchUnreadableError) Error() string {
+	return fmt.Sprintf("worker folder %s cannot be read back: %v", e.Root, e.Err)
+}
+
+func (e *BranchUnreadableError) Unwrap() error { return e.Err }
+
+// branchUnreadable classifies why a branch could not be opened again. A call that ended, a full disk
+// and an absent volume say nothing about the branch.
+func branchUnreadable(ctx context.Context, stateRoot, branchRoot string, err error) error {
+	err = classifyProvisionError(err)
+	if err == nil || errors.Is(err, ErrWorkspaceStorageExhausted) {
+		return err
+	}
+	if ended := ctx.Err(); ended != nil {
+		return errors.Join(ended, err)
+	}
+	if errors.Is(err, ErrBranchVolumeUnavailable) || (stateRoot == "" && enginepaths.WorkerPlacementFolderOf(branchRoot) != "") {
+		return err
+	}
+	if absent := BranchVolumeAvailable(stateRoot, branchRoot); absent != nil {
+		return errors.Join(absent, err)
+	}
+	return &BranchUnreadableError{Root: branchRoot, Err: err}
+}
 
 func classifyProvisionError(err error) error {
 	var capacityErr *adapter.WorkspaceCapacityError
@@ -55,7 +88,7 @@ type PreparationProgress struct {
 	TotalBytes        int64
 	TotalEntries      int64
 	UnreadableEntries int64
-	NotClonableReason workerplacement.NotClonableReason
+	NotClonableReason api.WorkspaceNotClonableReason
 }
 
 type (
@@ -151,7 +184,7 @@ type Binding struct {
 // empty for a binding that reused an already complete branch.
 type Preparation struct {
 	Clonable          bool
-	NotClonableReason workerplacement.NotClonableReason
+	NotClonableReason api.WorkspaceNotClonableReason
 	PlacementFolder   string
 	Materialized      adapter.MaterializeStats
 }
@@ -348,7 +381,7 @@ func LookupBranchPreparedView(branchRoot string) (*adapter.PreparedView, adapter
 	}
 	viewID := strings.TrimSpace(meta.PreparedViewID)
 	if viewID == "" {
-		viewID = jobIDForBranch(clean)
+		viewID = BranchName(clean)
 	}
 	return nil, *meta.AdapterFacts, viewID, true
 }

@@ -31,7 +31,7 @@ func verifyDisposedTree(ctx context.Context, task *api.WorkerTask, proof *recove
 	if task.MergeStatus == api.WorkerMergeStatusMerged {
 		use = workspace.ReleaseLandedBranch
 	}
-	evidence := workspace.BranchEvidence{Storage: proof, Baseline: task.WorkspaceBaselinePath, Overlay: task.WorkspaceOverlayPath}
+	evidence := workspace.BranchEvidence{StateRoot: task.WorkspaceStateRoot, Storage: proof, Baseline: task.WorkspaceBaselinePath, Overlay: task.WorkspaceOverlayPath}
 	if meta.LastPublishedCheckpointID != "" && evidence.Overlay == "" {
 		_, manifest, present, err := session.OpenTaskCheckpointStore(ctx, task, meta.LastPublishedCheckpointID)
 		if err != nil {
@@ -133,7 +133,11 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 	if holders > 1 {
 		return commit()
 	}
-	task := &api.WorkerTask{WorkspaceRoot: ref.Folder}
+	stateRoot, err := s.jobs.DataDir()
+	if err != nil {
+		return false, err
+	}
+	task := &api.WorkerTask{WorkspaceStateRoot: stateRoot, WorkspaceRoot: ref.Folder}
 	if row.ID != "" {
 		task, err = s.jobs.FromRow(ctx, s.db, row)
 		if err != nil {
@@ -144,13 +148,13 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 		return false, &workspace.SettlementError{Err: errors.New("worker workspace manager unavailable")}
 	}
 	root := task.WorkspaceRoot
-	err = workspace.WithExclusiveBranch(root, func() error {
+	err = workspace.WithExclusiveBranch(stateRoot, root, func() error {
 		release := func(proof *recovery.WorkingProof) (bool, error) {
 			if empty {
 				if projectDisconnected(root) {
 					return false, workspace.ErrBranchRetained
 				}
-				if _, err := workspace.InspectBranch(ctx, root, workspace.ReleaseEmptyBranch, workspace.BranchEvidence{Storage: proof, Baseline: task.WorkspaceBaselinePath, ReviewCheckpoint: reviewCheckpoint}); err != nil {
+				if _, err := workspace.InspectBranch(ctx, root, workspace.ReleaseEmptyBranch, workspace.BranchEvidence{StateRoot: task.WorkspaceStateRoot, Storage: proof, Baseline: task.WorkspaceBaselinePath, ReviewCheckpoint: reviewCheckpoint}); err != nil {
 					return false, err
 				}
 			} else if err := verifyDisposedTree(ctx, task, proof); err != nil {

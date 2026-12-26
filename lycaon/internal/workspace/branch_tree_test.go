@@ -73,7 +73,7 @@ func TestBranchTreeAnswersFromTheViewOnEveryProvider(t *testing.T) {
 			testutil.FailErr(t, "create", os.WriteFile(filepath.Join(binding.Root, "new.txt"), []byte("new\n"), 0o644))
 
 			roots := []projectroot.RootRef{{ID: "primary", Label: "primary", Path: source, IsPrimary: true}}
-			changes, ok, err := workspace.BranchTreeChanges(t.Context(), binding.Root, roots)
+			changes, ok, err := workspace.BranchTreeChanges(t.Context(), state, binding.Root, roots)
 			testutil.FailErr(t, "changes", err)
 			want := []workspacebaseline.Change{
 				{Path: "edit.txt", Kind: workspacebaseline.ChangeModified},
@@ -84,12 +84,12 @@ func TestBranchTreeAnswersFromTheViewOnEveryProvider(t *testing.T) {
 				t.Fatalf("changes = %+v ok=%v, want %+v", changes, ok, want)
 			}
 
-			comparison, ok, err := workspace.BranchPathChange(t.Context(), binding.Root, roots, "edit.txt")
+			comparison, ok, err := workspace.BranchPathChange(t.Context(), state, binding.Root, roots, "edit.txt")
 			testutil.FailErr(t, "path change", err)
 			if !ok || comparison.Kind != workspacebaseline.ChangeModified || comparison.Before != "before\n" || comparison.After != "after\n" {
 				t.Fatalf("comparison = %+v ok=%v", comparison, ok)
 			}
-			kept, _, err := workspace.BranchPathChange(t.Context(), binding.Root, roots, "kept.txt")
+			kept, _, err := workspace.BranchPathChange(t.Context(), state, binding.Root, roots, "kept.txt")
 			testutil.FailErr(t, "unchanged path", err)
 			if kept.Kind != "" || kept.Absent {
 				t.Fatalf("an untouched file compared as %+v", kept)
@@ -97,7 +97,7 @@ func TestBranchTreeAnswersFromTheViewOnEveryProvider(t *testing.T) {
 
 			testutil.FailErr(t, "move", os.Rename(filepath.Join(binding.Root, "kept.txt"), filepath.Join(binding.Root, "moved.txt")))
 			move := workspacebaseline.PathMove{From: "kept.txt", To: "moved.txt"}
-			unchanged, _, err := workspace.BranchMovesUnchanged(t.Context(), binding.Root, roots, []workspacebaseline.PathMove{move})
+			unchanged, _, err := workspace.BranchMovesUnchanged(t.Context(), state, binding.Root, roots, []workspacebaseline.PathMove{move})
 			testutil.FailErr(t, "moves", err)
 			if !unchanged[move] {
 				t.Fatal("a moved file with its base bytes was not recognised")

@@ -1,10 +1,11 @@
 package git
 
 import (
-	"bytes"
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
-	"os"
+	"io"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -319,9 +321,21 @@ func truncateUTF8(b []byte, max int) (string, bool) {
 
 func isBinaryWorktreeFile(projectDir, relPath string) (bool, error) {
 	full := filepath.Join(projectDir, filepath.FromSlash(relPath))
-	data, err := os.ReadFile(full)
+	file, err := gitrepo.File(full).Open()
 	if err != nil {
 		return false, err
 	}
-	return bytes.IndexByte(data, 0) >= 0, nil
+	defer func() { _ = file.Close() }()
+	reader := bufio.NewReader(file)
+	for {
+		_, err := reader.ReadSlice(0)
+		switch {
+		case err == nil:
+			return true, nil
+		case errors.Is(err, io.EOF):
+			return false, nil
+		case !errors.Is(err, bufio.ErrBufferFull):
+			return false, err
+		}
+	}
 }

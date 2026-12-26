@@ -97,7 +97,7 @@ func NewTaskCheckpointPromoter(ctx context.Context, task *api.WorkerTask, roots 
 		return nil, checkpoint.Manifest{}, nil, true, err
 	}
 	promoter, err := checkpoint.NewPromoter(checkpoint.PromoterConfig{
-		Store: store, TargetRoots: targetRoots, PrimaryRoot: primaryRoot, RetainedGitObjects: workspace.BranchGitObjectStores(task.WorkspaceRoot),
+		Store: store, TargetRoots: targetRoots, PrimaryRoot: primaryRoot, RetainedGitObjects: workspace.BranchGitObjectStores(task.WorkspaceStateRoot, task.WorkspaceRoot),
 	})
 	if err != nil {
 		return nil, checkpoint.Manifest{}, nil, true, err

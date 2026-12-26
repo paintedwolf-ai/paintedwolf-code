@@ -60,7 +60,7 @@ func TestRecoveredCopyCanMoveToAMount(t *testing.T) {
 			b, _, err := mgr.CreateWorkerBranch(ctx, roots, "a", "recover-copy")
 			testutil.FailErr(t, "prepare", err)
 			testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(b.Root, dir, "main.go"), []byte("package edited\n"), 0o644))
-			cp, err := PublishBranchCheckpoint(ctx, b.Root)
+			cp, err := PublishBranchCheckpoint(ctx, mgr.stateRoot, b.Root)
 			testutil.FailErr(t, "publish", err)
 			parent := ""
 			if n == 2 {
@@ -68,7 +68,7 @@ func TestRecoveredCopyCanMoveToAMount(t *testing.T) {
 				b, _, err = mgr.CreateStackedWorkerBranch(ctx, roots, "a", "recover-child", parent)
 				testutil.FailErr(t, "stack on published copy", err)
 				testutil.FailErr(t, "edit child", os.WriteFile(filepath.Join(b.Root, dir, "child.go"), []byte("package child\n"), 0o644))
-				cp, err = PublishBranchCheckpoint(ctx, b.Root)
+				cp, err = PublishBranchCheckpoint(ctx, mgr.stateRoot, b.Root)
 				testutil.FailErr(t, "publish child", err)
 			}
 			preparePreviouslyEvictedCopy(t, mgr, b.Root)

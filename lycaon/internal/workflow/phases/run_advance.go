@@ -47,7 +47,7 @@ func (m *Service) advance(ctx context.Context, runID, actor string) (*api.Workfl
 // refuseAdvance returns the error of the first check that stopped the advance.
 // Unmet gates are also recorded on the run.
 func (m *Service) refuseAdvance(ctx context.Context, run *api.WorkflowRun, evaluation TransitionEvaluation) error {
-	check, _ := evaluation.refusal()
+	check, _ := evaluation.Refusal()
 	rejection := evaluation.gate
 	if rejection == nil || !errors.Is(check.refusal, rejection) {
 		return check.refusal
@@ -102,6 +102,9 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 		if auto && prevPhase != run.CurrentPhase {
 			vars = stampHostAutoAdvancedFrom(vars, prevPhase)
 		}
+		if def, ok := manifest.PhaseByID(next); ok && def.TopologyBound() {
+			vars = runstate.ClearTopologyStages(vars, def.BoundStages())
+		}
 		vars, err := ApplyPhaseOnEnter(ctx, PhaseEnterRequest{
 			SessionID: run.SessionID, Manifest: manifest, PhaseID: next,
 			Vars: vars, BlueprintPath: run.BlueprintPath,
@@ -150,6 +153,7 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 		if runstate.RunHasBlueprint(run) {
 			_ = m.Plans.SyncTranscriptForRun(ctx, run, false)
 		}
+		var enterErr error
 		if def, found := manifest.PhaseByID(next); found && !terminalSink {
 			m.Entries.Trigger(ctx, run, projectDir, def)
 			rc := &RunContext{
@@ -166,12 +170,10 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 					m.PhaseReenterHook(ctx, rc, def)
 				}
 			} else if m.PhaseEnterHook != nil {
-				if err := m.PhaseEnterHook(ctx, rc, def); err != nil {
-					return nil, err
-				}
+				enterErr = m.PhaseEnterHook(ctx, rc, def)
 			}
-			if err := m.Settlement.InvokeOnPhaseEnter(ctx, run, def); err != nil {
-				return nil, err
+			if invokeErr := m.Settlement.InvokeOnPhaseEnter(ctx, run, def); invokeErr != nil && enterErr == nil {
+				enterErr = invokeErr
 			}
 		}
 		if prevPhase != run.CurrentPhase {
@@ -182,6 +184,9 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 			if auto {
 				m.invokePhaseAutoAdvancedIfConfigured(ctx, manifest, run, prevPhase)
 			}
+		}
+		if enterErr != nil {
+			return nil, enterErr
 		}
 		if terminalSink {
 			if err := m.Settlement.ReconcileTerminalRun(ctx, run); err != nil {
@@ -292,6 +297,36 @@ func (m *Service) TryAutoAdvance(ctx context.Context, runID string) (*api.Workfl
 	return m.convergeEnteredPhases(ctx, run, manifest)
 }
 
+func boundTopologyStagesComplete(def workflowdef.PhaseDef, vars map[string]any) bool {
+	bound := def.BoundStages()
+	if len(bound) == 0 {
+		return false
+	}
+	for _, stage := range bound {
+		if !runstate.TopologyStageComplete(vars, stage) {
+			return false
+		}
+	}
+	return true
+}
+
+// NeedsPhaseEnterChildInvoke reports whether a running phase still owes its
+// phase-entry child workflow start.
+func NeedsPhaseEnterChildInvoke(def workflowdef.PhaseDef, vars map[string]any) bool {
+	if def.InvokeWorkflow == nil {
+		return false
+	}
+	trigger := def.InvokeTrigger
+	if trigger == "" {
+		trigger = workflowdef.InvokeTriggerPhaseEnter
+	}
+	if trigger != workflowdef.InvokeTriggerPhaseEnter {
+		return false
+	}
+	status, _ := runstate.DotPathString(vars, "child_run.status")
+	return strings.TrimSpace(status) == ""
+}
+
 func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string) (*api.WorkflowRun, error) {
 	unlockVars := m.Vars.LockOnce(runID)
 	defer unlockVars()
@@ -303,19 +338,30 @@ func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string) (*api.Wor
 		return run, nil
 	}
 	evaluation := m.EvaluateTransition(ctx, run, TransitionRequest{Actor: TransitionActorHost, AskRound: inAskRound(ctx), Automatic: true})
-	check, refused := evaluation.refusal()
+	check, refused := evaluation.Refusal()
 	if refused && check.Kind != CheckEntry {
+		if check.Reason == ReasonGateUnmet {
+			if def, ok := evaluation.manifest.PhaseForRun(run, run.CurrentPhase); ok &&
+				NeedsPhaseEnterChildInvoke(def, evaluation.vars) {
+				unlockVars()
+				if err := m.Settlement.InvokeOnPhaseEnter(ctx, run, def); err != nil {
+					return nil, err
+				}
+				return run, nil
+			}
+		}
 		return m.holdAutoAdvance(ctx, run, check)
 	}
 	if def, ok := evaluation.manifest.PhaseForRun(run, run.CurrentPhase); ok {
 		if workflowdef.EffectiveAdvancePolicy(evaluation.manifest, def) == api.AdvanceWhenGateMetCoordinator {
-			if !conditions.DotPathTruthy(evaluation.vars, "phase_skipped."+run.CurrentPhase) {
+			if !conditions.DotPathTruthy(evaluation.vars, "phase_skipped."+run.CurrentPhase) &&
+				!boundTopologyStagesComplete(def, evaluation.vars) {
 				return run, nil
 			}
 		}
 	}
 	if refused {
-		return nil, check.refusal
+		return m.holdAutoAdvance(ctx, run, check)
 	}
 	return m.takeAdvance(ctx, run, evaluation, true, unlockVars)
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -37,6 +38,14 @@ func (r *Renderer) RenderExecuteFailure(err error) api.WorkerFailure {
 	}
 	if missing, ok := errors.AsType[*workspace.MissingRepositoryError](err); ok {
 		context = map[string]any{"reason": "missing_repository", "repository": missing.Repository, "folder": missing.Folder}
+	}
+	var borrowed *privategit.BorrowedObjectsError
+	if errors.As(err, &borrowed) {
+		context = map[string]any{"reason": "borrowed_objects", "folder": borrowed.Folder}
+	}
+	var unreadable *workspace.BranchUnreadableError
+	if errors.As(err, &unreadable) {
+		context = map[string]any{"reason": "unreadable", "folder": unreadable.Root}
 	}
 	copy := r.catalog.RenderWire(code, context)
 	out.Title = copy.Title

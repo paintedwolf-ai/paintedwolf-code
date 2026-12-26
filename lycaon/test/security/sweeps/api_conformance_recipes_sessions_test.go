@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -684,7 +685,7 @@ func sessionPrepareRestoreWorkspace(ctx context.Context, s *conformanceSweep, _ 
 		if err != nil {
 			return bound{}, err
 		}
-		if _, err := workspace.PublishBranchCheckpoint(ctx, branch.Root); err != nil {
+		if _, err := workspace.PublishBranchCheckpoint(ctx, db.DataDir(s.host.DB), branch.Root); err != nil {
 			return bound{}, err
 		}
 		job, err := s.host.Workers.Queue.Enqueue(ctx, wire.WorkerTask{

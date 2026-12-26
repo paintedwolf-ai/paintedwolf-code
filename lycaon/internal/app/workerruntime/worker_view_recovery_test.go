@@ -637,7 +637,7 @@ func TestRebuiltMountedViewPublishesAndSettlesLikeAClaimedOne(t *testing.T) {
 		t.Fatalf("working storage of %s was not resumed by a fresh core: %s", view.ViewID, rebuilt.ViewID)
 	}
 	mutate(t, rebuilt, "after-rebuild\n")
-	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), f.stateRoot, root)
 	testutil.FailErr(t, "publish rebuilt view", err)
 	journal, err := engine.Recovery.LoadWorkerJournal(task.ID)
 	testutil.FailErr(t, "journal", err)

@@ -96,7 +96,7 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 	testutil.FailErr(t, "edit parent after seal", os.WriteFile(filepath.Join(parent.WorkspaceRoot, "main.go"), []byte("package later\n"), 0o644))
 
 	child := fixture.claimChild(t, parent.ID)
-	start, err := workspace.RoundStart(t.Context(), child.WorkspaceRoot)
+	start, err := workspace.RoundStart(t.Context(), child.WorkspaceStateRoot, child.WorkspaceRoot)
 	testutil.FailErr(t, "bind child", err)
 	changes, err := workspace.InspectBranch(t.Context(), child.WorkspaceRoot, workspace.SettleBranch, workspace.BranchEvidence{StartCheckpointID: start})
 	if err != nil || len(changes.Paths) != 0 {
@@ -333,7 +333,7 @@ func TestStackedWorkerClaimsAndPromotesThroughTheOneTransaction(t *testing.T) {
 	t.Run("real mount", func(t *testing.T) {
 		selector := workspace.HostSelector()
 		selector.BudgetFor = adaptertest.ZeroBudget
-		skipWithoutMount(t, selector)
+		adaptertest.RequireMount(t, selector)
 		testStackedWorkerPromotion(t, selector, func(t *testing.T, task *api.WorkerTask, rel, content string) {
 			testutil.FailErr(t, "write through the mount", os.WriteFile(filepath.Join(task.WorkspaceRoot, rel), []byte(content), 0o644))
 		})
@@ -360,7 +360,7 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 	testutil.FailErr(t, "open private Git", err)
 	selector := workspace.HostSelector()
 	selector.BudgetFor = adaptertest.ZeroBudget
-	skipWithoutMount(t, selector)
+	adaptertest.RequireMount(t, selector)
 	manager := workspace.NewManager(branches, selector, workspace.Filesystem{}).WithPrivateGit(privateGit)
 	_, err = manager.RecoverWorkerViews(t.Context())
 	testutil.FailErr(t, "discover worker views before claiming", err)
@@ -393,7 +393,7 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 		t.Fatalf("private commit reached the source repository early: %v", statErr)
 	}
 
-	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), binding.Root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), base, binding.Root)
 	testutil.FailErr(t, "publish", err)
 	if publishedID == "" {
 		t.Fatal("mounted branch was not published")

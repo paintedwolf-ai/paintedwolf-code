@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/projectroot"
 )
@@ -116,19 +117,22 @@ func (p *gitAwareLowerProvider) ReadDir(rel string) ([]layeredfs.LowerDirEntry, 
 	if info.Mode()&fs.ModeSymlink != 0 {
 		return nil, layeredfs.ErrSymlinkEscape
 	}
-	dir, err := root.Open(subRel)
+	if !info.IsDir() {
+		return nil, syscall.ENOTDIR
+	}
+	dir, err := root.OpenRoot(subRel)
 	if err != nil {
 		return nil, rootAccessError(root, subRel, true, err, layeredfs.ErrSymlinkEscape)
 	}
 	defer func() { _ = dir.Close() }()
-	openedInfo, err := dir.Stat()
+	openedInfo, err := dir.Stat(".")
 	if err != nil {
 		return nil, err
 	}
-	if !openedInfo.IsDir() || !os.SameFile(info, openedInfo) {
+	if !os.SameFile(info, openedInfo) {
 		return nil, layeredfs.ErrSymlinkEscape
 	}
-	entries, err := dir.ReadDir(-1)
+	entries, err := fs.ReadDir(dir.FS(), ".")
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +181,10 @@ func (p *gitAwareLowerProvider) OpenRead(rel string) (layeredfs.ReadSeekCloser, 
 	if info.IsDir() {
 		return nil, layeredfs.LowerEntry{}, syscall.EISDIR
 	}
-	f, err := root.Open(subRel)
+	f, err := gitrepo.OpenFileIn(root, subRel)
+	if errors.Is(err, gitrepo.ErrNotAFile) {
+		return nil, layeredfs.LowerEntry{}, layeredfs.ErrSymlinkEscape
+	}
 	if err != nil {
 		return nil, layeredfs.LowerEntry{}, rootAccessError(root, subRel, true, err, layeredfs.ErrSymlinkEscape)
 	}
@@ -186,11 +193,7 @@ func (p *gitAwareLowerProvider) OpenRead(rel string) (layeredfs.ReadSeekCloser, 
 		_ = f.Close()
 		return nil, layeredfs.LowerEntry{}, err
 	}
-	if openedInfo.IsDir() {
-		_ = f.Close()
-		return nil, layeredfs.LowerEntry{}, syscall.EISDIR
-	}
-	if !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
+	if !os.SameFile(info, openedInfo) {
 		_ = f.Close()
 		return nil, layeredfs.LowerEntry{}, layeredfs.ErrSymlinkEscape
 	}
@@ -295,7 +298,7 @@ func registerSeedBaseIfCore(
 }
 
 func copyAndHashWorkingFile(src, dst string, mode fs.FileMode) (string, error) {
-	in, err := os.Open(src)
+	in, err := gitrepo.File(src).Open()
 	if err != nil {
 		return "", err
 	}

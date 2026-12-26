@@ -25,16 +25,15 @@ var ErrBranchVolumeUnavailable = errors.New("worker branch volume is unavailable
 // BranchVolumeAvailable reports whether the volume holding branchRoot is
 // currently present. It runs before anything creates directories under a placed
 // branch, since a bare mount point would otherwise take them.
-func BranchVolumeAvailable(branchRoot string) error {
-	folder := enginepaths.WorkerPlacementFolderOf(branchRoot)
-	if folder == "" || workerplacement.FolderPresent(folder) {
-		return nil
+func BranchVolumeAvailable(stateRoot, branchRoot string) error {
+	available, err := workerplacement.BranchAvailable(stateRoot, branchRoot)
+	if err != nil {
+		return err
 	}
-	return fmt.Errorf("%w: %s", ErrBranchVolumeUnavailable, branchRoot)
-}
-
-func branchVolumeAvailable(branchRoot string) error {
-	return BranchVolumeAvailable(branchRoot)
+	if !available {
+		return fmt.Errorf("%w: %s", ErrBranchVolumeUnavailable, branchRoot)
+	}
+	return nil
 }
 
 // With no regular file to try, the volume itself answers.
@@ -90,7 +89,7 @@ func (m *Manager) placedBranchClonability(ctx context.Context, branchRoot string
 	return workerplacement.Decision{Clonable: true}, nil
 }
 
-func (m *Manager) decidePlacement(ctx context.Context, roots, sources []projectroot.RootRef) (workerplacement.Decision, error) {
+func (m *Manager) decidePlacement(ctx context.Context, logicalRoot string, roots, sources []projectroot.RootRef) (workerplacement.Decision, error) {
 	if strings.TrimSpace(m.branchRoot) == "" {
 		return workerplacement.Decision{}, fmt.Errorf("worker branch root is unavailable")
 	}
@@ -98,7 +97,10 @@ func (m *Manager) decidePlacement(ctx context.Context, roots, sources []projectr
 	for _, source := range sources {
 		sourcePaths = append(sourcePaths, source.Path)
 	}
+	projectKey, jobID := branchIdentity(logicalRoot)
 	return workerplacement.Decide(ctx, workerplacement.Request{
+		ProjectKey:    projectKey,
+		JobID:         jobID,
 		StateRoot:     m.stateRoot,
 		StateBranches: m.branchRoot,
 		AttachedRoots: placementRoots(roots, sources),
@@ -129,27 +131,6 @@ func placementRoots(roots, sources []projectroot.RootRef) []string {
 		out = append(out, source.Path)
 	}
 	return out
-}
-
-// createPlacedSkeleton records the placement before any tree exists there, so
-// nothing placed is ever unknown to the registry. A placed branch also keeps a
-// layout record under its logical address: backups retain it, and on another
-// device, where no registry names the volume, the job rebuilds from it.
-func (m *Manager) createPlacedSkeleton(ctx context.Context, logicalRoot, branchRoot string, layout SandboxLayout, jobID string, decision workerplacement.Decision) (*Binding, error) {
-	if decision.Folder != nil {
-		projectKey, _ := branchIdentity(logicalRoot)
-		if err := workerplacement.RecordBranch(ctx, m.stateRoot, decision.Folder.ID, projectKey, jobID); err != nil {
-			return nil, err
-		}
-		if err := WriteJobMeta(enginepaths.MetaDirForBranchRoot(logicalRoot), jobMetaFromLayout(layout)); err != nil {
-			return nil, errors.Join(err, forgetPlacedBranch(ctx, m.stateRoot, branchRoot))
-		}
-	}
-	binding, err := m.createBranchSkeleton(ctx, branchRoot, jobMetaFromLayout(layout), jobID)
-	if err != nil {
-		return nil, errors.Join(err, forgetPlacedBranch(ctx, m.stateRoot, branchRoot))
-	}
-	return binding, nil
 }
 
 func branchIdentity(branchRoot string) (projectKey, jobID string) {
@@ -244,34 +225,39 @@ func placedTreeSuperseded(stateRoot, branchRoot string) bool {
 	return err == nil
 }
 
-// branchBases lists the state base and every reachable placement base.
-func branchBases(stateRoot, branchRoot string) []string {
-	bases := []string{branchRoot}
-	folders, err := workerplacement.AvailableFolders(stateRoot)
+func listAllSandboxEntries(stateRoot, branchRoot, primaryDir string) (sandboxListing, error) {
+	volumes, err := workerplacement.OpenVolumes(stateRoot)
 	if err != nil {
-		return bases
+		return sandboxListing{}, err
 	}
-	for _, folder := range folders {
-		bases = append(bases, folder.BranchesRoot())
-	}
-	return bases
-}
-
-func listAllSandboxEntries(stateRoot, branchRoot, primaryDir string) ([]sandboxDir, error) {
-	var out []sandboxDir
-	for _, base := range branchBases(stateRoot, branchRoot) {
-		listing, err := listSandboxEntries(base, primaryDir)
-		if err != nil {
-			return nil, err
+	defer volumes.Close()
+	var out sandboxListing
+	key := enginepaths.ProjectKey(primaryDir)
+	err = visitBranchBases(volumes, branchRoot, func(base branchBase) error {
+		project, err := workerplacement.OpenDirectory(base.root, key)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
 		}
-		for _, dir := range listing {
-			if dir.metadataOnly && base == branchRoot && branchIsPlaced(stateRoot, dir.root) {
+		if err != nil {
+			return err
+		}
+		out.projects = append(out.projects, project)
+		listing, err := listSandboxEntries(project)
+		if err != nil {
+			return err
+		}
+		for _, job := range listing.jobs {
+			if !base.owns(key, job.jobID) {
 				continue
 			}
-			out = append(out, dir)
+			if job.metadataOnly && base.id == "" && branchIsPlaced(stateRoot, job.root) {
+				continue
+			}
+			out.jobs = append(out.jobs, job)
 		}
-	}
-	return out, nil
+		return nil
+	})
+	return out, err
 }
 
 func branchIsPlaced(stateRoot, logicalRoot string) bool {
@@ -279,16 +265,6 @@ func branchIsPlaced(stateRoot, logicalRoot string) bool {
 	_, placed, err := workerplacement.PhysicalBranchRoot(stateRoot, projectKey, jobID)
 	// An unreadable registry cannot prove a record is an orphan.
 	return err != nil || placed
-}
-
-// placedBranchAbsent reports a state-folder address whose tree is on an absent volume.
-func placedBranchAbsent(stateRoot, logicalRoot string) bool {
-	projectKey, jobID := branchIdentity(logicalRoot)
-	physical, placed, err := workerplacement.PhysicalBranchRoot(stateRoot, projectKey, jobID)
-	if err != nil {
-		return true
-	}
-	return placed && branchVolumeAvailable(physical) != nil
 }
 
 // sourceAdmit excludes engine storage that a broad root would otherwise copy: the

@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -133,7 +135,7 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 	}
 	testutil.FailErr(t, "edit in second round", os.WriteFile(filepath.Join(second.WorkspaceRoot, "main.go"), []byte("package edited\n"), 0o644))
 	check(second, "main.go")
-	_, err = workspace.PublishBranchCheckpoint(t.Context(), second.WorkspaceRoot)
+	_, err = workspace.PublishBranchCheckpoint(t.Context(), second.WorkspaceStateRoot, second.WorkspaceRoot)
 	testutil.FailErr(t, "publish before settlement", err)
 	recovery, err := manager.CheckpointCoordinator()
 	testutil.FailErr(t, "read coordinator", err)
@@ -219,6 +221,78 @@ func TestPreviewAndPromoteLeaveLaterChangesAlone(t *testing.T) {
 	assertFileHolds(t, filepath.Join(f.source, "change-00.txt"), "content-change-0\n")
 	if _, err := os.Lstat(filepath.Join(f.source, "gone.go")); !os.IsNotExist(err) {
 		t.Fatalf("gone.go still exists after promote: %v", err)
+	}
+}
+
+// A result whose saved copy is damaged is refused by name before anything is landed, and says where the
+// worker's files are as long as they are there.
+func TestAResultThatCannotBeReadIsRefusedByName(t *testing.T) {
+	firstBlob := func(t *testing.T, store *checkpoint.Store, manifest checkpoint.Manifest) string {
+		for _, entry := range manifest.Entries {
+			if entry.Final.SHA256 != "" {
+				return store.BlobPath(entry.Final.SHA256)
+			}
+		}
+		t.Fatal("the result holds no file")
+		return ""
+	}
+	replace := func(t *testing.T, path string) {
+		testutil.FailErr(t, "remove "+path, os.Remove(path))
+		testutil.FailErr(t, "damage "+path, os.WriteFile(path, []byte("{"), 0o600))
+	}
+	for name, damage := range map[string]func(*testing.T, *checkpoint.Store, checkpoint.Manifest){
+		"checkpoint missing": func(t *testing.T, store *checkpoint.Store, m checkpoint.Manifest) {
+			testutil.FailErr(t, "remove", os.RemoveAll(filepath.Join(store.RootDir(), "checkpoints", m.CheckpointID)))
+		},
+		"checkpoint damaged": func(t *testing.T, store *checkpoint.Store, m checkpoint.Manifest) {
+			replace(t, filepath.Join(store.RootDir(), "checkpoints", m.CheckpointID, "manifest.json"))
+		},
+		"content missing": func(t *testing.T, store *checkpoint.Store, m checkpoint.Manifest) {
+			testutil.FailErr(t, "remove", os.Remove(firstBlob(t, store, m)))
+		},
+		"content damaged": func(t *testing.T, store *checkpoint.Store, m checkpoint.Manifest) {
+			replace(t, firstBlob(t, store, m))
+		},
+	} {
+		for _, folderGone := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, folder gone %t", name, folderGone), func(t *testing.T) {
+				f := newLayeredWorkerFixture(t, nil)
+				task := f.claim(t)
+				completed := f.completeWithChange(t, task, func() { writeNChanges(t, task.WorkspaceRoot, "lost", 2) })
+				store, manifest, _, err := session.OpenTaskCheckpointStore(t.Context(), completed, "")
+				testutil.FailErr(t, "open the result", err)
+				if session.ResultUnreadable(completed.ID) {
+					t.Fatal("a sound result counts as damaged")
+				}
+				damage(t, store, manifest)
+				if folderGone {
+					testutil.FailErr(t, "remove the folder", os.RemoveAll(completed.WorkspaceRoot))
+				}
+				svc := newMergeServiceForFixture(t, f)
+				svc.Sessions = f.queue.reads
+				_, previewErr := svc.PreviewForSession(t.Context(), "", completed.ID, "", nil)
+				if !session.ResultUnreadable(completed.ID) {
+					t.Fatal("first use did not record the damage")
+				}
+				_, promoteErr := svc.PromoteOverlay(t.Context(), "", completed.ID, api.PromoteOverlayInput{})
+				for step, err := range map[string]error{"preview": previewErr, "landing": promoteErr} {
+					var refused *toolrejection.ToolReject
+					if !errors.As(err, &refused) || refused.Code != policycode.OverlayResultUnreadable {
+						t.Fatalf("%s: %v, want %s", step, err, policycode.OverlayResultUnreadable)
+					}
+					if got, named := refused.Data["path"]; named == folderGone || (named && got != completed.WorkspaceRoot) {
+						t.Fatalf("%s names the folder %v, gone %t", step, got, folderGone)
+					}
+				}
+				after, ok := f.queue.reads.Get(completed.ID)
+				if !ok || after.MergeStatus != api.WorkerMergeStatusPending {
+					t.Fatalf("the refused result changed its state: %+v", after)
+				}
+				if _, err := os.Lstat(filepath.Join(f.source, "lost-00.txt")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("a refused landing wrote to the project: %v", err)
+				}
+			})
+		}
 	}
 }
 
@@ -495,6 +569,15 @@ func (f laneRounds) publish(t *testing.T, mode string, r1 *api.WorkerTask) {
 	if !ok || cp2 == "" || cp2 == cp1 {
 		t.Fatalf("round 2 checkpoint = %q (cp1=%q, ok=%v)", cp2, cp1, ok)
 	}
+	_, manifest, _, err := session.OpenTaskCheckpointStore(t.Context(), r2, cp2)
+	testutil.FailErr(t, "open round 2's result", err)
+	held := map[string]bool{}
+	for _, entry := range manifest.Entries {
+		held[entry.Path.Rel] = true
+	}
+	if !held["r1.txt"] || !held["r2.txt"] {
+		t.Fatalf("round 2's result holds %v, want what both rounds changed", held)
+	}
 
 	assertFileHolds(t, filepath.Join(r2.WorkspaceRoot, "r1.txt"), "round-1\n")
 	prev, err := svc.PreviewForSession(t.Context(), "coord", r2.ID, "", nil)
@@ -514,7 +597,7 @@ func (f laneRounds) publish(t *testing.T, mode string, r1 *api.WorkerTask) {
 		t.Fatalf("start after rejection: %v, %v", paths, err)
 	}
 	testutil.FailErr(t, "write r3", os.WriteFile(filepath.Join(r3.WorkspaceRoot, "r3.txt"), []byte("round-3\n"), 0o644))
-	_, err = workspace.PublishBranchCheckpoint(t.Context(), r3.WorkspaceRoot)
+	_, err = workspace.PublishBranchCheckpoint(t.Context(), r3.WorkspaceStateRoot, r3.WorkspaceRoot)
 	testutil.FailErr(t, "seal before stop", err)
 	testutil.FailErr(t, "cancel r3", q.Cancel(t.Context(), r3.ID, nil))
 	got, found, err := q.reads.ReadTask(t.Context(), r3.ID)

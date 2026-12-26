@@ -306,7 +306,7 @@ func TestCheckpointLeaseBlocksRebuildOfAbsentFolder(t *testing.T) {
 	if _, err := os.Lstat(task.WorkspaceRoot); !os.IsNotExist(err) {
 		t.Fatalf("absent worker was rebuilt: %v", err)
 	}
-	if err := workspace.WithExclusiveBranch(task.WorkspaceRoot, func() error { return nil }); !errors.Is(err, workspace.ErrBranchInUse) {
+	if err := workspace.WithExclusiveBranch(task.WorkspaceStateRoot, task.WorkspaceRoot, func() error { return nil }); !errors.Is(err, workspace.ErrBranchInUse) {
 		t.Fatalf("cleanup during landing: %v", err)
 	}
 }
