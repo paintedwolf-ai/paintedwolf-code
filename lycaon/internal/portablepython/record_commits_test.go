@@ -181,6 +181,9 @@ func (b reservationBroker) Open(ctx context.Context, operand string, readonly bo
 		}
 		if lease.Reach != nil {
 			lease.Reach.Topology.IsWorker = true
+			lease.Reach.Topology.LegID = "leg-1"
+			lease.Reach.Topology.WorkerID = "worker-1"
+			lease.Reach.Topology.JobID = "job-1"
 			for _, op := range b.ops {
 				lease.Reach.WriteOperations[op] = true
 			}
