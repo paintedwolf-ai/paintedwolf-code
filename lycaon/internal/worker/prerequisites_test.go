@@ -309,3 +309,97 @@ func TestUnreadableDependencyDoesNotBlockAnotherSession(t *testing.T) {
 		})
 	}
 }
+
+func TestStoredPrerequisiteProof(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		scope  any
+		result string
+		ready  bool
+	}{
+		{"null mode", `{"mode":null}`, `{"status":"complete"}`, false},
+		{"blank mode", `{"mode":""}`, `{"status":"complete"}`, false},
+		{"null result", `{"mode":"read"}`, "null", false},
+		{"absent mode", `{}`, `{"status":"complete"}`, true},
+		{"absent scope", nil, `{"status":"complete"}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			q := newTestQueue(t, 4, testdbseed.DefaultProjectID, "parent", "other")
+			producer := enqueueCancellationWorker(t, q)
+			_, err := q.Complete(ctx, claimCancellationWorker(t, q), api.WorkerResult{Status: "complete"})
+			testutil.FailErr(t, "complete", err)
+			job := api.WorkerTask{ID: "consumer", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
+				AgentType: "implementer", Status: api.WorkerStatusPending, Prompt: "work", Brief: "work",
+				ExecutionTarget: api.ExecutionTargetLocal, AfterWorkers: []string{producer}}
+			testutil.FailErr(t, "insert consumer", q.store.InsertTask(ctx, job))
+			_, err = q.db.ExecContext(ctx, `UPDATE worker_jobs SET scope_json=?, result_json=?, merge_status='pending' WHERE id=?`, tc.scope, tc.result, producer)
+			testutil.FailErr(t, "set producer", err)
+			q.SetEventOutbox(eventoutbox.New(q.db, nil))
+			testutil.FailErr(t, "publish observation", q.store.SetMergeStatus(ctx, job.ID, ""))
+			var eventState string
+			testutil.FailErr(t, "read published dependency", q.db.QueryRowContext(ctx, `SELECT json_extract(data_json,'$.dependencies[0].state') FROM event_outbox WHERE topic='worker' AND facet=?`, job.ID).Scan(&eventState))
+			want := api.WorkerDependencyStateUnreadable
+			if tc.ready {
+				want = api.WorkerDependencyStateReady
+			}
+			list, err := q.ListBySession(ctx, job.ProjectID, job.ParentSessionID, api.WorkerStatusPending)
+			if err != nil || len(list) != 1 || len(list[0].Dependencies) != 1 || list[0].Dependencies[0].State != want || api.PrerequisitesReady(&list[0]) != tc.ready || eventState != string(want) {
+				t.Errorf("list=%+v, event=%s, error=%v", list, eventState, err)
+			}
+			check := &BlockedPrerequisites{
+				List: db.New(q.db).WorkerPrerequisiteStates,
+				Notify: func(_ context.Context, _, _, _, reason string) {
+					t.Errorf("unexpected notice %s", reason)
+				},
+			}
+			check.Check(ctx)
+			_, err = q.Branches.ClaimWorkerBranch(ctx, job.ID)
+			if (tc.ready && err != nil) || (!tc.ready && !errors.Is(err, ErrWorkerPrerequisitesPending)) {
+				t.Errorf("branch claim = %v", err)
+			}
+			if !tc.ready {
+				job.ID, job.ParentSessionID, job.AfterWorkers = "other-job", "other", nil
+				testutil.FailErr(t, "insert unrelated job", q.store.InsertTask(ctx, job))
+				if got := claimCancellationWorker(t, q); got.ID != job.ID {
+					t.Fatalf("claimed %s before repair", got.ID)
+				}
+				_, err = q.db.ExecContext(ctx, `UPDATE worker_jobs SET scope_json='{"mode":"write"}',result_json='{"status":"complete"}' WHERE id=?`, producer)
+				testutil.FailErr(t, "repair producer", err)
+				if _, err := q.ClaimNext(ctx, ClaimRequest{}); !errors.Is(err, ErrNoPendingJobs) {
+					t.Fatalf("claim before landing = %v", err)
+				}
+				testutil.FailErr(t, "land producer", q.store.SetMergeStatus(ctx, producer, api.WorkerMergeStatusMerged))
+			}
+			if got := claimCancellationWorker(t, q); got.ID != "consumer" {
+				t.Fatalf("claimed %s", got.ID)
+			}
+		})
+	}
+}
+
+func TestLaterRoundPublishesDeclaredDependency(t *testing.T) {
+	f := newWorkerToolsFixture(t)
+	ctx := t.Context()
+	f.deliver(t, "original")
+	insert := func(id string, after ...string) {
+		testutil.FailErr(t, "insert job", f.queue.store.InsertTask(ctx, api.WorkerTask{
+			ID: id, ParentSessionID: "coord", ProjectID: testdbseed.DefaultProjectID, Status: api.WorkerStatusPending,
+			AgentType: "implementer", Prompt: "work", Brief: "work", ExecutionTarget: api.ExecutionTargetLocal, AfterWorkers: after,
+		}))
+	}
+	insert("second")
+	insert("consumer", "original", "second")
+	insert("unrelated", "second")
+	f.deliverWith(t, "later", "checkpoint")
+	_, err := f.db.ExecContext(ctx, `UPDATE worker_jobs SET scope_json='{"mode":"write"}' WHERE id='later'`)
+	testutil.FailErr(t, "mark write", err)
+	f.queue.SetEventOutbox(eventoutbox.New(f.db, nil))
+	testutil.FailErr(t, "reject later round", f.queue.store.SetMergeStatus(ctx, "later", api.WorkerMergeStatusRejected))
+	var facet, firstID, first, second string
+	var count int
+	testutil.FailErr(t, "read changed dependents", f.db.QueryRowContext(ctx, `SELECT count(*),facet,json_extract(data_json,'$.dependencies[0].worker_id'),json_extract(data_json,'$.dependencies[0].state'),json_extract(data_json,'$.dependencies[1].state') FROM event_outbox WHERE topic='worker' AND facet!='later'`).Scan(&count, &facet, &firstID, &first, &second))
+	if count != 1 || facet != "consumer" || firstID != "original" || first != "blocked" || second != "waiting" {
+		t.Fatalf("events=%d dependent=%s producer=%s states=%s,%s", count, facet, firstID, first, second)
+	}
+}

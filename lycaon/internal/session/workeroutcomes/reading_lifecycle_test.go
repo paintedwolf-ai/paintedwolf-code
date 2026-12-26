@@ -777,3 +777,41 @@ func TestRosterUsesObservedLaterProducerRound(t *testing.T) {
 		}
 	}
 }
+
+func TestUnreadablePrerequisitePreventsIdle(t *testing.T) {
+	for _, active := range []bool{false, true} {
+		f := newLifecycleFixture(t)
+		ctx := t.Context()
+		job := api.WorkerTask{ProjectID: f.projectID, ParentSessionID: f.parentID, AgentType: "implementer", Prompt: "read", Brief: "read", ExecutionTarget: api.ExecutionTargetLocal}
+		producer, err := f.queue.Enqueue(ctx, job)
+		testutil.FailErr(t, "enqueue producer", err)
+		job.AfterWorkers = []string{producer}
+		consumer, err := f.queue.Enqueue(ctx, job)
+		testutil.FailErr(t, "enqueue dependent", err)
+		if active {
+			job.AfterWorkers = nil
+			_, err = f.queue.Enqueue(ctx, job)
+			testutil.FailErr(t, "enqueue sibling", err)
+		}
+		_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET status='complete',scope_json='[]',result_json='{"status":"complete"}' WHERE id=?`, producer)
+		testutil.FailErr(t, "damage producer", err)
+		testutil.FailErr(t, "acknowledge delivery", f.queue.MarkOutcomeDelivered(ctx, producer))
+		reading, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
+			ProjectID: f.projectID, CoordinatorSessionID: f.parentID, WorkerEnabled: true, Ledger: f.queue,
+			BoundedLedger: f.queue.ParentReads, Facts: workeroutcomes.WorkerFactsPort{Records: f.records},
+		})
+		wait := reading.WholeSetWait("")
+		if _, unknown := workeroutcomes.IsReadUnknown(err); !unknown || reading.Known || wait.Known || wait.Satisfied || wait.InterruptReason != workeroutcomes.WaitInterruptUnknown {
+			t.Errorf("active=%v reading error=%v wait=%+v", active, err, wait)
+		}
+		task, found, err := f.queue.ReadTask(ctx, consumer)
+		if err != nil || !found || len(task.Dependencies) != 1 || task.Dependencies[0].State != api.WorkerDependencyStateUnreadable {
+			t.Fatalf("dependent=%+v err=%v", task, err)
+		}
+		_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET scope_json='{}' WHERE id=?`, producer)
+		testutil.FailErr(t, "repair producer", err)
+		if got := f.read(t).WholeSetWait(""); !got.Known || got.Satisfied || len(got.OutstandingWorkers) == 0 {
+			t.Fatalf("after repair: %+v", got)
+		}
+	}
+}
