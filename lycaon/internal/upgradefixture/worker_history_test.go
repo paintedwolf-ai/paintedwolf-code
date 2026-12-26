@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/harnessfixture"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -35,7 +36,16 @@ func TestWorkerFixtureReconstructsAfterOriginalWorkspaceRemoval(t *testing.T) {
 	queue := services.Queue
 	queue.Branches.SetBaselineStore(sourceledger.New(database, filepath.Join(dataDir, "source-content"), sourceledger.Timing{}).Baselines)
 	queue.Branches.SetProjectStore(projects)
-	queue.Branches.SetWorkerWorkspaceManager(workspace.NewManager(filepath.Join(dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{}))
+	rootDir := enginepaths.WorkerRecoveryRootUnder(dataDir)
+	installed := filepath.Join(rootDir, "checkpoints")
+	checkpoints, err := checkpoint.NewStore(installed)
+	testutil.FailErr(t, "open checkpoint store", err)
+	coordinator, err := recovery.NewCoordinator(recovery.CoordinatorConfig{
+		RootDir: filepath.Join(rootDir, "state"), CheckpointStore: checkpoints,
+	})
+	testutil.FailErr(t, "open worker recovery", err)
+	manager := workspace.NewManager(enginepaths.WorkerBranchesRootUnder(dataDir), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	queue.Branches.SetWorkerWorkspaceManager(manager.WithRecovery(coordinator))
 	prepared, err := harnessfixture.Prepare(t.Context(), queue, services.Tasks, queue.Branches, sessions.Sessions, parent, attached.Roots[0], sessions.Transcript, harnessfixture.Setup{
 		Overlays: []harnessfixture.Overlay{{Label: "Retained history", Files: map[string]string{"README.md": "changed\n", "new.txt": "new\n"}}},
 	}, nil)
@@ -59,7 +69,6 @@ func TestWorkerFixtureReconstructsAfterOriginalWorkspaceRemoval(t *testing.T) {
 	if meta.LastPublishedCheckpointID == "" || meta.LastPublishedCheckpointDigest == "" {
 		t.Fatal("worker did not publish a checkpoint with its digest")
 	}
-	installed := filepath.Join(enginepaths.WorkerRecoveryRootUnder(dataDir), "checkpoints")
 	if meta.CheckpointStoreDir != installed {
 		t.Fatalf("unexpected fixture store %q", meta.CheckpointStoreDir)
 	}
