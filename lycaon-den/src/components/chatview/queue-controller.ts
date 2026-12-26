@@ -24,6 +24,12 @@ export type QueueControllerDeps = {
 
 export type QueueController = {
   arranging: Accessor<boolean>;
+  /** Returns unsaved edit text for an item in the current session, if any. */
+  unsavedText: (itemId: string) => string | undefined;
+  /** Records unsaved edit text for an item; clears it when matching savedText. */
+  setDraftText: (itemId: string, text: string, savedText: string) => void;
+  /** Explicitly discards unsaved edit text for an item (e.g. Escape). */
+  discardDraft: (itemId: string) => void;
   /** Preserves an explicit pause across arrangement holds. */
   beginArrange: () => void;
   endArrange: () => void;
@@ -40,6 +46,26 @@ export type QueueController = {
   cancelSend: () => Promise<boolean>;
 };
 
+type UnsavedEditsMap = Readonly<Record<string, Readonly<Record<string, string>>>>;
+
+type QueueSessionMemory = {
+  drafts: Accessor<UnsavedEditsMap>;
+  setDrafts: (next: UnsavedEditsMap) => void;
+  heldSessions: Set<string>;
+};
+
+const sessionMemoryByStore = new WeakMap<AppStore, QueueSessionMemory>();
+
+function getQueueSessionMemory(appStore: AppStore): QueueSessionMemory {
+  let memory = sessionMemoryByStore.get(appStore);
+  if (!memory) {
+    const [drafts, setDrafts] = createSignal<UnsavedEditsMap>({});
+    memory = { drafts, setDrafts, heldSessions: new Set() };
+    sessionMemoryByStore.set(appStore, memory);
+  }
+  return memory;
+}
+
 type QueueActionOptions = {
   targetSessionId?: string;
   /** When true, skips execution if an earlier step in the active chain failed. */
@@ -54,15 +80,16 @@ type QueueActionOptions = {
 
 /** Controls persistent pauses and transient arrangement holds. */
 export function createQueueController(deps: QueueControllerDeps): QueueController {
+  const memory = getQueueSessionMemory(deps.appStore);
   const [arranging, setArranging] = createSignal(false);
-  // Three separate facts govern the transient arrange hold:
+  // Four separate facts govern the transient arrange hold:
   // 1. open editors/drags (arrangeDepth),
   // 2. arrange mutations currently in flight (savingCount),
-  // 3. a hold retained after a failed arrange mutation (failedHold).
+  // 3. a hold retained after a failed arrange mutation (failedHold),
+  // 4. unsaved item edits stored per (session, item) outside the card.
   let arrangeDepth = 0;
   let savingCount = 0;
   let failedHold = false;
-  let hostArrangeHeld = false;
   let arrangeSessionId = "";
   let holdEpoch = 0;
 
@@ -71,14 +98,62 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
   let chainFailed = false;
   let chainRevision: number | undefined;
 
-  const needsArrangeHold = () => arrangeDepth > 0 || savingCount > 0 || failedHold;
+  const hasUnsavedEdits = (sessionId: string) => {
+    const sessionDrafts = memory.drafts()[sessionId];
+    return !!sessionDrafts && Object.keys(sessionDrafts).length > 0;
+  };
 
-  const syncArrangeHold = (dependsOnChain = true) => {
-    const wantHold = needsArrangeHold();
+  const setSessionDraft = (sessionId: string, itemId: string, text: string) => {
+    const prev = memory.drafts();
+    const sessionDrafts = prev[sessionId] ?? {};
+    if (sessionDrafts[itemId] === text) return;
+    memory.setDrafts({
+      ...prev,
+      [sessionId]: { ...sessionDrafts, [itemId]: text },
+    });
+  };
+
+  const deleteSessionDraft = (sessionId: string, itemId: string) => {
+    const prev = memory.drafts();
+    const sessionDrafts = prev[sessionId];
+    if (!sessionDrafts || !(itemId in sessionDrafts)) return;
+    const nextSession = { ...sessionDrafts };
+    delete nextSession[itemId];
+    const next = { ...prev };
+    if (Object.keys(nextSession).length === 0) {
+      delete next[sessionId];
+    } else {
+      next[sessionId] = nextSession;
+    }
+    memory.setDrafts(next);
+  };
+
+  const clearSessionDrafts = (sessionId: string) => {
+    const prev = memory.drafts();
+    if (!(sessionId in prev)) return;
+    const next = { ...prev };
+    delete next[sessionId];
+    memory.setDrafts(next);
+  };
+
+  const clearDraftIfMatches = (sessionId: string, itemId: string, savedText: string) => {
+    const current = memory.drafts()[sessionId]?.[itemId];
+    if (current !== undefined && current.trim() === savedText.trim()) {
+      deleteSessionDraft(sessionId, itemId);
+    }
+  };
+
+  const needsArrangeHold = (sessionId: string) =>
+    arrangeDepth > 0 || savingCount > 0 || failedHold || hasUnsavedEdits(sessionId);
+
+  const syncArrangeHold = (dependsOnChain = true, targetOverride?: string) => {
+    const targetId = targetOverride || arrangeSessionId || deps.sessionId();
+    if (!targetId) return;
+    const wantHold = needsArrangeHold(targetId);
+    const hostArrangeHeld = memory.heldSessions.has(targetId);
     if (wantHold && !hostArrangeHeld) {
-      hostArrangeHeld = true;
-      arrangeSessionId = deps.sessionId();
-      const targetId = arrangeSessionId;
+      memory.heldSessions.add(targetId);
+      arrangeSessionId = targetId;
       void runQueueAction(
         (s, c, sid, rev) => setQueueHold(s, c, sid, true, true, rev),
         { targetSessionId: targetId, dependsOnChain: false, transientHold: true },
@@ -86,9 +161,8 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
       return;
     }
     if (!wantHold && hostArrangeHeld) {
-      hostArrangeHeld = false;
-      const targetId = arrangeSessionId;
-      arrangeSessionId = "";
+      memory.heldSessions.delete(targetId);
+      if (arrangeSessionId === targetId) arrangeSessionId = "";
       const releaseEpoch = holdEpoch;
       void runQueueAction(
         (s, c, sid, rev) => {
@@ -155,7 +229,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
         if (dependsOnChain) {
           chainFailed = true;
         }
-        if (arrangeMutation && hostArrangeHeld) {
+        if (arrangeMutation && memory.heldSessions.has(sessionId)) {
           failedHold = true;
         }
         // Queue failures have no inline status surface.
@@ -171,7 +245,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
           chainRevision = undefined;
         }
         if (arrangeMutation) {
-          syncArrangeHold(true);
+          syncArrangeHold(true, sessionId);
         }
       }
     };
@@ -192,38 +266,64 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     syncArrangeHold(true);
   };
 
-  // Release transient holds when the card unmounts.
+  // Release transient holds on unmount only when nothing unsaved or in flight remains.
   onCleanup(() => {
+    const targetId = arrangeSessionId || deps.sessionId();
     arrangeDepth = 0;
-    savingCount = 0;
-    failedHold = false;
     setArranging(false);
-    syncArrangeHold(false);
+    syncArrangeHold(false, targetId);
   });
 
   return {
     arranging,
+    unsavedText: (itemId) => memory.drafts()[deps.sessionId()]?.[itemId],
+    setDraftText: (itemId, text, savedText) => {
+      const sid = deps.sessionId();
+      if (!sid) return;
+      if (text.trim() === savedText) {
+        deleteSessionDraft(sid, itemId);
+      } else {
+        setSessionDraft(sid, itemId, text);
+        syncArrangeHold(false, sid);
+      }
+    },
+    discardDraft: (itemId) => {
+      const sid = deps.sessionId();
+      if (!sid) return;
+      deleteSessionDraft(sid, itemId);
+      if (!hasUnsavedEdits(sid)) {
+        failedHold = false;
+      }
+      syncArrangeHold(true, sid);
+    },
     beginArrange,
     endArrange,
-    setPaused: (paused) =>
-      runQueueAction((s, c, sid, rev) => setQueueHold(s, c, sid, paused, false, rev), {
+    setPaused: (paused) => {
+      const sid = deps.sessionId();
+      return runQueueAction((s, c, id, rev) => setQueueHold(s, c, id, paused, false, rev), {
+        targetSessionId: sid,
         onSuccess: () => {
           if (!paused) {
             failedHold = false;
-            hostArrangeHeld = false;
-            arrangeSessionId = "";
+            memory.heldSessions.delete(sid);
+            if (arrangeSessionId === sid) arrangeSessionId = "";
             holdEpoch += 1;
           }
         },
-      }),
+      });
+    },
     fireNow: (id) =>
       runQueueAction((s, c, sid, rev) => fireQueueItemNow(s, c, sid, id, rev), {
         onSuccess: () => deps.onSend?.(),
       }),
-    remove: (id) =>
-      runQueueAction((s, c, sid, rev) => removeQueueItems(s, c, sid, [id], rev), {
+    remove: (id) => {
+      const sid = deps.sessionId();
+      return runQueueAction((s, c, sessionId, rev) => removeQueueItems(s, c, sessionId, [id], rev), {
+        targetSessionId: sid,
         arrangeMutation: true,
-      }),
+        onSuccess: () => deleteSessionDraft(sid, id),
+      });
+    },
     link: (ids) =>
       runQueueAction((s, c, sid, rev) => linkQueueItems(s, c, sid, ids, rev), {
         arrangeMutation: true,
@@ -236,22 +336,33 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
       runQueueAction((s, c, sid, rev) => reorderQueue(s, c, sid, ids, rev), {
         arrangeMutation: true,
       }),
-    update: (id, text) =>
-      runQueueAction((s, c, sid, rev) => updateQueueItem(s, c, sid, id, text, rev), {
+    update: (id, text) => {
+      const sid = deps.sessionId();
+      if (sid && memory.drafts()[sid]?.[id] === undefined) {
+        setSessionDraft(sid, id, text);
+      }
+      return runQueueAction((s, c, sessionId, rev) => updateQueueItem(s, c, sessionId, id, text, rev), {
+        targetSessionId: sid,
         arrangeMutation: true,
-      }),
-    send: () =>
-      runQueueAction((s, c, sid, rev) => sendQueue(s, c, sid, rev), {
+        onSuccess: () => clearDraftIfMatches(sid, id, text),
+      });
+    },
+    send: () => {
+      const sid = deps.sessionId();
+      return runQueueAction((s, c, sessionId, rev) => sendQueue(s, c, sessionId, rev), {
+        targetSessionId: sid,
         onSuccess: () => {
           deps.onSend?.();
+          clearSessionDrafts(sid);
           arrangeDepth = 0;
           failedHold = false;
-          hostArrangeHeld = false;
-          arrangeSessionId = "";
+          memory.heldSessions.delete(sid);
+          if (arrangeSessionId === sid) arrangeSessionId = "";
           holdEpoch += 1;
           setArranging(false);
         },
-      }),
+      });
+    },
     cancelSend: () =>
       runQueueAction((s, c, sid, rev) => cancelQueueSend(s, c, sid, rev)),
   };
