@@ -323,12 +323,15 @@ components:
         source_moved is a coverage gap: the file changed while the engine
         read the tree, so its findings describe neither the generation the
         scan is bound to nor the tree as it is now.
+        run_unfinished is a coverage gap: the scanner ended before it was
+        done, so only the findings it reported are evidence.
       enum:
       - rule_parse_error
       - file_partial_parse
       - file_partial_semantics
       - target_unscanned
       - source_moved
+      - run_unfinished
     ScanWarningSummary:
       x-go-generate: true
       type: object

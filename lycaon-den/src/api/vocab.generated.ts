@@ -2359,6 +2359,7 @@ export const SCAN_WARNING_KIND = {
   FILE_PARTIAL_SEMANTICS: "file_partial_semantics",
   TARGET_UNSCANNED: "target_unscanned",
   SOURCE_MOVED: "source_moved",
+  RUN_UNFINISHED: "run_unfinished",
 } as const satisfies Record<string, ScanWarningKind>;
 
 export const SEARCH_BUDGET = {
