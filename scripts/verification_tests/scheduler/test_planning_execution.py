@@ -172,8 +172,18 @@ class PlanningTests(unittest.TestCase):
                 with self.subTest(stage=name):
                     check = operation(name, "2", "queued")
                     self.assertIsNone(_blocker_reason(check, [harness, check]))
-                    # Go work that arrives later must not take the workers the check is about to start with.
-                    self.assertIn("earlier operation", _blocker_reason(go, [harness, check, go]))
+                    # Go work that arrives later must not take the workers the check is about to start with:
+                    # for 1-worker lightweight checks, choose_grant shrinks Go from 3 to floor 2 (3+2+1 <= 6);
+                    # for 2-worker generators, even floor 2 would crowd the check (3+2+2 > 6), so Go waits.
+                    if name in lightweight:
+                        go_grant, go_blocker = choose_grant(
+                            go, [harness, check, go], mem_ctx=memory_context(dedicated=True),
+                        )
+                        self.assertIsNone(go_blocker)
+                        self.assertEqual(go_grant["workers"], 2)
+                        self.assertIsNone(_blocker_reason(check, [harness, {**go_grant, "state": "running"}, check]))
+                    else:
+                        self.assertIn("earlier operation", _blocker_reason(go, [harness, check, go]))
                     check["state"] = "running"
                     self.assertIsNone(_blocker_reason(go, [check, go]))
                     running = [harness, check]
