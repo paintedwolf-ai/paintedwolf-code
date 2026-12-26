@@ -541,7 +541,13 @@ func newUnpackFixture(t *testing.T, archiveRel, format string) *programtest.Fixt
 							if err := os.WriteFile(pageAbs, []byte("from-B\n"), 0o644); err != nil {
 								return toolcontract.ProducerResult{Status: 1, EffectCertainty: toolcontract.EffectUnknown}, err
 							}
-							return toolcontract.ProducerResult{Status: 0, EffectCertainty: toolcontract.EffectCompleted}, nil
+							return toolcontract.ProducerResult{
+								Status:              0,
+								Terminal:            toolcontract.ProducerCompleted,
+								Complete:            true,
+								PublicationEligible: true,
+								EffectCertainty:     toolcontract.EffectCompleted,
+							}, nil
 						},
 					}, nil
 				},
