@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -47,13 +48,7 @@ func applyPlannedWorkerTask(
 	files []string,
 	after []string,
 ) (*workerrecords.Worker, []string, []string, error) {
-	var mode string
-	var paths []string
-	if scope != nil {
-		mode = string(scope.Mode)
-		paths = scope.Paths
-	}
-	w, mergedAfter, ok, err := deps.Plan.PreparePlannedTask(ctx, coordinatorActor(tctx), projectID, workID, mode, paths, after)
+	w, mergedAfter, ok, err := deps.Plan.PreparePlannedTask(ctx, coordinatorActor(tctx), projectID, workID, string(scope.Mode), scope.Paths, after)
 	if err != nil || !ok {
 		return nil, after, files, err
 	}
@@ -63,13 +58,28 @@ func applyPlannedWorkerTask(
 			Data: map[string]any{"tool": "task", "field": "name", "worker": w.Name, "reason": "planned_worker_name_mismatch"},
 		}
 	}
-	if files == nil && len(w.Files) > 0 {
-		files = append([]string(nil), w.Files...)
-	}
-	if scope != nil && len(scope.Paths) == 0 && len(w.Files) > 0 {
-		scope.Paths = append([]string(nil), w.Files...)
-	}
+	*scope, files = roundFocus(*scope, files, w, nil)
 	return &w, mergedAfter, files, nil
+}
+
+// roundFocus resolves files independently of scope. A plan supplies defaults
+// for the first round only. Later rounds keep the job's files, even none, and
+// keep its paths while the scope mode holds.
+func roundFocus(scope api.TaskScope, files []string, plan workerrecords.Worker, prior *api.WorkerTask) (api.TaskScope, []string) {
+	if prior != nil {
+		last := prior.EffectiveScope()
+		if scope.Mode == last.Mode {
+			scope.Paths = last.Paths
+		}
+		return scope, slices.Clone(prior.Files)
+	}
+	if files == nil {
+		files = slices.Clone(plan.Files)
+	}
+	if len(scope.Paths) == 0 && scope.Mode == api.TaskScopeMode(plan.ScopeMode) {
+		scope.Paths = slices.Clone(plan.Files)
+	}
+	return scope, files
 }
 
 func workerNameArg(args map[string]any) (string, error) {

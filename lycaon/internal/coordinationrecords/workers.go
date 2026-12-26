@@ -3,6 +3,7 @@ package coordinationrecords
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -143,7 +144,11 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			// was copied. The reason for a wait is the worker's.
 			RowUntrusted: rec.TextCopied || bw.ParkedReason != "",
 		}
-		workerAssignment(&row, rec, taskByID[bw.LatestJobID], taskByID)
+		latest, found := taskByID[bw.LatestJobID]
+		if bw.LatestJobID != "" && !found || bw.LatestJobID == "" && rec.NextRoundOrdinal > 1 {
+			return nil, fmt.Errorf("worker %s has no job for its last round", wid)
+		}
+		workerAssignment(&row, rec, latest, taskByID)
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].WorkerId < out[j].WorkerId })
@@ -158,21 +163,17 @@ func workerAssignment(row *recordrelations.WorkersRow, rec workerrecords.Worker,
 	if brief.Goal != "" {
 		row.Brief = jsonPtr(brief)
 	}
-	row.Scope = jsonPtr(api.TaskScope{Mode: api.TaskScopeMode(rec.ScopeMode)})
-	if len(rec.Files) > 0 {
-		row.Files = jsonPtr(rec.Files)
-	}
 	row.WorkflowWorkId = strPtr(rec.WorkflowWorkID)
 	if rec.StopRequestedAt != "" {
 		row.Stop, row.StopReason = strPtr("requested"), strPtr(rec.StopReason)
 	}
 	if latest.ID == "" {
+		row.Scope = jsonPtr(api.TaskScope{Mode: api.TaskScopeMode(rec.ScopeMode)})
+		row.Files = jsonPtr(rec.Files)
 		return
 	}
 	row.Scope = jsonPtr(latest.EffectiveScope())
-	if len(latest.Files) > 0 {
-		row.Files = jsonPtr(latest.Files)
-	}
+	row.Files = jsonPtr(append([]string{}, latest.Files...))
 	var after []string
 	for _, id := range latest.AfterWorkers {
 		if name := tasks[id].WorkerName; name != "" {

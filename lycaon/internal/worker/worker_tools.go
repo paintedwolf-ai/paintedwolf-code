@@ -162,14 +162,11 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			return "", "", err
 		}
 		scope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
-		// The paths a worker was scoped to carry over while its mode holds.
-		taskScope := &api.TaskScope{Mode: api.TaskScopeMode(mode)}
-		if prior, ok := deps.Tasks.GetLatestByChildSessionID(ctx, w.ChildSessionID); ok && prior.EffectiveScope().Mode == taskScope.Mode {
-			priorScope := prior.EffectiveScope()
-			taskScope.Paths = append([]string(nil), priorScope.Paths...)
-		} else if len(w.Files) > 0 && taskScope.Mode == api.TaskScopeMode(w.ScopeMode) {
-			taskScope.Paths = append([]string(nil), w.Files...)
+		prior, err := latestRoundJob(ctx, deps.Ops.Reader.Records, coordinatorActor(tctx), w, deps.Tasks.ReadTask)
+		if err != nil {
+			return "", "", fmt.Errorf("read the worker's last round: %w", err)
 		}
+		taskScope, files := roundFocus(api.TaskScope{Mode: api.TaskScopeMode(mode)}, nil, w, prior)
 		outcome, err := deps.Plan.CheckRoundAdmission(ctx, workerplan.RoundAdmissionRequest{
 			Actor:      coordinatorActor(tctx),
 			Tool:       InstructWorkerTool,
@@ -191,8 +188,8 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			AgentType:        agent,
 			Prompt:           job.Instructions,
 			Brief:            charter.Goal,
-			Scope:            taskScope,
-			Files:            append([]string(nil), w.Files...),
+			Scope:            &taskScope,
+			Files:            files,
 			WorkflowRunID:    w.WorkflowRunID,
 			WorkflowPhase:    w.WorkflowPhase,
 			WorkflowWorkID:   w.WorkflowWorkID,
