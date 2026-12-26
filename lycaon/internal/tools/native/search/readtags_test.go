@@ -628,10 +628,10 @@ func TestReadtagsSortDetectionAndBinarySearch(t *testing.T) {
 }
 
 type recordingSpillStorage struct {
-	mu             sync.Mutex
-	inner          textutil.SpillStorage
-	created        int
-	removed        int
+	mu          sync.Mutex
+	inner       textutil.SpillStorage
+	created     int
+	removed     int
 	framedBytes int64
 	records     int
 	failAfter   int // >0 fails Create on the Nth call
