@@ -25,6 +25,10 @@ func (h *osFileReadHandle) Seek(offset int64, whence int) (int64, error) {
 	return h.file.Seek(offset, whence)
 }
 
+func (h *osFileReadHandle) Stat() (os.FileInfo, error) {
+	return h.file.Stat()
+}
+
 func (h *osFileReadHandle) Close() error {
 	if h == nil || h.file == nil {
 		return nil
@@ -155,7 +159,7 @@ func cloneParentEntry(e ParentEntry) ParentEntry {
 }
 
 func cleanRelPath(rel string) string {
-	rel = filepath.ToSlash(filepath.Clean(strings.TrimSpace(rel)))
+	rel = filepath.ToSlash(filepath.Clean(rel))
 	rel = strings.TrimPrefix(rel, "./")
 	if rel == "" || rel == "/" {
 		return "."

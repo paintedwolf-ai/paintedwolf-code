@@ -3997,7 +3997,8 @@
         "preparing",
         "refreshed",
         "reset",
-        "recovering"
+        "recovering",
+        "unreadable"
       ]
     },
     "WorkerStatus": {
@@ -4177,6 +4178,18 @@
           "diverged"
         ]
       }
+    },
+    "WorkspaceNotClonableReason": {
+      "values": [
+        "roots_span_volumes",
+        "volume_cannot_clone",
+        "volume_root_inside_attached_root",
+        "volume_root_unwritable",
+        "volume_not_identified",
+        "placement_folder_not_private",
+        "placement_folder_unrecognized",
+        "volume_ignores_ownership"
+      ]
     }
   }
 }

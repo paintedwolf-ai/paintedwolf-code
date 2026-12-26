@@ -53,7 +53,7 @@ func resolveFreeSourcePath(p ProjectSource, rootID, pathQuery string) (abs, rel 
 	if err != nil {
 		return "", "", err
 	}
-	abs, rel, ok := evidence.ResolveCitationAbs(root.Path, pathQuery)
+	abs, rel, ok := evidence.ResolveRecordedAbs(root.Path, pathQuery)
 	if !ok {
 		return "", "", ErrSourcePathDenied
 	}
@@ -86,7 +86,7 @@ func ApplySourceWriteCreate(p ProjectSource, req SourceWriteRequest) (*SourceWri
 	if err != nil {
 		return nil, err
 	}
-	abs, rel, ok := evidence.ResolveCitationAbs(root.Path, req.Path)
+	abs, rel, ok := evidence.ResolveRecordedAbs(root.Path, req.Path)
 	if !ok || root.Outside && abs != filepath.Join(root.Path, filepath.FromSlash(req.Path)) {
 		return nil, ErrSourcePathDenied
 	}

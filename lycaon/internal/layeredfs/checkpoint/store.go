@@ -43,7 +43,17 @@ func NewStore(rootDir string) (*Store, error) {
 	if strings.TrimSpace(rootDir) == "" {
 		return nil, fmt.Errorf("checkpoint: rootDir is required")
 	}
-	s := &Store{
+	s := storeAt(rootDir)
+	for _, d := range []string{s.rootDir, s.blobsDir, s.checkpointsDir, s.removingDir, s.retentionDir, s.promotionsDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return nil, fmt.Errorf("checkpoint: mkdir %s: %w", d, err)
+		}
+	}
+	return s, nil
+}
+
+func storeAt(rootDir string) *Store {
+	return &Store{
 		rootDir:        rootDir,
 		blobsDir:       filepath.Join(rootDir, "blobs"),
 		checkpointsDir: filepath.Join(rootDir, "checkpoints"),
@@ -51,12 +61,6 @@ func NewStore(rootDir string) (*Store, error) {
 		retentionDir:   filepath.Join(rootDir, "retention"),
 		promotionsDir:  filepath.Join(rootDir, "promotions"),
 	}
-	for _, d := range []string{s.rootDir, s.blobsDir, s.checkpointsDir, s.removingDir, s.retentionDir, s.promotionsDir} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			return nil, fmt.Errorf("checkpoint: mkdir %s: %w", d, err)
-		}
-	}
-	return s, nil
 }
 
 // RootDir returns the store's root directory path.
@@ -212,6 +216,20 @@ func (s *Store) stageManifest(m Manifest, beforeSync func() error) error {
 	return err
 }
 
+// DiscardUnpublished removes what was written for a checkpoint that was never published.
+func (s *Store) DiscardUnpublished(checkpointID string) error {
+	if !isSafeStoreID(checkpointID) {
+		return fmt.Errorf("%w: invalid checkpoint id %q", ErrInvalidManifest, checkpointID)
+	}
+	dir := filepath.Join(s.checkpointsDir, checkpointID)
+	if _, err := os.Lstat(filepath.Join(dir, "manifest.json")); err == nil {
+		return fmt.Errorf("checkpoint %q is published", checkpointID)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.RemoveAll(dir)
+}
+
 func (s *Store) commitManifestAndLatest(checkpointID string) error {
 	if !isSafeStoreID(checkpointID) {
 		return fmt.Errorf("%w: invalid checkpoint id %q", ErrInvalidManifest, checkpointID)
@@ -247,12 +265,8 @@ func writeAtomicJSONOrText(dir, name string, raw []byte, mode fs.FileMode) error
 	return err
 }
 
-// RemoveCheckpoint removes a checkpoint's folder, latest pointer, and retention record. Its blobs
-// stay, because another checkpoint may share them. The checkpoint folder is first atomically
-// renamed out of the live checkpoints directory into removing/ (whole or not at all), then latest
-// is cleared if it points at this checkpoint, then the retention record is removed, and finally
-// the moved folder is deleted. Any interrupted removal leaves its folder in removing/ so
-// FinishPendingRemovals completes all remaining steps on the next cleanup.
+// RemoveCheckpoint stages the folder first so an interrupted removal can resume
+// without exposing a partially deleted checkpoint. Other checkpoints may share its blobs.
 func (s *Store) RemoveCheckpoint(checkpointID string) error {
 	if !isSafeStoreID(checkpointID) {
 		return fmt.Errorf("%w: invalid checkpoint id %q", ErrInvalidManifest, checkpointID)

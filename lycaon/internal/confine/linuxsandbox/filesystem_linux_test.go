@@ -42,7 +42,7 @@ func TestFilesystemMountOrderingPreservesExactAllowBacks(t *testing.T) {
 		if err := makeRootPrivate(); err != nil {
 			t.Fatal("isolate mount fixture:", err)
 		}
-		if err := applyFilesystem(fs); err != nil {
+		if _, err := applyFilesystem(fs); err != nil {
 			t.Fatal("apply mount fixture:", err)
 		}
 		for _, root := range strings.Split(os.Getenv("PW_METADATA_READ_ONLY_PATHS"), "\n") {

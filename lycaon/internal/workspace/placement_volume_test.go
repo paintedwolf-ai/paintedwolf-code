@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testvolume"
 	"github.com/lycaon/lycaon/internal/workerplacement"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type placementFixture struct {
@@ -177,7 +178,7 @@ func TestRootAttachedAtVolumeRootCopiesToStateFolderAndNeverOntoTheVolume(t *tes
 	second, err := fixture.mgr.CreateWorkerWorkspace(t.Context(), volume.Root, "job-2")
 	testutil.FailErr(t, "second", err)
 
-	if first.Preparation.Clonable || first.Preparation.NotClonableReason != workerplacement.ReasonVolumeRootInRoot {
+	if first.Preparation.Clonable || first.Preparation.NotClonableReason != api.WorkspaceVolumeRootInsideAttached {
 		t.Fatalf("preparation = %+v", first.Preparation)
 	}
 	assertOutside(t, first.Root, volume.Root)
@@ -263,7 +264,7 @@ func TestRootsSpanningVolumesAreNotClonable(t *testing.T) {
 	}
 	binding, _, err := fixture.mgr.CreateWorkerBranch(t.Context(), roots, "primary", "job")
 	testutil.FailErr(t, "create", err)
-	if binding.Preparation.Clonable || binding.Preparation.NotClonableReason != workerplacement.ReasonRootsSpanVolumes {
+	if binding.Preparation.Clonable || binding.Preparation.NotClonableReason != api.WorkspaceRootsSpanVolumes {
 		t.Fatalf("preparation = %+v", binding.Preparation)
 	}
 	if binding.Preparation.PlacementFolder != "" {
@@ -284,7 +285,7 @@ func TestUnwritableVolumeRootIsNotClonableAndWritesNothing(t *testing.T) {
 
 	binding, err := fixture.mgr.CreateWorkerWorkspace(t.Context(), project, "job")
 	testutil.FailErr(t, "create", err)
-	if binding.Preparation.Clonable || binding.Preparation.NotClonableReason != workerplacement.ReasonVolumeRootReadOnly {
+	if binding.Preparation.Clonable || binding.Preparation.NotClonableReason != api.WorkspaceVolumeRootUnwritable {
 		t.Fatalf("preparation = %+v", binding.Preparation)
 	}
 	after := volumeListing(t, volume.Root)
@@ -429,21 +430,25 @@ func TestEjectedVolumeKeepsRecordsAndTheWorkerRecoversOnRemount(t *testing.T) {
 
 	volume.Eject(t)
 
+	var damaged *BranchUnreadableError
+	if err := branchUnreadable(t.Context(), fixture.state, binding.Root, os.ErrNotExist); !errors.Is(err, ErrBranchVolumeUnavailable) || errors.As(err, &damaged) {
+		t.Fatalf("missing file on disconnected disk: %v", err)
+	}
 	trees, err := ListJobTrees(t.Context(), fixture.mgr.branchRoot)
 	testutil.FailErr(t, "inventory while ejected", err)
-	if len(trees) != 1 || !trees[0].Unavailable || trees[0].Present || trees[0].Root != binding.Root {
+	if len(trees) != 1 || trees[0].Presence != VolumeUnavailable || trees[0].Root != binding.Root {
 		t.Fatalf("trees = %+v", trees)
 	}
 	if err := fixture.mgr.DestroyWorkerWorkspace(t.Context(), binding); !errors.Is(err, ErrBranchVolumeUnavailable) {
 		t.Fatalf("destroy err = %v", err)
 	}
-	if _, err := AcquireBranchUse(t.Context(), binding.Root); !errors.Is(err, ErrBranchVolumeUnavailable) {
+	if _, err := AcquireBranchUse(t.Context(), fixture.state, binding.Root); !errors.Is(err, ErrBranchVolumeUnavailable) {
 		t.Fatalf("acquire err = %v", err)
 	}
-	if err := EvictJobTree(t.Context(), binding.Root); !errors.Is(err, ErrBranchVolumeUnavailable) {
+	if err := EvictJobTree(t.Context(), fixture.state, binding.Root, nil); !errors.Is(err, ErrBranchVolumeUnavailable) {
 		t.Fatalf("evict err = %v", err)
 	}
-	TouchBranchUse(binding.Root)
+	TouchBranchUse(fixture.state, binding.Root)
 	if _, _, err := fixture.mgr.CreateWorkerBranch(t.Context(),
 		[]projectroot.RootRef{{ID: "primary", Label: "primary", Path: project, IsPrimary: true}}, "primary", "job"); !errors.Is(err, ErrBranchVolumeUnavailable) {
 		t.Fatalf("reclaim err = %v", err)
@@ -461,20 +466,33 @@ func TestEjectedVolumeKeepsRecordsAndTheWorkerRecoversOnRemount(t *testing.T) {
 
 	volume.Remount(t)
 
+	if err := branchUnreadable(t.Context(), "", binding.Root, os.ErrNotExist); !errors.Is(err, os.ErrNotExist) || errors.As(err, &damaged) {
+		t.Fatalf("missing file without placement authority: %v", err)
+	}
+	if err := branchUnreadable(t.Context(), fixture.state, binding.Root, os.ErrNotExist); !errors.As(err, &damaged) || damaged.Root != binding.Root {
+		t.Fatalf("missing file on verified disk: %v", err)
+	}
 	if raw, err := os.ReadFile(edit); err != nil || string(raw) != "kept" {
 		t.Fatalf("worker edit after remount: %q, %v", raw, err)
 	}
 	if _, err := LoadBranchLayout(binding.Root); err != nil {
 		t.Fatalf("layout after remount: %v", err)
 	}
-	release, err := AcquireBranchUse(t.Context(), binding.Root)
+	release, err := AcquireBranchUse(t.Context(), fixture.state, binding.Root)
 	testutil.FailErr(t, "lease after remount", err)
 	release()
 	trees, err = ListJobTrees(t.Context(), fixture.mgr.branchRoot)
 	testutil.FailErr(t, "inventory after remount", err)
-	if len(trees) != 1 || trees[0].Unavailable || !trees[0].Present || trees[0].Root != binding.Root {
+	if len(trees) != 1 || trees[0].Presence != TreePresent || trees[0].Root != binding.Root {
 		t.Fatalf("trees after remount = %+v", trees)
 	}
+	if err := fixture.mgr.DestroyWorkerWorkspace(t.Context(), binding); !errors.Is(err, ErrBranchRetained) {
+		t.Fatalf("unpublished edit after remount: %v", err)
+	}
+	if raw, err := os.ReadFile(edit); err != nil || string(raw) != "kept" {
+		t.Fatalf("lost edit after remount: %q %v", raw, err)
+	}
+	testutil.FailErr(t, "withdraw edit", os.Remove(edit))
 	testutil.FailErr(t, "destroy after remount", fixture.mgr.DestroyWorkerWorkspace(t.Context(), binding))
 	registry, err := workerplacement.Load(fixture.state)
 	testutil.FailErr(t, "registry", err)
@@ -494,12 +512,17 @@ func TestPlacedBranchIsFoundByRetentionAndLifecycle(t *testing.T) {
 	binding, err := fixture.mgr.CreateWorkerWorkspace(t.Context(), project, "job")
 	testutil.FailErr(t, "create", err)
 
-	trees, err := ListJobTrees(t.Context(), fixture.mgr.branchRoot)
+	listed, err := ListJobTrees(t.Context(), fixture.mgr.branchRoot)
 	testutil.FailErr(t, "inventory", err)
-	if len(trees) != 1 || trees[0].Root != binding.Root || !trees[0].Present || trees[0].AllocatedBytes <= 0 {
-		t.Fatalf("trees = %+v", trees)
+	if len(listed) != 1 || listed[0].Root != binding.Root || listed[0].Presence != TreePresent {
+		t.Fatalf("listed = %+v", listed)
 	}
-	testutil.FailErr(t, "evict", EvictJobTree(t.Context(), binding.Root))
+	measured, err := MeasureJobTree(t.Context(), fixture.mgr.branchRoot, listed[0])
+	testutil.FailErr(t, "measure", err)
+	if measured.Presence != TreePresent || !measured.Measured || measured.AllocatedBytes <= 0 {
+		t.Fatalf("measured = %+v", measured)
+	}
+	testutil.FailErr(t, "evict", EvictJobTree(t.Context(), fixture.state, binding.Root, nil))
 	if _, err := os.Lstat(binding.Root); !os.IsNotExist(err) {
 		t.Fatalf("evicted tree remains: %v", err)
 	}
@@ -545,7 +568,7 @@ func TestStateFolderTreeWinsOverAStaleRecordAfterRestore(t *testing.T) {
 	testutil.FailErr(t, "create", err)
 	restored := fixture.mgr.jobRoot(project, "job")
 	testutil.FailErr(t, "restore tree", os.MkdirAll(restored, 0o750))
-	restoredMeta := filepath.Join(enginepaths.MetaDirForBranchRoot(restored), jobMetaFileName)
+	restoredMeta := filepath.Join(enginepaths.MetaDirForBranchRoot(restored), enginepaths.WorkerRecord.Name())
 
 	logical, ok, err := workerplacement.LogicalFromPhysical(fixture.state, binding.Root)
 	testutil.FailErr(t, "logical", err)
@@ -557,15 +580,17 @@ func TestStateFolderTreeWinsOverAStaleRecordAfterRestore(t *testing.T) {
 	if physical != restored {
 		t.Fatalf("physical = %s, want the restored tree %s", physical, restored)
 	}
-	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, nil, func(context.Context) (map[string]struct{}, error) {
+	// Reads prefer the restored tree, but both locations share the job's
+	// recovery claims until the job is released.
+	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, fixture.mgr.PrepareFolderRelease, func(context.Context) (map[string]struct{}, error) {
 		return map[string]struct{}{"job": {}}, nil
 	})
 	testutil.FailErr(t, "reconcile", err)
-	if removed != 1 {
+	if removed != 0 {
 		t.Fatalf("removed = %d", removed)
 	}
-	if _, err := os.Lstat(binding.Root); !os.IsNotExist(err) {
-		t.Fatalf("superseded placed tree remains: %v", err)
+	if _, err := os.Lstat(binding.Root); err != nil {
+		t.Fatalf("retained placement was removed: %v", err)
 	}
 	if _, err := os.Lstat(restored); err != nil {
 		t.Fatalf("restored tree was removed: %v", err)

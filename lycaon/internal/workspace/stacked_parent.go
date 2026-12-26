@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"path/filepath"
 
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -156,68 +155,25 @@ func hasExplicitParentEntry(layers []layeredfs.ParentLayer, path layeredfs.Quali
 	return false, nil
 }
 
-func openBranchParentLayers(ctx context.Context, services *layeredServices, branchRoot string, meta JobMeta, jobID string) ([]layeredfs.ParentLayer, []string, error) {
-	parentIDs := append([]string(nil), meta.ParentCheckpointIDs...)
-	if len(parentIDs) == 0 && services != nil && jobID != "" {
-		if j, err := services.recovery.LoadWorkerJournal(jobID); err == nil && len(j.ParentCheckpointIDs) > 0 {
-			parentIDs = append([]string(nil), j.ParentCheckpointIDs...)
-		}
+type preparationOwner interface {
+	WorkerParents(context.Context, string, []string) (recovery.StackedParents, error)
+}
+
+// The folder record can contradict the claim but cannot create one.
+func (meta JobMeta) checkedParents(ctx context.Context, root string, owner preparationOwner) (recovery.StackedParents, error) {
+	return owner.WorkerParents(ctx, BranchName(root), meta.ParentCheckpointIDs)
+}
+
+func (meta JobMeta) surveyParents(ctx context.Context, stateRoot, root string, storage *recovery.WorkingProof) (recovery.StackedParents, error) {
+	if storage != nil {
+		return meta.checkedParents(ctx, root, storage)
 	}
-	if len(parentIDs) == 0 {
-		return nil, nil, nil
+	if len(meta.ParentCheckpointIDs) == 0 {
+		return recovery.StackedParents{}, nil
 	}
-	if services != nil {
-		layers, _, err := services.recovery.OpenCheckpointChainLayers(ctx, parentIDs)
-		return layers, parentIDs, err
-	}
-	storeDir := branchCheckpointStoreDir(branchRoot, meta, parentIDs[0])
-	if storeDir == "" {
-		return nil, parentIDs, nil
-	}
-	store, err := checkpoint.NewStore(storeDir)
+	store, _, err := meta.OpenPublication(stateRoot, meta.ParentCheckpointIDs[0])
 	if err != nil {
-		return nil, parentIDs, err
+		return recovery.StackedParents{}, fmt.Errorf("%w: %w", recovery.ErrIncompleteCheckpoint, err)
 	}
-	layers, err := openStoreParentChain(ctx, store, parentIDs)
-	return layers, parentIDs, err
-}
-
-func recoveredParentCheckpointIDs(services *layeredServices, branchRoot, jobID string) []string {
-	if meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot)); err == nil && len(meta.ParentCheckpointIDs) > 0 {
-		return append([]string(nil), meta.ParentCheckpointIDs...)
-	}
-	if services != nil && jobID != "" {
-		if j, err := services.recovery.LoadWorkerJournal(jobID); err == nil && len(j.ParentCheckpointIDs) > 0 {
-			return append([]string(nil), j.ParentCheckpointIDs...)
-		}
-	}
-	return nil
-}
-
-func openStoreParentChain(ctx context.Context, store *checkpoint.Store, ids []string) ([]layeredfs.ParentLayer, error) {
-	seen := make(map[string]bool)
-	var layers []layeredfs.ParentLayer
-	var walk func([]string) error
-	walk = func(cids []string) error {
-		for _, id := range cids {
-			if id == "" || seen[id] {
-				continue
-			}
-			seen[id] = true
-			m, err := store.LoadManifest(id)
-			if err != nil {
-				return err
-			}
-			pl, err := checkpoint.NewCheckpointParentLayer(store, m)
-			if err != nil {
-				return err
-			}
-			layers = append(layers, pl)
-			if err := walk(m.ParentCheckpoints); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	return layers, walk(ids)
+	return recovery.ReadWorkerParents(ctx, store, BranchName(root), meta.ParentCheckpointIDs)
 }

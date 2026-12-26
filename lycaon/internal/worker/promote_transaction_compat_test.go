@@ -18,7 +18,7 @@ import (
 func TestPromoteTransactionRecoversShippedJournal(t *testing.T) {
 	root := t.TempDir()
 	dataDir := t.TempDir()
-	task := &api.WorkerTask{ID: "job-shipped", WorkspacePath: root, WorkspaceRoot: filepath.Join(root, "branch")}
+	task := &api.WorkerTask{ID: "job-shipped", WorkspacePath: root, WorkerFolders: api.WorkerFolders{WorkspaceRoot: filepath.Join(root, "branch")}}
 	testutil.FailErr(t, "mkdir branch", os.MkdirAll(task.WorkspaceRoot, 0o755))
 	primary := filepath.Join(root, "a.txt")
 	testutil.FailErr(t, "seed landed target", os.WriteFile(primary, []byte("new\n"), 0o644))
@@ -64,7 +64,7 @@ func TestPromoteTransactionWithoutHardLinkSupport(t *testing.T) {
 	unavailable := func(fseffect.HardLinkRequest) error { return &os.LinkError{Op: "link", Err: syscall.EXDEV} }
 	seed := func(t *testing.T) (*api.WorkerTask, string, []promoteMutation) {
 		root := t.TempDir()
-		task := &api.WorkerTask{ID: "job-volume", WorkspacePath: root, WorkspaceRoot: filepath.Join(root, "branch")}
+		task := &api.WorkerTask{ID: "job-volume", WorkspacePath: root, WorkerFolders: api.WorkerFolders{WorkspaceRoot: filepath.Join(root, "branch")}}
 		testutil.FailErr(t, "mkdir branch", os.MkdirAll(task.WorkspaceRoot, 0o755))
 		primary := filepath.Join(root, "a.txt")
 		testutil.FailErr(t, "seed primary", os.WriteFile(primary, []byte("old\n"), 0o640))

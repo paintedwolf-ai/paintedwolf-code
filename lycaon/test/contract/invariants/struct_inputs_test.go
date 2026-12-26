@@ -34,7 +34,8 @@ func TestStructInputs(t *testing.T) {
 		},
 		{
 			name: "embedded-structs-are-accounted", input: api,
-			valid: tagged, invalid: "package api\ntype Task struct { Detail }\ntype Detail struct{}\n", sites: typeSite,
+			valid:   "package api\ntype Task struct { Detail `json:\"-\"` }\ntype Detail struct{}\n",
+			invalid: "package api\ntype Task struct { Detail }\ntype Detail struct{}\n", sites: typeSite,
 		},
 		{
 			name: "struct-exemptions-are-live", input: reasons, files: map[string]string{api: tagged},

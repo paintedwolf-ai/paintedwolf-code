@@ -335,7 +335,7 @@ func TestBoardOrientationNamesNoJob(t *testing.T) {
 	job := func(n int) string { return fmt.Sprintf("%08x-1111-4111-8111-111111111111", 0xabc00000+n) }
 	var tasks []api.WorkerTask
 	for i, status := range []api.WorkerMergeStatus{api.WorkerMergeStatusPending, api.WorkerMergeStatusMerged, api.WorkerMergeStatusRejected, api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusRebasing} {
-		tasks = append(tasks, api.WorkerTask{ID: job(i), AgentType: "implementer", Status: api.WorkerStatusComplete, MergeStatus: status, WorkspaceRoot: "/tmp/w", ChildSessionID: "child",
+		tasks = append(tasks, api.WorkerTask{ID: job(i), AgentType: "implementer", Status: api.WorkerStatusComplete, MergeStatus: status, WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/tmp/w"}, ChildSessionID: "child",
 			CreatedAt: now, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"}}})
 	}
 	tasks = append(tasks, api.WorkerTask{ID: job(9), AgentType: "repo-researcher", Status: api.WorkerStatusRunning, Brief: "read it", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}})

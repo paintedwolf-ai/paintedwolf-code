@@ -67,7 +67,7 @@ func ProjectKey(projectDir string) string {
 
 // NormalizeRepoRel canonicalizes a repo-relative path for prefix checks.
 func NormalizeRepoRel(path string) string {
-	path = strings.TrimSpace(filepath.ToSlash(path))
+	path = filepath.ToSlash(path)
 	for strings.HasPrefix(path, "./") {
 		path = strings.TrimPrefix(path, "./")
 	}
@@ -82,12 +82,12 @@ func PrivateGitDirUnder(branchesRoot string) string {
 // PristineTreeForBranchRoot is a materialized workspace's exact base. It sits beside the working tree
 // rather than in it, and a worker reads it and never writes it.
 func PristineTreeForBranchRoot(branchTreeRoot string) string {
-	return filepath.Join(MetaDirForBranchRoot(branchTreeRoot), "pristine")
+	return filepath.Join(MetaDirForBranchRoot(branchTreeRoot), WorkerPristine.Name())
 }
 
 // StatManifestForBranchRoot is the stat manifest of a materialized workspace's working tree.
 func StatManifestForBranchRoot(branchTreeRoot string) string {
-	return filepath.Join(MetaDirForBranchRoot(branchTreeRoot), "stat-manifest")
+	return filepath.Join(MetaDirForBranchRoot(branchTreeRoot), WorkerStatManifest.Name())
 }
 
 // WorkerBranchesRootOf returns the worker-branch base holding path, wherever its state root or
@@ -119,7 +119,7 @@ func WorkerBranchDisplayRel(path string) string {
 	}
 	_, after, ok := strings.Cut(p, WorkerBranchPathSegment)
 	if !ok {
-		return NormalizeRepoRel(path)
+		return NormalizeRepoRel(p)
 	}
 	parts := strings.SplitN(after, "/", 3)
 	if len(parts) < 2 || parts[1] == "" {

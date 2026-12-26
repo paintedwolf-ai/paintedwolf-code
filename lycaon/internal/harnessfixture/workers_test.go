@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/project"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -62,10 +61,10 @@ type scriptedHarness struct {
 	parent    *api.Session
 	queue     *worker.SQLQueue
 	tasks     *worker.TaskReads
+	promoteDB *worker.PromotionStore
 	manager   *workspace.Manager
 	ledger    *sourceledger.Store
 	decisions sessiondecisions.Store
-	database  db.Handle
 	fallback  *countingFallback
 	verified  []string
 	reads     []string
@@ -77,7 +76,7 @@ func newScriptedHarness(t *testing.T, files map[string]string) *scriptedHarness 
 	t.Setenv(configdir.EnvDev, "1")
 	t.Setenv(configdir.EnvHarness, "1")
 	database := testdbfixture.Open(t, "scripted.db")
-	h := &scriptedHarness{t: t, root: t.TempDir(), data: t.TempDir(), fallback: &countingFallback{}, database: database}
+	h := &scriptedHarness{t: t, root: t.TempDir(), data: t.TempDir(), fallback: &countingFallback{}}
 	for name, body := range files {
 		testutil.FailErr(t, "write baseline", os.WriteFile(filepath.Join(h.root, name), []byte(body), 0o600))
 	}
@@ -90,7 +89,7 @@ func newScriptedHarness(t *testing.T, files map[string]string) *scriptedHarness 
 	testutil.FailErr(t, "create parent", err)
 	h.parent = parent
 	services := worker.NewSQLServices(database, 8)
-	h.queue, h.tasks = services.Queue, services.Tasks
+	h.queue, h.tasks, h.promoteDB = services.Queue, services.Tasks, services.Promotions
 	h.ledger = sourceledger.New(database, filepath.Join(testbaseline.DataDir(t, database), "source-content"), sourceledger.Timing{})
 	h.queue.Branches.SetBaselineStore(h.ledger.Baselines)
 	h.queue.Branches.SetProjectStore(h.projects)
@@ -145,7 +144,7 @@ func (h *scriptedHarness) outcome(jobID string) Outcome {
 
 func (h *scriptedHarness) promote(jobID string) string {
 	h.t.Helper()
-	service := &worker.MergeService{Queue: h.tasks, Branches: h.queue.Branches, Store: worker.NewSQLStore(h.database), Projects: h.projects, Workspace: h.manager, DataDir: h.t.TempDir(), SourceLedger: h.ledger, SourceHistory: h.ledger.Walk}
+	service := &worker.MergeService{Queue: h.tasks, Branches: h.queue.Branches, Store: h.promoteDB, Projects: h.projects, Workspace: h.manager, DataDir: h.t.TempDir(), SourceLedger: h.ledger, SourceHistory: h.ledger.Walk}
 	promoted, err := service.PromoteOverlay(h.t.Context(), h.parent.ID, jobID, api.PromoteOverlayInput{})
 	testutil.FailErr(h.t, "promote", err)
 	if promoted.Status != api.WorkerMergeStatusMerged {

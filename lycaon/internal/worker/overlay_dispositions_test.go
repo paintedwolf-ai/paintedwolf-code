@@ -437,14 +437,13 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 			t.Fatalf("SetWorkerWorkspace(%s) returned false", jobID)
 		}
 		overlayWriteFiles(t, branch, branchEdits)
-		claimed.WorkspaceRoot = branch
-		claimed.WorkspaceBaselinePath = baseline
+		claimed = readBoundWorker(t, h.svcs.Queue.reads, jobID)
 	}
 
 	if scopeMode == string(api.TaskScopeModeWrite) && len(branchEdits) > 0 {
 		comp, err := h.svcs.Queue.store.CompleteJob(
 			ctx, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID},
-			claimed.ClaimToken, api.WorkerMergeStatusPending, false, "", "chk-"+jobID, "",
+			claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-"+jobID, "",
 		)
 		testutil.FailErr(t, "CompleteJob "+jobID, err)
 		if !comp.Committed {

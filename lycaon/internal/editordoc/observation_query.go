@@ -47,7 +47,7 @@ func (s *Service) observationQuery(p *project.Project, selection []PathRef) (obs
 		}
 	} else {
 		for _, ref := range selection {
-			root, path := strings.TrimSpace(ref.RootID), strings.TrimSpace(ref.Path)
+			root, path := strings.TrimSpace(ref.RootID), ref.Path
 			scopes = append(scopes, observationScope{root, p.BranchForRoot(root), path})
 		}
 	}

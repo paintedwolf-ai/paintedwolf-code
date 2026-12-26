@@ -1,6 +1,8 @@
 package workerrecords_test
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"testing"
 
@@ -24,5 +26,25 @@ func TestRoundsAdmitOnlyDeclaredExecutionTargets(t *testing.T) {
 			continue
 		}
 		wantErr(t, "undeclared execution target", err, workerrecords.ErrInvalidRound)
+	}
+}
+
+func TestReviewAdmissionRejectsIncompleteSubjectsBeforeJobInsertion(t *testing.T) {
+	f := newFixture(t)
+	f.childActor(t, "reviewer")
+	w := f.createWorker(t, "create-reviewer", workerrecords.WorkerSpec{Name: "reviewer", ChildSessionID: "reviewer"})
+	for i, raw := range []string{"{", "null", "{}", `{"result_id":"result"}`, `{"checkpoint_id":"checkpoint"}`} {
+		job := fmt.Sprintf("review-%d", i)
+		spec := workerrecords.RoundSpec{JobID: job, ExecutionTarget: "local", ReviewSubject: []byte(raw)}
+		_, _, err := f.store.StartWorkerRound(t.Context(), f.coord, op("create-"+job), op("start-"+job), op("review-"+job), w.WorkerID, workerrecords.WorkerSpec{}, spec, func(context.Context, *sql.Tx) error {
+			t.Fatalf("inserted job for unreadable subject %s", raw)
+			return nil
+		})
+		wantErr(t, "transactional round", err, workerrecords.ErrInvalidRound)
+		wantErr(t, "transactional subject", err, workerrecords.ErrReviewSubjectUnreadable)
+		f.insertJob(t, job, coordSession, "reviewer", "running")
+		_, err = f.store.AdmitRound(t.Context(), f.coord, op("admit-"+job), w.WorkerID, spec)
+		wantErr(t, "existing job", err, workerrecords.ErrInvalidRound)
+		wantErr(t, "existing subject", err, workerrecords.ErrReviewSubjectUnreadable)
 	}
 }

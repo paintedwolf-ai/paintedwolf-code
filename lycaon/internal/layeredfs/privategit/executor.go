@@ -2,7 +2,6 @@ package privategit
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"path/filepath"
@@ -13,8 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
-// GitExecutor executes host repository operations against a view's private Git state and syncs
-// working-tree mutations. It never reaches a remote: Git refuses every transport it runs.
+// GitExecutor executes host repository operations against a view's private Git state.
+// It never reaches a remote: Git refuses every transport it runs.
 type GitExecutor struct {
 	mgr    *Manager
 	viewID string
@@ -73,10 +72,6 @@ func executeViewGitCommand(
 	if err := syncViewGitOverlay(view); err != nil {
 		return "", err
 	}
-	if err := syncCoreOverlayToWorktree(view); err != nil {
-		return "", err
-	}
-	beforeTree := captureWorktreeMutationBaseline(view, targetWT)
 	execDir := targetWT
 	execArgs := args
 	if privGitDir != filepath.Join(targetWT, ".git") {
@@ -112,9 +107,7 @@ func executeViewGitCommand(
 		return string(out), fmt.Errorf("git %v failed (exit %d): %w: %s", args, code, runErr, strings.TrimSpace(string(out)))
 	}
 
-	syncErr := syncWorktreeMutationsToCore(view, repoRel, beforeTree)
-	retainErr := retainNewPrivateObjects(ctx, e.mgr, view, repoRel)
-	if err := errors.Join(syncErr, retainErr); err != nil {
+	if err := retainNewPrivateObjects(ctx, e.mgr, view, repoRel); err != nil {
 		return string(out), err
 	}
 	return string(out), nil

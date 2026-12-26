@@ -43,10 +43,6 @@ func (c *countingStatusLoader) Status(ctx context.Context, projectDir string) (*
 	return c.inner.Status(ctx, projectDir)
 }
 
-func (c *countingStatusLoader) Log(ctx context.Context, projectDir string, opts git.GitLogOpts) ([]git.GitCommit, error) {
-	return c.inner.Log(ctx, projectDir, opts)
-}
-
 // A cold board never waits for porcelain; the explicit Git surface joins the
 // same background fill instead of launching a duplicate process.
 func TestColdBoardWarmsSharedGitStatusWithoutBlocking(t *testing.T) {
@@ -88,7 +84,7 @@ func TestColdBoardWarmsSharedGitStatusWithoutBlocking(t *testing.T) {
 	}
 
 	close(loader.release)
-	_, err := cache.GetOrLoad(context.Background(), dir, false)
+	_, err := cache.GetOrLoad(context.Background(), dir)
 	testutil.FailErr(t, "git status warm", err)
 	if loader.statusN.Load() != 1 {
 		t.Fatalf("board-then-git statusN = %d want 1 (TTL bridge)", loader.statusN.Load())

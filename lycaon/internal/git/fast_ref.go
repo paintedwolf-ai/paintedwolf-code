@@ -74,7 +74,7 @@ const branchRefPrefix = "refs/heads/"
 // readHead returns the trimmed contents of HEAD, which is per-worktree state: the shared
 // HEAD names whatever the main worktree has checked out.
 func readHead(repo gitrepo.Repo) (string, error) {
-	raw, err := os.ReadFile(filepath.Join(repo.GitDir, "HEAD"))
+	raw, err := gitrepo.File(filepath.Join(repo.GitDir, "HEAD")).Read(gitrepo.MaxRefBytes)
 	if err != nil {
 		return "", err
 	}
@@ -244,7 +244,7 @@ func readLooseRef(home, rel, ref string) (string, bool, error) {
 	if !linfo.Mode().IsRegular() {
 		return "", false, fmt.Errorf("ref %q is not a regular file", ref)
 	}
-	f, err := root.Open(rel)
+	f, err := gitrepo.OpenFileIn(root, rel)
 	if err != nil {
 		return "", false, err
 	}
@@ -253,7 +253,7 @@ func readLooseRef(home, rel, ref string) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	if !info.Mode().IsRegular() || !os.SameFile(linfo, info) {
+	if !os.SameFile(linfo, info) {
 		return "", false, fmt.Errorf("ref %q changed during read", ref)
 	}
 	if info.Size() > maxLooseRefBytes {
@@ -301,7 +301,7 @@ func scanPackedRefs(commonDir string, visit func(line string) bool) (bool, error
 	if !linfo.Mode().IsRegular() {
 		return false, fmt.Errorf("packed-refs is not a regular file")
 	}
-	f, err := root.Open("packed-refs")
+	f, err := gitrepo.OpenFileIn(root, "packed-refs")
 	if err != nil {
 		return false, err
 	}
@@ -310,7 +310,7 @@ func scanPackedRefs(commonDir string, visit func(line string) bool) (bool, error
 	if err != nil {
 		return false, err
 	}
-	if !info.Mode().IsRegular() || !os.SameFile(linfo, info) {
+	if !os.SameFile(linfo, info) {
 		return false, fmt.Errorf("packed-refs changed during read")
 	}
 	limit := maxPackedRefsBytes
@@ -342,10 +342,11 @@ func scanPackedRefs(commonDir string, visit func(line string) bool) (bool, error
 	return true, nil
 }
 
-func packedRefsHasBisect(commonDir string) (bool, error) {
+// packedRefsHave reports a packed ref whose name has the prefix.
+func packedRefsHave(commonDir, prefix string) (bool, error) {
 	found := false
 	_, err := scanPackedRefs(commonDir, func(line string) bool {
-		if strings.Contains(line, "refs/bisect/") {
+		if strings.Contains(line, " "+prefix) {
 			found = true
 			return true
 		}
@@ -396,7 +397,7 @@ func readBranchUpstream(repo gitrepo.Repo, branch string) (branchUpstream, error
 	if _, err := os.Stat(filepath.Join(repo.GitDir, "config.worktree")); err == nil {
 		return branchUpstream{}, fmt.Errorf("per-worktree config may override branch settings")
 	}
-	raw, err := os.ReadFile(filepath.Join(repo.CommonDir, "config"))
+	raw, err := gitrepo.File(filepath.Join(repo.CommonDir, "config")).Read(gitrepo.MaxConfigBytes)
 	if err != nil {
 		return branchUpstream{}, err
 	}

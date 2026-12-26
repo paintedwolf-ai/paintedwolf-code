@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
@@ -22,6 +23,7 @@ func seedSandbox(t *testing.T, sandboxRoot, primary, jobID string) string {
 	if err := os.WriteFile(filepath.Join(dir, "touch.txt"), []byte("x"), 0o644); err != nil {
 		testutil.FailErr(t, "write sandbox file", err)
 	}
+	testbaseline.SettledPreparation(t, primary, dir)
 	return dir
 }
 
@@ -95,12 +97,6 @@ func seedSandboxPair(t *testing.T, sandboxRoot, primary, jobID string) (jobDir, 
 	t.Helper()
 	jobDir = seedSandbox(t, sandboxRoot, primary, jobID)
 	metaDir = enginepaths.MetaDirForBranchRoot(jobDir)
-	if err := os.MkdirAll(metaDir, 0o700); err != nil {
-		testutil.FailErr(t, "mkdir meta", err)
-	}
-	if err := os.WriteFile(filepath.Join(metaDir, "state.json"), []byte(`{"strategy":"direct_copy"}`), 0o600); err != nil {
-		testutil.FailErr(t, "write meta", err)
-	}
 	return jobDir, metaDir
 }
 
@@ -190,5 +186,27 @@ func TestSandboxWithAMountBoundaryIsNeverRemoved(t *testing.T) {
 	}
 	if err := workspace.RefuseMountedBranch(filepath.Join(plain, "absent")); err != nil {
 		t.Fatalf("absent tree: %v", err)
+	}
+}
+
+func TestOrphanMetadataRequiresAMissingTree(t *testing.T) {
+	for _, step := range []int{1, 2} {
+		base, primary := t.TempDir(), t.TempDir()
+		job, meta := seedSandboxPair(t, base, primary, "lost")
+		testutil.FailErr(t, "evict tree", os.RemoveAll(job))
+		testutil.FailErr(t, "keep metadata", os.WriteFile(filepath.Join(meta, "record"), []byte("kept"), 0o600))
+		reads := 0
+		load := func(context.Context) (map[string]struct{}, error) {
+			reads++
+			if reads == step {
+				testutil.FailErr(t, "replace absent tree", os.WriteFile(job, []byte("new"), 0o600))
+			}
+			return nil, nil
+		}
+		removed, err := workspace.ReconcileStaleSandboxes(t.Context(), base, primary, nil, load)
+		data, readErr := os.ReadFile(filepath.Join(meta, "record"))
+		if removed != 0 || err == nil || readErr != nil || string(data) != "kept" {
+			t.Fatalf("unexpected file on read %d: removed=%d err=%v record=%q read=%v", step, removed, err, data, readErr)
+		}
 	}
 }

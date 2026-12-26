@@ -116,7 +116,7 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 		}
 	}
 	mgr.SetSourceLedger(ledger, ledger, tools.SourceHistory{
-		Files: ledger.History, Comparison: ledger.Comparisons, Git: ledger.Git, Authorship: ledger.Walk, Windows: ledger.Commands, Tree: session.OverlayTree{},
+		Files: ledger.History, Comparison: ledger.Comparisons, Git: ledger.Git, Authorship: ledger.Walk, Windows: ledger.Commands, Tree: session.OverlayTree{StateRoot: deps.Storage.Directory},
 	}, ledger.Commands, ledger.Git, ledger.Checkpoints, ledger.Inventory)
 	mgr.Profiles.SetAgentRegistry(deps.Agents.Registry)
 	mgr.Profiles.SetHostResources(deps.Settings.HostResources)

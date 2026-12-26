@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -297,6 +298,100 @@ func settlePendingIsolatedJobs(
 		claimedRoots[pj.ID] = branched.WorkspaceRoot
 		_, err = f.queue.Complete(ctx, branched, api.WorkerResult{Status: "complete", Summary: "settled:" + pj.ID})
 		testutil.FailErr(t, "Complete pending job", err)
+	}
+}
+
+func TestIsolatedReadOnlyJobCompletionInspectsFolderForChanges(t *testing.T) {
+	for _, mutated := range []bool{false, true} {
+		name := "nothing_changed"
+		if mutated {
+			name = "something_changed"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			f := newReworkFixture(t)
+			testutil.FailErr(t, "seed state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v1\n"), 0o644))
+
+			branchDir := filepath.Join(testbaseline.DataDir(t, f.sqlDB), "worker-branches")
+			wsMgr := workspace.NewManager(branchDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+			sqlQueue := f.queue.(*worker.SQLQueue)
+			sqlQueue.Branches.SetWorkerWorkspaceManager(wsMgr)
+			sqlQueue.Branches.SetBaselineStore(sourceledger.New(f.sqlDB, filepath.Join(testbaseline.DataDir(t, f.sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
+			sqlQueue.Branches.SetProjectStore(project.NewSQLRegistry(f.sqlDB))
+
+			jobID, err := f.queue.Enqueue(ctx, api.WorkerTask{
+				ParentSessionID:   f.sess.ID,
+				ProjectID:         f.sess.ProjectID,
+				WorkspacePath:     f.dir,
+				IsolatedWorkspace: true,
+				AgentType:         orchestration.ProfilePathExplorer,
+				Brief:             "isolated read inspect",
+				Prompt:            "inspect workspace",
+				Files:             []string{"**/*"},
+				Scope:             &api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"**/*"}},
+				ExecutionTarget:   api.ExecutionTargetLocal,
+			})
+			testutil.FailErr(t, "enqueue isolated read job", err)
+
+			claimed, err := f.queue.ClaimNext(ctx, worker.ClaimRequest{
+				ProjectID:       f.sess.ProjectID,
+				ClaimedBy:       "isolated-inspect-test",
+				ExecutionTarget: api.ExecutionTargetLocal,
+			})
+			testutil.FailErr(t, "claim isolated read job", err)
+			branched, err := sqlQueue.Branches.ClaimWorkerBranch(ctx, claimed.ID)
+			testutil.FailErr(t, "claim isolated branch", err)
+			branched.ClaimToken = claimed.ClaimToken
+			if branched.WorkspaceRoot == "" || branched.WorkspaceRoot == f.dir {
+				t.Fatalf("isolated read job %s got WorkspaceRoot=%q, want isolated copy", jobID, branched.WorkspaceRoot)
+			}
+
+			if mutated {
+				testutil.FailErr(t, "write file in isolated read folder",
+					os.WriteFile(filepath.Join(branched.WorkspaceRoot, "unexpected.txt"), []byte("changed\n"), 0o644))
+			}
+
+			won, err := f.queue.Complete(ctx, branched, api.WorkerResult{
+				Status:  "complete",
+				Summary: "finished isolated read",
+			})
+			testutil.FailErr(t, "complete isolated read job", err)
+			if !won {
+				t.Fatal("complete did not commit")
+			}
+
+			stored, ok, err := f.tasks.ReadTask(ctx, jobID)
+			testutil.FailErr(t, "read stored isolated job", err)
+			if !ok || stored == nil {
+				t.Fatalf("stored job %s missing", jobID)
+			}
+			_, statErr := os.Stat(branched.WorkspaceRoot)
+			if !mutated {
+				if !os.IsNotExist(statErr) {
+					t.Fatalf("unchanged isolated read folder %q still exists: %v", branched.WorkspaceRoot, statErr)
+				}
+				if stored.MergeStatus != api.WorkerMergeStatusAborted {
+					t.Fatalf("unchanged merge_status = %q, want aborted", stored.MergeStatus)
+				}
+				if stored.Result == nil || stored.Result.ChangeReport == nil || len(stored.Result.ChangeReport.ChangedPaths) != 0 {
+					t.Fatalf("unchanged result change_report = %+v, want empty", stored.Result)
+				}
+				return
+			}
+
+			if statErr != nil {
+				t.Fatalf("mutated isolated read folder %q was removed: %v", branched.WorkspaceRoot, statErr)
+			}
+			if stored.MergeStatus != api.WorkerMergeStatusPending {
+				t.Fatalf("mutated merge_status = %q, want pending", stored.MergeStatus)
+			}
+			if stored.Result == nil || stored.Result.ChangeReport == nil || !stored.Result.ChangeReport.WorkspaceDirty {
+				t.Fatalf("mutated result change_report = %+v, want dirty report", stored.Result)
+			}
+			if !slices.Contains(stored.Result.ChangeReport.ChangedPaths, "unexpected.txt") {
+				t.Fatalf("mutated changed_paths = %v, want unexpected.txt", stored.Result.ChangeReport.ChangedPaths)
+			}
+		})
 	}
 }
 

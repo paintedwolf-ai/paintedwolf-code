@@ -61,12 +61,22 @@ func TestReleasedJobsBecomeWorkers(t *testing.T) {
 	job("j6", nil, nil, "implementer", "complete", t1, t1, nil)
 	job("j7", "parent", nil, "  ", "complete", t1, t1, nil)
 	job("j8", "parent", nil, strings.Repeat("é", 70), "complete", t1, t1, nil)
+	exec("shared folder", "UPDATE worker_jobs SET workspace_relpath = 'worker-branches/shared' WHERE id IN ('j1', 'j2')")
+	exec("single folder", "UPDATE worker_jobs SET workspace_relpath = 'worker-branches/sole' WHERE id = 'j7'")
 	testutil.FailErr(t, "close released store", src.Close())
 
 	testutil.FailErr(t, "upgrade", UpgradeStaged(t.Context(), path))
 	reader, err := OpenReadOnly(t.Context(), path)
 	testutil.FailErr(t, "open upgraded store", err)
 	defer reader.Close()
+
+	for id, owners := range map[string]int64{"j1": 2, "j7": 1, "j8": 0} {
+		round, err := New(reader).GetWorkerRoundByJob(t.Context(), id)
+		testutil.FailErr(t, "read migrated checkpoint evidence", err)
+		if !round.SettledAt.Valid || round.CheckpointID.Valid || !round.LegacyFolderOwners.Valid || round.LegacyFolderOwners.Int64 != owners {
+			t.Fatalf("migrated %s = %+v, want %d folder owners and no recorded checkpoint", id, round, owners)
+		}
+	}
 
 	workers := map[string]string{}
 	agents := map[string]string{}

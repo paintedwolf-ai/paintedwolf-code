@@ -204,3 +204,26 @@ func TestChunkProjectionPreservesRequestRoleWhileClearingProjectionState(t *test
 		t.Fatalf("rehydration resurrected cleared projection state: %+v", rehydrated[0].RequestAssembly)
 	}
 }
+
+func TestContextMessagesToAPIPreservesEmptyContentOnUncompactedToolResult(t *testing.T) {
+	original := []api.Message{{
+		ID:   "tool-1",
+		Ord:  4,
+		Role: api.MessageRoleTool,
+		ToolResult: &api.ToolResult{
+			ToolCallID: "call-1",
+			Tool:       "read",
+			Content:    "file body from tool result",
+		},
+	}}
+	round := ContextMessagesToAPI(ContextMessagesFromAPI(original), original)
+	if len(round) != 1 {
+		t.Fatalf("len(round) = %d, want 1", len(round))
+	}
+	if round[0].Content != "" {
+		t.Fatalf("uncompacted tool row Content = %q, want empty string matching canonical row", round[0].Content)
+	}
+	if round[0].ToolResult == nil || round[0].ToolResult.Content != "file body from tool result" {
+		t.Fatalf("uncompacted tool row ToolResult = %+v", round[0].ToolResult)
+	}
+}

@@ -72,7 +72,7 @@ func repoConversionConfigCacheKey(repo gitrepo.Repo) string {
 		sum.Write([]byte{0})
 		sum.Write([]byte(strconv.Itoa(i)))
 		sum.Write([]byte{0})
-		raw, err := os.ReadFile(path)
+		raw, err := gitrepo.File(path).Read(gitrepo.MaxConfigBytes)
 		switch {
 		case err == nil:
 			if strings.Contains(strings.ToLower(string(raw)), "include") {
@@ -328,7 +328,7 @@ func hasOperationAttributes(repo gitrepo.Repo, scratch string, paths []string, b
 		}
 	}
 	for _, cfg := range repo.LocalConfigFiles() {
-		if raw, err := os.ReadFile(cfg); err == nil && strings.Contains(strings.ToLower(string(raw)), "attributesfile") {
+		if raw, err := gitrepo.File(cfg).Read(gitrepo.MaxConfigBytes); err == nil && strings.Contains(strings.ToLower(string(raw)), "attributesfile") {
 			return true
 		}
 	}

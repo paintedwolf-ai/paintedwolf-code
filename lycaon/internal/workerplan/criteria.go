@@ -67,6 +67,7 @@ type DeliveryInput struct {
 	JobComplete    bool
 	Summary        string
 	ModifiedPaths  []string
+	SurveyError    error
 	ChangeReport   *api.WorkerChangeReport
 }
 
@@ -90,7 +91,11 @@ func (s *Service) EvaluateCriteria(ctx context.Context, in DeliveryInput) ([]wor
 	if len(in.Worker.Criteria) == 0 {
 		return nil, nil
 	}
-	changed := collectModifiedPaths(in.ModifiedPaths, in.ChangeReport)
+	paths := in.ModifiedPaths
+	if in.SurveyError != nil {
+		paths = nil
+	}
+	changed := collectModifiedPaths(paths, in.ChangeReport)
 	out := make([]workerrecords.CriterionOutcome, 0, len(in.Worker.Criteria))
 	for _, criterion := range in.Worker.Criteria {
 		detail, err := s.evaluateOne(ctx, criterion, in, changed)
@@ -133,6 +138,9 @@ func (s *Service) checkFileModified(ctx context.Context, target string, in Deliv
 		if singlePathOverlap(path, want) {
 			return "", nil
 		}
+	}
+	if in.SurveyError != nil {
+		return "", in.SurveyError
 	}
 	if in.ProjectDir == "" {
 		return detailFileUnmodified, nil

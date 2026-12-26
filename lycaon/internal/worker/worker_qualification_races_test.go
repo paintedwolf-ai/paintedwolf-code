@@ -53,6 +53,14 @@ type faultWorkspaces struct {
 	evicted   []string
 }
 
+func (w *faultWorkspaces) CheckFolder(ctx context.Context, root string) error {
+	return w.inner.CheckFolder(ctx, root)
+}
+
+func (w *faultWorkspaces) DiscardUnboundBranch(ctx context.Context, roots []projectroot.RootRef, activeID, jobID string, confirm func(context.Context) error) error {
+	return w.inner.DiscardUnboundBranch(ctx, roots, activeID, jobID, confirm)
+}
+
 func (w *faultWorkspaces) CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID string) (*workspace.Binding, workspace.SandboxLayout, error) {
 	w.calls.Add(1)
 	w.mu.Lock()
@@ -82,11 +90,11 @@ func (w *faultWorkspaces) CreateStackedWorkerBranch(ctx context.Context, roots [
 	return w.inner.CreateStackedWorkerBranch(ctx, roots, activeRootID, viewID, parentCheckpointID)
 }
 
-func (w *faultWorkspaces) EvictWorkerBranch(ctx context.Context, branchRoot string) error {
+func (w *faultWorkspaces) DestroyWorkerWorkspace(ctx context.Context, binding *workspace.Binding) error {
 	w.mu.Lock()
-	w.evicted = append(w.evicted, branchRoot)
+	w.evicted = append(w.evicted, binding.Root)
 	w.mu.Unlock()
-	return w.inner.EvictWorkerBranch(ctx, branchRoot)
+	return w.inner.DestroyWorkerWorkspace(ctx, binding)
 }
 
 type mutableLaneState struct {

@@ -46,11 +46,13 @@ func handledAccesses(abi int) uint64 {
 type landlockRule struct {
 	path   string
 	access uint64
+	// mountedOnly grants the path only while a mount covers it.
+	mountedOnly bool
 }
 
 // landlockRules derives the ruleset from the plan: everything readable and
-// executable except where an absent read-denied path would appear, write
-// grants read-write, and the curated /dev usable.
+// executable except at a read-denied path, write grants read-write, and the
+// curated /dev usable.
 func landlockRules(fs Filesystem, abi int) ([]landlockRule, error) {
 	handled := handledAccesses(abi)
 	rules, err := readRules(fs)
@@ -110,6 +112,11 @@ func restrictFilesystem(handled uint64, rules []landlockRule) error {
 			}
 			return fmt.Errorf("landlock open %s: %w", rule.path, err)
 		}
+		if rule.mountedOnly && !isMountRoot(fd) {
+			// The placeholder is gone, so this is what it was hiding.
+			_ = unix.Close(fd)
+			continue
+		}
 		access := rule.access
 		if !fdIsDir(fd) {
 			access &= landlockFileAccesses
@@ -156,6 +163,12 @@ func landlockRestrictSelf(ruleset int) error {
 		return errno
 	}
 	return nil
+}
+
+func isMountRoot(fd int) bool {
+	var st unix.Statx_t
+	err := unix.Statx(fd, "", unix.AT_EMPTY_PATH, unix.STATX_BASIC_STATS, &st)
+	return err == nil && st.Attributes&unix.STATX_ATTR_MOUNT_ROOT != 0
 }
 
 func fdIsDir(fd int) bool {

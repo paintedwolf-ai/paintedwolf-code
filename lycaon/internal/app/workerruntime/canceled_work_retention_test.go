@@ -78,7 +78,7 @@ func onlyRecord(t *testing.T, engine *Runtime, jobID string) recovery.Interrupte
 	return records[0]
 }
 
-func TestCancelRetainsAMaterializedWorkersChangedBytesThenDeletesTheTree(t *testing.T) {
+func TestCancelKeepsTheMaterializedBranchAndItsInterruptedFiles(t *testing.T) {
 	f := newEngineFixture(t)
 	writeTreeFile(t, f.project, "gone.txt", "deleted by the worker\n")
 	writeTreeFile(t, f.project, "dir/inner.txt", "under a replaced directory\n")
@@ -101,12 +101,7 @@ func TestCancelRetainsAMaterializedWorkersChangedBytesThenDeletesTheTree(t *test
 
 	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 
-	if got, _ := f.engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusCanceled {
-		t.Fatalf("cancel: %+v", got)
-	}
-	if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("tree survives cancellation: %v", err)
-	}
+	assertStoppedBranch(t, f, task)
 	record := onlyRecord(t, f.engine, task.ID)
 	if record.InterruptedPhase != recovery.PhaseRelease || record.InterruptedOp != "cancel" || record.UnknownScope {
 		t.Fatalf("record %+v", record)
@@ -151,6 +146,17 @@ func TestCancelRetainsAMaterializedWorkersChangedBytesThenDeletesTheTree(t *test
 	}
 	if !found {
 		t.Fatalf("inventory lacks the retained work: %+v", inventory.Entries)
+	}
+}
+
+func assertStoppedBranch(t *testing.T, f *engineFixture, task *api.WorkerTask) {
+	t.Helper()
+	got, ok, err := f.engine.Tasks.ReadTask(t.Context(), task.ID)
+	if err != nil || !ok || got.Status != api.WorkerStatusCanceled || got.WorkspaceRoot != task.WorkspaceRoot {
+		t.Fatalf("canceled branch: %+v err=%v", got, err)
+	}
+	if body := f.readBranch(got.WorkspaceRoot, "app.txt"); body != "unpromoted edit\n" {
+		t.Fatalf("canceled edit = %q", body)
 	}
 }
 
@@ -238,9 +244,7 @@ func TestFailedRetentionKeepsTheTreeAndReportsUnresolvedThroughEveryCancelPath(t
 			if got := retainedFile(t, onlyRecord(t, f.engine, task.ID), "app.txt"); got != "unpromoted edit\n" {
 				t.Fatalf("retained %q", got)
 			}
-			if _, err := os.Lstat(task.WorkspaceRoot); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("tree survives retry: %v", err)
-			}
+			assertStoppedBranch(t, f, task)
 		})
 	}
 }
@@ -263,12 +267,7 @@ func TestCancelWithNoUsableBaseRetainsTheWholeTreeWithUnknownScope(t *testing.T)
 
 			testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 
-			if got, _ := f.engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusCanceled {
-				t.Fatalf("cancel: %+v", got)
-			}
-			if _, err := os.Lstat(task.WorkspaceRoot); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("tree survives cancellation: %v", err)
-			}
+			assertStoppedBranch(t, f, task)
 			record := onlyRecord(t, f.engine, task.ID)
 			if !record.UnknownScope || record.InterruptedOp != "cancel" || len(record.AffectedPaths) != 0 {
 				t.Fatalf("record %+v", record)

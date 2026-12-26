@@ -72,6 +72,10 @@ func (a *Mounted) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 		flush:   req.FlushClientHook,
 	}
 	a.mu.Unlock()
+	if err := a.bindGit(req, view); err != nil {
+		_, _ = a.Release(context.WithoutCancel(ctx), req.ViewID)
+		return nil, err
+	}
 	return view, nil
 }
 
@@ -119,7 +123,7 @@ func viewDirectories(viewID, runtimeDir, backingDir string) (string, string, err
 	if viewID == "" || runtimeDir == "" {
 		return "", "", fmt.Errorf("fixture view and runtime directory are required")
 	}
-	viewDir := filepath.Join(runtimeDir, "views", viewID)
+	viewDir := filepath.Join(runtimeDir, viewID)
 	if backingDir == "" {
 		backingDir = filepath.Join(viewDir, "backing")
 	}

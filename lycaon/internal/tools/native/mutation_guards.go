@@ -6,22 +6,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
-	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
 )
 
 const (
-	hostMkdirMaxPaths         = 20
 	defaultCopyMaxBytes int64 = 10 << 20 // 10 MiB
 )
 
@@ -51,34 +47,6 @@ func guardMutationContent(tool, path, content string) error {
 			"tool":           tool,
 		},
 	}
-}
-
-func parseMkdirPaths(args map[string]any) ([]string, error) {
-	return parseBoundedPaths(args, hostMkdirMaxPaths, func(max, got int) error {
-		return &toolrejection.ToolReject{
-			Code: policycode.MkdirBulkDenied,
-			Data: map[string]any{"max_paths": max, "requested": got},
-		}
-	})
-}
-
-func parseBoundedPaths(args map[string]any, maxItems int, overLimit func(max, got int) error) ([]string, error) {
-	raw, ok := args["paths"].([]any)
-	if !ok || len(raw) == 0 {
-		return nil, toolkit.MissingArg("paths")
-	}
-	if len(raw) > maxItems {
-		return nil, overLimit(maxItems, len(raw))
-	}
-	out := make([]string, 0, len(raw))
-	for _, item := range raw {
-		s, ok := item.(string)
-		if !ok || strings.TrimSpace(s) == "" {
-			return nil, fmt.Errorf("invalid \"paths\" entry")
-		}
-		out = append(out, strings.TrimSpace(s))
-	}
-	return out, nil
 }
 
 func assertChmodTarget(

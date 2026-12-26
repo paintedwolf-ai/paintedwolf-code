@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -537,8 +538,8 @@ func (s *Store) markDirty(paths []string) {
 		s.dirtyPathSeq = make(map[string]uint64, len(paths))
 	}
 	for _, p := range paths {
-		if rel := normalizeRelPath(p); rel != "" {
-			s.dirtyPathSeq[rel] = seq
+		if p != "." && fs.ValidPath(p) {
+			s.dirtyPathSeq[p] = seq
 		} else {
 			// Root-level invalidation (e.g. ".") dirties the whole root.
 			s.dirtyAllSeq = seq

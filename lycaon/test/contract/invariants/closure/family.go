@@ -28,6 +28,11 @@ var Family = invariants.Family{Name: "closure", Invariants: slices.Concat(planWa
 		{Key: "Version", Reason: "the schema version LoadCaps checks"},
 	}, Check: summarizeCapsAreRead},
 	{Name: "event-topics-have-publish-sites", Claim: "Every event topic has a production publisher so subscribers do not wait for an impossible event.", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "EventTopic")}, Check: eventTopicsHavePublishSites},
+	{Name: "revisioned-event-topics-never-regress", Claim: "Each event with a revision publishes it under the key its subscribers use.", Anchors: []invariants.Anchor{
+		invariants.Decl("pkg/api", "EventTopic"),
+		invariants.File("docs/openapi/vocab/EventTopic.yaml"),
+		invariants.Decl("internal/events", "PublishKey"),
+	}, Check: revisionedEventTopicsNeverRegress},
 	{Name: "scanner-assets-live-where-the-host-reads-them", Claim: "Runtime scanner assets stay outside guidance packs so the host can find them after installation.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/runtime/scanners")}, Check: scannerAssetsLiveWhereTheHostReadsThem},
 	{Name: "harness-scripts-read-typed-closeout-observations", Claim: "Harness scripts read closeout observations from the typed pending field, so they do not depend on the text of a prompt.", Anchors: []invariants.Anchor{invariants.Decl("internal/api", "harnessPendingDTO"), invariants.Dir("scripts")}, Check: harnessScriptsReadTypedCloseoutObservations},
 	{Name: "rules-name-paths-that-exist", Claim: "Every repository path that a rule names exists, so moving code cannot silently switch a rule off.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/" + rulesDir)}, Exempt: sampleProjectPaths, Check: rulesNamePathsThatExist},

@@ -26,7 +26,7 @@ func TestPromotePreservesEscapedPrimaryRootNames(t *testing.T) {
 		testutil.FailErr(t, "create fixture directory", os.MkdirAll(filepath.Dir(path), 0700))
 		testutil.FailErr(t, "write fixture", os.WriteFile(path, []byte(content), 0600))
 	}
-	task := &api.WorkerTask{WorkspacePath: primary, WorkspaceRoot: branch, WorkspaceRootID: "p"}
+	task := &api.WorkerTask{WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: branch}, WorkspaceRootID: "p"}
 	promote := PromoteRootsForTask(task, roots)
 	for _, tc := range []struct{ path, primary, branch string }{{"./@library/file.txt", "primary literal", "literal branch"}, {"@library/file.txt", "secondary", "secondary branch"}} {
 		current, modified, present, err := promote.ReadPairBytes(task, tc.path)
@@ -53,7 +53,7 @@ func TestPromotePreservesEscapedPrimaryRootNames(t *testing.T) {
 }
 
 func TestPromoteRejectsPathsOutsideRoot(t *testing.T) {
-	task := &api.WorkerTask{WorkspacePath: t.TempDir(), WorkspaceRoot: t.TempDir()}
+	task := &api.WorkerTask{WorkspacePath: t.TempDir(), WorkerFolders: api.WorkerFolders{WorkspaceRoot: t.TempDir()}}
 	promote := PromoteRootsForTask(task, nil)
 	for _, path := range []string{"../outside", filepath.Join(t.TempDir(), "outside"), "bad\x00name"} {
 		if _, _, _, err := promote.ReadPairBytes(task, path); err == nil {
@@ -64,7 +64,7 @@ func TestPromoteRejectsPathsOutsideRoot(t *testing.T) {
 
 func TestPromoteRejectsUnknownSingleRootIdentity(t *testing.T) {
 	primary, branch := t.TempDir(), t.TempDir()
-	task := &api.WorkerTask{WorkspacePath: primary, WorkspaceRoot: branch, WorkspaceRootID: "primary"}
+	task := &api.WorkerTask{WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: branch}, WorkspaceRootID: "primary"}
 	promote := PromoteRootsForTask(task, []projectroot.RootRef{{ID: "primary", Path: primary, IsPrimary: true}})
 	for _, id := range []string{"", "other"} {
 		if _, _, _, err := promote.ReadPairBytesAt(task, id, "file.txt"); err == nil {

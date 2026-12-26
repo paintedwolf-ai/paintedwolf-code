@@ -12,12 +12,11 @@ func baselineParseRoots() []RootRef {
 
 func TestParseBaselinePathBareIsPrimaryRelative(t *testing.T) {
 	roots := baselineParseRoots()
-	root, rel, ok := ParseBaselinePath(roots, "notes/draft.md")
-	if !ok {
-		t.Fatalf("ParseBaselinePath(%q) not ok", "notes/draft.md")
-	}
-	if root.ID != "primary-id" || rel != "notes/draft.md" {
-		t.Fatalf("got root=%q rel=%q want primary-id notes/draft.md", root.ID, rel)
+	for _, name := range []string{"notes/draft.md", "   ", " z", "z "} {
+		root, rel, ok := ParseBaselinePath(roots, name)
+		if !ok || root.ID != "primary-id" || rel != name {
+			t.Fatalf("ParseBaselinePath(%q) = (%q, %q, %v), want primary with exact name", name, root.ID, rel, ok)
+		}
 	}
 }
 
@@ -55,7 +54,7 @@ func TestParseBaselinePathBranchNamedDirectoryIsPrimaryRelative(t *testing.T) {
 
 func TestParseBaselinePathRejectsUnsafeAndUnknown(t *testing.T) {
 	roots := baselineParseRoots()
-	for _, raw := range []string{"", "   ", "../escape.md", "a/../../escape.md", "/abs/path.md", "@nope/x.md", "@", "app/../../x.md"} {
+	for _, raw := range []string{"", "../escape.md", "a/../../escape.md", "/abs/path.md", "@nope/x.md", "@", "app/../../x.md"} {
 		if root, rel, ok := ParseBaselinePath(roots, raw); ok {
 			t.Fatalf("ParseBaselinePath(%q) = (%q, %q, true) want rejected", raw, root.ID, rel)
 		}

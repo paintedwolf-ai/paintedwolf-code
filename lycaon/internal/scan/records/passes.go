@@ -71,9 +71,13 @@ func (p *Provider) readScanPasses(ctx context.Context, scope RootScope, _ record
 	}
 	rows := make([]recordrelations.ScanPassesRow, 0, len(passes))
 	var unrooted int64
+	var gaps []recordrelations.Incomplete
 	for _, pass := range passes {
 		if !pass.HasFrozenRoots {
 			unrooted++
+		}
+		if pass.ProofsOwed > 0 {
+			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: pass.ProofsOwed})
 		}
 		rows = append(rows, recordrelations.ScanPassesRow{
 			PassId:        pass.PassID,
@@ -83,19 +87,24 @@ func (p *Provider) readScanPasses(ctx context.Context, scope RootScope, _ record
 			Complete:      boolInt64(pass.Complete),
 		})
 	}
-	return rows, unrecordedPassRoots(scope.RootID, unrooted), nil
+	return rows, append(unrecordedPassRoots(scope.RootID, unrooted), gaps...), nil
 }
 
 // readScanCurrentAssessment returns the latest pass with complete = 1,
 // ordered started_at DESC, start_order DESC, pass_id DESC. It never assembles
-// an assessment from the newest scan_runs row of each root.
-func (p *Provider) readScanCurrentAssessment(ctx context.Context, scope RootScope, _ recordrelations.Request) ([]recordrelations.ScanCurrentAssessmentRow, error) {
+// an assessment from the newest scan_runs row of each root. Any newer pass
+// whose proofs are still owed is named as a settling gap.
+func (p *Provider) readScanCurrentAssessment(ctx context.Context, scope RootScope, _ recordrelations.Request) ([]recordrelations.ScanCurrentAssessmentRow, []recordrelations.Incomplete, error) {
 	passes, err := p.loadRootPasses(ctx, scope)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	var gaps []recordrelations.Incomplete
 	for _, pass := range passes {
 		if !pass.Complete {
+			if pass.ProofsOwed > 0 {
+				gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: pass.ProofsOwed})
+			}
 			continue
 		}
 		return []recordrelations.ScanCurrentAssessmentRow{{
@@ -104,9 +113,9 @@ func (p *Provider) readScanCurrentAssessment(ctx context.Context, scope RootScop
 			RequiredRoots: encodeRequiredRoots(pass.RequiredRoots),
 			State:         pass.State,
 			Complete:      1,
-		}}, nil
+		}}, gaps, nil
 	}
-	return nil, nil
+	return nil, gaps, nil
 }
 
 // readScanLatestAttempt returns the newest pass in any state, ordered
@@ -123,6 +132,9 @@ func (p *Provider) readScanLatestAttempt(ctx context.Context, scope RootScope, _
 	var gaps []recordrelations.Incomplete
 	if !pass.HasFrozenRoots {
 		gaps = unrecordedPassRoots(scope.RootID, 1)
+	}
+	if pass.ProofsOwed > 0 {
+		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: pass.ProofsOwed})
 	}
 	return []recordrelations.ScanLatestAttemptRow{{
 		PassId:        pass.PassID,
@@ -169,6 +181,9 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 	for i, pass := range passes {
 		isCurrent, isLatest := boolInt64(i == current), boolInt64(i == 0)
 		if !wants(req, "pass_id", pass.PassID) || !wants(req, "current_assessment", isCurrent) || !wants(req, "latest_attempt", isLatest) {
+			if pass.ProofsOwed > 0 && (current < 0 || i < current) {
+				gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: pass.ProofsOwed})
+			}
 			continue
 		}
 		scans, err := p.Passes.PassScans(ctx, pass.PassID)
@@ -176,6 +191,7 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 			return nil, nil, err
 		}
 		awaited, ended := missingResults(pass, scans)
+		awaited += pass.ProofsOwed
 		if awaited > 0 {
 			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: awaited})
 		}

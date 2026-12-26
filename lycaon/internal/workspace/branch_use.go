@@ -3,21 +3,18 @@ package workspace
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/filelock"
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/workcount"
+	"github.com/lycaon/lycaon/internal/workerplacement"
 )
-
-// branchLastUsedFile lives in the .meta sibling so the stamp outlives the tree.
-const branchLastUsedFile = "LAST_USED"
 
 const branchUseLockSuffix = ".use.lock"
 
@@ -25,41 +22,52 @@ const branchUseLockSuffix = ".use.lock"
 var ErrBranchInUse = errors.New("worker branch is in use")
 
 // TouchBranchUse records that something read or extended the branch tree now.
-func TouchBranchUse(branchRoot string) {
+func TouchBranchUse(stateRoot, branchRoot string) {
 	branchRoot = strings.TrimSpace(branchRoot)
 	if branchRoot == "" {
 		return
 	}
-	if branchVolumeAvailable(branchRoot) != nil {
+	project, err := openBranchProject(stateRoot, branchRoot, true)
+	if err != nil {
 		return
 	}
-	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
-	if err := os.MkdirAll(metaDir, 0o700); err != nil {
+	defer func() { _ = project.Close() }()
+	name := filepath.Base(branchRoot) + enginepaths.JobMetaDirSuffix
+	if err := project.Mkdir(name, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return
 	}
-	path := filepath.Join(metaDir, branchLastUsedFile)
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		_, _ = fseffect.Replace(fseffect.ReplaceRequest{
-			Location: fseffect.PathLocation(path), Source: strings.NewReader(""), Mode: 0o600, DirMode: 0o700,
-		})
+	meta, err := workerplacement.OpenDirectory(project, name)
+	if err != nil {
+		return
+	}
+	defer func() { _ = meta.Close() }()
+	stamp, err := meta.OpenFile(enginepaths.WorkerLastUse.Name(), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		_ = stamp.Close()
+	} else if !errors.Is(err, os.ErrExist) {
+		return
+	} else if info, err := meta.Lstat(enginepaths.WorkerLastUse.Name()); err != nil || !info.Mode().IsRegular() {
+		return
 	}
 	now := time.Now()
-	_ = os.Chtimes(path, now, now)
+	_ = meta.Chtimes(enginepaths.WorkerLastUse.Name(), now, now)
 }
 
-// BranchLastUsed reads the use stamp or the unstamped tree's modification time.
-func BranchLastUsed(branchRoot string) time.Time {
-	branchRoot = strings.TrimSpace(branchRoot)
-	if branchRoot == "" {
-		return time.Time{}
+func branchStamp(meta *os.Root) (time.Time, error) {
+	if meta == nil {
+		return time.Time{}, nil
 	}
-	if info, err := os.Stat(filepath.Join(enginepaths.MetaDirForBranchRoot(branchRoot), branchLastUsedFile)); err == nil {
-		return info.ModTime()
+	info, err := adapter.BoundedLstatIn(meta, enginepaths.WorkerLastUse.Name())
+	if errors.Is(err, os.ErrNotExist) {
+		return time.Time{}, nil
 	}
-	if info, err := adapter.BoundedLstat(branchRoot); err == nil {
-		return info.ModTime()
+	if err != nil {
+		return time.Time{}, err
 	}
-	return time.Time{}
+	if !info.Mode().IsRegular() {
+		return time.Time{}, os.ErrInvalid
+	}
+	return info.ModTime(), nil
 }
 
 // branchUseLocks are the in-process half of the use lease, keyed by tree root.
@@ -82,17 +90,19 @@ func branchUseLock(branchRoot string) *sync.RWMutex {
 // AcquireBranchUse takes a shared lease on the branch tree. Eviction cannot
 // proceed while any lease is held, so readers hold one for as long as they
 // read. The wait is bounded only by ctx.
-func AcquireBranchUse(ctx context.Context, branchRoot string) (release func(), err error) {
+func AcquireBranchUse(ctx context.Context, stateRoot, branchRoot string) (release func(), err error) {
 	branchRoot, err = cleanBranchRoot(branchRoot)
 	if err != nil {
 		return nil, err
 	}
-	if err := branchVolumeAvailable(branchRoot); err != nil {
+	project, err := openBranchProject(stateRoot, branchRoot, true)
+	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = project.Close() }()
 	inProcess := branchUseLock(branchRoot)
 	inProcess.RLock()
-	file, err := filelock.Open(branchRoot + branchUseLockSuffix)
+	file, err := openBranchLock(project, filepath.Base(branchRoot)+branchUseLockSuffix)
 	if err != nil {
 		inProcess.RUnlock()
 		return nil, err
@@ -109,6 +119,11 @@ func AcquireBranchUse(ctx context.Context, branchRoot string) (release func(), e
 			return nil, lockErr
 		}
 		if held {
+			if err := checkHeldLock(project, file); err != nil {
+				_ = file.Close()
+				inProcess.RUnlock()
+				return nil, err
+			}
 			return func() {
 				_ = filelock.Unlock(file)
 				_ = file.Close()
@@ -126,43 +141,80 @@ func AcquireBranchUse(ctx context.Context, branchRoot string) (release func(), e
 	}
 }
 
-// tryExclusiveBranchUse takes the lease exclusively without waiting; a held
-// lease means the tree is in use and eviction steps aside.
-func tryExclusiveBranchUse(branchRoot string) (release func(), err error) {
-	if err := branchVolumeAvailable(branchRoot); err != nil {
-		return nil, err
-	}
-	inProcess := branchUseLock(branchRoot)
-	if !inProcess.TryLock() {
-		return nil, ErrBranchInUse
-	}
-	file, err := filelock.Open(branchRoot + branchUseLockSuffix)
+func tryBranchFile(project *os.Root, name string) (*os.File, error) {
+	file, err := openBranchLock(project, name)
 	if err != nil {
-		inProcess.Unlock()
 		return nil, err
 	}
 	held, err := filelock.TryExclusive(file)
+	if err == nil && !held {
+		err = ErrBranchInUse
+	}
+	if err == nil {
+		err = checkHeldLock(project, file)
+	}
 	if err != nil {
 		_ = file.Close()
+		return nil, err
+	}
+	return file, nil
+}
+
+type exclusiveBranch struct {
+	project   *os.Root
+	inProcess *sync.RWMutex
+	use       *os.File
+	provision *os.File
+}
+
+func tryExclusiveBranchUse(project *os.Root, root string) (*exclusiveBranch, error) {
+	inProcess := branchUseLock(root)
+	if !inProcess.TryLock() {
+		return nil, ErrBranchInUse
+	}
+	use, err := tryBranchFile(project, BranchName(root)+branchUseLockSuffix)
+	if err != nil {
 		inProcess.Unlock()
 		return nil, err
 	}
-	if !held {
-		_ = file.Close()
-		inProcess.Unlock()
-		return nil, ErrBranchInUse
-	}
-	return func() {
-		_ = filelock.Unlock(file)
-		_ = file.Close()
-		inProcess.Unlock()
-	}, nil
+	return &exclusiveBranch{project: project, inProcess: inProcess, use: use}, nil
 }
 
-// removeBranchLocks drops the lock files that sit beside a branch tree.
-func removeBranchLocks(branchRoot string) {
-	_ = os.Remove(branchRoot + branchUseLockSuffix)
-	_ = os.Remove(branchRoot + provisionLockSuffix)
+// Removal excludes both readers and preparation until the names are withdrawn.
+func tryBranchRemoval(project *os.Root, root string) (*exclusiveBranch, error) {
+	locks, err := tryExclusiveBranchUse(project, root)
+	if err != nil {
+		return nil, err
+	}
+	locks.provision, err = tryBranchFile(project, BranchName(root)+provisionLockSuffix)
+	if err != nil {
+		locks.close()
+		return nil, err
+	}
+	return locks, nil
+}
+
+func (l *exclusiveBranch) close() {
+	if l.provision != nil {
+		_ = filelock.Unlock(l.provision)
+		_ = l.provision.Close()
+	}
+	_ = filelock.Unlock(l.use)
+	_ = l.use.Close()
+	l.inProcess.Unlock()
+}
+
+func (l *exclusiveBranch) removeHeldLocks() error {
+	if l.provision == nil {
+		return ErrBranchInUse
+	}
+	if err := checkHeldLock(l.project, l.provision); err != nil {
+		return err
+	}
+	if err := removeBranchLock(l.project, l.use); err != nil {
+		return err
+	}
+	return removeBranchLock(l.project, l.provision)
 }
 
 // BranchTreePresent reports whether the branch tree is on disk and, when it
@@ -181,5 +233,23 @@ func BranchTreePresent(branchRoot string) bool {
 	if err != nil {
 		return errors.Is(err, os.ErrNotExist)
 	}
-	return meta.SnapshotComplete
+	return meta.folderState().finished()
+}
+
+// HoldBranchAddress excludes both eviction and provisioning, even when
+// only the metadata remains. Use the same lock order as eviction.
+func HoldBranchAddress(ctx context.Context, stateRoot, root string) (func(), error) {
+	use, err := AcquireBranchUse(ctx, stateRoot, root)
+	if err != nil {
+		return nil, err
+	}
+	lock, err := acquireWorkspaceProvisionLock(ctx, stateRoot, root)
+	if err != nil {
+		use()
+		return nil, err
+	}
+	return func() {
+		lock.close()
+		use()
+	}, nil
 }

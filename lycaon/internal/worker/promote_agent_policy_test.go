@@ -43,7 +43,7 @@ func TestPromoteOverlayNeverLandsTheProjectOverlay(t *testing.T) {
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
 	task := &api.WorkerTask{
 		ID: "job-policy", ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: primary, WorkspaceRoot: overlay, WorkspaceBaselinePath: baseline,
+		WorkspacePath: primary, WorkerFolders: testbaseline.Folders(t, overlay), WorkspaceBaselinePath: baseline,
 		MergeStatus: api.WorkerMergeStatusPending, AgentType: "implementer", Scope: &scope, Status: api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)

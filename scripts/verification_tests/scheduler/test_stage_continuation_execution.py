@@ -408,6 +408,8 @@ sys.exit(0)
         self.collect(waiter)
         self.await_condition(lambda: self.p2_started.exists(), cov)
         self.assertFalse(any(r.get("name") == "later" for r in self.records()))
+        # Wait for Phase 2's 6 -> 2 narrowing to register before letting it finish.
+        self.await_condition(lambda: self.queue.status()["capacity"]["reserved"] == 2, cov)
         self.p2_release.touch()
         self.collect(cov)
         self.collect(later)

@@ -2,19 +2,17 @@ package worker
 
 import (
 	"context"
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
-	"syscall"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/oswalk"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -92,7 +90,7 @@ func expandOverlayPromoteFilesFlat(promote PromoteRoots, roots []string) ([]stri
 	seen := map[string]struct{}{}
 	var files []string
 	add := func(rel string) {
-		rel = filepath.ToSlash(filepath.Clean(strings.TrimSpace(rel)))
+		rel = filepath.ToSlash(filepath.Clean(rel))
 		rel = projectroot.BaselineDisplayPath(promote.Roots, promote.singleRootID(), rel)
 		if rel == "" || rel == "." || sandbox.HasParentTraversal(rel) {
 			return
@@ -104,14 +102,13 @@ func expandOverlayPromoteFilesFlat(promote PromoteRoots, roots []string) ([]stri
 		files = append(files, rel)
 	}
 	for _, raw := range roots {
-		raw = strings.TrimSpace(raw)
 		if raw == "" {
 			continue
 		}
 		abs := filepath.Join(promote.BranchRoot, filepath.FromSlash(raw))
 		info, err := os.Stat(abs)
 		if err != nil {
-			if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+			if workspacebaseline.PathGone(err) {
 				continue
 			}
 			return nil, err
@@ -146,7 +143,7 @@ func expandOverlayPromoteFilesMultiRoot(promote PromoteRoots, roots []string) ([
 	seen := map[string]struct{}{}
 	var files []string
 	add := func(qualified string) {
-		qualified = filepath.ToSlash(strings.TrimSpace(qualified))
+		qualified = filepath.ToSlash(qualified)
 		if qualified == "" || qualified == "." || sandbox.HasParentTraversal(qualified) {
 			return
 		}
@@ -157,7 +154,6 @@ func expandOverlayPromoteFilesMultiRoot(promote PromoteRoots, roots []string) ([
 		files = append(files, qualified)
 	}
 	for _, raw := range roots {
-		raw = strings.TrimSpace(raw)
 		if raw == "" {
 			continue
 		}
@@ -175,7 +171,7 @@ func expandOverlayPromoteFilesMultiRoot(promote PromoteRoots, roots []string) ([
 		}
 		info, err := os.Stat(branchAbs)
 		if err != nil {
-			if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+			if workspacebaseline.PathGone(err) {
 				continue
 			}
 			return nil, err

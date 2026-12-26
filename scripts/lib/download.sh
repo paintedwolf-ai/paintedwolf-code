@@ -160,26 +160,36 @@ _dl_compute_backoff() {
   '
 }
 
-# Compare arbitrary-length non-negative integer strings without 64-bit overflow.
-_dl_uint_ge() {
+# Compare non-negative integer or decimal strings without 64-bit or float overflow.
+_dl_ge() {
   local a="$1" b="$2"
-  a="${a#"${a%%[!0]*}"}"
-  a="${a:-0}"
-  b="${b#"${b%%[!0]*}"}"
-  b="${b:-0}"
-  if (( ${#a} != ${#b} )); then
-    (( ${#a} > ${#b} ))
+  local a_int="${a%%.*}" a_frac=""
+  local b_int="${b%%.*}" b_frac=""
+  if [[ "${a}" == *.* ]]; then
+    a_frac="${a#*.}"
+    while [[ "${a_frac}" == *0 ]]; do a_frac="${a_frac%?}"; done
+  fi
+  if [[ "${b}" == *.* ]]; then
+    b_frac="${b#*.}"
+    while [[ "${b_frac}" == *0 ]]; do b_frac="${b_frac%?}"; done
+  fi
+  a_int="${a_int#"${a_int%%[!0]*}"}"
+  a_int="${a_int:-0}"
+  b_int="${b_int#"${b_int%%[!0]*}"}"
+  b_int="${b_int:-0}"
+  if (( ${#a_int} != ${#b_int} )); then
+    (( ${#a_int} > ${#b_int} ))
     return
   fi
-  [[ "${a}" == "${b}" || "${a}" > "${b}" ]]
-}
-
-_dl_ge() {
-  awk -v a="$1" -v b="$2" 'BEGIN { exit (a + 0 >= b + 0) ? 0 : 1 }'
+  if [[ "${a_int}" != "${b_int}" ]]; then
+    [[ "${a_int}" > "${b_int}" ]]
+    return
+  fi
+  [[ "${a_frac}" == "${b_frac}" || "${a_frac}" > "${b_frac}" ]]
 }
 
 _dl_gt_zero() {
-  awk -v a="$1" 'BEGIN { exit (a + 0 > 0) ? 0 : 1 }'
+  ! _dl_ge "0" "$1"
 }
 
 _dl_main() {
@@ -466,20 +476,19 @@ _dl_main() {
         exit "${curl_rc}"
       fi
 
-      local delay=""
+      local delay
+      delay="$(_dl_compute_backoff "${attempt}" "${retry_delay}")"
+      local delay_source="backoff"
       local retry_after=""
       if retry_after="$(_dl_parse_retry_after "${_dl_hdr_file}")"; then
-        if _dl_uint_ge "${retry_after}" "${remaining}"; then
-          echo "download: Retry-After (${retry_after}s) exceeds remaining budget (${remaining}s) for ${target_label}; stopping" >&2
-          exit "${curl_rc}"
+        if ! _dl_ge "${delay}" "${retry_after}"; then
+          delay="${retry_after}"
+          delay_source="Retry-After"
         fi
-        delay="${retry_after}"
-      else
-        delay="$(_dl_compute_backoff "${attempt}" "${retry_delay}")"
-        if _dl_ge "${delay}" "${remaining}"; then
-          echo "download: backoff (${delay}s) exceeds remaining budget (${remaining}s) for ${target_label}; stopping" >&2
-          exit "${curl_rc}"
-        fi
+      fi
+      if _dl_ge "${delay}" "${remaining}"; then
+        echo "download: ${delay_source} (${delay}s) exceeds remaining budget (${remaining}s) for ${target_label}; stopping" >&2
+        exit "${curl_rc}"
       fi
 
       echo "download: attempt ${attempt}/${max_attempts} failed (${reason}) for ${target_label}; retrying in ${delay}s" >&2

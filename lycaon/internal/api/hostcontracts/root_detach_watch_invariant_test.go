@@ -298,7 +298,7 @@ func staleWatchOpeners(t *testing.T, srv *hostapi.Server, projectID, detachedID,
 			_, _ = srv.Sources.Workspace.SourceLedger.Snapshots.EnsurePath(ctx, detached, sourcesnapshot.VerifyStat)
 		},
 		"git.StatusCache.GetOrLoad": func(ctx context.Context) {
-			_, _ = statuses.GetOrLoad(ctx, detached, true)
+			_, _ = statuses.GetOrLoad(ctx, detached)
 		},
 		"sourcefeed.EnsureProjectWatch": func(ctx context.Context) {
 			sourcefeed.EnsureProjectWatch(ctx, nil, projectID, "stale-detach-scope", []sourcefeed.RootSpec{{Path: detached}}, nil)

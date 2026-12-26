@@ -98,13 +98,17 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 		}
 	}
 
+	branches, err := pinBranchRecords(ctx, opts.ConfigDir, tmpDir, snapshot, files)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("%w: %w", ErrCaptureIncomplete, err)
+	}
 	replaceRelDirs := localdata.BackupRelDirs()
 	for _, dir := range replaceRelDirs {
 		base := opts.ConfigDir
 		if capturedWhileOpen(dir) {
 			base = tmpDir
 		}
-		if err := collectDurableDir(ctx, base, dir, files, branchCapture{}, maxArchiveEntries); err != nil {
+		if err := collectDurableDir(ctx, base, dir, files, branchCapture{placed: branches.placed, pinned: true}, maxArchiveEntries); err != nil {
 			return Manifest{}, err
 		}
 	}
@@ -114,9 +118,8 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 
 	ctx, closeClosureSession := ensureGitClosureSession(ctx)
 	defer closeClosureSession()
-	branches, err := unsealedBranchTreesInFiles(ctx, opts.ConfigDir, snapshot, files)
-	if err != nil {
-		return Manifest{}, err
+	if err := branches.selectUnsealed(ctx, files); err != nil {
+		return Manifest{}, fmt.Errorf("%w: %w", ErrCaptureIncomplete, err)
 	}
 	if err := branches.verifyPresent(opts.ConfigDir); err != nil {
 		return Manifest{}, err
@@ -127,10 +130,13 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 		}
 	}
 
-	if err := collectPlacedBranchTrees(ctx, opts.ConfigDir, files, branches, maxArchiveEntries); err != nil {
+	if err := branches.collectPlaced(ctx, opts.ConfigDir, files, false, maxArchiveEntries); err != nil {
 		return Manifest{}, err
 	}
 
+	if err := branches.verifyCopyRecords(opts.ConfigDir, files); err != nil {
+		return Manifest{}, err
+	}
 	if err := validateArchiveReferences(ctx, snapshot, files, captureEveryTree); err != nil {
 		return Manifest{}, fmt.Errorf("%w: %w", ErrCaptureIncomplete, err)
 	}

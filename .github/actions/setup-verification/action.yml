@@ -16,7 +16,10 @@ inputs:
     description: Shared offline inputs by default. Script suite lanes request verification for Python environments.
     default: go-tests
   runtime-engines:
-    description: Provision Git and OCR engines used by host behavior checks
+    description: Provision the pinned Git engine used by host behavior checks
+    default: 'true'
+  ocr-engine:
+    description: Provision the pinned text recognition engine used by OCR behavior checks on Linux
     default: 'true'
   notices:
     description: Restore tools for the lane's explicit licenses:notices check
@@ -67,6 +70,9 @@ outputs:
   opengrep-cache-hit:
     description: Exact native cache lookup result
     value: ${{ steps.opengrep.outputs.cache-hit }}
+  ocrengine-cache-hit:
+    description: Exact native cache lookup result
+    value: ${{ steps.ocrengine.outputs.cache-hit }}
   bun-cache-hit:
     description: Exact native cache lookup result
     value: ${{ steps.bun.outputs.cache-hit }}
@@ -132,9 +138,9 @@ runs:
         cache: false
 
     # Caches restore only what main saved: a run on any other ref cannot share
-    # what it saves, and its entries would evict main's.
+    # what it saves, and its entries would evict main's. Only Linux caches Go builds.
     - id: go
-      if: inputs.setup != 'frontend'
+      if: runner.os == 'Linux' && inputs.setup != 'frontend'
       uses: ./.github/actions/cache-go
       with:
         lookup-only: ${{ inputs.lookup-only }}
@@ -146,13 +152,13 @@ runs:
         lookup-only: ${{ inputs.lookup-only }}
         tools: ${{ inputs.analysis }}
 
-    # setup-bun caches the downloaded executable keyed on the resolved version;
-    # main's warm run primes it and other refs restore it, so lanes stop
-    # re-downloading from the release CDN on every run.
+    # Frontend packages are cached explicitly under bun-<os>-<arch>-; disable setup-bun's own
+    # unpruned cache so it never writes unregistered entries on main or merge-queue refs.
     - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       if: inputs.lookup-only != 'true'
       with:
         bun-version-file: .bun-version
+        no-cache: true
 
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       if: inputs.lookup-only != 'true'
@@ -182,7 +188,7 @@ runs:
     - id: modules
       uses: ./.github/actions/cache-modules
       with:
-        go: ${{ inputs.setup != 'frontend' }}
+        go: ${{ runner.os == 'Linux' && inputs.setup != 'frontend' }}
         lookup-only: ${{ inputs.lookup-only }}
 
     - name: Allow verification engines to create user namespaces
@@ -265,10 +271,13 @@ runs:
       run: ./task gitengine:fetch
 
     # Text recognition tests resolve the pinned engine from engine-root on Linux.
-    - name: Fetch pinned text recognition engine
-      if: inputs.lookup-only != 'true' && (runner.os == 'Linux' && inputs.setup != 'frontend' && inputs.runtime-engines == 'true')
-      shell: bash
-      run: bash scripts/ocrengine-fetch.sh
+    - name: Set up pinned text recognition engine
+      id: ocrengine
+      if: runner.os == 'Linux' && inputs.setup != 'frontend' && (inputs.lookup-only == 'true' || inputs.ocr-engine == 'true')
+      uses: ./.github/actions/setup-ocrengine
+      with:
+        lookup-only: ${{ inputs.lookup-only }}
+        save: ${{ inputs.save-caches }}
 
     - name: Restore pinned frontend packages
       id: bun

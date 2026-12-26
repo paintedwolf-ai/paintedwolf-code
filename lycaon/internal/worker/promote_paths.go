@@ -30,7 +30,6 @@ func mergeComplete(assessment PromoteAssessment) bool {
 func remainingPromoteWork(assessment PromoteAssessment, applied []string) PromoteAssessment {
 	done := map[string]struct{}{}
 	for _, p := range applied {
-		p = strings.TrimSpace(p)
 		if p != "" {
 			done[p] = struct{}{}
 		}
@@ -80,8 +79,7 @@ func unionPromotePaths(groups ...[]string) []string {
 	seen := map[string]struct{}{}
 	var out []string
 	for _, group := range groups {
-		for _, raw := range group {
-			p := strings.TrimSpace(raw)
+		for _, p := range group {
 			if p == "" {
 				continue
 			}
@@ -111,7 +109,6 @@ func allowedPromotePathSet(task *api.WorkerTask, roots []projectroot.RootRef, al
 }
 
 func normalizeAllowedPromotePath(promote PromoteRoots, raw string) string {
-	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""
 	}
@@ -195,7 +192,7 @@ func validatePromoteResolutionPaths(task *api.WorkerTask, roots []projectroot.Ro
 	}
 	seen := map[string]struct{}{}
 	for _, res := range resolutions {
-		p := strings.TrimSpace(res.Path)
+		p := res.Path
 		if p == "" {
 			continue
 		}
@@ -256,7 +253,8 @@ func validatePromoteSyntaxWith(
 	eval func(context.Context, string, []byte) syntaxhealth.Change,
 ) *promoteSyntaxIssue {
 	var issue *promoteSyntaxIssue
-	seenUnhealthy := make(map[string]struct{})
+	type fileKey struct{ root, path string }
+	seenUnhealthy := make(map[fileKey]struct{})
 	for _, plan := range plans {
 		if !plan.targetExists {
 			continue
@@ -274,7 +272,7 @@ func validatePromoteSyntaxWith(
 		if issue == nil {
 			issue = &promoteSyntaxIssue{path: plan.path, change: change}
 		}
-		key := uniquePromotePlanKey(plan)
+		key := fileKey{plan.rootID, strings.TrimPrefix(filepath.ToSlash(plan.path), "./")}
 		if _, dup := seenUnhealthy[key]; dup {
 			continue
 		}
@@ -285,14 +283,6 @@ func validatePromoteSyntaxWith(
 		}
 	}
 	return issue
-}
-
-func uniquePromotePlanKey(plan promoteMutation) string {
-	key := pathglob.NormalizeRel(plan.path)
-	if key == "" {
-		key = strings.TrimSpace(plan.path)
-	}
-	return plan.rootID + "\x00" + key
 }
 
 func pathInSuggestedScope(relPath string, scopePaths []string) bool {

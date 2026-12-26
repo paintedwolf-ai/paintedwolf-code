@@ -3,7 +3,6 @@ package consumer
 import (
 	"context"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 
@@ -14,7 +13,7 @@ var branchEngineRegistry sync.Map // map[string]*Engine
 
 // RegisterBranchEngine associates a worker branch root or mount directory with its consumer Engine.
 func RegisterBranchEngine(branchRoot string, eng *Engine) {
-	cleaned := filepath.Clean(strings.TrimSpace(branchRoot))
+	cleaned := filepath.Clean(branchRoot)
 	if cleaned == "" || cleaned == "." || eng == nil {
 		return
 	}
@@ -46,7 +45,7 @@ func RestoreEngine(eng *Engine, branchRoot string) {
 
 // LookupBranchEngine finds the registered consumer Engine for branchRoot or a path below it.
 func LookupBranchEngine(branchRoot string) (*Engine, bool) {
-	cleaned := filepath.Clean(strings.TrimSpace(branchRoot))
+	cleaned := filepath.Clean(branchRoot)
 	if cleaned == "" || cleaned == "." {
 		return nil, false
 	}
@@ -70,9 +69,12 @@ func ResolveBranchEnginePath(branchRoot, rel string) (*Engine, string, string, b
 	if !ok || eng == nil {
 		return nil, "", "", false
 	}
-	targetAbs := filepath.Clean(strings.TrimSpace(branchRoot))
-	cleanRel := strings.Trim(filepath.ToSlash(strings.TrimSpace(rel)), "/")
-	if cleanRel != "" && cleanRel != "." {
+	targetAbs := filepath.Clean(branchRoot)
+	cleanRel, err := layeredfs.SanitizeRelPath(rel)
+	if err != nil {
+		return nil, "", "", false
+	}
+	if cleanRel != "." {
 		targetAbs = filepath.Join(targetAbs, filepath.FromSlash(cleanRel))
 	}
 	for _, rootID := range eng.rootOrder {
@@ -91,9 +93,6 @@ func ResolveBranchEnginePath(branchRoot, rel string) (*Engine, string, string, b
 	rootID := eng.PrimaryRootID()
 	if rootID == "" {
 		return nil, "", "", false
-	}
-	if cleanRel == "" {
-		cleanRel = "."
 	}
 	if len(eng.rootOrder) > 1 && cleanRel != "." {
 		parts := strings.SplitN(cleanRel, "/", 2)
@@ -136,35 +135,18 @@ func (e *Engine) MountedRootSpecs() []layeredfs.RootSpec {
 	return out
 }
 
-// DivergenceRelativePaths returns sorted relative (or root-prefixed when multi-root) divergence
-// paths for promotion preview and completion checks in O(changed) time.
-func (e *Engine) DivergenceRelativePaths(ctx context.Context, checkpointID string) ([]string, error) {
-	sum, err := e.ComputeDivergence(ctx, checkpointID)
+// DivergencePaths includes both sides of a rename.
+func (e *Engine) DivergencePaths(ctx context.Context) ([]layeredfs.QualifiedPath, error) {
+	sum, err := e.ComputeDivergence(ctx, "")
 	if err != nil {
 		return nil, err
 	}
-	multiRoot := len(e.rootOrder) > 1
-	seen := make(map[string]struct{}, len(sum.Entries)*2)
-	out := make([]string, 0, len(sum.Entries))
-	addQP := func(qp layeredfs.QualifiedPath) {
-		if qp.Rel == "" || qp.Rel == "." || IsInternalStoragePath(qp.Rel) {
-			return
-		}
-		p := qp.Rel
-		if multiRoot && qp.RootID != "" {
-			p = qp.RootID + "/" + qp.Rel
-		}
-		if _, exists := seen[p]; !exists {
-			seen[p] = struct{}{}
-			out = append(out, p)
-		}
-	}
+	paths := make([]layeredfs.QualifiedPath, 0, len(sum.Entries))
 	for _, d := range sum.Entries {
 		if d.PreviousPath != nil {
-			addQP(*d.PreviousPath)
+			paths = append(paths, *d.PreviousPath)
 		}
-		addQP(d.Path)
+		paths = append(paths, d.Path)
 	}
-	sort.Strings(out)
-	return out, nil
+	return paths, nil
 }

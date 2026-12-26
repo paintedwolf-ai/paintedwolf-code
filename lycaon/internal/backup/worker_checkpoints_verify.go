@@ -29,6 +29,9 @@ func pinWorkerRecoveryClosure(ctx context.Context, tmpDir string, files map[stri
 			continue
 		}
 		dst := filepath.Join(pinnedRoot, filepath.FromSlash(rel))
+		if src.path == dst {
+			continue
+		}
 		if _, err := copySnapshotRegular(ctx, src, dst); err != nil {
 			return fmt.Errorf("%w: pin %s: %w", ErrCaptureIncomplete, rel, err)
 		}

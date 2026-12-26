@@ -95,7 +95,7 @@ func realizeApprovedEntry(ctx context.Context, entry hitl.ApprovedWriteRootCreat
 		}
 		return identity, undo, nil
 	}
-	identity, undo, err := fseffect.MkdirApproved(loc, parentID)
+	identity, undo, err := fseffect.MkdirApproved(loc, parentID, 0o700)
 	if err != nil {
 		return "", nil, fmt.Errorf("create approved directory: %w", err)
 	}

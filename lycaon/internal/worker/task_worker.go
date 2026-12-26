@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,7 +34,7 @@ func replayTaskCall(ctx context.Context, deps TaskToolDeps, tctx tools.ToolConte
 	scope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
 	var name string
 	record := func() (err error) {
-		if name, err = startWorkerRound(ctx, deps, tctx, *prior, nil, nil); err != nil {
+		if name, err = startWorkerRound(ctx, deps, tctx, *prior); err != nil {
 			return err
 		}
 		return accountReplayedReview(ctx, deps, tctx, prior.ID)
@@ -98,32 +99,6 @@ func applyPlannedWorkerTask(
 	return &w, mergedAfter, files, nil
 }
 
-func ensureTaskWorker(
-	ctx context.Context,
-	deps TaskToolDeps,
-	tctx tools.ToolContext,
-	task api.WorkerTask,
-	name string,
-	charter api.WorkerTaskCharter,
-	planned *workerrecords.Worker,
-) (workerrecords.WorkerReceipt, bool, error) {
-	if planned != nil {
-		if !reflect.DeepEqual(charter, planned.Charter) {
-			if _, err := deps.WorkerRecords.SetCharter(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "brief"), planned.ID, charter); err != nil {
-				return workerrecords.WorkerReceipt{}, false, err
-			}
-		}
-		return workerrecords.WorkerReceipt{WorkerID: planned.ID, Name: planned.Name}, false, nil
-	}
-	if task.WorkflowRunID != "" && task.WorkflowWorkID != "" {
-		if err := deps.Plan.SupersedeSettledWorkflowWorker(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "supersede"), task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID); err != nil {
-			return workerrecords.WorkerReceipt{}, false, err
-		}
-	}
-	created, err := createTaskWorker(ctx, deps, tctx, task, name, charter)
-	return created, err == nil, err
-}
-
 func workerNameArg(args map[string]any) (string, error) {
 	raw, ok := args["name"]
 	if !ok || raw == nil {
@@ -141,12 +116,7 @@ func taskWorkerOp(tctx tools.ToolContext, part string) workerrecords.Op {
 	return workerrecords.Op{ID: "task:" + strings.TrimSpace(tctx.Identity.SessionID) + ":" + strings.TrimSpace(tctx.Identity.ToolCallID) + ":" + part}
 }
 
-// createTaskWorker records the worker a task starts. Without a name the host
-// derives one from the agent.
-func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, name string, charter api.WorkerTaskCharter) (workerrecords.WorkerReceipt, error) {
-	if strings.TrimSpace(tctx.Identity.ToolCallID) == "" {
-		return workerrecords.WorkerReceipt{}, fmt.Errorf("task requires a tool call identity")
-	}
+func buildTaskWorkerSpec(ctx context.Context, deps TaskToolDeps, task api.WorkerTask, name string, charter api.WorkerTaskCharter) workerrecords.WorkerSpec {
 	mode := workerrecords.ScopeRead
 	if task.EffectiveScope().IsWrite() {
 		mode = workerrecords.ScopeWrite
@@ -159,49 +129,126 @@ func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 			}
 		}
 	}
-	receipt, err := deps.WorkerRecords.CreateWorker(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "worker"), workerrecords.WorkerSpec{
+	return workerrecords.WorkerSpec{
 		Name: name, AgentType: task.AgentType, ScopeMode: mode, Charter: charter,
 		BaseSHA:       baseSHA,
 		WorkflowRunID: task.WorkflowRunID, WorkflowPhase: task.WorkflowPhase, WorkflowWorkID: task.WorkflowWorkID,
-	})
-	if errors.Is(err, workerrecords.ErrNameTaken) {
-		return receipt, &toolrejection.ToolReject{Code: policycode.TaskWorkerNameTaken, Data: map[string]any{"tool": "task", "worker": name}}
 	}
-	return receipt, err
 }
 
-// startTaskJob records the first round of the task's worker and starts its job.
-// A worker that was created for the task and got no round goes again.
-func startTaskJob(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, created *workerrecords.WorkerReceipt, subject *workerrecords.ReviewSubject, discardOnFail bool) error {
-	admitted := false
-	err := workerops.StartHeldJob(ctx, deps.Queue, task.ID, func() error {
-		name, err := startWorkerRound(ctx, deps, tctx, task, created, subject)
+func buildTaskRoundSpec(task api.WorkerTask, subject *workerrecords.ReviewSubject) (workerrecords.RoundSpec, error) {
+	target := string(task.ExecutionTarget)
+	if target == "" {
+		target = string(api.ExecutionTargetLocal)
+	}
+	spec := workerrecords.RoundSpec{JobID: task.ID, ExecutionTarget: target}
+	if subject != nil {
+		var err error
+		if spec.ReviewSubject, err = json.Marshal(subject); err != nil {
+			return workerrecords.RoundSpec{}, err
+		}
+	}
+	return spec, nil
+}
+
+// startAtomicTask creates any new worker, its held job, and its first round in
+// one SQLite transaction, then records any review start and releases the job.
+func startAtomicTask(
+	ctx context.Context,
+	deps TaskToolDeps,
+	tctx tools.ToolContext,
+	task api.WorkerTask,
+	name string,
+	charter api.WorkerTaskCharter,
+	planned *workerrecords.Worker,
+	subject *workerrecords.ReviewSubject,
+) (api.WorkerTask, workerrecords.WorkerReceipt, error) {
+	actor := coordinatorActor(tctx)
+	var existingWorkerID string
+	var workerSpec workerrecords.WorkerSpec
+	if planned != nil {
+		if !reflect.DeepEqual(charter, planned.Charter) {
+			if _, err := deps.WorkerRecords.SetCharter(ctx, actor, taskWorkerOp(tctx, "brief"), planned.ID, charter); err != nil {
+				return task, workerrecords.WorkerReceipt{}, runstate.RefuseToolCall("task", err)
+			}
+		}
+		existingWorkerID = planned.ID
+	} else {
+		if strings.TrimSpace(tctx.Identity.ToolCallID) == "" {
+			return task, workerrecords.WorkerReceipt{}, runstate.RefuseToolCall("task", fmt.Errorf("task requires a tool call identity"))
+		}
+		if task.WorkflowRunID != "" && task.WorkflowWorkID != "" {
+			if err := deps.Plan.SupersedeSettledWorkflowWorker(ctx, actor, taskWorkerOp(tctx, "supersede"), task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID); err != nil {
+				return task, workerrecords.WorkerReceipt{}, runstate.RefuseToolCall("task", err)
+			}
+		}
+		workerSpec = buildTaskWorkerSpec(ctx, deps, task, name, charter)
+	}
+
+	var created workerrecords.WorkerReceipt
+	enqueuedID, err := deps.Queue.EnqueueWithTx(ctx, "", task, func(ctx context.Context, prepared api.WorkerTask, insertJob func(ctx context.Context, tx *sql.Tx) error) (string, error) {
+		roundSpec, err := buildTaskRoundSpec(prepared, subject)
 		if err != nil {
-			return err
+			return "", err
 		}
-		admitted, created.Name = true, name
-		if subject == nil {
-			return nil
+		receipt, _, err := deps.WorkerRecords.StartWorkerRound(
+			ctx,
+			actor,
+			taskWorkerOp(tctx, "worker"),
+			taskWorkerOp(tctx, "round"),
+			taskWorkerOp(tctx, "review"),
+			existingWorkerID,
+			workerSpec,
+			roundSpec,
+			insertJob,
+		)
+		if err != nil {
+			return "", err
 		}
-		return deps.Reviews.ReviewStarted(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "review"), *subject)
+		created = receipt
+		return prepared.ID, nil
 	})
-	if err != nil && !admitted && discardOnFail {
-		return errors.Join(err, deps.WorkerRecords.Discard(context.WithoutCancel(ctx), coordinatorActor(tctx), taskWorkerOp(tctx, "worker"), created.WorkerID))
+	if err != nil {
+		if errors.Is(err, workerrecords.ErrNameTaken) {
+			return task, created, &toolrejection.ToolReject{Code: policycode.TaskWorkerNameTaken, Data: map[string]any{"tool": "task", "worker": name}}
+		}
+		var active *ReviewAssignmentActiveError
+		if errors.As(err, &active) {
+			return task, created, &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "task", "field": "workflow_work_id", "reason": "review_assignment_already_active", "action": "wait_for_work", "job_ids": []string{active.JobID}, "workflow_work_id": task.WorkflowWorkID}}
+		}
+		return task, created, runstate.RefuseToolCall("task", err)
 	}
-	return err
+	task.ID = enqueuedID
+	if created.Name == "" {
+		round, admitted, rErr := deps.WorkerRecords.RoundByJob(ctx, task.ID)
+		if rErr != nil {
+			return task, created, runstate.RefuseToolCall("task", rErr)
+		}
+		if !admitted {
+			return task, created, runstate.RefuseToolCall("task", fmt.Errorf("worker round missing for job %s", task.ID))
+		}
+		w, wErr := deps.WorkerRecords.Worker(ctx, actor, round.WorkerID)
+		if wErr != nil {
+			return task, created, runstate.RefuseToolCall("task", wErr)
+		}
+		created = workerrecords.WorkerReceipt{WorkerID: w.ID, Name: w.Name}
+	}
+	if subject != nil && deps.Reviews != nil {
+		deps.Reviews.NoteReviewAccounted(actor.SessionID, subject.JobID)
+	}
+	if err := workerops.StartHeldJob(ctx, deps.Queue, task.ID, nil); err != nil {
+		return task, created, runstate.RefuseToolCall("task", err)
+	}
+	return task, created, nil
 }
 
-// startWorkerRound admits the task's job as its worker's first round, bound
-// to subject for a reviewer, and returns the worker's name. A replayed task
-// call finds the worker and round its first call created.
-func startWorkerRound(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, created *workerrecords.WorkerReceipt, subject *workerrecords.ReviewSubject) (string, error) {
+// startWorkerRound finds the worker and round a replayed task call created,
+// admitting the round if a pre-atomic replay still had a held job without one.
+func startWorkerRound(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask) (string, error) {
 	actor := coordinatorActor(tctx)
 	if round, admitted, err := deps.WorkerRecords.RoundByJob(ctx, task.ID); err != nil {
 		return "", err
 	} else if admitted {
-		if created != nil && created.Name != "" {
-			return created.Name, nil
-		}
 		w, wErr := deps.WorkerRecords.Worker(ctx, actor, round.WorkerID)
 		if wErr != nil {
 			return "", wErr
@@ -211,27 +258,15 @@ func startWorkerRound(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 	if task.Status.IsTerminal() {
 		return "", fmt.Errorf("task %s ended before its worker started", task.ID)
 	}
-	var receipt workerrecords.WorkerReceipt
-	if created != nil && created.WorkerID != "" {
-		receipt = *created
-	} else {
-		var err error
-		receipt, err = resolveReplayedWorkerReceipt(ctx, deps, actor, tctx, task)
-		if err != nil {
-			return "", err
-		}
+	receipt, err := resolveReplayedWorkerReceipt(ctx, deps, actor, tctx, task)
+	if err != nil {
+		return "", err
 	}
 	target := string(task.ExecutionTarget)
 	if target == "" {
 		target = string(api.ExecutionTargetLocal)
 	}
 	spec := workerrecords.RoundSpec{JobID: task.ID, ExecutionTarget: target}
-	if subject != nil {
-		var err error
-		if spec.ReviewSubject, err = json.Marshal(subject); err != nil {
-			return "", err
-		}
-	}
 	if _, err := deps.WorkerRecords.AdmitRound(ctx, actor, taskWorkerOp(tctx, "round"), receipt.WorkerID, spec); err != nil {
 		return "", err
 	}
@@ -330,18 +365,22 @@ func resolveTaskAddresses(ctx context.Context, deps TaskToolDeps, tctx tools.Too
 	return jobs, nil
 }
 
-// accountReplayedReview finishes a review whose first call admitted the round
-// and stopped before accounting for the subject.
+// accountReplayedReview notifies the in-memory progress latch for a replayed
+// review whose round and result accounting already committed.
 func accountReplayedReview(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, jobID string) error {
 	round, ok, err := deps.WorkerRecords.RoundByJob(ctx, jobID)
 	if err != nil || !ok {
 		return err
 	}
-	subject, reviewer := round.Subject()
-	if !reviewer {
+	subject, reviewer, err := round.Subject()
+	if err != nil {
+		return err
+	}
+	if !reviewer || deps.Reviews == nil {
 		return nil
 	}
-	return deps.Reviews.ReviewStarted(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "review"), subject)
+	deps.Reviews.NoteReviewAccounted(tctx.Identity.SessionID, subject.JobID)
+	return nil
 }
 
 func reviewReject(handle string, err error) error {

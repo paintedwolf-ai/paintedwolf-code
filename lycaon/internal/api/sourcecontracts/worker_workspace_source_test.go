@@ -65,7 +65,7 @@ func setupWorkerSourceFixture(t *testing.T) (*hostapi.Server, *wire.Project, wir
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
 		AgentType: "implementer",
 		Prompt:    "fixture", Brief: "fixture", ProjectID: p.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary, WorkspaceRoot: branchRoot,
+		WorkspacePath: primary, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: branchRoot},
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue worker", err)
@@ -367,7 +367,7 @@ func TestWorkerSourceErrorRowsAndReadOnlyMutations(t *testing.T) {
 
 	// 410 worker_workspace_gone after eviction with no checkpoint/overlay.
 	t.Run("evicted unrecoverable workspace returns 410 worker_workspace_gone", func(t *testing.T) {
-		testutil.FailErr(t, "evict", workspace.EvictJobTree(t.Context(), branchRoot))
+		testutil.FailErr(t, "evict", os.RemoveAll(branchRoot))
 		q := url.Values{"session_id": {sess.ID}, "workspace_key": {workspaceKey}, "root_id": {rootID}, "path": {"a.txt"}}
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/source?"+q.Encode(), nil))

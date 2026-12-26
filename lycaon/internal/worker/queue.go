@@ -3,6 +3,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -40,6 +41,7 @@ type ClaimRequest struct {
 type WorkerQueue interface {
 	TaskAdmission
 	Enqueue(ctx context.Context, task api.WorkerTask) (string, error)
+	EnqueueWithTx(ctx context.Context, projectID string, task api.WorkerTask, write func(ctx context.Context, prepared api.WorkerTask, insert func(ctx context.Context, tx *sql.Tx) error) (string, error)) (string, error)
 	ClaimNext(ctx context.Context, req ClaimRequest) (*api.WorkerTask, error)
 	Complete(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error)
 	// Retry closes the current attempt and returns the semantic job to pending.
@@ -70,7 +72,6 @@ type WorkerTasks interface {
 	ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	ListByWorkflowRunID(ctx context.Context, runID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	ListCancellationRequestsByRunID(ctx context.Context, runID string) ([]api.WorkerTask, error)
-	ListByWorkspacePath(ctx context.Context, workspacePath string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	Get(jobID string) (*api.WorkerTask, bool)
 	ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
 	// AttemptsSpent counts the attempts that weigh against the job's budget. One
@@ -161,7 +162,8 @@ func ExecuteFailureCode(err error) string {
 	if errors.Is(err, workspace.ErrWorkspaceStorageExhausted) {
 		return "worker_workspace_disk_full"
 	}
-	if errors.Is(err, ErrWorkerBranchClaimFailed) || errors.Is(err, workerworkspace.ErrTaskUnavailable) {
+	var unreadable *workspace.BranchUnreadableError
+	if _, missing := errors.AsType[*workspace.MissingRepositoryError](err); missing || errors.As(err, &unreadable) || errors.Is(err, ErrWorkerBranchClaimFailed) || errors.Is(err, workerworkspace.ErrTaskUnavailable) {
 		return "worker_workspace_unavailable"
 	}
 	if errors.Is(err, promptloop.ErrOwnerUnsettled) {
@@ -230,6 +232,10 @@ func (e *PermanentExecutionError) Unwrap() error {
 // fails its job. What stopped the model no longer matters once its report was
 // accepted: the next attempt settles the job without it.
 func settleFailedClaim(ctx context.Context, queue WorkerQueue, tasks WorkerTasks, claimed *api.WorkerTask, runErr error) (won, returned bool, err error) {
+	if _, missing := errors.AsType[*workspace.MissingRepositoryError](runErr); missing {
+		won, err = queue.Fail(ctx, claimed, runErr)
+		return won, false, err
+	}
 	spent, reported, err := tasks.AttemptsSpent(ctx, claimed.ID)
 	if err != nil {
 		return false, false, err
@@ -248,7 +254,8 @@ func executionErrorRetryable(err error) bool {
 	if errors.As(err, &thinking) {
 		return false
 	}
-	if errors.As(err, &permanent) || errors.Is(err, context.Canceled) || errors.Is(err, lifecycle.ErrStopping) || errors.Is(err, ErrClaimLost) {
+	var unreadable *workspace.BranchUnreadableError
+	if errors.As(err, &permanent) || errors.As(err, &unreadable) || errors.Is(err, context.Canceled) || errors.Is(err, lifecycle.ErrStopping) || errors.Is(err, ErrClaimLost) {
 		return false
 	}
 	if empty, ok := failure.AsProviderEmptyCompletion(err); ok && !empty.Retryable {

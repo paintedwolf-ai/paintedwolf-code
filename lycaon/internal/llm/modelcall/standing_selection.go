@@ -6,12 +6,17 @@ import (
 	"strings"
 )
 
-// StandingActivation records one explicit successful request_tools activation
-// whose tools currently stand in the session, keyed by a distinct monotonic
-// sequence ID (one per activating request).
+// StandingActivation is one event that loaded tools which still stand in the
+// session, with the authority that decided it.
 type StandingActivation struct {
-	ID    uint64
-	Tools []string
+	ID        uint64
+	Authority StandingDecisionAuthority
+	Tools     []string
+}
+
+// RequestID identifies the activation in a change receipt.
+func (a StandingActivation) RequestID() string {
+	return fmt.Sprintf("%s:%d", a.Authority, a.ID)
 }
 
 // StandingState carries the typed standing-prefix decision facts for one
@@ -21,95 +26,70 @@ type StandingActivation struct {
 type StandingState struct {
 	SurfaceID   string
 	Activations []StandingActivation
-	// ProcedureTools lists the sorted offered tools that participate in
-	// standing:host-tool-procedures for this request.
-	ProcedureTools []string
+	// ProcedureTools lists which of tools take part in the procedures this
+	// request sends. It renders them, so only an unexplained change asks.
+	ProcedureTools func(tools []string) []string
 }
 
-// Clone returns an independent copy of s suitable for request detachment and
-// dispatch baseline retention.
+// Clone returns an independent copy of s suitable for request detachment.
 func (s StandingState) Clone() StandingState {
-	out := StandingState{
-		SurfaceID:      s.SurfaceID,
-		ProcedureTools: slices.Clone(s.ProcedureTools),
-	}
-	if len(s.Activations) == 0 {
-		return out
-	}
-	out.Activations = make([]StandingActivation, len(s.Activations))
-	for i, act := range s.Activations {
-		out.Activations[i] = StandingActivation{
-			ID:    act.ID,
-			Tools: slices.Clone(act.Tools),
-		}
+	out := s
+	out.Activations = slices.Clone(s.Activations)
+	for i, act := range out.Activations {
+		out.Activations[i].Tools = slices.Clone(act.Tools)
 	}
 	return out
 }
 
-// StandingRequestID formats the scoped request identifier for one activation.
-func StandingRequestID(activationID uint64) string {
-	return fmt.Sprintf("request_tools:%d", activationID)
+// Baseline is what a later request compares itself with.
+func (s StandingState) Baseline() StandingState {
+	out := s.Clone()
+	out.ProcedureTools = nil
+	return out
 }
 
-// EligibleActivationsSince returns the distinct activations present in s whose
-// IDs were not present in previous AND whose activated tools actually joined
-// s.ProcedureTools (participating procedure inputs that expanded since previous).
-// Unrelated activations or activations accompanying only procedure removal are
-// excluded.
-func (s StandingState) EligibleActivationsSince(previous StandingState) []StandingActivation {
-	if len(s.Activations) == 0 || len(s.ProcedureTools) == 0 {
-		return nil
-	}
-	prevProc := make(map[string]bool, len(previous.ProcedureTools))
-	for _, name := range previous.ProcedureTools {
-		if name = strings.TrimSpace(name); name != "" {
-			prevProc[name] = true
-		}
-	}
-	addedProc := make(map[string]bool, len(s.ProcedureTools))
-	for _, name := range s.ProcedureTools {
-		if name = strings.TrimSpace(name); name != "" && !prevProc[name] {
-			addedProc[name] = true
-		}
-	}
-	if len(addedProc) == 0 {
-		return nil
-	}
-	seen := make(map[uint64]bool, len(previous.Activations)+len(s.Activations))
+// EligibleActivationsSince returns the activations previous did not have that
+// brought a tool taking part in the procedures. A tool among the sources sent
+// before was there without the activation, which then explains no change.
+func (s StandingState) EligibleActivationsSince(previous StandingState, before map[string]PromptSourceEntry) []StandingActivation {
+	seen := make(map[uint64]bool, len(previous.Activations))
 	for _, act := range previous.Activations {
-		if act.ID > 0 {
-			seen[act.ID] = true
-		}
+		seen[act.ID] = true
 	}
-	var out []StandingActivation
+	brought := func(tool string) bool {
+		_, sent := before[toolSourceID(tool)]
+		return !sent
+	}
+	var added []string
+	var fresh []StandingActivation
 	for _, act := range s.Activations {
-		if act.ID == 0 || seen[act.ID] {
+		if act.ID == 0 || seen[act.ID] || !slices.ContainsFunc(act.Tools, brought) {
 			continue
 		}
-		seen[act.ID] = true
-		participating := false
+		fresh = append(fresh, act)
 		for _, tool := range act.Tools {
-			if addedProc[strings.TrimSpace(tool)] {
-				participating = true
-				break
+			if brought(tool) {
+				added = append(added, tool)
 			}
 		}
-		if !participating {
-			continue
-		}
-		out = append(out, StandingActivation{
-			ID:    act.ID,
-			Tools: slices.Clone(act.Tools),
-		})
 	}
-	return out
+	if len(added) == 0 || s.ProcedureTools == nil {
+		return nil
+	}
+	taking := s.ProcedureTools(added)
+	return slices.DeleteFunc(fresh, func(act StandingActivation) bool {
+		return !slices.ContainsFunc(act.Tools, func(tool string) bool { return slices.Contains(taking, tool) })
+	})
 }
 
 // TransitionReceipts binds standing-prefix decision facts to two actual
 // dispatches. A discarded or failed plan never advances the baseline, and
-// coincident workflow surface transitions and eligible request_tools
-// activations are both preserved.
+// coincident workflow surface transitions and eligible activations are both
+// preserved.
 func (s StandingState) TransitionReceipts(previous StandingState, before map[string]PromptSourceEntry, after []PromptSourceEntry) []PromptChangeReceipt {
+	if len(before) == 0 {
+		return nil
+	}
 	current := make(map[string]PromptSourceEntry)
 	var revision string
 	for _, entry := range after {
@@ -148,15 +128,15 @@ func (s StandingState) TransitionReceipts(previous StandingState, before map[str
 		}
 	}
 
-	if eligible := s.EligibleActivationsSince(previous); len(eligible) > 0 && changed(StandingToolProceduresSourceID) {
-		for _, act := range eligible {
+	if changed(StandingToolProceduresSourceID) {
+		for _, act := range s.EligibleActivationsSince(previous, before) {
 			out = append(out, PromptChangeReceipt{
 				Kind:      ReceiptStandingDecision,
 				Tier:      PromptSourceTierStanding,
 				SourceID:  StandingToolProceduresSourceID,
-				Reason:    string(StandingAuthorityRequestTools),
+				Reason:    string(act.Authority),
 				Revision:  revision,
-				RequestID: StandingRequestID(act.ID),
+				RequestID: act.RequestID(),
 			})
 		}
 	}

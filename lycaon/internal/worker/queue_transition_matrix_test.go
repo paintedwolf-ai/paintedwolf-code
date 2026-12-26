@@ -74,6 +74,7 @@ var queueStatusTransitions = map[string]queueStatusTransition{
 var queueMethodsWithoutStatusWrites = map[string]string{
 	"WithTaskAdmission":     "admission gate around a caller's transition",
 	"Enqueue":               "creates a new job",
+	"EnqueueWithTx":         "creates a new job inside a caller transaction",
 	"SetChildSessionID":     "binds the child session only",
 	"PublishWorkerProgress": "progress snapshot only",
 	"RenewClaim":            "extends a running lease only",
