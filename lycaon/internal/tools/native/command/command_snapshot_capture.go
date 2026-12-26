@@ -37,6 +37,11 @@ type SnapshotCaptureResult struct {
 	Caption   string `json:"caption,omitempty"`
 }
 
+const (
+	snapshotEnvScale = "APP_SNAPSHOT_SCALE"
+	snapshotEnvView  = "APP_SNAPSHOT_VIEW"
+)
+
 func runCommandSnapshotCapture(
 	ctx context.Context,
 	registry *bgprocess.Registry,
@@ -59,6 +64,13 @@ func runCommandSnapshotCapture(
 	envVar := "APP_SNAPSHOT"
 	if v, ok := cfg["env_var"].(string); ok && strings.TrimSpace(v) != "" {
 		envVar = strings.TrimSpace(v)
+	}
+	if envVar == snapshotEnvScale || envVar == snapshotEnvView {
+		return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
+			"reason":  "snapshot_capture_reserved_env_var",
+			"field":   "snapshot_capture.env_var",
+			"env_var": envVar,
+		})
 	}
 	scale := 2.0
 	if v, ok := cfg["scale"].(float64); ok && v > 0 {
@@ -90,9 +102,9 @@ func runCommandSnapshotCapture(
 		}
 	}
 	childEnv[envVar] = outPath
-	childEnv["APP_SNAPSHOT_SCALE"] = fmt.Sprintf("%.1f", scale)
+	childEnv[snapshotEnvScale] = fmt.Sprintf("%.1f", scale)
 	if strings.TrimSpace(view) != "" {
-		childEnv["APP_SNAPSHOT_VIEW"] = strings.TrimSpace(view)
+		childEnv[snapshotEnvView] = strings.TrimSpace(view)
 	}
 
 	argsCopy := make(map[string]any, len(args))

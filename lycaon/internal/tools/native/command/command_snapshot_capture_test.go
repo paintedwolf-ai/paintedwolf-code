@@ -227,3 +227,61 @@ func TestRunningSnapshotCommandStatesWhetherItsImageExists(t *testing.T) {
 		})
 	}
 }
+
+func TestCommandSnapshotCaptureEnvVarReservation(t *testing.T) {
+	for _, reserved := range []string{"APP_SNAPSHOT_SCALE", "APP_SNAPSHOT_VIEW"} {
+		t.Run("refuses_"+reserved, func(t *testing.T) {
+			cmd, _ := newCommandTool(t)
+			root := t.TempDir()
+			tctx := commandToolContext(root, "sess-1", "worker-1")
+			marker := filepath.Join(root, "started")
+
+			_, err := cmd.Run(t.Context(), map[string]any{
+				"command":          "touch " + marker,
+				"snapshot_capture": map[string]any{"env_var": reserved},
+			}, tctx)
+			tr := toolrejection.AsToolReject(err)
+			if tr == nil || tr.Code != policycode.ToolArgsInvalid {
+				t.Fatalf("env_var %s: expected TOOL_ARGS_INVALID, got %v", reserved, err)
+			}
+			if tr.Data["reason"] != "snapshot_capture_reserved_env_var" {
+				t.Fatalf("env_var %s: reason = %v, want snapshot_capture_reserved_env_var", reserved, tr.Data["reason"])
+			}
+			if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+				t.Fatalf("command started despite reserved env_var %s (stat err: %v)", reserved, statErr)
+			}
+		})
+	}
+
+	t.Run("custom_env_var_receives_snapshot_path", func(t *testing.T) {
+		cmd, _ := newCommandTool(t)
+		root := t.TempDir()
+		tctx := commandToolContext(root, "sess-1", "worker-1")
+		tctx.Effects.Out = &tools.ToolInvocationOut{}
+
+		pngFile := filepath.Join(root, "sample.png")
+		testutil.FailErr(t, "write png", os.WriteFile(pngFile, testPNGBytes, 0o644))
+		seenPathFile := filepath.Join(root, "seen-path.txt")
+		script := filepath.Join(root, "custom_snapshot.sh")
+		scriptBody := "#!/bin/sh\nprintf '%s' \"$CUSTOM_SNAPSHOT_OUT\" > \"" + seenPathFile + "\"\ncp \"" + pngFile + "\" \"$CUSTOM_SNAPSHOT_OUT\"\nexit 0\n"
+		testutil.FailErr(t, "write script", os.WriteFile(script, []byte(scriptBody), 0o755))
+
+		_, err := cmd.Run(t.Context(), map[string]any{
+			"command": "/bin/sh " + script,
+			"snapshot_capture": map[string]any{
+				"env_var": "CUSTOM_SNAPSHOT_OUT",
+				"scale":   2.0,
+				"view":    "settings",
+			},
+		}, tctx)
+		testutil.FailErr(t, "run snapshot capture with custom env_var", err)
+		if tctx.Effects.Out.Visual == nil {
+			t.Fatal("expected captured visual artifact for custom env_var")
+		}
+		gotPath, readErr := os.ReadFile(seenPathFile)
+		testutil.FailErr(t, "read seen snapshot path", readErr)
+		if !strings.HasSuffix(string(gotPath), ".png") {
+			t.Fatalf("custom env_var value = %q, want snapshot .png path", string(gotPath))
+		}
+	})
+}
