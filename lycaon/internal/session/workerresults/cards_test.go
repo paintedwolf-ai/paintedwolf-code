@@ -136,13 +136,13 @@ func TestCardsProjectReplayIdentityInvariantAcrossQueueAvailability(t *testing.T
 	seedJob(parent.ID, "job-restart")
 	queue := fakeTaskLookup{
 		"job-restart": {
-			ID:               "job-restart",
-			ChildSessionID:   "child-restart",
-			AgentType:        "implementer",
-			SourceCall: api.WorkerSourceCall{ID: "call-restart"},
-			WorkerName:       "fixer",
-			ResultHandle:     "r-restart-1",
-			Round:            2,
+			ID:             "job-restart",
+			ChildSessionID: "child-restart",
+			AgentType:      "implementer",
+			SourceCall:     api.WorkerSourceCall{ID: "call-restart"},
+			WorkerName:     "fixer",
+			ResultHandle:   "r-restart-1",
+			Round:          2,
 		},
 	}
 	cardsWithQueue := NewCards(messages.Transcript, memoryTranscript{messages}, queue, nil)
@@ -460,12 +460,12 @@ func TestProjectAppendsMissingToolRowForOwningAssistantCall(t *testing.T) {
 	testutil.FailErr(t, "append assistant call without tool row", messages.Transcript.AppendMessages(t.Context(), parent.ID, assistantMsg))
 	queue := fakeTaskLookup{
 		"job-orphan": {
-			ID:               "job-orphan",
-			ChildSessionID:   "child-orphan",
-			AgentType:        "implementer",
-			Brief:            "Repair projection",
-			SourceCall: api.WorkerSourceCall{ID: "call-orphan"},
-			WorkerName:       "fixer",
+			ID:             "job-orphan",
+			ChildSessionID: "child-orphan",
+			AgentType:      "implementer",
+			Brief:          "Repair projection",
+			SourceCall:     api.WorkerSourceCall{ID: "call-orphan"},
+			WorkerName:     "fixer",
 		},
 	}
 	cards := NewCards(messages.Transcript, memoryTranscript{messages}, queue, nil)
@@ -529,12 +529,12 @@ func TestProjectMissingToolRowIsIdempotentAcrossRepeatedProjection(t *testing.T)
 	testutil.FailErr(t, "append assistant call", messages.Transcript.AppendMessages(t.Context(), parent.ID, assistantMsg))
 	queue := fakeTaskLookup{
 		"job-repeat": {
-			ID:               "job-repeat",
-			ChildSessionID:   "child-repeat",
-			AgentType:        "implementer",
-			Brief:            "Retry safely",
-			SourceCall: api.WorkerSourceCall{ID: "call-repeat"},
-			WorkerName:       "fixer",
+			ID:             "job-repeat",
+			ChildSessionID: "child-repeat",
+			AgentType:      "implementer",
+			Brief:          "Retry safely",
+			SourceCall:     api.WorkerSourceCall{ID: "call-repeat"},
+			WorkerName:     "fixer",
 		},
 	}
 	cards := NewCards(messages.Transcript, memoryTranscript{messages}, queue, nil)
@@ -585,12 +585,12 @@ func TestProjectMissingToolRowPreservesOwningCallIdentityAndArgs(t *testing.T) {
 	testutil.FailErr(t, "append owning instruct_worker call", messages.Transcript.AppendMessages(t.Context(), parent.ID, assistantMsg))
 	queue := fakeTaskLookup{
 		"job-instruct-2": {
-			ID:               "job-instruct-2",
-			ChildSessionID:   "child-instruct",
-			AgentType:        "implementer",
-			Brief:            "Fallback brief that should not overwrite owning args",
-			SourceCall: api.WorkerSourceCall{ID: "call-instruct-2"},
-			WorkerName:       "fixer",
+			ID:             "job-instruct-2",
+			ChildSessionID: "child-instruct",
+			AgentType:      "implementer",
+			Brief:          "Fallback brief that should not overwrite owning args",
+			SourceCall:     api.WorkerSourceCall{ID: "call-instruct-2"},
+			WorkerName:     "fixer",
 		},
 	}
 	cards := NewCards(messages.Transcript, memoryTranscript{messages}, queue, nil)
