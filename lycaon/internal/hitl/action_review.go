@@ -7,7 +7,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/pathgrant"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -292,52 +291,4 @@ func asksAboutFile(decision *gate.Decision, path string) bool {
 	return slices.ContainsFunc(append([]gate.FileTarget{*decision.File}, decision.File.Others...), func(target gate.FileTarget) bool {
 		return target.Path == path || target.ResolvedPath == path || pathgrant.Canonical(target.Path) == path
 	})
-}
-
-// ProgramReads names the places a yes to this decision opens for the rest of
-// the program: those of a card that asks only about ordinary reading outside
-// the project. A card with any other reason answers its own action alone.
-func ProgramReads(action ProposedAction, decision *gate.Decision) []pathgrant.Path {
-	if decision == nil || decision.File == nil {
-		return nil
-	}
-	if action.Invocation.EntryTool == "" && !toolcontract.IsClass(action.Invocation.Tool, toolcontract.ClassProgramExecution) {
-		return nil
-	}
-	for _, reason := range decision.Gates() {
-		if reason != api.GateOutsideRootsRead {
-			return nil
-		}
-	}
-	for _, target := range append([]gate.FileTarget{*decision.File}, decision.File.Others...) {
-		if target.Mode != gate.ModeRead || target.Sensitive || target.ProtectedSubject {
-			return nil
-		}
-	}
-	subjects, err := SelectedFileSubjects(action, *decision.File)
-	if err != nil {
-		return nil
-	}
-	reads := make([]pathgrant.Path, 0, len(subjects))
-	for _, subject := range subjects {
-		reads = append(reads, pathgrant.Path{Path: subject.Path, Access: pathgrant.AccessRead, Tree: subject.Folder})
-	}
-	return reads
-}
-
-// HeldRead says why a found file stays out of a result.
-type HeldRead struct {
-	// Location titles the sensitive place it belongs to; empty when the host
-	// refuses the file without naming a place.
-	Location string
-}
-
-// ReadHolds answers for one call which files it may find but not read, because
-// a call that named one would be asked about it or refused.
-type ReadHolds struct {
-	// Key names the approvals the answers follow from.
-	Key string
-	// Of judges a read of the file at the canonical path. Named is how a call
-	// would name it: relative inside the project, else the path itself.
-	Of func(path, named string) (HeldRead, bool)
 }
