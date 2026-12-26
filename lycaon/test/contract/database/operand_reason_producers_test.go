@@ -89,16 +89,16 @@ func TestEveryOperandReasonHasARealProducer(t *testing.T) {
 // commands whose grammar refuses it.
 func TestCommandsSayWhyTheyRefuseAWord(t *testing.T) {
 	for program, reason := range map[string]projectpaths.OperandReason{
-		"sleep":               projectpaths.OperandArguments,
-		"sleep 99999999999h":  projectpaths.OperandExpected,
-		"kill":                projectpaths.OperandArguments,
-		"kill -s HUP %1":      projectpaths.OperandExpected,
-		"pkill":               projectpaths.OperandArguments,
-		"pgrep '('":           projectpaths.OperandExpected,
-		"lsof -i nowhere":     projectpaths.OperandExpected,
-		"head -n few x.txt":   projectpaths.OperandExpected,
-		"read 1bad <<< x":     projectpaths.OperandExpected,
-		"git -C":              projectpaths.OperandExpected,
+		"sleep":              projectpaths.OperandArguments,
+		"sleep 99999999999h": projectpaths.OperandExpected,
+		"kill":               projectpaths.OperandArguments,
+		"kill -s HUP %1":     projectpaths.OperandExpected,
+		"pkill":              projectpaths.OperandArguments,
+		"pgrep '('":          projectpaths.OperandExpected,
+		"lsof -i nowhere":    projectpaths.OperandExpected,
+		"head -n few x.txt":  projectpaths.OperandExpected,
+		"read 1bad <<< x":    projectpaths.OperandExpected,
+		"git -C":             projectpaths.OperandExpected,
 	} {
 		t.Run(program, func(t *testing.T) {
 			f := newComposedProgramFixture(t)
