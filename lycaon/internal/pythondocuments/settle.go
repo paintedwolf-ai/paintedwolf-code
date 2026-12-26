@@ -54,7 +54,8 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 		return report, nil
 	}
 
-	plan := a.buildSettlementPlan(ctx)
+	st := a.captureOverlayEndState()
+	plan := buildSettlementPlan(ctx, st, a.pins, a.store, a.canonicalKey)
 	if len(plan) == 0 {
 		a.mu.Lock()
 		clear(a.overlay)

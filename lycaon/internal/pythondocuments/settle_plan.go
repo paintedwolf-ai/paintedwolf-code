@@ -189,14 +189,19 @@ func (a *OverlayAdapter) captureOverlayEndState() overlayEndState {
 
 // buildSettlementPlan constructs the complete, ordered host publication plan
 // once from the program's final overlay state and original revision pins.
-func (a *OverlayAdapter) buildSettlementPlan(ctx context.Context) []plannedStep {
-	st := a.captureOverlayEndState()
+func buildSettlementPlan(
+	ctx context.Context,
+	st overlayEndState,
+	pins *RevisionPinTable,
+	store DocumentStore,
+	keyFn func(pythonruntime.CanonicalTarget) CanonicalKey,
+) []plannedStep {
 	if len(st.entries) == 0 && len(st.deletes) == 0 && len(st.fileTimes) == 0 && len(st.dirTimes) == 0 {
 		return nil
 	}
 
 	origPin := func(target pythonruntime.CanonicalTarget) DocumentRevision {
-		return a.pins.pinnedBase(target)
+		return pins.pinnedBase(target)
 	}
 	sortedKeys := sortedEntryKeys(st.entries)
 	inCycle, cycles := findOriginCycles(st.entries, sortedKeys)
@@ -218,7 +223,7 @@ func (a *OverlayAdapter) buildSettlementPlan(ctx context.Context) []plannedStep 
 			deleteNodes = append(deleteNodes, gn)
 			continue
 		}
-		step := a.buildNonCycleStep(gn.entry, st.filled, vacatedByDirMove, origPin)
+		step := buildNonCycleStep(gn.entry, st.filled, vacatedByDirMove, origPin)
 		stepIndexByTarget[gn.entry.key] = len(steps)
 		steps = append(steps, step)
 	}
@@ -226,7 +231,7 @@ func (a *OverlayAdapter) buildSettlementPlan(ctx context.Context) []plannedStep 
 	usedStaging := make(map[CanonicalKey]bool)
 	for _, cyc := range cycles {
 		cycStart := len(steps)
-		for _, step := range a.buildCycleSteps(ctx, cyc, origPin, usedStaging) {
+		for _, step := range buildCycleSteps(ctx, cyc, st, pins, store, keyFn, origPin, usedStaging) {
 			if step.targetBaseFromStep >= 0 {
 				step.targetBaseFromStep += cycStart
 			}
@@ -264,7 +269,7 @@ func (a *OverlayAdapter) buildSettlementPlan(ctx context.Context) []plannedStep 
 	return steps
 }
 
-func (a *OverlayAdapter) buildNonCycleStep(
+func buildNonCycleStep(
 	e *endStateEntry,
 	filled map[CanonicalKey]bool,
 	vacatedByDirMove map[CanonicalKey]bool,

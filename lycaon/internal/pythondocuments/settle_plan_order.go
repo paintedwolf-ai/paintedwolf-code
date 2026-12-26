@@ -252,9 +252,13 @@ func appendTimeSteps(
 	return steps
 }
 
-func (a *OverlayAdapter) buildCycleSteps(
+func buildCycleSteps(
 	ctx context.Context,
 	cyc []*endStateEntry,
+	st overlayEndState,
+	pins *RevisionPinTable,
+	store DocumentStore,
+	keyFn func(pythonruntime.CanonicalTarget) CanonicalKey,
 	origPin func(pythonruntime.CanonicalTarget) DocumentRevision,
 	usedStaging map[CanonicalKey]bool,
 ) []plannedStep {
@@ -265,8 +269,8 @@ func (a *OverlayAdapter) buildCycleSteps(
 			break
 		}
 	}
-	stagingTarget := a.allocStagingTarget(ctx, cyc[0].key, usedStaging)
-	stagingKey := a.canonicalKey(stagingTarget)
+	stagingTarget := allocStagingTarget(ctx, cyc[0].key, st, pins, store, keyFn, usedStaging)
+	stagingKey := keyFn(stagingTarget)
 	if !hasDir {
 		return buildFileCycleSteps(cyc, stagingTarget, stagingKey, origPin)
 	}
@@ -416,7 +420,15 @@ func buildDirCycleSteps(
 	return out
 }
 
-func (a *OverlayAdapter) allocStagingTarget(ctx context.Context, near CanonicalKey, used map[CanonicalKey]bool) pythonruntime.CanonicalTarget {
+func allocStagingTarget(
+	ctx context.Context,
+	near CanonicalKey,
+	st overlayEndState,
+	pins *RevisionPinTable,
+	store DocumentStore,
+	keyFn func(pythonruntime.CanonicalTarget) CanonicalKey,
+	used map[CanonicalKey]bool,
+) pythonruntime.CanonicalTarget {
 	dir := path.Dir(cleanRelPath(near.RelPath))
 	if dir == "." {
 		dir = ""
@@ -433,21 +445,18 @@ func (a *OverlayAdapter) allocStagingTarget(ctx context.Context, near CanonicalK
 			Branch:    near.Branch,
 			RelPath:   rel,
 		}
-		k := a.canonicalKey(cand)
-		if used[k] {
+		k := keyFn(cand)
+		if used[k] || st.filled[k] {
 			continue
 		}
-		a.mu.Lock()
-		_, inOv := a.overlay[k]
-		a.mu.Unlock()
-		if inOv {
+		if _, isDel := st.deletes[k]; isDel {
 			continue
 		}
-		if _, pinned := a.pins.Get(cand); pinned {
+		if _, pinned := pins.Get(cand); pinned {
 			continue
 		}
-		if a.store != nil {
-			if _, errno := a.store.StatDocument(ctx, cand); errno != pythonruntime.ErrnoENOENT {
+		if store != nil {
+			if _, errno := store.StatDocument(ctx, cand); errno != pythonruntime.ErrnoENOENT {
 				continue
 			}
 		}
