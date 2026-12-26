@@ -99,15 +99,17 @@ func TestTaskStartBrokenOffAtEveryStepLeavesNameUsableAndKeepsPlannedWorker(t *t
 	execSQL(`DROP TRIGGER crash_before_release;`)
 	testutil.FailErr(t, "restart settle after crash_before_release", sqlQueue.SettleLeftHeldJobs(ctx))
 
-	gammaWorker, err := records.WorkerByName(ctx, coord, "gamma")
+	gammaWorker, err := records.Resolve(ctx, coord, "gamma")
 	testutil.FailErr(t, "gamma worker after restart", err)
 	rounds, err := records.Rounds(ctx, coord, gammaWorker.ID)
 	testutil.FailErr(t, "gamma rounds after restart", err)
 	if len(rounds) != 1 {
 		t.Fatalf("gamma rounds = %d, want 1", len(rounds))
 	}
-	job, err := sqlQueue.Get(ctx, rounds[0].JobID)
-	testutil.FailErr(t, "gamma job after restart", err)
+	job, ok := worker.NewSQLServices(sqlDB, 4).Reads.Get(rounds[0].JobID)
+	if !ok {
+		t.Fatalf("gamma job %s not found after restart", rounds[0].JobID)
+	}
 	if job.Status != api.WorkerStatusPending {
 		t.Fatalf("gamma job status after restart = %s, want pending", job.Status)
 	}
