@@ -147,6 +147,14 @@ func TestRejectClearedWorker(t *testing.T) {
 				testutil.FailErr(t, "add new work", os.WriteFile(filepath.Join(root, "new"), []byte("unique"), 0o600))
 			}
 			svc := &MergeService{Queue: f.queue.reads, Branches: f.queue.Branches, Store: f.promotions, Workspace: f.manager, DataDir: t.TempDir()}
+			if volume != nil {
+				if _, err := svc.PreviewForSession(ctx, task.ParentSessionID, task.ID, "", nil); err == nil {
+					t.Fatal("preview used an offline volume")
+				}
+				if _, err := os.Lstat(root); !os.IsNotExist(err) {
+					t.Fatalf("preview wrote to the unmounted location: %v", err)
+				}
+			}
 			_, err = svc.RejectOverlay(ctx, task.ParentSessionID, task.ID, "discard")
 			testutil.FailErr(t, "reject", err)
 			restart := func(wantOwner bool) {
@@ -267,5 +275,25 @@ func TestPromotePreservesLaterWorkerEdits(t *testing.T) {
 			}
 			assertFileHolds(t, filepath.Join(f.source, "main.go"), "package sealed\n")
 		})
+	}
+}
+
+func TestCheckpointLeaseBlocksRebuildOfAbsentFolder(t *testing.T) {
+	ctx := t.Context()
+	f := newLayeredWorkerFixture(t, nil)
+	task := f.claim(t)
+	task = f.completeWithChange(t, task, func() {
+		testutil.FailErr(t, "change file", os.WriteFile(filepath.Join(task.WorkspaceRoot, "main.go"), []byte("package saved\n"), 0o644))
+	})
+	testutil.FailErr(t, "evict result", f.queue.Branches.EvictBranch(ctx, task.WorkspaceRoot))
+	svc := newMergeServiceForFixture(t, f)
+	lease, err := svc.holdBranch(ctx, task)
+	testutil.FailErr(t, "hold checkpoint", err)
+	defer lease.Release()
+	if _, err := os.Lstat(task.WorkspaceRoot); !os.IsNotExist(err) {
+		t.Fatalf("absent worker was rebuilt: %v", err)
+	}
+	if err := workspace.WithExclusiveBranch(task.WorkspaceRoot, func() error { return nil }); !errors.Is(err, workspace.ErrBranchInUse) {
+		t.Fatalf("cleanup during landing: %v", err)
 	}
 }
