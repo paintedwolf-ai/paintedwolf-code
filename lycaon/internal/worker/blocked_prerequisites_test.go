@@ -42,15 +42,28 @@ func TestBlockedPrerequisitesNotifyOncePerJob(t *testing.T) {
 		result string
 		status string
 		logs   int
+		state  api.WorkerDependencyState
 	}{
-		{`[]`, "rejected", 1},
-		{`{"status":"complete"}`, "merged", 1},
-		{`{"status":"unknown"}`, "rejected", 2},
-		{`{"status":"complete"}`, "merged", 2},
-		{`{"summary":42}`, "rejected", 3},
+		{`[]`, "rejected", 1, api.WorkerDependencyStateUnreadable},
+		{`{"status":"complete"}`, "merged", 1, api.WorkerDependencyStateReady},
+		{`{"status":"unknown"}`, "rejected", 2, api.WorkerDependencyStateUnreadable},
+		{`{"status":"complete"}`, "merged", 2, api.WorkerDependencyStateReady},
+		{`{"summary":42}`, "rejected", 3, api.WorkerDependencyStateUnreadable},
 	} {
 		_, err := f.db.ExecContext(ctx, `UPDATE worker_jobs SET scope_json='{"mode":"write"}', result_json=?, merge_status=? WHERE id='latest'`, step.result, step.status)
 		testutil.FailErr(t, "set latest state", err)
+		task, found, err := f.queue.ReadTask(ctx, "consumer")
+		if err != nil || !found || len(task.Dependencies) != 1 || task.Dependencies[0].State != step.state {
+			t.Fatalf("read dependent after %s: %+v, %v", step.result, task, err)
+		}
+		if api.PrerequisitesReady(task) != (step.state == api.WorkerDependencyStateReady) {
+			t.Fatalf("readiness disagrees with %+v", task.Dependencies)
+		}
+		if step.state != api.WorkerDependencyStateReady {
+			if claim, err := f.queue.ClaimNext(ctx, ClaimRequest{}); !errors.Is(err, ErrNoPendingJobs) || claim != nil {
+				t.Fatalf("claim after %s: %+v, %v", step.result, claim, err)
+			}
+		}
 		for range 3 {
 			b.Check(ctx)
 		}

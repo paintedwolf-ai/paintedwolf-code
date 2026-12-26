@@ -16,6 +16,9 @@ var queryRules = []invariants.Invariant{
 			invariants.Func("internal/worker/jobstate", "Prerequisite"),
 			invariants.Func("pkg/api", "WorkerOutputState"),
 			invariants.Func("pkg/api", "WorkerOutputReady"),
+			invariants.Func("internal/worker/jobstate", "loadWorkerPrerequisites"),
+			invariants.Func("internal/app", "serveBuilder.blockedPrerequisites"),
+			invariants.Func("internal/worker", "latestAcceptedReport"),
 		},
 		Check: workerOutputOwner,
 	},
@@ -181,19 +184,43 @@ func storeLayerHasNoHandWrittenSQL(r *invariants.Run) {
 // read of a producer can cross a round transition and undo that observation.
 func workerOutputOwner(r *invariants.Run) {
 	const wire = "github.com/lycaon/lycaon/pkg/api"
-	owner := r.Declaration("internal/worker/jobstate", "Prerequisite").Node.(*ast.FuncDecl)
-	checked := 0
+	const database = "github.com/lycaon/lycaon/internal/db"
+	owner := r.FuncDecl("internal/worker/jobstate", "Prerequisite")
+	reader := r.FuncDecl("internal/worker/jobstate", "loadWorkerPrerequisites")
+	poller := r.FuncDecl("internal/app", "serveBuilder.blockedPrerequisites")
+	report := r.FuncDecl("internal/worker", "latestAcceptedReport")
+	reads := map[string]int{}
 	for _, f := range production(r) {
-		if !f.Imports(wire) {
+		if !f.Imports(wire) && !f.Imports(database) {
 			continue
 		}
 		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-			checked++
-			if ref.Object.Name == "WorkerOutputState" && owner.Pos() <= ref.Pos && ref.Pos < owner.End() {
-				return
+			inside := func(fn *ast.FuncDecl) bool { return fn.Pos() <= ref.Pos && ref.Pos < fn.End() }
+			name := ref.Object.Name
+			reads[name]++
+			switch name {
+			case "WorkerOutputState":
+				if inside(owner) {
+					return
+				}
+			case "WorkerPrerequisiteStates":
+				if inside(reader) || inside(poller) {
+					return
+				}
+			case "LatestAcceptedWorkerReport":
+				if inside(report) {
+					return
+				}
 			}
-			r.ReportAt(ref.Pos, "use the observed dependency state instead of interpreting the producer again")
-		}, invariants.Identity{Pkg: wire, Name: "WorkerOutputState"}, invariants.Identity{Pkg: wire, Name: "WorkerOutputReady"})
+			r.ReportAt(ref.Pos, "%s bypasses the typed worker observation", name)
+		},
+			invariants.Identity{Pkg: wire, Name: "WorkerOutputState"},
+			invariants.Identity{Pkg: wire, Name: "WorkerOutputReady"},
+			invariants.Identity{Pkg: database, Recv: "Queries", Name: "WorkerPrerequisiteStates"},
+			invariants.Identity{Pkg: database, Recv: "Queries", Name: "LatestAcceptedWorkerReport"},
+		)
 	}
-	r.Expect(checked, "producer output observations")
+	for _, name := range []string{"WorkerOutputState", "WorkerPrerequisiteStates", "LatestAcceptedWorkerReport"} {
+		r.Expect(reads[name], name+" observations")
+	}
 }
