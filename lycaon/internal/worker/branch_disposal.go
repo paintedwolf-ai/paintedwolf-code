@@ -66,6 +66,13 @@ func verifyDisposedTree(ctx context.Context, task *api.WorkerTask) error {
 }
 
 func verifyEmptyBranch(ctx context.Context, task *api.WorkerTask) error {
+	changes := inspectRound(ctx, task)
+	if changes.Err != nil {
+		return changes.Err
+	}
+	if len(changes.Paths) != 0 {
+		return workspace.ErrBranchRetained
+	}
 	roots, err := workspace.LoadBranchRoots(task.WorkspaceRoot)
 	if err != nil {
 		return err
@@ -81,8 +88,7 @@ func (s *SQLStore) ReleaseDisposedBranch(ctx context.Context, id string, remove 
 	return s.releaseBranch(ctx, id, false, remove)
 }
 
-// Only the caller that proved a round empty may release an aborted job.
-// Its stored status alone is indistinguishable from a failed save.
+// An aborted job can also mean a failed save. Its status never proves emptiness.
 func (s *SQLStore) releaseBranch(ctx context.Context, id string, empty bool, remove func(string) error) error {
 	row, err := s.queries.GetWorkerJob(ctx, id)
 	if err != nil || row.WorkspaceRelpath.String == "" {
@@ -157,10 +163,20 @@ func (b *BranchService) ReleaseDisposedBranches(ctx context.Context) error {
 		return err
 	}
 	for _, row := range rows {
-		if !disposedResult(api.WorkerMergeStatus(row.MergeStatus.String)) {
+		status := api.WorkerMergeStatus(row.MergeStatus.String)
+		empty := status == api.WorkerMergeStatusAborted
+		if empty {
+			task, found, err := b.store.readTask(ctx, row.ID)
+			if err != nil {
+				return err
+			}
+			if !found || b.keepWorkspace(ctx, task) {
+				continue
+			}
+		} else if !disposedResult(status) {
 			continue
 		}
-		if err := b.store.ReleaseDisposedBranch(ctx, row.ID, nil); err != nil {
+		if err := b.store.releaseBranch(ctx, row.ID, empty, nil); err != nil {
 			workerWorkspaceLog.Warn("keeping worker folder", "job_id", row.ID, "error", err)
 		}
 	}
