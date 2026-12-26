@@ -16,6 +16,7 @@ import (
 // The digest and removal list describe the same reading of the same folder.
 type promotionTree struct {
 	stageManifest
+	draft    *stageManifest
 	identity string
 	digest   string
 }
@@ -72,7 +73,7 @@ func (tree *promotionTree) matches(plan *stageManifest, state *stageState, compl
 	if complete && (plan.RootMode != tree.RootMode || len(expected) != len(tree.Entries)) {
 		return errPreparedCopyChanged
 	}
-	if state.Removing && state.TempName != "" {
+	if state.Removal != nil && state.TempName != "" {
 		present := make(map[string]bool, len(tree.Entries))
 		for _, entry := range tree.Entries {
 			present[entry.Rel] = true
@@ -89,7 +90,7 @@ func (tree *promotionTree) matches(plan *stageManifest, state *stageState, compl
 		}
 	}
 	for _, got := range tree.Entries {
-		if !complete && !state.Removing && isStageTempEntry(got.Rel, state.TempName) {
+		if !complete && state.Removal == nil && isStageTempEntry(got.Rel, state.TempName) {
 			continue
 		}
 		want, ok := expected[got.Rel]
@@ -118,7 +119,7 @@ func (e *PromotionEngine) remove(tree *promotionTree, other survivingFolder, non
 	}
 	entries["."] = fseffect.TreeEntry{Rel: ".", Kind: "dir", Mode: tree.RootMode}
 	removal := fseffect.TreeRemoval{Entries: entries, Nonce: nonce}
-	if len(tree.Entries) != 0 {
+	if len(tree.Entries) != 0 && !tree.draft.emptyDraft() {
 		removal.BeforeFirstUnlink = func() error {
 			if err := other.verify(tree.identity); err != nil {
 				return fmt.Errorf("cannot confirm another copy at %s: %w", other.path, err)
@@ -129,32 +130,55 @@ func (e *PromotionEngine) remove(tree *promotionTree, other survivingFolder, non
 	return removal.Remove(fseffect.PathLocation(tree.StagePath), tree.identity)
 }
 
+func (plan *stageManifest) emptyDraft() bool {
+	if plan == nil {
+		return false
+	}
+	for _, entry := range plan.Entries {
+		if !finderMetadata(entry.Rel, entry.Kind == "file") {
+			return false
+		}
+	}
+	return true
+}
+
 func (tree *promotionTree) verifyRemoval(p *Promotion) error {
 	state, err := loadStageState(p)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	whole := p.ManifestSHA256 != "" && (state == nil || !state.Removing)
+	resuming := state != nil && state.Removal != nil
+	whole := p.ManifestSHA256 != "" && !resuming
 	if whole && tree.digest != p.ManifestSHA256 {
 		return errPreparedCopyChanged
 	}
 	plan, err := loadStageManifest(p)
-	if whole && errors.Is(err, os.ErrNotExist) {
+	if p.ManifestSHA256 != "" && errors.Is(err, os.ErrNotExist) {
 		if exists, statErr := promotionPathExists(stageFilePath(p, stageManifestFilename)); statErr != nil || exists {
 			return errors.Join(err, statErr)
 		}
-		// A digest-only save needs a draft identity for the final check.
-		tree.SourceID, err = fspath.EntryIdentity(p.SourcePath)
+		if whole {
+			// Digest-only saves still need an independent surviving draft.
+			tree.SourceID, err = fspath.EntryIdentity(p.SourcePath)
+			return err
+		}
+	} else if err != nil {
 		return err
 	}
-	if err != nil {
-		return err
+	if resuming {
+		tree.SourceID = state.Removal.SourceID
+		if plan != nil && tree.SourceID != plan.SourceID {
+			return errPreparedCopyChanged
+		}
+		tree.draft = plan
+		return tree.matches(state.Removal, state, false)
 	}
 	tree.SourceID = plan.SourceID
-	if whole {
+	if whole && state == nil {
 		return nil
 	}
-	return tree.matches(plan, state, false)
+	tree.draft = plan
+	return tree.matches(plan, state, whole)
 }
 
 func (e *PromotionEngine) removePreparedCopy(ctx context.Context, p *Promotion) error {
@@ -176,10 +200,7 @@ func (e *PromotionEngine) removePreparedCopy(ctx context.Context, p *Promotion) 
 		}
 		return err
 	}
-	if err := writeStageJSON(p, stageManifestFilename, &tree.stageManifest, e.stageHooks); err != nil {
-		return err
-	}
-	state := &stageState{StagePath: tree.StagePath, StageID: tree.identity, Removing: true, TempName: uuid.NewString()}
+	state := &stageState{StagePath: tree.StagePath, StageID: tree.identity, Removal: &tree.stageManifest, TempName: uuid.NewString()}
 	if err := writeStageJSON(p, stageStateFilename, state, e.stageHooks); err != nil {
 		return err
 	}
