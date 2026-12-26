@@ -107,7 +107,7 @@ func TestFailedDispatchCancelsItsJob(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newCanceledRun(t, 1)
 			tc.arrange(f)
-			if _, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID); !errors.Is(err, tc.want) {
+			if _, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID, nil); !errors.Is(err, tc.want) {
 				t.Fatalf("dispatch = %v, want %v", err, tc.want)
 			}
 			jobs := f.queue.jobs()

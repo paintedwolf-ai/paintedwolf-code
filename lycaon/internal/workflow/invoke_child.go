@@ -118,14 +118,22 @@ func (m *Children) InvokeChild(ctx context.Context, parentRunID string, spec wor
 		if varsErr != nil {
 			return nil, fmt.Errorf("read parent workflow request: %w", varsErr)
 		}
-		inherited := strings.TrimSpace(childManifest.Request.Default)
+		var inherited, source string
 		if parentRequest, ok := runstate.RequestStateFromVars(parentVars); ok && strings.TrimSpace(parentRequest.Text) != "" {
-			inherited = parentRequest.Text
+			inherited = strings.TrimSpace(parentRequest.Text)
+			source = "inherited"
+		} else if fallback := strings.TrimSpace(childManifest.Request.Default); fallback != "" {
+			inherited = fallback
+			source = "default"
 		}
-		if m.ScreenRequest != nil {
-			inherited = m.ScreenRequest(ctx, parent.SessionID, inherited)
+		if inherited != "" {
+			if m.ScreenRequest != nil {
+				inherited = m.ScreenRequest(ctx, parent.SessionID, inherited)
+			}
+			vars = runstate.SetRequestState(vars, childManifest.Request, runstate.RequestStatusResolved, inherited, source, 1, true)
+		} else {
+			vars = runstate.InitializeRequestVars(vars, childManifest.Request, "", false)
 		}
-		vars = runstate.SetRequestState(vars, childManifest.Request, runstate.RequestStatusResolved, inherited, "inherited", 1, true)
 	}
 	vars = runstate.SaveBaselinePosture(vars, sess.Posture)
 	terminalSink := false

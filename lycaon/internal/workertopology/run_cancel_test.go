@@ -238,7 +238,7 @@ func TestEndOfARunBesideADispatchLeavesNothing(t *testing.T) {
 			eachEnd(t, func(t *testing.T, end func(*canceledRun)) {
 				f := newCanceledRun(t, 2)
 				moment.arrest(f, func() { end(f) })
-				_, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID)
+				_, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID, nil)
 				if moment.name == "released" {
 					testutil.FailErr(t, "dispatch", err)
 					end(f)
@@ -246,7 +246,7 @@ func TestEndOfARunBesideADispatchLeavesNothing(t *testing.T) {
 					t.Error("the dispatch for a canceled run reports success")
 				}
 				f.requireNothingLeft()
-				if _, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[1].ID); err == nil {
+				if _, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[1].ID, nil); err == nil {
 					t.Error("a canceled run still dispatches")
 				}
 				f.requireNothingLeft()
@@ -264,7 +264,7 @@ func TestDispatchBetweenTheStepsOfACancelLeavesNothing(t *testing.T) {
 		f.stop.between = func() { close(cleaning); <-dispatched }
 		go func() {
 			defer close(dispatched)
-			_, _ = f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID)
+			_, _ = f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID, nil)
 		}()
 		<-asked
 		end(f)
@@ -312,7 +312,7 @@ func TestEndedRunTakesNoWorkers(t *testing.T) {
 func TestEndedRunTakesNoFurtherRound(t *testing.T) {
 	eachEnd(t, func(t *testing.T, end func(*canceledRun)) {
 		f := newCanceledRun(t, 1)
-		unit, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID)
+		unit, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID, nil)
 		testutil.FailErr(t, "dispatch", err)
 		testdbseed.InsertChildSession(t, f.sqlDB, "exploring", f.run.SessionID)
 		testutil.FailErr(t, "bind the child", f.sql.SetChildSessionID(t.Context(), unit.JobID, "exploring"))
@@ -360,7 +360,7 @@ func TestFailedCleanupOfACanceledRunIsFinished(t *testing.T) {
 		} {
 			t.Run(next.name, func(t *testing.T) {
 				f := newCanceledRun(t, 2)
-				_, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID)
+				_, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID, nil)
 				testutil.FailErr(t, "dispatch", err)
 				f.stop.broken = errors.New("store unavailable")
 				end(f)
@@ -443,7 +443,7 @@ func TestCanceledRunTakesNoStageResult(t *testing.T) {
 // A cancel is one write: when a part of it fails, the run and its jobs go on.
 func TestCancelThatCannotBeWrittenCancelsNothing(t *testing.T) {
 	f := newCanceledRun(t, 1)
-	unit, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID)
+	unit, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID, nil)
 	testutil.FailErr(t, "dispatch", err)
 	_, err = f.sqlDB.ExecContext(t.Context(), `CREATE TRIGGER refuse_cleanup BEFORE INSERT ON workflow_teardown_operations BEGIN SELECT RAISE(ABORT, 'store unavailable'); END`)
 	testutil.FailErr(t, "break the write", err)

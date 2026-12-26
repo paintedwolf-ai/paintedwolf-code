@@ -401,44 +401,23 @@ func (o *OrchestratorImpl) runPipeline(ctx context.Context, req RunRequest, wf *
 	if err != nil {
 		return nil, err
 	}
-	if err := o.markCompletedPipelineStages(ctx, stages, state); err != nil {
-		return nil, err
-	}
 
-	for len(state.completed) < len(stages) {
-		if state.workflowRunID != "" {
-			if _, err := o.ensurePipelineBatch(ctx, req, batchID, sessionID, projectDir, stages, state); err != nil {
-				return nil, err
-			}
-			if len(state.completed) >= len(stages) {
-				break
-			}
+	for {
+		if _, err := o.ensurePipelineBatch(ctx, req, batchID, sessionID, projectDir, stages, state); err != nil {
+			return nil, err
+		}
+		if err := o.markCompletedPipelineStages(ctx, stages, state); err != nil {
+			return nil, err
+		}
+		if len(state.completed) >= len(stages) {
+			break
 		}
 		ready := readyPipelineStages(stages, state.completed)
 		if len(ready) == 0 {
 			return nil, newRunFailure(RunFailureCodePipelineStalled, "", fmt.Errorf("pipeline stalled with no ready stages"))
 		}
-		results, err := o.executePipelineWave(ctx, req, batchID, ready, state)
-		if err != nil {
+		if _, err := o.executePipelineWave(ctx, req, batchID, ready, state); err != nil {
 			return nil, err
-		}
-		waveOutputs := make(map[string]string, len(results))
-		waveWorkers := make(map[string]string, len(results))
-		for _, result := range results {
-			state.outputs[result.stage] = result.output
-			state.completed[result.stage] = true
-			waveOutputs[result.stage] = result.output
-			if result.workerID != "" {
-				waveWorkers[result.stage] = result.workerID
-			}
-		}
-		if o.workflows != nil && state.workflowRunID != "" && len(waveOutputs) > 0 {
-			if err := o.workflows.Topology.RecordTopologyStages(ctx, state.workflowRunID, waveOutputs, waveWorkers, ""); err != nil {
-				return nil, err
-			}
-			if err := o.advanceAfterTopologyRecord(ctx, state.workflowRunID); err != nil {
-				return nil, err
-			}
 		}
 		o.refreshRunPhase(ctx, state)
 	}
@@ -707,7 +686,7 @@ func (o *OrchestratorImpl) executePipelineStage(
 			if err := o.assertWorkflowRunnable(ctx, state.workflowRunID); err != nil {
 				return pipelineStageResult{}, err
 			}
-			if _, err := o.workers.DispatchUnit(ctx, batchID, unitID); err != nil {
+			if _, err := o.workers.DispatchUnit(ctx, batchID, unitID, nil); err != nil {
 				return pipelineStageResult{}, err
 			}
 		case api.LegStatusComplete:

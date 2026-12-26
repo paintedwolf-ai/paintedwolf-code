@@ -46,7 +46,7 @@ func (f *canceledRun) resume() {
 
 func (f *canceledRun) dispatch() string {
 	f.t.Helper()
-	unit, err := f.rt.DispatchUnit(f.t.Context(), f.batch.ID, f.units[0].ID)
+	unit, err := f.rt.DispatchUnit(f.t.Context(), f.batch.ID, f.units[0].ID, nil)
 	testutil.FailErr(f.t, "dispatch", err)
 	return unit.JobID
 }

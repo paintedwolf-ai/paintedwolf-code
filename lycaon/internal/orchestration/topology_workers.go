@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,6 +22,7 @@ type TopologyBatch struct {
 	SessionID       string
 	ProjectID       string
 	WorkspacePath   string
+	WorkspaceMode   WorkspaceMode
 	Task            string
 	Pattern         TopologyPattern
 	WorkflowID      string
@@ -55,7 +57,7 @@ type TopologyWorkers interface {
 	GetUnit(ctx context.Context, batchID, unitID string) (*TopologyUnit, error)
 	ListUnits(ctx context.Context, batchID string) ([]TopologyUnit, error)
 	UpdateUnit(ctx context.Context, batchID string, unit TopologyUnit) error
-	DispatchUnit(ctx context.Context, batchID, unitID string) (*TopologyUnit, error)
+	DispatchUnit(ctx context.Context, batchID, unitID string, binding *workspace.Binding) (*TopologyUnit, error)
 }
 
 // RunWorkerStore reads the statuses of workers bound to a workflow run.

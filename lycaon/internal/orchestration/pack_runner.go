@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -77,7 +78,7 @@ func (o *OrchestratorImpl) runPack(ctx context.Context, req RunRequest, wf *work
 	}
 	defer o.destroyBindings(ctx, bindings)
 
-	if err := o.dispatchPackUnitsParallel(ctx, batchID, unitIDs, state.workflowRunID); err != nil {
+	if err := o.dispatchPackUnitsParallel(ctx, batchID, unitIDs, state.workflowRunID, TopologyRequiresIsolation(req.Topology), bindings); err != nil {
 		return nil, err
 	}
 
@@ -139,6 +140,7 @@ func (o *OrchestratorImpl) setupPackBatch(
 		SessionID:       sessionID,
 		ProjectID:       projectID,
 		WorkspacePath:   projectDir,
+		WorkspaceMode:   req.Topology.WorkspaceMode,
 		Task:            task,
 		Pattern:         TopologyPack,
 		Status:          TopologyBatchActive,
@@ -168,6 +170,8 @@ func (o *OrchestratorImpl) dispatchPackUnitsParallel(
 	batchID string,
 	unitIDs []string,
 	workflowRunID string,
+	isolated bool,
+	bindings map[string]*workspace.Binding,
 ) error {
 	var wg sync.WaitGroup
 	errCh := make(chan error, len(unitIDs))
@@ -183,7 +187,7 @@ func (o *OrchestratorImpl) dispatchPackUnitsParallel(
 				observability.LogRecoveredPanic("orchestration.pack_unit", r, "unit_id", unitID)
 				errCh <- fmt.Errorf("unit %s panicked: %v", unitID, r)
 			}()
-			if err := o.dispatchPendingUnit(ctx, batchID, unitID, workflowRunID); err != nil {
+			if err := o.dispatchPendingUnit(ctx, batchID, unitID, workflowRunID, isolated, bindings[unitID]); err != nil {
 				errCh <- err
 			}
 		}(unitID)

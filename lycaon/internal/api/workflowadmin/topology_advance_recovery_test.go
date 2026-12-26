@@ -27,6 +27,7 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -38,7 +39,7 @@ type recordingTopologyWorkers struct {
 	order             []string
 }
 
-func (r *recordingTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
+func (r *recordingTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitID string, _ *workspace.Binding) (*orchestration.TopologyUnit, error) {
 	unit, err := r.GetUnit(ctx, batchID, unitID)
 	if err != nil {
 		return nil, err
@@ -942,4 +943,69 @@ func TestHeldWakeSuppressedWhenRunAdvancesAndReturnsBeforeDelivery(t *testing.T)
 	if gotPrompted {
 		t.Fatal("expected delayed held wake from earlier visit to be suppressed")
 	}
+}
+
+type reenterBeforeMarkReleaseOrchestrator struct {
+	orchestration.Orchestrator
+	onFirstReturn func(context.Context)
+	runs          int
+	mu            sync.Mutex
+	secondDone    chan struct{}
+}
+
+func (o *reenterBeforeMarkReleaseOrchestrator) Run(ctx context.Context, req orchestration.RunRequest) (*orchestration.RunResult, error) {
+	o.mu.Lock()
+	o.runs++
+	n := o.runs
+	o.mu.Unlock()
+	if n == 1 {
+		if o.onFirstReturn != nil {
+			o.onFirstReturn(ctx)
+		}
+		return &orchestration.RunResult{}, nil
+	}
+	res, err := o.Orchestrator.Run(ctx, req)
+	if n == 2 {
+		close(o.secondDone)
+	}
+	return res, err
+}
+
+func TestStartOrchestratedTopologyRestartsWhenPhaseReenteredBeforeMarkRelease(t *testing.T) {
+	ctx := t.Context()
+	f := newTopologyAdvanceFixture(t, "")
+	wfMgr := f.handler.RunControl.Workflows
+	sess := f.sess
+
+	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
+		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "reenter before mark release",
+	})
+	testutil.FailErr(t, "StartHuman bugbash", err)
+
+	secondDone := make(chan struct{})
+	wrapper := &reenterBeforeMarkReleaseOrchestrator{
+		Orchestrator: f.handler.Topology.Orchestrator,
+		secondDone:   secondDone,
+	}
+	wrapper.onFirstReturn = func(rCtx context.Context) {
+		// Re-entry start arrives while the first run still holds its active mark:
+		// this call returns silently, and the first run must re-read after releaseMark.
+		cur, getErr := wfMgr.Store.Runs.Get(rCtx, run.ID)
+		if getErr == nil && cur != nil {
+			f.handler.Topology.StartOrchestratedTopologyForRun(rCtx, sess.ID, cur)
+		}
+	}
+	f.handler.Topology.Orchestrator = wrapper
+
+	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
+
+	select {
+	case <-secondDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for StartOrchestratedTopologyForRun to restart after mark release")
+	}
+	testutil.WaitFor(t, "restarted run advances to expand", func() bool {
+		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
+		return getErr == nil && cur != nil && cur.CurrentPhase == "expand"
+	})
 }

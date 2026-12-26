@@ -24,6 +24,7 @@ import (
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/internal/workflow/workflowtest"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -180,11 +181,11 @@ func (w *supervisorPauseWorkers) CreateBatch(ctx context.Context, batch orchestr
 	return created, createdUnits, nil
 }
 
-func (w *supervisorPauseWorkers) DispatchUnit(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
+func (w *supervisorPauseWorkers) DispatchUnit(ctx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error) {
 	if w.onDispatch != nil {
 		return w.onDispatch(ctx, batchID, unitID)
 	}
-	return w.TopologyWorkers.DispatchUnit(ctx, batchID, unitID)
+	return w.TopologyWorkers.DispatchUnit(ctx, batchID, unitID, binding)
 }
 
 func TestSupervisorPauseResumeAndRestartReusesWorkers(t *testing.T) {

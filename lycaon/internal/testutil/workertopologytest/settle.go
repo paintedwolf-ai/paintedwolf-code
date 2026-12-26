@@ -7,12 +7,19 @@ import (
 
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // DispatchAndSettle drives a topology job through an isolated fixture queue.
 func DispatchAndSettle(ctx context.Context, topology orchestration.TopologyWorkers, queue worker.WorkerQueue, tasks worker.WorkerTasks, batchID, unitID string, result api.WorkerResult) (*orchestration.TopologyUnit, error) {
-	unit, err := topology.DispatchUnit(ctx, batchID, unitID)
+	return DispatchAndSettleInWorkspace(ctx, topology, queue, tasks, batchID, unitID, nil, result)
+}
+
+// DispatchAndSettleInWorkspace drives a topology job with an explicit workspace
+// binding through an isolated fixture queue.
+func DispatchAndSettleInWorkspace(ctx context.Context, topology orchestration.TopologyWorkers, queue worker.WorkerQueue, tasks worker.WorkerTasks, batchID, unitID string, binding *workspace.Binding, result api.WorkerResult) (*orchestration.TopologyUnit, error) {
+	unit, err := topology.DispatchUnit(ctx, batchID, unitID, binding)
 	if err != nil {
 		return nil, err
 	}
