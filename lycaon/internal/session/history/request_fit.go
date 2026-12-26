@@ -96,6 +96,7 @@ func (m *Service) prepareRequestBuild(
 		tailDim:         appliedView.tailDim,
 		work:            appliedView.work,
 		workDim:         appliedView.workDim,
+		shortenedOrds:   appliedView.shortenedOrds,
 		canonicalSource: canonicalSource,
 	}
 	if build.tail.ord == 0 && m != nil && sess != nil {

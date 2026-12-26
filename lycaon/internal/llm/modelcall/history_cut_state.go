@@ -67,6 +67,7 @@ type HistoryCutState struct {
 	Omissions                   []HistoryOmissionInterval
 	Notices                     []HistoryCoverageNoticeState
 	Summaries                   []HistorySummaryState
+	ShortenedOrds               []int64
 	RetainedDigests             map[int64][sha256.Size]byte
 	LastRetainedOrd             int64
 	MaxCanonicalOrd             int64
@@ -80,6 +81,7 @@ func (s HistoryCutState) Clone() HistoryCutState {
 	out.Omissions = slices.Clone(s.Omissions)
 	out.Notices = slices.Clone(s.Notices)
 	out.Summaries = slices.Clone(s.Summaries)
+	out.ShortenedOrds = slices.Clone(s.ShortenedOrds)
 	out.RetainedDigests = maps.Clone(s.RetainedDigests)
 	return out
 }
@@ -350,6 +352,7 @@ func appendCutoffAdvanceReceipts(
 	rev string,
 	note func(reason, dim string),
 ) []PromptChangeReceipt {
+	newlyShortened := newlyShortenedOrds(prev.ShortenedOrds, cur.ShortenedOrds)
 	if cur.BodiesOrd > prev.BodiesOrd {
 		from := max(int64(1), prev.BodiesOrd+1)
 		receipts = append(receipts, PromptChangeReceipt{
@@ -367,7 +370,7 @@ func appendCutoffAdvanceReceipts(
 		through := cur.FitOrd - 1
 		if through >= from {
 			receipts = appendRangeReceiptsExcluding(
-				receipts, from, through, cur.RetainedDigests,
+				receipts, from, through, cur.RetainedDigests, newlyShortened,
 				ReceiptFitCutoffAdvanced, HistoryCutChangeFitAdvanced, rev,
 			)
 		}
@@ -378,7 +381,7 @@ func appendCutoffAdvanceReceipts(
 		through := cur.WorkingSetOrd - 1
 		if through >= from {
 			receipts = appendRangeReceiptsExcluding(
-				receipts, from, through, cur.RetainedDigests,
+				receipts, from, through, cur.RetainedDigests, newlyShortened,
 				ReceiptWorkingSetAdvanced, HistoryCutChangeWorkAdvanced, rev,
 			)
 		}
@@ -389,7 +392,7 @@ func appendCutoffAdvanceReceipts(
 		through := cur.TailOrd - 1
 		if through >= from {
 			receipts = appendRangeReceiptsExcluding(
-				receipts, from, through, cur.RetainedDigests,
+				receipts, from, through, cur.RetainedDigests, newlyShortened,
 				ReceiptTailCutoffAdvanced, HistoryCutChangeTailAdvanced, rev,
 			)
 		}
@@ -398,19 +401,45 @@ func appendCutoffAdvanceReceipts(
 	return receipts
 }
 
+func newlyShortenedOrds(prev, cur []int64) map[int64]bool {
+	if len(cur) == 0 {
+		return nil
+	}
+	var prevSet map[int64]bool
+	if len(prev) > 0 {
+		prevSet = make(map[int64]bool, len(prev))
+		for _, ord := range prev {
+			prevSet[ord] = true
+		}
+	}
+	var out map[int64]bool
+	for _, ord := range cur {
+		if ord <= 0 || prevSet[ord] {
+			continue
+		}
+		if out == nil {
+			out = make(map[int64]bool)
+		}
+		out[ord] = true
+	}
+	return out
+}
+
 // appendRangeReceiptsExcluding appends disjoint receipts covering [from..through]
 // while skipping any ordinal still retained in the current request (such as a
-// preserved user intent row inside an evicted tail range).
+// preserved user intent row inside an evicted tail range), except ordinals that
+// were newly shortened in place by this cut.
 func appendRangeReceiptsExcluding(
 	receipts []PromptChangeReceipt,
 	from, through int64,
 	retained map[int64][sha256.Size]byte,
+	newlyShortened map[int64]bool,
 	kind PromptChangeReceiptKind,
 	reason, rev string,
 ) []PromptChangeReceipt {
 	var excluded []int64
 	for ord := range retained {
-		if ord >= from && ord <= through {
+		if ord >= from && ord <= through && !newlyShortened[ord] {
 			excluded = append(excluded, ord)
 		}
 	}
