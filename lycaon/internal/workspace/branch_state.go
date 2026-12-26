@@ -61,14 +61,19 @@ func BranchWorkspaceState(root string) (BranchState, error) {
 	} else {
 		state.WorkspaceStateSnapshot = snapshotFromJobMeta(root, meta)
 	}
-	switch {
-	case !present && meta.LastPublishedCheckpointID == "":
-		state.Availability = BranchLost
-	case !present:
+	// A released mount can leave its directory behind. A still-mounted
+	// view or a failed inspection cannot be counted as an eviction.
+	if present && !meta.SnapshotComplete {
+		if err := RefuseMountedBranch(root); err != nil {
+			return BranchState{}, err
+		}
+	}
+	if !present || !meta.SnapshotComplete {
 		state.Availability = BranchEvicted
-	case !meta.SnapshotComplete:
-		state.Availability = BranchUnknown
-	default:
+		if meta.LastPublishedCheckpointID == "" {
+			state.Availability = BranchLost
+		}
+	} else {
 		state.layout, err = layoutFromJobMeta(meta)
 		if err != nil {
 			return BranchState{}, err
