@@ -918,7 +918,7 @@ func TestSupersededPhaseWorkerKeepsChangesDecidable(t *testing.T) {
 				settleWithChanges := func() {
 					comp, err := h.svcs.Queue.store.CompleteJob(
 						ctx, jobID, api.WorkerResult{Status: "complete", Summary: "edited main.go"},
-						claimed.ClaimToken, api.WorkerMergeStatusPending, false, "", "chk-"+jobID, "",
+						claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-"+jobID, "",
 					)
 					testutil.FailErr(t, "CompleteJob", err)
 					if !comp.Committed {
