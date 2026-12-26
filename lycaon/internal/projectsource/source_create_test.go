@@ -126,11 +126,18 @@ func TestCreateProjectSourceEntryJail(t *testing.T) {
 				t.Fatalf("%s %q err = %v, want ErrSourcePathDenied", kind, path, err)
 			}
 		}
-		for _, path := range []string{"", "   "} {
-			_, err := createProjectSourceEntry(p, SourceEntryCreateRequest{Path: path, Kind: kind})
-			if !errors.Is(err, ErrSourcePathInvalid) {
-				t.Fatalf("%s empty path err = %v, want ErrSourcePathInvalid", kind, err)
-			}
+		_, err := createProjectSourceEntry(p, SourceEntryCreateRequest{Path: "", Kind: kind})
+		if !errors.Is(err, ErrSourcePathInvalid) {
+			t.Fatalf("%s empty path err = %v, want ErrSourcePathInvalid", kind, err)
+		}
+		name := "   "
+		if kind == SourceEntryFolder {
+			name = "  "
+		}
+		got, err := createProjectSourceEntry(p, SourceEntryCreateRequest{Path: name, Kind: kind})
+		testutil.FailErr(t, "create whitespace name", err)
+		if got != name {
+			t.Fatalf("created %s at %q, want %q", kind, got, name)
 		}
 	}
 }

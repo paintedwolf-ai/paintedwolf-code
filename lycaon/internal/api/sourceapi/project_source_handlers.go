@@ -310,7 +310,7 @@ func (s *Workspace) HandleGetProjectSourceRaw(w http.ResponseWriter, r *http.Req
 	}
 	q := r.URL.Query()
 	req := projectsource.SourceReadRequest{
-		Path:   strings.TrimSpace(q.Get("path")),
+		Path:   q.Get("path"),
 		RootID: strings.TrimSpace(q.Get("root_id")),
 	}
 	p, err := s.resolveSourceReadAddress(r, p, &req)
@@ -380,7 +380,7 @@ func sourceTreeCursorScope(p *project.Project, rootID, dir string) string {
 	for _, root := range p.Roots {
 		fmt.Fprintf(&signature, "%s\x00%s\x00", root.ID, filepath.Clean(root.Path))
 	}
-	return strings.TrimSpace(p.ID) + "\x00" + signature.String() + "\x00" + strings.TrimSpace(rootID) + "\x00" + strings.TrimSpace(dir)
+	return strings.TrimSpace(p.ID) + "\x00" + signature.String() + "\x00" + strings.TrimSpace(rootID) + "\x00" + dir
 }
 
 func (s *Workspace) WriteProjectSourceError(w http.ResponseWriter, r *http.Request, err error) {

@@ -292,7 +292,6 @@ func classifyDivergence(ch layeredfs.ChangeEntry, renameOrigins map[layeredfs.Qu
 }
 
 func matchesPrefix(rel, prefix string) bool {
-	prefix = strings.Trim(strings.TrimSpace(prefix), "/")
 	if prefix == "" || prefix == "." {
 		return true
 	}

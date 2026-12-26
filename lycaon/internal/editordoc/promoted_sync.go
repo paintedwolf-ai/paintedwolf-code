@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/documentcore"
@@ -84,15 +83,20 @@ func (s *Service) HoldPromotedDocuments(ctx context.Context, p *project.Project,
 func (f filesystemSynchronizer) holdPromotedDocuments(ctx context.Context, p *project.Project, refs []PathRef) (PromotedDocumentHold, error) {
 	s := f.s
 	hold := &promotedDocumentHold{service: s, project: p}
-	s.ops.RLock()
-	defer s.ops.RUnlock()
 	seen := make(map[PathRef]struct{}, len(refs))
 	for _, ref := range refs {
-		ref = PathRef{RootID: strings.TrimSpace(ref.RootID), Path: strings.TrimSpace(ref.Path)}
-		if _, dup := seen[ref]; dup || ref.RootID == "" || ref.Path == "" {
+		ref.RootID = strings.TrimSpace(ref.RootID)
+		if ref.RootID == "" || ref.Path == "" {
 			continue
 		}
+		if _, dup := seen[ref]; dup {
+			return nil, ErrOperationConflict
+		}
 		seen[ref] = struct{}{}
+	}
+	s.ops.RLock()
+	defer s.ops.RUnlock()
+	for ref := range seen {
 		d, err := s.store.GetByIdentity(ctx, p.ID, p.BranchForRoot(ref.RootID), ref.RootID, ref.Path)
 		if errors.Is(err, ErrNotFound) {
 			continue
@@ -131,7 +135,7 @@ func (h *promotedDocumentHold) Stage(ctx context.Context, syncs []PromotedDocume
 	targets := make([]target, 0, len(syncs))
 	ids := make([]string, 0, len(syncs))
 	for _, req := range syncs {
-		id, ok := byRef[PathRef{RootID: strings.TrimSpace(req.RootID), Path: strings.TrimSpace(req.Path)}]
+		id, ok := byRef[PathRef{RootID: strings.TrimSpace(req.RootID), Path: req.Path}]
 		if !ok || req.Deleted {
 			continue
 		}
@@ -141,7 +145,6 @@ func (h *promotedDocumentHold) Stage(ctx context.Context, syncs []PromotedDocume
 	if len(targets) == 0 {
 		return nil
 	}
-	sort.Strings(ids)
 	s.ops.RLock()
 	h.unlockOps = s.ops.RUnlock
 	h.unlockDocs = s.lockDocuments(ids)
@@ -233,7 +236,7 @@ func (f filesystemSynchronizer) stagePromotedDocument(ctx context.Context, p *pr
 		return nil, PromotedDocumentResult{}, err
 	}
 	ref := PathRef{RootID: d.RootID, Path: d.Path}
-	if ref.RootID != strings.TrimSpace(req.RootID) || ref.Path != strings.TrimSpace(req.Path) {
+	if ref.RootID != strings.TrimSpace(req.RootID) || ref.Path != req.Path {
 		return nil, PromotedDocumentResult{}, nil
 	}
 	read, err := readDocumentSource(p, d)

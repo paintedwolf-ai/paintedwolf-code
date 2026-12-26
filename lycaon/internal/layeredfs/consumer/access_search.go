@@ -230,7 +230,7 @@ func (e *Engine) SearchWorkspace(ctx context.Context, req SearchRequest) (Search
 	if err != nil {
 		return SearchResult{}, err
 	}
-	prefix := strings.Trim(strings.TrimSpace(req.PathPrefix), "/")
+	prefix := strings.Trim(req.PathPrefix, "/")
 	ckptID := strings.TrimSpace(req.CheckpointID)
 	res := SearchResult{Coverage: CoverageComplete, VisibilityFacts: e.VisibilityFacts()}
 	var idxRes SourceIndexResult
