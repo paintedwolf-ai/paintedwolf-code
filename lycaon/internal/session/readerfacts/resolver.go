@@ -161,10 +161,11 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 	if err != nil {
 		return Observation{}, fmt.Errorf("reader facts: workspace roots: %w", err)
 	}
-	branchRoot, source, err := src.Workspaces.PromptSource(ctx, sess)
+	task, err := src.Workspaces.PromptJob(ctx, sess)
 	if err != nil {
 		return Observation{}, fmt.Errorf("reader facts: worker workspace: %w", err)
 	}
+	branchRoot, source := workerworkspace.PromptSource(sess, task)
 	obs := Observation{
 		Session:               sess,
 		Catalog:               catalog,

@@ -11,9 +11,9 @@ import (
 )
 
 // GetLatestByChildSessionID returns the newest run for a child session.
-func (q *SQLQueue) GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool) {
+func (q *SQLQueue) GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool, error) {
 	if q == nil || q.store == nil {
-		return nil, false
+		return nil, false, errors.New("worker queue not configured")
 	}
 	return q.store.GetLatestByChildSessionID(ctx, childSessionID)
 }

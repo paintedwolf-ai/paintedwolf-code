@@ -72,7 +72,7 @@ type WorkerQueue interface {
 	ListByWorkspacePath(ctx context.Context, workspacePath string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	Get(jobID string) (*api.WorkerTask, bool)
 	ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
-	GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool)
+	GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool, error)
 	SetChildSessionID(ctx context.Context, jobID, childSessionID string) error
 	PublishWorkerProgress(ctx context.Context, workerJobID string, snap workerprogress.Snapshot, checkpoint bool) error
 	RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error)

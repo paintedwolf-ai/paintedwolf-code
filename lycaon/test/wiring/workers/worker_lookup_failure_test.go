@@ -7,10 +7,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -18,6 +20,7 @@ import (
 type failFirstWorkspaceTaskRead struct {
 	*worker.SQLQueue
 	job   string
+	fault error
 	reads int
 }
 
@@ -25,7 +28,7 @@ func (r *failFirstWorkspaceTaskRead) ReadTask(ctx context.Context, id string) (*
 	if id == r.job {
 		r.reads++
 		if r.reads == 1 {
-			return nil, false, errors.New("fixture worker task lookup unavailable")
+			return nil, false, r.fault
 		}
 	}
 	return r.SQLQueue.ReadTask(ctx, id)
@@ -42,7 +45,7 @@ func TestWorkerTaskLookupFailureStopsReadScopedTurn(t *testing.T) {
 	if task == nil || task.EffectiveScope().Mode != api.TaskScopeModeRead {
 		t.Fatal("expected a claimed read-scoped task")
 	}
-	reader := &failFirstWorkspaceTaskRead{SQLQueue: q, job: task.ID}
+	reader := &failFirstWorkspaceTaskRead{SQLQueue: q, job: task.ID, fault: errors.New("fixture worker task lookup unavailable")}
 	f.h.Sessions.Manager.Workers.Workspaces.SetTasks(reader)
 	_, runErr := wiring.WiringWorkerExecutor(f.h).Execute(f.ctx, *task, worker.RunContextForTask(*task, f.dir))
 	if runErr == nil || reader.reads != 1 {
@@ -66,24 +69,34 @@ func TestWorkerTaskLookupFailureStopsReadScopedTurn(t *testing.T) {
 }
 
 type instructionReads struct {
-	task  *api.WorkerTask
+	fail  string
 	fault error
 }
 
-func (r *instructionReads) GetLatestByChildSessionID(context.Context, string) (*api.WorkerTask, bool) {
-	return r.task, true
+func (r *instructionReads) read(name string) error {
+	if name != r.fail {
+		return nil
+	}
+	r.fail = ""
+	return r.fault
 }
 
-func (r *instructionReads) PhaseForRun(context.Context, string) (string, error) {
-	if r.fault != nil {
-		err := r.fault
-		r.fault = nil
-		return "", err
-	}
-	return "execute", nil
+func (r *instructionReads) Self(context.Context, workerrecords.Actor) (workerrecords.Worker, error) {
+	return workerrecords.Worker{WorkflowRunID: "run", WorkflowWorkID: "survey", Criteria: []string{"inspect"}}, r.read("record")
+}
+
+func (r *instructionReads) Get(context.Context, string) (*api.WorkflowRun, error) {
+	return &api.WorkflowRun{WorkflowID: "implement", CurrentPhase: "execute"}, r.read("workflow")
 }
 
 func TestWorkerInstructionReadStopsBeforeModel(t *testing.T) {
+	for _, name := range []string{"task", "record", "review", "workflow"} {
+		t.Run(name, func(t *testing.T) { checkInstructionRead(t, name) })
+	}
+}
+
+func checkInstructionRead(t *testing.T, name string) {
+	t.Helper()
 	ctx := t.Context()
 	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
 		{Pattern: ".", Text: wiring.MockWorkerCompletionJSON("complete", "Surveyed.", []string{"survey"})},
@@ -106,13 +119,16 @@ func TestWorkerInstructionReadStopsBeforeModel(t *testing.T) {
 		return task
 	}
 	task := claim()
-	fault := errors.New("workflow read unavailable")
-	copyTask := *task
-	copyTask.WorkflowRunID = "run"
-	reads := &instructionReads{task: &copyTask, fault: fault}
+	fault := errors.New("instruction storage unavailable")
+	reads := &instructionReads{fail: name, fault: fault}
 	loader := h.Workers.ContextLoader
-	loader.Tasks, loader.Runs = reads, reads
-	loader.WorkflowIDForRun = func(context.Context, string) string { return "implement" }
+	loader.Records, loader.Runs = reads, reads
+	if name == "task" {
+		h.Sessions.Manager.Workers.Workspaces.SetTasks(&failFirstWorkspaceTaskRead{SQLQueue: q, job: id, fault: fault})
+	}
+	loader.ReviewSubject = func(context.Context, string) (string, string, bool, error) {
+		return "builder", "result", true, reads.read("review")
+	}
 	exec := wiring.WiringWorkerExecutor(h)
 	_, err = exec.Execute(ctx, *task, worker.RunContextForTask(*task, dir))
 	if !errors.Is(err, workerworkspace.ErrTaskUnread) || !errors.Is(err, fault) || len(rec.AllRequests()) != 0 {
@@ -128,5 +144,10 @@ func TestWorkerInstructionReadStopsBeforeModel(t *testing.T) {
 	testutil.FailErr(t, "execute repaired job", err)
 	if len(rec.AllRequests()) == 0 {
 		t.Fatal("no request after repair")
+	}
+	leg, err := loader.BuildWorkerPromptContext(workercontext.WithJob(ctx, id), child.ID, child)
+	testutil.FailErr(t, "read repaired instructions", err)
+	if leg.LegID != "survey" || leg.PhaseID != "execute" || leg.WorkflowID != "implement" || leg.ReviewWorker != "builder" || leg.ReviewHandle != "result" || len(leg.CompletionCriteria) != 1 {
+		t.Fatalf("incomplete repaired leg %+v", leg)
 	}
 }

@@ -205,7 +205,7 @@ func TestWorkerPromptUsesOneJobObservation(t *testing.T) {
 		t.Errorf("loading observations=%d err=%v", jobs.reads, err)
 	}
 	jobs.err, jobs.reads = nil, 0
-	jobs.task = &api.WorkerTask{ID: id, WorkspaceRoot: dir, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
+	jobs.task = &api.WorkerTask{ID: id, ParentSessionID: parent.ID, ChildSessionID: child.ID, WorkspaceRoot: dir, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
 	obs, err := m.ReaderFacts.Observe(ctx, child)
 	testutil.FailErr(t, "observe repaired task", err)
 	if jobs.reads != 1 || obs.BranchRoot != dir || !obs.OnWorkerBranch || !obs.PythonSource.OnBranch || obs.PythonSource.ReadOnly {

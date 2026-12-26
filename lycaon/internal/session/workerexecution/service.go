@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
@@ -71,7 +70,6 @@ type Service struct {
 	router         *llm.StaticModelRouter
 	limits         Limits
 	prompts        prompts.PromptTemplateEngine
-	workerContext  assembly.WorkerContextBuilder
 	workflowHints  *guidance.HintConfig
 	WorkspaceCheck workercompletion.WorkspaceChangeChecker
 	pipeline       *oar.GuardPipeline
@@ -129,8 +127,7 @@ func (m *Service) NextRequestReader(ctx context.Context, sessionID string, histo
 	}
 	return m.requestReader(ctx, sess, history)
 }
-func (m *Service) SetContext(context assembly.WorkerContextBuilder) { m.workerContext = context }
-func (m *Service) SetDecisions(decisions Decisions)                 { m.decisions = decisions }
+func (m *Service) SetDecisions(decisions Decisions) { m.decisions = decisions }
 func (m *Service) SetEvaluation(check workercompletion.WorkspaceChangeChecker, hints *guidance.HintConfig, pipeline *oar.GuardPipeline) {
 	m.WorkspaceCheck = check
 	m.workflowHints = hints

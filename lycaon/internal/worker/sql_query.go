@@ -185,6 +185,10 @@ func (s *SQLStore) getTask(ctx context.Context, id string) (*api.WorkerTask, boo
 
 func (s *SQLStore) readTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
 	row, err := s.queries.GetWorkerJob(ctx, id)
+	return s.taskFromLookup(ctx, row, err)
+}
+
+func (s *SQLStore) taskFromLookup(ctx context.Context, row db.WorkerJobs, err error) (*api.WorkerTask, bool, error) {
 	if db.IsNoRows(err) {
 		return nil, false, nil
 	}
@@ -199,18 +203,11 @@ func (s *SQLStore) readTask(ctx context.Context, id string) (*api.WorkerTask, bo
 }
 
 // GetLatestByChildSessionID returns the newest run for a child session.
-func (s *SQLStore) GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool) {
+func (s *SQLStore) GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool, error) {
 	childSessionID = strings.TrimSpace(childSessionID)
 	if childSessionID == "" {
-		return nil, false
+		return nil, false, errors.New("worker child session required")
 	}
 	row, err := s.queries.GetLatestWorkerJobByChildSession(ctx, db.NullString(childSessionID))
-	if err != nil {
-		return nil, false
-	}
-	task, err := s.jobs.FromRow(ctx, s.db, row)
-	if err != nil {
-		return nil, false
-	}
-	return task, true
+	return s.taskFromLookup(ctx, row, err)
 }

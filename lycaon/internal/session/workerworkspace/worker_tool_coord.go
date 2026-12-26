@@ -142,22 +142,33 @@ func (m *Service) readTask(ctx context.Context, jobID string) (*api.WorkerTask, 
 	return task, nil
 }
 
-// PromptSource observes the active job without claiming a branch. A child
-// preview before dispatch has no job and cannot borrow a previous branch.
-func (m *Service) PromptSource(ctx context.Context, sess *api.Session) (string, toolcontract.PythonSource, error) {
-	if !sess.IsWorkerChild() {
-		return "", toolcontract.PythonSource{}, nil
-	}
+// PromptJob observes the active job without claiming a branch. A preview
+// before dispatch cannot borrow the previous job from a reused child.
+func (m *Service) PromptJob(ctx context.Context, sess *api.Session) (*api.WorkerTask, error) {
 	jobID := workercontext.Job(ctx)
-	if jobID == "" {
-		return "", toolcontract.PythonSource{Worker: true, ReadOnly: true}, nil
+	if !sess.IsWorkerChild() || jobID == "" {
+		return nil, nil
 	}
 	task, err := m.readTask(ctx, jobID)
 	if err != nil {
-		return "", toolcontract.PythonSource{}, err
+		return nil, err
+	}
+	if task.ParentSessionID != sess.ParentSessionID || task.ChildSessionID != "" && task.ChildSessionID != sess.ID {
+		return nil, fmt.Errorf("%w: job %q does not belong to child %q", ErrTaskUnavailable, task.ID, sess.ID)
+	}
+	return task, nil
+}
+
+// PromptSource derives the branch and command authority from the same job.
+func PromptSource(sess *api.Session, task *api.WorkerTask) (string, toolcontract.PythonSource) {
+	if !sess.IsWorkerChild() {
+		return "", toolcontract.PythonSource{}
+	}
+	if task == nil {
+		return "", toolcontract.PythonSource{Worker: true, ReadOnly: true}
 	}
 	root := strings.TrimSpace(task.WorkspaceRoot)
-	return root, toolcontract.PythonSource{Worker: true, OnBranch: root != "", ReadOnly: !task.EffectiveScope().IsWrite()}, nil
+	return root, toolcontract.PythonSource{Worker: true, OnBranch: root != "", ReadOnly: !task.EffectiveScope().IsWrite()}
 }
 
 // BeforeWorkerWrite rejects read-scoped worker file mutations and records live touches.
