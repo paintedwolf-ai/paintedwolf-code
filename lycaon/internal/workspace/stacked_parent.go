@@ -159,7 +159,9 @@ func hasExplicitParentEntry(layers []layeredfs.ParentLayer, path layeredfs.Quali
 func openBranchParentLayers(ctx context.Context, services *layeredServices, branchRoot string, meta JobMeta, jobID string) ([]layeredfs.ParentLayer, []string, error) {
 	parentIDs := append([]string(nil), meta.ParentCheckpointIDs...)
 	if len(parentIDs) == 0 && services != nil && jobID != "" {
-		if j, err := services.recovery.LoadWorkerJournal(jobID); err == nil && len(j.ParentCheckpointIDs) > 0 {
+		if j, err := services.recovery.LoadWorkerJournal(jobID); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, err
+		} else if err == nil {
 			parentIDs = append([]string(nil), j.ParentCheckpointIDs...)
 		}
 	}
@@ -172,7 +174,7 @@ func openBranchParentLayers(ctx context.Context, services *layeredServices, bran
 	}
 	storeDir := branchCheckpointStoreDir(branchRoot, meta, parentIDs[0])
 	if storeDir == "" {
-		return nil, parentIDs, nil
+		return nil, parentIDs, fmt.Errorf("%w: parent %s has no store", recovery.ErrIncompleteCheckpoint, parentIDs[0])
 	}
 	store, err := checkpoint.NewStore(storeDir)
 	if err != nil {

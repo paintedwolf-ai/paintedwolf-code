@@ -64,6 +64,9 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 	if err != nil {
 		return unresolvedRetention(jobID, viewID, root, err)
 	}
+	if meta.PreparationKind == adapter.PreparationMaterialized && adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root)) {
+		m.offerMaterializedBranch(filepath.Clean(root), jobID, meta)
+	}
 	return nil
 }
 
