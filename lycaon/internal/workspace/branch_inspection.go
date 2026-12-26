@@ -24,8 +24,8 @@ const (
 	ReleaseLandedBranch
 )
 
-// BranchEvidence names the records selected for this round, never the
-// most recent result of another job sharing the same folder.
+// Review uses the round’s own record. Disposal may also compare files
+// with a later checkpoint from the same physical folder.
 type BranchEvidence struct {
 	Baseline, Overlay string
 	Checkpoint        *checkpoint.Manifest
