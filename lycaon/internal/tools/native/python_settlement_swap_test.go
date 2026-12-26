@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1763,7 +1764,7 @@ func TestPythonMutationDoorSeededGenerativeDifferential(t *testing.T) {
 				case 4: // rename
 					dst := allPaths[rng.Intn(len(allPaths))]
 					trace = append(trace, fmt.Sprintf("rename(%s->%s)", p, dst))
-					realErr = os.Rename(filepath.Join(realDir, filepath.FromSlash(p)), filepath.Join(realDir, filepath.FromSlash(dst)))
+					realErr = syscall.Rename(filepath.Join(realDir, filepath.FromSlash(p)), filepath.Join(realDir, filepath.FromSlash(dst)))
 					ovErrno = overlay.Rename(ctx, p, dst)
 					if realErr == nil {
 						if explicitMtimes[p] {

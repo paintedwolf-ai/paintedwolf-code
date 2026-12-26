@@ -148,7 +148,7 @@ func resolveMovedOrigins(st *overlayEndState, keyFn func(pythonruntime.Canonical
 			e.hasEffectiveOrigin = true
 			continue
 		}
-		if isStrictDescendantKey(ancDir.key, e.key) || isStrictDescendantKey(ancDir.originKey, e.key) {
+		if !isStrictDescendantKey(e.key, ancDir.key) && e.key != ancDir.key {
 			eff := ancDir.target
 			eff.RelPath = joinRelPath(cleanRelPath(eff.RelPath), suffix)
 			eff.DocumentID = ""
