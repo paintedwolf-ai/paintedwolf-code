@@ -774,22 +774,29 @@ func TestOldClaimReleaseDoesNotDropNewCheckpointsReusedLease(t *testing.T) {
 			t.Fatal("expected cp-old lease")
 		}
 
-		// Record the old lease number in the claim file too (matching pre-existing stored claims),
-		// then remove the old checkpoint and its lease while the old claim file stays behind.
-		retentionDir := filepath.Join(fx.baseDir, "recovery", "retention")
-		claimPath := filepath.Join(retentionDir, "claim-cp-cp-old.json")
-		rawClaim, err := os.ReadFile(claimPath)
-		testutil.FailErr(t, "read old claim", err)
-		withLegacyLease := strings.Replace(string(rawClaim), `"holder_id": "cp-old"`, fmt.Sprintf(`"holder_id": "cp-old", "git_lease_id": %q`, oldLeaseID), 1)
-		testutil.FailErr(t, "write legacy git_lease_id", os.WriteFile(claimPath, []byte(withLegacyLease), 0o600))
+		// A stored claim may still name a lease after its checkpoint is gone.
+		oldClaim := func(coord *recovery.Coordinator) recovery.RetentionClaim {
+			t.Helper()
+			claims, err := coord.ListClaims()
+			testutil.FailErr(t, "read checkpoint claims", err)
+			for _, claim := range claims {
+				if claim.Kind == recovery.ClaimCheckpoint && claim.HolderID == "cp-old" {
+					return claim
+				}
+			}
+			t.Fatal("missing old checkpoint claim")
+			return recovery.RetentionClaim{}
+		}
+		claim := oldClaim(fx.coord)
+		claim.GitLeaseID = oldLeaseID
+		testutil.FailErr(t, "store claim with old lease", fx.coord.AcquireClaim(claim))
 		testutil.FailErr(t, "remove old checkpoint", fx.cpStore.RemoveCheckpoint("cp-old"))
 		testutil.FailErr(t, "release old lease", fx.gitMgr.Store().ReleaseLease(oldLeaseID))
 		if got := fx.gitMgr.Store().ActiveLeases(); got != 0 {
 			t.Fatalf("old lease should be gone before reopen, got ActiveLeases=%d", got)
 		}
 
-		// Reopen stores anew (nextLease starts from remaining files),
-		// and create a new checkpoint that gets the exact same lease number.
+		// Reopening allocates lease numbers from the files still present.
 		cpStore2, gitMgr2, coord2, err := reopenRecoveryStores(t, fx, "boot-reopen")
 		testutil.FailErr(t, "reopen stores", err)
 		fx2 := &recoveryFixture{
@@ -805,8 +812,10 @@ func TestOldClaimReleaseDoesNotDropNewCheckpointsReusedLease(t *testing.T) {
 			t.Fatalf("new checkpoint lease = %q, want reused %q to exercise collision", cp2.Artifact.LeaseID, oldLeaseID)
 		}
 
-		// Releasing the old claim must NOT release cp-new's lease.
-		testutil.FailErr(t, "release old claim", coord2.ReleaseClaim("claim-cp-cp-old"))
+		if got := oldClaim(coord2).GitLeaseID; got != oldLeaseID {
+			t.Fatalf("stored claim names %q, want reused lease %q", got, oldLeaseID)
+		}
+		testutil.FailErr(t, "release old claim", coord2.ReleaseClaim(claim.ClaimID))
 		leases := storedNames(t, filepath.Join(gitMgr2.Store().RootDir(), "leases"), ".json")
 		if !slices.Equal(leases, []string{cp2.Artifact.LeaseID}) {
 			t.Fatalf("leases after old claim release = %v, want [%s] kept for cp-new", leases, cp2.Artifact.LeaseID)

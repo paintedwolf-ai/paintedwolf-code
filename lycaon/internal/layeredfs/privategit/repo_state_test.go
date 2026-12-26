@@ -919,8 +919,7 @@ func TestConsolidateCheckpointLeasesMergesAllReposAndSurvivesStop(t *testing.T) 
 		testutil.FailErr(t, "mkdir unref dir", os.MkdirAll(filepath.Dir(objPath), 0o755))
 		testutil.FailErr(t, "write unref object", os.WriteFile(objPath, []byte("obj-"+oidUnref), 0o644))
 
-		// Write 3 separate leases for the same checkpoint ID as main did for a 2-repo checkpoint:
-		// lease 1 holds repo 1, lease 2 holds repo 2, lease 3 holds both OIDs.
+		// One checkpoint has a lease per repository and a third covering both commits.
 		leasesDir := filepath.Join(storeRoot, "leases")
 		writeLease := func(id, body string) {
 			testutil.FailErr(t, "write "+id, os.WriteFile(filepath.Join(leasesDir, id+".json"), []byte(body), 0o600))
