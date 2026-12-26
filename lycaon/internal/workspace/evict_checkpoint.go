@@ -34,6 +34,9 @@ var ErrBranchRetained = errors.New("worker branch is retained")
 // EvictWorkerBranch is the retention path. A worker with a recovery journal evicts only from a
 // complete verified checkpoint. Without a journal, check the saved result and project files.
 func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string, saved *SavedBranch) error {
+	if err := m.foreignMounts.check(branchRoot); err != nil {
+		return err
+	}
 	jobID := jobIDForBranch(branchRoot)
 	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, errNoWorkerJournal) {
@@ -95,7 +98,10 @@ func (m *Manager) RebuildWorkerWorkspaceFromCheckpoint(ctx context.Context, bran
 		return nil, SandboxLayout{}, err
 	}
 	var recRes *recovery.RecoveryResult
-	layout, err := m.RebuildWorkerWorkspace(ctx, branchRoot, func(rCtx context.Context, layout SandboxLayout, root string) (rErr error) {
+	if req.Adapter == nil {
+		return nil, SandboxLayout{}, fmt.Errorf("rebuild checkpoint branch: adapter is required")
+	}
+	layout, err := m.rebuildWorkerWorkspace(ctx, branchRoot, req.Adapter.Facts().PreparationKind, func(rCtx context.Context, layout SandboxLayout, root string) (rErr error) {
 		if err := fillRecoveryTargets(&req.PrepareReq, layout, root); err != nil {
 			return err
 		}

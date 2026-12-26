@@ -161,9 +161,9 @@ func createWorkerWorkspace(
 	}
 	binding.Preparation = placementPreparation(decision)
 	if err := snapshotSourceRoots(ctx, m, services.recovery, binding, sources.Roots, parentCheckpointID, decision); err != nil {
-		binding.preparing = true
 		return nil, SandboxLayout{}, errors.Join(err, m.DestroyWorkerWorkspace(context.WithoutCancel(ctx), binding))
 	}
+	binding.preparing = ""
 	return binding, layout, nil
 }
 

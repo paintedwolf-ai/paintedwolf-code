@@ -8,6 +8,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 )
 
 // SavedBranch identifies the durable records available for rebuilding an earlier branch.
@@ -110,10 +112,12 @@ func removeEvictedTree(proof verifiedTree) error {
 	return WriteJobMeta(metaDir, meta)
 }
 
-// RebuildWorkerWorkspace recreates an evicted branch tree at its recorded path.
-// restore fills the fresh skeleton from the job's records; the layout is the
-// one captured at claim time. A tree that is already complete is left alone.
+// RebuildWorkerWorkspace materializes a saved overlay without a serving adapter.
 func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string, restore func(ctx context.Context, layout SandboxLayout, branchRoot string) error) (SandboxLayout, error) {
+	return m.rebuildWorkerWorkspace(ctx, branchRoot, adapter.PreparationMaterialized, restore)
+}
+
+func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string, kind adapter.PreparationKind, restore func(context.Context, SandboxLayout, string) error) (SandboxLayout, error) {
 	branchRoot, err := cleanBranchRoot(branchRoot)
 	if err != nil {
 		return SandboxLayout{}, err
@@ -144,7 +148,10 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 		return SandboxLayout{}, err
 	}
 	if err := restore(ctx, layout, binding.Root); err != nil {
-		return SandboxLayout{}, errors.Join(err, removeReleasedTree(ctx, binding.Root, nil))
+		if kind != adapter.PreparationMaterialized {
+			return SandboxLayout{}, err
+		}
+		return SandboxLayout{}, errors.Join(err, binding.discardFailedCopy(context.WithoutCancel(ctx)))
 	}
 	if err := markSnapshotComplete(enginepaths.MetaDirForBranchRoot(binding.Root)); err != nil {
 		return SandboxLayout{}, err
@@ -152,4 +159,29 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	m.advanceIncarnation(binding.Root)
 	TouchBranchUse(binding.Root)
 	return layout, nil
+}
+
+// The provision lock is still held. A failed copy never served a view.
+// The adapter may already have removed the target, but never its record.
+func (b *Binding) discardFailedCopy(ctx context.Context) error {
+	dir := enginepaths.MetaDirForBranchRoot(b.Root)
+	meta, err := LoadJobMeta(dir)
+	if err != nil {
+		return err
+	}
+	if b.preparing == "" || meta.Preparing != b.preparing || meta.folderState() != folderUnfinished {
+		return ErrBranchRetained
+	}
+	current, err := fspath.EntryIdentity(b.Root)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err == nil && current != b.preparing {
+		return ErrBranchRetained
+	}
+	meta.markSettled()
+	if err := WriteJobMeta(dir, meta); err != nil {
+		return err
+	}
+	return removeReleasedTree(ctx, b.Root, nil)
 }

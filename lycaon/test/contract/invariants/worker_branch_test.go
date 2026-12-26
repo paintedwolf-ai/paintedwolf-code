@@ -87,11 +87,9 @@ func removeReleasedTree() { removeVerifiedTree() }`,
 		"evict": `import "os"
 func evictTree() { removeEvictedTree() }
 func removeEvictedTree() { removeVerifiedTree(); _ = os.RemoveAll("base"); new(folderRelease).Evicted = true }
-func RebuildWorkerWorkspace() { removeReleasedTree() }`,
-		"reconcile": `import "os"
-func reconcileStaleSandboxCandidate() { removeJobSandboxTreeAndMeta() }
-func removeJobSandboxTreeAndMeta() { removeReleasedTree() }
-func reconcileOrphanMetaCandidate() { _ = os.RemoveAll("metadata") }`,
+func discardFailedCopy() { removeReleasedTree() }`,
+		"reconcile": `func reconcileStaleSandboxCandidate() { removeJobSandboxTreeAndMeta() }
+func removeJobSandboxTreeAndMeta() { removeReleasedTree() }`,
 		"branch_create": "func createBranchSkeleton() { removeReleasedTree() }",
 		"overlay_copy": `type Manager struct{}
 func (m Manager) DestroyWorkerWorkspace() { m.settleBranchRuntime(); removeReleasedTree() }
