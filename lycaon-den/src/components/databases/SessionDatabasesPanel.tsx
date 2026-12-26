@@ -4,6 +4,7 @@ import type { LycaonClient } from "../../api/client.ts";
 import type { DatabaseGap, DatabasePlan, DatabaseReviewAction, DatabaseReviewResult, SessionDatabase } from "../../api/types.ts";
 import { DATABASE_GAP_SCOPE, DATABASE_REVIEW_ACTION, DATABASE_REVIEW_OPERATION } from "../../api/vocab.generated.ts";
 import { ApprovalFileChanges } from "../checkpoint/ApprovalFileChanges.tsx";
+import { revealApprovalOrigin } from "../../chat/checkpoint/approval-reveal.ts";
 import { formatBytes } from "../../format/format-bytes.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { databaseFailureCopy, databaseMayHaveSaved } from "./database-failure-copy.ts";
@@ -169,6 +170,21 @@ export function SessionDatabasesPanel(props: Props) {
                     <For each={plan.impacts}>{(impact) => (
                       <p><bdi>{impact.table}</bdi> · {databaseWriteEffectCopy[impact.effect]} · Existing rows {impact.existing_rows}</p>
                     )}</For>
+                    <Show when={plan.statement}>{(sql) => (
+                      <pre class="overflow-x-auto whitespace-pre-wrap text-xs">{sql()}</pre>
+                    )}</Show>
+                    <Show when={plan.tool_call_id}>{(toolCallId) => (
+                      <DenButton
+                        variant="ghost"
+                        compact
+                        onClick={() => revealApprovalOrigin({
+                          toolCallId: toolCallId(),
+                          sessionId: plan.session_id || props.sessionId,
+                        })}
+                      >
+                        Show command
+                      </DenButton>
+                    )}</Show>
                   </Show>
                   <Show when={offers("authorize")}>
                     <DenButton variant="primary" compact disabled={busy()} onClick={() => void decide(row, plan, "authorize")}>
