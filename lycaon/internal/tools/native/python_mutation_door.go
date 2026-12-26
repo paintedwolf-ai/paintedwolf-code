@@ -3,6 +3,8 @@ package native
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -122,7 +124,7 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
-	return pythondocuments.RunOperation(ctx, d.ops, req.Operation(), func() (pythondocuments.PublishResult, bool) { return d.WriteLanded(req) }, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
+	return pythondocuments.RunOperation(ctx, d.ops, req.Operation(), func() (pythondocuments.PublishResult, bool) { return d.writeLanded(ctx, req) }, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
 		target := d.mutationTargetFor(root, req.Target.RelPath)
 		var conflict *pythonruntime.RevisionConflict
 		stage, _, err := stageAgentStream(ctx, d.decided(req.Unrecoverable), agentStreamRequest{
@@ -131,7 +133,7 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 			Source:      bytes.NewReader(req.Bytes),
 			KnownAbsent: req.Create,
 			BeforeCommit: func(current fseffect.Target, _ fseffect.Result) error {
-				if c := checkHeldTargetRevision(current, req.Target, req.BaseRevision); c != nil {
+				if c := checkHeldTargetRevision(ctx, current, req.Target, req.BaseRevision); c != nil {
 					conflict = c
 					return &pythondocuments.RevisionConflictError{Conflict: *c}
 				}
@@ -176,7 +178,7 @@ func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments
 		return pythondocuments.PublishResult{}, err
 	}
 	return pythondocuments.RunOperation(ctx, d.ops, req.Operation(), func() (pythondocuments.PublishResult, bool) { return removalLanded(root, req.Target) }, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
-		if c := checkLocationRevision(root.Dir, req.Target, req.BaseRevision); c != nil {
+		if c := checkLocationRevision(ctx, root.Dir, req.Target, req.BaseRevision); c != nil {
 			return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 		}
 		target := d.mutationTargetFor(root, req.Target.RelPath)
@@ -266,7 +268,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 			Create:        req.TargetBaseRevision.Absent,
 		}
 		writeDone, err := d.opMade(ctx, writeReq.Operation(), func() bool {
-			_, landed := d.WriteLanded(writeReq)
+			_, landed := d.writeLanded(ctx, writeReq)
 			return landed
 		})
 		if err != nil {
@@ -284,10 +286,10 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		}
 		if !writeDone {
 			// Validate both source and target revision preconditions BEFORE touching disk.
-			if c := checkLocationRevision(root.Dir, req.Source, req.SourceBaseRevision); c != nil {
+			if c := checkLocationRevision(ctx, root.Dir, req.Source, req.SourceBaseRevision); c != nil {
 				return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 			}
-			if c := checkLocationRevision(root.Dir, req.Target, req.TargetBaseRevision); c != nil {
+			if c := checkLocationRevision(ctx, root.Dir, req.Target, req.TargetBaseRevision); c != nil {
 				return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 			}
 		}
@@ -299,7 +301,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		// represents our committed move so we never delete the only remaining
 		// source copy after an external writer modified or removed dst.
 		if !deleteDone {
-			if c := checkLocationRevision(root.Dir, req.Target, writeRes.CommittedRevision); c != nil {
+			if c := checkLocationRevision(ctx, root.Dir, req.Target, writeRes.CommittedRevision); c != nil {
 				return pythondocuments.PublishResult{
 					CommittedRevision: writeRes.CommittedRevision,
 					BytesWritten:      writeRes.BytesWritten,
@@ -320,12 +322,12 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		return writeRes, nil
 	}
 
-	return pythondocuments.RunOperation(ctx, d.ops, req.Operation(), func() (pythondocuments.PublishResult, bool) { return renameLanded(root, req) }, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
+	return pythondocuments.RunOperation(ctx, d.ops, req.Operation(), func() (pythondocuments.PublishResult, bool) { return renameLanded(ctx, root, req) }, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
 		// Validate both source and target revision preconditions BEFORE touching disk.
-		if c := checkLocationRevision(root.Dir, req.Source, req.SourceBaseRevision); c != nil {
+		if c := checkLocationRevision(ctx, root.Dir, req.Source, req.SourceBaseRevision); c != nil {
 			return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 		}
-		if c := checkLocationRevision(root.Dir, req.Target, req.TargetBaseRevision); c != nil {
+		if c := checkLocationRevision(ctx, root.Dir, req.Target, req.TargetBaseRevision); c != nil {
 			return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 		}
 		from := d.mutationTargetFor(root, req.Source.RelPath)
@@ -334,23 +336,20 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		if err := renameAgentEntry(ctx, d.decided(req.Unrecoverable), from, to, 0, nil, nil); err != nil {
 			return pythondocuments.PublishResult{}, err
 		}
-		f, err := fseffect.OpenRead(to.Location)
-		if err != nil {
-			return pythondocuments.PublishResult{}, err
+		// The rename has landed on disk. Compute the post-rename digest by
+		// streaming in fixed blocks; if reading fails or ctx ended after the
+		// move already landed, report the landed revision (matching renameLanded)
+		// rather than returning an error without a committed revision.
+		sha := req.SourceBaseRevision.DiskSHA256
+		if f, err := fseffect.OpenRead(to.Location); err == nil {
+			if streamed, hashErr := streamFileSHA256(ctx, f); hashErr == nil {
+				sha = streamed
+			}
+			_ = f.Close()
 		}
-		defer func() { _ = f.Close() }()
-		data, err := io.ReadAll(f)
-		if err != nil {
-			return pythondocuments.PublishResult{}, err
-		}
-		sha := pythondocuments.SHA256Hex(data)
 		return pythondocuments.PublishResult{
-			CommittedRevision: pythondocuments.DocumentRevision{
-				RootID:     req.Target.RootID,
-				Branch:     req.Target.Branch,
-				DiskSHA256: sha,
-			},
-			BytesWritten: int64(len(data)),
+			CommittedRevision: landedRevision(root, req.Target, sha),
+			BytesWritten:      0,
 		}, nil
 	})
 }
@@ -384,12 +383,36 @@ func (d *PythonMutationDoor) MkdirPath(ctx context.Context, req pythondocuments.
 	})
 }
 
-func checkHeldTargetRevision(
-	current fseffect.Target,
+const digestBlockBytes = 64 << 10
+
+func streamFileSHA256(ctx context.Context, r io.Reader) (string, error) {
+	h := sha256.New()
+	buf := make([]byte, digestBlockBytes)
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		n, err := r.Read(buf)
+		if n > 0 {
+			_, _ = h.Write(buf[:n])
+		}
+		if err == io.EOF {
+			return hex.EncodeToString(h.Sum(nil)), nil
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+}
+
+func checkEntryRevision(
+	ctx context.Context,
+	lstat func() (os.FileInfo, error),
+	open func() (*os.File, error),
 	target pythonruntime.CanonicalTarget,
 	base pythondocuments.DocumentRevision,
 ) *pythonruntime.RevisionConflict {
-	info, err := current.Lstat()
+	info, err := lstat()
 	if os.IsNotExist(err) {
 		if base.Absent {
 			return nil
@@ -417,7 +440,7 @@ func checkHeldTargetRevision(
 	if info.IsDir() || base.DiskSHA256 == "" {
 		return nil
 	}
-	f, err := current.Open()
+	f, err := open()
 	if err != nil {
 		return &pythonruntime.RevisionConflict{
 			Target:           target,
@@ -426,7 +449,7 @@ func checkHeldTargetRevision(
 		}
 	}
 	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(f)
+	actualSHA, err := streamFileSHA256(ctx, f)
 	if err != nil {
 		return &pythonruntime.RevisionConflict{
 			Target:           target,
@@ -434,7 +457,6 @@ func checkHeldTargetRevision(
 			ActualRevision:   fmt.Sprintf("read-error:%v", err),
 		}
 	}
-	actualSHA := pythondocuments.SHA256Hex(data)
 	if actualSHA != base.DiskSHA256 {
 		return &pythonruntime.RevisionConflict{
 			Target:           target,
@@ -445,67 +467,30 @@ func checkHeldTargetRevision(
 	return nil
 }
 
+func checkHeldTargetRevision(
+	ctx context.Context,
+	current fseffect.Target,
+	target pythonruntime.CanonicalTarget,
+	base pythondocuments.DocumentRevision,
+) *pythonruntime.RevisionConflict {
+	return checkEntryRevision(ctx, current.Lstat, current.Open, target, base)
+}
+
 func checkLocationRevision(
+	ctx context.Context,
 	rootDir string,
 	target pythonruntime.CanonicalTarget,
 	base pythondocuments.DocumentRevision,
 ) *pythonruntime.RevisionConflict {
 	rel := filepath.FromSlash(target.RelPath)
 	abs := filepath.Join(rootDir, rel)
-	info, err := os.Lstat(abs)
-	if os.IsNotExist(err) {
-		if base.Absent {
-			return nil
-		}
-		return &pythonruntime.RevisionConflict{
-			Target:           target,
-			ExpectedRevision: base.Identity(),
-			ActualRevision:   "absent",
-		}
-	}
-	if err != nil {
-		return &pythonruntime.RevisionConflict{
-			Target:           target,
-			ExpectedRevision: base.Identity(),
-			ActualRevision:   fmt.Sprintf("stat-error:%v", err),
-		}
-	}
-	if base.Absent {
-		return &pythonruntime.RevisionConflict{
-			Target:           target,
-			ExpectedRevision: base.Identity(),
-			ActualRevision:   "exists",
-		}
-	}
-	if info.IsDir() || base.DiskSHA256 == "" {
-		return nil
-	}
-	f, err := fseffect.OpenRead(fseffect.Location{Root: rootDir, Rel: rel})
-	if err != nil {
-		return &pythonruntime.RevisionConflict{
-			Target:           target,
-			ExpectedRevision: base.Identity(),
-			ActualRevision:   fmt.Sprintf("open-error:%v", err),
-		}
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return &pythonruntime.RevisionConflict{
-			Target:           target,
-			ExpectedRevision: base.Identity(),
-			ActualRevision:   fmt.Sprintf("read-error:%v", err),
-		}
-	}
-	actualSHA := pythondocuments.SHA256Hex(data)
-	if actualSHA != base.DiskSHA256 {
-		return &pythonruntime.RevisionConflict{
-			Target:           target,
-			ExpectedRevision: base.Identity(),
-			ActualRevision:   "sha256=" + actualSHA,
-		}
-	}
-	return nil
+	return checkEntryRevision(
+		ctx,
+		func() (os.FileInfo, error) { return os.Lstat(abs) },
+		func() (*os.File, error) { return fseffect.OpenRead(fseffect.Location{Root: rootDir, Rel: rel}) },
+		target,
+		base,
+	)
 }
 
 // SetTimesPath applies surviving explicit access/modification times through the
@@ -601,7 +586,7 @@ func (d *PythonMutationDoor) checkHeldMetadataRevision(
 		}
 	}
 	if !info.IsDir() && base.DiskSHA256 != "" {
-		if c := checkHeldTargetRevision(current, target, base); c != nil {
+		if c := checkHeldTargetRevision(ctx, current, target, base); c != nil {
 			return c
 		}
 	}

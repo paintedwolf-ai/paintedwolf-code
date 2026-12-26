@@ -118,7 +118,7 @@ func executeAuthorizedGuest(t *testing.T, ctx context.Context, svc *portablepyth
 		RawArgs:  map[string]any{"code": code},
 		ReadOnly: !h.writable, CallID: "workspace", Actor: "coordinator", View: "primary", Surface: "agent",
 		Roots: roots, MutationDoor: door,
-		Databases: portablepython.DatabaseAccess{Open: func(ctx context.Context, id string) (portablepython.Databases, error) {
+		Databases: portablepython.DatabaseAccess{Open: func(ctx context.Context, id string) portablepython.Databases {
 			namespace, basename := h.namespace, h.basename
 			if namespace == "" {
 				namespace = "db"
@@ -131,7 +131,9 @@ func executeAuthorizedGuest(t *testing.T, ctx context.Context, svc *portablepyth
 					return errors.New("private-a")
 				}
 				return ctx.Err()
-			}, Refusal: func(err error) string { return "TEST_REFUSED: " + string(shell.Kind(err)) }}, nil
+			}, Refusal: func(err error) (code, text string) {
+				return "TEST_REFUSED", "TEST_REFUSED: " + string(shell.Kind(err))
+			}}
 		}},
 	})
 	testutil.FailErr(t, "svc.ExecuteTool failed", err)
@@ -186,7 +188,7 @@ for payload in (b"{}", b"\xff", b'{"Action":"roots"}', b'{"action":"roots","sql"
     with open("/.pw_workspace/query","r+b",buffering=0) as f:
         f.write(payload)
         f.seek(0)
-        assert set(json.loads(f.read())) == {"error"}
+        assert set(json.loads(f.read())) == {"error", "code"}
 with sqlite3.connect("$db/src.db") as db:
     assert db.execute("select 9").fetchone() == (9,)
     a = db.execute("values (1),(2)")

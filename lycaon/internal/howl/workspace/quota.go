@@ -35,7 +35,7 @@ type diskUsage struct {
 func (d *Directory) audit(ctx context.Context) error {
 	dir, err := os.Open(d.dir)
 	if err != nil {
-		return ErrUnavailable
+		return Unreadable(err)
 	}
 	defer func() { _ = dir.Close() }()
 	files := map[string]int64{}
@@ -46,7 +46,7 @@ func (d *Directory) audit(ctx context.Context) error {
 		}
 		entries, err := dir.ReadDir(64)
 		if err != nil && !errors.Is(err, io.EOF) {
-			return ErrUnavailable
+			return Unreadable(err)
 		}
 		for _, e := range entries {
 			name := e.Name()
@@ -54,8 +54,11 @@ func (d *Directory) audit(ctx context.Context) error {
 				continue
 			}
 			info, err := os.Lstat(filepath.Join(d.dir, name))
-			if err != nil || !info.Mode().IsRegular() {
-				return ErrUnavailable
+			if err != nil {
+				return Unreadable(err)
+			}
+			if !info.Mode().IsRegular() {
+				return unreadable("database is not a file")
 			}
 			if info.Size() > shell.RootBytes || info.Size() > SessionBytes-total {
 				return shell.ErrQuota
@@ -101,7 +104,34 @@ func (d *Directory) acquireHeld(ctx context.Context, key string, held *int64) (f
 	})
 }
 
-func (d *Directory) reserveWriter(ctx context.Context, key string, reserve func(before int64) (int64, error)) (_ func(), err error) {
+// withPlacementWriter runs fn under the writer slot for key to place an
+// already-decided image. It never returns a writer handle to its caller, so
+// every acquired writer handle must pass through reserveWriter and finish any
+// decided change for key first.
+func (d *Directory) withPlacementWriter(ctx context.Context, key string, fn func() error) error {
+	var held int64
+	free, err := d.takeWriterSlot(ctx, key, false, func(before int64) (int64, error) {
+		charge := before + journalBytes(before)
+		if d.usage.reserved > held && charge > SessionBytes-d.usage.reserved {
+			return 0, ErrBusy
+		}
+		held += charge
+		return charge, nil
+	})
+	if err != nil {
+		return err
+	}
+	defer free()
+	return fn()
+}
+
+// reserveWriter is the sole way to obtain a writer handle for key. It always
+// finishes any decided change for key under the writer slot before returning.
+func (d *Directory) reserveWriter(ctx context.Context, key string, reserve func(before int64) (int64, error)) (func(), error) {
+	return d.takeWriterSlot(ctx, key, true, reserve)
+}
+
+func (d *Directory) takeWriterSlot(ctx context.Context, key string, finish bool, reserve func(before int64) (int64, error)) (_ func(), err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -118,33 +148,52 @@ func (d *Directory) reserveWriter(ctx context.Context, key string, reserve func(
 		}
 	}()
 	d.publishMu.Lock()
-	defer d.publishMu.Unlock()
 	u := &d.usage
 	if u.writers[key] {
+		d.publishMu.Unlock()
 		return nil, ErrBusy
-	}
-	if u.files == nil {
-		if len(u.writers) != 0 {
-			return nil, ErrBusy
-		}
-		if err := d.audit(ctx); err != nil {
-			return nil, err
-		}
-	}
-	before := u.files[key]
-	info, err := os.Lstat(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) || err == nil && (!info.Mode().IsRegular() || info.Size() != before) || err != nil && before != 0 {
-		u.files = nil
-		return nil, ErrStale
-	}
-	charge, err := reserve(before)
-	if err != nil {
-		return nil, err
 	}
 	if u.writers == nil {
 		u.writers = map[string]bool{}
 	}
 	u.writers[key] = true
+	d.publishMu.Unlock()
+	defer func() {
+		if err != nil {
+			d.publishMu.Lock()
+			delete(u.writers, key)
+			d.publishMu.Unlock()
+		}
+	}()
+	if finish {
+		if err = d.finishDecidedUnderWriter(ctx, key); err != nil {
+			return nil, err
+		}
+	}
+	d.publishMu.Lock()
+	defer d.publishMu.Unlock()
+	if u.files == nil {
+		if len(u.writers) != 1 {
+			return nil, ErrBusy
+		}
+		if err = d.audit(ctx); err != nil {
+			return nil, err
+		}
+	}
+	before := u.files[key]
+	info, err := os.Lstat(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		u.files = nil
+		return nil, Unreadable(err)
+	}
+	if err == nil && (!info.Mode().IsRegular() || info.Size() != before) || err != nil && before != 0 {
+		u.files = nil
+		return nil, errReplaced
+	}
+	charge, err := reserve(before)
+	if err != nil {
+		return nil, err
+	}
 	u.reserved += charge
 	return sync.OnceFunc(func() {
 		d.publishMu.Lock()
@@ -170,12 +219,12 @@ func (d *Directory) publish(ctx context.Context, key string, n int64, commit fun
 	}
 	u := &d.usage
 	if !u.writers[key] || u.files == nil || commit == nil {
-		return ErrUnavailable
+		return unreadable("publication without a writer")
 	}
 	if !u.fits(key, n) {
 		return shell.ErrQuota
 	}
-	if err := privateSidecars(filepath.Join(d.dir, key+".sqlite"), false); err != nil {
+	if _, err := sidecars(filepath.Join(d.dir, key+".sqlite")); err != nil {
 		return err
 	}
 	if err := commit(); err != nil {

@@ -1,9 +1,13 @@
 package shell
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"os"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -11,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"modernc.org/sqlite"
 )
 
 // stopAt ends the running statement at the host's n-th step, by its time limit
@@ -25,6 +30,16 @@ func stopAt(h *testHost, n int, stop func()) (reached func() bool) {
 		}
 	}
 	return func() bool { h.step = nil; return steps.Load() >= int64(n) }
+}
+
+var (
+	timeLimit = Limit{Time: sqlconn.StatementDeadline}
+	workLimit = Limit{Instructions: sqlconn.MaxTicks * sqlite.ProgressInstructions}
+)
+
+func endedBy(err error, want Limit) bool {
+	var limit *Limit
+	return errors.As(err, &limit) && *limit == want && Kind(err) == BudgetExceeded
 }
 
 // holds asks SQLite itself whether a database is attached.
@@ -57,7 +72,7 @@ func checkInterruptedWriteEndsTheTransaction(t *testing.T) {
 	for _, sql := range []string{"CREATE TEMP TABLE kept(n)", "BEGIN", "SAVEPOINT a", "INSERT INTO kept VALUES(1)"} {
 		testutil.FailErr(t, sql, run(sql))
 	}
-	if err := run("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n) INSERT INTO kept SELECT count(*) FROM n"); Kind(err) != BudgetExceeded {
+	if err := run("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n) INSERT INTO kept SELECT count(*) FROM n"); !endedBy(err, workLimit) {
 		t.Fatalf("endless write: %v", err)
 	}
 	if !r.s.store.autocommit() || len(r.s.store.tx.marks) != 0 {
@@ -146,8 +161,8 @@ func TestReaderKeepsItsTransactionAtEveryStep(t *testing.T) {
 }
 
 // Whichever step a write is stopped at, by its time limit or by its caller, the
-// database holds exactly what the result says was committed, and the next write
-// finds it free.
+// error says which of the two it was, the database holds exactly what the result
+// says was committed, and the next write finds it free.
 func TestStoppedWriteReportsWhatItSaved(t *testing.T) {
 	const insert = "INSERT INTO saved VALUES(1)"
 	for name, script := range map[string]struct {
@@ -179,6 +194,9 @@ func TestStoppedWriteReportsWhatItSaved(t *testing.T) {
 						cancel()
 						if err != nil {
 							failed++
+							if byTime, byCaller := endedBy(err, timeLimit), Kind(err) == Interrupted; byTime != (by == "time") || byCaller != (by == "caller") {
+								t.Fatalf("step %d, stopped by %s: %v names the time limit: %t, the caller: %t", n, by, errors.Unwrap(err), byTime, byCaller)
+							}
 						}
 						if len(r.Commits) == script.commits {
 							rows++
@@ -196,5 +214,185 @@ func TestStoppedWriteReportsWhatItSaved(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+// peer is a second database of the same person, next to mainPath.
+const peer = "/db/peer.db"
+
+var transferKey = [32]byte{1}
+
+// transfers are the operations that copy whole tables for a person.
+var transfers = map[string]func(*testing.T, *testHost) func(context.Context) error{
+	"export": func(_ *testing.T, h *testHost) func(context.Context) error {
+		return func(ctx context.Context) error {
+			_, err := Export(ctx, transferOwner(h, "export", mainPath), "queue", io.Discard, transferKey)
+			return err
+		}
+	},
+	"import": func(t *testing.T, h *testHost) func(context.Context) error {
+		var image bytes.Buffer
+		_, err := Export(t.Context(), transferOwner(h, "export", mainPath), "queue", &image, transferKey)
+		testutil.FailErr(t, "export", err)
+		return func(ctx context.Context) error {
+			_, err := Import(ctx, transferOwner(h, "import", peer), &image, transferKey, 0)
+			return err
+		}
+	},
+	"restore": func(t *testing.T, h *testHost) func(context.Context) error {
+		invoke(t, h, "drop", 0, "", mainPath, "INSERT INTO queue VALUES(1); DROP TABLE queue")
+		return func(ctx context.Context) error {
+			_, err := Restore(ctx, transferOwner(h, "restore", mainPath), 3)
+			return err
+		}
+	},
+	"handoff": func(_ *testing.T, h *testHost) func(context.Context) error {
+		return func(ctx context.Context) error {
+			_, err := CopyInvestigation(ctx, transferOwner(h, "source", mainPath), transferOwner(h, "fork", peer), Handoff{
+				Assignment: "claim", SourceRoot: "rootA", DestinationRoot: "rootB", Table: "queue", SourceGeneration: 1, Projection: map[string]string{"rootA": "rootB"},
+			})
+			return err
+		}
+	},
+}
+
+// A transfer ends by the size of what it copies and by its caller. No clock ends
+// it, however long the machine needs at any step.
+func TestTransferIsNotTimed(t *testing.T) {
+	for name, prepare := range transfers {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := graphHost(t)
+				invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE queue(n)")
+				operate := prepare(t, h)
+				start := time.Now()
+				h.step = func() { time.Sleep(2 * sqlconn.StatementDeadline) }
+				testutil.FailErr(t, "slow transfer", operate(t.Context()))
+				h.step = nil
+				if time.Since(start) == 0 {
+					t.Fatal("the transfer had no step to slow down")
+				}
+			})
+		})
+	}
+}
+
+// Whichever operation a caller leaves, and at whichever step, its error says
+// that the caller ended it: while the database opens, while a statement runs and
+// while a table is copied.
+func TestEveryOperationSaysThatItsCallerLeft(t *testing.T) {
+	operations := map[string]func(*testing.T, *testHost) func(context.Context) error{
+		"run": func(_ *testing.T, h *testHost) func(context.Context) error {
+			return func(ctx context.Context) error {
+				in := transferOwner(h, "run", mainPath)
+				in.Args = append(in.Args, "SELECT caller FROM calls; INSERT INTO queue VALUES(2)")
+				_, err := Run(ctx, in)
+				return err
+			}
+		},
+		"reader": func(_ *testing.T, h *testHost) func(context.Context) error {
+			return func(ctx context.Context) error {
+				r, err := OpenReader(ctx, Invocation{Broker: h, Budget: h, Args: []string{mainPath}})
+				if err != nil {
+					return err
+				}
+				c, err := r.Execute("SELECT caller FROM calls", Parameters{})
+				for row := []any{nil}; err == nil && row != nil; {
+					row, err = c.Next()
+				}
+				return errors.Join(err, r.Close())
+			}
+		},
+		"inspect": func(_ *testing.T, h *testHost) func(context.Context) error {
+			return func(ctx context.Context) error {
+				_, _, err := Tables(ctx, Invocation{Broker: h, Budget: h, Args: []string{mainPath}})
+				return err
+			}
+		},
+		"receipt": func(_ *testing.T, h *testHost) func(context.Context) error {
+			return func(ctx context.Context) error {
+				in := transferOwner(h, "other", mainPath)
+				in.Binding = "reviewed"
+				_, err := Receipt(ctx, in)
+				return err
+			}
+		},
+	}
+	maps.Copy(operations, transfers)
+	for name, prepare := range operations {
+		t.Run(name, func(t *testing.T) {
+			left := 0
+			for n := 1; ; n++ {
+				h := graphHost(t)
+				invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE queue(n)")
+				operate := prepare(t, h)
+				ctx, cancel := context.WithCancel(t.Context())
+				reached := stopAt(h, n, cancel)
+				err := operate(ctx)
+				done := !reached()
+				cancel()
+				if done {
+					testutil.FailErr(t, "without a cancellation", err)
+					break
+				}
+				if err != nil {
+					left++
+					if Kind(err) != Interrupted {
+						t.Fatalf("step %d: %v, want %v", n, Kind(err), Interrupted)
+					}
+				}
+			}
+			if left == 0 {
+				t.Fatal("no step ended the operation")
+			}
+		})
+	}
+}
+
+// brokenCommit loses the rollback journal of a write, so that SQLite changes the
+// file but cannot finish the commit, and then stops the statement.
+type brokenCommit struct {
+	*testHost
+	stop func()
+}
+
+func (b *brokenCommit) Open(ctx context.Context, path string, ro bool) (*Lease, error) {
+	l, err := b.testHost.Open(ctx, path, ro)
+	if err != nil {
+		return nil, err
+	}
+	l.Publish = func(_ context.Context, _ int64, commit func() error) error {
+		defer b.stop()
+		return errors.Join(os.Remove(l.Path+"-journal"), commit())
+	}
+	return l, nil
+}
+
+// What a failed commit left in the database is not known, and neither a limit
+// nor a caller that left hides that.
+func TestStopNeverHidesAnUncertainCommit(t *testing.T) {
+	for _, by := range []string{"nothing", "time", "caller"} {
+		t.Run(by, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := graphHost(t)
+				invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE saved(n)")
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				stop := map[string]func(){
+					"nothing": func() {},
+					"time":    func() { time.Sleep(sqlconn.StatementDeadline + time.Second) },
+					"caller":  cancel,
+				}[by]
+				in := transferOwner(h, "write", mainPath)
+				in.Broker = &brokenCommit{h, stop}
+				in.Args = append(in.Args, "INSERT INTO saved VALUES(1)")
+				r, err := Run(ctx, in)
+				var limit *Limit
+				byTime, byCaller := errors.As(err, &limit) && *limit == timeLimit, errors.Is(err, context.Canceled)
+				if Kind(err) != Uncertain || len(r.Commits) != 0 || byTime != (by == "time") || byCaller != (by == "caller") {
+					t.Fatalf("kind %q with %d commits, names the time limit: %t, the caller: %t", Kind(err), len(r.Commits), byTime, byCaller)
+				}
+			})
+		})
 	}
 }

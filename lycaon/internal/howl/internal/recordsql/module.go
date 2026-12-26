@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	graph "github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -355,14 +356,22 @@ func (m *Module) End() {
 	m.statement, m.reads, m.readCols, m.stated = nil, nil, nil, nil
 }
 
-func (m *Module) Create(c vtab.Context, args []string) (vtab.Table, error) { return m.Connect(c, args) }
+func (m *Module) Create(c vtab.Context, args []string) (vtab.Table, error) {
+	if len(args) == 3 {
+		if _, ok := m.objects[args[2]]; !ok {
+			return nil, errors.New("unknown record declaration")
+		}
+	}
+	return m.Connect(c, args)
+}
+
 func (m *Module) Connect(c vtab.Context, args []string) (vtab.Table, error) {
 	if len(args) != 3 || args[0] != schema.RecordModule {
 		return nil, errors.New("invalid module binding")
 	}
 	r, ok := m.objects[args[2]]
 	if !ok {
-		return nil, errors.New("unknown record declaration")
+		return sqlconn.Undeclared(c)
 	}
 	if err := c.Config(lib.SQLITE_VTAB_INNOCUOUS); err != nil {
 		return nil, err
@@ -518,7 +527,7 @@ func (t *table) Open() (vtab.Cursor, error) {
 	return &cursor{t: t}, nil
 }
 func (t *table) Disconnect() error { return nil }
-func (t *table) Destroy() error    { return errors.New("protected record relation") }
+func (t *table) Destroy() error    { return nil }
 
 type cursor struct {
 	t                 *table

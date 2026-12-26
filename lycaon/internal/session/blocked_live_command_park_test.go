@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	howlworkspace "github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -170,7 +171,7 @@ func (unboundWorkerTasks) List(context.Context, string, ...api.WorkerStatus) ([]
 }
 
 func (unboundWorkerTasks) DatabaseAssignment(context.Context, string, string, string, string) (string, int64, api.WorkerStatus, error) {
-	return "", 0, "", nil
+	return "", 0, "", howlworkspace.ErrUnavailable
 }
 
 type jobLister struct {

@@ -448,6 +448,10 @@ func (e *py09RevisionEditorBridge) Snapshot(rootID, relPath string) (pythondocum
 	return d, h
 }
 
+func (e *py09RevisionEditorBridge) StatDraft(ctx context.Context, rootID, branch, relPath string) (pythondocuments.EditorDraft, bool, error) {
+	return e.CaptureDraft(ctx, rootID, branch, relPath)
+}
+
 func (e *py09RevisionEditorBridge) CaptureDraft(_ context.Context, rootID, _, relPath string) (pythondocuments.EditorDraft, bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

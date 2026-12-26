@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -73,12 +75,12 @@ func replaySettlement(ctx context.Context, req ToolRequest, execution string, se
 	}
 	var databases []string
 	if len(record.Roots) > 0 && req.Databases.Open != nil {
-		access, err := req.Databases.Open(ctx, execution)
-		if err != nil {
-			return nil, fmt.Errorf("load database authority for settlement replay %q: %w", execution, err)
-		}
+		access := req.Databases.Open(ctx, execution)
 		if access.Close != nil {
 			defer access.Close()
+		}
+		if access.Fault != nil {
+			return nil, fmt.Errorf("load database authority for settlement replay %q: %w", execution, access.Fault)
 		}
 		databases = access.Order
 	}
@@ -104,7 +106,7 @@ func (s *Service) settledWorkspaceFor(
 	overlay *pythondocuments.OverlayAdapter,
 	observer *pythonadmission.AdmissionObserver,
 	inv *pythonruntime.Invocation,
-) (*settledWorkspace, error) {
+) *settledWorkspace {
 	run := &settlement{
 		id: inv.ExecutionID, call: req.Settlement.Call, store: s.settlements(), overlay: overlay, review: req.Settlement.ReviewFiles,
 	}
@@ -112,11 +114,8 @@ func (s *Service) settledWorkspaceFor(
 	inv.Workspace = w
 	var databases []string
 	if req.Databases.Open != nil && s.WorkspaceAvailable() && workspaceImportFree(ctx, *inv) {
-		access, err := req.Databases.Open(ctx, inv.ExecutionID)
-		if err != nil {
-			return nil, fmt.Errorf("load database authority: %w", err)
-		}
-		if len(access.Order) > 0 {
+		access := req.Databases.Open(ctx, inv.ExecutionID)
+		if access.Fault != nil || len(access.Order) > 0 {
 			if access.OperationID == "" {
 				access.OperationID = inv.ExecutionID
 			}
@@ -124,16 +123,16 @@ func (s *Service) settledWorkspaceFor(
 				access.Screen = s.executionScreener(ctx, req).ScreenText
 			}
 			session := newWorkspaceSession(ctx, access, inv.StopLatch, observer)
-			if session == nil {
-				return nil, errors.New("initialize database workspace session: invalid or unauthorized database configuration")
-			}
 			w.device = &workspaceDevice{session: session}
 			run.session = session
 			databases = access.Order
 			inv.ExtraSysMounts[pythonruntime.WorkspaceMount] = w.device
-			inv.DatabaseNamespace = access.Namespace
+			inv.DatabaseNames = regexp.QuoteMeta(access.Namespace)
+			if inv.DatabaseNames == "" {
+				inv.DatabaseNames = enginepaths.DatabaseVariablePattern
+			}
 		}
 	}
 	run.scope = settlementScope(req, rootSpecs, databases)
-	return w, nil
+	return w
 }

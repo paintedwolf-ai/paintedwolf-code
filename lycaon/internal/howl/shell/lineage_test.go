@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // A negative fact crosses SQL DETACH, TEMP, durable storage, an actor fork,
@@ -43,17 +45,15 @@ func TestHistoricalNegativeLineage(t *testing.T) {
 	partial(CopyInvestigation(ctx, from, to, req))
 	key := [32]byte{19}
 	var data bytes.Buffer
-	x, err := Export(ctx, transferOwner(h, "export", worker), "queue", &data, key)
-	if err != nil || !x.Verified(data.Bytes(), key) {
-		t.Fatalf("export verification failed: %v", err)
-	}
+	_, err := Export(ctx, transferOwner(h, "export", worker), "queue", &data, key)
+	testutil.FailErr(t, "export", err)
 	receive := transferOwner(h, "import", imported)
 	h.blocked["workerPeer"] = true
-	if result, err := Import(ctx, receive, bytes.NewReader(data.Bytes()), key, x, 0); err == nil || len(result.Commits) > 0 {
+	if result, err := Import(ctx, receive, bytes.NewReader(data.Bytes()), key, 0); err == nil || len(result.Commits) > 0 {
 		t.Fatal("accepted revoked lineage")
 	}
 	h.blocked["workerPeer"] = false
-	partial(Import(ctx, receive, bytes.NewReader(data.Bytes()), key, x, 0))
+	partial(Import(ctx, receive, bytes.NewReader(data.Bytes()), key, 0))
 	for _, path := range []string{mainPath, worker, imported} {
 		authority := "workerPeer"
 		if path == mainPath {

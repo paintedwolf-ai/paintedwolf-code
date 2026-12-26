@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -47,7 +48,7 @@ func TestLinkEvidenceBoundedAndFresh(t *testing.T) {
 	}
 	frame.linkChecks.Store(LinkEntryLimit - 1)
 	for range 3 {
-		if _, err := frame.ProtectsLink(t.Context(), match); !errors.Is(err, ErrUnavailable) {
+		if _, err := frame.ProtectsLink(t.Context(), match); shell.Kind(err) != shell.BudgetExceeded {
 			t.Fatal("partial evidence", err)
 		}
 		if frame.LinkChecks() != LinkEntryLimit {

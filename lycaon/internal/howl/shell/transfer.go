@@ -2,9 +2,11 @@ package shell
 
 import (
 	"context"
-	"crypto/hmac"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,34 +17,81 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
-// Transfer stays with the host review, separate from the ordinary SQLite
-// artifact. The signing key must be scoped to the authorized session.
+// Transfer describes an exported table. Digest identifies its image.
 type Transfer struct {
-	Sources            []Source
-	RootID, Table, Tag string
-	Generation         int64
+	Sources       []Source
+	RootID, Table string
+	Generation    int64
+	Digest        string `json:"-"`
 }
 
-// Verified authenticates the metadata and image before exposing either.
-func (t Transfer) Verified(data []byte, key [32]byte) bool {
-	if key == [32]byte{} || len(data) == 0 || len(data) > ImageBytes {
-		return false
-	}
-	tag, err := transferTag(t, data, key)
-	return err == nil && hmac.Equal([]byte(tag), []byte(t.Tag))
-}
+// An exported file is an ordinary SQLite image of one table. After it, where
+// SQLite does not look, comes its Transfer, encrypted under the exporting
+// chat's key and bound to the image, and then the length of that. So nothing
+// about the file is kept in the chat, and the file tells others nothing about
+// the chat. A change to this format needs a new name here and a reader for the
+// old one once it was released.
+const (
+	transferFormat = "howl table transfer v1\x00"
+	// maxTransfer bounds the description of one exported table.
+	maxTransfer = 32 << 10
+)
 
-func transferTag(t Transfer, data []byte, key [32]byte) (string, error) {
-	t.Tag = ""
-	header, err := json.Marshal(t)
+func transferCipher(key [32]byte) (cipher.AEAD, error) {
+	block, err := aes.NewCipher(key[:])
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	mac := hmac.New(sha256.New, key[:])
-	mac.Write([]byte("howl table transfer v1\x00"))
-	mac.Write(header)
-	mac.Write(data)
-	return hex.EncodeToString(mac.Sum(nil)), nil
+	return cipher.NewGCMWithRandomNonce(block)
+}
+
+func (t *Transfer) identify(image []byte) (bound []byte) {
+	digest := sha256.Sum256(image)
+	t.Digest = hex.EncodeToString(digest[:])
+	return append([]byte(transferFormat), digest[:]...)
+}
+
+// sealTransfer appends the description to its image.
+func sealTransfer(t *Transfer, image []byte, key [32]byte) ([]byte, error) {
+	bound := t.identify(image)
+	description, err := json.Marshal(t)
+	if err != nil {
+		return nil, err
+	}
+	seal, err := transferCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	sealed := seal.Seal(nil, nil, description, bound)
+	if len(description) > maxTransfer || len(image)+len(sealed)+4 > ImageBytes {
+		return nil, fail(BudgetExceeded, "transfer quota")
+	}
+	return binary.BigEndian.AppendUint32(append(image, sealed...), uint32(len(sealed))), nil
+}
+
+// OpenTransfer authenticates an exported file before it exposes the
+// description or the image.
+func OpenTransfer(file []byte, key [32]byte) (Transfer, []byte, error) {
+	var t Transfer
+	refused := fail(Unsupported, "unverified transfer")
+	if key == [32]byte{} || len(file) < 4 || len(file) > ImageBytes {
+		return t, nil, refused
+	}
+	end := len(file) - 4
+	start := int64(end) - int64(binary.BigEndian.Uint32(file[end:]))
+	if start <= 0 {
+		return t, nil, refused
+	}
+	seal, err := transferCipher(key)
+	if err != nil {
+		return t, nil, err
+	}
+	image := file[:start]
+	description, err := seal.Open(nil, nil, file[start:end], t.identify(image))
+	if err != nil || json.Unmarshal(description, &t) != nil {
+		return Transfer{}, nil, refused
+	}
+	return t, image, nil
 }
 
 // Export is callable by the host's reviewed file owner only. The writer is
@@ -64,19 +113,18 @@ func Export(ctx context.Context, in Invocation, table string, output io.Writer, 
 			return err
 		}
 		defer release()
-		b, deps, err := s.store.snapshotTable(ctx, table)
+		b, name, deps, err := s.store.snapshotTable(ctx, table)
 		if err != nil {
 			return err
 		}
 		if err := sqlconn.Change(ctx, s.store.c, "COMMIT"); err != nil {
 			return err
 		}
-		t = Transfer{Sources: deps.ordered(), RootID: s.store.leases["main"].RootID, Table: table, Generation: s.store.generations["main"]}
-		t.Tag, err = transferTag(t, b, key)
-		if err != nil {
+		t = Transfer{Sources: deps.ordered(), RootID: s.store.leases["main"].RootID, Table: name, Generation: s.store.generations["main"]}
+		if b, err = sealTransfer(&t, b, key); err != nil {
 			return err
 		}
-		if err := s.approve(ctx, Write{Sources: t.Sources, SQL: "EXPORT " + quote(table) + " " + t.Tag, RootID: t.RootID, Generation: t.Generation, Objects: []string{table}}); err != nil {
+		if err := s.approve(ctx, Write{Sources: t.Sources, SQL: "EXPORT " + quote(table) + " " + t.Digest, RootID: t.RootID, Generation: t.Generation, Objects: []string{table}}); err != nil {
 			return err
 		}
 		for len(b) > 0 {
@@ -103,7 +151,7 @@ func Export(ctx context.Context, in Invocation, table string, output io.Writer, 
 
 // Import is create-only. A worker result cannot overwrite a parent's table.
 // Bind the reviewed transfer and destination generation into write admission.
-func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, t Transfer, expectedGeneration int64) (Result, error) {
+func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, expectedGeneration int64) (Result, error) {
 	if key == [32]byte{} || input == nil {
 		return Result{Status: 1}, errors.New("missing import authority")
 	}
@@ -124,14 +172,17 @@ func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, t
 		if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
 			return err
 		}
-		b = b[:n]
-		if !t.Verified(b, key) {
-			return fail(Admission, "unverified transfer")
+		t, b, err := OpenTransfer(b[:n], key)
+		if err != nil {
+			return err
 		}
 		if s.store.policy.Reserved(t.Table) {
-			return fail(Unsupported, "reserved destination")
+			return fail(Admission, "reserved destination")
 		}
-		p := &admit.Plan{SQL: "IMPORT " + quote(t.Table) + " " + t.Tag, Writes: map[admit.Object]bool{{DB: "main", Name: schema.Fold(t.Table)}: true}}
+		if err := checkNewName(t.Table); err != nil {
+			return err
+		}
+		p := &admit.Plan{SQL: "IMPORT " + quote(t.Table) + " " + t.Digest, Writes: map[admit.Object]bool{{DB: "main", Name: schema.Fold(t.Table)}: true}}
 		releaseImage, err := in.Budget.Reserve(ctx, s.store.leases["main"].RootID, int64(2*len(b)))
 		if err != nil {
 			return err
@@ -139,54 +190,38 @@ func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, t
 		defer releaseImage()
 		return s.transact(ctx, func(own bool) error {
 			return s.store.withImage(ctx, b, func(ctx context.Context, c *sql.Conn) error {
-				m, deps, err := s.store.readManifest(ctx, c)
-				if err != nil {
+				deps := proof{}
+				deps.add(Source{Root: t.RootID, Relation: "workspace"})
+				for _, src := range t.Sources {
+					deps.add(src)
+				}
+				if err := s.store.authorize(ctx, deps); err != nil {
 					return err
 				}
-				if m.RootID != t.RootID || m.Generation != t.Generation || schema.Fold(m.Table) != schema.Fold(t.Table) {
-					return fail(Stale, "transfer scope mismatch")
-				}
 				var collision bool
-				if err := s.store.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name=? COLLATE NOCASE)", m.Table).Scan(&collision); err != nil {
+				if err := s.store.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name=? COLLATE NOCASE)", t.Table).Scan(&collision); err != nil {
 					return err
 				}
 				if collision {
-					return fail(Unsupported, "transfer destination unavailable")
+					return fail(Admission, "transfer destination occupied")
 				}
 				if err := s.admitWrite(ctx, p, deps, own); err != nil {
 					return err
 				}
-				return s.restoreImage(ctx, c, m, deps)
+				return restoreTable(ctx, s, c, t.Table, deps)
 			})
 		})
 	})
 }
 
-func (s *workspaceStore) readManifest(ctx context.Context, c *sql.Conn) (imageManifest, proof, error) {
-	var m imageManifest
-	var value string
-	if err := c.QueryRowContext(ctx, "SELECT value FROM main.howl_manifest").Scan(&value); err != nil {
-		return m, nil, err
-	}
-	if err := json.Unmarshal([]byte(value), &m); err != nil || m.Schema != schema.Digest() || m.RootID == "" || m.Table == "" || s.policy.Reserved(m.Table) {
-		return m, nil, errors.New("incompatible table manifest")
-	}
-	deps := proof{}
-	deps.add(Source{Root: m.RootID, Relation: "workspace"})
-	for _, src := range m.Sources {
-		deps.add(src)
-	}
-	return m, deps, s.authorize(ctx, deps)
-}
-
-func (s *session) restoreImage(ctx context.Context, c *sql.Conn, m imageManifest, deps proof) error {
-	p, err := copyTable(ctx, c, s.store.c, m.Table, s.store.policy)
+func restoreTable(ctx context.Context, s *session, c *sql.Conn, name string, deps proof) error {
+	p, err := copyTable(ctx, c, s.store.c, name, s.store.policy)
 	if err != nil {
 		return err
 	}
-	return s.recordTransfer(ctx, p, deps)
+	return recordTransfer(ctx, s, p, deps)
 }
-func (s *session) recordTransfer(ctx context.Context, p *admit.Plan, deps proof) error {
+func recordTransfer(ctx context.Context, s *session, p *admit.Plan, deps proof) error {
 	s.store.tx.mark(deps)
 	s.result.recordSources(deps)
 	return s.store.record(ctx, p, deps)
@@ -195,6 +230,7 @@ func (s *session) recordTransfer(ctx context.Context, p *admit.Plan, deps proof)
 func runTransfer(ctx context.Context, in Invocation, fn func(context.Context, *session) error) (result Result, err error) {
 	defer func() {
 		if err != nil {
+			err = stopped(ctx, err)
 			result.Status = 1
 		} else if result.Partial() {
 			result.Status = 3
@@ -214,6 +250,6 @@ func runTransfer(ctx context.Context, in Invocation, fn func(context.Context, *s
 	if s.store.policy.ReadOnly {
 		return result, fail(ReadOnly, "read-only database")
 	}
-	err = sqlconn.Meter(ctx, s.store.c, sqlconn.StorageDeadline, func(ctx context.Context) error { return fn(ctx, s) })
+	err = fn(ctx, s)
 	return s.result, err
 }

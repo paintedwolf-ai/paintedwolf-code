@@ -379,6 +379,15 @@ func nextStepsRegistration() BindingRegistration {
 	)
 }
 
+func packWordsRegistrations() []BindingRegistration {
+	src := FactSource{Symbol: PackWordsSourceSymbol, Kind: SourcePureDerivation}
+	return []BindingRegistration{
+		ScalarBinding(KeyDatabaseResume, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
+		ScalarBinding(KeyReasonCause, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
+		ScalarBinding(KeyReasonFix, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
+	}
+}
+
 func recoveryReg[T any](key FactKey[T]) BindingRegistration {
 	src := FactSource{Symbol: RecoveryToolsSourceSymbol, Kind: SourceCatalogProperty}
 	return ScalarBinding(key, src, allAnchorsApp, CaptureLazy, AbsenceZeroDefault, AuthorityAuthoritative)

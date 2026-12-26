@@ -71,9 +71,9 @@ func (v *diskGraphView) Read(_ context.Context, f graph.File) ([]byte, error) {
 }
 
 func applyPreviewToDisk(v *diskGraphView) workspace.Publish {
-	return func(_ context.Context, _ relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) (int, bool, error) {
+	return func(_ context.Context, _ relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) ([]workspace.FileResult, error) {
 		if err := prepared(bases); err != nil {
-			return 0, false, err
+			return nil, err
 		}
 		byFile := map[string][]relation.Hunk{}
 		for _, h := range p.Hunks {
@@ -81,28 +81,32 @@ func applyPreviewToDisk(v *diskGraphView) workspace.Publish {
 		}
 		v.mu.Lock()
 		defer v.mu.Unlock()
-		committed := 0
-		for _, rel := range slices.Sorted(maps.Keys(byFile)) {
+		files := slices.Sorted(maps.Keys(byFile))
+		results := make([]workspace.FileResult, len(files))
+		for i, rel := range files {
 			full := filepath.Join(v.rootDir, filepath.FromSlash(rel))
 			raw, err := os.ReadFile(full)
 			if err != nil {
-				return committed, false, err
+				results[i] = workspace.FileNotSaved
+				return results, err
 			}
 			hs := byFile[rel]
-			for i := len(hs) - 1; i >= 0; i-- {
-				h := hs[i]
+			for j := len(hs) - 1; j >= 0; j-- {
+				h := hs[j]
 				if h.End > len(raw) || string(raw[h.Start:h.End]) != h.Original {
-					return committed, false, workspace.ErrStale
+					results[i] = workspace.FileNotSaved
+					return results, workspace.ErrSourceChanged
 				}
 				raw = append(append(append([]byte(nil), raw[:h.Start]...), []byte(h.Replacement)...), raw[h.End:]...)
 			}
 			if err := os.WriteFile(full, raw, 0o600); err != nil {
-				return committed, false, err
+				results[i] = workspace.FileUnknown
+				return results, err
 			}
-			committed++
+			results[i] = workspace.FileSaved
 		}
 		v.gen++
-		return committed, false, nil
+		return results, nil
 	}
 }
 
@@ -426,7 +430,7 @@ raise RuntimeError("unclean exit after committed rename")
 		View:      "primary",
 		Surface:   "agent",
 		Roots:     []pythondocuments.HostRootConfig{{ID: "root-A", Dir: fx.rootDir}},
-		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return dbs, nil }},
+		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) portablepython.Databases { return dbs }},
 	})
 	testutil.FailErr(t, "execute guest program", err)
 	if resp.ExitCode == 0 || !strings.Contains(resp.Stderr, "unclean exit after committed rename") {

@@ -74,7 +74,6 @@ func TestRecordsReadOnlyProjectionFactsAndNarrowing(t *testing.T) {
 	orig := &toolrejection.ToolReject{
 		Code: policycode.CommandRecordsReadOnly,
 		Data: map[string]any{
-			"database_statement":  1,
 			"database_roots":      []string{"@db/hidden-label.db"},
 			"database_roots_more": 13,
 		},

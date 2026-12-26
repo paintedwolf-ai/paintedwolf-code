@@ -2,10 +2,8 @@ package toolhost
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -23,168 +21,155 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-// hasMatchedDatabaseRoot reports whether at least one workspace root in roots
-// is bound in f. Source-graph Python help is only rendered when a workspace
-// root is bound, never against a records-only mount.
-func hasMatchedDatabaseRoot(f *workspace.Frame, roots []pythondocuments.HostRootConfig) bool {
-	if f == nil || len(roots) == 0 {
-		return false
-	}
-	for _, entry := range f.Entries() {
-		for _, root := range roots {
-			if entry.RootID() == root.ID && entry.Name != "" {
-				if _, err := f.Lookup(entry.Name); err == nil {
-					return true
-				}
-			}
+// databaseHelp describes how to query the project of one folder's database, for
+// as long as this chat may open it. The records alone have no such help.
+func databaseHelp(f *workspace.Frame) func(context.Context, string, string, bool) (string, error) {
+	return func(ctx context.Context, namespace, basename string, writable bool) (string, error) {
+		entry, err := f.Lookup(basename)
+		if err != nil || entry.Records() || f.Authorize(ctx, entry.Key) != nil {
+			return "", ctx.Err()
 		}
+		return renderWorkspaceHelp(ctx, namespace, basename, writable)
 	}
-	return false
 }
 
 // Only the intersection of the Python workspace and the managed database
 // snapshot is visible. A raw broker is never copied to the guest. Python
 // stages writes only where both its own write access and the command's
-// database write authority hold.
-func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext, roots []pythondocuments.HostRootConfig, initiatingTool string, pythonWrites bool) func(context.Context, string) (portablepython.Databases, error) {
+// database write authority hold. Whatever fails is an answer to the run's
+// requests, so that a program never takes a failed read for a missing file.
+func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext, roots []pythondocuments.HostRootConfig, initiatingTool string, pythonWrites bool) func(context.Context, string) portablepython.Databases {
 	f := tc.Host.Databases
 	reach := toolreach.FromContext(ctx)
-	if f == nil && tc.Host.DatabasesUnread == nil || !reach.ProgramMode(toolcontract.SessionDatabaseCommand(), "query") || reach.Status("command") != toolreach.Callable {
+	if f == nil && tc.Host.DatabaseFault == nil || !reach.ProgramMode(toolcontract.SessionDatabaseCommand(), "query") || reach.Status("command") != toolreach.Callable {
 		return nil
 	}
 	if initiatingTool != "python" || reach.Status("python") != toolreach.Callable || !projectpaths.WorkspaceImportAvailable(ctx, tc, b) {
 		return nil
 	}
-	if f == nil {
-		return func(context.Context, string) (portablepython.Databases, error) {
-			return portablepython.Databases{}, tc.Host.DatabasesUnread
-		}
-	}
 	write := pythonWrites && databaseWrites(ctx, b, tc)
-	bindings := map[string]string{}
-	writable := map[string]bool{}
+	return func(ctx context.Context, execution string) portablepython.Databases {
+		grant := portablepython.Databases{Refusal: databaseGuestRefusal}
+		if f == nil {
+			grant.Fault = tc.Host.DatabaseFault
+			return grant
+		}
+		grant.Namespace = f.Namespace()
+		grant.Fault = grantDatabases(ctx, b, tc, roots, execution, write, &grant)
+		return grant
+	}
+}
+
+// grantDatabases names the databases one run may open. Each is checked when
+// the run opens or reads it, so one that is closed does not close the others.
+func grantDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext, roots []pythondocuments.HostRootConfig, execution string, write bool, grant *portablepython.Databases) error {
+	f := tc.Host.Databases
+	records, err := f.Lookup(workspace.RecordsName)
+	if err != nil {
+		return err
+	}
+	grant.Roots = map[string]string{}
+	grant.Writable = map[string]bool{}
 	entries := map[string]workspace.Entry{}
 	keys := map[string]string{}
-	var order []string
+	admit := func(entry workspace.Entry) {
+		grant.Roots[entry.Name] = filepath.Join(projectpaths.DatabaseDir(tc), entry.Name)
+		grant.Order = append(grant.Order, entry.Name)
+		keys[entry.Name] = entry.Key
+	}
 	for _, entry := range f.Entries() {
-		for _, root := range roots {
-			if entry.RootID() != root.ID || entry.Name == "" {
-				continue
-			}
-			if _, err := f.Lookup(entry.Name); err != nil {
-				continue
-			}
-			if bindings[entry.Name] != "" {
-				return nil
-			}
-			bindings[entry.Name] = filepath.Join(projectpaths.DatabaseDir(tc), entry.Name)
+		// The caller's reach into a folder that cannot be checked is not known.
+		// Its database says so when it is opened.
+		if entry.Unread() || slices.ContainsFunc(roots, func(root pythondocuments.HostRootConfig) bool { return root.ID == entry.RootID() }) {
+			admit(entry)
 			entries[entry.Name] = entry
-			if write && !entry.ReadOnly() {
-				writable[entry.Name] = true
+			if write && !entry.ReadOnly() && !entry.Unread() {
+				grant.Writable[entry.Name] = true
 			}
-			keys[entry.Name] = entry.Key
-			order = append(order, entry.Name)
 		}
 	}
-	// Admit the read-only records mount alongside workspace-matched roots (and
-	// in no-root sessions) without widening writable authority.
-	if rec, err := f.Lookup(workspace.RecordsName); err == nil && rec.Records() && rec.Name != "" {
-		if bindings[rec.Name] != "" {
-			return nil
-		}
-		bindings[rec.Name] = filepath.Join(projectpaths.DatabaseDir(tc), rec.Name)
-		keys[rec.Name] = rec.Key
-		order = append(order, rec.Name)
-	}
-	if len(keys) == 0 {
-		return nil
-	}
-	validate := func(ctx context.Context, used ...string) error {
+	// The records need no folder and never widen what may be written.
+	admit(records)
+	grant.Validate = func(ctx context.Context, used ...string) error {
 		if !b.DatabasePythonAllowed(ctx, tc.Identity.SessionID, tc.ProfileID()) {
-			return workspace.ErrUnavailable
+			return workspace.ErrStale
 		}
 		consumed := make([]string, 0, len(used))
 		for _, name := range used {
-			consumed = append(consumed, keys[name])
+			key := keys[name]
+			if key == "" {
+				return workspace.ErrUnavailable
+			}
+			consumed = append(consumed, key)
 		}
 		if len(consumed) == 0 {
-			return ctx.Err()
+			consumed = []string{records.Key}
 		}
 		return f.Guard(ctx, consumed, func() error { return nil })
 	}
-	return func(ctx context.Context, execution string) (portablepython.Databases, error) {
-		var none portablepython.Databases
-		if err := validate(ctx); err != nil {
-			return none, err
-		}
-		limits, err := toolcontract.CatalogProgramMemoryLimits()
-		if err != nil {
-			return none, err
-		}
-		mem, err := toolcontract.NewProgramMemory(limits)
-		if err != nil {
-			return none, err
-		}
-		parser := sourceparse.New()
-		budget := projectpaths.DatabaseBudget{Memory: mem}
-		broker, err := databaseBroker(ctx, tc, b, sourcecatalog.Process(), mem, f, parser, budget, execution, write)
-		if err != nil {
-			return none, err
-		}
-		gate := f.StagedGate("python")
-		admitWrite := func(ctx context.Context, rootName string, w shell.Write) error {
-			entry, ok := entries[rootName]
-			if !write || !ok || !writable[rootName] || w.RootID != entry.Key || w.Digest == "" {
-				return workspace.ErrUnavailable
-			}
-			if err := validate(ctx, rootName); err != nil {
-				return err
-			}
-			return gate.Admit(ctx, entry, w)
-		}
-		revisions := native.ExecutionRevisions{Boundary: b, Memory: mem}
-		previews := map[string]shell.Previews{}
-		var closers []*workspace.Reviews
-		for rootName, entry := range entries {
-			rev, revErr := databaseReviews(tc, entry, broker, revisions, writable[rootName], "python")
-			if revErr != nil {
-				for _, c := range closers {
-					c.Close()
-				}
-				return none, revErr
-			}
-			closers = append(closers, rev)
-			previews[rootName] = rev
-		}
-		origin := relation.Origin{
-			SessionID:  tc.Identity.SessionID,
-			Agent:      tc.Identity.Agent,
-			Turn:       tc.Identity.UserTurn,
-			MessageID:  tc.Identity.MessageID,
-			ToolCallID: tc.Identity.ToolCallID,
-		}
-		return portablepython.Databases{
-			Namespace:   f.Namespace(),
-			Roots:       bindings,
-			Order:       order,
-			Writable:    writable,
-			Budget:      budget,
-			Broker:      broker,
-			Validate:    validate,
-			Origin:      origin,
-			OperationID: execution,
-			Previews:    previews,
-			Close: func() {
-				for _, c := range closers {
-					c.Close()
-				}
-			},
-			AdmitWrite:       admitWrite,
-			RestoreApprovals: gate.Restore,
-			Refusal:          databaseGuestRefusal,
-			RefusalCode:      databaseGuestRefusalCode,
-		}, nil
+	if err := grant.Validate(ctx); err != nil {
+		return err
 	}
+	budget, err := databaseMemory()
+	if err != nil {
+		return workspace.Unreadable(err)
+	}
+	parser := sourceparse.New()
+	catalog := sourcecatalog.Process()
+	broker, err := databaseBroker(ctx, tc, b, catalog, budget.Memory, f, parser, budget, execution, write)
+	if err != nil {
+		return err
+	}
+	gate := f.StagedGate("python")
+	admitWrite := func(ctx context.Context, rootName string, w shell.Write) error {
+		entry, ok := entries[rootName]
+		if !write || !ok || !grant.Writable[rootName] || w.RootID != entry.Key || w.Digest == "" {
+			return workspace.ErrUnavailable
+		}
+		if err := grant.Validate(ctx, rootName); err != nil {
+			return err
+		}
+		return gate.Admit(ctx, entry, w)
+	}
+	read := func(ctx context.Context, snapshot string) (shell.Broker, error) {
+		if snapshot == execution {
+			return broker, nil
+		}
+		return sourceBroker(ctx, tc, b, catalog, budget.Memory, f, parser, budget, snapshot, false)
+	}
+	revisions := native.ExecutionRevisions{Boundary: b, Memory: budget.Memory}
+	previews := map[string]shell.Previews{}
+	var closers []*workspace.Reviews
+	for rootName, entry := range entries {
+		if entry.Unread() || !grant.Writable[rootName] {
+			continue
+		}
+		rev, revErr := databaseReviews(tc, entry, read, revisions, true, "python")
+		if revErr != nil {
+			continue
+		}
+		closers = append(closers, rev)
+		previews[rootName] = rev
+	}
+	grant.Budget = budget
+	grant.Broker = broker
+	grant.Origin = relation.Origin{
+		SessionID:  tc.Identity.SessionID,
+		Agent:      tc.Identity.Agent,
+		Turn:       tc.Identity.UserTurn,
+		MessageID:  tc.Identity.MessageID,
+		ToolCallID: tc.Identity.ToolCallID,
+	}
+	grant.OperationID = execution
+	grant.Previews = previews
+	grant.Close = func() {
+		for _, c := range closers {
+			c.Close()
+		}
+	}
+	grant.AdmitWrite = admitWrite
+	grant.RestoreApprovals = gate.Restore
+	return nil
 }
 
 // databaseWrites is the command's session database write authority: never
@@ -201,39 +186,31 @@ func databaseWrites(ctx context.Context, b *sandbox.Boundary, tc tools.ToolConte
 	return err == nil && effects.Allows(mutation)
 }
 
-func databaseGuestRefusalCode(err error) string {
-	return databaseGuestStop(err).Code.String()
+// databaseMemory is the memory one run's database work shares.
+func databaseMemory() (projectpaths.DatabaseBudget, error) {
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	if err != nil {
+		return projectpaths.DatabaseBudget{}, err
+	}
+	memory, err := toolcontract.NewProgramMemory(limits)
+	return projectpaths.DatabaseBudget{Memory: memory}, err
 }
 
-func databaseGuestStop(err error) *toolrejection.ToolReject {
-	kind := shell.Kind(err)
-	if errors.Is(err, workspace.ErrUnavailable) || errors.Is(err, workspace.ErrStale) {
-		kind = shell.Stale
+// databaseGuestRefusal is what a guest exception carries: the database stop's
+// code, and as text that code with the reason where its policy explains one.
+func databaseGuestRefusal(err error) (code, text string) {
+	stop := projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{})
+	code = stop.Code.String()
+	if reason, ok := stop.Data["database_reason"].(string); ok {
+		return code, code + ": " + reason
 	}
-	return DatabaseStop(kind, err, shell.Result{})
-}
-
-// databaseGuestRefusal is the token a guest exception carries: the database
-// stop's code and its classification facts, never a bare kind word.
-func databaseGuestRefusal(err error) string {
-	stop := databaseGuestStop(err)
-	var flags []string
-	for key, value := range stop.Data {
-		if value == true {
-			flags = append(flags, key)
-		}
-	}
-	if len(flags) == 0 {
-		return stop.Code.String()
-	}
-	slices.Sort(flags)
-	return stop.Code.String() + ": " + strings.Join(flags, " ")
+	return code, code
 }
 
 // pythonRecordsStop builds the same DatabaseStop and live DatabaseRecovery
 // payload for a Portable Python records refusal as the sqlite3 command route.
 func pythonRecordsStop(tc tools.ToolContext, boundary *sandbox.Boundary, reason shell.ErrorKind, err error) *toolrejection.ToolReject {
-	stop := DatabaseStop(reason, err, shell.Result{Status: 1})
+	stop := projectpaths.DatabaseStop(reason, err, shell.Result{Status: 1})
 	if relation, ok := shell.RecoveryTarget(reason, err); ok {
 		var entry *workspace.Entry
 		if tc.Host.Databases != nil {

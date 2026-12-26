@@ -108,9 +108,6 @@ SQL
 			`sqlite3 -readonly "file://localhost/@db/root.db" 'select 5'`,
 			`sqlite3 -readonly "$db/../root.db" 'select 5'`,
 			`sqlite3 -readonly "$db/root.db-wal" 'select 5'`,
-			`sqlite3 -readonly "$db/root.db" "ATTACH './root.db' AS r"`,
-			`sqlite3 -readonly "$db/root.db" "ATTACH 'file:$db/records.db' AS r"`,
-			`sqlite3 -readonly "$db/root.db" "ATTACH './@db/records.db' AS r"`,
 			`sqlite3 -readonly "` + filepath.Join(private, "bindings.sqlite") + `" '.tables'`,
 			`sqlite3 -readonly "` + filepath.Join(filepath.Dir(private), "other", "private.db") + `" '.schema'`,
 			`cat "$db/root.db-journal"`,
@@ -119,6 +116,11 @@ SQL
 			`mkdir "$db/unknown"`,
 			`touch "$db/root.db-shm"`,
 			`printf content > "$db/unknown.db"`,
+		}},
+		{"COMMAND_DATABASE_STOPPED", []string{
+			`sqlite3 -readonly "$db/root.db" "ATTACH './root.db' AS r"`,
+			`sqlite3 -readonly "$db/root.db" "ATTACH 'file:$db/records.db' AS r"`,
+			`sqlite3 -readonly "$db/root.db" "ATTACH './@db/records.db' AS r"`,
 		}},
 		{"COMMAND_OPTION_UNSUPPORTED", []string{
 			`sqlite3 --unknown "$db/root.db"`,

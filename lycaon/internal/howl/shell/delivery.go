@@ -17,6 +17,12 @@ type pendingOutput struct {
 	release  func()
 }
 
+// outputBytes separates what the caller has received, which is the position of
+// the next byte, from what waits for a commit. The output limit covers both.
+type outputBytes struct{ delivered, held int }
+
+func (o outputBytes) room() int { return maxOutput - o.delivered - o.held }
+
 func (s *session) hold(ctx context.Context, deps proof, b []byte, mappings []toolcontract.StreamSourceMapping) error {
 	// Account for the slice, reservation and frame alongside the bytes.
 	release, err := s.store.in.Budget.Reserve(ctx, s.store.leases["main"].RootID, int64(len(b)+192))
@@ -24,13 +30,13 @@ func (s *session) hold(ctx context.Context, deps proof, b []byte, mappings []too
 		return err
 	}
 	s.pending = append(s.pending, pendingOutput{bytes.Clone(b), append([]toolcontract.StreamSourceMapping(nil), mappings...), deps, release})
-	s.bytes += len(b)
+	s.output.held += len(b)
 	return nil
 }
 
 func (s *session) discard(start int) {
 	for i := start; i < len(s.pending); i++ {
-		s.bytes -= len(s.pending[i].data)
+		s.output.held -= len(s.pending[i].data)
 		s.pending[i].release()
 		s.pending[i] = pendingOutput{}
 	}
@@ -40,7 +46,7 @@ func (s *session) discard(start int) {
 func (s *session) flush(ctx context.Context) error {
 	defer s.discard(0)
 	for i, packet := range s.pending {
-		s.bytes -= len(packet.data)
+		s.output.held -= len(packet.data)
 		s.pending[i].data = nil
 		if err := s.emit(ctx, packet.deps, packet.data, packet.mappings); err != nil {
 			return err

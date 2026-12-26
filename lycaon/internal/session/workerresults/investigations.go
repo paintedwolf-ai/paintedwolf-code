@@ -57,7 +57,7 @@ func (m *Cards) transferInvestigation(ctx context.Context, parentID string, r In
 	}
 	task, ok, err := m.tasks.ReadTask(ctx, r.JobID)
 	if err != nil {
-		return denied, fmt.Errorf("read worker job %s for its investigation: %w", r.JobID, err)
+		return denied, workspace.Unreadable(fmt.Errorf("read worker job %s for its investigation: %w", r.JobID, err))
 	}
 	if !ok || task == nil || task.ParentSessionID != parentID || task.ChildSessionID != r.ChildSessionID || task.Attempt != r.Attempt {
 		return denied, workspace.ErrStale

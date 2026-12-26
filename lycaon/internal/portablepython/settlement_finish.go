@@ -64,10 +64,32 @@ func dropPlaced(databases workspace.Placer, record *SettlementRecord) {
 	}
 }
 
+// ErrSettlementPlaceGone reports that the session or project folder a decided
+// file change belonged to no longer exists, so no later attempt can finish it.
+var ErrSettlementPlaceGone = errors.New("settlement destination no longer exists")
+
+// SettlementRootState reports whether a step's folder can be written now,
+// exists in the project but is temporarily unreadable, or is gone from the
+// project record.
+type SettlementRootState uint8
+
+const (
+	SettlementRootReady SettlementRootState = iota
+	SettlementRootUnavailable
+	SettlementRootGone
+)
+
+// SettlementFiles provides the document store for ready folders together with
+// per-folder presence so unreadable folders keep their decided steps open.
+type SettlementFiles struct {
+	Store     pythondocuments.DocumentStore
+	RootState func(rootID string) SettlementRootState
+}
+
 // SettlementPlaces finds where the changes of a stopped program belong.
 type SettlementPlaces struct {
 	Databases func(ctx context.Context, record SettlementRecord) (workspace.Placer, error)
-	Files     func(ctx context.Context, record SettlementRecord) (pythondocuments.DocumentStore, error)
+	Files     func(ctx context.Context, record SettlementRecord) (SettlementFiles, error)
 }
 
 // SetPlaces must be called before the first Resume.
@@ -122,11 +144,19 @@ func (s *SettlementStore) resume(ctx context.Context, record *SettlementRecord, 
 		return err
 	}
 	if openSteps(steps) {
-		if work.documents, err = places.Files(ctx, *record); err != nil {
+		files, err := places.Files(ctx, *record)
+		if err != nil {
 			slog.WarnContext(ctx, "the files of a saved Python change cannot be reached", "execution_id", record.ExecutionID, "error", err)
-			if err := work.giveUp(ctx, record.ExecutionID, steps); err != nil {
-				return err
+			if errors.Is(err, ErrSettlementPlaceGone) {
+				if err := work.giveUp(ctx, record.ExecutionID, steps); err != nil {
+					return err
+				}
+			} else {
+				work.documents = nil
 			}
+		} else {
+			work.documents = files.Store
+			work.rootState = files.RootState
 		}
 	}
 	if err := work.finish(ctx, record, steps); err != nil {

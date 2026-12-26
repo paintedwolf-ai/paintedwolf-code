@@ -629,8 +629,8 @@ func TestPublishStagedDestructiveCheckpointAndRestore(t *testing.T) {
 	}
 }
 
-// A change with more objects than a review can show is a limit, never a
-// person's refusal.
+// A change with more objects than a review can show is refused outright, never
+// queued for a person's decision.
 func TestOversizedReviewIsALimit(t *testing.T) {
 	var seed, drop strings.Builder
 	for i := range 65 {
@@ -643,7 +643,7 @@ func TestOversizedReviewIsALimit(t *testing.T) {
 	entry, err := h.frame.Lookup(filepath.Base(h.operand))
 	testutil.FailErr(t, "entry", err)
 	_, err = shell.PreflightStaged(t.Context(), h.publishRequest(st, "large", func(ctx context.Context, w shell.Write) error { return gate.Admit(ctx, entry, w) }))
-	if shell.Kind(err) != shell.BudgetExceeded || errors.Is(err, shell.ErrReviewPending) {
+	if shell.Kind(err) != shell.ReviewDenied || errors.Is(err, shell.ErrReviewPending) {
 		t.Fatalf("kind=%q err=%v", shell.Kind(err), err)
 	}
 }

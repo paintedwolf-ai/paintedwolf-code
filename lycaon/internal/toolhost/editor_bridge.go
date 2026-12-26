@@ -37,6 +37,12 @@ type editorRootKey struct{ id, branch string }
 
 var _ pythondocuments.EditorBridge = (*editorDocumentsBridge)(nil)
 
+// NewEditorDocumentsBridge adapts tc's live EditorDocuments service onto
+// pythondocuments.EditorBridge, returning nil when no editor service is attached.
+func NewEditorDocumentsBridge(ctx context.Context, tc tools.ToolContext, roots []pythondocuments.HostRootConfig) pythondocuments.EditorBridge {
+	return newEditorDocumentsBridge(ctx, tc, roots).bridge()
+}
+
 func newEditorDocumentsBridge(ctx context.Context, tc tools.ToolContext, roots []pythondocuments.HostRootConfig) *editorDocumentsBridge {
 	docs, ok := tools.ProjectDocuments(tc)
 	if !ok || docs == nil {
@@ -58,6 +64,32 @@ func newEditorDocumentsBridge(ctx context.Context, tc tools.ToolContext, roots [
 		turn:      tc.Identity.UserTurn,
 		callID:    tc.Identity.ToolCallID,
 	}
+}
+
+func (b *editorDocumentsBridge) StatDraft(ctx context.Context, rootID, branch, relPath string) (pythondocuments.EditorDraft, bool, error) {
+	if b == nil || b.docs == nil {
+		return pythondocuments.EditorDraft{}, false, nil
+	}
+	var (
+		draft pythondocuments.EditorDraft
+		found bool
+	)
+	err := b.docs.VisitUnsavedDocuments(ctx, b.projectID, sourcebranch.ID(branch), rootID, relPath, false, func(state tools.EditorDocumentState) error {
+		draft = pythondocuments.EditorDraft{
+			DocumentID: state.ID,
+			Revision:   state.Revision,
+			Size:       state.DraftBytes,
+			BaseSHA256: state.BaseSHA256,
+			Dirty:      true,
+			Absent:     state.Absent,
+		}
+		found = true
+		return nil
+	})
+	if err != nil {
+		return pythondocuments.EditorDraft{}, false, err
+	}
+	return draft, found, nil
 }
 
 func (b *editorDocumentsBridge) CaptureDraft(ctx context.Context, rootID, branch, relPath string) (pythondocuments.EditorDraft, bool, error) {
@@ -214,12 +246,16 @@ func (b *editorDocumentsBridge) PublishDraft(
 		}
 	}
 
+	diskSHA := ""
+	if res.Saved {
+		diskSHA = res.Document.BaseSHA256
+	}
 	revision := pythondocuments.DocumentRevision{
 		RootID:       rootID,
 		Branch:       branch,
 		DocumentID:   res.Document.ID,
 		Version:      committedRev,
-		DiskSHA256:   pythondocuments.SHA256Hex(data),
+		DiskSHA256:   diskSHA,
 		UnsavedDraft: !res.Saved,
 	}
 	if unpublished != nil {

@@ -768,13 +768,17 @@ func TestStagedReviewShapeAndMetadataBudget(t *testing.T) {
 	})
 
 	t.Run("wide_ddl_long_escaped_keys_and_files", func(t *testing.T) {
-		longKey := "tbl_" + strings.Repeat("k", 2048)
-		ddl := fmt.Sprintf("CREATE TABLE %q(id INTEGER PRIMARY KEY, note TEXT)", longKey)
+		longKey := "tbl_" + strings.Repeat("k", 116)
+		var cols []string
+		for i := range 24 {
+			cols = append(cols, fmt.Sprintf("col_%02d_%s TEXT", i, strings.Repeat("c", 80)))
+		}
+		ddl := fmt.Sprintf("CREATE TABLE %q(id INTEGER PRIMARY KEY, note TEXT, %s)", longKey, strings.Join(cols, ", "))
 		h := newPublishHarness(t, ddl)
 		stage, err := h.stager.Stage(t.Context(), h.operand)
 		testutil.FailErr(t, "stage wide key", err)
 		defer func() { _ = stage.Close() }()
-		execStagedSQL(t, h, stage, fmt.Sprintf("INSERT INTO %q VALUES(1, 'ok')", longKey))
+		execStagedSQL(t, h, stage, fmt.Sprintf("INSERT INTO %q(id, note) VALUES(1, 'ok')", longKey))
 
 		files := []shell.StagedFileEffect{
 			{Op: "write", RootID: "root-A", Path: "dir/" + strings.Repeat("p", 1024), Content: bytes.Repeat([]byte("A"), 8192)},

@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -59,7 +60,7 @@ func TestDirectoryRetirement(t *testing.T) {
 				testutil.FailErr(t, "hold ledger", retireBusy())
 				first()
 				testutil.FailErr(t, "remaining hold", db.PingContext(ctx))
-				if _, err := f.Visible(ctx); !errors.Is(err, ErrUnavailable) {
+				if _, err := f.Visible(ctx); !errors.Is(err, errClosed) {
 					t.Fatalf("reused retiring frame: %v", err)
 				}
 				last()
@@ -67,15 +68,76 @@ func TestDirectoryRetirement(t *testing.T) {
 			if db.PingContext(ctx) == nil {
 				t.Fatal("last release retained the SQL pool")
 			}
-			if _, err := f.Visible(ctx); !errors.Is(err, ErrUnavailable) {
+			if _, err := f.Visible(ctx); !errors.Is(err, errClosed) {
 				t.Fatalf("reused retired frame: %v", err)
 			}
-			if _, err := d.Capture(ctx, r, r.Scope); !errors.Is(err, ErrUnavailable) {
+			if _, err := d.Capture(ctx, r, r.Scope); !errors.Is(err, errClosed) {
 				t.Fatalf("reopened retired directory: %v", err)
 			}
 			testutil.FailErr(t, "repeat retirement", d.Retire())
 		})
 	}
+}
+
+// interruptedContext is canceled when it is asked for its channel once too often.
+type interruptedContext struct {
+	context.Context
+	cancel context.CancelFunc
+	left   *atomic.Int64
+}
+
+func (c interruptedContext) Done() <-chan struct{} {
+	if c.left.Add(-1) < 0 {
+		c.cancel()
+	}
+	return c.Context.Done()
+}
+
+// A request may be canceled at any point while a chat's names are saved. The
+// databases stay open for the next one. With many names a statement is still
+// running when the request ends.
+func TestCanceledRequestLeavesDatabasesOpen(t *testing.T) {
+	d := NewDirectory(t.TempDir(), nil)
+	r := retirementInventory{Inventory{
+		Scope: Scope{Project: "project", Session: "chat", Actor: "coordinator"},
+		Roots: []Root{{ID: "one", Label: "One", Authority: "v1", Visible: true}},
+	}}
+	_, err := d.Capture(t.Context(), r, r.Scope)
+	testutil.FailErr(t, "capture", err)
+	_, err = d.ledger.db.ExecContext(t.Context(), "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5000) INSERT INTO generations SELECT 'scope '||i,i FROM n")
+	testutil.FailErr(t, "fill the ledger", err)
+	save := func(checks int64) (int64, error) {
+		parent, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ctx := interruptedContext{parent, cancel, new(atomic.Int64)}
+		ctx.left.Store(checks)
+		release, err := d.pin(ctx, true)
+		if err == nil {
+			release()
+		}
+		return ctx.left.Load(), err
+	}
+	const plenty = 1 << 40
+	left, err := save(plenty)
+	testutil.FailErr(t, "save", err)
+	checks := plenty - left
+	if checks <= 0 {
+		t.Fatal("saving never asks whether it was canceled")
+	}
+	for round := range 2 {
+		for cut := range checks {
+			_, canceled := save(cut)
+			var attached int
+			testutil.FailErr(t, "list databases", d.ledger.db.QueryRowContext(t.Context(), "SELECT count(*) FROM pragma_database_list WHERE name='durable'").Scan(&attached))
+			if attached != 0 {
+				t.Fatalf("round %d, canceled at check %d of %d (%v): the saved names stay attached", round, cut, checks, canceled)
+			}
+			if _, err := save(plenty); err != nil {
+				t.Fatalf("round %d, canceled at check %d of %d (%v): the next request: %v", round, cut, checks, canceled, err)
+			}
+		}
+	}
+	testutil.FailErr(t, "close", d.Close())
 }
 
 type failedReleaseConnector struct {
@@ -113,7 +175,7 @@ func TestDirectoryRetirementFailureIsSticky(t *testing.T) {
 				t.Fatalf("lost release failure (deferred=%v): %v", deferred, err)
 			}
 		}
-		if _, err := d.pin(t.Context(), false); !errors.Is(err, ErrUnavailable) {
+		if _, err := d.pin(t.Context(), false); err == nil || errors.Is(err, ErrUnavailable) {
 			t.Fatal("reopened failed store", err)
 		}
 	}

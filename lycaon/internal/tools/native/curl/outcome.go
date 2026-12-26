@@ -159,14 +159,9 @@ func (inv *invocation) refused(err error, code int) (toolcontract.ProducerResult
 	if errors.As(err, &pathErr) {
 		stop, subject = pathErr.Code, pathErr.Operand
 		if toolrejection.AsToolReject(err) == nil {
-			reason := pathErr.Error()
-			if pathErr.Cause != nil {
-				reason = pathErr.Cause.Error()
-			}
-			err = errors.Join(err, &toolrejection.ToolReject{Code: pathErr.Code, Data: map[string]any{
-				"command": "curl", "path": pathErr.Operand, "reason": reason,
-				"limit_id": pathErr.LimitID, "maximum": pathErr.Maximum, "observed": pathErr.Observed, "resource_unit": pathErr.ResourceUnit,
-			}})
+			facts := pathErr.Facts()
+			facts["command"] = "curl"
+			err = errors.Join(err, &toolrejection.ToolReject{Code: pathErr.Code, Data: facts})
 		}
 	}
 	certainty := inv.effect(err)

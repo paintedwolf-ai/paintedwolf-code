@@ -85,6 +85,10 @@ func (e *fakeEditorBridge) PublishCount() int {
 	return e.publishCount
 }
 
+func (e *fakeEditorBridge) StatDraft(ctx context.Context, rootID, branch, relPath string) (pythondocuments.EditorDraft, bool, error) {
+	return e.CaptureDraft(ctx, rootID, branch, relPath)
+}
+
 func (e *fakeEditorBridge) CaptureDraft(_ context.Context, _, _, relPath string) (pythondocuments.EditorDraft, bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -28,7 +29,7 @@ func bindPythonChanges(mgr *session.Host, deps Dependencies) {
 				return tools.ToolContext{}, err
 			}
 			if sess == nil {
-				return tools.ToolContext{}, fmt.Errorf("session %s is gone", sessionID)
+				return tools.ToolContext{}, fmt.Errorf("session %s: %w", sessionID, portablepython.ErrSettlementPlaceGone)
 			}
 			return mgr.ToolContext.Build(ctx, sess, profile, inject.Machine{ProfileID: profile})
 		},

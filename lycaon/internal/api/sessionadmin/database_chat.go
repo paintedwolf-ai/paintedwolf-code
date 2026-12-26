@@ -5,6 +5,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,7 +21,11 @@ func (s *Lifecycle) databaseChat(w http.ResponseWriter, r *http.Request) (*wire.
 		return nil, "", false
 	}
 	profile, err := s.Sessions.Profiles.PromptToolProfile(r.Context(), sess)
-	if err != nil || profile == "" {
+	if err != nil {
+		s.databaseFailure(w, r, workspace.Unreadable(err))
+		return nil, "", false
+	}
+	if profile == "" {
 		s.responses.Fail(w, wire.ApiErrorCodeNotFound, "database unavailable")
 		return nil, "", false
 	}
