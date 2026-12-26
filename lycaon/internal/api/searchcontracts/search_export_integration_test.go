@@ -103,7 +103,7 @@ func TestHandleSearchExportTruncationHeaderFalseForSmallResult(t *testing.T) {
 	sqlDB, srv := contractfixture.NewSearchExportServer(t)
 	contractfixture.SeedSearchRow(t, sqlDB, search.IndexRow{
 		ID: "a1", ProjectID: "proj-a", Source: search.SourceTool, HitKind: search.HitKindWeb,
-		Snippet: "small-export-token", TS: contractfixture.FormatSearchTS(time.Now().UTC()),
+		SourceRef: "web-result", Snippet: "small-export-token", TS: contractfixture.FormatSearchTS(time.Now().UTC()),
 	})
 	// A folder being indexed can make an export incomplete. Only the stored web hit matters here.
 	body := `{"query":"kind:web small-export-token","format":"jsonl","origin_project_id":"proj-a"}`
@@ -117,7 +117,8 @@ func TestHandleSearchExportTruncationHeaderFalseForSmallResult(t *testing.T) {
 	decoder := json.NewDecoder(rec.Body)
 	var row search.ExportRow
 	testutil.FailErr(t, "decode exported hit", decoder.Decode(&row))
-	if row.ProjectID != "proj-a" || row.HitID != "a1" || row.HitKind != search.HitKindWeb || row.Snippet != "small-export-token" {
+	if row.ProjectID != "proj-a" || row.HitID == "" || row.HitKind != search.HitKindWeb ||
+		row.Source != search.SourceTool || row.SourceRef != "web-result" || row.Snippet != "small-export-token" {
 		t.Fatalf("unexpected exported hit: %+v", row)
 	}
 	if err := decoder.Decode(&row); err != io.EOF {

@@ -485,7 +485,14 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 				w7Task = &tk
 			}
 		}
-		return done == 6 && w7Task != nil
+		if done != 6 || w7Task == nil {
+			return false
+		}
+		// A completed job can still be delivering its result to the coordinator.
+		// Settle the lease only after the six results can be acknowledged.
+		pending, err := h.Workers.Tasks.ListPendingOutcomes(ctx)
+		testutil.FailErr(t, "read pending worker results", err)
+		return len(pending) == 0
 	})
 	// The first lease must stay armed while w7 is parked.
 	stillArmed, hasFirstLease, err := awaitStore.ForSession(ctx, sess.ID)
