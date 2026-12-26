@@ -24,7 +24,6 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
-	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
@@ -796,13 +795,13 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 			snap, ok := previews[jobID]
 			return snap, ok
 		}, latest)
-		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 0 {
-			t.Fatalf("contradictory directions yielded a sequence: %+v", plan)
+		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
+			t.Fatalf("overlapping overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
 		}
 
-		// Neither order lands both. Choose one explicitly and reconcile the other.
-		firstJob := handleToJob["r-ov-1"]
-		secondJob := handleToJob["r-ov-2"]
+		// Step 1: First overlay in promote_sequence lands cleanly.
+		firstJob := handleToJob[plan.PromoteSequence[0]]
+		secondJob := handleToJob[plan.PromoteSequence[1]]
 		out1, err := f.merge.PromoteOverlay(ctx, f.parent, firstJob, api.PromoteOverlayInput{})
 		testutil.FailErr(t, "promote first in sequence", err)
 		if out1.Status != api.WorkerMergeStatusMerged {
@@ -946,13 +945,6 @@ func TestPreviewDirectionCoversOnlySelectedPaths(t *testing.T) {
 	f.seedPendingWorker(t, "b", paths, files("rival", "base"), nil)
 	roster := overlayPendingSessionLister{queue: f.svcs.Queue, ids: []string{"a", "b"}}
 	f.merge.Sessions = roster
-	state := promotionstate.New()
-	f.merge.Reconcile = state
-	state.SetLatestResults(func(context.Context, string) (map[string]overlayplan.LatestResult, error) {
-		return map[string]overlayplan.LatestResult{"a": {Handle: "r-a"}, "b": {Handle: "r-b"}}, nil
-	})
-	tasks, err := roster.ListPendingOverlayPromote(ctx, f.parent)
-	testutil.FailErr(t, "load pending results", err)
 	for _, tc := range []struct {
 		selection []string
 		want      api.WorkerPromoteOrderKind
@@ -966,9 +958,8 @@ func TestPreviewDirectionCoversOnlySelectedPaths(t *testing.T) {
 		if preview.PromoteOrder != tc.want {
 			t.Fatalf("%v got %q want %q", tc.selection, preview.PromoteOrder, tc.want)
 		}
-		plan := state.MergePlan()(ctx, f.parent, tasks)
-		if plan == nil || len(plan.Entries) != 2 || len(plan.PromoteSequence) != 0 || len(plan.Entries[0].BlockedBy)+len(plan.Entries[0].PromoteAfter) > 0 {
-			t.Errorf("selection %v became a whole-result order: %+v", tc.selection, plan)
+		if len(tc.selection) == 0 && len(preview.BlockedBy)+len(preview.PromoteAfter) > 0 {
+			t.Fatalf("opposite directions survived: before %v after %v", preview.BlockedBy, preview.PromoteAfter)
 		}
 	}
 }

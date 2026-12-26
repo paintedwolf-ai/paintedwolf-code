@@ -2,7 +2,6 @@ package overlayplan
 
 import (
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 
@@ -13,7 +12,6 @@ import (
 
 // PreviewSnapshot is overlay-level fields from the latest preview_overlay / promote_overlay.
 type PreviewSnapshot struct {
-	OverlapJobIDs  []string
 	UnknownOverlap *api.WorkerUnknownOverlap
 	PromoteOrder   api.WorkerPromoteOrderKind
 	PromoteAfter   []string
@@ -69,7 +67,7 @@ func Build(
 	}
 	sort.Slice(pending, func(i, j int) bool { return pending[i].ID < pending[j].ID })
 
-	overlaps := map[string][]string{}
+	promotableSet := map[string]struct{}{}
 	pathToHandles := map[string][]string{}
 	entries := make([]api.OverlayMergePlanEntry, 0, len(pending))
 	promotableEntries := make([]api.OverlayMergePlanEntry, 0, len(pending))
@@ -88,7 +86,6 @@ func Build(
 		}
 		if snap, ok := preview(sessionID, task.ID); ok {
 			entry.PromoteOrder = snap.PromoteOrder
-			overlaps[named.Handle] = handles(snap.OverlapJobIDs)
 			entry.UnknownOverlap = snap.UnknownOverlap.Clone()
 			entry.PromoteAfter = handles(snap.PromoteAfter)
 			entry.BlockedBy = handles(snap.BlockedBy)
@@ -99,7 +96,7 @@ func Build(
 		}
 		entries = append(entries, entry)
 		if promotableOverlayLeg(task) {
-
+			promotableSet[named.Handle] = struct{}{}
 			promotableEntries = append(promotableEntries, entry)
 		}
 	}
@@ -120,7 +117,7 @@ func Build(
 	}
 	sort.Slice(shared, func(i, j int) bool { return shared[i].Path < shared[j].Path })
 
-	sequence := promoteSequence(promotableEntries, overlaps)
+	sequence := promoteSequence(promotableEntries, promotableSet, shared)
 
 	return api.OverlayMergePlan{
 		PendingCount:    len(pending),
@@ -176,85 +173,141 @@ func normalizePlanPaths(paths []string) []string {
 	return out
 }
 
-// Shared results form groups. Withhold a group with an unproven pair or a
-// cycle, while keeping unrelated results available for landing.
-func promoteSequence(entries []api.OverlayMergePlanEntry, overlaps map[string][]string) []string {
-	links := map[string][]string{}
-	blocked := map[string]bool{}
-	before := map[string][]string{}
-	degree := map[string]int{}
-	independent := func(a, b api.OverlayMergePlanEntry) bool {
-		return a.PromoteOrder == api.WorkerPromoteOrderIndependent && slices.Contains(overlaps[a.OverlayID], b.OverlayID)
+func promoteSequence(
+	entries []api.OverlayMergePlanEntry,
+	pending map[string]struct{},
+	shared []api.OverlayMergeSharedPath,
+) []string {
+	if len(entries) == 0 {
+		return nil
 	}
-	precedes := func(a, b api.OverlayMergePlanEntry) bool {
-		return slices.Contains(a.BlockedBy, b.OverlayID) || slices.Contains(b.PromoteAfter, a.OverlayID)
+	inDegree := map[string]int{}
+	blockedBy := map[string][]string{}
+	for id := range pending {
+		inDegree[id] = 0
 	}
-	for i, a := range entries {
-		id := a.OverlayID
-		if a.PromoteOrder == api.WorkerPromoteOrderUnknown || a.UnknownOverlap != nil {
+	for _, entry := range entries {
+		if entry.PromoteOrder == api.WorkerPromoteOrderUnknown {
 			return nil
 		}
-		if a.PromoteOrder == api.WorkerPromoteOrderSequential {
-			blocked[id] = true
-		}
-		degree[id] = 0
-		for _, b := range entries[:i] {
-			other := b.OverlayID
-			ab, ba := precedes(a, b), precedes(b, a)
-			if !ab && !ba && !entriesSharePath(a, b) && !slices.Contains(overlaps[id], other) && !slices.Contains(overlaps[other], id) {
+		for _, sibling := range entry.BlockedBy {
+			sibling = strings.TrimSpace(sibling)
+			if sibling == "" {
 				continue
 			}
-			links[id] = append(links[id], other)
-			links[other] = append(links[other], id)
-			switch {
-			case ab && ba:
-				blocked[id] = true
-			case ab:
-				before[id] = append(before[id], other)
-				degree[other]++
-			case ba:
-				before[other] = append(before[other], id)
-				degree[id]++
-			case !independent(a, b) && !independent(b, a):
-				blocked[id] = true
+			if _, ok := pending[sibling]; !ok {
+				continue
+			}
+			// blocked_by: promote this overlay before listed siblings land.
+			blockedBy[sibling] = append(blockedBy[sibling], entry.OverlayID)
+		}
+		for _, after := range entry.PromoteAfter {
+			after = strings.TrimSpace(after)
+			if after == "" {
+				continue
+			}
+			if _, ok := pending[after]; !ok {
+				continue
+			}
+			// promote_after: this overlay becomes clean only after listed siblings promote.
+			blockedBy[entry.OverlayID] = append(blockedBy[entry.OverlayID], after)
+		}
+	}
+	for jobID, blockers := range blockedBy {
+		seen := map[string]struct{}{}
+		for _, b := range blockers {
+			if _, ok := pending[b]; !ok {
+				continue
+			}
+			if b == jobID {
+				continue
+			}
+			if _, ok := seen[b]; ok {
+				continue
+			}
+			seen[b] = struct{}{}
+			inDegree[jobID]++
+		}
+		blockedBy[jobID] = idset.UnionSorted(nil, blockers)
+	}
+
+	if len(shared) > 0 {
+		sharedCount := map[string]int{}
+		for _, row := range shared {
+			for _, id := range row.OverlayIDs {
+				sharedCount[id]++
+			}
+		}
+		for i := 0; i < len(entries); i++ {
+			for j := i + 1; j < len(entries); j++ {
+				a, b := entries[i], entries[j]
+				if !entriesSharePath(a, b) {
+					continue
+				}
+				if a.PreviewStale && b.PreviewStale {
+					first, second := a.OverlayID, b.OverlayID
+					if sharedCount[a.OverlayID] > sharedCount[b.OverlayID] {
+						first, second = b.OverlayID, a.OverlayID
+					} else if sharedCount[a.OverlayID] == sharedCount[b.OverlayID] && a.OverlayID > b.OverlayID {
+						first, second = b.OverlayID, a.OverlayID
+					}
+					if !hasBlocker(blockedBy, second, first) {
+						blockedBy[second] = append(blockedBy[second], first)
+						inDegree[second]++
+					}
+				}
 			}
 		}
 	}
-	var ready, sequence []string
-	for id, count := range degree {
-		if count == 0 {
-			ready = append(ready, id)
+
+	var queue []string
+	for id, deg := range inDegree {
+		if deg == 0 {
+			queue = append(queue, id)
 		}
 	}
-	for len(ready) != 0 {
-		sort.Strings(ready)
-		first := ready[0]
-		ready = ready[1:]
-		sequence = append(sequence, first)
-		for _, id := range before[first] {
-			degree[id]--
-			if degree[id] == 0 {
-				ready = append(ready, id)
+	sort.Strings(queue)
+
+	var sequence []string
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		sequence = append(sequence, id)
+		for blockedID, blockers := range blockedBy {
+			for _, b := range blockers {
+				if b != id {
+					continue
+				}
+				inDegree[blockedID]--
+				if inDegree[blockedID] == 0 {
+					queue = append(queue, blockedID)
+				}
+				break
 			}
 		}
+		sort.Strings(queue)
 	}
-	var unresolved []string
-	for id, count := range degree {
-		if count > 0 || blocked[id] {
-			blocked[id] = true
-			unresolved = append(unresolved, id)
+	if len(sequence) < len(entries) {
+		seen := map[string]struct{}{}
+		for _, id := range sequence {
+			seen[id] = struct{}{}
 		}
-	}
-	for len(unresolved) > 0 {
-		for _, id := range links[unresolved[0]] {
-			if !blocked[id] {
-				blocked[id] = true
-				unresolved = append(unresolved, id)
+		var rest []string
+		for id := range pending {
+			if _, ok := seen[id]; ok {
+				continue
 			}
+			rest = append(rest, id)
 		}
-		unresolved = unresolved[1:]
+		sort.Slice(rest, func(i, j int) bool {
+			if inDegree[rest[i]] != inDegree[rest[j]] {
+				return inDegree[rest[i]] < inDegree[rest[j]]
+			}
+			return rest[i] < rest[j]
+		})
+		sequence = append(sequence, rest...)
 	}
-	return slices.DeleteFunc(sequence, func(id string) bool { return blocked[id] })
+	return sequence
 }
 
 func entriesSharePath(a, b api.OverlayMergePlanEntry) bool {
@@ -267,6 +320,15 @@ func entriesSharePath(a, b api.OverlayMergePlanEntry) bool {
 	}
 	for _, p := range b.ChangedPaths {
 		if _, ok := set[p]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func hasBlocker(blockedBy map[string][]string, jobID, blocker string) bool {
+	for _, b := range blockedBy[jobID] {
+		if b == blocker {
 			return true
 		}
 	}

@@ -14,15 +14,12 @@ func TestPreviewRetainsConflictsAndClearsCompletedJobs(t *testing.T) {
 	}
 	s.RecordPromotePathStatus("session", "job", rows)
 	unknown := &api.WorkerUnknownOverlap{Workers: []string{"reader"}}
-	overlaps := []string{"writer"}
-	s.RecordOverlayPreviewSummary("session", "job", &api.WorkerMergeResult{OverlapJobIDs: overlaps, UnknownOverlap: unknown, PromoteOrder: api.WorkerPromoteOrderUnknown, CleanPaths: []string{"b.go"}, PathStatus: rows, ConflictDigest: []api.WorkerPromoteConflictDigest{{Path: "a.go"}}})
-	overlaps[0] = "changed"
+	s.RecordOverlayPreviewSummary("session", "job", &api.WorkerMergeResult{UnknownOverlap: unknown, PromoteOrder: api.WorkerPromoteOrderUnknown, CleanPaths: []string{"b.go"}, PathStatus: rows, ConflictDigest: []api.WorkerPromoteConflictDigest{{Path: "a.go"}}})
 	unknown.Workers[0] = "changed"
 	snap, ok := s.OverlayPreviewSnapshot("session", "job")
-	if !reflect.DeepEqual(snap.OverlapJobIDs, []string{"writer"}) || snap.UnknownOverlap == nil || snap.UnknownOverlap.Workers[0] != "reader" {
+	if snap.UnknownOverlap == nil || snap.UnknownOverlap.Workers[0] != "reader" {
 		t.Fatal("input mutated retained names")
 	}
-	snap.OverlapJobIDs[0] = "changed"
 	snap.UnknownOverlap.Workers[0] = "changed"
 	clean, conflicts := snap.CleanPaths, snap.ConflictPaths
 	if !ok || !reflect.DeepEqual(clean, []string{"b.go"}) || !reflect.DeepEqual(conflicts, []string{"a.go"}) {
@@ -36,7 +33,7 @@ func TestPreviewRetainsConflictsAndClearsCompletedJobs(t *testing.T) {
 	board[0].Paths[0].Path = "changed"
 	snap, _ = s.OverlayPreviewSnapshot("session", "job")
 	clean = snap.CleanPaths
-	if !reflect.DeepEqual(snap.OverlapJobIDs, []string{"writer"}) || snap.UnknownOverlap.Workers[0] != "reader" || clean[0] != "b.go" || s.PromotePathBoardLines("session")[0].Paths[0].Path != "a.go" {
+	if snap.UnknownOverlap.Workers[0] != "reader" || clean[0] != "b.go" || s.PromotePathBoardLines("session")[0].Paths[0].Path != "a.go" {
 		t.Fatal("caller mutated retained preview")
 	}
 	s.ClearPromotePathStatus("session", "job")

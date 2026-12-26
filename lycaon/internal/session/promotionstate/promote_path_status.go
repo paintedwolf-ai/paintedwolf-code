@@ -71,7 +71,6 @@ func (m *Service) RecordOverlayPreviewSummary(sessionID, jobID string, out *api.
 		store.previewJob = map[string]overlayplan.PreviewSnapshot{}
 	}
 	snap := overlayplan.PreviewSnapshot{
-		OverlapJobIDs:  slices.Clone(out.OverlapJobIDs),
 		PromoteOrder:   out.PromoteOrder,
 		UnknownOverlap: out.UnknownOverlap.Clone(),
 		PromoteAfter:   append([]string(nil), out.PromoteAfter...),
@@ -115,7 +114,6 @@ func (m *Service) OverlayPreviewSnapshot(sessionID, jobID string) (overlayplan.P
 	if !ok {
 		return overlayplan.PreviewSnapshot{}, false
 	}
-	snap.OverlapJobIDs = slices.Clone(snap.OverlapJobIDs)
 	snap.UnknownOverlap = snap.UnknownOverlap.Clone()
 	snap.PromoteAfter = slices.Clone(snap.PromoteAfter)
 	snap.BlockedBy = slices.Clone(snap.BlockedBy)
