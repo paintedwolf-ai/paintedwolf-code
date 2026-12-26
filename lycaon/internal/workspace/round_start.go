@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
-	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 )
 
 // RoundStart names the bytes the next job inherits. A publication can
@@ -33,7 +33,7 @@ func RoundStart(ctx context.Context, root string) (string, error) {
 	return id, err
 }
 
-func changesSincePublication(ctx context.Context, root, id string) (paths []string, err error) {
+func changesSincePublication(ctx context.Context, root, id string) (paths []layeredfs.QualifiedPath, err error) {
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
 	if err != nil {
 		return nil, err
@@ -82,5 +82,5 @@ func changesSincePublication(ctx context.Context, root, id string) (paths []stri
 	if err != nil {
 		return nil, err
 	}
-	return consumer.RelativeChangePaths(delta, len(view.Roots)), nil
+	return delta, nil
 }

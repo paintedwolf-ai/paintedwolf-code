@@ -47,6 +47,34 @@ func removingBacking(backing string) (os.FileInfo, error) {
 	return staged, nil
 }
 
+// FinishWithdrawal completes the last unlink after the journal dropped
+// the address. Neither a live directory nor any remaining content is ours.
+func (p *WorkingProof) FinishWithdrawal(initial, rebuilt string) error {
+	if p.owner == nil || p.backing != "" {
+		return ErrUnresolvedSettlement
+	}
+	var pending string
+	for _, path := range []string{initial, rebuilt} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			return errors.Join(ErrUnresolvedSettlement, err)
+		}
+		staged, err := removingBacking(path)
+		if err != nil {
+			return err
+		}
+		if staged != nil {
+			if pending != "" {
+				return ErrUnresolvedSettlement
+			}
+			pending = removalPath(path)
+		}
+	}
+	if pending == "" {
+		return nil
+	}
+	return os.Remove(pending)
+}
+
 // MoveToRemoving moves the storage alongside a previously moved tree.
 // Neither can be cleared until both are out of their live locations.
 func (p *WorkingProof) MoveToRemoving() error {

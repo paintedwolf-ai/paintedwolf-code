@@ -3,7 +3,6 @@ package consumer
 import (
 	"context"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 
@@ -136,10 +135,9 @@ func (e *Engine) MountedRootSpecs() []layeredfs.RootSpec {
 	return out
 }
 
-// DivergenceRelativePaths returns sorted relative (or root-prefixed when multi-root) divergence
-// paths for promotion preview and completion checks in O(changed) time.
-func (e *Engine) DivergenceRelativePaths(ctx context.Context, checkpointID string) ([]string, error) {
-	sum, err := e.ComputeDivergence(ctx, checkpointID)
+// DivergencePaths includes both sides of a rename.
+func (e *Engine) DivergencePaths(ctx context.Context) ([]layeredfs.QualifiedPath, error) {
+	sum, err := e.ComputeDivergence(ctx, "")
 	if err != nil {
 		return nil, err
 	}
@@ -150,26 +148,5 @@ func (e *Engine) DivergenceRelativePaths(ctx context.Context, checkpointID strin
 		}
 		paths = append(paths, d.Path)
 	}
-	return RelativeChangePaths(paths, len(e.rootOrder)), nil
-}
-
-// RelativeChangePaths gives mounted and copied changes the same names.
-func RelativeChangePaths(paths []layeredfs.QualifiedPath, roots int) []string {
-	seen := make(map[string]struct{}, len(paths))
-	out := make([]string, 0, len(paths))
-	for _, qp := range paths {
-		if qp.Rel == "" || qp.Rel == "." || IsInternalStoragePath(qp.Rel) {
-			continue
-		}
-		p := qp.Rel
-		if roots > 1 && qp.RootID != "" {
-			p = qp.RootID + "/" + qp.Rel
-		}
-		if _, exists := seen[p]; !exists {
-			seen[p] = struct{}{}
-			out = append(out, p)
-		}
-	}
-	sort.Strings(out)
-	return out
+	return paths, nil
 }

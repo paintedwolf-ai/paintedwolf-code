@@ -49,11 +49,20 @@ func (s branchStorage) checkStorage(ctx context.Context) (*recovery.WorkingProof
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
-	if path := proof.BackingDir(); path != "" {
-		initial := filepath.Join(enginepaths.MetaDirForBranchRoot(root), enginepaths.WorkerBacking.Name())
-		if path != initial && (meta.ViewID == "" || filepath.Base(meta.ViewID) != meta.ViewID ||
-			path != recoveredBacking(s.runtimeDir, meta.ViewID)) {
-			return nil, fmt.Errorf("%w: unexpected backing storage for %s", ErrBranchRetained, root)
+	initial := filepath.Join(enginepaths.MetaDirForBranchRoot(root), enginepaths.WorkerBacking.Name())
+	var rebuilt string
+	if validBranchName(meta.ViewID) {
+		rebuilt = recoveredBacking(s.runtimeDir, meta.ViewID)
+	}
+	if path := proof.BackingDir(); path != "" && path != initial && path != rebuilt {
+		return nil, fmt.Errorf("%w: unexpected backing storage for %s", ErrBranchRetained, root)
+	}
+	if meta.Release != nil && meta.PreparationKind == adapter.PreparationMounted && proof.BackingDir() == "" {
+		if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) || rebuilt == "" {
+			return nil, errors.Join(ErrBranchRetained, err)
+		}
+		if err := proof.FinishWithdrawal(initial, rebuilt); err != nil {
+			return nil, errors.Join(ErrBranchRetained, err)
 		}
 	}
 	if disconnectedMount(meta) {
@@ -65,13 +74,15 @@ func (s branchStorage) checkStorage(ctx context.Context) (*recovery.WorkingProof
 }
 
 func verifyMountStorage(root string, meta JobMeta, proof *recovery.WorkingProof) error {
-	if !proof.CoversMount(meta.ViewID, meta.LastPublishedCheckpointID) {
-		return fmt.Errorf("%w: no matching working storage for %s", ErrBranchRetained, root)
-	}
-	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) && meta.Release != nil {
-		return nil
+	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) && meta.Release != nil && proof != nil {
+		if proof.BackingDir() == "" || proof.CoversMount(meta.ViewID, meta.LastPublishedCheckpointID) {
+			return nil
+		}
 	} else if err != nil {
 		return err
+	}
+	if !proof.CoversMount(meta.ViewID, meta.LastPublishedCheckpointID) {
+		return fmt.Errorf("%w: no matching working storage for %s", ErrBranchRetained, root)
 	}
 	return verifyMountTargets(root, meta)
 }
