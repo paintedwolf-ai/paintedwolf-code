@@ -469,7 +469,7 @@ func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonrunti
 	hostOrig, hasHostOrig := a.hostSlotOriginLocked(target)
 	markKeyUnlinked(a.readObjects, a.overlay, k)
 	if hasHostOrig && a.existedInHostLocked(ctx, target) {
-		_, _ = a.pinHostStateLocked(ctx, hostOrig, PinOriginBlindWrite)
+		_, _ = a.pinHostStateLocked(ctx, target, PinOriginBlindWrite)
 		orig := hostOrig
 		a.overlay[k] = &overlayNode{
 			kind:         nodeTombstone,
@@ -524,7 +524,7 @@ func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntim
 	hostOrig, hasHostOrig := a.hostSlotOriginLocked(target)
 	markKeyUnlinked(a.readObjects, a.overlay, k)
 	if hasHostOrig && a.existedInHostLocked(ctx, target) {
-		_, _ = a.pinHostStateLocked(ctx, hostOrig, PinOriginBlindWrite)
+		_, _ = a.pinHostStateLocked(ctx, target, PinOriginBlindWrite)
 		orig := hostOrig
 		a.overlay[k] = &overlayNode{
 			kind:         nodeTombstone,

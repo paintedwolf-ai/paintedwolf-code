@@ -268,7 +268,6 @@ func (a *OverlayAdapter) pinHostStateLocked(ctx context.Context, target pythonru
 	}
 	if errno == pythonruntime.ErrnoSuccess {
 		a.pins.PinEarliest(snap.Target, snap.Revision, origin)
-		snap.Target = target
 	}
 	return snap, errno
 }

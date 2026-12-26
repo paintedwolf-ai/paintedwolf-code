@@ -22,7 +22,7 @@ func (d *PythonMutationDoor) applyStagingFile(root pythondocuments.HostRootConfi
 		mode = *m
 	}
 	var conflict *pythonruntime.RevisionConflict
-	replacement, staged, err := fseffect.StageReplace(fseffect.ReplaceRequest{
+	staged, err := stageInternalStagingFile(fseffect.ReplaceRequest{
 		Location:     target.Location,
 		Source:       bytes.NewReader(req.Bytes),
 		Mode:         mode,
@@ -36,10 +36,6 @@ func (d *PythonMutationDoor) applyStagingFile(root pythondocuments.HostRootConfi
 		},
 	})
 	if err != nil {
-		return pythondocuments.PublishResult{Conflict: conflict}, err
-	}
-	defer replacement.Close()
-	if _, err := replacement.Commit(); err != nil {
 		return pythondocuments.PublishResult{Conflict: conflict}, err
 	}
 	backingID, modNano, hasMod := observeBackingMeta(target.Abs)
@@ -62,7 +58,7 @@ func (d *PythonMutationDoor) removeStagingPath(root pythondocuments.HostRootConf
 		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
-	if err := fseffect.Remove(fseffect.RemoveRequest{Location: target.Location}); err != nil {
+	if err := removeInternalStagingFile(target.Location); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
 	return pythondocuments.PublishResult{
@@ -119,10 +115,10 @@ func renameAgentEntryWithLogicalSource(ctx context.Context, tctx tools.ToolConte
 		IsDir:        after.isDir,
 	}
 	reportMutationIntent(tctx, mutation, to.Location, logicalFrom.Location, api.AgentIntentOperationMove)
-	if err := reviewAgentMutation(ctx, tctx, mutation, to.Location, logicalFrom.Location, false); err != nil {
+	if err := reviewAgentMutation(ctx, tctx, mutation, to.Location, from.Location, false); err != nil {
 		return err
 	}
-	journal, err := prepareAgentMutation(ctx, tctx, mutation, to.Location, logicalFrom.Location, false)
+	journal, err := prepareAgentMutation(ctx, tctx, mutation, to.Location, from.Location, false)
 	if err != nil {
 		return err
 	}

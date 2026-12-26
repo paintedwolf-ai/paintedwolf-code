@@ -569,12 +569,6 @@ func chmodAgentPath(ctx context.Context, tctx tools.ToolContext, target mutation
 	})
 }
 
-// timesAgentPath sets access and modification times through the reviewed
-// metadata path; a nil time is left unchanged.
-func timesAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, access, modify *time.Time) error {
-	return timesAgentPathChecked(ctx, tctx, target, access, modify, nil)
-}
-
 func timesAgentPathChecked(ctx context.Context, tctx tools.ToolContext, target mutationTarget, access, modify *time.Time, beforeCommit func(fseffect.Target) error) error {
 	return applyAgentMetadataChange(ctx, tctx, target, timesDescription(access, modify), func() error {
 		_, err := fseffect.ChangeTimes(fseffect.TimesRequest{
@@ -587,15 +581,20 @@ func timesAgentPathChecked(ctx context.Context, tctx tools.ToolContext, target m
 	})
 }
 
-func timesDescription(access, modify *time.Time) string {
-	parts := make([]string, 0, 2)
-	if access != nil {
-		parts = append(parts, "access time "+access.UTC().Format(time.RFC3339))
+func stageInternalStagingFile(req fseffect.ReplaceRequest) (fseffect.Result, error) {
+	replacement, staged, err := fseffect.StageReplace(req)
+	if err != nil {
+		return fseffect.Result{}, err
 	}
-	if modify != nil {
-		parts = append(parts, "modification time "+modify.UTC().Format(time.RFC3339))
+	defer replacement.Close()
+	if _, err := replacement.Commit(); err != nil {
+		return fseffect.Result{}, err
 	}
-	return "Set " + strings.Join(parts, " and ") + "."
+	return staged, nil
+}
+
+func removeInternalStagingFile(loc fseffect.Location) error {
+	return fseffect.Remove(fseffect.RemoveRequest{Location: loc})
 }
 
 func chownAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, uid, gid int) error {
