@@ -289,3 +289,32 @@ func TestPlacementKeepsOneAddressWhenSourcesChange(t *testing.T) {
 		t.Fatalf("interrupted branch after refusal: root=%q placed=%v err=%v", root, placed, err)
 	}
 }
+
+func TestReservationAfterStopWithOnlyEmptyDirectory(t *testing.T) {
+	state := t.TempDir()
+	folder := placedFolder(t, state, "old")
+	testutil.FailErr(t, "save last departure", save(state, Registry{FormatVersion: registryFormat, Folders: []Folder{folder}}))
+	testutil.FailErr(t, "remove branches", os.Remove(folder.BranchesRoot()))
+	for name := range exclusionFiles() {
+		if err := os.Remove(filepath.Join(folder.Path, name)); err != nil && !os.IsNotExist(err) {
+			t.Fatalf("remove exclusion: %v", err)
+		}
+	}
+	testutil.FailErr(t, "remove marker before stop", os.Remove(filepath.Join(folder.Path, markerFileName)))
+	req := testRequest(state, "next")
+	if _, err := reserve(t.Context(), req, t.TempDir(), KindVolumeRoot); err == nil {
+		t.Fatal("took over an unrelated empty directory")
+	}
+	testutil.FailErr(t, "open to others", os.Chmod(folder.Path, 0o755))
+	if _, err := reserve(t.Context(), req, folder.Path, KindVolumeRoot); !errors.Is(err, ErrFolderNotPrivate) {
+		t.Fatalf("unprotected directory: %v", err)
+	}
+	testutil.FailErr(t, "make private", os.Chmod(folder.Path, 0o700))
+	next, err := reserve(t.Context(), req, folder.Path, KindVolumeRoot)
+	testutil.FailErr(t, "retry interrupted removal", err)
+	registry, err := Load(state)
+	testutil.FailErr(t, "read resumed registry", err)
+	if !Reachable(folder) || next.Folder.ID != folder.ID || len(registry.Folders) != 1 || registry.Branches[BranchKey("k", "next")] != folder.ID {
+		t.Fatalf("lost placement after interrupted deletion: %+v", registry)
+	}
+}
