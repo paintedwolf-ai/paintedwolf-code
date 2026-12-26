@@ -37,7 +37,7 @@ func CheckpointStoreDirForTask(task *api.WorkerTask) string {
 // worker's rounds share one lane, whose record holds only its latest checkpoint, so a round's job
 // names the checkpoint its round published.
 func taskBranchCheckpoint(ctx context.Context, task *api.WorkerTask) (storeDir, checkpointID string, ok bool, err error) {
-	if strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
+	if task == nil || strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
 		return "", "", false, nil
 	}
 	storeDir, checkpointID, ok = workspace.BranchCheckpoint(task.WorkspaceRoot)
@@ -74,23 +74,23 @@ func SetRoundCheckpoints(fn func(context.Context, string) (workerrecords.Round, 
 
 // OpenTaskCheckpointStore loads the selected checkpoint or the current branch checkpoint.
 func OpenTaskCheckpointStore(ctx context.Context, task *api.WorkerTask, checkpointID string) (*checkpoint.Store, checkpoint.Manifest, bool, error) {
-	dir := CheckpointStoreDirForTask(task)
-	if dir == "" {
-		if checkpointID != "" {
+	var dir string
+	if checkpointID == "" {
+		var found bool
+		var err error
+		dir, checkpointID, found, err = taskBranchCheckpoint(ctx, task)
+		if err != nil || !found {
+			return nil, checkpoint.Manifest{}, found, err
+		}
+	} else {
+		dir = CheckpointStoreDirForTask(task)
+		if dir == "" {
 			return nil, checkpoint.Manifest{}, false, checkpoint.ErrStalePreviewCheckpointChanged
 		}
-		return nil, checkpoint.Manifest{}, false, nil
 	}
 	store, err := checkpoint.NewStore(dir)
 	if err != nil {
 		return nil, checkpoint.Manifest{}, true, err
-	}
-	// The store is shared across workers, so only the branch's own record can name its checkpoint.
-	if checkpointID == "" {
-		_, checkpointID, _, err = taskBranchCheckpoint(ctx, task)
-		if err != nil {
-			return nil, checkpoint.Manifest{}, true, err
-		}
 	}
 	manifest, err := store.LoadManifest(checkpointID)
 	if err != nil {
