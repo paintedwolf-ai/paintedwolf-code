@@ -416,13 +416,13 @@ func (m *Service) holdUnread(ctx context.Context, sess *api.Session, runErr erro
 	ctx = context.WithoutCancel(ctx)
 	slog.WarnContext(ctx, "turn held: workflow could not be read", "session_id", sess.ID, "error", runErr)
 	blocked := m.Settlement.Hold(ctx, sess.ID)
-	notice, err := m.Transcript.AppendMessage(ctx, sess.ID, api.Message{
+	notice := api.Message{
 		ID: uuid.NewString(), Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
 		Kind: api.MessageKindCloseoutBlocked, HostSignalID: blocked.Code,
 		Visibility: api.MessageVisibilityTranscript, Content: blocked.Notice, CreatedAt: time.Now().UTC(),
-	})
-	if err != nil {
+	}
+	if err := m.Transcript.Append(ctx, sess.ID, notice); err != nil {
 		slog.WarnContext(ctx, "write notice of held turn", "session_id", sess.ID, "error", err)
 	}
 	return &promptresult.Result{MessageID: notice.ID, Outcome: promptresult.OutcomeCloseoutBlocked, CloseoutBlocked: blocked}
