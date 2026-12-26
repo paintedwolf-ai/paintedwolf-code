@@ -153,6 +153,16 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	}
 }
 
+type recoveryRenderer struct{}
+
+func (recoveryRenderer) RenderExecuteFailure(err error) api.WorkerFailure {
+	missing, ok := errors.AsType[*workspace.MissingRepositoryError](err)
+	if !ok {
+		return api.WorkerFailure{}
+	}
+	return api.WorkerFailure{Message: missing.Folder}
+}
+
 func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 	for _, end := range []api.WorkerStatus{api.WorkerStatusFailed, api.WorkerStatusCanceled, api.WorkerStatusComplete} {
 		for _, fault := range []string{"none", "save", "round", "both", "missing"} {
@@ -190,13 +200,15 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 					testutil.FailErr(t, "disconnect round reader", other.Close())
 				}
 				status := end
+				stopped := api.WorkerResult{Status: string(api.WorkerStatusCanceled), Summary: task.ID}
 				switch end {
 				case api.WorkerStatusFailed:
 					if won, err := q.Fail(ctx, task, errors.New("interrupted")); !won || err != nil {
 						t.Fatalf("fail: won=%v err=%v", won, err)
 					}
 				case api.WorkerStatusCanceled:
-					testutil.FailErr(t, "cancel worker", q.Cancel(ctx, task.ID, nil))
+					q.SetFailureRenderer(recoveryRenderer{})
+					testutil.FailErr(t, "cancel worker", q.Cancel(ctx, task.ID, &stopped))
 				case api.WorkerStatusComplete:
 					if fault == "missing" {
 						testdbseed.InsertSession(t, f.db, "child", testdbseed.DefaultProjectID)
@@ -229,6 +241,15 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 				got, ok, err := q.store.readTask(ctx, task.ID)
 				if err != nil || !ok || got.Status != status || got.MergeStatus == api.WorkerMergeStatusPending {
 					t.Fatalf("settled job = %+v, err=%v", got, err)
+				}
+				if end == api.WorkerStatusCanceled {
+					wantSummary := task.ID
+					if fault == "missing" {
+						wantSummary += "\n\n" + task.WorkspaceRoot
+					}
+					if got.Result == nil || got.Result.Summary != wantSummary || stopped.Summary != wantSummary {
+						t.Fatalf("stop result = %+v, stored = %+v", stopped, got.Result)
+					}
 				}
 				data, err := os.ReadFile(path)
 				if fault == "none" {

@@ -94,7 +94,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	}
 	msg, failure, _ := executionFailure(q.failureCatalog, runErr)
 	if missing && failure != nil && failure.Message != "" {
-		msg = strings.TrimSpace(failure.Message + " " + failure.SuggestedAction)
+		msg = recoveryNotice(failure)
 	}
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, false, "", nil)
 	won, err := q.store.FailJob(ctx, claimed, msg, failure, kept, criteriaJSON)
