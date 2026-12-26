@@ -94,8 +94,7 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 			}
 		}
 	}
-	// A worker addresses its own workspace only once it has a private branch;
-	// a read-scoped worker reads the project tree and its open documents.
+	// Ordinary read rounds use the project. A reviewer reads the sealed subject.
 	tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
 	tctx.Identity.ParentSessionID = parentID
 	if tctx.Identity.RootSessionID == "" && m.store != nil {

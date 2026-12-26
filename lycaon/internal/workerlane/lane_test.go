@@ -33,6 +33,10 @@ type fakeWorkspaces struct {
 	maxSeen  atomic.Int32
 }
 
+func (f *fakeWorkspaces) CheckFolder(ctx context.Context, _ string) error {
+	return ctx.Err()
+}
+
 func (f *fakeWorkspaces) DiscardUnboundBranch(ctx context.Context, _ []projectroot.RootRef, _, _ string, confirm func(context.Context) error) error {
 	return confirm(ctx)
 }
