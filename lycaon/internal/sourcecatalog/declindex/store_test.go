@@ -787,7 +787,7 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 
 	// Unchanged control passes with real *os.fileStat snapshots.
 	if reason, valErr := validateRecheckedMetadata(staleRel, openedStale, int64(len(origContent)), openedStale, openedStale, mgr.stampOf); reason != "" || valErr != nil {
-		t.Fatalf("unchanged metadata = (%q, %v), want ("", nil)", reason, valErr)
+		t.Fatalf("unchanged metadata = (%q, %v), want (\"\", nil)", reason, valErr)
 	}
 
 	osRoot, err := os.OpenRoot(root)
