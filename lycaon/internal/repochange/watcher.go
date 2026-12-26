@@ -44,7 +44,7 @@ type worktreeWatcher struct {
 	faulted         bool
 	closed          bool
 	startup         watchStartup
-	opened          Epoch
+	folders         folderRegistration
 	// overflowed holds between a dropped event window and the resync that
 	// closes it; overflows counts the windows for diagnostics.
 	overflowed bool
@@ -85,24 +85,30 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 		physicalRoot = root
 	}
 	rootInfo, _ := os.Stat(root)
+	recursive := descriptors.RecursiveWatch
+	if rw, ok := fw.(recursivePlatformWatcher); ok {
+		recursive = rw.Recursive()
+	}
 	w := &worktreeWatcher{
 		scope:       sourcescope.New(root, sourcescope.Options{Plane: cfg.Catalog}),
 		root:        root,
 		watcher:     fw,
 		budget:      budget,
 		maxDirs:     maxDirs,
-		recursive:   descriptors.RecursiveWatch,
+		recursive:   recursive,
 		done:        make(chan struct{}),
 		watched:     map[string]int{},
 		watchOwners: map[string]watchConsumers{},
 		rootInfo:    rootInfo,
 		refs:        refObserver{root: root, physicalRoot: physicalRoot},
 		syncCh:      make(chan chan SettleStatus),
+		folders:     folderRegistration{interrupted: make(chan struct{}, 1)},
 	}
 	w.mountMissing = watchMountOutage(root, physicalRoot)
 	if w.addMeasuredDir(root) != addRegistered {
 		w.setTruncated(1)
 	}
+	w.markUnreadLocked(root)
 	w.refs.arm(w.addRefDir)
 	return w, nil
 }
@@ -253,6 +259,8 @@ func (w *worktreeWatcher) removeWatchLocked(watched string, cost int) {
 	_ = w.watcher.Remove(watched)
 	delete(w.watched, watched)
 	delete(w.watchOwners, watched)
+	delete(w.folders.unread, watched)
+	delete(w.folders.refused, watched)
 	w.cred.deleteWatchedInfo(watched)
 	w.refs.forget(watched)
 	w.spent -= cost
@@ -473,9 +481,9 @@ func (w *worktreeWatcher) coverageLocked() WatchCoverage {
 	return WatchCoverage{
 		Root: w.root, Watching: true, Watched: len(w.watched),
 		Truncated: w.truncated, PolicyUnwatched: w.policyUnwatched,
-		Complete:  w.truncated == 0 && !w.startup.starting && !w.startup.openingPending && !w.faulted && !w.overflowed,
+		Complete:  w.truncated == 0 && !w.unregisteredLocked() && w.openingDeliveredLocked() && !w.startup.starting && !w.startup.openingPending && !w.faulted && !w.overflowed,
 		Recursive: w.recursive, Faulted: w.faulted, Overflows: w.overflows, WatchLimit: w.watchLimit,
-		Incarnation: w.incarnation, Opened: w.opened,
+		Incarnation: w.incarnation, Opened: w.startup.opened,
 	}
 }
 
@@ -495,8 +503,16 @@ func (w *worktreeWatcher) reportCoverage() {
 }
 
 func (w *worktreeWatcher) loop(ctx context.Context, initial <-chan struct{}) {
+	ctx, stop := context.WithCancel(ctx)
+	var passes sync.WaitGroup
+	defer passes.Wait()
+	defer stop()
 	for {
+		if initial == nil {
+			w.registerUnread(ctx, &passes)
+		}
 		select {
+		case <-w.folders.interrupted:
 		case <-w.done:
 			return
 		case <-initial:
@@ -672,6 +688,8 @@ func (w *worktreeWatcher) recoverOverflow(ctx context.Context) {
 	w.mu.Lock()
 	w.overflowed = true
 	w.overflows++
+	w.reconcileWatchedAfterLossLocked()
+	w.markAllUnreadLocked()
 	count := w.overflows
 	w.mu.Unlock()
 	slog.WarnContext(ctx, "worktree watcher event queue overflowed; rescanning the root", "root_hash", observability.OpaqueRootHash(w.root), "overflows", count)

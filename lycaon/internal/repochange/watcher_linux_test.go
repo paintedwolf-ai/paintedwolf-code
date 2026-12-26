@@ -257,6 +257,7 @@ func TestInotifyRootsShareOneInstance(t *testing.T) {
 	for _, fixture := range fixtures {
 		fixture.waitFor("edit.txt", WorktreeChangeUnknown)
 		fixture.awaitStarted()
+		fixture.waitComplete()
 		if coverage := fixture.registry.Coverage(fixture.root); !coverage.Watching || !coverage.Complete {
 			t.Fatalf("root coverage = %+v", coverage)
 		}
@@ -291,6 +292,7 @@ func TestInotifyEditDuringHeldOpeningLeavesCoverageIncomplete(t *testing.T) {
 	}
 	releaseOpening()
 	fixture.awaitStarted()
+	fixture.waitComplete()
 	if coverage := fixture.registry.Coverage(fixture.root); !coverage.Watching || !coverage.Complete {
 		t.Fatalf("coverage after the opening resync = %+v, want complete", coverage)
 	}

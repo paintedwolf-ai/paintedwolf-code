@@ -719,9 +719,9 @@ func TestCredentialConsumerCatalogFirstReuseAndReplacement(t *testing.T) {
 	if !replacedBeforeReturn || dirBInfo == nil {
 		t.Fatal("catalog-first replacement hook did not fire")
 	}
-	if !reg.Coverage(root).Complete {
-		t.Fatalf("catalog coverage not complete after SeedExisting: %+v", reg.Coverage(root))
-	}
+	testutil.WaitFor(t, "catalog coverage complete after SeedExisting", func() bool {
+		return reg.Coverage(root).Complete
+	})
 
 	unreg := reg.RegisterCredentialRoot(t.Context(), root)
 	defer unreg()

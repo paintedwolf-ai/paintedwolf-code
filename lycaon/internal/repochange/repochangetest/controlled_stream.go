@@ -104,6 +104,10 @@ func (s *controlledStream) Close() error {
 	return nil
 }
 
+// Recursive reports true so controlled test streams deliver only explicit test
+// notifications without running background per-folder registration passes.
+func (*controlledStream) Recursive() bool { return true }
+
 // Coverage and proof of delivery are independent.
 func (s *controlledStream) Flush(context.Context) repochange.SettleStatus {
 	s.mu.Lock()
