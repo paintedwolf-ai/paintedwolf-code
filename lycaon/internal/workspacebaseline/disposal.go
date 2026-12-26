@@ -15,19 +15,23 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceblob"
 )
 
-// ProvenFile identifies a recorded file within one selected root.
+type FileName struct{ RootID, Rel string }
+
 type ProvenFile struct {
-	RootID, Rel string
-	Mode        os.FileMode
-	Body        string
+	Mode os.FileMode
+	Body string
 }
+
+// CopyFiles is consumed during verification. An empty value requires a
+// file at that address, with its contents accounted for separately.
+type CopyFiles map[FileName]ProvenFile
 
 // DisposalProof names sealed evidence. A landed overlay may have been
 // applied only in part, so the project must account for those files.
 type DisposalProof struct {
 	Baseline, Overlay string
 	Landed            bool
-	Checkpoint        map[ProvenFile]bool
+	Files             CopyFiles
 	Repositories      map[string]string
 }
 
@@ -51,8 +55,31 @@ func VerifyDisposal(ctx context.Context, roots []projectroot.RootRef, branch str
 		}
 		defer func() { _ = overlay.Close() }()
 	}
-	return folderDigest(ctx, roots, branch, proof.Repositories, func(file CaptureFile, body string, buffer []byte) error {
-		if proof.Checkpoint[ProvenFile{RootID: file.RootID, Rel: file.ScopeRel, Mode: file.Info.Mode(), Body: body}] {
+	files := proof.Files
+	if files == nil {
+		files = make(CopyFiles)
+	}
+	for _, record := range []*Reader{baseline, overlay} {
+		if record == nil {
+			continue
+		}
+		if err := record.EachIdentity(ctx, roots, func(e Entry) error {
+			name := FileName{RootID: e.RootID, Rel: e.ScopeRel}
+			if e.Deleted {
+				delete(files, name)
+			} else if _, ok := files[name]; !ok {
+				files[name] = ProvenFile{}
+			}
+			return nil
+		}); err != nil {
+			return "", err
+		}
+	}
+	digest, err := folderDigest(ctx, roots, branch, proof.Repositories, func(file CaptureFile, body string, buffer []byte) error {
+		name := FileName{RootID: file.RootID, Rel: file.ScopeRel}
+		saved, ok := files[name]
+		delete(files, name)
+		if ok && saved.Body != "" && saved.Mode == file.Info.Mode() && saved.Body == body {
 			return nil
 		}
 		newFile, sealed := false, false
@@ -95,6 +122,13 @@ func VerifyDisposal(ctx context.Context, roots []projectroot.RootRef, branch str
 		}
 		return nil
 	})
+	if err != nil {
+		return "", err
+	}
+	for name := range files {
+		return "", fmt.Errorf("missing worker file %q", projectroot.BaselineDisplayPath(roots, name.RootID, name.Rel))
+	}
+	return digest, nil
 }
 
 // ReleasedDigest reads the same physical files after the database has let

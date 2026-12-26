@@ -215,18 +215,21 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 	if evidence.ReviewCheckpoint != "" && (len(parents) == 0 || parents[0].CheckpointID != evidence.ReviewCheckpoint) {
 		return BranchChanges{}, ErrBranchRetained
 	}
-	// A walk of surviving files cannot detect a deletion or a type
-	// change that removed the last file. Compare the copy both ways.
-	if meta.PreparationKind == adapter.PreparationMaterialized && use != ReleaseEmptyBranch {
-		if err := verifyCopyChanges(ctx, root, evidence); err != nil {
-			return BranchChanges{}, err
-		}
-	}
 	var immediate *checkpoint.Manifest
 	if len(parents) > 0 {
 		immediate = &parents[0]
 	}
-	proof.Checkpoint = checkpointFiles(evidence.Checkpoint, immediate)
+	if meta.PreparationKind == adapter.PreparationMaterialized {
+		// A more distant publication can supply a file absent from the
+		// immediate delta. Its disappearance would escape a walk of survivors.
+		if len(parents) > 1 && use != ReleaseEmptyBranch {
+			return BranchChanges{}, ErrBranchRetained
+		}
+		proof.Files, err = copyFiles(root, meta, immediate, evidence.Checkpoint)
+		if err != nil {
+			return BranchChanges{}, err
+		}
+	}
 	repository := evidence.Checkpoint
 	if repository == nil {
 		repository = immediate
@@ -251,49 +254,32 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 	return BranchChanges{verified: tree, Roots: layout.Roots}, nil
 }
 
-func verifyCopyChanges(ctx context.Context, root string, evidence BranchEvidence) error {
-	view, ok, err := materializedViewOf(ctx, root, evidence.Storage)
-	if err != nil || !ok {
-		return errors.Join(ErrBranchRetained, err)
+// The preparation names what must survive. Only the immediate parent
+// and the worker's own publication can replace or remove those names.
+func copyFiles(root string, meta JobMeta, parent, current *checkpoint.Manifest) (workspacebaseline.CopyFiles, error) {
+	files := make(workspacebaseline.CopyFiles)
+	err := adapter.VisitPreparedFiles(enginepaths.StatManifestForBranchRoot(root), func(q layeredfs.QualifiedPath) {
+		files[workspacebaseline.FileName{RootID: q.RootID, Rel: q.Rel}] = workspacebaseline.ProvenFile{}
+	})
+	if err != nil && (meta.SelectionReason != "" || !errors.Is(err, os.ErrNotExist)) {
+		return nil, err
 	}
-	var saved checkpoint.Manifest
-	if evidence.Checkpoint != nil {
-		saved = *evidence.Checkpoint
-	}
-	paths, err := comparePublication(ctx, view, saved)
-	if err != nil || len(paths) != 0 {
-		return errors.Join(ErrBranchRetained, err)
-	}
-	return nil
-}
-
-// Earlier layers can be hidden by changes to a containing directory.
-func checkpointFiles(current, immediate *checkpoint.Manifest) map[workspacebaseline.ProvenFile]bool {
-	files := make(map[workspacebaseline.ProvenFile]bool)
-	seen := make(map[layeredfs.QualifiedPath]bool)
-	add := func(m *checkpoint.Manifest) {
+	for _, m := range []*checkpoint.Manifest{parent, current} {
+		if m == nil {
+			continue
+		}
 		for _, entry := range m.Entries {
-			if seen[entry.Path] {
-				continue
-			}
-			seen[entry.Path] = true
-			if entry.Deleted {
+			name := workspacebaseline.FileName{RootID: entry.Path.RootID, Rel: entry.Path.Rel}
+			if entry.Deleted || entry.Kind == layeredfs.EntryDirectory {
+				delete(files, name)
 				continue
 			}
 			body := entry.Final.SHA256
 			if entry.Final.Mode&os.ModeSymlink != 0 {
 				body = entry.Final.LinkTarget
 			}
-			files[workspacebaseline.ProvenFile{
-				RootID: entry.Path.RootID, Rel: entry.Path.Rel, Mode: entry.Final.Mode, Body: body,
-			}] = true
+			files[name] = workspacebaseline.ProvenFile{Mode: entry.Final.Mode, Body: body}
 		}
 	}
-	if current != nil {
-		add(current)
-	}
-	if immediate != nil {
-		add(immediate)
-	}
-	return files
+	return files, nil
 }
