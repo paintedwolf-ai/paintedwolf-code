@@ -3,10 +3,8 @@
 package fspath
 
 import (
-	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -24,33 +22,29 @@ func FileIdentity(file *os.File) (string, error) {
 	return entryIdentityAt(int(file.Fd()), "", unix.AT_EMPTY_PATH)
 }
 
-func entryIdentityAt(parent int, path string, flags int) (string, error) {
-	var stat unix.Statx_t
-	err := unix.Statx(parent, path, flags, unix.STATX_INO|unix.STATX_BTIME, &stat)
-	if err == nil && stat.Mask&unix.STATX_BTIME != 0 {
-		return fmt.Sprintf("%d:%d:%d:%d:%d", stat.Dev_major, stat.Dev_minor, stat.Ino, stat.Btime.Sec, stat.Btime.Nsec), nil
-	}
-	if err != nil && !errors.Is(err, unix.ENOSYS) && !errors.Is(err, unix.EINVAL) {
-		return "", err
-	}
-	return identityWithoutBirthTime(parent, path, flags)
-}
+// atHandleFID asks for a handle that only identifies, which overlay and other
+// file systems without exportable handles give since Linux 6.6.
+const atHandleFID = 0x200
 
-// identityWithoutBirthTime names an entry on a filesystem that reports no
-// birth time.
-func identityWithoutBirthTime(parent int, path string, flags int) (string, error) {
-	var legacy unix.Stat_t
-	if err := unix.Fstatat(parent, path, &legacy, flags); err != nil {
+// entryIdentityAt takes the generation from the file system's handle. A birth
+// time alone does not tell an entry from one made in the same clock tick with
+// the same number.
+func entryIdentityAt(parent int, path string, flags int) (string, error) {
+	var stat unix.Stat_t
+	if err := unix.Fstatat(parent, path, &stat, flags); err != nil {
 		return "", err
 	}
-	// Without birth time (NFS, older ext4), the filesystem's handle carries the
-	// inode generation, so a reused inode number names a different entry. A
-	// filesystem without handles (some FUSE servers) keeps device and inode;
-	// ctime cannot serve, because it changes on rename.
-	if handle, _, err := unix.NameToHandleAt(parent, path, flags&unix.AT_EMPTY_PATH); err == nil {
-		return fmt.Sprintf("%d:%d:h%d:%x", legacy.Dev, legacy.Ino, handle.Type(), handle.Bytes()), nil
+	for _, kind := range []int{0, atHandleFID} {
+		if handle, _, err := unix.NameToHandleAt(parent, path, flags&unix.AT_EMPTY_PATH|kind); err == nil {
+			return fmt.Sprintf("%d:%d:%s%d:%x", stat.Dev, stat.Ino, handleMark, handle.Type(), handle.Bytes()), nil
+		}
 	}
-	return fmt.Sprintf("%d:%d", legacy.Dev, legacy.Ino), nil
+	var birth unix.Statx_t
+	if err := unix.Statx(parent, path, flags, unix.STATX_BTIME, &birth); err == nil && birth.Mask&unix.STATX_BTIME != 0 {
+		return fmt.Sprintf("%d:%d:%d:%d", stat.Dev, stat.Ino, birth.Btime.Sec, birth.Btime.Nsec), nil
+	}
+	// The change time cannot serve: a rename changes it.
+	return fmt.Sprintf("%d:%d", stat.Dev, stat.Ino), nil
 }
 
 func SameFilesystem(from, to string) (bool, error) {
@@ -62,16 +56,6 @@ func SameFilesystem(from, to string) (bool, error) {
 		return false, err
 	}
 	return a.Dev == b.Dev, nil
-}
-
-// identityWithoutDevice drops the leading major:minor of a birth-time identity,
-// or the single device field of the other two forms.
-func identityWithoutDevice(identity string) string {
-	fields := strings.Split(identity, ":")
-	if len(fields) == 5 {
-		return strings.Join(fields[2:], ":")
-	}
-	return strings.Join(fields[1:], ":")
 }
 
 // StatDevIno extracts the underlying OS device and inode pair from info when available.

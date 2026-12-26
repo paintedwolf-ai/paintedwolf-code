@@ -12,7 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// targetFileIdentityAndLinks names the inode with its birth time or generation:
+// targetFileIdentityAndLinks names the inode and what tells it from a later one:
 // a device and inode number alone match a new file that reused a freed number.
 func targetFileIdentityAndLinks(file *os.File, info os.FileInfo) (string, uint64, error) {
 	id, err := fspath.FileIdentity(file)

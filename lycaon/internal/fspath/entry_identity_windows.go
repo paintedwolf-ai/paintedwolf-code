@@ -5,7 +5,6 @@ package fspath
 import (
 	"fmt"
 	"os"
-	"strings"
 
 	"golang.org/x/sys/windows"
 )
@@ -55,11 +54,6 @@ func SameFilesystem(from, to string) (bool, error) {
 	}
 	b, err := volume(to)
 	return a == b, err
-}
-
-func identityWithoutDevice(identity string) string {
-	_, rest, _ := strings.Cut(identity, ":")
-	return rest
 }
 
 // FileIdentity is EntryIdentity for an entry already held open.

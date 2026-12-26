@@ -5,6 +5,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/projectsource"
 )
@@ -18,7 +19,7 @@ func outsideParentBinding(file, identity string) string {
 
 func (d *Document) checkObservedParent(identity string) error {
 	parent, expected, ok := strings.Cut(d.OutsideParentBinding, "\x00")
-	if identity != "" && ok && parent == path.Dir(d.Path) && identity != expected {
+	if identity != "" && ok && parent == path.Dir(d.Path) && !fspath.SameEntryAcrossRestart(expected, identity) {
 		return projectsource.ErrSourceWriteConflict
 	}
 	return nil

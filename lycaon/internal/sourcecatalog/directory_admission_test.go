@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -94,4 +96,28 @@ func TestDirectoryReaderReadmitsReusedBorrowedNamespace(t *testing.T) {
 		t.Fatalf("reused admission listing=%+v error=%v", listing, err)
 	}
 	testutil.FailErr(t, "close denied reused reader", reader.Close(t.Context()))
+}
+
+func TestCheckAnchoredDirectoryMatchesAcrossRestart(t *testing.T) {
+	dir := fspath.CanonicalPath(t.TempDir())
+	identity, err := fspath.EntryIdentity(dir)
+	testutil.FailErr(t, "read directory identity", err)
+	dev, rest, ok := strings.Cut(identity, ":")
+	if !ok {
+		t.Fatalf("unexpected identity format %q", identity)
+	}
+	rebooted := dev + "999:" + rest
+	root, err := os.OpenRoot(dir)
+	testutil.FailErr(t, "open root", err)
+	defer func() { _ = root.Close() }()
+
+	if err := checkAnchoredDirectory(Root{Path: dir, DirectoryIdentity: rebooted}, root); err != nil {
+		t.Fatalf("checkAnchoredDirectory rejected rebooted device identity %q vs %q: %v", rebooted, identity, err)
+	}
+	otherDir := fspath.CanonicalPath(t.TempDir())
+	otherID, err := fspath.EntryIdentity(otherDir)
+	testutil.FailErr(t, "read other directory identity", err)
+	if err := checkAnchoredDirectory(Root{Path: dir, DirectoryIdentity: otherID}, root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("checkAnchoredDirectory(%q) = %v, want os.ErrNotExist", otherID, err)
+	}
 }
