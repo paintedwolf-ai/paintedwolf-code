@@ -204,3 +204,22 @@ func TestEvictVerifiedCheckpointBranchAndRebuildWithLocalDataInventory(t *testin
 		t.Fatal("expected inventory entries")
 	}
 }
+
+func TestRebuildLeavesReplacementAtEvictedAddress(t *testing.T) {
+	ctx := t.Context()
+	mgr := workspace.NewManager(t.TempDir(), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	_, root := createBranch(t, mgr, "job-replaced")
+	testutil.FailErr(t, "evict", workspace.EvictJobTree(ctx, root, nil))
+	testutil.FailErr(t, "replace with unrelated folder", os.Mkdir(root, 0o700))
+	before, err := os.Stat(root)
+	testutil.FailErr(t, "identify replacement", err)
+	called := false
+	_, err = mgr.RebuildWorkerWorkspace(ctx, root, func(context.Context, workspace.SandboxLayout, string) error {
+		called = true
+		return nil
+	})
+	after, statErr := os.Stat(root)
+	if !errors.Is(err, workspace.ErrBranchRetained) || called || statErr != nil || !os.SameFile(before, after) {
+		t.Fatalf("replacement after restore: called=%v stat=%v err=%v", called, statErr, err)
+	}
+}
