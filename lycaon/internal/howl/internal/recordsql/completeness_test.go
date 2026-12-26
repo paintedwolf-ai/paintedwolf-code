@@ -57,13 +57,14 @@ func TestCompletenessRulesAndCoverageTable(t *testing.T) {
 			v := reflect.ValueOf(readers).Elem()
 			field := v.FieldByName(goName(string(rel.Name)))
 			rowType := field.Type().Out(0).Elem()
+			fieldStr := fakeFieldString(t)
 			currentInc := []recordrelations.Incomplete{{Reason: reason, Subject: "sub-1", Count: 2}}
 			field.Set(reflect.MakeFunc(field.Type(), func([]reflect.Value) []reflect.Value {
 				row := reflect.New(rowType).Elem()
 				for i := range row.NumField() {
 					f := row.Field(i)
 					if f.Kind() == reflect.String {
-						f.SetString("x")
+						f.SetString(fieldStr(rel.Name, rowType.Field(i).Name))
 					} else if f.Kind() == reflect.Int64 {
 						f.SetInt(1)
 					}

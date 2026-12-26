@@ -21,10 +21,37 @@ type recorded struct {
 	reqs  map[recordrelations.Name][]recordrelations.Request
 }
 
+func fakeFieldString(t *testing.T) func(rel recordrelations.Name, field string) string {
+	t.Helper()
+	allowed := map[string]map[string]string{}
+	for _, list := range [](func() ([]schema.Object, error)){schema.Objects, schema.Records} {
+		objects, err := list()
+		testutil.FailErr(t, "schema", err)
+		for _, o := range objects {
+			cols := map[string]string{}
+			for _, c := range o.Columns {
+				if len(c.Allowed) > 0 {
+					cols[goName(c.Name)] = c.Allowed[0]
+				}
+			}
+			if len(cols) > 0 {
+				allowed[o.Name] = cols
+			}
+		}
+	}
+	return func(rel recordrelations.Name, field string) string {
+		if v := allowed[string(rel)][field]; v != "" {
+			return v
+		}
+		return "x"
+	}
+}
+
 // fakeReaders binds every reader slot. Each returns one row with every
 // column set, so a value taken from it is never NULL.
 func fakeReaders(t *testing.T, rec *recorded) *recordrelations.Readers {
 	t.Helper()
+	fieldStr := fakeFieldString(t)
 	readers := &recordrelations.Readers{}
 	v := reflect.ValueOf(readers).Elem()
 	for _, rel := range catalogRelations(t) {
@@ -47,7 +74,7 @@ func fakeReaders(t *testing.T, rec *recorded) *recordrelations.Readers {
 				}
 				switch target.Kind() {
 				case reflect.String:
-					target.SetString("x")
+					target.SetString(fieldStr(name, rowType.Field(i).Name))
 				case reflect.Bool:
 					target.SetBool(false)
 				default:
