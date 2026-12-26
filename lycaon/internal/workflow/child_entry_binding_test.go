@@ -364,12 +364,23 @@ func TestUpgrade102BackfillsPausedChildIDAndPreventsDuplicateChildAfterHoldResum
 	// 3. running parent with a completed child (must stay untouched).
 	raw, err := sql.Open("sqlite", storePath)
 	testutil.FailErr(t, "open raw 1.0.2 store", err)
-	var sessionID, projectID string
+	var projectID, ownerPersonID string
 	testutil.FailErr(t, "find existing session in 1.0.2 store", raw.QueryRowContext(
-		ctx, `SELECT id, project_id FROM sessions LIMIT 1`,
-	).Scan(&sessionID, &projectID))
+		ctx, `SELECT project_id, owner_person_id FROM sessions LIMIT 1`,
+	).Scan(&projectID, &ownerPersonID))
 	now := time.Now().UTC().Format(time.RFC3339)
-	insertLegacyRun := func(id, status, parentID, phase, varsJSON string) {
+	insertLegacySession := func(sessID string) {
+		t.Helper()
+		_, execErr := raw.ExecContext(ctx, `
+			INSERT INTO sessions (id, project_id, owner_person_id, posture, status, created_at, activity_at, updated_at, root_session_id)
+			VALUES (?, ?, ?, 'orchestrate', 'idle', ?, ?, ?, ?)`,
+			sessID, projectID, ownerPersonID, now, now, now, sessID)
+		testutil.FailErr(t, "insert legacy session "+sessID, execErr)
+	}
+	insertLegacySession("legacy-sess-1")
+	insertLegacySession("legacy-sess-2")
+	insertLegacySession("legacy-sess-3")
+	insertLegacyRun := func(id, sessID, status, parentID, phase, varsJSON string) {
 		t.Helper()
 		var p sql.NullString
 		if parentID != "" {
@@ -380,7 +391,7 @@ func TestUpgrade102BackfillsPausedChildIDAndPreventsDuplicateChildAfterHoldResum
 				id, session_id, project_id, workflow_id, workflow_version, attach_policy, status,
 				parent_run_id, revision, current_phase, project_dir, vars_json, created_at, updated_at
 			) VALUES (?, ?, ?, ?, '1.0.0', '', ?, ?, 1, ?, '', ?, ?, ?)`,
-			id, sessionID, projectID, func() string {
+			id, sessID, projectID, func() string {
 				if parentID != "" {
 					return "child-x"
 				}
@@ -388,11 +399,11 @@ func TestUpgrade102BackfillsPausedChildIDAndPreventsDuplicateChildAfterHoldResum
 			}(), status, p, phase, varsJSON, now, now)
 		testutil.FailErr(t, "insert legacy run "+id, execErr)
 	}
-	insertLegacyRun("legacy-parent-1", "paused_on_child", "", "execute", `{"request":"legacy"}`)
-	insertLegacyRun("legacy-child-1", "complete", "legacy-parent-1", "done", `{}`)
-	insertLegacyRun("legacy-parent-no-child", "paused_on_child", "", "execute", `{"request":"alone"}`)
-	insertLegacyRun("legacy-parent-running", "running", "", "execute", `{"request":"active"}`)
-	insertLegacyRun("legacy-child-2", "complete", "legacy-parent-running", "done", `{}`)
+	insertLegacyRun("legacy-parent-1", "legacy-sess-1", "paused_on_child", "", "execute", `{"request":"legacy"}`)
+	insertLegacyRun("legacy-child-1", "legacy-sess-1", "complete", "legacy-parent-1", "done", `{}`)
+	insertLegacyRun("legacy-parent-no-child", "legacy-sess-2", "paused_on_child", "", "execute", `{"request":"alone"}`)
+	insertLegacyRun("legacy-parent-running", "legacy-sess-3", "running", "", "execute", `{"request":"active"}`)
+	insertLegacyRun("legacy-child-2", "legacy-sess-3", "complete", "legacy-parent-running", "done", `{}`)
 	testutil.FailErr(t, "close raw 1.0.2 store", raw.Close())
 
 	// Upgrade the real 1.0.2 store to current revision.

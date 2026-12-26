@@ -154,13 +154,13 @@ func TestOptionsJudgeKeepsStageResultDespiteUnrelatedFinishedWorker(t *testing.T
 				ID: "msg-user-1", Role: api.MessageRoleUser, Content: "compare architecture options",
 			}))
 			testutil.FailErr(t, "append unrelated worker summary", sessStore.Transcript.AppendMessages(ctx, sess.ID, api.Message{
-				ID:   "msg-unrelated-worker",
-				Role: api.MessageRoleSystem,
-				WorkerSummary: &api.WorkerSummary{
-					JobID:     "job-unrelated",
+				ID:      "msg-unrelated-worker",
+				Role:    api.MessageRoleSystem,
+				Content: "UNRELATED_CHAT_WORKER_OUTPUT",
+				WorkerSummary: &api.WorkerSummaryMeta{
+					WorkerID:  "job-unrelated",
 					AgentType: "repo-researcher",
 					Status:    api.WorkerSummaryStatusComplete,
-					Summary:   "UNRELATED_CHAT_WORKER_OUTPUT",
 				},
 			}))
 
@@ -199,7 +199,7 @@ func TestOptionsJudgeKeepsStageResultDespiteUnrelatedFinishedWorker(t *testing.T
 
 			// StampEvidence runs when judge enters its review_loop; it must NOT overwrite
 			// the fan_out stage result with the unrelated worker from the chat transcript.
-			testutil.FailErr(t, "StampEvidence on judge", mgr.Review.Evidence.StampEvidence(ctx, advanced))
+			testutil.FailErr(t, "StampEvidence on judge", mgr.Verdicts.Evidence.StampEvidence(ctx, advanced))
 
 			vars, err := wfStore.Runs.GetScaffoldVars(ctx, run.ID)
 			testutil.FailErr(t, "GetScaffoldVars in judge", err)
