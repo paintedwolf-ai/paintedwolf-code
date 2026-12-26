@@ -177,7 +177,6 @@ var doorExemptions = []invariants.Exemption{
 	{Key: "internal/layeredfs/adapter/flushhelper/flushhelper.go", Reason: "a test's pause marker holding the helper's PID"},
 
 	// Worker branches are unpublished until snapshot completion names them complete.
-	{Key: "internal/layeredfs/adapter/eagercopy_git_helpers.go", Reason: "fills a private Git staging directory its caller promotes whole"},
 	{Key: "internal/layeredfs/adapter/eagercopy_content.go", Reason: "O_EXCL file in an unpublished worker tree; SnapshotComplete publishes the assembled tree"},
 	{Key: "internal/layeredfs/adapter/eagercopy_lower.go", Reason: "applies a parent layer to an unpublished worker tree; SnapshotComplete publishes the assembled tree"},
 	{Key: "internal/layeredfs/recovery/reconstruct.go", Reason: "reconstructs an unpublished branch under its provision lock; SnapshotComplete publishes it"},
