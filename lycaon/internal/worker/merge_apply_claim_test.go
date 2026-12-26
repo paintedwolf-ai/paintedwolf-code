@@ -422,7 +422,7 @@ func TestPromotionMutationsRequirePersistence(t *testing.T) {
 		if err := store.SetMergeStatus(t.Context(), "job", api.WorkerMergeStatusRejected); err == nil {
 			t.Fatal("promotion state mutation accepted absent persistence")
 		}
-		if err := store.ClearWorkerWorkspace(t.Context(), "job"); err == nil {
+		if err := store.ReleaseDisposedBranch(t.Context(), "job", nil); err == nil {
 			t.Fatal("workspace metadata mutation accepted absent persistence")
 		}
 	}

@@ -119,12 +119,12 @@ func (p *PromotionStore) CommitPromotion(ctx context.Context, jobID, claimToken 
 	return nil
 }
 
-// ClearWorkerWorkspace clears branch metadata after merge or abort.
-func (p *PromotionStore) ClearWorkerWorkspace(ctx context.Context, jobID string) error {
+// ReleaseDisposedBranch retires a verified result before removing its last copy.
+func (p *PromotionStore) ReleaseDisposedBranch(ctx context.Context, jobID string, remove func(string) error) error {
 	if p == nil || p.store == nil {
 		return fmt.Errorf("promotion store not configured")
 	}
-	if err := p.store.ClearWorkerWorkspace(ctx, jobID); err != nil {
+	if err := p.store.releaseDisposedBranch(ctx, jobID, remove); err != nil {
 		return err
 	}
 	p.changes.byID(ctx, jobID)

@@ -67,10 +67,10 @@ func (f *fakeWorkspaces) CreateStackedWorkerBranch(_ context.Context, _ []projec
 	return f.create(viewID, parent)
 }
 
-func (f *fakeWorkspaces) EvictWorkerBranch(_ context.Context, root string) error {
+func (f *fakeWorkspaces) DestroyWorkerWorkspace(_ context.Context, binding *workspace.Binding) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.evicted = append(f.evicted, root)
+	f.evicted = append(f.evicted, binding.Root)
 	return nil
 }
 
@@ -121,8 +121,8 @@ func TestLaneIsKeptForCorrectionsAndSwitchedOnLandingAndRejection(t *testing.T) 
 	if refreshed.Generation != 2 || refreshed.Root == first.Root || f.ws.created[1].parent != "" {
 		t.Fatalf("landing did not refresh from source: %+v %+v", refreshed, f.ws.created)
 	}
-	if len(f.ws.evicted) != 1 || f.ws.evicted[0] != first.Root {
-		t.Fatalf("evicted = %v, want the first generation", f.ws.evicted)
+	if len(f.ws.evicted) != 0 {
+		t.Fatalf("discarded a published generation: %v", f.ws.evicted)
 	}
 
 	reset, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeRejected, PriorCheckpoint: "cp-prior"})

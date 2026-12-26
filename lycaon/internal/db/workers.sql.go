@@ -1348,33 +1348,46 @@ func (q *Queries) ListRecentSettledWorkerResultIDsBefore(ctx context.Context, ar
 
 const listReferencedWorkerBranches = `-- name: ListReferencedWorkerBranches :many
 WITH terminal AS (SELECT CAST(?1 AS TEXT) AS statuses)
-SELECT p.preparation_ref
+SELECT p.preparation_ref AS folder, p.worker_id AS lane_worker, p.generation,
+       CAST(w.closed_at IS NOT NULL OR p.generation < (
+           SELECT MAX(q.generation) FROM worker_workspace_preparations q WHERE q.worker_id = p.worker_id
+       ) AS INTEGER) AS retired
 FROM worker_workspace_preparations p
 JOIN workers w ON w.id = p.worker_id
-WHERE w.closed_at IS NULL
-  AND p.preparation_ref != ''
-  AND p.generation = (SELECT MAX(q.generation) FROM worker_workspace_preparations q WHERE q.worker_id = p.worker_id)
+WHERE p.preparation_ref != ''
 UNION ALL
-SELECT COALESCE(NULLIF(workspace_relpath, ''), id)
+SELECT COALESCE(NULLIF(workspace_relpath, ''), id), '', 0, 0
 FROM worker_jobs, terminal
 WHERE COALESCE(workspace_relpath, '') != ''
    OR status NOT IN (SELECT value FROM json_each(terminal.statuses))
 `
 
+type ListReferencedWorkerBranchesRow struct {
+	Folder     string `json:"folder"`
+	LaneWorker string `json:"lane_worker"`
+	Generation int64  `json:"generation"`
+	Retired    int64  `json:"retired"`
+}
+
 // Read job bindings and lanes in one snapshot. Before publication the job's own ID names its tree.
-func (q *Queries) ListReferencedWorkerBranches(ctx context.Context, terminalStatuses string) ([]string, error) {
+func (q *Queries) ListReferencedWorkerBranches(ctx context.Context, terminalStatuses string) ([]ListReferencedWorkerBranchesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listReferencedWorkerBranches, terminalStatuses)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []ListReferencedWorkerBranchesRow
 	for rows.Next() {
-		var preparation_ref string
-		if err := rows.Scan(&preparation_ref); err != nil {
+		var i ListReferencedWorkerBranchesRow
+		if err := rows.Scan(
+			&i.Folder,
+			&i.LaneWorker,
+			&i.Generation,
+			&i.Retired,
+		); err != nil {
 			return nil, err
 		}
-		items = append(items, preparation_ref)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -2231,6 +2244,25 @@ type RecordWorkerResultCriteriaOutcomesParams struct {
 
 func (q *Queries) RecordWorkerResultCriteriaOutcomes(ctx context.Context, arg RecordWorkerResultCriteriaOutcomesParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, recordWorkerResultCriteriaOutcomes, arg.CriteriaOutcomesJson, arg.ResultID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const releaseWorkerPreparationFolder = `-- name: ReleaseWorkerPreparationFolder :execrows
+UPDATE worker_workspace_preparations SET preparation_ref = ''
+WHERE worker_id = ? AND generation = ? AND preparation_ref = ?
+`
+
+type ReleaseWorkerPreparationFolderParams struct {
+	WorkerID       string `json:"worker_id"`
+	Generation     int64  `json:"generation"`
+	PreparationRef string `json:"preparation_ref"`
+}
+
+func (q *Queries) ReleaseWorkerPreparationFolder(ctx context.Context, arg ReleaseWorkerPreparationFolderParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, releaseWorkerPreparationFolder, arg.WorkerID, arg.Generation, arg.PreparationRef)
 	if err != nil {
 		return 0, err
 	}

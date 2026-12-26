@@ -41,8 +41,8 @@ func (w *barrierWorkspaces) CreateStackedWorkerBranch(ctx context.Context, roots
 	return w.inner.CreateStackedWorkerBranch(ctx, roots, activeRootID, viewID, parentCheckpointID)
 }
 
-func (w *barrierWorkspaces) EvictWorkerBranch(ctx context.Context, branchRoot string) error {
-	return w.inner.EvictWorkerBranch(ctx, branchRoot)
+func (w *barrierWorkspaces) DestroyWorkerWorkspace(ctx context.Context, binding *workspace.Binding) error {
+	return w.inner.DestroyWorkerWorkspace(ctx, binding)
 }
 
 type realReconcileFixture struct {

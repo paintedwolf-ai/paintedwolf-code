@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"sync"
 
 	"github.com/google/uuid"
@@ -14,10 +13,10 @@ import (
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
 
-// Workspaces prepares and evicts workspace branches for a lane.
+// Workspaces prepares lane branches and discards unpublished attempts.
 type Workspaces interface {
 	BranchCreator
-	EvictWorkerBranch(ctx context.Context, branchRoot string) error
+	DestroyWorkerWorkspace(ctx context.Context, binding *workspace.Binding) error
 }
 
 var (
@@ -172,8 +171,8 @@ func (s *Service) isClosed(ctx context.Context, actor workerrecords.Actor, worke
 }
 
 // switchLane prepares the next generation and records it only when
-// preparation succeeds. The earlier generation is then offered to retention,
-// which keeps any checkpoint still referenced.
+// preparation succeeds. The prior record keeps its address until
+// reconciliation verifies release, even across a crash after publication.
 func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (Binding, error) {
 	latest, hadLane, err := s.records.LatestPreparation(ctx, req.Actor, req.WorkerID)
 	if err != nil {
@@ -195,7 +194,7 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 		ActiveRootID: req.ActiveRootID, Checkpoint: sel.FromCheckpoint, Snapshot: s.snapshotter,
 	}
 	discard := func(ctx context.Context, binding *workspace.Binding) error {
-		return s.workspaces.EvictWorkerBranch(ctx, binding.Root)
+		return s.workspaces.DestroyWorkerWorkspace(ctx, binding)
 	}
 	var root string
 	err = prep.Publish(ctx, s.workspaces, discard, func(binding *workspace.Binding, _ workspace.SandboxLayout, _ *workspacebaseline.SourceSnapshot) error {
@@ -215,14 +214,6 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	})
 	if err != nil {
 		return Binding{}, fmt.Errorf("prepare lane generation %d: %w", generation, err)
-	}
-	if hadLane && previous.Root != "" && previous.Root != root {
-		// The old preparation no longer holds this folder, but an earlier
-		// job can still need it even when there is no checkpoint journal.
-		refs, err := s.records.ReferencedBranchNames(ctx)
-		if _, held := refs[filepath.Base(previous.Root)]; err == nil && !held {
-			_ = s.workspaces.EvictWorkerBranch(context.WithoutCancel(ctx), previous.Root)
-		}
 	}
 	return Binding{Root: root, Generation: generation, Action: sel.Action}, nil
 }

@@ -23,7 +23,7 @@ func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID 
 	return out, err
 }
 
-func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (api.WorkerMergeResult, error) {
+func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (result api.WorkerMergeResult, resultErr error) {
 	overlayID = strings.TrimSpace(overlayID)
 	sessionID = strings.TrimSpace(sessionID)
 	if s == nil || s.Queue == nil {
@@ -45,7 +45,12 @@ func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID 
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
-	defer work.lease.Release()
+	defer func() {
+		work.lease.Release()
+		if result.Status == api.WorkerMergeStatusMerged {
+			s.teardownBranch(context.WithoutCancel(ctx), overlayID)
+		}
+	}()
 
 	plans, applied, conflictOut, err := s.preparePromoteOverlayPlans(ctx, work, in)
 	if err != nil {

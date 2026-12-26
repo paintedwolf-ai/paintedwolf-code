@@ -387,22 +387,22 @@ func (s *MergeService) releaseMergeClaim(ctx context.Context, claim *mergeApplyC
 	return s.Store.ReleaseMergeApply(cleanupCtx, claim.jobID, claim.token)
 }
 
-func (s *MergeService) teardownBranch(ctx context.Context, task *api.WorkerTask) error {
-	if s == nil || s.Workspace == nil || task == nil {
-		return nil
+func (s *MergeService) teardownBranch(ctx context.Context, jobID string) {
+	if s.Store == nil {
+		return
 	}
-	if held, err := s.Lanes.Holds(ctx, task); err != nil || held {
-		return err
-	}
-	cleanupCtx, cancel := promoteCleanupContext(ctx)
-	defer cancel()
-	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
-		slog.WarnContext(cleanupCtx, "failed to clear workspace checkpoint mark before teardown", "job_id", task.ID, "error", err)
-	}
-	return s.Workspace.DestroyWorkerWorkspace(cleanupCtx, &workspace.Binding{
-		ID:   task.ID,
-		Root: task.WorkspaceRoot,
+	err := s.Store.ReleaseDisposedBranch(ctx, jobID, func(root string) error {
+		if s.Workspace == nil {
+			return nil
+		}
+		if err := session.ClearWorkspaceCheckpointMarkForRoot(root); err != nil {
+			return err
+		}
+		return s.Workspace.DestroyWorkerWorkspace(ctx, &workspace.Binding{ID: jobID, Root: root})
 	})
+	if err != nil {
+		slog.WarnContext(ctx, "worker folder cleanup deferred", "job_id", jobID, "err", err)
+	}
 }
 
 // holdBranch leases the overlay's branch tree for a merge read, rebuilding a

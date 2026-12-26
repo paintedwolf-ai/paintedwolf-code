@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
 
 // EvictJobTree removes a branch tree while keeping its .meta sibling, so the
@@ -21,12 +22,26 @@ func EvictJobTree(ctx context.Context, branchRoot string) error {
 	lifecycle := bloblifecycle.ForDevice(branchLifecycleDataDir(branchRoot))
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
+	return WithExclusiveBranch(branchRoot, func() error {
+		roots, err := LoadBranchRoots(branchRoot)
+		if err != nil {
+			return err
+		}
+		if err := workspacebaseline.VerifyDisposal(ctx, roots, branchRoot, "", "", nil); err != nil {
+			return err
+		}
+		return removeEvictedTree(ctx, branchRoot)
+	})
+}
+
+// WithExclusiveBranch keeps new readers out from the proof through removal.
+func WithExclusiveBranch(branchRoot string, fn func() error) error {
 	releaseUse, err := tryExclusiveBranchUse(branchRoot)
 	if err != nil {
 		return err
 	}
 	defer releaseUse()
-	return removeEvictedTree(ctx, branchRoot)
+	return fn()
 }
 
 // removeEvictedTree requires the caller's exclusive use lease.

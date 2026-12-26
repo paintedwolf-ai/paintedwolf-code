@@ -21,7 +21,7 @@ type retainedPreparation struct {
 	refused bool
 }
 
-func (w *retainedPreparation) EvictWorkerBranch(context.Context, string) error {
+func (w *retainedPreparation) DestroyWorkerWorkspace(context.Context, *workspace.Binding) error {
 	w.refused = true
 	return workspace.ErrBranchRetained
 }
