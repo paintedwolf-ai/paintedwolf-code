@@ -12,10 +12,11 @@ import (
 // heldWords are argument words that read differently once their command is
 // repeated: the time left, or the exact job a reference stood for.
 type heldWords struct {
-	unit   string
-	fields Fields
-	texts  []ResumePart
-	jobs   bool
+	unit     string
+	fields   Fields
+	texts    []ResumePart
+	jobs     bool
+	bareWait bool
 }
 
 // HoldDuration marks words that together give a duration ending at until, so
@@ -32,6 +33,21 @@ func (r OperationRequest) HoldJobs(words Fields, handles []string) func() {
 		texts[i] = ResumePart{Text: handle}
 	}
 	return r.Wait.hold(&heldWords{unit: r.Invocation.SourceUnitID, fields: words, texts: texts, jobs: true})
+}
+
+// HoldBareWait marks a bare wait command word with the exact job handles it is
+// waiting on, preserving bare wait's status-0 semantics when resumed.
+func (r OperationRequest) HoldBareWait(waitWord Field, handles []string) func() {
+	if len(handles) == 0 {
+		return func() {}
+	}
+	return r.Wait.hold(&heldWords{
+		unit:     r.Invocation.SourceUnitID,
+		fields:   Fields{waitWord},
+		texts:    []ResumePart{{Text: "{ wait " + strings.Join(handles, " ") + " || true; }"}},
+		jobs:     true,
+		bareWait: true,
+	})
 }
 
 func (a *ExecutionWait) holdDuration(source string, words Fields, until time.Time, unit string) func() {

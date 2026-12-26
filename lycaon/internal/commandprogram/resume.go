@@ -19,6 +19,9 @@ const (
 	// ResumeGapPosition is an interruption inside a compound command whose
 	// remainder has no command of its own.
 	ResumeGapPosition ResumeGap = "inside_compound_command"
+	// ResumeGapWordForm is a live wait whose word cannot be restated cleanly
+	// (for example, a mixed multi-field expansion or an attached option variable).
+	ResumeGapWordForm ResumeGap = "word_cannot_be_restated"
 	// ResumeGapEffects is an interrupted command that may already have changed
 	// something, so running it again could repeat the change.
 	ResumeGapEffects ResumeGap = "command_had_effects"
@@ -167,7 +170,7 @@ func (e *evaluation) resumeParts(ctx context.Context, root *frame, plan commands
 	parts = append(parts, prelude...)
 	edited, ok := applyEdits(strings.TrimRight(tail.source, " \t\r\n"), append(edits, jobs...))
 	if !ok {
-		return nil, false, ResumeGapPosition
+		return nil, false, ResumeGapWordForm
 	}
 	parts = append(parts, edited...)
 	command := renderParts(parts, e.clock().Now())
@@ -278,9 +281,9 @@ func (e *evaluation) resumeWait(root *frame, tail *programTail, held []*heldWord
 		return nil, nil, ResumeGapState
 	}
 	words := onceRunWords(at.statement)
-	restated, ok := e.restateAll(held, tail, words)
-	if !ok {
-		return nil, nil, ResumeGapPosition
+	restated, gap := e.restateAll(held, at.statement, tail, words)
+	if gap != "" {
+		return nil, nil, gap
 	}
 	return restated, nil, ""
 }
@@ -300,14 +303,14 @@ func (e *evaluation) resumeLoop(loop commandsurface.WhileLoop, tail *programTail
 	if name, literal := commandsurface.StaticWordText(command.Words[0]); !literal || name != "sleep" {
 		return nil, false
 	}
-	_, ok := e.restateAll(held, tail, command.Words[1:])
-	return held[0], ok
+	_, gap := e.restateAll(held, last, tail, command.Words[1:])
+	return held[0], gap == ""
 }
 
 // restateAll turns the new texts of all live held words into source edits.
 // A source word is replaced only if every field it expanded to is accounted
 // for across all holds together without duplication.
-func (e *evaluation) restateAll(held []*heldWords, tail *programTail, words []commandsurface.DeferredWord) ([]sourceEdit, bool) {
+func (e *evaluation) restateAll(held []*heldWords, stmt commandsurface.Statement, tail *programTail, words []commandsurface.DeferredWord) ([]sourceEdit, ResumeGap) {
 	type wordSlot struct {
 		option string
 		text   ResumePart
@@ -320,7 +323,13 @@ func (e *evaluation) restateAll(held []*heldWords, tail *programTail, words []co
 	var order []toolcontract.SourceSpan
 	for _, entry := range held {
 		if entry.unit != e.ports.Invocation.SourceUnitID {
-			return nil, false
+			return nil, ResumeGapPosition
+		}
+		if entry.bareWait {
+			simple, ok := stmt.Command.(commandsurface.SimpleCommand)
+			if !ok || stmt.Negated || stmt.Background || len(stmt.Redirects) > 0 || len(simple.Words) != 1 || len(simple.Assignments) > 0 {
+				return nil, ResumeGapState
+			}
 		}
 		for i, field := range entry.fields {
 			span := field.Span
@@ -330,18 +339,18 @@ func (e *evaluation) restateAll(held []*heldWords, tail *programTail, words []co
 				return word.Span.StartByte == span.StartByte && word.Span.EndByte == span.EndByte
 			})
 			if at < 0 {
-				return nil, false
+				return nil, ResumeGapPosition
 			}
 			option, ok := attachedOption(words[at], field.Value)
 			if !ok {
-				return nil, false
+				return nil, ResumeGapWordForm
 			}
 			count, idx := field.wordCount, field.wordIndex
 			if count <= 0 {
 				count, idx = 1, 0
 			}
 			if idx < 0 || idx >= count {
-				return nil, false
+				return nil, ResumeGapWordForm
 			}
 			g, exists := groups[span]
 			if !exists {
@@ -349,10 +358,10 @@ func (e *evaluation) restateAll(held []*heldWords, tail *programTail, words []co
 				groups[span] = g
 				order = append(order, span)
 			} else if g.count != count {
-				return nil, false
+				return nil, ResumeGapWordForm
 			}
 			if _, dup := g.slots[idx]; dup {
-				return nil, false
+				return nil, ResumeGapWordForm
 			}
 			g.slots[idx] = wordSlot{option: option, text: entry.texts[i]}
 		}
@@ -361,13 +370,13 @@ func (e *evaluation) restateAll(held []*heldWords, tail *programTail, words []co
 	for _, span := range order {
 		g := groups[span]
 		if len(g.slots) != g.count {
-			return nil, false
+			return nil, ResumeGapWordForm
 		}
 		var parts []ResumePart
 		for idx := range g.count {
 			slot, ok := g.slots[idx]
 			if !ok {
-				return nil, false
+				return nil, ResumeGapWordForm
 			}
 			prefix := slot.option
 			if idx > 0 {
@@ -377,7 +386,7 @@ func (e *evaluation) restateAll(held []*heldWords, tail *programTail, words []co
 		}
 		edits = append(edits, sourceEdit{span: span, parts: parts})
 	}
-	return edits, true
+	return edits, ""
 }
 
 // attachedOption is the option a word gives together with its value, as in -t5.
@@ -435,11 +444,13 @@ func onceRunWords(s commandsurface.Statement) []commandsurface.DeferredWord {
 
 // resumeJobs names the jobs the program started wherever the remainder reaches
 // them through the program itself: by $! and by a wait without operands.
-// usesJobs reports whether the program has started jobs that the remainder may
-// act on (kept separate from edits so a restart refuses whenever jobs matter).
+// usesJobs reports whether the plan depends on jobs (either held by the live
+// wait, including jobs from an earlier call, or started by this program and
+// reachable by the remainder).
 func (e *evaluation) resumeJobs(root *frame, tail *programTail, restated []sourceEdit, held []*heldWords) ([]sourceEdit, bool, ResumeGap) {
+	heldJobs := slices.ContainsFunc(held, func(entry *heldWords) bool { return entry.jobs })
 	if !root.state.hasJob {
-		return nil, false, ""
+		return nil, heldJobs, ""
 	}
 	e.mu.Lock()
 	jobs := slices.Clone(e.jobs)
@@ -454,11 +465,15 @@ func (e *evaluation) resumeJobs(root *frame, tail *programTail, restated []sourc
 	)
 	var edits []sourceEdit
 	jobState := jobNone
-	for _, command := range tail.commands {
+	for cmdIdx, command := range tail.commands {
 		certain, possible, opaque := statementStartsJob(command.statement)
 		if opaque {
 			// eval and source parse their body at runtime, so the parsed form cannot show jobs or $!.
 			return nil, false, ResumeGapState
+		}
+		// Only a & directly in the list or in braces reached by ; alone is certain.
+		if cmdIdx > 0 && command.connector != ";" {
+			certain = false
 		}
 		before, lastJob, unresolved := len(edits), 0, false
 		commandsurface.WalkSimpleCommands([]commandsurface.Statement{command.statement}, func(simple commandsurface.SimpleCommand) {
@@ -470,6 +485,9 @@ func (e *evaluation) resumeJobs(root *frame, tail *programTail, restated []sourc
 					}
 				}
 				if name, literal := commandsurface.StaticWordText(word); !literal || name != "wait" || waitNamesJob(simple.Words[i+1:]) {
+					continue
+				}
+				if slices.ContainsFunc(restated, func(edit sourceEdit) bool { return within(edit.span, word.Span) }) {
 					continue
 				}
 				if len(simple.Words) > 1 || len(simple.Assignments) > 0 {
@@ -502,17 +520,16 @@ func (e *evaluation) resumeJobs(root *frame, tail *programTail, restated []sourc
 			jobState = jobUncertain
 		}
 	}
-	usesJobs := len(edits) > 0 ||
-		slices.ContainsFunc(held, func(entry *heldWords) bool { return entry.jobs }) ||
-		remainderActsOnJobs(root, tail)
+	usesJobs := heldJobs || len(edits) > 0 || remainderActsOnJobs(root, tail)
 	return edits, usesJobs, ""
 }
 
 // statementStartsJob inspects the parsed statement tree for background jobs.
-// certain is true only when s unconditionally starts a background job in the
-// current frame; possible is true when any nested statement (subshell, group,
-// loop, branch, substitution) has Background; opaque is true for eval/source
-// whose body is not visible in the parsed form.
+// certain is true only when s unconditionally starts a background job directly
+// or in a non-isolated { ... } group reached by ; alone; possible is true when
+// any nested statement (subshell, group, loop, branch, substitution) has
+// Background; opaque is true for eval/source whose body is not visible in the
+// parsed form.
 func statementStartsJob(s commandsurface.Statement) (certain, possible, opaque bool) {
 	certain = statementCertainlyStartsJob(s)
 	commandsurface.WalkStatements([]commandsurface.Statement{s}, func(stmt commandsurface.Statement) {
@@ -535,7 +552,7 @@ func statementCertainlyStartsJob(s commandsurface.Statement) bool {
 	if s.Background {
 		return true
 	}
-	if group, ok := s.Command.(commandsurface.StatementGroup); ok && !group.Subshell {
+	if group, ok := s.Command.(commandsurface.StatementGroup); ok && !group.Isolated {
 		for _, inner := range group.Statements {
 			if statementCertainlyStartsJob(inner) {
 				return true
