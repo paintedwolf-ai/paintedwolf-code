@@ -348,7 +348,7 @@ func (b *swapTestEditorBridge) PublishDraft(
 		}
 	}
 	d.Bytes = append([]byte(nil), data...)
-	d.Revision = d.Revision + "+1"
+	d.Revision += "+1"
 	d.Dirty = true
 	b.drafts[key] = d
 	if b.dir != "" {

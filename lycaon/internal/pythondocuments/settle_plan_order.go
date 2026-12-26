@@ -50,10 +50,7 @@ func findOriginCycles(entries map[CanonicalKey]*endStateEntry, sortedKeys []Cano
 		var stack []CanonicalKey
 		indexInStack := make(map[CanonicalKey]int)
 		cur := start
-		for {
-			if visited[cur] == 2 {
-				break
-			}
+		for visited[cur] != 2 {
 			if idx, onStack := indexInStack[cur]; onStack {
 				cyc := make([]*endStateEntry, 0, len(stack)-idx)
 				for _, ck := range stack[idx:] {
