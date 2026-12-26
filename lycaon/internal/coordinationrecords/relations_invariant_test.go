@@ -281,7 +281,8 @@ func TestAWorkersPathInNoFolderIsWithheldNotLost(t *testing.T) {
 		"limited, climbs out":    {map[string]bool{"near": true}, []string{"b.go", "../a.go"}, []string{"near:b.go"}, true},
 		"limited, other folder":  {map[string]bool{"far": true}, []string{"."}, nil, true},
 		"unlimited, outside":     {nil, []string{outside}, []string{outside}, false},
-		"unlimited, blank entry": {nil, []string{" "}, nil, false},
+		"unlimited, blank entry": {nil, []string{""}, nil, false},
+		"unlimited, space name":  {nil, []string{" "}, []string{"near: "}, false},
 	} {
 		readers := &recordrelations.Readers{}
 		Bind(readers, Deps{

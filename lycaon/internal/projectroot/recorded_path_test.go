@@ -23,10 +23,11 @@ func TestBindRecordedPathNamesOneRootOrNone(t *testing.T) {
 		"label":             {roots, "@inner/d/a.go", "r-inner", "d/a.go", false},
 		"unknown label":     {roots, "@other/a.go", "", "", false},
 		"label escape":      {roots, "@inner/../a.go", "", "", false},
-		"bare":              {roots, " d/../a:v2.go ", "", "a:v2.go", true},
+		"bare":              {roots, "d/../a:v2.go", "", "a:v2.go", true},
+		"trailing space":    {roots, "a:v2.go ", "", "a:v2.go ", true},
 		"folder itself":     {roots, "d/..", "", ".", true},
 		"bare escape":       {roots, "../a.go", "", "", false},
-		"empty":             {roots, " ", "", "", false},
+		"empty":             {roots, "", "", "", false},
 		"bare with no root": {nil, "a.go", "", "a.go", true},
 	} {
 		root, rel, bare := BindRecordedPath(tc.roots, tc.raw)
