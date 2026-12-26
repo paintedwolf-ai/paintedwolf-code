@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
+	"github.com/lycaon/lycaon/internal/session/approvalstate"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -229,12 +230,16 @@ func (b *WriteRootCheckpointBroker) raiseReadPathCard(
 	decision *gate.Decision,
 ) (command.SandboxReadPathResult, error) {
 	proposed := pathSubject.Path
+	reviewKey, keyErr := approvalstate.ReadPathAskKey(proposed)
+	if keyErr != nil {
+		return command.SandboxReadPathResult{}, keyErr
+	}
 	if !in.AfterRefusal {
-		defer b.ReadRuntime.EnterAsk(invokingSessionID, proposed)()
+		defer b.ReadRuntime.EnterAsk(invokingSessionID, reviewKey)()
 	}
 	resolved, err := review(ctx, sandboxAskRequest{
 		Gate: b.ReadRuntime, Checkpoints: b.Checkpoints, Authz: b.Authz,
-		InvokingSessionID: invokingSessionID, Key: proposed, ToolCallID: in.ToolCallID,
+		InvokingSessionID: invokingSessionID, Key: reviewKey, ToolCallID: in.ToolCallID,
 		ProjectID: in.ProjectID, Tool: "read_path",
 		AskFamily: authzledger.AskFamilyReadPath, CheckpointLabel: "read-path",
 		AlreadyAuthorized: func() bool {

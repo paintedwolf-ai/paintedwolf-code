@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -340,13 +341,15 @@ func TestInvocationCapabilityChangedSocketStopsAfterReview(t *testing.T) {
 func TestPreparedCapabilityDenialPreservesConcurrentCheckpoint(t *testing.T) {
 	runtime := approvalstate.NewSandboxPathGrantRuntime()
 	path := filepath.Join(t.TempDir(), "shared")
-	begin, _ := runtime.Begin("session", path, "other-call")
+	key, err := approvalstate.WritePathAskKey(path)
+	testutil.FailErr(t, "WritePathAskKey", err)
+	begin, _ := runtime.Begin("session", key, "other-call")
 	if begin != approvalstate.SandboxAskMint {
 		t.Fatalf("reserve concurrent checkpoint: %v", begin)
 	}
-	runtime.RegisterPending("session", path, "other-checkpoint")
+	runtime.RegisterPending("session", key, "other-checkpoint")
 
-	begin, checkpoint := runtime.Begin("session", path, "later-call")
+	begin, checkpoint := runtime.Begin("session", key, "later-call")
 	if begin != approvalstate.SandboxAskJoin || checkpoint != "other-checkpoint" {
 		t.Fatalf("prepared denial lost concurrent checkpoint: %v %q", begin, checkpoint)
 	}
@@ -1129,14 +1132,16 @@ func TestPendingPathRefusalReviewOverlapAndOwnership(t *testing.T) {
 
 	t.Run("finish_checkpoint_preserves_newer_registration", func(t *testing.T) {
 		rt := approvalstate.NewSandboxPathGrantRuntime()
-		rt.RegisterPending("sess-1", "/tmp/root", "cp-1")
-		rt.RegisterPending("sess-1", "/tmp/root", "cp-2")
-		rt.FinishCheckpoint("sess-1", "/tmp/root", "cp-1")
-		if begin, existing := rt.Begin("sess-1", "/tmp/root", "call-3"); begin != approvalstate.SandboxAskJoin || existing != "cp-2" {
+		key, err := approvalstate.WritePathAskKey("/tmp/root")
+		testutil.FailErr(t, "WritePathAskKey", err)
+		rt.RegisterPending("sess-1", key, "cp-1")
+		rt.RegisterPending("sess-1", key, "cp-2")
+		rt.FinishCheckpoint("sess-1", key, "cp-1")
+		if begin, existing := rt.Begin("sess-1", key, "call-3"); begin != approvalstate.SandboxAskJoin || existing != "cp-2" {
 			t.Fatalf("FinishCheckpoint clobbered newer registration: begin=%v existing=%q, want Join cp-2", begin, existing)
 		}
-		rt.FinishCheckpoint("sess-1", "/tmp/root", "cp-2")
-		if begin, _ := rt.Begin("sess-1", "/tmp/root", "call-4"); begin != approvalstate.SandboxAskMint {
+		rt.FinishCheckpoint("sess-1", key, "cp-2")
+		if begin, _ := rt.Begin("sess-1", key, "call-4"); begin != approvalstate.SandboxAskMint {
 			t.Fatalf("matching FinishCheckpoint did not clear registration: begin=%v", begin)
 		}
 	})
@@ -1161,12 +1166,15 @@ func TestPendingPathRefusalReviewSingleUseIsolation(t *testing.T) {
 	t.Run("single_use_preserves_duplicate_tool_call_guard_while_separating_invocations", func(t *testing.T) {
 		cp := newControllablePendingCheckpoints()
 		rt := approvalstate.NewSandboxPathGrantRuntime()
+		sharedKey, err := approvalstate.WritePathAskKey("/tmp/shared-root")
+		testutil.FailErr(t, "WritePathAskKey", err)
 		mkReq := func(callID string) sandboxAskRequest {
 			return sandboxAskRequest{
 				Gate: rt, Checkpoints: cp, InvokingSessionID: "sess-1",
-				Key: "/tmp/shared-root", ToolCallID: callID, ReservationID: callID,
+				Key: sharedKey, ToolCallID: callID, ReservationID: callID,
 				ProjectID: "proj-1", Tool: "write_root", AskFamily: authzledger.AskFamilyWriteRoot,
-				CheckpointLabel: "write-root",
+				CheckpointLabel:   "write-root",
+				AlreadyAuthorized: func() bool { return false },
 				BuildCard: func() (sandboxAskCard, error) {
 					return sandboxAskCard{
 						Title: "Single-use ask",
@@ -1362,12 +1370,15 @@ func TestTransientPollErrorKeepsCardRegisteredAcrossWaiters(t *testing.T) {
 		cp.pollErrors["cp-1"] = 1
 		cp.mu.Unlock()
 
+		sharedKey, err := approvalstate.WritePathAskKey("/tmp/shared-root")
+		testutil.FailErr(t, "WritePathAskKey", err)
 		mkReq := func(callID string) sandboxAskRequest {
 			return sandboxAskRequest{
 				Gate: rt, Checkpoints: cp, InvokingSessionID: "sess-1",
-				Key: "/tmp/shared-root", ToolCallID: callID, ReservationID: callID,
+				Key: sharedKey, ToolCallID: callID, ReservationID: callID,
 				ProjectID: "proj-1", Tool: "write_root", AskFamily: authzledger.AskFamilyWriteRoot,
-				CheckpointLabel: "write-root",
+				CheckpointLabel:   "write-root",
+				AlreadyAuthorized: func() bool { return false },
 				BuildCard: func() (sandboxAskCard, error) {
 					return sandboxAskCard{
 						Title: "Shared pre-run ask",
@@ -1882,8 +1893,11 @@ func TestDecisionBetweenPrepareAndPublishOpensNoSecondCard(t *testing.T) {
 		t.Run("post_refusal_single_path/"+label, func(t *testing.T) {
 			broker, cp, auth, projectDir, outsideDir := newOverlapBrokerWithAuthority(t)
 			target := filepath.Join(outsideDir, "single.bin")
+			key, err := approvalstate.WritePathAskKey(target)
+			testutil.FailErr(t, "WritePathAskKey", err)
 
-			unlock := broker.Runtime.LockPublish("sess-1", target)
+			unlock, err := broker.Runtime.LockPublish("sess-1", key)
+			testutil.FailErr(t, "LockPublish", err)
 			done := make(chan []confine.AccessReview, 1)
 			go func() {
 				done <- broker.ReviewPathRefusals(t.Context(), awaitedWriteReview(projectDir, target, "call-single"))
@@ -1906,8 +1920,11 @@ func TestDecisionBetweenPrepareAndPublishOpensNoSecondCard(t *testing.T) {
 			broker, cp, auth, projectDir, outsideDir := newOverlapBrokerWithAuthority(t)
 			targetA := filepath.Join(outsideDir, "a.bin")
 			targetB := filepath.Join(outsideDir, "b.bin")
+			keyA, err := approvalstate.WritePathAskKey(targetA)
+			testutil.FailErr(t, "WritePathAskKey A", err)
 
-			unlockA := broker.Runtime.LockPublish("sess-1", targetA)
+			unlockA, err := broker.Runtime.LockPublish("sess-1", keyA)
+			testutil.FailErr(t, "LockPublish A", err)
 			in := awaitedWriteReview(projectDir, targetA, "call-multi")
 			in.Observation.Refusals.Refusals = append(in.Observation.Refusals.Refusals, confine.SandboxRefusal{
 				Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
@@ -1936,8 +1953,11 @@ func TestDecisionBetweenPrepareAndPublishOpensNoSecondCard(t *testing.T) {
 		t.Run("pre_run_authorize/"+label, func(t *testing.T) {
 			broker, cp, auth, projectDir, outsideDir := newOverlapBrokerWithAuthority(t)
 			target := filepath.Join(outsideDir, "prerun.bin")
+			key, err := approvalstate.WritePathAskKey(target)
+			testutil.FailErr(t, "WritePathAskKey", err)
 
-			unlock := broker.Runtime.LockPublish("sess-1", target)
+			unlock, err := broker.Runtime.LockPublish("sess-1", key)
+			testutil.FailErr(t, "LockPublish", err)
 			done := make(chan command.SandboxWriteRootResult, 1)
 			go func() {
 				res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
@@ -1966,4 +1986,398 @@ func TestDecisionBetweenPrepareAndPublishOpensNoSecondCard(t *testing.T) {
 			}
 		})
 	}
+}
+
+func newPortDecisionBroker(t *testing.T) (*LocalNetworkCheckpointBroker, *controllablePendingCheckpoints, func(...hitl.LocalPort)) {
+	t.Helper()
+	cp := newControllablePendingCheckpoints()
+	var mu sync.Mutex
+	var grants []hitl.LocalPort
+	source := func(session, _ string) []hitl.LocalPort {
+		if session != "sess-1" {
+			return nil
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]hitl.LocalPort(nil), grants...)
+	}
+	listen := approvalstate.NewSandboxPortGrantRuntime()
+	listen.SetPortGrantsSource(source, approvalstate.PortDirectionListen)
+	loopback := approvalstate.NewSandboxPortGrantRuntime()
+	loopback.SetPortGrantsSource(source, approvalstate.PortDirectionConnect)
+	broker := &LocalNetworkCheckpointBroker{
+		Checkpoints: cp,
+		Listen:      listen,
+		Loopback:    loopback,
+		Posture:     func(string) gate.Posture { return gate.PostureStrict },
+	}
+	addGrants := func(items ...hitl.LocalPort) {
+		mu.Lock()
+		grants = append(grants, items...)
+		mu.Unlock()
+	}
+	return broker, cp, addGrants
+}
+
+func TestDecisionBetweenPrepareAndPublishPortsAndControlPlane(t *testing.T) {
+	for _, approve := range []bool{true, false} {
+		label := "declined"
+		if approve {
+			label = "approved"
+		}
+
+		t.Run("local_listen/"+label, func(t *testing.T) {
+			broker, cp, addGrants := newPortDecisionBroker(t)
+			key, err := approvalstate.PortAskKey(listenAxisKey)
+			testutil.FailErr(t, "PortAskKey listen", err)
+			unlock, err := broker.Listen.LockPublish("sess-1", key)
+			testutil.FailErr(t, "LockPublish listen", err)
+
+			done := make(chan tools.LocalListenResult, 1)
+			go func() {
+				res, askErr := broker.AwaitListen(t.Context(), tools.LocalListenAsk{
+					SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-listen",
+					ProjectDir: t.TempDir(), ToolName: "command", Command: "serve", Ports: []uint16{8080},
+				})
+				if askErr != nil {
+					t.Errorf("AwaitListen error: %v", askErr)
+				}
+				done <- res
+			}()
+			testutil.WaitFor(t, "listen prepare completed", func() bool { return cp.suppressedCheckCount() >= 1 })
+			if approve {
+				addGrants(hitl.LocalPort{Port: 8080, Listen: true})
+			} else {
+				cp.mu.Lock()
+				cp.suppressed[key.ReviewKey(authzledger.AskFamilyLocalListen)] = true
+				cp.mu.Unlock()
+			}
+			unlock()
+
+			res := <-done
+			if approve && (!res.Authorized || res.Denied) {
+				t.Fatalf("AwaitListen after approval = %+v, want Authorized=true", res)
+			}
+			if !approve && (res.Authorized || !res.Denied || res.DenialCause != isolation.PathDenialPriorUserDeclined) {
+				t.Fatalf("AwaitListen after decline = %+v, want prior user declined", res)
+			}
+			if cp.count() != 0 {
+				t.Fatalf("opened %d cards, want 0", cp.count())
+			}
+		})
+
+		t.Run("loopback_connect/"+label, func(t *testing.T) {
+			broker, cp, addGrants := newPortDecisionBroker(t)
+			key, err := approvalstate.PortAskKey(loopbackAxisKey)
+			testutil.FailErr(t, "PortAskKey loopback", err)
+			unlock, err := broker.Loopback.LockPublish("sess-1", key)
+			testutil.FailErr(t, "LockPublish loopback", err)
+
+			done := make(chan tools.LoopbackConnectResult, 1)
+			go func() {
+				res, askErr := broker.AwaitLoopback(t.Context(), tools.LoopbackConnectAsk{
+					SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-loopback",
+					ProjectDir: t.TempDir(), ToolName: "command", Command: "curl", Ports: []uint16{8081},
+				})
+				if askErr != nil {
+					t.Errorf("AwaitLoopback error: %v", askErr)
+				}
+				done <- res
+			}()
+			testutil.WaitFor(t, "loopback prepare completed", func() bool { return cp.suppressedCheckCount() >= 1 })
+			if approve {
+				addGrants(hitl.LocalPort{Port: 8081, Connect: true})
+			} else {
+				cp.mu.Lock()
+				cp.suppressed[key.ReviewKey(authzledger.AskFamilyLoopbackConnect)] = true
+				cp.mu.Unlock()
+			}
+			unlock()
+
+			res := <-done
+			if approve && (!res.Authorized || res.Denied) {
+				t.Fatalf("AwaitLoopback after approval = %+v, want Authorized=true", res)
+			}
+			if !approve && (res.Authorized || !res.Denied || res.DenialCause != isolation.PathDenialPriorUserDeclined) {
+				t.Fatalf("AwaitLoopback after decline = %+v, want prior user declined", res)
+			}
+			if cp.count() != 0 {
+				t.Fatalf("opened %d cards, want 0", cp.count())
+			}
+		})
+
+		t.Run("local_network/"+label, func(t *testing.T) {
+			broker, cp, addGrants := newPortDecisionBroker(t)
+			key, err := approvalstate.PortAskKey(localNetworkAxisKey)
+			testutil.FailErr(t, "PortAskKey combined", err)
+			unlock, err := broker.Listen.LockPublish("sess-1", key)
+			testutil.FailErr(t, "LockPublish combined", err)
+
+			done := make(chan tools.LocalNetworkResult, 1)
+			go func() {
+				res, askErr := broker.AwaitCombined(t.Context(), tools.LocalNetworkAsk{
+					SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-combined",
+					ProjectDir: t.TempDir(), ToolName: "command", Command: "serve-and-check",
+					ListenPorts: []uint16{8082}, ConnectPorts: []uint16{8083},
+				})
+				if askErr != nil {
+					t.Errorf("AwaitCombined error: %v", askErr)
+				}
+				done <- res
+			}()
+			testutil.WaitFor(t, "combined prepare completed", func() bool { return cp.suppressedCheckCount() >= 1 })
+			if approve {
+				addGrants(hitl.LocalPort{Port: 8082, Listen: true}, hitl.LocalPort{Port: 8083, Connect: true})
+			} else {
+				cp.mu.Lock()
+				cp.suppressed[key.ReviewKey(authzledger.AskFamilyLocalListen)] = true
+				cp.mu.Unlock()
+			}
+			unlock()
+
+			res := <-done
+			if approve && (!res.Authorized || res.Denied) {
+				t.Fatalf("AwaitCombined after approval = %+v, want Authorized=true", res)
+			}
+			if !approve && (res.Authorized || !res.Denied || res.DenialCause != isolation.PathDenialPriorUserDeclined) {
+				t.Fatalf("AwaitCombined after decline = %+v, want prior user declined", res)
+			}
+			if cp.count() != 0 {
+				t.Fatalf("opened %d cards, want 0", cp.count())
+			}
+		})
+
+		t.Run("control_plane/"+label, func(t *testing.T) {
+			broker, cp, _, projectDir, outsideDir := newOverlapBrokerWithAuthority(t)
+			target := filepath.Join(outsideDir, "config.yaml")
+			binding := confine.ControlPlaneAccessBinding{
+				Path: target, ResolvedPath: target, Access: confine.AccessRead,
+				Subject: confine.ControlPlaneStateTree, EntryIdentity: "inode:1",
+			}
+			in := controlPlaneReviewInput{
+				identity:   confine.ControlPlaneInvocation{ProjectID: "proj-1", SessionID: "sess-1", ToolCallID: "call-cp", ExecutionID: "exec-cp"},
+				chatID:     "sess-1",
+				projectDir: projectDir,
+				tool:       "command",
+				command:    "cat config.yaml",
+			}
+			digest := hitl.GrantKey(controlPlaneAction(in, binding)).String()
+			key, err := approvalstate.ControlPlaneAskKey(digest)
+			testutil.FailErr(t, "ControlPlaneAskKey", err)
+			unlock, err := broker.ReadRuntime.LockPublish("sess-1", key)
+			testutil.FailErr(t, "LockPublish control-plane", err)
+
+			done := make(chan controlPlaneReviewResult, 1)
+			go func() {
+				res, askErr := broker.reviewControlPlane(t.Context(), broker.ReadRuntime, in, binding, awaitSandboxAsk)
+				if askErr != nil {
+					t.Errorf("reviewControlPlane error: %v", askErr)
+				}
+				done <- res
+			}()
+			testutil.WaitFor(t, "control-plane prepare completed", func() bool { return cp.suppressedCheckCount() >= 1 })
+			if approve {
+				_, installErr := broker.ReadRuntime.InstallControlPlaneAccess(in.identity, binding, digest, "cp-prior")
+				testutil.FailErr(t, "InstallControlPlaneAccess", installErr)
+			} else {
+				cp.mu.Lock()
+				cp.suppressed[key.ReviewKey(authzledger.AskFamilyReadPath)] = true
+				cp.mu.Unlock()
+			}
+			unlock()
+
+			res := <-done
+			if approve && (!res.Authorized || res.Denied || res.permit == nil) {
+				t.Fatalf("reviewControlPlane after approval = %+v, want Authorized=true with permit", res)
+			}
+			if !approve && (res.Authorized || !res.Denied || res.DenialCause != isolation.PathDenialPriorUserDeclined) {
+				t.Fatalf("reviewControlPlane after decline = %+v, want prior user declined", res)
+			}
+			if cp.count() != 0 {
+				t.Fatalf("opened %d cards, want 0", cp.count())
+			}
+		})
+	}
+}
+
+func TestAwaitSandboxAskRequiresAlreadyAuthorizedAndValidKey(t *testing.T) {
+	cp := newControllablePendingCheckpoints()
+	rt := approvalstate.NewSandboxPathGrantRuntime()
+	validKey, err := approvalstate.WritePathAskKey("/tmp/valid")
+	testutil.FailErr(t, "WritePathAskKey", err)
+
+	if _, err := awaitSandboxAsk(t.Context(), sandboxAskRequest{
+		Gate: rt, Checkpoints: cp, InvokingSessionID: "sess-1", Key: validKey,
+		CheckpointLabel: "write-root",
+		BuildCard:       func() (sandboxAskCard, error) { return sandboxAskCard{}, nil },
+	}); err == nil {
+		t.Fatal("awaitSandboxAsk with nil AlreadyAuthorized succeeded, want error")
+	}
+
+	if _, err := awaitSandboxAsk(t.Context(), sandboxAskRequest{
+		Gate: rt, Checkpoints: cp, InvokingSessionID: "sess-1", Key: approvalstate.AskKey{},
+		CheckpointLabel:   "write-root",
+		AlreadyAuthorized: func() bool { return false },
+		BuildCard:         func() (sandboxAskCard, error) { return sandboxAskCard{}, nil },
+	}); !errors.Is(err, approvalstate.ErrInvalidAskKey) {
+		t.Fatalf("awaitSandboxAsk with invalid key err = %v, want ErrInvalidAskKey", err)
+	}
+	if cp.count() != 0 {
+		t.Fatalf("invalid asks opened %d cards, want 0", cp.count())
+	}
+}
+
+func awaitedCreateDirectoryReview(projectDir, target, callID string) command.PathRefusalReview {
+	in := awaitedWriteReview(projectDir, target, callID)
+	in.Observation.Refusals.Refusals[0].CreatesDirectory = true
+	return in
+}
+
+func TestTypedAskKeysMissingFolderSymlinkAndControlPlane(t *testing.T) {
+	for _, approve := range []bool{true, false} {
+		label := "declined"
+		wantAnswer := confine.AccessDeclined
+		resp := &hitl.CheckpointResponse{
+			Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByHuman,
+			Result: &hitl.DecisionResult{Approved: false},
+		}
+		if approve {
+			label = "approved"
+			wantAnswer = confine.AccessApproved
+			resp = &hitl.CheckpointResponse{
+				Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true},
+			}
+		}
+
+		t.Run("missing_folder_concurrent_calls_share_one_card/"+label, func(t *testing.T) {
+			broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+			missingDir := filepath.Join(outsideDir, "new-folder")
+			done := make(chan []confine.AccessReview, 2)
+			go func() { done <- broker.ReviewPathRefusals(t.Context(), awaitedCreateDirectoryReview(projectDir, missingDir, "mkdir-1")) }()
+			testutil.WaitFor(t, "first missing-folder call opens cp-1", func() bool { return cp.pollCount("cp-1") >= 1 })
+			polled := cp.pollCount("cp-1")
+			go func() { done <- broker.ReviewPathRefusals(t.Context(), awaitedCreateDirectoryReview(projectDir, missingDir, "mkdir-2")) }()
+			testutil.WaitFor(t, "second missing-folder call joins cp-1", func() bool { return cp.pollCount("cp-1") > polled+1 })
+			if cp.count() != 1 {
+				t.Fatalf("concurrent missing-folder calls opened %d cards, want 1", cp.count())
+			}
+			cp.resolve("cp-1", resp)
+			want := []confine.AccessReview{{Access: confine.AccessWrite, Path: missingDir, Answer: wantAnswer}}
+			for range 2 {
+				if got := <-done; !slices.Equal(got, want) {
+					t.Fatalf("answers = %+v, want %+v", got, want)
+				}
+			}
+		})
+	}
+
+	t.Run("missing_folder_and_plain_write_stay_separate_cards", func(t *testing.T) {
+		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+		missingDir := filepath.Join(outsideDir, "separate-folder")
+		doneCreate := make(chan []confine.AccessReview, 1)
+		doneWrite := make(chan []confine.AccessReview, 1)
+		go func() { doneCreate <- broker.ReviewPathRefusals(t.Context(), awaitedCreateDirectoryReview(projectDir, missingDir, "mkdir-sep")) }()
+		testutil.WaitFor(t, "create-dir opens cp-1", func() bool { return cp.pollCount("cp-1") >= 1 })
+		go func() { doneWrite <- broker.ReviewPathRefusals(t.Context(), awaitedWriteReview(projectDir, missingDir, "write-sep")) }()
+		testutil.WaitFor(t, "plain write opens separate cp-2", func() bool { return cp.count() >= 2 })
+		if cp.count() != 2 {
+			t.Fatalf("create-dir + plain write opened %d cards, want 2", cp.count())
+		}
+		cp.resolve("cp-1", &hitl.CheckpointResponse{Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}})
+		cp.resolve("cp-2", &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByHuman})
+		gotCreate := <-doneCreate
+		gotWrite := <-doneWrite
+		if len(gotCreate) != 1 || gotCreate[0].Answer != confine.AccessApproved {
+			t.Fatalf("create-dir answer = %+v, want approved", gotCreate)
+		}
+		if len(gotWrite) != 1 || gotWrite[0].Answer != confine.AccessDeclined {
+			t.Fatalf("plain write answer = %+v, want declined", gotWrite)
+		}
+	})
+
+	t.Run("symlink_two_spellings_one_card_no_deadlock", func(t *testing.T) {
+		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+		realDir := filepath.Join(outsideDir, "real")
+		testutil.FailErr(t, "mkdir real", os.MkdirAll(realDir, 0o755))
+		linkDir := filepath.Join(outsideDir, "link")
+		testutil.FailErr(t, "symlink real", os.Symlink(realDir, linkDir))
+		realTarget := filepath.Join(realDir, "out.bin")
+		linkTarget := filepath.Join(linkDir, "out.bin")
+
+		// One call with both spellings must deduplicate without self-deadlock and open one card.
+		in := awaitedWriteReview(projectDir, realTarget, "sym-both")
+		in.Observation.Refusals.Refusals = append(in.Observation.Refusals.Refusals, confine.SandboxRefusal{
+			Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
+			Recovery: confine.RecoverWriteRoot, Target: linkTarget, Count: 1,
+		})
+		done1 := make(chan []confine.AccessReview, 1)
+		go func() { done1 <- broker.ReviewPathRefusals(t.Context(), in) }()
+		testutil.WaitFor(t, "symlink observation opens cp-1", func() bool { return cp.pollCount("cp-1") >= 1 })
+
+		// A concurrent call using only the symlink spelling joins the same card.
+		polled := cp.pollCount("cp-1")
+		done2 := make(chan []confine.AccessReview, 1)
+		go func() { done2 <- broker.ReviewPathRefusals(t.Context(), awaitedWriteReview(projectDir, linkTarget, "sym-link")) }()
+		testutil.WaitFor(t, "symlink spelling joins cp-1", func() bool { return cp.pollCount("cp-1") > polled+1 })
+		if cp.count() != 1 {
+			t.Fatalf("two spellings opened %d cards, want 1", cp.count())
+		}
+		cp.resolve("cp-1", &hitl.CheckpointResponse{Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}})
+		if got1 := <-done1; len(got1) != 1 || got1[0].Answer != confine.AccessApproved {
+			t.Fatalf("combined spelling answer = %+v, want 1 approved", got1)
+		}
+		if got2 := <-done2; len(got2) != 1 || got2[0].Answer != confine.AccessApproved {
+			t.Fatalf("symlink call answer = %+v, want 1 approved", got2)
+		}
+	})
+
+	t.Run("control_plane_concurrent_calls_do_not_share_card", func(t *testing.T) {
+		broker, cp, _, projectDir, outsideDir := newOverlapBrokerWithAuthority(t)
+		target := filepath.Join(outsideDir, "host-config.yaml")
+		binding := confine.ControlPlaneAccessBinding{
+			Path: target, ResolvedPath: target, Access: confine.AccessRead,
+			Subject: confine.ControlPlaneStateTree, EntryIdentity: "inode:2",
+		}
+		mkInput := func(callID string) controlPlaneReviewInput {
+			return controlPlaneReviewInput{
+				identity:   confine.ControlPlaneInvocation{ProjectID: "proj-1", SessionID: "sess-1", ToolCallID: callID, ExecutionID: "exec-" + callID},
+				chatID:     "sess-1",
+				projectDir: projectDir,
+				tool:       "command",
+				command:    "cat host-config.yaml",
+			}
+		}
+		done1 := make(chan controlPlaneReviewResult, 1)
+		done2 := make(chan controlPlaneReviewResult, 1)
+		go func() {
+			res, err := broker.reviewControlPlane(t.Context(), broker.ReadRuntime, mkInput("cp-call-1"), binding, awaitSandboxAsk)
+			if err != nil {
+				t.Errorf("call-1 error: %v", err)
+			}
+			done1 <- res
+		}()
+		testutil.WaitFor(t, "first control-plane call opens cp-1", func() bool { return cp.count() >= 1 })
+		go func() {
+			res, err := broker.reviewControlPlane(t.Context(), broker.ReadRuntime, mkInput("cp-call-2"), binding, awaitSandboxAsk)
+			if err != nil {
+				t.Errorf("call-2 error: %v", err)
+			}
+			done2 <- res
+		}()
+		testutil.WaitFor(t, "second control-plane call opens separate cp-2", func() bool { return cp.count() >= 2 })
+		if cp.count() != 2 {
+			t.Fatalf("control-plane concurrent calls opened %d cards, want 2 (no card sharing for single-call permits)", cp.count())
+		}
+		in1 := mkInput("cp-call-1")
+		_, installErr := broker.ReadRuntime.InstallControlPlaneAccess(in1.identity, binding, hitl.GrantKey(controlPlaneAction(in1, binding)).String(), "cp-1")
+		testutil.FailErr(t, "InstallControlPlaneAccess", installErr)
+		cp.resolve("cp-1", &hitl.CheckpointResponse{Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}})
+		cp.resolve("cp-2", &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByHuman})
+		if res1 := <-done1; !res1.Authorized || res1.permit == nil {
+			t.Fatalf("call-1 = %+v, want Authorized=true with permit", res1)
+		}
+		if res2 := <-done2; res2.Authorized || !res2.Denied {
+			t.Fatalf("call-2 = %+v, want Denied=true", res2)
+		}
+	})
 }

@@ -286,9 +286,17 @@ func (b *WriteRootCheckpointBroker) raiseWriteRootCard(
 	creations []hitl.ApprovedWriteRootCreation,
 ) (command.SandboxWriteRootResult, error) {
 	proposed := pathSubject.Path
-	reviewKey := proposed
+	var (
+		reviewKey approvalstate.AskKey
+		keyErr    error
+	)
 	if in.CreateDirectory && len(creations) > 0 {
-		reviewKey = "create-directory:" + proposed
+		reviewKey, keyErr = approvalstate.CreateDirectoryAskKey(proposed)
+	} else {
+		reviewKey, keyErr = approvalstate.WritePathAskKey(proposed)
+	}
+	if keyErr != nil {
+		return command.SandboxWriteRootResult{}, keyErr
 	}
 	if !in.AfterRefusal {
 		defer b.Runtime.EnterAsk(invokingSessionID, reviewKey)()

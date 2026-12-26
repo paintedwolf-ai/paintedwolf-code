@@ -44,8 +44,8 @@ type sandboxAskRequest struct {
 	Authz       authzledger.Recorder
 
 	InvokingSessionID string
-	// Key is the capability's axis key — a normalized path, a port set, an axis name.
-	Key           string
+	// Key is the typed capability ask key (kind and canonical subject).
+	Key           approvalstate.AskKey
 	ReviewKeys    []string
 	ToolCallID    string
 	ReservationID string
@@ -82,6 +82,12 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 	if req.Gate == nil || req.Checkpoints == nil || req.BuildCard == nil {
 		return out, nil
 	}
+	if req.AlreadyAuthorized == nil {
+		return out, fmt.Errorf("%s ask missing AlreadyAuthorized check", req.CheckpointLabel)
+	}
+	if !req.Key.Valid() {
+		return out, approvalstate.ErrInvalidAskKey
+	}
 	if hitl.HasPreparedApprovalAnswers(ctx) {
 		card, err := req.BuildCard()
 		if err != nil {
@@ -108,12 +114,15 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 	if reservationID == "" {
 		reservationID = req.ToolCallID
 	}
-	// Cards offering a single-use ("Allow once") rung are scoped to one action
-	// and must never be registered as shared pending checkpoints for other
-	// invocations, while still joining an already-pending non-single-use review
-	// (such as a post-refusal review) and preserving duplicate-tool-call guards.
-	if planOffersSingleUse(card.Plan) {
-		unlock := req.Gate.LockPublish(req.InvokingSessionID, req.Key)
+	// Cards that do not share across invocations (either by key kind or because
+	// they offer a single-use "Allow once" rung) are never registered as shared
+	// pending checkpoints. Shareable keys still join an already-pending review,
+	// and all keys preserve duplicate-tool-call guards and publish serialization.
+	if !req.Key.SharesCard() || planOffersSingleUse(card.Plan) {
+		unlock, err := req.Gate.LockPublish(req.InvokingSessionID, req.Key)
+		if err != nil {
+			return out, err
+		}
 		begin, existing := beginSandboxAsk(ctx, req.Gate, req.Checkpoints, req.InvokingSessionID, req.Key, reservationID)
 		if begin == approvalstate.SandboxAskMint {
 			if res, decided, err := recheckSandboxAskDecided(ctx, req, checkpoint); err != nil || decided {
@@ -124,6 +133,8 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 		}
 		unlock()
 		switch begin {
+		case approvalstate.SandboxAskInvalidKey:
+			return out, approvalstate.ErrInvalidAskKey
 		case approvalstate.SandboxAskSkipToolCall:
 			recordSandboxAskSuppressed(ctx, req, authzledger.AskSuppressedCauseDuplicateToolCall)
 			return out, nil
@@ -147,9 +158,15 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 		return settleSandboxAsk(ctx, req.Checkpoints, resp.CheckpointID)
 	}
 
-	unlock := req.Gate.LockPublish(req.InvokingSessionID, req.Key)
+	unlock, err := req.Gate.LockPublish(req.InvokingSessionID, req.Key)
+	if err != nil {
+		return out, err
+	}
 	begin, existing := beginSandboxAsk(ctx, req.Gate, req.Checkpoints, req.InvokingSessionID, req.Key, reservationID)
 	switch begin {
+	case approvalstate.SandboxAskInvalidKey:
+		unlock()
+		return out, approvalstate.ErrInvalidAskKey
 	case approvalstate.SandboxAskSkipToolCall:
 		unlock()
 		recordSandboxAskSuppressed(ctx, req, authzledger.AskSuppressedCauseDuplicateToolCall)
@@ -209,7 +226,7 @@ func recheckSandboxAskDecided(ctx context.Context, req sandboxAskRequest, checkp
 }
 
 func (req sandboxAskRequest) checkpoint(card sandboxAskCard) hitl.CheckpointRequest {
-	keys := hitl.ApprovalReviewKeys(hitl.CheckpointRequest{ReviewKeys: append(req.ReviewKeys, "sandbox:"+req.AskFamily+":"+req.Key)})
+	keys := hitl.ApprovalReviewKeys(hitl.CheckpointRequest{ReviewKeys: append(req.ReviewKeys, req.Key.ReviewKey(req.AskFamily))})
 	return hitl.CheckpointRequest{
 		SessionID: req.InvokingSessionID, Kind: api.CheckpointKindToolApproval, Title: card.Title,
 		ToolCallID: req.ToolCallID, ProjectID: req.ProjectID, Type: hitl.DecisionTypeApprove,
@@ -246,7 +263,7 @@ func planOffersSingleUse(plan *hitl.ApprovalPlan) bool {
 // beginSandboxAsk reserves a new ask or joins a still-pending checkpoint.
 // A stored registration is cleared only when the checkpoint's stored state
 // confirms it has ended.
-func beginSandboxAsk(ctx context.Context, gate approvalstate.AskGate, checkpoints hitl.CheckpointManager, invokingSessionID, key, reservationID string) (approvalstate.SandboxAskBegin, string) {
+func beginSandboxAsk(ctx context.Context, gate approvalstate.AskGate, checkpoints hitl.CheckpointManager, invokingSessionID string, key approvalstate.AskKey, reservationID string) (approvalstate.SandboxAskBegin, string) {
 	begin, existing := gate.Begin(invokingSessionID, key, reservationID)
 	if begin == approvalstate.SandboxAskJoin && checkpointTerminal(ctx, checkpoints, existing) {
 		gate.FinishCheckpoint(invokingSessionID, key, existing)

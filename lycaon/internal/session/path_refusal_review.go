@@ -100,6 +100,11 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 
 func (b *WriteRootCheckpointBroker) preparePathRefusals(ctx context.Context, in command.PathRefusalReview) (reviews preparedPathReviews, asked []confine.AccessReview, answered []confine.AccessReview, claims []string) {
 	seen := make(map[pathRefusalReviewKey]bool)
+	type preparedKey struct {
+		gate approvalstate.AskGate
+		key  approvalstate.AskKey
+	}
+	seenPrepared := make(map[preparedKey]bool)
 	for _, refusal := range in.Observation.Refusals.With(confine.RecoverWriteRoot, confine.RecoverReadPath) {
 		path := refusal.ReviewPath()
 		if path == "" {
@@ -126,8 +131,14 @@ func (b *WriteRootCheckpointBroker) preparePathRefusals(ctx context.Context, in 
 		if len(reviews) == before {
 			continue
 		}
+		pk := preparedKey{gate: reviews[len(reviews)-1].gate, key: reviews[len(reviews)-1].key}
+		if seenPrepared[pk] {
+			reviews = reviews[:before]
+			continue
+		}
+		seenPrepared[pk] = true
 		reviews[len(reviews)-1].refusal = refusal
-		claim := strings.Join([]string{in.SessionID, in.ToolCallID, string(refusal.Recovery), path}, "\x00")
+		claim := strings.Join([]string{in.SessionID, in.ToolCallID, string(refusal.Recovery), string(pk.key.Kind), pk.key.Subject}, "\x00")
 		if _, exists := b.pathReviewClaims.LoadOrStore(claim, struct{}{}); exists {
 			reviews = reviews[:before]
 			continue
@@ -184,29 +195,35 @@ func (b *WriteRootCheckpointBroker) checkpointPending(ctx context.Context, check
 	return err == nil && resp != nil && resp.Status == hitl.DecisionStatusPending
 }
 
-func (b *WriteRootCheckpointBroker) lockPathReviewPublish(reviews preparedPathReviews) func() {
-	type lockTarget struct {
-		gate      approvalstate.AskGate
+func (b *WriteRootCheckpointBroker) lockPathReviewPublish(reviews preparedPathReviews) (func(), error) {
+	type lockTargetKey struct {
 		gateOrder int
 		sessionID string
-		key       string
+		key       approvalstate.AskKey
+	}
+	type lockTarget struct {
+		gate approvalstate.AskGate
+		lockTargetKey
 	}
 	targets := make([]lockTarget, 0, len(reviews))
-	seen := make(map[string]bool, len(reviews))
+	seen := make(map[lockTargetKey]bool, len(reviews))
 	for _, r := range reviews {
-		if r.gate == nil || r.key == "" {
+		if r.gate == nil {
 			continue
+		}
+		if !r.key.Valid() {
+			return nil, approvalstate.ErrInvalidAskKey
 		}
 		order := 0
 		if r.gate == b.ReadRuntime {
 			order = 1
 		}
-		dedup := strings.Join([]string{string(rune('0' + order)), r.invokingSessionID, r.key}, "\x00")
-		if seen[dedup] {
+		tk := lockTargetKey{gateOrder: order, sessionID: r.invokingSessionID, key: r.key}
+		if seen[tk] {
 			continue
 		}
-		seen[dedup] = true
-		targets = append(targets, lockTarget{gate: r.gate, gateOrder: order, sessionID: r.invokingSessionID, key: r.key})
+		seen[tk] = true
+		targets = append(targets, lockTarget{gate: r.gate, lockTargetKey: tk})
 	}
 	slices.SortFunc(targets, func(a, b lockTarget) int {
 		if c := cmp.Compare(a.gateOrder, b.gateOrder); c != 0 {
@@ -215,17 +232,26 @@ func (b *WriteRootCheckpointBroker) lockPathReviewPublish(reviews preparedPathRe
 		if c := cmp.Compare(a.sessionID, b.sessionID); c != 0 {
 			return c
 		}
-		return cmp.Compare(a.key, b.key)
+		if c := cmp.Compare(a.key.Kind, b.key.Kind); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.key.Subject, b.key.Subject)
 	})
 	unlocks := make([]func(), 0, len(targets))
-	for _, t := range targets {
-		unlocks = append(unlocks, t.gate.LockPublish(t.sessionID, t.key))
-	}
-	return func() {
+	release := func() {
 		for i := len(unlocks) - 1; i >= 0; i-- {
 			unlocks[i]()
 		}
 	}
+	for _, t := range targets {
+		unlock, err := t.gate.LockPublish(t.sessionID, t.key)
+		if err != nil {
+			release()
+			return nil, err
+		}
+		unlocks = append(unlocks, unlock)
+	}
+	return release, nil
 }
 
 // publishPathReview opens the card, joins the one already open for the same
@@ -234,16 +260,21 @@ func (b *WriteRootCheckpointBroker) lockPathReviewPublish(reviews preparedPathRe
 func (b *WriteRootCheckpointBroker) publishPathReview(ctx context.Context, in command.PathRefusalReview, reviews preparedPathReviews, req hitl.CheckpointRequest) (checkpointID string, waitDone <-chan struct{}, retry bool, err error) {
 	// Single-path post-refusal reviews without single-use ("Allow once") scope
 	// share the exact scope, lifetime, and grant authority of a pre-execution ask
-	// for the same normalized key (directory-creation reviews use a distinct
-	// "create-directory:" key and stay separate). Serialize publication per key
+	// for the same typed key (directory-creation reviews use AskKindCreateDirectory
+	// and stay separate from plain write reviews). Serialize publication per key
 	// so overlapping asks publish at most one card.
-	unlock := b.lockPathReviewPublish(reviews)
+	unlock, err := b.lockPathReviewPublish(reviews)
+	if err != nil {
+		return "", nil, false, err
+	}
 	defer unlock()
 	var singleReview *preparedPathReview
-	if len(reviews) == 1 && reviews[0].gate != nil && reviews[0].key != "" && !planOffersSingleUse(req.ApprovalPlan) {
+	if len(reviews) == 1 && reviews[0].gate != nil && reviews[0].key.Valid() && reviews[0].key.SharesCard() && !planOffersSingleUse(req.ApprovalPlan) {
 		singleReview = &reviews[0]
 		begin, existing := beginSandboxAsk(ctx, singleReview.gate, b.Checkpoints, singleReview.invokingSessionID, singleReview.key, "")
 		switch begin {
+		case approvalstate.SandboxAskInvalidKey:
+			return "", nil, false, approvalstate.ErrInvalidAskKey
 		case approvalstate.SandboxAskNoChat:
 			return "", nil, false, approvalstate.ErrNoChatSession
 		case approvalstate.SandboxAskJoin:
