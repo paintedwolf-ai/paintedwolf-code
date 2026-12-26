@@ -19,12 +19,12 @@ import (
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
 )
 
-// Transfer is one completed exchange's identity: the request body as sent,
+// Transfer is one completed exchange's identity: the request body as sent
+// over all its requests, with its digest if one carried all of it,
 // the bytes the server sent and the response body handed downstream, after
 // any requested decompression.
 type Transfer struct {
@@ -55,7 +55,6 @@ type invocation struct {
 	stderr     io.Writer
 	dests      *mutation.Destinations
 	started    time.Time
-	sent       bool
 	exchange   *httpaction.Exchange
 	headers    string
 	transfer   Transfer
@@ -156,7 +155,6 @@ func (inv *invocation) run() error {
 		limits.RedirectLimit = outboundhttp.MaxRedirectLimit
 	}
 	inv.started = time.Now()
-	inv.sent = true
 	// The connection card and its detections name this curl command, not the
 	// HTTP owner it runs through.
 	ctx := egressgate.WithAttribution(inv.ctx, confine.EgressCommand{
@@ -270,7 +268,7 @@ func (inv *invocation) run() error {
 // httpFailure is --fail's exit for an HTTP error status; the exchange
 // completed.
 func httpFailure(status int) error {
-	return &curlFailure{code: 22, message: fmt.Sprintf("The requested URL returned error: %d", status), certainty: toolcontract.EffectCompleted}
+	return &curlFailure{code: 22, message: fmt.Sprintf("The requested URL returned error: %d", status)}
 }
 
 func presentedBlock(statusLine string, headers []outboundhttp.Header, wire *outboundhttp.WireHeaders) string {

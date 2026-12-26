@@ -286,6 +286,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		Stdout:   resp.Stdout,
 		Stderr:   resp.Stderr,
 	}
+	out.CompletedEffects, out.UncertainEffects = pythonEffects(resp)
 	if resp.Stop != nil {
 		out.HTTPRequest = stoppedPythonAdmission(resp).Family == pythonruntime.EffectHTTP
 		out.Port = resp.Stop.Port
