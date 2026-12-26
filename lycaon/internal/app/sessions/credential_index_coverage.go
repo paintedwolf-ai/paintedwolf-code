@@ -320,7 +320,7 @@ func canSuppressOpeningLocked(root *credentialRoot, event repochange.Event, cov 
 	if cov.LossEpoch != root.covState.lossEpoch {
 		return repochange.OpeningProvenance{}, false
 	}
-	if filepath.Clean(event.ProjectDir) != filepath.Clean(root.path) {
+	if !sameCredentialRootDir(root.path, event.ProjectDir) {
 		return repochange.OpeningProvenance{}, false
 	}
 	if root.validatedEpoch.BootID == "" || root.validatedEpoch.BootID != opening.Epoch.BootID {

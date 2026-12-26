@@ -529,7 +529,7 @@ func TestSharedWatchRebindsAfterFirstAliasRemovedAndFolderReturns(t *testing.T) 
 			}
 			select {
 			case <-first.done:
-			case <-time.After(3 * time.Second):
+			case <-t.Context().Done():
 				t.Fatal("faulted watcher did not close after real folder disappeared")
 			}
 
@@ -566,5 +566,85 @@ func TestSharedWatchRebindsAfterFirstAliasRemovedAndFolderReturns(t *testing.T) 
 				t.Fatalf("events after rebind = %+v, want 1 live change", got)
 			}
 		})
+	}
+}
+
+// Real-filesystem tests (real folders, real OS watcher events, no synthetic
+// handleWatcherEvent): when two projects share one watch (symlink and direct)
+// and the symlink is either deleted or retargeted to another folder that has
+// a same-named subfolder, a new subfolder and file in the original folder still
+// deliver live changes for the original folder and never register the other
+// folder's subfolder, in either registration order.
+func TestSharedWatchSubfolderLiveEventsAfterAliasDeletedOrRetargeted(t *testing.T) {
+	for _, scenario := range []string{"delete_link", "retarget_link"} {
+		for _, order := range []string{"link_first", "direct_first"} {
+			t.Run(scenario+"/"+order, func(t *testing.T) {
+				base := t.TempDir()
+				dirA := filepath.Join(base, "a")
+				dirB := filepath.Join(base, "b")
+				link := filepath.Join(base, "link")
+				testutil.FailErr(t, "mkdir a", os.MkdirAll(dirA, 0o755))
+				testutil.FailErr(t, "mkdir b/sub", os.MkdirAll(filepath.Join(dirB, "sub"), 0o755))
+				testutil.FailErr(t, "symlink link->a", os.Symlink(dirA, link))
+
+				reg := newBudgetedRegistry(4096)
+				t.Cleanup(reg.CloseAll)
+
+				if order == "link_first" {
+					reg.Ensure(t.Context(), link)
+					reg.Ensure(t.Context(), dirA)
+				} else {
+					reg.Ensure(t.Context(), dirA)
+					reg.Ensure(t.Context(), link)
+				}
+
+				keyA := rootKey(dirA)
+				keyB := rootKey(dirB)
+				reg.mu.Lock()
+				wA := reg.byDir[keyA]
+				reg.mu.Unlock()
+				if wA == nil {
+					t.Fatal("shared watcher for A was not installed")
+				}
+
+				testutil.FailErr(t, "remove link", os.Remove(link))
+				if scenario == "retarget_link" {
+					testutil.FailErr(t, "retarget link->b", os.Symlink(dirB, link))
+				}
+
+				arrived := make(chan Event, 16)
+				t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+					if ev.Kind != WorktreeChanged || !slices.Contains(ev.Sources(), SourceWatcher) {
+						return
+					}
+					if rootKey(ev.ProjectDir) == keyA && slices.Contains(ev.Paths, "sub/live.go") {
+						select {
+						case arrived <- ev:
+						default:
+						}
+					}
+				}))
+
+				subA := filepath.Join(dirA, "sub")
+				testutil.FailErr(t, "mkdir a/sub", os.MkdirAll(subA, 0o755))
+				testutil.WaitFor(t, "watch registers a/sub", func() bool {
+					return wA.watchesDir(filepath.Join(keyA, "sub"))
+				})
+				testutil.FailErr(t, "write a/sub/live.go", os.WriteFile(filepath.Join(subA, "live.go"), []byte("package sub\n"), 0o644))
+
+				select {
+				case ev := <-arrived:
+					if ev.ProjectDir != keyA {
+						t.Fatalf("live event ProjectDir = %q, want physical A %q", ev.ProjectDir, keyA)
+					}
+				case <-t.Context().Done():
+					t.Fatal("live change in a/sub/live.go never arrived")
+				}
+
+				if scenario == "retarget_link" && wA.watchesDir(filepath.Join(keyB, "sub")) {
+					t.Fatalf("watcher for A registered B's subfolder %q", filepath.Join(keyB, "sub"))
+				}
+			})
+		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func rootPasses(t *testing.T, files *credentialFiles, projectID, rootID string) int {
@@ -505,5 +506,80 @@ func TestCredentialSubscriptionReleaseOnReplacementRemovalAndShutdown(t *testing
 	closeIndex()
 	if repochange.CredentialCoverage(root3).Registered {
 		t.Fatal("root3 remained registered after index shutdown")
+	}
+}
+
+// When one folder is attached under both a symlink alias and its physical path,
+// the credential index hears live changes under both names and suppresses
+// redundant opening resyncs for either spelling.
+func TestCredentialIndexHearsChangesUnderBothPhysicalAndSymlinkAlias(t *testing.T) {
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real")
+	linkDir := filepath.Join(base, "link")
+	testutil.FailErr(t, "mkdir real", os.MkdirAll(realDir, 0o755))
+	testutil.FailErr(t, "symlink link->real", os.Symlink(realDir, linkDir))
+	t.Cleanup(func() {
+		repochange.CloseRoot(linkDir)
+		repochange.CloseRoot(realDir)
+	})
+
+	files := credentialFilesFixture(t)
+	files.startCredentialIndex()
+	t.Cleanup(func() { _ = files.closeCredentialIndex(context.Background()) })
+
+	for _, proj := range []struct {
+		id, rootID, path string
+	}{
+		{"proj-link", "r-link", linkDir},
+		{"proj-direct", "r-direct", realDir},
+	} {
+		testutil.FailErr(t, "create "+proj.id, files.queries.CreateProject(t.Context(), db.CreateProjectParams{
+			ID: proj.id, CreatedAt: "2026-01-01T00:00:00Z", LastOpenedAt: "2026-01-01T00:00:00Z",
+		}))
+		testutil.FailErr(t, "attach "+proj.id, files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
+			ID: proj.rootID, ProjectID: proj.id, Path: proj.path, Label: proj.id, IsPrimary: 1, AddedAt: "2026-01-01T00:00:00Z", Kind: "attached",
+		}))
+		testutil.FailErr(t, "await "+proj.id, files.Await(t.Context(), tools.CredentialWait{ProjectID: proj.id}))
+	}
+
+	const secretVal = "alias-live-secret-value-7711"
+	testutil.FailErr(t, "write .env", os.WriteFile(filepath.Join(realDir, ".env"), []byte("ALIAS_SECRET="+secretVal+"\n"), 0o600))
+
+	hasSecret := func(projectID string) bool {
+		for _, v := range files.harvest.FileValues(projectID) {
+			if v.Secret() == secretVal {
+				return true
+			}
+		}
+		return false
+	}
+	testutil.WaitFor(t, "symlink-attached project hears live .env change", func() bool {
+		return hasSecret("proj-link")
+	})
+	testutil.WaitFor(t, "direct-attached project hears live .env change", func() bool {
+		return hasSecret("proj-direct")
+	})
+
+	// Opening resync suppression matches canonical root regardless of alias spelling.
+	cov := repochange.CredentialWatchCoverage{Complete: true, Incarnation: 7, LossEpoch: 1}
+	opening := repochange.Event{
+		ProjectDir:    realDir,
+		Kind:          repochange.WorktreeChanged,
+		Paths:         []string{"."},
+		Changes:       []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
+		Source:        repochange.SourceWatcher,
+		ProducerCause: repochange.CauseWatcherOpening,
+		WorktreeEpoch: 5,
+		EpochBootID:   "boot-1",
+		Incarnation:   7,
+	}
+	aliasRoot := &credentialRoot{
+		path:           linkDir,
+		ready:          true,
+		covState:       credentialCoverageState{validatedComplete: true, incarnation: 7, lossEpoch: 1},
+		validatedEpoch: repochange.Epoch{BootID: "boot-1", Value: 5},
+	}
+	if _, ok := canSuppressOpeningLocked(aliasRoot, opening, cov); !ok {
+		t.Fatal("canSuppressOpeningLocked failed to match physical event against symlink root")
 	}
 }

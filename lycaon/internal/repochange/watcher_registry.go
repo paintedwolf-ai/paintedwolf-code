@@ -357,7 +357,7 @@ func (r *watcherRegistry) ensure(ctx context.Context, projectDir string, require
 		}
 		r.attachments.clearReleased(key)
 	}
-	w, err := newWorktreeWatcher(abs, r.maxDirs, r.budget)
+	w, err := newWorktreeWatcher(key, r.maxDirs, r.budget)
 	if err != nil {
 		r.mu.Unlock()
 		if !errors.Is(err, descriptors.ErrCapacity) && !errors.Is(err, syscall.ENOSPC) {
@@ -365,7 +365,6 @@ func (r *watcherRegistry) ensure(ctx context.Context, projectDir string, require
 		}
 		return
 	}
-	w.key = key
 	w.startup.begin()
 	w.refs.work = &r.work
 	r.incarnationSeq++

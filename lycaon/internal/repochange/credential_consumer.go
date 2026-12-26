@@ -766,10 +766,10 @@ func (w *worktreeWatcher) handleCredentialBoundaryEvent(ctx context.Context, ev 
 	isDir := statErr == nil && info.IsDir()
 	if ev.Op&fsnotify.Create != 0 && isDir && !w.recursive && !w.isWatchedBy(ev.Name, watchConsumerCredential) {
 		changes := w.adoptCredentialTree(ev.Name, relSlash)
-		w.cred.debounce.NotifyWorktreeChanges(ctx, w.notifyDir(), changes, SourceWatcher)
+		w.cred.debounce.NotifyWorktreeChanges(ctx, w.root, changes, SourceWatcher)
 		return
 	}
-	w.cred.debounce.NotifyWorktreeChanges(ctx, w.notifyDir(), []WorktreeChange{{Path: relSlash, Kind: classifyWatcherChange(ev.Op, isDir, statErr)}}, SourceWatcher)
+	w.cred.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: relSlash, Kind: classifyWatcherChange(ev.Op, isDir, statErr)}}, SourceWatcher)
 }
 
 // adoptCredentialTree installs credential-consumer watches on a newly created
