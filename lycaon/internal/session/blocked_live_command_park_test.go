@@ -33,7 +33,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
-	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -154,7 +153,7 @@ func TestEnsureWorkerBranchRestoresPrimaryReadDeniesFromMetadata(t *testing.T) {
 	branch, err := newBranchWorkspace(binding.Root)
 	testutil.FailErr(t, "new branch workspace", err)
 
-	tctx, err := workerworkspace.New(nil, nil, newBranchWorkspace).EnsureBranch(context.Background(), tools.ToolContext{Source: tools.InvocationSource{WorkerBranchRoot: binding.Root, BranchWorkspace: branch}})
+	tctx, err := preparedWorkerService(t, workspaceManager).EnsureBranch(context.Background(), tools.ToolContext{Source: tools.InvocationSource{WorkerBranchRoot: binding.Root, BranchWorkspace: branch}})
 	testutil.FailErr(t, "ensure existing branch", err)
 	if len(tctx.Source.WorkerSourceRoots) != 1 || tctx.Source.WorkerSourceRoots[0] != primary {
 		t.Fatalf("worker source roots = %v want [%s]", tctx.Source.WorkerSourceRoots, primary)

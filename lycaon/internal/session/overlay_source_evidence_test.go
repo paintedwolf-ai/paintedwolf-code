@@ -682,7 +682,10 @@ func newObservationHost(t *testing.T) (*store.Repositories, *toolstest.Registry,
 	mgr.Verification.SetDataDir(dataDir)
 	mgr.Verification.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
 
+	folders := workspace.NewManager(enginepaths.WorkerBranchesRootUnder(testbaseline.DataDir(t, database)), workspace.HostSelector(), workspace.Filesystem{})
+	t.Cleanup(folders.CloseRecovery)
 	q, qReads := workertest.OnDatabase(t, database, 4)
+	q.Branches.SetWorkerWorkspaceManager(folders)
 	mgr.SetWorkerQueue(qReads, q, nil, q.Branches)
 
 	return sessionStore, reg, mgr, q, qReads
@@ -924,7 +927,7 @@ func TestWorkerValidationTracksEachCheckAcrossSourceGenerations(t *testing.T) {
 		if dirty {
 			testutil.FailErr(t, "write change", os.WriteFile(filepath.Join(root, "edit.go"), []byte("edit"), 0o600))
 		}
-		task := &api.WorkerTask{ID: "job", ChildSessionID: "child", WorkerFolders: api.WorkerFolders{WorkspaceRoot: root}, WorkspaceBaselinePath: baseline,
+		task := &api.WorkerTask{ID: "job", ChildSessionID: "child", WorkerFolders: testbaseline.Folders(t, root), WorkspaceBaselinePath: baseline,
 			Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
 		workspaces := workerworkspace.New(nil, nil, nil)
 		t.Cleanup(workspaces.Close)
@@ -969,13 +972,14 @@ func TestWorkerValidationTracksEachCheckAcrossSourceGenerations(t *testing.T) {
 func TestOverlaySourceProofRefusesUnreadableBaselineWithMatchingReceipt(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
+	testbaseline.RecordBranch(t, "root", dir, dir)
 	corruptBaseline := filepath.Join(dir, "corrupt-baseline.db")
 	testutil.FailErr(t, "write corrupt baseline", os.WriteFile(corruptBaseline, []byte("not-a-baseline"), 0o600))
 	task := &api.WorkerTask{
 		ID:                    "job-corrupt",
 		ChildSessionID:        "child-corrupt",
 		WorkspacePath:         dir,
-		WorkerFolders:         api.WorkerFolders{WorkspaceRoot: dir},
+		WorkerFolders:         testbaseline.Folders(t, dir),
 		WorkspaceBaselinePath: corruptBaseline,
 	}
 	runs := []workercompletion.WorkerInvocationReceipt{{

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -29,7 +30,8 @@ func TestOverlayChangedPathsAndDivergenceFromPublishedCheckpoint(t *testing.T) {
 	primary, overlay := t.TempDir(), t.TempDir()
 	testutil.FailErr(t, "write primary", os.WriteFile(filepath.Join(primary, "checkpointed.go"), []byte("package p\n// v1\n"), 0o644))
 	testutil.FailErr(t, "write deleted", os.WriteFile(filepath.Join(primary, "deleted.go"), []byte("package p\n// del\n"), 0o644))
-	store, bindCheckpoint := recoveryStoreFor(t, overlay, primary)
+	folders := testbaseline.Folders(t, overlay)
+	store, bindCheckpoint := recoveryStoreFor(t, folders, primary)
 	core, err := layeredfs.New(layeredfs.Config{
 		ViewID: "view-session-cp", BackingDir: t.TempDir(),
 		Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: primary, IsPrimary: true}},
@@ -51,7 +53,7 @@ func TestOverlayChangedPathsAndDivergenceFromPublishedCheckpoint(t *testing.T) {
 	testutil.FailErr(t, "write uncheckpointed", os.WriteFile(filepath.Join(overlay, "uncheckpointed.go"), []byte("package p\n// dirty\n"), 0o644))
 
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
-	task := &api.WorkerTask{ID: "job-cp-session", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: overlay}, WorkspaceRootID: "primary", Scope: &scope}
+	task := &api.WorkerTask{ID: "job-cp-session", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: folders, WorkspaceRootID: "primary", Scope: &scope}
 	if !session.OverlayAwaitingPromote(t.Context(), task) {
 		t.Fatal("expected OverlayAwaitingPromote true for published checkpoint")
 	}
@@ -121,7 +123,8 @@ func TestCheckpointPromotionRetryUnresolvedRootAndErrorPropagation(t *testing.T)
 	testutil.FailErr(t, "seed removed.txt", os.WriteFile(removedPath, []byte("old\n"), 0o644))
 
 	overlay := t.TempDir()
-	store, bindCheckpoint := recoveryStoreFor(t, overlay, primary)
+	folders := testbaseline.Folders(t, overlay)
+	store, bindCheckpoint := recoveryStoreFor(t, folders, primary)
 
 	core, err := layeredfs.New(layeredfs.Config{
 		ViewID: "view-retry", BackingDir: t.TempDir(),
@@ -145,7 +148,7 @@ func TestCheckpointPromotionRetryUnresolvedRootAndErrorPropagation(t *testing.T)
 	testutil.FailErr(t, "Publish", err)
 	bindCheckpoint("chk-retry-1")
 
-	task := &api.WorkerTask{ID: "job-retry", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: overlay}, WorkspaceRootID: "primary"}
+	task := &api.WorkerTask{ID: "job-retry", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: folders, WorkspaceRootID: "primary"}
 	badManifest := pubRes.Manifest
 	badManifest.Entries = append([]checkpoint.ManifestEntry(nil), badManifest.Entries...)
 	badManifest.Entries[0].Path.RootID = "unmapped-secondary"
@@ -169,7 +172,8 @@ func TestCheckpointPromotionRetryUnresolvedRootAndErrorPropagation(t *testing.T)
 func TestMultiRootCheckpointQualificationAndLanding(t *testing.T) {
 	primary, secondary, overlay := t.TempDir(), t.TempDir(), t.TempDir()
 	testutil.FailErr(t, "seed secondary", os.WriteFile(filepath.Join(secondary, "mod.txt"), []byte("v1\n"), 0o644))
-	store, bindCheckpoint := recoveryStoreFor(t, overlay, primary)
+	folders := testbaseline.Folders(t, overlay)
+	store, bindCheckpoint := recoveryStoreFor(t, folders, primary)
 
 	core, err := layeredfs.New(layeredfs.Config{
 		ViewID:     "view-multiroot-cp",
@@ -203,7 +207,7 @@ func TestMultiRootCheckpointQualificationAndLanding(t *testing.T) {
 	}
 
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
-	task := &api.WorkerTask{ID: "job-multi-cp", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: overlay}, WorkspaceRootID: "primary", Scope: &scope}
+	task := &api.WorkerTask{ID: "job-multi-cp", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: folders, WorkspaceRootID: "primary", Scope: &scope}
 	changed := session.OverlayWorkspaceChangedPaths(t.Context(), task, roots, "")
 	if len(changed) != 1 || changed[0] != "@docs/mod.txt" {
 		t.Fatalf("OverlayWorkspaceChangedPaths = %v, want [@docs/mod.txt]", changed)
@@ -214,15 +218,15 @@ func TestMultiRootCheckpointQualificationAndLanding(t *testing.T) {
 	}
 }
 
-func recoveryStoreFor(t *testing.T, branch, source string) (*checkpoint.Store, func(checkpointID string)) {
+func recoveryStoreFor(t *testing.T, folders api.WorkerFolders, source string) (*checkpoint.Store, func(checkpointID string)) {
 	t.Helper()
-	store, err := checkpoint.NewStore(filepath.Join(enginepaths.WorkerRecoveryRootUnder(t.TempDir()), "checkpoints"))
+	store, err := checkpoint.NewStore(filepath.Join(enginepaths.WorkerRecoveryRootUnder(folders.WorkspaceStateRoot), "checkpoints"))
 	testutil.FailErr(t, "open recovery checkpoint store", err)
 	return store, func(checkpointID string) {
 		t.Helper()
 		meta := workspace.JobMeta{Roots: []workspace.JobMetaRoot{{ID: "primary", Label: "primary", Path: source, IsPrimary: true}}, SnapshotComplete: true}
 		meta.LastPublishedCheckpointID, meta.CheckpointStoreDir = checkpointID, store.RootDir()
-		testutil.FailErr(t, "record branch checkpoint", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(branch)), meta))
+		testutil.FailErr(t, "record branch checkpoint", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(folders.WorkspaceRoot)), meta))
 	}
 }
 
@@ -246,7 +250,8 @@ func TestCheckpointPromotionUsesBoundPreviewAfterNewPublication(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 
 			primary, overlay := t.TempDir(), t.TempDir()
-			store, bindCheckpoint := recoveryStoreFor(t, overlay, primary)
+			folders := testbaseline.Folders(t, overlay)
+			store, bindCheckpoint := recoveryStoreFor(t, folders, primary)
 			core, err := layeredfs.New(layeredfs.Config{
 				ViewID: "view-bound-preview", BackingDir: t.TempDir(),
 				Roots: []layeredfs.RootSpec{{ID: "primary", TrunkPath: primary, IsPrimary: true}},
@@ -264,7 +269,7 @@ func TestCheckpointPromotionUsesBoundPreviewAfterNewPublication(t *testing.T) {
 			_, err = pub.Publish(t.Context(), checkpoint.PublishRequest{CheckpointID: "cp-reviewed", Trigger: checkpoint.TriggerWorkerCompletion})
 			testutil.FailErr(t, "publish reviewed checkpoint", err)
 			bindCheckpoint("cp-reviewed")
-			task := &api.WorkerTask{ID: "job-bound-preview", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: overlay}, WorkspaceRootID: "primary"}
+			task := &api.WorkerTask{ID: "job-bound-preview", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: folders, WorkspaceRootID: "primary"}
 			_, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(t.Context(), task, nil, "")
 			testutil.FailErr(t, "prepare reviewed checkpoint", err)
 			if !ok {
@@ -348,7 +353,7 @@ func TestOverlayPromoteConsultsLayeredConsumerDivergenceWithoutFullBaseline(t *t
 	task := &api.WorkerTask{
 		ID:            "job-layered-promote",
 		Scope:         &api.TaskScope{Mode: api.TaskScopeModeWrite},
-		WorkerFolders: api.WorkerFolders{WorkspaceRoot: mountDir},
+		WorkerFolders: testbaseline.Folders(t, mountDir),
 		WorkspacePath: srcDir,
 		// WorkspaceBaselinePath intentionally empty to prove layered O(changed) divergence is used.
 	}
@@ -376,7 +381,8 @@ func TestOverlayPromoteConsultsLayeredConsumerDivergenceWithoutFullBaseline(t *t
 func TestEachRoundOpensItsOwnCheckpointInASharedLane(t *testing.T) {
 	primary, lane := t.TempDir(), t.TempDir()
 	testutil.FailErr(t, "write primary", os.WriteFile(filepath.Join(primary, "total.go"), []byte("v0\n"), 0o644))
-	store, bindCheckpoint := recoveryStoreFor(t, lane, primary)
+	folders := testbaseline.Folders(t, lane)
+	store, bindCheckpoint := recoveryStoreFor(t, folders, primary)
 	core, err := layeredfs.New(layeredfs.Config{
 		ViewID: "lane-view", BackingDir: t.TempDir(),
 		Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: primary, IsPrimary: true}},
@@ -405,14 +411,14 @@ func TestEachRoundOpensItsOwnCheckpointInASharedLane(t *testing.T) {
 	t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
 	for job, want := range map[string]string{"job-1": "chk-round-1", "job-2": "chk-round-2", "job-roundless": "chk-round-2"} {
-		task := &api.WorkerTask{ID: job, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: lane}, Scope: &scope}
+		task := &api.WorkerTask{ID: job, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: folders, Scope: &scope}
 		_, manifest, ok, err := session.OpenTaskCheckpointStore(t.Context(), task, "")
 		testutil.FailErr(t, "open "+job, err)
 		if !ok || manifest.CheckpointID != want {
 			t.Fatalf("%s opened %q, want %q", job, manifest.CheckpointID, want)
 		}
 	}
-	unreadable := &api.WorkerTask{ID: "job-unreadable", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: lane}, Scope: &scope}
+	unreadable := &api.WorkerTask{ID: "job-unreadable", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: folders, Scope: &scope}
 	if _, manifest, _, err := session.OpenTaskCheckpointStore(t.Context(), unreadable, ""); !errors.Is(err, readErr) {
 		t.Fatalf("unreadable round opened %q with err=%v, want %v", manifest.CheckpointID, err, readErr)
 	}
@@ -462,7 +468,8 @@ func publishNamedCheckpoint(
 func TestOpenTaskCheckpointStoreFailedRoundLookupKeepsUnreadableMark(t *testing.T) {
 	primary, lane := t.TempDir(), t.TempDir()
 	testutil.FailErr(t, "write primary", os.WriteFile(filepath.Join(primary, "total.go"), []byte("v0\n"), 0o644))
-	store, bindCheckpoint := recoveryStoreFor(t, lane, primary)
+	folders := testbaseline.Folders(t, lane)
+	store, bindCheckpoint := recoveryStoreFor(t, folders, primary)
 	publishNamedCheckpoint(t, store, bindCheckpoint, primary, "chk-round-b", func(core *layeredfs.Core) {
 		_, err := core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "total.go"}, []byte("vB\n"), 0o644)
 		testutil.FailErr(t, "write B", err)
@@ -484,7 +491,7 @@ func TestOpenTaskCheckpointStoreFailedRoundLookupKeepsUnreadableMark(t *testing.
 	t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
 
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
-	taskA := &api.WorkerTask{ID: "job-a", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: lane}, Scope: &scope}
+	taskA := &api.WorkerTask{ID: "job-a", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: folders, Scope: &scope}
 
 	// Opening job-a with lost checkpoint A sets the unreadable mark and asks once.
 	lookups = 0
@@ -514,7 +521,7 @@ func TestOpenTaskCheckpointStoreFailedRoundLookupKeepsUnreadableMark(t *testing.
 	}
 
 	// A failed lookup on a job without the mark neither sets it nor opens B.
-	fresh := &api.WorkerTask{ID: "job-fresh-lookup-fail", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: lane}, Scope: &scope}
+	fresh := &api.WorkerTask{ID: "job-fresh-lookup-fail", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: folders, Scope: &scope}
 	lookups = 0
 	if _, manifest, _, err := session.OpenTaskCheckpointStore(t.Context(), fresh, ""); !errors.Is(err, readErr) || manifest.CheckpointID != "" {
 		t.Fatalf("fresh failed lookup opened %q with err=%v, want empty manifest and %v", manifest.CheckpointID, err, readErr)
