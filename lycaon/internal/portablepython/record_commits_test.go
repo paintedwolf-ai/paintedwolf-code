@@ -225,11 +225,17 @@ func TestPythonWorkspaceDeviceCollectsOutcomeNotices(t *testing.T) {
 	defer func() { _ = dev.close(context.Background()) }()
 	reply, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/" + workspace.RecordsName})
 	testutil.FailErr(t, "connect", err)
-	_, _, err = s.handle(workspaceRequestFrame{
-		Action: "execute", Connection: reply.Connection,
-		SQL: "INSERT INTO path_reservations(path) VALUES ('src/b.go'), ('src/a.go'), ('./src/c.go')",
-	})
-	testutil.FailErr(t, "execute insert", err)
+	for _, sqlText := range []string{
+		"BEGIN",
+		"INSERT INTO path_reservations(path) VALUES ('src/b.go'), ('src/a.go'), ('./src/c.go')",
+		"COMMIT",
+	} {
+		_, _, err = s.handle(workspaceRequestFrame{
+			Action: "execute", Connection: reply.Connection,
+			SQL: sqlText,
+		})
+		testutil.FailErr(t, "execute "+sqlText, err)
+	}
 	_, _, err = s.handle(workspaceRequestFrame{Action: "close", Connection: reply.Connection})
 	testutil.FailErr(t, "close conn", err)
 	testutil.FailErr(t, "close device", dev.close(context.Background()))
