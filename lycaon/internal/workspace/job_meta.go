@@ -124,6 +124,18 @@ func WriteJobMeta(metaDir string, meta JobMeta) error {
 
 // LoadJobMeta reads strict branch metadata (Format-v1 or Format-v2).
 func LoadJobMeta(metaDir string) (JobMeta, error) {
+	meta, err := readJobRecord(metaDir)
+	if err != nil {
+		return JobMeta{}, err
+	}
+	if err := normalizeLoadedJobMeta(&meta); err != nil {
+		return JobMeta{}, err
+	}
+	return meta, nil
+}
+
+// Layout mirrors must be identified before defaults are filled in.
+func readJobRecord(metaDir string) (JobMeta, error) {
 	raw, err := os.ReadFile(jobMetaPath(metaDir))
 	if err != nil {
 		return JobMeta{}, err
@@ -144,9 +156,6 @@ func LoadJobMeta(metaDir string) (JobMeta, error) {
 		return JobMeta{}, fmt.Errorf("unsupported worker metadata format %d", meta.FormatVersion)
 	}
 	if _, err := layoutFromJobMeta(meta); err != nil {
-		return JobMeta{}, err
-	}
-	if err := normalizeLoadedJobMeta(&meta); err != nil {
 		return JobMeta{}, err
 	}
 	return meta, nil

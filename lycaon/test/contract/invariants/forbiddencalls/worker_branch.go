@@ -47,7 +47,6 @@ var workerBranchOwnership = []invariants.Invariant{{
 		{Key: "internal/workspace/branch_release.go:removeVerifiedTree:RemoveAll", Reason: "removes only the verified folder"},
 		{Key: "internal/workspace/branch_release.go:removeBranchMetadata:RemoveAll", Reason: "removes adjacent metadata"},
 		{Key: "internal/workspace/evict.go:removeEvictedTree:RemoveAll", Reason: "removes the superseded pristine copy"},
-		{Key: "internal/workspace/placement.go:forgetPlacedBranch:RemoveAll", Reason: "removes the placement record"},
 		{Key: "internal/workspace/materialized_branch.go:settleEvictedMaterializedView:RemoveAll", Reason: "removes evicted backing"},
 		{Key: "internal/workspace/materialized_branch.go:reopenMaterializedBranch:RemoveAll", Reason: "replaces the backing of a materialized view"},
 		{Key: "internal/workerrecords/branch_references.go:BranchReferences:ListReferencedWorkerBranches", Reason: "reads jobs and lane preparations in one snapshot"},
