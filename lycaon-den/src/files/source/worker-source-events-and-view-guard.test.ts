@@ -46,6 +46,7 @@ describe("source-events.ts worker routing", () => {
       path: "src/config.ts",
       intent: "permanent",
       workspaceKey: "ws-1",
+      jobId: "job-1",
       incarnation: "inc-1",
       workerLabel: "Audit imports",
     });
@@ -156,6 +157,23 @@ describe("source-events.ts worker routing", () => {
         ],
       });
       expect(onCleanDiskChange).not.toHaveBeenCalled();
+
+      recordWorkerWorkspaces("p1", [
+        { workspace_key: "ws-1", label: "Audit", roots: [], state: "ready", incarnation: "inc-2" },
+        { workspace_key: "ws-2", label: "Parser", roots: [], state: "ready", incarnation: "inc-3" },
+        { workspace_key: "ws-3", binding_job_id: "job-3", label: "Docs", roots: [], state: "ready" },
+      ]);
+      const change = {
+        op: "write", root_id: "r1", path: "src/config.ts",
+        origin: "agent", changed_at: "2026-01-01T00:00:00Z",
+      } as const;
+      const event = { project_id: "p1", workspace_kind: "worker", resync: false } as const;
+      applySourceChangesEvent({ ...event, workspace_id: "ws-2", changes: [change] });
+      applySourceChangesEvent({ ...event, workspace_id: "other", changes: [{ ...change, worker_id: "job-1" }] });
+      expect(onCleanDiskChange).not.toHaveBeenCalled();
+      applySourceChangesEvent({ ...event, workspace_id: "ws-1", changes: [change] });
+      expect(onCleanDiskChange).toHaveBeenCalledOnce();
+      expect(onCleanDiskChange.mock.calls[0]?.[0]?.workspaceKey).toBe("ws-1");
 
       // Project resync touches only the project buffer, never the worker buffer.
       onCleanDiskChange.mockClear();

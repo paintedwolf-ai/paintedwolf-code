@@ -14,7 +14,7 @@ import { FILES_TREE_ROW_HEIGHT_PX } from "./project-files-tree-flat.ts";
 import { getFilesTreeScrollTop } from "./files-tree-view-state.ts";
 import { workspaceMismatchId } from "../source/source-workspace-identity.ts";
 import { chatLocationsEpoch, recordChatLocations, refreshChatLocations } from "../source/chat-locations.ts";
-import { onWorkerSourceChanges, recordWorkerTreeRows, recordWorkerWorkspaces, workerWorkspacesRefreshEpoch } from "../source/worker-workspaces.ts";
+import { onWorkerSourceChanges, recordWorkerTreeRows, recordWorkerWorkspaces, workerSourceKeys, workerWorkspacesRefreshEpoch } from "../source/worker-workspaces.ts";
 import { type FilesTreeProps, type ActiveFile } from "./files-tree-context.ts";
 
 function activeFileRevealKey(file: ActiveFile): string | null {
@@ -313,13 +313,9 @@ export function createFilesTreeSource(props: SourceProps, deps: {
             .map((d) => d.address.workspace_key!),
         );
         if (disclosedKeys.size === 0) return;
-        const changedWorkerIds = new Set(event.changes.map((c) => c.worker_id?.trim()).filter(Boolean));
-        const workspaceId = event.workspace_id?.trim();
-        const matchesDisclosed = (current.worker_workspaces ?? []).some((ws) =>
-          disclosedKeys.has(ws.workspace_key) &&
-          (ws.workspace_key === workspaceId || (ws.binding_job_id && changedWorkerIds.has(ws.binding_job_id)) || changedWorkerIds.size === 0),
-        );
-        if (matchesDisclosed) view.invalidate();
+        const keys = workerSourceKeys(current.worker_workspaces ?? [], event);
+        if ([...keys].some((key) => disclosedKeys.has(key)) ||
+          (!event.workspace_id && !event.changes.some((change) => change.worker_id))) view.invalidate();
       });
     });
     createEffect(() => ({ view: sourceView(), scope: props.reviewScope }), ({ view, scope }) => {

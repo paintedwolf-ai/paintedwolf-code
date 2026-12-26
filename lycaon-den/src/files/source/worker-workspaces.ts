@@ -69,6 +69,17 @@ export function onWorkerSourceChanges(
   };
 }
 
+/** A worker folder is addressed by its key, even when no job has used it. */
+export function workerSourceKeys(
+  folders: readonly WorkerWorkspaceDescriptor[],
+  event: import("../../api/types.ts").SourceChangesEvent,
+): Set<string> {
+  const key = event.workspace_id?.trim();
+  if (key && folders.some((ws) => ws.workspace_key === key)) return new Set([key]);
+  const jobs = new Set(event.changes.map((c) => c.worker_id?.trim()).filter(Boolean));
+  return new Set(folders.filter((ws) => ws.binding_job_id && jobs.has(ws.binding_job_id)).map((ws) => ws.workspace_key));
+}
+
 /** Routes a worker-kind source event to subscribed tree views and invalidates cached file change facts. */
 export function notifyWorkerSourceChanges(
   projectId: string,
@@ -78,22 +89,12 @@ export function notifyWorkerSourceChanges(
   if (pid) {
     const state = byProject.get(pid);
     if (state) {
-      const workspaceId = event.workspace_id?.trim();
-      const changedWorkerIds = new Set(
-        event.changes.map((c) => c.worker_id?.trim()).filter((id): id is string => Boolean(id)),
-      );
       let cleared = false;
-      if (workspaceId && state.descriptors.has(workspaceId)) {
-        cleared = clearWorkspaceFileChanges(state, workspaceId) || cleared;
+      const keys = workerSourceKeys([...state.descriptors.values()], event);
+      for (const key of keys) {
+        cleared = clearWorkspaceFileChanges(state, key) || cleared;
       }
-      for (const workerId of changedWorkerIds) {
-        for (const [wsKey, desc] of state.descriptors) {
-          if (desc.binding_job_id === workerId) {
-            cleared = clearWorkspaceFileChanges(state, wsKey) || cleared;
-          }
-        }
-      }
-      if (!cleared && !workspaceId && changedWorkerIds.size === 0 && state.fileChanges.size > 0) {
+      if (keys.size === 0 && !event.workspace_id && !event.changes.some((c) => c.worker_id) && state.fileChanges.size > 0) {
         state.fileChanges.clear();
         cleared = true;
       }
@@ -321,7 +322,7 @@ export function workerWorkspaceForWorker(
   const recordId = owner.recordId?.trim();
   const jobId = owner.jobId.trim();
   return workerWorkspacesForProject(projectId).find(
-    (ws) => (recordId && ws.worker_record_id === recordId) || ws.binding_job_id === jobId,
+    (ws) => recordId ? ws.worker_record_id === recordId : Boolean(jobId) && ws.binding_job_id === jobId,
   );
 }
 

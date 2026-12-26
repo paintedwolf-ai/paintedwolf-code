@@ -21,6 +21,30 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
+func TestWorkerNoticeUsesOnlyTheNamedFolderOrItsActualJob(t *testing.T) {
+	workers := []wire.WorkerWorkspaceDescriptor{
+		{WorkspaceKey: "first"},
+		{WorkspaceKey: "job-folder", BindingJobID: "job"},
+		{WorkspaceKey: "second"},
+	}
+	if keys := noticeWorkspaces(workers, "", []string{""}); len(keys) != 0 {
+		t.Fatalf("an empty job reached %v", keys)
+	}
+	for _, key := range []string{"first", "second"} {
+		if got := noticeWorkspaces(workers, key, []string{"job"}); len(got) != 1 || got[0] != key {
+			t.Fatalf("notice for %s reached %v", key, got)
+		}
+	}
+	if got := noticeWorkspaces(workers, "project", []string{"", "job", "job"}); len(got) != 1 || got[0] != "job-folder" {
+		t.Fatalf("job notice reached %v", got)
+	}
+	next := workers[0]
+	next.BindingJobID = "bound"
+	if workerDescriptorsEqual(workers[:1], []wire.WorkerWorkspaceDescriptor{next}) {
+		t.Fatal("a new job binding did not update the folder")
+	}
+}
+
 func TestWorkerWorkspaceHelpersAndDescriptorMapping(t *testing.T) {
 	// workerDescriptorsEqual
 	d1 := wire.WorkerWorkspaceDescriptor{WorkspaceKey: "k1", Incarnation: "i1", State: wire.WorkerWorkspaceStateReady}
@@ -159,12 +183,12 @@ func TestChatWorkerWorkspacesGuardsAndSelectTreeChat(t *testing.T) {
 	testutil.FailErr(t, "seed worker on tree", err)
 
 	// Exercise worker notice & lifecycle handlers directly while worker is present.
-	server.Trees.handleWorkerSourceNotice(view, sourcefeed.Notice{
+	server.Trees.handleWorkerSourceNotice(view, "", sourcefeed.Notice{
 		WorkspaceKind: wire.SourceWorkspaceKindWorker,
 		WorkerIDs:     []string{"job-1"},
 		Changed:       []sourcefeed.Address{{RootID: p.Roots[0].ID, Path: "src/a.go"}},
 	})
-	server.Trees.handleWorkerSourceNotice(view, sourcefeed.Notice{
+	server.Trees.handleWorkerSourceNotice(view, "", sourcefeed.Notice{
 		WorkspaceKind: wire.SourceWorkspaceKindWorker,
 		WorkerIDs:     []string{"job-1"},
 	})
@@ -279,7 +303,7 @@ func TestSecondChatEventsDoZeroDescriptorReadsAndZeroEnumerations(t *testing.T) 
 	})
 
 	// 3. Second chat's worker-kind source notice must do zero descriptor reads or refreshes.
-	server.Trees.handleWorkerSourceNotice(view, sourcefeed.Notice{
+	server.Trees.handleWorkerSourceNotice(view, "", sourcefeed.Notice{
 		WorkspaceKind: wire.SourceWorkspaceKindWorker,
 		WorkerIDs:     []string{"job-chat2"},
 		Changed:       []sourcefeed.Address{{RootID: p.Roots[0].ID, Path: "other.go"}},

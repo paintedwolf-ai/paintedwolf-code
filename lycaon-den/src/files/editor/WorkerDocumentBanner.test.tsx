@@ -62,6 +62,22 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
     addToChat.mockClear();
   });
 
+  it("removes the previous job action when an idle folder takes its place", () => {
+    const buffer = openWorkerBuffer();
+    const onOpenWorker = vi.fn();
+    render(() => (
+      <WorkerDocumentBanner projectId="p1" sessionId="chat-1" buffer={buffer} roots={ROOTS} onOpenWorker={onOpenWorker} />
+    ));
+    fireEvent.click(screen.getByTestId("files-editor-worker-open-worker"));
+    expect(onOpenWorker).toHaveBeenCalledWith("job-1");
+    recordWorkerWorkspaces("p1", [{
+      workspace_key: "ws-1", worker_record_id: "rec-1", label: "Audit imports",
+      state: "ready", incarnation: "inc-2", roots: [],
+    }]);
+    expect(screen.queryByTestId("files-editor-worker-open-worker")).toBeNull();
+    expect(screen.getByTestId("files-editor-worker-copy-path")).toBeTruthy();
+  });
+
   it("renders '<label> · read-only', change statuses, and worker Copy path format", () => {
     const buf = openWorkerBuffer({
       workerLabel: "Audit imports",

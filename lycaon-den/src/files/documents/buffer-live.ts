@@ -54,9 +54,9 @@ function reactsTo(
     if (buf.workspaceKey) {
       if (workspaceId && buf.workspaceKey === workspaceId) return true;
       if (jobId) {
-        if ((buf.jobId ?? "") === jobId) return true;
+        if (workspaceId && workerWorkspaceDescriptor(projectId, workspaceId)) return false;
         const descriptor = workerWorkspaceDescriptor(projectId, buf.workspaceKey);
-        if (descriptor?.binding_job_id === jobId) return true;
+        return (descriptor ? descriptor.binding_job_id : buf.jobId) === jobId;
       }
       return false;
     }

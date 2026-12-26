@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -28,6 +29,7 @@ type workerWorkspaceProjection struct {
 // workerDescriptorKey is the comparison tuple for chat-switch replacement.
 type workerDescriptorKey struct {
 	workspaceKey string
+	bindingJobID string
 	incarnation  string
 	state        wire.WorkerWorkspaceState
 }
@@ -37,8 +39,8 @@ func workerDescriptorsEqual(a, b []wire.WorkerWorkspaceDescriptor) bool {
 		return false
 	}
 	for i := range a {
-		if (workerDescriptorKey{a[i].WorkspaceKey, a[i].Incarnation, a[i].State}) !=
-			(workerDescriptorKey{b[i].WorkspaceKey, b[i].Incarnation, b[i].State}) {
+		if (workerDescriptorKey{a[i].WorkspaceKey, a[i].BindingJobID, a[i].Incarnation, a[i].State}) !=
+			(workerDescriptorKey{b[i].WorkspaceKey, b[i].BindingJobID, b[i].Incarnation, b[i].State}) {
 			return false
 		}
 	}
@@ -209,15 +211,15 @@ func (s *Trees) watchTreeWorkers(view *sourceView) {
 	}
 
 	// 1. Worker-kind source events (tool-mediated writes in worker branches).
-	unsubFeed := sourcefeed.SubscribeAll(func(projectID, _ string, notice sourcefeed.Notice) {
+	unsubFeed := sourcefeed.SubscribeAll(func(projectID, workspaceID string, notice sourcefeed.Notice) {
 		if projectID != view.scope.Project || notice.WorkspaceKind != wire.SourceWorkspaceKindWorker {
 			return
 		}
-		if len(notice.WorkerIDs) == 0 {
+		if workspaceID == "" && len(notice.WorkerIDs) == 0 {
 			return
 		}
 		s.background.Go(view.ctx, func(_ context.Context) {
-			s.handleWorkerSourceNotice(view, notice)
+			s.handleWorkerSourceNotice(view, workspaceID, notice)
 		})
 	})
 	context.AfterFunc(view.ctx, unsubFeed)
@@ -276,7 +278,7 @@ func (s *Trees) watchTreeWorkers(view *sourceView) {
 	}
 }
 
-func (s *Trees) handleWorkerSourceNotice(view *sourceView, notice sourcefeed.Notice) {
+func (s *Trees) handleWorkerSourceNotice(view *sourceView, workspaceID string, notice sourcefeed.Notice) {
 	view.mu.Lock()
 	workers := append([]wire.WorkerWorkspaceDescriptor(nil), view.navigation.workers...)
 	tree := view.navigation.tree
@@ -284,11 +286,6 @@ func (s *Trees) handleWorkerSourceNotice(view *sourceView, notice sourcefeed.Not
 
 	if tree == nil || len(workers) == 0 {
 		return
-	}
-
-	byJob := make(map[string]string, len(workers))
-	for _, w := range workers {
-		byJob[w.BindingJobID] = w.WorkspaceKey
 	}
 
 	// Map changed paths by root to parent directories for targeted refresh.
@@ -301,13 +298,7 @@ func (s *Trees) handleWorkerSourceNotice(view *sourceView, notice sourcefeed.Not
 		dirsByRoot[addr.RootID] = append(dirsByRoot[addr.RootID], dir)
 	}
 
-	seenKeys := make(map[string]bool)
-	for _, jobID := range notice.WorkerIDs {
-		wsKey := byJob[jobID]
-		if wsKey == "" || seenKeys[wsKey] {
-			continue
-		}
-		seenKeys[wsKey] = true
+	for _, wsKey := range noticeWorkspaces(workers, workspaceID, notice.WorkerIDs) {
 		if len(dirsByRoot) == 0 {
 			tree.RefreshWorkerWorkspace(wsKey, "", nil)
 			continue
@@ -316,6 +307,21 @@ func (s *Trees) handleWorkerSourceNotice(view *sourceView, notice sourcefeed.Not
 			tree.RefreshWorkerWorkspace(wsKey, rootID, dirs)
 		}
 	}
+}
+
+// A workspace key names the folder directly. Some writers supply a
+// project workspace instead, in which case only actual job bindings match.
+func noticeWorkspaces(workers []wire.WorkerWorkspaceDescriptor, workspaceID string, jobIDs []string) []string {
+	var keys []string
+	for _, w := range workers {
+		if workspaceID != "" && w.WorkspaceKey == workspaceID {
+			return []string{workspaceID}
+		}
+		if w.BindingJobID != "" && slices.Contains(jobIDs, w.BindingJobID) {
+			keys = append(keys, w.WorkspaceKey)
+		}
+	}
+	return keys
 }
 
 func (view *sourceView) workerEventInScope(ev wire.WorkerEvent) bool {

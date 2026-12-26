@@ -49,8 +49,10 @@ export function WorkerDocumentBanner(props: WorkerDocumentBannerProps) {
     props.buffer?.workerLabel?.trim() || workerWorkspaceLabel(descriptor());
   const displayPrefix = () =>
     props.buffer?.workerDisplayPrefix ?? wsRoot()?.display_prefix ?? "";
-  const workerId = () =>
-    props.buffer?.jobId?.trim() || descriptor()?.binding_job_id?.trim() || "";
+  const workerId = () => {
+    const current = descriptor();
+    return (current ? current.binding_job_id : props.buffer?.jobId)?.trim() ?? "";
+  };
   const projectHasRoot = () =>
     props.roots.some((root) => root.id === props.buffer?.rootId);
   const fault = () => props.buffer?.workerFault ?? null;
@@ -131,25 +133,25 @@ export function WorkerDocumentBanner(props: WorkerDocumentBannerProps) {
               {changeStatus()}
             </span>
           </Show>
-          <Show when={(restoreReport()?.unavailableFiles.length ?? 0) > 0}>
+          <Show when={workerId() && props.onOpenWorker && (restoreReport()?.unavailableFiles.length ?? 0) > 0}>
             <button
               type="button"
               class="den-files-tree__worker-link"
               data-testid="files-editor-worker-restore-unavailable"
               onClick={() => {
-                if (workerId()) props.onOpenWorker?.(workerId());
+                props.onOpenWorker?.(workerId());
               }}
             >
               {restoreUnavailableCountCopy(restoreReport()?.unavailableFiles.length ?? 0)}
             </button>
           </Show>
-          <Show when={(restoreReport()?.substitutedFiles.length ?? 0) > 0}>
+          <Show when={workerId() && props.onOpenWorker && (restoreReport()?.substitutedFiles.length ?? 0) > 0}>
             <button
               type="button"
               class="den-files-tree__worker-link"
               data-testid="files-editor-worker-restore-substituted"
               onClick={() => {
-                if (workerId()) props.onOpenWorker?.(workerId());
+                props.onOpenWorker?.(workerId());
               }}
             >
               {restoreSubstitutedCountCopy(restoreReport()?.substitutedFiles.length ?? 0)}
