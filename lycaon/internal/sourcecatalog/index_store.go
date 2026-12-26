@@ -150,7 +150,7 @@ func (s *indexStore) scopeChanges(changed []string) ([]string, bool) {
 	rootKey := s.rootKey()
 	kept := paths[:0]
 	for _, rel := range paths {
-		if !skippedIndexPath(rel) && validateObservationDirectoryInMemory(s.root, rootKey, rel) == nil {
+		if !skippedIndexPath(rel) && validateObservationDirectoryInMemory(s.root, string(rootKey), rel) == nil {
 			kept = append(kept, rel)
 		}
 	}
