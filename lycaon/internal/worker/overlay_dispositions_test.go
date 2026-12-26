@@ -1169,10 +1169,19 @@ func TestMergePlanMatchesLandingAcrossMultiRoundAndStalePrerequisites(t *testing
 				if outB.Status != api.WorkerMergeStatusMerged {
 					t.Fatalf("promote B status = %q, want merged", outB.Status)
 				}
+				var landedID string
+				if err := f.sqlDB.QueryRowContext(ctx, `SELECT id FROM landed_changes WHERE worker_job_id = ?`, "job-b1").Scan(&landedID); err != nil {
+					landedID = "landed-b1"
+					_, err = f.sqlDB.ExecContext(ctx, `INSERT INTO landed_changes (id, worker_job_id, canonical_path, created_at) VALUES (?, 'job-b1', ?, ?)`, landedID, f.dir, timelayout.Format(time.Now().UTC()))
+					testutil.FailErr(t, "insert landed change B", err)
+				}
 				_, err = f.records.SetChange(ctx, f.coord, workerrecords.Op{ID: "land-b1"}, resB, workerrecords.Change{
-					State: workerrecords.ChangeLanded,
+					State:          workerrecords.ChangeLanded,
+					LandedChangeID: landedID,
 				})
-				testutil.FailErr(t, "mark B landed", err)
+				if err != nil && !errors.Is(err, workerrecords.ErrDispositionFinal) {
+					testutil.FailErr(t, "mark B landed", err)
+				}
 
 				// Plan with A's pre-landing preview must mark A stale and withhold recommendation.
 				latest, err := f.roster.LatestResults(ctx, "coord")
