@@ -88,12 +88,21 @@ func TestRestartAfterCrashInEveryPhaseExposesOnlyCompleteCheckpoints(t *testing.
 				t.Fatal("interrupted bytes were not preserved")
 			}
 
-			// The killed view keeps its one record. The rebuilt view was not released either; its
-			// working log names its scope, and it holds no second copy of what the checkpoint has.
+			// Only a rebuilt mount has a second working log to salvage.
 			engine = f.boot()
 			testutil.FailErr(t, "repeat startup recovery", engine.RecoverWorkerViews(t.Context()))
 			again, err := engine.Recovery.ListInterruptedRecords(task.ID)
 			testutil.FailErr(t, "interrupted records", err)
+			if journal.AdapterID == adapter.AdapterEagerCopy {
+				if journal.BackingDir != "" || len(again) != 1 || again[0].ID != records[0].ID ||
+					!quarantineHolds(t, again[0].QuarantineDir, "unsealed-after-A\n") {
+					t.Fatalf("recovered copy: journal=%+v records=%+v", journal, again)
+				}
+				if got := f.readBranch(task.WorkspaceRoot, "app.txt"); got != "checkpoint-A\n" {
+					t.Fatalf("copy after restart: %q", got)
+				}
+				return
+			}
 			if len(again) != 2 || again[0].ViewID == again[1].ViewID {
 				t.Fatalf("retry duplicated salvage: %+v", again)
 			}

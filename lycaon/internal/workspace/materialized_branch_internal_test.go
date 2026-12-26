@@ -285,13 +285,10 @@ func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
 	if _, err := PublishBranchCheckpoint(t.Context(), root); err != nil {
 		testutil.FailErr(t, "publish", err)
 	}
-	testutil.FailErr(t, "evict", mgr.EvictWorkerBranch(t.Context(), root, nil))
-	for _, gone := range []string{root, enginepaths.PristineTreeForBranchRoot(root), enginepaths.StatManifestForBranchRoot(root)} {
-		if _, err := os.Stat(gone); !os.IsNotExist(err) {
-			t.Fatalf("%s survived eviction: %v", gone, err)
-		}
+	if err := mgr.EvictWorkerBranch(t.Context(), root, nil); !errors.Is(err, ErrBranchRetained) {
+		t.Fatalf("sealed eviction: %v", err)
 	}
-
+	preparePreviouslyEvictedCopy(t, mgr, root)
 	rebuilt, err := mgr.RebuildRecoveredBranch(t.Context(), root)
 	testutil.FailErr(t, "rebuild", err)
 	if !rebuilt {
@@ -311,7 +308,9 @@ func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
 	if publishedID == "" {
 		t.Fatal("the rebuilt view does not publish")
 	}
-	testutil.FailErr(t, "destroy", mgr.DestroyWorkerWorkspace(t.Context(), &Binding{ID: "job-evict", Root: root}))
+	if err := mgr.DestroyWorkerWorkspace(t.Context(), binding); !errors.Is(err, ErrBranchRetained) {
+		t.Fatalf("release rebuilt publication: %v", err)
+	}
 }
 
 func TestCanceledWorkKeepsOnlyWhatChanged(t *testing.T) {

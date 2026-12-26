@@ -160,14 +160,18 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 	if !foundBase {
 		t.Fatal("child checkpoint lost changed main.go")
 	}
-	testutil.FailErr(t, "destroy child", fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: child.ID, Root: child.WorkspaceRoot}))
+	if err := fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: child.ID, Root: child.WorkspaceRoot}); !errors.Is(err, workspace.ErrBranchRetained) {
+		t.Fatalf("destroy published child: %v", err)
+	}
+	assertFileHolds(t, filepath.Join(child.WorkspaceRoot, "main.go"), "package child\n")
 	claims, err = coordinator.ListClaims()
-	testutil.FailErr(t, "claims after destroy", err)
+	testutil.FailErr(t, "claims after refused release", err)
 	for _, claim := range claims {
 		if claim.Kind == recovery.ClaimStackedChild && claim.WorkerID == child.ID {
-			t.Fatal("destroying the child kept its retention on the parent")
+			return
 		}
 	}
+	t.Fatal("retained child lost its parent")
 }
 
 // Each sealed result is a delta over its own parent, so a grandchild sees the whole chain.
@@ -182,17 +186,11 @@ func TestMaterializedStackedChainReachesAGrandchild(t *testing.T) {
 		testutil.FailErr(t, "add in child", os.WriteFile(filepath.Join(child.WorkspaceRoot, "child.go"), []byte("package child\n"), 0o644))
 	})
 	root, ctx := child.WorkspaceRoot, t.Context()
-	for cycle := range 2 {
-		if err := fixture.manager.EvictWorkerBranch(ctx, root, nil); err != nil {
-			t.Fatalf("evict child at cycle %d: %v", cycle, err)
-		}
-		rebuilt, err := fixture.manager.RebuildRecoveredBranch(ctx, root)
-		if err != nil || !rebuilt {
-			t.Fatalf("restore child: rebuilt=%v, %v", rebuilt, err)
-		}
-		assertFileHolds(t, filepath.Join(root, "main.go"), "package parent\n")
-		assertFileHolds(t, filepath.Join(root, "child.go"), "package child\n")
+	if err := fixture.manager.EvictWorkerBranch(ctx, root, nil); !errors.Is(err, workspace.ErrBranchRetained) {
+		t.Fatalf("evict published child: %v", err)
 	}
+	assertFileHolds(t, filepath.Join(root, "main.go"), "package parent\n")
+	assertFileHolds(t, filepath.Join(root, "child.go"), "package child\n")
 	grandchild := fixture.claimChild(t, child.ID)
 	assertFileHolds(t, filepath.Join(grandchild.WorkspaceRoot, "main.go"), "package parent\n")
 	assertFileHolds(t, filepath.Join(grandchild.WorkspaceRoot, "child.go"), "package child\n")
