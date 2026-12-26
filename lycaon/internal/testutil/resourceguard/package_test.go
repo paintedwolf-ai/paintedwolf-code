@@ -98,3 +98,33 @@ func TestRunRejectsUnreleasedManagedReservation(t *testing.T) {
 		t.Fatalf("managed reservation remained after release: %v", err)
 	}
 }
+
+func TestLeakCheckWaitsForHandlesStillBeingReleased(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		released bool
+		settle   time.Duration
+		want     int
+	}{
+		{"released after the suite returns", true, time.Minute, 0},
+		{"never released", false, 20 * time.Millisecond, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var lease *descriptors.Lease
+			t.Cleanup(func() { lease.Release() })
+			suite := suiteFunc(func() int {
+				var ok bool
+				if lease, ok = descriptors.Process().TryAcquire(descriptors.Transient, 1); !ok {
+					t.Fatal("could not reserve a descriptor slot for the fixture")
+				}
+				if tc.released {
+					time.AfterFunc(50*time.Millisecond, lease.Release)
+				}
+				return 0
+			})
+			if got := (leakCheckedMain{m: suite, settle: tc.settle}).Run(); got != tc.want {
+				t.Fatalf("exit = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
