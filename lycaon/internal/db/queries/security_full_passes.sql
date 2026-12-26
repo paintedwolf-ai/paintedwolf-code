@@ -198,8 +198,10 @@ ORDER BY root_id, audience;
 -- Passes with frozen roots whose scans of a root have ended without a proof for
 -- the host or for one of the pass's bound sessions.
 -- name: ListFullPassesOwingProofs :many
+WITH input AS (SELECT CAST(sqlc.arg(host_audience) AS TEXT) AS host_audience)
 SELECT p.id
 FROM security_full_passes AS p
+CROSS JOIN input
 WHERE p.required_roots_json != '[]'
   AND json_valid(p.required_roots_json)
   AND json_type(p.required_roots_json) = 'array'
@@ -235,7 +237,7 @@ WHERE p.required_roots_json != '[]'
           FROM scan_pass_root_proofs AS proof
           WHERE proof.pass_id = p.id
             AND proof.root_id = CAST(json_extract(root.value, '$.root_id') AS TEXT)
-            AND proof.audience = sqlc.arg(host_audience)
+            AND proof.audience = input.host_audience
         )
         OR EXISTS (
           SELECT 1
