@@ -360,7 +360,7 @@ func TestPartialBatchCreationRestartCreatesMissingWorkersForAllPatterns(t *testi
 			spec: orchestration.TopologySpec{
 				Pattern:       orchestration.TopologyFanOut,
 				Task:          "partial fan_out",
-				WorkspaceMode: orchestration.WorkspaceModeShared,
+				WorkspaceMode: orchestration.WorkspaceShared,
 				FanOut: &orchestration.FanOutSpec{
 					ProfileID: "path-explorer",
 					Subtasks:  []string{"one", "two"},
@@ -376,7 +376,7 @@ func TestPartialBatchCreationRestartCreatesMissingWorkersForAllPatterns(t *testi
 			spec: orchestration.TopologySpec{
 				Pattern:       orchestration.TopologyPack,
 				Task:          "partial pack",
-				WorkspaceMode: orchestration.WorkspaceModeShared,
+				WorkspaceMode: orchestration.WorkspaceShared,
 				Pack: &orchestration.PackSpec{
 					ProfileID: "path-explorer",
 					Count:     2,
