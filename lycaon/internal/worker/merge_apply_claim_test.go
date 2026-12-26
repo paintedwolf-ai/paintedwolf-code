@@ -70,7 +70,7 @@ func TestMergeApplyLeaseLossCancelsActiveWriter(t *testing.T) {
 	previousInterval := mergeApplyHeartbeatInterval
 	mergeApplyHeartbeatInterval = 5 * time.Millisecond
 	t.Cleanup(func() { mergeApplyHeartbeatInterval = previousInterval })
-	service := &MergeService{Store: store}
+	service := &MergeService{Store: &PromotionStore{store: store}}
 	claim, claimCtx, err := service.beginMergeClaim(t.Context(), "job-lease-loss")
 	testutil.FailErr(t, "begin merge claim", err)
 	t.Cleanup(claim.stop)
@@ -97,7 +97,7 @@ func TestPanickedPromotionStopsRenewingItsLease(t *testing.T) {
 	store := obligationTestStore(t)
 	oldToken := insertApplyingWorker(t, store, "job-panic", t.TempDir())
 	testutil.FailErr(t, "release setup claim", store.ReleaseMergeApply(t.Context(), "job-panic", oldToken))
-	service := &MergeService{Store: store}
+	service := &MergeService{Store: &PromotionStore{store: store}}
 	claim, _, err := service.beginMergeClaim(t.Context(), "job-panic")
 	testutil.FailErr(t, "begin merge claim", err)
 	func() {
