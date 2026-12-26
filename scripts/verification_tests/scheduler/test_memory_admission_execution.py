@@ -949,6 +949,14 @@ class MemoryAdmissionTests(unittest.TestCase):
                         f"op={name} w={w} dec={dec}",
                     )
 
+    def test_memory_workers_respects_linux_cgroup_limit(self):
+        import verification_lifecycle.memory as memory_mod
+
+        with patch.object(sys, "platform", "linux"), \
+                patch.object(os, "sysconf", side_effect=[4096, (128 << 30) // 4096]), \
+                patch.object(memory_mod, "_cgroup_memory_limits", return_value=(16 << 30, 12 << 30)):
+            self.assertEqual(resources.memory_workers(), 8)
+
 
 if __name__ == "__main__":
     unittest.main()

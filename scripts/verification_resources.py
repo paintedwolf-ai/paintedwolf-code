@@ -42,6 +42,11 @@ def memory_workers():
         total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
     except (AttributeError, ValueError, OSError):
         return os.cpu_count() or 1
+    if sys.platform.startswith("linux"):
+        from verification_lifecycle.memory import _cgroup_memory_limits
+        cg_limit, _ = _cgroup_memory_limits()
+        if cg_limit is not None and cg_limit > 0:
+            total = min(total, cg_limit)
     return max(1, total // (2 << 30))
 
 
