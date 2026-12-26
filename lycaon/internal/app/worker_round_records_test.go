@@ -69,3 +69,21 @@ func checkRoundRecords(t *testing.T, database db.Handle, session string) {
 		t.Fatalf("queried worker rounds %q, want stored history %q", got, want)
 	}
 }
+
+func TestWorkerMessageBetweenRoundsKeepsItsIdentity(t *testing.T) {
+	f := newOverlayFixture(t)
+	actor := workerrecords.Actor{SessionID: "sess-child-1", Role: workerrecords.RoleWorker, PrincipalID: f.first}
+	message, err := f.records.AppendMessage(t.Context(), actor, workerrecords.Op{ID: "after-settlement"}, f.first,
+		workerrecords.MessageSpec{Body: "after settlement"})
+	testutil.FailErr(t, "append message after settlement", err)
+	readers := &recordrelations.Readers{}
+	source := appWorkerRosterSource{rootSession: "sess-coord", records: f.records}
+	coordinationrecords.Bind(readers, coordinationrecords.Deps{RootSessionID: "sess-coord", Workers: source})
+	got := queryRecords(t, openAppRecords(t, readers, nil), `SELECT worker_id, seq, from_actor, text, agent_type, scope_mode
+		FROM worker_rounds WHERE round IS NULL AND settled IS NULL AND changed IS NULL
+		AND overlay_id IS NULL AND result_handle IS NULL`)
+	want := fmt.Sprintf("%s|%d|%s|after settlement|implementer|%s", f.first, message.Seq, actor.Role, workerrecords.ScopeWrite)
+	if !slices.Equal(got, []string{want}) {
+		t.Fatalf("messages without a round: %q, want %q", got, want)
+	}
+}
