@@ -49,6 +49,8 @@ function makeStatefulHost(initialItems: QueueItem[]) {
   const deferredUpdates: DeferredUpdate[] = [];
   const sentTexts: string[] = [];
   let holdFirstUpdate = false;
+  let holdFirstRemove = false;
+  let failNextTransientHold = false;
 
   const snapshot = (): QueueDraft => ({
     queue_items: items.map((entry) => ({ ...entry })),
@@ -67,7 +69,11 @@ function makeStatefulHost(initialItems: QueueItem[]) {
       );
       revision += 1;
     } else if (body.op === "remove" && body.item_ids?.[0]) {
+      const before = items.length;
       items = items.filter((entry) => entry.id !== body.item_ids?.[0]);
+      if (items.length === before) {
+        throw new LycaonApiError("item already removed", 404, API_ERROR_CODE.QUEUE_REVISION_CONFLICT);
+      }
       revision += 1;
     } else if (body.op === "send") {
       sentTexts.push(items[0]?.text ?? "");
@@ -90,12 +96,17 @@ function makeStatefulHost(initialItems: QueueItem[]) {
     getSessionQueue: vi.fn(async (): Promise<QueueDraft> => snapshot()),
     updateSessionQueue: vi.fn(async (_sessionId: string, body: QueueMutateRequest): Promise<QueueDraft> => {
       if (body.op === "hold" && body.transient) {
+        if (failNextTransientHold) {
+          failNextTransientHold = false;
+          throw new LycaonApiError("host unreachable", 503, API_ERROR_CODE.QUEUE_REVISION_CONFLICT);
+        }
         arranging = Boolean(body.hold);
         revision += 1;
         return snapshot();
       }
-      if (body.op === "update" && holdFirstUpdate) {
-        holdFirstUpdate = false;
+      if ((body.op === "update" && holdFirstUpdate) || (body.op === "remove" && holdFirstRemove)) {
+        if (body.op === "update") holdFirstUpdate = false;
+        if (body.op === "remove") holdFirstRemove = false;
         return await new Promise<QueueDraft>((resolve, reject) => {
           deferredUpdates.push({
             body,
@@ -121,6 +132,12 @@ function makeStatefulHost(initialItems: QueueItem[]) {
     client,
     deferNextUpdate: () => {
       holdFirstUpdate = true;
+    },
+    deferNextRemove: () => {
+      holdFirstRemove = true;
+    },
+    failNextHold: () => {
+      failNextTransientHold = true;
     },
     deferredUpdates,
     sentTexts,
@@ -491,5 +508,176 @@ describe("QueuePopover unsaved edits outlive the editor and card", () => {
     expect(host.storedText("b")).toBeUndefined();
     expect(host.sentTexts).toEqual(["B-new"]);
     fourthView.unmount();
+  });
+
+  it("saves A after A -> B (in flight) -> A and clicking another row, so next turn takes A", async () => {
+    const host = makeStatefulHost(initialItems());
+    activeClient = host.client;
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(makeSession("chat-a"));
+    appStore.actions.setQueueDraft("chat-a", appStore.state.sessionViewEpoch, host.snapshot());
+
+    const view = mountChatQueue(appStore, "chat-a");
+    host.deferNextUpdate();
+
+    flush(() => fireEvent.click(at(screen.getAllByTestId("queue-edit"), 0)));
+    await flushPromises();
+    const inputA = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    inputA.value = "B-temp";
+    flush(() => fireEvent.input(inputA));
+    flush(() => fireEvent.keyDown(inputA, { key: "Enter" }));
+    await flushPromises();
+
+    // Change back to A0 while B-temp is still in flight, then click row B.
+    inputA.value = "A0";
+    flush(() => fireEvent.input(inputA));
+    flush(() => fireEvent.click(at(screen.getAllByTestId("queue-edit"), 1)));
+    await flushPromises();
+
+    // B-temp resolves first, then the follow-up save restores A0.
+    at(host.deferredUpdates, 0).resolve();
+    await flushPromises();
+    await flushPromises();
+
+    // Close row B's unchanged editor; next turn must take A0 (not B-temp).
+    flush(() => fireEvent.keyDown(screen.getByTestId("queue-edit-input"), { key: "Escape" }));
+    await flushPromises();
+    await flushPromises();
+
+    expect(host.storedText("a")).toBe("A0");
+    expect(host.isHeld()).toBe(false);
+    expect(host.takeNextTurn()).toBe("A0");
+    view.unmount();
+  });
+
+  it("keeps A0 unsaved and queue held after A -> B (in flight) -> A and leaving the chat", async () => {
+    const host = makeStatefulHost(initialItems());
+    activeClient = host.client;
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(makeSession("chat-a"));
+    appStore.actions.setQueueDraft("chat-a", appStore.state.sessionViewEpoch, host.snapshot());
+
+    const firstView = mountChatQueue(appStore, "chat-a");
+    host.deferNextUpdate();
+
+    flush(() => fireEvent.click(at(screen.getAllByTestId("queue-edit"), 0)));
+    await flushPromises();
+    const inputA = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    inputA.value = "B-temp";
+    flush(() => fireEvent.input(inputA));
+    flush(() => fireEvent.keyDown(inputA, { key: "Enter" }));
+    await flushPromises();
+
+    // Type A0 back while B-temp is in flight, then leave the chat.
+    inputA.value = "A0";
+    flush(() => fireEvent.input(inputA));
+    appStore.actions.setCurrentSession(makeSession("chat-b"));
+    firstView.unmount();
+    await flushPromises();
+
+    // B-temp resolves on the host, but desired is A0 so the queue stays held.
+    at(host.deferredUpdates, 0).resolve();
+    await flushPromises();
+    expect(host.storedText("a")).toBe("B-temp");
+    expect(host.isHeld()).toBe(true);
+    expect(host.takeNextTurn()).toBeNull();
+
+    // Return to chat-a: A0 is shown; resuming flushes A0 so next turn takes A0.
+    appStore.actions.setCurrentSession(makeSession("chat-a"));
+    appStore.actions.setQueueDraft("chat-a", appStore.state.sessionViewEpoch, host.snapshot());
+    const returnedView = mountChatQueue(appStore, "chat-a");
+    expect(at(screen.getAllByTestId("queue-item"), 0).textContent).toContain("A0");
+
+    flush(() => fireEvent.click(screen.getByTestId("queue-pause")));
+    await flushPromises();
+    await flushPromises();
+    expect(host.storedText("a")).toBe("A0");
+    expect(host.isHeld()).toBe(false);
+    expect(host.takeNextTurn()).toBe("A0");
+    returnedView.unmount();
+  });
+
+  it("resumes cleanly after emptying a row while its removal is still in flight", async () => {
+    const host = makeStatefulHost(initialItems());
+    activeClient = host.client;
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(makeSession("chat-a"));
+    appStore.actions.setQueueDraft("chat-a", appStore.state.sessionViewEpoch, host.snapshot());
+
+    const view = mountChatQueue(appStore, "chat-a");
+    // Explicitly pause first so Resume button is shown.
+    flush(() => fireEvent.click(screen.getByTestId("queue-pause")));
+    await flushPromises();
+    appStore.actions.setQueueDraft("chat-a", appStore.state.sessionViewEpoch, host.snapshot());
+
+    host.deferNextRemove();
+    flush(() => fireEvent.click(at(screen.getAllByTestId("queue-edit"), 0)));
+    await flushPromises();
+    const inputA = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    inputA.value = "";
+    flush(() => fireEvent.input(inputA));
+    flush(() => fireEvent.blur(inputA));
+    await flushPromises();
+
+    // Click Resume while the removal is still in flight; must not send a duplicate removal.
+    flush(() => fireEvent.click(screen.getByTestId("queue-pause")));
+    await flushPromises();
+
+    at(host.deferredUpdates, 0).resolve();
+    await flushPromises();
+    await flushPromises();
+
+    expect(host.storedText("a")).toBeUndefined();
+    expect(host.storedText("b")).toBe("B0");
+    expect(host.isHeld()).toBe(false);
+    expect(host.takeNextTurn()).toBe("B0");
+    view.unmount();
+  });
+
+  it("retries a failed arrange hold on reconnect or next edit so old text does not go out at turn end", async () => {
+    const host = makeStatefulHost(initialItems());
+    activeClient = null;
+    const appStore = createAppStore();
+    appStore.actions.setSidecarStatus("disconnected");
+    appStore.actions.setCurrentSession(makeSession("chat-a"));
+    appStore.actions.setQueueDraft("chat-a", appStore.state.sessionViewEpoch, host.snapshot());
+
+    const view = mountChatQueue(appStore, "chat-a");
+
+    // Open editor while disconnected: first hold fails / is not confirmed.
+    flush(() => fireEvent.click(at(screen.getAllByTestId("queue-edit"), 0)));
+    await flushPromises();
+    expect(host.isHeld()).toBe(false);
+
+    // Reconnect while still editing: hold is requested automatically without a timer.
+    activeClient = host.client;
+    appStore.actions.setSidecarStatus("connected");
+    await flushPromises();
+    expect(host.isHeld()).toBe(true);
+    expect(host.takeNextTurn()).toBeNull();
+
+    // Also verify a transient hold error retries on the next keystroke.
+    const host2 = makeStatefulHost(initialItems());
+    activeClient = host2.client;
+    host2.failNextHold();
+    const appStore2 = createAppStore();
+    appStore2.actions.setSidecarStatus("connected");
+    appStore2.actions.setCurrentSession(makeSession("chat-b"));
+    appStore2.actions.setQueueDraft("chat-b", appStore2.state.sessionViewEpoch, host2.snapshot());
+    const view2 = mountChatQueue(appStore2, "chat-b");
+
+    flush(() => fireEvent.click(at(screen.getAllByTestId("queue-edit"), 0)));
+    await flushPromises();
+    expect(host2.isHeld()).toBe(false);
+
+    const input2 = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    input2.value = "A-edited";
+    flush(() => fireEvent.input(input2));
+    await flushPromises();
+    expect(host2.isHeld()).toBe(true);
+    expect(host2.takeNextTurn()).toBeNull();
+
+    view2.unmount();
+    view.unmount();
   });
 });

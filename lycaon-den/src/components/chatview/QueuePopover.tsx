@@ -82,7 +82,6 @@ export function QueuePopover(props: Props) {
     return "idle";
   };
 
-  let lastSubmittedText: string | null = null;
   let editGeneration = 0;
 
   const displayText = (item: QueueItem) => props.unsavedText?.(item.id) ?? item.text;
@@ -92,7 +91,6 @@ export function QueuePopover(props: Props) {
     const id = editingId();
     const restore = document.activeElement === editEl;
     editGeneration += 1;
-    lastSubmittedText = null;
     setEditingId(null);
     props.onEndArrange();
     if (restore) restoreRow(id);
@@ -110,7 +108,6 @@ export function QueuePopover(props: Props) {
       closeEdit();
     }
     editGeneration += 1;
-    lastSubmittedText = null;
     setEditingId(item.id);
     props.onBeginArrange();
     queueMicrotask(() => {
@@ -119,10 +116,9 @@ export function QueuePopover(props: Props) {
     });
   };
 
-  const saveEdit = (item: QueueItem, closeOnSuccess = true, forceRetry = false) => {
+  const saveEdit = (item: QueueItem, closeOnSuccess = true) => {
     if (editingId() !== item.id) return;
     const value = editEl?.value.trim() ?? "";
-    if (!forceRetry && lastSubmittedText !== null && value === lastSubmittedText) return;
     const gen = editGeneration;
     const finish = (res: Promise<boolean> | void) => {
       if (res && typeof res.then === "function") {
@@ -136,18 +132,7 @@ export function QueuePopover(props: Props) {
       }
       if (closeOnSuccess) closeEdit();
     };
-    if (!value) {
-      lastSubmittedText = "";
-      finish(props.onRemove(item.id));
-      return;
-    }
-    if (value !== item.text) {
-      lastSubmittedText = value;
-      finish(props.onUpdate(item.id, value));
-      return;
-    }
-    props.onDiscardDraft?.(item.id);
-    if (closeOnSuccess) closeEdit();
+    finish(value ? props.onUpdate(item.id, value) : props.onRemove(item.id));
   };
 
   const moveByKeyboard = (index: number, delta: number) => {
@@ -371,14 +356,13 @@ export function QueuePopover(props: Props) {
                             rows={3}
                             value={displayText(item)}
                             onInput={(e) => {
-                              lastSubmittedText = null;
                               props.onDraftText?.(item.id, e.currentTarget.value, item.text);
                             }}
                             onKeyDown={(e) => {
                               if (isImeComposition(e)) return;
                               if (e.key === "Enter" && !e.shiftKey) {
                                 e.preventDefault();
-                                saveEdit(item, true, true);
+                                saveEdit(item, true);
                               } else if (e.key === "Escape") {
                                 e.preventDefault();
                                 props.onDiscardDraft?.(item.id);

@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, type Accessor } from "solid-js";
+import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
 import {
   cancelQueueSend,
   fireQueueItemNow,
@@ -26,8 +26,8 @@ export type QueueController = {
   arranging: Accessor<boolean>;
   /** Returns unsaved edit text for an item in the current session, if any. */
   unsavedText: (itemId: string) => string | undefined;
-  /** Records unsaved edit text for an item; clears it when matching savedText. */
-  setDraftText: (itemId: string, text: string, savedText: string) => void;
+  /** Records unsaved edit text for an item. */
+  setDraftText: (itemId: string, text: string, savedText?: string) => void;
   /** Explicitly discards unsaved edit text for an item (e.g. Escape). */
   discardDraft: (itemId: string) => void;
   /** Preserves an explicit pause across arrangement holds. */
@@ -46,15 +46,15 @@ export type QueueController = {
   cancelSend: () => Promise<boolean>;
 };
 
-type UnsavedEditsMap = Readonly<Record<string, Readonly<Record<string, string>>>>;
+type ItemGoal = { kind: "text"; text: string } | { kind: "removed" };
+type ItemRecord = { desired?: ItemGoal; inFlight?: ItemGoal; confirmed?: ItemGoal };
+type HoldRecord = { desired: boolean; inFlight?: boolean; confirmed: boolean };
 
 type QueueSessionMemory = {
-  /** Synchronous source of truth for imperative hold/save checks. */
-  currentDrafts: UnsavedEditsMap;
-  /** Reactive mirror for Solid JSX consumers. */
-  drafts: Accessor<UnsavedEditsMap>;
-  setDrafts: (next: UnsavedEditsMap) => void;
-  heldSessions: Set<string>;
+  items: Map<string, Map<string, ItemRecord>>;
+  holds: Map<string, HoldRecord>;
+  rev: Accessor<number>;
+  touch: () => void;
 };
 
 const sessionMemoryByStore = new WeakMap<AppStore, QueueSessionMemory>();
@@ -62,12 +62,20 @@ const sessionMemoryByStore = new WeakMap<AppStore, QueueSessionMemory>();
 function getQueueSessionMemory(appStore: AppStore): QueueSessionMemory {
   let memory = sessionMemoryByStore.get(appStore);
   if (!memory) {
-    const [drafts, setDrafts] = createSignal<UnsavedEditsMap>({});
-    memory = { currentDrafts: {}, drafts, setDrafts, heldSessions: new Set() };
+    const [rev, setRev] = createSignal(0);
+    memory = { items: new Map(), holds: new Map(), rev, touch: () => setRev((n) => n + 1) };
     sessionMemoryByStore.set(appStore, memory);
   }
   return memory;
 }
+
+const goalsEqual = (a?: ItemGoal, b?: ItemGoal): boolean =>
+  a === b ||
+  (a?.kind === "removed" && b?.kind === "removed") ||
+  (a?.kind === "text" && b?.kind === "text" && a.text.trim() === b.text.trim());
+
+const itemPending = (rec?: ItemRecord): boolean =>
+  !!rec && (!!rec.inFlight || (!!rec.desired && !goalsEqual(rec.desired, rec.confirmed)));
 
 type QueueActionOptions = {
   targetSessionId?: string;
@@ -85,11 +93,6 @@ type QueueActionOptions = {
 export function createQueueController(deps: QueueControllerDeps): QueueController {
   const memory = getQueueSessionMemory(deps.appStore);
   const [arranging, setArranging] = createSignal(false);
-  // Four separate facts govern the transient arrange hold:
-  // 1. open editors/drags (arrangeDepth),
-  // 2. arrange mutations currently in flight (savingCount),
-  // 3. a hold retained after a failed arrange mutation (failedHold),
-  // 4. unsaved item edits stored per (session, item) outside the card.
   let arrangeDepth = 0;
   let savingCount = 0;
   let failedHold = false;
@@ -100,88 +103,84 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
   let chainCount = 0;
   let chainFailed = false;
   let chainRevision: number | undefined;
-  const inFlightDrafts = new Map<string, string>();
-  const draftKey = (sessionId: string, itemId: string) => `${sessionId}\0${itemId}`;
 
-  const hasUnsavedEdits = (sessionId: string) => {
-    const sessionDrafts = memory.currentDrafts[sessionId];
-    return !!sessionDrafts && Object.keys(sessionDrafts).length > 0;
+  const getHold = (sid: string): HoldRecord => {
+    let hold = memory.holds.get(sid);
+    if (!hold) {
+      hold = { desired: false, confirmed: false };
+      memory.holds.set(sid, hold);
+    }
+    return hold;
   };
 
-  const commitDrafts = (next: UnsavedEditsMap) => {
-    memory.currentDrafts = next;
-    memory.setDrafts(next);
+  const resetHold = (sid: string) => {
+    const hold = getHold(sid);
+    hold.desired = false;
+    hold.confirmed = false;
+    hold.inFlight = undefined;
+    if (arrangeSessionId === sid) arrangeSessionId = "";
+    holdEpoch += 1;
   };
 
-  const setSessionDraft = (sessionId: string, itemId: string, text: string) => {
-    const prev = memory.currentDrafts;
-    const sessionDrafts = prev[sessionId] ?? {};
-    if (sessionDrafts[itemId] === text) return;
-    commitDrafts({
-      ...prev,
-      [sessionId]: { ...sessionDrafts, [itemId]: text },
-    });
+  const hostGoal = (itemId: string, fallback?: string): ItemGoal | undefined => {
+    const text = deps.appStore.state.queueDraft?.items.find((it) => it.id === itemId)?.text ?? fallback;
+    return text !== undefined ? { kind: "text", text } : undefined;
   };
 
-  const deleteSessionDraft = (sessionId: string, itemId: string) => {
-    const prev = memory.currentDrafts;
-    const sessionDrafts = prev[sessionId];
-    if (!sessionDrafts || !(itemId in sessionDrafts)) return;
-    const nextSession = { ...sessionDrafts };
-    delete nextSession[itemId];
-    const next = { ...prev };
-    if (Object.keys(nextSession).length === 0) {
-      delete next[sessionId];
+  const setItem = (sid: string, itemId: string, rec?: ItemRecord) => {
+    let map = memory.items.get(sid);
+    if (!rec || (!rec.desired && !rec.inFlight)) {
+      if (!map?.delete(itemId)) return;
+      if (map.size === 0) memory.items.delete(sid);
     } else {
-      next[sessionId] = nextSession;
+      if (!map) {
+        map = new Map();
+        memory.items.set(sid, map);
+      }
+      map.set(itemId, rec);
     }
-    commitDrafts(next);
+    memory.touch();
   };
 
-  const clearSessionDrafts = (sessionId: string) => {
-    const prev = memory.currentDrafts;
-    if (!(sessionId in prev)) return;
-    const next = { ...prev };
-    delete next[sessionId];
-    commitDrafts(next);
-  };
-
-  const clearDraftIfMatches = (sessionId: string, itemId: string, savedText: string) => {
-    const current = memory.currentDrafts[sessionId]?.[itemId];
-    if (current !== undefined && current.trim() === savedText.trim()) {
-      deleteSessionDraft(sessionId, itemId);
+  const hasPendingItems = (sid: string) => {
+    const map = memory.items.get(sid);
+    if (!map) return false;
+    for (const rec of map.values()) {
+      if (itemPending(rec)) return true;
     }
+    return false;
   };
-
-  const needsArrangeHold = (sessionId: string) =>
-    arrangeDepth > 0 || savingCount > 0 || failedHold || hasUnsavedEdits(sessionId);
 
   const syncArrangeHold = (dependsOnChain = true, targetOverride?: string) => {
     const targetId = targetOverride || arrangeSessionId || deps.sessionId();
     if (!targetId) return;
-    const wantHold = needsArrangeHold(targetId);
-    const hostArrangeHeld = memory.heldSessions.has(targetId);
-    if (wantHold && !hostArrangeHeld) {
-      memory.heldSessions.add(targetId);
-      arrangeSessionId = targetId;
-      void runQueueAction(
-        (s, c, sid, rev) => setQueueHold(s, c, sid, true, true, rev),
-        { targetSessionId: targetId, dependsOnChain: false, transientHold: true },
-      );
-      return;
-    }
-    if (!wantHold && hostArrangeHeld) {
-      memory.heldSessions.delete(targetId);
-      if (arrangeSessionId === targetId) arrangeSessionId = "";
-      const releaseEpoch = holdEpoch;
-      void runQueueAction(
-        (s, c, sid, rev) => {
-          if (releaseEpoch !== holdEpoch) return Promise.resolve(undefined);
-          return setQueueHold(s, c, sid, false, true, rev);
+    const hold = getHold(targetId);
+    const wantHold = arrangeDepth > 0 || savingCount > 0 || failedHold || hasPendingItems(targetId);
+    hold.desired = wantHold;
+    if (wantHold === (hold.inFlight ?? hold.confirmed)) return;
+
+    hold.inFlight = wantHold;
+    if (wantHold) arrangeSessionId = targetId;
+    else if (arrangeSessionId === targetId) arrangeSessionId = "";
+    const releaseEpoch = holdEpoch;
+    let ok = false;
+    void runQueueAction(
+      (s, c, sid, rev) => (!wantHold && releaseEpoch !== holdEpoch ? Promise.resolve(undefined) : setQueueHold(s, c, sid, wantHold, true, rev)),
+      {
+        targetSessionId: targetId,
+        dependsOnChain: wantHold ? false : dependsOnChain,
+        transientHold: true,
+        onSuccess: () => {
+          ok = true;
+          hold.confirmed = wantHold;
         },
-        { targetSessionId: targetId, dependsOnChain, transientHold: true },
-      );
-    }
+      },
+    ).finally(() => {
+      if (hold.inFlight === wantHold) hold.inFlight = undefined;
+      if (ok && hold.desired !== hold.confirmed && !hold.inFlight) {
+        syncArrangeHold(false, targetId);
+      }
+    });
   };
 
   const runQueueAction = (
@@ -199,9 +198,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     const dependsOnChain = options.dependsOnChain ?? true;
     const arrangeMutation = options.arrangeMutation ?? false;
     chainCount += 1;
-    if (arrangeMutation) {
-      savingCount += 1;
-    }
+    if (arrangeMutation) savingCount += 1;
 
     let resolveResult!: (ok: boolean) => void;
     const result = new Promise<boolean>((resolve) => {
@@ -219,64 +216,89 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
           resolveResult(false);
           return;
         }
-        const expectedRevision = dependsOnChain && chainRevision !== undefined
-          ? chainRevision
-          : seenRevision;
+        const expectedRevision = dependsOnChain && chainRevision !== undefined ? chainRevision : seenRevision;
         const draft = await action(deps.appStore, client, sessionId, expectedRevision);
         if (draft && typeof draft.revision === "number") {
-          if (!options.transientHold || draft.revision <= expectedRevision + 1) {
-            chainRevision = draft.revision;
-          } else {
-            chainRevision = undefined;
-          }
+          chainRevision = !options.transientHold || draft.revision <= expectedRevision + 1 ? draft.revision : undefined;
         }
-        if (arrangeMutation) {
-          failedHold = false;
-        }
+        if (arrangeMutation) failedHold = false;
         options.onSuccess?.();
         resolveResult(true);
       } catch (err: unknown) {
-        if (dependsOnChain) {
-          chainFailed = true;
-        }
-        if (arrangeMutation && memory.heldSessions.has(sessionId)) {
-          failedHold = true;
-        }
+        if (dependsOnChain) chainFailed = true;
+        if (arrangeMutation && (getHold(sessionId).confirmed || getHold(sessionId).desired)) failedHold = true;
         // Queue failures have no inline status surface.
         reportSessionNoticeError(err, projectId, sessionId);
         resolveResult(false);
       } finally {
-        if (arrangeMutation) {
-          savingCount -= 1;
-        }
+        if (arrangeMutation) savingCount -= 1;
         chainCount -= 1;
         if (chainCount === 0) {
           chainFailed = false;
           chainRevision = undefined;
         }
-        if (arrangeMutation) {
-          syncArrangeHold(true, sessionId);
-        }
+        if (arrangeMutation) syncArrangeHold(true, sessionId);
       }
     };
     pending = pending.then(run, run);
     return result;
   };
 
-  const beginArrange = () => {
-    arrangeDepth += 1;
-    setArranging(arrangeDepth > 0);
-    syncArrangeHold(false);
+  const sendItemGoal = (sid: string, itemId: string, goal: ItemGoal): Promise<boolean> => {
+    const normalized: ItemGoal = goal.kind === "text" ? { kind: "text", text: goal.text.trim() } : goal;
+    const cur = memory.items.get(sid)?.get(itemId);
+    const confirmed = cur?.confirmed ?? hostGoal(itemId);
+    if (goalsEqual(normalized, cur?.inFlight ?? confirmed)) {
+      setItem(sid, itemId, !cur?.inFlight && goalsEqual(normalized, confirmed) ? undefined : { ...cur, desired: normalized, confirmed });
+      syncArrangeHold(true, sid);
+      return Promise.resolve(true);
+    }
+    setItem(sid, itemId, { desired: normalized, inFlight: normalized, confirmed });
+    const req = normalized.kind === "removed"
+      ? (s: AppStore, c: NonNullable<ReturnType<typeof getLycaonClient>>, id: string, rev: number) => removeQueueItems(s, c, id, [itemId], rev)
+      : (s: AppStore, c: NonNullable<ReturnType<typeof getLycaonClient>>, id: string, rev: number) => updateQueueItem(s, c, id, itemId, normalized.text, rev);
+    return runQueueAction(req, {
+      targetSessionId: sid,
+      arrangeMutation: true,
+      dependsOnChain: true,
+      onSuccess: () => {
+        const latest = memory.items.get(sid)?.get(itemId);
+        if (!latest) return;
+        const inFlight = goalsEqual(latest.inFlight, normalized) ? undefined : latest.inFlight;
+        const desired = !inFlight && goalsEqual(latest.desired, normalized) ? undefined : latest.desired;
+        setItem(sid, itemId, { desired, inFlight, confirmed: normalized });
+      },
+    }).finally(() => {
+      const latest = memory.items.get(sid)?.get(itemId);
+      if (!latest || !goalsEqual(latest.inFlight, normalized)) return;
+      const desired = goalsEqual(latest.desired, latest.confirmed) ? undefined : latest.desired;
+      setItem(sid, itemId, { desired, inFlight: undefined, confirmed: latest.confirmed });
+    });
   };
 
-  const endArrange = () => {
-    if (arrangeDepth === 0) return;
-    arrangeDepth -= 1;
-    setArranging(arrangeDepth > 0);
-    syncArrangeHold(true);
+  const flushSessionItems = (sid: string, onlyItemId?: string): { removedTarget: boolean } => {
+    const map = memory.items.get(sid);
+    if (!map) return { removedTarget: false };
+    const entries = onlyItemId !== undefined
+      ? (map.has(onlyItemId) ? [[onlyItemId, map.get(onlyItemId)!] as const] : [])
+      : [...map.entries()];
+    let removedTarget = false;
+    for (const [itemId, rec] of entries) {
+      if (!rec.desired) continue;
+      const goal: ItemGoal = rec.desired.kind === "text" && !rec.desired.text.trim() ? { kind: "removed" } : rec.desired;
+      if (goal.kind === "removed" && onlyItemId === itemId) removedTarget = true;
+      void sendItemGoal(sid, itemId, goal);
+    }
+    return { removedTarget };
   };
 
-  // Release transient holds on unmount only when nothing unsaved or in flight remains.
+  createEffect(
+    () => deps.appStore.state.sidecarStatus,
+    (status, prev) => {
+      if (prev !== undefined && status === "connected") syncArrangeHold(false);
+    },
+  );
+
   onCleanup(() => {
     const targetId = arrangeSessionId || deps.sessionId();
     arrangeDepth = 0;
@@ -284,151 +306,88 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     syncArrangeHold(false, targetId);
   });
 
-  const queueDraftUpdate = (sid: string, itemId: string, text: string): Promise<boolean> => {
-    const trimmed = text.trim();
-    const key = draftKey(sid, itemId);
-    inFlightDrafts.set(key, trimmed);
-    return runQueueAction((s, c, sessionId, rev) => updateQueueItem(s, c, sessionId, itemId, trimmed, rev), {
-      targetSessionId: sid,
-      arrangeMutation: true,
-      dependsOnChain: true,
-      onSuccess: () => clearDraftIfMatches(sid, itemId, trimmed),
-    }).finally(() => {
-      if (inFlightDrafts.get(key) === trimmed) {
-        inFlightDrafts.delete(key);
-      }
-    });
-  };
-
-  const flushSessionDrafts = (sid: string, onlyItemId?: string): { removedTarget: boolean } => {
-    const sessionDrafts = memory.currentDrafts[sid];
-    if (!sessionDrafts) return { removedTarget: false };
-    const entries = onlyItemId !== undefined
-      ? (onlyItemId in sessionDrafts ? [[onlyItemId, sessionDrafts[onlyItemId]!] as const] : [])
-      : Object.entries(sessionDrafts);
-    let removedTarget = false;
-    for (const [itemId, rawText] of entries) {
-      const trimmed = rawText.trim();
-      if (!trimmed) {
-        if (onlyItemId !== undefined && itemId === onlyItemId) {
-          removedTarget = true;
-        }
-        void runQueueAction((s, c, sessionId, rev) => removeQueueItems(s, c, sessionId, [itemId], rev), {
-          targetSessionId: sid,
-          arrangeMutation: true,
-          dependsOnChain: true,
-          onSuccess: () => deleteSessionDraft(sid, itemId),
-        });
-        continue;
-      }
-      if (inFlightDrafts.get(draftKey(sid, itemId)) === trimmed) {
-        continue;
-      }
-      void queueDraftUpdate(sid, itemId, trimmed);
-    }
-    return { removedTarget };
-  };
-
   return {
     arranging,
-    unsavedText: (itemId) => memory.drafts()[deps.sessionId()]?.[itemId],
+    unsavedText: (itemId) => {
+      memory.rev();
+      const desired = memory.items.get(deps.sessionId())?.get(itemId)?.desired;
+      return !desired ? undefined : desired.kind === "removed" ? "" : desired.text;
+    },
     setDraftText: (itemId, text, savedText) => {
       const sid = deps.sessionId();
       if (!sid) return;
-      if (text.trim() === savedText) {
-        deleteSessionDraft(sid, itemId);
-      } else {
-        setSessionDraft(sid, itemId, text);
-        syncArrangeHold(false, sid);
-      }
+      const cur = memory.items.get(sid)?.get(itemId);
+      const confirmed = cur?.confirmed ?? hostGoal(itemId, savedText);
+      const goal: ItemGoal = text.trim() ? { kind: "text", text } : { kind: "removed" };
+      setItem(sid, itemId, !cur?.inFlight && goalsEqual(goal, confirmed) ? undefined : { desired: goal, inFlight: cur?.inFlight, confirmed });
+      syncArrangeHold(false, sid);
     },
     discardDraft: (itemId) => {
       const sid = deps.sessionId();
       if (!sid) return;
-      deleteSessionDraft(sid, itemId);
-      if (!hasUnsavedEdits(sid)) {
-        failedHold = false;
-      }
+      const cur = memory.items.get(sid)?.get(itemId);
+      setItem(sid, itemId, cur?.inFlight ? { ...cur, desired: undefined } : undefined);
+      if (!hasPendingItems(sid)) failedHold = false;
       syncArrangeHold(true, sid);
     },
-    beginArrange,
-    endArrange,
+    beginArrange: () => {
+      arrangeDepth += 1;
+      setArranging(arrangeDepth > 0);
+      syncArrangeHold(false);
+    },
+    endArrange: () => {
+      if (arrangeDepth === 0) return;
+      arrangeDepth -= 1;
+      setArranging(arrangeDepth > 0);
+      syncArrangeHold(true);
+    },
     setPaused: (paused) => {
       const sid = deps.sessionId();
-      if (!paused) {
-        flushSessionDrafts(sid);
-      }
+      if (!paused) flushSessionItems(sid);
       return runQueueAction((s, c, id, rev) => setQueueHold(s, c, id, paused, false, rev), {
         targetSessionId: sid,
         dependsOnChain: !paused,
         onSuccess: () => {
           if (!paused) {
             failedHold = false;
-            memory.heldSessions.delete(sid);
-            if (arrangeSessionId === sid) arrangeSessionId = "";
-            holdEpoch += 1;
+            resetHold(sid);
           }
         },
       });
     },
     fireNow: (id) => {
       const sid = deps.sessionId();
-      const { removedTarget } = flushSessionDrafts(sid, id);
-      if (removedTarget) {
-        return Promise.resolve(false);
-      }
+      if (flushSessionItems(sid, id).removedTarget) return Promise.resolve(false);
       return runQueueAction((s, c, sessionId, rev) => fireQueueItemNow(s, c, sessionId, id, rev), {
         targetSessionId: sid,
         dependsOnChain: true,
         onSuccess: () => deps.onSend?.(),
       });
     },
-    remove: (id) => {
-      const sid = deps.sessionId();
-      return runQueueAction((s, c, sessionId, rev) => removeQueueItems(s, c, sessionId, [id], rev), {
-        targetSessionId: sid,
-        arrangeMutation: true,
-        onSuccess: () => deleteSessionDraft(sid, id),
-      });
-    },
-    link: (ids) =>
-      runQueueAction((s, c, sid, rev) => linkQueueItems(s, c, sid, ids, rev), {
-        arrangeMutation: true,
-      }),
-    unlink: (ids) =>
-      runQueueAction((s, c, sid, rev) => unlinkQueueItems(s, c, sid, ids, rev), {
-        arrangeMutation: true,
-      }),
-    reorder: (ids) =>
-      runQueueAction((s, c, sid, rev) => reorderQueue(s, c, sid, ids, rev), {
-        arrangeMutation: true,
-      }),
+    remove: (id) => sendItemGoal(deps.sessionId(), id, { kind: "removed" }),
+    link: (ids) => runQueueAction((s, c, sid, rev) => linkQueueItems(s, c, sid, ids, rev), { arrangeMutation: true }),
+    unlink: (ids) => runQueueAction((s, c, sid, rev) => unlinkQueueItems(s, c, sid, ids, rev), { arrangeMutation: true }),
+    reorder: (ids) => runQueueAction((s, c, sid, rev) => reorderQueue(s, c, sid, ids, rev), { arrangeMutation: true }),
     update: (id, text) => {
-      const sid = deps.sessionId();
-      if (sid && memory.currentDrafts[sid]?.[id] === undefined) {
-        setSessionDraft(sid, id, text);
-      }
-      return queueDraftUpdate(sid, id, text);
+      const trimmed = text.trim();
+      return sendItemGoal(deps.sessionId(), id, trimmed ? { kind: "text", text: trimmed } : { kind: "removed" });
     },
     send: () => {
       const sid = deps.sessionId();
-      flushSessionDrafts(sid);
+      flushSessionItems(sid);
       return runQueueAction((s, c, sessionId, rev) => sendQueue(s, c, sessionId, rev), {
         targetSessionId: sid,
         dependsOnChain: true,
         onSuccess: () => {
           deps.onSend?.();
-          clearSessionDrafts(sid);
+          if (memory.items.delete(sid)) memory.touch();
           arrangeDepth = 0;
           failedHold = false;
-          memory.heldSessions.delete(sid);
-          if (arrangeSessionId === sid) arrangeSessionId = "";
-          holdEpoch += 1;
+          resetHold(sid);
           setArranging(false);
         },
       });
     },
-    cancelSend: () =>
-      runQueueAction((s, c, sid, rev) => cancelQueueSend(s, c, sid, rev)),
+    cancelSend: () => runQueueAction((s, c, sid, rev) => cancelQueueSend(s, c, sid, rev)),
   };
 }
