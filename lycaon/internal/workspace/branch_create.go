@@ -365,7 +365,7 @@ func (m *Manager) createBranchSkeleton(
 	if err != nil {
 		return nil, err
 	}
-	if err := m.checkFolder(ctx, branchRoot); err != nil {
+	if err := m.CheckFolder(ctx, branchRoot); err != nil {
 		return nil, err
 	}
 	if err := m.refuseLiveBranchView(branchRoot, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
@@ -408,7 +408,7 @@ func (m *Manager) createBranchSkeleton(
 		return nil, errors.Join(err, project.RemoveAll(name), project.RemoveAll(metaName))
 	}
 	reportPreparation(ctx, PreparationProgress{Stage: "branch_created"})
-	return &Binding{ID: jobID, Root: branchRoot, preparing: identity}, nil
+	return &Binding{ID: jobID, StateRoot: m.stateRoot, Root: branchRoot, preparing: identity}, nil
 }
 
 func validateBranchDirectories(branchRoot string, layout SandboxLayout) error {

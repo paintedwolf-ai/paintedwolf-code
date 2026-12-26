@@ -102,7 +102,7 @@ func TestCompletionCheckpointTakesBaseBytesFromThePristineTree(t *testing.T) {
 	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(binding.Root, "main.go"), []byte("package edited\n"), 0o644))
 	testutil.FailErr(t, "delete", os.Remove(filepath.Join(binding.Root, "gone.go")))
 
-	changes, err := InspectBranch(t.Context(), binding.Root, ReviewBranch, BranchEvidence{})
+	changes, err := InspectBranch(t.Context(), binding.Root, ReviewBranch, BranchEvidence{StateRoot: binding.StateRoot})
 	testutil.FailErr(t, "divergence", err)
 	if strings.Join(changes.Paths, ",") != "gone.go,main.go" {
 		t.Fatalf("divergence paths=%v", changes.Paths)
@@ -652,7 +652,7 @@ func TestABranchWithoutAManifestKeepsItsBaselinePath(t *testing.T) {
 	if BranchUsesCheckpoints(root) {
 		t.Fatal("a retained materialized branch keeps its baseline")
 	}
-	if _, handled, err := viewChanges(t.Context(), root, ReviewBranch, BranchEvidence{}); handled || err != nil {
+	if _, handled, err := viewChanges(t.Context(), root, ReviewBranch, BranchEvidence{StateRoot: binding.StateRoot}); handled || err != nil {
 		t.Fatalf("handled=%v err=%v", handled, err)
 	}
 }

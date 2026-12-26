@@ -16,19 +16,23 @@ type folderAnchor struct {
 }
 
 func folderAnchors(stateRoot string) ([]folderAnchor, error) {
-	folders, err := workerplacement.AvailableFolders(stateRoot)
+	registry, err := workerplacement.Load(stateRoot)
 	if err != nil {
 		return nil, err
 	}
-	paths := []string{stateRoot}
-	for _, folder := range folders {
-		paths = append(paths, folder.Path)
+	paths := map[string]bool{stateRoot: true}
+	for _, folder := range registry.Folders {
+		paths[folder.Path] = paths[folder.Path] || workerplacement.Reachable(folder)
 	}
 	var roots []folderAnchor
-	for _, path := range paths {
+	for path, available := range paths {
 		abs, err := filepath.Abs(path)
 		if err != nil {
 			return nil, err
+		}
+		if !available {
+			roots = append(roots, folderAnchor{path: abs, resolved: abs})
+			continue
 		}
 		resolved, err := filepath.EvalSymlinks(abs)
 		if errors.Is(err, os.ErrNotExist) {

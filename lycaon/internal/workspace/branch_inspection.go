@@ -52,6 +52,9 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 	if err := ctx.Err(); err != nil {
 		return BranchChanges{}, err
 	}
+	if evidence.StateRoot == "" && (use != ReviewBranch || evidence.Checkpoint == nil || len(evidence.Roots) == 0) {
+		return BranchChanges{}, errors.New("worker inspection requires the installation state folder")
+	}
 	switch use {
 	case ReleaseSavedBranch, ReleaseLandedBranch:
 		return accountBranchFiles(ctx, root, use, evidence)

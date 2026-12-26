@@ -40,6 +40,8 @@ func (q *enrichmentJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask
 func (j *enrichmentJobs) Get(id string) (*api.WorkerTask, bool) {
 	return j.task, j.task != nil && id == j.task.ID
 }
+func (*enrichmentJobs) CheckFolder(context.Context, string) error { return nil }
+
 func (j *enrichmentJobs) ReviewsWorker(context.Context, *api.WorkerTask) (bool, error) {
 	return j.reviewer, j.reviewErr
 }

@@ -32,6 +32,7 @@ var workerWorkspaceLog = observability.LazyComponent("worker_workspace")
 // WorkerWorkspaceManager provisions isolated sandbox copies for write workers.
 type WorkerWorkspaceManager interface {
 	workerlane.BranchCreator
+	CheckFolder(context.Context, string) error
 	DiscardUnboundBranch(ctx context.Context, roots []projectroot.RootRef, activeID, jobID string, confirm func(context.Context) error) error
 	PublishSealedOverlayCheckpoint(ctx context.Context, sealed workspace.SealedOverlay) (string, error)
 	CheckpointCoordinator() (*recovery.Coordinator, error)
@@ -90,6 +91,18 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	stopPreparation()
 	b.changes.board(ctx, *task, task.ProjectID)
 	return task, nil
+}
+
+// CheckFolder validates the installation's current placement before handing
+// an already bound branch to a tool.
+func (b *BranchService) CheckFolder(ctx context.Context, root string) error {
+	b.mu.Lock()
+	ws := b.workerWorkspace
+	b.mu.Unlock()
+	if ws == nil {
+		return ErrWorkerBranchClaimFailed
+	}
+	return ws.CheckFolder(ctx, root)
 }
 
 // ReviewsWorker reports a read job that reviews a sealed result: it runs in

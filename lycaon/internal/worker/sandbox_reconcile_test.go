@@ -85,7 +85,7 @@ func TestSettlementWithoutDisposalEvidence(t *testing.T) {
 				}
 				testutil.FailErr(t, "release runtime", f.manager.SettleBranchRuntime(ctx, root, nil))
 				f.reconcileAttachedProject(t)
-				changes, err := workspace.InspectBranch(ctx, got.WorkspaceRoot, workspace.ReviewBranch, workspace.BranchEvidence{})
+				changes, err := workspace.InspectBranch(ctx, got.WorkspaceRoot, workspace.ReviewBranch, workspace.BranchEvidence{StateRoot: got.WorkspaceStateRoot})
 				if err != nil || len(changes.Paths) != 0 {
 					t.Fatalf("reopen: paths=%v err=%v", changes.Paths, err)
 				}

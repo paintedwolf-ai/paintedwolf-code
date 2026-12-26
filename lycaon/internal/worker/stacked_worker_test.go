@@ -98,7 +98,7 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 	child := fixture.claimChild(t, parent.ID)
 	start, err := workspace.RoundStart(t.Context(), child.WorkspaceStateRoot, child.WorkspaceRoot)
 	testutil.FailErr(t, "bind child", err)
-	changes, err := workspace.InspectBranch(t.Context(), child.WorkspaceRoot, workspace.SettleBranch, workspace.BranchEvidence{StartCheckpointID: start})
+	changes, err := workspace.InspectBranch(t.Context(), child.WorkspaceRoot, workspace.SettleBranch, workspace.BranchEvidence{StateRoot: child.WorkspaceStateRoot, StartCheckpointID: start})
 	if err != nil || len(changes.Paths) != 0 {
 		t.Fatalf("counted the parent as child work: %v, %v", changes.Paths, err)
 	}

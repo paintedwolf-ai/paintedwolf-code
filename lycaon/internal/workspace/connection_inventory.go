@@ -16,9 +16,10 @@ import (
 // Each directory identifies one set of records. A name alone can occur
 // under more than one project, including during a change of active root.
 type connectionInventory struct {
-	dirs  map[string]connectionSet
-	roots []folderAnchor
-	prior map[string]bool
+	dirs    map[string]connectionSet
+	roots   []folderAnchor
+	prior   map[string]bool
+	offline map[string]*deferredWorker
 }
 
 type connectionSet struct {
@@ -31,7 +32,7 @@ type connectionSet struct {
 type connectionState struct {
 	owner   string
 	settled bool
-	offline bool
+	waiting map[string]bool
 }
 
 func (idx *connectionInventory) load(dir string) ([]adapter.RecordedConnection, error) {
@@ -160,7 +161,7 @@ func (idx *connectionInventory) settle(ctx context.Context, coord *recovery.Coor
 		}
 		for _, rec := range set.records {
 			state := set.states[rec]
-			if state.settled || state.offline || state.owner != "" || !filepath.IsAbs(rec.MountPath) {
+			if state.settled || len(state.waiting) != 0 || state.owner != "" || !filepath.IsAbs(rec.MountPath) {
 				continue
 			}
 			if root != "" {
@@ -239,7 +240,7 @@ func (c *startupConnections) discover(ctx context.Context, branchRoot string, co
 	idx.prior = make(map[string]bool)
 	var views []discoveredView
 	var refused []recovery.WorkerRuntimeReport
-	offline := make(map[string]bool)
+	idx.offline = make(map[string]*deferredWorker)
 	reject := func(id string, err error) {
 		report := recovery.WorkerRuntimeReport{
 			WorkerID: id, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
@@ -251,7 +252,6 @@ func (c *startupConnections) discover(ctx context.Context, branchRoot string, co
 		idx.prior[tree.JobID] = true
 		view, ok, err := recordedViewForBranch(coord, filepath.Dir(branchRoot), tree.JobID, tree.Root, idx.load)
 		if errors.Is(err, ErrBranchVolumeUnavailable) {
-			offline[tree.Root] = true
 			report := recovery.WorkerRuntimeReport{
 				WorkerID: tree.JobID, Disposition: recovery.RuntimeUnresolved, Reason: recovery.ReasonVolumeUnavailable,
 				Err: errors.Join(err, idx.keepOffline(coord, tree)),
@@ -297,7 +297,7 @@ func (c *startupConnections) discover(ctx context.Context, branchRoot string, co
 		c.pending[filepath.Clean(found.root)] = found
 	}
 	for _, tree := range trees {
-		if offline[tree.Root] {
+		if idx.offline[tree.Root] != nil {
 			continue
 		}
 		if err := idx.held(tree.Root); err != nil {
@@ -316,33 +316,4 @@ func (c *startupConnections) discover(ctx context.Context, branchRoot string, co
 		}
 	}
 	return views, refused, nil
-}
-
-// Missing media prevents matching a mount to the layout. Neither a view
-// named by its records nor a connection targeting that tree is an orphan.
-func (idx *connectionInventory) keepOffline(coord *recovery.Coordinator, tree JobTree) error {
-	views := map[string]bool{tree.JobID: true}
-	journal, err := coord.LoadWorkerJournal(tree.JobID)
-	if err == nil {
-		views[journal.ViewID] = true
-	} else if errors.Is(err, os.ErrNotExist) {
-		err = nil
-	}
-	mounts, mountErr := coord.ListMountIdentities(tree.JobID)
-	for _, mount := range mounts {
-		views[mount.ViewID] = true
-	}
-	err = errors.Join(err, mountErr)
-	for dir, set := range idx.dirs {
-		unknown := err != nil && filepath.Base(filepath.Dir(dir)) == tree.ProjectKey
-		for _, rec := range set.records {
-			_, targets := relativeAddress(tree.Root, rec.MountPath)
-			if unknown || targets || views[rec.ViewID] || views[filepath.Base(dir)] {
-				state := set.states[rec]
-				state.offline = true
-				set.states[rec] = state
-			}
-		}
-	}
-	return err
 }

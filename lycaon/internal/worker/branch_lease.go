@@ -139,6 +139,14 @@ func ensureWorkerBranch(ctx context.Context, stateRoot string, task *api.WorkerT
 	if err != nil {
 		return nil, BranchEnsureReport{}, err
 	}
+	if ws == nil {
+		release()
+		return nil, BranchEnsureReport{}, ErrWorkerBranchUnavailable
+	}
+	if err := ws.CheckFolder(ctx, root); err != nil {
+		release()
+		return nil, BranchEnsureReport{}, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnavailable, task.ID, err)
+	}
 	if workspace.BranchTreePresent(root) {
 		workspace.TouchBranchUse(stateRoot, root)
 		return &BranchLease{Root: root, release: release}, BranchEnsureReport{Rebuilt: false}, nil

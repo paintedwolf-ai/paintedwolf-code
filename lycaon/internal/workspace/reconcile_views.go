@@ -19,8 +19,9 @@ const adapterRuntimeDirName = ".adapter"
 
 // discoveredView joins a recorded view to the branch it serves, when one exists.
 type discoveredView struct {
-	view recovery.RecordedView
-	root string
+	view         recovery.RecordedView
+	root         string
+	materialized bool
 }
 
 var errMissingIdentity = errors.New("worker view identity is unavailable")
@@ -182,9 +183,16 @@ func (c *startupConnections) recoverFolder(ctx context.Context, stateRoot string
 	}
 	report := coord.RecoverWorkerRuntime(ctx, v.WorkerID)
 	if report.Deletable() {
-		set := c.index.dirs[filepath.Clean(v.RuntimeViewDir)]
-		for _, rec := range v.Connections {
-			set.confirm(rec)
+		for _, set := range c.index.dirs {
+			for rec, state := range set.states {
+				if state.owner == found.root {
+					set.confirm(rec)
+				}
+			}
+		}
+		if found.materialized {
+			delete(c.pending, filepath.Clean(found.root))
+			return report
 		}
 		if err := markBranchNeedsRebuild(stateRoot, found.root); err != nil {
 			report.Disposition, report.Reason, report.Err = recovery.RuntimeUnresolved, recovery.ReasonSalvageFailed, err
@@ -238,7 +246,7 @@ func (m *Manager) SettleBranchRuntime(ctx context.Context, root string, publish 
 
 func (m *Manager) settleBranchRuntime(ctx context.Context, root string, removal *Binding, publish func()) error {
 	jobID := BranchName(root)
-	if err := m.checkFolder(ctx, root); err != nil {
+	if err := m.CheckFolder(ctx, root); err != nil {
 		return err
 	}
 	// A previous process's view cannot be published through this manager.

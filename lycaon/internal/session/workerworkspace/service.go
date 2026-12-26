@@ -24,6 +24,7 @@ type Tasks interface {
 	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
 }
 type Branches interface {
+	CheckFolder(context.Context, string) error
 	ClaimWorkerBranch(context.Context, string) (*api.WorkerTask, error)
 	// ReviewsWorker reports a read job that reviews a sealed result.
 	ReviewsWorker(context.Context, *api.WorkerTask) (bool, error)

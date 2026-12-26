@@ -77,9 +77,13 @@ func (m *JobMeta) markSettled() {
 	m.SnapshotComplete, m.Settled = false, true
 }
 
+// CheckFolder verifies the volume and accounts for earlier writers.
 // A folder may change hands only after discovery accounts for every
 // connection at that address, even one not attributed to the worker.
-func (m *Manager) checkFolder(ctx context.Context, root string) error {
+func (m *Manager) CheckFolder(ctx context.Context, root string) error {
+	if err := BranchVolumeAvailable(m.stateRoot, root); err != nil {
+		return err
+	}
 	c := &m.connections
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -95,7 +99,15 @@ func (m *Manager) checkFolder(ctx context.Context, root string) error {
 		}
 		return idx.held(root)
 	}
-	root = filepath.Clean(root)
+	return c.check(ctx, m, filepath.Clean(root))
+}
+
+func (c *startupConnections) check(ctx context.Context, m *Manager, root string) error {
+	if c.index.offline[root] != nil {
+		if err := c.resume(ctx, m, root); err != nil {
+			return errors.Join(ErrBranchRetained, err)
+		}
+	}
 	found, pending := c.pending[root]
 	if !pending && c.index.held(root) == nil {
 		return nil

@@ -53,6 +53,10 @@ type faultWorkspaces struct {
 	evicted   []string
 }
 
+func (w *faultWorkspaces) CheckFolder(ctx context.Context, root string) error {
+	return w.inner.CheckFolder(ctx, root)
+}
+
 func (w *faultWorkspaces) DiscardUnboundBranch(ctx context.Context, roots []projectroot.RootRef, activeID, jobID string, confirm func(context.Context) error) error {
 	return w.inner.DiscardUnboundBranch(ctx, roots, activeID, jobID, confirm)
 }
