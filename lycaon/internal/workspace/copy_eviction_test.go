@@ -101,3 +101,47 @@ func TestEvictionAccountsForThePreparedCopy(t *testing.T) {
 		})
 	}
 }
+
+func TestReleasePreservesTreeUntilItCanBeRemoved(t *testing.T) {
+	for _, change := range []string{"mode", "distinct names", "unchanged"} {
+		t.Run(change, func(t *testing.T) {
+			ctx, source := t.Context(), materializedSource(t)
+			mgr := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
+			if change == "unchanged" {
+				testutil.FailErr(t, "set source mode", os.Chmod(filepath.Join(source, "kept"), 0o555))
+				t.Cleanup(func() { _ = os.Chmod(filepath.Join(source, "kept"), 0o755) })
+			}
+			b, err := mgr.CreateWorkerWorkspace(ctx, source, "copy")
+			testutil.FailErr(t, "prepare copy", err)
+			dir := filepath.Join(b.Root, "kept")
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+			switch change {
+			case "mode":
+				testutil.FailErr(t, "remove write access", os.Chmod(dir, 0o555))
+			case "distinct names":
+				for _, root := range []string{b.Root, source} {
+					testutil.FailErr(t, "save z", os.WriteFile(filepath.Join(root, "z"), []byte("saved"), 0o644))
+				}
+				testutil.FailErr(t, "add distinct name", os.WriteFile(filepath.Join(b.Root, " z"), []byte("unpublished"), 0o644))
+			}
+			err = mgr.DestroyWorkerWorkspace(ctx, b)
+			if change == "unchanged" {
+				testutil.FailErr(t, "release unmodified copy", err)
+				if _, err := os.Lstat(b.Root); !os.IsNotExist(err) {
+					t.Fatalf("clean copy remained: %v", err)
+				}
+				return
+			}
+			if change == "mode" {
+				if info, statErr := os.Stat(dir); statErr != nil || info.Mode().Perm() != 0o555 {
+					t.Fatalf("release %v changed the protected directory: %v %v", err, info, statErr)
+				}
+			} else if body, readErr := os.ReadFile(filepath.Join(b.Root, " z")); readErr != nil || string(body) != "unpublished" {
+				t.Fatalf("release %v lost a distinct file: %q %v", err, body, readErr)
+			}
+			if !errors.Is(err, ErrBranchRetained) {
+				t.Fatalf("release with an unsaved change: %v", err)
+			}
+		})
+	}
+}
