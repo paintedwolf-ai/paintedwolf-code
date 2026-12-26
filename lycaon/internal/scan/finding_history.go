@@ -111,12 +111,14 @@ func (s *FindingStore) FixedFindingsSince(ctx context.Context, canonicalPath, sc
 	out := make([]api.SecurityFinding, 0, len(rows))
 	for i := len(rows) - 1; i >= 0; i-- {
 		var finding api.SecurityFinding
-		if err := json.Unmarshal([]byte(rows[i].FindingJson), &finding); err != nil {
-			continue
+		if err := decodeStored(rows[i].ScanID, "fixed finding", rows[i].FindingJson, &finding); err != nil {
+			return nil, err
 		}
-		if at, err := db.ParseTime(rows[i].ObservedAt); err == nil {
-			finding.History = &api.SecurityFindingHistory{IntroducedAt: at, IntroducedSnapshotID: rows[i].SnapshotID, IntroducedScanID: rows[i].ScanID}
+		at, err := db.ParseTime(rows[i].ObservedAt)
+		if err != nil {
+			return nil, unreadable(rows[i].ScanID, "time of a fixed finding", err)
 		}
+		finding.History = &api.SecurityFindingHistory{IntroducedAt: at, IntroducedSnapshotID: rows[i].SnapshotID, IntroducedScanID: rows[i].ScanID}
 		out = append(out, finding)
 	}
 	return out, nil
@@ -136,11 +138,11 @@ func (s *FindingStore) attachFindingHistory(ctx context.Context, canonicalPath, 
 	for _, row := range rows {
 		at, ok := row.IntroducedAt.(string)
 		if !ok {
-			continue
+			return unreadable(row.ScanID, "time of a new finding", fmt.Errorf("stored as %T", row.IntroducedAt))
 		}
 		when, err := db.ParseTime(at)
 		if err != nil {
-			continue
+			return unreadable(row.ScanID, "time of a new finding", err)
 		}
 		byFingerprint[row.Fingerprint] = api.SecurityFindingHistory{
 			IntroducedAt: when, IntroducedSnapshotID: row.SnapshotID, IntroducedScanID: row.ScanID,
@@ -218,7 +220,7 @@ func (s *FindingStore) IntroducedSince(ctx context.Context, canonicalPath string
 	for _, row := range rows {
 		var finding api.SecurityFinding
 		if err := json.Unmarshal([]byte(row.FindingJson), &finding); err != nil {
-			continue
+			return 0, fmt.Errorf("new finding %s: %w: %w", row.Fingerprint, ErrUnreadable, err)
 		}
 		// Lower rank is more severe.
 		if api.FindingLevelRank(finding.Level) <= api.FindingLevelRank(minLevel) {

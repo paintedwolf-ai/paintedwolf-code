@@ -10,6 +10,8 @@ import (
 
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestHandleSearchExportJSONLAcrossProjects(t *testing.T) {
@@ -68,8 +70,9 @@ func TestHandleSearchExportSARIFRequiresScanScope(t *testing.T) {
 
 func TestHandleSearchExportSARIFScanScoped(t *testing.T) {
 	sqlDB, srv := contractfixture.NewSearchExportServer(t)
+	testdbseed.InsertScan(t, sqlDB, "exported", api.CodeScanStatusComplete)
 	contractfixture.SeedSearchRow(t, sqlDB, search.IndexRow{
-		ID: "scan-1", ProjectID: "proj-a", Source: search.SourceFinding, HitKind: search.HitKindFinding,
+		ID: "scan-1", ProjectID: "proj-a", Source: search.SourceFinding, HitKind: search.HitKindFinding, SourceRef: "exported",
 		Kind: "scan", Shape: "artifact", Handle: "opengrep:test", Path: "src/a.go", Line: 4,
 		Snippet: "scan export finding", TS: contractfixture.FormatSearchTS(time.Now().UTC()),
 	})

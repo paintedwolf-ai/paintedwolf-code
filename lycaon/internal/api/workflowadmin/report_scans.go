@@ -38,7 +38,9 @@ func summarizeScans(scans []wire.CodeScan) ([]report.ReportScanRow, []report.Rep
 		summary.Stored += len(cs.Findings)
 		summary.Ignored += len(cs.Ignored)
 		summary.Merged += cs.FindingsMerged
-		summary.Scanners = appendScanner(summary.Scanners, cs)
+		if cs.Status == wire.CodeScanStatusComplete {
+			summary.Scanners = appendScanner(summary.Scanners, cs)
+		}
 		summary.Executions = append(summary.Executions, report.ReportScanExecution{ID: cs.ID, Scanner: cs.ScannerID, Status: string(cs.Status), Coverage: string(cs.CoverageStatus), Error: cs.Error})
 		for level, count := range cs.FindingsByLevel {
 			summary.ByLevel[level] += count

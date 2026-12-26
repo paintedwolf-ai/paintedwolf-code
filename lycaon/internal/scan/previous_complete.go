@@ -20,15 +20,12 @@ func (s *ReadStore) PreviousComplete(ctx context.Context, latest api.CodeScan) (
 	if err != nil {
 		return nil, err
 	}
-	scans := codeScansFromRows(rows)
-	for index := range scans {
-		if err := hydrateScanFacts(ctx, s.tx.db, &scans[index]); err != nil {
+	seenLatest := false
+	for _, row := range rows {
+		candidate, err := scanStateFromRow(row)
+		if err != nil {
 			return nil, err
 		}
-	}
-	seenLatest := false
-	for index := range scans {
-		candidate := &scans[index]
 		if !seenLatest {
 			seenLatest = candidate.ID == latest.ID
 			continue
@@ -43,13 +40,16 @@ func (s *ReadStore) PreviousComplete(ctx context.Context, latest api.CodeScan) (
 		} else if candidate.CanonicalPath != latest.CanonicalPath {
 			continue
 		}
+		if err := hydrateScanFacts(ctx, s.tx.db, candidate); err != nil {
+			return nil, err
+		}
 		if candidate.ScannerID != latest.ScannerID ||
 			candidate.ExecutionFingerprint != latest.ExecutionFingerprint ||
 			candidate.FingerprintScheme != latest.FingerprintScheme ||
 			!candidate.CoverageStatus.IsEstablishesAbsence() || candidate.FindingSetID == "" {
 			continue
 		}
-		return s.hydrateScan(ctx, candidate)
+		return s.scanFromRow(ctx, row)
 	}
 	return nil, nil
 }

@@ -10,7 +10,6 @@ import (
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
-	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -134,19 +133,19 @@ func (r *Runner) runScanner(ctx context.Context, job *api.CodeScan, req scanbase
 	return scanner.Run(ctx, req)
 }
 
-func (r *Runner) ingestScanResult(ctx context.Context, job *api.CodeScan, result *scanoutput.Result, contract scancatalog.ScannerContract) bool {
+func (r *Runner) ingestScanResult(ctx context.Context, job *api.CodeScan, result *scanoutput.Result, contract scancatalog.ScannerContract) ([]api.SecurityFinding, bool) {
 	if err := r.ignores.SaveSecretIdentities(ctx, job.ID, result); err != nil {
 		r.failWithCode(ctx, job, scanbase.FailureIngest, err)
-		return false
+		return nil, false
 	}
 	if r.Ingester == nil {
-		return true
+		return result.Findings, true
 	}
 	var touchedPaths []string
 	landed, err := r.runs.LandedChangeForScan(ctx, job.ID)
 	if err != nil {
 		r.failWithCode(ctx, job, scanbase.FailureIngest, err)
-		return false
+		return nil, false
 	}
 	if landed != nil {
 		touchedPaths = landed.ChangedPaths
@@ -173,15 +172,16 @@ func (r *Runner) ingestScanResult(ctx context.Context, job *api.CodeScan, result
 	})
 	if err != nil {
 		r.fail(ctx, job, err)
-		return false
+		return nil, false
+	}
+	findings, err := scanbase.IngestedFindings(rec)
+	if err != nil {
+		r.failWithCode(ctx, job, scanbase.FailureIngest, err)
+		return nil, false
 	}
 	if err := r.findings.SaveIngest(ctx, job.ID, rec); err != nil {
 		r.failWithCode(ctx, job, scanbase.FailureIngest, err)
-		return false
+		return nil, false
 	}
-	if err := search.ProjectScanComplete(ctx, r.database, job.ID); err != nil {
-		r.failWithCode(ctx, job, scanbase.FailureIngest, err)
-		return false
-	}
-	return true
+	return findings, true
 }

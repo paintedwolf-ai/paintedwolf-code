@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -48,6 +49,15 @@ type IngestMeta struct {
 // ScanResultIngester persists normalized findings and projects budgeted guidance.
 type ScanResultIngester interface {
 	Ingest(ctx context.Context, source ScanSource, result *scanoutput.Result, meta IngestMeta) (evidence.Record, error)
+}
+
+// IngestedFindings returns the findings that an ingester kept in its record.
+func IngestedFindings(rec evidence.Record) ([]api.SecurityFinding, error) {
+	findings, ok := rec.Artifacts["findings"].([]api.SecurityFinding)
+	if !ok {
+		return nil, errors.New("scan ingest record has no findings")
+	}
+	return findings, nil
 }
 
 // BuildEngineProof records scanner completion evidence.

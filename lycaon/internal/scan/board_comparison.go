@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -33,12 +34,20 @@ func refreshBoardComparisons(ctx context.Context, q *db.Queries, scanID string) 
 			return err
 		}
 		members := make([]api.CodeScan, 0, len(rows))
+		unreadableAssessment := false
 		for _, row := range rows {
 			member, err := scanMetadata(row)
+			if errors.Is(err, ErrUnreadable) {
+				unreadableAssessment = true
+				break
+			}
 			if err != nil {
 				return err
 			}
 			members = append(members, member)
+		}
+		if unreadableAssessment {
+			continue
 		}
 		var required []string
 		if err := json.Unmarshal([]byte(assessment.RequiredScannersJson), &required); err != nil {

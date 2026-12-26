@@ -83,7 +83,9 @@ func (st *compileState) storeWhere(builder *storeQueryBuilder, expression string
 	if expression != "1" {
 		where = append(where, expression)
 	}
-	if !st.includeFindings {
+	if st.includeFindings {
+		where = append(where, ReportedRowPredicate)
+	} else {
 		where = append(where, "e.hit_kind != ?")
 		builder.whereArgs = append(builder.whereArgs, HitKindFinding)
 	}

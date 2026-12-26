@@ -89,6 +89,8 @@ func (r *Runner) failTerminal(ctx context.Context, job *api.CodeScan, cause erro
 	job.Error = cause.Error()
 	job.FailureCode = scanbase.FailureSourceUnavailable
 	job.CoverageStatus = api.ScanCoverageUnavailable
+	now := time.Now().UTC()
+	job.CompletedAt = &now
 	r.notifyTerminal(ctx, job)
 }
 
@@ -119,6 +121,8 @@ func (r *Runner) failWithCode(ctx context.Context, job *api.CodeScan, code strin
 	job.Error = cause.Error()
 	job.FailureCode = code
 	job.CoverageStatus = api.ScanCoverageUnavailable
+	now := time.Now().UTC()
+	job.CompletedAt = &now
 	r.notifyTerminal(ctx, job)
 }
 

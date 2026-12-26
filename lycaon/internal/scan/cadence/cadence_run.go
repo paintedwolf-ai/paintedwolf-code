@@ -3,7 +3,6 @@ package cadence
 import (
 	"context"
 	"log/slog"
-	"sort"
 	"sync"
 	"time"
 
@@ -75,21 +74,12 @@ func (c *Service) Run(ctx context.Context) error {
 
 func (d rootDispatcher) dueRoots(ctx context.Context) []string {
 	reconcileUnavailable(ctx, d.c)
-	due, err := d.c.series.ListDueSeries(ctx, nowUTC(d.c))
+	roots, err := d.c.series.DueRoots(ctx, nowUTC(d.c))
 	if err != nil {
 		slog.WarnContext(ctx, "scan cadence list due", "error", err)
 		return nil
 	}
-	roots := make(map[string]struct{}, len(due))
-	for _, row := range due {
-		roots[row.CanonicalPath] = struct{}{}
-	}
-	ordered := make([]string, 0, len(roots))
-	for root := range roots {
-		ordered = append(ordered, root)
-	}
-	sort.Strings(ordered)
-	return ordered
+	return roots
 }
 
 func (d rootDispatcher) nextWake(ctx context.Context, recovery time.Duration) time.Duration {

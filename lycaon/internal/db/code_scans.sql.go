@@ -148,41 +148,6 @@ func (q *Queries) BindScanWorkflowRun(ctx context.Context, arg BindScanWorkflowR
 	return result.RowsAffected()
 }
 
-const cancelPendingScans = `-- name: CancelPendingScans :many
-UPDATE code_scans
-SET status = 'canceled', error = ?1, completed_at = ?2
-WHERE status = 'pending'
-RETURNING id
-`
-
-type CancelPendingScansParams struct {
-	Error       sql.NullString `json:"error"`
-	CompletedAt sql.NullString `json:"completed_at"`
-}
-
-func (q *Queries) CancelPendingScans(ctx context.Context, arg CancelPendingScansParams) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, cancelPendingScans, arg.Error, arg.CompletedAt)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const claimPendingScan = `-- name: ClaimPendingScan :execrows
 UPDATE code_scans
 SET status = 'running', claimed_by = ?1, claim_token = ?2,
@@ -277,12 +242,38 @@ func (q *Queries) DeleteWorkflowScanBindings(ctx context.Context, scanID string)
 	return err
 }
 
+const endPendingScan = `-- name: EndPendingScan :execrows
+UPDATE code_scans
+SET status = ?1, error = ?2, completed_at = ?3
+WHERE id = ?4 AND status = 'pending'
+`
+
+type EndPendingScanParams struct {
+	Status      string         `json:"status"`
+	Error       sql.NullString `json:"error"`
+	CompletedAt sql.NullString `json:"completed_at"`
+	ID          string         `json:"id"`
+}
+
+func (q *Queries) EndPendingScan(ctx context.Context, arg EndPendingScanParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, endPendingScan,
+		arg.Status,
+		arg.Error,
+		arg.CompletedAt,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const failExpiredScanClaim = `-- name: FailExpiredScanClaim :execrows
 UPDATE code_scans
 SET status = 'failed', error = ?1, completed_at = ?2,
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
 WHERE id = ?3 AND status = 'running'
-  AND lease_expires_at < ?4
+  AND (lease_expires_at < ?4 OR julianday(lease_expires_at) IS NULL)
 `
 
 type FailExpiredScanClaimParams struct {
@@ -1135,13 +1126,55 @@ func (q *Queries) ListAssessmentScanBindings(ctx context.Context, assessmentIds 
 	return items, nil
 }
 
+const listClaimableScans = `-- name: ListClaimableScans :many
+SELECT id, scanner_id FROM code_scans
+WHERE status = 'pending'
+  AND source_snapshot_id !=
+    -- codegen:ScanSourceSnapshot=warming:start
+    'warming'
+    -- codegen:ScanSourceSnapshot=warming:end
+ORDER BY created_at, rowid
+`
+
+type ListClaimableScansRow struct {
+	ID        string         `json:"id"`
+	ScannerID sql.NullString `json:"scanner_id"`
+}
+
+// Scanners the catalog declares claim_last wait behind every other pending
+// scan: the runner asks for the oldest scan outside them first.
+func (q *Queries) ListClaimableScans(ctx context.Context) ([]ListClaimableScansRow, error) {
+	rows, err := q.db.QueryContext(ctx, listClaimableScans)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListClaimableScansRow
+	for rows.Next() {
+		var i ListClaimableScansRow
+		if err := rows.Scan(&i.ID, &i.ScannerID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listExpiredScanIDs = `-- name: ListExpiredScanIDs :many
 SELECT id FROM code_scans
 WHERE status = 'running' AND lease_expires_at IS NOT NULL
-  AND lease_expires_at < ?1
+  AND (lease_expires_at < ?1 OR julianday(lease_expires_at) IS NULL)
 ORDER BY created_at, id
 `
 
+// A live scan renews its lease before this sweep, so one that is no time
+// belongs to nobody.
 func (q *Queries) ListExpiredScanIDs(ctx context.Context, expiredBefore sql.NullString) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listExpiredScanIDs, expiredBefore)
 	if err != nil {
@@ -1165,10 +1198,8 @@ func (q *Queries) ListExpiredScanIDs(ctx context.Context, expiredBefore sql.Null
 	return items, nil
 }
 
-const listOpenScans = `-- name: ListOpenScans :many
-SELECT id, canonical_path, categories_json, scanner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at, status, result_json, created_at,
-       delegation_id, head_sha, source_snapshot_id, replacement_scan_id, trigger, completed_at, paths_json, reuse_key, error,
-       guidance_json, ingest_json, runtime_json, progress_json, delta_json, started_at, long_running_at
+const listOpenScanIDs = `-- name: ListOpenScanIDs :many
+SELECT id
 FROM code_scans
 WHERE status IN (
     -- codegen:CodeScanStatus.active:start
@@ -1178,48 +1209,48 @@ WHERE status IN (
 ORDER BY created_at, rowid
 `
 
-func (q *Queries) ListOpenScans(ctx context.Context) ([]CodeScans, error) {
-	rows, err := q.db.QueryContext(ctx, listOpenScans)
+func (q *Queries) ListOpenScanIDs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listOpenScanIDs)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []CodeScans
+	var items []string
 	for rows.Next() {
-		var i CodeScans
-		if err := rows.Scan(
-			&i.ID,
-			&i.CanonicalPath,
-			&i.CategoriesJson,
-			&i.ScannerID,
-			&i.ClaimedBy,
-			&i.ClaimToken,
-			&i.Attempt,
-			&i.HeartbeatAt,
-			&i.LeaseExpiresAt,
-			&i.Status,
-			&i.ResultJson,
-			&i.CreatedAt,
-			&i.DelegationID,
-			&i.HeadSha,
-			&i.SourceSnapshotID,
-			&i.ReplacementScanID,
-			&i.Trigger,
-			&i.CompletedAt,
-			&i.PathsJson,
-			&i.ReuseKey,
-			&i.Error,
-			&i.GuidanceJson,
-			&i.IngestJson,
-			&i.RuntimeJson,
-			&i.ProgressJson,
-			&i.DeltaJson,
-			&i.StartedAt,
-			&i.LongRunningAt,
-		); err != nil {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingScanIDs = `-- name: ListPendingScanIDs :many
+SELECT id FROM code_scans
+WHERE status = 'pending'
+ORDER BY created_at, rowid
+`
+
+func (q *Queries) ListPendingScanIDs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingScanIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -1463,26 +1494,6 @@ func (q *Queries) ListScansByWorkflowRunID(ctx context.Context, workflowRunID st
 	return items, nil
 }
 
-const markPendingScanFailed = `-- name: MarkPendingScanFailed :execrows
-UPDATE code_scans
-SET status = 'failed', error = ?1, completed_at = ?2
-WHERE id = ?3 AND status = 'pending'
-`
-
-type MarkPendingScanFailedParams struct {
-	Error       sql.NullString `json:"error"`
-	CompletedAt sql.NullString `json:"completed_at"`
-	ID          string         `json:"id"`
-}
-
-func (q *Queries) MarkPendingScanFailed(ctx context.Context, arg MarkPendingScanFailedParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, markPendingScanFailed, arg.Error, arg.CompletedAt, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const markPendingScanSuperseded = `-- name: MarkPendingScanSuperseded :execrows
 UPDATE code_scans
 SET status = 'superseded', error = ?1,
@@ -1614,55 +1625,6 @@ func (q *Queries) MarkWorkflowScanTerminalNotified(ctx context.Context, arg Mark
 	return err
 }
 
-const nextPendingScanID = `-- name: NextPendingScanID :one
-SELECT id FROM code_scans
-WHERE status = 'pending'
-  AND source_snapshot_id !=
-    -- codegen:ScanSourceSnapshot=warming:start
-    'warming'
-    -- codegen:ScanSourceSnapshot=warming:end
-ORDER BY created_at
-LIMIT 1
-`
-
-func (q *Queries) NextPendingScanID(ctx context.Context) (string, error) {
-	row := q.db.QueryRowContext(ctx, nextPendingScanID)
-	var id string
-	err := row.Scan(&id)
-	return id, err
-}
-
-const nextPendingScanIDExcept = `-- name: NextPendingScanIDExcept :one
-SELECT id FROM code_scans
-WHERE status = 'pending'
-  AND source_snapshot_id !=
-    -- codegen:ScanSourceSnapshot=warming:start
-    'warming'
-    -- codegen:ScanSourceSnapshot=warming:end
-  AND (scanner_id IS NULL OR scanner_id NOT IN (/*SLICE:claim_last_scanner_ids*/?))
-ORDER BY created_at
-LIMIT 1
-`
-
-// Scanners the catalog declares claim_last wait behind every other pending
-// scan: the runner asks for the oldest scan outside them first.
-func (q *Queries) NextPendingScanIDExcept(ctx context.Context, claimLastScannerIds []sql.NullString) (string, error) {
-	query := nextPendingScanIDExcept
-	var queryParams []interface{}
-	if len(claimLastScannerIds) > 0 {
-		for _, v := range claimLastScannerIds {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:claim_last_scanner_ids*/?", strings.Repeat(",?", len(claimLastScannerIds))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:claim_last_scanner_ids*/?", "NULL", 1)
-	}
-	row := q.db.QueryRowContext(ctx, query, queryParams...)
-	var id string
-	err := row.Scan(&id)
-	return id, err
-}
-
 const nextScanLeaseExpiry = `-- name: NextScanLeaseExpiry :one
 SELECT CAST(COALESCE(MIN(lease_expires_at), '') AS TEXT) FROM code_scans
 WHERE status = 'running' AND lease_expires_at IS NOT NULL
@@ -1764,6 +1726,67 @@ func (q *Queries) RenewScanClaim(ctx context.Context, arg RenewScanClaimParams) 
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const replaceScanRunTarget = `-- name: ReplaceScanRunTarget :exec
+UPDATE scan_run_facts
+SET target_paths_json = ?1,
+    deleted_paths_json = ?2,
+    execution_manifest_json = ?3
+WHERE scan_id = ?4
+`
+
+type ReplaceScanRunTargetParams struct {
+	TargetPathsJson       string `json:"target_paths_json"`
+	DeletedPathsJson      string `json:"deleted_paths_json"`
+	ExecutionManifestJson string `json:"execution_manifest_json"`
+	ScanID                string `json:"scan_id"`
+}
+
+func (q *Queries) ReplaceScanRunTarget(ctx context.Context, arg ReplaceScanRunTargetParams) error {
+	_, err := q.db.ExecContext(ctx, replaceScanRunTarget,
+		arg.TargetPathsJson,
+		arg.DeletedPathsJson,
+		arg.ExecutionManifestJson,
+		arg.ScanID,
+	)
+	return err
+}
+
+const replaceScanState = `-- name: ReplaceScanState :exec
+UPDATE code_scans
+SET categories_json = ?1, runtime_json = ?2,
+    progress_json = ?3, created_at = ?4,
+    started_at = ?5, long_running_at = ?6,
+    heartbeat_at = ?7, lease_expires_at = ?8
+WHERE id = ?9
+`
+
+type ReplaceScanStateParams struct {
+	CategoriesJson string         `json:"categories_json"`
+	RuntimeJson    string         `json:"runtime_json"`
+	ProgressJson   string         `json:"progress_json"`
+	CreatedAt      string         `json:"created_at"`
+	StartedAt      sql.NullString `json:"started_at"`
+	LongRunningAt  sql.NullString `json:"long_running_at"`
+	HeartbeatAt    sql.NullString `json:"heartbeat_at"`
+	LeaseExpiresAt sql.NullString `json:"lease_expires_at"`
+	ID             string         `json:"id"`
+}
+
+func (q *Queries) ReplaceScanState(ctx context.Context, arg ReplaceScanStateParams) error {
+	_, err := q.db.ExecContext(ctx, replaceScanState,
+		arg.CategoriesJson,
+		arg.RuntimeJson,
+		arg.ProgressJson,
+		arg.CreatedAt,
+		arg.StartedAt,
+		arg.LongRunningAt,
+		arg.HeartbeatAt,
+		arg.LeaseExpiresAt,
+		arg.ID,
+	)
+	return err
 }
 
 const resolveCodeScanIDsByPrefix = `-- name: ResolveCodeScanIDsByPrefix :many

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/observability"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
@@ -33,7 +32,6 @@ type Runner struct {
 	runs     *scanbase.RunStore
 	findings *scanbase.FindingStore
 	ignores  *scanbase.IgnoreStore
-	database db.Handle
 	Registry scanbase.CodeScannerRegistry
 	Ingester scanbase.ScanResultIngester
 	Events   *events.Publisher
@@ -102,15 +100,8 @@ func (r *Runner) Preempt(ctx context.Context, scanID, reason string) {
 	if execution != nil {
 		return
 	}
-	won, err := r.runs.FinalizePendingFailure(ctx, scanID, PreemptedCode, reason)
-	if err != nil || !won {
-		if err != nil {
-			slog.WarnContext(ctx, "preempt pending scan", "scan_id", scanID, "error", err)
-		}
-		return
-	}
-	if rec, err := r.reads.Get(ctx, scanID); err == nil && rec != nil {
-		r.notifyTerminal(ctx, rec)
+	if err := r.endPending(ctx, scanID, PreemptedCode, reason); err != nil {
+		slog.WarnContext(ctx, "preempt pending scan", "scan_id", scanID, "error", err)
 	}
 }
 
@@ -158,7 +149,6 @@ func NewRunner(store *scanbase.SQLStore, reg scanbase.CodeScannerRegistry, inges
 		runner.runs = store.Runs
 		runner.findings = store.Findings
 		runner.ignores = store.Ignores
-		runner.database = store.DB()
 	}
 	return runner
 }
@@ -207,25 +197,20 @@ var scanWork = workcount.For("scan")
 func (r *Runner) serviceWork(ctx context.Context) error {
 	// Renew live claims before the expiry sweep after scheduling pauses.
 	r.renewActiveClaims(ctx)
-	if recovered, err := r.runs.RecoverExpiredClaims(ctx); err == nil {
-		for i := range recovered {
-			r.notifyTerminal(ctx, &recovered[i])
-		}
-	} else {
-		return err
+	recovered, recoverErr := r.runs.RecoverExpiredClaims(ctx)
+	for i := range recovered {
+		r.notifyTerminal(ctx, &recovered[i])
 	}
-	reconcileErr := r.reconcileTerminal(ctx)
+	reconcileErr := errors.Join(recoverErr, r.reconcileTerminal(ctx))
 	if r.Settings != nil && !r.Settings.Effective().Enabled {
 		canceled, err := r.runs.CancelPendingScans(ctx, scannersDisabledReason)
-		if err != nil {
-			return errors.Join(reconcileErr, err)
-		}
 		for i := range canceled {
 			r.notifyTerminal(ctx, &canceled[i])
 		}
-		return reconcileErr
+		return errors.Join(reconcileErr, err)
 	}
 	r.publishWarming(ctx)
+	var passedOver []string
 	for {
 		select {
 		case r.sem <- struct{}{}:
@@ -242,7 +227,13 @@ func (r *Runner) serviceWork(ctx context.Context) error {
 			<-r.sem
 			return errors.Join(reconcileErr, err)
 		}
-		scan, err := r.runs.ClaimNext(ctx)
+		scan, err := r.runs.ClaimNext(ctx, passedOver...)
+		if damaged, ok := unreadableScan(err); ok {
+			<-r.sem
+			passedOver = append(passedOver, damaged.ScanID)
+			reconcileErr = errors.Join(reconcileErr, r.endUnreadable(ctx, damaged))
+			continue
+		}
 		if errors.Is(err, scanbase.ErrNoPendingScans) {
 			<-r.sem
 			return reconcileErr

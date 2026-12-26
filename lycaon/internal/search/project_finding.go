@@ -9,6 +9,11 @@ import (
 const scanKind = "scan"
 const scanShape = "artifact"
 
+// ReportedRowPredicate admits a finding row only while its scan is complete.
+// Queries name evidence_index e.
+const ReportedRowPredicate = "(e.hit_kind != '" + HitKindFinding + "' OR EXISTS (SELECT 1 FROM code_scans reported_scan " +
+	"WHERE reported_scan.id = e.source_ref AND reported_scan.status = '" + string(api.CodeScanStatusComplete) + "'))"
+
 // ProjectScanFindings projects capped scan findings into evidence_index rows.
 func ProjectScanFindings(projectID, scanID string, findings []api.SecurityFinding, ts string) []IndexRow {
 	projectID = strings.TrimSpace(projectID)

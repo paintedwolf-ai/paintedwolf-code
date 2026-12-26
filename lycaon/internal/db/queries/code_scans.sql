@@ -69,10 +69,8 @@ WHERE canonical_path = ? AND status IN (
 )
 ORDER BY created_at;
 
--- name: ListOpenScans :many
-SELECT id, canonical_path, categories_json, scanner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at, status, result_json, created_at,
-       delegation_id, head_sha, source_snapshot_id, replacement_scan_id, trigger, completed_at, paths_json, reuse_key, error,
-       guidance_json, ingest_json, runtime_json, progress_json, delta_json, started_at, long_running_at
+-- name: ListOpenScanIDs :many
+SELECT id
 FROM code_scans
 WHERE status IN (
     -- codegen:CodeScanStatus.active:start
@@ -180,26 +178,19 @@ LIMIT 1;
 
 -- Scanners the catalog declares claim_last wait behind every other pending
 -- scan: the runner asks for the oldest scan outside them first.
--- name: NextPendingScanIDExcept :one
-SELECT id FROM code_scans
+-- name: ListClaimableScans :many
+SELECT id, scanner_id FROM code_scans
 WHERE status = 'pending'
   AND source_snapshot_id !=
     -- codegen:ScanSourceSnapshot=warming:start
     'warming'
     -- codegen:ScanSourceSnapshot=warming:end
-  AND (scanner_id IS NULL OR scanner_id NOT IN (sqlc.slice(claim_last_scanner_ids)))
-ORDER BY created_at
-LIMIT 1;
+ORDER BY created_at, rowid;
 
--- name: NextPendingScanID :one
+-- name: ListPendingScanIDs :many
 SELECT id FROM code_scans
 WHERE status = 'pending'
-  AND source_snapshot_id !=
-    -- codegen:ScanSourceSnapshot=warming:start
-    'warming'
-    -- codegen:ScanSourceSnapshot=warming:end
-ORDER BY created_at
-LIMIT 1;
+ORDER BY created_at, rowid;
 
 -- name: ClaimPendingScan :execrows
 UPDATE code_scans
@@ -237,10 +228,12 @@ SET long_running_at = sqlc.arg(long_running_at)
 WHERE id = sqlc.arg(id) AND status = 'running' AND claim_token = sqlc.arg(claim_token)
   AND long_running_at IS NULL;
 
+-- A live scan renews its lease before this sweep, so one that is no time
+-- belongs to nobody.
 -- name: ListExpiredScanIDs :many
 SELECT id FROM code_scans
 WHERE status = 'running' AND lease_expires_at IS NOT NULL
-  AND lease_expires_at < sqlc.arg(expired_before)
+  AND (lease_expires_at < sqlc.arg(expired_before) OR julianday(lease_expires_at) IS NULL)
 ORDER BY created_at, id;
 
 -- name: FailExpiredScanClaim :execrows
@@ -248,7 +241,7 @@ UPDATE code_scans
 SET status = 'failed', error = sqlc.arg(error), completed_at = sqlc.arg(completed_at),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
 WHERE id = sqlc.arg(id) AND status = 'running'
-  AND lease_expires_at < sqlc.arg(expired_before);
+  AND (lease_expires_at < sqlc.arg(expired_before) OR julianday(lease_expires_at) IS NULL);
 
 -- Claimed terminal transitions require the active running lease.
 
@@ -259,9 +252,9 @@ SET status = 'complete', result_json = sqlc.arg(result_json), completed_at = sql
 WHERE id = sqlc.arg(id) AND status = 'running'
   AND claim_token = sqlc.arg(claim_token);
 
--- name: MarkPendingScanFailed :execrows
+-- name: EndPendingScan :execrows
 UPDATE code_scans
-SET status = 'failed', error = sqlc.arg(error), completed_at = sqlc.arg(completed_at)
+SET status = sqlc.arg(status), error = sqlc.arg(error), completed_at = sqlc.arg(completed_at)
 WHERE id = sqlc.arg(id) AND status = 'pending';
 
 -- A pending scan that loses a dedup race never ran and names its winner.
@@ -334,12 +327,6 @@ JOIN worker_jobs wj ON wj.id = lc.worker_job_id
 WHERE wj.parent_session_id = ? AND lc.scan_required = 1
 ORDER BY lc.rowid DESC
 LIMIT 1;
-
--- name: CancelPendingScans :many
-UPDATE code_scans
-SET status = 'canceled', error = sqlc.arg(error), completed_at = sqlc.arg(completed_at)
-WHERE status = 'pending'
-RETURNING id;
 
 -- name: BindScanHeadSHA :exec
 UPDATE code_scans SET head_sha = sqlc.arg(head_sha) WHERE id = sqlc.arg(id);
@@ -464,6 +451,21 @@ WHERE id = sqlc.arg(id)
 UPDATE scan_run_facts
 SET coverage_status = sqlc.arg(coverage_status),
     failure_code = sqlc.arg(failure_code)
+WHERE scan_id = sqlc.arg(scan_id);
+
+-- name: ReplaceScanState :exec
+UPDATE code_scans
+SET categories_json = sqlc.arg(categories_json), runtime_json = sqlc.arg(runtime_json),
+    progress_json = sqlc.arg(progress_json), created_at = sqlc.arg(created_at),
+    started_at = sqlc.arg(started_at), long_running_at = sqlc.arg(long_running_at),
+    heartbeat_at = sqlc.arg(heartbeat_at), lease_expires_at = sqlc.arg(lease_expires_at)
+WHERE id = sqlc.arg(id);
+
+-- name: ReplaceScanRunTarget :exec
+UPDATE scan_run_facts
+SET target_paths_json = sqlc.arg(target_paths_json),
+    deleted_paths_json = sqlc.arg(deleted_paths_json),
+    execution_manifest_json = sqlc.arg(execution_manifest_json)
 WHERE scan_id = sqlc.arg(scan_id);
 
 -- name: LatestCoveringFindingSetBase :one

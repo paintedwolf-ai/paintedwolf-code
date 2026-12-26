@@ -831,11 +831,12 @@ func assertCF06StoreProjectionEdges(t *testing.T, ctx context.Context, sqlDB *db
 	(*edgePassed)++
 
 	// Edge 3: Cross-project isolation on findings & evidence rows.
+	testdbseed.InsertScan(t, sqlDB, "scan-B", api.CodeScanStatusComplete)
 	txIso, err := sqlDB.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin iso", err)
 	testutil.FailErr(t, "upsert finding B", store.UpsertRows(ctx, txIso, []IndexRow{{
 		ID: "finding-iso-B", ProjectID: projB, Source: SourceFinding, HitKind: HitKindFinding,
-		SessionID: "sess-B", Snippet: "secret_finding_only_in_B", TS: timelayout.Format(ts),
+		SourceRef: "scan-B", SessionID: "sess-B", Snippet: "secret_finding_only_in_B", TS: timelayout.Format(ts),
 	}}))
 	testutil.FailErr(t, "commit iso", txIso.Commit())
 	planIsoA, err := CompileQuery("project:current kind:scan secret_finding_only_in_B", CompileContext{OriginProjectID: projA, StoreOnly: true})

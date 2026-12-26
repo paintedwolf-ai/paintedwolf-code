@@ -51,11 +51,7 @@ func queryCoverage(ctx context.Context, coord scanbase.ScanCoordinator, ids []st
 		if rec.Status != api.CodeScanStatusComplete {
 			return "", &scanbase.DrilldownReject{Code: policycode.ScanNotComplete, Data: map[string]any{"scan_id": id, "status": string(rec.Status)}}
 		}
-		source := rec.Warnings
-		if source == nil {
-			source = scanbase.WarningsFromResult(rec.Result)
-		}
-		for _, warning := range source {
+		for _, warning := range rec.Warnings {
 			warnings = append(warnings, coverageWarning{ScanWarning: warning, ScanID: id})
 		}
 	}

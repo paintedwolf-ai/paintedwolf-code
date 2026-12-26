@@ -193,9 +193,13 @@ func (s *FullPassStore) ReadFullPassRequest(ctx context.Context, id string) (Ful
 	if err := json.Unmarshal([]byte(row.ScannersJson), &scanners); err != nil {
 		return FullPassDraft{}, fmt.Errorf("full pass %s scanners: %w", id, err)
 	}
+	requestedAt, err := db.ParseTime(row.RequestedAt)
+	if err != nil {
+		return FullPassDraft{}, fmt.Errorf("full pass %s request time: %w", id, err)
+	}
 	return FullPassDraft{
 		ID: row.ID, CanonicalPath: row.CanonicalPath, Scanners: scanners,
-		Trigger: api.ScanTrigger(row.Trigger), RequestedAt: parseCadenceTime(row.RequestedAt),
+		Trigger: api.ScanTrigger(row.Trigger), RequestedAt: requestedAt,
 	}, nil
 }
 
@@ -400,7 +404,10 @@ func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPas
 	// Rows arrive newest first; a replacement run supersedes its predecessor.
 	newest := make(map[string]*api.CodeScan, len(scanRows))
 	for _, scanRow := range scanRows {
-		scan := codeScanFromRow(scanRow)
+		scan, err := codeScanFromRow(scanRow)
+		if err != nil {
+			return FullPass{}, err
+		}
 		if _, seen := newest[scan.ScannerID]; seen {
 			continue
 		}
@@ -411,9 +418,17 @@ func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPas
 		scan.AssessmentID = row.ID
 		newest[scan.ScannerID] = scan
 	}
+	requestedAt, err := db.ParseTime(row.RequestedAt)
+	if err != nil {
+		return FullPass{}, fmt.Errorf("full pass %s request time: %w", row.ID, err)
+	}
+	startedAt, err := db.ParseTime(row.StartedAt)
+	if err != nil {
+		return FullPass{}, fmt.Errorf("full pass %s start time: %w", row.ID, err)
+	}
 	pass := FullPass{
 		ID: row.ID, CanonicalPath: row.CanonicalPath, Trigger: api.ScanTrigger(row.Trigger),
-		RequestedAt: parseCadenceTime(row.RequestedAt), StartedAt: parseCadenceTime(row.StartedAt),
+		RequestedAt: requestedAt, StartedAt: startedAt,
 		Members: make([]FullPassMember, 0, len(scanners)),
 	}
 	for _, scannerID := range scanners {

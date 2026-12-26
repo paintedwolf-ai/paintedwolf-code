@@ -18,7 +18,39 @@ func (s *ReadStore) Get(ctx context.Context, id string) (*api.CodeScan, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.hydrateScan(ctx, codeScanFromRow(row))
+	return s.scanFromRow(ctx, row)
+}
+
+// State returns a scan without its result, or (nil, nil) when no row exists.
+func (s *ReadStore) State(ctx context.Context, id string) (*api.CodeScan, error) {
+	row, err := s.tx.queries.GetCodeScan(ctx, id)
+	if db.IsNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	scan, err := scanStateFromRow(row)
+	if err != nil {
+		return nil, err
+	}
+	return scan, hydrateScanFacts(ctx, s.tx.db, scan)
+}
+
+func (s *ReadStore) scanFromRow(ctx context.Context, row db.CodeScans) (*api.CodeScan, error) {
+	scan, err := codeScanFromRow(row)
+	if err != nil {
+		return nil, err
+	}
+	return s.hydrateScan(ctx, scan)
+}
+
+func (s *ReadStore) scansFromRows(ctx context.Context, rows []db.CodeScans) ([]api.CodeScan, error) {
+	scans, err := codeScansFromRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	return s.hydrateScans(ctx, scans)
 }
 
 // FindReusableByPathScanner returns matching active or complete evidence.
@@ -41,7 +73,7 @@ func (s *ReadStore) FindReusableByPathScanner(ctx context.Context, canonicalPath
 	if err != nil {
 		return nil, err
 	}
-	return s.hydrateScan(ctx, codeScanFromRow(row))
+	return s.scanFromRow(ctx, row)
 }
 
 // OpenScansForPath returns pending or running scans for a path across all triggers.
@@ -50,16 +82,12 @@ func (s *ReadStore) OpenScansForPath(ctx context.Context, canonicalPath string) 
 	if err != nil {
 		return nil, err
 	}
-	return s.hydrateScans(ctx, codeScansFromRows(rows))
+	return s.scansFromRows(ctx, rows)
 }
 
-// ListOpen returns every pending or running scan.
-func (s *ReadStore) ListOpen(ctx context.Context) ([]api.CodeScan, error) {
-	rows, err := s.tx.queries.ListOpenScans(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return s.hydrateScans(ctx, codeScansFromRows(rows))
+// ListOpenIDs names every pending or running scan.
+func (s *ReadStore) ListOpenIDs(ctx context.Context) ([]string, error) {
+	return s.tx.queries.ListOpenScanIDs(ctx)
 }
 
 // ListByCanonicalPath returns scans for one canonical path.
@@ -68,7 +96,7 @@ func (s *ReadStore) ListByCanonicalPath(ctx context.Context, canonicalPath strin
 	if err != nil {
 		return nil, err
 	}
-	return s.hydrateScans(ctx, codeScansFromRows(rows))
+	return s.scansFromRows(ctx, rows)
 }
 
 // ListByWorkflowRunID returns scans bound to a workflow run, newest first.
@@ -81,7 +109,7 @@ func (s *ReadStore) ListByWorkflowRunID(ctx context.Context, workflowRunID strin
 	if err != nil {
 		return nil, err
 	}
-	scans, err := s.hydrateScans(ctx, codeScansFromRows(rows))
+	scans, err := s.scansFromRows(ctx, rows)
 	for i := range scans {
 		scans[i].WorkflowRunID = workflowRunID
 	}
@@ -98,11 +126,33 @@ func (s *ReadStore) ListBySessionID(ctx context.Context, sessionID string) ([]ap
 	if err != nil {
 		return nil, err
 	}
-	scans, err := s.hydrateScans(ctx, codeScansFromRows(rows))
+	scans, err := s.scansFromRows(ctx, rows)
 	for i := range scans {
 		scans[i].SessionID = sessionID
 	}
 	return scans, err
+}
+
+// SessionScanStates returns the scans the session asked for without their
+// results, newest first.
+func (s *ReadStore) SessionScanStates(ctx context.Context, sessionID string) ([]api.CodeScan, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil, nil
+	}
+	rows, err := s.tx.queries.ListScansBySessionID(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	scans := make([]api.CodeScan, 0, len(rows))
+	for _, row := range rows {
+		scan, err := scanStateFromRow(row)
+		if err != nil {
+			return nil, err
+		}
+		scans = append(scans, *scan)
+	}
+	return scans, nil
 }
 
 // LatestCompleteForSessionSnapshot returns the newest complete scan bound to sessionID for a snapshot.
@@ -126,7 +176,7 @@ func (s *ReadStore) LatestCompleteForSessionSnapshot(ctx context.Context, sessio
 	if err != nil {
 		return nil, err
 	}
-	scan, err := s.hydrateScan(ctx, codeScanFromRow(row))
+	scan, err := s.scanFromRow(ctx, row)
 	if scan != nil {
 		scan.SessionID = sessionID
 	}
@@ -159,7 +209,7 @@ func (s *ReadStore) FindInFlightForSessionSnapshot(ctx context.Context, sessionI
 	if err != nil {
 		return nil, err
 	}
-	scan, err := s.hydrateScan(ctx, codeScanFromRow(row))
+	scan, err := s.scanFromRow(ctx, row)
 	if scan != nil {
 		scan.SessionID = sessionID
 	}
@@ -186,7 +236,7 @@ func (s *ReadStore) LatestCompleteForDelegationSnapshot(ctx context.Context, del
 	if err != nil {
 		return nil, err
 	}
-	return s.hydrateScan(ctx, codeScanFromRow(row))
+	return s.scanFromRow(ctx, row)
 }
 
 // FindInFlightForDelegationSnapshot returns a matching pending or running scan.
@@ -215,5 +265,5 @@ func (s *ReadStore) FindInFlightForDelegationSnapshot(ctx context.Context, deleg
 	if err != nil {
 		return nil, err
 	}
-	return s.hydrateScan(ctx, codeScanFromRow(row))
+	return s.scanFromRow(ctx, row)
 }

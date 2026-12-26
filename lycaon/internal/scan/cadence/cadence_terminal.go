@@ -87,15 +87,15 @@ func (p seriesPlanner) scanGenerationBehind(ctx context.Context, scan api.CodeSc
 }
 
 func (p seriesPlanner) reconcileActive(ctx context.Context) {
-	rows, err := p.c.series.ListActiveSeries(ctx)
+	ids, err := p.c.series.ActiveScanIDs(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "list active scan series", "error", err)
 		return
 	}
-	for _, row := range rows {
-		scan, getErr := p.c.reads.Get(ctx, row.ActiveScanID)
+	for _, id := range ids {
+		scan, getErr := p.c.reads.State(ctx, id)
 		if getErr != nil {
-			slog.WarnContext(ctx, "read active scan series member", "scan_id", row.ActiveScanID, "error", getErr)
+			slog.WarnContext(ctx, "read active scan series member", "scan_id", id, "error", getErr)
 			continue
 		}
 		if scan != nil && scanbase.StatusTerminal(scan.Status) {

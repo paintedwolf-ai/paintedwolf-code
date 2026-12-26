@@ -34,10 +34,13 @@ func (row *SeriesRow) ClearUnavailable() {
 	row.UnavailableContractIdentity = ""
 }
 
-func seriesFromDB(s *SeriesStore, row db.ScanSeries) SeriesRow {
-	out := seriesFromRow(row)
+func seriesFromDB(s *SeriesStore, row db.ScanSeries) (SeriesRow, error) {
+	out, err := seriesFromRow(row)
+	if err != nil {
+		return SeriesRow{}, err
+	}
 	applySeriesRuntimeState(s, &out)
-	return out
+	return out, nil
 }
 
 func applySeriesRuntimeState(s *SeriesStore, row *SeriesRow) {
