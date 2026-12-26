@@ -257,6 +257,31 @@ func TestBrokenSymlinkFormatFile(t *testing.T) {
 	testutil.FailErr(t, "CheckFormat good symlink", CheckFormat(good))
 }
 
+func TestParseFormatRejectsNonWholeScalars(t *testing.T) {
+	cases := []struct {
+		name  string
+		value string
+	}{
+		{"fraction", "3.5"},
+		{"float_zero_fraction", "3.0"},
+		{"scientific", "3e0"},
+		{"quoted_int", `"3"`},
+		{"word", "three"},
+		{"fraction_above_max", fmt.Sprintf("%d.1", MaxFormat)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			testutil.FailErr(t, "mkdir overlay", os.MkdirAll(Dir(root), 0o700))
+			testutil.FailErr(t, "write overlay.yaml", os.WriteFile(FormatPath(root), []byte("overlay_format: "+tc.value+"\n"), 0o600))
+			var fe *FormatError
+			if err := CheckFormat(root); !errors.As(err, &fe) || fe.Fault != FormatFaultNotWholeNumber {
+				t.Fatalf("overlay_format: %s -> %v, want FormatFaultNotWholeNumber", tc.value, err)
+			}
+		})
+	}
+}
+
 func TestFormatPath(t *testing.T) {
 	root := t.TempDir()
 	want := filepath.Join(root, DirName(), FormatFileName)

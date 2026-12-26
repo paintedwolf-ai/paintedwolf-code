@@ -110,17 +110,20 @@ func parseFormat(path string, data []byte) (int, error) {
 	if doc.OverlayFormat.IsZero() {
 		return refuse(FormatFaultMissing, 0, nil)
 	}
-	var format *int
+	if doc.OverlayFormat.Kind == yaml.ScalarNode && doc.OverlayFormat.ShortTag() == "!!null" {
+		return refuse(FormatFaultMissing, 0, nil)
+	}
+	if doc.OverlayFormat.Kind != yaml.ScalarNode || doc.OverlayFormat.ShortTag() != "!!int" {
+		return refuse(FormatFaultNotWholeNumber, 0, nil)
+	}
+	var format int
 	if err := doc.OverlayFormat.Decode(&format); err != nil {
 		return refuse(FormatFaultNotWholeNumber, 0, nil)
 	}
-	if format == nil {
-		return refuse(FormatFaultMissing, 0, nil)
+	if format < 1 {
+		return refuse(FormatFaultNotPositive, format, nil)
 	}
-	if *format < 1 {
-		return refuse(FormatFaultNotPositive, *format, nil)
-	}
-	return *format, nil
+	return format, nil
 }
 
 // CheckFormat validates one overlay format.
