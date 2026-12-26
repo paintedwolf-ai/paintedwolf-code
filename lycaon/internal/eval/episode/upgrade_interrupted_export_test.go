@@ -97,7 +97,7 @@ func TestV102CancelledInMiddleBecomesUnknownInReceiptMessageExportAndReplay(t *t
 			('rcpt-cancel-mid','p1','s1','m-asst-1','tc-1','write','cd',?,'filesystem','effect_attempt','reversible','attempt','abandon',
 			 'interrupted',1,'user_stop','TOOL_OWNER_INTERRUPTED','interrupted',1,'filesystem','2026-01-01T00:00:01Z','2026-01-01T00:00:02Z'),
 			('rcpt-replay','p1','s1','m-asst-2','tc-2','write','cd',?,'filesystem','effect_attempt','reversible','attempt','abandon',
-			 'completed',1,'attempt',NULL,NULL,0,NULL,'2026-01-01T00:00:03Z','2026-01-01T00:00:04Z');`,
+			 'completed',1,'attempt','','',0,'','2026-01-01T00:00:03Z','2026-01-01T00:00:04Z');`,
 		argsDigest, argsDigest)
 	testutil.FailErr(t, "seed v1.0.2 invocation receipts", err)
 	testutil.FailErr(t, "close source store", source.Close())
