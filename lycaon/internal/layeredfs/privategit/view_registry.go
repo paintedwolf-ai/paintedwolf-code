@@ -3,7 +3,6 @@ package privategit
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"sync"
 
