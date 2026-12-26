@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // textBlockBytes is how much of a file is in memory at a time.
@@ -62,21 +63,48 @@ func memoryText(data []byte) *Text {
 	}
 }
 
+type fileHandleStamp struct {
+	obs     fspath.FileObservation
+	size    int64
+	modTime int64
+}
+
+func captureFileHandleStamp(info os.FileInfo) fileHandleStamp {
+	return fileHandleStamp{
+		obs:     fspath.ObserveFile(info),
+		size:    info.Size(),
+		modTime: info.ModTime().UnixNano(),
+	}
+}
+
 // readFileText reads f once and returns its text and SHA-256. It takes f over
 // and uses reopen (with the same fseffect rules) if the text is later reopened
-// after being released. It checks ctx before each block and bounds regular
-// files to their initial size, returning ErrTextChanged if the file grew or
-// shrank while being read.
+// after being released. It checks ctx before each block, bounds regular files
+// to their initial size, and verifies that the handle's identity, size, mtime,
+// and ctime did not change between before the first block and after the last.
 func readFileText(ctx context.Context, f *os.File, reopen func() (*os.File, error)) (*Text, string, error) {
+	t, sha, _, err := readFileTextWithInfo(ctx, f, reopen)
+	return t, sha, err
+}
+
+func readFileTextWithInfo(ctx context.Context, f *os.File, reopen func() (*os.File, error)) (*Text, string, os.FileInfo, error) {
+	beforeInfo, err := f.Stat()
+	if err != nil {
+		return nil, "", nil, errors.Join(err, f.Close())
+	}
 	var (
 		limit   int64
 		bounded bool
 	)
-	if info, err := f.Stat(); err == nil && info.Mode().IsRegular() {
-		limit = info.Size()
+	if beforeInfo.Mode().IsRegular() {
+		limit = beforeInfo.Size()
 		bounded = true
 	}
-	return readFileTextBounded(ctx, f, f, reopen, limit, bounded)
+	t, sha, err := readFileTextBoundedWithInfo(ctx, f, f, reopen, limit, bounded, beforeInfo)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	return t, sha, beforeInfo, nil
 }
 
 func textBlockCap(remaining int64, bounded bool) int {
@@ -90,11 +118,31 @@ func textBlockCap(remaining int64, bounded bool) int {
 }
 
 func readFileTextBounded(ctx context.Context, r io.Reader, f *os.File, reopen func() (*os.File, error), limit int64, bounded bool) (*Text, string, error) {
+	var beforeInfo os.FileInfo
+	if f != nil {
+		var err error
+		beforeInfo, err = f.Stat()
+		if err != nil {
+			return nil, "", errors.Join(err, f.Close())
+		}
+	}
+	return readFileTextBoundedWithInfo(ctx, r, f, reopen, limit, bounded, beforeInfo)
+}
+
+func readFileTextBoundedWithInfo(ctx context.Context, r io.Reader, f *os.File, reopen func() (*os.File, error), limit int64, bounded bool, beforeInfo os.FileInfo) (*Text, string, error) {
 	closeFile := func() error {
 		if f == nil {
 			return nil
 		}
 		return f.Close()
+	}
+	var (
+		hasStamp    bool
+		beforeStamp fileHandleStamp
+	)
+	if beforeInfo != nil {
+		hasStamp = true
+		beforeStamp = captureFileHandleStamp(beforeInfo)
 	}
 	t := &Text{
 		reopen: reopen,
@@ -136,6 +184,15 @@ func readFileTextBounded(ctx context.Context, r io.Reader, f *os.File, reopen fu
 		}
 		if err != nil {
 			return nil, "", errors.Join(err, closeFile())
+		}
+	}
+	if hasStamp && f != nil {
+		afterInfo, err := f.Stat()
+		if err != nil {
+			return nil, "", errors.Join(err, closeFile())
+		}
+		if captureFileHandleStamp(afterInfo) != beforeStamp {
+			return nil, "", errors.Join(ErrTextChanged, closeFile())
 		}
 	}
 	if !bounded && cap(t.block) > len(t.block) {

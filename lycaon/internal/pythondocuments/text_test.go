@@ -1110,7 +1110,64 @@ func TestTextLifecycleRuleInvariants(t *testing.T) {
 			closed = true
 			activeRefs = 0
 			checkInvariants("final-close")
+
+			// First-reading consistency: in-place same-size overwrite between
+			// two blocks must return ErrTextChanged (no retry).
+			if sz > textBlockBytes {
+				verifySameSizeEditBetweenFirstReadBlocks(t, dir, sz)
+			}
 		})
+	}
+}
+
+type midFirstReadMutatingReader struct {
+	r       io.Reader
+	trigger int64
+	read    int64
+	fired   bool
+	mutate  func()
+}
+
+func (m *midFirstReadMutatingReader) Read(p []byte) (int, error) {
+	n, err := m.r.Read(p)
+	m.read += int64(n)
+	if !m.fired && m.read >= m.trigger {
+		m.fired = true
+		m.mutate()
+	}
+	return n, err
+}
+
+func verifySameSizeEditBetweenFirstReadBlocks(t *testing.T, dir string, sz int) {
+	t.Helper()
+	name := fmt.Sprintf("first-read-race-%d.bin", sz)
+	path := filepath.Join(dir, name)
+	orig := make([]byte, sz)
+	for i := range orig {
+		orig[i] = byte((i*13 + 7) & 0xff)
+	}
+	testutil.FailErr(t, "write first-read-race", os.WriteFile(path, orig, 0o600))
+	reopen := func() (*os.File, error) {
+		return fseffect.OpenRead(fseffect.Location{Root: dir, Rel: name})
+	}
+	f, err := reopen()
+	testutil.FailErr(t, "open first-read-race", err)
+	mr := &midFirstReadMutatingReader{
+		r:       f,
+		trigger: textBlockBytes,
+		mutate: func() {
+			wf, werr := os.OpenFile(path, os.O_WRONLY, 0)
+			if werr != nil {
+				return
+			}
+			_, _ = wf.WriteAt([]byte{orig[0] ^ 0xff}, 0)
+			_ = wf.Close()
+			later := time.Now().Add(2 * time.Second)
+			_ = os.Chtimes(path, later, later)
+		},
+	}
+	if _, _, rerr := readFileTextBounded(t.Context(), mr, f, reopen, int64(sz), true); !errors.Is(rerr, ErrTextChanged) {
+		t.Fatalf("same-size in-place edit between first-read blocks = %v, want ErrTextChanged", rerr)
 	}
 }
 

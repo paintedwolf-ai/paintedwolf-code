@@ -236,26 +236,25 @@ func (s *HostDocumentStore) lookAt(ctx context.Context, target pythonruntime.Can
 		return DocumentSnapshot{Target: target}, mapOSErrno(lstatErr)
 	}
 
-	dev, ino, backingID, atime := statBackingMeta(linfo)
-	snap := DocumentSnapshot{
-		Target:     target,
-		Size:       linfo.Size(),
-		Mode:       linfo.Mode(),
-		AccessTime: atime,
-		ModTime:    linfo.ModTime().UTC(),
-		Dev:        dev,
-		Inode:      ino,
-		Revision: DocumentRevision{
-			RootID:          target.RootID,
-			Branch:          target.Branch,
-			DocumentID:      target.DocumentID,
-			BackingIdentity: backingID,
-			ModTimeUnixNano: linfo.ModTime().UnixNano(),
-			HasModTime:      true,
-		},
-	}
 	if !read {
-		return snap, pythonruntime.ErrnoSuccess
+		dev, ino, backingID, atime := statBackingMeta(linfo)
+		return DocumentSnapshot{
+			Target:     target,
+			Size:       linfo.Size(),
+			Mode:       linfo.Mode(),
+			AccessTime: atime,
+			ModTime:    linfo.ModTime().UTC(),
+			Dev:        dev,
+			Inode:      ino,
+			Revision: DocumentRevision{
+				RootID:          target.RootID,
+				Branch:          target.Branch,
+				DocumentID:      target.DocumentID,
+				BackingIdentity: backingID,
+				ModTimeUnixNano: linfo.ModTime().UnixNano(),
+				HasModTime:      true,
+			},
+		}, pythonruntime.ErrnoSuccess
 	}
 	loc := fseffect.Location{Root: root.Dir, Rel: filepath.FromSlash(rel)}
 	reopen := func() (*os.File, error) { return fseffect.OpenRead(loc) }
@@ -263,12 +262,30 @@ func (s *HostDocumentStore) lookAt(ctx context.Context, target pythonruntime.Can
 	if err != nil {
 		return DocumentSnapshot{Target: target}, mapOSErrno(err)
 	}
-	snap.Text, snap.Revision.DiskSHA256, err = readFileText(ctx, f, reopen)
+	txt, sha, finfo, err := readFileTextWithInfo(ctx, f, reopen)
 	if err != nil {
 		return DocumentSnapshot{Target: target}, mapOSErrno(err)
 	}
-	snap.Size = snap.Text.Size()
-	return snap, pythonruntime.ErrnoSuccess
+	dev, ino, backingID, atime := statBackingMeta(finfo)
+	return DocumentSnapshot{
+		Target:     target,
+		Text:       txt,
+		Size:       txt.Size(),
+		Mode:       finfo.Mode(),
+		AccessTime: atime,
+		ModTime:    finfo.ModTime().UTC(),
+		Dev:        dev,
+		Inode:      ino,
+		Revision: DocumentRevision{
+			RootID:          target.RootID,
+			Branch:          target.Branch,
+			DocumentID:      target.DocumentID,
+			DiskSHA256:      sha,
+			BackingIdentity: backingID,
+			ModTimeUnixNano: finfo.ModTime().UnixNano(),
+			HasModTime:      true,
+		},
+	}, pythonruntime.ErrnoSuccess
 }
 
 func statBackingMeta(info os.FileInfo) (dev, ino uint64, backingID string, atime time.Time) {
