@@ -66,8 +66,12 @@ func TestFirstGitStatusOfAMaterializedCopyDetectsTimestampPreservingEdits(t *tes
 				t.Fatalf("clean copy first status = %q, want empty", got)
 			}
 			workerTarget := filepath.Join(workerCopy.Root, "file-07.txt")
-			testutil.FailErr(t, "edit worker file", os.WriteFile(workerTarget, []byte("edit 07\n"), 0o644))
-			testutil.FailErr(t, "restore worker mtime", os.Chtimes(workerTarget, aged, aged))
+			// Replace atomically so the inode changes even within the same whole second
+			// on Git builds without nanosecond stat granularity, while size and mtime match.
+			workerTemp := workerTarget + ".tmp"
+			testutil.FailErr(t, "write worker temp", os.WriteFile(workerTemp, []byte("edit 07\n"), 0o644))
+			testutil.FailErr(t, "restore worker mtime", os.Chtimes(workerTemp, aged, aged))
+			testutil.FailErr(t, "replace worker file", os.Rename(workerTemp, workerTarget))
 			if got := gitStatus(workerCopy.Root); got != " M file-07.txt\n" {
 				t.Fatalf("worker edit status = %q, want %q", got, " M file-07.txt\n")
 			}
