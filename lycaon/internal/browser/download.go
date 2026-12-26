@@ -200,21 +200,23 @@ func (d *pageDownloads) wait(ctx context.Context) {
 }
 
 // takenDownloads are a finished drive's attachments, independent of the page and
-// the browser that made them.
+// the browser that made them. Completed files rest in a host-owned folder and
+// are opened only when inspected or published, so waiting for a person holds no
+// open file descriptors.
 type takenDownloads struct {
 	dir     string
 	admit   AdmitDownloads
 	records []DownloadRecord
-	// files holds the completed attachments by record index. Their names are
-	// gone, so the bytes go with the process.
-	files map[int]*os.File
+	holdDir string
+	// files maps record index to its held filename inside holdDir.
+	files map[int]string
 }
 
 // take detaches the attachments from staging. The page can end afterwards.
 func (d *pageDownloads) take() *takenDownloads {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	taken := &takenDownloads{dir: d.dir, admit: d.admit, files: map[int]*os.File{}}
+	taken := &takenDownloads{dir: d.dir, admit: d.admit, files: map[int]string{}}
 	for i, entry := range d.entries {
 		// A late event finds nothing left to report on.
 		entry.done = true
@@ -222,11 +224,20 @@ func (d *pageDownloads) take() *takenDownloads {
 		if d.staging != "" {
 			staged := filepath.Join(d.staging, entry.guid)
 			if record.State == DownloadCompleted {
-				file, err := os.Open(staged)
-				if err != nil {
+				if taken.holdDir == "" {
+					if dir, err := os.MkdirTemp("", "pw-downloads-*"); err == nil {
+						taken.holdDir = dir
+					}
+				}
+				if taken.holdDir == "" {
 					record.State = DownloadCanceled
 				} else {
-					taken.files[i] = file
+					dest := filepath.Join(taken.holdDir, fmt.Sprintf("%d", i))
+					if err := moveDownloadToHold(staged, dest); err != nil {
+						record.State = DownloadCanceled
+					} else {
+						taken.files[i] = dest
+					}
 				}
 			}
 			_ = os.Remove(staged)
@@ -236,10 +247,37 @@ func (d *pageDownloads) take() *takenDownloads {
 	return taken
 }
 
-func (t *takenDownloads) close() {
-	for _, file := range t.files {
-		_ = file.Close()
+func moveDownloadToHold(staged, dest string) error {
+	src, err := os.Open(staged)
+	if err != nil {
+		return err
 	}
+	defer func() { _ = src.Close() }()
+	_, err = fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.Location{Root: filepath.Dir(dest), Rel: filepath.Base(dest)},
+		Source:   src,
+		Mode:     0o600,
+		DirMode:  0o700,
+	})
+	return err
+}
+
+func (t *takenDownloads) close() {
+	if t.holdDir != "" {
+		_ = os.RemoveAll(t.holdDir)
+		t.holdDir = ""
+	}
+}
+
+func (t *takenDownloads) completedNames() []string {
+	var names []string
+	for i := range t.records {
+		if t.files[i] == "" {
+			continue
+		}
+		names = append(names, safeDownloadName(t.records[i].SuggestedFilename))
+	}
+	return names
 }
 
 // publish reviews all completed attachments at the paths they are about to take,
@@ -247,7 +285,7 @@ func (t *takenDownloads) close() {
 func (t *takenDownloads) publish(ctx context.Context) []DownloadRecord {
 	open := make([]int, 0, len(t.files))
 	for i := range t.records {
-		if t.files[i] != nil {
+		if t.files[i] != "" {
 			open = append(open, i)
 		}
 	}
@@ -347,12 +385,14 @@ func freeDownloadPath(dir, suggested string, names map[string]bool) (string, err
 }
 
 // describeDownload reads an attachment's identity, and its content when that fits in room.
-func describeDownload(file *os.File, room int) (DownloadCandidate, error) {
-	info, err := file.Stat()
+func describeDownload(heldPath string, room int) (DownloadCandidate, error) {
+	file, err := os.Open(heldPath)
 	if err != nil {
 		return DownloadCandidate{}, err
 	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
 		return DownloadCandidate{}, err
 	}
 	hash := sha256.New()
@@ -370,10 +410,12 @@ func describeDownload(file *os.File, room int) (DownloadCandidate, error) {
 
 // saveDownload writes the reviewed bytes at the reviewed path, in the folder that
 // was reviewed. It never replaces a file: a taken name returns os.ErrExist.
-func saveDownload(dir, folder string, file *os.File, reviewed DownloadCandidate) (fseffect.PublicationState, error) {
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
+func saveDownload(dir, folder, heldPath string, reviewed DownloadCandidate) (fseffect.PublicationState, error) {
+	file, err := os.Open(heldPath)
+	if err != nil {
 		return fseffect.PublicationNotCommitted, err
 	}
+	defer func() { _ = file.Close() }()
 	result, err := publishFile(fseffect.ReplaceRequest{
 		Location:               fseffect.Location{Root: dir, Rel: filepath.Base(reviewed.Path)},
 		ExpectedParentIdentity: folder,
