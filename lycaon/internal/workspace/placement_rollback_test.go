@@ -275,3 +275,70 @@ func TestPlacementHeldMetadataDistinguishesAbsence(t *testing.T) {
 		})
 	}
 }
+
+func TestPlacementPreservesNoncanonicalSiblings(t *testing.T) {
+	volume, ran := testvolume.Shared(t, testvolume.Movable)
+	if ran {
+		return
+	}
+	project := volume.Dir(t, "source")
+	writeTree(t, project, map[string]string{"file": "source"})
+	f := newPlacementFixture(t, Filesystem{CloneFile: testvolume.CopyAsClone})
+	ctx := t.Context()
+	binding, err := f.mgr.CreateWorkerWorkspace(ctx, project, "job")
+	testutil.FailErr(t, "prepare placed worker", err)
+	logical := f.mgr.jobRoot(project, binding.ID)
+	mirror := jobMetaPath(enginepaths.MetaDirForBranchRoot(logical))
+	original, err := os.Lstat(mirror)
+	testutil.FailErr(t, "identify mirror", err)
+	owner, ok, err := workerplacement.BranchFolder(f.state, binding.Root)
+	if err != nil || !ok {
+		t.Fatalf("missing placement: %v", err)
+	}
+	keep := func(context.Context) (map[string]struct{}, error) {
+		return map[string]struct{}{binding.ID: {}}, nil
+	}
+	settle := func(_ context.Context, id, root string) error {
+		t.Errorf("attempted settlement for %q at %q", id, root)
+		return nil
+	}
+	var siblings []string
+	for _, path := range []string{binding.Root, logical} {
+		parent := filepath.Dir(path)
+		for _, name := range []string{" job", "job ", "job .meta", "job.meta ", "job\t.meta"} {
+			dir := filepath.Join(parent, name)
+			testutil.FailErr(t, "seed sibling directory", os.Mkdir(dir, 0o700))
+			siblings = append(siblings, dir)
+		}
+		for _, name := range []string{"job .use.lock", "job\t.provision.lock", "job.use.lock ", " job.provision.lock"} {
+			file := filepath.Join(parent, name)
+			testutil.FailErr(t, "seed sibling lock", os.WriteFile(file, nil, 0o600))
+			siblings = append(siblings, file)
+		}
+	}
+	trees, err := ListJobTrees(ctx, f.mgr.branchRoot)
+	testutil.FailErr(t, "inventory siblings", err)
+	if len(trees) != 1 || trees[0].Root != binding.Root {
+		t.Errorf("unexpected inventory: %+v", trees)
+	}
+	if n, err := ReconcileStaleSandboxes(ctx, f.mgr.branchRoot, project, settle, keep); err != nil || n != 0 {
+		t.Errorf("live sweep removed=%d err=%v", n, err)
+	}
+	if n, err := ReconcileSandboxRoots(ctx, f.mgr.branchRoot, nil, settle, keep); err != nil || n != 0 {
+		t.Errorf("detached sweep removed=%d err=%v", n, err)
+	}
+	for _, path := range siblings {
+		if _, err := os.Lstat(path); err != nil {
+			t.Errorf("lost sibling %q: %v", path, err)
+		}
+	}
+	if now, err := os.Lstat(mirror); err != nil || !os.SameFile(original, now) {
+		t.Errorf("lost logical metadata: %v", err)
+	}
+	if now, ok, err := workerplacement.BranchFolder(f.state, binding.Root); err != nil || !ok || now.ID != owner.ID {
+		t.Errorf("lost placement: %+v err=%v", now, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(binding.Root, "file")); err != nil || string(data) != "source" {
+		t.Fatalf("lost retained worker: %q err=%v", data, err)
+	}
+}
