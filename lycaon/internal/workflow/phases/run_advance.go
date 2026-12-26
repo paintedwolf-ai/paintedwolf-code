@@ -65,25 +65,16 @@ func (m *Service) refuseAdvance(ctx context.Context, run *api.WorkflowRun, evalu
 	return m.Journal.CommitRejected(ctx, run, runstate.AdvanceCommandKind, struct{}{}, vars, rejection)
 }
 
-// stampPhaseGatesOnLeave lets the run past every gate of the phase it leaves.
-// A gate found met without evidence of its own is recorded as computed.
-func stampPhaseGatesOnLeave(vars map[string]any, def workflowdef.PhaseDef, met map[string]bool) (map[string]any, error) {
-	evidence, err := runstate.GateEvidence(vars)
-	if err != nil {
-		return nil, err
-	}
+// stampPhaseGatesOnLeave records satisfied gate leaves during departure.
+func stampPhaseGatesOnLeave(vars map[string]any, def workflowdef.PhaseDef) map[string]any {
 	for _, gate := range def.Gates {
 		gate = strings.TrimSpace(gate)
 		if gate == "" {
 			continue
 		}
-		if _, has := evidence[gate]; met[gate] && !has {
-			vars = runstate.AcceptGate(vars, gate, questionledgers.GatePredicate, "")
-			continue
-		}
-		vars = runstate.PassGate(vars, gate)
+		vars = runstate.SatisfyGateInVars(vars, gate)
 	}
-	return vars, nil
+	return vars
 }
 
 // takeAdvance commits a met default transition: it enters the target phase or
@@ -100,10 +91,7 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 	previousDef, hasPreviousDef := manifest.PhaseForRun(run, prevPhase)
 	if hasPreviousDef {
 		// Persist gate satisfaction before leaving the phase.
-		var err error
-		if vars, err = stampPhaseGatesOnLeave(vars, previousDef, evaluation.metGates); err != nil {
-			return nil, err
-		}
+		vars = stampPhaseGatesOnLeave(vars, previousDef)
 	}
 	if evaluation.way.target == "" {
 		now := time.Now().UTC()
@@ -152,7 +140,7 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 			run.EndMessageID = boundary.ID
 			messages = append(messages, boundary)
 		}
-		if err := m.Journal.CommitPhaseEntry(ctx, run, command.Kind, command.Payload, vars, messages, posture); err != nil {
+		if err := m.Journal.CommitMessages(ctx, run, command.Kind, command.Payload, vars, messages, posture, runstate.WorkerMutation{}, nil); err != nil {
 			return nil, err
 		}
 		if releaseVars != nil {

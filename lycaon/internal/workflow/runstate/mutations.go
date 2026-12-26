@@ -13,8 +13,6 @@ type CommandMutation struct {
 	Workers     WorkerMutation
 	Teardown    *TeardownIntent
 	Rejection   *PhaseGateUnmetError
-	// EntersPhase starts a new visit to the run's current phase.
-	EntersPhase bool
 }
 
 type WorkerMutation struct {

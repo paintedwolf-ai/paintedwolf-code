@@ -67,8 +67,6 @@ type TransitionEvaluation struct {
 	manifest workflowdef.Manifest
 	vars     map[string]any
 	gate     *runstate.PhaseGateUnmetError
-	// metGates names the current phase's gates that were found met.
-	metGates map[string]bool
 	way      transitionWay
 }
 

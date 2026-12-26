@@ -267,7 +267,11 @@ func resolveTaskAudienceTx(ctx context.Context, tx *sql.Tx, taskKind, taskID str
 	case "scan":
 		return resolveScanAudienceTx(ctx, tx, taskID)
 	case TaskKindWorkflowRun:
-		return resolveWorkflowRunAudienceTx(ctx, tx, taskID)
+		var sessionID string
+		if err := tx.QueryRowContext(ctx, `SELECT session_id FROM workflow_runs WHERE id = ?`, taskID).Scan(&sessionID); err != nil {
+			return nil, fmt.Errorf("resolve session of workflow run %s: %w", taskID, err)
+		}
+		return []string{sessionID}, nil
 	default:
 		return nil, fmt.Errorf("questionledgers: unknown task kind %q", taskKind)
 	}
