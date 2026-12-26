@@ -143,13 +143,13 @@ func (r *Runtime) ReconcileWorkerSandboxes(ctx context.Context, roots []string) 
 		return 0, nil
 	}
 	settle := r.SandboxSettler()
-	removed, err := workspace.ReconcileSandboxRoots(ctx, r.BranchRoot, roots, settle, r.Queue.Branches.ReferencedBranchNames)
+	removed, err := workspace.ReconcileSandboxRoots(ctx, r.BranchRoot, roots, settle, r.Records.ReferencedBranchNames)
 	var errs []error
 	if err != nil {
 		errs = append(errs, err)
 	}
 	for _, root := range roots {
-		removedJobs, jobErr := workspace.ReconcileStaleSandboxes(ctx, r.BranchRoot, root, settle, r.Queue.Branches.ReferencedBranchNames)
+		removedJobs, jobErr := workspace.ReconcileStaleSandboxes(ctx, r.BranchRoot, root, settle, r.Records.ReferencedBranchNames)
 		removed += removedJobs
 		if jobErr != nil {
 			errs = append(errs, jobErr)

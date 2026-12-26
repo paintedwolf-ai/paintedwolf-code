@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -457,6 +458,24 @@ func (s *Store) SetCharter(ctx context.Context, actor Actor, op Op, workerID str
 		}
 		return workerFromRow(w), nil
 	})
+}
+
+// ReferencedBranchNames supplies both sweeps, including their under-lock recheck.
+// Jobs store installation-relative paths and lanes record their physical roots.
+func (s *Store) ReferencedBranchNames(ctx context.Context) (map[string]struct{}, error) {
+	terminal, err := db.MarshalJSON(api.WorkerStatusTerminalValues())
+	if err != nil {
+		return nil, err
+	}
+	refs, err := s.q.ListReferencedWorkerBranches(ctx, terminal.String)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]struct{}, len(refs))
+	for _, ref := range refs {
+		names[filepath.Base(filepath.Clean(ref))] = struct{}{}
+	}
+	return names, nil
 }
 
 // ByWorkflowRun lists all workers bound to runID in creation order.

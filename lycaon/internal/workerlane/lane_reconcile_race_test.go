@@ -122,18 +122,6 @@ func newRealReconcileFixture(t *testing.T) *realReconcileFixture {
 	}
 }
 
-func (f *realReconcileFixture) loadRetainedBranches(ctx context.Context) (map[string]struct{}, error) {
-	roots, err := f.records.OpenLaneRoots(ctx)
-	if err != nil {
-		return nil, err
-	}
-	retained := make(map[string]struct{}, len(roots))
-	for _, root := range roots {
-		retained[filepath.Base(filepath.Clean(root))] = struct{}{}
-	}
-	return retained, nil
-}
-
 // TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch verifies that
 // concurrent reconciliation running while CreateWorkerBranch is in flight cannot
 // remove either the new branch tree or its metadata, keeps live sibling views,
@@ -186,7 +174,7 @@ func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 				return nil
 			},
 			func(ctx context.Context) (map[string]struct{}, error) {
-				res, err := f.loadRetainedBranches(ctx)
+				res, err := f.records.ReferencedBranchNames(ctx)
 				if snapshotCalls.Add(1) == 1 {
 					close(snapshotTaken)
 				}
@@ -294,7 +282,7 @@ func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *te
 				return nil
 			},
 			func(ctx context.Context) (map[string]struct{}, error) {
-				res, err := f.loadRetainedBranches(ctx)
+				res, err := f.records.ReferencedBranchNames(ctx)
 				if snapshotCalls.Add(1) == 1 {
 					close(snapshotTaken)
 				}
@@ -383,7 +371,7 @@ func TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile(t *testing.T) {
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), f.sandboxRoot, f.primaryDir, nil,
 			func(ctx context.Context) (map[string]struct{}, error) {
-				res, err := f.loadRetainedBranches(ctx)
+				res, err := f.records.ReferencedBranchNames(ctx)
 				if snapshotCalls.Add(1) == 1 {
 					close(snapshotTaken)
 				}

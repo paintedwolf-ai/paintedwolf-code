@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 )
 
@@ -256,7 +255,7 @@ func TestOpenLaneRootsListCurrentLanesOfOpenWorkers(t *testing.T) {
 	_, err = f.store.Close(t.Context(), f.coord, op("close"), closed.WorkerID, "withdrawn")
 	testutil.FailErr(t, "close", err)
 
-	roots, err := worker.NewSQLServices(f.db, 4).Queue.Branches.ReferencedBranchNames(t.Context())
+	roots, err := f.store.ReferencedBranchNames(t.Context())
 	testutil.FailErr(t, "read referenced branches", err)
 	for _, name := range []string{"open.2", "job-1", "job-2"} {
 		if _, ok := roots[name]; !ok {

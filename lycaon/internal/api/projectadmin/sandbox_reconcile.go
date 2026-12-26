@@ -58,7 +58,7 @@ func (s *Sandboxes) ScheduleProjectSandboxReconcile(projectID, workspacePath str
 }
 
 func (s *Sandboxes) reconcileProjectSandboxes(ctx context.Context, projectID, workspacePath string) int {
-	if s.Branches == nil {
+	if s.Records == nil {
 		return 0
 	}
 	projectID = strings.TrimSpace(projectID)
@@ -66,7 +66,7 @@ func (s *Sandboxes) reconcileProjectSandboxes(ctx context.Context, projectID, wo
 	if projectID == "" || workspacePath == "" {
 		return 0
 	}
-	removed, err := workspace.ReconcileStaleSandboxes(ctx, s.WorkerBranchRoot, workspacePath, s.SettleWorker, s.Branches.ReferencedBranchNames)
+	removed, err := workspace.ReconcileStaleSandboxes(ctx, s.WorkerBranchRoot, workspacePath, s.SettleWorker, s.Records.ReferencedBranchNames)
 	if err != nil {
 		slog.WarnContext(ctx, "reconcile worker sandboxes", "project_id", projectID, "workspace_path", workspacePath, "err", err)
 		return removed
