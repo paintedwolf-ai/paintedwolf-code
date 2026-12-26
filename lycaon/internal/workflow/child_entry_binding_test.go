@@ -397,7 +397,7 @@ func TestUpgrade102BackfillsPausedChildIDAndPreventsDuplicateChildAfterHoldResum
 
 	// Upgrade the real 1.0.2 store to current revision.
 	testutil.FailErr(t, "UpgradeStaged 1.0.2 store", db.UpgradeStaged(ctx, storePath))
-	sqlDB, err := db.Open(ctx, storePath)
+	sqlDB, err := db.Open(storePath)
 	testutil.FailErr(t, "open upgraded store", err)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
