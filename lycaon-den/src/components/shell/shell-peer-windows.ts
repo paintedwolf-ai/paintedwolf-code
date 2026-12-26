@@ -10,6 +10,7 @@ import { beginFileItemWindowDrag, beginFileTabTransfer, closeItemWindow, focusIt
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
 import { isTauriRuntime } from "../../platform/runtime.ts";
 import { resolveSourceRequest } from "../../platform/navigation/open-source.ts";
+import { exactRootAddress } from "../../api/project-path.ts";
 import { currentWindowNumber, nextWindowLabel, windowLabelForNumber } from "../../platform/windows/window-numbers.ts";
 import { mainWorkspaceViewPresents } from "../../platform/windows/workspace-view-registry.ts";
 import { editorDocumentParticipantsFor } from "../../files/documents/editor-document.ts";
@@ -96,8 +97,7 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
       const resolved = resolveSourceRequest(
         {
           projectId: fileSubject.projectId,
-          rootId: fileSubject.rootId,
-          path: fileSubject.path,
+          address: exactRootAddress(fileSubject.rootId, fileSubject.path),
           intent: "permanent",
         },
         () => ({

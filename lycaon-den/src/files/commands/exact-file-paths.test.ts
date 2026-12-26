@@ -516,12 +516,12 @@ describe("exact file paths across Den", () => {
       const idTricky = briefingTargetIdentity({
         root_id: ROOT_ID,
         path: name,
-        presentation: "source",
+        presentation: "current",
       });
       const idNeighbor = briefingTargetIdentity({
         root_id: ROOT_ID,
         path: NEIGHBOR,
-        presentation: "source",
+        presentation: "current",
       });
       expect(idTricky).not.toBe(idNeighbor);
 
@@ -542,7 +542,7 @@ describe("exact file paths across Den", () => {
       expect(stepIdx).toBe(1);
 
       // Chat content language keeps exact path
-      expect(resolveChatContentLanguage({ title: name, path: name, content: "" }).label).toBeTruthy();
+      expect(resolveChatContentLanguage({ title: name, path: name } as never).label).toBeTruthy();
 
       // Open files surface file-change-preview preserves exact path
       resetProjectFilesForTests();

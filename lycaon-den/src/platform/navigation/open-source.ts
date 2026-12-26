@@ -178,12 +178,13 @@ export function resolveProjectPath(
     if (!root) return { status: "noop", reason: "resolve_failed" };
     resolved = resolveExactRootPath(root, address);
   } else {
-    resolved = resolveProjectFile(
+    const displayResolved = resolveProjectFile(
       { roots: project.roots, activeRootId: address.activeRootId?.trim() },
       address.path,
     );
-    if (!("error" in resolved)) {
-      root = project.roots.find((candidate) => candidate.id === resolved.rootId);
+    resolved = displayResolved;
+    if (!("error" in displayResolved)) {
+      root = project.roots.find((candidate) => candidate.id === displayResolved.rootId);
     }
   }
   if ("error" in resolved || !root) return { status: "noop", reason: "resolve_failed" };

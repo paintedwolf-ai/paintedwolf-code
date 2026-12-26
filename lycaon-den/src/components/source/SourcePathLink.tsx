@@ -440,7 +440,8 @@ export function SourcePathLink(props: SourcePathLinkProps) {
       }
       setMenu({ anchor, items: projectPathMenuItems({
         line: target.line, absolutePath: resolved.absolutePath,
-        rootId: target.rootId, jobId: target.jobId, projectId: target.projectId,
+        rootId: target.address?.kind === "exact" ? target.address.rootId : resolved.rootId,
+        jobId: target.jobId, projectId: target.projectId,
         entryKind: kind, rootRefs: refs, chatDestination: destination,
         onOpen: () => openTargetLocation({ ...target, entryKind: kind }),
       }) });

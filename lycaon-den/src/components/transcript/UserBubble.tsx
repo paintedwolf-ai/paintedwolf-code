@@ -240,11 +240,10 @@ export function UserBubble(props: {
                         aria-label={`Open ${chip.label}`}
                         data-project-id={props.projectId}
                         data-den-source-path={chipTarget().address.path}
-                        data-den-project-root-id={
-                          chipTarget().address.kind === "exact"
-                            ? chipTarget().address.rootId
-                            : undefined
-                        }
+                        data-den-project-root-id={(() => {
+                          const addr = chipTarget().address;
+                          return addr.kind === "exact" ? addr.rootId : undefined;
+                        })()}
                         data-den-project-path-kind={chipTarget().entryKind}
                         data-den-source-line={chipTarget().startLine}
                         data-den-source-end-line={chipTarget().endLine}

@@ -257,8 +257,9 @@ export function markdownProjectPathLinkContextMenu(
   const resolved =
     hit.address.kind === "exact"
       ? (() => {
-          const pinned = refs.find((ref) => ref.id === hit.address.rootId);
-          return pinned ? resolveExactRootPath(pinned, hit.address) : { error: "no_roots" as const };
+          const exactAddr = hit.address;
+          const pinned = refs.find((ref) => ref.id === exactAddr.rootId);
+          return pinned ? resolveExactRootPath(pinned, exactAddr) : { error: "no_roots" as const };
         })()
       : resolveProjectFile({ roots: refs, activeRootId: opts.activeRootId }, hit.address.path);
   if ("error" in resolved) return referenceMenu();
