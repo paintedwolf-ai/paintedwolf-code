@@ -62,6 +62,21 @@ func recordedViewForBranch(coord *recovery.Coordinator, jobID, root string, load
 	if err != nil {
 		return recovery.RecordedView{}, false, err
 	}
+	if len(connections) != 0 || len(id.Connections) != 0 {
+		layout, err := layoutFromJobMeta(meta)
+		if err != nil {
+			return recovery.RecordedView{}, false, err
+		}
+		targets, err := branchTargetDirs(root, grantsForSources(layout.Roots))
+		if err != nil {
+			return recovery.RecordedView{}, false, err
+		}
+		for _, rec := range slices.Concat(connections, id.Connections) {
+			if !matchesView(targets, rec, viewID, id.AdapterID) {
+				return recovery.RecordedView{}, false, recovery.ErrCorruptRecoveryMetadata
+			}
+		}
+	}
 	return recovery.RecordedView{
 		WorkerID: jobID, ViewID: viewID, TaskID: jobID,
 		AdapterID: id.AdapterID, Mounted: true, BackingDir: id.BackingDir, RuntimeViewDir: id.RuntimeViewDir,
@@ -128,32 +143,15 @@ func (m *Manager) recoverWorkerViews(ctx context.Context) (reports []recovery.Wo
 	for _, report := range reports {
 		refused[report.WorkerID] = struct{}{}
 	}
-	roots := make(map[string]string, len(discovered))
+	byWorker := make(map[string]discoveredView, len(discovered))
 	for _, found := range discovered {
-		if _, blocked := refused[found.view.WorkerID]; blocked {
-			continue
-		}
-		if found.view.ViewID == "" {
-			roots[found.view.WorkerID] = found.root
-			continue
-		}
-		if err := coord.AdoptRecordedView(found.view); err != nil {
-			reports = append(reports, recovery.WorkerRuntimeReport{
-				WorkerID: found.view.WorkerID, ViewID: found.view.ViewID, Disposition: recovery.RuntimeRefused,
-				Reason: recovery.ReasonInvalidMetadata, Err: err,
-			})
-			refused[found.view.WorkerID] = struct{}{}
-			continue
-		}
-		if found.root != "" {
-			roots[found.view.WorkerID] = found.root
-		}
+		byWorker[found.view.WorkerID] = found
 	}
 	workerIDs, err := coord.ListWorkerIDs()
 	if err != nil {
 		return reports, err
 	}
-	for id := range roots {
+	for id := range byWorker {
 		workerIDs = append(workerIDs, id)
 	}
 	slices.Sort(workerIDs)
@@ -161,18 +159,41 @@ func (m *Manager) recoverWorkerViews(ctx context.Context) (reports []recovery.Wo
 		if _, skip := refused[workerID]; skip {
 			continue
 		}
-		report := coord.RecoverWorkerRuntime(ctx, workerID)
-		if report.Deletable() {
-			if root, ok := roots[workerID]; ok {
-				if err := markBranchNeedsRebuild(root); err != nil {
-					report.Disposition, report.Reason, report.Err = recovery.RuntimeUnresolved, recovery.ReasonSalvageFailed, err
-				}
-			}
+		var report recovery.WorkerRuntimeReport
+		if found, ok := byWorker[workerID]; ok {
+			report = m.connections.recoverFolder(ctx, coord, found)
+		} else {
+			report = coord.RecoverWorkerRuntime(ctx, workerID)
 		}
 		logWorkerRecovery(ctx, report)
 		reports = append(reports, report)
 	}
 	return reports, m.offerMaterializedBranchesForRecovery(ctx)
+}
+
+func (c *startupConnections) recoverFolder(ctx context.Context, coord *recovery.Coordinator, found discoveredView) recovery.WorkerRuntimeReport {
+	v := found.view
+	if v.ViewID != "" {
+		if err := coord.AdoptRecordedView(v); err != nil {
+			return recovery.WorkerRuntimeReport{
+				WorkerID: v.WorkerID, ViewID: v.ViewID, Disposition: recovery.RuntimeRefused,
+				Reason: recovery.ReasonInvalidMetadata, Err: err,
+			}
+		}
+	}
+	report := coord.RecoverWorkerRuntime(ctx, v.WorkerID)
+	if report.Deletable() {
+		set := c.index[filepath.Clean(v.RuntimeViewDir)]
+		for _, rec := range v.Connections {
+			set.confirm(rec)
+		}
+		if err := markBranchNeedsRebuild(found.root); err != nil {
+			report.Disposition, report.Reason, report.Err = recovery.RuntimeUnresolved, recovery.ReasonSalvageFailed, err
+		} else {
+			delete(c.pending, filepath.Clean(found.root))
+		}
+	}
+	return report
 }
 
 func logWorkerRecovery(ctx context.Context, report recovery.WorkerRuntimeReport) {

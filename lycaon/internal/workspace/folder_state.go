@@ -3,10 +3,8 @@ package workspace
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 )
@@ -92,7 +90,7 @@ func (m *Manager) checkFolder(ctx context.Context, root string) error {
 		return idx.held(root)
 	}
 	root = filepath.Clean(root)
-	tree, pending := c.pending[root]
+	found, pending := c.pending[root]
 	if !pending && c.index.held(root) == nil {
 		return nil
 	}
@@ -105,20 +103,10 @@ func (m *Manager) checkFolder(ctx context.Context, root string) error {
 		return err
 	}
 	if pending {
-		meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+		report := c.recoverFolder(ctx, coord, found)
+		if !report.Deletable() {
+			return &recovery.RuntimeBlockedError{Report: report}
 		}
-		if meta.folderState() == folderUnfinished {
-			report := coord.RecoverWorkerRuntime(ctx, tree.JobID)
-			if !report.Deletable() {
-				return &recovery.RuntimeBlockedError{Report: report}
-			}
-			if err := markBranchNeedsRebuild(root); err != nil {
-				return err
-			}
-		}
-		delete(c.pending, root)
 	}
 	return nil
 }

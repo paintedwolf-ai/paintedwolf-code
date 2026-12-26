@@ -81,7 +81,8 @@ type engineFixture struct {
 	engine    *Runtime
 	git       *privategit.Manager
 	// bound is the selector whose adapters hold the running engine's views.
-	bound *adapter.Selector
+	bound   *adapter.Selector
+	mounted bool
 	// selector is the next boot's workspace selector; nil means this host's unenforced selector.
 	selector *adapter.Selector
 }
@@ -138,6 +139,7 @@ func (f *engineFixture) bindWorkspace(selector *adapter.Selector) {
 		selector = platform.NewSelector(platform.Config{})
 	}
 	f.bound = selector
+	f.mounted = false
 	f.engine.Workspace = workspace.NewManager(f.engine.BranchRoot, selector, workspace.Filesystem{}).WithPrivateGit(f.git).WithRecovery(f.engine.Recovery)
 	f.engine.Queue.Branches.SetWorkerWorkspaceManager(f.engine.Workspace)
 }
@@ -162,7 +164,12 @@ func mountedSelector() *adapter.Selector {
 func (f *engineFixture) claimMountedWorker() *api.WorkerTask {
 	f.t.Helper()
 	ctx := f.t.Context()
-	f.bindWorkspace(mountedSelector())
+	if !f.mounted {
+		f.bindWorkspace(mountedSelector())
+		_, err := f.engine.Workspace.RecoverWorkerViews(ctx)
+		testutil.FailErr(f.t, "recover before claiming", err)
+		f.mounted = true
+	}
 	id, err := f.engine.Queue.Enqueue(ctx, api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.project, WorkspaceRootID: "root-id",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},

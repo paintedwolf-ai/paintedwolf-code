@@ -27,6 +27,8 @@ func run(s *workerrecords.Store, q *db.Queries) {
 	files := map[string]string{
 		"lycaon/internal/layeredfs/recovery/recover.go": `package recovery
 type Coordinator struct{}
+func (Coordinator) ReleaseWorkerResult() {}
+func (Coordinator) EvictDisposableWorkingMaterial() {}
 func (c Coordinator) RecoverWorkerView() { recoverWorkerView(c) }
 func recoverWorkerView(c Coordinator) { reconstructViewFromManifest(c) }`,
 		"lycaon/internal/layeredfs/recovery/recover_helpers.go": `package recovery
@@ -35,6 +37,7 @@ func reconstructViewFromManifest(c Coordinator) { c.ApplyCheckpointToView() }`,
 func (Coordinator) ApplyCheckpointToView() { applyCheckpointToView() }
 func applyCheckpointToView() { applySingleEntryToView() }
 func applySingleEntryToView() {}`,
+		"lycaon/internal/workerplacement/folder.go": "package workerplacement\nfunc ForgetBranch() {}",
 		"lycaon/" + caller: allowed,
 		"lycaon/internal/db/query.go": `package db
 type Queries struct{}
@@ -63,7 +66,9 @@ func accountBranchFiles() { workspacebaseline.VerifyDisposal() }
 `,
 		"lycaon/internal/workspace/evict_checkpoint.go": `package workspace
 import "github.com/lycaon/lycaon/internal/layeredfs/recovery"
-func EvictVerifiedCheckpointBranch() { evictTree() }
+func (m Manager) EvictWorkerBranch() { EvictJobTree(); EvictVerifiedCheckpointBranch(); m.settleEvictedMaterializedView() }
+func EvictJobTree() {}
+func EvictVerifiedCheckpointBranch() { evictTree(); recovery.Coordinator{}.EvictDisposableWorkingMaterial() }
 func RebuildWorkerWorkspaceFromCheckpoint(c recovery.Coordinator) { c.RecoverWorkerView() }`,
 		"lycaon/internal/workspace/reconcile_roots.go": "package workspace\nfunc removeUnownedBranch() { removeJobSandboxTreeAndMeta() }",
 		"lycaon/internal/worker/branch_disposal.go": `package worker
@@ -89,17 +94,20 @@ func evictTree() { removeEvictedTree() }
 func removeEvictedTree() { removeVerifiedTree(); _ = os.RemoveAll("base"); new(folderRelease).Evicted = true }
 func discardFailedCopy() { removeReleasedTree() }`,
 		"reconcile": `func reconcileStaleSandboxCandidate() { removeJobSandboxTreeAndMeta() }
-func removeJobSandboxTreeAndMeta() { removeReleasedTree() }`,
-		"branch_create": "func createBranchSkeleton() { removeReleasedTree() }",
-		"overlay_copy": `type Manager struct{}
-func (m Manager) DestroyWorkerWorkspace() { m.settleBranchRuntime(); removeReleasedTree() }
+func removeJobSandboxTreeAndMeta() { removeReleasedTree(); removeBranchMetadata() }`,
+		"branch_create": "func createBranchSkeleton() { removeReleasedTree(); removeBranchMetadata() }",
+		"overlay_copy": `import "github.com/lycaon/lycaon/internal/layeredfs/recovery"
+type Manager struct{}
+func (m Manager) releaseBranchRetention() { recovery.Coordinator{}.ReleaseWorkerResult() }
+func (m Manager) DestroyWorkerWorkspace() { m.settleBranchRuntime(); removeReleasedTree(); m.releaseBranchRetention(); removeBranchMetadata() }
 func (m Manager) releaseBranchRuntime() {}`,
 		"reconcile_views": `func (m Manager) SettleBranchRuntime() { m.settleBranchRuntime() }
 func (m Manager) settleBranchRuntime() { m.releaseBranchRuntime() }`,
 		"placement": `import "os"
-func forgetPlacedBranch() { _ = os.RemoveAll("record") }`,
+import "github.com/lycaon/lycaon/internal/workerplacement"
+func forgetPlacedBranch() { _ = os.RemoveAll("record"); workerplacement.ForgetBranch() }`,
 		"materialized_branch": `import "os"
-func settleEvictedMaterializedView() { _ = os.RemoveAll("backing") }
+func (Manager) settleEvictedMaterializedView() { _ = os.RemoveAll("backing") }
 func reopenMaterializedBranch() { _ = os.RemoveAll("backing") }`,
 	} {
 		files["lycaon/internal/workspace/"+name+".go"] = "package workspace\n" + body
@@ -151,9 +159,21 @@ func guess(m JobMeta, p folderRelease, o other) bool {
 	if p.Evicted { return true }
 	return m.Settled
 }
+func lose(m Manager) {
+	removeBranchMetadata()
+	m.releaseBranchRetention()
+	m.settleEvictedMaterializedView()
+	EvictJobTree()
+	EvictVerifiedCheckpointBranch()
+}
 `
 	result = invariants.Evaluate(invariantstest.Fixture(t, files), rule)
-	invariantstest.Expect(t, result, invariantstest.Violates, 17)
+	invariantstest.Expect(t, result, invariantstest.Violates, 22)
+	invariantstest.ExpectSite(t, result.Violations, state, 9, state+":lose:removeBranchMetadata")
+	invariantstest.ExpectSite(t, result.Violations, state, 10, state+":lose:releaseBranchRetention")
+	invariantstest.ExpectSite(t, result.Violations, state, 11, state+":lose:settleEvictedMaterializedView")
+	invariantstest.ExpectSite(t, result.Violations, state, 12, state+":lose:EvictJobTree")
+	invariantstest.ExpectSite(t, result.Violations, state, 13, state+":lose:EvictVerifiedCheckpointBranch")
 	invariantstest.ExpectSite(t, result.Violations, state, 4, state+":guess:SnapshotComplete")
 	invariantstest.ExpectSite(t, result.Violations, state, 5, state+":guess:Evicted")
 	invariantstest.ExpectSite(t, result.Violations, state, 6, state+":guess:Settled")
