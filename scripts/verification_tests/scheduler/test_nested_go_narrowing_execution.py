@@ -14,7 +14,8 @@ import budgets
 import change_report
 import coverage_changes
 import verification_plan
-from verification_execute import Executor, StageEvents
+from verification_execute import Executor
+from verification_lifecycle.stage_events import StageEvents
 from verification_resources import Reservation
 from verification_tests.scheduler.test_terminal_settlement_execution import TerminalFixture
 from verification_tests.support import BatchFixture, execution

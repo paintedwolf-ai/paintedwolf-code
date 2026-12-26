@@ -1,6 +1,7 @@
 """CPU reservations and exclusive resource leases for verification operations."""
 
 import json
+import math
 import os
 import shlex
 import time
@@ -9,13 +10,21 @@ import uuid
 from ci_policy.resources import race_worker_cap
 from verification_health import owner_identity
 from verification_lifecycle.go_flags import go_flags
-from verification_lifecycle.grants import allocated, minimum, useful_width
+from verification_lifecycle.grants import allocation, minimum, phase_spec
 from verification_lifecycle.terminal import UNSETTLED, retained
-from verification_history import estimate, package_durations, read_history
+from verification_history import estimate, package_durations, read_history, read_memory_peaks
 from verification_plan import stage_key
 
 if os.name != "nt":
     import fcntl
+
+
+class UnschedulableError(RuntimeError):
+    """Raised when no eligible width for an operation can fit on this host even alone."""
+
+    def __init__(self, blocker):
+        super().__init__(blocker.get("reason") or "operation cannot fit on this host")
+        self.blocker = dict(blocker)
 
 
 def dedicated_host():
@@ -105,17 +114,21 @@ def bounded_environment(environment, workers):
     return env
 
 
-def allocation(locks, workers, shared_locks=()):
-    return {"locks": locks, "shared_locks": list(shared_locks), "workers": workers}
-
-
 EXCLUSIVE = allocation(["*"], "all")
 
 
 def allocated_resources(entry, *, workers=None):
     """Project the grant without scheduling hints or custody metadata."""
-    return allocation(entry["locks"], entry["workers"] if workers is None else workers,
-                      entry.get("shared_locks", ()))
+    actual_workers = entry["workers"] if workers is None else workers
+    projected = allocation(entry["locks"], actual_workers, entry.get("shared_locks", ()))
+    if entry.get("memory_floor_mib") is not None:
+        projected["memory_floor_mib"] = entry["memory_floor_mib"]
+    if workers is None or workers == entry.get("workers"):
+        if entry.get("memory_mib") is not None:
+            projected["memory_mib"] = entry["memory_mib"]
+        if entry.get("memory_source") is not None:
+            projected["memory_source"] = entry["memory_source"]
+    return projected
 
 
 def inherited_resources(entry):
@@ -129,9 +142,11 @@ def inherited_resources(entry):
 
 def admission_identity(entry):
     """Only the resource requirements identify interchangeable admissions."""
-    identity = allocated_resources(entry)
+    identity = allocation(entry["locks"], entry["workers"], entry.get("shared_locks", ()))
     if "floor" in entry:
         identity["floor"] = entry["floor"]
+    if entry.get("memory_floor_mib") is not None:
+        identity["memory_floor_mib"] = entry["memory_floor_mib"]
     return identity
 
 
@@ -156,9 +171,7 @@ def demand(spec, requested):
 
 
 def bounded_profile(spec, environment, flags):
-    if "floor" in spec and (dedicated_host() or go_flags(environment, flags).fixed_width):
-        return {k: v for k, v in spec.items() if k != "floor"}
-    return spec
+    return phase_spec(spec, fixed=dedicated_host() or go_flags(environment, flags).fixed_width)
 
 
 def stage_profile(queue, stage, catalog, requested, environment, packages=None):
@@ -169,8 +182,7 @@ def stage_profile(queue, stage, catalog, requested, environment, packages=None):
     workers = demand(spec, requested)
     env = bounded_environment(go_stage_environment(environment, workers, packages, False), workers)
     history = package_durations(queue, stage_key(stage))
-    width = useful_width(workers, packages, env, history)
-    return {**spec, "workers": min(workers, max(spec["floor"], width))}
+    return phase_spec(spec, workers, packages=packages, bounds=env, durations=history)
 
 
 def combine(specs):
@@ -264,7 +276,8 @@ def expected_end(entry, now):
     return end if end > now else None
 
 
-def shadow_start(waiter, running, now, *, capacity_limit=None):
+def shadow_start(waiter, running, now, *, capacity_limit=None,
+                 memory_budget_mib=None, memory_charge_fn=None):
     """The earliest time the running work lets `waiter` start, or None when that cannot be predicted."""
     limit = capacity() if capacity_limit is None else capacity_limit
     start = now
@@ -275,14 +288,19 @@ def shadow_start(waiter, running, now, *, capacity_limit=None):
                 return None
             start = max(start, end)
     free = limit - sum(entry["workers"] for entry in running)
-    if free >= minimum(waiter):
+    check_mem = memory_budget_mib is not None and memory_charge_fn is not None
+    waiter_mem = memory_charge_fn(waiter, minimum(waiter)) if check_mem else 0
+    free_mem = (memory_budget_mib - sum(memory_charge_fn(entry, None) for entry in running)) if check_mem else 0
+    if free >= minimum(waiter) and (not check_mem or free_mem >= waiter_mem):
         return start
     for entry in sorted(running, key=lambda item: expected_end(item, now) or float("inf")):
         end = expected_end(entry, now)
         if end is None:
             return None
         free += entry["workers"]
-        if free >= minimum(waiter):
+        if check_mem:
+            free_mem += memory_charge_fn(entry, None)
+        if free >= minimum(waiter) and (not check_mem or free_mem >= waiter_mem):
             return max(start, end)
     return None
 
@@ -322,69 +340,11 @@ def _entry_lock_source(entry):
     return lock_source(entry.get("name", ""), entry)
 
 
-def explain_block(candidate, records, now=None, *, capacity_limit=None):
-    """Structured admission check shared by execution and status. Returns None when admissible."""
-    now = time.time() if now is None else now
-    limit = capacity() if capacity_limit is None else capacity_limit
-    candidate = allocated(candidate, records, limit)
-    running = [entry for entry in records if entry["state"] == "running"]
-    used = sum(entry["workers"] for entry in running)
-    free = max(0, limit - used)
-    for entry in running:
-        if resource_conflict(candidate, entry):
-            return {
-                "kind": "lock",
-                "reason": f"resource held by {entry['name']} ({entry['ticket']})",
-                "blocking_ticket": entry["ticket"],
-                "relevant_lock": _conflict_lock(candidate, entry),
-                "lock_source": _entry_lock_source(entry),
-            }
-    if used + candidate["workers"] > limit:
-        return {
-            "kind": "capacity",
-            "reason": "worker capacity",
-            "required_workers": candidate["workers"],
-            "free_workers": free,
-        }
-    estimate = candidate.get("estimate")
-    for entry in sorted(records, key=lambda item: (order_of(item), item["ticket"])):
-        if entry["state"] != "queued" or not precedes(entry, candidate):
-            continue
-        # Running work the waiter conflicts with must finish before it starts, freeing those workers.
-        beside = sum(other["workers"] for other in running if not resource_conflict(entry, other))
-        if not (resource_conflict(candidate, entry) or beside + entry["workers"] + candidate["workers"] > limit):
-            continue
-        start = shadow_start(entry, running, now, capacity_limit=limit)
-        if estimate is None or start is None or now + estimate > start:
-            detail = {
-                "kind": "earlier_operation",
-                "reason": f"earlier operation: {entry['name']} ({entry['ticket']})",
-                "blocking_ticket": entry["ticket"],
-                "earlier_operation": {"ticket": entry["ticket"], "name": entry["name"]},
-                "required_workers": candidate["workers"],
-                "free_workers": free,
-            }
-            lock = _conflict_lock(candidate, entry)
-            if lock is not None:
-                detail["relevant_lock"] = lock
-                source = _entry_lock_source(entry)
-                if source is not None:
-                    detail["lock_source"] = source
-            return detail
-    return None
-
-
-def blocked_reason(candidate, records, now=None, *, capacity_limit=None):
-    """Admission is FIFO per conflict. Later work passes an earlier waiter it would delay only when its
-    estimated completion falls before that waiter could start anyway."""
-    detail = explain_block(candidate, records, now, capacity_limit=capacity_limit)
-    return detail["reason"] if detail is not None else None
-
-
 class Reservation:
     def __init__(self, queue, lock_file, batch, name, spec, requested, order=None, *,
                  flexible=False, metadata=None):
         """`order` is the arrival of the request this work serves; it defaults to now."""
+        from verification_lifecycle.memory import host_memory_mib, operation_floor_mib, operation_memory_charge
         self.queue = queue
         self.lock_file = lock_file
         created = time.time_ns()
@@ -397,13 +357,23 @@ class Reservation:
                       "state": "queued", "pid": os.getpid(), "owner_identity": owner_identity(os.getpid())}
         if flexible and "floor" in spec:
             self.entry["floor"] = spec["floor"]
-        self.entry["effective_min"] = minimum(self.entry)
+        floor_mib, _ = operation_floor_mib(self.entry)
+        if floor_mib:
+            self.entry["memory_floor_mib"] = floor_mib
+        charge_mib, charge_source = operation_memory_charge(
+            self.entry, profile_demand, memory_history=read_memory_peaks(queue),
+            total_mib=host_memory_mib().get("total_mib"),
+        )
+        self.entry["memory_mib"] = charge_mib
+        self.entry["memory_source"] = charge_source
         if metadata:
             for key in ("label", "scheduler_revision", "lock_source"):
                 if metadata.get(key) is not None:
                     self.entry[key] = metadata[key]
         self.path = queue.root / (self.entry["ticket"] + ".resource")
         self.file = None
+        self.peak_rss_mib = None
+        self.unschedulable_reason = None
 
     def write(self):
         body = json.dumps(self.entry)
@@ -428,25 +398,57 @@ class Reservation:
         """Lower only this running stage's worker count. Its locks and lease stay in force."""
         if not 0 < remaining < self.entry["workers"]:
             return
+        from verification_lifecycle.memory import host_memory_mib, operation_memory_charge
         with self.queue.locked():
             if self.entry["state"] == "running" and "terminal_settlement" not in self.entry:
                 self.entry["workers"] = remaining
+                charge_mib, charge_source = operation_memory_charge(
+                    {**self.entry, "state": "queued"}, remaining,
+                    memory_history=read_memory_peaks(self.queue),
+                    total_mib=host_memory_mib().get("total_mib"),
+                )
+                self.entry["memory_mib"] = charge_mib
+                self.entry["memory_source"] = charge_source
                 self.write()
                 return {"at": time.time(), "workers": remaining}
 
-    def try_acquire(self):
+    def record_rss(self, rss_mib, sampled_at=None):
+        """Record the runner's latest process-tree RSS measurement on its own reservation."""
+        if type(rss_mib) not in (int, float) or not math.isfinite(rss_mib) or rss_mib < 0:
+            return
+        at = time.time() if sampled_at is None else float(sampled_at)
+        with self.queue.locked():
+            if self.entry.get("state") == "running" and "terminal_settlement" not in self.entry:
+                self.entry["current_rss_mib"] = math.ceil(rss_mib)
+                self.entry["rss_sampled_at"] = at
+                self.write()
+
+    def try_acquire(self, *, mem_ctx=None):
         """One admission attempt through the unified decision path; stays queued when blocked."""
-        from verification_lifecycle.admission import decide_operation
+        from verification_lifecycle.admission import decide_operation, memory_context, memory_context_with_rss
+        base_ctx = mem_ctx if mem_ctx is not None else memory_context(dedicated=dedicated_host())
         with self.queue.locked():
             records = entries(self.queue, self.lock_file)
-            decision = decide_operation(self.entry, records)
+            ctx = memory_context_with_rss(base_ctx, records)
+            decision = decide_operation(
+                self.entry, records, memory_history=read_memory_peaks(self.queue), mem_ctx=ctx,
+            )
             blocker = decision["first_blocker"]
             self.entry["blocked_on"] = blocker["reason"] if blocker is not None else None
+            if decision["admission_state"] == "unschedulable":
+                self.entry["unschedulable"] = blocker
+                self.write()
+                raise UnschedulableError(blocker)
             if decision["admission_state"] == "admissible":
                 workers = decision["planned_grant"]
                 update = {"workers": workers}
                 if workers != self.entry["workers"]:
                     update["estimate"] = None
+                if decision.get("planned_memory_mib") is not None:
+                    update["memory_mib"] = decision["planned_memory_mib"]
+                    update["admitted_memory_mib"] = decision["planned_memory_mib"]
+                if decision.get("memory_source") is not None:
+                    update["memory_source"] = decision["memory_source"]
                 self.entry.update(update, state="running", started_at=time.time(), blocked_on=None,
                                   admitted_workers=workers)
             self.write()
