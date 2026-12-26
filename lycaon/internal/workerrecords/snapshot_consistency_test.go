@@ -68,7 +68,7 @@ func TestWorkerSnapshotAndHistoryIsolateConcurrentAnswer(t *testing.T) {
 		t.Fatalf("post-write question reply state = %+v, want answered", gotQ)
 	}
 
-	// Same check on History and HistoryBounded for a second question.
+	// Same check on ReadWorkerHistory with bounded messages for a second question.
 	q2, err := f.store.AppendMessage(ctx, child, workerrecords.Op{ID: "q-2"}, w.WorkerID, workerrecords.MessageSpec{
 		Body: "second question?", NeedsReply: true,
 	})
@@ -84,15 +84,17 @@ func TestWorkerSnapshotAndHistoryIsolateConcurrentAnswer(t *testing.T) {
 		})
 		testutil.FailErr(t, "concurrent answer 2", aErr)
 	})
-	bounded, _, err := f.store.Messages.HistoryBounded(ctx, f.coord, w.WorkerID, 0, 10, workerrecords.MaxHistoryPageBytes)
+	boundedSnap, err := f.store.ReadWorkerHistory(ctx, f.coord, w.WorkerID, workerrecords.HistoryReadSpec{
+		RoundLimit: 1, MessageLimit: 10, MaxMessageBytes: workerrecords.MaxHistoryPageBytes,
+	})
 	f.store.SetSnapshotHook(nil)
-	testutil.FailErr(t, "HistoryBounded during concurrent answer", err)
+	testutil.FailErr(t, "ReadWorkerHistory during concurrent answer", err)
 	if !committed2 {
-		t.Fatal("HistoryBounded hook never ran before_reply_metadata")
+		t.Fatal("ReadWorkerHistory hook never ran before_reply_metadata")
 	}
-	for _, m := range bounded {
+	for _, m := range boundedSnap.Messages {
 		if m.Seq == q2.Seq && m.ReplyState != workerrecords.ReplyStateWaiting {
-			t.Fatalf("HistoryBounded showed q2 as %q without its answer in the page", m.ReplyState)
+			t.Fatalf("ReadWorkerHistory showed q2 as %q without its answer in the page", m.ReplyState)
 		}
 	}
 }

@@ -461,19 +461,6 @@ const (
 	maxUnaccountedScan = 64
 )
 
-// RoundsBefore lists up to limit rounds of a worker before beforeOrdinal,
-// newest first.
-func (s *Store) RoundsBefore(ctx context.Context, actor Actor, workerID string, beforeOrdinal int64, limit int) ([]Round, error) {
-	if err := actor.check(); err != nil {
-		return nil, err
-	}
-	w, _, err := loadWorker(ctx, s.q, actor, workerID)
-	if err != nil {
-		return nil, err
-	}
-	return roundsBeforeWithQueries(ctx, s.q, w, beforeOrdinal, limit)
-}
-
 func roundsBeforeWithQueries(ctx context.Context, q *db.Queries, w db.Workers, beforeOrdinal int64, limit int) ([]Round, error) {
 	if limit <= 0 {
 		limit = MaxPageRounds

@@ -164,19 +164,22 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 // rounds (zero loads only the latest round when present), keeping query work
 // independent of total round history.
 func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker, recentLimit int) (Snapshot, error) {
+	if recentLimit > 0 {
+		hist, err := r.Records.ReadWorkerHistory(ctx, actor, w.ID, workerrecords.HistoryReadSpec{
+			RoundLimit:          recentLimit,
+			SkipMessages:        true,
+			IncludeStateSummary: true,
+		})
+		if err != nil {
+			return Snapshot{}, err
+		}
+		return r.snapshotFromSummary(ctx, actor, hist.StateSummary, hist.Rounds)
+	}
 	summary, err := r.Records.ReadStateSummary(ctx, actor, w.ID)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	var recent []workerrecords.Round
-	if recentLimit > 0 && summary.HasRounds {
-		recent, err = r.Records.RoundsBefore(ctx, actor, w.ID, 0, recentLimit)
-		if err != nil {
-			return Snapshot{}, err
-		}
-		slices.Reverse(recent)
-	}
-	return r.snapshotFromSummary(ctx, actor, summary, recent)
+	return r.snapshotFromSummary(ctx, actor, summary, nil)
 }
 
 func (r Reader) snapshotFromSummary(ctx context.Context, actor workerrecords.Actor, summary workerrecords.StateSummary, recentRounds []workerrecords.Round) (Snapshot, error) {

@@ -31,7 +31,7 @@ func (s *Store) RoundFrameCacheStats() (hits, misses uint64) {
 }
 
 // SetSnapshotHook installs a test-only callback invoked between read stages
-// inside WorkerSnapshot, MessageCounts, Messages.History, and Messages.HistoryBounded.
+// inside ReadWorkerHistory, WorkerSnapshot, MessageCounts, and Messages.History.
 func (s *Store) SetSnapshotHook(fn func(step string)) {
 	if s == nil {
 		return

@@ -155,6 +155,7 @@ type HistoryReadSpec struct {
 	BeforeSeq            int64
 	MessageLimit         int
 	MaxMessageBytes      int
+	SkipMessages         bool
 	IncludeMessageStates bool
 	IncludeStateSummary  bool
 	IncludeDispositions  bool
@@ -286,25 +287,27 @@ func (s *Store) ReadWorkerHistory(ctx context.Context, actor Actor, workerID str
 			return WorkerSnapshot{}, err
 		}
 	}
-	if spec.MessageLimit > 0 {
-		snap.Messages, snap.BeforeSeq, err = s.Messages.historyBoundedWithQueries(ctx, q, w, spec.BeforeSeq, spec.MessageLimit, spec.MaxMessageBytes)
-		if err != nil {
-			return WorkerSnapshot{}, err
-		}
-	} else {
-		for before := w.NextMessageSeq; ; before = snap.Messages[len(snap.Messages)-1].Seq {
-			page, err := s.Messages.historyPageWithQueries(ctx, q, w.ID, before, MaxPageMessages)
+	if !spec.SkipMessages {
+		if spec.MessageLimit > 0 {
+			snap.Messages, snap.BeforeSeq, err = s.Messages.historyBoundedWithQueries(ctx, q, w, spec.BeforeSeq, spec.MessageLimit, spec.MaxMessageBytes)
 			if err != nil {
 				return WorkerSnapshot{}, err
 			}
-			snap.Messages = append(snap.Messages, page...)
-			if len(page) < MaxPageMessages {
-				break
+		} else {
+			for before := w.NextMessageSeq; ; before = snap.Messages[len(snap.Messages)-1].Seq {
+				page, err := s.Messages.historyPageWithQueries(ctx, q, w.ID, before, MaxPageMessages)
+				if err != nil {
+					return WorkerSnapshot{}, err
+				}
+				snap.Messages = append(snap.Messages, page...)
+				if len(page) < MaxPageMessages {
+					break
+				}
 			}
 		}
-	}
-	if s.snapshotHook != nil {
-		s.snapshotHook("after_messages")
+		if s.snapshotHook != nil {
+			s.snapshotHook("after_messages")
+		}
 	}
 	if spec.IncludeMessageStates {
 		snap.MessageStates, err = messageStatesWithQueries(ctx, q, w)
