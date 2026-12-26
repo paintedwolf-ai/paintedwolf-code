@@ -106,8 +106,8 @@ func renderJobGuidanceForRep(t *testing.T, s *promptrender.Stock, rep jobWaitAut
 		ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState {
 			return cs.ImplementState
 		},
-		EffectivePromptSurface: func(context.Context, *api.Session) prompts.AgentPromptSurface {
-			return prompts.AgentPromptSurface{
+		EffectivePromptSurface: func(context.Context, *api.Session) (prompts.AgentPromptSurface, error) {
+			return prompts.AgentPromptSurface{, nil
 				Posture:               cs.ApprovalPosture,
 				CommandExternalHidden: cs.CommandExternalHidden,
 				SessionScratchDir:     cs.SessionScratchDir,

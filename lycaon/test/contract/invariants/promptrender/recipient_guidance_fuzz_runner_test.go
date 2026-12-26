@@ -666,11 +666,11 @@ func newMutableCoordFuzzEngine(bundle fuzzOverlayBundle, st hoststate.Coordinato
 			defer m.mu.Unlock()
 			return m.st.ImplementState
 		},
-		EffectivePromptSurface: func(context.Context, *api.Session) prompts.AgentPromptSurface {
+		EffectivePromptSurface: func(context.Context, *api.Session) (prompts.AgentPromptSurface, error) {
 			m.mu.Lock()
 			cur := m.st
 			m.mu.Unlock()
-			return prompts.AgentPromptSurface{
+			return prompts.AgentPromptSurface{, nil
 				Posture:               cur.ApprovalPosture,
 				CommandExternalHidden: cur.CommandExternalHidden,
 				SessionScratchDir:     cur.SessionScratchDir,

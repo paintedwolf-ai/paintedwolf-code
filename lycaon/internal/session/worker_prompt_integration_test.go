@@ -233,7 +233,11 @@ func TestWorkerPromptExposesApplicableSkillsWithoutBialy(t *testing.T) {
 	})
 	testutil.FailErr(t, "mgr.Workers.SpawnChild", err)
 	curated := map[string]bool{}
-	for _, sk := range mgr.Profiles.CompileMachine(ctx, child, orchestration.ProfileRepoResearcher).Surface.Skills {
+	childMachine, err := mgr.Profiles.CompileMachine(ctx, child, orchestration.ProfileRepoResearcher)
+	if err != nil {
+		t.Fatalf("CompileMachine child: %v", err)
+	}
+	for _, sk := range childMachine.Surface.Skills {
 		curated[sk.Name] = true
 	}
 	for _, name := range []string{"investigate-code-history", "trace-a-system-invariant"} {
@@ -262,7 +266,11 @@ func TestCoordinatorInvestigateIndexesAllSkills(t *testing.T) {
 	sess, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureBuild)
 	testutil.FailErr(t, "mgr.Create", err)
 	listed := map[string]bool{}
-	for _, sk := range mgr.Profiles.CompileMachine(ctx, sess, prompts.CoordinatorProfileID).Surface.Skills {
+	coordMachine, err := mgr.Profiles.CompileMachine(ctx, sess, prompts.CoordinatorProfileID)
+	if err != nil {
+		t.Fatalf("CompileMachine coordinator: %v", err)
+	}
+	for _, sk := range coordMachine.Surface.Skills {
 		listed[sk.Name] = true
 	}
 	for _, name := range []string{

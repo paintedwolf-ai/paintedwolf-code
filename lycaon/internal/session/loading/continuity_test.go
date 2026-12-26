@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -224,5 +226,65 @@ func TestBeginPropagatesRootCountAndContextErrors(t *testing.T) {
 	got, err := svc.Begin(t.Context(), workerSess, promptinput.Input{Text: "do work"}, nil, nil, "implement_investigate", "implementer", "")
 	if err != nil || got != nil {
 		t.Fatalf("worker undecided Begin = (%v, %v), want (nil, nil)", got, err)
+	}
+}
+
+type staticProjectReader struct{ proj *project.Project }
+
+func (s staticProjectReader) Get(context.Context, string) (*project.Project, error) {
+	return s.proj, nil
+}
+
+type rootCountCapturingPolicy struct {
+	sawRootCount int
+	sawPresent   bool
+}
+
+func (p *rootCountCapturingPolicy) ListForPrompt(ctx context.Context, _ *api.Session, _ string) ([]tools.ToolMeta, error) {
+	p.sawRootCount, p.sawPresent = toolpolicy.ProjectRootCountFromContext(ctx)
+	return []tools.ToolMeta{{Name: "read", Description: "read file"}}, nil
+}
+
+func (*rootCountCapturingPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
+	return nil
+}
+
+func TestToolEventUsesAttachedRootCountForRestrictedFolder(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		t.Skip("user home unavailable")
+	}
+	restrictedPath := filepath.Join(home, ".ssh")
+	ws := sessionscope.New(nil)
+	ws.SetProjects(staticProjectReader{proj: &project.Project{
+		ID:    "proj-restricted",
+		Roots: []project.Root{{ID: "r1", Label: "ssh", Path: restrictedPath, IsPrimary: true}},
+	}})
+	sess := &api.Session{ID: "s-restricted", ProjectID: "proj-restricted"}
+
+	paths, err := ws.Paths(t.Context(), sess)
+	if err != nil {
+		t.Fatalf("Paths: %v", err)
+	}
+	if len(paths) != 0 {
+		t.Fatalf("restricted folder Paths = %v, want empty", paths)
+	}
+	rootCount, err := ws.RootCount(t.Context(), sess)
+	if err != nil || rootCount != 1 {
+		t.Fatalf("RootCount = (%d, %v), want (1, nil)", rootCount, err)
+	}
+
+	capPolicy := &rootCountCapturingPolicy{}
+	svc := &Service{
+		Ledger:    turnload.NewLedger(),
+		Workspace: ws,
+		policy:    func() toolpolicy.Engine { return capPolicy },
+	}
+	desc, err := svc.toolDescription(t.Context(), sess, "coordinator", "implement_investigate", "read", rootCount)
+	if err != nil || desc != "read file" {
+		t.Fatalf("toolDescription = (%q, %v), want (\"read file\", nil)", desc, err)
+	}
+	if !capPolicy.sawPresent || capPolicy.sawRootCount != 1 {
+		t.Fatalf("toolDescription bound rootCount = (%d, %v), want (1, true)", capPolicy.sawRootCount, capPolicy.sawPresent)
 	}
 }

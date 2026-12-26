@@ -173,7 +173,7 @@ type AssemblyDeps struct {
 	// message that opened the turn.
 	TurnSourceBriefs func(ctx context.Context, sess *api.Session) map[string]inject.SourceChangeBrief
 	// EffectivePromptSurface supplies one project-gated skill/environment view.
-	EffectivePromptSurface func(ctx context.Context, sess *api.Session) prompts.AgentPromptSurface
+	EffectivePromptSurface func(ctx context.Context, sess *api.Session) (prompts.AgentPromptSurface, error)
 }
 
 // SynthesisEvidenceSource supplies evidence_digest blocks and closeout

@@ -13,7 +13,10 @@ import (
 // ProjectTurnTools resolves callable tool schemas, the compiled surface plan,
 // and the active coordinator surface ID through the live PromptLoop pipeline.
 func (r *Runtime) ProjectTurnTools(ctx context.Context, sess *api.Session, history []api.Message, frame inject.CoordinatorTurnFrame) (promptloop.TurnTools, error) {
-	deps, frame := r.turnProjectionInputs(ctx, sess, frame)
+	deps, frame, err := r.turnProjectionInputs(ctx, sess, frame)
+	if err != nil {
+		return promptloop.TurnTools{}, err
+	}
 	return promptloop.ProjectTurnTools(ctx, deps, sess, history, frame)
 }
 
@@ -23,11 +26,14 @@ func (r *Runtime) TurnReader(ctx context.Context, sess *api.Session, history []a
 	if r == nil {
 		return prompts.Reader{}, errRuntimeNotConfigured
 	}
-	deps, frame := r.turnProjectionInputs(ctx, sess, frame)
+	deps, frame, err := r.turnProjectionInputs(ctx, sess, frame)
+	if err != nil {
+		return prompts.Reader{}, err
+	}
 	return promptloop.TurnReader(ctx, deps, sess, history, frame)
 }
 
-func (r *Runtime) turnProjectionInputs(ctx context.Context, sess *api.Session, frame inject.CoordinatorTurnFrame) (promptloop.ContextDeps, inject.CoordinatorTurnFrame) {
+func (r *Runtime) turnProjectionInputs(ctx context.Context, sess *api.Session, frame inject.CoordinatorTurnFrame) (promptloop.ContextDeps, inject.CoordinatorTurnFrame, error) {
 	r.depsMu.Lock()
 	r.refreshDepsLocked()
 	var deps promptloop.ContextDeps
@@ -35,12 +41,13 @@ func (r *Runtime) turnProjectionInputs(ctx context.Context, sess *api.Session, f
 		deps = r.loop.Context.Deps
 	}
 	r.depsMu.Unlock()
-	return deps, projectionFrame(ctx, deps, sess, frame)
+	projected, err := projectionFrame(ctx, deps, sess, frame)
+	return deps, projected, err
 }
 
 // projectionFrame completes frame the way a live turn does before it projects
 // tools: the coordinator run frame, then the round machine.
-func projectionFrame(ctx context.Context, deps promptloop.ContextDeps, sess *api.Session, frame inject.CoordinatorTurnFrame) inject.CoordinatorTurnFrame {
+func projectionFrame(ctx context.Context, deps promptloop.ContextDeps, sess *api.Session, frame inject.CoordinatorTurnFrame) (inject.CoordinatorTurnFrame, error) {
 	if sess != nil && !sess.IsWorkerChild() && frame.RunContext.RunID == "" && frame.Roster == nil && deps.CoordinatorFrame != nil {
 		if built, err := deps.CoordinatorFrame.BuildCoordinatorTurnFrame(ctx, sess.ID, sess); err == nil {
 			machine := frame.Machine
@@ -49,15 +56,23 @@ func projectionFrame(ctx context.Context, deps promptloop.ContextDeps, sess *api
 		}
 	}
 	if sess != nil && !frame.Machine.Compiled() && deps.RefreshRoundMachine != nil {
-		inject.StampMachine(&frame, deps.RefreshRoundMachine(ctx, sess, frame.Machine.ProfileID))
+		machine, err := deps.RefreshRoundMachine(ctx, sess, frame.Machine.ProfileID)
+		if err != nil {
+			return inject.CoordinatorTurnFrame{}, err
+		}
+		inject.StampMachine(&frame, machine)
 	}
-	return frame
+	return frame, nil
 }
 
 // turnReaderFor binds deps' projection as an assembly reader source.
 func turnReaderFor(deps promptloop.ContextDeps) func(context.Context, *api.Session, []api.Message, inject.CoordinatorTurnFrame) (prompts.Reader, error) {
 	return func(ctx context.Context, sess *api.Session, history []api.Message, frame inject.CoordinatorTurnFrame) (prompts.Reader, error) {
-		return promptloop.TurnReader(ctx, deps, sess, history, projectionFrame(ctx, deps, sess, frame))
+		projected, err := projectionFrame(ctx, deps, sess, frame)
+		if err != nil {
+			return prompts.Reader{}, err
+		}
+		return promptloop.TurnReader(ctx, deps, sess, history, projected)
 	}
 }
 

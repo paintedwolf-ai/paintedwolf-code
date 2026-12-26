@@ -106,9 +106,13 @@ func (r *Runtime) wireWorkerContext(deps Dependencies) error {
 		if err != nil {
 			return nil, err
 		}
+		machine, err := deps.Sessions.Manager.Profiles.ProjectMachine(ctx, sess, profileID)
+		if err != nil {
+			return nil, err
+		}
 		return offeredLegTools(
 			metas,
-			deps.Sessions.Manager.Profiles.ProjectMachine(ctx, sess, profileID),
+			machine,
 			deps.Sessions.Manager.Processes.HasActionableWatches(ctx, sess.ID),
 		), nil
 	})

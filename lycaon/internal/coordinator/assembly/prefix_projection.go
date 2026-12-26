@@ -33,7 +33,9 @@ func (p *promptSurface) renderSystemPrefix(ctx context.Context, sess *api.Sessio
 		vars["skills_heading"] = "##"
 	}
 	coordinatorSurface := coordinator && (!frame.Machine.Compiled() || frame.Machine.ProfileID == orchestration.ProfileCoordinator)
-	p.mergeEffectivePromptSurfaceWithTurn(ctx, sess, frame, turn, vars)
+	if err := p.mergeEffectivePromptSurfaceWithTurn(ctx, sess, frame, turn, vars); err != nil {
+		return "", err
+	}
 	pe, revision, err := p.projectPromptsSnapshot(ctx, sess)
 	if err != nil {
 		return "", err

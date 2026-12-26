@@ -100,7 +100,11 @@ func (m *Service) projectIdleRequest(ctx context.Context, sess *api.Session) (*l
 	if err != nil {
 		return nil, emptyReq, false, err
 	}
-	frame.Machine = m.Profiles.ProjectMachine(ctx, sess, profile)
+	machine, err := m.Profiles.ProjectMachine(ctx, sess, profile)
+	if err != nil {
+		return nil, emptyReq, false, err
+	}
+	frame.Machine = machine
 	if m.Assembly.ToolContext != nil {
 		frame.Machine.Surface.SessionScratchDir = m.Assembly.ToolContext.ScratchDir(ctx, sess)
 		frame.Machine.Surface.Fingerprint = frame.Machine.Surface.CacheFingerprint()

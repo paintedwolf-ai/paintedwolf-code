@@ -2,10 +2,13 @@ package profiles
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hostresources"
+	"github.com/lycaon/lycaon/internal/project"
+	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -27,5 +30,74 @@ func TestProjectedSurfaceDoesNotDeliverPostureChanges(t *testing.T) {
 	}
 	if posture != 1 || external != 1 {
 		t.Fatal("normal turn lost posture observations")
+	}
+}
+
+type flakyProjectReader struct {
+	proj   *project.Project
+	err    error
+	failAt int
+	calls  int
+}
+
+func (f *flakyProjectReader) Get(context.Context, string) (*project.Project, error) {
+	f.calls++
+	if f.calls == f.failAt {
+		return nil, f.err
+	}
+	return f.proj, nil
+}
+
+func TestCompileAndProjectMachinePropagateSingleReadFailureAtEachRead(t *testing.T) {
+	readErr := errors.New("project store read failed")
+	proj := &project.Project{
+		ID:    "proj-1",
+		Roots: []project.Root{{ID: "r1", Label: "app", Path: t.TempDir(), IsPrimary: true}},
+	}
+	sess := &api.Session{ID: "s1", ProjectID: proj.ID}
+
+	for _, tc := range []struct {
+		name   string
+		failAt int // 1 = Paths, 2 = ActivePath
+	}{
+		{name: "paths_read", failAt: 1},
+		{name: "active_path_read", failAt: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, fnName := range []string{"CompileMachine", "ProjectMachine"} {
+				reader := &flakyProjectReader{proj: proj, err: readErr, failAt: 0}
+				ws := sessionscope.New(nil)
+				ws.SetProjects(reader)
+				svc := &Service{workspace: ws}
+				call := svc.CompileMachine
+				if fnName == "ProjectMachine" {
+					call = svc.ProjectMachine
+				}
+
+				// Good call before failure.
+				before, err := call(t.Context(), sess, "coordinator")
+				if err != nil || !before.Compiled() {
+					t.Fatalf("%s before = (%+v, %v), want compiled without error", fnName, before, err)
+				}
+
+				// Single failed read at failAt must stop with the error and never return a compiled machine.
+				reader.calls = 0
+				reader.failAt = tc.failAt
+				failed, err := call(t.Context(), sess, "coordinator")
+				if !errors.Is(err, readErr) {
+					t.Fatalf("%s failed err = %v, want %v", fnName, err, readErr)
+				}
+				if failed.Compiled() {
+					t.Fatalf("%s failed returned compiled machine %+v, want uncompiled", fnName, failed)
+				}
+
+				// Good call after failure recovers cleanly.
+				reader.failAt = 0
+				after, err := call(t.Context(), sess, "coordinator")
+				if err != nil || !after.Compiled() {
+					t.Fatalf("%s after = (%+v, %v), want compiled without error", fnName, after, err)
+				}
+			}
+		})
 	}
 }
