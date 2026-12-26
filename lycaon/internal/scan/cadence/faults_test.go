@@ -106,6 +106,11 @@ func TestCadenceConfigFaultMarksSeriesUnavailableWithoutRequeueingAndClearsOnEng
 	}
 
 	cadence.Tick(ctx)
+	sastScans := scansForScanner(t, store, canonical, "lycaon-sast")
+	if len(sastScans) != 1 || !slices.Equal(sastScans[0].TargetPaths, []string{"changed.go"}) {
+		t.Fatalf("lycaon-sast recovery scans = %+v, want one scan for changed.go", sastScans)
+	}
+	completeCadenceScans(t, cadence, store)
 	sastRow, err = store.Series.GetSeries(ctx, canonical, "lycaon-sast")
 	testutil.FailErr(t, "GetSeries lycaon-sast after recovery tick", err)
 	if sastRow.Unavailable() || sastRow.LastCoveredSnapshotID == "" {

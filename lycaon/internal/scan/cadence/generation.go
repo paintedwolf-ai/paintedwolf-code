@@ -33,7 +33,8 @@ func (d rootDispatcher) dispatchExecutions(ctx context.Context, canonical string
 }
 
 // dispatchTargetSelections chooses full scans for pass members and deltas
-// for automatic scans. Scanners without a base record one without scanning.
+// for automatic scans. Scanners without a base record one, and also scan any
+// writes observed before that first baseline.
 func (d rootDispatcher) dispatchTargetSelections(ctx context.Context, claimed []scanbase.SeriesRow, snapshot sourcesnapshot.Snapshot, executions map[string]dispatchExecution) (map[string]dispatchSelection, error) {
 	out := make(map[string]dispatchSelection, len(claimed))
 	store := d.c.Coordinator.SnapshotStore()
@@ -48,7 +49,11 @@ func (d rootDispatcher) dispatchTargetSelections(ctx context.Context, claimed []
 			continue
 		}
 		if store == nil || row.LastCoveredSnapshotID == "" {
-			out[row.ScannerID] = dispatchSelection{baseline: true}
+			selection, err := baselineSelection(ctx, store, snapshot, row.DispatchPaths)
+			if err != nil {
+				return nil, err
+			}
+			out[row.ScannerID] = selection
 			continue
 		}
 		// Execution changes preserve the source baseline for exact deltas.
@@ -57,7 +62,11 @@ func (d rootDispatcher) dispatchTargetSelections(ctx context.Context, claimed []
 		if !diffed {
 			previous, err := store.Get(ctx, row.LastCoveredSnapshotID)
 			if errors.Is(err, sourcesnapshot.ErrSnapshotNotFound) {
-				out[row.ScannerID] = dispatchSelection{baseline: true}
+				selection, selErr := baselineSelection(ctx, store, snapshot, row.DispatchPaths)
+				if selErr != nil {
+					return nil, selErr
+				}
+				out[row.ScannerID] = selection
 				continue
 			}
 			if err != nil {
@@ -76,6 +85,46 @@ func (d rootDispatcher) dispatchTargetSelections(ctx context.Context, claimed []
 		out[row.ScannerID] = dispatchSelection{target: &selection}
 	}
 	return out, nil
+}
+
+// baselineSelection records only a baseline when no writes were observed before
+// it, or targets the observed paths in the baseline generation so they are not
+// dropped without being scanned.
+func baselineSelection(ctx context.Context, store *sourcesnapshot.Store, snapshot sourcesnapshot.Snapshot, recordedPaths []string) (dispatchSelection, error) {
+	paths := scanbase.NormalizeScanPaths(recordedPaths)
+	if store == nil || len(paths) == 0 {
+		return dispatchSelection{baseline: true}, nil
+	}
+	var live, deleted []string
+	for _, target := range paths {
+		held := false
+		for _, root := range snapshot.Roots {
+			ok, err := store.HasPath(ctx, snapshot.ID, root.Path, target)
+			if err != nil {
+				return dispatchSelection{}, fmt.Errorf("check recorded scan target %q: %w", target, err)
+			}
+			if ok {
+				held = true
+				break
+			}
+		}
+		if held {
+			live = append(live, target)
+		} else {
+			deleted = append(deleted, target)
+		}
+	}
+	if len(live) == 0 && len(deleted) == 0 {
+		return dispatchSelection{baseline: true}, nil
+	}
+	selection := scanbase.TargetSelection{
+		Kind:           api.ScanTargetPaths,
+		Paths:          live,
+		DeletedPaths:   deleted,
+		CaptureQuality: string(snapshot.Quality),
+		AdmissionMode:  string(snapshot.AdmissionMode),
+	}
+	return dispatchSelection{target: &selection}, nil
 }
 
 // A nil target with baseline set records a delta base without running a scanner.

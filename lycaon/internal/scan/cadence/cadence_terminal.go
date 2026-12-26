@@ -49,6 +49,13 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 		if behind && !row.WantsDispatch() {
 			row.DesiredTrigger = api.ScanTriggerAuthorityRefresh
 		}
+	} else if row.LastCoveredSnapshotID == "" && scan.TargetKind == api.ScanTargetPaths {
+		if owed := unionSorted(scan.TargetPaths, scan.DeletedPaths); len(owed) > 0 {
+			row.DesiredPaths = unionSorted(row.DesiredPaths, owed)
+			row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, api.ScanTriggerWriteBurst)
+			row.ConsecutiveFailures++
+			p.arm(row, nowUTC(p.c), dispatchBackoff(cadenceCfg(p.c), row.ConsecutiveFailures))
+		}
 	}
 	return p.storeLocked(ctx, row)
 }
