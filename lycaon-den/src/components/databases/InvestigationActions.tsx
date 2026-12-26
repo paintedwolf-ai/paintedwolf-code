@@ -8,6 +8,7 @@ import { DenSelect } from "../primitives/DenSelect.tsx";
 import { LycaonApiError } from "../../api/http.ts";
 import { databaseFailureCopy, nothingSaved } from "./database-failure-copy.ts";
 import { databaseGapCopy } from "./database-gap-copy.ts";
+import { incompleteInputsFact } from "./database-review-copy.ts";
 import { type PendingRequest, PendingRequests } from "./pending-requests.ts";
 
 // Only the request whose outcome is unknown outlives a view, never the
@@ -46,8 +47,8 @@ async function send(operation: PendingCopy, client: CopyClient, sessionId: strin
   const checking = action === "check";
   operation.update({ state: checking ? "checking" : "committing", running: checking ? "Checking…" : "Copying…", message: "", sender: client });
   try {
-    const { generation } = await client.transferSessionInvestigation(sessionId, { ...work, action });
-    operation.update({ state: "ended", message: `Copied at generation ${generation}.`, generation });
+    const { generation, partial } = await client.transferSessionInvestigation(sessionId, { ...work, action });
+    operation.update({ state: "ended", message: `Copied at generation ${generation}${incompleteInputsFact(partial)}.`, generation });
     return true;
   } catch (error) {
     operation.update(nothingSaved(error, checking)
@@ -166,7 +167,7 @@ export function InvestigationActions(props: Props) {
           options={offers().map((item) => ({
             value: item.digest,
             label: `${item.table} · ${item.adopt ? "from" : "to"} ${item.worker}`,
-            description: `${item.round ? `Round ${item.round} · ` : ""}Generation ${item.source_generation} · ${item.digest.slice(0, 8)}`,
+            description: `${item.round ? `Round ${item.round} · ` : ""}Generation ${item.source_generation}${incompleteInputsFact(item.partial)} · ${item.digest.slice(0, 8)}`,
           }))}
           onValueChange={(digest) => {
             const item = offers().find((entry) => entry.digest === digest);
@@ -179,7 +180,7 @@ export function InvestigationActions(props: Props) {
         {(item) => (
           <>
             <p>
-              Copy {item.table} from {item.adopt ? item.worker : props.name} at generation {item.source_generation}
+              Copy {item.table} from {item.adopt ? item.worker : props.name} at generation {item.source_generation}{incompleteInputsFact(item.partial)}
               {" "}into {item.adopt ? props.name : item.worker} at generation {item.destination_generation}.
             </p>
             <DenInput
