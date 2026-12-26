@@ -13,7 +13,9 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -476,7 +478,7 @@ func TestAuthorizedPromoteGitDirsIsRootScoped(t *testing.T) {
 
 // completedWorkerResult runs a worker that changes its own copy of source, and returns the service
 // that lands the result.
-func completedWorkerResult(t *testing.T, source string, work func(branch string), attached ...projectroot.RootRef) (*MergeService, string, *db.Queries) {
+func completedWorkerResult(t *testing.T, source string, work func(branch string), attached ...projectroot.RootRef) (*MergeService, string, db.Handle) {
 	t.Helper()
 	ctx := t.Context()
 	database := testdbfixture.Open(t, "store.db")
@@ -515,7 +517,7 @@ func completedWorkerResult(t *testing.T, source string, work func(branch string)
 	return &MergeService{
 		Queue: queue, Branches: queue.Branches, Store: services.Promotions, DataDir: dataDir,
 		SourceLedger: ledger, SourceHistory: ledger.Walk, Projects: projects,
-	}, id, db.New(database)
+	}, id, database
 }
 
 // The project replaces a folder with a link to another while a worker edits a file in both. Neither
@@ -676,7 +678,7 @@ func TestPromoteKeepsTheSelectedNames(t *testing.T) {
 				}
 			}
 			write(source, "base")
-			service, id, queries := completedWorkerResult(t, primary, func(branch string) {
+			service, id, database := completedWorkerResult(t, primary, func(branch string) {
 				write(filepath.Join(branch, subdir), "worker")
 			}, extra...)
 			write(source, "project")
@@ -707,6 +709,7 @@ func TestPromoteKeepsTheSelectedNames(t *testing.T) {
 				}
 				choices = append(choices, map[string]any{"path": prefix + name, "action": string(action)})
 			}
+			checkEditor := openPromotedSiblings(t, database, service, rootID, id, want)
 			roots := append([]projectroot.RootRef{{ID: "root", Path: primary, IsPrimary: true}}, extra...)
 			events := landingEvents(t, roots)
 			result, err := service.PromoteOverlay(t.Context(), "parent", id, api.PromoteOverlayInput{Resolutions: parsePromoteResolutions(choices)})
@@ -724,8 +727,46 @@ func TestPromoteKeepsTheSelectedNames(t *testing.T) {
 					t.Fatalf("%q landed %q, %v, want %q", name, got, err, body)
 				}
 			}
-			checkPromotedNames(t, queries, rootID, events(), want)
+			checkPromotedNames(t, db.New(database), rootID, events(), want)
+			checkEditor()
 		})
+	}
+}
+
+func openPromotedSiblings(t *testing.T, database db.Handle, svc *MergeService, rootID, jobID string, want map[sourcefeed.Address]string) func() {
+	t.Helper()
+	ledger := svc.SourceLedger.(*sourceledger.Store)
+	store := editordoctest.NewStore(database)
+	docs := editordoc.New(store, ledger, ledger.History, svc.Projects, documentcore.New)
+	t.Cleanup(func() { testutil.FailErr(t, "close editor", docs.Close(context.Background())) })
+	svc.Documents = docs
+	project, err := svc.Projects.Get(t.Context(), testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "read project", err)
+	open := map[string]string{}
+	for _, name := range []string{"z", " z", " "} {
+		doc, err := docs.Open(t.Context(), project, name, rootID, "", "window", nil)
+		testutil.FailErr(t, "open sibling", err)
+		if doc.Path != name || doc.Draft != "project"+name+"\n" {
+			t.Fatalf("opened %q as %q with %q", name, doc.Path, doc.Draft)
+		}
+		open[name] = doc.ID
+	}
+	return func() {
+		t.Helper()
+		for name, id := range open {
+			got, err := store.Get(t.Context(), id)
+			testutil.FailErr(t, "reload held document", err)
+			body := want[sourcefeed.Address{RootID: rootID, Path: name}]
+			if got.Path != name || got.Draft != body || got.BaseContent != body || got.Dirty {
+				t.Fatalf("open sibling %q became %q with %q, want %q", name, got.Path, got.Draft, body)
+			}
+			var author string
+			testutil.FailErr(t, "read worker attribution", database.QueryRowContext(t.Context(),
+				"SELECT job_id FROM source_text_contributions WHERE document_id=? AND revision=?", id, got.Revision).Scan(&author))
+			if author != jobID {
+				t.Fatalf("%q credited to %q, want %q", name, author, jobID)
+			}
+		}
 	}
 }
 
@@ -787,7 +828,7 @@ func TestPromoteFolderNamedLikeRoot(t *testing.T) {
 				edit = all[1:]
 			}
 			want := map[sourcefeed.Address]string{}
-			service, id, queries := completedWorkerResult(t, source, func(branch string) {
+			service, id, database := completedWorkerResult(t, source, func(branch string) {
 				for _, name := range edit {
 					write(branch, name, "changed "+name)
 					if mode != "drop" || name == "a" {
@@ -843,7 +884,7 @@ func TestPromoteFolderNamedLikeRoot(t *testing.T) {
 					t.Errorf("expected one hold for %v, got %v", addr, held)
 				}
 			}
-			checkPromotedNames(t, queries, "root", events(), want)
+			checkPromotedNames(t, db.New(database), "root", events(), want)
 		})
 	}
 }
