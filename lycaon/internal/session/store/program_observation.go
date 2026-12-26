@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/db"
@@ -210,17 +211,19 @@ func (ev *sqlEvidence) AbandonProgramPublication(ctx context.Context, sessionID,
 		_ = rtx.Rollback()
 		return nil
 	}
-	fb, fbErr := rq.GetProgramPublicationFallback(ctx, db.GetProgramPublicationFallbackParams{SessionID: sessionID, ProgramID: programID})
+	rows, fbErr := rq.ListProgramPublicationFallbacks(ctx, db.ListProgramPublicationFallbacksParams{SessionID: sessionID, ProgramID: programID})
 	_ = rtx.Rollback()
-	if errors.Is(fbErr, sql.ErrNoRows) {
-		_, err := s.queries.AbandonProgramPublication(ctx, db.AbandonProgramPublicationParams{SessionID: sessionID, ProgramID: programID})
-		return err
-	}
 	if fbErr != nil {
 		return fbErr
 	}
-	return ev.commitPreparingFallback(ctx, sessionID, programID, fb)
+	if len(rows) == 0 {
+		_, err := s.queries.AbandonProgramPublication(ctx, db.AbandonProgramPublicationParams{SessionID: sessionID, ProgramID: programID})
+		return err
+	}
+	return ev.commitPreparingFallback(ctx, sessionID, programID, rows)
 }
+
+const maxFallbackAnnouncedPerPortion = 256
 
 func (ev *sqlEvidence) RecordProgramPublicationFallback(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) error {
 	if prov.Origins == nil {
@@ -228,6 +231,10 @@ func (ev *sqlEvidence) RecordProgramPublicationFallback(ctx context.Context, tar
 	}
 	intent := programPublicationIntent{Target: target, Provenance: prov}
 	if err := intent.requireStatedOrigins(); err != nil {
+		return err
+	}
+	portions, err := splitFallbackPortions(intent)
+	if err != nil {
 		return err
 	}
 	s := ev.core
@@ -246,36 +253,65 @@ func (ev *sqlEvidence) RecordProgramPublicationFallback(ctx context.Context, tar
 	if programPublicationState(row.State) != programPublicationPreparing {
 		return nil
 	}
-	// Merge with any earlier fallback recorded for the same preparing program.
-	if existing, err := q.GetProgramPublicationFallback(ctx, db.GetProgramPublicationFallbackParams{SessionID: target.SessionID, ProgramID: prov.ProgramID}); err == nil {
-		var prev programPublicationIntent
-		if err := json.Unmarshal([]byte(existing.FallbackJson), &prev); err != nil {
+	for _, portionJSON := range portions {
+		digest := programPublicationDigest(portionJSON, nil)
+		if err := q.AppendProgramPublicationFallback(ctx, db.AppendProgramPublicationFallbackParams{
+			ProgramID: prov.ProgramID, SessionID: target.SessionID, FallbackJson: portionJSON, FallbackDigest: digest,
+		}); err != nil {
 			return err
 		}
-		for _, u := range prev.Provenance.ObservedURLs {
-			intent.Provenance.ObservedURLs = appendUniqueURL(intent.Provenance.ObservedURLs, u)
-		}
-		intent.Provenance.UntrustedContent = intent.Provenance.UntrustedContent || prev.Provenance.UntrustedContent
-		intent.Provenance.Origins = mergeFallbackOrigins(prev.Provenance.Origins, intent.Provenance.Origins)
-		intent.Provenance.AnnouncedFiles = mergeAnnouncedUnpackFiles(prev.Provenance.AnnouncedFiles, intent.Provenance.AnnouncedFiles)
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	data, err := json.Marshal(intent)
-	if err != nil {
-		return err
-	}
-	if len(data) > maxProgramPublicationIntentBytes {
-		return fmt.Errorf("program publication fallback exceeds the storage limit")
-	}
-	fallbackJSON := string(data)
-	digest := programPublicationDigest(fallbackJSON, nil)
-	if err := q.UpsertProgramPublicationFallback(ctx, db.UpsertProgramPublicationFallbackParams{
-		ProgramID: prov.ProgramID, SessionID: target.SessionID, FallbackJson: fallbackJSON, FallbackDigest: digest,
-	}); err != nil {
-		return err
 	}
 	return tx.Commit()
+}
+
+func splitFallbackPortions(intent programPublicationIntent) ([]string, error) {
+	if len(intent.Provenance.AnnouncedFiles) <= maxFallbackAnnouncedPerPortion {
+		data, err := json.Marshal(intent)
+		if err != nil {
+			return nil, err
+		}
+		if len(data) <= maxProgramPublicationIntentBytes {
+			return []string{string(data)}, nil
+		}
+	}
+	announced := intent.Provenance.AnnouncedFiles
+	base := intent
+	base.Provenance.AnnouncedFiles = nil
+	var out []string
+	for start := 0; start < len(announced); {
+		end := min(start+maxFallbackAnnouncedPerPortion, len(announced))
+		for end > start {
+			chunk := base
+			if start > 0 {
+				chunk.Provenance.Origins = []evidence.FileOrigin{}
+			}
+			chunk.Provenance.AnnouncedFiles = announced[start:end]
+			data, err := json.Marshal(chunk)
+			if err != nil {
+				return nil, err
+			}
+			if len(data) <= maxProgramPublicationIntentBytes {
+				out = append(out, string(data))
+				start = end
+				break
+			}
+			if end-start == 1 {
+				return nil, fmt.Errorf("program publication fallback entry exceeds the storage limit")
+			}
+			end = start + (end-start)/2
+		}
+	}
+	if len(out) == 0 {
+		data, err := json.Marshal(base)
+		if err != nil {
+			return nil, err
+		}
+		if len(data) > maxProgramPublicationIntentBytes {
+			return nil, fmt.Errorf("program publication fallback exceeds the storage limit")
+		}
+		out = append(out, string(data))
+	}
+	return out, nil
 }
 
 func mergeFallbackOrigins(prev, next []evidence.FileOrigin) []evidence.FileOrigin {
@@ -311,31 +347,6 @@ func mergeFallbackOrigins(prev, next []evidence.FileOrigin) []evidence.FileOrigi
 	return merged
 }
 
-func mergeAnnouncedUnpackFiles(prev, next []evidence.AnnouncedUnpackFile) []evidence.AnnouncedUnpackFile {
-	merged := make([]evidence.AnnouncedUnpackFile, 0, len(prev)+len(next))
-	index := make(map[string]int, len(prev)+len(next))
-	add := func(entries []evidence.AnnouncedUnpackFile) {
-		for _, entry := range entries {
-			if idx, ok := index[entry.Path]; ok {
-				for _, u := range entry.URLs {
-					merged[idx].URLs = appendUniqueURL(merged[idx].URLs, u)
-				}
-				continue
-			}
-			var urls []string
-			for _, u := range entry.URLs {
-				urls = appendUniqueURL(urls, u)
-			}
-			entry.URLs = urls
-			index[entry.Path] = len(merged)
-			merged = append(merged, entry)
-		}
-	}
-	add(prev)
-	add(next)
-	return merged
-}
-
 func appendUniqueURL(dst []string, u string) []string {
 	for _, existing := range dst {
 		if existing == u {
@@ -345,30 +356,46 @@ func appendUniqueURL(dst []string, u string) []string {
 	return append(dst, u)
 }
 
-// resolveAnnouncedUnpackOrigins filters announced unpack files against current
-// disk state so only files actually created or replaced receive origins. Only
-// os.ErrNotExist means the file was not unpacked; any other stat error fails
-// recovery so the fallback record and preparing publication stay intact.
-func resolveAnnouncedUnpackOrigins(announced []evidence.AnnouncedUnpackFile) ([]evidence.FileOrigin, error) {
-	var out []evidence.FileOrigin
-	for _, af := range announced {
-		if af.AbsPath == "" || af.Path == "" || len(af.URLs) == 0 {
-			continue
-		}
-		info, err := os.Lstat(af.AbsPath)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
+// resolveAnnouncedPortions evaluates announced unpack portions in order. For
+// each path, the newest announcement whose pre-unpack state differs from what
+// currently lies on disk wrote the file; older announcements for that path no
+// longer count, and if none differs nobody wrote it. os.ErrNotExist and
+// syscall.ENOTDIR both prove the path does not exist; any other stat error
+// fails recovery so the fallback rows and preparing publication stay intact.
+func resolveAnnouncedPortions(portions []programPublicationIntent) ([]evidence.FileOrigin, error) {
+	var order []string
+	winner := make(map[string][]string)
+	for _, portion := range portions {
+		for _, af := range portion.Provenance.AnnouncedFiles {
+			urls := af.URLs
+			if len(urls) == 0 {
+				urls = portion.Provenance.ObservedURLs
+			}
+			if af.AbsPath == "" || af.Path == "" || len(urls) == 0 {
 				continue
 			}
-			return nil, fmt.Errorf("stat announced unpack path %s: %w", af.Path, err)
+			info, err := os.Lstat(af.AbsPath)
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+					continue
+				}
+				return nil, fmt.Errorf("stat announced unpack path %s: %w", af.Path, err)
+			}
+			if af.PreExists && samePreExtractionFile(info, af) {
+				continue
+			}
+			if _, seen := winner[af.Path]; !seen {
+				order = append(order, af.Path)
+			}
+			winner[af.Path] = append([]string(nil), urls...)
 		}
-		if af.PreExists && samePreExtractionFile(info, af) {
-			continue
-		}
+	}
+	out := make([]evidence.FileOrigin, 0, len(order))
+	for _, p := range order {
 		out = append(out, evidence.FileOrigin{
-			Path:   af.Path,
+			Path:   p,
 			Folder: false,
-			URLs:   append([]string(nil), af.URLs...),
+			URLs:   winner[p],
 		})
 	}
 	return out, nil
@@ -389,32 +416,48 @@ func samePreExtractionFile(info os.FileInfo, af evidence.AnnouncedUnpackFile) bo
 	return true
 }
 
-func (ev *sqlEvidence) commitPreparingFallback(ctx context.Context, sessionID, programID string, fb db.GetProgramPublicationFallbackRow) error {
-	if programPublicationDigest(fb.FallbackJson, nil) != fb.FallbackDigest {
-		return fmt.Errorf("program publication fallback digest mismatch")
-	}
-	var intent programPublicationIntent
-	dec := json.NewDecoder(strings.NewReader(fb.FallbackJson))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&intent); err != nil {
-		return fmt.Errorf("read program publication fallback: %w", err)
-	}
-	if err := intent.requireStatedOrigins(); err != nil {
-		return err
-	}
-	if intent.Target.SessionID != sessionID || intent.Provenance.ProgramID != programID {
-		return fmt.Errorf("program publication fallback belongs to another program")
+func (ev *sqlEvidence) commitPreparingFallback(ctx context.Context, sessionID, programID string, rows []db.ListProgramPublicationFallbacksRow) error {
+	portions := make([]programPublicationIntent, 0, len(rows))
+	digests := make([]string, 0, len(rows))
+	var combined programPublicationIntent
+	for i, fb := range rows {
+		if programPublicationDigest(fb.FallbackJson, nil) != fb.FallbackDigest {
+			return fmt.Errorf("program publication fallback digest mismatch")
+		}
+		var portion programPublicationIntent
+		dec := json.NewDecoder(strings.NewReader(fb.FallbackJson))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&portion); err != nil {
+			return fmt.Errorf("read program publication fallback: %w", err)
+		}
+		if err := portion.requireStatedOrigins(); err != nil {
+			return err
+		}
+		if portion.Target.SessionID != sessionID || portion.Provenance.ProgramID != programID {
+			return fmt.Errorf("program publication fallback belongs to another program")
+		}
+		if i == 0 {
+			combined.Target = portion.Target
+			combined.Provenance.ProgramID = portion.Provenance.ProgramID
+		}
+		for _, u := range portion.Provenance.ObservedURLs {
+			combined.Provenance.ObservedURLs = appendUniqueURL(combined.Provenance.ObservedURLs, u)
+		}
+		combined.Provenance.UntrustedContent = combined.Provenance.UntrustedContent || portion.Provenance.UntrustedContent
+		combined.Provenance.Origins = mergeFallbackOrigins(combined.Provenance.Origins, portion.Provenance.Origins)
+		portions = append(portions, portion)
+		digests = append(digests, fb.FallbackDigest)
 	}
 
-	resolved, err := resolveAnnouncedUnpackOrigins(intent.Provenance.AnnouncedFiles)
+	resolved, err := resolveAnnouncedPortions(portions)
 	if err != nil {
 		return err
 	}
-	intent.Provenance.Origins = mergeFallbackOrigins(intent.Provenance.Origins, resolved)
-	intent.Provenance.AnnouncedFiles = nil
+	combined.Provenance.Origins = mergeFallbackOrigins(combined.Provenance.Origins, resolved)
+	combined.Provenance.AnnouncedFiles = nil
 
 	s := ev.core
-	unlock := intent.lock(s)
+	unlock := combined.lock(s)
 	defer unlock()
 	release := bloblifecycle.AcquirePublication(s.dataDir)
 	defer release()
@@ -425,7 +468,7 @@ func (ev *sqlEvidence) commitPreparingFallback(ctx context.Context, sessionID, p
 	defer func() { _ = tx.Rollback() }()
 	q := s.queries.WithTx(tx)
 
-	if len(intent.Provenance.Origins) == 0 {
+	if len(combined.Provenance.Origins) == 0 {
 		// Nothing announced was actually written on disk: clear the fallback and abandon.
 		if err := q.DeleteProgramPublicationFallback(ctx, programID); err != nil {
 			return err
@@ -438,8 +481,9 @@ func (ev *sqlEvidence) commitPreparingFallback(ctx context.Context, sessionID, p
 		return tx.Commit()
 	}
 
+	combinedDigest := programPublicationDigest(digests[0], digests[1:])
 	count, err := q.CommitPreparingProgramPublication(ctx, db.CommitPreparingProgramPublicationParams{
-		SessionID: sessionID, ProgramID: programID, IntentDigest: fb.FallbackDigest,
+		SessionID: sessionID, ProgramID: programID, IntentDigest: combinedDigest,
 	})
 	if err != nil {
 		return err
@@ -454,17 +498,17 @@ func (ev *sqlEvidence) commitPreparingFallback(ctx context.Context, sessionID, p
 	if err := q.DeleteProgramPublicationFallback(ctx, programID); err != nil {
 		return err
 	}
-	reservation, err := intent.reserveCustody(ctx, q)
+	reservation, err := combined.reserveCustody(ctx, q)
 	if err != nil {
 		return err
 	}
-	records, err := ev.writeProgramProvenanceTargets(ctx, q, intent, reservation)
+	records, err := ev.writeProgramProvenanceTargets(ctx, q, combined, reservation)
 	if err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	records.applyTrust(s, intent.Target)
+	records.applyTrust(s, combined.Target)
 	return nil
 }

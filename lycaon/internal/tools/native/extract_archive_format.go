@@ -269,6 +269,11 @@ func extractZipFile(sink extractSink, archive fseffect.Location, budget *extract
 				continue
 			}
 			if _, target, skip, err := sink.resolveEntryTarget(zf.Name, false, false); err == nil && !skip {
+				if !sink.overwrite {
+					if _, lerr := os.Lstat(target.Abs); lerr == nil {
+						continue
+					}
+				}
 				announcePaths = append(announcePaths, target.Abs)
 			}
 		}
@@ -319,12 +324,19 @@ func extractTarFile(sink extractSink, archive fseffect.Location, format string, 
 		if len(pending) == 0 {
 			return nil
 		}
-		paths := make([]string, len(pending))
-		for i, item := range pending {
-			paths[i] = item.target
+		paths := make([]string, 0, len(pending))
+		for _, item := range pending {
+			if !sink.overwrite {
+				if _, lerr := os.Lstat(item.target); lerr == nil {
+					continue
+				}
+			}
+			paths = append(paths, item.target)
 		}
-		if err := evidence.AnnounceUnpackFiles(sink.ctx, sink.archiveAbs, paths); err != nil {
-			return err
+		if len(paths) > 0 {
+			if err := evidence.AnnounceUnpackFiles(sink.ctx, sink.archiveAbs, paths); err != nil {
+				return err
+			}
 		}
 		for _, item := range pending {
 			body := item.body
@@ -369,8 +381,16 @@ func extractTarFile(sink extractSink, archive fseffect.Location, format string, 
 					return err
 				}
 				if resErr == nil && !skip {
-					if err := evidence.AnnounceUnpackFiles(sink.ctx, sink.archiveAbs, []string{target.Abs}); err != nil {
-						return err
+					alreadyExists := false
+					if !sink.overwrite {
+						if _, lerr := os.Lstat(target.Abs); lerr == nil {
+							alreadyExists = true
+						}
+					}
+					if !alreadyExists {
+						if err := evidence.AnnounceUnpackFiles(sink.ctx, sink.archiveAbs, []string{target.Abs}); err != nil {
+							return err
+						}
 					}
 				}
 				if err := sink.entry(hdr.Name, false, false, budget, guard, func() (io.ReadCloser, error) { return io.NopCloser(tr), nil }); err != nil {

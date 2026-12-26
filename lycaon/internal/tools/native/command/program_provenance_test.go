@@ -590,8 +590,11 @@ func TestUnpackFilesObserverAnnouncesExactTargetFiles(t *testing.T) {
 		t.Fatalf("fresh announced file = %+v, want PreExists=false", ann[1])
 	}
 	want := []string{"https://archive.example/pkg.tar"}
-	if !slices.Equal(ann[0].URLs, want) || !slices.Equal(ann[1].URLs, want) {
-		t.Fatalf("announced URLs = %v / %v, want %v", ann[0].URLs, ann[1].URLs, want)
+	if !slices.Equal(fallback.recorded[0].ObservedURLs, want) {
+		t.Fatalf("portion ObservedURLs = %v, want %v", fallback.recorded[0].ObservedURLs, want)
+	}
+	if len(ann[0].URLs) != 0 || len(ann[1].URLs) != 0 {
+		t.Fatalf("expected URLs stored once per portion, not repeated per file: %v / %v", ann[0].URLs, ann[1].URLs)
 	}
 }
 

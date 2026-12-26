@@ -84,16 +84,21 @@ ORDER BY page_index;
 DELETE FROM invocation_program_publication_pages
 WHERE program_id = sqlc.arg(program_id);
 
--- name: UpsertProgramPublicationFallback :exec
-INSERT INTO invocation_program_publication_fallbacks (program_id, session_id, fallback_json, fallback_digest)
-VALUES (sqlc.arg(program_id), sqlc.arg(session_id), sqlc.arg(fallback_json), sqlc.arg(fallback_digest))
-ON CONFLICT (program_id) DO UPDATE
-SET fallback_json = excluded.fallback_json, fallback_digest = excluded.fallback_digest;
+-- name: AppendProgramPublicationFallback :exec
+INSERT INTO invocation_program_publication_fallbacks (program_id, portion_index, session_id, fallback_json, fallback_digest)
+VALUES (
+    sqlc.arg(program_id),
+    COALESCE((SELECT MAX(portion_index) + 1 FROM invocation_program_publication_fallbacks WHERE program_id = sqlc.arg(program_id)), 0),
+    sqlc.arg(session_id),
+    sqlc.arg(fallback_json),
+    sqlc.arg(fallback_digest)
+);
 
--- name: GetProgramPublicationFallback :one
-SELECT fallback_json, fallback_digest
+-- name: ListProgramPublicationFallbacks :many
+SELECT portion_index, fallback_json, fallback_digest
 FROM invocation_program_publication_fallbacks
-WHERE program_id = sqlc.arg(program_id) AND session_id = sqlc.arg(session_id);
+WHERE program_id = sqlc.arg(program_id) AND session_id = sqlc.arg(session_id)
+ORDER BY portion_index;
 
 -- name: DeleteProgramPublicationFallback :exec
 DELETE FROM invocation_program_publication_fallbacks

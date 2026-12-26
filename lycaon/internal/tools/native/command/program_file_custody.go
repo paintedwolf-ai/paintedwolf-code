@@ -119,7 +119,6 @@ func (r *programRun) unpackFilesObserver(ctx context.Context) func(archivePath s
 			item := evidence.AnnouncedUnpackFile{
 				Path:    norm,
 				AbsPath: absPath,
-				URLs:    append([]string(nil), urls...),
 			}
 			if info, statErr := os.Lstat(absPath); statErr == nil {
 				item.PreExists = true
