@@ -172,6 +172,11 @@ func reconcileDetachedBranchBucket(
 		}
 		changed = changed || removed
 	}
+	// The placement registry owns this directory and may already have
+	// removed it with the last worker on the volume.
+	if enginepaths.WorkerPlacementFolderOf(bucket.path) != "" {
+		return changed, errors.Join(blocked...)
+	}
 	entries, err := os.ReadDir(bucket.path)
 	if err != nil {
 		return changed, errors.Join(append(blocked, err)...)
