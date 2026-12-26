@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
@@ -44,6 +43,9 @@ var (
 
 const (
 	pathReserved = "reserved"
+	// pathReservedNormalized answers a reserved row whose stored path differs
+	// from the spelling the caller wrote.
+	pathReservedNormalized = "reserved_normalized"
 	// pathBlocked answers a row whose path another worker holds.
 	pathBlocked  = "blocked"
 	pathReleased = "released"
@@ -59,6 +61,7 @@ type ReservationRowPreparer struct {
 // preparedReservation is a request with everything its row does not say.
 type preparedReservation struct {
 	Path       string `json:"path"`
+	RawPath    string `json:"raw_path,omitempty"`
 	JobID      string `json:"job_id"`
 	SessionID  string `json:"session_id"`
 	ProjectDir string `json:"project_dir"`
@@ -88,12 +91,17 @@ func (p ReservationRowPreparer) Prepare(ctx context.Context, _ recordcommits.Com
 		if r.Op == recordrelations.RequestDelete && r.Before["task_id"] != job {
 			return nil, notOwnReservation(r)
 		}
-		path, err := NormalizeRelativePath(requestedPath(r))
+		raw := requestedPath(r)
+		path, err := NormalizeRelativePath(raw)
 		if err != nil {
 			return nil, reservationRefusal(r, err)
 		}
+		rawDiff := ""
+		if raw != path {
+			rawDiff = raw
+		}
 		out[i], err = json.Marshal(preparedReservation{
-			Path: path, JobID: holder.Agent, SessionID: holder.SessionID, ProjectDir: holder.ProjectDir,
+			Path: path, RawPath: rawDiff, JobID: holder.Agent, SessionID: holder.SessionID, ProjectDir: holder.ProjectDir,
 			RootID: strings.TrimSpace(p.Tool.Source.ActiveRootID),
 		})
 		if err != nil {
@@ -170,10 +178,6 @@ func (s *ReservationRows) Apply(ctx context.Context, tx *sql.Tx, _ recordcommits
 }
 
 func (s *ReservationRows) reserve(ctx context.Context, tx *sql.Tx, p preparedReservation) (outcome string, changed bool, err error) {
-	before, err := s.calls.store.within(tx).ListActiveReservations(ctx, p.SessionID)
-	if err != nil {
-		return "", false, err
-	}
 	result, err := s.calls.ReserveTx(ctx, tx, p.holder(), []string{p.Path})
 	if err != nil {
 		return "", false, err
@@ -181,7 +185,11 @@ func (s *ReservationRows) reserve(ctx context.Context, tx *sql.Tx, p preparedRes
 	if len(result.Blocked) > 0 {
 		return pathBlocked, false, nil
 	}
-	return pathReserved, !slices.Contains(before, ActiveReservation{Path: p.Path, Agent: p.JobID}), nil
+	outcome = pathReserved
+	if p.RawPath != "" && p.RawPath != p.Path {
+		outcome = pathReservedNormalized
+	}
+	return outcome, len(result.Added) > 0, nil
 }
 
 func (p preparedReservation) holder() Holder {
@@ -220,7 +228,7 @@ func (s *ReservationRows) Committed(ctx context.Context, c recordcommits.Commit,
 		}
 		targets := []agentpresence.Target{{RootID: facts.RootID, Path: row.RowID}}
 		switch row.Outcome {
-		case pathReserved:
+		case pathReserved, pathReservedNormalized:
 			s.presence.WorkerReserved(ctx, c.SessionID, targets)
 		case pathReleased:
 			s.presence.WorkerReleased(ctx, c.SessionID, targets)

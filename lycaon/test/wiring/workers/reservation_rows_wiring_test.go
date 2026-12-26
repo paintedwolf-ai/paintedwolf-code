@@ -229,3 +229,114 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 		t.Fatalf("stale-board insert stdout = %q, want src/d.go named as held by another worker", staleOut.Stdout)
 	}
 }
+
+// TestPathReservationCommandReportsNormalizedPathForRelease proves that when a
+// worker inserts non-canonical path spellings (./, a//b, a/../b), the insert
+// answer names each stored path so a separate DELETE command releases it and
+// another worker can reserve it.
+func TestPathReservationCommandReportsNormalizedPathForRelease(t *testing.T) {
+	f := newWorkerFlow(t, "path-reservations-normalized")
+	f.seed("src/a.go", "package src\n")
+	f.seed("src/b.go", "package src\n")
+	f.seed("src/c.go", "package src\n")
+
+	commandResult := func(sessionID, callID string) command.ProgramOutcome {
+		t.Helper()
+		messages, err := f.h.Store.Transcript.GetMessages(f.ctx, sessionID)
+		testutil.FailErr(t, "load worker transcript", err)
+		for _, msg := range messages {
+			if msg.ToolResult != nil && msg.ToolResult.ToolCallID == callID {
+				return f.h.SettledCommandOutcome(t, sessionID, msg.ToolResult.Content)
+			}
+		}
+		t.Fatalf("missing tool result for call %s in session %s", callID, sessionID)
+		return command.ProgramOutcome{}
+	}
+
+	// Command 1: Worker A reserves with ./, a//b, and a/../b spellings.
+	insertCall := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('./src/a.go'), ('src//b.go'), ('src/sub/../c.go')"`)
+	f.scripts.Push("implementer",
+		insertCall,
+		delivers("complete", "Reserved normalized paths"),
+	)
+	f.start("worker-a", "implementer", "Reserve with non-canonical spellings")
+	f.drain()
+
+	jobA := f.worker("worker-a").Rounds[0].JobID
+	taskA, found, err := f.h.Workers.Tasks.ReadTask(f.ctx, jobA)
+	testutil.FailErr(t, "read task A", err)
+	if !found {
+		t.Fatal("task A not found")
+	}
+	insertOut := commandResult(taskA.ChildSessionID, insertCall.ID)
+	if insertOut.Status != 0 {
+		t.Fatalf("normalized insert status = %d, want 0 (out=%+v)", insertOut.Status, insertOut)
+	}
+
+	// Parse each stored path from the insert command's stdout answer.
+	var stored []string
+	for _, line := range strings.Split(strings.TrimSpace(insertOut.Stdout), "\n") {
+		line = strings.TrimSpace(line)
+		const prefix = "path_reservations "
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		rest := strings.TrimPrefix(line, prefix)
+		path, _, ok := strings.Cut(rest, ":")
+		if ok && strings.TrimSpace(path) != "" {
+			stored = append(stored, strings.TrimSpace(path))
+		}
+	}
+	wantStored := []string{"src/a.go", "src/b.go", "src/c.go"}
+	if len(stored) != len(wantStored) || stored[0] != wantStored[0] || stored[1] != wantStored[1] || stored[2] != wantStored[2] {
+		t.Fatalf("stored paths parsed from insert stdout = %v, want %v (stdout=%q)", stored, wantStored, insertOut.Stdout)
+	}
+
+	// Command 2 (separate command): Worker A releases using the stored names from the answer.
+	quoted := make([]string, len(stored))
+	for i, p := range stored {
+		quoted[i] = "'" + p + "'"
+	}
+	deleteCall := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "DELETE FROM path_reservations WHERE path IN (`+strings.Join(quoted, ", ")+`)"`)
+	f.scripts.Push("implementer",
+		deleteCall,
+		delivers("complete", "Released stored paths"),
+	)
+	f.run("instruct_worker", map[string]any{"worker": "worker-a", "instructions": "Release stored paths"})
+	f.drain()
+
+	deleteOut := commandResult(taskA.ChildSessionID, deleteCall.ID)
+	if deleteOut.Status != 0 {
+		t.Fatalf("release status = %d, want 0 (out=%+v)", deleteOut.Status, deleteOut)
+	}
+
+	// Worker B can now reserve all three paths cleanly with no blocked notice.
+	claimCall := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('src/a.go'), ('src/b.go'), ('src/c.go')"`)
+	f.scripts.Push("implementer",
+		claimCall,
+		delivers("complete", "Claimed released paths"),
+	)
+	f.start("worker-b", "implementer", "Claim released paths")
+	f.drain()
+
+	jobB := f.worker("worker-b").Rounds[0].JobID
+	taskB, found, err := f.h.Workers.Tasks.ReadTask(f.ctx, jobB)
+	testutil.FailErr(t, "read task B", err)
+	if !found {
+		t.Fatal("task B not found")
+	}
+	claimOut := commandResult(taskB.ChildSessionID, claimCall.ID)
+	if claimOut.Status != 0 || strings.TrimSpace(claimOut.Stdout) != "" {
+		t.Fatalf("worker B claim = (status=%d, stdout=%q), want (0, empty)", claimOut.Status, claimOut.Stdout)
+	}
+	held, err := f.h.Boards.Calls.ListActiveReservations(f.ctx, f.sess.ID)
+	testutil.FailErr(t, "list active reservations for B", err)
+	if len(held) != 3 {
+		t.Fatalf("active reservations after B claim = %+v, want 3 held by B", held)
+	}
+	for _, r := range held {
+		if r.Agent != jobB {
+			t.Fatalf("reservation %q held by %q, want %q", r.Path, r.Agent, jobB)
+		}
+	}
+}

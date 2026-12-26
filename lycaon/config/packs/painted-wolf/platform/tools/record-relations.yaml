@@ -392,6 +392,7 @@ relations:
       job_column: task_id
       outcome_notices:
         blocked: "held by another worker; not reserved"
+        reserved_normalized: "stored under normalized path"
       columns:
         path: agent
         task_id: host

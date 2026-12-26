@@ -50,14 +50,16 @@ func (s *SQLStore) projectDir(ctx context.Context, sessionID string) (string, er
 	return dir, nil
 }
 
-// InsertReservation records a path reservation for an agent on a session.
-func (s *SQLStore) InsertReservation(ctx context.Context, sessionID, agent, path string) error {
-	return s.queries.InsertCallReservation(ctx, db.InsertCallReservationParams{
+// InsertReservation records a path reservation for an agent on a session and
+// reports whether a new row was added.
+func (s *SQLStore) InsertReservation(ctx context.Context, sessionID, agent, path string) (bool, error) {
+	n, err := s.queries.InsertCallReservation(ctx, db.InsertCallReservationParams{
 		Path:      path,
 		Agent:     agent,
 		SessionID: db.NullString(sessionID),
 		CreatedAt: timelayout.Format(time.Now().UTC()),
 	})
+	return n > 0, err
 }
 
 // ReservationHolder returns the agent holding path in projectDir, if any.

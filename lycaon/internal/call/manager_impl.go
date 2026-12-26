@@ -75,8 +75,12 @@ func (m *SQLManager) ReserveTx(ctx context.Context, tx *sql.Tx, h Holder, paths 
 			out.Blocked = append(out.Blocked, path)
 			continue
 		}
-		if err := store.InsertReservation(ctx, h.SessionID, h.Agent, path); err != nil {
+		added, err := store.InsertReservation(ctx, h.SessionID, h.Agent, path)
+		if err != nil {
 			return nil, err
+		}
+		if added {
+			out.Added = append(out.Added, path)
 		}
 		out.Reserved = append(out.Reserved, path)
 	}
