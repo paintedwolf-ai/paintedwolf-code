@@ -554,13 +554,13 @@ func TestRealScanRunsAllStates(t *testing.T) {
 	canonicalPath := filepath.Join(t.TempDir(), "all-states-root")
 	baseTime := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
 
-	insertScan := func(id, scanner string) {
+	insertScan := func(id, scanner, snapshotID string) {
 		t.Helper()
 		rec := api.CodeScan{
 			ID:               id,
 			AssessmentID:     "assess-" + id,
 			CanonicalPath:    canonicalPath,
-			SourceSnapshotID: "snap-all-states",
+			SourceSnapshotID: snapshotID,
 			ScannerID:        scanner,
 			Categories:       []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecurity},
 			Status:           api.CodeScanStatusPending,
@@ -585,7 +585,7 @@ func TestRealScanRunsAllStates(t *testing.T) {
 	}
 
 	// 1. complete
-	insertScan("scan-1-complete", "opengrep")
+	insertScan("scan-1-complete", "opengrep", "snap-1")
 	claimed, err := sqlStore.Runs.ClaimNext(ctx)
 	testutil.FailErr(t, "claim complete", err)
 	won, err := sqlStore.Runs.MarkComplete(ctx, claimed, &scanoutput.Result{})
@@ -595,7 +595,7 @@ func TestRealScanRunsAllStates(t *testing.T) {
 	}
 
 	// 2. failed
-	insertScan("scan-2-failed", "opengrep")
+	insertScan("scan-2-failed", "opengrep", "snap-2")
 	claimed, err = sqlStore.Runs.ClaimNext(ctx)
 	testutil.FailErr(t, "claim failed", err)
 	won, err = sqlStore.Runs.FinalizeFailure(ctx, claimed, api.CodeScanStatusFailed, "SCAN_FAILED", "boom")
@@ -605,7 +605,7 @@ func TestRealScanRunsAllStates(t *testing.T) {
 	}
 
 	// 3. timed_out
-	insertScan("scan-3-timed-out", "opengrep")
+	insertScan("scan-3-timed-out", "opengrep", "snap-3")
 	claimed, err = sqlStore.Runs.ClaimNext(ctx)
 	testutil.FailErr(t, "claim timed_out", err)
 	won, err = sqlStore.Runs.FinalizeFailure(ctx, claimed, api.CodeScanStatusTimedOut, "SCAN_TIMEOUT", "timeout")
@@ -615,7 +615,7 @@ func TestRealScanRunsAllStates(t *testing.T) {
 	}
 
 	// 4. canceled
-	insertScan("scan-4-canceled", "opengrep")
+	insertScan("scan-4-canceled", "opengrep", "snap-4")
 	claimed, err = sqlStore.Runs.ClaimNext(ctx)
 	testutil.FailErr(t, "claim canceled", err)
 	won, err = sqlStore.Runs.FinalizeFailure(ctx, claimed, api.CodeScanStatusCanceled, "SCAN_CANCELED", "canceled")
@@ -625,7 +625,7 @@ func TestRealScanRunsAllStates(t *testing.T) {
 	}
 
 	// 5. superseded (must share canonical_path, scanner_id, reuse_key, source_snapshot_id with scan-1-complete)
-	insertScan("scan-5-superseded", "opengrep")
+	insertScan("scan-5-superseded", "opengrep", "snap-1")
 	won, err = sqlStore.Runs.MarkPendingSuperseded(ctx, "scan-5-superseded", "scan-1-complete")
 	testutil.FailErr(t, "mark superseded", err)
 	if !won {
@@ -633,7 +633,7 @@ func TestRealScanRunsAllStates(t *testing.T) {
 	}
 
 	// 6. running (claimed, no coverage_status yet)
-	insertScan("scan-6-running", "opengrep")
+	insertScan("scan-6-running", "opengrep", "snap-6")
 	claimed, err = sqlStore.Runs.ClaimNext(ctx)
 	testutil.FailErr(t, "claim running", err)
 	if claimed == nil || claimed.ID != "scan-6-running" {
@@ -641,7 +641,7 @@ func TestRealScanRunsAllStates(t *testing.T) {
 	}
 
 	// 7. pending (unclaimed, no coverage_status yet)
-	insertScan("scan-7-pending", "opengrep")
+	insertScan("scan-7-pending", "opengrep", "snap-7")
 
 	reqRoots := []scanbase.RequiredRoot{{
 		RootID: "root-all-states", Incarnation: "inc-1", ProjectID: "proj-all-states", CanonicalPath: canonicalPath,
