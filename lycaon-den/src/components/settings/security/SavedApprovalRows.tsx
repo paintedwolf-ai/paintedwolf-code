@@ -313,7 +313,7 @@ export function SavedApprovalElevatedSection(props: {
                 <span class="den-saved-approvals-priority-content">
                   <span class="den-saved-approvals-priority-title">{quiet.label}</span>
                   <span class="den-saved-approvals-priority-meta">
-                    {SAVED_APPROVALS_COPY.scopeLabel("chat", false)}{" "}
+                    {SAVED_APPROVALS_COPY.scopeLabel("chat", "chat")}{" "}
                     <span aria-hidden="true">·</span>{" "}
                     {SAVED_APPROVALS_COPY.quietedGroupHeading}
                   </span>

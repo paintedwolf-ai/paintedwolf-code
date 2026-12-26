@@ -2,7 +2,6 @@ package settings
 
 import (
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
@@ -94,8 +93,8 @@ func TestDeviceWriteRootLeaseCoversOtherProject(t *testing.T) {
 	if device == nil {
 		t.Fatal("write-root card omitted the device rung")
 	}
-	if strings.Contains(device.Coverage, hitl.DeviceCoverageSuffix) {
-		t.Fatalf("write-root device coverage is cross-project, got %q", device.Coverage)
+	if !device.Grant.HoldsIn("another-project") {
+		t.Fatalf("write-root device approval is bound to its project: %+v", device.Grant)
 	}
 	device.Grant.GrantedByPersonID = testutil.HostOwner().ID
 	_, err = approvalGate.ApplyGrant(device.Grant)

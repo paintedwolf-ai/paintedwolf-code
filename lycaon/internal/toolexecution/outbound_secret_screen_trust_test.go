@@ -119,10 +119,10 @@ func TestSecretCardCarriesBothLadders(t *testing.T) {
 		t.Fatalf("release rungs without a chat = %v, want day, project", got)
 	}
 
-	redact := secretRedactLadder("proj-1", "/workspace", fingerprints)
+	redact := secretRedactLadder("proj-1", fingerprints)
 	if len(redact) != 1 || redact[0].Rung != hitl.ApprovalRungDevice || redact[0].Group != hitl.GroupRedaction ||
-		redact[0].Grant.Predicate.Category != hitl.ApprovalGrantCategorySecretRedact {
-		t.Fatalf("redact ladder = %+v, want one device redaction rung", redact)
+		redact[0].Grant.Predicate.Category != hitl.ApprovalGrantCategorySecretRedact || !redact[0].Grant.HoldsIn("proj-2") {
+		t.Fatalf("redact ladder = %+v, want one redaction rung for every project of the device", redact)
 	}
 
 	ids := map[string]bool{}
@@ -132,11 +132,11 @@ func TestSecretCardCarriesBothLadders(t *testing.T) {
 		}
 		ids[offer.ID] = true
 	}
-	other := secretRedactLadder("proj-1", "/workspace", []secretmatch.SecretFingerprint{"fp-two"})
+	other := secretRedactLadder("proj-1", []secretmatch.SecretFingerprint{"fp-two"})
 	if len(other) != 1 || other[0].ID == redact[0].ID {
 		t.Fatal("a different secret shares the redaction grant identity")
 	}
-	if secretRedactLadder("", "/workspace", fingerprints) != nil || secretReleaseLadder("chat-1", "", "/workspace", recipients, nil, false, fingerprints) != nil {
+	if secretRedactLadder("", fingerprints) != nil || secretReleaseLadder("chat-1", "", "/workspace", recipients, nil, false, fingerprints) != nil {
 		t.Fatal("a ladder without a project minted offers")
 	}
 }

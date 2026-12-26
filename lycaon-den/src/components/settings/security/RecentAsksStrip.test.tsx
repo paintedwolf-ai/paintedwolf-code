@@ -40,7 +40,7 @@ describe("RecentAsksStrip", () => {
     render(() => <RecentAsksStrip client={client} />);
     const buttons = await screen.findAllByTestId("saved-approvals-recent-widen");
     expect(buttons).toHaveLength(1);
-    expect(buttons[0]?.textContent).toBe("Allow *.github.com:443 on this device for 30 days");
+    expect(buttons[0]?.textContent).toBe("Allow *.github.com:443 in every project on this device for 30 days");
     fireEvent.click(buttons[0]!);
     await waitFor(() => expect(createApprovalGrant).toHaveBeenCalledWith({
       category: "host",

@@ -86,6 +86,9 @@ func (s *Grants) HandleCreateApprovalGrant(w http.ResponseWriter, r *http.Reques
 	}
 
 	projectID := strings.TrimSpace(req.ProjectID)
+	if req.Scope == wire.ApprovalGrantScopeDevice {
+		projectID = "" // A local service belongs to the machine.
+	}
 	var projectDir string
 	if projectID != "" && s.Projects != nil {
 		if p, perr := s.Projects.Get(r.Context(), projectID); perr == nil && p != nil {

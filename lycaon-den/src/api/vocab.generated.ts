@@ -22,6 +22,7 @@ import type {
   ApprovalFieldSource,
   ApprovalGate,
   ApprovalGrantCategory,
+  ApprovalGrantReach,
   ApprovalGrantScope,
   ApprovalOptionDecision,
   ApprovalOptionKind,
@@ -884,6 +885,12 @@ export const APPROVAL_GRANT_CATEGORY = {
   AGENT_POLICY: "agent_policy",
   PACKAGE_COORDINATE: "package_coordinate",
 } as const satisfies Record<string, ApprovalGrantCategory>;
+
+export const APPROVAL_GRANT_REACH = {
+  CHAT: "chat",
+  PROJECT: "project",
+  EVERY_PROJECT: "every_project",
+} as const satisfies Record<string, ApprovalGrantReach>;
 
 export const APPROVAL_GRANT_SCOPE = {
   CHAT: "chat",

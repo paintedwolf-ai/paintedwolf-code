@@ -97,10 +97,10 @@ Direct network, host execution, process control and OS credential store access a
 
 - **Chat** authority covers the root chat and its workers, survives Stop and restart, ends when the chat is deleted, and never reaches another chat.
 - **Project** authority binds stable project identity and expires.
-- **Device** authority exists only for subjects defined that way and expires.
+- **Device** authority exists only for subjects defined that way and expires. For files, host access, local services and ports, and values always redacted it holds in every project. For sites and MCP tools it holds in the project of the card; given in Settings, it holds in every project.
 - **Once** authority binds a digest of the exact action and changes with any material argument.
 
-**Saved approvals** (Project configuration → Approvals) is the one list of live reusable authority, one row per grant: the subject, what it allows ("Write · everything in src/"), its scope and **Revoke**. Once grants are not listed. Revoking a row removes everything that grant allowed, including access to attached outside files, before reporting success, and revokes a shared project or device grant for every consumer. It does not stop running processes.
+**Saved approvals** (Project configuration → Approvals) is the one list of live reusable authority, one row per grant: the subject, what it allows ("Write · everything in src/"), where it holds and **Revoke**. Once grants are not listed. Revoking a row removes everything that grant allowed, including access to attached outside files, before reporting success, and revokes a shared project or device grant for every consumer. It does not stop running processes.
 
 The composer's lock appears when the chat holds **elevated access**: direct-network, host-execution, process-control, OS credential-store or outside-sandbox local-service grants. It opens Saved approvals, which lists those first with a confirmed revoke-all that reselects the records when it runs. The lock is hidden while approvals are off and never certifies confinement.
 

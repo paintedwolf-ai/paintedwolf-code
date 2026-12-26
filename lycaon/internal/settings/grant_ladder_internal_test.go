@@ -2,7 +2,6 @@ package settings
 
 import (
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -495,8 +494,8 @@ func TestWriteRootGrantOffersDespiteFilesystemPrimary(t *testing.T) {
 	for _, offer := range offers {
 		if offer.Scope == hitl.ApprovalGrantScopeDevice {
 			deviceID = offer.ID
-			if strings.Contains(offer.Coverage, hitl.DeviceCoverageSuffix) {
-				t.Fatalf("write-root device coverage is cross-project, got %q", offer.Coverage)
+			if !offer.Grant.HoldsIn("another-project") {
+				t.Fatalf("write-root device approval is bound to its project: %+v", offer.Grant)
 			}
 			if offer.Grant.Witness != (hitl.ApprovalGrantWitness{}) {
 				t.Fatalf("device write-root pinned a jail witness: %+v", offer.Grant.Witness)
@@ -625,8 +624,8 @@ func TestAbsorbedHostResourceOffersDeviceOnUnobservedChannel(t *testing.T) {
 		switch offer.Scope {
 		case hitl.ApprovalGrantScopeDevice:
 			sawDevice = true
-			if strings.Contains(offer.Coverage, hitl.DeviceCoverageSuffix) {
-				t.Fatalf("host-resource device coverage is cross-project, got %q", offer.Coverage)
+			if !offer.Grant.HoldsIn("another-project") {
+				t.Fatalf("host-resource device approval is bound to its project: %+v", offer.Grant)
 			}
 		case hitl.ApprovalGrantScopeProject:
 			sawProject = true

@@ -244,24 +244,15 @@ func (g *RuleApprovalGate) makeGrantOffer(action hitl.ProposedAction, rule Appro
 		grant.Title = hitl.TitleAllowOnThisDevice
 		grant.ExpiresAt = &expires
 		grant.ExpiresWhen = hitl.ExpiresIn30DaysOrRevoked
-		if deviceSpatialCategory(rule.Category) {
-			grant.ChatSessionID = ""
-		} else {
-			grant.Coverage = coverage + hitl.DeviceCoverageSuffix
-			coverage = grant.Coverage
-		}
+		grant = grant.ForDevice()
+		grant.Coverage = grant.CoverageWithReach()
+		coverage = grant.Coverage
 	}
 	grant.ID = hitl.ApprovalGrantID(scope, hitl.ApprovalGrantCategory(rule.Category), rule.Pattern, idChat, idProject, idWitness, nil)
 	return hitl.ApprovalGrantOffer{
 		ID: grant.ID, Rung: rung, Scope: scope, Group: group, Title: grant.Title, Coverage: coverage,
 		ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Subject: gate.ReusePredicate, Grant: grant,
 	}
-}
-
-// deviceSpatialCategory is a machine-local subject: device scope matches the
-// named catalog ids on any project.
-func deviceSpatialCategory(cat ApprovalCategory) bool {
-	return cat == ApprovalCategoryHostResource
 }
 
 func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot string, mintsTimeRung bool, reuse gate.Reuse, group string) []hitl.ApprovalGrantOffer {
@@ -287,14 +278,13 @@ func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot s
 			reaskWhen = "a different write root is named"
 		}
 		pathPred := &pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true}
-		coverage := "writes within `" + root + "`"
 		grant := hitl.ApprovalGrant{
 			Scope:         scope,
 			Predicate:     hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: root, Path: pathPred},
 			ChatSessionID: action.Scope.ChatSession(),
 			ProjectID:     action.Scope.ProjectID,
 			ProjectDir:    action.Scope.ProjectDir,
-			Coverage:      coverage,
+			Coverage:      "writes within `" + root + "`",
 			GrantedAt:     now,
 			Witness:       idWitness,
 			ReaskWhen:     reaskWhen,
@@ -319,11 +309,12 @@ func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot s
 			grant.Title = hitl.TitleAllowOnThisDevice
 			grant.ExpiresAt = &expires
 			grant.ExpiresWhen = hitl.ExpiresIn30DaysOrRevoked
-			grant.ChatSessionID = ""
+			grant = grant.ForDevice()
+			grant.Coverage = grant.CoverageWithReach()
 		}
 		grant.ID = hitl.ApprovalGrantID(scope, hitl.ApprovalGrantCategoryPath, root, idChat, idProject, idWitness, nil)
 		return hitl.ApprovalGrantOffer{
-			ID: grant.ID, Rung: rung, Scope: scope, Group: group, Title: grant.Title, Coverage: coverage,
+			ID: grant.ID, Rung: rung, Scope: scope, Group: group, Title: grant.Title, Coverage: grant.Coverage,
 			ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Subject: subject, Grant: grant,
 		}
 	}
@@ -539,15 +530,8 @@ func (g *RuleApprovalGate) PathGrants(session, project string) []pathgrant.Path 
 			if grant.Category != ApprovalCategoryPath || grant.Path == nil || grant.Path.Path == "" {
 				continue
 			}
-			switch grant.Scope {
-			case hitl.ApprovalGrantScopeDevice:
+			if grant.ToDomain().HoldsIn(project) {
 				out = append(out, *grant.Path)
-			case hitl.ApprovalGrantScopeProject:
-				if project != "" && grant.ProjectID == project {
-					out = append(out, *grant.Path)
-				}
-			case hitl.ApprovalGrantScopeOnce, hitl.ApprovalGrantScopeChat:
-				// Single-use and chat grants are read from the session store.
 			}
 		}
 	}
@@ -579,15 +563,8 @@ func (g *RuleApprovalGate) PortGrants(session, project string) []hitl.LocalPort 
 			if grant.Category != ApprovalCategoryLocalPort || grant.LocalPort == nil || !grant.LocalPort.Valid() {
 				continue
 			}
-			switch grant.Scope {
-			case hitl.ApprovalGrantScopeDevice:
+			if grant.ToDomain().HoldsIn(project) {
 				out = append(out, *grant.LocalPort)
-			case hitl.ApprovalGrantScopeProject:
-				if project != "" && grant.ProjectID == project {
-					out = append(out, *grant.LocalPort)
-				}
-			case hitl.ApprovalGrantScopeOnce, hitl.ApprovalGrantScopeChat:
-				// Single-use and chat grants are read from the session store.
 			}
 		}
 	}
@@ -790,11 +767,22 @@ func (grant ApprovalGrant) ToDomain() hitl.ApprovalGrant {
 
 func matchingDurableGrant(grants []ApprovalGrant, action hitl.ProposedAction, witness hitl.ApprovalGrantWitness) (ApprovalGrant, bool) {
 	for _, grant := range grants {
-		if hitl.WitnessEqual(grant.Witness, witness) && grantMatchesAction(grant.ToDomain(), action) {
+		if durableWitnessMatches(grant, witness) && grantMatchesAction(grant.ToDomain(), action) {
 			return grant, true
 		}
 	}
 	return ApprovalGrant{}, false
+}
+
+// durableWitnessMatches compares a saved grant's jail witness against the
+// action's boundary. A grant saved from Settings has no project root to pin, so
+// it matches any roots under the same filesystem and egress containment.
+func durableWitnessMatches(grant ApprovalGrant, witness hitl.ApprovalGrantWitness) bool {
+	if hitl.WitnessEqual(grant.Witness, witness) {
+		return true
+	}
+	return grant.Source == "settings" && grant.Witness.RootsDigest == "" &&
+		grant.Witness.FSJailed == witness.FSJailed && grant.Witness.Egress == witness.Egress
 }
 
 // withinReuse applies the decision's subject and scope ceilings.

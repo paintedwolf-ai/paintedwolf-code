@@ -179,7 +179,7 @@ func TestDeviceWriteRootAppliesAcrossProjects(t *testing.T) {
 	store, err := settings.NewApprovalStoreAt(global)
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
 	root := pathgrant.Canonical(filepath.Join(t.TempDir(), "writes"))
-	grant := durableGrant(settings.ApprovalCategoryPath, root, hitl.ApprovalGrantScopeDevice, "proj-1")
+	grant := durableGrant(settings.ApprovalCategoryPath, root, hitl.ApprovalGrantScopeDevice, "")
 	grant.Path = &pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true}
 	_, err = store.UpsertGlobalGrant(grant)
 	testutil.FailErr(t, "UpsertGlobalGrant", err)

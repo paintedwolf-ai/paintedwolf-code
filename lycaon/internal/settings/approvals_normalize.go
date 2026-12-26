@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
@@ -39,7 +40,7 @@ func normalizeApprovalConfig(cfg ApprovalConfig) ApprovalConfig {
 		grant.ProjectDir = strings.TrimSpace(grant.ProjectDir)
 		grant.OwnerOperationID = strings.TrimSpace(grant.OwnerOperationID)
 		grant.GrantedByPersonID = strings.TrimSpace(grant.GrantedByPersonID)
-		grant = normalizePathGrant(grant)
+		grant = normalizeMachineGrant(normalizePathGrant(grant))
 		if grant.ID == "" || grant.Category == "" || grant.Pattern == "" || grant.Scope == "" {
 			continue
 		}
@@ -47,6 +48,16 @@ func normalizeApprovalConfig(cfg ApprovalConfig) ApprovalConfig {
 	}
 	cfg.Grants = grants
 	return cfg
+}
+
+// normalizeMachineGrant frees a device grant of something of the machine from the
+// project it was once saved with. A file grant keeps it: its card named the project.
+func normalizeMachineGrant(grant ApprovalGrant) ApprovalGrant {
+	spec, _ := hitl.ApprovalGrantCategorySpecFor(hitl.ApprovalGrantCategory(grant.Category))
+	if grant.Scope == hitl.ApprovalGrantScopeDevice && spec.NamesMachine && grant.Category != ApprovalCategoryPath {
+		grant.ProjectID, grant.ProjectDir = "", ""
+	}
+	return grant
 }
 
 func normalizePathGrant(grant ApprovalGrant) ApprovalGrant {

@@ -114,7 +114,7 @@ func (e *Secrets) AskSecretScreen(ctx context.Context, finding secretmatch.Alert
 			recipients, finding.SecretNames, finding.Managed(), finding.Fingerprints)
 		// Redaction grants remain available at every release ceiling.
 		if payload.CanRedact {
-			grantOffers = append(grantOffers, secretRedactLadder(finding.ProjectID, finding.ProjectDir, finding.Fingerprints)...)
+			grantOffers = append(grantOffers, secretRedactLadder(finding.ProjectID, finding.Fingerprints)...)
 		}
 		// Model requests can offer device-scoped provider trust.
 		if finding.Surface == secretmatch.SurfaceModel && strings.TrimSpace(finding.ProviderID) != "" {

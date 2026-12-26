@@ -83,6 +83,7 @@ describe("CheckpointDecisionChicklet", () => {
           {
             id: grantId,
             scope: "chat",
+            reach: "chat",
             category: "action_set",
             pattern: "exact-action-digest",
             title: "Allow for this chat",
@@ -94,6 +95,7 @@ describe("CheckpointDecisionChicklet", () => {
           {
             id: secondGrantId,
             scope: "chat",
+            reach: "chat",
             category: "direct_ip",
             pattern: "direct-action-digest",
             title: "Allow direct network for this chat",

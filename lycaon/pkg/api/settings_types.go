@@ -94,6 +94,15 @@ const (
 	ApprovalGrantScopeDevice  ApprovalGrantScope = "device"
 )
 
+// ApprovalGrantReach says where a saved approval holds.
+type ApprovalGrantReach string
+
+const (
+	ApprovalGrantReachChat         ApprovalGrantReach = "chat"
+	ApprovalGrantReachProject      ApprovalGrantReach = "project"
+	ApprovalGrantReachEveryProject ApprovalGrantReach = "every_project"
+)
+
 type ApprovalGrantCategory string
 
 const (
