@@ -140,6 +140,15 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager, storag
 	if err != nil {
 		return err
 	}
+	if empty && readErr != nil {
+		if storage != nil && storage.BackingDir() != "" {
+			return ErrBranchRetained
+		}
+		if err := tree.validate(); err != nil {
+			return err
+		}
+		return os.Remove(root)
+	}
 	if empty {
 		return removeVerifiedTree(tree, storage)
 	}

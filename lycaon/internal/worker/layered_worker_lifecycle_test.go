@@ -2,7 +2,9 @@ package worker
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	osexec "os/exec"
@@ -740,5 +742,16 @@ func TestAWorkerRepositoryIsPrivateAndLeavesTheCheckpoint(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(fixture.source, "nested")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("nested repository reached the source: %v", err)
 	}
-	testutil.FailErr(t, "destroy", fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
+	err = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
+	if !errors.Is(err, workspace.ErrBranchRetained) {
+		t.Fatalf("destroy private repository: %v", err)
+	}
+	changes, err := layeredfs.ReadWorkingChanges(view.BackingDir)
+	testutil.FailErr(t, "read retained repository", err)
+	for _, change := range changes {
+		if change.Path.Rel == "nested/.git/HEAD" && change.Final.SHA256 == fmt.Sprintf("%x", sha256.Sum256([]byte("ref: refs/heads/main\n"))) {
+			return
+		}
+	}
+	t.Fatal("lost private repository head")
 }
