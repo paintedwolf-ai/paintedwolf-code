@@ -679,7 +679,7 @@ func TestOmissionNoticeAndFitCutoffStopBeforePinnedCurrentTurnOpener(t *testing.
 		kept[3],
 		kept[4],
 	}
-	tracker.noteFit(key, "sess-1", rows, kept)
+	tracker.noteFitMark(key, "sess-1", rows, kept)
 	held, _ := tracker.heldFit(key, "sess-1", rows)
 	if held != 51 {
 		t.Fatalf("heldFit = %d, want 51 (current turn opener)", held)

@@ -380,8 +380,8 @@ func TestTighterFitFeedsLaterProjectionAC_KV_04(t *testing.T) {
 			t.Fatalf("advance of %d rows from %d: an independent sliding cutoff", starts[i]-starts[i-1], starts[i-1])
 		}
 	}
-	if facts := svc.cutoffs.takeFacts(sess.ID); facts.FitOrd != starts[len(starts)-1] {
-		t.Fatalf("final start %d did not come from the fit: %+v", starts[len(starts)-1], facts)
+	if last, ok := svc.cutoffs.dispatched.Load(sess.ID); !ok || last.fit.ord != starts[len(starts)-1] {
+		t.Fatalf("final start %d did not come from the fit: ok=%v fit=%+v", starts[len(starts)-1], ok, last.fit)
 	}
 	if held := svc.cutoffs.heldWorkingSet(sess.ID); held < starts[len(starts)-1] {
 		t.Fatalf("working set %d stayed below the fit cut %d", held, starts[len(starts)-1])

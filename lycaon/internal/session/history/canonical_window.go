@@ -221,7 +221,7 @@ func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Sessi
 			at, advanced, dim := selectCutoffWithDimension(tail, alloc, st.tail.ord)
 			tail = tail[at:]
 			if advanced {
-				st.note(cutoffTailAdvanced, dim)
+				st.tailDim = dim
 			}
 			st.tail = exchangeBounds.mark(tail[0])
 		})
