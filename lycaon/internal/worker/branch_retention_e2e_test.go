@@ -443,6 +443,10 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	svc := &MergeService{Queue: restored.reads, Branches: restored.Branches, Store: restoredServices.Promotions, Workspace: manager, DataDir: newRoot}
 	files, statErr := os.ReadDir(task.WorkspaceRoot)
 	t.Logf("before promotion: %v %v", files, statErr)
+	defer func() {
+		entries, readErr := os.ReadDir(task.WorkspaceRoot)
+		t.Logf("after promotion: %v %v", entries, readErr)
+	}()
 	promoteRestoredCheckpoint(t, svc, project, id, origCheckpointID, workerCommit)
 	testutil.FailErr(t, "destroy", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: id, Root: task.WorkspaceRoot}))
 }
