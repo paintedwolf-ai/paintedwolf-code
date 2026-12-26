@@ -163,3 +163,47 @@ func TestNativeTrashUnavailableRedoDoesNotBlockLaterHistory(t *testing.T) {
 	installTestTrash(t, restarted)
 	redoHistoryHead(t, restarted, p, second)
 }
+
+func TestSourceLifecycleKeepsListedNames(t *testing.T) {
+	service, p, root, _ := sourceMutationFixture(t)
+	rootID := p.Roots[0].ID
+	ctx := t.Context()
+	names := []string{"z", " z", "z ", " ", "@types"}
+	if filepath.Separator != '\\' {
+		names = append(names, `a\b`)
+	}
+	for _, name := range names {
+		path, err := service.Create(ctx, uuid.NewString(), p, SourceEntryCreateRequest{RootID: rootID, Path: name, Kind: SourceEntryFile})
+		testutil.FailErr(t, "create "+name, err)
+		if path != name {
+			t.Fatalf("created %q as %q", name, path)
+		}
+		testutil.FailErr(t, "set distinctive content", os.WriteFile(filepath.Join(root, name), []byte("original "+name), 0o600))
+	}
+	listing, err := BrowseProjectSource(p, rootID, ".")
+	testutil.FailErr(t, "list project", err)
+	found := map[string]bool{}
+	for _, item := range listing.Entries {
+		found[item.Name] = true
+	}
+	for _, name := range names {
+		if !found[name] {
+			t.Fatalf("listing omitted %q: %+v", name, listing)
+		}
+		dest := "moved" + name
+		moved, err := service.Rename(ctx, uuid.NewString(), p, SourceRenameRequest{RootID: rootID, From: name, To: dest})
+		testutil.FailErr(t, "move "+name, err)
+		if moved.Path != dest {
+			t.Fatalf("rename %q returned %q", name, moved.Path)
+		}
+		assertSourceHistoryFile(t, root, dest, "original "+name)
+		testutil.FailErr(t, "delete "+dest, service.Delete(ctx, uuid.NewString(), p, SourceDeleteRequest{RootID: rootID, Path: dest}))
+		for _, absent := range []string{name, dest} {
+			got, err := ResolveAbsentSourcePath(p, rootID, absent)
+			testutil.FailErr(t, "resolve absent "+absent, err)
+			if got != absent {
+				t.Fatalf("absent %q resolved as %q", absent, got)
+			}
+		}
+	}
+}
