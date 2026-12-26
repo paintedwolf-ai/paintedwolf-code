@@ -579,7 +579,9 @@ func TestPublishDraftReceiptMatchesCaptureAcrossUnsavedNewFileAndCRLF(t *testing
 				}
 				if edit.Pin != nil {
 					wantSHA := cur.BaseSHA256
-					if wantSHA == "" {
+					if cur.Absent {
+						wantSHA = ""
+					} else if wantSHA == "" {
 						wantSHA = pythondocuments.SHA256Hex([]byte(cur.Text))
 					}
 					if edit.Pin.BaseSHA256 != wantSHA || edit.Pin.Absent != cur.Absent {
