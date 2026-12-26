@@ -36,8 +36,8 @@ type worktreeWatcher struct {
 	root         string
 	physicalRoot PhysicalKey
 	watcher      PlatformWatcher
-	budget  *descriptors.WatchRegistrations
-	maxDirs int
+	budget       *descriptors.WatchRegistrations
+	maxDirs      int
 	// Recursive coverage comes from the root registration.
 	recursive bool
 	done      chan struct{}
@@ -97,15 +97,15 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 		root:         root,
 		physicalRoot: PhysicalKey(physicalRoot),
 		watcher:      fw,
-		budget:      budget,
-		maxDirs:     maxDirs,
-		recursive:   descriptors.RecursiveWatch,
-		done:        make(chan struct{}),
-		watched:     map[string]int{},
-		watchOwners: map[string]watchConsumers{},
-		rootInfo:    rootInfo,
-		refs:        refObserver{root: root, physicalRoot: physicalRoot},
-		syncCh:      make(chan chan SettleStatus),
+		budget:       budget,
+		maxDirs:      maxDirs,
+		recursive:    descriptors.RecursiveWatch,
+		done:         make(chan struct{}),
+		watched:      map[string]int{},
+		watchOwners:  map[string]watchConsumers{},
+		rootInfo:     rootInfo,
+		refs:         refObserver{root: root, physicalRoot: physicalRoot},
+		syncCh:       make(chan chan SettleStatus),
 	}
 	w.mountMissing = watchMountOutage(root, physicalRoot)
 	if w.addMeasuredDir(root) != addRegistered {

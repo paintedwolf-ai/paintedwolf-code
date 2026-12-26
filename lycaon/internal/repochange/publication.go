@@ -19,7 +19,9 @@ func Delivering(root, tree string) bool { return Delivery(root, tree) != nil }
 
 // DeliveringByKey reports Delivering for pre-resolved physical directory keys
 // without touching the filesystem.
-func DeliveringByKey(rootKey, treeKey PhysicalKey) bool { return DeliveryByKey(rootKey, treeKey) != nil }
+func DeliveringByKey(rootKey, treeKey PhysicalKey) bool {
+	return DeliveryByKey(rootKey, treeKey) != nil
+}
 
 // Delivery returns the end of one change that Delivering counts, or nil.
 func Delivery(root, tree string) <-chan struct{} {

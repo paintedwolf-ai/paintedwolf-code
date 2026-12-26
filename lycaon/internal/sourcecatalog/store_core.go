@@ -65,9 +65,10 @@ type storeCore struct {
 	mu        storeMutex
 	root      Root
 	// places points to TreeStores.places, the single owner of resolved physical directories.
-	places *rootPlaces
-	place  placeStamp
-	file   string
+	places    *rootPlaces
+	place     placeStamp
+	passPlace placeStamp
+	file      string
 	status TreeStatus
 	// loading is open while the first opener reads the store's file.
 	loading  chan struct{}
@@ -156,8 +157,14 @@ func (s *storeCore) setStatusLocked(status TreeStatus) {
 // publishFinalLocked publishes a pass's final generation together with the
 // epoch it observed, so no reader sees the generation without that verdict.
 func (s *storeCore) publishFinalLocked(status TreeStatus, epoch repochange.Epoch) {
+	if s.passPlace.valid() {
+		s.place = s.passPlace
+	}
 	s.setStatusLocked(status)
 	s.settleEpoch(epoch)
+	if s.places != nil && (!s.place.valid() || s.place != s.places.rootStamp(s.root)) {
+		s.full = true
+	}
 	s.settled = true
 }
 
@@ -218,7 +225,7 @@ func (s *storeCore) takeWork(epoch repochange.Epoch) (bool, []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	currentPlace := s.places.rootStamp(s.root)
-	full := s.full || !currentPlace.valid() || s.place != currentPlace
+	full := s.full || (s.places != nil && (!currentPlace.valid() || s.place != currentPlace))
 	if full {
 		s.swept = epoch
 	}
@@ -382,7 +389,7 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, trees
 	// A settled pass still running its tail picks up the request before it exits.
 	// While a change is on its way its paths are not known here yet; its delivery
 	// brings them, so the whole tree is not read for it.
-	if !core.publishingLocked() && core.status.State == StateReady && (!repochange.EpochCurrentByKey(core.rootKey(), core.epoch) || !core.place.valid() || core.place != core.places.rootStamp(core.root)) && len(core.dirty) == 0 && !core.awaitingLocked() {
+	if !core.publishingLocked() && core.status.State == StateReady && (!repochange.EpochCurrentByKey(core.rootKey(), core.epoch) || (core.places != nil && (!core.place.valid() || core.place != core.places.rootStamp(core.root)))) && len(core.dirty) == 0 && !core.awaitingLocked() {
 		core.full = true
 	}
 	// Incomplete watcher coverage requires periodic reconciliation.
@@ -506,6 +513,21 @@ func refreshStore(ctx context.Context, s projectionStore, trees *TreeStores, epo
 				index.stores.notifyCoverage(start)
 			}
 			place := trees.places.rootStamp(core.root)
+			var detached *os.Root
+			core.mu.Lock()
+			core.passPlace = place
+			if !core.place.valid() || core.place != place {
+				core.full = true
+				if indexed {
+					index.invalidateObservationsLocked(nil)
+					index.invalidateContentLocked()
+					detached = index.navigation.Detach()
+				}
+			}
+			core.mu.Unlock()
+			if detached != nil {
+				_ = detached.Close()
+			}
 			err = s.reconcile(ctx, epoch)
 			if err == nil {
 				core.mu.Lock()

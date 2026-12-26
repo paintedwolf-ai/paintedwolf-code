@@ -579,16 +579,16 @@ type TreeStores struct {
 	onPlaceMoved        func(rootPath string, oldPhys, newPhys PhysicalDir)
 	onRootReleased      func(rootPath string)
 	hasLiteralCacheRoot func(rootPath string) bool
-	Directories     *Directories
-	scopesMu        sync.RWMutex
-	scopes          ScopeProvider
-	sharedStructure sharedStructureCoordinator
-	diagMu          sync.Mutex
-	diagSampler     *DiagnosticSampler
-	diagActive      bool
-	coverage        atomic.Pointer[func(CoverageChange)]
-	declOnce        sync.Once
-	decl            *declindex.Manager
+	Directories         *Directories
+	scopesMu            sync.RWMutex
+	scopes              ScopeProvider
+	sharedStructure     sharedStructureCoordinator
+	diagMu              sync.Mutex
+	diagSampler         *DiagnosticSampler
+	diagActive          bool
+	coverage            atomic.Pointer[func(CoverageChange)]
+	declOnce            sync.Once
+	decl                *declindex.Manager
 }
 
 func (c *TreeStores) volumesBelow(dir string) fspath.Volumes {

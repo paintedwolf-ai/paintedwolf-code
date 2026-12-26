@@ -126,7 +126,7 @@ type WatchCoverage struct {
 	Root         string
 	PhysicalRoot PhysicalKey
 	Watching     bool
-	Watched  int
+	Watched      int
 	// Truncated counts unregistered directories.
 	Truncated int
 	// PolicyUnwatched counts lazy boundary roots, not unknown missing registrations.
