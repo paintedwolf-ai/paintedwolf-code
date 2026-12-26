@@ -2,7 +2,10 @@ package workerruntime
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
+	"encoding/base64"
+	"io"
 	"errors"
 	"os"
 	"path/filepath"
@@ -159,6 +162,14 @@ func TestRestartAccountsForEveryFileOfAnEndedJob(t *testing.T) {
 				path := filepath.Join(dir, "photo")
 				testutil.FailErr(t, "copy photo", os.WriteFile(path, original, 0o600))
 				baseline := testbaseline.Durable(t, "root", database, id, dir)
+				data102, err := base64.StdEncoding.DecodeString("H4sIAAAAAAAA/+zXzYrTUBQH8HOTwXGETtxFkIHjbgaK+IHuBGu8OGEyraa31K5KpLdtMB+1ubpwpXUnbroQX8mFj9FHcOGiC2k01o+CgkgX/n+LBP7JOTecrE77QRAbzcN8mkaGr9N5EoJuMxPRDhHZtGZ9zSqCfm+HLr/9UFsV78/Jebc//4MaAAAAAAAA+B/MbGvXdV3xSpvoUaKHcaKL8mJ7oWwoyapxJ5BcRoeTyIxZyYeK74f+aSPs8Yns1bmIn2v2m0rekyE3W4qbnSCoc2riVPezYsOjYhxdu3HzS6t1mk+iJ083dsoHm+Ikzh73TTQdafNzq4FOtNGDX4qOuK1C31N17vrquNVRHLa6/t2R2HUPDsTLS+UQ0iiLh7ow1d36YRRVevhMT4s4z76d8d1M2DuW3kn1xq2rR9W5q91cOEtyltv+8QAAAAAAAADwL1jConPl/r8gZ7HtrwEAAAAAAACAv3Fxz7XP1Pas2tnJODf5FaILH9/PTt98ei1efA4AAP//qnxa9AAwAAA=")
+				testutil.FailErr(t, "decode the released manifest", err)
+				z, err := gzip.NewReader(bytes.NewReader(data102))
+				testutil.FailErr(t, "open compressed manifest", err)
+				body, err := io.ReadAll(z)
+				testutil.FailErr(t, "read released manifest", err)
+				testutil.FailErr(t, "close compressed manifest", z.Close())
+				testutil.FailErr(t, "install released manifest", os.WriteFile(baseline, body, 0o600))
 				baseID, err := workspacebaseline.ID(baseline)
 				testutil.FailErr(t, "baseline ID", err)
 				if modified {
