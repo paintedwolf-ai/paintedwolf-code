@@ -2,12 +2,15 @@ package workspace
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 func TestRemoveBranchLocksBoundary(t *testing.T) {
@@ -100,5 +103,78 @@ func TestForgetPlacedBranchBoundaries(t *testing.T) {
 	}
 	if _, err := os.Stat(logical + branchUseLockSuffix); !os.IsNotExist(err) {
 		t.Fatalf("logical lock not removed when logical absent: %v", err)
+	}
+}
+
+func TestPlacedMirrorReleasePreservesUnverifiedLogicalData(t *testing.T) {
+	for _, variant := range []string{"mirror", "attached", "detached", "invalid", "other project", "other view", "linked"} {
+		t.Run(variant, func(t *testing.T) {
+			ctx := t.Context()
+			state, project := t.TempDir(), t.TempDir()
+			branches := enginepaths.WorkerBranchesRootUnder(state)
+			const job = "prior"
+			key := enginepaths.ProjectKey(project)
+			folder := workerplacement.Folder{ID: "volume", Path: filepath.Join(t.TempDir(), enginepaths.WorkerPlacementDirName(os.Getuid(), state))}
+			registry, err := workerplacement.Load(state)
+			testutil.FailErr(t, "new registry", err)
+			registry.Folders = []workerplacement.Folder{folder}
+			registry.Branches[workerplacement.BranchKey(key, job)] = folder.ID
+			registry.Branches[workerplacement.BranchKey(key, "other")] = folder.ID
+			raw, err := json.Marshal(registry)
+			testutil.FailErr(t, "encode registry", err)
+			testutil.FailErr(t, "write registry", os.WriteFile(filepath.Join(state, enginepaths.WorkerPlacementsFileName), raw, 0o600))
+			physical, placed, err := workerplacement.PhysicalBranchRoot(state, key, job)
+			if err != nil || !placed {
+				t.Fatalf("placed=%v error=%v", placed, err)
+			}
+			metaDir := enginepaths.MetaDirForBranchRoot(enginepaths.JobBranchDir(branches, project, job))
+			source := project
+			if variant == "other project" {
+				source = t.TempDir()
+			}
+			meta := jobMetaFromLayout(SandboxLayout{Roots: []projectroot.RootRef{{ID: "primary", Path: source, IsPrimary: true}}})
+			if variant == "other view" {
+				meta.ViewID = "someone-else"
+			}
+			testutil.FailErr(t, "write mirror", WriteJobMeta(metaDir, meta))
+			record := jobMetaPath(metaDir)
+			switch variant {
+			case "invalid":
+				testutil.FailErr(t, "damage mirror", os.WriteFile(record, []byte("{"), 0o600))
+			case "linked":
+				target := filepath.Join(t.TempDir(), "elsewhere")
+				testutil.FailErr(t, "move mirror", os.Rename(record, target))
+				testutil.FailErr(t, "link mirror", os.Symlink(target, record))
+			case "attached", "detached":
+				testutil.FailErr(t, "write unrelated contents", os.WriteFile(filepath.Join(metaDir, "saved"), []byte("work"), 0o600))
+			}
+			testutil.FailErr(t, "forget physical branch", forgetPlacedBranch(ctx, state, physical))
+			if _, still, err := workerplacement.PhysicalBranchRoot(state, key, job); err != nil || still {
+				t.Fatalf("placement remained=%v error=%v", still, err)
+			}
+			switch variant {
+			case "mirror":
+				if _, err := os.Stat(metaDir); !os.IsNotExist(err) {
+					t.Fatalf("empty mirror directory: %v", err)
+				}
+			case "attached", "detached":
+				if _, err := os.Lstat(record); !os.IsNotExist(err) {
+					t.Fatalf("verified layout remained: %v", err)
+				}
+				none := func(context.Context) (map[string]struct{}, error) { return nil, nil }
+				if variant == "attached" {
+					_, err = ReconcileStaleSandboxes(ctx, branches, project, nil, none)
+				} else {
+					_, err = ReconcileSandboxRoots(ctx, branches, nil, nil, none)
+				}
+				got, readErr := os.ReadFile(filepath.Join(metaDir, "saved"))
+				if err == nil || readErr != nil || string(got) != "work" {
+					t.Fatalf("sweep=%v data=%q read=%v", err, got, readErr)
+				}
+			default:
+				_, err := os.Lstat(record)
+				testutil.FailErr(t, "retain unverified record", err)
+			}
+		})
 	}
 }
