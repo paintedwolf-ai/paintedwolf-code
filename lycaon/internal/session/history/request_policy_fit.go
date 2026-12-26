@@ -16,7 +16,7 @@ type RequestPolicies interface {
 	PolicyContextNotice(context.Context, *api.Session) (api.Message, error)
 }
 
-func (m *Service) fitPolicyFrame(ctx context.Context, sess *api.Session, recall bool, req modelcall.CompletionRequest, rows []api.Message, omission requestOmission, record *messageview.Continuation, cfg compaction.CompactionConfig, budgets RequestBudgets, policies RequestPolicies, authenticated [][]api.Message, measure func(modelcall.CompletionRequest) modelcall.RequestBudget, reserve int) (modelcall.CompletionRequest, requestBuild, bool, error) {
+func (m *Service) fitPolicyFrame(ctx context.Context, sess *api.Session, recall bool, req modelcall.CompletionRequest, rows []api.Message, omission requestOmission, record *messageview.Continuation, cfg compaction.CompactionConfig, budgets RequestBudgets, policies RequestPolicies, authenticated [][]api.Message, measure func(modelcall.CompletionRequest) modelcall.RequestBudget, reserve int) (modelcall.CompletionRequest, *requestBuild, bool, error) {
 	var groups [][]int
 	for _, chain := range authenticated {
 		var group []int
@@ -33,15 +33,15 @@ func (m *Service) fitPolicyFrame(ctx context.Context, sess *api.Session, recall 
 		}
 	}
 	if len(groups) == 0 {
-		return req, requestBuild{}, false, nil
+		return req, nil, false, nil
 	}
 	notice, err := policies.PolicyContextNotice(ctx, sess)
 	if err != nil {
-		return req, requestBuild{}, false, err
+		return req, nil, false, err
 	}
 	minimal, err := m.fitRequestHistory(ctx, sess, recall, rows, omission, record, cfg, 1, true)
 	if err != nil {
-		return req, requestBuild{}, false, err
+		return req, nil, false, err
 	}
 	deferred := make(map[int]bool)
 	for _, group := range groups {
@@ -70,7 +70,7 @@ func (m *Service) fitPolicyFrame(ctx context.Context, sess *api.Session, recall 
 		return budget.Window <= 0 || budget.Input+reserve+budget.Headroom <= budget.Window
 	}
 	if !fits() {
-		return req, requestBuild{}, false, measureErr
+		return req, nil, false, measureErr
 	}
 	for _, group := range groups {
 		var introduced []int
@@ -82,7 +82,7 @@ func (m *Service) fitPolicyFrame(ctx context.Context, sess *api.Session, recall 
 		}
 		if !fits() {
 			if measureErr != nil {
-				return req, requestBuild{}, false, measureErr
+				return req, nil, false, measureErr
 			}
 			for _, index := range introduced {
 				deferred[index] = true
@@ -90,7 +90,7 @@ func (m *Service) fitPolicyFrame(ctx context.Context, sess *api.Session, recall 
 		}
 	}
 	if len(deferred) == 0 {
-		return req, requestBuild{}, false, nil
+		return req, nil, false, nil
 	}
 	req.Messages = selectMessages()
 	fitted, build, err := m.fitRequest(ctx, sess, rows, req, budgets, nil, false)

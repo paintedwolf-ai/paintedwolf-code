@@ -82,7 +82,6 @@ func hasSummaryReceiptFor(receipts []modelcall.PromptChangeReceipt, sourceID str
 // later), between any two successful calls in providerwire.PromptCacheLedger
 // nothing is Unattributed and every replaced summary is explicitly named.
 func TestPropertyBreakLedgerAttributesAllHistoryTransitionsAcrossOrders(t *testing.T) {
-	ctx := t.Context()
 	cfg := compaction.DefaultCompactionConfig()
 	cfg = limitstest.Budget(t, cfg, limitstest.Window{
 		Tokens:         131072,
@@ -120,7 +119,6 @@ type breakLedgerPropHarness struct {
 }
 
 func (h *breakLedgerPropHarness) appendTurn() {
-	ctx := h.t.Context()
 	msgs := []api.Message{
 		{
 			ID:        fmt.Sprintf("u-%d", h.nextTurn),
