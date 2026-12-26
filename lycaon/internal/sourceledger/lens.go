@@ -353,8 +353,8 @@ func (s *Walk) JobPathFirstWriteOrder(ctx context.Context, projectID, jobID stri
 	}
 	out := make([]string, 0, len(rows))
 	for _, row := range rows {
-		if p := strings.TrimSpace(row.Path); p != "" {
-			out = append(out, p)
+		if row.Path != "" {
+			out = append(out, row.Path)
 		}
 	}
 	return out, nil
