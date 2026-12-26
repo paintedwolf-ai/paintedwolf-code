@@ -374,6 +374,10 @@ func moveOverlayDirModTime(dirModTime map[CanonicalKey]time.Time, oldKey, newKey
 func nodeStatInfo(n *overlayNode) pythonruntime.StatInfo {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	return nodeStatInfoLocked(n)
+}
+
+func nodeStatInfoLocked(n *overlayNode) pythonruntime.StatInfo {
 	name := path.Base(n.target.RelPath)
 	if n.target.RelPath == "" {
 		name = n.target.RootID

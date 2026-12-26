@@ -800,3 +800,109 @@ func TestOverlayZeroByteWriteBehindEOFChangesNothing(t *testing.T) {
 		t.Fatalf("zero-byte write behind EOF left muts=%d openTexts=%d, want 0, 0", len(muts), openTexts)
 	}
 }
+
+func TestOverlayOpenFileStatAfterRemoveOrReplaceAndLoadRelease(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	removedContent := []byte("removed-file-content")
+	replacedContent := []byte("replaced-original-bytes")
+	loadedContent := []byte("file-backed-then-edited")
+	testutil.FailErr(t, "seed removed.txt", os.WriteFile(filepath.Join(root, "removed.txt"), removedContent, 0o600))
+	testutil.FailErr(t, "seed replaced.txt", os.WriteFile(filepath.Join(root, "replaced.txt"), replacedContent, 0o600))
+	testutil.FailErr(t, "seed replacement.txt", os.WriteFile(filepath.Join(root, "replacement.txt"), []byte("short"), 0o600))
+	testutil.FailErr(t, "seed loaded.txt", os.WriteFile(filepath.Join(root, "loaded.txt"), loadedContent, 0o600))
+
+	store := NewHostDocumentStore([]HostRootConfig{{ID: "workspace", Dir: root}}, nil, nil)
+	overlay := NewOverlayAdapter(OverlayConfig{
+		ExecutionID: "exec-unlinked-stat",
+		Store:       store,
+		Roots: []RootSpec{{
+			ID:          "workspace",
+			Label:       "main",
+			GuestPath:   "/workspace",
+			PhysicalDir: root,
+			Default:     true,
+		}},
+		CWD: "/workspace",
+	})
+	defer overlay.Close()
+
+	// 1. Open read-only, then remove the file: Stat, seek-end, and Read must all agree.
+	rf, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: "/workspace/removed.txt", Flags: pythonruntime.OpenRead})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Open(removed.txt): %v", errno)
+	}
+	if errno := overlay.Unlink(ctx, "/workspace/removed.txt"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Unlink(removed.txt): %v", errno)
+	}
+	rStat, errno := rf.Stat()
+	if errno != pythonruntime.ErrnoSuccess || rStat.Size != int64(len(removedContent)) {
+		t.Fatalf("removed open handle Stat: size=%d errno=%v, want %d", rStat.Size, errno, len(removedContent))
+	}
+	rEnd, errno := rf.SeekGuest(0, 2)
+	if errno != pythonruntime.ErrnoSuccess || rEnd != int64(len(removedContent)) {
+		t.Fatalf("removed open handle SeekEnd: off=%d errno=%v, want %d", rEnd, errno, len(removedContent))
+	}
+	if _, errno := rf.SeekGuest(0, 0); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("removed open handle SeekStart: %v", errno)
+	}
+	buf := make([]byte, len(removedContent)+8)
+	n, errno := rf.Read(buf)
+	if errno != pythonruntime.ErrnoSuccess || string(buf[:n]) != string(removedContent) {
+		t.Fatalf("removed open handle Read: got %q errno=%v, want %q", string(buf[:n]), errno, string(removedContent))
+	}
+	if errno := rf.Close(); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Close(removed.txt): %v", errno)
+	}
+
+	// 2. Open read-only, then replace the path by rename: open handle keeps original size/bytes.
+	pf, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: "/workspace/replaced.txt", Flags: pythonruntime.OpenRead})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Open(replaced.txt): %v", errno)
+	}
+	if errno := overlay.Rename(ctx, "/workspace/replacement.txt", "/workspace/replaced.txt"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Rename replacement -> replaced: %v", errno)
+	}
+	pStat, errno := pf.Stat()
+	if errno != pythonruntime.ErrnoSuccess || pStat.Size != int64(len(replacedContent)) {
+		t.Fatalf("replaced open handle Stat: size=%d errno=%v, want %d", pStat.Size, errno, len(replacedContent))
+	}
+	pEnd, errno := pf.SeekGuest(0, 2)
+	if errno != pythonruntime.ErrnoSuccess || pEnd != int64(len(replacedContent)) {
+		t.Fatalf("replaced open handle SeekEnd: off=%d errno=%v, want %d", pEnd, errno, len(replacedContent))
+	}
+	if _, errno := pf.SeekGuest(0, 0); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("replaced open handle SeekStart: %v", errno)
+	}
+	pBuf := make([]byte, len(replacedContent)+8)
+	pn, errno := pf.Read(pBuf)
+	if errno != pythonruntime.ErrnoSuccess || string(pBuf[:pn]) != string(replacedContent) {
+		t.Fatalf("replaced open handle Read: got %q errno=%v, want %q", string(pBuf[:pn]), errno, string(replacedContent))
+	}
+	if errno := pf.Close(); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Close(replaced.txt): %v", errno)
+	}
+	// Path stat sees the new replacement file, not the old handle's text.
+	newPathStat, errno := overlay.Stat(ctx, "/workspace/replaced.txt")
+	if errno != pythonruntime.ErrnoSuccess || newPathStat.Size != int64(len("short")) {
+		t.Fatalf("path Stat(replaced.txt): size=%d errno=%v, want %d", newPathStat.Size, errno, len("short"))
+	}
+
+	// 3. Loading a file-backed node on write releases its entry from overlay.texts immediately.
+	wf, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: "/workspace/loaded.txt", Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Open(loaded.txt r+): %v", errno)
+	}
+	if _, errno := wf.Write([]byte("X")); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Write(loaded.txt): %v", errno)
+	}
+	overlay.mu.Lock()
+	openTextsAfterLoad := len(overlay.texts)
+	overlay.mu.Unlock()
+	if openTextsAfterLoad != 0 {
+		t.Fatalf("overlay.texts after load() = %d, want 0", openTextsAfterLoad)
+	}
+	if errno := wf.Close(); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Close(loaded.txt): %v", errno)
+	}
+}

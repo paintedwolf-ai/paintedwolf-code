@@ -56,19 +56,20 @@ func (n *overlayNode) size() int64 {
 	return int64(len(n.data))
 }
 
-// load brings the text into memory, where it can change.
-func (n *overlayNode) load() pythonruntime.Errno {
+// load brings the text into memory, where it can change, and returns any
+// displaced file-backed text for the caller to release through the adapter
+// after dropping n.mu.
+func (n *overlayNode) load() (*Text, pythonruntime.Errno) {
 	if n.text == nil {
-		return pythonruntime.ErrnoSuccess
+		return nil, pythonruntime.ErrnoSuccess
 	}
 	data, err := n.text.Bytes()
 	if err != nil {
-		return pythonruntime.ErrnoEIO
+		return nil, pythonruntime.ErrnoEIO
 	}
 	old := n.text
 	n.data, n.text = data, nil
-	_ = old.Release()
-	return pythonruntime.ErrnoSuccess
+	return old, pythonruntime.ErrnoSuccess
 }
 
 // OverlayConfig configures an OverlayAdapter for one Portable Python execution.

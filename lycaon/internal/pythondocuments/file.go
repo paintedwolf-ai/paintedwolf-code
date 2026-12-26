@@ -156,7 +156,8 @@ func (f *overlayFile) WriteMetered(p []byte, reserve func(int64) bool) (int, pyt
 		f.node.mu.Unlock()
 		return 0, errno
 	}
-	if errno := f.node.load(); errno != pythonruntime.ErrnoSuccess {
+	oldText, errno := f.node.load()
+	if errno != pythonruntime.ErrnoSuccess {
 		f.node.mu.Unlock()
 		return 0, errno
 	}
@@ -180,10 +181,13 @@ func (f *overlayFile) WriteMetered(p []byte, reserve func(int64) bool) (int, pyt
 	target := f.node.target
 	f.node.mu.Unlock()
 
-	if target.Namespace == pythonruntime.NamespaceWorkspace {
+	if target.Namespace == pythonruntime.NamespaceWorkspace || oldText != nil {
 		f.adapter.mu.Lock()
-		f.node.mutationSeq = f.adapter.allocSeqLocked()
-		f.adapter.recordOverlayEventLocked(f.parentOpID, pythonruntime.WorkspaceWrite, target, nil, int64(n), f.writeOriginFrame)
+		f.adapter.releaseTextLocked(oldText)
+		if target.Namespace == pythonruntime.NamespaceWorkspace {
+			f.node.mutationSeq = f.adapter.allocSeqLocked()
+			f.adapter.recordOverlayEventLocked(f.parentOpID, pythonruntime.WorkspaceWrite, target, nil, int64(n), f.writeOriginFrame)
+		}
 		f.adapter.mu.Unlock()
 	}
 	return n, pythonruntime.ErrnoSuccess
@@ -246,7 +250,8 @@ func (f *overlayFile) TruncateMetered(size int64, reserve func(int64) bool) pyth
 		f.node.mu.Unlock()
 		return errno
 	}
-	if errno := f.node.load(); errno != pythonruntime.ErrnoSuccess {
+	oldText, errno := f.node.load()
+	if errno != pythonruntime.ErrnoSuccess {
 		f.node.mu.Unlock()
 		return errno
 	}
@@ -267,10 +272,13 @@ func (f *overlayFile) TruncateMetered(size int64, reserve func(int64) bool) pyth
 	target := f.node.target
 	f.node.mu.Unlock()
 
-	if target.Namespace == pythonruntime.NamespaceWorkspace {
+	if target.Namespace == pythonruntime.NamespaceWorkspace || oldText != nil {
 		f.adapter.mu.Lock()
-		f.node.mutationSeq = f.adapter.allocSeqLocked()
-		f.adapter.recordOverlayEventLocked(f.parentOpID, "truncate", target, nil, size, f.writeOriginFrame)
+		f.adapter.releaseTextLocked(oldText)
+		if target.Namespace == pythonruntime.NamespaceWorkspace {
+			f.node.mutationSeq = f.adapter.allocSeqLocked()
+			f.adapter.recordOverlayEventLocked(f.parentOpID, "truncate", target, nil, size, f.writeOriginFrame)
+		}
 		f.adapter.mu.Unlock()
 	}
 	return pythonruntime.ErrnoSuccess
@@ -303,7 +311,13 @@ func (f *overlayFile) Stat() (pythonruntime.StatInfo, pythonruntime.Errno) {
 	if f.closed {
 		return pythonruntime.StatInfo{}, pythonruntime.ErrnoEBADF
 	}
-	return nodeStatInfo(f.node), pythonruntime.ErrnoSuccess
+	f.node.mu.Lock()
+	info := nodeStatInfoLocked(f.node)
+	if f.node.kind == nodeFile {
+		info.Size = f.sizeLocked()
+	}
+	f.node.mu.Unlock()
+	return info, pythonruntime.ErrnoSuccess
 }
 
 func (f *overlayFile) Close() pythonruntime.Errno {
