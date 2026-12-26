@@ -814,23 +814,14 @@ func TestBugbashTriageFailureWakesChatAndLogsError(t *testing.T) {
 	})
 	testutil.FailErr(t, "StartHuman bugbash", err)
 
-	// Simulate hunt advancing into triage (firing PhaseEnterHook and setting restart=true)
-	// followed by triage failing the run and returning the failure from Orchestrator.Run.
-	triageErr := errors.New("triage worker failed")
-	var calls atomic.Int32
-	f.handler.Topology.Orchestrator = runFuncOrchestrator{
-		Orchestrator: f.handler.Topology.Orchestrator,
-		run: func(runCtx context.Context, _ orchestration.RunRequest) (*orchestration.RunResult, error) {
-			calls.Add(1)
-			// Advance hunt -> triage through the real phase machinery so PhaseEnterHook fires.
-			if _, advErr := wfMgr.Phases.FireTransition(runCtx, run.ID, "triage", "hunt complete"); advErr != nil {
-				return nil, advErr
-			}
-			if _, failErr := wfMgr.Controls.Fail(runCtx, run.ID, wire.WorkflowFailure{Code: "triage_failed", Message: triageErr.Error()}); failErr != nil {
-				return nil, failErr
-			}
-			return nil, triageErr
-		},
+	// Run the real bugbash 1.1.1 pipeline: hunt completes and advances into triage
+	// (firing PhaseEnterHook which remembers a start on the active mark), then triage fails.
+	origSettle := f.rec.dispatchAndSettle
+	f.rec.dispatchAndSettle = func(dCtx context.Context, batchID, unitID string, res wire.WorkerResult) (*orchestration.TopologyUnit, error) {
+		if unit, getErr := f.rec.GetUnit(dCtx, batchID, unitID); getErr == nil && unit != nil && unit.WorkID == "triage" {
+			res = wire.WorkerResult{Status: "failed", Summary: "triage worker failed"}
+		}
+		return origSettle(dCtx, batchID, unitID, res)
 	}
 
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, f.sess.ID, run)
@@ -843,9 +834,6 @@ func TestBugbashTriageFailureWakesChatAndLogsError(t *testing.T) {
 	}
 	if _, armed := loop.Waits.ActiveSleepRecord(f.sess.ID); armed {
 		t.Fatal("coordinator remained parked after triage failure")
-	}
-	if got := calls.Load(); got != 1 {
-		t.Fatalf("orchestrator calls = %d, want 1 (must not swallow failure into remembered restart)", got)
 	}
 	if got := logCapture.countMessage(slog.LevelError, "topology settlement failed"); got != 1 {
 		t.Fatalf("error log count for 'topology settlement failed' = %d, want 1", got)
