@@ -193,7 +193,8 @@ def check_schedulable(candidate, *, capacity_limit=None, memory=None, pressure=N
     }
 
 
-def check_memory_fit(cand_charge_mib, cand_source, running, mem_ctx, *, memory_history=None):
+def check_memory_fit(cand_charge_mib, cand_source, running, mem_ctx, *, memory_history=None,
+                     live_charge_mib=None):
     """Enforce static ledger, live attributable available memory, OS critical pressure, and legacy safety."""
     if not mem_ctx["enforced"]:
         return None
@@ -233,14 +234,15 @@ def check_memory_fit(cand_charge_mib, cand_source, running, mem_ctx, *, memory_h
     reserve_mib = mem_ctx.get("reserve_mib")
     if attribution_valid and available_mib is not None and reserve_mib is not None:
         unconsumed_mib = sum(max(0, charge - rss_map[op["ticket"]]) for op, charge in running_charges)
-        projected_available = available_mib - unconsumed_mib - cand_charge_mib
+        live_demand = cand_charge_mib if live_charge_mib is None else live_charge_mib
+        projected_available = available_mib - unconsumed_mib - live_demand
         if projected_available < reserve_mib:
             return {
                 "kind": "memory",
                 "memory_reason": "available_memory",
                 "reason": (f"available memory ({projected_available} MiB projected < "
                            f"{reserve_mib} MiB system reserve)"),
-                "required_memory_mib": cand_charge_mib,
+                "required_memory_mib": live_demand,
                 "memory_source": cand_source,
                 "available_memory_mib": available_mib,
                 "unconsumed_memory_mib": unconsumed_mib,
@@ -258,7 +260,8 @@ def check_memory_fit(cand_charge_mib, cand_source, running, mem_ctx, *, memory_h
     return None
 
 
-def _check_width_blocker(trial, records, running, limit, mem_ctx, memory_history, now):
+def _check_width_blocker(trial, records, running, limit, mem_ctx, memory_history, now,
+                         *, live_charge_mib=None):
     used = sum(entry["workers"] for entry in running)
     free = max(0, limit - used)
     for entry in running:
@@ -278,7 +281,8 @@ def _check_width_blocker(trial, records, running, limit, mem_ctx, memory_history
             "free_workers": free,
         }
     mem_blocker = check_memory_fit(
-        trial["memory_mib"], trial["memory_source"], running, mem_ctx, memory_history=memory_history,
+        trial["memory_mib"], trial["memory_source"], running, mem_ctx,
+        memory_history=memory_history, live_charge_mib=live_charge_mib,
     )
     if mem_blocker is not None:
         return mem_blocker
@@ -360,14 +364,18 @@ def choose_grant(candidate, operations, *, capacity_limit=None, mem_ctx=None,
     for width in widths:
         trial = dict(candidate) if width == max_w else {**candidate, "workers": width, "estimate": None}
         charge_mib, charge_source = operation_memory_charge(trial, width, memory_history=memory_history)
+        live_charge_mib = charge_mib
         if (charge_source == "observed_peak" and ctx["enforced"]
                 and ctx["budget_mib"] is not None and charge_mib > ctx["budget_mib"]):
             fixed_charge, _ = operation_memory_charge(trial, width, memory_history=None)
             if fixed_charge <= ctx["budget_mib"]:
                 charge_mib = ctx["budget_mib"]
+                live_charge_mib = fixed_charge
         trial["memory_mib"] = charge_mib
         trial["memory_source"] = charge_source
-        blocker = _check_width_blocker(trial, operations, running, limit, ctx, memory_history, now)
+        blocker = _check_width_blocker(
+            trial, operations, running, limit, ctx, memory_history, now, live_charge_mib=live_charge_mib,
+        )
         if blocker is None:
             return trial, None
         last_blocker = blocker

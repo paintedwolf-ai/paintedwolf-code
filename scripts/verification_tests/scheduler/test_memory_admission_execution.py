@@ -437,7 +437,8 @@ class MemoryAdmissionTests(unittest.TestCase):
         for _ in range(5):
             history.record_memory_peak(self.queue, "lint:full", sys.platform, 4, 12000)
         peaks = history.read_memory_peaks(self.queue)
-        mem_16 = _mem(16, 16, rss={})
+        # Realistic 16 GiB host with 1.5 GiB used by the OS (14.5 GiB available < 16 GiB total).
+        mem_16 = _mem(16, 14.5, rss={})
         budget_16 = memory_budget_mib(16 * MIB_PER_GIB)
         self.assertEqual(budget_16, 13926)
         with patch.dict(os.environ, {"PW_TEST_CAPACITY": "8", "PW_TEST_HOST": "shared"}), \
