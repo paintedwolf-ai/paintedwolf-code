@@ -61,3 +61,13 @@ func OpenRead(loc Location) (*os.File, error) {
 	parent.close()
 	return f, err
 }
+
+func openReadChild(dir *os.File, name string) (*os.File, error) {
+	// A reader must not prevent the writer from publishing a replacement.
+	handle, err := ntOpenRelativeShared(windows.Handle(dir.Fd()), name, windows.FILE_GENERIC_READ,
+		windows.FILE_OPEN, windows.FILE_SYNCHRONOUS_IO_NONALERT, windowsShare|windows.FILE_SHARE_DELETE)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(handle), name), nil
+}

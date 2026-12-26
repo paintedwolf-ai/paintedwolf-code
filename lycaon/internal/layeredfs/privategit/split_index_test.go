@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
-// Git can install a split index after the caller has checked the repository for locks.
+// Git can install a split index after the caller has listed the repository files.
 func TestSplitIndexPublishedAfterTheMetadataSurvey(t *testing.T) {
 	source, copyDir := t.TempDir(), t.TempDir()
 	file := filepath.Join(source, "file")
@@ -37,7 +37,7 @@ func TestSplitIndexPublishedAfterTheMetadataSurvey(t *testing.T) {
 	if before == after || gittest.Run(t, source, "rev-parse", "--shared-index-path") == "" {
 		t.Fatal("expected a new staged version in a split index")
 	}
-	_, err = stageCapturedIndex(from, to, indexCaptureHooks{})
+	_, err = stageCapturedIndex(from, to, CopiedWorktree, indexCaptureHooks{})
 	testutil.FailErr(t, "capture index", err)
 	if got := state(copyDir); got != before && got != after {
 		t.Fatalf("copied staged state %q, expected %q or %q", got, before, after)

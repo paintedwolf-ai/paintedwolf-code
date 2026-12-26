@@ -1,11 +1,15 @@
 package privategit
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
 // SharedIndexNames lists a split index's shared index files, which Git keeps beside the index as
@@ -30,7 +34,7 @@ type indexCaptureHooks struct {
 	opening, opened, read func() error
 }
 
-func stageCapturedIndex(source, stage *os.Root, hooks indexCaptureHooks) (string, error) {
+func stageCapturedIndex(source, stage *os.Root, kind WorktreeKind, hooks indexCaptureHooks) (string, error) {
 	if _, err := source.Lstat("index"); os.IsNotExist(err) {
 		return "absent", nil
 	} else if err != nil {
@@ -38,7 +42,7 @@ func stageCapturedIndex(source, stage *os.Root, hooks indexCaptureHooks) (string
 	}
 	// Git publishes shared files before the index naming them. Take the index
 	// first, then discover its siblings, and install it only once they are staged.
-	index, info, err := readIndexFile(source, "index", hooks)
+	index, info, err := readIndexFile(source, "index", kind, hooks)
 	if err != nil {
 		return "", err
 	}
@@ -52,7 +56,10 @@ func stageCapturedIndex(source, stage *os.Root, hooks indexCaptureHooks) (string
 		return "", err
 	}
 	for _, name := range sharedNames {
-		raw, shared, err := readIndexFile(source, name, indexCaptureHooks{})
+		if kind == CopiedWorktree && strings.HasSuffix(name, ".lock") {
+			continue
+		}
+		raw, shared, err := readIndexFile(source, name, kind, indexCaptureHooks{})
 		if err != nil {
 			return "", err
 		}
@@ -66,11 +73,35 @@ func stageCapturedIndex(source, stage *os.Root, hooks indexCaptureHooks) (string
 	return sha256HexBytes(index), nil
 }
 
-func readIndexFile(source *os.Root, name string, hooks indexCaptureHooks) ([]byte, fs.FileInfo, error) {
-	if !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
-		return nil, nil, metadataReadError(name, ErrUnauthorizedGitTarget)
+func openIndexFile(source *os.Root, name string, kind WorktreeKind) (*os.File, fs.FileInfo, error) {
+	if kind == MountedWorktree {
+		if !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
+			return nil, nil, ErrUnauthorizedGitTarget
+		}
+		return openRegularFromRoot(source, name)
 	}
-	f, opened, err := openRegularBeforeRead(source, name, hooks.opening)
+	f, err := gitrepo.OpenDirectFileIn(source, name)
+	if errors.Is(err, gitrepo.ErrNotAFile) {
+		return nil, nil, fmt.Errorf("%w: %w", ErrUnauthorizedGitTarget, err)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, err
+	}
+	return f, info, nil
+}
+
+func readIndexFile(source *os.Root, name string, kind WorktreeKind, hooks indexCaptureHooks) ([]byte, fs.FileInfo, error) {
+	if hooks.opening != nil {
+		if err := hooks.opening(); err != nil {
+			return nil, nil, err
+		}
+	}
+	f, opened, err := openIndexFile(source, name, kind)
 	if err != nil {
 		return nil, nil, metadataReadError(name, err)
 	}

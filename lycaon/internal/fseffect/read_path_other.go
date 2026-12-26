@@ -31,3 +31,5 @@ func (*ReadRoot) OpenCanonicalFile(string) (*os.File, string, error) { return ni
 func (*ReadRoot) OpenCanonicalEntry(string) (*os.File, string, bool, error) {
 	return nil, "", false, ErrUnsupported
 }
+
+func openReadChild(*os.File, string) (*os.File, error) { return nil, ErrUnsupported }

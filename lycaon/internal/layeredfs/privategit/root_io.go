@@ -66,10 +66,6 @@ func readOpenedBytes(f *os.File, info fs.FileInfo, rel string, maxBytes int64) (
 // openRegularFromRoot opens an ordinary file below root. No part of rel may be a link, and the opened
 // file is the one that had the name when it was checked. The caller must close it.
 func openRegularFromRoot(root *os.Root, rel string) (*os.File, fs.FileInfo, error) {
-	return openRegularBeforeRead(root, rel, nil)
-}
-
-func openRegularBeforeRead(root *os.Root, rel string, beforeOpen func() error) (*os.File, fs.FileInfo, error) {
 	if err := confineRootPath(root, rel, ErrUnauthorizedGitTarget); err != nil {
 		return nil, nil, err
 	}
@@ -79,11 +75,6 @@ func openRegularBeforeRead(root *os.Root, rel string, beforeOpen func() error) (
 	}
 	if !info.Mode().IsRegular() {
 		return nil, nil, ErrUnauthorizedGitTarget
-	}
-	if beforeOpen != nil {
-		if err := beforeOpen(); err != nil {
-			return nil, nil, err
-		}
 	}
 	f, err := gitrepo.OpenFileIn(root, rel)
 	if errors.Is(err, gitrepo.ErrNotAFile) {
