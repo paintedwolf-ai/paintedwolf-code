@@ -26,7 +26,8 @@ func latestAcceptedReport(ctx context.Context, q *db.Queries, jobID string) (*ap
 		return nil, "", fmt.Errorf("%w: worker %s report: %w", db.ErrDamaged, jobID, err)
 	}
 	acceptance := result.WorkerReport
-	if acceptance == nil || acceptance.WorkerID != jobID || acceptance.Report == nil || acceptance.Grounding == nil {
+	if result.Tool != "complete_leg" || result.Outcome != api.ToolResultOutcomeCompleted ||
+		acceptance == nil || acceptance.WorkerID != jobID || acceptance.Report == nil || acceptance.Grounding == nil {
 		return nil, "", fmt.Errorf("%w: incomplete report for worker %s", db.ErrDamaged, jobID)
 	}
 	return acceptance, row.AcceptedAt, nil

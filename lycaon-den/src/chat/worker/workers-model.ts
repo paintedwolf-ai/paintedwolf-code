@@ -668,7 +668,7 @@ export function workerDependencyLabel(worker: WorkerTask): string | undefined {
   if (worker.status !== WORKER_STATUS.PENDING) return undefined;
   const { unreadable, blocked, waiting } = workerDependencyCounts(worker);
   const reasons = [];
-  if (unreadable) reasons.push(unreadable === 1 ? "1 unreadable producer result" : `${unreadable} unreadable producer results`);
+  if (unreadable) reasons.push(unreadable === 1 ? "1 unreadable producer state" : `${unreadable} unreadable producer states`);
   if (blocked) reasons.push(blocked === 1 ? "1 producer needs attention" : `${blocked} producers need attention`);
   if (waiting) reasons.push(waiting === 1 ? "Waiting for 1 producer" : `Waiting for ${waiting} producers`);
   return reasons.join(" · ") || undefined;

@@ -45,19 +45,6 @@ func ReadableTask(task *api.WorkerTask, err error) (*api.WorkerTask, bool, error
 	return nil, false, err
 }
 
-// PrerequisitesReady requires a positive observation of every declared input.
-func PrerequisitesReady(task *api.WorkerTask) bool {
-	if task == nil || len(task.AfterWorkers) != len(task.Dependencies) {
-		return false
-	}
-	for i, dep := range task.Dependencies {
-		if dep.WorkerID != task.AfterWorkers[i] || dep.State != api.WorkerDependencyStateReady {
-			return false
-		}
-	}
-	return true
-}
-
 // FromRow maps a generated worker_jobs row onto the wire type.
 // When any stored field on the row cannot be decoded, FromRow returns a
 // DamagedError wrapping db.ErrDamaged alongside the readable portion of the
@@ -113,7 +100,10 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		}
 	}
 	if err := reader.resolveWorkerWorkspace(r, &task); err != nil {
-		return nil, err
+		if !db.IsDamaged(err) {
+			return nil, err
+		}
+		damage = append(damage, err)
 	}
 	if r.ToolLoopsUsed.Valid && r.ToolLoopsUsed.Int64 >= 0 {
 		task.ToolLoopsUsed = int(r.ToolLoopsUsed.Int64)
@@ -232,6 +222,11 @@ func Prerequisite(row db.WorkerPrerequisiteStatesRow) Dependency {
 	upstream := api.WorkerTask{Status: api.WorkerStatus(row.Status)}
 	if err := readOutput(&upstream, row.ScopeJson, row.ResultJson, row.MergeStatus); err != nil {
 		return Dependency{State: api.WorkerDependencyStateUnreadable, Damage: err}
+	}
+	if upstream.Result != nil {
+		if _, declared := upstream.Result.DeclaredStatus(); !declared {
+			return Dependency{State: api.WorkerDependencyStateUnreadable, Damage: fmt.Errorf("%w: unknown producer result status", db.ErrDamaged)}
+		}
 	}
 	fact := Dependency{State: api.WorkerOutputState(&upstream)}
 	switch {

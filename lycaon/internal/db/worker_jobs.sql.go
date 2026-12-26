@@ -785,9 +785,7 @@ FROM messages m JOIN worker_jobs w ON m.session_id = w.child_session_id AND m.wo
 WHERE w.id = ?1 AND m.role = 'tool'
   AND CASE WHEN json_valid(m.tool_result_json) THEN
       json_type(m.tool_result_json) != 'object' OR
-      (json_extract(m.tool_result_json, '$.tool') = 'complete_leg'
-       AND json_extract(m.tool_result_json, '$.outcome') = 'completed'
-       AND json_type(m.tool_result_json, '$.worker_report') IS NOT NULL)
+      json_type(m.tool_result_json, '$.worker_report') IS NOT NULL
       ELSE 1 END
 ORDER BY m.ord DESC LIMIT 1
 `
@@ -797,7 +795,7 @@ type LatestAcceptedWorkerReportRow struct {
 	AcceptedAt     string         `json:"accepted_at"`
 }
 
-// An unreadable candidate must reach the reader before any older acceptance.
+// Inspect report-bearing messages before interpreting their tool and outcome.
 func (q *Queries) LatestAcceptedWorkerReport(ctx context.Context, jobID string) (LatestAcceptedWorkerReportRow, error) {
 	row := q.db.QueryRowContext(ctx, latestAcceptedWorkerReport, jobID)
 	var i LatestAcceptedWorkerReportRow

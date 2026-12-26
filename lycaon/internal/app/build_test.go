@@ -471,25 +471,37 @@ func TestAWorkerWhosePrerequisiteCannotBeReadCountsAsWaiting(t *testing.T) {
 	consumer := job
 	consumer.AfterWorkers = []string{producer}
 
+	id, err := queue.Enqueue(t.Context(), consumer)
+	testutil.FailErr(t, "enqueue consumer", err)
 	waiting := b.quietRounds().Waiting
-	if !waiting(t.Context(), &consumer) {
+	read := func() *wire.WorkerTask {
+		task, found, err := queue.ReadTask(t.Context(), id)
+		if err != nil || !found {
+			t.Fatalf("consumer found=%v error=%v", found, err)
+		}
+		return task
+	}
+	initial := read()
+	if !waiting(t.Context(), initial) {
 		t.Fatal("a worker whose producer has not finished is not waiting")
 	}
 	claimed, err := queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: wire.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim the producer", err)
 	_, err = queue.Complete(t.Context(), claimed, wire.WorkerResult{Status: "complete", Summary: "done"})
 	testutil.FailErr(t, "finish the producer", err)
-	if waiting(t.Context(), &consumer) {
-		t.Fatal("a worker whose producer has finished is waiting")
+	if !waiting(t.Context(), initial) || waiting(t.Context(), read()) {
+		t.Fatal("waiting must follow the observed producer round")
+	}
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json='[]' WHERE id=?`, producer)
+	testutil.FailErr(t, "damage producer", err)
+	if !waiting(t.Context(), read()) {
+		t.Fatal("a damaged producer was treated as ready")
 	}
 	database.During("FROM worker_jobs", 1, func() {
-		if !waiting(t.Context(), &consumer) {
-			t.Fatal("a worker is called quiet although its producer could not be read")
+		if _, _, err := queue.ReadTask(t.Context(), id); !testdbfixture.IsArmedFailure(err) {
+			t.Fatalf("failed consumer lookup = %v", err)
 		}
 	})
-	if !database.Fired() {
-		t.Fatal("the producer was not read")
-	}
 }
 
 func TestWireSecretCapabilitiesChecksVariableAvailability(t *testing.T) {

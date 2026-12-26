@@ -649,14 +649,12 @@ WHERE f.agent = sqlc.arg(job_id)
 ORDER BY f.id LIMIT 8;
 
 -- name: LatestAcceptedWorkerReport :one
--- An unreadable candidate must reach the reader before any older acceptance.
+-- Inspect report-bearing messages before interpreting their tool and outcome.
 SELECT m.tool_result_json, m.ts AS accepted_at
 FROM messages m JOIN worker_jobs w ON m.session_id = w.child_session_id AND m.worker_job_id = w.id
 WHERE w.id = sqlc.arg(job_id) AND m.role = 'tool'
   AND CASE WHEN json_valid(m.tool_result_json) THEN
       json_type(m.tool_result_json) != 'object' OR
-      (json_extract(m.tool_result_json, '$.tool') = 'complete_leg'
-       AND json_extract(m.tool_result_json, '$.outcome') = 'completed'
-       AND json_type(m.tool_result_json, '$.worker_report') IS NOT NULL)
+      json_type(m.tool_result_json, '$.worker_report') IS NOT NULL
       ELSE 1 END
 ORDER BY m.ord DESC LIMIT 1;

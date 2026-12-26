@@ -1068,7 +1068,7 @@ func TestDamagedPrerequisiteKeepsDependentReadableAndBlocksStart(t *testing.T) {
 			}
 			depTask, _, err = q.ReadTask(t.Context(), depID)
 			testutil.FailErr(t, "ReadTask(B) after A repaired", err)
-			if !jobstate.PrerequisitesReady(depTask) {
+			if !api.PrerequisitesReady(depTask) {
 				t.Fatalf("not ready after repair: %+v", depTask.Dependencies)
 			}
 			claimedB, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})

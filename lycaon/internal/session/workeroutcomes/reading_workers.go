@@ -115,11 +115,7 @@ func buildRecordWorkerReading(
 		wr.Parked = f.Latest.Parked
 		wr.Queued = f.Latest.Queued
 		if f.Latest.Held {
-			prereq, err := resolvePrerequisiteState(ctx, req, latestJob)
-			if err != nil {
-				return WorkerReading{}, err
-			}
-			wr.Prerequisite = prereq
+			wr.Prerequisite = resolvePrerequisiteState(latestJob)
 		}
 	}
 
@@ -204,9 +200,7 @@ func deriveRoundFacts(
 		out.DecisionPending = ok && dec.WorkerID == latest.JobID
 	}
 	if job != nil {
-		if err := applyRoundJobStatus(ctx, req, job, out); err != nil {
-			return nil, err
-		}
+		applyRoundJobStatus(job, out)
 	}
 	if childSessionID != "" && req.Facts.ApprovalWait != nil {
 		out.ApprovalWait = req.Facts.ApprovalWait(ctx, childSessionID)
@@ -214,21 +208,17 @@ func deriveRoundFacts(
 	return out, nil
 }
 
-func applyRoundJobStatus(ctx context.Context, req ReadParentRequest, task *api.WorkerTask, round *workerstate.Round) error {
+func applyRoundJobStatus(task *api.WorkerTask, round *workerstate.Round) {
 	switch task.Status {
 	case api.WorkerStatusHeld:
 		round.Held = !round.DecisionPending
 	case api.WorkerStatusPending:
-		waiting, err := jobPrerequisitePending(ctx, req, *task)
-		if err != nil {
-			return err
-		}
-		round.Held, round.Queued = waiting, !waiting
+		round.Queued = api.PrerequisitesReady(task)
+		round.Held = !round.Queued
 	case api.WorkerStatusWaiting:
 		round.Parked = true
 	case api.WorkerStatusRunning, api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
 	}
-	return nil
 }
 
 func buildJobWorkerReading(
@@ -282,9 +272,7 @@ func buildJobWorkerReading(
 		if task.ChildSessionID != "" && req.Facts.ApprovalWait != nil {
 			round.ApprovalWait = req.Facts.ApprovalWait(ctx, task.ChildSessionID)
 		}
-		if err := applyRoundJobStatus(ctx, req, &task, round); err != nil {
-			return WorkerReading{}, err
-		}
+		applyRoundJobStatus(&task, round)
 	}
 
 	facts := workerstate.Facts{
@@ -301,11 +289,7 @@ func buildJobWorkerReading(
 	wr.Parked = round.Parked
 	wr.Queued = round.Queued
 	if round.Held {
-		prereq, err := resolvePrerequisiteState(ctx, req, &copied)
-		if err != nil {
-			return WorkerReading{}, err
-		}
-		wr.Prerequisite = prereq
+		wr.Prerequisite = resolvePrerequisiteState(&copied)
 	}
 	return wr, nil
 }
@@ -363,77 +347,22 @@ func readJob(ctx context.Context, req ReadParentRequest, jobID string) (*api.Wor
 	return job, nil
 }
 
-func jobPrerequisitePending(ctx context.Context, req ReadParentRequest, job api.WorkerTask) (bool, error) {
-	for _, afterID := range job.AfterWorkers {
-		latestID := afterID
-		if req.Facts.Records != nil {
-			resolved, err := req.Facts.Records.LatestRoundJob(ctx, afterID)
-			if err != nil {
-				return false, err
-			}
-			latestID = resolved
-		}
-		upstream, err := readJob(ctx, req, latestID)
-		if err != nil {
-			return false, err
-		}
-		if !api.WorkerOutputReady(upstream) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-func resolvePrerequisiteState(ctx context.Context, req ReadParentRequest, job *api.WorkerTask) (PrerequisiteState, error) {
+func resolvePrerequisiteState(job *api.WorkerTask) PrerequisiteState {
 	st := PrerequisiteState{Held: true}
 	if job == nil || len(job.AfterWorkers) == 0 {
-		// Held without any active producer cannot make forward progress on its own.
 		st.ActionableFailure = true
-		return st, nil
+		return st
 	}
-	for _, afterID := range job.AfterWorkers {
-		latestID := afterID
-		if req.Facts.Records != nil {
-			resolved, err := req.Facts.Records.LatestRoundJob(ctx, afterID)
-			if err != nil {
-				return PrerequisiteState{}, err
-			}
-			latestID = resolved
-		}
-		upstream, err := readJob(ctx, req, latestID)
-		if err != nil {
-			return PrerequisiteState{}, err
-		}
-		ready := api.WorkerOutputReady(upstream)
-		active := upstream != nil && isJobActiveProducer(upstream.Status)
-		blocked := !ready && !active
-		pd := ProducerDisposition{
-			JobID:   latestID,
-			Ready:   ready,
-			Active:  active,
-			Blocked: blocked,
-		}
-		if upstream != nil {
-			pd.JobStatus = upstream.Status
-		}
-		if req.Facts.Records != nil && latestID != "" {
-			if names, ok, err := req.Facts.Records.NamesByJob(ctx, latestID); err == nil && ok {
-				pd.WorkerName = names.Worker
-			}
-		}
-		if active {
+	for _, dep := range job.Dependencies {
+		switch dep.State {
+		case api.WorkerDependencyStateWaiting:
 			st.HasActiveProducer = true
-		}
-		if blocked {
+		case api.WorkerDependencyStateBlocked:
 			st.ActionableFailure = true
+		case api.WorkerDependencyStateReady, api.WorkerDependencyStateUnreadable:
 		}
-		st.Producers = append(st.Producers, pd)
 	}
-	return st, nil
-}
-
-func isJobActiveProducer(status api.WorkerStatus) bool {
-	return status.IsUnsettled()
+	return st
 }
 
 func outcomeStatusFromJob(task api.WorkerTask) string {

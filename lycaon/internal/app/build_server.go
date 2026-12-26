@@ -44,7 +44,6 @@ import (
 	"github.com/lycaon/lycaon/internal/viewstate"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workernotice"
-	"github.com/lycaon/lycaon/internal/workerops"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -478,9 +477,8 @@ func (b *serveBuilder) quietRounds() *worker.QuietRounds {
 		},
 		Notify: b.sessions.Manager.Coordinator.Workers.RoundNotice,
 		After:  b.worker.cfg.RoundPolicy().QuietNoticeAfter,
-		Waiting: func(ctx context.Context, task *wire.WorkerTask) bool {
-			pending, err := workerops.PrerequisitePending(ctx, queries.LatestRoundJobForJob, b.workerRuntime.Queue.ReadTask, *task)
-			return err != nil || pending
+		Waiting: func(_ context.Context, task *wire.WorkerTask) bool {
+			return !wire.PrerequisitesReady(task)
 		},
 	}
 	if checkpoints, ok := b.sessions.Checkpoints.(*hitl.Checkpoints); ok {

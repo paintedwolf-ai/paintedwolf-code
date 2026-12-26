@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
-	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -64,7 +63,7 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	if !ok || task == nil {
 		return nil, ErrWorkerBranchClaimFailed
 	}
-	if !jobstate.PrerequisitesReady(task) {
+	if !api.PrerequisitesReady(task) {
 		return nil, ErrWorkerPrerequisitesPending
 	}
 	if strings.TrimSpace(task.WorkspaceRoot) != "" {

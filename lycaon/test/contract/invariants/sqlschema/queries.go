@@ -10,6 +10,15 @@ import (
 )
 
 var queryRules = []invariants.Invariant{
+	{
+		Name: "only-the-effective-worker-round-decides-producer-readiness",
+		Anchors: []invariants.Anchor{
+			invariants.Func("internal/worker/jobstate", "Prerequisite"),
+			invariants.Func("pkg/api", "WorkerOutputState"),
+			invariants.Func("pkg/api", "WorkerOutputReady"),
+		},
+		Check: workerOutputOwner,
+	},
 	{Name: "production-go-does-not-return-err-no-rows", Anchors: []invariants.Anchor{noRowsDoor}, Check: doesNotReturnErrNoRows},
 	{Name: "err-no-rows-is-matched-with-errors-is", Anchors: []invariants.Anchor{noRowsDoor}, Check: errNoRowsMatchedWithErrorsIs},
 	{Name: "production-sql-uses-context-apis", Anchors: []invariants.Anchor{invariants.Package("internal/db")}, Check: productionSQLUsesContextAPIs},
@@ -166,4 +175,25 @@ func storeLayerHasNoHandWrittenSQL(r *invariants.Run) {
 			}
 		})
 	}
+}
+
+// Observers of a dependent must use its recorded dependency states. A second
+// read of a producer can cross a round transition and undo that observation.
+func workerOutputOwner(r *invariants.Run) {
+	const wire = "github.com/lycaon/lycaon/pkg/api"
+	owner := r.Declaration("internal/worker/jobstate", "Prerequisite").Node.(*ast.FuncDecl)
+	checked := 0
+	for _, f := range production(r) {
+		if !f.Imports(wire) {
+			continue
+		}
+		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+			checked++
+			if ref.Object.Name == "WorkerOutputState" && owner.Pos() <= ref.Pos && ref.Pos < owner.End() {
+				return
+			}
+			r.ReportAt(ref.Pos, "use the observed dependency state instead of interpreting the producer again")
+		}, invariants.Identity{Pkg: wire, Name: "WorkerOutputState"}, invariants.Identity{Pkg: wire, Name: "WorkerOutputReady"})
+	}
+	r.Expect(checked, "producer output observations")
 }

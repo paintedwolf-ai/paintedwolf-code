@@ -302,26 +302,6 @@ func (r Reader) readJob(ctx context.Context, jobID string) (api.WorkerTask, bool
 	return *job, true, nil
 }
 
-// PrerequisitePending reports a job one of whose producers has no ready
-// output yet. A long-lived producer is judged on its latest round, which
-// latestRoundJob names for the job a prerequisite was given as.
-func PrerequisitePending(ctx context.Context, latestRoundJob func(context.Context, string) (string, error), lookup func(context.Context, string) (*api.WorkerTask, bool, error), job api.WorkerTask) (bool, error) {
-	for _, id := range job.AfterWorkers {
-		latest, err := latestRoundJob(ctx, id)
-		if err != nil {
-			return false, err
-		}
-		upstream, _, err := lookup(ctx, latest)
-		if err != nil {
-			return false, err
-		}
-		if !api.WorkerOutputReady(upstream) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest workerrecords.Round) (*workerstate.Round, error) {
 	job, found, err := r.readJob(ctx, latest.JobID)
 	if err != nil {
@@ -348,11 +328,8 @@ func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest worker
 			out.Held = !out.DecisionPending
 		case api.WorkerStatusPending:
 			// A job waits on its prerequisites before it queues for a slot.
-			waiting, err := PrerequisitePending(ctx, r.Records.LatestRoundJob, r.Jobs.ReadTask, job)
-			if err != nil {
-				return nil, err
-			}
-			out.Held, out.Queued = waiting, !waiting
+			out.Queued = api.PrerequisitesReady(&job)
+			out.Held = !out.Queued
 		case api.WorkerStatusWaiting:
 			out.Parked = true
 		case api.WorkerStatusRunning, api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:

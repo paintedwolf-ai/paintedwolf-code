@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
-	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -110,7 +109,7 @@ func (s *SQLStore) claimJob(ctx context.Context, id string, req ClaimRequest, ma
 		if err != nil {
 			return err
 		}
-		if !jobstate.PrerequisitesReady(task) {
+		if !api.PrerequisitesReady(task) {
 			return ErrWorkerPrerequisitesPending
 		}
 		if err := q.InsertWorkerAttempt(ctx, db.InsertWorkerAttemptParams{
