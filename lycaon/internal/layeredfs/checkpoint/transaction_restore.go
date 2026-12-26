@@ -338,23 +338,6 @@ func (txn *Transaction) originalPath(sha string) (string, error) {
 	return p, nil
 }
 
-func (txn *Transaction) readOriginal(sha string) ([]byte, error) {
-	if !safeComponent(sha) {
-		return nil, ErrInvalidManifest
-	}
-	body, err := os.ReadFile(filepath.Join(txn.originalsDir(), sha))
-	if err != nil {
-		return nil, fmt.Errorf("checkpoint: original bytes unavailable: %w", err)
-	}
-	if sha256Hex(body) != sha {
-		return nil, fmt.Errorf("%w: original bytes diverged", ErrCorruptBlob)
-	}
-	if body == nil {
-		body = []byte{}
-	}
-	return body, nil
-}
-
 func (txn *Transaction) removeTargetEntry(path layeredfs.QualifiedPath) error {
 	root, err := txn.targets.openTargetRoot(path.RootID)
 	if err != nil {
