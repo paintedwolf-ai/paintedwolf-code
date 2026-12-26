@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -109,6 +110,47 @@ func TestPanickedPromotionStopsRenewingItsLease(t *testing.T) {
 		panic(errPromoteCrash)
 	}()
 	testutil.AwaitClosed(t, "lease heartbeat ends", claim.heartbeatDone)
+}
+
+type onCheckpointClaim struct {
+	*PromotionStore
+	afterClaim func()
+}
+
+func (s onCheckpointClaim) BeginMergeApply(ctx context.Context, id string) (string, bool, error) {
+	token, ok, err := s.PromotionStore.BeginMergeApply(ctx, id)
+	if ok && err == nil {
+		s.afterClaim()
+	}
+	return token, ok, err
+}
+
+func TestCheckpointRecordLostAfterClaim(t *testing.T) {
+	ctx := t.Context()
+	f := newPublishedCheckpointWorker(t)
+	q := f.queue
+	path := filepath.Join(f.primary, "app.go")
+	before, err := os.ReadFile(path)
+	testutil.FailErr(t, "original file", err)
+	var hidden bool
+	store := onCheckpointClaim{f.promotions, func() {
+		meta := enginepaths.MetaDirForBranchRoot(f.overlay)
+		testutil.FailErr(t, "hide checkpoint record", os.Rename(meta, meta+".hidden"))
+		hidden = true
+	}}
+	svc := &MergeService{Queue: q.reads, Branches: q.Branches, Store: store, DataDir: t.TempDir()}
+	_, err = svc.PreviewForSession(ctx, "parent-cp", f.jobID, "summary", nil)
+	testutil.FailErr(t, "preview", err)
+	_, err = svc.PromoteOverlay(ctx, "parent-cp", f.jobID, api.PromoteOverlayInput{})
+	if !hidden || !errors.Is(err, checkpoint.ErrStalePreviewCheckpointChanged) {
+		t.Fatalf("record hidden=%t, landing error=%v", hidden, err)
+	}
+	after, err := os.ReadFile(path)
+	testutil.FailErr(t, "file after refusal", err)
+	task, ok := q.reads.Get(f.jobID)
+	if string(after) != string(before) || !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+		t.Fatalf("file after refusal %q, task %+v", after, task)
+	}
 }
 
 func TestMergeServicePreviewAndPromoteFromPublishedCheckpoint(t *testing.T) {

@@ -108,7 +108,7 @@ func disposalIdentity(ctx context.Context, root *fseffect.ReadRoot, rel string, 
 		return "", err
 	}
 	if expected.Mode() != before.Mode() || sameEntry && !os.SameFile(expected, before) {
-		return "", sourceblob.ErrFileChanged
+		return "", fmt.Errorf("%w at %q (mode %v vs %v, same entry required %t)", sourceblob.ErrFileChanged, rel, expected.Mode(), before.Mode(), sameEntry)
 	}
 	digest, err := digestFile(ctx, file, buffer)
 	if err != nil {
