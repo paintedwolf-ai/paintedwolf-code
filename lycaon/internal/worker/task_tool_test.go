@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -372,4 +373,62 @@ func TestTaskStartBrokenOffAtEveryStepLeavesNameUsableAndKeepsPlannedWorker(t *t
 	if out["worker"] != "delta" {
 		t.Fatalf("delta output worker = %v, want delta", out["worker"])
 	}
+}
+
+// TestEnqueueWithTxPropagatesReceiptLookupErrors verifies that a failed
+// idempotent receipt lookup stops before running write, and a failed
+// post-insert lookup joins both errors instead of hiding either.
+func TestEnqueueWithTxPropagatesReceiptLookupErrors(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("pre-insert lookup error skips write", func(t *testing.T) {
+		sqlDB := taskStore(t, t.TempDir(), "parent-1")
+		q := worker.NewSQLServices(sqlDB, 4).Queue
+		testutil.FailErr(t, "close db", sqlDB.Close())
+
+		writeCalled := false
+		_, err := q.EnqueueWithTx(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+			ParentSessionID:  "parent-1",
+			SourceToolCallID: "call-pre-err",
+			SourceArgsDigest: "digest-1",
+			AgentType:        "repo-researcher",
+			Brief:            "work",
+			Prompt:           "work",
+		}, func(context.Context, api.WorkerTask, func(context.Context, *sql.Tx) error) (string, error) {
+			writeCalled = true
+			return "job-never", nil
+		})
+		if err == nil {
+			t.Fatal("EnqueueWithTx succeeded on closed db, want lookup error")
+		}
+		if writeCalled {
+			t.Fatal("write callback ran despite failed pre-insert receipt lookup")
+		}
+	})
+
+	t.Run("post-insert lookup error joins insert and lookup errors", func(t *testing.T) {
+		dir := t.TempDir()
+		sqlDB := taskStore(t, dir, "parent-1")
+		q := worker.NewSQLServices(sqlDB, 4).Queue
+
+		insertErr := errors.New("synthetic insert failure")
+		_, err := q.EnqueueWithTx(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+			ParentSessionID:  "parent-1",
+			SourceToolCallID: "call-post-err",
+			SourceArgsDigest: "digest-2",
+			AgentType:        "repo-researcher",
+			WorkspacePath:    dir,
+			Brief:            "work",
+			Prompt:           "work",
+		}, func(context.Context, api.WorkerTask, func(context.Context, *sql.Tx) error) (string, error) {
+			_ = sqlDB.Close()
+			return "", insertErr
+		})
+		if !errors.Is(err, insertErr) {
+			t.Fatalf("EnqueueWithTx error = %v, want to wrap insertErr", err)
+		}
+		if !strings.Contains(err.Error(), "closed") {
+			t.Fatalf("EnqueueWithTx error = %v, want joined post-insert lookup error", err)
+		}
+	})
 }
