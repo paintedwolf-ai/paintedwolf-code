@@ -37,6 +37,7 @@ func TestWorkerMetadataSurvivesEveryInterruptedRemoval(t *testing.T) {
 	}
 	record, err := os.ReadFile(jobMetaPath(dir))
 	testutil.FailErr(t, "read record", err)
+	preparePreviouslyEvictedCopy(t, manager, b.Root)
 	testutil.FailErr(t, "release full worker", manager.DestroyWorkerWorkspace(ctx, b))
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("full worker metadata remained: %v", err)
@@ -86,6 +87,7 @@ func TestDeferredDisposalReleasesItsJournalWithTheMetadata(t *testing.T) {
 	dir := enginepaths.MetaDirForBranchRoot(b.Root)
 	saved := filepath.Join(dir, "saved")
 	testutil.FailErr(t, "add unrecognized file", os.WriteFile(saved, []byte("saved"), 0o600))
+	preparePreviouslyEvictedCopy(t, m, b.Root)
 	testutil.FailErr(t, "release worker", m.DestroyWorkerWorkspace(ctx, b))
 	check := func() {
 		t.Helper()

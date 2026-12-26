@@ -248,7 +248,7 @@ func TestUnderBudgetMaterializedWorkerRetainsGitAndCheckpointBases(t *testing.T)
 	if !found {
 		t.Fatalf("the worker's commit left the checkpoint: %v want %s", manifest.PrivateGit.Refs, workerCommit)
 	}
-	testutil.FailErr(t, "destroy branch", fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
+	assertWorkerCopyRetained(t, fixture.manager, task)
 }
 
 // The materialized path is the default selector's: a worker reads its pristine base and never writes
@@ -754,4 +754,15 @@ func TestAWorkerRepositoryIsPrivateAndLeavesTheCheckpoint(t *testing.T) {
 		}
 	}
 	t.Fatal("lost private repository head")
+}
+
+func assertWorkerCopyRetained(t *testing.T, manager *workspace.Manager, task *api.WorkerTask) {
+	t.Helper()
+	file := filepath.Join(task.WorkspaceRoot, "main.go")
+	before, err := os.ReadFile(file)
+	testutil.FailErr(t, "read published copy", err)
+	if err := manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}); !errors.Is(err, workspace.ErrBranchRetained) {
+		t.Fatalf("release published workspace: %v", err)
+	}
+	assertFileHolds(t, file, string(before))
 }

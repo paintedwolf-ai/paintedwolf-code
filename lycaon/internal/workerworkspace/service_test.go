@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -244,6 +245,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	// EnsureWorkerBranch call (synchronized via join hook, no sleeps),
 	// both return restored=true with the same incarnation differing from before eviction.
 	beforeEvictTok := reg.Token(b.Root)
+	testbaseline.StageCopyEviction(t, mgr, b.Root)
 	testutil.FailErr(t, "evict before concurrent restore", mgr.EvictWorkerBranch(t.Context(), b.Root, nil))
 
 	counter1 := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
@@ -317,6 +319,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	testutil.FailErr(t, "enqueue cancel job", err)
 	workertest.BindBranch(t, database, cancelJobID, bCancel.Root)
 	cancelKey := workeridentity.WorkspaceKey(p.ID, "", cancelJobID)
+	testbaseline.StageCopyEviction(t, mgr, bCancel.Root)
 	testutil.FailErr(t, "evict before cancel test", mgr.EvictWorkerBranch(t.Context(), bCancel.Root, nil))
 
 	counter2 := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
@@ -412,6 +415,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	}
 
 	// 3. Evict advances incarnation.
+	testbaseline.StageCopyEviction(t, mgr, b.Root)
 	testutil.FailErr(t, "evict", mgr.EvictWorkerBranch(t.Context(), b.Root, nil))
 	tokEvict := reg.Token(b.Root)
 	if tokEvict == tokCreate {
@@ -444,6 +448,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 		t.Fatalf("evict unaccounted edit: %v, token %q", err, reg.Token(b.Root))
 	}
 	testutil.FailErr(t, "restore published bytes", os.WriteFile(filepath.Join(b.Root, "a.go"), []byte("package worker\n"), 0o600))
+	testbaseline.StageCopyEviction(t, mgr, b.Root)
 	testutil.FailErr(t, "evict before recovered rebuild", mgr.EvictWorkerBranch(t.Context(), b.Root, nil))
 	tokEvict2 := reg.Token(b.Root)
 	if tokEvict2 == tokRebuild {
@@ -475,6 +480,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	testutil.FailErr(t, "enqueue restore job", err)
 	workertest.BindBranch(t, database, jobID, bRestore.Root)
 
+	testbaseline.StageCopyEviction(t, mgr, bRestore.Root)
 	testutil.FailErr(t, "evict before restore", mgr.EvictWorkerBranch(t.Context(), bRestore.Root, nil))
 	tokEvict3 := reg.Token(bRestore.Root)
 	svc := workerworkspace.New(workerworkspace.Dependencies{
@@ -858,6 +864,7 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	workertest.BindBranch(t, database, jobID, b.Root)
 	key := workeridentity.WorkspaceKey(p.ID, "", jobID)
 	owner := people.Person{ID: sess.OwnerPersonID}
+	testbaseline.StageCopyEviction(t, mgr, b.Root)
 	testutil.FailErr(t, "evict branch", mgr.EvictWorkerBranch(t.Context(), b.Root, nil))
 
 	// 1. Closing the service while a gated Restore flight is blocked cancels

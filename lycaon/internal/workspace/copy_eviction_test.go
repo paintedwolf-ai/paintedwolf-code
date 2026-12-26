@@ -196,3 +196,17 @@ func preparePreviouslyEvictedCopy(t *testing.T, mgr *Manager, root string) {
 	testutil.FailErr(t, "record interrupted eviction", WriteJobMeta(dir, meta))
 	testutil.FailErr(t, "remove fixture tree", os.RemoveAll(root))
 }
+
+func assertPublishedCopyKept(t *testing.T, mgr *Manager, binding *Binding) {
+	t.Helper()
+	_, before, ok := BranchCheckpoint(binding.Root)
+	if !ok || before == "" {
+		t.Fatal("missing publication before release")
+	}
+	if err := mgr.DestroyWorkerWorkspace(t.Context(), binding); !errors.Is(err, ErrBranchRetained) {
+		t.Fatalf("release published copy: %v", err)
+	}
+	if _, after, ok := BranchCheckpoint(binding.Root); !ok || after != before || !BranchTreePresent(binding.Root) {
+		t.Fatalf("lost copy or checkpoint %q after release: %q", before, after)
+	}
+}

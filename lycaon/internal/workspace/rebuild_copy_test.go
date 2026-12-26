@@ -62,7 +62,7 @@ func TestRecoveredCopyCanMoveToAMount(t *testing.T) {
 			testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(b.Root, dir, "main.go"), []byte("package edited\n"), 0o644))
 			cp, err := PublishBranchCheckpoint(ctx, b.Root)
 			testutil.FailErr(t, "publish", err)
-			testutil.FailErr(t, "evict", mgr.EvictWorkerBranch(ctx, b.Root, nil))
+			preparePreviouslyEvictedCopy(t, mgr, b.Root)
 			reopened, mounts := overBudgetManager(t, branches)
 			built, err := reopened.RebuildRecoveredBranch(ctx, b.Root)
 			testutil.FailErr(t, "reconstruct", err)

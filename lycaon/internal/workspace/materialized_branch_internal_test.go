@@ -135,10 +135,7 @@ func TestCompletionCheckpointTakesBaseBytesFromThePristineTree(t *testing.T) {
 	if manifest.Trigger != checkpoint.TriggerWorkerCompletion {
 		t.Fatalf("trigger = %s", manifest.Trigger)
 	}
-	testutil.FailErr(t, "destroy", mgr.DestroyWorkerWorkspace(t.Context(), binding))
-	if _, err := os.Stat(enginepaths.MetaDirForBranchRoot(binding.Root)); !os.IsNotExist(err) {
-		t.Fatalf("destroy left the pristine tree: %v", err)
-	}
+	assertPublishedCopyKept(t, mgr, binding)
 }
 
 func TestACopyThatPassesItsBudgetMovesOnToTheMount(t *testing.T) {
@@ -267,7 +264,7 @@ func TestRestartReDerivesChangesAndRepositoryState(t *testing.T) {
 	if !found {
 		t.Fatalf("the worker's commit left the checkpoint: refs=%v want %s", manifest.PrivateGit.Refs, commit)
 	}
-	testutil.FailErr(t, "destroy", next.DestroyWorkerWorkspace(t.Context(), &Binding{ID: "job-restart", Root: root}))
+	assertPublishedCopyKept(t, next, &Binding{ID: "job-restart", Root: root})
 }
 
 func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
@@ -308,9 +305,7 @@ func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
 	if publishedID == "" {
 		t.Fatal("the rebuilt view does not publish")
 	}
-	if err := mgr.DestroyWorkerWorkspace(t.Context(), binding); !errors.Is(err, ErrBranchRetained) {
-		t.Fatalf("release rebuilt publication: %v", err)
-	}
+	assertPublishedCopyKept(t, mgr, binding)
 }
 
 func TestCanceledWorkKeepsOnlyWhatChanged(t *testing.T) {
@@ -370,7 +365,7 @@ func TestOneMaterializedViewServesEveryRoot(t *testing.T) {
 	if len(manifest.Entries) != 1 || manifest.Entries[0].Path != (layeredfs.QualifiedPath{RootID: "s", Rel: "main.go"}) {
 		t.Fatalf("entries = %+v", manifest.Entries)
 	}
-	testutil.FailErr(t, "destroy", mgr.DestroyWorkerWorkspace(t.Context(), binding))
+	assertPublishedCopyKept(t, mgr, binding)
 }
 
 func TestABranchWithoutAManifestKeepsItsBaselinePath(t *testing.T) {

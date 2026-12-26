@@ -344,6 +344,7 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 		t.Fatal("expected published checkpoint before backup")
 	}
 	if evictBeforeBackup {
+		testbaseline.StageCopyEviction(t, initialManager, task.WorkspaceRoot)
 		testutil.FailErr(t, "evict before backup", initialManager.EvictWorkerBranch(ctx, task.WorkspaceRoot, nil))
 		if workspace.BranchTreePresent(task.WorkspaceRoot) {
 			t.Fatal("evicted branch tree still present before backup")
@@ -736,8 +737,8 @@ func TestReleaseNeedsEverySavedGitBranch(t *testing.T) {
 				testutil.FailErr(t, "restore history", os.Rename(path+".lost", path))
 			}
 			removed, err := f.queue.Branches.ReleaseDisposedBranches(ctx)
-			if err != nil || removed != 1 {
-				t.Fatalf("after repair removed=%d err=%v", removed, err)
+			if err != nil || removed != 0 || git("show", "topic:main.go") != job.ID {
+				t.Fatalf("retained publication after repair: removed=%d err=%v", removed, err)
 			}
 		})
 	}

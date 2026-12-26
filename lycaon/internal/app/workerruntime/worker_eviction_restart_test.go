@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -87,7 +88,11 @@ func checkEvictionRestart(t *testing.T, kind, stop, action string) {
 	root := task.WorkspaceRoot
 	cp, err := workspace.PublishBranchCheckpoint(ctx, root)
 	testutil.FailErr(t, "publish", err)
-	testutil.FailErr(t, "disconnect", f.engine.Workspace.SettleBranchRuntime(ctx, root, nil))
+	if kind == "copy" {
+		testbaseline.StageCopyEviction(t, f.engine.Workspace, root)
+	} else {
+		testutil.FailErr(t, "disconnect", f.engine.Workspace.SettleBranchRuntime(ctx, root, nil))
+	}
 	meta := enginepaths.MetaDirForBranchRoot(root)
 	removing := filepath.Join(meta, enginepaths.WorkerRemoving.Name())
 	if err := f.engine.Workspace.EvictWorkerBranch(ctx, root, nil); !errors.Is(err, errSimulatedCrash) {
@@ -136,5 +141,12 @@ func checkEvictionRestart(t *testing.T, kind, stop, action string) {
 	if err != nil || string(data) != content {
 		t.Fatalf("reopened %q: %v", data, err)
 	}
-	testutil.FailErr(t, "release", engine.Workspace.DestroyWorkerWorkspace(ctx, &workspace.Binding{ID: task.ID, Root: root}))
+	err = engine.Workspace.DestroyWorkerWorkspace(ctx, &workspace.Binding{ID: task.ID, Root: root})
+	if kind == "copy" {
+		if !errors.Is(err, workspace.ErrBranchRetained) {
+			t.Fatalf("release restored publication: %v", err)
+		}
+	} else {
+		testutil.FailErr(t, "release", err)
+	}
 }
