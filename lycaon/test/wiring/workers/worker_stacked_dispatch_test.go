@@ -1,0 +1,50 @@
+package workers
+
+import (
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/wiring"
+)
+
+func TestTaskStacksOnTheNamedResult(t *testing.T) {
+	f := newWorkerFlow(t, "stacked-task")
+	f.seed("source.txt", "original\n")
+	f.scripts.Push("implementer", writes("source.txt", "pending\n"), delivers("complete", "Changed source."))
+	f.start("producer", "implementer", "Change the source.", "source.txt")
+	f.drain()
+	first := f.result("producer", 1)
+	if first.JobID == first.ResultID || first.JobID == "" {
+		t.Fatalf("expected distinct job and result handles, got %+v", first)
+	}
+	stack := func(handle string) (map[string]any, error) {
+		args := wiring.TaskToolArgs("implementer", "Copy the source.", "copy.txt")
+		args["name"] = "consumer"
+		args["scope"].(map[string]any)["base_overlay_id"] = handle
+		_, blocked, err := f.h.Sessions.Manager.Coordinator.Guards.BeforeTool(f.ctx, f.sess, nil, "task", args)
+		if blocked && err == nil {
+			t.Fatalf("base %q blocked without a rejection", handle)
+		}
+		return args, err
+	}
+	_, err := stack(first.JobID)
+	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.ResultHandleUnknown {
+		t.Errorf("job used as result: got %v, want unknown result", err)
+	}
+	args, err := stack(first.ResultID)
+	testutil.FailErr(t, "admit consumer on pending result", err)
+
+	copySource := api.ToolCall{ID: uuid.NewString(), Name: "command", Args: map[string]any{"command": "cat source.txt > copy.txt"}}
+	f.scripts.Push("implementer", copySource, delivers("complete", "Copied source."))
+	f.run("task", args)
+	f.drain()
+	second := f.result("consumer", 1)
+	f.wantPrimary("source.txt", "original\n")
+	f.run("promote_overlay", map[string]any{"overlay_id": first.ResultID})
+	f.run("promote_overlay", map[string]any{"overlay_id": second.ResultID})
+	f.wantPrimary("copy.txt", "pending\n")
+}
