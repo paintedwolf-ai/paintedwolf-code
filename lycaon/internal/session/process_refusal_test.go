@@ -935,6 +935,10 @@ func TestRefusalBetweenSelectOrParkAndEnterSleepWakesWorkerOnceAndKeepsWatch(t *
 
 	handle, lease, _ := startRefusalProgram(t, bg, worker.ID)
 	const workerJobID = "worker-job-refusal-race"
+	_, err = database.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES (?, ?, ?, ?, 'implementer', 'running', 'test', 'test', '2026-01-01T00:00:00Z')`,
+		workerJobID, testdbseed.DefaultProjectID, parent.ID, worker.ID)
+	testutil.FailErr(t, "seed worker job", err)
 	owner := watch.ScopeOwner(testdbseed.DefaultProjectID, worker.ID, workerJobID)
 	reg, err := watches.Register(ctx, watch.RegisterRequest{
 		Owner:      owner,
@@ -1043,13 +1047,19 @@ func TestPlainProcessWaitWakesOnceWhenRefusalArrivedBeforeWait(t *testing.T) {
 		{
 			name: "explicit_handle",
 			args: func(handle string) map[string]any {
-				return map[string]any{"process_handles": []any{handle}, "timeout_ms": 60000}
+				return map[string]any{
+					"conditions": []any{map[string]any{"kind": "process_done", "handles": []any{handle}}},
+					"timeout_ms": 60000,
+				}
 			},
 		},
 		{
 			name: "wildcard_process_done",
 			args: func(string) map[string]any {
-				return map[string]any{"triggers": []any{"process_done"}, "timeout_ms": 60000}
+				return map[string]any{
+					"conditions": []any{map[string]any{"kind": "process_done"}},
+					"timeout_ms": 60000,
+				}
 			},
 		},
 	} {
