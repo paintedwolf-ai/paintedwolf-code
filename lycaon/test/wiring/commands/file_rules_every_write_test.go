@@ -334,3 +334,111 @@ func TestCommandRulesSeeTheStageThatRuns(t *testing.T) {
 		})
 	}
 }
+
+// native-git-restore selects on WrittenFile: restoring a file in the worktree
+// asks, while restoring only the Git index does not.
+func TestNativeGitRestoreAsksForWorktreeNotIndex(t *testing.T) {
+	restoreRule := readShippedRule(t, "structured-action-outcomes", "native-git-restore")
+	for name, tc := range map[string]struct {
+		args    map[string]any
+		wantAsk bool
+	}{
+		"worktree restore asks": {
+			args:    map[string]any{"paths": []any{"README.md"}},
+			wantAsk: true,
+		},
+		"index-only restore does not ask": {
+			args:    map[string]any{"paths": []any{"README.md"}, "staged": true, "worktree": false},
+			wantAsk: false,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := newSeededGitWorkDir(t)
+			readme := filepath.Join(dir, "README.md")
+			testutil.FailErr(t, "stage edit", os.WriteFile(readme, []byte("staged\n"), 0o644))
+			gittest.Run(t, dir, "add", "README.md")
+			testutil.FailErr(t, "worktree edit", os.WriteFile(readme, []byte("dirty\n"), 0o644))
+
+			model := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
+				Pattern:      "run the program",
+				ToolCalls:    []llm.MockToolCall{{ID: "restore-1", Name: "git_restore", Args: tc.args}},
+				FollowUpText: "Done.",
+			}}})
+			p := newProgramHost(t, gate.PostureBalanced)
+			s := p.withClientAt(t, dir, model, wire.CreateSessionRequest{}, "")
+			s.h.SeedProgress(t, t.Context(), s.session)
+			cards := allowEveryCard(t, s)
+			if tc.wantAsk {
+				if len(cards) == 0 {
+					t.Fatalf("worktree git_restore asked 0 times, want %q", restoreRule.title)
+				}
+				cited := map[shippedRule]bool{}
+				for _, plan := range cards {
+					citedRules(cited, plan)
+				}
+				if !cited[restoreRule] {
+					t.Fatalf("worktree git_restore cited %+v, want %+v", cited, restoreRule)
+				}
+				requireFileState(t, readme, "staged\n")
+			} else {
+				if len(cards) != 0 {
+					t.Fatalf("staged-only git_restore asked %d times: %+v", len(cards), cards)
+				}
+				requireFileState(t, readme, "dirty\n")
+			}
+		})
+	}
+}
+
+// A refused write to a write-floor path is asked once by the exact-path card:
+// allowing it runs without a second rule card, and declining leaves the file untouched.
+func TestRefusedWriteFloorRetryAsksOnceOnExactPath(t *testing.T) {
+	home := outsideCommandFolder(t)
+	t.Setenv("HOME", home)
+	awsDir := filepath.Join(home, ".aws")
+	testutil.FailErr(t, "mkdir .aws", os.MkdirAll(awsDir, 0o700))
+	creds := filepath.Join(awsDir, "credentials")
+	testutil.FailErr(t, "seed credentials", os.WriteFile(creds, []byte("orig\n"), 0o600))
+
+	projectDir := outsideCommandFolder(t)
+	cmdLine := fmt.Sprintf("sh -c 'printf updated > \"$1\"' _ '%s'", creds)
+	p := newProgramHost(t, gate.PostureBalanced)
+
+	// First run without write_root: sandbox refuses writing to the write-floor file.
+	refusedSession := p.withClientAt(t, projectDir, programModel(map[string]any{"command": cmdLine}), wire.CreateSessionRequest{}, "")
+	refusedSession.h.SeedProgress(t, t.Context(), refusedSession.session)
+	if cards := allowEveryCard(t, refusedSession); len(cards) != 0 {
+		t.Fatalf("initial refused run asked %d cards, want 0: %+v", len(cards), cards)
+	}
+	if outcome := refusedSession.outcome(t, "program-1"); outcome.Status == 0 {
+		t.Fatalf("initial write to %s succeeded without approval: %+v", creds, outcome)
+	}
+	requireFileState(t, creds, "orig\n")
+
+	// Retry with exact-path write_root and decline: asks once and writes nothing.
+	retryArgs := map[string]any{
+		"command":            cmdLine,
+		"capability_request": map[string]any{"write_root": creds},
+	}
+	declinedSession := p.withClientAt(t, projectDir, programModel(retryArgs), wire.CreateSessionRequest{}, "")
+	declinedSession.h.SeedProgress(t, t.Context(), declinedSession.session)
+	if cards := answerEveryCard(t, declinedSession, true, func() {}); len(cards) != 1 {
+		t.Fatalf("declined retry asked %d cards, want 1: %+v", len(cards), cards)
+	}
+	requireFileState(t, creds, "orig\n")
+
+	// Retry with exact-path write_root and allow: asks once on the exact path and writes without a second card.
+	allowedSession := p.withClientAt(t, projectDir, programModel(retryArgs), wire.CreateSessionRequest{}, "")
+	allowedSession.h.SeedProgress(t, t.Context(), allowedSession.session)
+	cards := allowEveryCard(t, allowedSession)
+	if len(cards) != 1 {
+		t.Fatalf("allowed retry asked %d cards, want 1 exact-path card: %+v", len(cards), cards)
+	}
+	if cards[0].Subject.Kind != wire.ApprovalSubjectKindPathAccess {
+		t.Fatalf("card subject kind = %q, want %q", cards[0].Subject.Kind, wire.ApprovalSubjectKindPathAccess)
+	}
+	if outcome := allowedSession.outcome(t, "program-1"); outcome.Status != 0 {
+		t.Fatalf("allowed retry failed: %+v", outcome)
+	}
+	requireFileState(t, creds, "updated")
+}

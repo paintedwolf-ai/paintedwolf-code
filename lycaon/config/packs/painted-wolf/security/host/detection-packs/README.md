@@ -214,7 +214,15 @@ subjects to closed consequence fields such as `ActionEffect`, `TargetScope`, and
 complete registry identity. A device may add provider-specific mappings in
 `<configdir>/detection-action-semantics.yaml`; mappings are additive only.
 A rule that protects a file selects on `WrittenFile` with an anchored path, and on
-nothing else (except `hardlink-classified-location`, where the named source in `TargetFile` is the subject). The host fills it with every file the action writes, replaces, removes or changes the mode of, whichever program or tool does it: the bound operands decide before the run, and the prepared changes decide at the write. Reading the file, copying from it, or changing only its Git index entry adds nothing. `TargetFile` holds every path the action names, read or written. Both give a file its written and its physical name, with the home folder as `~/`, so a link or another spelling does not hide it. Name a `Tool` only when the operation itself is the subject, never to say that a file changes: a list of writing tools misses the next program. Writing a lookalike project path must remain silent.
+nothing else (except `hardlink-classified-location`, where the named source in
+`TargetFile` is the subject). The host fills it with every file the action writes, replaces, removes
+or changes the mode of, whichever program or tool does it: the bound operands decide
+before the run, and the prepared changes decide at the write. Reading the file, copying
+from it, or changing only its Git index entry adds nothing. `TargetFile` holds every
+path the action names, read or written. Both give a file its written and its physical
+name, with the home folder as `~/`, so a link or another spelling does not hide it. Name a `Tool` only when the operation itself is
+the subject, never to say that a file changes: a list of writing tools misses the next
+program. Writing a lookalike project path must remain silent.
 
 A command reaches rules as the stages it runs. `Argv`, `CommandLine` and `Image` come
 from the words each stage runs with, for built-in and installed programs alike.

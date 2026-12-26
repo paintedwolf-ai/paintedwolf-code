@@ -110,8 +110,10 @@ tags: [lycaon.effect.local]
 		return m.PackID == CredentialStorePackID || m.PackID == KeyMaterialPackID
 	}
 
-	// Reading protected files must not match the ten floor write rules.
-	for _, readAction := range []struct {
+	notes := filepath.Join(t.TempDir(), "notes.txt")
+
+	// Reading protected files and carrying an unused ApprovedFileAccess must not match floor write rules.
+	for _, nonWriteAction := range []struct {
 		name   string
 		action hitl.ProposedAction
 	}{
@@ -138,18 +140,36 @@ tags: [lycaon.effect.local]
 				NativePathTargets: []hitl.NativePathTarget{{Path: sshKey, Write: false}},
 			}},
 		},
+		{
+			name: "approved write path alone without a file write",
+			action: hitl.ProposedAction{Invocation: hitl.ActionInvocation{
+				Tool:               "command",
+				Args:               map[string]any{"command": "aws configure set aws_access_key_id AKIA"},
+				ApprovedFileAccess: []pathgrant.Path{{Path: awsTemp, Access: pathgrant.AccessWrite}},
+			}},
+		},
+		{
+			name: "approved write path plus unrelated file change",
+			action: hitl.ProposedAction{Invocation: hitl.ActionInvocation{
+				Tool:               "write",
+				Files:              []string{notes},
+				NativePathTargets:  []hitl.NativePathTarget{{Path: notes, Write: true, Change: hitl.FileContent}},
+				ApprovedFileAccess: []pathgrant.Path{{Path: awsCreds, Access: pathgrant.AccessWrite}},
+			}},
+		},
 	} {
-		if m, ok := source.MatchAction(readAction.action, gate.PostureStrict); ok && isFloorMatch(m) {
-			t.Errorf("%s matched floor write rule %s/%s", readAction.name, m.PackID, m.RuleID)
+		if m, ok := source.MatchAction(nonWriteAction.action, gate.PostureStrict); ok && isFloorMatch(m) {
+			t.Errorf("%s matched floor write rule %s/%s", nonWriteAction.name, m.PackID, m.RuleID)
 		}
 	}
 
 	// Writing, replacing, and deleting match through both built-in tools and installed programs,
-	// and a refused write retried with ApprovedFileAccess matches too.
+	// and a real write to an approved path matches and names that exact file.
 	for _, writeCase := range []struct {
-		name     string
-		action   hitl.ProposedAction
-		wantPack string
+		name      string
+		action    hitl.ProposedAction
+		wantPack  string
+		wantFiles []int
 	}{
 		{
 			name: "builtin write aws credentials",
@@ -157,7 +177,8 @@ tags: [lycaon.effect.local]
 				Tool: "write", Files: []string{awsCreds},
 				NativePathTargets: []hitl.NativePathTarget{{Path: awsCreds, Write: true, Change: hitl.FileContent}},
 			}},
-			wantPack: CredentialStorePackID,
+			wantPack:  CredentialStorePackID,
+			wantFiles: []int{0},
 		},
 		{
 			name: "builtin delete ssh key",
@@ -165,7 +186,8 @@ tags: [lycaon.effect.local]
 				Tool: "delete", Files: []string{sshKey},
 				NativePathTargets: []hitl.NativePathTarget{{Path: sshKey, Write: true, Change: hitl.FileRemoval}},
 			}},
-			wantPack: KeyMaterialPackID,
+			wantPack:  KeyMaterialPackID,
+			wantFiles: []int{0},
 		},
 		{
 			name: "installed program replacing ssh key",
@@ -174,21 +196,38 @@ tags: [lycaon.effect.local]
 				Files:             []string{sshKey},
 				NativePathTargets: []hitl.NativePathTarget{{Path: sshKey, Write: true, Change: hitl.FileMove}},
 			}},
-			wantPack: KeyMaterialPackID,
+			wantPack:  KeyMaterialPackID,
+			wantFiles: []int{0},
 		},
 		{
-			name: "refused write retried for aws configure temp sibling",
+			name: "real write to approved path names that exact file",
 			action: hitl.ProposedAction{Invocation: hitl.ActionInvocation{
-				Tool:               "command",
-				Args:               map[string]any{"command": "aws configure set aws_access_key_id AKIA"},
+				Tool:  "write",
+				Files: []string{notes, awsTemp},
+				NativePathTargets: []hitl.NativePathTarget{
+					{Path: notes, Write: true, Change: hitl.FileContent},
+					{Path: awsTemp, Write: true, Change: hitl.FileContent},
+				},
 				ApprovedFileAccess: []pathgrant.Path{{Path: awsTemp, Access: pathgrant.AccessWrite}},
 			}},
-			wantPack: CredentialStorePackID,
+			wantPack:  CredentialStorePackID,
+			wantFiles: []int{1},
 		},
 	} {
-		m, ok := source.MatchAction(writeCase.action, gate.PostureStrict)
-		if !ok || m.PackID != writeCase.wantPack {
-			t.Errorf("%s: MatchAction = (%+v, %v), want pack %q", writeCase.name, m, ok, writeCase.wantPack)
+		matches := source.ActionMatches(writeCase.action, gate.PostureStrict)
+		var matched *hitl.ActionDetection
+		for i := range matches {
+			if matches[i].PackID == writeCase.wantPack {
+				matched = &matches[i]
+				break
+			}
+		}
+		if matched == nil {
+			t.Errorf("%s: ActionMatches = %+v, want pack %q", writeCase.name, matches, writeCase.wantPack)
+			continue
+		}
+		if !slices.Equal(matched.Files, writeCase.wantFiles) {
+			t.Errorf("%s: matched files = %v, want %v", writeCase.name, matched.Files, writeCase.wantFiles)
 		}
 	}
 }
