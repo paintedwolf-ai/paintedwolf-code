@@ -23,6 +23,7 @@ import (
 
 type claimResult struct {
 	snapshot Snapshot
+	place    placeStamp
 	// build is the build in flight, nil when the record needs none.
 	build *rootBuild
 	// context is set when this claim must run the build.
@@ -30,13 +31,13 @@ type claimResult struct {
 }
 
 // startBuild claims root's record and starts the build it needs, if any.
-func (c *Catalog) startBuild(ctx context.Context, projectID string, root Root) (Snapshot, *rootBuild) {
+func (c *Catalog) startBuild(ctx context.Context, projectID string, root Root) (Snapshot, placeStamp, *rootBuild) {
 	key := rootKey(projectID, root)
 	claim := c.claim(ctx, key, projectID, []Root{root})
 	if claim.context != nil {
 		go c.runRootBuild(claim.context, projectID, root, key, claim.build) //nolint:contextcheck // claim derives and registers this cancelable context from ctx.
 	}
-	return claim.snapshot, claim.build
+	return claim.snapshot, claim.place, claim.build
 }
 
 // joinBuild waits for build without owning its lifetime.
@@ -66,6 +67,7 @@ func (c *Catalog) runRootBuild(ctx context.Context, projectID string, root Root,
 	if watchRoot := root.watchRoot(); watchRoot != root.Path {
 		_, _ = c.Trees.resolveAndNotePhysicalDir(watchRoot)
 	}
+	place := c.Trees.places.rootMoveCounts(root)
 	snapshot, buildErr := c.buildRoot(ctx, projectID, root, &build.readers)
 	if buildErr != nil {
 		slog.WarnContext(ctx, "source catalog root walk failed",
@@ -75,7 +77,7 @@ func (c *Catalog) runRootBuild(ctx context.Context, projectID string, root Root,
 			"root", root.Path, "duration_ms", time.Since(started).Milliseconds(),
 			"entries", len(snapshot.Entries), "moving", snapshot.Moving)
 	}
-	c.publish(key, snapshot, buildErr)
+	c.publish(key, root, snapshot, place, buildErr)
 }
 
 // buildStopped reports a canceled build, which says nothing about the tree.
@@ -136,7 +138,6 @@ func (c *Catalog) recordPhysicalKeys(_ string, root Root) (string, string) {
 
 func (c *Catalog) claim(ctx context.Context, key, projectID string, roots []Root) claimResult {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	now := c.now()
 	rec := c.records[key]
 	if rec == nil {
@@ -149,22 +150,27 @@ func (c *Catalog) claim(ctx context.Context, key, projectID string, roots []Root
 	}
 	rec.lastUsed = now
 	if rec.build != nil || (!rec.stale && rec.snapshot.State == StateReady) {
-		return claimResult{snapshot: rec.snapshot, build: rec.build}
+		res := claimResult{snapshot: rec.snapshot, place: rec.place, build: rec.build}
+		c.mu.Unlock()
+		return res
 	}
 	buildCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	rec.build = &rootBuild{cancel: cancel, done: make(chan struct{})}
-	c.evictLocked(key)
-	return claimResult{snapshot: rec.snapshot, build: rec.build, context: buildCtx}
+	evicted := c.evictLocked(key)
+	snapshot, place, build := rec.snapshot, rec.place, rec.build
+	c.mu.Unlock()
+	c.Trees.forgetUnusedPlaces(evicted)
+	return claimResult{snapshot: snapshot, place: place, build: build, context: buildCtx}
 }
 
-func (c *Catalog) publish(key string, snapshot Snapshot, buildErr error) Snapshot {
+func (c *Catalog) publish(key string, root Root, snapshot Snapshot, place placeStamp, buildErr error) Snapshot {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	rec := c.records[key]
 	if rec == nil || rec.build == nil {
+		c.mu.Unlock()
 		return snapshot
 	}
-	if buildErr == nil && (rec.fullReconcile || len(rec.dirtyPaths) > 0) {
+	if buildErr == nil && (rec.fullReconcile || len(rec.dirtyPaths) > 0 || place != c.Trees.places.rootMoveCounts(root)) {
 		snapshot.Moving = true
 	}
 	if buildErr == nil && snapshot.Moving {
@@ -177,6 +183,7 @@ func (c *Catalog) publish(key string, snapshot Snapshot, buildErr error) Snapsho
 		snapshot.Moving = true
 		snapshot.Epochs = nil
 		rec.snapshot = snapshot
+		rec.place = place
 		rec.bytes = snapshot.retainedBytes()
 		rec.stale = true
 		rec.mustAdvanceRevision = true
@@ -198,14 +205,18 @@ func (c *Catalog) publish(key string, snapshot Snapshot, buildErr error) Snapsho
 		snapshot.State = StateReady
 		snapshot.Refreshing = false
 		rec.snapshot = snapshot
+		rec.place = place
 		rec.bytes = snapshot.retainedBytes()
 		rec.stale = false
 		rec.mustAdvanceRevision = false
 		rec.validatedAt = c.now()
 	}
 	rec.settle(buildErr)
-	c.evictLocked(key)
-	return rec.snapshot
+	evicted := c.evictLocked(key)
+	published := rec.snapshot
+	c.mu.Unlock()
+	c.Trees.forgetUnusedPlaces(evicted)
+	return published
 }
 
 func sameCatalogMaterial(left, right Snapshot) bool {
@@ -313,7 +324,7 @@ func (c *Catalog) joinBuilds(ctx context.Context, projectID string, roots []Root
 	for i, root := range roots {
 		build := builds[i]
 		if build == nil {
-			if parts[i], build = c.startBuild(ctx, projectID, root); build == nil {
+			if parts[i], _, build = c.startBuild(ctx, projectID, root); build == nil {
 				continue
 			}
 		}
@@ -342,7 +353,7 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 		// has marked it stale.
 		rKey, wKey := c.recordPhysicalKeys(projectID, root)
 		delivering := repochange.DeliveringByKey(wKey, rKey)
-		part, build := c.startBuild(ctx, projectID, root)
+		part, place, build := c.startBuild(ctx, projectID, root)
 		if build != nil {
 			settled = false
 			parts[i], builds[i] = c.held(rootKey(projectID, root), root), build
@@ -364,11 +375,12 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 		rKey, wKey = c.recordPhysicalKeys(projectID, root)
 		complete := repochange.CoverageByKey(wKey).Complete
 		epoch, ok := part.Epochs[root.ID]
-		if delivering || !ok || !repochange.EpochCurrentByKey(rKey, epoch) {
+		placeMoved := place != c.Trees.places.rootMoveCounts(root)
+		if delivering || !ok || !repochange.EpochCurrentByKey(rKey, epoch) || placeMoved {
 			// With complete coverage the watcher has delivered, or is delivering,
 			// every change behind the advance; they decide what is reconciled.
 			settled = false
-			c.requestReconcile(projectID, root, !complete)
+			c.requestReconcile(projectID, root, !complete || placeMoved)
 			continue
 		}
 		if !complete && !c.recentlyValidated(projectID, root, incompleteCoverageTTL) {

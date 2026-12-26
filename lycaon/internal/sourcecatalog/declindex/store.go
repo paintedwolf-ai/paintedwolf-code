@@ -64,6 +64,22 @@ func (m *Manager) isRootFenced(projectID, rootPath string) bool {
 	return m.host.IsRootFenced(projectID, rootPath)
 }
 
+// HasRootPath reports whether any live declaration store currently uses rootPath.
+func (m *Manager) HasRootPath(rootPath string) bool {
+	if m == nil || rootPath == "" {
+		return false
+	}
+	cleaned := filepath.Clean(rootPath)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, st := range m.stores {
+		if st != nil && !st.IsRetired() && filepath.Clean(st.rootPath) == cleaned {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Manager) stampOf(info os.FileInfo) FileStamp {
 	if m != nil && m.host.StampOf != nil {
 		return m.host.StampOf(info)
@@ -97,9 +113,6 @@ func (m *Manager) StoreFor(key, projectID, rootID, rootPath string) (*Store, err
 	}
 	m.mu.Unlock()
 	if existingStore != nil {
-		if m.host.ResolveRoot != nil {
-			m.host.ResolveRoot(rootPath)
-		}
 		return existingStore, nil
 	}
 
@@ -109,9 +122,6 @@ func (m *Manager) StoreFor(key, projectID, rootID, rootPath string) (*Store, err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
-	}
-	if m.host.ResolveRoot != nil {
-		m.host.ResolveRoot(rootPath)
 	}
 	sum := sha256.Sum256([]byte(schema + "\x00" + key))
 	file := filepath.Join(dir, hex.EncodeToString(sum[:])+declarationFileSuffix)
@@ -516,21 +526,31 @@ type coverageProof struct {
 	watch              WatchProof
 	catalog            bool
 	instance, revision uint64
+	placeKnown         bool
+	placeMoves         uint64
 }
 
-func currentProof(ctx context.Context, req Query, idx CleanIndex) coverageProof {
+func (m *Manager) currentProof(ctx context.Context, req Query, idx CleanIndex) coverageProof {
+	placeKnown := true
+	var placeMoves uint64
+	if m != nil && m.host.RootPlace != nil {
+		placeKnown, placeMoves = m.host.RootPlace(req.RootPath)
+		if !placeKnown {
+			return coverageProof{}
+		}
+	}
 	if idx != nil {
 		instance, revision, ok := idx.ValidateCoverage(ctx)
 		if ok && instance == idx.Instance() && revision == idx.Revision() {
-			return coverageProof{boundary: req.Boundary.Identity, catalog: true, instance: instance, revision: revision}
+			return coverageProof{boundary: req.Boundary.Identity, catalog: true, instance: instance, revision: revision, placeKnown: placeKnown, placeMoves: placeMoves}
 		}
 	} else if req.WatchState != nil {
-		return coverageProof{boundary: req.Boundary.Identity, watch: req.WatchState(ctx)}
+		return coverageProof{boundary: req.Boundary.Identity, watch: req.WatchState(ctx), placeKnown: placeKnown, placeMoves: placeMoves}
 	}
 	return coverageProof{}
 }
 
-func (p coverageProof) valid() bool { return p.catalog || p.watch.Valid }
+func (p coverageProof) valid() bool { return p.placeKnown && (p.catalog || p.watch.Valid) }
 
 type coverageSnapshot struct {
 	proof         coverageProof

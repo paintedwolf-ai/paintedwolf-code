@@ -61,6 +61,7 @@ type record struct {
 	// observed is the newest epoch whose change this catalog has classified;
 	// what the change touched is recorded in dirtyPaths or fullReconcile.
 	observed      repochange.Epoch
+	place         placeStamp
 	dirtyPaths    map[string]struct{}
 	fullReconcile bool
 }
@@ -350,6 +351,9 @@ func (c *TreeStores) declManager() *declindex.Manager {
 				if c.places.known(rootPath) == "" {
 					_, _ = c.resolveAndNotePhysicalDir(rootPath)
 				}
+			},
+			RootPlace: func(rootPath string) (bool, uint64) {
+				return c.places.placeState(rootPath)
 			},
 			StampOf: func(info os.FileInfo) declindex.FileStamp {
 				stamp := directoryStampOf(info)

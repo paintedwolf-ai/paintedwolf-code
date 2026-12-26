@@ -1035,14 +1035,11 @@ func TestObserveWithinWaitsForOnMovedBeforeSettling(t *testing.T) {
 	}
 
 	// While reader 1 is held inside onPlaceMoved, reader 2 must NOT return
-	// dirA's files as settled.
+	// dirA's files as settled (it may return unsettled or already-rebuilt dirB).
 	list2, settled2, err2 := catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, 150*time.Millisecond)
 	testutil.FailErr(t, "second ObserveWithin during onPlaceMoved", err2)
-	if settled2 && len(list2.Entries) == 1 && list2.Entries[0].Path == "from_a.txt" {
-		t.Fatalf("second reader returned old folder's files as settled while onMoved was still running: %+v", list2.Entries)
-	}
-	if settled2 {
-		t.Fatalf("second reader reported settled=true before onMoved finished: %+v", list2.Entries)
+	if settled2 && (len(list2.Entries) != 1 || list2.Entries[0].Path != "from_b.txt") {
+		t.Fatalf("second reader returned non-dirB files as settled while onMoved was still running: %+v", list2.Entries)
 	}
 
 	unlockOnMoved()
@@ -1056,5 +1053,254 @@ func TestObserveWithinWaitsForOnMovedBeforeSettling(t *testing.T) {
 	testutil.FailErr(t, "third ObserveWithin after onMoved", err3)
 	if !settled3 || len(list3.Entries) != 1 || list3.Entries[0].Path != "from_b.txt" {
 		t.Fatalf("third reader settled=%v entries=%+v, want settled from_b.txt", settled3, list3.Entries)
+	}
+}
+
+// A move noticed by notePhysicalPlace (for example during a build in another
+// project sharing the same symlink) must immediately prevent project 1's old
+// generation from being reported as settled, even while onPlaceMoved is still
+// blocked before invalidating project 1's record.
+func TestNotePhysicalPlaceMovePreventsOldGenerationFromSettling(t *testing.T) {
+	catalog := New()
+	catalog.Trees.treeDir = t.TempDir()
+	t.Cleanup(catalog.follow())
+
+	base := t.TempDir()
+	dirA := filepath.Join(base, "dirA")
+	dirB := filepath.Join(base, "dirB")
+	testutil.FailErr(t, "mkdir dirA", os.MkdirAll(dirA, 0o755))
+	testutil.FailErr(t, "mkdir dirB", os.MkdirAll(dirB, 0o755))
+	writeIndexFile(t, dirA, "from_a.txt", "a")
+	writeIndexFile(t, dirB, "from_b.txt", "b")
+
+	linkPath := filepath.Join(base, "link")
+	testutil.FailErr(t, "symlink dirA", os.Symlink(dirA, linkPath))
+	linkRoot := Root{ID: "link", Path: linkPath}
+
+	list1, settled1, err := catalog.ObserveWithin(t.Context(), "p1", []Root{linkRoot}, 5*time.Second)
+	testutil.FailErr(t, "initial ObserveWithin on dirA for p1", err)
+	if !settled1 || len(list1.Entries) != 1 || list1.Entries[0].Path != "from_a.txt" {
+		t.Fatalf("initial p1 settled=%v entries=%+v, want settled from_a.txt", settled1, list1.Entries)
+	}
+
+	inOnMoved := make(chan struct{})
+	releaseOnMoved := make(chan struct{})
+	var enteredOnce, releaseOnce sync.Once
+	unlockOnMoved := func() { releaseOnce.Do(func() { close(releaseOnMoved) }) }
+	t.Cleanup(unlockOnMoved)
+
+	prevOnMoved := catalog.Trees.onPlaceMoved
+	catalog.Trees.onPlaceMoved = func(rootPath string, oldPhys, newPhys PhysicalDir) {
+		enteredOnce.Do(func() { close(inOnMoved) })
+		<-releaseOnMoved
+		prevOnMoved(rootPath, oldPhys, newPhys)
+	}
+
+	// Repoint link -> dirB; dirA and dirB both have equal initial epochs.
+	testutil.FailErr(t, "remove old link", os.Remove(linkPath))
+	testutil.FailErr(t, "repoint link to dirB", os.Symlink(dirB, linkPath))
+
+	// A build in a second project on the same link notices the move via
+	// runRootBuild -> resolveAndNotePhysicalDir -> notePhysicalPlace.
+	p2Done := make(chan error, 1)
+	go func() {
+		_, err := catalog.Snapshot(t.Context(), "p2", []Root{linkRoot})
+		p2Done <- err
+	}()
+
+	select {
+	case <-inOnMoved:
+	case <-time.After(5 * time.Second):
+		t.Fatal("p2 build never entered onPlaceMoved via notePhysicalPlace")
+	}
+
+	// While p2 is held inside onPlaceMoved (before p1's record is marked stale),
+	// p1's ObserveWithin must NOT return dirA's files as settled.
+	listAfter, settledAfter, errAfter := catalog.ObserveWithin(t.Context(), "p1", []Root{linkRoot}, 150*time.Millisecond)
+	testutil.FailErr(t, "p1 ObserveWithin while notePhysicalPlace is blocked before marking", errAfter)
+	if settledAfter && (len(listAfter.Entries) != 1 || listAfter.Entries[0].Path != "from_b.txt") {
+		t.Fatalf("p1 returned old folder's files as settled while notePhysicalPlace was blocked before marking: %+v", listAfter.Entries)
+	}
+
+	unlockOnMoved()
+	testutil.FailErr(t, "p2 Snapshot after release", <-p2Done)
+
+	listFinal, settledFinal, errFinal := catalog.ObserveWithin(t.Context(), "p1", []Root{linkRoot}, 5*time.Second)
+	testutil.FailErr(t, "p1 final ObserveWithin", errFinal)
+	if !settledFinal || len(listFinal.Entries) != 1 || listFinal.Entries[0].Path != "from_b.txt" {
+		t.Fatalf("p1 final settled=%v entries=%+v, want settled from_b.txt", settledFinal, listFinal.Entries)
+	}
+}
+
+type stubDeclExtractor struct{}
+
+func (stubDeclExtractor) ParserVersion() string { return "v1" }
+
+func (stubDeclExtractor) Extract(_ context.Context, path string, _ []byte) ([]declindex.DeclarationEntry, bool, error) {
+	return []declindex.DeclarationEntry{{Name: filepath.Base(path), Kind: "function", Line: 1}}, true, nil
+}
+
+// StoreFor must remain local-only: when resolveRoot blocks on an unresponsive
+// drive, both Enumerate(WarmOnly) and Warm return immediately (cold and with an
+// existing DB on disk), and never report covered before the place is known.
+func TestDeclindexWarmOnlyAndWarmNeverBlockOnResolveRoot(t *testing.T) {
+	catalog := New()
+	catalog.Trees.treeDir = t.TempDir()
+	t.Cleanup(catalog.follow())
+
+	dir := t.TempDir()
+	writeIndexFile(t, dir, "a.go", "package a\nfunc Alpha() {}\n")
+	root := Root{ID: "r1", Path: dir}
+	declMgr := catalog.Trees.declarations()
+	declMgr.SetExtractor(stubDeclExtractor{})
+
+	blockResolve := make(chan struct{})
+	var blockActive atomic.Bool
+	blockActive.Store(true)
+	var releaseOnce sync.Once
+	releaseResolve := func() {
+		releaseOnce.Do(func() {
+			blockActive.Store(false)
+			close(blockResolve)
+		})
+	}
+	t.Cleanup(releaseResolve)
+
+	catalog.Trees.resolveRoot = func(path string) (string, error) {
+		if blockActive.Load() {
+			<-blockResolve
+		}
+		return filepath.EvalSymlinks(path)
+	}
+
+	assertReturnsQuickly := func(label string, fn func()) {
+		t.Helper()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			fn()
+		}()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s blocked on unresponsive resolveRoot", label)
+		}
+	}
+
+	req := declindex.Query{
+		ProjectID: "p1",
+		RootID:    root.ID,
+		RootPath:  root.Path,
+		WarmOnly:  true,
+		Extractor: stubDeclExtractor{},
+	}
+
+	// 1. Cold: WarmOnly and Warm return immediately while resolveRoot is blocked.
+	assertReturnsQuickly("cold Enumerate(WarmOnly)", func() {
+		res, err := declMgr.Enumerate(t.Context(), "p1:r1", req)
+		testutil.FailErr(t, "cold WarmOnly Enumerate", err)
+		if !res.Incomplete {
+			t.Fatalf("cold WarmOnly Incomplete = false, want true: %+v", res)
+		}
+	})
+	assertReturnsQuickly("cold Warm", func() {
+		declMgr.Warm(t.Context(), "p1:r1", "p1", root.ID, root.Path, stubDeclExtractor{}, func(context.Context) {})
+	})
+
+	// 2. Warm DB on disk: populate with resolveRoot unblocked, then forget place
+	// and block resolveRoot again. WarmOnly must still return immediately and
+	// never report covered before the place is known.
+	releaseResolve()
+	warmReq := req
+	warmReq.WarmOnly = false
+	warmReq.WatchState = func(context.Context) declindex.WatchProof {
+		return declindex.WatchProof{Valid: true, Epoch: 1}
+	}
+	res, err := declMgr.Enumerate(t.Context(), "p1:r1", warmReq)
+	testutil.FailErr(t, "populate declaration DB", err)
+	if res.Incomplete || len(res.Rows) == 0 {
+		t.Fatalf("populate DB got incomplete=%v rows=%d, want complete non-empty", res.Incomplete, len(res.Rows))
+	}
+
+	catalog.Trees.places.forget(root.Path)
+	blockResolve2 := make(chan struct{})
+	var releaseOnce2 sync.Once
+	releaseResolve2 := func() { releaseOnce2.Do(func() { close(blockResolve2) }) }
+	t.Cleanup(releaseResolve2)
+	catalog.Trees.resolveRoot = func(path string) (string, error) {
+		<-blockResolve2
+		return filepath.EvalSymlinks(path)
+	}
+
+	warmOnlyReq := warmReq
+	warmOnlyReq.WarmOnly = true
+	assertReturnsQuickly("warm-DB Enumerate(WarmOnly) with unknown place", func() {
+		res, err := declMgr.Enumerate(t.Context(), "p1:r1", warmOnlyReq)
+		testutil.FailErr(t, "warm-DB WarmOnly Enumerate", err)
+		if !res.Incomplete {
+			t.Fatalf("warm-DB WarmOnly with unknown place returned covered (Incomplete=false): %+v", res)
+		}
+	})
+	assertReturnsQuickly("warm-DB Warm with unknown place", func() {
+		declMgr.Warm(t.Context(), "p1:r1", "p1", root.ID, root.Path, stubDeclExtractor{}, func(context.Context) {})
+	})
+}
+
+// Subfolder eviction drops unused entries from rootPlaces.byRoot, and a place
+// check that finishes after forget does not re-populate byRoot.
+func TestRootPlacesEvictedWithSubfoldersAndForgetCancelsInFlightCheck(t *testing.T) {
+	catalog := New()
+	catalog.Trees.treeDir = t.TempDir()
+	catalog.scopedLimit = 3
+	t.Cleanup(catalog.follow())
+
+	base := t.TempDir()
+	for i := range 6 {
+		sub := filepath.Join(base, "sub-"+string(rune('a'+i)))
+		testutil.FailErr(t, "mkdir subfolder", os.MkdirAll(sub, 0o755))
+		writeIndexFile(t, sub, "f.txt", "x")
+		_, err := catalog.Snapshot(t.Context(), "p1", []Root{{ID: "sub", Path: sub, BasePath: base}})
+		testutil.FailErr(t, "snapshot subfolder", err)
+	}
+
+	catalog.Trees.places.mu.RLock()
+	retained := len(catalog.Trees.places.byRoot)
+	catalog.Trees.places.mu.RUnlock()
+	// At most scopedLimit subfolders plus base watchRoot should remain.
+	if retained > catalog.scopedLimit+1 {
+		t.Fatalf("byRoot retained %d entries after 6 subfolders with scopedLimit=%d, want <= %d", retained, catalog.scopedLimit, catalog.scopedLimit+1)
+	}
+
+	// Start a check on a root, call forget while it is in flight, then let the
+	// check finish; byRoot must remain empty for that root.
+	ephemeral := t.TempDir()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startOnce, releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+
+	ch := catalog.Trees.places.ensureCheck(ephemeral, true, func(path string) (PhysicalDir, bool) {
+		startOnce.Do(func() { close(started) })
+		<-release
+		return PhysicalDir(path), true
+	}, nil)
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("in-flight check never started")
+	}
+
+	catalog.Trees.places.forget(ephemeral)
+	releaseOnce.Do(func() { close(release) })
+
+	select {
+	case <-ch.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("in-flight check never finished")
+	}
+
+	if got := catalog.Trees.places.known(ephemeral); got != "" {
+		t.Fatalf("byRoot re-populated with %q after forget invalidated in-flight check", got)
 	}
 }

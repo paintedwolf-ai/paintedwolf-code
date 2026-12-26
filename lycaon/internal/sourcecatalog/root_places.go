@@ -23,12 +23,18 @@ type placeCheck struct {
 	next *placeCheck
 }
 
+type placeStamp struct {
+	root  uint64
+	watch uint64
+}
+
 // rootPlaces is the single in-memory owner of each root path's resolved
 // physical directory. It never performs filesystem access.
 type rootPlaces struct {
 	mu       sync.RWMutex
 	gen      uint64
 	byRoot   map[string]PhysicalDir
+	moves    map[string]uint64
 	checking map[string]*placeCheck
 }
 
@@ -53,6 +59,25 @@ func (p *rootPlaces) key(rootPath string) string {
 	return cleanAbs(rootPath)
 }
 
+func (p *rootPlaces) recordLocked(rootKey string, physKey PhysicalDir) (PhysicalDir, bool) {
+	if p.byRoot == nil {
+		p.byRoot = make(map[string]PhysicalDir)
+	}
+	old := p.byRoot[rootKey]
+	if old == physKey {
+		return old, false
+	}
+	p.byRoot[rootKey] = physKey
+	if old != "" {
+		if p.moves == nil {
+			p.moves = make(map[string]uint64)
+		}
+		p.moves[rootKey]++
+		return old, true
+	}
+	return old, false
+}
+
 func (p *rootPlaces) record(rootPath string, phys PhysicalDir) (PhysicalDir, bool) {
 	if p == nil {
 		return "", false
@@ -63,17 +88,48 @@ func (p *rootPlaces) record(rootPath string, phys PhysicalDir) (PhysicalDir, boo
 		return "", false
 	}
 	p.mu.Lock()
-	if p.byRoot == nil {
-		p.byRoot = make(map[string]PhysicalDir)
-	}
-	old := p.byRoot[rootKey]
-	if old == physKey {
-		p.mu.Unlock()
-		return old, false
-	}
-	p.byRoot[rootKey] = physKey
+	old, moved := p.recordLocked(rootKey, physKey)
 	p.mu.Unlock()
-	return old, old != ""
+	return old, moved
+}
+
+func (p *rootPlaces) moveCount(rootPath string) uint64 {
+	if p == nil {
+		return 0
+	}
+	cleaned := cleanAbs(rootPath)
+	if cleaned == "" {
+		return 0
+	}
+	p.mu.RLock()
+	count := p.moves[cleaned]
+	p.mu.RUnlock()
+	return count
+}
+
+func (p *rootPlaces) rootMoveCounts(root Root) placeStamp {
+	if p == nil {
+		return placeStamp{}
+	}
+	return placeStamp{
+		root:  p.moveCount(root.Path),
+		watch: p.moveCount(root.watchRoot()),
+	}
+}
+
+func (p *rootPlaces) placeState(rootPath string) (bool, uint64) {
+	if p == nil {
+		return false, 0
+	}
+	cleaned := cleanAbs(rootPath)
+	if cleaned == "" {
+		return false, 0
+	}
+	p.mu.RLock()
+	known := p.byRoot[cleaned] != ""
+	moves := p.moves[cleaned]
+	p.mu.RUnlock()
+	return known, moves
 }
 
 func (p *rootPlaces) forget(rootPath string) {
@@ -86,7 +142,43 @@ func (p *rootPlaces) forget(rootPath string) {
 	}
 	p.mu.Lock()
 	delete(p.byRoot, cleaned)
+	delete(p.moves, cleaned)
+	active := p.checking[cleaned]
+	delete(p.checking, cleaned)
 	p.mu.Unlock()
+	if active != nil && active.next != nil {
+		close(active.next.done)
+		active.next = nil
+	}
+}
+
+func (c *TreeStores) forgetUnusedPlaces(paths []string) {
+	if c == nil || len(paths) == 0 {
+		return
+	}
+	for _, raw := range paths {
+		cleaned := cleanAbs(raw)
+		if cleaned == "" {
+			continue
+		}
+		inUse := false
+		c.mu.Lock()
+		for _, st := range c.trees {
+			core := st.core()
+			if cleanAbs(core.root.Path) == cleaned || cleanAbs(core.root.watchRoot()) == cleaned {
+				inUse = true
+				break
+			}
+		}
+		c.mu.Unlock()
+		if inUse {
+			continue
+		}
+		if c.decl != nil && c.decl.HasRootPath(cleaned) {
+			continue
+		}
+		c.places.forget(cleaned)
+	}
 }
 
 func (p *rootPlaces) clear() {
@@ -97,6 +189,7 @@ func (p *rootPlaces) clear() {
 	p.gen++
 	oldChecking := p.checking
 	p.byRoot = nil
+	p.moves = nil
 	p.checking = nil
 	p.mu.Unlock()
 	for _, active := range oldChecking {
@@ -183,30 +276,16 @@ func (p *rootPlaces) runCheck(
 		)
 		p.mu.Lock()
 		stillActive = p.gen == gen && p.checking[cleaned] == check
-		if stillActive && ok {
-			physKey := PhysicalDir(cleanAbs(string(phys)))
-			if physKey != "" {
-				if p.byRoot == nil {
-					p.byRoot = make(map[string]PhysicalDir)
-				}
-				oldPhys = p.byRoot[cleaned]
-				if oldPhys != physKey {
-					p.byRoot[cleaned] = physKey
-					moved = oldPhys != ""
-					newPhys = physKey
+		if stillActive {
+			if ok {
+				physKey := PhysicalDir(cleanAbs(string(phys)))
+				if physKey != "" {
+					oldPhys, moved = p.recordLocked(cleaned, physKey)
+					if moved {
+						newPhys = physKey
+					}
 				}
 			}
-		}
-		p.mu.Unlock()
-
-		// Run onMoved outside p.mu while check stays in p.checking[cleaned], so
-		// callers arriving before invalidation finishes wait on the follower.
-		if stillActive && moved && onMoved != nil {
-			onMoved(cleaned, oldPhys, newPhys)
-		}
-
-		p.mu.Lock()
-		if p.gen == gen && p.checking[cleaned] == check {
 			next = check.next
 			check.next = nil
 			if next != nil {
@@ -214,10 +293,12 @@ func (p *rootPlaces) runCheck(
 			} else {
 				delete(p.checking, cleaned)
 			}
-		} else {
-			stillActive = false
 		}
 		p.mu.Unlock()
+
+		if stillActive && moved && onMoved != nil {
+			onMoved(cleaned, oldPhys, newPhys)
+		}
 
 		check.ok = stillActive && ok
 		close(check.done)

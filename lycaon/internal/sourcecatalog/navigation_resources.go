@@ -103,23 +103,30 @@ func (n *navigationResources) runOpen(gen uint64, path string, call *navOpenCall
 }
 
 func (n *navigationResources) release() {
+	var toClose []*os.Root
 	n.mu.Lock()
-	defer n.mu.Unlock()
 	n.users--
 	if n.users == 0 {
-		n.closeDetachedLocked()
-		if n.retired {
-			n.closeLocked()
+		toClose = n.takeClosingLocked()
+		if n.retired && n.root != nil {
+			toClose = append(toClose, n.root)
+			n.root = nil
 		}
 		close(n.idle)
 	}
-}
-
-func (n *navigationResources) closeDetachedLocked() {
-	for _, r := range n.closing {
+	n.mu.Unlock()
+	for _, r := range toClose {
 		_ = r.Close()
 	}
+}
+
+func (n *navigationResources) takeClosingLocked() []*os.Root {
+	if len(n.closing) == 0 {
+		return nil
+	}
+	closing := n.closing
 	n.closing = nil
+	return closing
 }
 
 // Detach clears the cached root descriptor so the next Acquire opens a fresh
@@ -142,16 +149,10 @@ func (n *navigationResources) Detach() *os.Root {
 	return nil
 }
 
-func (n *navigationResources) closeLocked() {
-	if n.root != nil {
-		_ = n.root.Close()
-	}
-	n.root = nil
-}
-
 func (n *navigationResources) Drain() <-chan struct{} {
+	var toClose []*os.Root
+	var idle <-chan struct{}
 	n.mu.Lock()
-	defer n.mu.Unlock()
 	if !n.retired {
 		n.retired = true
 		n.gen++
@@ -161,10 +162,19 @@ func (n *navigationResources) Drain() <-chan struct{} {
 		}
 	}
 	if n.users == 0 {
-		n.closeLocked()
-		return nil
+		toClose = n.takeClosingLocked()
+		if n.root != nil {
+			toClose = append(toClose, n.root)
+			n.root = nil
+		}
+	} else {
+		idle = n.idle
 	}
-	return n.idle
+	n.mu.Unlock()
+	for _, r := range toClose {
+		_ = r.Close()
+	}
+	return idle
 }
 
 func (n *navigationResources) Retired() bool {

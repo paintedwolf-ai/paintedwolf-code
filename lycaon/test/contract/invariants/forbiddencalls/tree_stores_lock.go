@@ -271,6 +271,35 @@ func funcFullName(fn *types.Func) string {
 	return fn.Pkg().Path() + "." + fn.Name()
 }
 
+func forbiddenIOFuncName(fn *types.Func) (string, bool) {
+	if fn == nil {
+		return "", false
+	}
+	if full := funcFullName(fn); treeStoreForbiddenFuncs[full] {
+		return full, true
+	}
+	if fn.Pkg() == nil || fn.Pkg().Path() != "os" || fn.Name() != "Close" {
+		return "", false
+	}
+	sig, ok := fn.Type().(*types.Signature)
+	if !ok || sig.Recv() == nil {
+		return "", false
+	}
+	recvType := sig.Recv().Type()
+	if ptr, ok := recvType.(*types.Pointer); ok {
+		recvType = ptr.Elem()
+	}
+	if named, ok := recvType.(*types.Named); ok && named.Obj() != nil && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "os" {
+		switch named.Obj().Name() {
+		case "Root":
+			return "(*os.Root).Close", true
+		case "File":
+			return "(*os.File).Close", true
+		}
+	}
+	return "", false
+}
+
 func callTargetFunc(info *types.Info, call *ast.CallExpr) *types.Func {
 	switch fun := call.Fun.(type) {
 	case *ast.SelectorExpr:
@@ -291,8 +320,7 @@ func (g *typedIOGraph) ioChain(fn *types.Func) []string {
 	if fn == nil {
 		return nil
 	}
-	full := funcFullName(fn)
-	if treeStoreForbiddenFuncs[full] {
+	if full, forbidden := forbiddenIOFuncName(fn); forbidden {
 		return []string{full}
 	}
 	if chain, ok := g.memo[fn]; ok {
@@ -350,32 +378,36 @@ func (g *typedIOGraph) ioChain(fn *types.Func) []string {
 	return found
 }
 
-func lockedTypedTreeStoreIOCalls(pkg *invariants.TypedPackage, fn *ast.FuncDecl, cg *typedIOGraph) []treeStoreIOHit {
-	if len(fn.Recv.List[0].Names) == 0 {
-		return nil
+type lockWalker struct {
+	pkg         *invariants.TypedPackage
+	cg          *typedIOGraph
+	lockExpr    string
+	unlockExpr  string
+	muAddr      string
+	deferUnlock bool
+	out         []treeStoreIOHit
+}
+
+func (w *lockWalker) inspectExpr(node ast.Node, locked bool) bool {
+	if node == nil {
+		return locked
 	}
-	recv := fn.Recv.List[0].Names[0].Name
-	lockExpr := recv + ".mu.Lock"
-	unlockExpr := recv + ".mu.Unlock"
-	muAddr := "&" + recv + ".mu"
-	var out []treeStoreIOHit
-	locked, deferUnlock := false, false
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		switch node := n.(type) {
+	ast.Inspect(node, func(n ast.Node) bool {
+		switch expr := n.(type) {
 		case *ast.GoStmt, *ast.FuncLit:
 			return false
 		case *ast.CallExpr:
-			if sel, ok := node.Fun.(*ast.SelectorExpr); ok {
+			if sel, ok := expr.Fun.(*ast.SelectorExpr); ok {
 				q := exprString(sel)
-				if q == lockExpr {
+				if q == w.lockExpr {
 					locked = true
 					return true
 				}
-				if q == unlockExpr {
-					locked = locked && deferUnlock
+				if q == w.unlockExpr {
+					locked = locked && w.deferUnlock
 					return true
 				}
-				if q == "workcount.LockCounted" && len(node.Args) >= 2 && exprString(node.Args[1]) == muAddr {
+				if q == "workcount.LockCounted" && len(expr.Args) >= 2 && exprString(expr.Args[1]) == w.muAddr {
 					locked = true
 					return true
 				}
@@ -383,23 +415,166 @@ func lockedTypedTreeStoreIOCalls(pkg *invariants.TypedPackage, fn *ast.FuncDecl,
 			if !locked {
 				return true
 			}
-			callee := callTargetFunc(pkg.Info, node)
+			callee := callTargetFunc(w.pkg.Info, expr)
 			if callee == nil {
 				return true
 			}
-			if chain := cg.ioChain(callee); len(chain) > 0 {
-				out = append(out, treeStoreIOHit{
-					pos:    node.Pos(),
+			if chain := w.cg.ioChain(callee); len(chain) > 0 {
+				w.out = append(w.out, treeStoreIOHit{
+					pos:    expr.Pos(),
 					target: chain[len(chain)-1],
 					chain:  chain,
 				})
 			}
-		case *ast.DeferStmt:
-			if exprString(node.Call.Fun) == unlockExpr {
-				deferUnlock = true
-			}
 		}
 		return true
 	})
-	return out
+	return locked
+}
+
+func (w *lockWalker) walkStmts(stmts []ast.Stmt, locked bool) (afterLocked bool, terminates bool) {
+	for _, stmt := range stmts {
+		var term bool
+		locked, term = w.walkStmt(stmt, locked)
+		if term {
+			return locked, true
+		}
+	}
+	return locked, false
+}
+
+func (w *lockWalker) walkStmt(stmt ast.Stmt, locked bool) (afterLocked bool, terminates bool) {
+	if stmt == nil {
+		return locked, false
+	}
+	switch s := stmt.(type) {
+	case *ast.BlockStmt:
+		return w.walkStmts(s.List, locked)
+	case *ast.DeferStmt:
+		if exprString(s.Call.Fun) == w.unlockExpr {
+			w.deferUnlock = true
+		}
+		return locked, false
+	case *ast.ReturnStmt:
+		for _, r := range s.Results {
+			locked = w.inspectExpr(r, locked)
+		}
+		return locked, true
+	case *ast.BranchStmt:
+		return locked, s.Tok == token.BREAK || s.Tok == token.CONTINUE || s.Tok == token.GOTO
+	case *ast.IfStmt:
+		if s.Init != nil {
+			locked, _ = w.walkStmt(s.Init, locked)
+		}
+		locked = w.inspectExpr(s.Cond, locked)
+		bodyLocked, bodyTerm := w.walkStmts(s.Body.List, locked)
+		if s.Else == nil {
+			if bodyTerm {
+				return locked, false
+			}
+			return locked || bodyLocked, false
+		}
+		elseLocked, elseTerm := w.walkStmt(s.Else, locked)
+		switch {
+		case bodyTerm && elseTerm:
+			return false, true
+		case bodyTerm:
+			return elseLocked, false
+		case elseTerm:
+			return bodyLocked, false
+		default:
+			return bodyLocked || elseLocked, false
+		}
+	case *ast.SwitchStmt:
+		if s.Init != nil {
+			locked, _ = w.walkStmt(s.Init, locked)
+		}
+		locked = w.inspectExpr(s.Tag, locked)
+		return w.walkSwitchBody(s.Body.List, locked)
+	case *ast.TypeSwitchStmt:
+		if s.Init != nil {
+			locked, _ = w.walkStmt(s.Init, locked)
+		}
+		locked, _ = w.walkStmt(s.Assign, locked)
+		return w.walkSwitchBody(s.Body.List, locked)
+	case *ast.SelectStmt:
+		return w.walkSwitchBody(s.Body.List, locked)
+	case *ast.ForStmt:
+		if s.Init != nil {
+			locked, _ = w.walkStmt(s.Init, locked)
+		}
+		locked = w.inspectExpr(s.Cond, locked)
+		bodyLocked, _ := w.walkStmts(s.Body.List, locked)
+		if s.Post != nil {
+			bodyLocked, _ = w.walkStmt(s.Post, bodyLocked)
+		}
+		return locked || bodyLocked, false
+	case *ast.RangeStmt:
+		locked = w.inspectExpr(s.X, locked)
+		bodyLocked, _ := w.walkStmts(s.Body.List, locked)
+		return locked || bodyLocked, false
+	case *ast.LabeledStmt:
+		return w.walkStmt(s.Stmt, locked)
+	case *ast.GoStmt:
+		return locked, false
+	default:
+		return w.inspectExpr(s, locked), false
+	}
+}
+
+func (w *lockWalker) walkSwitchBody(clauses []ast.Stmt, locked bool) (bool, bool) {
+	hasDefault := false
+	allTerm := true
+	anyLocked := false
+	for _, raw := range clauses {
+		var body []ast.Stmt
+		caseLocked := locked
+		switch c := raw.(type) {
+		case *ast.CaseClause:
+			if len(c.List) == 0 {
+				hasDefault = true
+			}
+			for _, expr := range c.List {
+				caseLocked = w.inspectExpr(expr, caseLocked)
+			}
+			body = c.Body
+		case *ast.CommClause:
+			if c.Comm == nil {
+				hasDefault = true
+			} else {
+				caseLocked, _ = w.walkStmt(c.Comm, caseLocked)
+			}
+			body = c.Body
+		}
+		after, term := w.walkStmts(body, caseLocked)
+		if !term {
+			allTerm = false
+			if after {
+				anyLocked = true
+			}
+		}
+	}
+	if hasDefault && allTerm {
+		return false, true
+	}
+	if !hasDefault && locked {
+		anyLocked = true
+	}
+	return anyLocked, false
+}
+
+func lockedTypedTreeStoreIOCalls(pkg *invariants.TypedPackage, fn *ast.FuncDecl, cg *typedIOGraph) []treeStoreIOHit {
+	if len(fn.Recv.List[0].Names) == 0 {
+		return nil
+	}
+	recv := fn.Recv.List[0].Names[0].Name
+	w := &lockWalker{
+		pkg:        pkg,
+		cg:         cg,
+		lockExpr:   recv + ".mu.Lock",
+		unlockExpr: recv + ".mu.Unlock",
+		muAddr:     "&" + recv + ".mu",
+	}
+	w.walkStmts(fn.Body.List, false)
+	return w.out
 }

@@ -201,22 +201,59 @@ func (c *Catalog) markRootStale(rootPath string, advanceRevision bool, paths ...
 // entryOverheadBytes estimates each entry and child-index slot.
 const entryOverheadBytes = 128
 
-func (c *Catalog) evictLocked(keep string) {
-	c.trimPoolLocked(keep, true, c.scopedLimit)
-	c.trimPoolLocked(keep, false, c.rootLimit)
-	if c.byteBudget <= 0 {
-		return
-	}
-	for c.retainedBytesLocked() > c.byteBudget {
-		if !c.evictOldestLocked(keep, scopedOnly) && !c.evictOldestLocked(keep, anyPool) {
-			return
+func (c *Catalog) evictLocked(keep string) []string {
+	var evicted []string
+	evicted = append(evicted, c.trimPoolLocked(keep, true, c.scopedLimit)...)
+	evicted = append(evicted, c.trimPoolLocked(keep, false, c.rootLimit)...)
+	if c.byteBudget > 0 {
+		for c.retainedBytesLocked() > c.byteBudget {
+			if paths, ok := c.evictOldestLocked(keep, scopedOnly); ok {
+				evicted = append(evicted, paths...)
+				continue
+			}
+			if paths, ok := c.evictOldestLocked(keep, anyPool); ok {
+				evicted = append(evicted, paths...)
+				continue
+			}
+			break
 		}
 	}
+	return c.unusedEvictedPathsLocked(evicted)
 }
 
-func (c *Catalog) trimPoolLocked(keep string, scoped bool, limit int) {
+func (c *Catalog) unusedEvictedPathsLocked(candidates []string) []string {
+	if len(candidates) == 0 {
+		return nil
+	}
+	inUse := make(map[string]struct{}, len(c.records))
+	for _, rec := range c.records {
+		for _, r := range rec.roots {
+			inUse[cleanAbs(r.Path)] = struct{}{}
+			inUse[cleanAbs(r.watchRoot())] = struct{}{}
+		}
+	}
+	var unused []string
+	seen := make(map[string]struct{}, len(candidates))
+	for _, p := range candidates {
+		cleaned := cleanAbs(p)
+		if cleaned == "" {
+			continue
+		}
+		if _, ok := inUse[cleaned]; ok {
+			continue
+		}
+		if _, ok := seen[cleaned]; ok {
+			continue
+		}
+		seen[cleaned] = struct{}{}
+		unused = append(unused, cleaned)
+	}
+	return unused
+}
+
+func (c *Catalog) trimPoolLocked(keep string, scoped bool, limit int) []string {
 	if limit <= 0 {
-		return
+		return nil
 	}
 	pool := func() int {
 		count := 0
@@ -227,11 +264,15 @@ func (c *Catalog) trimPoolLocked(keep string, scoped bool, limit int) {
 		}
 		return count
 	}
+	var evicted []string
 	for pool() > limit {
-		if !c.evictOldestLocked(keep, poolFilter{match: true, scoped: scoped}) {
-			return
+		paths, ok := c.evictOldestLocked(keep, poolFilter{match: true, scoped: scoped})
+		if !ok {
+			return evicted
 		}
+		evicted = append(evicted, paths...)
 	}
+	return evicted
 }
 
 type poolFilter struct {
@@ -244,7 +285,7 @@ var (
 	scopedOnly = poolFilter{match: true, scoped: true}
 )
 
-func (c *Catalog) evictOldestLocked(keep string, filter poolFilter) bool {
+func (c *Catalog) evictOldestLocked(keep string, filter poolFilter) ([]string, bool) {
 	var oldestKey string
 	var oldest time.Time
 	for key, rec := range c.records {
@@ -259,10 +300,18 @@ func (c *Catalog) evictOldestLocked(keep string, filter poolFilter) bool {
 		}
 	}
 	if oldestKey == "" {
-		return false
+		return nil, false
+	}
+	rec := c.records[oldestKey]
+	var paths []string
+	for _, r := range rec.roots {
+		paths = append(paths, r.Path)
+		if w := r.watchRoot(); w != r.Path {
+			paths = append(paths, w)
+		}
 	}
 	delete(c.records, oldestKey)
-	return true
+	return paths, true
 }
 
 func (c *Catalog) retainedBytesLocked() int64 {

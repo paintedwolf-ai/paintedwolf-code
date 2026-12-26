@@ -82,11 +82,14 @@ func (m *Manager) Warm(
 			}
 			defer release()
 		}
+		if m.host.ResolveRoot != nil {
+			m.host.ResolveRoot(store.rootPath)
+		}
 		run(runCtx)
 	}()
 }
 
-func checkWarmOnlyEarly(store *Store, req Query, parserVersion string) (DeclarationResult, bool) {
+func (m *Manager) checkWarmOnlyEarly(store *Store, req Query, parserVersion string) (DeclarationResult, bool) {
 	if !req.WarmOnly {
 		return DeclarationResult{}, false
 	}
@@ -97,6 +100,16 @@ func checkWarmOnlyEarly(store *Store, req Query, parserVersion string) (Declarat
 			IncompleteReasons: []IncompleteReason{ReasonWarming},
 			ParserVersion:     parserVersion,
 		}, true
+	}
+	if m != nil && m.host.RootPlace != nil {
+		if known, _ := m.host.RootPlace(store.rootPath); !known {
+			return DeclarationResult{
+				Rows:              []DeclarationRow{},
+				Incomplete:        true,
+				IncompleteReasons: []IncompleteReason{ReasonUncovered},
+				ParserVersion:     parserVersion,
+			}, true
+		}
 	}
 	if _, statErr := os.Stat(store.file); errors.Is(statErr, os.ErrNotExist) {
 		return DeclarationResult{
@@ -140,7 +153,7 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 	if parserVersion == "" {
 		parserVersion = "v1"
 	}
-	if res, stop := checkWarmOnlyEarly(store, req, parserVersion); stop {
+	if res, stop := m.checkWarmOnlyEarly(store, req, parserVersion); stop {
 		return res, nil
 	}
 
@@ -178,7 +191,10 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		}
 	}
 
-	proof := currentProof(ctx, req, cleanIdx)
+	if !req.WarmOnly && m.host.ResolveRoot != nil {
+		m.host.ResolveRoot(store.rootPath)
+	}
+	proof := m.currentProof(ctx, req, cleanIdx)
 	if seq, ok := store.matchesCoverage(proof, meta, req); ok {
 		res, err := finalizeResult(ctx, db, store, req, extractor, parserVersion, meta.revision, meta.totalFiles, subtree, drafts, draftPaths, nil, nil, false, nil, 0, 0, true, m.pathAllowed)
 		if err != nil {
@@ -299,7 +315,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		if catalogClean {
 			complete = (req.Admits == nil && req.AdmitsDir == nil) || len(admittedSet) == len(broadSet)
 		}
-		if complete && currentProof(ctx, req, cleanIdx) == proof {
+		if complete && m.currentProof(ctx, req, cleanIdx) == proof {
 			store.recordCoverage(coverageSnapshot{
 				proof: proof, parserVersion: parserVersion, revision: revision, verifiedSeq: dirty.seq,
 				verifiedScope: req.Scope.Mask(),
@@ -695,7 +711,7 @@ func overlayDrafts(
 func (m *Manager) revalidateCoverage(ctx context.Context, db *sql.DB, store *Store, req Query, idx CleanIndex, proof coverageProof, meta metaRecord, seq uint64) bool {
 	current, err := readMeta(ctx, db)
 	if err != nil || current.parserVersion != meta.parserVersion || current.revision != meta.revision ||
-		currentProof(ctx, req, idx) != proof || m.isRootFenced(req.ProjectID, store.rootPath) {
+		m.currentProof(ctx, req, idx) != proof || m.isRootFenced(req.ProjectID, store.rootPath) {
 		return false
 	}
 	verified, ok := store.matchesCoverage(proof, current, req)

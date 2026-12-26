@@ -66,6 +66,7 @@ type storeCore struct {
 	root      Root
 	// places points to TreeStores.places, the single owner of resolved physical directories.
 	places *rootPlaces
+	place  placeStamp
 	file   string
 	status TreeStatus
 	// loading is open while the first opener reads the store's file.
@@ -372,7 +373,7 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, trees
 	// A settled pass still running its tail picks up the request before it exits.
 	// While a change is on its way its paths are not known here yet; its delivery
 	// brings them, so the whole tree is not read for it.
-	if !core.publishingLocked() && core.status.State == StateReady && !repochange.EpochCurrentByKey(core.rootKey(), core.epoch) && len(core.dirty) == 0 && !core.awaitingLocked() {
+	if !core.publishingLocked() && core.status.State == StateReady && (!repochange.EpochCurrentByKey(core.rootKey(), core.epoch) || core.place != core.places.rootMoveCounts(core.root)) && len(core.dirty) == 0 && !core.awaitingLocked() {
 		core.full = true
 	}
 	// Incomplete watcher coverage requires periodic reconciliation.
@@ -495,7 +496,16 @@ func refreshStore(ctx context.Context, s projectionStore, trees *TreeStores, epo
 				core.mu.Unlock()
 				index.stores.notifyCoverage(start)
 			}
+			place := trees.places.rootMoveCounts(core.root)
 			err = s.reconcile(ctx, epoch)
+			if err == nil {
+				core.mu.Lock()
+				core.place = place
+				if place != trees.places.rootMoveCounts(core.root) {
+					core.full = true
+				}
+				core.mu.Unlock()
+			}
 		}
 		core.mu.Lock()
 		if err == nil && ctx.Err() == nil && (core.full || len(core.dirty) > 0) {
