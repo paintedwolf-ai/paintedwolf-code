@@ -105,13 +105,22 @@ func (tree *promotionTree) matches(plan *stageManifest, state *stageState, compl
 	return nil
 }
 
-func (tree *promotionTree) remove(nonce string) error {
+type survivingFolder struct {
+	path, identity string
+}
+
+func (tree *promotionTree) remove(other survivingFolder, nonce string) error {
 	entries := make(map[string]fseffect.TreeEntry, len(tree.Entries))
 	for _, entry := range tree.Entries {
 		entries[entry.Rel] = entry
 	}
 	entries["."] = fseffect.TreeEntry{Rel: ".", Kind: "dir", Mode: tree.RootMode}
 	removal := fseffect.TreeRemoval{Entries: entries, Nonce: nonce}
+	if len(tree.Entries) != 0 {
+		if err := other.verify(tree.identity); err != nil {
+			return fmt.Errorf("cannot confirm another copy at %s: %w", other.path, err)
+		}
+	}
 	return removal.Remove(fseffect.PathLocation(tree.StagePath), tree.identity)
 }
 
@@ -120,15 +129,16 @@ func (tree *promotionTree) verifyRemoval(p *Promotion) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	plan, err := loadStageManifest(p)
+	if err != nil {
+		return err
+	}
+	tree.SourceID = plan.SourceID
 	if p.ManifestSHA256 != "" && (state == nil || !state.Removing) {
 		if tree.digest != p.ManifestSHA256 {
 			return errPreparedCopyChanged
 		}
 		return nil
-	}
-	plan, err := loadStageManifest(p)
-	if err != nil {
-		return err
 	}
 	return tree.matches(plan, state, false)
 }
@@ -159,16 +169,13 @@ func (e *PromotionEngine) removePreparedCopy(ctx context.Context, p *Promotion) 
 	if err := writeStageJSON(p, stageStateFilename, state, e.stageHooks); err != nil {
 		return err
 	}
-	if err := tree.requireOriginal(p.SourcePath); err != nil {
-		return err
-	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if e.stageHooks != nil && e.stageHooks.removeTree != nil {
 		return e.stageHooks.removeTree(p.StagePath)
 	}
-	if err := tree.remove(state.TempName); err != nil {
+	if err := tree.remove(survivingFolder{p.SourcePath, tree.SourceID}, state.TempName); err != nil {
 		if errors.Is(err, fseffect.ErrPostcondition) {
 			markStageRemovalRefused(p, e.stageHooks)
 		}
@@ -178,17 +185,18 @@ func (e *PromotionEngine) removePreparedCopy(ctx context.Context, p *Promotion) 
 	return nil
 }
 
-func (tree *promotionTree) requireOriginal(path string) error {
+func (other survivingFolder) verify(removing string) error {
+	path := other.path
 	info, err := os.Lstat(path)
 	if err != nil {
-		return fmt.Errorf("inspect original draft: %w", err)
+		return fmt.Errorf("inspect folder: %w", err)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("original draft is not a folder")
+		return fmt.Errorf("not a directory")
 	}
 	dir, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("open original draft: %w", err)
+		return fmt.Errorf("open folder: %w", err)
 	}
 	defer func() { _ = dir.Close() }()
 	opened, err := dir.Stat()
@@ -199,15 +207,15 @@ func (tree *promotionTree) requireOriginal(path string) error {
 	if err != nil {
 		return err
 	}
-	if !os.SameFile(info, opened) || id == tree.identity {
-		return fmt.Errorf("original draft is not an independent folder")
+	if !os.SameFile(info, opened) || id == removing || !fspath.SameEntryAcrossRestart(other.identity, id) {
+		return fmt.Errorf("folder is not an independent folder")
 	}
 	names, err := dir.Readdirnames(1)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return fmt.Errorf("read original draft: %w", err)
+		return fmt.Errorf("read folder: %w", err)
 	}
-	if len(names) == 0 && len(tree.Entries) != 0 {
-		return fmt.Errorf("original draft is empty, preserved prepared copy at %s", tree.StagePath)
+	if len(names) == 0 {
+		return errors.New("folder is empty")
 	}
 	return nil
 }

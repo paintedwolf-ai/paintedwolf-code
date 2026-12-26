@@ -301,14 +301,14 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 	if err := e.restoreDestinationAfterInterruptedStage(promotion); err != nil {
 		return err
 	}
-	entries, rootMode, plannedSourceDigest, err := workspace.PlanTreeExact(ctx, promotion.SourcePath)
+	source, err := inspectPromotionTree(ctx, promotion.SourcePath)
 	if err != nil {
 		return fmt.Errorf("plan draft workspace: %w", err)
 	}
 	if err := e.removePreparedCopy(ctx, promotion); err != nil {
 		return err
 	}
-	manifest, state, recorder, err := recordStagePlan(promotion, entries, rootMode, e.stageHooks)
+	manifest, state, recorder, err := recordStagePlan(promotion, source, e.stageHooks)
 	if err != nil {
 		return err
 	}
@@ -332,7 +332,7 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 	if err != nil {
 		return fmt.Errorf("hash draft workspace: %w", err)
 	}
-	if sourceDigest != plannedSourceDigest {
+	if sourceDigest != source.digest {
 		return fmt.Errorf("draft workspace changed while it was staged")
 	}
 	if err := e.files.FlushTree(ctx, promotion.StagePath); err != nil {
@@ -344,9 +344,6 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 	_, err = e.registry.AdvancePromotion(
 		ctx, promotion.ProjectID, PromotionQueued, PromotionStaged, sourceDigest, digest, PromotionRecoveryNone,
 	)
-	if err == nil {
-		clearStageRecord(promotion)
-	}
 	return wrapPromotionStoreError("advance promotion to staged", err)
 }
 
@@ -450,6 +447,7 @@ func (e *PromotionEngine) cleanup(ctx context.Context, promotion *Promotion) (*P
 	if !ok || root.Kind != RootKindAttached || !SamePath(root.Path, promotion.DestinationPath) {
 		return nil, fmt.Errorf("committed promotion root does not match destination")
 	}
+	clearStageRecord(promotion)
 	if err := removePromotedDraft(ctx, promotion); err != nil {
 		return nil, err
 	}
@@ -483,9 +481,6 @@ func removePromotedDraft(ctx context.Context, promotion *Promotion) error {
 	if movedGone && sourceGone {
 		return nil
 	}
-	if err := requireInstalledFolder(promotion); err != nil {
-		return fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
-	}
 	if !movedGone {
 		gone, err := removeUnchangedDraft(ctx, promotion, moved)
 		if err != nil || !gone || sourceGone {
@@ -508,27 +503,6 @@ func removePromotedDraft(ctx context.Context, promotion *Promotion) error {
 	return err
 }
 
-// requireInstalledFolder refuses unless the folder the save installed is there
-// with something in it. Until then the draft may be the only copy. On a file
-// system that numbers its folders anew at each mount, the draft stays.
-func requireInstalledFolder(promotion *Promotion) error {
-	identity, err := fspath.EntryIdentity(promotion.DestinationPath)
-	if err != nil {
-		return fmt.Errorf("identify saved folder: %w", err)
-	}
-	if !fspath.SameEntryAcrossRestart(promotion.DestinationIdentity, identity) {
-		return fmt.Errorf("another entry is in place of the saved folder %s", promotion.DestinationPath)
-	}
-	empty, err := dirIsEmpty(promotion.DestinationPath)
-	if err != nil {
-		return fmt.Errorf("read saved folder: %w", err)
-	}
-	if empty {
-		return fmt.Errorf("saved folder %s was emptied", promotion.DestinationPath)
-	}
-	return nil
-}
-
 func removeUnchangedDraft(ctx context.Context, promotion *Promotion, path string) (bool, error) {
 	dataDir := filepath.Dir(filepath.Dir(promotion.SourcePath))
 	lock := bloblifecycle.ForDevice(dataDir)
@@ -545,7 +519,7 @@ func removeUnchangedDraft(ctx context.Context, promotion *Promotion, path string
 	if tree.digest != promotion.SourceSHA256 {
 		return false, nil
 	}
-	if err := tree.remove(""); err != nil {
+	if err := tree.remove(survivingFolder{promotion.DestinationPath, promotion.DestinationIdentity}, ""); err != nil {
 		if errors.Is(err, fseffect.ErrPostcondition) {
 			return false, nil
 		}
