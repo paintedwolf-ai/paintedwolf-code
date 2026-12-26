@@ -373,9 +373,9 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool
 		if choice.Facts.PreparationKind == adapter.PreparationMounted {
 			req.BackingDir = recoveredBacking(runtimeDir, viewID)
 		}
-		result, _, err := m.RebuildWorkerWorkspaceFromCheckpoint(ctx, root, coord, recovery.RecoverRequest{
+		result, _, err := m.RebuildWorkerWorkspaceFromCheckpoint(ctx, root, coord, choice, recovery.RecoverRequest{
 			WorkerID: jobID, ExpectedTaskID: journal.TaskID, ExpectedProjectID: journal.ProjectID, NewViewID: viewID,
-			Adapter: choice.Adapter, PrepareReq: req,
+			PrepareReq: req,
 		})
 		if errors.As(err, &overrun) && choice.CopyBudget != nil {
 			continue
@@ -385,15 +385,6 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool
 		}
 		if result == nil || result.PreparedView == nil {
 			return true, nil
-		}
-		m.recordBranchViews(root, choice, result.PreparedView)
-		if err := markSnapshotCompleteWithClaim(root, choice, result.PreparedView, "", result.ParentCheckpointIDs, nil); err != nil {
-			return false, err
-		}
-		if journal.LastPublishedCheckpointID != "" {
-			if err := recordBranchCheckpoint(root, coord.CheckpointStore(), journal.LastPublishedCheckpointID); err != nil {
-				return false, err
-			}
 		}
 		if choice.Facts.PreparationKind == adapter.PreparationMounted {
 			if err := m.adoptRecoveredMountedView(ctx, root, jobID, journal.ProjectID, result.ParentCheckpointIDs, choice.Adapter, result.PreparedView); err != nil {

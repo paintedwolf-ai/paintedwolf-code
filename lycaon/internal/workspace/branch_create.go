@@ -301,7 +301,7 @@ func forgetSettledBranchClaim(branchRoot string) {
 func (m *Manager) createBranchSkeleton(
 	ctx context.Context,
 	branchRoot string,
-	layout SandboxLayout,
+	meta JobMeta,
 	jobID string,
 ) (*Binding, error) {
 	if err := m.checkFolder(ctx, branchRoot); err != nil {
@@ -327,13 +327,12 @@ func (m *Manager) createBranchSkeleton(
 	if err != nil {
 		return nil, err
 	}
-	meta := jobMetaFromLayout(layout)
 	meta.Preparing = identity
 	if err := WriteJobMeta(metaDir, meta); err != nil {
 		return nil, errors.Join(err, os.Remove(branchRoot))
 	}
-	if len(layout.Roots) > 1 {
-		for _, root := range layout.Roots {
+	if len(meta.Roots) > 1 {
+		for _, root := range meta.Roots {
 			dir, err := projectroot.BranchDirForID(root.ID)
 			if err != nil {
 				return nil, err
