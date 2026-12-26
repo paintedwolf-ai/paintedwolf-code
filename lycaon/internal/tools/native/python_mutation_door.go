@@ -252,7 +252,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 	to := d.mutationTargetFor(root, req.Target.RelPath)
 	if req.LogicalSource != nil {
 		logicalFrom := d.mutationTargetFor(root, req.LogicalSource.RelPath)
-		if err := renameAgentEntryWithLogicalSource(ctx, d.tctx, from, to, logicalFrom); err != nil {
+		if err := renameAgentEntryWithLogicalSource(ctx, d.tctx, from, to, logicalFrom, req.SourceBaseRevision.EntryIdentity); err != nil {
 			return pythondocuments.PublishResult{}, err
 		}
 	} else if err := renameAgentEntry(ctx, d.tctx, from, to, 0, nil, nil); err != nil {
@@ -314,7 +314,45 @@ func checkHeldTargetRevision(
 			ActualRevision:   "exists",
 		}
 	}
-	if info.IsDir() || base.DiskSHA256 == "" {
+	if info.IsDir() {
+		if base.BackingIdentity != "" {
+			dev, ino, ok := fspath.StatDevIno(info)
+			if !ok {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity() + "|id=" + base.BackingIdentity,
+					ActualRevision:   "id=unavailable",
+				}
+			}
+			actualID := strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
+			if actualID != base.BackingIdentity {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity() + "|id=" + base.BackingIdentity,
+					ActualRevision:   "id=" + actualID,
+				}
+			}
+		}
+		if base.EntryIdentity != "" {
+			actualEntry, err := fspath.EntryIdentity(abs)
+			if err != nil {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity() + "|entry=" + base.EntryIdentity,
+					ActualRevision:   "entry=unavailable",
+				}
+			}
+			if actualEntry != base.EntryIdentity {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity() + "|entry=" + base.EntryIdentity,
+					ActualRevision:   "entry=" + actualEntry,
+				}
+			}
+		}
+		return nil
+	}
+	if base.DiskSHA256 == "" {
 		return nil
 	}
 	f, err := current.Open()
@@ -377,7 +415,45 @@ func checkLocationRevision(
 			ActualRevision:   "exists",
 		}
 	}
-	if info.IsDir() || base.DiskSHA256 == "" {
+	if info.IsDir() {
+		if base.BackingIdentity != "" {
+			dev, ino, ok := fspath.StatDevIno(info)
+			if !ok {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity() + "|id=" + base.BackingIdentity,
+					ActualRevision:   "id=unavailable",
+				}
+			}
+			actualID := strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
+			if actualID != base.BackingIdentity {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity() + "|id=" + base.BackingIdentity,
+					ActualRevision:   "id=" + actualID,
+				}
+			}
+		}
+		if base.EntryIdentity != "" {
+			actualEntry, err := fspath.EntryIdentity(abs)
+			if err != nil {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity() + "|entry=" + base.EntryIdentity,
+					ActualRevision:   "entry=unavailable",
+				}
+			}
+			if actualEntry != base.EntryIdentity {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity() + "|entry=" + base.EntryIdentity,
+					ActualRevision:   "entry=" + actualEntry,
+				}
+			}
+		}
+		return nil
+	}
+	if base.DiskSHA256 == "" {
 		return nil
 	}
 	if info.Mode()&os.ModeSymlink != 0 {

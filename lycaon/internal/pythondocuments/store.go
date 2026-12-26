@@ -51,6 +51,7 @@ type DocumentRevision struct {
 	DocumentRevision string `json:"document_revision,omitempty"`
 	DiskSHA256       string `json:"disk_sha256,omitempty"`
 	BackingIdentity  string `json:"backing_identity,omitempty"`
+	EntryIdentity    string `json:"entry_identity,omitempty"`
 	ModTimeUnixNano  int64  `json:"mod_time_unix_nano,omitempty"`
 	HasModTime       bool   `json:"has_mod_time,omitempty"`
 	Absent           bool   `json:"absent,omitempty"`
@@ -154,6 +155,14 @@ type DocumentSnapshot struct {
 	Inode      uint64
 }
 
+// PublishTargetCheck pairs a target with its pinned base revision so cyclic
+// staging writes can verify every real target (including open editor drafts)
+// before creating an interim file on disk.
+type PublishTargetCheck struct {
+	Target       pythonruntime.CanonicalTarget
+	BaseRevision DocumentRevision
+}
+
 // PublishWriteRequest publishes a created or updated file through the host
 // write door against its canonical earliest-base revision.
 type PublishWriteRequest struct {
@@ -164,6 +173,7 @@ type PublishWriteRequest struct {
 	Create          bool
 	ReplaceMode     bool
 	InternalStaging bool
+	PreChecks       []PublishTargetCheck
 }
 
 // PublishDeleteRequest removes an existing file or directory through the host

@@ -18,6 +18,7 @@ type plannedStep struct {
 	stagingFor         *pythonruntime.CanonicalTarget // non-nil on staging create/move: whose content is held
 	logicalSource      *pythonruntime.CanonicalTarget // non-nil when Source is staging: logical PreviousTarget
 	cycleReviewMoves   []PublishMovePair              // non-empty on dir/symlink cycle step 0: real moves to review first
+	preChecks          []PublishTargetCheck           // non-empty on file cycle step 0: targets to verify before staging
 }
 
 type originTiming uint8

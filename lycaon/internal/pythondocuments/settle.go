@@ -12,11 +12,12 @@ import (
 )
 
 type liveStagingState struct {
-	step         plannedStep
-	baseRev      DocumentRevision
-	committed    DocumentRevision
-	bytesWritten int64
-	parentOpID   string
+	step              plannedStep
+	baseRev           DocumentRevision
+	committed         DocumentRevision
+	bytesWritten      int64
+	parentOpID        string
+	firstRealReplaced bool
 }
 
 type survivingMutation struct {
@@ -114,6 +115,15 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 			parentOpID = m.parentOpID
 		}
 		if err != nil {
+			if activeStaging != nil && !activeStaging.firstRealReplaced && !activeStaging.step.isDir {
+				if _, rmErr := a.store.PublishDelete(ctx, PublishDeleteRequest{
+					Target:          activeStaging.step.target,
+					BaseRevision:    activeStaging.committed,
+					InternalStaging: true,
+				}); rmErr == nil {
+					activeStaging = nil
+				}
+			}
 			err = recordSettleStepFailure(a, report, activeStaging, m, res, baseRev, parentOpID, err)
 			return report, err
 		}
@@ -134,8 +144,12 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 				activeStaging = nil
 			}
 		} else {
-			if activeStaging != nil && m.source != nil && a.canonicalKey(*m.source) == activeStaging.step.key {
-				activeStaging = nil
+			if activeStaging != nil {
+				if m.source != nil && a.canonicalKey(*m.source) == activeStaging.step.key {
+					activeStaging = nil
+				} else {
+					activeStaging.firstRealReplaced = true
+				}
 			}
 			reportedMut := m
 			if step.logicalSource != nil {
@@ -243,6 +257,7 @@ func (a *OverlayAdapter) publishPlannedStep(ctx context.Context, step plannedSte
 			Create:          m.op == pythonruntime.WorkspaceCreate,
 			ReplaceMode:     m.replaceMode,
 			InternalStaging: step.internalStaging,
+			PreChecks:       step.preChecks,
 		})
 		return res, baseRev, err
 	case pythonruntime.WorkspaceDelete:

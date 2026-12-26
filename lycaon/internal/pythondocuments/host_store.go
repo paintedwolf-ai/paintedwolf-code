@@ -127,6 +127,7 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 	if lstatErr == nil {
 		dev, ino, backingID, atime := statBackingMeta(linfo)
 		if linfo.IsDir() {
+			entryID, _ := fspath.EntryIdentity(abs)
 			return DocumentSnapshot{
 				Target:     target,
 				Mode:       linfo.Mode(),
@@ -140,6 +141,7 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 					Branch:          target.Branch,
 					DocumentID:      target.DocumentID,
 					BackingIdentity: backingID,
+					EntryIdentity:   entryID,
 					ModTimeUnixNano: linfo.ModTime().UnixNano(),
 					HasModTime:      true,
 				},
@@ -150,6 +152,7 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 			if lerr != nil {
 				return DocumentSnapshot{Target: target}, mapOSErrno(lerr)
 			}
+			entryID, _ := fspath.EntryIdentity(abs)
 			return DocumentSnapshot{
 				Target:     target,
 				Mode:       linfo.Mode(),
@@ -165,6 +168,7 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 					DocumentID:      target.DocumentID,
 					DiskSHA256:      SHA256Hex([]byte(linkTarget)),
 					BackingIdentity: backingID,
+					EntryIdentity:   entryID,
 					ModTimeUnixNano: linfo.ModTime().UnixNano(),
 					HasModTime:      true,
 				},
@@ -382,8 +386,15 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 			return PublishResult{}, err
 		}
 	}
+	if req.InternalStaging && len(req.PreChecks) > 0 {
+		for _, chk := range req.PreChecks {
+			if c := s.verifyPreCheck(ctx, chk.Target, chk.BaseRevision); c != nil {
+				return PublishResult{Conflict: c}, &RevisionConflictError{Conflict: *c}
+			}
+		}
+	}
 	rel := cleanRelPath(req.Target.RelPath)
-	if s.editor != nil {
+	if s.editor != nil && !req.InternalStaging {
 		rev, handled, err := s.editor.PublishDraft(ctx, req.Target.RootID, req.Target.Branch, rel, req.BaseRevision, req.Bytes)
 		if err != nil {
 			var conflictErr *RevisionConflictError
@@ -404,6 +415,35 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 		return PublishResult{}, ErrMutationDoorUnavailable
 	}
 	return s.door.ApplyFile(ctx, req)
+}
+
+func (s *HostDocumentStore) verifyPreCheck(ctx context.Context, target pythonruntime.CanonicalTarget, base DocumentRevision) *pythonruntime.RevisionConflict {
+	snap, errno := s.ReadDocument(ctx, target)
+	if errno == pythonruntime.ErrnoENOENT {
+		if base.Absent {
+			return nil
+		}
+		return &pythonruntime.RevisionConflict{
+			Target:           target,
+			ExpectedRevision: base.Identity(),
+			ActualRevision:   "absent",
+		}
+	}
+	if errno != pythonruntime.ErrnoSuccess {
+		return &pythonruntime.RevisionConflict{
+			Target:           target,
+			ExpectedRevision: base.Identity(),
+			ActualRevision:   fmt.Sprintf("read-error:%v", errno),
+		}
+	}
+	if !snap.Revision.Matches(base) {
+		return &pythonruntime.RevisionConflict{
+			Target:           target,
+			ExpectedRevision: base.Identity(),
+			ActualRevision:   snap.Revision.Identity(),
+		}
+	}
+	return nil
 }
 
 func (s *HostDocumentStore) PublishDelete(ctx context.Context, req PublishDeleteRequest) (PublishResult, error) {

@@ -110,9 +110,13 @@ func (d *PythonMutationDoor) renameStagingPath(ctx context.Context, root pythond
 	}
 	from := d.mutationTargetFor(root, req.Source.RelPath)
 	to := d.mutationTargetFor(root, req.Target.RelPath)
-	identity, err := fspath.EntryIdentity(from.Abs)
-	if err != nil {
-		return pythondocuments.PublishResult{}, err
+	identity := req.SourceBaseRevision.EntryIdentity
+	if identity == "" {
+		var err error
+		identity, err = fspath.EntryIdentity(from.Abs)
+		if err != nil {
+			return pythondocuments.PublishResult{}, err
+		}
 	}
 	if err := fseffect.RelocateGuarded(from.Location, to.Location, identity); err != nil {
 		return pythondocuments.PublishResult{}, err
@@ -120,10 +124,14 @@ func (d *PythonMutationDoor) renameStagingPath(ctx context.Context, root pythond
 	return movedPublishResult(req.Target, to)
 }
 
-func renameAgentEntryWithLogicalSource(ctx context.Context, tctx tools.ToolContext, from, to, logicalFrom mutationTarget) error {
-	identity, err := fspath.EntryIdentity(from.Abs)
-	if err != nil {
-		return err
+func renameAgentEntryWithLogicalSource(ctx context.Context, tctx tools.ToolContext, from, to, logicalFrom mutationTarget, expectedIdentity string) error {
+	identity := expectedIdentity
+	if identity == "" {
+		var err error
+		identity, err = fspath.EntryIdentity(from.Abs)
+		if err != nil {
+			return err
+		}
 	}
 	after, err := captureAgentFileAt(from.Location, ctx, nil, true)
 	if err != nil {
@@ -192,6 +200,7 @@ func checkSymlinkLocationRevision(
 func movedPublishResult(target pythonruntime.CanonicalTarget, to mutationTarget) (pythondocuments.PublishResult, error) {
 	if info, statErr := os.Lstat(to.Abs); statErr == nil {
 		backingID, modNano, hasMod := observeBackingMeta(to.Abs)
+		entryID, _ := fspath.EntryIdentity(to.Abs)
 		if info.IsDir() {
 			return pythondocuments.PublishResult{
 				CommittedRevision: pythondocuments.DocumentRevision{
@@ -200,6 +209,7 @@ func movedPublishResult(target pythonruntime.CanonicalTarget, to mutationTarget)
 					DocumentID:       target.DocumentID,
 					DocumentRevision: "dir:moved",
 					BackingIdentity:  backingID,
+					EntryIdentity:    entryID,
 					ModTimeUnixNano:  modNano,
 					HasModTime:       hasMod,
 				},
@@ -219,6 +229,7 @@ func movedPublishResult(target pythonruntime.CanonicalTarget, to mutationTarget)
 					DocumentRevision: "symlink:" + sha,
 					DiskSHA256:       sha,
 					BackingIdentity:  backingID,
+					EntryIdentity:    entryID,
 					ModTimeUnixNano:  modNano,
 					HasModTime:       hasMod,
 				},

@@ -2093,3 +2093,140 @@ func TestPythonMutationDoorExhaustiveShortPrograms(t *testing.T) {
 	}
 	t.Logf("exhaustive short programs: %d programs verified in %v", totalPrograms, time.Since(start))
 }
+
+func TestPythonMutationDoorSwapOpenFilesPreCheckAndReplacedFolder(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("swap of two open files edited before settle conflicts without leaving staging file", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("saved-A\n"), 0o644))
+		testutil.FailErr(t, "write b.txt", os.WriteFile(filepath.Join(dir, "b.txt"), []byte("saved-B\n"), 0o644))
+
+		editor := newFakeEditorBridge(map[string]pythondocuments.EditorDraftSnapshot{
+			"a.txt": {DocumentID: "doc-a", Revision: "rev-1", Bytes: []byte("unsaved-A\n"), Unsaved: true},
+			"b.txt": {DocumentID: "doc-b", Revision: "rev-1", Bytes: []byte("unsaved-B\n"), Unsaved: true},
+		})
+		overlay := newTestPythonOverlayWithDeps(t, dir, provenanceCtx(dir, &fakeSourceLedger{}), editor, nil)
+		for _, pair := range [][2]string{{"a.txt", "tmp"}, {"b.txt", "a.txt"}, {"tmp", "b.txt"}} {
+			if errno := overlay.Rename(ctx, pair[0], pair[1]); errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("rename %s->%s: %v", pair[0], pair[1], errno)
+			}
+		}
+
+		// User types in a.txt in the editor before Settle.
+		editor.mu.Lock()
+		editor.drafts["a.txt"] = pythondocuments.EditorDraftSnapshot{DocumentID: "doc-a", Revision: "rev-2", Bytes: []byte("typed-A\n"), Unsaved: true}
+		editor.mu.Unlock()
+
+		_, err := overlay.Settle(ctx, true)
+		var conflictErr *pythondocuments.RevisionConflictError
+		if !errors.As(err, &conflictErr) {
+			t.Fatalf("expected RevisionConflictError, got %v", err)
+		}
+		// Both editor drafts remain untouched and NO .pw-settle-* file exists on disk.
+		editor.mu.Lock()
+		gotA := string(editor.drafts["a.txt"].Bytes)
+		gotB := string(editor.drafts["b.txt"].Bytes)
+		editor.mu.Unlock()
+		if gotA != "typed-A\n" || gotB != "unsaved-B\n" {
+			t.Fatalf("editor drafts changed on conflict: a=%q b=%q", gotA, gotB)
+		}
+		entries, err := os.ReadDir(dir)
+		testutil.FailErr(t, "readdir", err)
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), ".pw-settle-") {
+				t.Fatalf("unexpected staging file left after pre-check conflict: %s", e.Name())
+			}
+		}
+	})
+
+	t.Run("swap stopped after first real file replaced keeps and names staging file", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("AAA\n"), 0o644))
+		testutil.FailErr(t, "write b.txt", os.WriteFile(filepath.Join(dir, "b.txt"), []byte("BBB\n"), 0o644))
+
+		// Call 1 = staging create, Call 2 = first real target write, Call 3 = second real target write (fails!).
+		overlay := newTestPythonOverlayWithDeps(t, dir, provenanceCtx(dir, &fakeSourceLedger{}), nil, func(inner pythondocuments.MutationDoor) pythondocuments.MutationDoor {
+			return &failOnStepDoor{inner: inner, failAtCall: 3}
+		})
+		for _, pair := range [][2]string{{"a.txt", "tmp"}, {"b.txt", "a.txt"}, {"tmp", "b.txt"}} {
+			if errno := overlay.Rename(ctx, pair[0], pair[1]); errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("rename %s->%s: %v", pair[0], pair[1], errno)
+			}
+		}
+
+		_, err := overlay.Settle(ctx, true)
+		if !errors.Is(err, errInjectedStepFailure) {
+			t.Fatalf("expected injected failure, got %v", err)
+		}
+		if !strings.Contains(err.Error(), ".pw-settle-1") {
+			t.Fatalf("expected error to name .pw-settle-1 after first real replace, got %q", err.Error())
+		}
+		if _, statErr := os.Lstat(filepath.Join(dir, ".pw-settle-1")); statErr != nil {
+			t.Fatalf("expected .pw-settle-1 to remain on disk: %v", statErr)
+		}
+	})
+
+	t.Run("folder replaced between look and settle conflicts for simple rename ring and removal", func(t *testing.T) {
+		replaceFolder := func(t *testing.T, dir, name, marker string) {
+			t.Helper()
+			// Create replacement sibling FIRST so inode cannot be reused.
+			other := filepath.Join(dir, name+"-replacement")
+			testutil.FailErr(t, "mkdir replacement", os.MkdirAll(other, 0o755))
+			if marker != "" {
+				testutil.FailErr(t, "write marker", os.WriteFile(filepath.Join(other, "marker.txt"), []byte(marker), 0o644))
+			}
+			orig := filepath.Join(dir, name)
+			testutil.FailErr(t, "remove orig dir", os.RemoveAll(orig))
+			testutil.FailErr(t, "rename replacement into place", os.Rename(other, orig))
+		}
+
+		// 1. Simple folder rename.
+		dir1 := t.TempDir()
+		testutil.FailErr(t, "mkdir d1", os.MkdirAll(filepath.Join(dir1, "d1"), 0o755))
+		ov1 := newTestPythonOverlay(t, dir1, provenanceCtx(dir1, &fakeSourceLedger{}))
+		if errno := ov1.Rename(ctx, "d1", "d2"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename d1->d2: %v", errno)
+		}
+		replaceFolder(t, dir1, "d1", "external\n")
+		if _, err := ov1.Settle(ctx, true); err == nil {
+			t.Fatal("expected conflict on replaced folder simple rename, got nil")
+		}
+		if _, err := os.Lstat(filepath.Join(dir1, "d2")); !os.IsNotExist(err) {
+			t.Fatalf("expected d2 absent after conflict, got %v", err)
+		}
+
+		// 2. Folder ring swap.
+		dir2 := t.TempDir()
+		testutil.FailErr(t, "mkdir a", os.MkdirAll(filepath.Join(dir2, "a"), 0o755))
+		testutil.FailErr(t, "mkdir b", os.MkdirAll(filepath.Join(dir2, "b"), 0o755))
+		ov2 := newTestPythonOverlay(t, dir2, provenanceCtx(dir2, &fakeSourceLedger{}))
+		for _, pair := range [][2]string{{"a", "tmp"}, {"b", "a"}, {"tmp", "b"}} {
+			if errno := ov2.Rename(ctx, pair[0], pair[1]); errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("rename %s->%s: %v", pair[0], pair[1], errno)
+			}
+		}
+		replaceFolder(t, dir2, "a", "external-a\n")
+		if _, err := ov2.Settle(ctx, true); err == nil {
+			t.Fatal("expected conflict on replaced folder ring swap, got nil")
+		}
+		if got := mustReadFile(t, filepath.Join(dir2, "a", "marker.txt")); got != "external-a\n" {
+			t.Fatalf("expected external folder a untouched, got %q", got)
+		}
+
+		// 3. Folder removal (rmdir).
+		dir3 := t.TempDir()
+		testutil.FailErr(t, "mkdir gone", os.MkdirAll(filepath.Join(dir3, "gone"), 0o755))
+		ov3 := newTestPythonOverlay(t, dir3, provenanceCtx(dir3, &fakeSourceLedger{}))
+		if errno := ov3.Rmdir(ctx, "gone"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rmdir gone: %v", errno)
+		}
+		replaceFolder(t, dir3, "gone", "")
+		if _, err := ov3.Settle(ctx, true); err == nil {
+			t.Fatal("expected conflict on replaced folder rmdir, got nil")
+		}
+		if _, err := os.Lstat(filepath.Join(dir3, "gone")); err != nil {
+			t.Fatalf("expected replaced folder gone to remain untouched: %v", err)
+		}
+	})
+}
