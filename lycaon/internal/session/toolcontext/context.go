@@ -12,6 +12,7 @@ import (
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -185,6 +186,28 @@ func (m *Service) recordBinding(sess *api.Session) func(context.Context, *tools.
 		tctx.Host.RecordReaders = readers
 		return nil
 	}
+}
+
+// RecordTopology derives record authority for sess using the same worker-subtree
+// binding and recordaccess.Topology function used during tool execution.
+func (m *Service) RecordTopology(ctx context.Context, sess *api.Session, roots []projectroot.RootRef) (recordrelations.Topology, error) {
+	tctx := tools.ToolContext{
+		Source: tools.InvocationSource{Roots: roots},
+	}
+	if sess != nil {
+		tctx.Identity.SessionID = sess.ID
+		tctx.Identity.ParentSessionID = sess.ParentSessionID
+		if m != nil && m.sessionStore != nil && m.transcriptStore != nil {
+			tctx.Identity.RootSessionID = sessiontree.RootID(ctx, m.sessionStore, sess.ID)
+		}
+		if tctx.Identity.RootSessionID == "" {
+			tctx.Identity.RootSessionID = sess.ID
+		}
+	}
+	if err := m.bindWorkerSubtree(ctx, sess, &tctx); err != nil {
+		return recordrelations.Topology{}, err
+	}
+	return recordaccess.Topology(tctx), nil
 }
 
 // bindWorkerSubtree populates authoritative descendant worker and child session

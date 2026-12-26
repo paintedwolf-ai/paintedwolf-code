@@ -291,3 +291,74 @@ func TestTurnStateOrientationFollowsPerResultOps(t *testing.T) {
 		}
 	}
 }
+
+func TestTurnStateInstructWorkerAdviceFollowsCoordinationGateMatrix(t *testing.T) {
+	renderer := prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testConfigRoot(t)}))
+	coordReader := coordinatorTurnReader(t)
+
+	idleRow := map[string]any{"name": "w-idle", "agent": "implementer", "state": "idle"}
+	deliveredRow := map[string]any{
+		"name":               "w-deliv",
+		"agent":              "implementer",
+		"scope_mode":         "write",
+		"state":              "delivered",
+		"result_handle":      "res-1",
+		"result_disposition": "open",
+		"result_ops":         []string{"preview", "promote", "reject", "shelve"},
+	}
+	failedRow := map[string]any{
+		"name":          "w-fail",
+		"agent":         "implementer",
+		"state":         "failed",
+		"result_handle": "res-2",
+	}
+
+	rosters := []struct {
+		name           string
+		workers        []map[string]any
+		hasResultTools bool
+	}{
+		{name: "idle", workers: []map[string]any{idleRow}},
+		{name: "delivered", workers: []map[string]any{deliveredRow}, hasResultTools: true},
+		{name: "failed", workers: []map[string]any{failedRow}},
+		{name: "mixed", workers: []map[string]any{idleRow, deliveredRow, failedRow}, hasResultTools: true},
+	}
+	gates := []struct {
+		name         string
+		rule         *inject.CoordinationRule
+		unread       bool
+		wantInstruct bool
+		wantNotice   string
+	}{
+		{name: "no_rule", wantInstruct: true},
+		{name: "rule", rule: &inject.CoordinationRule{Name: "approvals/rules/deny-coordination", Scope: "project"}, wantInstruct: false, wantNotice: "turns worker coordination off"},
+		{name: "rules_unreadable", unread: true, wantInstruct: false, wantNotice: "cannot be read right now"},
+	}
+
+	for _, roster := range rosters {
+		for _, gate := range gates {
+			t.Run(roster.name+"/"+gate.name, func(t *testing.T) {
+				block, err := inject.RenderTurnStateBlock(t.Context(), renderer, "matrix", inject.TurnStateInjectInput{
+					Reader:                 coordReader,
+					Workers:                roster.workers,
+					CoordinationRule:       gate.rule,
+					CoordinationRuleUnread: gate.unread,
+				})
+				testutil.FailErr(t, "RenderTurnStateBlock", err)
+				if got := strings.Contains(block, "`instruct_worker`"); got != gate.wantInstruct {
+					t.Fatalf("instruct_worker advised = %v, want %v:\n%s", got, gate.wantInstruct, block)
+				}
+				if gate.wantNotice != "" && !strings.Contains(block, gate.wantNotice) {
+					t.Fatalf("missing refusal notice %q:\n%s", gate.wantNotice, block)
+				}
+				if roster.hasResultTools {
+					for _, tool := range []string{"`preview_overlay`", "`promote_overlay`", "`reject_overlay`", "`shelve_overlay`", "`update_progress`"} {
+						if !strings.Contains(block, tool) {
+							t.Fatalf("missing remaining tool %s:\n%s", tool, block)
+						}
+					}
+				}
+			})
+		}
+	}
+}

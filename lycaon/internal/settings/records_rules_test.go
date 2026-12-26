@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -61,7 +60,7 @@ func TestRecordsApprovalRulesValidationAndEvaluation(t *testing.T) {
 	}
 }
 
-func TestCoordinationRecordsRuleMayOnlyBeDeny(t *testing.T) {
+func TestCoordinationRecordsRuleSupportsDenyAndAsk(t *testing.T) {
 	// deny on coordination is valid.
 	denyRules := []ApprovalRule{{Category: ApprovalCategoryRecords, Pattern: "coordination", Effect: ApprovalEffectDeny}}
 	if err := ValidatePolicyRules(denyRules); err != nil {
@@ -71,31 +70,43 @@ func TestCoordinationRecordsRuleMayOnlyBeDeny(t *testing.T) {
 		t.Fatalf("EvaluateRecordsRules(coordination deny) = %q, want deny", got)
 	}
 
-	// ask on coordination is refused with a typed configuration error.
+	// ask on coordination is valid like every other record kind.
 	askRules := []ApprovalRule{{Category: ApprovalCategoryRecords, Pattern: "coordination", Effect: ApprovalEffectAsk}}
-	err := ValidatePolicyRules(askRules)
-	if err == nil {
-		t.Fatal("ValidatePolicyRules accepted ask rule on coordination")
+	if err := ValidatePolicyRules(askRules); err != nil {
+		t.Fatalf("ValidatePolicyRules refused coordination ask: %v", err)
 	}
-	if !errors.Is(err, ErrCoordinationRecordsAskForbidden) {
-		t.Fatalf("ValidatePolicyRules error = %v, want ErrCoordinationRecordsAskForbidden", err)
-	}
-	var cfgErr *RecordsRuleConfigError
-	if !errors.As(err, &cfgErr) || cfgErr.Kind != recordrelations.CoordinationKind || cfgErr.Effect != ApprovalEffectAsk {
-		t.Fatalf("RecordsRuleConfigError = %+v, want coordination/ask", cfgErr)
+	if got := EvaluateRecordsRules(askRules, recordrelations.CoordinationKind); got != ApprovalEffectAsk {
+		t.Fatalf("EvaluateRecordsRules(coordination ask) = %q, want ask", got)
 	}
 
-	// Device approval store refuses ask on coordination at load.
+	// Device approval store loads ask on coordination cleanly and evaluates to ask.
 	storePath := filepath.Join(t.TempDir(), "approvals.yaml")
 	askYAML := "rules:\n  - category: records\n    pattern: coordination\n    effect: ask\n"
 	if wErr := os.WriteFile(storePath, []byte(askYAML), 0o600); wErr != nil {
 		t.Fatalf("write approvals.yaml: %v", wErr)
 	}
-	if _, loadErr := NewApprovalStoreAt(storePath); !errors.Is(loadErr, ErrCoordinationRecordsAskForbidden) {
-		t.Fatalf("NewApprovalStoreAt(coordination ask) = %v, want ErrCoordinationRecordsAskForbidden", loadErr)
+	store, loadErr := NewApprovalStoreAt(storePath)
+	if loadErr != nil {
+		t.Fatalf("NewApprovalStoreAt(coordination ask) = %v, want nil", loadErr)
+	}
+	if got := EvaluateRecordsRules(store.Config().Rules, recordrelations.CoordinationKind); got != ApprovalEffectAsk {
+		t.Fatalf("loaded device store coordination effect = %q, want ask", got)
+	}
+	gate := NewRuleApprovalGate(store, emptySources())
+	res, evalErr := gate.Evaluate(t.Context(), hitl.ProposedAction{
+		Resources: hitl.ActionResources{
+			ApprovalCategory: string(ApprovalCategoryRecords),
+			ApprovalSubject:  string(recordrelations.CoordinationKind),
+		},
+	})
+	if evalErr != nil {
+		t.Fatalf("gate.Evaluate(coordination ask) = %v", evalErr)
+	}
+	if res == nil || !res.Required() || res.Denied {
+		t.Fatalf("gate.Evaluate(coordination ask) = %+v, want ask required and not denied", res)
 	}
 
-	// Project approvals.yaml refuses ask on coordination as invalid_entry.
+	// Project approvals.yaml admits ask on coordination with no rejections.
 	projDir := t.TempDir()
 	projFile := projectApprovalsPath(projDir)
 	if mkErr := os.MkdirAll(filepath.Dir(projFile), 0o755); mkErr != nil {
@@ -105,10 +116,10 @@ func TestCoordinationRecordsRuleMayOnlyBeDeny(t *testing.T) {
 		t.Fatalf("write project approvals.yaml: %v", wErr)
 	}
 	proj := readProjectApprovals(projDir)
-	if len(proj.Config.Rules) != 0 {
-		t.Fatalf("project approvals admitted coordination ask rule: %+v", proj.Config.Rules)
+	if len(proj.Rejected) != 0 {
+		t.Fatalf("project approvals rejected coordination ask: %+v", proj.Rejected)
 	}
-	if len(proj.Rejected) != 1 || proj.Rejected[0].Code != ProjectApprovalsInvalidEntry {
-		t.Fatalf("project approvals rejections = %+v, want 1 invalid_entry", proj.Rejected)
+	if got := EvaluateRecordsRules(proj.Config.Rules, recordrelations.CoordinationKind); got != ApprovalEffectAsk {
+		t.Fatalf("project approvals coordination effect = %q, want ask", got)
 	}
 }

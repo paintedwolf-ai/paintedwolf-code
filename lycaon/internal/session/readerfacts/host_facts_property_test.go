@@ -3,11 +3,14 @@ package readerfacts_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessioncatalog "github.com/lycaon/lycaon/internal/session/catalog"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/session/promptsource"
@@ -128,4 +131,91 @@ func TestHostFactsTakesZeroStateReadings(t *testing.T) {
 			}
 		}
 	}
+}
+
+type stubWorkerLedger struct {
+	byParent map[string][]api.WorkerTask
+}
+
+func (s *stubWorkerLedger) ListBySession(_ context.Context, _, sessionID string, _ ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	return s.byParent[sessionID], nil
+}
+
+func TestHostFactsTopologyMatchesRecordAccessBeforeAndAfterFirstWorker(t *testing.T) {
+	ctx := t.Context()
+	catalog := &sessioncatalog.Service{}
+	workspace := sessionscope.New(nil)
+	workspace.DataDir = t.TempDir()
+	prof := profiles.New(nil, catalog, workspace)
+	workspaces := workerworkspace.New(nil, workspace, nil)
+	tctxSvc := toolcontext.New(nil, nil, workspace, nil, prof, nil, nil)
+	ledger := &stubWorkerLedger{byParent: map[string][]api.WorkerTask{}}
+	tctxSvc.SetWorkers(ledger)
+
+	resolver := readerfacts.New(readerfacts.Sources{
+		Catalog:     catalog,
+		Profiles:    prof,
+		Workspace:   workspace,
+		Workspaces:  workspaces,
+		ToolContext: tctxSvc,
+	})
+	resolver.Bind(func() bool { return false }, func(context.Context, *api.Session) ([]string, error) {
+		return []string{"implementer"}, nil
+	})
+
+	sess := &api.Session{
+		ID:            "sess-coord",
+		ProjectID:     "proj-1",
+		WorkspacePath: t.TempDir(),
+		Mode:          api.SessionModeAgent,
+		Posture:       api.SessionPostureBuild,
+	}
+	denied := map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true}
+
+	check := func(stage string, wantWorkersReadable bool) {
+		t.Helper()
+		obs, err := resolver.Observe(ctx, sess)
+		testutil.FailErr(t, stage+" Observe", err)
+		obs.DeniedRecordKinds = denied
+		facts, err := readerfacts.Derive(obs)
+		testutil.FailErr(t, stage+" Derive", err)
+
+		execTop, err := tctxSvc.RecordTopology(ctx, sess, obs.Roots)
+		testutil.FailErr(t, stage+" RecordTopology", err)
+		if !maps.Equal(facts.RecordTopology.ChildWorkerSessions, execTop.ChildWorkerSessions) {
+			t.Fatalf("%s: prompt topology %+v != execution topology %+v", stage, facts.RecordTopology.ChildWorkerSessions, execTop.ChildWorkerSessions)
+		}
+
+		allowedKinds := recordrelations.AllKinds()
+		delete(allowedKinds, recordrelations.CoordinationKind)
+		sqlReach := recordrelations.Reach{Kinds: allowedKinds, Topology: execTop}
+		sqlCanRead := sqlReach.CanRead(recordrelations.Workers)
+		if sqlCanRead != wantWorkersReadable {
+			t.Fatalf("%s: SQL CanRead(workers) = %v, want %v", stage, sqlCanRead, wantWorkersReadable)
+		}
+
+		reader, err := prompts.NewReader(facts, prompts.TurnProjection{
+			ProfileID: prompts.CoordinatorProfileID,
+			Offered:   []string{"command"},
+			Declared:  true,
+		})
+		testutil.FailErr(t, stage+" NewReader", err)
+		promptCanOrient, _ := reader.Facts()["can_orient"].(bool)
+		if promptCanOrient != sqlCanRead || reader.CanReadRecordRelation(recordrelations.Workers) != sqlCanRead {
+			t.Fatalf("%s: prompt can_orient=%v reads_workers=%v != SQL CanRead(workers)=%v",
+				stage, promptCanOrient, reader.CanReadRecordRelation(recordrelations.Workers), sqlCanRead)
+		}
+	}
+
+	// Before the first worker: coordination is denied and the coordinator has no workers.
+	check("before-first-worker", false)
+
+	// After the first worker: both prompt and SQL see the child worker and allow reading workers.
+	ledger.byParent[sess.ID] = []api.WorkerTask{{
+		ID:              "job-1",
+		WorkerRecordID:  "w-1",
+		ParentSessionID: sess.ID,
+		ChildSessionID:  "sess-w1",
+	}}
+	check("after-first-worker", true)
 }

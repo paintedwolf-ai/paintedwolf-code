@@ -916,17 +916,8 @@ func validateApprovalConfig(cfg ApprovalConfig) error {
 			return fmt.Errorf("approval pattern is required")
 		}
 		if r.Category == ApprovalCategoryRecords {
-			kind, ok := recordrelations.ParseKind(r.Pattern)
-			if !ok {
+			if _, ok := recordrelations.ParseKind(r.Pattern); !ok {
 				return fmt.Errorf("invalid records approval kind %q", r.Pattern)
-			}
-			if kind == recordrelations.CoordinationKind && r.Effect == ApprovalEffectAsk {
-				return &RecordsRuleConfigError{
-					Kind:   kind,
-					Effect: r.Effect,
-					RuleID: r.Source.UnitID,
-					Reason: "coordination_ask_forbidden",
-				}
 			}
 		}
 	}

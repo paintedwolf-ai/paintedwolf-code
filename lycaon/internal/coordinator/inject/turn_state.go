@@ -48,6 +48,7 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 		"workers":           in.Workers,
 		"workers_omitted":   in.WorkersOmitted,
 
+		"can_instruct_workers":     in.CoordinationRule == nil && !in.CoordinationRuleUnread,
 		"coordination_rule_unread": in.CoordinationRuleUnread,
 	}
 	if rule := in.CoordinationRule; rule != nil {

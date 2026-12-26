@@ -74,6 +74,7 @@ type Observation struct {
 	PythonSource          toolcontract.PythonSource
 	CommandExternalHidden bool
 	DeniedRecordKinds     map[recordrelations.Kind]bool
+	RecordTopology        recordrelations.Topology
 	RecordServices        []string
 	SessionScratchDir     string
 	// AllowedAgents is the run's declared roster; nil uses the ambient roster.
@@ -114,6 +115,7 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 		PythonServices:        obs.PythonServices,
 		CommandExternalHidden: obs.CommandExternalHidden,
 		DeniedRecordKinds:     obs.DeniedRecordKinds,
+		RecordTopology:        obs.RecordTopology,
 		RecordServices:        obs.RecordServices,
 		SessionScratchDir:     strings.TrimSpace(obs.SessionScratchDir),
 	}
@@ -189,6 +191,9 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 	}
 	if r.RecordServices != nil {
 		obs.RecordServices = r.RecordServices()
+	}
+	if obs.RecordTopology, err = src.ToolContext.RecordTopology(ctx, sess, roots); err != nil {
+		return Observation{}, fmt.Errorf("reader facts: record topology: %w", err)
 	}
 	// A child the spawn has not created yet has no scratch folder.
 	if !sess.IsWorkerChild() || strings.TrimSpace(sess.ID) != "" {
