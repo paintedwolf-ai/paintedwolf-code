@@ -13,12 +13,14 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	setupanchor "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/internal/watchkind"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestWorkerRoundNoticeAndMessageNeedsReplyWakeWaitingCoordinator(t *testing.T) {
 	setupanchor.Install()
 	informs := map[string]anchor.ID{}
+	jobs := map[string]string{"parent-notice": "job-1", "parent-reply": "job-2", "parent-blocked": "job-c"}
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
 		LoopWakeDeps: func() loopwake.LoopDeps {
 			return loopwake.LoopDeps{
@@ -27,8 +29,21 @@ func TestWorkerRoundNoticeAndMessageNeedsReplyWakeWaitingCoordinator(t *testing.
 				},
 				IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 				Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-				ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
-					return workeroutcomes.ParentReading{Known: true}, nil
+				WorkerName:           func(context.Context, string) (string, error) { return "fixer", nil },
+				ParentWorkerReading: func(_ context.Context, sess *api.Session) (workeroutcomes.ParentReading, error) {
+					job := jobs[sess.ID]
+					if job == "" {
+						return workeroutcomes.ParentReading{Known: true}, nil
+					}
+					w := workeroutcomes.WorkerReading{
+						Key:   workeroutcomes.WorkerRoundKey{WorkerName: "fixer", Ordinal: 1, JobID: job},
+						State: workerstate.Working, JobStatus: api.WorkerStatusRunning,
+					}
+					if job == "job-c" {
+						w.State, w.JobStatus = workerstate.Waiting, api.WorkerStatusPending
+						w.Prerequisite.ActionableFailure = true
+					}
+					return workeroutcomes.ParentReading{Known: true, Workers: []workeroutcomes.WorkerReading{w}}, nil
 				},
 				QueueInform: func(_ context.Context, sessionID string, inform anchor.ID, _ anchor.Envelope) {
 					informs[sessionID] = inform
