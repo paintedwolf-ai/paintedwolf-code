@@ -615,7 +615,8 @@ func TestTaskStartsAReviewerOnASealedResult(t *testing.T) {
 	testutil.FailErr(t, "resolve reviewer", err)
 	rounds, err := f.records.Rounds(t.Context(), f.coord, reviewer.ID)
 	testutil.FailErr(t, "reviewer rounds", err)
-	subject, ok := rounds[0].Subject()
+	subject, ok, err := rounds[0].Subject()
+	testutil.FailErr(t, "read subject", err)
 	if !ok || subject != (workerrecords.ReviewSubject{ResultID: "result-job-1", WorkerID: f.workerID, JobID: "job-1", CheckpointID: "cp-1"}) {
 		t.Fatalf("subject = %+v ok=%v", subject, ok)
 	}
@@ -640,7 +641,7 @@ func TestTaskStartsAReviewerOnASealedResult(t *testing.T) {
 	testutil.FailErr(t, "instruct reviewer", err)
 	rounds, err = f.records.Rounds(t.Context(), f.coord, reviewer.ID)
 	testutil.FailErr(t, "reviewer rounds", err)
-	if next, ok := rounds[len(rounds)-1].Subject(); len(rounds) != 2 || !ok || next != subject {
+	if next, ok, err := rounds[len(rounds)-1].Subject(); err != nil || len(rounds) != 2 || !ok || next != subject {
 		t.Fatalf("second round subject = %+v", rounds)
 	}
 	f.settleRound(t, reviewer.ID, rounds[1].JobID)

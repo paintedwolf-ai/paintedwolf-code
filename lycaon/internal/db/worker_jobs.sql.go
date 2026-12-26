@@ -2140,8 +2140,10 @@ func (q *Queries) MarkWorkerOutcomeDelivered(ctx context.Context, arg MarkWorker
 }
 
 const nextPendingWorkerJob = `-- name: NextPendingWorkerJob :one
-SELECT id, parent_session_id FROM worker_jobs
+WITH filter AS (SELECT CAST(?4 AS TEXT) AS jobs)
+SELECT id, parent_session_id FROM worker_jobs, filter
 WHERE status = 'pending' AND cancel_requested_at IS NULL
+  AND id NOT IN (SELECT value FROM json_each(NULLIF(filter.jobs, '')))
   AND COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) <= CAST(?1 AS INTEGER)
   AND (COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) = 0 OR COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route'), '') = ''
     OR COALESCE((SELECT MAX(CASE WHEN probe.status = 'running' THEN 9223372036854775807
@@ -2190,6 +2192,7 @@ type NextPendingWorkerJobParams struct {
 	EligibleMs      int64       `json:"eligible_ms"`
 	ExecutionTarget string      `json:"execution_target"`
 	ProjectID       interface{} `json:"project_id"`
+	UnreadableIds   string      `json:"unreadable_ids"`
 }
 
 type NextPendingWorkerJobRow struct {
@@ -2198,7 +2201,12 @@ type NextPendingWorkerJobRow struct {
 }
 
 func (q *Queries) NextPendingWorkerJob(ctx context.Context, arg NextPendingWorkerJobParams) (NextPendingWorkerJobRow, error) {
-	row := q.db.QueryRowContext(ctx, nextPendingWorkerJob, arg.EligibleMs, arg.ExecutionTarget, arg.ProjectID)
+	row := q.db.QueryRowContext(ctx, nextPendingWorkerJob,
+		arg.EligibleMs,
+		arg.ExecutionTarget,
+		arg.ProjectID,
+		arg.UnreadableIds,
+	)
 	var i NextPendingWorkerJobRow
 	err := row.Scan(&i.ID, &i.ParentSessionID)
 	return i, err

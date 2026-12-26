@@ -918,7 +918,7 @@ func TestReviewWorkerBindsSealedSnapshotAndRefusals(t *testing.T) {
 	wantSubject := workerrecords.ReviewSubject{
 		ResultID: changedHandle, WorkerID: prod.WorkerID, JobID: "w08-job-changed", CheckpointID: "cp-w08-2",
 	}
-	if sub, ok := revRounds[0].Subject(); !ok || sub != wantSubject {
+	if sub, ok, err := revRounds[0].Subject(); err != nil || !ok || sub != wantSubject {
 		t.Fatalf("reviewer subject = %+v (ok=%v), want %+v", sub, ok, wantSubject)
 	}
 

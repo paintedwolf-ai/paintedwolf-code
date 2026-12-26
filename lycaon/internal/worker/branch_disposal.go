@@ -114,7 +114,10 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 			if err := db.UnmarshalJSON(row.ScopeJson, &scope); err != nil {
 				return false, err
 			}
-			subject, review := round.Subject()
+			subject, review, err := round.Subject()
+			if err != nil {
+				return false, err
+			}
 			if !review || scope.Mode != api.TaskScopeModeRead {
 				return false, workspace.ErrBranchRetained
 			}

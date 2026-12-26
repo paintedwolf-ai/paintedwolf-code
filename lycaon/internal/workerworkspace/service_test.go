@@ -119,7 +119,7 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 	testutil.FailErr(t, "enqueue reviewer", err)
 	_, err = records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "admit-rev"}, revRec.WorkerID, workerrecords.RoundSpec{
 		JobID: revJob, ExecutionTarget: "local",
-		ReviewSubject: json.RawMessage(`{"result_id":"result-` + jobA + `"}`),
+		ReviewSubject: json.RawMessage(`{"result_id":"result-` + jobA + `","checkpoint_id":"checkpoint"}`),
 	})
 	testutil.FailErr(t, "admit reviewer round", err)
 
