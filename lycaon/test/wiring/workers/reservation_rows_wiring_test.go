@@ -88,10 +88,24 @@ func TestImplementerReservesAndReleasesPathsAsRows(t *testing.T) {
 	}
 
 	// Retired handoff_* tools remain absent from implement prompt surface yet callable with released behavior.
-	for _, toolName := range []string{"handoff_reserve", "handoff_release", "handoff_release_all"} {
-		if f.h.Boundary.ToolAllowed("implement", toolName) {
-			t.Fatalf("retired tool %q must not be allowed by implement profile", toolName)
+	view := f.h.Sessions.Manager.Catalog.ViewForSessionID(f.ctx, childA.ID)
+	if view == nil {
+		t.Fatal("session catalog unavailable")
+	}
+	var checkedImplement bool
+	for _, prof := range view.ToolProfiles {
+		if prof.ID != "implement" {
+			continue
 		}
+		checkedImplement = true
+		for _, toolName := range []string{"handoff_reserve", "handoff_release", "handoff_release_all"} {
+			if prof.ToolAllowed(toolName) {
+				t.Fatalf("retired tool %q must not be allowed by implement profile", toolName)
+			}
+		}
+	}
+	if !checkedImplement {
+		t.Fatal("implement profile not found in session catalog")
 	}
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{
