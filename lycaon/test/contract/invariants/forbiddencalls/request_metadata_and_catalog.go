@@ -89,7 +89,7 @@ var requestMetadataAndCatalog = []invariants.Invariant{{
 			if strings.HasPrefix(f.Rel, "internal/llm/providerprofile/providerprofiletest/") {
 				continue
 			}
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+			invariants.FileRefsTo(r, f, func(ref invariants.Reference) {
 				if !r.Exempt(f.Rel) {
 					r.ReportAt(ref.Pos, "direct %s in test; use providerprofiletest.Publish or providerprofiletest.RestoreOnCleanup", ref.Object)
 				}
