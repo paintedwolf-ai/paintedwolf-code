@@ -4,6 +4,7 @@ package backup_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -94,6 +95,15 @@ func checkCopyRestore(t *testing.T, project string, placed, clone bool) {
 	archive := filepath.Join(t.TempDir(), "worker.zip")
 	_, err = backup.Create(ctx, opts, archive)
 	testutil.FailErr(t, "back up", err)
+	for part := range enginepaths.CopyRecords {
+		path := filepath.Join(enginepaths.MetaDirForBranchRoot(b.Root), part.Name())
+		testutil.FailErr(t, "set aside "+part.Name(), os.Rename(path, path+".hidden"))
+		_, err := backup.Create(ctx, opts, filepath.Join(t.TempDir(), "incomplete.zip"))
+		testutil.FailErr(t, "put back "+part.Name(), os.Rename(path+".hidden", path))
+		if !errors.Is(err, backup.ErrCaptureIncomplete) {
+			t.Fatalf("capture without %s: %v", part.Name(), err)
+		}
+	}
 	testutil.FailErr(t, "disconnect original", m.SettleBranchRuntime(ctx, b.Root, nil))
 	restored := t.TempDir()
 	_, err = backup.Stage(ctx, backup.StageOpts{ConfigDir: restored, ArchivePath: archive, SchemaVersion: db.SchemaVersion})
@@ -105,6 +115,12 @@ func checkCopyRestore(t *testing.T, project string, placed, clone bool) {
 	}
 	if got := workerCopyChanges(t, restored, tree); !slices.Equal(got, want) {
 		t.Errorf("restored changes %v, want %v", got, want)
+	}
+	roots, err := workspace.BranchRootRefs(tree)
+	testutil.FailErr(t, "read restored roots", err)
+	testutil.FailErr(t, "simulate a restore without the base record", os.Remove(enginepaths.StatManifestForBranchRoot(tree)))
+	if _, supported, err := workspace.BranchTreeChanges(ctx, restored, tree, roots); !supported || err == nil {
+		t.Fatalf("missing base: supported=%t err=%v", supported, err)
 	}
 }
 
