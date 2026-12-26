@@ -176,3 +176,88 @@ func TestUnknownContentsPreventAutomaticRemoval(t *testing.T) {
 		t.Fatalf("purge report = %+v", report)
 	}
 }
+
+func TestLastDepartureRacesNewReservation(t *testing.T) {
+	state := t.TempDir()
+	folder := placedFolder(t, state, "leaving")
+	start := make(chan struct{})
+	left := make(chan error, 1)
+	go func() {
+		<-start
+		left <- ForgetBranch(t.Context(), state, "k", "leaving")
+	}()
+	close(start)
+	next, err := reserve(t.Context(), testRequest(state, "arriving"), folder.Path, KindVolumeRoot)
+	testutil.FailErr(t, "last departure", <-left)
+	testutil.FailErr(t, "new reservation", err)
+	root, placed, err := PhysicalBranchRoot(state, "k", "arriving")
+	if err != nil || !placed || root != filepath.Join(next.Base, "k", "arriving") || !Reachable(*next.Folder) {
+		t.Fatalf("new reservation lost: root=%q placed=%v err=%v", root, placed, err)
+	}
+}
+
+func TestSharedFolderLifetimes(t *testing.T) {
+	// Each job arrives once and departs once. Exercise every legal order.
+	var visit func(string, [3]int)
+	visit = func(order string, steps [3]int) {
+		if len(order) == 6 {
+			t.Run(order, func(t *testing.T) { checkFolderLifetime(t, order) })
+			return
+		}
+		for i, count := range steps {
+			if count < 2 {
+				next := steps
+				next[i]++
+				visit(order+string("abc"[i]), next)
+			}
+		}
+	}
+	visit("", [3]int{})
+}
+
+func checkFolderLifetime(t *testing.T, order string) {
+	t.Helper()
+	state := t.TempDir()
+	path := filepath.Join(t.TempDir(), enginepaths.WorkerPlacementDirName(os.Getuid(), state))
+	active := make(map[string]Decision)
+	for _, event := range order {
+		job := string(event)
+		if current, ok := active[job]; ok {
+			if job == "a" {
+				testutil.FailErr(t, "abandon probe", current.Rollback(t.Context(), state))
+			} else {
+				testutil.FailErr(t, "finish work", os.Remove(filepath.Join(current.Base, job)))
+				testutil.FailErr(t, "forget worker", ForgetBranch(t.Context(), state, "k", job))
+			}
+			delete(active, job)
+		} else {
+			next, err := reserve(t.Context(), testRequest(state, job), path, KindVolumeRoot)
+			testutil.FailErr(t, "reserve worker", err)
+			if job != "a" {
+				testutil.FailErr(t, "save work", os.WriteFile(filepath.Join(next.Base, job), []byte(job), 0o600))
+			}
+			active[job] = next
+		}
+		registry, err := Load(state)
+		testutil.FailErr(t, "load shared registry", err)
+		if len(registry.Branches) != len(active) || len(registry.Folders) != min(len(active), 1) {
+			t.Fatalf("after %s: registry=%+v active=%v", job, registry, active)
+		}
+		if len(active) == 0 {
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("folder survived last departure: %v", err)
+			}
+		}
+		for key, holder := range active {
+			if registry.Branches[BranchKey("k", key)] != holder.Folder.ID || !Reachable(*holder.Folder) {
+				t.Fatalf("lost registration for %s after %s: %+v", key, job, registry)
+			}
+			if key != "a" {
+				data, err := os.ReadFile(filepath.Join(holder.Base, key))
+				if err != nil || string(data) != key {
+					t.Fatalf("lost %s's work after %s: data=%q err=%v", key, job, data, err)
+				}
+			}
+		}
+	}
+}
