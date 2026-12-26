@@ -90,7 +90,7 @@ func (w branchWalker) directory(rel string) error {
 			if err != nil {
 				return err
 			}
-			if err := w.visit(CaptureFile{RootID: w.rootID, ScopeRel: path, Path: w.qualify(path), Abs: abs, Info: info}); err != nil {
+			if err := w.visit(CaptureFile{Root: w.root, RootID: w.rootID, ScopeRel: path, Path: w.qualify(path), Info: info}); err != nil {
 				return err
 			}
 		}

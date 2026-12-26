@@ -57,8 +57,11 @@ func TestCaptureRejectsInvalidIdentityAndInterruptedWalk(t *testing.T) {
 			info, err := os.Stat(abs)
 			testutil.FailErr(t, "stat", err)
 			store := workspacebaseline.New(nil, sourceblob.New(filepath.Join(data, "source-content")), filepath.Join(data, "manifests"))
+			held, err := os.OpenRoot(branch)
+			testutil.FailErr(t, "open branch", err)
+			defer func() { _ = held.Close() }()
 			ref, err := store.Capture(t.Context(), "job", func(ctx context.Context, visit func(workspacebaseline.CaptureFile) error) error {
-				if err := visit(workspacebaseline.CaptureFile{RootID: tc.rootID, ScopeRel: tc.rel, Abs: abs, Info: info}); err != nil {
+				if err := visit(workspacebaseline.CaptureFile{RootID: tc.rootID, ScopeRel: tc.rel, Root: held, Info: info}); err != nil {
 					return err
 				}
 				return context.Canceled
