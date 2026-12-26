@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -32,5 +33,28 @@ func TestIncompleteGitWalkKeepsUnpublishedWork(t *testing.T) {
 	}
 	if got, err := core.ReadFile(path); err != nil || string(got) != "unpublished" {
 		t.Fatalf("worker edit after an incomplete walk = %q, %v", got, err)
+	}
+}
+
+func TestWorkerGitRetainsTheIndexAfterAnAgentCommand(t *testing.T) {
+	trunk := t.TempDir()
+	testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(trunk, "draft"), []byte("original"), 0600))
+	gittest.InitCommit(t, trunk, "initial")
+	mgr := newTestManager(t, t.TempDir())
+	newMountedViewWithManager(t, mgr, "retention", trunk)
+	_, finish, _, err := PrepareManagerViewOperation(t.Context(), mgr, trunk, "worker-retention")
+	testutil.FailErr(t, "initialize repository", err)
+	testutil.FailErr(t, "retain initial state", finish())
+	ctx := gitexec.AgentEntry(t.Context())
+	tree, finish, _, err := PrepareManagerViewOperation(ctx, mgr, trunk, "worker-retention")
+	testutil.FailErr(t, "enter initialized worker repository", err)
+	testutil.FailErr(t, "edit index input", os.WriteFile(filepath.Join(tree, "draft"), []byte("staged"), 0600))
+	gittest.Run(t, tree, "add", "draft")
+	testutil.FailErr(t, "retain worker changes", finish())
+	if got := gittest.Run(t, tree, "show", ":draft"); got != "staged" {
+		t.Fatalf("index after retention = %q", got)
+	}
+	if got := gittest.Run(t, trunk, "show", ":draft"); got != "original" {
+		t.Fatalf("project index changed to %q", got)
 	}
 }
