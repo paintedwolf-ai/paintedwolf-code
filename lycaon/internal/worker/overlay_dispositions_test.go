@@ -901,9 +901,9 @@ func TestPromotionAdviceAgainstLanding(t *testing.T) {
 					if !slices.Equal(advice.BlockedBy, []string{restore.id}) {
 						t.Errorf("blocked by %v", advice.BlockedBy)
 					}
-				case api.WorkerPromoteOrderSequential:
+				case "", api.WorkerPromoteOrderSequential, api.WorkerPromoteOrderIndependent, api.WorkerPromoteOrderUnknown:
 					if len(advice.PromoteAfter)+len(advice.BlockedBy) > 0 {
-						t.Errorf("sequential advice implies proven order: after %v blocked by %v", advice.PromoteAfter, advice.BlockedBy)
+						t.Errorf("order %q implies unexpected direction: after %v blocked by %v", tc.want, advice.PromoteAfter, advice.BlockedBy)
 					}
 				}
 				for step, id := range steps {

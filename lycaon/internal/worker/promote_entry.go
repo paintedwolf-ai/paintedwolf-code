@@ -54,7 +54,7 @@ func readPromotionEntry(dir, rel string, purpose promotionRead) ([]byte, promoti
 	if err != nil {
 		return nil, promotionVersion{}, err
 	}
-	defer func(r *os.Root) { _ = r.Close() }(root)
+	defer func() { _ = root.Close() }()
 	current, err := root.Stat(".")
 	if err != nil {
 		return nil, promotionVersion{}, err
@@ -88,15 +88,15 @@ func readPromotionEntry(dir, rel string, purpose promotionRead) ([]byte, promoti
 		if err != nil {
 			return nil, promotionVersion{}, err
 		}
-		defer func() { _ = child.Close() }()
-		held, err := child.Stat(".")
+		_ = root.Close()
+		root = child
+		held, err := root.Stat(".")
 		if err != nil {
 			return nil, promotionVersion{}, err
 		}
 		if !os.SameFile(held, info) {
 			return nil, promotionVersion{}, fmt.Errorf("parent changed for %q", rel)
 		}
-		root = child
 		name = rest
 	}
 	entry, err := root.Lstat(name)

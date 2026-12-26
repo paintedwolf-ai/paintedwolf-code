@@ -405,17 +405,18 @@ func TestKeepTheirsChecksTheSourceItLands(t *testing.T) {
 				}
 				out, err := f.merge.PromoteOverlay(ctx, f.parent, id, api.PromoteOverlayInput{Resolutions: []api.WorkerPromoteResolution{{Path: path, Action: api.WorkerPromoteResolutionActionKeepTheirs}}})
 				want := valid
-				if syntax == "superseded" {
+				switch syntax {
+				case "superseded":
 					want = original
 					if !errors.Is(err, checkpoint.ErrStalePreviewCheckpointChanged) {
 						t.Fatalf("superseded result returned %v, status %s", err, out.Status)
 					}
-				} else if syntax == "broken" {
+				case "broken":
 					want = original
 					if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.OverlayPromoteSyntaxUnhealthy {
 						t.Fatalf("invalid source returned %v, status %s", err, out.Status)
 					}
-				} else {
+				default:
 					testutil.FailErr(t, "land valid source", err)
 				}
 				got, err := os.ReadFile(filepath.Join(f.primary, path))
