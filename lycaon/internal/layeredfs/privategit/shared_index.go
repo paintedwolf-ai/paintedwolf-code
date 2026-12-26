@@ -4,32 +4,30 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"io/fs"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
-// CopyIndex seeds a materialized worktree with the same index capture used by mounts.
-func CopyIndex(gitDir, stageDir string) error {
-	source, err := os.OpenRoot(gitDir)
+func isSharedIndex(name string) bool {
+	return strings.HasPrefix(name, "sharedindex.")
+}
+
+// SharedIndexNames lists a split index's shared index files, which Git keeps beside the index as
+// sharedindex.<hash>. A copied index cannot be read without them.
+func SharedIndexNames(gitDir fs.FS) ([]string, error) {
+	entries, err := fs.ReadDir(gitDir, ".")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer func() { _ = source.Close() }()
-	names, locked, err := readDirEntryNamesFromRoot(source)
-	if err != nil {
-		return err
+	var names []string
+	for _, e := range entries {
+		if e.Type().IsRegular() && isSharedIndex(e.Name()) {
+			names = append(names, e.Name())
+		}
 	}
-	if locked {
-		return fmt.Errorf("%w: source Git metadata is locked", layeredfs.ErrGitPending)
-	}
-	stage, err := os.OpenRoot(stageDir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = stage.Close() }()
-	_, err = stageCapturedIndex(source, stage, names)
-	return err
+	return names, nil
 }
 
 func stageCapturedIndex(source, stage *os.Root, names map[string]bool) (string, error) {
@@ -38,7 +36,7 @@ func stageCapturedIndex(source, stage *os.Root, names map[string]bool) (string, 
 	}
 	// Git resolves a split index against its shared files beside the index.
 	for name := range names {
-		if strings.HasPrefix(name, "sharedindex.") {
+		if isSharedIndex(name) {
 			if _, err := copyIndexFile(source, stage, name); err != nil {
 				return "", err
 			}
@@ -57,7 +55,7 @@ func copyIndexFile(source, stage *os.Root, name string) ([]byte, error) {
 	}
 	raw, opened, err := readBoundedRegularFromRoot(source, name, maxGitIndexBytes)
 	if err != nil {
-		return nil, err
+		return nil, metadataReadError(name, err)
 	}
 	current, err := source.Lstat(name)
 	if err != nil {
@@ -65,7 +63,7 @@ func copyIndexFile(source, stage *os.Root, name string) ([]byte, error) {
 	}
 	if !os.SameFile(opened, current) || !opened.ModTime().Equal(current.ModTime()) ||
 		opened.Size() != current.Size() || int64(len(raw)) != current.Size() {
-		return nil, fmt.Errorf("%w: source Git index changed during capture", layeredfs.ErrGitPending)
+		return nil, fmt.Errorf("%w: source Git index %s changed during capture", layeredfs.ErrGitPending, name)
 	}
 	if err := stage.WriteFile(name, raw, 0o600); err != nil {
 		return nil, err

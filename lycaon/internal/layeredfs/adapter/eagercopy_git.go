@@ -143,11 +143,12 @@ func defaultSeedGitInitializer(ctx context.Context, spec SeedGitRepoSpec) (SeedG
 	if err := ctx.Err(); err != nil {
 		return SeedGitInitResult{}, &AdapterError{AdapterID: AdapterEagerCopy, Op: "seed_git", ReasonCode: ReasonContextCanceled, Diagnostic: err.Error(), Cause: err}
 	}
-	gitDir, commonDir, objDirs, err := resolveAndValidateGitSpec(spec)
+	source, err := resolveAndValidateGitSpec(spec)
 	if err != nil {
 		return SeedGitInitResult{}, err
 	}
-	entries, bytesCount, err := surveyGitDirsWithinLimits(ctx, gitDir, commonDir, objDirs, spec.MaxEntries, spec.MaxBytes)
+	defer source.close()
+	entries, bytesCount, err := source.survey(ctx, spec.MaxEntries, spec.MaxBytes)
 	if err != nil {
 		return SeedGitInitResult{AddedEntries: entries, AddedBytes: bytesCount}, err
 	}
@@ -162,7 +163,7 @@ func defaultSeedGitInitializer(ctx context.Context, spec SeedGitRepoSpec) (SeedG
 	}
 	cleanupStage := func() { _ = os.RemoveAll(stageDir) }
 
-	headRef, err := populateSanitizedPrivateGitMetadata(gitDir, commonDir, stageDir)
+	headRef, err := source.populate(stageDir)
 	if err != nil {
 		cleanupStage()
 		return SeedGitInitResult{}, err
@@ -176,7 +177,7 @@ func defaultSeedGitInitializer(ctx context.Context, spec SeedGitRepoSpec) (SeedG
 			return SeedGitInitResult{}, err
 		}
 	}
-	metrics, reachable, err := store.ImportRepositoryObjects(ctx, objDirs, nil)
+	metrics, reachable, err := store.ImportRepositoryObjects(ctx, source.objectDirs, nil)
 	if err != nil {
 		cleanupStage()
 		return SeedGitInitResult{}, err
@@ -212,7 +213,7 @@ func defaultSeedGitInitializer(ctx context.Context, spec SeedGitRepoSpec) (SeedG
 	}, nil
 }
 
-func resolveAndValidateGitSpec(spec SeedGitRepoSpec) (string, string, []string, error) {
+func resolveAndValidateGitSpec(spec SeedGitRepoSpec) (*seedGitSource, error) {
 	worktreeDir := filepath.Dir(spec.SourceGitPath)
 	allowed := make([]string, 0, len(spec.AuthorizedGitDirs)+1)
 	for _, a := range spec.AuthorizedGitDirs {
@@ -226,81 +227,88 @@ func resolveAndValidateGitSpec(spec SeedGitRepoSpec) (string, string, []string, 
 		}
 	}
 
-	gitDir := canonicalGitPath(spec.SourceGitPath)
+	target := spec.SourceGitPath
 	if spec.IsGitlink {
 		line := strings.TrimSpace(spec.GitlinkContent)
 		if !strings.HasPrefix(line, "gitdir:") {
-			return "", "", nil, unauthorizedGitError("invalid gitlink syntax")
+			return nil, unauthorizedGitError("invalid gitlink syntax")
 		}
-		target := strings.TrimSpace(strings.TrimPrefix(line, "gitdir:"))
+		target = strings.TrimSpace(strings.TrimPrefix(line, "gitdir:"))
 		if target == "" || strings.ContainsRune(target, 0) {
-			return "", "", nil, unauthorizedGitError("empty gitlink target")
+			return nil, unauthorizedGitError("empty gitlink target")
 		}
 		if !filepath.IsAbs(target) {
 			target = filepath.Join(worktreeDir, target)
 		}
-		linfo, err := os.Lstat(target)
-		if err != nil || !linfo.IsDir() || linfo.Mode()&fs.ModeSymlink != 0 {
-			return "", "", nil, unauthorizedGitError("unresolved or invalid gitlink target")
-		}
-		gitDir = canonicalGitPath(target)
-		if !isPathUnderAllowed(gitDir, allowed) {
-			common, proofErr := privategit.ProveLinkedWorktree(spec.SourceGitPath, gitDir)
-			if proofErr != nil && claimsLinkedWorktree(gitDir) {
-				return "", "", nil, unauthorizedGitError("linked worktree gitlink is not structurally linked")
-			}
-			if proofErr != nil {
-				return "", "", nil, externalGitlinkError()
-			}
-			// The worktree's shared repository is authorized by that linkage, and its
-			// alternates still answer to the same check as any other.
-			allowed = append(allowed, gitDir, common)
-		}
-	} else {
-		linfo, err := os.Lstat(spec.SourceGitPath)
-		if err != nil || !linfo.IsDir() || linfo.Mode()&fs.ModeSymlink != 0 {
-			return "", "", nil, unauthorizedGitError("invalid .git directory")
-		}
 	}
-
-	commonDir, err := resolveValidatedCommonDir(gitDir, allowed)
+	git, err := openSeedFolder(target)
 	if err != nil {
-		return "", "", nil, err
+		return nil, err
 	}
-	objDirs, err := resolveValidatedObjectDirs(commonDir, gitDir, allowed)
-	if err != nil {
-		return "", "", nil, err
+	source := &seedGitSource{git: git, common: git}
+	if err := source.authorize(spec, allowed); err != nil {
+		source.close()
+		return nil, err
 	}
-	return gitDir, commonDir, objDirs, nil
+	return source, nil
 }
 
-func resolveValidatedCommonDir(gitDir string, allowed []string) (string, error) {
-	p := filepath.Join(gitDir, "commondir")
-	linfo, err := os.Lstat(p)
-	if errors.Is(err, fs.ErrNotExist) {
-		return gitDir, nil
+func (s *seedGitSource) authorize(spec SeedGitRepoSpec, allowed []string) error {
+	gitDir := s.git.Name()
+	if !isPathUnderAllowed(gitDir, allowed) {
+		if !spec.IsGitlink {
+			return unauthorizedGitError("repository outside granted roots")
+		}
+		common, err := privategit.ProveLinkedWorktree(spec.SourceGitPath, gitDir)
+		if err != nil {
+			if claimsLinkedWorktree(gitDir) {
+				return unauthorizedGitError("linked worktree gitlink is not structurally linked")
+			}
+			return externalGitlinkError()
+		}
+		allowed = append(allowed, gitDir, common)
 	}
-	if err != nil || linfo.Mode()&fs.ModeSymlink != 0 {
-		return "", unauthorizedGitError("invalid commondir")
-	}
-	raw, err := gitrepo.File(p).Read(gitrepo.MaxRefBytes)
+	common, err := resolveValidatedCommonDir(s.git, allowed)
 	if err != nil {
-		return "", err
+		return err
+	}
+	s.common = common
+	s.objectDirs, err = resolveValidatedObjectDirs(common, s.git, allowed)
+	return err
+}
+
+func resolveValidatedCommonDir(git *os.Root, allowed []string) (*os.Root, error) {
+	linfo, err := git.Lstat("commondir")
+	if errors.Is(err, fs.ErrNotExist) {
+		return git, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !linfo.Mode().IsRegular() {
+		return nil, unauthorizedGitError("invalid commondir")
+	}
+	raw, err := gitrepo.ReadFileIn(git, "commondir", gitrepo.MaxRefBytes)
+	if err != nil {
+		return nil, err
 	}
 	val := strings.TrimSpace(string(raw))
 	if val == "" {
-		return "", unauthorizedGitError("empty commondir")
+		return nil, unauthorizedGitError("empty commondir")
 	}
 	if !filepath.IsAbs(val) {
-		val = filepath.Join(gitDir, val)
+		val = filepath.Join(git.Name(), val)
 	}
-	st, err := os.Lstat(val)
-	if err != nil || !st.IsDir() || st.Mode()&fs.ModeSymlink != 0 {
-		return "", unauthorizedGitError("unresolved commondir target")
+	if val == git.Name() {
+		return git, nil
 	}
-	commonDir := canonicalGitPath(val)
-	if !isPathUnderAllowed(commonDir, allowed) {
-		return "", unauthorizedGitError("commondir escapes granted roots")
+	common, err := openSeedFolder(val)
+	if err != nil {
+		return nil, err
 	}
-	return commonDir, nil
+	if !isPathUnderAllowed(common.Name(), allowed) {
+		_ = common.Close()
+		return nil, unauthorizedGitError("commondir escapes granted roots")
+	}
+	return common, nil
 }

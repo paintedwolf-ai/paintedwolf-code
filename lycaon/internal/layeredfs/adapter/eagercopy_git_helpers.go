@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,24 +13,69 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
 
-func resolveValidatedObjectDirs(commonDir, gitDir string, allowed []string) ([]string, error) {
-	primaryObj := filepath.Join(commonDir, "objects")
+type seedGitSource struct {
+	git, common *os.Root
+	objectDirs  []string
+}
+
+func (s *seedGitSource) close() {
+	if s.git != s.common {
+		_ = s.common.Close()
+	}
+	_ = s.git.Close()
+}
+
+// Bind the folder we actually opened to its canonical name before using the grant.
+func openSeedFolder(path string) (*os.Root, error) {
+	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	name := filepath.Join(parent, filepath.Base(path))
+	root, err := os.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := root.Stat(".")
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	named, err := os.Lstat(path)
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	if !named.IsDir() || !os.SameFile(opened, named) {
+		_ = root.Close()
+		return nil, unauthorizedGitError("Git folder changed during opening")
+	}
+	return root, nil
+}
+
+func resolveValidatedObjectDirs(common, git *os.Root, allowed []string) ([]string, error) {
+	primaryObj := filepath.Join(common.Name(), "objects")
 	dirs := []string{primaryObj}
-	if gitDir != commonDir {
-		wtObj := filepath.Join(gitDir, "objects")
-		if st, err := os.Stat(wtObj); err == nil && st.IsDir() {
-			dirs = append(dirs, wtObj)
+	if git != common {
+		st, err := git.Lstat("objects")
+		if err == nil && st.IsDir() {
+			dirs = append(dirs, filepath.Join(git.Name(), "objects"))
+		} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
 		}
 	}
-	altPath := filepath.Join(primaryObj, "info", "alternates")
-	linfo, err := os.Lstat(altPath)
+	altPath := filepath.Join("objects", "info", "alternates")
+	linfo, err := common.Lstat(altPath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return dirs, nil
 	}
-	if err != nil || linfo.Mode()&fs.ModeSymlink != 0 {
+	if err != nil {
+		return nil, err
+	}
+	if !linfo.Mode().IsRegular() {
 		return nil, unauthorizedGitError("invalid alternates file")
 	}
-	raw, err := gitrepo.File(altPath).Read(gitrepo.MaxConfigBytes)
+	raw, err := gitrepo.ReadFileIn(common, altPath, gitrepo.MaxConfigBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -57,39 +101,33 @@ func resolveValidatedObjectDirs(commonDir, gitDir string, allowed []string) ([]s
 	return dirs, nil
 }
 
-func surveyGitDirsWithinLimits(ctx context.Context, gitDir, commonDir string, objDirs []string, maxEntries, maxBytes int64) (int64, int64, error) {
+func (s *seedGitSource) survey(ctx context.Context, maxEntries, maxBytes int64) (int64, int64, error) {
 	var entries, totalBytes int64
 	seen := make(map[string]bool)
-	scanList := []string{gitDir}
-	if commonDir != gitDir {
-		scanList = append(scanList, commonDir)
-	}
-	scanList = append(scanList, objDirs...)
-
-	for _, root := range scanList {
-		if _, err := os.Stat(root); os.IsNotExist(err) {
-			continue
-		}
-		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+	survey := func(root *os.Root) error {
+		return fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
 			if cErr := ctx.Err(); cErr != nil {
 				return &AdapterError{AdapterID: AdapterEagerCopy, Op: "seed_git", ReasonCode: ReasonContextCanceled, Diagnostic: cErr.Error(), Cause: cErr}
 			}
-			cleanP := filepath.Clean(p)
-			if seen[cleanP] {
-				return nil
-			}
-			seen[cleanP] = true
+			path := filepath.Join(root.Name(), filepath.FromSlash(rel))
 			if d.Type()&fs.ModeSymlink != 0 {
 				return unauthorizedGitError("symlink inside .git metadata is forbidden")
 			}
+			if seen[path] {
+				if d.IsDir() {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			seen[path] = true
 			entries++
 			if !d.IsDir() {
-				info, iErr := d.Info()
-				if iErr != nil {
-					return iErr
+				info, err := d.Info()
+				if err != nil {
+					return err
 				}
 				totalBytes += info.Size()
 			}
@@ -98,6 +136,28 @@ func surveyGitDirsWithinLimits(ctx context.Context, gitDir, commonDir string, ob
 			}
 			return nil
 		})
+	}
+	if err := survey(s.git); err != nil {
+		return entries, totalBytes, err
+	}
+	if s.common != s.git {
+		if err := survey(s.common); err != nil {
+			return entries, totalBytes, err
+		}
+	}
+	for _, dir := range s.objectDirs {
+		if seen[dir] {
+			continue
+		}
+		root, err := openSeedFolder(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return entries, totalBytes, err
+		}
+		err = survey(root)
+		_ = root.Close()
 		if err != nil {
 			return entries, totalBytes, err
 		}
@@ -105,91 +165,13 @@ func surveyGitDirsWithinLimits(ctx context.Context, gitDir, commonDir string, ob
 	return entries, totalBytes, nil
 }
 
-func populateSanitizedPrivateGitMetadata(gitDir, commonDir, stageDir string) (string, error) {
-	for _, sub := range gitrepo.PrivateMetadataDirs() {
-		if err := os.MkdirAll(filepath.Join(stageDir, sub), 0o700); err != nil {
-			return "", err
-		}
-	}
-	headRef := "ref: refs/heads/main\n"
-	rawHead, err := gitrepo.File(filepath.Join(gitDir, "HEAD")).Read(gitrepo.MaxRefBytes)
-	switch {
-	case err == nil:
-		headRef = strings.TrimSpace(string(rawHead)) + "\n"
-	case !errors.Is(err, fs.ErrNotExist):
-		return "", err
-	}
-	if err := os.WriteFile(filepath.Join(stageDir, "HEAD"), []byte(headRef), 0o600); err != nil {
-		return "", err
-	}
-	if err := privategit.CopyIndex(gitDir, stageDir); err != nil {
-		return "", err
-	}
-	_ = streamCopyIfPresent(filepath.Join(commonDir, "packed-refs"), filepath.Join(stageDir, "packed-refs"))
-	_ = streamCopyIfPresent(filepath.Join(commonDir, "info", "exclude"), filepath.Join(stageDir, "info", "exclude"))
-
-	cfgRaw, err := gitrepo.File(filepath.Join(commonDir, "config")).Read(gitrepo.MaxConfigBytes)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "", err
-	}
-	sanitized, err := privategit.SanitizeGitConfig(cfgRaw, privategit.CopiedWorktree)
+func (s *seedGitSource) populate(stageDir string) (string, error) {
+	stage, err := os.OpenRoot(stageDir)
 	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(stageDir, "config"), sanitized, 0o600); err != nil {
-		return "", err
-	}
-	if err := streamCopyTreeIfPresent(filepath.Join(commonDir, "refs"), filepath.Join(stageDir, "refs")); err != nil {
-		return "", err
-	}
-	_ = streamCopyTreeIfPresent(filepath.Join(commonDir, "logs"), filepath.Join(stageDir, "logs"))
-	return strings.TrimSpace(headRef), nil
-}
-
-func streamCopyIfPresent(src, dst string) error {
-	in, err := gitrepo.File(src).Open()
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	defer func() { _ = in.Close() }()
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return err
-	}
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	_, cErr := io.Copy(out, in)
-	closeErr := out.Close()
-	if cErr != nil {
-		return cErr
-	}
-	return closeErr
-}
-
-func streamCopyTreeIfPresent(srcDir, dstDir string) error {
-	if _, err := os.Stat(srcDir); os.IsNotExist(err) {
-		return nil
-	}
-	return filepath.WalkDir(srcDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, rErr := filepath.Rel(srcDir, p)
-		if rErr != nil || rel == "." {
-			return rErr
-		}
-		if d.IsDir() {
-			return os.MkdirAll(filepath.Join(dstDir, rel), 0o700)
-		}
-		if strings.HasSuffix(d.Name(), ".lock") {
-			return nil
-		}
-		return streamCopyIfPresent(p, filepath.Join(dstDir, rel))
-	})
+	defer func() { _ = stage.Close() }()
+	return privategit.StageCopiedMetadata(s.git, s.common, stage)
 }
 
 func canonicalGitPath(p string) string {
@@ -208,7 +190,6 @@ func canonicalGitPath(p string) string {
 }
 
 func isPathUnderAllowed(target string, allowed []string) bool {
-	target = canonicalGitPath(target)
 	if target == "" {
 		return false
 	}

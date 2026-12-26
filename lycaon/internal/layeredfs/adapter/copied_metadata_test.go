@@ -23,8 +23,9 @@ func TestCopiedMetadataReportsEveryFailedRead(t *testing.T) {
 	testutil.FailErr(t, "create info", os.MkdirAll(info, 0o755))
 	testutil.FailErr(t, "exclude private files", os.WriteFile(filepath.Join(info, "exclude"), []byte("private\n"), 0o644))
 
+	held := surveyedGitSource(t, source)
 	stage := t.TempDir()
-	_, err := populateSanitizedPrivateGitMetadata(source, source, stage)
+	_, err := held.populate(stage)
 	testutil.FailErr(t, "seed private repository", err)
 	// Deny each real input that supplied a file in the successful copy.
 	err = filepath.WalkDir(stage, func(path string, entry fs.DirEntry, err error) error {
@@ -36,31 +37,73 @@ func TestCopiedMetadataReportsEveryFailedRead(t *testing.T) {
 			return err
 		}
 		t.Run(rel, func(t *testing.T) {
-			input := filepath.Join(source, rel)
-			stat, err := os.Stat(input)
-			testutil.FailErr(t, "stat original", err)
-			testutil.FailErr(t, "deny read", os.Chmod(input, 0))
-			t.Cleanup(func() { testutil.FailErr(t, "restore mode", os.Chmod(input, stat.Mode().Perm())) })
-			if f, err := os.Open(input); err == nil {
-				_ = f.Close()
-				// Privileged users can read mode 000. A link loop denies them too.
-				saved := filepath.Join(t.TempDir(), "original")
-				testutil.FailErr(t, "hold original", os.Rename(input, saved))
-				t.Cleanup(func() {
-					testutil.FailErr(t, "remove link", os.Remove(input))
-					testutil.FailErr(t, "restore original", os.Rename(saved, input))
-				})
-				testutil.FailErr(t, "make link loop", os.Symlink(filepath.Base(input), input))
-			} else if !errors.Is(err, fs.ErrPermission) {
-				t.Fatalf("deny read of %s: %v", rel, err)
-			}
-			_, err = populateSanitizedPrivateGitMetadata(source, source, t.TempDir())
-			var failed *fs.PathError
-			if !errors.As(err, &failed) || (failed.Path != rel && failed.Path != input) {
-				t.Fatalf("copy without %q returned %v", rel, err)
-			}
+			checkDeniedMetadata(t, held, source, rel)
 		})
 		return nil
 	})
 	testutil.FailErr(t, "walk seeded metadata", err)
+	t.Run("unlistable log folder", func(t *testing.T) {
+		checkDeniedMetadata(t, held, source, filepath.Join("logs", "refs"))
+	})
+}
+
+func checkDeniedMetadata(t *testing.T, held *seedGitSource, source, rel string) {
+	t.Helper()
+	input := filepath.Join(source, rel)
+	stat, err := os.Stat(input)
+	testutil.FailErr(t, "stat original", err)
+	testutil.FailErr(t, "deny read", os.Chmod(input, 0))
+	t.Cleanup(func() { testutil.FailErr(t, "restore mode", os.Chmod(input, stat.Mode().Perm())) })
+	if f, err := os.Open(input); err == nil {
+		_ = f.Close()
+		// Privileged users can read mode 000. A link loop denies them too.
+		saved := filepath.Join(t.TempDir(), "original")
+		testutil.FailErr(t, "hold original", os.Rename(input, saved))
+		t.Cleanup(func() {
+			testutil.FailErr(t, "remove link", os.Remove(input))
+			testutil.FailErr(t, "restore original", os.Rename(saved, input))
+		})
+		testutil.FailErr(t, "make link loop", os.Symlink(filepath.Base(input), input))
+	} else if !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("deny read of %s: %v", rel, err)
+	}
+	_, err = held.populate(t.TempDir())
+	var failed *fs.PathError
+	if !errors.As(err, &failed) || (failed.Path != rel && failed.Path != input) {
+		t.Fatalf("copy without %q returned %v", rel, err)
+	}
+}
+
+func surveyedGitSource(t *testing.T, source string) *seedGitSource {
+	t.Helper()
+	held, err := resolveAndValidateGitSpec(SeedGitRepoSpec{SourceGitPath: source})
+	testutil.FailErr(t, "open source", err)
+	t.Cleanup(held.close)
+	_, _, err = held.survey(t.Context(), 0, 0)
+	testutil.FailErr(t, "survey open repository", err)
+	return held
+}
+
+func TestCopyUsesTheSurveyedFolderAndAllowsExpiredLogs(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, ".git")
+	original := "ref: refs/heads/original"
+	testutil.FailErr(t, "create log folder", os.MkdirAll(filepath.Join(source, "logs"), 0o700))
+	testutil.FailErr(t, "write HEAD", os.WriteFile(filepath.Join(source, "HEAD"), []byte(original+"\n"), 0o600))
+	log := filepath.Join(source, "logs", "HEAD")
+	testutil.FailErr(t, "write log", os.WriteFile(log, []byte("entry"), 0o600))
+	held := surveyedGitSource(t, source)
+	testutil.FailErr(t, "expire log", os.Remove(log))
+	testutil.FailErr(t, "move original", os.Rename(source, filepath.Join(dir, "original")))
+	testutil.FailErr(t, "create replacement", os.Mkdir(source, 0o700))
+	testutil.FailErr(t, "change HEAD", os.WriteFile(filepath.Join(source, "HEAD"), []byte("ref: refs/heads/new\n"), 0o600))
+	stage := t.TempDir()
+	head, err := held.populate(stage)
+	testutil.FailErr(t, "copy from held root", err)
+	if head != original {
+		t.Fatalf("copied replacement HEAD %q", head)
+	}
+	if _, err := os.Stat(filepath.Join(stage, "logs", "HEAD")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("expired log in new copy: %v", err)
+	}
 }
