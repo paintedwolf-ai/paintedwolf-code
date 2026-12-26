@@ -365,8 +365,11 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 		}
 		branchClaimsMu.Unlock()
 		if err := m.republishLostCheckpoint(ctx, clean); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			// The branch stays offered with its files and metadata, so using this worker's work reports the damage.
 			slog.WarnContext(ctx, "republish materialized checkpoint", "job_id", tree.JobID, "err", err)
-			return err
 		}
 	}
 	return nil

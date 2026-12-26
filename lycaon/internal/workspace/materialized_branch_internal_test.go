@@ -423,6 +423,64 @@ func TestIndexFactsCountACompletelyObservedRoot(t *testing.T) {
 	}
 }
 
+// Damage to what the application keeps of one worker leaves the others and the start alone.
+func TestDamageToOneWorkerLeavesTheOthersTheirRecovery(t *testing.T) {
+	const checkpointID = "checkpoint-that-is-gone"
+	for name, damage := range map[string]func(t *testing.T, root string, meta *JobMeta){
+		"stat manifest": func(t *testing.T, root string, _ *JobMeta) {
+			testutil.FailErr(t, "damage", os.WriteFile(enginepaths.StatManifestForBranchRoot(root), []byte("{"), 0o600))
+		},
+		"checkpoint": func(t *testing.T, _ string, meta *JobMeta) {
+			dir := filepath.Join(meta.CheckpointStoreDir, "checkpoints", checkpointID)
+			testutil.FailErr(t, "mkdir", os.MkdirAll(dir, 0o700))
+			testutil.FailErr(t, "damage", os.WriteFile(filepath.Join(dir, "manifest.json"), []byte("{"), 0o600))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			branches := t.TempDir()
+			first := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
+			jobs := []string{"job-1", "job-2-damaged", "job-3"}
+			roots := make(map[string]string, len(jobs))
+			for _, job := range jobs {
+				binding, err := first.CreateWorkerWorkspace(t.Context(), materializedSource(t), job)
+				testutil.FailErr(t, "create", err)
+				roots[job] = binding.Root
+				testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(binding.Root, "main.go"), []byte("package edited\n"), 0o644))
+				metaDir := enginepaths.MetaDirForBranchRoot(binding.Root)
+				meta, err := LoadJobMeta(metaDir)
+				testutil.FailErr(t, "load meta", err)
+				meta.LastPublishedCheckpointID, meta.CheckpointStoreDir = checkpointID, t.TempDir()
+				if job == "job-2-damaged" {
+					damage(t, binding.Root, &meta)
+				}
+				testutil.FailErr(t, "write meta", WriteJobMeta(metaDir, meta))
+				releaseBranchClaimState(binding.Root)
+				sharedBranchViews.Delete(filepath.Clean(binding.Root))
+			}
+
+			next := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
+			_, err := next.RecoverWorkerViews(t.Context())
+			testutil.FailErr(t, "startup recovery", err)
+			for _, job := range jobs {
+				storeDir, id, ok := BranchCheckpoint(roots[job])
+				if job == "job-2-damaged" {
+					if id != checkpointID {
+						t.Errorf("the damaged worker names checkpoint %q, want %q as before", id, checkpointID)
+					}
+					continue
+				}
+				if !ok || id == checkpointID || !checkpointManifestExists(storeDir, id) {
+					t.Errorf("%s has no checkpoint after the start: %q", job, id)
+				}
+			}
+			got, err := os.ReadFile(filepath.Join(roots["job-2-damaged"], "main.go"))
+			if err != nil || string(got) != "package edited\n" {
+				t.Errorf("the damaged worker's file: %q, err %v", got, err)
+			}
+		})
+	}
+}
+
 func TestMaterializedBranchRecoveryFailsClosedOnMissingGitObjectsOrSymlinkEscape(t *testing.T) {
 	source := materializedSource(t)
 	gittest.InitCommit(t, source, "initial")
@@ -461,8 +519,9 @@ func TestMaterializedBranchRecoveryFailsClosedOnMissingGitObjectsOrSymlinkEscape
 	sharedBranchViews.Delete(filepath.Clean(root))
 	next := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
 	_, err = next.RecoverWorkerViews(t.Context())
-	if !errors.Is(err, recovery.ErrIncompleteCheckpoint) {
-		t.Fatalf("RecoverWorkerViews with missing Git objects err = %v, want ErrIncompleteCheckpoint", err)
+	testutil.FailErr(t, "startup recovery", err)
+	if _, err := PublishBranchCheckpoint(t.Context(), root); !errors.Is(err, recovery.ErrIncompleteCheckpoint) {
+		t.Fatalf("publishing with missing Git objects: err = %v, want ErrIncompleteCheckpoint", err)
 	}
 	afterMeta, err := LoadJobMeta(metaDir)
 	testutil.FailErr(t, "reload meta", err)
