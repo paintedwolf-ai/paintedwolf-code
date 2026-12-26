@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
@@ -15,11 +14,14 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Apply persists a progress marker on both sides of each source mutation. A
-// failure after a source receipt is committed remains recoverable by that ID.
+// Apply persists a progress marker on both sides of each source mutation. The
+// file itself says whether a mutation without its second marker took effect.
 func (s *Service) Apply(ctx context.Context, p *project.Project, o *Operation, save func() error) error {
 	if err := o.ValidateWorkspace(p); err != nil {
 		return err
+	}
+	if o.Phase == PhaseRollingBack || o.Phase == PhaseRolledBack {
+		return fmt.Errorf("source rewind is %s and cannot be applied", o.Phase)
 	}
 	fresh := o.Phase == PhasePrepared
 	run := func() (err error) {
@@ -42,7 +44,9 @@ func (s *Service) Apply(ctx context.Context, p *project.Project, o *Operation, s
 	return run()
 }
 
+// RollbackProject finishes for a caller that is gone: its files are half way.
 func (s *Service) RollbackProject(ctx context.Context, p *project.Project, o *Operation, save func() error) error {
+	ctx = context.WithoutCancel(ctx)
 	if o.Phase == PhasePrepared && o.Applied == 0 && !o.Pending {
 		return s.Rollback(ctx, o, save)
 	}
@@ -97,8 +101,8 @@ func (s *Service) Rollback(ctx context.Context, o *Operation, save func() error)
 	if o.Pending && o.Applied < len(o.Files) {
 		f := o.Files[o.Applied]
 		if err := matchState(f.RootPath, f.Expected); err != nil {
-			// Resolve an effect whose filesystem step completed before its
-			// parent journal could advance; its stable receipt prevents duplicates.
+			// Resolve an effect whose filesystem step completed or began before
+			// its parent journal could advance.
 			if err := s.applyFile(ctx, o, o.Applied, false); err != nil {
 				return err
 			}
@@ -137,9 +141,15 @@ func (s *Service) Rollback(ctx context.Context, o *Operation, save func() error)
 func (s *Service) applyFile(ctx context.Context, o *Operation, index int, reverse bool) error {
 	f := o.Files[index]
 	before, after := f.Expected, f.Target
-	cause := sourceledger.CauseSessionRewind
 	if reverse {
 		before, after = after, before
+	}
+	// An interrupted run made this change; its source mutation settles by itself.
+	if transitioned(f, before, after) {
+		return nil
+	}
+	cause := sourceledger.CauseSessionRewind
+	if reverse {
 		cause = sourceledger.CauseSessionRewindRollback
 	}
 	op := api.SourceChangeOpWrite
@@ -156,7 +166,6 @@ func (s *Service) applyFile(ctx context.Context, o *Operation, index int, revers
 	if before.State == api.SourceVersionStateLink || after.State == api.SourceVersionStateLink {
 		entryKind = sourceledger.EntryKindLink
 	}
-	operationID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("%s/%s/%d", o.AttemptID, cause, index))).String()
 	loc, err := location(f.RootPath, after.Path)
 	if err != nil {
 		return err
@@ -165,7 +174,7 @@ func (s *Service) applyFile(ctx context.Context, o *Operation, index int, revers
 		Record: sourceledger.RecordInput{
 			RecordLocation: sourceledger.RecordLocation{RootID: after.RootID, Path: after.Path, EntryKind: entryKind}, ProjectID: o.ProjectID, BranchID: f.BranchID,
 			FileID: f.FileID, DerivedFromVersionID: after.ID,
-			Op: op, Origin: api.SourceChangeOriginUser, PersonID: o.PersonID, OperationID: operationID,
+			Op: op, Origin: api.SourceChangeOriginUser, PersonID: o.PersonID,
 			BatchID: o.AttemptID, Cause: cause, Before: before.Content, After: after.Content,
 			BeforeSHA256: before.SHA256, AfterSHA256: after.SHA256},
 		Change: sourcefeed.Change{ProjectID: o.ProjectID, WorkspaceID: o.WorkspaceID, WorkspaceKind: api.SourceWorkspaceKindProject,
@@ -185,22 +194,4 @@ func (s *Service) applyFile(ctx context.Context, o *Operation, index int, revers
 	}
 	applyErr := transition(f, before, after)
 	return errors.Join(applyErr, pending.Finish(ctx, applyErr))
-}
-
-func (o *Operation) Verify() error {
-	for _, f := range o.Files {
-		if err := matchState(f.RootPath, f.Target); err != nil {
-			return err
-		}
-		if f.Expected.Path != f.Target.Path {
-			absent := f.Expected
-			absent.State = api.SourceVersionStateAbsent
-			absent.Content = nil
-			absent.SHA256 = ""
-			if err := matchState(f.RootPath, absent); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }

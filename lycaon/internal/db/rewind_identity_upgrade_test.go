@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -24,7 +25,9 @@ func TestReleasedRewindUpgradePreservesIdentityWithoutInstallationPaths(t *testi
 				testutil.FailErr(t, "seed released receipt", err)
 			}
 			columns := "id,session_id,anchor_message_id,input_digest,project_dir,status,error,created_at,updated_at"
-			rows, err := source.Query("SELECT " + columns + " FROM rewind_operations")
+			// The journal alone says how far an open rewind is.
+			kept := strings.Replace(columns, "status", "CASE WHEN status IN ('applying','files_applied') THEN 'prepared' ELSE status END AS status", 1)
+			rows, err := source.Query("SELECT " + kept + " FROM rewind_operations")
 			testutil.FailErr(t, "read released receipts", err)
 			before := retainedRows(t, rows)
 			testutil.FailErr(t, "close released store", source.Close())
@@ -36,7 +39,7 @@ func TestReleasedRewindUpgradePreservesIdentityWithoutInstallationPaths(t *testi
 				testutil.FailErr(t, "read upgraded receipts", err)
 				after := retainedRows(t, rows)
 				if !reflect.DeepEqual(before, after) {
-					t.Fatal("upgrade changed operation identity or phase")
+					t.Fatal("upgrade changed a rewind row")
 				}
 				var obsolete int
 				testutil.FailErr(t, "inspect receipt columns", reader.QueryRow(`SELECT count(*) FROM pragma_table_info('rewind_operations') WHERE name='journal_path'`).Scan(&obsolete))

@@ -2524,8 +2524,6 @@
     "RewindStatus": {
       "values": [
         "prepared",
-        "applying",
-        "files_applied",
         "committed",
         "rolled_back",
         "diverged"
@@ -2533,8 +2531,6 @@
       "groups": {
         "holds_project": [
           "prepared",
-          "applying",
-          "files_applied",
           "diverged"
         ],
         "purgeable": [
@@ -2543,9 +2539,7 @@
           "diverged"
         ],
         "recoverable": [
-          "prepared",
-          "applying",
-          "files_applied"
+          "prepared"
         ]
       }
     },

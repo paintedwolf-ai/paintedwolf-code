@@ -68,7 +68,7 @@ The host previews an idle session's suffix against retained versions and current
 
 ### Apply and recovery
 
-The host journals the plan, applies it through the same effect boundary and version ledger as other edits, then removes the session state. A failed application compensates without overwriting independent changes, and startup resumes it without duplicate versions.
+The host journals the plan, applies it through the same effect boundary and version ledger as other edits, then removes the session state. A failed application compensates without overwriting independent changes, and startup finishes an interrupted one without duplicate versions. The journal alone says whether it goes forward or back; the database row says only whether it is committed, so files and chat end both old or both new. A row stays until its journal and saved files are gone.
 
 ## Chat lifecycle
 

@@ -12,7 +12,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// commitFixtureRewind follows the transaction phases with inert filesystem paths.
+// commitFixtureRewind commits a rewind with inert filesystem paths.
 func commitFixtureRewind(t *testing.T, ctx context.Context, st *Repositories, sessionID, anchorID string) string {
 	t.Helper()
 	opID := uuid.NewString()
@@ -21,8 +21,6 @@ func commitFixtureRewind(t *testing.T, ctx context.Context, st *Repositories, se
 		InputDigest: "digest", ProjectDir: "/project",
 		CheckpointAnchorIDs: []string{anchorID},
 	}))
-	testutil.FailErr(t, "phase applying", st.Rewind.SetRewindPhase(ctx, opID, "applying", ""))
-	testutil.FailErr(t, "phase files_applied", st.Rewind.SetRewindPhase(ctx, opID, "files_applied", ""))
 	_, err := st.Rewind.CommitRewind(ctx, opID, sessionID, anchorID, api.RewindSessionResponse{})
 	testutil.FailErr(t, "commit rewind", err)
 	return opID
@@ -60,7 +58,7 @@ func TestCommittedRewindSweepAndRetention(t *testing.T) {
 		}
 	}
 
-	swept, err := st.Rewind.CommittedRewindOperationsForSweep(ctx)
+	swept, err := st.Rewind.SettledRewindOperationsForSweep(ctx)
 	testutil.FailErr(t, "sweep listing", err)
 	var found *RewindOperationSweepItem
 	for i := range swept {

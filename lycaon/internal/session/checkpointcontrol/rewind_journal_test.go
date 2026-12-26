@@ -1,6 +1,7 @@
 package checkpointcontrol
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/people"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/sourcerewind"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -79,10 +81,39 @@ func TestRewindRecoveryFinishesWithoutReplacingLaterHumanBytes(t *testing.T) {
 	testutil.FailErr(t, "bind completed journal", mgr.bindSourceRewindJournal(t.Context(), reloaded))
 	_, err = reloaded.Apply()
 	testutil.FailErr(t, "recover completed source effects", err)
-	testutil.FailErr(t, "verify completion marker", reloaded.VerifyTargets())
 	raw, err := os.ReadFile(path)
 	testutil.FailErr(t, "read later human edit", err)
 	if string(raw) != "human after rewind" {
 		t.Fatalf("file=%q", raw)
+	}
+}
+
+// Version 2 wrote the phase twice. The journal is read by the phase of its source operation, and is
+// written back without the other.
+func TestRewindJournalReadsVersionTwo(t *testing.T) {
+	mgr, journal, path := prepareJournalFixture(t)
+	_, err := journal.Apply()
+	testutil.FailErr(t, "apply", err)
+	raw, err := os.ReadFile(journal.Path())
+	testutil.FailErr(t, "read journal", err)
+	var fields map[string]any
+	testutil.FailErr(t, "decode journal", json.Unmarshal(raw, &fields))
+	fields["version"], fields["phase"] = 2, "applying"
+	raw, err = json.Marshal(fields)
+	testutil.FailErr(t, "encode version 2", err)
+	testutil.FailErr(t, "write version 2", os.WriteFile(journal.Path(), raw, 0o600))
+	reloaded, err := sessioncheckpoint.LoadJournal(journal.Path())
+	testutil.FailErr(t, "load version 2", err)
+	if !reloaded.GoesForward() {
+		t.Fatal("the repeated phase decided the direction")
+	}
+	testutil.FailErr(t, "bind", mgr.bindSourceRewindJournal(t.Context(), reloaded))
+	testutil.FailErr(t, "roll back", reloaded.Rollback())
+	content, err := os.ReadFile(path)
+	testutil.FailErr(t, "read file", err)
+	rewritten, err := sessioncheckpoint.LoadJournal(journal.Path())
+	testutil.FailErr(t, "load rewritten journal", err)
+	if string(content) != "after" || rewritten.Source.Phase != sourcerewind.PhaseRolledBack {
+		t.Fatalf("file %q, journal %s", content, rewritten.Source.Phase)
 	}
 }

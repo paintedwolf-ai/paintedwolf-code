@@ -24,6 +24,9 @@ func location(root, path string) (fseffect.Location, error) {
 	return fseffect.Location{Root: root, Rel: rel}, nil
 }
 
+// ErrDiverged reports a project file that holds neither state the rewind knows.
+var ErrDiverged = errors.New("project file changed during the rewind")
+
 func matchState(root string, v sourceledger.RestorableVersion) error {
 	loc, err := location(root, v.Path)
 	if err != nil {
@@ -35,24 +38,27 @@ func matchState(root string, v sourceledger.RestorableVersion) error {
 	}
 	defer func() { _ = rootHandle.Close() }()
 	info, statErr := rootHandle.Lstat(loc.Rel)
+	if v.State != api.SourceVersionStateAbsent && errors.Is(statErr, os.ErrNotExist) {
+		return fmt.Errorf("%w: %w", ErrDiverged, statErr)
+	}
 	if v.State == api.SourceVersionStateLink {
 		if statErr != nil {
 			return statErr
 		}
 		if info.Mode()&os.ModeSymlink == 0 {
-			return fmt.Errorf("rewind expected a symbolic link: %s", v.Path)
+			return fmt.Errorf("%w: expected a symbolic link: %s", ErrDiverged, v.Path)
 		}
 		text, err := rootHandle.Readlink(loc.Rel)
 		if err != nil {
 			return err
 		}
 		if textfile.SHA256([]byte(text)) != v.SHA256 {
-			return fmt.Errorf("rewind link changed: %s", v.Path)
+			return fmt.Errorf("%w: link %s", ErrDiverged, v.Path)
 		}
 		return nil
 	}
 	if statErr == nil && info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("rewind refuses a replaced symlink: %s", v.Path)
+		return fmt.Errorf("%w: a symbolic link replaced %s", ErrDiverged, v.Path)
 	}
 	if v.State == api.SourceVersionStateAbsent && errors.Is(statErr, os.ErrNotExist) {
 		return nil
@@ -68,7 +74,7 @@ func matchState(root string, v sourceledger.RestorableVersion) error {
 		if f != nil {
 			_ = f.Close()
 		}
-		return fmt.Errorf("rewind expected absent path %s", v.Path)
+		return fmt.Errorf("%w: expected no file at %s", ErrDiverged, v.Path)
 	}
 	if err != nil {
 		return err
@@ -79,14 +85,14 @@ func matchState(root string, v sourceledger.RestorableVersion) error {
 		return err
 	}
 	if !info.Mode().IsRegular() || v.State != api.SourceVersionStateContent {
-		return fmt.Errorf("rewind requires a retained regular file: %s", v.Path)
+		return fmt.Errorf("%w: expected a regular file: %s", ErrDiverged, v.Path)
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, int64(len(v.Content))+1))
 	if err != nil {
 		return err
 	}
 	if textfile.SHA256(raw) != v.SHA256 {
-		return fmt.Errorf("rewind content changed: %s", v.Path)
+		return fmt.Errorf("%w: %s", ErrDiverged, v.Path)
 	}
 	return nil
 }
@@ -111,7 +117,7 @@ func removeState(root string, v sourceledger.RestorableVersion) error {
 			return readErr
 		}
 		if textfile.SHA256(raw) != v.SHA256 {
-			return fmt.Errorf("rewind file changed: %s", v.Path)
+			return fmt.Errorf("%w: %s", ErrDiverged, v.Path)
 		}
 		return nil
 	}})
@@ -145,6 +151,21 @@ func replaceState(root string, before, after sourceledger.RestorableVersion, mod
 
 // A rename can be interrupted after publishing the retained target but before
 // removing the source path. Each retry checks both endpoints.
+// transitioned reports whether the change from before to after is already made.
+// Equal states tell nothing, and a rename is made once its old place is empty.
+func transitioned(f File, before, after sourceledger.RestorableVersion) bool {
+	if before.Path == after.Path {
+		return matchState(f.RootPath, after) == nil && matchState(f.RootPath, before) != nil
+	}
+	return matchState(f.RootPath, after) == nil && matchState(f.RootPath, absentAt(before)) == nil
+}
+
+// absentAt is the state of a version's place once nothing is there.
+func absentAt(v sourceledger.RestorableVersion) sourceledger.RestorableVersion {
+	v.State, v.SHA256, v.Content = api.SourceVersionStateAbsent, "", nil
+	return v
+}
+
 func transition(f File, before, after sourceledger.RestorableVersion) error {
 	if before.Path == after.Path {
 		if err := matchState(f.RootPath, after); err == nil {
@@ -161,23 +182,15 @@ func transition(f File, before, after sourceledger.RestorableVersion) error {
 	if before.State != after.State || !before.State.IsContentBearing() {
 		return fmt.Errorf("rewind location transition requires content at both endpoints")
 	}
-	absent := after
-	absent.State = api.SourceVersionStateAbsent
-	absent.SHA256 = ""
-	absent.Content = nil
 	if err := matchState(f.RootPath, after); err != nil {
 		if err := matchState(f.RootPath, before); err != nil {
 			return err
 		}
-		if err := replaceState(f.RootPath, absent, after, f.Mode, f.AllowedRoots); err != nil {
+		if err := replaceState(f.RootPath, absentAt(after), after, f.Mode, f.AllowedRoots); err != nil {
 			return err
 		}
 	}
-	absentBefore := before
-	absentBefore.State = api.SourceVersionStateAbsent
-	absentBefore.SHA256 = ""
-	absentBefore.Content = nil
-	if err := matchState(f.RootPath, absentBefore); err == nil {
+	if err := matchState(f.RootPath, absentAt(before)); err == nil {
 		return nil
 	}
 	return removeState(f.RootPath, before)

@@ -2,6 +2,7 @@ package checkpoint
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -67,15 +68,17 @@ func (c *Capture) DropSession(ctx context.Context, store *Store, sessionID strin
 	return store.DropSession(ctx, sessionID)
 }
 
-func (c *Capture) DropAnchors(ctx context.Context, store *Store, rootID string, anchors []string) {
+func (c *Capture) DropAnchors(ctx context.Context, store *Store, rootID string, anchors []string) error {
 	if store == nil {
-		return
+		return nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	var errs []error
 	for _, anchor := range anchors {
-		_ = store.DropAnchor(ctx, rootID, anchor)
+		errs = append(errs, store.DropAnchor(ctx, rootID, anchor))
 	}
+	return errors.Join(errs...)
 }
 
 // mutationLedger records first touches under Capture.mu, up to MaxPaths per interval.

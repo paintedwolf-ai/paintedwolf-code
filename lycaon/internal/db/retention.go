@@ -204,10 +204,6 @@ var operationJournals = []operationJournal{
 		name:  "approval_operations",
 		query: retainApprovalOperationsSQL,
 	},
-	{
-		name:  "rewind_operations",
-		query: retainRewindOperationsSQL,
-	},
 }
 
 //go:embed retention/prompt_submissions.sql
@@ -245,9 +241,6 @@ var retainWorkflowTeardownOperationsSQL string
 
 //go:embed retention/approval_operations.sql
 var retainApprovalOperationsSQL string
-
-//go:embed retention/rewind_operations.sql
-var retainRewindOperationsSQL string
 
 func purgeOperationJournals(ctx context.Context, sqlDB Handle, now time.Time, retention time.Duration, batchSize int) (map[string]int64, error) {
 	if retention <= 0 {
