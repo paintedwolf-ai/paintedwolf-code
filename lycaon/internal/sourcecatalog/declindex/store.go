@@ -452,7 +452,18 @@ func (s *Store) syncGenFloor(floor uint64) {
 func (s *Store) syncPlace(stamp uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if stamp == 0 || s.placeStamp != stamp {
+	if stamp == 0 {
+		s.invalidationSeq++
+		s.dirtyAllSeq = s.invalidationSeq
+		s.coverage = nil
+		s.placeStamp = 0
+		return
+	}
+	if s.placeStamp == 0 {
+		s.placeStamp = stamp
+		return
+	}
+	if s.placeStamp != stamp {
 		s.invalidationSeq++
 		s.dirtyAllSeq = s.invalidationSeq
 		s.coverage = nil
