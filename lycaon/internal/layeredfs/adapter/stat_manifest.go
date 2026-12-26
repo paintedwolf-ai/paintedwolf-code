@@ -114,7 +114,12 @@ func writeStatManifest(path string, header statManifestHeader, records []statRec
 }
 
 func loadStatManifest(path string) (statManifestHeader, []statRecord, error) {
-	f, err := os.Open(path)
+	dir, err := fseffect.OpenReadRoot(filepath.Dir(path))
+	if err != nil {
+		return statManifestHeader{}, nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	f, _, err := dir.OpenCanonicalFile(filepath.Base(path))
 	if err != nil {
 		return statManifestHeader{}, nil, err
 	}
@@ -139,20 +144,6 @@ func loadStatManifest(path string) (statManifestHeader, []statRecord, error) {
 		}
 		records = append(records, rec)
 	}
-}
-
-// VisitPreparedFiles reads the original copy, before any capture refreshed its stats.
-func VisitPreparedFiles(path string, visit func(layeredfs.QualifiedPath)) error {
-	_, records, err := loadStatManifest(path)
-	if err != nil {
-		return err
-	}
-	for _, rec := range records {
-		if rec.Kind != layeredfs.EntryDirectory && !fseffect.FinderMetadata(filepath.Base(rec.Rel), rec.fileMode().IsRegular()) {
-			visit(rec.qualified())
-		}
-	}
-	return nil
 }
 
 // HasStatManifest reports whether path holds a manifest, so a caller can tell a materialized branch

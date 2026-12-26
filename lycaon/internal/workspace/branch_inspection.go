@@ -72,17 +72,15 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 			return branchChanges(roots, paths)
 		}
 	case ReleaseEmptyBranch:
-		if evidence.Storage != nil {
-			meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
-			if err != nil {
-				return BranchChanges{}, err
+		meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+		if err != nil {
+			return BranchChanges{}, err
+		}
+		if disconnectedMount(meta) || meta.PreparedViewID != "" || meta.SelectionReason != "" {
+			if meta.LastPublishedCheckpointID != "" {
+				return BranchChanges{}, ErrBranchRetained
 			}
-			if disconnectedMount(meta) {
-				if meta.LastPublishedCheckpointID != "" {
-					return BranchChanges{}, ErrBranchRetained
-				}
-				return accountBranchFiles(ctx, root, use, evidence)
-			}
+			return accountBranchFiles(ctx, root, use, evidence)
 		}
 	case SettleBranch:
 	default:
@@ -215,32 +213,31 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 	if evidence.ReviewCheckpoint != "" && (len(parents) == 0 || parents[0].CheckpointID != evidence.ReviewCheckpoint) {
 		return BranchChanges{}, ErrBranchRetained
 	}
-	var immediate *checkpoint.Manifest
-	if len(parents) > 0 {
-		immediate = &parents[0]
-	}
-	if meta.PreparationKind == adapter.PreparationMaterialized {
-		// A more distant publication can supply a file absent from the
-		// immediate delta. Its disappearance would escape a walk of survivors.
-		if len(parents) > 1 && use != ReleaseEmptyBranch {
-			return BranchChanges{}, ErrBranchRetained
-		}
-		proof.Files, err = copyFiles(root, meta, immediate, evidence.Checkpoint)
-		if err != nil {
-			return BranchChanges{}, err
-		}
-	}
 	repository := evidence.Checkpoint
-	if repository == nil {
-		repository = immediate
+	if repository == nil && len(parents) > 0 {
+		repository = &parents[0]
 	}
 	proof.Repositories, err = repositoryEvidence(ctx, root, layout.Roots, repository, true)
 	if err != nil {
 		return BranchChanges{}, err
 	}
+	var before string
+	if meta.PreparationKind == adapter.PreparationMaterialized && (meta.PreparedViewID != "" || meta.SelectionReason != "") {
+		before, _, err = workspacebaseline.ReleasedDigest(ctx, root, proof.Repositories)
+		if err != nil {
+			return BranchChanges{}, err
+		}
+		proof.ProjectFiles, err = compareCopy(ctx, root, meta, layout.Roots, prep.Layers, evidence.Checkpoint)
+		if err != nil {
+			return BranchChanges{}, errors.Join(ErrBranchRetained, err)
+		}
+	}
 	digest, err := workspacebaseline.VerifyDisposal(ctx, layout.Roots, root, proof)
 	if err != nil {
 		return BranchChanges{}, err
+	}
+	if before != "" && before != digest {
+		return BranchChanges{}, ErrBranchRetained
 	}
 	tree := verifiedTree{root: root, identity: identity}
 	if err := tree.validate(); err != nil {
@@ -254,32 +251,45 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 	return BranchChanges{verified: tree, Roots: layout.Roots}, nil
 }
 
-// The preparation names what must survive. Only the immediate parent
-// and the worker's own publication can replace or remove those names.
-func copyFiles(root string, meta JobMeta, parent, current *checkpoint.Manifest) (workspacebaseline.CopyFiles, error) {
-	files := make(workspacebaseline.CopyFiles)
-	err := adapter.VisitPreparedFiles(enginepaths.StatManifestForBranchRoot(root), func(q layeredfs.QualifiedPath) {
-		files[workspacebaseline.FileName{RootID: q.RootID, Rel: q.Rel}] = workspacebaseline.ProvenFile{}
-	})
-	if err != nil && (meta.SelectionReason != "" || !errors.Is(err, os.ErrNotExist)) {
+// The serving adapter may already be gone. Capture privately against the
+// retained preparation, including its parent layers, without publishing.
+func compareCopy(ctx context.Context, root string, meta JobMeta, roots []projectroot.RootRef, parents []layeredfs.ParentLayer, saved *checkpoint.Manifest) (map[layeredfs.QualifiedPath]bool, error) {
+	grants := grantsForSources(roots)
+	targets, err := branchTargetDirs(root, grants)
+	if err != nil {
 		return nil, err
 	}
-	for _, m := range []*checkpoint.Manifest{parent, current} {
-		if m == nil {
-			continue
-		}
-		for _, entry := range m.Entries {
-			name := workspacebaseline.FileName{RootID: entry.Path.RootID, Rel: entry.Path.Rel}
-			if entry.Deleted || entry.Kind == layeredfs.EntryDirectory {
-				delete(files, name)
-				continue
-			}
-			body := entry.Final.SHA256
-			if entry.Final.Mode&os.ModeSymlink != 0 {
-				body = entry.Final.LinkTarget
-			}
-			files[name] = workspacebaseline.ProvenFile{Mode: entry.Final.Mode, Body: body}
-		}
+	var expected []adapter.PreparedRoot
+	for _, g := range grants {
+		expected = append(expected, adapter.PreparedRoot{
+			RootID: g.RootID, Label: g.Label, SourcePath: g.SourcePath, IsPrimary: g.IsPrimary,
+			WorkspacePath: targets[g.RootID], PristinePath: filepath.Join(enginepaths.PristineTreeForBranchRoot(root), g.RootID),
+		})
 	}
-	return files, nil
+	current, err := adapter.ReadCopyChanges(ctx, adapter.ReopenRequest{
+		ViewID: meta.PreparedViewID, StatManifestPath: enginepaths.StatManifestForBranchRoot(root),
+		RuntimeDir: filepath.Join(enginepaths.MetaDirForBranchRoot(root), enginepaths.WorkerReadCache.Name()), ParentLayers: parents,
+	}, expected)
+	if err != nil {
+		return nil, err
+	}
+	project := make(map[layeredfs.QualifiedPath]bool)
+	if saved != nil {
+		delta, err := saved.Differences(current)
+		if err != nil || len(delta) != 0 {
+			return nil, errors.Join(ErrBranchRetained, err)
+		}
+		return project, nil
+	}
+	if meta.LastPublishedCheckpointID != "" {
+		return nil, ErrBranchRetained
+	}
+	for _, ch := range current {
+		if ch.Deleted || ch.Kind != layeredfs.EntryRegular || len(ch.Final.Xattrs) != 0 || len(ch.Base.Xattrs) != 0 ||
+			len(ch.Final.HardLinkPaths) > 0 || ch.Base.Kind != layeredfs.EntryRegular && ch.Base.Kind != layeredfs.EntryAbsent {
+			return nil, ErrBranchRetained
+		}
+		project[ch.Path] = true
+	}
+	return project, nil
 }

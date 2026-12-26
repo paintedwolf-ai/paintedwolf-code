@@ -11,27 +11,18 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 )
-
-type FileName struct{ RootID, Rel string }
-
-type ProvenFile struct {
-	Mode os.FileMode
-	Body string
-}
-
-// CopyFiles is consumed during verification. An empty value requires a
-// file at that address, with its contents accounted for separately.
-type CopyFiles map[FileName]ProvenFile
 
 // DisposalProof names sealed evidence. A landed overlay may have been
 // applied only in part, so the project must account for those files.
 type DisposalProof struct {
 	Baseline, Overlay string
 	Landed            bool
-	Files             CopyFiles
+	ProjectFiles      map[layeredfs.QualifiedPath]bool
 	Repositories      map[string]string
 }
 
@@ -55,20 +46,20 @@ func VerifyDisposal(ctx context.Context, roots []projectroot.RootRef, branch str
 		}
 		defer func() { _ = overlay.Close() }()
 	}
-	files := proof.Files
+	files := proof.ProjectFiles
 	if files == nil {
-		files = make(CopyFiles)
+		files = make(map[layeredfs.QualifiedPath]bool)
 	}
 	for _, record := range []*Reader{baseline, overlay} {
 		if record == nil {
 			continue
 		}
 		if err := record.EachIdentity(ctx, roots, func(e Entry) error {
-			name := FileName{RootID: e.RootID, Rel: e.ScopeRel}
+			name := layeredfs.QualifiedPath{RootID: e.RootID, Rel: e.ScopeRel}
 			if e.File.Deleted {
 				delete(files, name)
-			} else if _, ok := files[name]; !ok {
-				files[name] = ProvenFile{}
+			} else {
+				files[name] = true
 			}
 			return nil
 		}); err != nil {
@@ -76,12 +67,12 @@ func VerifyDisposal(ctx context.Context, roots []projectroot.RootRef, branch str
 		}
 	}
 	digest, err := folderDigest(ctx, roots, branch, proof.Repositories, func(file CaptureFile, body string, buffer []byte) error {
-		name := FileName{RootID: file.RootID, Rel: file.ScopeRel}
-		saved, ok := files[name]
-		delete(files, name)
-		if ok && saved.Body != "" && saved.Mode == file.Info.Mode() && saved.Body == body {
+		name := layeredfs.QualifiedPath{RootID: file.RootID, Rel: file.ScopeRel}
+		// The adapter checked all copy entries except Git storage.
+		if proof.ProjectFiles != nil && !files[name] && !strings.Contains("/"+file.ScopeRel+"/", "/.git/") {
 			return nil
 		}
+		delete(files, name)
 		newFile, sealed := false, false
 		for _, record := range []*Reader{baseline, overlay} {
 			if record == nil {
@@ -113,6 +104,15 @@ func VerifyDisposal(ctx context.Context, roots []projectroot.RootRef, branch str
 		defer func() { _ = source.Close() }()
 		// Released byte landings created new regular files with mode 0600.
 		legacy := newFile && sealed && file.Info.Mode()&^os.FileMode(0o666) == 0
+		if proof.ProjectFiles != nil {
+			info, err := source.Stat(file.ScopeRel, false, nil)
+			if err != nil {
+				return err
+			}
+			if !info.Mode.IsRegular() || info.Mode != file.Info.Mode() {
+				return fmt.Errorf("different project file %q", file.Path)
+			}
+		}
 		current, err := disposalIdentity(ctx, source, file.ScopeRel, file.Info, false, legacy, buffer)
 		if err != nil {
 			return err
@@ -156,6 +156,14 @@ func folderDigest(ctx context.Context, roots []projectroot.RootRef, branch strin
 		if file.Info.Mode().IsRegular() && repositoryEntry(file.Path, repositories) {
 			return nil
 		}
+		meta, err := adapter.CopyMetadata(file.Abs, file.Info)
+		if err != nil {
+			return err
+		}
+		if file.Info.IsDir() {
+			leaves = append(leaves, fmt.Sprintf("%q dir %o %x\n", file.Path, file.Info.Mode(), meta))
+			return nil
+		}
 		if check != nil && file.RootID == "" {
 			return fmt.Errorf("unmapped worker file %q", file.Path)
 		}
@@ -172,7 +180,7 @@ func folderDigest(ctx context.Context, roots []projectroot.RootRef, branch strin
 				return fmt.Errorf("worker file %q: %w", file.Path, err)
 			}
 		}
-		leaves = append(leaves, fmt.Sprintf("%q %o %q\n", file.Path, file.Info.Mode(), body))
+		leaves = append(leaves, fmt.Sprintf("%q %o %q %x\n", file.Path, file.Info.Mode(), body, meta))
 		return nil
 	})
 	if err != nil {
