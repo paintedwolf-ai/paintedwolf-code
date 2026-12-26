@@ -2,12 +2,12 @@ package command
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -55,7 +55,7 @@ type interleavingScenario struct {
 	bCopiesToG    bool   // true: B copies F->G; false: B overwrites F locally
 }
 
-func seedInterleavingProgram(t *testing.T, database *db.DB, st *sessionstore.Repositories, sessionID, receiptID, programID string) {
+func seedInterleavingProgram(t *testing.T, database *sql.DB, st *sessionstore.Repositories, sessionID, receiptID, programID string) {
 	t.Helper()
 	ctx := t.Context()
 	_, err := database.ExecContext(ctx,
