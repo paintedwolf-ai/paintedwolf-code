@@ -15,20 +15,18 @@ const (
 
 var writeClassification = []invariants.Invariant{{
 	// Deciding whether a tool call writes files belongs to toolcontract.WritesFiles.
-	// No package outside internal/toolcontract may re-derive that answer by combining
-	// MutatesContent / IsPathMutatingTool with the file-change contract fields.
+	// No package outside internal/toolcontract may re-derive that answer by name
+	// or by combining MutatesContent with file-change contract fields.
 	Name: "write-classification-single-owner",
 	Anchors: []invariants.Anchor{
 		invariants.Func(toolContractPackageDir, "WritesFiles"),
 		invariants.Func(toolContractPackageDir, "MutatesContent"),
-		invariants.Func(settingsPackageDir, "IsPathMutatingTool"),
 	},
 	Check: checkWriteClassificationSingleOwner,
 }}
 
 func checkWriteClassificationSingleOwner(r *invariants.Run) {
 	toolContractPkg := r.TypedPackage(toolContractPackageDir)
-	settingsPkg := r.TypedPackage(settingsPackageDir)
 
 	var conditionsCalls, settingsCalls int
 
@@ -64,8 +62,6 @@ func checkWriteClassificationSingleOwner(r *invariants.Run) {
 							if dir == settingsPackageDir {
 								settingsCalls++
 							}
-						case res.Object.Is(settingsPkg.Path, "IsPathMutatingTool"):
-							r.ReportAt(node.Pos(), "%s calls settings.IsPathMutatingTool; call toolcontract.WritesFiles with the call's arguments instead", fn.Name.Name)
 						case res.Object.Is(toolContractPkg.Path, "MutatesContent"):
 							usesMutationAxis = true
 						case res.Object.Is(toolContractPkg.Path, "FileDestination"):

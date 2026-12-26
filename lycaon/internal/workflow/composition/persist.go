@@ -270,21 +270,23 @@ func publishManifest(
 		if err := review(ctx, file); err != nil {
 			return err
 		}
-		unlock := lockProjectPublish(projectDir)
-		err = replaceManifest(target, file.After, func(fseffect.Target, fseffect.Result) error {
-			current, exists, err := readManifest(target)
-			if err == nil && (exists != file.Exists || !bytes.Equal(current, file.Before)) {
-				return errManifestMoved
-			}
-			if err != nil {
-				return err
-			}
-			if validate != nil {
-				return validate()
-			}
-			return nil
-		})
-		unlock()
+		err = func() error {
+			unlock := lockProjectPublish(projectDir)
+			defer unlock()
+			return replaceManifest(target, file.After, func(fseffect.Target, fseffect.Result) error {
+				current, exists, err := readManifest(target)
+				if err == nil && (exists != file.Exists || !bytes.Equal(current, file.Before)) {
+					return errManifestMoved
+				}
+				if err != nil {
+					return err
+				}
+				if validate != nil {
+					return validate()
+				}
+				return nil
+			})
+		}()
 		if !errors.Is(err, errManifestMoved) {
 			return err
 		}

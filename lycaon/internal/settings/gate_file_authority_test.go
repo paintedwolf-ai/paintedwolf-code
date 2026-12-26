@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func TestNativeWriteTargetsRequireMutationAuthority(t *testing.T) {
@@ -17,13 +18,28 @@ func TestNativeWriteTargetsRequireMutationAuthority(t *testing.T) {
 		Execution:  hitl.ActionExecution{Contained: hitl.Contained{FSJailed: true, Roots: []string{project}, WriteRoots: []string{project, shared}}},
 	}
 	g := &RuleApprovalGate{sources: emptySources()}
-	for _, name := range pathMutatingTools {
+	checked := 0
+	for _, name := range toolcontract.ContractNames() {
+		c, _ := toolcontract.Lookup(name)
+		var args map[string]any
+		if c.FileChangeWhenArg != "" {
+			args = map[string]any{c.FileChangeWhenArg: path}
+		}
+		if !toolcontract.WritesFiles(name, args) {
+			continue
+		}
+		checked++
 		action.Invocation.Tool = name
+		action.Invocation.Args = args
 		targets := g.declaredFileTargets(action)
 		if len(targets) != 1 || !targets[0].OutsideRoots || targets[0].WithinConfinement {
 			t.Errorf("%s targets = %+v", name, targets)
 		}
 	}
+	if checked == 0 {
+		t.Fatal("checked 0 file-writing tools")
+	}
+	action.Invocation.Args = nil
 	action.Invocation.NativePathTargets = []hitl.NativePathTarget{{Path: path, Write: true}, {Path: path}}
 	action.Invocation.Tool = "command"
 	targets := g.declaredFileTargets(action)

@@ -442,16 +442,6 @@ func matchGlob(pattern, value string) bool {
 	return pathglob.Match(pattern, value)
 }
 
-// Tools omitted from pathMutatingSet are treated as read-only.
-var pathMutatingSet = tierSet(pathMutatingTools)
-
-// IsPathMutatingTool reports whether a tool writes a path its own arguments
-// declare.
-func IsPathMutatingTool(tool string) bool {
-	_, ok := pathMutatingSet[strings.TrimSpace(tool)]
-	return ok
-}
-
 // controlPlaneDenyResult blocks a declared path inside the host's own state
 // tree. Command tools declare no paths here; confinement answers for them.
 func controlPlaneDenyResult(ctx context.Context, action hitl.ProposedAction) *hitl.ApprovalResult {
