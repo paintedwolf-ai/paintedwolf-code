@@ -20,6 +20,7 @@ func TestMountedConfigAcrossRestarts(t *testing.T) {
 	for _, tc := range []struct{ name, input, want string }{
 		{"host and worker", oldPrivateDefaults + worker, privateGitBaseConfig + worker},
 		{"with BOM", "\uFEFF" + oldPrivateDefaults, "\uFEFF" + privateGitBaseConfig},
+		{"indented by worker", "  " + oldPrivateDefaults, ""},
 		{"one default edited", strings.Replace(oldPrivateDefaults, "minimal", "default", 1), ""},
 		{"worker settings", worker + "[core]\n\tcheckStat = minimal\n\ttrustctime = false\n", ""},
 		{"continued value", "[worker]\n\tvalue = text\\\n" + oldPrivateDefaults, ""},
@@ -110,5 +111,27 @@ func TestConfigRepairRefusesChangedTarget(t *testing.T) {
 	testutil.FailErr(t, "read worker config", err)
 	if string(got) != update {
 		t.Fatalf("worker config changed to %q", got)
+	}
+}
+
+func TestInstalledRepoCannotRepairNeighborConfig(t *testing.T) {
+	backing := t.TempDir()
+	mgr := newTestManager(t, backing)
+	worker, other := filepath.Join(backing, "worker"), filepath.Join(backing, "other")
+	testutil.FailErr(t, "create worker", os.Mkdir(worker, 0o700))
+	testutil.FailErr(t, "create neighbor", os.MkdirAll(filepath.Join(other, ".git"), 0o700))
+	config := filepath.Join(other, ".git", "config")
+	testutil.FailErr(t, "install neighbor config", os.WriteFile(config, []byte(oldPrivateDefaults), 0o600))
+	err := mgr.AdoptMaterializedView(t.Context(), MaterializedViewBinding{
+		ViewID: "restart", WorkerID: "worker", TrunkDir: t.TempDir(), WorktreeDir: worker,
+		Installed: []MaterializedRepoAt{{RepoRel: "../other"}},
+	})
+	if !errors.Is(err, ErrUnauthorizedGitTarget) {
+		t.Fatalf("adopt neighboring repository = %v", err)
+	}
+	got, err := os.ReadFile(config)
+	testutil.FailErr(t, "read neighbor config", err)
+	if string(got) != oldPrivateDefaults {
+		t.Fatalf("neighbor config changed to %q", got)
 	}
 }

@@ -37,6 +37,9 @@ func restoreIndexChecks(raw []byte) ([]byte, error) {
 		if i < start || !bytes.HasPrefix(raw[i:], []byte(prior)) {
 			continue
 		}
+		if i != 0 && raw[i-1] != '\n' && string(raw[:i]) != "\uFEFF" {
+			continue
+		}
 		out = append(out, raw[start:i+len(core)]...)
 		start = i + len(core) + len(relaxed)
 	}
@@ -47,7 +50,7 @@ func restoreIndexChecks(raw []byte) ([]byte, error) {
 }
 
 func reopenPrivateConfig(m *Manager, view *managedView, repoRel, gitDir string) error {
-	if !isAllowedPrivateGitLocation(m, view, view.viewID, repoRel, gitDir) {
+	if !filepath.IsLocal(repoRel) || !isAllowedPrivateGitLocation(m, view, view.viewID, repoRel, gitDir) {
 		return fmt.Errorf("%w: %w", layeredfs.ErrGitPending, ErrUnauthorizedGitTarget)
 	}
 	for _, base := range []string{m.cfg.BackingDir, m.canonBackingDir, view.worktreeDir, view.canonWorktreeDir} {
