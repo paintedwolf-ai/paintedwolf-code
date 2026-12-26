@@ -196,3 +196,32 @@ func TestEvictVerifiedCheckpointBranchAndRebuildWithLocalDataInventory(t *testin
 		t.Fatal("expected inventory entries")
 	}
 }
+
+func TestRebuildRefusesDamagedCompleteTree(t *testing.T) {
+	ctx := t.Context()
+	mgr := workspace.NewManager(t.TempDir(), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	roots := []projectroot.RootRef{
+		{ID: "primary", Label: "primary", Path: t.TempDir(), IsPrimary: true},
+		{ID: "other", Label: "other", Path: t.TempDir()},
+	}
+	binding, _, err := mgr.CreateWorkerBranch(ctx, roots, "primary", "multi")
+	testutil.FailErr(t, "create branch", err)
+	other, err := projectroot.BranchDirForID("other")
+	testutil.FailErr(t, "second root", err)
+	primary, err := projectroot.BranchDirForID("primary")
+	testutil.FailErr(t, "first root", err)
+	only := filepath.Join(binding.Root, primary, "only.txt")
+	testutil.FailErr(t, "save local work", os.WriteFile(only, []byte("unpublished"), 0600))
+	testutil.FailErr(t, "move second root", os.Rename(filepath.Join(binding.Root, other), binding.Root+".aside"))
+	_, err = mgr.RebuildWorkerWorkspace(ctx, binding.Root, func(context.Context, workspace.SandboxLayout, string) error {
+		t.Error("attempted to replace a damaged complete tree")
+		return nil
+	})
+	if err == nil {
+		t.Error("rebuild accepted a missing root as an eviction")
+	}
+	got, err := os.ReadFile(only)
+	if err != nil || string(got) != "unpublished" {
+		t.Fatalf("remaining work = %q, %v", got, err)
+	}
+}
