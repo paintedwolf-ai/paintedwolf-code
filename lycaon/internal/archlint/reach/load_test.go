@@ -150,8 +150,8 @@ func Helper() {}
 func TestRunTypeChecksBodiesOfUnimportedReportedPackages(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
-		"go.mod":          "module example.com/broken\n\ngo 1.23\n",
-		"cmd/app/main.go": "package main\n\nfunc main() {}\n",
+		"go.mod":           "module example.com/broken\n\ngo 1.23\n",
+		"cmd/app/main.go":  "package main\n\nfunc main() {}\n",
 		"orphan/orphan.go": "package orphan\n\nfunc Broken() int {\n\treturn unknownIdent\n}\n",
 	}
 	for rel, body := range files {
