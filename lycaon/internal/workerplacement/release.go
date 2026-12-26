@@ -133,6 +133,7 @@ func removeEmptyFolder(path string) error {
 	}
 	return nil
 }
+
 // PurgeReport says what a purge removed and what it could not reach.
 type PurgeReport struct {
 	Removed     []string
