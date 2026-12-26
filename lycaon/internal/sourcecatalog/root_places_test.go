@@ -1141,7 +1141,7 @@ func TestDeclindexWarmOnlyAndWarmNeverBlockOnResolveRoot(t *testing.T) {
 	t.Cleanup(catalog.follow())
 
 	dir := t.TempDir()
-	writeIndexFile(t, dir, "a.go", "package a\nfunc Alpha() {}\n")
+	writeIndexFile(t, dir, "a.go", "DECL function Alpha\n")
 	root := Root{ID: "r1", Path: dir}
 	declMgr := catalog.Trees.declManager()
 	extractor := &stubDeclExtractor{version: "v1"}
