@@ -63,13 +63,12 @@ VALUES (?, ?, ?, ?, 'implementer', 'complete', 'do work', 'do work', '2026-01-01
 		JobID: jobID, ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "admit round", err)
-	_, err = db.ExecContext(ctx, `
-INSERT INTO worker_results (id, worker_job_id, status, result_json, created_at)
-VALUES (?, ?, 'complete', '{"status":"complete","summary":"finished"}', '2026-01-01T00:00:01Z');
-UPDATE worker_rounds SET settled_at = '2026-01-01T00:00:01Z' WHERE job_id = ?;
-INSERT INTO worker_result_presentations (result_id, notice_id) VALUES (?, ?);
-`, handle, jobID, jobID, handle, "notice-"+jobID)
-	testutil.FailErr(t, "seed presented worker result", err)
+	_, err = db.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, result_json, created_at) VALUES (?, ?, 'complete', '{"status":"complete","summary":"finished"}', '2026-01-01T00:00:01Z')`, handle, jobID)
+	testutil.FailErr(t, "insert worker result", err)
+	_, err = db.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = '2026-01-01T00:00:01Z' WHERE job_id = ?`, jobID)
+	testutil.FailErr(t, "settle worker round", err)
+	_, err = db.ExecContext(ctx, `INSERT INTO worker_result_presentations (result_id, notice_id) VALUES (?, ?)`, handle, "notice-"+jobID)
+	testutil.FailErr(t, "present worker result", err)
 }
 
 func testCoordinatorPreInvokePipeline(t *testing.T) *oar.GuardPipeline {
