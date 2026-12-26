@@ -349,7 +349,9 @@ func TestTighterFitFeedsLaterProjectionAC_KV_04(t *testing.T) {
 		testutil.FailErr(t, "append exchange", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, turnExchange(1000+step, body)...))
 		history, err := svc.Load(t.Context(), sess)
 		testutil.FailErr(t, "load", err)
-		fitted, err := svc.FitRequest(t.Context(), sess, history, requestFor(sess, frame, history), budgets, nil)
+		req := requestFor(sess, frame, history)
+		req.Provenance = &modelcall.PromptProvenance{AgentID: "coordinator"}
+		fitted, err := svc.FitRequest(t.Context(), sess, history, req, budgets, nil)
 		testutil.FailErr(t, "fit", err)
 		assertPairedExchanges(t, fitted.Messages)
 		if input := modelcall.EstimateRequestInput(fitted); input > cfg.HardCeilingTokens {
@@ -410,7 +412,9 @@ func TestSecondCollapseSignatureHoldsBehindAViewAC_KV_07(t *testing.T) {
 		testutil.FailErr(t, "append exchange", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, turnExchange(3000+step, body)...))
 		history, err := svc.Load(t.Context(), sess)
 		testutil.FailErr(t, "load", err)
-		fitted, err := svc.FitRequest(t.Context(), sess, history, requestFor(sess, frame, history), budgets, nil)
+		req := requestFor(sess, frame, history)
+		req.Provenance = &modelcall.PromptProvenance{AgentID: "coordinator"}
+		fitted, err := svc.FitRequest(t.Context(), sess, history, req, budgets, nil)
 		testutil.FailErr(t, "fit", err)
 		curHistory := fitted.Provenance.History
 		if previous != nil {
