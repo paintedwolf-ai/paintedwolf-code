@@ -2,7 +2,11 @@
 
 package confine
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+)
 
 // Unconfined processes fail positive membership attestation.
 func TestAttestationDetectsUnconfined(t *testing.T) {
@@ -12,5 +16,52 @@ func TestAttestationDetectsUnconfined(t *testing.T) {
 	}
 	if err := attestConfined(); err == nil {
 		t.Fatal("attestConfined must fail (detect not-sandboxed) in an unsandboxed process")
+	}
+}
+
+func TestSBPLProfileCodec(t *testing.T) {
+	t.Parallel()
+
+	p := sbplProfile{
+		Source: "(version 1)\n(allow file-write* (subpath (param \"P0\")))\n",
+		Params: []string{"P0", "/tmp/a${x-$(echo 1)}9"},
+	}
+	encoded, err := p.encode()
+	testutil.FailErr(t, "encode", err)
+	decoded, err := decodeSBPLProfile([]byte(encoded))
+	testutil.FailErr(t, "decode", err)
+	if decoded.Source != p.Source || len(decoded.Params) != len(p.Params) {
+		t.Fatalf("round-trip mismatch: got %+v, want %+v", decoded, p)
+	}
+
+	for _, bad := range []struct {
+		name string
+		raw  string
+	}{
+		{"invalid json", "{"},
+		{"empty source", `{"source":""}`},
+		{"odd params", `{"source":"(version 1)\n","params":["P0"]}`},
+	} {
+		if _, err := decodeSBPLProfile([]byte(bad.raw)); err == nil {
+			t.Errorf("decodeSBPLProfile(%s) succeeded, want error", bad.name)
+		}
+	}
+}
+
+func TestApplySeatbeltRejectsMalformedInputsBeforeSyscall(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		profile sbplProfile
+	}{
+		{"odd params", sbplProfile{Source: "(version 1)\n", Params: []string{"P0"}}},
+		{"nul in source", sbplProfile{Source: "(version 1)\x00"}},
+		{"nul in param", sbplProfile{Source: "(version 1)\n", Params: []string{"P0", "/tmp/a\x00b"}}},
+	}
+	for _, tc := range cases {
+		if err := applySeatbelt(tc.profile); err == nil {
+			t.Errorf("applySeatbelt(%s) succeeded, want error", tc.name)
+		}
 	}
 }
