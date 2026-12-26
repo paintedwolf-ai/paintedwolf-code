@@ -25,6 +25,9 @@ type sbplPathRuleWriter struct {
 }
 
 func (w *sbplPathRuleWriter) pathRule(kind sbplPathKind, path string) string {
+	if !sbplPathNeedsParam(path) {
+		return "(" + string(kind) + " " + sbplString(path) + ")"
+	}
 	if w.keys == nil {
 		w.keys = map[string]string{}
 	}
@@ -35,4 +38,18 @@ func (w *sbplPathRuleWriter) pathRule(kind sbplPathKind, path string) string {
 		w.params = append(w.params, key, path)
 	}
 	return "(" + string(kind) + " (param " + sbplString(key) + "))"
+}
+
+// sbplPathNeedsParam reports whether path contains any byte that SBPL's string
+// reader or ${...} expander could alter, or non-ASCII bytes that JSON encoding
+// of the profile source would rewrite. Ordinary paths stay inline to avoid
+// libsandbox's quadratic parameter lookup on large profiles.
+func sbplPathNeedsParam(path string) bool {
+	for i := 0; i < len(path); i++ {
+		b := path[i]
+		if b < 0x20 || b >= 0x7f || b == '$' || b == '"' || b == '\\' {
+			return true
+		}
+	}
+	return false
 }

@@ -38,8 +38,11 @@ func TestSBPLProfileCodec(t *testing.T) {
 	if got := sandboxMarkerRule("", &markerWriter); got != "" {
 		t.Fatalf("empty marker rule = %q, want empty", got)
 	}
-	if got := sandboxMarkerRule("/tmp/mark", &markerWriter); got != "(allow file-write-data (literal (param \"P0\")))\n" {
-		t.Fatalf("marker rule = %q", got)
+	if got := sandboxMarkerRule("/tmp/mark", &markerWriter); got != "(allow file-write-data (literal \"/tmp/mark\"))\n" {
+		t.Fatalf("ordinary marker rule = %q", got)
+	}
+	if got := sandboxMarkerRule("/tmp/a${HOME}b", &markerWriter); got != "(allow file-write-data (literal (param \"P0\")))\n" {
+		t.Fatalf("special marker rule = %q", got)
 	}
 
 	for _, bad := range []struct {

@@ -226,15 +226,6 @@ func PlainPaths(in []RawPath) []string {
 	return out
 }
 
-type planWire struct {
-	Version        int            `json:"version"`
-	Probe          bool           `json:"probe,omitempty"`
-	ProcessControl bool           `json:"process_control,omitempty"`
-	Attest         Attest         `json:"attest"`
-	Filesystem     filesystemWire `json:"filesystem"`
-	Network        networkWire    `json:"network"`
-}
-
 type filesystemWire struct {
 	WriteRoots             []RawPath        `json:"write_roots"`
 	WriteFiles             []RawPath        `json:"write_files"`
@@ -250,6 +241,55 @@ type filesystemWire struct {
 type namedFloorWire struct {
 	Below RawPath `json:"below"`
 	Name  RawPath `json:"name"`
+}
+
+func (f Filesystem) MarshalJSON() ([]byte, error) {
+	var named []namedFloorWire
+	if len(f.ReadOnlyNames) > 0 {
+		named = make([]namedFloorWire, len(f.ReadOnlyNames))
+		for i, n := range f.ReadOnlyNames {
+			named[i] = namedFloorWire{Below: RawPath(n.Below), Name: RawPath(n.Name)}
+		}
+	}
+	return json.Marshal(filesystemWire{
+		WriteRoots:             RawPaths(f.WriteRoots),
+		WriteFiles:             RawPaths(f.WriteFiles),
+		ControlPlaneWriteFiles: RawPaths(f.ControlPlaneWriteFiles),
+		WriteOnlyFiles:         RawPaths(f.WriteOnlyFiles),
+		ReadOnly:               RawPaths(f.ReadOnly),
+		Hidden:                 RawPaths(f.Hidden),
+		Restored:               RawPaths(f.Restored),
+		ReadOnlyNames:          named,
+		PinnedAncestors:        RawPaths(f.PinnedAncestors),
+	})
+}
+
+func (f *Filesystem) UnmarshalJSON(data []byte) error {
+	var w filesystemWire
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&w); err != nil {
+		return err
+	}
+	var named []NamedFloor
+	if len(w.ReadOnlyNames) > 0 {
+		named = make([]NamedFloor, len(w.ReadOnlyNames))
+		for i, n := range w.ReadOnlyNames {
+			named[i] = NamedFloor{Below: string(n.Below), Name: string(n.Name)}
+		}
+	}
+	*f = Filesystem{
+		WriteRoots:             PlainPaths(w.WriteRoots),
+		WriteFiles:             PlainPaths(w.WriteFiles),
+		ControlPlaneWriteFiles: PlainPaths(w.ControlPlaneWriteFiles),
+		WriteOnlyFiles:         PlainPaths(w.WriteOnlyFiles),
+		ReadOnly:               PlainPaths(w.ReadOnly),
+		Hidden:                 PlainPaths(w.Hidden),
+		Restored:               PlainPaths(w.Restored),
+		ReadOnlyNames:          named,
+		PinnedAncestors:        PlainPaths(w.PinnedAncestors),
+	}
+	return nil
 }
 
 type networkWire struct {
@@ -276,20 +316,11 @@ type socketGrantWire struct {
 	Delegated      DelegatedService `json:"delegated,omitempty"`
 }
 
-// Encode renders the plan for the inherited pipe.
-func (p Plan) Encode() ([]byte, error) {
-	p.Filesystem = p.Filesystem.sorted()
-	var named []namedFloorWire
-	if len(p.Filesystem.ReadOnlyNames) > 0 {
-		named = make([]namedFloorWire, len(p.Filesystem.ReadOnlyNames))
-		for i, n := range p.Filesystem.ReadOnlyNames {
-			named[i] = namedFloorWire{Below: RawPath(n.Below), Name: RawPath(n.Name)}
-		}
-	}
+func (n Network) MarshalJSON() ([]byte, error) {
 	var grants []socketGrantWire
-	if len(p.Network.SocketGrants) > 0 {
-		grants = make([]socketGrantWire, len(p.Network.SocketGrants))
-		for i, g := range p.Network.SocketGrants {
+	if len(n.SocketGrants) > 0 {
+		grants = make([]socketGrantWire, len(n.SocketGrants))
+		for i, g := range n.SocketGrants {
 			grants[i] = socketGrantWire{
 				Path:           RawPath(g.Path),
 				FD:             g.FD,
@@ -298,67 +329,35 @@ func (p Plan) Encode() ([]byte, error) {
 			}
 		}
 	}
-	w := planWire{
-		Version:        p.Version,
-		Probe:          p.Probe,
-		ProcessControl: p.ProcessControl,
-		Attest:         p.Attest,
-		Filesystem: filesystemWire{
-			WriteRoots:             RawPaths(p.Filesystem.WriteRoots),
-			WriteFiles:             RawPaths(p.Filesystem.WriteFiles),
-			ControlPlaneWriteFiles: RawPaths(p.Filesystem.ControlPlaneWriteFiles),
-			WriteOnlyFiles:         RawPaths(p.Filesystem.WriteOnlyFiles),
-			ReadOnly:               RawPaths(p.Filesystem.ReadOnly),
-			Hidden:                 RawPaths(p.Filesystem.Hidden),
-			Restored:               RawPaths(p.Filesystem.Restored),
-			ReadOnlyNames:          named,
-			PinnedAncestors:        RawPaths(p.Filesystem.PinnedAncestors),
-		},
-		Network: networkWire{
-			SessionSocketRoot:    RawPath(p.Network.SessionSocketRoot),
-			ReviewedSocketRoots:  RawPaths(p.Network.ReviewedSocketRoots),
-			Mode:                 p.Network.Mode,
-			LoopbackConnect:      p.Network.LoopbackConnect,
-			LoopbackConnectPorts: p.Network.LoopbackConnectPorts,
-			Listen:               p.Network.Listen,
-			ListenPorts:          p.Network.ListenPorts,
-			ProxyAddr:            p.Network.ProxyAddr,
-			SocksProxyAddr:       p.Network.SocksProxyAddr,
-			DirectIPPermits:      p.Network.DirectIPPermits,
-			SocketGrants:         grants,
-			CredentialReadPolicy: p.Network.CredentialReadPolicy,
-			Resolvers:            p.Network.Resolvers,
-			Browser:              p.Network.Browser,
-		},
-	}
-	return json.Marshal(w)
+	return json.Marshal(networkWire{
+		SessionSocketRoot:    RawPath(n.SessionSocketRoot),
+		ReviewedSocketRoots:  RawPaths(n.ReviewedSocketRoots),
+		Mode:                 n.Mode,
+		LoopbackConnect:      n.LoopbackConnect,
+		LoopbackConnectPorts: n.LoopbackConnectPorts,
+		Listen:               n.Listen,
+		ListenPorts:          n.ListenPorts,
+		ProxyAddr:            n.ProxyAddr,
+		SocksProxyAddr:       n.SocksProxyAddr,
+		DirectIPPermits:      n.DirectIPPermits,
+		SocketGrants:         grants,
+		CredentialReadPolicy: n.CredentialReadPolicy,
+		Resolvers:            n.Resolvers,
+		Browser:              n.Browser,
+	})
 }
 
-// DecodePlan reads a plan the host rendered and checks its version.
-func DecodePlan(raw []byte) (Plan, error) {
-	var w planWire
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&w); err != nil {
-		return Plan{}, fmt.Errorf("decode boundary plan: %w", err)
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return Plan{}, fmt.Errorf("boundary plan must contain one object")
-	}
-	if w.Version != PlanVersion {
-		return Plan{}, &Unsupported{Code: UnsupportedPlanVersion, Detail: fmt.Sprintf("version %d, helper reads %d", w.Version, PlanVersion)}
-	}
-	var named []NamedFloor
-	if len(w.Filesystem.ReadOnlyNames) > 0 {
-		named = make([]NamedFloor, len(w.Filesystem.ReadOnlyNames))
-		for i, n := range w.Filesystem.ReadOnlyNames {
-			named[i] = NamedFloor{Below: string(n.Below), Name: string(n.Name)}
-		}
+func (n *Network) UnmarshalJSON(data []byte) error {
+	var w networkWire
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&w); err != nil {
+		return err
 	}
 	var grants []SocketGrant
-	if len(w.Network.SocketGrants) > 0 {
-		grants = make([]SocketGrant, len(w.Network.SocketGrants))
-		for i, g := range w.Network.SocketGrants {
+	if len(w.SocketGrants) > 0 {
+		grants = make([]SocketGrant, len(w.SocketGrants))
+		for i, g := range w.SocketGrants {
 			grants[i] = SocketGrant{
 				Path:           string(g.Path),
 				FD:             g.FD,
@@ -367,39 +366,46 @@ func DecodePlan(raw []byte) (Plan, error) {
 			}
 		}
 	}
-	return Plan{
-		Version:        w.Version,
-		Probe:          w.Probe,
-		ProcessControl: w.ProcessControl,
-		Attest:         w.Attest,
-		Filesystem: Filesystem{
-			WriteRoots:             PlainPaths(w.Filesystem.WriteRoots),
-			WriteFiles:             PlainPaths(w.Filesystem.WriteFiles),
-			ControlPlaneWriteFiles: PlainPaths(w.Filesystem.ControlPlaneWriteFiles),
-			WriteOnlyFiles:         PlainPaths(w.Filesystem.WriteOnlyFiles),
-			ReadOnly:               PlainPaths(w.Filesystem.ReadOnly),
-			Hidden:                 PlainPaths(w.Filesystem.Hidden),
-			Restored:               PlainPaths(w.Filesystem.Restored),
-			ReadOnlyNames:          named,
-			PinnedAncestors:        PlainPaths(w.Filesystem.PinnedAncestors),
-		},
-		Network: Network{
-			SessionSocketRoot:    string(w.Network.SessionSocketRoot),
-			ReviewedSocketRoots:  PlainPaths(w.Network.ReviewedSocketRoots),
-			Mode:                 w.Network.Mode,
-			LoopbackConnect:      w.Network.LoopbackConnect,
-			LoopbackConnectPorts: w.Network.LoopbackConnectPorts,
-			Listen:               w.Network.Listen,
-			ListenPorts:          w.Network.ListenPorts,
-			ProxyAddr:            w.Network.ProxyAddr,
-			SocksProxyAddr:       w.Network.SocksProxyAddr,
-			DirectIPPermits:      w.Network.DirectIPPermits,
-			SocketGrants:         grants,
-			CredentialReadPolicy: w.Network.CredentialReadPolicy,
-			Resolvers:            w.Network.Resolvers,
-			Browser:              w.Network.Browser,
-		},
-	}, nil
+	*n = Network{
+		SessionSocketRoot:    string(w.SessionSocketRoot),
+		ReviewedSocketRoots:  PlainPaths(w.ReviewedSocketRoots),
+		Mode:                 w.Mode,
+		LoopbackConnect:      w.LoopbackConnect,
+		LoopbackConnectPorts: w.LoopbackConnectPorts,
+		Listen:               w.Listen,
+		ListenPorts:          w.ListenPorts,
+		ProxyAddr:            w.ProxyAddr,
+		SocksProxyAddr:       w.SocksProxyAddr,
+		DirectIPPermits:      w.DirectIPPermits,
+		SocketGrants:         grants,
+		CredentialReadPolicy: w.CredentialReadPolicy,
+		Resolvers:            w.Resolvers,
+		Browser:              w.Browser,
+	}
+	return nil
+}
+
+// Encode renders the plan for the inherited pipe.
+func (p Plan) Encode() ([]byte, error) {
+	p.Filesystem = p.Filesystem.sorted()
+	return json.Marshal(p)
+}
+
+// DecodePlan reads a plan the host rendered and checks its version.
+func DecodePlan(raw []byte) (Plan, error) {
+	var p Plan
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&p); err != nil {
+		return Plan{}, fmt.Errorf("decode boundary plan: %w", err)
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return Plan{}, fmt.Errorf("boundary plan must contain one object")
+	}
+	if p.Version != PlanVersion {
+		return Plan{}, &Unsupported{Code: UnsupportedPlanVersion, Detail: fmt.Sprintf("version %d, helper reads %d", p.Version, PlanVersion)}
+	}
+	return p, nil
 }
 
 // Validate reports the first part of the plan this helper cannot express.

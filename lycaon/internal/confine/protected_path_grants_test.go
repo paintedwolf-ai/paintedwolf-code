@@ -272,11 +272,14 @@ func TestSBPLPathRuleWriter(t *testing.T) {
 	if lit != `(literal (param "P0"))` {
 		t.Fatalf("literal duplicate = %q, want reuse of P0", lit)
 	}
-	other := w.pathRule(sbplLiteral, "/tmp/other")
-	if other != `(literal (param "P1"))` {
-		t.Fatalf("second literal = %q, want P1", other)
+	rawNonUTF8 := "/tmp/a\xffb"
+	if got := w.pathRule(sbplLiteral, rawNonUTF8); got != `(literal (param "P1"))` {
+		t.Fatalf("non-UTF-8 literal = %q, want P1", got)
 	}
-	if len(w.params) != 4 || w.params[0] != "P0" || w.params[1] != special || w.params[2] != "P1" || w.params[3] != "/tmp/other" {
+	if got := w.pathRule(sbplLiteral, "/tmp/ordinary"); got != `(literal "/tmp/ordinary")` {
+		t.Fatalf("ordinary literal = %q, want inline literal", got)
+	}
+	if len(w.params) != 4 || w.params[0] != "P0" || w.params[1] != special || w.params[2] != "P1" || w.params[3] != rawNonUTF8 {
 		t.Fatalf("unexpected params = %q", w.params)
 	}
 
