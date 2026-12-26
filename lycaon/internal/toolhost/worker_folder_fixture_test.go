@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/testvolume"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -37,6 +38,11 @@ type workerFolder struct {
 // newWorkerFolder prepares a worker on one source folder, or on several with the first as primary.
 func newWorkerFolder(t *testing.T, mounted bool, sourceIDs ...string) *workerFolder {
 	t.Helper()
+	return workerFolderOn(t, mounted, nil, sourceIDs...)
+}
+
+func workerFolderOn(t *testing.T, mounted bool, volume *testvolume.Volume, sourceIDs ...string) *workerFolder {
+	t.Helper()
 	admissiontest.Enable(t)
 	testutil.RequireConfinement(t, confine.Available())
 	if len(sourceIDs) == 0 {
@@ -44,7 +50,11 @@ func newWorkerFolder(t *testing.T, mounted bool, sourceIDs ...string) *workerFol
 	}
 	sources := make([]projectroot.RootRef, 0, len(sourceIDs))
 	for i, id := range sourceIDs {
-		source, err := filepath.EvalSymlinks(t.TempDir())
+		dir := t.TempDir()
+		if volume != nil {
+			dir = volume.Dir(t, id)
+		}
+		source, err := filepath.EvalSymlinks(dir)
 		testutil.FailErr(t, "resolve source", err)
 		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(source, "main.go"), []byte("package main\n"), 0o644))
 		gittest.InitCommit(t, source, "initial")
@@ -76,7 +86,11 @@ func newWorkerFolder(t *testing.T, mounted bool, sourceIDs ...string) *workerFol
 		ProcessCtrl: recovery.RecordedProcessController{},
 	})
 	testutil.FailErr(t, "open recovery", err)
-	manager := workspace.NewManager(branches, selector, workspace.Filesystem{}).WithRecovery(coordinator).WithPrivateGit(privateGit)
+	fs := workspace.Filesystem{}
+	if volume != nil {
+		fs.CloneFile = testvolume.CopyAsClone
+	}
+	manager := workspace.NewManager(branches, selector, fs).WithRecovery(coordinator).WithPrivateGit(privateGit)
 	// A worker keeps one folder over its rounds, and each round runs under a job of its own.
 	const folder, job = "worker.1", "job-of-a-round"
 	binding, layout, err := manager.CreateWorkerBranch(t.Context(), sources, sourceIDs[0], folder)
