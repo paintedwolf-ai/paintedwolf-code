@@ -10,7 +10,7 @@ import sys
 
 from ci_policy.tier_reach.conditions import Index
 from ci_policy.tier_reach.expression import Expression, evaluate
-from ci_policy.tier_reach.runs import GO_MODULE, ROOT, WORKFLOWS, lane_runs, workflow_runs
+from ci_policy.tier_reach.runs import GO_MODULE, ROOT, Run, WORKFLOWS, lane_runs, workflow_runs
 from verification_plan import catalog, module_path
 
 
@@ -101,6 +101,25 @@ def unreached(index, runs, tags, named):
     return findings
 
 
+def without_macos_run(index, runs, named):
+    """Packages with code only macOS builds, where a plain macOS run would reach tests that no macOS run
+    selects: a run on another system compiles that code out and says nothing about it."""
+    present = Reach(index, [run for run in runs if run.goos == "darwin"])
+    plain = Reach(index, [Run("plain", "darwin", "arm64", frozenset(), False, {}, ["./..."], module=index.module)])
+    own = {}
+    for file in index.files:
+        if not file.path.name.endswith("_test.go") and file.builds("darwin", "arm64", ()) \
+                and not file.builds("linux", "amd64", ()):
+            own.setdefault(file.directory, []).append(file.path.name)
+    missed = {}
+    for file, function in index.tests():
+        if (file.directory in own and f"{file.directory}/{file.path.name}:{function.name}" not in named
+                and plain.judge(file, function) is None and present.judge(file, function) is not None):
+            missed.setdefault(file.directory, []).append(function.name)
+    return [f"{directory}: no macOS run reaches {len(tests)} of its tests, such as {tests[0]}, though only macOS "
+            f"builds {', '.join(sorted(own[directory]))}" for directory, tests in sorted(missed.items())]
+
+
 def missing_rust(named):
     findings = []
     for key in sorted(named):
@@ -125,5 +144,9 @@ def main():
     if findings:
         print(f"{len(findings)} tests run in no tier and are not declared not run "
               "(scripts/verification-plan.json not_run)", file=sys.stderr)
-        return 1
-    return 0
+    untested = without_macos_run(index, runs, named)
+    for finding in untested:
+        print(f"lycaon/{finding}", file=sys.stderr)
+    if untested:
+        print(f"{len(untested)} packages need a macOS run (.github/workflows/platform-verification.yml)", file=sys.stderr)
+    return 1 if findings or untested else 0
