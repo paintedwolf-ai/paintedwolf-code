@@ -52,7 +52,11 @@ func TestPrivateIndexComparison(t *testing.T) {
 				git("update-index", "--split-index")
 			}
 			for _, name := range []string{"changed", "skip", "assume", "odd\nname", "conflict"} {
-				write(name, "edit")
+				write(name+".replace", "edit")
+				temp := filepath.Join(src, name+".replace")
+				later := aged.Add(time.Second / 2)
+				testutil.FailErr(t, "change fraction", os.Chtimes(temp, later, later))
+				testutil.FailErr(t, "replace", os.Rename(temp,filepath.Join(src,name)))
 			}
 			testutil.FailErr(t, "delete", os.Remove(filepath.Join(src, "deleted")))
 			testutil.FailErr(t, "replace", os.Remove(filepath.Join(src, "type")))
@@ -106,7 +110,24 @@ func TestPrivateIndexComparison(t *testing.T) {
 			list := func() []byte { return run(dst, opts, append(args,"ls-files","-s","-v","-z")...) }
 			before := list()
 			t.Logf("entries %q",before)
-			opts.Input = fmt.Appendf(nil,"100644 %s\tchanged%c100644 %s\todd\nname%c100644 %s\ttype%c",id,0,id,0,id,0)
+			rows := bytes.Split(raw, []byte{0})
+			conflicts := map[string]bool{}
+			var marked []string
+			for i:=0; i<len(rows)-1; i+=2 {
+				header, path := strings.Fields(string(rows[i])), string(rows[i+1])
+				switch header[4] {
+				case "U":
+					conflicts[path] = true
+				case "M", "T":
+					if !conflicts[path] {
+						marked = append(marked,path)
+						opts.Input = fmt.Appendf(opts.Input,"%s %s 0\t%s%c",header[0][1:],header[2],path,0)
+					}
+				}
+			}
+			if !slices.Equal(marked,[]string{"changed","odd\nname","type"}) {
+				t.Fatalf("unexpected marked paths %q", marked)
+			}
 			run(dst,opts,append(args,"update-index","-z","--index-info")...)
 			opts.Input = nil
 			testutil.FailErr(t, "restore time", os.Chtimes(index,stamp,stamp))
