@@ -895,3 +895,159 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 		t.Fatalf("decl_rows after mixed recheck publish: validCount=%d staleCount=%d, want 1 and 0", validCount, staleCount)
 	}
 }
+
+type parseErrorTestExtractor struct {
+	base       *testVersionedExtractor
+	brokenFile string
+	parseCalls *atomic.Int32
+}
+
+func (e *parseErrorTestExtractor) ParserVersion() string { return e.base.ParserVersion() }
+
+func (e *parseErrorTestExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
+	if relPath == e.brokenFile {
+		e.parseCalls.Add(1)
+		return DeclarationExtraction{Supported: true, Err: errors.New("syntax error")}
+	}
+	return e.base.ExtractDeclarations(ctx, relPath, content)
+}
+
+// A transient read/open failure is not a property of the file's content: it
+// must not be stored under the file's revision or mark the file covered. When the
+// next query runs against the exact same unchanged file, it reads the file,
+// returns its declarations, and is complete.
+func TestTransientReadErrorNotPersistedAndRecoversWithoutFileChange(t *testing.T) {
+	root := t.TempDir()
+	storeDir := t.TempDir()
+	testutil.FailErr(t, "write alpha.go", os.WriteFile(filepath.Join(root, "alpha.go"), []byte("DECL function Alpha\n"), 0o600))
+	testutil.FailErr(t, "write broken.go", os.WriteFile(filepath.Join(root, "broken.go"), []byte("PARSE_ERROR\n"), 0o600))
+
+	var failOpen atomic.Bool
+	failOpen.Store(true)
+	mgr := NewManager(Host{
+		DirPath: func() (string, error) { return storeDir, nil },
+	})
+	mgr.beforeOpen = func(fsPath string) error {
+		if filepath.ToSlash(fsPath) == "alpha.go" && failOpen.Load() {
+			return errors.New("too many open files")
+		}
+		return nil
+	}
+	t.Cleanup(func() { mgr.Clear(context.Background()) })
+
+	var parseCalls atomic.Int32
+	baseExtractor := &testVersionedExtractor{version: "v1"}
+	extractor := &parseErrorTestExtractor{base: baseExtractor, brokenFile: "broken.go", parseCalls: &parseCalls}
+
+	watchState := func(context.Context) WatchProof {
+		return WatchProof{WatchRoot: root, WatchEpoch: 1, BootID: "boot-1", Epoch: 1, Opened: 1, Valid: true}
+	}
+
+	// First query: alpha.go fails to open transiently; coverage is recorded with
+	// alpha.go owed for re-read on the next query.
+	first, err := mgr.Enumerate(t.Context(), "root-1", Query{
+		ProjectID:  "p1",
+		RootID:     "r1",
+		RootPath:   root,
+		Scope:      Scope{HumanAudience: true, IncludeHidden: true},
+		Extractor:  extractor,
+		WatchState: watchState,
+	})
+	testutil.FailErr(t, "first enumerate", err)
+	if !first.Incomplete {
+		t.Fatalf("first enumerate Incomplete = false, want true")
+	}
+	if len(first.Rows) != 0 {
+		t.Fatalf("first enumerate Rows = %+v, want none while alpha.go failed to open", first.Rows)
+	}
+	if len(first.Errors) != 2 {
+		t.Fatalf("first enumerate Errors = %+v, want alpha.go read error + broken.go parse error", first.Errors)
+	}
+
+	// Clear the transient open failure while leaving alpha.go and broken.go
+	// completely untouched on disk.
+	failOpen.Store(false)
+	second, err := mgr.Enumerate(t.Context(), "root-1", Query{
+		ProjectID:  "p1",
+		RootID:     "r1",
+		RootPath:   root,
+		Scope:      Scope{HumanAudience: true, IncludeHidden: true},
+		Extractor:  extractor,
+		WatchState: watchState,
+	})
+	testutil.FailErr(t, "second enumerate", err)
+	if second.TreeWalks != 0 {
+		t.Fatalf("second enumerate TreeWalks = %d, want 0 (owed read only, no whole-tree walk)", second.TreeWalks)
+	}
+	if second.FilesScanned != 1 {
+		t.Fatalf("second enumerate FilesScanned = %d, want 1 (only owed alpha.go)", second.FilesScanned)
+	}
+	if len(second.Rows) != 1 || second.Rows[0].Name != "Alpha" || second.Rows[0].Path != "alpha.go" {
+		t.Fatalf("second enumerate Rows = %+v, want [Alpha in alpha.go]", second.Rows)
+	}
+	// Content parse error on unchanged broken.go stayed persisted (not re-parsed).
+	if got := parseCalls.Load(); got != 1 {
+		t.Fatalf("broken.go parse calls = %d, want 1 (content parse error kept under revision)", got)
+	}
+
+	// Permanently unreadable file + transient recovery:
+	// - While beta.go stays unreadable, coverage is kept with beta.go recorded
+	//   as owed so subsequent queries do NOT walk the tree and only re-read beta.go.
+	// - Once beta.go's transient open error clears, the next query reads only the
+	//   owed file(s) without walking the tree and becomes complete when none remain.
+	root2 := t.TempDir()
+	testutil.FailErr(t, "write good.go", os.WriteFile(filepath.Join(root2, "good.go"), []byte("DECL function Good\n"), 0o600))
+	testutil.FailErr(t, "write beta.go", os.WriteFile(filepath.Join(root2, "beta.go"), []byte("DECL function Beta\n"), 0o600))
+	failOpen.Store(true)
+	mgr.beforeOpen = func(fsPath string) error {
+		if filepath.ToSlash(fsPath) == "beta.go" && failOpen.Load() {
+			return os.ErrPermission
+		}
+		return nil
+	}
+	q2 := Query{
+		ProjectID: "p1",
+		RootID:    "r2",
+		RootPath:  root2,
+		Scope:     Scope{HumanAudience: true, IncludeHidden: true},
+		Extractor: baseExtractor,
+		WatchState: func(context.Context) WatchProof {
+			return WatchProof{WatchRoot: root2, WatchEpoch: 1, BootID: "boot-1", Epoch: 1, Opened: 1, Valid: true}
+		},
+	}
+	r1, err := mgr.Enumerate(t.Context(), "root-2", q2)
+	testutil.FailErr(t, "root2 first enumerate", err)
+	if !r1.Incomplete || len(r1.Rows) != 1 || r1.Rows[0].Name != "Good" || len(r1.Errors) != 1 || r1.Errors[0].Path != "beta.go" {
+		t.Fatalf("root2 first enumerate = incomplete:%v rows:%+v errs:%+v", r1.Incomplete, r1.Rows, r1.Errors)
+	}
+	// While beta.go remains unreadable, repeat query must NOT walk the tree; it
+	// reads Good from the store and re-attempts only owed beta.go.
+	rRepeat, err := mgr.Enumerate(t.Context(), "root-2", q2)
+	testutil.FailErr(t, "root2 repeat unreadable enumerate", err)
+	if rRepeat.TreeWalks != 0 {
+		t.Fatalf("root2 repeat TreeWalks = %d, want 0 (must reuse coverage and re-read only owed files)", rRepeat.TreeWalks)
+	}
+	if rRepeat.FilesScanned != 1 {
+		t.Fatalf("root2 repeat FilesScanned = %d, want 1 (only owed beta.go)", rRepeat.FilesScanned)
+	}
+	if !rRepeat.Incomplete || len(rRepeat.Rows) != 1 || rRepeat.Rows[0].Name != "Good" || len(rRepeat.Errors) != 1 || rRepeat.Errors[0].Path != "beta.go" {
+		t.Fatalf("root2 repeat enumerate = incomplete:%v rows:%+v errs:%+v", rRepeat.Incomplete, rRepeat.Rows, rRepeat.Errors)
+	}
+	// Once beta.go becomes readable (unchanged on disk), next query reads only
+	// beta.go (no tree walk), returns both declarations, and is complete.
+	failOpen.Store(false)
+	r2, err := mgr.Enumerate(t.Context(), "root-2", q2)
+	testutil.FailErr(t, "root2 recovered enumerate", err)
+	if r2.TreeWalks != 0 || r2.FilesScanned != 1 {
+		t.Fatalf("root2 recovered TreeWalks=%d FilesScanned=%d, want 0 and 1", r2.TreeWalks, r2.FilesScanned)
+	}
+	if r2.Incomplete || len(r2.Errors) != 0 || len(r2.Rows) != 2 {
+		t.Fatalf("root2 recovered = incomplete:%v errs:%+v rows:%+v, want complete with 2 rows", r2.Incomplete, r2.Errors, r2.Rows)
+	}
+	// Subsequent query hits pure zero-I/O coverage fast path (0 tree walks, 0 scans).
+	r3, err := mgr.Enumerate(t.Context(), "root-2", q2)
+	testutil.FailErr(t, "root2 clean fast-path enumerate", err)
+	if r3.TreeWalks != 0 || r3.FilesScanned != 0 || r3.Incomplete || len(r3.Rows) != 2 {
+		t.Fatalf("root2 clean fast-path = walks:%d scanned:%d incomplete:%v rows:%d, want 0, 0, false, 2", r3.TreeWalks, r3.FilesScanned, r3.Incomplete, len(r3.Rows))
+	}
+}
