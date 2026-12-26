@@ -233,14 +233,14 @@ func (e *Executor) validateInvocation(
 
 // withAskModeState adds the mode the chat has now, when it left ask mode since.
 func withAskModeState(ctx context.Context, tc tools.ToolContext, reject *toolrejection.ToolReject) *toolrejection.ToolReject {
-	reject = reject.Clone()
+	own := reject.Clone()
 	chatMode, chatOK := hostctx.RoundMode(ctx, tc.ChatSessionID())
 	sessMode, sessOK := hostctx.RoundMode(ctx, tc.Identity.SessionID)
 	if (chatOK && chatMode == api.SessionModeAgent) || (sessOK && sessMode == api.SessionModeAgent) {
-		reject.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
-		reject.Data[commandsurface.RejectModeDenied] = true
+		own.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
+		own.Data[commandsurface.RejectModeDenied] = true
 	}
-	return reject
+	return own
 }
 
 func validateCommandCaptureArgs(args map[string]any) *toolrejection.ToolReject {

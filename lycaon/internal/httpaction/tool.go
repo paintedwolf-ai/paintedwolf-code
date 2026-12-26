@@ -560,30 +560,30 @@ func send(
 // sendReject maps a typed transport failure.
 func sendReject(ctx context.Context, err error) *toolrejection.ToolReject {
 	attach := func(reject *toolrejection.ToolReject) *toolrejection.ToolReject {
-		reject = reject.Clone()
+		own := reject.Clone()
 		var exchange *outboundhttp.ExchangeError
 		if errors.As(err, &exchange) {
-			reject.Data["http_method"] = exchange.Method
-			reject.Data["http_requests_started"] = exchange.RequestsStarted
-			reject.Data["http_responses_received"] = exchange.ResponsesReceived
-			reject.Data["http_last_status"] = exchange.LastStatus
-			if len(exchange.Redirects) > 0 && reject.Data["redirects"] == nil {
-				reject.Data["redirects"] = redirectFacts(exchange.Redirects).Facts()
+			own.Data["http_method"] = exchange.Method
+			own.Data["http_requests_started"] = exchange.RequestsStarted
+			own.Data["http_responses_received"] = exchange.ResponsesReceived
+			own.Data["http_last_status"] = exchange.LastStatus
+			if len(exchange.Redirects) > 0 && own.Data["redirects"] == nil {
+				own.Data["redirects"] = redirectFacts(exchange.Redirects).Facts()
 			}
 		}
 		var tlsFault *outboundhttp.TLSFault
 		if errors.As(err, &tlsFault) {
-			reject.Data["tls_fault"] = tlsFault.Type
+			own.Data["tls_fault"] = tlsFault.Type
 			detail := tlsFault.Detail
 			if detail == "" {
 				detail = tlsFault.Reason
 			}
-			reject.Data["tls_detail"] = detail
+			own.Data["tls_detail"] = detail
 			if tlsFault.Host != "" {
-				reject.Data["host"] = tlsFault.Host
+				own.Data["host"] = tlsFault.Host
 			}
 		}
-		return reject
+		return own
 	}
 	if host, denied := egressgate.Denied(ctx); denied {
 		return attach(&toolrejection.ToolReject{Code: policycode.HttpRequestHostDenied, Data: map[string]any{"host": host}})
