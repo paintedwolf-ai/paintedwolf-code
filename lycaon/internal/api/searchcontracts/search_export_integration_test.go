@@ -3,6 +3,8 @@
 package searchcontracts
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -10,6 +12,7 @@ import (
 
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestHandleSearchExportJSONLAcrossProjects(t *testing.T) {
@@ -102,12 +105,22 @@ func TestHandleSearchExportTruncationHeaderFalseForSmallResult(t *testing.T) {
 		ID: "a1", ProjectID: "proj-a", Source: search.SourceTool, HitKind: search.HitKindWeb,
 		Snippet: "small-export-token", TS: contractfixture.FormatSearchTS(time.Now().UTC()),
 	})
-	body := `{"query":"small-export-token","format":"jsonl","origin_project_id":"proj-a"}`
+	// A folder being indexed can make an export incomplete. Only the stored web hit matters here.
+	body := `{"query":"kind:web small-export-token","format":"jsonl","origin_project_id":"proj-a"}`
 	rec := contractfixture.PostSearchExport(t, srv, body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
 	}
 	if rec.Header().Get("X-Export-Truncated") != "false" {
 		t.Fatalf("truncated header = %q", rec.Header().Get("X-Export-Truncated"))
+	}
+	decoder := json.NewDecoder(rec.Body)
+	var row search.ExportRow
+	testutil.FailErr(t, "decode exported hit", decoder.Decode(&row))
+	if row.ProjectID != "proj-a" || row.HitID != "a1" || row.HitKind != search.HitKindWeb || row.Snippet != "small-export-token" {
+		t.Fatalf("unexpected exported hit: %+v", row)
+	}
+	if err := decoder.Decode(&row); err != io.EOF {
+		t.Fatalf("after the one web hit: got %v, want EOF", err)
 	}
 }
