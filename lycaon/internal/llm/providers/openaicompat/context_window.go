@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/sharedcall"
 )
 
 const localContextProbeTimeout = 3 * time.Second
@@ -27,7 +28,7 @@ type servingContextState struct {
 	mu         sync.Mutex
 	identity   string
 	byModel    map[string]servingContextFact
-	flights    map[string]*contextFlight
+	flights    map[string]*sharedcall.Call[int]
 	retryAfter map[string]time.Time
 }
 
@@ -64,10 +65,7 @@ func (p *Provider) ensureContextStateLocked() *servingContextState {
 	id := p.endpointIdentity()
 	if p.contextState.identity != id {
 		p.contextState.identity = id
-		for _, f := range p.contextState.flights {
-			f.cancel()
-		}
-		p.contextState.flights = make(map[string]*contextFlight)
+		p.contextState.flights = make(map[string]*sharedcall.Call[int])
 		p.contextState.retryAfter = make(map[string]time.Time)
 		p.contextState.byModel = make(map[string]servingContextFact)
 	}
@@ -180,13 +178,6 @@ func (p *Provider) ContextLimit(ctx context.Context, model string) int {
 	return p.discoverContextLimit(ctx, model)
 }
 
-type contextFlight struct {
-	done    chan struct{}
-	cancel  context.CancelFunc
-	waiters int
-	window  int
-}
-
 func (p *Provider) discoverContextLimit(ctx context.Context, model string) int {
 	if ctx.Err() != nil || p.contextState == nil {
 		return 0
@@ -202,47 +193,39 @@ func (p *Provider) discoverContextLimit(ctx context.Context, model string) int {
 		st.mu.Unlock()
 		return 0
 	}
-	flight := st.flights[model]
-	if flight == nil {
+	probe := st.flights[model]
+	if probe == nil || !probe.Join() {
 		// Freeze endpoint and credential for this revision before issuing the probe.
 		snapshot := *p
-		work, cancel := context.WithCancel(context.WithoutCancel(ctx))
-		flight = &contextFlight{done: make(chan struct{}), cancel: cancel}
-		st.flights[model] = flight
-		go snapshot.finishContextDiscovery(work, st, model, flight)
+		var started *sharedcall.Call[int]
+		started = sharedcall.Start(ctx, func(work context.Context) (int, error) {
+			return snapshot.probeContextLimit(work, st, model, func() bool { return st.flights[model] == started }), nil
+		})
+		st.flights[model], probe = started, started
 	}
-	flight.waiters++
 	st.mu.Unlock()
-	select {
-	case <-ctx.Done():
-		st.mu.Lock()
-		flight.waiters--
-		if flight.waiters == 0 && st.flights[model] == flight {
-			delete(st.flights, model)
-			flight.cancel()
-		}
-		st.mu.Unlock()
+	window, err := probe.Wait(ctx)
+	if err != nil {
 		return 0
-	case <-flight.done:
-		if ctx.Err() != nil {
-			return 0
-		}
-		return flight.window
 	}
+	return window
 }
 
-func (p *Provider) finishContextDiscovery(ctx context.Context, st *servingContextState, model string, f *contextFlight) {
-	defer f.cancel()
+// probeContextLimit asks the endpoint and keeps the answer while it is the
+// current probe. One for an endpoint that was replaced meanwhile is not.
+func (p *Provider) probeContextLimit(ctx context.Context, st *servingContextState, model string, currentLocked func() bool) int {
+	defer func() {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		if currentLocked() {
+			delete(st.flights, model)
+		}
+	}()
 	window, source, entries := p.fetchServingContext(ctx, model)
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	defer close(f.done)
-	if st.flights[model] != f {
-		return
-	}
-	delete(st.flights, model)
-	if ctx.Err() != nil {
-		return
+	if ctx.Err() != nil || !currentLocked() {
+		return 0
 	}
 	for _, d := range entries {
 		if d.ID != "" && d.ContextLength > 0 && !st.byModel[d.ID].Overflow {
@@ -250,19 +233,18 @@ func (p *Provider) finishContextDiscovery(ctx context.Context, st *servingContex
 		}
 	}
 	if observed := st.byModel[model]; observed.Overflow {
-		f.window = observed.ContextLength
-		return
+		return observed.ContextLength
 	}
 	if window <= 0 {
 		st.retryAfter[model] = time.Now().Add(5 * time.Second)
-		return
+		return 0
 	}
 	fact := servingContextFact{ContextLength: window, Source: source, Probed: true}
 	st.byModel[model] = fact
 	if source == discovery.LlamaCppSource && !st.byModel["*"].Overflow {
 		st.byModel["*"] = fact
 	}
-	f.window = window
+	return window
 }
 
 // ContextLength implements llm.ContextLengthLookup for direct provider queries.

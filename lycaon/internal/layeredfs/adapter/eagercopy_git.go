@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
@@ -282,7 +283,7 @@ func resolveValidatedCommonDir(gitDir string, allowed []string) (string, error) 
 	if err != nil || linfo.Mode()&fs.ModeSymlink != 0 {
 		return "", unauthorizedGitError("invalid commondir")
 	}
-	raw, err := os.ReadFile(p)
+	raw, err := gitrepo.File(p).Read(gitrepo.MaxRefBytes)
 	if err != nil {
 		return "", err
 	}

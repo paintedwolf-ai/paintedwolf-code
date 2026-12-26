@@ -3173,6 +3173,7 @@ export const WORKER_ROSTER_WORKSPACE_STATE = {
   REFRESHED: "refreshed",
   RESET: "reset",
   RECOVERING: "recovering",
+  UNREADABLE: "unreadable",
 } as const satisfies Record<string, WorkerRosterWorkspaceState>;
 
 export const WORKER_STATE = {

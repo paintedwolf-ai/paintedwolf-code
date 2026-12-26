@@ -19,6 +19,15 @@ func HostWriteRoot(tctx ToolContext) string {
 	return strings.TrimSpace(tctx.ActiveRootPath())
 }
 
+// WorkerFolderName is what a worker's Git is bound under: the name of its folder, which outlives the
+// round's job. A worker without a folder of its own has only its job.
+func WorkerFolderName(tctx ToolContext) string {
+	if name := tctx.Source.WorkerBranchName; name != "" {
+		return name
+	}
+	return tctx.Identity.WorkerJobID
+}
+
 // ConfineRootsForAction shares write authority between policy and confinement.
 func ConfineRootsForAction(tctx ToolContext) []string {
 	if tctx.Source.ReadOnly {

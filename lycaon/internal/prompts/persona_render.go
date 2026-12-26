@@ -203,7 +203,6 @@ var (
 	personaContractCache pathCache[*PersonaContract]
 	toolSchemaCache      pathCache[*toolschema.Config]
 	hintCodeRowsCache    pathCache[map[string]hintCodeRow]
-	hintPolicyCache      pathCache[[]hintregistry.Entry]
 	toolProfilesCache    pathCache[[]sandbox.ToolProfile]
 	readerFactVocabCache pathCache[ReaderFactVocabulary]
 	templateVocabCache   pathCache[[]string]
@@ -238,9 +237,13 @@ func catalogRevisionKey(eff *extpacks.EffectiveCatalog) string {
 	return catalogCacheKey(eff)
 }
 
-func loadHintPolicyCached(eff *extpacks.EffectiveCatalog) ([]hintregistry.Entry, error) {
-	return hintPolicyCache.get(catalogRevisionKey(eff), func(string) ([]hintregistry.Entry, error) {
-		return hintregistry.ListEffectiveWithCatalog(eff)
+func loadHintCodeRowsCached(eff *extpacks.EffectiveCatalog) (map[string]hintCodeRow, error) {
+	return hintCodeRowsCache.get(catalogRevisionKey(eff), func(string) (map[string]hintCodeRow, error) {
+		entries, err := hintregistry.ListEffectiveWithCatalog(eff)
+		if err != nil {
+			return nil, err
+		}
+		return LoadHintCodeRowsFromEntries(entries)
 	})
 }
 
@@ -270,22 +273,5 @@ func loadToolSchemaCached(eff *extpacks.EffectiveCatalog) (*toolschema.Config, e
 	return toolSchemaCache.get(key, func(string) (*toolschema.Config, error) {
 		cfg, _, err := extpacks.LoadEffectiveToolSchemas(eff)
 		return cfg, err
-	})
-}
-
-func loadHintCodeRowsCached(revision string, entries []hintregistry.Entry) (map[string]hintCodeRow, error) {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(strings.TrimSpace(revision)))
-	for _, e := range entries {
-		_, _ = h.Write([]byte{0})
-		_, _ = h.Write([]byte(e.Code))
-		_, _ = h.Write([]byte{0})
-		_, _ = h.Write(e.Body)
-		_, _ = h.Write([]byte{0})
-		_, _ = h.Write(e.NextSteps)
-	}
-	key := "policy:" + strings.TrimSpace(revision) + ":" + strconv.FormatUint(h.Sum64(), 16)
-	return hintCodeRowsCache.get(key, func(string) (map[string]hintCodeRow, error) {
-		return LoadHintCodeRowsFromEntries(entries)
 	})
 }

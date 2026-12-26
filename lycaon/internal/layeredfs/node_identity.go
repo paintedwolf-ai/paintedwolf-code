@@ -145,12 +145,7 @@ func (c *Core) SetAttrNode(nodeID NodeID, gen Generation, req SetAttrRequest) (E
 		if tErr != nil {
 			return EntryAttr{}, tErr
 		}
-		now := time.Now()
-		node.size, node.mtime, node.ctime = *req.Size, now, now
-		node.flags.contentChanged = true
-		if node.flags.backingPath != "" {
-			markDirtyBackingFileLocked(c, node.flags.backingPath)
-		}
+		contentWrittenLocked(c, node, *req.Size)
 		recordJournalLocked(c, JournalOpTruncate, qpath, nil, node, *req.Size)
 	}
 	if err := applyAttrChangesLocked(c, node, qpath, req); err != nil {
@@ -265,7 +260,31 @@ func originNodeID(qpath QualifiedPath, base BaseCapture) NodeID {
 	return syntheticNodeID(qpath, base.Ino)
 }
 
+// keepIdentityLocked is called when the host file at target takes over the name qpath from node.
+func keepIdentityLocked(c *Core, node *privateNode, qpath QualifiedPath, target string) {
+	info, err := os.Lstat(target)
+	if err != nil {
+		return
+	}
+	onHost, inView := syntheticNodeID(qpath, fileInfoIno(info)), nodeToAttrLocked(node).StableID()
+	if onHost == inView {
+		delete(c.state.keptIDs, onHost)
+		return
+	}
+	c.state.keptIDs[onHost] = inView
+}
+
+// recordNewOriginLocked records the identity of an object just made on the host, which no earlier
+// object at its place shares.
+func recordNewOriginLocked(c *Core, node *privateNode, origin NodeID) {
+	delete(c.state.keptIDs, origin)
+	recordOriginLocked(c, node, origin)
+}
+
 func recordOriginLocked(c *Core, node *privateNode, origin NodeID) {
+	if kept, ok := c.state.keptIDs[origin]; ok {
+		origin = kept
+	}
 	node.origin = origin
 	c.state.originIndex[origin] = node.id
 }

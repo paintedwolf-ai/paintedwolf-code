@@ -248,14 +248,13 @@ func readBoundedPointer(path, prefix string) (string, bool) {
 	if err != nil || !linfo.Mode().IsRegular() || linfo.Size() <= 0 || linfo.Size() > maxPointerBytes {
 		return "", false
 	}
-	// #nosec G304 -- caller validates containment against admitted or trusted repository paths.
-	f, err := os.Open(path)
+	f, err := File(path).Open()
 	if err != nil {
 		return "", false
 	}
 	defer func() { _ = f.Close() }()
 	finfo, err := f.Stat()
-	if err != nil || !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+	if err != nil || !os.SameFile(linfo, finfo) {
 		return "", false
 	}
 	var buf [maxPointerBytes + 1]byte

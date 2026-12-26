@@ -82,10 +82,14 @@ func OpenTaskCheckpointStore(task *api.WorkerTask, checkpointID string) (*checkp
 		return nil, checkpoint.Manifest{}, true, err
 	}
 	// The store is shared across workers, so only the branch's own record can name its checkpoint.
+	_, own, _ := taskBranchCheckpoint(task)
 	if checkpointID == "" {
-		_, checkpointID, _ = taskBranchCheckpoint(task)
+		checkpointID = own
 	}
 	manifest, err := store.LoadManifest(checkpointID)
+	if checkpointID == own && own != "" {
+		err = observeResult(task, err)
+	}
 	if err != nil {
 		return nil, checkpoint.Manifest{}, true, err
 	}

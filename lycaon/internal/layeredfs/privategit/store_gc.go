@@ -368,11 +368,11 @@ func collectUnleasedPacksLocked(
 func copyFileAtomicReadOnlyFromRoot(ctx context.Context, srcRoot *os.Root, rel, dst string) (int64, bool, error) {
 	in, openedInfo, err := openRegularFromRoot(srcRoot, rel)
 	if err != nil {
-		return 0, false, err
+		return 0, false, because(CauseRepositoryUnreadable, err)
 	}
 	defer func() { _ = in.Close() }()
 	if openedInfo.Size() > maxStoreObjectBytes {
-		return 0, false, fmt.Errorf("%w: %s exceeds %d bytes", ErrUnauthorizedGitTarget, rel, maxStoreObjectBytes)
+		return 0, false, because(CauseRepositoryUnreadable, fmt.Errorf("%w: %s exceeds %d bytes", ErrUnauthorizedGitTarget, rel, maxStoreObjectBytes))
 	}
 
 	tmp := fmt.Sprintf("%s.tmp.%d", dst, os.Getpid())
@@ -380,35 +380,35 @@ func copyFileAtomicReadOnlyFromRoot(ctx context.Context, srcRoot *os.Root, rel, 
 
 	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return 0, false, err
+		return 0, false, because(CauseStoreFailed, err)
 	}
 	reader := io.LimitReader(in, maxStoreObjectBytes+1)
 	n, copyErr := io.Copy(out, reader)
 	if copyErr == nil && n > maxStoreObjectBytes {
-		copyErr = fmt.Errorf("%w: %s exceeds %d bytes", ErrUnauthorizedGitTarget, rel, maxStoreObjectBytes)
+		copyErr = because(CauseRepositoryUnreadable, fmt.Errorf("%w: %s exceeds %d bytes", ErrUnauthorizedGitTarget, rel, maxStoreObjectBytes))
 	}
 	syncErr := fssync.File(out)
 	closeErr := out.Close()
 	if copyErr != nil || syncErr != nil || closeErr != nil {
 		_ = os.Remove(tmp)
 		if copyErr != nil {
-			return 0, false, copyErr
+			return 0, false, copyFailed(copyErr, tmp)
 		}
 		if syncErr != nil {
-			return 0, false, syncErr
+			return 0, false, because(CauseStoreFailed, syncErr)
 		}
-		return 0, false, closeErr
+		return 0, false, because(CauseStoreFailed, closeErr)
 	}
 	if err := os.Chmod(tmp, 0o444); err != nil {
 		_ = os.Remove(tmp)
-		return 0, false, err
+		return 0, false, because(CauseStoreFailed, err)
 	}
 	if err := os.Rename(tmp, dst); err != nil {
 		_ = os.Remove(tmp)
-		return 0, false, err
+		return 0, false, because(CauseStoreFailed, err)
 	}
 	if err := syncStoreDirectoryCtx(ctx, filepath.Dir(dst)); err != nil {
-		return 0, true, err
+		return 0, true, because(CauseStoreFailed, err)
 	}
 	return n, true, nil
 }

@@ -73,6 +73,11 @@ func resetBackingFile(dirFD int, name string, mode fs.FileMode) error {
 
 func truncateBackingFile(dirFD int, name string, size int64) error {
 	fd, err := unix.Openat(dirFD, name, unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil && os.IsPermission(err) {
+		if cErr := unix.Fchmodat(dirFD, name, 0o600, 0); cErr == nil {
+			fd, err = unix.Openat(dirFD, name, unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -90,6 +95,11 @@ func openBackingFileRW(dirFD int, name, fullPath string) (*os.File, error) {
 		return f, err
 	}
 	fd, err := unix.Openat(dirFD, name, unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil && os.IsPermission(err) {
+		if cErr := unix.Fchmodat(dirFD, name, 0o600, 0); cErr == nil {
+			fd, err = unix.Openat(dirFD, name, unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
