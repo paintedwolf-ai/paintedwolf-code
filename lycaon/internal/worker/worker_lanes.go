@@ -106,6 +106,24 @@ func (l *WorkerLanes) Holds(ctx context.Context, task *api.WorkerTask) (bool, er
 	return task.EffectiveScope().IsWrite() || reviewer, nil
 }
 
+// LaneRoot returns the prepared lane root for task's worker when task belongs
+// to a worker round, or "" otherwise.
+func (l *WorkerLanes) LaneRoot(ctx context.Context, task *api.WorkerTask) (string, error) {
+	if task == nil || l == nil || l.Records == nil {
+		return "", nil
+	}
+	round, ok, err := l.Records.RoundByJob(ctx, task.ID)
+	if err != nil || !ok {
+		return "", err
+	}
+	actor := workerrecords.Actor{SessionID: task.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: task.ParentSessionID}
+	prep, ok, err := l.Records.LatestPreparation(ctx, actor, round.WorkerID)
+	if err != nil || !ok {
+		return "", err
+	}
+	return strings.TrimSpace(prep.PreparationRef), nil
+}
+
 // Reviews reports whether a read job reviews a sealed result, and so runs in
 // a view of it rather than in current source.
 func (l *WorkerLanes) Reviews(ctx context.Context, task *api.WorkerTask) (bool, error) {

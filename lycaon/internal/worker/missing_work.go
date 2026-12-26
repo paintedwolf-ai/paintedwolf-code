@@ -60,6 +60,13 @@ func (b *BranchService) MissingWork(ctx context.Context, jobID string) (*api.Wor
 		if root == "" {
 			root = strings.TrimSpace(task.WorkspaceRoot)
 		}
+		if root == "" && lanes != nil {
+			laneRoot, laneErr := lanes.LaneRoot(ctx, task)
+			if laneErr != nil {
+				return nil, laneErr
+			}
+			root = laneRoot
+		}
 		if root != "" {
 			records, unread, err := reader.InterruptedWork(root, recovery.RoundID(jobID))
 			if err != nil {
