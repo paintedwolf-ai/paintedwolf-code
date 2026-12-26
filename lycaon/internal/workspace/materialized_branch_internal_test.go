@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -47,6 +48,11 @@ func openMaterializedRecovery(t *testing.T, branches string) *recovery.Coordinat
 	t.Helper()
 	gitManager, err := OpenPrivateGit(branches)
 	testutil.FailErr(t, "open private Git", err)
+	return materializedRecoveryWithGit(t, branches, gitManager)
+}
+
+func materializedRecoveryWithGit(t *testing.T, branches string, gitManager *privategit.Manager) *recovery.Coordinator {
+	t.Helper()
 	recoveryDir := filepath.Join(branches, adapterRuntimeDirName, "recovery")
 	store, err := checkpoint.NewStore(filepath.Join(recoveryDir, "checkpoints"))
 	testutil.FailErr(t, "open store", err)
@@ -60,10 +66,9 @@ func openMaterializedRecovery(t *testing.T, branches string) *recovery.Coordinat
 
 func newMaterializedManager(t *testing.T, branches string, selector *adapter.Selector, clone adapter.FileCloner) *Manager {
 	t.Helper()
-	coordinator := openMaterializedRecovery(t, branches)
 	gitManager, err := OpenPrivateGit(branches)
 	testutil.FailErr(t, "open private Git", err)
-	return NewManager(branches, selector, Filesystem{CloneFile: clone}).WithRecovery(coordinator).WithPrivateGit(gitManager)
+	return NewManager(branches, selector, Filesystem{CloneFile: clone}).WithRecovery(materializedRecoveryWithGit(t, branches, gitManager)).WithPrivateGit(gitManager)
 }
 
 func manifestByPath(t *testing.T, store *checkpoint.Store, checkpointID string) map[string]checkpoint.ManifestEntry {
