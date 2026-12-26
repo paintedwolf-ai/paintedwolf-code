@@ -18,14 +18,14 @@ func TestAgentRetentionKeepsPackedHistoryAndIndexWithoutRunningRepositoryProgram
 	f := buildRichRepoFixture(t)
 	mgr := newTestManager(t, f.tmpDir)
 	newMountedViewWithManager(t, mgr, "capture", f.trunkDir)
-	ctx := gitexec.AgentEntry(t.Context())
+	ctx, cancel := context.WithCancel(gitexec.AgentEntry(t.Context()))
+	defer cancel()
 	dir, finish, managed, err := PrepareViewGitOperation(ctx, f.trunkDir, "worker-capture")
 	testutil.FailErr(t, "prepare first operation", err)
 	if !managed || dir == f.trunkDir {
 		t.Fatal("expected an independent worker view")
 	}
-	gitDir, err := readyPrivateGitDir(mgr, "capture", ".")
-	testutil.FailErr(t, "private repository", err)
+	gitDir := filepath.Join(dir, ".git")
 	run := func(args ...string) string {
 		t.Helper()
 		flags := []string{"--git-dir=" + gitDir, "--work-tree=" + dir}
@@ -50,6 +50,7 @@ func TestAgentRetentionKeepsPackedHistoryAndIndexWithoutRunningRepositoryProgram
 	marker := monitor + ".invoked"
 	testutil.FailErr(t, "write monitor", os.WriteFile(monitor, []byte("#!/bin/sh\n: > \"$0.invoked\"\n"), 0o700))
 	run("config", "core.fsmonitor", monitor)
+	cancel()
 	testutil.FailErr(t, "retain worker objects", finish())
 	if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("repository monitor ran or marker could not be checked: %v", err)
@@ -82,4 +83,23 @@ func TestCanceledWorkerCaptureLeavesNoLeaseAndTheNextCallCanOpenTheView(t *testi
 		t.Fatal("no private view after cancellation")
 	}
 	testutil.FailErr(t, "retain after cancellation", finish())
+}
+
+func TestWorkerRetentionRefusesExecutablePrivateSettings(t *testing.T) {
+	t.Parallel()
+	f := buildRichRepoFixture(t)
+	mgr := newTestManager(t, f.tmpDir)
+	newMountedViewWithManager(t, mgr, "settings", f.trunkDir)
+	dir, finish, _, err := PrepareViewGitOperation(gitexec.AgentEntry(t.Context()), f.trunkDir, "worker-settings")
+	testutil.FailErr(t, "prepare", err)
+	filter := filepath.Join(f.tmpDir, "filter")
+	testutil.FailErr(t, "write filter", os.WriteFile(filter, []byte("#!/bin/sh\n: > \"$0.invoked\"\n"), 0o700))
+	gittest.Run(t, dir, "config", "filter.local.clean", filter)
+	var unsafe *gitexec.UnsafeRepoConfigError
+	if err := finish(); !errors.As(err, &unsafe) {
+		t.Fatalf("private settings were not refused: %v", err)
+	}
+	if _, err := os.Lstat(filter + ".invoked"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("filter ran or marker could not be checked: %v", err)
+	}
 }
