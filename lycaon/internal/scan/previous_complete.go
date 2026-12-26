@@ -7,6 +7,29 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// CompatibleBaseline reports whether candidate is a prior authoritative run
+// whose scanner execution and finding identity are comparable with latest.
+func CompatibleBaseline(candidate, latest api.CodeScan) bool {
+	if candidate.ID == "" || candidate.ID == latest.ID || candidate.Status != api.CodeScanStatusComplete {
+		return false
+	}
+	if !SameCategories(candidate.Categories, latest.Categories) {
+		return false
+	}
+	if delegationID := strings.TrimSpace(latest.DelegationID); delegationID != "" {
+		if candidate.DelegationID != delegationID {
+			return false
+		}
+	} else if candidate.CanonicalPath != latest.CanonicalPath {
+		return false
+	}
+	return candidate.ScannerID == latest.ScannerID &&
+		candidate.ExecutionFingerprint == latest.ExecutionFingerprint &&
+		candidate.FingerprintScheme == latest.FingerprintScheme &&
+		candidate.CoverageStatus.IsEstablishesAbsence() &&
+		candidate.FindingSetID != ""
+}
+
 // PreviousComplete returns the prior authoritative run whose scanner execution
 // and finding identity are comparable with latest.
 func (s *ReadStore) PreviousComplete(ctx context.Context, latest api.CodeScan) (*api.CodeScan, error) {
@@ -33,20 +56,7 @@ func (s *ReadStore) PreviousComplete(ctx context.Context, latest api.CodeScan) (
 			seenLatest = candidate.ID == latest.ID
 			continue
 		}
-		if candidate.Status != api.CodeScanStatusComplete || !SameCategories(candidate.Categories, latest.Categories) {
-			continue
-		}
-		if delegationID := strings.TrimSpace(latest.DelegationID); delegationID != "" {
-			if candidate.DelegationID != delegationID {
-				continue
-			}
-		} else if candidate.CanonicalPath != latest.CanonicalPath {
-			continue
-		}
-		if candidate.ScannerID != latest.ScannerID ||
-			candidate.ExecutionFingerprint != latest.ExecutionFingerprint ||
-			candidate.FingerprintScheme != latest.FingerprintScheme ||
-			!candidate.CoverageStatus.IsEstablishesAbsence() || candidate.FindingSetID == "" {
+		if !CompatibleBaseline(*candidate, latest) {
 			continue
 		}
 		return s.hydrateScan(ctx, candidate)
