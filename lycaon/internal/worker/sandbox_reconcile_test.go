@@ -189,3 +189,39 @@ func TestRejectClearedWorker(t *testing.T) {
 		})
 	}
 }
+
+func TestResumeDisposedBranchesAfterUnreadableJob(t *testing.T) {
+	ctx := t.Context()
+	selector := platform.NewSelector(platform.Config{})
+	selector.Confinement = nil
+	f := newLayeredWorkerFixture(t, selector)
+	abort := func() *api.WorkerTask {
+		t.Helper()
+		task := f.claim(t)
+		testutil.FailErr(t, "disconnect project", os.Rename(f.source, f.source+".offline"))
+		if won, err := f.queue.Fail(ctx, task, errors.New("interrupted")); !won || err != nil {
+			t.Fatalf("fail: won=%v err=%v", won, err)
+		}
+		testutil.FailErr(t, "reconnect project", os.Rename(f.source+".offline", f.source))
+		assertFileHolds(t, filepath.Join(task.WorkspaceRoot, "main.go"), "package main\n")
+		return task
+	}
+	bad, good := abort(), abort()
+	_, err := f.db.ExecContext(ctx, "UPDATE worker_jobs SET workspace_relpath = '../' || workspace_relpath, created_at = '2000-01-01T00:00:00Z' WHERE id = ?", bad.ID)
+	testutil.FailErr(t, "damage first job", err)
+	q := NewSQLServices(f.db, 1).Queue
+	q.Branches.SetWorkerWorkspaceManager(f.manager)
+	if _, _, err := q.reads.ReadTask(ctx, bad.ID); err == nil {
+		t.Fatal("damaged job could still be read")
+	}
+	testutil.FailErr(t, "resume cleanup", q.Branches.ReleaseDisposedBranches(ctx))
+	names, err := workerrecords.New(f.db).ReferencedBranchNames(ctx)
+	testutil.FailErr(t, "remaining references", err)
+	if _, ok := names[bad.ID]; !ok || len(names) != 1 {
+		t.Fatalf("remaining owners = %v, want only %s", names, bad.ID)
+	}
+	assertFileHolds(t, filepath.Join(bad.WorkspaceRoot, "main.go"), "package main\n")
+	if _, err := os.Lstat(good.WorkspaceRoot); !os.IsNotExist(err) {
+		t.Fatalf("second folder survived cleanup: %v", err)
+	}
+}
