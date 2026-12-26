@@ -53,6 +53,11 @@ func newHeldRealFixture(
 	t.Helper()
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "s1", testdbseed.DefaultProjectID)
+	testdbseed.InsertSessionEntry(t, database, "asst-1", "s1", 1)
+	_, seedErr := database.ExecContext(t.Context(), `
+		INSERT INTO messages(id, entry_id, session_id, role, content, origin, authority, trust_tier, ord, seq, ts)
+		VALUES ('asst-1', 'asst-1', 's1', 'assistant', '', 'model', 'none', 'trusted', 1, 1, '2026-01-01T00:00:01Z')`)
+	testutil.FailErr(t, "seed assistant message", seedErr)
 	recorder := invocation.NewSQLRecorder(database)
 	settled := make(chan string, 1)
 	held := heldcall.New(nil, func(_, handle string) { settled <- handle })
@@ -241,7 +246,11 @@ func TestPreStartWaitPastBudgetDoesNotIssueHandleBeforeStartMark(t *testing.T) {
 		done <- outcome{r, rcpt}
 	}()
 
-	<-gateEntered
+	select {
+	case <-gateEntered:
+	case got := <-done:
+		t.Fatalf("call returned before reaching pre-start gate: %+v", got)
+	}
 	// Wait past the held-call budget while still blocked before the start mark.
 	wait := time.NewTimer(4 * f.budget)
 	defer wait.Stop()
@@ -297,7 +306,11 @@ func TestPreStartRefusalPastBudgetEndsInForegroundWithoutHandle(t *testing.T) {
 		done <- outcome{r, rcpt}
 	}()
 
-	<-gateEntered
+	select {
+	case <-gateEntered:
+	case got := <-done:
+		t.Fatalf("refused call returned before reaching pre-start gate: %+v", got)
+	}
 	wait := time.NewTimer(4 * f.budget)
 	defer wait.Stop()
 	select {
@@ -343,7 +356,11 @@ func TestPreStartCancelPastBudgetEndsInForegroundWithoutHandle(t *testing.T) {
 		done <- outcome{r, rcpt}
 	}()
 
-	<-gateEntered
+	select {
+	case <-gateEntered:
+	case got := <-done:
+		t.Fatalf("canceled call returned before reaching pre-start gate: %+v", got)
+	}
 	wait := time.NewTimer(4 * f.budget)
 	defer wait.Stop()
 	select {
