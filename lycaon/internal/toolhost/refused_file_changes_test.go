@@ -448,15 +448,11 @@ func TestNoChangesNothingAcrossAllProducers(t *testing.T) {
 		},
 		{
 			name: "document_edit",
-			run: func(f *noChangeFixture, openDoc *editordoc.Document) error {
-				tc := f.tc
-				if openDoc == nil {
-					tc.Source.EditorDocuments = nil
-				}
+			run: func(f *noChangeFixture, _ *editordoc.Document) error {
 				_, err := f.writeTool.Apply(f.t.Context(), native.WriteInput{
 					Path:    "protected.txt",
 					Content: "edited-by-write-tool\n",
-				}, tc)
+				}, f.tc)
 				return err
 			},
 		},
@@ -526,6 +522,8 @@ func TestNoChangesNothingAcrossAllProducers(t *testing.T) {
 					if openUnsaved {
 						openDoc = f.openUnsaved("protected.txt", draftBefore)
 						revBefore = openDoc.Revision
+					} else {
+						f.tc.Source.EditorDocuments = nil
 					}
 
 					indexBefore := runGitRefusal(t, f.dir, "ls-files", "--stage")
