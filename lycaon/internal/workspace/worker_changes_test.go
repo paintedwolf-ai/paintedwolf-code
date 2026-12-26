@@ -19,8 +19,18 @@ import (
 func TestComputeWorkerTreeChangesUnsupportedAndHelpers(t *testing.T) {
 	unregistered := t.TempDir()
 	_, err := ComputeWorkerTreeChanges(t.Context(), "", unregistered, []projectroot.RootRef{{ID: "r1", Label: "repo", Path: unregistered, IsPrimary: true}})
-	if !errors.Is(err, ErrWorkerTreeChangesUnsupported) {
-		t.Fatalf("ComputeWorkerTreeChanges(unregistered) err = %v, want %v", err, ErrWorkerTreeChangesUnsupported)
+	var unreadable *BranchUnreadableError
+	if !errors.As(err, &unreadable) || unreadable.Root != unregistered || errors.Is(err, ErrWorkerTreeChangesUnsupported) {
+		t.Fatalf("missing worker record: %v", err)
+	}
+	state := t.TempDir()
+	root := filepath.Join(state, "proj", "job")
+	testutil.FailErr(t, "create legacy worker", os.MkdirAll(root, 0o750))
+	testutil.FailErr(t, "record legacy worker", WriteJobMeta(enginepaths.MetaDirForBranchRoot(root), JobMeta{
+		Roots: []JobMetaRoot{{ID: "r1", Label: "repo", Path: unregistered, IsPrimary: true}}, SnapshotComplete: true,
+	}))
+	if _, err := ComputeWorkerTreeChanges(t.Context(), state, root, []projectroot.RootRef{{ID: "r1", Label: "repo", Path: unregistered, IsPrimary: true}}); !errors.Is(err, ErrWorkerTreeChangesUnsupported) {
+		t.Fatalf("worker with a separate baseline: %v", err)
 	}
 
 	// cleanWorkerRel edge cases.

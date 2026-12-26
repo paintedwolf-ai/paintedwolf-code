@@ -379,7 +379,7 @@ func TestRestartKeepsTheFolderAsTheWorkerLeftIt(t *testing.T) {
 			t.Fatalf("checkpoint holds %s = %q, want %q", name, raw, want)
 		}
 	}
-	testutil.FailErr(t, "destroy", next.DestroyWorkerWorkspace(t.Context(), &Binding{ID: "job-restart", Root: root}))
+	assertPublishedCopyKept(t, next, &Binding{ID: "job-restart", Root: root})
 }
 
 // In a linked worktree and in a submodule .git is a file that names the repository.
@@ -438,7 +438,7 @@ func TestAWorkerReopensWhereDotGitIsAFile(t *testing.T) {
 			if !slices.Contains(slices.Collect(maps.Values(manifest.PrivateGit.Refs)), commit) {
 				t.Fatalf("the worker's commit left the checkpoint: refs=%v want %s", manifest.PrivateGit.Refs, commit)
 			}
-			testutil.FailErr(t, "destroy", next.DestroyWorkerWorkspace(t.Context(), &Binding{ID: job, Root: root}))
+			assertPublishedCopyKept(t, next, &Binding{ID: job, Root: root})
 		})
 	}
 }
@@ -509,7 +509,7 @@ func TestALostCheckpointComesBackOnlyWithItsOwnContent(t *testing.T) {
 			} else if after := checkpointContent(t, storeDir, stored); !reflect.DeepEqual(after, before) {
 				t.Fatalf("the checkpoint came back with other content:\n before %+v\n after  %+v", before, after)
 			}
-			testutil.FailErr(t, "destroy", next.DestroyWorkerWorkspace(t.Context(), &Binding{ID: "job-lost", Root: root}))
+			assertPublishedCopyKept(t, next, &Binding{ID: "job-lost", Root: root})
 		})
 	}
 }
