@@ -4,10 +4,12 @@ import json
 import math
 import os
 from pathlib import Path
+import sys
 import time
 
 from verification_lifecycle.admission import batch_limit, host_memory_mib
 from verification_lifecycle.grants import minimum
+from verification_lifecycle.io_pressure import read_io_some_avg60
 from verification_lifecycle.thinmint import scheduler_revision
 from verification_plan import stage_key
 from verification_resources import capacity
@@ -16,7 +18,8 @@ from verification_resources import capacity
 FIELDS = ("ticket", "name", "kind", "batch", "members", "phase", "state", "order", "queued_at",
           "started_at", "estimate", "locks", "shared_locks", "workers", "floor", "admitted_workers",
           "requested_max", "effective_min", "memory_mib", "memory_source", "memory_floor_mib",
-          "admitted_memory_mib", "scheduler_revision", "lock_source", "blocked_on", "stage_id")
+          "admitted_memory_mib", "cold_build", "build_completed", "scheduler_revision", "lock_source",
+          "blocked_on", "stage_id")
 
 
 def project(entry):
@@ -49,9 +52,13 @@ def project_assignment(entry):
 
 def _sample_pressure():
     mem = host_memory_mib()
-    if mem["available_mib"] is None and mem["total_mib"] is None:
+    io_avg60 = read_io_some_avg60()
+    if mem["available_mib"] is None and mem["total_mib"] is None and io_avg60 is None:
         return None
-    return {"available_memory_mib": mem["available_mib"], "memory_total_mib": mem["total_mib"]}
+    sample = {"available_memory_mib": mem["available_mib"], "memory_total_mib": mem["total_mib"]}
+    if io_avg60 is not None:
+        sample["io_some_avg60"] = io_avg60
+    return sample
 
 
 def observations(root, seconds, *, include_pressure=False):

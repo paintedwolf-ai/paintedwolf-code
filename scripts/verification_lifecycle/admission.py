@@ -25,6 +25,12 @@ import time
 
 import verification_resources as resources
 from verification_lifecycle.grants import minimum, phase_spec
+from verification_lifecycle.io_pressure import (
+    DEFAULT_MAX_ACTIVE_BATCHES,
+    compute_batch_limit,
+    evaluate_io_pressure,
+    is_disk_heavy,
+)
 from verification_lifecycle.memory import (
     attribute_running_rss,
     host_memory_mib,
@@ -37,12 +43,43 @@ from verification_lifecycle.memory import (
 from verification_lifecycle.thinmint import scheduler_revision
 
 MAX_REQUESTS = 32
-DEFAULT_MAX_ACTIVE_BATCHES = 8
 
 
-def batch_limit():
+def io_context(*, io_state=None, pressure=None, dedicated=None, platform_name=None, now=None):
+    """Build one consistent IO pressure state for a frozen admission decision."""
+    is_dedicated = resources.dedicated_host() if dedicated is None else bool(dedicated)
+    at = time.time() if now is None else float(now)
+    if is_dedicated:
+        return evaluate_io_pressure((), now=at, platform_name=platform_name, dedicated=True)
+    if isinstance(io_state, dict):
+        return dict(io_state)
+    if isinstance(pressure, dict):
+        if isinstance(pressure.get("io_pressure_state"), dict):
+            return dict(pressure["io_pressure_state"])
+        if isinstance(pressure.get("io_samples"), list):
+            return evaluate_io_pressure(
+                pressure["io_samples"], now=at, platform_name=platform_name, dedicated=False,
+            )
+        if "io_some_avg60" in pressure:
+            return evaluate_io_pressure(
+                [{"at": at, "avg60": pressure["io_some_avg60"]}],
+                now=at, platform_name=platform_name, dedicated=False,
+            )
+    return evaluate_io_pressure((), now=at, platform_name=platform_name, dedicated=False)
+
+
+def batch_limit(capacity_limit=None, *, io_state=None, pressure=None, dedicated=None,
+                platform_name=None, now=None):
     """Return the active batch ceiling for one admission decision."""
-    return DEFAULT_MAX_ACTIVE_BATCHES
+    limit = resources.capacity() if capacity_limit is None else capacity_limit
+    is_dedicated = resources.dedicated_host() if dedicated is None else bool(dedicated)
+    resolved_io = (
+        io_state if isinstance(io_state, dict)
+        else io_context(pressure=pressure, dedicated=is_dedicated, platform_name=platform_name, now=now)
+    )
+    return compute_batch_limit(
+        limit, io_state=resolved_io, dedicated=is_dedicated, platform_name=platform_name,
+    )
 
 
 def serial_phase_admission(spec):
@@ -299,8 +336,28 @@ def check_memory_fit(cand_charge_mib, cand_source, running, mem_ctx, *, memory_h
     return None
 
 
+def check_io_fit(candidate, running, io_state, *, warm_builds=None):
+    """Under IO pressure allow at most one disk-heavy capture or cold build at a time."""
+    if not (isinstance(io_state, dict) and io_state.get("io_pressured")):
+        return None
+    if not is_disk_heavy(candidate, warm_builds=warm_builds):
+        return None
+    heavy = [op for op in running if is_disk_heavy(op, warm_builds=warm_builds)]
+    if not heavy:
+        return None
+    holder = heavy[0]
+    return {
+        "kind": "io_pressure",
+        "reason": f"IO pressure ({holder.get('name') or holder.get('ticket')} already running disk-heavy work)",
+        "blocking_ticket": holder.get("ticket"),
+        "io_some_avg60": io_state.get("avg60"),
+        "disk_heavy_running": len(heavy),
+    }
+
+
 def _check_width_blocker(trial, records, running, limit, mem_ctx, memory_history, now,
-                         *, live_charge_mib=None, measured_peak_mib=None):
+                         *, live_charge_mib=None, measured_peak_mib=None, io_state=None,
+                         warm_builds=None):
     used = sum(entry["workers"] for entry in running)
     free = max(0, limit - used)
     for entry in running:
@@ -326,6 +383,9 @@ def _check_width_blocker(trial, records, running, limit, mem_ctx, memory_history
     )
     if mem_blocker is not None:
         return mem_blocker
+    io_blocker = check_io_fit(trial, running, io_state, warm_builds=warm_builds)
+    if io_blocker is not None:
+        return io_blocker
 
     budget = mem_ctx["budget_mib"] if mem_ctx["enforced"] else None
     charge_fn = (
@@ -371,7 +431,7 @@ def _check_width_blocker(trial, records, running, limit, mem_ctx, memory_history
 
 
 def choose_grant(candidate, operations, *, capacity_limit=None, mem_ctx=None,
-                 memory_history=None, now=None):
+                 memory_history=None, io_state=None, warm_builds=None, now=None):
     """Choose the largest legal width satisfying CPU, memory, locks, and fairness."""
     now = time.time() if now is None else now
     limit = resources.capacity() if capacity_limit is None else capacity_limit
@@ -421,6 +481,7 @@ def choose_grant(candidate, operations, *, capacity_limit=None, mem_ctx=None,
         blocker = _check_width_blocker(
             trial, operations, running, limit, ctx, memory_history, now,
             live_charge_mib=live_charge_mib, measured_peak_mib=measured_peak_mib,
+            io_state=io_state, warm_builds=warm_builds,
         )
         if blocker is None:
             return trial, None
@@ -428,7 +489,8 @@ def choose_grant(candidate, operations, *, capacity_limit=None, mem_ctx=None,
     return None, last_blocker
 
 
-def admission_block(entry, records, *, capacity_limit=None, mem_ctx=None, memory_history=None, now=None):
+def admission_block(entry, records, *, capacity_limit=None, mem_ctx=None, memory_history=None,
+                    io_state=None, warm_builds=None, now=None):
     """A request can make progress once any of its stages could start; the detail explains its first wait."""
     waiting = request_waiting_admissions(entry)
     if not waiting:
@@ -437,17 +499,27 @@ def admission_block(entry, records, *, capacity_limit=None, mem_ctx=None, memory
     details = []
     for spec in waiting:
         _, blocker = choose_grant({**spec, "ticket": "~"}, records, capacity_limit=capacity_limit,
-                                  mem_ctx=ctx, memory_history=memory_history, now=now)
+                                  mem_ctx=ctx, memory_history=memory_history,
+                                  io_state=io_state, warm_builds=warm_builds, now=now)
         details.append(blocker)
     return None if None in details else details[0]
 
 
 def plan_batch_prefix(entries, operations, *, capacity_limit=None, batch_ceiling=None,
                       memory=None, pressure=None, memory_history=None, dedicated=None,
-                      mem_ctx=None, now=None):
+                      mem_ctx=None, io_state=None, warm_builds=None, platform_name=None,
+                      now=None):
     """Batch membership is fixed before source capture. Invocations use their own reservations."""
     limit = resources.capacity() if capacity_limit is None else capacity_limit
-    max_batches = batch_limit() if batch_ceiling is None else batch_ceiling
+    resolved_io = io_context(
+        io_state=io_state, pressure=pressure, dedicated=dedicated,
+        platform_name=platform_name, now=now,
+    )
+    max_batches = (
+        batch_limit(capacity_limit=limit, io_state=resolved_io, dedicated=dedicated,
+                    platform_name=platform_name, now=now)
+        if batch_ceiling is None else batch_ceiling
+    )
     ctx = mem_ctx if mem_ctx is not None else memory_context(
         memory=memory, pressure=pressure, dedicated=dedicated, operations=operations,
     )
@@ -460,7 +532,8 @@ def plan_batch_prefix(entries, operations, *, capacity_limit=None, batch_ceiling
     older = []
     for start, candidate in enumerate(requests):
         if admission_block(candidate, [*older, *operations], capacity_limit=limit,
-                           mem_ctx=ctx, memory_history=memory_history, now=now) is None:
+                           mem_ctx=ctx, memory_history=memory_history,
+                           io_state=resolved_io, warm_builds=warm_builds, now=now) is None:
             break
         older.extend(request_waiting_admissions(candidate))
     else:
@@ -480,25 +553,41 @@ def capture_request_spec(entry):
 
 
 def can_start_capture(members, operations, *, capacity_limit=None, memory=None, pressure=None,
-                      memory_history=None, dedicated=None, mem_ctx=None, now=None):
+                      memory_history=None, dedicated=None, mem_ctx=None, io_state=None,
+                      warm_builds=None, platform_name=None, now=None):
     """Return True when the batch leader's source capture can start immediately."""
     if not members:
         return False
     limit = resources.capacity() if capacity_limit is None else capacity_limit
+    resolved_io = io_context(
+        io_state=io_state, pressure=pressure, dedicated=dedicated,
+        platform_name=platform_name, now=now,
+    )
     ctx = mem_ctx if mem_ctx is not None else memory_context(
         memory=memory, pressure=pressure, dedicated=dedicated, operations=operations,
     )
     _, blocker = choose_grant(capture_request_spec(members[0]), operations, capacity_limit=limit,
-                              mem_ctx=ctx, memory_history=memory_history, now=now)
+                              mem_ctx=ctx, memory_history=memory_history,
+                              io_state=resolved_io, warm_builds=warm_builds, now=now)
     return blocker is None
 
 
 def host_snapshot(entries, operations, *, paused=False, capacity_limit=None, batch_ceiling=None,
                   memory=None, pressure=None, memory_history=None, dedicated=None,
-                  mem_ctx=None, now=None, monotonic=None, revision=None):
+                  mem_ctx=None, io_state=None, platform_name=None, now=None, monotonic=None,
+                  revision=None):
     """Capture one consistent host-level resource and backlog snapshot for admission and status."""
+    sampled_at = time.time() if now is None else now
     limit = resources.capacity() if capacity_limit is None else capacity_limit
-    max_batches = batch_limit() if batch_ceiling is None else batch_ceiling
+    resolved_io = io_context(
+        io_state=io_state, pressure=pressure, dedicated=dedicated,
+        platform_name=platform_name, now=sampled_at,
+    )
+    max_batches = (
+        batch_limit(capacity_limit=limit, io_state=resolved_io, dedicated=dedicated,
+                    platform_name=platform_name, now=sampled_at)
+        if batch_ceiling is None else batch_ceiling
+    )
     running_ops = [op for op in operations if op.get("state") == "running"]
     reserved = sum(op["workers"] for op in running_ops)
     active = [e for e in entries if e.get("state") == "running" and e.get("kind") == "batch"]
@@ -515,7 +604,7 @@ def host_snapshot(entries, operations, *, paused=False, capacity_limit=None, bat
     )
     free_memory_mib = max(0, ctx["budget_mib"] - charged_mib) if ctx["budget_mib"] is not None else None
     return {
-        "sampled_at": time.time() if now is None else now,
+        "sampled_at": sampled_at,
         "sampled_monotonic": time.monotonic() if monotonic is None else monotonic,
         "scheduler_revision": scheduler_revision() if revision is None else revision,
         "paused": bool(paused),
@@ -530,6 +619,7 @@ def host_snapshot(entries, operations, *, paused=False, capacity_limit=None, bat
         "free_memory_mib": free_memory_mib,
         "memory_pressure_critical": ctx["critical_pressure"],
         "memory_attribution_available": ctx["operation_rss_mib"] is not None,
+        "io_pressure": resolved_io,
         "active_batches": len(active),
         "batch_limit": max_batches,
         "queued_requests": len(queued_requests),
@@ -558,7 +648,7 @@ def _decision_base(snapshot, *, effective_min, requested_max, current_grant,
 
 def decide_operation(candidate, operations, *, capacity_limit=None, paused=None, memory=None,
                      pressure=None, memory_history=None, dedicated=None, mem_ctx=None,
-                     snapshot=None, now=None):
+                     io_state=None, warm_builds=None, platform_name=None, snapshot=None, now=None):
     """Evaluate admission for one stage or invocation reservation at a frozen instant."""
     limit = ((snapshot["workers"] if snapshot is not None else resources.capacity())
              if capacity_limit is None else capacity_limit)
@@ -567,7 +657,10 @@ def decide_operation(candidate, operations, *, capacity_limit=None, paused=None,
         memory=memory, pressure=pressure, dedicated=dedicated, operations=operations,
     )
     snap = snapshot or host_snapshot([], operations, paused=is_paused, capacity_limit=limit,
-                                     memory_history=memory_history, mem_ctx=ctx, now=now, monotonic=0.0)
+                                     pressure=pressure, memory_history=memory_history,
+                                     dedicated=dedicated, mem_ctx=ctx, io_state=io_state,
+                                     platform_name=platform_name, now=now, monotonic=0.0)
+    resolved_io = io_state if isinstance(io_state, dict) else snap.get("io_pressure")
     op_resources = effective_operation_resources(candidate, memory_history=memory_history)
     base = _decision_base(snap, **op_resources)
     if candidate.get("state") == "running":
@@ -581,7 +674,8 @@ def decide_operation(candidate, operations, *, capacity_limit=None, paused=None,
         return {"admission_state": "paused", "planned_grant": None, "planned_memory_mib": None,
                 "first_blocker": {"kind": "paused", "reason": "paused"}, **base}
     chosen, blocker = choose_grant(candidate, operations, capacity_limit=limit, mem_ctx=ctx,
-                                   memory_history=memory_history, now=snap["sampled_at"])
+                                   memory_history=memory_history, io_state=resolved_io,
+                                   warm_builds=warm_builds, now=snap["sampled_at"])
     if blocker is not None:
         state = "unschedulable" if blocker.get("kind") == "unschedulable" else "blocked"
         return {"admission_state": state, "planned_grant": None, "planned_memory_mib": None,
@@ -604,7 +698,8 @@ def _request_bounds(entry, *, memory_history=None):
 
 def decide_request(entry, entries, operations, *, paused=False, capacity_limit=None, batch_ceiling=None,
                    memory=None, pressure=None, memory_history=None, dedicated=None, mem_ctx=None,
-                   snapshot=None, now=None, assigned_batch=None):
+                   io_state=None, warm_builds=None, platform_name=None, snapshot=None, now=None,
+                   assigned_batch=None):
     """Evaluate admission for one submitted request using the same path as execution and replay."""
     limit = ((snapshot["workers"] if snapshot is not None else resources.capacity())
              if capacity_limit is None else capacity_limit)
@@ -612,8 +707,11 @@ def decide_request(entry, entries, operations, *, paused=False, capacity_limit=N
         memory=memory, pressure=pressure, dedicated=dedicated, operations=operations,
     )
     snap = snapshot or host_snapshot(entries, operations, paused=paused, capacity_limit=limit,
-                                     batch_ceiling=batch_ceiling, memory_history=memory_history,
-                                     mem_ctx=ctx, now=now, monotonic=0.0)
+                                     batch_ceiling=batch_ceiling, pressure=pressure,
+                                     memory_history=memory_history, dedicated=dedicated,
+                                     mem_ctx=ctx, io_state=io_state, platform_name=platform_name,
+                                     now=now, monotonic=0.0)
+    resolved_io = io_state if isinstance(io_state, dict) else snap.get("io_pressure")
     effective_min, requested_max, normalized = _request_bounds(entry, memory_history=memory_history)
     active = [e for e in entries if e.get("state") == "running" and e.get("kind") == "batch"]
     active_by_ticket = {e["ticket"]: e for e in active}
@@ -640,7 +738,8 @@ def decide_request(entry, entries, operations, *, paused=False, capacity_limit=N
         for op in batch_ops:
             if op.get("state") == "queued":
                 _, first_blocker = choose_grant(op, operations, capacity_limit=limit, mem_ctx=ctx,
-                                                memory_history=memory_history, now=snap["sampled_at"])
+                                                memory_history=memory_history, io_state=resolved_io,
+                                                warm_builds=warm_builds, now=snap["sampled_at"])
                 if first_blocker is not None:
                     break
         return {"admission_state": "sharing", "admissions": normalized,
@@ -665,7 +764,9 @@ def decide_request(entry, entries, operations, *, paused=False, capacity_limit=N
 
     eligible = plan_batch_prefix(entries, operations, capacity_limit=limit,
                                  batch_ceiling=snap["batch_limit"], pressure=pressure,
-                                 memory_history=memory_history, mem_ctx=ctx, now=snap["sampled_at"])
+                                 memory_history=memory_history, mem_ctx=ctx,
+                                 io_state=resolved_io, warm_builds=warm_builds,
+                                 platform_name=platform_name, now=snap["sampled_at"])
     eligible_tickets = {item["ticket"] for item in eligible}
     waiting = [e for e in entries if e.get("state") == "queued" and e.get("kind") == "request"
                and e["ticket"] not in assigned_map]
@@ -677,7 +778,9 @@ def decide_request(entry, entries, operations, *, paused=False, capacity_limit=N
             earlier.append(item)
         older = [spec for run in earlier for spec in request_waiting_admissions(run)]
         blocker = admission_block(entry, [*older, *operations], capacity_limit=limit,
-                                  mem_ctx=ctx, memory_history=memory_history, now=snap["sampled_at"])
+                                  mem_ctx=ctx, memory_history=memory_history,
+                                  io_state=resolved_io, warm_builds=warm_builds,
+                                  now=snap["sampled_at"])
         if blocker is None and earlier:
             first_earlier = earlier[0]
             blocker = {
@@ -690,7 +793,8 @@ def decide_request(entry, entries, operations, *, paused=False, capacity_limit=N
 
     _, capture_blocker = choose_grant(capture_request_spec(eligible[0]), operations,
                                       capacity_limit=limit, mem_ctx=ctx,
-                                      memory_history=memory_history, now=snap["sampled_at"])
+                                      memory_history=memory_history, io_state=resolved_io,
+                                      warm_builds=warm_builds, now=snap["sampled_at"])
     if capture_blocker is not None:
         if capture_blocker.get("relevant_lock") == "snapshot":
             capture_blocker = {**capture_blocker, "kind": "capture_lock"}

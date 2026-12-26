@@ -24,6 +24,7 @@ from verification_lifecycle.terminal import TerminalSettlement, retained
 from artifact_paths import run_root, user_cache_base
 from verification_history import read_memory_peaks, record_duration, record_memory_peak
 from verification_lifecycle.admission import check_schedulable, decide_operation
+from verification_lifecycle.io_pressure import read_warm_builds, record_io_sample
 from verification_lifecycle.memory import process_tree_rss_mib
 from verification_resources import (EXCLUSIVE, Reservation, UnschedulableError, admission_identity,
                                     bounded_environment, demand, foreground_git_environment,
@@ -399,10 +400,12 @@ class Lease:
         while True:
             with self.queue.locked():
                 paused = (self.queue.root / "paused.json").exists()
-                from verification_resources import entries as reservations
+                from verification_resources import dedicated_host, entries as reservations
+                io_state = record_io_sample(self.queue, dedicated=dedicated_host())
                 decision = decide_operation(
                     reservation.entry, reservations(self.queue, lock_file),
                     paused=paused, memory_history=read_memory_peaks(self.queue),
+                    io_state=io_state, warm_builds=read_warm_builds(self.queue),
                 )
                 blocker = decision["first_blocker"]
                 if decision["admission_state"] == "unschedulable":

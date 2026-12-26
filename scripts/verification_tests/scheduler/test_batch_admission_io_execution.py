@@ -1,0 +1,446 @@
+"""Dynamic active-batch ceiling, Linux IO pressure hysteresis, and cold-build throttling tests."""
+
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SCRIPTS = Path(__file__).resolve().parents[2]
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+import verification_batch as batch
+from verification_lifecycle.admission import (
+    batch_limit,
+    can_start_capture,
+    decide_operation,
+    decide_request,
+    plan_batch_prefix,
+)
+from verification_lifecycle import io_pressure
+from verification_lifecycle.memory import MIB_PER_GIB, memory_budget_mib, system_reserve_mib
+from verification_lifecycle.queue_replay import replay
+
+_SPEC = importlib.util.spec_from_file_location("test_execution_fs05", SCRIPTS / "test-execution.py")
+execution = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(execution)
+
+
+def _mem(total_gib, available_gib=None, *, rss=None):
+    total_mib = int(total_gib * MIB_PER_GIB)
+    avail_mib = int((total_gib if available_gib is None else available_gib) * MIB_PER_GIB)
+    return {
+        "total_mib": total_mib,
+        "available_mib": avail_mib,
+        "reserve_mib": system_reserve_mib(total_mib),
+        "budget_mib": memory_budget_mib(total_mib),
+        "critical_pressure": False,
+        "operation_rss_mib": {} if rss is None else rss,
+    }
+
+
+def _healthy_samples(start=0.0, avg60=1.5):
+    return [{"at": start + 15.0 * step, "avg60": avg60} for step in range(5)]
+
+
+def _batch_entry(index, *, phase="execution"):
+    return {
+        "ticket": f"{index:020d}-batch",
+        "kind": "batch",
+        "state": "running",
+        "phase": phase,
+        "name": f"batch-{index}",
+        "members": [f"{index:020d}-req"],
+        "workers": 1,
+        "queued_at": float(index),
+    }
+
+
+def _request_entry(index, *, compat="c1", stage_name="comments:check", locks=("docs",),
+                   shared_locks=("docs",), workers=1, cold_build=None):
+    admission = {
+        "name": stage_name,
+        "locks": list(locks),
+        "shared_locks": list(shared_locks),
+        "workers": workers,
+        "memory_mib": workers * 2048,
+        "memory_source": "worker_default",
+    }
+    if cold_build is not None:
+        admission["cold_build"] = cold_build
+    return {
+        "ticket": f"{index:020d}-req",
+        "kind": "request",
+        "state": "queued",
+        "name": stage_name,
+        "compatibility": compat,
+        "workers": workers,
+        "queued_at": float(index),
+        "order": int(index * 1_000_000_000),
+        "admissions": [admission],
+        "admission": admission,
+        "plan": {"names": [stage_name], "stages": [{"name": stage_name, "kind": "task"}]},
+    }
+
+
+class BatchAdmissionIoTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="batch-io-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.queue = execution.Queue(self.root / "queue", self.root / "history")
+
+    def test_batch_limit_across_slot_counts_platforms_and_dedicated(self):
+        healthy = io_pressure.evaluate_io_pressure(
+            _healthy_samples(0.0, 2.0), now=60.0, platform_name="linux", dedicated=False,
+        )
+        self.assertTrue(healthy["expansion_allowed"])
+        expected_linux_healthy = {
+            3: 8,
+            6: 8,
+            8: 8,
+            12: 8,
+            24: 8,
+            36: 12,
+            48: 16,
+        }
+        for slots, expected in expected_linux_healthy.items():
+            with self.subTest(slots=slots, case="linux_healthy"):
+                self.assertEqual(
+                    batch_limit(capacity_limit=slots, io_state=healthy, dedicated=False, platform_name="linux"),
+                    expected,
+                )
+            with self.subTest(slots=slots, case="darwin_unchanged"):
+                self.assertEqual(
+                    batch_limit(capacity_limit=slots, io_state=healthy, dedicated=False, platform_name="darwin"),
+                    8,
+                )
+            with self.subTest(slots=slots, case="dedicated_unchanged"):
+                self.assertEqual(
+                    batch_limit(capacity_limit=slots, io_state=healthy, dedicated=True, platform_name="linux"),
+                    8,
+                )
+
+    def test_io_pressure_hysteresis_startup_window_gaps_and_lost_telemetry(self):
+        # Startup requires 60 continuous seconds below 5% with gaps <= 15s.
+        warming = io_pressure.evaluate_io_pressure(
+            [{"at": 0.0, "avg60": 1.0}, {"at": 15.0, "avg60": 1.0},
+             {"at": 30.0, "avg60": 1.0}, {"at": 45.0, "avg60": 1.0}],
+            now=45.0, platform_name="linux",
+        )
+        self.assertFalse(warming["expansion_allowed"])
+        self.assertFalse(warming["io_pressured"])
+        self.assertEqual(warming["reason"], "warming_window")
+
+        # At 60s continuous <5% -> expansion enabled.
+        samples = _healthy_samples(0.0, 2.0)
+        ready = io_pressure.evaluate_io_pressure(samples, now=60.0, platform_name="linux")
+        self.assertTrue(ready["expansion_allowed"])
+        self.assertFalse(ready["io_pressured"])
+
+        # Hysteresis band [5%, 10%): stays expanded until >= 10%.
+        band_high = io_pressure.evaluate_io_pressure(
+            [*samples, {"at": 70.0, "avg60": 9.9}], now=70.0, platform_name="linux",
+        )
+        self.assertTrue(band_high["expansion_allowed"])
+        self.assertFalse(band_high["io_pressured"])
+
+        # Reaching 10.0% disables expansion and activates IO pressure.
+        pressured_samples = [*samples, {"at": 70.0, "avg60": 10.0}]
+        pressured = io_pressure.evaluate_io_pressure(pressured_samples, now=70.0, platform_name="linux")
+        self.assertFalse(pressured["expansion_allowed"])
+        self.assertTrue(pressured["io_pressured"])
+        self.assertEqual(batch_limit(capacity_limit=48, io_state=pressured, dedicated=False, platform_name="linux"), 8)
+
+        # Dropping to 5.0% (not < 5%) keeps pressure active and does not start recovery.
+        still_pressured = io_pressure.evaluate_io_pressure(
+            [*pressured_samples, {"at": 80.0, "avg60": 5.0}], now=80.0, platform_name="linux",
+        )
+        self.assertFalse(still_pressured["expansion_allowed"])
+        self.assertTrue(still_pressured["io_pressured"])
+
+        # A gap > 15s (16s) breaks the recovery window.
+        gapped = io_pressure.evaluate_io_pressure(
+            [*pressured_samples,
+             {"at": 80.0, "avg60": 2.0}, {"at": 95.0, "avg60": 2.0},
+             {"at": 111.0, "avg60": 2.0}, {"at": 126.0, "avg60": 2.0}, {"at": 141.0, "avg60": 2.0}],
+            now=141.0, platform_name="linux",
+        )
+        self.assertFalse(gapped["expansion_allowed"])
+        self.assertTrue(gapped["io_pressured"])
+
+        # Full 60s recovery below 5% with <=15s gaps restores expansion and clears pressure.
+        recovered = io_pressure.evaluate_io_pressure(
+            [*pressured_samples, *_healthy_samples(80.0, 4.9)],
+            now=140.0, platform_name="linux",
+        )
+        self.assertTrue(recovered["expansion_allowed"])
+        self.assertFalse(recovered["io_pressured"])
+
+        # Stale telemetry (>15s old) drops expansion back to 8; lost telemetry after pressure stays conservative.
+        stale = io_pressure.evaluate_io_pressure(samples, now=76.0, platform_name="linux")
+        self.assertFalse(stale["expansion_allowed"])
+        self.assertEqual(stale["reason"], "stale_telemetry")
+        lost_after_pressure = io_pressure.evaluate_io_pressure(
+            [*pressured_samples, {"at": 80.0, "avg60": None}], now=80.0, platform_name="linux",
+        )
+        self.assertFalse(lost_after_pressure["expansion_allowed"])
+        self.assertTrue(lost_after_pressure["io_pressured"])
+
+    def test_psi_file_reading_and_queue_lock_persistence(self):
+        psi_file = self.root / "pressure-io"
+        psi_file.write_text(
+            "some avg10=1.20 avg60=3.45 avg300=2.10 total=12345\n"
+            "full avg10=0.00 avg60=0.10 avg300=0.05 total=100\n",
+            encoding="utf-8",
+        )
+        with patch.object(io_pressure, "_IO_PSI_PATH", psi_file):
+            self.assertAlmostEqual(io_pressure.read_io_some_avg60(), 3.45)
+            for step in range(5):
+                with self.queue.locked():
+                    state = io_pressure.record_io_sample(
+                        self.queue, now=1000.0 + 15.0 * step, platform_name="linux", dedicated=False,
+                    )
+            self.assertTrue(state["expansion_allowed"])
+            persisted = io_pressure.read_io_state(
+                self.queue, now=1060.0, platform_name="linux", dedicated=False,
+            )
+            self.assertTrue(persisted["expansion_allowed"])
+            self.assertAlmostEqual(persisted["avg60"], 3.45)
+
+    def test_ceiling_drop_never_evicts_active_batches_and_ninth_batch_names_real_blocker(self):
+        mem_128 = _mem(128, 120)
+        healthy = io_pressure.evaluate_io_pressure(_healthy_samples(0.0, 1.0), now=60.0, platform_name="linux")
+        pressured = io_pressure.evaluate_io_pressure(
+            [*_healthy_samples(0.0, 1.0), {"at": 70.0, "avg60": 12.0}], now=70.0, platform_name="linux",
+        )
+
+        # 8 active batches on a 48-slot host with healthy IO (ceiling 16) + 2 compatible queued requests:
+        # the 9th batch starts and preserves coalescing.
+        active_8 = [_batch_entry(i) for i in range(1, 9)]
+        req_9a = _request_entry(9, compat="same")
+        req_9b = _request_entry(10, compat="same")
+        prefix = plan_batch_prefix(
+            active_8 + [req_9a, req_9b], [], capacity_limit=48, memory=mem_128,
+            io_state=healthy, dedicated=False, platform_name="linux", now=60.0,
+        )
+        self.assertEqual([m["ticket"] for m in prefix], [req_9a["ticket"], req_9b["ticket"]])
+        dec_9 = decide_request(
+            req_9a, active_8 + [req_9a, req_9b], [], capacity_limit=48, memory=mem_128,
+            io_state=healthy, dedicated=False, platform_name="linux", now=60.0,
+        )
+        self.assertEqual(dec_9["admission_state"], "admissible")
+        self.assertEqual(dec_9["batch_limit"], 16)
+
+        # Same 8 active batches under IO pressure -> ceiling drops to 8, 9th blocked on batch_limit.
+        dec_9_pressured = decide_request(
+            req_9a, active_8 + [req_9a], [], capacity_limit=48, memory=mem_128,
+            io_state=pressured, dedicated=False, platform_name="linux", now=70.0,
+        )
+        self.assertEqual(dec_9_pressured["admission_state"], "blocked")
+        self.assertEqual(dec_9_pressured["first_blocker"]["kind"], "batch_limit")
+        self.assertEqual(dec_9_pressured["first_blocker"]["batch_limit"], 8)
+
+        # Ceiling drops below active count (12 active on 36-slot host, ceiling drops to 8):
+        # no active batch is evicted; existing light stage can still run; 13th request blocked on batch_limit.
+        active_12 = [_batch_entry(i) for i in range(1, 13)]
+        req_13 = _request_entry(13, compat="c13")
+        dec_13 = decide_request(
+            req_13, active_12 + [req_13], [], capacity_limit=36, memory=mem_128,
+            io_state=pressured, dedicated=False, platform_name="linux", now=70.0,
+        )
+        self.assertEqual(dec_13["first_blocker"]["kind"], "batch_limit")
+        self.assertEqual(dec_13["first_blocker"]["active_batches"], 12)
+        self.assertEqual(dec_13["first_blocker"]["batch_limit"], 8)
+
+        # Blocked 9th batch with healthy IO (ceiling 16) identifies its REAL resource/capture blocker.
+        full_workers = [{
+            "ticket": "r-busy", "batch": active_8[0]["ticket"], "name": "test:digest",
+            "state": "running", "workers": 48, "locks": ["go"], "shared_locks": ["go"],
+            "memory_mib": 4096, "order": 1,
+        }]
+        dec_9_cap = decide_request(
+            req_9a, active_8 + [req_9a], full_workers, capacity_limit=48, memory=mem_128,
+            io_state=healthy, dedicated=False, platform_name="linux", now=60.0,
+        )
+        self.assertEqual(dec_9_cap["admission_state"], "blocked")
+        self.assertEqual(dec_9_cap["first_blocker"]["kind"], "capacity")
+
+        capturing = [{
+            "ticket": "r-cap", "batch": active_8[0]["ticket"], "name": "Source capture",
+            "state": "running", "workers": 1, "locks": ["snapshot"], "shared_locks": [],
+            "memory_mib": 2048, "order": 1,
+        }]
+        dec_9_snap = decide_request(
+            req_9a, active_8 + [req_9a], capturing, capacity_limit=48, memory=mem_128,
+            io_state=healthy, dedicated=False, platform_name="linux", now=60.0,
+        )
+        self.assertEqual(dec_9_snap["admission_state"], "blocked")
+        self.assertEqual(dec_9_snap["first_blocker"]["kind"], "capture_lock")
+
+    def test_under_io_pressure_throttles_cold_builds_and_captures_but_allows_light_and_warm(self):
+        mem_64 = _mem(64, 60)
+        pressured = io_pressure.evaluate_io_pressure(
+            [{"at": 10.0, "avg60": 14.0}], now=10.0, platform_name="linux",
+        )
+        self.assertTrue(pressured["io_pressured"])
+
+        # Cold build classification: missing cache or unobserved build key -> cold; warm key + cache -> warm.
+        go_op = {"ticket": "q-go", "name": "test:digest", "state": "queued", "workers": 2,
+                 "locks": ["go"], "shared_locks": ["go"], "order": 2}
+        self.assertTrue(io_pressure.is_cold_build(go_op, warm_builds=set(), cache_present=True))
+        key = io_pressure.build_key_for(go_op)
+        io_pressure.record_warm_build(self.queue, key)
+        warm_keys = io_pressure.read_warm_builds(self.queue)
+        self.assertIn(key, warm_keys)
+        self.assertFalse(io_pressure.is_cold_build(go_op, warm_builds=warm_keys, cache_present=True))
+        self.assertTrue(io_pressure.is_cold_build(go_op, warm_builds=warm_keys, cache_present=False))
+
+        # Running cold build blocks a second cold build and a new capture under IO pressure.
+        running_cold = [{
+            "ticket": "r-cold", "name": "test:digest", "state": "running", "workers": 2,
+            "locks": ["go"], "shared_locks": ["go"], "memory_mib": 4096, "cold_build": True, "order": 1,
+        }]
+        second_cold = {
+            "ticket": "q-cold2", "name": "lint:full", "state": "queued", "workers": 2,
+            "locks": ["lint"], "shared_locks": [], "cold_build": True, "order": 2,
+        }
+        blocked_cold = decide_operation(
+            second_cold, running_cold, capacity_limit=12, memory=mem_64,
+            io_state=pressured, dedicated=False, platform_name="linux", now=10.0,
+        )
+        self.assertEqual(blocked_cold["admission_state"], "blocked")
+        self.assertEqual(blocked_cold["first_blocker"]["kind"], "io_pressure")
+        self.assertEqual(blocked_cold["first_blocker"]["blocking_ticket"], "r-cold")
+
+        # Capture is also throttled while a cold build is running under IO pressure.
+        req_light = _request_entry(3)
+        self.assertFalse(can_start_capture(
+            [req_light], running_cold, capacity_limit=12, memory=mem_64,
+            io_state=pressured, dedicated=False, platform_name="linux", now=10.0,
+        ))
+
+        # Unrelated eligible light stage AND warm build still start under IO pressure.
+        light_stage = {
+            "ticket": "q-light", "name": "comments:check", "state": "queued", "workers": 1,
+            "locks": ["docs"], "shared_locks": ["docs"], "order": 3,
+        }
+        admitted_light = decide_operation(
+            light_stage, running_cold, capacity_limit=12, memory=mem_64,
+            io_state=pressured, dedicated=False, platform_name="linux", now=10.0,
+        )
+        self.assertEqual(admitted_light["admission_state"], "admissible")
+
+        warm_stage = {
+            "ticket": "q-warm", "name": "test:digest", "state": "queued", "workers": 2,
+            "locks": ["go"], "shared_locks": ["go"], "cold_build": False, "order": 4,
+        }
+        admitted_warm = decide_operation(
+            warm_stage, running_cold, capacity_limit=12, memory=mem_64,
+            io_state=pressured, dedicated=False, platform_name="linux", now=10.0,
+        )
+        self.assertEqual(admitted_warm["admission_state"], "admissible")
+
+        # Once the running cold build finishes its build phase (build_completed=True), waiting cold work starts.
+        running_post_build = [{**running_cold[0], "build_completed": True}]
+        unblocked = decide_operation(
+            second_cold, running_post_build, capacity_limit=12, memory=mem_64,
+            io_state=pressured, dedicated=False, platform_name="linux", now=10.0,
+        )
+        self.assertEqual(unblocked["admission_state"], "admissible")
+
+    def test_queue_replay_48_slot_expansion_and_sustained_pressure(self):
+        # Build a trace with 8 active batches (running from t=0..100) and a 9th request arriving at t=60.
+        def _write_trace(name, io_avg60_values):
+            path = self.root / f"{name}.jsonl"
+            lines = [json.dumps({
+                "version": 1, "capacity": 48, "batch_limit": 8,
+                "memory_total_mib": 128 * MIB_PER_GIB, "platform": "linux",
+            })]
+            initial_changes = {}
+            for i in range(1, 9):
+                initial_changes[f"{i:020d}-req.lease"] = {
+                    "ticket": f"{i:020d}-req", "kind": "request", "state": "sharing",
+                    "name": f"check-{i}", "queued_at": 0.0, "workers": 1,
+                    "stages": [f"check-{i}"],
+                    "admissions": [{"name": f"check-{i}", "locks": [f"l{i}"], "shared_locks": [], "workers": 1}],
+                }
+                initial_changes[f"{i:020d}-batch.lease"] = {
+                    "ticket": f"{i:020d}-batch", "kind": "batch", "state": "running", "phase": "execution",
+                    "name": "verification batch", "members": [f"{i:020d}-req"], "queued_at": 0.0, "workers": 1,
+                }
+                initial_changes[f"{i:020d}-stage.resource"] = {
+                    "ticket": f"{i:020d}-stage", "batch": f"{i:020d}-batch", "name": f"check-{i}",
+                    "state": "running", "workers": 1, "locks": [f"l{i}"], "shared_locks": [],
+                    "order": i, "started_at": 0.0, "memory_mib": 2048, "memory_source": "worker_default",
+                }
+            lines.append(json.dumps({
+                "at": 0.0, "monotonic_delta": 0.0, "changes": initial_changes,
+                "pressure": {"available_memory_mib": 110 * MIB_PER_GIB, "io_some_avg60": io_avg60_values[0]},
+            }))
+            for idx, (at, avg60) in enumerate(zip((15.0, 30.0, 45.0, 60.0), io_avg60_values[1:]), start=1):
+                changes = {}
+                if at == 60.0:
+                    changes["00000000000000000009-req.lease"] = {
+                        "ticket": "00000000000000000009-req", "kind": "request", "state": "queued",
+                        "name": "comments:check", "queued_at": 60.0, "workers": 1,
+                        "stages": ["comments:check"],
+                        "admissions": [{"name": "comments:check", "locks": ["docs"], "shared_locks": ["docs"], "workers": 1}],
+                    }
+                    changes["00000000000000000009-batch.lease"] = {
+                        "ticket": "00000000000000000009-batch", "kind": "batch", "state": "running", "phase": "capture",
+                        "name": "verification batch", "members": ["00000000000000000009-req"], "queued_at": 60.0, "workers": 1,
+                    }
+                    changes["00000000000000000009-cap.resource"] = {
+                        "ticket": "00000000000000000009-cap", "batch": "00000000000000000009-batch",
+                        "name": "Source capture", "state": "running", "workers": 1,
+                        "locks": ["snapshot"], "shared_locks": [], "order": int(60.0 * 1e9), "started_at": 60.0,
+                        "memory_mib": 2048, "memory_source": "worker_default",
+                    }
+                    changes["00000000000000000009-stage.resource"] = {
+                        "ticket": "00000000000000000009-stage", "batch": "00000000000000000009-batch",
+                        "name": "comments:check", "state": "running", "workers": 1,
+                        "locks": ["docs"], "shared_locks": ["docs"], "order": int(61.0 * 1e9), "started_at": 61.0,
+                        "memory_mib": 2048, "memory_source": "worker_default",
+                    }
+                lines.append(json.dumps({
+                    "at": at, "monotonic_delta": at, "changes": changes,
+                    "pressure": {"available_memory_mib": 110 * MIB_PER_GIB, "io_some_avg60": avg60},
+                }))
+            lines.append(json.dumps({
+                "at": 61.0, "monotonic_delta": 61.0,
+                "changes": {"00000000000000000009-cap.resource": None},
+            }))
+            # Batch 1 finishes at t=80; batch 9 finishes at t=90.
+            lines.append(json.dumps({
+                "at": 80.0, "monotonic_delta": 80.0,
+                "changes": {
+                    "00000000000000000001-stage.resource": None,
+                    "00000000000000000001-batch.lease": None,
+                },
+            }))
+            lines.append(json.dumps({
+                "at": 100.0, "monotonic_delta": 100.0,
+                "changes": {"00000000000000000009-stage.resource": None, "00000000000000000009-batch.lease": None},
+            }))
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            return path
+
+        healthy_trace = _write_trace("g-healthy", [1.0, 1.0, 1.0, 1.0, 1.0])
+        healthy_rows = replay(healthy_trace)
+        # With healthy IO on 48 slots (ceiling 16), batch 9 starts immediately at t=60 (stage at t=61, wait=1s).
+        self.assertAlmostEqual(healthy_rows["00000000000000000009-req"]["wait"], 1.0, places=3)
+        self.assertIsNone(healthy_rows["00000000000000000009-req"]["first_blocker"])
+
+        pressured_trace = _write_trace("g-pressured", [12.0, 12.0, 12.0, 12.0, 12.0])
+        pressured_rows = replay(pressured_trace)
+        # Under sustained >=10% IO pressure, ceiling stays 8; batch 9 waits until batch 1 ends at t=80 (+1s capture = 21s).
+        self.assertGreaterEqual(pressured_rows["00000000000000000009-req"]["wait"], 20.0)
+        self.assertEqual(pressured_rows["00000000000000000009-req"]["first_blocker"]["kind"], "batch_limit")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -20,10 +20,11 @@ from verification_history import (estimate, package_durations, read_history, rea
                                   record_duration, record_memory_peak, record_package_durations)
 from verification_plan import catalog, digest_command, expand, flag_tags, resolve_request, stage_key, unscoped
 from verification_resources import (Reservation, UnschedulableError, allocated_resources, bounded_environment, capacity,
-                                    demand, entries, go_stage_environment, order_of, profile, stage_profile)
+                                    dedicated_host, demand, entries, go_stage_environment, order_of, profile, stage_profile)
 from verification_health import identity
 from verification_lifecycle.admission import decide_operation, ran_at_full_width, serial_phase_admission
 from verification_lifecycle.grants import limited_git
+from verification_lifecycle.io_pressure import build_key_for, read_io_state, read_warm_builds, record_warm_build
 from verification_lifecycle.memory import process_tree_rss_mib
 from verification_lifecycle.tier_exclusion import excluded_tier_tests, exclusion_notice, tier_tags
 from verification_lifecycle.go_flags import go_flags
@@ -676,6 +677,10 @@ class Executor:
                     self.queue, ", ".join(result["names"]), sys.platform,
                     result["workers"], peak_rss,
                 )
+        if code == 0:
+            build_key = build_key_for(job["reservation"].entry)
+            if build_key is not None:
+                record_warm_build(self.queue, build_key)
         if code == 130 and all(c in self.finished for c in consumers):
             self.stages.append(result)
             write_json(self.directory / "stages.json", self.stages)
@@ -800,6 +805,8 @@ class Executor:
         waiting = any(job["reservation"].entry["state"] == "queued" for job in pending.values())
         with self.queue.locked():
             records = entries(self.queue, self.queue.lock_file)
+            io_state = read_io_state(self.queue, dedicated=dedicated_host())
+            warm_builds = read_warm_builds(self.queue)
         chosen, taken = [], set()
         cap = capacity()
         for item in ready:
@@ -813,7 +820,8 @@ class Executor:
             packages = sorted({p for _, _, ps, _ in peers for p in ps})
             candidate = self.candidate(item[0], item[1], packages)
             decision = decide_operation(candidate, records, capacity_limit=cap,
-                                        memory_history=self.memory_peaks)
+                                        memory_history=self.memory_peaks,
+                                        io_state=io_state, warm_builds=warm_builds)
             admissible = decision["admission_state"] == "admissible"
             unschedulable = decision["admission_state"] == "unschedulable"
             if waiting and not admissible and not unschedulable:

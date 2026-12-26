@@ -10,6 +10,13 @@ from ci_policy.resources import race_worker_cap
 from verification_health import owner_identity
 from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle.grants import allocated, minimum, phase_spec
+from verification_lifecycle.io_pressure import (
+    cache_present_for,
+    is_build_operation,
+    is_cold_build,
+    read_warm_builds,
+    record_io_sample,
+)
 from verification_lifecycle.terminal import UNSETTLED, retained
 from verification_history import estimate, package_durations, read_history, read_memory_peaks
 from verification_plan import stage_key
@@ -428,6 +435,11 @@ class Reservation:
         )
         self.entry["memory_mib"] = charge_mib
         self.entry["memory_source"] = charge_source
+        if is_build_operation(self.entry):
+            self.entry["cold_build"] = is_cold_build(
+                self.entry, warm_builds=read_warm_builds(queue),
+                cache_present=cache_present_for(self.entry),
+            )
         if metadata:
             for key in ("label", "scheduler_revision", "lock_source"):
                 if metadata.get(key) is not None:
@@ -478,7 +490,11 @@ class Reservation:
         from verification_lifecycle.admission import decide_operation
         with self.queue.locked():
             records = entries(self.queue, self.lock_file)
-            decision = decide_operation(self.entry, records, memory_history=read_memory_peaks(self.queue))
+            io_state = record_io_sample(self.queue, dedicated=dedicated_host())
+            decision = decide_operation(
+                self.entry, records, memory_history=read_memory_peaks(self.queue),
+                io_state=io_state, warm_builds=read_warm_builds(self.queue),
+            )
             blocker = decision["first_blocker"]
             self.entry["blocked_on"] = blocker["reason"] if blocker is not None else None
             if decision["admission_state"] == "unschedulable":

@@ -77,7 +77,7 @@ def _blocker_bucket(blocker):
     kind = blocker.get("kind")
     if kind in {"lock", "capture_lock"}:
         return "lock_wait"
-    if kind in {"capacity", "memory"}:
+    if kind in {"capacity", "memory", "io_pressure"}:
         return "resource_wait"
     if kind == "batch_limit":
         return "batch_limit_wait"
@@ -138,6 +138,12 @@ def replay(trace):
     if header.get("memory_total_mib") is not None and "dedicated" in adm_params:
         mem_kw["dedicated"] = False
     supports_pressure = "pressure" in adm_params
+    supports_io = "io_state" in adm_params
+    has_io_pressure = any(
+        isinstance(val, dict) and "io_some_avg60" in val for _, val in pressure_samples
+    )
+    replay_platform = header.get("platform") or ("linux" if has_io_pressure else sys.platform)
+    replay_dedicated = bool(header.get("dedicated", False))
     leases, jobs = prepare(events)
     grouped = {}
     for job in jobs:
@@ -172,6 +178,25 @@ def replay(trace):
         paused = next((state for at, state in reversed(pauses) if at <= now), False)
         pressure = _active_pressure(pressure_samples, now) if supports_pressure else None
         extra_kw = {**mem_kw, **({"pressure": pressure} if supports_pressure else {})}
+        effective_ceiling = batch_ceiling
+        if admission is not None and supports_io and has_io_pressure:
+            io_samples = [
+                {"at": at, "avg60": val["io_some_avg60"]}
+                for at, val in pressure_samples
+                if at <= now and isinstance(val, dict) and "io_some_avg60" in val
+            ]
+            io_state = admission.io_context(
+                pressure={"io_samples": io_samples},
+                dedicated=replay_dedicated,
+                platform_name=replay_platform,
+                now=now,
+            )
+            effective_ceiling = admission.batch_limit(
+                capacity_limit=limit, io_state=io_state,
+                dedicated=replay_dedicated, platform_name=replay_platform, now=now,
+            )
+            extra_kw["io_state"] = io_state
+            extra_kw["platform_name"] = replay_platform
         for job in running.copy():
             finish = transitions.get((job["ticket"], "end"), end)
             if finish <= now:
@@ -213,7 +238,7 @@ def replay(trace):
             eligible = []
         elif admission is not None:
             eligible = admission.plan_batch_prefix(all_entries, records, capacity_limit=limit,
-                                                   batch_ceiling=batch_ceiling, now=now, **extra_kw)
+                                                   batch_ceiling=effective_ceiling, now=now, **extra_kw)
         else:
             eligible = batch.batch_prefix(all_entries, records)
         for job in ready:
@@ -250,7 +275,7 @@ def replay(trace):
                 for req in requests:
                     ticket = req["ticket"]
                     decision = admission.decide_request(req, all_entries, records, paused=paused,
-                                                        capacity_limit=limit, batch_ceiling=batch_ceiling,
+                                                        capacity_limit=limit, batch_ceiling=effective_ceiling,
                                                         now=now, **extra_kw)
                     blocker = decision["first_blocker"]
                     if blocker is not None:

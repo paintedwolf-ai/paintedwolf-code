@@ -14,7 +14,7 @@ import verification_advisories as advisories
 from verification_lifecycle.digest import PreviewFilter, deliver, invocation_digest, request_digest
 from verification_history import estimate, read_history, read_memory_peaks
 from verification_plan import compatibility, outcome_exit
-from verification_resources import foreground_git_environment, order_of
+from verification_resources import dedicated_host, foreground_git_environment, order_of
 from verification_lifecycle.admission import (
     DEFAULT_MAX_ACTIVE_BATCHES,
     MAX_REQUESTS,
@@ -29,6 +29,14 @@ from verification_lifecycle.admission import (
     plan_batch_prefix,
     request_admissions_list,
     request_waiting_admissions,
+)
+from verification_lifecycle.io_pressure import (
+    cache_present_for,
+    is_build_operation,
+    is_cold_build,
+    read_io_state,
+    read_warm_builds,
+    record_io_sample,
 )
 from verification_lifecycle.memory import operation_floor_mib, operation_memory_charge
 from verification_lifecycle.grants import minimum
@@ -117,21 +125,26 @@ def admission_blocked(entry, records):
     return detail["reason"] if detail is not None else None
 
 
-def batch_prefix(entries, operations, *, memory_history=None):
+def batch_prefix(entries, operations, *, memory_history=None, io_state=None,
+                 warm_builds=None, batch_ceiling=None):
     """Batch membership is fixed before source capture. Invocations are admitted through their own
     reservations, which `operations` already carries."""
-    return plan_batch_prefix(entries, operations, batch_ceiling=MAX_ACTIVE_BATCHES,
-                             memory_history=memory_history)
+    return plan_batch_prefix(entries, operations, batch_ceiling=batch_ceiling,
+                             memory_history=memory_history, io_state=io_state,
+                             warm_builds=warm_builds)
 
 
-def can_start_batch(entries, operations, ticket, *, paused=False, memory_history=None):
+def can_start_batch(entries, operations, ticket, *, paused=False, memory_history=None,
+                    io_state=None, warm_builds=None):
     """Return the batch prefix to launch when `ticket` is the eligible leader and capture is unblocked."""
     if paused:
         return []
-    members = batch_prefix(entries, operations, memory_history=memory_history)
+    members = batch_prefix(entries, operations, memory_history=memory_history,
+                           io_state=io_state, warm_builds=warm_builds)
     if not members or members[0]["ticket"] != ticket:
         return []
-    if not can_start_capture(members, operations, memory_history=memory_history):
+    if not can_start_capture(members, operations, memory_history=memory_history,
+                             io_state=io_state, warm_builds=warm_builds):
         return []
     return members
 
@@ -143,7 +156,8 @@ def _apply_blocker_fields(target, blocker):
                 "required_workers", "free_workers", "earlier_operation",
                 "memory_reason", "required_memory_mib", "memory_source",
                 "charged_memory_mib", "memory_budget_mib", "free_memory_mib",
-                "available_memory_mib", "system_reserve_mib", "permanent"):
+                "available_memory_mib", "system_reserve_mib", "permanent",
+                "io_some_avg60", "disk_heavy_running"):
         if blocker.get(key) is not None:
             target[key] = blocker[key]
 
@@ -162,15 +176,18 @@ def status_details(queue):
     paused = bool(status["paused"])
     cap_workers = (status.get("capacity") or {}).get("workers")
     memory_history = read_memory_peaks(queue)
+    io_state = read_io_state(queue, dedicated=dedicated_host())
+    warm_builds = read_warm_builds(queue)
     mem_ctx = memory_context(operations=status["operations"])
     snapshot = host_snapshot(status["runs"], status["operations"], paused=paused,
                              capacity_limit=cap_workers,
-                             batch_ceiling=MAX_ACTIVE_BATCHES,
                              memory_history=memory_history,
-                             mem_ctx=mem_ctx)
+                             mem_ctx=mem_ctx,
+                             io_state=io_state)
     status["sampled_at"] = snapshot["sampled_at"]
     status["sampled_monotonic"] = snapshot["sampled_monotonic"]
     status["scheduler_revision"] = snapshot["scheduler_revision"]
+    status["io_pressure"] = snapshot["io_pressure"]
     status.setdefault("capacity", {}).update(
         workers=snapshot["workers"],
         reserved=snapshot["reserved_workers"],
@@ -195,7 +212,8 @@ def status_details(queue):
     for operation in status["operations"]:
         op_paused = paused and run_kinds.get(operation.get("batch")) != "batch"
         op_decision = decide_operation(operation, status["operations"], paused=op_paused,
-                                       memory_history=memory_history, mem_ctx=mem_ctx, snapshot=snapshot)
+                                       memory_history=memory_history, mem_ctx=mem_ctx,
+                                       io_state=io_state, warm_builds=warm_builds, snapshot=snapshot)
         operation.update(effective_operation_resources(operation, memory_history=memory_history))
         operation["scope"] = _operation_scope(operation, run_kinds)
         operation["admission_state"] = op_decision["admission_state"]
@@ -266,6 +284,7 @@ def status_details(queue):
         if entry.get("kind") == "request":
             decision = decide_request(entry, status["runs"], status["operations"], paused=paused,
                                       memory_history=memory_history, mem_ctx=mem_ctx,
+                                      io_state=io_state, warm_builds=warm_builds,
                                       snapshot=snapshot, assigned_batch=assigned)
             entry["admission_state"] = decision["admission_state"]
             entry["first_blocker"] = decision["first_blocker"]
@@ -357,6 +376,7 @@ def request_admissions(queue, plan, requested, environment=None):
     data = catalog()
     history = read_history(queue)
     memory_history = read_memory_peaks(queue)
+    warm_builds = read_warm_builds(queue)
     found = {}
     for stage in plan["stages"]:
         spec = stage_profile(queue, stage, data, requested, environment or {})
@@ -374,6 +394,11 @@ def request_admissions(queue, plan, requested, environment=None):
         )
         admission["memory_mib"] = charge_mib
         admission["memory_source"] = charge_source
+        if is_build_operation(admission):
+            admission["cold_build"] = is_cold_build(
+                admission, warm_builds=warm_builds,
+                cache_present=cache_present_for(admission, environment=environment),
+            )
         key = json.dumps(admission_identity(admission), sort_keys=True)
         known = found.get(key)
         if known is None or (admission["estimate"] is not None
@@ -424,8 +449,10 @@ def subscribe(queue, lease_class, lock_file, root, binary, arguments, plan, envi
                         if unschedulable_reason is None and not paused:
                             from verification_resources import entries as reservations
                             operations = reservations(queue, lock_file)
+                            io_state = record_io_sample(queue, dedicated=dedicated_host())
                             members = can_start_batch(entries, operations, lease.entry["ticket"],
-                                                      paused=paused, memory_history=read_memory_peaks(queue))
+                                                      paused=paused, memory_history=read_memory_peaks(queue),
+                                                      io_state=io_state, warm_builds=read_warm_builds(queue))
                             if members:
                                 supervisor = launch(queue, members, environment, lock_file)
                                 assignment = read_json(assignment_path)
