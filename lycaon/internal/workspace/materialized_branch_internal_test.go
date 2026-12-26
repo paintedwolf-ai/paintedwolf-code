@@ -101,7 +101,7 @@ func TestCompletionCheckpointTakesBaseBytesFromThePristineTree(t *testing.T) {
 		t.Fatalf("divergence handled=%v paths=%v", handled, paths)
 	}
 
-	published, err := PublishRoundCheckpoint(t.Context(), binding.Root, \"\")
+	published, err := PublishRoundCheckpoint(t.Context(), binding.Root, "")
 	testutil.FailErr(t, "publish", err)
 	storeDir, checkpointID, _ := BranchCheckpoint(binding.Root)
 	if published == "" || published != checkpointID {
@@ -250,7 +250,7 @@ func TestRestartReDerivesChangesAndRepositoryState(t *testing.T) {
 	_, err = next.RecoverWorkerViews(t.Context())
 	testutil.FailErr(t, "startup recovery", err)
 
-	published, err := PublishRoundCheckpoint(t.Context(), root, \"\")
+	published, err := PublishRoundCheckpoint(t.Context(), root, "")
 	testutil.FailErr(t, "publish after restart", err)
 	if published == "" {
 		t.Fatal("recovery did not offer the branch")
@@ -294,7 +294,7 @@ func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
 	if err := mgr.EvictWorkerBranch(t.Context(), root); !errors.Is(err, ErrBranchRetained) {
 		t.Fatalf("unsealed eviction: %v", err)
 	}
-	if _, err := PublishRoundCheckpoint(t.Context(), root, \"\"); err != nil {
+	if _, err := PublishRoundCheckpoint(t.Context(), root, ""); err != nil {
 		testutil.FailErr(t, "publish", err)
 	}
 	testutil.FailErr(t, "evict", mgr.EvictWorkerBranch(t.Context(), root))
@@ -324,7 +324,7 @@ func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
 	if err := mgr.EvictWorkerBranch(t.Context(), root); !errors.Is(err, ErrBranchRetained) {
 		t.Fatalf("eviction of an edit the checkpoint lacks: %v", err)
 	}
-	published, err := PublishRoundCheckpoint(t.Context(), root, \"\")
+	published, err := PublishRoundCheckpoint(t.Context(), root, "")
 	testutil.FailErr(t, "publish rebuilt", err)
 	if published == "" {
 		t.Fatal("the rebuilt view does not publish")
@@ -375,7 +375,7 @@ func TestOneMaterializedViewServesEveryRoot(t *testing.T) {
 	dir, err := projectroot.BranchDirForID("s")
 	testutil.FailErr(t, "branch dir", err)
 	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(binding.Root, dir, "main.go"), []byte("package edited\n"), 0o644))
-	published, err := PublishRoundCheckpoint(t.Context(), binding.Root, \"\")
+	published, err := PublishRoundCheckpoint(t.Context(), binding.Root, "")
 	testutil.FailErr(t, "publish", err)
 	if published == "" {
 		t.Fatal("not handled")
@@ -397,7 +397,7 @@ func TestABranchWithoutAManifestKeepsItsBaselinePath(t *testing.T) {
 	testutil.FailErr(t, "meta", WriteJobMeta(enginepaths.MetaDirForBranchRoot(root), JobMeta{
 		Roots: []JobMetaRoot{{ID: "primary", Label: "primary", Path: "/project", IsPrimary: true}}, SnapshotComplete: true,
 	}))
-	published, err := PublishRoundCheckpoint(t.Context(), root, \"\")
+	published, err := PublishRoundCheckpoint(t.Context(), root, "")
 	if err != nil || published != "" {
 		t.Fatalf("published=%q err=%v", published, err)
 	}

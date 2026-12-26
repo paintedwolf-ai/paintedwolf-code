@@ -226,7 +226,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	b, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-sf")
 	testutil.FailErr(t, "create branch", err)
 	testutil.FailErr(t, "write worker edit", os.WriteFile(filepath.Join(b.Root, "a.go"), []byte("package worker\n"), 0o600))
-	publishedID, err := workspace.PublishRoundCheckpoint(t.Context(), b.Root, \"\")
+	publishedID, err := workspace.PublishRoundCheckpoint(t.Context(), b.Root, "")
 	testutil.FailErr(t, "publish checkpoint", err)
 	if publishedID == "" {
 		t.Fatal("expected PublishRoundCheckpoint to handle materialized branch")
@@ -306,7 +306,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	bCancel, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-sf-cancel")
 	testutil.FailErr(t, "create cancel branch", err)
 	testutil.FailErr(t, "write cancel edit", os.WriteFile(filepath.Join(bCancel.Root, "a.go"), []byte("package cancel\n"), 0o600))
-	publishedID, err = workspace.PublishRoundCheckpoint(t.Context(), bCancel.Root, \"\")
+	publishedID, err = workspace.PublishRoundCheckpoint(t.Context(), bCancel.Root, "")
 	testutil.FailErr(t, "publish cancel checkpoint", err)
 	if publishedID == "" {
 		t.Fatal("expected PublishRoundCheckpoint to handle cancel branch")
@@ -396,7 +396,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 
 	// Publish a checkpoint so we can test stacked create, recovered rebuild, and Restore.
 	testutil.FailErr(t, "write worker edit", os.WriteFile(filepath.Join(b.Root, "a.go"), []byte("package worker\n"), 0o600))
-	publishedID, err := workspace.PublishRoundCheckpoint(t.Context(), b.Root, \"\")
+	publishedID, err := workspace.PublishRoundCheckpoint(t.Context(), b.Root, "")
 	testutil.FailErr(t, "publish checkpoint", err)
 	if publishedID == "" {
 		t.Fatal("expected PublishRoundCheckpoint to handle materialized branch")
@@ -462,7 +462,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	bRestore, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-restore")
 	testutil.FailErr(t, "create restore branch", err)
 	testutil.FailErr(t, "write restore edit", os.WriteFile(filepath.Join(bRestore.Root, "a.go"), []byte("package restored\n"), 0o600))
-	_, err = workspace.PublishRoundCheckpoint(t.Context(), bRestore.Root, \"\")
+	_, err = workspace.PublishRoundCheckpoint(t.Context(), bRestore.Root, "")
 	testutil.FailErr(t, "publish restore checkpoint", err)
 
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
@@ -844,7 +844,7 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	b, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-close")
 	testutil.FailErr(t, "create branch", err)
 	testutil.FailErr(t, "write edit", os.WriteFile(filepath.Join(b.Root, "a.go"), []byte("package close\n"), 0o600))
-	publishedID, err := workspace.PublishRoundCheckpoint(t.Context(), b.Root, \"\")
+	publishedID, err := workspace.PublishRoundCheckpoint(t.Context(), b.Root, "")
 	testutil.FailErr(t, "publish checkpoint", err)
 	if publishedID == "" {
 		t.Fatal("expected PublishRoundCheckpoint to handle materialized branch")

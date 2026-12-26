@@ -916,7 +916,7 @@ func TestStoppedRoundAfterRepublishedCheckpointCapturesNewEdit(t *testing.T) {
 
 	// Publish a checkpoint whose metadata names no round owner (as a lost
 	// checkpoint republished without an owner would leave behind).
-	oldCP, err := workspace.PublishRoundCheckpoint(t.Context(), task.WorkspaceRoot, \"\")
+	oldCP, err := workspace.PublishRoundCheckpoint(t.Context(), task.WorkspaceRoot, "")
 	testutil.FailErr(t, "publish unowned checkpoint", err)
 	if oldCP == "" {
 		t.Fatal("expected non-empty checkpoint")

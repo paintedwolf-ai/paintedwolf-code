@@ -299,7 +299,7 @@ func (w *keptWorker) step(op byte) {
 		if task == nil {
 			return
 		}
-		_, err := workspace.PublishRoundCheckpoint(ctx, task.WorkspaceRoot, \"\")
+		_, err := workspace.PublishRoundCheckpoint(ctx, task.WorkspaceRoot, "")
 		testutil.FailErr(w.t, "publish "+task.ID, err)
 		w.write(task, "shared.txt", "changed again by "+task.ID+"\n")
 		w.write(task, task.ID+".late", "written late by "+task.ID+"\n")
@@ -325,7 +325,7 @@ func (w *keptWorker) step(op byte) {
 		if task == nil {
 			return
 		}
-		_, err := workspace.PublishRoundCheckpoint(ctx, task.WorkspaceRoot, \"\")
+		_, err := workspace.PublishRoundCheckpoint(ctx, task.WorkspaceRoot, "")
 		testutil.FailErr(w.t, "publish "+task.ID, err)
 		testutil.FailErr(w.t, "stop "+task.ID, queue.Cancel(ctx, task.ID, nil))
 		w.assertEnded(task.ID)
