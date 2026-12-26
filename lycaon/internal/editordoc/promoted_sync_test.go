@@ -226,6 +226,9 @@ func TestPromotionHoldsOnlyTheExactDocument(t *testing.T) {
 			files := map[string]string{"z": "base\n", " z": "other\n", " ": "space\n", "z ": "tail\n"}
 			f := newExternalFixture(t, files)
 			document := f.open(t, path)
+			if document.Path != path || document.Draft != files[path] {
+				t.Fatalf("opening %q returned %q with bytes %q", path, document.Path, document.Draft)
+			}
 			hold := holdPromoted(t, f, " z", "z", " ", "z ")
 			defer hold.Release(t.Context(), false)
 			var syncs []PromotedDocumentSync
