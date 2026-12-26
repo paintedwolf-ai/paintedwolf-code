@@ -256,7 +256,9 @@ func (s *askWorkerCoordSpy) BeforeWorkerWrite(context.Context, tools.ToolContext
 	return nil
 }
 
-func (s *askWorkerCoordSpy) AfterWorkerWrite(context.Context, tools.ToolContext, string) {}
+func (s *askWorkerCoordSpy) AfterWorkerWrite(context.Context, tools.ToolContext, tools.WorkerFileObservationFacts) {}
+
+func (s *askWorkerCoordSpy) BeginWorkerProcess(string) func(bool) { return nil }
 
 func (s *askWorkerCoordSpy) ReleaseReservations(context.Context, string, string) error { return nil }
 

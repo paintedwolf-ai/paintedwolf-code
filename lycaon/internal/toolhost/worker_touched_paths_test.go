@@ -72,13 +72,43 @@ func TestWorkerPathsFollowCommittedEffects(t *testing.T) {
 	testutil.FailErr(t, "publish Python write", err)
 	assertPaths(true, "moved.txt", "note.txt", "output.txt", "python.txt")
 
-	run("external -- /bin/sh -c 'echo started > external.txt'")
-	data, err := os.ReadFile(filepath.Join(f.Dir, "external.txt"))
+	for _, name := range []string{"old.txt", "remove.txt", "mode.txt", "source.txt"} {
+		testutil.FailErr(t, "seed "+name, os.WriteFile(filepath.Join(f.Dir, name), []byte("data"), 0o600))
+	}
+	run("mkdir created")
+	run("cp source.txt created/copy.txt")
+	run("mv old.txt renamed.txt")
+	run("rm remove.txt")
+	run("chmod 644 mode.txt")
+	run("ln -s source.txt link.txt")
+	assertPaths(true, "created", "created/copy.txt", "link.txt", "mode.txt", "moved.txt", "note.txt", "old.txt", "output.txt", "python.txt", "remove.txt", "renamed.txt")
+}
+
+func TestWorkerProgramKeepsKnownWritesAndReportsGap(t *testing.T) {
+	w := newWorkerFolder(t, false)
+	service := workerworkspace.New(nil, nil, nil)
+	t.Cleanup(service.Close)
+	configure := w.program.Configure
+	var tc tools.ToolContext
+	configure(&tc)
+	job := tc.Identity.WorkerJobID
+	service.Touches.BeginJob(job)
+	w.program.Configure = func(tc *tools.ToolContext) {
+		configure(tc)
+		tc.Source.WorkerCoord = service
+	}
+	w.run("printf before > before.txt")
+	if paths, known := service.Touches.Lookup(job); !known || !slices.Equal(paths, []string{"before.txt"}) {
+		t.Fatalf("before launch paths %q complete %v", paths, known)
+	}
+	w.run("external -- /bin/sh -c 'echo started > external.txt'")
+	data, err := os.ReadFile(filepath.Join(w.root, "external.txt"))
 	testutil.FailErr(t, "read output from worker program", err)
 	if string(data) != "started\n" {
 		t.Fatalf("external output %q", data)
 	}
-	assertPaths(false, "moved.txt", "note.txt", "output.txt", "python.txt")
-	run("printf later > later.txt")
-	assertPaths(false, "later.txt", "moved.txt", "note.txt", "output.txt", "python.txt")
+	w.run("printf later > later.txt")
+	if paths, known := service.Touches.Lookup(job); known || !slices.Equal(paths, []string{"before.txt", "later.txt"}) {
+		t.Fatalf("after launch paths %q complete %v", paths, known)
+	}
 }

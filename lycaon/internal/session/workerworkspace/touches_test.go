@@ -3,14 +3,16 @@ package workerworkspace
 import (
 	"reflect"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 func TestTouchLedgerDropsOnlySettledJobAndReturnsDetachedPaths(t *testing.T) {
 	ledger := &TouchLedger{}
 	for _, path := range []string{" b.go ", "b.go", "a.go", "a.go", " ", "../outside", ""} {
-		ledger.RecordTouch("job", path)
+		ledger.RecordTouch("job", layeredfs.QualifiedPath{Rel: path}, nil, "")
 	}
-	ledger.RecordTouch("other", "a.go")
+	ledger.RecordTouch("other", layeredfs.QualifiedPath{Rel: "a.go"}, nil, "")
 	paths := ledger.Paths(" job ")
 	if !reflect.DeepEqual(paths, []string{" ", " b.go ", "a.go", "b.go"}) {
 		t.Fatalf("live touched paths=%v", paths)
@@ -36,7 +38,7 @@ func TestTouchLedgerCompletenessTracksFreshRunningClearedAndRestartedRounds(t *t
 
 	// Fresh round with writes: complete until cleared.
 	ledger.BeginJob("job-written")
-	ledger.RecordTouch("job-written", "src/changed.go")
+	ledger.RecordTouch("job-written", layeredfs.QualifiedPath{Rel: "src/changed.go"}, nil, "")
 	if paths, complete := ledger.Lookup("job-written"); !reflect.DeepEqual(paths, []string{"src/changed.go"}) || !complete {
 		t.Fatalf("written round = (%v, %v), want ([src/changed.go], true)", paths, complete)
 	}
@@ -49,8 +51,43 @@ func TestTouchLedgerCompletenessTracksFreshRunningClearedAndRestartedRounds(t *t
 
 	// Resumed round after restart (new ledger, no BeginJob): new write recorded, but incomplete (gap).
 	restarted := NewTouchLedger()
-	restarted.RecordTouch("job-restarted", "src/after_restart.go")
+	restarted.RecordTouch("job-restarted", layeredfs.QualifiedPath{Rel: "src/after_restart.go"}, nil, "")
 	if paths, complete := restarted.Lookup("job-restarted"); !reflect.DeepEqual(paths, []string{"src/after_restart.go"}) || complete {
 		t.Fatalf("restarted round = (%v, %v), want ([src/after_restart.go], false)", paths, complete)
+	}
+}
+
+func TestWorkerLaunchCoverageBelongsToOneRound(t *testing.T) {
+	svc := &Service{Touches: NewTouchLedger()}
+	svc.Touches.BeginJob("job")
+	check := func(want bool) {
+		t.Helper()
+		if _, complete := svc.Touches.Lookup("job"); complete != want {
+			t.Fatalf("complete = %v, want %v", complete, want)
+		}
+	}
+	first := svc.BeginWorkerProcess("job")
+	second := svc.BeginWorkerProcess("job")
+	check(false)
+	second(false)
+	check(false)
+	first(false)
+	check(true)
+
+	late := svc.BeginWorkerProcess("job")
+	svc.Touches.ClearJob("job")
+	check(false)
+	svc.Touches.BeginJob("job")
+	late(true)
+	check(true)
+
+	first = svc.BeginWorkerProcess("job")
+	second = svc.BeginWorkerProcess("job")
+	first(true)
+	second(false)
+	svc.Touches.BeginJob("job")
+	check(false)
+	if settle := svc.BeginWorkerProcess("job"); settle != nil {
+		t.Fatal("a later launch can still settle a known gap")
 	}
 }
