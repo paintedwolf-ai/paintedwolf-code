@@ -1851,3 +1851,245 @@ func TestPythonMutationDoorSeededGenerativeDifferential(t *testing.T) {
 		})
 	}
 }
+
+func TestPythonMutationDoorRefilledFolderAndSwappedChild(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("evacuate child move folder recreate folder and return child", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "mkdir A", os.MkdirAll(filepath.Join(dir, "A"), 0o755))
+		testutil.FailErr(t, "write A/x", os.WriteFile(filepath.Join(dir, "A", "x"), []byte("payload\n"), 0o644))
+
+		overlay := newTestPythonOverlay(t, dir, provenanceCtx(dir, &fakeSourceLedger{}))
+		if errno := overlay.Rename(ctx, "A/x", "saved"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename A/x->saved: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "A", "B"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename A->B: %v", errno)
+		}
+		if errno := overlay.Mkdir(ctx, "A", 0o755); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("mkdir A: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "saved", "A/x"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename saved->A/x: %v", errno)
+		}
+
+		report, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "settle evacuate-and-return", err)
+		if !report.CleanCompletion {
+			t.Fatalf("expected clean completion, got %+v", report)
+		}
+		if got := mustReadFile(t, filepath.Join(dir, "A", "x")); got != "payload\n" {
+			t.Fatalf("A/x = %q, want %q", got, "payload\n")
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "B", "x")); !os.IsNotExist(err) {
+			t.Fatalf("expected B/x absent (B empty), got %v", err)
+		}
+		if info, err := os.Stat(filepath.Join(dir, "B")); err != nil || !info.IsDir() {
+			t.Fatalf("expected B to be an empty dir, got info=%v err=%v", info, err)
+		}
+	})
+
+	t.Run("rename child inside folder then swap with existing empty folder", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "mkdir A", os.MkdirAll(filepath.Join(dir, "A"), 0o755))
+		testutil.FailErr(t, "mkdir B", os.MkdirAll(filepath.Join(dir, "B"), 0o755))
+		testutil.FailErr(t, "write A/x", os.WriteFile(filepath.Join(dir, "A", "x"), []byte("payload\n"), 0o644))
+
+		overlay := newTestPythonOverlay(t, dir, provenanceCtx(dir, &fakeSourceLedger{}))
+		for _, pair := range [][2]string{{"A/x", "A/y"}, {"A", "S"}, {"B", "A"}, {"S", "B"}} {
+			if errno := overlay.Rename(ctx, pair[0], pair[1]); errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("rename %s->%s: %v", pair[0], pair[1], errno)
+			}
+		}
+
+		report, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "settle child rename + folder swap", err)
+		if !report.CleanCompletion {
+			t.Fatalf("expected clean completion, got %+v", report)
+		}
+		if got := mustReadFile(t, filepath.Join(dir, "B", "y")); got != "payload\n" {
+			t.Fatalf("B/y = %q, want %q", got, "payload\n")
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "B", "x")); !os.IsNotExist(err) {
+			t.Fatalf("expected B/x absent, got %v", err)
+		}
+		if entries, err := os.ReadDir(filepath.Join(dir, "A")); err != nil || len(entries) != 0 {
+			t.Fatalf("expected A empty dir, got entries=%v err=%v", entries, err)
+		}
+	})
+}
+
+type shortProgOp struct {
+	kind string // "mkdir" or "rename"
+	a, b string
+}
+
+type shortModelState struct {
+	dirs  [3]bool // A, B, S
+	file  string  // location of the single file x (e.g. "A/x", "S", "B/y")
+}
+
+func (s shortModelState) dirExists(name string) bool {
+	switch name {
+	case "A":
+		return s.dirs[0]
+	case "B":
+		return s.dirs[1]
+	case "S":
+		return s.dirs[2]
+	}
+	return false
+}
+
+func (s *shortModelState) setDir(name string, exists bool) {
+	switch name {
+	case "A":
+		s.dirs[0] = exists
+	case "B":
+		s.dirs[1] = exists
+	case "S":
+		s.dirs[2] = exists
+	}
+}
+
+func (s shortModelState) dirEmpty(name string) bool {
+	return !strings.HasPrefix(s.file, name+"/")
+}
+
+func enumerateShortPrograms(state shortModelState, maxDepth int, prefix []shortProgOp, out *[][]shortProgOp) {
+	if len(prefix) > 0 {
+		cp := make([]shortProgOp, len(prefix))
+		copy(cp, prefix)
+		*out = append(*out, cp)
+	}
+	if len(prefix) == maxDepth {
+		return
+	}
+	topNames := []string{"A", "B", "S"}
+	// 1. mkdir for absent top-level slots not occupied by the file.
+	for _, d := range topNames {
+		if !state.dirExists(d) && state.file != d {
+			next := state
+			next.setDir(d, true)
+			enumerateShortPrograms(next, maxDepth, append(prefix, shortProgOp{kind: "mkdir", a: d}), out)
+		}
+	}
+	// 2. rename existing dirs among topNames (into absent or empty dir).
+	for _, src := range topNames {
+		if !state.dirExists(src) {
+			continue
+		}
+		for _, dst := range topNames {
+			if dst == src || state.file == dst {
+				continue
+			}
+			if state.dirExists(dst) && !state.dirEmpty(dst) {
+				continue
+			}
+			next := state
+			next.setDir(src, false)
+			next.setDir(dst, true)
+			if strings.HasPrefix(next.file, src+"/") {
+				next.file = dst + strings.TrimPrefix(next.file, src)
+			}
+			enumerateShortPrograms(next, maxDepth, append(prefix, shortProgOp{kind: "rename", a: src, b: dst}), out)
+		}
+	}
+	// 3. rename the file to S (if not a dir) or any <existing-dir>/{x,y}.
+	if state.file != "" {
+		var fileTargets []string
+		if !state.dirExists("S") {
+			fileTargets = append(fileTargets, "S")
+		}
+		for _, d := range topNames {
+			if state.dirExists(d) {
+				fileTargets = append(fileTargets, d+"/x", d+"/y")
+			}
+		}
+		for _, dst := range fileTargets {
+			if dst == state.file {
+				continue
+			}
+			next := state
+			next.file = dst
+			enumerateShortPrograms(next, maxDepth, append(prefix, shortProgOp{kind: "rename", a: state.file, b: dst}), out)
+		}
+	}
+}
+
+func TestPythonMutationDoorExhaustiveShortPrograms(t *testing.T) {
+	ctx := context.Background()
+	start := time.Now()
+	allPaths := []string{"A", "B", "S", "A/x", "A/y", "B/x", "B/y", "S/x", "S/y"}
+
+	seeds := []struct {
+		name  string
+		state shortModelState
+		dirs  []string
+	}{
+		{name: "one_folder", state: shortModelState{dirs: [3]bool{true, false, false}, file: "A/x"}, dirs: []string{"A"}},
+		{name: "two_folders", state: shortModelState{dirs: [3]bool{true, true, false}, file: "A/x"}, dirs: []string{"A", "B"}},
+	}
+
+	totalPrograms := 0
+	for _, seed := range seeds {
+		var programs [][]shortProgOp
+		enumerateShortPrograms(seed.state, 4, nil, &programs)
+		for _, prog := range programs {
+			totalPrograms++
+			overlayDir := t.TempDir()
+			realDir := t.TempDir()
+			for _, root := range []string{overlayDir, realDir} {
+				for _, d := range seed.dirs {
+					testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Join(root, d), 0o755))
+				}
+				testutil.FailErr(t, "write A/x", os.WriteFile(filepath.Join(root, "A", "x"), []byte("v\n"), 0o644))
+			}
+
+			overlay := newTestPythonOverlay(t, overlayDir, provenanceCtx(overlayDir, &fakeSourceLedger{}))
+			for _, op := range prog {
+				switch op.kind {
+				case "mkdir":
+					testutil.FailErr(t, "real mkdir", os.Mkdir(filepath.Join(realDir, op.a), 0o755))
+					if errno := overlay.Mkdir(ctx, op.a, 0o755); errno != pythonruntime.ErrnoSuccess {
+						t.Fatalf("%s prog %+v: overlay mkdir %s: %v", seed.name, prog, op.a, errno)
+					}
+				case "rename":
+					testutil.FailErr(t, "real rename", os.Rename(filepath.Join(realDir, filepath.FromSlash(op.a)), filepath.Join(realDir, filepath.FromSlash(op.b))))
+					if errno := overlay.Rename(ctx, op.a, op.b); errno != pythonruntime.ErrnoSuccess {
+						t.Fatalf("%s prog %+v: overlay rename %s->%s: %v", seed.name, prog, op.a, op.b, errno)
+					}
+				}
+			}
+
+			// Compare overlay view against real directory before settle.
+			wantView := snapshotDiskTreeFull(t, realDir, nil)
+			gotView := snapshotOverlayView(t, ctx, overlay, allPaths, nil)
+			if len(gotView) != len(wantView) {
+				t.Fatalf("%s prog %+v: view mismatch got=%+v want=%+v", seed.name, prog, gotView, wantView)
+			}
+			for rel, want := range wantView {
+				if got, ok := gotView[rel]; !ok || got != want {
+					t.Fatalf("%s prog %+v: view[%s] = %+v (ok=%v), want %+v", seed.name, prog, rel, got, ok, want)
+				}
+			}
+
+			// Settle and compare final disk state.
+			report, err := overlay.Settle(ctx, true)
+			if err != nil || !report.CleanCompletion {
+				t.Fatalf("%s prog %+v: settle failed: err=%v report=%+v", seed.name, prog, err, report)
+			}
+			gotDisk := snapshotDiskTreeFull(t, overlayDir, nil)
+			if len(gotDisk) != len(wantView) {
+				t.Fatalf("%s prog %+v: disk mismatch got=%+v want=%+v", seed.name, prog, gotDisk, wantView)
+			}
+			for rel, want := range wantView {
+				if got, ok := gotDisk[rel]; !ok || got != want {
+					t.Fatalf("%s prog %+v: disk[%s] = %+v (ok=%v), want %+v", seed.name, prog, rel, got, ok, want)
+				}
+			}
+		}
+	}
+	t.Logf("exhaustive short programs: %d programs verified in %v", totalPrograms, time.Since(start))
+}

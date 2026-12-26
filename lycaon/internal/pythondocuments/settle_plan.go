@@ -20,6 +20,14 @@ type plannedStep struct {
 	cycleReviewMoves   []PublishMovePair              // non-empty on dir/symlink cycle step 0: real moves to review first
 }
 
+type originTiming uint8
+
+const (
+	originNone originTiming = iota
+	originBeforeFolderMove
+	originAfterFolderMove
+)
+
 type endStateEntry struct {
 	key                CanonicalKey
 	seq                uint64
@@ -28,6 +36,7 @@ type endStateEntry struct {
 	origin             *pythonruntime.CanonicalTarget
 	originKey          CanonicalKey
 	hasOrigin          bool
+	timing             originTiming
 	effectiveOrigin    *pythonruntime.CanonicalTarget
 	effectiveOriginKey CanonicalKey
 	hasEffectiveOrigin bool
@@ -154,13 +163,10 @@ func captureOverlayEndState(a *OverlayAdapter) overlayEndState {
 		var originKey CanonicalKey
 		hasOrigin := false
 		if origin != nil {
-			ok := a.canonicalKey(*origin)
-			if ok != k {
-				c := *origin
-				originCopy = &c
-				originKey = ok
-				hasOrigin = true
-			}
+			c := *origin
+			originCopy = &c
+			originKey = a.canonicalKey(c)
+			hasOrigin = true
 		}
 
 		hasMutation := (kind == nodeDir && (hasOrigin || created)) ||
