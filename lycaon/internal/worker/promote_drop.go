@@ -3,7 +3,7 @@ package worker
 import (
 	"errors"
 	"os"
-	"path/filepath"
+
 	"sort"
 	"strings"
 	"syscall"
@@ -38,14 +38,13 @@ func expandResolutionDropFolders(resolutions []api.WorkerPromoteResolution, allo
 			nonDrops = append(nonDrops, res)
 			continue
 		}
-		clean := strings.TrimSuffix(filepath.ToSlash(filepath.Clean(p)), "/")
-		if clean == "" || clean == "." {
+		if p == "." {
 			continue
 		}
-		if _, ok := allowed[clean]; ok {
-			droppedSet[clean] = struct{}{}
+		if _, ok := allowed[p]; ok {
+			droppedSet[p] = struct{}{}
 		}
-		prefix := clean + "/"
+		prefix := p + "/"
 		idx := sort.SearchStrings(allowedSorted, prefix)
 		for i := idx; i < len(allowedSorted) && strings.HasPrefix(allowedSorted[i], prefix); i++ {
 			droppedSet[allowedSorted[i]] = struct{}{}
@@ -116,7 +115,7 @@ func closeDroppedDirectoriesWithKinds(
 		if api.WorkerPromoteResolutionAction(strings.TrimSpace(string(res.Action))) != api.WorkerPromoteResolutionActionDrop {
 			continue
 		}
-		clean := strings.TrimSuffix(filepath.ToSlash(filepath.Clean(strings.TrimSpace(res.Path))), "/")
+		clean := res.Path
 		if clean == "" || clean == "." {
 			continue
 		}

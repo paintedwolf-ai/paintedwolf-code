@@ -397,7 +397,6 @@ func (m *State) readWorkerSessionState(ctx context.Context, sess *api.Session) S
 		state.WorkersAsking = work.AskingCount
 		if len(reading.PendingOverlayJobs) > 0 {
 			state.PendingOverlayIDs = append([]string(nil), reading.PendingOverlayJobs...)
-
 		}
 		if m.workerFacts.Records != nil {
 			ids := reading.DeliveredJobIDs()

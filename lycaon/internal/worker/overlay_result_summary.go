@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -778,23 +779,11 @@ func taskSuggestedPaths(task *api.WorkerTask) []string {
 	return append([]string(nil), task.Scope.Normalized().Paths...)
 }
 
-func normalizeOverlayFilterPath(raw string) string {
-	p := filepath.ToSlash(strings.TrimSpace(raw))
-	for strings.HasPrefix(p, "./") {
-		p = strings.TrimPrefix(p, "./")
-	}
-	p = strings.TrimRight(p, "/")
-	if p == "" || p == "." {
-		return ""
-	}
-	return p
-}
-
-func detectPreviewFilterFolder(requested []string, selected []string) string {
+func detectPreviewFilterFolder(roots []projectroot.RootRef, requested []string, selected []string) string {
 	if len(requested) != 1 || len(selected) == 0 {
 		return ""
 	}
-	filter := normalizeOverlayFilterPath(requested[0])
+	filter := normalizeAllowedPromotePath(roots, requested[0])
 	if filter == "" {
 		return ""
 	}

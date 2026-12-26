@@ -83,7 +83,7 @@ func (promote PromoteRoots) computePathPromoteOrder(
 			inconclusive = true
 			continue
 		}
-		after := assessPromotePathWithContent(ctx, sibVerdict.merged, branch, rel, baseline, true, true)
+		after := assessPromotePathWithContent(ctx, sibVerdict.merged, branch, rel, baseline, true)
 		if after.isConflict {
 			blockedBy = append(blockedBy, sibID)
 		}
@@ -143,7 +143,7 @@ func simulateCleanAfter(
 	if len(promoteAfter) == 0 {
 		return out
 	}
-	after := assessPromotePathWithContent(ctx, simulated, branch, rel, baseline, true, true)
+	after := assessPromotePathWithContent(ctx, simulated, branch, rel, baseline, true)
 	if after.isConflict || after.noop {
 		return out
 	}

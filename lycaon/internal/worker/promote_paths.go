@@ -92,39 +92,38 @@ func allowedPromotePathSet(task *api.WorkerTask, roots []projectroot.RootRef, al
 	if task == nil {
 		return nil, nil
 	}
-	promote := PromoteRootsForTask(task, roots)
 	allowed := make(map[string]struct{}, len(allowedRoots))
 	for _, raw := range allowedRoots {
-		rel := normalizeAllowedPromotePath(promote, raw)
-		if rel != "" {
-			allowed[rel] = struct{}{}
+		if raw == "" || normalizeAllowedPromotePath(roots, raw) != raw {
+			return nil, fmt.Errorf("ambiguous worker path %q", raw)
 		}
+		allowed[raw] = struct{}{}
 	}
 	return allowed, nil
 }
 
-func normalizeAllowedPromotePath(promote PromoteRoots, raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
+// A leading "./" can distinguish a literal directory from a root label.
+// Resolve first, then use the same baseline spelling for every lookup.
+func normalizeAllowedPromotePath(roots []projectroot.RootRef, raw string) string {
+	if raw == "" || strings.TrimSpace(raw) != raw || sandbox.HasParentTraversal(raw) {
 		return ""
 	}
-	if len(promote.Roots) <= 1 {
+	if len(roots) == 0 {
 		rel := filepath.ToSlash(filepath.Clean(raw))
-		rel = projectroot.BaselineDisplayPath(promote.Roots, promote.singleRootID(), rel)
-		if rel == "" || rel == "." || sandbox.HasParentTraversal(rel) {
+		if rel == "." || !filepath.IsLocal(rel) {
 			return ""
 		}
 		return rel
 	}
-	root, scopeRel, ok := projectroot.ParseBaselinePath(promote.Roots, raw)
-	if !ok || scopeRel == "" || scopeRel == "." {
+	root, rel, ok := projectroot.ParseBaselinePath(roots, raw)
+	if !ok || strings.TrimSpace(rel) != rel {
 		return ""
 	}
-	cleanSub := filepath.ToSlash(filepath.Clean(scopeRel))
-	if cleanSub == "" || cleanSub == "." || sandbox.HasParentTraversal(cleanSub) {
+	path := projectroot.BaselineDisplayPath(roots, root.ID, rel)
+	if path == "." {
 		return ""
 	}
-	return projectroot.BaselineDisplayPath(promote.Roots, root.ID, cleanSub)
+	return path
 }
 
 // validatePromotePaths keeps requested paths present in the overlay change set.
@@ -137,14 +136,6 @@ func validatePromotePaths(task *api.WorkerTask, roots []projectroot.RootRef, all
 	allowed, err := allowedPromotePathSet(task, roots, allowedRoots)
 	if err != nil {
 		return nil, err
-	}
-	for _, raw := range allowedRoots {
-		if p := normalizeOverlayFilterPath(raw); p != "" {
-			if allowed == nil {
-				allowed = make(map[string]struct{}, len(allowedRoots))
-			}
-			allowed[p] = struct{}{}
-		}
 	}
 	sortedAllowed := make([]string, 0, len(allowed))
 	for p := range allowed {
@@ -160,9 +151,9 @@ func validatePromotePaths(task *api.WorkerTask, roots []projectroot.RootRef, all
 		paths = append(paths, p)
 	}
 	for _, raw := range requested {
-		p := normalizeOverlayFilterPath(raw)
+		p := normalizeAllowedPromotePath(roots, raw)
 		if p == "" {
-			continue
+			return nil, fmt.Errorf("invalid worker path %q", raw)
 		}
 		if _, ok := allowed[p]; ok {
 			add(p)

@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,6 +119,17 @@ func InspectOverlayChanges(ctx context.Context, task *api.WorkerTask, roots []pr
 	if _, manifest, hasCheckpoint, err := OpenTaskCheckpointStore(task, checkpointID); err != nil {
 		return OverlayInspection{}, err
 	} else if hasCheckpoint {
+		if len(roots) == 0 {
+			roots, err = workspace.LoadBranchRoots(task.WorkspaceRoot)
+			if err != nil {
+				return OverlayInspection{}, err
+			}
+		}
+		for _, entry := range manifest.Entries {
+			if strings.TrimSpace(entry.Path.Rel) != entry.Path.Rel {
+				return OverlayInspection{}, fmt.Errorf("ambiguous worker path %q", entry.Path.Rel)
+			}
+		}
 		return inspectCheckpoint(manifest, roots), nil
 	}
 	if !OverlayWorkspaceAvailable(task) {
@@ -139,10 +151,7 @@ func inspectLiveOverlayChanges(ctx context.Context, task *api.WorkerTask, roots 
 		if err != nil {
 			return nil, err
 		}
-		if len(roots) > 0 {
-			return FilterOverlayPromoteCandidatePathsForRoots(roots, paths), nil
-		}
-		return promotionstate.FilterOverlayPromoteCandidatePaths(paths), nil
+		return inspectedOverlayPaths(roots, paths)
 	}
 	baseline, err := workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))
 	if err != nil {
@@ -159,10 +168,19 @@ func inspectLiveOverlayChanges(ctx context.Context, task *api.WorkerTask, roots 
 	if err != nil {
 		return nil, err
 	}
-	if len(roots) > 0 {
-		return FilterOverlayPromoteCandidatePathsForRoots(roots, changed), nil
+	return inspectedOverlayPaths(roots, changed)
+}
+
+func inspectedOverlayPaths(roots []projectroot.RootRef, paths []string) ([]string, error) {
+	for _, p := range paths {
+		if strings.TrimSpace(p) != p {
+			return nil, fmt.Errorf("ambiguous worker path %q", p)
+		}
 	}
-	return promotionstate.FilterOverlayPromoteCandidatePaths(changed), nil
+	if len(roots) > 0 {
+		return FilterOverlayPromoteCandidatePathsForRoots(roots, paths), nil
+	}
+	return promotionstate.FilterOverlayPromoteCandidatePaths(paths), nil
 }
 
 // OverlayTree compares a running worker's branch with its base for its own tools, over the paths
@@ -342,18 +360,11 @@ func ResolveWorkerSummaryStatus(ctx context.Context, status api.WorkerSummarySta
 
 // QualifyCheckpointPath formats a checkpoint path as a qualified promote path across multi-root scopes.
 func QualifyCheckpointPath(qpath layeredfs.QualifiedPath, roots []projectroot.RootRef) string {
-	rel := filepath.ToSlash(filepath.Clean(strings.TrimSpace(qpath.Rel)))
+	rel := filepath.ToSlash(filepath.Clean(qpath.Rel))
 	if rel == "" || rel == "." {
 		return ""
 	}
-	if len(roots) > 1 {
-		for _, r := range roots {
-			if r.ID == qpath.RootID {
-				return projectroot.BaselineDisplayPath(roots, r.ID, rel)
-			}
-		}
-	}
-	return rel
+	return projectroot.BaselineDisplayPath(roots, qpath.RootID, rel)
 }
 
 func inspectCheckpoint(manifest checkpoint.Manifest, roots []projectroot.RootRef) OverlayInspection {

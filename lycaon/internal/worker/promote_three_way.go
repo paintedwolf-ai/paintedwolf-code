@@ -9,7 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/runeclamp"
-	"github.com/lycaon/lycaon/internal/session"
+
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -45,18 +45,26 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 			conflict:   PromoteConflict{Path: rel, Reason: promoteReasonUnreadable},
 		}
 	}
-	out.primary = promotePrimarySnapshot{content: primaryBytes, exists: primaryExists, mode: primaryMode}
 	defer func() {
 		out.primary = promotePrimarySnapshot{content: primaryBytes, exists: primaryExists, mode: primaryMode}
 	}()
-	branchAvailable := session.OverlayWorkspaceAvailable(task)
-	var branchBytes []byte
-	branchPresent := false
-	if branchAvailable {
-		branchBytes, err = readPromoteFile(branchAbs)
-		branchPresent = err == nil
+	branchBytes, err := readPromoteFile(branchAbs)
+	branchPresent := err == nil
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
+		}
+		// A missing file is a deletion only while its worker root is still present.
+		root, err := branchAbsFor(promote, identity.RootID, ".")
+		if err != nil {
+			return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
+		}
+		info, err := os.Lstat(root)
 		if err != nil && !os.IsNotExist(err) {
 			return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
+		}
+		if err != nil || !info.IsDir() {
+			return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonBranchMissing}}
 		}
 	}
 	primaryText, primaryTextOK := openPromoteText(primaryBytes)
@@ -82,7 +90,7 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 	}
 	verdict := assessPromotePathWithContent(ctx,
 		primaryText.content, branchText.content, rel, baseline,
-		branchPresent, branchAvailable,
+		branchPresent,
 	)
 	if verdict.isConflict || verdict.noop || verdict.isDelete || !branchPresent {
 		return verdict
@@ -95,7 +103,7 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 	return verdict
 }
 
-func assessPromotePathWithContent(ctx context.Context, primary, branch, rel string, baseline *workspacebaseline.Reader, branchPresent, branchAvailable bool) promotePathVerdict {
+func assessPromotePathWithContent(ctx context.Context, primary, branch, rel string, baseline *workspacebaseline.Reader, branchPresent bool) promotePathVerdict {
 	rel = filepath.ToSlash(strings.TrimSpace(rel))
 	if rel == "" {
 		return promotePathVerdict{}
@@ -106,7 +114,7 @@ func assessPromotePathWithContent(ctx context.Context, primary, branch, rel stri
 	}
 	if !branchPresent {
 		if primary == base {
-			if branchAvailable && existed {
+			if existed {
 				return promotePathVerdict{isDelete: true}
 			}
 			return promotePathVerdict{noop: true}
@@ -174,7 +182,6 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 				seenClean[rel] = struct{}{}
 				out.CleanPaths = append(out.CleanPaths, rel)
 				out.DeletedPaths = append(out.DeletedPaths, rel)
-
 			}
 			continue
 		}
@@ -183,7 +190,6 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 			if _, ok := seenClean[rel]; !ok {
 				seenClean[rel] = struct{}{}
 				out.CleanPaths = append(out.CleanPaths, rel)
-
 			}
 			continue
 		}
@@ -197,7 +203,6 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 			out.MergeResults = append(out.MergeResults, PromoteMergeResult{
 				Path: rel, Content: verdict.merged, Encoding: verdict.encoding,
 			})
-
 		}
 	}
 	if err := out.refuseSharedTargets(promote, task); err != nil {

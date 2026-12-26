@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
@@ -47,6 +48,14 @@ func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID 
 	}
 	defer work.lease.Release()
 
+	in.Resolutions = slices.Clone(in.Resolutions)
+	for i, r := range in.Resolutions {
+		path := normalizeAllowedPromotePath(work.roots, r.Path)
+		if path == "" {
+			return api.WorkerMergeResult{}, fmt.Errorf("invalid worker resolution path %q", r.Path)
+		}
+		in.Resolutions[i].Path = path
+	}
 	plans, applied, conflictOut, err := s.preparePromoteOverlayPlans(ctx, work, in)
 	if err != nil {
 		return conflictOut, err

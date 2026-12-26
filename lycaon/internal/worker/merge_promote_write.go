@@ -299,25 +299,28 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 		return PromoteAssessment{}, true, err
 	}
 
-	wanted := make(map[string]struct{}, len(mergePaths))
-	for _, p := range mergePaths {
-		wanted[filepath.ToSlash(filepath.Clean(strings.TrimSpace(p)))] = struct{}{}
-	}
 	promote := PromoteRootsForTask(task, roots)
+	wanted := make(map[layeredfs.QualifiedPath]string, len(mergePaths))
 	out := PromoteAssessment{checkpointID: manifest.CheckpointID, checkpointPreview: cpPreview, primary: make(map[string]promotePrimarySnapshot, len(mergePaths))}
 	for _, rel := range mergePaths {
+		id, err := promote.locateIdentity(task, rel)
+		if err != nil {
+			return PromoteAssessment{}, true, err
+		}
+		wanted[layeredfs.QualifiedPath{RootID: id.RootID, Rel: id.ScopeRel}] = rel
 		out.primary[rel] = readPromotePrimary(promote, task, rel)
+	}
+	selected := func(q layeredfs.QualifiedPath) string {
+		if len(wanted) == 0 {
+			return session.QualifyCheckpointPath(q, roots)
+		}
+		return wanted[q]
 	}
 	seen := make(map[string]bool, len(mergePaths))
 	for _, ch := range cpPreview.PlannedChanges {
-		rel := session.QualifyCheckpointPath(ch.Path, roots)
+		rel := selected(ch.Path)
 		if rel == "" {
 			continue
-		}
-		if len(wanted) > 0 {
-			if _, match := wanted[rel]; !match {
-				continue
-			}
 		}
 		seen[rel] = true
 		out.CleanPaths = append(out.CleanPaths, rel)
@@ -332,14 +335,9 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 		}
 	}
 	for _, conf := range cpPreview.Conflicts {
-		rel := session.QualifyCheckpointPath(conf.Path, roots)
+		rel := selected(conf.Path)
 		if rel == "" {
 			continue
-		}
-		if len(wanted) > 0 {
-			if _, match := wanted[rel]; !match {
-				continue
-			}
 		}
 		seen[rel] = true
 		primary, asked := out.primary[rel]
@@ -349,8 +347,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 		pc := convertCheckpointConflict(store, primary, conf, rel)
 		out.Conflicts = append(out.Conflicts, pc)
 	}
-	for _, raw := range mergePaths {
-		rel := filepath.ToSlash(filepath.Clean(strings.TrimSpace(raw)))
+	for _, rel := range mergePaths {
 		if rel != "" && !seen[rel] {
 			seen[rel] = true
 			out.CleanPaths = append(out.CleanPaths, rel)

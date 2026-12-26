@@ -184,7 +184,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	out.Paths = mergePaths
 	out.SpillHostDir = s.hostDataDirFor(task)
 	out.SuggestedPaths = taskSuggestedPaths(task)
-	out.FilterFolder = detectPreviewFilterFolder(paths, mergePaths)
+	out.FilterFolder = detectPreviewFilterFolder(roots, paths, mergePaths)
 	attachOverlayChangedEntries(&out, inspection.Entries, mergePaths)
 	assessment, err := s.assessMerge(ctx, sessionID, task, roots, mergePaths, inspection.CheckpointID, nil)
 	if err != nil {
@@ -207,7 +207,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 func (s *MergeService) resolvePreviewMergePaths(ctx context.Context, jobID string, task *api.WorkerTask, roots []projectroot.RootRef, paths, changed []string) ([]string, error) {
 	mergePaths := unionPromotePaths(changed)
 	if len(paths) > 0 {
-		validated, err := validatePromotePaths(task, roots, mergePaths, unionPromotePaths(paths))
+		validated, err := validatePromotePaths(task, roots, mergePaths, paths)
 		if err != nil {
 			return nil, err
 		}
