@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
@@ -929,6 +930,45 @@ func TestPromotionAdviceAgainstLanding(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+func TestPreviewDirectionCoversOnlySelectedPaths(t *testing.T) {
+	ctx := t.Context()
+	files := func(x, y string) map[string][]byte {
+		return map[string][]byte{"x.txt": []byte(x + "\n"), "y.txt": []byte(y + "\n")}
+	}
+	f := overlayNewSQLFixture(t, files("now", "base"))
+	paths := []string{"x.txt", "y.txt"}
+	f.seedPendingWorker(t, "a", paths, files("mine", "mine"), nil)
+	overlayWriteFiles(t, f.primary, files("now", "now"))
+	f.seedPendingWorker(t, "b", paths, files("rival", "base"), nil)
+	roster := overlayPendingSessionLister{queue: f.svcs.Queue, ids: []string{"a", "b"}}
+	f.merge.Sessions = roster
+	state := promotionstate.New()
+	f.merge.Reconcile = state
+	state.SetLatestResults(func(context.Context, string) (map[string]overlayplan.LatestResult, error) {
+		return map[string]overlayplan.LatestResult{"a": {Handle: "r-a"}, "b": {Handle: "r-b"}}, nil
+	})
+	tasks, err := roster.ListPendingOverlayPromote(ctx, f.parent)
+	testutil.FailErr(t, "load pending results", err)
+	for _, tc := range []struct {
+		selection []string
+		want      api.WorkerPromoteOrderKind
+	}{
+		{paths[:1], api.WorkerPromoteOrderCleanIfFirst},
+		{paths[1:], api.WorkerPromoteOrderCleanAfter},
+		{nil, api.WorkerPromoteOrderSequential},
+	} {
+		preview, err := f.merge.PreviewForSession(ctx, f.parent, "a", "summary", tc.selection)
+		testutil.FailErr(t, "preview selected paths", err)
+		if preview.PromoteOrder != tc.want {
+			t.Fatalf("%v got %q want %q", tc.selection, preview.PromoteOrder, tc.want)
+		}
+		plan := state.MergePlan()(ctx, f.parent, tasks)
+		if plan == nil || len(plan.Entries) != 2 || len(plan.PromoteSequence) != 0 || len(plan.Entries[0].BlockedBy)+len(plan.Entries[0].PromoteAfter) > 0 {
+			t.Errorf("selection %v became a whole-result order: %+v", tc.selection, plan)
 		}
 	}
 }
