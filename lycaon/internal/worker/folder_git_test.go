@@ -14,7 +14,7 @@ import (
 )
 
 func TestOnlyRecoverableRepositoryStateAllowsRemoval(t *testing.T) {
-	for _, change := range []string{"status", "commit", "another branch", "detached", "tag", "stash", "index", "new repo", "hook", "info", "private file"} {
+	for _, change := range []string{"status", "commit", "another branch", "detached", "tag", "stash", "index", "new repo", "hook", "info", "private file", "unknown object", "symbolic ref", "missing project object"} {
 		t.Run(change, func(t *testing.T) {
 			selector := platform.NewSelector(platform.Config{})
 			selector.Confinement = nil
@@ -67,8 +67,15 @@ func TestOnlyRecoverableRepositoryStateAllowsRemoval(t *testing.T) {
 				gittest.InitCommit(t, dir, "independent")
 				testutil.FailErr(t, "keep only repository", os.Remove(filepath.Join(dir, "file")))
 				read = func() string { return gittest.Run(t, dir, "show", "HEAD:file") }
-			case "hook", "info", "private file":
-				path := filepath.Join(root, ".git", map[string]string{"hook": "hooks/post-commit", "info": "info/only", "private file": "notes.txt"}[change])
+			case "missing project object":
+				path := filepath.Join(f.source, ".git", "objects", before[:2], before[2:])
+				testutil.FailErr(t, "remove source commit", os.Rename(path, filepath.Join(t.TempDir(), "removed")))
+				read = func() string { return git("show", "HEAD:main.go") }
+			case "symbolic ref":
+				git("symbolic-ref", "refs/heads/alias", "refs/heads/target")
+				read = func() string { return git("symbolic-ref", "refs/heads/alias") }
+			case "hook", "info", "private file", "unknown object":
+				path := filepath.Join(root, ".git", map[string]string{"hook": "hooks/post-commit", "info": "info/only", "private file": "notes.txt", "unknown object": "objects/notes"}[change])
 				write(path)
 				read = func() string {
 					b, err := os.ReadFile(path)
