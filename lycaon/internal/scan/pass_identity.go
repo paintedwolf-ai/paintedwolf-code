@@ -502,7 +502,7 @@ func (s *FullPassStore) passRecords(ctx context.Context, scope db.ListFullPasses
 		if err := json.Unmarshal([]byte(r.ScannersJson), &scanners); err != nil {
 			return nil, fmt.Errorf("full pass %s scanners: %w", r.ID, err)
 		}
-		state, complete, proofsOwed, err := s.evaluatePassState(ctx, r.ID, reqRoots)
+		state, complete, proofsOwed, err := s.evaluatePassState(ctx, r.ID, r.StartOrder, reqRoots)
 		if err != nil {
 			return nil, err
 		}
@@ -533,7 +533,7 @@ func (s *FullPassStore) passRecords(ctx context.Context, scope db.ListFullPasses
 // no scanner owes it a scan and none of its scans is running. It is complete
 // when every required root is then proven and no proof is still owed; passes
 // without frozen roots never are.
-func (s *FullPassStore) evaluatePassState(ctx context.Context, passID string, reqRoots []RequiredRoot) (string, bool, int64, error) {
+func (s *FullPassStore) evaluatePassState(ctx context.Context, passID string, startOrder int64, reqRoots []RequiredRoot) (string, bool, int64, error) {
 	awaits, err := s.tx.queries.FullPassAwaitsScan(ctx, passID)
 	if err != nil {
 		return "", false, 0, err
@@ -568,19 +568,21 @@ func (s *FullPassStore) evaluatePassState(ctx context.Context, passID string, re
 		}
 	}
 	var proofsOwed int64
-	for _, req := range reqRoots {
-		if req.CanonicalPath == "" {
-			continue
-		}
-		if !slices.ContainsFunc(scans, func(sc db.CodeScans) bool { return sc.CanonicalPath == req.CanonicalPath }) {
-			continue
-		}
-		if !hasProof[proofKey{rootID: req.RootID, audience: PassCompletionAudience}] {
-			proofsOwed++
-		}
-		for _, sid := range sessions {
-			if aud := SessionProofAudience(sid); aud != "" && !hasProof[proofKey{rootID: req.RootID, audience: aud}] {
+	if startOrder > 0 {
+		for _, req := range reqRoots {
+			if req.CanonicalPath == "" {
+				continue
+			}
+			if !slices.ContainsFunc(scans, func(sc db.CodeScans) bool { return sc.CanonicalPath == req.CanonicalPath }) {
+				continue
+			}
+			if !hasProof[proofKey{rootID: req.RootID, audience: PassCompletionAudience}] {
 				proofsOwed++
+			}
+			for _, sid := range sessions {
+				if aud := SessionProofAudience(sid); aud != "" && !hasProof[proofKey{rootID: req.RootID, audience: aud}] {
+					proofsOwed++
+				}
 			}
 		}
 	}

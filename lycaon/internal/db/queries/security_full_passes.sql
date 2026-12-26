@@ -202,7 +202,8 @@ WITH input AS (SELECT CAST(sqlc.arg(host_audience) AS TEXT) AS host_audience)
 SELECT p.id
 FROM security_full_passes AS p
 CROSS JOIN input
-WHERE p.required_roots_json != '[]'
+WHERE p.start_order > 0
+  AND p.required_roots_json != '[]'
   AND json_valid(p.required_roots_json)
   AND json_type(p.required_roots_json) = 'array'
   AND EXISTS (
