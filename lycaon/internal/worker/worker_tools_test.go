@@ -113,7 +113,7 @@ func (f *workerToolsFixture) deliverWith(t *testing.T, jobID, checkpoint string)
 	testutil.FailErr(t, "insert result", err)
 	testutil.FailErr(t, "mark outcome delivered", f.queue.MarkOutcomeDelivered(t.Context(), jobID))
 	if checkpoint != "" {
-		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'pending', workspace_relpath = ? WHERE id = ?`, "worker-branches/"+jobID, jobID)
+		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'pending', workspace_relpath = ? WHERE id = ?`, "worker-branches/"+f.workerID, jobID)
 		testutil.FailErr(t, "pending changes", err)
 	}
 	n, err := db.New(f.db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
@@ -554,6 +554,8 @@ func TestLandingDisposesEarlierRoundsByAncestry(t *testing.T) {
 	f.deliverWith(t, "job-4", "checkpoint-4")
 
 	root := filepath.Join(testbaseline.DataDir(t, f.db), "worker-branches", "lane.1")
+	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_relpath = NULL WHERE id = 'job-4'`)
+	testutil.FailErr(t, "clear relpath", err)
 	bound, err := f.queue.store.SetWorkerWorkspace(t.Context(), "job-4", root, testbaseline.Durable(t, "root", f.db, "job-4", t.TempDir()))
 	if err != nil || !bound {
 		t.Fatalf("bind workspace: bound=%v err=%v", bound, err)

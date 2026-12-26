@@ -445,7 +445,7 @@ func seedSQLMergeStatus(t testing.TB, s *SQLStore, jobID string, status api.Work
 			return fmt.Errorf("worker %s not found for merge status seed", jobID)
 		}
 		if status == api.WorkerMergeStatusPending {
-			if _, err := tx.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete' WHERE id = ? AND status = 'queued'`, jobID); err != nil {
+			if _, err := tx.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete' WHERE id = ? AND status = 'pending'`, jobID); err != nil {
 				return err
 			}
 		}

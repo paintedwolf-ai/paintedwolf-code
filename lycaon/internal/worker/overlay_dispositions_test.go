@@ -985,12 +985,7 @@ func (f *multiRoundPlanFixture) runRound(
 		"res-"+jobID, jobID, resStatus, timelayout.Format(time.Now().UTC()),
 	)
 	testutil.FailErr(t, "insert result "+jobID, err)
-	round, ok, err := f.records.RoundByJob(ctx, jobID)
-	testutil.FailErr(t, "round "+jobID, err)
-	if !ok || round.ResultID == "" {
-		t.Fatalf("round %s = %+v (ok=%v), want settled ResultID", jobID, round, ok)
-	}
-	return settled, round.ResultID
+	return settled, overlaySingleResultID(t, f.sqlDB, jobID)
 }
 
 func TestMergePlanMatchesLandingAcrossMultiRoundAndStalePrerequisites(t *testing.T) {

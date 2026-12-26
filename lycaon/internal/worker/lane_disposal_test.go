@@ -873,6 +873,8 @@ func TestLandingRecordsCarriedResultsWithoutCopyingReview(t *testing.T) {
 	// Land round 1 first; nothing earlier to carry.
 	projDir := t.TempDir()
 	root1 := filepath.Join(testbaseline.DataDir(t, f.db), "worker-branches", "lane.r1")
+	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_relpath = NULL WHERE id = 'job-1'`)
+	testutil.FailErr(t, "clear relpath job-1", err)
 	bound, err := f.queue.store.SetWorkerWorkspace(t.Context(), "job-1", root1, testbaseline.Durable(t, "root1", f.db, "job-1", projDir))
 	if err != nil || !bound {
 		t.Fatalf("bind workspace job-1: bound=%v err=%v", bound, err)
@@ -892,6 +894,8 @@ func TestLandingRecordsCarriedResultsWithoutCopyingReview(t *testing.T) {
 
 	// Land round 3; it must carry round 2 and skip already-landed round 1.
 	root3 := filepath.Join(testbaseline.DataDir(t, f.db), "worker-branches", "lane.r3")
+	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_relpath = NULL WHERE id = 'job-3'`)
+	testutil.FailErr(t, "clear relpath job-3", err)
 	bound, err = f.queue.store.SetWorkerWorkspace(t.Context(), "job-3", root3, testbaseline.Durable(t, "root3", f.db, "job-3", projDir))
 	if err != nil || !bound {
 		t.Fatalf("bind workspace job-3: bound=%v err=%v", bound, err)

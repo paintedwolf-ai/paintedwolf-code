@@ -194,7 +194,23 @@ func (s Source) ResolvePrerequisite(
 	if err != nil {
 		return overlayplan.PrerequisiteResolution{}, err
 	}
-	if !ok || strings.TrimSpace(round.ResultID) == "" {
+	if !ok {
+		return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteUnknown}, nil
+	}
+	rounds, err := s.Reader.Records.Rounds(ctx, actor, round.WorkerID)
+	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
+		return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteUnknown}, nil
+	}
+	if err != nil {
+		return overlayplan.PrerequisiteResolution{}, err
+	}
+	for _, r := range rounds {
+		if r.JobID == jobID {
+			round = r
+			break
+		}
+	}
+	if strings.TrimSpace(round.ResultID) == "" {
 		return overlayplan.PrerequisiteResolution{State: overlayplan.PrerequisiteUnknown}, nil
 	}
 	disps, err := s.Reader.Records.Dispositions(ctx, actor, round.WorkerID)
