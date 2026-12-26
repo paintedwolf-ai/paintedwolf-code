@@ -154,7 +154,6 @@ phases:
     activity_label: Working
     bind_topology_stage: %s
     complete_when: topology_stage_complete
-    advance_when_gate_met: auto
     next: review
     transitions:
       - id: leave
@@ -372,7 +371,6 @@ phases:
     activity_label: Working
     bind_parallel_group: [pack, never_delivered]
     complete_when: parallel_stages_complete
-    advance_when_gate_met: auto
     next: done
   - id: done
     activity_label: Done
@@ -488,7 +486,6 @@ phases:
     activity_label: Working
     bind_topology_stage: %s
     complete_when: topology_stage_complete
-    advance_when_gate_met: auto
     next: done
   - id: done
     activity_label: Done
