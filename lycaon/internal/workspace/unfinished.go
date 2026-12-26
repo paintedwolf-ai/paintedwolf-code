@@ -83,8 +83,5 @@ func (m *Manager) DiscardUnboundBranch(ctx context.Context, roots []projectroot.
 	if err := confirm(ctx); err != nil {
 		return err
 	}
-	if err := m.SettleBranchRuntime(ctx, jobID, root); err != nil {
-		return err
-	}
 	return m.DestroyWorkerWorkspace(ctx, &Binding{ID: jobID, Root: root})
 }

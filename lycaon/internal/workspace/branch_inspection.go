@@ -80,9 +80,24 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 		}
 		roots = layout.Roots
 	}
-	paths, layered, err := viewChanges(ctx, root)
-	if err != nil {
-		return BranchChanges{}, err
+	var paths []string
+	var layered bool
+	var err error
+	if use == ReleaseEmptyBranch {
+		// Settlement already closed the view. Check for deletions against
+		// the original base without reopening a repository for publication.
+		meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+		if err != nil {
+			return BranchChanges{}, err
+		}
+		if _, _, err := openBranchParentLayers(ctx, nil, root, meta, ""); err != nil {
+			return BranchChanges{}, err
+		}
+	} else {
+		paths, layered, err = viewChanges(ctx, root)
+		if err != nil {
+			return BranchChanges{}, err
+		}
 	}
 	if !layered {
 		baseline, err := workspacebaseline.Open(ctx, evidence.Baseline, workspacebaseline.ContentStore(evidence.Baseline))

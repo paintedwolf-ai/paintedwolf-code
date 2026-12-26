@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -166,6 +167,7 @@ func TestRestartAccountsForEveryFileOfAnEndedJob(t *testing.T) {
 				if !modified {
 					// Stop after settlement, then after committing release but before removal.
 					runtime := New(database, nil, worker.WorkersConfig{})
+					runtime.Queue.Branches.SetWorkerWorkspaceManager(stopAfterRelease{workspace.NewManager(root, nil, workspace.Filesystem{})})
 					_, releaseErr := runtime.Queue.Branches.ReleaseDisposedBranches(ctx)
 					testutil.FailErr(t, "release after settlement", releaseErr)
 					task, found, err := runtime.Tasks.ReadTask(ctx, id)
@@ -179,6 +181,8 @@ func TestRestartAccountsForEveryFileOfAnEndedJob(t *testing.T) {
 				for start := range 2 {
 					engine := New(database, nil, worker.WorkersConfig{})
 					engine.BranchRoot = root
+					engine.Workspace = workspace.NewManager(root, nil, workspace.Filesystem{})
+					engine.Queue.Branches.SetWorkerWorkspaceManager(engine.Workspace)
 					_, err = engine.ReconcileWorkerSandboxes(ctx, []string{project})
 					testutil.FailErr(t, "restart", err)
 					got, err := os.ReadFile(path)

@@ -1,6 +1,7 @@
 package workerruntime
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -25,6 +26,20 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type stopAfterRelease struct{ *workspace.Manager }
+
+func (m stopAfterRelease) DestroyWorkerWorkspace(ctx context.Context, binding *workspace.Binding) error {
+	release := binding.ReleaseReference
+	binding.ReleaseReference = func() (bool, error) {
+		last, err := release()
+		if err != nil || !last {
+			return last, err
+		}
+		return false, errors.New("stop after commit")
+	}
+	return m.Manager.DestroyWorkerWorkspace(ctx, binding)
+}
+
 func TestRestartAccountsForEntireWorkerFolder(t *testing.T) {
 	for _, kind := range []adapter.PreparationKind{adapter.PreparationMounted, adapter.PreparationMaterialized} {
 		t.Run(string(kind), func(t *testing.T) { checkFolderInventory(t, kind) })
@@ -47,6 +62,8 @@ func checkFolderInventory(t *testing.T, kind adapter.PreparationKind) {
 				root, project := enginepaths.WorkerBranchesRootUnder(data), t.TempDir()
 				engine := New(database, nil, worker.WorkersConfig{})
 				engine.BranchRoot = root
+				engine.Workspace = workspace.NewManager(root, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+				engine.Queue.Branches.SetWorkerWorkspaceManager(engine.Workspace)
 				id, err := engine.Queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 					ParentSessionID: "parent", AgentType: "implementer", Prompt: "Edit", Brief: "Edit", ExecutionTarget: api.ExecutionTargetLocal,
 					WorkspacePath: project, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
@@ -149,6 +166,7 @@ func TestHistoricalRoundsDoNotOwnClosedWorkerFolders(t *testing.T) {
 					fresh := New(database, nil, worker.WorkersConfig{})
 					fresh.BranchRoot = root
 					fresh.Workspace = workspace.NewManager(root, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+					fresh.Queue.Branches.SetWorkerWorkspaceManager(fresh.Workspace)
 					fresh.Queue.Branches.SetWorkerLanes(&worker.WorkerLanes{Records: fresh.Records, Lanes: workerlane.New(fresh.Workspace, fresh.Records)})
 					_, err := fresh.ReconcileWorkerSandboxes(ctx, []string{project})
 					testutil.FailErr(t, "restart", err)
@@ -199,6 +217,7 @@ func TestRestartRechecksFilesAfterRelease(t *testing.T) {
 				testutil.FailErr(t, "relative workspace", err)
 				_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', merge_status = 'rejected', workspace_relpath = ?, workspace_baseline_id = ? WHERE id = ?`, rel, base, id)
 				testutil.FailErr(t, "end job", err)
+				engine.Queue.Branches.SetWorkerWorkspaceManager(stopAfterRelease{workspace.NewManager(root, nil, workspace.Filesystem{})})
 				_, releaseErr := engine.Queue.Branches.ReleaseDisposedBranches(ctx)
 				testutil.FailErr(t, "release reference", releaseErr)
 				task, found, err := engine.Tasks.ReadTask(ctx, id)

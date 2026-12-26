@@ -45,7 +45,6 @@ var workerBranchOwnership = []invariants.Invariant{{
 		{Key: "internal/workspace/branch_inspection.go:InspectBranch:viewChanges", Reason: "selects the evidence for this use of the folder"},
 		{Key: "internal/workspace/branch_inspection.go:InspectBranch:accountBranchFiles", Reason: "selects the evidence for this use of the folder"},
 		{Key: "internal/worker/branch_disposal.go:releaseVerifiedBranch:ReleaseBranchReference", Reason: "holds exclusive use from inspection through the final job release"},
-		{Key: "internal/worker/branch_disposal.go:releaseRetiredPreparation:ReleaseBranchReference", Reason: "checks a retired preparation under exclusive use"},
 		{Key: "internal/workspace/evict.go:evictTree:removeEvictedTree", Reason: "verifies the saved files under exclusive use"},
 		{Key: "internal/workspace/reconcile.go:reconcileStaleSandboxCandidate:removeJobSandboxTreeAndMeta", Reason: "rechecks references and settles the live project branch"},
 		{Key: "internal/workspace/reconcile_roots.go:removeUnownedBranch:removeJobSandboxTreeAndMeta", Reason: "rechecks references and settles the detached project branch"},

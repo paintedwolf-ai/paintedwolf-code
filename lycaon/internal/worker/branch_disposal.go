@@ -61,39 +61,46 @@ func (s *SQLStore) releaseBranch(ctx context.Context, id string, empty bool, man
 	if task.WorkspaceRoot == "" || !task.Status.IsTerminal() || !finished {
 		return false, fmt.Errorf("worker %s has no bound final result", id)
 	}
+	return s.releaseFolder(ctx, manager, task, row, db.ListReferencedWorkerBranchesRow{Folder: row.WorkspaceRelpath.String}, empty)
+}
+
+// A retired preparation may outlive its last job. Both references use
+// the same settlement, and the transaction checks the owner count again.
+func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceManager, task *api.WorkerTask, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow, empty bool) (bool, error) {
 	root := task.WorkspaceRoot
 	removed := false
-	err = workspace.WithExclusiveBranch(root, func() error {
+	err := workspace.WithExclusiveBranch(root, func() error {
 		refs, err := workerrecords.BranchReferences(ctx, s.queries)
 		if err != nil {
 			return err
 		}
 		holders := 0
-		for _, ref := range refs {
-			if filepath.Base(ref.Folder) == filepath.Base(root) {
+		for _, other := range refs {
+			if filepath.Base(other.Folder) == filepath.Base(root) {
 				holders++
 			}
 		}
 		if holders == 0 {
-			return fmt.Errorf("worker %s no longer holds the folder", id)
+			return fmt.Errorf("worker folder %s has no owner", root)
 		}
-		var last bool
 		release := func() (bool, error) {
-			last, err = s.releaseVerifiedBranch(ctx, task, row, empty, holders == 1)
-			return last, err
+			return s.releaseVerifiedBranch(ctx, task, row, ref, empty, holders == 1)
 		}
-		if holders != 1 || manager == nil {
-			_, err = release()
+		if holders > 1 {
+			_, err := release()
 			return err
 		}
-		err = manager.DestroyWorkerWorkspace(ctx, &workspace.Binding{Root: root, ID: id, ReleaseReference: release})
-		removed = last && err == nil
+		if manager == nil {
+			return &workspace.SettlementError{Err: errors.New("worker workspace manager unavailable")}
+		}
+		err = manager.DestroyWorkerWorkspace(ctx, &workspace.Binding{Root: root, ID: task.ID, ReleaseReference: release})
+		removed = err == nil
 		return err
 	})
 	return removed, err
 }
 
-func (s *SQLStore) releaseVerifiedBranch(ctx context.Context, task *api.WorkerTask, row db.WorkerJobs, empty, sole bool) (bool, error) {
+func (s *SQLStore) releaseVerifiedBranch(ctx context.Context, task *api.WorkerTask, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow, empty, sole bool) (bool, error) {
 	id := task.ID
 	if empty {
 		if projectDisconnected(task.WorkspaceRoot) {
@@ -106,36 +113,31 @@ func (s *SQLStore) releaseVerifiedBranch(ctx context.Context, task *api.WorkerTa
 		return false, err
 	}
 	var last bool
-	err := s.mutateInTx(ctx, id, func(q *db.Queries) error {
-		current, err := q.GetWorkerJob(ctx, id)
-		if err != nil {
-			return err
+	commit := func(q *db.Queries) error {
+		if id != "" {
+			current, err := q.GetWorkerJob(ctx, id)
+			if err != nil {
+				return err
+			}
+			if current.Status != row.Status || current.MergeStatus != row.MergeStatus ||
+				current.WorkspaceRelpath != row.WorkspaceRelpath || current.WorkspaceBaselineID != row.WorkspaceBaselineID ||
+				current.WorkspaceOverlayID != row.WorkspaceOverlayID {
+				return fmt.Errorf("worker %s changed during branch release", id)
+			}
 		}
-		if current.Status != row.Status || current.MergeStatus != row.MergeStatus ||
-			current.WorkspaceRelpath != row.WorkspaceRelpath || current.WorkspaceBaselineID != row.WorkspaceBaselineID ||
-			current.WorkspaceOverlayID != row.WorkspaceOverlayID {
-			return fmt.Errorf("worker %s changed during branch release", id)
-		}
-		ref := db.ListReferencedWorkerBranchesRow{Folder: row.WorkspaceRelpath.String}
+		var err error
 		last, err = workerrecords.ReleaseBranchReference(ctx, q, ref, id)
 		if err == nil && last != sole {
 			return fmt.Errorf("worker %s folder owners changed during release", id)
 		}
 		return err
-	})
+	}
+	if id == "" {
+		err := s.inTx(ctx, func(q *db.Queries, _ *sql.Tx) error { return commit(q) })
+		return last, err
+	}
+	err := s.mutateInTx(ctx, id, commit)
 	return last, err
-}
-
-func (s *SQLStore) releaseRetiredPreparation(ctx context.Context, ref db.ListReferencedWorkerBranchesRow) error {
-	return workspace.WithExclusiveBranch(ref.Folder, func() error {
-		if err := verifyDisposedTree(ctx, &api.WorkerTask{WorkspaceRoot: ref.Folder}); err != nil {
-			return err
-		}
-		return s.inTx(ctx, func(q *db.Queries, _ *sql.Tx) error {
-			_, err := workerrecords.ReleaseBranchReference(ctx, q, ref, "")
-			return err
-		})
-	})
 }
 
 // ReleaseDisposedBranches finishes interrupted cleanups, including jobs
@@ -145,28 +147,40 @@ func (b *BranchService) ReleaseDisposedBranches(ctx context.Context) (int, error
 	if err != nil {
 		return 0, err
 	}
-	for _, ref := range refs {
-		if err := ctx.Err(); err != nil {
-			return 0, err
-		}
-		if ref.Retired != 0 {
-			if err := b.store.releaseRetiredPreparation(ctx, ref); err != nil {
-				workerWorkspaceLog.Warn("keeping retired worker folder", "worker_id", ref.LaneWorker, "error", err)
-			}
-		}
-	}
 	b.mu.Lock()
 	manager := b.workerWorkspace
 	b.mu.Unlock()
-	rows, err := b.store.queries.ListWorkerJobsForBranchRetention(ctx)
-	if err != nil {
-		return 0, err
-	}
 	var blocked []error
 	removed := 0
+	record := func(gone bool, err error, id string) {
+		if gone {
+			removed++
+		}
+		if err != nil {
+			var runtime *workspace.SettlementError
+			if errors.As(err, &runtime) {
+				blocked = append(blocked, err)
+			}
+			workerWorkspaceLog.Warn("keeping worker folder", "owner", id, "error", err)
+		}
+	}
+	for _, ref := range refs {
+		if err := ctx.Err(); err != nil {
+			return removed, errors.Join(append(blocked, err)...)
+		}
+		if ref.Retired != 0 {
+			task := &api.WorkerTask{WorkspaceRoot: ref.Folder}
+			gone, err := b.store.releaseFolder(ctx, manager, task, db.WorkerJobs{}, ref, false)
+			record(gone, err, ref.LaneWorker)
+		}
+	}
+	rows, err := b.store.queries.ListWorkerJobsForBranchRetention(ctx)
+	if err != nil {
+		return removed, errors.Join(append(blocked, err)...)
+	}
 	for _, row := range rows {
 		if err := ctx.Err(); err != nil {
-			return 0, err
+			return removed, errors.Join(append(blocked, err)...)
 		}
 		status := api.WorkerMergeStatus(row.MergeStatus.String)
 		if !api.WorkerStatus(row.Status).IsTerminal() {
@@ -177,16 +191,7 @@ func (b *BranchService) ReleaseDisposedBranches(ctx context.Context) (int, error
 			continue
 		}
 		gone, err := b.store.releaseBranch(ctx, row.ID, empty, manager)
-		if gone {
-			removed++
-		}
-		if err != nil {
-			var runtime *workspace.SettlementError
-			if errors.As(err, &runtime) {
-				blocked = append(blocked, err)
-			}
-			workerWorkspaceLog.Warn("keeping worker folder", "job_id", row.ID, "error", err)
-		}
+		record(gone, err, row.ID)
 	}
 	return removed, errors.Join(append(blocked, ctx.Err())...)
 }
