@@ -66,6 +66,10 @@ func PrepareCandidate(relPath string) Candidate {
 	if relPath == "" {
 		return Candidate{}
 	}
+	return splitCandidate(relPath)
+}
+
+func splitCandidate(relPath string) Candidate {
 	return Candidate{segments: strings.Split(relPath, "/")}
 }
 
@@ -90,11 +94,11 @@ func Match(pattern, relPath string) bool {
 	return rule.match(PrepareCandidate(relPath))
 }
 
-// Covers reports task-scope coverage. A non-glob path names both itself and
-// its descendants; a glob uses Match exactly.
+// Covers matches a scope pattern against a recorded name, including any
+// surrounding spaces. A non-glob path also covers its descendants.
 func Covers(pattern, relPath string) bool {
 	pattern = normalizePattern(pattern)
-	relPath = NormalizeRel(relPath)
+	relPath = recordedPath(relPath)
 	if pattern == "" || relPath == "" {
 		return false
 	}
@@ -102,7 +106,8 @@ func Covers(pattern, relPath string) bool {
 		return true
 	}
 	if strings.ContainsAny(pattern, "*?[") {
-		return Match(pattern, relPath)
+		rule, ok := compilePattern(pattern)
+		return ok && rule.match(splitCandidate(relPath))
 	}
 	return relPath == pattern || strings.HasPrefix(relPath, pattern+"/")
 }
@@ -110,7 +115,11 @@ func Covers(pattern, relPath string) bool {
 // NormalizeRel returns a clean slash-form relative path. Paths that are empty,
 // name the root, or escape it return empty.
 func NormalizeRel(value string) string {
-	value = filepath.ToSlash(strings.TrimSpace(value))
+	return recordedPath(strings.TrimSpace(value))
+}
+
+func recordedPath(value string) string {
+	value = filepath.ToSlash(value)
 	value = strings.TrimPrefix(value, "./")
 	value = strings.Trim(value, "/")
 	if value == "" || value == "." || value == ".." || strings.HasPrefix(value, "../") {
