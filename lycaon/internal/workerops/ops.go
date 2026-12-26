@@ -461,7 +461,7 @@ func (s *Service) ReadHistoryPage(ctx context.Context, actor workerrecords.Actor
 	if err != nil {
 		return HistoryPage{}, err
 	}
-	snap, err := s.Reader.snapshotFromSummary(ctx, actor, hist.StateSummary, nil)
+	snap, err := s.Reader.snapshotFromSummary(ctx, actor, hist.StateSummary, nil, hist.MessageCounts)
 	if err != nil {
 		return HistoryPage{}, err
 	}

@@ -504,7 +504,7 @@ func (m *Messages) UnreadCoordinatorCount(ctx context.Context, actor Actor, work
 		return 0, err
 	}
 	n, err := m.q.CountUnreadWorkerMessagesByRole(ctx, db.CountUnreadWorkerMessagesByRoleParams{
-		WorkerID: w.ID, RecipientRole: RoleCoordinator, ReaderSessionID: actor.SessionID,
+		WorkerID: w.ID, RecipientRole: string(RoleCoordinator), ReaderSessionID: actor.SessionID,
 	})
 	return int(n), err
 }

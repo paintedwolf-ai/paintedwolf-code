@@ -200,7 +200,7 @@ func messageCountsWithQueries(ctx context.Context, q *db.Queries, actor Actor, w
 	var counts MessageCounts
 	if sd == sideCoordinator {
 		n, err := q.CountUnreadWorkerMessagesByRole(ctx, db.CountUnreadWorkerMessagesByRoleParams{
-			WorkerID: w.ID, RecipientRole: RoleCoordinator, ReaderSessionID: actor.SessionID,
+			WorkerID: w.ID, RecipientRole: string(RoleCoordinator), ReaderSessionID: actor.SessionID,
 		})
 		if err != nil {
 			return MessageCounts{}, err
@@ -216,7 +216,7 @@ func messageCountsWithQueries(ctx context.Context, q *db.Queries, actor Actor, w
 		counts.RepliesWaiting = int(rw)
 	} else {
 		n, err := q.CountUnreadWorkerMessagesByRole(ctx, db.CountUnreadWorkerMessagesByRoleParams{
-			WorkerID: w.ID, RecipientRole: RoleWorker, ReaderSessionID: actor.SessionID,
+			WorkerID: w.ID, RecipientRole: string(RoleWorker), ReaderSessionID: actor.SessionID,
 		})
 		if err != nil {
 			return MessageCounts{}, err
