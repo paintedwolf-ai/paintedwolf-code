@@ -328,6 +328,9 @@ func NeedsPhaseEnterChildInvoke(def workflowdef.PhaseDef, vars map[string]any) b
 	if trigger != workflowdef.InvokeTriggerPhaseEnter {
 		return false
 	}
+	if id, _ := runstate.DotPathString(vars, "child_run.id"); strings.TrimSpace(id) != "" {
+		return false
+	}
 	status, _ := runstate.DotPathString(vars, "child_run.status")
 	return strings.TrimSpace(status) == ""
 }

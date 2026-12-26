@@ -117,11 +117,11 @@ func (m *Children) InvokeChild(ctx context.Context, parentRunID string, spec wor
 	if childManifest.Controls.ContentReview != nil {
 		vars = runstate.ApplyPhaseContentReviewVars(vars, workflowdef.PhaseDef{ContentReview: childManifest.Controls.ContentReview})
 	}
+	parentVars, varsErr := m.Runs.GetScaffoldVars(ctx, parent.ID)
+	if varsErr != nil {
+		return nil, fmt.Errorf("read parent workflow vars: %w", varsErr)
+	}
 	if childManifest.Request != nil {
-		parentVars, varsErr := m.Runs.GetScaffoldVars(ctx, parent.ID)
-		if varsErr != nil {
-			return nil, fmt.Errorf("read parent workflow request: %w", varsErr)
-		}
 		var inherited, source string
 		if parentRequest, ok := runstate.RequestStateFromVars(parentVars); ok && strings.TrimSpace(parentRequest.Text) != "" {
 			inherited = strings.TrimSpace(parentRequest.Text)
@@ -161,7 +161,8 @@ func (m *Children) InvokeChild(ctx context.Context, parentRunID string, spec wor
 	if err != nil {
 		return nil, err
 	}
-	mutation := runstate.ChildStartMutation{ManifestYAML: snapshot, ProjectDir: projectDir, Vars: vars, Messages: messages,
+	parentVars = SetChildRunIDVar(parentVars, childRun.ID)
+	mutation := runstate.ChildStartMutation{ManifestYAML: snapshot, ProjectDir: projectDir, Vars: vars, ParentVars: parentVars, Messages: messages,
 		Posture: runstate.MutationPosture(childRun, vars, workflowdef.StartPosture(childManifest, childRun.CurrentPhase))}
 	if err := m.Starts.StartChild(ctx, parent, childRun, mutation); err != nil {
 		return nil, err
@@ -287,6 +288,7 @@ func (m *Children) ReconcileTerminalRun(ctx context.Context, child *api.Workflow
 			unlockVars()
 			return varsErr
 		}
+		vars = SetChildRunIDVar(vars, child.ID)
 		vars = SetChildRunStatusVar(vars, string(child.Status))
 		parent.Status = api.WorkflowRunStatusRunning
 		parent.UpdatedAt = time.Now().UTC()
@@ -325,15 +327,7 @@ func (m *Children) ReconcileTerminalRun(ctx context.Context, child *api.Workflow
 }
 
 func (m *Children) recordMissingChildStatus(ctx context.Context, parent, child *api.WorkflowRun) error {
-	if m.Resolver == nil || parent == nil || child == nil {
-		return nil
-	}
-	manifest, err := m.Resolver.ForRun(ctx, parent)
-	if err != nil {
-		return err
-	}
-	def, ok := manifest.PhaseByID(parent.CurrentPhase)
-	if !ok || def.InvokeWorkflow == nil || strings.TrimSpace(def.InvokeWorkflow.WorkflowID) != strings.TrimSpace(child.WorkflowID) {
+	if parent == nil || child == nil {
 		return nil
 	}
 	unlockVars := m.Vars.Lock(parent.ID)
@@ -341,6 +335,9 @@ func (m *Children) recordMissingChildStatus(ctx context.Context, parent, child *
 	vars, err := m.Runs.GetScaffoldVars(ctx, parent.ID)
 	if err != nil {
 		return err
+	}
+	if ChildRunIDFromVars(vars) != child.ID {
+		return nil
 	}
 	if status, _ := runstate.DotPathString(vars, "child_run.status"); strings.TrimSpace(status) != "" {
 		return nil
@@ -363,7 +360,25 @@ func (m *Children) RecoverTerminalChildren(ctx context.Context) error {
 		return err
 	}
 	for i := range parents {
-		child, childErr := m.Runs.LatestChildByParentRunID(ctx, parents[i].ID)
+		vars, varsErr := m.Runs.GetScaffoldVars(ctx, parents[i].ID)
+		if varsErr != nil {
+			m.holdUnrecoverableRun(ctx, &parents[i], varsErr)
+			continue
+		}
+		var (
+			child    *api.WorkflowRun
+			childErr error
+		)
+		if childID := ChildRunIDFromVars(vars); childID != "" {
+			child, childErr = m.Runs.Get(ctx, childID)
+			if errors.Is(childErr, runstate.ErrNotFound) {
+				child, childErr = nil, nil
+			}
+		} else {
+			// Runs saved by 1.0.2 do not record child_run.id; while the parent
+			// is paused_on_child its latest child is the active invocation.
+			child, childErr = m.Runs.LatestChildByParentRunID(ctx, parents[i].ID)
+		}
 		if childErr != nil {
 			m.holdUnrecoverableRun(ctx, &parents[i], childErr)
 			continue

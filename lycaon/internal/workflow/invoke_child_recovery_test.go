@@ -516,12 +516,14 @@ func TestResumeHeldParentReconcilesTerminalChildWithoutReinvoking(t *testing.T) 
 	parent.Status = api.WorkflowRunStatusPaused
 	parent.PauseReason = "transient recovery error"
 	testutil.FailErr(t, "hold parent", wfStore.State.Update(ctx, parent))
-	// Ensure child_run.status is empty as if RecoverTerminalChildren failed before recording it.
+	// Keep child_run.id from StartChild and clear only child_run.status as if
+	// RecoverTerminalChildren failed before recording the child's terminal status.
 	vars, err := wfStore.Runs.GetScaffoldVars(ctx, parent.ID)
 	testutil.FailErr(t, "get parent vars", err)
 	delete(vars, "child_run")
+	vars = SetChildRunIDVar(vars, firstChild.ID)
 	_, err = mgr.Vars.Set(ctx, parent.ID, vars)
-	testutil.FailErr(t, "clear child_run var", err)
+	testutil.FailErr(t, "set child_run.id without status", err)
 
 	resumed, err := mgr.Controls.Resume(ctx, parent.ID)
 	testutil.FailErr(t, "resume held parent", err)

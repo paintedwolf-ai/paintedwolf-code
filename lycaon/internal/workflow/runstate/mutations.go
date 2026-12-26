@@ -47,6 +47,7 @@ type ChildStartMutation struct {
 	ManifestYAML string
 	ProjectDir   string
 	Vars         map[string]any
+	ParentVars   map[string]any
 	Messages     []api.Message
 	Posture      api.SessionPosture
 }

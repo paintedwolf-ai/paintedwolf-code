@@ -291,13 +291,19 @@ func (m *Commands) Resume(ctx context.Context, runID string) (*api.WorkflowRun, 
 	}
 	m.Publication.PublishSession(ctx, run)
 	unlock()
-	// Work or a child run may have settled while paused without another completion event after resume.
+	// Work or a child run started for this phase entry may have settled while paused.
 	resumeCtx := runstate.WithoutExpectedRevision(ctx)
-	if child, childErr := m.Runs.LatestChildByParentRunID(resumeCtx, run.ID); childErr != nil {
-		return nil, childErr
-	} else if child != nil && child.Status.IsTerminal() && m.Settlement != nil {
-		if err := m.Settlement.ReconcileTerminalRun(resumeCtx, child); err != nil {
-			return nil, err
+	if vars, varsErr := m.Runs.GetScaffoldVars(resumeCtx, run.ID); varsErr != nil {
+		return nil, varsErr
+	} else if childID, _ := runstate.DotPathString(vars, "child_run.id"); strings.TrimSpace(childID) != "" && m.Settlement != nil {
+		child, childErr := m.Runs.Get(resumeCtx, strings.TrimSpace(childID))
+		if childErr != nil && !errors.Is(childErr, runstate.ErrNotFound) {
+			return nil, childErr
+		}
+		if child != nil && child.Status.IsTerminal() {
+			if err := m.Settlement.ReconcileTerminalRun(resumeCtx, child); err != nil {
+				return nil, err
+			}
 		}
 	}
 	resumed, err := m.Phases.TryAutoAdvance(resumeCtx, run.ID)
