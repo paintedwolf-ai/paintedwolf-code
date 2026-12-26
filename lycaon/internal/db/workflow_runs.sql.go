@@ -1512,7 +1512,12 @@ type SupersedePhaseWorkersParams struct {
 }
 
 func (q *Queries) SupersedePhaseWorkers(ctx context.Context, arg SupersedePhaseWorkersParams) error {
-	_, err := q.db.ExecContext(ctx, supersedePhaseWorkers, arg.ClosedAt, arg.ClosedReason, arg.WorkflowRunID, arg.WorkflowPhase)
+	_, err := q.db.ExecContext(ctx, supersedePhaseWorkers,
+		arg.ClosedAt,
+		arg.ClosedReason,
+		arg.WorkflowRunID,
+		arg.WorkflowPhase,
+	)
 	return err
 }
 
