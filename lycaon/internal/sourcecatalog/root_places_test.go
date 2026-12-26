@@ -816,6 +816,12 @@ func TestNavigationAcquireOpensOutsideLockDuringDetachAndDrain(t *testing.T) {
 		firstDone <- acqErr
 	}()
 	<-openEntered
+	stuckStore.navigation.mu.Lock()
+	firstOpen := stuckStore.navigation.opening
+	stuckStore.navigation.mu.Unlock()
+	if firstOpen == nil {
+		t.Fatal("expected in-flight navOpenCall after entering openRoot")
+	}
 
 	shortCtx, cancelShort := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancelShort()
@@ -858,24 +864,19 @@ func TestNavigationAcquireOpensOutsideLockDuringDetachAndDrain(t *testing.T) {
 		t.Fatalf("healthy project missed change delivery while stuck open was held: %+v", healthySnap.Entries)
 	}
 
-	// Cancel the first waiter, release the detached open, and verify the late
-	// descriptor is discarded purely because Detach ran in between.
+	// Cancel the first waiter, release the detached open, wait for runOpen to
+	// finish, and verify the late descriptor is discarded purely because Detach
+	// ran in between.
 	cancelFirst()
 	<-firstDone
 	releaseCurrent()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		stuckStore.navigation.mu.Lock()
-		hasRoot := stuckStore.navigation.root != nil
-		hasOpening := stuckStore.navigation.opening != nil
-		stuckStore.navigation.mu.Unlock()
-		if !hasRoot && !hasOpening {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	select {
+	case <-firstOpen.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first runOpen did not finish after releaseCurrent")
 	}
 	stuckStore.navigation.mu.Lock()
-	if stuckStore.navigation.root != nil {
+	if stuckStore.navigation.root != nil || stuckStore.navigation.opening != nil {
 		stuckStore.navigation.mu.Unlock()
 		t.Fatal("late-opened root was installed after Detach")
 	}
@@ -892,6 +893,12 @@ func TestNavigationAcquireOpensOutsideLockDuringDetachAndDrain(t *testing.T) {
 		drainDone <- acqErr
 	}()
 	<-openEntered
+	stuckStore.navigation.mu.Lock()
+	secondOpen := stuckStore.navigation.opening
+	stuckStore.navigation.mu.Unlock()
+	if secondOpen == nil {
+		t.Fatal("expected second in-flight navOpenCall after entering openRoot")
+	}
 
 	if idle := stuckStore.navigation.Drain(); idle != nil {
 		t.Fatal("Drain returned non-nil idle channel with zero active users")
@@ -906,18 +913,17 @@ func TestNavigationAcquireOpensOutsideLockDuringDetachAndDrain(t *testing.T) {
 	}
 
 	releaseCurrent()
-	deadline = time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		stuckStore.navigation.mu.Lock()
-		hasRoot := stuckStore.navigation.root != nil
-		hasOpening := stuckStore.navigation.opening != nil
-		stuckStore.navigation.mu.Unlock()
-		if !hasRoot && !hasOpening {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+	select {
+	case <-secondOpen.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("second runOpen did not finish after releaseCurrent")
 	}
-	t.Fatal("late-opened root was not discarded after Drain")
+	stuckStore.navigation.mu.Lock()
+	if stuckStore.navigation.root != nil || stuckStore.navigation.opening != nil {
+		stuckStore.navigation.mu.Unlock()
+		t.Fatal("late-opened root was not discarded after Drain")
+	}
+	stuckStore.navigation.mu.Unlock()
 }
 
 // ObserveWithin never reports a generation as settled when its physical-place

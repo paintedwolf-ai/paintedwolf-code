@@ -327,10 +327,6 @@ func (c *TreeStores) resolvePhysicalDir(rootPath string) (PhysicalDir, bool) {
 	return resolvePhysicalDir(resolve, rootPath)
 }
 
-// notePhysicalPlace records a newly observed physical directory for rootPath.
-// When an already-known root moved (for example a symlink was repointed), it
-// notifies every subscriber so all views run a full pass against the new place.
-// Must be called without holding TreeStores.mu, store.mu, Catalog.mu, or fileMu.
 func notifyTreePlaceMoved(c *TreeStores, cleaned string, oldPhys, newPhys PhysicalDir) {
 	if c == nil {
 		return
@@ -342,6 +338,10 @@ func notifyTreePlaceMoved(c *TreeStores, cleaned string, oldPhys, newPhys Physic
 	c.onTreePlaceMoved(cleaned, oldPhys, newPhys)
 }
 
+// notePhysicalPlace records a newly observed physical directory for rootPath.
+// When an already-known root moved (for example a symlink was repointed), it
+// notifies every subscriber so all views run a full pass against the new place.
+// Must be called without holding TreeStores.mu, store.mu, Catalog.mu, or fileMu.
 func (c *TreeStores) notePhysicalPlace(rootPath string, phys PhysicalDir) {
 	if c == nil || phys == "" {
 		return
