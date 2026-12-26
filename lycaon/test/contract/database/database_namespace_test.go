@@ -1,4 +1,4 @@
-package toolhost
+package database
 
 import (
 	"context"
@@ -20,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
-	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -47,7 +46,7 @@ import (
 // databases, the staged Portable Python guest and the stock OAR plane, as a
 // model reaches them through the command and python tools.
 type namespaceFixture struct {
-	f                  *programtest.Fixture
+	f                  *databaseFixture
 	ctx                context.Context
 	sess               *api.Session
 	sessions           sessionstore.SessionRepository
@@ -139,7 +138,7 @@ func newNamespaceFixture(t *testing.T) *namespaceFixture {
 	pipeline.EnableAnchor(oar.AnchorToolPreInvoke)
 	cfg, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "hints", err)
-	f.Runtime.Executor.Rejections.SetBlockPlane(&toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(guidance.NewStaticRejectFormatter(cfg), nil)})
+	f.Host.Executor.Rejections.SetBlockPlane(&toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(guidance.NewStaticRejectFormatter(cfg), nil)})
 
 	// Portable Python: the staged guest is required, never skipped.
 	image, err := portablepython.DiscoverImageDir()
@@ -147,12 +146,8 @@ func newNamespaceFixture(t *testing.T) *namespaceFixture {
 	py, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "open guest", err)
 	t.Cleanup(func() { _ = py.Close(context.Background()) })
-	runner := &portablePythonRunner{boundary: f.Boundary}
-	commands := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Programs: f.Runtime}}
-	commands.SetPortablePython(py)
-	commands.setProgramExecutor(f.Runtime.Executor)
-	f.Runtime.PortablePython = runner
-	testutil.FailErr(t, "register python", f.Runtime.Registry.Register("python", runner.Run))
+	f.Host.Commands.SetPortablePython(py)
+	t.Cleanup(func() { f.Host.Commands.SetPortablePython(nil) })
 
 	writable := toolcontract.AllCommandEffects()
 	readOnly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
@@ -343,9 +338,7 @@ func (n *namespaceFixture) runOffered(t *testing.T, call toolreach.Call) string 
 
 func (n *namespaceFixture) invokePython(t *testing.T, args map[string]any) (portablepython.ToolResponse, error) {
 	t.Helper()
-	raw, err := n.f.Invoke(t, n.ctx, "python", args, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-		return n.f.Runtime.Executor.Invoke(ctx, "python", args, tc)
-	})
+	raw, err := n.f.Invoke(t, n.ctx, "python", args)
 	var out portablepython.ToolResponse
 	if raw != "" {
 		testutil.FailErr(t, "decode", json.Unmarshal([]byte(raw), &out))
@@ -380,7 +373,7 @@ func TestDatabaseNamespaceInPortablePython(t *testing.T) {
 		}
 		unknown, err := run("import sqlite3\ntry:\n    sqlite3.connect(\"$db/djnago.db\")\nexcept sqlite3.DatabaseError as e:\n    print(e)\n")
 		testutil.FailErr(t, "unknown", err)
-		if _, text := databaseGuestRefusal(shell.ErrUnknownName); unknown.Workspace.Refused != 1 || strings.TrimSpace(unknown.Stdout) != text {
+		if text := expectedGuestRefusal(shell.ErrUnknownName); unknown.Workspace.Refused != 1 || strings.TrimSpace(unknown.Stdout) != text {
 			t.Fatalf("%s: guest refusal %q refused=%d want %q", mode, unknown.Stdout, unknown.Workspace.Refused, text)
 		}
 		for _, attempt := range []string{
