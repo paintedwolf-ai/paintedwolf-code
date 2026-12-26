@@ -122,11 +122,20 @@ func openDB(ctx context.Context, file string) (*sql.DB, error) {
 // ensurePhysicalDirColumn upgrades an older cache file in place with an empty
 // physical_dir so the first open under a known place discards its stale rows.
 func ensurePhysicalDirColumn(ctx context.Context, tx *sql.Tx) error {
-	rows, err := tx.QueryContext(ctx, "PRAGMA table_info(decl_meta)")
-	if err != nil {
+	hasCol, err := declMetaHasPhysicalDir(ctx, tx)
+	if err != nil || hasCol {
 		return err
 	}
-	hasCol := false
+	_, err = tx.ExecContext(ctx, "ALTER TABLE decl_meta ADD COLUMN physical_dir TEXT NOT NULL DEFAULT ''")
+	return err
+}
+
+func declMetaHasPhysicalDir(ctx context.Context, tx *sql.Tx) (bool, error) {
+	rows, err := tx.QueryContext(ctx, "PRAGMA table_info(decl_meta)")
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var (
 			cid        int
@@ -136,23 +145,13 @@ func ensurePhysicalDirColumn(ctx context.Context, tx *sql.Tx) error {
 			pk         int
 		)
 		if err := rows.Scan(&cid, &name, &typ, &notNull, &defaultVal, &pk); err != nil {
-			_ = rows.Close()
-			return err
+			return false, err
 		}
 		if name == "physical_dir" {
-			hasCol = true
+			return true, nil
 		}
 	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	_ = rows.Close()
-	if hasCol {
-		return nil
-	}
-	_, err = tx.ExecContext(ctx, "ALTER TABLE decl_meta ADD COLUMN physical_dir TEXT NOT NULL DEFAULT ''")
-	return err
+	return false, rows.Err()
 }
 
 // readMeta reads the singleton decl_meta record.

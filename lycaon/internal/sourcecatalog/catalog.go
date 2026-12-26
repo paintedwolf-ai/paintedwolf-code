@@ -92,9 +92,9 @@ type Catalog struct {
 	records     map[string]*record
 	revision    uint64
 	// rootLimit and scopedLimit bound each pool's record count.
-	rootLimit   int
-	scopedLimit int
-	byteBudget  int64
+	rootLimit          int
+	scopedLimit        int
+	byteBudget         int64
 	now                func() time.Time
 	build              func(context.Context, []Root, walkPolicy) (Snapshot, error)
 	beforeBuildPublish func(rootPath string)
