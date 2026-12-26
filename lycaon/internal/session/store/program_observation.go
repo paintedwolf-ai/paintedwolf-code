@@ -485,7 +485,7 @@ func (ev *sqlEvidence) abandonPreparingWithFallback(ctx context.Context, session
 		}
 		return fmt.Errorf("preparing program publication changed before fallback abandonment")
 	}
-	var records writtenProgramProvenance
+	var records programProvenanceWrites
 	if len(combined.Provenance.Origins) > 0 {
 		reservation, err := combined.reserveCustody(ctx, q)
 		if err != nil {
