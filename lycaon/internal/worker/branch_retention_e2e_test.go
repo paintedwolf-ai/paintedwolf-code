@@ -441,6 +441,8 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 
 	// Recreate the integration target at project and promote the restored checkpoint (files + Git refs/objects).
 	svc := &MergeService{Queue: restored.reads, Branches: restored.Branches, Store: restoredServices.Promotions, Workspace: manager, DataDir: newRoot}
+	files, statErr := os.ReadDir(task.WorkspaceRoot)
+	t.Logf("before promotion: %v %v", files, statErr)
 	promoteRestoredCheckpoint(t, svc, project, id, origCheckpointID, workerCommit)
 	testutil.FailErr(t, "destroy", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: id, Root: task.WorkspaceRoot}))
 }

@@ -143,7 +143,7 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 		} else if err != nil {
 			return BranchChanges{}, err
 		}
-		return BranchChanges{}, ErrBranchRetained
+		return BranchChanges{}, fmt.Errorf("%w: a folder appeared after eviction", ErrBranchRetained)
 	}
 	identity, err := fspath.EntryIdentity(root)
 	if err != nil {
