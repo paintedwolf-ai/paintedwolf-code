@@ -44,6 +44,12 @@ type EditorBridge interface {
 	PublishDraft(ctx context.Context, rootID, branch, relPath string, baseRev DocumentRevision, data []byte) (DocumentRevision, bool, error)
 }
 
+// CoupledMoveReviewer is optionally implemented by EditorBridge to ask once for
+// both halves of a move onto an open editor document before either half commits.
+type CoupledMoveReviewer interface {
+	ReviewOpenMove(ctx context.Context, srcRootID, srcRel string, srcBytes []byte, dstRootID, dstBranch, dstRel string, dstBaseRev DocumentRevision, payload []byte) (context.Context, error)
+}
+
 // MutationDoor adapts HostDocumentStore publication onto Painted Wolf's single
 // apply-and-record source mutation door (tools/native/source_write.go:
 // applyAgentFile, removeAgentPath, renameAgentEntry, mkdirAgentPath).
@@ -469,55 +475,54 @@ func (s *HostDocumentStore) PublishMove(ctx context.Context, req PublishMoveRequ
 	if s.door == nil {
 		return PublishResult{}, ErrMutationDoorUnavailable
 	}
-	if s.editor != nil {
+	plan, conflict, err := CheckMovePreconditions(ctx, source.Dir, root.Dir, req, s.editor)
+	if err != nil {
+		return PublishResult{Conflict: conflict}, err
+	}
+	if plan.UseEditor {
 		rel := cleanRelPath(req.Target.RelPath)
-		payload := req.Bytes
-		shouldPublishDraft := req.HasModifiedBytes
-		if !shouldPublishDraft {
-			_, open, capErr := s.editor.CaptureDraft(ctx, req.Target.RootID, req.Target.Branch, rel)
-			if capErr != nil {
-				return PublishResult{}, capErr
-			}
-			if open {
-				snap, errno := s.ReadDocument(ctx, req.Source)
-				if errno != pythonruntime.ErrnoSuccess {
-					return PublishResult{}, errno
-				}
-				payload = snap.Bytes
-				shouldPublishDraft = true
+		reviewCtx := ctx
+		if reviewer, ok := s.editor.(CoupledMoveReviewer); ok {
+			var reviewErr error
+			reviewCtx, reviewErr = reviewer.ReviewOpenMove(ctx, req.Source.RootID, cleanRelPath(req.Source.RelPath), plan.SourceBytes, req.Target.RootID, req.Target.Branch, rel, req.TargetBaseRevision, plan.Payload)
+			if reviewErr != nil {
+				return PublishResult{}, reviewErr
 			}
 		}
-		if shouldPublishDraft {
-			rev, handled, err := s.editor.PublishDraft(ctx, req.Target.RootID, req.Target.Branch, rel, req.TargetBaseRevision, payload)
-			if err != nil {
-				var conflictErr *RevisionConflictError
-				if errors.As(err, &conflictErr) {
-					c := conflictErr.Conflict
-					return PublishResult{Conflict: &c}, err
-				}
-				if handled && rev.HasIdentity() {
-					return PublishResult{
-						CommittedRevision: rev,
-						BytesWritten:      int64(len(payload)),
-					}, err
-				}
-				return PublishResult{}, err
+		if c, srcErr := CheckMoveSourceRevision(source.Dir, req.Source, req.SourceBaseRevision); srcErr != nil {
+			return PublishResult{Conflict: c}, srcErr
+		}
+		rev, handled, err := s.editor.PublishDraft(reviewCtx, req.Target.RootID, req.Target.Branch, rel, req.TargetBaseRevision, plan.Payload)
+		if err != nil {
+			var conflictErr *RevisionConflictError
+			if errors.As(err, &conflictErr) {
+				c := conflictErr.Conflict
+				return PublishResult{Conflict: &c}, err
 			}
-			if handled {
-				if _, rmErr := s.door.RemovePath(ctx, PublishDeleteRequest{
-					Target:       req.Source,
-					BaseRevision: req.SourceBaseRevision,
-				}); rmErr != nil {
-					return PublishResult{
-						CommittedRevision: rev,
-						BytesWritten:      int64(len(payload)),
-					}, rmErr
-				}
+			if handled && rev.HasIdentity() {
 				return PublishResult{
 					CommittedRevision: rev,
-					BytesWritten:      int64(len(payload)),
-				}, nil
+					BytesWritten:      int64(len(plan.Payload)),
+				}, err
 			}
+			return PublishResult{}, err
+		}
+		if handled {
+			rmRes, rmErr := s.door.RemovePath(reviewCtx, PublishDeleteRequest{
+				Target:       req.Source,
+				BaseRevision: req.SourceBaseRevision,
+			})
+			if rmErr != nil {
+				return PublishResult{
+					CommittedRevision: rev,
+					BytesWritten:      int64(len(plan.Payload)),
+					Conflict:          rmRes.Conflict,
+				}, rmErr
+			}
+			return PublishResult{
+				CommittedRevision: rev,
+				BytesWritten:      int64(len(plan.Payload)),
+			}, nil
 		}
 	}
 	return s.door.RenamePath(ctx, req)

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // editorDocumentsBridge adapts Painted Wolf's live tools.EditorDocuments
@@ -148,6 +150,87 @@ func (b *editorDocumentsBridge) PublishDraft(
 		return rev, true, res.PublicationError
 	}
 	return rev, true, nil
+}
+
+// ReviewOpenMove asks once for both halves of a move onto an open editor
+// document (writing the destination and removing the source) before either
+// half commits.
+func (b *editorDocumentsBridge) ReviewOpenMove(
+	ctx context.Context,
+	srcRootID, srcRel string,
+	srcBytes []byte,
+	dstRootID, dstBranch, dstRel string,
+	dstBaseRev pythondocuments.DocumentRevision,
+	payload []byte,
+) (context.Context, error) {
+	if b == nil || b.docs == nil {
+		return ctx, nil
+	}
+	doc, ok, err := b.docs.OpenDocument(ctx, b.projectID, sourcebranch.ID(dstBranch), dstRootID, dstRel)
+	if err != nil || !ok {
+		return ctx, err
+	}
+	expectedRev := doc.Revision
+	if raw := strings.TrimSpace(dstBaseRev.DocumentRevision); raw != "" {
+		if parsed, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil {
+			expectedRev = parsed
+		}
+	}
+	edit := tools.EditorDocumentEdit{
+		DocumentID:       doc.ID,
+		ExpectedRevision: expectedRev,
+		Content:          string(payload),
+		OperationID:      uuid.NewString(),
+		SessionID:        b.sessionID,
+		Turn:             b.turn,
+		ToolCallID:       b.callID,
+		ToolName:         "python",
+		Pin: &tools.EditorDocumentPin{
+			Revision:   expectedRev,
+			BaseSHA256: dstBaseRev.DiskSHA256,
+			Absent:     dstBaseRev.Absent,
+		},
+	}
+	dstAt := slices.IndexFunc(b.tc.Source.Roots, func(r projectroot.RootRef) bool { return r.ID == dstRootID })
+	srcAt := slices.IndexFunc(b.tc.Source.Roots, func(r projectroot.RootRef) bool { return r.ID == srcRootID })
+	if dstAt < 0 || srcAt < 0 {
+		return ctx, fmt.Errorf("move root not attached")
+	}
+	dstRoot, srcRoot := b.tc.Source.Roots[dstAt], b.tc.Source.Roots[srcAt]
+	dstResolved := projectpaths.Resolved{Abs: filepath.Join(dstRoot.Path, filepath.FromSlash(dstRel)), DisplayPath: dstRel, ScopeRel: dstRel, Root: dstRoot}
+	previews, err := b.docs.PreviewAgentEdits(ctx, b.projectID, []tools.EditorDocumentEdit{edit})
+	if err != nil {
+		return ctx, err
+	}
+	dstChange := native.EditorFileChange(b.tc, dstResolved, previews[0])
+	srcPreview := api.ApprovalFileChange{
+		RootID:       srcRoot.ID,
+		Path:         srcRel,
+		Operation:    string(api.SourceChangeOpDelete),
+		BeforeSHA256: pythondocuments.SHA256Hex(srcBytes),
+		BeforeBytes:  int64(len(srcBytes)),
+	}
+	if text, editable := native.DecodeEditableText(srcBytes); editable {
+		srcPreview.Before = text
+	}
+	srcChange := tools.FileChange{
+		Path:    filepath.Join(srcRoot.Path, filepath.FromSlash(srcRel)),
+		Kind:    hitl.FileRemoval,
+		Preview: srcPreview,
+	}
+	steps := []tools.FileChange{dstChange, srcChange}
+	if b.tc.Files.FileChangeAsks != nil {
+		if _, err := native.ReviewCoupledBatch(ctx, b.tc, steps, func(tc tools.ToolContext, ch tools.FileChange) error {
+			return tc.ReviewFileChanges(ctx, ch)
+		}); err != nil {
+			return ctx, err
+		}
+		return tools.WithApprovedFileChanges(ctx, steps...), nil
+	}
+	if err := b.tc.ReviewFileChanges(ctx, steps...); err != nil {
+		return ctx, err
+	}
+	return tools.WithApprovedFileChanges(ctx, steps...), nil
 }
 
 // applyReviewed puts an edit through the review every other write to an open

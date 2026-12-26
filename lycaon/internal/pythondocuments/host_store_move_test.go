@@ -3,6 +3,8 @@ package pythondocuments
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -52,6 +54,9 @@ func TestHostDocumentStorePublishMoveFailsClosedOnOpenTargetErrors(t *testing.T)
 	roots := []HostRootConfig{{ID: "r1", Dir: dir}}
 
 	t.Run("capture_draft_error_propagates_without_rename", func(t *testing.T) {
+		if err := os.WriteFile(filepath.Join(dir, "src.txt"), []byte("src\n"), 0o600); err != nil {
+			t.Fatalf("seed src.txt: %v", err)
+		}
 		wantErr := errors.New("editor capture unavailable")
 		door := &failOnRenameDoor{}
 		store := NewHostDocumentStore(roots, &moveErrorEditorBridge{captureErr: wantErr}, door)

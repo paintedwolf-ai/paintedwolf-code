@@ -51,6 +51,42 @@ type FileChangeReviewer func(context.Context, []FileChange) error
 // error means the change is refused without asking.
 type FileChangeAsks func(context.Context, FileChange) (bool, error)
 
+type approvedFileChangesKey struct{}
+
+// WithApprovedFileChanges marks changes already approved in a coupled upfront
+// review so subsequent individual halves on the same context do not re-ask.
+func WithApprovedFileChanges(ctx context.Context, changes ...FileChange) context.Context {
+	if len(changes) == 0 {
+		return ctx
+	}
+	existing, _ := ctx.Value(approvedFileChangesKey{}).([]FileChange)
+	merged := make([]FileChange, 0, len(existing)+len(changes))
+	merged = append(merged, existing...)
+	merged = append(merged, changes...)
+	return context.WithValue(ctx, approvedFileChangesKey{}, merged)
+}
+
+func filterApprovedFileChanges(ctx context.Context, changes []FileChange) []FileChange {
+	approved, _ := ctx.Value(approvedFileChangesKey{}).([]FileChange)
+	if len(approved) == 0 {
+		return changes
+	}
+	var remaining []FileChange
+	for _, change := range changes {
+		matched := false
+		for _, done := range approved {
+			if change.Path == done.Path && change.Kind == done.Kind {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			remaining = append(remaining, change)
+		}
+	}
+	return remaining
+}
+
 // ReviewFileChanges authorizes prepared changes before they reach their destinations.
 func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChange) error {
 	if err := ctx.Err(); err != nil {
@@ -58,6 +94,10 @@ func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChan
 	}
 	if err := tc.checkChangeTargets(ctx, changes...); err != nil {
 		return err
+	}
+	changes = filterApprovedFileChanges(ctx, changes)
+	if len(changes) == 0 {
+		return nil
 	}
 	if tc.Files.FileChangeReview != nil {
 		if err := tc.Files.FileChangeReview(ctx, changes); err != nil {
