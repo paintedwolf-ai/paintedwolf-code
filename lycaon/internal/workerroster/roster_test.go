@@ -537,7 +537,9 @@ func TestResolvePrerequisiteByStoredDisposition(t *testing.T) {
 	f.admit(t, wLanded, "job-landed", api.WorkerStatusRunning)
 	f.settle(t, wLanded, "job-landed", "cp-landed", []string{"landed.go"})
 	f.jobs["job-landed"].Status = api.WorkerStatusComplete
-	_, err := f.records.SetChange(t.Context(), f.coord, workerrecords.Op{ID: "land-1"}, "result-job-landed", workerrecords.Change{
+	_, err := f.db.ExecContext(t.Context(), `INSERT INTO landed_changes (id, worker_job_id, canonical_path, created_at) VALUES ('landed-1', 'job-landed', '/repo', ?)`, now())
+	testutil.FailErr(t, "insert landed change", err)
+	_, err = f.records.SetChange(t.Context(), f.coord, workerrecords.Op{ID: "land-1"}, "result-job-landed", workerrecords.Change{
 		State:          workerrecords.ChangeLanded,
 		LandedChangeID: "landed-1",
 	})

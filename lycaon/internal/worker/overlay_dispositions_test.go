@@ -980,7 +980,7 @@ func (f *multiRoundPlanFixture) runRound(
 	if stop {
 		resStatus = "canceled"
 	}
-	_, err = f.db.ExecContext(ctx,
+	_, err = f.sqlDB.ExecContext(ctx,
 		`INSERT OR IGNORE INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, ?, ?)`,
 		"res-"+jobID, jobID, resStatus, timelayout.Format(time.Now().UTC()),
 	)
