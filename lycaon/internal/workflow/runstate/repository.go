@@ -51,7 +51,7 @@ type StartsRepository interface {
 }
 
 type CommandsRepository interface {
-	CancelActiveTree(ctx context.Context, target *api.WorkflowRun, reason string, posture api.SessionPosture, teardowns map[string]*TeardownIntent) ([]api.WorkflowRun, error)
+	CancelActiveTree(ctx context.Context, target *api.WorkflowRun, exit TreeExit) ([]api.WorkflowRun, error)
 	ReplayCommand(ctx context.Context, runID string, sourceRevision int64, kind, inputDigest string) (*api.WorkflowRun, bool, error)
 	ReplayCommandOperation(ctx context.Context, operationID, kind, inputDigest string) (*api.WorkflowRun, bool, error)
 	CommitCommand(ctx context.Context, run *api.WorkflowRun, mutation CommandMutation) error

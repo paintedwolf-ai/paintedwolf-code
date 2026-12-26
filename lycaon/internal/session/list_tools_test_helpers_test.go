@@ -128,9 +128,7 @@ func setupContextualToolsFixtureFull(t *testing.T, posture api.SessionPosture, c
 	ctx := context.Background()
 	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: posture}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session in store", err)
-	if err := mgr.Chats.SetAgentType(ctx, sess.ID, orchestration.ProfileCoordinator); err != nil {
-		testutil.FailErr(t, "mgr.Chats.SetAgentType failed", err)
-	}
+	storetest.SetAgentType(t, store, sess.ID, orchestration.ProfileCoordinator)
 	sess.AgentType = orchestration.ProfileCoordinator
 
 	return contextualToolsFixture{

@@ -49,39 +49,6 @@ func TestAskReceiptReplayPreservesPromptAndRejectsChangedInput(t *testing.T) {
 	}
 }
 
-type scaffoldFixture struct {
-	runstate.ScaffoldRepository
-	vars map[string]any
-}
-
-func (s *scaffoldFixture) GetVars(context.Context, string) (map[string]any, error) {
-	return s.vars, nil
-}
-func (s *scaffoldFixture) UpsertVars(_ context.Context, _ string, vars map[string]any) error {
-	s.vars = vars
-	return nil
-}
-func TestDeferredBlueprintLaunchIsConsumedOnceWithoutLosingScaffold(t *testing.T) {
-	store := &scaffoldFixture{vars: map[string]any{"retained": "fact"}}
-	service := &Scaffold{Store: store}
-	if err := service.NoteWorkflowStartProposal(t.Context(), "session", "catalog", "1.0.0"); err != nil {
-		t.Fatalf("record start proposal: %v", err)
-	}
-	if err := service.SetPendingBlueprintLaunchPath(t.Context(), "session", "plans/launch.md"); err != nil {
-		t.Fatalf("record deferred path: %v", err)
-	}
-	if path := service.TakePendingBlueprintLaunchPath(t.Context(), "session"); path != "plans/launch.md" {
-		t.Fatalf("deferred path=%q", path)
-	}
-	if path := service.TakePendingBlueprintLaunchPath(t.Context(), "session"); path != "" {
-		t.Fatalf("deferred path replay=%q", path)
-	}
-	service.ClearStartState(t.Context(), "session")
-	if store.vars["retained"] != "fact" {
-		t.Fatalf("scaffold clearing lost unrelated fact=%v", store.vars)
-	}
-}
-
 func TestProtectedInputWireMetadataRetainsBoundedLifetime(t *testing.T) {
 	for _, ttl := range []any{float64(60), int(60), int64(60)} {
 		req, err := parseAskUserArgs(map[string]any{"prompt": " Provide key ", "response_type": "secret", "secret": map[string]any{"name": " Deploy key ", "purpose": " release ", "scope": "project", "agent_use_ttl_seconds": ttl}})

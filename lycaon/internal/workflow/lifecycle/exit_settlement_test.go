@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -68,5 +69,36 @@ func TestRootWorkflowExitReleasesVisibleTurn(t *testing.T) {
 				testutil.FailErr(t, "start next workflow", err)
 			})
 		}
+	}
+}
+
+func TestExitKeepsTheRunWhenItsStartRecordCannotBeCleared(t *testing.T) {
+	for failure, reading := range map[string]bool{"reading": true, "storing": false} {
+		t.Run(failure, func(t *testing.T) {
+			ctx := t.Context()
+			mgr, st, _, _ := testManagerWithRegistry(t)
+			run, err := startRun(ctx, mgr, "sess-1", "plan", "1.0.1")
+			testutil.FailErr(t, "start workflow", err)
+			testutil.FailErr(t, "propose workflow", mgr.Blueprints.Scaffold.NoteWorkflowStartProposal(ctx, "sess-1", "plan", "1.0.1"))
+
+			restore := testdbfixture.RejectScaffoldChange(t, st.DB(), reading)
+			if _, err := mgr.Controls.Exit(ctx, "sess-1", run.ID, run.Revision, "reviewed exit"); err == nil {
+				t.Fatal("exit hid that the start record is still stored")
+			}
+			restore()
+			current, err := mgr.Store.Runs.Get(ctx, run.ID)
+			testutil.FailErr(t, "read run", err)
+			if current.Status != api.WorkflowRunStatusRunning || current.Revision != run.Revision {
+				t.Fatalf("failed exit changed the run: %+v", current)
+			}
+
+			_, err = mgr.Controls.Exit(ctx, "sess-1", run.ID, run.Revision, "reviewed exit")
+			testutil.FailErr(t, "exit again", err)
+			_, _, _, proposed, err := mgr.Blueprints.Scaffold.ProposedStart(ctx, "sess-1")
+			testutil.FailErr(t, "read start record", err)
+			if proposed {
+				t.Fatal("exit left the proposed workflow")
+			}
+		})
 	}
 }

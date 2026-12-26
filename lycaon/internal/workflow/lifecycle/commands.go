@@ -26,7 +26,6 @@ type Commands struct {
 	Publication  Publication
 	Plans        Plans
 	Settlement   Settlement
-	Scaffold     StartScaffold
 	Asks         AskCancellation
 	Phases       Phases
 	Ambient      Ambient
@@ -111,11 +110,9 @@ func (m *Commands) exitRun(ctx context.Context, sessionID, runID string, expecte
 	if target.Revision != expectedRevision {
 		return nil, fmt.Errorf("%w: run %s expected revision %d, actual %d", runstate.ErrRevisionConflict, runID, expectedRevision, target.Revision)
 	}
-	if reason != runstate.ExitReasonSupersededByWorkflowStart {
-		m.Scaffold.ClearStartState(ctx, sessionID)
-	}
+	clearsStartState := reason != runstate.ExitReasonSupersededByWorkflowStart
 	if target.ParentRunID != nil && strings.TrimSpace(*target.ParentRunID) != "" {
-		run, err := m.CancelRun(ctx, target.ID, expectedRevision, reason, true)
+		run, err := m.CancelRun(ctx, target.ID, expectedRevision, reason, clearsStartState)
 		if err != nil {
 			return nil, err
 		}
@@ -127,7 +124,9 @@ func (m *Commands) exitRun(ctx context.Context, sessionID, runID string, expecte
 	if err != nil {
 		return nil, err
 	}
-	runs, err := m.Trees.CancelActiveTree(ctx, target, reason, posture, teardowns)
+	runs, err := m.Trees.CancelActiveTree(ctx, target, runstate.TreeExit{
+		Reason: reason, Posture: posture, Teardowns: teardowns, ClearsStartState: clearsStartState,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +137,7 @@ func (m *Commands) exitRun(ctx context.Context, sessionID, runID string, expecte
 	if err != nil {
 		return nil, err
 	}
-	if wasCatalog && reason != runstate.ExitReasonSupersededByWorkflowStart {
+	if wasCatalog && clearsStartState {
 		// The exit already committed, so a failed respawn is not repairable by
 		// retrying it.
 		if _, err := m.Ambient.EnsureSessionWorkflow(ctx, sessionID); err != nil {
@@ -261,7 +260,7 @@ func (m *Commands) Resume(ctx context.Context, runID string) (*api.WorkflowRun, 
 
 // Cancel terminates a run and scopes worker/delegation teardown.
 func (m *Commands) Cancel(ctx context.Context, runID, reason string) (*api.WorkflowRun, error) {
-	run, err := m.CancelRun(ctx, runID, 0, reason, true)
+	run, err := m.CancelRun(ctx, runID, 0, reason, false)
 	if err != nil {
 		return nil, err
 	}
@@ -347,7 +346,7 @@ func (m *Commands) Fail(ctx context.Context, runID string, failure api.WorkflowF
 	return run, nil
 }
 
-func (m *Commands) CancelRun(ctx context.Context, runID string, expectedRevision int64, reason string, appendBoundary bool) (*api.WorkflowRun, error) {
+func (m *Commands) CancelRun(ctx context.Context, runID string, expectedRevision int64, reason string, clearsStartState bool) (*api.WorkflowRun, error) {
 	// Deferred cleanup runs after unlock so concurrent callers share one mutex.
 	var didCancel bool
 	defer func() {
@@ -360,7 +359,7 @@ func (m *Commands) CancelRun(ctx context.Context, runID string, expectedRevision
 	payload := struct {
 		Reason   string `json:"reason"`
 		Boundary bool   `json:"boundary"`
-	}{Reason: reason, Boundary: appendBoundary}
+	}{Reason: reason, Boundary: true}
 	if replayed, ok, err := m.Journal.Replay(ctx, runID, "cancel", payload); err != nil || ok {
 		return replayed, err
 	}
@@ -387,12 +386,8 @@ func (m *Commands) CancelRun(ctx context.Context, runID string, expectedRevision
 	}
 	run.CompletedAt = &now
 	run.UpdatedAt = now
-	var boundary *api.Message
-	if appendBoundary {
-		msg := runstate.NewCommandBoundary(run, run.Revision, "canceled", run.CurrentPhase, reason)
-		boundary = &msg
-		run.EndMessageID = msg.ID
-	}
+	boundary := runstate.NewCommandBoundary(run, run.Revision, "canceled", run.CurrentPhase, reason)
+	run.EndMessageID = boundary.ID
 	// Persist worker state and cleanup intent together.
 	workers := runstate.WorkerMutation{CancelAll: true}
 	abortDelegation := true
@@ -413,7 +408,9 @@ func (m *Commands) CancelRun(ctx context.Context, runID string, expectedRevision
 	} else {
 		vars = m.Asks.CancelPendingAsk(current, strings.TrimSpace(reason))
 	}
-	if err := m.Journal.Commit(ctx, run, "cancel", payload, vars, boundary, "", workers, teardown); err != nil {
+	if err := m.Journal.CommitMutation(ctx, run, "cancel", payload, runstate.CommandMutation{
+		Vars: vars, Messages: []api.Message{boundary}, Workers: workers, Teardown: teardown, ClearsStartState: clearsStartState,
+	}); err != nil {
 		return nil, err
 	}
 	didCancel = true

@@ -4,7 +4,14 @@ import (
 	"strings"
 )
 
+// ClearWorkflowStartState removes the proposal and the waiting plan, or
+// returns nil when neither is there.
 func ClearWorkflowStartState(vars map[string]any) map[string]any {
+	_, proposed := vars[sessionVarWorkflowStartProposed]
+	_, waiting := vars[sessionVarPendingBlueprintLaunchPath]
+	if !proposed && !waiting {
+		return nil
+	}
 	vars = CloneVars(vars)
 	delete(vars, sessionVarWorkflowStartProposed)
 	delete(vars, sessionVarPendingBlueprintLaunchPath)
@@ -19,14 +26,16 @@ func SetPendingBlueprintLaunchPath(vars map[string]any, path string) map[string]
 		return vars
 	}
 	vars[sessionVarPendingBlueprintLaunchPath] = path
-	delete(vars, SessionVarBlueprintLaunching)
+	delete(vars, sessionVarBlueprintLaunching)
 	return vars
 }
 
 // BlueprintLaunching marks a chat stored for a launch that has yet to arm it
 // with the blueprint or start its workflow.
-func BlueprintLaunching() map[string]any {
-	return map[string]any{SessionVarBlueprintLaunching: true}
+func BlueprintLaunching(vars map[string]any) map[string]any {
+	vars = CloneVars(vars)
+	vars[sessionVarBlueprintLaunching] = true
+	return vars
 }
 
 func PendingBlueprintLaunchPath(vars map[string]any) string {
@@ -71,7 +80,11 @@ func ProposedWorkflow(vars map[string]any) (workflowID, version string, ok bool)
 const (
 	sessionVarWorkflowStartProposed      = "workflow_start_proposed"
 	sessionVarPendingBlueprintLaunchPath = "pending_blueprint_launch_path"
-	SessionVarBlueprintLaunching         = "blueprint_launching"
+	sessionVarBlueprintLaunching         = "blueprint_launching"
+	// PendingBlueprintLaunchField addresses the waiting plan in the stored record.
+	PendingBlueprintLaunchField = "$." + sessionVarPendingBlueprintLaunchPath
+	// BlueprintLaunchingField addresses the mark of a launch in the stored record.
+	BlueprintLaunchingField = "$." + sessionVarBlueprintLaunching
 )
 
 func ProposedPresetID(vars map[string]any) string {

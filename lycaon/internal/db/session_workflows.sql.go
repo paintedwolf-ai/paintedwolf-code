@@ -147,6 +147,44 @@ func (q *Queries) ListSessionWorkflows(ctx context.Context, sessionID string) ([
 	return items, nil
 }
 
+const listSessionsWaitingForBlueprint = `-- name: ListSessionsWaitingForBlueprint :many
+SELECT scaffold.session_id
+FROM session_workflow_scaffold AS scaffold
+JOIN sessions ON sessions.id = scaffold.session_id
+WHERE sessions.project_id = ?1
+  AND json_extract(NULLIF(scaffold.vars_json, ''), CAST(?2 AS TEXT)) = CAST(?3 AS TEXT)
+ORDER BY scaffold.session_id
+`
+
+type ListSessionsWaitingForBlueprintParams struct {
+	ProjectID string `json:"project_id"`
+	Field     string `json:"field"`
+	Path      string `json:"path"`
+}
+
+func (q *Queries) ListSessionsWaitingForBlueprint(ctx context.Context, arg ListSessionsWaitingForBlueprintParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionsWaitingForBlueprint, arg.ProjectID, arg.Field, arg.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var session_id string
+		if err := rows.Scan(&session_id); err != nil {
+			return nil, err
+		}
+		items = append(items, session_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnfinishedBlueprintLaunches = `-- name: ListUnfinishedBlueprintLaunches :many
 SELECT scaffold.session_id
 FROM session_workflow_scaffold AS scaffold

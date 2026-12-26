@@ -124,6 +124,11 @@ func (s *Commands) CommitCommand(ctx context.Context, run *api.WorkflowRun, muta
 			return err
 		}
 	}
+	if mutation.ClearsStartState {
+		if err := clearStartState(ctx, queries, run.SessionID); err != nil {
+			return err
+		}
+	}
 	if mutation.Posture != "" {
 		if s.transactions.sessions == nil {
 			return fmt.Errorf("workflow posture transaction participant unavailable")
@@ -198,7 +203,7 @@ func (s *Commands) CommitCommand(ctx context.Context, run *api.WorkflowRun, muta
 	return nil
 }
 
-func (s *Commands) CancelActiveTree(ctx context.Context, target *api.WorkflowRun, reason string, posture api.SessionPosture, teardowns map[string]*runstate.TeardownIntent) ([]api.WorkflowRun, error) {
+func (s *Commands) CancelActiveTree(ctx context.Context, target *api.WorkflowRun, exit runstate.TreeExit) ([]api.WorkflowRun, error) {
 	if target == nil {
 		return nil, fmt.Errorf("target workflow run required")
 	}
@@ -214,7 +219,7 @@ func (s *Commands) CancelActiveTree(ctx context.Context, target *api.WorkflowRun
 	now := time.Now().UTC()
 	queries := db.New(tx)
 	changed, err := queries.CancelActiveRootWorkflowLineage(ctx, db.CancelActiveRootWorkflowLineageParams{
-		Reason: db.NullString(reason), CompletedAt: db.NullString(timelayout.Format(now)), UpdatedAt: timelayout.Format(now),
+		Reason: db.NullString(exit.Reason), CompletedAt: db.NullString(timelayout.Format(now)), UpdatedAt: timelayout.Format(now),
 		TargetSessionID: target.SessionID, ExpectedID: target.ID, ExpectedRevision: target.Revision,
 	})
 	if err != nil {
@@ -224,18 +229,18 @@ func (s *Commands) CancelActiveTree(ctx context.Context, target *api.WorkflowRun
 		_ = tx.Rollback()
 		return nil, s.transactions.revisionConflict(ctx, target.ID, target.Revision)
 	}
-	boundaries, err := s.transactions.planCancellationBoundaries(ctx, tx, runs, target.ID, "exited", reason)
+	boundaries, err := s.transactions.planCancellationBoundaries(ctx, tx, runs, target.ID, "exited", exit.Reason)
 	if err != nil {
 		return nil, err
 	}
 	for i := range runs {
-		op, planned := teardowns[runs[i].ID]
-		if err := s.transactions.insertTreeTeardownTx(ctx, tx, &runs[i], op, planned, reason); err != nil {
+		op, planned := exit.Teardowns[runs[i].ID]
+		if err := s.transactions.insertTreeTeardownTx(ctx, tx, &runs[i], op, planned, exit.Reason); err != nil {
 			return nil, err
 		}
 		canceled := runs[i]
 		canceled.Status = api.WorkflowRunStatusCanceled
-		canceled.PauseReason = reason
+		canceled.PauseReason = exit.Reason
 		canceled.CompletedAt = &now
 		canceled.UpdatedAt = now
 		canceled.Revision++
@@ -246,11 +251,16 @@ func (s *Commands) CancelActiveTree(ctx context.Context, target *api.WorkflowRun
 	if err := s.transactions.appendPlannedRowsTx(ctx, tx, target.SessionID, boundaries); err != nil {
 		return nil, err
 	}
-	if posture != "" {
+	if exit.ClearsStartState {
+		if err := clearStartState(ctx, queries, target.SessionID); err != nil {
+			return nil, err
+		}
+	}
+	if exit.Posture != "" {
 		if s.transactions.sessions == nil {
 			return nil, fmt.Errorf("workflow posture transaction participant unavailable")
 		}
-		if err := s.transactions.sessions.SetPostureTx(ctx, tx, target.SessionID, posture); err != nil {
+		if err := s.transactions.sessions.SetPostureTx(ctx, tx, target.SessionID, exit.Posture); err != nil {
 			return nil, err
 		}
 	}
