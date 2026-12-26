@@ -417,19 +417,21 @@ func TestPathReservationNoticesAcrossSQLiteJSONPipeAndPython(t *testing.T) {
 
 	jsonCall := commandCall(uuid.NewString(), `sqlite3 -json "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('src/b.go'), ('src/a.go'), ('./src/c.go'); SELECT path FROM path_reservations ORDER BY path"`)
 	pipeCall := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('src/d.go'), ('src/a.go'), ('./src/e.go'); SELECT path FROM path_reservations WHERE path = 'src/d.go'" | wc -l`)
-	pyCall := api.ToolCall{
-		ID:   uuid.NewString(),
-		Name: "python",
-		Args: map[string]any{
-			"code": "import os, sqlite3\nconn = sqlite3.connect(os.path.join(os.environ['db'], 'records.db'))\nconn.execute(\"INSERT INTO path_reservations(path) VALUES ('src/f.go'), ('src/a.go'), ('./src/g.go')\")\nconn.commit()\nprint('PY_OK')\n",
-		},
+	calls := []api.ToolCall{jsonCall, pipeCall}
+	var pyCall api.ToolCall
+	hasPython := f.h.Commands.PortablePython() != nil
+	if hasPython {
+		pyCall = api.ToolCall{
+			ID:   uuid.NewString(),
+			Name: "python",
+			Args: map[string]any{
+				"code": "import os, sqlite3\nconn = sqlite3.connect(os.path.join(os.environ['db'], 'records.db'))\nconn.execute(\"INSERT INTO path_reservations(path) VALUES ('src/f.go'), ('src/a.go'), ('./src/g.go')\")\nconn.commit()\nprint('PY_OK')\n",
+			},
+		}
+		calls = append(calls, pyCall)
 	}
-	f.scripts.Push("implementer",
-		jsonCall,
-		pipeCall,
-		pyCall,
-		delivers("complete", "Tested sqlite3 -json, pipe, and python"),
-	)
+	calls = append(calls, delivers("complete", "Tested sqlite3 -json, pipe, and python"))
+	f.scripts.Push("implementer", calls...)
 	f.start("worker-b", "implementer", "Exercise all entry points")
 	f.drain()
 
@@ -472,13 +474,15 @@ func TestPathReservationNoticesAcrossSQLiteJSONPipeAndPython(t *testing.T) {
 		t.Fatalf("pipe result missing expected notices once:\n%s", pipeRaw)
 	}
 
-	// 3. Python: stdout has only "PY_OK", feedback names blocked & normalized once.
-	pyRaw := toolContent(taskB.ChildSessionID, pyCall.ID)
-	if !strings.Contains(pyRaw, "PY_OK") {
-		t.Fatalf("python result missing PY_OK:\n%s", pyRaw)
-	}
-	if strings.Count(pyRaw, "path_reservations src/a.go: held by another worker; not reserved") != 1 ||
-		strings.Count(pyRaw, "path_reservations src/g.go: stored under normalized path") != 1 {
-		t.Fatalf("python result missing expected notices once:\n%s", pyRaw)
+	// 3. Python (when staged runtime is present): stdout has only "PY_OK", feedback names blocked & normalized once.
+	if hasPython {
+		pyRaw := toolContent(taskB.ChildSessionID, pyCall.ID)
+		if !strings.Contains(pyRaw, "PY_OK") {
+			t.Fatalf("python result missing PY_OK:\n%s", pyRaw)
+		}
+		if strings.Count(pyRaw, "path_reservations src/a.go: held by another worker; not reserved") != 1 ||
+			strings.Count(pyRaw, "path_reservations src/g.go: stored under normalized path") != 1 {
+			t.Fatalf("python result missing expected notices once:\n%s", pyRaw)
+		}
 	}
 }

@@ -2,11 +2,15 @@ package portablepython
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"io"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -138,5 +142,82 @@ func TestRecordCommitsPythonConnectionsShareOneCall(t *testing.T) {
 	testutil.FailErr(t, "two connections", report.Err)
 	if got := r.bench.Effects(recordcommitstest.Resources, "op"); len(got) != 2 || got[0] != "one" || got[1] != "two" {
 		t.Fatalf("applied %v", got)
+	}
+}
+
+type fakeReservationService struct{}
+
+func (fakeReservationService) Validate(context.Context, *sql.Tx, recordcommits.Commit, recordcommits.Owed, []recordrelations.WriteRequest) error {
+	return nil
+}
+
+func (fakeReservationService) Apply(_ context.Context, _ *sql.Tx, _ recordcommits.Commit, reqs []recordrelations.WriteRequest) ([]recordcommits.RowResult, error) {
+	out := make([]recordcommits.RowResult, len(reqs))
+	for i, req := range reqs {
+		var body map[string]any
+		_ = json.Unmarshal(req.Payload, &body)
+		path, _ := body["path"].(string)
+		switch path {
+		case "src/a.go":
+			out[i] = recordcommits.RowResult{Relation: recordrelations.PathReservations, RowID: path, Changed: false, Outcome: "blocked"}
+		case "./src/c.go":
+			out[i] = recordcommits.RowResult{Relation: recordrelations.PathReservations, RowID: "src/c.go", Changed: true, Outcome: "reserved_normalized"}
+		default:
+			out[i] = recordcommits.RowResult{Relation: recordrelations.PathReservations, RowID: path, Changed: true, Outcome: "reserved"}
+		}
+	}
+	return out, nil
+}
+
+// Python writes settled through workspaceDevice.close preserve their outcome
+// notices in recordcommits.Store.CallOutcomeNotices so tool-result feedback
+// renders blocked and normalized paths once without touching stdout.
+func TestPythonWorkspaceDeviceCollectsOutcomeNotices(t *testing.T) {
+	r := newRecordRun(t)
+	rel, ok := recordrelations.Lookup(string(recordrelations.PathReservations))
+	if !ok {
+		t.Fatal("path_reservations relation not found")
+	}
+	r.bench.Store.Register(rel.Write.Service, fakeReservationService{})
+
+	p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
+	s := newWorkspaceSession(context.Background(), Databases{
+		Namespace: "db", Order: []string{workspace.RecordsName},
+		Roots:  map[string]string{workspace.RecordsName: filepath.Join(r.public, workspace.RecordsName)},
+		Broker: r.broker, Budget: p, Validate: func(ctx context.Context) error { return ctx.Err() }, Refusal: testRefusal,
+		OperationID: "py-reserve", ToolCallID: "call-py-reserve",
+		RecordRequests: &shell.RecordRequestHost{
+			Store: r.bench.Store, SessionID: "s", Principal: "worker",
+			Context: recordrelations.WriteContextForegroundPython, Mode: recordrelations.WriteModeNormal,
+			Relations: []recordrelations.Relation{rel}, IDMinter: r.bench.Mint,
+		},
+	}, pythonruntime.NewStopLatch(nil), p)
+	if s == nil {
+		t.Fatal("no Python database session")
+	}
+	reply, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/" + workspace.RecordsName})
+	testutil.FailErr(t, "connect", err)
+	_, _, err = s.handle(workspaceRequestFrame{
+		Action: "execute", Connection: reply.Connection,
+		SQL: "INSERT INTO path_reservations(path) VALUES ('src/b.go'), ('src/a.go'), ('./src/c.go')",
+	})
+	testutil.FailErr(t, "execute insert", err)
+	_, _, err = s.handle(workspaceRequestFrame{Action: "close", Connection: reply.Connection})
+	testutil.FailErr(t, "close conn", err)
+	testutil.FailErr(t, "close device", (&workspaceDevice{session: s}).close(context.Background()))
+
+	notices, err := r.bench.Store.CallOutcomeNotices(context.Background(), "s", "call-py-reserve")
+	testutil.FailErr(t, "CallOutcomeNotices", err)
+	facts := make([]guidance.RecordOutcomeNotice, len(notices))
+	for i, n := range notices {
+		facts[i] = guidance.RecordOutcomeNotice{Relation: string(n.Relation), RowID: n.RowID, Outcome: n.Outcome}
+	}
+	got := guidance.RenderRecordOutcomeNotices(facts)
+	want := []string{
+		"path_reservations src/a.go: held by another worker; not reserved",
+		"path_reservations src/c.go: stored under normalized path",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Python rendered notices = %#v, want %#v", got, want)
 	}
 }
