@@ -97,7 +97,7 @@ func TestRecoveredCopyCanMoveToAMount(t *testing.T) {
 				testutil.FailErr(t, "read evicted record", err)
 				rejected := before
 				rejected.FormatVersion = -1
-				_, err = mgr.createBranchSkeleton(ctx, lock.project, b.Root, rejected, b.ID)
+				_, err = mgr.createBranchSkeleton(ctx, lock.project, b.Root, rejected, rebuildWorker)
 				lock.close()
 				if err == nil {
 					t.Fatal("wrote unsupported record")

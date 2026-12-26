@@ -187,7 +187,7 @@ func (m *Manager) prepareReserved(ctx context.Context, logical *provisionLock, r
 			return nil, err
 		}
 	}
-	binding, err = m.createBranchSkeleton(ctx, physical.project, root, jobMetaFromLayout(layout), jobID)
+	binding, err = m.createBranchSkeleton(ctx, physical.project, root, jobMetaFromLayout(layout), newWorker)
 	if err != nil {
 		return nil, err
 	}

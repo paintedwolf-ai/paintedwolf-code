@@ -169,7 +169,7 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 		// the next preparation, even if it selects another adapter.
 		next := jobMetaFromLayout(layout)
 		next.ParentCheckpointIDs = parents.CheckpointIDs
-		binding, err = m.createBranchSkeleton(ctx, project, branchRoot, next, BranchName(branchRoot))
+		binding, err = m.createBranchSkeleton(ctx, project, branchRoot, next, rebuildWorker)
 		if err != nil {
 			return SandboxLayout{}, err
 		}
