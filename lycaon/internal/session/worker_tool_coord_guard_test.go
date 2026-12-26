@@ -297,3 +297,55 @@ func TestWorkspaceSnapshotSkipsGitlinkFiles(t *testing.T) {
 		t.Fatalf("snapshot must omit gitlink file: %+v", baseline)
 	}
 }
+
+func TestWorkerNativeWriteUsesBranchAddress(t *testing.T) {
+	for _, layout := range []string{"single", "multiple"} {
+		t.Run(layout, func(t *testing.T) {
+			mgr, ctx := readScopedWorkerManager(t, "job-write", api.TaskScopeModeWrite)
+			branch := t.TempDir()
+			active := branch
+			roots := []projectroot.RootRef{{ID: "p", Label: "primary", Path: t.TempDir(), IsPrimary: true}}
+			if layout == "multiple" {
+				roots = append(roots, projectroot.RootRef{ID: "s", Label: "secondary", Path: t.TempDir()})
+				dir, err := projectroot.BranchDirForID("p")
+				testutil.FailErr(t, "branch directory", err)
+				active = filepath.Join(branch, dir)
+			}
+			testutil.FailErr(t, "create literal directory", os.MkdirAll(filepath.Join(active, "@types"), 0o755))
+			tc := tools.ToolContext{
+				Identity: tools.InvocationIdentity{WorkerJobID: "job-write", Agent: "implementer"},
+				Source: tools.InvocationSource{
+					Roots: roots, ActiveRootID: "p", WorkerBranchRoot: branch,
+					BranchWorkspace: testutil.CompleteBranchWorkspace{}, WorkerCoord: mgr.Workers.Workspaces,
+				},
+			}
+			write := native.WriteTool{Boundary: sandbox.NewBoundary(sandbox.Config{RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
+				ID:    "implementer",
+				Tools: map[string]bool{"write": true},
+			}})}
+			types := filepath.Join(active, "@types", "a.d.ts")
+			for _, pair := range []struct{ operand, want string }{
+				{types, types},
+				{"folder/../item.txt", filepath.Join(active, "item.txt")},
+				{active, ""},
+				{"../x", ""},
+			} {
+				_, err := write.Run(ctx, map[string]any{"path": pair.operand, "content": "new"}, tc)
+				if pair.want == "" {
+					if err == nil {
+						t.Errorf("accepted invalid target %q", pair.operand)
+					}
+					continue
+				}
+				if err != nil {
+					t.Errorf("write %q: %v", pair.operand, err)
+					continue
+				}
+				got, err := os.ReadFile(pair.want)
+				if err != nil || string(got) != "new" {
+					t.Errorf("read %q: %q, %v", pair.want, got, err)
+				}
+			}
+		})
+	}
+}
