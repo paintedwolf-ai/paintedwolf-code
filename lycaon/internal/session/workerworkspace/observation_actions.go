@@ -67,8 +67,7 @@ func (o *WorkspaceObservationOps) ObserveReadWithFacts(
 	roots []projectroot.RootRef,
 	facts tools.WorkerFileObservationFacts,
 ) (observation.SourceObservation, bool) {
-	rawPath := firstNonEmpty(facts.RelPath, facts.AbsPath)
-	if o == nil || o.svc == nil || rawPath == "" {
+	if o == nil || o.svc == nil || (facts.RelPath == "" && facts.AbsPath == "") {
 		return observation.SourceObservation{}, false
 	}
 	tr := o.svc.EnsureTracker(jobID, childSessionID, workspacePath, branchRoot, roots)
@@ -104,8 +103,7 @@ func (o *WorkspaceObservationOps) RecordUpperWriteWithFacts(
 	roots []projectroot.RootRef,
 	facts tools.WorkerFileObservationFacts,
 ) {
-	rawPath := firstNonEmpty(facts.RelPath, facts.AbsPath)
-	if o == nil || o.svc == nil || rawPath == "" {
+	if o == nil || o.svc == nil || (facts.RelPath == "" && facts.AbsPath == "") {
 		return
 	}
 	tr := o.svc.EnsureTracker(jobID, childSessionID, workspacePath, branchRoot, roots)

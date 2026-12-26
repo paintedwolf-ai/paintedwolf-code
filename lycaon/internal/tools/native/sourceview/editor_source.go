@@ -147,7 +147,7 @@ func observeWorkerSourceRead(ctx context.Context, tctx tools.ToolContext, resolv
 		return
 	}
 	rootID := strings.TrimSpace(resolved.Root.ID)
-	rel := strings.TrimSpace(resolved.ScopeRel)
+	rel := resolved.ScopeRel
 	if root, locRel, located := tctx.SourceLocation(resolved.Abs); located {
 		rootID = root.ID
 		rel = locRel

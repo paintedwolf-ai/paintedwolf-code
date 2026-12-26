@@ -1043,3 +1043,51 @@ func TestSyncTaskCheckpointRefusesMutationOnNonENOENTInvalidationFailure(t *test
 		t.Fatalf("rebuild A applied %d entries, want %d", got, len(manifestA.Entries))
 	}
 }
+
+func TestCheckpointChoicesAffectOnlyTheNamedFile(t *testing.T) {
+	roots := []projectroot.RootRef{{ID: "r", IsPrimary: true}, {ID: "s", Label: "other"}}
+	var manifest checkpoint.Manifest
+	for _, root := range roots {
+		for _, name := range []string{"z", " z", "z ", " "} {
+			q := layeredfs.QualifiedPath{RootID: root.ID, Rel: name}
+			manifest.Entries = append(manifest.Entries, checkpoint.ManifestEntry{Path: q, Kind: layeredfs.EntryRegular})
+		}
+	}
+	keep := layeredfs.QualifiedPath{RootID: "r", Rel: "z"}
+	apply := layeredfs.QualifiedPath{RootID: "s", Rel: " "}
+	blank := projectroot.BaselineDisplayPath(roots, apply.RootID, apply.Rel)
+	if blank != "@other/ " {
+		t.Fatalf("secondary blank displayed as %q", blank)
+	}
+	got := session.CheckpointResolutions(nil, manifest, roots, map[string]checkpoint.ConflictResolution{
+		"z":   {Choice: checkpoint.ResolutionKeepTarget},
+		blank: {Choice: checkpoint.ResolutionApplyWorker},
+	})
+	if len(got) != 2 || got[keep].Choice != checkpoint.ResolutionKeepTarget || got[apply].Choice != checkpoint.ResolutionApplyWorker {
+		t.Fatalf("expected one decision per selected name, got %+v", got)
+	}
+}
+
+func TestCheckpointPathRoundTrip(t *testing.T) {
+	all := []projectroot.RootRef{{ID: "r", Label: "root", IsPrimary: true}, {ID: "s", Label: "other"}}
+	for _, roots := range [][]projectroot.RootRef{all[:1], all} {
+		displays := map[string]layeredfs.QualifiedPath{}
+		for _, root := range roots {
+			for _, folder := range []string{"", "@root/", "@ROOT/", "@other/", "@OTHER/", ".hidden/", " ./", ".../"} {
+				for _, file := range []string{"a", " a", "a ", " ", "@root", "@OTHER", ".a"} {
+					q := layeredfs.QualifiedPath{RootID: root.ID, Rel: folder + file}
+					display := session.QualifyCheckpointPath(q, roots)
+					got, rel, ok := projectroot.ParseBaselinePath(roots, display)
+					if prev, found := displays[display]; found || !ok || got.ID != q.RootID || rel != q.Rel {
+						t.Fatalf("%+v displayed as %q resolves to (%q, %q, %v), previous %+v", q, display, got.ID, rel, ok, prev)
+					}
+					displays[display] = q
+				}
+			}
+		}
+	}
+	unknown := layeredfs.QualifiedPath{RootID: "absent", Rel: "@root/a"}
+	if got := session.QualifyCheckpointPath(unknown, all); got != unknown.Rel {
+		t.Fatalf("checkpoint from unknown root displayed as %q", got)
+	}
+}

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
-	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -172,7 +171,7 @@ func NewCheckpointParentLayer(store *Store, manifest Manifest) (*CheckpointParen
 }
 
 func ensureParentDirs(mem *layeredfs.MemoryParentLayer, qpath layeredfs.QualifiedPath, modTime time.Time) {
-	dir := path.Dir(strings.TrimSpace(qpath.Rel))
+	dir := path.Dir(qpath.Rel)
 	for dir != "." && dir != "/" && dir != "" {
 		anc := layeredfs.QualifiedPath{RootID: qpath.RootID, Rel: dir}
 		if _, ok, _ := mem.Lookup(anc); !ok {

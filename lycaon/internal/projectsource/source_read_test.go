@@ -427,6 +427,10 @@ func TestReadProjectSourceEmptyPath(t *testing.T) {
 		}},
 	}
 	_, err := ReadProjectSource(p, SourceReadRequest{Path: "  "})
+	if !errors.Is(err, ErrSourceNotFound) {
+		t.Fatalf("missing whitespace name: %v", err)
+	}
+	_, err = ReadProjectSource(p, SourceReadRequest{Path: ""})
 	if !errors.Is(err, ErrSourcePathInvalid) {
 		t.Fatalf("err = %v", err)
 	}
