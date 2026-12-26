@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -216,7 +217,7 @@ func TestPreviewAndPromoteLeaveLaterChangesAlone(t *testing.T) {
 }
 
 func TestEachLaneRoundPublishesItsOwnResult(t *testing.T) {
-	for _, mode := range []string{"copy", "mount", "settled", "clean", "inherited", "failed-first", "failed-last", "unreadable", "missing", "null", "duplicate", "offline"} {
+	for _, mode := range []string{"copy", "mount", "settled", "review", "clean", "inherited", "failed-first", "failed-last", "unreadable", "missing", "null", "duplicate", "offline"} {
 		t.Run(mode, func(t *testing.T) {
 			checkLaneResult(t, mode)
 		})
@@ -240,13 +241,14 @@ func checkLaneResult(t *testing.T, mode string) {
 	q.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
 	branches := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches")
 	selector := platform.NewSelector(platform.Config{})
-	if mode != "copy" {
+	if mode != "copy" && mode != "review" {
 		selector = fixtureMountedSelector()
 	}
-	manager := workspace.NewManager(branches, selector, workspace.Filesystem{}).WithRecovery(openFixtureRecovery(t, branches))
+	recovery := openFixtureRecovery(t, branches)
+	manager := workspace.NewManager(branches, selector, workspace.Filesystem{}).WithRecovery(recovery)
 	q.Branches.SetWorkerWorkspaceManager(manager)
 	records := workerrecords.New(sqlDB)
-	q.Branches.SetWorkerLanes(&WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q.reads)})
+	q.Branches.SetWorkerLanes(&WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, Checkpoints: recovery, State: workerlane.NewM14State(q.reads)})
 
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
@@ -254,11 +256,12 @@ func checkLaneResult(t *testing.T, mode string) {
 	})
 	testutil.FailErr(t, "create worker", err)
 
+	child, agent, scope := "child", "implementer", api.TaskScopeModeWrite
 	enqueueAndClaim := func(id string, admit func()) *api.WorkerTask {
 		t.Helper()
-		_, err := q.Enqueue(t.Context(), api.WorkerTask{ID: id, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
-			WorkspacePath: dir, WorkspaceRootID: "root-id", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
-			AgentType: "implementer", Prompt: "round " + id, Brief: "round " + id,
+		_, err := q.Enqueue(t.Context(), api.WorkerTask{ID: id, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: child,
+			WorkspacePath: dir, WorkspaceRootID: "root-id", Scope: &api.TaskScope{Mode: scope},
+			AgentType: agent, Prompt: "round " + id, Brief: "round " + id,
 		})
 		testutil.FailErr(t, "enqueue "+id, err)
 		admit()
@@ -276,17 +279,68 @@ func checkLaneResult(t *testing.T, mode string) {
 		_, err := records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "admit-r1"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-r1", ExecutionTarget: "local"})
 		testutil.FailErr(t, "admit r1", err)
 	})
+	poller := NewLocalWorkerPoller(q, q.reads, completeExecutor{}, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	complete := func(task *api.WorkerTask) {
+		t.Helper()
+		poller.execute(t.Context(), task)
+		got, ok, err := q.reads.ReadTask(t.Context(), task.ID)
+		if err != nil || !ok || got.Status != api.WorkerStatusComplete {
+			t.Fatalf("poller completion for %s: %+v, %v", task.ID, got, err)
+		}
+	}
+	if mode == "review" {
+		ctx := t.Context()
+		testutil.FailErr(t, "edit subject", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "main.go"), []byte("package updated\n"), 0o644))
+		complete(r1)
+		_, checkpoint, err := workspace.ReadBranchCheckpoint(r1.WorkspaceRoot)
+		testutil.FailErr(t, "read subject checkpoint", err)
+		names, found, err := records.NamesByJob(ctx, r1.ID)
+		if !found || err != nil {
+			t.Fatalf("read subject result: %v", err)
+		}
+		subject, err := json.Marshal(workerrecords.ReviewSubject{ResultID: names.Handle, WorkerID: w.WorkerID, JobID: r1.ID, CheckpointID: checkpoint})
+		testutil.FailErr(t, "seal subject", err)
+		child, agent, scope = "reader-child", "reviewer", api.TaskScopeModeRead
+		testdbseed.InsertChildSession(t, sqlDB, child, "coord")
+		reader, err := records.CreateWorker(ctx, coord, workerrecords.Op{ID: "reader"}, workerrecords.WorkerSpec{
+			Name: "reader", AgentType: agent, ScopeMode: workerrecords.ScopeRead, ChildSessionID: child,
+		})
+		testutil.FailErr(t, "create reader", err)
+		first := enqueueAndClaim("read-1", func() {
+			_, err := records.AdmitRound(ctx, coord, workerrecords.Op{ID: "first"}, reader.WorkerID, workerrecords.RoundSpec{
+				JobID: "read-1", ExecutionTarget: "local", ReviewSubject: subject,
+			})
+			testutil.FailErr(t, "admit review", err)
+		})
+		complete(first)
+		next := enqueueAndClaim("read-2", func() {
+			_, err := records.StartRound(ctx, coord, workerrecords.Op{ID: "again"}, reader.WorkerID, workerrecords.RoundStart{
+				JobID: "read-2", ExecutionTarget: "local", ReviewSubject: subject, Instruction: "review again",
+			})
+			testutil.FailErr(t, "continue review", err)
+		})
+		if first.WorkspaceRoot == "" || first.WorkspaceRoot != next.WorkspaceRoot || first.WorkspaceRoot == r1.WorkspaceRoot {
+			t.Fatal("review did not reuse its sealed folder")
+		}
+		complete(next)
+		_, err = records.Close(ctx, coord, workerrecords.Op{ID: "close"}, reader.WorkerID, "done")
+		testutil.FailErr(t, "close reader", err)
+		n, err := q.Branches.ReleaseDisposedBranches(ctx)
+		if n != 1 || err != nil {
+			t.Fatalf("review folder not released: %d, %v", n, err)
+		}
+		assertFileHolds(t, filepath.Join(r1.WorkspaceRoot, "main.go"), "package updated\n")
+		return
+	}
 	if mode != "copy" && mode != "mount" && mode != "settled" {
 		ctx := t.Context()
 		finish := func(task *api.WorkerTask, fail bool) {
 			t.Helper()
-			var won bool
-			var err error
-			if fail {
-				won, err = q.Fail(ctx, task, os.ErrInvalid)
-			} else {
-				won, err = q.Complete(ctx, task, api.WorkerResult{Status: "complete"})
+			if !fail {
+				complete(task)
+				return
 			}
+			won, err := q.Fail(ctx, task, os.ErrInvalid)
 			if !won || err != nil {
 				t.Fatalf("settle %s: %v %v", task.ID, won, err)
 			}
