@@ -20,7 +20,7 @@ type moveHarness struct {
 	dir    string
 	docs   *pythonEditorDocsStub
 	tc     tools.ToolContext
-	bridge *editorDocumentsBridge
+	bridge pythondocuments.EditorBridge
 	store  *pythondocuments.HostDocumentStore
 }
 
@@ -93,13 +93,13 @@ func (h *moveHarness) openDoc(rel, text string, absent bool) pythondocuments.Doc
 		doc.BaseSHA256 = pythondocuments.SHA256Hex([]byte(text))
 	}
 	h.docs.docs["r1/"+rel] = doc
-	return pythondocuments.DocumentRevision{
-		RootID:           "r1",
-		EditorDocumentID: doc.ID,
-		EditorRevision:   "1",
-		DiskSHA256:       doc.BaseSHA256,
-		Absent:           absent,
-	}
+	return pythondocuments.RevisionFromEditorDraft("r1", "", pythondocuments.EditorDraft{
+		DocumentID: doc.ID,
+		Revision:   "1",
+		Bytes:      []byte(text),
+		DiskSHA256: doc.BaseSHA256,
+		Absent:     absent,
+	})
 }
 
 type pathSnapshot struct {

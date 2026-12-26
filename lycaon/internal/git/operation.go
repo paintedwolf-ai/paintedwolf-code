@@ -105,11 +105,21 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 	if repo.Root != gitrepo.CanonicalDir(root) {
 		return result, operationRefusal("repository_root_required")
 	}
+	deferBeforeWorktree := (req.Kind == "checkout" && req.Action == "paths") || (req.Kind == "reset" && req.Mode == "hard")
+	var deferredPrepare func(context.Context) error
+	if deferBeforeWorktree && req.BeforeWorktree != nil {
+		deferredPrepare = req.BeforeWorktree
+		req.BeforeWorktree = nil
+	}
 	prepared, err := prepareLeasedOperation(ctx, repo, req)
 	if err != nil {
 		return result, err
 	}
-	defer prepared.close()
+	defer func() {
+		if prepared != nil {
+			prepared.close()
+		}
+	}()
 	result = prepared.result
 	if result.Status == OperationFailed {
 		return result, nil
@@ -117,6 +127,21 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 	if req.Review != nil {
 		if err := req.Review(ctx, prepared.files); err != nil {
 			return result, err
+		}
+	}
+	if deferredPrepare != nil {
+		if err := deferredPrepare(ctx); err != nil {
+			return result, err
+		}
+		prepared.close()
+		prepared = nil
+		prepared, err = prepareLeasedOperation(ctx, repo, req)
+		if err != nil {
+			return result, err
+		}
+		result = prepared.result
+		if result.Status == OperationFailed {
+			return result, nil
 		}
 	}
 	return prepared.apply(ctx, repo)

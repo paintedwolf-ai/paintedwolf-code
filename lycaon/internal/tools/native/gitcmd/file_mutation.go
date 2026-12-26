@@ -85,9 +85,6 @@ func runFileMutation(ctx context.Context, p Prepared, tc tools.ToolContext, dir 
 	var err error
 	operands, err := fileOperands(ctx, p, dir, repo.Root)
 	if err == nil {
-		err = p.prepareWorktree(ctx)
-	}
-	if err == nil {
 		r.indexHash = currentIndexHash(repo)
 		r.index, err = trackedEntries(ctx, p, repo.Root, operands, p.command.spec.Name == "git mv")
 	}
@@ -154,6 +151,9 @@ func (r *fileMutation) reviewContext(expected map[string]trackedEntry, check fun
 			return err
 		}
 		if err := r.tc.ReviewFileChanges(ctx, changes...); err != nil {
+			return err
+		}
+		if err := r.p.prepareWorktree(ctx); err != nil {
 			return err
 		}
 		return verify()

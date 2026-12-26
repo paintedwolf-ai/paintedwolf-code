@@ -53,6 +53,11 @@ func TestAskBeforeSavingUnsavedDraft(t *testing.T) {
 	for _, cmd := range cmds {
 		for _, fk := range fileKinds {
 			for _, outcome := range outcomes {
+				// Refusals on existing unsaved files are covered by the unified
+				// producer table in internal/toolhost/refused_file_changes_test.go.
+				if fk.name == "existing" && outcome != "person_agrees" {
+					continue
+				}
 				t.Run(cmd.name+"_"+fk.name+"_"+outcome, func(t *testing.T) {
 					runAskBeforeSavingCase(t, cmd, fk, outcome)
 				})
