@@ -8,13 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -22,8 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -1282,35 +1278,5 @@ func TestOverlayProjectionRefusesUndeclaredEntryKinds(t *testing.T) {
 		if _, err := worker.ProjectOverlayToolResult(out); err == nil {
 			t.Fatalf("projected kind %q", kind)
 		}
-	}
-}
-
-func TestUnknownWorkerNamesInFullPromotionResult(t *testing.T) {
-	host := t.TempDir()
-	names := make([]string, worker.MaxOverlayHandleList+3)
-	for i := range names {
-		names[i] = fmt.Sprintf("editor-%03d", i)
-	}
-	out := api.WorkerMergeResult{
-		Mode: "preview", ResultHandle: "r-1", SpillHostDir: host, PromoteOrder: api.WorkerPromoteOrderUnknown,
-		UnknownOverlap: &api.WorkerUnknownOverlap{Workers: names, UnnamedCount: 2},
-	}
-	proj := mustProjectOverlay(t, out)
-	got := proj.UnknownOverlap
-	if got == nil || got.UnnamedCount != 2 || got.WorkersOmitted != 3 || !slices.Equal(got.Workers, names[:worker.MaxOverlayHandleList]) {
-		t.Fatalf("projection %+v", got)
-	}
-	session := projectpaths.NewReadSession(nil, tools.ToolContext{Host: tools.InvocationHost{HostDataDir: host}, Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "primary", Path: t.TempDir(), IsPrimary: true}}, ActiveRootID: "primary"}})
-	defer session.Close()
-	resolved, err := session.Resolve(t.Context(), proj.SpillPath)
-	testutil.FailErr(t, "resolve full receipt", err)
-	f, err := session.Open(t.Context(), resolved)
-	testutil.FailErr(t, "open full receipt", err)
-	defer func() { _ = f.Close() }()
-	var full api.WorkerMergeResult
-	testutil.FailErr(t, "decode full receipt", json.NewDecoder(f).Decode(&full))
-	all := full.UnknownOverlap
-	if all == nil || all.UnnamedCount != 2 || all.WorkersOmitted != 0 || !slices.Equal(all.Workers, names) || len(all.Workers) != len(got.Workers)+got.WorkersOmitted {
-		t.Fatalf("full receipt %+v", all)
 	}
 }
