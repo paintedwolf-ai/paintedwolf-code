@@ -2,7 +2,6 @@ package workers
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -520,11 +519,14 @@ func TestPathReservationLeadingSpaceRoundTripThroughRecordsDB(t *testing.T) {
 		return task
 	}
 
-	// Worker A inserts ' foo.go' and reads it back fresh through records.db.
-	insertA := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES (' foo.go')"`)
+	// Worker A inserts ' foo.go' and ' keep.go', reads them back fresh through
+	// records.db, and deletes ' foo.go' using the exact read-back spelling
+	// while keeping ' keep.go' held.
+	insertA := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES (' foo.go'), (' keep.go')"`)
 	readA := commandCall(uuid.NewString(), `sqlite3 -json "$db/records.db" "SELECT path FROM path_reservations ORDER BY path"`)
-	f.scripts.Push("implementer", insertA, readA, delivers("complete", "Worker A reserved and read"))
-	f.start("worker-a", "implementer", "Reserve ' foo.go' and read path_reservations")
+	deleteA := commandCall(uuid.NewString(), `p=$(sqlite3 "$db/records.db" "SELECT path FROM path_reservations WHERE path LIKE '%foo.go'"); sqlite3 "$db/records.db" "DELETE FROM path_reservations WHERE path = '$p'"`)
+	f.scripts.Push("implementer", insertA, readA, deleteA, delivers("complete", "Worker A reserved, read, and released ' foo.go'"))
+	f.start("worker-a", "implementer", "Reserve ' foo.go' and ' keep.go', read path_reservations, and release ' foo.go'")
 	f.drain()
 
 	taskA := latestTask("worker-a")
@@ -536,37 +538,25 @@ func TestPathReservationLeadingSpaceRoundTripThroughRecordsDB(t *testing.T) {
 		Path string `json:"path"`
 	}
 	testutil.FailErr(t, "decode readA json", json.Unmarshal([]byte(readOut.Stdout), &readRows))
-	if len(readRows) != 1 || readRows[0].Path != " foo.go" {
-		t.Fatalf("records.db read back %+v, want single row with path %q", readRows, " foo.go")
+	if len(readRows) != 2 || readRows[0].Path != " foo.go" || readRows[1].Path != " keep.go" {
+		t.Fatalf("records.db read back %+v, want [' foo.go', ' keep.go']", readRows)
+	}
+	deleteOut := f.h.SettledCommandOutcome(t, taskA.ChildSessionID, toolContent(taskA.ChildSessionID, deleteA.ID))
+	if deleteOut.Status != 0 {
+		t.Fatalf("deleteA status = %d, want 0 (%+v)", deleteOut.Status, deleteOut)
 	}
 
-	// While Worker A holds ' foo.go', neighbor 'foo.go' stays free for Worker B.
-	reserveNeighborB := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('foo.go')"`)
-	f.scripts.Push("implementer", reserveNeighborB, delivers("complete", "Worker B reserved foo.go"))
-	f.start("worker-b", "implementer", "Reserve neighbor foo.go")
+	// Worker B can now reserve ' foo.go' (released by A) and neighbor 'keep.go'
+	// (free while A still holds ' keep.go').
+	reserveB := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES (' foo.go'), ('keep.go')"`)
+	f.scripts.Push("implementer", reserveB, delivers("complete", "Worker B reserved ' foo.go' and neighbor keep.go"))
+	f.start("worker-b", "implementer", "Reserve released ' foo.go' and neighbor keep.go")
 	f.drain()
 
 	taskB := latestTask("worker-b")
-	neighborRaw := toolContent(taskB.ChildSessionID, reserveNeighborB.ID)
-	if strings.Contains(neighborRaw, "held by another worker") {
-		t.Fatalf("neighbor foo.go was wrongly blocked by ' foo.go': %s", neighborRaw)
-	}
-
-	// Worker A deletes using the exact spelling read back from records.db.
-	deleteA := commandCall(uuid.NewString(), fmt.Sprintf(`sqlite3 "$db/records.db" "DELETE FROM path_reservations WHERE path = '%s'"`, readRows[0].Path))
-	f.scripts.Push("implementer", deleteA, delivers("complete", "Worker A released"))
-	f.run("instruct_worker", map[string]any{"worker": "worker-a", "instructions": "Release ' foo.go'"})
-	f.drain()
-
-	// Worker B can now reserve ' foo.go' cleanly.
-	reserveSpaceB := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES (' foo.go')"`)
-	f.scripts.Push("implementer", reserveSpaceB, delivers("complete", "Worker B got ' foo.go'"))
-	f.run("instruct_worker", map[string]any{"worker": "worker-b", "instructions": "Reserve ' foo.go'"})
-	f.drain()
-
-	spaceRaw := toolContent(taskB.ChildSessionID, reserveSpaceB.ID)
-	if strings.Contains(spaceRaw, "held by another worker") {
-		t.Fatalf("worker-b could not reserve ' foo.go' after release: %s", spaceRaw)
+	reserveRaw := toolContent(taskB.ChildSessionID, reserveB.ID)
+	if strings.Contains(reserveRaw, "held by another worker") {
+		t.Fatalf("worker-b was blocked on released ' foo.go' or neighbor keep.go: %s", reserveRaw)
 	}
 	held, err := f.h.Boards.Calls.ListActiveReservations(f.ctx, f.sess.ID)
 	testutil.FailErr(t, "list active reservations", err)
@@ -574,8 +564,7 @@ func TestPathReservationLeadingSpaceRoundTripThroughRecordsDB(t *testing.T) {
 	for _, r := range held {
 		gotPaths[r.Path] = r.Agent
 	}
-	latestB := latestTask("worker-b")
-	if gotPaths[" foo.go"] != latestB.ID || gotPaths["foo.go"] != taskB.ID {
-		t.Fatalf("active reservations = %+v, want ' foo.go'=%s and 'foo.go'=%s", gotPaths, latestB.ID, taskB.ID)
+	if gotPaths[" foo.go"] != taskB.ID || gotPaths["keep.go"] != taskB.ID || gotPaths[" keep.go"] != taskA.ID {
+		t.Fatalf("active reservations = %+v, want ' foo.go'=%s, 'keep.go'=%s, ' keep.go'=%s", gotPaths, taskB.ID, taskB.ID, taskA.ID)
 	}
 }
