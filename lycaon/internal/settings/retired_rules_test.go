@@ -252,3 +252,44 @@ func boolLabel(b bool) string {
 	}
 	return "no"
 }
+
+// Each stored retired rule counts once and matches both tool name and what it
+// applies to: adding a second rule for another path/effect or duplicating the
+// same rule is refused.
+func TestStoredRetiredRuleCountsOnceAndMatchesScope(t *testing.T) {
+	// Review rules: stored edit for docs/** lets edit+docs/** be saved once,
+	// but refuses edit+src/** beside it and refuses edit+docs/** twice.
+	reviewPath := filepath.Join(t.TempDir(), "review.yaml")
+	testutil.FailErr(t, "seed review.yaml", os.WriteFile(reviewPath, []byte("review_paths:\n  - path: 'docs/**'\n    tool: edit\n"), 0o600))
+	reviews, err := settings.NewReviewStoreAt(reviewPath)
+	testutil.FailErr(t, "open review store", err)
+	var refusal *settings.RetiredRuleError
+	if err := reviews.PutGlobal(settings.ReviewConfig{ReviewPaths: []settings.ContentReviewRule{
+		{Path: "docs/**", Tool: "edit"},
+		{Path: "src/**", Tool: "edit"},
+	}}); !errors.As(err, &refusal) || refusal.Tool != "edit" {
+		t.Fatalf("second review rule on another path = %v, want RetiredRuleError(edit)", err)
+	}
+	if err := reviews.PutGlobal(settings.ReviewConfig{ReviewPaths: []settings.ContentReviewRule{
+		{Path: "docs/**", Tool: "edit"},
+		{Path: "docs/**", Tool: "edit"},
+	}}); !errors.As(err, &refusal) || refusal.Tool != "edit" {
+		t.Fatalf("duplicate review rule = %v, want RetiredRuleError(edit)", err)
+	}
+
+	// Approval rules: stored deny delete lets deny delete be saved once,
+	// but refuses ask delete beside it and refuses deny delete twice.
+	approvals := approvalStoreWithRule(t, "delete", "deny")
+	if err := approvals.PutGlobal(settings.ApprovalConfig{Rules: []settings.ApprovalRule{
+		{Category: settings.ApprovalCategoryTool, Pattern: "delete", Effect: settings.ApprovalEffectDeny},
+		{Category: settings.ApprovalCategoryTool, Pattern: "delete", Effect: settings.ApprovalEffectAsk},
+	}}); !errors.As(err, &refusal) || refusal.Tool != "delete" {
+		t.Fatalf("second approval rule with different effect = %v, want RetiredRuleError(delete)", err)
+	}
+	if err := approvals.PutGlobal(settings.ApprovalConfig{Rules: []settings.ApprovalRule{
+		{Category: settings.ApprovalCategoryTool, Pattern: "delete", Effect: settings.ApprovalEffectDeny},
+		{Category: settings.ApprovalCategoryTool, Pattern: "delete", Effect: settings.ApprovalEffectDeny},
+	}}); !errors.As(err, &refusal) || refusal.Tool != "delete" {
+		t.Fatalf("duplicate approval rule = %v, want RetiredRuleError(delete)", err)
+	}
+}

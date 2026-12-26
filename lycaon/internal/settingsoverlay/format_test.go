@@ -175,6 +175,26 @@ func TestCreateCurrentFormatNeverModifiesExistingFile(t *testing.T) {
 	if string(raw) != "overlay_format: 2\n" {
 		t.Fatalf("existing overlay.yaml was modified to %q", raw)
 	}
+
+	// File appears after the initial existence check and right before rename:
+	// NoReplace preserves the concurrent file's bytes and returns its state.
+	raced := t.TempDir()
+	testutil.FailErr(t, "mkdir raced overlay", os.MkdirAll(Dir(raced), 0o700))
+	testutil.FailErr(t, "write raced ignores", os.WriteFile(filepath.Join(Dir(raced), BasenameIgnores), []byte("version: 1\n"), 0o600))
+	prevHook := testHookBeforeCreateCommit
+	testHookBeforeCreateCommit = func() error {
+		return os.WriteFile(FormatPath(raced), []byte("overlay_format: 2\n"), 0o600)
+	}
+	t.Cleanup(func() { testHookBeforeCreateCommit = prevHook })
+	var racedErr *FormatError
+	if err := CreateCurrentFormat(raced); !errors.As(err, &racedErr) || racedErr.Fault != FormatFaultTooOldForArtifact || racedErr.Found != 2 {
+		t.Fatalf("CreateCurrentFormat raced = %v, want too_old_for_artifact(found=2)", err)
+	}
+	racedBytes, err := os.ReadFile(FormatPath(raced))
+	testutil.FailErr(t, "read raced overlay.yaml", err)
+	if string(racedBytes) != "overlay_format: 2\n" {
+		t.Fatalf("raced overlay.yaml was clobbered to %q", racedBytes)
+	}
 }
 
 func TestFormatPath(t *testing.T) {

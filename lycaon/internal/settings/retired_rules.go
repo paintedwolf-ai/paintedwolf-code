@@ -31,13 +31,28 @@ func (e *RetiredRuleError) Error() string {
 	return fmt.Sprintf("%q is no longer a tool; use %s", e.Tool, strings.Join(e.Use, " or "))
 }
 
-// refuseNewRetiredRules refuses the first name in next that names a retired
-// tool and is not in stored already. A stored rule keeps protecting, so saving
-// it again beside other changes is allowed.
-func refuseNewRetiredRules(next, stored []string) error {
-	for i, raw := range next {
-		name := strings.TrimSpace(raw)
-		if name == "" || name == ToolClassWrite || slices.Contains(stored, name) {
+type retiredRuleEntry struct {
+	tool  string
+	scope string
+}
+
+// refuseNewRetiredRules refuses the first entry in next that names a retired
+// tool beyond the exact stored rules already present in this layer. Each stored
+// rule counts once and must match both tool name and what it applies to.
+func refuseNewRetiredRules(next, stored []retiredRuleEntry) error {
+	remaining := make(map[retiredRuleEntry]int, len(stored))
+	for _, entry := range stored {
+		if entry.tool != "" {
+			remaining[entry]++
+		}
+	}
+	for i, entry := range next {
+		name := entry.tool
+		if name == "" || name == ToolClassWrite {
+			continue
+		}
+		if remaining[entry] > 0 {
+			remaining[entry]--
 			continue
 		}
 		retirement, retired := toolcontract.Retired(name)
@@ -59,20 +74,20 @@ func refuseNewRetiredRules(next, stored []string) error {
 	return nil
 }
 
-func approvalRuleTools(rules []ApprovalRule) []string {
-	names := make([]string, len(rules))
+func approvalRuleTools(rules []ApprovalRule) []retiredRuleEntry {
+	entries := make([]retiredRuleEntry, len(rules))
 	for i, rule := range rules {
 		if rule.Category == ApprovalCategoryTool {
-			names[i] = strings.TrimSpace(rule.Pattern)
+			entries[i] = retiredRuleEntry{tool: strings.TrimSpace(rule.Pattern), scope: strings.TrimSpace(string(rule.Effect))}
 		}
 	}
-	return names
+	return entries
 }
 
-func reviewRuleTools(rules []ContentReviewRule) []string {
-	names := make([]string, len(rules))
+func reviewRuleTools(rules []ContentReviewRule) []retiredRuleEntry {
+	entries := make([]retiredRuleEntry, len(rules))
 	for i, rule := range rules {
-		names[i] = strings.TrimSpace(rule.Tool)
+		entries[i] = retiredRuleEntry{tool: strings.TrimSpace(rule.Tool), scope: strings.TrimSpace(rule.Path)}
 	}
-	return names
+	return entries
 }

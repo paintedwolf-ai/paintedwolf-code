@@ -12,10 +12,14 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// testHookBeforeCreateCommit is nil in production; tests use it to race a
+// concurrent file creation immediately before the atomic NoReplace rename.
+var testHookBeforeCreateCommit func() error
+
 // CreateCurrentFormat creates the missing format marker with MaxFormat.
-// Unlike EnsureCurrentFormat, it never modifies an existing file: if the marker
-// already exists (or appears before commit), nothing is written and CheckFormat
-// reports its present state.
+// Unlike EnsureCurrentFormat, it never modifies an existing file: NoReplace
+// refuses to clobber a file that appears before rename, and CheckFormat
+// reports the file's present state.
 func CreateCurrentFormat(root string) error {
 	root = strings.TrimSpace(root)
 	if root == "" {
@@ -42,23 +46,16 @@ func CreateCurrentFormat(root string) error {
 	if err := encoder.Close(); err != nil {
 		return err
 	}
-	errAlreadyExists := errors.New("overlay format already exists")
-	_, err = fseffect.Replace(fseffect.ReplaceRequest{
+	req := fseffect.ReplaceRequest{
 		Location: fseffect.Location{Root: root, Rel: Rel(FormatFileName)}, Source: &body,
-		Mode: 0o644, PreserveMode: true, DirMode: 0o750,
-		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
-			file, openErr := target.Open()
-			if errors.Is(openErr, os.ErrNotExist) {
-				return nil
-			}
-			if openErr == nil {
-				_ = file.Close()
-				return errAlreadyExists
-			}
-			return openErr
-		},
-	})
-	if errors.Is(err, errAlreadyExists) {
+		Mode: 0o644, PreserveMode: true, DirMode: 0o750, NoReplace: true,
+	}
+	if testHookBeforeCreateCommit != nil {
+		hook := testHookBeforeCreateCommit
+		req.BeforeCommit = func(fseffect.Target, fseffect.Result) error { return hook() }
+	}
+	_, err = fseffect.Replace(req)
+	if errors.Is(err, os.ErrExist) {
 		return CheckFormat(root)
 	}
 	if err != nil {
