@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -67,6 +68,12 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 		// later pipeline's mark can never be removed by our deferred cleanup.
 		releaseMark()
 		if runErr != nil && runCtx.Err() == nil {
+			if _, notRunnable := runstate.IsNotRunnable(runErr); notRunnable {
+				if current, getErr := s.Runs.Runs.Get(runCtx, run.ID); getErr == nil && current != nil && current.Status == wire.WorkflowRunStatusRunning {
+					s.StartOrchestratedTopologyForRun(runCtx, sessionID, current)
+				}
+				return
+			}
 			slog.ErrorContext(runCtx, "topology settlement failed", "workflow_run_id", run.ID, "err", runErr)
 			if fromPhase, isAdvanceErr := orchestration.AdvancePhaseErrorFrom(runErr); isAdvanceErr {
 				current, getErr := s.Runs.Runs.Get(runCtx, run.ID)

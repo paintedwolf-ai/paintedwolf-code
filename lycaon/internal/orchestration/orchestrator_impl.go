@@ -170,7 +170,7 @@ func (o *OrchestratorImpl) Run(ctx context.Context, req RunRequest) (*RunResult,
 	case TopologyPipeline:
 		result, err = o.runPipeline(ctx, resolved, wfRun)
 	case TopologySupervisor:
-		result, err = o.runSupervisor(ctx, resolved)
+		result, err = o.runSupervisor(ctx, resolved, wfRun)
 	case TopologyFanOut:
 		result, err = o.runFanOut(ctx, resolved, wfRun)
 	case TopologyPack:
@@ -188,12 +188,27 @@ func (o *OrchestratorImpl) Run(ctx context.Context, req RunRequest) (*RunResult,
 	return result, nil
 }
 
+func isNotRunnableError(err error) bool {
+	var coded interface{ NoticeCode() api.NoticeCode }
+	return errors.As(err, &coded) && coded.NoticeCode() == api.NoticeCodeWorkflowNotRunnable
+}
+
 func (o *OrchestratorImpl) settleRunFailure(ctx context.Context, wf *workflowRunContext, phase string, runErr error) error {
 	if runErr == nil || wf == nil || o.workflows == nil || errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
 		return runErr
 	}
 	if IsAdvancePhaseError(runErr) {
 		return runErr
+	}
+	if isNotRunnableError(runErr) {
+		return runErr
+	}
+	if o.workflows.Policy != nil {
+		if policyErr := o.workflows.Policy.AssertRunnable(ctx, wf.runID); policyErr != nil {
+			if isNotRunnableError(policyErr) {
+				return policyErr
+			}
+		}
 	}
 	if _, err := o.workflows.Controls.Fail(ctx, wf.runID, workflowFailureFor(runErr, phase)); err != nil {
 		return errors.Join(runErr, fmt.Errorf("settle workflow failure: %w", err))
