@@ -242,13 +242,10 @@ controls:
 						if reentered.Load() {
 							visitTag = "visit-2"
 						}
-						// Dispatch first so the worker has an admitted round and is actually running.
+						// Dispatch and claim first so the worker has an admitted round and is actually running.
 						unit, err := topoRuntime.DispatchUnit(dCtx, batchID, unitID, binding)
 						if err != nil {
 							return nil, err
-						}
-						if timing == "while_running" && visitTag == "visit-1" {
-							triggerReentry()
 						}
 						task, ok := tasks.Get(unit.JobID)
 						if !ok || task == nil {
@@ -261,6 +258,9 @@ controls:
 						})
 						if err != nil {
 							return nil, err
+						}
+						if timing == "while_running" && visitTag == "visit-1" {
+							triggerReentry()
 						}
 						if claimed != nil {
 							_, _ = queue.Complete(ctx, claimed, wire.WorkerResult{
