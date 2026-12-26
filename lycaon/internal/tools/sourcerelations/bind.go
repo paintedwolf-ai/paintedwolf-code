@@ -80,7 +80,7 @@ func (b *rootBinder) label() string {
 func VersionPath(version, label, rel string) string {
 	version = strings.TrimSpace(version)
 	label = strings.TrimSpace(label)
-	rel = strings.TrimPrefix(path.Clean("/"+strings.TrimSpace(rel)), "/")
+	rel = strings.TrimPrefix(path.Clean("/"+rel), "/")
 	if version == "" || label == "" || rel == "" || rel == "." {
 		return ""
 	}
@@ -95,11 +95,34 @@ type VersionRef struct {
 	Display string
 }
 
+// OutputRel returns the canonical relative path inside @output for this version reference.
+func (r VersionRef) OutputRel() string {
+	return path.Join("versions", r.Version, r.Label, r.RelPath)
+}
+
 // ParseVersionPath parses a relative path inside @output (starting with "versions/").
-// Returns ok=false for paths outside versions/ or malformed segments.
+// Returns ok=false for paths outside versions/, paths that climb out of versions/,
+// or malformed segments. File names are preserved verbatim without trimming spaces.
 func ParseVersionPath(outputRel string) (VersionRef, bool) {
-	clean := path.Clean("/" + strings.TrimSpace(outputRel))
-	clean = strings.TrimPrefix(clean, "/")
+	raw := strings.TrimPrefix(outputRel, "/")
+	if !strings.HasPrefix(raw, "versions/") {
+		return VersionRef{}, false
+	}
+	depth := 0
+	for _, seg := range strings.Split(strings.TrimPrefix(raw, "versions/"), "/") {
+		switch seg {
+		case "", ".":
+			continue
+		case "..":
+			depth--
+			if depth < 0 {
+				return VersionRef{}, false
+			}
+		default:
+			depth++
+		}
+	}
+	clean := path.Clean(raw)
 	rest, ok := strings.CutPrefix(clean, "versions/")
 	if !ok || rest == "" {
 		return VersionRef{}, false

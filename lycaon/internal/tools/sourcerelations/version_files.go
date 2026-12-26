@@ -315,10 +315,11 @@ func StageExternalVersionArgs(
 	}
 
 	for i := 1; i < len(argv); i++ {
-		rel, ok := extractOutputVersionRel(cleanOutput, argv[i])
+		ref, ok := extractOutputVersionRef(cleanOutput, argv[i])
 		if !ok {
 			continue
 		}
+		canonicalRel := ref.OutputRel()
 		if !authResolved {
 			auth = ResolveVersionAuthority(ctx, boundary, tctx)
 			authResolved = true
@@ -336,13 +337,13 @@ func StageExternalVersionArgs(
 			stageDir = dir
 			stageIdentity = id
 		}
-		absStaged, _, err := MaterializeVersionFile(ctx, tctx, auth, stageDir, rel)
+		absStaged, _, err := MaterializeVersionFile(ctx, tctx, auth, stageDir, canonicalRel)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				if rewritten == nil {
 					rewritten = append([]string(nil), argv...)
 				}
-				rewritten[i] = filepath.Join(stageDir, filepath.FromSlash(rel))
+				rewritten[i] = filepath.Join(stageDir, filepath.FromSlash(canonicalRel))
 				continue
 			}
 			cleanupStage()
@@ -359,25 +360,18 @@ func StageExternalVersionArgs(
 	return rewritten, cleanupStage, nil
 }
 
-func extractOutputVersionRel(cleanOutputDir, arg string) (string, bool) {
+func extractOutputVersionRef(cleanOutputDir, arg string) (VersionRef, bool) {
 	if area, rel, ok := projectroot.SessionAddress(arg); ok && area == projectroot.VirtualOutputLabel {
-		if strings.HasPrefix(rel, "versions/") {
-			return rel, true
-		}
-		return "", false
+		return ParseVersionPath(rel)
 	}
 	if !filepath.IsAbs(arg) {
-		return "", false
+		return VersionRef{}, false
 	}
 	rel, err := filepath.Rel(cleanOutputDir, filepath.Clean(arg))
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", false
+		return VersionRef{}, false
 	}
-	slash := filepath.ToSlash(rel)
-	if strings.HasPrefix(slash, "versions/") {
-		return slash, true
-	}
-	return "", false
+	return ParseVersionPath(filepath.ToSlash(rel))
 }
 
 // findVisibleRootByLabel finds the root a version path names, spelled as
