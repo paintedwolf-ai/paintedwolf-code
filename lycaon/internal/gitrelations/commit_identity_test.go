@@ -37,23 +37,39 @@ func TestCommitFilesUseCommitIdentityAndFirstParent(t *testing.T) {
 	git("tag", "-a", "snapshot", "-m", "snapshot", "HEAD^{tree}")
 	git("branch", "unrelated", git("commit-tree", "HEAD^{tree}", "-m", "another root"))
 
+	git("init", "module")
+	runGitFixture(t, filepath.Join(dir, "module"), "commit", "--allow-empty", "-m", "new module head")
+	git("mv", "start", "renamed")
 	paths := map[string]string{root: "start", side: "module", main: "other", merge: "module"}
 	for _, mode := range []string{"default", "off", "combined"} {
 		t.Run(mode, func(t *testing.T) {
 			if mode != "default" {
 				runGitFixture(t, dir, "config", "log.showRoot", "false")
+				runGitFixture(t, dir, "config", "diff.renames", "false")
+				if mode == "combined" {
+					runGitFixture(t, dir, "config", "status.renames", "false")
+				}
 				runGitFixture(t, dir, "config", "log.diffMerges", mode)
 				runGitFixture(t, dir, "config", "diff.ignoreSubmodules", "all")
 				runGitFixture(t, dir, "config", "i18n.logOutputEncoding", "ISO-8859-1")
 			}
-			checkCommitFiles(t, dir, paths, root)
+			r := gitrelations.NewReader(gitrelations.Config{RootID: "repo", RootDir: dir})
+			checkCommitFiles(t, r, paths, root)
+			rows, gaps, err := r.Status(t.Context(), recordrelations.Request{})
+			testutil.FailErr(t, "status", err)
+			want := []recordrelations.GitStatusRow{
+				{RootId: "repo", Path: "module", WorktreeStatus: "M"},
+				{RootId: "repo", Path: "renamed", IndexStatus: "R"},
+			}
+			if len(gaps) > 0 || !reflect.DeepEqual(rows, want) {
+				t.Errorf("status = %+v with gaps %+v, want %+v", rows, gaps, want)
+			}
 		})
 	}
 }
 
-func checkCommitFiles(t *testing.T, dir string, paths map[string]string, root string) {
+func checkCommitFiles(t *testing.T, r *gitrelations.Reader, paths map[string]string, root string) {
 	t.Helper()
-	r := gitrelations.NewReader(gitrelations.Config{RootID: "repo", RootDir: dir})
 	ctx := recordrelations.WithStatementScope(t.Context())
 	commits, gaps, err := r.Commits(ctx, recordrelations.Request{})
 	testutil.FailErr(t, "history", err)
