@@ -80,14 +80,15 @@ func newLayeredWorkerFixture(t *testing.T, selector *adapter.Selector) *layeredW
 	t.Helper()
 	source, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve source", err)
-	return layeredWorkerAt(t, selector, source, workspace.Filesystem{})
+	f := layeredWorkerAt(t, selector, source, workspace.Filesystem{})
+	gittest.InitCommit(t, source, "initial")
+	return f
 }
 
 func layeredWorkerAt(t *testing.T, selector *adapter.Selector, source string, filesystem workspace.Filesystem) *layeredWorkerFixture {
 	t.Helper()
 	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(source, "main.go"), []byte("package main\n"), 0o644))
 	testutil.FailErr(t, "write removable source", os.WriteFile(filepath.Join(source, "gone.go"), []byte("package gone\n"), 0o644))
-	gittest.InitCommit(t, source, "initial")
 	sqlDB := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "root-id", source)
 	branches := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches")

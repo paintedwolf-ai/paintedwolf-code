@@ -404,15 +404,7 @@ func (s *MergeService) teardownBranch(ctx context.Context, jobID string) {
 	if s.Store == nil {
 		return
 	}
-	err := s.Store.ReleaseDisposedBranch(ctx, jobID, func(root string) error {
-		if s.Workspace == nil {
-			return nil
-		}
-		if err := session.ClearWorkspaceCheckpointMarkForRoot(root); err != nil {
-			return err
-		}
-		return s.Workspace.DestroyWorkerWorkspace(ctx, &workspace.Binding{ID: jobID, Root: root})
-	})
+	err := s.Store.ReleaseDisposedBranch(ctx, jobID, removeWorkerFolder(ctx, s.Workspace, jobID))
 	if err != nil {
 		slog.WarnContext(ctx, "worker folder cleanup deferred", "job_id", jobID, "err", err)
 	}

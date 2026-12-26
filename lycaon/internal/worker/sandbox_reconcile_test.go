@@ -130,6 +130,12 @@ func TestRejectClearedWorker(t *testing.T) {
 			if _, err := os.Lstat(root); !os.IsNotExist(err) {
 				t.Fatalf("cleared folder: %v", err)
 			}
+			coord, err := f.manager.CheckpointCoordinator()
+			testutil.FailErr(t, "open recovery store", err)
+			before, err := coord.LoadWorkerJournal(task.ID)
+			if err != nil || before.LastPublishedCheckpointID == "" {
+				t.Fatalf("sealed journal=%+v err=%v", before, err)
+			}
 			if volume != nil {
 				if enginepaths.WorkerPlacementFolderOf(root) == "" {
 					t.Fatal("worker not placed with project")
@@ -146,6 +152,7 @@ func TestRejectClearedWorker(t *testing.T) {
 			restart := func(wantOwner bool) {
 				t.Helper()
 				b := NewSQLServices(f.db, 1).Queue.Branches
+				b.SetWorkerWorkspaceManager(f.manager)
 				testutil.FailErr(t, "resume releases", b.ReleaseDisposedBranches(ctx))
 				names, err := workerrecords.New(f.db).ReferencedBranchNames(ctx)
 				testutil.FailErr(t, "read owners", err)
@@ -161,10 +168,21 @@ func TestRejectClearedWorker(t *testing.T) {
 				}
 			}
 			restart(scenario == "replacement")
+			after, err := coord.LoadWorkerJournal(task.ID)
+			if scenario == "replacement" {
+				if err != nil || after.LastPublishedCheckpointID != before.LastPublishedCheckpointID {
+					t.Fatalf("retained journal=%+v err=%v", after, err)
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("journal after rejection=%+v err=%v", after, err)
+			}
 			_, err = workspace.ReconcileStaleSandboxes(ctx, f.branches, f.source, f.manager.SettleBranchRuntime, workerrecords.New(f.db).ReferencedBranchNames)
 			testutil.FailErr(t, "sweep", err)
 			if scenario == "replacement" {
-				assertFileContent(t, filepath.Join(root, "new"), "unique")
+				body, err := os.ReadFile(filepath.Join(root, "new"))
+				if err != nil || string(body) != "unique" {
+					t.Fatalf("replacement contents=%q err=%v", body, err)
+				}
 			} else if _, err := os.Lstat(dir); !os.IsNotExist(err) {
 				t.Fatalf("metadata after release: %v", err)
 			}

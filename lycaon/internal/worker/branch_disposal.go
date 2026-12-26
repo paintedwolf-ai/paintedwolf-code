@@ -43,6 +43,18 @@ func verifyDisposedTree(ctx context.Context, task *api.WorkerTask) error {
 	return err
 }
 
+func removeWorkerFolder(ctx context.Context, manager WorkerWorkspaceManager, jobID string) func(string) error {
+	if manager == nil {
+		return nil
+	}
+	return func(root string) error {
+		if err := session.ClearWorkspaceCheckpointMarkForRoot(root); err != nil {
+			return err
+		}
+		return manager.DestroyWorkerWorkspace(ctx, &workspace.Binding{ID: jobID, Root: root})
+	}
+}
+
 // ReleaseDisposedBranch keeps the tree locked through verification, the last
 // reference decision and removal. Startup sweeps finish interrupted removals.
 func (s *SQLStore) ReleaseDisposedBranch(ctx context.Context, id string, remove func(string) error) error {
@@ -123,6 +135,9 @@ func (b *BranchService) ReleaseDisposedBranches(ctx context.Context) error {
 			}
 		}
 	}
+	b.mu.Lock()
+	manager := b.workerWorkspace
+	b.mu.Unlock()
 	rows, err := b.store.queries.ListWorkerJobsForBranchRetention(ctx)
 	if err != nil {
 		return err
@@ -136,7 +151,7 @@ func (b *BranchService) ReleaseDisposedBranches(ctx context.Context) error {
 		if !empty && !disposedResult(status) {
 			continue
 		}
-		if err := b.store.releaseBranch(ctx, row.ID, empty, nil); err != nil {
+		if err := b.store.releaseBranch(ctx, row.ID, empty, removeWorkerFolder(ctx, manager, row.ID)); err != nil {
 			workerWorkspaceLog.Warn("keeping worker folder", "job_id", row.ID, "error", err)
 		}
 	}
