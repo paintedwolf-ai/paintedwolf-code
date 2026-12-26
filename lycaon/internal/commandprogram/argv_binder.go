@@ -40,6 +40,17 @@ type Field struct {
 	parts        *[]FieldPart
 	wordIndex    int
 	wordCount    int
+	slicedFrom   string
+	sliceOffset  int
+}
+
+// SlicedPrefix returns the prefix of the original expanded word that was
+// stripped off by SliceFrom, or "" if the field was not sliced.
+func (f Field) SlicedPrefix() string {
+	if f.sliceOffset <= 0 {
+		return ""
+	}
+	return f.slicedFrom[:f.sliceOffset]
 }
 
 // UnsetExpansions returns any unset variable expansions that contributed an
@@ -113,19 +124,42 @@ func (f Field) Parts() []FieldPart {
 }
 
 // SliceFrom returns the suffix of f starting at byte offset, preserving any
-// process-substitution attachments and unset-expansion provenance in the suffix.
+// process-substitution attachments, unset-expansion provenance, and the
+// original word and split point it was cut from.
 func (f Field) SliceFrom(offset int) Field {
 	if offset <= 0 {
 		return f
 	}
+	slicedFrom := f.slicedFrom
+	sliceOffset := f.sliceOffset
+	if slicedFrom == "" {
+		slicedFrom = f.Value
+	}
+	sliceOffset = min(sliceOffset+offset, len(slicedFrom))
 	slicedUnset := unsetPointer(sliceUnsetFrom(f.UnsetExpansions(), offset))
 	if offset >= len(f.Value) {
-		return Field{Value: "", Span: f.Span, unset: slicedUnset, wordIndex: f.wordIndex, wordCount: f.wordCount}
+		return Field{
+			Value:       "",
+			Span:        f.Span,
+			unset:       slicedUnset,
+			wordIndex:   f.wordIndex,
+			wordCount:   f.wordCount,
+			slicedFrom:  slicedFrom,
+			sliceOffset: sliceOffset,
+		}
 	}
 	suffix := f.Value[offset:]
 	parts := f.Parts()
 	if len(parts) == 0 {
-		return Field{Value: suffix, Span: f.Span, unset: slicedUnset, wordIndex: f.wordIndex, wordCount: f.wordCount}
+		return Field{
+			Value:       suffix,
+			Span:        f.Span,
+			unset:       slicedUnset,
+			wordIndex:   f.wordIndex,
+			wordCount:   f.wordCount,
+			slicedFrom:  slicedFrom,
+			sliceOffset: sliceOffset,
+		}
 	}
 	remaining := offset
 	var sliced []FieldPart
@@ -144,6 +178,7 @@ func (f Field) SliceFrom(offset int) Field {
 	out := NewFieldWithParts(suffix, f.Span, sliced)
 	out.unset = slicedUnset
 	out.wordIndex, out.wordCount = f.wordIndex, f.wordCount
+	out.slicedFrom, out.sliceOffset = slicedFrom, sliceOffset
 	return out
 }
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // ResumeGap is why an interrupted program has no resume command.
@@ -347,9 +348,13 @@ func (e *evaluation) restateAll(held []*heldWords, stmt commandsurface.Statement
 			if at < 0 {
 				return nil, ResumeGapPosition
 			}
-			option, ok := attachedOption(words[at], field.Value)
-			if !ok {
-				return nil, ResumeGapWordForm
+			option := ""
+			if prefix := field.SlicedPrefix(); prefix != "" {
+				quoted, err := syntax.Quote(prefix, syntax.LangBash)
+				if err != nil {
+					return nil, ResumeGapWordForm
+				}
+				option = quoted
 			}
 			count, idx := field.wordCount, field.wordIndex
 			if count <= 0 {
@@ -393,16 +398,6 @@ func (e *evaluation) restateAll(held []*heldWords, stmt commandsurface.Statement
 		edits = append(edits, sourceEdit{span: span, parts: parts})
 	}
 	return edits, ""
-}
-
-// attachedOption is the option a word gives together with its value, as in -t5.
-func attachedOption(word commandsurface.DeferredWord, value string) (string, bool) {
-	if text, literal := commandsurface.StaticWordText(word); literal {
-		option, ok := strings.CutSuffix(text, value)
-		return option, ok
-	}
-	literal, ok := word.Parts[0].(commandsurface.LiteralPart)
-	return "", !ok || !strings.HasPrefix(literal.Value, "-")
 }
 
 // onceRunWords lists the words of the commands s runs at most once and with

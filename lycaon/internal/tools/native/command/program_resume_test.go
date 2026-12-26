@@ -283,7 +283,7 @@ func TestInterruptedProgramStatesWhyItCannotResume(t *testing.T) {
 		`sleep 900 & timeout 600 wait`:                                     commandprogram.ResumeGapState,
 		`args='900 sleep'; timeout $args 600`:                              commandprogram.ResumeGapWordForm,
 		`args='900 sleep 600'; timeout $args`:                              commandprogram.ResumeGapWordForm,
-		`n=600; sleep 900 | read -t$n v`:                                   commandprogram.ResumeGapWordForm,
+		`args='-t 600'; sleep 900 | read $args v`:                          commandprogram.ResumeGapWordForm,
 		`sleep 900 & sleep 600; false && { sleep 1 & }; echo "$!"`:         commandprogram.ResumeGapState,
 		`sleep 900 & sleep 600; if false; then sleep 1 & fi; wait $!`:      commandprogram.ResumeGapState,
 		`sleep 900 & sleep 600; (sleep 1 &); wait $!`:                      commandprogram.ResumeGapState,
@@ -502,6 +502,133 @@ func TestGeneratedJobProgramsResumeOrRefuseSafely(t *testing.T) {
 			if strings.Contains(end, "wait") || strings.Contains(end, "$!") {
 				if lost := f.lost(t, parked, kept); lost == nil || lost.Command != "" {
 					t.Fatalf("%q after restart returned command %+v, want unavailable", source, lost)
+				}
+			}
+		})
+	}
+}
+
+type recordedBind struct {
+	command string
+	bound   commandprogram.BoundArgv
+}
+
+type recordingBinder struct {
+	inner commandprogram.ArgvBinder
+	mu    sync.Mutex
+	binds []recordedBind
+}
+
+func (b *recordingBinder) Bind(spec toolcontract.CommandSpecification, argv commandprogram.Fields) (commandprogram.BoundArgv, error) {
+	bound, err := b.inner.Bind(spec, argv)
+	if err == nil {
+		b.mu.Lock()
+		b.binds = append(b.binds, recordedBind{command: spec.Name, bound: bound})
+		b.mu.Unlock()
+	}
+	return bound, err
+}
+
+func (b *recordingBinder) last(command string) (commandprogram.BoundArgv, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for i := len(b.binds) - 1; i >= 0; i-- {
+		if b.binds[i].command == command {
+			return b.binds[i].bound, true
+		}
+	}
+	return commandprogram.BoundArgv{}, false
+}
+
+// Across option/value forms (separate, attached, one variable, two variables,
+// quoted/unquoted, clustered flags, and bare duration), the continuation either
+// binds to the same options and names with only the time updated, or is refused
+// with a reason.
+func TestRestatedWaitOptionMatchesThroughBinder(t *testing.T) {
+	cases := []struct {
+		name      string
+		source    string
+		targetCmd string
+		wantTime  string
+	}{
+		{"separate", `sleep 900 | read -t 600 v`, "read", "500"},
+		{"attached", `sleep 900 | read -t600 v`, "read", "500"},
+		{"one_var_quoted", `opt=-t600; sleep 900 | read "$opt" v`, "read", "500"},
+		{"one_var_unquoted", `opt=-t600; sleep 900 | read $opt v`, "read", "500"},
+		{"one_var_split_unquoted", `opt='-t 600'; sleep 900 | read $opt v`, "read", "500"},
+		{"two_vars_attached_quoted", `a=-t; b=600; sleep 900 | read "$a$b" v`, "read", "500"},
+		{"two_vars_attached_unquoted", `a=-t; b=600; sleep 900 | read $a$b v`, "read", "500"},
+		{"literal_plus_var_unquoted", `n=600; sleep 900 | read -t$n v`, "read", "500"},
+		{"literal_plus_var_quoted", `n=600; sleep 900 | read -t"$n" v`, "read", "500"},
+		{"two_vars_separate_quoted", `a=-t; b=600; sleep 900 | read "$a" "$b" v`, "read", "500"},
+		{"two_vars_separate_unquoted", `a=-t; b=600; sleep 900 | read $a $b v`, "read", "500"},
+		{"clustered_literal", `sleep 900 | read -rt600 v`, "read", "500"},
+		{"clustered_one_var_quoted", `opt=-rt600; sleep 900 | read "$opt" v`, "read", "500"},
+		{"clustered_one_var_unquoted", `opt=-rt600; sleep 900 | read $opt v`, "read", "500"},
+		{"clustered_var_value", `n=600; sleep 900 | read -rt"$n" v`, "read", "500"},
+		{"bare_number", `sleep 600`, "sleep", "500s"},
+		{"bare_number_var_quoted", `n=600; sleep "$n"`, "sleep", "500s"},
+		{"bare_number_var_unquoted", `n=600; sleep $n`, "sleep", "500s"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bindRun := func(source, cwd string) (*resumeFixture, *recordedPark, *recordingBinder) {
+				f := newResumeFixture(t)
+				rec := &recordingBinder{}
+				prev := f.Runtime.Evaluate
+				f.Runtime.Evaluate = func(ctx context.Context, plan commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
+					rec.inner = ports.Binder
+					ports.Binder = rec
+					return prev(ctx, plan, ports)
+				}
+				parked, _ := f.parkIn(t, source, cwd)
+				return f, parked, rec
+			}
+
+			origFix, origParked, origRec := bindRun(tc.source, "")
+			origFix.clock.Advance(100 * time.Second)
+			outcome := decodeOutcome(t, origParked.park.Interrupt(t.Context()))
+			if outcome.Resume == nil {
+				t.Fatalf("%q: nil resume", tc.source)
+			}
+			if outcome.Resume.Command == "" {
+				if outcome.Resume.Unavailable == "" {
+					t.Fatalf("%q: empty command without unavailable reason", tc.source)
+				}
+				return
+			}
+			origBound, ok := origRec.last(tc.targetCmd)
+			if !ok {
+				t.Fatalf("%q: did not record bind for %s", tc.source, tc.targetCmd)
+			}
+
+			contFix, contParked, contRec := bindRun(outcome.Resume.Command, outcome.Resume.Cwd)
+			_ = contParked.park.Interrupt(t.Context())
+			_ = contFix
+			contBound, ok := contRec.last(tc.targetCmd)
+			if !ok {
+				t.Fatalf("%q -> %q: continuation did not bind %s", tc.source, outcome.Resume.Command, tc.targetCmd)
+			}
+
+			if tc.targetCmd == "read" {
+				_, origRaw := origBound.Last("-r")
+				_, contRaw := contBound.Last("-r")
+				if origRaw != contRaw {
+					t.Fatalf("%q -> %q: -r mismatch: got %v, want %v", tc.source, outcome.Resume.Command, contRaw, origRaw)
+				}
+				contT, ok := contBound.Last("-t")
+				if !ok || len(contT.Values) != 1 || contT.Values[0].Value != tc.wantTime {
+					t.Fatalf("%q -> %q: -t = (%+v, %v), want %q", tc.source, outcome.Resume.Command, contT, ok, tc.wantTime)
+				}
+				origOps := origBound.Operands().Values()
+				contOps := contBound.Operands().Values()
+				if !slices.Equal(origOps, contOps) {
+					t.Fatalf("%q -> %q: operands = %v, want %v", tc.source, outcome.Resume.Command, contOps, origOps)
+				}
+			} else {
+				contOps := contBound.Operands().Values()
+				if !slices.Equal(contOps, []string{tc.wantTime}) {
+					t.Fatalf("%q -> %q: sleep operands = %v, want [%s]", tc.source, outcome.Resume.Command, contOps, tc.wantTime)
 				}
 			}
 		})
