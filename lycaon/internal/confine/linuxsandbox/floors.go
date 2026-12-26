@@ -34,8 +34,10 @@ type creationFloors struct {
 	// their folded path.
 	protected map[string]bool
 	// above are the folded names whose entry leads to a protected location.
-	above  map[string]bool
-	pinned []string
+	above map[string]bool
+	// folders are the folded HeldFolders pinned against rename and unlink.
+	folders map[string]bool
+	pinned  []string
 	// names are basenames protected at any depth below a directory.
 	names []NamedFloor
 	// grants are approved writes beneath a protected location, folded.
@@ -51,6 +53,7 @@ func newCreationFloors(fs Filesystem) creationFloors {
 		pinned:     fs.PinnedAncestors,
 		protected:  map[string]bool{},
 		above:      map[string]bool{},
+		folders:    map[string]bool{},
 	}
 	for _, p := range slices.Concat(fs.ReadOnly, fs.Hidden, fs.HeldNames) {
 		p = foldPath(p)
@@ -68,7 +71,12 @@ func newCreationFloors(fs Filesystem) creationFloors {
 		}
 	}
 	for _, p := range fs.HeldFolders {
-		f.above[foldPath(p)] = true
+		fp := foldPath(p)
+		if !filepath.IsAbs(fp) {
+			continue
+		}
+		f.above[fp] = true
+		f.folders[fp] = true
 	}
 	for _, n := range fs.ReadOnlyNames {
 		f.names = append(f.names, NamedFloor{Below: foldPath(n.Below), Name: foldName(n.Name)})
@@ -134,6 +142,11 @@ func (f creationFloors) refuses(kind creation, path string) bool {
 		if filepath.Base(path) == n.Name && path != n.Below && atOrUnder(path, n.Below) && !slices.Contains(f.grants, path) {
 			return true
 		}
+	}
+	// At a held ancestor folder, moving or unlinking it would move a protected
+	// location away unreviewed.
+	if kind == renameSource && f.folders[path] {
+		return true
 	}
 	// Above a protected location the entry would place whatever it holds or
 	// leads to there, unreviewed.

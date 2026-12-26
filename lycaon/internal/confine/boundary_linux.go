@@ -381,6 +381,11 @@ func compileFilesystemPlan(rules FilesystemRules) (linuxsandbox.Filesystem, erro
 			}
 		case opUnlink:
 			for _, match := range rule.matches {
+				if match.layer == FloorAgentPolicy {
+					// Policy lookup folders are held by HeldFolders without bind mounts
+					// so symlinks or absent ancestors never fail mount setup.
+					continue
+				}
 				pc.fs.PinnedAncestors = append(pc.fs.PinnedAncestors, match.literal)
 			}
 		case opCreate:
