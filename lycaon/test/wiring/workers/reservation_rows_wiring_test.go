@@ -509,6 +509,16 @@ func TestPathReservationLeadingSpaceRoundTripThroughRecordsDB(t *testing.T) {
 		t.Fatalf("missing tool result for call %s in session %s", callID, sessionID)
 		return ""
 	}
+	latestTask := func(worker string) *api.WorkerTask {
+		rounds := f.worker(worker).Rounds
+		jobID := rounds[len(rounds)-1].JobID
+		task, found, err := f.h.Workers.Tasks.ReadTask(f.ctx, jobID)
+		testutil.FailErr(t, "read task "+jobID, err)
+		if !found {
+			t.Fatalf("task %s not found", jobID)
+		}
+		return task
+	}
 
 	// Worker A inserts ' foo.go' and reads it back fresh through records.db.
 	insertA := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES (' foo.go')"`)
@@ -522,7 +532,7 @@ func TestPathReservationLeadingSpaceRoundTripThroughRecordsDB(t *testing.T) {
 	})
 	f.drain()
 
-	taskA := f.latestTask("worker-a")
+	taskA := latestTask("worker-a")
 	readOut := f.h.SettledCommandOutcome(t, taskA.ChildSessionID, toolContent(taskA.ChildSessionID, readA.ID))
 	if readOut.Status != 0 {
 		t.Fatalf("readA status = %d, want 0 (%+v)", readOut.Status, readOut)
@@ -546,7 +556,7 @@ func TestPathReservationLeadingSpaceRoundTripThroughRecordsDB(t *testing.T) {
 	})
 	f.drain()
 
-	taskB := f.latestTask("worker-b")
+	taskB := latestTask("worker-b")
 	neighborRaw := toolContent(taskB.ChildSessionID, reserveNeighborB.ID)
 	if strings.Contains(neighborRaw, "held by another worker") {
 		t.Fatalf("neighbor foo.go was wrongly blocked by ' foo.go': %s", neighborRaw)
@@ -574,7 +584,7 @@ func TestPathReservationLeadingSpaceRoundTripThroughRecordsDB(t *testing.T) {
 	for _, r := range held {
 		gotPaths[r.Path] = r.Agent
 	}
-	latestB := f.latestTask("worker-b")
+	latestB := latestTask("worker-b")
 	if gotPaths[" foo.go"] != latestB.ID || gotPaths["foo.go"] != taskB.ID {
 		t.Fatalf("active reservations = %+v, want ' foo.go'=%s and 'foo.go'=%s", gotPaths, latestB.ID, taskB.ID)
 	}
