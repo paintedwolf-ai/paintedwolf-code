@@ -440,11 +440,10 @@ func (testCostPricer) EstimateCost(_, _ string, usage cost.TokenUsage) (cost.Cos
 	}, nil
 }
 
-// autoCompleteOrchestrator dispatches legs that complete immediately in mock workspaces.
+// autoCompleteOrchestrator dispatches legs that complete immediately.
 func autoCompleteOrchestrator(deps orchestration.OrchestratorDeps) orchestration.Orchestrator {
 	runtime := deps.Workers.(*workertopology.Runtime)
 	deps.Workers = &autoCompleteTopologyWorkers{TopologyWorkers: runtime, queue: runtime.Queue, tasks: runtime.Tasks}
-	deps.Workspaces = &mockWorkspaceBinder{}
 	return orchestration.NewOrchestratorImpl(deps)
 }
 

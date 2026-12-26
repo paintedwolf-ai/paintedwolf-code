@@ -443,7 +443,7 @@ func TestCanceledRunTakesNoStageResult(t *testing.T) {
 // A cancel is one write: when a part of it fails, the run and its jobs go on.
 func TestCancelThatCannotBeWrittenCancelsNothing(t *testing.T) {
 	f := newCanceledRun(t, 1)
-	unit, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID, nil)
+	unit, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID)
 	testutil.FailErr(t, "dispatch", err)
 	_, err = f.sqlDB.ExecContext(t.Context(), `CREATE TRIGGER refuse_cleanup BEFORE INSERT ON workflow_teardown_operations BEGIN SELECT RAISE(ABORT, 'store unavailable'); END`)
 	testutil.FailErr(t, "break the write", err)
