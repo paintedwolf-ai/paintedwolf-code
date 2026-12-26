@@ -21,23 +21,31 @@ func TestStateSnapshotPendingClassifiesStatStates(t *testing.T) {
 	unreadablePath := filepath.Join(presentPath, "child.png")
 
 	for _, tc := range []struct {
-		name      string
-		path      string
-		wantState string
+		name        string
+		path        string
+		wantPresent bool
+		wantEmpty   bool
+		wantMissing bool
 	}{
-		{"present", presentPath, snapshotFileStatePresent},
-		{"empty", emptyPath, snapshotFileStateEmpty},
-		{"missing", missingPath, snapshotFileStateMissing},
-		{"unreadable_stat_error", unreadablePath, snapshotFileStateUnreadable},
-		{"unreadable_directory", dir, snapshotFileStateUnreadable},
+		{"present", presentPath, true, false, false},
+		{"empty", emptyPath, false, true, false},
+		{"missing", missingPath, false, false, true},
+		{"unreadable_stat_error", unreadablePath, false, false, false},
+		{"unreadable_directory", dir, false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var tctx tools.ToolContext
 			tctx.Effects.Out = &tools.ToolInvocationOut{}
 			stateSnapshotPending(tctx, "APP_SNAPSHOT", tc.path)
 			details := tctx.Effects.Out.Facts.FeedbackFor(policycode.SnapshotPending).Details
-			if details["snapshot_file_state"] != tc.wantState {
-				t.Fatalf("snapshot_file_state = %v, want %q", details["snapshot_file_state"], tc.wantState)
+			if details["snapshot_file_present"] != tc.wantPresent ||
+				details["snapshot_file_empty"] != tc.wantEmpty ||
+				details["snapshot_file_missing"] != tc.wantMissing {
+				t.Fatalf("snapshot facts = %+v, want present=%v empty=%v missing=%v",
+					details, tc.wantPresent, tc.wantEmpty, tc.wantMissing)
+			}
+			if _, ok := details["snapshot_file_state"]; ok {
+				t.Fatalf("unexpected undeclared snapshot_file_state in details: %+v", details)
 			}
 		})
 	}

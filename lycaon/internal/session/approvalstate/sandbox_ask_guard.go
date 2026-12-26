@@ -27,8 +27,14 @@ type publishLockEntry struct {
 	refs int
 }
 
+type activeAskEntry struct {
+	count int
+	done  chan struct{}
+}
+
 type sandboxGuardState struct {
 	pending      map[string]string // normalized key → checkpointID
+	activeAsks   map[string]*activeAskEntry
 	publishLocks map[string]*publishLockEntry
 	toolCallSeen scopedstore.LRU[struct{}]
 }
@@ -63,6 +69,7 @@ func (g *sandboxAskGuard) state(sessionID string) (*sandboxGuardState, bool) {
 		}
 		st = &sandboxGuardState{
 			pending:      make(map[string]string),
+			activeAsks:   make(map[string]*activeAskEntry),
 			publishLocks: make(map[string]*publishLockEntry),
 		}
 		g.bySession[chat] = st
@@ -204,6 +211,69 @@ func (g *sandboxAskGuard) releaseRun(sessionID string) {
 	g.forgetSession(sessionID)
 }
 
+// enterAsk records an in-flight ask for (sessionID, rawKey) and returns a
+// release function whose last caller closes the waitable end channel.
+func (g *sandboxAskGuard) enterAsk(sessionID, rawKey string) func() {
+	if g == nil {
+		return func() {}
+	}
+	key := g.key(rawKey)
+	if key == "" {
+		return func() {}
+	}
+	g.mu.Lock()
+	st, ok := g.state(sessionID)
+	if !ok {
+		g.mu.Unlock()
+		return func() {}
+	}
+	entry := st.activeAsks[key]
+	if entry == nil {
+		entry = &activeAskEntry{done: make(chan struct{})}
+		st.activeAsks[key] = entry
+	}
+	entry.count++
+	g.mu.Unlock()
+
+	return sync.OnceFunc(func() {
+		g.mu.Lock()
+		entry.count--
+		if entry.count <= 0 {
+			if st.activeAsks[key] == entry {
+				delete(st.activeAsks, key)
+				close(entry.done)
+			}
+		}
+		g.mu.Unlock()
+	})
+}
+
+// activeAskDone returns a channel closed when the current in-flight ask for
+// (sessionID, rawKey) ends, or nil when nobody is asking for that key.
+func (g *sandboxAskGuard) activeAskDone(sessionID, rawKey string) <-chan struct{} {
+	if g == nil {
+		return nil
+	}
+	key := g.key(rawKey)
+	if key == "" {
+		return nil
+	}
+	chat, err := identitykey.Of(sessionID)
+	if err != nil {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	st := g.bySession[chat]
+	if st == nil {
+		return nil
+	}
+	if entry := st.activeAsks[key]; entry != nil {
+		return entry.done
+	}
+	return nil
+}
+
 // forgetSession releases every guard and grant for one session.
 func (g *sandboxAskGuard) forgetSession(sessionID string) {
 	if g == nil {
@@ -212,6 +282,12 @@ func (g *sandboxAskGuard) forgetSession(sessionID string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if chat, err := identitykey.Of(sessionID); err == nil {
+		if st := g.bySession[chat]; st != nil {
+			for key, entry := range st.activeAsks {
+				delete(st.activeAsks, key)
+				close(entry.done)
+			}
+		}
 		delete(g.bySession, chat)
 	}
 }
@@ -219,6 +295,8 @@ func (g *sandboxAskGuard) forgetSession(sessionID string) {
 // AskGate is the guard surface a broker drives.
 type AskGate interface {
 	LockPublish(chatSessionID, key string) func()
+	EnterAsk(chatSessionID, key string) func()
+	ActiveAskDone(chatSessionID, key string) <-chan struct{}
 	Begin(chatSessionID, key, toolCallID string) (SandboxAskBegin, string)
 	RegisterPending(chatSessionID, key, checkpointID string)
 	AbortMint(chatSessionID, toolCallID string)

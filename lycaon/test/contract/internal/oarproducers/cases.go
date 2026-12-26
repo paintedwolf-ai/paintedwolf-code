@@ -211,7 +211,6 @@ func SnapshotFacts(state string) guidance.ToolResultFacts {
 	return guidance.ToolResultFacts{}.WithFeedback(policycode.SnapshotPending, map[string]any{
 		"snapshot_env_var":      "APP_SNAPSHOT",
 		"snapshot_path":         "/tmp/scratch/snapshot.png",
-		"snapshot_file_state":   state,
 		"snapshot_file_present": state == "present",
 		"snapshot_file_empty":   state == "empty",
 		"snapshot_file_missing": state == "missing",

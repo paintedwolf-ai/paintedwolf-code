@@ -48,6 +48,22 @@ func (r *SandboxPathGrantRuntime) LockPublish(rootSessionID, proposedRoot string
 	return r.guard.lockPublish(rootSessionID, proposedRoot)
 }
 
+// EnterAsk records an in-flight ask for (rootSessionID, proposedRoot).
+func (r *SandboxPathGrantRuntime) EnterAsk(rootSessionID, proposedRoot string) func() {
+	if r == nil {
+		return func() {}
+	}
+	return r.guard.enterAsk(rootSessionID, proposedRoot)
+}
+
+// ActiveAskDone returns a waitable end channel for an active ask, or nil.
+func (r *SandboxPathGrantRuntime) ActiveAskDone(rootSessionID, proposedRoot string) <-chan struct{} {
+	if r == nil {
+		return nil
+	}
+	return r.guard.activeAskDone(rootSessionID, proposedRoot)
+}
+
 // Begin reserves an invocation before checkpoint creation.
 func (r *SandboxPathGrantRuntime) Begin(rootSessionID, proposedRoot, toolCallID string) (SandboxAskBegin, string) {
 	if r == nil {

@@ -78,7 +78,7 @@ func WaitForCheckpoint(ctx context.Context, poller checkpointPoller, checkpointI
 			tick.Wake()
 			resp, err := poller.PollCheckpoint(ctx, checkpointID)
 			if err != nil {
-				if isRetryableCheckpointPollError(err) {
+				if db.IsTransientLock(err) {
 					continue
 				}
 				if errors.Is(err, ErrCheckpointNotFound) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -91,8 +91,4 @@ func WaitForCheckpoint(ctx context.Context, poller checkpointPoller, checkpointI
 			}
 		}
 	}
-}
-
-func isRetryableCheckpointPollError(err error) bool {
-	return errors.Is(err, ErrCheckpointPollTransient) || db.IsTransientLock(err)
 }

@@ -5,9 +5,6 @@ import "errors"
 var (
 	// ErrCheckpointNotFound indicates no matching checkpoint exists.
 	ErrCheckpointNotFound = errors.New("checkpoint not found")
-	// ErrCheckpointPollTransient marks a temporary checkpoint lookup failure that
-	// can clear on a later poll (for example, a transient lock).
-	ErrCheckpointPollTransient = errors.New("checkpoint read temporarily unavailable")
 	// ErrCheckpointUnreadable indicates the checkpoint's answer could not be read.
 	ErrCheckpointUnreadable = errors.New("checkpoint answer could not be read")
 	// ErrCheckpointNotPending indicates the checkpoint is already resolved.

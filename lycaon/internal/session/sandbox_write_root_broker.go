@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
@@ -31,8 +30,6 @@ import (
 // WriteRootCheckpointBroker resolves write-root approval plans.
 type WriteRootCheckpointBroker struct {
 	pathReviewClaims scopedstore.LRU[struct{}]
-	activeAsksMu     sync.Mutex
-	activeAsks       map[string]int
 	Checkpoints      hitl.CheckpointManager
 	Store            sessiontree.Reader
 	Runtime          *approvalstate.SandboxPathGrantRuntime
@@ -58,39 +55,6 @@ func (b *WriteRootCheckpointBroker) posture(projectDir string) gate.Posture {
 		return gate.DefaultPosture
 	}
 	return b.Posture(projectDir)
-}
-
-func (b *WriteRootCheckpointBroker) trackActiveAsk(sessionID, key string) func() {
-	if b == nil || key == "" {
-		return func() {}
-	}
-	k := sessionID + "\x00" + key
-	b.activeAsksMu.Lock()
-	if b.activeAsks == nil {
-		b.activeAsks = make(map[string]int)
-	}
-	b.activeAsks[k]++
-	b.activeAsksMu.Unlock()
-	return func() {
-		b.activeAsksMu.Lock()
-		if b.activeAsks[k] <= 1 {
-			delete(b.activeAsks, k)
-		} else {
-			b.activeAsks[k]--
-		}
-		b.activeAsksMu.Unlock()
-	}
-}
-
-func (b *WriteRootCheckpointBroker) hasActiveAsk(sessionID, key string) bool {
-	if b == nil || key == "" {
-		return false
-	}
-	k := sessionID + "\x00" + key
-	b.activeAsksMu.Lock()
-	active := b.activeAsks[k] > 0
-	b.activeAsksMu.Unlock()
-	return active
 }
 
 // Authorize implements command.SandboxWriteRootGate.
@@ -327,7 +291,7 @@ func (b *WriteRootCheckpointBroker) raiseWriteRootCard(
 		reviewKey = "create-directory:" + proposed
 	}
 	if !in.AfterRefusal {
-		defer b.trackActiveAsk(invokingSessionID, reviewKey)()
+		defer b.Runtime.EnterAsk(invokingSessionID, reviewKey)()
 	}
 	resolved, err := review(ctx, sandboxAskRequest{
 		Gate: b.Runtime, Checkpoints: b.Checkpoints, Authz: b.Authz,

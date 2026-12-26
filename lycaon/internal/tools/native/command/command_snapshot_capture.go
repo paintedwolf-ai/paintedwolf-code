@@ -201,7 +201,6 @@ func stateSnapshotPending(tctx tools.ToolContext, envVar, path string) {
 	out.Facts = out.Facts.WithFeedback(policycode.SnapshotPending, map[string]any{
 		"snapshot_env_var":      envVar,
 		"snapshot_path":         path,
-		"snapshot_file_state":   state,
 		"snapshot_file_present": state == snapshotFileStatePresent,
 		"snapshot_file_empty":   state == snapshotFileStateEmpty,
 		"snapshot_file_missing": state == snapshotFileStateMissing,

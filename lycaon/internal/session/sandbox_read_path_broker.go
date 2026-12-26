@@ -223,7 +223,7 @@ func (b *WriteRootCheckpointBroker) raiseReadPathCard(
 ) (command.SandboxReadPathResult, error) {
 	proposed := pathSubject.Path
 	if !in.AfterRefusal {
-		defer b.trackActiveAsk(invokingSessionID, proposed)()
+		defer b.ReadRuntime.EnterAsk(invokingSessionID, proposed)()
 	}
 	resolved, err := review(ctx, sandboxAskRequest{
 		Gate: b.ReadRuntime, Checkpoints: b.Checkpoints, Authz: b.Authz,

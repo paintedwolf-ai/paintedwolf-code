@@ -214,8 +214,15 @@ func TestRunningSnapshotCommandStatesWhetherItsImageExists(t *testing.T) {
 				t.Fatalf("a running snapshot command reported nothing about its image: %+v", tctx.Effects.Out.Facts.Codes)
 			}
 			details := tctx.Effects.Out.Facts.FeedbackFor(policycode.SnapshotPending).Details
-			if details["snapshot_env_var"] != "APP_SNAPSHOT" || details["snapshot_file_state"] != tc.wantState {
-				t.Fatalf("snapshot state = %+v, want state=%q", details, tc.wantState)
+			wantPresent := tc.wantState == "present"
+			wantEmpty := tc.wantState == "empty"
+			wantMissing := tc.wantState == "missing"
+			if details["snapshot_env_var"] != "APP_SNAPSHOT" ||
+				details["snapshot_file_present"] != wantPresent ||
+				details["snapshot_file_empty"] != wantEmpty ||
+				details["snapshot_file_missing"] != wantMissing {
+				t.Fatalf("snapshot state = %+v, want present=%v empty=%v missing=%v",
+					details, wantPresent, wantEmpty, wantMissing)
 			}
 		})
 	}

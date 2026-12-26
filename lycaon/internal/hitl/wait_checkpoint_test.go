@@ -4,13 +4,34 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+func realSQLiteBusyError(t *testing.T) error {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "busy.db")
+	dsn := "file:" + filepath.ToSlash(path) + "?_pragma=busy_timeout(0)&_pragma=journal_mode(DELETE)"
+	holder, err := sql.Open("sqlite", dsn)
+	testutil.FailErr(t, "open holder", err)
+	defer func() { _ = holder.Close() }()
+	_, err = holder.Exec(`CREATE TABLE cp(status TEXT)`)
+	testutil.FailErr(t, "create table", err)
+	reader, err := sql.Open("sqlite", dsn)
+	testutil.FailErr(t, "open reader", err)
+	defer func() { _ = reader.Close() }()
+	_, err = holder.Exec(`BEGIN EXCLUSIVE`)
+	testutil.FailErr(t, "begin exclusive", err)
+	_, busyErr := reader.Exec(`SELECT status FROM cp LIMIT 1`)
+	_, _ = holder.Exec(`ROLLBACK`)
+	if !db.IsTransientLock(busyErr) {
+		t.Fatalf("expected SQLITE_BUSY error, got %v", busyErr)
+	}
+	return busyErr
+}
 
 type pollStub struct {
 	polls     int
@@ -61,7 +82,7 @@ func TestWaitForCheckpointHonorsCancel(t *testing.T) {
 func TestWaitForCheckpointContinuesOnTransientPollError(t *testing.T) {
 	stub := &pollStub{
 		failFirst: 1,
-		err:       fmt.Errorf("transient read failure: %w", ErrCheckpointPollTransient),
+		err:       realSQLiteBusyError(t),
 		resp:      &CheckpointResponse{Status: DecisionStatusApproved},
 	}
 	got, err := WaitForCheckpoint(context.Background(), stub, "cp-1")
@@ -85,7 +106,7 @@ func TestWaitForCheckpointStopsWhenCanceledDuringTransientError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	stub := &pollStub{
-		err: fmt.Errorf("store busy: %w", ErrCheckpointPollTransient),
+		err: realSQLiteBusyError(t),
 		onPoll: func(n int) {
 			if n >= 2 {
 				cancel()
