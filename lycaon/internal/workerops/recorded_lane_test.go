@@ -68,7 +68,7 @@ func TestRecordedLaneAfterRestart(t *testing.T) {
 	if !errors.As(err, &refusal) || refusal.Code != policycode.InstructWorkerRecovering || len(f.enqueued) != enqueued {
 		t.Fatalf("instruction after damage = %v, queued %v", err, f.enqueued)
 	}
-	if refusal.Data["worker_workspace_availability"] != "unreadable" {
+	if refusal.Data["worker_workspace_unreadable"] != true {
 		t.Errorf("wrong recovery cause for damaged record: %+v", refusal.Data)
 	}
 
@@ -82,7 +82,7 @@ func TestRecordedLaneAfterRestart(t *testing.T) {
 	f.jobs["first"].MergeStatus = api.WorkerMergeStatusRebasing
 	_, err = f.instruct(t, "during-landing", workerops.Instruction{Worker: "surveyor", Instructions: "continue"}, f.enqueue("next"))
 	err = worker.ToolRejectFromError("instruct_worker", "surveyor", "", err)
-	if !errors.As(err, &refusal) || refusal.Code != policycode.InstructWorkerRecovering || refusal.Data["worker_workspace_availability"] != "recovering" || len(f.enqueued) != enqueued {
+	if !errors.As(err, &refusal) || refusal.Code != policycode.InstructWorkerRecovering || refusal.Data["worker_workspace_unreadable"] != false || len(f.enqueued) != enqueued {
 		t.Fatalf("instruction during landing = %v, queued %v", err, f.enqueued)
 	}
 	f.jobs["first"].MergeStatus = api.WorkerMergeStatusMerged

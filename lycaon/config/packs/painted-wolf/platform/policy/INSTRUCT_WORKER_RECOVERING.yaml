@@ -5,25 +5,25 @@ on: tool.rejected
 selector:
   tools:
     - instruct_worker
-requires_facts: [paintedwolf.rejection_code, paintedwolf.worker_workspace_availability]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.worker_workspace_unreadable]
 when: paintedwolf.rejection_code == "INSTRUCT_WORKER_RECOVERING"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:instruct_worker
 message: 'The worker''s workspace needs recovery first.'
 what: 'The worker''s workspace needs recovery first.'
-cause: '{% if paintedwolf.worker_workspace_availability == "unreadable" %}The worker workspace record could not be read.{% else %}Settlement, landing or workspace preparation is unfinished.{% endif %}'
+cause: '{% if paintedwolf.worker_workspace_unreadable %}The worker workspace record could not be read.{% else %}Settlement, landing or workspace preparation is unfinished.{% endif %}'
 why: A new round on an unrecovered workspace could lose or mix work.
-fix: '{% if paintedwolf.worker_workspace_availability == "unreadable" %}Leave the folder as it is. Do not start a replacement worker on those files. Tell the person they need to make the worker workspace record readable or restore it from backup. Once it is readable, check the same worker again.{% else %}Resolve the pending recovery shown on the roster, then instruct the same worker.{% endif %}'
+fix: '{% if paintedwolf.worker_workspace_unreadable %}Leave the folder as it is. Do not start a replacement worker on those files. Tell the person they need to make the worker workspace record readable or restore it from backup. Once it is readable, check the same worker again.{% else %}Resolve the pending recovery shown on the roster, then instruct the same worker.{% endif %}'
 instead: Branch on Code INSTRUCT_WORKER_RECOVERING; do not retry the same call
 x-paintedwolf-scenarios:
   - id: default
     vars:
       session_role: coordinator
       tool: instruct_worker
-      worker_workspace_availability: recovering
+      worker_workspace_unreadable: false
   - id: unreadable_record
     vars:
       session_role: coordinator
       tool: instruct_worker
-      worker_workspace_availability: unreadable
+      worker_workspace_unreadable: true
