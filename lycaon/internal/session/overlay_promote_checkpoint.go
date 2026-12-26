@@ -30,11 +30,11 @@ func RevalidateTaskCheckpointPreview(ctx context.Context, task *api.WorkerTask, 
 	// A worker has one durable promotion completion. Refresh review before applying
 	// a superseded checkpoint rather than marking newer, unreviewed work merged.
 	// The recovery store is shared, so only the branch's own record can name its newest checkpoint.
-	_, latest, found, err := taskBranchCheckpoint(ctx, task)
+	latest, err := taskBranchCheckpoint(ctx, task)
 	if err != nil {
 		return err
 	}
-	if !found || latest != bound.CheckpointID {
+	if latest.id == "" || latest.id != bound.CheckpointID {
 		return checkpoint.ErrStalePreviewCheckpointChanged
 	}
 	if err := context.Cause(ctx); err != nil {

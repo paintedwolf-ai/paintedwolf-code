@@ -2867,6 +2867,7 @@ type WorkerRounds struct {
 	CreatedAt           string         `json:"created_at"`
 	SettledAt           sql.NullString `json:"settled_at"`
 	CheckpointID        sql.NullString `json:"checkpoint_id"`
+	StartCheckpointID   sql.NullString `json:"start_checkpoint_id"`
 	LegacyFolderOwners  sql.NullInt64  `json:"legacy_folder_owners"`
 	Brief               string         `json:"brief"`
 }

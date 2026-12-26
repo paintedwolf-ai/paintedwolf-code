@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -47,7 +48,25 @@ func (s *SQLStore) SetWorkerWorkspace(ctx context.Context, jobID, root, baseline
 	if err != nil {
 		return false, err
 	}
+	var start sql.NullString
+	if baselinePath == "" {
+		if _, err := s.queries.GetWorkerRoundByJob(ctx, jobID); err == nil {
+			id, err := workspace.RoundStart(ctx, root)
+			if err != nil {
+				return false, err
+			}
+			start = sql.NullString{String: id, Valid: true}
+		} else if !db.IsNoRows(err) {
+			return false, err
+		}
+	} else {
+		// A captured baseline already names the exact bytes at binding.
+		start.Valid = true
+	}
 	return s.casInTx(ctx, jobID, func(q *db.Queries) (int64, error) {
+		if err := q.BindWorkerRoundStart(ctx, db.BindWorkerRoundStartParams{JobID: jobID, StartCheckpointID: start}); err != nil {
+			return 0, err
+		}
 		return q.SetWorkerJobWorkspace(ctx, db.SetWorkerJobWorkspaceParams{
 			WorkspaceRelpath:    db.NullString(relpath),
 			WorkspaceBaselineID: db.NullString(baselineID),
