@@ -69,6 +69,7 @@ func TestResultChangesNotAdmittedRoutesMatchAdmittedOperations(t *testing.T) {
 		{"delivered", workerstate.Facts{Latest: &workerstate.Round{Settled: true, Reported: true}}, false},
 		{"failed", workerstate.Facts{Latest: &workerstate.Round{Settled: true, Reported: false}}, false},
 		{"recovering", workerstate.Facts{Recovery: workerstate.RecoveryNeeded, Latest: &workerstate.Round{Settled: true, Reported: true}}, false},
+		{"unreadable", workerstate.Facts{Recovery: workerstate.RecordUnavailable, Latest: &workerstate.Round{}}, true},
 		{"closed", workerstate.Facts{Closed: true, Latest: &workerstate.Round{Settled: true, Reported: true}}, false},
 	}
 
@@ -118,7 +119,7 @@ func TestResultChangesNotAdmittedRoutesMatchAdmittedOperations(t *testing.T) {
 					if strings.TrimSpace(obs.HostActions) == "" {
 						t.Fatalf("state=%s change=%s inFlight=%v op=%s: RESULT_CHANGES_NOT_ADMITTED rendered no host actions", view.State, change, inFlight, ot.op)
 					}
-					label := fmt.Sprintf("RESULT_CHANGES_NOT_ADMITTED/%s/%s/inFlight=%v/%s", view.State, change, inFlight, ot.op)
+					label := fmt.Sprintf("RESULT_CHANGES_NOT_ADMITTED/%s/%s/inFlight=%v/%s", wc.name, change, inFlight, ot.op)
 					if viols := checkClaimsOnce(s, label, obs.HostActions, coordCell.Auth, coordCell.Mode, coordCell.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, false); len(viols) > 0 {
 						t.Errorf("%s: claim violations: %v", label, viols)
 					}
@@ -127,7 +128,7 @@ func TestResultChangesNotAdmittedRoutesMatchAdmittedOperations(t *testing.T) {
 					// is reject (on open or shelved) or shelve (on open), no promotion
 					// is in flight, the worker is not closed/recovering, and a later
 					// round is unsettled.
-					wantStop := !wc.facts.Closed && !wc.facts.Recovery && !inFlight && wc.laterUnsettled &&
+					wantStop := !wc.facts.Closed && wc.facts.Recovery == workerstate.NoRecovery && !inFlight && wc.laterUnsettled &&
 						((ot.op == workerstate.OpReject && (change == workerstate.ResultChangeOpen || change == workerstate.ResultChangeShelved)) ||
 							(ot.op == workerstate.OpShelve && change == workerstate.ResultChangeOpen))
 
