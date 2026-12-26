@@ -7,35 +7,52 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
+var recordedNames = []struct {
+	dir, name string
+	fields    []string
+}{
+	{"internal/layeredfs", "QualifiedPath", []string{"Rel"}},
+	{"internal/sandbox", "SurveyEntry", []string{"Rel"}},
+	{"internal/sourcecatalog", "Entry", []string{"Path", "Parent"}},
+	{"internal/sourcefeed", "Change", []string{"Path", "FromPath"}},
+	{"internal/sourceledger", "RecordLocation", []string{"Path", "FromPath"}},
+	{"internal/sourceledger", "TrackInput", []string{"Path"}},
+	{"internal/sourceledger", "HeldEdit", []string{"Path"}},
+	{"internal/editordoc", "PathRef", []string{"Path"}},
+	{"internal/editordoc", "PromotedDocumentSync", []string{"Path"}},
+}
+
+func recordedNameAnchors() []invariants.Anchor {
+	var anchors []invariants.Anchor
+	for _, entry := range recordedNames {
+		for _, field := range entry.fields {
+			anchors = append(anchors, invariants.Decl(entry.dir, entry.name+"."+field))
+		}
+	}
+	return anchors
+}
+
 var workerPaths = []invariants.Invariant{{
-	Name: "worker-paths-keep-their-spelling",
-	Anchors: []invariants.Anchor{
-		invariants.Decl("internal/layeredfs", "QualifiedPath.Rel"),
-		invariants.Decl("internal/sandbox", "SurveyEntry.Rel"),
-		invariants.Decl("internal/sourcecatalog", "Entry.Path"),
-		invariants.Decl("internal/sourcecatalog", "Entry.Parent"),
-	},
+	Name:    "worker-paths-keep-their-spelling",
+	Anchors: recordedNameAnchors(),
 	Check: func(r *invariants.Run) {
 		fields := make(map[types.Object]bool)
-		record := func(dir, name string, members ...string) {
-			pkg := r.TypedPackage(dir).Types
-			decl := pkg.Scope().Lookup(name)
+		for _, entry := range recordedNames {
+			pkg := r.TypedPackage(entry.dir).Types
+			decl := pkg.Scope().Lookup(entry.name)
 			if decl == nil {
-				r.Fatalf("cannot resolve %s.%s", dir, name)
+				r.Fatalf("cannot resolve %s.%s", entry.dir, entry.name)
 				return
 			}
-			for _, member := range members {
+			for _, member := range entry.fields {
 				field, _, _ := types.LookupFieldOrMethod(decl.Type(), false, pkg, member)
 				if field == nil {
-					r.Fatalf("cannot resolve %s.%s", name, member)
+					r.Fatalf("cannot resolve %s.%s", entry.name, member)
 					return
 				}
 				fields[field] = true
 			}
 		}
-		record("internal/layeredfs", "QualifiedPath", "Rel")
-		record("internal/sandbox", "SurveyEntry", "Rel")
-		record("internal/sourcecatalog", "Entry", "Path", "Parent")
 		var trims []invariants.Identity
 		for _, name := range []string{"TrimSpace", "Trim", "TrimLeft", "TrimRight", "TrimFunc", "TrimLeftFunc", "TrimRightFunc"} {
 			trims = append(trims, invariants.Identity{Pkg: "strings", Name: name})

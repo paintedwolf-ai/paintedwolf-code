@@ -17,6 +17,17 @@ func TestWorkerNamesAreLiteral(t *testing.T) {
 			"lycaon/internal/layeredfs/types.go":     "package layeredfs\ntype QualifiedPath struct { RootID, Rel string }\n",
 			"lycaon/internal/sandbox/types.go":       "package sandbox\ntype SurveyEntry struct { Rel string }\n",
 			"lycaon/internal/sourcecatalog/types.go": "package sourcecatalog\ntype Entry struct { Path, Parent string }\n",
+			"lycaon/internal/sourcefeed/types.go":    "package sourcefeed\ntype Change struct { RootID, Path, FromPath string }\n",
+			"lycaon/internal/sourceledger/types.go": `package sourceledger
+type RecordLocation struct { Path, FromPath string }
+type RecordInput struct { RecordLocation }
+type TrackInput struct { Path string }
+type HeldEdit struct { Path string }
+`,
+			"lycaon/internal/editordoc/types.go": `package editordoc
+type PathRef struct { Path string }
+type PromotedDocumentSync struct { Path string }
+`,
 			"lycaon/internal/reader/file.go": `package reader
 
 import (
@@ -24,9 +35,12 @@ import (
 	fs "github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/sourcefeed"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 )
 
-func use(q *fs.QualifiedPath, s sandbox.SurveyEntry, c sourcecatalog.Entry, other struct{ Rel string }) string {
+func use(q *fs.QualifiedPath, s sandbox.SurveyEntry, entry sourcecatalog.Entry, c *sourcefeed.Change, in sourceledger.RecordInput, t sourceledger.TrackInput, h sourceledger.HeldEdit, ref editordoc.PathRef, sync editordoc.PromotedDocumentSync, other struct{ Rel, Path string }) string {
 	return ` + expr + `
 }
 `,
@@ -35,7 +49,12 @@ func use(q *fs.QualifiedPath, s sandbox.SurveyEntry, c sourcecatalog.Entry, othe
 	}
 	check("names.TrimSpace(q.RootID) + names.TrimSpace(other.Rel) + q.Rel", invariantstest.Passes, 0)
 	check("names.TrimSpace(s.Rel)", invariantstest.Violates, 1)
-	check("names.TrimSpace(c.Path) + names.TrimSpace(c.Parent)", invariantstest.Violates, 2)
+	check("names.TrimSpace(entry.Path) + names.TrimSpace(entry.Parent)", invariantstest.Violates, 2)
 	check("names.TrimSpace(q.Rel)", invariantstest.Violates, 1)
 	check(`names.TrimRight(q.Rel, " ")`, invariantstest.Violates, 1)
+	check("names.TrimSpace(c.RootID) + names.TrimSpace(other.Path) + in.Path", invariantstest.Passes, 0)
+	check("names.TrimSpace(in.Path) + names.TrimSpace(in.FromPath)", invariantstest.Violates, 2)
+	check("names.TrimSpace(c.Path) + names.TrimSpace(c.FromPath)", invariantstest.Violates, 2)
+	check("names.TrimSpace(t.Path) + names.TrimSpace(h.Path)", invariantstest.Violates, 2)
+	check(`names.TrimRight(ref.Path, " ") + names.TrimSpace(sync.Path)`, invariantstest.Violates, 2)
 }
