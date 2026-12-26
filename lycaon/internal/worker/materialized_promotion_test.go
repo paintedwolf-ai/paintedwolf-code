@@ -2,8 +2,11 @@ package worker
 
 import (
 	"errors"
+	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -11,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -466,11 +470,14 @@ func TestAuthorizedPromoteGitDirsIsRootScoped(t *testing.T) {
 
 // completedWorkerResult runs a worker that changes its own copy of source, and returns the service
 // that lands the result.
-func completedWorkerResult(t *testing.T, source string, work func(branch string)) (*MergeService, string) {
+func completedWorkerResult(t *testing.T, source string, work func(branch string), attached ...projectroot.RootRef) (*MergeService, string) {
 	t.Helper()
 	ctx := t.Context()
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "root-id", source)
+	for _, root := range attached {
+		testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, root.ID, root.Path)
+	}
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	dataDir := testbaseline.DataDir(t, database)
 	selector := platform.NewSelector(platform.Config{})
@@ -480,6 +487,9 @@ func completedWorkerResult(t *testing.T, source string, work func(branch string)
 	selector.Confinement = nil
 	services := NewSQLServices(database, 4)
 	queue := services.Queue
+	if len(attached) > 0 {
+		queue.Branches.SetProjectStore(project.NewSQLRegistry(database))
+	}
 	queue.Branches.SetBaselineStore(sourceledger.New(database, filepath.Join(dataDir, "source-content"), sourceledger.Timing{}).Baselines)
 	queue.Branches.SetWorkerWorkspaceManager(workspace.NewManager(filepath.Join(dataDir, "worker-branches"), selector, workspace.Filesystem{}))
 	id, err := queue.Enqueue(ctx, api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: source, WorkspaceRootID: "root-id",
@@ -623,6 +633,78 @@ func TestPromoteLandsTheChosenOfAnEditAndADeletion(t *testing.T) {
 			body, err := os.ReadFile(filepath.Join(source, "new", "a.txt"))
 			if want == "" && !errors.Is(err, os.ErrNotExist) || want != "" && (err != nil || string(body) != want) {
 				t.Fatalf("landed %q, %v, want %q", body, err, want)
+			}
+		})
+	}
+}
+
+func TestPromoteKeepsTheSelectedNames(t *testing.T) {
+	for _, mode := range []string{"primary", "other"} {
+		t.Run(mode, func(t *testing.T) {
+			primary := t.TempDir()
+			source, subdir, prefix := primary, "", ""
+			var extra []projectroot.RootRef
+			if mode == "other" {
+				source = t.TempDir()
+				extra = append(extra, projectroot.RootRef{ID: "other", Path: source})
+				dir, err := projectroot.BranchDirForID("other")
+				testutil.FailErr(t, "secondary folder", err)
+				subdir, prefix = dir, "@other/"
+			}
+			names := []string{"z", " z", "z ", " "}
+			rng := rand.New(rand.NewPCG(41, 57))
+			for range 4 {
+				name := fmt.Sprintf("%x", rng.Uint32())
+				if runtime.GOOS != "windows" {
+					name += `\x`
+				}
+				names = append(names, " "+name, name+" ")
+			}
+			write := func(root, who string) {
+				t.Helper()
+				for _, name := range names {
+					testutil.FailErr(t, "write sibling", os.WriteFile(filepath.Join(root, name), []byte(who+name+"\n"), 0o644))
+				}
+			}
+			write(source, "base")
+			service, id := completedWorkerResult(t, primary, func(branch string) {
+				write(filepath.Join(branch, subdir), "worker")
+			}, extra...)
+			write(source, "project")
+			preview, err := service.PreviewForSession(t.Context(), "parent", id, "full", nil)
+			testutil.FailErr(t, "preview neighbors", err)
+			seen := map[string]bool{}
+			for _, conflict := range preview.Conflicts {
+				if seen[conflict.Path] {
+					t.Fatalf("repeated conflict for %q", conflict.Path)
+				}
+				seen[conflict.Path] = true
+			}
+			var choices []any
+			for i, name := range names {
+				if !seen[prefix+name] {
+					t.Fatalf("missing conflict for %q in %v", prefix+name, seen)
+				}
+				action := api.WorkerPromoteResolutionActionKeepTheirs
+				if i%2 == 0 {
+					action = api.WorkerPromoteResolutionActionKeepOurs
+				}
+				choices = append(choices, map[string]any{"path": prefix + name, "action": string(action)})
+			}
+			result, err := service.PromoteOverlay(t.Context(), "parent", id, api.PromoteOverlayInput{Resolutions: parsePromoteResolutions(choices)})
+			testutil.FailErr(t, "promote neighbors", err)
+			if result.Status != api.WorkerMergeStatusMerged {
+				t.Fatalf("promotion = %+v", result)
+			}
+			for i, name := range names {
+				who := "worker"
+				if i%2 == 0 {
+					who = "project"
+				}
+				got, err := os.ReadFile(filepath.Join(source, name))
+				if err != nil || string(got) != who+name+"\n" {
+					t.Fatalf("%q landed %q, %v, want %s content", name, got, err, who)
+				}
 			}
 		})
 	}
