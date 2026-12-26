@@ -393,12 +393,14 @@ func TestWorkerHarnessVerifyAndReadCrashSweep(t *testing.T) {
 					skipSettleOnKill: cut != "refused_before_handler",
 				}
 
+				f := &preparationFixture{t: t, retain: true}
 				reg := tools.NewDefaultRegistry()
 				if cut != "refused_before_handler" {
 					testutil.FailErr(t, "register "+toolName, reg.RegisterDefinition(tools.Definition{
 						Meta:     tools.ToolMeta{Name: toolName, ArgsSchema: map[string]any{"type": "object"}},
 						Contract: contract,
 						Handler: func(_ context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+							f.call = tc
 							if cut == "in_handler" {
 								rec.killed = true
 								return "", errors.New("simulated kill in handler")
@@ -417,7 +419,6 @@ func TestWorkerHarnessVerifyAndReadCrashSweep(t *testing.T) {
 					}))
 				}
 
-				f := &preparationFixture{t: t, retain: true}
 				svc := New(f, f, f, f, f, f, reg, f, func(_ context.Context, _ *api.WorkerTask, runs []workercompletion.WorkerInvocationReceipt, _ string, r workercompletion.SourceRevision) (workercompletion.WorkerCompletionProof, error) {
 					return workercompletion.WorkerCompletionProof{SourceRevision: r.Revision, SourceRootDigest: r.RootDigest}.WithSourceRuns(runs), nil
 				})
