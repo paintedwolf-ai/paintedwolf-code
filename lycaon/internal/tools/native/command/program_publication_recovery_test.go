@@ -731,12 +731,13 @@ func TestArchiveUnpackFallbackRealStartupOrderAndErrorPath(t *testing.T) {
 		_, err = f.Recorder.InterruptRunning(ctx)
 		testutil.FailErr(t, "InterruptRunning", err)
 
-		restarted := &command.ProgramRuntime{Recorder: f.Recorder, Provenance: f.Runtime.Provenance, Blobs: f.Runtime.Blobs}
-		if recErr := restarted.RecoverProgramPublications(ctx, func(context.Context, string) (string, error) {
-			return f.OutputDir, nil
-		}); recErr == nil {
-			t.Fatalf("expected recovery error on non-ENOENT Lstat, got nil")
+		if err := st.Evidence.AbandonProgramPublication(ctx, f.Session, "prog-stat"); err == nil {
+			t.Fatalf("expected AbandonProgramPublication error on non-ENOENT Lstat, got nil")
 		}
+		restarted := &command.ProgramRuntime{Recorder: f.Recorder, Provenance: f.Runtime.Provenance, Blobs: f.Runtime.Blobs}
+		testutil.FailErr(t, "RecoverProgramPublications leaves pending entry without blocking boot", restarted.RecoverProgramPublications(ctx, func(context.Context, string) (string, error) {
+			return f.OutputDir, nil
+		}))
 		var pubState string
 		var fbCount int
 		testutil.FailErr(t, "read pub state", f.Database.QueryRowContext(ctx,
