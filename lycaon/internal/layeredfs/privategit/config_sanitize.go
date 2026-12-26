@@ -53,6 +53,7 @@ type configEntry struct {
 	hasValue                      bool
 	// hasSubsection keeps an empty subsection ([core ""], read by Git as core..x) apart from none.
 	hasSubsection bool
+	headerOffset  int
 }
 
 // configAllowlist holds lowercase section.variable keys, with and without a subsection.

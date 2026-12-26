@@ -97,6 +97,9 @@ func establishedRepoLocked(mgr *Manager, view *managedView, repoRel string) (rep
 	if err != nil {
 		return repoLookup{}, err
 	}
+	if err := reopenPrivateConfig(mgr, view, repoRel, gitDir); err != nil {
+		return repoLookup{}, err
+	}
 	if !hasDurable {
 		if err := writeDurableRepoRecord(mgr, view, view.viewID, durableRepoRecord{
 			RepoRel: repoRel, Status: repoStatusEstablished, PrivateGitDir: gitDir, LeaseID: leaseID, InitialHeadOID: headOID,
@@ -308,6 +311,9 @@ func (m *Manager) AdoptMaterializedView(ctx context.Context, b MaterializedViewB
 			target = filepath.Join(absWorktree, filepath.FromSlash(repoRel))
 		}
 		finalGitDir := filepath.Join(target, ".git")
+		if err := reopenPrivateConfig(m, view, repoRel, finalGitDir); err != nil {
+			return err
+		}
 		leaseID, _, err := retainAdoptedMaterializedRepo(ctx, m, b.ViewID, repoRel, finalGitDir)
 		if err != nil {
 			return err
