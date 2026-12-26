@@ -51,7 +51,8 @@ type ReplaceRequest struct {
 	Source                 io.Reader
 	// CopyBuffer is caller-admitted stream scratch, retained through Commit.
 	CopyBuffer []byte
-	Mode       os.FileMode
+	// Mode never publishes setuid or setgid: those bits belong to the content they were granted to.
+	Mode os.FileMode
 	// PreserveMode resolves the destination mode under the target lock.
 	PreserveMode bool
 	// DirMode applies to created parents; zero uses defaultDirMode.
@@ -110,9 +111,7 @@ func resolveModeUpdate(
 	return ModeUpdateResult{Before: before, After: after}, after | special
 }
 
-func chmodMode(mode os.FileMode) os.FileMode {
-	return mode.Perm() | mode&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky)
-}
+func contentMode(mode os.FileMode) os.FileMode { return mode & (os.ModePerm | os.ModeSticky) }
 
 func (r ReplaceRequest) resolvedMode(target Target) (os.FileMode, error) {
 	if !r.PreserveMode {
@@ -128,7 +127,7 @@ func (r ReplaceRequest) resolvedMode(target Target) (os.FileMode, error) {
 	if !info.Mode().IsRegular() {
 		return r.Mode, nil
 	}
-	return chmodMode(info.Mode()), nil
+	return info.Mode(), nil
 }
 
 // defaultDirMode suits tree-visible directories; private state passes 0o700.

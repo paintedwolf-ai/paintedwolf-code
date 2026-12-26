@@ -5,7 +5,6 @@ package gitrepo
 import (
 	"errors"
 	"github.com/lycaon/lycaon/internal/fspath"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -119,15 +118,17 @@ const gitDirPrefix = "gitdir:"
 
 // IsGitlinkFile reports whether path is a regular .git file whose first line starts with "gitdir:".
 func IsGitlinkFile(path string) bool {
-	return isGitlinkFile(path, os.Lstat, os.Open)
+	return isGitlinkFile(path, os.Lstat, File(path).Read)
 }
 
 // IsGitlinkFileIn applies the same gitlink rule below an opened directory.
 func IsGitlinkFileIn(root *os.Root, path string) bool {
-	return isGitlinkFile(path, root.Lstat, root.Open)
+	return isGitlinkFile(path, root.Lstat, func(limit int64) ([]byte, error) {
+		return ReadFileIn(root, path, limit)
+	})
 }
 
-func isGitlinkFile(path string, stat func(string) (os.FileInfo, error), open func(string) (*os.File, error)) bool {
+func isGitlinkFile(path string, stat func(string) (os.FileInfo, error), read func(int64) ([]byte, error)) bool {
 	if filepath.Base(path) != dotGit {
 		return false
 	}
@@ -135,31 +136,16 @@ func isGitlinkFile(path string, stat func(string) (os.FileInfo, error), open fun
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	line, ok := readFirstLine(path, open)
+	line, ok := readFirstLine(read(MaxRefBytes))
 	return ok && strings.HasPrefix(line, gitDirPrefix)
 }
 
-const maxMetadataLineBytes = 8192
-
-func readFirstLine(path string, open func(string) (*os.File, error)) (string, bool) {
-	f, err := open(path)
+func readFirstLine(raw []byte, err error) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	defer func() { _ = f.Close() }()
-	var buf [maxMetadataLineBytes + 1]byte
-	n, err := io.ReadFull(f, buf[:])
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return "", false
-	}
-	raw := string(buf[:n])
-	if idx := strings.IndexByte(raw, '\n'); idx >= 0 {
-		return strings.TrimSuffix(raw[:idx], "\r"), true
-	}
-	if n > maxMetadataLineBytes {
-		return "", false
-	}
-	return strings.TrimSuffix(raw, "\r"), true
+	line, _, _ := strings.Cut(string(raw), "\n")
+	return strings.TrimSuffix(line, "\r"), true
 }
 
 // ScopeIncludesLinkedCheckout reports whether any scoped path under projectDir
@@ -294,7 +280,7 @@ func dirContainsGitlink(dir string) bool {
 // readGitDirPointer resolves a .git file to the git directory it names, relative to the
 // work tree holding it. Anything unparsable returns "" rather than a guess.
 func readGitDirPointer(root, dot string) string {
-	line, ok := readFirstLine(dot, os.Open)
+	line, ok := readFirstLine(File(dot).Read(MaxRefBytes))
 	if !ok {
 		return ""
 	}
@@ -332,25 +318,14 @@ func readCommonDir(gitDir string) string {
 }
 
 func readOptionalSingleLine(path string) (line string, exists, ok bool) {
-	// #nosec G304 -- path is a fixed metadata file inside a discovered git directory.
-	f, err := os.Open(path)
+	raw, err := File(path).Read(MaxRefBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", false, false
 	}
 	if err != nil {
 		return "", true, false
 	}
-	defer func() { _ = f.Close() }()
-	var buf [maxMetadataLineBytes + 1]byte
-	n, err := io.ReadFull(f, buf[:])
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return "", true, false
-	}
-	if n > maxMetadataLineBytes {
-		return "", true, false
-	}
-	raw := string(buf[:n])
-	first, rest, cut := strings.Cut(raw, "\n")
+	first, rest, cut := strings.Cut(string(raw), "\n")
 	if cut && strings.Trim(rest, "\r\n") != "" {
 		return "", true, false
 	}

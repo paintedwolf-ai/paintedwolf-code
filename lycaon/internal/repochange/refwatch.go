@@ -3,6 +3,8 @@ package repochange
 import (
 	"context"
 	"crypto/sha256"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -302,12 +304,27 @@ func (w *refObserver) refChanged(path string) bool {
 	return previous != current
 }
 
+// maxHashedRefFile bounds what one event reads; a larger index counts as
+// changed when its size or time does.
+const maxHashedRefFile = 256 << 20
+
 func readRefFileState(path string) refFileState {
-	raw, err := os.ReadFile(path)
+	file, err := gitrepo.File(path).Open()
 	if err != nil {
 		return refFileState{}
 	}
-	return refFileState{digest: sha256.Sum256(raw), exists: true}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		return refFileState{}
+	}
+	sum := sha256.New()
+	if info.Size() > maxHashedRefFile {
+		fmt.Fprintf(sum, "%d %d", info.Size(), info.ModTime().UnixNano())
+	} else if _, err := io.Copy(sum, io.LimitReader(file, maxHashedRefFile)); err != nil {
+		return refFileState{}
+	}
+	return refFileState{digest: [sha256.Size]byte(sum.Sum(nil)), exists: true}
 }
 
 func (w *refObserver) schedule(ctx context.Context) {

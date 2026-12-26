@@ -321,19 +321,19 @@ func TestDeleteToolRejectsPathOutsideRoot(t *testing.T) {
 }
 
 func TestChmodRecoveryModesMatchAcceptedPermissions(t *testing.T) {
-	reject := toolrejection.AsToolReject(chmodModeDenied("777"))
+	reject := toolrejection.AsToolReject(chmodModeRejection(&permissionModeDenial{mode: "777"}))
 	modes, ok := reject.Data["chmod_allowed_modes"].([]string)
 	if !ok || len(modes) == 0 {
 		t.Fatalf("missing recoverable modes: %+v", reject.Data)
 	}
 	offered := map[os.FileMode]bool{}
 	for _, mode := range modes {
-		resolved, err := resolveChmodMode(0o600, mode)
+		resolved, err := resolvePermissionMode(0o600, mode)
 		testutil.FailErr(t, "resolve advertised mode", err)
 		offered[resolved] = true
 	}
 	for mode := os.FileMode(0); mode <= 0o777; mode++ {
-		err := validateChmodResult(mode)
+		err := validatePermissionMode(mode)
 		if (err == nil) != offered[mode] {
 			t.Fatalf("mode %o: accepted=%v advertised=%v", mode, err == nil, offered[mode])
 		}
@@ -342,12 +342,12 @@ func TestChmodRecoveryModesMatchAcceptedPermissions(t *testing.T) {
 
 func TestOctalPermissionParsingRejectsPartialInput(t *testing.T) {
 	for _, spec := range []string{"755x", "00755", "755\n", "755 ", "x755", "1755", "4755", "8755", "7559", "0755junk"} {
-		if _, err := parseOctalChmodMode(spec); err == nil {
+		if _, err := parseOctalPermissionMode(spec); err == nil {
 			t.Errorf("accepted malformed or special mode %q", spec)
 		}
 	}
 	for _, spec := range []string{"755", "0755", "644", "0644"} {
-		_, err := parseOctalChmodMode(spec)
+		_, err := parseOctalPermissionMode(spec)
 		testutil.FailErr(t, "parse complete octal mode", err)
 	}
 }

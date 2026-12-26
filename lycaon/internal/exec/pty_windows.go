@@ -8,13 +8,12 @@ import (
 	"os/exec"
 )
 
-// startWithPTY has no Windows backend; every start returns a typed
-// unsupported error.
-func startWithPTY(cmd *exec.Cmd, size WinSize) (*os.File, error) {
-	_ = cmd
-	_ = size
-	return nil, fmt.Errorf("%w: ConPTY not yet supported", ErrPTYUnsupported)
+// openPTY has no Windows backend; every start returns a typed unsupported error.
+func openPTY(WinSize) (main, terminal *os.File, err error) {
+	return nil, nil, fmt.Errorf("%w: ConPTY not yet supported", ErrPTYUnsupported)
 }
+
+func startOnTerminal(*exec.Cmd, *os.File) error { return ErrPTYUnsupported }
 
 func (p *ptySession) Resize(size WinSize) error {
 	_ = size

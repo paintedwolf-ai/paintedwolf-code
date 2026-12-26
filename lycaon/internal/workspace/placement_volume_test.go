@@ -430,6 +430,10 @@ func TestEjectedVolumeKeepsRecordsAndTheWorkerRecoversOnRemount(t *testing.T) {
 
 	volume.Eject(t)
 
+	var damaged *BranchUnreadableError
+	if err := branchUnreadable(t.Context(), fixture.state, binding.Root, os.ErrNotExist); !errors.Is(err, ErrBranchVolumeUnavailable) || errors.As(err, &damaged) {
+		t.Fatalf("missing file on disconnected disk: %v", err)
+	}
 	trees, err := ListJobTrees(t.Context(), fixture.mgr.branchRoot)
 	testutil.FailErr(t, "inventory while ejected", err)
 	if len(trees) != 1 || !trees[0].Unavailable || trees[0].Present || trees[0].Root != binding.Root {
@@ -463,6 +467,12 @@ func TestEjectedVolumeKeepsRecordsAndTheWorkerRecoversOnRemount(t *testing.T) {
 
 	volume.Remount(t)
 
+	if err := branchUnreadable(t.Context(), "", binding.Root, os.ErrNotExist); !errors.Is(err, os.ErrNotExist) || errors.As(err, &damaged) {
+		t.Fatalf("missing file without placement authority: %v", err)
+	}
+	if err := branchUnreadable(t.Context(), fixture.state, binding.Root, os.ErrNotExist); !errors.As(err, &damaged) || damaged.Root != binding.Root {
+		t.Fatalf("missing file on verified disk: %v", err)
+	}
 	if raw, err := os.ReadFile(edit); err != nil || string(raw) != "kept" {
 		t.Fatalf("worker edit after remount: %q, %v", raw, err)
 	}

@@ -3,12 +3,14 @@ package workernotice_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/usernotice"
@@ -74,5 +76,21 @@ func TestRenderExecuteFailureWorkspaceCapacityDetails(t *testing.T) {
 	out := renderer.RenderExecuteFailure(err)
 	if !strings.Contains(out.Message, "30.0 GiB") || !strings.Contains(out.Message, "12.0 GiB") {
 		t.Fatalf("Message = %q want required and available capacity", out.Message)
+	}
+}
+
+func TestRenderExecuteFailureNamesTheFolderObjectsAreBorrowedFrom(t *testing.T) {
+	renderer := workernotice.NewRenderer(loadWorkerFailureNoticeCatalog(t))
+	out := renderer.RenderExecuteFailure(errors.Join(worker.ErrWorkerBranchClaimFailed, &privategit.BorrowedObjectsError{Folder: "/library/objects"}))
+	if !strings.Contains(out.Message, "/library/objects") || !strings.Contains(out.SuggestedAction, "/library/objects") {
+		t.Fatalf("the folder to attach is not named: %+v", out)
+	}
+}
+
+func TestRenderExecuteFailureNamesTheFolderOfAWorkerThatCannotBeReadBack(t *testing.T) {
+	renderer := workernotice.NewRenderer(loadWorkerFailureNoticeCatalog(t))
+	out := renderer.RenderExecuteFailure(fmt.Errorf("publish: %w", &workspace.BranchUnreadableError{Root: "/workers/job", Err: errors.New("damaged")}))
+	if out.Code != "worker_workspace_unavailable" || !strings.Contains(out.Message, "/workers/job") {
+		t.Fatalf("the folder with the worker's files is not named: %+v", out)
 	}
 }

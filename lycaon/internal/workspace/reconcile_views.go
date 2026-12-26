@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 const adapterRuntimeDirName = ".adapter"
@@ -406,7 +407,16 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 			return false, err
 		}
 		if journal.LastPublishedCheckpointID != "" {
-			if err := recordBranchCheckpoint(root, coord.CheckpointStore(), journal.LastPublishedCheckpointID); err != nil {
+			manifest, err := coord.CheckpointStore().LoadManifest(journal.LastPublishedCheckpointID)
+			if err != nil {
+				return false, err
+			}
+			dir, err := workerplacement.OpenDirectory(project, BranchName(root)+enginepaths.JobMetaDirSuffix)
+			if err != nil {
+				return false, err
+			}
+			defer func() { _ = dir.Close() }()
+			if err := recordBranchCheckpoint(dir, root, coord.CheckpointStore(), manifest); err != nil {
 				return false, err
 			}
 		}

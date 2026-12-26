@@ -107,6 +107,12 @@ func readDirUnlocked(c *Core, dirPath QualifiedPath) ([]DirEntry, error) {
 	}
 
 	c.mu.Lock()
+	for key, entry := range merged {
+		if kept, ok := c.state.keptIDs[entry.NodeID]; ok {
+			entry.OriginID = kept
+			merged[key] = entry
+		}
+	}
 	prefix := ""
 	if dirPath.Rel != "." {
 		prefix = folding.relKey(dirPath.Rel) + "/"

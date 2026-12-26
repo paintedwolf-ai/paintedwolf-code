@@ -383,6 +383,14 @@ func compileFilesystemPlan(rules FilesystemRules) (linuxsandbox.Filesystem, erro
 			for _, match := range rule.matches {
 				pc.fs.PinnedAncestors = append(pc.fs.PinnedAncestors, match.literal)
 			}
+		case opCreate:
+			for _, match := range rule.matches {
+				if match.subpath != "" {
+					pc.fs.HeldNames = append(pc.fs.HeldNames, match.subpath)
+				} else {
+					pc.fs.HeldFolders = append(pc.fs.HeldFolders, match.literal)
+				}
+			}
 		case opReadMetadata:
 			// A placeholder's own directories carry traversal into a restored path.
 		}

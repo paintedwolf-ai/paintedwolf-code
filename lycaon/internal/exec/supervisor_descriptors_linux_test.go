@@ -106,7 +106,7 @@ func TestMaximumSocketGrantLaunchFitsBrokerDescriptorTransport(t *testing.T) {
 	launch.CurrentAuthority = func(ctx context.Context) error { return lease.ValidateLaunch(ctx, boundary, identity) }
 	program, err := exec.LookPath("true")
 	testutil.FailErr(t, "locate descriptor transport target", err)
-	cmd, release, err := prepareNativeCommand(ctx, program, nil, ExecOpts{Launch: launch, Dir: project}, nil, false)
+	cmd, release, err := prepareNativeCommand(ctx, program, nil, ExecOpts{Launch: launch, Dir: project}, nil, "")
 	testutil.FailErr(t, "prepare maximum admitted socket launch", err)
 	defer release()
 	cmd, closeSupervisor, err := superviseCommand(cmd, func() {}, ProcessPriorityNormal)

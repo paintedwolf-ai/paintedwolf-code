@@ -84,7 +84,7 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if err := BranchVolumeAvailable(m.stateRoot, branchRoot); err != nil {
 		return SandboxLayout{}, err
 	}
-	releasePrep, err := AcquireBranchPreparation(ctx, jobIDForBranch(branchRoot))
+	releasePrep, err := AcquireBranchPreparation(ctx, BranchName(branchRoot))
 	if err != nil {
 		return SandboxLayout{}, err
 	}
@@ -103,7 +103,7 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	jobID := jobIDForBranch(branchRoot)
+	jobID := BranchName(branchRoot)
 	if meta.SnapshotComplete {
 		if found, err := sandboxDirectory(project, jobID); err != nil {
 			return SandboxLayout{}, err

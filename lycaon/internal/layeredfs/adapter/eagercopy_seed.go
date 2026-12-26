@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fileclone"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
@@ -228,14 +229,10 @@ func (a *seedAccumulator) handleDiscoveredGit(g RootGrant, gitRel, srcGitPath st
 	}
 	privGitRel := filepath.ToSlash(filepath.Join(g.RootID, gitRel))
 	privGitDir := filepath.Join(a.runtimeViewDir, "privategit", filepath.FromSlash(privGitRel))
-	authDirs := make([]string, 0, len(a.req.Grants)+len(a.narrowed))
-	for _, rg := range append(append([]RootGrant(nil), a.req.Grants...), a.narrowed...) {
-		authDirs = append(authDirs, rg.SourcePath)
-	}
 	spec := SeedGitRepoSpec{
 		ViewID: a.req.ViewID, RootID: g.RootID, RepoRelPath: repoRel, GitEntryRel: gitRel,
 		SourceGitPath: srcGitPath, PrivateGitDir: privGitDir, IsGitlink: !d.IsDir(),
-		AuthorizedGitDirs: authDirs, RetainedStore: a.out.gitStore,
+		AuthorizedGitDirs: RepositoryFolders(a.req.Grants), RetainedStore: a.out.gitStore,
 	}
 	if budget := a.req.CopyBudget; budget != nil {
 		remaining := max(budget.Limit-a.spentCost(), 1)
@@ -246,7 +243,7 @@ func (a *seedAccumulator) handleDiscoveredGit(g RootGrant, gitRel, srcGitPath st
 		return &AdapterError{AdapterID: AdapterEagerCopy, Op: "seed_git", ReasonCode: ReasonUnauthorizedRoot, Diagnostic: ".git symlink is forbidden", Cause: privategit.ErrUnauthorizedGitTarget}
 	}
 	if spec.IsGitlink {
-		raw, err := os.ReadFile(srcGitPath)
+		raw, err := gitrepo.File(srcGitPath).Read(gitrepo.MaxRefBytes)
 		if err != nil {
 			return err
 		}
