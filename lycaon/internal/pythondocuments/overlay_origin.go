@@ -124,8 +124,6 @@ func recordDiskRemoval(
 	mode fs.FileMode,
 	seq uint64,
 	parentOpID string,
-	wFrame *pythonruntime.DeclaredFrame,
-	fcFrame *pythonruntime.DeclaredFrame,
 ) {
 	k := keyFn(origin)
 	if existing, ok := removals[k]; ok {
@@ -135,12 +133,10 @@ func recordDiskRemoval(
 		return
 	}
 	removals[k] = &diskRemoval{
-		origin:           origin,
-		mode:             mode,
-		seq:              seq,
-		parentOpID:       parentOpID,
-		writeOriginFrame: wFrame,
-		flushCloseFrame:  fcFrame,
+		origin:     origin,
+		mode:       mode,
+		seq:        seq,
+		parentOpID: parentOpID,
 	}
 }
 

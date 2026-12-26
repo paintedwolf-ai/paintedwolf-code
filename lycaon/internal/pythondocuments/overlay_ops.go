@@ -475,7 +475,7 @@ func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonrunti
 		return pinErrno
 	}
 	if hasHostOrig && hostPathExists(ctx, a.pins, a.store, hostOrig) {
-		recordDiskRemoval(a.diskRemovals, a.canonicalKey, hostOrig, info.Mode, a.allocSeqLocked(), parentOpID, nil, nil)
+		recordDiskRemoval(a.diskRemovals, a.canonicalKey, hostOrig, info.Mode, a.allocSeqLocked(), parentOpID)
 	}
 	slotOrig, hasSlotOrig := a.hostSlotOriginLocked(target)
 	markKeyUnlinked(a.readObjects, a.overlay, k)
@@ -535,7 +535,7 @@ func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntim
 		return pinErrno
 	}
 	if hasHostOrig && hostPathExists(ctx, a.pins, a.store, hostOrig) {
-		recordDiskRemoval(a.diskRemovals, a.canonicalKey, hostOrig, info.Mode|fs.ModeDir, a.allocSeqLocked(), parentOpID, nil, nil)
+		recordDiskRemoval(a.diskRemovals, a.canonicalKey, hostOrig, info.Mode|fs.ModeDir, a.allocSeqLocked(), parentOpID)
 	}
 	slotOrig, hasSlotOrig := a.hostSlotOriginLocked(target)
 	markKeyUnlinked(a.readObjects, a.overlay, k)
@@ -678,7 +678,7 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 	}
 	if dstErrno == pythonruntime.ErrnoSuccess {
 		if dstHostOrig, ok := a.hostOriginForTargetLocked(newTarget); ok && hostPathExists(ctx, a.pins, a.store, dstHostOrig) {
-			recordDiskRemoval(a.diskRemovals, a.canonicalKey, dstHostOrig, dstInfo.Mode, a.allocSeqLocked(), parentOpID, nil, nil)
+			recordDiskRemoval(a.diskRemovals, a.canonicalKey, dstHostOrig, dstInfo.Mode, a.allocSeqLocked(), parentOpID)
 		}
 	}
 	if roDst, hasRO := a.readObjects[newKey]; hasRO {
@@ -703,7 +703,7 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 		carryOverlayDescendants(a.overlay, a.readObjects, a.dirModTime, a.canonicalKey, oldKey, newTarget, !oldNode.createdInOverlay)
 	}
 	if existedOld {
-		recordDiskRemoval(a.diskRemovals, a.canonicalKey, oldHostOrig, oldNode.mode, a.allocSeqLocked(), parentOpID, nil, nil)
+		recordDiskRemoval(a.diskRemovals, a.canonicalKey, oldHostOrig, oldNode.mode, a.allocSeqLocked(), parentOpID)
 		a.overlay[oldKey] = &overlayNode{
 			kind:        nodeTombstone,
 			target:      oldTarget,
