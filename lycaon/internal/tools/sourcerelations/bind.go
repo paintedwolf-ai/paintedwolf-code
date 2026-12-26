@@ -120,6 +120,27 @@ func ParseVersionPath(outputRel string) (VersionRef, bool) {
 	}, true
 }
 
+// readWithWindowGaps settles finished commands, runs read, lists open windows
+// on both sides of the read, optionally finalizes rows with the post-read open
+// windows, and attaches any settling/incomplete window gaps.
+func readWithWindowGaps[T any](
+	ctx context.Context,
+	b *rootBinder,
+	read func() ([]T, []recordrelations.Incomplete, error),
+	finalize func(rows []T, open map[string]bool),
+) ([]T, []recordrelations.Incomplete, error) {
+	before := b.settle(ctx)
+	rows, gaps, err := read()
+	if err != nil {
+		return nil, nil, err
+	}
+	open, winGaps := b.windowGaps(before)
+	if finalize != nil {
+		finalize(rows, open)
+	}
+	return rows, append(winGaps, gaps...), nil
+}
+
 // settle waits for finished commands to be recorded and returns the windows
 // still open before the read.
 func (b *rootBinder) settle(ctx context.Context) []sourceledger.SessionWindow {
