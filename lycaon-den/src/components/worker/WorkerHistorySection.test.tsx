@@ -740,6 +740,41 @@ describe("WorkerHistorySection", () => {
         },
       },
       {
+        name: "a burst after exhausting the first four rounds leaves one missing round",
+        run: async (c) => {
+          await c.resolveNext("refresh");
+          c.clickEarlier();
+          await c.resolveNext("earlier");
+          c.currentWorker().latestRound = 7;
+          c.bumpStatus();
+          await c.resolveNext("refresh");
+          c.clickEarlier();
+          expect(c.inflight.at(-1)?.beforeRound).toBe(6);
+          await c.resolveNext("earlier");
+          expect(c.hasLoadMore()).toBe(false);
+        },
+      },
+      {
+        name: "missed updates leave separate gaps while an earlier page is in flight",
+        run: async (c) => {
+          await c.resolveNext("refresh");
+          c.clickEarlier();
+          c.currentWorker().latestRound = 10;
+          c.bumpRevision("rec-1", 2, 1);
+          await c.resolveNext("refresh");
+          await c.resolveNext("earlier");
+          c.currentWorker().latestRound = 15;
+          c.bumpStatus();
+          await c.resolveNext("refresh");
+          for (const cursor of [14, 12, 9, 7]) {
+            c.clickEarlier();
+            expect(c.inflight.at(-1)?.beforeRound).toBe(cursor);
+            await c.resolveNext("earlier");
+          }
+          expect(c.hasLoadMore()).toBe(false);
+        },
+      },
+      {
         name: "late earlier page discarded after worker switch",
         run: async (c) => {
           await c.resolveNext("refresh"); // rec-1 5..6

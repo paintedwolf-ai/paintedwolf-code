@@ -152,6 +152,8 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 	owner := people.Person{ID: sess.OwnerPersonID}
 	for _, jobID := range []string{jobA, sharedJob, revJob, jobOther, uuid.NewString()} {
 		got, err := svc.DescriptorForJob(t.Context(), owner, p.ID, sess.ID, jobID)
+		resolved, _, resolveErr := svc.ResolveForJob(t.Context(), owner, p.ID, sess.ID, jobID)
+		resolved.Release()
 		var want *workerworkspace.Descriptor
 		for i := range descs {
 			if descs[i].BindingJobID == jobID {
@@ -160,6 +162,10 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 		}
 		var fault *workerworkspace.Fault
 		switch {
+		case want == nil && (!errors.As(resolveErr, &fault) || fault.Kind != workerworkspace.FaultNotFound):
+			t.Fatalf("ResolveForJob(%s) = %v, want FaultNotFound", jobID, resolveErr)
+		case want != nil && (resolveErr != nil || resolved.Lease.Root != branchA):
+			t.Fatalf("ResolveForJob(%s) = %+v, %v", jobID, resolved, resolveErr)
 		case want != nil && (err != nil || got.WorkspaceKey != want.WorkspaceKey || got.Incarnation != want.Incarnation):
 			t.Fatalf("DescriptorForJob(%s) = %+v, %v; want %+v", jobID, got, err, *want)
 		case want == nil && (!errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound):

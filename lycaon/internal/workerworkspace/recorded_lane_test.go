@@ -87,8 +87,36 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	}
 	root := filepath.Join(filepath.Dir(previous), "new-lane")
 	prepared := record("prepare", root, 20)
-	desc, err := svc.DescriptorForJob(t.Context(), owner, project.ID, sess.ID, id)
-	testutil.FailErr(t, "read missing lane", err)
+	current := func() workerworkspace.Descriptor {
+		t.Helper()
+		list, err := svc.Descriptors(t.Context(), owner, project.ID, sess.ID)
+		testutil.FailErr(t, "list worker folders", err)
+		if len(list) != 1 || list[0].WorkspaceKey != first.WorkspaceKey {
+			t.Fatalf("worker folders = %+v", list)
+		}
+		return list[0]
+	}
+	checkJob := func(jobID, wantRoot string) {
+		t.Helper()
+		desc, lookupErr := svc.DescriptorForJob(t.Context(), owner, project.ID, sess.ID, jobID)
+		resolved, job, openErr := svc.ResolveForJob(t.Context(), owner, project.ID, sess.ID, jobID)
+		defer resolved.Release()
+		if wantRoot == "" {
+			for _, err := range []error{lookupErr, openErr} {
+				var fault *workerworkspace.Fault
+				if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
+					t.Errorf("superseded job %s found descriptor %+v or lease %+v, error %v", jobID, desc, resolved, err)
+				}
+			}
+			return
+		}
+		testutil.FailErr(t, "look up current round", lookupErr)
+		testutil.FailErr(t, "open current round", openErr)
+		if desc.BranchRoot != wantRoot || resolved.Lease.Root != wantRoot || job.ID != jobID || resolved.Incarnation != desc.Incarnation {
+			t.Fatalf("job %s: got %+v, %+v, %s", jobID, desc, resolved, job.ID)
+		}
+	}
+	desc := current()
 	if desc.BindingJobID != "" || desc.State != workerworkspace.StateRecovering || desc.Incarnation != "" || desc.BranchRoot != root {
 		t.Errorf("missing lane = %+v", desc)
 	}
@@ -100,11 +128,11 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	}
 	testutil.FailErr(t, "restore lane", os.Mkdir(root, 0o700))
 	writeBranchMeta(t, root, project, true)
-	desc, err = svc.DescriptorForJob(t.Context(), owner, project.ID, sess.ID, id)
-	testutil.FailErr(t, "read recovered lane", err)
+	desc = current()
 	if desc.Preparation != prepared || desc.BindingJobID != "" || desc.State != workerworkspace.StateReady || desc.BranchRoot != root || desc.Incarnation == "" {
 		t.Fatalf("restored lane = %+v", desc)
 	}
+	checkJob(id, "")
 	live, err := svc.Resolve(t.Context(), owner, project.ID, sess.ID, first.WorkspaceKey, desc.Incarnation, workerworkspace.IntentLive)
 	testutil.FailErr(t, "open unbound folder", err)
 	live.Release()
@@ -112,8 +140,7 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 		t.Fatalf("live binding = %+v", live)
 	}
 	testutil.FailErr(t, "lose uncheckpointed tree", os.Remove(root))
-	gone, err := svc.DescriptorForJob(t.Context(), owner, project.ID, sess.ID, id)
-	testutil.FailErr(t, "read lost lane", err)
+	gone := current()
 	if gone.State != workerworkspace.StateGone {
 		t.Fatalf("uncheckpointed lane = %+v", gone)
 	}
@@ -152,8 +179,7 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	_, err = workspace.PublishBranchCheckpoint(t.Context(), b.Root)
 	testutil.FailErr(t, "publish checkpoint", err)
 	testutil.FailErr(t, "evict", mgr.EvictWorkerBranch(t.Context(), b.Root))
-	cleared, err := svc.DescriptorForJob(t.Context(), owner, project.ID, sess.ID, id)
-	testutil.FailErr(t, "read evicted lane", err)
+	cleared := current()
 	if cleared.Preparation != refreshed || cleared.State != workerworkspace.StateCleared || cleared.BindingJobID != "" || cleared.WorkspaceKey != first.WorkspaceKey {
 		t.Fatalf("cleared lane = %+v", cleared)
 	}
@@ -172,4 +198,28 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	if string(bytes) != "refresh" || !res.Restore.Restored || res.Lease.Root != b.Root || res.BindingJobID != "" || branches.calls.Load() != 0 {
 		t.Fatalf("restore = %+v, content %q, previous job calls %d", res, bytes, branches.calls.Load())
 	}
+	res.Release()
+	nextJob := func(prev, label string) string {
+		t.Helper()
+		_, err := db.New(database).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
+			JobID: prev, SettledAt: db.NullString("2026-01-02T00:00:00Z"),
+		})
+		testutil.FailErr(t, "settle previous job", err)
+		next, err := q.EnqueueWithProjectID(t.Context(), project.ID, api.WorkerTask{
+			AgentType: "implementer", Prompt: label, Brief: label, ProjectID: project.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+			Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
+		})
+		testutil.FailErr(t, "enqueue next job", err)
+		_, err = records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: label}, w.WorkerID, workerrecords.RoundSpec{
+			JobID: next, ExecutionTarget: "local",
+		})
+		testutil.FailErr(t, "admit next round", err)
+		workertest.BindBranch(t, database, next, b.Root)
+		return next
+	}
+	second := nextJob(id, "second")
+	third := nextJob(second, "third")
+	checkJob(id, "")
+	checkJob(second, b.Root)
+	checkJob(third, b.Root)
 }

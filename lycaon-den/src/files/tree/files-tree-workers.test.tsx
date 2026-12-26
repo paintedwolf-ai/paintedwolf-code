@@ -29,6 +29,8 @@ import { applySourceChangesEvent } from "../source/source-events.ts";
 import {
   clearWorkerWorkspacesForTests,
   recordWorkerWorkspaces,
+  requestWorkerWorkspacesRefresh,
+  resolveWorkerBufferFacts,
   restoreWorkerWorkspace,
   workerRestoreState,
   workerWorkspaceDescriptor,
@@ -78,7 +80,7 @@ function createWorkerTreeFixture(args: {
     }),
     getSourceView: vi.fn(async () => viewState),
     releaseSourceView: vi.fn(async () => undefined),
-    createSourcePresentation: vi.fn(async () => ({ id: "pres-1", view: viewState })),
+    createSourcePresentation: vi.fn(async () => ({ id: "pres-" + viewState.projection_revision, view: viewState })),
     releaseSourcePresentation: vi.fn(async () => undefined),
     getSourceViewRows: vi.fn(async (_project, id, query) => {
       const start = query.offset ?? 0;
@@ -110,7 +112,15 @@ function createWorkerTreeFixture(args: {
     replaceSourceViewportInterest: vi.fn(async () => undefined),
     releaseSourceViewportInterest: vi.fn(async () => undefined),
   } as unknown as SourceViewsClient;
-  return { client, createdIntents };
+  return {
+    client, createdIntents,
+    replace(workspace: WorkerWorkspaceDescriptor, rows: SourceTreeRow[]) {
+      args.rows = rows;
+      viewState = { ...viewState, worker_workspaces: [workspace], projection_revision: "pr-2",
+        extent: { rows: rows.length, complete: true } };
+      requestWorkerWorkspacesRefresh();
+    },
+  };
 }
 
 function workerDescriptor(overrides: Partial<WorkerWorkspaceDescriptor> = {}): WorkerWorkspaceDescriptor {
@@ -204,6 +214,50 @@ describe("buildPagedTreeModel with Workers section", () => {
 describe("FilesTree Workers section UI", () => {
   beforeEach(() => {
     clearWorkerWorkspacesForTests();
+  });
+
+  it("keeps painted rows visible without carrying their facts across a jobless refresh", async () => {
+    const first = workerDescriptor({ binding_job_id: undefined });
+    const file = { workspace_key: first.workspace_key, root_id: "r1", path: "edit.ts" };
+    const rows: SourceTreeRow[] = [
+      { address: { root_id: "r1", path: "." }, name: "app", kind: "directory", depth: 0, expanded: true },
+      { address: { ...file, root_id: first.workspace_key, path: "." }, name: first.worker_name, kind: "workspace",
+        depth: 0, expanded: true, workspace_key: first.workspace_key, workspace_state: "ready", incarnation: first.incarnation },
+      { address: file, name: file.path, kind: "file", depth: 1, expanded: false, worker_change: "renamed", renamed_from: "old.ts" },
+    ];
+    const fixture = createWorkerTreeFixture({
+      roots: ROOTS, rows, sections: [{ kind: "project", start: 0 }, { kind: "workers", start: 1 }], worker_workspaces: [first],
+    });
+    const onOpenFile = vi.fn();
+    render(() => (
+      <FilesTree projectId="p1" workspaceId="w1" roots={ROOTS} client={fixture.client} chatId="painted"
+        activeFile={null} selectedEntry={null} onSelectEntry={vi.fn()} onOpenFile={onOpenFile} createEntry={vi.fn(async () => "x")} />
+    ));
+    const byPath = () => resolveWorkerBufferFacts("p1", { workspaceKey: file.workspace_key, rootId: file.root_id, path: file.path });
+    const button = await screen.findByTestId("files-tree-file");
+    expect(byPath().workerRenamedFrom).toBe("old.ts");
+    fireEvent.click(button);
+    expect(onOpenFile).toHaveBeenCalledOnce();
+    const load = fixture.client.getSourceViewRows;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    fixture.client.getSourceViewRows = async (...args) => {
+      await gate;
+      return load(...args);
+    };
+    const replacement = { ...first, preparation: 2, incarnation: "replacement" };
+    fixture.replace(replacement, rows.slice(0, 2));
+    try {
+      await waitFor(() => expect(workerWorkspaceDescriptor("p1", first.workspace_key)).toEqual(replacement));
+      expect(screen.getByTestId("files-tree-file")).toBe(button);
+      expect(byPath().workerChangeKnown).toBeUndefined();
+      fireEvent.click(button);
+      expect(onOpenFile).toHaveBeenCalledOnce();
+    } finally {
+      release();
+    }
+    await waitFor(() => expect(screen.queryByTestId("files-tree-file")).toBeNull());
+    expect(byPath().workerChangeKnown).toBeUndefined();
   });
 
   it("renders Workers section, lifecycle states, change marks, and runs Restore flow", async () => {
@@ -730,6 +784,27 @@ describe("FilesTree Workers section UI", () => {
     expect(workerRestoreState("p1", key).report?.unavailableFiles).toEqual(["current"]);
     recordWorkerWorkspaces("p1", [{ ...replacement, preparation: 3 }]);
     expect(workerRestoreState("p1", key).report).toBeNull();
+  });
+
+  it.each(["success", "error"])("ignores a late %s after another reader opened a newer folder", async (outcome) => {
+    const old = pendingRestore();
+    const { client, bufKey, onReload } = renderRestoreReaders(cleared, () => old.promise);
+    await screen.findByTestId("files-tree-workspace-restore");
+    fireEvent.click(screen.getByTestId("files-editor-worker-restore"));
+    const key = cleared.workspace_key;
+    const previous = restoreWorkerWorkspace(client, "p1", "chat-sf", key);
+    const current = { ...cleared, state: "ready" as const, incarnation: "newer" };
+    recordWorkerWorkspaces("p1", [current]);
+    if (outcome === "success") old.resolve({
+      descriptor: { ...current, incarnation: "older", roots: [] },
+      restored: true, incarnation: "older", unavailable_files: ["old"], substituted_files: [],
+    });
+    else old.reject(new Error("obsolete"));
+    await expect(previous).rejects.toMatchObject({ name: "AbortError" });
+    expect(onReload).not.toHaveBeenCalled();
+    expect(projectFilesState("p1").byKey[bufKey]?.incarnation).toBe("inc-1");
+    expect(workerWorkspaceDescriptor("p1", key)).toEqual(current);
+    expect(workerRestoreState("p1", key)).toEqual({ restoring: false, report: null, error: null });
   });
 
   it("rejects an answer from a different preparation before the tree refreshes", async () => {
