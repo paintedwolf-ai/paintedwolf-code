@@ -309,6 +309,7 @@ components:
       - changes_unresolved
       - no_report
       - recovery_required
+      - instructions_unreadable
       - withdrawn
       - session_unusable
     WorkerResultDisposition:
