@@ -136,9 +136,9 @@ func TestAskBeforeSavingUnsavedDraft(t *testing.T) {
 						}
 						afterDoc, ok, err := svc.OpenText(ctx, h.project.ID, sourcebranch.Trunk, h.project.Roots[0].ID, "secret.txt")
 						testutil.FailErr(t, "read draft after refusal", err)
-						if !ok || !afterDoc.Dirty || afterDoc.Text != fk.draftText || afterDoc.Revision != beforeRev {
+						if !ok || !afterDoc.Dirty || afterDoc.Draft != fk.draftText || afterDoc.Revision != beforeRev {
 							t.Fatalf("draft changed after %s: ok=%v dirty=%v rev=%d (want %d) text=%q (want %q)",
-								outcome, ok, afterDoc.Dirty, afterDoc.Revision, beforeRev, afterDoc.Text, fk.draftText)
+								outcome, ok, afterDoc.Dirty, afterDoc.Revision, beforeRev, afterDoc.Draft, fk.draftText)
 						}
 						if outcome == "person_declines" {
 							if cmd.name == "gzip" && !askedForSecret {

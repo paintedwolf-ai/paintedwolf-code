@@ -42,8 +42,8 @@ func TestChildArgvsAndMutatingMixedModeDispatchers(t *testing.T) {
 		t.Fatalf("bare xargs = (%v, %v), want nil, true", emptyChildren, ok)
 	}
 
-	// MutatingMixedModeInvocationsIn flags dispatching commands whose child mutates or is unreachable.
-	hits := MutatingMixedModeInvocationsIn("Use `xargs rm -f` or `find . -exec rm {} ;` to clean up.")
+	// MutatingMixedModeInvocationsIn flags mixed-mode commands that mutate or dispatch mutating children.
+	hits := MutatingMixedModeInvocationsIn("Use `sed -i s/a/b/ f` or `xargs rm foo` to clean up.")
 	if len(hits) != 2 {
 		t.Fatalf("MutatingMixedModeInvocationsIn = %v, want 2 hits", hits)
 	}

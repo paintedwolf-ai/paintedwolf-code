@@ -469,37 +469,49 @@ func (s *HostDocumentStore) PublishMove(ctx context.Context, req PublishMoveRequ
 	if s.door == nil {
 		return PublishResult{}, ErrMutationDoorUnavailable
 	}
-	if s.editor != nil && req.HasModifiedBytes {
+	if s.editor != nil {
 		rel := cleanRelPath(req.Target.RelPath)
-		rev, handled, err := s.editor.PublishDraft(ctx, req.Target.RootID, req.Target.Branch, rel, req.TargetBaseRevision, req.Bytes)
-		if err != nil {
-			var conflictErr *RevisionConflictError
-			if errors.As(err, &conflictErr) {
-				c := conflictErr.Conflict
-				return PublishResult{Conflict: &c}, err
+		payload := req.Bytes
+		shouldPublishDraft := req.HasModifiedBytes
+		if !shouldPublishDraft {
+			if _, open, capErr := s.editor.CaptureDraft(ctx, req.Target.RootID, req.Target.Branch, rel); capErr == nil && open {
+				if snap, errno := s.ReadDocument(ctx, req.Source); errno == pythonruntime.ErrnoSuccess {
+					payload = snap.Bytes
+					shouldPublishDraft = true
+				}
 			}
-			if handled && rev.HasIdentity() {
-				return PublishResult{
-					CommittedRevision: rev,
-					BytesWritten:      int64(len(req.Bytes)),
-				}, err
-			}
-			return PublishResult{}, err
 		}
-		if handled {
-			if _, rmErr := s.door.RemovePath(ctx, PublishDeleteRequest{
-				Target:       req.Source,
-				BaseRevision: req.SourceBaseRevision,
-			}); rmErr != nil {
+		if shouldPublishDraft {
+			rev, handled, err := s.editor.PublishDraft(ctx, req.Target.RootID, req.Target.Branch, rel, req.TargetBaseRevision, payload)
+			if err != nil {
+				var conflictErr *RevisionConflictError
+				if errors.As(err, &conflictErr) {
+					c := conflictErr.Conflict
+					return PublishResult{Conflict: &c}, err
+				}
+				if handled && rev.HasIdentity() {
+					return PublishResult{
+						CommittedRevision: rev,
+						BytesWritten:      int64(len(payload)),
+					}, err
+				}
+				return PublishResult{}, err
+			}
+			if handled {
+				if _, rmErr := s.door.RemovePath(ctx, PublishDeleteRequest{
+					Target:       req.Source,
+					BaseRevision: req.SourceBaseRevision,
+				}); rmErr != nil {
+					return PublishResult{
+						CommittedRevision: rev,
+						BytesWritten:      int64(len(payload)),
+					}, rmErr
+				}
 				return PublishResult{
 					CommittedRevision: rev,
-					BytesWritten:      int64(len(req.Bytes)),
-				}, rmErr
+					BytesWritten:      int64(len(payload)),
+				}, nil
 			}
-			return PublishResult{
-				CommittedRevision: rev,
-				BytesWritten:      int64(len(req.Bytes)),
-			}, nil
 		}
 	}
 	return s.door.RenamePath(ctx, req)

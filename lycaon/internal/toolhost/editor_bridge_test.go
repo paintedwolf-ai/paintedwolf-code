@@ -359,9 +359,13 @@ func TestEditorBridgeA16ConflictAndPublicationError(t *testing.T) {
 				if _, _, staleErr := NewEditorDocumentsBridge(tc).PublishDraft(ctx, "r1", "", "draft.txt", pythondocuments.DocumentRevision{RootID: "r1", DocumentID: "doc-1", DocumentRevision: "2"}, []byte("duplicate\n")); !errors.As(staleErr, new(*pythondocuments.RevisionConflictError)) {
 					t.Fatalf("stale repeat against rev 2 = %v, want RevisionConflictError", staleErr)
 				}
+				out2 := &tools.ToolInvocationOut{}
+				tc2 := tc
+				tc2.Effects.Out = out2
+				store2 := pythondocuments.NewHostDocumentStore(roots, NewEditorDocumentsBridge(tc2), native.NewPythonMutationDoor(tc2, roots))
 				repeatOverlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
 					ExecutionID: "exec-a16-repeat",
-					Store:       store,
+					Store:       store2,
 					Roots:       []pythondocuments.RootSpec{{ID: "r1", Label: "workspace", Default: true}},
 				})
 				openAndWriteOverlay(t, ctx, repeatOverlay, "draft.txt", []byte("python-edit-2\n"))
@@ -369,8 +373,8 @@ func TestEditorBridgeA16ConflictAndPublicationError(t *testing.T) {
 				if repeatErr == nil || len(repeatReport.Published) != 1 || repeatReport.PartialFailure == nil {
 					t.Fatalf("repeat settle = (%+v, %v), want 1 accepted Published + PartialFailure", repeatReport, repeatErr)
 				}
-				if len(out.FileEdits) != 2 || out.FileEdits[1].Before == nil || *out.FileEdits[1].Before != "python-edit\n" || out.FileEdits[1].After != "python-edit-2\n" {
-					t.Fatalf("repeat edit diff = %+v, want before=%q after=%q", out.FileEdits, "python-edit\n", "python-edit-2\n")
+				if len(out2.FileEdits) != 1 || out2.FileEdits[0].Before == nil || *out2.FileEdits[0].Before != "python-edit\n" || out2.FileEdits[0].After != "python-edit-2\n" {
+					t.Fatalf("repeat edit diff = %+v, want before=%q after=%q", out2.FileEdits, "python-edit\n", "python-edit-2\n")
 				}
 			})
 		}
