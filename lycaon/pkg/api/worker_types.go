@@ -321,6 +321,16 @@ const (
 	WorkspaceProvisionDirectCopy WorkspaceProvisionStrategy = "direct_copy"
 )
 
+// WorkerExecutionState belongs to the local job. Cancellation fences later
+// writes even while an attempt is still releasing its runtime.
+type WorkerExecutionState struct {
+	ClaimToken      string
+	Attempt         int
+	HeartbeatAt     *time.Time
+	LeaseExpiresAt  *time.Time
+	CancelRequested bool
+}
+
 type WorkerTask struct {
 	Label             string                  `json:"label"`
 	Dependencies      []WorkerDependency      `json:"dependencies,omitempty"`
@@ -353,13 +363,11 @@ type WorkerTask struct {
 	ExecutionTarget   ExecutionTarget         `json:"execution_target,omitempty"`
 	RunnerID          string                  `json:"runner_id,omitempty"`
 	ClaimedBy         string                  `json:"claimed_by,omitempty"`
-	// Claim metadata binds updates to one durable attempt.
-	ClaimToken     string      `json:"-"`
-	Attempt        int         `json:"-"`
-	HeartbeatAt    *time.Time  `json:"-"`
-	LeaseExpiresAt *time.Time  `json:"-"`
-	SpawnReason    SpawnReason `json:"spawn_reason,omitempty"`
-	Prompt         string      `json:"-"`
+
+	WorkerExecutionState `json:"-"`
+
+	SpawnReason SpawnReason `json:"spawn_reason,omitempty"`
+	Prompt      string      `json:"-"`
 	// Brief is the worker card title.
 	Brief                 string            `json:"brief,omitempty"`
 	Scope                 *TaskScope        `json:"scope,omitempty"`
@@ -399,6 +407,23 @@ func (t WorkerTask) EffectiveScope() TaskScope {
 		return t.Scope.Normalized()
 	}
 	return readScope()
+}
+
+// MayWrite checks the job at the start of one file effect. A detached command
+// may outlive a turn, including the gap between waking and reclaiming a job.
+func (t WorkerTask) MayWrite() bool {
+	if t.CancelRequested || !t.EffectiveScope().IsWrite() {
+		return false
+	}
+	switch t.Status {
+	case WorkerStatusRunning, WorkerStatusWaiting:
+		return true
+	case WorkerStatusPending:
+		return t.StartedAt != nil
+	case WorkerStatusHeld, WorkerStatusCanceled, WorkerStatusComplete, WorkerStatusFailed:
+		return false
+	}
+	return false
 }
 
 // PrimaryRootPath returns the active workspace root path denormalized on the job row.

@@ -2,32 +2,34 @@ package native
 
 import (
 	"context"
+	"errors"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func skipWorkerMutationHooks(tctx tools.ToolContext) bool {
 	return strings.TrimSpace(tctx.Identity.WorkerJobID) == ""
 }
 
-func beforeWorkerMutation(ctx context.Context, tctx tools.ToolContext, relPath string) error {
-	if skipWorkerMutationHooks(tctx) || tctx.Source.WorkerCoord == nil {
-		return nil
-	}
-	// Native commands address physical paths; coordination reserves logical paths.
-	if filepath.IsAbs(relPath) {
-		resolved, err := projectpaths.ResolveWrite(ctx, nil, tctx, relPath)
-		if err != nil {
-			return err
+// An admitted target belongs to this operation, including any metadata
+// applied to the same entry. A move needs one for each side.
+type admittedTarget struct {
+	mutationTarget
+}
+
+func admitMutation(ctx context.Context, tc tools.ToolContext, target mutationTarget) (*admittedTarget, error) {
+	if !skipWorkerMutationHooks(tc) {
+		if tc.Source.WorkerCoord == nil {
+			return nil, errors.New("worker write coordinator unavailable")
 		}
-		relPath = resolved.DisplayPath
+		if err := tc.Source.WorkerCoord.BeforeWorkerWrite(ctx, tc, target.Abs); err != nil {
+			return nil, err
+		}
 	}
-	return tctx.Source.WorkerCoord.BeforeWorkerWrite(ctx, tctx, relPath)
+	return &admittedTarget{target}, nil
 }
 
 func afterWorkerMutation(ctx context.Context, tctx tools.ToolContext, relPath string) {

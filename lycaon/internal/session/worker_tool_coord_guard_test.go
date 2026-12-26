@@ -102,6 +102,9 @@ func TestBeforeWorkerWriteAllowsPathOutsideSuggestion(t *testing.T) {
 	testutil.FailErr(t, "enqueue write worker", err)
 	service := mgr.Workers.Workspaces
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job-write", HandoffSessionID: "parent", HandoffAgentID: "job-write"}}
+	tctx.Source.Roots = []projectroot.RootRef{{ID: "p", Path: t.TempDir(), IsPrimary: true}}
+	tctx.Source.WorkerBranchRoot = t.TempDir()
+	tctx.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	err = service.BeforeWorkerWrite(ctx, tctx, "src/canceled.go")

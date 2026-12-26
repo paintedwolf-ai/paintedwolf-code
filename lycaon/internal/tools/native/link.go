@@ -26,9 +26,6 @@ func (t *WriteTool) Link(ctx context.Context, in LinkInput, tc tools.ToolContext
 	if err := assertProfileWriteScope(ctx, t.Boundary, tc, in.Path, "write"); err != nil {
 		return writeScopeReject(ctx, t.Boundary, tc, in.Path, tc.ProfileID(), "write", err)
 	}
-	if err := beforeWorkerMutation(ctx, tc, in.Path); err != nil {
-		return err
-	}
 	resolved, err := projectpaths.ResolveWrite(ctx, t.Boundary, tc, in.Path)
 	if err != nil {
 		return err
@@ -64,12 +61,19 @@ func (t *WriteTool) Link(ctx context.Context, in LinkInput, tc tools.ToolContext
 	if err := (ExecutionRevisions{Boundary: t.Boundary}).Verify(ctx, tc, in.Destination); err != nil {
 		return err
 	}
+	target, err := admitMutation(ctx, tc, resolvedMutationTarget(resolved))
+	if err != nil {
+		return err
+	}
+	if err := tc.EnsureWorkerParents(ctx, target.Abs); err != nil {
+		return err
+	}
 	// A regular file keeps its own identity and recoverable removal. The link
 	// starts a new identity after that entry is set aside under the one review.
 	if before.exists && !before.isLink {
 		removed := agentMutation{Memory: in.Memory, Op: api.SourceChangeOpDelete, AbsPath: resolved.Abs,
 			Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size}
-		if err := discardAgentEntry(ctx, tc, resolvedMutationTarget(resolved), removed); err != nil {
+		if err := discardAgentEntry(ctx, tc, target, removed); err != nil {
 			return err
 		}
 		change.Op, change.Before, change.BeforeSHA256, change.BeforeSize = api.SourceChangeOpCreate, nil, "", 0
@@ -79,7 +83,7 @@ func (t *WriteTool) Link(ctx context.Context, in LinkInput, tc tools.ToolContext
 		return err
 	}
 	err = applyPreparedAgentMutation(ctx, tc, change, journal, func() error {
-		return fseffect.Link(fseffect.LinkRequest{Location: loc, Target: in.Target, Replace: in.Force,
+		return fseffect.Link(fseffect.LinkRequest{Location: target.Location, Target: in.Target, Replace: in.Force,
 			BeforeCommit: func(_ fseffect.Target) error {
 				if err := ctx.Err(); err != nil {
 					return err

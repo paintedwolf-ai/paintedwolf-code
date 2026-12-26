@@ -1,12 +1,14 @@
-package session
+package workerworkspace_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -23,6 +25,20 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+type effectJobs struct {
+	job *api.WorkerTask
+	err error
+}
+
+func (j effectJobs) Get(id string) (*api.WorkerTask, bool) {
+	return j.job, j.job != nil && j.job.ID == id
+}
+
+func (j effectJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, ok := j.Get(id)
+	return task, ok, j.err
+}
 
 type workerReservations struct {
 	call.CallManager
@@ -143,7 +159,7 @@ func TestWorkerEffectsAskTheCurrentJob(t *testing.T) {
 	reading.Scope = &api.TaskScope{Mode: api.TaskScopeModeRead}
 	for _, layout := range []string{"single", "multiple"} {
 		for _, op := range []string{"redirect", "python-write", "python-rename", "python-modify-rename", "python-remove", "cp", "mv", "mkdir", "write"} {
-			for state, jobs := range map[string]branchWriteJobs{
+			for state, jobs := range map[string]effectJobs{
 				"missing":    {},
 				"unreadable": {job: job, err: context.Canceled},
 				"read-only":  {job: &reading},
@@ -164,6 +180,11 @@ func TestWorkerEffectsAskTheCurrentJob(t *testing.T) {
 					err := w.apply(t.Context(), op, "@types/item")
 					touched := w.service.Touches.Paths(job.ID)
 					if state != "writing" {
+						if op != "python-remove" {
+							if body, err := os.ReadFile(dest); !errors.Is(err, os.ErrNotExist) {
+								t.Errorf("refused write left %q, read error %v", body, err)
+							}
+						}
 						if err == nil || len(touched)+len(calls.reserved)+len(calls.blocked) != 0 {
 							t.Errorf("refused job returned %v, touched %q, reservations %+v", err, touched, calls)
 						}
@@ -218,7 +239,7 @@ func TestWorkerReservationOrder(t *testing.T) {
 			calls := workerReservationStore(t)
 			for _, name := range order {
 				w := setupWorkerEffect(t, calls, name, false)
-				w.service.SetTasks(branchWriteJobs{job: &api.WorkerTask{ID: name, Status: api.WorkerStatusRunning, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}})
+				w.service.SetTasks(effectJobs{job: &api.WorkerTask{ID: name, Status: api.WorkerStatusRunning, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}})
 				testutil.FailErr(t, "write shared path in private folder", w.apply(t.Context(), name, "item"))
 				checkEffectBytes(t, filepath.Join(w.dir, "item"))
 				if got := w.service.Touches.Paths(name); len(got) != 1 || got[0] != "item" {
@@ -231,5 +252,70 @@ func TestWorkerReservationOrder(t *testing.T) {
 				t.Errorf("active %+v, reserved %q blocked %q", active, calls.reserved, calls.blocked)
 			}
 		})
+	}
+}
+
+func TestWorkerWritesAcrossJobTransitions(t *testing.T) {
+	started := time.Unix(1, 0)
+	for _, status := range append(api.AllWorkerStatusValues(), "future") {
+		for _, canceled := range []bool{false, true} {
+			job := api.WorkerTask{ID: "job", Status: status, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
+			job.CancelRequested = canceled
+			state := string(status)
+			if canceled {
+				state += "-stopping"
+			}
+			check := func(state string, mayWrite bool) {
+				for _, op := range []string{"write", "redirect", "python-write"} {
+					t.Run(state+"/"+op, func(t *testing.T) {
+						calls := workerReservationStore(t)
+						w := setupWorkerEffect(t, calls, job.ID, false)
+						w.service.SetTasks(effectJobs{job: &job})
+						err := w.apply(t.Context(), op, "item")
+						path := filepath.Join(w.dir, "item")
+						touched := w.service.Touches.Paths(job.ID)
+						if mayWrite && !canceled {
+							testutil.FailErr(t, "write private file", err)
+							checkEffectBytes(t, path)
+							if len(touched) != 1 || len(calls.reserved) != 1 {
+								t.Errorf("write touched %q, reservations %+v", touched, calls)
+							}
+							return
+						}
+						if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) || err == nil || len(touched)+len(calls.reserved)+len(calls.blocked) != 0 {
+							t.Errorf("refusal %v, file %v, touched %q, reservations %+v", err, statErr, touched, calls)
+						}
+					})
+				}
+			}
+			switch status {
+			case api.WorkerStatusPending:
+				job.Attempt = 1
+				check(state+"-not-started", false)
+				job.StartedAt = &started
+				check(state+"-resuming", true)
+			case api.WorkerStatusRunning, api.WorkerStatusWaiting:
+				check(state, true)
+			case api.WorkerStatusHeld, api.WorkerStatusCanceled, api.WorkerStatusComplete, api.WorkerStatusFailed, "future":
+				check(state, false)
+			default:
+				t.Fatalf("missing write expectations for job status %q", status)
+			}
+		}
+	}
+}
+
+func TestLocalJobExecutionStateIsPrivate(t *testing.T) {
+	task := api.WorkerTask{ID: "job", Status: api.WorkerStatusWaiting}
+	before, err := json.Marshal(task)
+	testutil.FailErr(t, "marshal job", err)
+	now := time.Unix(1, 0)
+	task.WorkerExecutionState = api.WorkerExecutionState{
+		ClaimToken: "claim", Attempt: 1, HeartbeatAt: &now, LeaseExpiresAt: &now, CancelRequested: true,
+	}
+	after, err := json.Marshal(task)
+	testutil.FailErr(t, "marshal claimed job", err)
+	if string(before) != string(after) {
+		t.Errorf("local execution changes the public job: %s, %s", before, after)
 	}
 }

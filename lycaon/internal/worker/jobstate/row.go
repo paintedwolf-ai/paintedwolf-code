@@ -33,11 +33,15 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		WorkflowWorkID:   r.WorkflowWorkID,
 		RunnerID:         db.StringFromNull(r.RunnerID),
 		ClaimedBy:        db.StringFromNull(r.ClaimedBy),
-		ClaimToken:       db.StringFromNull(r.ClaimToken),
-		Attempt:          int(r.Attempt),
 		Prompt:           r.Prompt,
 		Brief:            r.Brief,
 		Error:            db.StringFromNull(r.Error),
+
+		WorkerExecutionState: api.WorkerExecutionState{
+			ClaimToken:      db.StringFromNull(r.ClaimToken),
+			Attempt:         int(r.Attempt),
+			CancelRequested: r.CancelRequestedAt.Valid,
+		},
 	}
 	if r.SpawnReason.Valid {
 		task.SpawnReason = api.SpawnReason(r.SpawnReason.String)

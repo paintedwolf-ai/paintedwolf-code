@@ -16,7 +16,6 @@ func EnsureParents(branchRoot, rel string) error {
 		return fmt.Errorf("absolute branch root required")
 	}
 	branchRoot = filepath.Clean(branchRoot)
-	rel = strings.TrimSpace(rel)
 	if filepath.IsAbs(filepath.FromSlash(rel)) || sandbox.HasParentTraversal(rel) {
 		return fmt.Errorf("invalid branch path %q", rel)
 	}

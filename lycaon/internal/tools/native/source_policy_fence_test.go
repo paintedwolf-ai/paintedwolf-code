@@ -68,7 +68,7 @@ func TestStreamPolicyFreshnessIsIndependentOfJournalPreparation(t *testing.T) {
 				}
 				paths := []string{filePath}
 				for _, stage := range stages {
-					paths = append(paths, stage.request.Target.Abs)
+					paths = append(paths, stage.target.Abs)
 				}
 				for _, path := range paths {
 					if _, err := os.Stat(path); !os.IsNotExist(err) {

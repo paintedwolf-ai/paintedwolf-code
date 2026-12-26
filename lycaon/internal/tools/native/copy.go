@@ -212,7 +212,11 @@ func (op *CopyOperation) copyFile(ctx context.Context, tctx tools.ToolContext, p
 	if err := op.retainResult(ctx, pair); err != nil {
 		return err
 	}
-	publication, err := op.copyFileWithinLimit(ctx, tctx, srcResolved, resolvedMutationTarget(dstResolved), maxBytes)
+	stage, publication, err := op.stageCopyFileWithinLimit(ctx, tctx, srcResolved, resolvedMutationTarget(dstResolved), maxBytes, nil, false)
+	if err == nil {
+		defer stage.Close()
+		publication, err = stage.Commit(ctx, tctx)
+	}
 	if publication.Publication.Committed() {
 		result.Effects++
 		result.Copied = append(result.Copied, copyResult{From: fromSlash, To: toSlash, Bytes: publication.Bytes})
@@ -226,7 +230,7 @@ func (op *CopyOperation) copyFile(ctx context.Context, tctx tools.ToolContext, p
 		return fmt.Errorf("copy %s -> %s: %w", pair.From, pair.To, err)
 	}
 	if in.Preserve {
-		return preserveMetadata(ctx, tctx, srcResolved.Abs, resolvedMutationTarget(dstResolved))
+		return preserveMetadata(ctx, tctx, srcResolved.Abs, stage.target)
 	}
 	return nil
 }
@@ -234,12 +238,12 @@ func (op *CopyOperation) copyFile(ctx context.Context, tctx tools.ToolContext, p
 // preserveMetadata copies permission bits and times from source to target
 // through the reviewed metadata path. A platform without timestamp support
 // refuses rather than leaving -p half applied silently.
-func preserveMetadata(ctx context.Context, tctx tools.ToolContext, source string, target mutationTarget) error {
+func preserveMetadata(ctx context.Context, tctx tools.ToolContext, source string, target *admittedTarget) error {
 	info, err := os.Stat(source)
 	if err != nil {
 		return err
 	}
-	if err := chmodAgentPath(ctx, tctx, target, info.Mode().Perm()); err != nil {
+	if err := chmodAdmitted(ctx, tctx, target, info.Mode().Perm()); err != nil {
 		return err
 	}
 	modify := info.ModTime()
@@ -247,7 +251,7 @@ func preserveMetadata(ctx context.Context, tctx tools.ToolContext, source string
 	if at, ok := fseffect.AccessTime(info); ok {
 		access = &at
 	}
-	if err := timesAgentPath(ctx, tctx, target, access, &modify); err != nil {
+	if err := timesAdmitted(ctx, tctx, target, access, &modify, nil); err != nil {
 		if errors.Is(err, fseffect.ErrUnsupported) {
 			return &toolrejection.ToolReject{Code: policycode.CommandPlatformUnavailable, Data: map[string]any{"path": target.Abs, "capability": "timestamps"}}
 		}
@@ -300,15 +304,6 @@ func (op *CopyOperation) stageCopyFileWithinLimit(ctx context.Context, tctx tool
 		return nil, fseffect.Result{}, err
 	}
 	return stage, result, nil
-}
-
-func (op *CopyOperation) copyFileWithinLimit(ctx context.Context, tc tools.ToolContext, source projectpaths.Resolved, target mutationTarget, maximum int64) (fseffect.Result, error) {
-	staged, result, err := op.stageCopyFileWithinLimit(ctx, tc, source, target, maximum, nil, false)
-	if err != nil {
-		return result, err
-	}
-	defer staged.Close()
-	return staged.Commit(ctx, tc)
 }
 
 // retainResult admits result backing overlap and retained path bytes before the

@@ -149,7 +149,11 @@ func landEditedText(ctx context.Context, tctx tools.ToolContext, tool string, re
 		return landing{}, err
 	}
 	edit.ReviewedRevision = preview.Before.Revision
-	applied, err := documents.ApplyAgentEdit(ctx, tctx.Identity.ProjectID, edit)
+	target, err := admitMutation(ctx, tctx, resolvedMutationTarget(resolved))
+	if err != nil {
+		return landing{}, err
+	}
+	applied, err := target.applyEditorEdit(ctx, tctx, documents, edit)
 	if err != nil {
 		return landing{}, err
 	}
@@ -162,7 +166,6 @@ func landEditedText(ctx context.Context, tctx tools.ToolContext, tool string, re
 	readEdit := edit
 	readEdit.Content = proposal.Authored
 	documents.AdvanceAgentRead(tctx.Identity.ProjectID, tctx.Identity.SessionID, tctx.Source.EditorReadBases, readEdit, applied.Document)
-	tctx.RecordModelAuthoredCredentials(ctx, resolved.Abs, []byte(newContent))
 	recordLandedDocument(tctx, applied.Document)
 	reportLandedEditorConfig(ctx, tctx, resolved, st, newContent)
 	return landing{change: mutationContext(preview.Before.Text, applied.Document.Text), editor: true, saved: applied.Saved, recreated: st.Editor.Absent && applied.Saved,
@@ -199,4 +202,12 @@ func editorFileChange(tctx tools.ToolContext, resolved projectpaths.Resolved, pr
 		BeforeSHA256: preview.Before.SHA256, AfterSHA256: preview.AfterSHA256,
 		BeforeBytes: preview.BeforeBytes, AfterBytes: preview.AfterBytes,
 	}}
+}
+
+func (target *admittedTarget) applyEditorEdit(ctx context.Context, tc tools.ToolContext, documents tools.EditorDocuments, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
+	applied, err := documents.ApplyAgentEdit(ctx, tc.Identity.ProjectID, edit)
+	if err == nil {
+		tc.RecordModelAuthoredCredentials(ctx, target.Abs, []byte(edit.Content))
+	}
+	return applied, err
 }

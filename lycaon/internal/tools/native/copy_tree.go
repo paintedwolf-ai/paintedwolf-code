@@ -108,9 +108,19 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 	if err := walkMutationTree(ctx, root, base, ".", inspect, nil, memory); err != nil {
 		return err
 	}
-	created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(destination), 0o755)
-	result.Effects += created
-	if err != nil {
+	// The walk enters and leaves directories in depth-first order. Keep only
+	// the active parents until their children are done and metadata can land.
+	var parents []*admittedTarget
+	makeDir := func(path projectpaths.Resolved) error {
+		dir, err := admitMutation(ctx, tc, resolvedMutationTarget(path))
+		if err != nil {
+			return err
+		}
+		created, err := mkdirAdmitted(ctx, tc, dir, 0o755)
+		result.Effects += created
+		if in.Preserve {
+			parents = append(parents, dir)
+		}
 		return err
 	}
 	page, err := newCopyPage(ctx, tc, op, result)
@@ -121,22 +131,21 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 	copyEntry := func(rel string, info os.FileInfo) error {
 		to := filepath.Join(pair.To, rel)
 		if info.IsDir() {
+			if rel == "." {
+				return makeDir(destination)
+			}
 			if fastResolve {
 				toChild := projectpaths.ChildResolved(tc, destination, rel)
 				if !projectpaths.IsSpecialMutationRel(toChild.ScopeRel) {
 					projectpaths.RecordResolvedMutation(ctx, tc, toChild)
-					created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(toChild), 0o755)
-					result.Effects += created
-					return err
+					return makeDir(toChild)
 				}
 			}
 			target, err := assertCopyWritePath(ctx, t.Boundary, tc, to, tc.ProfileID())
 			if err != nil {
 				return err
 			}
-			created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(target), 0o755)
-			result.Effects += created
-			return err
+			return makeDir(target)
 		}
 		used.Files++
 		if err := copyTreeWithinCaps(used.Files, used.Bytes, caps, filepath.ToSlash(pair.From)); err != nil {
@@ -169,7 +178,12 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 		if err != nil {
 			return err
 		}
-		return preserveMetadata(ctx, tc, filepath.Join(pair.From, rel), resolvedMutationTarget(target))
+		dir := parents[len(parents)-1]
+		parents = parents[:len(parents)-1]
+		if dir.Abs != target.Abs {
+			return fmt.Errorf("copy destination changed: %s", target.DisplayPath)
+		}
+		return preserveMetadata(ctx, tc, filepath.Join(pair.From, rel), dir)
 	}
 	err = walkMutationTree(ctx, root, base, ".", copyEntry, finishDir, memory)
 	err = errors.Join(err, page.Flush())

@@ -158,7 +158,7 @@ func (p *copyPage) Flush() error {
 		p.operation.used.Bytes += entry.bytes
 		committed = append(committed, resolvedMutationLocation(entry.to))
 		if p.operation.input.Preserve {
-			preserveErr := preserveMetadata(p.ctx, p.tc, entry.source, entry.stage.request.Target)
+			preserveErr := preserveMetadata(p.ctx, p.tc, entry.source, entry.stage.target)
 			err = errors.Join(err, preserveErr)
 		}
 	}

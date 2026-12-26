@@ -57,9 +57,6 @@ func scopedWriter(boundary *sandbox.Boundary, toolName string) func(ctx context.
 		if err := assertProfileWriteScope(ctx, boundary, tctx, relPath, toolName); err != nil {
 			return writeScopeReject(ctx, boundary, tctx, relPath, tctx.ProfileID(), toolName, err)
 		}
-		if err := beforeWorkerMutation(ctx, tctx, relPath); err != nil {
-			return err
-		}
 		resolved, err := projectpaths.ResolveWrite(ctx, boundary, tctx, relPath)
 		if err != nil {
 			return err

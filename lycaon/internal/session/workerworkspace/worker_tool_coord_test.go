@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -19,10 +20,14 @@ func TestBeforeWorkerWriteRecordsWorkerTouchAcrossSurfaces(t *testing.T) {
 		t.Run(surface, func(t *testing.T) {
 			mgr := New(nil, nil, nil)
 			t.Cleanup(mgr.Close)
-			mgr.SetTasks(&enrichmentJobs{task: &api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}})
+			mgr.SetTasks(&enrichmentJobs{task: &api.WorkerTask{ID: "job-1", Status: api.WorkerStatusRunning, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}})
 			tctx := tools.ToolContext{
 				Identity: tools.InvocationIdentity{WorkerJobID: "job-1", HandoffSessionID: "parent", HandoffAgentID: "job-1"},
 				Turn:     tools.InvocationTurn{TurnSurfaceID: surface},
+				Source: tools.InvocationSource{
+					Roots:            []projectroot.RootRef{{ID: "root", Path: t.TempDir(), IsPrimary: true}},
+					WorkerBranchRoot: t.TempDir(), BranchWorkspace: &boundBranch{},
+				},
 			}
 			testutil.FailErr(t, "record worker write", mgr.BeforeWorkerWrite(t.Context(), tctx, "src/foo.go"))
 			if got := mgr.Touches.Paths("job-1"); len(got) != 1 || got[0] != "src/foo.go" {

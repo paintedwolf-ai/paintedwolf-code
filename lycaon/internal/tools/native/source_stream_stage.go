@@ -12,7 +12,7 @@ import (
 
 // agentStreamStage owns one reviewed stream through publication and settlement.
 type agentStreamStage struct {
-	request        agentStreamRequest
+	target         *admittedTarget
 	mutation       agentMutation
 	captured       revisionCapture
 	journal        sourceeffect.Pending
@@ -98,7 +98,7 @@ func (s *agentStreamStage) publish(ctx context.Context, tc tools.ToolContext) (f
 	result, err := s.replacement.Commit()
 	if result.Publication.Committed() {
 		s.delivery.Commit(ctx)
-		observeCommittedWorkerWrite(ctx, tc, s.request.Target.Abs, result.SHA256, result.Bytes)
+		observeCommittedWorkerWrite(ctx, tc, s.target.Abs, result.SHA256, result.Bytes)
 	}
 	return result, err
 }

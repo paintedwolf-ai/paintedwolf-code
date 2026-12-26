@@ -201,7 +201,6 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 		return Resolved{}, workerWriteWithoutBranchReject(modelPath)
 	}
 	if branch := strings.TrimSpace(tctx.Source.WorkerBranchRoot); branch != "" {
-		// Branch resolution can prepare the addressed path.
 		if reject := controlPlaneReject(tctx, modelPath, op); reject != nil {
 			return Resolved{}, reject
 		}

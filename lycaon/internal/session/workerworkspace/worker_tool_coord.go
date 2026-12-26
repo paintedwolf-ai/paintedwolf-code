@@ -10,13 +10,13 @@ import (
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -196,7 +196,11 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 	if err != nil {
 		return err
 	}
-	if scope := task.EffectiveScope(); !scope.IsWrite() {
+	if !task.MayWrite() {
+		scope := task.EffectiveScope()
+		if scope.IsWrite() {
+			return ErrTaskUnavailable
+		}
 		return &toolrejection.ToolReject{
 			Code: policycode.TaskScopeReadMutationDenied,
 			Data: map[string]any{
@@ -206,9 +210,21 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 			},
 		}
 	}
-	relPath, err = workerWritePath(tctx.Source, relPath)
+	resolved, err := projectpaths.ResolveWrite(ctx, nil, tctx, relPath)
 	if err != nil {
 		return err
+	}
+	if resolved.ScopeRel == "" {
+		return call.ErrPathEscape
+	}
+	if !resolved.External {
+		if _, rel, ok := tctx.SourceLocation(resolved.Abs); !ok || rel == "." {
+			return call.ErrPathEscape
+		}
+	}
+	relPath = sessioncheckpoint.NormalizePath(resolved.DisplayPath)
+	if relPath == "" || filepath.IsAbs(relPath) {
+		return call.ErrPathEscape
 	}
 	sessionID := strings.TrimSpace(tctx.Identity.HandoffSessionID)
 	agent := strings.TrimSpace(tctx.Identity.HandoffAgentID)
@@ -222,31 +238,6 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 	}
 	m.RecordUpperWrite(jobID, "", "", tctx.Source.WorkerBranchRoot, tctx.Source.Roots, relPath)
 	return nil
-}
-
-func workerWritePath(source tools.InvocationSource, raw string) (string, error) {
-	// Cleaning can erase an interior parent step. Check the original operand.
-	if filepath.IsAbs(raw) || strings.ContainsRune(raw, 0) || sandbox.HasParentTraversal(raw) {
-		return "", call.ErrPathEscape
-	}
-	if _, rel, ok := projectroot.SessionAddress(raw); ok {
-		if filepath.Clean(rel) == "." || filepath.IsAbs(rel) {
-			return "", call.ErrPathEscape
-		}
-	} else if strings.HasPrefix(raw, "@") {
-		abs, root, err := projectroot.ResolveAbs(source.Roots, source.ActiveRootID, raw)
-		if err != nil {
-			return "", err
-		}
-		if projectroot.ScopeRel(root, abs) == "." {
-			return "", call.ErrPathEscape
-		}
-	}
-	relPath := sessioncheckpoint.NormalizePath(raw)
-	if relPath == "" || filepath.IsAbs(relPath) {
-		return "", call.ErrPathEscape
-	}
-	return relPath, nil
 }
 
 // AfterWorkerWrite refreshes the board so pulse lines show live touches.

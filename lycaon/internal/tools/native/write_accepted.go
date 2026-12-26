@@ -28,9 +28,6 @@ func (t *WriteTool) PublishAccepted(ctx context.Context, tc tools.ToolContext, m
 	if err := assertProfileWriteScope(ctx, t.Boundary, tc, path, "write"); err != nil {
 		return result, writeScopeReject(ctx, t.Boundary, tc, path, tc.ProfileID(), "write", err)
 	}
-	if err := beforeWorkerMutation(ctx, tc, path); err != nil {
-		return result, err
-	}
 	resolved, err := projectpaths.ResolveWrite(ctx, t.Boundary, tc, path)
 	if err != nil {
 		return result, err
@@ -47,6 +44,9 @@ func (t *WriteTool) PublishAccepted(ctx context.Context, tc tools.ToolContext, m
 	_, err = t.writeText(ctx, tc, resolved, st, before, WriteInput{Path: path, Content: doc.Text}, func(final string) (landing, error) {
 		if final != doc.Text {
 			return landing{}, tools.ErrEditorDocumentMoved
+		}
+		if _, err := admitMutation(ctx, tc, resolvedMutationTarget(resolved)); err != nil {
+			return landing{}, err
 		}
 		saved, err := publication.Publish(ctx)
 		if err != nil {

@@ -234,7 +234,7 @@ func ResolveAbs(roots []RootRef, activeRootID, path string) (abs string, root Ro
 		}
 	}
 
-	abs, err = resolveUnderRoot(chosen.Path, rel)
+	abs, err = ResolveUnderRoot(chosen.Path, rel)
 	if err != nil {
 		return "", RootRef{}, err
 	}
@@ -282,7 +282,12 @@ func rootForAbsolute(roots []RootRef, abs string) (RootRef, string, error) {
 	return match, rel, nil
 }
 
-func resolveUnderRoot(rootPath, rel string) (string, error) {
+// ResolveUnderRoot checks an already selected root and a physical relative
+// path. The first component is a file name even when it starts with @.
+func ResolveUnderRoot(rootPath, rel string) (string, error) {
+	if strings.ContainsRune(rel, 0) {
+		return "", fmt.Errorf("path contains NUL byte")
+	}
 	root, err := filepath.Abs(rootPath)
 	if err != nil {
 		return "", fmt.Errorf("invalid root path: %w", err)

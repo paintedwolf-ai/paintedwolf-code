@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -171,13 +172,18 @@ func TestWorkerWriteReservesOnlyValidPaths(t *testing.T) {
 	t.Cleanup(service.Close)
 	calls := &writeReservations{}
 	service.calls = calls
-	service.SetTasks(&enrichmentJobs{task: &api.WorkerTask{ID: "job", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}})
+	service.SetTasks(&enrichmentJobs{task: &api.WorkerTask{ID: "job", Status: api.WorkerStatusRunning, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}})
 	ctx := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job", HandoffSessionID: "parent", HandoffAgentID: "job"}}
 	ctx.Source.Roots = []projectroot.RootRef{
 		{ID: "main", IsPrimary: true, Path: t.TempDir()},
 		{ID: "other", Label: "lib", Path: t.TempDir()},
 	}
-	for _, path := range []string{"", ".", "../x", "folder/../item.txt", "/outside", "bad\x00name", "@lib", "@lib/.", "@none/item.txt", "@scratch", "$scratch/."} {
+	ctx.Source.ActiveRootID = "main"
+	ctx.Source.WorkerBranchRoot = t.TempDir()
+	ctx.Source.BranchWorkspace = &boundBranch{}
+	ctx.Host.SessionScratchDir = t.TempDir()
+	outside := filepath.Join(filepath.Dir(ctx.Source.WorkerBranchRoot), "outside.go")
+	for _, path := range []string{"", ".", "../x", outside, "bad\x00name", "@lib", "@lib/.", "@none/item.txt", "@scratch", "$scratch/."} {
 		if err := service.BeforeWorkerWrite(t.Context(), ctx, path); err == nil {
 			t.Errorf("accepted invalid name %q", path)
 		}
@@ -185,8 +191,11 @@ func TestWorkerWriteReservesOnlyValidPaths(t *testing.T) {
 	if touches := service.Touches.Paths("job"); len(touches) != 0 || calls.session != "" || service.TrackerFor("job") != nil {
 		t.Fatalf("invalid names changed touches %q or reservations %+v", touches, calls)
 	}
+	dir, err := projectroot.BranchDirForID("other")
+	testutil.FailErr(t, "derive worker branch directory", err)
+	abs := filepath.Join(ctx.Source.WorkerBranchRoot, dir, "item.txt")
 	paths := []string{"@lib/item.txt", "@scratch/note", "item.txt"}
-	for _, path := range paths {
+	for _, path := range []string{abs, "@scratch/note", "folder/../item.txt"} {
 		testutil.FailErr(t, "reserve write", service.BeforeWorkerWrite(t.Context(), ctx, path))
 	}
 	if calls.session != "parent" || calls.agent != "job" || !reflect.DeepEqual(calls.paths, paths) || !reflect.DeepEqual(service.Touches.Paths("job"), paths) {

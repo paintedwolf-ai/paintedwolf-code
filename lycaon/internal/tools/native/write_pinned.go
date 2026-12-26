@@ -137,11 +137,14 @@ func landPinnedText(ctx context.Context, tctx tools.ToolContext, resolved projec
 	// The review fences the revision it previewed; typing after the capture is
 	// already anchored in that preview.
 	edit.ReviewedRevision = preview.Before.Revision
-	applied, err := documents.ApplyAgentEdit(ctx, tctx.Identity.ProjectID, edit)
+	target, err := admitMutation(ctx, tctx, resolvedMutationTarget(resolved))
 	if err != nil {
 		return landing{}, err
 	}
-	tctx.RecordModelAuthoredCredentials(ctx, resolved.Abs, []byte(newContent))
+	applied, err := target.applyEditorEdit(ctx, tctx, documents, edit)
+	if err != nil {
+		return landing{}, err
+	}
 	recordLandedDocument(tctx, applied.Document)
 	reportLandedEditorConfig(ctx, tctx, resolved, st, newContent)
 	landed := landing{change: mutationContext(preview.Before.Text, applied.Document.Text), editor: true, saved: applied.Saved,

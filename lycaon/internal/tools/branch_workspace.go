@@ -38,6 +38,23 @@ func ValidateWorkerBranch(ctx context.Context, tctx ToolContext) error {
 	return tctx.Source.BranchWorkspace.ValidateMeta(ctx)
 }
 
+// EnsureWorkerParents creates private directories only at the write itself.
+// Session files outside the branch use their own filesystem policy.
+func (tc ToolContext) EnsureWorkerParents(ctx context.Context, abs string) error {
+	branch := tc.Source.WorkerBranchRoot
+	if branch == "" {
+		return nil
+	}
+	rel, inside := branchRel(branch, abs)
+	if !inside {
+		return nil
+	}
+	if err := RequireBranchWorkspace(tc); err != nil {
+		return err
+	}
+	return tc.Source.BranchWorkspace.EnsureParents(ctx, rel)
+}
+
 // AgentLaunchAuthority rechecks, at the launch door, the worker branch, that
 // no captured root was removed or moved since the context was built, and the
 // live action lease that admitted an agent command under its bound identity.

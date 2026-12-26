@@ -93,9 +93,6 @@ func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.Tool
 	if err := assertProfileWriteScope(ctx, t.Boundary, tctx, path, "write"); err != nil {
 		return WriteResult{}, writeScopeReject(ctx, t.Boundary, tctx, path, tctx.ProfileID(), "write", err)
 	}
-	if err := beforeWorkerMutation(ctx, tctx, path); err != nil {
-		return WriteResult{}, err
-	}
 	resolved, err := projectpaths.ResolveWrite(ctx, t.Boundary, tctx, path)
 	if err != nil {
 		return WriteResult{}, err
@@ -177,9 +174,6 @@ func (t *WriteTool) ApplyStructuredEdit(
 	}
 	if err := assertProfileWriteScope(ctx, t.Boundary, tctx, path, op); err != nil {
 		return WriteResult{}, writeScopeReject(ctx, t.Boundary, tctx, path, tctx.ProfileID(), op, err)
-	}
-	if err := beforeWorkerMutation(ctx, tctx, path); err != nil {
-		return WriteResult{}, err
 	}
 	resolved, err := projectpaths.ResolveWrite(ctx, t.Boundary, tctx, path)
 	if err != nil {
