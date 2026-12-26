@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
@@ -30,6 +32,20 @@ func (m *Service) SetCalls(cm call.CallManager) {
 // ErrTaskUnavailable stops a worker whose confinement could not be established.
 var ErrTaskUnavailable = errors.New("worker task unavailable")
 
+func (m *Service) readWorkerTask(ctx context.Context, jobID string) (*api.WorkerTask, error) {
+	if m == nil || m.tasks == nil {
+		return nil, fmt.Errorf("%w: no task reader", ErrTaskUnavailable)
+	}
+	task, found, err := m.tasks.ReadTask(ctx, jobID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrTaskUnavailable, err)
+	}
+	if !found || task == nil {
+		return nil, fmt.Errorf("%w: job not found", ErrTaskUnavailable)
+	}
+	return task, nil
+}
+
 // Enrich binds child-session worker state.
 func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.ToolContext) (tools.ToolContext, error) {
 	if !sess.IsWorkerChild() {
@@ -40,21 +56,15 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	if jobID == "" {
 		jobID = workercontext.Job(ctx)
 	}
-	if m == nil || m.tasks == nil {
-		if jobID == "" {
+	if jobID == "" {
+		if m == nil || m.tasks == nil {
 			return tctx, nil
 		}
-		return tctx, fmt.Errorf("%w: no task reader", ErrTaskUnavailable)
-	}
-	if jobID == "" {
 		return tctx, fmt.Errorf("worker job id required")
 	}
-	task, found, err := m.tasks.ReadTask(ctx, jobID)
+	task, err := m.readWorkerTask(ctx, jobID)
 	if err != nil {
-		return tctx, fmt.Errorf("%w: %w", ErrTaskUnavailable, err)
-	}
-	if !found || task == nil {
-		return tctx, fmt.Errorf("%w: job not found", ErrTaskUnavailable)
+		return tctx, err
 	}
 	// A write worker claims its branch; a reviewer its view of the subject.
 	if strings.TrimSpace(task.WorkspaceRoot) == "" && (task.EffectiveScope().IsWrite() || (m.branches != nil && m.branches.ReviewsWorker(ctx, task))) {
@@ -176,40 +186,67 @@ func (m *Service) OnWorkerBranch(ctx context.Context, sess *api.Session) (string
 	return "", false
 }
 
-// BeforeWorkerWrite rejects read-scoped worker file mutations and records live touches.
+// BeforeWorkerWrite checks the current job before touching or reserving a file.
 func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext, relPath string) error {
-	if m == nil || strings.TrimSpace(tctx.Identity.WorkerJobID) == "" {
-		return nil
+	jobID := tctx.Identity.WorkerJobID
+	if strings.TrimSpace(jobID) == "" {
+		return ErrTaskUnavailable
 	}
-	relPath = sessioncheckpoint.NormalizePath(relPath)
-	if relPath == "" {
-		return nil
+	task, err := m.readWorkerTask(ctx, jobID)
+	if err != nil {
+		return err
 	}
-	if m.tasks != nil {
-		if task, ok := m.tasks.Get(tctx.Identity.WorkerJobID); ok && task != nil {
-			if scope := task.EffectiveScope(); !scope.IsWrite() {
-				return &toolrejection.ToolReject{
-					Code: policycode.TaskScopeReadMutationDenied,
-					Data: map[string]any{
-						"path":       relPath,
-						"agent_type": strings.TrimSpace(task.AgentType),
-						"scope_mode": string(scope.Mode),
-					},
-				}
-			}
+	if scope := task.EffectiveScope(); !scope.IsWrite() {
+		return &toolrejection.ToolReject{
+			Code: policycode.TaskScopeReadMutationDenied,
+			Data: map[string]any{
+				"path":       relPath,
+				"agent_type": strings.TrimSpace(task.AgentType),
+				"scope_mode": string(scope.Mode),
+			},
+		}
+	}
+	relPath, err = workerWritePath(tctx.Source, relPath)
+	if err != nil {
+		return err
+	}
+	sessionID := strings.TrimSpace(tctx.Identity.HandoffSessionID)
+	agent := strings.TrimSpace(tctx.Identity.HandoffAgentID)
+	if sessionID != "" && agent != "" && m.calls != nil {
+		if _, err := m.calls.Reserve(ctx, sessionID, []string{relPath}, agent); err != nil {
+			return err
 		}
 	}
 	if m.Touches != nil {
-		m.Touches.RecordTouch(tctx.Identity.WorkerJobID, relPath)
+		m.Touches.RecordTouch(jobID, relPath)
 	}
-	m.RecordUpperWrite(tctx.Identity.WorkerJobID, "", "", tctx.Source.WorkerBranchRoot, tctx.Source.Roots, relPath)
-	sessionID := strings.TrimSpace(tctx.Identity.HandoffSessionID)
-	agent := strings.TrimSpace(tctx.Identity.HandoffAgentID)
-	if sessionID == "" || agent == "" || m.calls == nil {
-		return nil
+	m.RecordUpperWrite(jobID, "", "", tctx.Source.WorkerBranchRoot, tctx.Source.Roots, relPath)
+	return nil
+}
+
+func workerWritePath(source tools.InvocationSource, raw string) (string, error) {
+	// Cleaning can erase an interior parent step. Check the original operand.
+	if filepath.IsAbs(raw) || strings.ContainsRune(raw, 0) || sandbox.HasParentTraversal(raw) {
+		return "", call.ErrPathEscape
 	}
-	_, err := m.calls.Reserve(ctx, sessionID, []string{relPath}, agent)
-	return err
+	if _, rel, ok := projectroot.SessionAddress(raw); ok {
+		if filepath.Clean(rel) == "." || filepath.IsAbs(rel) {
+			return "", call.ErrPathEscape
+		}
+	} else if strings.HasPrefix(raw, "@") {
+		abs, root, err := projectroot.ResolveAbs(source.Roots, source.ActiveRootID, raw)
+		if err != nil {
+			return "", err
+		}
+		if projectroot.ScopeRel(root, abs) == "." {
+			return "", call.ErrPathEscape
+		}
+	}
+	relPath := sessioncheckpoint.NormalizePath(raw)
+	if relPath == "" || filepath.IsAbs(relPath) {
+		return "", call.ErrPathEscape
+	}
+	return relPath, nil
 }
 
 // AfterWorkerWrite refreshes the board so pulse lines show live touches.
