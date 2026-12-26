@@ -90,25 +90,73 @@ func TestMergeApplyLeaseLossCancelsActiveWriter(t *testing.T) {
 	}
 }
 
-// A promotion that panics stops renewing its lease, as a crashed one would, so
-// the lease expires and recovery can reclaim the branch.
-func TestPanickedPromotionStopsRenewingItsLease(t *testing.T) {
-	store := obligationTestStore(t)
-	oldToken := insertApplyingWorker(t, store, "job-panic", t.TempDir())
-	testutil.FailErr(t, "release setup claim", store.ReleaseMergeApply(t.Context(), "job-panic", oldToken))
-	service := &MergeService{Store: store}
-	claim, _, err := service.beginMergeClaim(t.Context(), "job-panic")
-	testutil.FailErr(t, "begin merge claim", err)
-	func() {
-		defer func() {
-			if recovered := recover(); !isPanicError(recovered, errPromoteCrash) {
-				t.Fatalf("panic = %v, want the promotion's own", recovered)
+type interruptAfterWrite struct {
+	MergeSessionLister
+	interrupt func(context.Context)
+}
+
+func (l interruptAfterWrite) ListLiveOverlaysForSession(ctx context.Context, _ string) ([]api.WorkerTask, error) {
+	l.interrupt(ctx)
+	return nil, nil
+}
+
+func TestInterruptedPromotionReturnsToPendingOnlyAfterRestoration(t *testing.T) {
+	for _, stop := range []string{"panic", "rollback blocked"} {
+		t.Run(stop, func(t *testing.T) {
+			ctx := t.Context()
+			f := overlayNewSQLFixture(t, map[string][]byte{"a": []byte("old")})
+			id := "interrupted"
+			branch, _ := f.seedPendingWorker(t, id, []string{"a", "b"}, map[string][]byte{"a": []byte("new")}, nil)
+			primary := filepath.Join(f.primary, "a")
+			check := func(want string) {
+				t.Helper()
+				b, err := os.ReadFile(primary)
+				testutil.FailErr(t, "read project", err)
+				if string(b) != want {
+					t.Fatalf("project %q, want %q", b, want)
+				}
 			}
-		}()
-		defer claim.stopOnPanic()
-		panic(errPromoteCrash)
-	}()
-	testutil.AwaitClosed(t, "lease heartbeat ends", claim.heartbeatDone)
+			var claim context.Context
+			f.merge.Sessions = interruptAfterWrite{MergeSessionLister: f.svcs.Queue, interrupt: func(c context.Context) {
+				claim = c
+				check("new")
+				if stop == "panic" {
+					panic(errPromoteCrash)
+				}
+				testutil.FailErr(t, "make rollback unsafe", os.WriteFile(primary, []byte("outside"), 0644))
+				testutil.FailErr(t, "leave new work", os.WriteFile(filepath.Join(branch, "b"), []byte("later"), 0644))
+			}}
+			land := func() {
+				if _, err := f.merge.PromoteOverlay(ctx, f.parent, id, api.PromoteOverlayInput{}); err == nil {
+					t.Fatal("interrupted promotion succeeded")
+				}
+			}
+			if stop == "panic" {
+				crashDuring(t, land)
+			} else {
+				land()
+			}
+			if claim == nil || claim.Err() == nil {
+				t.Fatal("claim renewal did not end with the writer")
+			}
+			if stop != "panic" {
+				check("outside")
+				testutil.FailErr(t, "restore the claimed postimage", os.WriteFile(primary, []byte("new"), 0644))
+			}
+			f.reopen(t)
+			task, ok := f.svcs.Queue.Get(id)
+			if !ok || task.MergeStatus != api.WorkerMergeStatusApplying {
+				t.Fatalf("no recovery owner after restart: %+v", task)
+			}
+			_, err := f.sqlDB.ExecContext(ctx, "UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?", id)
+			testutil.FailErr(t, "expire abandoned claim", err)
+			testutil.FailErr(t, "recover", f.merge.recoverInterruptedPromote(ctx, task, id))
+			check("old")
+			if task, ok := f.svcs.Queue.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+				t.Fatalf("after recovery: %+v", task)
+			}
+		})
+	}
 }
 
 func TestMergeServicePreviewAndPromoteFromPublishedCheckpoint(t *testing.T) {

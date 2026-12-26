@@ -206,12 +206,8 @@ func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishI
 	if mergeComplete(remaining) {
 		return s.commitCompletedPromotion(ctx, in)
 	}
-	s.registerReconcilePaths(in.sessionID, remaining)
-	if err := s.releaseMergeClaim(ctx, in.claim); err != nil {
-		return fmt.Errorf("persist pending overlay: %w", err)
-	}
-	in.out.Status = api.WorkerMergeStatusPending
-	return nil
+	// The caller still owns the journal and the claim until rollback succeeds.
+	return fmt.Errorf("promote plan incomplete after apply")
 }
 
 func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteFinishInput) error {

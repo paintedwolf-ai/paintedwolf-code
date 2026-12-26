@@ -248,7 +248,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
-	defer claim.stopOnPanic()
+	defer claim.stop()
 	revertPending := func() error { return s.releaseMergeClaim(ctx, claim) }
 	if s.Captures != nil {
 		s.Captures.RecordPromotedPrimaryPaths(ctx, work.sessionID, promoteMutationIdentities(plans.all))
@@ -291,9 +291,6 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	finishIn := promoteFinishInput{sessionID: work.sessionID, task: work.task, roots: work.roots, checkpointID: work.inspection.CheckpointID, jobID: work.overlayID, out: &out, resolved: applied, dropped: plans.dropped, landed: promoteMutationPaths(plans.all), detail: in.Detail, claim: claim, facts: facts, childStatuses: childStatuses}
 	if err := s.finishPromoteState(claimCtx, finishIn); err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
-	}
-	if out.Status != api.WorkerMergeStatusMerged {
-		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, fmt.Errorf("promote plan incomplete after apply"))
 	}
 	closeCommittedPromoteTransaction(ctx, tx, work.overlayID)
 	out.OverlayPromotion = facts.overlayPromotion()
@@ -374,7 +371,7 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 	if err != nil {
 		return out, err
 	}
-	defer claim.stopOnPanic()
+	defer claim.stop()
 	rebased, childStatuses, err := s.assessChildRebases(claimCtx, work.sessionID, work.overlayID)
 	if err != nil {
 		return out, errors.Join(err, s.releaseMergeClaim(ctx, claim))
