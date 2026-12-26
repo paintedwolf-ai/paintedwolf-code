@@ -3,11 +3,14 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -205,5 +208,132 @@ func TestRecoverOrphanedMergeAppliesEndsWithoutWaitingAfterRepair(t *testing.T) 
 	testutil.FailErr(t, "recover", f.merge.RecoverOrphanedMergeApplies(ctx))
 	if task, ok := f.svcs.Queue.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("crashed promotion did not return to pending: %+v", task)
+	}
+}
+
+func TestRecoveryKeepsClaimsWithUnreadableEvidence(t *testing.T) {
+	for _, failure := range []string{"roots", "journal", "store"} {
+		t.Run(failure, func(t *testing.T) {
+			ctx := t.Context()
+			f := overlayNewSQLFixture(t, map[string][]byte{"a": []byte("old")})
+			id := "expired"
+			f.seedPendingWorker(t, id, []string{"a"}, map[string][]byte{"a": []byte("new")}, nil)
+			task, ok := f.svcs.Queue.Get(id)
+			if !ok {
+				t.Fatal("missing worker")
+			}
+			dir := f.merge.hostDataDirFor(task)
+			_, ok, err := f.svcs.Promotions.BeginMergeApply(ctx, id)
+			testutil.FailErr(t, "claim", err)
+			if !ok {
+				t.Fatal("missing claim")
+			}
+			_, err = beginPromoteTransaction(dir, id, nil)
+			testutil.FailErr(t, "record transaction", err)
+			_, err = f.sqlDB.ExecContext(ctx, "UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?", id)
+			testutil.FailErr(t, "expire claim", err)
+			var path string
+			switch failure {
+			case "roots":
+				path = enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)
+			case "journal":
+				path = promoteTransactionDir(dir, id)
+			case "store":
+				path = dir
+			}
+			testutil.FailErr(t, "set aside original", os.Rename(path, path+".held"))
+			testutil.FailErr(t, "make inaccessible", os.WriteFile(path, []byte("blocked"), 0600))
+			_, err = f.merge.reclaimOrphanedApply(ctx, task, id)
+			current, ok := f.svcs.Queue.Get(id)
+			if err == nil || !ok || current.MergeStatus != api.WorkerMergeStatusApplying {
+				t.Fatalf("interrupted claim = %+v, found %v, error %v", current, ok, err)
+			}
+		})
+	}
+}
+
+func TestPromotionUsesOneHostJournal(t *testing.T) {
+	for _, scenario := range []string{"start", "same", "moved", "both", "unknown", "no journal", "untrusted"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			f := overlayNewSQLFixture(t, map[string][]byte{"a": []byte("old")})
+			const id = "job"
+			f.seedPendingWorker(t, id, []string{"a"}, map[string][]byte{"a": []byte("new")}, nil)
+			task, ok := f.svcs.Queue.Get(id)
+			if !ok {
+				t.Fatal("worker not found")
+			}
+			primary := filepath.Join(f.primary, "a")
+			dir := f.merge.hostDataDirFor(task)
+			path := task.WorkspacePath
+			if scenario == "moved" {
+				path = filepath.Join(filepath.Dir(path), "previous")
+			}
+			previous := project.PathKeyedHostDataDir(f.dataDir, path)
+			check := func(want string, status api.WorkerMergeStatus) {
+				t.Helper()
+				got, err := os.ReadFile(primary)
+				testutil.FailErr(t, "read primary", err)
+				current, ok := f.svcs.Queue.Get(id)
+				if !ok || string(got) != want || current.MergeStatus != status {
+					t.Fatalf("project %q, worker %+v want %q and %s", got, current, want, status)
+				}
+			}
+			if scenario == "start" {
+				testutil.FailErr(t, "move store", os.Rename(dir, dir+".held"))
+				testutil.FailErr(t, "block store", os.WriteFile(dir, []byte("block"), 0600))
+				if _, err := f.merge.PreviewForSession(ctx, f.parent, id, "summary", nil); err == nil {
+					t.Error("preview acquired alternate lock")
+				}
+				if _, err := f.merge.PromoteOverlay(ctx, f.parent, id, api.PromoteOverlayInput{}); err == nil {
+					t.Error("promotion used alternate lock")
+				}
+				check("old", api.WorkerMergeStatusPending)
+				return
+			}
+			_, ok, err := f.svcs.Promotions.BeginMergeApply(ctx, id)
+			testutil.FailErr(t, "claim", err)
+			if !ok {
+				t.Fatal("worker not claimed")
+			}
+			_, err = f.sqlDB.ExecContext(ctx, "UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?", id)
+			testutil.FailErr(t, "expire", err)
+			writeJournal := func(store string) {
+				t.Helper()
+				p := shippedPromoteJournalPath(store, id)
+				testutil.FailErr(t, "make transaction folder", os.MkdirAll(filepath.Dir(p), 0700))
+				body := fmt.Sprintf(`{"version":1,"job_id":"job","mutations":[{"path":"a","original":"b2xk","original_exists":true,"original_mode":420,"target_sha256":%q,"target_exists":true,"target_mode":420}]}`, contentSHA256([]byte("new")))
+				testutil.FailErr(t, "write transaction", os.WriteFile(p, []byte(body), 0600))
+			}
+			if scenario == "no journal" {
+				testutil.FailErr(t, "hide roots", os.Rename(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), filepath.Join(f.dataDir, "held")))
+			} else {
+				testutil.FailErr(t, "partial promotion", os.WriteFile(primary, []byte("new"), 0644))
+				testutil.FailErr(t, "set mode", os.Chmod(primary, 0644))
+				switch scenario {
+				case "unknown":
+					testutil.FailErr(t, "block old store", os.WriteFile(previous, []byte("block"), 0600))
+				case "untrusted":
+					writeJournal(f.primary)
+					testutil.FailErr(t, "link untrusted store", os.Symlink(f.primary, previous))
+				default:
+					writeJournal(previous)
+				}
+				if scenario == "both" {
+					writeJournal(dir)
+				}
+			}
+			_, err = f.merge.reclaimOrphanedApply(ctx, task, id)
+			switch scenario {
+			case "both", "unknown", "untrusted":
+				if err == nil {
+					t.Error("accepted incomplete or duplicate evidence")
+				}
+				check("new", api.WorkerMergeStatusApplying)
+			default:
+				testutil.FailErr(t, "recover", err)
+				check("old", api.WorkerMergeStatusPending)
+			}
+		})
 	}
 }
