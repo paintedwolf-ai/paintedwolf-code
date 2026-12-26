@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 )
@@ -73,19 +74,23 @@ const (
 	checkpointVisitVerified uint8 = 2
 )
 
-func hasVerifiedPublishedCheckpointWithState(ctx context.Context, configDir, branchRel string, visitState map[string]uint8) bool {
+func hasVerifiedPublishedCheckpointWithState(ctx context.Context, configDir, branchRel string, visitState map[string]uint8) (bool, error) {
 	ctx, closeClosureSession := ensureGitClosureSession(ctx)
 	defer closeClosureSession()
 	meta, ok := readWorkerCheckpointMetaOnDisk(configDir, branchRel)
 	if !ok || strings.TrimSpace(meta.LastPublishedCheckpointID) == "" {
-		return false
+		return false, nil
 	}
 	for _, storeDir := range candidateCheckpointStoreDirsOnDisk(configDir, meta.CheckpointStoreDir) {
-		if verifyCheckpointChainOnDisk(ctx, configDir, branchRel, storeDir, meta.LastPublishedCheckpointID, visitState) == nil {
-			return true
+		err := verifyCheckpointChainOnDisk(ctx, configDir, branchRel, storeDir, meta.LastPublishedCheckpointID, visitState)
+		if err == nil {
+			return true, nil
+		}
+		if gitexec.IsOutputTruncated(err) {
+			return false, err
 		}
 	}
-	return false
+	return false, nil
 }
 
 func canonicalStoreIdentityOnDisk(configDir, storeDir string) string {

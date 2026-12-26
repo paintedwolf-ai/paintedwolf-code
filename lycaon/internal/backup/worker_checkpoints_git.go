@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -260,8 +261,10 @@ func stageAndVerifyStoreRepo(ctx context.Context, checkpointID string, prefixes 
 			_ = os.RemoveAll(tmpRepo)
 		}
 	}()
-	if out, code, err := gitexec.Run(ctx, tmpRepo, []string{"init", "--bare", "-q"}, gitexec.Opts{Profile: gitexec.ProfileHermetic}); err != nil || code != 0 {
-		return nil, &InvalidError{Detail: fmt.Sprintf("initialize git verification repo: %v (%s)", err, strings.TrimSpace(string(out)))}
+	if out, code, err := gitexec.Run(ctx, tmpRepo, []string{"init", "--bare", "-q"}, gitexec.Opts{Profile: gitexec.ProfileHermetic}); err != nil {
+		return nil, fmt.Errorf("initialize git verification repo: %w", err)
+	} else if code != 0 {
+		return nil, &InvalidError{Detail: fmt.Sprintf("initialize git verification repo: %s", strings.TrimSpace(string(out)))}
 	}
 	installedPacks, err := stageClosureObjectsFromFiles(ctx, tmpRepo, prefixes, files)
 	if err != nil {
@@ -273,11 +276,15 @@ func stageAndVerifyStoreRepo(ctx context.Context, checkpointID string, prefixes 
 	}
 	sort.Strings(packBases)
 	for _, base := range packBases {
-		if out, code, err := gitexec.Run(ctx, tmpRepo, []string{"verify-pack", "-v", installedPacks[base]}, gitexec.Opts{Profile: gitexec.ProfileHermetic}); err != nil || code != 0 {
+		if out, code, err := gitexec.Run(ctx, tmpRepo, []string{"verify-pack", installedPacks[base]}, gitexec.Opts{Profile: gitexec.ProfileHermetic}); err != nil {
+			return nil, fmt.Errorf("git pack verification for %s (checkpoint %s): %w", base, checkpointID, err)
+		} else if code != 0 {
 			return nil, &InvalidError{Detail: fmt.Sprintf("git pack verification failed for %s (checkpoint %s): %s", base, checkpointID, strings.TrimSpace(string(out)))}
 		}
 	}
-	if out, code, err := gitexec.Run(ctx, tmpRepo, []string{"fsck", "--full", "--no-dangling", "--strict"}, gitexec.Opts{Profile: gitexec.ProfileHermetic}); err != nil || code != 0 {
+	if out, code, err := gitexec.RunTo(ctx, tmpRepo, []string{"fsck", "--full", "--no-dangling", "--strict"}, gitexec.Opts{Profile: gitexec.ProfileHermetic}, io.Discard); err != nil {
+		return nil, fmt.Errorf("git fsck for checkpoint %s: %w", checkpointID, err)
+	} else if code != 0 {
 		return nil, &InvalidError{Detail: fmt.Sprintf("git fsck failed for checkpoint %s: %s", checkpointID, strings.TrimSpace(string(out)))}
 	}
 	cleanupOnErr = false
@@ -402,11 +409,6 @@ func verifyReachableOIDsInStoreRepo(ctx context.Context, s *gitClosureSession, r
 	if err := verifyGitOIDsBatchCheck(ctx, repo.tmpRepo, checkpointID, unverifiedTips); err != nil {
 		return err
 	}
-	stdinRevs := []byte(strings.Join(unverifiedTips, "\n") + "\n")
-	out, code, err := gitexec.Run(ctx, repo.tmpRepo, []string{"rev-list", "--objects", "--stdin"}, gitexec.Opts{Profile: gitexec.ProfileHermetic, Input: stdinRevs})
-	if err != nil || code != 0 {
-		return &InvalidError{Detail: fmt.Sprintf("git rev-list closure failed for checkpoint %s: %s", checkpointID, strings.TrimSpace(string(out)))}
-	}
 	seenReachable := make(map[string]bool, len(unverifiedTips))
 	var reachable []string
 	addCandidate := func(oid string) {
@@ -427,7 +429,11 @@ func verifyReachableOIDsInStoreRepo(ctx context.Context, s *gitClosureSession, r
 	for _, oid := range unverifiedTips {
 		addCandidate(oid)
 	}
-	for _, line := range bytes.Split(out, []byte{'\n'}) {
+	stdinRevs := []byte(strings.Join(unverifiedTips, "\n") + "\n")
+	diag, code, err := gitexec.RunLines(ctx, repo.tmpRepo, []string{"rev-list", "--objects", "--stdin"}, gitexec.Opts{
+		Profile: gitexec.ProfileHermetic,
+		Input:   stdinRevs,
+	}, func(line []byte) error {
 		fields := bytes.Fields(line)
 		if len(fields) > 0 {
 			oid := strings.ToLower(string(fields[0]))
@@ -435,6 +441,13 @@ func verifyReachableOIDsInStoreRepo(ctx context.Context, s *gitClosureSession, r
 				addCandidate(oid)
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("git rev-list closure for checkpoint %s: %w", checkpointID, err)
+	}
+	if code != 0 {
+		return &InvalidError{Detail: fmt.Sprintf("git rev-list closure failed for checkpoint %s: %s", checkpointID, strings.TrimSpace(string(diag)))}
 	}
 	if err := verifyGitOIDsBatchCheck(ctx, repo.tmpRepo, checkpointID, reachable); err != nil {
 		return err
@@ -558,22 +571,36 @@ func verifyGitOIDsBatchCheck(ctx context.Context, tmpRepo, checkpointID string, 
 		return nil
 	}
 	input := strings.Join(oids, "\n") + "\n"
-	out, code, err := gitexec.Run(ctx, tmpRepo, []string{"cat-file", "--batch-check"}, gitexec.Opts{
+	idx := 0
+	var mismatchErr error
+	diag, code, err := gitexec.RunLines(ctx, tmpRepo, []string{"cat-file", "--batch-check"}, gitexec.Opts{
 		Profile: gitexec.ProfileHermetic,
 		Input:   []byte(input),
-	})
-	if err != nil || code != 0 {
-		return &InvalidError{Detail: fmt.Sprintf("git cat-file check failed for checkpoint %s: %s", checkpointID, strings.TrimSpace(string(out)))}
-	}
-	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
-	if len(lines) != len(oids) {
-		return &InvalidError{Detail: fmt.Sprintf("git cat-file check line count mismatch for checkpoint %s", checkpointID)}
-	}
-	for i, oid := range oids {
-		line := strings.TrimSpace(lines[i])
-		if !strings.HasPrefix(line, oid+" ") || strings.HasSuffix(line, " missing") {
-			return &InvalidError{Detail: fmt.Sprintf("retained checkpoint git object is missing: %s (checkpoint %s)", oid, checkpointID)}
+	}, func(raw []byte) error {
+		if idx >= len(oids) {
+			mismatchErr = &InvalidError{Detail: fmt.Sprintf("git cat-file check line count mismatch for checkpoint %s", checkpointID)}
+			return mismatchErr
 		}
+		oid := oids[idx]
+		idx++
+		line := strings.TrimSpace(string(raw))
+		if !strings.HasPrefix(line, oid+" ") || strings.HasSuffix(line, " missing") {
+			mismatchErr = &InvalidError{Detail: fmt.Sprintf("retained checkpoint git object is missing: %s (checkpoint %s)", oid, checkpointID)}
+			return mismatchErr
+		}
+		return nil
+	})
+	if mismatchErr != nil {
+		return mismatchErr
+	}
+	if err != nil {
+		return fmt.Errorf("git cat-file check for checkpoint %s: %w", checkpointID, err)
+	}
+	if code != 0 {
+		return &InvalidError{Detail: fmt.Sprintf("git cat-file check failed for checkpoint %s: %s", checkpointID, strings.TrimSpace(string(diag)))}
+	}
+	if idx != len(oids) {
+		return &InvalidError{Detail: fmt.Sprintf("git cat-file check line count mismatch for checkpoint %s", checkpointID)}
 	}
 	return nil
 }

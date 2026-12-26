@@ -4,6 +4,7 @@ package gitexec
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -102,6 +103,37 @@ func (e execution) hostSigningEntries(ctx context.Context, opts Opts) ([]string,
 		}
 	}
 	return hostSigningConfigEntries(cfg), nil
+}
+
+// ErrOutputTruncated reports that Git wrote more output than the capture limit.
+// A cut-off answer is unread, never proof that a repository or checkpoint is damaged.
+var ErrOutputTruncated = errors.New("gitexec: output truncated")
+
+// OutputTruncatedError reports that a Git subprocess exceeded its output capture limit.
+type OutputTruncatedError struct {
+	Limit int
+	Err   error
+}
+
+func (e *OutputTruncatedError) Error() string {
+	if e.Limit > 0 {
+		return fmt.Sprintf("gitexec: output exceeded %d byte limit", e.Limit)
+	}
+	return "gitexec: output exceeded limit"
+}
+
+// Unwrap exposes both gitexec.ErrOutputTruncated and the underlying exec error.
+func (e *OutputTruncatedError) Unwrap() []error {
+	if e.Err != nil {
+		return []error{ErrOutputTruncated, e.Err}
+	}
+	return []error{ErrOutputTruncated}
+}
+
+// IsOutputTruncated reports whether err represents a cut-off Git response rather than
+// repository damage or a Git command failure.
+func IsOutputTruncated(err error) bool {
+	return errors.Is(err, ErrOutputTruncated)
 }
 
 // SigningUnsupportedError reports unavailable commit or tag signing.
@@ -232,6 +264,9 @@ func (e execution) run(ctx context.Context, projectDir string, args []string, op
 		out = append(out, diagnostics...)
 	}
 	if err != nil {
+		if errors.Is(err, exec.ErrOutputTruncated) {
+			return out, code, &OutputTruncatedError{Limit: maxOut, Err: err}
+		}
 		return out, code, err
 	}
 	if code != 0 {

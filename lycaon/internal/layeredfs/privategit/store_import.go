@@ -197,6 +197,9 @@ func importObjects(
 
 	reachable, err := verifyStoreConnectivity(ctx, s.objectsDir, tipOIDs)
 	if err != nil {
+		if gitexec.IsOutputTruncated(err) {
+			return InitMetrics{}, nil, errors.Join(because(CauseStoreFailed, err), rollback())
+		}
 		return InitMetrics{}, nil, errors.Join(fmt.Errorf("%w: %w", ErrCorruptObjectStore, err), rollback())
 	}
 	for oid, sz := range looseAddedSizes {
@@ -481,16 +484,22 @@ func listPackIndexOIDsFromBytes(ctx context.Context, rootDir string, rawIdx []by
 }
 
 func (r *checkRepo) packIndexOIDs(ctx context.Context, rawIdx []byte) (map[string]struct{}, error) {
-	var out bytes.Buffer
-	if err := r.run(ctx, []string{"show-index"}, gitexec.Opts{Input: rawIdx}, &out); err != nil {
+	res := make(map[string]struct{})
+	sink := gitexec.NewLineWriter(func(line []byte) error {
+		fields := bytes.Fields(line)
+		if len(fields) >= 2 && len(fields[1]) == 40 {
+			oid := strings.ToLower(string(fields[1]))
+			if isHexString(oid) {
+				res[oid] = struct{}{}
+			}
+		}
+		return nil
+	})
+	if err := r.run(ctx, []string{"show-index"}, gitexec.Opts{Input: rawIdx}, sink); err != nil {
 		return nil, err
 	}
-	res := make(map[string]struct{})
-	for _, line := range strings.Split(out.String(), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && len(fields[1]) == 40 && isHexString(fields[1]) {
-			res[strings.ToLower(fields[1])] = struct{}{}
-		}
+	if err := sink.Flush(); err != nil {
+		return nil, err
 	}
 	return res, nil
 }
@@ -524,57 +533,31 @@ func verifyStoreConnectivity(ctx context.Context, objectsDir string, tipOIDs []s
 		stdinBuf.WriteString(rev)
 		stdinBuf.WriteByte('\n')
 	}
-	revSink := &revListObjectSink{
-		seen: make(map[string]struct{}, len(uniqueTips)),
-		oids: append([]string(nil), uniqueTips...),
-	}
+	seen := make(map[string]struct{}, len(uniqueTips))
+	oids := append([]string(nil), uniqueTips...)
 	for _, t := range uniqueTips {
-		revSink.seen[t] = struct{}{}
+		seen[t] = struct{}{}
 	}
+	revSink := gitexec.NewLineWriter(func(line []byte) error {
+		fields := bytes.Fields(line)
+		if len(fields) > 0 && len(fields[0]) == 40 {
+			oid := strings.ToLower(string(fields[0]))
+			if isHexString(oid) {
+				if _, ok := seen[oid]; !ok {
+					seen[oid] = struct{}{}
+					oids = append(oids, oid)
+				}
+			}
+		}
+		return nil
+	})
 	if err := check.run(ctx, []string{"rev-list", "--objects", "--stdin"}, gitexec.Opts{Input: stdinBuf.Bytes()}, revSink); err != nil {
 		return nil, fmt.Errorf("check connectivity: %w", err)
 	}
-	revSink.flush()
-	return revSink.oids, nil
-}
-
-type revListObjectSink struct {
-	rem  []byte
-	seen map[string]struct{}
-	oids []string
-}
-
-func (s *revListObjectSink) Write(p []byte) (int, error) {
-	s.rem = append(s.rem, p...)
-	for {
-		nl := bytes.IndexByte(s.rem, '\n')
-		if nl < 0 {
-			break
-		}
-		s.parseLine(s.rem[:nl])
-		s.rem = s.rem[nl+1:]
+	if err := revSink.Flush(); err != nil {
+		return nil, fmt.Errorf("check connectivity: %w", err)
 	}
-	return len(p), nil
-}
-
-func (s *revListObjectSink) flush() {
-	if len(s.rem) > 0 {
-		s.parseLine(s.rem)
-		s.rem = nil
-	}
-}
-
-func (s *revListObjectSink) parseLine(line []byte) {
-	fields := bytes.Fields(line)
-	if len(fields) > 0 && len(fields[0]) == 40 {
-		oid := strings.ToLower(string(fields[0]))
-		if isHexString(oid) {
-			if _, ok := s.seen[oid]; !ok {
-				s.seen[oid] = struct{}{}
-				s.oids = append(s.oids, oid)
-			}
-		}
-	}
+	return oids, nil
 }
 
 // preexistingPackBasesLocked names the complete packs the store held before an import began, from its

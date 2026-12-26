@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
@@ -39,7 +40,11 @@ func unsealedBranchTrees(ctx context.Context, configDir string, database db.DBTX
 			return selection, fmt.Errorf("invalid retained worker branch root")
 		}
 		if configDir != "" {
-			if hasVerifiedPublishedCheckpointWithState(ctx, configDir, root, visitState) {
+			verified, verifyErr := hasVerifiedPublishedCheckpointWithState(ctx, configDir, root, visitState)
+			if verifyErr != nil {
+				return selection, verifyErr
+			}
+			if verified {
 				continue
 			}
 			if !branchTreeExistsOnDisk(configDir, root) && branchDeclaresPublishedCheckpoint(configDir, root) {
@@ -71,8 +76,12 @@ func unsealedBranchTreesInFiles(ctx context.Context, configDir string, database 
 		}
 		if configDir != "" {
 			if cid := readBranchPublishedCheckpointIDInFiles(root, files); cid != "" {
-				if verifyCheckpointChainInFiles(ctx, root, cid, files, visitState) == nil {
+				verifyErr := verifyCheckpointChainInFiles(ctx, root, cid, files, visitState)
+				if verifyErr == nil {
 					continue
+				}
+				if gitexec.IsOutputTruncated(verifyErr) {
+					return selection, verifyErr
 				}
 				if !branchTreeExistsOnDisk(configDir, root) {
 					continue
