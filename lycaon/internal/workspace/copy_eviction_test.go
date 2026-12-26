@@ -118,6 +118,14 @@ func TestReleasePreservesTreeUntilItCanBeRemoved(t *testing.T) {
 			dir := filepath.Join(b.Root, "kept")
 			t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 			switch change {
+			case "unchanged":
+				testutil.FailErr(t, "disconnect protected copy", mgr.SettleBranchRuntime(ctx, b.Root, nil))
+				if _, err := LoadBranchLayout(b.Root); err != nil {
+					t.Fatalf("reopen protected copy: %v", err)
+				}
+				if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o555 {
+					t.Fatalf("settlement changed protected directory: %v %v", info, err)
+				}
 			case "unregistered repository":
 				testutil.FailErr(t, "create repository", os.Mkdir(filepath.Join(b.Root, ".git"), 0o700))
 			case "mode":

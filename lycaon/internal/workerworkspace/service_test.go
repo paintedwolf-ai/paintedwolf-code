@@ -372,7 +372,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	if got := counter2.calls.Load(); got != 1 {
 		t.Fatalf("cancel+waiter restore called EnsureWorkerBranch %d times, want 1", got)
 	}
-	// Eviction succeeds immediately, proving zero leaked leases.
+	// Neither caller still holds a lease.
 	testutil.FailErr(t, "exclusive use after waiter release", workspace.WithExclusiveBranch(bCancel.Root, func() error { return nil }))
 }
 
@@ -422,49 +422,48 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 		t.Fatalf("evict did not advance incarnation: %q", tokEvict)
 	}
 
-	// 4. Failed rebuild does NOT advance incarnation.
-	_, err = mgr.RebuildWorkerWorkspace(t.Context(), b.Root, func(context.Context, workspace.SandboxLayout, string) error {
-		return errors.New("boom")
-	})
-	if err == nil {
-		t.Fatal("expected rebuild error")
-	}
-	if tokAfterFail := reg.Token(b.Root); tokAfterFail != tokEvict {
-		t.Fatalf("failed rebuild advanced incarnation: %q != %q", tokAfterFail, tokEvict)
-	}
-
-	// 5. Direct rebuild at the same path advances incarnation.
-	_, err = mgr.RebuildWorkerWorkspace(t.Context(), b.Root, func(_ context.Context, _ workspace.SandboxLayout, root string) error {
-		return os.WriteFile(filepath.Join(root, "a.go"), []byte("rebuilt\n"), 0o600)
-	})
-	testutil.FailErr(t, "rebuild", err)
-	tokRebuild := reg.Token(b.Root)
-	if tokRebuild == tokEvict {
-		t.Fatalf("successful rebuild did not advance incarnation: %q", tokRebuild)
-	}
-
-	// 6. Recovered rebuild from checkpoint advances incarnation.
-	if err := mgr.EvictWorkerBranch(t.Context(), b.Root, nil); !errors.Is(err, workspace.ErrBranchRetained) || reg.Token(b.Root) != tokRebuild {
-		t.Fatalf("evict unaccounted edit: %v, token %q", err, reg.Token(b.Root))
-	}
-	testutil.FailErr(t, "restore published bytes", os.WriteFile(filepath.Join(b.Root, "a.go"), []byte("package worker\n"), 0o600))
-	testbaseline.StageCopyEviction(t, mgr, b.Root)
-	testutil.FailErr(t, "evict before recovered rebuild", mgr.EvictWorkerBranch(t.Context(), b.Root, nil))
-	tokEvict2 := reg.Token(b.Root)
-	if tokEvict2 == tokRebuild {
-		t.Fatalf("second evict did not advance incarnation: %q", tokEvict2)
-	}
 	rebuilt, err := mgr.RebuildRecoveredBranch(t.Context(), b.Root)
 	testutil.FailErr(t, "recovered rebuild", err)
 	if !rebuilt {
 		t.Fatal("expected RebuildRecoveredBranch to rebuild from checkpoint")
 	}
 	tokRecovered := reg.Token(b.Root)
-	if tokRecovered == tokEvict2 {
+	if tokRecovered == tokEvict {
 		t.Fatalf("recovered rebuild did not advance incarnation: %q", tokRecovered)
 	}
 
-	// 7. Restore that produces a tree advances incarnation; no-op Restore does not.
+	testbaseline.StageCopyEviction(t, mgr, b.Root)
+	testutil.FailErr(t, "evict before direct rebuild", mgr.EvictWorkerBranch(t.Context(), b.Root, nil))
+	tokEvict2 := reg.Token(b.Root)
+	if tokEvict2 == tokRecovered {
+		t.Fatalf("second evict did not advance incarnation: %q", tokEvict2)
+	}
+
+	// A failed restore must leave the eviction token intact.
+	_, err = mgr.RebuildWorkerWorkspace(t.Context(), b.Root, func(context.Context, workspace.SandboxLayout, string) error {
+		return errors.New("boom")
+	})
+	if err == nil {
+		t.Fatal("expected rebuild error")
+	}
+	if tokAfterFail := reg.Token(b.Root); tokAfterFail != tokEvict2 {
+		t.Fatalf("failed rebuild advanced incarnation: %q != %q", tokAfterFail, tokEvict2)
+	}
+
+	_, err = mgr.RebuildWorkerWorkspace(t.Context(), b.Root, func(_ context.Context, _ workspace.SandboxLayout, root string) error {
+		return os.WriteFile(filepath.Join(root, "a.go"), []byte("rebuilt\n"), 0o600)
+	})
+	testutil.FailErr(t, "rebuild", err)
+	tokRebuild := reg.Token(b.Root)
+	if tokRebuild == tokEvict2 {
+		t.Fatalf("successful rebuild did not advance incarnation: %q", tokRebuild)
+	}
+
+	if err := mgr.EvictWorkerBranch(t.Context(), b.Root, nil); !errors.Is(err, workspace.ErrBranchRetained) || reg.Token(b.Root) != tokRebuild {
+		t.Fatalf("evict unaccounted edit: %v, token %q", err, reg.Token(b.Root))
+	}
+
+	// Restore that produces a tree advances incarnation; no-op Restore does not.
 	bRestore, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-restore")
 	testutil.FailErr(t, "create restore branch", err)
 	testutil.FailErr(t, "write restore edit", os.WriteFile(filepath.Join(bRestore.Root, "a.go"), []byte("package restored\n"), 0o600))
@@ -508,7 +507,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	}
 	noopRestore.Release()
 
-	// 8. Lane switch through workerlane advances incarnation.
+	// Lane switch through workerlane advances incarnation.
 	records := workerrecords.New(database)
 	actor := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
 	wRec, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "cw-1"}, workerrecords.WorkerSpec{
