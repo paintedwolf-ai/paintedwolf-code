@@ -359,6 +359,7 @@ func TestOverlayGroundingSourceVersionsSHA256AndScopeRejection(t *testing.T) {
 // =============================================================================
 
 type overlayDispositionHarness struct {
+	legacy bool
 	*overlaySQLFixture
 	rootID    string
 	records   *workerrecords.Store
@@ -460,9 +461,13 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 
 	if scopeMode == string(api.TaskScopeModeWrite) && len(branchEdits) > 0 {
 		report := BuildChangeReport(ctx, *claimed, h.merge.Reports)
+		checkpoint := "chk-" + jobID
+		if h.legacy {
+			checkpoint = ""
+		}
 		comp, err := h.svcs.Queue.store.CompleteJob(
 			ctx, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID, ChangeReport: &report},
-			claimed.ClaimToken, api.WorkerMergeStatusPending, false, "", "chk-"+jobID, "",
+			claimed.ClaimToken, api.WorkerMergeStatusPending, false, "", checkpoint, "",
 		)
 		testutil.FailErr(t, "CompleteJob "+jobID, err)
 		if !comp.Committed {

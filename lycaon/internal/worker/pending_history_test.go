@@ -12,14 +12,12 @@ func TestBoardResultsReachableByHandle(t *testing.T) {
 	for _, phase := range []string{"legacy", "working"} {
 		t.Run(phase, func(t *testing.T) {
 			h := overlayNewDispositionHarness(t, map[string][]byte{"file.txt": []byte("base")})
+			h.legacy = phase == "legacy"
 			q := h.svcs.Queue
 			h.merge.Sessions = q
 			_, _, handle := h.createWorkerAndRound(t, "editor", "implementer", "write", "edit", []string{"file.txt"}, map[string][]byte{"file.txt": []byte("changed")})
 			ctx := t.Context()
-			if phase == "legacy" {
-				_, err := h.sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET checkpoint_id='' WHERE job_id='edit'`)
-				testutil.FailErr(t, "record uncheckpointed job", err)
-			} else {
+			if phase == "working" {
 				_, err := h.runTool(t, InstructWorkerTool, "instruct", map[string]any{"worker": "editor", "instructions": "revise", "agent_type": "implementer"})
 				testutil.FailErr(t, "instruct", err)
 			}
