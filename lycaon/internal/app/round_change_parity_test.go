@@ -179,59 +179,59 @@ func TestRoundChangeParityAcrossAllReaders(t *testing.T) {
 			}
 		})
 	}
+}
 
-	t.Run("damaged_job_propagates_errors_in_all_readers", func(t *testing.T) {
-		ctx := t.Context()
-		sqlDB := testdbfixture.Open(t, "round-change-damaged.db")
-		testdbseed.InsertSession(t, sqlDB, "sess-coord", testdbseed.DefaultProjectID)
-		testdbseed.InsertChildSession(t, sqlDB, "sess-child", "sess-coord")
+func TestRoundChangeReadersPropagateDamagedJobErrors(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "round-change-damaged.db")
+	testdbseed.InsertSession(t, sqlDB, "sess-coord", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, sqlDB, "sess-child", "sess-coord")
 
-		records := workerrecords.New(sqlDB)
-		coord := workerrecords.Actor{SessionID: "sess-coord", Role: workerrecords.RoleCoordinator, PrincipalID: "sess-coord"}
-		created, err := records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create-w"}, workerrecords.WorkerSpec{
-			Name: "builder", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: "sess-child",
-		})
-		testutil.FailErr(t, "CreateWorker", err)
-		services := worker.NewSQLServices(sqlDB, 2)
-		queue := services.Queue
-		_, err = queue.Enqueue(ctx, api.WorkerTask{
-			ID: "job-1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "sess-coord", ChildSessionID: "sess-child",
-			WorkspacePath: "/tmp/proj", AgentType: "implementer", Prompt: "work", Brief: "work",
-			Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, ExecutionTarget: api.ExecutionTargetLocal,
-		})
-		testutil.FailErr(t, "Enqueue", err)
-		_, err = records.AdmitRound(ctx, coord, workerrecords.Op{ID: "start-1"}, created.WorkerID, workerrecords.RoundSpec{
-			JobID: "job-1", ExecutionTarget: "local", Instruction: "do work",
-		})
-		testutil.FailErr(t, "AdmitRound", err)
-		_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, result_json, created_at) VALUES ('res-1', 'job-1', 'complete', '{"status":"complete","summary":"done"}', ?)`, recordsSeedTime)
-		testutil.FailErr(t, "insert res-1", err)
-		_, err = sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = 'cp-1' WHERE job_id = 'job-1'`, recordsSeedTime)
-		testutil.FailErr(t, "settle job-1", err)
-		_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET merge_status = 'unheard-of' WHERE id = 'job-1'`)
-		testutil.FailErr(t, "damage job-1", err)
-
-		reader := workerops.NewReader(records, services.Tasks, nil, nil)
-		w, err := records.Worker(ctx, coord, created.WorkerID)
-		testutil.FailErr(t, "Worker", err)
-		if _, err := reader.ReadBounded(ctx, coord, w, 10); err == nil {
-			t.Fatal("ReadBounded succeeded on damaged job")
-		}
-		rosterSrc := workerroster.Source{Reader: reader, Shown: workerroster.NewShownQuestions()}
-		if _, _, _, err := rosterSrc.ResultFacts(ctx, "job-1"); err == nil {
-			t.Fatal("ResultFacts succeeded on damaged job")
-		}
-		if _, _, err := rosterSrc.ResultNotice(ctx, "job-1"); err == nil {
-			t.Fatal("ResultNotice succeeded on damaged job")
-		}
-		workerSrc := appWorkerRosterSource{
-			projectID:   testdbseed.DefaultProjectID,
-			rootSession: "sess-coord",
-			tasks:       services.Tasks,
-			records:     records,
-		}
-		if _, _, _, err := workerSrc.WorkerRounds(ctx, created.WorkerID); err == nil {
-			t.Fatal("coordinationrecords WorkerRounds succeeded on damaged job")
-		}
+	records := workerrecords.New(sqlDB)
+	coord := workerrecords.Actor{SessionID: "sess-coord", Role: workerrecords.RoleCoordinator, PrincipalID: "sess-coord"}
+	created, err := records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create-w"}, workerrecords.WorkerSpec{
+		Name: "builder", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: "sess-child",
 	})
+	testutil.FailErr(t, "CreateWorker", err)
+	services := worker.NewSQLServices(sqlDB, 2)
+	queue := services.Queue
+	_, err = queue.Enqueue(ctx, api.WorkerTask{
+		ID: "job-1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "sess-coord", ChildSessionID: "sess-child",
+		WorkspacePath: "/tmp/proj", AgentType: "implementer", Prompt: "work", Brief: "work",
+		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "Enqueue", err)
+	_, err = records.AdmitRound(ctx, coord, workerrecords.Op{ID: "start-1"}, created.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-1", ExecutionTarget: "local", Instruction: "do work",
+	})
+	testutil.FailErr(t, "AdmitRound", err)
+	_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, result_json, created_at) VALUES ('res-1', 'job-1', 'complete', '{"status":"complete","summary":"done"}', ?)`, recordsSeedTime)
+	testutil.FailErr(t, "insert res-1", err)
+	_, err = sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = 'cp-1' WHERE job_id = 'job-1'`, recordsSeedTime)
+	testutil.FailErr(t, "settle job-1", err)
+	_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET merge_status = 'unheard-of' WHERE id = 'job-1'`)
+	testutil.FailErr(t, "damage job-1", err)
+
+	reader := workerops.NewReader(records, services.Tasks, nil, nil)
+	w, err := records.Worker(ctx, coord, created.WorkerID)
+	testutil.FailErr(t, "Worker", err)
+	if _, err := reader.ReadBounded(ctx, coord, w, 10); err == nil {
+		t.Fatal("ReadBounded succeeded on damaged job")
+	}
+	rosterSrc := workerroster.Source{Reader: reader, Shown: workerroster.NewShownQuestions()}
+	if _, _, _, err := rosterSrc.ResultFacts(ctx, "job-1"); err == nil {
+		t.Fatal("ResultFacts succeeded on damaged job")
+	}
+	if _, _, err := rosterSrc.ResultNotice(ctx, "job-1"); err == nil {
+		t.Fatal("ResultNotice succeeded on damaged job")
+	}
+	workerSrc := appWorkerRosterSource{
+		projectID:   testdbseed.DefaultProjectID,
+		rootSession: "sess-coord",
+		tasks:       services.Tasks,
+		records:     records,
+	}
+	if _, _, _, err := workerSrc.WorkerRounds(ctx, created.WorkerID); err == nil {
+		t.Fatal("coordinationrecords WorkerRounds succeeded on damaged job")
+	}
 }

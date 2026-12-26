@@ -585,6 +585,7 @@ func countEarlierUnresolved(snap workerops.Snapshot, latest *Result) int {
 		switch snap.RoundChange(r) {
 		case workerstate.ResultChangeOpen, workerstate.ResultChangeShelved:
 			count++
+		case workerstate.ResultChangeNone, workerstate.ResultChangeLanded, workerstate.ResultChangeRejected:
 		}
 	}
 	return count
