@@ -1310,7 +1310,7 @@ func TestDisjointEvictionsAroundRetainedIntentAndConcurrentGapEditOnBreakLedger(
 				AttemptID:   fmt.Sprintf("gap-att-%d", seq),
 			},
 		}
-		attachFittedProvenance(&req, "gap-sess", modelcall.HistoryCutFacts{Generation: 0}, modelcall.HistoryCutState{}, recs)
+		attachFittedProvenance(&req, "gap-sess", nil, modelcall.HistoryCutFacts{Generation: 0}, modelcall.HistoryCutState{}, recs)
 		return req
 	}
 
