@@ -263,10 +263,8 @@ func compareCopy(ctx context.Context, root string, meta JobMeta, roots []project
 	}
 	var expected []adapter.PreparedRoot
 	for _, g := range grants {
-		expected = append(expected, adapter.PreparedRoot{
-			RootID: g.RootID, Label: g.Label, SourcePath: g.SourcePath, IsPrimary: g.IsPrimary,
-			WorkspacePath: targets[g.RootID], PristinePath: filepath.Join(enginepaths.PristineTreeForBranchRoot(root), g.RootID),
-		})
+		pristine := filepath.Join(enginepaths.PristineTreeForBranchRoot(root), g.RootID)
+		expected = append(expected, g.PreparedCopy(targets[g.RootID], pristine))
 	}
 	current, err := adapter.ReadCopyChanges(ctx, adapter.ReopenRequest{
 		ViewID: meta.PreparedViewID, StatManifestPath: enginepaths.StatManifestForBranchRoot(root),

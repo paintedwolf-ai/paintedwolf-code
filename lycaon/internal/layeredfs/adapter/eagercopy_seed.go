@@ -55,6 +55,14 @@ type seedAccumulator struct {
 	out            *seedOutcome
 }
 
+// PreparedCopy describes the same grant when seeding and checking its retained manifest.
+func (g RootGrant) PreparedCopy(workspace, pristine string) PreparedRoot {
+	return PreparedRoot{
+		RootID: g.RootID, Label: g.Label, SourcePath: g.SourcePath, Subroot: g.Subroot,
+		WorkspacePath: workspace, PristinePath: pristine, IsPrimary: g.IsPrimary,
+	}
+}
+
 func seedSelectedRoots(
 	ctx context.Context,
 	req PrepareRequest,
@@ -96,10 +104,7 @@ func seedSelectedRoots(
 		out.rootSpecs = append(out.rootSpecs, layeredfs.RootSpec{
 			ID: g.RootID, Label: g.Label, TrunkPath: seedDir, Subroot: g.Subroot, IsPrimary: g.IsPrimary,
 		})
-		out.preparedRoots = append(out.preparedRoots, PreparedRoot{
-			RootID: g.RootID, Label: g.Label, SourcePath: g.SourcePath, Subroot: g.Subroot,
-			WorkspacePath: seedDir, PristinePath: pristine, IsPrimary: g.IsPrimary,
-		})
+		out.preparedRoots = append(out.preparedRoots, g.PreparedCopy(seedDir, pristine))
 		out.denyPaths = append(out.denyPaths, g.SourcePath)
 		if g.IsPrimary && out.primaryID == "" {
 			out.primaryID, out.primaryPath = g.RootID, seedDir
