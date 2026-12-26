@@ -349,3 +349,84 @@ func TestAuthorizeWriteCoordinationDenyAndSessionVsWorkerOwnership(t *testing.T)
 		t.Fatalf("coordinator session target = %+v, want OwnerCoordinatorSession", decSessionTarget)
 	}
 }
+
+func TestJobColumnValidationAndOwnership(t *testing.T) {
+	baseSpec := func() *WriteSpec {
+		return &WriteSpec{
+			JobColumn: "task_id",
+			Columns: map[string]WriteColumnSpec{
+				"path":    {Authority: ColumnAgent},
+				"task_id": {Authority: ColumnHost},
+			},
+			Operations: []WriteOperation{
+				{
+					ID:        "path_reservations.release",
+					Owner:     []WriteOwnerRule{{Role: OwnerWorkerLeg}},
+					Forms:     []WriteFormSpec{{Kind: WriteFormDelete}},
+					Settles:   SettleCommit,
+					Service:   "github.com/lycaon/lycaon/internal/call.(*ReservationRows).Apply",
+					Effect:    EffectHostState,
+					StableKey: []string{"path", "task_id"},
+				},
+			},
+		}
+	}
+
+	if err := baseSpec().Validate([]string{"path", "task_id"}); err != nil {
+		t.Fatalf("valid job column spec rejected: %v", err)
+	}
+
+	nonHost := baseSpec()
+	nonHost.Columns["task_id"] = WriteColumnSpec{Authority: ColumnAgent}
+	if err := nonHost.Validate([]string{"path", "task_id"}); err == nil {
+		t.Fatal("expected error for non-host job column")
+	}
+
+	ownRows := baseSpec()
+	ownRows.OwnRows = true
+	if err := ownRows.Validate([]string{"path", "task_id"}); err == nil {
+		t.Fatal("expected error for job column combined with OwnRows")
+	}
+
+	nonWorker := baseSpec()
+	nonWorker.Operations[0].Owner = []WriteOwnerRule{{Role: OwnerCoordinatorSession}}
+	if err := nonWorker.Validate([]string{"path", "task_id"}); err == nil {
+		t.Fatal("expected error for non-worker owner on job column relation")
+	}
+
+	rel := Relation{
+		Name:    "path_reservations",
+		Kind:    CoordinationKind,
+		Columns: []string{"path", "task_id"},
+		Write:   baseSpec(),
+	}
+	worker := Reach{
+		Kinds:           AllKinds(),
+		WriteOperations: map[string]bool{"path_reservations.release": true},
+		Topology: Topology{
+			IsWorker:  true,
+			SessionID: "sess-w1",
+			WorkerID:  "w1",
+			LegID:     "leg-1",
+			JobID:     "job-1",
+		},
+	}
+	ownDecision := worker.AuthorizeWrite(rel, WriteAttempt{
+		Form:      WriteFormDelete,
+		TargetRow: map[string]any{"path": "a.go", "task_id": "job-1"},
+		Context:   WriteContextForegroundSQLite,
+		Mode:      WriteModeNormal,
+	})
+	if !ownDecision.Allowed {
+		t.Fatalf("own job row delete refused: %+v", ownDecision)
+	}
+	otherDecision := worker.AuthorizeWrite(rel, WriteAttempt{
+		Form:      WriteFormDelete,
+		TargetRow: map[string]any{"path": "a.go", "task_id": "job-2"},
+		Context:   WriteContextForegroundSQLite,
+		Mode:      WriteModeNormal,
+	})
+	if otherDecision.Allowed || otherDecision.Reason != ReasonNotOwnWorker {
+		t.Fatalf("other job row delete = %+v, want ReasonNotOwnWorker", otherDecision)
+	}
+}
