@@ -367,17 +367,20 @@ func TestCopySavedPreservesOutboxReviewAcrossHandoverAtEveryStep(t *testing.T) {
 				testutil.FailErr(t, "check outbox table", db.QueryRowContext(t.Context(),
 					`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='howl_outbox')`).Scan(&hasOutbox))
 				if hasOutbox {
-					rows, err := db.QueryContext(t.Context(), `SELECT id FROM howl_outbox`)
-					testutil.FailErr(t, "read restored outbox", err)
-					for rows.Next() {
-						var planID string
-						testutil.FailErr(t, "scan outbox id", rows.Scan(&planID))
-						_, err = restoredLedger.ExecContext(t.Context(),
-							`INSERT OR IGNORE INTO reviews(owner, plan, target, state, payload, hunks) VALUES(?, ?, 'root-1', 'pending', X'7b7d', 1)`,
-							key, planID)
-						testutil.FailErr(t, "replay outbox into restored ledger", err)
-					}
-					testutil.FailErr(t, "outbox rows", errors.Join(rows.Err(), rows.Close()))
+					func() {
+						rows, err := db.QueryContext(t.Context(), `SELECT id FROM howl_outbox`)
+						testutil.FailErr(t, "read restored outbox", err)
+						defer func() { _ = rows.Close() }()
+						for rows.Next() {
+							var planID string
+							testutil.FailErr(t, "scan outbox id", rows.Scan(&planID))
+							_, err = restoredLedger.ExecContext(t.Context(),
+								`INSERT OR IGNORE INTO reviews(owner, plan, target, state, payload, hunks) VALUES(?, ?, 'root-1', 'pending', X'7b7d', 1)`,
+								key, planID)
+							testutil.FailErr(t, "replay outbox into restored ledger", err)
+						}
+						testutil.FailErr(t, "outbox rows", rows.Err())
+					}()
 				}
 				testutil.FailErr(t, "close restored db", db.Close())
 			}
