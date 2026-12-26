@@ -51,7 +51,15 @@ func (o *trackedStagedOutput) Publish(ctx context.Context) (commandprogram.Outpu
 	case published.Appended:
 		o.run.provenance.origins.add(o.path, o.urls, false)
 	default:
-		o.run.provenance.origins.replace(o.path, o.urls, false)
+		var seqs map[string]int
+		if len(o.urls) == 0 {
+			if _, currentSeqs, custodyErr := o.run.storedCustody(context.WithoutCancel(ctx)); custodyErr != nil {
+				o.run.recordCustodyError(custodyErr)
+			} else {
+				seqs = currentSeqs
+			}
+		}
+		o.run.provenance.origins.replaceAt(o.path, o.urls, false, seqs)
 	}
 	return published, err
 }

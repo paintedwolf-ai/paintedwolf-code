@@ -22,6 +22,10 @@ type programCustodyReader interface {
 	ExternalCustody(ctx context.Context, sessionID, projectDir string) (evidence.RecordedOrigins, error)
 }
 
+type programCustodyVersioner interface {
+	EvidenceVersion(ctx context.Context, sessionID string) (int64, error)
+}
+
 type ProgramProvenance interface {
 	BeginProgramPublication(ctx context.Context, sessionID, programID string) error
 	AbandonProgramPublication(ctx context.Context, sessionID, programID string) error
@@ -41,9 +45,10 @@ type programProvenanceState struct {
 	origins              fileOrigins
 	areasOnce            sync.Once
 	areas                [2]projectroot.SessionAreas
-	storedOnce           sync.Once
+	storedMu             sync.Mutex
 	stored               evidence.RecordedOrigins
-	storedErr            error
+	storedVersions       map[string]int64
+	storedSeqs           map[string]int
 	custodyErr           error
 	fallback             programFallbackRecorder
 	printedPages         []evidence.DeliveredPage
@@ -262,8 +267,16 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 			r.provenance.mu.Unlock()
 		}
 		if !ex.External || len(ex.ObservedURLs) == 0 {
+			var seqs map[string]int
+			if len(ex.WrittenFiles) > 0 {
+				if _, currentSeqs, custodyErr := r.storedCustody(context.WithoutCancel(ctx)); custodyErr != nil {
+					r.recordCustodyError(custodyErr)
+				} else {
+					seqs = currentSeqs
+				}
+			}
 			for _, f := range ex.WrittenFiles {
-				r.provenance.origins.replace(r.normalizeProvenancePath(f), nil, false)
+				r.provenance.origins.replaceAt(r.normalizeProvenancePath(f), nil, false, seqs)
 			}
 			continue
 		}
@@ -338,9 +351,11 @@ func (r *ProgramRuntime) programHTTPProvenance(ctx context.Context, run *program
 	}
 	origins, err := run.provenance.origins.changes(func() (evidence.RecordedOrigins, error) {
 		if run.custody != nil {
-			return run.storedCustody(context.WithoutCancel(ctx))
+			stored, _, err := run.storedCustody(context.WithoutCancel(ctx))
+			return stored, err
 		}
-		return run.storedCustodyFrom(context.WithoutCancel(ctx), r.Provenance)
+		stored, _, err := run.storedCustodyFrom(context.WithoutCancel(ctx), r.Provenance)
+		return stored, err
 	})
 	if err != nil {
 		return evidence.ProgramHTTPProvenance{}, err
@@ -363,7 +378,7 @@ func (r *ProgramRuntime) TrackSources(ctx context.Context, tool string, tc tools
 		return ctx, func() error { return nil }, nil
 	}
 	run := &programRun{tc: tc, custody: r.Provenance}
-	if _, err := run.storedCustody(ctx); err != nil {
+	if _, _, err := run.storedCustody(ctx); err != nil {
 		return ctx, nil, unreadableOrigins(ctx, err)
 	}
 	tracker := run.beginOpTracker()

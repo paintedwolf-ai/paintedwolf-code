@@ -213,6 +213,10 @@ type FileOrigin struct {
 	// Folder extends the origin to everything in the folder that has no nearer one.
 	Folder bool
 	URLs   []string
+	// ObservedCustodySeqs records the per-session custody sequence number last
+	// observed when a local ("no outside origin") replacement was recorded, so
+	// publication skips clearing any origin recorded later for the same path.
+	ObservedCustodySeqs map[string]int `json:",omitempty"`
 }
 
 // BuildProgramProvenanceRecords constructs the ledger records of one command

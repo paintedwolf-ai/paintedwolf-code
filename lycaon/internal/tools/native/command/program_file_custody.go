@@ -23,35 +23,105 @@ func (r *programRun) lookupCustodyURLs(ctx context.Context, normPaths []string) 
 	if len(normPaths) == 0 {
 		return nil, nil
 	}
-	stored, err := r.storedCustody(ctx)
+	stored, _, err := r.storedCustody(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return r.provenance.origins.ofAll(normPaths, stored), nil
 }
 
-// storedCustody reads what the session and its chat had recorded about files,
-// once per call, and reuses that state for reading and writing.
-func (r *programRun) storedCustody(ctx context.Context) (evidence.RecordedOrigins, error) {
-	r.provenance.storedOnce.Do(func() {
-		r.provenance.stored, r.provenance.storedErr = r.storedCustodyFrom(ctx, r.custody)
-	})
-	return r.provenance.stored, r.provenance.storedErr
+// storedCustody reads what the session and its chat have recorded about files.
+// After the initial pre-effect read, it checks each session's latest ledger
+// version and reloads the full custody map only when new records were written.
+func (r *programRun) storedCustody(ctx context.Context) (evidence.RecordedOrigins, map[string]int, error) {
+	r.provenance.storedMu.Lock()
+	defer r.provenance.storedMu.Unlock()
+	if r.provenance.stored != nil && r.custody != nil {
+		if versioner, ok := r.custody.(programCustodyVersioner); ok {
+			unchanged, err := r.custodyVersionsMatchLocked(ctx, versioner)
+			if err != nil {
+				return nil, nil, err
+			}
+			if unchanged {
+				return r.provenance.stored, maps.Clone(r.provenance.storedSeqs), nil
+			}
+		}
+	}
+	stored, versions, seqs, err := r.readStoredCustody(ctx, r.custody)
+	if err != nil {
+		return nil, nil, err
+	}
+	r.provenance.stored = stored
+	r.provenance.storedVersions = versions
+	r.provenance.storedSeqs = seqs
+	return stored, maps.Clone(seqs), nil
 }
 
-func (r *programRun) storedCustodyFrom(ctx context.Context, store programCustodyReader) (evidence.RecordedOrigins, error) {
-	var stored sessionOrigins
+func (r *programRun) custodySessionIDs() []string {
+	var ids []string
 	for _, id := range slices.Compact([]string{r.tc.Identity.SessionID, r.tc.ChatSessionID()}) {
-		if id == "" || store == nil {
-			continue
+		if id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func (r *programRun) custodyVersionsMatchLocked(ctx context.Context, versioner programCustodyVersioner) (bool, error) {
+	ids := r.custodySessionIDs()
+	if len(ids) == 0 {
+		return true, nil
+	}
+	if len(r.provenance.storedVersions) != len(ids) {
+		return false, nil
+	}
+	for _, id := range ids {
+		ver, err := versioner.EvidenceVersion(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		if prev, ok := r.provenance.storedVersions[id]; !ok || prev != ver {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func (r *programRun) storedCustodyFrom(ctx context.Context, store programCustodyReader) (evidence.RecordedOrigins, map[string]int, error) {
+	stored, _, seqs, err := r.readStoredCustody(ctx, store)
+	return stored, seqs, err
+}
+
+func (r *programRun) readStoredCustody(ctx context.Context, store programCustodyReader) (evidence.RecordedOrigins, map[string]int64, map[string]int, error) {
+	var stored sessionOrigins
+	ids := r.custodySessionIDs()
+	if store == nil || len(ids) == 0 {
+		return stored, nil, nil, nil
+	}
+	versioner, hasVersioner := store.(programCustodyVersioner)
+	versions := make(map[string]int64, len(ids))
+	seqs := make(map[string]int, len(ids))
+	for _, id := range ids {
+		if hasVersioner {
+			// Read the version before loading the ledger so a concurrent write
+			// during the load leaves an older version cached and triggers a
+			// refresh on the next check.
+			ver, err := versioner.EvidenceVersion(ctx, id)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			versions[id] = ver
 		}
 		origins, err := store.ExternalCustody(ctx, id, r.projectDir())
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, err
+		}
+		if lo, ok := origins.(evidence.LedgerOrigins); ok {
+			seqs[id] = lo.Ledger.MaxCustodySeq()
 		}
 		stored = append(stored, origins)
 	}
-	return stored, nil
+	return stored, versions, seqs, nil
 }
 
 // sessionOrigins joins the records of a session and its chat.
@@ -74,16 +144,24 @@ func (s sessionOrigins) Within(folder string) []evidence.FileOrigin {
 }
 
 // fileChangeObserver follows the origin of files through one operation of a
-// command. The stored record is read once.
+// command. Stored origins are verified before any effect and refreshed if new
+// ledger records arrive before the change is recorded.
 func (r *programRun) fileChangeObserver(ctx context.Context, tracker *opProvenanceTracker) func() (func(...evidence.FileChange), error) {
 	return sync.OnceValues(func() (func(...evidence.FileChange), error) {
-		stored, err := r.storedCustody(ctx)
-		if err != nil {
+		if _, _, err := r.storedCustody(ctx); err != nil {
 			return nil, unreadableOrigins(ctx, err)
 		}
 		return func(changes ...evidence.FileChange) {
+			if len(changes) == 0 {
+				return
+			}
+			stored, seqs, err := r.storedCustody(context.WithoutCancel(ctx))
+			if err != nil {
+				r.recordCustodyError(err)
+				return
+			}
 			for _, change := range changes {
-				r.recordFileChange(change, tracker, stored)
+				r.recordFileChange(change, tracker, stored, seqs)
 			}
 		}, nil
 	})
@@ -102,7 +180,7 @@ func (r *programRun) unpackFilesObserver(ctx context.Context) func(archivePath s
 		if r.provenance.fallback == nil || r.root.Identity.ProgramID == "" || len(targetPaths) == 0 {
 			return nil
 		}
-		stored, err := r.storedCustody(ctx)
+		stored, _, err := r.storedCustody(ctx)
 		if err != nil {
 			return unreadableOrigins(ctx, err)
 		}
@@ -158,13 +236,13 @@ func unreadableOrigins(ctx context.Context, err error) error {
 	return &toolrejection.ToolReject{Code: policycode.FileOriginUnreadable, BeforeEffect: true}
 }
 
-func (r *programRun) recordFileChange(change evidence.FileChange, tracker *opProvenanceTracker, stored evidence.RecordedOrigins) {
+func (r *programRun) recordFileChange(change evidence.FileChange, tracker *opProvenanceTracker, stored evidence.RecordedOrigins, seqs map[string]int) {
 	origins := &r.provenance.origins
 	path := r.normalizeProvenancePath(change.Path)
 	switch change.Kind {
 	case evidence.FileWritten:
 		if urls := r.originsOfContent(change, tracker, stored); !slices.Equal(origins.of(path, stored), urls) {
-			origins.replace(path, urls, change.Folder)
+			origins.replaceAt(path, urls, change.Folder, seqs)
 		}
 	case evidence.FileJoined:
 		urls := r.originsOfContent(change, tracker, stored)
@@ -176,10 +254,10 @@ func (r *programRun) recordFileChange(change evidence.FileChange, tracker *opPro
 		origins.add(path, urls, change.Folder)
 	case evidence.FileMoved:
 		if len(change.From) > 0 {
-			origins.move(r.normalizeProvenancePath(change.From[0]), path, change.Folder, stored)
+			origins.move(r.normalizeProvenancePath(change.From[0]), path, change.Folder, stored, seqs)
 		}
 	case evidence.FileRemoved:
-		origins.replace(path, nil, change.Folder)
+		origins.replaceAt(path, nil, change.Folder, seqs)
 	}
 }
 
@@ -208,9 +286,10 @@ type fileOrigins struct {
 // originEntry holds for one file, or for a folder and everything in it that
 // has no nearer entry.
 type originEntry struct {
-	urls   []string // empty when the content did not come from outside
-	folder bool
-	joined bool // the content joined what was there, so the stored origin holds too
+	urls         []string // empty when the content did not come from outside
+	folder       bool
+	joined       bool // the content joined what was there, so the stored origin holds too
+	observedSeqs map[string]int
 }
 
 type originEntries map[string]originEntry
@@ -301,27 +380,31 @@ func (o *fileOrigins) add(file string, urls []string, folder bool) {
 // replace gives a file or folder the origin of its new content alone. Without
 // addresses it has none.
 func (o *fileOrigins) replace(file string, urls []string, folder bool) {
+	o.replaceAt(file, urls, folder, nil)
+}
+
+func (o *fileOrigins) replaceAt(file string, urls []string, folder bool, seqs map[string]int) {
 	if file == "" {
 		return
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.replaceLocked(file, urls, folder)
+	o.replaceLocked(file, urls, folder, seqs)
 }
 
-func (o *fileOrigins) replaceLocked(file string, urls []string, folder bool) {
+func (o *fileOrigins) replaceLocked(file string, urls []string, folder bool, seqs map[string]int) {
 	if folder {
 		maps.DeleteFunc(o.entries, func(other string, _ originEntry) bool {
 			_, inside := evidence.KeyInFolder(file, other)
 			return inside
 		})
 	}
-	o.setLocked(file, originEntry{urls: slices.Clone(urls), folder: folder})
+	o.setLocked(file, originEntry{urls: slices.Clone(urls), folder: folder, observedSeqs: maps.Clone(seqs)})
 }
 
 // move takes the origin of a file or folder, and of everything in it, to
 // another place, and leaves none behind.
-func (o *fileOrigins) move(from, to string, folder bool, stored evidence.RecordedOrigins) {
+func (o *fileOrigins) move(from, to string, folder bool, stored evidence.RecordedOrigins, seqs map[string]int) {
 	if from == "" || to == "" || from == to {
 		return
 	}
@@ -332,11 +415,11 @@ func (o *fileOrigins) move(from, to string, folder bool, stored evidence.Recorde
 	if folder {
 		inside = o.entries.within(from, stored)
 	}
-	o.replaceLocked(from, nil, folder)
-	o.replaceLocked(to, urls, folder)
+	o.replaceLocked(from, nil, folder, seqs)
+	o.replaceLocked(to, urls, folder, seqs)
 	for _, origin := range inside {
 		if file := path.Join(to, origin.Path); !slices.Equal(o.entries.of(file, stored), origin.URLs) {
-			o.replaceLocked(file, origin.URLs, origin.Folder)
+			o.replaceLocked(file, origin.URLs, origin.Folder, seqs)
 		}
 	}
 }
@@ -369,7 +452,11 @@ func (o *fileOrigins) changes(readStored func() (evidence.RecordedOrigins, error
 		if len(urls) == 0 && !entries.hidesOrigin(file, stored) {
 			continue
 		}
-		origins = append(origins, evidence.FileOrigin{Path: file, Folder: entry.folder, URLs: append([]string{}, urls...)})
+		origin := evidence.FileOrigin{Path: file, Folder: entry.folder, URLs: append([]string{}, urls...)}
+		if len(urls) == 0 && len(entry.observedSeqs) > 0 {
+			origin.ObservedCustodySeqs = maps.Clone(entry.observedSeqs)
+		}
+		origins = append(origins, origin)
 		if !entry.folder || !entry.joined {
 			continue
 		}

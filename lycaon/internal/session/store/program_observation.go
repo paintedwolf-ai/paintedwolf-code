@@ -144,6 +144,11 @@ func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries
 	if err != nil {
 		return nil, err
 	}
+	if filtered, err := filterSupersededLocalOrigins(ctx, q, sessionID, roots, prov.Origins); err != nil {
+		return nil, err
+	} else {
+		prov.Origins = filtered
+	}
 	recs := evidence.BuildProgramProvenanceRecords(roots, prov)
 	var inserted []evidence.Record
 	for i := range recs {
@@ -171,6 +176,47 @@ func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries
 		}
 	}
 	return inserted, nil
+}
+
+// filterSupersededLocalOrigins drops "no outside origin" entries inside the
+// write transaction when another command has already recorded a newer custody
+// entry for the same path since the content was written.
+func filterSupersededLocalOrigins(ctx context.Context, q *db.Queries, sessionID string, roots evidence.CitationRoots, origins []evidence.FileOrigin) ([]evidence.FileOrigin, error) {
+	hasGuarded := false
+	for _, origin := range origins {
+		if len(origin.URLs) == 0 && origin.ObservedCustodySeqs != nil {
+			if _, ok := origin.ObservedCustodySeqs[sessionID]; ok {
+				hasGuarded = true
+				break
+			}
+		}
+	}
+	if !hasGuarded {
+		return origins, nil
+	}
+	metaLedger, err := loadMetadataLedger(ctx, q, sessionID, roots)
+	if err != nil {
+		return nil, err
+	}
+	filtered := make([]evidence.FileOrigin, 0, len(origins))
+	for _, origin := range origins {
+		if len(origin.URLs) == 0 && origin.ObservedCustodySeqs != nil {
+			if obsSeq, ok := origin.ObservedCustodySeqs[sessionID]; ok {
+				if metaLedger.LatestCustodySeq(roots, origin.Path, origin.Folder) > obsSeq {
+					continue
+				}
+			}
+		}
+		filtered = append(filtered, origin)
+	}
+	return filtered, nil
+}
+
+// EvidenceVersion returns the highest evidence record rowid for sessionID so
+// callers can check whether new records were written without reloading the
+// full ledger.
+func (ev *sqlEvidence) EvidenceVersion(ctx context.Context, sessionID string) (int64, error) {
+	return ev.core.queries.MaxEvidenceRowID(ctx, sessionID)
 }
 
 // ExternalCustody reads the session's record of files that came from outside.

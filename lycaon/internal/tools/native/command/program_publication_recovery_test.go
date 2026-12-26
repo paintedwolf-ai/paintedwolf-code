@@ -1224,3 +1224,164 @@ func TestArchiveUnpackFallbackDoesNotPublishIncompleteOutput(t *testing.T) {
 		}
 	}
 }
+
+func publishSeedOrigins(t *testing.T, ctx context.Context, f *programtest.Fixture, st *store.Repositories, progID string, urls []string, origins []evidence.FileOrigin) {
+	t.Helper()
+	target := evidence.ProgramProvenanceTarget{SessionID: f.Session, ProjectDir: f.Dir}
+	seedTestProgramRow(t, ctx, f, progID)
+	testutil.FailErr(t, "begin "+progID, st.Evidence.BeginProgramPublication(ctx, f.Session, progID))
+	testutil.FailErr(t, "stage "+progID, st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{
+		ProgramID:        progID,
+		ObservedURLs:     urls,
+		UntrustedContent: len(urls) > 0,
+		Origins:          origins,
+	}))
+	testutil.FailErr(t, "commit "+progID, st.Evidence.CommitProgramPublication(ctx, f.Session, progID))
+	testutil.FailErr(t, "materialize "+progID, st.Evidence.MarkProgramPublicationMaterialized(ctx, f.Session, progID))
+}
+
+func newSyncCopyFixture(t *testing.T, invoke func(ctx context.Context, dir string) (toolcontract.ProducerResult, error)) *programtest.Fixture {
+	t.Helper()
+	return programtest.New(t, programtest.Options{
+		Owners: func(ports programtest.OwnerPorts) func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+			op := command.NativeOperation{
+				Tool: "command",
+				Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, _ commandprogram.OperationRequest) (command.NativePrepared, error) {
+					return command.NativePrepared{
+						Mode: "copy-or-move-files",
+						Invoke: func(ctx context.Context, _ tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+							return invoke(ctx, ports.Dir)
+						},
+					}, nil
+				},
+			}
+			return func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+				return command.ProgramOwners{Natives: map[string]command.NativeOperation{"cp": op}}, nil
+			}
+		},
+	})
+}
+
+func completedProducerResult() toolcontract.ProducerResult {
+	return toolcontract.ProducerResult{
+		Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true,
+		PublicationEligible: true, EffectCertainty: toolcontract.EffectCompleted,
+	}
+}
+
+func TestConcurrentCommandOriginRefreshAndPublicationOrder(t *testing.T) {
+	ctx := t.Context()
+	const (
+		oldOrigin = "https://old.example/seed"
+		originA   = "https://origin-a.example/fetched"
+	)
+
+	t.Run("copy_after_concurrent_fetch_propagates_origin_to_old_and_new_targets", func(t *testing.T) {
+		bStarted, aPublished := make(chan struct{}), make(chan struct{})
+		f := newSyncCopyFixture(t, func(ctx context.Context, dir string) (toolcontract.ProducerResult, error) {
+			record, err := evidence.BeginFileChanges(ctx)
+			if err != nil {
+				return toolcontract.ProducerResult{Status: 1, EffectCertainty: toolcontract.EffectNone}, err
+			}
+			close(bStarted)
+			<-aPublished
+			fetchedAbs := filepath.Join(dir, "fetched.txt")
+			data, err := os.ReadFile(fetchedAbs)
+			if err != nil {
+				return toolcontract.ProducerResult{Status: 1, EffectCertainty: toolcontract.EffectNone}, err
+			}
+			oldAbs, newAbs := filepath.Join(dir, "old.txt"), filepath.Join(dir, "new.txt")
+			if err := os.WriteFile(oldAbs, data, 0o644); err != nil {
+				return toolcontract.ProducerResult{Status: 1, EffectCertainty: toolcontract.EffectUnknown}, err
+			}
+			if err := os.WriteFile(newAbs, data, 0o644); err != nil {
+				return toolcontract.ProducerResult{Status: 1, EffectCertainty: toolcontract.EffectUnknown}, err
+			}
+			record(
+				evidence.FileChange{Kind: evidence.FileWritten, Path: oldAbs, From: []string{fetchedAbs}},
+				evidence.FileChange{Kind: evidence.FileWritten, Path: newAbs, From: []string{fetchedAbs}},
+			)
+			return completedProducerResult(), nil
+		})
+		st := store.NewSQL(f.Database)
+		testutil.FailErr(t, "write old.txt", os.WriteFile(filepath.Join(f.Dir, "old.txt"), []byte("old\n"), 0o644))
+		publishSeedOrigins(t, ctx, f, st, "seed-old", []string{oldOrigin}, []evidence.FileOrigin{{Path: "old.txt", URLs: []string{oldOrigin}}})
+
+		bDone := make(chan error, 1)
+		go func() { _, err := f.Call(t, ctx, "cp fetched.txt old.txt"); bDone <- err }()
+		<-bStarted
+		testutil.FailErr(t, "write fetched.txt", os.WriteFile(filepath.Join(f.Dir, "fetched.txt"), []byte("from-A\n"), 0o644))
+		publishSeedOrigins(t, ctx, f, st, "prog-a-fetch", []string{originA}, []evidence.FileOrigin{{Path: "fetched.txt", URLs: []string{originA}}})
+		close(aPublished)
+
+		testutil.FailErr(t, "command B", <-bDone)
+		for _, name := range []string{"old.txt", "new.txt"} {
+			if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, name); !slices.Equal(got, []string{originA}) {
+				t.Fatalf("%s origins = %v, want [%s]", name, got, originA)
+			}
+		}
+	})
+
+	t.Run("overwrite_after_concurrent_origin_clears_older_origin", func(t *testing.T) {
+		bStarted, aPublished := make(chan struct{}), make(chan struct{})
+		f := newSyncCopyFixture(t, func(ctx context.Context, dir string) (toolcontract.ProducerResult, error) {
+			record, err := evidence.BeginFileChanges(ctx)
+			if err != nil {
+				return toolcontract.ProducerResult{Status: 1, EffectCertainty: toolcontract.EffectNone}, err
+			}
+			close(bStarted)
+			<-aPublished
+			targetAbs := filepath.Join(dir, "target.txt")
+			if err := os.WriteFile(targetAbs, []byte("local-B\n"), 0o644); err != nil {
+				return toolcontract.ProducerResult{Status: 1, EffectCertainty: toolcontract.EffectUnknown}, err
+			}
+			record(evidence.FileChange{Kind: evidence.FileWritten, Path: targetAbs})
+			return completedProducerResult(), nil
+		})
+		st := store.NewSQL(f.Database)
+		bDone := make(chan error, 1)
+		go func() { _, err := f.Call(t, ctx, "cp local target.txt"); bDone <- err }()
+		<-bStarted
+		testutil.FailErr(t, "write target.txt", os.WriteFile(filepath.Join(f.Dir, "target.txt"), []byte("from-A\n"), 0o644))
+		publishSeedOrigins(t, ctx, f, st, "prog-a-before", []string{originA}, []evidence.FileOrigin{{Path: "target.txt", URLs: []string{originA}}})
+		close(aPublished)
+
+		testutil.FailErr(t, "command B", <-bDone)
+		if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "target.txt"); len(got) != 0 {
+			t.Fatalf("target.txt origins after later local overwrite = %v, want empty", got)
+		}
+	})
+
+	t.Run("overwrite_before_concurrent_origin_preserves_newer_origin_on_publish", func(t *testing.T) {
+		bWrote, aPublished := make(chan struct{}), make(chan struct{})
+		f := newSyncCopyFixture(t, func(ctx context.Context, dir string) (toolcontract.ProducerResult, error) {
+			record, err := evidence.BeginFileChanges(ctx)
+			if err != nil {
+				return toolcontract.ProducerResult{Status: 1, EffectCertainty: toolcontract.EffectNone}, err
+			}
+			targetAbs := filepath.Join(dir, "target.txt")
+			if err := os.WriteFile(targetAbs, []byte("local-B\n"), 0o644); err != nil {
+				return toolcontract.ProducerResult{Status: 1, EffectCertainty: toolcontract.EffectUnknown}, err
+			}
+			record(evidence.FileChange{Kind: evidence.FileWritten, Path: targetAbs})
+			close(bWrote)
+			<-aPublished
+			return completedProducerResult(), nil
+		})
+		st := store.NewSQL(f.Database)
+		testutil.FailErr(t, "write target.txt", os.WriteFile(filepath.Join(f.Dir, "target.txt"), []byte("old\n"), 0o644))
+		publishSeedOrigins(t, ctx, f, st, "seed-target-old", []string{oldOrigin}, []evidence.FileOrigin{{Path: "target.txt", URLs: []string{oldOrigin}}})
+
+		bDone := make(chan error, 1)
+		go func() { _, err := f.Call(t, ctx, "cp local target.txt"); bDone <- err }()
+		<-bWrote
+		testutil.FailErr(t, "write target.txt from A", os.WriteFile(filepath.Join(f.Dir, "target.txt"), []byte("from-A\n"), 0o644))
+		publishSeedOrigins(t, ctx, f, st, "prog-a-after", []string{originA}, []evidence.FileOrigin{{Path: "target.txt", URLs: []string{originA}}})
+		close(aPublished)
+
+		testutil.FailErr(t, "command B", <-bDone)
+		if got := readFileOrigins(t, ctx, st, f.Session, f.Dir, "target.txt"); !slices.Equal(got, []string{originA}) {
+			t.Fatalf("target.txt origins after concurrent newer origin = %v, want [%s]", got, originA)
+		}
+	})
+}
