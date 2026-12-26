@@ -12,6 +12,8 @@ var recordedNames = []struct {
 	fields    []string
 }{
 	{"internal/layeredfs", "QualifiedPath", []string{"Rel"}},
+	{"internal/repochange", "WorktreeChange", []string{"Path"}},
+	{"internal/coordinationrecords", "OverlayPathEntry", []string{"Path"}},
 	{"internal/sandbox", "SurveyEntry", []string{"Rel"}},
 	{"internal/sourcecatalog", "Entry", []string{"Path", "Parent"}},
 	{"internal/sourcefeed", "Change", []string{"Path", "FromPath"}},
@@ -70,7 +72,7 @@ var workerPaths = []invariants.Invariant{{
 					}
 					sel, ok := ast.Unparen(call.Args[0]).(*ast.SelectorExpr)
 					if ok && fields[group.Info.Uses[sel.Sel]] {
-						r.ReportAt(sel.Pos(), "trimming a recorded name can select a different file")
+						r.ReportAt(sel.Pos(), file.Site(sel.Pos())+":"+sel.Sel.Name, "trimming a recorded name can select a different file")
 					}
 				}, trims...)
 			}

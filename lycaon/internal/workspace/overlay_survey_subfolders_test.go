@@ -45,7 +45,7 @@ func TestSurveyWalkListsOnlyDescendantsOfEachFolder(t *testing.T) {
 			cfg := consumer.EngineConfig{Core: core, Roots: roots, MountedRootPaths: map[string]string{"r": root}}
 			if indexed {
 				index := newCatalogSourceIndex(t.Name(), []adapter.PreparedRoot{{RootID: "r", SourcePath: root}})
-				_, err = sourcecatalog.Process().Observe(t.Context(), index.projectID, index.roots)
+				_, err = sourcecatalog.Process().Snapshot(t.Context(), index.projectID, index.roots)
 				testutil.FailErr(t, "observe trunk", err)
 				cfg.Index = index
 			}

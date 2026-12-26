@@ -142,8 +142,8 @@ func newOverlayFixture(t *testing.T) *overlayFixture {
 			CheckpointID: "ckpt-1",
 			Entries: []checkpoint.ManifestEntry{
 				entry("root-vis", "main.go", layeredfs.EntryAbsent, false),
-				entry("root-vis", "edited.go", layeredfs.EntryRegular, false),
-				entry("root-vis", "removed.go", layeredfs.EntryRegular, true),
+				entry("root-vis", " main.go", layeredfs.EntryRegular, false),
+				entry("root-vis", " ", layeredfs.EntryRegular, true),
 				entry("root-hid", "main.go", layeredfs.EntryAbsent, false),
 			},
 		}},
@@ -238,8 +238,8 @@ func TestWorkerOverlayPathsCoverOnlyItsOwnVisibleChanges(t *testing.T) {
 				}
 				gotKinds[r.Path] = r.ChangeKind
 			}
-			if gotKinds["main.go"] != "added" || gotKinds["edited.go"] != "modified" || gotKinds["removed.go"] != "deleted" {
-				t.Fatalf("change kinds = %v, want main.go=added edited.go=modified removed.go=deleted", gotKinds)
+			if gotKinds["main.go"] != "added" || gotKinds[" main.go"] != "modified" || gotKinds[" "] != "deleted" {
+				t.Fatalf("wrong change kinds for literal names: %q", gotKinds)
 			}
 		})
 	}
