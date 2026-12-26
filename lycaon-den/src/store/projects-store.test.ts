@@ -410,4 +410,37 @@ describe("project request ordering", () => {
     await old;
     expect(store.state.projects.map((project) => project.id)).toEqual(["new"]);
   });
+
+  it("drops a stale single-project read when an event deletes the project", async () => {
+    const { bus, emit } = createBus();
+    const host = { ...wireProject("/a", "p1"), leftover_draft_path: "/drafts/p1" };
+    let answer!: (project: Project) => void;
+    const client = stubClient({
+      getProject: () => new Promise<Project>((resolve) => { answer = resolve; }),
+    });
+    const store = createProjectsStore(() => client, bus);
+    store.load([host]);
+    const reading = store.refreshProject("p1");
+    emit({ id: "p1", action: "deleted" });
+    answer(host);
+    await reading;
+    expect(store.byId("p1")).toBeUndefined();
+  });
+
+  it("keeps newer project state when an event ends cleanup before getProject returns", async () => {
+    const { bus, emit } = createBus();
+    const host = { ...wireProject("/a", "p1"), leftover_draft_path: "/drafts/p1" };
+    const { leftover_draft_path: _, ...cleaned } = host;
+    let answer!: (project: Project) => void;
+    const client = stubClient({
+      getProject: () => new Promise<Project>((resolve) => { answer = resolve; }),
+    });
+    const store = createProjectsStore(() => client, bus);
+    store.load([host]);
+    const reading = store.refreshProject("p1");
+    emit({ id: "p1", action: "updated", project: cleaned });
+    answer(host);
+    await reading;
+    expect(store.byId("p1")?.leftover_draft_path).toBeUndefined();
+  });
 });
