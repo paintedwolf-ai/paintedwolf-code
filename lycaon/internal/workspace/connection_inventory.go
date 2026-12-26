@@ -228,6 +228,31 @@ func (idx *connectionInventory) journalView(coord *recovery.Coordinator, tree Jo
 	return match, match.ViewID != "", nil
 }
 
+// A dead mount can refuse stat even when the registered disk, layout
+// and adapter records are all available outside it.
+func (idx *connectionInventory) identify(coord *recovery.Coordinator, stateRoot, job, root string) (recovery.RecordedView, bool, error) {
+	view, ok, err := recordedViewForBranch(coord, stateRoot, job, root, idx.load)
+	if !errors.Is(err, errMissingIdentity) {
+		return view, ok, err
+	}
+	meta, err := ReadBranchMeta(stateRoot, root)
+	if err != nil {
+		return view, false, err
+	}
+	layout, err := layoutFromJobMeta(meta)
+	if err != nil {
+		return view, false, err
+	}
+	view, ok, err = idx.journalView(coord, JobTree{JobID: job, Root: root, Roots: layout.Roots})
+	if err != nil || ok {
+		return view, ok, err
+	}
+	if meta.folderState() == folderUnfinished {
+		return recovery.RecordedView{WorkerID: job}, true, nil
+	}
+	return view, false, errMissingIdentity
+}
+
 func (c *startupConnections) discover(ctx context.Context, branchRoot string, coord *recovery.Coordinator, journals []string) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {
 	trees, err := ListJobTrees(ctx, branchRoot)
 	if err != nil {
@@ -250,7 +275,7 @@ func (c *startupConnections) discover(ctx context.Context, branchRoot string, co
 	}
 	for _, tree := range trees {
 		idx.prior[tree.JobID] = true
-		view, ok, err := recordedViewForBranch(coord, filepath.Dir(branchRoot), tree.JobID, tree.Root, idx.load)
+		view, ok, err := idx.identify(coord, filepath.Dir(branchRoot), tree.JobID, tree.Root)
 		if errors.Is(err, ErrBranchVolumeUnavailable) {
 			report := recovery.WorkerRuntimeReport{
 				WorkerID: tree.JobID, Disposition: recovery.RuntimeUnresolved, Reason: recovery.ReasonVolumeUnavailable,
@@ -259,22 +284,6 @@ func (c *startupConnections) discover(ctx context.Context, branchRoot string, co
 			logWorkerRecovery(ctx, report)
 			refused = append(refused, report)
 			continue
-		}
-		if errors.Is(err, errMissingIdentity) && !tree.Unavailable {
-			view, ok, err = idx.journalView(coord, tree)
-			if !ok && err == nil {
-				err = errMissingIdentity
-			}
-		}
-		if errors.Is(err, errMissingIdentity) && !tree.Unavailable {
-			meta, readErr := ReadBranchMeta(filepath.Dir(branchRoot), tree.Root)
-			if readErr == nil && meta.folderState() == folderUnfinished {
-				// A copy or a connection that never reached registration.
-				// Journal recovery must still confirm settlement.
-				views = append(views, discoveredView{root: tree.Root, view: recovery.RecordedView{WorkerID: tree.JobID}})
-				continue
-			}
-			err = errors.Join(err, readErr)
 		}
 		if err != nil {
 			reject(tree.JobID, err)
