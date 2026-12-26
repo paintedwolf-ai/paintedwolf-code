@@ -46,7 +46,7 @@ func TestWorkerStopWhileAnInstructionIsWaiting(t *testing.T) {
 			}
 			first, err := records.Worker(ctx, coord, w.ID)
 			testutil.FailErr(t, "read first stop", err)
-			sent, err := records.AppendMessage(ctx, coord, workerrecords.Op{ID: "continue"}, w.ID, workerrecords.MessageSpec{Body: "Read the next note."})
+			sent, err := records.AppendMessage(ctx, coord, workerrecords.Op{ID: "continue-" + w.ID}, w.ID, workerrecords.MessageSpec{Body: "Read the next note."})
 			testutil.FailErr(t, "instruct after first stop", err)
 			if sent.Seq <= first.StopRequestedSeq {
 				t.Fatal("instruction did not follow the first stop")
