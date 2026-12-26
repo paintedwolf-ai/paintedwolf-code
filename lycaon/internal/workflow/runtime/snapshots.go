@@ -23,7 +23,8 @@ func (m *Snapshots) Project(
 	vars map[string]any,
 ) inject.WorkflowRuntimeSnapshot {
 	snap := inject.WorkflowRuntimeSnapshot{
-		Topology: strings.TrimSpace(manifest.Topology),
+		Topology:       strings.TrimSpace(manifest.Topology),
+		WaitsForUnread: string(m.UnreadWaits.Of(active.ID)),
 	}
 	if manifest.Blueprint != nil || runstate.RunHasBlueprint(active) {
 		if sess, err := m.Sessions.Get(ctx, active.SessionID); err == nil && sess != nil {
@@ -208,4 +209,6 @@ type Snapshots struct {
 	Approvals ApprovalState
 	Coverage  CoverageFacts
 	Verdicts  workflowpresentation.ReviewEvidenceLister
+	// UnreadWaits says which runs wait for data that cannot be read.
+	UnreadWaits *runstate.UnreadWaits
 }

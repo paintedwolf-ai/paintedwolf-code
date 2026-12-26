@@ -53,7 +53,7 @@ import {
   type VisibleBatchPhase,
 } from "../progress/progress-model.ts";
 import { BATCH_PHASE_LABELS } from "../progress/batch-phase-copy.generated.ts";
-import { workflowObligationSuffix, workflowPhaseLabel, workflowTopologySuffix } from "../../workflow/workflow-phase-labels.ts";
+import { WAITS_FOR_UNREAD_LABELS, workflowObligationSuffix, workflowPhaseLabel, workflowTopologySuffix } from "../../workflow/workflow-phase-labels.ts";
 import {
   ACTIVITY_KIND,
   ACTIVITY_STATUS,
@@ -534,6 +534,13 @@ function workflowPhaseCandidate(
     return {
       label: "Waiting for your answer",
       weight: ACTIVITY_LABEL_WEIGHTS.humanReview,
+      source: "workflow_phase",
+    };
+  }
+  if (run.ui?.waits_for_unread) {
+    return {
+      label: WAITS_FOR_UNREAD_LABELS[run.ui.waits_for_unread],
+      weight: ACTIVITY_LABEL_WEIGHTS.workflowPhase,
       source: "workflow_phase",
     };
   }

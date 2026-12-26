@@ -99,8 +99,15 @@ func RunCannotContinue(err error) bool {
 	if _, ok := IsNotRunnable(err); ok {
 		return true
 	}
+	return definitionLost(err)
+}
+
+// definitionLost reports a run that its workflow no longer describes: the
+// version is gone, or it lacks the phase the run is in.
+func definitionLost(err error) bool {
 	var unavailable *WorkflowVersionUnavailableError
-	return errors.As(err, &unavailable)
+	var missing *workflowdef.PhaseMissingError
+	return errors.As(err, &unavailable) || errors.As(err, &missing)
 }
 
 // NoticeCode reports the workflow-not-runnable notice.
