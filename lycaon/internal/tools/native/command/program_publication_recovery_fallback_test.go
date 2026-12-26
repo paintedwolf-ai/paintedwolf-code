@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/outputspace"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -51,6 +52,19 @@ func writeZipArchive(t *testing.T, archivePath string, files map[string]string) 
 	testutil.FailErr(t, "close zip file", f.Close())
 }
 
+func seedTestProgramRow(t *testing.T, ctx context.Context, f *programtest.Fixture, programID string) {
+	t.Helper()
+	receiptID := "rec-" + programID
+	_, err := f.Database.ExecContext(ctx, `INSERT INTO invocation_receipts (id, project_id, session_id, tool_call_id, tool_name, contract_digest, args_digest, owner, lifecycle, reversibility, evidence_policy, recovery_policy, status, started_at)
+		VALUES (?, (SELECT project_id FROM sessions WHERE id=?), ?, ?, 'command', 'c', 'a', 'o', 'effect_attempt', 'irreversible', 'result', 'abandon', 'completed', '2026-01-01T00:00:00Z')`,
+		receiptID, f.Session, f.Session, "call-"+programID)
+	testutil.FailErr(t, "seed receipt "+programID, err)
+	_, err = f.Database.ExecContext(ctx, `INSERT INTO invocation_programs (id, parent_receipt_id, root_execution_id, language_version, catalog_digest, source_unit_id, source_digest, source_ref, source_exact, plan_ref, syntax_validated, state, started_at, settled_at)
+		VALUES (?, ?, ?, 1, 'cat', 'u', 'src', 'ref', 1, 'p', 1, 'completed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z')`,
+		programID, receiptID, "exec-"+programID)
+	testutil.FailErr(t, "seed program "+programID, err)
+}
+
 func readFileOrigins(t *testing.T, ctx context.Context, st *store.Repositories, sessionID, projectDir, relPath string) []string {
 	t.Helper()
 	origins, err := st.Evidence.ExternalCustody(ctx, sessionID, projectDir)
@@ -85,6 +99,7 @@ func TestArchiveUnpackFallbackRealStartupOrderAndErrorPath(t *testing.T) {
 
 			// Seed initial origins: out/notes.txt from A, pkg.<format> from B, out/plan.txt has no origin.
 			target := evidence.ProgramProvenanceTarget{SessionID: f.Session, ProjectDir: f.Dir}
+			seedTestProgramRow(t, ctx, f, "seed-prog")
 			testutil.FailErr(t, "seed initial origins", st.Evidence.BeginProgramPublication(ctx, f.Session, "seed-prog"))
 			testutil.FailErr(t, "stage seed origins", st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{
 				ProgramID:        "seed-prog",
@@ -141,6 +156,7 @@ func TestArchiveUnpackFallbackRealStartupOrderAndErrorPath(t *testing.T) {
 		testutil.FailErr(t, "lstat notes", err)
 
 		target := evidence.ProgramProvenanceTarget{SessionID: f.Session, ProjectDir: f.Dir}
+		seedTestProgramRow(t, ctx, f, "seed-mid")
 		testutil.FailErr(t, "seed notes origin", st.Evidence.BeginProgramPublication(ctx, f.Session, "seed-mid"))
 		testutil.FailErr(t, "stage seed notes", st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{
 			ProgramID:        "seed-mid",
@@ -194,12 +210,29 @@ func TestRecordBindingFailureInterruptsAndReclaimsSource(t *testing.T) {
 	ctx := t.Context()
 	f := programtest.New(t, programtest.Options{})
 
+	// Seed a valid verification objective so BindAdmission produces a non-nil binding.
+	mutation, err := progress.PrepareMutation(map[string]any{
+		"add": []any{map[string]any{"label": "Check echo"}},
+		"objective": map[string]any{
+			"artifact":  map[string]any{"kind": "source_tree", "identity": "root-digest", "version": "rev-1"},
+			"predicate": map[string]any{"kind": "exit_status", "checker": "echo hi", "selector": "echo", "expected": "0"},
+		},
+	})
+	testutil.FailErr(t, "prepare objective mutation", err)
+	added, err := f.ProgressStore().Apply(ctx, f.Session, mutation, progress.ApplyOptions{})
+	testutil.FailErr(t, "apply objective mutation", err)
+	objID := added.AddedItemIDs[0]
+
 	// Force RecordBinding to fail once without any host restart.
-	_, err := f.Database.ExecContext(ctx, `CREATE TRIGGER reject_objective_binding BEFORE INSERT ON invocation_program_objectives
+	_, err = f.Database.ExecContext(ctx, `CREATE TRIGGER reject_objective_binding BEFORE INSERT ON invocation_program_objectives
 		BEGIN SELECT RAISE(ABORT, 'binding failed'); END`)
 	testutil.FailErr(t, "install binding failure trigger", err)
 
-	if res, err := f.Call(t, ctx, "echo hi"); err == nil || res != "" {
+	if res, err := f.CallArgs(t, ctx, map[string]any{
+		"command":      "echo hi",
+		"objective_id": objID,
+		"verification": true,
+	}); err == nil || res != "" {
 		t.Fatalf("expected binding failure, got res=%q err=%v", res, err)
 	}
 
