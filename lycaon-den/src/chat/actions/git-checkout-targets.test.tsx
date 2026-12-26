@@ -149,11 +149,11 @@ describe("git checkout targets", () => {
     await draftCommitMessage(client, "proj-1", "repo-1", "sess-1", "wt-selected");
     expect(client.draftGitCommitMessage).toHaveBeenCalledWith("proj-1", "repo-1", "sess-1", "wt-selected");
 
-    await commitChanges(store, client, "proj-1", "repo-1", "feat: msg", "sess-1", undefined, { staged_only: true, expected_head: "abc" });
+    await commitChanges(store, client, "proj-1", "repo-1", "feat: msg", "sess-1", undefined, { expected_head: "abc" });
     expect(client.commitGit).toHaveBeenCalledWith(
       "proj-1",
       "repo-1",
-      { message: "feat: msg", staged_only: true, expected_head: "abc" },
+      { message: "feat: msg", expected_head: "abc" },
       "sess-1",
       "wt-selected",
     );

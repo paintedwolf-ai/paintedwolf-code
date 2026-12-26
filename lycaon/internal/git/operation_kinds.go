@@ -171,6 +171,7 @@ func (p *operationPlan) sequence(ctx context.Context, dir string) error {
 	r := p.request
 	kind := r.Kind
 	if r.continuing() {
+		p.stage = r.Paths
 		p.args = []string{kind, "--" + r.Action}
 		// Resuming commits with the recorded message; no editor runs.
 		p.opts.ExtraConfig = append(p.opts.ExtraConfig, "core.editor=true", "sequence.editor=true")

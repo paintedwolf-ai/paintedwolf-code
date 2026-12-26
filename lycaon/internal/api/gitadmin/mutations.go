@@ -254,10 +254,9 @@ func (s *Handler) HandleGitCommit(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := s.lockedMutationContext(r.Context(), target, expectedHead, req.ExpectedRevision)
 	if _, err := mgr.Commit(ctx, target.Repo.Toplevel, git.GitCommitOpts{
-		Message:    req.Message,
-		Paths:      req.Paths,
-		StagedOnly: req.StagedOnly,
-		Sign:       req.Sign,
+		Message: req.Message,
+		Paths:   req.Paths,
+		Sign:    req.Sign,
 	}); err != nil {
 		msg := "Git could not create the commit."
 		if req.Sign {
