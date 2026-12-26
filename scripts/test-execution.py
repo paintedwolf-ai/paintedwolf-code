@@ -433,6 +433,7 @@ class Lease:
                         update["admitted_memory_mib"] = decision["planned_memory_mib"]
                     if decision.get("memory_source") is not None:
                         update["memory_source"] = decision["memory_source"]
+                        update["admitted_memory_source"] = decision["memory_source"]
                     reservation.entry.update(update)
                     reservation.write()
                     self.entry.update(workers=workers, state="running", started_at=started)

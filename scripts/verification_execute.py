@@ -644,8 +644,10 @@ class Executor:
             result["workers"] = job["reservation"].entry["admitted_workers"]
             if "admitted_memory_mib" in job["reservation"].entry:
                 result["memory_mib"] = job["reservation"].entry["admitted_memory_mib"]
-            if "memory_source" in job["reservation"].entry:
-                result["memory_source"] = job["reservation"].entry["memory_source"]
+            admitted_source = job["reservation"].entry.get("admitted_memory_source",
+                                                           job["reservation"].entry.get("memory_source"))
+            if admitted_source is not None:
+                result["memory_source"] = admitted_source
             if "started_monotonic" in job["reservation"].entry:
                 result["started_monotonic"] = job["reservation"].entry["started_monotonic"]
         for request, index, _, _ in job["needs"]:

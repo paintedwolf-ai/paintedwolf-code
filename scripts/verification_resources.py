@@ -464,6 +464,7 @@ class Reservation:
                     update["admitted_memory_mib"] = decision["planned_memory_mib"]
                 if decision.get("memory_source") is not None:
                     update["memory_source"] = decision["memory_source"]
+                    update["admitted_memory_source"] = decision["memory_source"]
                 self.entry.update(update, state="running", started_at=time.time(), blocked_on=None,
                                   admitted_workers=workers)
             self.write()
