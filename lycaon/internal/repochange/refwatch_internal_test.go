@@ -47,8 +47,9 @@ func TestScheduleHeadNotifyStaysSilentOnceClosed(t *testing.T) {
 	})
 }
 
-// The root reaches its repository through a symlink, as macOS temp and home
-// paths do; ref surfaces must carry the root's names, not the resolved ones.
+// When a root reaches its repository through a symlink, the watcher keys its
+// registrations on the physical folder so ref surfaces and worktree coverage
+// share one namespace.
 func TestReferenceRemovalPreservesWorktreeCoverage(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "alias")
 	if err := os.Symlink(t.TempDir(), root); err != nil {
@@ -66,15 +67,16 @@ func TestReferenceRemovalPreservesWorktreeCoverage(t *testing.T) {
 		t.Fatalf("new watcher: %v", err)
 	}
 	defer w.close()
-	head := filepath.Join(gitDir, "HEAD")
+	physGitDir := filepath.Join(w.root, ".git")
+	head := filepath.Join(physGitDir, "HEAD")
 	if !w.refs.contains(head) {
 		t.Fatal("HEAD is not registered")
 	}
-	w.forgetRemovedTree(gitDir)
+	w.forgetRemovedTree(physGitDir)
 	if w.refs.contains(head) {
 		t.Fatal("removed reference surface remains registered")
 	}
-	if !w.watchesDir(root) {
+	if !w.watchesDir(w.root) {
 		t.Fatal("reference removal discarded worktree coverage")
 	}
 }

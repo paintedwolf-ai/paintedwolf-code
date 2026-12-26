@@ -514,10 +514,12 @@ func TestCredentialSubscriptionReleaseOnReplacementRemovalAndShutdown(t *testing
 // redundant opening resyncs for either spelling.
 func TestCredentialIndexHearsChangesUnderBothPhysicalAndSymlinkAlias(t *testing.T) {
 	base := t.TempDir()
-	realDir := filepath.Join(base, "real")
-	linkDir := filepath.Join(base, "link")
+	realParent := filepath.Join(base, "real")
+	linkParent := filepath.Join(base, "link")
+	realDir := filepath.Join(realParent, "proj")
+	linkDir := filepath.Join(linkParent, "proj")
 	testutil.FailErr(t, "mkdir real", os.MkdirAll(realDir, 0o755))
-	testutil.FailErr(t, "symlink link->real", os.Symlink(realDir, linkDir))
+	testutil.FailErr(t, "symlink link->real", os.Symlink(realParent, linkParent))
 	t.Cleanup(func() {
 		repochange.CloseRoot(linkDir)
 		repochange.CloseRoot(realDir)
