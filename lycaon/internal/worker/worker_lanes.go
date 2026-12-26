@@ -124,6 +124,24 @@ func (l *WorkerLanes) LaneRoot(ctx context.Context, task *api.WorkerTask) (strin
 	return strings.TrimSpace(prep.PreparationRef), nil
 }
 
+// RecordRoundEntered records the workspace preparation generation task's round
+// actually began in, once the workspace tree is ready.
+func (l *WorkerLanes) RecordRoundEntered(ctx context.Context, task *api.WorkerTask) error {
+	if task == nil || l == nil || l.Records == nil {
+		return nil
+	}
+	round, ok, err := l.Records.RoundByJob(ctx, task.ID)
+	if err != nil || !ok || round.PreparationGeneration > 0 {
+		return err
+	}
+	actor := workerrecords.Actor{SessionID: task.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: task.ParentSessionID}
+	prep, ok, err := l.Records.LatestPreparation(ctx, actor, round.WorkerID)
+	if err != nil || !ok || prep.Generation <= 0 {
+		return err
+	}
+	return l.Records.RecordRoundPreparation(ctx, task.ID, prep.Generation)
+}
+
 // Reviews reports whether a read job reviews a sealed result, and so runs in
 // a view of it rather than in current source.
 func (l *WorkerLanes) Reviews(ctx context.Context, task *api.WorkerTask) (bool, error) {

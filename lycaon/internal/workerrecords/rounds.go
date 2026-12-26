@@ -36,6 +36,9 @@ type Round struct {
 	// Brief is the worker's standing brief when the round was admitted, after
 	// any change the admission made; empty when none was recorded.
 	Brief string `json:"brief,omitempty"`
+	// PreparationGeneration is the workspace preparation generation this round
+	// actually began in; 0 until it begins.
+	PreparationGeneration int64 `json:"preparation_generation,omitempty"`
 }
 
 func roundFromRow(r db.WorkerRounds) Round {
@@ -44,6 +47,7 @@ func roundFromRow(r db.WorkerRounds) Round {
 		InstructionFirstSeq: r.InstructionFirstSeq.Int64, InstructionLastSeq: r.InstructionLastSeq.Int64,
 		ExecutionTarget: r.ExecutionTarget, ReviewSubject: r.ReviewSubjectJson,
 		CreatedAt: r.CreatedAt, SettledAt: r.SettledAt.String, CheckpointID: r.CheckpointID, Brief: r.Brief,
+		PreparationGeneration: r.PreparationGeneration,
 	}
 }
 
@@ -137,6 +141,7 @@ func (s *Store) Rounds(ctx context.Context, actor Actor, workerID string) ([]Rou
 			WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 			InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
 			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
+			PreparationGeneration: r.PreparationGeneration,
 		})
 		round.ResultID = r.ResultID
 		out = append(out, round)
@@ -274,14 +279,84 @@ func (s *Store) RoundByJob(ctx context.Context, jobID string) (Round, bool, erro
 	return roundFromRow(r), true, nil
 }
 
-// RoundOfLostLane names the round whose lane was lost, and that lane, when jobID's round began in
-// the lane that replaced it.
-func (s *Store) RoundOfLostLane(ctx context.Context, jobID string) (lostJobID, laneRoot string, ok bool, err error) {
-	row, err := s.q.GetRoundOfLostLane(ctx, strings.TrimSpace(jobID))
-	if db.IsNoRows(err) {
-		return "", "", false, nil
+// RecordRoundPreparation records the workspace preparation generation a round
+// began in. It is written once when the round enters its workspace; later calls
+// for the same job are no-ops.
+func (s *Store) RecordRoundPreparation(ctx context.Context, jobID string, generation int64) error {
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" || generation <= 0 {
+		return nil
 	}
-	return row.JobID, row.PreparationRef, err == nil, err
+	_, err := s.q.SetWorkerRoundPreparationGeneration(ctx, db.SetWorkerRoundPreparationGenerationParams{
+		PreparationGeneration: generation,
+		JobID:                 jobID,
+	})
+	return err
+}
+
+// LatestRoundInFolder returns the job ID of the latest round of workerID that
+// began in preparationRef, or "" when no round ever began in that folder.
+func (s *Store) LatestRoundInFolder(ctx context.Context, workerID, preparationRef string) (string, error) {
+	jobID, err := s.q.GetLatestRoundInPreparationRef(ctx, db.GetLatestRoundInPreparationRefParams{
+		WorkerID:       strings.TrimSpace(workerID),
+		PreparationRef: strings.TrimSpace(preparationRef),
+	})
+	if db.IsNoRows(err) {
+		return "", nil
+	}
+	return strings.TrimSpace(jobID), err
+}
+
+// LostLaneInfo describes the lost folder replaced by the folder a round first
+// began in, and what the replacement folder started from.
+type LostLaneInfo struct {
+	LostRoundJobID string
+	LostLaneRef    string
+	StartedFrom    string
+}
+
+// RoundOfLostLane names the lost folder and its last round when jobID is the
+// first round to begin in a folder that replaced a lost one.
+func (s *Store) RoundOfLostLane(ctx context.Context, jobID string) (LostLaneInfo, bool, error) {
+	r, err := s.q.GetWorkerRoundByJob(ctx, strings.TrimSpace(jobID))
+	if db.IsNoRows(err) || (err == nil && r.PreparationGeneration == 0) {
+		return LostLaneInfo{}, false, nil
+	}
+	if err != nil {
+		return LostLaneInfo{}, false, err
+	}
+	prep, err := s.q.GetWorkerWorkspacePreparation(ctx, db.GetWorkerWorkspacePreparationParams{
+		WorkerID: r.WorkerID, Generation: r.PreparationGeneration,
+	})
+	if db.IsNoRows(err) || (err == nil && strings.TrimSpace(prep.PreparationRef) == "") {
+		return LostLaneInfo{}, false, nil
+	}
+	if err != nil {
+		return LostLaneInfo{}, false, err
+	}
+	hasEarlier, err := s.q.HasEarlierRoundInPreparationRef(ctx, db.HasEarlierRoundInPreparationRefParams{
+		WorkerID: r.WorkerID, BeforeOrdinal: r.Ordinal, PreparationRef: prep.PreparationRef,
+	})
+	if err != nil {
+		return LostLaneInfo{}, false, err
+	}
+	if hasEarlier != 0 {
+		return LostLaneInfo{}, false, nil
+	}
+	lost, err := s.q.GetLostLaneForPreparationRef(ctx, db.GetLostLaneForPreparationRefParams{
+		WorkerID: r.WorkerID, PreparationRef: prep.PreparationRef,
+	})
+	if db.IsNoRows(err) {
+		return LostLaneInfo{}, false, nil
+	}
+	if err != nil {
+		return LostLaneInfo{}, false, err
+	}
+	return LostLaneInfo{
+		LostRoundJobID: strings.TrimSpace(lost.LostRoundJobID),
+		LostLaneRef:    strings.TrimSpace(lost.LostLaneRef),
+		StartedFrom:    strings.TrimSpace(lost.StartedFrom),
+	}, true, nil
 }
 
 // LatestRoundJob is the job of the latest round of the worker that ran jobID,
@@ -351,6 +426,7 @@ func (s *Store) RoundsBefore(ctx context.Context, actor Actor, workerID string, 
 			WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 			InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
 			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
+			PreparationGeneration: r.PreparationGeneration,
 		})
 		round.ResultID = r.ResultID
 		out = append(out, round)
@@ -446,6 +522,7 @@ func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID stri
 			WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 			InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
 			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
+			PreparationGeneration: r.PreparationGeneration,
 		})
 		round.ResultID = r.ResultID
 		out.LatestRound = &round

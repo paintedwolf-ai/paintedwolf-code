@@ -15,6 +15,8 @@ const (
 	WorkspaceRetained  = "retained"
 	WorkspaceRefreshed = "refreshed"
 	WorkspaceReset     = "reset"
+	WorkspaceRestored  = "restored"
+	WorkspaceProject   = "project"
 )
 
 // Bounds keep a worker's round frame and its resident cache bounded across
@@ -52,18 +54,20 @@ func cloneRoundFrame(f RoundFrame) RoundFrame {
 }
 
 type roundFrameRevKey struct {
-	WorkerID       string
-	UpdatedAt      string
-	Charter        string
-	NextRoundOrd   int64
-	NextMessageSeq int64
-	RoundOrdinal   int64
-	JobID          string
-	PrepGeneration int64
-	PrepCreatedAt  string
-	PriorResultID  string
-	PriorSettledAt string
-	PriorChange    string
+	WorkerID        string
+	UpdatedAt       string
+	Charter         string
+	NextRoundOrd    int64
+	NextMessageSeq  int64
+	RoundOrdinal    int64
+	JobID           string
+	PrepGeneration  int64
+	PrepSourceResID string
+	PrepStartedFrom string
+	PrepLostLaneRef string
+	FirstInFolder   bool
+	PriorResultID   string
+	PriorChange     string
 }
 
 type roundFrameCacheEntry struct {
@@ -190,16 +194,47 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 		}
 		if pErr == nil {
 			rev.PriorResultID = prior.ResultID
-			rev.PriorSettledAt = prior.SettledAt
 			rev.PriorChange = prior.ChangeState
 		}
-		prep, prepErr := s.q.GetLatestWorkerWorkspacePreparation(ctx, w.ID)
+		var prep db.WorkerWorkspacePreparations
+		var prepErr error
+		if current.PreparationGeneration > 0 {
+			prep, prepErr = s.q.GetWorkerWorkspacePreparation(ctx, db.GetWorkerWorkspacePreparationParams{
+				WorkerID: w.ID, Generation: current.PreparationGeneration,
+			})
+		} else {
+			prep, prepErr = s.q.GetLatestWorkerWorkspacePreparation(ctx, w.ID)
+		}
 		if prepErr != nil && !db.IsNoRows(prepErr) {
 			return RoundFrame{}, false, prepErr
 		}
 		if prepErr == nil {
 			rev.PrepGeneration = prep.Generation
-			rev.PrepCreatedAt = prep.CreatedAt
+			rev.PrepSourceResID = prep.SourceResultID.String
+			rev.PrepStartedFrom = prep.StartedFrom
+			if prep.PreparationRef != "" {
+				hasEarlier, hErr := s.q.HasEarlierRoundInPreparationRef(ctx, db.HasEarlierRoundInPreparationRefParams{
+					WorkerID: w.ID, BeforeOrdinal: current.Ordinal, PreparationRef: prep.PreparationRef,
+				})
+				if hErr != nil {
+					return RoundFrame{}, false, hErr
+				}
+				rev.FirstInFolder = hasEarlier == 0
+				if rev.FirstInFolder {
+					lost, lErr := s.q.GetLostLaneForPreparationRef(ctx, db.GetLostLaneForPreparationRefParams{
+						WorkerID: w.ID, PreparationRef: prep.PreparationRef,
+					})
+					if lErr != nil && !db.IsNoRows(lErr) {
+						return RoundFrame{}, false, lErr
+					}
+					if lErr == nil {
+						rev.PrepLostLaneRef = lost.LostLaneRef
+						if lost.StartedFrom != "" {
+							rev.PrepStartedFrom = lost.StartedFrom
+						}
+					}
+				}
+			}
 		}
 	}
 	if cached, ok := s.frameCache.get(rev); ok {
@@ -228,15 +263,24 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 				frame.PriorChange = rev.PriorChange
 			}
 		}
-		frame.Workspace = WorkspaceRetained
-		// A preparation made after the earlier change settled was this round's.
-		if rev.PrepCreatedAt != "" && rev.PriorSettledAt != "" && rev.PrepCreatedAt > rev.PriorSettledAt {
+		switch {
+		case rev.FirstInFolder && rev.PrepLostLaneRef != "":
+			if rev.PrepStartedFrom == StartedFromProject {
+				frame.Workspace = WorkspaceProject
+			} else {
+				frame.Workspace = WorkspaceRestored
+			}
+		case rev.PriorResultID != "" && rev.PrepSourceResID == rev.PriorResultID:
 			switch frame.PriorChange {
 			case ChangeLanded:
 				frame.Workspace = WorkspaceRefreshed
 			case ChangeRejected:
 				frame.Workspace = WorkspaceReset
+			default:
+				frame.Workspace = WorkspaceRetained
 			}
+		default:
+			frame.Workspace = WorkspaceRetained
 		}
 	}
 	s.frameCache.put(rev, frame)

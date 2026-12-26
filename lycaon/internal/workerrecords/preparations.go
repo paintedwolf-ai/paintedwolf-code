@@ -8,12 +8,16 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 )
 
+// StartedFromProject records that a workspace preparation started fresh from
+// the project's current source rather than from a saved checkpoint.
+const StartedFromProject = "project"
+
 // Preparation references one workspace preparation for a worker.
 type Preparation struct {
 	SourceResultID    string `json:"source_result_id,omitempty"`
 	PreparationRef    string `json:"preparation_ref,omitempty"`
 	BindingGeneration int64  `json:"binding_generation"`
-	ForJobID          string `json:"for_job_id,omitempty"`
+	StartedFrom       string `json:"started_from,omitempty"`
 	LostRoundJobID    string `json:"lost_round_job_id,omitempty"`
 	LostLaneRef       string `json:"lost_lane_ref,omitempty"`
 }
@@ -29,7 +33,7 @@ type PreparationReceipt struct {
 func (s *Store) RecordPreparation(ctx context.Context, actor Actor, op Op, workerID string, prep Preparation) (PreparationReceipt, error) {
 	prep.SourceResultID = strings.TrimSpace(prep.SourceResultID)
 	prep.PreparationRef = strings.TrimSpace(prep.PreparationRef)
-	prep.ForJobID = strings.TrimSpace(prep.ForJobID)
+	prep.StartedFrom = strings.TrimSpace(prep.StartedFrom)
 	prep.LostRoundJobID = strings.TrimSpace(prep.LostRoundJobID)
 	prep.LostLaneRef = strings.TrimSpace(prep.LostLaneRef)
 	if prep.BindingGeneration < 0 {
@@ -64,7 +68,7 @@ func (s *Store) RecordPreparation(ctx context.Context, actor Actor, op Op, worke
 			WorkerID: w.ID, Generation: generation, SourceResultID: nullString(prep.SourceResultID),
 			PreparationRef:    prep.PreparationRef,
 			BindingGeneration: prep.BindingGeneration,
-			ForJobID:          prep.ForJobID,
+			StartedFrom:       prep.StartedFrom,
 			LostRoundJobID:    prep.LostRoundJobID,
 			LostLaneRef:       prep.LostLaneRef,
 			OperationID:       op.ID, CreatedAt: s.stamp(),
@@ -81,6 +85,9 @@ type PreparationRecord struct {
 	SourceResultID    string `json:"source_result_id,omitempty"`
 	PreparationRef    string `json:"preparation_ref,omitempty"`
 	BindingGeneration int64  `json:"binding_generation"`
+	StartedFrom       string `json:"started_from,omitempty"`
+	LostRoundJobID    string `json:"lost_round_job_id,omitempty"`
+	LostLaneRef       string `json:"lost_lane_ref,omitempty"`
 	CreatedAt         string `json:"created_at"`
 }
 
@@ -102,6 +109,8 @@ func (s *Store) LatestPreparation(ctx context.Context, actor Actor, workerID str
 	}
 	return PreparationRecord{
 		Generation: p.Generation, SourceResultID: p.SourceResultID.String,
-		PreparationRef: p.PreparationRef, BindingGeneration: p.BindingGeneration, CreatedAt: p.CreatedAt,
+		PreparationRef: p.PreparationRef, BindingGeneration: p.BindingGeneration,
+		StartedFrom: p.StartedFrom, LostRoundJobID: p.LostRoundJobID, LostLaneRef: p.LostLaneRef,
+		CreatedAt: p.CreatedAt,
 	}, true, nil
 }

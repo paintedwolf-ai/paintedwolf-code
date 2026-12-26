@@ -108,6 +108,7 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 func (b *BranchService) restoreClaimedTree(ctx context.Context, task *api.WorkerTask) error {
 	b.mu.Lock()
 	ws := b.workerWorkspace
+	lanes := b.lanes
 	b.mu.Unlock()
 	lease, _, err := ensureBranchTree(ctx, task, ws)
 	if err != nil {
@@ -123,6 +124,11 @@ func (b *BranchService) restoreClaimedTree(ctx context.Context, task *api.Worker
 			if err := coord.SetActiveRound(recovery.WorkspaceID(filepath.Base(task.WorkspaceRoot)), recovery.RoundID(task.ID)); err != nil {
 				return branchClaimError(err)
 			}
+		}
+	}
+	if lanes != nil {
+		if err := lanes.RecordRoundEntered(ctx, task); err != nil {
+			return branchClaimError(err)
 		}
 	}
 	return nil

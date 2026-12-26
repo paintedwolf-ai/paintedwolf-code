@@ -84,6 +84,8 @@ CREATE TABLE worker_rounds (
     settled_at TEXT,
     -- The checkpoint the round published at settlement; '' when it changed nothing.
     checkpoint_id TEXT NOT NULL DEFAULT '',
+    -- The workspace preparation generation this round actually began in; 0 until it begins.
+    preparation_generation INTEGER NOT NULL DEFAULT 0 CHECK (preparation_generation >= 0),
     PRIMARY KEY (worker_id, ordinal),
     CHECK (settled_at IS NOT NULL OR checkpoint_id = ''),
     CHECK ((instruction_first_seq IS NULL) = (instruction_last_seq IS NULL)),
@@ -103,6 +105,7 @@ BEGIN SELECT RAISE(ABORT, 'round job belongs to another worker'); END;
 CREATE TRIGGER worker_rounds_settled_once BEFORE UPDATE ON worker_rounds
 WHEN OLD.settled_at IS NOT NULL OR NEW.worker_id IS NOT OLD.worker_id OR NEW.ordinal IS NOT OLD.ordinal
     OR NEW.job_id IS NOT OLD.job_id OR NEW.operation_id IS NOT OLD.operation_id
+    OR (OLD.preparation_generation != 0 AND NEW.preparation_generation != OLD.preparation_generation)
 BEGIN SELECT RAISE(ABORT, 'a settled round is immutable'); END;
 
 -- Messages are immutable; a correction is another message. Sender and
@@ -198,7 +201,7 @@ CREATE TABLE worker_workspace_preparations (
     source_result_id TEXT REFERENCES worker_results(id) ON DELETE SET NULL,
     preparation_ref TEXT NOT NULL DEFAULT '',
     binding_generation INTEGER NOT NULL CHECK (binding_generation >= 0),
-    for_job_id TEXT NOT NULL DEFAULT '',
+    started_from TEXT NOT NULL DEFAULT '',
     lost_round_job_id TEXT NOT NULL DEFAULT '',
     lost_lane_ref TEXT NOT NULL DEFAULT '',
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
@@ -207,7 +210,6 @@ CREATE TABLE worker_workspace_preparations (
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX idx_worker_workspace_preparations_source ON worker_workspace_preparations(source_result_id);
-CREATE INDEX idx_worker_workspace_preparations_for_job ON worker_workspace_preparations(for_job_id) WHERE lost_round_job_id != '';
 
 -- Prerequisites name a producer worker, or an exact result to start on. The
 -- key holds which: the producer's worker id, or 'base' for the one result.

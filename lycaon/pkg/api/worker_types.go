@@ -404,7 +404,7 @@ func (t WorkerTask) EffectiveScope() TaskScope {
 func (m WorkerMissingWork) Vars() map[string]any {
 	return map[string]any{
 		"paths": m.Paths, "paths_omitted": m.PathsOmitted, "paths_unknown": m.PathsUnknown,
-		"unread": m.Unread, "folders": m.Folders,
+		"unread": m.Unread, "folders": m.Folders, "started_from": m.StartedFrom,
 	}
 }
 

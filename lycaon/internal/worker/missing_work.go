@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -45,27 +46,27 @@ func (b *BranchService) MissingWork(ctx context.Context, jobID string) (*api.Wor
 	out := &api.WorkerMissingWork{}
 	var paths []missingWorkPath
 	for root := ""; jobID != ""; {
-		task, _, err := b.store.readTask(ctx, jobID)
-		var damaged *jobstate.DamagedError
-		if errors.As(err, &damaged) {
-			out.Unread = true
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		if task == nil {
-			break
-		}
 		if root == "" {
-			root = strings.TrimSpace(task.WorkspaceRoot)
-		}
-		if root == "" && lanes != nil {
-			laneRoot, laneErr := lanes.LaneRoot(ctx, task)
-			if laneErr != nil {
-				return nil, laneErr
+			task, _, err := b.store.readTask(ctx, jobID)
+			var damaged *jobstate.DamagedError
+			if errors.As(err, &damaged) {
+				out.Unread = true
+				break
 			}
-			root = laneRoot
+			if err != nil {
+				return nil, err
+			}
+			if task == nil {
+				break
+			}
+			root = strings.TrimSpace(task.WorkspaceRoot)
+			if root == "" && lanes != nil {
+				laneRoot, laneErr := lanes.LaneRoot(ctx, task)
+				if laneErr != nil {
+					return nil, laneErr
+				}
+				root = laneRoot
+			}
 		}
 		if root != "" {
 			records, unread, err := reader.InterruptedWork(root, recovery.RoundID(jobID))
@@ -80,8 +81,31 @@ func (b *BranchService) MissingWork(ctx context.Context, jobID string) (*api.Wor
 		if lanes == nil || lanes.Records == nil {
 			break
 		}
-		if jobID, root, _, err = lanes.Records.RoundOfLostLane(ctx, jobID); err != nil {
+		lost, ok, err := lanes.Records.RoundOfLostLane(ctx, jobID)
+		if err != nil {
 			return nil, err
+		}
+		if !ok {
+			break
+		}
+		if out.StartedFrom == "" {
+			if lost.StartedFrom == workerrecords.StartedFromProject {
+				out.StartedFrom = workerrecords.StartedFromProject
+			} else if lost.StartedFrom != "" {
+				out.StartedFrom = "saved"
+			}
+		}
+		jobID, root = lost.LostRoundJobID, lost.LostLaneRef
+		if jobID == "" && root != "" {
+			records, unread, err := reader.InterruptedWork(root, "")
+			if err != nil {
+				workerWorkspaceLog.Warn("read interrupted work", "root", root, "err", err)
+				out.Unread = true
+			} else {
+				out.Unread = out.Unread || unread
+				paths = addMissingWork(out, paths, root, records)
+			}
+			break
 		}
 	}
 	slices.SortFunc(paths, func(a, b missingWorkPath) int {

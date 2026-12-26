@@ -325,8 +325,13 @@ func (m *Manager) BranchUsable(root string) (bool, error) {
 	if err != nil || present {
 		return present, err
 	}
+	if m.branchRoot != "" {
+		if _, statErr := os.Stat(m.branchRoot); statErr != nil {
+			return false, fmt.Errorf("workspace branches root unavailable: %w", statErr)
+		}
+	}
 	coord, journal, err := m.recoveryCoordinatorForJob(filepath.Base(filepath.Clean(root)))
-	if errors.Is(err, os.ErrNotExist) || coord == nil {
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, recovery.ErrCorruptRecoveryMetadata) || coord == nil {
 		return false, nil
 	}
 	return err == nil && rebuildCheckpoint(journal) != "", err

@@ -13367,6 +13367,8 @@ type WorkerMissingWork struct {
 	Unread bool `json:"unread,omitempty"`
 	// Local folders that hold copies of the unsaved changes.
 	Folders []string `json:"folders,omitempty"`
+	// What the replacement workspace started from ("project" when started fresh from the project rather than a saved state).
+	StartedFrom string `json:"started_from,omitempty"`
 }
 
 // WorkerPolicyFeedback Policy feedback frozen when the worker report was evaluated; retained through queue persistence and parent delivery.

@@ -45,6 +45,9 @@ func (m *Manager) InterruptedWork(root string, round recovery.RoundID) ([]recove
 	if err != nil {
 		return nil, false, err
 	}
+	if _, jErr := coord.LoadWorkerJournal(filepath.Base(filepath.Clean(root))); errors.Is(jErr, recovery.ErrCorruptRecoveryMetadata) {
+		unread = true
+	}
 	for i := range records {
 		kept, err := os.ReadDir(records[i].QuarantineDir)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {

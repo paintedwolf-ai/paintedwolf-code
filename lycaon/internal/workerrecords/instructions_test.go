@@ -136,7 +136,7 @@ func TestRoundFrameCarriesTheRoundsStartingPoint(t *testing.T) {
 	f.insertJob(t, "job-2", coordSession, "child-1", "pending")
 	_, err = f.store.StartRound(t.Context(), f.coord, op("start-2"), w.WorkerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "try the other parser", Goal: "Switch parsers"})
 	testutil.FailErr(t, "start round 2", err)
-	_, err = f.store.RecordPreparation(t.Context(), f.coord, op("prep-2"), w.WorkerID, workerrecords.Preparation{PreparationRef: "/lanes/fixer.2", BindingGeneration: 2})
+	_, err = f.store.RecordPreparation(t.Context(), f.coord, op("prep-2"), w.WorkerID, workerrecords.Preparation{SourceResultID: "result-1", PreparationRef: "/lanes/fixer.2", BindingGeneration: 2, StartedFrom: workerrecords.StartedFromProject})
 	testutil.FailErr(t, "prepare", err)
 	_, err = f.store.AppendMessage(t.Context(), f.coord, op("mid-round"), w.WorkerID, workerrecords.MessageSpec{Body: "keep the old tests"})
 	testutil.FailErr(t, "mid-round instruction", err)

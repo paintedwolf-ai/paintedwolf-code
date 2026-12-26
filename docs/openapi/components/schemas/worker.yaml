@@ -542,6 +542,9 @@ components:
           items:
             type: string
           description: Local folders that hold copies of the unsaved changes.
+        started_from:
+          type: string
+          description: What the replacement workspace started from ("project" when started fresh from the project rather than a saved state).
     WorkspacePreparation:
       x-go-generate: true
       type: object

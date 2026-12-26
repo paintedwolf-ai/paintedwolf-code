@@ -47,7 +47,7 @@ func TestLongHistoryPagingFrameBoundsAndRevisionCache(t *testing.T) {
 	})
 	testutil.FailErr(t, "start 121", err)
 	_, err = f.store.RecordPreparation(t.Context(), f.coord, op("prep-121"), w.WorkerID, workerrecords.Preparation{
-		PreparationRef: "/lanes/long-runner.121", BindingGeneration: 2,
+		SourceResultID: "result-120", PreparationRef: "/lanes/long-runner.121", BindingGeneration: 2, StartedFrom: workerrecords.StartedFromProject,
 	})
 	testutil.FailErr(t, "prep 121", err)
 

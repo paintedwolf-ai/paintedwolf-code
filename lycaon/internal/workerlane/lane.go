@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -173,7 +174,12 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	source, op := req.Facts.LastResultID, req.Op
 	generation := previous.Generation + 1
 	viewID := workeridentity.LaneName(req.WorkerID, generation)
-	var forJobID, lostRoundJobID, lostLaneRef string
+	startedFrom := workerrecords.StartedFromProject
+	if sel.FromCheckpoint != "" {
+		startedFrom = sel.FromCheckpoint
+	}
+	var lostRoundJobID, lostLaneRef string
+	var previousDamaged bool
 	switch {
 	case !req.Facts.HasLane:
 		if req.Facts.LastChange.IsUnsettled() {
@@ -184,11 +190,20 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 			// This operation may have recorded the lane that was lost.
 			op.ID += ":" + viewID
 			if previous.Root != "" {
-				forJobID = strings.TrimSpace(req.JobID)
 				lostLaneRef = previous.Root
-				roundID, rErr := s.workspaces.ActiveRoundOf(previous.Root)
+				roundID, rErr := s.records.LatestRoundInFolder(ctx, req.WorkerID, previous.Root)
 				if rErr != nil {
 					return Binding{}, fmt.Errorf("read lost lane round for %s: %w", previous.Root, rErr)
+				}
+				if roundID == "" {
+					roundID, rErr = s.workspaces.ActiveRoundOf(previous.Root)
+					if errors.Is(rErr, recovery.ErrCorruptRecoveryMetadata) {
+						previousDamaged = true
+					} else if rErr != nil {
+						return Binding{}, fmt.Errorf("read lost lane round for %s: %w", previous.Root, rErr)
+					}
+				} else if _, jErr := s.workspaces.ActiveRoundOf(previous.Root); errors.Is(jErr, recovery.ErrCorruptRecoveryMetadata) {
+					previousDamaged = true
 				}
 				lostRoundJobID = strings.TrimSpace(roundID)
 			}
@@ -228,11 +243,11 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	}
 	if _, err := s.records.RecordPreparation(ctx, req.Actor, op, req.WorkerID, workerrecords.Preparation{
 		SourceResultID: source, PreparationRef: binding.Root, BindingGeneration: generation,
-		ForJobID: forJobID, LostRoundJobID: lostRoundJobID, LostLaneRef: lostLaneRef,
+		StartedFrom: startedFrom, LostRoundJobID: lostRoundJobID, LostLaneRef: lostLaneRef,
 	}); err != nil {
 		return Binding{}, err
 	}
-	if hadLane && previous.Root != "" && previous.Root != binding.Root {
+	if hadLane && previous.Root != "" && previous.Root != binding.Root && !previousDamaged {
 		// Retention refuses a branch that holds the only copy of a result
 		// or unsettled work; the lane has already moved on either way.
 		_ = s.workspaces.EvictWorkerBranch(context.WithoutCancel(ctx), previous.Root)

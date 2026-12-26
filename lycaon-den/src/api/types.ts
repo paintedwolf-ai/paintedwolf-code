@@ -17546,6 +17546,8 @@ export interface components {
             unread?: boolean;
             /** @description Local folders that hold copies of the unsaved changes. */
             folders?: string[];
+            /** @description What the replacement workspace started from ("project" when started fresh from the project rather than a saved state). */
+            started_from?: string;
         };
         OverlayMergeSharedPath: {
             path: string;

@@ -94,31 +94,59 @@ INSERT INTO worker_rounds (
 
 -- name: GetUnsettledWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief, preparation_generation
 FROM worker_rounds WHERE worker_id = ? AND settled_at IS NULL;
 
 -- name: GetWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief, preparation_generation
 FROM worker_rounds WHERE worker_id = ? AND ordinal = ?;
 
 -- name: GetWorkerRoundByJob :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief, preparation_generation
 FROM worker_rounds WHERE job_id = ?;
 
--- name: GetRoundOfLostLane :one
--- The round that last worked in the lost lane, recorded from that lane's
--- lifecycle journal when this job replaced it.
-SELECT lost_round_job_id AS job_id, lost_lane_ref AS preparation_ref
+-- name: SetWorkerRoundPreparationGeneration :execrows
+UPDATE worker_rounds
+SET preparation_generation = sqlc.arg(preparation_generation)
+WHERE job_id = sqlc.arg(job_id)
+  AND preparation_generation = 0
+  AND settled_at IS NULL;
+
+-- name: HasEarlierRoundInPreparationRef :one
+SELECT EXISTS(
+    SELECT 1
+    FROM worker_rounds r
+    JOIN worker_workspace_preparations p
+      ON p.worker_id = r.worker_id AND p.generation = r.preparation_generation
+    WHERE r.worker_id = sqlc.arg(worker_id)
+      AND r.ordinal < sqlc.arg(before_ordinal)
+      AND p.preparation_ref = sqlc.arg(preparation_ref)
+);
+
+-- name: GetLostLaneForPreparationRef :one
+SELECT lost_round_job_id, lost_lane_ref, started_from
 FROM worker_workspace_preparations
-WHERE for_job_id = ?
-  AND lost_round_job_id != ''
-ORDER BY generation DESC LIMIT 1;
+WHERE worker_id = sqlc.arg(worker_id)
+  AND preparation_ref = sqlc.arg(preparation_ref)
+  AND lost_lane_ref != ''
+ORDER BY generation ASC
+LIMIT 1;
+
+-- name: GetLatestRoundInPreparationRef :one
+SELECT r.job_id
+FROM worker_rounds r
+JOIN worker_workspace_preparations p
+  ON p.worker_id = r.worker_id AND p.generation = r.preparation_generation
+WHERE r.worker_id = sqlc.arg(worker_id)
+  AND p.preparation_ref = sqlc.arg(preparation_ref)
+ORDER BY r.ordinal DESC
+LIMIT 1;
 
 -- name: ListWorkerRounds :many
 SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
-       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.brief,
+       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.brief, r.preparation_generation,
        COALESCE(res.id, '') AS result_id
 FROM worker_rounds r LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 WHERE r.worker_id = ? ORDER BY r.ordinal;
@@ -275,15 +303,21 @@ WHERE res.id = ?;
 -- name: InsertWorkerWorkspacePreparation :exec
 INSERT INTO worker_workspace_preparations (
     worker_id, generation, source_result_id, preparation_ref,
-    binding_generation, for_job_id, lost_round_job_id, lost_lane_ref,
+    binding_generation, started_from, lost_round_job_id, lost_lane_ref,
     operation_id, created_at
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetLatestWorkerWorkspacePreparation :one
 SELECT worker_id, generation, source_result_id, preparation_ref,
-       binding_generation, for_job_id, lost_round_job_id, lost_lane_ref,
+       binding_generation, started_from, lost_round_job_id, lost_lane_ref,
        operation_id, created_at
 FROM worker_workspace_preparations WHERE worker_id = ? ORDER BY generation DESC LIMIT 1;
+
+-- name: GetWorkerWorkspacePreparation :one
+SELECT worker_id, generation, source_result_id, preparation_ref,
+       binding_generation, started_from, lost_round_job_id, lost_lane_ref,
+       operation_id, created_at
+FROM worker_workspace_preparations WHERE worker_id = ? AND generation = ?;
 
 -- name: InsertWorkerDependency :exec
 INSERT INTO worker_dependencies (worker_id, dependency_key, producer_worker_id, base_result_id, operation_id, created_at)
@@ -470,6 +504,7 @@ SELECT CAST(COALESCE((SELECT latest.job_id FROM worker_rounds origin
 -- name: ListWorkerRoundsBefore :many
 SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.brief,
+       r.preparation_generation,
        COALESCE(res.id, '') AS result_id
 FROM worker_rounds r LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 WHERE r.worker_id = sqlc.arg(worker_id) AND r.ordinal < sqlc.arg(before_ordinal)
