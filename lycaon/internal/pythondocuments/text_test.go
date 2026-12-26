@@ -608,14 +608,25 @@ func TestSecondOpenSeesChangedFileAndMatchingReceipt(t *testing.T) {
 		if errno != pythonruntime.ErrnoSuccess {
 			t.Fatalf("open dir d1: %v", errno)
 		}
+		other := filepath.Join(dir, "sub-other")
+		testutil.FailErr(t, "mkdir other", os.Mkdir(other, 0o755))
 		testutil.FailErr(t, "remove sub", os.Remove(sub))
-		testutil.FailErr(t, "recreate sub", os.Mkdir(sub, 0o755))
+		testutil.FailErr(t, "rename other to sub", os.Rename(other, sub))
 		d2, errno := overlay.Open(t.Context(), pythonruntime.OpenRequest{Path: "/work/sub", Flags: pythonruntime.OpenRead | pythonruntime.OpenDirectory})
 		if errno != pythonruntime.ErrnoSuccess {
 			t.Fatalf("open dir d2: %v", errno)
 		}
+		if d1.(*overlayFile).node == d2.(*overlayFile).node {
+			t.Fatal("expected replaced folder to open a fresh readObjects node")
+		}
 		_ = d1.Close()
 		_ = d2.Close()
+		overlay.mu.Lock()
+		remaining := len(overlay.readObjects)
+		overlay.mu.Unlock()
+		if remaining != 0 {
+			t.Fatalf("readObjects count after closing both dir handles = %d, want 0", remaining)
+		}
 	})
 }
 
