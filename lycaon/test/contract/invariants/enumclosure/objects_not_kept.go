@@ -78,7 +78,7 @@ func switchFactsBySelector(r *invariants.Run, node ast.Node) map[string]string {
 		}
 		lit, isLiteral := idx.Index.(*ast.BasicLit)
 		if !isLiteral || lit.Kind != token.STRING {
-			r.ReportAt(assign.Pos(), "expected a string literal fact name")
+			r.ReportAt(assign.Pos(), sel.Sel.Name, "expected a string literal fact name")
 			return false
 		}
 		fact, err := strconv.Unquote(lit.Value)

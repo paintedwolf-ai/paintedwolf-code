@@ -60,7 +60,7 @@ var repositoryFiles = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		eachUse(r, repositoryReaders, func(f *invariants.GoFile, call *ast.CallExpr, ident *ast.Ident, name string, info *types.Info) {
 			if slices.Contains(plainOpens, name) && !opensNoFileContent(info, name, call) && !r.Exempt(f.Site(ident.Pos())) {
-				r.ReportAt(ident.Pos(), "%s: read a repository's file through gitrepo.File, gitrepo.ReadFileIn or gitrepo.OpenFileIn", name)
+				r.ReportAt(ident.Pos(), f.Site(ident.Pos()), "%s: read a repository's file through gitrepo.File, gitrepo.ReadFileIn or gitrepo.OpenFileIn", name)
 			}
 		})
 	},
@@ -100,7 +100,7 @@ var repositoryFiles = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		eachUse(r, workerRepositoryReaders, func(f *invariants.GoFile, _ *ast.CallExpr, ident *ast.Ident, name string, _ *types.Info) {
 			if name == "os.OpenRoot" && !r.Exempt(f.Site(ident.Pos())) {
-				r.ReportAt(ident.Pos(), "open a worker's repository through openPrivateRepo or openViewRepo")
+				r.ReportAt(ident.Pos(), f.Site(ident.Pos()), "open a worker's repository through openPrivateRepo or openViewRepo")
 			}
 		})
 	},
@@ -109,9 +109,9 @@ var repositoryFiles = []invariants.Invariant{{
 	Name:    "a-repository-is-found-by-the-resolver",
 	Anchors: []invariants.Anchor{invariants.Func("internal/layeredfs/privategit", "resolveSourceRepoLayout")},
 	Check: func(r *invariants.Run) {
-		eachUse(r, projectRepositoryUsers, func(_ *invariants.GoFile, call *ast.CallExpr, ident *ast.Ident, name string, info *types.Info) {
+		eachUse(r, projectRepositoryUsers, func(f *invariants.GoFile, call *ast.CallExpr, ident *ast.Ident, name string, info *types.Info) {
 			if call != nil && (name == "path/filepath.Join" || name == "path.Join") && joinsBelowDotGit(info, call.Args) {
-				r.ReportAt(ident.Pos(), "a path below .git: ask resolveSourceRepoLayout or gitrepo.Discover where the repository lies")
+				r.ReportAt(ident.Pos(), f.Site(ident.Pos()), "a path below .git: ask resolveSourceRepoLayout or gitrepo.Discover where the repository lies")
 			}
 		})
 	},

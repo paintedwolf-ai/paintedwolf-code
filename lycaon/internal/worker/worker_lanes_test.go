@@ -238,7 +238,7 @@ func TestAResultThatCannotBeReadIsRefusedByName(t *testing.T) {
 					testutil.FailErr(t, "remove the folder", os.RemoveAll(completed.WorkspaceRoot))
 				}
 				svc := newMergeServiceForFixture(t, f)
-				svc.Sessions = f.queue
+				svc.Sessions = f.queue.reads
 				_, previewErr := svc.PreviewForSession(t.Context(), "", completed.ID, "", nil)
 				if !session.ResultUnreadable(completed.ID) {
 					t.Fatal("first use did not record the damage")
@@ -253,7 +253,7 @@ func TestAResultThatCannotBeReadIsRefusedByName(t *testing.T) {
 						t.Fatalf("%s names the folder %v, gone %t", step, got, folderGone)
 					}
 				}
-				after, ok := f.queue.Get(completed.ID)
+				after, ok := f.queue.reads.Get(completed.ID)
 				if !ok || after.MergeStatus != api.WorkerMergeStatusPending {
 					t.Fatalf("the refused result changed its state: %+v", after)
 				}
