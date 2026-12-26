@@ -34,6 +34,7 @@ type namedWait struct {
 	actor           workerrecords.Actor
 	repair          string
 	nameUnavailable atomic.Bool
+	afterReading    func()
 }
 
 func newNamedWait(t *testing.T) *namedWait {
@@ -54,7 +55,7 @@ func newNamedWait(t *testing.T) *namedWait {
 			return &api.Session{ID: id, ProjectID: testdbseed.DefaultProjectID, Status: api.SessionStatusIdle}, nil
 		},
 		ParentWorkerReading: func(ctx context.Context, sess *api.Session) (workeroutcomes.ParentReading, error) {
-			return workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
+			reading, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
 				ProjectID: sess.ProjectID, CoordinatorSessionID: sess.ID, WorkerEnabled: true,
 				Ledger: f.queue, BoundedLedger: f.queue.ParentReads,
 				Facts: workeroutcomes.WorkerFactsPort{
@@ -64,6 +65,11 @@ func newNamedWait(t *testing.T) *namedWait {
 					},
 				},
 			})
+			if change := f.afterReading; change != nil {
+				f.afterReading = nil
+				change()
+			}
+			return reading, err
 		},
 		RunWaitResume: func(_ context.Context, _ string, delivery loopwake.WaitDelivery) (*promptresult.Result, error) {
 			if delivery.Admitted != nil {
@@ -199,6 +205,84 @@ func (f *namedWait) checkOutcome(want awaitstore.Outcome) {
 	}
 }
 
+func (f *namedWait) settle(job string) {
+	t := f.t
+	t.Helper()
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status='complete', result_json='{"status":"complete"}', completed_at=? WHERE id=?`, now, job)
+	testutil.FailErr(t, "complete job", err)
+	_, err = f.db.ExecContext(t.Context(), "UPDATE worker_rounds SET settled_at=? WHERE job_id=?", now, job)
+	testutil.FailErr(t, "settle round", err)
+}
+
+func (f *namedWait) nudge(kind, job string) {
+	ctx := f.t.Context()
+	switch kind {
+	case "round":
+		f.loop.Nudges.NudgeWorkerRoundNotice(ctx, "parent", job, anchor.Envelope{})
+	case "blocked":
+		f.loop.Nudges.NudgeWorkerPrerequisiteBlocked(ctx, "parent", job, anchor.Envelope{})
+	case "message":
+		f.loop.Nudges.NudgeWorkerMessage(ctx, "parent", job)
+	default:
+		f.t.Fatalf("unknown nudge %q", kind)
+	}
+}
+
+func TestNamedWaitRejectsEarlierNotices(t *testing.T) {
+	testutil.FailErr(t, "install wake policies", anchorcatalog.InstallBundled())
+	for _, kind := range []string{"round", "blocked", "message"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newNamedWait(t)
+			id := f.add("reader")
+			old := f.job(id, "child-reader", "earlier", "parent")
+			f.arm()
+			f.nameUnavailable.Store(true)
+			f.nudge(kind, old)
+			f.checkActive()
+			if !f.db.Fired() {
+				t.Fatal("notice did not encounter the unreadable name")
+			}
+			lease, _, err := f.leases.ForSession(t.Context(), "parent")
+			testutil.FailErr(t, "read old lease", err)
+			won, err := f.leases.SettleLease(t.Context(), lease.ID, "interrupted", awaitstore.Condition{})
+			testutil.FailErr(t, "interrupt old lease", err)
+			if !won {
+				t.Fatal("old wait was already settled")
+			}
+			f.settle(old)
+			f.loop.Cycles.OnWorkerCycleTerminal(t.Context(), "parent", old)
+			current := f.job(id, "child-reader", "current", "parent")
+			f.arm()
+			f.nameUnavailable.Store(false)
+			f.loop.Subscriptions.AskAgain(t.Context())
+			f.checkActive()
+			f.nudge(kind, current)
+			if kind == "message" {
+				f.checkOutcome(awaitstore.OutcomeMessage)
+			} else {
+				f.checkOutcome(awaitstore.OutcomeNotice)
+			}
+		})
+	}
+}
+
+func TestNamedWaitRechecksNoticeAtCommit(t *testing.T) {
+	testutil.FailErr(t, "install wake policies", anchorcatalog.InstallBundled())
+	f := newNamedWait(t)
+	id := f.add("reader")
+	old := f.job(id, "child-reader", "earlier", "parent")
+	f.arm()
+	f.afterReading = func() {
+		f.settle(old)
+		f.job(id, "child-reader", "current", "parent")
+	}
+	f.nudge("blocked", old)
+	f.checkActive()
+	f.nudge("blocked", "current")
+	f.checkOutcome(awaitstore.OutcomeNotice)
+}
+
 func TestNamedWaitReceivesRunningWorkerNotices(t *testing.T) {
 	testutil.FailErr(t, "install wake policies", anchorcatalog.InstallBundled())
 	for _, kind := range []string{"round", "blocked", "message"} {
@@ -213,20 +297,10 @@ func TestNamedWaitReceivesRunningWorkerNotices(t *testing.T) {
 			_, err := f.call("wait", "reader")
 			testutil.FailErr(t, "wait for reader", err)
 			f.checkActive()
-			nudge := func(job string) {
-				switch kind {
-				case "round":
-					f.loop.Nudges.NudgeWorkerRoundNotice(t.Context(), "parent", job, anchor.Envelope{})
-				case "blocked":
-					f.loop.Nudges.NudgeWorkerPrerequisiteBlocked(t.Context(), "parent", job, anchor.Envelope{})
-				case "message":
-					f.loop.Nudges.NudgeWorkerMessage(t.Context(), "parent", job)
-				}
-			}
-			nudge(peer)
+			f.nudge(kind, peer)
 			f.checkActive()
 			f.nameUnavailable.Store(true)
-			nudge(id)
+			f.nudge(kind, id)
 			if !f.db.Fired() {
 				t.Fatal("notice bypassed the worker name lookup")
 			}
@@ -256,14 +330,7 @@ func TestNamedWaitRequiresCurrentRoundDuringRepair(t *testing.T) {
 	f := newNamedWait(t)
 	id := f.add("reader")
 	old := f.job(id, "child-reader", "earlier", "parent")
-	settle := func(job string) {
-		now := time.Now().UTC().Format(time.RFC3339Nano)
-		_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status='complete', result_json='{"status":"complete"}', completed_at=? WHERE id=?`, now, job)
-		testutil.FailErr(t, "complete job", err)
-		_, err = f.db.ExecContext(t.Context(), "UPDATE worker_rounds SET settled_at=? WHERE job_id=?", now, job)
-		testutil.FailErr(t, "settle round", err)
-	}
-	settle(old)
+	f.settle(old)
 	current := f.job(id, "child-reader", "current", "parent")
 	peer := f.add("peer")
 	f.job(peer, "child-peer", "job-peer", "parent")
@@ -277,7 +344,7 @@ func TestNamedWaitRequiresCurrentRoundDuringRepair(t *testing.T) {
 	f.repair = ""
 	f.loop.Subscriptions.AskAgain(t.Context())
 	f.checkActive()
-	settle(current)
+	f.settle(current)
 	f.loop.Cycles.OnWorkerCycleTerminal(t.Context(), "parent", current)
 	f.checkOutcome(awaitstore.OutcomeSatisfied)
 }
