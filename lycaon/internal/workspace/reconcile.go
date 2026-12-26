@@ -115,27 +115,22 @@ func reconcileStaleSandboxCandidate(
 		if enginepaths.WorkerPlacementFolderOf(dir.root) == "" && branchIsPlaced(stateRoot, dir.root) {
 			return false, nil
 		}
+		// A lock or registration may be the last evidence of a release.
 		_, err = dir.project.Lstat(dir.jobID + enginepaths.JobMetaDirSuffix)
 		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
+			return true, nil
 		}
 		return err == nil, err
 	}
 	if ok, err := eligible(); !ok {
 		return false, nil, err
 	}
-	metadata, err := sweepFolder(ctx, stateRoot, dir.project, dir.root, settle, eligible)
+	metadata, err := sweepFolder(ctx, stateRoot, locks, dir.root, settle, eligible)
 	if err != nil {
 		return false, err, nil
 	}
 	if metadata != metadataGone {
 		return metadata == metadataKept, nil, nil
-	}
-	if err := locks.removeHeldLocks(); err != nil {
-		return false, nil, err
-	}
-	if err := forgetPlacedBranch(ctx, stateRoot, dir.root); err != nil {
-		return false, nil, err
 	}
 	slog.InfoContext(ctx, "removed stale worker sandbox",
 		"project_dir", strings.TrimSpace(primaryDir),
@@ -145,8 +140,8 @@ func reconcileStaleSandboxCandidate(
 	return true, nil, nil
 }
 
-func sweepFolder(ctx context.Context, stateRoot string, project *os.Root, root string, settle SandboxSettler, eligible func() (bool, error)) (metadataResult, error) {
-	result, err := releaseFolder(ctx, stateRoot, project, settle, &Binding{
+func sweepFolder(ctx context.Context, stateRoot string, locks *exclusiveBranch, root string, settle SandboxSettler, eligible func() (bool, error)) (metadataResult, error) {
+	result, err := releaseFolder(ctx, stateRoot, locks.project, settle, &Binding{
 		Root: root,
 		ID:   BranchName(root),
 		ReleaseReference: func(*recovery.WorkingProof) (bool, error) {
@@ -158,7 +153,19 @@ func sweepFolder(ctx context.Context, stateRoot string, project *os.Root, root s
 	if errors.Is(err, errPublishedCopy) {
 		return metadataUnchanged, nil
 	}
-	return result, err
+	if err != nil || result != metadataGone {
+		return result, err
+	}
+	if err := locks.removeHeldLocks(); err != nil {
+		return metadataUnchanged, err
+	}
+	if err := forgetPlacedBranch(ctx, stateRoot, root); err != nil {
+		if errors.Is(err, ErrBranchInUse) || errors.Is(err, ErrBranchVolumeUnavailable) {
+			return metadataUnchanged, nil
+		}
+		return metadataUnchanged, err
+	}
+	return metadataGone, nil
 }
 
 // ErrBranchMounted refuses to delete through a filesystem still mounted in a branch tree.
@@ -234,27 +241,45 @@ func (listing sandboxListing) close() {
 	}
 }
 
-func listSandboxEntries(project *os.Root) (sandboxListing, error) {
-	parent := filepath.Clean(project.Name())
-	entries, err := projectDirectories(project)
+// Both sweeps start with the same inventory. A stop can leave just
+// one lock, or only the registration on a reachable placement disk.
+// The value records whether the tree itself was seen at enumeration.
+func (base branchBase) sweepCandidates(project *os.Root, key string, registered []string) (map[string]bool, error) {
+	names, err := workerplacement.DirectoryNames(project)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return sandboxListing{}, nil
-		}
-		return sandboxListing{}, err
+		return nil, err
 	}
 	trees := make(map[string]bool)
-	for _, entry := range entries {
-		job, meta := strings.CutSuffix(entry.name, enginepaths.JobMetaDirSuffix)
-		if job != "" {
-			trees[job] = trees[job] || !meta
+	for _, job := range registered {
+		if validBranchName(job) {
+			trees[job] = false
 		}
 	}
-	dirs := make([]sandboxDir, 0, len(trees))
-	for job, present := range trees {
-		dirs = append(dirs, sandboxDir{project: project, jobID: job, root: filepath.Join(parent, job), metadataOnly: !present})
+	for _, name := range names {
+		job := name
+		for _, suffix := range []string{enginepaths.JobMetaDirSuffix, branchUseLockSuffix, provisionLockSuffix} {
+			if strings.HasSuffix(name, suffix) {
+				job = strings.TrimSuffix(name, suffix)
+				break
+			}
+		}
+		if validBranchName(job) && base.owns(key, job) {
+			trees[job] = trees[job] || job == name
+		}
 	}
-	return sandboxListing{jobs: dirs}, nil
+	return trees, nil
+}
+
+func (base branchBase) registeredJobs() map[string][]string {
+	jobs := make(map[string][]string)
+	for address, owner := range base.owners {
+		if owner == base.id {
+			if key, job, ok := strings.Cut(address, "/"); ok {
+				jobs[key] = append(jobs[key], job)
+			}
+		}
+	}
+	return jobs
 }
 
 func sandboxDirModTime(dir sandboxDir) (time.Time, error) {
