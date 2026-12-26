@@ -117,19 +117,22 @@ type Decision struct {
 // turnToolSets lists what a turn offers on every call and what it could load,
 // with policy-filtered authorized names, catalog identities, and cards for the
 // loadable part.
-func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID, surfaceID string, rootCount int) (surf turnload.Surface, cards []turnload.ToolCard) {
+func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID, surfaceID string, rootCount int) (surf turnload.Surface, cards []turnload.ToolCard, err error) {
 	if m == nil || m.policy == nil {
-		return turnload.Surface{}, nil
+		return turnload.Surface{}, nil, nil
 	}
 	policy := m.policy()
 	if policy == nil {
-		return turnload.Surface{}, nil
+		return turnload.Surface{}, nil, nil
 	}
 	listCtx := toolpolicy.WithProjectRootCount(ctx, rootCount)
 	if guard.IsCoordinatorProfile(profileID) && surfaceID != "" {
 		listCtx = toolpolicy.WithCoordinatorSurface(listCtx, surfaceID)
 	}
-	metas := policy.ListForPrompt(listCtx, sess, profileID)
+	metas, err := policy.ListForPrompt(listCtx, sess, profileID)
+	if err != nil {
+		return turnload.Surface{}, nil, err
+	}
 	webEnabled := m.webSearchEnabled == nil || m.webSearchEnabled()
 	byName := make(map[string]tools.ToolMeta, len(metas))
 	identities := make(map[string]string, len(metas))
@@ -201,7 +204,7 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 			}
 		}
 	}
-	return surf, cards
+	return surf, cards, nil
 }
 
 // Begin ranks tools for a new opening and reconciles visibility on replay.
@@ -219,7 +222,10 @@ func (m *Service) Begin(
 	if rootErr != nil {
 		return nil, rootErr
 	}
-	surf, cards := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
+	surf, cards, err := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
+	if err != nil {
+		return nil, err
+	}
 	var availability turnload.RankingFailure
 	if !m.Decider().Available() {
 		availability = turnload.RankingUnavailable

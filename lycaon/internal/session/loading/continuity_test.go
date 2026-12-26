@@ -23,8 +23,8 @@ type staticPolicy struct {
 	metas []tools.ToolMeta
 }
 
-func (p staticPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return p.metas
+func (p staticPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return p.metas, nil
 }
 
 func (p staticPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
@@ -63,7 +63,7 @@ func TestTurnToolSetsPolicyFiltersFloorAndLoadableTogether(t *testing.T) {
 		webSearchEnabled: func() bool { return false },
 	}
 	sess := &api.Session{ID: "s1", WorkspacePath: "/repo"}
-	surf, _ := svc.turnToolSets(t.Context(), sess, "coordinator", "implement_investigate", 1)
+	surf, _, _ := svc.turnToolSets(t.Context(), sess, "coordinator", "implement_investigate", 1)
 
 	if !slices.Contains(surf.Immediate, "command") || !slices.Contains(surf.Immediate, "request_tools") || !slices.Contains(surf.Immediate, "mcp_always_tool") {
 		t.Fatalf("unexpected immediate set: %v", surf.Immediate)
@@ -99,7 +99,7 @@ func TestContinuationAcrossInvestigatePromoteParkPreservesRequestedReceipts(t *t
 	sess := &api.Session{ID: "session", WorkspacePath: "/repo"}
 
 	// Initial investigate turn (surface compiled from real coordinator-surfaces.yaml).
-	invSurf, _ := svc.turnToolSets(t.Context(), sess, "coordinator", "implement_investigate", 1)
+	invSurf, _, _ := svc.turnToolSets(t.Context(), sess, "coordinator", "implement_investigate", 1)
 	svc.Ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u1",
 		Immediate:        invSurf.Immediate,
@@ -111,14 +111,14 @@ func TestContinuationAcrossInvestigatePromoteParkPreservesRequestedReceipts(t *t
 	svc.Ledger.Activate(sess.ID, []string{"instruct_worker", "worker_history", "wait", "web_search"}, "manage workers and docs")
 
 	// Continuation on implement_overlay_promote writes a visibility receipt with standing intact.
-	promSurf, _ := svc.turnToolSets(t.Context(), sess, "coordinator", "implement_overlay_promote", 1)
+	promSurf, _, _ := svc.turnToolSets(t.Context(), sess, "coordinator", "implement_overlay_promote", 1)
 	svc.reconcileVisibility(t.Context(), sess, "u1", "implement_overlay_promote", promSurf, "")
 	if len(repo.receipts) != 1 || repo.receipts[0].Trigger != store.TurnLoadTriggerVisibility {
 		t.Fatalf("expected one visibility receipt, got %+v", repo.receipts)
 	}
 
 	// Continuation on implement_park (closed floor, no discovery).
-	parkSurf, _ := svc.turnToolSets(t.Context(), sess, "coordinator", "implement_park", 1)
+	parkSurf, _, _ := svc.turnToolSets(t.Context(), sess, "coordinator", "implement_park", 1)
 	svc.reconcileVisibility(t.Context(), sess, "u1", "implement_park", parkSurf, "")
 	if len(svc.Ledger.Active(sess.ID)) != 0 {
 		t.Fatalf("park must have no active deferred tools: %v", svc.Ledger.Active(sess.ID))
@@ -143,7 +143,7 @@ func TestContinuationAcrossInvestigatePromoteParkPreservesRequestedReceipts(t *t
 	}
 
 	// Observe/vet surface: web_search and instruct_worker are loadable; secret_generate is absent.
-	obsSurf, _ := svc.turnToolSets(t.Context(), sess, "coordinator", "observe_investigate", 1)
+	obsSurf, _, _ := svc.turnToolSets(t.Context(), sess, "coordinator", "observe_investigate", 1)
 	svc.reconcileVisibility(t.Context(), sess, "u1", "observe_investigate", obsSurf, "")
 	obsActive := svc.Ledger.Active(sess.ID)
 	if !obsActive["instruct_worker"] || !obsActive["web_search"] {
@@ -164,7 +164,7 @@ func TestBeginUndecidedTurnPreservesRequestedAcrossFloor(t *testing.T) {
 		policy:       func() toolpolicy.Engine { return staticPolicy{metas: allCoordinatorTestMetas()} },
 	}
 	sess := &api.Session{ID: "session", WorkspacePath: "/repo"}
-	invSurf, _ := svc.turnToolSets(t.Context(), sess, "coordinator", "implement_investigate", 1)
+	invSurf, _, _ := svc.turnToolSets(t.Context(), sess, "coordinator", "implement_investigate", 1)
 	svc.Ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u1",
 		Immediate:        invSurf.Immediate,
@@ -175,7 +175,7 @@ func TestBeginUndecidedTurnPreservesRequestedAcrossFloor(t *testing.T) {
 	svc.Ledger.Activate(sess.ID, []string{"instruct_worker", "web_search"}, "continue work")
 
 	// Undecided turn on implement_park preserves standing, then returning to investigate restores active.
-	parkSurf, _ := svc.turnToolSets(t.Context(), sess, "coordinator", "implement_park", 1)
+	parkSurf, _, _ := svc.turnToolSets(t.Context(), sess, "coordinator", "implement_park", 1)
 	svc.beginUndecidedTurn(t.Context(), sess, "u1", parkSurf)
 	if len(svc.Ledger.Active(sess.ID)) != 0 {
 		t.Fatalf("park undecided active = %v, want empty", svc.Ledger.Active(sess.ID))

@@ -3,7 +3,6 @@ package toolpolicy
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"strings"
 	"sync"
 
@@ -25,7 +24,7 @@ import (
 
 // Engine answers whether a tool may appear in the LLM schema and whether it may run.
 type Engine interface {
-	ListForPrompt(ctx context.Context, sess *api.Session, profileID string) []tools.ToolMeta
+	ListForPrompt(ctx context.Context, sess *api.Session, profileID string) ([]tools.ToolMeta, error)
 	EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error
 }
 
@@ -63,9 +62,9 @@ func NewEngine(deps EngineDeps) Engine {
 	return &engine{deps: deps}
 }
 
-func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID string) []tools.ToolMeta {
+func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID string) ([]tools.ToolMeta, error) {
 	if e == nil || e.deps.ToolLister == nil {
-		return nil
+		return nil, nil
 	}
 	if sess != nil && strings.TrimSpace(sess.ID) != "" {
 		ctx = sandbox.WithSessionID(ctx, sess.ID)
@@ -84,8 +83,7 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 	} else if e.deps.ProjectRootCount != nil && sess != nil {
 		count, err := e.deps.ProjectRootCount(ctx, sess)
 		if err != nil {
-			slog.WarnContext(ctx, "toolpolicy: project root count unreadable for prompt listing; refusing tool list", "session_id", sess.ID, "project_id", sess.ProjectID, "error", err)
-			return nil
+			return nil, err
 		}
 		filter.ProjectRootCount = count
 		filter.Rootless = count == 0
@@ -100,7 +98,14 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 	base := tools.ListToolsForProfile(ctx, e.deps.ToolLister, filter)
 	workerChild := sess.IsWorkerChild()
 	out := make([]tools.ToolMeta, 0, len(base))
-	facts := sync.OnceValues(func() (policyFacts, error) { return capturePolicyFacts(ctx, e.deps, sess) })
+	var captureErr error
+	facts := sync.OnceValues(func() (policyFacts, error) {
+		f, err := capturePolicyFacts(ctx, e.deps, sess)
+		if err != nil {
+			captureErr = err
+		}
+		return f, err
+	})
 	for _, meta := range base {
 		if sess != nil && sess.Mode == api.SessionModeAsk && !tools.AllowedInAsk(meta) {
 			continue
@@ -115,12 +120,15 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 			continue
 		}
 		_, outcome, err := e.checkInvocation(ctx, sess, meta.Name, nil, facts)
+		if captureErr != nil {
+			return nil, captureErr
+		}
 		if err != nil || (outcome != nil && !outcome.Allowed) {
 			continue
 		}
 		out = append(out, meta)
 	}
-	return out
+	return out, nil
 }
 
 func (e *engine) EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {

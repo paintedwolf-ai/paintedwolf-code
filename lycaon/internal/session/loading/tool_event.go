@@ -50,7 +50,12 @@ func (m *Service) readSkillForTool(ctx context.Context, sess *api.Session, tctx 
 		turnLoadLog.Warn("tool event has no request reader; skills withheld", "session_id", sess.ID, "tool", tool)
 		roster = nil
 	}
-	card := turnload.ToolCard{Name: tool, Description: m.toolDescription(ctx, sess, tctx.Identity.Agent, tctx.Turn.TurnSurfaceID, tool)}
+	desc, err := m.toolDescription(ctx, sess, tctx.Identity.Agent, tctx.Turn.TurnSurfaceID, tool, len(roots))
+	if err != nil {
+		turnLoadLog.Warn("tool event tool listing failed; skipping skill ranking", "session_id", sess.ID, "tool", tool, "error", err)
+		return
+	}
+	card := turnload.ToolCard{Name: tool, Description: desc}
 	finishDeciding := m.beginDeciding(ctx, sess, sess.ID, api.TurnLoadTriggerToolEvent, tctx.Identity.ToolCallID)
 	outcome := turnload.RankToolEvent(ctx, m.Decider(), catalog.ToolEvent, request, card, roster)
 	finishDeciding()
@@ -127,22 +132,26 @@ func (m *Service) renderToolEventSkill(ctx context.Context, sessionID string, tc
 }
 
 // toolDescription returns the policy description for tool on profileID.
-func (m *Service) toolDescription(ctx context.Context, sess *api.Session, profileID, surfaceID, tool string) string {
+func (m *Service) toolDescription(ctx context.Context, sess *api.Session, profileID, surfaceID, tool string, rootCount int) (string, error) {
 	if m == nil || m.policy == nil {
-		return ""
+		return "", nil
 	}
 	policy := m.policy()
 	if policy == nil {
-		return ""
+		return "", nil
 	}
-	listCtx := ctx
+	listCtx := toolpolicy.WithProjectRootCount(ctx, rootCount)
 	if guard.IsCoordinatorProfile(profileID) && surfaceID != "" {
-		listCtx = toolpolicy.WithCoordinatorSurface(ctx, surfaceID)
+		listCtx = toolpolicy.WithCoordinatorSurface(listCtx, surfaceID)
 	}
-	for _, meta := range policy.ListForPrompt(listCtx, sess, profileID) {
+	metas, err := policy.ListForPrompt(listCtx, sess, profileID)
+	if err != nil {
+		return "", err
+	}
+	for _, meta := range metas {
 		if meta.Name == tool {
-			return meta.Description
+			return meta.Description, nil
 		}
 	}
-	return ""
+	return "", nil
 }

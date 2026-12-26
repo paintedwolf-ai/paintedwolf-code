@@ -18,7 +18,10 @@ func TestHarnessPostureToolFilterParity(t *testing.T) {
 	ctx := context.Background()
 	policy := h.Sessions.Manager.Coordinator.Guards.Policy()
 	offers := func(sess *wire.Session) (bool, int) {
-		listed := policy.ListForPrompt(ctx, sess, orchestration.ProfileCoordinator)
+		listed, listErr := policy.ListForPrompt(ctx, sess, orchestration.ProfileCoordinator)
+		if listErr != nil {
+			t.Fatalf("ListForPrompt: %v", listErr)
+		}
 		for _, meta := range listed {
 			if meta.Name == "plan_from_blueprint" {
 				return true, len(listed)

@@ -143,9 +143,26 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 	out.selection = selection.decisions
 	listCtx := ctx
 	if surfaceID != "" {
-		listCtx = toolpolicy.WithCoordinatorSurface(ctx, surfaceID)
+		listCtx = toolpolicy.WithCoordinatorSurface(listCtx, surfaceID)
 	}
-	all := l.resolveMCPMetas(ctx, sess, l.Deps.Policy.ListForPrompt(listCtx, sess, profileID))
+	// Read the project root count once per request so the tool filter and tool
+	// plan share the same value for both coordinator and worker turns.
+	var rootCount int
+	if st != nil && st.coordinatorFrame != nil {
+		rootCount = st.coordinatorFrame.ProjectRootCount
+	} else {
+		var err error
+		rootCount, err = l.projectRootCount(ctx, sess)
+		if err != nil {
+			return out, err
+		}
+		listCtx = toolpolicy.WithProjectRootCount(listCtx, rootCount)
+	}
+	listed, err := l.Deps.Policy.ListForPrompt(listCtx, sess, profileID)
+	if err != nil {
+		return out, err
+	}
+	all := l.resolveMCPMetas(ctx, sess, listed)
 	// Presentation filters cannot revoke a standing grant.
 	if l.Deps.ReconcileStandingTools != nil {
 		l.Deps.ReconcileStandingTools(ctx, sess, all)
@@ -197,10 +214,6 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 		return out, nil
 	}
 	profile := surface.TurnProfile{SurfaceID: surfaceID}
-	rootCount, err := l.projectRootCount(ctx, sess)
-	if err != nil {
-		return out, err
-	}
 	plan, err := surface.CompileToolPlan(profile, rootCount)
 	if err != nil {
 		return out, fmt.Errorf("compile coordinator tool surface %q: %w", surfaceID, err)
