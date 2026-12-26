@@ -549,15 +549,6 @@ func hasReceiptKind(receipts []modelcall.PromptChangeReceipt, kind modelcall.Pro
 	return false
 }
 
-func hasSemanticReceiptKind(changes []observability.PromptCacheSemanticChange, kind modelcall.PromptChangeReceiptKind) bool {
-	for _, ch := range changes {
-		if ch.ReceiptKind == string(kind) {
-			return true
-		}
-	}
-	return false
-}
-
 func appendToolExchangeErr(ctx context.Context, st *store.Repositories, sessionID string, seq int, body string) error {
 	callID := fmt.Sprintf("call-%04d", seq)
 	asstID := fmt.Sprintf("asst-%04d", seq)
