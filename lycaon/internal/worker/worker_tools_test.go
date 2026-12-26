@@ -1212,3 +1212,110 @@ func TestAClosedWorkersResultIsRefusedAndCanBeBuiltOn(t *testing.T) {
 		t.Fatalf("base = %q, want the job of the result", scope.BaseOverlayID)
 	}
 }
+
+func TestInstructWorkerWithoutChatAllowsAgentChangeAndRefusedRoundLeavesNoJob(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		fromAgent string
+		fromScope map[string]any
+		toAgent   string
+		wantMode  api.TaskScopeMode
+		wantScope workerrecords.ScopeMode
+	}{
+		{
+			name:      "read to write",
+			fromAgent: "repo-researcher",
+			fromScope: map[string]any{"mode": "read"},
+			toAgent:   "implementer",
+			wantMode:  api.TaskScopeModeWrite,
+			wantScope: workerrecords.ScopeWrite,
+		},
+		{
+			name:      "write to read",
+			fromAgent: "implementer",
+			fromScope: map[string]any{"mode": "write", "paths": []any{"docs/**"}},
+			toAgent:   "repo-researcher",
+			wantMode:  api.TaskScopeModeRead,
+			wantScope: workerrecords.ScopeRead,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newWorkerToolsFixture(t)
+			f.registerTaskTool(t)
+
+			_, effects, err := f.runOut(t, "task", "call-start", map[string]any{
+				"agent_type": tc.fromAgent,
+				"name":       "scout",
+				"scope":      tc.fromScope,
+				"brief":      map[string]any{"goal": "Map the parser", "done_when": []any{"Entry points listed"}},
+			})
+			testutil.FailErr(t, "start worker", err)
+			firstJobID := effects.Dispatch.WorkerID
+
+			// Stop the first job before any child chat is created.
+			testutil.FailErr(t, "cancel first job", f.queue.Cancel(t.Context(), firstJobID, nil))
+			testutil.FailErr(t, "deliver first outcome", f.queue.MarkOutcomeDelivered(t.Context(), firstJobID))
+
+			_, nextEffects, err := f.runOut(t, InstructWorkerTool, "call-next", map[string]any{
+				"worker":       "scout",
+				"agent_type":   tc.toAgent,
+				"instructions": "Continue with the new agent",
+			})
+			testutil.FailErr(t, "instruct with another agent", err)
+
+			w, err := f.records.Resolve(t.Context(), f.coord, "scout")
+			testutil.FailErr(t, "resolve worker", err)
+			if w.AgentType != tc.toAgent || w.ScopeMode != tc.wantScope {
+				t.Fatalf("worker record = (%q, %q), want (%q, %q)", w.AgentType, w.ScopeMode, tc.toAgent, tc.wantScope)
+			}
+			if w.ChildSessionID.Valid {
+				t.Fatalf("expected no child session yet, got %q", w.ChildSessionID.String)
+			}
+
+			next := claimCancellationWorker(t, f.queue)
+			if next == nil || next.ID != nextEffects.Dispatch.WorkerID {
+				t.Fatalf("claimed = %+v, want %s", next, nextEffects.Dispatch.WorkerID)
+			}
+			if next.AgentType != tc.toAgent {
+				t.Fatalf("admitted job agent_type = %q, want %q", next.AgentType, tc.toAgent)
+			}
+			if gotMode := next.EffectiveScope().Mode; gotMode != tc.wantMode {
+				t.Fatalf("admitted job scope mode = %q, want %q", gotMode, tc.wantMode)
+			}
+			if next.ChildSessionID != "" {
+				t.Fatalf("admitted job child_session_id = %q, want empty so first chat uses job agent", next.ChildSessionID)
+			}
+		})
+	}
+
+	t.Run("refused round leaves no job", func(t *testing.T) {
+		f := newWorkerToolsFixture(t)
+		f.registerTaskTool(t)
+
+		_, effects, err := f.runOut(t, "task", "call-start", map[string]any{
+			"agent_type": "repo-researcher",
+			"name":       "scout",
+			"scope":      map[string]any{"mode": "read"},
+			"brief":      map[string]any{"goal": "Map the parser", "done_when": []any{"Entry points listed"}},
+		})
+		testutil.FailErr(t, "start worker", err)
+		firstJobID := effects.Dispatch.WorkerID
+		testutil.FailErr(t, "cancel first job", f.queue.Cancel(t.Context(), firstJobID, nil))
+		testutil.FailErr(t, "deliver first outcome", f.queue.MarkOutcomeDelivered(t.Context(), firstJobID))
+		jobsBefore := countJobs(t, f.db)
+
+		// Force round admission to fail inside the single transaction.
+		_, err = f.db.ExecContext(t.Context(), `CREATE TRIGGER reject_round_insert BEFORE INSERT ON worker_rounds BEGIN SELECT RAISE(ABORT, 'round admission refused'); END`)
+		testutil.FailErr(t, "install trigger", err)
+
+		if _, err := f.run(t, InstructWorkerTool, "call-refused", map[string]any{
+			"worker":       "scout",
+			"instructions": "Should roll back job insert too",
+		}); err == nil {
+			t.Fatal("expected instruct_worker to fail when round admission fails")
+		}
+		if got := countJobs(t, f.db); got != jobsBefore {
+			t.Fatalf("worker_jobs count = %d, want %d (refused round must leave no job)", got, jobsBefore)
+		}
+	})
+}

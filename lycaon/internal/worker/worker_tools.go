@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -143,7 +144,7 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 // and records it in started. The job's prompt is the instruction, with the new
 // brief when the goal changed; the conversation carries everything else.
 func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]any, started *api.WorkerTask) workerops.Enqueuer {
-	return func(ctx context.Context, job workerops.RoundJob) (string, string, error) {
+	return func(ctx context.Context, job workerops.RoundJob, admit workerops.RoundAdmitter) (workerrecords.RoundReceipt, error) {
 		w := job.Worker
 		agent, mode := w.AgentType, w.ScopeMode
 		if job.AgentType != "" {
@@ -159,12 +160,12 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		}
 		digest, err := instructArgsDigest(args, tctx)
 		if err != nil {
-			return "", "", err
+			return workerrecords.RoundReceipt{}, err
 		}
 		scope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
 		taskScope, err := nextRoundScope(ctx, deps.Tasks, job, api.TaskScopeMode(mode))
 		if err != nil {
-			return "", "", err
+			return workerrecords.RoundReceipt{}, err
 		}
 		outcome, err := deps.Plan.CheckRoundAdmission(ctx, workerplan.RoundAdmissionRequest{
 			Actor:      coordinatorActor(tctx),
@@ -175,10 +176,10 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			WritePaths: taskScope.Paths,
 		})
 		if err != nil {
-			return "", "", err
+			return workerrecords.RoundReceipt{}, err
 		}
 		if !outcome.Admitted() {
-			return "", "", outcome.ToolError()
+			return workerrecords.RoundReceipt{}, outcome.ToolError()
 		}
 		task := api.WorkerTask{
 			ID:               uuid.NewString(),
@@ -202,26 +203,41 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			SourceArgsDigest: digest,
 		}
 		if err := ApplyEnqueueDefaults(&task, scope, deps.Workers); err != nil {
-			return "", "", err
+			return workerrecords.RoundReceipt{}, err
 		}
 		if deps.BindWorkflowTask != nil && (w.WorkflowRunID != "" || w.WorkflowWorkID != "") {
 			if err := deps.BindWorkflowTask(ctx, tctx, w.WorkflowWorkID, &task); err != nil {
-				return "", "", err
+				return workerrecords.RoundReceipt{}, err
 			}
 		}
 		task.Prompt = job.Instructions
 		composed, err := deps.ComposePrompt(ctx, tctx, agent, charter, &task)
 		if err != nil {
-			return "", "", err
+			return workerrecords.RoundReceipt{}, err
 		}
 		task.Prompt = composed
-		id, err := deps.Queue.Enqueue(ctx, task)
+		var receipt workerrecords.RoundReceipt
+		var admitted bool
+		id, err := deps.Queue.EnqueueWithRound(ctx, task, func(admitCtx context.Context, tx *sql.Tx, jobID, target string) error {
+			var admitErr error
+			receipt, admitErr = admit(admitCtx, tx, jobID, target)
+			if admitErr == nil {
+				admitted = true
+			}
+			return admitErr
+		})
 		if err != nil {
-			return "", "", err
+			return workerrecords.RoundReceipt{}, err
+		}
+		if !admitted {
+			receipt, err = admit(ctx, nil, id, string(task.ExecutionTarget))
+			if err != nil {
+				return workerrecords.RoundReceipt{}, err
+			}
 		}
 		task.ID = id
 		*started = task
-		return id, string(task.ExecutionTarget), nil
+		return receipt, nil
 	}
 }
 

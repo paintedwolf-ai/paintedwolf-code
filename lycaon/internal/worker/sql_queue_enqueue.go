@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -20,18 +21,39 @@ func (q *SQLQueue) Enqueue(ctx context.Context, task api.WorkerTask) (string, er
 	return q.EnqueueWithProjectID(ctx, "", task)
 }
 
-// EnqueueWithProjectID enqueues a task scoped to a project id.
-func (q *SQLQueue) EnqueueWithProjectID(ctx context.Context, projectID string, task api.WorkerTask) (string, error) {
+// EnqueueWithRound atomically inserts a worker task and admits its round in
+// the same SQLite transaction so no held job can exist without a round.
+func (q *SQLQueue) EnqueueWithRound(
+	ctx context.Context,
+	task api.WorkerTask,
+	admit func(ctx context.Context, tx *sql.Tx, jobID, target string) error,
+) (string, error) {
 	var jobID string
 	err := q.WithTaskAdmission(ctx, task, func() error {
 		var enqueueErr error
-		jobID, enqueueErr = q.enqueueAdmitted(ctx, projectID, task)
+		jobID, enqueueErr = q.enqueueAdmittedWithRound(ctx, "", task, admit)
 		return enqueueErr
 	})
 	return jobID, err
 }
 
-func (q *SQLQueue) enqueueAdmitted(ctx context.Context, projectID string, task api.WorkerTask) (string, error) {
+// EnqueueWithProjectID enqueues a task scoped to a project id.
+func (q *SQLQueue) EnqueueWithProjectID(ctx context.Context, projectID string, task api.WorkerTask) (string, error) {
+	var jobID string
+	err := q.WithTaskAdmission(ctx, task, func() error {
+		var enqueueErr error
+		jobID, enqueueErr = q.enqueueAdmittedWithRound(ctx, projectID, task, nil)
+		return enqueueErr
+	})
+	return jobID, err
+}
+
+func (q *SQLQueue) enqueueAdmittedWithRound(
+	ctx context.Context,
+	projectID string,
+	task api.WorkerTask,
+	admit func(ctx context.Context, tx *sql.Tx, jobID, target string) error,
+) (string, error) {
 	if current, ok := q.idempotentTask(ctx, task); ok {
 		err := compareTaskReceipt(current, task)
 		if err == nil && current.Status == api.WorkerStatusPending {
@@ -42,7 +64,13 @@ func (q *SQLQueue) enqueueAdmitted(ctx context.Context, projectID string, task a
 	if err := q.PrepareEnqueue(ctx, projectID, &task); err != nil {
 		return "", err
 	}
-	if err := q.store.InsertTask(ctx, task); err != nil {
+	var afterInsert func(tx *sql.Tx) error
+	if admit != nil {
+		afterInsert = func(tx *sql.Tx) error {
+			return admit(ctx, tx, task.ID, string(task.ExecutionTarget))
+		}
+	}
+	if err := q.store.InsertTaskWithTx(ctx, task, afterInsert); err != nil {
 		if current, ok := q.idempotentTask(ctx, task); ok {
 			receiptErr := compareTaskReceipt(current, task)
 			if receiptErr == nil && current.Status == api.WorkerStatusPending {
@@ -220,7 +248,10 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 		return nil
 	}
 	// Re-read after fencing: a pending task may have been claimed meanwhile.
-	task, ok = q.reads.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
+	task, ok, err = readTaskForStop(ctx, q.reads, jobID)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return fmt.Errorf("job not found: %s", jobID)
 	}
@@ -343,7 +374,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 	if task.Status.IsTerminal() {
 		return nil
 	}
-	kept, err := q.Branches.keepStoppedChanges(ctx, task)
+	kept, err := q.Branches.keepStoppedChangesForStop(ctx, task)
 	if err != nil {
 		return err
 	}
@@ -359,18 +390,18 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 		if stop != nil {
 			reason = stop.Reason
 		}
-		stopped := hostCancellationResult(ctx, *task, reason, deps)
+		stopped := hostCancellationResultForStop(ctx, task, reason, deps)
 		result = &stopped
 	} else if result.ChangeReport == nil {
-		report := BuildChangeReport(ctx, *task, deps)
+		report := buildChangeReportForStop(ctx, task, deps)
 		result.ChangeReport = &report
 	}
-	q.Branches.recordStoppedChanges(ctx, task, kept, result)
-	recovered, err := q.Branches.releaseStoppedRuntime(ctx, task)
+	q.Branches.recordStoppedChangesForStop(ctx, task, kept, result)
+	recovered, err := q.Branches.releaseStoppedRuntimeForStop(ctx, task)
 	if err != nil {
 		return err
 	}
-	q.Branches.recordRecoveredChanges(ctx, task, recovered, result)
+	q.Branches.recordRecoveredChangesForStop(ctx, task, recovered, result)
 	return commitCanceled(ctx, q, task, result, kept.checkpointID)
 }
 
@@ -405,7 +436,7 @@ func (q *SQLQueue) Hold(ctx context.Context, jobID string) error {
 	return nil
 }
 
-func commitCanceled(ctx context.Context, q *SQLQueue, task *api.WorkerTask, result *api.WorkerResult, checkpointID string) error {
+func commitCanceled(ctx context.Context, q *SQLQueue, task *jobstate.StoppableTask, result *api.WorkerResult, checkpointID string) error {
 	var won bool
 	var next settlementOutcome
 	if err := q.Branches.retryOnFullDisk(func() (err error) {
@@ -418,7 +449,7 @@ func commitCanceled(ctx context.Context, q *SQLQueue, task *api.WorkerTask, resu
 		return nil
 	}
 	if checkpointID == "" {
-		q.Branches.destroyWorkerWorkspace(ctx, task)
+		q.Branches.destroyStoppedWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, task.ID)
 	if next.nextJobID != "" {

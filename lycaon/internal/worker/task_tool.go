@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -179,7 +180,19 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		if err != nil {
 			return "", err
 		}
-		enqueuedID, err := deps.Queue.Enqueue(ctx, task)
+		var workerName string
+		var roundAdmitted bool
+		enqueuedID, err := deps.Queue.EnqueueWithRound(ctx, task, func(admitCtx context.Context, tx *sql.Tx, jobID, target string) error {
+			admitTask := task
+			admitTask.ID = jobID
+			admitTask.ExecutionTarget = api.ExecutionTarget(target)
+			var roundErr error
+			workerName, roundErr = startWorkerRoundTx(admitCtx, tx, deps, tctx, admitTask, &created, subject)
+			if roundErr == nil {
+				roundAdmitted = true
+			}
+			return roundErr
+		})
 		if err != nil {
 			if discardOnFail {
 				if discardErr := deps.WorkerRecords.Discard(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "worker"), created.WorkerID); discardErr != nil {
@@ -193,9 +206,11 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			return "", err
 		}
 		task.ID = enqueuedID
-		workerName, err := startWorkerRound(ctx, deps, tctx, task, &created, subject)
-		if err != nil {
-			return "", err
+		if !roundAdmitted {
+			workerName, err = startWorkerRound(ctx, deps, tctx, task, &created, subject)
+			if err != nil {
+				return "", err
+			}
 		}
 		var reviewed api.ResultWorkerState
 		if subject != nil {

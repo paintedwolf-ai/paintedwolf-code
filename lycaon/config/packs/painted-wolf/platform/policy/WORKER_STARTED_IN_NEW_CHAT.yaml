@@ -10,8 +10,8 @@ effect: warn
 x-paintedwolf-category: informational
 x-paintedwolf-emit: guard:worker_started_in_new_chat
 message: The worker started in a new chat
-what: '{{ paintedwolf.worker }} started this round in a new chat and does not know its earlier rounds.'
-fix: If this round needs something from them, send it to the worker with another instruction.
+what: '{{ paintedwolf.worker }} had no chat yet, so this round started in a new chat without its earlier rounds.'
+fix: If this round needs context from earlier rounds, send it with another instruction.
 x-paintedwolf-scenarios:
   - id: default
     vars:

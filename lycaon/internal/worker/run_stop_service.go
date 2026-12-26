@@ -15,6 +15,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -136,27 +137,28 @@ func (s *RunStopService) cancelTask(ctx context.Context, task api.WorkerTask, re
 		return err
 	}
 	settleCtx := context.WithoutCancel(ctx)
+	stoppable := jobstate.StoppableFromTask(&task)
 	current, ok, err := readTaskForStop(settleCtx, s.Tasks, jobID)
 	if err != nil {
 		return err
 	}
 	if ok {
-		task = *current
+		stoppable = current
 	}
-	if task.Status.IsTerminal() {
+	if stoppable.Status.IsTerminal() {
 		return nil
 	}
-	result := hostCancellationResult(settleCtx, task, reason, s.reports())
+	result := hostCancellationResultForStop(settleCtx, stoppable, reason, s.reports())
 	if err := s.Queue.FinishCanceled(settleCtx, jobID, &result); err != nil {
 		return err
 	}
 	report := *result.ChangeReport
-	sessionID := strings.TrimSpace(task.ParentSessionID)
+	sessionID := strings.TrimSpace(stoppable.ParentSessionID)
 	if s.Cancellations != nil && sessionID != "" {
 		return s.Cancellations.Append(settleCtx, sessionID, workeroutcomes.CancellationInput{
 			JobID:          jobID,
-			AgentType:      task.AgentType,
-			ChildSessionID: task.ChildSessionID,
+			AgentType:      stoppable.AgentType,
+			ChildSessionID: stoppable.ChildSessionID,
 			Report:         report,
 			Result:         result,
 		})

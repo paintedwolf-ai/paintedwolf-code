@@ -139,6 +139,23 @@ func (a Actor) check() error {
 // and request returns the stored receipt without running fn or the hook.
 func run[R any](ctx context.Context, s *Store, actor Actor, op Op, kind string, request any, fn func(q *db.Queries, tx *sql.Tx) (R, error)) (R, error) {
 	var zero R
+	tx, err := s.handle.BeginTx(ctx, nil)
+	if err != nil {
+		return zero, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	receipt, err := runTx(ctx, s, tx, actor, op, kind, request, fn)
+	if err != nil {
+		return zero, err
+	}
+	if err := tx.Commit(); err != nil {
+		return zero, err
+	}
+	return receipt, nil
+}
+
+func runTx[R any](ctx context.Context, s *Store, tx *sql.Tx, actor Actor, op Op, kind string, request any, fn func(q *db.Queries, tx *sql.Tx) (R, error)) (R, error) {
+	var zero R
 	if err := actor.check(); err != nil {
 		return zero, err
 	}
@@ -149,11 +166,6 @@ func run[R any](ctx context.Context, s *Store, actor Actor, op Op, kind string, 
 	if err != nil {
 		return zero, err
 	}
-	tx, err := s.handle.BeginTx(ctx, nil)
-	if err != nil {
-		return zero, err
-	}
-	defer func() { _ = tx.Rollback() }()
 	q := s.q.WithTx(tx)
 	prior, err := q.GetWorkerOperation(ctx, op.ID)
 	switch {
@@ -187,9 +199,6 @@ func run[R any](ctx context.Context, s *Store, actor Actor, op Op, kind string, 
 		if err := op.Hook(ctx, tx, receipt); err != nil {
 			return zero, err
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return zero, err
 	}
 	return receipt, nil
 }

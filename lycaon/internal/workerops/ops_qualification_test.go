@@ -453,8 +453,8 @@ func TestAgentTransitionRefusalAndResolutionMatrix(t *testing.T) {
 
 	_, err = f.instruct(t, "change-bound", workerops.Instruction{
 		Worker: "bound-leg", Instructions: "edit instead", AgentType: "implementer",
-	}, func(_ context.Context, _ workerops.RoundJob) (string, string, error) {
-		return "bound-job-" + strconv.Itoa(len(f.enqueued)+1), "local", nil
+	}, func(ctx context.Context, _ workerops.RoundJob, admit workerops.RoundAdmitter) (workerrecords.RoundReceipt, error) {
+		return admit(ctx, nil, "bound-job-"+strconv.Itoa(len(f.enqueued)+1), "local")
 	})
 	if !errors.As(err, &refusal) || refusal.AgentChange != workerstate.AgentChangeSealed || refusal.WorkflowWorkID != "work-leg-a" {
 		t.Fatalf("bound agent change = %v (%+v), want sealed role", err, refusal)

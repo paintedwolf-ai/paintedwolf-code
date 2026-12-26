@@ -2,6 +2,7 @@ package workerops_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"slices"
 	"strings"
@@ -35,12 +36,20 @@ func newObservedChain(t *testing.T) *observedChain {
 	return c
 }
 
-// hold queues the job of a round that is still to be admitted, as every caller
-// of the service does.
-func (c *observedChain) hold(t *testing.T, jobID string) (string, string, error) {
-	t.Helper()
-	c.enqueue(t, jobID, api.WorkerStatusHeld)
-	return jobID, string(api.ExecutionTargetLocal), nil
+// holdAndAdmit atomically queues the held job and admits its round in one tx.
+func (c *observedChain) holdAndAdmit(ctx context.Context, jobID string, admit workerops.RoundAdmitter) (workerrecords.RoundReceipt, error) {
+	var rec workerrecords.RoundReceipt
+	_, err := c.queue.EnqueueWithRound(ctx, api.WorkerTask{
+		Status: api.WorkerStatusHeld,
+		ID:     jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
+		AgentType: "repo-researcher", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+		Prompt: "work", Brief: "initial brief", ExecutionTarget: api.ExecutionTargetLocal,
+	}, func(admitCtx context.Context, tx *sql.Tx, id, target string) error {
+		var aErr error
+		rec, aErr = admit(admitCtx, tx, id, target)
+		return aErr
+	})
+	return rec, err
 }
 
 func (c *observedChain) enqueue(t *testing.T, jobID string, status api.WorkerStatus) {
@@ -167,11 +176,11 @@ func TestInstructionFollowsOnlyRoundsSettlementAdmitted(t *testing.T) {
 				observed = 2
 			}
 			tc.drive(t, c)
-			receipt, err := c.instruct(t.Context(), observed, "", func(context.Context, workerops.RoundJob) (string, string, error) {
+			receipt, err := c.instruct(t.Context(), observed, "", func(ctx context.Context, _ workerops.RoundJob, admit workerops.RoundAdmitter) (workerrecords.RoundReceipt, error) {
 				if !tc.starts {
-					return "", "", errors.New("no new round is expected")
+					return workerrecords.RoundReceipt{}, errors.New("no new round is expected")
 				}
-				return c.hold(t, "next")
+				return c.holdAndAdmit(ctx, "next", admit)
 			})
 			stored := c.stored(t)
 			if tc.admits {
@@ -253,26 +262,23 @@ func TestRefusedRoundEndsItsQueuedJob(t *testing.T) {
 			c.settle(t, api.CompletionLegStatusComplete)
 			_, err := c.svc.Instruct(t.Context(), c.coord, workerrecords.Op{ID: "instruct"}, workerops.Instruction{
 				Worker: "surveyor", Instructions: tc.body, RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
-			}, func(context.Context, workerops.RoundJob) (string, string, error) {
+			}, func(ctx context.Context, _ workerops.RoundJob, admit workerops.RoundAdmitter) (workerrecords.RoundReceipt, error) {
 				tc.meantime(t, c)
-				return c.hold(t, "queued")
+				return c.holdAndAdmit(ctx, "queued", admit)
 			})
 			job, ok := c.tasks.Get("queued")
-			if !ok {
-				t.Fatal("queued job is gone")
-			}
 			if tc.refused == nil {
 				testutil.FailErr(t, "instruct", err)
-				if job.Status.IsTerminal() || len(c.stored(t)) != 1 {
-					t.Fatalf("job = %s, stored = %+v, want a live job with its instruction", job.Status, c.stored(t))
+				if !ok || job.Status.IsTerminal() || len(c.stored(t)) != 1 {
+					t.Fatalf("ok = %v, job = %+v, stored = %+v, want a live job with its instruction", ok, job, c.stored(t))
 				}
 				return
 			}
 			if !tc.refused(err) || len(c.stored(t)) != 0 {
 				t.Fatalf("err = %v, stored = %+v", err, c.stored(t))
 			}
-			if job.Status != api.WorkerStatusCanceled {
-				t.Errorf("job = %s, want it ended", job.Status)
+			if ok {
+				t.Errorf("refused round left job %+v, want no job stored", job)
 			}
 			pending, err := c.tasks.ListPendingOutcomes(t.Context())
 			testutil.FailErr(t, "pending outcomes", err)

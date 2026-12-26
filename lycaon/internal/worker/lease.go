@@ -100,7 +100,7 @@ func recoverCancellationJobs(ctx context.Context, queue WorkerQueue, tasks Worke
 			continue
 		}
 		if task, ok, readErr := readTaskForStop(ctx, tasks, id); readErr == nil && ok && task.Status == api.WorkerStatusCanceled {
-			recovered = append(recovered, *task)
+			recovered = append(recovered, *stoppableTaskView(task))
 		}
 	}
 	return recovered, errors.Join(errs...)

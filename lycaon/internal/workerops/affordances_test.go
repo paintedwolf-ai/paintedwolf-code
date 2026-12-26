@@ -267,17 +267,17 @@ func TestBatchFiveDirectionsReplaySiblingRejectionClosedMidBatchAndNewerRound(t 
 
 	enqueued := map[string]int{}
 	makeEnqueue := func(nextJob string) workerops.Enqueuer {
-		return func(ctx context.Context, job workerops.RoundJob) (string, string, error) {
+		return func(ctx context.Context, job workerops.RoundJob, admit workerops.RoundAdmitter) (workerrecords.RoundReceipt, error) {
 			enqueued[job.Worker.Name]++
 			if _, ok := f.jobs[nextJob]; !ok {
 				_, err := f.db.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
 					VALUES (?, ?, 'coord', ?, ?, 'running', 'p', 'b', ?)`, nextJob, testdbseed.DefaultProjectID, job.Worker.ChildSessionID, job.Worker.AgentType, now())
 				if err != nil {
-					return "", "", err
+					return workerrecords.RoundReceipt{}, err
 				}
 				f.jobs[nextJob] = &api.WorkerTask{ID: nextJob, Status: api.WorkerStatusRunning}
 			}
-			return nextJob, "local", nil
+			return admit(ctx, nil, nextJob, "local")
 		}
 	}
 

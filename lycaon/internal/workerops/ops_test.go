@@ -50,7 +50,6 @@ type fixture struct {
 	enqueued       []workerops.RoundJob
 	woken          []string
 	released       []string
-	withdrawn      []string
 	observedRounds map[string]int64
 }
 
@@ -74,10 +73,6 @@ func newFixture(t *testing.T) *fixture {
 		},
 		Release: func(_ context.Context, jobID string) error {
 			f.released = append(f.released, jobID)
-			return nil
-		},
-		Cancel: func(_ context.Context, jobID string, _ *api.WorkerResult) error {
-			f.withdrawn = append(f.withdrawn, jobID)
 			return nil
 		},
 		Agents: func(agent string) (bool, bool) {
@@ -140,17 +135,17 @@ func (f *fixture) settle(t *testing.T, jobID, legStatus, checkpoint string) {
 }
 
 func (f *fixture) enqueue(next string) workerops.Enqueuer {
-	return func(ctx context.Context, job workerops.RoundJob) (string, string, error) {
+	return func(ctx context.Context, job workerops.RoundJob, admit workerops.RoundAdmitter) (workerrecords.RoundReceipt, error) {
 		f.enqueued = append(f.enqueued, job)
 		if _, ok := f.jobs[next]; !ok {
 			_, err := f.db.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
 				VALUES (?, ?, 'coord', 'child', ?, 'pending', 'p', 'b', ?)`, next, testdbseed.DefaultProjectID, job.Worker.AgentType, now())
 			if err != nil {
-				return "", "", err
+				return workerrecords.RoundReceipt{}, err
 			}
 			f.jobs[next] = &api.WorkerTask{ID: next, Status: api.WorkerStatusPending}
 		}
-		return next, "local", nil
+		return admit(ctx, nil, next, "local")
 	}
 }
 
@@ -599,8 +594,8 @@ func TestConcurrentInstructionsStartOneRound(t *testing.T) {
 		f.job(t, id, api.WorkerStatusPending, "")
 	}
 	var next atomic.Int32
-	enqueue := func(context.Context, workerops.RoundJob) (string, string, error) {
-		return []string{"job-a", "job-b"}[next.Add(1)-1], "local", nil
+	enqueue := func(ctx context.Context, _ workerops.RoundJob, admit workerops.RoundAdmitter) (workerrecords.RoundReceipt, error) {
+		return admit(ctx, nil, []string{"job-a", "job-b"}[next.Add(1)-1], "local")
 	}
 	var wg sync.WaitGroup
 	receipts := make([]workerops.Receipt, 2)

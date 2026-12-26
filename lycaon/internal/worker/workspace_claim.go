@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -115,11 +116,11 @@ func (b *BranchService) ReviewsWorker(ctx context.Context, task *api.WorkerTask)
 	return lanes.Reviews(ctx, task)
 }
 
-func (b *BranchService) holdsLane(ctx context.Context, task *api.WorkerTask) (bool, error) {
+func (b *BranchService) holdsLane(ctx context.Context, jobID, parentSessionID string) (bool, error) {
 	b.mu.Lock()
 	lanes := b.lanes
 	b.mu.Unlock()
-	return lanes.Holds(ctx, task)
+	return lanes.Holds(ctx, jobID, parentSessionID)
 }
 
 func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.WorkerTask) error {
@@ -326,6 +327,10 @@ func (b *BranchService) overlayDivergesFromProject(ctx context.Context, task *ap
 }
 
 func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.WorkerTask) {
+	b.destroyStoppedWorkspace(ctx, jobstate.StoppableFromTask(task))
+}
+
+func (b *BranchService) destroyStoppedWorkspace(ctx context.Context, task *jobstate.StoppableTask) {
 	if task == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return
 	}
@@ -335,7 +340,7 @@ func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.Wo
 	if ws == nil {
 		return
 	}
-	held, err := b.holdsLane(ctx, task)
+	held, err := b.holdsLane(ctx, task.ID, task.ParentSessionID)
 	if err != nil {
 		workerWorkspaceLog.Warn("worker workspace left in custody", "job_id", task.ID, "error", err)
 		return
@@ -343,14 +348,19 @@ func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.Wo
 	if held {
 		return
 	}
-	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
+	taskView := &api.WorkerTask{
+		ID: task.ID, Status: task.Status, WorkspaceRoot: task.WorkspaceRoot,
+		WorkspaceRootID: task.WorkspaceRootID, WorkspacePath: task.WorkspacePath,
+		WorkspaceBaselinePath: task.WorkspaceBaselinePath, WorkspaceOverlayPath: task.WorkspaceOverlayPath,
+	}
+	if err := session.ClearWorkspaceCheckpointMark(taskView); err != nil {
 		workerWorkspaceLog.Warn("failed to clear workspace checkpoint mark before destroy", "job_id", task.ID, "error", err)
 	}
 	ctx = context.WithoutCancel(ctx)
 	if err := ws.DestroyWorkerWorkspace(ctx, &workspace.Binding{
-		ID: task.ID, Root: task.WorkspaceRoot, Unsealed: UnsealedBaselineOf(task),
+		ID: task.ID, Root: task.WorkspaceRoot, Unsealed: UnsealedBaselineOf(taskView),
 		Recovered: func(record *recovery.InterruptedWorkingRecord) error {
-			return b.amendRecoveredChanges(ctx, task, record)
+			return b.amendRecoveredChanges(ctx, taskView, record)
 		},
 	}); err != nil {
 		workerWorkspaceLog.Warn("worker workspace left in custody", "job_id", task.ID, "error", err)

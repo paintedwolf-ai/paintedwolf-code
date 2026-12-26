@@ -2,6 +2,7 @@ package workerops_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"sync"
 	"testing"
@@ -45,7 +46,6 @@ func newOrderedFixture(t *testing.T) (*db.Store, worker.SQLServices, *workerreco
 		Reader:     workerops.Reader{Records: records, Jobs: services.Tasks, Decisions: decisions{}},
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    func(context.Context, string) error { return nil },
-		Cancel:     q.Cancel,
 		Agents:     func(string) (bool, bool) { return false, true },
 	}
 	return sqlDB, services, records, svc, coord, child, w.WorkerID
@@ -78,14 +78,19 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 				})
 				testutil.FailErr(t, "claim job-1", err)
 
-				enqueuer := func(ctx context.Context, rj workerops.RoundJob) (string, string, error) {
+				enqueuer := func(ctx context.Context, rj workerops.RoundJob, admit workerops.RoundAdmitter) (workerrecords.RoundReceipt, error) {
 					jobID := fmt.Sprintf("job-started-%d", iter)
-					_, err := q.Enqueue(ctx, api.WorkerTask{
+					var rec workerrecords.RoundReceipt
+					_, err := q.EnqueueWithRound(ctx, api.WorkerTask{
 						ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
 						AgentType: "repo-researcher", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 						Prompt: rj.Instructions, Brief: rj.Worker.Charter.Goal, ExecutionTarget: api.ExecutionTargetLocal,
+					}, func(admitCtx context.Context, tx *sql.Tx, id, target string) error {
+						var aErr error
+						rec, aErr = admit(admitCtx, tx, id, target)
+						return aErr
 					})
-					return jobID, "local", err
+					return rec, err
 				}
 
 				res := api.WorkerResult{
@@ -238,13 +243,18 @@ func TestInstructStartsRoundWhenSettlementCommitsBeforeAppend(t *testing.T) {
 		},
 	}
 
-	enqueuer := func(ctx context.Context, rj workerops.RoundJob) (string, string, error) {
-		_, err := q.Enqueue(ctx, api.WorkerTask{
+	enqueuer := func(ctx context.Context, rj workerops.RoundJob, admit workerops.RoundAdmitter) (workerrecords.RoundReceipt, error) {
+		var rec workerrecords.RoundReceipt
+		_, err := q.EnqueueWithRound(ctx, api.WorkerTask{
 			ID: "job-2", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
 			AgentType: "repo-researcher", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 			Prompt: rj.Instructions, Brief: rj.Worker.Charter.Goal, ExecutionTarget: api.ExecutionTargetLocal,
+		}, func(admitCtx context.Context, tx *sql.Tx, id, target string) error {
+			var aErr error
+			rec, aErr = admit(admitCtx, tx, id, target)
+			return aErr
 		})
-		return "job-2", "local", err
+		return rec, err
 	}
 
 	receipt, err := svc.Instruct(t.Context(), coord, workerrecords.Op{ID: "inst-race"}, workerops.Instruction{

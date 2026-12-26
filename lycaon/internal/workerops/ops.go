@@ -2,6 +2,7 @@ package workerops
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -97,9 +98,14 @@ type RoundJob struct {
 	LatestJobID string
 }
 
-// Enqueuer enqueues a round's job on the worker's child session and returns
-// its id; a replayed call returns the job it enqueued before.
-type Enqueuer func(ctx context.Context, job RoundJob) (jobID, executionTarget string, err error)
+// RoundAdmitter records a round inside the caller's job-creation transaction.
+// When tx is nil (e.g. in unit tests without a SQLite queue), it falls back to
+// its own transaction.
+type RoundAdmitter func(ctx context.Context, tx *sql.Tx, jobID, executionTarget string) (workerrecords.RoundReceipt, error)
+
+// Enqueuer creates a round's held job and admits its round atomically in the
+// same transaction via admit; a replayed call returns the admitted round.
+type Enqueuer func(ctx context.Context, job RoundJob, admit RoundAdmitter) (workerrecords.RoundReceipt, error)
 
 // AgentLane reports whether an agent writes, and whether it is known.
 type AgentLane func(agentType string) (write, ok bool)
@@ -136,8 +142,6 @@ type Service struct {
 	// Release makes a round's job, enqueued held, claimable once the round
 	// is recorded.
 	Release func(ctx context.Context, jobID string) error
-	// Cancel ends a job queued for a round that was not admitted.
-	Cancel func(ctx context.Context, jobID string, result *api.WorkerResult) error
 	// WakeParked ends the wait of a round that is parked with an unread
 	// instruction; the worker resumes and reads it at its next model call. It
 	// decides from the stored state, so it is asked after every instruction.
@@ -249,21 +253,21 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		}
 	}
 	latest, _ := snap.Latest()
-	jobID, target, err := enqueue(ctx, RoundJob{
-		Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope, LatestJobID: latest.JobID,
-	})
-	if err != nil {
-		return Receipt{}, err
-	}
-	start, err := s.Reader.Records.AdmitRound(ctx, actor, op, w.ID, workerrecords.RoundSpec{
-		JobID: jobID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
-		ReviewSubject: reviewSubject(snap), Observed: &in.ExpectedRound, Accounts: answeredResult(snap),
-	})
-	if err != nil {
-		if workerrecords.AdmissionRefused(err) {
-			// The job was queued held for this round, so nothing else will end it.
-			err = errors.Join(err, s.Cancel(context.WithoutCancel(ctx), jobID, nil))
+	admit := func(admitCtx context.Context, tx *sql.Tx, jobID, target string) (workerrecords.RoundReceipt, error) {
+		spec := workerrecords.RoundSpec{
+			JobID: jobID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: target,
+			Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
+			ReviewSubject: reviewSubject(snap), Observed: &in.ExpectedRound, Accounts: answeredResult(snap),
 		}
+		if tx != nil {
+			return s.Reader.Records.AdmitRoundOpTx(admitCtx, tx, actor, op, w.ID, spec)
+		}
+		return s.Reader.Records.AdmitRound(admitCtx, actor, op, w.ID, spec)
+	}
+	start, err := enqueue(ctx, RoundJob{
+		Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope, LatestJobID: latest.JobID,
+	}, admit)
+	if err != nil {
 		return Receipt{}, staleRound(w.Name, err)
 	}
 	if in.AgentType != "" {

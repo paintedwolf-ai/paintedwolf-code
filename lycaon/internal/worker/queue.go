@@ -3,6 +3,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -41,6 +42,7 @@ type ClaimRequest struct {
 type WorkerQueue interface {
 	TaskAdmission
 	Enqueue(ctx context.Context, task api.WorkerTask) (string, error)
+	EnqueueWithRound(ctx context.Context, task api.WorkerTask, admit func(ctx context.Context, tx *sql.Tx, jobID, target string) error) (string, error)
 	PrepareEnqueue(ctx context.Context, projectID string, task *api.WorkerTask) error
 	PublishEnqueued(ctx context.Context, jobID string)
 	ClaimNext(ctx context.Context, req ClaimRequest) (*api.WorkerTask, error)

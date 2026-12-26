@@ -997,3 +997,61 @@ func TestI4ResultRecordsFilesChangedSincePreviousResult(t *testing.T) {
 	r6 := f.startRound(t, "job-6", false)
 	assertChanged(t, "round 6 (stopped with no changes)", stop(r6.ID), nil)
 }
+
+type diskFullWorkspaceManager struct {
+	*workspace.Manager
+}
+
+func (*diskFullWorkspaceManager) HoldSpaceReserve() bool { return false }
+
+func TestStoppingDamagedWriteJobPreservesLaneFolderAndNextRoundContinues(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		edit     bool
+		diskFull bool
+	}{
+		{name: "unchanged", edit: false, diskFull: false},
+		{name: "with edits", edit: true, diskFull: false},
+		{name: "with edits and disk full", edit: true, diskFull: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			initial := map[string][]byte{
+				"main.go": []byte("package main\nfunc a() {}\n"),
+			}
+			f := newRetainedLaneFixture(t, initial, false)
+			r1 := f.startRound(t, "job-r1", true)
+			laneRoot := r1.WorkspaceRoot
+			wantContent := "package main\nfunc a() {}\n"
+			if tc.edit {
+				wantContent = "package main\nfunc a() { /* wip */ }\n"
+				testutil.FailErr(t, "edit main.go", os.WriteFile(filepath.Join(laneRoot, "main.go"), []byte(wantContent), 0o644))
+			}
+			if tc.diskFull {
+				f.queue.Branches.SetWorkerWorkspaceManager(&diskFullWorkspaceManager{Manager: f.manager})
+			}
+
+			// Corrupt the job's scope_json so reading it as an ordinary WorkerTask fails.
+			_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '{corrupt' WHERE id = ?`, r1.ID)
+			testutil.FailErr(t, "corrupt scope_json", err)
+
+			testutil.FailErr(t, "cancel damaged job", f.queue.Cancel(t.Context(), r1.ID, nil))
+			testutil.FailErr(t, "deliver canceled outcome", f.queue.MarkOutcomeDelivered(t.Context(), r1.ID))
+
+			// Lane folder and any written changes must survive.
+			if _, err := os.Stat(laneRoot); err != nil {
+				t.Fatalf("lane folder %q was deleted: %v", laneRoot, err)
+			}
+			assertFileHolds(t, filepath.Join(laneRoot, "main.go"), wantContent)
+
+			// Restore normal disk reserve for round 2 and verify it continues in the same lane folder.
+			if tc.diskFull {
+				f.queue.Branches.SetWorkerWorkspaceManager(f.manager)
+			}
+			r2 := f.startRound(t, "job-r2", false)
+			if r2.WorkspaceRoot != laneRoot {
+				t.Fatalf("round 2 workspace = %q, want same lane folder %q", r2.WorkspaceRoot, laneRoot)
+			}
+			assertFileHolds(t, filepath.Join(r2.WorkspaceRoot, "main.go"), wantContent)
+		})
+	}
+}

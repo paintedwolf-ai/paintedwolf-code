@@ -143,6 +143,18 @@ func (s *Store) AdmitRound(ctx context.Context, actor Actor, op Op, workerID str
 	})
 }
 
+// AdmitRoundOpTx records a new round and its idempotent operation receipt
+// inside a caller-owned transaction (shared with job insertion).
+func (s *Store) AdmitRoundOpTx(ctx context.Context, tx *sql.Tx, actor Actor, op Op, workerID string, spec RoundSpec) (RoundReceipt, error) {
+	spec, err := normalizeRoundSpec(spec, actor.Role)
+	if err != nil {
+		return RoundReceipt{}, err
+	}
+	return runTx(ctx, s, tx, actor, op, "admit_round", []any{workerID, spec}, func(q *db.Queries, _ *sql.Tx) (RoundReceipt, error) {
+		return s.admitRoundWithQueries(ctx, q, actor, op.ID, workerID, spec)
+	})
+}
+
 // AdmitRoundTx records a new round inside a caller-owned transaction. It is
 // shared by coordinator dispatch, instruct_worker, and host settlement.
 func (s *Store) AdmitRoundTx(ctx context.Context, tx *sql.Tx, actor Actor, opID, workerID string, spec RoundSpec) (RoundReceipt, error) {
@@ -158,17 +170,6 @@ func (s *Store) AdmitRoundTx(ctx context.Context, tx *sql.Tx, actor Actor, opID,
 		return RoundReceipt{}, err
 	}
 	return s.admitRoundWithQueries(ctx, s.q.WithTx(tx), actor, opID, workerID, spec)
-}
-
-// AdmissionRefused reports an admission the records turned down, so the round
-// was not recorded and its job has none. A storage error does not say that.
-func AdmissionRefused(err error) bool {
-	var moved *RoundMovedError
-	if errors.As(err, &moved) {
-		return true
-	}
-	return runstate.IsEnded(err) || errors.Is(err, ErrRoundUnsettled) || errors.Is(err, ErrWorkerClosed) ||
-		errors.Is(err, ErrMessageTooLarge) || errors.Is(err, ErrInvalidRound) || errors.Is(err, ErrWorkerNotFound)
 }
 
 func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor Actor, opID, workerID string, spec RoundSpec) (RoundReceipt, error) {
@@ -349,10 +350,7 @@ func applyRoundProfileChange(ctx context.Context, q *db.Queries, w db.Workers, s
 	}); err != nil {
 		return "", err
 	}
-	if spec.AgentType != "" && spec.AgentType != w.AgentType {
-		if !w.ChildSessionID.Valid {
-			return "", ErrJobBinding
-		}
+	if spec.AgentType != "" && spec.AgentType != w.AgentType && w.ChildSessionID.Valid {
 		n, err := q.UpdateWorkerChildSessionAgent(ctx, db.UpdateWorkerChildSessionAgentParams{
 			AgentType: nullString(agent), UpdatedAt: now, ID: w.ChildSessionID.String, ParentSessionID: nullString(w.SessionID),
 		})

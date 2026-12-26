@@ -23,12 +23,33 @@ func (e *ReviewAssignmentActiveError) Error() string {
 
 // InsertTask inserts a worker job row.
 func (s *SQLStore) InsertTask(ctx context.Context, task api.WorkerTask) error {
+	return s.InsertTaskWithTx(ctx, task, nil)
+}
+
+// InsertTaskWithTx inserts a worker job row and optionally invokes afterInsert
+// inside the same SQLite transaction before committing.
+func (s *SQLStore) InsertTaskWithTx(ctx context.Context, task api.WorkerTask, afterInsert func(tx *sql.Tx) error) error {
 	if task.ID == "" {
 		task.ID = uuid.NewString()
 	}
-	return s.mutateInTx(ctx, task.ID, func(q *db.Queries) error {
-		return insertTask(ctx, q, task, false)
-	})
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.queries.WithTx(tx)
+	if err := insertTask(ctx, q, task, false); err != nil {
+		return err
+	}
+	if afterInsert != nil {
+		if err := afterInsert(tx); err != nil {
+			return err
+		}
+	}
+	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, task.ID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask, allowEmptyPrompt bool) error {

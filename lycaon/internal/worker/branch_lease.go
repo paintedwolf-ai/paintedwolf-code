@@ -401,7 +401,7 @@ func (s *MergeService) teardownBranch(ctx context.Context, task *api.WorkerTask)
 	if s == nil || s.Workspace == nil || task == nil {
 		return nil
 	}
-	if held, err := s.Lanes.Holds(ctx, task); err != nil || held {
+	if held, err := s.Lanes.Holds(ctx, task.ID, task.ParentSessionID); err != nil || held {
 		return err
 	}
 	cleanupCtx, cancel := promoteCleanupContext(ctx)

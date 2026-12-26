@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -38,11 +39,39 @@ func (b *BranchService) retryOnFullDisk(write func() error) error {
 	return err
 }
 
-// keepStoppedChanges publishes what a stopped round changed. It runs while the view is held, because
-// a released view has nothing left to publish, and after the worker's writers ended, so nothing is
-// written behind the checkpoint.
-func (b *BranchService) keepStoppedChanges(ctx context.Context, task *api.WorkerTask) (keptChanges, error) {
-	if strings.TrimSpace(task.WorkspaceRoot) == "" {
+func stoppableTaskView(task *jobstate.StoppableTask) *api.WorkerTask {
+	if task == nil {
+		return nil
+	}
+	return &api.WorkerTask{
+		ID:                    task.ID,
+		ProjectID:             task.ProjectID,
+		ParentSessionID:       task.ParentSessionID,
+		ChildSessionID:        task.ChildSessionID,
+		AgentType:             task.AgentType,
+		WorkflowRunID:         task.WorkflowRunID,
+		WorkflowPhase:         task.WorkflowPhase,
+		WorkflowWorkID:        task.WorkflowWorkID,
+		WorkerRecordID:        task.WorkerRecordID,
+		ExecutionTarget:       task.ExecutionTarget,
+		Status:                task.Status,
+		ClaimedBy:             task.ClaimedBy,
+		ClaimToken:            task.ClaimToken,
+		Attempt:               task.Attempt,
+		WorkspacePath:         task.WorkspacePath,
+		WorkspaceRootID:       task.WorkspaceRootID,
+		WorkspaceRoot:         task.WorkspaceRoot,
+		WorkspaceBaselinePath: task.WorkspaceBaselinePath,
+		WorkspaceOverlayPath:  task.WorkspaceOverlayPath,
+		OverlayID:             task.OverlayID,
+		Files:                 task.Files,
+		Result:                task.Result,
+		Error:                 task.Error,
+	}
+}
+
+func (b *BranchService) keepStoppedChangesForStop(ctx context.Context, task *jobstate.StoppableTask) (keptChanges, error) {
+	if task == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return keptChanges{}, nil
 	}
 	if ws := b.workspaces(); ws != nil {
@@ -50,7 +79,19 @@ func (b *BranchService) keepStoppedChanges(ctx context.Context, task *api.Worker
 			return keptChanges{}, err
 		}
 	}
-	return b.keepChanges(ctx, task)
+	return b.keepChanges(ctx, stoppableTaskView(task))
+}
+
+func (b *BranchService) recordStoppedChangesForStop(ctx context.Context, task *jobstate.StoppableTask, kept keptChanges, result *api.WorkerResult) {
+	b.recordStoppedChanges(ctx, stoppableTaskView(task), kept, result)
+}
+
+func (b *BranchService) recordRecoveredChangesForStop(ctx context.Context, task *jobstate.StoppableTask, recovered *recovery.InterruptedWorkingRecord, result *api.WorkerResult) {
+	b.recordRecoveredChanges(ctx, stoppableTaskView(task), recovered, result)
+}
+
+func (b *BranchService) releaseStoppedRuntimeForStop(ctx context.Context, task *jobstate.StoppableTask) (*recovery.InterruptedWorkingRecord, error) {
+	return b.releaseStoppedRuntime(ctx, stoppableTaskView(task))
 }
 
 // releaseStoppedRuntime runs on every cancellation path because each one finishes here. On failure

@@ -533,7 +533,7 @@ func (p *LocalWorkerPoller) settleCancellation(ctx context.Context, task *api.Wo
 	if !ok {
 		return
 	}
-	if err := p.Executor.AbortWorkerRuntime(ctx, *current); err != nil {
+	if err := p.Executor.AbortWorkerRuntime(ctx, *stoppableTaskView(current)); err != nil {
 		workerPollerLog.Warn("worker cancellation runtime release failed", "job_id", task.ID, "error", err)
 		return
 	}

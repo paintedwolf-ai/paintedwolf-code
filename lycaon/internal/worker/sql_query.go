@@ -46,9 +46,15 @@ func (s *SQLStore) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, e
 	}
 	out := make([]api.WorkerTask, 0, len(ids))
 	for _, id := range ids {
-		task, ok, err := s.readTaskForStop(ctx, id)
+		task, ok, err := s.readTask(ctx, id)
 		if err != nil {
-			return nil, err
+			readable, damaged, readErr := jobstate.ReadableTask(nil, err)
+			if readErr != nil {
+				return nil, readErr
+			}
+			if damaged {
+				task, ok = readable, true
+			}
 		}
 		if !ok {
 			return nil, fmt.Errorf("pending worker outcome %s missing", id)
@@ -140,32 +146,19 @@ func (s *SQLStore) readTask(ctx context.Context, id string) (*api.WorkerTask, bo
 	return task, true, nil
 }
 
-// readTaskForStop returns the readable part of a damaged job so stop and
-// outcome-delivery paths can settle it without guessing unreadable fields.
-func (s *SQLStore) readTaskForStop(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
-	task, ok, err := s.readTask(ctx, id)
-	if err == nil {
-		return task, ok, nil
-	}
-	readable, damaged, readErr := jobstate.ReadableTask(nil, err)
-	if readErr != nil {
-		return nil, false, readErr
-	}
-	if damaged {
-		return readable, true, nil
-	}
-	return nil, false, nil
-}
-
-// readTaskForStop reads a task for stopping or finishing, preserving the
-// distinction between an absent row and an unreadable store while unwrapping
-// DamagedError into its readable identity, state, claim, and workspace.
-func readTaskForStop(ctx context.Context, tasks WorkerTasks, jobID string) (*api.WorkerTask, bool, error) {
+// readTaskForStop reads a task for stopping or finishing as a StoppableTask
+// without a scope, preserving the distinction between an absent row and an
+// unreadable store while unwrapping DamagedError into its readable identity,
+// state, claim, and workspace.
+func readTaskForStop(ctx context.Context, tasks WorkerTasks, jobID string) (*jobstate.StoppableTask, bool, error) {
 	task, ok, err := tasks.ReadTask(ctx, jobID)
 	if err == nil {
-		return task, ok, nil
+		if !ok {
+			return nil, false, nil
+		}
+		return jobstate.StoppableFromTask(task), true, nil
 	}
-	readable, damaged, readErr := jobstate.ReadableTask(nil, err)
+	readable, damaged, readErr := jobstate.ReadableForStop(nil, err)
 	if readErr != nil {
 		return nil, false, readErr
 	}

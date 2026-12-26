@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -133,7 +134,7 @@ func (s *CancelService) abortTasks(ctx context.Context, tasks []api.WorkerTask, 
 	stop := workerrecords.NewStop(workerrecords.StopByPerson, reason)
 	cancelErr := requestWorkerCancellations(ctx, s.Queue, tasks, stop)
 	for _, task := range tasks {
-		if _, err := s.cancelTask(ctx, &task, strings.TrimSpace(task.ParentSessionID), stop); err != nil {
+		if _, err := s.cancelTask(ctx, jobstate.StoppableFromTask(&task), strings.TrimSpace(task.ParentSessionID), stop); err != nil {
 			var reject *toolrejection.ToolReject
 			if errors.As(err, &reject) && reject.Code == policycode.WorkerCancelTerminal {
 				continue
@@ -158,7 +159,7 @@ func requestWorkerCancellations(ctx context.Context, queue WorkerQueue, tasks []
 	return errors.Join(errs...)
 }
 
-func (s *CancelService) cancelTask(ctx context.Context, task *api.WorkerTask, sessionID string, stop workerrecords.Stop) (api.WorkerCancelResult, error) {
+func (s *CancelService) cancelTask(ctx context.Context, task *jobstate.StoppableTask, sessionID string, stop workerrecords.Stop) (api.WorkerCancelResult, error) {
 	if task == nil {
 		return api.WorkerCancelResult{}, fmt.Errorf("task required")
 	}
@@ -177,7 +178,7 @@ func (s *CancelService) cancelTask(ctx context.Context, task *api.WorkerTask, se
 	return s.cancelImmediate(ctx, task, sessionID, stop)
 }
 
-func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTask, sessionID string, stop workerrecords.Stop) (api.WorkerCancelResult, error) {
+func (s *CancelService) cancelImmediate(ctx context.Context, task *jobstate.StoppableTask, sessionID string, stop workerrecords.Stop) (api.WorkerCancelResult, error) {
 	jobID := strings.TrimSpace(task.ID)
 	if err := s.Queue.StopExecution(ctx, jobID); err != nil {
 		if isWorkerReleaseTimeout(ctx, err) {
@@ -231,7 +232,7 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		}
 		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelTerminal, map[string]any{"job_id": jobID, "status": string(task.Status)})
 	}
-	result := hostCancellationResult(settleCtx, *task, stop.Reason, s.reports())
+	result := hostCancellationResultForStop(settleCtx, task, stop.Reason, s.reports())
 	if err := s.Queue.FinishCanceled(settleCtx, jobID, &result); err != nil {
 		return api.WorkerCancelResult{}, err
 	}

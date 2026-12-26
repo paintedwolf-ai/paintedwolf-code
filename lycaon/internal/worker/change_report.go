@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -19,6 +20,14 @@ import (
 type ChangeReportDeps struct {
 	Messages   func(ctx context.Context, childSessionID string) ([]api.Message, error)
 	SourceRuns func(ctx context.Context, childSessionID string) ([]workercompletion.WorkerInvocationReceipt, error)
+}
+
+func hostCancellationResultForStop(ctx context.Context, task *jobstate.StoppableTask, reason string, deps ChangeReportDeps) api.WorkerResult {
+	return hostCancellationResult(ctx, *stoppableTaskView(task), reason, deps)
+}
+
+func buildChangeReportForStop(ctx context.Context, task *jobstate.StoppableTask, deps ChangeReportDeps) api.WorkerChangeReport {
+	return BuildChangeReport(ctx, *stoppableTaskView(task), deps)
 }
 
 func hostCancellationResult(ctx context.Context, task api.WorkerTask, reason string, deps ChangeReportDeps) api.WorkerResult {

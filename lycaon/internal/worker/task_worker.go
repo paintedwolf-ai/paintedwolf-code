@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -167,18 +168,24 @@ func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 // to subject for a reviewer, and returns the worker's name. A replayed task
 // call finds the worker and round its first call created.
 func startWorkerRound(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, created *workerrecords.WorkerReceipt, subject *workerrecords.ReviewSubject) (string, error) {
+	return startWorkerRoundTx(ctx, nil, deps, tctx, task, created, subject)
+}
+
+func startWorkerRoundTx(ctx context.Context, tx *sql.Tx, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, created *workerrecords.WorkerReceipt, subject *workerrecords.ReviewSubject) (string, error) {
 	actor := coordinatorActor(tctx)
-	if round, admitted, err := deps.WorkerRecords.RoundByJob(ctx, task.ID); err != nil {
-		return "", err
-	} else if admitted {
-		if created != nil && created.Name != "" {
-			return created.Name, nil
+	if tx == nil {
+		if round, admitted, err := deps.WorkerRecords.RoundByJob(ctx, task.ID); err != nil {
+			return "", err
+		} else if admitted {
+			if created != nil && created.Name != "" {
+				return created.Name, nil
+			}
+			w, wErr := deps.WorkerRecords.Worker(ctx, actor, round.WorkerID)
+			if wErr != nil {
+				return "", wErr
+			}
+			return w.Name, nil
 		}
-		w, wErr := deps.WorkerRecords.Worker(ctx, actor, round.WorkerID)
-		if wErr != nil {
-			return "", wErr
-		}
-		return w.Name, nil
 	}
 	var receipt workerrecords.WorkerReceipt
 	if created != nil && created.WorkerID != "" {
@@ -201,10 +208,13 @@ func startWorkerRound(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 			return "", err
 		}
 	}
-	if _, err := deps.WorkerRecords.AdmitRound(ctx, actor, taskWorkerOp(tctx, "round"), receipt.WorkerID, spec); err != nil {
-		if workerrecords.AdmissionRefused(err) {
-			err = errors.Join(err, deps.Queue.Cancel(context.WithoutCancel(ctx), task.ID, nil))
-		}
+	var err error
+	if tx != nil {
+		_, err = deps.WorkerRecords.AdmitRoundOpTx(ctx, tx, actor, taskWorkerOp(tctx, "round"), receipt.WorkerID, spec)
+	} else {
+		_, err = deps.WorkerRecords.AdmitRound(ctx, actor, taskWorkerOp(tctx, "round"), receipt.WorkerID, spec)
+	}
+	if err != nil {
 		return "", err
 	}
 	return receipt.Name, nil
