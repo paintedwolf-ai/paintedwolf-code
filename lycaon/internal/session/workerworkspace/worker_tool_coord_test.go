@@ -1,9 +1,6 @@
 package workerworkspace
 
 import (
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
@@ -12,38 +9,26 @@ import (
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestBeforeWorkerWriteRecordsInvestigateSurface(t *testing.T) {
-	mgr := New(nil, nil, nil)
-	touches := mgr.Touches
-
-	tctx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{WorkerJobID: "job-1",
-			HandoffSessionID: "parent",
-			HandoffAgentID:   "job-1"},
-		Turn: tools.InvocationTurn{TurnSurfaceID: toolcontract.SurfaceImplementInvestigate},
-	}
-	testutil.FailErr(t, "record worker write", mgr.BeforeWorkerWrite(context.Background(), tctx, "src/foo.go"))
-	if got := touches.Paths("job-1"); len(got) != 1 || got[0] != "src/foo.go" {
-		t.Fatalf("investigate worker touches = %v want [src/foo.go]", got)
-	}
-}
-
-func TestBeforeWorkerWriteRecordsWorkerTouchOnOrchestrateSurface(t *testing.T) {
-	mgr := New(nil, nil, nil)
-	touches := mgr.Touches
-
-	tctx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{WorkerJobID: "job-1",
-			HandoffSessionID: "parent",
-			HandoffAgentID:   "job-1"},
-		Turn: tools.InvocationTurn{TurnSurfaceID: "implement_dispatch"},
-	}
-	testutil.FailErr(t, "record worker write", mgr.BeforeWorkerWrite(context.Background(), tctx, "src/foo.go"))
-	if got := touches.Paths("job-1"); len(got) != 1 || got[0] != "src/foo.go" {
-		t.Fatalf("worker touch paths = %v want [src/foo.go]", got)
+func TestBeforeWorkerWriteRecordsWorkerTouchAcrossSurfaces(t *testing.T) {
+	for _, surface := range []string{toolcontract.SurfaceImplementInvestigate, toolcontract.SurfaceImplementDispatch} {
+		t.Run(surface, func(t *testing.T) {
+			mgr := New(nil, nil, nil)
+			t.Cleanup(mgr.Close)
+			mgr.SetTasks(&enrichmentJobs{task: &api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}})
+			tctx := tools.ToolContext{
+				Identity: tools.InvocationIdentity{WorkerJobID: "job-1", HandoffSessionID: "parent", HandoffAgentID: "job-1"},
+				Turn:     tools.InvocationTurn{TurnSurfaceID: surface},
+			}
+			testutil.FailErr(t, "record worker write", mgr.BeforeWorkerWrite(t.Context(), tctx, "src/foo.go"))
+			if got := mgr.Touches.Paths("job-1"); len(got) != 1 || got[0] != "src/foo.go" {
+				t.Fatalf("worker touch paths = %v want [src/foo.go]", got)
+			}
+		})
 	}
 }
 
