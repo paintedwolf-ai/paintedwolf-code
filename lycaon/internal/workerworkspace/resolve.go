@@ -134,6 +134,17 @@ func (s *Service) Resolve(
 	}
 }
 
+func (s *Service) leaseLive(ctx context.Context, b *laneBinding) (*worker.BranchLease, error) {
+	if b.bindingTask != nil {
+		return worker.LeaseExistingBranch(ctx, b.bindingTask, worker.BranchLeaseOptions{})
+	}
+	if s.branches == nil {
+		return nil, worker.ErrWorkerBranchUnread
+	}
+	lease, _, err := s.branches.LeasePreparedBranch(ctx, b.descriptor.WorkerRecordID, b.preparation, false)
+	return lease, err
+}
+
 func (s *Service) resolveLive(ctx context.Context, b *laneBinding, expectedIncarnation string) (*Resolved, error) {
 	if b.descriptor.State == StatePreparing || b.descriptor.State == StateRecovering {
 		return nil, &Fault{
@@ -141,7 +152,7 @@ func (s *Service) resolveLive(ctx context.Context, b *laneBinding, expectedIncar
 			Message: "worker workspace is not ready yet",
 		}
 	}
-	lease, err := worker.LeaseExistingBranch(ctx, b.bindingTask, worker.BranchLeaseOptions{Touch: false})
+	lease, err := s.leaseLive(ctx, b)
 	if err != nil {
 		return nil, mapBranchLeaseError(err)
 	}
@@ -197,7 +208,7 @@ func (s *Service) resolveRestore(ctx context.Context, b *laneBinding) (*Resolved
 	// Acquire a non-touching lease on the now-present tree so callers hold a
 	// proper lease, and verify the lease matches the incarnation produced by
 	// the restore flight.
-	lease, err := worker.LeaseExistingBranch(ctx, b.bindingTask, worker.BranchLeaseOptions{Touch: false})
+	lease, err := s.leaseLive(ctx, b)
 	if err != nil {
 		return nil, mapBranchLeaseError(err)
 	}
@@ -297,7 +308,16 @@ func (s *Service) runRestoreFlight(flightCtx context.Context, key string, f *res
 		f.err = err
 		return
 	}
-	_, lease, report, err := s.branches.EnsureWorkerBranch(runCtx, binding.descriptor.BindingJobID)
+	var (
+		lease  *worker.BranchLease
+		report worker.BranchEnsureReport
+		err    error
+	)
+	if binding.bindingTask == nil {
+		lease, report.Rebuilt, err = s.branches.LeasePreparedBranch(runCtx, binding.descriptor.WorkerRecordID, binding.preparation, true)
+	} else {
+		_, lease, report, err = s.branches.EnsureWorkerBranch(runCtx, binding.bindingTask.ID)
+	}
 	if err != nil {
 		f.err = mapBranchLeaseError(err)
 		return
@@ -327,7 +347,7 @@ func (s *Service) runRestoreFlight(flightCtx context.Context, key string, f *res
 // ResolveForJob resolves a specific job's worker workspace if it is a
 // member of the session family. Used by navigation resolution.
 func (s *Service) ResolveForJob(ctx context.Context, person people.Person, projectID, sessionID, jobID string) (*Resolved, *wire.WorkerTask, error) {
-	key, task, err := s.jobWorkspaceKey(projectID, jobID)
+	key, task, err := s.jobWorkspaceKey(ctx, projectID, jobID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -336,12 +356,15 @@ func (s *Service) ResolveForJob(ctx context.Context, person people.Person, proje
 }
 
 // jobWorkspaceKey names the workspace key of jobID's worker record.
-func (s *Service) jobWorkspaceKey(projectID, jobID string) (string, *wire.WorkerTask, error) {
+func (s *Service) jobWorkspaceKey(ctx context.Context, projectID, jobID string) (string, *wire.WorkerTask, error) {
 	jobID = strings.TrimSpace(jobID)
 	if jobID == "" || s == nil || s.tasks == nil {
 		return "", nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
 	}
-	task, ok := s.tasks.Get(jobID)
+	task, ok, err := s.tasks.ReadTask(ctx, jobID)
+	if err != nil {
+		return "", nil, &Fault{Kind: FaultUnavailable, Message: "worker workspace unavailable", Cause: err}
+	}
 	if !ok || task == nil {
 		return "", nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
 	}
@@ -352,7 +375,7 @@ func (s *Service) jobWorkspaceKey(projectID, jobID string) (string, *wire.Worker
 // the session family, from database facts only: no lease and no rebuild. A
 // job without its own workspace (shared scope or review) is FaultNotFound.
 func (s *Service) DescriptorForJob(ctx context.Context, person people.Person, projectID, sessionID, jobID string) (Descriptor, error) {
-	key, _, err := s.jobWorkspaceKey(projectID, jobID)
+	key, _, err := s.jobWorkspaceKey(ctx, projectID, jobID)
 	if err != nil {
 		return Descriptor{}, err
 	}

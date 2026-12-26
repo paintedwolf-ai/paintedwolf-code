@@ -7,11 +7,16 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/branchgen"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerworkspace"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -35,19 +40,30 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	previous := workertest.NewBranch(t, database)
 	writeBranchMeta(t, previous, project, true)
 	workertest.BindBranch(t, database, id, previous)
-	root := filepath.Join(filepath.Dir(previous), "new-lane")
-	_, err = records.RecordPreparation(t.Context(), actor, workerrecords.Op{ID: "prepare"}, w.WorkerID, workerrecords.Preparation{
-		PreparationRef: root, BindingGeneration: 2,
-	})
-	testutil.FailErr(t, "record later lane", err)
 	branches := &countingBranches{inner: q.Branches}
 	svc := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: branches, Projects: projects, Incarnations: branchgen.New(),
 	})
 	owner := people.Person{ID: sess.OwnerPersonID}
+	defer svc.Close()
+	record := func(op, root string, generation int64) {
+		t.Helper()
+		_, err := records.RecordPreparation(t.Context(), actor, workerrecords.Op{ID: op}, w.WorkerID, workerrecords.Preparation{
+			PreparationRef: root, BindingGeneration: generation,
+		})
+		testutil.FailErr(t, "record lane", err)
+	}
+	record("original", previous, 1)
+	first, err := svc.DescriptorForJob(t.Context(), owner, project.ID, sess.ID, id)
+	testutil.FailErr(t, "read first lane", err)
+	if first.BindingJobID != id || first.BranchRoot != previous {
+		t.Fatalf("job binding = %+v", first)
+	}
+	root := filepath.Join(filepath.Dir(previous), "new-lane")
+	record("prepare", root, 2)
 	desc, err := svc.DescriptorForJob(t.Context(), owner, project.ID, sess.ID, id)
 	testutil.FailErr(t, "read missing lane", err)
-	if desc.State != workerworkspace.StateRecovering || desc.Incarnation != "" || desc.BranchRoot != root {
+	if desc.BindingJobID != "" || desc.State != workerworkspace.StateRecovering || desc.Incarnation != "" || desc.BranchRoot != root {
 		t.Errorf("missing lane = %+v", desc)
 	}
 	res, err := svc.Resolve(t.Context(), owner, project.ID, sess.ID, desc.WorkspaceKey, "", workerworkspace.IntentRestore)
@@ -60,7 +76,50 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	writeBranchMeta(t, root, project, true)
 	desc, err = svc.DescriptorForJob(t.Context(), owner, project.ID, sess.ID, id)
 	testutil.FailErr(t, "read recovered lane", err)
-	if desc.State != workerworkspace.StateReady || desc.BranchRoot != root || desc.Incarnation == "" {
+	if desc.BindingJobID != "" || desc.State != workerworkspace.StateReady || desc.BranchRoot != root || desc.Incarnation == "" {
 		t.Fatalf("restored lane = %+v", desc)
+	}
+	live, err := svc.Resolve(t.Context(), owner, project.ID, sess.ID, first.WorkspaceKey, desc.Incarnation, workerworkspace.IntentLive)
+	testutil.FailErr(t, "open unbound folder", err)
+	live.Release()
+	if live.Lease.Root != root || live.BindingJobID != "" {
+		t.Fatalf("live binding = %+v", live)
+	}
+	testutil.FailErr(t, "lose uncheckpointed tree", os.Remove(root))
+	gone, err := svc.DescriptorForJob(t.Context(), owner, project.ID, sess.ID, id)
+	testutil.FailErr(t, "read lost lane", err)
+	if gone.State != workerworkspace.StateGone {
+		t.Fatalf("uncheckpointed lane = %+v", gone)
+	}
+	res, err = svc.Resolve(t.Context(), owner, project.ID, sess.ID, first.WorkspaceKey, "", workerworkspace.IntentRestore)
+	res.Release()
+	if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultGone || branches.calls.Load() != 0 {
+		t.Fatalf("missing checkpoint reached %d jobs, returned %v", branches.calls.Load(), err)
+	}
+
+	mgr := workspace.NewManager(enginepaths.WorkerBranchesRootUnder(db.DataDir(database)), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	q.Branches.SetWorkerWorkspaceManager(mgr)
+	primaryRoot := project.Roots[0]
+	roots := []projectroot.RootRef{{ID: primaryRoot.ID, Label: primaryRoot.Label, Path: primary, IsPrimary: true}}
+	b, _, err := mgr.CreateWorkerBranch(t.Context(), roots, primaryRoot.ID, "refreshed")
+	testutil.FailErr(t, "prepare refresh", err)
+	record("refresh", b.Root, 3)
+	file := filepath.Join(b.Root, "edit.txt")
+	testutil.FailErr(t, "edit", os.WriteFile(file, []byte("refresh"), 0o600))
+	_, err = workspace.PublishBranchCheckpoint(t.Context(), b.Root)
+	testutil.FailErr(t, "publish checkpoint", err)
+	testutil.FailErr(t, "evict", mgr.EvictWorkerBranch(t.Context(), b.Root))
+	cleared, err := svc.DescriptorForJob(t.Context(), owner, project.ID, sess.ID, id)
+	testutil.FailErr(t, "read evicted lane", err)
+	if cleared.State != workerworkspace.StateCleared || cleared.BindingJobID != "" || cleared.WorkspaceKey != first.WorkspaceKey {
+		t.Fatalf("cleared lane = %+v", cleared)
+	}
+	res, err = svc.Resolve(t.Context(), owner, project.ID, sess.ID, first.WorkspaceKey, "", workerworkspace.IntentRestore)
+	testutil.FailErr(t, "restore latest preparation", err)
+	defer res.Release()
+	bytes, err := os.ReadFile(file)
+	testutil.FailErr(t, "read restored edit", err)
+	if string(bytes) != "refresh" || !res.Restore.Restored || res.Lease.Root != b.Root || res.BindingJobID != "" || branches.calls.Load() != 0 {
+		t.Fatalf("restore = %+v, content %q, previous job calls %d", res, bytes, branches.calls.Load())
 	}
 }

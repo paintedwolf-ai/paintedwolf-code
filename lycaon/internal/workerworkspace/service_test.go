@@ -34,12 +34,16 @@ import (
 )
 
 type countingBranches struct {
-	inner     worker.WorkerBranches
+	inner     workerworkspace.Branches
 	calls     atomic.Int32
 	gate      chan struct{}
 	entered   chan struct{}
 	enterOnce sync.Once
 	exited    atomic.Bool
+}
+
+func (c *countingBranches) LeasePreparedBranch(ctx context.Context, id string, generation int64, restore bool) (*worker.BranchLease, bool, error) {
+	return c.inner.LeasePreparedBranch(ctx, id, generation, restore)
 }
 
 func (c *countingBranches) EnsureWorkerBranch(ctx context.Context, jobID string) (*wire.WorkerTask, *worker.BranchLease, worker.BranchEnsureReport, error) {
@@ -580,9 +584,9 @@ func (c *countingQueue) List(ctx context.Context, projectID string, statuses ...
 	return c.WorkerTasks.List(ctx, projectID, statuses...)
 }
 
-func (c *countingQueue) Get(id string) (*wire.WorkerTask, bool) {
+func (c *countingQueue) ReadTask(ctx context.Context, id string) (*wire.WorkerTask, bool, error) {
 	c.getCalls.Add(1)
-	return c.WorkerTasks.Get(id)
+	return c.WorkerTasks.ReadTask(ctx, id)
 }
 
 func TestMembershipFailsClosedOnPerson(t *testing.T) {
