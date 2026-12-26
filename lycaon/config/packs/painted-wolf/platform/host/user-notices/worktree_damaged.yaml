@@ -1,0 +1,13 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  required:
+    - path
+title: Worktree cannot be checked
+message: >-
+  Git no longer recognizes the folder at {{ path }} as this chat's worktree, so it was not deleted.
+suggested_action: Repair the worktree with Git, or move the folder away, then try again.
+scenarios:
+  - id: default
+    vars:
+      path: /home/ada/work/app

@@ -1,0 +1,22 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  required:
+    - path
+    - blocker
+    - repo_id
+    - worktree_id
+    - root_id
+  client:
+    - blocker
+    - repo_id
+    - worktree_id
+    - root_id
+title: A file is still being saved
+message: >-
+  {{ path }} is still being saved in this worktree.
+suggested_action: Wait for the save to finish, then try again.
+scenarios:
+  - id: default
+    vars:
+      path: src/app.ts

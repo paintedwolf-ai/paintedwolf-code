@@ -59,6 +59,11 @@ export class LycaonApiError extends Error {
   }
 }
 
+/** What happened and the next step, as the host's notice says them. */
+export function hostErrorText(error: LycaonApiError): string {
+  return [error.message, error.suggestedAction].filter(Boolean).join(" ");
+}
+
 /** True when the host refused the request with one of `codes`. */
 export function isApiErrorCode(
   error: unknown,

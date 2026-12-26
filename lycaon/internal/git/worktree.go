@@ -149,6 +149,16 @@ func (m *gitBranchManager) ListWorktrees(ctx context.Context, toplevel string) (
 // ErrWorktreeMismatch identifies a checkout that no longer matches its registration.
 var ErrWorktreeMismatch = errors.New("worktree registration mismatch")
 
+// WorktreeBranchError is a mismatch by branch alone: the checkout is intact and
+// has another branch checked out. Current is empty when HEAD is detached.
+type WorktreeBranchError struct{ Current, Want string }
+
+func (e *WorktreeBranchError) Error() string {
+	return fmt.Sprintf("worktree branch is %q, want %q", e.Current, e.Want)
+}
+
+func (e *WorktreeBranchError) Unwrap() error { return ErrWorktreeMismatch }
+
 // ValidateWorktree confirms a registered branch checkout.
 func (m *Manager) ValidateWorktree(ctx context.Context, toplevel, path, branch string) error {
 	return validateWorktree(ctx, m, toplevel, path, branch)
@@ -192,14 +202,14 @@ func validateWorktree(ctx context.Context, m *Manager, toplevel, path, branch st
 			continue
 		}
 		if strings.TrimSpace(branch) != "" && entry.Branch != branch {
-			return fmt.Errorf("%w: worktree branch is %q, want %q", ErrWorktreeMismatch, entry.Branch, branch)
+			return &WorktreeBranchError{Current: entry.Branch, Want: branch}
 		}
 		current, branchErr := m.Branch(ctx, path)
 		if branchErr != nil {
 			return branchErr
 		}
 		if strings.TrimSpace(branch) != "" && current != branch {
-			return fmt.Errorf("%w: worktree branch is %q, want %q", ErrWorktreeMismatch, current, branch)
+			return &WorktreeBranchError{Current: current, Want: branch}
 		}
 		return nil
 	}

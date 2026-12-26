@@ -433,14 +433,12 @@ func (c counterEffects) tables(context.Context) (map[string]string, error) {
 // with the render variables its responders pass.
 func widgetNotices(t *testing.T) *usernotice.Catalog {
 	t.Helper()
-	entry := func(title string, context ...any) usernotice.Entry {
+	entry := func(title string, context ...string) usernotice.Entry {
 		e := usernotice.Entry{
 			Surfaces: []string{"http"}, Title: title, Message: title + ".", SuggestedAction: "Try again.",
 			Notification: &usernotice.Notification{Tier: usernotice.TierNonCatastrophic, Scope: usernotice.ScopeApp},
 		}
-		if len(context) > 0 {
-			e.ContextSchema = map[string]any{"optional": context}
-		}
+		e.ContextSchema.Optional = context
 		return e
 	}
 	cfg, err := usernotice.ConfigFromParts(

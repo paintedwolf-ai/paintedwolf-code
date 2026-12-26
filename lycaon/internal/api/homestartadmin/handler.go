@@ -85,11 +85,7 @@ func New(responses *httpio.Responder, background *taskgroup.Group, deps Deps) *H
 }
 
 func (h *Handler) HandleGetCapabilities(w http.ResponseWriter, r *http.Request) {
-	caller, ok := people.Caller(r.Context())
-	if !ok {
-		h.responses.Fail(w, wire.ApiErrorCodeForbidden, "no authenticated person")
-		return
-	}
+	caller := requestscope.Caller(r)
 	storeID, err := h.deps.Store.StoreID(r.Context())
 	if err != nil {
 		h.responses.InternalError(w, r, err)
@@ -102,10 +98,6 @@ func (h *Handler) HandleGetCapabilities(w http.ResponseWriter, r *http.Request) 
 
 // HandlePrepare focuses idle work on Home without accepting a submission.
 func (h *Handler) HandlePrepare(w http.ResponseWriter, r *http.Request) {
-	if _, ok := people.Caller(r.Context()); !ok {
-		h.responses.Fail(w, wire.ApiErrorCodeForbidden, "no authenticated person")
-		return
-	}
 	var choices wire.HomeStartChoices
 	if err := httpio.DecodeJSON(w, r, &choices); err != nil {
 		h.responses.DecodeError(w, r, err)
@@ -121,11 +113,7 @@ func (h *Handler) HandlePrepare(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandlePut(w http.ResponseWriter, r *http.Request) {
-	caller, ok := people.Caller(r.Context())
-	if !ok {
-		h.responses.Fail(w, wire.ApiErrorCodeForbidden, "no authenticated person")
-		return
-	}
+	caller := requestscope.Caller(r)
 	var req struct {
 		Choices *wire.HomeStartChoices `json:"choices"`
 	}
@@ -161,11 +149,7 @@ func (h *Handler) HandlePut(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {
-	caller, ok := people.Caller(r.Context())
-	if !ok {
-		h.responses.Fail(w, wire.ApiErrorCodeForbidden, "no authenticated person")
-		return
-	}
+	caller := requestscope.Caller(r)
 	rec, err := h.deps.Store.Get(r.Context(), chi.URLParam(r, "launch_id"), caller.ID)
 	if errors.Is(err, homestart.ErrNotFound) {
 		h.responses.Fail(w, wire.ApiErrorCodeHomeStartNotFound, "no Home start under this launch id")
@@ -179,11 +163,7 @@ func (h *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleStop(w http.ResponseWriter, r *http.Request) {
-	caller, ok := people.Caller(r.Context())
-	if !ok {
-		h.responses.Fail(w, wire.ApiErrorCodeForbidden, "no authenticated person")
-		return
-	}
+	caller := requestscope.Caller(r)
 	launchID := chi.URLParam(r, "launch_id")
 	// Stop and first-prompt admission share the operation lock; a replaced
 	// operation's admission is already fenced in the receipt transaction.
@@ -208,11 +188,7 @@ func (h *Handler) HandleStop(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleReissueFirstPrompt(w http.ResponseWriter, r *http.Request) {
-	caller, ok := people.Caller(r.Context())
-	if !ok {
-		h.responses.Fail(w, wire.ApiErrorCodeForbidden, "no authenticated person")
-		return
-	}
+	caller := requestscope.Caller(r)
 	var req wire.ReissueHomeStartFirstPromptRequest
 	if err := httpio.DecodeJSON(w, r, &req); err != nil {
 		h.responses.DecodeError(w, r, err)

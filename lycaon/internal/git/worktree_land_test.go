@@ -69,6 +69,12 @@ func TestLandWorktreeRevalidatesUnderRepositoryLease(t *testing.T) {
 			}
 			release()
 			err = <-result
+			if switched, ok := errors.AsType[*WorktreeBranchError](err); ok && change == "source_branch" {
+				if switched.Current != "intervening" || switched.Want != req.Branch {
+					t.Fatalf("land error = %v, want the branch it found and the one it needs", err)
+				}
+				return
+			}
 			var blocked *WorktreeLandError
 			if !errors.As(err, &blocked) || blocked.Reason != want {
 				t.Fatalf("land error = %v, want typed %s", err, want)

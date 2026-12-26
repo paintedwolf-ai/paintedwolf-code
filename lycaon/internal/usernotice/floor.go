@@ -9,61 +9,56 @@ import (
 	"github.com/lycaon/lycaon/config"
 )
 
-var (
-	stockFloorOnce sync.Once
-	stockFloor     map[string]*Notification
-	stockFloorErr  error
-)
-
-// notificationFloor loads embedded placement declarations once.
-func notificationFloor() (map[string]*Notification, error) {
-	stockFloorOnce.Do(func() {
-		out := make(map[string]*Notification)
-		ents, err := config.List(config.UserNoticesDir)
+// stockConfig parses the notices built into the program once.
+var stockConfig = sync.OnceValues(func() (*Config, error) {
+	ents, err := config.List(config.UserNoticesDir)
+	if err != nil {
+		return nil, fmt.Errorf("read embedded user notices: %w", err)
+	}
+	out := &Config{UserNotices: make(map[string]Entry, len(ents))}
+	for _, ent := range ents {
+		stem, isYAML := strings.CutSuffix(ent.Name(), ".yaml")
+		if ent.IsDir() || !isYAML {
+			continue
+		}
+		data, err := config.Read(config.UserNoticesDir.Join(ent.Name()))
 		if err != nil {
-			stockFloorErr = fmt.Errorf("read embedded user notices: %w", err)
-			return
+			return nil, fmt.Errorf("read embedded %s: %w", ent.Name(), err)
 		}
-		for _, ent := range ents {
-			if ent.IsDir() {
-				continue
-			}
-			name := ent.Name()
-			if !strings.HasSuffix(name, ".yaml") && !strings.HasSuffix(name, ".yml") {
-				continue
-			}
-			stem := strings.TrimSuffix(strings.TrimSuffix(name, ".yaml"), ".yml")
-			if stem == defaultsStem {
-				continue
-			}
-			data, err := config.Read(config.UserNoticesDir.Join(name))
-			if err != nil {
-				stockFloorErr = fmt.Errorf("read embedded %s: %w", name, err)
-				return
-			}
-			entry, err := ParseEntry(data)
-			if err != nil {
-				stockFloorErr = fmt.Errorf("parse embedded %s: %w", name, err)
-				return
-			}
-			out[stem] = entry.Notification
+		if stem == defaultsStem {
+			out.Defaults, err = ParseDefaults(data)
+		} else {
+			out.UserNotices[stem], err = ParseEntry(data)
 		}
-		stockFloor = out
-	})
-	return stockFloor, stockFloorErr
+		if err != nil {
+			return nil, fmt.Errorf("parse embedded %s: %w", ent.Name(), err)
+		}
+	}
+	return out, nil
+})
+
+// StockCatalog is the catalog built into the program, for a server that runs
+// before any pack is loaded.
+func StockCatalog() (*Catalog, error) {
+	cfg, err := stockConfig()
+	if err != nil {
+		return nil, err
+	}
+	return NewCatalog(cfg), nil
 }
 
 // enforceNotificationFloor preserves embedded placement.
 func enforceNotificationFloor(code string, entry Entry) error {
-	floor, err := notificationFloor()
+	stock, err := stockConfig()
 	if err != nil {
 		return err
 	}
-	want, isStock := floor[code]
+	stockEntry, isStock := stock.UserNotices[code]
 	if !isStock {
 		// New codes own their placement.
 		return nil
 	}
+	want := stockEntry.Notification
 	if !reflect.DeepEqual(want, entry.Notification) {
 		return fmt.Errorf(
 			"notification is host-managed for stock code %q and cannot be overridden (want %s, got %s)",

@@ -199,11 +199,16 @@ async fn response_json(mut response: reqwest::Response) -> Result<serde_json::Va
     let value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|_| "Invalid engine response")?;
     if !success {
-        return Err(value
-            .get("message")
-            .and_then(|v| v.as_str())
-            .unwrap_or("Backup operation failed")
-            .to_string());
+        let said: Vec<&str> = ["message", "suggested_action"]
+            .iter()
+            .filter_map(|field| value.get(field)?.as_str())
+            .filter(|text| !text.is_empty())
+            .collect();
+        return Err(if said.is_empty() {
+            "Backup operation failed".into()
+        } else {
+            said.join(" ")
+        });
     }
     Ok(value)
 }
@@ -498,7 +503,7 @@ mod tests {
             let (mut socket, _) = listener.accept().expect("error connection");
             let mut request = [0u8; 4096];
             socket.read(&mut request).expect("error request");
-            let body = br#"{"code":"backup_incompatible","message":"Archive schema does not match this app."}"#;
+            let body = br#"{"code":"backup_incompatible","message":"Archive refused.","suggested_action":"Choose another."}"#;
             write!(socket, "HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).expect("error headers");
             socket.write_all(body).expect("error body");
         });
@@ -510,7 +515,7 @@ mod tests {
             .expect("error response");
         assert_eq!(
             response_json(response).await.expect_err("restore refused"),
-            "Archive schema does not match this app."
+            "Archive refused. Choose another."
         );
         sender.join().expect("error sender");
     }

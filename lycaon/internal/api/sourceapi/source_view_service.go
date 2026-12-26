@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sourcecomparison"
 	"github.com/lycaon/lycaon/internal/sourcetree"
@@ -55,6 +56,7 @@ func (service *sourceViewService) projectGeneration(project string) uint64 {
 }
 
 type sourceView struct {
+	responses      *httpio.Responder
 	interests      pagedview.ViewportInterests
 	presentationMu sync.Mutex
 	intentMu       sync.RWMutex

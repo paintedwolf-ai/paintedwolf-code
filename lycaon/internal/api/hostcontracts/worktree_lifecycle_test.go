@@ -131,8 +131,22 @@ func TestWorktreeLifecycleRemovalBlockersTargetedStaleCleanupAndExternalRecovery
 		t.Fatalf("unsaved editor remove status=%d want 409 body=%s", resUnsaved.Code, resUnsaved.Body.String())
 	}
 	errUnsaved := decodeErrorDetails(t, resUnsaved)
-	if errUnsaved.Details["blocker"] != "unsaved_editor" || errUnsaved.Details["document_id"] != docOtherWin.ID || errUnsaved.Details["path"] != "app.go" {
+	if errUnsaved.Code != wire.ApiErrorCodeWorktreeUnsavedEdits || errUnsaved.Details["blocker"] != "unsaved_editor" || errUnsaved.Details["path"] != "app.go" {
 		t.Fatalf("unexpected unsaved_editor blocker details: %+v", errUnsaved)
+	}
+
+	// A save of that draft is a cause of its own, and so is a save that waits for a decision.
+	for status, want := range map[editordoc.MutationStatus]wire.ApiErrorCode{
+		editordoc.MutationPrepared: wire.ApiErrorCodeWorktreeSavePending,
+		editordoc.MutationConflict: wire.ApiErrorCodeWorktreeSaveConflict,
+	} {
+		insertDocumentSave(t, database, docOtherWin.ID, status)
+		refused := decodeErrorDetails(t, contractfixture.RemoveWorktree(t, srv, sess.ID))
+		if refused.Code != want || refused.Details["blocker"] != "pending_save" || refused.Details["path"] != "app.go" || refused.Details["root_id"] != rootID {
+			t.Fatalf("removal during a %s save = %+v, want %s", status, refused, want)
+		}
+		_, err = database.ExecContext(t.Context(), `DELETE FROM editor_mutations WHERE document_id = ?`, docOtherWin.ID)
+		testutil.FailErr(t, "remove the save", err)
 	}
 
 	// Discard the unsaved draft in window-other to clear Blocker 3.
@@ -224,6 +238,19 @@ func (s unavailableWorktreeLookup) QueryRowContext(ctx context.Context, query st
 		return s.Handle.QueryRowContext(ctx, "SELECT id FROM unavailable_checkout_blocker")
 	}
 	return s.Handle.QueryRowContext(ctx, query, args...)
+}
+
+func insertDocumentSave(t *testing.T, database db.Handle, documentID string, status editordoc.MutationStatus) {
+	t.Helper()
+	_, err := database.ExecContext(t.Context(), `INSERT INTO editor_mutations (
+		id, input_digest, document_id, project_id, branch_id, file_id, root_id, path,
+		expected_sha256, after_sha256, encoding, content, draft_revision, eol,
+		status, created_at, updated_at, origin, person_id)
+		SELECT ?, '', id, project_id, branch_id, file_id, root_id, path,
+		base_sha256, base_sha256, encoding, '', revision, eol,
+		?, created_at, updated_at, 'user', (SELECT id FROM people WHERE role = 'owner')
+		FROM editor_documents WHERE id = ?`, uuid.NewString(), string(status), documentID)
+	testutil.FailErr(t, "insert document save", err)
 }
 
 func verifyMissingManagedCleanupAndExternalDraftRecovery(

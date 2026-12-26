@@ -76,7 +76,7 @@ func TestProjectAgentContextRejectsPathOutsideSelectedRoot(t *testing.T) {
 		"/v1/projects/"+p.ID+"/agent-context?root_id="+p.Roots[0].ID+"&path=../outside", nil)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
-	if w.Code != http.StatusBadRequest {
+	if w.Code != http.StatusForbidden || contractfixture.DecodeErr(t, w).Code != wire.ApiErrorCodeSourcePathDenied {
 		t.Fatalf("status=%d body=%s want path-boundary rejection", w.Code, w.Body.String())
 	}
 }

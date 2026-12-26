@@ -9,7 +9,7 @@ import {
   resolveCriticalStop,
   STORE_INCOMPATIBLE_STOP_CODE,
   storeIncompatibleFreshRestartCriticalStop,
-  storeIncompatibleSnapshotIncompatibleCriticalStop,
+  snapshotUnusableCriticalStop,
   storeIncompatibleRestartCriticalStop,
   type CriticalStopRecovery,
   type CriticalStopSpec,
@@ -44,6 +44,7 @@ import { WindowHost } from "./shell/WindowHost.tsx";
 import { DenButton } from "./primitives/DenButton.tsx";
 import { backupProgressMessage, type BackupTransferProgress } from "../platform/persistence/backup-transfer.ts";
 import { API_ERROR_CODE } from "../api/vocab.generated.ts";
+import { isApiErrorCodeRecoverySnapshotUnusable } from "../api/vocab-groups.generated.ts";
 
 const CRITICAL_STOP_RECOVERY = {
   FINISH_FRESH_START: "finish_fresh_start",
@@ -201,8 +202,8 @@ export function createCriticalStop(appStore: AppStore): CriticalStopHandle {
         .restoreRecoverySnapshot()
         .then(() => restartStagedOperation(storeIncompatibleRestartCriticalStop()))
         .catch((err: unknown) => {
-          if (err instanceof LycaonApiError && err.code === API_ERROR_CODE.BACKUP_INCOMPATIBLE) {
-            setRestoreOutcome(storeIncompatibleSnapshotIncompatibleCriticalStop());
+          if (err instanceof LycaonApiError && isApiErrorCodeRecoverySnapshotUnusable(err.code)) {
+            setRestoreOutcome(snapshotUnusableCriticalStop(err));
             done();
             return;
           }

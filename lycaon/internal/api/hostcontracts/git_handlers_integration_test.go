@@ -17,7 +17,6 @@ import (
 
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
-	"github.com/lycaon/lycaon/internal/api/gitadmin"
 	"github.com/lycaon/lycaon/internal/board"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -256,7 +255,7 @@ func TestGitStatusStaleRepoID(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if resp.Code != "git_repo_not_found" || resp.Message != gitadmin.GitRepoNotFoundMsg {
+	if resp.Code != "git_repo_not_found" {
 		t.Fatalf("unexpected error: %#v", resp)
 	}
 }

@@ -14,6 +14,9 @@ func (p *handlerErrorProgram) emittedIn(fn *ssa.Function) *codeSet {
 	out := newCodeSet()
 	for _, block := range fn.Blocks {
 		for _, instr := range block.Instrs {
+			if conversion, ok := p.refusedType(instr); ok {
+				out.merge(p.refusalCodes(conversion, fn))
+			}
 			switch in := instr.(type) {
 			case *ssa.Store:
 				if p.isErrorCodeField(in.Addr) {
@@ -219,6 +222,9 @@ func (p *handlerErrorProgram) resolveStored(out *codeSet, stores []storedValue, 
 // across the whole program: an error type declared outside the HTTP layer
 // may carry the code.
 func (p *handlerErrorProgram) resolveReturns(out *codeSet, common *ssa.CallCommon, index int, fn *ssa.Function, seen map[ssa.Value]bool) {
+	if p.readsRefusal(common) {
+		return
+	}
 	targets := p.implementations(common)
 	if len(targets) == 0 {
 		out.unresolved[p.site(common.Value, fn)] = true

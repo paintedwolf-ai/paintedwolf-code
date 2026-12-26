@@ -37,7 +37,7 @@ func TestProjectViewRefusesAnotherPersonsWindowAndBadReports(t *testing.T) {
 	if err := f.h.ProjectViews.Replace(f.project.ID, uuid.NewString(), folderView("window:theirs")); err != nil {
 		t.Fatalf("seed another person's window: %v", err)
 	}
-	expectCode(t, "another person's window", f.serve(t, http.MethodPut, f.viewPath(), folderView("window:theirs")), wire.ApiErrorCodeEditorReplicaIdentity)
+	expectCode(t, "another person's window", f.serve(t, http.MethodPut, f.viewPath(), folderView("window:theirs")), wire.ApiErrorCodeWindowIdentityMismatch)
 	expectCode(t, "malformed", f.serve(t, http.MethodPut, f.viewPath(), "{"), wire.ApiErrorCodeInvalidJson)
 	expectCode(t, "omitted surfaces", f.serve(t, http.MethodPut, f.viewPath(), `{"client_id":"window:main","focused":true}`), wire.ApiErrorCodeInvalidRequest)
 	bad := folderView("window:main")

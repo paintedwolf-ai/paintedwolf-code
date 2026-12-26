@@ -1,0 +1,9 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: app }
+title: Chat history needs recovery
+message: >-
+  Your chat history did not pass its integrity check, so the engine is stopping.
+suggested_action: Wait for the recovery screen, then choose how to restore your history.
+scenarios:
+  - id: default
+    vars: {}

@@ -86,10 +86,10 @@ func TestModelPolicyCatalogFailureAndRecovery(t *testing.T) {
 	}
 	response = apply("absent-model")
 	testutil.FailErr(t, "decode absent model response", json.Unmarshal(response.Body.Bytes(), &body))
-	if response.Code != http.StatusBadRequest || body.Code != wire.ApiErrorCodeInvalidRequest {
+	if response.Code != http.StatusBadRequest || body.Code != wire.ApiErrorCodeModelAssignmentRefused {
 		t.Fatalf("authoritative absence = %d %s", response.Code, response.Body.String())
 	}
-	if body.Details["reject_code"] != "unknown_model" || !strings.Contains(body.Message, "absent-model") {
+	if body.Details["model"] != "absent-model" {
 		t.Fatalf("missing catalog diagnosis: %+v", body)
 	}
 	if completions.Load() != 0 {
@@ -119,9 +119,8 @@ func TestRejectedRoleAssignmentsIdentifyTheSlotWithoutSaving(t *testing.T) {
 		server.ServeHTTP(w, req)
 		var body wire.ErrorResponse
 		testutil.FailErr(t, "decode refusal", json.Unmarshal(w.Body.Bytes(), &body))
-		if w.Code != http.StatusBadRequest || body.Details["role"] != role || body.Details["reject_code"] != "unknown_provider" ||
-			body.Details["provider_id"] != ref.ProviderID || body.Details["model"] != ref.Model ||
-			!strings.Contains(body.Message, label) || !strings.Contains(body.Message, ref.Model) || !strings.Contains(body.Message, ref.ProviderID) {
+		if w.Code != http.StatusBadRequest || body.Code != wire.ApiErrorCodeModelAssignmentRefused || body.Details["role"] != label ||
+			body.Details["provider_id"] != ref.ProviderID || body.Details["model"] != ref.Model {
 			t.Fatalf("%s refusal = %d %+v", role, w.Code, body)
 		}
 		after, err := store.Overlay(llm.SettingsScopeGlobal, "")

@@ -2,11 +2,17 @@ package main
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/clientnotice"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/usernotice"
 )
 
 func TestRenderTypeScriptNormalizesCatalogEntries(t *testing.T) {
@@ -103,5 +109,39 @@ func TestRenderTypeScriptCarriesConnectivityForEveryCatalogNotice(t *testing.T) 
 		if carried := strings.Contains(entry, "connectivity: true,"); carried != n.Connectivity {
 			t.Errorf("%s carries connectivity = %t, declares %t", n.Kind, carried, n.Connectivity)
 		}
+	}
+}
+
+func TestRefusalsAreNoticesAHandlerCanSay(t *testing.T) {
+	placed := &usernotice.Notification{Tier: usernotice.TierNonCatastrophic, Scope: usernotice.ScopeApp}
+	http := func(message string, schema usernotice.ContextSchema) usernotice.Entry {
+		return usernotice.Entry{Surfaces: []string{"http"}, Notification: placed, Title: "Title", Message: message, ContextSchema: schema}
+	}
+	useDefaults := true
+	silent := usernotice.ContextSchema{Required: []string{"kind"}}
+	cfg := &usernotice.Config{UserNotices: map[string]usernotice.Entry{
+		"root_busy":      http("{{ root_id }}: {{ count }}", usernotice.ContextSchema{Required: []string{"root_id"}, Optional: []string{"count"}, Kinds: map[string]usernotice.FactKind{"count": usernotice.FactInteger}}),
+		"invalid_path":   http("Says nothing of its fact.", silent),
+		"body_too_large": {Surfaces: []string{"http"}, Notification: placed, UseDefaults: &useDefaults},
+		"not_a_code":     http("No API error has this code.", usernotice.ContextSchema{}),
+	}}
+	if got := usernotice.RefusalCodes(cfg); !slices.Equal(got, []string{"root_busy"}) {
+		t.Fatalf("refusals = %v, want only the notice that says its facts", got)
+	}
+	source, err := renderRefusals(cfg)
+	testutil.FailErr(t, "render refusals", err)
+	file, err := parser.ParseFile(token.NewFileSet(), "refusals.go", source, 0)
+	testutil.FailErr(t, "parse refusals", err)
+	fields := map[string]string{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		if spec, ok := n.(*ast.TypeSpec); ok && spec.Name.Name == "RootBusy" {
+			for _, field := range spec.Type.(*ast.StructType).Fields.List {
+				fields[field.Names[0].Name] = field.Type.(*ast.Ident).Name
+			}
+		}
+		return true
+	})
+	if want := map[string]string{"RootID": "string", "Count": "int"}; !maps.Equal(fields, want) {
+		t.Fatalf("fields = %v, want %v", fields, want)
 	}
 }

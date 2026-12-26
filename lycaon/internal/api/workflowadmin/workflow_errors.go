@@ -78,9 +78,7 @@ func (s *RunControl) WriteWorkflowError(w http.ResponseWriter, r *http.Request, 
 	var notRunnable *runstate.NotRunnableError
 	switch {
 	case errors.Is(err, workflowdef.ErrWorkflowParameterInvalid):
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest,
-			map[string]any{"field": "parameters", "reason": "a workflow parameter or preset is invalid"},
-			"a workflow parameter or preset is invalid")
+		s.responses.InvalidField(w, "parameters", "names an invalid parameter or preset")
 	case errors.As(err, &gateErr):
 		details := map[string]any{
 			"phase":  gateErr.Phase,

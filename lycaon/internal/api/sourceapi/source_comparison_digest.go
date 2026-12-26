@@ -87,7 +87,7 @@ func validateSourceComparisonDigestRequest(request wire.SourceComparisonDigestRe
 
 func (s *Comparisons) digestSourceComparison(ctx context.Context, scope pagedview.Scope, p *project.Project, sessionID string, source wire.SourceComparisonSelector, trees *commitTrees) wire.SourceComparisonDigest {
 	failed := func(err error) wire.SourceComparisonDigest {
-		return wire.SourceComparisonDigest{Failure: sourcePreparationFailure(err, "The comparison could not be measured.")}
+		return wire.SourceComparisonDigest{Failure: sourcePreparationFailure(s.responses, err, "The comparison could not be measured.")}
 	}
 	comparison, err := s.loadComparisonSource(ctx, p, sessionID, source, trees)
 	if err != nil {

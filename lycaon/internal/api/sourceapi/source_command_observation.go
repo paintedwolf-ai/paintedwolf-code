@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -23,7 +24,7 @@ func (s *History) HandleGetProjectSourceCommandObservation(w http.ResponseWriter
 		return
 	}
 	if chat.ProjectID != p.ID || chat.OwnerPersonID != requestscope.Caller(r).ID {
-		s.responses.Fail(w, wire.ApiErrorCodeSourceHistoryNotFound, "Command observation not found.")
+		s.responses.Refuse(w, refusal.CommandObservationNotFound{})
 		return
 	}
 	windowID := chi.URLParam(r, "window_id")
@@ -34,7 +35,7 @@ func (s *History) HandleGetProjectSourceCommandObservation(w http.ResponseWriter
 	}
 	window, found := windows[windowID]
 	if !found || window.ProjectID != p.ID || window.SessionID != chat.ID {
-		s.responses.Fail(w, wire.ApiErrorCodeSourceHistoryNotFound, "Command observation not found.")
+		s.responses.Refuse(w, refusal.CommandObservationNotFound{})
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, wire.CommandObservationStatus{

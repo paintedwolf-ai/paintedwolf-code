@@ -29,6 +29,8 @@ const (
 	CodeLimited  ApiErrorCode = "rate_limited"
 	CodeUnused   ApiErrorCode = "widget_gone"
 	CodeMissing  ApiErrorCode = "widget_missing"
+	CodeHeld     ApiErrorCode = "widget_held"
+	CodeRetired  ApiErrorCode = "widget_retired"
 )
 
 type ErrorResponse struct {
@@ -42,10 +44,15 @@ type ErrorResponse struct {
 import (
 	"net/http"
 
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type Responder struct{}
+
+func (s Responder) Refuse(w http.ResponseWriter, refused refusal.Refusal) {
+	s.FailDetails(w, refused.Code(), refused.Facts())
+}
 
 func (Responder) body(code api.ApiErrorCode) api.ErrorResponse { return api.ErrorResponse{Code: code} }
 
@@ -62,6 +69,38 @@ func (s Responder) FailDetails(w http.ResponseWriter, code api.ApiErrorCode, det
 func (s Responder) FailReason(w http.ResponseWriter, code api.ApiErrorCode, reason string) {
 	s.FailDetails(w, code, map[string]any{"reason": reason})
 }
+`,
+	"lycaon/internal/api/refusal/refusal.go": `package refusal
+
+import "github.com/lycaon/lycaon/pkg/api"
+
+type Refusal interface {
+	Code() api.ApiErrorCode
+	Facts() map[string]any
+}
+
+type Held struct {
+	Holder string
+	Until  string
+	Note   string
+}
+
+func (Held) Code() api.ApiErrorCode { return api.CodeHeld }
+
+func (r Held) Facts() map[string]any {
+	facts := map[string]any{"holder": r.Holder, "until": r.Until}
+	if r.Note != "" {
+		facts["note"] = r.Note
+	}
+	return facts
+}
+
+// Retired is a refusal no handler answers with.
+type Retired struct{}
+
+func (Retired) Code() api.ApiErrorCode { return api.CodeRetired }
+
+func (Retired) Facts() map[string]any { return nil }
 `,
 	"lycaon/internal/domain/domain.go": `package domain
 
@@ -143,6 +182,7 @@ import (
 	"net/http"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/api/widgetadmin"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -153,6 +193,7 @@ var (
 	operationGetWidget   = operation{ID: "getWidget"}
 	operationPutWidget   = operation{ID: "putWidget"}
 	operationListWidgets = operation{ID: "listWidgets"}
+	operationHoldWidget  = operation{ID: "holdWidget"}
 )
 
 type Server struct {
@@ -166,6 +207,7 @@ func (s *Server) routes(r *http.ServeMux) {
 	s.registerV1Operation(r, operationGetWidget, s.handleGetWidget)
 	s.registerV1Operation(r, operationPutWidget, s.widgets.HandlePut)
 	s.registerV1Operation(r, operationListWidgets, s.recovered(s.handleListWidgets))
+	s.registerV1Operation(r, operationHoldWidget, s.handleHoldWidget)
 }
 
 func (s *Server) handleGetWidget(w http.ResponseWriter, r *http.Request) {
@@ -182,6 +224,12 @@ func (s *Server) handleGetWidget(w http.ResponseWriter, r *http.Request) {
 	}
 	s.responses.Internal(w)
 }
+
+func (s *Server) handleHoldWidget(w http.ResponseWriter, r *http.Request) {
+	s.responses.Refuse(w, heldBy(r))
+}
+
+func heldBy(r *http.Request) refusal.Refusal { return refusal.Held{Holder: r.URL.Path} }
 
 func conflictDetails(r *http.Request) map[string]any {
 	details := map[string]any{"field": "name"}
@@ -252,6 +300,8 @@ func TestHandlerErrorScanResolvesEachPattern(t *testing.T) {
 	contractcheck.FailSetEqual(t, "putWidget codes", []string{"widget_conflict", "widget_missing", "invalid_request", "rate_limited"}, got["operationPutWidget"])
 	contractcheck.FailSetEqual(t, "listWidgets codes", []string{"invalid_request", "rate_limited", "internal_error"}, got["operationListWidgets"])
 
+	contractcheck.FailSetEqual(t, "holdWidget codes", []string{"widget_held"}, got["operationHoldWidget"])
+
 	statuses := map[string]int{"widget_not_found": 404, "widget_conflict": 409, "invalid_request": 400, "internal_error": 500, "rate_limited": 429}
 	for _, h := range handlers {
 		if h.operation != "operationListWidgets" {
@@ -262,14 +312,18 @@ func TestHandlerErrorScanResolvesEachPattern(t *testing.T) {
 			[]string{"listWidgets: " + h.handler + " emits rate_limited (429) but declares 200 400 default"}, violations)
 	}
 
-	for code, keys := range map[string][]string{"invalid_request": {"reason"}, "widget_conflict": {"field", "hint"}} {
+	for code, keys := range map[string][]string{"invalid_request": {"reason"}, "widget_conflict": {"field", "hint"}, "widget_held": {"holder"}} {
 		var gotKeys []string
 		for key := range details.keys[code] {
 			gotKeys = append(gotKeys, key)
 		}
 		contractcheck.FailSetEqual(t, code+" details keys", keys, gotKeys)
 	}
-	notices := map[string]map[string]bool{"invalid_request": {"reason": true}, "widget_conflict": {"field": true}}
+	if len(details.unresolved) != 1 {
+		t.Errorf("sites that leave out a fact = %v, want the refusal without until", details.unresolved)
+	}
+	details.unresolved = nil
+	notices := map[string]map[string]bool{"invalid_request": {"reason": true}, "widget_conflict": {"field": true}, "widget_held": {"holder": true}}
 	contractcheck.FailSetEqual(t, "details violations",
 		[]string{"widget_conflict: details.hint is not declared by its notice context_schema"},
 		undeclaredDetailViolations(details, func(code string) (map[string]bool, bool) {

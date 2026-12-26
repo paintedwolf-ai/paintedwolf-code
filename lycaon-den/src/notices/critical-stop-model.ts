@@ -1,4 +1,5 @@
 import type { CatastrophicDetail, HostInfo } from "../api/types.ts";
+import { hostErrorText, type LycaonApiError } from "../api/http.ts";
 import { API_CONTRACT_VERSION } from "../api/operations.generated.ts";
 import { contractCompatible } from "../platform/connection/host-identity.ts";
 import type { PreflightProbe, PreflightReport } from "../api/types.ts";
@@ -227,12 +228,12 @@ export function storeIncompatibleFreshRestartCriticalStop(): CriticalStopSpec {
   };
 }
 
-export function storeIncompatibleSnapshotIncompatibleCriticalStop(): CriticalStopSpec {
-  const copy = CLIENT_NOTICES.store_incompatible_snapshot_incompatible;
+/** The host's reason why the snapshot cannot be restored, with a backup as the way on. */
+export function snapshotUnusableCriticalStop(refused: LycaonApiError): CriticalStopSpec {
   return {
     code: STORE_INCOMPATIBLE_STOP_CODE,
-    title: copy.title,
-    message: copy.message,
+    title: refused.title ?? CLIENT_NOTICES.store_incompatible_restore_failed.title,
+    message: hostErrorText(refused),
     retryFailed: CLIENT_NOTICES.store_incompatible_restore_failed.message,
     recovery: "restore_backup",
   };

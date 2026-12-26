@@ -21,45 +21,45 @@ func validateProviderBaseURL(style llm.EndpointStyle, raw string) error {
 	switch style.Normalize() {
 	case llm.EndpointStyleDerived:
 		if raw != "" {
-			return fmt.Errorf("base_url must be empty for a derived endpoint")
+			return fmt.Errorf("must be empty for a derived endpoint")
 		}
 		return nil
 	case llm.EndpointStyleRegion:
 		if !providerauth.ValidRegionIdentifier(raw) {
-			return fmt.Errorf("base_url region must be a region identifier")
+			return fmt.Errorf("must be a region identifier")
 		}
 		return nil
 	case llm.EndpointStyleURL:
 	default:
-		return fmt.Errorf("unsupported endpoint style")
+		return fmt.Errorf("has no supported endpoint style")
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("base_url is not a valid URL")
+		return fmt.Errorf("is not a valid URL")
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "http", "https":
 	default:
-		return fmt.Errorf("base_url must use http or https scheme")
+		return fmt.Errorf("must use http or https scheme")
 	}
 	if u.Host == "" {
-		return fmt.Errorf("base_url must include a host")
+		return fmt.Errorf("must include a host")
 	}
 	if u.User != nil {
-		return fmt.Errorf("base_url must not contain user information")
+		return fmt.Errorf("must not contain user information")
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
-		return fmt.Errorf("base_url must not contain a query or fragment")
+		return fmt.Errorf("must not contain a query or fragment")
 	}
 	return nil
 }
 
 func validateProviderDisplayLabel(label string) error {
 	if utf8.RuneCountInString(label) > maxProviderDisplayLabelRunes {
-		return fmt.Errorf("label must be at most %d characters", maxProviderDisplayLabelRunes)
+		return fmt.Errorf("must be at most %d characters", maxProviderDisplayLabelRunes)
 	}
 	if strings.ContainsAny(label, "\n\r\x00") {
-		return fmt.Errorf("label must not contain control characters")
+		return fmt.Errorf("must not contain control characters")
 	}
 	return nil
 }
@@ -70,7 +70,7 @@ func providerCapabilitiesFromWire(in wire.ProviderModelCapabilities) (modelinfo.
 		switch state {
 		case modelinfo.CapabilityUnknown, modelinfo.CapabilitySupported, modelinfo.CapabilityUnsupported:
 		default:
-			return modelinfo.CapabilityEvidence{}, fmt.Errorf("invalid capability state %q", value.State)
+			return modelinfo.CapabilityEvidence{}, fmt.Errorf("names an invalid capability state %q", value.State)
 		}
 		return modelinfo.CapabilityEvidence{State: state, Sources: append([]string(nil), value.Sources...)}, nil
 	}

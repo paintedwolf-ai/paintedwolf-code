@@ -67,8 +67,8 @@ func (s *Handler) HandleUpdateLimits(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if field, msg := validateLimitsPatch(raw, req); msg != "" {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": field}, msg)
+	if field, reason := validateLimitsPatch(raw, req); field != "" {
+		s.responses.InvalidField(w, field, reason)
 		return
 	}
 

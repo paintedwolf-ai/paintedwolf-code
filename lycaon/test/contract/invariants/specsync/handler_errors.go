@@ -23,6 +23,7 @@ var lycaonHandlers = handlerErrorTree{
 	},
 	codeType:  lycaonModule + "/pkg/api.ApiErrorCode",
 	errorBody: lycaonModule + "/pkg/api.ErrorResponse",
+	refusal:   lycaonModule + "/internal/api/refusal.Refusal",
 }
 
 const (
@@ -123,13 +124,8 @@ func noticeContextSchema(cfg *usernotice.Config) func(string) (map[string]bool, 
 			return nil, false
 		}
 		out := map[string]bool{}
-		for _, group := range []string{"required", "optional"} {
-			list, _ := notice.ContextSchema[group].([]any)
-			for _, item := range list {
-				if name, ok := item.(string); ok {
-					out[strings.TrimSpace(name)] = true
-				}
-			}
+		for _, fact := range notice.ContextSchema.Facts() {
+			out[fact] = true
 		}
 		return out, true
 	}

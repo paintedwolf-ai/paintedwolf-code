@@ -68,7 +68,7 @@ func (s *Workers) handleGetBoard(w http.ResponseWriter, r *http.Request) {
 	}
 	sessionID := strings.TrimSpace(r.URL.Query().Get("session_id"))
 	if sessionID == "" {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidQuery, map[string]any{"param": "session_id"}, "session_id query parameter is required")
+		s.responses.InvalidQueryParam(w, "session_id", "is required")
 		return
 	}
 	scope, err := requestscope.ResolveSessionProject(s.sessionStore, r.Context(), p, sessionID)
@@ -85,7 +85,7 @@ func (s *Workers) handleGetBoard(w http.ResponseWriter, r *http.Request) {
 	if levelStr != "" {
 		level = wire.BoardDetailLevel(levelStr)
 		if !validBoardDetailLevel(level) {
-			s.responses.FailDetails(w, wire.ApiErrorCodeInvalidQuery, map[string]any{"param": "detail_level"}, "invalid detail_level query parameter")
+			s.responses.InvalidQueryParam(w, "detail_level", "is not a known detail level")
 			return
 		}
 	}

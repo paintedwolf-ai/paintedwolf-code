@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/project"
@@ -25,7 +26,30 @@ type comparisonFailure struct {
 
 func (e *comparisonFailure) Error() string { return e.message }
 
+// refusedComparison carries the notice a failed comparison answers with; cause
+// is for the log.
+type refusedComparison struct {
+	refused refusal.Refusal
+	cause   error
+}
+
+func (e *refusedComparison) Error() string {
+	if e.cause == nil {
+		return string(e.refused.Code())
+	}
+	return string(e.refused.Code()) + ": " + e.cause.Error()
+}
+
+func (e *refusedComparison) Unwrap() error { return e.cause }
+
 func (s *Comparisons) writeComparisonError(w http.ResponseWriter, r *http.Request, err error) {
+	if refused, ok := errors.AsType[*refusedComparison](err); ok {
+		if refused.cause != nil {
+			s.responses.Logger.WarnContext(r.Context(), "source comparison failed", "code", refused.refused.Code(), "error", refused.cause)
+		}
+		s.responses.Refuse(w, refused.refused)
+		return
+	}
 	var failure *comparisonFailure
 	if errors.As(err, &failure) {
 		s.responses.Fail(w, failure.code, failure.message)
@@ -124,11 +148,11 @@ func (s *Comparisons) loadCommitComparison(ctx context.Context, p *project.Proje
 		}
 		baseRootAbs, _, baseMapped := s.resolveRootRepoPosition(ctx, baseProject, source.RootID)
 		if !baseMapped {
-			return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeSourceVersionUnavailable, "Git is unavailable for this folder."}
+			return sourceledger.Comparison{}, &refusedComparison{refused: refusal.RootWithoutRepository{}}
 		}
 		baseRepo, ok := gitrepo.Discover(baseRootAbs)
 		if !ok {
-			return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeSourceVersionUnavailable, "Git is unavailable for this folder."}
+			return sourceledger.Comparison{}, &refusedComparison{refused: refusal.RootWithoutRepository{}}
 		}
 		projected, checkout, errCode, errMsg, resolved := s.Git.ResolveCheckoutProject(ctx, baseProject, source.WorktreeID)
 		if !resolved {
@@ -175,7 +199,7 @@ func (s *Comparisons) loadCommitComparison(ctx context.Context, p *project.Proje
 	}
 	rootAbs, prefix, mapped := s.resolveRootRepoPosition(ctx, targetProject, source.RootID)
 	if !mapped {
-		return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeSourceVersionUnavailable, "Git is unavailable for this folder."}
+		return sourceledger.Comparison{}, &refusedComparison{refused: refusal.RootWithoutRepository{}}
 	}
 	head, err := commitComparisonHead(ctx, mgr, rootAbs)
 	if err != nil {
@@ -223,7 +247,7 @@ func (s *Comparisons) loadCommitComparison(ctx context.Context, p *project.Proje
 		}
 		concrete := s.Git.ConcreteManager()
 		if concrete == nil {
-			return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeSourceVersionUnavailable, "Git index inspection is unavailable."}
+			return sourceledger.Comparison{}, &refusedComparison{refused: refusal.GitComparisonFailed{}}
 		}
 		indexOID, err := concrete.IndexBlobOID(ctx, rootAbs, relRepoPath)
 		if err != nil {
@@ -245,7 +269,7 @@ func (s *Comparisons) loadCommitComparison(ctx context.Context, p *project.Proje
 		if indexOID == "" {
 			concrete := s.Git.ConcreteManager()
 			if concrete == nil {
-				return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeSourceVersionUnavailable, "Git index inspection is unavailable."}
+				return sourceledger.Comparison{}, &refusedComparison{refused: refusal.GitComparisonFailed{}}
 			}
 			var err error
 			indexOID, err = concrete.IndexBlobOID(ctx, rootAbs, relRepoPath)
@@ -313,7 +337,7 @@ func (s *Comparisons) loadBlobComparison(ctx context.Context, p *project.Project
 	mgr := s.Git.Manager()
 	rootAbs, _, mapped := s.resolveRootRepoPosition(ctx, p, source.RootID)
 	if !mapped {
-		return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeSourceVersionUnavailable, "No Git repository serves this folder."}
+		return sourceledger.Comparison{}, &refusedComparison{refused: refusal.RootWithoutRepository{}}
 	}
 	diff := sourceledger.Comparison{InRange: true, Op: wire.SourceChangeOpWrite,
 		Before: gitBlobComparisonSide(ctx, mgr, rootAbs, source.BeforeBlobOid),

@@ -89,14 +89,12 @@ func TestProviderHTTPNoticeContexts(t *testing.T) {
 			}
 			if len(tc.want) == 4 {
 				schema := catalog.cfg.UserNotices[code].ContextSchema
-				keys, ok := schema["optional"].([]any)
-				if !ok || len(keys) != len(got) || len(schema) != 1 {
+				if len(schema.Required) != 0 || len(schema.Optional) != len(got) {
 					t.Fatalf("%s schema = %#v, want all context keys optional", code, schema)
 				}
-				for _, key := range keys {
-					name, ok := key.(string)
-					if _, found := got[name]; !ok || !found {
-						t.Fatalf("%s missing or repeated field %#v", code, key)
+				for _, name := range schema.Optional {
+					if _, found := got[name]; !found {
+						t.Fatalf("%s missing or repeated field %q", code, name)
 					}
 					delete(got, name)
 				}

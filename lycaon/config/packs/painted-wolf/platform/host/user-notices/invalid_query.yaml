@@ -1,7 +1,14 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: project }
 context_schema:
-  optional:
+  required:
     - param
     - reason
-use_defaults: true
+title: This request was not valid
+message: "{{ param }} {{ reason }}."
+suggested_action: Refresh the view and try again.
+scenarios:
+  - id: default
+    vars:
+      param: limit
+      reason: must be a positive integer

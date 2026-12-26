@@ -1,6 +1,8 @@
 package sourcecontracts
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -95,6 +97,39 @@ func TestGitAmendReviewSeparatesCommitFromMovement(t *testing.T) {
 	contractfixture.RecordGitReviewMovement(t, database, p, "missing", "commit", before, strings.Repeat("f", 40), 2)
 	if code := contractfixture.RequestGitReview(t, srv, p.ID, "missing", "review", nil, nil); code != 422 {
 		t.Fatalf("missing object status %d", code)
+	}
+}
+
+// A recorded movement whose review cannot be made says whether the record, the
+// repository or the comparison is what is missing.
+func TestGitReviewNamesWhatIsMissing(t *testing.T) {
+	repo, root := contractfixture.NestedRootRepo(t)
+	_, database, withLedger := contractfixture.TestSourceLedger(t)
+	srv := contractfixture.NewTestServer(t, contractfixture.WithTestGitManager, withLedger)
+	tracked := contractfixture.CreateProjectForTest(t, srv, root)
+	untracked := contractfixture.CreateProjectForTest(t, srv, t.TempDir())
+	head := strings.TrimSpace(gittest.Run(t, repo, "rev-parse", "HEAD"))
+	absent := strings.Repeat("f", 40)
+	contractfixture.RecordGitReviewMovement(t, database, tracked, "unrecorded", "commit", head, "", 1)
+	contractfixture.RecordGitReviewMovement(t, database, tracked, "started", "commit", "", head, 2)
+	contractfixture.RecordGitReviewMovement(t, database, tracked, "lost", "commit", head, absent, 3)
+	contractfixture.RecordGitReviewMovement(t, database, untracked, "elsewhere", "commit", head, head, 1)
+	for _, tc := range []struct {
+		project, change string
+		query           url.Values
+		want            wire.ApiErrorCode
+	}{
+		{tracked.ID, "unrecorded", nil, wire.ApiErrorCodeGitMovementCommitUnrecorded},
+		{tracked.ID, "started", url.Values{"movement": {"true"}}, wire.ApiErrorCodeGitMovementCommitUnrecorded},
+		{tracked.ID, "lost", nil, wire.ApiErrorCodeGitComparisonFailed},
+		{untracked.ID, "elsewhere", nil, wire.ApiErrorCodeRootWithoutRepository},
+	} {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, contractfixture.NewAuthedRequest(http.MethodGet,
+			"/v1/projects/"+tc.project+"/source/git-changes/"+tc.change+"/review?"+tc.query.Encode(), nil))
+		if refused := contractfixture.DecodeErr(t, w); refused.Code != tc.want || w.Code != tc.want.HTTPStatus() {
+			t.Errorf("%s review = %d %s, want %s", tc.change, w.Code, refused.Code, tc.want)
+		}
 	}
 }
 

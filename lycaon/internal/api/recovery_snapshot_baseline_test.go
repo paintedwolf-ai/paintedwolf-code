@@ -2,18 +2,23 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"github.com/go-chi/chi/v5"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/iotest"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testbackup"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func writeRefusedStoreAndSnapshot(t *testing.T) (configDir, dbPath, snapshotPath string) {
@@ -72,6 +77,45 @@ func TestRestoreRecoverySnapshotRefusesACorruptSnapshot(t *testing.T) {
 	}
 }
 
+// A restore that fails for the app's own reasons must not blame the file the
+// person chose, before or after the store opens.
+func TestRestoreNamesWhatStoppedIt(t *testing.T) {
+	const archive = "/v1/backup/restore"
+	for _, tc := range []struct {
+		name   string
+		path   string
+		body   io.Reader
+		before func(t *testing.T, dataDir string)
+		want   wire.ApiErrorCode
+	}{
+		{"data folder takes no file", archive, strings.NewReader("archive"), func(t *testing.T, dataDir string) {
+			testutil.FailErr(t, "remove data folder", os.RemoveAll(dataDir))
+		}, wire.ApiErrorCodeBackupStorageFailed},
+		{"upload breaks off", archive, io.MultiReader(strings.NewReader("arch"), iotest.ErrReader(io.ErrUnexpectedEOF)), nil, wire.ApiErrorCodeBackupUploadIncomplete},
+		{"file is no backup", archive, strings.NewReader("archive"), nil, wire.ApiErrorCodeBackupInvalid},
+		{"no recovery snapshot", archive + "/recovery-snapshot", nil, nil, wire.ApiErrorCodeRecoverySnapshotNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			dbPath := filepath.Join(dataDir, "store.db")
+			testutil.FailErr(t, "write refused store", os.WriteFile(dbPath, []byte("refused"), 0o600))
+			srv := NewRecoveryServer(t.Context(), RecoveryServerOpts{APIToken: TestAPIToken, DBPath: dbPath, DataDir: dataDir})
+			if tc.before != nil {
+				tc.before(t, dataDir)
+			}
+			request := newAuthedRequest(http.MethodPost, tc.path, tc.body)
+			request.Header.Set("Content-Type", "application/zip")
+			response := httptest.NewRecorder()
+			srv.ServeHTTP(response, request)
+			var refused wire.ErrorResponse
+			testutil.FailErr(t, "decode refusal", json.Unmarshal(response.Body.Bytes(), &refused))
+			if refused.Code != tc.want || response.Code != tc.want.HTTPStatus() || refused.Title == "" || refused.SuggestedAction == "" {
+				t.Fatalf("restore = %d %+v, want %s with its notice", response.Code, refused, tc.want)
+			}
+		})
+	}
+}
+
 // The detail is the diagnostic line under Den's own copy, so replacing it with
 // that copy deletes the only statement of what actually happened.
 func TestRecoveryStateKeepsTheDiagnosticDetail(t *testing.T) {
@@ -100,9 +144,10 @@ func TestQuarantinedStoreExposesRecoveryAndRefusesRoutes(t *testing.T) {
 	server.router.Post("/v1/backup/restore", func(http.ResponseWriter, *http.Request) { reached = true })
 	response := httptest.NewRecorder()
 	server.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/v1/backup/restore", nil))
-	if response.Code < 400 || reached {
+	if reached {
 		t.Fatal("quarantined host admitted a route before shutdown")
 	}
+	assertErrorResponse(t, response, http.StatusServiceUnavailable, string(wire.ApiErrorCodeHistoryIntegrityFailed))
 	health := server.healthPayload()
 	if health.Status != "recovery" || health.RecoveryReason != "integrity_failed" {
 		t.Fatalf("health = %+v", health)

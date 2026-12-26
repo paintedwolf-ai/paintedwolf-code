@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/git"
@@ -162,7 +163,7 @@ func resolveGitCheckoutTarget(s *Handler, w http.ResponseWriter, r *http.Request
 		}
 	}
 	if !foundBase {
-		s.responses.Fail(w, wire.ApiErrorCodeGitRepoNotFound, GitRepoNotFoundMsg)
+		s.responses.Refuse(w, refusal.GitRepoNotFound{})
 		return CheckoutTarget{}, false
 	}
 
@@ -262,7 +263,7 @@ func resolveImplicitCheckoutTarget(
 			}, true
 		}
 	}
-	s.responses.Fail(w, wire.ApiErrorCodeGitRepoNotFound, GitRepoNotFoundMsg)
+	s.responses.Refuse(w, refusal.GitRepoNotFound{})
 	return CheckoutTarget{}, false
 }
 

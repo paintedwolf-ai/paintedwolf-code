@@ -49,9 +49,9 @@ function actionWithWindows(windows: string[]): CardAction {
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 describe("useActionCoverage", () => {
-  it("stops re-polling a pruned command window on source_history_not_found", async () => {
+  it("stops re-polling a pruned command window on command_observation_not_found", async () => {
     const getObservation = vi.fn().mockRejectedValue(
-      new LycaonApiError("pruned", 404, "source_history_not_found"),
+      new LycaonApiError("pruned", 404, "command_observation_not_found"),
     );
     const client = stubClient({ getProjectSourceCommandObservation: getObservation });
     const dispose = createRoot((d) => {
@@ -78,7 +78,7 @@ describe("useActionCoverage", () => {
   });
 
   it("shares terminal results across concurrent cards and remounts within one chat and client", async () => {
-    const lookup = vi.fn().mockRejectedValue(new LycaonApiError("missing", 404, "source_history_not_found"));
+    const lookup = vi.fn().mockRejectedValue(new LycaonApiError("missing", 404, "command_observation_not_found"));
     const client = stubClient({ getProjectSourceCommandObservation: lookup });
     const mount = (sessionId: string, projectId = "proj", connection = client) => createRoot((dispose) => {
       useActionCoverage(() => actionWithWindows(["missing"]), { client: connection, projectId, sessionId });
@@ -142,7 +142,7 @@ describe("useActionCoverage", () => {
     const getObservation = vi.fn(async (_projectId: string, _sessionId: string, windowId: string) => {
       if (windowId === "win-pruned") {
         prunedPolls += 1;
-        throw new LycaonApiError("pruned", 404, "source_history_not_found");
+        throw new LycaonApiError("pruned", 404, "command_observation_not_found");
       }
       livePolls += 1;
       if (livePolls === 1) {

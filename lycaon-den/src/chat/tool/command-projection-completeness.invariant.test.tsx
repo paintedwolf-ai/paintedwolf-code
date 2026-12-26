@@ -255,13 +255,13 @@ describe("I16 · projection preserves completeness", () => {
     await expect(access.read(0, controller.signal)).rejects.toThrow(/Canceled|Abort/);
   });
 
-  it("bounds requests after terminal 404 source_history_not_found across repeated invalidations while settling live windows", async () => {
+  it("bounds requests after terminal 404 command_observation_not_found across repeated invalidations while settling live windows", async () => {
     let liveCalls = 0;
     let prunedCalls = 0;
     const getObs = vi.fn(async (_projectId: string, _sessionId: string, windowId: string) => {
       if (windowId === "win-expired") {
         prunedCalls += 1;
-        throw new LycaonApiError("pruned", 404, "source_history_not_found");
+        throw new LycaonApiError("pruned", 404, "command_observation_not_found");
       }
       liveCalls += 1;
       if (liveCalls === 1) return { settling: true, coverage: [] };

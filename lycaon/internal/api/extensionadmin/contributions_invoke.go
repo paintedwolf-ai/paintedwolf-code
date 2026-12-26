@@ -92,7 +92,7 @@ func (s *Execution) invokeCommand(w http.ResponseWriter, r *http.Request, scope 
 	}
 	commandID, err := contribution.ParseID(httpio.EncodedPathID(r, "command_id"))
 	if err != nil {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "command_id", "reason": "is not a contribution id"}, "command_id is not a contribution id")
+		s.responses.InvalidField(w, "command_id", "is not a contribution id")
 		return
 	}
 
