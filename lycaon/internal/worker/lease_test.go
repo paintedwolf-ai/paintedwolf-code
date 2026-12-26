@@ -473,6 +473,17 @@ func TestUnreadableReportCannotExposeOlderAcceptance(t *testing.T) {
 	if result, _, err := latestAcceptedReport(ctx, queries, id); !db.IsDamaged(err) || result != nil {
 		t.Fatalf("latest accepted report = %+v, %v", result, err)
 	}
+	for _, raw := range []string{
+		`{"tool":"complete_leg","outcome":42,"worker_report":{}}`,
+		`{"tool":42,"outcome":"completed","worker_report":{}}`,
+		`{"tool":"complete_leg","worker_report":{}}`,
+	} {
+		_, err = q.db.ExecContext(ctx, `UPDATE messages SET tool_result_json=? WHERE id='later'`, raw)
+		testutil.FailErr(t, "damage report discriminator", err)
+		if _, accepted, err := q.AttemptsSpent(ctx, id); !db.IsDamaged(err) || accepted {
+			t.Errorf("attempts after %s: accepted=%v err=%v", raw, accepted, err)
+		}
+	}
 	_, err = q.db.ExecContext(ctx, `UPDATE messages SET tool_result_json='{"tool":"read","outcome":"completed"}' WHERE id='later'`)
 	testutil.FailErr(t, "restore unrelated tool result", err)
 	result, _, err := latestAcceptedReport(ctx, queries, id)

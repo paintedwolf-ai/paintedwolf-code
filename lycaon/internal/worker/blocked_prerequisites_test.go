@@ -45,7 +45,9 @@ func TestBlockedPrerequisitesNotifyOncePerJob(t *testing.T) {
 	}{
 		{`[]`, "rejected", 1},
 		{`{"status":"complete"}`, "merged", 1},
-		{`{"summary":42}`, "rejected", 2},
+		{`{"status":"unknown"}`, "rejected", 2},
+		{`{"status":"complete"}`, "merged", 2},
+		{`{"summary":42}`, "rejected", 3},
 	} {
 		_, err := f.db.ExecContext(ctx, `UPDATE worker_jobs SET scope_json='{"mode":"write"}', result_json=?, merge_status=? WHERE id='latest'`, step.result, step.status)
 		testutil.FailErr(t, "set latest state", err)
