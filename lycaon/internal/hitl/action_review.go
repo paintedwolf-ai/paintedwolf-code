@@ -96,8 +96,6 @@ func ShowAction(action ProposedAction) ShownAction {
 func (inv ActionInvocation) shownPath(i int, target NativePathTarget) string {
 	if target.Change.ChangesEntry() {
 		return fspath.EntryPath(target.Path)
-	case FileRead, FileContent, FileMetadata, FileStaging, FileNamed:
-		return inv.PhysicalFile(i, target.Path)
 	}
 	return inv.PhysicalFile(i, target.Path)
 }
