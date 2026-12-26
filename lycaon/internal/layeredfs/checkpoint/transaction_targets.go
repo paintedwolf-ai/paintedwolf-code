@@ -335,6 +335,10 @@ func (txn *Transaction) planTarget(images map[layeredfs.QualifiedPath]targetImag
 			return fmt.Errorf("checkpoint: invalid hard-link source")
 		}
 		var found bool
+		if txn.hardLinks == nil {
+			txn.hardLinks = make(map[layeredfs.QualifiedPath]layeredfs.QualifiedPath)
+		}
+		txn.hardLinks[ch.Path] = *ch.HardLinkSource
 		next, found = images[*ch.HardLinkSource]
 		if !found {
 			var err error

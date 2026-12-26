@@ -52,7 +52,7 @@ func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeRepo
 		}
 	}
 	revision, rootDigest := invocation.SourceRevisionForRoot(task.WorkspaceRoot)
-	entries, inspectErr := session.InspectOverlayChangedEntries(ctx, &task, nil, "")
+	inspection, inspectErr := session.InspectOverlayChanges(ctx, &task, nil, "")
 	var suggested []string
 	if paths := task.EffectiveScope().Paths; len(paths) > 0 {
 		suggested = paths
@@ -61,7 +61,7 @@ func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeRepo
 	}
 	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(
 		childMessages,
-		entries,
+		inspection.Entries,
 		suggested,
 		workercompletion.SourceRevision{Revision: revision, RootDigest: rootDigest},
 	)

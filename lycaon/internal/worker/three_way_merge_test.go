@@ -185,7 +185,7 @@ func TestAssessPromoteSafeWithPrimaryContentBaselineDespiteOverlayMtime(t *testi
 		WorkspaceBaselinePath: raw,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
-	assessment, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess", task, []string{"f.go"})
+	assessment, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess", task, nil, []string{"f.go"})
 	testutil.FailErr(t, "AssessPromotePaths3Way", err)
 	if len(assessment.CleanPaths) != 1 || assessment.CleanPaths[0] != "f.go" {
 		t.Fatalf("expected safe merge with content baseline: %+v", assessment)
@@ -220,7 +220,7 @@ func TestAssessPromotePaths3WayDetectsDeletedBranchFile(t *testing.T) {
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 
-	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, []string{"main.go"})
+	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, "sess-1", task, nil, []string{"main.go"})
 	testutil.FailErr(t, "assess deletion", err)
 	if len(got.DeletedPaths) != 1 || got.DeletedPaths[0] != "main.go" {
 		t.Fatalf("DeletedPaths=%v want [main.go]", got.DeletedPaths)

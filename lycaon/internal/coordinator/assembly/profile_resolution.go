@@ -12,7 +12,7 @@ import (
 
 func cloneImplementSessionState(state surface.ImplementSessionState) surface.ImplementSessionState {
 	state.PendingOverlayIDs = slices.Clone(state.PendingOverlayIDs)
-	state.PendingOverlayPaths = slices.Clone(state.PendingOverlayPaths)
+	state.DeliveredJobIDs = slices.Clone(state.DeliveredJobIDs)
 	return state
 }
 

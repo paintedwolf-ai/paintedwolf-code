@@ -25,19 +25,7 @@ func (m *Service) MergePlan() func(ctx context.Context, sessionID string, tasks 
 			slog.WarnContext(ctx, "name results for the merge plan", "session_id", sessionID, "error", err)
 			return nil
 		}
-		plan := overlayplan.Build(sessionID, tasks, func(sid, jobID string) (overlayplan.PreviewSnapshot, bool) {
-			order, after, blocked, clean, conflict, ok := m.OverlayPreviewSnapshot(sid, jobID)
-			if !ok {
-				return overlayplan.PreviewSnapshot{}, false
-			}
-			return overlayplan.PreviewSnapshot{
-				PromoteOrder:  order,
-				PromoteAfter:  after,
-				BlockedBy:     blocked,
-				CleanPaths:    clean,
-				ConflictPaths: conflict,
-			}, true
-		}, latest)
+		plan := overlayplan.Build(sessionID, tasks, m.OverlayPreviewSnapshot, latest)
 		if plan.PendingCount == 0 {
 			return nil
 		}

@@ -71,9 +71,9 @@ func (r *Runtime) workerReportInput(ctx context.Context, task *wire.WorkerTask, 
 	}
 	projectRoots := manager.Workspace.ProjectRoots(ctx, task.ProjectID)
 	var workspaceChanges *workercompletion.WorkspaceChangeObservation
-	if session.OverlayWorkspaceAvailable(task) {
+	if task.WorkspaceRoot != "" {
 		changed, changeErr := session.InspectOverlayChanges(ctx, task, projectRoots, "")
-		workspaceChanges = &workercompletion.WorkspaceChangeObservation{Paths: changed, Err: changeErr}
+		workspaceChanges = &workercompletion.WorkspaceChangeObservation{Paths: changed.Paths, Err: changeErr}
 	}
 	bounds, err := manager.Workers.WorkerSummaryFinalizeOpts(ctx, child)
 	if err != nil {

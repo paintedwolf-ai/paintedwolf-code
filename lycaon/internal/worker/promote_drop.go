@@ -1,13 +1,10 @@
 package worker
 
 import (
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/layeredfs"
-	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -37,14 +34,13 @@ func expandResolutionDropFolders(resolutions []api.WorkerPromoteResolution, allo
 			nonDrops = append(nonDrops, res)
 			continue
 		}
-		clean := strings.TrimSuffix(filepath.ToSlash(filepath.Clean(p)), "/")
-		if clean == "" || clean == "." {
+		if p == "." {
 			continue
 		}
-		if _, ok := allowed[clean]; ok {
-			droppedSet[clean] = struct{}{}
+		if _, ok := allowed[p]; ok {
+			droppedSet[p] = struct{}{}
 		}
-		prefix := clean + "/"
+		prefix := p + "/"
 		idx := sort.SearchStrings(allowedSorted, prefix)
 		for i := idx; i < len(allowedSorted) && strings.HasPrefix(allowedSorted[i], prefix); i++ {
 			droppedSet[allowedSorted[i]] = struct{}{}
@@ -78,12 +74,15 @@ func closeDroppedDirectories(
 	rawResolutions []api.WorkerPromoteResolution,
 	expandedResolutions []api.WorkerPromoteResolution,
 	allowed map[string]struct{},
-) []api.WorkerPromoteResolution {
+) ([]api.WorkerPromoteResolution, error) {
 	if (len(rawResolutions) == 0 && len(expandedResolutions) == 0) || len(allowed) == 0 {
-		return expandedResolutions
+		return expandedResolutions, nil
 	}
-	dirKinds := promoteDirectoryEntries(work, allowed)
-	return closeDroppedDirectoriesWithKinds(dirKinds, rawResolutions, expandedResolutions, allowed)
+	dirKinds, err := promoteDirectoryEntries(work, allowed)
+	if err != nil {
+		return nil, err
+	}
+	return closeDroppedDirectoriesWithKinds(dirKinds, rawResolutions, expandedResolutions, allowed), nil
 }
 
 func closeDroppedDirectoriesWithKinds(
@@ -112,7 +111,7 @@ func closeDroppedDirectoriesWithKinds(
 		if api.WorkerPromoteResolutionAction(strings.TrimSpace(string(res.Action))) != api.WorkerPromoteResolutionActionDrop {
 			continue
 		}
-		clean := strings.TrimSuffix(filepath.ToSlash(filepath.Clean(strings.TrimSpace(res.Path))), "/")
+		clean := res.Path
 		if clean == "" || clean == "." {
 			continue
 		}
@@ -188,45 +187,51 @@ func slashParent(p string) string {
 	return p[:idx]
 }
 
-func promoteDirectoryEntries(work promoteWork, allowed map[string]struct{}) map[string]promoteDirEntryKind {
-	if work.task == nil {
-		return nil
-	}
+func promoteDirectoryEntries(work promoteWork, allowed map[string]struct{}) (map[string]promoteDirEntryKind, error) {
 	out := map[string]promoteDirEntryKind{}
-	if _, manifest, hasCheckpoint, err := session.OpenTaskCheckpointStore(work.task, work.checkpointID); err == nil && hasCheckpoint {
-		for _, entry := range manifest.Entries {
-			rel := session.QualifyCheckpointPath(entry.Path, work.roots)
-			if _, ok := allowed[rel]; !ok {
-				continue
-			}
-			if !entry.Deleted && entry.Kind == layeredfs.EntryDirectory {
-				out[rel] = promoteDirPresent
+	if work.inspection.CheckpointID != "" {
+		for _, e := range work.inspection.Entries {
+			if _, ok := allowed[e.Path]; ok && !e.Deleted && e.Kind == workercompletion.ChangedEntryKindDirectory {
+				out[e.Path] = promoteDirPresent
 			}
 		}
-		return out
+		return out, nil
 	}
 	promote := PromoteRootsForTask(work.task, work.roots)
 	for p := range allowed {
 		identity, err := promote.locateIdentity(work.task, p)
 		if err != nil {
+			return nil, err
+		}
+		dir, err := branchAbsFor(promote, identity.RootID, ".")
+		if err != nil {
+			return nil, err
+		}
+		_, branch, err := readPromotionEntry(dir, identity.ScopeRel, entryKind)
+		if err != nil {
+			return nil, err
+		}
+		if branch.mode.IsDir() {
+			out[p] = promoteDirPresent
 			continue
 		}
-		bInfo, bErr := os.Lstat(identity.Branch)
-		if bErr == nil {
-			if bInfo.IsDir() {
-				out[p] = promoteDirPresent
-			} else if pInfo, pErr := os.Lstat(identity.Primary); pErr == nil && pInfo.IsDir() {
-				out[p] = promoteDirReplaced
-			}
-			continue
+		dir, err = promote.primaryRootAt(work.task, identity)
+		if err != nil {
+			return nil, err
 		}
-		if os.IsNotExist(bErr) {
-			if pInfo, pErr := os.Lstat(identity.Primary); pErr == nil && pInfo.IsDir() {
+		_, primary, err := readPromotionEntry(dir, identity.ScopeRel, entryKind)
+		if err != nil {
+			return nil, err
+		}
+		if primary.mode.IsDir() {
+			if !branch.exists {
 				out[p] = promoteDirDeleted
+			} else {
+				out[p] = promoteDirReplaced
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 func partitionPromoteResolutions(validated []string, resolutionByPath map[string]api.WorkerPromoteResolution) (applied, dropped []string) {

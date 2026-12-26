@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -36,6 +37,10 @@ func (s *MergeService) reclaimOrphanedApply(ctx context.Context, task *api.Worke
 	if s.Store == nil {
 		return false, fmt.Errorf("recover interrupted promote: merge store not configured")
 	}
+	roots, err := workspace.LoadBranchRoots(task.WorkspaceRoot)
+	if err != nil {
+		return false, err
+	}
 	token, ok, err := s.Store.ReclaimExpiredMergeApply(ctx, jobID)
 	if err != nil {
 		return false, err
@@ -43,7 +48,7 @@ func (s *MergeService) reclaimOrphanedApply(ctx context.Context, task *api.Worke
 	if !ok {
 		return false, nil
 	}
-	roots := s.taskRootRefs(ctx, task)
+
 	promote := PromoteRootsForTask(task, roots)
 	if _, err := recoverPromoteTransaction(ctx, s.hostDataDirFor(task), jobID, promote, task); err != nil {
 		return true, fmt.Errorf("recover interrupted promote: %w", err)

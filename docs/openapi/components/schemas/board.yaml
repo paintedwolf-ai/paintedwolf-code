@@ -538,6 +538,9 @@ components:
           type: array
           items:
             type: string
+        unknown_overlap:
+          $ref: worker.yaml#/components/schemas/WorkerUnknownOverlap
+          x-go-pointer: true
         promote_order:
           $ref: worker.yaml#/components/schemas/WorkerPromoteOrderKind
         promote_after:

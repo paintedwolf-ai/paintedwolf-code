@@ -316,37 +316,59 @@ func checkpointManifestExists(storeDir, checkpointID string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// branchCheckpointStoreDir names the store holding checkpointID for branchRoot: the store the branch
-// recorded, or the recovery store beside its worker branches when a restore moved the data folder.
-func branchCheckpointStoreDir(branchRoot string, meta JobMeta, checkpointID string) string {
-	if checkpointManifestExists(meta.CheckpointStoreDir, checkpointID) {
-		return meta.CheckpointStoreDir
-	}
+// branchCheckpointStoreDir names the recorded store, or the one beside
+// the worker branches after a restore. A failed stat must not select another store.
+func branchCheckpointStoreDir(branchRoot string, meta JobMeta, checkpointID string) (string, error) {
 	stateRoot := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Clean(branchRoot))))
 	beside := filepath.Join(enginepaths.WorkerRecoveryRootUnder(stateRoot), "checkpoints")
-	if checkpointManifestExists(beside, checkpointID) {
-		return beside
+	for _, dir := range []string{meta.CheckpointStoreDir, beside} {
+		if strings.TrimSpace(dir) == "" {
+			continue
+		}
+		path := filepath.Join(dir, "checkpoints", checkpointID, "manifest.json")
+		info, err := os.Stat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if !info.Mode().IsRegular() {
+			return "", fmt.Errorf("checkpoint manifest %q is not a file", path)
+		}
+		return dir, nil
 	}
-	return ""
+	return "", nil
 }
 
-// BranchCheckpoint names the store and checkpoint a branch last published.
-func BranchCheckpoint(branchRoot string) (storeDir, checkpointID string, ok bool) {
+// ReadBranchCheckpoint distinguishes a branch without a publication from
+// an unreadable record. A missing manifest stays named so opening it fails.
+func ReadBranchCheckpoint(branchRoot string) (storeDir, checkpointID string, err error) {
 	clean := strings.TrimSpace(branchRoot)
 	if clean == "" {
-		return "", "", false
+		return "", "", nil
 	}
-	clean = filepath.Clean(clean)
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(clean)))
 	if err != nil || meta.LastPublishedCheckpointID == "" {
-		return "", "", false
+		return "", "", err
 	}
-	storeDir = branchCheckpointStoreDir(clean, meta, meta.LastPublishedCheckpointID)
+	storeDir, err = branchCheckpointStoreDir(clean, meta, meta.LastPublishedCheckpointID)
+	if err != nil {
+		return "", "", err
+	}
 	if storeDir == "" {
-		// A recorded checkpoint that is gone stays named, so loading it fails instead of finding none.
 		storeDir = meta.CheckpointStoreDir
+		if storeDir == "" {
+			return "", "", fmt.Errorf("checkpoint %q has no store", meta.LastPublishedCheckpointID)
+		}
 	}
-	return storeDir, meta.LastPublishedCheckpointID, storeDir != ""
+	return storeDir, meta.LastPublishedCheckpointID, nil
+}
+
+// BranchCheckpoint reports whether the branch has a known published checkpoint.
+func BranchCheckpoint(branchRoot string) (storeDir, checkpointID string, ok bool) {
+	dir, id, err := ReadBranchCheckpoint(branchRoot)
+	return dir, id, err == nil && id != ""
 }
 
 // privateGitSnapshot captures each root's private refs and exports the objects those refs add, beside

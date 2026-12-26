@@ -70,6 +70,7 @@ type Transaction struct {
 	targets       *promotionTargets
 	journal       transactionJournal
 	index         map[layeredfs.QualifiedPath]int
+	hardLinks     map[layeredfs.QualifiedPath]layeredfs.QualifiedPath
 	keepOriginals bool
 	closed        bool
 

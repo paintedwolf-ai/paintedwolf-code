@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -207,8 +208,8 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 	// Host-observed changed paths must match the independent outside diff verbatim.
 	inspected, err := session.InspectOverlayChanges(ctx, task, nil, "")
 	testutil.FailErr(t, "InspectOverlayChanges", err)
-	sort.Strings(inspected)
-	if !reflect.DeepEqual(inspected, wantPaths) {
+	sort.Strings(inspected.Paths)
+	if !reflect.DeepEqual(inspected.Paths, wantPaths) {
 		t.Fatalf("InspectOverlayChanges = %v, want outside diff %v", inspected, wantPaths)
 	}
 
@@ -239,7 +240,7 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 	beforeHash := overlayHashTree(t, f.primary)
 	missingBaselineTask := *task
 	missingBaselineTask.WorkspaceBaselinePath = ""
-	if _, err := AssessPromotePaths3Way(ctx, f.merge, f.parent, &missingBaselineTask, []string{"edit.go"}); err == nil {
+	if _, err := AssessPromotePaths3Way(ctx, f.merge, f.parent, &missingBaselineTask, nil, []string{"edit.go"}); err == nil {
 		t.Fatal("AssessPromotePaths3Way accepted absent baseline")
 	}
 
@@ -247,7 +248,7 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 	testutil.FailErr(t, "write corrupt baseline", os.WriteFile(corruptBaseline, []byte("not-a-sqlite-manifest"), 0o600))
 	unreadableBaselineTask := *task
 	unreadableBaselineTask.WorkspaceBaselinePath = corruptBaseline
-	if _, err := AssessPromotePaths3Way(ctx, f.merge, f.parent, &unreadableBaselineTask, []string{"edit.go"}); err == nil {
+	if _, err := AssessPromotePaths3Way(ctx, f.merge, f.parent, &unreadableBaselineTask, nil, []string{"edit.go"}); err == nil {
 		t.Fatal("AssessPromotePaths3Way accepted unreadable baseline")
 	}
 	// Work remains pending and primary tree is untouched.
@@ -836,4 +837,129 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 			t.Fatalf("primary tree after resolved sequence = %s, want %s", got, want)
 		}
 	})
+}
+
+func TestPromotionAdviceAgainstLanding(t *testing.T) {
+	const path = "shared.txt"
+	type edit struct{ id, base, result string }
+	own := edit{"a", "base", "mine"}
+	restore := edit{"c", "now", "base"}
+	rival := edit{"b", "now", "rival"}
+	for _, tc := range []struct {
+		name, project string
+		changes       []edit
+		want          api.WorkerPromoteOrderKind
+	}{
+		{"one", "base", []edit{own}, ""},
+		{"restores_base", "now", []edit{own, restore}, api.WorkerPromoteOrderCleanAfter},
+		{"both_replace", "now", []edit{rival, restore}, api.WorkerPromoteOrderCleanIfFirst},
+		{"commute", "head\nmiddle\nend", []edit{{"a", "head\nmiddle\nend", "mine\nmiddle\nend"}, {"b", "head\nmiddle\nend", "head\nmiddle\ntheirs"}}, api.WorkerPromoteOrderIndependent},
+		{"only_last_restores_base", "now", []edit{own, rival, restore}, api.WorkerPromoteOrderSequential},
+		{"three_clean_alone", "now", []edit{{"a", "now", "mine"}, rival, restore}, api.WorkerPromoteOrderSequential},
+		{"cannot_read_text", "now", []edit{own, {"b", "now", "\x00\x01\x00"}}, api.WorkerPromoteOrderSequential},
+		{"both_conflict", "now", []edit{own, {"b", "base", "theirs"}}, api.WorkerPromoteOrderSequential},
+		{"no_change_to_primary", "now", []edit{own, {"b", "base", "now"}, restore}, api.WorkerPromoteOrderSequential},
+	} {
+		orders := [][]int{{0}}
+		if len(tc.changes) == 2 {
+			orders = [][]int{{0, 1}, {1, 0}}
+		}
+		if len(tc.changes) == 3 {
+			orders = [][]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}}
+		}
+		for _, order := range orders {
+			var steps []string
+			for _, i := range order {
+				steps = append(steps, tc.changes[i].id)
+			}
+			t.Run(tc.name+"/"+strings.Join(steps, "-"), func(t *testing.T) {
+				ctx := t.Context()
+				files := func(s string) map[string][]byte { return map[string][]byte{path: []byte(s + "\n")} }
+				f := overlayNewSQLFixture(t, nil)
+				for _, e := range tc.changes {
+					overlayWriteFiles(t, f.primary, files(e.base))
+					f.seedPendingWorker(t, e.id, []string{path}, files(e.result), nil)
+				}
+				overlayWriteFiles(t, f.primary, files(tc.project))
+				f.merge.Sessions = overlayPendingSessionLister{queue: f.svcs.Queue, ids: steps}
+				first := tc.changes[0].id
+				advice, err := f.merge.previewForSession(ctx, f.parent, first, "summary", nil)
+				testutil.FailErr(t, "preview first worker", err)
+				got := advice.PromoteOrder
+				if len(advice.PathStatus) == 1 && got == "" {
+					got = advice.PathStatus[0].PromoteOrder
+				}
+				if got != tc.want {
+					t.Errorf("order %q, want %q, paths %+v", got, tc.want, advice.PathStatus)
+				}
+				switch tc.want {
+				case api.WorkerPromoteOrderCleanAfter:
+					if !slices.Equal(advice.PromoteAfter, []string{restore.id}) {
+						t.Errorf("promote after %v", advice.PromoteAfter)
+					}
+				case api.WorkerPromoteOrderCleanIfFirst:
+					if !slices.Equal(advice.BlockedBy, []string{restore.id}) {
+						t.Errorf("blocked by %v", advice.BlockedBy)
+					}
+				case "", api.WorkerPromoteOrderSequential, api.WorkerPromoteOrderIndependent, api.WorkerPromoteOrderUnknown:
+					if len(advice.PromoteAfter)+len(advice.BlockedBy) > 0 {
+						t.Errorf("order %q implies unexpected direction: after %v blocked by %v", tc.want, advice.PromoteAfter, advice.BlockedBy)
+					}
+				}
+				for step, id := range steps {
+					before, err := os.ReadFile(filepath.Join(f.primary, path))
+					testutil.FailErr(t, "read before promotion", err)
+					out, err := f.merge.PromoteOverlay(ctx, f.parent, id, api.PromoteOverlayInput{})
+					if err != nil {
+						overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
+						after, err := os.ReadFile(filepath.Join(f.primary, path))
+						testutil.FailErr(t, "read after conflict", err)
+						if string(before) != string(after) {
+							t.Fatal("conflict changed primary")
+						}
+						advisedAfter := got == api.WorkerPromoteOrderCleanAfter && slices.Contains(steps[:step], restore.id)
+						advisedFirst := got == api.WorkerPromoteOrderCleanIfFirst && step == 0
+						if got == api.WorkerPromoteOrderIndependent || id == first && (advisedAfter || advisedFirst) {
+							t.Errorf("advised landing failed at %s", id)
+						}
+						continue
+					}
+					if out.Status != api.WorkerMergeStatusMerged {
+						t.Fatalf("%s status %q", id, out.Status)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestPreviewDirectionCoversOnlySelectedPaths(t *testing.T) {
+	ctx := t.Context()
+	files := func(x, y string) map[string][]byte {
+		return map[string][]byte{"x.txt": []byte(x + "\n"), "y.txt": []byte(y + "\n")}
+	}
+	f := overlayNewSQLFixture(t, files("now", "base"))
+	paths := []string{"x.txt", "y.txt"}
+	f.seedPendingWorker(t, "a", paths, files("mine", "mine"), nil)
+	overlayWriteFiles(t, f.primary, files("now", "now"))
+	f.seedPendingWorker(t, "b", paths, files("rival", "base"), nil)
+	roster := overlayPendingSessionLister{queue: f.svcs.Queue, ids: []string{"a", "b"}}
+	f.merge.Sessions = roster
+	for _, tc := range []struct {
+		selection []string
+		want      api.WorkerPromoteOrderKind
+	}{
+		{paths[:1], api.WorkerPromoteOrderCleanIfFirst},
+		{paths[1:], api.WorkerPromoteOrderCleanAfter},
+		{nil, api.WorkerPromoteOrderSequential},
+	} {
+		preview, err := f.merge.PreviewForSession(ctx, f.parent, "a", "summary", tc.selection)
+		testutil.FailErr(t, "preview selected paths", err)
+		if preview.PromoteOrder != tc.want {
+			t.Fatalf("%v got %q want %q", tc.selection, preview.PromoteOrder, tc.want)
+		}
+		if len(tc.selection) == 0 && len(preview.BlockedBy)+len(preview.PromoteAfter) > 0 {
+			t.Fatalf("opposite directions survived: before %v after %v", preview.BlockedBy, preview.PromoteAfter)
+		}
+	}
 }

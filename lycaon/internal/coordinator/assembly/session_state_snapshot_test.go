@@ -17,27 +17,27 @@ func TestPromptSurfaceSessionStateSnapshotOwnership(t *testing.T) {
 
 	// Seeded state must be isolated from caller mutations before and after stamping.
 	seeded := surface.ImplementSessionState{
-		PendingOverlayIDs:   []string{"job-1", "job-2"},
-		PendingOverlayPaths: []string{"a.go", "b.go"},
-		BatchSeq:            3,
+		PendingOverlayIDs: []string{"job-1", "job-2"},
+		DeliveredJobIDs:   []string{"result-a", "result-b"},
+		BatchSeq:          3,
 	}
 	ps := &promptSurface{}
 	ps.seedState(&seeded)
 
 	seeded.PendingOverlayIDs[0] = "caller-mutated"
-	seeded.PendingOverlayPaths[0] = "caller-mutated.go"
+	seeded.DeliveredJobIDs[0] = "caller-mutated-result"
 
 	got1 := ps.sessionState(t.Context(), sess)
 	if !slices.Equal(got1.PendingOverlayIDs, []string{"job-1", "job-2"}) {
 		t.Fatalf("seeded PendingOverlayIDs corrupted by caller mutation: %v", got1.PendingOverlayIDs)
 	}
-	if !slices.Equal(got1.PendingOverlayPaths, []string{"a.go", "b.go"}) {
-		t.Fatalf("seeded PendingOverlayPaths corrupted by caller mutation: %v", got1.PendingOverlayPaths)
+	if !slices.Equal(got1.DeliveredJobIDs, []string{"result-a", "result-b"}) {
+		t.Fatalf("seeded DeliveredJobIDs corrupted by caller mutation: %v", got1.DeliveredJobIDs)
 	}
 
 	// Mutating a returned snapshot must not corrupt the cached reading.
 	got1.PendingOverlayIDs[0] = "consumer-mutated"
-	got1.PendingOverlayPaths[0] = "consumer-mutated.go"
+	got1.DeliveredJobIDs[0] = "consumer-mutated-result"
 
 	var stamped inject.CoordinatorTurnFrame
 	ps.stampCurrentState(&stamped)
@@ -48,27 +48,27 @@ func TestPromptSurfaceSessionStateSnapshotOwnership(t *testing.T) {
 		t.Fatalf("stamped PendingOverlayIDs corrupted: %v", stamped.SessionState.PendingOverlayIDs)
 	}
 	stamped.SessionState.PendingOverlayIDs[1] = "frame-mutated"
-	stamped.SessionState.PendingOverlayPaths[1] = "frame-mutated.go"
+	stamped.SessionState.DeliveredJobIDs[1] = "frame-mutated-result"
 
 	got2 := ps.sessionState(t.Context(), sess)
 	if !slices.Equal(got2.PendingOverlayIDs, []string{"job-1", "job-2"}) {
 		t.Fatalf("cached PendingOverlayIDs corrupted by frame mutation: %v", got2.PendingOverlayIDs)
 	}
-	if !slices.Equal(got2.PendingOverlayPaths, []string{"a.go", "b.go"}) {
-		t.Fatalf("cached PendingOverlayPaths corrupted by frame mutation: %v", got2.PendingOverlayPaths)
+	if !slices.Equal(got2.DeliveredJobIDs, []string{"result-a", "result-b"}) {
+		t.Fatalf("cached DeliveredJobIDs corrupted by frame mutation: %v", got2.DeliveredJobIDs)
 	}
 
 	// Lazily loaded readings must also be isolated from source and consumer mutations.
 	sourceIDs := []string{"job-9"}
-	sourcePaths := []string{"z.go"}
+	delivered := []string{"result-z"}
 	calls := 0
 	ps.invalidateState()
 	ps.deps.ImplementSessionState = func(context.Context, *api.Session) surface.ImplementSessionState {
 		calls++
 		return surface.ImplementSessionState{
-			PendingOverlayIDs:   sourceIDs,
-			PendingOverlayPaths: sourcePaths,
-			BatchSeq:            9,
+			PendingOverlayIDs: sourceIDs,
+			DeliveredJobIDs:   delivered,
+			BatchSeq:          9,
 		}
 	}
 
@@ -78,7 +78,7 @@ func TestPromptSurfaceSessionStateSnapshotOwnership(t *testing.T) {
 		t.Fatalf("ImplementSessionState calls = %d, want 1", calls)
 	}
 	sourceIDs[0] = "source-mutated"
-	sourcePaths[0] = "source-mutated.go"
+	delivered[0] = "source-mutated-result"
 	stampedLazy.SessionState.PendingOverlayIDs[0] = "lazy-frame-mutated"
 
 	got3 := ps.sessionState(t.Context(), sess)
@@ -88,7 +88,7 @@ func TestPromptSurfaceSessionStateSnapshotOwnership(t *testing.T) {
 	if !slices.Equal(got3.PendingOverlayIDs, []string{"job-9"}) {
 		t.Fatalf("lazy PendingOverlayIDs corrupted: %v", got3.PendingOverlayIDs)
 	}
-	if !slices.Equal(got3.PendingOverlayPaths, []string{"z.go"}) {
-		t.Fatalf("lazy PendingOverlayPaths corrupted: %v", got3.PendingOverlayPaths)
+	if !slices.Equal(got3.DeliveredJobIDs, []string{"result-z"}) {
+		t.Fatalf("lazy DeliveredJobIDs corrupted: %v", got3.DeliveredJobIDs)
 	}
 }

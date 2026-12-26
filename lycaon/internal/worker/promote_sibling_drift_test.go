@@ -64,7 +64,7 @@ func TestPromoteExcludesUnchangedSiblingPath(t *testing.T) {
 		t.Fatalf("ChangedPaths = %v, want [space_pacifism/main.py]", report.ChangedPaths)
 	}
 
-	assessment, err := AssessPromotePaths3Way(ctx, nil, "sess", task, report.ChangedPaths)
+	assessment, err := AssessPromotePaths3Way(ctx, nil, "sess", task, nil, report.ChangedPaths)
 	testutil.FailErr(t, "AssessPromotePaths3Way", err)
 	if len(assessment.Conflicts) != 0 {
 		t.Fatalf("expected no conflicts, got %+v", assessment.Conflicts)

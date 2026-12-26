@@ -12,11 +12,12 @@ import (
 
 // PreviewSnapshot is overlay-level fields from the latest preview_overlay / promote_overlay.
 type PreviewSnapshot struct {
-	PromoteOrder  api.WorkerPromoteOrderKind
-	PromoteAfter  []string
-	BlockedBy     []string
-	CleanPaths    []string
-	ConflictPaths []string
+	UnknownOverlap *api.WorkerUnknownOverlap
+	PromoteOrder   api.WorkerPromoteOrderKind
+	PromoteAfter   []string
+	BlockedBy      []string
+	CleanPaths     []string
+	ConflictPaths  []string
 }
 
 // LatestResult names a job whose result is its worker's latest.
@@ -85,6 +86,7 @@ func Build(
 		}
 		if snap, ok := preview(sessionID, task.ID); ok {
 			entry.PromoteOrder = snap.PromoteOrder
+			entry.UnknownOverlap = snap.UnknownOverlap.Clone()
 			entry.PromoteAfter = handles(snap.PromoteAfter)
 			entry.BlockedBy = handles(snap.BlockedBy)
 			entry.ConflictPaths = append([]string(nil), snap.ConflictPaths...)
@@ -185,6 +187,9 @@ func promoteSequence(
 		inDegree[id] = 0
 	}
 	for _, entry := range entries {
+		if entry.PromoteOrder == api.WorkerPromoteOrderUnknown {
+			return nil
+		}
 		for _, sibling := range entry.BlockedBy {
 			sibling = strings.TrimSpace(sibling)
 			if sibling == "" {

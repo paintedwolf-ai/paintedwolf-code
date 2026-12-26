@@ -333,6 +333,24 @@ components:
       - conflict
       - applied
       - dropped
+    WorkerUnknownOverlap:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: Pending workers whose changes could not be compared with this result.
+      properties:
+        workers:
+          type: array
+          items:
+            type: string
+        workers_omitted:
+          type: integer
+          minimum: 0
+          description: Worker names in the full result that were left out of this summary.
+        unnamed_count:
+          type: integer
+          minimum: 0
+          description: Results with no recorded worker name.
     WorkerPromoteOrderKind:
       type: string
       description: |
@@ -341,11 +359,13 @@ components:
         sequential — shares paths with siblings; promote one at a time and re-preview.
         clean_if_first — clean now but conflicts if listed siblings land first.
         clean_after — not clean now; becomes clean after listed siblings promote.
+        unknown — changes from one or more pending workers could not be compared.
       enum:
       - independent
       - sequential
       - clean_if_first
       - clean_after
+      - unknown
     WorkerPromoteConflictTier:
       type: string
       description: |
@@ -1085,6 +1105,9 @@ components:
           type: array
           items:
             $ref: worker.yaml#/components/schemas/WorkerPromotePathStatus
+        unknown_overlap:
+          $ref: worker.yaml#/components/schemas/WorkerUnknownOverlap
+          x-go-pointer: true
         overlap_overlay_ids:
           type: array
           items:

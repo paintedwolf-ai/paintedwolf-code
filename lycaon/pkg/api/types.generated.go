@@ -6853,12 +6853,13 @@ type OverlayMergePlanEntry struct {
 	// Handle of the result.
 	OverlayID string `json:"overlay_id"`
 	// Name of the worker that delivered it.
-	Worker        string                 `json:"worker"`
-	AgentType     string                 `json:"agent_type,omitempty"`
-	ChangedPaths  []string               `json:"changed_paths,omitempty"`
-	CleanPaths    []string               `json:"clean_paths,omitempty"`
-	ConflictPaths []string               `json:"conflict_paths,omitempty"`
-	PromoteOrder  WorkerPromoteOrderKind `json:"promote_order,omitempty"`
+	Worker         string                 `json:"worker"`
+	AgentType      string                 `json:"agent_type,omitempty"`
+	ChangedPaths   []string               `json:"changed_paths,omitempty"`
+	CleanPaths     []string               `json:"clean_paths,omitempty"`
+	ConflictPaths  []string               `json:"conflict_paths,omitempty"`
+	UnknownOverlap *WorkerUnknownOverlap  `json:"unknown_overlap,omitempty"`
+	PromoteOrder   WorkerPromoteOrderKind `json:"promote_order,omitempty"`
 	// Handles of results that must land before this one is clean.
 	PromoteAfter []string `json:"promote_after,omitempty"`
 	// Handles of results this one must land before.
@@ -13441,6 +13442,15 @@ type WorkerSummaryMeta struct {
 	DecisionRequest *WorkerDecisionRequest `json:"decision_request,omitempty"`
 	// Structured worker completion block.
 	Envelope string `json:"envelope"`
+}
+
+// WorkerUnknownOverlap Pending workers whose changes could not be compared with this result.
+type WorkerUnknownOverlap struct {
+	Workers []string `json:"workers,omitempty"`
+	// Worker names in the full result that were left out of this summary.
+	WorkersOmitted int `json:"workers_omitted,omitempty"`
+	// Results with no recorded worker name.
+	UnnamedCount int `json:"unnamed_count,omitempty"`
 }
 
 // WorkerWorkspaceChangeSummary Summary of changed and deleted files in a disclosed worker workspace.

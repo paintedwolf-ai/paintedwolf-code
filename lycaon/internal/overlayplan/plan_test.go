@@ -197,3 +197,13 @@ func TestMergePlanCoversEachWorkersLatestResult(t *testing.T) {
 		t.Fatalf("sequence = %v", plan.PromoteSequence)
 	}
 }
+
+func TestMergePlanDoesNotOrderUnknownOverlaps(t *testing.T) {
+	task := api.WorkerTask{ID: "job", ParentSessionID: "parent", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending}
+	plan := overlayplan.Build("parent", []api.WorkerTask{task}, func(string, string) (overlayplan.PreviewSnapshot, bool) {
+		return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderUnknown, UnknownOverlap: &api.WorkerUnknownOverlap{Workers: []string{"editor"}}}, true
+	}, map[string]overlayplan.LatestResult{"job": {Worker: "builder", Handle: "r1"}})
+	if len(plan.PromoteSequence) != 0 || len(plan.Entries) != 1 || plan.Entries[0].UnknownOverlap == nil || !slices.Equal(plan.Entries[0].UnknownOverlap.Workers, []string{"editor"}) {
+		t.Fatalf("plan %+v", plan)
+	}
+}

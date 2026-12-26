@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -56,9 +57,11 @@ func TestOverlayChangedPathsAndDivergenceFromPublishedCheckpoint(t *testing.T) {
 	if !session.OverlayAwaitingPromote(t.Context(), task) {
 		t.Fatal("expected OverlayAwaitingPromote true for published checkpoint")
 	}
-	changed := session.OverlayWorkspaceChangedPaths(t.Context(), task, nil, "")
+	inspection, inspectErr := session.InspectOverlayChanges(t.Context(), task, nil, "")
+	testutil.FailErr(t, "inspect overlay", inspectErr)
+	changed := inspection.Paths
 	if len(changed) != 2 || changed[0] != "checkpointed.go" || changed[1] != "deleted.go" {
-		t.Fatalf("OverlayWorkspaceChangedPaths = %v, want [checkpointed.go deleted.go]", changed)
+		t.Fatalf("InspectOverlayChanges = %v, want [checkpointed.go deleted.go]", changed)
 	}
 	div := session.OverlayWorkspaceDivergencePaths(task, nil)
 	if len(div) != 2 || div[0] != "checkpointed.go" || div[1] != "deleted.go" {
@@ -209,9 +212,11 @@ func TestMultiRootCheckpointQualificationAndWorkspaceSync(t *testing.T) {
 
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
 	task := &api.WorkerTask{ID: "job-multi-cp", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: overlay, WorkspaceRootID: "primary", Scope: &scope}
-	changed := session.OverlayWorkspaceChangedPaths(t.Context(), task, roots, "")
+	inspection, inspectErr := session.InspectOverlayChanges(t.Context(), task, roots, "")
+	testutil.FailErr(t, "inspect overlay", inspectErr)
+	changed := inspection.Paths
 	if len(changed) != 1 || changed[0] != "@docs/mod.txt" {
-		t.Fatalf("OverlayWorkspaceChangedPaths = %v, want [@docs/mod.txt]", changed)
+		t.Fatalf("InspectOverlayChanges = %v, want [@docs/mod.txt]", changed)
 	}
 	testutil.FailErr(t, "SyncTaskCheckpointToWorkspace", session.SyncTaskCheckpointToWorkspace(task, roots))
 	secBranchDir, err := projectroot.BranchDirForID("root-sec")
@@ -444,12 +449,13 @@ func TestOverlayPromoteConsultsLayeredConsumerDivergenceWithoutFullBaseline(t *t
 	}
 	rootRefs := []projectroot.RootRef{{ID: "code", Label: "code", Path: srcDir, IsPrimary: true}}
 
+	testbaseline.RecordBranch(t, "code", srcDir, mountDir)
 	changed, err := session.InspectOverlayChanges(ctx, task, rootRefs, "")
 	if err != nil {
 		t.Fatalf("InspectOverlayChanges: %v", err)
 	}
 	want := []string{"feature.go", "main.go"}
-	if !reflect.DeepEqual(changed, want) {
+	if !reflect.DeepEqual(changed.Paths, want) {
 		t.Fatalf("InspectOverlayChanges = %v, want %v", changed, want)
 	}
 

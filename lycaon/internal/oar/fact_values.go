@@ -24,6 +24,7 @@ var factValues = map[string]map[string]struct{}{
 		string(api.WorkerPromoteOrderCleanIfFirst),
 		string(api.WorkerPromoteOrderSequential),
 		string(api.WorkerPromoteOrderCleanAfter),
+		string(api.WorkerPromoteOrderUnknown),
 	),
 	"profile":      setOf("coordinator", "worker", "implementer", "reviewer"),
 	"session_role": setOf(hostfact.AllRoles()...),

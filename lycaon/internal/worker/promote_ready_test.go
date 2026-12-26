@@ -96,7 +96,7 @@ func TestApplyPromoteResolutionDropKeepsPrimary(t *testing.T) {
 	abs := filepath.Join(dir, filepath.FromSlash(rel))
 	testutil.FailErr(t, "mkdir cache", os.MkdirAll(filepath.Dir(abs), 0o755))
 	testutil.FailErr(t, "write pyc", os.WriteFile(abs, []byte{0, 1}, 0o600))
-	task := &api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir, WorkspaceRoot: filepath.Join(dir, ".overlay")}
+	task := &api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir, WorkspaceRoot: t.TempDir()}
 	err := applyTestPromoteResolution(task, nil, api.WorkerPromoteResolution{
 		Path:   rel,
 		Action: api.WorkerPromoteResolutionActionDrop,
@@ -165,7 +165,7 @@ func TestKeepBothEmptyContentDoesNotEmptyFile(t *testing.T) {
 	task := &api.WorkerTask{
 		ProjectID:       testdbseed.DefaultProjectID,
 		WorkspacePath:   primary,
-		WorkspaceRoot:   filepath.Join(base, "branch"),
+		WorkspaceRoot:   t.TempDir(),
 		WorkspaceRootID: "p",
 	}
 
@@ -188,7 +188,7 @@ func applyTestPromoteResolution(task *api.WorkerTask, roots []projectroot.RootRe
 		return nil
 	}
 	promote := PromoteRootsForTask(task, roots)
-	plan, mutates, err := preparePromoteResolution(promote, task, res)
+	plan, mutates, err := preparePromoteResolution(promote, promoteWork{task: task, roots: roots}, &PromoteAssessment{worker: map[string]promotionVersion{}, primary: map[string]promotePrimarySnapshot{}}, res)
 	if err != nil || !mutates {
 		return err
 	}
@@ -207,7 +207,7 @@ func applyTestPromoteResolution(task *api.WorkerTask, roots []projectroot.RootRe
 	return tx.close()
 }
 
-func TestExpandOverlayPromoteFilesMultiRootUsesStructuredMappingOnCollision(t *testing.T) {
+func TestSiblingInspectionUsesStructuredMappingOnCollision(t *testing.T) {
 	branchRoot := t.TempDir()
 	primaryRoot := t.TempDir()
 	secondaryRoot := t.TempDir()
@@ -228,17 +228,21 @@ func TestExpandOverlayPromoteFilesMultiRootUsesStructuredMappingOnCollision(t *t
 
 	realPrimaryFile := filepath.Join(branchRoot, primaryDir, "conflict.txt")
 	testutil.FailErr(t, "mkdir primary branch dir", os.MkdirAll(filepath.Dir(realPrimaryFile), 0o700))
-	testutil.FailErr(t, "write primary conflict.txt", os.WriteFile(realPrimaryFile, []byte("real-primary"), 0o600))
 
 	realSecondaryFile := filepath.Join(branchRoot, secondaryDir, "sub", "guide.md")
 	testutil.FailErr(t, "mkdir secondary branch dir", os.MkdirAll(filepath.Dir(realSecondaryFile), 0o700))
+	inspect := pendingInspector(t, roots, branchRoot)
+	testutil.FailErr(t, "write primary conflict.txt", os.WriteFile(realPrimaryFile, []byte("real-primary"), 0o600))
 	testutil.FailErr(t, "write secondary guide.md", os.WriteFile(realSecondaryFile, []byte("real-secondary"), 0o600))
 
-	promote := PromoteRoots{BranchRoot: branchRoot, Roots: roots}
-	got, err := expandOverlayPromoteFiles(promote, []string{"conflict.txt", "@docs/sub", secondaryDir + "/sub/guide.md"})
-	testutil.FailErr(t, "expandOverlayPromoteFiles", err)
-	want := []string{"@docs/sub/guide.md", "conflict.txt"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("expandOverlayPromoteFiles = %v, want %v", got, want)
+	inventory := inspect()
+	for _, entry := range []promoteIdentity{{RootID: "primary-id", ScopeRel: "conflict.txt"}, {RootID: "secondary-id", ScopeRel: "sub/guide.md"}} {
+		ids, nested := inventory.overlap(entry)
+		if nested || !slices.Equal(ids, []string{"pending"}) {
+			t.Fatalf("wrong identity %+v: %v, nested %t", entry, ids, nested)
+		}
+	}
+	if len(inventory.exact) != 2 {
+		t.Fatalf("unrelated branch files counted: %+v", inventory.exact)
 	}
 }

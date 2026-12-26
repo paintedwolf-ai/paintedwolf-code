@@ -243,6 +243,9 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 		}
 	}
 
+	_, err = svc.PreviewForSession(t.Context(), "", child.ID, "full", nil)
+	testutil.FailErr(t, "preview child and parent", err)
+
 	// A failed commit restores the target before PromoteOverlay returns.
 	_, err = fixture.db.ExecContext(t.Context(), `CREATE TRIGGER reject_stacked_completion BEFORE UPDATE OF merge_status ON worker_jobs WHEN NEW.merge_status='merged' BEGIN SELECT RAISE(ABORT, 'injected'); END`)
 	testutil.FailErr(t, "install commit fault", err)

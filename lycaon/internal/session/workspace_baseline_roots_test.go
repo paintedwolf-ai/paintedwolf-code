@@ -19,8 +19,10 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 	_ "modernc.org/sqlite"
@@ -81,6 +83,7 @@ func TestInspectOverlayChangesReadsLegacyManifests(t *testing.T) {
 		{ID: "p", Label: "app", Path: primary, IsPrimary: true},
 		{ID: "s", Label: "shared", Path: secondary},
 	}
+	testbaseline.RecordBranchRoots(t, roots, branch)
 	branchDirs := map[string]string{}
 	for _, root := range roots {
 		dir, err := projectroot.BranchDirForID(root.ID)
@@ -126,10 +129,10 @@ func TestInspectOverlayChangesReadsLegacyManifests(t *testing.T) {
 	testutil.FailErr(t, "inspect current baseline", err)
 	got, err := InspectOverlayChanges(t.Context(), legacyTask, roots, "")
 	testutil.FailErr(t, "inspect legacy baseline", err)
-	if !slices.Equal(got, want) {
+	if !slices.Equal(got.Paths, want.Paths) {
 		t.Fatalf("legacy promotion paths = %v, want %v", got, want)
 	}
-	if !slices.Equal(got, []string{"@shared/made.txt", "@shared/same.txt", "keep.txt"}) {
+	if !slices.Equal(got.Paths, []string{"@shared/made.txt", "@shared/same.txt", "keep.txt"}) {
 		t.Fatalf("promotion paths = %v", got)
 	}
 }
@@ -237,7 +240,8 @@ func TestCheckpointManifestChangedEntriesPreservesKindsAndFilter(t *testing.T) {
 		},
 	}
 
-	gotEntries := checkpointManifestChangedEntries(manifest, nil)
+	inspected := inspectCheckpoint(manifest, nil)
+	gotEntries := inspected.Entries
 	wantEntries := []workercompletion.ChangedEntry{
 		{Path: "a", Kind: workercompletion.ChangedEntryKindDirectory},
 		{Path: "a/b", Kind: workercompletion.ChangedEntryKindDirectory},
@@ -248,10 +252,10 @@ func TestCheckpointManifestChangedEntriesPreservesKindsAndFilter(t *testing.T) {
 		{Path: "removed_dir", Kind: workercompletion.ChangedEntryKindDirectory, Deleted: true},
 	}
 	if !reflect.DeepEqual(gotEntries, wantEntries) {
-		t.Fatalf("checkpointManifestChangedEntries =\n%+v\nwant:\n%+v", gotEntries, wantEntries)
+		t.Fatalf("checkpoint entries =\n%+v\nwant:\n%+v", gotEntries, wantEntries)
 	}
 
-	gotPaths := checkpointManifestChangedPaths(manifest, nil)
+	gotPaths := inspected.Paths
 	if len(gotPaths) != len(gotEntries) {
 		t.Fatalf("path count %d != entry count %d", len(gotPaths), len(gotEntries))
 	}

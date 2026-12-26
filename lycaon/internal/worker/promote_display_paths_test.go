@@ -29,7 +29,9 @@ func TestPromotePreservesEscapedPrimaryRootNames(t *testing.T) {
 	task := &api.WorkerTask{WorkspacePath: primary, WorkspaceRoot: branch, WorkspaceRootID: "p"}
 	promote := PromoteRootsForTask(task, roots)
 	for _, tc := range []struct{ path, primary, branch string }{{"./@library/file.txt", "primary literal", "literal branch"}, {"@library/file.txt", "secondary", "secondary branch"}} {
-		current, modified, present, err := promote.ReadPairBytes(task, tc.path)
+		id, err := promote.locateIdentity(task, tc.path)
+		testutil.FailErr(t, "resolve display path", err)
+		current, modified, present, err := promote.ReadPairBytesAt(task, id.RootID, id.ScopeRel)
 		testutil.FailErr(t, "read rooted pair", err)
 		if !present || string(current) != tc.primary || string(modified) != tc.branch {
 			t.Fatalf("%s = %q/%q, present=%v", tc.path, current, modified, present)
@@ -56,7 +58,7 @@ func TestPromoteRejectsPathsOutsideRoot(t *testing.T) {
 	task := &api.WorkerTask{WorkspacePath: t.TempDir(), WorkspaceRoot: t.TempDir()}
 	promote := PromoteRootsForTask(task, nil)
 	for _, path := range []string{"../outside", filepath.Join(t.TempDir(), "outside"), "bad\x00name"} {
-		if _, _, _, err := promote.ReadPairBytes(task, path); err == nil {
+		if _, err := promote.locateIdentity(task, path); err == nil {
 			t.Fatalf("accepted %q", path)
 		}
 	}
@@ -69,6 +71,32 @@ func TestPromoteRejectsUnknownSingleRootIdentity(t *testing.T) {
 	for _, id := range []string{"", "other"} {
 		if _, _, _, err := promote.ReadPairBytesAt(task, id, "file.txt"); err == nil {
 			t.Fatalf("accepted unknown root %q", id)
+		}
+	}
+}
+
+func TestPromotePairsDoNotReadThroughLinks(t *testing.T) {
+	for _, side := range []string{"project", "worker"} {
+		for _, link := range []string{"file", "folder"} {
+			t.Run(side+"/"+link, func(t *testing.T) {
+				task := &api.WorkerTask{WorkspacePath: t.TempDir(), WorkspaceRoot: t.TempDir()}
+				root := task.WorkspacePath
+				if side == "worker" {
+					root = task.WorkspaceRoot
+				}
+				testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(root, "private"), []byte("not selected"), 0600))
+				path := "visible"
+				dest := "private"
+				if link == "folder" {
+					path = "visible/private"
+					dest = "."
+				}
+				testutil.FailErr(t, "link", os.Symlink(dest, filepath.Join(root, "visible")))
+				before, after, _, err := PromoteRootsForTask(task, nil).ReadPairBytesAt(task, "", path)
+				if err == nil || before != nil || after != nil {
+					t.Fatalf("read linked pair %q %q, error %v", before, after, err)
+				}
+			})
 		}
 	}
 }

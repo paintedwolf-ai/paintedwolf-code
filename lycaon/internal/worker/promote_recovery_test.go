@@ -189,22 +189,21 @@ func (s cancelAfterRepair) ListMergeApplying(ctx context.Context) ([]string, err
 // A sweep that repairs every expired promotion lists again at once and ends;
 // it waits a lease interval only while a remaining lease is live.
 func TestRecoverOrphanedMergeAppliesEndsWithoutWaitingAfterRepair(t *testing.T) {
-	sqlDB := testdbfixture.Open(t, "store.db")
-	queueServices := NewSQLServices(sqlDB, 8)
-	queue := queueServices.Queue
-	root := t.TempDir()
-	testdbseed.InsertSessionWithRoot(t, sqlDB, "parent", testdbseed.DefaultProjectID, root)
-	id, err := queue.Enqueue(t.Context(), api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: root, AgentType: "implementer", Prompt: "p", Brief: "b"})
-	testutil.FailErr(t, "enqueue", err)
-	_, err = sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'applying', merge_claim_token = 'crashed',
-		merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, id)
+	f := overlayNewSQLFixture(t, map[string][]byte{"a": []byte("old")})
+	id := "expired"
+	f.seedPendingWorker(t, id, []string{"a"}, map[string][]byte{"a": []byte("new")}, nil)
+	_, ok, err := f.svcs.Promotions.BeginMergeApply(t.Context(), id)
+	testutil.FailErr(t, "claim", err)
+	if !ok {
+		t.Fatal("missing claim")
+	}
+	_, err = f.sqlDB.ExecContext(t.Context(), "UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?", id)
 	testutil.FailErr(t, "leave a crashed promotion", err)
-
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	svc := &MergeService{Queue: queue, Branches: queue.Branches, Store: cancelAfterRepair{MergeStore: queueServices.Promotions, cancel: cancel}, DataDir: t.TempDir()}
-	testutil.FailErr(t, "recover", svc.RecoverOrphanedMergeApplies(ctx))
-	if task, ok := queue.Get(id); !ok || task.MergeStatus == api.WorkerMergeStatusApplying {
-		t.Fatalf("crashed promotion left applying: %+v", task)
+	f.merge.Store = cancelAfterRepair{MergeStore: f.svcs.Promotions, cancel: cancel}
+	testutil.FailErr(t, "recover", f.merge.RecoverOrphanedMergeApplies(ctx))
+	if task, ok := f.svcs.Queue.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+		t.Fatalf("crashed promotion did not return to pending: %+v", task)
 	}
 }

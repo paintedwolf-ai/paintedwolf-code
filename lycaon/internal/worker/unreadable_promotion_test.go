@@ -71,7 +71,7 @@ func TestEntryLeftOutOfTheBranchIsNotAWorkerDeletion(t *testing.T) {
 	}
 	changed, err := session.InspectOverlayChanges(ctx, task, nil, "")
 	testutil.FailErr(t, "changes", err)
-	if len(changed) != 1 || changed[0] != "main.go" {
+	if len(changed.Paths) != 1 || changed.Paths[0] != "main.go" {
 		t.Fatalf("changes = %v", changed)
 	}
 	svc := &MergeService{Queue: q, Branches: q.Branches, Store: qServices.Promotions, Workspace: mgr, DataDir: t.TempDir()}
