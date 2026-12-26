@@ -676,8 +676,8 @@ func TestDelayedConnCloseAfterUnreadBodyCloseDrainsLease(t *testing.T) {
 	client := NewStreamingClient(time.Minute)
 	defer Retire(client)
 	tr := client.Transport.(*Transport)
-	origDial := tr.Transport.DialContext
-	tr.Transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+	origDial := tr.DialContext
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		conn, err := origDial(ctx, network, addr)
 		if err != nil {
 			return nil, err
