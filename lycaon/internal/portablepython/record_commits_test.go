@@ -173,10 +173,17 @@ type reservationBroker struct {
 
 func (b reservationBroker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
 	lease, err := b.Broker.Open(ctx, operand, readonly)
-	if err == nil && lease.Records && lease.Reach != nil {
-		lease.Reach.Topology.IsWorker = true
-		for _, op := range b.ops {
-			lease.Reach.WriteOperations[op] = true
+	if err == nil && lease.Records {
+		if lease.RecordReaders != nil {
+			lease.RecordReaders.PathReservations = recordrelations.CompleteReader(func(context.Context, recordrelations.Request) ([]recordrelations.PathReservationsRow, error) {
+				return nil, nil
+			})
+		}
+		if lease.Reach != nil {
+			lease.Reach.Topology.IsWorker = true
+			for _, op := range b.ops {
+				lease.Reach.WriteOperations[op] = true
+			}
 		}
 	}
 	return lease, nil
