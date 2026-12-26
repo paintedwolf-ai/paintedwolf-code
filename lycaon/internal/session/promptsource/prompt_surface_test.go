@@ -100,7 +100,7 @@ func TestAssemblyPromptSurfacePropagatesMachineCompileError(t *testing.T) {
 	}
 
 	projects.err = nil
-	projects.proj = &project.Project{ID: "proj-1", Path: sess.WorkspacePath}
+	projects.proj = &project.Project{ID: "proj-1", Roots: []project.Root{{Path: sess.WorkspacePath}}}
 	surf, err := asm.PromptSurface(t.Context(), sess)
 	testutil.FailErr(t, "PromptSurface after recovery", err)
 	if surf.Fingerprint == "" {
