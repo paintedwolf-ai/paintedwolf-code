@@ -255,22 +255,25 @@ func resolveAndValidateGitSpec(spec SeedGitRepoSpec) (*seedGitSource, error) {
 
 func (s *seedGitSource) authorize(spec SeedGitRepoSpec, allowed []string) error {
 	gitDir := s.git.Name()
-	if !isPathUnderAllowed(gitDir, allowed) {
+	var common *os.Root
+	var err error
+	if isPathUnderAllowed(gitDir, allowed) {
+		common, err = resolveValidatedCommonDir(s.git, allowed)
+		if err != nil {
+			return err
+		}
+	} else {
 		if !spec.IsGitlink {
 			return unauthorizedGitError("repository outside granted roots")
 		}
-		common, err := privategit.ProveLinkedWorktree(spec.SourceGitPath, gitDir)
-		if err != nil {
-			if claimsLinkedWorktree(gitDir) {
-				return unauthorizedGitError("linked worktree gitlink is not structurally linked")
-			}
-			return externalGitlinkError()
+		if err := requireWorktreeMarker(s.git); err != nil {
+			return err
 		}
-		allowed = append(allowed, gitDir, common)
-	}
-	common, err := resolveValidatedCommonDir(s.git, allowed)
-	if err != nil {
-		return err
+		common, err = privategit.OpenLinkedCommon(spec.SourceGitPath, s.git, openSeedFolder)
+		if err != nil {
+			return unauthorizedGit(err)
+		}
+		allowed = append(allowed, gitDir, common.Name())
 	}
 	s.common = common
 	s.objectDirs, err = resolveValidatedObjectDirs(common, s.git, allowed)

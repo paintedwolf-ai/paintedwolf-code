@@ -194,12 +194,9 @@ func resolveCommonDirFile(gitDir string) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	val := strings.TrimSpace(string(raw))
-	if val == "" {
-		return "", false, ErrUnauthorizedGitTarget
-	}
-	if !filepath.IsAbs(val) {
-		val = filepath.Join(gitDir, val)
+	val, err := resolveMarker(gitDir, raw)
+	if err != nil {
+		return "", false, err
 	}
 	return canonicalCleanPath(val), true, nil
 }
@@ -217,48 +214,17 @@ func isAuthorizedGitDir(dotGit, gitDir, commonDir string, allowed []string) bool
 // Git's own storage layout pointing back. gitDir must record dotGit as its worktree, name a common
 // directory through its commondir file, and sit in that directory's worktrees/ folder.
 func ProveLinkedWorktree(dotGit, gitDir string) (string, error) {
-	gitDir = canonicalCleanPath(gitDir)
-	backRaw, err := readRegularGitFile(filepath.Join(gitDir, "gitdir"))
+	git, err := os.OpenRoot(canonicalCleanPath(gitDir))
 	if err != nil {
 		return "", err
 	}
-	backTarget := strings.TrimSpace(backRaw)
-	if !filepath.IsAbs(backTarget) {
-		backTarget = filepath.Join(gitDir, backTarget)
-	}
-	if backTarget == "" || canonicalCleanPath(backTarget) != canonicalCleanPath(dotGit) {
-		return "", ErrUnauthorizedGitTarget
-	}
-	commonDir, hasCommon, err := resolveCommonDirFile(gitDir)
+	defer func() { _ = git.Close() }()
+	common, err := OpenLinkedCommon(dotGit, git, os.OpenRoot)
 	if err != nil {
 		return "", err
 	}
-	if !hasCommon || filepath.Dir(gitDir) != filepath.Join(commonDir, "worktrees") {
-		return "", ErrUnauthorizedGitTarget
-	}
-	commonRoot, err := os.OpenRoot(commonDir)
-	if err != nil {
-		return "", ErrUnauthorizedGitTarget
-	}
-	defer func() { _ = commonRoot.Close() }()
-	for _, required := range []string{"HEAD", "config", "objects"} {
-		info, err := commonRoot.Lstat(required)
-		if err != nil || info.Mode()&fs.ModeSymlink != 0 {
-			return "", ErrUnauthorizedGitTarget
-		}
-	}
-	return commonDir, nil
-}
-
-func readRegularGitFile(path string) (string, error) {
-	raw, err := readBoundedRegularFromDir(filepath.Dir(path), filepath.Base(path), gitrepo.MaxRefBytes)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return "", ErrUnauthorizedGitTarget
-		}
-		return "", err
-	}
-	return string(raw), nil
+	defer func() { _ = common.Close() }()
+	return canonicalCleanPath(common.Name()), nil
 }
 
 func statVerifiedSubdirInRoot(root *os.Root, rel string) (fs.FileInfo, bool, error) {

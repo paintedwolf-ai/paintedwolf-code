@@ -119,8 +119,8 @@ func TestResolveSourceRepoLayoutLinkedWorktreeAndNegativeConfinement(t *testing.
 			t.Fatalf("resolveCommonDirFile symlink err = %v, want ErrUnauthorizedGitTarget", err)
 		}
 		testutil.FailErr(t, "symlink gitdir", os.Symlink(outside, filepath.Join(gitDir, "gitdir")))
-		if _, err := readRegularGitFile(filepath.Join(gitDir, "gitdir")); !errors.Is(err, ErrUnauthorizedGitTarget) {
-			t.Fatalf("readRegularGitFile symlink err = %v, want ErrUnauthorizedGitTarget", err)
+		if _, err := ProveLinkedWorktree(outside, gitDir); !errors.Is(err, ErrUnauthorizedGitTarget) {
+			t.Fatalf("ProveLinkedWorktree symlink err = %v, want ErrUnauthorizedGitTarget", err)
 		}
 	})
 

@@ -2,9 +2,9 @@ package privategit
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"io/fs"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"

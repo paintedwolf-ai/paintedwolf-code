@@ -149,7 +149,7 @@ func snapshotMetadataDigests(layout sourceRepoLayout) (map[string]string, bool, 
 	}{
 		{"HEAD", gitRoot, "HEAD", gitrepo.MaxRefBytes, gitNames["HEAD"]},
 		{"index", gitRoot, "index", maxGitIndexBytes, gitNames["index"]},
-		{"config", commonRoot, "config", maxGitMetadataBytes, commonNames["config"]},
+		{"config", commonRoot, "config", gitrepo.MaxConfigBytes, commonNames["config"]},
 		{"packed-refs", commonRoot, "packed-refs", maxGitMetadataBytes, commonNames["packed-refs"]},
 	}
 	var mu sync.Mutex
@@ -304,8 +304,11 @@ func copyMetadataTree(srcDir, dstDir string) error {
 }
 
 func copyMetadataTreeFromRoot(srcRoot *os.Root, relDir string, dstRoot *os.Root) error {
-	if _, err := srcRoot.Lstat(relDir); os.IsNotExist(err) {
-		return nil
+	if _, err := srcRoot.Lstat(relDir); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return metadataReadError(relDir, err)
 	}
 	if relDir != "." {
 		if err := dstRoot.MkdirAll(relDir, 0o755); err != nil {
