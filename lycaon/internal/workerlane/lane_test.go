@@ -402,7 +402,7 @@ func TestResetToOwnUnlandedRoundPreservesOpenBaseDependency(t *testing.T) {
 	records := workerrecords.New(sqlDB)
 	actor := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	ws := &fakeWorkspaces{}
-	svc := workerlane.New(records, ws)
+	svc := workerlane.New(ws, records)
 
 	insertJob := func(jobID string) {
 		t.Helper()
@@ -491,7 +491,7 @@ func TestUpgradedV10StackedStoreOpenParentAndChild(t *testing.T) {
 				records := workerrecords.New(sqlDB)
 				actor := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 				ws := &fakeWorkspaces{}
-				svc := workerlane.New(records, ws)
+				svc := workerlane.New(ws, records)
 
 				pMerge := ""
 				if tc.parentPending {
