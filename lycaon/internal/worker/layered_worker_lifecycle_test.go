@@ -80,6 +80,11 @@ func newLayeredWorkerFixture(t *testing.T, selector *adapter.Selector) *layeredW
 	t.Helper()
 	source, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve source", err)
+	return layeredWorkerAt(t, selector, source, workspace.Filesystem{})
+}
+
+func layeredWorkerAt(t *testing.T, selector *adapter.Selector, source string, filesystem workspace.Filesystem) *layeredWorkerFixture {
+	t.Helper()
 	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(source, "main.go"), []byte("package main\n"), 0o644))
 	testutil.FailErr(t, "write removable source", os.WriteFile(filepath.Join(source, "gone.go"), []byte("package gone\n"), 0o644))
 	gittest.InitCommit(t, source, "initial")
@@ -91,7 +96,7 @@ func newLayeredWorkerFixture(t *testing.T, selector *adapter.Selector) *layeredW
 	if selector == nil {
 		selector = platform.NewSelector(platform.Config{})
 	}
-	manager := workspace.NewManager(branches, selector, workspace.Filesystem{}).WithPrivateGit(privateGit)
+	manager := workspace.NewManager(branches, selector, filesystem).WithPrivateGit(privateGit)
 	services := NewSQLServices(sqlDB, 4)
 	queue := services.Queue
 	queue.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
