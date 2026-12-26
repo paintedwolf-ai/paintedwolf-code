@@ -406,7 +406,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
     try:
         db.execute("CREATE TABLE forbidden(x)")
     except sqlite3.DatabaseError as exc:
-        if not isinstance(exc, sqlite3.DatabaseError) or getattr(exc, "host_code", "") != "COMMAND_DATABASE_STOPPED":
+        if getattr(exc, "host_code", "") != "COMMAND_DATABASE_STOPPED":
             raise
     else:
         raise AssertionError("writable guest")
