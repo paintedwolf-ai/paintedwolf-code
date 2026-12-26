@@ -20,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
-	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
@@ -122,7 +121,7 @@ func TestWorkerBranchEditRecordsAgainstWorkerBranch(t *testing.T) {
 			testutil.FailErr(t, "create worker branch", err)
 			branch, err := newBranchWorkspace(binding.Root)
 			testutil.FailErr(t, "new branch workspace", err)
-			tctx, err := workerworkspace.New(nil, nil, newBranchWorkspace).EnsureBranch(ctx, tools.ToolContext{Source: tools.InvocationSource{WorkerBranchRoot: binding.Root, BranchWorkspace: branch}})
+			tctx, err := preparedWorkerService(t, manager).EnsureBranch(ctx, tools.ToolContext{Source: tools.InvocationSource{WorkerBranchRoot: binding.Root, BranchWorkspace: branch}})
 			testutil.FailErr(t, "ensure worker branch", err)
 
 			ledger := &workerBranchLedgerCapture{}
@@ -307,7 +306,7 @@ func TestWorkerValidationEvidenceUnavailablePreservesDelivery(t *testing.T) {
 	root := t.TempDir()
 	baseline := testbaseline.Capture(t, "root", root)
 	testbaseline.RecordBranch(t, "root", root, root)
-	task := &api.WorkerTask{ChildSessionID: sess.ID, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkerFolders: api.WorkerFolders{WorkspaceRoot: root}, WorkspaceBaselinePath: baseline}
+	task := &api.WorkerTask{ChildSessionID: sess.ID, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkerFolders: testbaseline.Folders(t, root), WorkspaceBaselinePath: baseline}
 	testutil.FailErr(t, "edit workspace", os.WriteFile(filepath.Join(root, "material.txt"), []byte("worker change"), 0o600))
 	for _, missing := range []bool{false, true} {
 		if missing {

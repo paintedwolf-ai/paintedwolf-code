@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -67,7 +68,7 @@ func TestPresenceDraftsResolveBaselineSpellingsAgainstTheSessionFolder(t *testin
 	writeFixtureFile(t, filepath.Join(branch, branchDirs[secondaryID]), "made.txt", "one\ntwo\n")
 
 	task := &wire.WorkerTask{ID: "job-draft-active", ProjectID: projectID,
-		WorkspaceRootID: secondaryID, WorkspacePath: primaryDir, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: branch},
+		WorkspaceRootID: secondaryID, WorkspacePath: primaryDir, WorkerFolders: testbaseline.Folders(t, branch),
 		WorkspaceBaselinePath: baselineRef, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite}}
 	drafts := presenceDrafts{tasks: func(jobID string) (*wire.WorkerTask, bool) {
 		if jobID != task.ID {
