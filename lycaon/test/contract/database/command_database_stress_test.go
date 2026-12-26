@@ -1,6 +1,6 @@
 //go:build stress
 
-package toolhost
+package database
 
 import (
 	"encoding/json"
@@ -35,8 +35,7 @@ func TestStressDatabaseScopedQueries(t *testing.T) {
 		tc.Source.AskMode = true
 		tc.Source.ReadOnly = true
 	}
-	retained, err := databaseCacheBudget()
-	testutil.FailErr(t, "retention", err)
+	retained := databaseCacheBudget(t)
 	cache, err := frame.SyntaxCache(retained)
 	testutil.FailErr(t, "cache", err)
 	query := func(source, want string) {

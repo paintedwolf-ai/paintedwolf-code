@@ -12,6 +12,7 @@ var recordedNames = []struct {
 	fields    []string
 }{
 	{"internal/layeredfs", "QualifiedPath", []string{"Rel"}},
+	{"internal/worker", "promoteMutation", []string{"path"}},
 	{"internal/repochange", "WorktreeChange", []string{"Path"}},
 	{"internal/coordinationrecords", "OverlayPathEntry", []string{"Path"}},
 	{"internal/sandbox", "SurveyEntry", []string{"Rel"}},
@@ -56,7 +57,7 @@ var workerPaths = []invariants.Invariant{{
 				fields[field] = true
 			}
 		}
-		var trims []invariants.Identity
+		trims := []invariants.Identity{{Pkg: "github.com/lycaon/lycaon/pkg/pathglob", Name: "NormalizeRel"}}
 		for _, name := range []string{"TrimSpace", "Trim", "TrimLeft", "TrimRight", "TrimFunc", "TrimLeftFunc", "TrimRightFunc"} {
 			trims = append(trims, invariants.Identity{Pkg: "strings", Name: name})
 		}
