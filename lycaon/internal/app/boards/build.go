@@ -120,7 +120,6 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		PlanWorkers:        r.deps.Workers.Plan.PlanWorkers,
 		Findings:           func() findings.Store { return r.Findings },
 		RootSession:        r.rootSessionKey,
-		PromotePaths:       r.deps.Sessions.Manager.Promotion.PromotePathBoardLines,
 		OverlayMergePlan:   r.deps.Sessions.Manager.Promotion.MergePlan(),
 		ActiveReservations: r.deps.Sessions.Manager.Workers.Workspaces.ReservationEntries,
 		ChangedSummary:     r.deps.Sessions.Manager.Workers.Digests.ChangedSummary,

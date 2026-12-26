@@ -730,7 +730,7 @@ def _ctrl_workers(
             session_id,
             "task",
             worker_task(
-                "implementer", goal="Update worker_target.txt",
+                "implementer", name="target-editor", goal="Update worker_target.txt",
                 done_when="worker_target.txt contains the landed line.", mode="write", paths=["worker_target.txt"],
             ),
         )
@@ -804,33 +804,13 @@ def _ctrl_workers(
         app.wait_for(_worker_settled, "worker job settled", session_id)
         _wait_tool_result(app, session_id, wait_call_id)
 
-        # 4. Coordinator reads the roster via `pack_board` to obtain the issued result handle
-        # (D15: overlay_merge_plan.promote_sequence) and promotes the worker's overlay.
         _, board_res, _ = _send_tool_call(app, session_id, "pack_board", {})
-        overlay_handle = ""
-        try:
-            board_body = json.loads(str(board_res.get("content") or "{}"))
-        except ValueError:
-            board_body = {}
-        if isinstance(board_body, dict):
-            seq = (board_body.get("overlay_merge_plan") or {}).get("promote_sequence") or []
-            if seq and isinstance(seq[0], str):
-                overlay_handle = seq[0]
-            if not overlay_handle:
-                for w in board_body.get("workers") or []:
-                    if isinstance(w, dict):
-                        for key in ("result_handle", "latest_result_handle", "overlay_id"):
-                            if w.get(key):
-                                overlay_handle = str(w[key])
-                                break
-                    if overlay_handle:
-                        break
-        if not overlay_handle:
-            with contextlib.closing(sqlite3.connect(ledger_path(app_dir).resolve().as_uri() + "?mode=ro", uri=True)) as db:
-                row = db.execute("SELECT id FROM worker_results WHERE worker_job_id=?", (job_id,)).fetchone()
-                if row and row[0]:
-                    overlay_handle = str(row[0])
-        _, promote_result, _ = _send_tool_call(app, session_id, "promote_overlay", {"overlay_id": overlay_handle or job_id})
+        board = json.loads(board_res["content"])
+        entries = (board.get("overlay_merge_plan") or {}).get("entries") or []
+        handles = [e["overlay_id"] for e in entries if e["worker"] == "target-editor"]
+        if len(handles) != 1 or not handles[0]:
+            raise RuntimeError("Expected one pending result for target-editor")
+        _, promote_result, _ = _send_tool_call(app, session_id, "promote_overlay", {"overlay_id": handles[0]})
         next_input = _wait_pending(app, session_id)
         app.request("/harness/llm/respond", {"id": next_input["id"], "content": "Promoted worker overlay."})
         app.request(f"/v1/sessions/{session_id}/abort", {})

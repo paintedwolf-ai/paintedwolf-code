@@ -327,5 +327,5 @@ func hasPromoteRejectPayload(out api.WorkerMergeResult) bool {
 		strings.TrimSpace(out.SpillPath) != "" ||
 		len(out.CleanPaths) > 0 ||
 		len(out.Paths) > 0 ||
-		len(out.OverlapJobIDs) > 0
+		len(out.OverlapOverlayIDs) > 0 || out.UnknownOverlap != nil
 }

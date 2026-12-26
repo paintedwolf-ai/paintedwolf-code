@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -207,37 +206,4 @@ func (s overlapSessionLister) ListPendingOverlayPromote(context.Context, string)
 
 func (s overlapSessionLister) ListLiveOverlaysForSession(context.Context, string) ([]api.WorkerTask, error) {
 	return s.ListPendingOverlayPromote(context.Background(), "")
-}
-
-func TestAssessPromotePaths3WaySiblingOverlapOnCleanPath(t *testing.T) {
-	primary := t.TempDir()
-	branchA := filepath.Join(primary, settingsoverlay.DirName(), "overlays", "job-a")
-	branchB := filepath.Join(primary, settingsoverlay.DirName(), "overlays", "job-b")
-	testutil.FailErr(t, "MkdirAll", os.MkdirAll(branchA, 0o755))
-	testutil.FailErr(t, "MkdirAll", os.MkdirAll(branchB, 0o755))
-	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(primary, "shared.go"), []byte("v1\n"), 0o644))
-	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(branchA, "shared.go"), []byte("v2\n"), 0o644))
-	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(branchB, "shared.go"), []byte("v3\n"), 0o644))
-
-	baseline := map[string]testbaseline.File{
-		"shared.go": {Content: "v1\n"},
-	}
-	taskA := promoteTask(t, primary, branchA, baseline, []string{"shared.go"})
-	taskA.ID = "job-a"
-	sibling := promoteTask(t, primary, branchB, baseline, []string{"shared.go"})
-	sibling.ID = "job-b"
-
-	svc := &worker.MergeService{
-		Sessions: overlapSessionLister{tasks: []api.WorkerTask{*taskA, *sibling}},
-	}
-	roots, err := workspace.LoadBranchRoots(taskA.WorkspaceRoot)
-	testutil.FailErr(t, "read worker roots", err)
-	got, err := worker.AssessPromotePaths3Way(context.Background(), svc, "sess-1", taskA, roots, []string{"shared.go"})
-	testutil.FailErr(t, "AssessPromotePaths3Way", err)
-	if len(got.Conflicts) != 0 {
-		t.Fatalf("conflicts=%v want none", got.Conflicts)
-	}
-	if len(got.OverlapJobIDs) != 1 || got.OverlapJobIDs[0] != "job-b" {
-		t.Fatalf("overlap_job_ids=%v want [job-b]", got.OverlapJobIDs)
-	}
 }

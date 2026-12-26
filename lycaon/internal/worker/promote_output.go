@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
-	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -35,14 +34,14 @@ type promoteOutputOpts struct {
 
 func projectConflictForOutput(c PromoteConflict, detail string) api.WorkerMergeConflict {
 	out := api.WorkerMergeConflict{
-		Path:             c.Path,
-		Reason:           c.Reason,
-		Summary:          append([]string(nil), c.Summary...),
-		Hunks:            append([]api.WorkerMergeHunk(nil), c.Hunks...),
-		OverlapWorkerIDs: append([]string(nil), c.OverlapJobIDs...),
-		BranchDelta:      BranchDelta(c.Primary, c.Branch),
-		BaseDelta:        c.baseDelta(),
-		ConflictTier:     ClassifyConflictTier(c),
+		Path:              c.Path,
+		Reason:            c.Reason,
+		Summary:           append([]string(nil), c.Summary...),
+		Hunks:             append([]api.WorkerMergeHunk(nil), c.Hunks...),
+		OverlapOverlayIDs: append([]string(nil), c.OverlapOverlayIDs...),
+		BranchDelta:       BranchDelta(c.Primary, c.Branch),
+		BaseDelta:         c.baseDelta(),
+		ConflictTier:      ClassifyConflictTier(c),
 	}
 	if normalizePromoteDetail(detail) == PromoteDetailFull {
 		out.Base = truncateMergeText(c.Base)
@@ -67,35 +66,34 @@ func buildPathStatus(assessment PromoteAssessment, applied []string, dropped []s
 			droppedSet[p] = struct{}{}
 		}
 	}
-	orders := pathOrderByPath(assessment.PathOrders)
 	byPath := map[string]api.WorkerPromotePathStatus{}
 	for _, p := range assessment.CleanPaths {
 		if _, ok := droppedSet[p]; ok {
-			byPath[p] = applyPathOrderToStatus(api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeDropped}, orders[p])
+			byPath[p] = api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeDropped}
 			continue
 		}
 		if _, ok := appliedSet[p]; ok {
-			byPath[p] = applyPathOrderToStatus(api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeApplied}, orders[p])
+			byPath[p] = api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeApplied}
 			continue
 		}
-		byPath[p] = applyPathOrderToStatus(api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeClean}, orders[p])
+		byPath[p] = api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeClean}
 	}
 	// path_status includes unchanged, applied, dropped, and conflicting paths.
 	for _, c := range assessment.Conflicts {
 		if _, ok := droppedSet[c.Path]; ok {
-			byPath[c.Path] = applyPathOrderToStatus(api.WorkerPromotePathStatus{Path: c.Path, Status: api.WorkerPromotePathOutcomeDropped}, orders[c.Path])
+			byPath[c.Path] = api.WorkerPromotePathStatus{Path: c.Path, Status: api.WorkerPromotePathOutcomeDropped}
 			continue
 		}
 		if _, ok := appliedSet[c.Path]; ok {
-			byPath[c.Path] = applyPathOrderToStatus(api.WorkerPromotePathStatus{Path: c.Path, Status: api.WorkerPromotePathOutcomeApplied}, orders[c.Path])
+			byPath[c.Path] = api.WorkerPromotePathStatus{Path: c.Path, Status: api.WorkerPromotePathOutcomeApplied}
 			continue
 		}
-		byPath[c.Path] = applyPathOrderToStatus(api.WorkerPromotePathStatus{
+		byPath[c.Path] = api.WorkerPromotePathStatus{
 			Path:         c.Path,
 			Status:       api.WorkerPromotePathOutcomeConflict,
 			HunkCount:    len(c.Hunks),
 			ConflictTier: ClassifyConflictTier(c),
-		}, orders[c.Path])
+		}
 	}
 	for p := range appliedSet {
 		if _, ok := byPath[p]; !ok {
@@ -109,34 +107,11 @@ func buildPathStatus(assessment PromoteAssessment, applied []string, dropped []s
 	}
 	out := make([]api.WorkerPromotePathStatus, 0, len(byPath))
 	for _, row := range byPath {
+		row.OverlapOverlayIDs = assessment.overlaps[row.Path]
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out
-}
-
-func unionOverlapJobIDs(conflicts []PromoteConflict) []string {
-	seen := map[string]struct{}{}
-	var out []string
-	for _, c := range conflicts {
-		for _, id := range c.OverlapJobIDs {
-			id = strings.TrimSpace(id)
-			if id == "" {
-				continue
-			}
-			if _, ok := seen[id]; ok {
-				continue
-			}
-			seen[id] = struct{}{}
-			out = append(out, id)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-func allOverlapJobIDs(assessment PromoteAssessment) []string {
-	return idset.UnionSorted(unionOverlapJobIDs(assessment.Conflicts), assessment.OverlapJobIDs)
 }
 
 // RejectOverlay closes an overlay and orphans its stacked children.

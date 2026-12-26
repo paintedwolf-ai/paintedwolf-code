@@ -494,16 +494,6 @@ func TestClosedFactValueVocabulariesMatchDomainSSOT(t *testing.T) {
 			t.Errorf("scope_mode %q rejected: %v", mode, err)
 		}
 	}
-	for _, order := range []api.WorkerPromoteOrderKind{
-		api.WorkerPromoteOrderIndependent,
-		api.WorkerPromoteOrderCleanIfFirst,
-		api.WorkerPromoteOrderSequential,
-		api.WorkerPromoteOrderCleanAfter,
-	} {
-		if err := ValidateConditionFactValues(`paintedwolf.promote_order == "`+string(order)+`"`, nil); err != nil {
-			t.Errorf("promote_order %q rejected: %v", order, err)
-		}
-	}
 	profile := oarcore.StandardProfiles()[oarcopy.ProfileContentSafety]
 	if len(detectorFactNames) != len(profile.Facts) {
 		t.Fatalf("detectorFactNames=%v does not match content-safety profile=%v", detectorFactNames, profile.Facts)

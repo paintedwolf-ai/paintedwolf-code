@@ -87,7 +87,7 @@ func TestInjectedBoardRetainsPendingWorkerIntegration(t *testing.T) {
 	now := time.Date(2026, 10, 13, 12, 0, 0, 0, time.UTC)
 	snapshot := api.BoardSnapshot{Workers: &api.BoardWorkersSlice{
 		"tasks": []api.WorkerTask{{ID: "abcd-worker", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending}},
-		"overlay_merge_plan": &api.OverlayMergePlan{PendingCount: 1, PromoteSequence: []string{"r-fixer"},
+		"overlay_merge_plan": &api.OverlayMergePlan{PendingCount: 1,
 			Entries: []api.OverlayMergePlanEntry{{OverlayID: "r-fixer", Worker: "fixer"}}},
 	}}
 	for _, scope := range []packboard.InjectScope{packboard.InjectScopeFull, packboard.InjectScopePulse} {

@@ -307,7 +307,7 @@ class TestRunnerCustodyControls(unittest.TestCase):
                         with closing(sqlite3.connect(ledger_path(profile))) as db, db:
                             db.execute("UPDATE worker_jobs SET status='complete' WHERE id='job'")
                     elif name == "pack_board":
-                        return "board", {"content": '{"overlay_merge_plan":{"promote_sequence":["result"]}}', "outcome": "completed"}, {}
+                        return "board", {"content": '{"overlay_merge_plan":{"entries":[{"worker":"other","overlay_id":"unrelated"},{"worker":"target-editor","overlay_id":"result"}]}}', "outcome": "completed"}, {}
                     elif name == "promote_overlay":
                         self.assertEqual(args, {"overlay_id": "result"})
                         self.assertEqual(target.read_bytes(), b"baseline line\n")

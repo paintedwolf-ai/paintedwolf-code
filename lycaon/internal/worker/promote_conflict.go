@@ -24,14 +24,14 @@ const promoteConflictMaxFileBytes = 2 << 20 // 2 MiB
 
 // PromoteConflict explains why a path needs coordinator reconcile.
 type PromoteConflict struct {
-	Path          string `json:"path"`
-	Reason        string `json:"reason"`
-	Base          string `json:"base,omitempty"`
-	Primary       string `json:"primary,omitempty"`
-	Branch        string `json:"branch,omitempty"`
-	Hunks         []api.WorkerMergeHunk
-	OverlapJobIDs []string `json:"overlap_job_ids,omitempty"`
-	Summary       []string `json:"summary,omitempty"`
+	Path              string `json:"path"`
+	Reason            string `json:"reason"`
+	Base              string `json:"base,omitempty"`
+	Primary           string `json:"primary,omitempty"`
+	Branch            string `json:"branch,omitempty"`
+	Hunks             []api.WorkerMergeHunk
+	OverlapOverlayIDs []string `json:"overlap_overlay_ids,omitempty"`
+	Summary           []string `json:"summary,omitempty"`
 	// comparable means Primary and Branch are the content of files that were
 	// read, and Base is that of the file they started from, or there was none.
 	// Only such a conflict may be merged by itself: an empty string also stands
@@ -76,9 +76,8 @@ type PromoteAssessment struct {
 	CleanPaths        []string          `json:"clean_paths,omitempty"`
 	DeletedPaths      []string          `json:"deleted_paths,omitempty"`
 	MergeResults      []PromoteMergeResult
-	OverlapJobIDs     []string                  `json:"overlap_job_ids,omitempty"`
 	UnknownOverlap    *api.WorkerUnknownOverlap `json:"unknown_overlap,omitempty"`
-	PathOrders        []PromotePathOrder        `json:"-"`
+	overlaps          map[string][]string
 	checkpointID      string
 	checkpointPreview *checkpoint.PromotionPreview
 	worker            map[string]promotionVersion
@@ -92,16 +91,8 @@ func (a PromoteAssessment) review() *session.TaskCheckpointReview {
 	return &session.TaskCheckpointReview{CheckpointID: a.checkpointID, Preview: a.checkpointPreview}
 }
 
-type promotionSibling struct {
-	sealed  bool
-	task    *api.WorkerTask
-	promote PromoteRoots
-}
-
-// Each assessment uses the same pending jobs and files for overlap and order.
 type promotionSiblings struct {
 	unknown     *api.WorkerUnknownOverlap
-	byID        map[string]promotionSibling
 	exact       map[layeredfs.QualifiedPath][]string
 	descendants map[layeredfs.QualifiedPath][]string
 }
@@ -114,16 +105,15 @@ func (s *MergeService) promotionSiblings(ctx context.Context, sessionID, skip st
 	if err != nil {
 		return promotionSiblings{}, err
 	}
-	out := promotionSiblings{byID: make(map[string]promotionSibling), exact: make(map[layeredfs.QualifiedPath][]string), descendants: make(map[layeredfs.QualifiedPath][]string)}
+	out := promotionSiblings{exact: make(map[layeredfs.QualifiedPath][]string), descendants: make(map[layeredfs.QualifiedPath][]string)}
 	for i := range tasks {
 		task := &tasks[i]
 		if task.ID == skip {
 			continue
 		}
-		sibling := promotionSibling{task: task}
 		// Publish a sibling only after its entire listing succeeds.
 		var paths []layeredfs.QualifiedPath
-		err := sibling.readChanges(ctx, func(q layeredfs.QualifiedPath) { paths = append(paths, q) })
+		err := readSiblingChanges(ctx, task, func(q layeredfs.QualifiedPath) { paths = append(paths, q) })
 		if err != nil {
 			if ctx.Err() != nil {
 				return promotionSiblings{}, ctx.Err()
@@ -144,7 +134,6 @@ func (s *MergeService) promotionSiblings(ctx context.Context, sessionID, skip st
 				out.descendants[q] = append(out.descendants[q], task.ID)
 			}
 		}
-		out.byID[task.ID] = sibling
 	}
 	if out.unknown != nil {
 		slices.Sort(out.unknown.Workers)
@@ -153,18 +142,16 @@ func (s *MergeService) promotionSiblings(ctx context.Context, sessionID, skip st
 	return out, nil
 }
 
-func (s *promotionSibling) readChanges(ctx context.Context, add func(layeredfs.QualifiedPath)) error {
-	task := s.task
+func readSiblingChanges(ctx context.Context, task *api.WorkerTask, add func(layeredfs.QualifiedPath)) error {
 	roots, err := workspace.LoadBranchRoots(task.WorkspaceRoot)
 	if err != nil {
 		return err
 	}
-	s.promote = PromoteRootsForTask(task, roots)
+	promote := PromoteRootsForTask(task, roots)
 	// Retention and archived installations can keep just the sealed change set.
 	// A sibling read must not rebuild or overwrite another worker's folder.
 	if task.Status == api.WorkerStatusComplete && task.MergeStatus == api.WorkerMergeStatusPending && strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
 		if _, err := os.Lstat(task.WorkspaceRoot); os.IsNotExist(err) {
-			s.sealed = true
 			return workspacebaseline.EachOverlayChange(ctx, task.WorkspaceBaselinePath, task.WorkspaceOverlayPath, roots, func(ch workspacebaseline.OverlayChange) error {
 				if ch.Rel != strings.TrimSpace(ch.Rel) {
 					return fmt.Errorf("ambiguous worker path %q", ch.Rel)
@@ -182,9 +169,8 @@ func (s *promotionSibling) readChanges(ctx context.Context, add func(layeredfs.Q
 	if err != nil {
 		return err
 	}
-	s.sealed = inspection.CheckpointID != ""
 	for _, rel := range inspection.Paths {
-		identity, err := s.promote.locateIdentity(task, rel)
+		identity, err := promote.locateIdentity(task, rel)
 		if err != nil {
 			return err
 		}
@@ -195,17 +181,15 @@ func (s *promotionSibling) readChanges(ctx context.Context, add func(layeredfs.Q
 
 // A directory removal or replacement also overlaps a file below it.
 // Inventory includes deletions, which no walk of the remaining tree can see.
-func (s promotionSiblings) overlap(identity promoteIdentity) (ids []string, nested bool) {
+func (s promotionSiblings) overlap(identity promoteIdentity) []string {
 	q := layeredfs.QualifiedPath{RootID: identity.RootID, Rel: identity.ScopeRel}
-	ids = idset.UnionSorted(s.exact[q], s.descendants[q])
-	nested = len(s.descendants[q]) > 0
+	ids := idset.UnionSorted(s.exact[q], s.descendants[q])
 	for q.Rel = slashParent(q.Rel); q.Rel != ""; q.Rel = slashParent(q.Rel) {
 		if parents := s.exact[q]; len(parents) > 0 {
-			nested = true
 			ids = idset.UnionSorted(ids, parents)
 		}
 	}
-	return ids, nested
+	return ids
 }
 
 func fillMergeResult(ctx context.Context, out *api.WorkerMergeResult, assessment PromoteAssessment, opts promoteOutputOpts) error {
@@ -222,19 +206,11 @@ func fillMergeResult(ctx context.Context, out *api.WorkerMergeResult, assessment
 		return err
 	}
 	out.ReadyResolutions = ready
-	out.OverlapJobIDs = allOverlapJobIDs(assessment)
 	if len(assessment.Conflicts) > 0 {
 		out.ConflictDigest = buildConflictDigest(assessment.Conflicts)
 	}
-	if assessment.UnknownOverlap != nil {
-		out.UnknownOverlap = assessment.UnknownOverlap
-		out.PromoteOrder = api.WorkerPromoteOrderUnknown
-		for i := range out.PathStatus {
-			out.PathStatus[i].PromoteOrder = out.PromoteOrder
-		}
-		return nil
-	}
-	out.PromoteOrder, out.PromoteAfter, out.BlockedBy = aggregateOverlayPromoteOrder(assessment.PathOrders)
+	out.UnknownOverlap = assessment.UnknownOverlap
+	out.OverlapOverlayIDs = assessment.overlapHandles()
 	return nil
 }
 
@@ -256,4 +232,74 @@ func buildConflictDigest(conflicts []PromoteConflict) []api.WorkerPromoteConflic
 		))
 	}
 	return out
+}
+
+func (a PromoteAssessment) overlapHandles() []string {
+	var handles []string
+	for _, ids := range a.overlaps {
+		handles = append(handles, ids...)
+	}
+	return idset.UnionSorted(handles)
+}
+
+func (s *MergeService) assessOverlaps(ctx context.Context, sessionID string, task *api.WorkerTask, promote PromoteRoots, a *PromoteAssessment) error {
+	if len(a.CleanPaths) == 0 && len(a.Conflicts) == 0 {
+		return nil
+	}
+	pending, err := s.promotionSiblings(ctx, sessionID, task.ID)
+	if err != nil {
+		return err
+	}
+	a.UnknownOverlap = pending.unknown
+	if len(pending.exact) == 0 {
+		return nil
+	}
+	a.overlaps = make(map[string][]string)
+	// Resolve a sibling only once, even when it shares several paths.
+	handles := make(map[string]string)
+	inspect := func(path string) error {
+		identity, err := promote.locateIdentity(task, path)
+		if err != nil {
+			return err
+		}
+		var shared []string
+		for _, id := range pending.overlap(identity) {
+			h, seen := handles[id]
+			if !seen {
+				names := overlayHandles(ctx, s.Names, []string{id})
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if len(names) == 1 {
+					h = names[0]
+				} else {
+					if a.UnknownOverlap == nil {
+						a.UnknownOverlap = &api.WorkerUnknownOverlap{}
+					}
+					a.UnknownOverlap.UnnamedCount++
+				}
+				handles[id] = h
+			}
+			if h != "" {
+				shared = append(shared, h)
+			}
+		}
+		if len(shared) > 0 {
+			a.overlaps[path] = idset.UnionSorted(shared)
+		}
+		return nil
+	}
+	for _, p := range a.CleanPaths {
+		if err := inspect(p); err != nil {
+			return err
+		}
+	}
+	for i := range a.Conflicts {
+		c := &a.Conflicts[i]
+		if err := inspect(c.Path); err != nil {
+			return err
+		}
+		c.OverlapOverlayIDs = a.overlaps[c.Path]
+	}
+	return nil
 }

@@ -41,7 +41,6 @@ type BoardEngine struct {
 	state              *scopedstore.LRU[boardInjectState]
 	omitDelegation     func() bool
 	includeScanLegend  func() bool
-	promotePathOverlay func(sessionID string) []api.WorkerPromoteJobPathStatus
 	overlayMergePlan   func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan
 	activeReservations func(sessionID string) []api.BoardReservationEntry
 	changedSummary     func(jobID string) (*api.ChangedPathSummary, bool)
@@ -79,13 +78,6 @@ func (b *BoardEngine) SetBuilder(builder BoardSnapshotBuilder, formatter BoardPa
 	}
 	b.builder = builder
 	b.formatter = formatter
-}
-
-func (b *BoardEngine) SetPromotePathOverlay(fn func(sessionID string) []api.WorkerPromoteJobPathStatus) {
-	if b == nil {
-		return
-	}
-	b.promotePathOverlay = fn
 }
 
 func (b *BoardEngine) SetOverlayMergePlan(fn func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan) {
@@ -165,8 +157,8 @@ func (b *BoardEngine) PrependBoardIfChanged(
 	if err != nil || snap == nil {
 		return "", false
 	}
-	if b.promotePathOverlay != nil || b.overlayMergePlan != nil {
-		packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.promotePathOverlay, b.overlayMergePlan)
+	if b.overlayMergePlan != nil {
+		packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.overlayMergePlan)
 	}
 	if b.activeReservations != nil {
 		packboard.EnrichSnapshotReservationsForSession(boardWorkerSessionID(sess), snap, b.activeReservations)
@@ -245,8 +237,8 @@ func (b *BoardEngine) WorkerBoard(
 	if err != nil || snap == nil {
 		return "", false
 	}
-	if b.promotePathOverlay != nil || b.overlayMergePlan != nil {
-		packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.promotePathOverlay, b.overlayMergePlan)
+	if b.overlayMergePlan != nil {
+		packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.overlayMergePlan)
 	}
 	if b.activeReservations != nil {
 		packboard.EnrichSnapshotReservationsForSession(boardWorkerSessionID(sess), snap, b.activeReservations)
@@ -338,8 +330,8 @@ func (b *BoardEngine) BoardWillForceInject(ctx context.Context, sess *api.Sessio
 	if err != nil || snap == nil {
 		return false
 	}
-	if b.promotePathOverlay != nil || b.overlayMergePlan != nil {
-		packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.promotePathOverlay, b.overlayMergePlan)
+	if b.overlayMergePlan != nil {
+		packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.overlayMergePlan)
 	}
 	if b.activeReservations != nil {
 		packboard.EnrichSnapshotReservationsForSession(boardWorkerSessionID(sess), snap, b.activeReservations)

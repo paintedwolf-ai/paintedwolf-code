@@ -25,7 +25,7 @@ func (m *Service) MergePlan() func(ctx context.Context, sessionID string, tasks 
 			slog.WarnContext(ctx, "name results for the merge plan", "session_id", sessionID, "error", err)
 			return nil
 		}
-		plan := overlayplan.Build(sessionID, tasks, m.OverlayPreviewSnapshot, latest)
+		plan := overlayplan.Build(sessionID, tasks, latest)
 		if plan.PendingCount == 0 {
 			return nil
 		}

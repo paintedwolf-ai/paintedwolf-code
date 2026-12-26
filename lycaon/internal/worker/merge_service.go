@@ -127,7 +127,7 @@ type MergeService struct {
 func (s *MergeService) PreviewForSession(ctx context.Context, sessionID, jobID, detail string, paths []string) (api.WorkerMergeResult, error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
 	out, err := s.previewForSession(ctx, sessionID, jobID, detail, paths)
-	s.nameOverlaps(ctx, &out)
+	s.nameRebasedChildren(ctx, &out)
 	return out, err
 }
 
@@ -200,7 +200,6 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	out.Status = api.WorkerMergeStatusPending
 	s.attachSourceEvidence(ctx, task, &out, inspection.Entries)
 	s.reviews.replace(jobID, assessment.review())
-	s.recordPromoteOutput(sessionID, jobID, &out)
 	return out, nil
 }
 
@@ -324,9 +323,6 @@ func (s *MergeService) reject(ctx context.Context, code policycode.Code, data ma
 type MergeReconcileRegistrar interface {
 	SetMergeReconcilePaths(sessionID string, paths []string)
 	ClearMergeReconcilePaths(sessionID string)
-	RecordPromotePathStatus(sessionID, jobID string, statuses []api.WorkerPromotePathStatus)
-	RecordOverlayPreviewSummary(sessionID, jobID string, out *api.WorkerMergeResult)
-	ClearPromotePathStatus(sessionID, jobID string)
 }
 type PromoteCapture interface {
 	RecordPromotedPrimaryPaths(context.Context, string, []tools.PrimaryMutation)

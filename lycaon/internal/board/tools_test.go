@@ -231,8 +231,7 @@ func TestPackBoardToolCarriesChangedSummaryNotChangedPaths(t *testing.T) {
 		},
 		OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) *api.OverlayMergePlan {
 			return &api.OverlayMergePlan{
-				PendingCount:    1,
-				PromoteSequence: []string{"r-builder"},
+				PendingCount: 1,
 				Entries: []api.OverlayMergePlanEntry{{
 					OverlayID:    "r-builder",
 					Worker:       "builder",
@@ -313,26 +312,15 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 				}}, nil
 			},
 		},
-		PromotePaths: func(_ string) []api.WorkerPromoteJobPathStatus {
-			return []api.WorkerPromoteJobPathStatus{{
-				WorkerID: "job-old",
-				Paths:    []api.WorkerPromotePathStatus{{Path: longPaths[0], Status: api.WorkerPromotePathOutcomeClean}},
-			}}
-		},
 		OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) *api.OverlayMergePlan {
 			return &api.OverlayMergePlan{
-				PendingCount:    1,
-				PromoteSequence: []string{"r-old"},
-				SharedPaths:     sharedRows,
+				PendingCount: 1,
+				SharedPaths:  sharedRows,
 				Entries: []api.OverlayMergePlanEntry{{
-					OverlayID:      "r-old",
-					UnknownOverlap: &api.WorkerUnknownOverlap{Workers: []string{"copy"}, UnnamedCount: 2},
-					PromoteOrder:   api.WorkerPromoteOrderUnknown,
-					Worker:         "builder", // same worker name as newer round, different overlay handle!
-					AgentType:      "implementer",
-					ChangedPaths:   longPaths,
-					CleanPaths:     longPaths,
-					ConflictPaths:  longPaths,
+					OverlayID:    "r-old",
+					Worker:       "builder", // same worker name as newer round, different overlay handle!
+					AgentType:    "implementer",
+					ChangedPaths: longPaths,
 				}},
 			}
 		},
@@ -366,13 +354,8 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 			SharedPaths        []api.OverlayMergeSharedPath `json:"shared_paths"`
 			SharedPathsOmitted int                          `json:"shared_paths_omitted"`
 			Entries            []struct {
-				OverlayID            string                    `json:"overlay_id"`
-				UnknownOverlap       *api.WorkerUnknownOverlap `json:"unknown_overlap"`
-				Changed              *api.ChangedPathSummary   `json:"changed"`
-				CleanPaths           []string                  `json:"clean_paths"`
-				CleanPathsOmitted    int                       `json:"clean_paths_omitted"`
-				ConflictPaths        []string                  `json:"conflict_paths"`
-				ConflictPathsOmitted int                       `json:"conflict_paths_omitted"`
+				OverlayID string                  `json:"overlay_id"`
+				Changed   *api.ChangedPathSummary `json:"changed"`
 			} `json:"entries"`
 		} `json:"overlay_merge_plan"`
 	}
@@ -387,20 +370,10 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 		t.Fatalf("entries = %d, want 1", len(decoded.Plan.Entries))
 	}
 	e := decoded.Plan.Entries[0]
-	if u := e.UnknownOverlap; u == nil || len(u.Workers) != 1 || u.Workers[0] != "copy" || u.UnnamedCount != 2 {
-		t.Fatalf("unknown overlap %+v", u)
-	}
 	// Must NOT attach newer round's summary ("newer_round/file.go") to older overlay "r-old"!
 	if e.Changed == nil || e.Changed.Files != 200 {
 		t.Fatalf("older overlay got wrong summary (possibly attached newer round by worker name): %+v", e.Changed)
 	}
-	if len(e.CleanPaths)+e.CleanPathsOmitted != 200 || len(e.CleanPaths) > workercompletion.MaxChangedPathSample {
-		t.Fatalf("clean_paths not bounded: len=%d omitted=%d", len(e.CleanPaths), e.CleanPathsOmitted)
-	}
-	if len(e.ConflictPaths)+e.ConflictPathsOmitted != 200 || len(e.ConflictPaths) > workercompletion.MaxChangedPathSample {
-		t.Fatalf("conflict_paths not bounded: len=%d omitted=%d", len(e.ConflictPaths), e.ConflictPathsOmitted)
-	}
-	// Verify overall pack_board JSON stays strictly bounded despite 200*4 long paths (~140 KB raw).
 	if len(raw) > 24576 {
 		t.Fatalf("pack_board output = %d bytes, expected bounded output <= 24576", len(raw))
 	}

@@ -5,12 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// shortIDBytes bounds an id rendered inline on the board.
-const shortIDBytes = 4
 
 // PackBoardSentinel marks compact pack-board inject/tool output blocks.
 const PackBoardSentinel = "<!-- pack-board:v1 -->"
@@ -101,7 +97,7 @@ func TruncateLinesBottomUp(lines []string, max int, truncated *[]string) ([]stri
 	return lines, true
 }
 
-// FormatOverlayMergePlanLine summarizes the landing order of pending results
+// FormatOverlayMergePlanLine summarizes the shared paths of pending results
 // by worker for board orientation.
 func FormatOverlayMergePlanLine(plan *api.OverlayMergePlan) string {
 	if plan == nil || plan.PendingCount == 0 {
@@ -121,9 +117,6 @@ func FormatOverlayMergePlanLine(plan *api.OverlayMergePlan) string {
 		return out
 	}
 	line := fmt.Sprintf("Overlay plan: %d pending", plan.PendingCount)
-	if order := names(plan.PromoteSequence); len(order) > 1 {
-		line += " · land " + strings.Join(order, " → ")
-	}
 	var shared []string
 	for _, row := range plan.SharedPaths {
 		if who := names(row.OverlayIDs); len(who) > 1 {
@@ -212,15 +205,6 @@ func inFlightWorkerTasks(tasks []api.WorkerTask) []api.WorkerTask {
 		}
 	}
 	return out
-}
-
-// WorkerJobIDPrefix returns a short job id prefix for roster lines (e.g. 8a3f…).
-func WorkerJobIDPrefix(id string) string {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return "????"
-	}
-	return runeclamp.ClampBytes(id, shortIDBytes)
 }
 
 // FormatScansLines renders compact inject or full per-kind scan summaries.

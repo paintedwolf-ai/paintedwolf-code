@@ -70,26 +70,16 @@ type boardToolWorker struct {
 
 type boardToolOverlayMergePlan struct {
 	PendingCount       int                              `json:"pending_count"`
-	PromoteSequence    []string                         `json:"promote_sequence,omitempty"`
 	SharedPaths        []api.OverlayMergeSharedPath     `json:"shared_paths,omitempty"`
 	SharedPathsOmitted int                              `json:"shared_paths_omitted,omitempty"`
 	Entries            []boardToolOverlayMergePlanEntry `json:"entries,omitempty"`
 }
 
 type boardToolOverlayMergePlanEntry struct {
-	OverlayID            string                     `json:"overlay_id"`
-	Worker               string                     `json:"worker"`
-	AgentType            string                     `json:"agent_type,omitempty"`
-	Changed              *api.ChangedPathSummary    `json:"changed,omitempty"`
-	CleanPaths           []string                   `json:"clean_paths,omitempty"`
-	CleanPathsOmitted    int                        `json:"clean_paths_omitted,omitempty"`
-	ConflictPaths        []string                   `json:"conflict_paths,omitempty"`
-	ConflictPathsOmitted int                        `json:"conflict_paths_omitted,omitempty"`
-	UnknownOverlap       *api.WorkerUnknownOverlap  `json:"unknown_overlap,omitempty"`
-	PromoteOrder         api.WorkerPromoteOrderKind `json:"promote_order,omitempty"`
-	PromoteAfter         []string                   `json:"promote_after,omitempty"`
-	BlockedBy            []string                   `json:"blocked_by,omitempty"`
-	PreviewStale         bool                       `json:"preview_stale,omitempty"`
+	OverlayID string                  `json:"overlay_id"`
+	Worker    string                  `json:"worker"`
+	AgentType string                  `json:"agent_type,omitempty"`
+	Changed   *api.ChangedPathSummary `json:"changed,omitempty"`
 }
 
 func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardToolView {
@@ -156,7 +146,6 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 		shared, sharedOmitted := boundSharedPaths(view.OverlayMergePlan.SharedPaths)
 		plan := &boardToolOverlayMergePlan{
 			PendingCount:       view.OverlayMergePlan.PendingCount,
-			PromoteSequence:    view.OverlayMergePlan.PromoteSequence,
 			SharedPaths:        shared,
 			SharedPathsOmitted: sharedOmitted,
 		}
@@ -173,22 +162,11 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 						}
 					}
 				}
-				clean, cleanOmitted := boundBoardPathList(e.CleanPaths)
-				conflicts, conflictsOmitted := boundBoardPathList(e.ConflictPaths)
 				plan.Entries = append(plan.Entries, boardToolOverlayMergePlanEntry{
-					OverlayID:            e.OverlayID,
-					Worker:               e.Worker,
-					AgentType:            e.AgentType,
-					Changed:              summary,
-					CleanPaths:           clean,
-					CleanPathsOmitted:    cleanOmitted,
-					ConflictPaths:        conflicts,
-					ConflictPathsOmitted: conflictsOmitted,
-					PromoteOrder:         e.PromoteOrder,
-					UnknownOverlap:       e.UnknownOverlap.Clone(),
-					PromoteAfter:         e.PromoteAfter,
-					BlockedBy:            e.BlockedBy,
-					PreviewStale:         e.PreviewStale,
+					OverlayID: e.OverlayID,
+					Worker:    e.Worker,
+					AgentType: e.AgentType,
+					Changed:   summary,
 				})
 			}
 		}

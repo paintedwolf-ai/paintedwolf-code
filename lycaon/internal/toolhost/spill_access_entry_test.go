@@ -280,7 +280,7 @@ func TestUnknownWorkerNamesInFullPromotionResult(t *testing.T) {
 		names[i] = fmt.Sprintf("editor-%03d", i)
 	}
 	out := api.WorkerMergeResult{
-		Mode: "preview", ResultHandle: "r-1", SpillHostDir: fixture.host, PromoteOrder: api.WorkerPromoteOrderUnknown,
+		Mode: "preview", ResultHandle: "r-1", SpillHostDir: fixture.host,
 		UnknownOverlap: &api.WorkerUnknownOverlap{Workers: names, UnnamedCount: 2},
 	}
 	proj, err := worker.ProjectOverlayToolResult(out)

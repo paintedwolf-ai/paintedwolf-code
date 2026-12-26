@@ -594,6 +594,9 @@
       "paintedwolf.missing_summary_job_ids": [
         "paintedwolf.missing_summary_workers"
       ],
+      "paintedwolf.promote_order": [
+        "paintedwolf.overlap_overlay_ids"
+      ],
       "paintedwolf.overlap_job_ids": [
         "paintedwolf.overlap_overlay_ids"
       ],

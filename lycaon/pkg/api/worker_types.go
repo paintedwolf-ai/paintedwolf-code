@@ -182,22 +182,6 @@ func (u *WorkerUnknownOverlap) Clone() *WorkerUnknownOverlap {
 	return &out
 }
 
-// WorkerPromoteOrderKind classifies how a clean overlay path relates to pending siblings.
-type WorkerPromoteOrderKind string
-
-const (
-	// WorkerPromoteOrderIndependent — 3-way clean; sibling order does not change outcome.
-	WorkerPromoteOrderIndependent WorkerPromoteOrderKind = "independent"
-	// WorkerPromoteOrderSequential shares paths with siblings.
-	WorkerPromoteOrderSequential WorkerPromoteOrderKind = "sequential"
-	// WorkerPromoteOrderCleanIfFirst conflicts after listed siblings land.
-	WorkerPromoteOrderCleanIfFirst WorkerPromoteOrderKind = "clean_if_first"
-	// WorkerPromoteOrderCleanAfter becomes clean after listed siblings land.
-	WorkerPromoteOrderCleanAfter WorkerPromoteOrderKind = "clean_after"
-	// WorkerPromoteOrderUnknown means a pending worker could not be compared.
-	WorkerPromoteOrderUnknown WorkerPromoteOrderKind = "unknown"
-)
-
 // WorkerPromoteConflictTier classifies why a path conflicts (language-agnostic).
 type WorkerPromoteConflictTier string
 
@@ -267,14 +251,9 @@ type WorkerMergeResult struct {
 	CleanPaths   []string                  `json:"clean_paths,omitempty"`
 	Applied      []string                  `json:"applied,omitempty"`
 	PathStatus   []WorkerPromotePathStatus `json:"path_status,omitempty"`
-	// OverlapJobIDs are the sibling jobs whose pending changes share paths.
-	OverlapJobIDs []string `json:"-"`
-	// OverlapOverlayIDs are the result handles of those siblings.
+	// OverlapOverlayIDs are the result handles of pending siblings that share paths.
 	OverlapOverlayIDs []string                      `json:"overlap_overlay_ids,omitempty"`
 	UnknownOverlap    *WorkerUnknownOverlap         `json:"unknown_overlap,omitempty"`
-	PromoteOrder      WorkerPromoteOrderKind        `json:"promote_order,omitempty"`
-	PromoteAfter      []string                      `json:"promote_after,omitempty"`
-	BlockedBy         []string                      `json:"blocked_by,omitempty"`
 	ConflictDigest    []WorkerPromoteConflictDigest `json:"conflict_digest,omitempty"`
 	Conflicts         []WorkerMergeConflict         `json:"conflicts,omitempty"`
 	OverlayIntent     *WorkerOverlayIntent          `json:"overlay_intent,omitempty"`
@@ -473,17 +452,17 @@ type OverlayRebaseOutcome struct {
 }
 
 type WorkerMergeConflict struct {
-	Path             string                    `json:"path"`
-	Reason           string                    `json:"reason"`
-	Base             string                    `json:"base,omitempty"`
-	Primary          string                    `json:"primary,omitempty"`
-	Branch           string                    `json:"branch,omitempty"`
-	BranchDelta      string                    `json:"branch_delta,omitempty"`
-	BaseDelta        string                    `json:"base_delta,omitempty"`
-	Summary          []string                  `json:"summary,omitempty"`
-	Hunks            []WorkerMergeHunk         `json:"hunks,omitempty"`
-	OverlapWorkerIDs []string                  `json:"overlap_worker_ids,omitempty"`
-	ConflictTier     WorkerPromoteConflictTier `json:"conflict_tier,omitempty"`
+	Path              string                    `json:"path"`
+	Reason            string                    `json:"reason"`
+	Base              string                    `json:"base,omitempty"`
+	Primary           string                    `json:"primary,omitempty"`
+	Branch            string                    `json:"branch,omitempty"`
+	BranchDelta       string                    `json:"branch_delta,omitempty"`
+	BaseDelta         string                    `json:"base_delta,omitempty"`
+	Summary           []string                  `json:"summary,omitempty"`
+	Hunks             []WorkerMergeHunk         `json:"hunks,omitempty"`
+	OverlapOverlayIDs []string                  `json:"overlap_overlay_ids,omitempty"`
+	ConflictTier      WorkerPromoteConflictTier `json:"conflict_tier,omitempty"`
 }
 
 type WorkerMergeHunk struct {

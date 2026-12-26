@@ -43,7 +43,7 @@ func remainingPromoteWork(assessment PromoteAssessment, applied []string) Promot
 	for _, p := range assessment.DeletedPaths {
 		deleted[p] = struct{}{}
 	}
-	out := PromoteAssessment{UnknownOverlap: assessment.UnknownOverlap, OverlapJobIDs: assessment.OverlapJobIDs}
+	out := PromoteAssessment{UnknownOverlap: assessment.UnknownOverlap, overlaps: assessment.overlaps}
 	for _, p := range assessment.CleanPaths {
 		if _, ok := done[p]; !ok {
 			out.CleanPaths = append(out.CleanPaths, p)
@@ -342,17 +342,17 @@ func (l *promoteFileLock) release() {
 
 func projectConflictForSpill(c PromoteConflict) api.WorkerMergeConflict {
 	return api.WorkerMergeConflict{
-		Path:             c.Path,
-		Reason:           c.Reason,
-		Base:             c.Base,
-		Primary:          c.Primary,
-		Branch:           c.Branch,
-		Summary:          append([]string(nil), c.Summary...),
-		Hunks:            append([]api.WorkerMergeHunk(nil), c.Hunks...),
-		OverlapWorkerIDs: append([]string(nil), c.OverlapJobIDs...),
-		BranchDelta:      BranchDelta(c.Primary, c.Branch),
-		BaseDelta:        c.baseDelta(),
-		ConflictTier:     ClassifyConflictTier(c),
+		Path:              c.Path,
+		Reason:            c.Reason,
+		Base:              c.Base,
+		Primary:           c.Primary,
+		Branch:            c.Branch,
+		Summary:           append([]string(nil), c.Summary...),
+		Hunks:             append([]api.WorkerMergeHunk(nil), c.Hunks...),
+		OverlapOverlayIDs: append([]string(nil), c.OverlapOverlayIDs...),
+		BranchDelta:       BranchDelta(c.Primary, c.Branch),
+		BaseDelta:         c.baseDelta(),
+		ConflictTier:      ClassifyConflictTier(c),
 	}
 }
 

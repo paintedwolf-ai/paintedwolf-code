@@ -56,9 +56,9 @@ func TestSiblingInspectionAcrossQualifiedRoots(t *testing.T) {
 		{"secondary-id", "readme.md/child", false, true}, {"primary-id", "guides", false, false},
 		{"secondary-id", "guides-two", false, false},
 	} {
-		ids, nested := got.overlap(promoteIdentity{RootID: tc.id, ScopeRel: tc.rel})
-		if nested != tc.nested || (tc.exact || tc.nested) != slices.Equal(ids, []string{"pending"}) || (!tc.exact && !tc.nested && len(ids) != 0) {
-			t.Fatalf("overlap %+v: ids %v, nested %v", tc, ids, nested)
+		ids := got.overlap(promoteIdentity{RootID: tc.id, ScopeRel: tc.rel})
+		if (tc.exact || tc.nested) != slices.Equal(ids, []string{"pending"}) || (!tc.exact && !tc.nested && len(ids) != 0) {
+			t.Fatalf("overlap %+v: ids %v", tc, ids)
 		}
 	}
 }

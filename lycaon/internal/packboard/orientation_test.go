@@ -337,9 +337,8 @@ func TestBoardOrientationNamesNoJob(t *testing.T) {
 	}
 	tasks = append(tasks, api.WorkerTask{ID: job(9), AgentType: "repo-researcher", Status: api.WorkerStatusRunning, Brief: "read it", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}})
 	workers := api.BoardWorkersSlice{
-		"tasks":         tasks,
-		"promote_paths": []api.WorkerPromoteJobPathStatus{{WorkerID: job(0), Paths: []api.WorkerPromotePathStatus{{Path: "a.go", Status: api.WorkerPromotePathOutcomeConflict, HunkCount: 1}}}},
-		"overlay_merge_plan": &api.OverlayMergePlan{PendingCount: 2, PromoteSequence: []string{"r-docs", "r-fixer"},
+		"tasks": tasks,
+		"overlay_merge_plan": &api.OverlayMergePlan{PendingCount: 2,
 			SharedPaths: []api.OverlayMergeSharedPath{{Path: "a.go", OverlayIDs: []string{"r-docs", "r-fixer"}}},
 			Entries:     []api.OverlayMergePlanEntry{{OverlayID: "r-docs", Worker: "docs"}, {OverlayID: "r-fixer", Worker: "fixer"}}},
 	}

@@ -342,7 +342,7 @@ func TestPromotionPropagatesFailedListings(t *testing.T) {
 				}
 			}}
 			dirs := &promotionFolders{}
-			svc := &worker.MergeService{Queue: jobs, Branches: jobs, Sessions: jobs, Store: store, Workspace: dirs, Reject: mergeRejectFmt(t), DataDir: t.TempDir()}
+			svc := &worker.MergeService{Names: mergeNamesStub{"overlap": {Handle: "r-overlap"}}, Queue: jobs, Branches: jobs, Sessions: jobs, Store: store, Workspace: dirs, Reject: mergeRejectFmt(t), DataDir: t.TempDir()}
 			check := func(out api.WorkerMergeResult, err error) {
 				t.Helper()
 				if err != nil {
@@ -350,8 +350,8 @@ func TestPromotionPropagatesFailedListings(t *testing.T) {
 					return
 				}
 				unknown := out.UnknownOverlap
-				if unknown == nil || !slices.Equal(unknown.Workers, []string{"ambiguous", "broken", "gone"}) || unknown.UnnamedCount != 1 || !slices.Equal(out.OverlapJobIDs, []string{"overlap"}) || out.PromoteOrder != api.WorkerPromoteOrderUnknown || len(out.PathStatus) != 1 || out.PathStatus[0].PromoteOrder != api.WorkerPromoteOrderUnknown {
-					t.Errorf("unknown %+v overlaps %v order %q statuses %+v", unknown, out.OverlapJobIDs, out.PromoteOrder, out.PathStatus)
+				if unknown == nil || !slices.Equal(unknown.Workers, []string{"ambiguous", "broken", "gone"}) || unknown.UnnamedCount != 1 || !slices.Equal(out.OverlapOverlayIDs, []string{"r-overlap"}) || len(out.PathStatus) != 1 || !slices.Equal(out.PathStatus[0].OverlapOverlayIDs, out.OverlapOverlayIDs) {
+					t.Errorf("unknown %+v overlaps %v statuses %+v", unknown, out.OverlapOverlayIDs, out.PathStatus)
 				}
 			}
 			if stage == "sibling" {

@@ -20,7 +20,7 @@ import (
 func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (api.WorkerMergeResult, error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
 	out, err := s.promoteOverlay(ctx, sessionID, overlayID, in)
-	s.nameOverlaps(ctx, &out)
+	s.nameRebasedChildren(ctx, &out)
 	return out, err
 }
 
@@ -173,7 +173,6 @@ func (s *MergeService) refusePromoteConflicts(ctx context.Context, work promoteW
 	if work.review == nil {
 		s.reviews.replace(work.overlayID, assessment.review())
 	}
-	s.recordPromoteOutput(work.sessionID, work.overlayID, &out)
 	return out, s.rejectConflict(ctx, work.overlayID, assessment, out.SpillPath)
 }
 
@@ -305,7 +304,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	}
 	closeCommittedPromoteTransaction(ctx, tx, work.overlayID)
 	out.OverlayPromotion = facts.overlayPromotion()
-	s.recordPromoteOutput(work.sessionID, work.overlayID, &out)
+	s.reviews.replace(work.overlayID, nil)
 	return out, nil
 }
 
@@ -408,7 +407,7 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 		return out, failPromoteTransaction(ctx, zeroTx, revertPending, err)
 	}
 	closeCommittedPromoteTransaction(ctx, zeroTx, work.overlayID)
-	s.recordPromoteOutput(work.sessionID, work.overlayID, &out)
+	s.reviews.replace(work.overlayID, nil)
 	return out, nil
 }
 

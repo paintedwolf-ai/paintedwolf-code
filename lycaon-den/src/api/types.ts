@@ -6346,7 +6346,6 @@ export interface components {
             workers_next_cursor?: string;
             workers_has_more?: boolean;
             workers_omitted?: number;
-            promote_paths?: components["schemas"]["WorkerPromoteJobPathStatus"][];
             overlay_merge_plan?: components["schemas"]["OverlayMergePlan"];
             active_workflow_run?: components["schemas"]["WorkflowRun"];
             forensic_workers?: components["schemas"]["BoardForensicWorkers"];
@@ -11096,16 +11095,6 @@ export interface components {
          */
         WorkerPromotePathOutcome: "clean" | "conflict" | "applied" | "dropped";
         /**
-         * @description How a clean overlay path relates to pending sibling overlays on shared
-         *     files. independent — 3-way clean; sibling order does not change outcome.
-         *     sequential — shares paths with siblings; promote one at a time and re-preview.
-         *     clean_if_first — clean now but conflicts if listed siblings land first.
-         *     clean_after — not clean now; becomes clean after listed siblings promote.
-         *     unknown — changes from one or more pending workers could not be compared.
-         * @enum {string}
-         */
-        WorkerPromoteOrderKind: "independent" | "sequential" | "clean_if_first" | "clean_after" | "unknown";
-        /**
          * @description Language-agnostic conflict classification on preview_overlay /
          *     promote_overlay path_status and conflict_digest. line_shift — high
          *     hunk_count from offset drift after siblings landed. overlapping_edit —
@@ -11154,7 +11143,7 @@ export interface components {
             base_delta?: string;
             summary?: string[];
             hunks?: components["schemas"]["WorkerMergeHunk"][];
-            overlap_worker_ids?: string[];
+            overlap_overlay_ids?: string[];
             conflict_tier?: components["schemas"]["WorkerPromoteConflictTier"];
         };
         WorkerPromoteConflictDigest: {
@@ -11190,11 +11179,6 @@ export interface components {
             path_status?: components["schemas"]["WorkerPromotePathStatus"][];
             unknown_overlap?: components["schemas"]["WorkerUnknownOverlap"];
             overlap_overlay_ids?: string[];
-            promote_order?: components["schemas"]["WorkerPromoteOrderKind"];
-            /** @description Handles of results that must land before these changes are clean. */
-            promote_after?: string[];
-            /** @description Handles of results these changes must land before. */
-            blocked_by?: string[];
             conflict_digest?: components["schemas"]["WorkerPromoteConflictDigest"][];
             conflicts?: components["schemas"]["WorkerMergeConflict"][];
             overlay_intent?: components["schemas"]["WorkerOverlayIntent"];
@@ -11220,18 +11204,9 @@ export interface components {
             status: components["schemas"]["WorkerPromotePathOutcome"];
             reason?: string;
             hunk_count?: number;
-            promote_order?: components["schemas"]["WorkerPromoteOrderKind"];
-            /** @description Handles of results that must land before this path is clean. */
-            promote_after?: string[];
-            /** @description Handles of results this path must land before. */
-            blocked_by?: string[];
-            promote_order_note?: string;
+            /** @description Handles of pending results that also change this path or a containing or contained entry. */
+            overlap_overlay_ids?: string[];
             conflict_tier?: components["schemas"]["WorkerPromoteConflictTier"];
-        };
-        WorkerPromoteJobPathStatus: {
-            /** Format: uuid */
-            worker_id: string;
-            paths?: components["schemas"]["WorkerPromotePathStatus"][];
         };
         WorkerTask: {
             dependencies?: components["schemas"]["WorkerDependency"][];
@@ -17539,14 +17514,6 @@ export interface components {
             /** @description Handles of the pending results that change this path. */
             overlay_ids: string[];
         };
-        /** @description Pending workers whose changes could not be compared with this result. */
-        WorkerUnknownOverlap: {
-            workers?: string[];
-            /** @description Worker names in the full result that were left out of this summary. */
-            workers_omitted?: number;
-            /** @description Results with no recorded worker name. */
-            unnamed_count?: number;
-        };
         /** @description One worker's latest pending result. */
         OverlayMergePlanEntry: {
             /**
@@ -17558,20 +17525,9 @@ export interface components {
             worker: string;
             agent_type?: string;
             changed_paths?: string[];
-            clean_paths?: string[];
-            conflict_paths?: string[];
-            unknown_overlap?: components["schemas"]["WorkerUnknownOverlap"];
-            promote_order?: components["schemas"]["WorkerPromoteOrderKind"];
-            /** @description Handles of results that must land before this one is clean. */
-            promote_after?: string[];
-            /** @description Handles of results this one must land before. */
-            blocked_by?: string[];
-            preview_stale?: boolean;
         };
         OverlayMergePlan: {
             pending_count: number;
-            /** @description Result handles in landing order. */
-            promote_sequence?: string[];
             shared_paths?: components["schemas"]["OverlayMergeSharedPath"][];
             entries?: components["schemas"]["OverlayMergePlanEntry"][];
         };
@@ -20370,6 +20326,14 @@ export interface components {
                 path: string;
                 why?: string;
             }[];
+        };
+        /** @description Pending results whose changes or handles could not be determined. */
+        WorkerUnknownOverlap: {
+            workers?: string[];
+            /** @description Worker names in the full result that were left out of this summary. */
+            workers_omitted?: number;
+            /** @description Results without an available name or handle. */
+            unnamed_count?: number;
         };
     };
     responses: {
@@ -35410,7 +35374,6 @@ export type WorkerStateReason = components["schemas"]["WorkerStateReason"];
 export type WorkerResultDisposition = components["schemas"]["WorkerResultDisposition"];
 export type WorkerMergeStatus = components["schemas"]["WorkerMergeStatus"];
 export type WorkerPromotePathOutcome = components["schemas"]["WorkerPromotePathOutcome"];
-export type WorkerPromoteOrderKind = components["schemas"]["WorkerPromoteOrderKind"];
 export type WorkerPromoteConflictTier = components["schemas"]["WorkerPromoteConflictTier"];
 export type WorkerPromoteResolutionAction = components["schemas"]["WorkerPromoteResolutionAction"];
 export type WorkerPromoteHunkResolution = components["schemas"]["WorkerPromoteHunkResolution"];
@@ -35423,7 +35386,6 @@ export type OverlayRebaseOutcome = components["schemas"]["OverlayRebaseOutcome"]
 export type WorkerMergeResult = components["schemas"]["WorkerMergeResult"];
 export type WorkerSourceEvidence = components["schemas"]["WorkerSourceEvidence"];
 export type WorkerPromotePathStatus = components["schemas"]["WorkerPromotePathStatus"];
-export type WorkerPromoteJobPathStatus = components["schemas"]["WorkerPromoteJobPathStatus"];
 export type WorkerTask = components["schemas"]["WorkerTask"];
 export type WorkerMessageSenderRole = components["schemas"]["WorkerMessageSenderRole"];
 export type WorkerInstructionStatus = components["schemas"]["WorkerInstructionStatus"];
@@ -35979,7 +35941,6 @@ export type WorkflowRunPage = components["schemas"]["WorkflowRunPage"];
 export type WorkerListResponse = components["schemas"]["WorkerListResponse"];
 export type WorkerRosterWorkspaceState = components["schemas"]["WorkerRosterWorkspaceState"];
 export type OverlayMergeSharedPath = components["schemas"]["OverlayMergeSharedPath"];
-export type WorkerUnknownOverlap = components["schemas"]["WorkerUnknownOverlap"];
 export type OverlayMergePlanEntry = components["schemas"]["OverlayMergePlanEntry"];
 export type OverlayMergePlan = components["schemas"]["OverlayMergePlan"];
 export type CacheSavings = components["schemas"]["CacheSavings"];
@@ -36289,3 +36250,4 @@ export type EventEnvelopeWatchUpdated = components["schemas"]["EventEnvelopeWatc
 export type EventEnvelopeWatchRunUpdated = components["schemas"]["EventEnvelopeWatchRunUpdated"];
 export type SummarizeCoverage = components["schemas"]["SummarizeCoverage"];
 export type SummarizePack = components["schemas"]["SummarizePack"];
+export type WorkerUnknownOverlap = components["schemas"]["WorkerUnknownOverlap"];
