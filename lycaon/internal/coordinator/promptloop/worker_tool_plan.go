@@ -147,10 +147,8 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 	}
 	// Read the project root count once per request so the tool filter and tool
 	// plan share the same value for both coordinator and worker turns.
-	var rootCount int
-	if st != nil && st.coordinatorFrame != nil {
-		rootCount = st.coordinatorFrame.ProjectRootCount
-	} else {
+	rootCount, ok := toolpolicy.ProjectRootCountFromContext(ctx)
+	if !ok {
 		var err error
 		rootCount, err = l.projectRootCount(ctx, sess)
 		if err != nil {

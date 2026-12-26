@@ -236,4 +236,77 @@ func TestWorkerToolListingErrorsStopBeforeReconcilingAndRecoverOnRetry(t *testin
 			t.Fatalf("coordinator filter ProjectRootCount = %d, want 2", lister.lastFilter.ProjectRootCount)
 		}
 	})
+
+	t.Run("worker_with_compiled_machine_and_ready_empty_frame_reads_real_root_count", func(t *testing.T) {
+		rootCalls := 0
+		lister := &workerToolPlanTestLister{metas: metas}
+		policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
+			ToolLister: lister,
+			Rules:      allowAllRules{},
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) {
+				t.Fatal("ListForPrompt should reuse the request root count")
+				return 0, nil
+			},
+		})
+		loop := NewPromptLoopForTest(PromptLoopDeps{
+			Context: ContextDeps{
+				Policy: policy,
+				ProjectRootCount: func(context.Context, *api.Session) (int, error) {
+					rootCalls++
+					return 2, nil
+				},
+			},
+		})
+		frame := inject.CoordinatorTurnFrame{Machine: inject.Machine{ProfileID: "implementer"}}
+		st := &promptLoopTurnState{coordinatorFrame: frame, coordinatorFrameReady: true}
+		_, err := loop.Context.coordinatorToolsForTurnWithLoaded(
+			t.Context(), workerSess, "implementer", nil, 0, 5, frame, st, nil,
+		)
+		if err != nil {
+			t.Fatalf("worker coordinatorToolsForTurnWithLoaded: %v", err)
+		}
+		if rootCalls != 1 {
+			t.Fatalf("worker rootCalls = %d, want 1", rootCalls)
+		}
+		if lister.lastFilter.ProjectRootCount != 2 || lister.lastFilter.Rootless {
+			t.Fatalf("worker filter = %+v, want ProjectRootCount=2 Rootless=false", lister.lastFilter)
+		}
+	})
+
+	t.Run("coordinator_with_measured_zero_in_ctx_keeps_zero_without_rereading", func(t *testing.T) {
+		lister := &workerToolPlanTestLister{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}}}
+		policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
+			ToolLister: lister,
+			Rules:      allowAllRules{},
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) {
+				t.Fatal("ListForPrompt must not re-read when frame in ctx measured zero")
+				return 0, nil
+			},
+		})
+		loop := NewPromptLoopForTest(PromptLoopDeps{
+			Context: ContextDeps{
+				Policy: policy,
+				ProjectRootCount: func(context.Context, *api.Session) (int, error) {
+					t.Fatal("promptloop must not re-read when frame in ctx measured zero")
+					return 0, nil
+				},
+			},
+		})
+		coordSess := &api.Session{ID: "coord-zero", AgentType: prompts.CoordinatorProfileID, Posture: api.SessionPostureBuild}
+		frame := inject.CoordinatorTurnFrame{
+			Machine:          inject.Machine{ProfileID: prompts.CoordinatorProfileID},
+			ProjectRootCount: 0,
+		}
+		ctx := toolpolicy.WithCoordinatorTurnFrame(t.Context(), &frame)
+		_, err := loop.Context.coordinatorToolsForTurnWithLoaded(
+			ctx, coordSess, prompts.CoordinatorProfileID, nil, 0, 5, frame,
+			&promptLoopTurnState{coordinatorFrame: frame, coordinatorFrameReady: true}, nil,
+		)
+		if err != nil {
+			t.Fatalf("coordinator zero-root turn: %v", err)
+		}
+		if lister.lastFilter.ProjectRootCount != 0 || !lister.lastFilter.Rootless {
+			t.Fatalf("coordinator zero-root filter = %+v, want ProjectRootCount=0 Rootless=true", lister.lastFilter)
+		}
+	})
 }

@@ -50,7 +50,9 @@ func coordinatorTurnFrameFromContext(ctx context.Context) (*inject.CoordinatorTu
 	return frame, ok && frame != nil
 }
 
-func projectRootCountFromContext(ctx context.Context) (int, bool) {
+// ProjectRootCountFromContext returns a pre-read project root count from either
+// a bound CoordinatorTurnFrame (taking precedence) or WithProjectRootCount.
+func ProjectRootCountFromContext(ctx context.Context) (int, bool) {
 	if ctx == nil {
 		return 0, false
 	}
