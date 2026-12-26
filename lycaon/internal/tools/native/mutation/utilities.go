@@ -77,7 +77,7 @@ func runRm(inv *invocation) error {
 		return inv.usage(inv.name(), "at least one PATH")
 	}
 	return inv.eachReviewed(inv.operands(), func(inv *invocation, operand string) (int, error) {
-		bound, err := bindPath(inv, operand, true)
+		bound, err := bindWritePath(inv, operand)
 		if err != nil {
 			return 0, err
 		}
@@ -109,7 +109,7 @@ func runRmdir(inv *invocation) error {
 		return inv.usage(inv.name(), "at least one PATH")
 	}
 	return inv.eachReviewed(inv.operands(), func(inv *invocation, operand string) (int, error) {
-		bound, err := bindPath(inv, operand, true)
+		bound, err := bindWritePath(inv, operand)
 		if err != nil {
 			return 0, err
 		}
@@ -138,7 +138,7 @@ func runMv(inv *invocation) error {
 	}
 	noClobber := inv.flag("-n")
 	return inv.each(sources, func(operand string) (int, error) {
-		source, err := bindPath(inv, operand, true)
+		source, err := bindWritePath(inv, operand)
 		if err != nil {
 			return 0, err
 		}

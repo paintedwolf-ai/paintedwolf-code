@@ -87,7 +87,7 @@ func (inv *invocation) readBound(operand string, maximum int64, limit string) ([
 
 // publishCreated captures an output path and publishes created bytes there.
 func (inv *invocation) publishCreated(operand string, data []byte, noReplace bool) (bool, error) {
-	bound, err := bindPath(inv, operand, true)
+	bound, err := bindWritePath(inv, operand)
 	if err != nil {
 		return false, err
 	}

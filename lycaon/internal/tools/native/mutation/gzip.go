@@ -284,13 +284,13 @@ func resolveLinkEntryAbs(inv *invocation, operand string) (string, string, strin
 	parent := filepath.Dir(operand)
 	base := filepath.Base(operand)
 	if base == "" || base == "." || base == ".." || base == string(filepath.Separator) {
-		bound, err := bindPath(inv, operand, true)
+		bound, err := bindWritePath(inv, operand)
 		if err != nil {
 			return "", "", "", err
 		}
 		return bound.Resolved.Abs, bound.Resolved.Root.ID, filepath.ToSlash(bound.Resolved.ScopeRel), nil
 	}
-	parentBound, err := bindPath(inv, parent, true)
+	parentBound, err := bindWritePath(inv, parent)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -513,7 +513,7 @@ func (inv *invocation) removeReplaced(operand string, expected *toolcontract.Exe
 		}
 		targetAbs = abs
 	} else {
-		bound, err := bindPath(inv, operand, true)
+		bound, err := bindWritePath(inv, operand)
 		if err != nil {
 			return 0, "", err
 		}
