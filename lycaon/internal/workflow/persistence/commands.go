@@ -150,6 +150,21 @@ func (s *Commands) CommitCommand(ctx context.Context, run *api.WorkflowRun, muta
 			RequestedAt: db.NullString(timelayout.Format(time.Now().UTC())), WorkflowRunID: db.NullString(run.ID),
 		})
 	}
+	if phase := strings.TrimSpace(mutation.Workers.SupersedePhase); err == nil && phase != "" {
+		now := timelayout.Format(time.Now().UTC())
+		err = queries.SupersedePhaseWorkers(ctx, db.SupersedePhaseWorkersParams{
+			ClosedAt:      db.NullString(now),
+			WorkflowRunID: db.NullString(run.ID),
+			WorkflowPhase: phase,
+		})
+		if err == nil {
+			err = queries.RequestPhaseWorkerCancellation(ctx, db.RequestPhaseWorkerCancellationParams{
+				RequestedAt:   db.NullString(now),
+				WorkflowRunID: db.NullString(run.ID),
+				WorkflowPhase: phase,
+			})
+		}
+	}
 	if err != nil {
 		return err
 	}

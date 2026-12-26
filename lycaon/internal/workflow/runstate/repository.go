@@ -42,6 +42,7 @@ type StateRepository interface {
 	Update(ctx context.Context, run *api.WorkflowRun) error
 	CommitState(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any) error
 	UpdateVars(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any) error
+	UpdateTopologyVars(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any, outputs map[string]string, workerIDs map[string]string, designForkCriterion string) error
 }
 
 type StartsRepository interface {

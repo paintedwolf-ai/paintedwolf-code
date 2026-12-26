@@ -6,10 +6,11 @@ import (
 	"strings"
 )
 
-// Topology bind stage names for fan_out and pack workflow phases (bind_topology_stage).
+// Topology bind stage names for fan_out, pack, and supervisor workflow phases (bind_topology_stage).
 const (
-	TopologyBindStageFanOut = "fan_out"
-	TopologyBindStagePack   = "pack"
+	TopologyBindStageFanOut     = "fan_out"
+	TopologyBindStagePack       = "pack"
+	TopologyBindStageSupervisor = "supervisor"
 )
 
 // advancePhaseError marks an error from the host's post-recording advance
@@ -17,6 +18,7 @@ const (
 // stage outputs recorded) instead of marking the run permanently failed.
 type advancePhaseError struct {
 	fromPhase string
+	revision  int64
 	err       error
 }
 
@@ -26,22 +28,37 @@ func (e *advancePhaseError) Unwrap() error { return e.err }
 // IsAdvancePhaseError reports whether err came from the host's post-recording
 // advance attempt (leaving the run running with its stage outputs recorded).
 func IsAdvancePhaseError(err error) bool {
-	_, ok := AdvancePhaseErrorFrom(err)
+	_, _, ok := AdvancePhaseErrorDetails(err)
 	return ok
 }
 
 // AdvancePhaseErrorFrom reports whether err came from the host's post-recording
 // advance attempt and returns the phase it tried to leave.
 func AdvancePhaseErrorFrom(err error) (string, bool) {
+	phase, _, ok := AdvancePhaseErrorDetails(err)
+	return phase, ok
+}
+
+// AdvancePhaseErrorDetails reports whether err came from the host's
+// post-recording advance attempt and returns the phase and revision captured at
+// the attempt.
+func AdvancePhaseErrorDetails(err error) (string, int64, bool) {
 	var advanceErr *advancePhaseError
 	if !errors.As(err, &advanceErr) {
-		return "", false
+		return "", 0, false
 	}
-	return strings.TrimSpace(advanceErr.fromPhase), true
+	return strings.TrimSpace(advanceErr.fromPhase), advanceErr.revision, true
 }
 
 func (o *OrchestratorImpl) advanceAfterTopologyRecord(ctx context.Context, runID string, state *runState, stage string) error {
-	fromPhase := strings.TrimSpace(o.workflowPhase(ctx, runID))
+	var fromPhase string
+	var fromRevision int64
+	if o != nil && o.workflows != nil && strings.TrimSpace(runID) != "" {
+		if run, err := o.workflows.Runs.Get(ctx, runID); err == nil && run != nil {
+			fromPhase = strings.TrimSpace(run.CurrentPhase)
+			fromRevision = run.Revision
+		}
+	}
 	if fromPhase == "" && state != nil && stage != "" {
 		if phases := state.stagePhases[stage]; len(phases) == 1 {
 			for phase := range phases {
@@ -50,7 +67,7 @@ func (o *OrchestratorImpl) advanceAfterTopologyRecord(ctx context.Context, runID
 		}
 	}
 	if _, err := o.workflows.Topology.TryAutoAdvance(ctx, runID); err != nil {
-		return &advancePhaseError{fromPhase: fromPhase, err: err}
+		return &advancePhaseError{fromPhase: fromPhase, revision: fromRevision, err: err}
 	}
 	return nil
 }
@@ -84,7 +101,7 @@ func (o *OrchestratorImpl) markTopologyPatternComplete(
 	if runID == "" {
 		return nil
 	}
-	if err := o.workflows.Topology.RecordTopologyStages(ctx, runID, map[string]string{stage: output}, designForkCriterion); err != nil {
+	if err := o.workflows.Topology.RecordTopologyStages(ctx, runID, map[string]string{stage: output}, nil, designForkCriterion); err != nil {
 		return err
 	}
 	return o.advanceAfterTopologyRecord(ctx, runID, state, stage)

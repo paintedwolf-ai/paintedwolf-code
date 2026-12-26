@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -113,11 +114,13 @@ func (m *Children) InvokeChild(ctx context.Context, parentRunID string, spec wor
 		vars = runstate.ApplyPhaseContentReviewVars(vars, workflowdef.PhaseDef{ContentReview: childManifest.Controls.ContentReview})
 	}
 	if childManifest.Request != nil {
-		inherited := "Complete the work delegated by the parent workflow."
-		if parentVars, varsErr := m.Runs.GetScaffoldVars(ctx, parent.ID); varsErr == nil {
-			if parentRequest, ok := runstate.RequestStateFromVars(parentVars); ok && strings.TrimSpace(parentRequest.Text) != "" {
-				inherited = parentRequest.Text
-			}
+		parentVars, varsErr := m.Runs.GetScaffoldVars(ctx, parent.ID)
+		if varsErr != nil {
+			return nil, fmt.Errorf("read parent workflow request: %w", varsErr)
+		}
+		inherited := strings.TrimSpace(childManifest.Request.Default)
+		if parentRequest, ok := runstate.RequestStateFromVars(parentVars); ok && strings.TrimSpace(parentRequest.Text) != "" {
+			inherited = parentRequest.Text
 		}
 		if m.ScreenRequest != nil {
 			inherited = m.ScreenRequest(ctx, parent.SessionID, inherited)
@@ -304,7 +307,9 @@ func (m *Children) ReconcileTerminalRun(ctx context.Context, child *api.Workflow
 
 // RecoverTerminalChildren closes the commit window between a child becoming
 // terminal and the corresponding paused parent being resumed, and retries any
-// phase-entry child workflow invocation whose initial start failed.
+// phase-entry child workflow invocation whose initial start failed. Failures
+// belonging to one run hold that run with its reason so other runs and startup
+// continue.
 func (m *Children) RecoverTerminalChildren(ctx context.Context) error {
 	parents, err := m.Runs.ListPausedOnChild(ctx)
 	if err != nil {
@@ -313,13 +318,15 @@ func (m *Children) RecoverTerminalChildren(ctx context.Context) error {
 	for i := range parents {
 		child, childErr := m.Runs.LatestChildByParentRunID(ctx, parents[i].ID)
 		if childErr != nil {
-			return childErr
+			m.holdUnrecoverableRun(ctx, &parents[i], childErr)
+			continue
 		}
 		if child == nil || !child.Status.IsTerminal() {
 			continue
 		}
 		if handleErr := m.ReconcileTerminalRun(ctx, child); handleErr != nil {
-			return handleErr
+			m.holdUnrecoverableRun(ctx, &parents[i], handleErr)
+			continue
 		}
 	}
 	return m.recoverPendingPhaseChildInvocations(ctx)
@@ -339,6 +346,7 @@ func (m *Children) recoverPendingPhaseChildInvocations(ctx context.Context) erro
 		}
 		manifest, manifestErr := m.Resolver.ForRun(ctx, &running[i])
 		if manifestErr != nil {
+			m.holdUnrecoverableRun(ctx, &running[i], manifestErr)
 			continue
 		}
 		def, ok := manifest.PhaseForRun(&running[i], running[i].CurrentPhase)
@@ -347,16 +355,50 @@ func (m *Children) recoverPendingPhaseChildInvocations(ctx context.Context) erro
 		}
 		vars, varsErr := m.Runs.GetScaffoldVars(ctx, running[i].ID)
 		if varsErr != nil {
-			return varsErr
+			m.holdUnrecoverableRun(ctx, &running[i], varsErr)
+			continue
 		}
 		if !workflowphases.NeedsPhaseEnterChildInvoke(def, vars) {
 			continue
 		}
 		if invokeErr := m.InvokeOnPhaseEnter(ctx, &running[i], def); invokeErr != nil {
-			return invokeErr
+			m.holdUnrecoverableRun(ctx, &running[i], invokeErr)
 		}
 	}
 	return nil
+}
+
+func (m *Children) holdUnrecoverableRun(ctx context.Context, run *api.WorkflowRun, cause error) {
+	if m == nil || run == nil || cause == nil {
+		return
+	}
+	slog.WarnContext(ctx, "workflow recovery held run",
+		"run_id", run.ID, "phase", run.CurrentPhase, "status", run.Status, "error", cause)
+	if m.Journal == nil {
+		return
+	}
+	unlockVars := m.Vars.Lock(run.ID)
+	defer unlockVars()
+	current, err := m.Runs.Get(ctx, run.ID)
+	if err != nil || current == nil || current.Status.IsTerminal() {
+		return
+	}
+	vars, err := m.Runs.GetScaffoldVars(ctx, current.ID)
+	if err != nil {
+		vars = map[string]any{}
+	}
+	now := time.Now().UTC()
+	reason := strings.TrimSpace(cause.Error())
+	current.Status = api.WorkflowRunStatusPaused
+	current.PauseReason = reason
+	current.PausedAt = &now
+	current.UpdatedAt = now
+	boundary := runstate.NewCommandBoundary(current, current.Revision, "paused", current.CurrentPhase, reason)
+	if err := m.Journal.Commit(ctx, current, "recovery_hold", struct{ Reason string }{Reason: reason}, vars, &boundary, "", runstate.WorkerMutation{HoldPending: true}, nil); err != nil {
+		slog.WarnContext(ctx, "workflow recovery could not persist hold", "run_id", current.ID, "error", err)
+		return
+	}
+	m.Publication.PublishSession(ctx, current)
 }
 
 func (m *Children) ResumeParentAfterChildExit(ctx context.Context, child *api.WorkflowRun, childStatus string) (*api.WorkflowRun, error) {

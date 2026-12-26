@@ -352,6 +352,24 @@ func (q *Queries) GetScaffoldVars(ctx context.Context, id string) (string, error
 	return vars_json, err
 }
 
+const getWorkerClosedReason = `-- name: GetWorkerClosedReason :one
+SELECT closed_reason
+FROM workers
+WHERE id = ?1 AND workflow_run_id = ?2
+`
+
+type GetWorkerClosedReasonParams struct {
+	ID            string         `json:"id"`
+	WorkflowRunID sql.NullString `json:"workflow_run_id"`
+}
+
+func (q *Queries) GetWorkerClosedReason(ctx context.Context, arg GetWorkerClosedReasonParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, getWorkerClosedReason, arg.ID, arg.WorkflowRunID)
+	var closed_reason string
+	err := row.Scan(&closed_reason)
+	return closed_reason, err
+}
+
 const getWorkflowCommandByOperation = `-- name: GetWorkflowCommandByOperation :one
 SELECT kind, input_digest, response_json, rejection_json
 FROM workflow_commands
@@ -1348,6 +1366,29 @@ func (q *Queries) RelocateWorkflowRunBlueprintPaths(ctx context.Context, arg Rel
 	return items, nil
 }
 
+const requestPhaseWorkerCancellation = `-- name: RequestPhaseWorkerCancellation :exec
+UPDATE worker_jobs
+SET cancel_requested_at = COALESCE(cancel_requested_at, ?1)
+WHERE workflow_run_id = ?2
+  AND workflow_phase = ?3
+  AND status NOT IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+  )
+`
+
+type RequestPhaseWorkerCancellationParams struct {
+	RequestedAt   sql.NullString `json:"requested_at"`
+	WorkflowRunID sql.NullString `json:"workflow_run_id"`
+	WorkflowPhase string         `json:"workflow_phase"`
+}
+
+func (q *Queries) RequestPhaseWorkerCancellation(ctx context.Context, arg RequestPhaseWorkerCancellationParams) error {
+	_, err := q.db.ExecContext(ctx, requestPhaseWorkerCancellation, arg.RequestedAt, arg.WorkflowRunID, arg.WorkflowPhase)
+	return err
+}
+
 const requestRunningWorkflowWorkerCancellation = `-- name: RequestRunningWorkflowWorkerCancellation :exec
 UPDATE worker_jobs
 SET cancel_requested_at = COALESCE(cancel_requested_at, ?1)
@@ -1450,6 +1491,27 @@ type SetWorkflowRunVarsProjectionParams struct {
 
 func (q *Queries) SetWorkflowRunVarsProjection(ctx context.Context, arg SetWorkflowRunVarsProjectionParams) error {
 	_, err := q.db.ExecContext(ctx, setWorkflowRunVarsProjection, arg.VarsJson, arg.ID)
+	return err
+}
+
+const supersedePhaseWorkers = `-- name: SupersedePhaseWorkers :exec
+UPDATE workers
+SET closed_at = ?1, closed_reason = 'superseded', updated_at = ?1
+WHERE workers.workflow_run_id = ?2
+  AND workers.workflow_phase = ?3
+  AND workers.workflow_work_id != ''
+  AND workers.closed_at IS NULL
+  AND EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = workers.id)
+`
+
+type SupersedePhaseWorkersParams struct {
+	ClosedAt      sql.NullString `json:"closed_at"`
+	WorkflowRunID sql.NullString `json:"workflow_run_id"`
+	WorkflowPhase string         `json:"workflow_phase"`
+}
+
+func (q *Queries) SupersedePhaseWorkers(ctx context.Context, arg SupersedePhaseWorkersParams) error {
+	_, err := q.db.ExecContext(ctx, supersedePhaseWorkers, arg.ClosedAt, arg.WorkflowRunID, arg.WorkflowPhase)
 	return err
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/conditions"
@@ -96,10 +97,29 @@ func (m *Approvals) SyncHumanApproval(ctx context.Context, runID, projectDir str
 		return nil, err
 	}
 	def, ok := manifest.PhaseByID(run.CurrentPhase)
-	if !ok || def.HumanApproval == nil {
+	if !ok {
 		return run, nil
 	}
+	if def.HumanApproval == nil {
+		if def.InvokeWorkflow == nil || def.InvokeWorkflow.Blueprint != workflowdef.ChildBlueprintInherit {
+			return run, nil
+		}
+		approvalPhase, found := approvalPhaseForInheritedBlueprint(manifest)
+		if !found {
+			return run, nil
+		}
+		return m.recordHumanApproval(ctx, runID, projectDir, approvalPhase)
+	}
 	return m.recordHumanApproval(ctx, runID, projectDir, def)
+}
+
+func approvalPhaseForInheritedBlueprint(manifest workflowdef.Manifest) (workflowdef.PhaseDef, bool) {
+	for _, p := range manifest.PhaseDefs {
+		if p.HumanApproval != nil {
+			return p, true
+		}
+	}
+	return workflowdef.PhaseDef{}, false
 }
 
 func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir string, phase workflowdef.PhaseDef) (*api.WorkflowRun, error) {
@@ -136,6 +156,15 @@ func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir s
 	}
 	if err := m.Records.CommitBlueprintApproval(ctx, run, projectDir, vars, approvalDigest, channel); err != nil {
 		return nil, err
+	}
+	if run.Status == api.WorkflowRunStatusPaused && m.State != nil {
+		run.Status = api.WorkflowRunStatusRunning
+		run.PauseReason = ""
+		run.PausedAt = nil
+		run.UpdatedAt = time.Now().UTC()
+		if err := m.State.Update(ctx, run); err != nil {
+			return nil, err
+		}
 	}
 	unlockVars()
 	varsUnlocked = true

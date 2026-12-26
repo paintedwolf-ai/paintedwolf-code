@@ -207,6 +207,31 @@ WHERE workflow_run_id = sqlc.arg(workflow_run_id) AND status IN (
     -- codegen:WorkerStatus.started_unsettled:end
 );
 
+-- name: SupersedePhaseWorkers :exec
+UPDATE workers
+SET closed_at = sqlc.arg(closed_at), closed_reason = 'superseded', updated_at = sqlc.arg(closed_at)
+WHERE workers.workflow_run_id = sqlc.arg(workflow_run_id)
+  AND workers.workflow_phase = sqlc.arg(workflow_phase)
+  AND workers.workflow_work_id != ''
+  AND workers.closed_at IS NULL
+  AND EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = workers.id);
+
+-- name: RequestPhaseWorkerCancellation :exec
+UPDATE worker_jobs
+SET cancel_requested_at = COALESCE(cancel_requested_at, sqlc.arg(requested_at))
+WHERE workflow_run_id = sqlc.arg(workflow_run_id)
+  AND workflow_phase = sqlc.arg(workflow_phase)
+  AND status NOT IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+  );
+
+-- name: GetWorkerClosedReason :one
+SELECT closed_reason
+FROM workers
+WHERE id = sqlc.arg(id) AND workflow_run_id = sqlc.arg(workflow_run_id);
+
 -- name: InsertWorkflowTeardownOperation :exec
 INSERT INTO workflow_teardown_operations(
     id, run_id, source_revision, cancel_scope, abort_delegation, reason,

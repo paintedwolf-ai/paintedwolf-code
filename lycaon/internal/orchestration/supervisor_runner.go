@@ -71,6 +71,7 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest, wf
 		phase:      "supervisor",
 		active:     true,
 	}
+	applyWorkflowContextToState(state, wf)
 	o.registerRun(runID, state)
 	defer func() {
 		o.mu.Lock()
@@ -93,41 +94,38 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest, wf
 	if err != nil {
 		return nil, err
 	}
-	supervisorUnit := buildSupervisorUnit(supervisorProfileID, task)
-	units := make([]TopologyUnit, 1, len(workerProfileIDs)+1)
-	units[0] = supervisorUnit
+	wfID, wfVer, workflowRunID := workflowFieldsFromState(wf)
+	phase := o.boundPhaseForSupervisor(ctx, state, workflowRunID)
+	supervisorUnit := buildSupervisorUnit(supervisorProfileID, task, phase)
+	keys := make([]string, 1, len(workerProfileIDs)+1)
+	keys[0] = supervisorWorkID
 	for _, profileID := range workerProfileIDs {
-		units = append(units, buildSupervisorWorkerUnit(profileID, supervisorUnit.ID, task))
+		keys = append(keys, profileID)
 	}
-	workflowRunID := ""
-	if wf != nil {
-		workflowRunID = wf.runID
+	batch := TopologyBatch{
+		SessionID:       sessionID,
+		ProjectID:       projectID,
+		WorkspacePath:   projectDir,
+		Task:            task,
+		Pattern:         TopologySupervisor,
+		Status:          TopologyBatchActive,
+		WorkflowID:      wfID,
+		WorkflowVersion: wfVer,
+		WorkflowRunID:   workflowRunID,
 	}
-	created, createdUnits, err := o.workers.CreateBatch(ctx, TopologyBatch{
-		SessionID:     sessionID,
-		ProjectID:     projectID,
-		WorkspacePath: projectDir,
-		Task:          task,
-		Pattern:       TopologySupervisor,
-		Status:        TopologyBatchActive,
-		WorkflowRunID: workflowRunID,
-	}, units)
+	batchID, allUnitIDs, err := o.ensureWorkflowBatch(ctx, "", batch, keys, func(key string) TopologyUnit {
+		if key == supervisorWorkID {
+			return supervisorUnit
+		}
+		return buildSupervisorWorkerUnit(key, supervisorUnit.ID, task, phase)
+	}, state, false)
 	if err != nil {
 		return nil, err
 	}
-	batchID := created.ID
-	supervisorUnitID := createdUnits[0].ID
-	state.stageUnits[supervisorWorkID] = supervisorUnitID
-	workerUnitIDs := make([]string, len(workerProfileIDs))
-	for i, profileID := range workerProfileIDs {
-		workerUnitIDs[i] = createdUnits[i+1].ID
-		state.stageUnits[profileID] = createdUnits[i+1].ID
-	}
+	supervisorUnitID := allUnitIDs[0]
+	workerUnitIDs := allUnitIDs[1:]
 
-	if err := o.assertWorkflowRunnable(ctx, workflowRunID); err != nil {
-		return nil, err
-	}
-	if _, err := o.workers.DispatchUnit(ctx, batchID, supervisorUnitID); err != nil {
+	if err := o.dispatchPendingUnit(ctx, batchID, supervisorUnitID, workflowRunID); err != nil {
 		return nil, err
 	}
 
@@ -138,10 +136,7 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest, wf
 		}
 	case TeamStrategySequential:
 		for _, unitID := range workerUnitIDs {
-			if err := o.assertWorkflowRunnable(ctx, workflowRunID); err != nil {
-				return nil, err
-			}
-			if _, err := o.workers.DispatchUnit(ctx, batchID, unitID); err != nil {
+			if err := o.dispatchPendingUnit(ctx, batchID, unitID, workflowRunID); err != nil {
 				return nil, err
 			}
 		}
@@ -149,7 +144,6 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest, wf
 		return nil, fmt.Errorf("unsupported supervisor strategy %q", strategy)
 	}
 
-	allUnitIDs := append([]string{supervisorUnitID}, workerUnitIDs...)
 	settled, err := o.settleUnits(ctx, batchID, allUnitIDs)
 	if err != nil {
 		return nil, err
@@ -190,23 +184,32 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest, wf
 	}, nil
 }
 
-func buildSupervisorUnit(profileID, task string) TopologyUnit {
+func (o *OrchestratorImpl) boundPhaseForSupervisor(ctx context.Context, state *runState, workflowRunID string) string {
+	if phase := boundPhaseForStage(state, TopologyBindStageSupervisor); phase != "" {
+		return phase
+	}
+	return o.workflowPhase(ctx, workflowRunID)
+}
+
+func buildSupervisorUnit(profileID, task, phase string) TopologyUnit {
 	return TopologyUnit{
 		ID:        uuid.NewString(),
 		WorkID:    supervisorWorkID,
 		AgentType: profileID,
 		Prompt:    task,
+		Phase:     phase,
 		Status:    api.LegStatusPending,
 	}
 }
 
-func buildSupervisorWorkerUnit(profileID, supervisorUnitID, task string) TopologyUnit {
+func buildSupervisorWorkerUnit(profileID, supervisorUnitID, task, phase string) TopologyUnit {
 	return TopologyUnit{
 		ID:        uuid.NewString(),
 		WorkID:    profileID,
 		AgentType: profileID,
 		ParentID:  supervisorUnitID,
 		Prompt:    task,
+		Phase:     phase,
 		Status:    api.LegStatusPending,
 	}
 }
@@ -231,11 +234,7 @@ func (o *OrchestratorImpl) dispatchSupervisorWorkersParallel(
 				observability.LogRecoveredPanic("orchestration.supervisor_unit", r, "unit_id", unitID)
 				errCh <- fmt.Errorf("unit %s panicked: %v", unitID, r)
 			}()
-			if err := o.assertWorkflowRunnable(ctx, workflowRunID); err != nil {
-				errCh <- err
-				return
-			}
-			if _, err := o.workers.DispatchUnit(ctx, batchID, unitID); err != nil {
+			if err := o.dispatchPendingUnit(ctx, batchID, unitID, workflowRunID); err != nil {
 				errCh <- err
 			}
 		}(unitID)

@@ -102,8 +102,9 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 		if auto && prevPhase != run.CurrentPhase {
 			vars = stampHostAutoAdvancedFrom(vars, prevPhase)
 		}
-		if def, ok := manifest.PhaseByID(next); ok && def.TopologyBound() {
-			vars = runstate.ClearTopologyStages(vars, def.BoundStages())
+		var workerMutation runstate.WorkerMutation
+		if def, ok := manifest.PhaseByID(next); ok {
+			vars, workerMutation = prepareTopologyPhaseEntry(vars, def)
 		}
 		vars, err := ApplyPhaseOnEnter(ctx, PhaseEnterRequest{
 			SessionID: run.SessionID, Manifest: manifest, PhaseID: next,
@@ -143,7 +144,7 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 			run.EndMessageID = boundary.ID
 			messages = append(messages, boundary)
 		}
-		if err := m.Journal.CommitMessages(ctx, run, command.Kind, command.Payload, vars, messages, posture, runstate.WorkerMutation{}, nil); err != nil {
+		if err := m.Journal.CommitMessages(ctx, run, command.Kind, command.Payload, vars, messages, posture, workerMutation, nil); err != nil {
 			return nil, err
 		}
 		if releaseVars != nil {
@@ -369,19 +370,13 @@ func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string) (*api.Wor
 // holdAutoAdvance leaves the run where it is. Unsettled work is not an error;
 // a transition that could not be evaluated is.
 func (m *Service) holdAutoAdvance(ctx context.Context, run *api.WorkflowRun, check TransitionCheck) (*api.WorkflowRun, error) {
-	switch check.Reason {
-	case ReasonEvaluationFailed:
-		if !check.Kind.IsPhaseGate() {
-			return nil, check.refusal
-		}
+	if !check.Reason.IsEvaluationError() {
+		return run, nil
+	}
+	if check.Reason == ReasonEvaluationFailed && check.Kind.IsPhaseGate() {
 		slog.WarnContext(ctx, "phase gate evaluation failed; auto-advance held",
 			"run_id", run.ID, "phase", run.CurrentPhase, "err", check.refusal)
 		return run, fmt.Errorf("evaluate phase gate for run %s phase %s: %w", run.ID, run.CurrentPhase, check.refusal)
-	case ReasonManifestUnavailable, ReasonScaffoldUnavailable:
-		return nil, check.refusal
-	case ReasonNotRunnable, ReasonAskPhaseRestricted, ReasonPendingInput, ReasonGateUnmet, ReasonChildGateUnmet,
-		ReasonTargetEntryUnmet, ReasonObligationHeld, ReasonHumanApprovalPending, ReasonChildRunOpen, ReasonTargetNotFound:
-		return run, nil
 	}
-	return run, nil
+	return nil, check.refusal
 }

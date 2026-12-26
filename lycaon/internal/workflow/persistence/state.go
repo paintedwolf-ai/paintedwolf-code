@@ -2,12 +2,17 @@ package persistence
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -177,6 +182,90 @@ func (s *State) UpdateVars(ctx context.Context, run *api.WorkflowRun, projectDir
 	defer func() { _ = tx.Rollback() }()
 	now := time.Now().UTC()
 	n, err := db.New(tx).UpdateWorkflowRunVars(ctx, db.UpdateWorkflowRunVarsParams{
+		ProjectDir: projectDir,
+		VarsJson:   string(b),
+		UpdatedAt:  timelayout.Format(now),
+		ID:         run.ID,
+		Revision:   run.Revision,
+	})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		_ = tx.Rollback()
+		return s.transactions.revisionConflict(ctx, run.ID, run.Revision)
+	}
+	next := *run
+	next.Revision++
+	next.UpdatedAt = now
+	if err := s.transactions.enqueueRunTx(ctx, tx, &next, api.WorkflowEventKindRunUpdated, ""); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	*run = next
+	s.transactions.outbox.Notify()
+	return nil
+}
+
+// UpdateTopologyVars marks completed topology stages inside one SQLite
+// transaction, ignoring any stage whose worker is already closed or superseded.
+func (s *State) UpdateTopologyVars(
+	ctx context.Context,
+	run *api.WorkflowRun,
+	projectDir string,
+	vars map[string]any,
+	outputs map[string]string,
+	workerIDs map[string]string,
+	designForkCriterion string,
+) error {
+	if run == nil {
+		return fmt.Errorf("workflow run required")
+	}
+	tx, err := s.transactions.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	queries := db.New(tx)
+	stages := make([]string, 0, len(outputs))
+	for stage := range outputs {
+		stages = append(stages, stage)
+	}
+	slices.Sort(stages)
+	marked := 0
+	for _, stage := range stages {
+		if wid := strings.TrimSpace(workerIDs[stage]); wid != "" {
+			closedReason, err := queries.GetWorkerClosedReason(ctx, db.GetWorkerClosedReasonParams{
+				ID:            wid,
+				WorkflowRunID: db.NullString(run.ID),
+			})
+			if errors.Is(err, sql.ErrNoRows) || strings.TrimSpace(closedReason) != "" {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+		}
+		vars = runstate.MarkTopologyStage(vars, stage, outputs[stage])
+		marked++
+	}
+	if c := strings.TrimSpace(designForkCriterion); c != "" {
+		vars = runstate.SetHostVar(vars, "options.criterion", c)
+		vars = runstate.SetHostVar(vars, "artifact.selection.criterion", c)
+	} else if marked == 0 {
+		return nil
+	}
+	if vars == nil {
+		vars = map[string]any{}
+	}
+	b, err := json.Marshal(vars)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	n, err := queries.UpdateWorkflowRunVars(ctx, db.UpdateWorkflowRunVarsParams{
 		ProjectDir: projectDir,
 		VarsJson:   string(b),
 		UpdatedAt:  timelayout.Format(now),

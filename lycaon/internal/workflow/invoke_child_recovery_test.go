@@ -1,0 +1,270 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/blueprint/blueprinttest"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+type failChildStartsOnce struct {
+	runstate.StartsRepository
+	remaining atomic.Int32
+}
+
+func (f *failChildStartsOnce) StartChild(ctx context.Context, parent, child *api.WorkflowRun, mutation runstate.ChildStartMutation) error {
+	if f.remaining.Add(-1) >= 0 {
+		return errors.New("transient start child outage")
+	}
+	return f.StartsRepository.StartChild(ctx, parent, child, mutation)
+}
+
+func advancePlanToExecutePendingChild(
+	t *testing.T,
+	ctx context.Context,
+	mgr *RunManager,
+	sessStore *store.Repositories,
+	blueprintMgr *blueprint.Manager,
+	dir string,
+	failStarts *failChildStartsOnce,
+) *api.WorkflowRun {
+	t.Helper()
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	run, err := mgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "plan", WorkflowVersion: "1.0.1", Request: "build feature",
+	})
+	testutil.FailErr(t, "start plan", err)
+	run = completePlanIntakeT(ctx, t, mgr, run)
+	seedValidPlanContent(t, blueprintMgr, run.BlueprintPath)
+	run, err = advancePlanToApprovePhase(ctx, mgr, run)
+	testutil.FailErr(t, "advance plan to approve", err)
+	failStarts.remaining.Store(1)
+	if _, err := mgr.Approvals.SyncHumanApproval(workflowCaller(t, sessStore), run.ID, dir); err == nil {
+		t.Fatal("expected SyncHumanApproval to surface transient StartChild failure")
+	}
+	got, err := mgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "reload run in execute", err)
+	if got.CurrentPhase != "execute" || got.Status != api.WorkflowRunStatusRunning {
+		t.Fatalf("run = (%q, %q), want (execute, running)", got.CurrentPhase, got.Status)
+	}
+	return got
+}
+
+func TestServeRecoveryHoldsEditedPlanRunWhileHealthyRunContinuesAndReapproves(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "boot-recovery-child-invoke.db")
+	sessStore := store.NewSQL(sqlDB)
+	dir := t.TempDir()
+	blueprintStore := blueprinttest.NewFileStore(dir)
+	blueprintMgr := blueprint.NewManager(blueprintStore)
+	reg, err := workflowdef.RegistryFromDirs("")
+	testutil.FailErr(t, "RegistryFromDirs", err)
+	wfStore := testRunStore(t, sqlDB)
+	mgr := NewManager(wfStore, sessStore, reg, nil)
+	WireBlueprintDepsForTest(mgr, dir)
+	setTestRegistry(t, mgr, blueprintMgr, conditionstest.DependenciesWithEvidence())
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, dir)
+
+	failStarts := &failChildStartsOnce{StartsRepository: mgr.Children.Starts}
+	mgr.Children.Starts = failStarts
+
+	// Two runs reach execute with StartChild failing before restart.
+	run1 := advancePlanToExecutePendingChild(t, ctx, mgr, sessStore, blueprintMgr, dir, failStarts)
+	run2 := advancePlanToExecutePendingChild(t, ctx, mgr, sessStore, blueprintMgr, dir, failStarts)
+
+	// Edit run1's blueprint after approval so InheritedMatches refuses it on boot.
+	bp1, err := blueprintMgr.Get(ctx, run1.ProjectID, run1.BlueprintPath)
+	testutil.FailErr(t, "get run1 blueprint", err)
+	edited := bp1.Content + "\nEdited after approval.\n"
+	_, err = blueprintMgr.Update(ctx, run1.ProjectID, run1.BlueprintPath, &edited, nil)
+	testutil.FailErr(t, "edit run1 blueprint", err)
+
+	// Run real bootrecovery.PhaseServe registration for workflow-child-terminals.
+	recovery := bootrecovery.New()
+	testutil.FailErr(t, "register workflow-child-terminals", recovery.Register(bootrecovery.Entry{
+		Name: "workflow-child-terminals", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
+		Run: mgr.Children.RecoverTerminalChildren,
+	}))
+	report, err := recovery.Run(ctx, bootrecovery.PhaseServe)
+	testutil.FailErr(t, "serve recovery must not fail startup for one broken run", err)
+	if len(report.Outcomes) != 1 || report.Outcomes[0].Err != nil {
+		t.Fatalf("recovery report = %+v, want single OK outcome", report)
+	}
+
+	// Second run is whole: its implement child started and parent is paused_on_child.
+	got2, err := wfStore.Runs.Get(ctx, run2.ID)
+	testutil.FailErr(t, "get run2 after recovery", err)
+	if got2.Status != api.WorkflowRunStatusPausedOnChild {
+		t.Fatalf("run2 status = %q, want paused_on_child", got2.Status)
+	}
+	child2, err := wfStore.Runs.LatestChildByParentRunID(ctx, run2.ID)
+	testutil.FailErr(t, "get run2 child", err)
+	if child2 == nil || child2.WorkflowID != "implement" || child2.Status != api.WorkflowRunStatusRunning {
+		t.Fatalf("run2 child = %+v, want running implement", child2)
+	}
+
+	// First run is held with its reason surfaced in PauseReason.
+	got1, err := wfStore.Runs.Get(ctx, run1.ID)
+	testutil.FailErr(t, "get run1 after recovery", err)
+	if got1.Status != api.WorkflowRunStatusPaused {
+		t.Fatalf("run1 status = %q, want paused", got1.Status)
+	}
+	if !strings.Contains(got1.PauseReason, runstate.ErrInheritedBlueprintNotApproved.Error()) {
+		t.Fatalf("run1 pause_reason = %q, want %q", got1.PauseReason, runstate.ErrInheritedBlueprintNotApproved.Error())
+	}
+
+	// After a new approval of the edited blueprint, run1 resumes and starts its child.
+	_, err = mgr.Approvals.SyncHumanApproval(workflowCaller(t, sessStore), run1.ID, dir)
+	testutil.FailErr(t, "re-approve run1 blueprint", err)
+	got1After, err := wfStore.Runs.Get(ctx, run1.ID)
+	testutil.FailErr(t, "get run1 after re-approval", err)
+	if got1After.Status != api.WorkflowRunStatusPausedOnChild {
+		t.Fatalf("run1 status after re-approval = %q, want paused_on_child", got1After.Status)
+	}
+	child1, err := wfStore.Runs.LatestChildByParentRunID(ctx, run1.ID)
+	testutil.FailErr(t, "get run1 child after re-approval", err)
+	if child1 == nil || child1.WorkflowID != "implement" || child1.Status != api.WorkflowRunStatusRunning {
+		t.Fatalf("run1 child after re-approval = %+v, want running implement", child1)
+	}
+}
+
+func TestServeRecoveryHoldsBrokenEndedChildParentWhileHealthyParentResumes(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "boot-recovery-terminal-child.db")
+	sessStore := store.NewSQL(sqlDB)
+	dir := t.TempDir()
+	blueprintStore := blueprinttest.NewFileStore(dir)
+	blueprintMgr := blueprint.NewManager(blueprintStore)
+	reg, err := workflowdef.RegistryFromDirs("")
+	testutil.FailErr(t, "RegistryFromDirs", err)
+	wfStore := testRunStore(t, sqlDB)
+	mgr := NewManager(wfStore, sessStore, reg, nil)
+	WireBlueprintDepsForTest(mgr, dir)
+	setTestRegistry(t, mgr, blueprintMgr, conditionstest.DependenciesWithEvidence())
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, dir)
+
+	startPausedParentWithCompletedChild := func() (*api.WorkflowRun, *api.WorkflowRun) {
+		sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+		parent, err := mgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+			WorkflowID: "plan", WorkflowVersion: "1.0.1", Request: "work",
+		})
+		testutil.FailErr(t, "start parent", err)
+		parent = completePlanIntakeT(ctx, t, mgr, parent)
+		seedValidPlanContent(t, blueprintMgr, parent.BlueprintPath)
+		parent, err = advancePlanToApprovePhase(ctx, mgr, parent)
+		testutil.FailErr(t, "advance parent to approve", err)
+		_, err = mgr.Approvals.SyncHumanApproval(workflowCaller(t, sessStore), parent.ID, dir)
+		testutil.FailErr(t, "approve parent", err)
+		child, err := wfStore.Runs.LatestChildByParentRunID(ctx, parent.ID)
+		testutil.FailErr(t, "get child", err)
+		now := time.Now().UTC()
+		child.Status = api.WorkflowRunStatusComplete
+		child.CompletedAt = &now
+		child.UpdatedAt = now
+		testutil.FailErr(t, "mark child complete without resuming parent", wfStore.State.Update(ctx, child))
+		return parent, child
+	}
+
+	parent1, _ := startPausedParentWithCompletedChild()
+	parent2, _ := startPausedParentWithCompletedChild()
+
+	// Corrupt parent1's scaffold_vars JSON so ReconcileTerminalRun fails on parent1 only.
+	_, err = sqlDB.ExecContext(ctx, `UPDATE workflow_runs SET vars_json = '{not-json' WHERE id = ?`, parent1.ID)
+	testutil.FailErr(t, "corrupt parent1 vars_json", err)
+
+	recovery := bootrecovery.New()
+	testutil.FailErr(t, "register workflow-child-terminals", recovery.Register(bootrecovery.Entry{
+		Name: "workflow-child-terminals", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
+		Run: mgr.Children.RecoverTerminalChildren,
+	}))
+	report, err := recovery.Run(ctx, bootrecovery.PhaseServe)
+	testutil.FailErr(t, "serve recovery must not fail startup for broken parent1", err)
+	if len(report.Outcomes) != 1 || report.Outcomes[0].Err != nil {
+		t.Fatalf("recovery report = %+v", report)
+	}
+
+	// Healthy parent2 resumed and advanced past execute.
+	got2, err := wfStore.Runs.Get(ctx, parent2.ID)
+	testutil.FailErr(t, "get parent2 after recovery", err)
+	if got2.Status == api.WorkflowRunStatusPausedOnChild || got2.CurrentPhase == "execute" {
+		t.Fatalf("parent2 did not resume/advance: phase=%q status=%q", got2.CurrentPhase, got2.Status)
+	}
+
+	// Broken parent1 was held with its error reason instead of blocking startup.
+	got1, err := wfStore.Runs.Get(ctx, parent1.ID)
+	testutil.FailErr(t, "get parent1 after recovery", err)
+	if got1.Status != api.WorkflowRunStatusPaused || strings.TrimSpace(got1.PauseReason) == "" {
+		t.Fatalf("parent1 after recovery = status:%q reason:%q, want paused with non-empty reason", got1.Status, got1.PauseReason)
+	}
+}
+
+type failScaffoldVarsRuns struct {
+	runstate.RunsRepository
+	failID string
+	err    error
+}
+
+func (f *failScaffoldVarsRuns) GetScaffoldVars(ctx context.Context, workflowRunID string) (map[string]any, error) {
+	if workflowRunID == f.failID {
+		return nil, f.err
+	}
+	return f.RunsRepository.GetScaffoldVars(ctx, workflowRunID)
+}
+
+func TestInvokeChildFailsBeforeStoringOnParentVarsReadError(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "invoke-child-parent-vars-err.db")
+	sessStore := store.NewSQL(sqlDB)
+	dir := t.TempDir()
+	blueprintStore := blueprinttest.NewFileStore(dir)
+	blueprintMgr := blueprint.NewManager(blueprintStore)
+	reg, err := workflowdef.RegistryFromDirs("")
+	testutil.FailErr(t, "RegistryFromDirs", err)
+	wfStore := testRunStore(t, sqlDB)
+	mgr := NewManager(wfStore, sessStore, reg, nil)
+	WireBlueprintDepsForTest(mgr, dir)
+	setTestRegistry(t, mgr, blueprintMgr, conditionstest.DependenciesWithEvidence())
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, dir)
+
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	parent, err := mgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "plan", WorkflowVersion: "1.0.1", Request: "real user request",
+	})
+	testutil.FailErr(t, "start plan", err)
+	parent = completePlanIntakeT(ctx, t, mgr, parent)
+	seedValidPlanContent(t, blueprintMgr, parent.BlueprintPath)
+	parent, err = advancePlanToApprovePhase(ctx, mgr, parent)
+	testutil.FailErr(t, "advance to approve", err)
+
+	readErr := errors.New("parent vars store unreadable")
+	mgr.Children.Runs = &failScaffoldVarsRuns{RunsRepository: mgr.Children.Runs, failID: parent.ID, err: readErr}
+
+	_, err = mgr.Children.InvokeChild(ctx, parent.ID, workflowdef.InvokeWorkflowSpec{
+		WorkflowID: "implement", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
+	})
+	if !errors.Is(err, readErr) {
+		t.Fatalf("InvokeChild err = %v, want %v", err, readErr)
+	}
+	child, err := wfStore.Runs.LatestChildByParentRunID(ctx, parent.ID)
+	testutil.FailErr(t, "check no child stored", err)
+	if child != nil {
+		t.Fatalf("child stored despite parent vars read error: %+v", child)
+	}
+}

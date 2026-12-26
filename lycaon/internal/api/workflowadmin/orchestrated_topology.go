@@ -75,8 +75,7 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 				return
 			}
 			slog.ErrorContext(runCtx, "topology settlement failed", "workflow_run_id", run.ID, "err", runErr)
-			if fromPhase, isAdvanceErr := orchestration.AdvancePhaseErrorFrom(runErr); isAdvanceErr {
-				var heldRevision int64
+			if fromPhase, heldRevision, isAdvanceErr := orchestration.AdvancePhaseErrorDetails(runErr); isAdvanceErr {
 				current, getErr := s.Runs.Runs.Get(runCtx, run.ID)
 				if getErr == nil && current != nil {
 					if current.Status != wire.WorkflowRunStatusRunning {
@@ -88,26 +87,23 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 						s.StartOrchestratedTopologyForRun(runCtx, sessionID, current)
 						return
 					}
-					if fromPhase == "" {
-						fromPhase = strings.TrimSpace(current.CurrentPhase)
-					}
-					heldRevision = current.Revision
 				}
 				if s.Sessions != nil && s.Sessions.Coordinator != nil && s.Sessions.Coordinator.Runtime != nil {
 					loop := s.Sessions.Coordinator.Runtime.CoordinatorLoop()
 					loop.Waits.BreakSleep(runCtx, sessionID, "topology_advance_failed", false)
-					vars := map[string]any{"advance_held": true}
-					if fromPhase != "" {
-						vars["advance_held_phase"] = fromPhase
+					if strings.TrimSpace(run.ID) != "" && fromPhase != "" && heldRevision > 0 {
+						_ = loop.Nudges.Nudge(runCtx, sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{
+							AdvanceHeld: &anchor.PhaseEntryPrompt{
+								RunID:    run.ID,
+								PhaseID:  fromPhase,
+								Revision: heldRevision,
+							},
+							Vars: map[string]any{
+								"advance_held":       true,
+								"advance_held_phase": fromPhase,
+							},
+						})
 					}
-					_ = loop.Nudges.Nudge(runCtx, sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{
-						AdvanceHeld: &anchor.PhaseEntryPrompt{
-							RunID:    run.ID,
-							PhaseID:  fromPhase,
-							Revision: heldRevision,
-						},
-						Vars: vars,
-					})
 				}
 				return
 			}
