@@ -57,7 +57,7 @@ func (m *MemoryTopologyWorkers) CreateBatch(
 		}
 		copied[i] = u
 	}
-	if existing, ok := m.batches[stored.ID]; ok && strings.TrimSpace(stored.WorkflowRunID) != "" {
+	if existing, ok := m.batches[stored.ID]; ok {
 		m.units[stored.ID] = append(m.units[stored.ID], copied...)
 		if stored.WorkspacePath != "" {
 			existing.WorkspacePath = stored.WorkspacePath

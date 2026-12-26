@@ -383,12 +383,12 @@ func TestPipelineRecordsStageFinishedBetweenReadingsAndIsIdempotent(t *testing.T
 		varsBefore, err := f.wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 		testutil.FailErr(t, "vars before duplicate record", err)
 		var eventsBefore int
-		testutil.FailErr(t, "count events before duplicate record", f.sqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM workflow_event_outbox WHERE workflow_run_id = ?`, run.ID).Scan(&eventsBefore))
+		testutil.FailErr(t, "count events before duplicate record", f.sqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_outbox`).Scan(&eventsBefore))
 		testutil.FailErr(t, "duplicate RecordTopologyStages", f.wfMgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{"work": "settled between readings"}, map[string][]string{"work": {units[0].ID}}, ""))
 		afterDup, err := f.wfMgr.Store.Runs.Get(ctx, run.ID)
 		testutil.FailErr(t, "get run after duplicate record", err)
 		var eventsAfter int
-		testutil.FailErr(t, "count events after duplicate record", f.sqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM workflow_event_outbox WHERE workflow_run_id = ?`, run.ID).Scan(&eventsAfter))
+		testutil.FailErr(t, "count events after duplicate record", f.sqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_outbox`).Scan(&eventsAfter))
 		if afterDup.Revision != got.Revision {
 			t.Fatalf("duplicate RecordTopologyStages bumped revision %d -> %d", got.Revision, afterDup.Revision)
 		}
