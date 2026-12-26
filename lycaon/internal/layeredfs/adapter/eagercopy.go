@@ -142,7 +142,7 @@ func (a *EagerCopyAdapter) Prepare(ctx context.Context, req PrepareRequest) (*Pr
 		manifestPath = filepath.Join(backingDir, "stat-manifest")
 	}
 
-	outcome, err := seedSelectedRoots(ctx, req, runtimeViewDir, pristineDir, narrowed, a.gitStores)
+	outcome, err := seedSelectedRoots(ctx, req, runtimeViewDir, backingDir, pristineDir, narrowed, a.gitStores)
 	if err != nil {
 		cleanupFailedPrepare(req, runtimeViewDir, pristineDir, manifestPath, outcome, nil)
 		return nil, err

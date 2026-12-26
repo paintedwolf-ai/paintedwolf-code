@@ -142,7 +142,8 @@ func TestPlacementSweepLosesItsFolderDuringSettlement(t *testing.T) {
 			address = filepath.Dir(binding.Root)
 		}
 		swapped := false
-		settle := func(_ context.Context, _ string, root string) error {
+		settle := func(_ context.Context, b *Binding) (FolderRelease, error) {
+			root := b.Root
 			if root != binding.Root {
 				t.Fatalf("attempted to settle a mirror at %q instead of %q", root, binding.Root)
 			}
@@ -153,7 +154,7 @@ func TestPlacementSweepLosesItsFolderDuringSettlement(t *testing.T) {
 			}
 			writeTree(t, binding.Root, map[string]string{"foreign": "untouched"})
 			swapped = true
-			return nil
+			return FolderRelease{}, nil
 		}
 		load := func(context.Context) (map[string]struct{}, error) { return nil, nil }
 		var removed int

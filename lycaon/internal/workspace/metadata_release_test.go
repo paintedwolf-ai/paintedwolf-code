@@ -21,7 +21,7 @@ func TestWorkerMetadataSurvivesEveryInterruptedRemoval(t *testing.T) {
 	b, err := manager.CreateWorkerWorkspace(ctx, source, "writer")
 	testutil.FailErr(t, "prepare worker", err)
 	testutil.FailErr(t, "source snapshot", workspacebaseline.SaveBranchSourceSnapshot(b.Root, &workspacebaseline.SourceSnapshot{}))
-	TouchBranchUse(b.Root)
+	TouchBranchUse(manager.stateRoot, b.Root)
 	_, err = PublishBranchCheckpoint(ctx, manager.stateRoot, b.Root)
 	testutil.FailErr(t, "publish worker", err)
 	dir := enginepaths.MetaDirForBranchRoot(b.Root)
@@ -130,7 +130,7 @@ func TestSweepsResolveInterruptedFirstMetadataWrites(t *testing.T) {
 	source := t.TempDir()
 	root := enginepaths.JobBranchDir(branches, source, "interrupted")
 	dir := enginepaths.MetaDirForBranchRoot(root)
-	TouchBranchUse(root)
+	TouchBranchUse(filepath.Dir(branches), root)
 	name := "." + enginepaths.WorkerRecord.Name() + ".0123456789abcdef01234567.tmp"
 	testutil.FailErr(t, "leave interrupted write", os.WriteFile(filepath.Join(dir, name), []byte("{"), 0o600))
 	m := NewManager(branches, HostSelector(), Filesystem{})
