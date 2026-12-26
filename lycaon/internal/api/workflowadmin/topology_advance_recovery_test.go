@@ -27,7 +27,6 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
-	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,7 +38,7 @@ type recordingTopologyWorkers struct {
 	order             []string
 }
 
-func (r *recordingTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitID string, _ *workspace.Binding) (*orchestration.TopologyUnit, error) {
+func (r *recordingTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
 	unit, err := r.GetUnit(ctx, batchID, unitID)
 	if err != nil {
 		return nil, err

@@ -69,7 +69,7 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	} else if pending {
 		return nil, ErrWorkerPrerequisitesPending
 	}
-	if !task.EffectiveScope().IsWrite() && !b.ReviewsWorker(ctx, task) {
+	if !b.needsOwnWorkspaceView(ctx, task) {
 		return task, nil
 	}
 	if strings.TrimSpace(task.WorkspaceRoot) != "" {
@@ -104,14 +104,20 @@ func (b *BranchService) ReviewsWorker(ctx context.Context, task *api.WorkerTask)
 	return lanes != nil && lanes.Reviews(ctx, task)
 }
 
+// needsOwnWorkspaceView reports whether task requires its own workspace view:
+// write-scope jobs, reviewer jobs, and read-only jobs admitted with isolated_workspace.
+func (b *BranchService) needsOwnWorkspaceView(ctx context.Context, task *api.WorkerTask) bool {
+	return task != nil && (task.EffectiveScope().IsWrite() || task.IsolatedWorkspace || b.ReviewsWorker(ctx, task))
+}
+
 func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.WorkerTask) error {
 	if task == nil || strings.TrimSpace(task.WorkspaceRoot) != "" {
 		return nil
 	}
-	reviewer := b.ReviewsWorker(ctx, task)
-	if !task.EffectiveScope().IsWrite() && !reviewer {
+	if !b.needsOwnWorkspaceView(ctx, task) {
 		return nil
 	}
+	reviewer := b.ReviewsWorker(ctx, task)
 	b.mu.Lock()
 	ws, projects, baselines, lanes := b.workerWorkspace, b.projects, b.baselines, b.lanes
 	b.mu.Unlock()
@@ -126,7 +132,7 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 		ctx = workspace.WithWorkspaceSelection(ctx, adapter.WorkspaceSelection{}, task.Scope.Paths...)
 	}
 	ctx = workspace.WithWorkspaceProject(ctx, task.ProjectID)
-	if lanes != nil {
+	if lanes != nil && (task.EffectiveScope().IsWrite() || reviewer) {
 		root, ok, err := lanes.Prepare(ctx, task, roots)
 		if ok {
 			if err != nil {

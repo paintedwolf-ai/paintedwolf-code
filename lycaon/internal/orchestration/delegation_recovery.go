@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -115,8 +114,6 @@ func (o *OrchestratorImpl) restoreBatch(ctx context.Context, id string, keys []s
 func (o *OrchestratorImpl) dispatchPendingUnit(
 	ctx context.Context,
 	batchID, unitID, workflowRunID string,
-	isolated bool,
-	binding *workspace.Binding,
 ) error {
 	unit, err := o.workers.GetUnit(ctx, batchID, unitID)
 	if err != nil {
@@ -125,13 +122,10 @@ func (o *OrchestratorImpl) dispatchPendingUnit(
 	if unit.Status != api.LegStatusPending {
 		return nil
 	}
-	if isolated && (binding == nil || strings.TrimSpace(binding.ID) == "" || strings.TrimSpace(binding.Root) == "") {
-		return fmt.Errorf("isolated topology unit %q missing workspace binding", unitID)
-	}
 	if err := o.assertWorkflowRunnable(ctx, workflowRunID); err != nil {
 		return err
 	}
-	_, err = o.workers.DispatchUnit(ctx, batchID, unitID, binding)
+	_, err = o.workers.DispatchUnit(ctx, batchID, unitID)
 	return err
 }
 

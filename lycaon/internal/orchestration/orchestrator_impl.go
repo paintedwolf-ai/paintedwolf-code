@@ -21,20 +21,18 @@ type CatalogResolver func() (*extpacks.EffectiveCatalog, error)
 
 // OrchestratorDeps wires runtime dependencies for OrchestratorImpl.
 type OrchestratorDeps struct {
-	Workers    TopologyWorkers
-	Agents     AgentRegistry
-	Workflows  *WorkflowRunLifecycle
-	Catalog    CatalogResolver
-	Workspaces WorkspaceBinder
+	Workers   TopologyWorkers
+	Agents    AgentRegistry
+	Workflows *WorkflowRunLifecycle
+	Catalog   CatalogResolver
 }
 
 // OrchestratorImpl coordinates multi-agent topologies over worker batches.
 type OrchestratorImpl struct {
-	workers    TopologyWorkers
-	agents     AgentRegistry
-	workflows  *WorkflowRunLifecycle
-	catalog    CatalogResolver
-	workspaces WorkspaceBinder
+	workers   TopologyWorkers
+	agents    AgentRegistry
+	workflows *WorkflowRunLifecycle
+	catalog   CatalogResolver
 
 	mu   sync.RWMutex
 	runs map[string]*runState
@@ -72,12 +70,11 @@ func (o *OrchestratorImpl) registerRun(runID string, state *runState) {
 // NewOrchestratorImpl constructs an orchestrator with the given dependencies.
 func NewOrchestratorImpl(deps OrchestratorDeps) *OrchestratorImpl {
 	return &OrchestratorImpl{
-		workers:    deps.Workers,
-		agents:     deps.Agents,
-		workflows:  deps.Workflows,
-		catalog:    deps.Catalog,
-		workspaces: deps.Workspaces,
-		runs:       make(map[string]*runState),
+		workers:   deps.Workers,
+		agents:    deps.Agents,
+		workflows: deps.Workflows,
+		catalog:   deps.Catalog,
+		runs:      make(map[string]*runState),
 	}
 }
 
@@ -159,11 +156,6 @@ func (o *OrchestratorImpl) Run(ctx context.Context, req RunRequest) (*RunResult,
 	resolved, wfRun, err := o.resolveRunRequest(ctx, req)
 	if err != nil {
 		return nil, o.settleRunFailure(ctx, workflowContextFromInput(req), "", err)
-	}
-	if TopologyRequiresIsolation(resolved.Topology) {
-		if err := o.ensureWorkspaceManager(); err != nil {
-			return nil, o.settleRunFailure(ctx, wfRun, "", err)
-		}
 	}
 	var result *RunResult
 	switch resolved.Topology.Pattern {
@@ -687,7 +679,7 @@ func (o *OrchestratorImpl) executePipelineStage(
 			if err := o.assertWorkflowRunnable(ctx, state.workflowRunID); err != nil {
 				return err
 			}
-			if _, err := o.workers.DispatchUnit(ctx, batchID, unitID, nil); err != nil {
+			if _, err := o.workers.DispatchUnit(ctx, batchID, unitID); err != nil {
 				return err
 			}
 		case api.LegStatusComplete:

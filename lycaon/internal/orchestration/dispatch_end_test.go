@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -22,7 +21,7 @@ type gatedDispatchWorkers struct {
 	dispatchErr     error
 }
 
-func (g *gatedDispatchWorkers) DispatchUnit(ctx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error) {
+func (g *gatedDispatchWorkers) DispatchUnit(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
 	g.dispatchEntered <- batchID
 	select {
 	case <-g.releaseDispatch:
@@ -32,7 +31,7 @@ func (g *gatedDispatchWorkers) DispatchUnit(ctx context.Context, batchID, unitID
 	if g.dispatchErr != nil {
 		return nil, g.dispatchErr
 	}
-	return g.MemoryTopologyWorkers.DispatchUnit(ctx, batchID, unitID, binding)
+	return g.MemoryTopologyWorkers.DispatchUnit(ctx, batchID, unitID)
 }
 
 type gatedRun struct {
@@ -157,8 +156,8 @@ type cancelSingleProbeWorkers struct {
 	cancelWorkID string
 }
 
-func (w *cancelSingleProbeWorkers) DispatchUnit(ctx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error) {
-	u, err := w.MemoryTopologyWorkers.DispatchUnit(ctx, batchID, unitID, binding)
+func (w *cancelSingleProbeWorkers) DispatchUnit(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
+	u, err := w.MemoryTopologyWorkers.DispatchUnit(ctx, batchID, unitID)
 	if err != nil {
 		return nil, err
 	}

@@ -8,16 +8,18 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
-	"github.com/lycaon/lycaon/internal/testutil/workertopologytest"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workertopology"
@@ -30,83 +32,43 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type tempDirWorkspaceBinder struct {
-	t         *testing.T
-	mu        sync.Mutex
-	baseDir   string
-	created   map[string]*workspace.Binding
-	destroyed int
-	onCreate  func(unitID string) error
-}
-
-func newTempDirWorkspaceBinder(t *testing.T) *tempDirWorkspaceBinder {
-	t.Helper()
-	return &tempDirWorkspaceBinder{
-		t:       t,
-		baseDir: t.TempDir(),
-		created: map[string]*workspace.Binding{},
-	}
-}
-
-func (b *tempDirWorkspaceBinder) CreateWorkerWorkspace(_ context.Context, _, unitID string) (*workspace.Binding, error) {
-	b.mu.Lock()
-	hook := b.onCreate
-	b.mu.Unlock()
-	if hook != nil {
-		if err := hook(unitID); err != nil {
-			return nil, err
-		}
-	}
-	id := "ws-" + uuid.NewString()
-	root := filepath.Join(b.baseDir, id)
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		return nil, err
-	}
-	binding := &workspace.Binding{ID: id, Root: root}
-	b.mu.Lock()
-	b.created[unitID] = binding
-	b.mu.Unlock()
-	return binding, nil
-}
-
-func (b *tempDirWorkspaceBinder) DestroyWorkerWorkspace(_ context.Context, binding *workspace.Binding) error {
-	b.mu.Lock()
-	b.destroyed++
-	b.mu.Unlock()
-	if binding != nil && binding.Root != "" {
-		return os.RemoveAll(binding.Root)
-	}
-	return nil
-}
-
 type isolatedDispatchWorkers struct {
 	orchestration.TopologyWorkers
-	onDispatch func(context.Context, string, string, *workspace.Binding) (*orchestration.TopologyUnit, error)
+	onDispatch func(context.Context, string, string) (*orchestration.TopologyUnit, error)
 }
 
-func (w *isolatedDispatchWorkers) DispatchUnit(ctx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error) {
+func (w *isolatedDispatchWorkers) DispatchUnit(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
 	if w.onDispatch != nil {
-		return w.onDispatch(ctx, batchID, unitID, binding)
+		return w.onDispatch(ctx, batchID, unitID)
 	}
-	return w.TopologyWorkers.DispatchUnit(ctx, batchID, unitID, binding)
+	return w.TopologyWorkers.DispatchUnit(ctx, batchID, unitID)
 }
 
-func TestIsolatedTopologyStoresCopyPathAndSurvivesStopBeforeDispatch(t *testing.T) {
+func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T) {
 	cases := []struct {
 		name         string
 		pattern      orchestration.TopologyPattern
+		profile      string
 		withWorkflow bool
 	}{
-		{"pack/no_workflow", orchestration.TopologyPack, false},
-		{"pack/workflow", orchestration.TopologyPack, true},
-		{"fan_out/no_workflow", orchestration.TopologyFanOut, false},
-		{"fan_out/workflow", orchestration.TopologyFanOut, true},
+		{"pack/write/workflow", orchestration.TopologyPack, orchestration.ProfileImplementer, true},
+		{"pack/read/workflow", orchestration.TopologyPack, orchestration.ProfilePathExplorer, true},
+		{"fan_out/read/no_workflow", orchestration.TopologyFanOut, orchestration.ProfilePathExplorer, false},
+		{"fan_out/write/workflow", orchestration.TopologyFanOut, orchestration.ProfileImplementer, true},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			f := newReworkFixture(t)
+			testutil.FailErr(t, "seed state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v1\n"), 0o644))
+
+			branchDir := filepath.Join(testbaseline.DataDir(t, f.sqlDB), "worker-branches")
+			wsMgr := workspace.NewManager(branchDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+			f.queue.Branches.SetWorkerWorkspaceManager(wsMgr)
+			f.queue.Branches.SetBaselineStore(sourceledger.New(f.sqlDB, filepath.Join(testbaseline.DataDir(t, f.sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
+			f.queue.Branches.SetProjectStore(project.NewSQLRegistry(f.sqlDB))
+
 			var run *api.WorkflowRun
 			if tc.withWorkflow {
 				var err error
@@ -119,66 +81,89 @@ func TestIsolatedTopologyStoresCopyPathAndSurvivesStopBeforeDispatch(t *testing.
 			spec := orchestration.TopologySpec{
 				Pattern:       tc.pattern,
 				WorkspaceMode: orchestration.WorkspaceIsolated,
-				Task:          "isolated test",
+				Task:          "isolated claim test",
 			}
 			if tc.pattern == orchestration.TopologyPack {
 				spec.Pack = &orchestration.PackSpec{
-					ProfileID: orchestration.ProfileImplementer,
+					ProfileID: tc.profile,
 					Count:     2,
 				}
 			} else {
 				spec.FanOut = &orchestration.FanOutSpec{
-					ProfileID: orchestration.ProfileImplementer,
+					ProfileID: tc.profile,
 					Subtasks:  []string{"part a", "part b"},
 				}
 			}
 
-			binder := newTempDirWorkspaceBinder(t)
-			var mu sync.Mutex
-			storedRoots := map[string]string{}
 			var dispatchMu sync.Mutex
+			startsByUnit := map[string]int{}
+			claimedRoots := map[string]string{}
 
-			makeOrch := func(stopBeforeDispatch bool) (*orchestration.OrchestratorImpl, *workertopology.Runtime) {
+			makeOrch := func(mode string) *orchestration.OrchestratorImpl {
 				rt := workertopology.New(f.records, f.queue, f.tasks)
 				agentReg := orchestration.NewMemoryAgentRegistry()
 				testutil.FailErr(t, "load agent registry", orchestration.LoadRequiredAgentRegistry(ctx, agentReg))
 				w := &isolatedDispatchWorkers{
 					TopologyWorkers: rt,
-					onDispatch: func(dCtx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error) {
-						if stopBeforeDispatch {
-							return nil, context.Canceled
-						}
+					onDispatch: func(dCtx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
 						dispatchMu.Lock()
 						defer dispatchMu.Unlock()
-						settled, err := workertopologytest.DispatchAndSettleInWorkspace(dCtx, rt, f.queue, f.tasks, batchID, unitID, binding, api.WorkerResult{
-							Status:  "complete",
-							Summary: "done:" + unitID,
+						switch mode {
+						case "stop_before_dispatch":
+							return nil, context.Canceled
+						case "stop_after_job_before_claim":
+							if _, err := rt.DispatchUnit(dCtx, batchID, unitID); err != nil {
+								return nil, err
+							}
+							return nil, context.Canceled
+						}
+						unit, err := rt.DispatchUnit(dCtx, batchID, unitID)
+						if err != nil {
+							return nil, err
+						}
+						startsByUnit[unitID]++
+						// Simulate an orphan folder already present for this job ID (interrupted claim
+						// between folder creation and binding) before ClaimWorkerBranch runs.
+						if _, orphanErr := wsMgr.CreateWorkerWorkspace(dCtx, f.dir, unit.JobID); orphanErr != nil {
+							return nil, orphanErr
+						}
+						claimed, err := f.queue.ClaimNext(dCtx, worker.ClaimRequest{
+							ProjectID:       f.sess.ProjectID,
+							ClaimedBy:       "isolated-test",
+							ExecutionTarget: api.ExecutionTargetLocal,
 						})
 						if err != nil {
 							return nil, err
 						}
-						task, ok, err := f.tasks.ReadTask(dCtx, settled.JobID)
-						if err != nil || !ok {
-							t.Errorf("ReadTask(%s) ok=%v err=%v", settled.JobID, ok, err)
-							return settled, nil
+						branched, err := f.queue.Branches.ClaimWorkerBranch(dCtx, claimed.ID)
+						if err != nil {
+							return nil, err
 						}
-						if task.WorkspacePath == f.dir || task.PrimaryRootPath() == f.dir {
-							t.Errorf("isolated job %s fell back to project dir %s", task.ID, f.dir)
+						branched.ClaimToken = claimed.ClaimToken
+						if branched.WorkspaceRoot == "" || branched.WorkspaceRoot == f.dir {
+							t.Errorf("isolated job %s fell back to project dir %q", branched.ID, f.dir)
 						}
-						if binding == nil || task.WorkspacePath != binding.Root {
-							t.Errorf("isolated job %s WorkspacePath = %q, want binding root %+v", task.ID, task.WorkspacePath, binding)
+						if !branched.IsolatedWorkspace {
+							t.Errorf("isolated job %s did not persist IsolatedWorkspace=true", branched.ID)
 						}
-						marker := filepath.Join(task.PrimaryRootPath(), unitID+".marker")
-						if wErr := os.WriteFile(marker, []byte("written"), 0o600); wErr != nil {
-							t.Errorf("write marker in isolated copy: %v", wErr)
+						claimedRoots[unitID] = branched.WorkspaceRoot
+						if tc.profile == orchestration.ProfilePathExplorer {
+							// Mutate the project file while the read-only isolated worker runs;
+							// its isolated copy must still see the v1 state captured at claim.
+							testutil.FailErr(t, "mutate project state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v2\n"), 0o644))
+							got, readErr := os.ReadFile(filepath.Join(branched.WorkspaceRoot, "state.txt"))
+							testutil.FailErr(t, "read isolated state.txt", readErr)
+							if string(got) != "v1\n" {
+								t.Errorf("read-only isolated worker saw %q after project edit, want v1", string(got))
+							}
 						}
-						if _, statErr := os.Stat(filepath.Join(f.dir, unitID+".marker")); !os.IsNotExist(statErr) {
-							t.Errorf("isolated write polluted project dir %s", f.dir)
+						if _, err := f.queue.Complete(dCtx, branched, api.WorkerResult{
+							Status:  "complete",
+							Summary: "done:" + unitID,
+						}); err != nil {
+							return nil, err
 						}
-						mu.Lock()
-						storedRoots[unitID] = task.WorkspacePath
-						mu.Unlock()
-						return settled, nil
+						return rt.GetUnit(dCtx, batchID, unitID)
 					},
 				}
 				var wfLifecycle *orchestration.WorkflowRunLifecycle
@@ -192,11 +177,10 @@ func TestIsolatedTopologyStoresCopyPathAndSurvivesStopBeforeDispatch(t *testing.
 					}
 				}
 				return orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
-					Workers:    w,
-					Agents:     agentReg,
-					Workspaces: binder,
-					Workflows:  wfLifecycle,
-				}), rt
+					Workers:   w,
+					Agents:    agentReg,
+					Workflows: wfLifecycle,
+				})
 			}
 
 			input := map[string]any{
@@ -214,39 +198,73 @@ func TestIsolatedTopologyStoresCopyPathAndSurvivesStopBeforeDispatch(t *testing.
 				Input:     input,
 			}
 
-			// 1. Stop right after creating isolated copies and before starting jobs.
-			orchStop, _ := makeOrch(true)
-			if _, err := orchStop.Run(ctx, req); err == nil {
+			// Gap 1: restart ended before job admission; sandbox cleanup runs in the gap.
+			if _, err := makeOrch("stop_before_dispatch").Run(ctx, req); err == nil {
 				t.Fatal("expected canceled error when stopping before dispatch")
 			}
+			_, err := wsMgr.Reconcile(ctx, nil)
+			testutil.FailErr(t, "reconcile in pre-job gap", err)
 
-			// 2. Restart with a fresh runtime: each worker gets its own copy and job.
-			orchRun, rt := makeOrch(false)
-			_, err := orchRun.Run(ctx, req)
-			testutil.FailErr(t, "restarted isolated run", err)
-			if len(storedRoots) != 2 {
-				t.Fatalf("stored isolated job roots = %v, want 2 distinct copies", storedRoots)
+			// Gap 2: restart ended after job admission, before claim/start; cleanup runs in the gap.
+			if _, err := makeOrch("stop_after_job_before_claim").Run(ctx, req); err == nil {
+				t.Fatal("expected canceled error when stopping after job admission")
 			}
-			seen := map[string]bool{}
-			for _, root := range storedRoots {
-				if seen[root] {
-					t.Fatalf("two isolated workers shared root %q", root)
+			_, err = wsMgr.Reconcile(ctx, nil)
+			testutil.FailErr(t, "reconcile in post-job pre-claim gap", err)
+
+			// Settle the already-admitted pending jobs through the real claim path on restart.
+			// First, simulate an orphan folder on disk for each pending job (ended after folder,
+			// before binding) so DiscardUnboundBranch cleans it up at ClaimWorkerBranch.
+			pendingJobs, err := f.tasks.ListByParent(ctx, f.sess.ID)
+			testutil.FailErr(t, "list pending jobs", err)
+			for _, pj := range pendingJobs {
+				if pj.Status != api.WorkerStatusPending {
+					continue
 				}
-				seen[root] = true
+				if _, err := wsMgr.CreateWorkerWorkspace(ctx, f.dir, pj.ID); err != nil {
+					t.Fatalf("seed orphan folder for %s: %v", pj.ID, err)
+				}
+				claimed, err := f.queue.ClaimNext(ctx, worker.ClaimRequest{
+					ProjectID:       f.sess.ProjectID,
+					ClaimedBy:       "restart-worker",
+					ExecutionTarget: api.ExecutionTargetLocal,
+				})
+				testutil.FailErr(t, "ClaimNext pending job", err)
+				branched, err := f.queue.Branches.ClaimWorkerBranch(ctx, claimed.ID)
+				testutil.FailErr(t, "ClaimWorkerBranch pending job", err)
+				branched.ClaimToken = claimed.ClaimToken
+				if branched.WorkspaceRoot == "" || branched.WorkspaceRoot == f.dir {
+					t.Fatalf("pending job %s got WorkspaceRoot=%q, want isolated copy", branched.ID, branched.WorkspaceRoot)
+				}
+				if tc.profile == orchestration.ProfilePathExplorer {
+					testutil.FailErr(t, "mutate project state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v2\n"), 0o644))
+					got, readErr := os.ReadFile(filepath.Join(branched.WorkspaceRoot, "state.txt"))
+					testutil.FailErr(t, "read isolated state.txt", readErr)
+					if string(got) != "v1\n" {
+						t.Fatalf("read-only isolated worker saw %q after project edit, want v1", string(got))
+					}
+					// Restore v1 for any remaining worker not yet claimed.
+					testutil.FailErr(t, "restore project state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v1\n"), 0o644))
+				}
+				claimedRoots[pj.ID] = branched.WorkspaceRoot
+				_, err = f.queue.Complete(ctx, branched, api.WorkerResult{Status: "complete", Summary: "settled:" + pj.ID})
+				testutil.FailErr(t, "Complete pending job", err)
 			}
 
-			// 3. Direct DispatchUnit without a binding on an isolated batch must fail.
-			var batchID string
-			if tc.withWorkflow {
-				batchID, _, err = rt.BatchByWorkflowRun(ctx, run.ID)
-			} else {
-				batchID, _, err = rt.BatchBySession(ctx, f.sess.ID)
+			// Final restart finishes the phase (dispatching any unit that wasn't admitted yet, once each).
+			_, err = makeOrch("run").Run(ctx, req)
+			testutil.FailErr(t, "final restarted isolated run", err)
+
+			for unitID, n := range startsByUnit {
+				if n > 1 {
+					t.Fatalf("unit %s started %d times, want at most 1", unitID, n)
+				}
 			}
-			testutil.FailErr(t, "lookup batch", err)
-			units, err := rt.ListUnits(ctx, batchID)
-			testutil.FailErr(t, "list units", err)
-			if _, err := rt.DispatchUnit(ctx, batchID, units[0].ID, nil); err == nil {
-				t.Fatal("DispatchUnit without binding on isolated batch succeeded, want error")
+			// Every isolated folder (both write-unchanged and read-only) must be cleaned up after completion.
+			for id, root := range claimedRoots {
+				if _, err := os.Stat(root); !os.IsNotExist(err) {
+					t.Fatalf("isolated job %s left folder %q behind after completion", id, root)
+				}
 			}
 		})
 	}
