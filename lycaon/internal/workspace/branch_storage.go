@@ -30,6 +30,10 @@ func (m *Manager) proveBranchStorage(ctx context.Context, jobID, root string) (*
 	if err != nil {
 		return nil, err
 	}
+	return m.checkStorage(ctx, services.recovery, jobID, root)
+}
+
+func (m *Manager) checkStorage(ctx context.Context, coord *recovery.Coordinator, jobID, root string) (*recovery.WorkingProof, error) {
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -40,7 +44,7 @@ func (m *Manager) proveBranchStorage(ctx context.Context, jobID, root string) (*
 			roots = append(roots, layeredfs.RootSpec{ID: source.ID, TrunkPath: source.Path, IsPrimary: source.IsPrimary})
 		}
 	}
-	proof, err := services.recovery.ProveWorkerRelease(ctx, jobID, roots)
+	proof, err := coord.ProveWorkerRelease(ctx, jobID, roots)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}

@@ -266,6 +266,7 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 		ProjectID:                 "p-ev",
 		AdapterID:                 fx.mountedAdp.ID(),
 		LastPublishedCheckpointID: "cp-evict-1",
+		BackingDir:                view.BackingDir,
 	})
 
 	verify := func(m checkpoint.Manifest) error {
@@ -276,7 +277,7 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 	}
 	// Write unsealed mutation: EvictDisposableWorkingMaterial must refuse.
 	_, _ = view.Core.WriteFile(qpApp, []byte("package main // evict-v2-unsealed\n"), 0o644)
-	if _, err := fx.coord.EvictDisposableWorkingMaterial(ctx, "worker-evict", view.ViewID, view.BackingDir, verify); !errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
+	if _, err := fx.coord.ProveWorkerRelease(ctx, "worker-evict", nil); !errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
 		t.Fatalf("expected ErrEvictUnsealedWorkRefused for unsealed mutation, got %v", err)
 	}
 
@@ -286,7 +287,11 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 	}
 	_ = fx.coord.RecordTransition("worker-evict", view.ViewID, recovery.PhasePublication, recovery.StateCommitted, "cp-evict-2", "publish", nil, false)
 
-	evRep, err := fx.coord.EvictDisposableWorkingMaterial(ctx, "worker-evict", view.ViewID, view.BackingDir, verify)
+	_, err = fx.mountedAdp.Release(ctx, view.ViewID)
+	testutil.FailErr(t, "disconnect before eviction", err)
+	proof, err := fx.coord.ProveWorkerRelease(ctx, "worker-evict", nil)
+	testutil.FailErr(t, "inspect disconnected view", err)
+	evRep, err := fx.coord.EvictDisposableWorkingMaterial(ctx, proof, verify)
 	if err != nil || evRep.ReclaimedBytes <= 0 {
 		t.Fatalf("expected EvictDisposableWorkingMaterial to reclaim bytes, got %+v err=%v", evRep, err)
 	}

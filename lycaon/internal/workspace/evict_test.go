@@ -133,7 +133,7 @@ func TestEvictVerifiedCheckpointBranchAndRebuildWithLocalDataInventory(t *testin
 	adp := adapter.NewEagerCopyAdapter()
 	prepReq := adapter.PrepareRequest{
 		ViewID:     "view-cp-evict",
-		BackingDir: t.TempDir(),
+		BackingDir: filepath.Join(enginepaths.MetaDirForBranchRoot(root), enginepaths.WorkerBacking.Name()),
 		RuntimeDir: t.TempDir(),
 		Grants:     []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: project, IsPrimary: true}},
 	}
@@ -164,29 +164,33 @@ func TestEvictVerifiedCheckpointBranchAndRebuildWithLocalDataInventory(t *testin
 		ProjectID:                 "p-1",
 		AdapterID:                 adp.ID(),
 		LastPublishedCheckpointID: "cp-1",
+		BackingDir:                view.BackingDir,
 	}))
 
-	// Unsealed mutation refuses EvictVerifiedCheckpointBranch.
+	mgr.WithRecovery(coord)
+	// An unsealed mutation must prevent eviction.
 	_, err = view.Core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "main.go"}, []byte("package main // unsealed\n"), 0o644)
 	testutil.FailErr(t, "WriteFile unsealed", err)
-	if _, err := workspace.EvictVerifiedCheckpointBranch(t.Context(), root, coord, "job-cp-evict", view.ViewID, view.BackingDir); !errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
+	if err := mgr.EvictWorkerBranch(t.Context(), root, nil); !errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
 		t.Fatalf("expected ErrEvictUnsealedWorkRefused, got %v", err)
 	}
 
-	// Seal in cp-2, then EvictVerifiedCheckpointBranch and RebuildWorkerWorkspaceFromCheckpoint succeed.
+	// Publish the working storage, then change the physical tree.
 	_, err = pub.Publish(t.Context(), checkpoint.PublishRequest{CheckpointID: "cp-2"})
 	testutil.FailErr(t, "Publish cp-2", err)
 	testutil.FailErr(t, "RecordTransition", coord.RecordTransition("job-cp-evict", view.ViewID, recovery.PhasePublication, recovery.StateCommitted, "cp-2", "publish", nil, false))
 
+	_, err = adp.Release(t.Context(), view.ViewID)
+	testutil.FailErr(t, "disconnect", err)
 	late := filepath.Join(root, "after-publication")
 	testutil.FailErr(t, "write after publication", os.WriteFile(late, []byte("late"), 0o600))
-	_, refusal := workspace.EvictVerifiedCheckpointBranch(t.Context(), root, coord, "job-cp-evict", view.ViewID, view.BackingDir)
+	refusal := mgr.EvictWorkerBranch(t.Context(), root, nil)
 	if got, err := os.ReadFile(late); refusal == nil || err != nil || string(got) != "late" {
 		t.Fatalf("eviction after late edit returned %v, recovered %q (%v)", refusal, got, err)
 	}
 	testutil.FailErr(t, "withdraw late edit", os.Remove(late))
 
-	if _, err := workspace.EvictVerifiedCheckpointBranch(t.Context(), root, coord, "job-cp-evict", view.ViewID, view.BackingDir); err != nil {
+	if err := mgr.EvictWorkerBranch(t.Context(), root, nil); err != nil {
 		testutil.FailErr(t, "EvictVerifiedCheckpointBranch", err)
 	}
 	recRes, _, err := mgr.RebuildWorkerWorkspaceFromCheckpoint(t.Context(), root, coord, recovery.RecoverRequest{
