@@ -375,3 +375,96 @@ it.each([
   await click("Review source changes");
   expect((await screen.findByRole("alert")).textContent).toContain(reason);
 });
+
+it("marks incomplete generations in the list, archive review, worker offer, and receipts across reconnect", async () => {
+  Element.prototype.scrollIntoView = vi.fn();
+  const completeRoot = "11111111-1111-4111-8111-111111111111";
+  const partialRoot = "22222222-2222-4222-8222-222222222222";
+  const makeClient = () => {
+    const c = stubClient({
+      listSessionDatabases: async () => ({
+        entries: [
+          { ...row, root_id: completeRoot, name: "complete.db", label: "Complete", generation: 1, partial: false, plans: [] },
+          { ...row, root_id: partialRoot, name: "partial.db", label: "Partial", generation: 3, partial: true, plans: [] },
+        ],
+        coverage: { gaps: [] },
+      }),
+      reviewSessionDatabaseArchive: async (_session, req: DatabaseArchiveRequest) => {
+        if (req.mode === "inspect" && req.action === "export") {
+          return {
+            generation: 3, source_generation: 2, digest: "e".repeat(64),
+            tables: ["work"], sources: ["src"], replaced_rows: 0, partial: true, image: "",
+          };
+        }
+        if (req.mode === "inspect" && req.action === "restore") {
+          return {
+            generation: 3, source_generation: 0, digest: "r".repeat(64),
+            tables: ["work"], sources: ["src"], replaced_rows: 4, partial: true, image: "",
+          };
+        }
+        return {
+          generation: 4, source_generation: 0, digest: req.digest,
+          tables: ["work"], sources: ["src"], replaced_rows: 0, partial: true, image: "",
+        };
+      },
+      listSessionInvestigations: async () => ({
+        offers: [{
+          owner: "a".repeat(64), digest: "d".repeat(64), worker: "Worker", round: 2,
+          table: "findings", adopt: true, source_generation: 2, destination_generation: 3, partial: true,
+        }],
+        coverage: { gaps: [] },
+      }),
+      transferSessionInvestigation: async () => ({ generation: 5, partial: true }),
+    });
+    noteHostInfo(testHostInfo(), c);
+    return c;
+  };
+  const [recipient, setRecipient] = createSignal(makeClient());
+  render(() => <SessionDatabasesPanel client={recipient()} projectId={projectId} sessionId={sessionId} revision="1" review={false} />);
+  fireEvent.click(screen.getByRole("button", { name: "Databases" }));
+
+  const completeLine = await screen.findByText(/Generation 1/);
+  expect(completeLine.textContent).not.toContain("Incomplete inputs");
+  const partialLine = await screen.findByText(/Generation 3/);
+  expect(partialLine.textContent).toContain("Generation 3 · Incomplete inputs");
+
+  const archiveButtons = screen.getAllByRole("button", { name: "Files and recovery" });
+  fireEvent.click(archiveButtons[1]);
+  flush();
+  fireEvent.input(await screen.findByRole("textbox", { name: "Table to export" }), { target: { value: "work" } });
+  flush();
+  fireEvent.click(screen.getByRole("button", { name: "Review export" }));
+  expect((await screen.findByText(/Inputs src/)).textContent).toContain("at generation 2 · Incomplete inputs");
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss review" }));
+  flush();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Review recovery" }));
+  expect((await screen.findByText(/restore · partial\.db/)).textContent).toContain("generation 3 · Incomplete inputs");
+  fireEvent.click(screen.getByRole("button", { name: "Approve restore" }));
+  await waitFor(() => {
+    expect(screen.getByText(/Committed at generation 4 · Incomplete inputs\./)).toBeTruthy();
+  });
+
+  const workerButtons = screen.getAllByRole("button", { name: "Review worker tables" });
+  fireEvent.click(workerButtons[1]);
+  const picker = await screen.findByRole("button", { name: "Worker table" });
+  fireEvent.click(picker);
+  flush();
+  const option = screen.getByRole("option", { name: /findings/ });
+  expect(option.textContent).toContain("Generation 2 · Incomplete inputs");
+  fireEvent.click(option);
+  flush();
+  expect(screen.getByText(/Copy findings from Worker/).textContent).toContain("at generation 2 · Incomplete inputs");
+  fireEvent.click(screen.getByRole("button", { name: "Create table" }));
+  await waitFor(() => {
+    expect(screen.getByText("Copied at generation 5 · Incomplete inputs.")).toBeTruthy();
+  });
+
+  // Reconnecting with a fresh client on the same host preserves the receipt wording.
+  setRecipient(makeClient());
+  flush();
+  await waitFor(() => {
+    expect(screen.getByText(/Committed at generation 4 · Incomplete inputs\./)).toBeTruthy();
+    expect(screen.getByText("Copied at generation 5 · Incomplete inputs.")).toBeTruthy();
+  });
+});
