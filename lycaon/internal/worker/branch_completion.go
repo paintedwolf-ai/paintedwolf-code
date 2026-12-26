@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -18,12 +19,23 @@ type RoundChanges struct {
 	Err   error
 }
 
-func inspectRound(ctx context.Context, task *api.WorkerTask) RoundChanges {
+func (b *BranchService) inspectRound(ctx context.Context, task *api.WorkerTask) RoundChanges {
 	root := strings.TrimSpace(task.WorkspaceRoot)
 	if root == "" || !task.EffectiveScope().IsWrite() {
 		return RoundChanges{}
 	}
-	changes, err := workspace.InspectBranch(ctx, root, workspace.SettleBranch, workspace.BranchEvidence{Baseline: task.WorkspaceBaselinePath})
+	evidence := workspace.BranchEvidence{Baseline: task.WorkspaceBaselinePath}
+	round, found, err := workerrecords.New(b.store.db).RoundByJob(ctx, task.ID)
+	if err != nil {
+		return RoundChanges{Err: err}
+	}
+	if found {
+		evidence.StartCheckpointID, err = round.LiveStart()
+		if err != nil {
+			return RoundChanges{Err: err}
+		}
+	}
+	changes, err := workspace.InspectBranch(ctx, root, workspace.SettleBranch, evidence)
 	return RoundChanges{Paths: changes.Paths, Err: err}
 }
 
@@ -41,7 +53,7 @@ func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.Work
 	if err != nil {
 		return branchCompletion{}, err
 	}
-	changes := inspectRound(ctx, task)
+	changes := b.inspectRound(ctx, task)
 	if !task.EffectiveScope().IsWrite() || api.WorkerSummaryStatus(strings.TrimSpace(result.Status)) == api.WorkerSummaryStatusNeedsDecision {
 		return branchCompletion{task: task, changes: changes}, nil
 	}
@@ -126,7 +138,7 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) k
 		return keptChanges{}
 	}
 	if task.EffectiveScope().IsWrite() && strings.TrimSpace(task.WorkspaceOverlayPath) == "" {
-		changes := inspectRound(ctx, task)
+		changes := b.inspectRound(ctx, task)
 		if changes.Err != nil {
 			workerWorkspaceLog.Warn("keeping unverified branch", "job_id", task.ID, "error", changes.Err)
 			return keptChanges{changes: changes, unsaved: changes.Err}

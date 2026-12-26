@@ -31,6 +31,7 @@ const (
 type BranchEvidence struct {
 	Baseline, Overlay string
 	Checkpoint        *checkpoint.Manifest
+	StartCheckpointID string
 	Storage           *recovery.WorkingProof
 	Roots             []projectroot.RootRef
 }
@@ -95,7 +96,7 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 		}
 		roots = layout.Roots
 	}
-	paths, layered, err := viewChanges(ctx, root, use)
+	paths, layered, err := viewChanges(ctx, root, use, evidence.StartCheckpointID)
 	if err != nil {
 		return BranchChanges{}, err
 	}
@@ -127,7 +128,11 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 	return BranchChanges{Paths: paths, Roots: roots}, nil
 }
 
-func viewChanges(ctx context.Context, root string, use BranchUse) ([]string, bool, error) {
+func viewChanges(ctx context.Context, root string, use BranchUse, start string) ([]string, bool, error) {
+	if start != "" {
+		paths, err := changesSincePublication(ctx, root, start)
+		return paths, true, err
+	}
 	if eng, ok := consumer.LookupBranchEngine(root); ok && eng != nil {
 		paths, err := eng.DivergenceRelativePaths(ctx, "")
 		return paths, true, err
