@@ -354,29 +354,31 @@ func TestRevision5UpgradesInterruptedRepeatFlagForRanCalls(t *testing.T) {
 		failureClass     string
 		invoked          int
 		initialRetryable int
+		wantInvokedValid bool
 		wantInvoked      int64
+		wantOwnerStarted int64
 		wantRetryable    int64
 	}
 	cases := []caseSpec{
 		{
 			name: "ran_interrupted_write", status: "interrupted", recoveryPolicy: "abandon",
 			failureCode: "TOOL_OWNER_INTERRUPTED", failureClass: "interrupted",
-			invoked: 1, initialRetryable: 1, wantInvoked: 1, wantRetryable: 0,
+			invoked: 1, initialRetryable: 1, wantInvokedValid: false, wantOwnerStarted: 1, wantRetryable: 0,
 		},
 		{
 			name: "ran_interrupted_none", status: "interrupted", recoveryPolicy: "none",
 			failureCode: "TOOL_OWNER_INTERRUPTED", failureClass: "interrupted",
-			invoked: 1, initialRetryable: 1, wantInvoked: 1, wantRetryable: 1,
+			invoked: 1, initialRetryable: 1, wantInvokedValid: false, wantOwnerStarted: 1, wantRetryable: 1,
 		},
 		{
 			name: "refusal_keeps_flag", status: "rejected", recoveryPolicy: "abandon",
 			failureCode: "APPROVAL_REQUIRED", failureClass: "host_rejection",
-			invoked: 0, initialRetryable: 1, wantInvoked: 0, wantRetryable: 1,
+			invoked: 0, initialRetryable: 1, wantInvokedValid: true, wantInvoked: 0, wantOwnerStarted: 0, wantRetryable: 1,
 		},
 		{
 			name: "error_with_interrupted_code", status: "error", recoveryPolicy: "abandon",
 			failureCode: "TOOL_OWNER_INTERRUPTED", failureClass: "interrupted",
-			invoked: 1, initialRetryable: 1, wantInvoked: 1, wantRetryable: 0,
+			invoked: 1, initialRetryable: 1, wantInvokedValid: true, wantInvoked: 1, wantOwnerStarted: 1, wantRetryable: 0,
 		},
 	}
 
@@ -448,12 +450,21 @@ func TestRevision5UpgradesInterruptedRepeatFlagForRanCalls(t *testing.T) {
 		}
 		return "false"
 	}
+	wantInvokedType := func(c caseSpec) string {
+		if !c.wantInvokedValid {
+			return ""
+		}
+		if c.wantInvoked == 1 {
+			return "true"
+		}
+		return "false"
+	}
 	for _, c := range cases {
 		row, err := q.GetInvocationReceipt(t.Context(), "rcpt-"+c.name)
 		testutil.FailErr(t, "read receipt "+c.name, err)
-		if !row.Invoked.Valid || row.Invoked.Int64 != c.wantInvoked || row.FailureRetryable != c.wantRetryable {
-			t.Errorf("%s receipt = (invoked=%+v, retryable=%d), want (%d, %d)",
-				c.name, row.Invoked, row.FailureRetryable, c.wantInvoked, c.wantRetryable)
+		if row.OwnerStarted != c.wantOwnerStarted || row.Invoked.Valid != c.wantInvokedValid || (c.wantInvokedValid && row.Invoked.Int64 != c.wantInvoked) || row.FailureRetryable != c.wantRetryable {
+			t.Errorf("%s receipt = (owner_started=%d, invoked=%+v, retryable=%d), want (%d, valid=%t/%d, %d)",
+				c.name, row.OwnerStarted, row.Invoked, row.FailureRetryable, c.wantOwnerStarted, c.wantInvokedValid, c.wantInvoked, c.wantRetryable)
 		}
 		for _, prefix := range []string{"msg-matched-", "msg-orphan-"} {
 			var invokedType, retryableType string
@@ -461,9 +472,9 @@ func TestRevision5UpgradesInterruptedRepeatFlagForRanCalls(t *testing.T) {
 				SELECT COALESCE(json_type(tool_result_json, '$.invocation.invoked'), ''),
 				       COALESCE(json_type(tool_result_json, '$.invocation.failure.retryable'), '')
 				FROM messages WHERE id = ?`, prefix+c.name).Scan(&invokedType, &retryableType))
-			if invokedType != wantBoolType(c.wantInvoked) || retryableType != wantBoolType(c.wantRetryable) {
+			if invokedType != wantInvokedType(c) || retryableType != wantBoolType(c.wantRetryable) {
 				t.Errorf("%s%s = (invoked=%q, retryable=%q), want (%q, %q)",
-					prefix, c.name, invokedType, retryableType, wantBoolType(c.wantInvoked), wantBoolType(c.wantRetryable))
+					prefix, c.name, invokedType, retryableType, wantInvokedType(c), wantBoolType(c.wantRetryable))
 			}
 		}
 	}

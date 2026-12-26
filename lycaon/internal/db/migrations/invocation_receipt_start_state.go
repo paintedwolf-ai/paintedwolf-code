@@ -31,15 +31,15 @@ const (
 	invocationReceiptInvokedNext     = "owner_started INTEGER NOT NULL DEFAULT 0 CHECK (owner_started IN (0,1)),\n    invoked INTEGER CHECK (invoked IN (0,1)),"
 	invocationReceiptSettledAt       = "settled_at TEXT,"
 	invocationReceiptStartCheck      = "settled_at TEXT,\n    CHECK (invoked IS NOT NULL OR owner_started = 1),"
-	invocationReceiptOwnerBackfill   = "CASE WHEN invoked = 1 OR status = 'running' OR (status = 'interrupted' AND invoked = 0) THEN 1 ELSE 0 END"
+	invocationReceiptOwnerBackfill   = "CASE WHEN invoked = 1 OR status IN ('running', 'interrupted') THEN 1 ELSE 0 END"
 
 	invocationMessageHasObject = `tool_result_json IS NOT NULL
 		AND tool_result_json != ''
 		AND json_valid(tool_result_json)
 		AND json_type(tool_result_json, '$.invocation') = 'object'`
-	invocationReceiptNeedsBackfillPre  = `(r.status = 'running' OR (r.status = 'interrupted' AND r.invoked = 0) OR r.failure_code = 'TOOL_OWNER_INTERRUPTED')`
+	invocationReceiptNeedsBackfillPre  = `(r.status IN ('running', 'interrupted') OR r.failure_code = 'TOOL_OWNER_INTERRUPTED')`
 	invocationReceiptNeedsBackfillPost = `(r.invoked IS NULL OR r.failure_code = 'TOOL_OWNER_INTERRUPTED')`
-	invocationOrphanNeedsBackfill      = `((json_extract(tool_result_json, '$.invocation.status') = 'interrupted' AND json_type(tool_result_json, '$.invocation.invoked') = 'false') OR json_extract(tool_result_json, '$.invocation.failure.code') = 'TOOL_OWNER_INTERRUPTED')`
+	invocationOrphanNeedsBackfill      = `(json_extract(tool_result_json, '$.invocation.status') = 'interrupted' OR json_extract(tool_result_json, '$.invocation.failure.code') = 'TOOL_OWNER_INTERRUPTED')`
 )
 
 func applyInvocationReceiptStartState(ctx context.Context, tx *sql.Tx) error {
@@ -86,7 +86,6 @@ func backfillToolResultInvocations(ctx context.Context, tx *sql.Tx) error {
 	}
 	const orphanInvokedExpr = `CASE
 		WHEN json_extract(tool_result_json, '$.invocation.status') = 'interrupted'
-		 AND json_type(tool_result_json, '$.invocation.invoked') = 'false'
 		THEN json_set(json_remove(tool_result_json, '$.invocation.invoked'), '$.invocation.owner_started', json('true'))
 		ELSE tool_result_json
 	END`
