@@ -1,6 +1,7 @@
 package workers
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 func TestWorkerReadsPrivateGitAcrossRounds(t *testing.T) {
@@ -147,4 +149,44 @@ func TestWorkerGitPreservesEditsAndResult(t *testing.T) {
 			f.wantPrimary("a.go", tc.want)
 		})
 	}
+}
+
+func TestWorkerGitAfterRestartAndInASealedReview(t *testing.T) {
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
+	state := t.TempDir()
+	wiring.CleanupBundledRuntime(t, filepath.Join(state, "config"))
+	const name = "review-private-git"
+	const original = "package a\n"
+	const first = original + "var Version = 1\n"
+	const second = original + "var Version = 2\n"
+	var sessionID, subject string
+	if !t.Run("publish first round", func(t *testing.T) {
+		f := openWorkerFlow(t, state, name, "")
+		sessionID = f.sess.ID
+		f.seed("a.go", original)
+		gittest.InitCommit(t, f.dir, "initial")
+		f.scripts.Push("implementer", writes("a.go", first), delivers("complete", "First change."))
+		f.start("builder", "implementer", "Change a.go.", "a.go")
+		f.drain()
+		subject = f.result("builder", 1).ResultID
+	}) {
+		return
+	}
+	f := openWorkerFlow(t, state, name, sessionID)
+	diff := api.ToolCall{ID: "inspect", Name: "command", Args: map[string]any{"command": "git diff -- a.go"}}
+	f.scripts.Push("code-reviewer", diff, delivers("complete", "Checked the first version."))
+	f.run("task", map[string]any{
+		"name": "reviewer", "agent_type": "code-reviewer", "review_of": subject,
+		"scope": map[string]any{"mode": "read"},
+		"brief": map[string]any{"goal": "Review a.go.", "done_when": []any{"The change is inspected."}},
+	})
+	f.scripts.Push("implementer", writes("a.go", second), diff, delivers("complete", "Updated the version."))
+	f.run("instruct_worker", map[string]any{"worker": "builder", "instructions": "Revise a.go."})
+	f.drain()
+	checkGitResults(t, f, f.worker("reviewer").Worker.ChildSessionID, map[string]string{"inspect": "+var Version = 1"})
+	checkGitResults(t, f, f.worker("builder").Worker.ChildSessionID, map[string]string{"inspect": "+var Version = 2"})
+	f.wantPrimary("a.go", original)
+	f.run("promote_overlay", map[string]any{"overlay_id": f.result("builder", 2).ResultID})
+	f.wantPrimary("a.go", second)
 }

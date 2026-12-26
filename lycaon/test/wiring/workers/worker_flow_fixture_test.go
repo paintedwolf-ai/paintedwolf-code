@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/google/uuid"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -36,17 +37,31 @@ type workerFlow struct {
 
 func newWorkerFlow(t *testing.T, name string) *workerFlow {
 	t.Helper()
+	state := t.TempDir()
+	wiring.CleanupBundledRuntime(t, filepath.Join(state, "config"))
+	return openWorkerFlow(t, state, name, "")
+}
+
+func openWorkerFlow(t *testing.T, state, name, sessionID string) *workerFlow {
+	t.Helper()
 	var h *wiring.Harness
 	scripts := wiring.NewQueuedWorkerScripts()
-	h = wiring.BuildForTest(t, wiring.WithLLMClient(scripts.Mock(&h)), wiring.WithoutCoordinatorLoop())
+	h = wiring.BuildForTestAt(t, state, wiring.WithLLMClient(scripts.Mock(&h)), wiring.WithoutCoordinatorLoop())
 	off := false
 	testutil.FailErr(t, "disable scanners", h.Boards.Snapshot.SecurityScanners.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &off}))
 	ctx := h.OwnerCtx(t, t.Context())
 	dir := h.ProjectDir(t, name)
-	wiring.WriteTestProjectApprovalsAllowWrite(t, dir)
-	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
-	testutil.FailErr(t, "create session", err)
-	h.SeedProgress(t, ctx, sess.ID)
+	var sess *api.Session
+	var err error
+	if sessionID == "" {
+		wiring.WriteTestProjectApprovalsAllowWrite(t, dir)
+		sess, err = h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
+		testutil.FailErr(t, "create session", err)
+		h.SeedProgress(t, ctx, sess.ID)
+	} else {
+		sess, err = sessionstore.NewSQL(h.DB).Sessions.Get(ctx, sessionID)
+		testutil.FailErr(t, "reopen session", err)
+	}
 	return &workerFlow{
 		t: t, h: h, scripts: scripts, sess: sess, dir: dir, ctx: ctx,
 		actor: workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID},
