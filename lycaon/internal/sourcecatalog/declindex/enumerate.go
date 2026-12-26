@@ -38,7 +38,7 @@ func (m *Manager) Warm(
 	if extractor == nil {
 		return
 	}
-	store, err := m.storeFor(ctx, key, projectID, rootID, rootPath)
+	store, err := m.StoreFor(ctx, key, projectID, rootID, rootPath)
 	if err != nil {
 		return
 	}
@@ -121,7 +121,7 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 	if extractor == nil {
 		return DeclarationResult{}, errors.New("sourcecatalog: declaration extractor is required")
 	}
-	store, err := m.storeFor(ctx, key, req.ProjectID, req.RootID, req.RootPath)
+	store, err := m.StoreFor(ctx, key, req.ProjectID, req.RootID, req.RootPath)
 	if err != nil {
 		return DeclarationResult{}, err
 	}
