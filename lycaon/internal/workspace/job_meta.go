@@ -91,10 +91,25 @@ func cleanBranchRoot(branchRoot string) (string, error) {
 
 // WriteJobMeta creates or replaces job meta on disk.
 func WriteJobMeta(metaDir string, meta JobMeta) error {
-	return writeJobMeta(metaDir, meta, "")
+	return writeJobMeta(metaDir, meta, "", replaceRecord)
 }
 
-func writeJobMeta(metaDir string, meta JobMeta, identity string) error {
+type recordWrite uint8
+
+const (
+	firstRecord recordWrite = iota
+	replaceRecord
+)
+
+func writeHeldMeta(dir *os.Root, meta JobMeta, mode recordWrite) error {
+	identity, err := heldMetaIdentity(dir)
+	if err != nil {
+		return err
+	}
+	return writeJobMeta(filepath.Clean(dir.Name()), meta, identity, mode)
+}
+
+func writeJobMeta(metaDir string, meta JobMeta, identity string, mode recordWrite) error {
 	metaDir = strings.TrimSpace(metaDir)
 	if metaDir == "" {
 		return fmt.Errorf("job meta dir required")
@@ -123,13 +138,18 @@ func writeJobMeta(metaDir string, meta JobMeta, identity string) error {
 	if err != nil {
 		return err
 	}
-	_, err = fseffect.Replace(fseffect.ReplaceRequest{
+	req := fseffect.ReplaceRequest{
 		Location:               fseffect.PathLocation(jobMetaPath(metaDir)),
 		ExpectedParentIdentity: identity,
 		Source:                 bytes.NewReader(append(raw, '\n')),
 		Mode:                   0o600,
 		DirMode:                0o700,
-	})
+	}
+	if mode == firstRecord {
+		_, err = fseffect.CreateExclusive(req)
+	} else {
+		_, err = fseffect.Replace(req)
+	}
 	return err
 }
 
@@ -168,7 +188,7 @@ func setSnapshotComplete(dir *os.Root, complete bool) error {
 		return err
 	}
 	meta.SnapshotComplete = complete
-	return writeHeldMeta(dir, meta)
+	return writeHeldMeta(dir, meta, replaceRecord)
 }
 
 func decodeJobMeta(raw []byte) (JobMeta, error) {
@@ -239,7 +259,7 @@ func updateProjectMeta(project *os.Root, jobID string, update func(*JobMeta)) er
 		return err
 	}
 	update(&meta)
-	return writeHeldMeta(dir, meta)
+	return writeHeldMeta(dir, meta, replaceRecord)
 }
 
 func jobMetaFromLayout(layout SandboxLayout) JobMeta {

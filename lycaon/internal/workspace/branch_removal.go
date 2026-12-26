@@ -70,17 +70,30 @@ func removeEmptySkeleton(stateRoot string, project *os.Root, tree verifiedTree, 
 		return err
 	}
 	name := BranchName(tree.root)
-	if err := project.Remove(name); err != nil || firstRecord == nil {
+	if firstRecord != nil {
+		// A sync failure can follow a successful rename. Keep the tree
+		// with its record for unbound recovery unless the folder is empty.
+		if err := withdrawEmptyRecord(project, firstRecord, name); err != nil {
+			return err
+		}
+	}
+	return project.Remove(name)
+}
+
+func withdrawEmptyRecord(project, dir *os.Root, job string) error {
+	if err := checkProject(project); err != nil {
 		return err
 	}
-	// A failed first write may only withdraw its own empty directory.
-	metaName := name + enginepaths.JobMetaDirSuffix
-	held, err := firstRecord.Stat(".")
-	current, statErr := project.Lstat(metaName)
+	name := job + enginepaths.JobMetaDirSuffix
+	held, err := dir.Stat(".")
+	current, statErr := project.Lstat(name)
 	if err != nil || statErr != nil || !os.SameFile(held, current) {
 		return errors.Join(ErrBranchRetained, err, statErr)
 	}
-	return project.Remove(metaName)
+	if err := project.Remove(name); err != nil {
+		return errors.Join(ErrBranchRetained, err)
+	}
+	return nil
 }
 
 func stageWorkerRemoval(stateRoot string, project, dir *os.Root, tree verifiedTree, storage *recovery.WorkingProof, evict bool) error {
@@ -107,7 +120,7 @@ func stageWorkerRemoval(stateRoot string, project, dir *os.Root, tree verifiedTr
 		}
 		if meta.folderState().finished() {
 			meta.markSettled()
-			if err := writeHeldMeta(dir, meta); err != nil {
+			if err := writeHeldMeta(dir, meta, replaceRecord); err != nil {
 				return err
 			}
 		}
@@ -152,7 +165,7 @@ func stageWorkerRemoval(stateRoot string, project, dir *os.Root, tree verifiedTr
 	}
 	if evict {
 		meta.Release.Evicted = true
-		return writeHeldMeta(dir, meta)
+		return writeHeldMeta(dir, meta, replaceRecord)
 	}
 	return nil
 }

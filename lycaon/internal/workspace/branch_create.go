@@ -387,12 +387,12 @@ func (m *Manager) createBranchSkeleton(
 		return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil, nil))
 	}
 	defer func() { _ = dir.Close() }()
-	if err := writeHeldMeta(dir, meta); err != nil {
-		var firstRecord *os.Root
-		if purpose == newWorker {
-			firstRecord = dir
+	if purpose == newWorker {
+		if err := writeHeldMeta(dir, meta, firstRecord); err != nil {
+			return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil, dir))
 		}
-		return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil, firstRecord))
+	} else if err := writeHeldMeta(dir, meta, replaceRecord); err != nil {
+		return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil, nil))
 	}
 	// Create children only after the record identifies this preparation.
 	binding := &Binding{ID: jobID, StateRoot: m.stateRoot, Root: branchRoot, preparing: identity}

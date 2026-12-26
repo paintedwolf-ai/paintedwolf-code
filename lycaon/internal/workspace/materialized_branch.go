@@ -358,7 +358,7 @@ func (m *Manager) republishLostCheckpoint(ctx context.Context, branchRoot string
 			return nil
 		}
 		meta.CheckpointStoreDir = storeDir
-		return writeHeldMeta(dir, meta)
+		return writeHeldMeta(dir, meta, replaceRecord)
 	}
 	if meta.LastPublishedCheckpointDigest != "" {
 		if err := restoreCheckpoint(ctx, m.stateRoot, branchRoot, meta); !errors.Is(err, checkpoint.ErrContentChanged) {

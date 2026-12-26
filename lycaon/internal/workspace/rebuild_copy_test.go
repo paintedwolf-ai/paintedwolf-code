@@ -385,3 +385,39 @@ func TestFirstWriteCannotWithdrawAnotherMetadataDirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestCommittedFirstRecordKeepsItsTreeForUnboundRecovery(t *testing.T) {
+	ctx, source := t.Context(), materializedSource(t)
+	m := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
+	defer m.CloseRecovery()
+	root := m.jobRoot(source, "unbound")
+	lock, err := acquireWorkspaceProvisionLock(ctx, m.stateRoot, root)
+	testutil.FailErr(t, "reserve", err)
+	testutil.FailErr(t, "create tree", os.Mkdir(root, 0o750))
+	id, err := fspath.EntryIdentity(root)
+	testutil.FailErr(t, "identify preparation", err)
+	metaDir := enginepaths.MetaDirForBranchRoot(root)
+	testutil.FailErr(t, "create record folder", os.Mkdir(metaDir, 0o700))
+	dir, err := lock.project.OpenRoot(filepath.Base(metaDir))
+	testutil.FailErr(t, "hold first record", err)
+	roots := []projectroot.RootRef{{ID: projectroot.SingleRootID, Path: source, Label: "source", IsPrimary: true}}
+	meta := jobMetaFromLayout(SandboxLayout{Roots: roots})
+	meta.Preparing = id
+	testutil.FailErr(t, "commit first record", writeHeldMeta(dir, meta, firstRecord))
+	// A failed sync after rename enters cleanup with the record visible.
+	if err := removeEmptySkeleton(m.stateRoot, lock.project, verifiedTree{root: root, identity: id}, nil, dir); !errors.Is(err, ErrBranchRetained) {
+		t.Fatalf("withdrew a committed preparation: %v", err)
+	}
+	meta.Preparing = "replacement"
+	if err := writeHeldMeta(dir, meta, firstRecord); err == nil {
+		t.Fatal("first publication overwrote an existing record")
+	}
+	_ = dir.Close()
+	lock.close()
+	if err := m.DiscardUnboundBranch(ctx, roots, projectroot.SingleRootID, "unbound", func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("discard interrupted worker: %v", err)
+	}
+	b, err := m.CreateWorkerWorkspace(ctx, source, "unbound")
+	testutil.FailErr(t, "reuse job", err)
+	testutil.FailErr(t, "release", m.DestroyWorkerWorkspace(ctx, b))
+}
