@@ -127,6 +127,16 @@ func TestWorkerRecordsMigratesDelegationsAndLegDependencies(t *testing.T) {
 			'stacked completed pending overlay', 'complete', 'local', NULL, '', '', NULL, NULL,
 			'pending', 'worker-branches/job-stacked-complete', '2026-01-01T00:01:34Z', '2026-01-01T00:01:35Z'
 		);
+		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, scope_json, brief, status, execution_target, workflow_run_id, workflow_phase, workflow_work_id, delegation_id, leg_id, merge_status, created_at, completed_at) VALUES (
+			'job-stacked-read-wait', 'proj-1', 'sess-1', 'child-7', 'reviewer', '{"mode":"read","base_overlay_id":"job-bound"}',
+			'stacked waiting read job', 'waiting', 'local', NULL, '', '', NULL, NULL,
+			'', '2026-01-01T00:01:36Z', NULL
+		);
+		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, scope_json, brief, status, execution_target, workflow_run_id, workflow_phase, workflow_work_id, delegation_id, leg_id, merge_status, workspace_relpath, created_at, completed_at) VALUES (
+			'job-complete-missing-base', 'proj-1', 'sess-1', 'child-8', 'implementer', '{"mode":"write","base_overlay_id":"no-such-base"}',
+			'finished child whose base is missing', 'complete', 'local', NULL, '', '', NULL, NULL,
+			'pending', 'worker-branches/job-complete-missing-base', '2026-01-01T00:01:37Z', '2026-01-01T00:01:38Z'
+		);
 
 		INSERT INTO delegation_legs VALUES
 			('leg-a', 'del-legs', 'First title', 'pending', '', '["pkg/a.go"]', '["job:complete"]', '', 'implementer', '', '2026-01-01T00:02:01Z', '', ''),
@@ -152,17 +162,29 @@ func TestWorkerRecordsMigratesDelegationsAndLegDependencies(t *testing.T) {
 
 	var workerCount, depCount int
 	testutil.FailErr(t, "count migrated workers", database.QueryRow(`SELECT COUNT(*) FROM workers`).Scan(&workerCount))
-	if workerCount != 10 {
-		t.Fatalf("migrated workers = %d, want 10", workerCount)
+	if workerCount != 12 {
+		t.Fatalf("migrated workers = %d, want 12", workerCount)
 	}
 	testutil.FailErr(t, "count migrated dependencies", database.QueryRow(`SELECT COUNT(*) FROM worker_dependencies`).Scan(&depCount))
-	if depCount != 3 {
-		t.Fatalf("migrated dependencies = %d, want 3", depCount)
+	if depCount != 4 {
+		t.Fatalf("migrated dependencies = %d, want 4", depCount)
 	}
 	var baseDeps int
 	testutil.FailErr(t, "count migrated base dependencies", database.QueryRow(`SELECT COUNT(*) FROM worker_dependencies WHERE dependency_key = 'base' AND base_result_id = 'res-bound'`).Scan(&baseDeps))
-	if baseDeps != 2 {
-		t.Fatalf("migrated base dependencies = %d, want 2", baseDeps)
+	if baseDeps != 3 {
+		t.Fatalf("migrated base dependencies = %d, want 3", baseDeps)
+	}
+	// Waiting read child keeps waiting status and receives its base dependency.
+	var readWaitStatus string
+	testutil.FailErr(t, "read job-stacked-read-wait status", database.QueryRow(`SELECT status FROM worker_jobs WHERE id = 'job-stacked-read-wait'`).Scan(&readWaitStatus))
+	if readWaitStatus != "waiting" {
+		t.Fatalf("job-stacked-read-wait status = %q, want waiting", readWaitStatus)
+	}
+	// Finished child whose base is missing keeps complete/pending (not failed).
+	var finStatus, finMerge string
+	testutil.FailErr(t, "read job-complete-missing-base", database.QueryRow(`SELECT status, merge_status FROM worker_jobs WHERE id = 'job-complete-missing-base'`).Scan(&finStatus, &finMerge))
+	if finStatus != "complete" || finMerge != "pending" {
+		t.Fatalf("job-complete-missing-base = (%q, %q), want (complete, pending)", finStatus, finMerge)
 	}
 
 	assertUpgradeFailedJobs(t, database)

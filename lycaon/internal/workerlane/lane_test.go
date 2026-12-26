@@ -493,7 +493,7 @@ func TestUpgradedV10StackedStoreOpenParentAndChild(t *testing.T) {
 				ws := &fakeWorkspaces{}
 				svc := workerlane.New(ws, records)
 
-				pMerge := ""
+				pMerge := "aborted"
 				if tc.parentPending {
 					pMerge = "pending"
 				}
@@ -502,10 +502,10 @@ func TestUpgradedV10StackedStoreOpenParentAndChild(t *testing.T) {
 					cStatus, cMerge = "complete", "pending"
 				}
 				_, err := sqlDB.ExecContext(ctx, `
-					INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, scope_json, workspace_relpath, merge_status, prompt, brief, created_at)
+					INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, scope_json, workspace_relpath, merge_status, result_json, prompt, brief, created_at)
 					VALUES
-						('job-p', ?, 'coord', 'implementer', 'complete', '{"mode":"write"}', 'worker-branches/job-p', ?, 'p', 'b', '2026-01-01T00:00:00Z'),
-						('job-c', ?, 'coord', 'implementer', ?, '{"mode":"write","base_overlay_id":"job-p"}', 'worker-branches/job-c', ?, 'p', 'b', '2026-01-01T00:00:01Z')`,
+						('job-p', ?, 'coord', 'implementer', 'complete', '{"mode":"write"}', 'worker-branches/job-p', ?, '{"status":"complete","summary":"done"}', 'p', 'b', '2026-01-01T00:00:00Z'),
+						('job-c', ?, 'coord', 'implementer', ?, '{"mode":"write","base_overlay_id":"job-p"}', 'worker-branches/job-c', ?, NULL, 'p', 'b', '2026-01-01T00:00:01Z')`,
 					testdbseed.DefaultProjectID, pMerge, testdbseed.DefaultProjectID, cStatus, cMerge,
 				)
 				testutil.FailErr(t, "seed v1.0 jobs", err)
@@ -551,5 +551,73 @@ func TestUpgradedV10StackedStoreOpenParentAndChild(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestResultUnchangedProofAndContradictions(t *testing.T) {
+	ctx := t.Context()
+	cases := []struct {
+		name       string
+		status     string
+		merge      string
+		overlayID  string
+		resultJSON string
+		want       bool
+		wantErr    bool
+	}{
+		{
+			name: "complete_aborted_with_report_is_unchanged",
+			status: "complete", merge: "aborted", resultJSON: `{"status":"complete","summary":"no edits"}`,
+			want: true,
+		},
+		{
+			name: "failed_aborted_is_never_unchanged",
+			status: "failed", merge: "aborted", resultJSON: `{"status":"failed","summary":"err"}`,
+			want: false,
+		},
+		{
+			name: "canceled_aborted_is_never_unchanged",
+			status: "canceled", merge: "aborted", resultJSON: `{"status":"canceled","summary":"stopped"}`,
+			want: false,
+		},
+		{
+			name: "complete_aborted_missing_report_is_not_proof",
+			status: "complete", merge: "aborted", resultJSON: "",
+			want: false,
+		},
+		{
+			name: "complete_aborted_with_sealed_overlay_is_contradiction_error",
+			status: "complete", merge: "aborted", overlayID: "ov-1", resultJSON: `{"status":"complete"}`,
+			wantErr: true,
+		},
+		{
+			name: "complete_aborted_with_changed_paths_is_contradiction_error",
+			status: "complete", merge: "aborted", resultJSON: `{"status":"complete","change_report":{"changed_paths":["a.go"]}}`,
+			wantErr: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sqlDB := testdbfixture.Open(t, "store.db")
+			testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
+			records := workerrecords.New(sqlDB)
+			_, err := sqlDB.ExecContext(ctx, `
+				INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, scope_json, merge_status, workspace_overlay_id, result_json, prompt, brief, created_at)
+				VALUES ('job-u', ?, 'coord', 'implementer', ?, '{"mode":"write"}', ?, ?, ?, 'p', 'b', '2026-01-01T00:00:00Z')`,
+				testdbseed.DefaultProjectID, tc.status, tc.merge, tc.overlayID, tc.resultJSON,
+			)
+			testutil.FailErr(t, "seed job-u", err)
+			got, err := records.ResultUnchanged(ctx, "job-u")
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("ResultUnchanged(%s) = (%v, nil), want contradiction error", tc.name, got)
+				}
+				return
+			}
+			testutil.FailErr(t, "ResultUnchanged "+tc.name, err)
+			if got != tc.want {
+				t.Fatalf("ResultUnchanged(%s) = %v, want %v", tc.name, got, tc.want)
+			}
+		})
 	}
 }

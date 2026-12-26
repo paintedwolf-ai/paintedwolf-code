@@ -334,6 +334,21 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 			})
 		}
 	}
+	if baseRef := strings.TrimSpace(task.EffectiveScope().BaseOverlayID); baseRef != "" && s.Lanes != nil && s.Lanes.Records != nil {
+		baseRes, err := s.Lanes.Records.BaseResultByJob(ctx, task.ID)
+		if err != nil {
+			return promoteWork{}, err
+		}
+		if baseRes == "" {
+			baseTask, ok := s.Queue.Get(baseRef)
+			if !ok || baseTask == nil || baseTask.MergeStatus != api.WorkerMergeStatusMerged {
+				return promoteWork{}, fmt.Errorf(
+					"%w: result %s depends on unknown base %s; inspect its changes with preview_overlay, then reject_overlay and start a new worker from current source to apply the needed changes",
+					ErrStackedBaseUnavailable, overlayID, baseRef,
+				)
+			}
+		}
+	}
 	lease, err := s.holdBranch(ctx, overlayID)
 	if err != nil {
 		return promoteWork{}, err

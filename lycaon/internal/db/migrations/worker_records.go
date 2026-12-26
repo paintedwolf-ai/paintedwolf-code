@@ -85,6 +85,9 @@ func migrateWorkerRecords(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, string(workerRecordsSQL)); err != nil {
 		return err
 	}
+	if err := failUnresolvableStackedJobs(ctx, tx); err != nil {
+		return err
+	}
 	after := ""
 	for {
 		sessions, err := legacyWorkerSessions(ctx, tx, after)
@@ -305,8 +308,6 @@ func legacyScopeMode(scopeJSON string) string {
 	return "read"
 }
 
-// migrateWorkerDependencies carries prerequisites of jobs still held on them
-// over to their workers. Settled jobs' prerequisites are history.
 // OpenLiveOverlayPredicateSQL is the SQL form of worker.filterLiveOverlays over
 // worker_jobs (aliased as c): write-scoped jobs whose changes are not closed
 // (neither a workspace-less complete job nor a terminal merge_status).
@@ -315,38 +316,12 @@ const OpenLiveOverlayPredicateSQL = `json_valid(c.scope_json)
 	AND NOT (TRIM(COALESCE(c.workspace_relpath, '')) = '' AND c.status = 'complete')
 	AND COALESCE(c.merge_status, '') IN ('', 'pending', 'applying', 'rebasing')`
 
-func migrateWorkerDependencies(ctx context.Context, tx *sql.Tx) error {
-	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO worker_dependencies (worker_id, dependency_key, producer_worker_id, operation_id, created_at)
-		SELECT cr.worker_id, pr.worker_id, pr.worker_id, 'migration:prerequisite:' || p.worker_job_id || ':' || p.prerequisite_id, c.created_at
-		FROM worker_prerequisites p
-		JOIN worker_jobs c ON c.id = p.worker_job_id AND c.status IN ('pending', 'held')
-		JOIN worker_rounds cr ON cr.job_id = p.worker_job_id
-		JOIN worker_rounds pr ON pr.job_id = p.prerequisite_id
-		JOIN workers cw ON cw.id = cr.worker_id
-		JOIN workers pw ON pw.id = pr.worker_id AND pw.session_id = cw.session_id
-		WHERE cr.worker_id != pr.worker_id`); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `WITH base_jobs AS (
-		SELECT c.id, c.created_at,
-			COALESCE(json_extract(c.scope_json, '$.base_overlay_id'), '') AS base_ref
-		FROM worker_jobs c
-		WHERE `+OpenLiveOverlayPredicateSQL+`
-	)
-	INSERT OR IGNORE INTO worker_dependencies (worker_id, dependency_key, base_result_id, operation_id, created_at)
-	SELECT cr.worker_id, 'base', br.id, 'migration:base:' || bj.id, bj.created_at
-	FROM base_jobs bj
-	JOIN worker_rounds cr ON cr.job_id = bj.id
-	JOIN worker_results br ON br.worker_job_id = bj.base_ref OR br.id = bj.base_ref
-	JOIN worker_rounds bround ON bround.job_id = br.worker_job_id
-	JOIN workers cw ON cw.id = cr.worker_id
-	JOIN workers bw ON bw.id = bround.worker_id AND bw.session_id = cw.session_id
-	WHERE bj.base_ref != ''`); err != nil {
-		return err
-	}
-	// Never drop a waiting/active stacked job whose base is unfinished/missing or
-	// whose scope_json cannot be read into "no base": fail the job with that reason.
-	if _, err := tx.ExecContext(ctx, `UPDATE worker_jobs
+// failUnresolvableStackedJobs fails active/waiting jobs whose scope_json cannot
+// be parsed or whose base_overlay_id has no settled same-session result in
+// worker_results. Running before migrateSessionWorkers lets the normal legacy
+// round settlement settle those rounds in one place.
+func failUnresolvableStackedJobs(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `UPDATE worker_jobs
 		SET status = 'failed',
 			error = CASE
 				WHEN scope_json IS NOT NULL AND scope_json != '' AND NOT json_valid(scope_json)
@@ -363,18 +338,49 @@ func migrateWorkerDependencies(ctx context.Context, tx *sql.Tx) error {
 				AND COALESCE(json_extract(scope_json, '$.base_overlay_id'), '') != ''
 				AND NOT EXISTS (
 					SELECT 1
-					FROM worker_rounds cr
-					JOIN worker_dependencies d ON d.worker_id = cr.worker_id AND d.dependency_key = 'base'
-					WHERE cr.job_id = worker_jobs.id
+					FROM worker_results br
+					JOIN worker_jobs bj ON bj.id = br.worker_job_id
+					WHERE (br.worker_job_id = json_extract(worker_jobs.scope_json, '$.base_overlay_id')
+						OR br.id = json_extract(worker_jobs.scope_json, '$.base_overlay_id'))
+					  AND bj.parent_session_id = worker_jobs.parent_session_id
 				)
 			)
-		  )`); err != nil {
+		  )`)
+	return err
+}
+
+// migrateWorkerDependencies carries prerequisites of jobs still held on them
+// over to their workers, and carries base_overlay_id for every open write
+// overlay and every active/waiting job (read or write). Settled jobs'
+// prerequisites are history.
+func migrateWorkerDependencies(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO worker_dependencies (worker_id, dependency_key, producer_worker_id, operation_id, created_at)
+		SELECT cr.worker_id, pr.worker_id, pr.worker_id, 'migration:prerequisite:' || p.worker_job_id || ':' || p.prerequisite_id, c.created_at
+		FROM worker_prerequisites p
+		JOIN worker_jobs c ON c.id = p.worker_job_id AND c.status IN ('pending', 'held')
+		JOIN worker_rounds cr ON cr.job_id = p.worker_job_id
+		JOIN worker_rounds pr ON pr.job_id = p.prerequisite_id
+		JOIN workers cw ON cw.id = cr.worker_id
+		JOIN workers pw ON pw.id = pr.worker_id AND pw.session_id = cw.session_id
+		WHERE cr.worker_id != pr.worker_id`); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE worker_rounds
-		SET settled_at = COALESCE(settled_at, created_at)
-		WHERE settled_at IS NULL
-		  AND job_id IN (SELECT id FROM worker_jobs WHERE status = 'failed' AND error IN ('scope unreadable during upgrade', 'stacked base unavailable during upgrade'))`)
+	_, err := tx.ExecContext(ctx, `WITH base_jobs AS (
+		SELECT c.id, c.created_at,
+			COALESCE(json_extract(c.scope_json, '$.base_overlay_id'), '') AS base_ref
+		FROM worker_jobs c
+		WHERE (`+OpenLiveOverlayPredicateSQL+`)
+		   OR (json_valid(c.scope_json) AND c.status IN ('pending', 'held', 'running', 'waiting'))
+	)
+	INSERT OR IGNORE INTO worker_dependencies (worker_id, dependency_key, base_result_id, operation_id, created_at)
+	SELECT cr.worker_id, 'base', br.id, 'migration:base:' || bj.id, bj.created_at
+	FROM base_jobs bj
+	JOIN worker_rounds cr ON cr.job_id = bj.id
+	JOIN worker_results br ON br.worker_job_id = bj.base_ref OR br.id = bj.base_ref
+	JOIN worker_rounds bround ON bround.job_id = br.worker_job_id
+	JOIN workers cw ON cw.id = cr.worker_id
+	JOIN workers bw ON bw.id = bround.worker_id AND bw.session_id = cw.session_id
+	WHERE bj.base_ref != ''`)
 	return err
 }
 

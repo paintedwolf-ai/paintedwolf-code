@@ -450,15 +450,17 @@ func TestOpenLiveOverlayPredicateMatchesFilterLiveOverlays(t *testing.T) {
 	testdbseed.InsertSession(t, sqlDB, "pred-sess", testdbseed.DefaultProjectID)
 
 	scopes := []struct {
-		name string
-		raw  string
-		mode api.TaskScopeMode
+		name  string
+		raw   any
+		scope *api.TaskScope
 	}{
-		{name: "write", raw: `{"mode":"write"}`, mode: api.TaskScopeModeWrite},
-		{name: "read", raw: `{"mode":"read"}`, mode: api.TaskScopeModeRead},
+		{name: "write", raw: `{"mode":"write"}`, scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}},
+		{name: "read", raw: `{"mode":"read"}`, scope: &api.TaskScope{Mode: api.TaskScopeModeRead}},
+		{name: "empty", raw: "", scope: nil},
+		{name: "null", raw: nil, scope: nil},
 	}
 	statuses := []api.WorkerStatus{
-		api.WorkerStatusPending, api.WorkerStatusHeld, api.WorkerStatusRunning,
+		api.WorkerStatusPending, api.WorkerStatusHeld, api.WorkerStatusRunning, api.WorkerStatusWaiting,
 		api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled,
 	}
 	merges := []api.WorkerMergeStatus{
@@ -492,7 +494,7 @@ func TestOpenLiveOverlayPredicateMatchesFilterLiveOverlays(t *testing.T) {
 					goMatch := len(filterLiveOverlays([]api.WorkerTask{{
 						ID:            id,
 						Status:        st,
-						Scope:         &api.TaskScope{Mode: sc.mode},
+						Scope:         sc.scope,
 						WorkspaceRoot: rel,
 						MergeStatus:   ms,
 					}}))
@@ -503,4 +505,65 @@ func TestOpenLiveOverlayPredicateMatchesFilterLiveOverlays(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestFinishedChildWithUnknownBaseRefusesPromoteAndOffersWorkingWayOut(t *testing.T) {
+	ctx := t.Context()
+	fixture := newLayeredWorkerFixture(t, materializedSelector())
+	t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(fixture.branches))
+
+	// Create a completed write worker with a real change, then simulate an upgraded
+	// finished child whose scope_json names a missing base and has no base dependency.
+	child := fixture.claim(t)
+	t.Cleanup(func() {
+		_ = fixture.manager.DestroyWorkerWorkspace(ctx, &workspace.Binding{ID: child.ID, Root: child.WorkspaceRoot})
+	})
+	childDone := fixture.completeWithChange(t, child, func() {
+		testutil.FailErr(t, "write child.go", os.WriteFile(filepath.Join(child.WorkspaceRoot, "child.go"), []byte("package child\n"), 0o644))
+	})
+	_, err := fixture.db.ExecContext(ctx, `UPDATE worker_jobs SET scope_json = '{"mode":"write","base_overlay_id":"missing-base-job"}' WHERE id = ?`, childDone.ID)
+	testutil.FailErr(t, "set unknown base_overlay_id", err)
+
+	svc := &MergeService{
+		Queue:     fixture.queue,
+		Branches:  fixture.queue.Branches,
+		Store:     fixture.promotions,
+		Lanes:     &WorkerLanes{Records: fixture.records},
+		DataDir:   t.TempDir(),
+		Workspace: fixture.manager,
+	}
+
+	// Preview stays readable so the coordinator/person can inspect the child's changes.
+	preview, err := svc.PreviewOverlay(ctx, childDone.ParentSessionID, childDone.ID, api.PreviewOverlayInput{})
+	testutil.FailErr(t, "PreviewOverlay on unknown-base child", err)
+	if len(preview.Paths) == 0 {
+		t.Fatalf("expected readable preview paths, got %+v", preview)
+	}
+
+	// PromoteOverlay refuses and names the working way out (preview -> reject -> new worker from current source).
+	_, err = svc.PromoteOverlay(ctx, childDone.ParentSessionID, childDone.ID, api.PromoteOverlayInput{})
+	if !errors.Is(err, ErrStackedBaseUnavailable) {
+		t.Fatalf("PromoteOverlay err = %v, want ErrStackedBaseUnavailable", err)
+	}
+	if !strings.Contains(err.Error(), "preview_overlay") || !strings.Contains(err.Error(), "reject_overlay") {
+		t.Fatalf("PromoteOverlay refusal %q does not name working recovery steps", err.Error())
+	}
+
+	// Execute the named way out: reject the unknown-base overlay, then run a fresh worker from current source and land it.
+	_, err = svc.RejectOverlay(ctx, childDone.ParentSessionID, childDone.ID, "base missing after upgrade")
+	testutil.FailErr(t, "RejectOverlay on unknown-base child", err)
+
+	fresh := fixture.claim(t)
+	t.Cleanup(func() {
+		_ = fixture.manager.DestroyWorkerWorkspace(ctx, &workspace.Binding{ID: fresh.ID, Root: fresh.WorkspaceRoot})
+	})
+	freshDone := fixture.completeWithChange(t, fresh, func() {
+		testutil.FailErr(t, "write child.go in fresh worker", os.WriteFile(filepath.Join(fresh.WorkspaceRoot, "child.go"), []byte("package child\n"), 0o644))
+	})
+	promoted, err := svc.PromoteOverlay(ctx, freshDone.ParentSessionID, freshDone.ID, api.PromoteOverlayInput{})
+	testutil.FailErr(t, "PromoteOverlay on fresh worker", err)
+	if promoted.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("fresh worker promote status = %q, want merged", promoted.Status)
+	}
+	assertFileHolds(t, filepath.Join(fixture.source, "child.go"), "package child\n")
 }
