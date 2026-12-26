@@ -2,6 +2,7 @@ package pythondocuments
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -34,11 +35,52 @@ type Text struct {
 func memoryText(data []byte) *Text { return &Text{size: int64(len(data)), refs: 1, block: data} }
 
 // readFileText reads f once and returns its text and SHA-256. It takes f over.
-func readFileText(f *os.File) (*Text, string, error) {
+// It checks ctx before each block and bounds regular files to their initial size,
+// returning ErrTextChanged if the file grew while being read.
+func readFileText(ctx context.Context, f *os.File) (*Text, string, error) {
+	var (
+		limit   int64
+		bounded bool
+	)
+	if info, err := f.Stat(); err == nil && info.Mode().IsRegular() {
+		limit = info.Size()
+		bounded = true
+	}
+	return readFileTextBounded(ctx, f, f, limit, bounded)
+}
+
+func readFileTextBounded(ctx context.Context, r io.Reader, f *os.File, limit int64, bounded bool) (*Text, string, error) {
+	closeFile := func() error {
+		if f == nil {
+			return nil
+		}
+		return f.Close()
+	}
 	t := &Text{refs: 1, file: f}
 	whole, block := sha256.New(), make([]byte, 0, textBlockBytes)
 	for {
-		n, err := io.ReadFull(f, block[:textBlockBytes])
+		if err := ctx.Err(); err != nil {
+			return nil, "", errors.Join(err, closeFile())
+		}
+		want := textBlockBytes
+		if bounded {
+			rem := limit - t.size
+			if rem <= 0 {
+				var extra [1]byte
+				n, err := r.Read(extra[:])
+				if n > 0 {
+					return nil, "", errors.Join(ErrTextChanged, closeFile())
+				}
+				if err != nil && !errors.Is(err, io.EOF) {
+					return nil, "", errors.Join(err, closeFile())
+				}
+				break
+			}
+			if rem < int64(want) {
+				want = int(rem)
+			}
+		}
+		n, err := io.ReadFull(r, block[:want])
 		if n > 0 {
 			t.block, t.at = block[:n], int64(len(t.blocks))
 			t.blocks = append(t.blocks, sha256.Sum256(t.block))
@@ -49,12 +91,12 @@ func readFileText(f *os.File) (*Text, string, error) {
 			break
 		}
 		if err != nil {
-			return nil, "", errors.Join(err, f.Close())
+			return nil, "", errors.Join(err, closeFile())
 		}
 	}
 	if len(t.blocks) <= 1 {
 		t.block, t.blocks, t.file = bytes.Clone(t.block), nil, nil
-		if err := f.Close(); err != nil {
+		if err := closeFile(); err != nil {
 			return nil, "", err
 		}
 	}

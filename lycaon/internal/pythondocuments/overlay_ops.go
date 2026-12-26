@@ -211,6 +211,7 @@ func newNodeFromSnapshot(snap DocumentSnapshot, kind nodeKind, fallbackTime time
 	return &overlayNode{
 		kind:       kind,
 		target:     snap.Target,
+		revision:   snap.Revision,
 		text:       text,
 		mode:       snap.Mode,
 		accessTime: baseAt,
@@ -254,9 +255,14 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 			return nil, pythonruntime.ErrnoEISDIR
 		}
 		if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {
-			if existing, ok := a.readObjects[k]; ok && !existing.unlinked {
+			if existing, ok := a.readObjects[k]; ok && !existing.unlinked && existing.revision.Matches(snap.Revision) {
 				existing.openHandles++
 				return &overlayFile{adapter: a, node: existing, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
+			}
+			if prev, ok := a.readObjects[k]; ok {
+				prev.mu.Lock()
+				prev.unlinked = true
+				prev.mu.Unlock()
 			}
 		}
 		dirNode := newNodeFromSnapshot(snap, nodeDir, a.now().UTC(), snap.Inode, nil)
@@ -277,10 +283,15 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 	}
 	if !isWrite {
 		if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {
-			if existing, ok := a.readObjects[k]; ok && !existing.unlinked {
+			if existing, ok := a.readObjects[k]; ok && !existing.unlinked && existing.revision.Matches(snap.Revision) {
 				existing.openHandles++
 				_ = snap.Text.Close()
 				return &overlayFile{adapter: a, node: existing, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, readText: existing.text.Retain()}, pythonruntime.ErrnoSuccess
+			}
+			if prev, ok := a.readObjects[k]; ok {
+				prev.mu.Lock()
+				prev.unlinked = true
+				prev.mu.Unlock()
 			}
 			roNode := newNodeFromSnapshot(snap, nodeFile, a.now().UTC(), snap.Inode, a.keepTextLocked(snap.Text))
 			roNode.openHandles = 1
@@ -300,18 +311,24 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 	if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {
 		if existing, ok := a.readObjects[k]; ok && !existing.unlinked {
 			delete(a.readObjects, k)
-			existing.mu.Lock()
-			oldText := existing.text
-			existing.data, existing.text = nil, text
-			existing.modTime = a.now().UTC()
-			existing.contentModified = existing.contentModified || req.Flags&pythonruntime.OpenTruncate != 0
-			existing.mutationSeq = a.allocSeqLocked()
-			existing.parentOpID = parentOpID
-			existing.writeOriginFrame = req.OriginFrame
-			existing.mu.Unlock()
-			a.releaseTextLocked(oldText)
-			existing.openHandles++
-			node = existing
+			if existing.revision.Matches(snap.Revision) {
+				existing.mu.Lock()
+				oldText := existing.text
+				existing.data, existing.text = nil, text
+				existing.modTime = a.now().UTC()
+				existing.contentModified = existing.contentModified || req.Flags&pythonruntime.OpenTruncate != 0
+				existing.mutationSeq = a.allocSeqLocked()
+				existing.parentOpID = parentOpID
+				existing.writeOriginFrame = req.OriginFrame
+				existing.mu.Unlock()
+				a.releaseTextLocked(oldText)
+				existing.openHandles++
+				node = existing
+			} else {
+				existing.mu.Lock()
+				existing.unlinked = true
+				existing.mu.Unlock()
+			}
 		}
 	}
 	if node == nil {

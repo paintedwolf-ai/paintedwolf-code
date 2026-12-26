@@ -261,7 +261,7 @@ func (s *HostDocumentStore) lookAt(ctx context.Context, target pythonruntime.Can
 	if err != nil {
 		return DocumentSnapshot{Target: target}, mapOSErrno(err)
 	}
-	snap.Text, snap.Revision.DiskSHA256, err = readFileText(f)
+	snap.Text, snap.Revision.DiskSHA256, err = readFileText(ctx, f)
 	if err != nil {
 		return DocumentSnapshot{Target: target}, mapOSErrno(err)
 	}

@@ -25,6 +25,7 @@ type overlayNode struct {
 	mu                 sync.Mutex
 	kind               nodeKind
 	target             pythonruntime.CanonicalTarget
+	revision           DocumentRevision
 	data               []byte
 	text               *Text // instead of data until the first change
 	mode               fs.FileMode

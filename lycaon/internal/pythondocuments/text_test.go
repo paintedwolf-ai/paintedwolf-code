@@ -45,7 +45,7 @@ func TestTextIsWhatWasReadAtFirst(t *testing.T) {
 				testutil.FailErr(t, "write", os.WriteFile(path, first, 0o600))
 				f, err := os.Open(path)
 				testutil.FailErr(t, "open", err)
-				text, sum, err := readFileText(f)
+				text, sum, err := readFileText(t.Context(), f)
 				testutil.FailErr(t, "read", err)
 				defer func() { testutil.FailErr(t, "close", text.Close()) }()
 				if sum != SHA256Hex(first) || text.Size() != int64(size) {
@@ -100,7 +100,7 @@ func TestTextAfterCloseReturnsClosed(t *testing.T) {
 	testutil.FailErr(t, "write", os.WriteFile(path, make([]byte, textBlockBytes+1), 0o600))
 	f, err := os.Open(path)
 	testutil.FailErr(t, "open", err)
-	text, _, err := readFileText(f)
+	text, _, err := readFileText(t.Context(), f)
 	testutil.FailErr(t, "read", err)
 	testutil.FailErr(t, "close", text.Close())
 
@@ -464,6 +464,249 @@ func TestOverlayRenameOverOpenReadWriteAndUnlinkRenamedReleasesText(t *testing.T
 		}
 		if unsavedNew.Matches(absentDisk) {
 			t.Fatalf("unsaved absent editor draft matched absent disk revision")
+		}
+	})
+}
+
+func TestSecondOpenSeesChangedFileAndMatchingReceipt(t *testing.T) {
+	firstBytes := bytes.Repeat([]byte("A"), textBlockBytes+17)
+	secondBytes := bytes.Repeat([]byte("B"), textBlockBytes+29)
+	firstSHA := SHA256Hex(firstBytes)
+	secondSHA := SHA256Hex(secondBytes)
+
+	for _, change := range []string{"replaced", "in_place"} {
+		for _, closeOrder := range []string{"first_then_second", "second_then_first"} {
+			t.Run(change+"/"+closeOrder, func(t *testing.T) {
+				dir := t.TempDir()
+				filePath := filepath.Join(dir, "doc.bin")
+				testutil.FailErr(t, "write first", os.WriteFile(filePath, firstBytes, 0o600))
+
+				ev := NewMemoryEvidenceSink()
+				store := NewHostDocumentStore([]HostRootConfig{{ID: "r", Dir: dir}}, nil, nil)
+				overlay := NewOverlayAdapter(OverlayConfig{
+					ExecutionID: "exec-reread-" + change + "-" + closeOrder,
+					Store:       store,
+					Evidence:    ev,
+					Roots:       []RootSpec{{ID: "r", Label: "r", GuestPath: "/work", Default: true}},
+				})
+				defer overlay.Close()
+
+				r1, errno := overlay.Open(t.Context(), pythonruntime.OpenRequest{
+					Path:  "/work/doc.bin",
+					Flags: pythonruntime.OpenRead,
+				})
+				if errno != pythonruntime.ErrnoSuccess {
+					t.Fatalf("open r1: %v", errno)
+				}
+
+				if change == "replaced" {
+					tmp := filepath.Join(dir, "doc.tmp")
+					testutil.FailErr(t, "write tmp", os.WriteFile(tmp, secondBytes, 0o600))
+					testutil.FailErr(t, "replace doc", os.Rename(tmp, filePath))
+				} else {
+					testutil.FailErr(t, "overwrite doc in place", os.WriteFile(filePath, secondBytes, 0o600))
+				}
+
+				r2, errno := overlay.Open(t.Context(), pythonruntime.OpenRequest{
+					Path:  "/work/doc.bin",
+					Flags: pythonruntime.OpenRead,
+				})
+				if errno != pythonruntime.ErrnoSuccess {
+					t.Fatalf("open r2: %v", errno)
+				}
+
+				buf1 := make([]byte, len(firstBytes))
+				if n, errno := r1.Read(buf1); errno != pythonruntime.ErrnoSuccess || n != len(firstBytes) || !bytes.Equal(buf1, firstBytes) {
+					if change == "replaced" {
+						t.Fatalf("r1 read after replace: n=%d errno=%v match=%t", n, errno, bytes.Equal(buf1[:n], firstBytes))
+					}
+				}
+				buf2 := make([]byte, len(secondBytes))
+				if n, errno := r2.Read(buf2); errno != pythonruntime.ErrnoSuccess || n != len(secondBytes) || !bytes.Equal(buf2, secondBytes) {
+					t.Fatalf("r2 read = (n=%d, errno=%v, match=%t), want secondBytes", n, errno, bytes.Equal(buf2[:n], secondBytes))
+				}
+
+				reads := ev.DocumentReads()
+				if len(reads) != 2 {
+					t.Fatalf("expected 2 document read records, got %d", len(reads))
+				}
+				if reads[0].Revision.DiskSHA256 != firstSHA {
+					t.Fatalf("read[0] sha = %s, want %s", reads[0].Revision.DiskSHA256, firstSHA)
+				}
+				if reads[1].Revision.DiskSHA256 != secondSHA {
+					t.Fatalf("read[1] sha = %s, want %s", reads[1].Revision.DiskSHA256, secondSHA)
+				}
+
+				if closeOrder == "first_then_second" {
+					_ = r1.Close()
+					_ = r2.Close()
+				} else {
+					_ = r2.Close()
+					_ = r1.Close()
+				}
+				if len(overlay.texts) != 0 {
+					t.Fatalf("overlay.texts = %d after closing both readers, want 0", len(overlay.texts))
+				}
+			})
+		}
+	}
+
+	t.Run("write after external replacement conflicts against earliest pin", func(t *testing.T) {
+		store := NewMemoryDocumentStore()
+		store.SetSaved("r", "", "doc.txt", []byte("first\n"), 0o644)
+		overlay := NewOverlayAdapter(OverlayConfig{
+			ExecutionID: "exec-write-conflict",
+			Store:       store,
+			Roots:       []RootSpec{{ID: "r", Label: "r", GuestPath: "/work", Default: true}},
+		})
+		defer overlay.Close()
+
+		r1, errno := overlay.Open(t.Context(), pythonruntime.OpenRequest{Path: "/work/doc.txt", Flags: pythonruntime.OpenRead})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("open r1: %v", errno)
+		}
+		defer func() { _ = r1.Close() }()
+
+		store.ReplaceWithNewObject("r", "", "doc.txt", []byte("second\n"))
+
+		w, errno := overlay.Open(t.Context(), pythonruntime.OpenRequest{
+			Path:  "/work/doc.txt",
+			Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite | pythonruntime.OpenTruncate,
+		})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("open write: %v", errno)
+		}
+		if _, werr := w.Write([]byte("third\n")); werr != pythonruntime.ErrnoSuccess {
+			t.Fatalf("write: %v", werr)
+		}
+		_ = w.Close()
+
+		report, err := overlay.Settle(t.Context(), true)
+		if !errors.Is(err, ErrRevisionConflict) {
+			t.Fatalf("expected ErrRevisionConflict, got %v (report=%+v)", err, report)
+		}
+		got, ok := store.SavedBytes("r", "", "doc.txt")
+		if !ok || string(got) != "second\n" {
+			t.Fatalf("saved bytes = %q (%t), want %q", got, ok, "second\n")
+		}
+	})
+
+	t.Run("replaced folder opens fresh readObjects node", func(t *testing.T) {
+		dir := t.TempDir()
+		sub := filepath.Join(dir, "sub")
+		testutil.FailErr(t, "mkdir sub", os.Mkdir(sub, 0o755))
+
+		store := NewHostDocumentStore([]HostRootConfig{{ID: "r", Dir: dir}}, nil, nil)
+		overlay := NewOverlayAdapter(OverlayConfig{
+			ExecutionID: "exec-dir-replace",
+			Store:       store,
+			Roots:       []RootSpec{{ID: "r", Label: "r", GuestPath: "/work", Default: true}},
+		})
+		defer overlay.Close()
+
+		d1, errno := overlay.Open(t.Context(), pythonruntime.OpenRequest{Path: "/work/sub", Flags: pythonruntime.OpenRead | pythonruntime.OpenDirectory})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("open dir d1: %v", errno)
+		}
+		testutil.FailErr(t, "remove sub", os.Remove(sub))
+		testutil.FailErr(t, "recreate sub", os.Mkdir(sub, 0o755))
+		d2, errno := overlay.Open(t.Context(), pythonruntime.OpenRequest{Path: "/work/sub", Flags: pythonruntime.OpenRead | pythonruntime.OpenDirectory})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("open dir d2: %v", errno)
+		}
+		_ = d1.Close()
+		_ = d2.Close()
+	})
+}
+
+type cancelAfterFirstBlockReader struct {
+	remaining         int
+	canceled          bool
+	cancel            context.CancelFunc
+	readsAfterCancel  int
+}
+
+func (r *cancelAfterFirstBlockReader) Read(p []byte) (int, error) {
+	if r.canceled {
+		r.readsAfterCancel++
+		return 0, io.EOF
+	}
+	n := min(len(p), r.remaining)
+	for i := range n {
+		p[i] = 'x'
+	}
+	r.remaining -= n
+	if r.remaining == 0 {
+		r.canceled = true
+		r.cancel()
+	}
+	return n, nil
+}
+
+func TestReadFileTextStopsOnContextCancelAndBoundsGrowth(t *testing.T) {
+	t.Run("canceling after first block reads zero further blocks", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "big.bin")
+		testutil.FailErr(t, "write big", os.WriteFile(path, make([]byte, 2*textBlockBytes), 0o600))
+		f, err := os.Open(path)
+		testutil.FailErr(t, "open big", err)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		r := &cancelAfterFirstBlockReader{remaining: textBlockBytes, cancel: cancel}
+
+		text, _, readErr := readFileTextBounded(ctx, r, f, 2*textBlockBytes, true)
+		if !errors.Is(readErr, context.Canceled) {
+			t.Fatalf("readFileTextBounded err = %v, want context.Canceled", readErr)
+		}
+		if text != nil {
+			t.Fatalf("expected nil Text on cancel, got %+v", text)
+		}
+		if r.readsAfterCancel != 0 {
+			t.Fatalf("blocks read after cancel = %d, want 0", r.readsAfterCancel)
+		}
+		if _, err := f.Read(make([]byte, 1)); !errors.Is(err, os.ErrClosed) {
+			t.Fatalf("expected file closed on cancel, got %v", err)
+		}
+	})
+
+	t.Run("canceled open records no document read", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "a.bin"), make([]byte, textBlockBytes+1), 0o600))
+		ev := NewMemoryEvidenceSink()
+		store := NewHostDocumentStore([]HostRootConfig{{ID: "r", Dir: dir}}, nil, nil)
+		overlay := NewOverlayAdapter(OverlayConfig{
+			ExecutionID: "exec-cancel-open",
+			Store:       store,
+			Evidence:    ev,
+			Roots:       []RootSpec{{ID: "r", Label: "r", GuestPath: "/work", Default: true}},
+		})
+		defer overlay.Close()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: "/work/a.bin", Flags: pythonruntime.OpenRead}); errno == pythonruntime.ErrnoSuccess {
+			t.Fatalf("expected canceled Open to fail")
+		}
+		if reads := ev.DocumentReads(); len(reads) != 0 {
+			t.Fatalf("expected 0 document reads on canceled open, got %d", len(reads))
+		}
+	})
+
+	t.Run("regular file growing past initial size returns ErrTextChanged", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "grow.bin")
+		testutil.FailErr(t, "write grown", os.WriteFile(path, []byte("0123456789abcdefEXTRA"), 0o600))
+		f, err := os.Open(path)
+		testutil.FailErr(t, "open", err)
+
+		text, _, readErr := readFileTextBounded(t.Context(), f, f, 16, true)
+		if !errors.Is(readErr, ErrTextChanged) {
+			t.Fatalf("readFileTextBounded err = %v, want ErrTextChanged", readErr)
+		}
+		if text != nil {
+			t.Fatalf("expected nil Text on growth, got %+v", text)
+		}
+		if _, err := f.Read(make([]byte, 1)); !errors.Is(err, os.ErrClosed) {
+			t.Fatalf("expected file closed on ErrTextChanged, got %v", err)
 		}
 	})
 }
