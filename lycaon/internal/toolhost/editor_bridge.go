@@ -178,6 +178,7 @@ func conflictActualRevision(fallbackDocID string, err error) string {
 	var fileChanged *tools.EditorFileChanged
 	if errors.As(err, &fileChanged) {
 		rev := pythondocuments.DocumentRevision{
+			RootID:     fileChanged.RootID,
 			DocumentID: fileChanged.DocumentID,
 			DiskSHA256: fileChanged.DiskSHA256,
 			Absent:     fileChanged.DiskAbsent,
