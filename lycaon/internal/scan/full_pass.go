@@ -30,9 +30,10 @@ type FullPass struct {
 }
 
 type FullPassMember struct {
-	ScannerID string
-	Phase     api.FullPassMemberPhase
-	Scan      *api.CodeScan
+	CanonicalPath string
+	ScannerID     string
+	Phase         api.FullPassMemberPhase
+	Scan          *api.CodeScan
 }
 
 func (p FullPass) Started() bool { return !p.StartedAt.IsZero() }
@@ -53,13 +54,17 @@ func (p FullPass) Finished() bool {
 	return true
 }
 
-func (p FullPass) Covers(scannerIDs []string) bool {
-	runs := make(map[string]bool, len(p.Members))
+func (p FullPass) Covers(wanted []FullPassTarget) bool {
+	runs := make(map[FullPassTarget]bool, len(p.Members))
 	for _, member := range p.Members {
-		runs[member.ScannerID] = member.Phase != api.FullPassMemberNotStarted
+		path := member.CanonicalPath
+		if path == "" {
+			path = p.CanonicalPath
+		}
+		runs[FullPassTarget{CanonicalPath: path, ScannerID: member.ScannerID}] = member.Phase != api.FullPassMemberNotStarted
 	}
-	for _, id := range scannerIDs {
-		if !runs[id] {
+	for _, target := range wanted {
+		if !runs[target] {
 			return false
 		}
 	}
@@ -435,19 +440,26 @@ func (s *FullPassStore) loadFullPassRoot(ctx context.Context, canonicalPath stri
 	return root, nil
 }
 
+func (s *FullPassStore) fullPassRoot(ctx context.Context, cache map[string]fullPassRoot, canonicalPath string) (fullPassRoot, error) {
+	if canonicalPath == "" {
+		return fullPassRoot{}, nil
+	}
+	if root, loaded := cache[canonicalPath]; loaded {
+		return root, nil
+	}
+	root, err := s.loadFullPassRoot(ctx, canonicalPath)
+	if err != nil {
+		return fullPassRoot{}, err
+	}
+	cache[canonicalPath] = root
+	return root, nil
+}
+
 func (s *FullPassStore) fullPasses(ctx context.Context, rows []db.SecurityFullPasses) ([]FullPass, error) {
 	roots := make(map[string]fullPassRoot)
 	out := make([]FullPass, 0, len(rows))
 	for _, row := range rows {
-		root, loaded := roots[row.CanonicalPath]
-		if !loaded {
-			var err error
-			if root, err = s.loadFullPassRoot(ctx, row.CanonicalPath); err != nil {
-				return nil, err
-			}
-			roots[row.CanonicalPath] = root
-		}
-		pass, err := s.readFullPass(ctx, row, root)
+		pass, err := s.readFullPass(ctx, row, roots)
 		if err != nil {
 			return nil, err
 		}
@@ -456,20 +468,26 @@ func (s *FullPassStore) fullPasses(ctx context.Context, rows []db.SecurityFullPa
 	return out, nil
 }
 
-func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPasses, root fullPassRoot) (FullPass, error) {
+func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPasses, roots map[string]fullPassRoot) (FullPass, error) {
 	var scanners []string
 	if err := json.Unmarshal([]byte(row.ScannersJson), &scanners); err != nil {
 		return FullPass{}, fmt.Errorf("full pass %s scanners: %w", row.ID, err)
 	}
+	requiredRoots, err := parseRequiredRoots(row.ID, row.RequiredRootsJson)
+	if err != nil {
+		return FullPass{}, err
+	}
+	targets := PassTargets(row.CanonicalPath, scanners, requiredRoots)
 	scanRows, err := s.tx.queries.ListFullPassScans(ctx, row.ID)
 	if err != nil {
 		return FullPass{}, err
 	}
-	// Rows arrive newest first; a replacement run supersedes its predecessor.
-	newest := make(map[string]*api.CodeScan, len(scanRows))
+	// Rows arrive newest first; a replacement run supersedes its predecessor within its (folder, scanner) pair.
+	newest := make(map[FullPassTarget]*api.CodeScan, len(scanRows))
 	for _, scanRow := range scanRows {
 		scan := codeScanFromRow(scanRow)
-		if _, seen := newest[scan.ScannerID]; seen {
+		key := FullPassTarget{CanonicalPath: scan.CanonicalPath, ScannerID: scan.ScannerID}
+		if _, seen := newest[key]; seen {
 			continue
 		}
 		if err := hydrateScanFacts(ctx, s.tx.db, scan); err != nil {
@@ -477,20 +495,25 @@ func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPas
 		}
 		// A reused execution is projected in the pass that requested this read.
 		scan.AssessmentID = row.ID
-		newest[scan.ScannerID] = scan
+		newest[key] = scan
 	}
 	pass := FullPass{
 		ID: row.ID, CanonicalPath: row.CanonicalPath, Trigger: api.ScanTrigger(row.Trigger),
 		RequestedAt: parseCadenceTime(row.RequestedAt), StartedAt: parseCadenceTime(row.StartedAt),
-		Members: make([]FullPassMember, 0, len(scanners)),
+		Members: make([]FullPassMember, 0, len(targets)),
 	}
-	for _, scannerID := range scanners {
-		series, known := root.series[scannerID]
-		scan := newest[scannerID]
+	for _, target := range targets {
+		root, err := s.fullPassRoot(ctx, roots, target.CanonicalPath)
+		if err != nil {
+			return FullPass{}, err
+		}
+		series, known := root.series[target.ScannerID]
+		scan := newest[target]
 		pass.Members = append(pass.Members, FullPassMember{
-			ScannerID: scannerID,
-			Phase:     fullPassMemberPhase(row.ID, scan, series, known, root.busy[scannerID]),
-			Scan:      scan,
+			CanonicalPath: target.CanonicalPath,
+			ScannerID:     target.ScannerID,
+			Phase:         fullPassMemberPhase(row.ID, scan, series, known, root.busy[target.ScannerID]),
+			Scan:          scan,
 		})
 	}
 	return pass, nil
