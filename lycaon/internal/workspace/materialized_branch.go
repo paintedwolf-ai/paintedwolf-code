@@ -348,23 +348,12 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 			continue
 		}
 		clean := filepath.Clean(tree.Root)
-		branchClaimsMu.Lock()
-		if _, known := branchClaimStates[clean]; !known {
-			meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
-			if err != nil {
-				branchClaimsMu.Unlock()
-				slog.WarnContext(ctx, "materialized branch metadata unreadable", "job_id", tree.JobID, "err", err)
-				continue
-			}
-			root, jobID := clean, tree.JobID
-			branchClaimStates[clean] = branchClaimRecord{
-				state: snapshotFromJobMeta(clean, meta),
-				reopen: func(c context.Context) (*branchLayeredView, error) {
-					return m.reopenMaterializedBranch(c, root, jobID)
-				},
-			}
+		meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
+		if err != nil {
+			slog.WarnContext(ctx, "materialized branch metadata unreadable", "job_id", tree.JobID, "err", err)
+			continue
 		}
-		branchClaimsMu.Unlock()
+		m.offerMaterializedBranch(clean, tree.JobID, meta)
 		if err := m.republishLostCheckpoint(ctx, clean); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -374,6 +363,20 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 		}
 	}
 	return nil
+}
+
+// Recovery and cancellation both release the live view before settlement can inspect the copy.
+func (m *Manager) offerMaterializedBranch(root, jobID string, meta JobMeta) {
+	branchClaimsMu.Lock()
+	defer branchClaimsMu.Unlock()
+	if _, known := branchClaimStates[root]; !known {
+		branchClaimStates[root] = branchClaimRecord{
+			state: snapshotFromJobMeta(root, meta),
+			reopen: func(ctx context.Context) (*branchLayeredView, error) {
+				return m.reopenMaterializedBranch(ctx, root, jobID)
+			},
+		}
+	}
 }
 
 // republishLostCheckpoint serves a branch whose metadata names a checkpoint no store holds: if the
@@ -528,8 +531,10 @@ func materializedViewOf(ctx context.Context, branchRoot string) (*adapter.Prepar
 		return materializedViewOf(ctx, clean)
 	}
 	manifest := enginepaths.StatManifestForBranchRoot(clean)
-	if !adapter.HasStatManifest(manifest) {
+	if _, err := os.Lstat(manifest); errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
+	} else if err != nil {
+		return nil, true, err
 	}
 	view, err := reopenForRead(ctx, clean, manifest)
 	return view, true, err
@@ -537,14 +542,17 @@ func materializedViewOf(ctx context.Context, branchRoot string) (*adapter.Prepar
 
 func reopenForRead(ctx context.Context, branchRoot, manifest string) (*adapter.PreparedView, error) {
 	metaDir, viewID := enginepaths.MetaDirForBranchRoot(branchRoot), filepath.Base(branchRoot)+"-read"
-	eager := adapter.NewEagerCopyAdapter()
-	if view, ok := eager.LoadedView(viewID); ok {
-		return view, nil
+	meta, err := LoadJobMeta(metaDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
 	}
-	meta, _ := LoadJobMeta(metaDir)
 	parentLayers, _, err := openBranchParentLayers(ctx, nil, branchRoot, meta, "")
 	if err != nil {
 		return nil, err
+	}
+	eager := adapter.NewEagerCopyAdapter()
+	if view, ok := eager.LoadedView(viewID); ok {
+		return view, nil
 	}
 	return eager.Reopen(ctx, adapter.ReopenRequest{ViewID: viewID, RuntimeDir: filepath.Join(metaDir, "read"), BackingDir: filepath.Join(metaDir, "read", "backing"), StatManifestPath: manifest, ParentLayers: parentLayers})
 }
