@@ -1,29 +1,28 @@
+//go:build darwin
+
 package confine
 
 import (
 	"fmt"
 	"net"
-	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/socketref"
 )
 
-func writeNetworkRules(b *strings.Builder, c Confinement) error {
+func writeNetworkRules(b *strings.Builder, paths *sbplPathRuleWriter, c Confinement) error {
 	if c.Workspaces.SessionScratch != "" {
 		root := fspath.CanonicalPath(c.Workspaces.SessionScratch)
 		if root == "" || !filepath.IsAbs(root) || filepath.Dir(root) == root {
 			return fmt.Errorf("invalid session scratch directory %q", c.Workspaces.SessionScratch)
 		}
-		b.WriteString("(allow network-bind network-inbound (subpath " + sbplString(root) + "))\n")
+		b.WriteString("(allow network-bind network-inbound " + paths.pathRule(sbplSubpath, root) + ")\n")
 	}
 	for _, root := range reviewedSocketDirectories(c) {
-		b.WriteString("(allow network-bind network-inbound (subpath " + sbplString(root) + "))\n")
+		b.WriteString("(allow network-bind network-inbound " + paths.pathRule(sbplSubpath, root) + ")\n")
 	}
 	if c.Network == NetworkDirectIP || c.Browser {
 		writeLocalListenRules(b)
@@ -41,7 +40,7 @@ func writeNetworkRules(b *strings.Builder, c Confinement) error {
 		// Exact local sockets remain a separate capability.
 		b.WriteString("(allow network-outbound (remote ip \"localhost:*\"))\n")
 		writeDirectIPRules(b, c.DirectIPPermits)
-		writeSystemResolverRule(b)
+		writeSystemResolverRule(b, paths)
 	case NetworkProxyOnly:
 		if err := writeMediatedProxyRules(b, c); err != nil {
 			return err
@@ -49,9 +48,9 @@ func writeNetworkRules(b *strings.Builder, c Confinement) error {
 	case NetworkDeny:
 		// Exact local socket grants are rendered below.
 	}
-	writeSocketGrantRules(b, c)
+	writeSocketGrantRules(b, paths, c)
 	for _, path := range c.HostServicePaths {
-		b.WriteString("(allow network-outbound (literal " + sbplString(path) + "))\n")
+		b.WriteString("(allow network-outbound " + paths.pathRule(sbplLiteral, path) + ")\n")
 	}
 	return nil
 }
@@ -129,31 +128,25 @@ func writeDirectIPRules(b *strings.Builder, permits []DirectIPPermit) {
 	}
 }
 
-// systemResolverSocketPaths includes both canonical resolver aliases.
-var systemResolverSocketPaths = []string{
-	"/var/run/mDNSResponder",
-	"/private/var/run/mDNSResponder",
-}
-
 // writeSystemResolverRule enables names only for direct-IP egress.
-func writeSystemResolverRule(b *strings.Builder) {
+func writeSystemResolverRule(b *strings.Builder, paths *sbplPathRuleWriter) {
 	b.WriteString("; system resolver: names for direct IP, which already reaches any resolver\n")
 	for _, path := range systemResolverSocketPaths {
-		b.WriteString("(allow network-outbound (literal " + sbplString(path) + "))\n")
+		b.WriteString("(allow network-outbound " + paths.pathRule(sbplLiteral, path) + ")\n")
 	}
 }
 
-func writeSocketGrantRules(b *strings.Builder, c Confinement) {
+func writeSocketGrantRules(b *strings.Builder, paths *sbplPathRuleWriter, c Confinement) {
 	if len(c.SocketGrants) > 0 {
 		b.WriteString("; exact AF_UNIX socket grants\n")
 		for _, g := range c.SocketGrants {
 			if len(c.socketEndpoints) == 0 {
-				b.WriteString("(allow network-outbound (literal " + sbplString(g.ResolvedPath) + "))\n")
+				b.WriteString("(allow network-outbound " + paths.pathRule(sbplLiteral, g.ResolvedPath) + ")\n")
 				continue
 			}
 			for _, network := range []string{"unix", "unixgram"} {
 				path := fspath.CanonicalPath(c.socketEndpoints[socketEndpointKey(g.Binding, network)])
-				b.WriteString("(allow network-outbound (literal " + sbplString(path) + "))\n")
+				b.WriteString("(allow network-outbound " + paths.pathRule(sbplLiteral, path) + ")\n")
 			}
 		}
 	}
@@ -163,50 +156,26 @@ func writeSocketGrantRules(b *strings.Builder, c Confinement) {
 			for _, network := range []string{"unix", "unixgram"} {
 				path := fspath.CanonicalPath(c.socketEndpoints[socketEndpointKey(own.Binding, network)])
 				if path != "" {
-					b.WriteString("(allow network-outbound (literal " + sbplString(path) + "))\n")
+					b.WriteString("(allow network-outbound " + paths.pathRule(sbplLiteral, path) + ")\n")
 				}
 			}
 		}
 	}
 }
 
-// reviewedSocketDirectories selects directory grants that can carry named
-// listeners without including a protected area.
-func reviewedSocketDirectories(c Confinement) []string {
-	if len(c.GrantedWriteRoots) == 0 {
-		return nil
-	}
-	protected := resolveEach(slices.Concat(
-		SecretReadDenyRoots(), keyMaterialTreeRoots(), CredentialStorePaths(),
-		c.ReadRoots, c.ReadDenyPaths, c.View.DeniedPaths, c.HostServicePaths, []string{"/dev"},
-	))
-	plane := CurrentControlPlane()
-	scratch := fspath.CanonicalPath(c.Workspaces.SessionScratch)
-	sharedTemp := HostTemporaryLocations()
-	var reserved *regexp.Regexp
-	if pattern := socketref.ControlPlanePathPattern(); pattern != "" {
-		reserved = regexp.MustCompile(pattern)
-	}
-	var out []string
-	for _, root := range resolveEach(c.GrantedWriteRoots) {
-		if root == scratch || !filepath.IsAbs(root) || filepath.Dir(root) == root || plane.Meets(root) || slices.Contains(out, root) {
-			continue
-		}
-		if reserved != nil && reserved.MatchString(root) {
-			continue
-		}
-		if containsSharedTempRoot(root, sharedTemp) || slices.ContainsFunc(protected, func(path string) bool {
-			return PathAtOrUnder(path, root) || PathAtOrUnder(root, path)
-		}) {
-			continue
-		}
-		if info, err := os.Stat(root); err == nil && info.IsDir() {
-			out = append(out, root)
-		}
-	}
-	return out
+// withoutViewListeners keeps a narrowed loopback grant from ever naming a view's listener.
+func withoutViewListeners(ports []uint16, view ViewBoundary) []uint16 {
+	return slices.DeleteFunc(slices.Clone(ports), func(port uint16) bool {
+		return slices.Contains(view.DeniedLoopbackPorts, port)
+	})
 }
 
-func containsSharedTempRoot(root string, locations []string) bool {
-	return slices.ContainsFunc(locations, func(location string) bool { return PathAtOrUnder(location, root) })
+// writeViewListenerDenials follows every network allow, since the last matching rule decides. Under a
+// loopback grant of every port (or direct IP) this does not hold: on macOS a port-level deny let
+// about half of connections through. Only the default deny refuses them reliably, and there the
+// server's per-view capability is what keeps a connected process out.
+func writeViewListenerDenials(b *strings.Builder, view ViewBoundary, deny string) {
+	for _, port := range view.DeniedLoopbackPorts {
+		b.WriteString("(deny network-outbound (remote ip " + sbplString("localhost:"+strconv.Itoa(int(port))) + ")" + deny + ")\n")
+	}
 }

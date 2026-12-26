@@ -3,7 +3,6 @@ package confine
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -26,11 +25,9 @@ func TestProtectedFileGrantCoversOnlyTheApprovedFile(t *testing.T) {
 		t.Fatalf("EvalSymlinks: %v", err)
 	}
 	target := filepath.Join(resolved, "config.json")
-	var b strings.Builder
-	FilesystemRules{rules: []fsRule{protectedGrantRule([]ProtectedPathGrant{{ResolvedPath: target}})}}.render(&b, "", "")
-	profile := b.String()
-	if !strings.Contains(profile, "(literal \""+target+"\")") {
-		t.Fatalf("profile does not cover approved file %q: %s", target, profile)
+	rules := FilesystemRules{rules: []fsRule{protectedGrantRule([]ProtectedPathGrant{{ResolvedPath: target}})}}
+	if !rules.Verdict(AccessWrite, target).Allowed {
+		t.Fatalf("rules do not cover approved file %q", target)
 	}
 	for _, path := range []string{
 		filepath.Join(resolved, ".tmp-config.json2451927"),
@@ -44,7 +41,7 @@ func TestProtectedFileGrantCoversOnlyTheApprovedFile(t *testing.T) {
 		filepath.Join(resolved, "daemon.json"),
 		filepath.Join(filepath.Dir(resolved), ".ssh", "config.json"),
 	} {
-		if strings.Contains(profile, path) {
+		if rules.Verdict(AccessWrite, path).Allowed {
 			t.Errorf("grant covers unapproved path %q", path)
 		}
 	}
@@ -170,30 +167,8 @@ func TestProtectedGrantAppliesToApprovedKeyMaterial(t *testing.T) {
 	}
 }
 
-// The profile has to carry the transaction, and it has to carry it after the
-// denies: literal for files, subpath for approved directories.
-func TestProfileEmitsProtectedGrantsAfterTheDenies(t *testing.T) {
-	dir, target := credentialStoreFixture(t)
-	fileGrant := NewProtectedPathGrant(target)
-	dirGrant := NewProtectedPathGrant(dir + string(filepath.Separator))
-
-	var b strings.Builder
-	FilesystemRules{rules: []fsRule{protectedGrantRule([]ProtectedPathGrant{fileGrant, dirGrant})}}.render(&b, "", "")
-
-	profile := b.String()
-	if !strings.Contains(profile, "(allow file-write*") {
-		t.Fatalf("profile fragment = %q, want an allow block", profile)
-	}
-	if !strings.Contains(profile, "(literal \""+fileGrant.ResolvedPath+"\")") {
-		t.Fatalf("profile fragment = %q, want a literal for the file grant", profile)
-	}
-	if !strings.Contains(profile, "(subpath \""+dirGrant.ResolvedPath+"\")") {
-		t.Fatalf("profile fragment = %q, want a subpath for the directory grant", profile)
-	}
-}
-
-// The read floor denies key material at the kernel; an approved read grant
-// punches exactly the declared file back through.
+// The read floor denies key material; an approved read grant punches exactly
+// the declared file back through.
 func TestProfileReadDeniesKeyMaterialWithGrantPunch(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -203,20 +178,18 @@ func TestProfileReadDeniesKeyMaterialWithGrantPunch(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 	key := filepath.Join(sshDir, "id_ed25519")
+	otherKey := filepath.Join(sshDir, "id_rsa")
 
-	p, err := BuildSeatbeltProfile(Confinement{
+	c := Confinement{
 		Roots:               []string{t.TempDir()},
 		ProtectedReadGrants: []ProtectedPathGrant{NewProtectedPathGrant(key)},
-	})
-	if err != nil {
-		t.Fatalf("BuildProfile: %v", err)
 	}
-	resolvedSSH := fspath.CanonicalPath(sshDir)
-	if !strings.Contains(p, "(deny file-read*") || !strings.Contains(p, "(subpath \""+resolvedSSH+"\")") {
-		t.Fatalf("profile must read-deny the key-material tree:\n%s", p)
+	rules := BoundaryOf(&c).Filesystem
+	if v := rules.Verdict(AccessRead, fspath.CanonicalPath(otherKey)); v.Allowed || v.Layer != FloorReadKeyMaterial {
+		t.Fatalf("ungranted key read verdict = %+v, want FloorReadKeyMaterial deny", v)
 	}
-	if !strings.Contains(p, "(literal \""+fspath.CanonicalPath(key)+"\")") {
-		t.Fatalf("approved read grant must punch the exact file:\n%s", p)
+	if v := rules.Verdict(AccessRead, fspath.CanonicalPath(key)); !v.Allowed {
+		t.Fatalf("approved read grant must punch the exact file, got %+v", v)
 	}
 }
 

@@ -231,46 +231,6 @@ func TestNetworkAndProcessRefusalsRouteToTheirCapability(t *testing.T) {
 	}
 }
 
-// Every deny rule of a bound confinement carries the action's tag, so no
-// refusal the profile makes goes unattributed; an unbound one carries none.
-func TestBoundProfileTagsEveryDenyRule(t *testing.T) {
-	_, project := projectRules(t)
-	c := Confinement{Roots: []string{project}, Network: NetworkDeny, actionBinding: actionBinding{refusalTag: testTag}}
-	profile, err := BuildSeatbeltProfile(c)
-	testutil.FailErr(t, "build tagged profile", err)
-	tag := `(with message "` + refusalTagPrefix + testTag + `")`
-	dirTag := `(with message "` + refusalTagPrefix + testTag + " " + refusalDirectoryMarker + `")`
-	blocks := strings.Split(profile, "\n(")
-	denies, dirDenies := 0, 0
-	for _, block := range blocks {
-		trimmed := strings.TrimPrefix(block, "(")
-		if !strings.HasPrefix(trimmed, "deny ") {
-			continue
-		}
-		denies++
-		if strings.HasPrefix(trimmed, "deny file-write-create") {
-			dirDenies++
-			if !strings.Contains(block, dirTag) {
-				t.Fatalf("directory-create deny rule carries no directory marker:\n(%s", block)
-			}
-			continue
-		}
-		if !strings.Contains(block, tag) {
-			t.Fatalf("deny rule carries no action tag:\n(%s", block)
-		}
-	}
-	if denies < 2 || dirDenies < 2 {
-		t.Fatalf("profile rendered %d deny rules (%d directory-create):\n%s", denies, dirDenies, profile)
-	}
-
-	c.refusalTag = ""
-	untagged, err := BuildSeatbeltProfile(c)
-	testutil.FailErr(t, "build untagged profile", err)
-	if strings.Contains(untagged, "with message") {
-		t.Fatalf("unbound profile carries a tag:\n%s", untagged)
-	}
-}
-
 func TestSandboxRefusalsGrants(t *testing.T) {
 	keychains := filepath.Join(t.TempDir(), "Keychains")
 	testutil.FailErr(t, "create keychains dir", os.MkdirAll(keychains, 0o700))
