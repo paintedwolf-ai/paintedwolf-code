@@ -54,6 +54,8 @@ func TestSequenceRequiresProofForSharedResults(t *testing.T) {
 		a, b overlayplan.PreviewSnapshot
 		want []string
 	}{
+		{"independent", overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent, OverlapJobIDs: []string{"b"}}, overlayplan.PreviewSnapshot{}, []string{"r-a", "r-b", "r-c"}},
+		{"earlier_independence", overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent, OverlapJobIDs: []string{"earlier"}}, overlayplan.PreviewSnapshot{}, []string{"r-c"}},
 		{"stale", overlayplan.PreviewSnapshot{}, overlayplan.PreviewSnapshot{}, []string{"r-c"}},
 		{"sequential", overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderSequential}, overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanIfFirst, BlockedBy: []string{"a"}}, []string{"r-c"}},
 		{"one_direction", overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{"b"}}, overlayplan.PreviewSnapshot{}, []string{"r-b", "r-a", "r-c"}},
@@ -231,5 +233,22 @@ func TestMergePlanDoesNotOrderUnknownOverlaps(t *testing.T) {
 	}, map[string]overlayplan.LatestResult{"job": {Worker: "builder", Handle: "r1"}})
 	if len(plan.PromoteSequence) != 0 || len(plan.Entries) != 1 || plan.Entries[0].UnknownOverlap == nil || !slices.Equal(plan.Entries[0].UnknownOverlap.Workers, []string{"editor"}) {
 		t.Fatalf("plan %+v", plan)
+	}
+}
+
+func TestSequenceWithholdsAWholeCycle(t *testing.T) {
+	tasks := []api.WorkerTask{}
+	latest := map[string]overlayplan.LatestResult{}
+	for _, id := range []string{"a", "b", "c", "d", "e"} {
+		tasks = append(tasks, api.WorkerTask{ID: id, ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending, TouchedPaths: []string{id}})
+		latest[id] = overlayplan.LatestResult{Handle: id}
+	}
+	edges := map[string]string{"a": "b", "b": "c", "c": "a", "d": "b"}
+	plan := overlayplan.Build("s", tasks, func(_, id string) (overlayplan.PreviewSnapshot, bool) {
+		to, ok := edges[id]
+		return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanIfFirst, BlockedBy: []string{to}}, ok
+	}, latest)
+	if !slices.Equal(plan.PromoteSequence, []string{"e"}) {
+		t.Fatalf("cycle left %v", plan.PromoteSequence)
 	}
 }
