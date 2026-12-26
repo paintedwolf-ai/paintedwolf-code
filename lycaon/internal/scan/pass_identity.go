@@ -500,6 +500,32 @@ func encodePassOrder(passes []db.ListFullPassesInOrderRow) (string, error) {
 	return string(encoded), err
 }
 
+// PassRecord reads one durable scan pass with its frozen required roots by ID.
+// Returns (nil, nil) when unknown, and fails closed with ErrCorruptPassRoots
+// if the pass's own required_roots_json is corrupt.
+func (s *FullPassStore) PassRecord(ctx context.Context, passID string) (*PassRecord, error) {
+	passID = strings.TrimSpace(passID)
+	if s == nil || s.tx.db == nil || passID == "" {
+		return nil, nil
+	}
+	row, err := s.tx.queries.GetFullPass(ctx, passID)
+	if db.IsNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	effectiveAt := row.RequestedAt
+	if row.StartedAt != "" {
+		effectiveAt = row.StartedAt
+	}
+	rec, err := s.passRecordFromRow(ctx, row.ID, row.ScannersJson, row.RequiredRootsJson, effectiveAt, row.StartOrder)
+	if err != nil {
+		return nil, err
+	}
+	return &rec, nil
+}
+
 // ListAllPasses returns every durable scan pass with its frozen required roots.
 // Corrupt or contradictory required_roots_json fails closed with ErrCorruptPassRoots.
 // Historical rows lacking frozen required roots stay incomplete and never
@@ -518,40 +544,48 @@ func (s *FullPassStore) passRecords(ctx context.Context, scope db.ListFullPasses
 	}
 	out := make([]PassRecord, 0, len(raw))
 	for _, r := range raw {
-		reqRoots, err := parseRequiredRoots(r.ID, r.RequiredRootsJson)
+		rec, err := s.passRecordFromRow(ctx, r.ID, r.ScannersJson, r.RequiredRootsJson, r.EffectiveAt, r.StartOrder)
 		if err != nil {
 			return nil, err
 		}
-		hasFrozen := len(reqRoots) > 0
-		var scanners []string
-		if err := json.Unmarshal([]byte(r.ScannersJson), &scanners); err != nil {
-			return nil, fmt.Errorf("full pass %s scanners: %w", r.ID, err)
-		}
-		state, complete, proofsOwed, err := s.evaluatePassState(ctx, r.ID, reqRoots)
-		if err != nil {
-			return nil, err
-		}
-		passProjectID := ""
-		for _, rr := range reqRoots {
-			if rr.ProjectID != "" {
-				passProjectID = rr.ProjectID
-				break
-			}
-		}
-		out = append(out, PassRecord{
-			PassID:         r.ID,
-			ProjectID:      passProjectID,
-			StartedAt:      r.EffectiveAt,
-			StartOrder:     r.StartOrder,
-			Scanners:       scanners,
-			RequiredRoots:  reqRoots,
-			HasFrozenRoots: hasFrozen,
-			State:          state,
-			Complete:       complete,
-			ProofsOwed:     proofsOwed,
-		})
+		out = append(out, rec)
 	}
 	return out, nil
+}
+
+func (s *FullPassStore) passRecordFromRow(ctx context.Context, id, scannersJSON, requiredRootsJSON, effectiveAt string, startOrder int64) (PassRecord, error) {
+	reqRoots, err := parseRequiredRoots(id, requiredRootsJSON)
+	if err != nil {
+		return PassRecord{}, err
+	}
+	hasFrozen := len(reqRoots) > 0
+	var scanners []string
+	if err := json.Unmarshal([]byte(scannersJSON), &scanners); err != nil {
+		return PassRecord{}, fmt.Errorf("full pass %s scanners: %w", id, err)
+	}
+	state, complete, proofsOwed, err := s.evaluatePassState(ctx, id, reqRoots)
+	if err != nil {
+		return PassRecord{}, err
+	}
+	passProjectID := ""
+	for _, rr := range reqRoots {
+		if rr.ProjectID != "" {
+			passProjectID = rr.ProjectID
+			break
+		}
+	}
+	return PassRecord{
+		PassID:         id,
+		ProjectID:      passProjectID,
+		StartedAt:      effectiveAt,
+		StartOrder:     startOrder,
+		Scanners:       scanners,
+		RequiredRoots:  reqRoots,
+		HasFrozenRoots: hasFrozen,
+		State:          state,
+		Complete:       complete,
+		ProofsOwed:     proofsOwed,
+	}, nil
 }
 
 // evaluatePassState reads a pass's progress and completeness. It settles once
