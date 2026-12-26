@@ -88,7 +88,7 @@ func invocationFeedback(result *api.ToolResult) (json.RawMessage, bool) {
 		Tool             string               `json:"tool"`
 		ToolCallID       string               `json:"tool_call_id"`
 		Status           api.InvocationStatus `json:"status"`
-		Invoked          bool                 `json:"invoked"`
+		Invoked          *bool                `json:"invoked,omitempty"`
 		Code             string               `json:"code,omitempty"`
 		SourceRevision   string               `json:"source_revision,omitempty"`
 		SourceRootDigest string               `json:"source_root_digest,omitempty"`

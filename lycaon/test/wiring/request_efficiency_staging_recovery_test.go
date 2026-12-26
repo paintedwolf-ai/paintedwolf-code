@@ -59,7 +59,7 @@ func seedReplayLongHistory(t *testing.T, h *Harness, ownerCtx context.Context, s
 					Tool:           "command",
 					Outcome:        wire.ToolResultOutcomeCompleted,
 					Content:        fmt.Sprintf("File %d body: %s", i, strings.Repeat("package detail ", 240)),
-					Invocation:     &wire.InvocationReceipt{ID: fmt.Sprintf("%s-rcpt-%d", prefix, i), ToolCallID: callID, Tool: "command", Invoked: true, Status: "completed", SourceVerdict: "passed"},
+					Invocation:     &wire.InvocationReceipt{ID: fmt.Sprintf("%s-rcpt-%d", prefix, i), ToolCallID: callID, Tool: "command", Invoked: wire.InvocationInvokedPtr(true), Status: "completed", SourceVerdict: "passed"},
 					CommandProgram: &wire.CommandProgramReceipt{ID: fmt.Sprintf("%s-prog-%d", prefix, i), ParentReceiptID: fmt.Sprintf("%s-rcpt-%d", prefix, i), State: "completed", StatusCode: &exitZero},
 				},
 			},

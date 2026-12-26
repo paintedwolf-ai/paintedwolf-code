@@ -439,7 +439,7 @@ func verifyRealHostReductionAndEnrichmentSettlement(t *testing.T, wantReductions
 						Tool:           "command",
 						Outcome:        api.ToolResultOutcomeCompleted,
 						Content:        fmt.Sprintf("Episode %d file %d body: %s", ep, i, strings.Repeat("package detail ", 240)),
-						Invocation:     &api.InvocationReceipt{ID: fmt.Sprintf("ep%d-rcpt-%d", ep, i), ToolCallID: callID, Tool: "command", Invoked: true, Status: "completed", SourceVerdict: "passed"},
+						Invocation:     &api.InvocationReceipt{ID: fmt.Sprintf("ep%d-rcpt-%d", ep, i), ToolCallID: callID, Tool: "command", Invoked: api.InvocationInvokedPtr(true), Status: "completed", SourceVerdict: "passed"},
 						CommandProgram: &api.CommandProgramReceipt{ID: fmt.Sprintf("ep%d-prog-%d", ep, i), ParentReceiptID: fmt.Sprintf("ep%d-rcpt-%d", ep, i), State: "completed", StatusCode: &exitZero},
 					},
 				},
