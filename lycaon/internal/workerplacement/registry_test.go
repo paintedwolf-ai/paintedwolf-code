@@ -112,7 +112,7 @@ func TestPurgeLeavesAFolderItCannotReachRecorded(t *testing.T) {
 func TestPurgeRefusesAFolderWhoseMarkerDoesNotMatch(t *testing.T) {
 	state := t.TempDir()
 	folder := placedFolder(t, state, "j")
-	testutil.FailErr(t, "foreign marker", writeMarker(folder.Path, "someone-else", state))
+	testutil.FailErr(t, "foreign marker", writeMarker(openTestFolder(t, folder.Path), "someone-else", state))
 	report, err := Purge(context.Background(), state)
 	testutil.FailErr(t, "purge", err)
 	if len(report.Removed) != 0 || len(report.Unavailable) != 1 {
@@ -191,4 +191,12 @@ func TestNoLocationOutsideRootsIsTyped(t *testing.T) {
 	if !errors.Is(err, ErrNoLocationOutsideRoots) {
 		t.Fatalf("err = %v", err)
 	}
+}
+
+func openTestFolder(t *testing.T, path string) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(path)
+	testutil.FailErr(t, "open fixture", err)
+	t.Cleanup(func() { _ = root.Close() })
+	return root
 }

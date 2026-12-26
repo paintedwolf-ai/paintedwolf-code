@@ -1,0 +1,83 @@
+package workerplacement
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/lycaon/lycaon/internal/enginepaths"
+)
+
+// OpenFolder binds a registered folder to its marker on the current disk.
+// Keep the returned directory open for all reads and changes.
+func OpenFolder(folder Folder) (*os.Root, error) {
+	root, err := openPrivateFolder(folder.Path, os.Geteuid())
+	if err != nil {
+		return nil, err
+	}
+	m, err := markerIn(root)
+	if err != nil || m.ID == "" || m.ID != folder.ID {
+		_ = root.Close()
+		return nil, fmt.Errorf("unavailable placement folder %s: %w", folder.Path, errors.Join(ErrFolderNotPrivate, err))
+	}
+	return root, nil
+}
+
+func openPrivateFolder(path string, uid int) (*os.Root, error) {
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		if _, statErr := os.Lstat(path); errors.Is(statErr, os.ErrNotExist) {
+			return nil, statErr
+		}
+		return nil, errors.Join(ErrFolderNotPrivate, err)
+	}
+	held, err := root.Stat(".")
+	current, statErr := os.Lstat(path)
+	if err != nil || statErr != nil || !current.IsDir() || !os.SameFile(current, held) || !privateOwner(held, uid) {
+		_ = root.Close()
+		return nil, fmt.Errorf("%w: %s", ErrFolderNotPrivate, filepath.Base(path))
+	}
+	return root, nil
+}
+
+// OpenDirectory descends one real directory. A link to another project
+// within the same placement must not authorize operations on that project.
+func OpenDirectory(parent *os.Root, name string) (*os.Root, error) {
+	if !filepath.IsLocal(name) || name == "." || filepath.Base(name) != name {
+		return nil, os.ErrInvalid
+	}
+	child, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	held, err := child.Stat(".")
+	current, statErr := parent.Lstat(name)
+	if err != nil || statErr != nil || !current.IsDir() || !os.SameFile(current, held) {
+		_ = child.Close()
+		return nil, fmt.Errorf("directory changed: %s", name)
+	}
+	return child, nil
+}
+
+// BranchFolder resolves only the registration, without probing a disk.
+func BranchFolder(stateRoot, root string) (Folder, bool, error) {
+	path := enginepaths.WorkerPlacementFolderOf(root)
+	if path == "" || stateRoot == "" {
+		return Folder{}, false, nil
+	}
+	registry, err := Load(stateRoot)
+	if err != nil {
+		return Folder{}, false, err
+	}
+	key := BranchKey(filepath.Base(filepath.Dir(root)), filepath.Base(root))
+	id, found := registry.Branches[key]
+	if !found {
+		return Folder{}, false, nil
+	}
+	folder, ok := registry.folder(id)
+	if !ok {
+		return Folder{}, false, fmt.Errorf("%w: unregistered branch folder %q", ErrUnknownRegistryFormat, id)
+	}
+	return folder, folder.Path == path && filepath.Dir(filepath.Dir(root)) == folder.BranchesRoot(), nil
+}

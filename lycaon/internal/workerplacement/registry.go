@@ -237,8 +237,12 @@ func Publish(registry Registry) {
 // Reachable reports whether a folder is reachable right now. The marker is on the
 // folder's own volume, so a bare mount point left by an unmount does not count.
 func Reachable(folder Folder) bool {
-	marker, err := readMarker(folder.Path)
-	return err == nil && marker.ID == folder.ID
+	root, err := OpenFolder(folder)
+	if err != nil {
+		return false
+	}
+	_ = root.Close()
+	return true
 }
 
 // AvailableFolders lists the registered folders reachable right now.

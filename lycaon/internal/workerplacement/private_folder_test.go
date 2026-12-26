@@ -53,8 +53,8 @@ func TestOpenPrivateFolderRefusesOtherUID(t *testing.T) {
 	path := t.TempDir()
 	testutil.FailErr(t, "chmod", os.Chmod(path, 0o700))
 	fd, err := openPrivateFolder(path, os.Geteuid()+1)
-	if !errors.Is(err, ErrFolderNotPrivate) || fd != -1 {
-		t.Fatalf("open private folder = %d, %v", fd, err)
+	if !errors.Is(err, ErrFolderNotPrivate) || fd != nil {
+		t.Fatalf("open private folder = %v, %v", fd, err)
 	}
 }
 
@@ -62,7 +62,7 @@ func TestForgedMarkerInAForeignFolderIsNotTrusted(t *testing.T) {
 	state := t.TempDir()
 	path := filepath.Join(t.TempDir(), enginepaths.WorkerPlacementDirName(os.Getuid(), state))
 	testutil.FailErr(t, "mkdir", os.Mkdir(path, 0o700))
-	testutil.FailErr(t, "forge marker", writeMarker(path, "forged", state))
+	testutil.FailErr(t, "forge marker", writeMarker(openTestFolder(t, path), "forged", state))
 	testutil.FailErr(t, "open the folder", os.Chmod(path, 0o777))
 	_, err := reserve(t.Context(), testRequest(state, "job"), path, KindOutsideRoots)
 	if !errors.Is(err, ErrFolderNotPrivate) {

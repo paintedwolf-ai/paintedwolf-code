@@ -73,7 +73,7 @@ const cacheDirTag = "Signature: 8a477f597d28d172789f06886806bc55\n# Painted Wolf
 // Linux has no system-wide exclusion. CACHEDIR.TAG reaches backup tools that honor
 // the convention; .trackerignore reaches GNOME search. The dot name keeps the folder
 // out of most desktop indexers by their default settings.
-func excludeFromBackupsAndIndexing(folder string) error {
+func excludeFromBackupsAndIndexing(folder *os.Root) error {
 	return writeExclusions(folder)
 }
 

@@ -21,7 +21,7 @@ func TestPlacementIdentifiesReturnedVolumeByMarker(t *testing.T) {
 				testutil.FailErr(t, "create empty folder", os.Mkdir(first.Path, 0o700))
 			}
 			if replacement == "marked" {
-				testutil.FailErr(t, "mark second folder", writeMarker(first.Path, "second-marker", state))
+				testutil.FailErr(t, "mark second folder", writeMarker(openTestFolder(t, first.Path), "second-marker", state))
 			}
 			req := testRequest(state, "second")
 			req.Probe = func(context.Context, string) (bool, error) { return true, nil }
@@ -95,12 +95,12 @@ func TestPlacementResumesEveryFolderWrite(t *testing.T) {
 			folder := Folder{ID: "existing", Path: path, VolumeRoot: filepath.Dir(path), Kind: KindVolumeRoot}
 			testutil.FailErr(t, "create folder", os.Mkdir(path, 0o700))
 			if step != "mkdir" && step != "marker stage" {
-				testutil.FailErr(t, "write marker", writeMarker(path, folder.ID, state))
+				testutil.FailErr(t, "write marker", writeMarker(openTestFolder(t, path), folder.ID, state))
 			}
 			switch step {
 			case "mkdir", "marker":
 			case "reservation", "branch base", "exclusions":
-				testutil.FailErr(t, "write exclusions", writeExclusions(path))
+				testutil.FailErr(t, "write exclusions", writeExclusions(openTestFolder(t, path)))
 				if step != "exclusions" {
 					registry := Registry{FormatVersion: registryFormat, Folders: []Folder{folder}, Branches: map[string]string{BranchKey("k", "j"): folder.ID}}
 					testutil.FailErr(t, "save registry", save(state, registry))

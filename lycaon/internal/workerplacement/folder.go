@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 const markerFileName = "placement.json"
@@ -26,7 +27,16 @@ type marker struct {
 }
 
 func readMarker(folder string) (marker, error) {
-	raw, err := readPrivateFile(folder, markerFileName)
+	root, err := openPrivateFolder(folder, os.Geteuid())
+	if err != nil {
+		return marker{}, err
+	}
+	defer func() { _ = root.Close() }()
+	return markerIn(root)
+}
+
+func markerIn(root *os.Root) (marker, error) {
+	raw, err := readPrivateFile(root, markerFileName)
 	if err != nil {
 		return marker{}, err
 	}
@@ -40,20 +50,29 @@ func readMarker(folder string) (marker, error) {
 	return out, nil
 }
 
-func writeMarker(folder, id, stateRoot string) error {
+func writeMarker(root *os.Root, id, stateRoot string) error {
 	raw, err := json.Marshal(marker{FormatVersion: registryFormat, ID: id, StateKey: enginepaths.ProjectKey(stateRoot)})
 	if err != nil {
 		return err
 	}
-	return writeFolderFile(filepath.Join(folder, markerFileName), raw)
+	return writeFolderFile(root, markerFileName, raw)
 }
 
-func writeFolderFile(path string, raw []byte) error {
-	_, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.PathLocation(path),
-		Source:   bytes.NewReader(raw),
-		Mode:     0o600,
-		DirMode:  0o700,
+func writeFolderFile(root *os.Root, name string, raw []byte) error {
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	identity, err := fspath.FileIdentity(dir)
+	if err != nil {
+		return err
+	}
+	_, err = fseffect.Replace(fseffect.ReplaceRequest{
+		Location:               fseffect.Location{Root: root.Name(), Rel: name},
+		ExpectedParentIdentity: identity,
+		Source:                 bytes.NewReader(raw),
+		Mode:                   0o600,
 	})
 	return err
 }
@@ -61,27 +80,11 @@ func writeFolderFile(path string, raw []byte) error {
 // BranchAvailable checks the disk at use time. Resolving a saved address
 // must still work while its disk is away, even if another disk is there.
 func BranchAvailable(stateRoot, root string) (bool, error) {
-	path := enginepaths.WorkerPlacementFolderOf(root)
-	if path == "" {
+	if enginepaths.WorkerPlacementFolderOf(root) == "" {
 		return true, nil
 	}
-	if stateRoot == "" {
-		return false, nil
-	}
-	registry, err := Load(stateRoot)
-	if err != nil {
-		return false, err
-	}
-	key := BranchKey(filepath.Base(filepath.Dir(root)), filepath.Base(root))
-	id, found := registry.Branches[key]
-	if !found {
-		return false, nil
-	}
-	folder, ok := registry.folder(id)
-	if !ok {
-		return false, fmt.Errorf("%w: unregistered branch folder %q", ErrUnknownRegistryFormat, id)
-	}
-	return folder.Path == path && filepath.Dir(filepath.Dir(root)) == folder.BranchesRoot() && Reachable(folder), nil
+	folder, found, err := BranchFolder(stateRoot, root)
+	return found && Reachable(folder), err
 }
 
 // A failed save can follow the registry rename. A fallback could then
@@ -121,7 +124,19 @@ func reserve(ctx context.Context, req Request, path string, kind Kind) (Decision
 		if !present {
 			decision.reservedBranch = key
 		}
-		if err := os.MkdirAll(decision.Base, 0o700); err != nil {
+		root, err := OpenFolder(folder)
+		if err != nil {
+			return errors.Join(errReservation, err)
+		}
+		defer func() { _ = root.Close() }()
+		if err := root.Mkdir(enginepaths.WorkerBranchesDirName, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+			return errors.Join(errReservation, err)
+		}
+		base, err := OpenDirectory(root, enginepaths.WorkerBranchesDirName)
+		if err != nil {
+			return errors.Join(errReservation, err)
+		}
+		if err := base.Close(); err != nil {
 			return errors.Join(errReservation, err)
 		}
 		return nil
@@ -175,25 +190,27 @@ func (f Folder) initialize(ctx context.Context, stateRoot string) error {
 			return err
 		}
 	}
-	if err := verifyPrivateFolder(f.Path); err != nil {
+	root, err := openPrivateFolder(f.Path, os.Geteuid())
+	if err != nil {
 		return err
 	}
-	if err := writeMarker(f.Path, f.ID, stateRoot); err != nil {
+	defer func() { _ = root.Close() }()
+	if err := writeMarker(root, f.ID, stateRoot); err != nil {
 		return err
 	}
-	if !Reachable(f) {
+	if m, err := markerIn(root); err != nil || m.ID != f.ID {
 		return ErrFolderNotPrivate
 	}
-	if err := excludeFromBackupsAndIndexing(f.Path); err != nil {
+	if err := excludeFromBackupsAndIndexing(root); err != nil {
 		slog.WarnContext(ctx, "exclude worker placement folder from backups and indexing", "path", f.Path, "err", err)
 	}
 	return nil
 }
 
-func writeExclusions(folder string) error {
+func writeExclusions(folder *os.Root) error {
 	var errs []error
 	for name, content := range exclusionFiles() {
-		errs = append(errs, writeFolderFile(filepath.Join(folder, name), []byte(content)))
+		errs = append(errs, writeFolderFile(folder, name, []byte(content)))
 	}
 	return errors.Join(errs...)
 }

@@ -22,7 +22,11 @@ func ForgetBranch() { forget() }
 func forget() { mutate(); removeUnusedFolder(); Registry{}.dropFolder() }
 func removeUnusedFolder() { var r *files.Root; _ = r.Remove("file"); removeEmptyFolder() }
 func removeEmptyFolder() { _ = syscall.Rmdir("folder") }
-func Purge() { mutate(); _ = files.RemoveAll("folder") }
+func Purge() { mutate(); purgeContents() }
+func purgeContents() { var r *files.Root; _ = r.RemoveAll("child") }
+func openPrivateFolder() { _, _ = files.OpenRoot("folder") }
+func markerIn() {}
+func OpenFolder() { openPrivateFolder(); markerIn() }
 type Folder struct{}
 func (Folder) initialize() { removeFirstWrite() }
 func removeFirstWrite() { removeEmptyFolder() }
@@ -45,6 +49,10 @@ func valid() { unrelated{}.dropFolder() }
 		{"second release", "func bypass() { removeUnusedFolder() }", invariantstest.Violates, 1},
 		{"empty directory", "func bypass() { removeEmptyFolder() }", invariantstest.Violates, 1},
 		{"unmarked folder", "func bypass() { removeFirstWrite() }", invariantstest.Violates, 1},
+		{"unchecked open", "var open = files.OpenRoot", invariantstest.Violates, 1},
+		{"unchecked directory", "var open = openPrivateFolder", invariantstest.Violates, 1},
+		{"unchecked marker", "var read = markerIn", invariantstest.Violates, 1},
+		{"unchecked purge", "var clear = purgeContents", invariantstest.Violates, 1},
 		{"directory removal", "var erase = syscall.Rmdir", invariantstest.Violates, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -52,7 +60,7 @@ func valid() { unrelated{}.dropFolder() }
 			result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 			invariantstest.Expect(t, result, tc.want, tc.count)
 			if tc.want == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, "internal/workerplacement/folder.go", 20, "")
+				invariantstest.ExpectSite(t, result.Violations, "internal/workerplacement/folder.go", 24, "")
 			}
 		})
 	}

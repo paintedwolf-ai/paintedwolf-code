@@ -26,7 +26,7 @@ func TestVolumeOfReportsAMountedAncestor(t *testing.T) {
 
 func TestExclusionsAreApplied(t *testing.T) {
 	dir := t.TempDir()
-	testutil.FailErr(t, "exclude", excludeFromBackupsAndIndexing(dir))
+	testutil.FailErr(t, "exclude", excludeFromBackupsAndIndexing(openTestFolder(t, dir)))
 	assertExcluded(t, dir)
 	if _, err := os.Stat(dir); err != nil {
 		testutil.FailErr(t, "stat path", err)
