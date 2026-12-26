@@ -76,6 +76,7 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 			}
 			slog.ErrorContext(runCtx, "topology settlement failed", "workflow_run_id", run.ID, "err", runErr)
 			if fromPhase, isAdvanceErr := orchestration.AdvancePhaseErrorFrom(runErr); isAdvanceErr {
+				var heldRevision int64
 				current, getErr := s.Runs.Runs.Get(runCtx, run.ID)
 				if getErr == nil && current != nil {
 					if current.Status != wire.WorkflowRunStatusRunning {
@@ -90,12 +91,22 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 					if fromPhase == "" {
 						fromPhase = strings.TrimSpace(current.CurrentPhase)
 					}
+					heldRevision = current.Revision
 				}
 				if s.Sessions != nil && s.Sessions.Coordinator != nil && s.Sessions.Coordinator.Runtime != nil {
 					loop := s.Sessions.Coordinator.Runtime.CoordinatorLoop()
 					loop.Waits.BreakSleep(runCtx, sessionID, "topology_advance_failed", false)
+					vars := map[string]any{"advance_held": true}
+					if fromPhase != "" {
+						vars["advance_held_phase"] = fromPhase
+					}
 					_ = loop.Nudges.Nudge(runCtx, sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{
-						Vars: map[string]any{"advance_held_phase": fromPhase},
+						AdvanceHeld: &anchor.PhaseEntryPrompt{
+							RunID:    run.ID,
+							PhaseID:  fromPhase,
+							Revision: heldRevision,
+						},
+						Vars: vars,
 					})
 				}
 				return
