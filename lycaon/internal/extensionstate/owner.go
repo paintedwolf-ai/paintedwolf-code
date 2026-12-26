@@ -3,7 +3,9 @@ package extensionstate
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -36,17 +38,16 @@ type Journal interface {
 
 // Operation records one recoverable desired and lock publication.
 type Operation struct {
-	Scope           api.ExtensionsDesiredScope `json:"scope"`
-	ProjectID       string                     `json:"project_id"`
-	ProjectDir      string                     `json:"project_dir"`
-	DesiredPath     string                     `json:"desired_path"`
-	LockPath        string                     `json:"lock_path"`
-	PrevDesired     []byte                     `json:"previous_desired"`
-	PrevDesiredGone bool                       `json:"previous_desired_missing"`
-	PrevLock        []byte                     `json:"previous_lock"`
-	PrevLockGone    bool                       `json:"previous_lock_missing"`
-	NextDesired     []byte                     `json:"next_desired"`
-	NextLock        []byte                     `json:"next_lock"`
+	Scope        api.ExtensionsDesiredScope `json:"scope"`
+	ProjectID    string                     `json:"project_id"`
+	ProjectDir   string                     `json:"project_dir"`
+	DesiredPath  string                     `json:"desired_path"`
+	LockPath     string                     `json:"lock_path"`
+	PrevDesired  []byte                     `json:"previous_desired"`
+	PrevLock     []byte                     `json:"previous_lock"`
+	PrevLockGone bool                       `json:"previous_lock_missing"`
+	NextDesired  []byte                     `json:"next_desired"`
+	NextLock     []byte                     `json:"next_lock"`
 }
 
 // Owner orchestrates every extension mutation.
@@ -481,24 +482,26 @@ func (o *Owner) commit(ctx context.Context, scope Scope, expectedRevision string
 	if err != nil {
 		return Result{}, err
 	}
-	if err := prep.plan.BindCacheRoots(pair.desiredPath, pair.lockPath, pair.desired, pair.lock); err != nil {
+	if err := prep.plan.BindCacheRoots(
+		extpacks.StateWrite{Path: pair.desiredPath, Previous: pair.priorDesired.Bytes, Next: pair.desired},
+		extpacks.StateWrite{Path: pair.lockPath, Previous: pair.priorLock.Bytes, Next: pair.lock},
+	); err != nil {
 		return Result{}, err
 	}
 
 	journalID := ""
 	if o.Journal != nil {
 		journalID, err = o.Journal.Begin(ctx, Operation{
-			Scope:           scope.Kind,
-			ProjectID:       scope.ProjectID,
-			ProjectDir:      scope.ProjectDir,
-			DesiredPath:     pair.desiredPath,
-			LockPath:        pair.lockPath,
-			PrevDesired:     pair.priorDesired.Bytes,
-			PrevDesiredGone: pair.priorDesired.Missing,
-			PrevLock:        pair.priorLock.Bytes,
-			PrevLockGone:    pair.priorLock.Missing,
-			NextDesired:     pair.desired,
-			NextLock:        pair.lock,
+			Scope:        scope.Kind,
+			ProjectID:    scope.ProjectID,
+			ProjectDir:   scope.ProjectDir,
+			DesiredPath:  pair.desiredPath,
+			LockPath:     pair.lockPath,
+			PrevDesired:  pair.priorDesired.Bytes,
+			PrevLock:     pair.priorLock.Bytes,
+			PrevLockGone: pair.priorLock.Missing,
+			NextDesired:  pair.desired,
+			NextLock:     pair.lock,
 		})
 		if err != nil {
 			_ = prep.plan.RollbackCacheRoots(context.WithoutCancel(ctx))
@@ -526,7 +529,7 @@ func (o *Owner) commit(ctx context.Context, scope Scope, expectedRevision string
 	}
 	if err := writeStateFile(pair.desiredPath, pair.desired, pair.priorDesired); err != nil {
 		if scope.Kind != api.ExtensionsScopeProject {
-			restoreErr := restoreStateFile(pair.lockPath, pair.priorLock)
+			restoreErr := undoStateFile(pair.lockPath, pair.lock, pair.priorLock)
 			if restoreErr != nil {
 				err = fmt.Errorf("%w (lock restore also failed: %w)", err, restoreErr)
 			}
@@ -638,20 +641,42 @@ func writeStateFile(path string, data []byte, prior stateFile) error {
 	return err
 }
 
-// restoreStateFile restores captured bytes.
-func restoreStateFile(path string, prior stateFile) error {
-	if prior.Missing {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+// errStateFileChanged stops an undo at content the operation did not write.
+var errStateFileChanged = errors.New("extension state changed since it was written")
+
+// undoStateFile puts back the prior content of a file that still holds what
+// the operation wrote. Any other content is left alone.
+func undoStateFile(path string, written []byte, prior stateFile) error {
+	holdsWritten := func(target fseffect.Target) error {
+		file, err := target.Open()
+		if err != nil {
 			return err
+		}
+		defer func() { _ = file.Close() }()
+		current, err := io.ReadAll(file)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(current, written) {
+			return errStateFileChanged
 		}
 		return nil
 	}
-	_, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.PathLocation(path),
-		Source:   bytes.NewReader(prior.Bytes),
-		Mode:     0o600,
-		DirMode:  0o700,
-	})
+	var err error
+	if prior.Missing {
+		err = fseffect.Remove(fseffect.RemoveRequest{Location: fseffect.PathLocation(path), BeforeCommit: holdsWritten})
+	} else {
+		_, err = fseffect.Replace(fseffect.ReplaceRequest{
+			Location:     fseffect.PathLocation(path),
+			Source:       bytes.NewReader(prior.Bytes),
+			Mode:         0o600,
+			DirMode:      0o700,
+			BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error { return holdsWritten(target) },
+		})
+	}
+	if errors.Is(err, errStateFileChanged) || errors.Is(err, fseffect.ErrPredicateChanged) || errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	return err
 }
 

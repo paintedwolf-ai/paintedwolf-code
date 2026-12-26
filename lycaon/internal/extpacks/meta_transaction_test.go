@@ -1,6 +1,7 @@
 package extpacks
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -27,7 +28,10 @@ func prepareMetaTransactionFixture(t *testing.T, previous bool) (*metaRootTransa
 	testutil.FailErr(t, "prepare transaction", err)
 	desiredPath := filepath.Join(t.TempDir(), "extensions.yaml")
 	lockPath := filepath.Join(filepath.Dir(desiredPath), "extensions.lock.yaml")
-	testutil.FailErr(t, "bind transaction", transaction.bind(desiredPath, lockPath, []byte("next desired\n"), []byte("next lock\n")))
+	testutil.FailErr(t, "bind transaction", transaction.bind(
+		StateWrite{Path: desiredPath, Next: []byte("next desired\n")},
+		StateWrite{Path: lockPath, Next: []byte("next lock\n")},
+	))
 	return transaction, target, desiredPath, lockPath
 }
 
@@ -60,6 +64,77 @@ func TestRecoverMetaPackTransactionFinalizesSelectingState(t *testing.T) {
 	}
 	if _, err := os.Stat(transaction.Directory); !os.IsNotExist(err) {
 		t.Fatalf("transaction directory survives finalize: %v", err)
+	}
+}
+
+func TestRecoverMetaPackTransactionKeepsTheRootOfAStateEditedSince(t *testing.T) {
+	transaction, target, desiredPath, lockPath := prepareMetaTransactionFixture(t, true)
+	testutil.FailErr(t, "publish transaction", transaction.publish(t.Context()))
+	testutil.FailErr(t, "write lock", os.WriteFile(lockPath, []byte("next lock\n"), 0o600))
+	testutil.FailErr(t, "edit desired by hand", os.WriteFile(desiredPath, []byte("next desired\n# mine\n"), 0o600))
+	testutil.FailErr(t, "recover transactions", RecoverMetaPackTransactions(t.Context()))
+
+	data, err := os.ReadFile(filepath.Join(target, MetaPackFileName))
+	testutil.FailErr(t, "read selected meta", err)
+	if string(data) == "previous\n" {
+		t.Fatal("an edit of the desired state rolled the installed suite back")
+	}
+}
+
+// Releases before 1.1 recorded only what the operation would write.
+func TestRecoverMetaPackTransactionSettlesTheReleasedRecord(t *testing.T) {
+	for name, tc := range map[string]struct {
+		desired, lock string
+		installed     bool
+	}{
+		"nothing written":   {desired: "earlier desired\n", lock: "earlier lock\n"},
+		"only lock written": {desired: "earlier desired\n", lock: "next lock\n"},
+		"both written":      {desired: "next desired\n", lock: "next lock\n", installed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			transaction, target, desiredPath, lockPath := prepareMetaTransactionFixture(t, true)
+			testutil.FailErr(t, "publish transaction", transaction.publish(t.Context()))
+			record, err := json.Marshal(map[string]any{
+				"format": 1, "directory": transaction.Directory, "staged": transaction.Staged,
+				"target": transaction.Target, "backup": transaction.Backup,
+				"desired_path": desiredPath, "lock_path": lockPath,
+				"desired_hash": transaction.DesiredHash, "lock_hash": transaction.LockHash, "published": true,
+			})
+			testutil.FailErr(t, "encode released record", err)
+			testutil.FailErr(t, "write released record", os.WriteFile(filepath.Join(transaction.Directory, metaTransactionMarker), record, 0o600))
+			testutil.FailErr(t, "write desired", os.WriteFile(desiredPath, []byte(tc.desired), 0o600))
+			testutil.FailErr(t, "write lock", os.WriteFile(lockPath, []byte(tc.lock), 0o600))
+
+			testutil.FailErr(t, "recover transactions", RecoverMetaPackTransactions(t.Context()))
+			data, err := os.ReadFile(filepath.Join(target, MetaPackFileName))
+			testutil.FailErr(t, "read meta", err)
+			if installed := string(data) != "previous\n"; installed != tc.installed {
+				t.Fatalf("new suite installed = %t, want %t", installed, tc.installed)
+			}
+		})
+	}
+}
+
+func TestStatePublishedWhenDesiredIsUnchanged(t *testing.T) {
+	t.Parallel()
+	unchangedDesired := NewStateChange([]byte("desired\n"), []byte("desired\n"), []byte("desired\n"))
+	for name, tc := range map[string]struct {
+		lock StateChange
+		want bool
+	}{
+		"lock unchanged":              {lock: NewStateChange([]byte("lock\n"), []byte("lock\n"), []byte("lock\n")), want: true},
+		"lock still previous":         {lock: NewStateChange([]byte("prev\n"), []byte("next\n"), []byte("prev\n")), want: false},
+		"lock written next":           {lock: NewStateChange([]byte("prev\n"), []byte("next\n"), []byte("next\n")), want: true},
+		"lock hand-edited":            {lock: NewStateChange([]byte("prev\n"), []byte("next\n"), []byte("edited\n")), want: true},
+		"lock absent after non-empty": {lock: NewStateChange([]byte("prev\n"), []byte("next\n"), nil), want: true},
+		"lock absent when prev empty": {lock: NewStateChange(nil, []byte("next\n"), nil), want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := StatePublished(unchangedDesired, tc.lock); got != tc.want {
+				t.Fatalf("StatePublished = %t, want %t", got, tc.want)
+			}
+		})
 	}
 }
 

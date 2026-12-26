@@ -39,15 +39,14 @@ func (f *fakeEmitter) ExtensionsChanged(_ context.Context, scope Scope) {
 func journalOp(t *testing.T, dir string) Operation {
 	t.Helper()
 	return Operation{
-		Scope:           "project",
-		ProjectID:       "proj-1",
-		ProjectDir:      dir,
-		DesiredPath:     filepath.Join(dir, "extensions.yaml"),
-		LockPath:        filepath.Join(dir, "extensions.lock.yaml"),
-		PrevDesiredGone: true,
-		PrevLockGone:    true,
-		NextDesired:     []byte("format: 1\npacks: []\ndisabled: []\nown: {}\n"),
-		NextLock:        []byte("lock_format: 1\npackages: []\n"),
+		Scope:        "project",
+		ProjectID:    "proj-1",
+		ProjectDir:   dir,
+		DesiredPath:  filepath.Join(dir, "extensions.yaml"),
+		LockPath:     filepath.Join(dir, "extensions.lock.yaml"),
+		PrevLockGone: true,
+		NextDesired:  []byte("format: 1\npacks: []\ndisabled: []\nown: {}\n"),
+		NextLock:     []byte("lock_format: 1\npackages: []\n"),
 	}
 }
 
@@ -141,7 +140,6 @@ func TestRecoverFilesAppliedWithPreviousBytes(t *testing.T) {
 	journal := NewSQLJournal(sqlDB)
 	dir := t.TempDir()
 	op := journalOp(t, dir)
-	op.PrevDesiredGone = false
 	op.PrevDesired = []byte("format: 1\npacks: []\ndisabled: [guidance/old]\nown: {}\n")
 
 	id, err := journal.Begin(t.Context(), op)
