@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
-	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 // SavedBranch identifies the durable records available for rebuilding an earlier branch.

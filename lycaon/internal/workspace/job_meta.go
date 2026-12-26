@@ -155,7 +155,7 @@ func readJobRecord(metaDir string) (JobMeta, error) {
 }
 
 func loadHeldMeta(dir *os.Root) (JobMeta, error) {
-	raw, err := workerplacement.ReadPrivateFile(dir, jobMetaFileName)
+	raw, err := workerplacement.ReadPrivateFile(dir, enginepaths.WorkerRecord.Name())
 	if err != nil {
 		return JobMeta{}, err
 	}
