@@ -265,7 +265,7 @@ var detectionPacks = []invariants.Invariant{{
 			if hasToolList && hasTargetFile {
 				r.Report("%s pairs a Tool list with TargetFile; select WrittenFile instead", f.Rel)
 			}
-			if strings.Contains(f.Rel, "/credential-stores/rules/") || strings.Contains(f.Rel, "/key-material/rules/") {
+			if strings.HasPrefix(f.Rel, "credential-stores/rules/") || strings.HasPrefix(f.Rel, "key-material/rules/") {
 				if hasTargetFile || !hasWrittenFile {
 					r.Report("%s is a floor write rule and must select on WrittenFile rather than TargetFile", f.Rel)
 				}

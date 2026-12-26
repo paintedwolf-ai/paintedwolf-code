@@ -59,9 +59,9 @@ func TestFloorWriteRulesIgnoreReadsMatchWritesAndPreserveLegacyTargetFileOverlay
 		}
 	}
 
-	// A user overlay rule extending credential-stores with legacy TargetFile still extends the floor.
+	// A user rule extending credential-stores with legacy TargetFile still extends the floor.
 	overlayDir := t.TempDir()
-	packDir := filepath.Join(overlayDir, "detection-packs", CredentialStorePackID)
+	packDir := filepath.Join(overlayDir, CredentialStorePackID)
 	ruleDir := filepath.Join(packDir, "rules")
 	testutil.FailErr(t, "mkdir overlay rules", os.MkdirAll(ruleDir, 0o755))
 	testutil.FailErr(t, "write overlay pack.yaml", os.WriteFile(filepath.Join(packDir, "pack.yaml"), []byte("id: credential-stores\nname: Credential Stores Overlay\nversion: '1.0.0'\n"), 0o644))
@@ -78,8 +78,17 @@ level: low
 tags: [lycaon.effect.local]
 `
 	testutil.FailErr(t, "write legacy overlay rule", os.WriteFile(filepath.Join(ruleDir, "custom.yml"), []byte(legacyRule), 0o644))
-	cat, err := LoadCatalog(deviceInput(t, overlayDir, ""))
-	testutil.FailErr(t, "LoadCatalog with overlay", err)
+	overlayPack, warnings := ParsePack(devicePackFiles(packDir))
+	if overlayPack == nil || len(warnings) > 0 {
+		t.Fatalf("ParsePack legacy overlay: pack=%v warnings=%v", overlayPack, warnings)
+	}
+	cat, err := LoadCatalog(shippedInput(t))
+	testutil.FailErr(t, "LoadCatalog", err)
+	for i := range cat.Packs {
+		if cat.Packs[i].ID == CredentialStorePackID {
+			cat.Packs[i].Rules = append(cat.Packs[i].Rules, overlayPack.Rules...)
+		}
+	}
 	matcher := NewMatcher(cat)
 	if !slices.Contains(matcher.CredentialStorePaths(), "~/.custom-cli/token") {
 		t.Fatalf("CredentialStorePaths did not include legacy TargetFile overlay: %v", matcher.CredentialStorePaths())
