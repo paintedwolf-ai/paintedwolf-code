@@ -41,7 +41,6 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 		ResultJson:     resultJSON,
 		CompletedAt:    sql.NullString{String: completedAt, Valid: true},
 		KeptCheckpoint: kept.checkpointID,
-		KeepWorkspace:  kept.keepWorkspace(),
 		ID:             id,
 	})
 	if err != nil || n != 1 {

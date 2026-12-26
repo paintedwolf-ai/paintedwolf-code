@@ -65,9 +65,25 @@ func verifyDisposedTree(ctx context.Context, task *api.WorkerTask) error {
 	})
 }
 
+func verifyEmptyBranch(ctx context.Context, task *api.WorkerTask) error {
+	roots, err := workspace.LoadBranchRoots(task.WorkspaceRoot)
+	if err != nil {
+		return err
+	}
+	return workspacebaseline.VerifyDisposal(ctx, roots, task.WorkspaceRoot, workspacebaseline.DisposalProof{
+		Baseline: task.WorkspaceBaselinePath,
+	})
+}
+
 // ReleaseDisposedBranch keeps the tree locked through verification, the last
 // reference decision and removal. Startup sweeps finish interrupted removals.
 func (s *SQLStore) ReleaseDisposedBranch(ctx context.Context, id string, remove func(string) error) error {
+	return s.releaseBranch(ctx, id, false, remove)
+}
+
+// Only the caller that proved a round empty may release an aborted job.
+// Its stored status alone is indistinguishable from a failed save.
+func (s *SQLStore) releaseBranch(ctx context.Context, id string, empty bool, remove func(string) error) error {
 	row, err := s.queries.GetWorkerJob(ctx, id)
 	if err != nil || row.WorkspaceRelpath.String == "" {
 		return err
@@ -76,11 +92,16 @@ func (s *SQLStore) ReleaseDisposedBranch(ctx context.Context, id string, remove 
 	if err != nil {
 		return err
 	}
-	if task.WorkspaceRoot == "" || !task.Status.IsTerminal() || !disposedResult(task.MergeStatus) {
+	finished := disposedResult(task.MergeStatus) || empty && task.MergeStatus == api.WorkerMergeStatusAborted
+	if task.WorkspaceRoot == "" || !task.Status.IsTerminal() || !finished {
 		return fmt.Errorf("worker %s has no bound final result", id)
 	}
 	return workspace.WithExclusiveBranch(task.WorkspaceRoot, func() error {
-		if err := verifyDisposedTree(ctx, task); err != nil {
+		if empty {
+			if err := verifyEmptyBranch(ctx, task); err != nil {
+				return err
+			}
+		} else if err := verifyDisposedTree(ctx, task); err != nil {
 			return err
 		}
 		var last bool
