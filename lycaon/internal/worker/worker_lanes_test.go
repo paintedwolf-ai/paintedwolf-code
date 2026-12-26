@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -1053,5 +1054,72 @@ func TestStoppingDamagedWriteJobPreservesLaneFolderAndNextRoundContinues(t *test
 			}
 			assertFileHolds(t, filepath.Join(r2.WorkspaceRoot, "main.go"), wantContent)
 		})
+	}
+}
+
+func TestDeletedChatKeepsUndecidedChangesAfterRestart(t *testing.T) {
+	for _, scenario := range []string{"stopped_with_changes", "earlier_round_undecided", "never_damaged_complete"} {
+		for _, action := range []string{"preview", "promote", "reject"} {
+			t.Run(scenario+"/"+action, func(t *testing.T) {
+				ctx := t.Context()
+				const origBody = "package main\nfunc a() {}\n"
+				const editedBody = "package main\nfunc a() { /* kept */ }\n"
+				f := newRetainedLaneFixture(t, map[string][]byte{"main.go": []byte(origBody)}, false)
+
+				r1 := f.startRound(t, "job-r1", true)
+				testutil.FailErr(t, "edit main.go", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "main.go"), []byte(editedBody), 0o644))
+				var targetJobID string
+				switch scenario {
+				case "stopped_with_changes":
+					testutil.FailErr(t, "stop r1", f.queue.FinishCanceled(ctx, r1.ID, nil))
+					testutil.FailErr(t, "deliver r1", f.queue.MarkOutcomeDelivered(ctx, r1.ID))
+					targetJobID = r1.ID
+				case "earlier_round_undecided":
+					r1Done := f.completeRound(t, r1)
+					targetJobID = r1Done.ID
+					r2 := f.startRound(t, "job-r2", false)
+					testutil.FailErr(t, "stop r2", f.queue.FinishCanceled(ctx, r2.ID, nil))
+					testutil.FailErr(t, "deliver r2", f.queue.MarkOutcomeDelivered(ctx, r2.ID))
+				case "never_damaged_complete":
+					r1Done := f.completeRound(t, r1)
+					targetJobID = r1Done.ID
+				}
+
+				// Delete the worker's child chat, closing the worker with chat_deleted.
+				testutil.FailErr(t, "delete child chat", sessionstore.NewSQL(f.db).Sessions.Delete(ctx, "child"))
+
+				// Restart engine on the same store.
+				f.restartEngine(t)
+
+				w, err := f.records.Worker(ctx, f.coord, f.workerID)
+				testutil.FailErr(t, "load closed worker", err)
+				if w.ClosedReason != workerrecords.CloseChatDeleted {
+					t.Fatalf("closed_reason = %q, want %q", w.ClosedReason, workerrecords.CloseChatDeleted)
+				}
+
+				switch action {
+				case "preview":
+					prev, err := f.merge.PreviewForSession(ctx, "coord", targetJobID, "", nil)
+					testutil.FailErr(t, "preview after chat deleted", err)
+					if prev.Status != api.WorkerMergeStatusPending {
+						t.Fatalf("preview status = %q, want pending", prev.Status)
+					}
+				case "promote":
+					res, err := f.merge.PromoteOverlay(ctx, "coord", targetJobID, api.PromoteOverlayInput{})
+					testutil.FailErr(t, "promote after chat deleted", err)
+					if res.Status != api.WorkerMergeStatusMerged {
+						t.Fatalf("promote status = %q, want merged", res.Status)
+					}
+					assertFileHolds(t, filepath.Join(f.source, "main.go"), editedBody)
+				case "reject":
+					out, err := f.merge.RejectOverlay(ctx, "coord", targetJobID, "discard changes")
+					testutil.FailErr(t, "reject after chat deleted", err)
+					if out.Status != api.WorkerMergeStatusRejected {
+						t.Fatalf("reject status = %q, want rejected", out.Status)
+					}
+					assertFileHolds(t, filepath.Join(f.source, "main.go"), origBody)
+				}
+			})
+		}
 	}
 }

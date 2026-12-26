@@ -80,7 +80,6 @@ func (f *workerToolsFixture) wireOps(t *testing.T) {
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    f.queue.ReleaseAdmitted,
-		Cancel:     f.queue.Cancel,
 	}
 	testutil.FailErr(t, "register", RegisterWorkerTools(f.reg, WorkerToolDeps{Ops: f.ops, Queue: f.queue, Tasks: f.queue.reads, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt}))
 }
@@ -1192,18 +1191,26 @@ func TestANextRoundNeedsTheScopeOfTheLatestOne(t *testing.T) {
 	}
 }
 
-// A refused landing names a new worker on the closed worker's result as the way on, so that must work.
-func TestAClosedWorkersResultIsRefusedAndCanBeBuiltOn(t *testing.T) {
+// Closing a worker (e.g. when its chat is deleted) ends further work on it,
+// not operations on its settled results: preview/promote/review stay admitted
+// and a new worker can still build on the result.
+func TestAClosedWorkersResultStaysAdmittedAndCanBeBuiltOn(t *testing.T) {
 	f := newWorkerToolsFixture(t)
 	f.deliverWith(t, "job-1", "cp-1")
 	testutil.FailErr(t, "delete the worker's chat", sessionstore.NewSQL(f.db).Sessions.Delete(t.Context(), "child"))
 	tctx := tools.ToolContext{}
 	tctx.Identity.SessionID = "coord"
 
-	_, _, _, err := overlayJob(t.Context(), OverlayToolDeps{Results: f.ops}, "promote_overlay", tctx, "result-job-1", workerstate.OpPromote)
-	wantReject(t, err, policycode.ResultChangesNotAdmitted.String())
-	_, err = f.ops.Review(t.Context(), f.coord, "result-job-1")
-	wantReject(t, reviewReject("result-job-1", err), policycode.ReviewOfNotAdmitted.String())
+	jobID, handle, _, err := overlayJob(t.Context(), OverlayToolDeps{Results: f.ops}, "promote_overlay", tctx, "result-job-1", workerstate.OpPromote)
+	testutil.FailErr(t, "promote_overlay on closed worker result", err)
+	if jobID != "job-1" || handle != "result-job-1" {
+		t.Fatalf("overlayJob = (%q, %q), want (job-1, result-job-1)", jobID, handle)
+	}
+	reviewTarget, err := f.ops.Review(t.Context(), f.coord, "result-job-1")
+	testutil.FailErr(t, "review closed worker result", err)
+	if reviewTarget.JobID != "job-1" {
+		t.Fatalf("reviewTarget.JobID = %q, want job-1", reviewTarget.JobID)
+	}
 
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite, BaseOverlayID: "result-job-1"}
 	_, err = resolveTaskAddresses(t.Context(), TaskToolDeps{WorkerRecords: f.records}, tctx, nil, &scope)
@@ -1220,7 +1227,7 @@ func TestInstructWorkerWithoutChatAllowsAgentChangeAndRefusedRoundLeavesNoJob(t 
 		fromScope map[string]any
 		toAgent   string
 		wantMode  api.TaskScopeMode
-		wantScope workerrecords.ScopeMode
+		wantScope string
 	}{
 		{
 			name:      "read to write",
@@ -1268,8 +1275,8 @@ func TestInstructWorkerWithoutChatAllowsAgentChangeAndRefusedRoundLeavesNoJob(t 
 			if w.AgentType != tc.toAgent || w.ScopeMode != tc.wantScope {
 				t.Fatalf("worker record = (%q, %q), want (%q, %q)", w.AgentType, w.ScopeMode, tc.toAgent, tc.wantScope)
 			}
-			if w.ChildSessionID.Valid {
-				t.Fatalf("expected no child session yet, got %q", w.ChildSessionID.String)
+			if w.ChildSessionID != "" {
+				t.Fatalf("expected no child session yet, got %q", w.ChildSessionID)
 			}
 
 			next := claimCancellationWorker(t, f.queue)

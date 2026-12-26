@@ -902,7 +902,6 @@ func newOpsForFixture(f *settlementFixture) *workerops.Service {
 	return &workerops.Service{
 		Reader:  workerops.Reader{Records: f.records, Jobs: f.q.reads},
 		Release: f.q.ReleaseAdmitted,
-		Cancel:  f.q.Cancel,
 	}
 }
 
@@ -1164,7 +1163,7 @@ func TestStopAndSettlementInEitherOrder(t *testing.T) {
 		if comp.NextJobID == "" {
 			t.Fatalf("expected continuation round 2")
 		}
-		res, err := cancelSvc.cancelImmediate(t.Context(), runningSnapshot, "coord", askedByPerson())
+		res, err := cancelSvc.cancelImmediate(t.Context(), jobstate.StoppableFromTask(runningSnapshot), "coord", askedByPerson())
 		testutil.FailErr(t, "cancelImmediate after race", err)
 		if res.JobID != comp.NextJobID || res.Status != api.WorkerStatusCanceled {
 			t.Fatalf("cancel result = %+v, want canceled %s", res, comp.NextJobID)

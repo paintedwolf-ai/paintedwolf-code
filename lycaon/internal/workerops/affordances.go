@@ -160,6 +160,9 @@ func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Acto
 			return SessionAffordances{}, err
 		}
 		if snap.View.State == workerstate.Closed {
+			if snap.Facts.OpenChanges && snap.View.Admits(workerstate.OpHistory) {
+				aff.WorkerHistory = true
+			}
 			continue
 		}
 		var ordinal int64

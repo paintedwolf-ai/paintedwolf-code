@@ -239,8 +239,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}
 	workerOps := &workerops.Service{
 		Reader: b.boards.WorkerReader(), Agents: prompts.AgentMutationCapable,
-		Accounted: b.boards.ReleaseAccounted, Release: b.workerRuntime.Queue.ReleaseAdmitted,
-		Cancel:     b.workerRuntime.Queue.Cancel,
+		Accounted:  b.boards.ReleaseAccounted, Release: b.workerRuntime.Queue.ReleaseAdmitted,
 		WakeParked: b.wakeParkedWorker,
 	}
 	taskDeps := taskToolDeps(b)
