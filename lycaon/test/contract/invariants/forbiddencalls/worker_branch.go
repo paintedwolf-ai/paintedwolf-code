@@ -18,6 +18,19 @@ var workerBranchOwnership = []invariants.Invariant{{
 		invariants.Func("internal/workspace", "InspectBranch"),
 	},
 	Exempt: []invariants.Exemption{
+		{Key: "internal/workspace/branch_release.go:removeReleasedTree:removeVerifiedTree", Reason: "matches the release proof or verifies the remaining files"},
+		{Key: "internal/workspace/evict.go:removeEvictedTree:removeVerifiedTree", Reason: "uses the inspection held across checkpoint eviction"},
+		{Key: "internal/workspace/branch_create.go:createBranchSkeleton:removeReleasedTree", Reason: "checks a previous folder before replacing it"},
+		{Key: "internal/workspace/evict.go:RebuildWorkerWorkspace:removeReleasedTree", Reason: "checks a failed rebuild before cleanup"},
+		{Key: "internal/workspace/overlay_copy.go:DestroyWorkerWorkspace:removeReleasedTree", Reason: "checks direct teardown after settling the view"},
+		{Key: "internal/workspace/reconcile.go:removeJobSandboxTreeAndMeta:removeReleasedTree", Reason: "checks an unowned folder before its metadata"},
+		{Key: "internal/workspace/branch_release.go:removeVerifiedTree:RemoveAll", Reason: "removes only the verified folder"},
+		{Key: "internal/workspace/branch_release.go:removeBranchMetadata:RemoveAll", Reason: "removes adjacent metadata"},
+		{Key: "internal/workspace/evict.go:removeEvictedTree:RemoveAll", Reason: "removes the superseded pristine copy"},
+		{Key: "internal/workspace/placement.go:forgetPlacedBranch:RemoveAll", Reason: "removes the placement record"},
+		{Key: "internal/workspace/reconcile.go:reconcileOrphanMetaCandidate:RemoveAll", Reason: "removes orphan metadata"},
+		{Key: "internal/workspace/materialized_branch.go:settleEvictedMaterializedView:RemoveAll", Reason: "removes evicted backing"},
+		{Key: "internal/workspace/materialized_branch.go:reopenMaterializedBranch:RemoveAll", Reason: "replaces the backing of a materialized view"},
 		{Key: "internal/workerrecords/branch_references.go:BranchReferences:ListReferencedWorkerBranches", Reason: "reads jobs and lane preparations in one snapshot"},
 		{Key: "internal/workerrecords/branch_references.go:ReleaseBranchReference:ClearWorkerJobWorkspaceRoot", Reason: "checks remaining owners inside the release transaction"},
 		{Key: "internal/workerrecords/branch_references.go:ReleaseBranchReference:ReleaseWorkerPreparationFolder", Reason: "checks remaining owners inside the release transaction"},
@@ -46,6 +59,8 @@ func checkBranchOwnership(r *invariants.Run) {
 		{Pkg: workspace, Name: "accountBranchFiles"},
 		{Pkg: records, Name: "ReleaseBranchReference"},
 		{Pkg: workspace, Name: "removeEvictedTree"},
+		{Pkg: workspace, Name: "removeReleasedTree"},
+		{Pkg: workspace, Name: "removeVerifiedTree"},
 		{Pkg: workspace, Name: "removeJobSandboxTreeAndMeta"},
 	}
 	reader := invariants.Identity{Pkg: records, Recv: "Store", Name: "ReferencedBranchNames"}
@@ -54,11 +69,15 @@ func checkBranchOwnership(r *invariants.Run) {
 		{Pkg: workspace, Name: "ReconcileSandboxRoots"},
 	}
 	for _, pkg := range r.TypedPackages(invariants.Source...) {
+		doors := guarded
+		if pkg.Path == workspace {
+			doors = append(doors, invariants.Identity{Pkg: "os", Name: "RemoveAll"})
+		}
 		for _, f := range pkg.Files {
 			file := f.Syntax()
 			r.RefsTo(f, file, func(ref invariants.Reference) {
 				r.ReportAt(ref.Pos, f.Site(ref.Pos)+":"+ref.Object.Name, "uses %s outside branch ownership", ref.Object)
-			}, guarded...)
+			}, doors...)
 			r.RefsTo(f, file, func(ref invariants.Reference) {
 				if !sweepReadsReferences(pkg.Info, file, ref, reader) {
 					r.ReportAt(ref.Pos, f.Site(ref.Pos), "%s must receive Store.ReferencedBranchNames directly", ref.Object)
