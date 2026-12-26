@@ -42,10 +42,40 @@ func resolvedFolderName(path string) (string, error) {
 }
 
 func openResolvedFolder(name string) (*os.Root, error) {
-	volume := filepath.VolumeName(name) + string(filepath.Separator)
-	opened, err := openPrivateRepo(volume, name)
+	cleaned := filepath.Clean(name)
+	if cleaned == "" || !filepath.IsAbs(cleaned) {
+		return nil, ErrUnauthorizedGitTarget
+	}
+	root, err := os.OpenRoot(cleaned)
 	if err != nil {
 		return nil, err
 	}
-	return opened.root, nil
+	opened, err := root.Stat(".")
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	if !opened.IsDir() {
+		_ = root.Close()
+		return nil, ErrUnauthorizedGitTarget
+	}
+	resolved, err := filepath.EvalSymlinks(cleaned)
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	if filepath.Clean(resolved) != cleaned {
+		_ = root.Close()
+		return nil, ErrUnauthorizedGitTarget
+	}
+	current, err := os.Lstat(cleaned)
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	if !os.SameFile(opened, current) {
+		_ = root.Close()
+		return nil, ErrUnauthorizedGitTarget
+	}
+	return root, nil
 }

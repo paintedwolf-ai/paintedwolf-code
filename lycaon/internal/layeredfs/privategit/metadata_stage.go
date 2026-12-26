@@ -122,22 +122,9 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, kind WorktreeKind, h
 	}()
 	go func() {
 		defer wg.Done()
-		if !commonNames["packed-refs"] {
-			setDigest("packed-refs", "absent")
-			return
-		}
-		prBytes, _, pErr := readBoundedRegularFromRoot(commonRoot, "packed-refs", maxGitMetadataBytes)
-		if pErr != nil {
-			setErr(metadataReadError("packed-refs", pErr))
-			return
-		}
-		setDigest("packed-refs", sha256HexBytes(prBytes))
-		setErr(stageRoot.WriteFile("packed-refs", prBytes, 0o644))
-	}()
-	if commonNames["refs"] {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		// Read loose refs before packed-refs so any ref packed and unlinked
+		// during the loose walk is still captured from packed-refs below.
+		if commonNames["refs"] {
 			walkErr := walkRootTree(commonRoot, "refs", func(rel string, d fs.DirEntry) error {
 				if d.IsDir() {
 					return stageRoot.MkdirAll(rel, 0o755)
@@ -151,18 +138,44 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, kind WorktreeKind, h
 					mu.Unlock()
 					return fs.SkipAll
 				}
+				if hooks.refOpening != nil {
+					if hErr := hooks.refOpening(); hErr != nil {
+						return hErr
+					}
+				}
 				raw, _, readErr := readBoundedRegularFromRoot(commonRoot, rel, gitrepo.MaxRefBytes)
 				if readErr != nil {
+					if errors.Is(readErr, fs.ErrNotExist) {
+						return nil
+					}
 					return metadataReadError(rel, readErr)
 				}
 				setDigest(filepath.ToSlash(rel), sha256HexBytes(raw))
 				return stageRoot.WriteFile(rel, raw, 0o644)
 			})
-			if walkErr != nil && !errors.Is(walkErr, fs.SkipAll) {
+			if walkErr != nil && !errors.Is(walkErr, fs.SkipAll) && !errors.Is(walkErr, fs.ErrNotExist) {
 				setErr(walkErr)
+				return
 			}
-		}()
-	}
+		}
+		if hooks.refsRead != nil {
+			if hErr := hooks.refsRead(); hErr != nil {
+				setErr(hErr)
+				return
+			}
+		}
+		prBytes, _, pErr := readBoundedRegularFromRoot(commonRoot, "packed-refs", maxGitMetadataBytes)
+		if pErr != nil {
+			if errors.Is(pErr, fs.ErrNotExist) {
+				setDigest("packed-refs", "absent")
+				return
+			}
+			setErr(metadataReadError("packed-refs", pErr))
+			return
+		}
+		setDigest("packed-refs", sha256HexBytes(prBytes))
+		setErr(stageRoot.WriteFile("packed-refs", prBytes, 0o644))
+	}()
 	if commonNames["logs"] || (commonRoot != gitRoot && gitNames["logs"]) {
 		wg.Add(1)
 		go func() {

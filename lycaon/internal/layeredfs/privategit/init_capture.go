@@ -18,7 +18,7 @@ func tryCaptureSourceMetadataOnce(layout sourceRepoLayout, stageGitDir string, k
 	before, hasLock, err := copyAndDigestCapturedMetadataToStage(layout, stageGitDir, kind)
 	if err != nil {
 		_ = os.RemoveAll(stageGitDir)
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return false, nil
 		}
 		return false, err
