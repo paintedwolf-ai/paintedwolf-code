@@ -350,12 +350,10 @@ func (s stubWorkflowManifest) PrepareUserRequest(_ context.Context, _, text stri
 func (s stubWorkflowManifest) TryResolveUserFeedback(context.Context, string, string, string, string) error {
 	return nil
 }
-func (s stubWorkflowManifest) StampAndAppendMessages(context.Context, string, ...api.Message) error {
+func (s stubWorkflowManifest) StampMessages(context.Context, string, []api.Message) error {
 	return nil
 }
-func (s stubWorkflowManifest) StampAndAppendWorkerNotice(_ context.Context, _ string, msg api.Message, _ api.WorkerResultRef) (api.Message, error) {
-	return msg, nil
-}
+
 func (s stubWorkflowManifest) AnnouncePendingAsk(context.Context, string) {}
 func (s stubWorkflowManifest) RecordWorkerTerminalProof(context.Context, string, string, string) error {
 	return nil

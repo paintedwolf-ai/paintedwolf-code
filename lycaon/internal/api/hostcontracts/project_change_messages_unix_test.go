@@ -135,7 +135,9 @@ func TestStopEndsTheWaitOfATurn(t *testing.T) {
 	b.awaitTurn()
 	testutil.FailErr(t, "stop the chat", b.host.Stops.Abort(t.Context(), b.session.ID, "stopped by the person"))
 	testutil.FailErr(t, "wait for the background", b.srv.WaitForBackground(t.Context()))
-	b.requireMessages("interrupted")
+	// The turn had not opened yet, so the human stop ends its wait and returns
+	// the prompt to queued as a preserved draft.
+	b.requireMessages("queued")
 }
 
 // A turn that waits for the project holds the lock of its chat, which the removal

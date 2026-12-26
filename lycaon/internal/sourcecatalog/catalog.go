@@ -262,7 +262,7 @@ func (c *Catalog) ObserveDependencyScope(ctx context.Context, root Root) (Snapsh
 
 const declarationStoreDirName = "declarations-v1"
 
-// FileRevisionKey returns the canonical revision key (size:mtime:ctime:mode)
+// FileRevisionKey returns the canonical revision key (size:mtime:ctime:mode:dev:ino)
 // for a live os.FileInfo so callers can verify cached declaration freshness.
 func FileRevisionKey(info os.FileInfo) string {
 	stamp := directoryStampOf(info)
@@ -306,6 +306,7 @@ func (c *TreeStores) declManager() *declindex.Manager {
 		c.decl = declindex.NewManager(declindex.Host{
 			DirPath:       c.declarationDirPath,
 			IsRootFenced:  c.isRootFenced,
+			AdmitStore:    c.admitDeclarationStore,
 			MaxOpenStores: defaultRootRecordLimit,
 			AdmitBackground: func(ctx context.Context, projectID, rootID, rootPath string) (context.Context, func(), error) {
 				if c.broker == nil {
@@ -411,11 +412,11 @@ func (i *cleanDeclIndex) DiscoverFiles(ctx context.Context, subtree string) ([]d
 			if !declindex.PathInSubtree(e.Path, subtree) {
 				continue
 			}
+			// The structural index is not updated on in-place content edits, so
+			// it supplies file membership only and never offers size/mtime as
+			// freshness proof.
 			out = append(out, declindex.DiscoveredFile{
-				Path:            e.Path,
-				RevisionKey:     declindex.CatalogMetaPrefix(e.Size, e.Modified),
-				CatalogMetaOnly: true,
-				Size:            e.Size,
+				Path: e.Path,
 			})
 		}
 		if len(entries) < TreeFilePageLimit {
@@ -578,8 +579,8 @@ func (c *TreeStores) clearDeclarationStores(ctx context.Context) {
 	c.declManager().Clear(ctx)
 }
 
-func (c *TreeStores) releaseDeclarationRoot(ctx context.Context, rootPath string) {
-	c.declManager().ReleaseRoot(ctx, rootPath)
+func (c *TreeStores) releaseDeclarationRoot(ctx context.Context, rootPath string) error {
+	return c.declManager().ReleaseRoot(ctx, rootPath)
 }
 
 func (c *TreeStores) suspendProjectDeclarations(projectID string) {

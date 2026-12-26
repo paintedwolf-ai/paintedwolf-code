@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/preflight"
+	"github.com/lycaon/lycaon/internal/session/stopping"
 	"github.com/lycaon/lycaon/internal/session/turnsettlement"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/invariants/catalogload"
@@ -50,6 +51,9 @@ func TestNoticeInputs(t *testing.T) {
 	for _, code := range codes {
 		stops[noticeDir+code+".yaml"] = noticeCopy + "surfaces: [closeout_blocked]"
 	}
+	transcript := noticeFiles()
+	transcript["lycaon/internal/session/stopping/prompts.go"] = "package stopping\nconst PromptNotRestoredCode = \"PROMPT_NOT_RESTORED\"\n"
+	transcript[noticeDir+stopping.PromptNotRestoredCode+".yaml"] = noticeCopy + "surfaces: [transcript]"
 	probes := noticeFiles()
 	probes["lycaon/internal/preflight/probe.go"] = "package preflight\n"
 	for _, code := range []string{preflight.CodeOSBelowFloor, preflight.CodeConfigDirUnwritable, preflight.CodeHostFileLimitReached,
@@ -63,6 +67,7 @@ func TestNoticeInputs(t *testing.T) {
 		surface("worker-failure", "worker_failure"),
 		surface("http", "http"),
 		catalogPair("user-notice-closeout-blocked-closure", noticeDir+codes[0]+".yaml", 1, "raised:"+codes[0], hiddenCopy, noticeCopy+"surfaces: [closeout_blocked]", stops),
+		catalogPair("user-notice-transcript-closure", noticeDir+stopping.PromptNotRestoredCode+".yaml", 1, "raised:"+stopping.PromptNotRestoredCode, hiddenCopy, noticeCopy+"surfaces: [transcript]", transcript),
 		catalogPair("preflight-probe-codes-have-actionable-notices", noticeDir+"OS_BELOW_FLOOR.yaml", 1, "OS_BELOW_FLOOR", hiddenCopy, noticeCopy+"surfaces: [preflight]", probes),
 		catalogPair("preflight-notices-are-raised-and-app-scoped", noticeDir+"unused.yaml", 1, "unused", noticeCopy+"surfaces: [preflight]", noticeCopy+"surfaces: [http]", noticeFiles()),
 		catalogPair("egress-failure-codes-have-notices", noticeDir+"provider_unreachable.yaml", 1, "provider_unreachable", hiddenCopy, noticeCopy+"surfaces: [http]", egress),

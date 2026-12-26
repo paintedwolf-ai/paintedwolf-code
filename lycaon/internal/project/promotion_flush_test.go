@@ -14,6 +14,7 @@ import (
 // orderedFiles records the steps of a save on the disk, and fails the one named
 // by failing.
 type orderedFiles struct {
+	diskPromotionFiles
 	f       *promotionCrashFixture
 	steps   *[]string
 	failing string
@@ -157,4 +158,155 @@ func TestDraftStaysWhenItsCopyCannotBeFlushed(t *testing.T) {
 		}
 		f.restart(t)
 	})
+}
+
+func (f *promotionCrashFixture) cancelWithSteps(t *testing.T, reg Registry, failing string, around func(string, bool) error) ([]string, error) {
+	t.Helper()
+	var steps []string
+	engine := NewPromotionEngine(&promotionWrites{Registry: reg, around: func(write string, done bool) error {
+		if !done {
+			steps = append(steps, "record "+write)
+		}
+		return around(write, done)
+	}}, nil)
+	engine.files = orderedFiles{f: f, steps: &steps, failing: failing}
+	_, err := engine.Cancel(t.Context(), f.projectID)
+	return steps, err
+}
+
+func TestCancelFlushesParentFolderBeforeDeletingRow(t *testing.T) {
+	t.Run("installed rollback uses files and flushes before cancel row delete", func(t *testing.T) {
+		f, reg := newPromotionCrashFixture(t)
+		stopPromotionAt(t, f, reg, string(PromotionInstalled), true)
+		steps, err := f.cancelWithSteps(t, f.reopen(t), "", passes)
+		testutil.FailErr(t, "cancel installed promotion", err)
+		want := []string{
+			"record " + writeCancelRequested,
+			"move chosen folder",
+			"move chosen folder",
+			"flush names in parent",
+			"record " + writeCancelCompleted,
+		}
+		if !slices.Equal(steps, want) {
+			t.Fatalf("steps = %q want %q", steps, want)
+		}
+	})
+
+	t.Run("repeated cancel with folders already in place still flushes before deleting row", func(t *testing.T) {
+		f, reg := newPromotionCrashFixture(t)
+		stopPromotionAt(t, f, reg, string(PromotionInstalled), true)
+		// Interrupt after rollback removed stage and flushed, right before CancelPromotion deletes the row.
+		_, err := f.cancelWithSteps(t, f.reopen(t), "", at(writeCancelCompleted, false, crash))
+		if !errors.Is(err, errPromotionCrash) {
+			t.Fatalf("first cancel error = %v want crash", err)
+		}
+		steps, err := f.cancelWithSteps(t, f.reopen(t), "", passes)
+		testutil.FailErr(t, "repeated cancel", err)
+		want := []string{
+			"flush names in parent",
+			"record " + writeCancelCompleted,
+		}
+		if !slices.Equal(steps, want) {
+			t.Fatalf("steps = %q want %q", steps, want)
+		}
+	})
+
+	t.Run("queued cancel with interrupted reservation uses files and flushes before deleting row", func(t *testing.T) {
+		f, reg := newPromotionCrashFixture(t)
+		_, reservation := promotionPaths(f.projectID, f.destination)
+		testutil.FailErr(t, "reserve chosen folder", os.Rename(f.destination, reservation))
+		steps, err := f.cancelWithSteps(t, reg, "", passes)
+		testutil.FailErr(t, "cancel queued with reservation", err)
+		want := []string{
+			"record " + writeCancelRequested,
+			"move chosen folder",
+			"flush names in parent",
+			"flush names in parent",
+			"record " + writeCancelCompleted,
+		}
+		if !slices.Equal(steps, want) {
+			t.Fatalf("steps = %q want %q", steps, want)
+		}
+	})
+}
+
+func TestCancelKeepsCancelRequestWhenFlushFails(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry) *SQLRegistry
+	}{
+		{
+			name: "queued",
+			setup: func(_ *testing.T, _ *promotionCrashFixture, reg *SQLRegistry) *SQLRegistry {
+				return reg
+			},
+		},
+		{
+			name: "staged",
+			setup: func(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry) *SQLRegistry {
+				stopPromotionAt(t, f, reg, string(PromotionStaged), true)
+				return f.reopen(t)
+			},
+		},
+		{
+			name: "installed",
+			setup: func(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry) *SQLRegistry {
+				stopPromotionAt(t, f, reg, string(PromotionInstalled), true)
+				return f.reopen(t)
+			},
+		},
+		{
+			name: "repeated cancel with folders already in place",
+			setup: func(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry) *SQLRegistry {
+				stopPromotionAt(t, f, reg, string(PromotionInstalled), true)
+				_, err := f.cancelWithSteps(t, f.reopen(t), "", at(writeCancelCompleted, false, crash))
+				if !errors.Is(err, errPromotionCrash) {
+					t.Fatalf("first cancel error = %v want crash", err)
+				}
+				return f.reopen(t)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t)
+			reg = tc.setup(t, f, reg)
+			_, err := f.cancelWithSteps(t, reg, "flush names in parent", passes)
+			var stopped *PromotionStepError
+			if !errors.As(err, &stopped) || !errors.Is(err, errFlush) {
+				t.Fatalf("cancel error = %v want PromotionStepError wrapping errFlush", err)
+			}
+			stored, getErr := f.reopen(t).GetPromotion(t.Context(), f.projectID)
+			testutil.FailErr(t, "read promotion after failed cancel flush", getErr)
+			if !stored.CancelRequested || stored.RecoveryCode != PromotionRecoveryStepFailed {
+				t.Fatalf("stored promotion = %#v want cancel_requested=true recovery_code=step_failed", stored)
+			}
+			// Retrying via Run continues the cancel, flushes, and deletes the row.
+			p, runErr := NewPromotionEngine(f.reopen(t), nil).Run(t.Context(), f.projectID)
+			testutil.FailErr(t, "resume cancel after failed flush", runErr)
+			if !p.IsDraft || p.Promotion != nil {
+				t.Fatalf("project after resumed cancel = %#v", p)
+			}
+		})
+	}
+}
+
+func TestRestoreDestinationAfterInterruptedStageUsesFilesAndFlushes(t *testing.T) {
+	f, reg := newPromotionCrashFixture(t)
+	_, reservation := promotionPaths(f.projectID, f.destination)
+	testutil.FailErr(t, "reserve chosen folder", os.Rename(f.destination, reservation))
+
+	_, err := f.run(t, reg, "flush names in parent", passes)
+	var stopped *PromotionStepError
+	if !errors.As(err, &stopped) || !errors.Is(err, errFlush) {
+		t.Fatalf("run error = %v want PromotionStepError wrapping errFlush", err)
+	}
+	if _, statErr := os.Lstat(f.destination); statErr != nil {
+		t.Fatalf("destination should be restored even when flush fails: %v", statErr)
+	}
+	stored, getErr := f.reopen(t).GetPromotion(t.Context(), f.projectID)
+	testutil.FailErr(t, "read queued promotion", getErr)
+	if stored.Phase != PromotionQueued || stored.RecoveryCode != PromotionRecoveryStepFailed {
+		t.Fatalf("stored promotion = %#v want queued/step_failed", stored)
+	}
+	f.restart(t)
 }

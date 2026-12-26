@@ -18,18 +18,24 @@ type transaction struct {
 	outer    bool
 	// saved is how tables were committed before this transaction added to
 	// them. covered are the tables it made or already copied for an undo.
-	// Both are replaced, never changed, so a mark can keep them.
-	saved   map[string]*committed
-	covered map[string]bool
+	// tempFilled are the temporary tables that hold rows from saved data or
+	// connection functions. All three are replaced, never changed, so a mark
+	// can keep them; appends keeps its own rollback log.
+	saved      map[string]*committed
+	covered    map[string]bool
+	tempFilled map[string]bool
+	appends    appended
 }
 type mark struct {
-	saved    map[string]*committed
-	covered  map[string]bool
-	affected int64
-	output   int
-	name     string
-	dirty    bool
-	deps     proof
+	saved      map[string]*committed
+	covered    map[string]bool
+	tempFilled map[string]bool
+	appends    appendMark
+	affected   int64
+	output     int
+	name       string
+	dirty      bool
+	deps       proof
 }
 
 // rollback ends an open transaction, also when the context has ended.
@@ -49,6 +55,7 @@ func (s *session) transact(ctx context.Context, work func(own bool) error) (err 
 		if err := sqlconn.Change(ctx, s.store.c, "BEGIN"); err != nil {
 			return err
 		}
+		s.store.tx.tempFilled = s.connected.tempFilled
 	}
 	if err := s.store.pin(ctx); err != nil {
 		return err
@@ -147,9 +154,13 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		if err := sqlconn.Change(ctx, s.store.c, sql); err != nil {
 			return err
 		}
+		s.connected.tempFilled = s.store.tx.tempFilled
 		s.store.tx = transaction{}
 		s.store.releaseWriter()
 		return nil
+	}
+	if err := s.store.dropStaged(ctx); err != nil {
+		return err
 	}
 	if err := s.store.validateSchema(ctx, "main"); err != nil {
 		return err
@@ -181,6 +192,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 			s.store.generations["main"] = commit.Generation
 			s.result.Commits = append(s.result.Commits, commit)
 			s.result.IncompleteEvidence = s.result.IncompleteEvidence || commit.Partial
+			s.connected.tempFilled = s.store.tx.tempFilled
 			s.store.tx = transaction{}
 			return nil
 		}
@@ -244,16 +256,18 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 	case "SAVEPOINT BEGIN":
 		if outer {
 			tx.outer = true
+			tx.tempFilled = s.connected.tempFilled
 		}
 		saved := proof{}
 		saved.merge(tx.deps)
-		tx.marks = append(tx.marks, mark{saved: tx.saved, covered: tx.covered, affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, output: len(s.pending)})
+		tx.marks = append(tx.marks, mark{saved: tx.saved, covered: tx.covered, tempFilled: tx.tempFilled, appends: tx.appends.snapshot(), affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, output: len(s.pending)})
 	case "SAVEPOINT ROLLBACK":
 		m := tx.marks[index]
 		tx.affected = m.affected
 		s.discard(m.output)
 		tx.dirty = m.dirty
-		tx.saved, tx.covered = m.saved, m.covered
+		tx.saved, tx.covered, tx.tempFilled = m.saved, m.covered, m.tempFilled
+		tx.appends.restore(m.appends)
 		tx.deps = proof{}
 		tx.deps.merge(m.deps)
 		tx.marks = tx.marks[:index+1]
@@ -262,6 +276,7 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 	case "ROLLBACK":
 		s.forget()
 	case "BEGIN":
+		tx.tempFilled = s.connected.tempFilled
 	default:
 		return fmt.Errorf("unsupported control %s", strings.ToLower(p.Control))
 	}

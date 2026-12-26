@@ -680,6 +680,11 @@ UPDATE prompt_submissions
 SET status = 'interrupted', error = 'session stopped while provider work was in flight', completed_at = ?
 WHERE session_id = ? AND status = 'running';
 
+-- name: ReturnPromptSubmission :exec
+UPDATE prompt_submissions
+SET status = 'queued', claim_token = NULL, started_at = NULL
+WHERE id = ? AND status = 'running';
+
 -- name: RequeueRunningUserPromptSubmissions :exec
 UPDATE prompt_submissions
 SET status = 'queued', claim_token = NULL, started_at = NULL,

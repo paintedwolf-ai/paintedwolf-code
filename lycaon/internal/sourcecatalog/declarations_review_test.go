@@ -650,8 +650,8 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 	tx, err := db.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin bulk tx", err)
 	insFile, err := tx.PrepareContext(ctx,
-		`INSERT INTO decl_files(path, revision_key, parser_version, state, error_msg, verified_seq, write_gen)
-		 VALUES(?, 'rev1', 'scale-v1', 'complete', '', 0, 1)`)
+		`INSERT INTO decl_files(path, revision_key, parser_version, state, error_msg, write_gen)
+		 VALUES(?, 'rev1', 'scale-v1', 'complete', '', 1)`)
 	testutil.FailErr(t, "prepare insFile", err)
 	defer func() { _ = insFile.Close() }()
 	insRow, err := tx.PrepareContext(ctx,
@@ -1245,5 +1245,5 @@ func (c *TreeStores) declarationStoreFor(projectID string, root Root) (*declinde
 		return nil, err
 	}
 	root = cleaned[0]
-	return c.declManager().StoreFor(rootKey(projectID, root), projectID, root.ID, root.Path)
+	return c.declManager().StoreFor(context.Background(), rootKey(projectID, root), projectID, root.ID, root.Path)
 }

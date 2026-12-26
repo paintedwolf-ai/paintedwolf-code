@@ -1,4 +1,4 @@
-package wiring
+package workflows
 
 import (
 	"context"

@@ -60,13 +60,14 @@ func (s *Promotion) HandlePromoteProject(w http.ResponseWriter, r *http.Request)
 
 	type result struct {
 		project *project.Project
+		outcome draftPromoteOutcome
 		err     error
 	}
 	done := make(chan result, 1)
 	s.background.Go(ctx, func(ctx context.Context) {
 		defer close(done)
-		p, err := s.runPromotion(ctx, id)
-		done <- result{p, err}
+		p, outcome, err := s.runPromotion(ctx, id)
+		done <- result{p, outcome, err}
 	})
 	var saved result
 	select {
@@ -77,8 +78,12 @@ func (s *Promotion) HandlePromoteProject(w http.ResponseWriter, r *http.Request)
 	switch {
 	case saved.project == nil && saved.err == nil:
 		s.responses.InternalError(w, r, errors.New("project promotion ended without a result"))
-	case saved.err == nil:
+	case saved.err == nil && saved.outcome == draftPromoteCanceled:
+		s.responses.Fail(w, wire.ApiErrorCodePromotionConflict, "the queued save was canceled; save again to start a new save")
+	case saved.err == nil && saved.outcome == draftPromoteSaved:
 		httpio.WriteJSON(w, http.StatusCreated, project.ToAPI(saved.project))
+	case saved.err == nil:
+		s.responses.InternalError(w, r, errors.New("project promotion ended with an unknown outcome"))
 	case errors.Is(saved.err, project.ErrPromotionDestinationNotEmpty):
 		s.responses.Fail(w, wire.ApiErrorCodeFolderNotEmpty, "the folder must be empty — choose an empty folder or create a new one")
 	case saved.project != nil && (errors.Is(saved.err, project.ErrMutationInProgress) || errors.Is(saved.err, project.ErrProjectBusy)):

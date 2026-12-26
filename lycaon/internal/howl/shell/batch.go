@@ -94,11 +94,11 @@ func (b *batch) run(ctx context.Context, s *session) error {
 		}
 		if b.bol && ch == '.' && !b.hasSQL && !b.blockComment && !b.lineComment && b.quote == 0 {
 			b.text.Reset()
-			b.hasSQL, b.first, b.start = true, b.line, 0
 			for {
 				if err := b.push(ch); err != nil {
 					return err
 				}
+				b.sql()
 				if ch == '\n' {
 					break
 				}
@@ -158,12 +158,16 @@ func (b *batch) run(ctx context.Context, s *session) error {
 			if b.blockComment, err = b.take('*'); err != nil {
 				return err
 			}
-			b.hasSQL = b.hasSQL || !b.blockComment
+			if !b.blockComment {
+				b.sql()
+			}
 		case ch == '-':
 			if b.lineComment, err = b.take('-'); err != nil {
 				return err
 			}
-			b.hasSQL = b.hasSQL || !b.lineComment
+			if !b.lineComment {
+				b.sql()
+			}
 		case ch == ';':
 			if err := b.flush(ctx, s, true); err != nil {
 				return err

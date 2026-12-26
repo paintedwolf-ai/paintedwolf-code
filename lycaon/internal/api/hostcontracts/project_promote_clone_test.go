@@ -309,6 +309,63 @@ func TestTryRunAndRecoverContinueCanceledPromotionInsteadOfSaving(t *testing.T) 
 	}
 }
 
+func TestCanceledPromotionOnBusyProjectNeverReportsWaitingForAndShowsReason(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+	ctx := t.Context()
+	p, dest := queuePromotion(t, srv, reg)
+	promotion := srv.Admin.Project.Promotion
+
+	// Advance to installed, then modify the installed copy so cancel stops with a reason.
+	promotion.Registry = writeHookRegistry{Registry: reg, before: func(at string) error {
+		if at == string(project.PromotionCommitted) {
+			return sql.ErrConnDone
+		}
+		return nil
+	}}
+	if err := promotion.RecoverPromotions(ctx); !errors.Is(err, sql.ErrConnDone) {
+		t.Fatalf("advance to installed error = %v want ErrConnDone", err)
+	}
+	promotion.Registry = reg
+	testutil.FailErr(t, "write file into installed copy", os.WriteFile(filepath.Join(dest, "theirs.txt"), []byte("keep"), 0o600))
+	if _, err := promotion.PromotionEngine().Cancel(ctx, p.ID); err == nil {
+		t.Fatal("cancel accepted changed copy")
+	}
+
+	// Hold an active runtime so the project is busy.
+	release, err := promotion.MutationGate.BeginRuntime(p.ID)
+	testutil.FailErr(t, "begin active runtime", err)
+	defer release()
+
+	// Running TryRunPromotion while busy must not mark the canceled promotion as waiting
+	// and must keep its stop reason visible.
+	promotion.TryRunPromotion(ctx, p.ID)
+	testutil.FailErr(t, "wait for background", srv.WaitForBackground(ctx))
+
+	got := readProject(t, srv, p.ID)
+	if got.Promotion == nil {
+		t.Fatal("expected canceled promotion to remain while modified copy exists")
+	}
+	if got.Promotion.WaitingFor != "" {
+		t.Fatalf("waiting_for = %q want empty for canceled promotion on busy project", got.Promotion.WaitingFor)
+	}
+	if got.Promotion.RecoveryCode != string(project.PromotionRecoveryStepFailed) {
+		t.Fatalf("recovery_code = %q want %q", got.Promotion.RecoveryCode, project.PromotionRecoveryStepFailed)
+	}
+	if got.LeftoverDraftPath == "" {
+		t.Fatal("expected leftover_draft_path to name preserved copy")
+	}
+
+	// Clearing the preserved copy lets TryRunPromotion finish the cancel even while busy.
+	testutil.FailErr(t, "remove named prepared copy", os.RemoveAll(got.LeftoverDraftPath))
+	promotion.TryRunPromotion(ctx, p.ID)
+	testutil.FailErr(t, "wait for background", srv.WaitForBackground(ctx))
+	after := readProject(t, srv, p.ID)
+	if !after.IsDraft || after.Promotion != nil || after.LeftoverDraftPath != "" {
+		t.Fatalf("project after cancel on busy project = %#v want canceled draft", after)
+	}
+}
+
 // writeHookRegistry calls before ahead of every durable promotion write; an
 // error it returns is that write's failure.
 type writeHookRegistry struct {
@@ -454,5 +511,54 @@ func TestSaveThatEndedOnAStoreFailureCanBeRetriedOrCanceled(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestRepeatedSaveFinishesPendingCancelWithConflict(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+	p, err := reg.Create(t.Context(), project.CreateParams{Draft: true})
+	testutil.FailErr(t, "create draft", err)
+	testutil.FailErr(t, "write draft", os.WriteFile(filepath.Join(p.Roots[0].Path, "idea.txt"), []byte("keep"), 0o600))
+	destination := t.TempDir()
+
+	// Create a queued promotion and simulate a prepared copy with a foreign file
+	// so DELETE /promotion stops with cancel_requested=true.
+	promo, err := srv.Admin.Project.Promotion.PromotionEngine().Create(t.Context(), p.ID, destination, false)
+	testutil.FailErr(t, "create promotion", err)
+	testutil.FailErr(t, "create prepared copy", os.MkdirAll(promo.StagePath, 0o700))
+	testutil.FailErr(t, "write foreign file", os.WriteFile(filepath.Join(promo.StagePath, "foreign.txt"), []byte("user"), 0o600))
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+p.ID+"/promotion", nil))
+	if w.Code == http.StatusNoContent {
+		t.Fatalf("cancel status = %d want stop on changed copy", w.Code)
+	}
+	stored, err := reg.GetPromotion(t.Context(), p.ID)
+	testutil.FailErr(t, "read pending promotion", err)
+	if !stored.CancelRequested {
+		t.Fatalf("promotion after stopped cancel = %#v want pending cancel", stored)
+	}
+
+	// Move the changed copy aside, then send the same save request.
+	testutil.FailErr(t, "move changed copy aside", os.Rename(promo.StagePath, filepath.Join(t.TempDir(), "aside")))
+	if code := requestPromotion(t.Context(), srv, p.ID, destination); code != http.StatusConflict {
+		t.Fatalf("repeated save during pending cancel status = %d want 409 Conflict", code)
+	}
+	afterCancel := readProject(t, srv, p.ID)
+	if !afterCancel.IsDraft || afterCancel.Promotion != nil {
+		t.Fatalf("project after finished cancel = draft:%t promo:%#v want draft with no row", afterCancel.IsDraft, afterCancel.Promotion)
+	}
+
+	// A second save request now succeeds.
+	if code := requestPromotion(t.Context(), srv, p.ID, destination); code != http.StatusCreated {
+		t.Fatalf("second save status = %d want 201 Created", code)
+	}
+	saved := readProject(t, srv, p.ID)
+	if saved.IsDraft || saved.Promotion != nil {
+		t.Fatalf("project after second save = draft:%t promo:%#v want saved", saved.IsDraft, saved.Promotion)
+	}
+	if got, readErr := os.ReadFile(filepath.Join(destination, "idea.txt")); readErr != nil || string(got) != "keep" {
+		t.Fatalf("installed idea.txt = %q err=%v", got, readErr)
 	}
 }

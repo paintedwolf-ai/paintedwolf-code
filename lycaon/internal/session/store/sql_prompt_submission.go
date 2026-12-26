@@ -2,11 +2,14 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
 // PutPromptSubmission inserts or replays one admission receipt.
@@ -101,6 +104,27 @@ func (sub *sqlSubmissions) GetPromptSubmission(ctx context.Context, id string) (
 	return sub.core.promptSubmissionFromRow(ctx, row)
 }
 
+// OpenedReceipts lists the waiting receipts an interrupted turn or a stored
+// message opened with, in its order, the given one among them. A receipt that
+// opened nothing yet has none.
+func (sub *sqlSubmissions) OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error) {
+	pending, err := sub.core.queries.ListPendingPromptOpenings(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list what the pending prompts opened: %w", err)
+	}
+	at := slices.IndexFunc(pending, func(row db.ListPendingPromptOpeningsRow) bool { return row.ID == submissionID })
+	if at < 0 || pending[at].Opening == "" {
+		return nil, nil
+	}
+	var receipts []string
+	for _, row := range pending {
+		if row.Opening == pending[at].Opening && row.Status == string(PromptSubmissionQueued) {
+			receipts = append(receipts, row.ID)
+		}
+	}
+	return receipts, nil
+}
+
 func (sub *sqlSubmissions) ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]PromptSubmission, error) {
 	rows, err := sub.core.queries.ListQueuedUserPromptSubmissionsBySession(ctx, sessionID)
 	if err != nil {
@@ -188,6 +212,22 @@ func claimPromptSubmissionsSQL(ctx context.Context, s *sqlCore, ids []string) ([
 	if len(ids) == 0 {
 		return []PromptSubmission{}, true, nil
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, false, fmt.Errorf("begin prompt submission claims: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	claimed, all, err := claimPromptSubmissionsTx(ctx, s, tx, ids)
+	if err != nil || !all {
+		return nil, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, false, fmt.Errorf("commit prompt submission claims: %w", err)
+	}
+	return claimed, true, nil
+}
+
+func claimPromptSubmissionsTx(ctx context.Context, s *sqlCore, tx *sql.Tx, ids []string) ([]PromptSubmission, bool, error) {
 	seen := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
 		if id == "" {
@@ -198,11 +238,6 @@ func claimPromptSubmissionsSQL(ctx context.Context, s *sqlCore, ids []string) ([
 		}
 		seen[id] = struct{}{}
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, false, fmt.Errorf("begin prompt submission claims: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
 	queries := s.queries.WithTx(tx)
 	out := make([]PromptSubmission, 0, len(ids))
 	for _, id := range ids {
@@ -227,10 +262,25 @@ func claimPromptSubmissionsSQL(ctx context.Context, s *sqlCore, ids []string) ([
 		}
 		out = append(out, *converted)
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, false, fmt.Errorf("commit prompt submission claims: %w", err)
-	}
 	return out, true, nil
+}
+
+// SettleSentPromptsTx completes the receipts of prompts whose message tx stores
+// inside the running turn.
+func (sub *sqlSubmissions) SettleSentPromptsTx(ctx context.Context, tx *sql.Tx, ids []string) error {
+	claimed, all, err := claimPromptSubmissionsTx(ctx, sub.core, tx, ids)
+	if err != nil {
+		return err
+	}
+	if !all {
+		return fmt.Errorf("the receipts of a sent prompt are no longer claimable")
+	}
+	for _, row := range claimed {
+		if err := finishPromptSubmission(ctx, sub.core.queries.WithTx(tx), row.ID, row.ClaimToken, PromptSubmissionComplete, "", PromptSubmissionFailure{}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // FinishPromptSubmission closes a matching fenced claim.
@@ -238,7 +288,11 @@ func (sub *sqlSubmissions) FinishPromptSubmission(ctx context.Context, id, claim
 	if status != PromptSubmissionComplete && status != PromptSubmissionFailed && status != PromptSubmissionInterrupted {
 		return fmt.Errorf("invalid terminal prompt submission status %q", status)
 	}
-	rows, err := sub.core.queries.FinishPromptSubmission(ctx, db.FinishPromptSubmissionParams{
+	return finishPromptSubmission(ctx, sub.core.queries, id, claimToken, status, resultJSON, failure)
+}
+
+func finishPromptSubmission(ctx context.Context, queries *db.Queries, id, claimToken string, status PromptSubmissionStatus, resultJSON string, failure PromptSubmissionFailure) error {
+	rows, err := queries.FinishPromptSubmission(ctx, db.FinishPromptSubmissionParams{
 		Status: string(status), ResultJson: db.NullString(resultJSON),
 		Error: failure.Message, ErrorCode: failure.Code,
 		CompletedAt: db.NullString(time.Now().UTC().Format(time.RFC3339Nano)),
@@ -315,8 +369,20 @@ func (sub *sqlSubmissions) CancelQueuedPromptSubmissions(ctx context.Context, id
 			return fmt.Errorf("cancel queued prompt submission %s: %w", id, err)
 		}
 	}
+	if err := interruptCanceledTurns(ctx, queries); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit queued prompt cancellations: %w", err)
+	}
+	return nil
+}
+
+// interruptCanceledTurns ends the interrupted turns whose prompts were canceled
+// in the same transaction, so none of them reads as work still to come.
+func interruptCanceledTurns(ctx context.Context, queries *db.Queries) error {
+	if err := queries.InterruptTurnsOfCanceledSubmissions(ctx, timelayout.Format(time.Now().UTC())); err != nil {
+		return fmt.Errorf("end the turns of canceled prompts: %w", err)
 	}
 	return nil
 }

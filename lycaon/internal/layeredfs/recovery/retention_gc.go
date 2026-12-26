@@ -72,13 +72,10 @@ func commitCheckpointRetention(_ context.Context, c *Coordinator, workerID, chec
 	if err := injectFault(c, PhasePublication, "on_retention_commit"); err != nil {
 		return err
 	}
-	var gitLease string
 	if c.cfg.GitStore != nil && len(gitObjects) > 0 {
-		lid, err := c.cfg.GitStore.RetainForCheckpoint(checkpointID, gitObjects)
-		if err != nil {
+		if _, err := c.cfg.GitStore.RetainForCheckpoint(checkpointID, gitObjects); err != nil {
 			return err
 		}
-		gitLease = lid
 	}
 	cpIDs := append([]string{checkpointID}, parentCheckpoints...)
 	claim := RetentionClaim{
@@ -90,7 +87,6 @@ func commitCheckpointRetention(_ context.Context, c *Coordinator, workerID, chec
 		CheckpointIDs: cpIDs,
 		Blobs:         append([]string(nil), blobs...),
 		GitObjects:    append([]string(nil), gitObjects...),
-		GitLeaseID:    gitLease,
 		CreatedAt:     time.Now().UTC(),
 	}
 	if err := c.AcquireClaim(claim); err != nil {
@@ -125,17 +121,18 @@ func acquireClaim(c *Coordinator, claim RetentionClaim) error {
 	return writeAtomicJSON(c, c.retentionDir, claim.ClaimID+".json", claim)
 }
 
-// ReleaseClaim removes a settled retention claim and releases its Git store lease if held.
+// ReleaseClaim removes a settled retention claim and releases any stacked-child Git lease it holds.
+// Checkpoint Git leases live as long as their checkpoint and are reconciled when checkpoints are removed.
 func (c *Coordinator) ReleaseClaim(claimID string) error {
 	return releaseClaim(c, claimID)
 }
 
 func releaseClaim(c *Coordinator, claimID string) error {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	p := filepath.Join(c.retentionDir, claimID+".json")
 	raw, err := os.ReadFile(p)
 	if err != nil {
-		c.mu.Unlock()
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
@@ -143,18 +140,55 @@ func releaseClaim(c *Coordinator, claimID string) error {
 	}
 	var claim RetentionClaim
 	if dErr := decodeVersionedJSON(raw, &claim); dErr != nil {
-		c.mu.Unlock()
 		return dErr
 	}
+	if c.cfg.GitStore != nil {
+		switch claim.Kind {
+		case ClaimStackedChild:
+			if claim.HolderID != "" && len(claim.CheckpointIDs) > 0 && claim.CheckpointIDs[0] != "" {
+				if lErr := c.cfg.GitStore.ReleaseStackedChildLease(claim.HolderID, claim.CheckpointIDs[0]); lErr != nil {
+					return lErr
+				}
+			}
+		case ClaimCheckpoint, ClaimActiveView, ClaimPromotion, ClaimUnresolvedSettlement:
+		}
+	}
 	if rErr := os.Remove(p); rErr != nil && !errors.Is(rErr, fs.ErrNotExist) {
-		c.mu.Unlock()
 		return rErr
 	}
-	c.mu.Unlock()
-	if claim.GitLeaseID != "" && c.cfg.GitStore != nil {
-		_ = c.cfg.GitStore.ReleaseLease(claim.GitLeaseID)
-	}
 	return nil
+}
+
+// reconcileOrphanedCheckpointLeases releases persisted checkpoint Git leases whose checkpoint no
+// longer exists (and deduplicates any extra leases for a live checkpoint). It fails closed
+// without releasing anything if claims, checkpoints, or any lease file cannot be read.
+func reconcileOrphanedCheckpointLeases(c *Coordinator) error {
+	if c.cfg.GitStore == nil || c.cfg.CheckpointStore == nil {
+		return nil
+	}
+	stored, err := c.cfg.CheckpointStore.CheckpointIDs()
+	if err != nil {
+		return fmt.Errorf("reconcile checkpoint leases: list checkpoints: %w", err)
+	}
+	claims, err := c.ListClaims()
+	if err != nil {
+		return fmt.Errorf("reconcile checkpoint leases: list claims: %w", err)
+	}
+	heldCheckpoints := make(map[string]bool, len(stored))
+	for _, id := range stored {
+		heldCheckpoints[id] = true
+	}
+	for _, cl := range claims {
+		if cl.Kind == ClaimCheckpoint && cl.HolderID != "" {
+			heldCheckpoints[cl.HolderID] = true
+		}
+		for _, cpID := range cl.CheckpointIDs {
+			heldCheckpoints[cpID] = true
+		}
+	}
+	return c.cfg.GitStore.ReleaseOrphanedCheckpointLeases(func(checkpointID string) (bool, error) {
+		return heldCheckpoints[checkpointID], nil
+	})
 }
 
 // ListClaims returns all active retention claims.

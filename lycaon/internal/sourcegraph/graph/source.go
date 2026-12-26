@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -357,6 +358,10 @@ func (s *Source) list(ctx context.Context) error {
 		return err
 	}
 	s.inventoryDigest = digest
+	// A wider scan can supply files that an incomplete path lookup missed.
+	maps.DeleteFunc(s.paths, func(_ string, subset *Source) bool {
+		return subset.partial && len(subset.inventory) == 0
+	})
 	s.loaded = true
 	return nil
 }

@@ -263,6 +263,17 @@ describe.each(["refresh", "reconnect"] as const)("after a %s", (interruption) =>
             await press(first.open ? panel.resumed : steps.at(-1)!);
             if (first.open) expect(askedFor(sent), at).toEqual({ operation_id: sent[0]!.operation_id, step: "check" });
           }
+        } else if (first?.open) {
+          // An open request stays across reconnects and cannot be dismissed;
+          // the new client checks its receipt directly.
+          expect(shown("Dismiss"), at).toBe(false);
+          expect(shown("Dismiss review"), at).toBe(false);
+          waits.release(end);
+          await settled();
+          if (first.open) {
+            await press(panel.resumed);
+            expect(askedFor(sent), at).toEqual({ operation_id: sent[0]!.operation_id, step: "check" });
+          }
         } else {
           newer = true;
           await panel.clear();

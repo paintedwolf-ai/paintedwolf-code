@@ -1,4 +1,4 @@
-package migrations
+package grantrewrite
 
 import (
 	"bytes"
@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-func rewriteCapabilityDeltaJSON(raw []byte) (map[string]any, bool, error) {
+func CapabilityDeltaJSON(raw []byte) (map[string]any, bool, error) {
 	var m map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -342,7 +342,7 @@ func rewriteCapabilityOptionMap(opt map[string]any) (bool, error) {
 	return changed, nil
 }
 
-func rewriteCapabilityOptionJSON(raw []byte) ([]byte, bool, error) {
+func CapabilityOptionJSON(raw []byte) ([]byte, bool, error) {
 	var opt map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -357,7 +357,7 @@ func rewriteCapabilityOptionJSON(raw []byte) ([]byte, bool, error) {
 	return enc, true, err
 }
 
-func rewriteCapabilityCheckpointPayloadJSON(raw []byte) ([]byte, bool, error) {
+func CapabilityCheckpointPayloadJSON(raw []byte) ([]byte, bool, error) {
 	var payload map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -390,7 +390,7 @@ func rewriteCapabilityCheckpointPayloadJSON(raw []byte) ([]byte, bool, error) {
 	return enc, true, err
 }
 
-func rewriteCapabilityNativeAuthorityBody(body string) (string, string, bool, error) {
+func CapabilityNativeAuthorityBody(body string) (string, string, bool, error) {
 	val, err := decodeNativeAuthorityEnvelope(body)
 	if err != nil {
 		return "", "", false, err

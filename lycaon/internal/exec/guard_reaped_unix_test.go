@@ -160,14 +160,6 @@ func (f *fakeProcessTable) ops() guardOps {
 				defer f.mu.Unlock()
 				return f.signal(inc, sig)
 			},
-			signalSessionMember: func(inc osprocess.Incarnation, sid int, sig syscall.Signal) error {
-				f.mu.Lock()
-				defer f.mu.Unlock()
-				if p := f.live(inc.PID); p == nil || p.sid != sid {
-					return syscall.ESRCH
-				}
-				return f.signal(inc, sig)
-			},
 			signalGroup: func(inc osprocess.Incarnation, sig syscall.Signal) error {
 				f.mu.Lock()
 				defer f.mu.Unlock()
@@ -305,6 +297,10 @@ func TestSweepOfAReapedSession(t *testing.T) {
 		{name: "a listed process left the session", arrange: func(table *fakeProcessTable, _ *fakeProcess) []*fakeProcess {
 			table.stray = []int{300}
 			return []*fakeProcess{table.add(300, otherSession)}
+		}},
+		{name: "a known member moved to a new session after listing", arrange: func(_ *fakeProcessTable, member *fakeProcess) []*fakeProcess {
+			member.sid = otherSession
+			return nil
 		}},
 		{name: "a known member's PID was reused", arrange: func(table *fakeProcessTable, member *fakeProcess) []*fakeProcess {
 			member.state = osprocess.StateExited
@@ -554,4 +550,150 @@ func TestOverlappingKillAndReleaseShareOneSweep(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestGuardAndRelaySignalKnownMemberAfterSessionChange(t *testing.T) {
+	t.Run("guard snapshot then setsid before kill", func(t *testing.T) {
+		table := &fakeProcessTable{}
+		leader := table.add(fakeSession, fakeSession)
+		member := table.add(101, fakeSession)
+		reused := &fakeProcess{inc: osprocess.Incarnation{PID: 102, Start: 999}, sid: otherSession, state: osprocess.StateRunning}
+		table.procs = append(table.procs, reused)
+
+		g, untracked := newFakeGuard(table)
+		g.snapshotBeforeReap()
+		// Member calls setsid after listing; stale entry shares reused's PID with an older start time.
+		member.sid = member.inc.PID
+		g.snapshot = appendIncarnation(g.snapshot, osprocess.Incarnation{PID: reused.inc.PID, Start: reused.inc.Start - 1})
+
+		leader.state = osprocess.StateExited
+		g.reaped = true
+		g.kill(nil)
+		g.release()
+
+		if g.unresolved {
+			t.Fatal("guard left session unresolved after known member moved sessions")
+		}
+		requireCleaned(t, table, []*fakeProcess{reused}, true, untracked())
+	})
+
+	t.Run("supervised relay after member leaves session", func(t *testing.T) {
+		table := &fakeProcessTable{}
+		table.add(fakeSession, fakeSession)
+		member := table.add(101, fakeSession)
+		reused := &fakeProcess{inc: osprocess.Incarnation{PID: 102, Start: 999}, sid: otherSession, state: osprocess.StateRunning}
+		table.procs = append(table.procs, reused)
+
+		g, _ := newFakeGuard(table)
+		g.supervised = true
+		baseInspect := g.ops.inspectSessionMember
+		g.ops.inspectSessionMember = func(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
+			inc, status := baseInspect(pid, sid)
+			if pid == member.inc.PID && status == osprocess.SessionMemberVerified {
+				member.sid = member.inc.PID
+			}
+			return inc, status
+		}
+
+		if !g.relay(nil, syscall.SIGTERM) {
+			t.Fatal("relay did not deliver SIGTERM to known member that left the session")
+		}
+		if !slices.Contains(member.signals, syscall.SIGTERM) {
+			t.Fatalf("member signals = %v, want SIGTERM", member.signals)
+		}
+		if len(reused.signals) != 0 {
+			t.Fatalf("unrelated process received %v", reused.signals)
+		}
+	})
+}
+
+func TestReaperEndsKnownMemberAfterSessionChangeBeforeRemovingDirs(t *testing.T) {
+	t.Run("discovered member leaves session after listing", func(t *testing.T) {
+		table := &fakeProcessTable{}
+		leader := table.add(fakeSession, fakeSession)
+		member := table.add(101, fakeSession)
+		scratch := filepath.Join(t.TempDir(), "scratch")
+		testutil.FailErr(t, "create scratch", os.Mkdir(scratch, 0o700))
+
+		ops := table.ops()
+		baseInspect := ops.inspectSessionMember
+		ops.inspectSessionMember = func(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
+			inc, status := baseInspect(pid, sid)
+			if pid == member.inc.PID && status == osprocess.SessionMemberVerified {
+				member.sid = member.inc.PID
+			}
+			return inc, status
+		}
+		var dirPresentWhileMemberAlive bool
+		var exitedAfterKill bool
+		baseSignal := ops.signalProcess
+		ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+			if inc == member.inc && sig == syscall.SIGKILL {
+				member.signals = append(member.signals, sig)
+				exitedAfterKill = true
+				return nil
+			}
+			return baseSignal(inc, sig)
+		}
+		baseAlive := ops.incarnationAlive
+		ops.incarnationAlive = func(inc osprocess.Incarnation) bool {
+			if inc == member.inc && exitedAfterKill && member.state != osprocess.StateExited {
+				if _, err := os.Stat(scratch); err == nil {
+					dirPresentWhileMemberAlive = true
+				}
+				member.state = osprocess.StateExited
+				return true
+			}
+			return baseAlive(inc)
+		}
+
+		reapWithOps(strings.NewReader(fmt.Sprintf("+g%d\n+d%s\n", fakeSession, scratch)), reaperOps{
+			processTable:    ops.processTable,
+			stopPoll:        ops.stopPoll,
+			markedProcesses: func(string) ([]osprocess.Incarnation, error) { return nil, nil },
+		})
+
+		if leader.state != osprocess.StateExited || member.state != osprocess.StateExited {
+			t.Fatalf("leader state = %v, member state = %v, want both exited", leader.state, member.state)
+		}
+		if !dirPresentWhileMemberAlive {
+			t.Fatal("directory was not confirmed present while killed member was still draining")
+		}
+		if _, err := os.Stat(scratch); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("scratch directory stat = %v, want removed after member exited", err)
+		}
+	})
+
+	t.Run("transferred member in new session ends and reused PID is spared", func(t *testing.T) {
+		table := &fakeProcessTable{}
+		member := table.add(101, 101)
+		reused := &fakeProcess{inc: osprocess.Incarnation{PID: 102, Start: 999}, sid: otherSession, state: osprocess.StateRunning}
+		table.procs = append(table.procs, reused)
+		scratch := filepath.Join(t.TempDir(), "scratch")
+		testutil.FailErr(t, "create scratch", os.Mkdir(scratch, 0o700))
+
+		ops := table.ops()
+		input := strings.Join([]string{
+			fmt.Sprintf("+g%d:%d\n", fakeSession, fakeSession),
+			fmt.Sprintf("+m%d:%d:%d\n", fakeSession, member.inc.PID, member.inc.Start),
+			fmt.Sprintf("+m%d:%d:%d\n", fakeSession, reused.inc.PID, reused.inc.Start-1),
+			fmt.Sprintf("-g%d\n", fakeSession),
+			"+d" + scratch + "\n",
+		}, "")
+		reapWithOps(strings.NewReader(input), reaperOps{
+			processTable:    ops.processTable,
+			stopPoll:        ops.stopPoll,
+			markedProcesses: func(string) ([]osprocess.Incarnation, error) { return nil, nil },
+		})
+
+		if member.state != osprocess.StateExited {
+			t.Fatalf("member state = %v, want exited", member.state)
+		}
+		if len(reused.signals) != 0 || reused.state != osprocess.StateRunning {
+			t.Fatalf("reused PID process got signals %v and state %v, want untouched", reused.signals, reused.state)
+		}
+		if _, err := os.Stat(scratch); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("scratch directory stat = %v, want removed", err)
+		}
+	})
 }

@@ -105,7 +105,7 @@ func TestLaneIsKeptForCorrectionsAndSwitchedOnLandingAndRejection(t *testing.T) 
 	f := newLaneFixture(t)
 	first, err := f.admit(t, workerlane.Facts{Write: true})
 	testutil.FailErr(t, "first round", err)
-	if first.Generation != 1 || first.Action != workerlane.ActionPrepare || f.ws.created[0].viewID != f.workerID+".1" {
+	if first.Generation != 1 || first.Action != workerlane.ActionPrepare || f.ws.created[0].viewID != filepath.Base(first.Root) {
 		t.Fatalf("first binding = %+v, created %+v", first, f.ws.created)
 	}
 	kept, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true})

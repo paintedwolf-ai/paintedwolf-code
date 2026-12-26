@@ -1,4 +1,4 @@
-package worker
+package taskbrief
 
 import (
 	"strings"
@@ -7,7 +7,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func enqueueScope(projectID string, task *api.WorkerTask) project.ProjectScope {
+func EnqueueScope(projectID string, task *api.WorkerTask) project.ProjectScope {
 	if task == nil {
 		return project.ProjectScope{}
 	}

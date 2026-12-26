@@ -44,21 +44,25 @@ func (r *Reviews) Reconcile(ctx context.Context, id, digest string, observe Obse
 		if len(item.JournalIDs) != len(item.Bases) {
 			return Review{}, corrupt("invalid publication references")
 		}
-		var results []FileResult
+		results := make([]FileResult, len(item.JournalIDs))
 		seen := map[string]bool{}
-		for _, journal := range item.JournalIDs {
+		for i, journal := range item.JournalIDs {
 			if journal == "" || seen[journal] {
 				return Review{}, corrupt("invalid publication references")
 			}
 			seen[journal] = true
+			if len(item.Results) == len(item.Bases) && (item.Results[i] == FileSaved || item.Results[i] == FileNotSaved) {
+				results[i] = item.Results[i]
+				continue
+			}
 			yes, settled := observe(ctx, journal)
 			switch {
 			case !settled:
-				results = append(results, FileUnknown)
+				results[i] = FileUnknown
 			case yes:
-				results = append(results, FileSaved)
+				results[i] = FileSaved
 			default:
-				results = append(results, FileNotSaved)
+				results[i] = FileNotSaved
 			}
 		}
 		if !item.publish(results) {

@@ -1,4 +1,4 @@
-package wiring
+package workflows
 
 import (
 	"context"
@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 // hostStore is a place the host's condition readers read from, with a way to
@@ -55,7 +56,7 @@ func blockFolder(dirs ...string) func(*testing.T) func() {
 }
 
 // hideTables renames every table of the host's database.
-func hideTables(h *Harness) func(*testing.T) func() {
+func hideTables(h *wiring.Harness) func(*testing.T) func() {
 	return func(t *testing.T) func() {
 		ctx := context.WithoutCancel(t.Context())
 		tables := tableNames(ctx, t, h)
@@ -81,7 +82,7 @@ func hideTables(h *Harness) func(*testing.T) func() {
 	}
 }
 
-func tableNames(ctx context.Context, t *testing.T, h *Harness) []string {
+func tableNames(ctx context.Context, t *testing.T, h *wiring.Harness) []string {
 	t.Helper()
 	rows, err := h.DB.QueryContext(ctx, `SELECT name FROM pragma_table_list WHERE schema='main' AND type='table' AND name NOT LIKE 'sqlite_%'`)
 	testutil.FailErr(t, "list tables", err)
@@ -99,7 +100,7 @@ func tableNames(ctx context.Context, t *testing.T, h *Harness) []string {
 // conditionProbe asks one condition through the registry and through a deny
 // rule of each polarity, in the host's rule engine and in a project's rules.
 type conditionProbe struct {
-	h    *Harness
+	h    *wiring.Harness
 	id   string
 	deny rules.RuleAction
 }
@@ -131,7 +132,7 @@ func (p conditionProbe) refuses(t *testing.T, eval rules.EvalContext, holds bool
 // answer the intact source would not have given, and never lets a call past a
 // deny rule that asks for it either way.
 func TestFailedHostReadsNeverAnswerACondition(t *testing.T) {
-	h := BuildForTest(t, WithoutCoordinatorLoop())
+	h := wiring.BuildForTest(t, wiring.WithoutCoordinatorLoop())
 	dir := h.ProjectDir(t, "condition-reads")
 	eval := seedConditionSources(t, h, dir)
 	var deny rules.RuleAction
@@ -207,7 +208,7 @@ func TestFailedHostReadsNeverAnswerACondition(t *testing.T) {
 // While the run cannot be read, no guard that asks about its phase lets a
 // completion or a dispatch through.
 func TestUnreadableRunOpensNoGuard(t *testing.T) {
-	h := BuildForTest(t, WithoutCoordinatorLoop())
+	h := wiring.BuildForTest(t, wiring.WithoutCoordinatorLoop())
 	eval := seedConditionSources(t, h, h.ProjectDir(t, "guard-reads"))
 	sess, err := store.NewSQL(h.DB).Sessions.Get(t.Context(), eval.SessionID)
 	testutil.FailErr(t, "read session", err)
@@ -276,7 +277,7 @@ func declaredConditions(registry *conditions.ConditionRegistry) map[string][]str
 // seedConditionSources gives a session a plan, a run whose phase waits on a
 // scan, that phase's report, and a landed change with its finished scan, so that every condition
 // goes as far as the source it reads.
-func seedConditionSources(t *testing.T, h *Harness, dir string) rules.EvalContext {
+func seedConditionSources(t *testing.T, h *wiring.Harness, dir string) rules.EvalContext {
 	t.Helper()
 	ctx := h.OwnerCtx(t, t.Context())
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureVet}, dir)

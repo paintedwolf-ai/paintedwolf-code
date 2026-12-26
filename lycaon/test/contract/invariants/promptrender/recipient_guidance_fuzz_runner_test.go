@@ -44,7 +44,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
-	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -1324,7 +1324,7 @@ func runWorkerInjectTwoTurnFuzzCheck(
 					Attachments: atts,
 				})
 			case "worker-task-preamble":
-				out, rErr = worker.RenderWorkerTaskPreamble(ctx, bundle.injRender, auth.Reader, sessID, "", []string{"internal/**"}, &api.TaskScope{Mode: mode, Paths: []string{"internal/a/**"}})
+				out, rErr = taskbrief.RenderPreamble(ctx, bundle.injRender, auth.Reader, sessID, "", []string{"internal/**"}, &api.TaskScope{Mode: mode, Paths: []string{"internal/a/**"}})
 			default:
 				return "", nil
 			}

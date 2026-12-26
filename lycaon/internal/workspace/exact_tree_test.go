@@ -1,7 +1,9 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -23,7 +25,9 @@ func TestCopyTreeExactPreservesManifest(t *testing.T) {
 
 	wantHash, err := TreeSHA256(ctx, source)
 	testutil.FailErr(t, "hash source", err)
-	testutil.FailErr(t, "copy exact tree", CopyTreeExact(ctx, source, destination))
+	plan, rootMode, _, err := PlanTreeExact(ctx, source)
+	testutil.FailErr(t, "plan exact tree", err)
+	testutil.FailErr(t, "copy exact tree", CopyTreeExact(ctx, source, destination, plan, rootMode, nil))
 	gotHash, err := TreeSHA256(ctx, destination)
 	testutil.FailErr(t, "hash destination", err)
 	if gotHash != wantHash {
@@ -77,5 +81,76 @@ func TestFlushTreeReachesEveryEntryAndLeavesItAsItIs(t *testing.T) {
 	testutil.FailErr(t, "make one entry unreadable", os.Chmod(object, 0))
 	if err := FlushTree(t.Context(), root); err == nil {
 		t.Fatal("an entry that could not be flushed went unsaid")
+	}
+}
+
+func TestCopyTreeExactErrorPreservesFilesPlacedInDestination(t *testing.T) {
+	parent := t.TempDir()
+	source := filepath.Join(parent, "source")
+	destination := filepath.Join(parent, "destination")
+	testutil.FailErr(t, "create source", os.Mkdir(source, 0o700))
+	testutil.FailErr(t, "write large file", os.WriteFile(filepath.Join(source, "large.bin"), bytes.Repeat([]byte("x"), 64*1024), 0o600))
+
+	errStop := errors.New("stop mid-copy")
+	theirs := filepath.Join(destination, "theirs.txt")
+	plan, rootMode, _, err := PlanTreeExact(t.Context(), source)
+	testutil.FailErr(t, "plan exact tree", err)
+	err = CopyTreeExact(t.Context(), source, destination, plan, rootMode, &CopyTreeRecorder{
+		AfterChunk: func(_ string, _ int64) error {
+			if writeErr := os.WriteFile(theirs, []byte("keep"), 0o600); writeErr != nil {
+				return writeErr
+			}
+			return errStop
+		},
+	})
+	if !errors.Is(err, errStop) {
+		t.Fatalf("copy error = %v want errStop", err)
+	}
+	if got, readErr := os.ReadFile(theirs); readErr != nil || string(got) != "keep" {
+		t.Fatalf("file placed in destination during failed copy = %q err=%v", got, readErr)
+	}
+}
+
+func TestCopyTreeExactEmptyPlanDoesNotRewalkSource(t *testing.T) {
+	parent := t.TempDir()
+	source := filepath.Join(parent, "source")
+	destination := filepath.Join(parent, "destination")
+	testutil.FailErr(t, "create source", os.Mkdir(source, 0o700))
+	plan, rootMode, _, err := PlanTreeExact(t.Context(), source)
+	testutil.FailErr(t, "plan empty source", err)
+	testutil.FailErr(t, "write late file", os.WriteFile(filepath.Join(source, "late.txt"), []byte("unplanned"), 0o600))
+
+	testutil.FailErr(t, "copy empty plan", CopyTreeExact(t.Context(), source, destination, plan, rootMode, nil))
+	if _, statErr := os.Lstat(filepath.Join(destination, "late.txt")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("unplanned file was copied for empty plan: %v", statErr)
+	}
+}
+
+func TestCopyTreeExactTempRenameNeverReplacesExistingFile(t *testing.T) {
+	parent := t.TempDir()
+	source := filepath.Join(parent, "source")
+	destination := filepath.Join(parent, "destination")
+	testutil.FailErr(t, "create source", os.Mkdir(source, 0o700))
+	testutil.FailErr(t, "write source file", os.WriteFile(filepath.Join(source, "idea.txt"), []byte("from draft"), 0o600))
+	plan, rootMode, _, err := PlanTreeExact(t.Context(), source)
+	testutil.FailErr(t, "plan source", err)
+
+	occupant := filepath.Join(destination, "idea.txt")
+	err = CopyTreeExact(t.Context(), source, destination, plan, rootMode, &CopyTreeRecorder{
+		TempName: ".paintedwolf-stage-tmp-test",
+		AfterChunk: func(rel string, _ int64) error {
+			if rel == "idea.txt" {
+				return os.WriteFile(occupant, []byte("keep person file"), 0o600)
+			}
+			return nil
+		},
+	})
+	if err == nil {
+		t.Fatal("CopyTreeExact overwrote an existing file at the planned name")
+	}
+	got, readErr := os.ReadFile(occupant)
+	testutil.FailErr(t, "read preserved occupant", readErr)
+	if string(got) != "keep person file" {
+		t.Fatalf("occupant content = %q want %q", got, "keep person file")
 	}
 }

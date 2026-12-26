@@ -65,7 +65,7 @@ func removeLinkConditionally(parent *openedParent, wantSHA string) error {
 	if testHookBeforeLinkStage != nil {
 		testHookBeforeLinkStage()
 	}
-	return removeConditionally(parent, func(staged *openedParent) error {
+	return removeAtQuarantine(parent, "", func(staged *openedParent) error {
 		if testHookBeforeLinkVerify != nil {
 			testHookBeforeLinkVerify()
 		}
@@ -89,23 +89,32 @@ func removeLinkConditionally(parent *openedParent, wantSHA string) error {
 }
 
 func removeRegularConditionally(parent *openedParent, req RemoveRequest) error {
-	return removeConditionally(parent, func(staged *openedParent) error {
+	return removeAtQuarantine(parent, "", func(staged *openedParent) error {
 		return req.BeforeCommit(targetAt{parent: staged})
 	})
 }
 
-func removeConditionally(parent *openedParent, verify func(*openedParent) error) error {
-	quarantine, err := unusedRemoveName(parent)
-	if err != nil {
-		return err
-	}
+func removeAtQuarantine(parent *openedParent, quarantine string, verify func(*openedParent) error) error {
 	parentFD := parent.fd
 	directory, err := fspath.EntryIdentityAt(parentFD, ".")
 	if err != nil {
 		return fmt.Errorf("identify removal parent: %w", err)
 	}
+	fresh := quarantine == ""
+	if fresh {
+		quarantine, err = unusedRemoveName(parent)
+		if err != nil {
+			return err
+		}
+	}
 	held := holdStaging(directory, quarantine)
-	if err := unix.Renameat(parentFD, parent.name, parentFD, quarantine); err != nil {
+	err = renameExclusive(parentFD, parent.name, parentFD, quarantine)
+	if fresh && errors.Is(err, ErrUnsupported) {
+		// Only a fresh random name is private. A recorded name can be
+		// recreated between attempts and must never replace an occupant.
+		err = unix.Renameat(parentFD, parent.name, parentFD, quarantine)
+	}
+	if err != nil {
 		held.abandon()
 		return fmt.Errorf("stage removal: %w", err)
 	}
@@ -152,7 +161,7 @@ func unusedRemoveName(parent *openedParent) (string, error) {
 		if _, err := rand.Read(nonce[:]); err != nil {
 			return "", fmt.Errorf("randomize removal: %w", err)
 		}
-		name := "." + parent.name + "." + hex.EncodeToString(nonce[:]) + ".remove"
+		name := ".paintedwolf-remove-" + hex.EncodeToString(nonce[:])
 		var st unix.Stat_t
 		err := unix.Fstatat(parent.fd, name, &st, unix.AT_SYMLINK_NOFOLLOW)
 		if errors.Is(err, unix.ENOENT) {

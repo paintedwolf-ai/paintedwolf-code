@@ -108,3 +108,51 @@ func probe(dir string) { _ = os.Remove(dir) }
 		})
 	}
 }
+
+func TestProjectTreeRemovalBoundaries(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "project-tree-removal-uses-verified-plan")
+	files := map[string]string{
+		"lycaon/internal/fseffect/tree.go": `package fseffect
+type TreeRemoval struct{}
+func (TreeRemoval) Remove() {}
+func RemoveTreeGuarded() {}
+`,
+		"lycaon/internal/bloblifecycle/tree.go": `package bloblifecycle
+func RemoveTree() {}
+`,
+		"lycaon/internal/project/host_data.go": `package project
+import "github.com/lycaon/lycaon/internal/bloblifecycle"
+func RemoveDraftScratch() { bloblifecycle.RemoveTree() }
+func ReconcileHostStorage() { bloblifecycle.RemoveTree() }
+`,
+		"lycaon/internal/project/promotion_removal.go": `package project
+import "github.com/lycaon/lycaon/internal/fseffect"
+type Engine struct{}
+func (Engine) remove(plan fseffect.TreeRemoval) { plan.Remove() }
+`,
+	}
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), invariantstest.Passes, 1)
+	for name, code := range map[string]string{
+		"unconditional": `import "os"
+func wipe(p string) { _ = os.RemoveAll(p) }`,
+		"rooted": `import "os"
+func wipe(root *os.Root, p string) { _ = root.RemoveAll(p) }`,
+		"method value": `import fs "github.com/lycaon/lycaon/internal/fseffect"
+func wipe() { _ = fs.TreeRemoval{}.Remove }`,
+		"identity alone": `import fs "github.com/lycaon/lycaon/internal/fseffect"
+func wipe() { fs.RemoveTreeGuarded() }`,
+		"storage teardown": `import b "github.com/lycaon/lycaon/internal/bloblifecycle"
+func wipe() { b.RemoveTree() }`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			seed := invariantstest.With(files, map[string]string{
+				"lycaon/internal/project/wipe.go": "package project\n" + code,
+			})
+			res := invariants.Evaluate(invariantstest.Fixture(t, seed), rule)
+			invariantstest.Expect(t, res, invariantstest.Violates, 1)
+			invariantstest.ExpectSite(t, res.Violations, "internal/project/wipe.go", 3, "internal/project/wipe.go:wipe")
+		})
+	}
+}

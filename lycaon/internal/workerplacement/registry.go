@@ -264,10 +264,12 @@ func PhysicalBranchRoot(stateRoot, projectKey, jobID string) (root string, place
 	}
 	folder, ok := registry.folder(id)
 	if !ok {
-		return stateTree, false, nil
+		return "", false, fmt.Errorf("%w: unregistered branch folder %q", ErrUnknownRegistryFormat, id)
 	}
 	if _, err := os.Lstat(stateTree); err == nil {
 		return stateTree, false, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", false, err
 	}
 	return filepath.Join(folder.BranchesRoot(), projectKey, jobID), true, nil
 }

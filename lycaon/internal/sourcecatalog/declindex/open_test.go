@@ -121,7 +121,7 @@ func TestRootFileOpenerAncestorAndLeafSymlinkRefused(t *testing.T) {
 
 	// scanOneFile must refuse both ancestor-symlink and leaf-symlink paths.
 	for _, rel := range []string{"link_in/a.go", "leaf_in.go", "link_out/secret.go", "leaf_out.go"} {
-		u := scanOneFile(context.Background(), osRoot, opener, DiscoveredFile{Path: rel}, ext, mgr.stampOf, 1, 1, maxDeclarationFileBytes)
+		u := scanOneFile(context.Background(), osRoot, opener, DiscoveredFile{Path: rel}, ext, mgr.stampOf, 1, maxDeclarationFileBytes)
 		if u.state != DeclarationStateError {
 			t.Fatalf("scanOneFile(%q) state = %q, want %q", rel, u.state, DeclarationStateError)
 		}
@@ -329,7 +329,7 @@ func TestRootFileOpenerParityAndFallbackModes(t *testing.T) {
 			// End-to-end scanOneFile + recheckFileBeforePublish under each mode.
 			mgr := NewManager(Host{})
 			ext := &testVersionedExtractor{version: "v1"}
-			u := scanOneFile(context.Background(), osRoot, tc.opener, DiscoveredFile{Path: regRel}, ext, mgr.stampOf, 1, 1, maxDeclarationFileBytes)
+			u := scanOneFile(context.Background(), osRoot, tc.opener, DiscoveredFile{Path: regRel}, ext, mgr.stampOf, 1, maxDeclarationFileBytes)
 			if u.state != DeclarationStateComplete || len(u.rows) != 1 || u.rows[0].Name != "Parity" {
 				t.Fatalf("scanOneFile(%s) = %+v", tc.name, u)
 			}
