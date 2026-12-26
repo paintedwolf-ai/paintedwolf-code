@@ -149,16 +149,10 @@ func TestPromptCacheLedgerCommittedBaselineDropsProceduresAndKeepsHistory(t *tes
 	if err := ValidateBreakLedger(obs1); err != nil {
 		t.Fatalf("send 1 failed validation: %v", err)
 	}
-	raw, ok := ledger.sessions.Load(promptCacheKey{
-		sessionID:  scope.SessionID,
-		agentID:    scope.AgentID,
-		providerID: scope.ProviderID,
-		model:      scope.Model,
-	})
+	st, ok := ledger.tracker.sessions.Load(promptCacheScopeKey(scope))
 	if !ok {
 		t.Fatal("baseline session state missing after successful send")
 	}
-	st := raw.(*promptCacheSessionStats)
 	if st.standingState.ProcedureTools != nil {
 		t.Fatal("committed standing baseline retained ProcedureTools; want nil from Baseline()")
 	}
