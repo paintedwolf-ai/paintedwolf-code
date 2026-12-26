@@ -147,8 +147,8 @@ func TestResultStandingsNeverGuess(t *testing.T) {
 	database := testdbfixture.Open(t, "result-standings.db")
 	seedStandingWorker(t, database)
 	insert := func(id string, status api.WorkerStatus, result string) {
-		_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, result_json, prompt, brief, created_at)
-			VALUES (?, ?, 'coord', 'implementer', ?, ?, 'work', 'work', '2026-05-01T10:00:00Z')`, id, testdbseed.DefaultProjectID, status, result)
+		_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, hold_reason, result_json, prompt, brief, created_at)
+			VALUES (?1, ?2, 'coord', 'implementer', ?3, iif(?3 = 'held', 'pause', ''), ?4, 'work', 'work', '2026-05-01T10:00:00Z')`, id, testdbseed.DefaultProjectID, status, result)
 		testutil.FailErr(t, "insert "+id, err)
 	}
 	var unfinished []string

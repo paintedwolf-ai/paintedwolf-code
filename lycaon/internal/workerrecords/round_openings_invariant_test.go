@@ -108,13 +108,13 @@ func TestRoundFrameMatchesExactRoundOpeningsAcrossRestartAndAllStartedBy(t *test
 }
 
 // Invariants I6 and I15 (store level): over generated histories of sends,
-// opening bounds with overflow, blocks, rounds canceled before any request is
+// opening bounds with overflow, rounds canceled before any request is
 // answered, and rounds that deliver on their first request:
-//   - every non-blocked instruction is either read or outstanding (I6);
+//   - every instruction is either read or outstanding (I6);
 //   - every instruction opens at most one round that answered a request (I6);
 //   - every delivered round shows its whole opening set (I15);
 //   - a backlog of N fittable instructions drains in at most N delivered rounds (I15);
-//   - blocked or oversized instructions never open a round (I15).
+//   - oversized instructions never open a round (I15).
 func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 	f := newFixture(t)
 	w, child := f.workerWithRound(t, "beta", "child-1", "job-1")
@@ -196,7 +196,7 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 			roundActive = false
 		}
 
-		// Verify I6 after every round: every non-blocked instruction is read or outstanding.
+		// Verify I6 after every round: every instruction is read or outstanding.
 		reads, err := f.store.Messages.Reads(t.Context(), child, w.WorkerID, child.SessionID)
 		testutil.FailErr(t, "reads", err)
 		out, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{

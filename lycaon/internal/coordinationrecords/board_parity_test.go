@@ -3,9 +3,9 @@ package coordinationrecords
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/schema"
@@ -239,13 +239,14 @@ func TestAnswersAreFoundAsTheDeclarationShows(t *testing.T) {
 	if i < 0 {
 		t.Fatal("worker_rounds has no declaration")
 	}
-	_, rest, _ := strings.Cut(objects[i].SQL, "answers to 4: ")
-	condition, _, found := strings.Cut(rest, " */")
-	if !found {
-		t.Fatalf("no condition in %s", objects[i].SQL)
+	// Run the example in reply_to's column comment, independent of the prose around it.
+	example := regexp.MustCompile(`(?is)\breply_to\s+TEXT\s*/\*[^*]*?\b(EXISTS\s*\([^*]*\))`).FindStringSubmatch(objects[i].SQL)
+	if example == nil {
+		t.Fatal("reply_to has no example condition")
 	}
+	sequence := regexp.MustCompile(`\b4\b`)
 	for asked, want := range map[string][]int64{"4": {5}, "3": {5}, "40": {6}, "5": nil} {
-		cur, err := conn.Execute("SELECT seq FROM worker_rounds WHERE "+strings.Replace(condition, "value=4", "value="+asked, 1)+" ORDER BY seq", shell.Parameters{})
+		cur, err := conn.Execute("SELECT seq FROM worker_rounds WHERE "+sequence.ReplaceAllString(example[1], asked)+" ORDER BY seq", shell.Parameters{})
 		testutil.FailErr(t, "ask for the answers to "+asked, err)
 		var got []int64
 		for {

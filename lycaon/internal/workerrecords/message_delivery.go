@@ -11,7 +11,7 @@ import (
 )
 
 // Messages answers what each side of a worker has been shown: the messages
-// still outstanding for a session, the reads and blocks recorded for it, the
+// still outstanding for a session, the reads recorded for it, the
 // reply requests still open, and the stored history. Sending stays with Store,
 // because a message takes its round and sequence from the worker's state.
 type Messages struct {
@@ -66,9 +66,8 @@ type OutstandingOptions struct {
 // ListOutstanding lists outstanding messages addressed to the actor's side
 // within a count cap and a hard framed byte bound. A message is outstanding
 // when it is addressed to the recipient, has no read row for the actor's
-// session, and has no block for the actor's session. For a worker's running
-// round, the round's stop border (message_seq) and messages are read in one
-// snapshot so a stopped round never sees messages sent after its stop.
+// session. Read the running round's stop border (message_seq) and messages
+// in one snapshot so a stopped round never sees messages sent after its stop.
 func (m *Messages) ListOutstanding(ctx context.Context, actor Actor, workerID string, opts OutstandingOptions) (OutstandingPage, error) {
 	if err := actor.check(); err != nil {
 		return OutstandingPage{}, err
@@ -491,7 +490,7 @@ func (m *Messages) LatestRoundOpenings(ctx context.Context, actor Actor, workerI
 }
 
 // HistoryRevision returns a host-owned revision for workerID's message
-// history that advances on every message arrival, read, block, round opening,
+// history that advances on every message arrival, read, round opening,
 // and reply-state transition.
 func (m *Messages) HistoryRevision(ctx context.Context, actor Actor, workerID string) (int64, error) {
 	if err := actor.check(); err != nil {

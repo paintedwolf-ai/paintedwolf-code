@@ -115,7 +115,7 @@ func TestMessageReadsEnforcementFirstReadStandsAndOutstandingAgreement(t *testin
 	}
 }
 
-// Generated state machine over sends, reads, repeats, and blocks verifies I2
+// Generated state machine over sends, reads, and repeats verifies I2
 // and that ListOutstanding, UnreadCoordinatorCount, and
 // PendingCoordinatorMessageWorkers always agree with the model.
 func TestMessageReadsGeneratedSequenceInvariant(t *testing.T) {

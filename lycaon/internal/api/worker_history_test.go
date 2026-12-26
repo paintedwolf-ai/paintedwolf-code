@@ -625,6 +625,10 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 		Body: "Carry into next round",
 	})
 	testutil.FailErr(t, "append msg 3", err)
+	rev4 := boardRow().MessageHistoryRevision
+	if rev4 <= rev3 {
+		t.Fatalf("arrival msg 3 did not advance revision: %d -> %d", rev3, rev4)
+	}
 	settle(job1)
 	job2 := uuid.NewString()
 	enqueue(job2, wire.WorkerStatusRunning)
@@ -632,9 +636,11 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 		JobID: job2, ExecutionTarget: "local", Instruction: "Round 2 instruction",
 	})
 	testutil.FailErr(t, "start round 2", err)
-	testutil.FailErr(t, "carry seq 3 into round 2 opening", db.New(env.sqlDB).InsertWorkerRoundOpening(ctx, db.InsertWorkerRoundOpeningParams{
-		WorkerID: created.WorkerID, Round: 2, Seq: carriedMsg.Seq,
-	}))
+	openings, err := env.records.Messages.LatestRoundOpenings(ctx, coord, created.WorkerID)
+	testutil.FailErr(t, "read openings", err)
+	if got := openings[carriedMsg.Seq]; got != 2 {
+		t.Fatalf("message %d opened round %d, want 2", carriedMsg.Seq, got)
+	}
 	rev5 := boardRow().MessageHistoryRevision
 	if rev5 <= rev4 {
 		t.Fatalf("round 2 + opening did not advance revision: %d -> %d", rev4, rev5)
