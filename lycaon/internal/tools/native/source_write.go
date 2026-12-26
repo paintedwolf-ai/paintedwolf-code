@@ -505,7 +505,7 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 
 func renameAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, displacedBytes int64, memory *toolcontract.ProgramMemory, reviewDisplacedPolicy func() ([]sourceeffect.ReviewedFile, error), revisions ExecutionRevisions, srcResolved, dstResolved projectpaths.Resolved) error {
 	var (
-		identity     fspath.Identity
+		identity     string
 		after        agentFileEvidence
 		fromDraftRev toolcontract.ExecutionRevision
 		hasFromDraft bool

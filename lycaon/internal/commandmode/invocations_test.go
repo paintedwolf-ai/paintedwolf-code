@@ -43,7 +43,7 @@ func TestChildArgvsAndMutatingMixedModeDispatchers(t *testing.T) {
 	}
 
 	// MutatingMixedModeInvocationsIn flags dispatching commands whose child mutates or is unreachable.
-	hits := MutatingMixedModeInvocationsIn(t.Context(), "Use `xargs rm -f` or `find . -exec rm {} ;` to clean up.")
+	hits := MutatingMixedModeInvocationsIn("Use `xargs rm -f` or `find . -exec rm {} ;` to clean up.")
 	if len(hits) != 2 {
 		t.Fatalf("MutatingMixedModeInvocationsIn = %v, want 2 hits", hits)
 	}

@@ -70,9 +70,9 @@ func TestProgramReadsAndNamedReadsBoundaries(t *testing.T) {
 
 	// Non-read gate reason prevents ProgramReads from opening anything.
 	mixedDecision := &gate.Decision{
-		Primary:   api.GateOutsideRootsRead,
-		Secondary: []api.ApprovalGate{api.GateDestructiveCommand},
-		File:      &gate.FileTarget{Path: plain, Mode: gate.ModeRead},
+		Primary: api.GateOutsideRootsRead,
+		Also:    []api.ApprovalGate{api.GateOutsideRootsWrite},
+		File:    &gate.FileTarget{Path: plain, Mode: gate.ModeRead},
 	}
 	if got := ProgramReads(readAction, mixedDecision); len(got) != 0 {
 		t.Fatalf("ProgramReads(mixed gates) = %+v, want empty", got)

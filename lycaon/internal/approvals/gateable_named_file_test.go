@@ -26,7 +26,7 @@ func TestBuildTemplateVarsNamesMostSignificantFile(t *testing.T) {
 				},
 			},
 		}
-		vars := BuildTemplateVars(action)
+		vars := ActionTemplateVars(action)
 		if vars["path"] != insideWrite || vars["only_read"] != false {
 			t.Fatalf("vars = %+v, want path=%q only_read=false", vars, insideWrite)
 		}
@@ -45,7 +45,7 @@ func TestBuildTemplateVarsNamesMostSignificantFile(t *testing.T) {
 				},
 			},
 		}
-		vars := BuildTemplateVars(action)
+		vars := ActionTemplateVars(action)
 		if vars["path"] != outsideRead || vars["only_read"] != true {
 			t.Fatalf("vars = %+v, want path=%q only_read=true", vars, outsideRead)
 		}
