@@ -5,94 +5,117 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 )
 
-// TouchLedger records live repo-relative paths written by in-flight worker jobs.
+// TouchLedger follows committed paths until the job ends or is rewound.
 type TouchLedger struct {
-	mu sync.RWMutex
-	// Released: ClearJob drops a job's paths when the job ends or is rewound
-	// away, which is the only point at which they stop describing live work.
-	byJob map[string]map[string]struct{} // jobID -> repo-relative paths
-	// complete records jobs this ledger has followed since the round began.
-	// A write recorded after a restart without BeginJob adds to byJob without
-	// marking the job complete, so readers report known writes plus a gap.
-	complete map[string]bool
+	mu    sync.RWMutex
+	byJob map[string]*roundTouches
+}
+
+type roundTouches struct {
+	paths     map[layeredfs.QualifiedPath]string
+	complete  bool
+	launching int
 }
 
 // NewTouchLedger creates an empty touch ledger.
 func NewTouchLedger() *TouchLedger {
-	return &TouchLedger{
-		byJob:    make(map[string]map[string]struct{}),
-		complete: make(map[string]bool),
-	}
+	return &TouchLedger{}
 }
 
-// BeginJob marks that this ledger is following jobID from the start of its round,
-// so a running round with zero writes is distinguished from an unknown or cleared one.
+// BeginJob distinguishes a clean round from one resumed with no retained history.
 func (l *TouchLedger) BeginJob(jobID string) {
-	if l == nil {
-		return
-	}
 	jobID = strings.TrimSpace(jobID)
-	if jobID == "" {
+	if l == nil || jobID == "" {
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.round(jobID, true)
+}
+
+// Only the first observation can establish coverage from the beginning.
+func (l *TouchLedger) round(jobID string, fromStart bool) *roundTouches {
 	if l.byJob == nil {
-		l.byJob = make(map[string]map[string]struct{})
+		l.byJob = make(map[string]*roundTouches)
 	}
-	if l.complete == nil {
-		l.complete = make(map[string]bool)
+	if l.byJob[jobID] == nil {
+		l.byJob[jobID] = &roundTouches{paths: make(map[layeredfs.QualifiedPath]string), complete: fromStart}
 	}
-	if _, exists := l.byJob[jobID]; !exists {
-		l.byJob[jobID] = make(map[string]struct{})
-	}
-	l.complete[jobID] = true
+	return l.byJob[jobID]
 }
 
 // RecordTouch records a repo-relative path written by a worker job.
-func (l *TouchLedger) RecordTouch(jobID, relPath string) {
-	if l == nil {
-		return
-	}
+func (l *TouchLedger) RecordTouch(jobID string, path layeredfs.QualifiedPath, roots []projectroot.RootRef, activeRootID string) {
 	jobID = strings.TrimSpace(jobID)
-	relPath = sessioncheckpoint.NormalizePath(relPath)
-	if jobID == "" || relPath == "" {
+	path.Rel = sessioncheckpoint.NormalizePath(path.Rel)
+	if l == nil || jobID == "" || path.Rel == "" {
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.byJob == nil {
-		l.byJob = make(map[string]map[string]struct{})
-	}
-	if l.byJob[jobID] == nil {
-		l.byJob[jobID] = make(map[string]struct{})
-	}
-	l.byJob[jobID][relPath] = struct{}{}
+	l.round(jobID, false).paths[path] = projectroot.DisplayPath(roots, activeRootID, path.RootID, path.Rel)
 }
 
-// Lookup returns sorted written paths for jobID and whether this ledger has
-// followed jobID since the round began.
+func (l *TouchLedger) touched(jobID string, path layeredfs.QualifiedPath) bool {
+	if l == nil {
+		return false
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	round := l.byJob[strings.TrimSpace(jobID)]
+	if round == nil {
+		return false
+	}
+	_, ok := round.paths[path]
+	return ok
+}
+
+// BeginWorkerProcess suspends completeness before releasing a writable process.
+// Only a proven refusal restores it. A late result belongs to the original round.
+func (m *Service) BeginWorkerProcess(jobID string) func(mayHaveRun bool) {
+	l := m.Touches
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	round := l.byJob[strings.TrimSpace(jobID)]
+	if round == nil || !round.complete {
+		return nil
+	}
+	round.launching++
+	return func(mayHaveRun bool) {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		round.launching--
+		if mayHaveRun {
+			round.complete = false
+		}
+	}
+}
+
+// Lookup returns known paths even when a restart or a program left a gap.
 func (l *TouchLedger) Lookup(jobID string) ([]string, bool) {
 	if l == nil {
 		return nil, false
 	}
-	jobID = strings.TrimSpace(jobID)
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	paths := l.byJob[jobID]
-	complete := l.complete[jobID]
-	if len(paths) == 0 {
-		return nil, complete
+	round := l.byJob[strings.TrimSpace(jobID)]
+	if round == nil {
+		return nil, false
 	}
-	out := make([]string, 0, len(paths))
-	for p := range paths {
+	var out []string
+	for _, p := range round.paths {
 		out = append(out, p)
 	}
 	sort.Strings(out)
-	return out, complete
+	return out, round.complete && round.launching == 0
 }
 
 // Paths returns sorted touched paths for jobID.
@@ -101,15 +124,12 @@ func (l *TouchLedger) Paths(jobID string) []string {
 	return paths
 }
 
-// ClearJob removes all touches and completeness tracking for a promoted,
-// canceled, or rewound worker job.
+// ClearJob releases the round's paths and coverage together.
 func (l *TouchLedger) ClearJob(jobID string) {
 	if l == nil {
 		return
 	}
-	jobID = strings.TrimSpace(jobID)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.byJob, jobID)
-	delete(l.complete, jobID)
+	delete(l.byJob, strings.TrimSpace(jobID))
 }

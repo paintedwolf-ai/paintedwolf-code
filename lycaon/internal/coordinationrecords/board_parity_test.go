@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -221,6 +222,10 @@ func TestPackBoardFieldTableParity(t *testing.T) {
 	if roundRows[1].ReplyTo == nil || *roundRows[1].ReplyTo != "[4]" {
 		t.Fatalf("singleton reply_to = %v, want \"[4]\"", roundRows[1].ReplyTo)
 	}
+	src.messages["w-01"][0].RoundOrdinal = 2
+	if _, _, err := readers.WorkerRounds(t.Context(), recordrelations.Request{Equal: map[string]any{"worker_id": "w-01"}}); err == nil {
+		t.Fatal("an unknown round was silently dropped")
+	}
 }
 
 // TestEachWorkerOnceSQLKeysetAndAttentionOrder pages and orders workers in SQL
@@ -365,25 +370,25 @@ func TestWorkerPathsTouchedByRoundDistinguishesUnchangedClearedAndRestarted(t *t
 	// and wrote 12 files (> board display cap).
 	touches.BeginJob("job-r1")
 	for i := 0; i < 12; i++ {
-		touches.RecordTouch("job-r1", fmt.Sprintf("src/r1_%02d.go", i))
+		touches.RecordTouch("job-r1", layeredfs.QualifiedPath{Rel: fmt.Sprintf("src/r1_%02d.go", i)}, nil, "")
 	}
 
 	// Round 2 (same worker): wrote two files including one with a trailing space.
 	touches.BeginJob("job-r2")
-	touches.RecordTouch("job-r2", "src/r2_only.go")
-	touches.RecordTouch("job-r2", "src/trailing ")
+	touches.RecordTouch("job-r2", layeredfs.QualifiedPath{Rel: "src/r2_only.go"}, nil, "")
+	touches.RecordTouch("job-r2", layeredfs.QualifiedPath{Rel: "src/trailing "}, nil, "")
 
 	// Round 3: running round with zero writes -> empty, complete (no gap).
 	touches.BeginJob("job-r3-clean")
 
 	// Round 4: cleared round -> empty, incomplete (gap).
 	touches.BeginJob("job-r4-cleared")
-	touches.RecordTouch("job-r4-cleared", "src/gone.go")
+	touches.RecordTouch("job-r4-cleared", layeredfs.QualifiedPath{Rel: "src/gone.go"}, nil, "")
 	touches.ClearJob("job-r4-cleared")
 
 	// Round 5: resumed under same job ID after restart (no BeginJob in this ledger),
 	// then writes a file -> returns known write AND reports a gap.
-	touches.RecordTouch("job-r5-restarted", "src/after_restart.go")
+	touches.RecordTouch("job-r5-restarted", layeredfs.QualifiedPath{Rel: "src/after_restart.go"}, nil, "")
 
 	src := &stubWorkerSource{
 		workers: []api.BoardWorker{

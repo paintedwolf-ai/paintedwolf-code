@@ -24,14 +24,13 @@ func (s *workerCoordSpy) BeforeWorkerWrite(_ context.Context, _ tools.ToolContex
 	return nil
 }
 
-func (s *workerCoordSpy) AfterWorkerWrite(context.Context, tools.ToolContext, string) {
-	s.after++
-}
+func (s *workerCoordSpy) BeginWorkerProcess(string) func(bool) { return nil }
 
 func (s *workerCoordSpy) ObserveWorkerRead(context.Context, tools.ToolContext, tools.WorkerFileObservationFacts) {
 }
 
-func (s *workerCoordSpy) ObserveWorkerWrite(_ context.Context, _ tools.ToolContext, facts tools.WorkerFileObservationFacts) {
+func (s *workerCoordSpy) AfterWorkerWrite(_ context.Context, _ tools.ToolContext, facts tools.WorkerFileObservationFacts) {
+	s.after++
 	s.writeFacts = append(s.writeFacts, facts)
 }
 
@@ -43,54 +42,33 @@ func (s *workerCoordSpy) EnsureBranch(_ context.Context, tctx tools.ToolContext)
 	return tctx, nil
 }
 
-func TestWorkerMutationHooksRunOnInvestigateSurface(t *testing.T) {
-	spy := &workerCoordSpy{}
-	tctx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{WorkerJobID: "job-1"},
-		Turn:     tools.InvocationTurn{TurnSurfaceID: toolcontract.SurfaceImplementInvestigate},
-		Source:   tools.InvocationSource{WorkerCoord: spy},
-	}
-	if err := beforeWorkerMutation(context.Background(), tctx, "src/foo.go"); err != nil {
-		t.Fatalf("beforeWorkerMutation: %v", err)
-	}
-	afterWorkerMutation(context.Background(), tctx, "src/foo.go")
-	if spy.before != 1 || spy.after != 1 {
-		t.Fatalf("investigate worker hooks before=%d after=%d want 1/1", spy.before, spy.after)
-	}
-}
-
-func TestSkipWorkerMutationHooksWithoutWorkerJobID(t *testing.T) {
-	spy := &workerCoordSpy{}
-	tctx := tools.ToolContext{
-		Turn:   tools.InvocationTurn{TurnSurfaceID: "implement_dispatch"},
-		Source: tools.InvocationSource{WorkerCoord: spy},
-	}
-	if err := beforeWorkerMutation(context.Background(), tctx, "src/foo.go"); err != nil {
-		t.Fatalf("beforeWorkerMutation: %v", err)
-	}
-	afterWorkerMutation(context.Background(), tctx, "src/foo.go")
-	if spy.before != 0 || spy.after != 0 {
-		t.Fatalf("coordinator direct write must skip worker hooks before=%d after=%d", spy.before, spy.after)
-	}
-}
-
-func TestWorkerMutationHooksRunForWorkerJob(t *testing.T) {
-	spy := &workerCoordSpy{}
-	tctx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{WorkerJobID: "job-1"},
-		Turn:     tools.InvocationTurn{TurnSurfaceID: "implement_dispatch"},
-		Source:   tools.InvocationSource{WorkerCoord: spy},
-	}
-	if err := beforeWorkerMutation(context.Background(), tctx, "src/foo.go"); err != nil {
-		t.Fatalf("beforeWorkerMutation: %v", err)
-	}
-	afterWorkerMutation(context.Background(), tctx, "src/foo.go")
-	if spy.before != 1 || spy.after != 1 {
-		t.Fatalf("worker hooks before=%d after=%d want 1/1", spy.before, spy.after)
-	}
-	observeCommittedWorkerWrite(context.Background(), tctx, "/tmp/src/foo.go", "sha-committed-1", 42)
-	if len(spy.writeFacts) != 1 || spy.writeFacts[0].SHA256 != "sha-committed-1" || spy.writeFacts[0].Size != 42 || !spy.writeFacts[0].Complete || spy.writeFacts[0].Layer != "private" {
-		t.Fatalf("unexpected writeFacts: %+v", spy.writeFacts)
+func TestWorkerMutationHooksTrackOnlyTheWorkerBranch(t *testing.T) {
+	for _, surface := range []string{toolcontract.SurfaceImplementInvestigate, "implement_dispatch"} {
+		t.Run(surface, func(t *testing.T) {
+			branch := t.TempDir()
+			spy := &workerCoordSpy{}
+			tc := tools.ToolContext{
+				Turn: tools.InvocationTurn{TurnSurfaceID: surface},
+				Source: tools.InvocationSource{
+					WorkerCoord: spy, WorkerBranchRoot: branch,
+					Roots: []projectroot.RootRef{{ID: "primary", Path: branch, IsPrimary: true}},
+				},
+			}
+			path := filepath.Join(branch, "item.txt")
+			testutil.FailErr(t, "coordinator write", beforeWorkerMutation(t.Context(), tc, "item.txt"))
+			observeCommittedWorkerWrite(t.Context(), tc, path, "other", 23)
+			tc.Identity.WorkerJobID = "worker"
+			testutil.FailErr(t, "worker write", beforeWorkerMutation(t.Context(), tc, "item.txt"))
+			observeCommittedWorkerWrite(t.Context(), tc, filepath.Join(t.TempDir(), "outside"), "outside", 17)
+			observeCommittedWorkerWrite(t.Context(), tc, path, "digest", 42)
+			if spy.before != 1 || spy.after != 1 || len(spy.writeFacts) != 1 {
+				t.Fatalf("worker hooks: %+v", spy)
+			}
+			got := spy.writeFacts[0]
+			if got.RootID != "primary" || got.RelPath != "item.txt" || got.SHA256 != "digest" || got.Size != 42 || !got.Complete || got.Layer != "private" {
+				t.Fatalf("worker facts: %+v", got)
+			}
+		})
 	}
 }
 

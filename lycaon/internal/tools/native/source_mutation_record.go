@@ -60,6 +60,12 @@ func applyPreparedAgentMutation(ctx context.Context, tc tools.ToolContext, mutat
 	if err == nil {
 		err = apply()
 	}
+	if err == nil {
+		observeCommittedWorkerWrite(ctx, tc, mutation.AbsPath, "", 0)
+		if mutation.FromAbsPath != "" {
+			observeCommittedWorkerWrite(ctx, tc, mutation.FromAbsPath, "", 0)
+		}
+	}
 	return finishAgentMutation(ctx, tc, mutation, journal, err)
 }
 
