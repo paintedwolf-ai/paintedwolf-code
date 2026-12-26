@@ -139,7 +139,7 @@ func verifyMoveTarget(
 				return mapOSErrno(readErr)
 			}
 			if len(entries) > 0 {
-				return pythonruntime.ErrnoENOTEMPTY
+				return pythonruntime.ErrnoEEXIST
 			}
 		}
 	} else if dstIsDir {
