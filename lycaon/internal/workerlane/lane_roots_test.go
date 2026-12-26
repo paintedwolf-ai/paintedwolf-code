@@ -157,32 +157,38 @@ func TestAdmitChecksLaneWorkspaceFolders(t *testing.T) {
 		}
 	})
 
-	t.Run("reviewer_view_for_A_rebuilds_for_B", func(t *testing.T) {
-		f := newRoundFixture(t)
-		prep, ok, err := f.records.LatestPreparation(ctx, f.actor, f.workerID)
-		testutil.FailErr(t, "LatestPreparation", err)
-		if !ok {
-			t.Fatal("expected prepared lane")
-		}
-		testbaseline.RecordBranch(t, "r1", dirA, prep.PreparationRef)
+}
 
-		b, err := f.lanes.Admit(ctx, workerlane.Request{
-			Actor:    f.actor,
-			Op:       workerrecords.Op{ID: "admit-review-b"},
-			WorkerID: f.workerID,
-			Facts: workerlane.Facts{
-				Reviewer:          true,
-				SubjectCheckpoint: "cp-job-1",
-				HasLane:           true,
-			},
-			Roots:        rootsB,
-			ActiveRootID: "r1",
-		})
-		testutil.FailErr(t, "Admit reviewer switched lane", err)
-		if b.Generation <= prep.BindingGeneration || b.Root == prep.PreparationRef {
-			t.Fatalf("Admit reused reviewer view A (%+v) instead of rebuilding for B (%+v)", prep, b)
-		}
+func TestAdmitReviewerViewRebuildsForDifferentRoot(t *testing.T) {
+	ctx := t.Context()
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	rootsB := []projectroot.RootRef{{ID: "r1", Label: "repo", Path: dirB, IsPrimary: true}}
+
+	f := newRoundFixture(t)
+	prep, ok, err := f.records.LatestPreparation(ctx, f.actor, f.workerID)
+	testutil.FailErr(t, "LatestPreparation", err)
+	if !ok {
+		t.Fatal("expected prepared lane")
+	}
+	testbaseline.RecordBranch(t, "r1", dirA, prep.PreparationRef)
+
+	b, err := f.lanes.Admit(ctx, workerlane.Request{
+		Actor:    f.actor,
+		Op:       workerrecords.Op{ID: "admit-review-b"},
+		WorkerID: f.workerID,
+		Facts: workerlane.Facts{
+			Reviewer:          true,
+			SubjectCheckpoint: "cp-job-1",
+			HasLane:           true,
+		},
+		Roots:        rootsB,
+		ActiveRootID: "r1",
 	})
+	testutil.FailErr(t, "Admit reviewer switched lane", err)
+	if b.Generation <= prep.BindingGeneration || b.Root == prep.PreparationRef {
+		t.Fatalf("Admit reused reviewer view A (%+v) instead of rebuilding for B (%+v)", prep, b)
+	}
 }
 
 func TestAdmitChecksResetAndUnreadableLaneMetadata(t *testing.T) {

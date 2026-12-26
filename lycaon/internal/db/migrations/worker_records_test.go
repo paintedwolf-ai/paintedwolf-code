@@ -158,6 +158,11 @@ func TestWorkerRecordsMigratesDelegationsAndLegDependencies(t *testing.T) {
 		t.Fatalf("migrated base_result_id = %q, want res-bound", baseResultID)
 	}
 
+	assertUpgradeFailedJobs(t, database)
+}
+
+func assertUpgradeFailedJobs(t *testing.T, database *sql.DB) {
+	t.Helper()
 	for _, tc := range []struct {
 		jobID   string
 		wantErr string
