@@ -526,8 +526,13 @@ func TestWorkerHistoryKeepsEachLandedName(t *testing.T) {
 	for _, path := range paths {
 		batch = append(batch, RecordInput{
 			RecordLocation: RecordLocation{RootID: "r1", Path: path},
-			ProjectID: "p1", JobID: "job", BranchID: worker, OperationID: "write",
-			Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginAgent, After: []byte("content " + path),
+			ProjectID:      "p1",
+			JobID:          "job",
+			BranchID:       worker,
+			OperationID:    "write",
+			Op:             api.SourceChangeOpCreate,
+			Origin:         api.SourceChangeOriginAgent,
+			After:          []byte("content " + path),
 		})
 	}
 	testutil.FailErr(t, "record worker changes", store.RecordBatch(ctx, batch))
@@ -539,13 +544,19 @@ func TestWorkerHistoryKeepsEachLandedName(t *testing.T) {
 	for _, path := range paths {
 		mustRecord(t, store, ctx, RecordInput{
 			RecordLocation: RecordLocation{RootID: "r1", Path: path},
-			ProjectID: "p1", JobID: "job", Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginAgent, After: []byte("content " + path),
+			ProjectID:      "p1",
+			JobID:          "job",
+			Op:             api.SourceChangeOpCreate,
+			Origin:         api.SourceChangeOriginAgent,
+			After:          []byte("content " + path),
 		})
 		file, _ := mustResolve(t, store, ctx, path)
 		name := "new/" + path
 		mustRecord(t, store, ctx, RecordInput{
 			RecordLocation: RecordLocation{RootID: "r1", Path: name, FromPath: path},
-			ProjectID: "p1", Op: api.SourceChangeOpRename, Origin: api.SourceChangeOriginUser,
+			ProjectID:      "p1",
+			Op:             api.SourceChangeOpRename,
+			Origin:         api.SourceChangeOriginUser,
 		})
 		if moved, _ := mustResolve(t, store, ctx, name); file == "" || file != moved {
 			t.Fatalf("rename %q to %q changed identity %q to %q", path, name, file, moved)
