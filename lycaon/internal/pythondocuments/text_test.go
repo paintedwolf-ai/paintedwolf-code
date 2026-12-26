@@ -393,3 +393,77 @@ func TestRemovedRenamedReplacedReaderReleasesDescriptor(t *testing.T) {
 		})
 	}
 }
+
+func TestOverlayRenameOverOpenReadWriteAndUnlinkRenamedReleasesText(t *testing.T) {
+	const size = textBlockBytes + 1
+
+	t.Run("rename over open r+ overlay node releases text on close", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "write dst", os.WriteFile(filepath.Join(dir, "dst.txt"), make([]byte, size), 0o600))
+		testutil.FailErr(t, "write src", os.WriteFile(filepath.Join(dir, "src.txt"), []byte("replacement"), 0o600))
+
+		store := &recordingDocumentStore{DocumentStore: NewHostDocumentStore([]HostRootConfig{{ID: "r", Dir: dir}}, nil, nil)}
+		overlay := NewOverlayAdapter(OverlayConfig{
+			ExecutionID: "exec-d3-rw",
+			Store:       store,
+			Roots:       []RootSpec{{ID: "r", Label: "r", GuestPath: "/work", Default: true}},
+		})
+		defer overlay.Close()
+
+		dst, errno := overlay.Open(t.Context(), pythonruntime.OpenRequest{
+			Path:  "/work/dst.txt",
+			Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite,
+		})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("open dst r+: %v", errno)
+		}
+		if errno := overlay.Rename(t.Context(), "/work/src.txt", "/work/dst.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename src -> dst: %v", errno)
+		}
+		if info, errno := dst.Stat(); errno != pythonruntime.ErrnoSuccess || info.Size != size {
+			t.Fatalf("dst.Stat after rename = (%+v, %v), want size %d", info, errno, size)
+		}
+		buf := make([]byte, 1)
+		if n, errno := dst.Read(buf); n != 1 || errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("dst.Read after rename = (%d, %v)", n, errno)
+		}
+		_ = dst.Close()
+		if len(overlay.texts) != 0 {
+			t.Fatalf("overlay.texts = %d after closing unlinked r+ handle, want 0", len(overlay.texts))
+		}
+	})
+
+	t.Run("rename then unlink overlay node releases text immediately", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "write a", os.WriteFile(filepath.Join(dir, "a.txt"), make([]byte, size), 0o600))
+
+		store := &recordingDocumentStore{DocumentStore: NewHostDocumentStore([]HostRootConfig{{ID: "r", Dir: dir}}, nil, nil)}
+		overlay := NewOverlayAdapter(OverlayConfig{
+			ExecutionID: "exec-d3-unlink",
+			Store:       store,
+			Roots:       []RootSpec{{ID: "r", Label: "r", GuestPath: "/work", Default: true}},
+		})
+		defer overlay.Close()
+
+		if errno := overlay.Rename(t.Context(), "/work/a.txt", "/work/b.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename a -> b: %v", errno)
+		}
+		if errno := overlay.Unlink(t.Context(), "/work/b.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("unlink b: %v", errno)
+		}
+		if len(overlay.texts) != 0 {
+			t.Fatalf("overlay.texts = %d after rename+unlink, want 0", len(overlay.texts))
+		}
+	})
+
+	t.Run("absent file does not match unsaved absent editor draft", func(t *testing.T) {
+		absentDisk := DocumentRevision{Absent: true, UnsavedDraft: false, Version: 0}
+		unsavedNew := DocumentRevision{Absent: true, UnsavedDraft: true, Version: 2}
+		if absentDisk.Matches(unsavedNew) {
+			t.Fatalf("absent disk revision matched unsaved absent editor draft")
+		}
+		if unsavedNew.Matches(absentDisk) {
+			t.Fatalf("unsaved absent editor draft matched absent disk revision")
+		}
+	})
+}

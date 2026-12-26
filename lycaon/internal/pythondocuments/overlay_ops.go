@@ -232,9 +232,15 @@ func (a *OverlayAdapter) markKeyUnlinkedLocked(k CanonicalKey) {
 		a.releaseTextLocked(oldText)
 	}
 	if existing, ok := a.overlay[k]; ok && existing.kind != nodeTombstone {
+		var oldText *Text
 		existing.mu.Lock()
 		existing.unlinked = true
+		if existing.openHandles <= 0 {
+			oldText = existing.text
+			existing.text = nil
+		}
 		existing.mu.Unlock()
+		a.releaseTextLocked(oldText)
 	}
 }
 
@@ -706,15 +712,7 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 	if errno := a.dropTextLocked(ctx, newTarget); errno != pythonruntime.ErrnoSuccess {
 		return errno
 	}
-	if roDst, hasRO := a.readObjects[newKey]; hasRO {
-		roDst.mu.Lock()
-		roDst.unlinked = true
-		oldText := roDst.text
-		roDst.text = nil
-		roDst.mu.Unlock()
-		delete(a.readObjects, newKey)
-		a.releaseTextLocked(oldText)
-	}
+	a.markKeyUnlinkedLocked(newKey)
 	if !oldNode.createdInOverlay && oldNode.originTarget == nil {
 		orig := oldTarget
 		oldNode.originTarget = &orig

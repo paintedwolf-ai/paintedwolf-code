@@ -146,11 +146,11 @@ func (r DocumentRevision) Matches(other DocumentRevision) bool {
 	if r.Absent != other.Absent {
 		return false
 	}
-	if r.Absent {
-		return r.Version == 0 || other.Version == 0 || r.Version == other.Version
-	}
 	if r.UnsavedDraft != other.UnsavedDraft {
 		return false
+	}
+	if r.Absent {
+		return r.Version == 0 || other.Version == 0 || r.Version == other.Version
 	}
 	if r.DocumentID != "" && other.DocumentID != "" && r.DocumentID != other.DocumentID {
 		return false
