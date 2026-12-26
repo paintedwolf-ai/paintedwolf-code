@@ -115,23 +115,22 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		}
 		prompt := spawn.FormatCharter(brief)
 		files := parseTaskFilesArg(args)
-		normalizedScope, rejection := identity.JobScope(tctx.Identity.SessionID)
-		if rejection != nil {
-			return "", rejection
-		}
-		scopePtr := &normalizedScope
 		name, err := workerNameArg(args)
 		if err != nil {
 			return "", err
 		}
 		projScope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
-		plannedWorker, after, files, err := applyPlannedWorkerTask(ctx, deps, tctx, projScope.ProjectID, identity.WorkflowWorkID, name, scopePtr, files, after)
+		plannedWorker, after, files, err := applyPlannedWorkerTask(ctx, deps, tctx, projScope.ProjectID, identity.WorkflowWorkID, name, &identity.Scope, files, after)
 		if err != nil {
 			return "", err
 		}
-		subject, err := bindReviewSubject(ctx, deps, tctx, args, identity.WorkflowWorkID, after, normalizedScope)
+		subject, err := bindReviewSubject(ctx, deps, tctx, args, identity.WorkflowWorkID, after, identity.Scope)
 		if err != nil {
 			return "", err
+		}
+		jobScope, rejection := identity.JobScope(tctx.Identity.SessionID)
+		if rejection != nil {
+			return "", rejection
 		}
 		if after, err = resolveTaskPrerequisites(ctx, deps, tctx, after); err != nil {
 			return "", err
@@ -156,7 +155,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			AgentType:       agentType,
 			Prompt:          prompt,
 			Brief:           brief.Goal,
-			Scope:           scopePtr,
+			Scope:           &jobScope,
 			Files:           files,
 			ProjectID:       projScope.ProjectID,
 			WorkspaceRootID: projScope.WorkspaceRootID,
