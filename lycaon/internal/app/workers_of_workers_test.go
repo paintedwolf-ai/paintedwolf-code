@@ -408,7 +408,7 @@ func assertNestedCoordinationRecords(t *testing.T, tree *nestedWorkerTree) {
 }
 
 func TestDamagedNeighborJobDoesNotBreakWorkerReportsOrPaths(t *testing.T) {
-	tree := setupNestedWorkerTree(t)
+	tree := seedNestedWorkerTree(t)
 	ctx := t.Context()
 	sqlDB, recStore, byName := tree.sqlDB, tree.recStore, tree.byName
 	services := worker.NewSQLServices(sqlDB, 2)
