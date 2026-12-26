@@ -262,38 +262,25 @@ func TestGzipAndGunzipSourceChangedBetweenAskAndAnswer(t *testing.T) {
 	}
 }
 
-type postPublishHook struct {
-	tools.WorkerWriteCoordinator
-	onAfter func(relPath string)
-}
-
-func (p postPublishHook) BeforeWorkerWrite(context.Context, tools.ToolContext, string) error {
-	return nil
-}
-
-func (p postPublishHook) AfterWorkerWrite(_ context.Context, _ tools.ToolContext, relPath string) {
-	if p.onAfter != nil {
-		p.onAfter(relPath)
-	}
-}
-
 func TestGzipSourceChangedBetweenPublishAndRemove(t *testing.T) {
 	h := newHarness(t, map[string]string{"a.txt": "original content\n"})
 	mutated := false
-	h.tc.Identity.WorkerJobID = "worker-test"
-	h.tc.Source.WorkerBranchRoot = h.root
-	h.tc.Source.WorkerCoord = postPublishHook{
-		onAfter: func(relPath string) {
-			if !mutated && filepath.Base(relPath) == "a.txt.gz" {
+	// Leave FileChangeAsks nil so ReviewBatch does not run ahead of execution;
+	// mutate a.txt as a.txt.gz is being published so Delete's expected-revision
+	// check catches the post-publish change and keeps a.txt intact.
+	h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+		for _, ch := range changes {
+			if !mutated && filepath.Base(ch.Path) == "a.txt.gz" {
 				mutated = true
-				testutil.FailErr(t, "mutate source after publish", os.WriteFile(h.path("a.txt"), []byte("newer content\n"), 0o644))
+				testutil.FailErr(t, "mutate source during publish", os.WriteFile(h.path("a.txt"), []byte("newer content\n"), 0o644))
 			}
-		},
+		}
+		return nil
 	}
 
 	r := h.run("", "gzip", "a.txt")
 	if !mutated {
-		t.Fatalf("post-publish hook did not fire for a.txt.gz (status=%d err=%v stderr=%q)", r.result.Status, r.err, r.stderr)
+		t.Fatalf("publish review hook did not fire for a.txt.gz (status=%d err=%v stderr=%q)", r.result.Status, r.err, r.stderr)
 	}
 	if r.err == nil {
 		t.Fatal("gzip succeeded after source changed between publish and remove, want revision conflict")
@@ -307,6 +294,9 @@ func TestGzipSourceChangedBetweenPublishAndRemove(t *testing.T) {
 	}
 	if conflict.Pinned.ContentSHA256 == "" || conflict.Current.ContentSHA256 == "" {
 		t.Fatalf("conflict missing pinned/current revisions: pinned=%+v current=%+v", conflict.Pinned, conflict.Current)
+	}
+	if h.absent("a.txt.gz") {
+		t.Fatal("expected a.txt.gz to be published before removal check ran")
 	}
 	keptBytes, err := os.ReadFile(h.path("a.txt"))
 	testutil.FailErr(t, "read kept a.txt", err)
