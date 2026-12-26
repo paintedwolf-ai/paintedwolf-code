@@ -78,8 +78,11 @@ class GrantTests(unittest.TestCase):
         import verification_resources as resources
         from verification_tests.support import execution
 
+        plenty_mem = {"total_mib": 65536, "available_mib": 60000, "reserve_mib": 9831,
+                      "budget_mib": 55705, "critical_pressure": False}
         with tempfile.TemporaryDirectory() as root, patch.object(resources, "capacity", return_value=12), \
-                patch.object(resources, "dedicated_host", return_value=False):
+                patch.object(resources, "dedicated_host", return_value=False), \
+                patch("verification_lifecycle.admission.host_memory_mib", return_value=plenty_mem):
             queue = execution.Queue(Path(root) / "queue", Path(root) / "history")
             catalog = plan.catalog()
             digest, = plan.expand(["test:digest"], ["./internal/api"])

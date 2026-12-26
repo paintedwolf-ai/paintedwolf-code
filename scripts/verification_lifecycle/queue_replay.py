@@ -1,6 +1,7 @@
 """Compare admission waits on one trace using two trusted verification checkouts."""
 
 import argparse
+import inspect
 import json
 import math
 from pathlib import Path
@@ -60,13 +61,23 @@ def outstanding(leases, events, grouped, transitions, now, future):
     return active, waiting
 
 
+def _active_pressure(pressure_samples, now):
+    sample = None
+    for at, value in pressure_samples:
+        if at <= now:
+            sample = value
+        else:
+            break
+    return sample
+
+
 def _blocker_bucket(blocker):
     if blocker is None:
         return None
     kind = blocker.get("kind")
     if kind in {"lock", "capture_lock"}:
         return "lock_wait"
-    if kind == "capacity":
+    if kind in {"capacity", "memory"}:
         return "resource_wait"
     if kind == "batch_limit":
         return "batch_limit_wait"
@@ -109,9 +120,24 @@ def replay(trace):
     import verification_resources as resources
     from verification_lifecycle.queue_trace import read_trace_full
     admission = _target_admission_module(batch)
-    header, begin, end, events, _ = read_trace_full(trace)
+    header, begin, end, events, pressure_samples = read_trace_full(trace)
     limit = header["capacity"]
     batch_ceiling = header.get("batch_limit")
+    replay_memory = (
+        {"total_mib": header["memory_total_mib"], "available_mib": None, "operation_rss_mib": None}
+        if header.get("memory_total_mib") is not None
+        else {"total_mib": None, "available_mib": None, "operation_rss_mib": None}
+    )
+    adm_params = (
+        inspect.signature(admission.decide_operation).parameters
+        if admission is not None else ()
+    )
+    mem_kw = {}
+    if "memory" in adm_params:
+        mem_kw["memory"] = replay_memory
+    if header.get("memory_total_mib") is not None and "dedicated" in adm_params:
+        mem_kw["dedicated"] = False
+    supports_pressure = "pressure" in adm_params
     leases, jobs = prepare(events)
     grouped = {}
     for job in jobs:
@@ -142,7 +168,10 @@ def replay(trace):
 
     while pending and now < end:
         future = [at for at, _ in pauses if at > now]
+        future.extend(at for at, _ in pressure_samples if at > now)
         paused = next((state for at, state in reversed(pauses) if at <= now), False)
+        pressure = _active_pressure(pressure_samples, now) if supports_pressure else None
+        extra_kw = {**mem_kw, **({"pressure": pressure} if supports_pressure else {})}
         for job in running.copy():
             finish = transitions.get((job["ticket"], "end"), end)
             if finish <= now:
@@ -184,7 +213,7 @@ def replay(trace):
             eligible = []
         elif admission is not None:
             eligible = admission.plan_batch_prefix(all_entries, records, capacity_limit=limit,
-                                                   batch_ceiling=batch_ceiling, now=now)
+                                                   batch_ceiling=batch_ceiling, now=now, **extra_kw)
         else:
             eligible = batch.batch_prefix(all_entries, records)
         for job in ready:
@@ -193,12 +222,18 @@ def replay(trace):
             if job["capture"] and (not eligible or job["ticket"] != eligible[0]["compatibility"]):
                 continue
             if admission is not None:
-                decision = admission.decide_operation(job, records, capacity_limit=limit, paused=False, now=now)
+                decision = admission.decide_operation(
+                    job, records, paused=False, capacity_limit=limit, now=now, **extra_kw,
+                )
                 if decision["admission_state"] != "admissible":
                     continue
                 granted = decision["planned_grant"]
                 if granted != job["workers"]:
                     job.update(workers=granted, estimate=None)
+                if decision.get("planned_memory_mib") is not None:
+                    job["memory_mib"] = decision["planned_memory_mib"]
+                if decision.get("memory_source") is not None:
+                    job["memory_source"] = decision["memory_source"]
             else:
                 candidate = _legacy_replay_admit(job, records, limit, now, resources)
                 if candidate is None:
@@ -216,7 +251,7 @@ def replay(trace):
                     ticket = req["ticket"]
                     decision = admission.decide_request(req, all_entries, records, paused=paused,
                                                         capacity_limit=limit, batch_ceiling=batch_ceiling,
-                                                        now=now)
+                                                        now=now, **extra_kw)
                     blocker = decision["first_blocker"]
                     if blocker is not None:
                         first_blockers.setdefault(ticket, blocker)
@@ -229,7 +264,8 @@ def replay(trace):
                     if parent.get("kind") == "invocation":
                         ticket = res["batch"]
                         decision = admission.decide_operation(res, records, paused=paused,
-                                                              capacity_limit=limit, now=now)
+                                                              capacity_limit=limit,
+                                                              now=now, **extra_kw)
                         blocker = decision["first_blocker"]
                         if blocker is not None:
                             first_blockers.setdefault(ticket, blocker)
@@ -302,19 +338,25 @@ def waits(leases, jobs, transitions, begin, *, events=None, wait_breakdown=None,
 
 
 def replay_snapshot(entries, operations, *, capacity_limit, paused=False, batch_ceiling=None,
-                    now=None):
+                    memory=None, pressure=None, memory_history=None, dedicated=None, now=None):
     """Evaluate one frozen queue snapshot through the unified admission decision path."""
-    from verification_lifecycle.admission import decide_operation, decide_request, host_snapshot
+    from verification_lifecycle.admission import decide_operation, decide_request, host_snapshot, memory_context
+    effective_dedicated = False if (dedicated is None and memory is not None) else dedicated
+    mem_ctx = memory_context(memory=memory, pressure=pressure, dedicated=effective_dedicated,
+                             operations=operations)
     snap = host_snapshot(entries, operations, paused=paused, capacity_limit=capacity_limit,
-                         batch_ceiling=batch_ceiling, now=now)
+                         batch_ceiling=batch_ceiling, memory_history=memory_history,
+                         mem_ctx=mem_ctx, now=now)
     request_decisions = {}
     for entry in entries:
         if entry.get("kind") == "request":
             request_decisions[entry["ticket"]] = decide_request(
                 entry, entries, operations, paused=paused, capacity_limit=capacity_limit,
-                batch_ceiling=batch_ceiling, snapshot=snap, now=snap["sampled_at"])
+                batch_ceiling=batch_ceiling, memory_history=memory_history,
+                mem_ctx=mem_ctx, snapshot=snap, now=snap["sampled_at"])
     operation_decisions = {
         op["ticket"]: decide_operation(op, operations, paused=paused, capacity_limit=capacity_limit,
+                                       memory_history=memory_history, mem_ctx=mem_ctx,
                                        snapshot=snap, now=snap["sampled_at"])
         for op in operations if op.get("ticket")
     }
