@@ -2,13 +2,18 @@ package cadence
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -385,4 +390,170 @@ func TestStoredPassResultsAvailableGateAcceptsPartialAndChecksProofs(t *testing.
 			t.Fatalf("results_available with unavailable coverage = %q (err=%q), want failed", got.Status, got.Error)
 		}
 	})
+}
+
+func TestOwedProofsRecoverAfterRestartWithoutNewScan(t *testing.T) {
+	f := newTwoFolderFixture(t)
+
+	// Earlier complete assessment P1.
+	p1 := f.requestAll(t, "wf-a", "sess-a", nil)
+	p1Scans := f.claimPassScans(t, p1.ID, 3)
+	for _, sc := range p1Scans {
+		f.completeScan(t, sc, api.ScanCoverageComplete)
+	}
+
+	// Change both folders so P2 starts fresh scans rather than reusing P1's.
+	testutil.FailErr(t, "change dirA", os.WriteFile(filepath.Join(f.dirA, "p2.go"), []byte("package main\nfunc p2A() {}\n"), 0o644))
+	testutil.FailErr(t, "change dirB", os.WriteFile(filepath.Join(f.dirB, "p2.go"), []byte("package main\nfunc p2B() {}\n"), 0o644))
+
+	p2 := f.requestAll(t, "wf-a", "sess-a", nil)
+	if p2.ID == p1.ID {
+		t.Fatalf("expected new pass P2, got P1 %s", p1.ID)
+	}
+	p2Scans := f.claimPassScans(t, p2.ID, 3)
+	scanIDsBeforeRestart := make([]string, 0, len(p2Scans))
+	for _, sc := range p2Scans {
+		scanIDsBeforeRestart = append(scanIDsBeforeRestart, sc.ID)
+	}
+	slices.Sort(scanIDsBeforeRestart)
+
+	// Fail storing once for the host and once for the chat on root-a,
+	// and fail reading the passes of the scan once on root-b's last scan.
+	hostFailed, chatFailed, readFailed := false, false, false
+	f.svc.ProofPersistHook = func(_ context.Context, proof scanbase.PassRootProof) error {
+		if proof.PassID != p2.ID || proof.RootID != "root-a" {
+			return nil
+		}
+		if proof.Audience == scanbase.PassCompletionAudience && !hostFailed {
+			hostFailed = true
+			return errors.New("transient host proof store error")
+		}
+		if proof.Audience == scanbase.SessionProofAudience("sess-a") && !chatFailed {
+			chatFailed = true
+			return errors.New("transient chat proof store error")
+		}
+		return nil
+	}
+	lastRootBScan := p2Scans[pairKey{f.pathB, "lycaon-secrets"}]
+	f.svc.PassIDsReadHook = func(_ context.Context, scanID string) error {
+		if scanID == lastRootBScan.ID && !readFailed {
+			readFailed = true
+			return errors.New("transient pass-id lookup error")
+		}
+		return nil
+	}
+
+	f.completeScan(t, p2Scans[pairKey{f.pathA, "lycaon-sast"}], api.ScanCoverageComplete)
+	f.completeScan(t, p2Scans[pairKey{f.pathB, "lycaon-sast"}], api.ScanCoverageComplete)
+	f.completeScan(t, lastRootBScan, api.ScanCoverageComplete)
+	if !hostFailed || !chatFailed || !readFailed {
+		t.Fatalf("faults injected: host=%v chat=%v read=%v, want all true", hostFailed, chatFailed, readFailed)
+	}
+
+	// Restart with fresh in-memory state; owed proofs must come from the database.
+	f.restart(t)
+
+	checkOwedAndGap := func(label string) {
+		t.Helper()
+		owed, err := f.store.FullPasses.PassIDsOwingProofs(t.Context())
+		testutil.FailErr(t, label+" PassIDsOwingProofs", err)
+		if !slices.Contains(owed, p2.ID) {
+			t.Fatalf("%s: owed passes = %v, want %s", label, owed, p2.ID)
+		}
+
+		readers := &recordrelations.Readers{}
+		prov := &scanrecords.Provider{Coordinator: f.svc.Coordinator, Passes: f.store.FullPasses}
+		prov.BindRoot(readers, scanrecords.RootScope{
+			Readable:        allPaths,
+			ProjectID:       "proj-two",
+			RootID:          "root-a",
+			RootIncarnation: "v1",
+			CanonicalPath:   f.pathA,
+			Audience:        scanbase.SessionProofAudience("sess-a"),
+		}, "sess-a")
+		prov.BindSession(readers, func(context.Context) (scanrecords.SessionSummaryScope, error) {
+			return scanrecords.SessionSummaryScope{
+				Authorized: true,
+				ProjectID:  "proj-two",
+				Folders: []scanfindings.InventoryScope{
+					{RootPath: f.pathA},
+					{RootPath: f.pathB},
+				},
+			}, nil
+		})
+
+		curRows, curGaps, err := readers.ScanCurrentAssessment(t.Context(), recordrelations.Request{})
+		testutil.FailErr(t, label+" ScanCurrentAssessment", err)
+		if len(curRows) != 1 || curRows[0].PassId != p1.ID {
+			t.Fatalf("%s: current assessment = %+v, want earlier pass %s", label, curRows, p1.ID)
+		}
+		if !slices.ContainsFunc(curGaps, func(g recordrelations.Incomplete) bool {
+			return g.Reason == recordrelations.ReasonSettling && g.Subject == p2.ID
+		}) {
+			t.Fatalf("%s: current assessment gaps = %+v, want settling gap for %s", label, curGaps, p2.ID)
+		}
+
+		_, statusGaps, err := readers.ScanStatus(t.Context(), recordrelations.Request{
+			Equal: map[string]any{"current_assessment": int64(1)},
+		})
+		testutil.FailErr(t, label+" ScanStatus", err)
+		if !slices.ContainsFunc(statusGaps, func(g recordrelations.Incomplete) bool {
+			return g.Reason == recordrelations.ReasonSettling && g.Subject == p2.ID
+		}) {
+			t.Fatalf("%s: scan_status gaps = %+v, want settling gap for %s", label, statusGaps, p2.ID)
+		}
+	}
+
+	checkOwedAndGap("immediately after restart")
+
+	// A proof that fails to store again stays owed and keeps the gap.
+	f.svc.ProofPersistHook = func(_ context.Context, proof scanbase.PassRootProof) error {
+		if proof.PassID == p2.ID && proof.RootID == "root-b" {
+			return errors.New("still failing to store root-b proof")
+		}
+		return nil
+	}
+	f.svc.Tick(t.Context())
+	checkOwedAndGap("after failed reconcile")
+
+	// Next scheduler round stores the remaining owed proofs without starting any new scan.
+	f.svc.ProofPersistHook = nil
+	f.svc.Tick(t.Context())
+
+	owedAfter, err := f.store.FullPasses.PassIDsOwingProofs(t.Context())
+	testutil.FailErr(t, "PassIDsOwingProofs after reconcile", err)
+	if len(owedAfter) != 0 {
+		t.Fatalf("owed passes after reconcile = %v, want empty", owedAfter)
+	}
+
+	scansAfter, err := f.store.FullPasses.PassScans(t.Context(), p2.ID)
+	testutil.FailErr(t, "PassScans after reconcile", err)
+	scanIDsAfter := make([]string, 0, len(scansAfter))
+	for _, sc := range scansAfter {
+		scanIDsAfter = append(scanIDsAfter, sc.ID)
+	}
+	slices.Sort(scanIDsAfter)
+	if !slices.Equal(scanIDsAfter, scanIDsBeforeRestart) {
+		t.Fatalf("P2 scans changed after restart: got %v, want %v", scanIDsAfter, scanIDsBeforeRestart)
+	}
+
+	// P2 is now the current assessment with no gaps, and the workflow gate completes.
+	readers := &recordrelations.Readers{}
+	prov := &scanrecords.Provider{Coordinator: f.svc.Coordinator, Passes: f.store.FullPasses}
+	prov.BindRoot(readers, scanrecords.RootScope{
+		Readable:        allPaths,
+		ProjectID:       "proj-two",
+		RootID:          "root-a",
+		RootIncarnation: "v1",
+		CanonicalPath:   f.pathA,
+		Audience:        scanbase.SessionProofAudience("sess-a"),
+	}, "sess-a")
+	curRows, curGaps, err := readers.ScanCurrentAssessment(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "ScanCurrentAssessment after reconcile", err)
+	if len(curRows) != 1 || curRows[0].PassId != p2.ID || len(curGaps) != 0 {
+		t.Fatalf("current assessment after reconcile = %+v gaps=%+v, want %s with no gaps", curRows, curGaps, p2.ID)
+	}
+	if st := f.gateStatus(t, "wf-a", "sess-a", "complete"); st.Status != api.ObligationStatusComplete {
+		t.Fatalf("complete gate after reconcile = %q (err=%q), want complete", st.Status, st.Error)
+	}
 }

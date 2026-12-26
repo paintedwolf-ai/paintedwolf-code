@@ -194,3 +194,61 @@ SELECT pass_id, root_id, incarnation, operation, result_digest, inventory_revisi
 FROM scan_pass_root_proofs
 WHERE pass_id = sqlc.arg(pass_id)
 ORDER BY root_id, audience;
+
+-- Passes with frozen roots whose scans of a root have ended without a proof for
+-- the host or for one of the pass's bound sessions.
+-- name: ListFullPassesOwingProofs :many
+SELECT p.id
+FROM security_full_passes AS p
+WHERE p.required_roots_json != '[]'
+  AND json_valid(p.required_roots_json)
+  AND json_type(p.required_roots_json) = 'array'
+  AND EXISTS (
+    SELECT 1
+    FROM json_each(p.required_roots_json) AS root
+    WHERE CAST(COALESCE(json_extract(root.value, '$.root_id'), '') AS TEXT) != ''
+      AND CAST(COALESCE(json_extract(root.value, '$.canonical_path'), '') AS TEXT) != ''
+      AND EXISTS (
+        SELECT 1
+        FROM assessment_scan_bindings AS binding
+        JOIN code_scans AS scan ON scan.id = binding.scan_id
+        WHERE binding.assessment_id = p.id
+          AND scan.canonical_path = CAST(json_extract(root.value, '$.canonical_path') AS TEXT)
+      )
+      AND NOT EXISTS (
+        SELECT 1
+        FROM assessment_scan_bindings AS binding
+        JOIN code_scans AS scan ON scan.id = binding.scan_id
+        WHERE binding.assessment_id = p.id
+          AND scan.canonical_path = CAST(json_extract(root.value, '$.canonical_path') AS TEXT)
+          AND scan.status IN ('pending', 'running')
+      )
+      AND NOT EXISTS (
+        SELECT 1
+        FROM scan_series AS series
+        WHERE series.canonical_path = CAST(json_extract(root.value, '$.canonical_path') AS TEXT)
+          AND (series.desired_pass_id = p.id OR series.dispatch_pass_id = p.id)
+      )
+      AND (
+        NOT EXISTS (
+          SELECT 1
+          FROM scan_pass_root_proofs AS proof
+          WHERE proof.pass_id = p.id
+            AND proof.root_id = CAST(json_extract(root.value, '$.root_id') AS TEXT)
+            AND proof.audience = sqlc.arg(host_audience)
+        )
+        OR EXISTS (
+          SELECT 1
+          FROM full_pass_session_bindings AS sess
+          WHERE sess.pass_id = p.id
+            AND NOT EXISTS (
+              SELECT 1
+              FROM scan_pass_root_proofs AS proof
+              WHERE proof.pass_id = p.id
+                AND proof.root_id = CAST(json_extract(root.value, '$.root_id') AS TEXT)
+                AND proof.audience = sess.session_id || ':workflow'
+            )
+        )
+      )
+  )
+ORDER BY p.start_order, p.id;
