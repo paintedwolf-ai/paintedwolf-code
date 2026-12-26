@@ -16,12 +16,17 @@ import (
 
 // Each directory identifies one set of records. A name alone can occur
 // under more than one project, including during a change of active root.
-type connectionInventory map[string]connectionSet
+type connectionInventory struct {
+	dirs  map[string]connectionSet
+	roots []folderAnchor
+	prior map[string]bool
+}
 
 type connectionSet struct {
 	records []adapter.RecordedConnection
 	states  map[adapter.RecordedConnection]connectionState
 	err     error
+	changed error
 }
 
 type connectionState struct {
@@ -29,19 +34,24 @@ type connectionState struct {
 	settled bool
 }
 
-func (idx connectionInventory) load(dir string) ([]adapter.RecordedConnection, error) {
+func (idx *connectionInventory) load(dir string) ([]adapter.RecordedConnection, error) {
 	dir = filepath.Clean(dir)
-	set, ok := idx[dir]
+	set, ok := idx.dirs[dir]
 	if !ok {
 		set.records, set.err = adapter.LoadRecordedConnections(dir)
 		set.states = make(map[adapter.RecordedConnection]connectionState)
-		idx[dir] = set
+		idx.dirs[dir] = set
 	}
 	return set.records, set.err
 }
 
-func scanConnections(base string) (connectionInventory, error) {
-	idx := make(connectionInventory)
+func scanConnections(branchRoot string) (*connectionInventory, error) {
+	roots, err := folderAnchors(filepath.Dir(branchRoot))
+	if err != nil {
+		return nil, err
+	}
+	idx := &connectionInventory{dirs: make(map[string]connectionSet), roots: roots}
+	base := filepath.Join(branchRoot, adapterRuntimeDirName)
 	projects, err := os.ReadDir(base)
 	if errors.Is(err, os.ErrNotExist) {
 		return idx, nil
@@ -78,37 +88,25 @@ func scanConnections(base string) (connectionInventory, error) {
 // Keep the outstanding records, never later arrivals with the same names.
 type startupConnections struct {
 	mu      sync.Mutex
-	index   connectionInventory
+	index   *connectionInventory
 	failed  bool
 	pending map[string]discoveredView
 }
 
-// Both addresses come from the host's layout. Walking a recorded mount
-// here could hang discovery on the server it is trying to settle.
-func touches(root, target string) bool {
-	if !filepath.IsAbs(target) {
-		return true
-	}
-	a, b := filepath.Clean(root), filepath.Clean(target)
-	return withinAddress(a, b) || withinAddress(b, a)
-}
-
-func withinAddress(root, target string) bool {
-	rel, err := filepath.Rel(root, target)
-	return err == nil && (rel == "." || filepath.IsLocal(rel))
-}
-
 // Only the registered worker can settle its own assigned connections.
 // Every other unsettled connection at this location prevents adoption.
-func (idx connectionInventory) held(root string) error {
+func (idx *connectionInventory) held(root string) error {
 	var errs []error
-	for dir, set := range idx {
-		if set.err != nil {
+	for dir, set := range idx.dirs {
+		if set.err != nil && idx.existed(root) {
 			errs = append(errs, fmt.Errorf("unknown connection target under %s: %w", dir, set.err))
+		}
+		if set.changed != nil && set.affects(idx, root) {
+			errs = append(errs, set.changed)
 		}
 		for _, rec := range set.records {
 			state := set.states[rec]
-			if !state.settled && state.owner != root && touches(root, rec.MountPath) {
+			if !state.settled && state.owner != root && idx.touches(root, rec.MountPath) {
 				errs = append(errs, fmt.Errorf("unsettled connection %s at %s", dir, rec.MountPath))
 			}
 		}
@@ -140,24 +138,38 @@ func (set connectionSet) recheck(dir string) error {
 	return nil
 }
 
-func (idx connectionInventory) settle(ctx context.Context, coord *recovery.Coordinator, root string) {
-	for dir, set := range idx {
+func (set connectionSet) affects(idx *connectionInventory, root string) bool {
+	return slices.ContainsFunc(set.records, func(rec adapter.RecordedConnection) bool {
+		return !set.states[rec].settled && idx.touches(root, rec.MountPath)
+	})
+}
+
+func (idx *connectionInventory) settle(ctx context.Context, coord *recovery.Coordinator, root string) {
+	for dir, set := range idx.dirs {
 		if root != "" {
-			if set.err == nil && !slices.ContainsFunc(set.records, func(rec adapter.RecordedConnection) bool {
-				return !set.states[rec].settled && touches(root, rec.MountPath)
-			}) {
+			if !set.affects(idx, root) {
 				continue
 			}
-			set.err = set.recheck(dir)
-			idx[dir] = set
-		}
-		if set.err != nil {
-			continue
+			if set.err == nil {
+				set.changed = set.recheck(dir)
+				idx.dirs[dir] = set
+				if set.changed != nil {
+					continue
+				}
+			}
 		}
 		for _, rec := range set.records {
 			state := set.states[rec]
-			if state.settled || state.owner != "" || !filepath.IsAbs(rec.MountPath) || root != "" && !touches(root, rec.MountPath) {
+			if state.settled || state.owner != "" || !filepath.IsAbs(rec.MountPath) {
 				continue
+			}
+			if root != "" {
+				if !idx.touches(root, rec.MountPath) {
+					continue
+				}
+				if set.err != nil && adapter.RecheckConnection(dir, rec) != nil {
+					continue
+				}
 			}
 			if coord.SettleUnassignedConnection(ctx, rec) == nil {
 				set.confirm(rec)
@@ -173,7 +185,7 @@ func matchesView(targets map[string]string, rec adapter.RecordedConnection, view
 // A crash can leave the worker journal and the adapter's own record
 // without the mount record that normally joins them. Only the journal
 // can name the worker, and every recorded target must match its layout.
-func (idx connectionInventory) journalView(coord *recovery.Coordinator, tree JobTree) (recovery.RecordedView, bool, error) {
+func (idx *connectionInventory) journalView(coord *recovery.Coordinator, tree JobTree) (recovery.RecordedView, bool, error) {
 	j, err := coord.LoadWorkerJournal(tree.JobID)
 	if errors.Is(err, os.ErrNotExist) {
 		return recovery.RecordedView{}, false, nil
@@ -189,8 +201,8 @@ func (idx connectionInventory) journalView(coord *recovery.Coordinator, tree Job
 		return recovery.RecordedView{}, false, err
 	}
 	var match recovery.RecordedView
-	for dir, set := range idx {
-		if len(set.records) == 0 || filepath.Base(dir) != j.ViewID {
+	for dir, set := range idx.dirs {
+		if set.err != nil || len(set.records) == 0 || filepath.Base(dir) != j.ViewID {
 			continue
 		}
 		var paths []string
@@ -215,14 +227,18 @@ func (idx connectionInventory) journalView(coord *recovery.Coordinator, tree Job
 	return match, match.ViewID != "", nil
 }
 
-func (m *Manager) discoverRecordedViews(ctx context.Context, coord *recovery.Coordinator) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {
+func (m *Manager) discoverRecordedViews(ctx context.Context, coord *recovery.Coordinator, journals []string) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {
 	trees, err := ListJobTrees(ctx, m.branchRoot)
 	if err != nil {
 		return nil, nil, err
 	}
-	idx, err := scanConnections(filepath.Join(m.branchRoot, adapterRuntimeDirName))
+	idx, err := scanConnections(m.branchRoot)
 	if err != nil {
 		return nil, nil, err
+	}
+	idx.prior = make(map[string]bool)
+	for _, id := range journals {
+		idx.prior[id] = true
 	}
 	var views []discoveredView
 	var refused []recovery.WorkerRuntimeReport
@@ -234,6 +250,7 @@ func (m *Manager) discoverRecordedViews(ctx context.Context, coord *recovery.Coo
 		refused = append(refused, report)
 	}
 	for _, tree := range trees {
+		idx.prior[tree.JobID] = true
 		view, ok, err := recordedViewForBranch(coord, tree.JobID, tree.Root, idx.load)
 		if errors.Is(err, errMissingIdentity) && !tree.Unavailable {
 			view, ok, err = idx.journalView(coord, tree)
@@ -256,7 +273,7 @@ func (m *Manager) discoverRecordedViews(ctx context.Context, coord *recovery.Coo
 			continue
 		}
 		if ok {
-			set := idx[filepath.Clean(view.RuntimeViewDir)]
+			set := idx.dirs[filepath.Clean(view.RuntimeViewDir)]
 			for _, rec := range view.Connections {
 				set.states[rec] = connectionState{owner: tree.Root}
 			}

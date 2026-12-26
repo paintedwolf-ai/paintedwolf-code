@@ -166,7 +166,8 @@ func WriteRecordedConnection(runtimeViewDir string, rec RecordedConnection) erro
 }
 
 // LoadRecordedConnections reads a view's connection identities. A view with none reads
-// as empty; an unreadable file is refused rather than treated as absent.
+// as empty. On failure it returns all readable identities alongside the
+// errors so that startup can still protect their targets.
 func LoadRecordedConnections(runtimeViewDir string) ([]RecordedConnection, error) {
 	dir := filepath.Join(runtimeViewDir, recordedConnectionsDir)
 	entries, err := os.ReadDir(dir)
@@ -177,18 +178,42 @@ func LoadRecordedConnections(runtimeViewDir string) ([]RecordedConnection, error
 		return nil, err
 	}
 	var out []RecordedConnection
+	var failures []error
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+		if !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		rec, err := loadRecordedConnection(filepath.Join(dir, entry.Name()))
+		path := filepath.Join(dir, entry.Name())
+		if !entry.Type().IsRegular() {
+			failures = append(failures, fmt.Errorf("%w: %s", ErrInvalidConnectionRecord, path))
+			continue
+		}
+		rec, err := loadRecordedConnection(path)
 		if err != nil {
-			return nil, err
+			failures = append(failures, err)
+			continue
 		}
 		out = append(out, rec)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].RootID < out[j].RootID })
-	return out, nil
+	return out, errors.Join(failures...)
+}
+
+// RecheckConnection verifies a known identity without admitting another
+// file that has appeared since startup. Absence cannot prove settlement.
+func RecheckConnection(runtimeViewDir string, rec RecordedConnection) error {
+	path := filepath.Join(runtimeViewDir, recordedConnectionsDir, recordFileName(rec.RootID))
+	now, err := loadRecordedConnection(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if now != rec {
+		return fmt.Errorf("%w: connection identity changed in %s", ErrInvalidConnectionRecord, path)
+	}
+	return nil
 }
 
 func loadRecordedConnection(path string) (RecordedConnection, error) {

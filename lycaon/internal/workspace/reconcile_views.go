@@ -135,7 +135,11 @@ func (m *Manager) recoverWorkerViews(ctx context.Context) (reports []recovery.Wo
 	if coord == nil {
 		return nil, errNoRecoveryCoordinator
 	}
-	discovered, reports, err := m.discoverRecordedViews(ctx, coord)
+	workerIDs, err := coord.ListWorkerIDs()
+	if err != nil {
+		return nil, err
+	}
+	discovered, reports, err := m.discoverRecordedViews(ctx, coord, workerIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -146,10 +150,6 @@ func (m *Manager) recoverWorkerViews(ctx context.Context) (reports []recovery.Wo
 	byWorker := make(map[string]discoveredView, len(discovered))
 	for _, found := range discovered {
 		byWorker[found.view.WorkerID] = found
-	}
-	workerIDs, err := coord.ListWorkerIDs()
-	if err != nil {
-		return reports, err
 	}
 	for id := range byWorker {
 		workerIDs = append(workerIDs, id)
@@ -183,7 +183,7 @@ func (c *startupConnections) recoverFolder(ctx context.Context, coord *recovery.
 	}
 	report := coord.RecoverWorkerRuntime(ctx, v.WorkerID)
 	if report.Deletable() {
-		set := c.index[filepath.Clean(v.RuntimeViewDir)]
+		set := c.index.dirs[filepath.Clean(v.RuntimeViewDir)]
 		for _, rec := range v.Connections {
 			set.confirm(rec)
 		}
