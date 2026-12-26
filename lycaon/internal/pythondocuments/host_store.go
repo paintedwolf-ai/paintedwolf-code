@@ -257,11 +257,13 @@ func (s *HostDocumentStore) lookAt(ctx context.Context, target pythonruntime.Can
 	if !read {
 		return snap, pythonruntime.ErrnoSuccess
 	}
-	f, err := fseffect.OpenRead(fseffect.Location{Root: root.Dir, Rel: filepath.FromSlash(rel)})
+	loc := fseffect.Location{Root: root.Dir, Rel: filepath.FromSlash(rel)}
+	reopen := func() (*os.File, error) { return fseffect.OpenRead(loc) }
+	f, err := reopen()
 	if err != nil {
 		return DocumentSnapshot{Target: target}, mapOSErrno(err)
 	}
-	snap.Text, snap.Revision.DiskSHA256, err = readFileText(ctx, f)
+	snap.Text, snap.Revision.DiskSHA256, err = readFileText(ctx, f, reopen)
 	if err != nil {
 		return DocumentSnapshot{Target: target}, mapOSErrno(err)
 	}

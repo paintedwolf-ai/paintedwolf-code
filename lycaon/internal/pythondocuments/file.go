@@ -367,9 +367,7 @@ func (f *overlayFile) Close() pythonruntime.Errno {
 				f.node.text = nil
 			}
 			f.node.mu.Unlock()
-			if dropText || oldText.isFileBacked() {
-				f.adapter.releaseTextLocked(oldText)
-			}
+			f.adapter.releaseTextLocked(oldText)
 		}
 	}
 	f.adapter.mu.Unlock()

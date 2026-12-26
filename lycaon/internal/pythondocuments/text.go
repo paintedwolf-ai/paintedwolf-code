@@ -1,7 +1,6 @@
 package pythondocuments
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,6 +8,8 @@ import (
 	"io"
 	"os"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
 // textBlockBytes is how much of a file is in memory at a time.
@@ -17,16 +18,33 @@ const textBlockBytes = 1 << 20
 // ErrTextChanged reports that the file no longer holds the text that was read.
 var ErrTextChanged = errors.New("file changed while it was read")
 
-// Text is the content of a document as it was when it was read. A file longer
-// than one block stays on disk, and each block is compared with what was read
-// before it is given out. When no handle is open on it, it holds neither a file
-// descriptor nor a cached block, and reopens on disk on demand.
+type textState uint8
+
+const (
+	textInUse textState = iota
+	textReleased
+	textClosed
+)
+
+// Text is the content of a document as it was when it was read.
+//
+// A Text comes either from memory (reopen == nil) or from a file
+// (reopen != nil). A file-backed Text records its size, a SHA-256 hash for
+// every block (including single-block files), and a reopen function supplied
+// by whoever opened it first using the same fseffect rules.
+//
+// Lifecycle states:
+//   - in use (refs > 0): may hold an open file descriptor and one cached block.
+//   - released (refs == 0, not closed): holds neither file nor bytes for any
+//     file-backed Text regardless of size; Retain transitions back to in use.
+//   - closed (final): ReadAt and Retain return os.ErrClosed.
 type Text struct {
 	size   int64
-	path   string
-	blocks [][sha256.Size]byte // nil when block is the whole text
+	blocks [][sha256.Size]byte
+	reopen func() (*os.File, error)
 
 	mu    sync.Mutex
+	state textState
 	refs  int
 	file  *os.File
 	at    int64 // which block is loaded (-1 when none)
@@ -34,12 +52,21 @@ type Text struct {
 }
 
 // memoryText returns a text that is not in a file. It keeps data.
-func memoryText(data []byte) *Text { return &Text{size: int64(len(data)), refs: 1, block: data} }
+func memoryText(data []byte) *Text {
+	return &Text{
+		size:  int64(len(data)),
+		state: textInUse,
+		refs:  1,
+		block: data,
+	}
+}
 
-// readFileText reads f once and returns its text and SHA-256. It takes f over.
-// It checks ctx before each block and bounds regular files to their initial size,
-// returning ErrTextChanged if the file grew while being read.
-func readFileText(ctx context.Context, f *os.File) (*Text, string, error) {
+// readFileText reads f once and returns its text and SHA-256. It takes f over
+// and uses reopen (with the same fseffect rules) if the text is later reopened
+// after being released. It checks ctx before each block and bounds regular
+// files to their initial size, returning ErrTextChanged if the file grew or
+// shrank while being read.
+func readFileText(ctx context.Context, f *os.File, reopen func() (*os.File, error)) (*Text, string, error) {
 	var (
 		limit   int64
 		bounded bool
@@ -48,19 +75,22 @@ func readFileText(ctx context.Context, f *os.File) (*Text, string, error) {
 		limit = info.Size()
 		bounded = true
 	}
-	return readFileTextBounded(ctx, f, f, limit, bounded)
+	return readFileTextBounded(ctx, f, f, reopen, limit, bounded)
 }
 
-func readFileTextBounded(ctx context.Context, r io.Reader, f *os.File, limit int64, bounded bool) (*Text, string, error) {
+func readFileTextBounded(ctx context.Context, r io.Reader, f *os.File, reopen func() (*os.File, error), limit int64, bounded bool) (*Text, string, error) {
 	closeFile := func() error {
 		if f == nil {
 			return nil
 		}
 		return f.Close()
 	}
-	t := &Text{refs: 1, file: f, at: -1}
-	if f != nil {
-		t.path = f.Name()
+	t := &Text{
+		reopen: reopen,
+		state:  textInUse,
+		refs:   1,
+		file:   f,
+		at:     -1,
 	}
 	whole, block := sha256.New(), make([]byte, 0, textBlockBytes)
 	for {
@@ -102,12 +132,6 @@ func readFileTextBounded(ctx context.Context, r io.Reader, f *os.File, limit int
 			return nil, "", errors.Join(err, closeFile())
 		}
 	}
-	if len(t.blocks) <= 1 {
-		t.block, t.blocks, t.file, t.path, t.at = bytes.Clone(t.block), nil, nil, "", 0
-		if err := closeFile(); err != nil {
-			return nil, "", err
-		}
-	}
 	return t, hex.EncodeToString(whole.Sum(nil)), nil
 }
 
@@ -121,10 +145,16 @@ func (t *Text) ReadAt(p []byte, off int64) (int, error) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.state == textClosed {
+		return 0, os.ErrClosed
+	}
+	if t.reopen != nil && t.state == textReleased {
+		defer t.dropResourcesLocked()
+	}
 	read := 0
 	for read < len(p) && off < t.size {
-		if t.blocks != nil {
-			if err := t.load(off / textBlockBytes); err != nil {
+		if t.reopen != nil {
+			if err := t.loadLocked(off / textBlockBytes); err != nil {
 				return read, err
 			}
 		}
@@ -137,26 +167,34 @@ func (t *Text) ReadAt(p []byte, off int64) (int, error) {
 	return read, nil
 }
 
-func (t *Text) load(at int64) error {
+func (t *Text) loadLocked(at int64) error {
+	if t.state == textClosed {
+		return os.ErrClosed
+	}
 	if at == t.at && t.block != nil {
 		return nil
 	}
 	if t.file == nil {
-		if t.path == "" {
+		if t.reopen == nil {
 			return os.ErrClosed
 		}
-		f, err := os.Open(t.path)
-		if errors.Is(err, os.ErrNotExist) {
-			return ErrTextChanged
-		}
+		f, err := t.reopen()
 		if err != nil {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, fseffect.ErrSymlink) {
+				return ErrTextChanged
+			}
 			return err
+		}
+		info, statErr := f.Stat()
+		if statErr != nil || !info.Mode().IsRegular() {
+			_ = f.Close()
+			return ErrTextChanged
 		}
 		t.file = f
 	}
 	start := at * textBlockBytes
 	block := make([]byte, min(textBlockBytes, t.size-start))
-	if _, err := t.file.ReadAt(block, start); errors.Is(err, io.EOF) || err == nil && sha256.Sum256(block) != t.blocks[at] {
+	if _, err := t.file.ReadAt(block, start); errors.Is(err, io.EOF) || (err == nil && sha256.Sum256(block) != t.blocks[at]) {
 		return ErrTextChanged
 	} else if err != nil {
 		return err
@@ -165,45 +203,7 @@ func (t *Text) load(at int64) error {
 	return nil
 }
 
-// Bytes returns a copy of the whole text.
-func (t *Text) Bytes() ([]byte, error) {
-	if t == nil {
-		return nil, nil
-	}
-	t.Retain()
-	defer func() { _ = t.Release() }()
-	data := make([]byte, t.size)
-	if _, err := t.ReadAt(data, 0); err != nil {
-		return nil, err
-	}
-	return data, nil
-}
-
-// Retain records another active user of the text.
-func (t *Text) Retain() *Text {
-	if t == nil {
-		return nil
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.refs++
-	return t
-}
-
-// Release drops one active user and closes the file and drops any cached block
-// when the last user leaves.
-func (t *Text) Release() error {
-	if t == nil {
-		return nil
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.refs > 0 {
-		t.refs--
-	}
-	if t.refs > 0 || t.blocks == nil {
-		return nil
-	}
+func (t *Text) dropResourcesLocked() error {
 	t.block = nil
 	t.at = -1
 	if t.file == nil {
@@ -214,57 +214,82 @@ func (t *Text) Release() error {
 	return err
 }
 
-// Released reports whether all users of the text have released it.
+// Bytes returns a copy of the whole text.
+func (t *Text) Bytes() ([]byte, error) {
+	if t == nil {
+		return nil, nil
+	}
+	if err := t.Retain(); err != nil {
+		return nil, err
+	}
+	defer func() { _ = t.Release() }()
+	data := make([]byte, t.size)
+	if _, err := t.ReadAt(data, 0); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// Retain records another active user of the text. Returns os.ErrClosed if the
+// text has been permanently closed.
+func (t *Text) Retain() error {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.state == textClosed {
+		return os.ErrClosed
+	}
+	t.refs++
+	t.state = textInUse
+	return nil
+}
+
+// Release drops one active user. When the last user leaves a file-backed text,
+// it closes the file descriptor and drops any cached block regardless of size.
+func (t *Text) Release() error {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.state != textInUse {
+		return nil
+	}
+	if t.refs > 0 {
+		t.refs--
+	}
+	if t.refs > 0 {
+		return nil
+	}
+	t.state = textReleased
+	if t.reopen == nil {
+		return nil
+	}
+	return t.dropResourcesLocked()
+}
+
+// Released reports whether no active users remain (either released or closed).
 func (t *Text) Released() bool {
 	if t == nil {
 		return true
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.refs <= 0
+	return t.state != textInUse
 }
 
-func (t *Text) hasFile() bool {
-	if t == nil {
-		return false
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.file != nil
-}
-
-func (t *Text) isFileBacked() bool {
-	if t == nil {
-		return false
-	}
-	return t.blocks != nil
-}
-
-func (t *Text) hasCachedBlock() bool {
-	if t == nil {
-		return false
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.blocks != nil && t.block != nil
-}
-
-// Close gives up the file and cached block unconditionally.
+// Close permanently closes the text, releasing any file descriptor and cached
+// bytes. Subsequent ReadAt and Retain calls return os.ErrClosed.
 func (t *Text) Close() error {
 	if t == nil {
 		return nil
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.state = textClosed
 	t.refs = 0
-	if t.blocks != nil {
-		t.block = nil
-		t.at = -1
-	}
-	if t.file == nil {
-		return nil
-	}
-	err := t.file.Close()
-	t.file = nil
-	return err
+	t.reopen = nil
+	return t.dropResourcesLocked()
 }

@@ -7,11 +7,15 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/rand"
 	"os"
 	"path/filepath"
+	"runtime"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -42,11 +46,15 @@ func TestTextIsWhatWasReadAtFirst(t *testing.T) {
 			"emptied": {func(path string) error { return os.Truncate(path, 0) }, true},
 		} {
 			t.Run(fmt.Sprintf("%d/%s", size, name), func(t *testing.T) {
-				path := filepath.Join(t.TempDir(), "text")
+				dir := t.TempDir()
+				path := filepath.Join(dir, "text")
 				testutil.FailErr(t, "write", os.WriteFile(path, first, 0o600))
-				f, err := os.Open(path)
+				reopen := func() (*os.File, error) {
+					return fseffect.OpenRead(fseffect.Location{Root: dir, Rel: "text"})
+				}
+				f, err := reopen()
 				testutil.FailErr(t, "open", err)
-				text, sum, err := readFileText(t.Context(), f)
+				text, sum, err := readFileText(t.Context(), f, reopen)
 				testutil.FailErr(t, "read", err)
 				defer func() { testutil.FailErr(t, "close", text.Close()) }()
 				if sum != SHA256Hex(first) || text.Size() != int64(size) {
@@ -97,19 +105,24 @@ func TestTextInMemory(t *testing.T) {
 // Reading a Text beyond its cached block after Close returns os.ErrClosed
 // instead of dereferencing a nil file handle.
 func TestTextAfterCloseReturnsClosed(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "large")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "large")
 	testutil.FailErr(t, "write", os.WriteFile(path, make([]byte, textBlockBytes+1), 0o600))
-	f, err := os.Open(path)
+	reopen := func() (*os.File, error) {
+		return fseffect.OpenRead(fseffect.Location{Root: dir, Rel: "large"})
+	}
+	f, err := reopen()
 	testutil.FailErr(t, "open", err)
-	text, _, err := readFileText(t.Context(), f)
+	text, _, err := readFileText(t.Context(), f, reopen)
 	testutil.FailErr(t, "read", err)
 	testutil.FailErr(t, "close", text.Close())
 
-	// readFileText leaves the last block (block 1) cached, so reading offset 0
-	// must load block 0 from t.file and fail with os.ErrClosed.
 	buf := make([]byte, 1)
 	if _, err := text.ReadAt(buf, 0); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("ReadAt after Close = %v, want os.ErrClosed", err)
+	}
+	if err := text.Retain(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("Retain after Close = %v, want os.ErrClosed", err)
 	}
 	if _, err := text.Bytes(); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("Bytes after Close = %v, want os.ErrClosed", err)
@@ -666,7 +679,7 @@ func TestReadFileTextStopsOnContextCancelAndBoundsGrowth(t *testing.T) {
 		defer cancel()
 		r := &cancelAfterFirstBlockReader{remaining: textBlockBytes, cancel: cancel}
 
-		text, _, readErr := readFileTextBounded(ctx, r, f, 2*textBlockBytes, true)
+		text, _, readErr := readFileTextBounded(ctx, r, f, nil, 2*textBlockBytes, true)
 		if !errors.Is(readErr, context.Canceled) {
 			t.Fatalf("readFileTextBounded err = %v, want context.Canceled", readErr)
 		}
@@ -710,7 +723,7 @@ func TestReadFileTextStopsOnContextCancelAndBoundsGrowth(t *testing.T) {
 		f, err := os.Open(path)
 		testutil.FailErr(t, "open", err)
 
-		text, _, readErr := readFileTextBounded(t.Context(), f, f, 16, true)
+		text, _, readErr := readFileTextBounded(t.Context(), f, f, nil, 16, true)
 		if !errors.Is(readErr, ErrTextChanged) {
 			t.Fatalf("readFileTextBounded err = %v, want ErrTextChanged", readErr)
 		}
@@ -728,7 +741,7 @@ func TestReadFileTextStopsOnContextCancelAndBoundsGrowth(t *testing.T) {
 		f, err := os.Open(path)
 		testutil.FailErr(t, "open", err)
 
-		text, _, readErr := readFileTextBounded(t.Context(), f, f, 2*textBlockBytes, true)
+		text, _, readErr := readFileTextBounded(t.Context(), f, f, nil, 2*textBlockBytes, true)
 		if !errors.Is(readErr, ErrTextChanged) {
 			t.Fatalf("readFileTextBounded err = %v, want ErrTextChanged", readErr)
 		}
@@ -743,7 +756,7 @@ func TestReadFileTextStopsOnContextCancelAndBoundsGrowth(t *testing.T) {
 		f, err := os.Open(path)
 		testutil.FailErr(t, "open", err)
 
-		text, _, readErr := readFileTextBounded(t.Context(), f, f, 2*textBlockBytes, true)
+		text, _, readErr := readFileTextBounded(t.Context(), f, f, nil, 2*textBlockBytes, true)
 		if !errors.Is(readErr, ErrTextChanged) {
 			t.Fatalf("readFileTextBounded err = %v, want ErrTextChanged", readErr)
 		}
@@ -779,8 +792,14 @@ func TestRenameAndUtimensHoldNoDescriptorsOrBlocksWithoutOpenHandle(t *testing.T
 			t.Fatalf("%s: len(overlay.texts) = %d, want 0", label, len(overlay.texts))
 		}
 		for k, n := range overlay.overlay {
-			if n.text != nil && (n.text.hasFile() || n.text.hasCachedBlock()) {
-				t.Fatalf("%s: node %s still holds file=%v block=%v", label, k.RelPath, n.text.hasFile(), n.text.hasCachedBlock())
+			if n.text != nil {
+				n.text.mu.Lock()
+				hasFile := n.text.file != nil
+				hasBlock := n.text.block != nil
+				n.text.mu.Unlock()
+				if hasFile || hasBlock {
+					t.Fatalf("%s: node %s still holds file=%v block=%v", label, k.RelPath, hasFile, hasBlock)
+				}
 			}
 		}
 	}
@@ -913,5 +932,141 @@ func TestUnreadableContentRefusesDeleteRenameAndReplaceWithoutMutation(t *testin
 	// pinnedBase must distinguish missing pin from absent file.
 	if rev, ok := overlay.Pins().pinnedBase(pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r", RelPath: "never-pinned.txt"}); ok || rev.Absent {
 		t.Fatalf("pinnedBase(never-pinned) = (%+v, %v), want (zero, false)", rev, ok)
+	}
+}
+
+func TestTextLifecycleRuleInvariants(t *testing.T) {
+	const block = textBlockBytes
+	sizes := []int{0, 1, block - 1, block, block + 1, 2 * block}
+	rng := rand.New(rand.NewSource(2026122601))
+
+	for _, size := range sizes {
+		t.Run(fmt.Sprintf("size_%d", size), func(t *testing.T) {
+			root := t.TempDir()
+			outside := t.TempDir()
+			outsideFile := filepath.Join(outside, "escape.bin")
+			testutil.FailErr(t, "seed outside", os.WriteFile(outsideFile, []byte("escaped"), 0o600))
+
+			first := make([]byte, size)
+			for i := range first {
+				first[i] = byte((i*13 + size) % 251)
+			}
+			rel := "doc.bin"
+			abs := filepath.Join(root, rel)
+			testutil.FailErr(t, "seed doc", os.WriteFile(abs, first, 0o600))
+
+			reopen := func() (*os.File, error) {
+				return fseffect.OpenRead(fseffect.Location{Root: root, Rel: rel})
+			}
+			f, err := reopen()
+			testutil.FailErr(t, "open initial", err)
+			txt, sum, err := readFileText(t.Context(), f, reopen)
+			testutil.FailErr(t, "readFileText", err)
+			if sum != SHA256Hex(first) || txt.Size() != int64(size) {
+				t.Fatalf("initial sum/size mismatch: size=%d want=%d", txt.Size(), size)
+			}
+
+			// Exercise state transitions: retain, read, release, external replacements
+			// (shorter file, escaping symlink, FIFO/pipe), and final close.
+			activeRefs := 1
+			closed := false
+			mutated := false
+
+			checkInvariants := func(stepLabel string) {
+				t.Helper()
+				txt.mu.Lock()
+				st, hasFile, hasBlock := txt.state, txt.file != nil, txt.block != nil
+				txt.mu.Unlock()
+				if closed {
+					if st != textClosed || hasFile || hasBlock {
+						t.Fatalf("%s: closed state=%v hasFile=%v hasBlock=%v", stepLabel, st, hasFile, hasBlock)
+					}
+					if _, rerr := txt.ReadAt(make([]byte, 1), 0); !errors.Is(rerr, os.ErrClosed) {
+						t.Fatalf("%s: ReadAt after Close = %v, want os.ErrClosed", stepLabel, rerr)
+					}
+					if rerr := txt.Retain(); !errors.Is(rerr, os.ErrClosed) {
+						t.Fatalf("%s: Retain after Close = %v, want os.ErrClosed", stepLabel, rerr)
+					}
+					return
+				}
+				if activeRefs == 0 {
+					if st != textReleased || hasFile || hasBlock {
+						t.Fatalf("%s: released state=%v hasFile=%v hasBlock=%v, want released with no file/block", stepLabel, st, hasFile, hasBlock)
+					}
+				}
+			}
+
+			// Run random retain/release/read steps while intact.
+			for step := 0; step < 18; step++ {
+				switch rng.Intn(4) {
+				case 0: // retain
+					testutil.FailErr(t, "retain", txt.Retain())
+					activeRefs++
+				case 1: // release
+					if activeRefs > 0 {
+						testutil.FailErr(t, "release", txt.Release())
+						activeRefs--
+					}
+				case 2, 3: // read slice
+					off := int64(0)
+					if size > 0 {
+						off = int64(rng.Intn(size))
+					}
+					nWant := min(64, size-int(off))
+					buf := make([]byte, max(1, nWant))
+					n, rerr := txt.ReadAt(buf, off)
+					if rerr != nil && !errors.Is(rerr, io.EOF) {
+						t.Fatalf("step %d ReadAt(%d) unexpected err: %v", step, off, rerr)
+					}
+					if !bytes.Equal(buf[:n], first[off:off+int64(n)]) {
+						t.Fatalf("step %d ReadAt(%d) bytes mismatch", step, off)
+					}
+				}
+				checkInvariants(fmt.Sprintf("intact-step-%d", step))
+			}
+
+			// Release all active users -> must hold neither FD nor block regardless of size!
+			for activeRefs > 0 {
+				testutil.FailErr(t, "release all", txt.Release())
+				activeRefs--
+			}
+			checkInvariants("all-released")
+
+			// External replacement cases while released (reopen must use fseffect rules).
+			for _, kind := range []string{"shorter", "symlink", "pipe"} {
+				if size == 0 {
+					continue
+				}
+				if kind == "pipe" && runtime.GOOS == "windows" {
+					continue
+				}
+				testutil.FailErr(t, "remove before "+kind, os.Remove(abs))
+				switch kind {
+				case "shorter":
+					testutil.FailErr(t, "write shorter", os.WriteFile(abs, make([]byte, max(0, size-1)), 0o600))
+				case "symlink":
+					testutil.FailErr(t, "symlink outside", os.Symlink(outsideFile, abs))
+				case "pipe":
+					testutil.FailErr(t, "mkfifo", syscall.Mkfifo(abs, 0o600))
+				}
+				mutated = true
+				testutil.FailErr(t, "retain after "+kind, txt.Retain())
+				activeRefs++
+				buf := make([]byte, 1)
+				if _, rerr := txt.ReadAt(buf, 0); !errors.Is(rerr, ErrTextChanged) {
+					t.Fatalf("ReadAt after external %s = %v, want ErrTextChanged", kind, rerr)
+				}
+				testutil.FailErr(t, "release after "+kind, txt.Release())
+				activeRefs--
+				checkInvariants("after-" + kind)
+			}
+			_ = mutated
+
+			// Final Close -> permanent closed state.
+			testutil.FailErr(t, "close", txt.Close())
+			closed = true
+			activeRefs = 0
+			checkInvariants("final-close")
+		})
 	}
 }
