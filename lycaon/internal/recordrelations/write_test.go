@@ -434,7 +434,7 @@ func TestJobColumnValidationAndOwnership(t *testing.T) {
 func TestWriteSpecOutcomeNotices(t *testing.T) {
 	t.Parallel()
 
-	rel, ok := Lookup(PathReservations)
+	rel, ok := Lookup(string(PathReservations))
 	if !ok || rel.Write == nil {
 		t.Fatal("path_reservations write spec missing")
 	}
@@ -461,15 +461,15 @@ func TestWriteSpecOutcomeNotices(t *testing.T) {
 			Effect:  EffectHostState,
 		}},
 	}
-	if err := validateWrite(valid); err != nil {
+	if err := valid.validate(); err != nil {
 		t.Fatalf("valid OutcomeNotices rejected: %v", err)
 	}
 	valid.OutcomeNotices = map[string]string{"": "held"}
-	if err := validateWrite(valid); err == nil {
+	if err := valid.validate(); err == nil {
 		t.Fatal("expected blank outcome name to fail validation")
 	}
 	valid.OutcomeNotices = map[string]string{"blocked": "   "}
-	if err := validateWrite(valid); err == nil {
+	if err := valid.validate(); err == nil {
 		t.Fatal("expected blank outcome notice message to fail validation")
 	}
 }

@@ -290,7 +290,7 @@ func writeRecordOutcomeNotices(w io.Writer, records []recordcommits.Record) erro
 				if row.Outcome == "" {
 					continue
 				}
-				rel, ok := recordrelations.Lookup(row.Relation)
+				rel, ok := recordrelations.Lookup(string(row.Relation))
 				if !ok || rel.Write == nil {
 					continue
 				}
