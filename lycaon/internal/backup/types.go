@@ -125,6 +125,29 @@ var (
 // ErrCaptureIncomplete means the durable file set could not be captured.
 var ErrCaptureIncomplete = errors.New("backup files are missing, unreadable, or changed during capture")
 
+// VolumeUnavailableError names the volume that holds a worker tree the backup needs and cannot be read.
+type VolumeUnavailableError struct {
+	Volume string
+}
+
+func (e *VolumeUnavailableError) Error() string {
+	return fmt.Sprintf("volume %s of a retained worker tree is unavailable", e.Volume)
+}
+
+func (e *VolumeUnavailableError) Unwrap() error { return ErrCaptureIncomplete }
+
+// WorkerUnsavedError names the worker whose unfinished changes the backup could not save.
+type WorkerUnsavedError struct {
+	Worker string
+	Err    error
+}
+
+func (e *WorkerUnsavedError) Error() string {
+	return fmt.Sprintf("unfinished changes of worker %s could not be saved: %v", e.Worker, e.Err)
+}
+
+func (e *WorkerUnsavedError) Unwrap() []error { return []error{ErrCaptureIncomplete, e.Err} }
+
 // InvalidError wraps ErrInvalid with detail.
 type InvalidError struct {
 	Detail string

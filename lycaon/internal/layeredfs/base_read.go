@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"os"
 )
 
 // ErrBaseTooLarge is a base body longer than the reader asked for.
@@ -31,7 +30,7 @@ func (c *Core) ReadBase(qpath QualifiedPath, limit int64) (body []byte, exists b
 		if captured.Kind != EntryRegular || captured.BackingFile == "" {
 			return nil, false, nil
 		}
-		f, err := os.Open(captured.BackingFile)
+		f, err := openBackingFileRO(-1, "", captured.BackingFile)
 		if err != nil {
 			return nil, false, err
 		}

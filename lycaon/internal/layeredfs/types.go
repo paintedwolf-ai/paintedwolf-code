@@ -16,7 +16,7 @@ const FormatVersion = 1
 
 var (
 	ErrViewReleased = errors.New("layeredfs: view has been released")
-	// ErrBackingUnavailable is a parked view whose backing directories cannot be reopened as they were.
+	// ErrBackingUnavailable is a view whose backing is gone or was replaced, as when its volume left.
 	ErrBackingUnavailable         = errors.New("layeredfs: view backing is unavailable")
 	ErrStaleHandle                = errors.New("layeredfs: stale or invalid handle")
 	ErrPathEscape                 = errors.New("layeredfs: path escapes root boundary")

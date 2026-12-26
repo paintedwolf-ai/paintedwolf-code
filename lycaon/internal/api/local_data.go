@@ -46,18 +46,8 @@ func (s *LocalData) localDataRegistry() (*localdata.Registry, error) {
 func (s *LocalData) branchRetentionDeps() branchretention.Deps {
 	return branchretention.Deps{
 		BranchRoot: s.workerBranchRoot,
-		Jobs: func(ctx context.Context) (map[string]branchretention.JobState, error) {
-			jobs, err := s.branches.ListBranchJobs(ctx)
-			if err != nil {
-				return nil, err
-			}
-			out := make(map[string]branchretention.JobState, len(jobs))
-			for _, job := range jobs {
-				out[job.ID] = branchretention.JobState{Sealed: job.Sealed}
-			}
-			return out, nil
-		},
-		Evict: s.branches.EvictBranch,
+		Sealed:     s.branches.SealedBranches,
+		Evict:      s.branches.EvictBranch,
 	}
 }
 

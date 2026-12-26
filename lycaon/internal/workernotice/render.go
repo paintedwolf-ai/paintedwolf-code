@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -32,6 +33,12 @@ func (r *Renderer) RenderExecuteFailure(err error) api.WorkerFailure {
 	if errors.As(err, &capacityErr) {
 		context = map[string]any{
 			"reason": "capacity_preflight", "required": humanBytes(capacityErr.Required), "available": humanBytes(capacityErr.Available),
+		}
+	}
+	if errors.Is(err, worker.ErrWorkerBranchUnread) {
+		context = map[string]any{"reason": "unread"}
+		if errors.Is(err, recovery.ErrUnresolvedSettlement) {
+			context = map[string]any{"reason": "held"}
 		}
 	}
 	copy := r.catalog.RenderWire(code, context)

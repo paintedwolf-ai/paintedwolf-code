@@ -21,7 +21,7 @@ func newWorkerRecovery(stateRoot string, privateGit *privategit.Manager) (*recov
 	}
 	boot, _ := osprocess.BootID()
 	config := recovery.CoordinatorConfig{
-		RootDir:         filepath.Join(root, "state"),
+		RootDir:         enginepaths.WorkerRecoveryStateUnder(stateRoot),
 		CheckpointStore: store,
 		CurrentBootID:   boot,
 		ProcessCtrl:     recovery.RecordedProcessController{},

@@ -67,7 +67,7 @@ func salvageIfInterruptedOrUnsealed(
 	prevViewID, prevBacking string,
 	manifest checkpoint.Manifest,
 ) (*InterruptedWorkingRecord, error) {
-	hasUnsealed := hasUnsealedMutationsBeyondCheckpoint(prevBacking, manifest)
+	hasUnsealed := StorageHoldsMore(prevBacking, manifest)
 	if j.ActivePhase == "" && !hasUnsealed && !j.ActiveUnknownScope {
 		if existing, _ := c.ListInterruptedRecords(j.WorkerID); len(existing) > 0 {
 			last := existing[len(existing)-1]
@@ -301,4 +301,11 @@ func resumeWorkingView(ctx context.Context, c *Coordinator, req RecoverRequest, 
 		return notResumed("working_state_unusable", "error", err)
 	}
 	return view, err == nil, err
+}
+
+// WorkingStorageResumable reports whether a worker's last view left storage in this boot that a
+// mounted view can go on from without a checkpoint.
+func (c *Coordinator) WorkingStorageResumable(j WorkerLifecycleJournal) bool {
+	return j.ViewID != "" && j.BackingDir != "" && j.BootID == c.cfg.CurrentBootID &&
+		(j.ActivePhase == "" || j.ActivePhase == PhaseActiveMutation) && layeredfs.WorkingStateRecorded(j.BackingDir)
 }

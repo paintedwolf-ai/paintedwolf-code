@@ -24,16 +24,25 @@ type discoveredView struct {
 }
 
 // discoverRecordedViews reads durable job metadata and adapter connection records. Every
-// result names one recorded identity; nothing is inferred from mount paths or the kernel.
-func discoverRecordedViews(ctx context.Context, branchRoot string) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {
+// result names one recorded identity; nothing is inferred from mount paths or the kernel. away names
+// the workers whose volume is absent: their records cannot be read, so nothing is decided for them.
+func discoverRecordedViews(ctx context.Context, branchRoot string, coord *recovery.Coordinator) (found []discoveredView, refusals []recovery.WorkerRuntimeReport, away map[string]struct{}, err error) {
 	trees, err := ListJobTrees(ctx, branchRoot)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
+	away = make(map[string]struct{})
 	var views []discoveredView
 	var refused []recovery.WorkerRuntimeReport
 	seen := make(map[string]struct{})
 	for _, tree := range trees {
+		if tree.Unavailable {
+			away[tree.JobID], seen[tree.JobID] = struct{}{}, struct{}{}
+			if journal, err := coord.LoadWorkerJournal(tree.JobID); err == nil {
+				seen[journal.ViewID] = struct{}{}
+			}
+			continue
+		}
 		view, ok, err := recordedViewForBranch(branchRoot, tree.JobID, tree.Root)
 		if err != nil {
 			refused = append(refused, recovery.WorkerRuntimeReport{
@@ -49,9 +58,9 @@ func discoverRecordedViews(ctx context.Context, branchRoot string) ([]discovered
 	}
 	orphans, orphanRefused, err := discoverOrphanConnections(branchRoot, seen)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return append(views, orphans...), append(refused, orphanRefused...), nil
+	return append(views, orphans...), append(refused, orphanRefused...), away, nil
 }
 
 // discoverOrphanConnections finds mounts recorded before their job metadata completed. The view
@@ -173,17 +182,18 @@ func (m *Manager) recoveryCoordinatorForJob(jobID string) (*recovery.Coordinator
 
 // RecoverWorkerViews runs once at engine startup, before any worker can run: it settles every
 // recorded mount and writer left by an earlier process, preserves interrupted work and marks
-// each lost mounted tree for rebuild. One stuck worker never blocks the others or the engine.
+// each lost mounted tree for rebuild. One stuck worker never blocks the others or the engine, and a
+// worker whose volume is absent is settled by the claim that finds the volume back.
 func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRuntimeReport, error) {
 	coord := m.recoveryCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if coord == nil {
 		return nil, nil
 	}
-	discovered, reports, err := discoverRecordedViews(ctx, m.branchRoot)
+	m.dropUnservedViews()
+	discovered, reports, refused, err := discoverRecordedViews(ctx, m.branchRoot, coord)
 	if err != nil {
 		return nil, err
 	}
-	refused := make(map[string]struct{}, len(reports))
 	for _, report := range reports {
 		refused[report.WorkerID] = struct{}{}
 	}
@@ -249,32 +259,37 @@ func markBranchNeedsRebuild(root string) error {
 
 // SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view
 // this process serves releases through its adapter; anything else settles by recorded identity.
-func (m *Manager) SettleBranchRuntime(ctx context.Context, jobID, root string) error {
+func (m *Manager) SettleBranchRuntime(ctx context.Context, root string) error {
 	if m.recovery == nil {
 		return nil
 	}
 	if isMaterializedBranch(root) {
 		return m.settleMaterializedRuntime(ctx, root)
 	}
-	view, recorded, err := recordedViewForBranch(m.branchRoot, jobID, root)
+	name := BranchName(root)
+	view, recorded, err := recordedViewForBranch(m.branchRoot, name, root)
 	if err != nil {
 		return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
-			WorkerID: jobID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
+			WorkerID: name, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
 		}}
 	}
 	if recorded {
 		if err := m.recovery.AdoptRecordedView(view); err != nil {
 			return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
-				WorkerID: jobID, ViewID: view.ViewID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
+				WorkerID: name, ViewID: view.ViewID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
 			}}
 		}
 	}
-	if err := m.releaseLiveJournaledViews(ctx, jobID, root); err != nil {
+	if err := m.releaseLiveJournaledViews(ctx, name, root); err != nil {
 		return err
 	}
-	report := m.recovery.RecoverWorkerRuntime(ctx, jobID)
+	report := m.recovery.RecoverWorkerRuntime(ctx, name)
 	if !report.Deletable() {
 		return &recovery.RuntimeBlockedError{Report: report}
+	}
+	if recorded {
+		// A lane outlives this round, and its files left with the view.
+		return markBranchNeedsRebuild(root)
 	}
 	return nil
 }
@@ -310,18 +325,56 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root str
 	return nil
 }
 
-// RebuildRecoveredBranch reconstructs a branch from its worker's last published checkpoint on
-// whichever adapter selection now chooses. It reports false when no checkpoint could apply, so
-// the caller's other rebuild source still gets its turn.
-func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string) (bool, error) {
-	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+// rebuildCheckpoint is the checkpoint a lost view is rebuilt from: the last one it published, else
+// the sealed one it started on, which a reviewer's view never leaves.
+func rebuildCheckpoint(journal recovery.WorkerLifecycleJournal) string {
+	if journal.LastPublishedCheckpointID == "" && len(journal.ParentCheckpointIDs) > 0 {
+		return journal.ParentCheckpointIDs[0]
+	}
+	return journal.LastPublishedCheckpointID
+}
+
+// BranchUsable reports whether a branch's tree is there or can be rebuilt from what recovery holds.
+func (m *Manager) BranchUsable(root string) (bool, error) {
+	present, err := BranchTreePresent(root)
+	if err != nil || present {
+		return present, err
+	}
+	coord, journal, err := m.recoveryCoordinatorForJob(BranchName(root))
 	if errors.Is(err, os.ErrNotExist) || coord == nil {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if journal.LastPublishedCheckpointID == "" {
+	return rebuildCheckpoint(journal) != "" || coord.WorkingStorageResumable(journal), nil
+}
+
+// RebuildRecoveredBranch reconstructs a branch from its working storage or its checkpoint on
+// whichever adapter selection now chooses. It reports false when neither could apply, so the
+// caller's other rebuild source still gets its turn.
+func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool, error) {
+	name := BranchName(root)
+	complete, completeErr := branchTreeComplete(root)
+	present, err := BranchTreePresent(root)
+	if err := errors.Join(completeErr, err); err != nil {
+		return false, err
+	}
+	if complete && !present {
+		// Startup could not settle a view whose volume was absent.
+		if err := m.SettleBranchRuntime(ctx, root); err != nil {
+			return false, err
+		}
+	}
+	coord, journal, err := m.recoveryCoordinatorForJob(name) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	if errors.Is(err, os.ErrNotExist) || coord == nil {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	checkpointID := rebuildCheckpoint(journal)
+	if checkpointID == "" && !coord.WorkingStorageResumable(journal) {
 		return false, nil
 	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
@@ -344,7 +397,11 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 		if err != nil {
 			return false, err
 		}
-		viewID := fmt.Sprintf("%s-%s", jobID, uuid.NewString()[:8])
+		if checkpointID == "" && choice.Facts.PreparationKind != adapter.PreparationMounted {
+			// Only a mounted view can go on from working storage.
+			return false, nil
+		}
+		viewID := fmt.Sprintf("%s-%s", name, uuid.NewString()[:8])
 		runtimeDir := filepath.Join(m.branchRoot, adapterRuntimeDirName, projectKey)
 		req := adapter.PrepareRequest{
 			ViewID: viewID, RuntimeDir: runtimeDir, BackingDir: filepath.Join(runtimeDir, viewID+".backing"),
@@ -354,11 +411,14 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 			HiddenNames: m.hiddenEngineNames(),
 		}
 		result, _, err := m.RebuildWorkerWorkspaceFromCheckpoint(ctx, root, coord, recovery.RecoverRequest{
-			WorkerID: jobID, ExpectedTaskID: journal.TaskID, ExpectedProjectID: journal.ProjectID, NewViewID: viewID,
-			Adapter: choice.Adapter, PrepareReq: req,
+			WorkerID: name, ExpectedTaskID: journal.TaskID, ExpectedProjectID: journal.ProjectID, NewViewID: viewID,
+			FallbackCheckpointID: checkpointID, Adapter: choice.Adapter, PrepareReq: req,
 		})
 		if errors.As(err, &overrun) && choice.CopyBudget != nil {
 			continue
+		}
+		if checkpointID == "" && errors.Is(err, recovery.ErrNoValidCheckpoint) {
+			return false, nil
 		}
 		if err != nil {
 			return false, err
@@ -366,23 +426,29 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 		if result == nil || result.PreparedView == nil {
 			return true, nil
 		}
-		m.recordBranchViews(root, choice, result.PreparedView)
-		if err := markSnapshotCompleteWithClaim(root, choice, result.PreparedView, nil, nil); err != nil {
-			return false, err
-		}
-		if journal.LastPublishedCheckpointID != "" {
-			if err := recordBranchCheckpoint(root, coord.CheckpointStore(), journal.LastPublishedCheckpointID); err != nil {
-				return false, err
-			}
-		}
-		if choice.Facts.PreparationKind == adapter.PreparationMounted {
-			if err := m.adoptRecoveredMountedView(ctx, root, jobID, journal.ProjectID, choice.Adapter, result.PreparedView); err != nil {
-				return false, err
-			}
-		} else if err := m.adoptRecoveredMaterializedView(ctx, root, jobID, journal.ProjectID, choice.Adapter, result.PreparedView); err != nil {
-			return false, err
-		}
-		parkIdleView(result.PreparedView)
-		return true, nil
+		return true, m.adoptRebuiltView(ctx, root, coord, journal, choice, result.PreparedView)
 	}
+}
+
+// adoptRebuiltView gives a rebuilt branch the records and the live view that a claim gives a new one.
+func (m *Manager) adoptRebuiltView(ctx context.Context, root string, coord *recovery.Coordinator, journal recovery.WorkerLifecycleJournal, choice WorkspaceStrategySelection, view *adapter.PreparedView) error {
+	name := BranchName(root)
+	m.recordBranchViews(root, choice, view)
+	if err := markSnapshotCompleteWithClaim(root, choice, view, nil, nil); err != nil {
+		return err
+	}
+	if journal.LastPublishedCheckpointID != "" {
+		if err := recordBranchCheckpoint(root, coord.CheckpointStore(), journal.LastPublishedCheckpointID); err != nil {
+			return err
+		}
+	}
+	adopt := m.adoptRecoveredMaterializedView
+	if choice.Facts.PreparationKind == adapter.PreparationMounted {
+		adopt = m.adoptRecoveredMountedView
+	}
+	if err := adopt(ctx, root, name, journal.ProjectID, choice.Adapter, view); err != nil {
+		return err
+	}
+	parkIdleView(view)
+	return nil
 }

@@ -216,7 +216,7 @@ func evictDisposableWorkingMaterial(ctx context.Context, c *Coordinator, workerI
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEvictUnsealedWorkRefused, err)
 	}
-	if hasUnsealedMutationsBeyondCheckpoint(backingDir, manifest) {
+	if StorageHoldsMore(backingDir, manifest) {
 		return nil, fmt.Errorf("%w: backing dir has unsealed mutations beyond %s", ErrEvictUnsealedWorkRefused, manifest.CheckpointID)
 	}
 

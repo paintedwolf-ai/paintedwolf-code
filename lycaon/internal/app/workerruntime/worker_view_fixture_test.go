@@ -81,6 +81,8 @@ type engineFixture struct {
 	views     *adapter.ActiveViewRegistry
 	// selector is the next boot's workspace selector; nil means this host's unenforced selector.
 	selector *adapter.Selector
+	// files is how the engine copies files; a test with a second volume sets it.
+	files workspace.Filesystem
 }
 
 func newEngineFixture(t *testing.T) *engineFixture {
@@ -132,18 +134,24 @@ func (f *engineFixture) bindWorkspace(selector *adapter.Selector) {
 		selector = platform.NewSelector(platform.Config{})
 	}
 	f.views = selector.Registry
-	f.engine.Workspace = workspace.NewManager(f.engine.BranchRoot, selector, workspace.Filesystem{}).WithRecovery(f.engine.Recovery)
+	f.engine.Workspace = workspace.NewManager(f.engine.BranchRoot, selector, f.files).WithRecovery(f.engine.Recovery)
 	f.engine.Queue.Branches.SetWorkerWorkspaceManager(f.engine.Workspace)
 }
 
 // mountedSelector makes the ordinary claim path prepare a mounted view without a kernel mount.
 func mountedSelector() *adapter.Selector {
+	return mountedSelectorReleasing(nil)
+}
+
+// mountedSelectorReleasing also decides whether a view's mount can be released.
+func mountedSelectorReleasing(unmount func(context.Context, string, string) error) *adapter.Selector {
 	mounted := adaptertest.NewMounted(adaptertest.MountedConfig{
 		AdapterID: adapter.AdapterFUSELinux, TargetOS: runtime.GOOS,
 		MountProbeFn: func(context.Context, string, string) (adapter.ReasonCode, string, error) {
 			return adapter.ReasonNone, "", nil
 		},
-		MountViewFn: func(context.Context, string, []adapter.PreparedRoot) error { return nil },
+		MountViewFn:   func(context.Context, string, []adapter.PreparedRoot) error { return nil },
+		UnmountViewFn: unmount,
 	})
 	selector := adapter.NewSelector(runtime.GOOS, mounted, mounted, adapter.NewEagerCopyAdapter())
 	selector.BudgetFor = adaptertest.ZeroBudget

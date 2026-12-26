@@ -87,7 +87,10 @@ func captureRecoveryDirectory(ctx context.Context, opts CreateOpts, destination 
 		}
 		files[rel] = archiveSource{path: path, kind: fileKindRegular, mode: info.Mode().Perm()}
 	}
-	branches := branchCapture{all: true, roots: map[string]bool{}}
+	branches, err := everyBranch(opts.ConfigDir)
+	if err != nil {
+		return Manifest{}, usage, err
+	}
 	for _, dir := range manifest.ReplaceRelDirs {
 		base := opts.ConfigDir
 		if dir == editoroutbox.Directory() {

@@ -116,6 +116,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 	var terminalStop *toolrejection.ToolReject
 	tc.Effects.ReportTerminalStop = func(stop *toolrejection.ToolReject) { terminalStop = stop }
 	out, err = e.Metadata.registry.Run(ctx, qualifiedName, executionArgs, tc)
+	err = e.branchLostDuringCall(ctx, qualifiedName, tc, err)
 	if err == nil && terminalStop != nil {
 		err = terminalStop
 	}
@@ -304,6 +305,21 @@ func (e *Executor) ensureWorkerBranchIfNeeded(ctx context.Context, tool string, 
 	return tc.Source.WorkerCoord.EnsureBranch(ctx, tc)
 }
 
+// branchLostDuringCall reports a worker's branch that went away while a tool used it. What the tool
+// said about a file then, missing or empty, describes the absent volume and not the worker's files.
+func (e *Executor) branchLostDuringCall(ctx context.Context, tool string, tc tools.ToolContext, runErr error) error {
+	if errors.Is(runErr, context.Canceled) || strings.TrimSpace(tc.Source.WorkerBranchRoot) == "" || tc.Source.BranchWorkspace == nil {
+		return runErr
+	}
+	if runErr == nil && !tools.RequiresWorkerBranch(tool) && len(e.Metadata.registry.ApprovalPathArguments(tool, nil)) == 0 {
+		return nil
+	}
+	if err := tools.ValidateWorkerBranch(ctx, tc); err != nil {
+		return err
+	}
+	return runErr
+}
+
 // invokeProgramEntry validates only the command envelope against its schema
 // (TOOL_ARGS_INVALID with native-channel repair) and hands the program to its
 // entry. The entry validates the whole program before any effect; each reached
@@ -378,6 +394,7 @@ func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID strin
 	tc.Invocation.EntryTool = tool
 	ctx = egressgate.WithReviewedRecipients(ctx)
 	out, err := e.Metadata.registry.Run(ctx, tool, args, tc)
+	err = e.branchLostDuringCall(ctx, tool, tc, err)
 	if tr := toolrejection.AsToolReject(err); tr != nil {
 		return out, e.Rejections.settleReject(ctx, tool, profileID, args, toolrejection.CompleteFailureMetadata(tr, tool, tc.Invocation.Contract.Owner))
 	}

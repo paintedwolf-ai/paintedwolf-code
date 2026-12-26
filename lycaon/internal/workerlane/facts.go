@@ -51,8 +51,10 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 	if err != nil {
 		return Facts{}, err
 	}
-	f.HasLane = hasLane
 	if hasLane {
+		if f.HasLane, err = s.workspaces.BranchUsable(prep.PreparationRef); err != nil {
+			return Facts{}, err
+		}
 		if f.RecoveryRequired, f.HoldersUnresolved, err = state.Readiness(ctx, prep.PreparationRef); err != nil {
 			return Facts{}, err
 		}
@@ -83,12 +85,17 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 	if f.PromotionUnsettled, err = state.PromotionUnsettled(ctx, lastRound.JobID); err != nil {
 		return Facts{}, err
 	}
+	if !f.HasLane {
+		// A lost lane is replaced from what it held.
+		f.BaseCheckpoint, err = checkpointBefore(rounds[:last+1], changes, f.BaseCheckpoint)
+		return f, err
+	}
 	switch f.LastChange {
 	case ChangeNone, ChangeShelved:
 	case ChangeLanded:
-		f.RefreshDone = hasLane && prep.SourceResultID == lastRound.ResultID
+		f.RefreshDone = prep.SourceResultID == lastRound.ResultID
 	case ChangeRejected:
-		if hasLane && prep.SourceResultID == lastRound.ResultID {
+		if prep.SourceResultID == lastRound.ResultID {
 			// The reset already happened; the lane is ready as it is.
 			f.LastChange = ChangeNone
 			break
@@ -103,8 +110,8 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 	return f, nil
 }
 
-// checkpointBefore is what the lane held before its latest result: the
-// nearest earlier result whose changes are still unlanded, else the base a
+// checkpointBefore is what the lane held after earlier: the changes of
+// the nearest result that are still unlanded, else the base a
 // stacked worker started on. It is empty when current source already holds
 // everything earlier, which a landing guarantees: a landed result carries the
 // unlanded results before it.

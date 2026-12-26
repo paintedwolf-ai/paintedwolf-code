@@ -259,6 +259,12 @@ func writeRecoveryCopy(ctx context.Context, opts StageOpts, recoveryDir string, 
 			paths[storeRelPath+suffix] = struct{}{}
 		}
 	}
+	branches, err := everyBranch(opts.ConfigDir)
+	if err != nil {
+		return err
+	}
+	// The engine still serves its mounts here, so their files are readable beside the storage.
+	branches.mounts = nil
 	for _, dir := range replaceRelDirs {
 		if dir == editoroutbox.Directory() {
 			continue
@@ -275,7 +281,7 @@ func writeRecoveryCopy(ctx context.Context, opts StageOpts, recoveryDir string, 
 			if err != nil {
 				return err
 			}
-			if !(branchCapture{all: true}).includes(filepath.ToSlash(rel), entry.IsDir()) {
+			if !branches.includes(filepath.ToSlash(rel), entry.IsDir()) {
 				if entry.IsDir() {
 					return filepath.SkipDir
 				}

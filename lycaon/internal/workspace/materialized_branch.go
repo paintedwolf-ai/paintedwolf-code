@@ -103,7 +103,7 @@ func (m *Manager) prepareMaterializedWorkspaceView(ctx context.Context, binding 
 		Identity:    claim.ClaimIdentity{WorkerID: binding.ID, ProjectID: projectID, ViewID: binding.ID, SourceGeneration: 1},
 		Storage: claim.ClaimStorage{
 			RuntimeDir:     filepath.Join(m.branchRoot, adapterRuntimeDirName, projKey),
-			BackingDir:     filepath.Join(metaDir, "backing"),
+			BackingDir:     filepath.Join(metaDir, backingDirName),
 			MetadataPath:   filepath.Join(metaDir, "view-metadata.json"),
 			TargetRootDirs: targetDirs,
 		},
@@ -173,8 +173,18 @@ func viewRootSpecs(prepared *adapter.PreparedView) []layeredfs.RootSpec {
 }
 
 func newViewPublisher(cv *claim.ClaimedView, store *checkpoint.Store, services *layeredServices, roots []layeredfs.RootSpec) (*checkpoint.Publisher, error) {
+	config := viewPublisherConfig(cv, store, roots)
+	config.Callbacks.CommitRetention = func(ctx context.Context, checkpointID string, blobs, gitObjects []string) error {
+		return services.recovery.CommitCheckpointRetention(ctx, cv.Identity.WorkerID, checkpointID, blobs, gitObjects, cv.Metadata.Checkpoints.ParentCheckpointIDs)
+	}
+	return checkpoint.NewPublisher(config)
+}
+
+// viewPublisherConfig describes publication of a view's changes into store under its adapter's
+// barrier, without a record that the worker published them.
+func viewPublisherConfig(cv *claim.ClaimedView, store *checkpoint.Store, roots []layeredfs.RootSpec) checkpoint.PublisherConfig {
 	prepared := cv.Prepared
-	return checkpoint.NewPublisher(checkpoint.PublisherConfig{
+	return checkpoint.PublisherConfig{
 		Core: prepared.Core, Store: store, WorkerID: cv.Identity.WorkerID, TaskID: cv.Identity.WorkerID,
 		ProjectID: cv.Identity.ProjectID, SourceGeneration: fmt.Sprint(cv.Identity.SourceGeneration), SelectedRoots: roots,
 		ParentCheckpoints: cv.Metadata.Checkpoints.ParentCheckpointIDs,
@@ -186,11 +196,8 @@ func newViewPublisher(cv *claim.ClaimedView, store *checkpoint.Store, services *
 				}
 				return receipt.Token, release, nil
 			},
-			CommitRetention: func(ctx context.Context, checkpointID string, blobs, gitObjects []string) error {
-				return services.recovery.CommitCheckpointRetention(ctx, cv.Identity.WorkerID, checkpointID, blobs, gitObjects, cv.Metadata.Checkpoints.ParentCheckpointIDs)
-			},
 		},
-	})
+	}
 }
 
 // settleMaterializedBranchView releases a materialized view. Nothing else holds its state, so there
@@ -239,7 +246,7 @@ func (m *Manager) settleEvictedMaterializedView(ctx context.Context, branchRoot 
 	}
 	m.forgetBranchViews(clean)
 	releaseBranchClaimState(clean)
-	return os.RemoveAll(filepath.Join(enginepaths.MetaDirForBranchRoot(clean), "backing"))
+	return os.RemoveAll(filepath.Join(enginepaths.MetaDirForBranchRoot(clean), backingDirName))
 }
 
 const materializedGitFormat = 1
@@ -424,7 +431,7 @@ func (m *Manager) reopenMaterializedBranch(ctx context.Context, branchRoot, jobI
 	}
 	eager := adapter.NewEagerCopyAdapter()
 	// The tree holds the result; the old backing only held what the last capture derived from it.
-	backing := filepath.Join(metaDir, "backing")
+	backing := filepath.Join(metaDir, backingDirName)
 	if err := os.RemoveAll(backing); err != nil {
 		return nil, err
 	}

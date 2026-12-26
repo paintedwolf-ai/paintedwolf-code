@@ -63,10 +63,10 @@ func TestSweepReclaimsIdleThenBudgetOldestFirst(t *testing.T) {
 	var evicted []string
 	deps := Deps{
 		BranchRoot: branchRoot,
-		Jobs: func(context.Context) (map[string]JobState, error) {
-			return map[string]JobState{
-				"idle-sealed": {Sealed: true}, "idle-unsealed": {Sealed: false},
-				"fresh-old": {Sealed: true}, "fresh-new": {Sealed: true},
+		Sealed: func(context.Context) (map[string]bool, error) {
+			return map[string]bool{
+				"idle-sealed": true, "idle-unsealed": false,
+				"fresh-old": true, "fresh-new": true,
 			}, nil
 		},
 		Evict: func(ctx context.Context, root string) error {
@@ -89,12 +89,12 @@ func TestSweepReclaimsIdleThenBudgetOldestFirst(t *testing.T) {
 		t.Fatalf("evicted = %v want idle-sealed then fresh-old", evicted)
 	}
 	for _, kept := range []string{"idle-unsealed", "fresh-new"} {
-		if !workspace.BranchTreePresent(paths[kept]) {
+		if !treePresent(t, paths[kept]) {
 			t.Fatalf("%s should have been kept", kept)
 		}
 	}
 	for _, gone := range []string{"idle-sealed", "fresh-old"} {
-		if workspace.BranchTreePresent(paths[gone]) {
+		if treePresent(t, paths[gone]) {
 			t.Fatalf("%s should have been reclaimed", gone)
 		}
 	}
@@ -111,15 +111,15 @@ func TestSweepSkipsLeasedTrees(t *testing.T) {
 	defer release()
 	deps := Deps{
 		BranchRoot: branchRoot,
-		Jobs: func(context.Context) (map[string]JobState, error) {
-			return map[string]JobState{"held": {Sealed: true}}, nil
+		Sealed: func(context.Context) (map[string]bool, error) {
+			return map[string]bool{"held": true}, nil
 		},
 		Evict: workspace.EvictJobTree,
 		Now:   func() time.Time { return now },
 	}
 	report, err := Sweep(context.Background(), deps, Config{IdleAge: time.Hour, BudgetBytes: 1, SweepInterval: time.Hour})
 	testutil.FailErr(t, "sweep", err)
-	if report.Skipped != 1 || report.EvictedIdle != 0 || !workspace.BranchTreePresent(paths["held"]) {
+	if report.Skipped != 1 || report.EvictedIdle != 0 || !treePresent(t, paths["held"]) {
 		t.Fatalf("report = %+v", report)
 	}
 }
@@ -135,7 +135,7 @@ func TestSweepLoopCountsScheduledWakes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		root := t.TempDir()
 		passes := 0
-		deps := Deps{BranchRoot: root, Jobs: func(context.Context) (map[string]JobState, error) {
+		deps := Deps{BranchRoot: root, Sealed: func(context.Context) (map[string]bool, error) {
 			passes++
 			return nil, nil
 		}}
@@ -146,4 +146,12 @@ func TestSweepLoopCountsScheduledWakes(t *testing.T) {
 			t.Fatalf("sweeps = %d, want startup and two periodic passes", passes)
 		}
 	})
+}
+
+// treePresent reads whether a branch's tree is there.
+func treePresent(t *testing.T, root string) bool {
+	t.Helper()
+	present, err := workspace.BranchTreePresent(root)
+	testutil.FailErr(t, "look for the tree", err)
+	return present
 }

@@ -33,7 +33,7 @@ func TestEvictJobTreeKeepsRecordAndRebuildRestores(t *testing.T) {
 	branches := t.TempDir()
 	mgr := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	_, root := createBranch(t, mgr, "job-evict")
-	if !workspace.BranchTreePresent(root) {
+	if !treePresent(t, root) {
 		t.Fatal("fresh branch must read as present")
 	}
 
@@ -41,7 +41,7 @@ func TestEvictJobTreeKeepsRecordAndRebuildRestores(t *testing.T) {
 	if _, err := os.Stat(root); !os.IsNotExist(err) {
 		t.Fatalf("tree survived eviction: %v", err)
 	}
-	if workspace.BranchTreePresent(root) {
+	if treePresent(t, root) {
 		t.Fatal("evicted branch must not read as present")
 	}
 	roots, err := workspace.LoadBranchRoots(root)
@@ -65,7 +65,7 @@ func TestEvictJobTreeKeepsRecordAndRebuildRestores(t *testing.T) {
 	if !restored || len(layout.Roots) != 1 {
 		t.Fatalf("rebuild restored=%v layout=%+v", restored, layout)
 	}
-	if !workspace.BranchTreePresent(root) {
+	if !treePresent(t, root) {
 		t.Fatal("rebuilt branch must read as present")
 	}
 	if _, err := workspace.LoadBranchLayout(root); err != nil {
@@ -195,4 +195,12 @@ func TestEvictVerifiedCheckpointBranchAndRebuildWithLocalDataInventory(t *testin
 	if len(inv.Entries) == 0 {
 		t.Fatal("expected inventory entries")
 	}
+}
+
+// treePresent reads whether a branch's tree is there.
+func treePresent(t *testing.T, root string) bool {
+	t.Helper()
+	present, err := workspace.BranchTreePresent(root)
+	testutil.FailErr(t, "look for the tree", err)
+	return present
 }

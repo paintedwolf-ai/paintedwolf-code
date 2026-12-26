@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -35,7 +36,7 @@ var ErrBranchRetained = errors.New("worker branch is retained")
 // EvictWorkerBranch is the retention path. A worker with a recovery journal evicts only from a
 // complete verified checkpoint; any other tree evicts on its sealed overlay record.
 func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) error {
-	jobID := jobIDForBranch(branchRoot)
+	jobID := BranchName(branchRoot)
 	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, os.ErrNotExist) || coord == nil {
 		if evictErr := EvictJobTree(ctx, branchRoot); evictErr != nil {
@@ -113,7 +114,22 @@ func (m *Manager) RebuildWorkerWorkspaceFromCheckpoint(ctx context.Context, bran
 		recRes, rErr = coord.RecoverWorkerView(rCtx, req)
 		return rErr
 	})
+	if err == nil && recRes != nil && recRes.PreparedView != nil {
+		dropReadStorage(ctx, branchRoot, recRes.PreparedView.BackingDir)
+	}
 	return recRes, layout, err
+}
+
+// dropReadStorage removes the lost view's working storage unless the rebuilt view goes on in it.
+// Recovery has set aside what the checkpoint did not hold.
+func dropReadStorage(ctx context.Context, branchRoot, inUse string) {
+	storage := filepath.Join(enginepaths.MetaDirForBranchRoot(branchRoot), backingDirName)
+	if filepath.Clean(inUse) == storage {
+		return
+	}
+	if err := os.RemoveAll(storage); err != nil {
+		slog.WarnContext(ctx, "remove a lost view's working storage", "path", storage, "err", err)
+	}
 }
 
 // fillRecoveryTargets maps each root to its place in the branch, as the original claim did.

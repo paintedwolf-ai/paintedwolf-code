@@ -28,6 +28,11 @@ func WorkerRecoveryRootUnder(stateRoot string) string {
 	return filepath.Join(strings.TrimSpace(stateRoot), WorkerRecoveryDirName)
 }
 
+// WorkerRecoveryStateUnder returns where the recovery coordinator keeps its worker journals.
+func WorkerRecoveryStateUnder(stateRoot string) string {
+	return filepath.Join(WorkerRecoveryRootUnder(stateRoot), "state")
+}
+
 // ProjectBranchDir returns the branch parent keyed by one source root.
 func ProjectBranchDir(branchRoot, projectDir string) string {
 	return filepath.Join(strings.TrimSpace(branchRoot), ProjectKey(projectDir))

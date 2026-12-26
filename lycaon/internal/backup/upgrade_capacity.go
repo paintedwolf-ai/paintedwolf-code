@@ -185,7 +185,10 @@ func requireUpgradeSpace(needed, available uint64) error {
 
 func recoveryPayloadEstimate(ctx context.Context, root string, databaseBytes uint64, shareBodies bool) (uint64, uint64, error) {
 	files := map[string]archiveSource{}
-	branches := branchCapture{all: true, roots: map[string]bool{}}
+	branches, err := everyBranch(root)
+	if err != nil {
+		return 0, 0, err
+	}
 	for _, dir := range localdata.BackupRelDirs() {
 		if err := collectDurableDir(ctx, root, dir, files, branches, math.MaxInt); err != nil {
 			return 0, 0, err
@@ -234,7 +237,7 @@ func recoveryPayloadEstimate(ctx context.Context, root string, databaseBytes uin
 			return 0, 0, err
 		}
 	}
-	total, err := sumSpace(total, metadata)
+	total, err = sumSpace(total, metadata)
 	return total, metadata, err
 }
 

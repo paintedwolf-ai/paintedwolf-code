@@ -181,9 +181,9 @@ func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), f.sandboxRoot, f.primaryDir,
-			func(_ context.Context, jobID, _ string) error {
+			func(_ context.Context, root string) error {
 				settledMu.Lock()
-				settled[jobID]++
+				settled[workspace.BranchName(root)]++
 				settledMu.Unlock()
 				return nil
 			},
@@ -291,9 +291,9 @@ func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *te
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), f.sandboxRoot, f.primaryDir,
-			func(_ context.Context, jobID, _ string) error {
+			func(_ context.Context, root string) error {
 				settledMu.Lock()
-				settled[jobID]++
+				settled[workspace.BranchName(root)]++
 				settledMu.Unlock()
 				return nil
 			},
@@ -429,4 +429,8 @@ func TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile(t *testing.T) {
 			t.Fatalf("expected live sibling %s to survive: %v", kept, err)
 		}
 	}
+}
+
+func (w *barrierWorkspaces) BranchUsable(branchRoot string) (bool, error) {
+	return w.inner.BranchUsable(branchRoot)
 }

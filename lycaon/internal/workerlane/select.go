@@ -12,8 +12,8 @@ const (
 	ActionSource Action = "source"
 	// ActionKeep reuses the lane as it is.
 	ActionKeep Action = "keep"
-	// ActionPrepare creates the worker's first lane, from FromCheckpoint
-	// when the worker starts on an earlier result.
+	// ActionPrepare creates the worker's first lane or replaces a lost one,
+	// from FromCheckpoint when it starts on an earlier result.
 	ActionPrepare Action = "prepare"
 	// ActionRefresh rebuilds the lane from current source after a landing.
 	ActionRefresh Action = "refresh"
@@ -42,9 +42,11 @@ type Facts struct {
 	// Reviewer binds the round to a sealed subject checkpoint.
 	Reviewer          bool
 	SubjectCheckpoint string
-	// HasLane reports a lane branch the worker already holds.
+	// HasLane reports a lane branch the worker already holds. One that was
+	// lost with nothing to rebuild it from does not count.
 	HasLane bool
-	// BaseCheckpoint is the sealed checkpoint a stacked worker starts on.
+	// BaseCheckpoint is the sealed checkpoint a new lane starts on: a stacked
+	// worker's base, or what a lost lane held.
 	BaseCheckpoint string
 	// LastChange is the fate of the latest settled result that has changes;
 	// LastResultID names that result, which a refresh or reset follows.

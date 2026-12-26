@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -13,21 +14,49 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 type workerCheckpointMeta struct {
-	LastPublishedCheckpointID string   `json:"last_published_checkpoint_id"`
-	CheckpointStoreDir        string   `json:"checkpoint_store_dir"`
-	ParentCheckpointIDs       []string `json:"parent_checkpoint_ids"`
+	LastPublishedCheckpointID string                  `json:"last_published_checkpoint_id"`
+	CheckpointStoreDir        string                  `json:"checkpoint_store_dir"`
+	ParentCheckpointIDs       []string                `json:"parent_checkpoint_ids"`
+	PreparationKind           adapter.PreparationKind `json:"preparation_kind"`
 }
 
-func branchTreeExistsOnDisk(configDir, branchRel string) bool {
-	info, err := os.Lstat(filepath.Join(configDir, filepath.FromSlash(branchRel)))
-	return err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0
+// branchTreeKept reports a branch whose tree is there or cannot be looked for. Only a tree that is
+// missing from a readable place was evicted; anything else in its place is for verifyPresent to judge.
+func branchTreeKept(configDir, branchRel string) (bool, error) {
+	physical, err := workerplacement.PhysicalFromLogical(configDir, branchRel)
+	if err != nil {
+		return false, err
+	}
+	if _, err := os.Lstat(physical); !errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	placed, ok, err := workerplacement.LookupBranch(configDir, branchRel)
+	if err != nil || !ok {
+		return false, err
+	}
+	if !placed.Available {
+		return true, nil
+	}
+	// The volume may have come back between the two questions.
+	_, err = os.Lstat(physical)
+	return !errors.Is(err, os.ErrNotExist), nil
 }
 
 func readWorkerCheckpointMetaOnDisk(configDir, branchRel string) (workerCheckpointMeta, bool) {
+	if placed, ok, err := workerplacement.LookupBranch(configDir, branchRel); err != nil {
+		return workerCheckpointMeta{}, false
+	} else if ok {
+		meta, err := placedLayout(configDir, branchRel, placed)
+		return workerCheckpointMeta{
+			LastPublishedCheckpointID: meta.LastPublishedCheckpointID, CheckpointStoreDir: meta.CheckpointStoreDir, ParentCheckpointIDs: meta.ParentCheckpointIDs,
+		}, err == nil
+	}
 	metaPath := filepath.Join(configDir, filepath.FromSlash(branchRel+".meta/state.json"))
 	raw, err := os.ReadFile(metaPath)
 	if err != nil {

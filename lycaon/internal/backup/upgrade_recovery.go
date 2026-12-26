@@ -443,12 +443,20 @@ func ValidateLiveReferences(ctx context.Context, database db.DBTX, dataDir strin
 	if branches, err = branches.withoutPlaced(dataDir); err != nil {
 		return err
 	}
+	every, err := everyBranch(dataDir)
+	if err != nil {
+		return err
+	}
+	for root := range every.mounts {
+		// Its files are behind a mount that a start has yet to settle; its storage is copied instead.
+		delete(branches.roots, root)
+	}
 	if err := branches.verifyPresent(dataDir); err != nil {
 		return err
 	}
 	files := map[string]archiveSource{}
 	for _, dir := range localdata.BackupRelDirs() {
-		if err := collectDurableDir(ctx, dataDir, dir, files, branchCapture{all: true}, math.MaxInt); err != nil {
+		if err := collectDurableDir(ctx, dataDir, dir, files, every, math.MaxInt); err != nil {
 			return err
 		}
 	}
