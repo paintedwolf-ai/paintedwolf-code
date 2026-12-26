@@ -102,17 +102,7 @@ func (c *startupConnections) resume(ctx context.Context, m *Manager, root string
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	view, ok, err := recordedViewForBranch(coord, m.stateRoot, job, root, idx.load)
-	if errors.Is(err, errMissingIdentity) {
-		layout, layoutErr := layoutFromJobMeta(meta)
-		if layoutErr != nil {
-			return layoutErr
-		}
-		view, ok, err = idx.journalView(coord, JobTree{JobID: job, Root: root, Roots: layout.Roots})
-		if !ok && err == nil && meta.folderState() != folderUnfinished {
-			return errMissingIdentity
-		}
-	}
+	view, ok, err := idx.identify(coord, m.stateRoot, job, root)
 	if err != nil {
 		return err
 	}
