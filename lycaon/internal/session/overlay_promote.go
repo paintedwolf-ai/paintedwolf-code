@@ -110,6 +110,17 @@ type OverlayInspection struct {
 	sealed       map[string]checkpoint.ManifestEntry
 }
 
+// SameCheckpoint compares the selected result, including the store that owns it.
+func (i OverlayInspection) SameCheckpoint(other OverlayInspection) bool {
+	if i.CheckpointID != other.CheckpointID {
+		return false
+	}
+	if i.CheckpointID == "" {
+		return true
+	}
+	return i.store != nil && other.store != nil && i.store.RootDir() == other.store.RootDir()
+}
+
 // SealedFile reads the exact worker version a keep-theirs choice would land.
 func (i OverlayInspection) SealedFile(path string) ([]byte, layeredfs.EntryKind, error) {
 	entry, ok := i.sealed[path]

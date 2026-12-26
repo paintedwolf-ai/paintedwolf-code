@@ -171,7 +171,7 @@ type promoteFinishInput struct {
 	roots         []projectroot.RootRef
 	sessionID     string
 	task          *api.WorkerTask
-	checkpointID  string
+	inspection    session.OverlayInspection
 	jobID         string
 	out           *api.WorkerMergeResult
 	resolved      []string
@@ -191,19 +191,22 @@ func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishI
 	if !slices.Equal(roots, in.roots) {
 		return fmt.Errorf("worker %s project roots changed during promotion", in.jobID)
 	}
-	inspection, err := session.InspectOverlayChanges(ctx, in.task, roots, in.checkpointID)
+	inspection, err := session.InspectOverlayChanges(ctx, in.task, roots, "")
 	if err != nil {
 		return err
 	}
-	fullAssessment, err := s.assessMerge(ctx, in.sessionID, in.task, roots, inspection.Paths, in.checkpointID, nil)
+	if !inspection.SameCheckpoint(in.inspection) {
+		return checkpoint.ErrStalePreviewCheckpointChanged
+	}
+	fullAssessment, err := s.assessMerge(ctx, in.sessionID, in.task, roots, inspection.Paths, inspection.CheckpointID, nil)
 	if err != nil {
 		return err
 	}
 	done := unionPromotePaths(in.resolved, in.dropped)
-	if inspection.CheckpointID != in.checkpointID || fullAssessment.checkpointID != in.checkpointID {
+	if fullAssessment.checkpointID != inspection.CheckpointID {
 		return checkpoint.ErrStalePreviewCheckpointChanged
 	}
-	if in.checkpointID == "" {
+	if inspection.CheckpointID == "" {
 		for _, path := range done {
 			planned, known := in.worker[path]
 			actual, present := fullAssessment.worker[path]
