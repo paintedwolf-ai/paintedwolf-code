@@ -160,7 +160,11 @@ func (r *Reviews) claimApply(ctx context.Context, in relation.Intent) (applyClai
 		if hasPrior && prior.State != ReviewPending && prior.State != ReviewApplying {
 			var target Review
 			if in.Apply.PlanID != "" {
-				if tp, hasTarget, getErr := r.getInTx(ctx, tx, in.Apply.PlanID); getErr == nil && hasTarget && tp.ClaimedBy == in.PlanID {
+				tp, hasTarget, getErr := r.getInTx(ctx, tx, in.Apply.PlanID)
+				if getErr != nil {
+					return getErr
+				}
+				if hasTarget && tp.ClaimedBy == in.PlanID {
 					target = tp
 				}
 			}

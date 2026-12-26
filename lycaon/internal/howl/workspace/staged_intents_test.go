@@ -1451,3 +1451,95 @@ func TestOverlappingPlansNewerAlwaysWinsAndApplyingReturnToReady(t *testing.T) {
 		}
 	})
 }
+
+func TestClaimApplyTargetPlanReadFailureReturnsErrorThenNamesFiles(t *testing.T) {
+	ctx := t.Context()
+	h := newStagedIntentHarness(t, nil)
+
+	// Seed a target plan P that reached ReviewPartial with one saved file and one unsaved file,
+	// and a terminal apply_requests receipt A pointing to P without Results/Preview on the receipt.
+	targetIn := relation.Intent{
+		Origin:      relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
+		RootID:      h.entry.Key,
+		SnapshotID:  "snap-1",
+		OperationID: "op-target",
+		PreviewOnly: true,
+		Rename:      []relation.Rename{{DefinitionID: "def-alpha", NewName: "Alpha2"}},
+	}
+	targetID, _, err := targetIn.Outbox()
+	testutil.FailErr(t, "target outbox", err)
+	targetIn.PlanID = targetID
+
+	applyIn := relation.Intent{
+		Origin:      relation.Origin{SessionID: "s1", Agent: "agent", Turn: 2},
+		RootID:      h.entry.Key,
+		OperationID: "op-apply",
+		Apply:       &relation.Apply{PlanID: targetID, Digest: "digest-1"},
+	}
+	applyID, _, err := applyIn.Outbox()
+	testutil.FailErr(t, "apply outbox", err)
+	applyIn.PlanID = applyID
+
+	targetReview := Review{
+		Intent:    targetIn,
+		Digest:    "digest-1",
+		State:     ReviewPartial,
+		Reason:    relation.ReasonConflict,
+		ClaimedBy: applyID,
+		Preview: relation.Preview{
+			Hunks: []relation.Hunk{
+				{Path: "saved.go", Start: 0, End: 1, Original: "a", Replacement: "b"},
+				{Path: "unsaved.go", Start: 0, End: 1, Original: "c", Replacement: "d"},
+			},
+		},
+		Results: []FileResult{
+			{Path: "saved.go", Outcome: OutcomeApplied},
+			{Path: "unsaved.go", Outcome: OutcomeConflict},
+		},
+	}
+	receiptReview := Review{
+		Intent: applyIn,
+		State:  ReviewPartial,
+		Reason: relation.ReasonConflict,
+	}
+	var savedPayload []byte
+	testutil.FailErr(t, "seed partial target and terminal receipt", h.reviews.access(ctx, true, func(tx *sql.Tx) error {
+		if err := h.reviews.upsertReceiptInTx(ctx, tx, targetReview); err != nil {
+			return err
+		}
+		if err := h.reviews.upsertReceiptInTx(ctx, tx, receiptReview); err != nil {
+			return err
+		}
+		return tx.QueryRowContext(ctx, "SELECT payload FROM reviews WHERE plan=? AND owner=?", targetID, h.entry.Key).Scan(&savedPayload)
+	}))
+
+	// Corrupt target plan payload so reading P inside claimApply fails once.
+	testutil.FailErr(t, "corrupt target payload", h.reviews.access(ctx, true, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE reviews SET payload=? WHERE plan=? AND owner=?", []byte("{not-json"), targetID, h.entry.Key)
+		return err
+	}))
+
+	err = h.reviews.enqueueApply(ctx, applyIn)
+	if err == nil {
+		t.Fatal("expected enqueueApply to return target plan read error")
+	}
+	var outcomeErr *ReviewOutcomeError
+	if errors.As(err, &outcomeErr) {
+		t.Fatalf("expected raw read error instead of uncertain ReviewOutcomeError: %+v", outcomeErr)
+	}
+
+	// Restore target payload; next call returns the outcome naming both saved and unsaved files.
+	testutil.FailErr(t, "restore target payload", h.reviews.access(ctx, true, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE reviews SET payload=? WHERE plan=? AND owner=?", savedPayload, targetID, h.entry.Key)
+		return err
+	}))
+
+	err = h.reviews.enqueueApply(ctx, applyIn)
+	if !errors.As(err, &outcomeErr) {
+		t.Fatalf("expected ReviewOutcomeError after restore, got %v", err)
+	}
+	outcomes := outcomeErr.Outcomes()
+	if len(outcomes) != 2 || outcomes[0].Path != "saved.go" || outcomes[0].Outcome != OutcomeApplied || outcomes[1].Path != "unsaved.go" || outcomes[1].Outcome != OutcomeConflict {
+		t.Fatalf("outcomes = %+v, want saved.go (applied) and unsaved.go (conflict)", outcomes)
+	}
+}

@@ -200,3 +200,104 @@ class Pricing {
 		})
 	}
 }
+
+func applyHunksToSource(source string, hunks []relation.Hunk) string {
+	sorted := slices.Clone(hunks)
+	slices.SortFunc(sorted, func(a, b relation.Hunk) int { return b.Start - a.Start })
+	out := source
+	for _, h := range sorted {
+		out = out[:h.Start] + h.Replacement + out[h.End:]
+	}
+	return out
+}
+
+func TestRenamePairSameAnswerInBatchAndSequentialAcrossLanguages(t *testing.T) {
+	ctx := t.Context()
+	s := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), workspace{}, New(), nil)
+	defer s.Close()
+	capabilities, err := s.EditCapabilities(ctx)
+	testutil.FailErr(t, "edit capabilities", err)
+
+	checked := 0
+	for _, row := range capabilities {
+		lang, op := row[0].(string), row[2].(string)
+		if op != "rename" || (row[3] != "partial" && row[3] != "supported") {
+			continue
+		}
+		tc, ok := editable[lang]
+		if !ok {
+			t.Fatalf("missing editable fixture for rename-capable language %s", lang)
+		}
+		checked++
+		t.Run(lang, func(t *testing.T) {
+			w := workspace{tc.Path: tc.Source}
+			src := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), w, New(), nil)
+			defer src.Close()
+			facts, err := src.Load(t.Context(), []string{"definitions"})
+			testutil.FailErr(t, "load definitions", err)
+			defs := map[any]string{}
+			for _, d := range facts.Tables["definitions"] {
+				defs[d[1]] = d[0].(string)
+			}
+			idOld, idOther := defs["old"], defs["other"]
+			if idOld == "" || idOther == "" {
+				t.Fatalf("fixture for %s lacks old/other definitions: %v", lang, defs)
+			}
+
+			// Batch request: rename old -> freshItem, other -> freshitem.
+			batchReq := relation.Intent{
+				RootID: "fixture", SnapshotID: "view", OperationID: "op-batch", PlanID: "plan-batch",
+				SourceDigests: w.digests(t),
+				Rename: []relation.Rename{
+					{DefinitionID: idOld, NewName: "freshItem"},
+					{DefinitionID: idOther, NewName: "freshitem"},
+				},
+			}
+			batchPlan, err := src.Preview(t.Context(), batchReq)
+			testutil.FailErr(t, "batch preview", err)
+			batchAllowed := batchPlan.Reason == ""
+
+			// Sequential requests: first old -> freshItem, apply, then other -> freshitem.
+			step1Req := relation.Intent{
+				RootID: "fixture", SnapshotID: "view", OperationID: "op-1", PlanID: "plan-1",
+				SourceDigests: w.digests(t),
+				Rename:        []relation.Rename{{DefinitionID: idOld, NewName: "freshItem"}},
+			}
+			step1Plan, err := src.Preview(t.Context(), step1Req)
+			testutil.FailErr(t, "step1 preview", err)
+			if step1Plan.Reason != "" || len(step1Plan.Hunks) == 0 {
+				t.Fatalf("step1 failed unexpectedly: %+v", step1Plan)
+			}
+			w2 := workspace{tc.Path: applyHunksToSource(tc.Source, step1Plan.Hunks)}
+			src2 := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), w2, New(), nil)
+			defer src2.Close()
+			facts2, err := src2.Load(t.Context(), []string{"definitions"})
+			testutil.FailErr(t, "load definitions after step1", err)
+			defs2 := map[any]string{}
+			for _, d := range facts2.Tables["definitions"] {
+				defs2[d[1]] = d[0].(string)
+			}
+			step2Req := relation.Intent{
+				RootID: "fixture", SnapshotID: "view", OperationID: "op-2", PlanID: "plan-2",
+				SourceDigests: w2.digests(t),
+				Rename:        []relation.Rename{{DefinitionID: defs2["other"], NewName: "freshitem"}},
+			}
+			step2Plan, err := src2.Preview(t.Context(), step2Req)
+			testutil.FailErr(t, "step2 preview", err)
+			seqAllowed := step2Plan.Reason == ""
+
+			if batchAllowed != seqAllowed {
+				t.Fatalf("%s: batch allowed=%v (reason=%q targets=%v) != sequential allowed=%v (reason=%q)",
+					lang, batchAllowed, batchPlan.Reason, batchPlan.Targets, seqAllowed, step2Plan.Reason)
+			}
+			if !batchAllowed {
+				if !slices.Contains(batchPlan.Targets, idOld) || !slices.Contains(batchPlan.Targets, idOther) {
+					t.Fatalf("%s: refused batch targets = %v, want both %q and %q named", lang, batchPlan.Targets, idOld, idOther)
+				}
+			}
+		})
+	}
+	if checked == 0 {
+		t.Fatal("expected at least one rename-capable language")
+	}
+}

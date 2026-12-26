@@ -30,13 +30,28 @@ func (q *selection) edit(d *document, at place, original, next, evidence string)
 // renameAll returns the targets that cannot be renamed. Each is judged against
 // the source as it is, so two targets of one request may not take one name.
 func (q *selection) renameAll(a *analysis, requests []relation.Rename) []string {
+	conflicts := make([]bool, len(requests))
+	for i := range requests {
+		bi, okI := q.defs[requests[i].DefinitionID]
+		for j := i + 1; j < len(requests); j++ {
+			bj, okJ := q.defs[requests[j].DefinitionID]
+			same := requests[i].NewName == requests[j].NewName
+			if !same && okI && bi.doc != nil && bi.doc.provider.sameName(requests[i].NewName, requests[j].NewName) {
+				same = true
+			}
+			if !same && okJ && bj.doc != nil && bj.doc.provider.sameName(requests[i].NewName, requests[j].NewName) {
+				same = true
+			}
+			if same {
+				conflicts[i], conflicts[j] = true, true
+			}
+		}
+	}
 	var unsafe []string
-	taken := map[string]bool{}
-	for _, request := range requests {
-		if taken[request.NewName] || !q.rename(a, request) {
+	for i, request := range requests {
+		if conflicts[i] || !q.rename(a, request) {
 			unsafe = append(unsafe, request.DefinitionID)
 		}
-		taken[request.NewName] = true
 	}
 	return unsafe
 }
@@ -92,7 +107,7 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 				continue
 			}
 			text := d.unit.raw(i)
-			if text == req.NewName || d.provider.direct() && (strings.EqualFold(text, req.NewName) || text != b.name && strings.EqualFold(text, b.name)) {
+			if d.provider.sameName(text, req.NewName) || text != b.name && d.provider.sameName(text, b.name) {
 				return false
 			}
 			if text != b.name {
