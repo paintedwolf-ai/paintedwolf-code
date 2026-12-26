@@ -80,10 +80,11 @@ type overlayEndState struct {
 }
 
 func collectDiscardedTargetsLocked(a *OverlayAdapter) []pythonruntime.CanonicalTarget {
-	subsumedSources := make(map[CanonicalKey]bool)
-	for _, n := range a.overlay {
-		if n.kind != nodeTombstone && n.originTarget != nil {
-			subsumedSources[a.canonicalKey(*n.originTarget)] = true
+	st := captureOverlayEndStateLocked(a)
+	subsumedSources := make(map[CanonicalKey]bool, len(st.entries))
+	for _, e := range st.entries {
+		if e.origin != nil {
+			subsumedSources[e.originKey] = true
 		}
 	}
 	type item struct {
@@ -91,42 +92,29 @@ func collectDiscardedTargetsLocked(a *OverlayAdapter) []pythonruntime.CanonicalT
 		key    CanonicalKey
 		target pythonruntime.CanonicalTarget
 	}
+	seen := make(map[CanonicalKey]bool, len(st.entries)+len(st.deletes))
 	var items []item
-	for k, n := range a.overlay {
-		if k.Namespace != pythonruntime.NamespaceWorkspace {
-			continue
+	add := func(seq uint64, k CanonicalKey, target pythonruntime.CanonicalTarget) {
+		if seen[k] {
+			return
 		}
-		n.mu.Lock()
-		kind := n.kind
-		target := n.target
-		origin := n.originTarget
-		modified := n.contentModified
-		created := n.createdInOverlay
-		seq := n.mutationSeq
-		times, setTimes := n.timeMutationLocked(k)
-		n.mu.Unlock()
-
-		switch kind {
-		case nodeTombstone:
-			// Tombstones in a.overlay are view-only; disk removals are tracked in a.diskRemovals.
-		case nodeDir:
-			if origin != nil || created {
-				items = append(items, item{seq: seq, key: k, target: target})
-			}
-		case nodeFile, nodeSymlink:
-			if origin != nil || modified || created {
-				items = append(items, item{seq: seq, key: k, target: target})
-			}
-		}
-		if setTimes {
-			items = append(items, item{seq: times.seq, key: k, target: times.target})
-		}
+		seen[k] = true
+		items = append(items, item{seq: seq, key: k, target: target})
 	}
-	for k, d := range a.diskRemovals {
-		if k.Namespace != pythonruntime.NamespaceWorkspace || subsumedSources[k] {
+	for k, e := range st.entries {
+		add(e.seq, k, e.target)
+	}
+	for k, d := range st.deletes {
+		if subsumedSources[k] {
 			continue
 		}
-		items = append(items, item{seq: d.seq, key: k, target: d.origin})
+		add(d.seq, k, d.target)
+	}
+	for _, t := range st.fileTimes {
+		add(t.seq, t.key, t.target)
+	}
+	for _, t := range st.dirTimes {
+		add(t.seq, t.key, t.target)
 	}
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].seq != items[j].seq {
@@ -144,6 +132,10 @@ func collectDiscardedTargetsLocked(a *OverlayAdapter) []pythonruntime.CanonicalT
 func captureOverlayEndState(a *OverlayAdapter) overlayEndState {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return captureOverlayEndStateLocked(a)
+}
+
+func captureOverlayEndStateLocked(a *OverlayAdapter) overlayEndState {
 
 	st := overlayEndState{
 		filled:  make(map[CanonicalKey]bool, len(a.overlay)),

@@ -3099,5 +3099,61 @@ func TestRenamedFolderGeneratedEquivalence(t *testing.T) {
 		if !reflect.DeepEqual(refFiles, ovFiles) {
 			t.Fatalf("seed %d disk mismatch:\nwant=%v\ngot =%v", seed, refFiles, ovFiles)
 		}
+		verifyUncleanDiscardedTargetsOnce(t, ctx, seed, names, ovFiles)
+	}
+}
+
+func verifyUncleanDiscardedTargetsOnce(t *testing.T, ctx context.Context, seed int64, names []string, settledFiles map[string]string) {
+	t.Helper()
+	uncleanDir := t.TempDir()
+	testutil.FailErr(t, "seed d1", os.MkdirAll(filepath.Join(uncleanDir, "d1"), 0o755))
+	testutil.FailErr(t, "seed d1/a", os.WriteFile(filepath.Join(uncleanDir, "d1", "a"), []byte("init-d1-a\n"), 0o644))
+	testutil.FailErr(t, "seed d1/b", os.WriteFile(filepath.Join(uncleanDir, "d1", "b"), []byte("init-d1-b\n"), 0o644))
+	testutil.FailErr(t, "seed d1/.pw-settle-1", os.WriteFile(filepath.Join(uncleanDir, "d1", ".pw-settle-1"), []byte("pre-d1-stage\n"), 0o644))
+	testutil.FailErr(t, "seed .pw-settle-1", os.WriteFile(filepath.Join(uncleanDir, ".pw-settle-1"), []byte("pre-root-stage\n"), 0o644))
+	testutil.FailErr(t, "seed top", os.WriteFile(filepath.Join(uncleanDir, "top"), []byte("init-top\n"), 0o644))
+	uov := newTestPythonOverlay(t, uncleanDir, provenanceCtx(uncleanDir, &fakeSourceLedger{}))
+	rng := rand.New(rand.NewSource(seed * 9973))
+	for step := 0; step < 5; step++ {
+		op := rng.Intn(4)
+		a := names[rng.Intn(len(names))]
+		b := names[rng.Intn(len(names))]
+		switch op {
+		case 0:
+			_ = uov.Rename(ctx, a, b)
+		case 1:
+			body := []byte(fmt.Sprintf("seed-%d-step-%d\n", seed, step))
+			if h, errno := uov.Open(ctx, pythonruntime.OpenRequest{Path: a, Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate, Mode: 0o644}); errno == pythonruntime.ErrnoSuccess {
+				_, _ = h.Write(body)
+				_ = h.Close()
+			}
+		case 2:
+			if errno := uov.Unlink(ctx, a); errno == pythonruntime.ErrnoEISDIR || errno == pythonruntime.ErrnoEPERM {
+				_ = uov.Rmdir(ctx, a)
+			}
+		case 3:
+			_ = uov.Mkdir(ctx, a, 0o755)
+		}
+	}
+	rep, err := uov.Settle(ctx, false)
+	testutil.FailErr(t, "unclean settle", err)
+	seenDiscarded := make(map[string]bool, len(rep.DiscardedTargets))
+	for _, dt := range rep.DiscardedTargets {
+		if seenDiscarded[dt.RelPath] {
+			t.Fatalf("seed %d: duplicate discarded path %q in %+v", seed, dt.RelPath, rep.DiscardedTargets)
+		}
+		seenDiscarded[dt.RelPath] = true
+	}
+	initFiles := map[string]string{
+		"d1/a": "init-d1-a\n", "d1/b": "init-d1-b\n", "d1/.pw-settle-1": "pre-d1-stage\n",
+		".pw-settle-1": "pre-root-stage\n", "top": "init-top\n",
+	}
+	for rel, body := range settledFiles {
+		if initBody, ok := initFiles[rel]; !ok || initBody != body {
+			parentDir := strings.Split(rel, "/")[0]
+			if !seenDiscarded[rel] && !seenDiscarded[parentDir] {
+				t.Fatalf("seed %d: changed path %q missing from discarded list %+v", seed, rel, rep.DiscardedTargets)
+			}
+		}
 	}
 }
