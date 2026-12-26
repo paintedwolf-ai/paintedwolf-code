@@ -33,6 +33,14 @@ execution = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(execution)
 
 
+def declaring(name):
+    """Load the plan with a fixture stage that holds one lock and one worker."""
+    plan = verification_execute.catalog()
+    declared = {name: {"locks": ["fixture"], "workers": 1}}
+    return patch.object(verification_execute, "catalog",
+                        return_value={**plan, "resources": {**plan["resources"], **declared}})
+
+
 @unittest.skipIf(os.name == "nt", "requires inherited POSIX capability locks")
 class TerminalFixture(GoFixture):
     def setUp(self):
@@ -319,7 +327,7 @@ class TerminalProcessTests(TerminalFixture):
                 patch.object(verification_execute, "resolve_request", side_effect=lambda r: r["plan"]["stages"]), \
                 patch.object(verification_execute, "task_command",
                              return_value=[sys.executable, "-c", "import signal; signal.pause()"]), \
-                patch.object(verification_execute, "profile", return_value={"locks": ["fixture"], "workers": 1}), \
+                declaring("fixture:sigterm"), \
                 patch.object(Executor, "operation_pid", register_stage), \
                 patch.object(Executor, "interested", subscriber_interest), \
                 patch.object(Executor, "start_stage", signal_registered_stage):
@@ -420,7 +428,7 @@ class TerminalProcessTests(TerminalFixture):
                 patch.object(verification_advisories, "source_stamp", return_value={}), \
                 patch.object(verification_execute, "resolve_request", side_effect=lambda r: r["plan"]["stages"]), \
                 patch.object(verification_execute, "task_command", return_value=[sys.executable, "-c", "pass"]), \
-                patch.object(verification_execute, "profile", return_value={"locks": ["fixture"], "workers": 1}), \
+                declaring("fixture:startup"), \
                 patch.object(Reservation, "acquire", paused_acquire), \
                 patch.object(Executor, "start_stage", sigterm_after_submit), \
                 patch.object(verification_execute.subprocess, "Popen", side_effect=AssertionError("spawned after SIGTERM")):
@@ -460,7 +468,7 @@ class TerminalProcessTests(TerminalFixture):
                 patch.object(verification_advisories, "source_stamp", return_value={}), \
                 patch.object(verification_execute, "resolve_request", side_effect=lambda r: r["plan"]["stages"]), \
                 patch.object(verification_execute, "task_command", return_value=[sys.executable, "-c", "pass"]), \
-                patch.object(verification_execute, "profile", return_value={"locks": ["fixture"], "workers": 1}), \
+                declaring("fixture:ok"), \
                 patch.object(verification_execute, "unscoped", return_value=False):
             code = Executor(self.queue, directory, (batch.file.fileno(),)).run()
         self.assertEqual(code, 0)
@@ -661,7 +669,7 @@ class TerminalProcessTests(TerminalFixture):
 
         with patch.dict(os.environ, PW_SOURCE_SNAPSHOT_COMMIT="c" * 40,
                         PW_TEST_EXECUTION_FD=str(batch.file.fileno())), \
-                patch.object(verification_execute, "profile", return_value={"locks": ["fixture"], "workers": 1}):
+                declaring("fixture:fail"):
             executor = Executor(self.queue, directory, (batch.file.fileno(),))
             active = set()
             with self.assertRaisesRegex(RuntimeError, "pool submit failed"):

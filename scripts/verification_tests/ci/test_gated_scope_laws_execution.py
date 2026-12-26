@@ -56,6 +56,7 @@ def macos_selection(step, context):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         (root / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
+        (root / "Taskfile.yml").symlink_to(ROOT / "Taskfile.yml")
         task = root / "task"
         task.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
         task.chmod(0o700)

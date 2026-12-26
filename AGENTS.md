@@ -166,7 +166,7 @@ queue directories, or worker counts. Never resume a user pause without permissio
 Exceptions:
 
 - `./task den:app` builds/launches outside the queue, including while paused;
-  other checks in the invocation still queue.
+  invoke it separately from queued checks.
 - Invoke `./task den:harness` separately. Preparation queues; the interactive
   session releases admission. Automated harness tests/canaries still queue.
 - Manual UI/API probes and bespoke experiments may run outside the queue only
