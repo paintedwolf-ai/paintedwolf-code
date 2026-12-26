@@ -87,17 +87,13 @@ func removeUnusedFolder(folder Folder) error {
 		return err
 	}
 	var files []string
-	var branches *os.Root
+	hasBranches := false
 	for _, name := range names {
 		switch name {
 		case markerFileName:
 			continue
 		case enginepaths.WorkerBranchesDirName:
-			branches, err = OpenDirectory(root, name)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = branches.Close() }()
+			hasBranches = true
 		default:
 			if err := verifyExclusion(root, name); err != nil {
 				return err
@@ -105,7 +101,12 @@ func removeUnusedFolder(folder Folder) error {
 			files = append(files, name)
 		}
 	}
-	if branches != nil {
+	if hasBranches {
+		branches, err := OpenDirectory(root, enginepaths.WorkerBranchesDirName)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = branches.Close() }()
 		projects, err := DirectoryNames(branches)
 		if err != nil {
 			return err
