@@ -28,8 +28,15 @@ func TestPrivateRepositoryIsSeededFromOrdinaryFilesOnly(t *testing.T) {
 	testutil.FailErr(t, "write the alternates", os.WriteFile(alternates, []byte(borrowed+"\n"), 0o600))
 	branch := filepath.Join(metadata, filepath.FromSlash(strings.TrimSpace(gittest.Run(t, project, "symbolic-ref", "HEAD"))))
 
+	git, err := openSeedFolder(metadata)
+	testutil.FailErr(t, "hold repository", err)
+	defer func() { _ = git.Close() }()
+	linked, err := openSeedFolder(admin)
+	testutil.FailErr(t, "hold linked folder", err)
+	defer func() { _ = linked.Close() }()
+	source := seedGitSource{git: git, common: git}
 	seeded := func() string {
-		head, err := populateSanitizedPrivateGitMetadata(metadata, metadata, t.TempDir())
+		head, err := source.populate(t.TempDir())
 		if err != nil {
 			return ""
 		}
@@ -44,14 +51,15 @@ func TestPrivateRepositoryIsSeededFromOrdinaryFilesOnly(t *testing.T) {
 		"configuration": {filepath.Join(metadata, "config"), gitrepo.MaxConfigBytes, seeded},
 		"branch":        {branch, 0, seeded},
 		"common folder": {common, gitrepo.MaxRefBytes, func() string {
-			dir, err := resolveValidatedCommonDir(admin, []string{base})
+			dir, err := resolveValidatedCommonDir(linked, []string{base})
 			if err != nil {
 				return ""
 			}
-			return dir
+			defer func() { _ = dir.Close() }()
+			return dir.Name()
 		}},
 		"alternates": {alternates, gitrepo.MaxConfigBytes, func() string {
-			dirs, err := resolveValidatedObjectDirs(metadata, metadata, []string{base})
+			dirs, err := resolveValidatedObjectDirs(git, git, []string{base})
 			if err != nil {
 				return ""
 			}
