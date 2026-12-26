@@ -10,8 +10,8 @@ import (
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -29,18 +29,15 @@ type promoteMutation struct {
 	notFile bool
 }
 
-func preparePromoteResolutions(task *api.WorkerTask, roots []projectroot.RootRef, paths []string, byPath map[string]api.WorkerPromoteResolution) ([]promoteMutation, error) {
-	if task == nil {
-		return nil, nil
-	}
-	promote := PromoteRootsForTask(task, roots)
+func preparePromoteResolutions(work promoteWork, versions map[string]workerVersion, paths []string, byPath map[string]api.WorkerPromoteResolution) ([]promoteMutation, error) {
+	promote := PromoteRootsForTask(work.task, work.roots)
 	plans := make([]promoteMutation, 0, len(paths))
 	for _, path := range paths {
 		res, ok := byPath[path]
 		if !ok {
 			return nil, fmt.Errorf("promote resolution missing for %q", path)
 		}
-		plan, mutates, err := preparePromoteResolution(promote, task, res)
+		plan, mutates, err := preparePromoteResolution(promote, work, versions, res)
 		if err != nil {
 			return nil, err
 		}
@@ -51,20 +48,39 @@ func preparePromoteResolutions(task *api.WorkerTask, roots []projectroot.RootRef
 	return plans, nil
 }
 
-func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res api.WorkerPromoteResolution) (promoteMutation, bool, error) {
+func preparePromoteResolution(promote PromoteRoots, work promoteWork, versions map[string]workerVersion, res api.WorkerPromoteResolution) (promoteMutation, bool, error) {
 	path := strings.TrimSpace(res.Path)
 	if path == "" {
 		return promoteMutation{}, false, nil
 	}
 	action := api.WorkerPromoteResolutionAction(strings.TrimSpace(string(res.Action)))
-	if action == api.WorkerPromoteResolutionActionDrop || action == api.WorkerPromoteResolutionActionKeepOurs {
-		return promoteMutation{}, false, nil
-	}
-	identity, err := promote.locateIdentity(task, path)
+	identity, err := promote.locateIdentity(work.task, path)
 	if err != nil {
 		return promoteMutation{}, false, err
 	}
-	if action == api.WorkerPromoteResolutionActionKeepTheirs && (notFile(identity.Primary) || notFile(identity.Branch)) {
+	var target []byte
+	var exists, special bool
+	if work.inspection.CheckpointID == "" {
+		body, version, err := readPromotionInput(promote, identity)
+		if err != nil {
+			return promoteMutation{}, false, err
+		}
+		if prior, ok := versions[path]; ok && prior != version {
+			return promoteMutation{}, false, fmt.Errorf("worker changed while resolving %q", path)
+		}
+		versions[path] = version
+		target, exists, special = body, version.exists, version.exists && !version.mode.IsRegular()
+	} else if action == api.WorkerPromoteResolutionActionKeepTheirs {
+		body, kind, err := work.inspection.SealedFile(path)
+		if err != nil {
+			return promoteMutation{}, false, err
+		}
+		target, exists, special = body, kind != layeredfs.EntryAbsent, kind != layeredfs.EntryRegular && kind != layeredfs.EntryAbsent
+	}
+	if action == api.WorkerPromoteResolutionActionDrop || action == api.WorkerPromoteResolutionActionKeepOurs {
+		return promoteMutation{}, false, nil
+	}
+	if action == api.WorkerPromoteResolutionActionKeepTheirs && (notFile(identity.Primary) || special) {
 		return promoteMutation{path: path, rootID: identity.RootID, notFile: true}, true, nil
 	}
 	if info, err := os.Stat(identity.Primary); err == nil && info.IsDir() {
@@ -79,7 +95,7 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res ap
 	}
 	switch action {
 	case api.WorkerPromoteResolutionActionKeepTheirs:
-		plan.target, plan.targetExists, err = readWorkerFile(identity.Branch)
+		plan.target, plan.targetExists = target, exists
 	case "", api.WorkerPromoteResolutionActionKeepBoth:
 		plan.target, err = resolvedPrimaryBytes(original, originalExists, path, res)
 	default:
@@ -94,16 +110,6 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res ap
 func notFile(path string) bool {
 	info, err := os.Lstat(path)
 	return err == nil && !info.Mode().IsRegular()
-}
-
-// readWorkerFile reads the worker's side of a changed path, which is absent when the worker
-// deleted it.
-func readWorkerFile(path string) ([]byte, bool, error) {
-	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		return nil, false, nil
-	}
-	body, err := readPromoteFile(path)
-	return body, true, err
 }
 
 // checkpointChoices states resolutions as choices for the checkpoint's own changes.

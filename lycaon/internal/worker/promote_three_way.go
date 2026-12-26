@@ -2,10 +2,13 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/runeclamp"
@@ -24,6 +27,80 @@ type promotePathVerdict struct {
 	// isDelete distinguishes tombstones from absent create intents.
 	isDelete bool
 	primary  promotePrimarySnapshot
+	worker   *workerVersion
+}
+
+// A missing file and an empty one are distinct. The version comes from
+// the bytes used for the plan, never from another read after planning.
+type workerVersion struct {
+	exists bool
+	mode   os.FileMode
+	digest string
+}
+
+func readPromotionInput(promote PromoteRoots, id promoteIdentity) ([]byte, workerVersion, error) {
+	dir, err := branchAbsFor(promote, id.RootID, ".")
+	if err != nil {
+		return nil, workerVersion{}, err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return nil, workerVersion{}, err
+	}
+	if !info.IsDir() {
+		return nil, workerVersion{}, fmt.Errorf("worker folder unavailable: %s", dir)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, workerVersion{}, err
+	}
+	defer func() { _ = root.Close() }()
+	current, err := root.Stat(".")
+	if err != nil {
+		return nil, workerVersion{}, err
+	}
+	if !os.SameFile(info, current) {
+		return nil, workerVersion{}, fmt.Errorf("worker folder changed: %s", dir)
+	}
+	name := filepath.FromSlash(id.ScopeRel)
+	entry, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return nil, workerVersion{}, nil
+	}
+	if err != nil {
+		return nil, workerVersion{}, err
+	}
+	version := workerVersion{exists: true, mode: entry.Mode()}
+	if entry.Mode()&os.ModeSymlink != 0 {
+		target, err := root.Readlink(name)
+		version.digest = contentSHA256([]byte(target))
+		return nil, version, err
+	}
+	if entry.IsDir() {
+		return nil, version, nil
+	}
+	if !entry.Mode().IsRegular() {
+		return nil, workerVersion{}, fmt.Errorf("unsupported worker path %q", name)
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, workerVersion{}, err
+	}
+	defer func() { _ = f.Close() }()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, workerVersion{}, err
+	}
+	if !os.SameFile(entry, opened) {
+		return nil, workerVersion{}, fmt.Errorf("worker file changed: %s", name)
+	}
+	body, err := io.ReadAll(f)
+	if err != nil {
+		return nil, workerVersion{}, err
+	}
+	version.mode = opened.Mode()
+	version.digest = contentSHA256(body)
+	return body, version, nil
 }
 
 func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.WorkerTask, rel string, baseline *workspacebaseline.Reader) (out promotePathVerdict) {
@@ -36,36 +113,26 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
 	}
 	rel = projectroot.BaselineDisplayPath(promote.Roots, identity.RootID, identity.ScopeRel)
-	primaryAbs, branchAbs := identity.Primary, identity.Branch
-	primaryBytes, primaryExists, primaryMode, err := readOptionalPromoteFile(primaryAbs)
+	branchBytes, version, err := readPromotionInput(promote, identity)
 	if err != nil {
-		return promotePathVerdict{
-			isConflict: true,
-			conflict:   PromoteConflict{Path: rel, Reason: promoteReasonUnreadable},
+		reason := promoteReasonUnreadable
+		if errors.Is(err, os.ErrNotExist) {
+			reason = api.WorkerPromoteReasonBranchMissing
 		}
+		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: reason}}
+	}
+	defer func() { out.worker = &version }()
+	if version.exists && !version.mode.IsRegular() {
+		return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel)}
+	}
+	branchPresent := version.exists
+	primaryBytes, primaryExists, primaryMode, err := readOptionalPromoteFile(identity.Primary)
+	if err != nil {
+		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
 	}
 	defer func() {
 		out.primary = promotePrimarySnapshot{content: primaryBytes, exists: primaryExists, mode: primaryMode}
 	}()
-	branchBytes, err := readPromoteFile(branchAbs)
-	branchPresent := err == nil
-	if err != nil {
-		if !os.IsNotExist(err) {
-			return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
-		}
-		// A missing file is a deletion only while its worker root is still present.
-		root, err := branchAbsFor(promote, identity.RootID, ".")
-		if err != nil {
-			return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
-		}
-		info, err := os.Lstat(root)
-		if err != nil && !os.IsNotExist(err) {
-			return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
-		}
-		if err != nil || !info.IsDir() {
-			return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonBranchMissing}}
-		}
-	}
 	primaryText, primaryTextOK := openPromoteText(primaryBytes)
 	if !primaryTextOK {
 		return promotePathVerdict{
@@ -167,7 +234,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 		return PromoteAssessment{}, fmt.Errorf("worker %s has no valid workspace baseline: %w", task.ID, err)
 	}
 	defer func() { _ = baseline.Close() }()
-	var out PromoteAssessment
+	out := PromoteAssessment{worker: make(map[string]workerVersion, len(mergePaths))}
 	seenClean := map[string]struct{}{}
 	for _, rel := range mergePaths {
 		verdict := assessPromotePath3Way(ctx, promote, task, rel, baseline)
@@ -175,6 +242,9 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 			out.primary = make(map[string]promotePrimarySnapshot, len(mergePaths))
 		}
 		out.primary[rel] = verdict.primary
+		if verdict.worker != nil {
+			out.worker[rel] = *verdict.worker
+		}
 		if verdict.isDelete {
 			// DeletedPaths drives primary removal.
 			if _, ok := seenClean[rel]; !ok {

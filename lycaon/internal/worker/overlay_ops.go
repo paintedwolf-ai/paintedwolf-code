@@ -82,7 +82,8 @@ func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID 
 // promotePlans are the file effects a promotion validates. A checkpoint lands them itself, so its
 // transaction is given only the choices, and one plan orders everything that is written.
 type promotePlans struct {
-	all []promoteMutation
+	worker map[string]workerVersion
+	all    []promoteMutation
 	// chosen are the effects that resolutions decide.
 	chosen []promoteMutation
 	// choices are the resolutions as a checkpoint takes them.
@@ -207,7 +208,10 @@ func (s *MergeService) buildValidatedPromotePlans(
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
-	resolutionPlans, err := preparePromoteResolutions(work.task, work.roots, validated, resolutionByPath)
+	if assessment.worker == nil && work.inspection.CheckpointID == "" {
+		assessment.worker = make(map[string]workerVersion)
+	}
+	resolutionPlans, err := preparePromoteResolutions(work, assessment.worker, validated, resolutionByPath)
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteResolutionsRequired, map[string]any{
 			"job_id": work.overlayID,
@@ -227,7 +231,7 @@ func (s *MergeService) buildValidatedPromotePlans(
 		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteSyntaxUnhealthy, issue.rejectData(work.overlayID))
 	}
 	appliedValidated, droppedValidated := partitionPromoteResolutions(validated, resolutionByPath)
-	out := promotePlans{all: plans, chosen: resolutionPlans, dropped: droppedValidated}
+	out := promotePlans{worker: assessment.worker, all: plans, chosen: resolutionPlans, dropped: droppedValidated}
 	if work.inspection.CheckpointID != "" {
 		out.choices = checkpointChoices(validated, resolutionByPath, resolutionPlans)
 	}
@@ -288,7 +292,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		SuggestedPaths: taskSuggestedPaths(work.task),
 	}
 	attachOverlayChangedEntries(&out, work.inspection.Entries, work.inspection.Paths)
-	finishIn := promoteFinishInput{sessionID: work.sessionID, task: work.task, roots: work.roots, checkpointID: work.inspection.CheckpointID, jobID: work.overlayID, out: &out, resolved: applied, dropped: plans.dropped, landed: promoteMutationPaths(plans.all), detail: in.Detail, claim: claim, facts: facts, childStatuses: childStatuses}
+	finishIn := promoteFinishInput{worker: plans.worker, sessionID: work.sessionID, task: work.task, roots: work.roots, checkpointID: work.inspection.CheckpointID, jobID: work.overlayID, out: &out, resolved: applied, dropped: plans.dropped, landed: promoteMutationPaths(plans.all), detail: in.Detail, claim: claim, facts: facts, childStatuses: childStatuses}
 	if err := s.finishPromoteState(claimCtx, finishIn); err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}

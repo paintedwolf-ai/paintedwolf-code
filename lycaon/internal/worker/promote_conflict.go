@@ -79,6 +79,7 @@ type PromoteAssessment struct {
 	PathOrders        []PromotePathOrder        `json:"-"`
 	checkpointID      string
 	checkpointPreview *checkpoint.PromotionPreview
+	worker            map[string]workerVersion
 	primary           map[string]promotePrimarySnapshot
 }
 

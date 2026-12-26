@@ -106,6 +106,24 @@ type OverlayInspection struct {
 	CheckpointID string
 	Paths        []string
 	Entries      []workercompletion.ChangedEntry
+	store        *checkpoint.Store
+	sealed       map[string]checkpoint.ManifestEntry
+}
+
+// SealedFile reads the exact worker version a keep-theirs choice would land.
+func (i OverlayInspection) SealedFile(path string) ([]byte, layeredfs.EntryKind, error) {
+	entry, ok := i.sealed[path]
+	if !ok || i.store == nil {
+		return nil, "", fmt.Errorf("path %q is not in checkpoint %s", path, i.CheckpointID)
+	}
+	if entry.Deleted {
+		return nil, layeredfs.EntryAbsent, nil
+	}
+	if entry.Kind != layeredfs.EntryRegular {
+		return nil, entry.Kind, nil
+	}
+	body, err := i.store.ReadBlob(entry.Final.SHA256)
+	return body, entry.Kind, err
 }
 
 // InspectOverlayChanges lists the worker's changes from one checkpoint or branch survey.
@@ -116,7 +134,7 @@ func InspectOverlayChanges(ctx context.Context, task *api.WorkerTask, roots []pr
 	if task == nil {
 		return OverlayInspection{}, errors.New("worker overlay unavailable")
 	}
-	if _, manifest, hasCheckpoint, err := OpenTaskCheckpointStore(task, checkpointID); err != nil {
+	if store, manifest, hasCheckpoint, err := OpenTaskCheckpointStore(task, checkpointID); err != nil {
 		return OverlayInspection{}, err
 	} else if hasCheckpoint {
 		if len(roots) == 0 {
@@ -130,7 +148,9 @@ func InspectOverlayChanges(ctx context.Context, task *api.WorkerTask, roots []pr
 				return OverlayInspection{}, fmt.Errorf("ambiguous worker path %q", entry.Path.Rel)
 			}
 		}
-		return inspectCheckpoint(manifest, roots), nil
+		out := inspectCheckpoint(manifest, roots)
+		out.store = store
+		return out, nil
 	}
 	if !OverlayWorkspaceAvailable(task) {
 		return OverlayInspection{}, errors.New("worker overlay unavailable")
@@ -368,7 +388,7 @@ func QualifyCheckpointPath(qpath layeredfs.QualifiedPath, roots []projectroot.Ro
 }
 
 func inspectCheckpoint(manifest checkpoint.Manifest, roots []projectroot.RootRef) OverlayInspection {
-	out := OverlayInspection{CheckpointID: manifest.CheckpointID}
+	out := OverlayInspection{CheckpointID: manifest.CheckpointID, sealed: make(map[string]checkpoint.ManifestEntry, len(manifest.Entries))}
 	for _, e := range manifest.Entries {
 		rel := QualifyCheckpointPath(e.Path, roots)
 		if rel == "" {
@@ -382,6 +402,7 @@ func inspectCheckpoint(manifest checkpoint.Manifest, roots []projectroot.RootRef
 			continue
 		}
 		out.Paths = append(out.Paths, rel)
+		out.sealed[rel] = e
 		kind, ok := changedEntryKindFromLayeredFS(e.Kind, e.Base.Kind, e.Deleted)
 		if !ok {
 			continue

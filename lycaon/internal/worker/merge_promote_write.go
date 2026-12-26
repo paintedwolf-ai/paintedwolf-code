@@ -167,6 +167,7 @@ func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessm
 }
 
 type promoteFinishInput struct {
+	worker        map[string]workerVersion
 	roots         []projectroot.RootRef
 	sessionID     string
 	task          *api.WorkerTask
@@ -198,7 +199,20 @@ func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishI
 	if err != nil {
 		return err
 	}
-	remaining := remainingPromoteWork(fullAssessment, unionPromotePaths(in.resolved, in.dropped))
+	done := unionPromotePaths(in.resolved, in.dropped)
+	if inspection.CheckpointID != in.checkpointID || fullAssessment.checkpointID != in.checkpointID {
+		return checkpoint.ErrStalePreviewCheckpointChanged
+	}
+	if in.checkpointID == "" {
+		for _, path := range done {
+			planned, known := in.worker[path]
+			actual, present := fullAssessment.worker[path]
+			if !known || !present || planned != actual {
+				return fmt.Errorf("worker changed while promoting %q", path)
+			}
+		}
+	}
+	remaining := remainingPromoteWork(fullAssessment, done)
 	in.out.Applied = append([]string(nil), in.resolved...)
 	if err := fillMergeResult(ctx, in.out, remaining, promoteOutputOpts{Detail: in.detail, Dropped: in.dropped}); err != nil {
 		return err

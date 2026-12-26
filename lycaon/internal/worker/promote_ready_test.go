@@ -96,7 +96,7 @@ func TestApplyPromoteResolutionDropKeepsPrimary(t *testing.T) {
 	abs := filepath.Join(dir, filepath.FromSlash(rel))
 	testutil.FailErr(t, "mkdir cache", os.MkdirAll(filepath.Dir(abs), 0o755))
 	testutil.FailErr(t, "write pyc", os.WriteFile(abs, []byte{0, 1}, 0o600))
-	task := &api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir, WorkspaceRoot: filepath.Join(dir, ".overlay")}
+	task := &api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir, WorkspaceRoot: t.TempDir()}
 	err := applyTestPromoteResolution(task, nil, api.WorkerPromoteResolution{
 		Path:   rel,
 		Action: api.WorkerPromoteResolutionActionDrop,
@@ -165,7 +165,7 @@ func TestKeepBothEmptyContentDoesNotEmptyFile(t *testing.T) {
 	task := &api.WorkerTask{
 		ProjectID:       testdbseed.DefaultProjectID,
 		WorkspacePath:   primary,
-		WorkspaceRoot:   filepath.Join(base, "branch"),
+		WorkspaceRoot:   t.TempDir(),
 		WorkspaceRootID: "p",
 	}
 
@@ -188,7 +188,7 @@ func applyTestPromoteResolution(task *api.WorkerTask, roots []projectroot.RootRe
 		return nil
 	}
 	promote := PromoteRootsForTask(task, roots)
-	plan, mutates, err := preparePromoteResolution(promote, task, res)
+	plan, mutates, err := preparePromoteResolution(promote, promoteWork{task: task, roots: roots}, map[string]workerVersion{}, res)
 	if err != nil || !mutates {
 		return err
 	}
