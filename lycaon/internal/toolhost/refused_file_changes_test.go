@@ -410,7 +410,8 @@ func TestNoChangesNothingAcrossAllProducers(t *testing.T) {
 				store := pythondocuments.NewHostDocumentStore(roots, bridge, door)
 				srcSHA := pythondocuments.SHA256Hex([]byte("source-bytes\n"))
 				srcBase := pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "disk:" + srcSHA, DiskSHA256: srcSHA}
-				dstBase := pythondocuments.DocumentRevision{RootID: "r1", DiskSHA256: pythondocuments.SHA256Hex([]byte("commit-v2\n"))}
+				dstSHA := pythondocuments.SHA256Hex([]byte("commit-v2\n"))
+				dstBase := pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "disk:" + dstSHA, DiskSHA256: dstSHA}
 				if openDoc != nil {
 					capDraft, _, err := bridge.CaptureDraft(f.t.Context(), "r1", "", "protected.txt")
 					testutil.FailErr(f.t, "capture draft", err)
@@ -447,11 +448,15 @@ func TestNoChangesNothingAcrossAllProducers(t *testing.T) {
 		},
 		{
 			name: "document_edit",
-			run: func(f *noChangeFixture, _ *editordoc.Document) error {
+			run: func(f *noChangeFixture, openDoc *editordoc.Document) error {
+				tc := f.tc
+				if openDoc == nil {
+					tc.Source.EditorDocuments = nil
+				}
 				_, err := f.writeTool.Apply(f.t.Context(), native.WriteInput{
 					Path:    "protected.txt",
 					Content: "edited-by-write-tool\n",
-				}, f.tc)
+				}, tc)
 				return err
 			},
 		},
