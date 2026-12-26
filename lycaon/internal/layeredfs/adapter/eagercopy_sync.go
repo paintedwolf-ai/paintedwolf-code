@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fileclone"
@@ -354,6 +355,9 @@ func (s *statCapture) changedPaths(ctx context.Context, roots []PreparedRoot) ([
 			return nil, err
 		}
 		for _, rec := range gone {
+			if _, refreshed := s.refreshed[rec.qualified()]; refreshed {
+				continue
+			}
 			hasBase, err := s.hasEffectiveBase(rec.qualified())
 			if err != nil {
 				return nil, err
@@ -389,38 +393,44 @@ func (s *statCapture) changedPaths(ctx context.Context, roots []PreparedRoot) ([
 // capture rather than the base, and for bases it removed.
 func (s *statCapture) capturedDifferences(ctx context.Context, r PreparedRoot, visited map[layeredfs.QualifiedPath]struct{}) ([]layeredfs.QualifiedPath, error) {
 	var out []layeredfs.QualifiedPath
-	for qp := range s.refreshed {
+	root, err := os.OpenRoot(r.WorkspacePath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	recheck := func(qp layeredfs.QualifiedPath) error {
 		if _, done := visited[qp]; done || qp.RootID != r.RootID {
-			continue
+			return nil
 		}
-		full := filepath.Join(r.WorkspacePath, filepath.FromSlash(qp.Rel))
-		info, err := os.Lstat(full)
-		if err != nil {
-			continue
+		_, refreshed := s.refreshed[qp]
+		if _, tracked := s.current[qp]; tracked && !refreshed {
+			return nil
 		}
-		differs, err := s.differsFromBase(ctx, statVisit{qp: qp, path: full, info: info})
+		visited[qp] = struct{}{}
+		rel := filepath.FromSlash(qp.Rel)
+		info, err := root.Lstat(rel)
+		var differs bool
+		switch {
+		case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+			differs, err = s.hasEffectiveBase(qp)
+		case err == nil:
+			differs, err = s.differsFromBase(ctx, statVisit{qp: qp, path: filepath.Join(r.WorkspacePath, rel), info: info})
+		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if differs {
 			out = append(out, qp)
 		}
-	}
-	checkRemoved := func(qp layeredfs.QualifiedPath) error {
-		if _, tracked := s.current[qp]; tracked || qp.RootID != r.RootID {
-			return nil
-		}
-		hasBase, err := s.hasEffectiveBase(qp)
-		if err != nil || !hasBase {
-			return err
-		}
-		if _, err := os.Lstat(filepath.Join(r.WorkspacePath, filepath.FromSlash(qp.Rel))); err != nil {
-			out = append(out, qp)
-		}
 		return nil
 	}
+	for qp := range s.refreshed {
+		if err := recheck(qp); err != nil {
+			return nil, err
+		}
+	}
 	for qp := range s.manifest {
-		if err := checkRemoved(qp); err != nil {
+		if err := recheck(qp); err != nil {
 			return nil, err
 		}
 	}
@@ -430,7 +440,7 @@ func (s *statCapture) capturedDifferences(ctx context.Context, r PreparedRoot, v
 			return nil, err
 		}
 		for rel := range entries {
-			if err := checkRemoved(layeredfs.QualifiedPath{RootID: r.RootID, Rel: rel}); err != nil {
+			if err := recheck(layeredfs.QualifiedPath{RootID: r.RootID, Rel: rel}); err != nil {
 				return nil, err
 			}
 		}
