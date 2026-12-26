@@ -4,25 +4,32 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestWriteRootsForBoundaryMatchesVerdict(t *testing.T) {
+func TestWriteRootsForBoundaryMatchesBoundaryOf(t *testing.T) {
 	proj := t.TempDir()
 	t.Setenv("LYCAON_SANDBOX_WRITE_ROOTS", "/opt/customcache-1451")
 	roots, err := confine.WriteRootsForBoundary([]string{proj}, nil, "")
 	testutil.FailErr(t, "admit write roots", err)
 	c := confine.Confinement{Roots: []string{proj}}
-	rules := confine.BoundaryOf(&c).Filesystem
+	boundary := confine.BoundaryOf(&c)
 	for _, r := range roots {
-		if v := rules.Verdict(confine.AccessWrite, filepath.Join(r, "probe")); !v.Allowed {
-			t.Fatalf("write root %q refused by Verdict: %+v", r, v)
+		if !slices.Contains(boundary.WriteRoots, r) {
+			t.Fatalf("write root %q missing from BoundaryOf.WriteRoots: %v", r, boundary.WriteRoots)
 		}
 	}
-	if v := rules.Verdict(confine.AccessWrite, "/opt/customcache-1451/probe"); !v.Allowed {
+	if !slices.Contains(boundary.WriteRoots, "/opt/customcache-1451") {
+		t.Fatalf("LYCAON_SANDBOX_WRITE_ROOTS extra missing from BoundaryOf.WriteRoots: %v", boundary.WriteRoots)
+	}
+	if v := boundary.Filesystem.Verdict(confine.AccessWrite, filepath.Join(proj, "probe")); !v.Allowed {
+		t.Fatalf("project root refused by Verdict: %+v", v)
+	}
+	if v := boundary.Filesystem.Verdict(confine.AccessWrite, "/opt/customcache-1451/probe"); !v.Allowed {
 		t.Fatalf("LYCAON_SANDBOX_WRITE_ROOTS extra refused by Verdict: %+v", v)
 	}
 }
