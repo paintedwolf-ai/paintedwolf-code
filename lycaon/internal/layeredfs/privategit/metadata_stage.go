@@ -186,7 +186,8 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, kind WorktreeKind) (
 }
 
 func metadataReadError(name string, err error) error {
-	if path, ok := err.(*fs.PathError); ok && path.Path == name {
+	var path *fs.PathError
+	if errors.As(err, &path) && path.Path == name {
 		return err
 	}
 	return &fs.PathError{Op: "read", Path: name, Err: err}
