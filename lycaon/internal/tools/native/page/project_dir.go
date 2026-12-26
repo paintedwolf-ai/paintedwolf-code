@@ -110,8 +110,12 @@ func capturedDownloads(ctx context.Context, downloads []browser.DownloadRecord) 
 			out[i].Refusal = download.Refusal.Error()
 		}
 		if download.Failure != nil {
+			path := download.Path
+			if path == "" {
+				path = download.SuggestedFilename
+			}
 			out[i].Hint = bundledhint.Message(ctx, policycode.CaptureDownloadIncomplete.String(), map[string]any{
-				"path": download.Path, "detail": download.Failure.Error(),
+				"path": path, "detail": download.Failure.Error(),
 			})
 		} else if published := download.Publication; published.Committed() && published != fseffect.PublicationVerified {
 			out[i].Hint = bundledhint.Message(ctx, policycode.CaptureDownloadUnconfirmed.String(), map[string]any{

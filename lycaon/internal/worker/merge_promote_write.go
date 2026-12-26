@@ -385,7 +385,7 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 		switch {
 		case prim.unread:
 			unread = append(unread, "project")
-		case prim.size > promoteConflictMaxFileBytes || len(prim.content) > promoteConflictMaxFileBytes:
+		case exceedsPromoteTextLimit(prim.size) || exceedsPromoteTextLimit(int64(len(prim.content))):
 			tooLarge = append(tooLarge, "project")
 		default:
 			out.Primary = string(prim.content)

@@ -21,6 +21,12 @@ import (
 // shows. A larger file still lands.
 const promoteConflictMaxFileBytes = 2 << 20 // 2 MiB
 
+// exceedsPromoteTextLimit is the single check for whether a file is too large
+// for text comparison, display, or text-based resolution.
+func exceedsPromoteTextLimit(size int64) bool {
+	return size > promoteConflictMaxFileBytes
+}
+
 // PromoteConflict explains why a path needs coordinator reconcile.
 type PromoteConflict struct {
 	Path          string `json:"path"`

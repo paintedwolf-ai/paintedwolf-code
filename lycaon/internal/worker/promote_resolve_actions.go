@@ -94,12 +94,10 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res ap
 			plan.targetSize = branchSnap.size
 		}
 	case "", api.WorkerPromoteResolutionActionKeepBoth:
-		original := primarySnap.content
-		if primarySnap.exists && original == nil {
-			original, _, _, err = readOptionalPromoteFile(identity.Primary)
-		}
-		if err == nil {
-			plan.target, err = resolvedPrimaryBytes(original, primarySnap.exists, path, res)
+		if primarySnap.exists && (exceedsPromoteTextLimit(primarySnap.size) || primarySnap.content == nil) {
+			err = fmt.Errorf("%q is too large for a text resolution (%d bytes > %d-byte limit); choose keep_theirs, keep_ours, or drop", path, primarySnap.size, promoteConflictMaxFileBytes)
+		} else {
+			plan.target, err = resolvedPrimaryBytes(primarySnap.content, primarySnap.exists, path, res)
 		}
 		plan.authored = true
 	default:
@@ -121,25 +119,21 @@ func resolvedPrimaryBytes(original []byte, originalExists bool, path string, res
 	if strings.TrimSpace(res.Content) == "" {
 		return nil, fmt.Errorf("keep_both for %q needs merged content or hunks; choose keep_theirs, keep_ours, or drop for an overlapping edit", path)
 	}
+	limits := textfile.LimitsForRaw(promoteConflictMaxFileBytes)
 	encoding := textfile.UTF8
 	if originalExists {
-		doc, _, err := textfile.Open(original, resolvedTextLimits(original))
+		doc, _, err := textfile.Open(original, limits)
 		if err != nil {
 			return nil, err
 		}
 		encoding = doc.Encoding()
 	}
-	return textfile.EncodeBounded(res.Content, encoding, resolvedTextLimits(original))
-}
-
-// resolvedTextLimits leaves room for the project's file, whatever its size, and
-// for what a resolution adds to it.
-func resolvedTextLimits(original []byte) textfile.Limits {
-	return textfile.LimitsForRaw(int64(len(original)) + promoteConflictMaxFileBytes)
+	return textfile.EncodeBounded(res.Content, encoding, limits)
 }
 
 func applyHunkResolutionsToBytes(data []byte, path string, hunks []api.WorkerPromoteHunkResolution) ([]byte, error) {
-	doc, _, err := textfile.Open(data, resolvedTextLimits(data))
+	limits := textfile.LimitsForRaw(promoteConflictMaxFileBytes)
+	doc, _, err := textfile.Open(data, limits)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +161,7 @@ func applyHunkResolutionsToBytes(data []byte, path string, hunks []api.WorkerPro
 		out = append(out, lines[end:]...)
 		lines = out
 	}
-	return textfile.EncodeBounded(joinMergeLines(lines), doc.Encoding(), resolvedTextLimits(data))
+	return textfile.EncodeBounded(joinMergeLines(lines), doc.Encoding(), limits)
 }
 
 // inspectPromoteFile reads a file's metadata and SHA-256 without buffering files larger than maxInline.

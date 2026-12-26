@@ -421,3 +421,48 @@ func TestTakenDownloadsStoreInHostDirAndNameDropped(t *testing.T) {
 		t.Fatalf("holdDir survived close(): %v", err)
 	}
 }
+
+func TestHeldDownloadsClearedOnRestartAndReportHoldFailure(t *testing.T) {
+	cacheDir := t.TempDir()
+	profiles := profileParent(cacheDir)
+	profileDir := filepath.Join(profiles, "profile-prev")
+	staging := filepath.Join(profileDir, "downloads")
+	testutil.FailErr(t, "mkdir staging", os.MkdirAll(staging, 0o700))
+
+	d := newTestDownloads(staging, t.TempDir(), admitAny)
+	completeDownload(t, d, "g1", "report.pdf", []byte("pdf"))
+	taken := d.take()
+	holdDir := taken.holdDir
+	if !strings.HasPrefix(holdDir, filepath.Join(profiles, heldDownloadsDirName)) {
+		t.Fatalf("holdDir = %q, want under %q", holdDir, filepath.Join(profiles, heldDownloadsDirName))
+	}
+	// Simulate process ending while a person decides (without calling taken.close()):
+	// starting a new Pool clears the leftover held-downloads folder.
+	_ = NewPool(cacheDir)
+	if _, err := os.Stat(holdDir); !os.IsNotExist(err) {
+		t.Fatalf("leftover holdDir survived NewPool restart: %v", err)
+	}
+
+	// If holding fails (e.g., held-downloads path is blocked by a file), the record
+	// reports incomplete with the file name and reason, not canceled.
+	blockedCache := t.TempDir()
+	blockedProfiles := profileParent(blockedCache)
+	blockedStaging := filepath.Join(blockedProfiles, "profile-blocked", "downloads")
+	testutil.FailErr(t, "mkdir blocked staging", os.MkdirAll(blockedStaging, 0o700))
+	testutil.FailErr(t, "block held-downloads", os.WriteFile(filepath.Join(blockedProfiles, heldDownloadsDirName), []byte("not-a-dir"), 0o600))
+
+	dFail := newTestDownloads(blockedStaging, t.TempDir(), admitAny)
+	completeDownload(t, dFail, "g2", "budget.xlsx", []byte("xlsx"))
+	failedTaken := dFail.take()
+	defer failedTaken.close()
+	if len(failedTaken.records) != 1 {
+		t.Fatalf("records = %+v, want 1", failedTaken.records)
+	}
+	rec := failedTaken.records[0]
+	if rec.State != DownloadPending {
+		t.Fatalf("hold failure state = %q, want %q (not canceled)", rec.State, DownloadPending)
+	}
+	if rec.Failure == nil || !strings.Contains(rec.Failure.Error(), "budget.xlsx") {
+		t.Fatalf("hold failure error = %v, want error naming budget.xlsx", rec.Failure)
+	}
+}

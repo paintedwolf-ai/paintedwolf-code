@@ -166,6 +166,11 @@ func TestCaptureSaysWhatIsUncertainAboutASavedDownload(t *testing.T) {
 	if got.State != partial.State || got.Path != partial.Path || !strings.Contains(got.Hint, partial.Failure.Error()) {
 		t.Errorf("incomplete file reported as %+v", got)
 	}
+	unheld := browser.DownloadRecord{SuggestedFilename: "report.txt", State: browser.DownloadPending, Failure: errors.New("disk full")}
+	gotUnheld := capturedDownloads(t.Context(), []browser.DownloadRecord{unheld})[0]
+	if gotUnheld.State != browser.DownloadPending || !strings.Contains(gotUnheld.Hint, "report.txt") || !strings.Contains(gotUnheld.Hint, "disk full") {
+		t.Errorf("unheld download reported as %+v", gotUnheld)
+	}
 	if len(hints) != 2 {
 		t.Errorf("the hints do not tell the causes apart: %v", hints)
 	}

@@ -212,29 +212,64 @@ type takenDownloads struct {
 	files map[int]string
 }
 
+const heldDownloadsDirName = "held-downloads"
+
+func clearHeldDownloads(parent string) {
+	if strings.TrimSpace(parent) == "" {
+		return
+	}
+	_ = os.RemoveAll(filepath.Join(parent, heldDownloadsDirName))
+}
+
+func heldDownloadsVolumeRoot(staging string) string {
+	profileDir := filepath.Dir(filepath.Clean(staging))
+	if strings.HasPrefix(filepath.Base(profileDir), "profile-") {
+		return filepath.Dir(profileDir)
+	}
+	return profileDir
+}
+
 // take detaches the attachments from staging. The page can end afterwards.
 func (d *pageDownloads) take() *takenDownloads {
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	taken := &takenDownloads{dir: d.dir, admit: d.admit, files: map[int]string{}}
+	snapshot := make([]downloadEntry, len(d.entries))
 	for i, entry := range d.entries {
 		// A late event finds nothing left to report on.
 		entry.done = true
+		snapshot[i] = *entry
+	}
+	staging, dir, admit := d.staging, d.dir, d.admit
+	d.mu.Unlock()
+
+	taken := &takenDownloads{dir: dir, admit: admit, files: map[int]string{}}
+	var volumeRoot, holdRoot string
+	var holdDirErr error
+	if staging != "" {
+		volumeRoot = heldDownloadsVolumeRoot(staging)
+		holdRoot = filepath.Join(volumeRoot, heldDownloadsDirName)
+	}
+	for i, entry := range snapshot {
 		record := entry.record
-		if d.staging != "" {
-			staged := filepath.Join(d.staging, entry.guid)
+		if staging != "" {
+			staged := filepath.Join(staging, entry.guid)
 			if record.State == DownloadCompleted {
-				if taken.holdDir == "" {
-					if dir, err := os.MkdirTemp("", "pw-downloads-*"); err == nil {
-						taken.holdDir = dir
+				if taken.holdDir == "" && holdDirErr == nil {
+					if err := os.MkdirAll(holdRoot, 0o700); err != nil {
+						holdDirErr = err
+					} else if hd, err := os.MkdirTemp(holdRoot, "hold-*"); err != nil {
+						holdDirErr = err
+					} else {
+						taken.holdDir = hd
 					}
 				}
-				if taken.holdDir == "" {
-					record.State = DownloadCanceled
+				if holdDirErr != nil {
+					record.State = DownloadPending
+					record.Failure = fmt.Errorf("hold download %s: %w", safeDownloadName(record.SuggestedFilename), holdDirErr)
 				} else {
 					dest := filepath.Join(taken.holdDir, fmt.Sprintf("%d", i))
-					if err := moveDownloadToHold(staged, dest); err != nil {
-						record.State = DownloadCanceled
+					if err := moveDownloadToHold(volumeRoot, staged, dest); err != nil {
+						record.State = DownloadPending
+						record.Failure = fmt.Errorf("hold download %s: %w", safeDownloadName(record.SuggestedFilename), err)
 					} else {
 						taken.files[i] = dest
 					}
@@ -247,19 +282,16 @@ func (d *pageDownloads) take() *takenDownloads {
 	return taken
 }
 
-func moveDownloadToHold(staged, dest string) error {
-	src, err := os.Open(staged)
+func moveDownloadToHold(volumeRoot, staged, dest string) error {
+	fromRel, err := filepath.Rel(volumeRoot, staged)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = src.Close() }()
-	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: filepath.Dir(dest), Rel: filepath.Base(dest)},
-		Source:   src,
-		Mode:     0o600,
-		DirMode:  0o700,
-	})
-	return err
+	toRel, err := filepath.Rel(volumeRoot, dest)
+	if err != nil {
+		return err
+	}
+	return fseffect.Rename(volumeRoot, fromRel, toRel)
 }
 
 func (t *takenDownloads) close() {

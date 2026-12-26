@@ -224,8 +224,10 @@ func (p *Pool) captureProjector() *captureprojection.Projector {
 	return p.projector
 }
 
-// NewPool returns a browser pool that lazy-launches on first use.
+// NewPool returns a browser pool that lazy-launches on first use, clearing any
+// held downloads left behind by a previous process.
 func NewPool(cacheDir string) *Pool {
+	clearHeldDownloads(profileParent(cacheDir))
 	return &Pool{cacheDir: cacheDir}
 }
 
