@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -130,5 +131,45 @@ func TestLinkedRepositoryMustOwnTheOpenWorktreeFolder(t *testing.T) {
 	var refused *AdapterError
 	if !errors.As(err, &refused) || refused.ReasonCode != ReasonUnauthorizedRoot || errors.Is(err, errExternalGitlink) {
 		t.Fatalf("worktree no longer in this repository returned %v", err)
+	}
+}
+
+func TestCopyResolvesOnlyExistingGrantsThroughAliases(t *testing.T) {
+	base := t.TempDir()
+	parent := filepath.Join(base, "projects")
+	repo := filepath.Join(parent, "project")
+	testutil.FailErr(t, "make project", os.MkdirAll(repo, 0o700))
+	testutil.FailErr(t, "seed project", os.WriteFile(filepath.Join(repo, "file"), []byte("base"), 0o600))
+	gittest.InitCommit(t, repo, "base")
+	linked := filepath.Join(parent, "linked")
+	gittest.Run(t, repo, "worktree", "add", "-b", "linked", linked)
+	alias := filepath.Join(base, "alias")
+	testutil.FailErr(t, "name the same folders through a link", os.Symlink(parent, alias))
+	for _, name := range []string{"project", "linked"} {
+		t.Run(name, func(t *testing.T) {
+			folder := filepath.Join(alias, name)
+			spec := SeedGitRepoSpec{SourceGitPath: filepath.Join(folder, ".git"), AuthorizedGitDirs: []string{folder}}
+			if name == "linked" {
+				link, err := os.ReadFile(spec.SourceGitPath)
+				testutil.FailErr(t, "read worktree link", err)
+				spec.IsGitlink, spec.GitlinkContent = true, string(link)
+			}
+			source, err := resolveAndValidateGitSpec(spec)
+			testutil.FailErr(t, "open through an alias", err)
+			defer source.close()
+			_, _, err = source.survey(t.Context(), 0, 0)
+			testutil.FailErr(t, "survey through an alias", err)
+			head, err := source.populate(t.TempDir())
+			testutil.FailErr(t, "copy through an alias", err)
+			if head != "ref: "+strings.TrimSpace(gittest.Run(t, folder, "symbolic-ref", "HEAD")) {
+				t.Fatalf("wrong copied head %q", head)
+			}
+
+			spec.AuthorizedGitDirs = append(spec.AuthorizedGitDirs, filepath.Join(alias, "missing"))
+			if extra, err := resolveAndValidateGitSpec(spec); err == nil {
+				extra.close()
+				t.Fatal("accepted an unresolved grant")
+			}
+		})
 	}
 }
