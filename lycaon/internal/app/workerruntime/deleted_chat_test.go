@@ -2,6 +2,7 @@ package workerruntime
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -72,7 +73,14 @@ func TestPublishedCopyAfterChatDeletion(t *testing.T) {
 			if err != nil || report.Skipped != 1 || report.ReclaimedBytes != 0 || report.AllocatedBytes != before.Bytes {
 				t.Fatalf("clear worker branches: %+v, %v", report, err)
 			}
-			testutil.FailErr(t, "delete project", project.NewSQLRegistry(f.database).Delete(ctx, testdbseed.DefaultProjectID))
+			registry := project.NewSQLRegistry(f.database)
+			if err := registry.Delete(ctx, testdbseed.DefaultProjectID); !errors.Is(err, project.ErrProjectBusy) {
+				t.Fatalf("removal with an undecided change: %v", err)
+			}
+			merge := worker.MergeService{Queue: engine.Tasks, Branches: branches, Store: engine.Promotions, Workspace: engine.Workspace, DataDir: f.dataRoot}
+			_, err = merge.RejectOverlay(ctx, "", task.ID, "discard")
+			testutil.FailErr(t, "reject worker changes", err)
+			testutil.FailErr(t, "delete project", registry.Delete(ctx, testdbseed.DefaultProjectID))
 			rows, err := branches.ListBranchJobs(ctx)
 			if err != nil || len(rows) != 0 {
 				t.Fatalf("worker after project deletion: %+v, %v", rows, err)
