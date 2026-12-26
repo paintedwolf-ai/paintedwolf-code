@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/testutil/workertopologytest"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workertopology"
 	"github.com/lycaon/lycaon/internal/workflow"
@@ -71,6 +72,11 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 			sqlQueue.Branches.SetWorkerWorkspaceManager(wsMgr)
 			sqlQueue.Branches.SetBaselineStore(sourceledger.New(f.sqlDB, filepath.Join(testbaseline.DataDir(t, f.sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
 			sqlQueue.Branches.SetProjectStore(project.NewSQLRegistry(f.sqlDB))
+			sqlQueue.Branches.SetWorkerLanes(&worker.WorkerLanes{
+				Lanes:   workerlane.New(wsMgr, f.records),
+				Records: f.records,
+				State:   workerlane.NewM14State(f.tasks),
+			})
 
 			var run *api.WorkflowRun
 			if tc.withWorkflow {
@@ -198,10 +204,13 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 					t.Fatalf("unit %s started %d times, want at most 1", unitID, n)
 				}
 			}
-			// Every isolated folder (both write-unchanged and read-only) must be cleaned up after completion.
-			for id, root := range claimedRoots {
-				if _, err := os.Stat(root); !os.IsNotExist(err) {
-					t.Fatalf("isolated job %s left folder %q behind after completion", id, root)
+			// Every read-only isolated folder must be cleaned up after completion;
+			// write-scope workers keep their worker lane (never an orphan job folder).
+			if tc.profile == orchestration.ProfilePathExplorer {
+				for id, root := range claimedRoots {
+					if _, err := os.Stat(root); !os.IsNotExist(err) {
+						t.Fatalf("isolated read job %s left folder %q behind after completion", id, root)
+					}
 				}
 			}
 		})
@@ -318,6 +327,11 @@ func TestIsolatedReadOnlyJobCompletionInspectsFolderForChanges(t *testing.T) {
 			sqlQueue.Branches.SetWorkerWorkspaceManager(wsMgr)
 			sqlQueue.Branches.SetBaselineStore(sourceledger.New(f.sqlDB, filepath.Join(testbaseline.DataDir(t, f.sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
 			sqlQueue.Branches.SetProjectStore(project.NewSQLRegistry(f.sqlDB))
+			sqlQueue.Branches.SetWorkerLanes(&worker.WorkerLanes{
+				Lanes:   workerlane.New(wsMgr, f.records),
+				Records: f.records,
+				State:   workerlane.NewM14State(f.tasks),
+			})
 
 			jobID, err := f.queue.Enqueue(ctx, api.WorkerTask{
 				ParentSessionID:   f.sess.ID,
