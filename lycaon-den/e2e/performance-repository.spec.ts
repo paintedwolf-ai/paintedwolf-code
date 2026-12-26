@@ -54,7 +54,7 @@ for (const root of roots) {
           const moduleUrl = "/src/platform/navigation/open-source.ts";
           const { openSourceLocation } = await import(/* @vite-ignore */ moduleUrl) as typeof import("../src/platform/navigation/open-source.ts");
           const start = performance.now();
-          void openSourceLocation({ projectId, rootId, path: file, intent: "permanent" });
+          void openSourceLocation({ projectId, address: { kind: "exact", rootId, path: file }, intent: "permanent" });
           return performance.now() - start;
         }, { projectId: project.id, rootId: project.roots[0]!.id, file });
         const tab = page.locator(`[data-testid="files-tab"][data-path="${file}"]`);
