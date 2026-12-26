@@ -69,7 +69,7 @@ type storeCore struct {
 	place     placeStamp
 	passPlace placeStamp
 	file      string
-	status TreeStatus
+	status    TreeStatus
 	// loading is open while the first opener reads the store's file.
 	loading  chan struct{}
 	building bool
