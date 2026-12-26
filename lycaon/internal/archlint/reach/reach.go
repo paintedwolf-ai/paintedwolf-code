@@ -143,41 +143,40 @@ func load(cfg Config, goos string) (*pass, error) {
 		embedded:  loaded.embedded,
 	}
 
-	res := rta.Analyze(loaded.roots, false)
-	reachablePos := map[token.Position]bool{}
-	for fn := range res.Reachable {
-		if fn.Pos().IsValid() {
-			reachablePos[prog.Fset.Position(fn.Pos())] = true
+	{
+		res := rta.Analyze(loaded.roots, false)
+		reachablePos := map[token.Position]bool{}
+		for fn := range res.Reachable {
+			if fn.Pos().IsValid() {
+				reachablePos[prog.Fset.Position(fn.Pos())] = true
+			}
+			scanFunction(prog.Fset, fn, cfg, p)
 		}
-		scanFunction(prog.Fset, fn, cfg, p)
+		liveIfaceMethods := reachableInterfaceMethods(prog.Fset, loaded.repoInterfaces, &res.RuntimeTypes, reachablePos)
+		for _, s := range loaded.sources {
+			if isMarkerMethod(s, loaded.interfaces[s.fn.Pkg()]) {
+				continue
+			}
+			pos := prog.Fset.Position(s.fn.Pos())
+			// cgo writes its generated sources to the build cache; only the
+			// module's own files can be edited.
+			if !strings.HasPrefix(pos.Filename, cfg.Dir+string(filepath.Separator)) {
+				continue
+			}
+			if !reachablePos[pos] && isUninstantiatedSiblingMethod(s.fn, pos, prog.Fset, loaded.pkgStructs[s.fn.Pkg()], loaded.repoInterfaces, liveIfaceMethods, &res.RuntimeTypes, reachablePos) {
+				continue
+			}
+			p.compiled[s.key] = archlint.Finding{
+				Kind: KindDeadFunc, Key: s.key, Pos: relPos(cfg.Dir, pos),
+				Message: "no shipped program reaches " + s.key,
+			}
+			if reachablePos[pos] {
+				p.reachable[s.key] = true
+			}
+		}
 	}
-	liveIfaceMethods := reachableInterfaceMethods(prog.Fset, loaded.repoInterfaces, &res.RuntimeTypes, reachablePos)
-	for _, s := range loaded.sources {
-		if isMarkerMethod(s, loaded.interfaces[s.fn.Pkg()]) {
-			continue
-		}
-		pos := prog.Fset.Position(s.fn.Pos())
-		// cgo writes its generated sources to the build cache; only the
-		// module's own files can be edited.
-		if !strings.HasPrefix(pos.Filename, cfg.Dir+string(filepath.Separator)) {
-			continue
-		}
-		if !reachablePos[pos] && isUninstantiatedSiblingMethod(s.fn, pos, prog.Fset, loaded.pkgStructs[s.fn.Pkg()], loaded.repoInterfaces, liveIfaceMethods, &res.RuntimeTypes, reachablePos) {
-			continue
-		}
-		p.compiled[s.key] = archlint.Finding{
-			Kind: KindDeadFunc, Key: s.key, Pos: relPos(cfg.Dir, pos),
-			Message: "no shipped program reaches " + s.key,
-		}
-		if reachablePos[pos] {
-			p.reachable[s.key] = true
-		}
-	}
-	// Release all-roots RTA and type-graph references before product RTA and
-	// before returning the pass so go/types graphs are not pinned across GOOS.
-	res = nil
-	reachablePos = nil
-	liveIfaceMethods = nil
+	// Release type-graph references before product RTA and before returning
+	// the pass so go/types graphs are not pinned across GOOS iterations.
 	p.embedded = nil
 	loaded.embedded = nil
 	loaded.sources = nil
