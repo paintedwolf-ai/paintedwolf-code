@@ -93,7 +93,7 @@ func TestCoordinatorParallelWorkersReplayLineShiftAtomicRejection(t *testing.T) 
 		ID:              jobID,
 		ParentSessionID: "parent-replay",
 		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
-		WorkerFolders:         wire.WorkerFolders{WorkspaceRoot: branch},
+		WorkerFolders:         testbaseline.Folders(t, branch),
 		MergeStatus:           wire.WorkerMergeStatusPending,
 		AgentType:             "implementer",
 		Scope:                 &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"safe.go", "shifted.py"}},
@@ -103,7 +103,8 @@ func TestCoordinatorParallelWorkersReplayLineShiftAtomicRejection(t *testing.T) 
 	testbaseline.RecordBranch(t, "root", dir, branch)
 	svc := &worker.MergeService{
 		Queue: replayMergeQueue{task: task}, Branches: replayMergeQueue{task: task},
-		Reject: rejectFmt,
+		Reject:  rejectFmt,
+		DataDir: task.WorkspaceStateRoot,
 	}
 	_, mergeErr := svc.PromoteOverlay(ctx, "parent-replay", jobID, wire.PromoteOverlayInput{
 		Detail: "hunks",
