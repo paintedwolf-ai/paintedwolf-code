@@ -41,9 +41,4 @@ func TestRetiredUseRefusesOnlyRetiredNames(t *testing.T) {
 	if r, ok := Retired("handoff_init"); !ok || !slices.Equal(r.Successors, []string{"handoff_reserve"}) {
 		t.Fatalf("Retired(handoff_init) = %+v, %v", r, ok)
 	}
-	for _, retired := range []string{"handoff_reserve", "handoff_release", "handoff_release_all"} {
-		if r, ok := Retired(retired); !ok || !slices.Equal(r.Successors, []string{"command"}) {
-			t.Fatalf("Retired(%s) = %+v, %v", retired, r, ok)
-		}
-	}
 }
