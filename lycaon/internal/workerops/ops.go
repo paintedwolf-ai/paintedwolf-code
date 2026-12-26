@@ -433,7 +433,7 @@ type HistoryPage struct {
 	State         workerstate.View
 	Rounds        []workerrecords.Round
 	ResultOps     map[string][]workerstate.Operation
-	ResultChanges map[string]workerstate.RoundChange
+	ResultChanges map[string]workerstate.ResultChange
 	Messages      []workerrecords.Message
 	// Before continues to older messages; zero when none are left.
 	Before int64
@@ -490,7 +490,7 @@ func (s *Service) ReadHistoryPage(ctx context.Context, actor workerrecords.Actor
 	}, nil
 }
 
-func (s *Service) historyResultStates(ctx context.Context, actor workerrecords.Actor, snap Snapshot, rounds []workerrecords.Round) (map[string][]workerstate.Operation, map[string]workerstate.RoundChange, error) {
+func (s *Service) historyResultStates(ctx context.Context, actor workerrecords.Actor, snap Snapshot, rounds []workerrecords.Round) (map[string][]workerstate.Operation, map[string]workerstate.ResultChange, error) {
 	hasResult := false
 	for _, r := range rounds {
 		if r.ResultID != "" {
@@ -512,7 +512,7 @@ func (s *Service) historyResultStates(ctx context.Context, actor workerrecords.A
 		evalSnap.Dispositions[d.ResultID] = d
 	}
 	opsOut := make(map[string][]workerstate.Operation, len(rounds))
-	changesOut := make(map[string]workerstate.RoundChange, len(rounds))
+	changesOut := make(map[string]workerstate.ResultChange, len(rounds))
 	for _, r := range rounds {
 		if r.ResultID == "" {
 			continue
