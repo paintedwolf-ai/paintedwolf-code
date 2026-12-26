@@ -139,7 +139,7 @@ func wipe(p string) { _ = os.RemoveAll(p) }`,
 		"rooted": `import "os"
 func wipe(root *os.Root, p string) { _ = root.RemoveAll(p) }`,
 		"method value": `import fs "github.com/lycaon/lycaon/internal/fseffect"
-var wipe = fs.TreeRemoval{}.Remove`,
+func wipe() { _ = fs.TreeRemoval{}.Remove }`,
 		"identity alone": `import fs "github.com/lycaon/lycaon/internal/fseffect"
 func wipe() { fs.RemoveTreeGuarded() }`,
 		"storage teardown": `import b "github.com/lycaon/lycaon/internal/bloblifecycle"
@@ -151,6 +151,7 @@ func wipe() { b.RemoveTree() }`,
 			})
 			res := invariants.Evaluate(invariantstest.Fixture(t, seed), rule)
 			invariantstest.Expect(t, res, invariantstest.Violates, 1)
+			invariantstest.ExpectSite(t, res.Violations, "internal/project/wipe.go", 3, "internal/project/wipe.go:wipe")
 		})
 	}
 }
