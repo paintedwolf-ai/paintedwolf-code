@@ -219,13 +219,6 @@ type FileOrigin struct {
 	ObservedCustodySeqs map[string]int `json:",omitempty"`
 }
 
-// BuildProgramProvenanceRecords constructs the ledger records of one command
-// program: what its output received from outside, and one record for all files,
-// or all folders, that share an origin.
-func BuildProgramProvenanceRecords(roots CitationRoots, prov ProgramHTTPProvenance) []Record {
-	return BuildProgramProvenanceRecordsForSession(roots, "", prov)
-}
-
 // BuildProgramProvenanceRecordsForSession constructs the ledger records of one
 // command program for sessionID, stamping CoversUpTo on local ("no origin")
 // records from ObservedCustodySeqs[sessionID] so readers never let them cover
