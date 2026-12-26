@@ -64,7 +64,8 @@ func TestCopiedIndexPreservesBothVersionsOfAFile(t *testing.T) {
 				}
 			}
 			check(trunk)
-			mgr, err := privategit.NewManager(privategit.ManagerConfig{BackingDir: t.TempDir()})
+			cfg := privategit.ManagerConfig{BackingDir: t.TempDir()}
+			mgr, err := privategit.NewManager(cfg)
 			testutil.FailErr(t, "create private Git manager", err)
 			adapter := NewEagerCopyAdapter()
 			view, err := adapter.Prepare(t.Context(), PrepareRequest{
@@ -82,6 +83,8 @@ func TestCopiedIndexPreservesBothVersionsOfAFile(t *testing.T) {
 			defer func() { _ = mgr.ReleaseView(view.ViewID) }()
 			root := view.PrimaryWorkPath
 			check(root)
+			reopenCopiedIndex(t, mgr, cfg, view.ViewID, trunk, root)
+			check(root)
 			testutil.FailErr(t, "stage worker version", os.WriteFile(filepath.Join(root, "file"), []byte("work"), 0o644))
 			before := later.Add(time.Second)
 			target := filepath.Join(root, "file")
@@ -96,5 +99,34 @@ func TestCopiedIndexPreservesBothVersionsOfAFile(t *testing.T) {
 			}
 			check(trunk)
 		})
+	}
+}
+
+func reopenCopiedIndex(t *testing.T, mgr *privategit.Manager, cfg privategit.ManagerConfig, viewID, trunk, root string) {
+	t.Helper()
+	installed := mgr.MaterializedReposOf(viewID)
+	testutil.FailErr(t, "close first view", mgr.ReleaseView(viewID))
+	read := func(name string) string {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(root, ".git", name))
+		testutil.FailErr(t, "read "+name, err)
+		return string(raw)
+	}
+	index, head := read("index"), read("HEAD")
+	const worker = "# retained comment\n[worker]\n\tlocal = true\n"
+	want := read("config") + worker
+	old := strings.Replace(want, "[gc]\n", "\tcheckStat = minimal\n\ttrustctime = false\n[gc]\n", 1)
+	testutil.FailErr(t, "install prior defaults", os.WriteFile(filepath.Join(root, ".git", "config"), []byte(old), 0o600))
+	reopened, err := privategit.NewManager(cfg)
+	testutil.FailErr(t, "restart Git manager", err)
+	testutil.FailErr(t, "reopen existing copy", reopened.AdoptMaterializedView(t.Context(), privategit.MaterializedViewBinding{
+		ViewID: viewID, WorkerID: "worker", RootID: "repo", TrunkDir: trunk, WorktreeDir: root, Installed: installed,
+	}))
+	t.Cleanup(func() { _ = reopened.ReleaseView(viewID) })
+	if read("index") != index || read("HEAD") != head {
+		t.Fatal("reopening changed the staged index or HEAD")
+	}
+	if got := read("config"); got != want {
+		t.Errorf("reopened config = %q, want %q", got, want)
 	}
 }
