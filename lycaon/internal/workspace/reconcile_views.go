@@ -109,9 +109,16 @@ func (m *Manager) recoveryCoordinatorForJob(jobID string) (*recovery.Coordinator
 // recorded mount and writer left by an earlier process, preserves interrupted work and marks
 // each lost mounted tree for rebuild. One stuck worker never blocks the others or the engine.
 func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRuntimeReport, error) {
+	m.connections.mu.Lock()
+	defer m.connections.mu.Unlock()
+	return m.recoverWorkerViews(ctx)
+}
+
+func (m *Manager) recoverWorkerViews(ctx context.Context) (reports []recovery.WorkerRuntimeReport, err error) {
+	defer func() { m.connections.failed = err != nil }()
 	coord := m.recoveryCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if coord == nil {
-		return nil, nil
+		return nil, errNoRecoveryCoordinator
 	}
 	discovered, reports, err := m.discoverRecordedViews(ctx, coord)
 	if err != nil {
@@ -206,7 +213,7 @@ func (m *Manager) SettleBranchRuntime(ctx context.Context, jobID, root string) e
 }
 
 func (m *Manager) settleBranchRuntime(ctx context.Context, jobID, root string, removal *Binding) error {
-	if err := m.foreignMounts.check(root); err != nil {
+	if err := m.checkFolder(ctx, root); err != nil {
 		return err
 	}
 	if isMaterializedBranch(root) {

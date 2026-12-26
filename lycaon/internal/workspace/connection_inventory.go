@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -60,49 +62,128 @@ func scanConnections(base string) (connectionInventory, error) {
 	return idx, nil
 }
 
-type connectionHold struct {
-	target string
-	err    error
+// Startup is the only time every connection belongs to an earlier process.
+// Keep the outstanding records, never later arrivals with the same names.
+type startupConnections struct {
+	mu      sync.Mutex
+	index   connectionInventory
+	failed  bool
+	pending map[string]JobTree
 }
 
-// Installed once before any worker runs. A failed read leaves the target
-// unknown, so it excludes every folder for this start.
-type connectionHolds []connectionHold
+func touches(root, target string) bool {
+	return !filepath.IsAbs(target) || fspath.NewRootMatcher(root).Contains(target) || fspath.NewRootMatcher(target).Contains(root)
+}
 
-func (holds connectionHolds) check(root string) error {
-	if len(holds) == 0 {
-		return nil
-	}
+func (idx connectionInventory) held(root string) error {
 	var errs []error
-	for _, hold := range holds {
-		if hold.target == "" || fspath.NewRootMatcher(root).Contains(hold.target) || fspath.NewRootMatcher(hold.target).Contains(root) {
-			errs = append(errs, fmt.Errorf("%w: worker folder %s: %w", ErrBranchRetained, root, hold.err))
-		}
-	}
-	return errors.Join(errs...)
-}
-
-func (idx connectionInventory) settleUnassigned(ctx context.Context, coord *recovery.Coordinator, assigned map[string]string) connectionHolds {
-	var holds connectionHolds
 	for dir, set := range idx {
 		if set.err != nil {
-			holds = append(holds, connectionHold{err: fmt.Errorf("unknown connection target under %s: %w", dir, set.err)})
-			continue
+			errs = append(errs, fmt.Errorf("unknown connection target under %s: %w", dir, set.err))
 		}
 		for _, rec := range set.records {
-			if !filepath.IsAbs(rec.MountPath) {
-				holds = append(holds, connectionHold{err: fmt.Errorf("invalid connection target under %s", dir)})
-				continue
-			}
-			if assigned[dir] == rec.ViewID {
-				continue
-			}
-			if err := coord.SettleUnassignedConnection(ctx, rec); err != nil {
-				holds = append(holds, connectionHold{rec.MountPath, fmt.Errorf("connection %s at %s: %w", dir, rec.MountPath, err)})
+			if touches(root, rec.MountPath) {
+				errs = append(errs, fmt.Errorf("unsettled connection %s at %s", dir, rec.MountPath))
 			}
 		}
 	}
-	return holds
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("%w: worker folder %s: %w", ErrBranchRetained, root, err)
+	}
+	return nil
+}
+
+func (idx connectionInventory) settle(ctx context.Context, coord *recovery.Coordinator, root string) {
+	for dir, set := range idx {
+		if root != "" {
+			if set.err == nil && !slices.ContainsFunc(set.records, func(rec adapter.RecordedConnection) bool {
+				return touches(root, rec.MountPath)
+			}) {
+				continue
+			}
+			latest, err := adapter.LoadRecordedConnections(dir)
+			if err != nil {
+				set.err = err
+				idx[dir] = set
+				continue
+			}
+			set.err = nil
+			if len(set.records) == 0 && len(latest) != 0 {
+				set.err = fmt.Errorf("cannot identify original connection in %s", dir)
+				idx[dir] = set
+				continue
+			}
+			// A later registration at the same address cannot stand in for
+			// the original. Never ask the adapter to stop the replacement.
+			for _, now := range latest {
+				if !slices.Contains(set.records, now) {
+					set.err = fmt.Errorf("connection identity changed in %s", dir)
+					break
+				}
+			}
+			if set.err != nil {
+				idx[dir] = set
+				continue
+			}
+		}
+		if set.err != nil {
+			continue
+		}
+		set.records = slices.DeleteFunc(set.records, func(rec adapter.RecordedConnection) bool {
+			return filepath.IsAbs(rec.MountPath) && (root == "" || touches(root, rec.MountPath)) &&
+				coord.SettleUnassignedConnection(ctx, rec) == nil
+		})
+		if len(set.records) == 0 {
+			delete(idx, dir)
+		} else {
+			idx[dir] = set
+		}
+	}
+}
+
+// A crash can leave the worker journal and the adapter's own record
+// without the mount record that normally joins them. Only the journal
+// can name the worker, and every recorded target must match its layout.
+func (idx connectionInventory) journalView(coord *recovery.Coordinator, tree JobTree) (recovery.RecordedView, bool, error) {
+	j, err := coord.LoadWorkerJournal(tree.JobID)
+	if errors.Is(err, os.ErrNotExist) {
+		return recovery.RecordedView{}, false, nil
+	}
+	if err != nil {
+		return recovery.RecordedView{}, false, err
+	}
+	if j.WorkerID != tree.JobID || j.ViewID == "" {
+		return recovery.RecordedView{}, false, recovery.ErrCorruptRecoveryMetadata
+	}
+	targets, err := branchTargetDirs(tree.Root, grantsForSources(tree.Roots))
+	if err != nil {
+		return recovery.RecordedView{}, false, err
+	}
+	var match recovery.RecordedView
+	for dir, set := range idx {
+		if len(set.records) == 0 || filepath.Base(dir) != j.ViewID {
+			continue
+		}
+		var paths []string
+		for _, rec := range set.records {
+			if rec.ViewID != j.ViewID || rec.AdapterID != j.AdapterID || targets[rec.RootID] != rec.MountPath {
+				break
+			}
+			paths = append(paths, rec.MountPath)
+		}
+		if len(paths) != len(set.records) {
+			continue
+		}
+		if match.ViewID != "" {
+			return recovery.RecordedView{}, false, recovery.ErrCorruptRecoveryMetadata
+		}
+		match = recovery.RecordedView{
+			WorkerID: j.WorkerID, ViewID: j.ViewID, TaskID: j.TaskID, ProjectID: j.ProjectID,
+			AdapterID: j.AdapterID, Mounted: true, RuntimeViewDir: dir, BackingDir: j.BackingDir,
+			MountPaths: paths, Connections: set.records,
+		}
+	}
+	return match, match.ViewID != "", nil
 }
 
 func (m *Manager) discoverRecordedViews(ctx context.Context, coord *recovery.Coordinator) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {
@@ -127,6 +208,12 @@ func (m *Manager) discoverRecordedViews(ctx context.Context, coord *recovery.Coo
 	for _, tree := range trees {
 		view, ok, err := recordedViewForBranch(coord, tree.JobID, tree.Root, idx.load)
 		if errors.Is(err, errMissingIdentity) && !tree.Unavailable {
+			view, ok, err = idx.journalView(coord, tree)
+			if !ok && err == nil {
+				err = errMissingIdentity
+			}
+		}
+		if errors.Is(err, errMissingIdentity) && !tree.Unavailable {
 			meta, readErr := LoadJobMeta(enginepaths.MetaDirForBranchRoot(tree.Root))
 			if readErr == nil && meta.folderState() == folderUnfinished {
 				// A copy or a connection that never reached registration.
@@ -145,9 +232,21 @@ func (m *Manager) discoverRecordedViews(ctx context.Context, coord *recovery.Coo
 			views = append(views, discoveredView{view: view, root: tree.Root})
 		}
 	}
-	m.foreignMounts = idx.settleUnassigned(ctx, coord, assigned)
+	// Only the exact runtime directory and view already registered with
+	// recovery belong to its journal. It settles recorded writers first.
+	for dir, id := range assigned {
+		set := idx[dir]
+		set.records = slices.DeleteFunc(slices.Clone(set.records), func(rec adapter.RecordedConnection) bool {
+			return rec.ViewID == id && filepath.IsAbs(rec.MountPath)
+		})
+		idx[dir] = set
+	}
+	idx.settle(ctx, coord, "")
+	m.connections.index = idx
+	m.connections.pending = make(map[string]JobTree)
 	for _, tree := range trees {
-		if err := m.foreignMounts.check(tree.Root); err != nil {
+		if err := idx.held(tree.Root); err != nil {
+			m.connections.pending[filepath.Clean(tree.Root)] = tree
 			reject(tree.JobID, err)
 		}
 	}

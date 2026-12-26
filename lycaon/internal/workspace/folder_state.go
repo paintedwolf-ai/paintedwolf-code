@@ -1,6 +1,15 @@
 package workspace
 
-import "github.com/lycaon/lycaon/internal/layeredfs/adapter"
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+)
 
 type folderState uint8
 
@@ -62,4 +71,54 @@ func (m *JobMeta) finishSnapshot() {
 
 func (m *JobMeta) markSettled() {
 	m.SnapshotComplete, m.Settled = false, true
+}
+
+// A folder may change hands only after discovery accounts for every
+// connection at that address, even one not attributed to the worker.
+func (m *Manager) checkFolder(ctx context.Context, root string) error {
+	c := &m.connections
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failed {
+		if _, err := m.recoverWorkerViews(ctx); err != nil {
+			return errors.Join(ErrBranchRetained, err)
+		}
+	}
+	if c.index == nil {
+		idx, err := scanConnections(filepath.Join(m.branchRoot, adapterRuntimeDirName))
+		if err != nil {
+			return errors.Join(ErrBranchRetained, err)
+		}
+		return idx.held(root)
+	}
+	root = filepath.Clean(root)
+	tree, pending := c.pending[root]
+	if !pending && c.index.held(root) == nil {
+		return nil
+	}
+	coord := m.recoveryCoordinator()
+	if coord == nil {
+		return errNoRecoveryCoordinator
+	}
+	c.index.settle(ctx, coord, root)
+	if err := c.index.held(root); err != nil {
+		return err
+	}
+	if pending {
+		meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if meta.folderState() == folderUnfinished {
+			report := coord.RecoverWorkerRuntime(ctx, tree.JobID)
+			if !report.Deletable() {
+				return &recovery.RuntimeBlockedError{Report: report}
+			}
+			if err := markBranchNeedsRebuild(root); err != nil {
+				return err
+			}
+		}
+		delete(c.pending, root)
+	}
+	return nil
 }

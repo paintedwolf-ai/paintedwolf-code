@@ -178,7 +178,7 @@ type Manager struct {
 	selector      *adapter.Selector
 	recovery      *recovery.Coordinator
 	incarnations  *branchgen.Registry
-	foreignMounts connectionHolds
+	connections   startupConnections
 	viewsMu       sync.Mutex
 	views         map[string]branchViewState
 	privateGit    *privategit.Manager

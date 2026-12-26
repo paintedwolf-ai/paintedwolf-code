@@ -304,7 +304,7 @@ func (m *Manager) createBranchSkeleton(
 	layout SandboxLayout,
 	jobID string,
 ) (*Binding, error) {
-	if err := m.foreignMounts.check(branchRoot); err != nil {
+	if err := m.checkFolder(ctx, branchRoot); err != nil {
 		return nil, err
 	}
 	if err := m.refuseLiveBranchView(branchRoot, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.

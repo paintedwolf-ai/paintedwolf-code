@@ -339,6 +339,9 @@ func TestRecordedConnectionGuardsEveryFolderRelease(t *testing.T) {
 					t.Fatal("direct removal trusted an unfinished view without its identity")
 				}
 				testutil.FailErr(t, "discover serving connection", engine.RecoverWorkerViews(ctx))
+			} else {
+				_, err := engine.Workspace.RecoverWorkerViews(ctx)
+				testutil.FailErr(t, "inventory serving connection", err)
 			}
 			if err := release(); !errors.As(err, &unresolved) {
 				t.Fatalf("unsettled release: %v", err)
@@ -415,6 +418,10 @@ func TestReleaseFollowsServingViewWithAnotherActiveRoot(t *testing.T) {
 			testutil.FailErr(t, "retained folder", err)
 			_, err = workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(b.Root))
 			testutil.FailErr(t, "retained metadata", err)
+			if source == "adapter" {
+				_, err := engine.Workspace.RecoverWorkerViews(ctx)
+				testutil.FailErr(t, "discover both targets", err)
+			}
 			if source == "unrecorded" {
 				testutil.FailErr(t, "repair identity", engine.Recovery.RecordMountIdentity(id))
 			} else if len(f.script.calls()) != len(roots) {

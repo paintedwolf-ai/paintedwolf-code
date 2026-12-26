@@ -342,7 +342,7 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 			slog.WarnContext(ctx, "materialized branch metadata unreadable", "job_id", tree.JobID, "err", err)
 			continue
 		}
-		if meta.folderState() != folderMaterialized {
+		if meta.folderState() != folderMaterialized || m.connections.index.held(clean) != nil {
 			continue
 		}
 		m.offerMaterializedBranch(clean, tree.JobID, meta)
