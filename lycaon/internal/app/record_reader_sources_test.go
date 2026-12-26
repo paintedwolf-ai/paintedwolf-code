@@ -153,12 +153,20 @@ func TestAppOverlaySourceDurableRootsAndChangeKinds(t *testing.T) {
 		},
 	}
 
-	makePlanEntries := func(entries ...api.OverlayMergePlanEntry) func(context.Context, string, []api.WorkerTask) *api.OverlayMergePlan {
-		return func(_ context.Context, _ string, _ []api.WorkerTask) *api.OverlayMergePlan {
+	makePlanEntries := func(entries ...api.OverlayMergePlanEntry) func(context.Context, string, []api.WorkerTask) (*api.OverlayMergePlan, error) {
+		return func(_ context.Context, _ string, _ []api.WorkerTask) (*api.OverlayMergePlan, error) {
 			return &api.OverlayMergePlan{
 				PendingCount: len(entries),
 				Entries:      entries,
-			}
+			}, nil
+		}
+	}
+	makeWorkerPlanEntries := func(entries ...api.OverlayMergePlanEntry) func(context.Context, string, string, []api.WorkerTask) (*api.OverlayMergePlan, error) {
+		return func(_ context.Context, _, _ string, _ []api.WorkerTask) (*api.OverlayMergePlan, error) {
+			return &api.OverlayMergePlan{
+				PendingCount: len(entries),
+				Entries:      entries,
+			}, nil
 		}
 	}
 
@@ -225,7 +233,7 @@ func TestAppOverlaySourceDurableRootsAndChangeKinds(t *testing.T) {
 			tasks:          services.Tasks,
 			records:        recStore,
 			checkpoints:    loader,
-			mergePlan: makePlanEntries(
+			mergePlanForWorker: makeWorkerPlanEntries(
 				api.OverlayMergePlanEntry{OverlayID: "res-1", Worker: "wrong-display-name", ChangedPaths: []string{"main.go"}},
 				api.OverlayMergePlanEntry{OverlayID: "res-1-missing", Worker: "builder-a", ChangedPaths: []string{"own-lost.go"}},
 			),
@@ -249,7 +257,7 @@ func TestAppOverlaySourceDurableRootsAndChangeKinds(t *testing.T) {
 			tasks:          services.Tasks,
 			records:        recStore,
 			checkpoints:    loader,
-			mergePlan: makePlanEntries(
+			mergePlanForWorker: makeWorkerPlanEntries(
 				api.OverlayMergePlanEntry{OverlayID: "res-1", Worker: "wrong-display-name", PreviewStale: stale, ChangedPaths: []string{"main.go"}},
 				api.OverlayMergePlanEntry{OverlayID: "res-2", Worker: "builder-b", ChangedPaths: []string{"phantom.go"}},
 				api.OverlayMergePlanEntry{OverlayID: "res-2-missing", Worker: "builder-b", ChangedPaths: []string{"lost.go"}},

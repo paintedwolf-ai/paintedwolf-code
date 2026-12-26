@@ -2,10 +2,15 @@ package promotionstate
 
 import (
 	"context"
-	"log/slog"
+	"errors"
 
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/pkg/api"
+)
+
+var (
+	errLatestResultsUnavailable         = errors.New("session latest results source unavailable")
+	errLatestResultForWorkerUnavailable = errors.New("worker latest result source unavailable")
 )
 
 // LatestResults maps the job of each worker's latest result to its names.
@@ -22,33 +27,31 @@ func (m *Service) SetLatestResults(fn LatestResults) { m.latestResults = fn }
 func (m *Service) SetLatestResultForWorker(fn LatestResultForWorker) { m.latestResultForWorker = fn }
 
 // MergePlan plans the landing of each worker's latest pending result.
-func (m *Service) MergePlan() func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan {
-	return func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan {
+func (m *Service) MergePlan() func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error) {
+	return func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error) {
 		if m.latestResults == nil {
-			return nil
+			return nil, errLatestResultsUnavailable
 		}
 		latest, err := m.latestResults(ctx, sessionID)
 		if err != nil {
-			slog.WarnContext(ctx, "name results for the merge plan", "session_id", sessionID, "error", err)
-			return nil
+			return nil, err
 		}
-		return m.buildMergePlan(sessionID, tasks, latest)
+		return m.buildMergePlan(sessionID, tasks, latest), nil
 	}
 }
 
 // MergePlanForWorker plans the landing of one worker's latest pending result
 // without reading sibling workers.
-func (m *Service) MergePlanForWorker() func(ctx context.Context, sessionID, workerID string, tasks []api.WorkerTask) *api.OverlayMergePlan {
-	return func(ctx context.Context, sessionID, workerID string, tasks []api.WorkerTask) *api.OverlayMergePlan {
+func (m *Service) MergePlanForWorker() func(ctx context.Context, sessionID, workerID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error) {
+	return func(ctx context.Context, sessionID, workerID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error) {
 		if m.latestResultForWorker == nil {
-			return m.MergePlan()(ctx, sessionID, tasks)
+			return nil, errLatestResultForWorkerUnavailable
 		}
 		latest, err := m.latestResultForWorker(ctx, sessionID, workerID)
 		if err != nil {
-			slog.WarnContext(ctx, "name worker result for the merge plan", "session_id", sessionID, "worker_id", workerID, "error", err)
-			return nil
+			return nil, err
 		}
-		return m.buildMergePlan(sessionID, tasks, latest)
+		return m.buildMergePlan(sessionID, tasks, latest), nil
 	}
 }
 

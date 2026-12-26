@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -14,8 +15,10 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -306,7 +309,7 @@ func assertNestedCoordinationRecords(t *testing.T, tree *nestedWorkerTree) {
 			return workerroster.WorkerRecord{}, false, nil
 		},
 	}
-	mergePlanFor := func(_ context.Context, sessionID string, _ []api.WorkerTask) *api.OverlayMergePlan {
+	mergePlanFor := func(_ context.Context, sessionID string, _ []api.WorkerTask) (*api.OverlayMergePlan, error) {
 		var entries []api.OverlayMergePlanEntry
 		for _, n := range nodes {
 			if n.parentID != sessionID {
@@ -318,7 +321,10 @@ func assertNestedCoordinationRecords(t *testing.T, tree *nestedWorkerTree) {
 				ChangedPaths: []string{n.path},
 			})
 		}
-		return &api.OverlayMergePlan{PendingCount: len(entries), Entries: entries}
+		return &api.OverlayMergePlan{PendingCount: len(entries), Entries: entries}, nil
+	}
+	mergePlanForWorker := func(ctx context.Context, sessionID, _ string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error) {
+		return mergePlanFor(ctx, sessionID, tasks)
 	}
 	checkRecords := func(label, sessionID, parentID, workerID string, isWorker bool, wantNames []string) {
 		t.Helper()
@@ -329,14 +335,15 @@ func assertNestedCoordinationRecords(t *testing.T, tree *nestedWorkerTree) {
 			wantJobs[byName[name].jobID] = true
 		}
 		overlaySrc := appOverlaySource{
-			projectID:      testdbseed.DefaultProjectID,
-			isWorker:       isWorker,
-			workerID:       workerID,
-			childSessionID: sessionID,
-			tasks:          services.Tasks,
-			records:        recStore,
-			checkpoints:    stubCheckpointLoader{manifests: manifests},
-			mergePlan:      mergePlanFor,
+			projectID:          testdbseed.DefaultProjectID,
+			isWorker:           isWorker,
+			workerID:           workerID,
+			childSessionID:     sessionID,
+			tasks:              services.Tasks,
+			records:            recStore,
+			checkpoints:        stubCheckpointLoader{manifests: manifests},
+			mergePlan:          mergePlanFor,
+			mergePlanForWorker: mergePlanForWorker,
 		}
 		readers := &recordrelations.Readers{}
 		coordinationrecords.Bind(readers, coordinationrecords.Deps{
@@ -546,33 +553,19 @@ func TestWorkerReadableRecordsRelationsIsolateDamagedSiblingAndFailOnDamagedChil
 		workerRecord: realRoster.Record,
 		allWorkers:   realRoster.AllRecords,
 	}
-	mergePlanFor := func(_ context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan {
-		var entries []api.OverlayMergePlanEntry
-		for _, task := range tasks {
-			for _, n := range tree.nodes {
-				if n.parentID == sessionID && n.jobID == task.ID {
-					entries = append(entries, api.OverlayMergePlanEntry{
-						OverlayID:    "res-" + n.name,
-						Worker:       n.name,
-						ChangedPaths: []string{n.path},
-					})
-				}
-			}
-		}
-		if len(entries) == 0 {
-			return nil
-		}
-		return &api.OverlayMergePlan{PendingCount: len(entries), Entries: entries}
-	}
+	promotion := promotionstate.New()
+	promotion.SetLatestResults(realRoster.LatestResults)
+	promotion.SetLatestResultForWorker(realRoster.LatestResultForWorker)
 	overlaySrc := appOverlaySource{
-		projectID:      testdbseed.DefaultProjectID,
-		isWorker:       true,
-		workerID:       byName["w1"].workerID,
-		childSessionID: "sess-w1",
-		mergePlan:      mergePlanFor,
-		tasks:          services.Tasks,
-		records:        recStore,
-		checkpoints:    stubCheckpointLoader{manifests: tree.manifests},
+		projectID:          testdbseed.DefaultProjectID,
+		isWorker:           true,
+		workerID:           byName["w1"].workerID,
+		childSessionID:     "sess-w1",
+		mergePlan:          promotion.MergePlan(),
+		mergePlanForWorker: promotion.MergePlanForWorker(),
+		tasks:              services.Tasks,
+		records:            recStore,
+		checkpoints:        stubCheckpointLoader{manifests: tree.manifests},
 	}
 	readers := &recordrelations.Readers{}
 	coordinationrecords.Bind(readers, coordinationrecords.Deps{
@@ -592,9 +585,12 @@ func TestWorkerReadableRecordsRelationsIsolateDamagedSiblingAndFailOnDamagedChil
 		if rel.Database != "records" {
 			continue
 		}
+		if rel.Owner != "workers" && rel.Owner != "worker_merge" {
+			continue // Non-worker/non-overlay relations are not bound in this fixture.
+		}
 		rows, _, err := readers.Read(ctx, rel.Name, recordrelations.Request{})
 		if err != nil {
-			continue // Unbound session-owned relations outside coordinationrecords.
+			t.Fatalf("bound worker-readable relation %s failed in baseline: %v", rel.Name, err)
 		}
 		workerReadable = append(workerReadable, rel)
 		baseline[rel.Name] = rows
@@ -626,7 +622,62 @@ func TestWorkerReadableRecordsRelationsIsolateDamagedSiblingAndFailOnDamagedChil
 		}
 	}
 
-	// (b) Corrupt direct child v1's job row; every relation that reads v1's
+	// (b) When a worker's own latest result cannot be read, or a coordinator's
+	// session latest results cannot be read, overlay_paths must return an error
+	// rather than an empty result.
+	readErr := errors.New("latest result read failed")
+	failingPromo := promotionstate.New()
+	failingPromo.SetLatestResults(func(context.Context, string) (map[string]overlayplan.LatestResult, error) {
+		return nil, readErr
+	})
+	failingPromo.SetLatestResultForWorker(func(context.Context, string, string) (map[string]overlayplan.LatestResult, error) {
+		return nil, readErr
+	})
+	workerFailReaders := &recordrelations.Readers{}
+	coordinationrecords.Bind(workerFailReaders, coordinationrecords.Deps{
+		SessionID:       "sess-w1",
+		ParentSessionID: "sess-root",
+		RootSessionID:   "sess-root",
+		IsWorker:        true,
+		WorkerID:        byName["w1"].workerID,
+		VisibleRoots:    map[string]bool{"root-vis": true},
+		Workers:         roster,
+		Overlays: appOverlaySource{
+			projectID:          testdbseed.DefaultProjectID,
+			isWorker:           true,
+			workerID:           byName["w1"].workerID,
+			childSessionID:     "sess-w1",
+			mergePlan:          failingPromo.MergePlan(),
+			mergePlanForWorker: failingPromo.MergePlanForWorker(),
+			tasks:              services.Tasks,
+			records:            recStore,
+			checkpoints:        stubCheckpointLoader{manifests: tree.manifests},
+		},
+	})
+	var unavail *coordinationrecords.OverlayDataUnavailableError
+	if _, _, err := workerFailReaders.OverlayPaths(ctx, recordrelations.Request{}); !errors.As(err, &unavail) || !errors.Is(err, readErr) {
+		t.Fatalf("worker overlay_paths with unreadable own latest result: err=%v, want OverlayDataUnavailableError(%v)", err, readErr)
+	}
+	coordFailReaders := &recordrelations.Readers{}
+	coordinationrecords.Bind(coordFailReaders, coordinationrecords.Deps{
+		SessionID:    "sess-root",
+		VisibleRoots: map[string]bool{"root-vis": true},
+		Workers:      roster,
+		Overlays: appOverlaySource{
+			projectID:          testdbseed.DefaultProjectID,
+			mergePlan:          failingPromo.MergePlan(),
+			mergePlanForWorker: failingPromo.MergePlanForWorker(),
+			tasks:              services.Tasks,
+			records:            recStore,
+			checkpoints:        stubCheckpointLoader{manifests: tree.manifests},
+		},
+	})
+	unavail = nil
+	if _, _, err := coordFailReaders.OverlayPaths(ctx, recordrelations.Request{}); !errors.As(err, &unavail) || !errors.Is(err, readErr) {
+		t.Fatalf("coordinator overlay_paths with unreadable latest results: err=%v, want OverlayDataUnavailableError(%v)", err, readErr)
+	}
+
+	// (c) Corrupt direct child v1's job row; every relation that reads v1's
 	// job must return an error. (records.workers reads jobs via workerops.Reader.job
 	// which currently treats unreadable jobs as absent.)
 	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET started_at = 'not-a-timestamp' WHERE id = ?`, byName["v1"].jobID); err != nil {
