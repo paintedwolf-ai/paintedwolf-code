@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -166,14 +167,12 @@ func TestBoardWorkersCarryTheirLiveRoundReservations(t *testing.T) {
 }
 
 func TestBuildBoardSummary(t *testing.T) {
-	snap := api.BoardSnapshot{
-		Workers: &api.BoardWorkersSlice{
-			"tasks": []api.WorkerTask{
-				{ID: "a", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, MergeStatus: api.WorkerMergeStatusPending},
-				{ID: "b", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, MergeStatus: api.WorkerMergeStatusPending},
-			},
-		},
+	tasks := []api.WorkerTask{
+		{ID: "a", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, MergeStatus: api.WorkerMergeStatusPending},
+		{ID: "b", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, MergeStatus: api.WorkerMergeStatusPending},
 	}
+	plan := overlayplan.Build([]overlayplan.LatestResult{{Worker: "author", Handle: "author-result", Jobs: tasks[:1]}, {Worker: "editor", Handle: "editor-result", Jobs: tasks[1:]}})
+	snap := api.BoardSnapshot{Workers: &api.BoardWorkersSlice{"tasks": tasks, "overlay_merge_plan": &plan}}
 	got := BuildBoardSummary(snap)
 	if !strings.Contains(got, "All workers complete") {
 		t.Fatalf("summary = %q", got)
