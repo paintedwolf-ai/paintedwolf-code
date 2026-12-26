@@ -832,34 +832,6 @@ func (q *Queries) InsertWorkerResult(ctx context.Context, arg InsertWorkerResult
 	return err
 }
 
-const lastWorkerJobKeptInWorkspace = `-- name: LastWorkerJobKeptInWorkspace :one
-SELECT job.id FROM worker_jobs AS job
-WHERE job.workspace_relpath = CAST(?1 AS TEXT)
-  AND job.merge_status = 'aborted' AND job.status IN (
-        -- codegen:WorkerStatus.unsuccessful:start
-        'failed', 'canceled'
-        -- codegen:WorkerStatus.unsuccessful:end
-  )
-  AND NOT EXISTS (
-    SELECT 1 FROM worker_jobs AS live
-    WHERE live.workspace_relpath = job.workspace_relpath AND live.status NOT IN (
-        -- codegen:WorkerStatus.terminal:start
-        'complete', 'failed', 'canceled'
-        -- codegen:WorkerStatus.terminal:end
-    )
-  )
-ORDER BY job.created_at DESC, job.id DESC LIMIT 1
-`
-
-// An ended round whose changes no checkpoint could take still names the
-// workspace that has them, until no other round runs there.
-func (q *Queries) LastWorkerJobKeptInWorkspace(ctx context.Context, workspaceRelpath string) (string, error) {
-	row := q.db.QueryRowContext(ctx, lastWorkerJobKeptInWorkspace, workspaceRelpath)
-	var id string
-	err := row.Scan(&id)
-	return id, err
-}
-
 const latestAcceptedWorkerReport = `-- name: LatestAcceptedWorkerReport :one
 SELECT CAST(json_extract(m.tool_result_json,'$.worker_report') AS TEXT) AS acceptance, m.ts AS accepted_at
 FROM messages m JOIN worker_jobs w ON m.session_id = w.child_session_id AND m.worker_job_id = w.id
@@ -2031,6 +2003,58 @@ func (q *Queries) ListWorkerJobsForBranchRetention(ctx context.Context) ([]ListW
 			&i.WorkspaceOverlayID,
 			&i.WorkspaceRelpath,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkerJobsKeptInWorkspace = `-- name: ListWorkerJobsKeptInWorkspace :many
+SELECT job.id, r.ordinal AS round_ordinal
+FROM worker_jobs AS job
+LEFT JOIN worker_rounds AS r ON r.job_id = job.id
+WHERE job.workspace_relpath = CAST(?1 AS TEXT)
+  AND job.merge_status = 'aborted' AND job.status IN (
+        -- codegen:WorkerStatus.unsuccessful:start
+        'failed', 'canceled'
+        -- codegen:WorkerStatus.unsuccessful:end
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_jobs AS live
+    WHERE live.workspace_relpath = job.workspace_relpath AND live.status NOT IN (
+        -- codegen:WorkerStatus.terminal:start
+        'complete', 'failed', 'canceled'
+        -- codegen:WorkerStatus.terminal:end
+    )
+  )
+ORDER BY (r.ordinal IS NULL) ASC, r.ordinal DESC, job.id DESC
+`
+
+type ListWorkerJobsKeptInWorkspaceRow struct {
+	ID           string        `json:"id"`
+	RoundOrdinal sql.NullInt64 `json:"round_ordinal"`
+}
+
+// An ended round whose changes no checkpoint could take still names the
+// workspace that has them, until no other round runs there. Ordered by
+// worker_rounds.ordinal rather than wall clock.
+func (q *Queries) ListWorkerJobsKeptInWorkspace(ctx context.Context, workspaceRelpath string) ([]ListWorkerJobsKeptInWorkspaceRow, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerJobsKeptInWorkspace, workspaceRelpath)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListWorkerJobsKeptInWorkspaceRow
+	for rows.Next() {
+		var i ListWorkerJobsKeptInWorkspaceRow
+		if err := rows.Scan(&i.ID, &i.RoundOrdinal); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
