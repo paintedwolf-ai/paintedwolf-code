@@ -101,7 +101,7 @@ function makeStatefulHost(initialItems: QueueItem[]) {
       if (body.op === "hold" && body.transient) {
         if (failNextTransientHold) {
           failNextTransientHold = false;
-          throw new LycaonApiError("host unreachable", 503, API_ERROR_CODE.QUEUE_REVISION_CONFLICT);
+          throw new Error("host unreachable");
         }
         arranging = Boolean(body.hold);
         revision += 1;
