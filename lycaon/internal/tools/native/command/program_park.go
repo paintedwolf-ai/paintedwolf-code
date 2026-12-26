@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // programCall ties one command call to its program. The program follows the
@@ -264,7 +265,7 @@ func recordStoredResume(ctx context.Context, r *ProgramRuntime, run *programRun,
 	if stated := screenResume(ctx, r.Projector, run, plan.At(r.clock().Now())); stated.Unavailable != "" {
 		plan = commandprogram.ResumePlan{Unavailable: stated.Unavailable}
 	}
-	stored, err := json.Marshal(storedResume{Plan: plan, Executions: executions})
+	stored, err := literaljson.Marshal(storedResume{Plan: plan, Executions: executions})
 	if err != nil {
 		slog.WarnContext(ctx, "parked program keeps no resume command", "program_id", programID, "error", err)
 		return nil
