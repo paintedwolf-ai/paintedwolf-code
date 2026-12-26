@@ -57,6 +57,7 @@ func TestIndexWaitsForAnAnswerAboutItsWatch(t *testing.T) {
 func TestRetiringBindingIsScopedToAttachment(t *testing.T) {
 	c := New().Trees
 	c.treeDir = t.TempDir()
+	t.Cleanup(func() { testutil.FailErr(t, "drain tree stores", c.Drain(context.Background())) })
 	root := Root{ID: "root", Path: t.TempDir()}
 	first, err := c.indexStore(t.Context(), "departing", root)
 	testutil.FailErr(t, "open departure", err)
@@ -87,6 +88,7 @@ func TestRetiringBindingIsScopedToAttachment(t *testing.T) {
 func TestRetiringBindingLetsSharedProjectRunDuringWriterDrain(t *testing.T) {
 	c := New().Trees
 	c.treeDir = t.TempDir()
+	t.Cleanup(func() { testutil.FailErr(t, "drain tree stores", c.Drain(context.Background())) })
 	root := Root{ID: "shared", Path: t.TempDir()}
 	a, err := c.indexStore(t.Context(), "A", root)
 	testutil.FailErr(t, "open A", err)

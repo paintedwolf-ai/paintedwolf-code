@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 )
@@ -185,6 +186,8 @@ type Host struct {
 	AdmitBackground func(ctx context.Context, projectID, rootID, rootPath string) (context.Context, func(), error)
 	StampOf         func(os.FileInfo) FileStamp
 	PathAllowed     func(rel string, scope Scope) bool
+	AdmitStore      func(ctx context.Context, rootPath, file string, admit func() error) error
+	TouchInterval   time.Duration
 	MaxOpenStores   int
 }
 
@@ -245,6 +248,11 @@ type fileUpdate struct {
 	readBytes      int64
 	contentHash    [32]byte
 	hasContentHash bool
+	// transient marks a read/inspect failure that is not a property of the
+	// file's content. Transient failures are reported to the caller without
+	// being persisted under the file's revision or marking the file covered.
+	transient       bool
+	transientReason IncompleteReason
 }
 
 // DiscoveredFile is one regular file discovered from a clean index or root walk.
