@@ -55,6 +55,7 @@ def memory_budget_mib(total_mib):
 
 _CGROUP_V2_ROOT = Path("/sys/fs/cgroup")
 _CGROUP_V1_ROOT = Path("/sys/fs/cgroup/memory")
+_PROC_SELF_CGROUP = Path("/proc/self/cgroup")
 _MEMINFO_PATH = Path("/proc/meminfo")
 
 
@@ -89,28 +90,72 @@ def _read_cgroup_stat_int(path, keys):
     return None
 
 
+def _self_cgroup_paths():
+    """Return (v2_rel_path, v1_memory_rel_path) parsed from /proc/self/cgroup."""
+    v2_rel = ""
+    v1_rel = ""
+    try:
+        text = _PROC_SELF_CGROUP.read_text(encoding="utf-8")
+    except OSError:
+        return v2_rel, v1_rel
+    for line in text.splitlines():
+        parts = line.split(":", 2)
+        if len(parts) != 3:
+            continue
+        hierarchy, controllers, path = parts
+        if hierarchy == "0" and controllers == "":
+            v2_rel = path.strip()
+        elif "memory" in controllers.split(","):
+            v1_rel = path.strip()
+    return v2_rel, v1_rel
+
+
+def _cgroup_hierarchy_dirs(root, rel_path):
+    """Return cgroup directories from the process's own group up to `root` (inclusive)."""
+    cleaned = (rel_path or "").strip("/")
+    if not cleaned:
+        return [root]
+    parts = [part for part in cleaned.split("/") if part and part not in (".", "..")]
+    dirs = []
+    for end in range(len(parts), 0, -1):
+        dirs.append(root.joinpath(*parts[:end]))
+    dirs.append(root)
+    return dirs
+
+
+def _tightest_cgroup_limit(dirs, limit_name, current_name, stat_keys):
+    """Walk `dirs` and return (tightest_limit_bytes, effective_current_bytes) for that group."""
+    best = None
+    for directory in dirs:
+        limit = _read_cgroup_int(directory / limit_name)
+        if limit is None:
+            continue
+        current = _read_cgroup_int(directory / current_name)
+        if current is not None:
+            reclaimable = _read_cgroup_stat_int(directory / "memory.stat", stat_keys)
+            if reclaimable is not None:
+                current = max(0, current - reclaimable)
+        if best is None or limit < best[0] or (
+            limit == best[0] and current is not None and (best[1] is None or current > best[1])
+        ):
+            best = (limit, current)
+    return best if best is not None else (None, None)
+
+
 def _cgroup_memory_limits():
-    """Return (limit_bytes, effective_current_bytes) for a finite Linux cgroup limit, subtracting
-    reclaimable file cache from memory.stat when available."""
-    v2_limit = _read_cgroup_int(_CGROUP_V2_ROOT / "memory.max")
+    """Return (limit_bytes, effective_current_bytes) for the tightest finite Linux cgroup limit
+    along the process's cgroup hierarchy, subtracting each group's reclaimable file cache."""
+    v2_rel, v1_rel = _self_cgroup_paths()
+    v2_limit, v2_current = _tightest_cgroup_limit(
+        _cgroup_hierarchy_dirs(_CGROUP_V2_ROOT, v2_rel),
+        "memory.max", "memory.current", ("inactive_file",),
+    )
     if v2_limit is not None:
-        current = _read_cgroup_int(_CGROUP_V2_ROOT / "memory.current")
-        if current is not None:
-            reclaimable = _read_cgroup_stat_int(_CGROUP_V2_ROOT / "memory.stat", ("inactive_file",))
-            if reclaimable is not None:
-                current = max(0, current - reclaimable)
-        return v2_limit, current
-    v1_limit = _read_cgroup_int(_CGROUP_V1_ROOT / "memory.limit_in_bytes")
-    if v1_limit is not None:
-        current = _read_cgroup_int(_CGROUP_V1_ROOT / "memory.usage_in_bytes")
-        if current is not None:
-            reclaimable = _read_cgroup_stat_int(
-                _CGROUP_V1_ROOT / "memory.stat", ("total_inactive_file", "inactive_file"),
-            )
-            if reclaimable is not None:
-                current = max(0, current - reclaimable)
-        return v1_limit, current
-    return None, None
+        return v2_limit, v2_current
+    return _tightest_cgroup_limit(
+        _cgroup_hierarchy_dirs(_CGROUP_V1_ROOT, v1_rel),
+        "memory.limit_in_bytes", "memory.usage_in_bytes", ("total_inactive_file", "inactive_file"),
+    )
 
 
 def _os_critical_memory_pressure():
@@ -224,7 +269,8 @@ def is_unclassifiable_legacy(entry):
     return False
 
 
-def operation_measured_peak_mib(entry, workers=None, *, memory_history=None, platform_name=None):
+def operation_measured_peak_mib(entry, workers=None, *, memory_history=None, platform_name=None,
+                                total_mib=None):
     """Return the unmargined nearest-rank p95 measured peak in MiB, or None if unavailable."""
     if not memory_history or not isinstance(entry.get("name"), str) or not entry["name"].strip():
         return None
@@ -233,10 +279,12 @@ def operation_measured_peak_mib(entry, workers=None, *, memory_history=None, pla
         width = 1
     return memory_peak_p95_mib(
         memory_history, entry["name"].strip(), platform_name or sys.platform, width,
+        total_mib=total_mib,
     )
 
 
-def operation_memory_charge(entry, workers=None, *, memory_history=None, platform_name=None):
+def operation_memory_charge(entry, workers=None, *, memory_history=None, platform_name=None,
+                            total_mib=None):
     """Return (charge_mib, source) for an operation at `workers` (defaulting to entry['workers'])."""
     entry_workers = entry.get("workers")
     width = entry_workers if workers is None else workers
@@ -264,6 +312,7 @@ def operation_memory_charge(entry, workers=None, *, memory_history=None, platfor
     if memory_history and isinstance(entry.get("name"), str) and entry["name"].strip():
         observed = memory_peak_estimate_mib(
             memory_history, entry["name"].strip(), platform_name or sys.platform, width,
+            total_mib=total_mib,
         )
 
     charge = worker_charge

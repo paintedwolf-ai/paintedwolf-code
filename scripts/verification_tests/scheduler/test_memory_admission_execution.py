@@ -541,6 +541,7 @@ class MemoryAdmissionTests(unittest.TestCase):
         ):
             with self.subTest(case=label), \
                     patch.object(memory_mod, "_MEMINFO_PATH", meminfo), \
+                    patch.object(memory_mod, "_PROC_SELF_CGROUP", missing_dir / "cgroup"), \
                     patch.object(memory_mod, "_CGROUP_V2_ROOT", v2_path), \
                     patch.object(memory_mod, "_CGROUP_V1_ROOT", v1_path):
                 info = memory_mod.host_memory_mib()
@@ -553,6 +554,7 @@ class MemoryAdmissionTests(unittest.TestCase):
         # cgroup v1 fallback to inactive_file when total_inactive_file is absent.
         (v1_dir / "memory.stat").write_text(f"inactive_file {12 * gib}\n", encoding="utf-8")
         with patch.object(memory_mod, "_MEMINFO_PATH", meminfo), \
+                patch.object(memory_mod, "_PROC_SELF_CGROUP", missing_dir / "cgroup"), \
                 patch.object(memory_mod, "_CGROUP_V2_ROOT", missing_dir), \
                 patch.object(memory_mod, "_CGROUP_V1_ROOT", v1_dir):
             info = memory_mod.host_memory_mib()
@@ -561,11 +563,134 @@ class MemoryAdmissionTests(unittest.TestCase):
         # Missing memory.stat falls back cleanly to raw memory.current without raising.
         (v2_dir / "memory.stat").unlink()
         with patch.object(memory_mod, "_MEMINFO_PATH", meminfo), \
+                patch.object(memory_mod, "_PROC_SELF_CGROUP", missing_dir / "cgroup"), \
                 patch.object(memory_mod, "_CGROUP_V2_ROOT", v2_dir), \
                 patch.object(memory_mod, "_CGROUP_V1_ROOT", missing_dir):
             info = memory_mod.host_memory_mib()
             self.assertEqual(info["total_mib"], 16 * MIB_PER_GIB)
             self.assertEqual(info["available_mib"], int(1.5 * MIB_PER_GIB))
+
+    def test_measured_peak_scoped_to_host_size_and_impossible_peak_is_unschedulable(self):
+        # Measurements recorded on a 64 GiB host do not apply on a 16 GiB host.
+        q_sized = execution.Queue(self.root / "q-sized", self.root / "h-sized")
+        for _ in range(5):
+            history.record_memory_peak(q_sized, "test:digest", sys.platform, 1, 20 * MIB_PER_GIB,
+                                       total_mib=64 * MIB_PER_GIB)
+        sized_peaks = history.read_memory_peaks(q_sized)
+        cand = {"ticket": "q1", "name": "test:digest", "state": "queued", "workers": 1,
+                "locks": ["go"], "shared_locks": ["go"], "order": 1}
+        dec_16 = decide_operation(
+            cand, [], capacity_limit=8, memory=_mem(16, 14, rss={}),
+            memory_history=sized_peaks, dedicated=False,
+        )
+        self.assertEqual(dec_16["admission_state"], "admissible")
+        self.assertEqual(dec_16["memory_source"], "worker_default")
+
+        # An unsized measured peak larger than the machine never waits forever: returns unschedulable.
+        q_huge = execution.Queue(self.root / "q-huge", self.root / "h-huge")
+        for _ in range(5):
+            history.record_memory_peak(q_huge, "test:digest", sys.platform, 1, 18 * MIB_PER_GIB)
+        huge_peaks = history.read_memory_peaks(q_huge)
+        dec_huge = decide_operation(
+            cand, [], capacity_limit=8, memory=_mem(16, 14, rss={}),
+            memory_history=huge_peaks, dedicated=False,
+        )
+        self.assertEqual(dec_huge["admission_state"], "unschedulable")
+        self.assertEqual(dec_huge["first_blocker"]["kind"], "unschedulable")
+        self.assertTrue(dec_huge["first_blocker"]["permanent"])
+        self.assertIn("exceeds host memory", dec_huge["first_blocker"]["reason"])
+
+    def test_cgroup_hierarchy_walks_ancestors_and_selects_tightest_limit_with_own_usage(self):
+        import verification_lifecycle.memory as memory_mod
+
+        gib = 1 << 30
+        v2_root = self.root / "hier-v2"
+        runner_dir = v2_root / "runner"
+        job_dir = runner_dir / "job"
+        job_dir.mkdir(parents=True)
+        (v2_root / "memory.max").write_text(str(64 * gib), encoding="utf-8")
+        (v2_root / "memory.current").write_text(str(10 * gib), encoding="utf-8")
+        (runner_dir / "memory.max").write_text(str(16 * gib), encoding="utf-8")
+        (runner_dir / "memory.current").write_text(str(12 * gib), encoding="utf-8")
+        (runner_dir / "memory.stat").write_text(f"inactive_file {10 * gib}\n", encoding="utf-8")
+        (job_dir / "memory.max").write_text("max\n", encoding="utf-8")
+        (job_dir / "memory.current").write_text(str(1 * gib), encoding="utf-8")
+
+        proc_cg = self.root / "proc-self-cgroup"
+        proc_cg.write_text("0::/runner/job\n", encoding="utf-8")
+        meminfo = self.root / "hier-meminfo"
+        meminfo.write_text("MemTotal:       67108864 kB\nMemAvailable:   60000000 kB\n", encoding="utf-8")
+        missing = self.root / "hier-missing"
+
+        # Parent /runner (16 GiB, effective usage 2 GiB -> 14 GiB available) is tighter than root (64 GiB) and leaf (max).
+        with patch.object(memory_mod, "_MEMINFO_PATH", meminfo), \
+                patch.object(memory_mod, "_PROC_SELF_CGROUP", proc_cg), \
+                patch.object(memory_mod, "_CGROUP_V2_ROOT", v2_root), \
+                patch.object(memory_mod, "_CGROUP_V1_ROOT", missing):
+            info = memory_mod.host_memory_mib()
+            self.assertEqual(info["total_mib"], 16 * MIB_PER_GIB)
+            self.assertEqual(info["available_mib"], 14 * MIB_PER_GIB)
+
+        # When leaf /runner/job has a tighter 12 GiB limit (8 GiB raw - 6 GiB inactive_file = 2 GiB), leaf wins.
+        (job_dir / "memory.max").write_text(str(12 * gib), encoding="utf-8")
+        (job_dir / "memory.current").write_text(str(8 * gib), encoding="utf-8")
+        (job_dir / "memory.stat").write_text(f"inactive_file {6 * gib}\n", encoding="utf-8")
+        with patch.object(memory_mod, "_MEMINFO_PATH", meminfo), \
+                patch.object(memory_mod, "_PROC_SELF_CGROUP", proc_cg), \
+                patch.object(memory_mod, "_CGROUP_V2_ROOT", v2_root), \
+                patch.object(memory_mod, "_CGROUP_V1_ROOT", missing):
+            info = memory_mod.host_memory_mib()
+            self.assertEqual(info["total_mib"], 12 * MIB_PER_GIB)
+            self.assertEqual(info["available_mib"], 10 * MIB_PER_GIB)
+
+    def test_continuation_stage_stores_max_peak_across_parts_or_none_when_part_missing(self):
+        import types
+        import verification_execute as vexec
+
+        def _run_two_parts(tag, peak_part1, peak_part2):
+            q = execution.Queue(self.root / f"q-{tag}", self.root / f"h-{tag}")
+            batch_dir = self.root / f"batch-{tag}"
+            batch_dir.mkdir()
+            cont_path = batch_dir / "cont.json"
+            cont_path.write_text(json.dumps({"next": True}), encoding="utf-8")
+            executor = types.SimpleNamespace(
+                queue=q, directory=batch_dir, continuations={}, stages=[], cache={},
+                finished=set(), interested=lambda c: True, history={}, memory_peaks={},
+            )
+            stage_spec = {"kind": "task", "name": "coverage:changes", "options": [], "flags": [], "exclude": ""}
+            job1 = {
+                "first": stage_spec, "key": "task:coverage:changes", "packages": [],
+                "result": {"stage_id": "stage-001", "names": ["coverage:changes"], "workers": 4,
+                           "started_at": 10.0, "finished_at": 20.0, "consumers": ["r1"], "log": str(batch_dir / "s1.log")},
+                "result_path": batch_dir / "s1.json", "events_path": batch_dir / "s1.events",
+                "events": types.SimpleNamespace(failures=lambda: {}), "failures": {},
+                "future": types.SimpleNamespace(result=lambda: 0),
+                "reservation": types.SimpleNamespace(entry={"requested_max": 4, "admitted_workers": 4},
+                                                     peak_rss_mib=peak_part1),
+                "needs": [], "prior": None, "continuation_path": cont_path,
+            }
+            with patch("verification_execute.host_memory_mib", return_value={"total_mib": 32 * MIB_PER_GIB}):
+                vexec.Executor.publish_stage(executor, job1)
+                self.assertIn("task:coverage:changes", executor.continuations)
+                cont_path.unlink()
+                job2 = {
+                    **job1,
+                    "result": {**job1["result"], "stage_id": "stage-002", "started_at": 25.0, "finished_at": 30.0},
+                    "reservation": types.SimpleNamespace(entry={"requested_max": 4, "admitted_workers": 4},
+                                                         peak_rss_mib=peak_part2),
+                    "prior": executor.continuations.pop("task:coverage:changes"),
+                }
+                vexec.Executor.publish_stage(executor, job2)
+            return history.read_memory_peaks(q)
+
+        # Part 1 higher (11000 MiB) than part 2 (2000 MiB): stores 11000 MiB.
+        peaks_max = _run_two_parts("max", 11000, 2000)
+        key = history.memory_peak_key("coverage:changes", sys.platform, 4, 32 * MIB_PER_GIB)
+        self.assertEqual(peaks_max[key]["samples"], [11000])
+
+        # Part 2 missing peak (None): stores no memory peak sample.
+        peaks_missing = _run_two_parts("missing", 11000, None)
+        self.assertEqual(peaks_missing, {})
 
 
 if __name__ == "__main__":

@@ -25,7 +25,7 @@ from verification_health import identity
 from verification_lifecycle.admission import decide_operation, ran_at_full_width, serial_phase_admission
 from verification_lifecycle.grants import limited_git
 from verification_lifecycle.io_pressure import build_key_for, read_io_state, read_warm_builds, record_warm_build
-from verification_lifecycle.memory import process_tree_rss_mib
+from verification_lifecycle.memory import host_memory_mib, process_tree_rss_mib
 from verification_lifecycle.tier_exclusion import excluded_tier_tests, exclusion_notice, tier_tags
 from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle import go_scratch, wait_advisory
@@ -651,6 +651,18 @@ class Executor:
         full_width = ran_at_full_width(job["reservation"].entry)
         prior_full_width = bool(prior.get("full_width", True)) if prior is not None else True
         continuation_path = job.get("continuation_path")
+        stage_peak = getattr(job["reservation"], "peak_rss_mib", None)
+        if type(stage_peak) not in (int, float):
+            stage_peak = None
+        if prior is not None:
+            prior_peak = prior.get("peak_rss_mib")
+            combined_peak = (
+                max(prior_peak, stage_peak)
+                if type(prior_peak) in (int, float) and stage_peak is not None
+                else None
+            )
+        else:
+            combined_peak = stage_peak
         if first["kind"] == "task" and continuation_path is not None and continuation_path.exists() and code == 0:
             try:
                 valid_state = isinstance(json.loads(continuation_path.read_text(encoding="utf-8")), dict)
@@ -659,10 +671,13 @@ class Executor:
             if valid_state:
                 result["continued"] = True
                 if self.interested(consumers):
-                    elapsed = (result["finished_at"] - result["started_at"]) if "started_at" in result else 0.0
+                    elapsed = ((result["finished_at"] - result["started_at"]) if "started_at" in result else 0.0) + (
+                        prior["elapsed"] if prior is not None else 0.0
+                    )
                     self.continuations[key] = {"path": continuation_path, "stage_id": stage_id, "log": str(log),
                                                "elapsed": elapsed, "finished_at": result["finished_at"],
-                                               "full_width": full_width}
+                                               "full_width": full_width and prior_full_width,
+                                               "peak_rss_mib": combined_peak}
                 self.stages.append(result)
                 write_json(self.directory / "stages.json", self.stages)
                 return
@@ -671,11 +686,10 @@ class Executor:
         if code == 0 and "started_at" in result and unscoped(first) and full_width and prior_full_width:
             elapsed = (result["finished_at"] - result["started_at"]) + (prior["elapsed"] if prior is not None else 0.0)
             record_duration(self.queue, result["names"], elapsed)
-            peak_rss = getattr(job["reservation"], "peak_rss_mib", None)
-            if type(peak_rss) in (int, float):
+            if combined_peak is not None:
                 record_memory_peak(
                     self.queue, ", ".join(result["names"]), sys.platform,
-                    result["workers"], peak_rss,
+                    result["workers"], combined_peak, total_mib=host_memory_mib().get("total_mib"),
                 )
         if code == 0:
             build_key = build_key_for(job["reservation"].entry)

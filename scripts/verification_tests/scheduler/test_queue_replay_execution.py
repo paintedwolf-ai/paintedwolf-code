@@ -163,3 +163,81 @@ class QueueReplayTests(unittest.TestCase):
                       trace((1, {}), (2, {"a.resource": stage("a", "a", "a", 0)}))):
             with self.subTest(lines=lines), self.assertRaises(ValueError):
                 read_trace(lines)
+
+    def test_replay_snapshot_pause_uses_owning_lease_kind(self):
+        from verification_lifecycle.queue_replay import replay_snapshot
+
+        entries = [
+            {"kind": "batch", "ticket": "b1", "name": "verification batch", "state": "running",
+             "phase": "execution", "workers": 2, "members": ["r1"], "queued_at": 1.0, "started_at": 1.0},
+            {"kind": "invocation", "ticket": "inv1", "name": "test:digest", "state": "queued",
+             "workers": 1, "queued_at": 2.0},
+        ]
+        operations = [
+            {"ticket": "op-batch", "batch": "b1", "name": "test:digest", "state": "queued",
+             "workers": 1, "locks": ["go"], "shared_locks": ["go"], "order": 1},
+            {"ticket": "op-inv", "batch": "inv1", "name": "test:digest", "state": "queued",
+             "workers": 1, "locks": ["go"], "shared_locks": ["go"], "order": 2},
+        ]
+        snap = replay_snapshot(entries, operations, capacity_limit=4, paused=True, dedicated=True, now=5.0)
+        self.assertEqual(snap["operations"]["op-batch"]["admission_state"], "admissible")
+        self.assertEqual(snap["operations"]["op-inv"]["admission_state"], "paused")
+
+    def test_later_stage_waits_count_once_per_interval_for_owning_request(self):
+        busy = dict(stage("r", "ba", "work", 4), state="running", started_at=1, order=1)
+        req_b = request("b", "s1, s2", 2, queued_at=1)
+        req_b["stages"] = ["s1", "s2"]
+        batch_b = {"kind": "batch", "ticket": "bb", "state": "running", "phase": "execution",
+                   "name": "verification batch", "members": ["b"], "queued_at": 1, "started_at": 1, "workers": 1}
+        s1 = dict(stage("s1", "bb", "s1", 2), order=2)
+        s2 = dict(stage("s2", "bb", "s2", 2), order=3)
+        lines = trace(
+            (2, {"r.resource": busy, "b.lease": req_b, "bb.lease": batch_b,
+                 "s1.resource": s1, "s2.resource": s2}),
+            (12, {"r.resource": None,
+                  "s1.resource": dict(s1, state="running", started_at=12),
+                  "s2.resource": dict(s2, state="running", started_at=12)}),
+            (15, {"s1.resource": None, "s2.resource": None, "bb.lease": None, "b.lease": None}),
+        )
+        with patch("verification_resources.capacity"):
+            projected = replay(lines)
+        self.assertAlmostEqual(projected["b"]["phases"]["resource_wait"], 10.0, places=3)
+        self.assertEqual(projected["b"]["first_blocker"]["kind"], "capacity")
+
+    def test_compare_projects_against_older_checkout_without_read_trace_full(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_checkout = Path(tmp) / "old-checkout"
+            old_scripts = old_checkout / "scripts"
+            (old_scripts / "verification_lifecycle").mkdir(parents=True)
+            (old_scripts / "verification_lifecycle" / "__init__.py").write_text("", encoding="utf-8")
+            # Older checkout has only read_trace (no read_trace_full) and no admission.py.
+            (old_scripts / "verification_lifecycle" / "queue_trace.py").write_text(
+                "def read_trace(lines):\n    raise AssertionError('must not call older checkout trace reader')\n",
+                encoding="utf-8",
+            )
+            (old_scripts / "verification_resources.py").write_text(
+                "def capacity():\n    return 4\n"
+                "def order_of(e):\n    return e.get('order', 0)\n"
+                "def allocated(candidate, records, limit):\n    return dict(candidate)\n"
+                "def blocked_reason(candidate, records, now=None):\n    return None\n",
+                encoding="utf-8",
+            )
+            (old_scripts / "verification_batch.py").write_text(
+                "def batch_prefix(entries, operations):\n    return [e for e in entries if e.get('kind') == 'request'][:1]\n",
+                encoding="utf-8",
+            )
+            trace_file = Path(tmp) / "trace.jsonl"
+            work = dict(stage("s1", "b1", "work", 1), order=1)
+            lines = trace(
+                (1, {"r1.lease": request("r1", "work", 1, queued_at=1),
+                     "b1.lease": {"kind": "batch", "ticket": "b1", "state": "running", "phase": "execution",
+                                  "name": "verification batch", "members": ["r1"], "queued_at": 1, "started_at": 1, "workers": 1},
+                     "s1.resource": dict(work, state="running", started_at=1)}),
+                (3, {"s1.resource": None, "b1.lease": None, "r1.lease": None}),
+            )
+            trace_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            rows = list(compare(trace_file, [old_checkout, ROOT]))
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["ticket"], "r1")
+            self.assertEqual(rows[0]["before"], 0)
+            self.assertEqual(rows[0]["after"], 0)

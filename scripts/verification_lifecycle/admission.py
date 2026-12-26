@@ -197,15 +197,32 @@ def request_waiting_admissions(entry):
             for spec in request_admissions_list(entry)]
 
 
-def _capped_memory_charge(entry, width, budget_mib, memory_history):
+def _capped_memory_charge(entry, width, budget_mib, memory_history, *, total_mib=None):
     """Return (ledger_charge_mib, charge_source, fixed_charge_mib) with observed peaks capped at budget."""
-    charge_mib, charge_source = operation_memory_charge(entry, width, memory_history=memory_history)
+    charge_mib, charge_source = operation_memory_charge(
+        entry, width, memory_history=memory_history, total_mib=total_mib,
+    )
     if charge_source != "observed_peak" or budget_mib is None:
         return charge_mib, charge_source, charge_mib
     fixed_charge, _ = operation_memory_charge(entry, width, memory_history=None)
     if fixed_charge <= budget_mib:
         return min(charge_mib, budget_mib), charge_source, fixed_charge
     return charge_mib, charge_source, fixed_charge
+
+
+def operation_paused(operation, paused, entries=None):
+    """A queue pause holds standalone invocations and new batches, not stages of an already-running batch."""
+    if not paused:
+        return False
+    if entries is None:
+        return True
+    batch_ticket = operation.get("batch")
+    if batch_ticket is None:
+        return True
+    for entry in entries:
+        if entry.get("ticket") == batch_ticket:
+            return entry.get("kind") != "batch"
+    return True
 
 
 def check_schedulable(candidate, *, capacity_limit=None, memory=None, pressure=None,
@@ -312,20 +329,33 @@ def check_memory_fit(cand_charge_mib, cand_source, running, mem_ctx, *, memory_h
                 "system_reserve_mib": reserve_mib,
                 "projected_available_mib": projected_available,
             }
-        if not running and measured_peak_mib is not None and available_mib < measured_peak_mib:
-            return {
-                "kind": "memory",
-                "memory_reason": "available_memory",
-                "reason": (f"available memory ({available_mib} MiB < "
-                           f"{measured_peak_mib} MiB measured peak)"),
-                "required_memory_mib": measured_peak_mib,
-                "measured_peak_mib": measured_peak_mib,
-                "memory_source": cand_source,
-                "available_memory_mib": available_mib,
-                "unconsumed_memory_mib": unconsumed_mib,
-                "system_reserve_mib": reserve_mib,
-                "projected_available_mib": available_mib - measured_peak_mib,
-            }
+        if not running and measured_peak_mib is not None:
+            total_mib = mem_ctx.get("total_mib")
+            if total_mib is not None and measured_peak_mib >= total_mib:
+                return {
+                    "kind": "unschedulable",
+                    "permanent": True,
+                    "reason": (f"measured peak ({measured_peak_mib} MiB) exceeds host memory "
+                               f"({total_mib} MiB)"),
+                    "required_memory_mib": measured_peak_mib,
+                    "measured_peak_mib": measured_peak_mib,
+                    "memory_total_mib": total_mib,
+                    "memory_source": cand_source,
+                }
+            if available_mib < measured_peak_mib:
+                return {
+                    "kind": "memory",
+                    "memory_reason": "available_memory",
+                    "reason": (f"available memory ({available_mib} MiB < "
+                               f"{measured_peak_mib} MiB measured peak)"),
+                    "required_memory_mib": measured_peak_mib,
+                    "measured_peak_mib": measured_peak_mib,
+                    "memory_source": cand_source,
+                    "available_memory_mib": available_mib,
+                    "unconsumed_memory_mib": unconsumed_mib,
+                    "system_reserve_mib": reserve_mib,
+                    "projected_available_mib": available_mib - measured_peak_mib,
+                }
     elif mem_ctx.get("critical_pressure"):
         return {
             "kind": "memory",
@@ -389,8 +419,9 @@ def _check_width_blocker(trial, records, running, limit, mem_ctx, memory_history
         return io_blocker
 
     budget = mem_ctx["budget_mib"] if mem_ctx["enforced"] else None
+    total_mib = mem_ctx.get("total_mib") if mem_ctx["enforced"] else None
     charge_fn = (
-        (lambda op, w=None: _capped_memory_charge(op, w, budget, memory_history)[0])
+        (lambda op, w=None: _capped_memory_charge(op, w, budget, memory_history, total_mib=total_mib)[0])
         if budget is not None else None
     )
     estimate = trial.get("estimate")
@@ -463,10 +494,11 @@ def choose_grant(candidate, operations, *, capacity_limit=None, mem_ctx=None,
 
     last_blocker = None
     budget = ctx["budget_mib"] if ctx["enforced"] else None
+    total_mib = ctx.get("total_mib") if ctx["enforced"] else None
     for width in widths:
         trial = dict(candidate) if width == max_w else {**candidate, "workers": width, "estimate": None}
         charge_mib, charge_source, fixed_charge = _capped_memory_charge(
-            trial, width, budget, memory_history,
+            trial, width, budget, memory_history, total_mib=total_mib,
         )
         solo_observed = (
             charge_source == "observed_peak" and not running
@@ -474,7 +506,7 @@ def choose_grant(candidate, operations, *, capacity_limit=None, mem_ctx=None,
         )
         live_charge_mib = fixed_charge if solo_observed else charge_mib
         measured_peak_mib = (
-            operation_measured_peak_mib(trial, width, memory_history=memory_history)
+            operation_measured_peak_mib(trial, width, memory_history=memory_history, total_mib=total_mib)
             if solo_observed else None
         )
         trial["memory_mib"] = charge_mib
@@ -649,11 +681,13 @@ def _decision_base(snapshot, *, effective_min, requested_max, current_grant,
 
 def decide_operation(candidate, operations, *, capacity_limit=None, paused=None, memory=None,
                      pressure=None, memory_history=None, dedicated=None, mem_ctx=None,
-                     io_state=None, warm_builds=None, platform_name=None, snapshot=None, now=None):
+                     io_state=None, warm_builds=None, platform_name=None, snapshot=None,
+                     now=None, entries=None):
     """Evaluate admission for one stage or invocation reservation at a frozen instant."""
     limit = ((snapshot["workers"] if snapshot is not None else resources.capacity())
              if capacity_limit is None else capacity_limit)
-    is_paused = (snapshot["paused"] if snapshot is not None else False) if paused is None else bool(paused)
+    raw_paused = (snapshot["paused"] if snapshot is not None else False) if paused is None else bool(paused)
+    is_paused = operation_paused(candidate, raw_paused, entries)
     ctx = mem_ctx if mem_ctx is not None else memory_context(
         memory=memory, pressure=pressure, dedicated=dedicated, operations=operations,
     )
