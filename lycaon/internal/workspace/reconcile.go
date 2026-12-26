@@ -157,7 +157,7 @@ func reconcileStaleSandboxCandidate(
 func sweepFolder(ctx context.Context, stateRoot string, project *os.Root, root string, settle SandboxSettler, eligible func() (bool, error)) (metadataResult, error) {
 	result, err := releaseFolder(ctx, stateRoot, project, settle, &Binding{
 		Root: root,
-		ID:   jobIDForBranch(root),
+		ID:   BranchName(root),
 		ReleaseReference: func(*recovery.WorkingProof) (bool, error) {
 			return eligible()
 		},

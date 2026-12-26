@@ -72,7 +72,7 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 			return branchChanges(roots, paths)
 		}
 	case ReleaseEmptyBranch:
-		meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+		meta, err := ReadBranchMeta(evidence.StateRoot, root)
 		if err != nil {
 			return BranchChanges{}, err
 		}
@@ -167,7 +167,7 @@ func viewChanges(ctx context.Context, root string, use BranchUse, evidence Branc
 }
 
 func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidence BranchEvidence) (BranchChanges, error) {
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+	meta, err := ReadBranchMeta(evidence.StateRoot, root)
 	if err != nil {
 		return BranchChanges{}, err
 	}
@@ -178,7 +178,7 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 	if err != nil {
 		return BranchChanges{}, err
 	}
-	if err := BranchVolumeAvailable(root); err != nil {
+	if err := BranchVolumeAvailable(evidence.StateRoot, root); err != nil {
 		return BranchChanges{}, err
 	}
 	switch meta.folderState() {

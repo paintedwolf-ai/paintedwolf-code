@@ -164,13 +164,13 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 		if err := verifyMountTargets(branchRoot, meta); err != nil {
 			return SandboxLayout{}, err
 		}
-		binding = &Binding{ID: jobIDForBranch(branchRoot), Root: branchRoot}
+		binding = &Binding{ID: BranchName(branchRoot), Root: branchRoot}
 	} else {
 		// A failed reconstruction must leave the same parent chain for
 		// the next preparation, even if it selects another adapter.
 		next := jobMetaFromLayout(layout)
 		next.ParentCheckpointIDs = parents.CheckpointIDs
-		binding, err = m.createBranchSkeleton(ctx, project, branchRoot, next, jobIDForBranch(branchRoot))
+		binding, err = m.createBranchSkeleton(ctx, project, branchRoot, next, BranchName(branchRoot))
 		if err != nil {
 			return SandboxLayout{}, err
 		}

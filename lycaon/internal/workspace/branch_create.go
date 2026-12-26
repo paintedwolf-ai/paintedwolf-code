@@ -361,6 +361,10 @@ func (m *Manager) createBranchSkeleton(
 	meta JobMeta,
 	jobID string,
 ) (*Binding, error) {
+	layout, err := layoutFromJobMeta(meta)
+	if err != nil {
+		return nil, err
+	}
 	if err := m.checkFolder(ctx, branchRoot); err != nil {
 		return nil, err
 	}
@@ -384,7 +388,7 @@ func (m *Manager) createBranchSkeleton(
 	if err := project.Mkdir(name, 0o750); err != nil {
 		return nil, classifyProvisionError(err)
 	}
-	if err := createBranchDirectories(project, name, meta.Roots); err != nil {
+	if err := createBranchDirectories(project, name, layout.Roots); err != nil {
 		return nil, errors.Join(classifyProvisionError(err), project.RemoveAll(name))
 	}
 	if err := project.Mkdir(metaName, 0o700); err != nil {

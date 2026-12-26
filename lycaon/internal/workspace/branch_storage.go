@@ -45,7 +45,7 @@ func (s branchStorage) checkStorage(ctx context.Context) (*recovery.WorkingProof
 			roots = append(roots, layeredfs.RootSpec{ID: source.ID, Label: source.Label, TrunkPath: source.Path, IsPrimary: source.IsPrimary})
 		}
 	}
-	proof, err := s.coord.ProveWorkerRelease(ctx, jobIDForBranch(root), roots)
+	proof, err := s.coord.ProveWorkerRelease(ctx, BranchName(root), roots)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
@@ -88,7 +88,7 @@ func verifyMountStorage(root string, meta JobMeta, proof *recovery.WorkingProof)
 }
 
 func verifyMountTargets(root string, meta JobMeta) error {
-	if err := refuseMountedProject(project, BranchName(root)); err != nil {
+	if err := RefuseMountedBranch(root); err != nil {
 		return err
 	}
 	layout, err := layoutFromJobMeta(meta)
@@ -140,7 +140,7 @@ func (m *Manager) PrepareFolderRelease(ctx context.Context, binding *Binding) (F
 	if err := m.settleBranchRuntime(ctx, root, binding, nil); err != nil {
 		return FolderRelease{}, &SettlementError{Err: err}
 	}
-	if err := refuseMountedProject(project, BranchName(root)); err != nil {
+	if err := RefuseMountedBranch(root); err != nil {
 		return FolderRelease{}, &SettlementError{Err: err}
 	}
 	if m.branchRoot == "" {
