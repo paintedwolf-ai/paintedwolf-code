@@ -321,12 +321,25 @@ func publishWithPrivateGit(ctx context.Context, view *branchLayeredView, checkpo
 	})
 }
 
-func checkpointManifestExists(storeDir, checkpointID string) bool {
-	if strings.TrimSpace(storeDir) == "" || strings.TrimSpace(checkpointID) == "" {
-		return false
+// A recorded store may be gone after a restore. Only a missing publication
+// permits looking in the store the host now owns.
+func locatePublication(meta JobMeta, owner string) (string, error) {
+	for _, dir := range []string{meta.CheckpointStoreDir, owner} {
+		if dir == "" {
+			continue
+		}
+		_, err := checkpoint.LoadStoredManifest(dir, meta.LastPublishedCheckpointID)
+		if err == nil {
+			return dir, nil
+		}
+		if !errors.Is(err, checkpoint.ErrCheckpointNotFound) {
+			return "", fmt.Errorf("%w: %w", recovery.ErrIncompleteCheckpoint, err)
+		}
+		if dir == owner {
+			break
+		}
 	}
-	info, err := os.Stat(filepath.Join(storeDir, "checkpoints", checkpointID, "manifest.json"))
-	return err == nil && info.Mode().IsRegular()
+	return "", nil
 }
 
 // branchCheckpointStoreDir names the recorded store, or the one beside

@@ -451,7 +451,7 @@ func TestDamageToOneWorkerLeavesTheOthersTheirRecovery(t *testing.T) {
 					}
 					continue
 				}
-				if !ok || id == checkpointID || !checkpointManifestExists(storeDir, id) {
+				if _, err := checkpoint.LoadStoredManifest(storeDir, id); !ok || id == checkpointID || err != nil {
 					t.Errorf("%s has no checkpoint after the start: %q", job, id)
 				}
 			}

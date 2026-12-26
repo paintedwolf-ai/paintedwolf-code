@@ -43,7 +43,17 @@ func NewStore(rootDir string) (*Store, error) {
 	if strings.TrimSpace(rootDir) == "" {
 		return nil, fmt.Errorf("checkpoint: rootDir is required")
 	}
-	s := &Store{
+	s := storeAt(rootDir)
+	for _, d := range []string{s.rootDir, s.blobsDir, s.checkpointsDir, s.removingDir, s.retentionDir, s.promotionsDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return nil, fmt.Errorf("checkpoint: mkdir %s: %w", d, err)
+		}
+	}
+	return s, nil
+}
+
+func storeAt(rootDir string) *Store {
+	return &Store{
 		rootDir:        rootDir,
 		blobsDir:       filepath.Join(rootDir, "blobs"),
 		checkpointsDir: filepath.Join(rootDir, "checkpoints"),
@@ -51,12 +61,6 @@ func NewStore(rootDir string) (*Store, error) {
 		retentionDir:   filepath.Join(rootDir, "retention"),
 		promotionsDir:  filepath.Join(rootDir, "promotions"),
 	}
-	for _, d := range []string{s.rootDir, s.blobsDir, s.checkpointsDir, s.removingDir, s.retentionDir, s.promotionsDir} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			return nil, fmt.Errorf("checkpoint: mkdir %s: %w", d, err)
-		}
-	}
-	return s, nil
 }
 
 // RootDir returns the store's root directory path.
