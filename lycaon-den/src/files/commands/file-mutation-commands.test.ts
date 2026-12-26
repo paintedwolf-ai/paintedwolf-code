@@ -40,6 +40,14 @@ function dirtyFile(path: string) {
 
 function fixture() {
   const deleteProjectSource = vi.fn(async () => {});
+  const copyProjectSource = vi.fn(async (_pid: string, req: { root_id: string; to: string }) => ({
+    root_id: req.root_id,
+    path: req.to,
+  }));
+  const renameProjectSource = vi.fn(async (_pid: string, req: { root_id: string; to: string }) => ({
+    root_id: req.root_id,
+    path: req.to,
+  }));
   const retrySourceOperation = vi.fn(async () => {});
   const confirmChange = vi.fn();
   const noteLifecycleChange = vi.fn();
@@ -54,7 +62,7 @@ function fixture() {
       saveable: () => true, setSaveError: vi.fn(),
     });
     confirmations.observeDeleteGuard();
-    const client = stubClient({ deleteProjectSource, retrySourceOperation });
+    const client = stubClient({ deleteProjectSource, copyProjectSource, renameProjectSource, retrySourceOperation });
     const mutations = createFileMutationCommands({
       projectId: () => project, client: () => client, sourceSessionId: () => "chat",
       directoryEntries: () => [], noteLifecycleChange, reportHistoryFailure: vi.fn(),
@@ -70,7 +78,7 @@ function fixture() {
   });
   models.mutations.setTrashConfirm(selection);
   flush();
-  return { ...models, deleteProjectSource, retrySourceOperation, confirmChange, noteLifecycleChange };
+  return { ...models, deleteProjectSource, copyProjectSource, renameProjectSource, retrySourceOperation, confirmChange, noteLifecycleChange };
 }
 
 afterEach(resetProjectFilesForTests);
@@ -141,4 +149,24 @@ it("retries the exact failed operation and keeps the host explanation until then
   expect(f.retrySourceOperation).toHaveBeenCalledExactlyOnceWith(project, selection.operationId);
   expect(f.confirmChange).toHaveBeenCalledOnce();
   expect(f.mutations.trashConfirm()).toBeNull();
+});
+
+it("preserves exact edge-space paths and quotes them in lifecycle notes", async () => {
+  const f = fixture();
+  await f.mutations.duplicateEntry(root, " z", false);
+  expect(f.noteLifecycleChange).toHaveBeenLastCalledWith("Duplicated “ z copy”");
+
+  await f.mutations.commitRename(root, " z", " ", false);
+  expect(f.noteLifecycleChange).toHaveBeenLastCalledWith("Renamed to “ ”");
+
+  await f.mutations.commitRename(root, " ", "sub/ ", false);
+  expect(f.noteLifecycleChange).toHaveBeenLastCalledWith("Moved “ ”");
+
+  await f.mutations.onMovePath(root, " z", "sub", false);
+  expect(f.noteLifecycleChange).toHaveBeenLastCalledWith("Moved “ z”");
+
+  f.mutations.setMoveSource({ rootId: root, path: " z", isDir: false });
+  flush();
+  await f.mutations.runMoveSource("sub");
+  expect(f.noteLifecycleChange).toHaveBeenLastCalledWith("Moved “ z”");
 });
