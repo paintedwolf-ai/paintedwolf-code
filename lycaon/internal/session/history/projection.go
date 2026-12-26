@@ -96,17 +96,33 @@ func (m *Service) applyView(ctx context.Context, sess *api.Session, history []ap
 	return m.applyViewWithSnapshot(ctx, sess, history, view, true, preview)
 }
 
+type appliedViewResult struct {
+	messages []api.Message
+	view     *store.CompactionView
+	tail     cutoffMark
+	tailDim  string
+	work     cutoffMark
+	workDim  string
+}
+
 func (m *Service) applyViewWithSnapshot(ctx context.Context, sess *api.Session, history []api.Message, view *store.CompactionView, viewCurrent, preview bool) []api.Message {
-	if m == nil || sess == nil || view == nil || !viewCurrent || view.Generation < sess.CompactionGeneration {
+	if !viewCurrent {
 		return history
+	}
+	return m.applyViewForRequest(ctx, sess, history, view, preview).messages
+}
+
+func (m *Service) applyViewForRequest(ctx context.Context, sess *api.Session, history []api.Message, view *store.CompactionView, preview bool) appliedViewResult {
+	if m == nil || sess == nil || view == nil || view.Generation < sess.CompactionGeneration {
+		return appliedViewResult{messages: history}
 	}
 	origGen := sess.CompactionGeneration
 	if !preview {
 		sess.CompactionGeneration = view.Generation
 	}
 	cfg := m.compactionConfig(ctx, sess)
-	if restored, ok := m.applyRestoredReceiverView(ctx, sess, view, history, cfg, preview); ok {
-		return restored
+	if restored, tailMark, tailDim, ok := m.applyRestoredReceiverView(ctx, sess, view, history, cfg, preview); ok {
+		return appliedViewResult{messages: restored, view: view, tail: tailMark, tailDim: tailDim}
 	}
 	recall := effectiveRecallAvailable(ctx, m.recallAvailable, sess)
 	continuationText := ""
@@ -119,26 +135,28 @@ func (m *Service) applyViewWithSnapshot(ctx context.Context, sess *api.Session, 
 			if !preview {
 				sess.CompactionGeneration = origGen
 			}
-			return history
+			return appliedViewResult{messages: history}
 		}
 		continuationText = text
 	}
 	key := m.cutoffKey(ctx, sess, cfg, view)
 	alloc := activeTurnAllocation(cfg)
 	var workStart int64
+	var workMark cutoffMark
+	var workDim string
 	if preview {
-		workStart = m.cutoffs.peekWorkingSet(key, sess.ID, history, alloc)
+		workStart, workMark, workDim = m.cutoffs.peekWorkingSetMark(key, sess.ID, history, alloc)
 	} else {
-		workStart = m.cutoffs.holdWorkingSet(key, sess.ID, history, alloc)
+		workStart, workMark, workDim, _ = m.cutoffs.holdWorkingSetMark(key, sess.ID, history, alloc)
 	}
 	out, err := spliceView(ctx, history, view, continuationText, workStart, m.recallAvailable != nil && m.recallAvailable(ctx, sess))
 	if err != nil {
 		if !preview {
 			sess.CompactionGeneration = origGen
 		}
-		return history
+		return appliedViewResult{messages: history}
 	}
-	return out
+	return appliedViewResult{messages: out, view: view, work: workMark, workDim: workDim}
 }
 
 // spliceView composes the persisted view with canonical rows beyond its

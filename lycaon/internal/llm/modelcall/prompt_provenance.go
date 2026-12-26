@@ -313,6 +313,7 @@ type HistoryOmissionInterval struct {
 type PromptProvenance struct {
 	ToolSelection ToolSelection
 	Standing      StandingState
+	History       HistoryCutState
 	Sources       []PromptSourceEntry
 	Receipts      []PromptChangeReceipt
 	WireBlocks    []WireBlockProvenance
@@ -337,6 +338,7 @@ func (p *PromptProvenance) Clone() *PromptProvenance {
 		Sources:        slices.Clone(p.Sources),
 		ToolSelection:  maps.Clone(p.ToolSelection),
 		Standing:       p.Standing.Clone(),
+		History:        p.History.Clone(),
 		Receipts:       slices.Clone(p.Receipts),
 		WireBlocks:     cloneWireBlocks(p.WireBlocks),
 		Omissions:      slices.Clone(p.Omissions),
