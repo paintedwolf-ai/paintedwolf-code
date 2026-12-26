@@ -75,6 +75,11 @@ func TestCopiedIndexPreservesBothVersionsOfAFile(t *testing.T) {
 			testutil.FailErr(t, "prepare copy", err)
 			defer func() { _, _ = adapter.Release(t.Context(), view.ViewID) }()
 			seed := view.SeededGitRepos["repo:."]
+			copied, err := os.Stat(filepath.Join(seed.PrivateMetaDir, "index"))
+			testutil.FailErr(t, "stat copied index", err)
+			if !copied.ModTime().Equal(later) {
+				t.Fatalf("copied index time = %v, source = %v", copied.ModTime(), later)
+			}
 			testutil.FailErr(t, "adopt copy", mgr.AdoptMaterializedView(t.Context(), privategit.MaterializedViewBinding{
 				ViewID: view.ViewID, WorkerID: "worker", RootID: "repo", TrunkDir: trunk,
 				WorktreeDir: view.PrimaryWorkPath, Core: view.Core,
@@ -86,14 +91,9 @@ func TestCopiedIndexPreservesBothVersionsOfAFile(t *testing.T) {
 			reopened := reopenCopiedIndex(t, mgr, cfg, view.ViewID, trunk, root)
 			check(root)
 			testutil.FailErr(t, "stage worker version", os.WriteFile(filepath.Join(root, "file"), []byte("work"), 0o644))
-			before := later.Add(time.Second)
-			target := filepath.Join(root, "file")
-			testutil.FailErr(t, "set worker version time", os.Chtimes(target, before, before))
 			git(root, "add", "file")
-			after := before.Add(time.Second / 2)
-			testutil.FailErr(t, "write worker edit", os.WriteFile(target+".new", []byte("more"), 0o644))
-			testutil.FailErr(t, "set worker edit time", os.Chtimes(target+".new", after, after))
-			testutil.FailErr(t, "replace worker file", os.Rename(target+".new", target))
+			target := filepath.Join(root, "file")
+			testutil.FailErr(t, "write worker edit", os.WriteFile(target, []byte("more"), 0o644))
 			if staged, status := git(root, "show", ":file"), git(root, "status", "--porcelain"); staged != "work" || status != "MM file\n" {
 				t.Fatalf("worker staged %q, status %q", staged, status)
 			}
@@ -128,4 +128,22 @@ func reopenCopiedIndex(t *testing.T, mgr *privategit.Manager, cfg privategit.Man
 		t.Fatal("reopening changed the staged index or HEAD")
 	}
 	return reopened
+}
+
+func TestCopiedSplitIndexKeepsTheStagedBlob(t *testing.T) {
+	trunk := t.TempDir()
+	file := filepath.Join(trunk, "file")
+	testutil.FailErr(t, "write original", os.WriteFile(file, []byte("base"), 0o644))
+	gittest.InitCommit(t, trunk, "base")
+	testutil.FailErr(t, "write staged version", os.WriteFile(file, []byte("next"), 0o644))
+	gittest.Run(t, trunk, "add", "file")
+	gittest.Run(t, trunk, "update-index", "--split-index")
+	testutil.FailErr(t, "write replacement", os.WriteFile(file, []byte("edit"), 0o644))
+	gitDir := filepath.Join(trunk, ".git")
+	stage := filepath.Join(t.TempDir(), ".git")
+	_, err := populateSanitizedPrivateGitMetadata(gitDir, gitDir, stage)
+	testutil.FailErr(t, "copy split index", err)
+	if got, want := gittest.Run(t, filepath.Dir(stage), "ls-files", "--stage"), gittest.Run(t, trunk, "ls-files", "--stage"); got != want {
+		t.Fatalf("staged entries in copy = %q, source = %q", got, want)
+	}
 }

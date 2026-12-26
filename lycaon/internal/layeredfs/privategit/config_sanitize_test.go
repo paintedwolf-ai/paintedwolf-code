@@ -166,7 +166,7 @@ func TestSanitizeGitConfigKeepsOnlyAllowlistedKeys(t *testing.T) {
 				t.Fatal("no documented key is allowlisted")
 			}
 			want = append(want, base...)
-			sanitized, err := SanitizeGitConfig([]byte(source.String()))
+			sanitized, err := SanitizeGitConfig([]byte(source.String()), CopiedWorktree)
 			testutil.FailErr(t, "sanitize", err)
 			if got := gitListConfig(t, string(sanitized)); !slices.Equal(got, want) {
 				t.Fatalf("sanitized config reads as\n%v\nwant\n%v", got, want)
@@ -234,7 +234,7 @@ func TestSanitizeGitConfigRefusesWhatGitRefuses(t *testing.T) {
 		if _, ok := gitReadConfig(t, text); ok {
 			t.Fatalf("git accepts %q", text)
 		}
-		if _, err := SanitizeGitConfig([]byte(text)); err == nil {
+		if _, err := SanitizeGitConfig([]byte(text), CopiedWorktree); err == nil {
 			t.Fatalf("sanitizer accepted %q, which git refuses", text)
 		}
 	}
@@ -265,7 +265,7 @@ func TestSanitizeGitConfigReadsEveryByteAsGitDoes(t *testing.T) {
 			for b := 1; b < 256; b++ {
 				source := text(string([]byte{byte(b)}))
 				read, gitAccepts := gitReadConfig(t, source)
-				sanitized, err := SanitizeGitConfig([]byte(source))
+				sanitized, err := SanitizeGitConfig([]byte(source), CopiedWorktree)
 				if !gitAccepts {
 					if err == nil {
 						t.Fatalf("byte %#x: sanitizer accepted %q, which git refuses", b, source)

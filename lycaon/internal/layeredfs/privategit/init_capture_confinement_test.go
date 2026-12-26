@@ -48,7 +48,7 @@ func TestCaptureMetadataThroughHeldRootsLinkedWorktree(t *testing.T) {
 	layout := seedMinimalGitLayout(t, true)
 	stageDir := t.TempDir()
 
-	digests, hasLock, err := copyAndDigestCapturedMetadataToStage(layout, stageDir)
+	digests, hasLock, err := copyAndDigestCapturedMetadataToStage(layout, stageDir, MountedWorktree)
 	testutil.FailErr(t, "capture linked worktree metadata", err)
 	if hasLock {
 		t.Fatal("unexpected lock detected")
@@ -70,7 +70,7 @@ func TestCaptureMetadataRejectsSymlinksAndHookRace(t *testing.T) {
 	t.Run("symlink in refs", func(t *testing.T) {
 		layout := seedMinimalGitLayout(t, false)
 		testutil.FailErr(t, "symlink ref", os.Symlink(outside, filepath.Join(layout.commonDir, "refs", "heads", "evil")))
-		if _, _, err := copyAndDigestCapturedMetadataToStage(layout, t.TempDir()); !errors.Is(err, ErrUnauthorizedGitTarget) {
+		if _, _, err := copyAndDigestCapturedMetadataToStage(layout, t.TempDir(), MountedWorktree); !errors.Is(err, ErrUnauthorizedGitTarget) {
 			t.Fatalf("err = %v, want ErrUnauthorizedGitTarget", err)
 		}
 	})
@@ -78,7 +78,7 @@ func TestCaptureMetadataRejectsSymlinksAndHookRace(t *testing.T) {
 	t.Run("symlink in logs", func(t *testing.T) {
 		layout := seedMinimalGitLayout(t, false)
 		testutil.FailErr(t, "symlink log", os.Symlink(outside, filepath.Join(layout.commonDir, "logs", "evil")))
-		if _, _, err := copyAndDigestCapturedMetadataToStage(layout, t.TempDir()); !errors.Is(err, ErrUnauthorizedGitTarget) {
+		if _, _, err := copyAndDigestCapturedMetadataToStage(layout, t.TempDir(), MountedWorktree); !errors.Is(err, ErrUnauthorizedGitTarget) {
 			t.Fatalf("err = %v, want ErrUnauthorizedGitTarget", err)
 		}
 	})
@@ -88,7 +88,7 @@ func TestCaptureMetadataRejectsSymlinksAndHookRace(t *testing.T) {
 		stageDir := filepath.Join(t.TempDir(), "stage")
 		testutil.FailErr(t, "mkdir stage", os.MkdirAll(stageDir, 0o755))
 
-		ok, err := tryCaptureSourceMetadataOnce(layout, stageDir, 1, func(string, int) {
+		ok, err := tryCaptureSourceMetadataOnce(layout, stageDir, MountedWorktree, 1, func(string, int) {
 			headPath := filepath.Join(layout.gitDir, "HEAD")
 			_ = os.Remove(headPath)
 			_ = os.Symlink(outside, headPath)
