@@ -88,7 +88,7 @@ func TestCaptureMetadataRejectsSymlinksAndHookRace(t *testing.T) {
 		stageDir := filepath.Join(t.TempDir(), "stage")
 		testutil.FailErr(t, "mkdir stage", os.MkdirAll(stageDir, 0o755))
 
-		ok, err := tryCaptureSourceMetadataOnce(layout, stageDir, MountedWorktree, requireComplete, 1, func(string, int) {
+		ok, err := tryCaptureSourceMetadataOnce(t.Context(), layout, stageDir, MountedWorktree, requireComplete, 1, func(string, int) {
 			headPath := filepath.Join(layout.gitDir, "HEAD")
 			_ = os.Remove(headPath)
 			_ = os.Symlink(outside, headPath)
@@ -299,11 +299,40 @@ func TestChangingStashCannotProveRelease(t *testing.T) {
 	layout := seedMinimalGitLayout(t, false)
 	stash := filepath.Join(layout.commonDir, "logs", "refs", "stash")
 	testutil.FailErr(t, "seed stash history", os.WriteFile(stash, []byte("old\n"), 0o600))
-	ok, err := tryCaptureSourceMetadataOnce(layout, t.TempDir(), CopiedWorktree, requireComplete, 0, func(string, int) {
+	ok, err := tryCaptureSourceMetadataOnce(t.Context(), layout, t.TempDir(), CopiedWorktree, requireComplete, 0, func(string, int) {
 		testutil.FailErr(t, "replace history", os.WriteFile(stash, []byte("new\n"), 0o600))
 	})
 	testutil.FailErr(t, "inspect stash", err)
 	if ok {
 		t.Fatal("accepted repository while its stash history changed")
+	}
+}
+
+func TestIndexDisappearsDuringConfirmation(t *testing.T) {
+	for _, use := range []string{"mount", "release"} {
+		t.Run(use, func(t *testing.T) {
+			layout := seedMinimalGitLayout(t, false)
+			index := filepath.Join(layout.gitDir, "index")
+			testutil.FailErr(t, "seed index", os.WriteFile(index, []byte("first"), 0o600))
+			ctx := WithIndexCaptureHooks(t.Context(), func() error { return os.Remove(index) }, nil, nil)
+			if use == "release" {
+				_, err := ReadRepositoryState(ctx, layout.gitDir, layout.commonDir, false)
+				if !errors.Is(err, ErrUnstableRepository) {
+					t.Fatalf("release with disappearing index: %v", err)
+				}
+				return
+			}
+			stage := t.TempDir()
+			attempts, err := captureSourceMetadata(ctx, &Manager{}, layout, stage, MountedWorktree, requireComplete)
+			if err != nil || attempts != 2 {
+				t.Fatalf("mount took %d attempts: %v", attempts, err)
+			}
+			if _, err := os.Stat(filepath.Join(stage, "index")); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("first index carried into stable capture: %v", err)
+			}
+			if body, err := os.ReadFile(filepath.Join(stage, "HEAD")); err != nil || string(body) != "ref: refs/heads/main\n" {
+				t.Fatalf("stable HEAD = %q, %v", body, err)
+			}
+		})
 	}
 }
