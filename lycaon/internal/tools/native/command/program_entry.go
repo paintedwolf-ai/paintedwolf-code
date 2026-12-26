@@ -155,7 +155,7 @@ type programRun struct {
 	parentReceipt string
 	source        string
 	// cwd is the working directory argument the call named, if any.
-	cwd string
+	cwd            string
 	sourcesMu      sync.RWMutex
 	sources        map[string]string
 	catalog        toolcontract.LanguageCatalog

@@ -137,7 +137,6 @@ func (e *evaluation) resume(ctx context.Context, root *frame, plan commandsurfac
 // planResume writes the command that continues the program from the root
 // command it is at, or why there is none. The program must not be running.
 func (e *evaluation) planResume(ctx context.Context, root *frame, plan commandsurface.ProgramSnapshot, held []*heldWords) ResumePlan {
-	//nolint:contextcheck // An interrupted program still states how to continue.
 	parts, jobs, gap := e.resumeParts(context.WithoutCancel(ctx), root, plan, held)
 	if gap != "" {
 		return ResumePlan{Unavailable: gap}
