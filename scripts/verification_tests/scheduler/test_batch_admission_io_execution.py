@@ -1116,8 +1116,10 @@ class BatchAdmissionIoTests(unittest.TestCase):
                 "plan": {"names": ["comments:check"], "stages": [{"kind": "task", "name": "comments:check"}]},
             }
             req_cap_b = {**req_cap_a, "ticket": "00000000000000000002-req-b", "compatibility": "c-b"}
+            from verification_lifecycle.admission import memory_context
+            status_mem_ctx = memory_context(memory=mem_64, dedicated=False)
             with patch.object(batch, "read_io_state", return_value=pressured), \
-                    patch.object(batch, "memory_context", return_value={"enforced": False, "total_mib": 64 * MIB_PER_GIB}):
+                    patch.object(batch, "memory_context", return_value=status_mem_ctx):
                 with patch.object(self.queue, "status", return_value={
                     "paused": None, "capacity": {"workers": 12},
                     "runs": [req_cap_a], "operations": [running_den_b],
