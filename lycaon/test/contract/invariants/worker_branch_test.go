@@ -71,7 +71,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 )
-func releaseBranch(q *db.Queries) { workerrecords.ReleaseBranchReference(q) }
+func releaseVerifiedBranch(q *db.Queries) { workerrecords.ReleaseBranchReference(q) }
 func releaseRetiredPreparation(q *db.Queries) { workerrecords.ReleaseBranchReference(q) }
 `,
 	}

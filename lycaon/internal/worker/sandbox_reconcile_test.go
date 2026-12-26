@@ -161,7 +161,8 @@ func TestRejectClearedWorker(t *testing.T) {
 				t.Helper()
 				b := NewSQLServices(f.db, 1).Queue.Branches
 				b.SetWorkerWorkspaceManager(f.manager)
-				testutil.FailErr(t, "resume releases", b.ReleaseDisposedBranches(ctx))
+				_, releaseErr := b.ReleaseDisposedBranches(ctx)
+				testutil.FailErr(t, "resume releases", releaseErr)
 				names, err := workerrecords.New(f.db).ReferencedBranchNames(ctx)
 				testutil.FailErr(t, "read owners", err)
 				if _, ok := names[task.ID]; ok != wantOwner {
@@ -222,7 +223,8 @@ func TestResumeDisposedBranchesAfterUnreadableJob(t *testing.T) {
 	if _, _, err := q.reads.ReadTask(ctx, bad.ID); err == nil {
 		t.Fatal("damaged job could still be read")
 	}
-	testutil.FailErr(t, "resume cleanup", q.Branches.ReleaseDisposedBranches(ctx))
+	_, releaseErr := q.Branches.ReleaseDisposedBranches(ctx)
+	testutil.FailErr(t, "resume cleanup", releaseErr)
 	names, err := workerrecords.New(f.db).ReferencedBranchNames(ctx)
 	testutil.FailErr(t, "remaining references", err)
 	if _, ok := names[bad.ID]; !ok || len(names) != 1 {

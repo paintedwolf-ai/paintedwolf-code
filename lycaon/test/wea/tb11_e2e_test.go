@@ -102,7 +102,7 @@ func (s *stubMergeStore) CommitPromotion(context.Context, string, string, worker
 	s.commits++
 	return nil
 }
-func (s *stubMergeStore) ReleaseDisposedBranch(context.Context, string, func(string) error) error {
+func (s *stubMergeStore) ReleaseDisposedBranch(context.Context, string, worker.WorkerWorkspaceManager) error {
 	return nil
 }
 

@@ -297,7 +297,7 @@ func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.Wo
 		return
 	}
 	cleanup := context.WithoutCancel(ctx)
-	err := b.store.releaseBranch(cleanup, task.ID, true, removeWorkerFolder(cleanup, ws, task.ID))
+	_, err := b.store.releaseBranch(cleanup, task.ID, true, ws)
 	if err != nil {
 		workerWorkspaceLog.Warn("worker workspace left in custody", "job_id", task.ID, "error", err)
 	}

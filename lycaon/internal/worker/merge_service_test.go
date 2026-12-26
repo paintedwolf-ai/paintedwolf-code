@@ -124,7 +124,7 @@ func (s *mergeStoreStub) CommitPromotion(ctx context.Context, _ string, _ string
 	return nil
 }
 
-func (s *mergeStoreStub) ReleaseDisposedBranch(context.Context, string, func(string) error) error {
+func (s *mergeStoreStub) ReleaseDisposedBranch(context.Context, string, worker.WorkerWorkspaceManager) error {
 	s.cleared = true
 	return nil
 }
