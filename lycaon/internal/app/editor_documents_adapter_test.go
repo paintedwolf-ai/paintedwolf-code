@@ -303,7 +303,8 @@ func TestBinaryReplacementWhileReviewOpenDoesNotReportOldBaseSHA(t *testing.T) {
 	if strings.Contains(conflictErr.Conflict.ActualRevision, oldSHA) {
 		t.Fatalf("ActualRevision %q must not name old BaseSHA256 %q as present disk state", conflictErr.Conflict.ActualRevision, oldSHA)
 	}
-	wantActual := "doc=" + opened.ID + "|rev=" + strconv.FormatInt(opened.Revision, 10)
+	wantRev := opened.Revision + 1
+	wantActual := "doc=" + opened.ID + "|rev=" + strconv.FormatInt(wantRev, 10)
 	if conflictErr.Conflict.ActualRevision != wantActual {
 		t.Fatalf("ActualRevision = %q, want %q", conflictErr.Conflict.ActualRevision, wantActual)
 	}
@@ -319,7 +320,7 @@ func TestBinaryReplacementWhileReviewOpenDoesNotReportOldBaseSHA(t *testing.T) {
 	if !errors.As(err, &fileChanged) {
 		t.Fatalf("ApplyAgentEdit = %v, want *tools.EditorFileChanged", err)
 	}
-	if fileChanged.DiskSHA256 != "" || fileChanged.DiskAbsent || fileChanged.CurrentRevision != opened.Revision {
-		t.Fatalf("fileChanged = %+v, want empty DiskSHA256, DiskAbsent=false, CurrentRevision=%d", fileChanged, opened.Revision)
+	if fileChanged.DiskSHA256 != "" || fileChanged.DiskAbsent || fileChanged.CurrentRevision != wantRev {
+		t.Fatalf("fileChanged = %+v, want empty DiskSHA256, DiskAbsent=false, CurrentRevision=%d", fileChanged, wantRev)
 	}
 }
