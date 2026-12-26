@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -161,7 +160,7 @@ func ownerFailureFromError(err error, tool string, contract toolcontract.Contrac
 		ownerRef = strings.TrimSpace(contract.Owner)
 	}
 	if errors.Is(err, context.Canceled) {
-		retryable := !ownerInvoked || contract.Recovery() == toolcontract.RecoveryNone
+		retryable := toolcontract.InterruptedRetryable(contract.Recovery(), ownerInvoked)
 		return &api.InvocationFailure{Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted", Retryable: retryable, OwnerRef: ownerRef}, policycode.ToolOwnerInterrupted
 	}
 	if reject := toolrejection.AsToolReject(err); reject != nil {
@@ -289,7 +288,6 @@ func (l *toolInvocations) executeToolCall(
 		return toolInvocation{content: err.Error(), facts: guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(policycode.ToolOwnerFailed)}
 	}
 	// Open the ledger row before any pre-invoke outcome.
-	invocationID := uuid.NewString()
 	var receipt *api.InvocationReceipt
 	if l.Deps.Invocations == nil {
 		warnLedgerUnwired()
@@ -302,7 +300,6 @@ func (l *toolInvocations) executeToolCall(
 		if err != nil {
 			return toolInvocation{content: err.Error(), facts: guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(policycode.ToolOwnerFailed)}
 		}
-		invocationID = receipt.ID
 	}
 	schema := def.Meta.ArgsSchema
 	if offered, ok := toolCtx.Turn.TurnOfferedToolSchemas[tc.Name]; ok {
@@ -318,7 +315,7 @@ func (l *toolInvocations) executeToolCall(
 				interrupted.receipt, interrupted.contract = receipt, def.Contract
 				interrupted.failure = &api.InvocationFailure{
 					Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted",
-					Retryable: true, OwnerRef: strings.TrimSpace(def.Contract.Owner),
+					Retryable: toolcontract.InterruptedRetryable(def.Contract.Recovery(), false), OwnerRef: strings.TrimSpace(def.Contract.Owner),
 				}
 				interrupted.facts = interrupted.facts.WithFeedback(policycode.ToolOwnerInterrupted, nil, nil)
 				return interrupted
@@ -339,20 +336,10 @@ func (l *toolInvocations) executeToolCall(
 			}
 		}
 	}
-	toolCtx.Invocation = tools.Invocation{
-		ID: invocationID, ProjectID: sess.ProjectID, SessionID: sessionID,
-		MessageID: assistantMessageID, ToolCallID: tc.ID, ToolName: tc.Name,
-		ArgsDigest: argsDigest, ContractDigest: def.Contract.Digest(), Contract: def.Contract,
-	}
-	if receipt != nil && l.Deps.Invocations != nil {
-		receiptID := receipt.ID
-		toolCtx.Invocation.BeforeOwnerStart = func(runCtx context.Context) error {
-			if runCtx.Err() != nil {
-				return runCtx.Err()
-			}
-			return l.Deps.Invocations.MarkStarted(context.WithoutCancel(runCtx), receiptID)
-		}
-	}
+	toolCtx.Invocation = tools.RecordedInvocation(
+		receipt, l.Deps.Invocations,
+		sess.ProjectID, sessionID, assistantMessageID, tc.ID, tc.Name, argsDigest, def.Contract,
+	)
 	activity := l.Projection.beginActivity(ctx, sess, sessionID, api.ActivityKindRunningTool, tc.Name, tc.ID)
 	defer activity.finish()
 	toolCtx.Effects.ReportProgress = activity.report

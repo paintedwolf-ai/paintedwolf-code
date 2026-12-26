@@ -1,13 +1,16 @@
 package invocation_test
 
 import (
+	"database/sql"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
-	"testing"
 )
 
 func TestSQLRecorderRejectsNilDatabase(t *testing.T) {
@@ -277,6 +280,61 @@ func TestSQLRecorderInterruptsByStartStateAndRecoveryPolicy(t *testing.T) {
 						if count != 0 || got.Status != api.InvocationStatusCompleted || !got.OwnerStarted || !got.WasInvoked() || got.Failure != nil {
 							t.Fatalf("after_work receipt = %+v (count=%d)", got, count)
 						}
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestSQLInterruptRetryableMatchesContractAcrossEveryPolicyAndStartState(t *testing.T) {
+	for _, scope := range []string{"global", "session"} {
+		for _, policy := range toolcontract.AllRecoveryPolicyValues() {
+			for _, ownerStarted := range []bool{false, true} {
+				name := scope + "/" + string(policy) + "/started="
+				if ownerStarted {
+					name += "true"
+				} else {
+					name += "false"
+				}
+				t.Run(name, func(t *testing.T) {
+					database := testdbfixture.Open(t, "store.db")
+					testdbseed.InsertSession(t, database, "session-1", testdbseed.DefaultProjectID)
+					q := db.New(database)
+					id := "rcpt-" + scope + "-" + string(policy)
+					startedInt := int64(0)
+					invoked := sql.NullInt64{Int64: 0, Valid: true}
+					if ownerStarted {
+						startedInt = 1
+						invoked = sql.NullInt64{}
+					}
+					_, err := database.ExecContext(t.Context(), `
+						INSERT INTO invocation_receipts (
+							id, project_id, session_id, tool_call_id, tool_name, contract_digest, args_digest,
+							owner, lifecycle, reversibility, evidence_policy, recovery_policy,
+							status, owner_started, invoked, started_at
+						) VALUES (?, ?, ?, 'tc-1', 'write', 'cd', 'ad', 'filesystem', 'effect_attempt', 'reversible', 'attempt', ?, 'running', ?, ?, '2026-01-01T00:00:00Z')`,
+						id, testdbseed.DefaultProjectID, "session-1", string(policy), startedInt, invoked)
+					testutil.FailErr(t, "seed running receipt", err)
+
+					settledAt := sql.NullString{String: "2026-01-01T00:01:00Z", Valid: true}
+					var count int64
+					if scope == "global" {
+						count, err = q.InterruptRunningInvocationReceipts(t.Context(), settledAt)
+					} else {
+						count, err = q.InterruptRunningSessionInvocationReceipts(t.Context(), db.InterruptRunningSessionInvocationReceiptsParams{
+							SettledAt: settledAt, SessionID: "session-1",
+						})
+					}
+					testutil.FailErr(t, "interrupt running receipts", err)
+					if count != 1 {
+						t.Fatalf("interrupted count = %d, want 1", count)
+					}
+					row, err := q.GetInvocationReceipt(t.Context(), id)
+					testutil.FailErr(t, "read interrupted receipt", err)
+					want := toolcontract.InterruptedRetryable(policy, ownerStarted)
+					if (row.FailureRetryable == 1) != want {
+						t.Fatalf("SQL failure_retryable = %d, want %v (policy=%s ownerStarted=%v)", row.FailureRetryable, want, policy, ownerStarted)
 					}
 				})
 			}

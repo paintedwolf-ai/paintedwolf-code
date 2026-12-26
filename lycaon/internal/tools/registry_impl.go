@@ -341,8 +341,11 @@ func (r *DefaultRegistry) Run(ctx context.Context, name string, args map[string]
 	if tctx.Source.AskMode && !AllowedInAsk(def.Meta) {
 		return "", AskModeReject(name)
 	}
-	if tctx.Invocation.BeforeOwnerStart != nil {
-		if err := tctx.Invocation.BeforeOwnerStart(ctx); err != nil {
+	if strings.TrimSpace(tctx.Invocation.ID) != "" {
+		if tctx.Invocation.beforeOwnerStart == nil {
+			return "", fmt.Errorf("recorded tool invocation %q missing start mark", tctx.Invocation.ID)
+		}
+		if err := tctx.Invocation.beforeOwnerStart(ctx); err != nil {
 			return "", err
 		}
 	}

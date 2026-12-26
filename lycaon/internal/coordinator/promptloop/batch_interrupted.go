@@ -81,7 +81,7 @@ func (l *toolBatch) settleToolResult(
 		status = api.InvocationStatusInterrupted
 		evidenceKind = "user_stop"
 		if run.failure == nil || run.failure.Class != "interrupted" {
-			retryable := (!run.invoked && !run.invokedUnknown) || run.contract.Recovery() == toolcontract.RecoveryNone
+			retryable := toolcontract.InterruptedRetryable(run.contract.Recovery(), run.invoked || run.invokedUnknown)
 			run.failure = &api.InvocationFailure{
 				Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted",
 				Retryable: retryable, OwnerRef: invocationFailureOwner(run.contract, run.captures),

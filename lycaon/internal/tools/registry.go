@@ -641,12 +641,51 @@ type Invocation struct {
 	MessageID       string
 	ToolCallID      string
 	ToolName        string
-	ArgsDigest      string
-	ContractDigest  string
-	Contract        toolcontract.Contract
-	// BeforeOwnerStart records that execution is about to enter the tool handler.
-	// A non-nil error prevents the handler from running.
-	BeforeOwnerStart func(context.Context) error
+	ArgsDigest     string
+	ContractDigest string
+	Contract       toolcontract.Contract
+	// beforeOwnerStart records that execution is about to enter the tool handler.
+	// Populated only by RecordedInvocation; a non-nil error prevents the handler from running.
+	beforeOwnerStart func(context.Context) error
+}
+
+// StartMarker records that a begun invocation receipt is about to enter its tool handler.
+type StartMarker interface {
+	MarkStarted(ctx context.Context, id string) error
+}
+
+// RecordedInvocation binds a begun receipt to its tool invocation envelope and
+// attaches the start mark that DefaultRegistry.Run executes before the handler.
+func RecordedInvocation(
+	receipt *api.InvocationReceipt,
+	marker StartMarker,
+	projectID, sessionID, messageID, toolCallID, toolName, argsDigest string,
+	contract toolcontract.Contract,
+) Invocation {
+	inv := Invocation{
+		ProjectID:      projectID,
+		SessionID:      sessionID,
+		MessageID:      messageID,
+		ToolCallID:     toolCallID,
+		ToolName:       toolName,
+		ArgsDigest:     argsDigest,
+		ContractDigest: contract.Digest(),
+		Contract:       contract,
+	}
+	if receipt == nil {
+		return inv
+	}
+	receiptID := strings.TrimSpace(receipt.ID)
+	inv.ID = receiptID
+	if receiptID != "" && marker != nil {
+		inv.beforeOwnerStart = func(runCtx context.Context) error {
+			if runCtx.Err() != nil {
+				return runCtx.Err()
+			}
+			return marker.MarkStarted(context.WithoutCancel(runCtx), receiptID)
+		}
+	}
+	return inv
 }
 
 // Definition is one atomically published registry entry.

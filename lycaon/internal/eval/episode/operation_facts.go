@@ -121,7 +121,7 @@ func (s receiptSource) Operations(_ context.Context, receipt api.InvocationRecei
 	switch {
 	case receipt.NotInvoked():
 		op.EffectState = EffectsNone
-	case op.Settlement == Settled && receipt.Status != api.InvocationStatusInterrupted:
+	case receipt.WasInvoked():
 		op.EffectState = EffectsKnown
 	}
 	return []Operation{op}, nil
