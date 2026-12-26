@@ -240,6 +240,19 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 	if err := renameAgentEntry(ctx, d.tctx, from, to, 0, nil, nil); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
+	if info, statErr := os.Lstat(to.Abs); statErr == nil && info.IsDir() {
+		backingID, modNano, hasMod := observeBackingMeta(to.Abs)
+		return pythondocuments.PublishResult{
+			CommittedRevision: pythondocuments.DocumentRevision{
+				RootID:           req.Target.RootID,
+				Branch:           req.Target.Branch,
+				DocumentRevision: "dir:moved",
+				BackingIdentity:  backingID,
+				ModTimeUnixNano:  modNano,
+				HasModTime:       hasMod,
+			},
+		}, nil
+	}
 	f, err := fseffect.OpenRead(to.Location)
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
