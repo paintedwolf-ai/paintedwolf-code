@@ -12,11 +12,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (m *Service) RunLocked(ctx context.Context, id string, in promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
-	turn, err := m.Gate.Capture(ctx, id)
-	if err != nil {
+// RunLocked runs a prompt in the turn it was taken for. A stop that began since
+// then refuses it.
+func (m *Service) RunLocked(ctx context.Context, turn lifecycle.Turn, id string, in promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+	if !m.Gate.MayDrain(turn) {
 		lock.Unlock()
-		return nil, err
+		return nil, lifecycle.ErrStopping
 	}
 	if err := m.Workspace.CheckReady(ctx, id); err != nil {
 		lock.Unlock()

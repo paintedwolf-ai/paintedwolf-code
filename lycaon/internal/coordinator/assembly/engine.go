@@ -62,7 +62,7 @@ type BoardOrientReadyRecorder interface {
 }
 
 // WorkspaceRootsLoader supplies prompt workspace root rows for a session.
-type WorkspaceRootsLoader func(ctx context.Context, sess *api.Session) (roots []map[string]any, rootCount int, activePath string, omittedCount int)
+type WorkspaceRootsLoader func(ctx context.Context, sess *api.Session) (roots []map[string]any, rootCount int, activePath string, omittedCount int, err error)
 
 // ProjectOverlayRootPaths resolves ordered overlay root paths for prompt/rules warm.
 type ProjectOverlayRootPaths func(ctx context.Context, sess *api.Session) []string
@@ -297,7 +297,11 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 			return nil, err
 		}
 		// Stamped on the frame so every projection reads one roster.
-		frame.Roster = prompt.resolveTurnRoster(ctx, sess, frame, history, turn)
+		roster, err := prompt.resolveTurnRoster(ctx, sess, frame, history, turn)
+		if err != nil {
+			return nil, err
+		}
+		frame.Roster = roster
 		prompt.stampSessionState(ctx, sess, &frame)
 	}
 	if turnFrame != nil {

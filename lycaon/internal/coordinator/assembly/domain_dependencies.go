@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/heldcall"
@@ -31,7 +32,6 @@ type promptSurfaceDeps struct {
 	SessionView             SessionView
 	WebSearchEnabled        func() bool
 	WorkspaceRoots          WorkspaceRootsLoader
-	ProjectDatabases        func(context.Context, string, string, []map[string]any) []map[string]any
 	CoordinatorProfile      func(context.Context, string) string
 	WorkflowArchive         func(context.Context, string) string
 }
@@ -48,7 +48,8 @@ type turnContextDeps struct {
 	PeerReservations  PeerReservationSource
 	ReadMessageWindow inject.MessageWindowReader
 	Deliveries        Deliveries
-	Skills            SkillSource
+	SkillPointer      func(sessionID string) *turnload.SkillRank
+	SkillPreload      func(sessionID string) *turnload.SkillPreload
 	SynthesisEvidence SynthesisEvidenceSource
 	TurnSourceBriefs  func(ctx context.Context, sess *api.Session) map[string]inject.SourceChangeBrief
 	Workers           Workers
@@ -63,7 +64,7 @@ type promptProjection interface {
 	invalidateState()
 	loadExecutionModeState(string) surface.ExecutionModeState
 	loadedTools(*api.Session) map[string]bool
-	resolveTurnRoster(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) *inject.AgentRoster
+	resolveTurnRoster(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) (*inject.AgentRoster, error)
 	sessionCatalogView(context.Context, *api.Session) *catalogview.View
 	sessionState(context.Context, *api.Session) surface.ImplementSessionState
 	stampCurrentState(*inject.CoordinatorTurnFrame)
@@ -71,8 +72,7 @@ type promptProjection interface {
 	toolAddressable(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch, string) bool
 	turnReader(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) (prompts.Reader, error)
 	workerTurnReader(context.Context, *api.Session, inject.CoordinatorTurnFrame, *TurnAssemblyScratch) (prompts.Reader, error)
-	withWorkspaceRoots(context.Context, *api.Session, prompts.Reader, *TurnAssemblyScratch) prompts.Reader
-	workspaceRootsForTurn(context.Context, *api.Session, *TurnAssemblyScratch) ([]map[string]any, int, string, int, bool)
+	workspaceRootsForTurn(context.Context, *api.Session, *TurnAssemblyScratch) ([]map[string]any, int, string, int, bool, error)
 }
 
 func newAssemblyDomains(snapshot AssemblyDeps, cache *SessionPromptCache) (*promptSurface, *turnContextAssembler) {
@@ -92,7 +92,6 @@ func newAssemblyDomains(snapshot AssemblyDeps, cache *SessionPromptCache) (*prom
 		SessionView:             snapshot.SessionView,
 		WebSearchEnabled:        snapshot.WebSearchEnabled,
 		WorkspaceRoots:          snapshot.WorkspaceRoots,
-		ProjectDatabases:        snapshot.ProjectDatabases,
 	}
 	if workflows := snapshot.Workflows; workflows != nil {
 		surfaceDeps.CoordinatorProfile = func(ctx context.Context, sessionID string) string {
@@ -124,7 +123,8 @@ func newAssemblyDomains(snapshot AssemblyDeps, cache *SessionPromptCache) (*prom
 		PeerReservations:  snapshot.PeerReservations,
 		ReadMessageWindow: snapshot.ReadMessageWindow,
 		Deliveries:        snapshot.Deliveries,
-		Skills:            snapshot.Skills,
+		SkillPointer:      snapshot.SkillPointer,
+		SkillPreload:      snapshot.SkillPreload,
 		SynthesisEvidence: snapshot.SynthesisEvidence,
 		TurnSourceBriefs:  snapshot.TurnSourceBriefs,
 		Workers:           snapshot.Workers,

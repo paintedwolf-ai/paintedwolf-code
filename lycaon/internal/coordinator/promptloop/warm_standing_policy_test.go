@@ -210,7 +210,7 @@ func newWarmStandingHarness(t *testing.T) *warmStandingHarness {
 		Context: ContextDeps{
 			Tools:            reg,
 			Policy:           policy,
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 			LoadedTools:      ledger.Active,
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
@@ -522,7 +522,7 @@ func TestCoordinatorWarmStandingMidTurnFailoverAndTurnOpenPromotion(t *testing.T
 			Tools:            reg,
 			Policy:           policy,
 			Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 			LoadedTools:      ledger.Active,
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
@@ -669,7 +669,7 @@ func TestClosedSurfacePolicyRevocationWithdrawsStillRegisteredNonCatalogTool(t *
 		Context: ContextDeps{
 			Tools:            reg,
 			Policy:           policy,
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 			LoadedTools:      ledger.Active,
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil

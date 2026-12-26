@@ -83,17 +83,20 @@ func (e *promptSurface) mergeEffectivePromptSurfaceWithTurn(
 	}
 }
 
-func (e *promptSurface) workspaceRootsForTurn(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) ([]map[string]any, int, string, int, bool) {
+func (e *promptSurface) workspaceRootsForTurn(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) ([]map[string]any, int, string, int, bool, error) {
 	if turn != nil && turn.WorkspaceRootsLoaded {
-		return turn.WorkspaceRoots, turn.WorkspaceRootCount, turn.WorkspaceActivePath, turn.WorkspaceRootsOmittedCount, true
+		return turn.WorkspaceRoots, turn.WorkspaceRootCount, turn.WorkspaceActivePath, turn.WorkspaceRootsOmittedCount, true, nil
 	}
 	load := e.deps.WorkspaceRoots
 	if load == nil {
-		return nil, 0, "", 0, false
+		return nil, 0, "", 0, false, nil
 	}
-	roots, count, activePath, omitted := load(ctx, sess)
+	roots, count, activePath, omitted, err := load(ctx, sess)
+	if err != nil {
+		return nil, 0, "", 0, false, err
+	}
 	if count < 0 {
-		return nil, 0, "", 0, false
+		return nil, 0, "", 0, false, nil
 	}
 	if turn != nil {
 		turn.WorkspaceRoots = roots
@@ -102,7 +105,7 @@ func (e *promptSurface) workspaceRootsForTurn(ctx context.Context, sess *api.Ses
 		turn.WorkspaceRootsOmittedCount = omitted
 		turn.WorkspaceRootsLoaded = true
 	}
-	return roots, count, activePath, omitted, true
+	return roots, count, activePath, omitted, true, nil
 }
 
 // withWorkspaceRoots binds the reader's own view of the project's folders and
@@ -129,9 +132,12 @@ func (e *promptSurface) resolveTurnRoster(
 	frame inject.CoordinatorTurnFrame,
 	history []api.Message,
 	turn *TurnAssemblyScratch,
-) *inject.AgentRoster {
+) (*inject.AgentRoster, error) {
 	profile, _ := e.coordinatorProfile(ctx, sess, frame, history, turn)
-	_, rootCount, _, _, _ := e.workspaceRootsForTurn(ctx, sess, turn)
+	_, rootCount, _, _, _, err := e.workspaceRootsForTurn(ctx, sess, turn)
+	if err != nil {
+		return nil, err
+	}
 	repoKnownEmpty := false
 	if path := strings.TrimSpace(sess.WorkspacePath); path != "" {
 		repoKnownEmpty = e.repoKnownEmpty(ctx, path)
@@ -148,7 +154,7 @@ func (e *promptSurface) resolveTurnRoster(
 		declared = prompts.ReadOnlyAgents(declared)
 	}
 	roster := inject.ResolveAgentRoster(profile.SurfaceID, declared, rootCount, repoKnownEmpty, webSearchEnabled)
-	return &roster
+	return &roster, nil
 }
 
 // toolAddressable answers from the compile the turn's plan starts from: the
@@ -159,7 +165,10 @@ func (e *promptSurface) toolAddressable(ctx context.Context, sess *api.Session, 
 		return false
 	}
 	profile, _ := e.coordinatorProfile(ctx, sess, frame, history, turn)
-	_, rootCount, _, _, _ := e.workspaceRootsForTurn(ctx, sess, turn)
+	_, rootCount, _, _, _, err := e.workspaceRootsForTurn(ctx, sess, turn)
+	if err != nil {
+		return false
+	}
 	plan, err := surface.CompileToolPlan(profile, rootCount)
 	return err == nil && plan.Addressable(tool)
 }

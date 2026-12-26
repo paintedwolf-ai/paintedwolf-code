@@ -3,12 +3,15 @@ package loading
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
+	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -172,15 +175,54 @@ func TestBeginUndecidedTurnPreservesRequestedAcrossFloor(t *testing.T) {
 	svc.Ledger.Activate(sess.ID, []string{"instruct_worker", "web_search"}, "continue work")
 
 	// Undecided turn on implement_park preserves standing, then returning to investigate restores active.
-	svc.beginUndecidedTurn(t.Context(), sess, "implement_park", "coordinator", "u1")
+	parkSurf, _ := svc.turnToolSets(t.Context(), sess, "coordinator", "implement_park", 1)
+	svc.beginUndecidedTurn(t.Context(), sess, "u1", parkSurf)
 	if len(svc.Ledger.Active(sess.ID)) != 0 {
 		t.Fatalf("park undecided active = %v, want empty", svc.Ledger.Active(sess.ID))
 	}
-	svc.beginUndecidedTurn(t.Context(), sess, "implement_investigate", "coordinator", "u1")
+	svc.beginUndecidedTurn(t.Context(), sess, "u1", invSurf)
 	if !svc.Ledger.Active(sess.ID)["instruct_worker"] || !svc.Ledger.Active(sess.ID)["web_search"] {
 		t.Fatalf("investigate undecided lost requested tools: %v", svc.Ledger.Active(sess.ID))
 	}
 
 	// Ensure Request/Begin helper compiles cleanly with promptinput.
 	_ = promptinput.Input{}
+}
+
+type failingProjectReader struct{ err error }
+
+func (f failingProjectReader) Get(context.Context, string) (*project.Project, error) {
+	return nil, f.err
+}
+
+func TestBeginPropagatesRootCountAndContextErrors(t *testing.T) {
+	t.Parallel()
+	readErr := errors.New("project store read failed")
+	ws := sessionscope.New(nil)
+	ws.SetProjects(failingProjectReader{err: readErr})
+	svc := &Service{
+		Ledger:    turnload.NewLedger(),
+		Workspace: ws,
+		policy:    func() toolpolicy.Engine { return staticPolicy{metas: allCoordinatorTestMetas()} },
+	}
+	sess := &api.Session{ID: "s-err", ProjectID: "proj-1"}
+
+	// Cancelled context propagates instead of silently returning nil.
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := svc.Begin(cancelled, sess, promptinput.Input{Text: "hello"}, nil, nil, "implement_investigate", "coordinator", "u1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled Begin err = %v, want context.Canceled", err)
+	}
+
+	// Unreadable project propagates root read error instead of treating rootCount as 0.
+	if _, err := svc.Begin(t.Context(), sess, promptinput.Input{Text: "hello"}, nil, nil, "implement_investigate", "coordinator", "u1"); !errors.Is(err, readErr) {
+		t.Fatalf("unreadable project Begin err = %v, want %v", err, readErr)
+	}
+
+	// Worker child without a resolvable worker task enters an undecided turn cleanly.
+	workerSess := &api.Session{ID: "w-1", ParentSessionID: "parent-1"}
+	got, err := svc.Begin(t.Context(), workerSess, promptinput.Input{Text: "do work"}, nil, nil, "implement_investigate", "implementer", "")
+	if err != nil || got != nil {
+		t.Fatalf("worker undecided Begin = (%v, %v), want (nil, nil)", got, err)
+	}
 }

@@ -84,11 +84,11 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 	} else if e.deps.ProjectRootCount != nil && sess != nil {
 		count, err := e.deps.ProjectRootCount(ctx, sess)
 		if err != nil {
-			slog.WarnContext(ctx, "toolpolicy: project root count unreadable for prompt listing; omitting rootless filter", "session_id", sess.ID, "project_id", sess.ProjectID, "error", err)
-		} else {
-			filter.ProjectRootCount = count
-			filter.Rootless = count == 0
+			slog.WarnContext(ctx, "toolpolicy: project root count unreadable for prompt listing; refusing tool list", "session_id", sess.ID, "project_id", sess.ProjectID, "error", err)
+			return nil
 		}
+		filter.ProjectRootCount = count
+		filter.Rootless = count == 0
 	}
 	if profileID != toolcontract.CoordinatorProfileID {
 		filter.OmitStandingDraft = true

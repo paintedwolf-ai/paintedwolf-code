@@ -32,7 +32,11 @@ func (e *turnContextAssembler) prependCoordinatorRunInject(
 	var out []api.Message
 	runCtx := frame.RunContext
 	if frame.Roster == nil {
-		frame.Roster = e.surface.resolveTurnRoster(ctx, sess, frame, history, turn)
+		roster, err := e.surface.resolveTurnRoster(ctx, sess, frame, history, turn)
+		if err != nil {
+			return nil, err
+		}
+		frame.Roster = roster
 	}
 
 	// Workflow state is request-local and must accompany every bound request.
@@ -146,7 +150,7 @@ func (e *turnContextAssembler) prependTransitionInject(
 		return "", false
 	}
 	occ := map[string]any{"project_dir": sess.WorkspacePath}
-	if roots, _, activePath, omitted, ok := e.surface.workspaceRootsForTurn(ctx, sess, turn); ok {
+	if roots, _, activePath, omitted, ok, err := e.surface.workspaceRootsForTurn(ctx, sess, turn); err == nil && ok {
 		mergeWorkspaceRootTurnVars(occ, roots, activePath, omitted)
 	}
 	directWorkReturns := surface.DirectWorkReturns(surface.FlowTable{}, frame.RunContext, history, implState, sess)

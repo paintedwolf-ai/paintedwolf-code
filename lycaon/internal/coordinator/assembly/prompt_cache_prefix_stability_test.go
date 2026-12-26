@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -43,9 +44,9 @@ func prefixStabilityEngine(t *testing.T) *AssemblyEngine {
 }
 
 func prefixStabilityWorkspaceRoots() WorkspaceRootsLoader {
-	return func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int) {
+	return func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int, error) {
 		if sess == nil || strings.TrimSpace(sess.WorkspacePath) == "" {
-			return nil, 0, "", 0
+			return nil, 0, "", 0, nil
 		}
 		path := sess.WorkspacePath
 		return []map[string]any{{
@@ -53,7 +54,7 @@ func prefixStabilityWorkspaceRoots() WorkspaceRootsLoader {
 			"path":       path,
 			"is_primary": true,
 			"is_active":  true,
-		}}, 1, path, 0
+		}}, 1, path, 0, nil
 	}
 }
 
@@ -127,7 +128,7 @@ func TestPromptTurnReadsWorkspaceRootsOnce(t *testing.T) {
 	deps := eng.deps()
 	reads := 0
 	base := deps.WorkspaceRoots
-	deps.WorkspaceRoots = func(ctx context.Context, sess *api.Session) ([]map[string]any, int, string, int) {
+	deps.WorkspaceRoots = func(ctx context.Context, sess *api.Session) ([]map[string]any, int, string, int, error) {
 		reads++
 		return base(ctx, sess)
 	}
@@ -143,6 +144,65 @@ func TestPromptTurnReadsWorkspaceRootsOnce(t *testing.T) {
 	}
 	if reads != 1 {
 		t.Fatalf("workspace roots loaded %d times, want one immutable turn snapshot", reads)
+	}
+}
+
+func TestBuildCompletionMessagesFailsWhenWorkspaceRootsUnreadableOnceAndRecovers(t *testing.T) {
+	eng := prefixStabilityEngine(t)
+	deps := eng.deps()
+	base := deps.WorkspaceRoots
+	readErr := errors.New("project unreadable during turn assembly")
+	failedOnce := false
+	deps.WorkspaceRoots = func(ctx context.Context, sess *api.Session) ([]map[string]any, int, string, int, error) {
+		if sess != nil && sess.ProjectID != "" && !failedOnce {
+			failedOnce = true
+			return nil, 0, "", 0, readErr
+		}
+		return base(ctx, sess)
+	}
+	eng.SetDeps(withTestTurnReader(deps))
+
+	rootDir := t.TempDir()
+	sess := &api.Session{
+		ID: "fail-once-roots", ProjectID: "proj-1", Posture: api.SessionPostureBuild,
+		AgentType: orchestration.ProfileCoordinator, WorkspacePath: rootDir,
+	}
+	eng.BeginPromptTurn(sess.ID, "")
+	eng.SetTurnSurfaceID(sess.ID, "implement_dispatch")
+	if msgs, err := eng.BuildCompletionMessages(context.Background(), sess, nil, nil); !errors.Is(err, readErr) || len(msgs) != 0 {
+		t.Fatalf("first BuildCompletionMessages = (%d msgs, %v), want (0, %v)", len(msgs), err, readErr)
+	}
+
+	eng.BeginPromptTurn(sess.ID, "")
+	eng.SetTurnSurfaceID(sess.ID, "implement_dispatch")
+	msgs, err := eng.BuildCompletionMessages(context.Background(), sess, nil, nil)
+	if err != nil {
+		t.Fatalf("second BuildCompletionMessages: %v", err)
+	}
+	var joined strings.Builder
+	for _, msg := range msgs {
+		joined.WriteString(msg.Content)
+	}
+	if len(msgs) == 0 || strings.Contains(joined.String(), "Attach a folder") {
+		t.Fatalf("second BuildCompletionMessages produced rootless prompt despite workspace root")
+	}
+
+	// A chat that genuinely has no project still assembles as before.
+	noProj := &api.Session{
+		ID: "no-project-chat", Posture: api.SessionPostureBuild,
+		AgentType: orchestration.ProfileCoordinator,
+	}
+	eng.BeginPromptTurn(noProj.ID, "")
+	noProjMsgs, err := eng.BuildCompletionMessages(context.Background(), noProj, nil, nil)
+	if err != nil || len(noProjMsgs) == 0 {
+		t.Fatalf("no-project BuildCompletionMessages = (%d msgs, %v), want non-empty prompt and nil err", len(noProjMsgs), err)
+	}
+	var noProjJoined strings.Builder
+	for _, msg := range noProjMsgs {
+		noProjJoined.WriteString(msg.Content)
+	}
+	if !strings.Contains(noProjJoined.String(), "Attach a folder") {
+		t.Fatalf("no-project BuildCompletionMessages missing rootless guidance")
 	}
 }
 

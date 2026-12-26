@@ -232,16 +232,24 @@ func (e *turnContextAssembler) prepareCoordinatorBoard(
 	}); ok {
 		ctx = scoped.WithRepositoryFacts(ctx)
 	}
-	resolveBoardReader := func(f *inject.CoordinatorTurnFrame) prompts.Reader {
+	resolveBoardReader := func(f *inject.CoordinatorTurnFrame) (prompts.Reader, error) {
 		if e.surface == nil {
-			return prompts.Reader{}
+			return prompts.Reader{}, nil
 		}
-		f.Roster = e.surface.resolveTurnRoster(ctx, sess, *f, history, turn)
+		roster, err := e.surface.resolveTurnRoster(ctx, sess, *f, history, turn)
+		if err != nil {
+			return prompts.Reader{}, err
+		}
+		f.Roster = roster
 		r, _ := e.surface.turnReader(ctx, sess, *f, history, turn)
-		return e.surface.withWorkspaceRoots(ctx, sess, r, turn)
+		return r, nil
 	}
 	run := frame.RunContext
-	block, changed := deps.Board.PrependBoardIfChanged(ctx, sess, resolveBoardReader(&frame), run)
+	boardReader, err := resolveBoardReader(&frame)
+	if err != nil {
+		return frame, "", err
+	}
+	block, changed := deps.Board.PrependBoardIfChanged(ctx, sess, boardReader, run)
 	// The board marks each run and phase oriented once, so every inject it
 	// renders is recorded; a refresh onto another run or phase renders a new one.
 	for pass := 0; changed && deps.BoardOrientReady != nil; pass++ {
@@ -280,7 +288,12 @@ func (e *turnContextAssembler) prepareCoordinatorBoard(
 		}
 		run = frame.RunContext
 		var refreshedBlock string
-		refreshedBlock, changed = deps.Board.PrependBoardIfChanged(ctx, sess, resolveBoardReader(&frame), run)
+		refreshedReader, err := resolveBoardReader(&frame)
+		if err != nil {
+			deps.Board.InvalidateOrientation(sess.ID)
+			return frame, "", err
+		}
+		refreshedBlock, changed = deps.Board.PrependBoardIfChanged(ctx, sess, refreshedReader, run)
 		if changed {
 			block = refreshedBlock
 		}
@@ -290,7 +303,12 @@ func (e *turnContextAssembler) prepareCoordinatorBoard(
 		// A turn that moved surface renders the board for the surface it is on.
 		if turn.BoardSurfaceID != turn.SurfaceID {
 			deps.Board.InvalidateOrientation(sess.ID)
-			if refreshed, changed := deps.Board.PrependBoardIfChanged(ctx, sess, resolveBoardReader(&frame), frame.RunContext); changed {
+			refreshedReader, err := resolveBoardReader(&frame)
+			if err != nil {
+				deps.Board.InvalidateOrientation(sess.ID)
+				return frame, "", err
+			}
+			if refreshed, changed := deps.Board.PrependBoardIfChanged(ctx, sess, refreshedReader, frame.RunContext); changed {
 				block = refreshed
 				if hash := deps.Board.BoardInjectHash(sess.ID); hash != "" && deps.BoardOrientReady != nil {
 					if err := deps.BoardOrientReady.RecordBoardOrientReady(ctx, sess.ID, hash); err != nil {

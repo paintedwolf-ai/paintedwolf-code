@@ -119,12 +119,7 @@ func (m *Service) RequestDecided(ctx context.Context, openingMessageID string) b
 }
 
 // beginUndecidedTurn preserves applicable guidance when no task can be resolved.
-func (m *Service) beginUndecidedTurn(ctx context.Context, sess *api.Session, surfaceID, profileID, openingMessageID string) {
-	rootCount, rootErr := m.Workspace.RootCount(ctx, sess)
-	if rootErr != nil {
-		turnLoadLog.Warn("project roots unreadable for undecided turn", "session_id", sess.ID, "error", rootErr)
-	}
-	surf, _ := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
+func (m *Service) beginUndecidedTurn(ctx context.Context, sess *api.Session, openingMessageID string, surf turnload.Surface) {
 	decidedBefore := m.DecidedBefore(ctx, sess.ID)
 	m.Ledger.BeginUndecidedTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: openingMessageID,
