@@ -71,7 +71,7 @@ func TestListLegToolsPropagatesPolicyAndMachineErrors(t *testing.T) {
 	rootErr := errors.New("root count failed")
 	failRoot := true
 	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
-		Lister: lister,
+		ToolLister: lister,
 		ProjectRootCount: func(context.Context, *wire.Session) (int, error) {
 			if failRoot {
 				return 0, rootErr
@@ -96,7 +96,7 @@ func TestListLegToolsPropagatesPolicyAndMachineErrors(t *testing.T) {
 	}
 
 	projects.err = nil
-	projects.proj = &project.Project{ID: "proj-1", Path: sess.WorkspacePath}
+	projects.proj = &project.Project{ID: "proj-1", Roots: []project.Root{{Path: sess.WorkspacePath}}}
 	got, err := listLegTools(t.Context(), policy, profSvc, noWatches, sess, "explore_readonly")
 	if err != nil {
 		t.Fatalf("listLegTools after recovery: %v", err)
