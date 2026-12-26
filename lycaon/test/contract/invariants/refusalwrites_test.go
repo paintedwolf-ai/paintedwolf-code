@@ -50,6 +50,8 @@ import (
 var _ = errors.As
 
 type myRejectPtr *toolrejection.ToolReject
+
+func (myRejectPtr) Error() string { return "" }
 type aliasRejectPtr = *toolrejection.ToolReject
 type rejectConstraint interface {
 	*toolrejection.ToolReject
@@ -136,7 +138,7 @@ type rejectValueConstraint interface {
 			result := invariants.Evaluate(corpus, rule)
 			invariantstest.Expect(t, result, outcome, tc.sites)
 			if outcome == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, ownerFile, 20, funcKey)
+				invariantstest.ExpectSite(t, result.Violations, ownerFile, 22, funcKey)
 			}
 		})
 	}

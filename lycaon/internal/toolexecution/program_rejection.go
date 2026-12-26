@@ -22,17 +22,17 @@ func completedNativeRejection(bound toolcontract.BoundOperation, rejected *toolr
 		return rejected
 	}
 	facts, invocation := definition.Facts(), bound.Invocation()
-	rejected = toolrejection.CompleteFailureMetadata(rejected, facts.Identity, facts.Contract.Owner)
+	completed := toolrejection.CompleteFailureMetadata(rejected, facts.Identity, facts.Contract.Owner)
 	// A source location is one unit. Mixing an owner's nested start with the
 	// enclosing program's end would fabricate a range.
 	for _, key := range []string{"source_start_byte", "source_end_byte", "source_line", "source_column"} {
-		if _, present := rejected.Data[key]; present {
-			return rejected
+		if _, present := completed.Data[key]; present {
+			return completed
 		}
 	}
-	rejected.Data["source_start_byte"] = invocation.Span.StartByte
-	rejected.Data["source_end_byte"] = invocation.Span.EndByte
-	rejected.Data["source_line"] = invocation.Span.Line
-	rejected.Data["source_column"] = invocation.Span.Column
-	return rejected
+	completed.Data["source_start_byte"] = invocation.Span.StartByte
+	completed.Data["source_end_byte"] = invocation.Span.EndByte
+	completed.Data["source_line"] = invocation.Span.Line
+	completed.Data["source_column"] = invocation.Span.Column
+	return completed
 }
