@@ -10,10 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
-func isSharedIndex(name string) bool {
-	return strings.HasPrefix(name, "sharedindex.")
-}
-
 // SharedIndexNames lists a split index's shared index files, which Git keeps beside the index as
 // sharedindex.<hash>. A copied index cannot be read without them.
 func SharedIndexNames(gitDir fs.FS) ([]string, error) {
@@ -23,54 +19,67 @@ func SharedIndexNames(gitDir fs.FS) ([]string, error) {
 	}
 	var names []string
 	for _, e := range entries {
-		if e.Type().IsRegular() && isSharedIndex(e.Name()) {
+		if strings.HasPrefix(e.Name(), "sharedindex.") {
 			names = append(names, e.Name())
 		}
 	}
 	return names, nil
 }
 
-func stageCapturedIndex(source, stage *os.Root, names map[string]bool) (string, error) {
-	if !names["index"] {
+func stageCapturedIndex(source, stage *os.Root) (string, error) {
+	if _, err := source.Lstat("index"); os.IsNotExist(err) {
 		return "absent", nil
+	} else if err != nil {
+		return "", err
 	}
-	// Git resolves a split index against its shared files beside the index.
-	for name := range names {
-		if isSharedIndex(name) {
-			if _, err := copyIndexFile(source, stage, name); err != nil {
-				return "", err
-			}
-		}
-	}
-	raw, err := copyIndexFile(source, stage, "index")
+	// Git publishes shared files before the index naming them. Take the index
+	// first, then discover its siblings, and install it only once they are staged.
+	index, info, err := readIndexFile(source, "index")
 	if err != nil {
 		return "", err
 	}
-	return sha256HexBytes(raw), nil
+	sharedNames, err := SharedIndexNames(source.FS())
+	if err != nil {
+		return "", err
+	}
+	for _, name := range sharedNames {
+		raw, shared, err := readIndexFile(source, name)
+		if err != nil {
+			return "", err
+		}
+		if err := writeIndexFile(stage, raw, shared); err != nil {
+			return "", err
+		}
+	}
+	if err := writeIndexFile(stage, index, info); err != nil {
+		return "", err
+	}
+	return sha256HexBytes(index), nil
 }
 
-func copyIndexFile(source, stage *os.Root, name string) ([]byte, error) {
+func readIndexFile(source *os.Root, name string) ([]byte, fs.FileInfo, error) {
 	if !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
-		return nil, ErrUnauthorizedGitTarget
+		return nil, nil, ErrUnauthorizedGitTarget
 	}
 	raw, opened, err := readBoundedRegularFromRoot(source, name, maxGitIndexBytes)
 	if err != nil {
-		return nil, metadataReadError(name, err)
+		return nil, nil, metadataReadError(name, err)
 	}
 	current, err := source.Lstat(name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !os.SameFile(opened, current) || !opened.ModTime().Equal(current.ModTime()) ||
 		opened.Size() != current.Size() || int64(len(raw)) != current.Size() {
-		return nil, fmt.Errorf("%w: source Git index %s changed during capture", layeredfs.ErrGitPending, name)
+		return nil, nil, fmt.Errorf("%w: source Git index %s changed during capture", layeredfs.ErrGitPending, name)
 	}
-	if err := stage.WriteFile(name, raw, 0o600); err != nil {
-		return nil, err
+	return raw, opened, nil
+}
+
+func writeIndexFile(stage *os.Root, raw []byte, info fs.FileInfo) error {
+	if err := stage.WriteFile(info.Name(), raw, 0o600); err != nil {
+		return err
 	}
 	// Git checks racy entries against the timestamp of the index it read.
-	if err := stage.Chtimes(name, opened.ModTime(), opened.ModTime()); err != nil {
-		return nil, err
-	}
-	return raw, nil
+	return stage.Chtimes(info.Name(), info.ModTime(), info.ModTime())
 }

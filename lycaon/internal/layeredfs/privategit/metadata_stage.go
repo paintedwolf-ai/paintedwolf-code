@@ -88,7 +88,7 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, kind WorktreeKind) (
 	}()
 	go func() {
 		defer wg.Done()
-		digest, iErr := stageCapturedIndex(gitRoot, stageRoot, gitNames)
+		digest, iErr := stageCapturedIndex(gitRoot, stageRoot)
 		if iErr != nil {
 			setErr(iErr)
 			return
