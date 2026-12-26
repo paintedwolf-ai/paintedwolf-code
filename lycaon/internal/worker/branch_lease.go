@@ -389,14 +389,15 @@ func (s *MergeService) releaseMergeClaim(ctx context.Context, claim *mergeApplyC
 	return s.Store.ReleaseMergeApply(cleanupCtx, claim.jobID, claim.token)
 }
 
-func (s *MergeService) teardownBranch(ctx context.Context, jobID string) {
+func (s *MergeService) teardownBranch(ctx context.Context, jobID string) error {
 	if s.Store == nil {
-		return
+		return nil
 	}
 	err := s.Store.ReleaseDisposedBranch(ctx, jobID, s.Workspace)
 	if err != nil {
 		slog.WarnContext(ctx, "worker folder cleanup deferred", "job_id", jobID, "err", err)
 	}
+	return err
 }
 
 // A published result needs its address held, never a copy in the worker tree.

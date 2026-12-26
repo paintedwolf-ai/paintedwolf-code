@@ -158,12 +158,10 @@ func TestRejectClearedWorker(t *testing.T) {
 					t.Fatalf("preview wrote to the unmounted location: %v", err)
 				}
 			}
-			if scenario == "offline" {
-				if _, err := svc.RejectOverlay(ctx, task.ParentSessionID, task.ID, "discard"); !errors.Is(err, workspace.ErrBranchVolumeUnavailable) {
-					t.Fatalf("offline rejection: %v", err)
-				}
-				if got, ok := f.queue.reads.Get(task.ID); !ok || got.MergeStatus != api.WorkerMergeStatusPending {
-					t.Fatalf("offline result changed: %+v", got)
+			if scenario != "offline after rejection" {
+				out, err := svc.RejectOverlay(ctx, task.ParentSessionID, task.ID, "discard")
+				if err != nil || out.CleanupPending != (scenario != "local") {
+					t.Fatalf("rejection: %+v %v", out, err)
 				}
 			}
 			restart := func(wantOwner bool) {
@@ -184,10 +182,6 @@ func TestRejectClearedWorker(t *testing.T) {
 				if _, err := workspace.LoadJobMeta(dir); err != nil {
 					t.Fatalf("lost metadata while offline: %v", err)
 				}
-			}
-			if scenario != "offline after rejection" {
-				_, err = svc.RejectOverlay(ctx, task.ParentSessionID, task.ID, "discard")
-				testutil.FailErr(t, "reject", err)
 			}
 			restart(scenario == "replacement")
 			after, err := coord.LoadWorkerJournal(task.ID)
@@ -315,62 +309,79 @@ func TestCheckpointLeaseBlocksRebuildOfAbsentFolder(t *testing.T) {
 
 func TestUnreadablePublicationKeepsWorkerAndProject(t *testing.T) {
 	for _, fault := range []string{"record", "manifest", "store", "missing store"} {
-		t.Run(fault, func(t *testing.T) {
-			ctx := t.Context()
-			f := newLayeredWorkerFixture(t, nil)
-			task := f.claim(t)
-			file := filepath.Join(task.WorkspaceRoot, "main.go")
-			task = f.completeWithChange(t, task, func() {
-				testutil.FailErr(t, "edit worker", os.WriteFile(file, []byte("package saved\n"), 0o644))
+		for _, decision := range []string{"land", "reject"} {
+			t.Run(fault+"/"+decision, func(t *testing.T) {
+				ctx := t.Context()
+				f := newLayeredWorkerFixture(t, nil)
+				task := f.claim(t)
+				file := filepath.Join(task.WorkspaceRoot, "main.go")
+				task = f.completeWithChange(t, task, func() {
+					testutil.FailErr(t, "edit worker", os.WriteFile(file, []byte("package saved\n"), 0o644))
+				})
+				testutil.FailErr(t, "later edit", os.WriteFile(file, []byte("package later\n"), 0o644))
+				dir := enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)
+				meta, err := workspace.LoadJobMeta(dir)
+				testutil.FailErr(t, "load publication", err)
+				manifest := filepath.Join(meta.CheckpointStoreDir, "checkpoints", meta.LastPublishedCheckpointID, "manifest.json")
+				_, err = os.Stat(manifest)
+				testutil.FailErr(t, "locate manifest", err)
+				broken := manifest
+				switch fault {
+				case "record":
+					broken = filepath.Join(dir, "state.json")
+				case "store", "missing store":
+					broken = meta.CheckpointStoreDir
+				}
+				testutil.FailErr(t, "move original", os.Rename(broken, broken+".original"))
+				if fault != "missing store" {
+					testutil.FailErr(t, "break lookup", os.Symlink(broken, broken))
+				}
+				svc := newMergeServiceForFixture(t, f)
+				_, previewErr := svc.previewForSession(ctx, task.ParentSessionID, task.ID, "summary", nil)
+				_, landErr := svc.PromoteOverlay(ctx, task.ParentSessionID, task.ID, api.PromoteOverlayInput{})
+				if previewErr == nil || landErr == nil {
+					t.Errorf("preview=%v landing=%v", previewErr, landErr)
+				}
+				want := api.WorkerMergeStatusPending
+				if decision == "reject" {
+					out, err := svc.RejectOverlay(ctx, task.ParentSessionID, task.ID, "discard")
+					if err != nil || !out.CleanupPending {
+						t.Fatalf("rejection: %+v %v", out, err)
+					}
+					want = api.WorkerMergeStatusRejected
+				}
+				got, ok := f.queue.reads.Get(task.ID)
+				if !ok || got.MergeStatus != want || got.WorkspaceRoot != task.WorkspaceRoot {
+					t.Fatalf("job after refusal: %+v", got)
+				}
+				assertFileHolds(t, file, "package later\n")
+				assertFileHolds(t, filepath.Join(f.source, "main.go"), "package main\n")
+				if fault == "missing store" {
+					if _, err := os.Lstat(broken); !os.IsNotExist(err) {
+						t.Fatalf("missing store recreated: %v", err)
+					}
+				} else {
+					if target, err := os.Readlink(broken); err != nil || target != broken {
+						t.Fatalf("broken record changed: %q %v", target, err)
+					}
+					testutil.FailErr(t, "remove broken link", os.Remove(broken))
+				}
+				testutil.FailErr(t, "repair", os.Rename(broken+".original", broken))
+				if decision == "reject" {
+					removed, err := f.queue.Branches.ReleaseDisposedBranches(ctx)
+					if err != nil || removed != 0 {
+						t.Fatalf("cleanup over later edits: %d %v", removed, err)
+					}
+					assertFileHolds(t, file, "package later\n")
+					return
+				}
+				out, err := svc.PromoteOverlay(ctx, task.ParentSessionID, task.ID, api.PromoteOverlayInput{})
+				if err != nil || out.Status != api.WorkerMergeStatusMerged {
+					t.Fatalf("after repair: %s %v", out.Status, err)
+				}
+				assertFileHolds(t, file, "package later\n")
+				assertFileHolds(t, filepath.Join(f.source, "main.go"), "package saved\n")
 			})
-			testutil.FailErr(t, "later edit", os.WriteFile(file, []byte("package later\n"), 0o644))
-			dir := enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)
-			meta, err := workspace.LoadJobMeta(dir)
-			testutil.FailErr(t, "load publication", err)
-			manifest := filepath.Join(meta.CheckpointStoreDir, "checkpoints", meta.LastPublishedCheckpointID, "manifest.json")
-			_, err = os.Stat(manifest)
-			testutil.FailErr(t, "locate manifest", err)
-			broken := manifest
-			switch fault {
-			case "record":
-				broken = filepath.Join(dir, "state.json")
-			case "store", "missing store":
-				broken = meta.CheckpointStoreDir
-			}
-			testutil.FailErr(t, "move original", os.Rename(broken, broken+".original"))
-			if fault != "missing store" {
-				testutil.FailErr(t, "break lookup", os.Symlink(broken, broken))
-			}
-			svc := newMergeServiceForFixture(t, f)
-			_, previewErr := svc.previewForSession(ctx, task.ParentSessionID, task.ID, "summary", nil)
-			_, landErr := svc.PromoteOverlay(ctx, task.ParentSessionID, task.ID, api.PromoteOverlayInput{})
-			_, rejectErr := svc.RejectOverlay(ctx, task.ParentSessionID, task.ID, "discard")
-			if previewErr == nil || landErr == nil || rejectErr == nil {
-				t.Errorf("preview=%v landing=%v rejection=%v", previewErr, landErr, rejectErr)
-			}
-			got, ok := f.queue.reads.Get(task.ID)
-			if !ok || got.MergeStatus != api.WorkerMergeStatusPending || got.WorkspaceRoot != task.WorkspaceRoot {
-				t.Fatalf("job after refusal: %+v", got)
-			}
-			assertFileHolds(t, file, "package later\n")
-			assertFileHolds(t, filepath.Join(f.source, "main.go"), "package main\n")
-			if fault == "missing store" {
-				if _, err := os.Lstat(broken); !os.IsNotExist(err) {
-					t.Fatalf("missing store recreated: %v", err)
-				}
-			} else {
-				if target, err := os.Readlink(broken); err != nil || target != broken {
-					t.Fatalf("broken record changed: %q %v", target, err)
-				}
-				testutil.FailErr(t, "remove broken link", os.Remove(broken))
-			}
-			testutil.FailErr(t, "repair", os.Rename(broken+".original", broken))
-			out, err := svc.PromoteOverlay(ctx, task.ParentSessionID, task.ID, api.PromoteOverlayInput{})
-			if err != nil || out.Status != api.WorkerMergeStatusMerged {
-				t.Fatalf("after repair: %s %v", out.Status, err)
-			}
-			assertFileHolds(t, file, "package later\n")
-			assertFileHolds(t, filepath.Join(f.source, "main.go"), "package saved\n")
-		})
+		}
 	}
 }

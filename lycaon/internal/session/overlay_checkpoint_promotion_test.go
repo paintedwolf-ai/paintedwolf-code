@@ -354,6 +354,9 @@ func TestOverlayPromoteConsultsLayeredConsumerDivergenceWithoutFullBaseline(t *t
 	}
 	rootRefs := []projectroot.RootRef{{ID: "code", Label: "code", Path: srcDir, IsPrimary: true}}
 
+	testutil.FailErr(t, "record mounted branch", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(mountDir), workspace.JobMeta{
+		SnapshotComplete: true, Roots: []workspace.JobMetaRoot{{ID: "code", Label: "code", Path: srcDir, IsPrimary: true}},
+	}))
 	changed, err := session.InspectOverlayChanges(ctx, task, rootRefs, "")
 	if err != nil {
 		t.Fatalf("InspectOverlayChanges: %v", err)

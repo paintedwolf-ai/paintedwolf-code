@@ -362,7 +362,7 @@ func ReadBranchCheckpoint(branchRoot string) (storeDir, checkpointID string, err
 		return "", "", err
 	}
 	if storeDir == "" {
-		return "", "", fmt.Errorf("%w: no manifest for checkpoint %q", recovery.ErrIncompleteCheckpoint, meta.LastPublishedCheckpointID)
+		return meta.CheckpointStoreDir, meta.LastPublishedCheckpointID, fmt.Errorf("%w: %q", checkpoint.ErrCheckpointNotFound, meta.LastPublishedCheckpointID)
 	}
 	return storeDir, meta.LastPublishedCheckpointID, nil
 }
@@ -370,7 +370,7 @@ func ReadBranchCheckpoint(branchRoot string) (storeDir, checkpointID string, err
 // BranchCheckpoint reports whether the branch has a known published checkpoint.
 func BranchCheckpoint(branchRoot string) (storeDir, checkpointID string, ok bool) {
 	dir, id, err := ReadBranchCheckpoint(branchRoot)
-	return dir, id, err == nil && id != ""
+	return dir, id, id != "" && (err == nil || errors.Is(err, checkpoint.ErrCheckpointNotFound))
 }
 
 // privateGitSnapshot captures each root's private refs and exports the objects those refs add, beside

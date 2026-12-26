@@ -113,6 +113,8 @@ func TestProjectOpenKeepsOnlyReferencedWorkerFolders(t *testing.T) {
 			for start := range 2 {
 				engine := New(database, nil, worker.WorkersConfig{})
 				engine.BranchRoot = root
+				engine.Workspace = workspace.NewManager(root, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+				engine.Queue.Branches.SetWorkerWorkspaceManager(engine.Workspace)
 				removed, err := engine.ReconcileWorkerSandboxes(ctx, []string{project})
 				want := 0
 				if !keep && start == 0 {
@@ -229,6 +231,8 @@ func TestRestartReleasesOnlyProvenRetiredPreparations(t *testing.T) {
 	for start := range 2 {
 		engine := New(database, nil, worker.WorkersConfig{})
 		engine.BranchRoot = root
+		engine.Workspace = workspace.NewManager(root, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+		engine.Queue.Branches.SetWorkerWorkspaceManager(engine.Workspace)
 		_, err = engine.ReconcileWorkerSandboxes(ctx, []string{project})
 		testutil.FailErr(t, "restart", err)
 		for id, want := range map[string]string{"unchanged": "", "edited": "unsealed", "current": body} {

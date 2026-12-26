@@ -95,7 +95,10 @@ func OpenTaskCheckpointStore(ctx context.Context, task *api.WorkerTask, checkpoi
 		var err error
 		dir, _, err = workspace.ReadBranchCheckpoint(task.WorkspaceRoot)
 		if err != nil {
-			return nil, checkpoint.Manifest{}, false, err
+			if errors.Is(err, os.ErrNotExist) {
+				err = errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, err)
+			}
+			return nil, checkpoint.Manifest{}, true, err
 		}
 		if dir == "" {
 			return nil, checkpoint.Manifest{}, false, checkpoint.ErrStalePreviewCheckpointChanged
