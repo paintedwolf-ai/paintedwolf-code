@@ -53,7 +53,7 @@ type overlayEndState struct {
 	dirTimes  []survivingMutation
 }
 
-func (a *OverlayAdapter) collectDiscardedTargetsLocked() []pythonruntime.CanonicalTarget {
+func collectDiscardedTargetsLocked(a *OverlayAdapter) []pythonruntime.CanonicalTarget {
 	subsumedSources := make(map[CanonicalKey]bool)
 	for _, n := range a.overlay {
 		if n.kind != nodeTombstone && n.originTarget != nil {
@@ -111,7 +111,7 @@ func (a *OverlayAdapter) collectDiscardedTargetsLocked() []pythonruntime.Canonic
 	return out
 }
 
-func (a *OverlayAdapter) captureOverlayEndState() overlayEndState {
+func captureOverlayEndState(a *OverlayAdapter) overlayEndState {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 

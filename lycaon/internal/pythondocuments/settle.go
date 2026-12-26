@@ -46,7 +46,7 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 		a.mu.Lock()
 		report := &pythonruntime.SettlementReport{
 			CleanCompletion: false,
-			Discarded:       a.collectDiscardedTargetsLocked(),
+			Discarded:       collectDiscardedTargetsLocked(a),
 		}
 		clear(a.overlay)
 		a.mu.Unlock()
@@ -63,7 +63,7 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 		return report, nil
 	}
 
-	st := a.captureOverlayEndState()
+	st := captureOverlayEndState(a)
 	plan, err := buildSettlementPlan(ctx, st, a.pins, a.store, a.canonicalKey)
 	if err != nil {
 		report.CleanCompletion = false
