@@ -265,21 +265,30 @@ func TestAProtectedFileIsKnownByAnyName(t *testing.T) {
 
 // Ordinary work beside the protected files asks nothing.
 func TestOrdinaryWorkRaisesNoRule(t *testing.T) {
-	for name, program := range map[string]string{
-		"remove a build folder in a script": "bash -c 'cd web && rm -rf dist'",
-		"restore a file":                    "git checkout -- README.md",
-		"unstage a protected file":          "git reset -- .zshrc",
-		"restore its index":                 "git restore --staged .zshrc",
+	for name, tc := range map[string]struct {
+		program       string
+		homeIsProject bool
+	}{
+		"remove a build folder in a script": {program: "bash -c 'rm -rf web/dist'"},
+		"restore a file":                    {program: "git checkout -- README.md"},
+		"unstage a protected file":          {program: "git reset -- .zshrc", homeIsProject: true},
+		"restore its index":                 {program: "git restore --staged .zshrc", homeIsProject: true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			admissiontest.Enable(t)
+			t.Setenv("LYCAON_SANDBOX", "on")
 			dir := newSeededGitWorkDir(t)
-			t.Setenv("HOME", dir)
+			if tc.homeIsProject {
+				t.Setenv("HOME", dir)
+			} else {
+				t.Setenv("HOME", t.TempDir())
+			}
 			testutil.FailErr(t, "seed build folder", os.MkdirAll(filepath.Join(dir, "web", "dist", "leaf"), 0o755))
 			testutil.FailErr(t, "seed protected file", os.WriteFile(filepath.Join(dir, ".zshrc"), []byte("alpha\n"), 0o644))
 			testutil.FailErr(t, "change a file", os.WriteFile(filepath.Join(dir, "README.md"), []byte("changed\n"), 0o644))
 			gittest.Run(t, dir, "add", ".zshrc")
 			p := newProgramHost(t, gate.PostureBalanced)
-			s := p.withClientAt(t, dir, programModel(map[string]any{"command": program}), wire.CreateSessionRequest{}, "")
+			s := p.withClientAt(t, dir, programModel(map[string]any{"command": tc.program}), wire.CreateSessionRequest{}, "")
 			s.h.SeedProgress(t, t.Context(), s.session)
 			if cards := allowEveryCard(t, s); len(cards) != 0 {
 				t.Errorf("%d approvals: %+v", len(cards), cards)

@@ -309,6 +309,9 @@ func resolveLinkEntry(inv *invocation, operand string) (projectpaths.Resolved, e
 }
 
 func (inv *invocation) inspectReplaceLink(operand string) (toolcontract.ExecutionRevision, bool, error) {
+	if bound, _, err := inv.paths.BindEntry(inv.ctx, operand); err == nil && !bound.Null {
+		return native.CaptureResolvedLinkRevision(bound.Resolved)
+	}
 	resolved, err := resolveLinkEntry(inv, operand)
 	if err != nil {
 		return toolcontract.ExecutionRevision{}, false, err
